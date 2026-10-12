@@ -1444,10 +1444,10 @@ static COLD bipolar netlink_leases_on(b32 handle,
 
 #define DNS_MAX_MESSAGE 4096
 #define DNS_CNAME_HOPS 16
-/* Shared by every name in one section, or across all CNAME selection passes.
-   A 4 KiB reply cannot buy 127 decompression jumps per record per pass. The
-   three framing sections and answer selection together spend at most 16,384
-   pointer jumps; otherwise-valid excessive compression is refused. */
+/* Shared by every name in the framing records, and by answer selection across
+   all its CNAME passes: each spends at most this many pointer jumps. A 4 KiB
+   reply cannot buy 127 decompression jumps per record per pass; otherwise-valid
+   excessive compression is refused. */
 #define DNS_WORK_POINTERS DNS_MAX_MESSAGE
 //      A wire name is at most 255 bytes, so at most 127 labels, and no
 //      encoder needs more jumps than a name has labels.
@@ -1849,22 +1849,9 @@ static COLD bipolar dns_reply_result(
                 return DNS_MALFORMED;
 
         at = DNS_HEADER + question_length;
-        {
-                bipolar records_end = dns_records_end(reply, size, at, answers);
-
-                if (records_end < 0)
-                        return DNS_MALFORMED;
-                records_end = dns_records_end(reply, size,
-                                              (positive)records_end,
-                                              authorities);
-                if (records_end < 0)
-                        return DNS_MALFORMED;
-                records_end = dns_records_end(reply, size,
-                                              (positive)records_end,
-                                              additional);
-                if (records_end < 0 || (positive)records_end != size)
-                        return DNS_MALFORMED;
-        }
+        if (dns_records_end(reply, size, at,
+                            (positive)answers + authorities + additional) != (bipolar)size)
+                return DNS_MALFORMED;
         /* An error response can carry authority/additional records and is no
            less attacker-controlled than a successful one. Classify its rcode
            only after the entire non-truncated message has been validated. */
@@ -2074,7 +2061,7 @@ static COLD bool dns_mix_case(p8 address_to name, positive length)
         {
                 p8 letter = name[at] | 0x20;
 
-                if (letter >= 'a' && letter <= 'z' && (bits[at / 8 % 32] >> (at % 8) & 1))
+                if (letter >= 'a' && letter <= 'z' && (bits[at / 8] >> (at % 8) & 1))
                         name[at] ^= 0x20;
         }
         return true;
@@ -2323,11 +2310,10 @@ static COLD bipolar dns_resolve_at(p32 server, p16 port, string_address name,
         {
                 status = dns_query_once(server, port, name, found, mixed, edns,
                                         address_of budget);
-                if (status == DNS_CASE_FOLDED && mixed)
+                //      Each of these is only answered when its flag is set.
+                if (status == DNS_CASE_FOLDED)
                         mixed = false;
-                else if (status == DNS_FORMAT_ERROR && edns)
-                        edns = false;
-                else if (status == DNS_EDNS_SILENT && edns)
+                else if (status == DNS_FORMAT_ERROR || status == DNS_EDNS_SILENT)
                         edns = false;
                 else
                         break;
@@ -2392,15 +2378,22 @@ static CONST COLD bool dns_answer_is_final(bipolar status)
                status == DNS_NO_ADDRESS;
 }
 
+//      The servers the walk asks, in the order they are named: the ones a
+//      confined child held, or else the file's as it reads them now.
+static COLD positive dns_servers_walk(string_address path, p32 address_to into)
+{
+        if (!dns_held.held)
+                return dns_servers(path, into, DNS_SERVERS_MAX);
+        memory_copy(into, dns_held.servers, dns_held.count * sizeof *into);
+        return dns_held.count;
+}
+
 static COLD bipolar dns_resolve_any(string_address path, string_address name,
                                p32 address_to found, positive seconds)
 {
         bipolar status = DNS_NO_SERVER;
-        p32 read[DNS_SERVERS_MAX];
-        p32 address_to servers = dns_held.held ? dns_held.servers : read;
-        positive count = dns_held.held
-                             ? dns_held.count
-                             : dns_servers(path, read, array_count(read));
+        p32 servers[DNS_SERVERS_MAX];
+        positive count = dns_servers_walk(path, servers);
 
         for (positive index = 0; index < count; index++)
         {
@@ -15043,6 +15036,22 @@ static COLD positive dns_tls_mode(void)
         return dns_tls_mode_of((string_address)text);
 }
 
+//      Exactly length bytes off the stream, each read held to the deadline.
+static COLD bool dns_link_read_all(http_link address_to link, p8 address_to into,
+                                   positive length, const network_deadline address_to deadline)
+{
+        for (positive got = 0; got < length;)
+        {
+                positive more = 0;
+
+                if (http_link_read_until(link, into + got, length - got,
+                                         address_of more, deadline) || !more)
+                        return false;
+                got += more;
+        }
+        return true;
+}
+
 /*
         One query over TLS to server, within the deadline: DNS_TLS_FAILED
         when no answer to it came (no connection, a handshake or certificate
@@ -15066,7 +15075,6 @@ static COLD bipolar dns_query_tls(p32 server, string_address name,
         bool mixed = false;
         positive question_length;
         positive request_length;
-        positive got;
         positive length;
         p16 id;
         bipolar status = DNS_TLS_FAILED;
@@ -15099,31 +15107,16 @@ static COLD bipolar dns_query_tls(p32 server, string_address name,
                 goto done;
         //      The length, then exactly that many bytes, each read held to the
         //      deadline.
-        for (got = 0; got < 2;)
-        {
-                positive more = 0;
-
-                if (http_link_read_until(address_of link, reply + got, 2 - got,
-                                         address_of more, deadline) || !more)
-                        goto done;
-                got += more;
-        }
+        if (!dns_link_read_all(address_of link, reply, 2, deadline))
+                goto done;
         length = network_load_16(reply);
         if (length > sizeof reply)
         {
                 status = DNS_MALFORMED;
                 goto done;
         }
-        for (got = 0; got < length;)
-        {
-                positive more = 0;
-
-                if (http_link_read_until(address_of link, reply + got,
-                                         length - got, address_of more,
-                                         deadline) || !more)
-                        goto done;
-                got += more;
-        }
+        if (!dns_link_read_all(address_of link, reply, length, deadline))
+                goto done;
         status = dns_reply_result(reply, length, id, request + 2,
                                   question_length, found);
         if (status == DNS_TRY_TCP)
@@ -15155,13 +15148,7 @@ static COLD bipolar dns_resolve_wanted(string_address path, string_address name,
 
         if (mode == DNS_TLS_OFF)
                 return dns_resolve_any(path, name, found, seconds);
-        if (dns_held.held)
-        {
-                have = dns_held.count;
-                memory_copy(named, dns_held.servers, have * sizeof *named);
-        }
-        else
-                have = dns_servers(path, named, array_count(named));
+        have = dns_servers_walk(path, named);
         for (positive at = 0; at < have; at++)
                 if (dns_offers_tls(named[at]))
                         asked[count++] = named[at];

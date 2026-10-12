@@ -69179,7 +69179,7 @@ def harness_net_mutation(argv):
                               "dns_fuzz"]),
         (r"^dns_(reply_result|reply_identity|records_end|answer_address|message_at)$",
          ["dns_oracle --count 4000", "dns_fuzz"]),
-        (r"^dns_(query_tls|resolve_wanted|tls_mode|apart_|resolve_apart)", ["dns_tls", "dns_fuzz"]),
+        (r"^dns_(query_tls|link_read_all|resolve_wanted|tls_mode|apart_|resolve_apart)", ["dns_tls", "dns_fuzz"]),
         (r"^dns_", ["dns_fuzz"]),
         (r"^tls_asn1_", ["net_bounded_proof tls_asn1", "net_exhaustive_proof --slices 4 der",
                          "tls_der_fuzz"]),

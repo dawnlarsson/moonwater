@@ -54457,7 +54457,7 @@ static bool net_as_emulated(void)
           name wire length   255
             exact+one-over:  "a DNS name of two hundred fifty-five octets is accepted"
                              / "a DNS name of two hundred fifty-six octets is refused"
-          decompress jumps   DNS_WORK_POINTERS (4096 shared per section/pass set)
+          decompress jumps   DNS_WORK_POINTERS (4096 shared by the framing records; answers have their own)
             exact neighbors: "DNS work ceiling and valid neighbors at every pointer depth in all sections"
             aggregate hit:   "DNS refuses repeated pointer work across a declared record section"
             structural hit:  "a pointer loop is refused", forward/cycle sweeps
