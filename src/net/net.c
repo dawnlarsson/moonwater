@@ -3184,50 +3184,6 @@ static fn crypto_cmac_double(p8 address_to block)
 }
 
 /*
-        AES-CMAC (RFC 4493) under a 128-bit key: K1 is AES(0) doubled and K2
-        is K1 doubled; the blocks are chained, and the last is XORed with K1
-        when it is whole and with K2 after 10* padding when it is not or
-        there is none. The MIC of the key frames of WPA's descriptor
-        version 3 and of SAE.
-*/
-static fn crypto_aes_cmac(p8 address_to key, const p8 address_to data, positive length,
-                          p8 address_to out)
-{
-        p8 round[176];
-        p8 subkey[2][16];
-        p8 state[16];
-        p8 last[16];
-        positive blocks = length ? (length + 15) / 16 : 1;
-        positive tail = length - (blocks - 1) * 16;
-        bool whole = length && tail == 16;
-
-        crypto_aes128_expand(key, round);
-        memory_fill(state, 0, 16);
-        crypto_aes128_encrypt(round, state, subkey[0]);
-        crypto_cmac_double(subkey[0]);
-        memory_copy(subkey[1], subkey[0], 16);
-        crypto_cmac_double(subkey[1]);
-        for (positive at = 0; at + 1 < blocks; at++)
-        {
-                for (positive byte = 0; byte < 16; byte++)
-                        state[byte] ^= data[at * 16 + byte];
-                crypto_aes128_encrypt(round, state, state);
-        }
-        memory_fill(last, 0, 16);
-        if (tail)
-                memory_copy(last, data + (blocks - 1) * 16, tail);
-        if (!whole)
-                last[tail] = 0x80;
-        for (positive byte = 0; byte < 16; byte++)
-                state[byte] ^= last[byte] ^ subkey[whole ? 0 : 1][byte];
-        crypto_aes128_encrypt(round, state, out);
-        crypto_forget(round, sizeof(round));
-        crypto_forget(subkey, sizeof(subkey));
-        crypto_forget(state, sizeof(state));
-        crypto_forget(last, sizeof(last));
-}
-
-/*
         GHASH over a span, the last partial block zero padded. The multiply
         is ghash_blocks in lib.c over the table ghash_key made; GCM's
         framing stays here.
@@ -3410,37 +3366,54 @@ static fn crypto_cmac(const crypto_cmac_key address_to key,
         memory_fill(state, 0, 16);
         for (positive at = 0; at < blocks; at++)
         {
+                positive base = at * 16;
                 bool last = at + 1 == blocks;
 
-                for (positive in = 0; in < 16; in++)
-                {
-                        positive index = at * 16 + in;
-                        p8 byte = 0;
-
-                        if (index < length)
+                memory_fill(block, 0, 16);
+                if (length > base)
+                        memory_copy(block, data + base,
+                                    length - base < 16 ? length - base : 16);
+                if (xorend && length >= 16 && base + 16 >= length)
+                        for (positive in = 0; in < 16; in++)
                         {
-                                byte = data[index];
-                                if (xorend && length >= 16 && index + 16 >= length)
-                                        byte ^= xorend[index + 16 - length];
+                                positive index = base + in;
+
+                                if (index < length && index + 16 >= length)
+                                        block[in] ^= xorend[index + 16 - length];
                         }
-                        else if (index == length)
-                                byte = 0x80;
-                        block[in] = byte ^ state[in];
-                }
                 if (last)
                 {
-                        const p8 address_to subkey =
-                            length && length % 16 == 0 ? key->first
-                                                        : key->second;
+                        const p8 address_to subkey;
 
+                        if (length - base < 16)
+                                block[length - base] ^= 0x80;
+                        subkey = length && length % 16 == 0 ? key->first
+                                                             : key->second;
                         for (positive in = 0; in < 16; in++)
                                 block[in] ^= subkey[in];
                 }
+                for (positive in = 0; in < 16; in++)
+                        block[in] ^= state[in];
                 crypto_aes128_encrypt(key->round, block, state);
         }
         memory_copy(out, state, 16);
         crypto_forget(state, sizeof state);
         crypto_forget(block, sizeof block);
+}
+
+/*
+        AES-CMAC (RFC 4493) under a 128-bit key: the key's schedule and
+        subkeys made once, then one CMAC over the message. The MIC of the key
+        frames of WPA's descriptor version 3 and of SAE.
+*/
+static fn crypto_aes_cmac(p8 address_to key, const p8 address_to data, positive length,
+                          p8 address_to out)
+{
+        crypto_cmac_key prepared;
+
+        crypto_cmac_prepare(address_of prepared, key);
+        crypto_cmac(address_of prepared, data, length, null, out);
+        crypto_forget(address_of prepared, sizeof prepared);
 }
 
 static fn crypto_siv_prepare(crypto_siv_key address_to key,
