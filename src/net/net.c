@@ -3673,6 +3673,21 @@ static bipolar crypto_fe_cmp(const p64 address_to a, const p64 address_to b,
         return 0;
 }
 
+/* d = a + b over n limbs, the carry out returned. d may be a or b. */
+static p64 crypto_limbs_add(p64 address_to d, const p64 address_to a,
+                            const p64 address_to b, positive n)
+{
+        crypto_wide carry = 0;
+
+        for (positive i = 0; i < n; i++)
+        {
+                carry += (crypto_wide)a[i] + b[i];
+                d[i] = (p64)carry;
+                carry >>= 64;
+        }
+        return (p64)carry;
+}
+
 /* Return the final borrow from a-b.  Unlike crypto_fe_cmp, this always walks
    every limb and is suitable for decisions derived from private points.
    d may be a. */
@@ -3750,20 +3765,13 @@ static fn crypto_fe_add(p64 address_to d, const p64 address_to a,
 
         p64 sum[CRYPTO_FE_MAX];
         p64 reduced[CRYPTO_FE_MAX];
-        crypto_wide carry = 0;
         positive n = f->n;
+        p64 carry = crypto_limbs_add(sum, a, b, n);
         p64 borrow;
         p64 reduce;
 
-        for (positive i = 0; i < n; i++)
-        {
-                carry += (crypto_wide)a[i] + b[i];
-                sum[i] = (p64)carry;
-                carry >>= 64;
-        }
-
         borrow = crypto_fe_subtract_raw(reduced, sum, f->m, n);
-        reduce = (p64)carry | (borrow ^ 1);
+        reduce = carry | (borrow ^ 1);
         crypto_fe_select(d, sum, reduced, n, reduce);
         crypto_forget(sum, sizeof sum);
         crypto_forget(reduced, sizeof reduced);
@@ -3790,20 +3798,12 @@ static fn crypto_fe_sub(p64 address_to d, const p64 address_to a,
         p64 restored[CRYPTO_FE_MAX];
         positive n = f->n;
         p64 borrow = crypto_fe_subtract_raw(difference, a, b, n);
-        crypto_wide carry = 0;
 
-        for (positive i = 0; i < n; i++)
-        {
-                carry += (crypto_wide)difference[i] + f->m[i];
-                restored[i] = (p64)carry;
-                carry >>= 64;
-        }
-
+        crypto_limbs_add(restored, difference, f->m, n);
         crypto_fe_select(d, difference, restored, n, borrow);
         crypto_forget(difference, sizeof difference);
         crypto_forget(restored, sizeof restored);
         crypto_forget(address_of borrow, sizeof borrow);
-        crypto_forget(address_of carry, sizeof carry);
 }
 
 static fn crypto_fe_mul(p64 address_to d, const p64 address_to a,
@@ -3891,16 +3891,11 @@ static fn crypto_limbs_halve(p64 address_to x, positive n, p64 top)
 static fn crypto_limbs_halve_mod(p64 address_to x, const p64 address_to m,
                                  positive n)
 {
-        crypto_wide carry = 0;
+        p64 top = 0;
 
         if (x[0] & 1)
-                for (positive i = 0; i < n; i++)
-                {
-                        carry += (crypto_wide)x[i] + m[i];
-                        x[i] = (p64)carry;
-                        carry >>= 64;
-                }
-        crypto_limbs_halve(x, n, (p64)carry);
+                top = crypto_limbs_add(x, x, m, n);
+        crypto_limbs_halve(x, n, top);
 }
 
 /* x - y mod m for both below m. */
@@ -3908,16 +3903,7 @@ static fn crypto_limbs_sub_mod(p64 address_to x, const p64 address_to y,
                                const p64 address_to m, positive n)
 {
         if (crypto_fe_subtract_raw(x, x, y, n))
-        {
-                crypto_wide carry = 0;
-
-                for (positive i = 0; i < n; i++)
-                {
-                        carry += (crypto_wide)x[i] + m[i];
-                        x[i] = (p64)carry;
-                        carry >>= 64;
-                }
-        }
+                crypto_limbs_add(x, x, m, n);
 }
 
 /* d = 1/a in Montgomery form for a plain a from 1 to m - 1, by the binary
@@ -4789,7 +4775,7 @@ static bool crypto_point_x_is(const crypto_point address_to point,
         const crypto_field address_to f = point->field;
         positive limbs = f->n;
         p64 z2[CRYPTO_FE_MAX], candidate[CRYPTO_FE_MAX], scaled[CRYPTO_FE_MAX];
-        crypto_wide carry = 0;
+        p64 carry;
 
         crypto_fe_sqr(z2, point->z, f);
         crypto_fe_mul(candidate, r, f->square, f);
@@ -4797,12 +4783,7 @@ static bool crypto_point_x_is(const crypto_point address_to point,
         if (crypto_fe_cmp(scaled, point->x, limbs) == 0)
                 return true;
 
-        for (positive i = 0; i < limbs; i++)
-        {
-                carry += (crypto_wide)r[i] + n[i];
-                candidate[i] = (p64)carry;
-                carry >>= 64;
-        }
+        carry = crypto_limbs_add(candidate, r, n, limbs);
         if (carry || crypto_fe_cmp(candidate, f->m, limbs) >= 0)
                 return false;
         crypto_fe_mul(candidate, candidate, f->square, f);
