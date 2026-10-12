@@ -69028,6 +69028,9 @@ NET_MUTATION_EQUIVALENT = {
     # ---- fold dns: entries below this line
     #
     # ---- fold crypto: entries below this line
+    ("crypto_aes_field_multiply", "for (positive bit = 0; bit < 8; bit++)", "<", 1): "left is a byte, so left >> 8 is zero and the term the extra pass adds, right << 8 masked by zero, is zero: the bound 8 and 9 compute the same product.",
+    ("crypto_cmac", "if (length > base)", ">", 1): "The branch differs only when length == base, which is only the empty message's one block, where the copy is of zero bytes and does nothing.",
+    ("crypto_cmac", "length - base < 16 ? length - base : 16);", "<", 1): "At length - base == 16 both arms give 16, so the copy length is the same wherever the bound falls.",
     #
     # ---- fold tls-core: entries below this line
     #

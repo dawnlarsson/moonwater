@@ -68227,6 +68227,137 @@ static fn crypto_cmac_vectors(void)
               rfc && mismatches == 0);
 }
 
+/* crypto_point_x_is's paths, with the point built directly: r itself, r + n
+   below p (both must accept), and the two refusals -- r + n carries past 2^256,
+   and r + n is exactly p. The S2V reference is RFC 5297 2.4 written out from
+   AES-CMAC and its own doubling, at spans either side of the 16-byte edge. */
+static void cxe_point(crypto_point address_to point, const p64 address_to x,
+                      const crypto_field address_to f)
+{
+        crypto_point_zero(point, f);
+        crypto_fe_mul(point->x, x, f->square, f);
+        memory_copy(point->z, f->one, f->n * 8);
+}
+
+static void cxe_double(p8 address_to block)
+{
+        p8 out[16];
+        p8 carry = block[0] >> 7;
+
+        for (positive at = 0; at < 15; at++)
+                out[at] = (p8)((block[at] << 1) | (block[at + 1] >> 7));
+        out[15] = (p8)((block[15] << 1) ^ (carry ? 0x87 : 0));
+        memory_copy(block, out, 16);
+}
+
+static void cxe_s2v(const p8 address_to k1, const p8 address_to address_to parts,
+                    const positive address_to lengths, positive count,
+                    const p8 address_to text, positive length, p8 address_to v)
+{
+        p8 zero[16];
+        p8 d[16];
+        p8 t[16];
+        p8 copy[64];
+
+        memory_fill(zero, 0, 16);
+        crypto_aes_cmac((p8 address_to)k1, zero, 16, d);
+        for (positive i = 0; i < count; i++)
+        {
+                cxe_double(d);
+                crypto_aes_cmac((p8 address_to)k1, parts[i], lengths[i], t);
+                for (positive b = 0; b < 16; b++)
+                        d[b] ^= t[b];
+        }
+        if (length >= 16)
+        {
+                memory_copy(copy, text, length);
+                for (positive b = 0; b < 16; b++)
+                        copy[length - 16 + b] ^= d[b];
+                crypto_aes_cmac((p8 address_to)k1, copy, length, v);
+        }
+        else
+        {
+                memory_fill(t, 0, 16);
+                memory_copy(t, text, length);
+                t[length] = 0x80;
+                cxe_double(d);
+                for (positive b = 0; b < 16; b++)
+                        t[b] ^= d[b];
+                crypto_aes_cmac((p8 address_to)k1, t, 16, v);
+        }
+}
+
+static fn crypto_x_and_s2v_edges(void)
+{
+        const crypto_field address_to f = address_of crypto_p256_field;
+        const p64 address_to order = crypto_p256_order.m;
+        p64 one_x[4] = {12345, 0, 0, 0};
+        p64 five[4] = {5, 0, 0, 0};
+        p64 seven[4] = {7, 0, 0, 0};
+        p64 zero_x[4] = {0, 0, 0, 0};
+        p64 near[4];
+        p64 big[4];
+        p64 edge[4];
+        p64 neg[4];
+        crypto_point point;
+        bool paths = true;
+
+        cxe_point(address_of point, one_x, f);
+        paths &= crypto_point_x_is(address_of point, one_x, order);
+        crypto_limbs_add(near, order, five, 4);
+        cxe_point(address_of point, near, f);
+        paths &= crypto_point_x_is(address_of point, five, order);
+        crypto_fe_subtract_raw(neg, (p64 address_to)zero_x, order, 4);
+        crypto_limbs_add(big, neg, seven, 4);
+        cxe_point(address_of point, seven, f);
+        paths &= !crypto_point_x_is(address_of point, big, order);
+        crypto_fe_subtract_raw(edge, f->m, order, 4);
+        cxe_point(address_of point, zero_x, f);
+        paths &= !crypto_point_x_is(address_of point, edge, order);
+        check("crypto_point_x_is accepts r and r + n below p, and refuses r + n "
+              "past 2^256 and r + n exactly p",
+              paths);
+
+        {
+                static const p8 key[32] = {
+                    0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99,
+                    0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x10, 0x32, 0x54, 0x76,
+                    0x98, 0xba, 0xdc, 0xfe, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab,
+                    0xcd, 0xef};
+                static const p8 pattern[64] = {
+                    0x6b, 0xc1, 0xbe, 0xe2, 0x2e, 0x40, 0x9f, 0x96, 0xe9, 0x3d,
+                    0x7e, 0x11, 0x73, 0x93, 0x17, 0x2a, 0xae, 0x2d, 0x8a, 0x57,
+                    0x1e, 0x03, 0xac, 0x9c, 0x9e, 0xb7, 0x6f, 0xac, 0x45, 0xaf,
+                    0x8e, 0x51, 0x30, 0xc8, 0x1c, 0x46, 0xa3, 0x5c, 0xe4, 0x11,
+                    0xe5, 0xfb, 0xc1, 0x19, 0x1a, 0x0a, 0x52, 0xef, 0xf6, 0x9f,
+                    0x24, 0x45, 0xdf, 0x4f, 0x9b, 0x17, 0xad, 0x2b, 0x41, 0x7b};
+                static const positive texts[8] = {0, 1, 15, 16, 17, 32, 33, 64};
+                crypto_siv_key siv;
+                const p8 *parts[2] = {pattern, pattern + 32};
+                positive lengths[2] = {5, 16};
+                positive mismatches = 0;
+
+                crypto_siv_prepare(address_of siv, key);
+                for (positive k = 0; k < 8; k++)
+                {
+                        p8 got[16];
+                        p8 want[16];
+                        positive length = texts[k];
+
+                        crypto_siv_s2v(address_of siv,
+                                       (const p8 address_to address_to)parts,
+                                       lengths, 2, pattern + 7, length, got);
+                        cxe_s2v(key, (const p8 address_to address_to)parts, lengths,
+                                2, pattern + 7, length, want);
+                        mismatches += memory_compare(got, want, 16) != 0;
+                }
+                check("S2V is RFC 5297 2.4 written out from AES-CMAC, at text "
+                      "lengths 0, 1, 15, 16, 17, 32, 33 and 64 with two parts "
+                      "(8 of 8 agree)",
+                      mismatches == 0);
+        }
+}
+
 /* The affine table of the generator's odd multiples against the library's
    own point arithmetic, and ECDSA's double-scalar sum by the table (mixed
    additions, width 7 for u1) against the general path (a copy of the field
@@ -76883,6 +77014,7 @@ b32 main(void)
         //      fold crypto: new groups below this line
         net_group(crypto_aes_field_exhaustive);
         net_group(crypto_cmac_vectors);
+        net_group(crypto_x_and_s2v_edges);
         //
         //      fold tls-core: new groups below this line
         //
