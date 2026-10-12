@@ -68140,6 +68140,69 @@ static fn crypto_floor_inverse(void)
               tried == 1200 && wrong == 0);
 }
 
+/* AES-CMAC at the four lengths RFC 4493 gives (the key, the message and the
+   tags are its), and the S2V's xorend: a CMAC with a block xored into the
+   span's last sixteen bytes is the CMAC of a copy of the span with that block
+   xored into it, at lengths that put the window across two blocks and at
+   partial tails. */
+static fn crypto_cmac_vectors(void)
+{
+        static const p8 key[16] = {0x2b, 0x7e, 0x15, 0x16, 0x28, 0xae, 0xd2, 0xa6,
+                                   0xab, 0xf7, 0x15, 0x88, 0x09, 0xcf, 0x4f, 0x3c};
+        static const p8 message[64] = {
+            0x6b, 0xc1, 0xbe, 0xe2, 0x2e, 0x40, 0x9f, 0x96, 0xe9, 0x3d, 0x7e, 0x11, 0x73, 0x93, 0x17, 0x2a,
+            0xae, 0x2d, 0x8a, 0x57, 0x1e, 0x03, 0xac, 0x9c, 0x9e, 0xb7, 0x6f, 0xac, 0x45, 0xaf, 0x8e, 0x51,
+            0x30, 0xc8, 0x1c, 0x46, 0xa3, 0x5c, 0xe4, 0x11, 0xe5, 0xfb, 0xc1, 0x19, 0x1a, 0x0a, 0x52, 0xef,
+            0xf6, 0x9f, 0x24, 0x45, 0xdf, 0x4f, 0x9b, 0x17, 0xad, 0x2b, 0x41, 0x7b, 0xe6, 0x6c, 0x37, 0x10};
+        static const p8 tag0[16] = {0xbb, 0x1d, 0x69, 0x29, 0xe9, 0x59, 0x37, 0x28,
+                                    0x7f, 0xa3, 0x7d, 0x12, 0x9b, 0x75, 0x67, 0x46};
+        static const p8 tag16[16] = {0x07, 0x0a, 0x16, 0xb4, 0x6b, 0x4d, 0x41, 0x44,
+                                     0xf7, 0x9b, 0xdd, 0x9d, 0xd0, 0x4a, 0x28, 0x7c};
+        static const p8 tag40[16] = {0xdf, 0xa6, 0x67, 0x47, 0xde, 0x9a, 0xe6, 0x30,
+                                     0x30, 0xca, 0x32, 0x61, 0x14, 0x97, 0xc8, 0x27};
+        static const p8 tag64[16] = {0x51, 0xf0, 0xbe, 0xbf, 0x7e, 0x3b, 0x9d, 0x92,
+                                     0xfc, 0x49, 0x74, 0x17, 0x79, 0x36, 0x3c, 0xfe};
+        static const positive lengths[9] = {16, 17, 31, 32, 33, 47, 48, 63, 64};
+        crypto_cmac_key prepared;
+        p8 mac[16];
+        p8 block[16];
+        p8 copy[64];
+        bool rfc = true;
+        positive mismatches = 0;
+
+        crypto_aes_cmac((p8 address_to)key, (p8 address_to)message, 0, mac);
+        rfc &= memory_compare(mac, tag0, 16) == 0;
+        crypto_aes_cmac((p8 address_to)key, (p8 address_to)message, 16, mac);
+        rfc &= memory_compare(mac, tag16, 16) == 0;
+        crypto_aes_cmac((p8 address_to)key, (p8 address_to)message, 40, mac);
+        rfc &= memory_compare(mac, tag40, 16) == 0;
+        crypto_aes_cmac((p8 address_to)key, (p8 address_to)message, 64, mac);
+        rfc &= memory_compare(mac, tag64, 16) == 0;
+
+        crypto_cmac_prepare(address_of prepared, key);
+        for (positive i = 0; i < 16; i++)
+                block[i] = (p8)(0x5a ^ (3 * i));
+        for (positive k = 0; k < 9; k++)
+        {
+                p8 with[16];
+                p8 without[16];
+                positive length = lengths[k];
+
+                crypto_cmac(address_of prepared, message, length, block, with);
+                memory_copy(copy, message, length);
+                for (positive i = 0; i < 16; i++)
+                        copy[length - 16 + i] ^= block[i];
+                crypto_cmac(address_of prepared, copy, length, null, without);
+                mismatches += memory_compare(with, without, 16) != 0;
+        }
+        crypto_forget(address_of prepared, sizeof prepared);
+        check("AES-CMAC is RFC 4493's at 0, 16, 40 and 64 bytes, and S2V's "
+              "xorend is the CMAC of the span with the block xored into it at "
+              "nine lengths from 16 to 64 (the window across two blocks and "
+              "the partial tails)",
+              rfc && mismatches == 0);
+}
+
 /* The affine table of the generator's odd multiples against the library's
    own point arithmetic, and ECDSA's double-scalar sum by the table (mixed
    additions, width 7 for u1) against the general path (a copy of the field
@@ -76794,6 +76857,7 @@ b32 main(void)
         //      fold dns: new groups below this line
         //
         //      fold crypto: new groups below this line
+        net_group(crypto_cmac_vectors);
         //
         //      fold tls-core: new groups below this line
         //
