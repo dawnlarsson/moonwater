@@ -3384,27 +3384,6 @@ typedef struct
         p8 round[176];
 } crypto_siv_key;
 
-static fn crypto_aes128_block(const p8 address_to round, const p8 address_to in,
-                              p8 address_to out)
-{
-        p8 counter[16];
-
-        memory_copy(counter, in, 16);
-        memory_fill(out, 0, 16);
-        aes128_ctr_blocks(round, counter, out, out, 1);
-        crypto_forget(counter, sizeof counter);
-}
-
-//      Multiplication by x in GF(2^128) (RFC 5297 2.3, RFC 4493 2.3).
-static fn crypto_siv_double(p8 address_to block)
-{
-        p8 carry = (p8)(block[0] >> 7);
-
-        for (positive at = 0; at < 15; at++)
-                block[at] = (p8)((block[at] << 1) | (block[at + 1] >> 7));
-        block[15] = (p8)((block[15] << 1) ^ (0x87 & (p8)(0 - carry)));
-}
-
 static fn crypto_cmac_prepare(crypto_cmac_key address_to key,
                               const p8 address_to raw)
 {
@@ -3412,10 +3391,10 @@ static fn crypto_cmac_prepare(crypto_cmac_key address_to key,
 
         memory_fill(zero, 0, 16);
         crypto_aes128_expand((p8 address_to)raw, key->round);
-        crypto_aes128_block(key->round, zero, key->first);
-        crypto_siv_double(key->first);
+        crypto_aes128_encrypt(key->round, zero, key->first);
+        crypto_cmac_double(key->first);
         memory_copy(key->second, key->first, 16);
-        crypto_siv_double(key->second);
+        crypto_cmac_double(key->second);
 }
 
 //      CMAC of a span. With xorend, the span's last 16 bytes are taken
@@ -3457,7 +3436,7 @@ static fn crypto_cmac(const crypto_cmac_key address_to key,
                         for (positive in = 0; in < 16; in++)
                                 block[in] ^= subkey[in];
                 }
-                crypto_aes128_block(key->round, block, state);
+                crypto_aes128_encrypt(key->round, block, state);
         }
         memory_copy(out, state, 16);
         crypto_forget(state, sizeof state);
@@ -3486,7 +3465,7 @@ static fn crypto_siv_s2v(const crypto_siv_key address_to key,
         crypto_cmac(address_of key->mac, zero, 16, null, d);
         for (positive at = 0; at < count; at++)
         {
-                crypto_siv_double(d);
+                crypto_cmac_double(d);
                 crypto_cmac(address_of key->mac, parts[at], lengths[at], null, t);
                 for (positive in = 0; in < 16; in++)
                         d[in] ^= t[in];
@@ -3495,7 +3474,7 @@ static fn crypto_siv_s2v(const crypto_siv_key address_to key,
                 crypto_cmac(address_of key->mac, text, text_length, d, v);
         else
         {
-                crypto_siv_double(d);
+                crypto_cmac_double(d);
                 memory_fill(t, 0, 16);
                 memory_copy(t, text, text_length);
                 t[text_length] = 0x80;
