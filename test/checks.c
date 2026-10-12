@@ -68140,6 +68140,30 @@ static fn crypto_floor_inverse(void)
               tried == 1200 && wrong == 0);
 }
 
+/* The AES S-box's field work over every byte: the linear squaring is the
+   multiply of a value by itself, and the inverse times the value is one for
+   each nonzero value and zero for zero. */
+static fn crypto_aes_field_exhaustive(void)
+{
+        positive squares = 0;
+        positive inverses = 0;
+
+        for (positive a = 0; a < 256; a++)
+        {
+                p8 value = (p8)a;
+                p8 inverse = crypto_aes_field_inverse(value);
+
+                squares += crypto_aes_field_square(value) ==
+                           crypto_aes_field_multiply(value, value);
+                inverses += a ? crypto_aes_field_multiply(value, inverse) == 1
+                              : inverse == 0;
+        }
+        check("crypto_aes_field_square is the byte times itself, and the S-box "
+              "inverse times the byte is one for every nonzero byte and zero "
+              "for zero (256 of 256 each)",
+              squares == 256 && inverses == 256);
+}
+
 /* AES-CMAC at the four lengths RFC 4493 gives (the key, the message and the
    tags are its), and the S2V's xorend: a CMAC with a block xored into the
    span's last sixteen bytes is the CMAC of a copy of the span with that block
@@ -76857,6 +76881,7 @@ b32 main(void)
         //      fold dns: new groups below this line
         //
         //      fold crypto: new groups below this line
+        net_group(crypto_aes_field_exhaustive);
         net_group(crypto_cmac_vectors);
         //
         //      fold tls-core: new groups below this line

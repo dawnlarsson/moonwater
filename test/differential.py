@@ -69431,12 +69431,13 @@ def harness_net_math_proof(argv):
     # Compile the production field multiply and S-box. The oracle uses the
     # polynomial definition and square-and-multiply rather than production's
     # fixed inverse chain. Every finite input is evaluated.
-    aes = src_slice(net, "static p8 crypto_aes_field_multiply(",
+    aes = src_slice(net, "static p8 crypto_aes_field_reduce(",
                     "/* Two authenticators compared")
     proof_c = r'''
 #include <stdint.h>
 #include <stdio.h>
 typedef uint8_t p8;
+typedef uint64_t p64;
 typedef unsigned long positive;
 ''' + aes + r'''
 static p8 reference_multiply(p8 a, p8 b) {
