@@ -2919,41 +2919,59 @@ static bool crypto_hkdf_expand(p8 address_to prk, p8 address_to info,
    through the cache.  Invert in GF(2^8) with a fixed addition chain, then
    apply the AES affine transform.  Every input follows the same operations
    and addresses. */
-static p8 crypto_aes_field_multiply(p8 left, p8 right)
+/* A carry-less product of two bytes, up to 14 bits, reduced mod x^8 + x^4 +
+   x^3 + x + 1 (0x1b below the eighth bit): the high part's reduction leaves
+   bits up to 10, so the pass runs twice. */
+static p8 crypto_aes_field_reduce(p64 product)
 {
-        p8 product = 0;
-        positive bit;
+        p64 high = product >> 8;
 
-        for (bit = 0; bit < 8; bit++)
-        {
-                p8 selected = (p8)(0 - (right & 1));
-                p8 high = left >> 7;
-
-                product ^= left & selected;
-                left = (p8)((left << 1) ^
-                            (0x1b & (p8)(0 - high)));
-                right >>= 1;
-        }
-
-        return product;
+        product = (product & 0xff) ^ high ^ high << 1 ^ high << 3 ^ high << 4;
+        high = product >> 8;
+        return (p8)((product & 0xff) ^ high ^ high << 1 ^ high << 3 ^ high << 4);
 }
 
-/* x^254, which is the inverse of x and 0 for 0: the addition chain both
-   S-boxes run, the same operations for every input. */
+static p8 crypto_aes_field_multiply(p8 left, p8 right)
+{
+        p64 product = 0;
+
+        //      One masked term per bit of left: eight independent words
+        //      rather than a chain through left, which is most of the cost.
+        for (positive bit = 0; bit < 8; bit++)
+                product ^= ((p64)right << bit) &
+                           (0 - (p64)((left >> bit) & 1));
+        return crypto_aes_field_reduce(product);
+}
+
+/* a squared: linear over GF(2), so it is the bits of a spread to the even
+   positions, reduced as a product is. No table, no branch. */
+static p8 crypto_aes_field_square(p8 value)
+{
+        p64 x = value;
+
+        x = (x | x << 4) & 0x0f0f;
+        x = (x | x << 2) & 0x3333;
+        x = (x | x << 1) & 0x5555;
+        return crypto_aes_field_reduce(x);
+}
+
+/* x^254, which is the inverse of x and 0 for 0. Itoh-Tsujii: x^(2^k - 1) is
+   built by squaring and multiplying as x^(2^j - 1) and x^(2^k - 1) combine,
+   which is four multiplies and seven squarings where the chain it replaces
+   was eleven multiplies; x^254 is the square of x^127. The same operations
+   for every input. */
 static p8 crypto_aes_field_inverse(p8 value)
 {
-        p8 x2 = crypto_aes_field_multiply(value, value);
-        p8 x3 = crypto_aes_field_multiply(x2, value);
-        p8 x6 = crypto_aes_field_multiply(x3, x3);
-        p8 x12 = crypto_aes_field_multiply(x6, x6);
-        p8 x15 = crypto_aes_field_multiply(x12, x3);
-        p8 x30 = crypto_aes_field_multiply(x15, x15);
-        p8 x60 = crypto_aes_field_multiply(x30, x30);
-        p8 x120 = crypto_aes_field_multiply(x60, x60);
-        p8 x240 = crypto_aes_field_multiply(x120, x120);
+        p8 x3 = crypto_aes_field_multiply(crypto_aes_field_square(value), value);
+        p8 x7 = crypto_aes_field_multiply(crypto_aes_field_square(x3), value);
+        p8 x63 = x7;
+        p8 x127;
 
-        return crypto_aes_field_multiply(
-            crypto_aes_field_multiply(x240, x12), x2);
+        for (positive i = 0; i < 3; i++)
+                x63 = crypto_aes_field_square(x63);
+        x63 = crypto_aes_field_multiply(x63, x7);
+        x127 = crypto_aes_field_multiply(crypto_aes_field_square(x63), value);
+        return crypto_aes_field_square(x127);
 }
 
 static p8 crypto_aes_substitute(p8 value)
