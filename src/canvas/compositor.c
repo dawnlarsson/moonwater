@@ -6411,7 +6411,10 @@ static long compositor_table_memfd(unsigned long bytes)
         The table and its doors, made new: whatever is at the paths is from a
         compositor whose session is over. The table is sparse, so its size is
         the most every window could draw and what it costs is the pages that
-        are drawn. Any program may open a window.
+        are drawn. The table is the compositor's memfd and the doors are
+        root's (WINDOWS_DOOR_MODE): a window is a program a desktop session
+        started, which is root, and a door the whole machine could write is a
+        door the whole machine could hold open against the row it names.
 */
 static int compositor_table(void)
 {
@@ -6475,8 +6478,8 @@ static int compositor_table(void)
                 {
                         windows_door_name((char *)name, row, wake);
                         compositor_call(syscall(unlinkat), (positive)AT_FDCWD, (positive)name, 0, 0, 0, 0);
-                        compositor_call(syscall(mknodat), (positive)AT_FDCWD, (positive)name, 0010666, 0, 0, 0);
-                        compositor_call(syscall(fchmodat), (positive)AT_FDCWD, (positive)name, 0666, 0, 0, 0);
+                        compositor_call(syscall(mknodat), (positive)AT_FDCWD, (positive)name, 0010000 | WINDOWS_DOOR_MODE, 0, 0, 0);
+                        compositor_call(syscall(fchmodat), (positive)AT_FDCWD, (positive)name, WINDOWS_DOOR_MODE, 0, 0, 0);
                         handle = (long)system_open_at(AT_FDCWD, name,
                                                       (wake ? FILE_READ_WRITE : FILE_READ) | O_NONBLOCK | O_CLOEXEC);
                         if (handle < 0)
