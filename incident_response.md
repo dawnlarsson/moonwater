@@ -207,6 +207,51 @@ The eight key hashes were taken from Go's fix
 (`golang/go@7f86f957633e`) and from Jackson's `impacted-intermediates.json`;
 they agree, and the scalars above reproduce them.
 
+### MW-2026-041: a machine could be named `port`, colliding with the `port` verb
+
+| | |
+|---|---|
+| Status | Fixed on the worktree branch, 2026-10-26; awaiting cherry-pick to main |
+| Class | Verb/name namespace collision; a peer name that shadows a command word |
+| Attacker | Operator error weaponized by confusion: `link port ...` meant for a peer named `port` instead moves this machine's own listener |
+| Reachable | src/waterlink/service.c `link_words`, used by `link_name_good` |
+
+**What happened.** `moonwater link port [N|auto]` became a verb in `b5ec7de8`
+(2026-10-06), but `port` was not added to `link_words`, the list of words
+`link_name_good` refuses as machine names. So `link add port KEY HOST`
+succeeded, and a machine called `port` could be linked. Afterwards
+`moonwater link port` (meant as "a terminal on the machine called port") is read
+as the port verb and prints this machine's listener port; `moonwater link port
+22360` (a fat-fingered peer command) is read as `link port 22360` and silently
+rebinds this machine's own Waterlink listener to UDP 22360 at the next
+`link on`. The other verb words (`on`, `off`, `pair`, `add`, `log`, …) are all
+refused as names; `port` was the one that slipped through when the verb was
+added, so the one reserved word a machine could still be called.
+
+No peer could exploit this against another machine — a peer name is chosen
+locally — but it is a real confused-deputy footgun: a name the operator picks
+for a peer turns a later `link port` from a command on that peer into a change
+to the local listener. The invariant the other verb words already keep (a
+machine is never called by a word link uses) was violated for exactly one word.
+
+**Reproduced.** Link lane, new row in the existing "a machine cannot be called
+WORD" loop: `moonwater link add port KEY` succeeds on the parent tree (the peer
+is stored) and the row `a machine cannot be called port` is RED; with `port`
+added to `link_words` the add is refused (`is not a name`) and the row is GREEN.
+
+**The fix.** `port` added to `link_words` in src/waterlink/service.c, one line,
+so `link_name_good` refuses it as it refuses every other verb word. A peer
+already saved under the name `port` from before the fix still reads (the stored
+record is not re-validated against the word list); `link remove port` drops it.
+
+**Tests that fail without the fix.** `waterlink-link` (`test/differential.py
+--harness waterlink_link`, run by `sh test/run link`), the "a machine cannot be
+called WORD" loop, `port` added to the word tuple: RED on the parent tree, GREEN
+after. Box run (`/home/dawn/sec-4`): parent tree 198 of 202, fixed 201 of 202.
+
+**Still open.** Nothing further; the three-letter and shorter codes are a
+separate space (`link_code_shaped`) and were never names.
+
 ## Reviews with no exposure found
 
 Disclosures read against the code on 2026-10-23, each with the check that was

@@ -217,6 +217,10 @@ attacker gets its invariants here once there is a lane that proves them.
   history on purpose: it works once, for five minutes, and is read off the other
   machine's screen; a link key is public. The tight tier refuses both argument
   forms; a terminal user at the default tier is told to use `-`.
+- **A machine is never called by a word `link` uses**, the `port` verb
+  included (`link_words`, `link_name_good`, MW-2026-041): a peer called `port`
+  would turn a later `link port N` from a command on that peer into a rebind of
+  this machine's own listener.
 - **OUT-D1, boot takes an install without asking** only when it is the disk
   the session started from (the settings an image boots with and the image on
   the disk carry the same random medium), or the only disk with this build and

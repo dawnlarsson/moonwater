@@ -75496,9 +75496,16 @@ def once_records(side):
             for at in range(0, len(data) - 127, 128)
             if structure.unpack_from("<I", data, at + 100)[0] & 1]
 
-for word in ("log", "leave", "pair", "run"):
+#       port is a verb (link port N), so a machine called port could never
+#       be reached by link port COMMAND, and link port 8080 meant for it
+#       moved this machine's listener instead (MW-2026-041).
+for word in ("log", "leave", "pair", "run", "port"):
     status, _, err = on("c", moon + " link add " + word + " " + keys["a"])
     say(status != 0 and b"is not a name" in err, "a machine cannot be called " + word)
+    #       Taken back where it was let in, so a record of a's key paired by
+    #       hand does not stand in the way of the pairing below.
+    if status == 0:
+        on("c", moon + " link remove " + word)
 for word in ("abcdefg", "u0u0u0", "abc", "", "a-b-c-d-e-f-g", "whoami", "reboot", "abcdef"):
     status, _, err = on("c", moon + " link box-a " + word, timeout=30)
     say(status != 0 and b"no machine is called box-a" in err,
