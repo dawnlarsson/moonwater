@@ -736,29 +736,40 @@ typedef struct
         b32 padding2;
 } host_record_lock;
 
+/* F_GETLK, F_SETLK or F_SETLKW over all of a file, asked again when a signal
+   interrupts it: what the kernel answered, and with owner whose lock stands
+   in the way (0 for nobody) once it answered well. */
+static bipolar host_lock_ask(bipolar handle, positive command, b32 address_to owner)
+{
+        host_record_lock lock = {.type = HOST_FILE_WRLCK};
+        bipolar asked;
+
+        do
+                asked = system_call_3(syscall(fcntl), (positive)handle, command,
+                                      (positive)address_of lock);
+        while (asked == -EINTR);
+        if (asked >= 0 && owner)
+                address_to owner = lock.type == HOST_FILE_UNLCK ? 0 : lock.pid;
+        return asked;
+}
+
 /* The file's handle, or the error, after command (F_GETLK, F_SETLK or
    F_SETLKW) over all of it; with owner, whose lock it is. The lock is held
    for as long as the handle is. */
 static bipolar host_lock_file(string_address path, positive command,
                               b32 address_to owner)
 {
-        host_record_lock lock = {.type = HOST_FILE_WRLCK};
         bipolar handle = host_lock_open(path);
         bipolar asked;
 
         if (handle < 0)
                 return handle;
-        do
-                asked = system_call_3(syscall(fcntl), (positive)handle, command,
-                                      (positive)address_of lock);
-        while (asked == -4);
+        asked = host_lock_ask(handle, command, owner);
         if (asked < 0)
         {
                 system_close(handle);
                 return asked;
         }
-        if (owner)
-                address_to owner = lock.type == HOST_FILE_UNLCK ? 0 : lock.pid;
         return handle;
 }
 
@@ -769,6 +780,24 @@ static b32 host_lock_owner(string_address path)
 
         if (handle >= 0)
                 system_close(handle);
+        return owner;
+}
+
+/* Who holds the lock, asked without making or writing its file: 0 for
+   nobody; known false for somebody who cannot open it (the lock files are
+   root's, 0600), who must not be told that nobody holds it. */
+static b32 host_lock_peek(string_address path, bool address_to known)
+{
+        b32 owner = 0;
+        bipolar handle = system_open_at(AT_FDCWD, path, FILE_READ | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+        bipolar asked;
+
+        *known = handle >= 0 || handle == -ENOENT;
+        if (handle < 0)
+                return 0;
+        asked = host_lock_ask(handle, HOST_FILE_GETLK, address_of owner);
+        system_close(handle);
+        *known = asked >= 0;
         return owner;
 }
 
@@ -16304,34 +16333,13 @@ static bool usb_kernel_says(usb_census address_to census, p8 address_to into, po
         somebody who cannot read the policy the mode is what the kernel's
         defaults show, and the rest of it is unknown.
 */
-/* Who holds the watcher's lock, asked without making or writing its file:
-   0 for nobody; known false for somebody who cannot open it (it is root's,
-   0600), who used to be told that no watcher ran. */
-static b32 usb_watcher_owner(bool address_to known)
-{
-        host_record_lock lock = {.type = HOST_FILE_WRLCK};
-        bipolar handle = system_open_at(AT_FDCWD, USB_WATCHER_PATH,
-                                        FILE_READ | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-        bipolar asked;
-
-        *known = handle >= 0 || handle == -ENOENT;
-        if (handle < 0)
-                return 0;
-        do
-                asked = system_call_3(syscall(fcntl), (positive)handle, HOST_FILE_GETLK, (positive)address_of lock);
-        while (asked == -EINTR);
-        system_close(handle);
-        *known = asked >= 0;
-        return asked < 0 || lock.type == HOST_FILE_UNLCK ? 0 : lock.pid;
-}
-
 static b32 usb_status(void)
 {
         static usb_census census;
         usb_policy policy;
         p8 line[USB_LOG_LINE];
         bool known;
-        b32 watcher = usb_watcher_owner(address_of known);
+        b32 watcher = host_lock_peek(USB_WATCHER_PATH, address_of known);
         bool locked;
 
         usb_policy_load(address_of policy);
