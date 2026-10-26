@@ -255,6 +255,12 @@ static string_address host_verb;
                 (b32)1; \
         })
 
+// A list kept in a file that has grown past what a command here reads whole, which it will not rewrite.
+static b32 host_refuse_long(string_address file)
+{
+        return host_refuse("%s is too long to change here\n", file);
+}
+
 static b32 host_fail(string_address what, bipolar error)
 {
         host_say(log_error, host_label "%s: %s\n", what, file_reason(error));
@@ -12059,7 +12065,7 @@ static b32 radio_wifi_enter(string_address ssid, string_address pass, bool wpa2)
         if (stored == -E2BIG)
                 return host_refuse("too many saved networks\n");
         if (stored == -EFBIG)
-                return host_refuse("%s is too long to change here\n", NET_WIFI_LIST);
+                return host_refuse_long(NET_WIFI_LIST);
         return_if(stored < 0, host_fail(NET_WIFI_LIST, stored));
         //      What the network taught the join stands while its password
         //      does; whether WPA2 is let through the tight tier is what
@@ -12198,7 +12204,7 @@ static b32 radio_wifi_forget(string_address ssid)
         if (cut)
         {
                 crypto_forget(networks, sizeof(networks));
-                return host_refuse("%s is too long to change here\n", NET_WIFI_LIST);
+                return host_refuse_long(NET_WIFI_LIST);
         }
         if (at == count)
         {
@@ -12575,7 +12581,7 @@ static b32 radio_bluetooth_edit(string_address identity, bool add)
         if (failed == 2)
                 return host_refuse("too many saved bluetooth devices\n");
         if (failed == 4)
-                return host_refuse("%s is too long to change here\n", NET_BLUETOOTH_LIST);
+                return host_refuse_long(NET_BLUETOOTH_LIST);
         return_if(failed, host_fail(NET_BLUETOOTH_LIST, failed));
         //      A name remembered is for a radio that is on to find it.
         failed = add && !off ? radio_bluetooth_power(true, true) : 0;
@@ -15514,16 +15520,11 @@ static b32 usb_policy_save(usb_policy address_to policy)
    all, is refused, since what it reads as is not the owner's policy: a verb
    that acted on it would let in what the rules past the cut hold, or write
    the policy over with what it says. */
-static b32 usb_policy_too_long(void)
-{
-        return host_refuse("%s is too long to change here\n", USB_POLICY);
-}
-
 static b32 usb_policy_whole(usb_policy address_to policy)
 {
         if (!policy->known)
                 return host_fail(USB_POLICY, policy->error);
-        return policy->cut ? usb_policy_too_long() : 0;
+        return policy->cut ? host_refuse_long(USB_POLICY) : 0;
 }
 
 /*
@@ -15854,7 +15855,7 @@ static b32 usb_lock_held(bool say, p8 how, usb_settle address_to settle)
 
         usb_policy_load(address_of policy);
         if (policy.cut)
-                return usb_policy_too_long();
+                return host_refuse_long(USB_POLICY);
         stay = policy.lock || how == USB_LOCK_CARRIED;
         usb_census_take(address_of census);
         //      Refused before anything is configured: at most each device no rule names is a rule more.
@@ -15965,7 +15966,7 @@ static b32 usb_unlock_now(void)
         if (policy.cut)
         {
                 radio_unlock(lock);
-                return usb_policy_too_long();
+                return host_refuse_long(USB_POLICY);
         }
         policy.lock = false;
         failed = usb_policy_save(address_of policy);
