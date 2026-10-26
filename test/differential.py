@@ -45143,6 +45143,17 @@ def harness_moonwater_cli(argv):
               "a FIFO at /etc/resolv.conf does not hold dns or status",
               repr((seen.get("dns"), seen.get("status"))))
 
+        # A FIFO at /etc/localtime, or at a bowl's, is not the zone's file and
+        # is replaced by it: the read that asks whether the file already says
+        # the same does not wait for a writer, so timezone answers.
+        lines, finished = session(
+            "rm -f /etc/localtime /bowls/one/etc/localtime; mkfifo /etc/localtime /bowls/one/etc/localtime\n" +
+            say("timezone se") + "echo '@@ zone'; timeout 5 head -c 4 /etc/localtime; echo; echo '@@end'\n")
+        seen = answers(lines)
+        check(finished and seen.get("timezone se", {}).get("status") == 0 and block("zone") == ["TZif"],
+              "a FIFO at /etc/localtime does not hold timezone, and is replaced by the zone",
+              repr((seen.get("timezone se"), block("zone"))))
+
         # What a saved network carries beside its password, in
         # /root/wifi.rules: the wpa2 word an add says, until an add without
         # it; what a join learnt (pmf, sae), while the password stays; and

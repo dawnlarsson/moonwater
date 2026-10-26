@@ -23122,7 +23122,7 @@ static positive clock_history_be(const p8 address_to at, positive bytes)
 static bool clock_history_load(string_address path, p8 address_to footer, positive footer_room)
 {
         bipolar handle = system_call_4(syscall(openat), AT_FDCWD, (positive)path,
-                                       O_RDONLY | O_CLOEXEC, 0);
+                                       O_RDONLY | O_NONBLOCK | O_CLOEXEC, 0);
         positive used = 0;
 
         clock_zone_epoch++;
@@ -23336,9 +23336,11 @@ static fn clock_tz_load_localtime(void)
         positive used = 0;
         positive line;
 
+        //      Nonblocking: a FIFO at the name held every program that asks
+        //      what time it is here, until somebody wrote to it.
         handle = system_call_4(syscall(openat), AT_FDCWD,
                                (positive)(string_address)CLOCK_LOCALTIME_PATH,
-                               O_RDONLY | O_CLOEXEC, 0);
+                               O_RDONLY | O_NONBLOCK | O_CLOEXEC, 0);
         if (handle < 0)
                 return;
         do
