@@ -22686,12 +22686,18 @@ static b32 security_switch(positive which, string_address word)
         return_if(!turn && !string_equals(word, security_switches[which].standard), host_usage());
         host_need_root();
         //      A word the tight tier takes no notice of, where it refuses
-        //      one, is not kept.
+        //      one, is not kept. host_refuse names one thing, so the switch
+        //      and where it stays are one name.
         if ((tight == SECURITY_TIGHT_SHUT && !turn) || (tight == SECURITY_TIGHT_HELD && turn))
-                return host_refuse("security %s stays %s: the tight tier has it so\n",
-                                   security_switches[which].word,
-                                   turn ? security_switches[which].standard
-                                        : security_switches[which].turned);
+        {
+                p8 stays[32];
+                p8 address_to next = string_copy_end(stays, security_switches[which].word);
+
+                next = string_copy_end(next, " stays ");
+                string_copy_end(next, turn ? security_switches[which].standard
+                                           : security_switches[which].turned);
+                return host_refuse("security %s: the tight tier has it so\n", stays);
+        }
         if (!host_acquire())
                 return 1;
         host_state_ready();
