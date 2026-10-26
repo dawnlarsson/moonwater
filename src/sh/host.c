@@ -546,6 +546,43 @@ static fn host_each_entry(string_address path, host_entry_visitor visit,
         file_walk_close(address_of walk);
 }
 
+typedef fn (*host_kernel_visitor)(string_address text, address_any context);
+
+/*
+        Each record the kernel log holds, read without waiting for more: a
+        record is "PRIORITY,SEQUENCE,TIME,FLAGS;TEXT", and visit gets the
+        text, cut at its newline. A read the kernel interrupted or a record
+        it overwrote before it was read is read again, and the first read
+        with nothing to give ends it. False when the log cannot be opened.
+*/
+static bool host_each_kernel_line(host_kernel_visitor visit, address_any context)
+{
+        p8 record[2048];
+        bipolar handle = system_open_at(AT_FDCWD, "/dev/kmsg", FILE_READ | O_NONBLOCK | O_CLOEXEC);
+
+        if (handle < 0)
+                return false;
+        for (;;)
+        {
+                bipolar got = system_read_once(handle, record, sizeof(record) - 1);
+                string_address text;
+
+                if (got == -EINTR || got == -EPIPE)
+                        continue;
+                if (got <= 0)
+                        break;
+                record[got] = end;
+                text = string_find(record, (string_address) ";");
+                if (!text)
+                        continue;
+                text++;
+                text[string_first_of_or_end(text, '\n') - text] = end;
+                visit(text, context);
+        }
+        system_close(handle);
+        return true;
+}
+
 /* A directory made, or left as it is when it is there already: the failure is
    the kernel's and a name that exists is none. With exact the mode is the one
    asked for whatever the umask. */
@@ -9727,59 +9764,45 @@ typedef struct
         p8 probe[16];
 } radio_said;
 
-static fn radio_kernel_said(string_address address, radio_said address_to said)
+typedef struct
 {
-        p8 record[2048];
+        radio_said address_to said;
         p8 load[96];
         p8 probe[96];
-        bipolar handle;
+} radio_kernel_search;
 
+static fn radio_kernel_visit(string_address text, address_any context)
+{
+        radio_kernel_search address_to search = (radio_kernel_search address_to)context;
+        radio_said address_to said = search->said;
+        string_address found = string_find(text, search->load);
+        positive at;
+
+        if (found)
+        {
+                found += string_length(search->load);
+                for (at = 0; found[at] && found[at] != ' ' && at + 1 < sizeof(said->firmware); at++)
+                        said->firmware[at] = found[at];
+                said->firmware[at] = end;
+                return;
+        }
+        found = string_find(text, search->probe);
+        if (found && (found = string_find(found, (string_address) "with error ")))
+                string_copy_bounded(said->probe, found + 11, sizeof(said->probe));
+}
+
+static fn radio_kernel_said(string_address address, radio_said address_to said)
+{
+        radio_kernel_search search;
+
+        search.said = said;
         said->firmware[0] = end;
         said->probe[0] = end;
-        radio_line(load, sizeof(load), address,
+        radio_line(search.load, sizeof(search.load), address,
                    (string_address) ": Direct firmware load for ", null, null, null);
-        radio_line(probe, sizeof(probe), address,
+        radio_line(search.probe, sizeof(search.probe), address,
                    (string_address) ": probe with driver ", null, null, null);
-        handle = system_open_at(AT_FDCWD, "/dev/kmsg", FILE_READ | O_NONBLOCK | O_CLOEXEC);
-        if (handle < 0)
-                return;
-
-        for (;;)
-        {
-                bipolar got = system_read_once(handle, record, sizeof(record) - 1);
-                string_address text;
-                string_address found;
-                positive at;
-
-                // Interrupted, or a record overwritten before it was read.
-                if (got == -4 || got == -32)
-                        continue;
-                if (got <= 0)
-                        break;
-                record[got] = end;
-                text = string_find(record, (string_address) ";");
-                if (!text)
-                        continue;
-                text++;
-                at = (positive)(string_first_of_or_end(text, '\n') - text);
-                text[at] = end;
-
-                found = string_find(text, load);
-                if (found)
-                {
-                        found += string_length(load);
-                        for (at = 0; found[at] && found[at] != ' ' &&
-                                     at + 1 < sizeof(said->firmware);
-                             at++)
-                                said->firmware[at] = found[at];
-                        said->firmware[at] = end;
-                        continue;
-                }
-                found = string_find(text, probe);
-                if (found && (found = string_find(found, (string_address) "with error ")))
-                        string_copy_bounded(said->probe, found + 11, sizeof(said->probe));
-        }
-        system_close(handle);
+        host_each_kernel_line(radio_kernel_visit, address_of search);
 }
 
 /* Where request_firmware looks, in its order, as the file or its .zst/.xz. */
@@ -13878,6 +13901,26 @@ static fn tune_suspend_failure(positive failures)
                  (string_address)device, (string_address)step, (b32)errno_value);
 }
 
+typedef struct
+{
+        p8 ring[TUNE_LOG_LINES][TUNE_LOG_WIDTH];
+        positive count;
+} tune_kernel_ring;
+
+static fn tune_kernel_visit(string_address line, address_any context)
+{
+        static const string_address wanted[] = {
+            (string_address) "moonwater canvas", (string_address) "PM:", (string_address) "amdgpu",
+            (string_address) "drm", (string_address) "backlight"};
+        tune_kernel_ring address_to kept = (tune_kernel_ring address_to)context;
+        bool keep = false;
+
+        for (positive at = 0; at < sizeof(wanted) / sizeof(wanted[0]); at++)
+                keep |= string_find(line, wanted[at]) != null;
+        if (keep)
+                string_copy_bounded(kept->ring[kept->count++ % TUNE_LOG_LINES], line, TUNE_LOG_WIDTH);
+}
+
 /*
         The last kernel lines about the card, the suspend and Canvas, put after
         the wake in /root/sleep.log: the next report from a machine whose
@@ -13886,43 +13929,15 @@ static fn tune_suspend_failure(positive failures)
 */
 static fn tune_kernel_lines(p8 address_to text)
 {
-        static const string_address wanted[] = {
-            (string_address) "moonwater canvas", (string_address) "PM:", (string_address) "amdgpu",
-            (string_address) "drm", (string_address) "backlight"};
-        p8 record[2048];
-        p8 ring[TUNE_LOG_LINES][TUNE_LOG_WIDTH];
-        positive count = 0;
-        bipolar handle = system_open_at(AT_FDCWD, "/dev/kmsg", FILE_READ | O_NONBLOCK | O_CLOEXEC);
+        tune_kernel_ring kept;
 
-        if (handle < 0)
+        kept.count = 0;
+        if (!host_each_kernel_line(tune_kernel_visit, address_of kept))
                 return;
-        for (;;)
-        {
-                bipolar got = system_read_once(handle, record, sizeof(record) - 1);
-                string_address line;
-                bool keep = false;
-
-                // Interrupted, or a record overwritten before it was read.
-                if (got == -EINTR || got == -EPIPE)
-                        continue;
-                if (got <= 0)
-                        break;
-                record[got] = end;
-                line = string_find(record, (string_address) ";");
-                if (!line)
-                        continue;
-                line++;
-                ((p8 address_to)line)[string_first_of_or_end(line, '\n') - line] = end;
-                for (positive at = 0; at < sizeof(wanted) / sizeof(wanted[0]); at++)
-                        keep |= string_find(line, wanted[at]) != null;
-                if (keep)
-                        string_copy_bounded(ring[count++ % TUNE_LOG_LINES], line, TUNE_LOG_WIDTH);
-        }
-        system_close((positive)handle);
         string_append_bounded(text, "kernel log lines:\n", TUNE_LOG_ROOM);
-        for (positive at = count > TUNE_LOG_LINES ? count - TUNE_LOG_LINES : 0; at < count; at++)
+        for (positive at = kept.count > TUNE_LOG_LINES ? kept.count - TUNE_LOG_LINES : 0; at < kept.count; at++)
         {
-                string_append_bounded(text, (string_address)ring[at % TUNE_LOG_LINES], TUNE_LOG_ROOM);
+                string_append_bounded(text, (string_address)kept.ring[at % TUNE_LOG_LINES], TUNE_LOG_ROOM);
                 string_append_bounded(text, "\n", TUNE_LOG_ROOM);
         }
 }
