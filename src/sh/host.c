@@ -1035,6 +1035,18 @@ static string_address host_disk_word(string_address word)
         return string_has_prefix(word, "/dev/") ? word + 5 : word;
 }
 
+/* A block device's node, and its directory under /sys/class/block, from its
+   name: false when the path does not fit in room. */
+static bool host_device_path(p8 address_to into, positive room, string_address name)
+{
+        return host_join(into, room, "/dev/", name);
+}
+
+static bool host_block_sysfs(p8 address_to into, positive room, string_address name)
+{
+        return host_join(into, room, "/sys/class/block/", name);
+}
+
 /* Whether a block device's sysfs attribute (/ro, /removable) reads 1. */
 static bool host_block_flag(string_address sysfs, string_address attribute)
 {
@@ -1055,7 +1067,7 @@ static bool host_parent(string_address name, p8 address_to into, positive room)
         positive before;
 
         if (!host_name_valid(name) ||
-            !host_join(sysfs, sizeof(sysfs), "/sys/class/block/", name) ||
+            !host_block_sysfs(sysfs, sizeof(sysfs), name) ||
             !host_join(partition, sizeof(partition), sysfs, "/partition"))
                 return false;
 
@@ -1100,7 +1112,7 @@ static bool host_census_visit(storage_identity address_to identity,
         host_census address_to census = (host_census address_to)opaque;
         bool system = string_equals(identity->partlabel, HOST_SYSTEM_NAME);
         bool data = string_equals(identity->partlabel, HOST_DATA_NAME);
-        string_address name = identity->path + sizeof("/dev/") - 1;
+        string_address name = host_disk_word(identity->path);
         p8 parent[HOST_NAME_ROOM];
         host_install address_to install = null;
 
@@ -1519,7 +1531,7 @@ static bipolar host_mount(string_address name, string_address target,
         p8 device[HOST_NAME_ROOM + 8];
         bipolar made;
 
-        if (!host_join(device, sizeof(device), "/dev/", name))
+        if (!host_device_path(device, sizeof(device), name))
                 return -ERROR_INVALID;
 
         host_state_ready();
@@ -1659,7 +1671,7 @@ static bool host_medium_visit(storage_identity address_to identity,
                               address_any opaque)
 {
         host_medium_search address_to search = (host_medium_search address_to)opaque;
-        string_address name = identity->path + sizeof("/dev/") - 1;
+        string_address name = host_disk_word(identity->path);
         p8 parent[HOST_NAME_ROOM];
         p8 path[HOST_PATH_ROOM];
         p8 build[HOST_BUILD_ROOM];
@@ -1866,7 +1878,7 @@ static bool host_image_on_disk(string_address name, string_address system,
         bipolar handle;
         bool alike = false;
 
-        if (!host_unmount(system) || !host_join(device, sizeof(device), "/dev/", name))
+        if (!host_unmount(system) || !host_device_path(device, sizeof(device), name))
                 return false;
 
         handle = system_open_at(AT_FDCWD, device, FILE_READ | O_CLOEXEC);
@@ -2349,7 +2361,7 @@ static bool host_disk_external(string_address disk)
         string_address devices;
 
         if (!host_name_valid(disk) ||
-            !host_join(sysfs, sizeof(sysfs), "/sys/class/block/", disk) ||
+            !host_block_sysfs(sysfs, sizeof(sysfs), disk) ||
             file_link_text(sysfs, link, sizeof(link)) <= 0 ||
             host_link_external(link))
                 return true;
@@ -2971,7 +2983,7 @@ static fn host_install_abandon(host_install address_to target)
         host_unmount(HOST_MEDIUM);
 
         if (host_install_refresh(target) &&
-            host_join(device, sizeof(device), "/dev/", target->disk))
+            host_device_path(device, sizeof(device), target->disk))
                 handle = system_open_at(AT_FDCWD, device,
                                         FILE_READ_WRITE | FILE_EXCLUSIVE | O_CLOEXEC);
 
@@ -3052,7 +3064,7 @@ static b32 host_install_locked(string_address asked, bool removable, bool said_y
         bipolar failed;
 
         if (!host_name_valid(name) ||
-            !host_join(sysfs, sizeof(sysfs), "/sys/class/block/", name) ||
+            !host_block_sysfs(sysfs, sizeof(sysfs), name) ||
             system_access_at(AT_FDCWD, sysfs, 0) < 0)
                 return host_refuse("there is no disk called %s\n", name);
 
@@ -3105,7 +3117,7 @@ static b32 host_install_locked(string_address asked, bool removable, bool said_y
                 return 1;
         }
 
-        host_join(device, sizeof(device), "/dev/", name);
+        host_device_path(device, sizeof(device), name);
 
         /*
                 Pin the destructive target before describing it or asking for
@@ -4067,7 +4079,7 @@ static bool host_settings_visit(storage_identity address_to identity,
         host_settings_look look;
 
         look.search = (host_settings_search address_to)opaque;
-        look.name = identity->path + sizeof("/dev/") - 1;
+        look.name = host_disk_word(identity->path);
         look.partuuid = identity->partuuid_length ? (string_address)identity->partuuid
                                                   : (string_address) "";
 
@@ -4244,8 +4256,8 @@ static string_address host_settings_write(string_address name, string_address pa
         bipolar handle;
         b32 newest;
 
-        if (!host_join(device, sizeof(device), "/dev/", name) ||
-            !host_join(path, sizeof(path), "/sys/class/block/", name))
+        if (!host_device_path(device, sizeof(device), name) ||
+            !host_block_sysfs(path, sizeof(path), name))
                 return "has a name too long to write";
 
         if (host_block_flag(path, "/ro"))
