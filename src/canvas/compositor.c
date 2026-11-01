@@ -2557,6 +2557,7 @@ static struct
         int repeat_own[COMPOSITOR_INPUTS][2], repeat_now[COMPOSITOR_INPUTS][2]; // delay, period: as it was, as it is
         int repeat_kept, repeat_delay, repeat_rate; // bit 1 delay, bit 2 rate kept; the delay in ms, the rate a second (0 off)
         int sensitivity, flat; // percent of the gain (0 is 100); one to one, with no curve
+        int natural;           // `moonwater mouse natural on`: a wheel's and a touchpad's turns are reversed, as they are read
         int layout_given; // -l named one, and the settings are not looked at
         unsigned long painted; // pixels composed, all frames
         positive period, presented; // a frame in nanoseconds, and when the last one went out
@@ -6363,6 +6364,7 @@ static void compositor_taskbar_settings_read(void)
 }
 
 static void compositor_touch_settings_read(void);
+static void compositor_natural_settings_read(void);
 
 // Read when the compositor starts and again when a file of them is written.
 static void compositor_input_settings_read(void)
@@ -6376,6 +6378,7 @@ static void compositor_input_settings_read(void)
         compositor_input_settings_set(words[0], words[1], words[2], words[3], words[4], words[5]);
         compositor_taskbar_settings_read();
         compositor_touch_settings_read();
+        compositor_natural_settings_read();
 }
 
 _Static_assert(COMPOSITOR_INPUTS == WINDOWS_INPUTS, "an input slot is a row of the table's");
@@ -9165,6 +9168,11 @@ static void compositor_wheel(int v120, int horizontal)
 {
         int row = compositor.grab;
 
+        // Natural scrolling: the turn is reversed here, once, for every window and the kit alike. A touch screen's
+        // fingers are not a wheel and are not reversed.
+        if (compositor.natural && !compositor.touching)
+                v120 = -v120;
+
         // A motion read with the wheel in one batch has moved the pointer and not yet kept it on a screen (that is
         // done when the batch is over): kept first, as before a button, or a flick past the edge sends the wheel to
         // no window, or to one in the room beside a shorter screen.
@@ -9377,6 +9385,17 @@ static void compositor_spots_compose(const struct compositor_target *t, const st
 
 // `moonwater canvas touch`, read with the other settings the compositor takes at once: on (the row's standard, nothing
 // kept or a file that says default) or off, which takes every mark away.
+// `moonwater mouse natural`, read with the input settings: on reverses a wheel and a touchpad, and off (the standard) is as it was.
+static void compositor_natural_settings_read(void)
+{
+        char word[16];
+        long value;
+
+        compositor_word(SETTING_NATURAL_PATH, word, sizeof(word));
+        compositor_setting_kept(SETTING_NATURAL_PATH, word, &value);
+        compositor.natural = value == 0;
+}
+
 static void compositor_touch_settings_read(void)
 {
         char word[16];

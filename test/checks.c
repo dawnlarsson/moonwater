@@ -117257,6 +117257,16 @@ static void check_compositor_wheel(void)
               table->wheel_x == 10 && table->wheel_y == 10 && table->input_wheel_last[0] == 0);
     table->event_tail[1] = table->event_head[1];
 
+    /* Natural scrolling (`moonwater mouse natural on`): the window is told the turn reversed, a wheel's notch and a sideways one alike. */
+    compositor.natural = 1;
+    compositor.hires[0] = 1;
+    wheel_notch(1);
+    compositor_input_read(0);
+    sum = wheel_unread(1, &events, &last);
+    check("natural scrolling: a wheel's notch is told to the window as the other way", sum == -120 && events == 1);
+    compositor.natural = 0;
+    table->event_tail[1] = table->event_head[1];
+
     /* One whose notches are all it says, and one that says eighths of a notch. */
     compositor.hires[0] = 0;
     wheel_feed(COMPOSITOR_EV_REL, COMPOSITOR_REL_WHEEL, -1);

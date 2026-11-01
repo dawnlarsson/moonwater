@@ -80,6 +80,7 @@
 #define SETTING_REPEAT_RATE_PATH "/root/keyboard.repeat.rate"
 #define SETTING_SENSITIVITY_PATH "/root/mouse.sensitivity"
 #define SETTING_ACCELERATION_PATH "/root/mouse.acceleration"
+#define SETTING_NATURAL_PATH "/root/mouse.natural"
 #define SETTING_TASKBAR_POSITION_PATH "/root/taskbar.position"
 #define SETTING_TASKBAR_DISPLAY_PATH "/root/taskbar.display"
 #define SETTING_TASKBAR_TEXT_PATH "/root/taskbar.text"
@@ -257,6 +258,11 @@ static const struct settings_row settings_rows[] = {
     SETTING_PLAIN_ROW(null, "Mouse acceleration", SETTINGS_SWITCH, 0, ("mouse", "acceleration"), "acceleration ", null,
                       .live = SETTING_LIVE_COMPOSITOR, .path = SETTING_ACCELERATION_PATH, .standard = "on",
                       .usage = "mouse acceleration [on|off]", .help = "the pointer outruns a fast hand; off is one to one [on]"),
+    //  Read at input, where a wheel's turn and a touchpad's two fingers are made, so every window and the kit see the reversal.
+    SETTING_PLAIN_ROW("Mouse", "Natural scrolling", SETTINGS_SWITCH, 0, ("mouse", "natural"), "natural ", null,
+                      .live = SETTING_LIVE_COMPOSITOR, .path = SETTING_NATURAL_PATH, .standard = "off",
+                      .usage = "mouse natural [on|off]",
+                      .help = "a wheel and a touchpad scroll the way the fingers move: the turn is reversed [off]"),
     SETTING_PLAIN_ROW("Taskbar", "Taskbar position", SETTINGS_CHOICE, 0, ("taskbar", "position"), "position ", "bottom top left right",
                       .live = SETTING_LIVE_COMPOSITOR, .path = SETTING_TASKBAR_POSITION_PATH, .standard = "bottom", .reset = "bottom",
                       .need = "how Canvas draws", .refusal = "taskbar position is bottom, top, left or right, not %s\n",
