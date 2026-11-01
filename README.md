@@ -63,6 +63,7 @@ moonwater debug                        what the desktop is doing and why (root):
 moonwater name [NEW|random]            what this machine is called, like space-wizard
 moonwater about                        this Moonwater build, the kernel it runs and the machine's name
 moonwater keyboard [LAYOUT|list|xkb]   us uk gb de se sv no nb dk fi fr es it [us]
+moonwater keyboard compose [off|right-alt|menu]  the key that starts a sequence: ' a is a with an acute; right-alt takes the AltGr key, menu is the menu key [off]
 moonwater keyboard repeat delay [MS|default]  how long a key is held before it repeats, 100 to 2000 ms [250]
 moonwater keyboard repeat rate [PER-SECOND|off|default]  repeats a second of a held key, 1 to 100, or none [30]
 moonwater timezone [ZONE|list]         IANA name, country, +1 or POSIX; manual

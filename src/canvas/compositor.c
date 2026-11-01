@@ -1180,6 +1180,9 @@ struct compositor_keymap
         unsigned char caps;      // Caps Lock is on
         unsigned short dead;     // the accent that waits for a letter, or 0
         unsigned int hidden[4];  // keys whose press was taken and so whose release is
+        unsigned char compose_code; // the Compose key (`moonwater keyboard compose`), or 0 for none
+        unsigned char composing;    // the Compose key was pressed: the keys after it are a sequence
+        unsigned int composed;      // the first key of the sequence, or 0 while none is typed
 };
 
 // A layout by name, or -1; the name it is kept under is what asked for it.
@@ -1262,6 +1265,85 @@ static unsigned int compositor_keymap_compose(unsigned int accent, unsigned int 
 }
 
 /*
+        The Compose key's sequences of two keys that are not an accent on a letter, in either order, and what they make
+        (Latin-1). An accent is the mark a key types (' ` " ^ ~) or the one a dead key gives, and makes what
+        compositor_composed says it makes on the letter after it; these are the rest, and the list stays short.
+*/
+static const struct
+{
+        unsigned char first, second;
+        unsigned char made;
+} compositor_compose_pairs[] = {
+    {'s', 's', 0xDF}, {'o', '/', 0xF8}, {'O', '/', 0xD8}, {'a', 'e', 0xE6}, {'A', 'E', 0xC6}, {'c', ',', 0xE7},
+    {'C', ',', 0xC7}, {'(', 'c', 0xA9}, {'(', 'r', 0xAE}, {'<', '<', 0xAB}, {'>', '>', 0xBB}, {'!', '!', 0xA1},
+    {'?', '?', 0xBF}, {'+', '-', 0xB1}, {'1', '2', 0xBD},
+};
+
+// The accent a key types in a sequence, or 0 when it is none: the ASCII mark or the Latin-1 one a dead key gives.
+static unsigned int compositor_compose_accent(unsigned int c)
+{
+        switch (c)
+        {
+        case '\'':
+        case CK_ACUTE: return CK_ACUTE;
+        case CK_GRAVE: return CK_GRAVE;
+        case '"':
+        case CK_DIAERESIS: return CK_DIAERESIS;
+        case CK_CIRCUMFLEX: return CK_CIRCUMFLEX;
+        case CK_TILDE: return CK_TILDE;
+        }
+        return 0;
+}
+
+// What two keys of a Compose sequence make, in either order, or 0 when they make nothing.
+static unsigned int compositor_compose_pair(unsigned int first, unsigned int second)
+{
+        unsigned int accent = compositor_compose_accent(first), made = 0;
+
+        if (accent)
+                made = compositor_keymap_compose(accent, second);
+        else if ((accent = compositor_compose_accent(second)) != 0)
+                made = compositor_keymap_compose(accent, first);
+        for (unsigned int at = 0; !made && at < sizeof(compositor_compose_pairs) / sizeof(compositor_compose_pairs[0]); at++)
+                if ((compositor_compose_pairs[at].first == first && compositor_compose_pairs[at].second == second) ||
+                    (compositor_compose_pairs[at].first == second && compositor_compose_pairs[at].second == first))
+                        made = compositor_compose_pairs[at].made;
+        return made;
+}
+
+/*
+        A key typed while the Compose key is waiting: the first character is kept, and the second makes what the pair
+        makes, or nothing. A key that is no character ends the sequence and is not typed, and so does a pair that makes
+        nothing. The key is taken either way, and its release with it, except for the one that makes the character.
+*/
+static int compositor_compose_key(struct compositor_keymap *map, unsigned int code, unsigned int c, unsigned int bit,
+                                  unsigned int out[2])
+{
+        unsigned int made;
+
+        c &= ~CK_DEAD;
+        map->hidden[code >> 5] |= bit;
+        if (c < ' ' || c == 127)
+        {
+                map->composing = 0;
+                return -1;
+        }
+        if (!map->composed)
+        {
+                map->composed = c;
+                return -1;
+        }
+        made = compositor_compose_pair(map->composed, c);
+        map->composing = 0;
+        map->composed = 0;
+        if (!made)
+                return -1;
+        map->hidden[code >> 5] &= ~bit;
+        out[0] = made;
+        return 1;
+}
+
+/*
         A key went down (value 1), repeated (2) or came up (0), with these
         modifiers held. What comes back is how many characters it makes, which
         go out one event each: none for a key that means nothing, a release
@@ -1299,9 +1381,19 @@ static int compositor_keymap_event(struct compositor_keymap *map, unsigned int c
                 return 0;
         }
 
+        if (map->compose_code && code == map->compose_code && value == 1)
+        {
+                map->hidden[code >> 5] |= bit;
+                map->composing = 1;
+                map->composed = 0;
+                return -1;
+        }
+
         c = compositor_keymap_character(map, code, modifiers);
         if (!c)
                 return 0;
+        if (map->composing)
+                return compositor_compose_key(map, code, c, bit, out);
 
         if (c & CK_DEAD)
         {
@@ -6017,6 +6109,24 @@ static void compositor_layout_read(void)
         }
 }
 
+/*
+        `moonwater keyboard compose`, read with the layout: the key that starts a sequence, which is none (off), the right
+        Alt (whose AltGr is then none) or the menu key. Read again with the layout whenever a keyboard file is written.
+*/
+static void compositor_compose_read(void)
+{
+        char word[16];
+        unsigned int code = 0;
+
+        compositor_word(SETTING_COMPOSE_PATH, word, sizeof(word));
+        if (string_equals((string_address)word, (string_address) "right-alt"))
+                code = 100; // KEY_RIGHTALT
+        else if (string_equals((string_address)word, (string_address) "menu"))
+                code = 127; // KEY_COMPOSE
+        compositor.keymap.compose_code = (unsigned char)code;
+        compositor.keymap.composing = 0;
+}
+
 // A file's text, as far as room holds it, newlines and all: "" when the file is not there.
 static void compositor_text(const char *path, char *text, unsigned int room)
 {
@@ -6379,6 +6489,7 @@ static void compositor_input_settings_read(void)
         compositor_taskbar_settings_read();
         compositor_touch_settings_read();
         compositor_natural_settings_read();
+        compositor_compose_read();
 }
 
 _Static_assert(COMPOSITOR_INPUTS == WINDOWS_INPUTS, "an input slot is a row of the table's");

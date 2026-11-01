@@ -135574,6 +135574,40 @@ static void check_compositor_keymap(void) {
     ck_ok(compositor_held_bit(30)==0&&compositor_held_flags(0)==0);
 }
 
+/* The Compose key (`moonwater keyboard compose`): the key starts a sequence, two keys make a letter (an accent and the
+   letter it goes on, or a pair of the table, in either order), a key that is no character ends it, a pair that makes
+   nothing types nothing, and with the key off the key is no key of ours at all. */
+static void check_compose_key(void) {
+    struct compositor_keymap m;
+    unsigned out[2] = {0, 0};
+
+    memory_zero(&m, sizeof(m));
+    ck_ok(ck_press(&m, 127, 0, out) == 0 && !m.composing && !m.dead);
+    m.compose_code = 127;
+    ck_ok(ck_press(&m, 127, 0, out) == -1 && m.composing);
+    ck_ok(ck_press(&m, 40, 0, out) == -1 && m.composed == '\'');
+    ck_ok(ck_press(&m, 30, 0, out) == 1 && out[0] == 0xE1 && !m.composing && !m.composed);
+    ck_ok(ck_press(&m, 127, 0, out) == -1 && ck_press(&m, 24, 0, out) == -1 && ck_press(&m, 53, 0, out) == 1 && out[0] == 0xF8);
+    ck_ok(ck_press(&m, 127, 0, out) == -1 && ck_press(&m, 31, 0, out) == -1 && ck_press(&m, 31, 0, out) == 1 && out[0] == 0xDF);
+    ck_ok(ck_press(&m, 127, 0, out) == -1 && ck_press(&m, 53, 0, out) == -1 && ck_press(&m, 24, 0, out) == 1 && out[0] == 0xF8);
+    ck_ok(ck_press(&m, 127, 0, out) == -1 && ck_press(&m, 40, 0, out) == -1 && ck_press(&m, 30, 0, out) == 1 && out[0] == 0xE1);
+    /* A pair that makes nothing types nothing, and the letter after it is typed alone. */
+    ck_ok(ck_press(&m, 127, 0, out) == -1 && ck_press(&m, 40, 0, out) == -1 && ck_press(&m, 16, 0, out) == -1 && !m.composing);
+    ck_ok(ck_press(&m, 30, 0, out) == 1 && out[0] == 'a');
+    /* A control key ends the sequence, and is not typed. */
+    ck_ok(ck_press(&m, 127, 0, out) == -1 && ck_press(&m, 40, 0, out) == -1 && ck_press(&m, 1, 0, out) == -1 && !m.composing);
+    ck_ok(ck_press(&m, 30, 0, out) == 1 && out[0] == 'a');
+    /* ! ! is the pair of the table, the two keys being the one with shift. */
+    ck_ok(ck_press(&m, 127, 0, out) == -1 && ck_press(&m, 2, KEY_SHIFT, out) == -1 && ck_press(&m, 2, KEY_SHIFT, out) == 1 && out[0] == 0xA1);
+    /* Off, the key is no key of ours: it types nothing and starts nothing. */
+    m.compose_code = 0;
+    ck_ok(ck_press(&m, 127, 0, out) == 0 && !m.composing);
+    /* The right Alt key, as the Compose key, is taken and starts a sequence like the menu key does. */
+    m.compose_code = 100;
+    ck_ok(ck_press(&m, 100, 0, out) == -1 && m.composing);
+    ck_ok(ck_press(&m, 40, 0, out) == -1 && ck_press(&m, 30, 0, out) == 1 && out[0] == 0xE1);
+}
+
 /* What a hand means: the gain of a mouse's speed (the kernel desktop's curve,
    one to one below a count a millisecond and two and a half times above
    eight), a count turned into pixels without losing its fraction, a tablet's
@@ -136153,6 +136187,7 @@ int main(void) {
     check_compositor_gs1();
     check_compositor_title_length();
     check_compositor_keymap();
+    check_compose_key();
     check_compositor_pointer();
     check_compositor_outputs();
     check_compositor_scene();
