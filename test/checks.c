@@ -121639,6 +121639,61 @@ static fn check_battery(void)
               settings_battery((string_address)"BATX", value, SETTINGS_VALUE) == SETTINGS_READ &&
                   string_equals((string_address)value, (string_address)"30%, Not charging"));
         check("battery: none is not a battery", !battery_read((string_address)"none", &state) && !state.present);
+
+        //      The time left: energy over power while discharging, charge over current with no energy, and none when charging,
+        //      when the draw is none, or when no reading gives it. The row says it after the state, and says nothing when not.
+        if (!battery_fresh(root))
+                {
+                        fresh_failed();
+                        return;
+                }
+        battery_put(root, "BAT0", "/type", "Battery\n");
+        battery_put(root, "BAT0", "/present", "1\n");
+        battery_put(root, "BAT0", "/energy_now", "40000000\n");
+        battery_put(root, "BAT0", "/energy_full", "50000000\n");
+        battery_put(root, "BAT0", "/power_now", "12000000\n");
+        battery_put(root, "BAT0", "/status", "Discharging\n");
+        battery_root = (string_address)root;
+        found = battery_read("BAT0", &state);
+        check("battery time: 40 Wh at 12 W is 200 minutes, and the percent is 80", found && state.minutes == 200 && state.percent == 80);
+        check("settings: the Battery row says the time left after the state, 3 h 20 min",
+              settings_read(&settings_rows[battery_row], "", 0, value, SETTINGS_VALUE, false) == SETTINGS_READ &&
+                  string_equals((string_address)value, (string_address)"80%, Discharging, 3 h 20 min remaining"));
+        battery_put(root, "BAT0", "/status", "Charging\n");
+        found = battery_read("BAT0", &state);
+        check("battery time: none while charging, and the row says none", found && state.minutes == -1 &&
+              settings_read(&settings_rows[battery_row], "", 0, value, SETTINGS_VALUE, false) == SETTINGS_READ &&
+              string_equals((string_address)value, (string_address)"80%, Charging"));
+        battery_put(root, "BAT0", "/status", "Discharging\n");
+        battery_put(root, "BAT0", "/power_now", "0\n");
+        found = battery_read("BAT0", &state);
+        check("battery time: a draw of none is no time", found && state.minutes == -1);
+        battery_put(root, "BAT0", "/power_now", "\n");
+        found = battery_read("BAT0", &state);
+        check("battery time: an unreadable power is no power, and the energy alone gives no time", found && state.minutes == -1);
+        battery_clear(root);
+        if (!battery_fresh(root))
+                {
+                        fresh_failed();
+                        return;
+                }
+        battery_put(root, "BAT0", "/type", "Battery\n");
+        battery_put(root, "BAT0", "/present", "1\n");
+        battery_put(root, "BAT0", "/charge_now", "2000000\n");
+        battery_put(root, "BAT0", "/current_now", "1000000\n");
+        battery_put(root, "BAT0", "/status", "Discharging\n");
+        battery_root = (string_address)root;
+        found = battery_read("BAT0", &state);
+        check("battery time: with no energy, charge over current is the time, 120 minutes", found && state.minutes == 120);
+        battery_remaining(45, value, sizeof(value));
+        check("battery time: 45 minutes is 45 min remaining", string_equals((string_address)value, (string_address)"45 min remaining"));
+        battery_remaining(120, value, sizeof(value));
+        check("battery time: two hours is 2 h remaining", string_equals((string_address)value, (string_address)"2 h remaining"));
+        battery_remaining(200, value, sizeof(value));
+        check("battery time: 200 minutes is 3 h 20 min remaining", string_equals((string_address)value, (string_address)"3 h 20 min remaining"));
+        battery_remaining(0, value, sizeof(value));
+        check("battery time: less than a minute is under 1 min remaining", string_equals((string_address)value, (string_address)"under 1 min remaining"));
+        battery_clear(root);
         {
                 int picker = settings_row_named("Battery shown");
                 char pick[SETTINGS_VALUE], word[SETTINGS_VALUE];

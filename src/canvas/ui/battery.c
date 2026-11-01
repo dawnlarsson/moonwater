@@ -40,6 +40,7 @@ struct battery_state
         b32 present;             // the battery's present file reads 1
         int percent;             // 0 to 100, or -1 when no reading gives one
         unsigned int charging;   // enum battery_charging
+        long minutes;            // what the charge lasts at the draw, when discharging and the readings give it; else -1
         char name[BATTERY_NAME]; // the directory name it was read under
 };
 
@@ -158,18 +159,69 @@ static unsigned int battery_status(string_address name)
         return BATTERY_UNKNOWN;
 }
 
-// A battery's state, under its name: a battery that is not present has no percent and no charging state.
+/*
+        Minutes the charge lasts at the draw, the way the kernel reports it: energy over power (both micro), else charge
+        over current. Only while discharging, and only from readings that are there with a draw above none: anything
+        else is no time at all, never a guess.
+*/
+static long battery_minutes(string_address name, unsigned int charging)
+{
+        positive now, draw;
+
+        if (charging != BATTERY_DISCHARGING)
+                return -1;
+        if (battery_number(name, "/energy_now", &now) && battery_number(name, "/power_now", &draw) && draw)
+                return (long)((unsigned long long)now * 60 / draw);
+        if (battery_number(name, "/charge_now", &now) && battery_number(name, "/current_now", &draw) && draw)
+                return (long)((unsigned long long)now * 60 / draw);
+        return -1;
+}
+
+// A battery's state, under its name: a battery that is not present has no percent, no charging state and no time.
 static void battery_fill(string_address name, struct battery_state address_to state)
 {
         state->present = false;
         state->percent = -1;
         state->charging = BATTERY_UNKNOWN;
+        state->minutes = -1;
         string_copy_bounded((string_address)state->name, name, BATTERY_NAME);
         if (!battery_is_present(name))
                 return;
         state->present = true;
         state->percent = battery_percent(name);
         state->charging = battery_status(name);
+        state->minutes = battery_minutes(name, state->charging);
+}
+
+/*
+        "3 h 20 min remaining", "2 h remaining", "45 min remaining", or "under 1 min remaining" for less than a minute: the
+        text a battery's time is shown as, written into into.
+*/
+static void battery_remaining(long minutes, char address_to into, positive room)
+{
+        p8 digits[16];
+
+        if (minutes < 1)
+        {
+                string_copy_bounded((string_address)into, (string_address) "under 1 min remaining", room);
+                return;
+        }
+        into[0] = end;
+        if (minutes >= 60)
+        {
+                positive_into_string(digits, (positive)(minutes / 60));
+                string_append_bounded((string_address)into, (string_address)digits, room);
+                string_append_bounded((string_address)into, (string_address) " h", room);
+                if (minutes % 60 == 0)
+                {
+                        string_append_bounded((string_address)into, (string_address) " remaining", room);
+                        return;
+                }
+                string_append_bounded((string_address)into, (string_address) " ", room);
+        }
+        positive_into_string(digits, (positive)(minutes % 60));
+        string_append_bounded((string_address)into, (string_address)digits, room);
+        string_append_bounded((string_address)into, (string_address) " min remaining", room);
 }
 
 /*
@@ -252,6 +304,7 @@ static b32 battery_read(string_address name, struct battery_state address_to sta
                         state->present = false;
                         state->percent = -1;
                         state->charging = BATTERY_UNKNOWN;
+                        state->minutes = -1;
                         string_copy_bounded((string_address)state->name, plain ? name : (string_address) "", BATTERY_NAME);
                         return false;
                 }
@@ -267,6 +320,7 @@ static b32 battery_read(string_address name, struct battery_state address_to sta
                 state->present = false;
                 state->percent = -1;
                 state->charging = BATTERY_UNKNOWN;
+                state->minutes = -1;
                 state->name[0] = end;
                 return false;
         }

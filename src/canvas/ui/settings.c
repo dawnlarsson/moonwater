@@ -494,7 +494,8 @@ static unsigned int settings_parse(const struct settings_row address_to row, con
 
 /*
         The Battery row is the battery the Battery picker row chose, as
-        battery.c reads it: its percent and whether it charges. A machine with
+        battery.c reads it: its percent, whether it charges and the time left
+        when the readings give one. A machine with
         none, or with none present, has none. The verb's words are not used
         for it, so a battery without a charge limit is still a battery.
 */
@@ -529,6 +530,15 @@ static unsigned int settings_battery(string_address chosen, char address_to valu
                 string_append_bounded((string_address)value, (string_address) ", Full", room);
         else if (battery.charging == BATTERY_NOT_CHARGING)
                 string_append_bounded((string_address)value, (string_address) ", Not charging", room);
+        // The time left is said only when the readings give it (battery.c): none is no time, not a guess.
+        if (battery.minutes >= 0)
+        {
+                char remaining[32];
+
+                battery_remaining(battery.minutes, remaining, sizeof(remaining));
+                string_append_bounded((string_address)value, (string_address) ", ", room);
+                string_append_bounded((string_address)value, (string_address)remaining, room);
+        }
         return SETTINGS_READ;
 }
 
