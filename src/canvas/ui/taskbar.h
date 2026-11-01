@@ -66,6 +66,7 @@ struct taskbar_view
         unsigned int *pixels;            // the band's pixels, or none
         unsigned long band_bytes;        // how much memory pixels has
         unsigned int *glass;             // the blurred scene under the tabs
+        unsigned int opaque;             // 1 when transparency is reduced: each tab is the theme's surface, not glass
         font_face *face;                 // the face the tabs are written in
         font_engine *engine;             // and its engine
         unsigned int count;              // the windows with a tab, in the order they are shown

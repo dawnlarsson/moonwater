@@ -462,6 +462,24 @@ static unsigned int taskbar_glass_tab(const struct taskbar_view *view, int gx, i
         // The tabs follow the theme: toward its surface, and the tab of the window with the keys toward its fill.
         unsigned int target = compositor_tab_target(slot >= 0 && (mark & COMPOSITOR_TAB_LIT));
 
+        //  Reduced transparency: the tab is the theme's surface, opaque, with no scene under it and no grain.
+        if (view->opaque)
+        {
+                for (int row = y; row < y + height; row++)
+                {
+                        unsigned int *into = view->pixels + (long)(row - by) * bw + (x - bx);
+
+                        for (int at = 0; at < width; at += TASKBAR_TAB_CHUNK)
+                        {
+                                int count = width - at < TASKBAR_TAB_CHUNK ? width - at : TASKBAR_TAB_CHUNK;
+
+                                for (int column = 0; column < count; column++)
+                                        taskbar_tint[column] = target;
+                                memory_glass_over_u32(into + at, taskbar_clear, taskbar_tint, (positive)count, taskbar_clear);
+                        }
+                }
+                return target;
+        }
         for (int row = y; row < y + height; row++)
         {
                 const unsigned int *from = view->glass + (long)(row - gy) * gw + (x - gx);

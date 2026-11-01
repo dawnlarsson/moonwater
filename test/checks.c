@@ -116314,6 +116314,35 @@ static void check_taskbar_tray(void)
     taskbar_tray_set("");
 }
 
+/* Reduce transparency (`moonwater canvas transparency on`): a tab drawn reduced is the theme's surface in every pixel
+   of it, whatever is under it, and with it off the same tab is glass over what is under it, so it is not one colour. */
+static void check_transparency(void)
+{
+        static unsigned int band[96 * 40], scene[96 * 40];
+        struct taskbar_view view;
+        unsigned int want = compositor_tab_target(0), ground;
+        int x = 8, y = 4, w = 80, h = 30, flat = 1, varied = 0;
+
+        for (int at = 0; at < 96 * 40; at++)
+                scene[at] = (unsigned int)(at * 2654435761u) & 0xffffffu, band[at] = 0;
+        memory_zero(&view, sizeof(view));
+        view.pixels = band, view.band_bytes = sizeof(band), view.glass = scene;
+        compositor_transparency_set(1);
+        view.opaque = compositor.reduced;
+        ground = taskbar_glass_tab(&view, 0, 0, 96, 0, 0, 96, x, y, w, h, 0, 0);
+        for (int row = y; row < y + h; row++)
+                for (int column = x; column < x + w; column++)
+                        flat &= (band[row * 96 + column] & 0xffffffu) == want;
+        check("transparency: reduced, a tab is the theme's surface in every pixel, and what is under it is not shown", flat && ground == want);
+        compositor_transparency_set(0);
+        view.opaque = compositor.reduced;
+        ground = taskbar_glass_tab(&view, 0, 0, 96, 0, 0, 96, x, y, w, h, 0, 0);
+        for (int row = y; row < y + h; row++)
+                for (int column = x; column < x + w; column++)
+                        varied |= (band[row * 96 + column] & 0xffffffu) != want;
+        check("transparency: off, the same tab is glass over what is under it, not one colour", varied && ground != want);
+}
+
 /* The taskbar's geometry with no card and no font: where the band sits for each position, that the tray is at the far end
    of it, that a point in the tray is the tray and a point off the band is none, and that the battery's cell sits left of
    the clock (or above it on a side band) when a battery is shown, and that none is shown when there is none to show. */
@@ -129820,6 +129849,7 @@ b32 main()
         check_compositor_look();
         check_taskbar_geometry();
         check_taskbar_tray();
+        check_transparency();
 #if MOONWATER_UI_ANY
         check_kit_motion();
         check_kit_theme();

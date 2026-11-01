@@ -100,6 +100,7 @@
 #define SETTING_THEME_PATH "/root/canvas.theme"
 #define SETTING_ACCENT_PATH "/root/canvas.theme.accent"
 #define SETTING_MOTION_PATH "/root/canvas.motion"
+#define SETTING_TRANSPARENCY_PATH "/root/canvas.transparency"
 
 struct settings_row
 {
@@ -201,6 +202,11 @@ static const struct settings_row settings_rows[] = {
                       .need = "how Canvas draws", .refusal = "motion is full or reduced, not %s\n",
                       .usage = "canvas motion [full|reduced]",
                       .help = "reduced: the windows Canvas draws change at once, with no spring, stretch or ripple [full]"),
+    //  On: glass windows and the tabs are drawn as the theme's surface, opaque, and not frosted over what is under them.
+    SETTING_PLAIN_ROW(null, "Reduce transparency", SETTINGS_SWITCH, 0, ("canvas", "transparency"), "transparency ", null,
+                      .live = SETTING_LIVE_COMPOSITOR, .path = SETTING_TRANSPARENCY_PATH, .standard = "off", .need = "how Canvas draws",
+                      .usage = "canvas transparency [on|off]",
+                      .help = "glass windows and the tabs are drawn as opaque surfaces, not frosted over what is under them [off]"),
     SETTING_PLAIN_ROW(null, "Cursor size", SETTINGS_CHOICE, 0, ("canvas", "cursor", "size"), "size ", "auto 1 2 3 4",
                       .live = SETTING_LIVE_COMPOSITOR, .path = SETTING_CURSOR_SIZE_PATH, .standard = "auto", .reset = "auto", .need = "how Canvas draws",
                       .refusal = "cursor size is auto or a number from 1 to 4, not %s\n",

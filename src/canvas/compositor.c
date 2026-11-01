@@ -2458,6 +2458,8 @@ static struct
         // The theme (`moonwater canvas theme`, its accent and motion): the word kept (0 light, 1 dark, 2 auto), and the
         // side every glass window is tinted to, 1 light and 0 dark, which the theme chooses and what is under it does not.
         unsigned int theme_word, theme_side;
+        // `moonwater canvas transparency on`: glass windows and the tabs are the theme's surface, opaque, and not frosted.
+        unsigned int reduced;
         unsigned int *blur, *frost, *rise; // scratch: the tabs' small picture, a band of the scene halved, the levels risen
         unsigned long blur_bytes, frost_bytes, rise_bytes;
         positive blurred, recomposed; // pixels blurred again and composed again, all frames
@@ -3057,6 +3059,7 @@ static struct taskbar_view compositor_taskbar_view(void)
         view.pixels = compositor.band_at > 0 ? compositor.band_more[compositor.band_at] : compositor.band;
         view.band_bytes = compositor.band_at > 0 ? compositor.band_more_bytes[compositor.band_at] : compositor.band_bytes;
         view.glass = compositor.glass;
+        view.opaque = compositor.reduced;
         view.face = &compositor.face;
         view.engine = compositor.engine;
         view.count = compositor.listing;
@@ -3562,12 +3565,35 @@ static unsigned int compositor_glass_tint(unsigned int blurred, unsigned int sid
         return compositor_glass_tone(compositor_vivid(blurred), side);
 }
 
+// The grain of none, for a run of pixels laid over the theme's surface when transparency is reduced.
+static const unsigned int compositor_grainless[256];
+
 // The picture over the risen, tinted glass and its grain, inside c (x1, y1, x2, y2 on the output, inside the window):
-// risen and laid a band of rows at a time, so the risen glass is in the cache when it is laid.
+// risen and laid a band of rows at a time, so the risen glass is in the cache when it is laid. Reduced, the ground is
+// the theme's surface, with no blur and no grain, so the window is an opaque surface.
 static int compositor_glass_compose(int row, const int *c)
 {
         const unsigned int *picture = compositor_pixels(row);
         int *blocks = compositor.glass_blocks[row], width = c[2] - c[0];
+
+        if (compositor.reduced)
+        {
+                unsigned int surface = 0xff000000u | compositor_tab_target(0);
+
+                for (int y = c[1]; y < c[3]; y++)
+                        for (int x = 0; x < width; x += 256)
+                        {
+                                int count = width - x < 256 ? width - x : 256;
+                                unsigned int *into = compositor.composed[row] + (unsigned long)(y - compositor.y[row]) * compositor.w[row] +
+                                                     (unsigned long)(c[0] - compositor.x[row] + x);
+
+                                memory_fill_u32(into, (positive)count, surface);
+                                memory_glass_over_u32(into, picture + (unsigned long)(y - compositor.y[row]) * (unsigned long)compositor_stride() +
+                                                              (unsigned long)(c[0] - compositor.x[row] + x), into, (positive)count, compositor_grainless);
+                        }
+                compositor.recomposed += (positive)width * (positive)(c[3] - c[1]);
+                return 1;
+        }
 
         for (int y0 = c[1]; y0 < c[3]; y0 += COMPOSITOR_GLASS_BAND)
         {
@@ -3752,7 +3778,16 @@ static void compositor_glass_pass(struct compositor_frame *frames, const unsigne
                         stale[2] = (blocks[0] + blocks[2]) * block, stale[3] = (blocks[1] + blocks[3]) * block;
                 }
 
-                if (stale[2] > stale[0])
+                if (compositor.reduced && stale[2] > stale[0])
+                {
+                        // Opaque, so nothing is blurred: what changed is composed again, within the window.
+                        int change[4];
+
+                        memory_copy(change, stale, sizeof(change));
+                        compositor_meet(change, box);
+                        compositor_union(compositor.dirty[row], change);
+                }
+                else if (stale[2] > stale[0])
                 {
                         // The blocks the change reaches, of those kept.
                         int bx0 = compositor_floor_shift(stale[0], shift) - spread, by0 = compositor_floor_shift(stale[1], shift) - spread;
@@ -6081,6 +6116,22 @@ static void compositor_theme_set(unsigned int theme, unsigned int accent, unsign
                         compositor.woken |= 1u << row;
 }
 
+/*
+        `moonwater canvas transparency`, read with the theme: on draws the glass windows and the tabs as the theme's
+        surface. Changing it makes every glass window composed again and the tabs drawn again, at once.
+*/
+static void compositor_transparency_set(unsigned int reduced)
+{
+        if (compositor.reduced == reduced)
+                return;
+        compositor.reduced = reduced;
+        for (int row = 0; row < WINDOWS; row++)
+                if (compositor.glassy[row])
+                        memory_zero(compositor.glass_made[row], sizeof(compositor.glass_made[row]));
+        taskbar_changed();
+        compositor_damage(0, 0, compositor.width, compositor.height);
+}
+
 // Whether the local clock says day: 7 to 19.
 static unsigned int compositor_theme_day(void)
 {
@@ -6163,6 +6214,8 @@ static void compositor_theme_read(void)
                 accent = window_colour_parse((string_address)word);
         compositor_word(SETTING_MOTION_PATH, word, sizeof(word));
         motion = string_equals((string_address)word, (string_address) "reduced");
+        compositor_word(SETTING_TRANSPARENCY_PATH, word, sizeof(word));
+        compositor_transparency_set(string_equals((string_address)word, (string_address) "on"));
         // White is the accent when none is kept: white fills with the dark ink on them, on the dark theme's surfaces.
         compositor_theme_set(compositor.theme_word == 2 ? !compositor_theme_day() : compositor.theme_word,
                              accent < 0 ? 0xffffffu : (unsigned int)accent, motion);
