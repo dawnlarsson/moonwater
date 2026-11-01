@@ -61,6 +61,7 @@ moonwater clipboard watch [primary]    a line each time something is copied, the
 moonwater latency [reset]              what the input handlers cost a report, and who has the display
 moonwater debug                        what the desktop is doing and why (root): the card, the screens, the windows, the pointer, the input devices and the wheel
 moonwater name [NEW|random]            what this machine is called, like space-wizard
+moonwater about                        this Moonwater build, the kernel it runs and the machine's name
 moonwater keyboard [LAYOUT|list|xkb]   us uk gb de se sv no nb dk fi fr es it [us]
 moonwater keyboard repeat delay [MS|default]  how long a key is held before it repeats, 100 to 2000 ms [250]
 moonwater keyboard repeat rate [PER-SECOND|off|default]  repeats a second of a held key, 1 to 100, or none [30]

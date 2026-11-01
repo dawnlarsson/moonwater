@@ -22014,32 +22014,38 @@ static b32 host_debug(string_address address_to arguments, positive count)
         return 0;
 }
 
+/*
+        The machine's name, as `moonwater name` says it and the About row shows it: /root is root's, and anyone else is
+        told what the kernel calls the machine, which is the name this applies; root is told so too when /root will not
+        keep a roll, because a name that is not kept is not made up again at every question.
+*/
+static bool host_name_read(p8 address_to name, positive room)
+{
+        file_machine machine;
+        bool rolled = false;
+
+        if (bowl_is_root() && name_ensure(name, room, address_of rolled))
+        {
+                if (rolled)
+                        (void)name_apply(name);
+                return true;
+        }
+        if (!file_machine_read(address_of machine))
+                return false;
+        string_copy_bounded(name, machine.node, room);
+        return true;
+}
+
 static b32 host_name(string_address address_to arguments, positive count)
 {
         p8 name[NAME_ROOM];
-        bool rolled;
         bipolar applied;
 
         return_if(count > 3, host_usage());
 
         if (count == 2)
         {
-                file_machine machine;
-
-                //      /root is root's. Anyone else is told what the kernel
-                //      calls the machine, which is the name this applies; so
-                //      is root when /root will not keep a roll, because a
-                //      name that is not kept is not made up again at every
-                //      question.
-                if (bowl_is_root() &&
-                    name_ensure(name, sizeof(name), address_of rolled))
-                {
-                        if (rolled)
-                                (void)name_apply(name);
-                }
-                else if (file_machine_read(address_of machine))
-                        string_copy_bounded(name, machine.node, sizeof(name));
-                else
+                if (!host_name_read(name, sizeof(name)))
                         return host_fail("name", -EIO);
 
                 //      What the kernel says can be whatever the root of a
@@ -22088,6 +22094,21 @@ static b32 host_name(string_address address_to arguments, positive count)
         }
 
         host_say(log, "%s\n", name);
+        return 0;
+}
+
+/*
+        `moonwater about`, the line the About row shows: the image's version string, which begins with the kernel's release
+        (host_running_build), then the machine's name as the Name row reads it (host_name_read).
+*/
+static b32 host_about(string_address address_to arguments, positive count)
+{
+        p8 build[256], name[NAME_ROOM];
+
+        return_if(count != 2, host_usage());
+        if (!host_running_build(build, sizeof(build)) || !host_name_read(name, sizeof(name)))
+                return host_fail("about", -EIO);
+        host_say(log, "%s, machine %w\n", build, writer_terminal_name, name);
         return 0;
 }
 
@@ -25410,6 +25431,7 @@ static b32 host_main()
             {"taskbar", host_taskbar, false, true},
             {"time", host_time, false, true},
             {"name", host_name, true},
+            {"about", host_about, true},
             {"dns", host_dns, false, true},
             {"security", host_security, false, true},
             {"link", link_main, false},
