@@ -3749,6 +3749,20 @@ static __attribute__((noinline)) void ui_edge_put(unsigned int address_to at, un
 extern void ui_edge_row_body(struct ui_edge_row address_to e) __asm__("ui_edge_row_body") __attribute__((visibility("hidden")));
 #endif
 
+/*
+        A column the light reaches, on x86-64 with the cover in ecx and the pixel's address in 72(%rsp): the premultiplied
+        tone of ui_premultiplied (alpha times cover over 4096, t = a + a >> 7, each channel (c * t + 128) >> 8 in its byte,
+        the top byte a) laid over the pixel by ui_over_body, the body the C calls. Clobbers r9 to r11, eax, edi, esi.
+*/
+#define UI_EDGE_TONE_X64 \
+    "mov 36(%rbx), %r9d\n   shr $24, %r9d\n   imul %ecx, %r9d\n   shr $12, %r9d\n" \
+    "mov %r9d, %r10d\n   shr $7, %r10d\n   add %r9d, %r10d\n   shl $24, %r9d\n" \
+    "mov 36(%rbx), %r11d\n   and $0xffffff, %r11d\n" \
+    "mov %r11d, %eax\n   and $255, %eax\n   imul %r10d, %eax\n   add $128, %eax\n   shr $8, %eax\n   or %eax, %r9d\n" \
+    "mov %r11d, %eax\n   shr $8, %eax\n   and $255, %eax\n   imul %r10d, %eax\n   add $128, %eax\n   shr $8, %eax\n   shl $8, %eax\n   or %eax, %r9d\n" \
+    "mov %r11d, %eax\n   shr $16, %eax\n   and $255, %eax\n   imul %r10d, %eax\n   add $128, %eax\n   shr $8, %eax\n   shl $16, %eax\n   or %eax, %r9d\n" \
+    "mov %r9d, %edi\n   mov 72(%rsp), %rax\n   mov (%rax), %esi\n   call ui_over_body\n   mov 72(%rsp), %rdx\n   mov %eax, (%rdx)\n"
+
 #if UI_EDGE_ASM && X64
 asm(".pushsection .text\n"
     ".balign 16\n"
@@ -3762,7 +3776,7 @@ asm(".pushsection .text\n"
             A block of eight whose light reaches nothing is cleared and skipped; one that does is walked column by column
             from its saved sums (the calls clobber the vector registers, so the carries are saved round them).
     */
-    "push %rbx\n   push %rbp\n   push %r12\n   push %r13\n   push %r14\n   push %r15\n   sub $72, %rsp\n"
+    "push %rbx\n   push %rbp\n   push %r12\n   push %r13\n   push %r14\n   push %r15\n   sub $88, %rsp\n"
     "mov %rdi, %rbx\n"
     "mov (%rbx), %r12\n   mov 8(%rbx), %r13\n   mov 16(%rbx), %r14\n   mov 24(%rbx), %r15d\n"
     "xor %ebp, %ebp\n"
@@ -3792,9 +3806,8 @@ asm(".pushsection .text\n"
     "jle .Ler_k_next\n"
     "lea (%rbp,%rax), %r8\n"
     "cmp 28(%rbx), %r8d\n   jl .Ler_k_next\n   cmp 32(%rbx), %r8d\n   jge .Ler_k_next\n"
-    "mov %r8d, %esi\n   sub 28(%rbx), %esi\n   movslq %esi, %rsi\n   lea (%r14,%rsi,4), %rdi\n"
-    "mov 36(%rbx), %esi\n   mov %ecx, %edx\n"
-    "call *40(%rbx)\n"
+    "mov %r8d, %esi\n   sub 28(%rbx), %esi\n   movslq %esi, %rsi\n   lea (%r14,%rsi,4), %rdi\n   mov %rdi, 72(%rsp)\n"
+    UI_EDGE_TONE_X64
     ".Ler_k_next:\n"
     "incl 64(%rsp)\n   jmp .Ler_k\n"
     ".Ler_k_done:\n"
@@ -3814,19 +3827,31 @@ asm(".pushsection .text\n"
     "jle .Ler_t_next\n"
     "cmp 28(%rbx), %ebp\n   jl .Ler_t_next\n   cmp 32(%rbx), %ebp\n   jge .Ler_t_next\n"
     "mov %r8, (%rsp)\n   mov %r9, 8(%rsp)\n"
-    "mov %eax, %edx\n"
-    "mov %ebp, %esi\n   sub 28(%rbx), %esi\n   movslq %esi, %rsi\n   lea (%r14,%rsi,4), %rdi\n"
-    "mov 36(%rbx), %esi\n"
-    "call *40(%rbx)\n"
+    "mov %ebp, %esi\n   sub 28(%rbx), %esi\n   movslq %esi, %rsi\n   lea (%r14,%rsi,4), %rdi\n   mov %rdi, 72(%rsp)\n"
+    "mov %eax, %ecx\n"
+    UI_EDGE_TONE_X64
     "mov (%rsp), %r8\n   mov 8(%rsp), %r9\n"
     ".Ler_t_next:\n"
     "inc %ebp\n   jmp .Ler_t\n"
     ".Ler_done:\n"
-    "add $72, %rsp\n   pop %r15\n   pop %r14\n   pop %r13\n   pop %r12\n   pop %rbp\n   pop %rbx\n"
+    "add $88, %rsp\n   pop %r15\n   pop %r14\n   pop %r13\n   pop %r12\n   pop %rbp\n   pop %rbx\n"
     ASM_RET
     ".size ui_edge_row_body, .-ui_edge_row_body\n"
     ".popsection\n");
 #elif UI_EDGE_ASM && ARM64
+/*
+        A column the light reaches, on arm64 with the cover in w13 and the pixel's address in x28: the same tone as on x86-64
+        (ui_premultiplied's, then ui_over_body over the pixel), each channel's (c * t + 128) >> 8 in its byte. Clobbers w0 to
+        w7 and the vector registers ui_over_body uses; the body reloads its carries after.
+*/
+#define UI_EDGE_TONE_A64 \
+    "ldr w3, [x19, #36]\n   lsr w4, w3, #24\n   mul w4, w4, w13\n   lsr w4, w4, #12\n" \
+    "add w5, w4, w4, lsr #7\n   lsl w6, w4, #24\n   and w3, w3, #0xffffff\n" \
+    "and w7, w3, #255\n   mul w7, w7, w5\n   add w7, w7, #128\n   lsr w7, w7, #8\n   orr w6, w6, w7\n" \
+    "ubfx w7, w3, #8, #8\n   mul w7, w7, w5\n   add w7, w7, #128\n   lsr w7, w7, #8\n   lsl w7, w7, #8\n   orr w6, w6, w7\n" \
+    "ubfx w7, w3, #16, #8\n   mul w7, w7, w5\n   add w7, w7, #128\n   lsr w7, w7, #8\n   lsl w7, w7, #16\n   orr w6, w6, w7\n" \
+    "mov w0, w6\n   ldr w1, [x28]\n   bl ui_over_body\n   str w0, [x28]\n"
+
 /*
         ui_edge_row_body on arm64: x0 the struct, x19 it, x20 and x21 the face and low rows, x22 the picture's pixel at lo,
         w23 the width, x24 the column; x26 and x27 the scalar sums of the last columns. v0 and v1 carry each row's running sum
@@ -3873,8 +3898,8 @@ asm(".pushsection .text\n"
     "add w16, w24, w25\n"
     "ldr w17, [x19, #28]\n   cmp w16, w17\n   b.lt .Lev_k_next\n"
     "ldr w17, [x19, #32]\n   cmp w16, w17\n   b.ge .Lev_k_next\n"
-    "ldr w17, [x19, #28]\n   sub w17, w16, w17\n   add x0, x22, w17, sxtw #2\n"
-    "ldr w1, [x19, #36]\n   mov w2, w13\n   ldr x9, [x19, #40]\n   blr x9\n"
+    "ldr w17, [x19, #28]\n   sub w17, w16, w17\n   add x28, x22, w17, sxtw #2\n"
+    UI_EDGE_TONE_A64
     ".Lev_k_next:\n"
     "add x25, x25, #1\n   b .Lev_k\n"
     ".Lev_k_done:\n"
@@ -3892,8 +3917,8 @@ asm(".pushsection .text\n"
     "subs w11, w26, w27\n   b.le .Lev_t_next\n"
     "ldr w12, [x19, #28]\n   cmp w24, w12\n   b.lt .Lev_t_next\n"
     "ldr w13, [x19, #32]\n   cmp w24, w13\n   b.ge .Lev_t_next\n"
-    "sub w13, w24, w12\n   add x0, x22, w13, sxtw #2\n"
-    "ldr w1, [x19, #36]\n   mov w2, w11\n   ldr x9, [x19, #40]\n   blr x9\n"
+    "sub w14, w24, w12\n   add x28, x22, w14, sxtw #2\n   mov w13, w11\n"
+    UI_EDGE_TONE_A64
     ".Lev_t_next:\n"
     "add x24, x24, #1\n   b .Lev_t\n"
     ".Lev_done:\n"
