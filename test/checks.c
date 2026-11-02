@@ -13200,19 +13200,41 @@ static bool hash_33_pass(void) {
         return true;
 }
 
+//      Every length to 300 at every alignment to 63, against the recurrence
+//      itself: the bodies differ in how they split the bytes, never in the sum.
+static bool hash_33_align_pass(void) {
+        p8 bytes[64 + 300];
+
+        for (positive at = 0; at < sizeof(bytes); at++)
+                bytes[at] = (p8)(at * 151 + 3);
+
+        for (positive offset = 0; offset < 64; offset++)
+                for (positive length = 0; length <= 300; length++)
+                {
+                        positive wanted = 5381;
+
+                        for (positive at = 0; at < length; at++)
+                                wanted = wanted * 33 + bytes[offset + at];
+
+                        fail(memory_hash_33(bytes + offset, length) == wanted);
+                }
+
+        return true;
+}
+
 //      Under every body the machine has: the 32 lanes where there is AVX-512
 //      with DQ, the four byte loop where there is not, which is told by
 //      writing the two flags down and putting them back.
 test(memory_hash_33) {
-        bool fine = hash_33_pass();
+        bool fine = hash_33_pass() && hash_33_align_pass();
 #if X64
         p8 dq = cpu_has_avx512_dq, wide = cpu_has_avx512;
 
         cpu_has_avx512_dq = 1;
-        fine &= hash_33_pass();
+        fine &= hash_33_pass() && hash_33_align_pass();
         cpu_has_avx512_dq = dq;
         cpu_has_avx512 = 0;
-        fine &= hash_33_pass();
+        fine &= hash_33_pass() && hash_33_align_pass();
         cpu_has_avx512 = wide;
 #endif
         return fine;

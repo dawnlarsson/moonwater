@@ -21487,8 +21487,9 @@ __asm__(
     ASM_FUNC(memory_hash_33)
     "mov x2, #5381\n   cmp x1, #4\n   b.lo .Lmemory_hash_33_arm64_tail\n   movz x3, #0x1881\n   movk x3, #0x12, lsl #16\n   mov x4, #35937\n   mov x5, #1089\n   mov x6, #33\n"
     ".balign 16\n.Lmemory_hash_33_arm64_four:\n"
-    "mul x2, x2, x3\n   ldrb w7, [x0]\n   ldrb w8, [x0, #1]\n   ldrb w9, [x0, #2]\n   ldrb w10, [x0, #3]\n   madd x2, x7, x4, x2\n   madd x2, x8, x5, x2\n"
-    "madd x2, x9, x6, x2\n   add x2, x2, x10\n   add x0, x0, #4\n   sub x1, x1, #4\n   cmp x1, #4\n   b.hs .Lmemory_hash_33_arm64_four\n"
+    "ldrb w7, [x0]\n   ldrb w8, [x0, #1]\n   ldrb w9, [x0, #2]\n   ldrb w10, [x0, #3]\n"
+    "mul x11, x7, x4\n   madd x11, x8, x5, x11\n   madd x11, x9, x6, x11\n   add x11, x11, x10\n   madd x2, x2, x3, x11\n"
+    "add x0, x0, #4\n   sub x1, x1, #4\n   cmp x1, #4\n   b.hs .Lmemory_hash_33_arm64_four\n"
     ".Lmemory_hash_33_arm64_tail:\n   cbz x1, .Lmemory_hash_33_arm64_done\n"
     ".Lmemory_hash_33_arm64_one:\n   ldrb w7, [x0], #1\n   add x2, x2, x2, lsl #5\n   add x2, x2, x7\n   subs x1, x1, #1\n   b.ne .Lmemory_hash_33_arm64_one\n"
     ".Lmemory_hash_33_arm64_done:\n   mov x0, x2\n" ASM_RET
