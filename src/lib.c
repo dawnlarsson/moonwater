@@ -8715,10 +8715,31 @@ __asm__(
     ASM_FUNC(memory_fill_u64_aligned)
     "cmp $4, %rsi\n   jae 3f\n   test %rsi, %rsi\n   jz 9f\n   mov %rdx, (%rdi)\n   mov %rdx, -8(%rdi,%rsi,8)\n   cmp $3, %rsi\n   jb 9f\n   mov %rdx, 8(%rdi)\n"
     "9:  " ASM_RET
+    "3:\n"
+    /*
+            The AVX2 tier, as memory_fill_u32 has it, with eight byte elements:
+            the value is broadcast once, spans up to sixty four bytes take two
+            ymm stores, up to 128 four, up to 256 eight, all keyed off the end
+            pointer. Above that a 128 byte loop from an aligned cursor, and the
+            last 128 bytes stored at the end. From 512 elements (4 KiB, the same
+            bytes as memory_fill_u32's 1024 words) it hands over to rep stosq.
+    */
+    ASM_USERSPACE_WIDE(
+    ASM_NARROW("cpu_has_avx2", "40f")
+    "cmp $8, %rsi\n   jb 40f\n"
+    "vmovq %rdx, %xmm0\n   vpbroadcastq %xmm0, %ymm0\n   lea (%rdi,%rsi,8), %r10\n"
+    "cmp $8, %rsi\n   ja 41f\n   vmovdqu %ymm0, (%rdi)\n   vmovdqu %ymm0, -32(%r10)\n   vzeroupper\n" ASM_RET
+    "41: cmp $16, %rsi\n   ja 42f\n   vmovdqu %ymm0, (%rdi)\n   vmovdqu %ymm0, 32(%rdi)\n   vmovdqu %ymm0, -64(%r10)\n   vmovdqu %ymm0, -32(%r10)\n   vzeroupper\n" ASM_RET
+    "42: cmp $32, %rsi\n   ja 43f\n   vmovdqu %ymm0, (%rdi)\n   vmovdqu %ymm0, 32(%rdi)\n   vmovdqu %ymm0, 64(%rdi)\n   vmovdqu %ymm0, 96(%rdi)\n"
+    "vmovdqu %ymm0, -128(%r10)\n   vmovdqu %ymm0, -96(%r10)\n   vmovdqu %ymm0, -64(%r10)\n   vmovdqu %ymm0, -32(%r10)\n   vzeroupper\n" ASM_RET
+    "43: cmp $512, %rsi\n   jae 5f\n   vmovdqu %ymm0, (%rdi)\n   lea 32(%rdi), %r11\n   and $-32, %r11\n   lea -128(%r10), %rcx\n"
+    "44: cmp %rcx, %r11\n   jae 45f\n   vmovdqa %ymm0, (%r11)\n   vmovdqa %ymm0, 32(%r11)\n   vmovdqa %ymm0, 64(%r11)\n   vmovdqa %ymm0, 96(%r11)\n   add $128, %r11\n   jmp 44b\n"
+    "45: vmovdqu %ymm0, -128(%r10)\n   vmovdqu %ymm0, -96(%r10)\n   vmovdqu %ymm0, -64(%r10)\n   vmovdqu %ymm0, -32(%r10)\n   vzeroupper\n" ASM_RET
+    )
     /* Native Zen 5 paired medians leave REP 12.1% behind at 96 words on
        one cache-line position and 7.3% behind at 100; both positions reach
        parity at 104. */
-    "3:  cmp $104, %rsi\n   jae 5f\n   sub $4, %rsi\n   jb 2f\n"
+    "40: cmp $104, %rsi\n   jae 5f\n   sub $4, %rsi\n   jb 2f\n"
     "1:  mov %rdx, (%rdi)\n   mov %rdx, 8(%rdi)\n   mov %rdx, 16(%rdi)\n   mov %rdx, 24(%rdi)\n   add $32, %rdi\n   sub $4, %rsi\n   jae 1b\n"
     "2:  add $4, %rsi\n   jz 8f\n   test $2, %sil\n   jz 4f\n   mov %rdx, (%rdi)\n   mov %rdx, 8(%rdi)\n   add $16, %rdi\n"
     "4:  test $1, %sil\n   jz 8f\n   mov %rdx, (%rdi)\n"
@@ -8793,7 +8814,26 @@ __asm__(
     "mov %rdi, %r8  # the destination is the answer\n"
     "cmp $4, %rdx\n   jae 3f\n   test %rdx, %rdx\n   jz 9f\n   mov %esi, (%rdi)\n   mov %esi, -4(%rdi,%rdx,4)\n   cmp $3, %rdx\n   jb 9f\n   mov %esi, 4(%rdi)\n"
     "9:  mov %r8, %rax\n" ASM_RET
-    "3:  mov %esi, %ecx\n   mov %rcx, %r9\n   shl $32, %r9\n   or %r9, %rcx\n   cmp $208, %rdx\n   jae 5f\n   sub $4, %rdx\n   jb 2f\n"
+    "3:\n"
+    /*
+            The AVX2 tier of the same contract, as memory_fill_u32 has it. The
+            destination is returned in rax from r8, so every exit of the tier
+            loads it, and the tier leaves rcx alone: the pattern the scalar
+            path and rep stosq both read is built after it, at label 40.
+    */
+    ASM_USERSPACE_WIDE(
+    ASM_NARROW("cpu_has_avx2", "40f")
+    "cmp $8, %rdx\n   jb 40f\n"
+    "vmovd %esi, %xmm0\n   vpbroadcastd %xmm0, %ymm0\n   lea (%rdi,%rdx,4), %r10\n"
+    "cmp $16, %rdx\n   ja 41f\n   vmovdqu %ymm0, (%rdi)\n   vmovdqu %ymm0, -32(%r10)\n   mov %r8, %rax\n   vzeroupper\n" ASM_RET
+    "41: cmp $32, %rdx\n   ja 42f\n   vmovdqu %ymm0, (%rdi)\n   vmovdqu %ymm0, 32(%rdi)\n   vmovdqu %ymm0, -64(%r10)\n   vmovdqu %ymm0, -32(%r10)\n   mov %r8, %rax\n   vzeroupper\n" ASM_RET
+    "42: cmp $64, %rdx\n   ja 43f\n   vmovdqu %ymm0, (%rdi)\n   vmovdqu %ymm0, 32(%rdi)\n   vmovdqu %ymm0, 64(%rdi)\n   vmovdqu %ymm0, 96(%rdi)\n"
+    "vmovdqu %ymm0, -128(%r10)\n   vmovdqu %ymm0, -96(%r10)\n   vmovdqu %ymm0, -64(%r10)\n   vmovdqu %ymm0, -32(%r10)\n   mov %r8, %rax\n   vzeroupper\n" ASM_RET
+    "43: cmp $1024, %rdx\n   jae 40f\n   vmovdqu %ymm0, (%rdi)\n   lea 32(%rdi), %r11\n   and $-32, %r11\n   lea -128(%r10), %r9\n"
+    "44: cmp %r9, %r11\n   jae 45f\n   vmovdqa %ymm0, (%r11)\n   vmovdqa %ymm0, 32(%r11)\n   vmovdqa %ymm0, 64(%r11)\n   vmovdqa %ymm0, 96(%r11)\n   add $128, %r11\n   jmp 44b\n"
+    "45: vmovdqu %ymm0, -128(%r10)\n   vmovdqu %ymm0, -96(%r10)\n   vmovdqu %ymm0, -64(%r10)\n   vmovdqu %ymm0, -32(%r10)\n   mov %r8, %rax\n   vzeroupper\n" ASM_RET
+    )
+    "40: mov %esi, %ecx\n   mov %rcx, %r9\n   shl $32, %r9\n   or %r9, %rcx\n   cmp $208, %rdx\n   jae 5f\n   sub $4, %rdx\n   jb 2f\n"
     "1:  mov %rcx, (%rdi)\n   mov %rcx, 8(%rdi)\n   add $16, %rdi\n   sub $4, %rdx\n   jae 1b\n"
     "2:  add $4, %rdx\n   jz 8f\n   test $2, %dl\n   jz 4f\n   mov %rcx, (%rdi)\n   add $8, %rdi\n"
     "4:  test $1, %dl\n   jz 8f\n   mov %ecx, (%rdi)\n"
@@ -8812,7 +8852,25 @@ __asm__(
     "mov %rdi, %r8  # the destination is the answer\n"
     "cmp $4, %rdx\n   jae 3f\n   test %rdx, %rdx\n   jz 9f\n   mov %rsi, (%rdi)\n   mov %rsi, -8(%rdi,%rdx,8)\n   cmp $3, %rdx\n   jb 9f\n   mov %rsi, 8(%rdi)\n"
     "9:  mov %r8, %rax\n" ASM_RET
-    "3:  cmp $104, %rdx\n   jae 5f\n   sub $4, %rdx\n   jb 2f\n"
+    "3:\n"
+    /*
+            The AVX2 tier with the value in rsi, as memory_fill_u64_aligned
+            has it, and every exit loads the destination from r8 for the
+            return. Above 512 elements it hands over to rep stosq.
+    */
+    ASM_USERSPACE_WIDE(
+    ASM_NARROW("cpu_has_avx2", "40f")
+    "cmp $8, %rdx\n   jb 40f\n"
+    "vmovq %rsi, %xmm0\n   vpbroadcastq %xmm0, %ymm0\n   lea (%rdi,%rdx,8), %r10\n"
+    "cmp $8, %rdx\n   ja 41f\n   vmovdqu %ymm0, (%rdi)\n   vmovdqu %ymm0, -32(%r10)\n   mov %r8, %rax\n   vzeroupper\n" ASM_RET
+    "41: cmp $16, %rdx\n   ja 42f\n   vmovdqu %ymm0, (%rdi)\n   vmovdqu %ymm0, 32(%rdi)\n   vmovdqu %ymm0, -64(%r10)\n   vmovdqu %ymm0, -32(%r10)\n   mov %r8, %rax\n   vzeroupper\n" ASM_RET
+    "42: cmp $32, %rdx\n   ja 43f\n   vmovdqu %ymm0, (%rdi)\n   vmovdqu %ymm0, 32(%rdi)\n   vmovdqu %ymm0, 64(%rdi)\n   vmovdqu %ymm0, 96(%rdi)\n"
+    "vmovdqu %ymm0, -128(%r10)\n   vmovdqu %ymm0, -96(%r10)\n   vmovdqu %ymm0, -64(%r10)\n   vmovdqu %ymm0, -32(%r10)\n   mov %r8, %rax\n   vzeroupper\n" ASM_RET
+    "43: cmp $512, %rdx\n   jae 5f\n   vmovdqu %ymm0, (%rdi)\n   lea 32(%rdi), %r11\n   and $-32, %r11\n   lea -128(%r10), %rcx\n"
+    "44: cmp %rcx, %r11\n   jae 45f\n   vmovdqa %ymm0, (%r11)\n   vmovdqa %ymm0, 32(%r11)\n   vmovdqa %ymm0, 64(%r11)\n   vmovdqa %ymm0, 96(%r11)\n   add $128, %r11\n   jmp 44b\n"
+    "45: vmovdqu %ymm0, -128(%r10)\n   vmovdqu %ymm0, -96(%r10)\n   vmovdqu %ymm0, -64(%r10)\n   vmovdqu %ymm0, -32(%r10)\n   mov %r8, %rax\n   vzeroupper\n" ASM_RET
+    )
+    "40:  cmp $104, %rdx\n   jae 5f\n   sub $4, %rdx\n   jb 2f\n"
     "1:  mov %rsi, (%rdi)\n   mov %rsi, 8(%rdi)\n   mov %rsi, 16(%rdi)\n   mov %rsi, 24(%rdi)\n   add $32, %rdi\n   sub $4, %rdx\n   jae 1b\n"
     "2:  add $4, %rdx\n   jz 8f\n   test $2, %dl\n   jz 4f\n   mov %rsi, (%rdi)\n   mov %rsi, 8(%rdi)\n   add $16, %rdi\n"
     "4:  test $1, %dl\n   jz 8f\n   mov %rsi, (%rdi)\n"
