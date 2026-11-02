@@ -120062,12 +120062,356 @@ static void predict_mouse_to(int x, int y, positive now)
 static int predict_lead_at(positive period, int step)
 {
     const positive when = 5000000000ull, ms = 1000000ull;
+    int k;
 
     compositor.period = period;
     memory_zero(compositor.predict, sizeof(compositor.predict));
-    predict_mouse_to(60, 50, when);
-    predict_mouse_to(60 + step, 50, when + 10 * ms);
+    for (k = 0; k < 8; k++)
+        predict_mouse_to(60 + step * k, 50, when + 10 * ms * k);
     return compositor.cursor.x - compositor.pointer_x;
+}
+
+/*
+        The prediction as the screen shows it, measured. A hand moves along one of the traces below (the test screen is 256
+        pixels wide, so the traces are short and start near its left edge); each class reports its place at its rate (the
+        mouse's counts at 125 Hz, a touch screen at 120 Hz, a pen at 240 Hz), with timing jitter, and whole pixels of noise for
+        the two that are not counts. At every 60 Hz frame the screen shows the class's newest place with its lead (or, with the
+        class off, the place itself), and the error is that shown place against where the hand was at the frame. Each trace is
+        run with four seeds, which change the jitter, the noise and the frame's phase. The traces and the noise are integer and
+        deterministic, so every build gets the same reports. PREDICT_REPORT prints the table: the RMS and 95th-percentile error
+        with no prediction and with the prediction, the mean lead in pixels, and the lead as milliseconds of the trace's motion.
+*/
+enum predict_kind
+{
+        PREDICT_STEADY,
+        PREDICT_DIAGONAL,
+        PREDICT_WIGGLE,
+        PREDICT_STOP,
+        PREDICT_REVERSE,
+        PREDICT_START,
+};
+
+struct predict_case
+{
+        const char *name;
+        enum predict_kind kind;
+        long long v, vy;   // milli-pixels per millisecond along x and y
+        long long amp;     // wiggle: its amplitude in pixels
+        long long at_ms;   // wiggle: its period; stop, reversal and start: when
+        long long dur_ms;  // how long the trace runs
+};
+
+struct predict_run
+{
+        long long rms, p95;   // Q10 pixels
+        long long lead_sum;   // sum of |lead x| + |lead y| over the frames, Q10
+        long long frames;
+        long long max_lead;   // largest |lead| over the frames, whole pixels
+        long long old_lead;   // largest lead along x in the direction a reversal leaves, two frames past the turn, whole pixels
+};
+
+static const struct predict_case predict_cases[] =
+{
+        {"steady 0.05 px/ms", PREDICT_STEADY, 50, 0, 0, 0, 300},
+        {"steady 0.3 px/ms", PREDICT_STEADY, 300, 0, 0, 0, 300},
+        {"steady 0.8 px/ms", PREDICT_STEADY, 800, 0, 0, 0, 300},
+        {"steady 2.0 px/ms", PREDICT_STEADY, 2000, 0, 0, 0, 110},
+        {"diagonal 0.5 px/ms", PREDICT_DIAGONAL, 500, 500, 0, 0, 300},
+        {"wiggle 3 px, 60 ms", PREDICT_WIGGLE, 0, 0, 3, 60, 300},
+        {"wiggle 2 px, 120 ms", PREDICT_WIGGLE, 0, 0, 2, 120, 300},
+        {"stop at 150 ms", PREDICT_STOP, 800, 0, 0, 150, 300},
+        {"reverse at 150 ms", PREDICT_REVERSE, 800, 0, 0, 150, 300},
+        {"sudden start at 100 ms", PREDICT_START, 800, 0, 0, 100, 300},
+};
+#define PREDICT_CASES (sizeof(predict_cases) / sizeof(predict_cases[0]))
+#define PREDICT_SEEDS 4
+
+static long long predict_abs(long long value)
+{
+        return value < 0 ? -value : value;
+}
+
+// A non-negative value in hundredths, as whole and two digits.
+static void predict_print_hundredths(long long value)
+{
+        long long whole = value / 100, part = value % 100;
+
+        string_format(log, "%p.%s%p", (positive)whole, part < 10 ? (string_address)"0" : (string_address)"", (positive)part);
+}
+
+// A Q10 value in pixels, to hundredths.
+static void predict_print_px(long long q10)
+{
+        string_format(log, "%s", q10 < 0 ? (string_address)"-" : (string_address)"");
+        predict_print_hundredths(predict_abs(q10) * 100 / 1024);
+}
+
+// The hand's place at t (ns from the trace's start), in Q10 pixels. The trace starts at 8 pixels, inside the screen.
+static void predict_truth(const struct predict_case *c, positive t, long long *x, long long *y)
+{
+        const long long base = 8ll * 1024, t_ns = (long long)t, at = c->at_ms * 1000000ll;
+        long long phase, tri;
+
+        *x = base, *y = base;
+        switch (c->kind)
+        {
+        case PREDICT_STEADY:
+                *x = base + c->v * t_ns * 1024 / 1000000000ll;
+                break;
+        case PREDICT_DIAGONAL:
+                *x = base + c->v * t_ns * 1024 / 1000000000ll;
+                *y = base + c->vy * t_ns * 1024 / 1000000000ll;
+                break;
+        case PREDICT_WIGGLE:
+                phase = t_ns % at;
+                tri = phase < at / 2 ? 4 * phase * 1000 / at - 1000 : 3000 - 4 * phase * 1000 / at;
+                *x = base + 10 * 1024 + tri * c->amp * 1024 / 1000;
+                break;
+        case PREDICT_STOP:
+                *x = base + c->v * (t_ns < at ? t_ns : at) * 1024 / 1000000000ll;
+                break;
+        case PREDICT_REVERSE:
+                *x = t_ns < at ? base + c->v * t_ns * 1024 / 1000000000ll
+                               : base + c->v * at * 1024 / 1000000000ll - c->v * (t_ns - at) * 1024 / 1000000000ll;
+                break;
+        case PREDICT_START:
+                *x = base + (t_ns > at ? c->v * (t_ns - at) * 1024 / 1000000000ll : 0);
+                break;
+        }
+}
+
+// The screen's place of a class at a frame (whole pixels).
+static void predict_shown(unsigned int cls, int *x, int *y)
+{
+        if (cls == COMPOSITOR_PREDICT_MOUSE)
+                *x = compositor.cursor.x, *y = compositor.cursor.y;
+        else
+                *x = compositor.pointer_x, *y = compositor.pointer_y;
+}
+
+// One class over one trace, with the prediction on or off, over every seed.
+static void predict_run(unsigned int cls, const struct predict_case *c, int on, struct predict_run *out)
+{
+        static positive when[512];
+        static int rx[512], ry[512];
+        static unsigned int hist[1025];
+        const positive interval = cls == COMPOSITOR_PREDICT_MOUSE ? 8000000ull : cls == COMPOSITOR_PREDICT_TOUCH ? 8333333ull : 4166667ull;
+        const long long jitter = cls == COMPOSITOR_PREDICT_MOUSE ? (long long)interval / 10 : (long long)interval / 4;
+        const positive frame_ns = 1000000000ull / 60, run_end = (positive)c->dur_ms * 1000000ull;
+        unsigned long long seed;
+        unsigned int reports, ri, frame, i, bucket, count = 0;
+        long long sum_e2 = 0, cum = 0;
+        int have = 0, last_x = 0, last_y = 0;
+
+        memory_zero(out, sizeof(*out));
+        memory_zero(hist, sizeof(hist));
+        for (unsigned int s = 0; s < PREDICT_SEEDS; s++)
+        {
+                const positive run_first = 6000000ull + (positive)s * 2300000ull;
+
+                seed = 0x9e3779b97f4a7c15ull ^ ((unsigned long long)cls << 40) ^ ((unsigned long long)c->kind * 1315423911ull) ^ ((unsigned long long)s << 52);
+                reports = 0, ri = 0, have = 0;
+                predict_setup();
+                compositor_predict_set(COMPOSITOR_PREDICT_MOUSE, on);
+                compositor_predict_set(COMPOSITOR_PREDICT_TOUCH, on);
+                compositor_predict_set(COMPOSITOR_PREDICT_PEN, on);
+                for (positive k = 0; k * interval < run_end && reports < 512; k++, reports++)
+                {
+                        long long tj, xq, yq, noise_x = 0, noise_y = 0, j;
+
+                        seed = seed * 6364136223846793005ull + 1442695040888963407ull;
+                        j = (long long)((seed >> 33) % (unsigned long long)(2 * jitter + 1)) - jitter;
+                        tj = (long long)(k * interval) + j;
+                        when[reports] = tj < 0 ? 0 : (positive)tj;
+                        predict_truth(c, when[reports], &xq, &yq);
+                        if (cls != COMPOSITOR_PREDICT_MOUSE)
+                        {
+                                seed = seed * 6364136223846793005ull + 1442695040888963407ull;
+                                noise_x = (long long)((seed >> 33) % 513) - 256;
+                                seed = seed * 6364136223846793005ull + 1442695040888963407ull;
+                                noise_y = (long long)((seed >> 33) % 513) - 256;
+                        }
+                        rx[reports] = (int)((xq + noise_x + 512) >> 10);
+                        ry[reports] = (int)((yq + noise_y + 512) >> 10);
+                }
+                for (frame = 0; run_first + (positive)frame * frame_ns < run_end; frame++)
+                {
+                        const positive now = run_first + (positive)frame * frame_ns;
+                        long long tx, ty, dx, dy, lead_x, lead_y, e2, e;
+                        int shown_x, shown_y;
+
+                        while (ri < reports && when[ri] <= now)
+                        {
+                                const positive report_ns = when[ri];
+
+                                if (cls == COMPOSITOR_PREDICT_MOUSE)
+                                        compositor.pointer_x = rx[ri], compositor.pointer_y = ry[ri], compositor_predict_mouse(report_ns), compositor_motion();
+                                else if (cls == COMPOSITOR_PREDICT_TOUCH)
+                                        compositor_touch_motion(rx[ri], ry[ri], report_ns);
+                                else
+                                        compositor_predict_place(COMPOSITOR_PREDICT_PEN, rx[ri], ry[ri], report_ns);
+                                last_x = rx[ri], last_y = ry[ri], have = 1;
+                                ri++;
+                        }
+                        if (!have)
+                                continue;
+                        compositor_predict_expire(now);
+                        predict_shown(cls, &shown_x, &shown_y);
+                        predict_truth(c, now, &tx, &ty);
+                        dx = (long long)shown_x * 1024 - tx;
+                        dy = (long long)shown_y * 1024 - ty;
+                        e2 = dx * dx + dy * dy;
+                        sum_e2 += e2;
+                        count++;
+                        e = (long long)compositor_isqrt((unsigned long long)e2);
+                        bucket = (unsigned int)(e / 64 > 1024 ? 1024 : e / 64);
+                        hist[bucket]++;
+                        lead_x = shown_x - last_x, lead_y = shown_y - last_y;
+                        out->lead_sum += predict_abs(lead_x) * 1024 + predict_abs(lead_y) * 1024;
+                        out->frames++;
+                        if (predict_abs(lead_x) > out->max_lead)
+                                out->max_lead = predict_abs(lead_x);
+                        if (predict_abs(lead_y) > out->max_lead)
+                                out->max_lead = predict_abs(lead_y);
+                        if (c->kind == PREDICT_REVERSE && now >= (positive)c->at_ms * 1000000ull + 2 * frame_ns && lead_x > out->old_lead)
+                                out->old_lead = lead_x;
+                }
+        }
+        out->rms = count ? (long long)compositor_isqrt((unsigned long long)(sum_e2 / (long long)count)) : 0;
+        for (i = 0; i <= 1024 && count; i++)
+        {
+                cum += hist[i];
+                if (cum * 100 >= (long long)count * 95)
+                {
+                        out->p95 = (long long)i * 64 + 32;
+                        break;
+                }
+        }
+}
+
+/*
+        The prediction's error and lead, with the class's own model against no prediction, on every trace and class. The checks
+        are the ones the model has to keep: a steady motion of a pixel a millisecond or more, a diagonal and a sudden start are
+        shown nearer the hand than the places reported; a slow steady motion is no worse than holding still; a stop and a
+        reversal cost no more than holding; a wiggle gets no lead and adds no error; the lead never passes the cap; and a
+        reversal leaves no lead in the direction it left, two frames past the turn.
+*/
+static void check_compositor_predict_model(void)
+{
+        static struct predict_run none[COMPOSITOR_PREDICTS][PREDICT_CASES], model[COMPOSITOR_PREDICTS][PREDICT_CASES];
+        const char *names[COMPOSITOR_PREDICTS] = {"mouse", "touch", "pen"};
+        const long long steady_good = 102, slack = 102;   // 0.1 px in Q10
+        int ordering = 1, slow_ok = 1, wiggle_quiet = 1, cap_holds = 1, reverse_clean = 1, starts_better = 1, stops_ok = 1, reverse_ok = 1;
+        long long worst_wiggle = 0, worst_stop = 0, worst_reverse = 0;
+
+        (void)names;
+        for (unsigned int cls = 0; cls < COMPOSITOR_PREDICTS; cls++)
+                for (unsigned int k = 0; k < PREDICT_CASES; k++)
+                {
+                        predict_run(cls, &predict_cases[k], 0, &none[cls][k]);
+                        predict_run(cls, &predict_cases[k], 1, &model[cls][k]);
+                        if (model[cls][k].max_lead > 4)
+                                cap_holds = 0;
+                }
+        for (unsigned int cls = 0; cls < COMPOSITOR_PREDICTS; cls++)
+                for (unsigned int k = 0; k < PREDICT_CASES; k++)
+                {
+                        const struct predict_case *c = &predict_cases[k];
+                        const struct predict_run *n = &none[cls][k], *m = &model[cls][k];
+
+                        if ((c->kind == PREDICT_STEADY && c->v >= 800) || c->kind == PREDICT_DIAGONAL)
+                                if (!(m->rms + steady_good < n->rms))
+                                        ordering = 0;
+                        if (c->kind == PREDICT_STEADY && c->v == 50 && m->rms > n->rms + slack)
+                                slow_ok = 0;
+                        if (c->kind == PREDICT_START && !(m->rms + steady_good < n->rms))
+                                starts_better = 0;
+                        if (c->kind == PREDICT_STOP && m->rms > n->rms + 2 * steady_good)
+                                stops_ok = 0;
+                        if (c->kind == PREDICT_STOP && m->rms - n->rms > worst_stop)
+                                worst_stop = m->rms - n->rms;
+                        if (c->kind == PREDICT_REVERSE && m->rms > n->rms + 2 * steady_good)
+                                reverse_ok = 0;
+                        if (c->kind == PREDICT_REVERSE && m->old_lead > 0)
+                                reverse_clean = 0;
+                        if (c->kind == PREDICT_REVERSE && m->rms - n->rms > worst_reverse)
+                                worst_reverse = m->rms - n->rms;
+                        if (c->kind == PREDICT_WIGGLE)
+                        {
+                                if (m->rms > n->rms + slack)
+                                        wiggle_quiet = 0;
+                                if (m->lead_sum > m->frames * slack)
+                                        wiggle_quiet = 0;
+                                if (m->rms - n->rms > worst_wiggle)
+                                        worst_wiggle = m->rms - n->rms;
+                        }
+                }
+
+#ifdef PREDICT_REPORT
+        for (unsigned int cls = 0; cls < COMPOSITOR_PREDICTS; cls++)
+                for (unsigned int k = 0; k < PREDICT_CASES; k++)
+                {
+                        const struct predict_case *c = &predict_cases[k];
+                        const struct predict_run *n = &none[cls][k], *m = &model[cls][k];
+                        long long mean_lead = m->frames ? m->lead_sum / m->frames : 0;   // Q10, |x| + |y|
+
+                        string_format(log, "predict %s %s: none rms ", (string_address)names[cls], (string_address)c->name);
+                        predict_print_px(n->rms);
+                        string_format(log, " p95 ");
+                        predict_print_px(n->p95);
+                        string_format(log, " | model rms ");
+                        predict_print_px(m->rms);
+                        string_format(log, " p95 ");
+                        predict_print_px(m->p95);
+                        string_format(log, " | lead ");
+                        predict_print_px(mean_lead);
+                        string_format(log, " px, max %p px", (positive)m->max_lead);
+                        if (c->v > 0)
+                        {
+                                // the lead as milliseconds of the trace's motion: px over px per ms
+                                string_format(log, " ");
+                                predict_print_hundredths(mean_lead * 1000 * 100 / (1024 * c->v));
+                                string_format(log, " ms of motion");
+                        }
+                        string_format(log, "\n");
+                        log_flush();
+                }
+        string_format(log, "predict worst wiggle delta ");
+        predict_print_px(worst_wiggle);
+        string_format(log, " px, stop ");
+        predict_print_px(worst_stop);
+        string_format(log, " px, reverse ");
+        predict_print_px(worst_reverse);
+        string_format(log, " px\n");
+        log_flush();
+#endif
+        check("predict model: a steady motion of 0.8 px/ms or more, and a diagonal, is shown nearer the hand than the places reported, for every class",
+              ordering);
+        check("predict model: a slow steady motion (0.05 px/ms) is no worse than holding still, to 0.1 px, for every class", slow_ok);
+        check("predict model: a sudden start is shown nearer the hand than the places reported, for every class", starts_better);
+        check("predict model: a stop costs no more than 0.2 px against holding still, for every class", stops_ok);
+        check("predict model: a reversal costs no more than 0.2 px against holding still, for every class", reverse_ok);
+        check("predict model: a reversal leaves no lead in the direction it left, two frames past the turn, for every class", reverse_clean);
+        check("predict model: a wiggle gets no lead (under 0.1 px a frame on average) and adds no error, for every class", wiggle_quiet);
+        check("predict model: the lead never passes the cap of 4 px, on any trace or class", cap_holds);
+        (void)worst_wiggle, (void)worst_stop, (void)worst_reverse;
+
+        /* Each class keeps its own state: a finger's motion leaves the mouse's filter and its counts alone. */
+        {
+                struct windows address_to table = predict_setup();
+
+                if (table)
+                {
+                        const struct compositor_predict mouse_before = compositor.predict[COMPOSITOR_PREDICT_MOUSE];
+
+                        compositor_predict_set(COMPOSITOR_PREDICT_MOUSE, 1);
+                        compositor_touch_motion(20, 60, 1000000000ull);
+                        compositor_touch_motion(23, 60, 1010000000ull);
+                        compositor_touch_motion(27, 60, 1020000000ull);
+                        check("predict model: a finger's motion leaves the mouse's own state as it was",
+                              memcmp(&mouse_before, &compositor.predict[COMPOSITOR_PREDICT_MOUSE], sizeof(mouse_before)) == 0);
+                }
+        }
 }
 
 static void check_compositor_predict(void)
@@ -120075,7 +120419,7 @@ static void check_compositor_predict(void)
     struct windows address_to table = predict_setup();
     const positive t0 = 1000000000ull, ms = 1000000ull;
     long value;
-    int lead_x, lead_y;
+    int lead_x, lead_y, k;
 
     if (!table)
     {
@@ -120083,85 +120427,106 @@ static void check_compositor_predict(void)
         return;
     }
 
-    /* The mouse at 60 Hz: 2 px in 10 ms is 2 * 16666666 / 10000000 = 3 px in a frame, drawn past the last place by that. */
+    /* The mouse, a place every 10 ms. A first place has no lead; the second only starts the velocity from the two places. */
     predict_mouse_to(100, 50, t0);
     check("predict: a first place has no lead, so the cursor is on the pointer", compositor.cursor.x == 100 && compositor.cursor.y == 50);
-    predict_mouse_to(102, 50, t0 + 10 * ms);
-    check("predict: a moving mouse is drawn a frame ahead, by the frame's motion (3 px at 60 Hz for 2 px in 10 ms)",
-          compositor.cursor.x == 105 && compositor.pointer_x == 102 && compositor.cursor.y == 50);
+    predict_mouse_to(104, 50, t0 + 10 * ms);
+    check("predict: the second place gives no lead yet, the cursor is on the pointer", compositor.cursor.x == 104 && compositor.pointer_x == 104);
 
-    /* 10 px in 10 ms would be 16 px in a frame: led by the cap, 4 px, and no further. */
-    predict_mouse_to(112, 50, t0 + 20 * ms);
+    /* Once the motion is established, 4 px every 10 ms is drawn 2 px ahead: the newest place waits half its interval for its frame. */
+    for (k = 2; k < 8; k++)
+        predict_mouse_to(100 + 4 * k, 50, t0 + 10 * ms * k);
+    check("predict: a steady mouse, 4 px every 10 ms, is drawn 2 px ahead of its pointer once the motion is established",
+          compositor.cursor.x - compositor.pointer_x == 2 && compositor.pointer_y == 50);
+
+    /* 10 px every 10 ms would be 5 px: led by the cap, 4 px, and no further. */
+    for (k = 8; k < 16; k++)
+        predict_mouse_to(128 + 10 * (k - 7), 50, t0 + 10 * ms * k);
     check("predict: a fast mouse is led by no more than the cap, 4 px", compositor.cursor.x - compositor.pointer_x == 4);
-    compositor_predict_expire(t0 + 20 * ms + compositor_predict_period() - 1);
-    check("predict: the lead holds until a frame has gone by with no new place", compositor.cursor.x == 116);
-    compositor_predict_expire(t0 + 20 * ms + compositor_predict_period());
+    compositor_predict_expire(t0 + 10 * ms * 15 + compositor_predict_period() - 1);
+    check("predict: the lead holds until a frame has gone by with no new place", compositor.cursor.x == compositor.pointer_x + 4);
+    compositor_predict_expire(t0 + 10 * ms * 15 + compositor_predict_period());
     check("predict: a stopped mouse is drawn on its last place once a frame has gone by",
-          compositor.cursor.x == 112 && compositor.cursor.y == 50 && compositor.predict[COMPOSITOR_PREDICT_MOUSE].lead_x == 0);
+          compositor.cursor.x == compositor.pointer_x && compositor.predict[COMPOSITOR_PREDICT_MOUSE].lead_x == 0);
 
-    /* The cap is on the length: a diagonal of 10 px in each axis is led by 2 px in each, 2.8 px in all. */
+    /* The cap is on the length: a diagonal of 10 px in each axis every 10 ms is led by the same amount in each axis, 2 px each. */
     memory_zero(compositor.predict, sizeof(compositor.predict));
-    predict_mouse_to(20, 60, t0 + 100 * ms);
-    predict_mouse_to(30, 70, t0 + 110 * ms);
+    for (k = 0; k < 8; k++)
+        predict_mouse_to(20 + 10 * k, 60 + 10 * k, t0 + 100 * ms + 10 * ms * k);
     lead_x = compositor.cursor.x - compositor.pointer_x;
     lead_y = compositor.cursor.y - compositor.pointer_y;
-    check("predict: a diagonal is led by no more than the cap in its length", lead_x > 0 && lead_y > 0 && lead_x * lead_x + lead_y * lead_y <= 16);
+    check("predict: a diagonal is led by no more than the cap in its length, equally on both axes",
+          lead_x > 0 && lead_x == lead_y && lead_x * lead_x + lead_y * lead_y <= 16);
 
-    /* A frame at 120 Hz: the same 2 px in 10 ms is 1 px. The distance a steady motion is led, in pixels, at 60 and at 120 Hz. */
-    check("predict: the frame-ahead distance at 60 Hz is 1, 3 and the cap 4 px for 1, 2 and 5 px in 10 ms",
-          predict_lead_at(1000000000ull / 60, 1) == 1 && predict_lead_at(1000000000ull / 60, 2) == 3 &&
-              predict_lead_at(1000000000ull / 60, 5) == 4);
-    check("predict: the frame-ahead distance at 120 Hz is 0, 1 and the cap 4 px for 1, 2 and 5 px in 10 ms",
+    /* The lead is half the motion of its interval at 60 Hz (a frame is longer than the interval), and less at 120 Hz (a frame is 8 ms). */
+    check("predict: the lead at 60 Hz is 0, 2 and 2 px for 1, 2 and 5 px every 10 ms",
+          predict_lead_at(1000000000ull / 60, 1) == 0 && predict_lead_at(1000000000ull / 60, 2) == 1 &&
+              predict_lead_at(1000000000ull / 60, 5) == 2);
+    check("predict: the lead at 120 Hz is 0, 1 and 2 px for 1, 2 and 5 px every 10 ms",
           predict_lead_at(1000000000ull / 120, 1) == 0 && predict_lead_at(1000000000ull / 120, 2) == 1 &&
-              predict_lead_at(1000000000ull / 120, 5) == 4);
+              predict_lead_at(1000000000ull / 120, 5) == 2);
     compositor.period = 1000000000ull / 60;
 
     /* A finger: its place is where it will be, so the window it reaches is told the led place; the press is at it too. */
     memory_zero(compositor.predict, sizeof(compositor.predict));
-    compositor_touch_motion(100, 60, t0 + 200 * ms);
-    compositor_touch_motion(102, 60, t0 + 210 * ms);
-    check("predict: a finger is delivered where it will be: 3 px past its last place, and the window is told 55 across it",
-          compositor.pointer_x == 105 && compositor.told_x == 55 && compositor.told_row == 1);
+    for (k = 0; k < 8; k++)
+        compositor_touch_motion(100 + 4 * k, 60, t0 + 200 * ms + 10 * ms * k);
+    check("predict: a finger is delivered where it will be: 2 px past its last place, and the window is told it across",
+          compositor.pointer_x == 128 + 2 && compositor.told_x == 128 + 2 - 50 && compositor.told_row == 1);
     compositor_touch_button(COMPOSITOR_BTN_LEFT, 1);
-    check("predict: a finger's press is delivered where it will be too", compositor.told_x == 55 && compositor.pointer_x == 105);
+    check("predict: a finger's press is delivered where it will be too", compositor.told_x == 80 && compositor.pointer_x == 130);
     compositor_predict_clear(COMPOSITOR_PREDICT_TOUCH);
-    check("predict: a finger that lifts drops its lead at once: the windows are told its last place", compositor.predict[COMPOSITOR_PREDICT_TOUCH].lead_x == 0 &&
-          compositor.pointer_x == 102 && compositor.told_x == 52);
+    check("predict: a finger that lifts drops its lead at once: the windows are told its last place",
+          compositor.predict[COMPOSITOR_PREDICT_TOUCH].lead_x == 0 && compositor.pointer_x == 128 && compositor.told_x == 78);
     compositor_touch_button(COMPOSITOR_BTN_LEFT, 0);
 
     /* A mouse's click is at its real place even while its cursor is drawn led. */
-    predict_mouse_to(102, 50, t0 + 300 * ms);
-    predict_mouse_to(104, 50, t0 + 310 * ms);
-    check("predict: the mouse's cursor is drawn led, and the pointer is where the hand is", compositor.cursor.x == 107 && compositor.pointer_x == 104);
+    memory_zero(compositor.predict, sizeof(compositor.predict));
+    for (k = 0; k < 8; k++)
+        predict_mouse_to(100 + 4 * k, 50, t0 + 300 * ms + 10 * ms * k);
+    check("predict: the mouse's cursor is drawn led, and the pointer is where the hand is",
+          compositor.cursor.x == 128 + 2 && compositor.pointer_x == 128);
     compositor_button(COMPOSITOR_BTN_LEFT, 1);
-    check("predict: a mouse's click is delivered at its real place, not the led one", compositor.told_x == 54 && compositor.cursor.x == 107);
+    check("predict: a mouse's click is delivered at its real place, not the led one", compositor.told_x == 78 && compositor.cursor.x == 130);
     compositor_button(COMPOSITOR_BTN_LEFT, 0);
 
     /* A pen is delivered where it will be, and a pen out of range has no lead. */
     memory_zero(compositor.predict, sizeof(compositor.predict));
-    compositor_predict_place(COMPOSITOR_PREDICT_PEN, 60, 90, t0 + 400 * ms);
-    compositor_predict_place(COMPOSITOR_PREDICT_PEN, 62, 90, t0 + 410 * ms);
-    check("predict: a pen is delivered 3 px past its last place", compositor.pointer_x == 65 && compositor.pointer_y == 90);
+    for (k = 0; k < 8; k++)
+        compositor_predict_place(COMPOSITOR_PREDICT_PEN, 60 + 4 * k, 90, t0 + 400 * ms + 10 * ms * k);
+    check("predict: a pen is delivered 2 px past its last place", compositor.pointer_x == 88 + 2 && compositor.pointer_y == 90);
     compositor_predict_clear(COMPOSITOR_PREDICT_PEN);
-    check("predict: a pen out of range drops its lead at once", compositor.pointer_x == 62 && compositor.predict[COMPOSITOR_PREDICT_PEN].lead_x == 0);
+    check("predict: a pen out of range drops its lead at once", compositor.pointer_x == 88 && compositor.predict[COMPOSITOR_PREDICT_PEN].lead_x == 0);
 
     /* Each class honours its own row: the mouse off leaves touch led, and touch off leaves the mouse led. */
     memory_zero(compositor.predict, sizeof(compositor.predict));
     compositor_predict_set(COMPOSITOR_PREDICT_MOUSE, 0);
-    predict_mouse_to(106, 50, t0 + 500 * ms);
-    predict_mouse_to(108, 50, t0 + 510 * ms);
-    check("predict: with the mouse off the mouse is drawn on its pointer", compositor.cursor.x == 108 && compositor.pointer_x == 108);
-    compositor_touch_motion(200, 60, t0 + 520 * ms);
-    compositor_touch_motion(202, 60, t0 + 530 * ms);
-    check("predict: with the mouse off a finger is still led", compositor.pointer_x == 205);
+    for (k = 0; k < 8; k++)
+        predict_mouse_to(106 + 4 * k, 50, t0 + 500 * ms + 10 * ms * k);
+    check("predict: with the mouse off the mouse is drawn on its pointer", compositor.cursor.x == compositor.pointer_x && compositor.pointer_x == 134);
+    for (k = 0; k < 8; k++)
+        compositor_touch_motion(200 + 4 * k, 60, t0 + 600 * ms + 10 * ms * k);
+    check("predict: with the mouse off a finger is still led", compositor.pointer_x == 228 + 2);
     compositor_predict_set(COMPOSITOR_PREDICT_MOUSE, 1);
     compositor_predict_set(COMPOSITOR_PREDICT_TOUCH, 0);
-    compositor_touch_motion(204, 60, t0 + 540 * ms);
-    check("predict: with touch off a finger is not led", compositor.pointer_x == 204 && compositor.predict[COMPOSITOR_PREDICT_TOUCH].lead_x == 0);
-    predict_mouse_to(110, 50, t0 + 550 * ms);
-    predict_mouse_to(112, 50, t0 + 560 * ms);
-    check("predict: with touch off the mouse is still led", compositor.cursor.x == 115);
+    compositor_touch_motion(240, 60, t0 + 700 * ms);
+    check("predict: with touch off a finger is not led", compositor.pointer_x == 240 && compositor.predict[COMPOSITOR_PREDICT_TOUCH].lead_x == 0);
     compositor_predict_set(COMPOSITOR_PREDICT_TOUCH, 1);
+
+    /* Each class keeps its own state: a finger's motion leaves the mouse's filter and its counts alone. */
+    memory_zero(compositor.predict, sizeof(compositor.predict));
+    for (k = 0; k < 8; k++)
+        predict_mouse_to(100 + 4 * k, 50, t0 + 800 * ms + 10 * ms * k);
+    {
+        struct compositor_predict mouse_before = compositor.predict[COMPOSITOR_PREDICT_MOUSE];
+
+        /* A finger that is the pointer clears the mouse's displayed lead (compositor_predict_place); its filter is its own. */
+        mouse_before.lead_x = mouse_before.lead_y = 0;
+        for (k = 0; k < 4; k++)
+            compositor_touch_motion(20 + 9 * k, 60, t0 + 900 * ms + 10 * ms * k);
+        check("predict: a finger's motion leaves the mouse's own filter and its counts as they were",
+              memcmp(&mouse_before, &compositor.predict[COMPOSITOR_PREDICT_MOUSE], sizeof(mouse_before)) == 0);
+    }
 
     /* The two rows: live to the compositor, on by default, and off is the word that turns them off. */
     {
@@ -137314,6 +137679,7 @@ b32 main()
         check_compositor_chrome();
         check_compositor_minimise();
         check_compositor_predict();
+        check_compositor_predict_model();
         check_compositor_lifecycle();
         check_compositor_lifecycle_seam();
         check_compositor_lifecycle_more();
