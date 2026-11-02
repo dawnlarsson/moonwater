@@ -9043,11 +9043,27 @@ __asm__(
     //
     "cmp $4, %rdx\n   jb .Lmemory_hex_x64_tail\n   movdqa .Lmemory_hex_x64_mask(%rip), %xmm2\n   movdqa .Lmemory_hex_x64_nine(%rip), %xmm3\n   movdqa .Lmemory_hex_x64_zero(%rip), %xmm4\n"
     "test %rcx, %rcx\n   mov $39, %r9d\n   mov $7, %ecx\n   cmovne %ecx, %r9d\n   movd %r9d, %xmm5\n   punpcklbw %xmm5, %xmm5\n   punpcklwd %xmm5, %xmm5\n   pshufd $0, %xmm5, %xmm5\n"
-    "cmp $16, %rdx\n   jb .Lmemory_hex_x64_small\n"
+    // Sixteen bytes a block with one pshufb a nibble: the table stays in xmm6
+    // and each nibble indexes it to its character, the two halves interleaved.
+    // With AVX2 and thirty two bytes or more the table is broadcast to both
+    // lanes and each thirty two bytes is two lookups and one unpack pair, with
+    // vperm2i128 putting the lanes back in order. What is left under thirty two
+    // bytes takes the sixteen byte loop; the last sixteen of the whole span
+    // finish a span that is under sixteen, as they always have.
+    "cmp $16, %rdx\n   jb .Lmemory_hex_x64_small\n   movdqu (%r8), %xmm6\n"
+    "cmp $32, %rdx\n   jb .Lmemory_hex_x64_16\n   cmpb $0, cpu_has_avx2(%rip)\n   je .Lmemory_hex_x64_16\n"
+    "vbroadcasti128 (%r8), %ymm8\n   vpbroadcastb .Lmemory_hex_x64_mask(%rip), %ymm9\n   .balign 16\n"
+    ".Lmemory_hex_x64_avx2_32:\n"
+    "vmovdqu (%rsi), %ymm10\n   vpsrlw $4, %ymm10, %ymm11\n   vpand %ymm9, %ymm11, %ymm11\n   vpand %ymm9, %ymm10, %ymm10\n"
+    "vpshufb %ymm11, %ymm8, %ymm11\n   vpshufb %ymm10, %ymm8, %ymm10\n   vpunpcklbw %ymm10, %ymm11, %ymm12\n   vpunpckhbw %ymm10, %ymm11, %ymm13\n"
+    "vperm2i128 $0x20, %ymm13, %ymm12, %ymm14\n   vperm2i128 $0x31, %ymm13, %ymm12, %ymm15\n"
+    "vmovdqu %ymm14, (%rdi)\n   vmovdqu %ymm15, 32(%rdi)\n   add $32, %rsi\n   add $64, %rdi\n   sub $32, %rdx\n   cmp $32, %rdx\n   jae .Lmemory_hex_x64_avx2_32\n"
+    "vzeroupper\n   test %rdx, %rdx\n   jz .Lmemory_hex_x64_done\n   cmp $16, %rdx\n   jae .Lmemory_hex_x64_16\n"
+    "lea -16(%rsi,%rdx), %rsi\n   lea -32(%rdi,%rdx,2), %rdi\n   mov $16, %edx\n"
     ".balign 16\n.Lmemory_hex_x64_16:\n"
-    "movdqu (%rsi), %xmm0\n   movdqa %xmm0, %xmm1\n   psrlw $4, %xmm0\n   pand %xmm2, %xmm0\n   pand %xmm2, %xmm1\n   movdqa %xmm0, %xmm6\n   movdqa %xmm1, %xmm7\n"
-    "pcmpgtb %xmm3, %xmm6\n   pcmpgtb %xmm3, %xmm7\n   pand %xmm5, %xmm6\n   pand %xmm5, %xmm7\n   paddb %xmm4, %xmm0\n   paddb %xmm4, %xmm1\n   paddb %xmm6, %xmm0\n   paddb %xmm7, %xmm1\n"
-    "movdqa %xmm0, %xmm6\n   punpcklbw %xmm1, %xmm0\n   punpckhbw %xmm1, %xmm6\n   movdqu %xmm0, (%rdi)\n   movdqu %xmm6, 16(%rdi)\n   add $16, %rsi\n   add $32, %rdi\n"
+    "movdqu (%rsi), %xmm0\n   movdqa %xmm0, %xmm1\n   psrlw $4, %xmm0\n   pand %xmm2, %xmm0\n   pand %xmm2, %xmm1\n"
+    "movdqa %xmm6, %xmm4\n   pshufb %xmm0, %xmm4\n   movdqa %xmm6, %xmm5\n   pshufb %xmm1, %xmm5\n"
+    "movdqa %xmm4, %xmm0\n   punpcklbw %xmm5, %xmm4\n   punpckhbw %xmm5, %xmm0\n   movdqu %xmm4, (%rdi)\n   movdqu %xmm0, 16(%rdi)\n   add $16, %rsi\n   add $32, %rdi\n"
     "sub $16, %rdx\n   cmp $16, %rdx\n   jae .Lmemory_hex_x64_16\n"
     "test %rdx, %rdx\n   jz .Lmemory_hex_x64_done\n   lea -16(%rsi,%rdx), %rsi\n   lea -32(%rdi,%rdx,2), %rdi\n   mov $16, %edx\n   jmp .Lmemory_hex_x64_16\n"
     ".Lmemory_hex_x64_small:\n   cmp $8, %rdx\n   jb .Lmemory_hex_x64_four\n   movq (%rsi), %xmm0\n   movq -8(%rsi,%rdx), %xmm1\n   punpcklqdq %xmm1, %xmm0\n"

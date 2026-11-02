@@ -24807,6 +24807,53 @@ static void libc_names_one(positive length, positive slack_a, positive slack_b,
         }
 }
 
+/*
+        The hex encoder against a model written here: every width to 300 at
+        every source alignment and every destination alignment to 63, in both
+        cases, on the guarded page's exact span. The 32 byte turns, the 16 byte
+        turns, the overlapping windows and the byte tail all meet inside that
+        range, and each tier of the machine runs it (check_libc_names calls it
+        once per tier).
+*/
+fn check_into_hex_alignment()
+{
+        static const char lower[] = "0123456789abcdef";
+        static const char upper[] = "0123456789ABCDEF";
+        static p8 source[64 + 300];
+        static p8 want[2 * 300 + 128];
+        static p8 got[2 * 300 + 128];
+        positive bad = 0;
+
+        for (positive at = 0; at < sizeof(source); at++)
+                source[at] = (p8)(at * 97 + 13);
+
+        // Two destination alignments for each source alignment and width:
+        // every width meets every source alignment, and the destination
+        // alignments cover all sixty four between the widths.
+        for (positive upcase = 0; upcase < 2; upcase++)
+                for (positive length = 0; length <= 300; length++)
+                        for (positive sa = 0; sa < 64; sa++)
+                                for (positive pick = 0; pick < 2; pick++)
+                                {
+                                        positive da = (sa * 7 + length + 32 * pick) & 63;
+                                        const char address_to digits = upcase ? upper : lower;
+                                        positive wrote;
+
+                                        for (positive i = 0; i < sizeof(want); i++)
+                                                want[i] = got[i] = 0xa5;
+                                        for (positive i = 0; i < length; i++)
+                                        {
+                                                want[da + 2 * i] = (p8)digits[source[sa + i] >> 4];
+                                                want[da + 2 * i + 1] = (p8)digits[source[sa + i] & 15];
+                                        }
+                                        wrote = memory_into_hex_case(got + da, source + sa, length, upcase);
+                                        bad += wrote != 2 * length;
+                                        for (positive i = 0; i < sizeof(want); i++)
+                                                bad += want[i] != got[i];
+                                }
+        same("memory_into_hex_case", "every width to 300, every alignment", bad, 0);
+}
+
 fn check_libc_names()
 {
         p8 address_to pages = memory(7 * 4096);
@@ -24831,6 +24878,7 @@ fn check_libc_names()
         for (positive pass = 0; pass < BULK_TIERS; pass++)
         {
                 bulk_tier(pass, had_avx2, had_avx512);
+                check_into_hex_alignment();
 
                 for (positive length = 0; length <= 140; length++)
                         for (positive a = 0; a < LIBC_SLACK; a++)
