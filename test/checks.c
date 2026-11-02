@@ -120114,6 +120114,351 @@ static int predict_lead_at(positive period, int step)
     return compositor.pointer_x - compositor.real_x;
 }
 
+/*
+        The prediction as the screen shows it, measured. A hand moves along one of the traces below (the test screen is 256
+        pixels wide, so the traces are short and start near its left edge); each class reports its place at its rate (the
+        mouse's counts at 125 Hz, a touch screen at 120 Hz, a pen at 240 Hz), with timing jitter, and whole pixels of noise for
+        the two that are not counts. At every 60 Hz frame the screen shows the class's newest place with its lead (or, with the
+        class off, the place itself), and the error is that shown place against where the hand was at the frame. Each trace is
+        run with four seeds, which change the jitter, the noise and the frame's phase. The traces and the noise are integer and
+        deterministic, so every build gets the same reports. ERRTR_REPORT prints the table: the RMS and 95th-percentile error
+        with no prediction and with the prediction, the mean lead in pixels, and the lead as milliseconds of the trace's motion.
+*/
+enum errtr_kind
+{
+        ERRTR_STEADY,
+        ERRTR_DIAGONAL,
+        ERRTR_WIGGLE,
+        ERRTR_STOP,
+        ERRTR_REVERSE,
+        ERRTR_START,
+};
+
+struct errtr_case
+{
+        const char *name;
+        enum errtr_kind kind;
+        long long v, vy;   // milli-pixels per millisecond along x and y
+        long long amp;     // wiggle: its amplitude in pixels
+        long long at_ms;   // wiggle: its period; stop, reversal and start: when
+        long long dur_ms;  // how long the trace runs
+};
+
+struct errtr_run
+{
+        long long rms, p95;   // Q10 pixels
+        long long lead_sum;   // sum of |lead x| + |lead y| over the frames, Q10
+        long long frames;
+        long long max_lead;   // largest |lead| over the frames, whole pixels
+        long long old_lead;   // largest lead along x in the direction a reversal leaves, two frames past the turn, whole pixels
+};
+
+static const struct errtr_case errtr_cases[] =
+{
+        {"steady 0.05 px/ms", ERRTR_STEADY, 50, 0, 0, 0, 300},
+        {"steady 0.3 px/ms", ERRTR_STEADY, 300, 0, 0, 0, 300},
+        {"steady 0.8 px/ms", ERRTR_STEADY, 800, 0, 0, 0, 300},
+        {"steady 2.0 px/ms", ERRTR_STEADY, 2000, 0, 0, 0, 110},
+        {"diagonal 0.5 px/ms", ERRTR_DIAGONAL, 500, 500, 0, 0, 300},
+        {"wiggle 3 px, 60 ms", ERRTR_WIGGLE, 0, 0, 3, 60, 300},
+        {"wiggle 2 px, 120 ms", ERRTR_WIGGLE, 0, 0, 2, 120, 300},
+        {"stop at 150 ms", ERRTR_STOP, 800, 0, 0, 150, 300},
+        {"reverse at 150 ms", ERRTR_REVERSE, 800, 0, 0, 150, 300},
+        {"sudden start at 100 ms", ERRTR_START, 800, 0, 0, 100, 300},
+};
+#define ERRTR_CASES (sizeof(errtr_cases) / sizeof(errtr_cases[0]))
+#define ERRTR_SEEDS 4
+
+static long long errtr_abs(long long value)
+{
+        return value < 0 ? -value : value;
+}
+
+// A non-negative value in hundredths, as whole and two digits.
+static void errtr_print_hundredths(long long value)
+{
+        long long whole = value / 100, part = value % 100;
+
+        string_format(log, "%p.%s%p", (positive)whole, part < 10 ? (string_address)"0" : (string_address)"", (positive)part);
+}
+
+// A Q10 value in pixels, to hundredths.
+static void errtr_print_px(long long q10)
+{
+        string_format(log, "%s", q10 < 0 ? (string_address)"-" : (string_address)"");
+        errtr_print_hundredths(errtr_abs(q10) * 100 / 1024);
+}
+
+// The hand's place at t (ns from the trace's start), in Q10 pixels. The trace starts at 8 pixels, inside the screen.
+static void errtr_truth(const struct errtr_case *c, positive t, long long *x, long long *y)
+{
+        const long long base = 8ll * 1024, t_ns = (long long)t, at = c->at_ms * 1000000ll;
+        long long phase, tri;
+
+        *x = base, *y = base;
+        switch (c->kind)
+        {
+        case ERRTR_STEADY:
+                *x = base + c->v * t_ns * 1024 / 1000000000ll;
+                break;
+        case ERRTR_DIAGONAL:
+                *x = base + c->v * t_ns * 1024 / 1000000000ll;
+                *y = base + c->vy * t_ns * 1024 / 1000000000ll;
+                break;
+        case ERRTR_WIGGLE:
+                phase = t_ns % at;
+                tri = phase < at / 2 ? 4 * phase * 1000 / at - 1000 : 3000 - 4 * phase * 1000 / at;
+                *x = base + 10 * 1024 + tri * c->amp * 1024 / 1000;
+                break;
+        case ERRTR_STOP:
+                *x = base + c->v * (t_ns < at ? t_ns : at) * 1024 / 1000000000ll;
+                break;
+        case ERRTR_REVERSE:
+                *x = t_ns < at ? base + c->v * t_ns * 1024 / 1000000000ll
+                               : base + c->v * at * 1024 / 1000000000ll - c->v * (t_ns - at) * 1024 / 1000000000ll;
+                break;
+        case ERRTR_START:
+                *x = base + (t_ns > at ? c->v * (t_ns - at) * 1024 / 1000000000ll : 0);
+                break;
+        }
+}
+
+// The screen's place of a class at a frame (whole pixels).
+static void errtr_shown(unsigned int cls, int *x, int *y)
+{
+        if (cls == COMPOSITOR_PREDICT_MOUSE)
+                *x = compositor.cursor.x, *y = compositor.cursor.y;
+        else
+                *x = compositor.pointer_x, *y = compositor.pointer_y;
+}
+
+// One class over one trace, with the prediction on or off, over every seed.
+static void errtr_run(unsigned int cls, const struct errtr_case *c, int on, struct errtr_run *out)
+{
+        static positive when[512];
+        static int rx[512], ry[512];
+        static unsigned int hist[1025];
+        const positive interval = cls == COMPOSITOR_PREDICT_MOUSE ? 8000000ull : cls == COMPOSITOR_PREDICT_TOUCH ? 8333333ull : 4166667ull;
+        const long long jitter = cls == COMPOSITOR_PREDICT_MOUSE ? (long long)interval / 10 : (long long)interval / 4;
+        const positive frame_ns = 1000000000ull / 60, run_end = (positive)c->dur_ms * 1000000ull;
+        unsigned long long seed;
+        unsigned int reports, ri, frame, i, bucket, count = 0;
+        long long sum_e2 = 0, cum = 0;
+        int have = 0, last_x = 0, last_y = 0;
+
+        memory_zero(out, sizeof(*out));
+        memory_zero(hist, sizeof(hist));
+        for (unsigned int s = 0; s < ERRTR_SEEDS; s++)
+        {
+                const positive run_first = 6000000ull + (positive)s * 2300000ull;
+
+                seed = 0x9e3779b97f4a7c15ull ^ ((unsigned long long)cls << 40) ^ ((unsigned long long)c->kind * 1315423911ull) ^ ((unsigned long long)s << 52);
+                reports = 0, ri = 0, have = 0;
+                predict_setup();
+                compositor_predict_set(COMPOSITOR_PREDICT_MOUSE, on);
+                compositor_predict_set(COMPOSITOR_PREDICT_TOUCH, on);
+                compositor_predict_set(COMPOSITOR_PREDICT_PEN, on);
+                for (positive k = 0; k * interval < run_end && reports < 512; k++, reports++)
+                {
+                        long long tj, xq, yq, noise_x = 0, noise_y = 0, j;
+
+                        seed = seed * 6364136223846793005ull + 1442695040888963407ull;
+                        j = (long long)((seed >> 33) % (unsigned long long)(2 * jitter + 1)) - jitter;
+                        tj = (long long)(k * interval) + j;
+                        when[reports] = tj < 0 ? 0 : (positive)tj;
+                        errtr_truth(c, when[reports], &xq, &yq);
+                        if (cls != COMPOSITOR_PREDICT_MOUSE)
+                        {
+                                seed = seed * 6364136223846793005ull + 1442695040888963407ull;
+                                noise_x = (long long)((seed >> 33) % 513) - 256;
+                                seed = seed * 6364136223846793005ull + 1442695040888963407ull;
+                                noise_y = (long long)((seed >> 33) % 513) - 256;
+                        }
+                        rx[reports] = (int)((xq + noise_x + 512) >> 10);
+                        ry[reports] = (int)((yq + noise_y + 512) >> 10);
+                }
+                for (frame = 0; run_first + (positive)frame * frame_ns < run_end; frame++)
+                {
+                        const positive now = run_first + (positive)frame * frame_ns;
+                        long long tx, ty, dx, dy, lead_x, lead_y, e2, e;
+                        int shown_x, shown_y;
+
+                        while (ri < reports && when[ri] <= now)
+                        {
+                                const positive report_ns = when[ri];
+
+                                if (cls == COMPOSITOR_PREDICT_MOUSE)
+                                        compositor.real_x = rx[ri], compositor.real_y = ry[ri], compositor_predict_mouse(report_ns, report_ns), compositor_motion();
+                                else if (cls == COMPOSITOR_PREDICT_TOUCH)
+                                        compositor_touch_motion(rx[ri], ry[ri], report_ns);
+                                else
+                                        compositor_predict_place(COMPOSITOR_PREDICT_PEN, rx[ri], ry[ri], report_ns);
+                                last_x = rx[ri], last_y = ry[ri], have = 1;
+                                ri++;
+                        }
+                        if (!have)
+                                continue;
+                        compositor_predict_expire(now);
+                        errtr_shown(cls, &shown_x, &shown_y);
+                        errtr_truth(c, now + frame_ns, &tx, &ty);
+                        dx = (long long)shown_x * 1024 - tx;
+                        dy = (long long)shown_y * 1024 - ty;
+                        e2 = dx * dx + dy * dy;
+                        sum_e2 += e2;
+                        count++;
+                        e = (long long)compositor_isqrt((unsigned long long)e2);
+                        bucket = (unsigned int)(e / 64 > 1024 ? 1024 : e / 64);
+                        hist[bucket]++;
+                        lead_x = shown_x - last_x, lead_y = shown_y - last_y;
+                        out->lead_sum += errtr_abs(lead_x) * 1024 + errtr_abs(lead_y) * 1024;
+                        out->frames++;
+                        if (errtr_abs(lead_x) > out->max_lead)
+                                out->max_lead = errtr_abs(lead_x);
+                        if (errtr_abs(lead_y) > out->max_lead)
+                                out->max_lead = errtr_abs(lead_y);
+                        if (c->kind == ERRTR_REVERSE && now >= (positive)c->at_ms * 1000000ull + 2 * frame_ns && lead_x > out->old_lead)
+                                out->old_lead = lead_x;
+                }
+        }
+        out->rms = count ? (long long)compositor_isqrt((unsigned long long)(sum_e2 / (long long)count)) : 0;
+        for (i = 0; i <= 1024 && count; i++)
+        {
+                cum += hist[i];
+                if (cum * 100 >= (long long)count * 95)
+                {
+                        out->p95 = (long long)i * 64 + 32;
+                        break;
+                }
+        }
+}
+
+/*
+        The prediction's error and lead, with the class's own model against no prediction, on every trace and class. The checks
+        are the ones the model has to keep: a steady motion of a pixel a millisecond or more, a diagonal and a sudden start are
+        shown nearer the hand than the places reported; a slow steady motion is no worse than holding still; a stop and a
+        reversal cost no more than holding; a wiggle gets only the lead of its first half period, before it turns, and adds
+        little error; the lead never passes the cap; and a
+        reversal leaves no lead in the direction it left, two frames past the turn.
+*/
+static void check_compositor_predict_error(void)
+{
+        static struct errtr_run none[COMPOSITOR_PREDICTS][ERRTR_CASES], model[COMPOSITOR_PREDICTS][ERRTR_CASES];
+        const char *names[COMPOSITOR_PREDICTS] = {"mouse", "touch", "pen"};
+        const long long steady_good = 102, slack = 102;   // 0.1 px in Q10
+        int ordering = 1, slow_ok = 1, wiggle_quiet = 1, cap_holds = 1, reverse_clean = 1, starts_better = 1, stops_ok = 1, reverse_ok = 1;
+        long long worst_wiggle = 0, worst_stop = 0, worst_reverse = 0;
+
+        (void)names;
+        for (unsigned int cls = 0; cls < COMPOSITOR_PREDICTS; cls++)
+                for (unsigned int k = 0; k < ERRTR_CASES; k++)
+                {
+                        errtr_run(cls, &errtr_cases[k], 0, &none[cls][k]);
+                        errtr_run(cls, &errtr_cases[k], 1, &model[cls][k]);
+                        if (model[cls][k].max_lead > 4)
+                                cap_holds = 0;
+                }
+        for (unsigned int cls = 0; cls < COMPOSITOR_PREDICTS; cls++)
+                for (unsigned int k = 0; k < ERRTR_CASES; k++)
+                {
+                        const struct errtr_case *c = &errtr_cases[k];
+                        const struct errtr_run *n = &none[cls][k], *m = &model[cls][k];
+
+                        if ((c->kind == ERRTR_STEADY && c->v >= 800) || c->kind == ERRTR_DIAGONAL)
+                                if (!(m->rms + steady_good < n->rms))
+                                        ordering = 0;
+                        if (c->kind == ERRTR_STEADY && c->v == 50 && m->rms > n->rms + slack)
+                                slow_ok = 0;
+                        if (c->kind == ERRTR_START && !(m->rms + steady_good < n->rms))
+                                starts_better = 0;
+                        if (c->kind == ERRTR_STOP && m->rms > n->rms + 2 * steady_good)
+                                stops_ok = 0;
+                        if (c->kind == ERRTR_STOP && m->rms - n->rms > worst_stop)
+                                worst_stop = m->rms - n->rms;
+                        if (c->kind == ERRTR_REVERSE && m->rms > n->rms + 2 * steady_good)
+                                reverse_ok = 0;
+                        if (c->kind == ERRTR_REVERSE && m->old_lead > 0)
+                                reverse_clean = 0;
+                        if (c->kind == ERRTR_REVERSE && m->rms - n->rms > worst_reverse)
+                                worst_reverse = m->rms - n->rms;
+                        if (c->kind == ERRTR_WIGGLE)
+                        {
+                                if (m->rms > n->rms + 154)
+                                        wiggle_quiet = 0;
+                                if (m->lead_sum > m->frames * 154)
+                                        wiggle_quiet = 0;
+                                if (m->rms - n->rms > worst_wiggle)
+                                        worst_wiggle = m->rms - n->rms;
+                        }
+                }
+
+#ifdef ERRTR_REPORT
+        for (unsigned int cls = 0; cls < COMPOSITOR_PREDICTS; cls++)
+                for (unsigned int k = 0; k < ERRTR_CASES; k++)
+                {
+                        const struct errtr_case *c = &errtr_cases[k];
+                        const struct errtr_run *n = &none[cls][k], *m = &model[cls][k];
+                        long long mean_lead = m->frames ? m->lead_sum / m->frames : 0;   // Q10, |x| + |y|
+
+                        string_format(log, "predict %s %s: none rms ", (string_address)names[cls], (string_address)c->name);
+                        errtr_print_px(n->rms);
+                        string_format(log, " p95 ");
+                        errtr_print_px(n->p95);
+                        string_format(log, " | model rms ");
+                        errtr_print_px(m->rms);
+                        string_format(log, " p95 ");
+                        errtr_print_px(m->p95);
+                        string_format(log, " | lead ");
+                        errtr_print_px(mean_lead);
+                        string_format(log, " px, max %p px", (positive)m->max_lead);
+                        if (c->v > 0)
+                        {
+                                // the lead as milliseconds of the trace's motion: px over px per ms
+                                string_format(log, " ");
+                                errtr_print_hundredths(mean_lead * 1000 * 100 / (1024 * c->v));
+                                string_format(log, " ms of motion");
+                        }
+                        string_format(log, "\n");
+                        log_flush();
+                }
+        string_format(log, "predict worst wiggle delta ");
+        errtr_print_px(worst_wiggle);
+        string_format(log, " px, stop ");
+        errtr_print_px(worst_stop);
+        string_format(log, " px, reverse ");
+        errtr_print_px(worst_reverse);
+        string_format(log, " px\n");
+        log_flush();
+#endif
+        check("predict error: a steady motion of 0.8 px/ms or more, and a diagonal, is shown nearer the hand than the places reported, for every class",
+              ordering);
+        check("predict error: a slow steady motion (0.05 px/ms) is no worse than holding still, to 0.1 px, for every class", slow_ok);
+        check("predict error: a sudden start is shown nearer the hand than the places reported, for every class", starts_better);
+        check("predict error: a stop costs no more than 0.2 px against holding still, for every class", stops_ok);
+        check("predict error: a reversal costs no more than 0.2 px against holding still, for every class", reverse_ok);
+        check("predict error: a reversal leaves no lead in the direction it left, two frames past the turn, for every class", reverse_clean);
+        check("predict error: a wiggle gets a lead of under 0.15 px a frame on average, before its first turn, and adds under 0.15 px rms, for every class",
+              wiggle_quiet);
+        check("predict error: the lead never passes the cap of 4 px, on any trace or class", cap_holds);
+        (void)worst_wiggle, (void)worst_stop, (void)worst_reverse;
+
+        /* Each class keeps its own state: a finger's motion leaves the mouse's filter and its counts alone. */
+        {
+                struct windows address_to table = predict_setup();
+
+                if (table)
+                {
+                        const struct compositor_predict mouse_before = compositor.predict[COMPOSITOR_PREDICT_MOUSE];
+
+                        compositor_predict_set(COMPOSITOR_PREDICT_MOUSE, 1);
+                        compositor_touch_motion(20, 60, 1000000000ull);
+                        compositor_touch_motion(23, 60, 1010000000ull);
+                        compositor_touch_motion(27, 60, 1020000000ull);
+                        check("predict error: a finger's motion leaves the mouse's own state as it was",
+                              memcmp(&mouse_before, &compositor.predict[COMPOSITOR_PREDICT_MOUSE], sizeof(mouse_before)) == 0);
+                }
+        }
+}
+
 static void check_compositor_predict(void)
 {
     struct windows address_to table = predict_setup();
@@ -138646,6 +138991,7 @@ b32 main()
         check_compositor_predict_drag();
         check_compositor_predict_model();
         check_compositor_predict_table();
+        check_compositor_predict_error();
         check_compositor_lifecycle();
         check_compositor_lifecycle_seam();
         check_compositor_lifecycle_more();

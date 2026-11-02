@@ -2806,17 +2806,20 @@ struct compositor_poll
 #define COMPOSITOR_TOUCH_WHEEL 48
 /*
         The prediction a frame ahead, per class: the mouse, a touch screen's fingers, and a tablet or pen. The pointer is its
-        real place (compositor.real_x, real_y) led by the class's lead over one frame, no further than the cap, and held on a
-        screen. The pointer is where every consumer of motion reads it (the cursor, the windows told a motion, drags, hovers,
-        snaps), so the lead lives at the root of input; a press or a release is handled at the real place (compositor.at_real),
-        so a click lands where the hand was. A class with no new place for a frame is back on its real place, so a stop is not
-        carried past the cap.
+        real place (compositor.real_x, real_y) led by the class's lead over the time its newest place waits for its frame, no
+        further than the cap, and held on a screen. The pointer is where every consumer of motion reads it (the cursor, the
+        windows told a motion, drags, hovers, snaps), so the lead lives at the root of input; a press or a release is handled at
+        the real place (compositor.at_real), so a click lands where the hand was. A class with no new place for a frame is back
+        on its real place, so a stop is not carried past the cap.
 
-        The lead is a least-squares slope over the places of the last COMPOSITOR_PREDICT_WINDOW_NS, each in 1/1024 of a pixel
-        (a mouse's place keeps the fraction its acceleration left) and at the time its device reported it. It is zero for a
-        motion that is still (a hand that moved less than COMPOSITOR_PREDICT_STILL_LO to COMPOSITOR_PREDICT_STILL_HI
-        1/1024 px a millisecond over the window, ramped), for a motion that is a wiggle (a net move under
-        COMPOSITOR_PREDICT_STRAIGHT_LO thousandths of the path it took, ramped), and for an axis whose newest step turned back.
+        The lead is the extrapolation of a constant-jerk filter per axis (position, velocity, acceleration and jerk: the model
+        Android's Jetpack motion predictor uses). Each place corrects the filter by a steady gain for the interval it came after
+        (compositor_predict_gain, a table over the interval), on the time its device reported it, so two places read in one
+        batch are led by the time between them. The time from a place to its photon is the time the newest place waits for its
+        frame, half the class's average interval between places (no more than a frame), plus a frame of scan-out. The lead is in
+        proportion to the skill it has shown: how far its predictions over that time have beaten holding still, judged on the
+        places that came (compositor_predict_judge). It is zero for an axis whose newest step went back (a turn is no lead), and
+        it is cut to the cap, rounded up before the scale so it is never past it, whole pixels or not.
 */
 #define COMPOSITOR_PREDICT_MOUSE 0
 #define COMPOSITOR_PREDICT_TOUCH 1
@@ -2825,12 +2828,27 @@ struct compositor_poll
 #define COMPOSITOR_PREDICT_CAP 4                  // logical pixels a lead may take a place past its newest
 #define COMPOSITOR_PREDICT_FX 1024                // places and leads are in 1/1024 of a pixel
 #define COMPOSITOR_PREDICT_HISTORY 16             // the newest places held per class
-#define COMPOSITOR_PREDICT_WINDOW_NS 50000000ull  // the places a fit is taken over: the last 50 ms of their device times
-#define COMPOSITOR_PREDICT_SPAN_NS 4000000ull     // a fit needs places spanning this much, or the batch of one read is no motion
-#define COMPOSITOR_PREDICT_STILL_LO 40            // the speed, in 1/1024 px a ms over the window, below which there is no lead
-#define COMPOSITOR_PREDICT_STILL_HI 80            // and the speed at which the whole lead is given
-#define COMPOSITOR_PREDICT_STRAIGHT_LO 600        // the net move over the path, in thousandths, below which there is no lead
-#define COMPOSITOR_PREDICT_STRAIGHT_SPAN 300      // and the net move over the path at which the whole lead is given
+#define COMPOSITOR_PREDICT_MIN_NS 1000000ull      // two places this close (by their device times) are one batch: the place, and no motion
+#define COMPOSITOR_PREDICT_STALE_NS 50000000ull   // two places this far apart are a pause, not a motion: the filter starts again
+#define COMPOSITOR_PREDICT_WINDOW_NS 50000000ull  // the places the window's gate reads: the last 50 ms of their device times
+#define COMPOSITOR_PREDICT_PENDING 32             // predictions a class keeps until their time has come
+#define COMPOSITOR_PREDICT_GRID 8                 // the report intervals the gains are tabled for
+#define COMPOSITOR_PREDICT_PRIOR 2097152ll        // a holding-still miss of 2 px^2 (Q20) before any is judged: the skill starts at a half
+#define COMPOSITOR_PREDICT_VEL_MAX (64ll << 20)   // px/ms, Q20
+#define COMPOSITOR_PREDICT_ACC_MAX (32ll << 28)   // px/ms^2, Q28
+#define COMPOSITOR_PREDICT_JERK_MAX (4ll << 36)   // px/ms^3, Q36
+
+struct compositor_predict_axis
+{
+        long long pos, vel, acc, jerk; // Q10 pixels, Q20 pixels per ms, Q28 pixels per ms^2, Q36 pixels per ms^3
+};
+
+struct compositor_predict_pending
+{
+        positive target;          // the device time the prediction is for
+        long long x, y;           // the place it predicted, Q10
+        long long held_x, held_y; // the place it was made from, which is holding still, Q10
+};
 
 struct compositor_predict
 {
@@ -2840,6 +2858,12 @@ struct compositor_predict
         unsigned int count; // how many of them are held, the newest last
         positive last;      // when the newest was read (a new place, not a repeat of one)
         long long lead_x, lead_y; // how far ahead of the newest place it is shown or delivered, in 1/1024 px; 0 for none
+        struct compositor_predict_axis axis[2];                                // the filter's state, x and y
+        struct compositor_predict_pending pending[COMPOSITOR_PREDICT_PENDING]; // the predictions waiting for their time
+        unsigned int pending_count;
+        unsigned int seeded;                  // 1 once the filter has a velocity: the second place after a start
+        long long miss_lead, miss_hold;       // Q20 pixels squared, averaged: the lead's miss and holding still
+        positive interval;                    // the average time between two places, in nanoseconds (0 before two)
 };
 
 // A lead in 1/1024 px, as the whole pixel it is shown at (to the nearest).
@@ -11674,86 +11698,299 @@ static positive compositor_predict_period(void)
         return compositor.period ? compositor.period : 1000000000ull / 60;
 }
 
-/*
-        The lead of a class: the least-squares slope of its places over the window, times one frame (see the comment on the
-        prediction), per axis; then the gates; then the cap on its length, rounded up before the scale so it is never past the
-        cap, whole pixels or not.
-*/
-static void compositor_predict_lead(struct compositor_predict *track)
+// The steady gains of a class's constant-jerk filter, Q24, that a place corrects the state by: place, velocity, acceleration and jerk.
+// The row is the interval between places (compositor_predict_row): 1, 2, 4, 6, 8, 11, 16 and 24 ms. The mouse: q 1e-6 px^2/ms^5 and
+// R 1/12 px^2 (the count's rounding). A touch screen: q 3e-7 and R 0.15 px^2. A pen: q 3e-6 and R 0.15 px^2.
+static const long long compositor_predict_gain[COMPOSITOR_PREDICTS][COMPOSITOR_PREDICT_GRID][4] =
 {
-        const long long fx = COMPOSITOR_PREDICT_FX, period = (long long)compositor_predict_period() / 1000;
-        const long long cap = (long long)COMPOSITOR_PREDICT_CAP * compositor.scale * fx;
-        long long tn = (long long)track->when[track->count - 1], St = 0, Stt = 0, Sx = 0, Stx = 0, Sy = 0, Sty = 0, m, i0, i, n;
-        long long denom, lead_x, lead_y, net, path, g, w, span, speed, ws, length2, length, limit, step;
+        {
+                {7877072, 2479682, 458181, 42330},
+                {11531854, 3275957, 548733, 45957},
+                {14788156, 3659628, 541235, 40023},
+                {15975053, 3506631, 467239, 31128},
+                {16441241, 3212128, 386577, 23262},
+                {16681545, 2742650, 282565, 14556},
+                {16764031, 2085469, 164872, 6517},
+                {16776307, 1425706, 77304, 2096},
+        },
+        {
+                {6669721, 1682474, 248936, 18416},
+                {10153555, 2324585, 313081, 21083},
+                {13725991, 2786385, 335820, 20237},
+                {15300741, 2818050, 311725, 17241},
+                {16040832, 2695161, 275292, 14060},
+                {16507525, 2423369, 219901, 9977},
+                {16722803, 1967239, 145826, 5405},
+                {16772087, 1412340, 75766, 2032},
+        },
+        {
+                {8241433, 2762861, 543805, 53518},
+                {11918947, 3598132, 641016, 57099},
+                {15049046, 3932126, 615429, 48161},
+                {16120772, 3706556, 519129, 36354},
+                {16517600, 3351891, 420681, 26399},
+                {16709125, 2818322, 298929, 15853},
+                {16768826, 2104431, 168072, 6712},
+                {16776668, 1426926, 77446, 2102},
+        },
+};
 
-        track->lead_x = track->lead_y = 0;
-        n = track->count;
-        i0 = n - 1;
+// 2^(-k/16) in Q16: the weight an older estimate keeps, a span of k/16 of 16 ms, so the estimates have a 23 ms time constant.
+static const long long compositor_predict_decay[16] =
+{
+        65536, 62757, 60097, 57549, 55109, 52773, 50535, 48393, 46341, 44376, 42495, 40693, 38968, 37316, 35734, 34219,
+};
+
+// The row of the gain table for an interval: how many of the thresholds (1.5, 3, 5, 7, 9.5, 13.5 and 20 ms) it has reached.
+static unsigned int compositor_predict_row(positive interval)
+{
+        static const positive threshold[COMPOSITOR_PREDICT_GRID - 1] = {
+                1500000ull, 3000000ull, 5000000ull, 7000000ull, 9500000ull, 13500000ull, 20000000ull,
+        };
+        unsigned int row = 0;
+
+        for (unsigned int i = 0; i < COMPOSITOR_PREDICT_GRID - 1; i++)
+                row += interval >= threshold[i];
+        return row;
+}
+
+// A span of time in milliseconds, in Q16 (the filter's time unit).
+static long long compositor_predict_ms16(positive ns)
+{
+        return (long long)(ns * 65536ull / 1000000ull);
+}
+
+// The weight an older estimate keeps over a span of ns, in Q16: 2^(-span / 16 ms).
+static long long compositor_predict_keep(positive ns)
+{
+        long long ms16 = compositor_predict_ms16(ns), halves = ms16 >> 20;
+
+        if (halves >= 16)
+                return 0;
+        return compositor_predict_decay[(ms16 & ((1ll << 20) - 1)) >> 16] >> halves;
+}
+
+static long long compositor_predict_clamp(long long value, long long low, long long high)
+{
+        return value < low ? low : value > high ? high : value;
+}
+
+// The state carried over span16 (Q16 ms) by the constant-jerk model: where the place is, and its velocity and acceleration then.
+static void compositor_predict_carry(const struct compositor_predict_axis *axis, long long span16, long long *pos, long long *vel,
+                                     long long *acc)
+{
+        long long span2 = (span16 * span16) >> 16, span3 = (span2 * span16) >> 16;
+
+        *pos = axis->pos + ((axis->vel * span16) >> 26) + ((axis->acc * span2) >> 35) + ((((axis->jerk >> 20) * span3) >> 22) / 6);
+        *vel = axis->vel + ((axis->acc * span16) >> 24) + ((((axis->jerk >> 16) * span2) >> 16) / 2);
+        *acc = axis->acc + (((axis->jerk >> 20) * span16) >> 4);
+}
+
+// The filter takes the place z (Q10 pixels) that came span16 after the last: the state is carried over the span, then corrected by
+// the difference between the place and where the state put it, with the class's steady gains for that interval.
+static void compositor_predict_correct(struct compositor_predict_axis *axis, const long long *gain, long long z, long long span16)
+{
+        long long pos, vel, acc, jerk = axis->jerk, miss;
+
+        compositor_predict_carry(axis, span16, &pos, &vel, &acc);
+        miss = z - pos;
+        pos += (gain[0] * miss) >> 24;
+        vel += (gain[1] * miss) >> 14;
+        acc += (gain[2] * miss) >> 6;
+        jerk += (gain[3] * miss) * 4;
+        axis->pos = pos;
+        axis->vel = compositor_predict_clamp(vel, -COMPOSITOR_PREDICT_VEL_MAX, COMPOSITOR_PREDICT_VEL_MAX);
+        axis->acc = compositor_predict_clamp(acc, -COMPOSITOR_PREDICT_ACC_MAX, COMPOSITOR_PREDICT_ACC_MAX);
+        axis->jerk = compositor_predict_clamp(jerk, -COMPOSITOR_PREDICT_JERK_MAX, COMPOSITOR_PREDICT_JERK_MAX);
+}
+
+// The filter starts again on the newest place: no motion behind it, nothing judged, and a prior skill of a half.
+static void compositor_predict_restart(struct compositor_predict *track)
+{
+        const unsigned int n = track->count - 1;
+
+        track->axis[0].pos = track->x[n], track->axis[0].vel = track->axis[0].acc = track->axis[0].jerk = 0;
+        track->axis[1].pos = track->y[n], track->axis[1].vel = track->axis[1].acc = track->axis[1].jerk = 0;
+        track->pending_count = 0;
+        track->seeded = 0;
+        track->miss_hold = COMPOSITOR_PREDICT_PRIOR;
+        track->miss_lead = COMPOSITOR_PREDICT_PRIOR / 2;
+}
+
+// The predictions whose device time has come are judged on the place the hand reached then (interpolated between the two newest
+// places, on their device times), and against holding still on the place each was made from. A prediction not yet due is kept.
+static void compositor_predict_judge(struct compositor_predict *track)
+{
+        const unsigned int n = track->count - 1;
+        const positive from = track->when[n - 1], now = track->when[n];
+        const long long span = (long long)(now - from), keep = compositor_predict_keep(now - from);
+        unsigned int kept = 0;
+
+        for (unsigned int i = 0; i < track->pending_count; i++)
+        {
+                const struct compositor_predict_pending *p = &track->pending[i];
+                long long at, actual_x, actual_y, ex, ey, hx, hy;
+
+                if (p->target <= from)
+                        continue;
+                if (p->target > now)
+                {
+                        track->pending[kept++] = *p;
+                        continue;
+                }
+                at = (long long)(p->target - from);
+                actual_x = track->x[n - 1] + (track->x[n] - track->x[n - 1]) * at / span;
+                actual_y = track->y[n - 1] + (track->y[n] - track->y[n - 1]) * at / span;
+                ex = p->x - actual_x, ey = p->y - actual_y;
+                hx = p->held_x - actual_x, hy = p->held_y - actual_y;
+                track->miss_lead = (keep * track->miss_lead + (65536 - keep) * (ex * ex + ey * ey)) >> 16;
+                track->miss_hold = (keep * track->miss_hold + (65536 - keep) * (hx * hx + hy * hy)) >> 16;
+        }
+        track->pending_count = kept;
+}
+
+// How much of the lead the class has earned, Q16: the share by which its predictions have beaten holding still. Zero where holding
+// still has been the better guess.
+static long long compositor_predict_skill(const struct compositor_predict *track)
+{
+        if (track->miss_hold <= 0)
+                return 0;
+        return compositor_predict_clamp(65536 - (track->miss_lead << 16) / track->miss_hold, 0, 65536);
+}
+
+// The window's gate, Q16: the places of the last COMPOSITOR_PREDICT_WINDOW_NS (by their device times) must move in a straight line
+// (the net move over the path, past 600 thousandths, ramped to full at 900) at a speed past 40 of 1/1024 px a ms (ramped to full at
+// 80), and with no turn in it on either axis: a wiggle turns in every window, so it gets no lead however the filter reads it.
+static long long compositor_predict_window(const struct compositor_predict *track)
+{
+        const unsigned int n = track->count - 1;
+        unsigned int i0 = n;
+        long long tn = (long long)track->when[n], net, path = 0, g, w, span, speed, s, i, last_x = 0, last_y = 0;
+
         while (i0 > 0 && (long long)track->when[i0 - 1] >= tn - (long long)COMPOSITOR_PREDICT_WINDOW_NS)
                 i0--;
-        m = n - i0;
-        if (m < 2 || tn - (long long)track->when[i0] < (long long)COMPOSITOR_PREDICT_SPAN_NS || cap <= 0)
-                return;
-        for (i = i0; i < n; i++)
+        if (i0 == n)
+                return 0;
+        net = track->x[n] - track->x[i0];
+        net = net < 0 ? -net : net;
+        span = track->y[n] - track->y[i0];
+        net += span < 0 ? -span : span;
+        for (i = i0 + 1; i <= (long long)n; i++)
         {
-                long long t = ((long long)track->when[i] - tn) / 1000; /* microseconds, not after the newest */
+                long long step = track->x[i] - track->x[i - 1];
 
-                St += t, Stt += t * t;
-                Sx += track->x[i], Stx += t * track->x[i];
-                Sy += track->y[i], Sty += t * track->y[i];
-        }
-        denom = m * Stt - St * St;
-        if (!denom)
-                return;
-        lead_x = (m * Stx - St * Sx) * period / denom;
-        lead_y = (m * Sty - St * Sy) * period / denom;
-
-        /* the straightness: the net move over the window against the path it took, both axes in Manhattan lengths */
-        net = track->x[n - 1] - track->x[i0];
-        net = (net < 0 ? -net : net);
-        path = 0;
-        for (i = i0 + 1; i < n; i++)
-        {
-                step = track->x[i] - track->x[i - 1];
                 path += step < 0 ? -step : step;
+                if (step)
+                {
+                        /* the last step that moved this axis, and the sign it moved in: a step back is a turn */
+                        if (last_x && ((step < 0) != (last_x < 0)))
+                                return 0;
+                        last_x = step;
+                }
                 step = track->y[i] - track->y[i - 1];
                 path += step < 0 ? -step : step;
+                if (step)
+                {
+                        if (last_y && ((step < 0) != (last_y < 0)))
+                                return 0;
+                        last_y = step;
+                }
         }
-        step = track->y[n - 1] - track->y[i0];
-        net += step < 0 ? -step : step;
-        g = path > 0 ? net * 1000 / path : 0;
-        w = (g - COMPOSITOR_PREDICT_STRAIGHT_LO) * 1000 / COMPOSITOR_PREDICT_STRAIGHT_SPAN;
-        w = w < 0 ? 0 : w > 1000 ? 1000 : w;
-
-        /* the speed: the net move over the window's span, in 1/1024 px a millisecond */
         span = tn - (long long)track->when[i0];
+        if (path <= 0 || span <= 0)
+                return 0;
+        g = net * 1000 / path;
+        w = compositor_predict_clamp((g - 600) * 1000 / 300, 0, 1000);
         speed = net * 1000000 / span;
-        ws = (speed - COMPOSITOR_PREDICT_STILL_LO) * 1000 / (COMPOSITOR_PREDICT_STILL_HI - COMPOSITOR_PREDICT_STILL_LO);
-        ws = ws < 0 ? 0 : ws > 1000 ? 1000 : ws;
-        lead_x = lead_x * w / 1000 * ws / 1000;
-        lead_y = lead_y * w / 1000 * ws / 1000;
+        s = compositor_predict_clamp((speed - 40) * 1000 / 40, 0, 1000);
+        return w * s * 65536 / 1000000;
+}
+
+// The newest place is the last of the history, and the filter takes it on its device time: the filter is carried over the time since
+// the place before, corrected by it, the prediction a frame ahead is kept to be judged, and the lead is worked out from the state.
+static void compositor_predict_filter(unsigned int cls, struct compositor_predict *track)
+{
+        const unsigned int n = track->count - 1;
+        const positive period = compositor_predict_period();
+        positive span, ahead_ns;
+        long long span16, carried_x, carried_y, carried_vel, carried_acc, ahead_x, ahead_y, h16, skill, cap, length2, length, ix, iy;
+        unsigned int row;
+
+        track->lead_x = track->lead_y = 0;
+        if (!n || track->when[n] - track->when[n - 1] > COMPOSITOR_PREDICT_STALE_NS)
+                return compositor_predict_restart(track);
+        span = track->when[n] - track->when[n - 1];
+        if (span < COMPOSITOR_PREDICT_MIN_NS)
+        {
+                // two places this close are one batch of reports: the place, and no motion
+                track->axis[0].pos = track->x[n], track->axis[1].pos = track->y[n];
+                return;
+        }
+        if (!track->seeded)
+        {
+                // the second place after a start seeds the velocity from the two places, and gives no lead yet
+                track->axis[0].pos = track->x[n], track->axis[1].pos = track->y[n];
+                track->axis[0].vel = compositor_predict_clamp((track->x[n] - track->x[n - 1]) * 1024ll * 1000000ll / (long long)span,
+                                                              -COMPOSITOR_PREDICT_VEL_MAX, COMPOSITOR_PREDICT_VEL_MAX);
+                track->axis[1].vel = compositor_predict_clamp((track->y[n] - track->y[n - 1]) * 1024ll * 1000000ll / (long long)span,
+                                                              -COMPOSITOR_PREDICT_VEL_MAX, COMPOSITOR_PREDICT_VEL_MAX);
+                track->interval = span;
+                track->seeded = 1;
+                return;
+        }
+        compositor_predict_judge(track);
+        track->interval = track->interval ? (track->interval * 4 + span) / 5 : span;
+        span16 = compositor_predict_ms16(span);
+        row = compositor_predict_row(span);
+        compositor_predict_correct(&track->axis[0], compositor_predict_gain[cls][row], track->x[n], span16);
+        compositor_predict_correct(&track->axis[1], compositor_predict_gain[cls][row], track->y[n], span16);
+
+        // The horizon: the newest place waits half its interval (no longer than a frame) for its frame, and the frame is shown a
+        // frame after its tick (the scan-out's pipeline, as the prediction has always been: a frame ahead, and Android's motion
+        // predictor leads by the time since the event plus a frame).
+        ahead_ns = (track->interval < period ? track->interval : period) / 2 + period;
+        h16 = compositor_predict_ms16(ahead_ns);
+        compositor_predict_carry(&track->axis[0], h16, &carried_x, &carried_vel, &carried_acc);
+        compositor_predict_carry(&track->axis[1], h16, &carried_y, &carried_vel, &carried_acc);
+        ahead_x = carried_x - track->axis[0].pos;
+        ahead_y = carried_y - track->axis[1].pos;
+        if (track->pending_count == COMPOSITOR_PREDICT_PENDING)
+        {
+                for (unsigned int i = 1; i < COMPOSITOR_PREDICT_PENDING; i++)
+                        track->pending[i - 1] = track->pending[i];
+                track->pending_count--;
+        }
+        track->pending[track->pending_count].target = track->when[n] + ahead_ns;
+        track->pending[track->pending_count].x = track->x[n] + ahead_x;
+        track->pending[track->pending_count].y = track->y[n] + ahead_y;
+        track->pending[track->pending_count].held_x = track->x[n];
+        track->pending[track->pending_count].held_y = track->y[n];
+        track->pending_count++;
+
+        cap = (long long)COMPOSITOR_PREDICT_CAP * compositor.scale;
+        if (compositor.predict_off[cls] || cap <= 0)
+                return;
+        skill = compositor_predict_clamp((compositor_predict_skill(track) - 16384) * 2, 0, 65536) * compositor_predict_window(track) >> 16;
+        ix = compositor_predict_px((ahead_x * skill) >> 16);
+        iy = compositor_predict_px((ahead_y * skill) >> 16);
 
         /* a turn: an axis whose newest step went back has no lead on it */
-        step = track->x[n - 1] - track->x[n - 2];
-        if ((step < 0 && lead_x > 0) || (step > 0 && lead_x < 0))
-                lead_x = 0;
-        step = track->y[n - 1] - track->y[n - 2];
-        if ((step < 0 && lead_y > 0) || (step > 0 && lead_y < 0))
-                lead_y = 0;
+        if ((track->x[n] - track->x[n - 1] < 0 && ix > 0) || (track->x[n] - track->x[n - 1] > 0 && ix < 0))
+                ix = 0;
+        if ((track->y[n] - track->y[n - 1] < 0 && iy > 0) || (track->y[n] - track->y[n - 1] > 0 && iy < 0))
+                iy = 0;
 
-        /* the lead is shown in whole pixels: those are the cap's, rounded up before the scale, so the length shown is never past it */
-        lead_x = compositor_predict_px(lead_x), lead_y = compositor_predict_px(lead_y);
-        limit = cap / COMPOSITOR_PREDICT_FX;
-        length2 = lead_x * lead_x + lead_y * lead_y;
-        if (length2 > limit * limit)
+        /* the lead is shown in whole pixels: the cap is on those, rounded up before the scale, so the length shown is never past it */
+        length2 = ix * ix + iy * iy;
+        if (length2 > cap * cap)
         {
                 length = (long long)compositor_isqrt((unsigned long long)length2);
                 if (length * length < length2)
                         length++;
-                lead_x = lead_x * limit / length;
-                lead_y = lead_y * limit / length;
+                ix = ix * cap / length;
+                iy = iy * cap / length;
         }
-        track->lead_x = lead_x * COMPOSITOR_PREDICT_FX, track->lead_y = lead_y * COMPOSITOR_PREDICT_FX;
+        track->lead_x = ix * COMPOSITOR_PREDICT_FX, track->lead_y = iy * COMPOSITOR_PREDICT_FX;
 }
 
 // A class reported the place x, y (in 1/1024 px) on its device's time when, and was read at now. A place it repeats is no new
@@ -11776,8 +12013,7 @@ static void compositor_predict_sample(unsigned int cls, long long x, long long y
         track->count++;
         track->last = now;
         track->lead_x = track->lead_y = 0;
-        if (!compositor.predict_off[cls] && track->count >= 2)
-                compositor_predict_lead(track);
+        compositor_predict_filter(cls, track);
 }
 
 // The mouse moved: its real place is sampled with the fraction its acceleration left, on the time its report had, and the
