@@ -28615,13 +28615,15 @@ __asm__(
 #undef RV_REVERSE_FOUR
 
     // Baseline RV64 does not promise misaligned word access. Peel once, run
-    // aligned doublewords, and finish bytewise at the exact exclusive end.
+    // aligned doublewords two a turn, then one more doubleword and the bytes
+    // that remain, at the exact exclusive end.
     ASM_FUNC(memory_frob)
     "mv a2, a0\n   beqz a1, .Lmemory_frob_rv_done\n   andi t0, a0, 7\n   beqz t0, .Lmemory_frob_rv_words\n"
     ".Lmemory_frob_rv_peel:\n   lbu t1, 0(a0)\n   xori t1, t1, 42\n   sb t1, 0(a0)\n   addi a0, a0, 1\n   addi a1, a1, -1\n   beqz a1, .Lmemory_frob_rv_done\n   andi t0, a0, 7\n"
     "bnez t0, .Lmemory_frob_rv_peel\n"
-    ".Lmemory_frob_rv_words:\n   li t0, 8\n   bltu a1, t0, .Lmemory_frob_rv_tail\n   li t2, 0x2a2a2a2a2a2a2a2a\n   .balign 16\n"
-    ".Lmemory_frob_rv_8:\n   ld t1, 0(a0)\n   xor t1, t1, t2\n   sd t1, 0(a0)\n   addi a0, a0, 8\n   addi a1, a1, -8\n   bgeu a1, t0, .Lmemory_frob_rv_8\n"
+    ".Lmemory_frob_rv_words:\n   li t0, 8\n   bltu a1, t0, .Lmemory_frob_rv_tail\n   li t2, 0x2a2a2a2a2a2a2a2a\n   li t4, 16\n   bltu a1, t4, .Lmemory_frob_rv_eight\n   .balign 16\n"
+    ".Lmemory_frob_rv_16:\n   ld t1, 0(a0)\n   ld t3, 8(a0)\n   xor t1, t1, t2\n   xor t3, t3, t2\n   sd t1, 0(a0)\n   sd t3, 8(a0)\n   addi a0, a0, 16\n   addi a1, a1, -16\n   bgeu a1, t4, .Lmemory_frob_rv_16\n"
+    ".Lmemory_frob_rv_eight:\n   bltu a1, t0, .Lmemory_frob_rv_tail\n   ld t1, 0(a0)\n   xor t1, t1, t2\n   sd t1, 0(a0)\n   addi a0, a0, 8\n   addi a1, a1, -8\n"
     ".Lmemory_frob_rv_tail:\n   beqz a1, .Lmemory_frob_rv_done\n"
     ".Lmemory_frob_rv_one:\n   lbu t1, 0(a0)\n   xori t1, t1, 42\n   sb t1, 0(a0)\n   addi a0, a0, 1\n   addi a1, a1, -1\n   bnez a1, .Lmemory_frob_rv_one\n"
     ".Lmemory_frob_rv_done:\n   mv a0, a2\n" ASM_RET
