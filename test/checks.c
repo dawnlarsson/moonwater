@@ -128618,6 +128618,36 @@ static fn check_kit_walk(void)
 }
 #endif
 
+/*
+        One line's span of a box, at y (256ths): false when the line misses it, its corner's inset taken by the generic
+        formula (ui_arc). ui.c has no such per-line routine any more: ui_box_row and the spans take every line at once, and
+        this is the reference they are held to (the fills' pixel covers and the rows).
+*/
+static b32 ui_box_span_reference(const struct ui_box address_to box, b32 y, b32 address_to left, b32 address_to right)
+{
+        b32 dy = 0, rx = box->rx, ry = box->ry;
+
+        if (y < box->y0 || y >= box->y1 || box->x1 <= box->x0)
+                return 0;
+        ui_box_radii(box, &rx, &ry);
+        if (y < box->y0 + ry)
+                dy = box->y0 + ry - y;
+        else if (y >= box->y1 - ry)
+                dy = y - (box->y1 - ry) + 1;
+        if (dy > 0 && ry > 0 && rx > 0)
+        {
+                p64 u = ((p64)dy << 16) / (p64)ry;
+                b32 dx = u >= 65536 ? 0 : (b32)(((p64)rx * ui_arc(u)) >> 16);
+
+                *left = box->x0 + rx - dx;
+                *right = box->x1 - rx + dx;
+                return *right > *left;
+        }
+        *left = box->x0;
+        *right = box->x1;
+        return 1;
+}
+
 #if X64 || ARM64
 /*
         ui_box_spans_radii (the asm on x86-64 and arm64, which writes every line at its own place) against the C it replaces,
@@ -128721,10 +128751,41 @@ static p64 spans_next(void)
         return spans_state;
 }
 
+// ui_box_row as it was before the spans took it: a straight row is one span at the weight of its lines, any other row adds
+// each of its sixteen lines (ui_box_span_reference) at weight one.
+static b32 ui_box_row_reference(const struct ui_box address_to box, b32 y, unsigned short address_to line, b32 first, b32 width)
+{
+        b32 top = y * 256, bottom = top + 256, ry = box->ry, any = 0;
+
+        if (bottom <= box->y0 || top >= box->y1)
+                return 0;
+        {
+                b32 rx = box->rx;
+
+                ui_box_radii(box, &rx, &ry);
+        }
+        if (top >= box->y0 + ry && bottom <= box->y1 - ry && top >= box->y0 && bottom <= box->y1)
+        {
+                ui_line_add(line, first, width, box->x0, box->x1, UI_SUB);
+                return 1;
+        }
+        for (b32 sub = 0; sub < UI_SUB; sub++)
+        {
+                b32 left, right;
+
+                if (ui_box_span_reference(box, top + sub * (256 / UI_SUB) + 256 / UI_SUB / 2, &left, &right))
+                {
+                        ui_line_add(line, first, width, left, right, 1);
+                        any = 1;
+                }
+        }
+        return any;
+}
+
 static fn check_kit_spans(void)
 {
         struct ui_spans a, b;
-        positive wrong = 0, covered = 0, corners = 0, cut = 0, covers = 0;
+        positive wrong = 0, covered = 0, corners = 0, cut = 0, covers = 0, row_wrong = 0;
 
         for (int trial = 0; trial < 60000; trial++)
         {
@@ -128764,9 +128825,20 @@ static fn check_kit_spans(void)
                 covered += got_a;
                 corners += got_a && rx > 0 && ry > 0;
                 cut += got_a && first > 0;
+                {
+                        // ui_box_row (the spans, each line added once) against the sixteen per-line spans it replaces.
+                        unsigned short row_a[96], row_b[96];
+
+                        memory_zero(row_a, sizeof(row_a)), memory_zero(row_b, sizeof(row_b));
+                        ui_box_row(&box, y, row_a, first, width);
+                        ui_box_row_reference(&box, y, row_b, first, width);
+                        row_wrong += memory_compare(row_a, row_b, sizeof(row_a)) != 0;
+                }
         }
         check("kit spans: the asm's spans agree with the C's for random boxes, radii, rows and widths: the answer, the fields, and every pixel's cover",
               !wrong && covered > 5000 && corners > 1000 && cut > 1000 && covers > 10000);
+        check("kit rows: ui_box_row's line is the sixteen per-line spans' line, for random boxes, rows, radii and widths",
+              !row_wrong);
 }
 #endif
 
@@ -128815,7 +128887,7 @@ static unsigned int kit_page_cover(const struct ui_box address_to box, int x, in
         {
                 b32 left = 0, right = 0, from, to;
 
-                if (!ui_box_span(box, y * 256 + sub * (256 / UI_SUB) + 256 / UI_SUB / 2, &left, &right))
+                if (!ui_box_span_reference(box, y * 256 + sub * (256 / UI_SUB) + 256 / UI_SUB / 2, &left, &right))
                         continue;
                 from = left > x * 256 ? left : x * 256;
                 to = right < x * 256 + 256 ? right : x * 256 + 256;

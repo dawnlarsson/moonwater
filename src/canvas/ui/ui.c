@@ -1677,32 +1677,6 @@ static p64 ui_arc(p64 u)
         return (unsigned int)__builtin_sqrt((f64)((1ull << 32) - u * u));
 }
 
-// One line's span of a box, at y (256ths): false when the line misses it.
-static b32 ui_box_span(const struct ui_box address_to box, b32 y, b32 address_to left, b32 address_to right)
-{
-        b32 dy = 0, rx = box->rx, ry = box->ry;
-
-        if (y < box->y0 || y >= box->y1 || box->x1 <= box->x0)
-                return 0;
-        ui_box_radii(box, &rx, &ry);
-        if (y < box->y0 + ry)
-                dy = box->y0 + ry - y;
-        else if (y >= box->y1 - ry)
-                dy = y - (box->y1 - ry) + 1;
-        if (dy > 0 && ry > 0 && rx > 0)
-        {
-                p64 u = ((p64)dy << 16) / (p64)ry;
-                b32 dx = u >= 65536 ? 0 : (b32)(((p64)rx * ui_arc(u)) >> 16);
-
-                *left = box->x0 + rx - dx;
-                *right = box->x1 - rx + dx;
-                return *right > *left;
-        }
-        *left = box->x0;
-        *right = box->x1;
-        return 1;
-}
-
 /*
         A span's cover added into a line, from pixel first (the line's 0), weight lines of it. The line holds first
         differences, not covers: a pixel's cover is the running sum of the entries up to it (the callers take that sum
@@ -1742,36 +1716,6 @@ static fn ui_line_add(unsigned short address_to line, b32 first, b32 width, b32 
                 line[p1 + 1] += (unsigned short)-b;
 }
 
-// The cover of a box over the row y of pixels, into line from pixel first, width wide: false when none.
-static b32 ui_box_row(const struct ui_box address_to box, b32 y, unsigned short address_to line, b32 first, b32 width)
-{
-        b32 top = y * 256, bottom = top + 256, ry = box->ry, any = 0;
-
-        if (bottom <= box->y0 || top >= box->y1)
-                return 0;
-        {
-                b32 rx = box->rx;
-
-                ui_box_radii(box, &rx, &ry);
-        }
-        // A row in the straight middle, all of it inside: one span, every line.
-        if (top >= box->y0 + ry && bottom <= box->y1 - ry && top >= box->y0 && bottom <= box->y1)
-        {
-                ui_line_add(line, first, width, box->x0, box->x1, UI_SUB);
-                return 1;
-        }
-        for (b32 sub = 0; sub < UI_SUB; sub++)
-        {
-                b32 left, right;
-
-                if (ui_box_span(box, top + sub * (256 / UI_SUB) + 256 / UI_SUB / 2, &left, &right))
-                {
-                        ui_line_add(line, first, width, left, right, 1);
-                        any = 1;
-                }
-        }
-        return any;
-}
 
 #if defined(__SSE2__) || defined(__aarch64__)
 // Four lines at a time, in GCC and clang's vector extensions (SSE2 on x86-64, NEON on arm64); elsewhere one line at a time.
@@ -1793,6 +1737,31 @@ struct ui_spans
         int count;            // the lines that cover anything
         b32 left[UI_SUB] __attribute__((aligned(16))), right[UI_SUB] __attribute__((aligned(16)));
 };
+
+static b32 ui_box_spans_radii(const struct ui_box address_to box, b32 rx, b32 ry, b32 y, b32 first, b32 width, struct ui_spans address_to s);
+
+// The cover of a box over the row y of pixels, into line from pixel first, width wide: false when none. A row in the
+// straight middle is one span at the weight of all its lines; any other row is the lines of ui_box_spans_radii, each added
+// once (a line that covers nothing is 0 to 0, and adds nothing).
+static b32 ui_box_row(const struct ui_box address_to box, b32 y, unsigned short address_to line, b32 first, b32 width)
+{
+        b32 top = y * 256, bottom = top + 256, rx = box->rx, ry = box->ry;
+        struct ui_spans spans;
+
+        if (bottom <= box->y0 || top >= box->y1)
+                return 0;
+        ui_box_radii(box, &rx, &ry);
+        if (top >= box->y0 + ry && bottom <= box->y1 - ry && top >= box->y0 && bottom <= box->y1)
+        {
+                ui_line_add(line, first, width, box->x0, box->x1, UI_SUB);
+                return 1;
+        }
+        if (!ui_box_spans_radii(box, rx, ry, y, first, width, &spans))
+                return 0;
+        for (b32 sub = 0; sub < UI_SUB; sub++)
+                ui_line_add(line, 0, width, spans.left[sub], spans.right[sub], 1);
+        return 1;
+}
 
 /*
         The insets of a corner's lines: for each line's dy (0 to ry, its place over the radius), the box's inset from its side,
@@ -2399,6 +2368,21 @@ static inline unsigned int ui_kit_tone(unsigned int argb, unsigned int cover)
 }
 
 /*
+        A straight row's span laid on a row: its first pixel at cover c0, its run (whole, the tone of a full cover), and its
+        last pixel at c1, from p0 to p1 (ui_span_ends). The fill and the ring lay their straight rows this way.
+*/
+static inline fn ui_span_paint(unsigned int address_to row, b32 p0, b32 p1, unsigned int c0, unsigned int c1, unsigned int argb,
+                               unsigned int whole)
+{
+        ui_kit_put(row, p0, c0, argb);
+        if (p1 > p0)
+        {
+                ui_kit_run(row + p0 + 1, p1 - p0 - 1, whole);
+                ui_kit_put(row, p1, c1, argb);
+        }
+}
+
+/*
         A box filled with a colour, cut to clip when there is one (a ripple to its
         button): over the picture, in the rows the ui may write. A row in the box's
         straight middle is its one span, laid on without the cover line: the same
@@ -2443,12 +2427,7 @@ static fn ui_kit_fill(struct ui address_to ui, const struct ui_box address_to bo
                         if (!ui_span_ends(first, width, box->x0, box->x1, &p0, &p1, &c0, &c1))
                                 continue;
                         row = ui->pixels + (unsigned long)y * ui->pitch + (unsigned long)first;
-                        ui_kit_put(row, p0, c0, argb);
-                        if (p1 > p0)
-                        {
-                                ui_kit_run(row + p0 + 1, p1 - p0 - 1, whole);
-                                ui_kit_put(row, p1, c1, argb);
-                        }
+                        ui_span_paint(row, p0, p1, c0, c1, argb, whole);
                         continue;
                 }
                 {
@@ -2522,12 +2501,7 @@ static fn ui_kit_ring(struct ui address_to ui, const struct ui_box address_to bo
 
                                         if (!ui_span_ends(first, width, spans[k][0], spans[k][1], &p0, &p1, &c0, &c1))
                                                 continue;
-                                        row[p0] = ui_over(ui_premultiplied(argb, c0), row[p0]);
-                                        if (p1 > p0)
-                                        {
-                                                ui_kit_run(row + p0 + 1, p1 - p0 - 1, ui_premultiplied(argb, UI_FULL));
-                                                row[p1] = ui_over(ui_premultiplied(argb, c1), row[p1]);
-                                        }
+                                        ui_span_paint(row, p0, p1, c0, c1, argb, ui_kit_tone(argb, UI_FULL));
                                 }
                                 continue;
                         }
