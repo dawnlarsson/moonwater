@@ -128618,6 +128618,131 @@ static fn check_kit_walk(void)
 }
 #endif
 
+#if X64
+/*
+        ui_box_spans_radii (the asm on x86-64, which writes every line at its own place) against the C it replaces,
+        ui_box_spans_radii_reference, which packs the lines that cover anything into the front. The layouts differ, so the
+        check is what the callers read: the answer, the fields (lo, hi, a, b, inside, count) and each pixel's cover from
+        ui_spans_cover, for boxes with and without corners, rows in and out of the box, lines past its edges, radii past
+        the sides, and the spans of a box whose left and right are cut to a width (first and width, possibly negative).
+*/
+static b32 ui_box_spans_radii_reference(const struct ui_box address_to box, b32 rx, b32 ry, b32 y, b32 first, b32 width, struct ui_spans address_to s)
+{
+        b32 top = y * 256, bottom = top + 256, low = 0, high = 0, inner_low = 0, inner_high = 0, base = first * 256, reach = width * 256;
+        b32 straight, corner, outside = 0;
+        int dys[UI_SUB], inset[UI_SUB];
+
+        s->count = 0;
+        if (bottom <= box->y0 || top >= box->y1 || box->x1 <= box->x0)
+                return 0;
+        straight = top >= box->y0 + ry && bottom <= box->y1 - ry && top >= box->y0 && bottom <= box->y1;
+        corner = !straight && ry > 0 && rx > 0;
+        for (b32 sub = 0; sub < UI_SUB; sub++)
+        {
+                b32 at = top + sub * (256 / UI_SUB) + 256 / UI_SUB / 2, dy = 0;
+
+                if (!straight)
+                {
+                        if (at < box->y0 || at >= box->y1)
+                                outside |= 1u << sub;
+                        else if (at < box->y0 + ry)
+                                dy = box->y0 + ry - at;
+                        else if (at >= box->y1 - ry)
+                                dy = at - (box->y1 - ry) + 1;
+                }
+                dys[sub] = dy;
+        }
+        for (b32 sub = 0; sub < UI_SUB; sub++)
+        {
+                if (!corner)
+                        inset[sub] = rx;
+                else
+                {
+                        p64 u = ((p64)dys[sub] << 16) / (p64)ry;
+
+                        inset[sub] = u >= 65536 ? 0 : (b32)(((p64)rx * ui_arc(u)) >> 16);
+                }
+        }
+        for (b32 sub = 0; sub < UI_SUB; sub++)
+        {
+                b32 left, right;
+
+                if (outside >> sub & 1)
+                        continue;
+                left = box->x0 + rx - inset[sub], right = box->x1 - rx + inset[sub];
+                if (right <= left)
+                        continue;
+                left -= base, right -= base;
+                left = left < 0 ? 0 : left;
+                right = right > reach ? reach : right;
+                if (right <= left)
+                        continue;
+                if (!s->count)
+                        low = inner_low = left, high = inner_high = right;
+                low = left < low ? left : low, high = right > high ? right : high;
+                inner_low = left > inner_low ? left : inner_low, inner_high = right < inner_high ? right : inner_high;
+                s->left[s->count] = left, s->right[s->count] = right;
+                s->count++;
+        }
+        for (b32 k = s->count; k < UI_SUB; k++)
+                s->left[k] = s->right[k] = 0;
+        if (!s->count)
+                return 0;
+        s->lo = low >> 8, s->hi = (high + 255) >> 8;
+        s->a = (inner_low + 255) >> 8, s->b = inner_high >> 8;
+        if (s->b <= s->a)
+                s->a = s->b = s->hi;
+        s->inside = (unsigned int)s->count * 256;
+        return 1;
+}
+
+static fn check_kit_spans(void)
+{
+        struct ui_spans a, b;
+        positive wrong = 0, covered = 0, corners = 0, cut = 0, covers = 0;
+
+        for (int trial = 0; trial < 60000; trial++)
+        {
+                struct ui_box box;
+                b32 rx, ry, y, first, width;
+                int got_a, got_b;
+
+                box.x0 = (b32)(walk_next() % (160 * 256)) - 40 * 256 + (b32)(walk_next() % 256);
+                box.x1 = box.x0 + (b32)(walk_next() % (200 * 256)) - 20 * 256;
+                box.y0 = (b32)(walk_next() % (120 * 256)) - 30 * 256;
+                box.y1 = box.y0 + (b32)(walk_next() % (100 * 256)) - 10 * 256;
+                box.rx = walk_next() % 4 ? (b32)(walk_next() % (100 * 256)) : 0;
+                box.ry = walk_next() % 4 ? (b32)(walk_next() % (100 * 256)) : 0;
+                rx = walk_next() % 5 ? box.rx : (b32)(walk_next() % (60 * 256)) - 256;
+                ry = walk_next() % 5 ? box.ry : (b32)(walk_next() % (60 * 256)) - 256;
+                y = (b32)(walk_next() % 60) - 10;
+                first = (b32)(walk_next() % 50) - 5;
+                width = 1 + (b32)(walk_next() % 70);
+                if (trial % 3 == 0)
+                        ui_box_radii(&box, &rx, &ry);
+                got_a = ui_box_spans_radii(&box, rx, ry, y, first, width, &a);
+                got_b = ui_box_spans_radii_reference(&box, rx, ry, y, first, width, &b);
+                wrong += got_a != got_b;
+                if (got_a && got_b)
+                {
+                        b32 same = a.lo == b.lo && a.hi == b.hi && a.a == b.a && a.b == b.b && a.inside == b.inside && a.count == b.count;
+
+                        for (b32 x = -1; x <= width; x++)
+                        {
+                                same = same && ui_spans_cover(&a, x) == ui_spans_cover(&b, x);
+                                covers += ui_spans_cover(&a, x) > 0;
+                        }
+                        wrong += !same;
+                }
+                covered += got_a;
+                corners += got_a && rx > 0 && ry > 0;
+                cut += got_a && first > 0;
+        }
+        check("kit spans: the asm's spans agree with the C's for random boxes, radii, rows and widths: the answer, the fields, and every pixel's cover",
+              !wrong && covered > 5000 && corners > 1000 && cut > 1000 && covers > 10000);
+}
+#endif
+
 /*
         The kit's fills and rings (ui.c's ui_kit_fill and ui_kit_ring, with their fast paths: a straight row's spans, a run
         laid as one, the glass over a run) against the cover each pixel has from its own lines. A line is the span
@@ -132799,6 +132924,7 @@ b32 main()
         check_kit_ramps();
 #if X64
         check_kit_walk();
+        check_kit_spans();
 #endif
         check_kit_fills();
         check_kit_corners();

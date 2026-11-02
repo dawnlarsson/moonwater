@@ -1854,8 +1854,163 @@ static void ui_insets(const int address_to dy, int rx, int ry, int address_to in
 #endif
 }
 
+#if X64
+#define UI_SPANS_X64 1
+b32 ui_box_spans_radii_x64(const struct ui_box address_to box, b32 rx, b32 ry, b32 y, b32 first, b32 width, struct ui_spans address_to s);
+/*
+        ui_box_spans_radii on x86-64, all sixteen lines at once in SSE2 (every x86-64 build has it), four lines to a register.
+        The C it replaces is about 930 instructions a call: this takes each line's dy in four vectors, the insets as the SSE pairs
+        ui_insets_x64 takes them (eight pairs, each exact in doubles: a quotient of integers below 2^37 and a root of one below
+        2^33 are truncated to their floors), then the spans, clamped, in four more. Where the C packs the lines that cover
+        anything into the front of left and right, this writes every line at its own place, and a line that covers nothing (or
+        lies outside the box) is 0 to 0: ui_spans_cover sums all sixteen, and a 0 to 0 line adds nothing, so the covers are the
+        C's. The reductions are the C's min and max over the valid lines, with the rest set to each one's neutral value.
+
+        The frame: dy (0), inset (64), outside (128), the scalars (192 to 219) and the vectors the lanes are compared with
+        (224 to 287). r10 is s; r11d counts the valid lines at the end.
+*/
+__asm__(
+    ASM_FUNC(ui_box_spans_radii_x64)
+    "mov 8(%rsp), %r10\n"
+    "push %rbx\n   push %rbp\n   push %r12\n   push %r13\n   push %r14\n   push %r15\n"
+    "sub $296, %rsp\n"
+    "movl $0, 20(%r10)\n"
+    "mov %rdi, %rbx\n"
+    "mov %ecx, %eax\n   shl $8, %eax\n"
+    "lea 256(%rax), %r11d\n"
+    "cmp 4(%rbx), %r11d\n   jle .Lsr_none\n"
+    "cmp 12(%rbx), %eax\n   jge .Lsr_none\n"
+    "mov 8(%rbx), %r11d\n   cmp (%rbx), %r11d\n   jle .Lsr_none\n"
+    "mov %eax, 208(%rsp)\n"
+    "mov %esi, 200(%rsp)\n   mov %edx, 204(%rsp)\n"
+    "mov %r8d, %r11d\n   shl $8, %r11d\n   mov %r11d, 192(%rsp)\n"
+    "mov %r9d, %r11d\n   shl $8, %r11d\n   mov %r11d, 196(%rsp)\n"
+    "mov (%rbx), %r11d\n   add %esi, %r11d\n   sub 192(%rsp), %r11d\n   mov %r11d, 212(%rsp)\n"
+    "mov 8(%rbx), %r11d\n   sub %esi, %r11d\n   sub 192(%rsp), %r11d\n   mov %r11d, 216(%rsp)\n"
+    "movd 212(%rsp), %xmm0\n   pshufd $0, %xmm0, %xmm0\n   movdqa %xmm0, 224(%rsp)\n"
+    "movd 216(%rsp), %xmm0\n   pshufd $0, %xmm0, %xmm0\n   movdqa %xmm0, 240(%rsp)\n"
+    "movd 196(%rsp), %xmm0\n   pshufd $0, %xmm0, %xmm0\n   movdqa %xmm0, 256(%rsp)\n"
+    "mov $0x7fffffff, %eax\n   movd %eax, %xmm0\n   pshufd $0, %xmm0, %xmm0\n   movdqa %xmm0, 272(%rsp)\n"
+    // The lines' places: top + 8 + 16 * line, four to a register, 64 apart.
+    "movl $0, 128(%rsp)\n   movl $16, 132(%rsp)\n   movl $32, 136(%rsp)\n   movl $48, 140(%rsp)\n"
+    "movdqa 128(%rsp), %xmm0\n"
+    "mov 208(%rsp), %eax\n   add $8, %eax\n   movd %eax, %xmm15\n   pshufd $0, %xmm15, %xmm15\n   paddd %xmm15, %xmm0\n"
+    "mov $64, %eax\n   movd %eax, %xmm13\n   pshufd $0, %xmm13, %xmm13\n"
+    "mov 4(%rbx), %eax\n   movd %eax, %xmm1\n   pshufd $0, %xmm1, %xmm1\n"
+    "mov 4(%rbx), %eax\n   add 204(%rsp), %eax\n   movd %eax, %xmm2\n   pshufd $0, %xmm2, %xmm2\n"
+    "mov 12(%rbx), %eax\n   movd %eax, %xmm3\n   pshufd $0, %xmm3, %xmm3\n"
+    "mov 12(%rbx), %eax\n   sub 204(%rsp), %eax\n   movd %eax, %xmm4\n   pshufd $0, %xmm4, %xmm4\n"
+    "sub $1, %eax\n   movd %eax, %xmm5\n   pshufd $0, %xmm5, %xmm5\n"
+    "pcmpeqd %xmm14, %xmm14\n"
+    // dy: outside is at < y0 or at >= y1; inside, dy is y0 + ry - at above the straight middle, at - (y1 - ry) + 1 below it, else 0.
+#define SR_DY(g, off)                                                   \
+    "movdqa %xmm1, %xmm6\n   pcmpgtd %xmm0, %xmm6\n"                     \
+    "movdqa %xmm3, %xmm7\n   pcmpgtd %xmm0, %xmm7\n   pxor %xmm14, %xmm7\n" \
+    "por %xmm7, %xmm6\n   movdqa %xmm6, " #off "(%rsp)\n"               \
+    "movdqa %xmm2, %xmm9\n   pcmpgtd %xmm0, %xmm9\n"                     \
+    "movdqa %xmm4, %xmm8\n   pcmpgtd %xmm0, %xmm8\n   pxor %xmm14, %xmm8\n" \
+    "movdqa %xmm9, %xmm10\n   pandn %xmm8, %xmm10\n"                     \
+    "movdqa %xmm2, %xmm11\n   psubd %xmm0, %xmm11\n"                     \
+    "movdqa %xmm0, %xmm12\n   psubd %xmm5, %xmm12\n"                     \
+    "pand %xmm9, %xmm11\n   pand %xmm10, %xmm12\n   por %xmm12, %xmm11\n" \
+    "movdqa %xmm11, " #g "(%rsp)\n   paddd %xmm13, %xmm0\n"
+    SR_DY(0, 128)
+    SR_DY(16, 144)
+    SR_DY(32, 160)
+    SR_DY(48, 176)
+    "mov 200(%rsp), %eax\n   test %eax, %eax\n   jle .Lsr_plain\n"
+    "mov 204(%rsp), %eax\n   test %eax, %eax\n   jle .Lsr_plain\n"
+    "movabs $0x40f0000000000000, %rax\n   movq %rax, %xmm13\n   unpcklpd %xmm13, %xmm13\n"
+    "cvtsi2sdl 204(%rsp), %xmm12\n   unpcklpd %xmm12, %xmm12\n"
+    "cvtsi2sdl 200(%rsp), %xmm11\n   unpcklpd %xmm11, %xmm11\n"
+    "movabs $0x41f0000000000000, %rax\n   movq %rax, %xmm10\n   unpcklpd %xmm10, %xmm10\n"
+    "movabs $0x3ef0000000000000, %rax\n   movq %rax, %xmm9\n   unpcklpd %xmm9, %xmm9\n"
+#define SR_INSET(p)                                                     \
+    "movq " #p "(%rsp), %xmm0\n"                                        \
+    "cvtdq2pd %xmm0, %xmm0\n   mulpd %xmm13, %xmm0\n   divpd %xmm12, %xmm0\n" \
+    "cvttpd2dq %xmm0, %xmm1\n   cvtdq2pd %xmm1, %xmm1\n   mulpd %xmm1, %xmm1\n" \
+    "movapd %xmm10, %xmm2\n   subpd %xmm1, %xmm2\n   sqrtpd %xmm2, %xmm2\n" \
+    "cvttpd2dq %xmm2, %xmm2\n   cvtdq2pd %xmm2, %xmm2\n"                 \
+    "mulpd %xmm11, %xmm2\n   mulpd %xmm9, %xmm2\n   cvttpd2dq %xmm2, %xmm2\n" \
+    "movq %xmm2, " #p "+64(%rsp)\n"
+    SR_INSET(0) SR_INSET(8) SR_INSET(16) SR_INSET(24) SR_INSET(32) SR_INSET(40) SR_INSET(48) SR_INSET(56)
+    "jmp .Lsr_lanes\n"
+    ".Lsr_plain:\n"
+    "movd 200(%rsp), %xmm0\n   pshufd $0, %xmm0, %xmm0\n"
+    "movdqa %xmm0, 64(%rsp)\n   movdqa %xmm0, 80(%rsp)\n   movdqa %xmm0, 96(%rsp)\n   movdqa %xmm0, 112(%rsp)\n"
+    ".Lsr_lanes:\n"
+    "pxor %xmm3, %xmm3\n"
+    "movdqa 272(%rsp), %xmm8\n   pxor %xmm9, %xmm9\n   pxor %xmm10, %xmm10\n   movdqa 272(%rsp), %xmm11\n"
+    "pxor %xmm12, %xmm12\n"
+#define SR_LANES(g)                                                     \
+    "movdqa " #g "+64(%rsp), %xmm0\n"                                   \
+    "movdqa 224(%rsp), %xmm1\n   psubd %xmm0, %xmm1\n"                  \
+    "movdqa 240(%rsp), %xmm2\n   paddd %xmm0, %xmm2\n"                  \
+    "movdqa %xmm1, %xmm0\n   pcmpgtd %xmm3, %xmm0\n   pand %xmm0, %xmm1\n" \
+    "movdqa %xmm2, %xmm0\n   pcmpgtd 256(%rsp), %xmm0\n"                \
+    "movdqa %xmm0, %xmm4\n   pand 256(%rsp), %xmm4\n   pandn %xmm2, %xmm0\n   por %xmm4, %xmm0\n   movdqa %xmm0, %xmm2\n" \
+    "movdqa %xmm2, %xmm0\n   pcmpgtd %xmm1, %xmm0\n"                    \
+    "movdqa " #g "+128(%rsp), %xmm4\n   pandn %xmm0, %xmm4\n"           \
+    "pand %xmm4, %xmm1\n   pand %xmm4, %xmm2\n"                         \
+    "movdqa %xmm1, 32+" #g "(%r10)\n   movdqa %xmm2, 96+" #g "(%r10)\n" \
+    "paddd %xmm4, %xmm12\n"                                             \
+    "movdqa %xmm4, %xmm0\n   pandn 272(%rsp), %xmm0\n   por %xmm1, %xmm0\n" \
+    "movdqa %xmm8, %xmm5\n   pcmpgtd %xmm0, %xmm5\n"                    \
+    "pand %xmm5, %xmm0\n   pandn %xmm8, %xmm5\n   por %xmm0, %xmm5\n   movdqa %xmm5, %xmm8\n" \
+    "movdqa %xmm1, %xmm0\n   pcmpgtd %xmm9, %xmm0\n"                    \
+    "movdqa %xmm0, %xmm5\n   pand %xmm1, %xmm5\n   pandn %xmm9, %xmm0\n   por %xmm5, %xmm0\n   movdqa %xmm0, %xmm9\n" \
+    "movdqa %xmm2, %xmm0\n   pcmpgtd %xmm10, %xmm0\n"                   \
+    "movdqa %xmm0, %xmm5\n   pand %xmm2, %xmm5\n   pandn %xmm10, %xmm0\n   por %xmm5, %xmm0\n   movdqa %xmm0, %xmm10\n" \
+    "movdqa %xmm4, %xmm0\n   pandn 272(%rsp), %xmm0\n   por %xmm2, %xmm0\n" \
+    "movdqa %xmm11, %xmm5\n   pcmpgtd %xmm0, %xmm5\n"                   \
+    "pand %xmm5, %xmm0\n   pandn %xmm11, %xmm5\n   por %xmm0, %xmm5\n   movdqa %xmm5, %xmm11\n"
+    SR_LANES(0) SR_LANES(16) SR_LANES(32) SR_LANES(48)
+    // The count (minus the lanes' -1s), then the four reductions across the lanes.
+    "pshufd $0x4E, %xmm12, %xmm0\n   paddd %xmm0, %xmm12\n"
+    "pshufd $0xB1, %xmm12, %xmm0\n   paddd %xmm0, %xmm12\n"
+    "movd %xmm12, %r11d\n   neg %r11d\n"
+    "jz .Lsr_none\n"
+    "pshufd $0x4E, %xmm8, %xmm1\n   movdqa %xmm8, %xmm0\n   pcmpgtd %xmm1, %xmm0\n"
+    "pand %xmm0, %xmm1\n   pandn %xmm8, %xmm0\n   por %xmm1, %xmm0\n"
+    "pshufd $0xB1, %xmm0, %xmm1\n   movdqa %xmm0, %xmm2\n   pcmpgtd %xmm1, %xmm2\n"
+    "pand %xmm2, %xmm1\n   pandn %xmm0, %xmm2\n   por %xmm1, %xmm2\n   movd %xmm2, %r12d\n"
+    "pshufd $0x4E, %xmm11, %xmm1\n   movdqa %xmm11, %xmm0\n   pcmpgtd %xmm1, %xmm0\n"
+    "pand %xmm0, %xmm1\n   pandn %xmm11, %xmm0\n   por %xmm1, %xmm0\n"
+    "pshufd $0xB1, %xmm0, %xmm1\n   movdqa %xmm0, %xmm2\n   pcmpgtd %xmm1, %xmm2\n"
+    "pand %xmm2, %xmm1\n   pandn %xmm0, %xmm2\n   por %xmm1, %xmm2\n   movd %xmm2, %r13d\n"
+    "pshufd $0x4E, %xmm9, %xmm1\n   movdqa %xmm1, %xmm0\n   pcmpgtd %xmm9, %xmm0\n"
+    "pand %xmm0, %xmm1\n   pandn %xmm9, %xmm0\n   por %xmm1, %xmm0\n"
+    "pshufd $0xB1, %xmm0, %xmm1\n   movdqa %xmm1, %xmm2\n   pcmpgtd %xmm0, %xmm2\n"
+    "pand %xmm2, %xmm1\n   pandn %xmm0, %xmm2\n   por %xmm1, %xmm2\n   movd %xmm2, %r14d\n"
+    "pshufd $0x4E, %xmm10, %xmm1\n   movdqa %xmm1, %xmm0\n   pcmpgtd %xmm10, %xmm0\n"
+    "pand %xmm0, %xmm1\n   pandn %xmm10, %xmm0\n   por %xmm1, %xmm0\n"
+    "pshufd $0xB1, %xmm0, %xmm1\n   movdqa %xmm1, %xmm2\n   pcmpgtd %xmm0, %xmm2\n"
+    "pand %xmm2, %xmm1\n   pandn %xmm0, %xmm2\n   por %xmm1, %xmm2\n   movd %xmm2, %r15d\n"
+    // lo = low >> 8 (r12d), hi = (high + 255) >> 8 (r15d), a = (inner_low + 255) >> 8 (r14d), b = inner_high >> 8 (r13d)
+    "sar $8, %r12d\n   mov %r12d, (%r10)\n"
+    "lea 255(%r15), %eax\n   sar $8, %eax\n   mov %eax, 4(%r10)\n"
+    "lea 255(%r14), %ecx\n   sar $8, %ecx\n"
+    "mov %r13d, %edx\n   sar $8, %edx\n"
+    "cmp %edx, %ecx\n   jl .Lsr_ab\n   mov %eax, %ecx\n   mov %eax, %edx\n"
+    ".Lsr_ab:\n"
+    "mov %ecx, 8(%r10)\n   mov %edx, 12(%r10)\n"
+    "mov %r11d, %eax\n   shl $8, %eax\n   mov %eax, 16(%r10)\n"
+    "mov %r11d, 20(%r10)\n"
+    "mov $1, %eax\n   jmp .Lsr_ret\n"
+    ".Lsr_none:\n"
+    "xor %eax, %eax\n"
+    ".Lsr_ret:\n"
+    "add $296, %rsp\n   pop %r15\n   pop %r14\n   pop %r13\n   pop %r12\n   pop %rbp\n   pop %rbx\n"
+    ASM_RET
+    ASM_END(ui_box_spans_radii_x64)
+);
+#endif
+
 static b32 ui_box_spans_radii(const struct ui_box address_to box, b32 rx, b32 ry, b32 y, b32 first, b32 width, struct ui_spans address_to s)
 {
+#ifdef UI_SPANS_X64
+        return ui_box_spans_radii_x64(box, rx, ry, y, first, width, s);
+#else
         b32 top = y * 256, bottom = top + 256, low = 0, high = 0, inner_low = 0, inner_high = 0, base = first * 256, reach = width * 256;
         b32 straight, corner, outside = 0;
         int dys[UI_SUB] __attribute__((aligned(16))), inset[UI_SUB] __attribute__((aligned(16)));
@@ -1919,6 +2074,7 @@ static b32 ui_box_spans_radii(const struct ui_box address_to box, b32 rx, b32 ry
                 s->a = s->b = s->hi;
         s->inside = (unsigned int)s->count * 256;
         return 1;
+#endif
 }
 
 // ui_box_spans_radii with the box's radii as drawn (ui_box_radii), for a caller that has not resolved them.
