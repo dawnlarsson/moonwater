@@ -181,6 +181,7 @@ struct shell_sink
         int (*title)(void *context, int row, const char *text, long length);
         int (*layer)(void *context, int row, const struct shell_layer *layer);
         int (*query)(void *context, int row, struct shell_facts *facts);
+        int (*picture)(void *context, int row, long fd, long offset, long width, long height, long stride);
 };
 
 /*
@@ -354,7 +355,7 @@ static inline int shell_sink_ok(const struct shell_sink *sink)
         return sink && sink->open && sink->key && sink->pointer && sink->damage &&
                sink->place && sink->size && sink->minimize && sink->maximize &&
                sink->fullscreen && sink->stack && sink->activate && sink->close &&
-               sink->title && sink->layer && sink->query;
+               sink->title && sink->layer && sink->query && sink->picture;
 }
 
 /*
@@ -568,6 +569,41 @@ static inline int shell_buffer_offer(struct shell_side *side, long client, const
                 return (int)i;
         }
         return SHELL_ENOSPC;
+}
+
+/*
+        A picture: the bytes of a buffer, in its pool at offset, become a
+        window's picture. The engine checks the window and the buffer belong to
+        the client, and the offset is within the cap; the sink copies the
+        pixels from the descriptor, which the engine never reads.
+*/
+static inline int shell_picture(struct shell_side *side, long client, long surface, long buffer, long offset)
+{
+        struct shell_surface *window = shell_window(side, client, surface);
+        struct shell_buffer_record *pixels = shell_buffer_of(side, client, buffer);
+
+        if (!window || !pixels)
+                return SHELL_EINVAL;
+        if (offset < 0 || offset > SHELL_BUFFER_BYTES_MAX)
+                return SHELL_EINVAL;
+        if (window->state & SHELL_STATE_CLOSING)
+                return SHELL_EBUSY;
+        return side->sink->picture(side->sink->context, (int)window->row, pixels->fd, offset, pixels->width,
+                                   pixels->height, pixels->stride);
+}
+
+/*
+        A buffer the client has destroyed. Its slot is free again; a surface
+        that still names it is the caller's to clear.
+*/
+static inline int shell_buffer_drop(struct shell_side *side, long client, long buffer)
+{
+        struct shell_buffer_record *record = shell_buffer_of(side, client, buffer);
+
+        if (!record)
+                return SHELL_EINVAL;
+        record->live = 0;
+        return SHELL_OK;
 }
 
 /*

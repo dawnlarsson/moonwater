@@ -40,7 +40,12 @@
         H(int, wayland_window_query, (long client, long surface, struct shell_facts *facts), ((void)client, (void)surface, (void)facts)) \
         H(int, wayland_layer_surface, (long client, long surface, const struct shell_layer *layer), ((void)client, (void)surface, (void)layer)) \
         H(int, wayland_feed, (long client, const unsigned char *bytes, long length, const long *fds, long count), ((void)client, (void)bytes, (void)length, (void)fds, (void)count)) \
-        H(int, wayland_take_output, (long client, unsigned char *into, long room, long *keymap), ((void)client, (void)into, (void)room, (void)keymap))
+        H(int, wayland_take_output, (long client, unsigned char *into, long room, long *keymap), ((void)client, (void)into, (void)room, (void)keymap)) \
+        H(int, wayland_output, (long width, long height), ((void)width, (void)height)) \
+        H(int, wayland_keymap, (long size), ((void)size)) \
+        H(int, wayland_focus, (long row, long on), ((void)row, (void)on)) \
+        H(int, wayland_deliver_pointer, (long row, long x, long y, long buttons, long time), ((void)row, (void)x, (void)y, (void)buttons, (void)time)) \
+        H(int, wayland_deliver_key, (long row, long code, long pressed, long mods, long time), ((void)row, (void)code, (void)pressed, (void)mods, (void)time))
 
 #ifdef CONFIG_MOONWATER_WAYLAND
 #define WAYLAND_DECLARE(ret, name, params, unused) ret name params;
