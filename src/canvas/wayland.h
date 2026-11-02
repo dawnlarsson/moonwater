@@ -38,7 +38,9 @@
         H(int, wayland_window_title, (long client, long surface, const char *text, long length), ((void)client, (void)surface, (void)text, (void)length)) \
         H(int, wayland_window_app_id, (long client, long surface, const char *text, long length), ((void)client, (void)surface, (void)text, (void)length)) \
         H(int, wayland_window_query, (long client, long surface, struct shell_facts *facts), ((void)client, (void)surface, (void)facts)) \
-        H(int, wayland_layer_surface, (long client, long surface, const struct shell_layer *layer), ((void)client, (void)surface, (void)layer))
+        H(int, wayland_layer_surface, (long client, long surface, const struct shell_layer *layer), ((void)client, (void)surface, (void)layer)) \
+        H(int, wayland_feed, (long client, const unsigned char *bytes, long length, const long *fds, long count), ((void)client, (void)bytes, (void)length, (void)fds, (void)count)) \
+        H(int, wayland_take_output, (long client, unsigned char *into, long room, long *keymap), ((void)client, (void)into, (void)room, (void)keymap))
 
 #ifdef CONFIG_MOONWATER_WAYLAND
 #define WAYLAND_DECLARE(ret, name, params, unused) ret name params;
