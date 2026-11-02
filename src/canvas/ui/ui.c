@@ -1801,6 +1801,7 @@ struct ui_spans
         one formula. On x86-64 two lines go through SSE2 at a time: every step is exact in doubles (dy << 16 and rx are below
         2^37, so the quotient's floor and the root's are the convert instructions' truncations). Elsewhere a line is ui_arc.
 */
+#if !(X64 || ARM64)
 #if defined(__x86_64__) && defined(__SSE2__)
 #define UI_INSETS_X64 1
 static void ui_insets_x64(const int address_to dy, int rx, int ry, int address_to inset)
@@ -1853,9 +1854,12 @@ static void ui_insets(const int address_to dy, int rx, int ry, int address_to in
         }
 #endif
 }
+#endif
 
+#if X64 || ARM64
+#define UI_SPANS_ASM 1
+#endif
 #if X64
-#define UI_SPANS_X64 1
 b32 ui_box_spans_radii_x64(const struct ui_box address_to box, b32 rx, b32 ry, b32 y, b32 first, b32 width, struct ui_spans address_to s);
 /*
         ui_box_spans_radii on x86-64, all sixteen lines at once in SSE2 (every x86-64 build has it), four lines to a register.
@@ -1931,9 +1935,17 @@ __asm__(
     "cvttpd2dq %xmm0, %xmm1\n   cvtdq2pd %xmm1, %xmm1\n   mulpd %xmm1, %xmm1\n" \
     "movapd %xmm10, %xmm2\n   subpd %xmm1, %xmm2\n   sqrtpd %xmm2, %xmm2\n" \
     "cvttpd2dq %xmm2, %xmm2\n   cvtdq2pd %xmm2, %xmm2\n"                 \
-    "mulpd %xmm11, %xmm2\n   mulpd %xmm9, %xmm2\n   cvttpd2dq %xmm2, %xmm2\n" \
-    "movq %xmm2, " #p "+64(%rsp)\n"
-    SR_INSET(0) SR_INSET(8) SR_INSET(16) SR_INSET(24) SR_INSET(32) SR_INSET(40) SR_INSET(48) SR_INSET(56)
+    "mulpd %xmm11, %xmm2\n   mulpd %xmm9, %xmm2\n   cvttpd2dq %xmm2, %xmm2\n"
+    // Two pairs make a line group: the first is held in xmm14 and the second joins it, so a group is one 16-byte store
+    // (the lanes read it back as one 16-byte load; two 8-byte stores read back as one load stall the store forwarding).
+    SR_INSET(0) "movq %xmm2, %xmm14\n"
+    SR_INSET(8) "punpcklqdq %xmm2, %xmm14\n   movdqa %xmm14, 64(%rsp)\n"
+    SR_INSET(16) "movq %xmm2, %xmm14\n"
+    SR_INSET(24) "punpcklqdq %xmm2, %xmm14\n   movdqa %xmm14, 80(%rsp)\n"
+    SR_INSET(32) "movq %xmm2, %xmm14\n"
+    SR_INSET(40) "punpcklqdq %xmm2, %xmm14\n   movdqa %xmm14, 96(%rsp)\n"
+    SR_INSET(48) "movq %xmm2, %xmm14\n"
+    SR_INSET(56) "punpcklqdq %xmm2, %xmm14\n   movdqa %xmm14, 112(%rsp)\n"
     "jmp .Lsr_lanes\n"
     ".Lsr_plain:\n"
     "movd 200(%rsp), %xmm0\n   pshufd $0, %xmm0, %xmm0\n"
@@ -2006,10 +2018,150 @@ __asm__(
 );
 #endif
 
+#if ARM64
+b32 ui_box_spans_radii_arm64(const struct ui_box address_to box, b32 rx, b32 ry, b32 y, b32 first, b32 width, struct ui_spans address_to s);
+/*
+        ui_box_spans_radii on arm64 (AArch64 NEON): the same algorithm as the x86-64 body above, in the instructions AArch64
+        has for it. A compare is one instruction (cmgt), a select is bic and orr, a min or max is smin and smax (no select at
+        all), the reductions across the lanes are sminv, smaxv and addv, and the insets are the same double pairs, two to a
+        register, through int64 (every value they hold is below 2^37, so the truncations are the same). The arguments are in
+        registers: box x0, rx w1, ry w2, y w3, first w4, width w5 and s x6. The frame is the x86 body's, at the same offsets.
+        Vector registers v8 to v15 are left alone (their low halves are callee-saved). Measured on the M2 Pro, 16 lines a call:
+        26 ns against 51 for the C, the same spans. The cover (ui_spans_cover) is not a body here: a NEON sum of the sixteen
+        lines was 4.8 ns a call against the C's 3.8 once clang inlines it into its caller, so arm64 keeps the C cover.
+*/
+__asm__(
+    ASM_FUNC(ui_box_spans_radii_arm64)
+    "stp x29, x30, [sp, #-16]!\n"
+    "sub sp, sp, #320\n"
+    "str wzr, [x6, #20]\n"
+    "lsl w7, w3, #8\n"
+    "str w7, [sp, #208]\n"
+    "add w8, w7, #256\n"
+    "ldp w9, w10, [x0]\n"
+    "ldp w11, w12, [x0, #8]\n"
+    "cmp w8, w10\n   b.le .Lsra_none\n"
+    "cmp w7, w12\n   b.ge .Lsra_none\n"
+    "cmp w11, w9\n   b.le .Lsra_none\n"
+    "str w1, [sp, #200]\n   str w2, [sp, #204]\n"
+    "lsl w13, w4, #8\n   str w13, [sp, #192]\n"
+    "lsl w14, w5, #8\n   str w14, [sp, #196]\n"
+    "add w15, w9, w1\n   sub w15, w15, w13\n   dup v0.4s, w15\n   str q0, [sp, #224]\n"
+    "sub w16, w11, w1\n   sub w16, w16, w13\n   dup v0.4s, w16\n   str q0, [sp, #240]\n"
+    "dup v0.4s, w14\n   str q0, [sp, #256]\n"
+    "mvni v0.4s, #0x80, lsl #24\n   str q0, [sp, #272]\n"
+    "movi v25.4s, #0\n"
+    "mov w16, #16\n   mov v25.s[1], w16\n"
+    "mov w16, #32\n   mov v25.s[2], w16\n"
+    "mov w16, #48\n   mov v25.s[3], w16\n"
+    "add w17, w7, #8\n   dup v24.4s, w17\n"
+    "add v26.4s, v24.4s, v25.4s\n"
+    "dup v1.4s, w10\n"
+    "add w17, w10, w2\n   dup v2.4s, w17\n"
+    "dup v3.4s, w12\n"
+    "sub w17, w12, w2\n   dup v4.4s, w17\n"
+    "sub w17, w17, #1\n   dup v5.4s, w17\n"
+    "movi v6.4s, #64\n"
+#define SRA_DY(dy, out)                                                  \
+    "cmgt v16.4s, v1.4s, v26.4s\n"                                       \
+    "cmgt v17.4s, v3.4s, v26.4s\n   mvn v17.16b, v17.16b\n"              \
+    "orr v16.16b, v16.16b, v17.16b\n   str q16, [sp, #" #out "]\n"       \
+    "cmgt v18.4s, v2.4s, v26.4s\n"                                       \
+    "cmgt v19.4s, v4.4s, v26.4s\n   mvn v19.16b, v19.16b\n"              \
+    "bic v19.16b, v19.16b, v18.16b\n"                                    \
+    "sub v20.4s, v2.4s, v26.4s\n   sub v21.4s, v26.4s, v5.4s\n"          \
+    "and v20.16b, v20.16b, v18.16b\n   and v21.16b, v21.16b, v19.16b\n"  \
+    "orr v20.16b, v20.16b, v21.16b\n   str q20, [sp, #" #dy "]\n"        \
+    "add v26.4s, v26.4s, v6.4s\n"
+    SRA_DY(0, 128)
+    SRA_DY(16, 144)
+    SRA_DY(32, 160)
+    SRA_DY(48, 176)
+    "ldr w1, [sp, #200]\n   ldr w2, [sp, #204]\n"
+    "cmp w1, #0\n   b.le .Lsra_plain\n"
+    "cmp w2, #0\n   b.le .Lsra_plain\n"
+    "movz x17, #0x40f0, lsl #48\n   fmov d28, x17\n   dup v28.2d, v28.d[0]\n"
+    "movz x17, #0x41f0, lsl #48\n   fmov d30, x17\n   dup v30.2d, v30.d[0]\n"
+    "movz x17, #0x3ef0, lsl #48\n   fmov d31, x17\n   dup v31.2d, v31.d[0]\n"
+    "scvtf d27, w1\n   dup v27.2d, v27.d[0]\n"
+    "scvtf d29, w2\n   dup v29.2d, v29.d[0]\n"
+#define SRA_INSET(dy, ins)                                               \
+    "ldr d0, [sp, #" #dy "]\n"                                           \
+    "sxtl v0.2d, v0.2s\n   scvtf v0.2d, v0.2d\n   fmul v0.2d, v0.2d, v28.2d\n" \
+    "fdiv v0.2d, v0.2d, v29.2d\n   fcvtzs v1.2d, v0.2d\n   scvtf v1.2d, v1.2d\n" \
+    "fmul v1.2d, v1.2d, v1.2d\n   fsub v2.2d, v30.2d, v1.2d\n   fsqrt v2.2d, v2.2d\n" \
+    "fcvtzs v2.2d, v2.2d\n   scvtf v2.2d, v2.2d\n   fmul v2.2d, v2.2d, v27.2d\n" \
+    "fmul v2.2d, v2.2d, v31.2d\n   fcvtzs v2.2d, v2.2d\n   xtn v2.2s, v2.2d\n" \
+    "str d2, [sp, #" #ins "]\n"
+    SRA_INSET(0, 64) SRA_INSET(8, 72) SRA_INSET(16, 80) SRA_INSET(24, 88)
+    SRA_INSET(32, 96) SRA_INSET(40, 104) SRA_INSET(48, 112) SRA_INSET(56, 120)
+    "b .Lsra_lanes\n"
+    ".Lsra_plain:\n"
+    "dup v0.4s, w1\n"
+    "str q0, [sp, #64]\n   str q0, [sp, #80]\n   str q0, [sp, #96]\n   str q0, [sp, #112]\n"
+    ".Lsra_lanes:\n"
+    "ldr q0, [sp, #224]\n   ldr q1, [sp, #240]\n   ldr q2, [sp, #256]\n   ldr q3, [sp, #272]\n"
+    "movi v7.4s, #0\n"
+    "mov v20.16b, v3.16b\n   movi v21.4s, #0\n   movi v22.4s, #0\n   mov v23.16b, v3.16b\n   movi v24.4s, #0\n"
+#define SRA_LANES(ins, out, lf, rt)                                      \
+    "ldr q16, [sp, #" #ins "]\n"                                         \
+    "sub v17.4s, v0.4s, v16.4s\n   add v18.4s, v1.4s, v16.4s\n"          \
+    "smax v17.4s, v17.4s, v7.4s\n   smin v18.4s, v18.4s, v2.4s\n"        \
+    "ldr q19, [sp, #" #out "]\n"                                         \
+    "cmgt v16.4s, v18.4s, v17.4s\n   bic v16.16b, v16.16b, v19.16b\n"    \
+    "and v17.16b, v17.16b, v16.16b\n   and v18.16b, v18.16b, v16.16b\n"  \
+    "str q17, [x6, #" #lf "]\n   str q18, [x6, #" #rt "]\n"              \
+    "add v24.4s, v24.4s, v16.4s\n"                                       \
+    "bic v19.16b, v3.16b, v16.16b\n   orr v19.16b, v19.16b, v17.16b\n"  \
+    "smin v20.4s, v20.4s, v19.4s\n"                                      \
+    "smax v21.4s, v21.4s, v17.4s\n   smax v22.4s, v22.4s, v18.4s\n"      \
+    "bic v19.16b, v3.16b, v16.16b\n   orr v19.16b, v19.16b, v18.16b\n"  \
+    "smin v23.4s, v23.4s, v19.4s\n"
+    SRA_LANES(64, 128, 32, 96)
+    SRA_LANES(80, 144, 48, 112)
+    SRA_LANES(96, 160, 64, 128)
+    SRA_LANES(112, 176, 80, 144)
+    "sminv s20, v20.4s\n   fmov w12, s20\n"
+    "smaxv s21, v21.4s\n   fmov w14, s21\n"
+    "smaxv s22, v22.4s\n   fmov w15, s22\n"
+    "sminv s23, v23.4s\n   fmov w13, s23\n"
+    "addv s24, v24.4s\n   fmov w11, s24\n   neg w11, w11\n"
+    "cbz w11, .Lsra_none\n"
+    "asr w12, w12, #8\n   str w12, [x6]\n"
+    "add w15, w15, #255\n   asr w15, w15, #8\n   str w15, [x6, #4]\n"
+    "add w14, w14, #255\n   asr w14, w14, #8\n"
+    "asr w13, w13, #8\n"
+    "cmp w14, w13\n   b.lt .Lsra_ab\n   mov w14, w15\n   mov w13, w15\n"
+    ".Lsra_ab:\n"
+    "str w14, [x6, #8]\n   str w13, [x6, #12]\n"
+    "lsl w16, w11, #8\n   str w16, [x6, #16]\n"
+    "str w11, [x6, #20]\n"
+    "mov w0, #1\n"
+    "b .Lsra_ret\n"
+    ".Lsra_none:\n"
+    "mov w0, #0\n"
+    ".Lsra_ret:\n"
+    "add sp, sp, #320\n   ldp x29, x30, [sp], #16\n"
+    ASM_RET
+    ASM_END(ui_box_spans_radii_arm64)
+);
+#undef SRA_DY
+#undef SRA_INSET
+#undef SRA_LANES
+#endif
+
+#ifdef UI_SPANS_ASM
+#if X64
+#define ui_box_spans_radii_asm ui_box_spans_radii_x64
+#else
+#define ui_box_spans_radii_asm ui_box_spans_radii_arm64
+#endif
+#endif
+
 static b32 ui_box_spans_radii(const struct ui_box address_to box, b32 rx, b32 ry, b32 y, b32 first, b32 width, struct ui_spans address_to s)
 {
-#ifdef UI_SPANS_X64
-        return ui_box_spans_radii_x64(box, rx, ry, y, first, width, s);
+#ifdef UI_SPANS_ASM
+        return ui_box_spans_radii_asm(box, rx, ry, y, first, width, s);
 #else
         b32 top = y * 256, bottom = top + 256, low = 0, high = 0, inner_low = 0, inner_high = 0, base = first * 256, reach = width * 256;
         b32 straight, corner, outside = 0;
@@ -2086,7 +2238,7 @@ static b32 ui_box_spans(const struct ui_box address_to box, b32 y, b32 first, b3
         return ui_box_spans_radii(box, rx, ry, y, first, width, s);
 }
 
-#ifdef UI_SPANS_X64
+#if X64
 _Static_assert(__builtin_offsetof(struct ui_spans, a) == 8 && __builtin_offsetof(struct ui_spans, b) == 12 &&
                __builtin_offsetof(struct ui_spans, inside) == 16 && __builtin_offsetof(struct ui_spans, left) == 32 &&
                __builtin_offsetof(struct ui_spans, right) == 96,
@@ -2128,7 +2280,7 @@ __asm__(
 // The cover of pixel x of a row's spans: what each line covers of it, summed.
 static unsigned int ui_spans_cover(const struct ui_spans address_to s, b32 x)
 {
-#ifdef UI_SPANS_X64
+#if X64
         return ui_spans_cover_x64(s, x);
 #else
         b32 p0 = x * 256, p1 = p0 + 256;

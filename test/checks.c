@@ -128618,9 +128618,9 @@ static fn check_kit_walk(void)
 }
 #endif
 
-#if X64
+#if X64 || ARM64
 /*
-        ui_box_spans_radii (the asm on x86-64, which writes every line at its own place) against the C it replaces,
+        ui_box_spans_radii (the asm on x86-64 and arm64, which writes every line at its own place) against the C it replaces,
         ui_box_spans_radii_reference, which packs the lines that cover anything into the front. The layouts differ, so the
         check is what the callers read: the answer, the fields (lo, hi, a, b, inside, count) and each pixel's cover from
         ui_spans_cover, for boxes with and without corners, rows in and out of the box, lines past its edges, radii past
@@ -128713,6 +128713,14 @@ static unsigned int ui_spans_cover_reference(const struct ui_spans address_to s,
         return cover;
 }
 
+static p64 spans_state = 0x6a09e667f3bcc909ull;
+
+static p64 spans_next(void)
+{
+        XORSHIFT64(spans_state);
+        return spans_state;
+}
+
 static fn check_kit_spans(void)
 {
         struct ui_spans a, b;
@@ -128724,17 +128732,17 @@ static fn check_kit_spans(void)
                 b32 rx, ry, y, first, width;
                 int got_a, got_b;
 
-                box.x0 = (b32)(walk_next() % (160 * 256)) - 40 * 256 + (b32)(walk_next() % 256);
-                box.x1 = box.x0 + (b32)(walk_next() % (200 * 256)) - 20 * 256;
-                box.y0 = (b32)(walk_next() % (120 * 256)) - 30 * 256;
-                box.y1 = box.y0 + (b32)(walk_next() % (100 * 256)) - 10 * 256;
-                box.rx = walk_next() % 4 ? (b32)(walk_next() % (100 * 256)) : 0;
-                box.ry = walk_next() % 4 ? (b32)(walk_next() % (100 * 256)) : 0;
-                rx = walk_next() % 5 ? box.rx : (b32)(walk_next() % (60 * 256)) - 256;
-                ry = walk_next() % 5 ? box.ry : (b32)(walk_next() % (60 * 256)) - 256;
-                y = (b32)(walk_next() % 60) - 10;
-                first = (b32)(walk_next() % 50) - 5;
-                width = 1 + (b32)(walk_next() % 70);
+                box.x0 = (b32)(spans_next() % (160 * 256)) - 40 * 256 + (b32)(spans_next() % 256);
+                box.x1 = box.x0 + (b32)(spans_next() % (200 * 256)) - 20 * 256;
+                box.y0 = (b32)(spans_next() % (120 * 256)) - 30 * 256;
+                box.y1 = box.y0 + (b32)(spans_next() % (100 * 256)) - 10 * 256;
+                box.rx = spans_next() % 4 ? (b32)(spans_next() % (100 * 256)) : 0;
+                box.ry = spans_next() % 4 ? (b32)(spans_next() % (100 * 256)) : 0;
+                rx = spans_next() % 5 ? box.rx : (b32)(spans_next() % (60 * 256)) - 256;
+                ry = spans_next() % 5 ? box.ry : (b32)(spans_next() % (60 * 256)) - 256;
+                y = (b32)(spans_next() % 60) - 10;
+                first = (b32)(spans_next() % 50) - 5;
+                width = 1 + (b32)(spans_next() % 70);
                 if (trial % 3 == 0)
                         ui_box_radii(&box, &rx, &ry);
                 got_a = ui_box_spans_radii(&box, rx, ry, y, first, width, &a);
@@ -132943,6 +132951,8 @@ b32 main()
         check_kit_ramps();
 #if X64
         check_kit_walk();
+#endif
+#if X64 || ARM64
         check_kit_spans();
 #endif
         check_kit_fills();
