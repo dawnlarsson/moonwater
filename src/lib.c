@@ -28667,20 +28667,60 @@ __asm__(
 #undef RV_ASCII_CASE_ONE
 
     /* Byte loads and stores keep this encoder valid for arbitrary alignment
-       on the baseline RV64 target, without requiring Zbb or vectors. */
+       on the baseline RV64 target, without requiring Zbb or vectors. A byte
+       is one halfword of a table of its two characters, so each byte is one
+       table load and two byte stores, two bytes a turn. Lower case is the
+       table before upper case, five hundred and twelve bytes apart. */
     ASM_FUNC(memory_into_hex)
     "li a3, 0\n   j memory_into_hex_case\n"
     ASM_END(memory_into_hex)
     ASM_FUNC(memory_into_hex_case)
-    "mv t0, a0\n   slli a0, a2, 1\n   beqz a2, .Lmemory_hex_rv_done\n   lla t1, .Lmemory_hex_rv_digits\n   snez a3, a3\n   slli a3, a3, 4\n   add t1, t1, a3\n"
-    ".balign 16\n.Lmemory_hex_rv_one:\n   lbu t2, 0(a1)\n"
-    "srli t3, t2, 4\n   andi t2, t2, 15\n   add t3, t3, t1\n   add t2, t2, t1\n   lbu t3, 0(t3)\n   lbu t2, 0(t2)\n   sb t3, 0(t0)\n   sb t2, 1(t0)\n"
-    "addi a1, a1, 1\n   addi t0, t0, 2\n   addi a2, a2, -1\n   bnez a2, .Lmemory_hex_rv_one\n"
+    "mv t0, a0\n   slli a0, a2, 1\n   beqz a2, .Lmemory_hex_rv_done\n   lla t1, .Lmemory_hex_rv_pairs\n   snez a3, a3\n   slli a3, a3, 9\n   add t1, t1, a3\n"
+    "li t6, 2\n   bltu a2, t6, .Lmemory_hex_rv_one\n"
+    ".balign 16\n.Lmemory_hex_rv_two:\n"
+    "lbu t2, 0(a1)\n   slli t3, t2, 1\n   add t3, t3, t1\n   lhu t3, 0(t3)\n   sb t3, 0(t0)\n   srli t3, t3, 8\n   sb t3, 1(t0)\n"
+    "lbu t4, 1(a1)\n   slli t5, t4, 1\n   add t5, t5, t1\n   lhu t5, 0(t5)\n   sb t5, 2(t0)\n   srli t5, t5, 8\n   sb t5, 3(t0)\n"
+    "addi a1, a1, 2\n   addi t0, t0, 4\n   addi a2, a2, -2\n   bgeu a2, t6, .Lmemory_hex_rv_two\n"
+    "beqz a2, .Lmemory_hex_rv_done\n"
+    ".Lmemory_hex_rv_one:\n"
+    "lbu t2, 0(a1)\n   slli t3, t2, 1\n   add t3, t3, t1\n   lhu t3, 0(t3)\n   sb t3, 0(t0)\n   srli t3, t3, 8\n   sb t3, 1(t0)\n"
     ".Lmemory_hex_rv_done:\n" ASM_RET
     ASM_END(memory_into_hex_case)
-    ".section .rodata\n.Lmemory_hex_rv_digits:\n"
-    ".ascii \"0123456789abcdef\"\n"
-    ".ascii \"0123456789ABCDEF\"\n"
+    ".section .rodata\n"
+    ".balign 16\n.Lmemory_hex_rv_pairs:\n"
+    ".ascii \"000102030405060708090a0b0c0d0e0f\"\n"
+    ".ascii \"101112131415161718191a1b1c1d1e1f\"\n"
+    ".ascii \"202122232425262728292a2b2c2d2e2f\"\n"
+    ".ascii \"303132333435363738393a3b3c3d3e3f\"\n"
+    ".ascii \"404142434445464748494a4b4c4d4e4f\"\n"
+    ".ascii \"505152535455565758595a5b5c5d5e5f\"\n"
+    ".ascii \"606162636465666768696a6b6c6d6e6f\"\n"
+    ".ascii \"707172737475767778797a7b7c7d7e7f\"\n"
+    ".ascii \"808182838485868788898a8b8c8d8e8f\"\n"
+    ".ascii \"909192939495969798999a9b9c9d9e9f\"\n"
+    ".ascii \"a0a1a2a3a4a5a6a7a8a9aaabacadaeaf\"\n"
+    ".ascii \"b0b1b2b3b4b5b6b7b8b9babbbcbdbebf\"\n"
+    ".ascii \"c0c1c2c3c4c5c6c7c8c9cacbcccdcecf\"\n"
+    ".ascii \"d0d1d2d3d4d5d6d7d8d9dadbdcdddedf\"\n"
+    ".ascii \"e0e1e2e3e4e5e6e7e8e9eaebecedeeef\"\n"
+    ".ascii \"f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff\"\n"
+    ".balign 16\n.Lmemory_hex_rv_pairs_upper:\n"
+    ".ascii \"000102030405060708090A0B0C0D0E0F\"\n"
+    ".ascii \"101112131415161718191A1B1C1D1E1F\"\n"
+    ".ascii \"202122232425262728292A2B2C2D2E2F\"\n"
+    ".ascii \"303132333435363738393A3B3C3D3E3F\"\n"
+    ".ascii \"404142434445464748494A4B4C4D4E4F\"\n"
+    ".ascii \"505152535455565758595A5B5C5D5E5F\"\n"
+    ".ascii \"606162636465666768696A6B6C6D6E6F\"\n"
+    ".ascii \"707172737475767778797A7B7C7D7E7F\"\n"
+    ".ascii \"808182838485868788898A8B8C8D8E8F\"\n"
+    ".ascii \"909192939495969798999A9B9C9D9E9F\"\n"
+    ".ascii \"A0A1A2A3A4A5A6A7A8A9AAABACADAEAF\"\n"
+    ".ascii \"B0B1B2B3B4B5B6B7B8B9BABBBCBDBEBF\"\n"
+    ".ascii \"C0C1C2C3C4C5C6C7C8C9CACBCCCDCECF\"\n"
+    ".ascii \"D0D1D2D3D4D5D6D7D8D9DADBDCDDDEDF\"\n"
+    ".ascii \"E0E1E2E3E4E5E6E7E8E9EAEBECEDEEEF\"\n"
+    ".ascii \"F0F1F2F3F4F5F6F7F8F9FAFBFCFDFEFF\"\n"
     ASM_SECTION
 
     /* Baseline RV64 has no vector extension and does not promise unaligned
