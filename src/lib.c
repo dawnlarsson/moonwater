@@ -8683,8 +8683,10 @@ __asm__(
             where the two trade places from run to run.
     */
     ASM_USERSPACE_WIDE(
+    "cmp $8, %rsi\n   jae 60f\n"
+    "movd %edx, %xmm0\n   pshufd $0, %xmm0, %xmm0\n   lea (%rdi,%rsi,4), %rcx\n   movdqu %xmm0, (%rdi)\n   movdqu %xmm0, -16(%rcx)\n" ASM_RET
+    "60:\n"
     ASM_NARROW("cpu_has_avx2", "40f")
-    "cmp $8, %rsi\n   jb 40f\n"
     "vmovd %edx, %xmm0\n   vpbroadcastd %xmm0, %ymm0\n   lea (%rdi,%rsi,4), %rcx\n"
     "cmp $16, %rsi\n   ja 41f\n   vmovdqu %ymm0, (%rdi)\n   vmovdqu %ymm0, -32(%rcx)\n   vzeroupper\n" ASM_RET
     "41: cmp $32, %rsi\n   ja 42f\n   vmovdqu %ymm0, (%rdi)\n   vmovdqu %ymm0, 32(%rdi)\n   vmovdqu %ymm0, -64(%rcx)\n   vmovdqu %ymm0, -32(%rcx)\n   vzeroupper\n" ASM_RET
@@ -8725,8 +8727,10 @@ __asm__(
             bytes as memory_fill_u32's 1024 words) it hands over to rep stosq.
     */
     ASM_USERSPACE_WIDE(
+    "cmp $8, %rsi\n   jae 60f\n"
+    "movq %rdx, %xmm0\n   punpcklqdq %xmm0, %xmm0\n   lea (%rdi,%rsi,8), %rcx\n   movdqu %xmm0, (%rdi)\n   movdqu %xmm0, 16(%rdi)\n   movdqu %xmm0, -32(%rcx)\n   movdqu %xmm0, -16(%rcx)\n" ASM_RET
+    "60:\n"
     ASM_NARROW("cpu_has_avx2", "40f")
-    "cmp $8, %rsi\n   jb 40f\n"
     "vmovq %rdx, %xmm0\n   vpbroadcastq %xmm0, %ymm0\n   lea (%rdi,%rsi,8), %r10\n"
     "cmp $8, %rsi\n   ja 41f\n   vmovdqu %ymm0, (%rdi)\n   vmovdqu %ymm0, -32(%r10)\n   vzeroupper\n" ASM_RET
     "41: cmp $16, %rsi\n   ja 42f\n   vmovdqu %ymm0, (%rdi)\n   vmovdqu %ymm0, 32(%rdi)\n   vmovdqu %ymm0, -64(%r10)\n   vmovdqu %ymm0, -32(%r10)\n   vzeroupper\n" ASM_RET
@@ -8822,8 +8826,10 @@ __asm__(
             path and rep stosq both read is built after it, at label 40.
     */
     ASM_USERSPACE_WIDE(
+    "cmp $8, %rdx\n   jae 60f\n"
+    "movd %esi, %xmm0\n   pshufd $0, %xmm0, %xmm0\n   lea (%rdi,%rdx,4), %rcx\n   movdqu %xmm0, (%rdi)\n   movdqu %xmm0, -16(%rcx)\n   mov %r8, %rax\n" ASM_RET
+    "60:\n"
     ASM_NARROW("cpu_has_avx2", "40f")
-    "cmp $8, %rdx\n   jb 40f\n"
     "vmovd %esi, %xmm0\n   vpbroadcastd %xmm0, %ymm0\n   lea (%rdi,%rdx,4), %r10\n"
     "cmp $16, %rdx\n   ja 41f\n   vmovdqu %ymm0, (%rdi)\n   vmovdqu %ymm0, -32(%r10)\n   mov %r8, %rax\n   vzeroupper\n" ASM_RET
     "41: cmp $32, %rdx\n   ja 42f\n   vmovdqu %ymm0, (%rdi)\n   vmovdqu %ymm0, 32(%rdi)\n   vmovdqu %ymm0, -64(%r10)\n   vmovdqu %ymm0, -32(%r10)\n   mov %r8, %rax\n   vzeroupper\n" ASM_RET
@@ -8859,8 +8865,10 @@ __asm__(
             return. Above 512 elements it hands over to rep stosq.
     */
     ASM_USERSPACE_WIDE(
+    "cmp $8, %rdx\n   jae 60f\n"
+    "movq %rsi, %xmm0\n   punpcklqdq %xmm0, %xmm0\n   lea (%rdi,%rdx,8), %rcx\n   movdqu %xmm0, (%rdi)\n   movdqu %xmm0, 16(%rdi)\n   movdqu %xmm0, -32(%rcx)\n   movdqu %xmm0, -16(%rcx)\n   mov %r8, %rax\n" ASM_RET
+    "60:\n"
     ASM_NARROW("cpu_has_avx2", "40f")
-    "cmp $8, %rdx\n   jb 40f\n"
     "vmovq %rsi, %xmm0\n   vpbroadcastq %xmm0, %ymm0\n   lea (%rdi,%rdx,8), %r10\n"
     "cmp $8, %rdx\n   ja 41f\n   vmovdqu %ymm0, (%rdi)\n   vmovdqu %ymm0, -32(%r10)\n   mov %r8, %rax\n   vzeroupper\n" ASM_RET
     "41: cmp $16, %rdx\n   ja 42f\n   vmovdqu %ymm0, (%rdi)\n   vmovdqu %ymm0, 32(%rdi)\n   vmovdqu %ymm0, -64(%r10)\n   vmovdqu %ymm0, -32(%r10)\n   mov %r8, %rax\n   vzeroupper\n" ASM_RET
