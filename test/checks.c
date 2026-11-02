@@ -27645,11 +27645,41 @@ fn check_first_of_page_end()
         memory_free(pages, 3 * 4096);
 }
 
+//      Every width to 300 at every alignment from 0 to 63, the byte absent and then at its first, middle
+//      and last place, against the byte loop: the vector strips, the four vector turns and the words
+//      each cut their blocks by where the span starts as well as by its width.
+fn memory_first_of_widths()
+{
+        static p8 room[448];
+
+        for (positive size = 0; size <= 300; size++)
+                for (positive off = 0; off < 64; off++)
+                {
+                        for (positive i = 0; i < sizeof(room); i++)
+                                room[i] = 'a';
+
+                        same("memory_first_of", "every width and alignment, absent",
+                             (positive)memory_first_of(room + off, 'z', size),
+                             (positive)reference_memory_first_of(room + off, 'z', size));
+                        for (positive pick = 0; pick < 3 && size; pick++)
+                        {
+                                positive at = pick == 0 ? 0 : pick == 1 ? size / 2 : size - 1;
+
+                                room[off + at] = 'z';
+                                same("memory_first_of", "every width and alignment, present",
+                                     (positive)memory_first_of(room + off, 'z', size),
+                                     (positive)reference_memory_first_of(room + off, 'z', size));
+                                room[off + at] = 'a';
+                        }
+                }
+}
+
 fn first_of_blocks_tier()
 {
         first_of_blocks_sweep();
         memory_first_of_blocks_sweep();
         check_first_of_page_end();
+        memory_first_of_widths();
 }
 
 // Once for each body, as check_hunts_wide runs its sweep.
@@ -27668,6 +27698,19 @@ fn check_first_of_blocks()
 
         cpu_has_avx2 = avx2;
         cpu_has_avx512 = avx512;
+#if RISCV64
+        //      The vector strips and the words on a riscv64 machine: the words forced, then V asked for
+        //      afresh, so the first call of the tier is the one that detects it.
+        {
+                p8 vector = cpu_has_vector;
+
+                cpu_has_vector = 1;
+                first_of_blocks_tier();
+                cpu_has_vector = 0;
+                first_of_blocks_tier();
+                cpu_has_vector = vector;
+        }
+#endif
 }
 
 /*

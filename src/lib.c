@@ -28008,8 +28008,28 @@ __asm__(
 #endif
     ASM_END(string_length_max)
     //       memory_first_of: the arm64 block carries the reasoning.
+#if !defined(KERNEL_MODE) && defined(__ELF__) && !defined(STANDARD_NO_PLATFORM)
+    ".option push\n   .option arch, +v\n"
+#endif
     ASM_FUNC(memory_first_of)
-    "beqz a2, 8f\n   andi a1, a1, 0xff\n   lui t0, 0x1010\n   addi t0, t0, 257\n   slli t1, t0, 32\n   add t0, t0, t1  # 0x0101010101010101\n"
+    "beqz a2, 8f\n   andi a1, a1, 0xff\n"
+#if !defined(KERNEL_MODE) && defined(__ELF__) && !defined(STANDARD_NO_PLATFORM)
+    //
+    //      With V, every count goes in strips of whatever eight registers of bytes hold, a compare with the
+    //      byte and the index of its first set bit, and nothing else: eight instructions a strip, and the
+    //      ask below is five, where the words are six for every eight bytes and their setup is more than
+    //      that for a count under sixteen. A strip reads only the bytes the count allows, as the vector
+    //      routines do, so no word is read past the bound either.
+    //
+    ".Lmemory_first_of_rv_ask:\n   auipc t3, %pcrel_hi(cpu_has_vector)\n   lbu t3, %pcrel_lo(.Lmemory_first_of_rv_ask)(t3)\n   addi t4, t3, -1\n   beqz t4, .Lmemory_first_of_rv_word\n"
+    "bnez t3, .Lmemory_first_of_rv_strip\n"
+    "addi sp, sp, -16\n   sd ra, 8(sp)\n   call cpu_vector_detect\n   ld ra, 8(sp)\n   addi sp, sp, 16\n   j memory_first_of\n"
+    ".Lmemory_first_of_rv_strip:\n   vsetvli t0, a2, e8, m8, ta, ma\n   vle8.v v8, (a0)\n   vmseq.vx v0, v8, a1\n   vfirst.m t1, v0\n"
+    "bgez t1, .Lmemory_first_of_rv_hit\n   add a0, a0, t0\n   sub a2, a2, t0\n   bnez a2, .Lmemory_first_of_rv_strip\n   li a0, 0\n" ASM_RET
+    ".Lmemory_first_of_rv_hit:\n   add a0, a0, t1\n" ASM_RET
+    ".Lmemory_first_of_rv_word:\n"
+#endif
+    "lui t0, 0x1010\n   addi t0, t0, 257\n   slli t1, t0, 32\n   add t0, t0, t1  # 0x0101010101010101\n"
     "slli t1, t0, 7\n   mul a3, a1, t0  # the byte, in all eight positions\n"
     "add a4, a0, a2  # one past the last byte we may report\n"
     "andi t2, a0, 7\n   andi a5, a0, -8  # align down: same page, cannot fault\n"
@@ -28033,6 +28053,9 @@ __asm__(
     RV_ZBB_END
 #endif
     ASM_END(memory_first_of)
+#if !defined(KERNEL_MODE) && defined(__ELF__) && !defined(STANDARD_NO_PLATFORM)
+    ".option pop\n"
+#endif
     //
     //       memory_last_of: with V, from 16 bytes, strips of up to four
     //       registers back from the end, the strip's matches as a mask and
