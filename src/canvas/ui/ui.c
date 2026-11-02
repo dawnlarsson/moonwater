@@ -2086,9 +2086,51 @@ static b32 ui_box_spans(const struct ui_box address_to box, b32 y, b32 first, b3
         return ui_box_spans_radii(box, rx, ry, y, first, width, s);
 }
 
+#ifdef UI_SPANS_X64
+_Static_assert(__builtin_offsetof(struct ui_spans, a) == 8 && __builtin_offsetof(struct ui_spans, b) == 12 &&
+               __builtin_offsetof(struct ui_spans, inside) == 16 && __builtin_offsetof(struct ui_spans, left) == 32 &&
+               __builtin_offsetof(struct ui_spans, right) == 96,
+               "ui_spans_cover_x64 reads struct ui_spans at fixed offsets");
+unsigned int ui_spans_cover_x64(const struct ui_spans address_to s, b32 x);
+/*
+        ui_spans_cover on x86-64 in SSE2: the pixel's two edges (256 * x and that plus 256) in a register each, and the sixteen
+        lines four to a register, each line's overlap of the pixel (from the larger left, to the smaller right, the difference
+        when it is positive) summed. A line that covers nothing is 0 to 0 and adds nothing. The pixels a to b are inside.
+*/
+__asm__(
+    ASM_FUNC(ui_spans_cover_x64)
+    "cmp 8(%rdi), %esi\n   jl .Lsc_lanes\n"
+    "cmp 12(%rdi), %esi\n   jl .Lsc_inside\n"
+    ".Lsc_lanes:\n"
+    "mov %esi, %eax\n   shl $8, %eax\n   movd %eax, %xmm0\n   pshufd $0, %xmm0, %xmm0\n"
+    "add $256, %eax\n   movd %eax, %xmm5\n   pshufd $0, %xmm5, %xmm5\n"
+    "pxor %xmm7, %xmm7\n   pxor %xmm4, %xmm4\n"
+#define SC_LANES(g)                                                     \
+    "movdqa 32+" #g "(%rdi), %xmm1\n   movdqa %xmm1, %xmm3\n   pcmpgtd %xmm0, %xmm3\n" \
+    "pand %xmm3, %xmm1\n   pandn %xmm0, %xmm3\n   por %xmm3, %xmm1\n"   \
+    "movdqa 96+" #g "(%rdi), %xmm2\n   movdqa %xmm2, %xmm3\n   pcmpgtd %xmm5, %xmm3\n" \
+    "movdqa %xmm5, %xmm6\n   pand %xmm3, %xmm6\n   pandn %xmm2, %xmm3\n   por %xmm6, %xmm3\n" \
+    "psubd %xmm1, %xmm3\n"                                              \
+    "movdqa %xmm3, %xmm6\n   pcmpgtd %xmm7, %xmm6\n   pand %xmm6, %xmm3\n" \
+    "paddd %xmm3, %xmm4\n"
+    SC_LANES(0) SC_LANES(16) SC_LANES(32) SC_LANES(48)
+    "pshufd $0x4E, %xmm4, %xmm0\n   paddd %xmm0, %xmm4\n"
+    "pshufd $0xB1, %xmm4, %xmm0\n   paddd %xmm0, %xmm4\n"
+    "movd %xmm4, %eax\n"
+    ASM_RET
+    ".Lsc_inside:\n"
+    "mov 16(%rdi), %eax\n"
+    ASM_RET
+    ASM_END(ui_spans_cover_x64)
+);
+#endif
+
 // The cover of pixel x of a row's spans: what each line covers of it, summed.
 static unsigned int ui_spans_cover(const struct ui_spans address_to s, b32 x)
 {
+#ifdef UI_SPANS_X64
+        return ui_spans_cover_x64(s, x);
+#else
         b32 p0 = x * 256, p1 = p0 + 256;
         unsigned int cover = 0;
 
@@ -2120,6 +2162,7 @@ static unsigned int ui_spans_cover(const struct ui_spans address_to s, b32 x)
         }
 #endif
         return cover;
+#endif
 }
 
 // A straight colour (0xaarrggbb) at a cover of UI_FULL, as the premultiplied pixel ui_over takes.

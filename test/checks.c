@@ -128696,6 +128696,23 @@ static b32 ui_box_spans_radii_reference(const struct ui_box address_to box, b32 
         return 1;
 }
 
+// The cover of pixel x as the C sums it: the sixteen lines, each its overlap of the pixel. A line that covers nothing is 0 to 0.
+static unsigned int ui_spans_cover_reference(const struct ui_spans address_to s, b32 x)
+{
+        b32 p0 = x * 256, p1 = p0 + 256;
+        unsigned int cover = 0;
+
+        if (x >= s->a && x < s->b)
+                return s->inside;
+        for (int k = 0; k < UI_SUB; k++)
+        {
+                b32 from = s->left[k] > p0 ? s->left[k] : p0, to = s->right[k] < p1 ? s->right[k] : p1;
+
+                cover += to > from ? (unsigned int)(to - from) : 0;
+        }
+        return cover;
+}
+
 static fn check_kit_spans(void)
 {
         struct ui_spans a, b;
@@ -128729,8 +128746,10 @@ static fn check_kit_spans(void)
 
                         for (b32 x = -1; x <= width; x++)
                         {
-                                same = same && ui_spans_cover(&a, x) == ui_spans_cover(&b, x);
-                                covers += ui_spans_cover(&a, x) > 0;
+                                unsigned int want = ui_spans_cover_reference(&b, x);
+
+                                same = same && ui_spans_cover(&a, x) == want && ui_spans_cover(&b, x) == want && ui_spans_cover_reference(&a, x) == want;
+                                covers += want > 0;
                         }
                         wrong += !same;
                 }
