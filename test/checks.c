@@ -141998,7 +141998,7 @@ static void wire_lifecycle_checks(void)
         long client;
         long keymap = 0;
         unsigned char one[8] = {1, 0, 0, 0, 1, 0, 8, 0};
-        unsigned char out[8];
+        static unsigned char out[WAYLAND_OUT_MAX];
 
         WIRE_CHECK(wayland_stop() == 0);
         WIRE_CHECK(wayland_feed(0, one, 8, 0, 0) == SHELL_EINVAL);
