@@ -8917,8 +8917,15 @@ __asm__(
 #endif
     ".Lmemory_frob_x64_words:\n   cmp $8, %rsi\n   jb .Lmemory_frob_x64_tail\n   movabs $0x2a2a2a2a2a2a2a2a, %r8\n   .balign 16\n"
     ".Lmemory_frob_x64_8:\n   xorq %r8, (%rdi)\n   add $8, %rdi\n   sub $8, %rsi\n   cmp $8, %rsi\n   jae .Lmemory_frob_x64_8\n"
-    ".Lmemory_frob_x64_tail:\n   test %rsi, %rsi\n   jz .Lmemory_frob_x64_done\n"
-    ".Lmemory_frob_x64_one:\n   xorb $42, (%rdi)\n   inc %rdi\n   dec %rsi\n   jnz .Lmemory_frob_x64_one\n"
+    // Under eight bytes left, two windows over the last four (or two) bytes
+    // cover them: both are loaded before either is stored, so the bytes they
+    // share are written with the same value twice.
+    ".Lmemory_frob_x64_tail:\n   test %rsi, %rsi\n   jz .Lmemory_frob_x64_done\n   cmp $2, %rsi\n   jb .Lmemory_frob_x64_one\n   cmp $4, %rsi\n   jb .Lmemory_frob_x64_under4\n"
+    "mov (%rdi), %ecx\n   mov -4(%rdi,%rsi), %edx\n   xor $0x2a2a2a2a, %ecx\n   xor $0x2a2a2a2a, %edx\n   mov %ecx, (%rdi)\n   mov %edx, -4(%rdi,%rsi)\n" ASM_RET
+    ".Lmemory_frob_x64_under4:\n   cmp $2, %rsi\n   jne .Lmemory_frob_x64_three\n   xorw $0x2a2a, (%rdi)\n" ASM_RET
+    ".Lmemory_frob_x64_three:\n"
+    "movzwl (%rdi), %ecx\n   movzwl -2(%rdi,%rsi), %edx\n   xor $0x2a2a, %ecx\n   xor $0x2a2a, %edx\n   mov %cx, (%rdi)\n   mov %dx, -2(%rdi,%rsi)\n" ASM_RET
+    ".Lmemory_frob_x64_one:\n   xorb $42, (%rdi)\n"
     ".Lmemory_frob_x64_done:\n" ASM_RET
 #ifndef KERNEL_MODE
     ".Lmemory_frob_x64_zmm:\n   vpbroadcastb .Lmemory_case_x64_frob(%rip), %zmm1\n   cmp $64, %rsi\n   jb .Lmemory_frob_x64_zmm_tail\n"

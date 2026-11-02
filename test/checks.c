@@ -14444,6 +14444,29 @@ fn check_frob()
                         same_bytes("memory_frob", "second turn restores bytes",
                                    mine, theirs, ROOM);
                 }
+
+        /*
+                Every width to 300 at every alignment to 63, against the byte
+                loop: the bodies split a span into vectors, words, and
+                overlapping windows at its end, and each split must frob the
+                same bytes and leave both guards alone.
+        */
+        for (positive size = 0; size <= 300; size++)
+                for (positive residue = 0; residue < 64; residue++)
+                {
+                        positive offset = 64 + residue;
+
+                        reference_fill(mine, 0xa5, ROOM);
+                        reference_fill(theirs, 0xa5, ROOM);
+
+                        for (positive i = 0; i < size; i++)
+                                mine[offset + i] = theirs[offset + i] = (p8)(i * 29 + residue);
+
+                        memory_frob(mine + offset, size);
+                        reference_frob(theirs + offset, size);
+                        same_bytes("memory_frob", "widths to 300 at every alignment",
+                                   mine, theirs, ROOM);
+                }
 }
 
 /*
