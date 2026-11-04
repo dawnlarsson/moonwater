@@ -137,9 +137,9 @@ settings_scale_plain	e76a	%d%%
 settings_screen_bare	c945	اسکرین %1$d: %2$s
 settings_screen_named	d918	اسکرین %1$d: %2$s [%3$s]
 settings_status_in_use	2ec7	استعمال میں: کارڈ نے %2$d میں سے %1$d فریم ترکیب کیے (%3$d%%)
-settings_status_none	afed	אין GPU נתמך: המעבד מצייר הכול
+settings_status_none	afed	کوئی معاون GPU نہیں: پروسیسر سب کچھ بناتا ہے
 settings_status_not	2583	استعمال نہیں ہو رہا: کارڈ نے %2$d میں سے %1$d فریم ترکیب کیے، باقی پروسیسر نے بنائے
-settings_status_off	4e63	כבוי: ההגדרה כבויה, לכן המעבד מצייר הכול
+settings_status_off	4e63	بند: ترتیب بند ہے، اس لیے پروسیسر سب کچھ بناتا ہے
 settings_status_partly	af8b	جزوی طور پر استعمال میں: کارڈ نے %2$d میں سے %1$d فریم ترکیب کیے (%3$d%%)
 settings_status_waiting	dfe6	پہلے فریم کا انتظار
 settings_stopped	f34e	رک گیا
