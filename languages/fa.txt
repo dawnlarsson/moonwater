@@ -89,7 +89,7 @@ settings_help_more	93ec	moonwater help بیش از «همه فرمان‌ها» 
 settings_identify_screens	8be8	شناسایی نمایشگر‌ها
 settings_issue_gpu_cooling	63ed	کارت بعد از قفل‌شدن‌ها خنک می‌شود (%1$d بار پشت سر هم)
 settings_issue_gpu_family	6311	این خانواده GPU پشتیبانی نمی‌شود (خانواده %1$d)
-settings_issue_gpu_lists	1433	فهرست‌ها خاموش‌اند: کارت واقعاً ترکیب نمی‌کند
+settings_issue_gpu_lists	1433	فهرست‌ها خاموش‌اند: کارت واقعا ترکیب نمی‌کند
 settings_issue_gpu_lost	28ed	برنامه‌ها %1$d از %2$d فریم را به پردازنده واگذار کردند
 settings_issue_gpu_map	f52f	هسته از نگاشت تصویر پنجره‌ها برای کارت خودداری کرد (گام %1$d، خطای %2$d)
 settings_issue_gpu_refused	f29c	کارت %1$d فریم را رد کرد: %2$s
