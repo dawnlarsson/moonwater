@@ -1,8 +1,15 @@
 # Production-function inventory seal; not a proof of review coverage or correctness.
+<<<<<<< HEAD
 sha256 7982ade5bd7e19bb63a430dcb72b5698e70f039d651c9d4befa48f818067d109
 c_functions 12552
 library_asm 464
 library_arch_bodies 1372
+=======
+sha256 c7d34a4a4b3a0d4f1dfa2f5eec8bd7c3833213207cfc3246c1b0a3e98f30de1b
+c_functions 12550
+library_asm 459
+library_arch_bodies 1357
+>>>>>>> 2f0a920b8 (lib: string_copy_bounded_3_16, the strlcpy size class for capacities three to sixteen)
 library_aliases 98
 canvas_asm 0
 canvas_arch_bodies 0

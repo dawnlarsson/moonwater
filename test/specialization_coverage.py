@@ -92,6 +92,9 @@ MEASURED = ('specialized', 'worth_it', 'placed', 'ranged')
 
 #       <routine>__max_<N> and <routine>__room_<N>, lib.c's call-site entries.
 RANGED_NAME = re.compile(r'^([a-z_][a-z_0-9]*?)__(max|room)_([0-9]+)$')
+#       <routine>_<lo>_<hi>, the size-class spelling (SIZE_NAMING): an inclusive range of
+#       the routine's unit, bytes unless its contract says otherwise.
+RANGED_SIZE_NAME = re.compile(r'^([a-z_][a-z_0-9]*?)_([0-9]+)_([0-9]+)$')
 
 
 def cover(category, parameter, names, note, expansion=None, evidence=None,
@@ -593,10 +596,23 @@ cover('placed', None, 'string_span',
       expansion='span_table_first', evidence='test/checks.c#CHECK_ranged')
 
 cover('nothing_to_fold', None, '''
-string_append_bounded string_copy_bounded string_duplicate string_duplicate_max
+string_append_bounded string_duplicate string_duplicate_max
 string_search_folded string_split_next string_token string_token_next
 ''', 'pointers into text the caller owns, and a capacity that no call site in '
      'this tree hands over at all, there being no call site')
+
+cover('specialized', 'capacity', 'string_copy_bounded',
+      'Measured per arch against the general routine and the C reference, sizes 0 to 16 '
+      '(test/checks.c BENCH_routine): a literal capacity from three to sixteen routes to '
+      'string_copy_bounded_3_16, which wins at every size on both machines; a capacity of two '
+      'or less, or sixteen and up, keeps the general routine',
+      expansion='KNOWN_COPY_BOUNDED_MAX', evidence='test/checks.c#BENCH_routine')
+cover('ranged', 'capacity', 'string_copy_bounded_3_16',
+      'Measured. strlcpy for capacities three to sixteen: the source length by an aligned sixteen byte '
+      'scan and the copy by overlapping stores of at most fifteen bytes; no call to string_length or '
+      'memory_copy_apart. Against the general routine and the C reference on both machines, sizes 0 to 16 '
+      '(test/checks.c BENCH_routine)',
+      expansion='string_copy_bounded_3_16', evidence='test/checks.c#BENCH_routine')
 
 cover('nothing_to_fold', None, 'pointer_vector_count',
       'a NULL-ended vector built at run time from argv, environ or a word list: '
@@ -1075,6 +1091,9 @@ def validate():
     manifested_specialized = {
         row.routine for row in ROWS
         if row.category in ('specialized', 'placed', 'ranged')
+        #      A size-class entry is named by its range, not by a macro: callers reach it through
+        #      the macro of the general routine, which carries the row.
+        and not RANGED_SIZE_NAME.match(row.routine)
     }
     if macro_specialized != manifested_specialized:
         if macro_specialized - manifested_specialized:
@@ -1113,10 +1132,10 @@ def validate():
         #      A ranged entry is its routine's name, a promise and a number,
         #      over a routine the inventory has.
         if row.category == 'ranged':
-            spelled = RANGED_NAME.match(row.routine)
+            spelled = RANGED_NAME.match(row.routine) or RANGED_SIZE_NAME.match(row.routine)
             if not spelled:
-                errors.append('%s: a ranged row is not <routine>__max_<N> or '
-                              '<routine>__room_<N>' % row.routine)
+                errors.append('%s: a ranged row is not <routine>__max_<N>, <routine>__room_<N> or '
+                              '<routine>_<lo>_<hi>' % row.routine)
             #      An entry with no plain routine is its own body, for a
             #      contract every caller keeps; it is in the inventory itself.
             elif spelled.group(1) not in inventory and row.routine not in inventory:

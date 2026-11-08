@@ -8433,6 +8433,19 @@ static inline INLINE positive span_table_first(string_address source,
                  ? compare_max_known((source), (input), (bound))              \
                  : string_compare_max((source), (input), (bound)))
 
+//      string_copy_bounded with a literal capacity from three to sixteen goes to the
+//      size class, string_copy_bounded_3_16 (lib.c). The class is the assembly for
+//      that range, measured as the same answer in fewer cycles than the general routine;
+//      a capacity of two or less, or sixteen and up, or a capacity not known here, stays
+//      on the general routine, which is always correct.
+#define KNOWN_COPY_BOUNDED_MIN 3
+#define KNOWN_COPY_BOUNDED_MAX 16
+#define string_copy_bounded(into, source, capacity)                           \
+        ((LIBRARY_EXPAND(STRING, (capacity), KNOWN_COPY_BOUNDED_MAX)          \
+          && (positive)(capacity) >= KNOWN_COPY_BOUNDED_MIN)                  \
+                 ? string_copy_bounded_3_16((into), (source), (capacity))     \
+                 : string_copy_bounded((into), (source), (capacity)))
+
 #define string_copy_max_end(into, source, bound)                              \
         (LIBRARY_EXPAND(STRING, (bound), KNOWN_PAIR_MAX)                      \
                  ? copy_max_end_known((into), (source), (bound))              \
