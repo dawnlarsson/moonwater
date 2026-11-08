@@ -23117,13 +23117,57 @@ __asm__(
     ASM_FUNC(sha256_compress)
     "mov x2, #1\n   b sha256_blocks\n"
     ASM_END(sha256_compress)
-    // hash_hmac_sha256_prepared: not here. What the x86_64 body removes is a
-    // wait for stores to retire that a block built in sixteen-byte stores
-    // already avoids, which the caller does in C; the SHA-2 instructions keep
-    // their state in the register they are fed from, so there is no
-    // conversion to save either.
+    //
+    //       hash_hmac_sha256_prepared on arm64: the HMAC of a message under a
+    //       key whose pad blocks are digested, as the x86_64 body answers it.
+    //       The whole blocks of the message go through sha256_blocks where
+    //       they lie. The last one or two are built on the stack, in place of
+    //       the caller's C: the remainder is copied as exactly its own bytes
+    //       (sixteen-byte steps, then an overlapping pair of words or bytes
+    //       for the rest, so nothing past the message is read), then the 0x80,
+    //       zeros, and the length in bits, big endian, at the block's end.
+    //       The inner digest is written big endian into the outer block, and
+    //       the outer state is run over that one block. The answer is always
+    //       yes: sha256_blocks takes the scalar floor where there is no SHA-2
+    //       instruction, so the caller's C is never needed here. Both states
+    //       and the block are wiped before the return, since they hold the key.
+    //
+    //       Registers: x19 outer, x20 out, x21 the tail, x22 whole blocks,
+    //       x23 the remainder, x24 the length in bits, x25 the blocks of tail;
+    //       the frame is 256 bytes: the inner state at sp+80, the block at
+    //       sp+112. Only x0-x2 and v0-v7 reach sha256_blocks' registers.
+    //
     ASM_FUNC(hash_hmac_sha256_prepared)
-    "mov w0, #0\n" ASM_RET
+    "stp x29, x30, [sp, #-256]!\n   mov x29, sp\n   stp x19, x20, [sp, #16]\n   stp x21, x22, [sp, #32]\n   stp x23, x24, [sp, #48]\n   str x25, [sp, #64]\n"
+    "mov x19, x1\n   mov x20, x4\n   lsr x22, x3, #6\n   and x23, x3, #63\n   add x21, x2, x22, lsl #6\n   add x24, x3, #64\n   lsl x24, x24, #3\n   rev x24, x24\n"
+    "ldp q0, q1, [x0]\n   stp q0, q1, [sp, #80]\n"
+    "cbz x22, 1f\n   add x0, sp, #80\n   mov x1, x2\n   mov x2, x22\n   bl sha256_blocks\n"
+    "1:  cmp x23, #56\n   cset w25, hs\n   add x25, x25, #1\n"
+    "add x9, sp, #112\n   movi v0.2d, #0\n   stp q0, q0, [x9]\n   stp q0, q0, [x9, #32]\n"
+    "cmp x25, #2\n   b.ne 2f\n   stp q0, q0, [x9, #64]\n   stp q0, q0, [x9, #96]\n"
+    "2:  mov x10, x21\n   mov x11, x9\n   mov x12, x23\n"
+    "3:  cmp x12, #16\n   b.lo 4f\n   ldr q1, [x10], #16\n   str q1, [x11], #16\n   sub x12, x12, #16\n   b 3b\n"
+    "4:  cbz x12, 9f\n   cmp x12, #8\n   b.lo 5f\n   ldr x13, [x10]\n   add x15, x10, x12\n   ldur x14, [x15, #-8]\n   str x13, [x11]\n   add x16, x11, x12\n   stur x14, [x16, #-8]\n   b 9f\n"
+    "5:  cmp x12, #4\n   b.lo 6f\n   ldr w13, [x10]\n   add x15, x10, x12\n   ldur w14, [x15, #-4]\n   str w13, [x11]\n   add x16, x11, x12\n   stur w14, [x16, #-4]\n   b 9f\n"
+    "6:  ldrb w13, [x10]\n   lsr x15, x12, #1\n   ldrb w14, [x10, x15]\n   sub x16, x12, #1\n   ldrb w17, [x10, x16]\n"
+    "   strb w13, [x11]\n   strb w14, [x11, x15]\n   strb w17, [x11, x16]\n"
+    "9:  add x15, x11, x12\n   mov w16, #0x80\n   strb w16, [x15]\n   add x15, x9, x25, lsl #6\n   stur x24, [x15, #-8]\n"
+    "add x0, sp, #80\n   add x1, sp, #112\n   mov x2, x25\n   bl sha256_blocks\n"
+    "add x9, sp, #112\n   movi v0.2d, #0\n   stp q0, q0, [x9]\n   stp q0, q0, [x9, #32]\n"
+    "ldp w10, w11, [sp, #80]\n   rev w10, w10\n   rev w11, w11\n   stp w10, w11, [x9]\n"
+    "ldp w10, w11, [sp, #88]\n   rev w10, w10\n   rev w11, w11\n   stp w10, w11, [x9, #8]\n"
+    "ldp w10, w11, [sp, #96]\n   rev w10, w10\n   rev w11, w11\n   stp w10, w11, [x9, #16]\n"
+    "ldp w10, w11, [sp, #104]\n   rev w10, w10\n   rev w11, w11\n   stp w10, w11, [x9, #24]\n"
+    "mov w16, #0x80\n   strb w16, [x9, #32]\n   mov x16, #0x300\n   rev x16, x16\n   str x16, [x9, #56]\n"
+    "ldp q0, q1, [x19]\n   stp q0, q1, [sp, #80]\n"
+    "add x0, sp, #80\n   add x1, sp, #112\n   mov x2, #1\n   bl sha256_blocks\n"
+    "ldp w10, w11, [sp, #80]\n   rev w10, w10\n   rev w11, w11\n   stp w10, w11, [x20]\n"
+    "ldp w10, w11, [sp, #88]\n   rev w10, w10\n   rev w11, w11\n   stp w10, w11, [x20, #8]\n"
+    "ldp w10, w11, [sp, #96]\n   rev w10, w10\n   rev w11, w11\n   stp w10, w11, [x20, #16]\n"
+    "ldp w10, w11, [sp, #104]\n   rev w10, w10\n   rev w11, w11\n   stp w10, w11, [x20, #24]\n"
+    "movi v0.2d, #0\n   stp q0, q0, [sp, #80]\n   stp q0, q0, [sp, #112]\n   stp q0, q0, [sp, #144]\n   stp q0, q0, [sp, #176]\n   stp q0, q0, [sp, #208]\n   str q0, [sp, #240]\n"
+    "ldp x19, x20, [sp, #16]\n   ldp x21, x22, [sp, #32]\n   ldp x23, x24, [sp, #48]\n   ldr x25, [sp, #64]\n   ldp x29, x30, [sp], #256\n"
+    "mov w0, #1\n" ASM_RET
     ASM_END(hash_hmac_sha256_prepared)
     //
     // sha512_blocks -- a..h in x3-x10, the circular schedule in sixteen registers,
@@ -49565,8 +49609,8 @@ fn sha256_compress(p32 address_to state, p8 address_to block);
 /* The HMAC-SHA-256 of length bytes under a key whose two pad blocks are
    already digested -- inner and outer, the eight chaining words each left --
    written to out, 32 bytes. True when it was made; false, with out untouched,
-   where this machine has no body for it (x86_64 with the SHA extensions has
-   one) and the caller makes it, as net.c's does. The message is read exactly
+   where this machine has no body for it (x86_64 with the SHA extensions and
+   arm64 have one; riscv64 has none) and the caller makes it, as net.c's does. The message is read exactly
    to its end. */
 bool hash_hmac_sha256_prepared(const p32 address_to inner,
                                const p32 address_to outer,
