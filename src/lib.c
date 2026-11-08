@@ -438,6 +438,8 @@
           string_digits_hexadecimal_escape_max public  yes     yes     yes
           string_digits_hexadecimal_max  public  yes     yes     yes
           string_digits_max              public  yes     yes     yes
+          string_digits_max_4            public  yes     yes     yes
+          string_digits_max_5            public  yes     yes     yes
           string_digits_octal_escape_max public  yes     yes     yes
           string_digits_octal_max        public  yes     yes     yes
           string_duplicate               public  yes     yes     yes
@@ -20156,6 +20158,53 @@ ASM_FUNC(positive_to_string)
     "3:\n" ASM_RET
     ASM_END(string_digits_max)
     //
+    //       Fixed-width decimal leaves, four and five digits. string_digits_max with a literal
+    //       bound of four or five is routed here by the macro in lib.util.c: the run is unrolled,
+    //       one byte and one multiply-add a digit, with no bound test per byte. A non-digit at
+    //       position k answers k digits, as the general entry does.
+    //
+    ASM_FUNC(string_digits_max_4)
+    "xor %eax, %eax\n"
+    "movzbl 0(%rdi), %r8d\n   sub $48, %r8d\n   cmp $9, %r8d\n   ja 10f\n"
+    "lea (%rax,%rax,4), %rax\n   lea (%r8,%rax,2), %rax\n"
+    "movzbl 1(%rdi), %r8d\n   sub $48, %r8d\n   cmp $9, %r8d\n   ja 11f\n"
+    "lea (%rax,%rax,4), %rax\n   lea (%r8,%rax,2), %rax\n"
+    "movzbl 2(%rdi), %r8d\n   sub $48, %r8d\n   cmp $9, %r8d\n   ja 12f\n"
+    "lea (%rax,%rax,4), %rax\n   lea (%r8,%rax,2), %rax\n"
+    "movzbl 3(%rdi), %r8d\n   sub $48, %r8d\n   cmp $9, %r8d\n   ja 13f\n"
+    "lea (%rax,%rax,4), %rax\n   lea (%r8,%rax,2), %rax\n"
+    "mov $4, %ecx\n   jmp 20f\n"
+    "10:  mov $0, %ecx\n   jmp 20f\n"
+    "11:  mov $1, %ecx\n   jmp 20f\n"
+    "12:  mov $2, %ecx\n   jmp 20f\n"
+    "13:  mov $3, %ecx\n   jmp 20f\n"
+    "20: test %rsi, %rsi\n   je 21f\n   mov %rcx, (%rsi)\n"
+    "21:\n" ASM_RET
+    ASM_END(string_digits_max_4)
+
+    ASM_FUNC(string_digits_max_5)
+    "xor %eax, %eax\n"
+    "movzbl 0(%rdi), %r8d\n   sub $48, %r8d\n   cmp $9, %r8d\n   ja 10f\n"
+    "lea (%rax,%rax,4), %rax\n   lea (%r8,%rax,2), %rax\n"
+    "movzbl 1(%rdi), %r8d\n   sub $48, %r8d\n   cmp $9, %r8d\n   ja 11f\n"
+    "lea (%rax,%rax,4), %rax\n   lea (%r8,%rax,2), %rax\n"
+    "movzbl 2(%rdi), %r8d\n   sub $48, %r8d\n   cmp $9, %r8d\n   ja 12f\n"
+    "lea (%rax,%rax,4), %rax\n   lea (%r8,%rax,2), %rax\n"
+    "movzbl 3(%rdi), %r8d\n   sub $48, %r8d\n   cmp $9, %r8d\n   ja 13f\n"
+    "lea (%rax,%rax,4), %rax\n   lea (%r8,%rax,2), %rax\n"
+    "movzbl 4(%rdi), %r8d\n   sub $48, %r8d\n   cmp $9, %r8d\n   ja 14f\n"
+    "lea (%rax,%rax,4), %rax\n   lea (%r8,%rax,2), %rax\n"
+    "mov $5, %ecx\n   jmp 20f\n"
+    "10:  mov $0, %ecx\n   jmp 20f\n"
+    "11:  mov $1, %ecx\n   jmp 20f\n"
+    "12:  mov $2, %ecx\n   jmp 20f\n"
+    "13:  mov $3, %ecx\n   jmp 20f\n"
+    "14:  mov $4, %ecx\n   jmp 20f\n"
+    "20: test %rsi, %rsi\n   je 21f\n   mov %rcx, (%rsi)\n"
+    "21:\n" ASM_RET
+    ASM_END(string_digits_max_5)
+
+    //
     //       Fixed-base bounded digit runs. These are separate public leaves,
     //       rather than modes inside the generic parser, because escape and
     //       mode parsers know their base at the call site. That removes the
@@ -28410,6 +28459,44 @@ ASM_FUNC(positive_to_string)
     "2:  cbz x2, 3f\n   str x4, [x2]\n"
     "3:  mov x0, x3\n" ASM_RET
     ASM_END(string_digits_max)
+    //
+    //       Fixed-width decimal leaves, four and five digits. string_digits_max with a literal
+    //       bound of four or five is routed here by the macro in lib.util.c: the run is unrolled,
+    //       one byte and one multiply-add a digit, with no bound test per byte. A non-digit at
+    //       position k answers k digits, as the general entry does.
+    //
+    ASM_FUNC(string_digits_max_4)
+    "mov x3, xzr\n   mov w7, #10\n"
+    "ldrb w5, [x0, #0]\n   sub w5, w5, #48\n   cmp w5, #9\n   b.hi 10f\n   madd x3, x3, x7, x5\n"
+    "ldrb w5, [x0, #1]\n   sub w5, w5, #48\n   cmp w5, #9\n   b.hi 11f\n   madd x3, x3, x7, x5\n"
+    "ldrb w5, [x0, #2]\n   sub w5, w5, #48\n   cmp w5, #9\n   b.hi 12f\n   madd x3, x3, x7, x5\n"
+    "ldrb w5, [x0, #3]\n   sub w5, w5, #48\n   cmp w5, #9\n   b.hi 13f\n   madd x3, x3, x7, x5\n"
+    "mov x4, #4\n   b 20f\n"
+    "10:  mov x4, #0\n   b 20f\n"
+    "11:  mov x4, #1\n   b 20f\n"
+    "12:  mov x4, #2\n   b 20f\n"
+    "13:  mov x4, #3\n   b 20f\n"
+    "20: cbz x1, 21f\n   str x4, [x1]\n"
+    "21: mov x0, x3\n" ASM_RET
+    ASM_END(string_digits_max_4)
+
+    ASM_FUNC(string_digits_max_5)
+    "mov x3, xzr\n   mov w7, #10\n"
+    "ldrb w5, [x0, #0]\n   sub w5, w5, #48\n   cmp w5, #9\n   b.hi 10f\n   madd x3, x3, x7, x5\n"
+    "ldrb w5, [x0, #1]\n   sub w5, w5, #48\n   cmp w5, #9\n   b.hi 11f\n   madd x3, x3, x7, x5\n"
+    "ldrb w5, [x0, #2]\n   sub w5, w5, #48\n   cmp w5, #9\n   b.hi 12f\n   madd x3, x3, x7, x5\n"
+    "ldrb w5, [x0, #3]\n   sub w5, w5, #48\n   cmp w5, #9\n   b.hi 13f\n   madd x3, x3, x7, x5\n"
+    "ldrb w5, [x0, #4]\n   sub w5, w5, #48\n   cmp w5, #9\n   b.hi 14f\n   madd x3, x3, x7, x5\n"
+    "mov x4, #5\n   b 20f\n"
+    "10:  mov x4, #0\n   b 20f\n"
+    "11:  mov x4, #1\n   b 20f\n"
+    "12:  mov x4, #2\n   b 20f\n"
+    "13:  mov x4, #3\n   b 20f\n"
+    "14:  mov x4, #4\n   b 20f\n"
+    "20: cbz x1, 21f\n   str x4, [x1]\n"
+    "21: mov x0, x3\n" ASM_RET
+    ASM_END(string_digits_max_5)
+
     //
     //       Fixed octal and hexadecimal bounded runs. The x86_64 block above
     //       carries their contract and the reason for separate public leaves.
@@ -38337,6 +38424,44 @@ ASM_FUNC(positive_to_string)
     "2:  beqz a2, 3f\n   sd a4, 0(a2)\n"
     "3:  mv a0, a3\n" ASM_RET
     ASM_END(string_digits_max)
+    //
+    //       Fixed-width decimal leaves, four and five digits. string_digits_max with a literal
+    //       bound of four or five is routed here by the macro in lib.util.c: the run is unrolled,
+    //       one byte and one multiply-add a digit, with no bound test per byte. A non-digit at
+    //       position k answers k digits, as the general entry does.
+    //
+    ASM_FUNC(string_digits_max_4)
+    "mv a3, zero\n   li t2, 9\n"
+    "lbu t0, 0(a0)\n   addi t0, t0, -48\n   bltu t2, t0, 10f\n   li t1, 10\n   mul a3, a3, t1\n   add a3, a3, t0\n"
+    "lbu t0, 1(a0)\n   addi t0, t0, -48\n   bltu t2, t0, 11f\n   li t1, 10\n   mul a3, a3, t1\n   add a3, a3, t0\n"
+    "lbu t0, 2(a0)\n   addi t0, t0, -48\n   bltu t2, t0, 12f\n   li t1, 10\n   mul a3, a3, t1\n   add a3, a3, t0\n"
+    "lbu t0, 3(a0)\n   addi t0, t0, -48\n   bltu t2, t0, 13f\n   li t1, 10\n   mul a3, a3, t1\n   add a3, a3, t0\n"
+    "li a4, 4\n   j 20f\n"
+    "10:  li a4, 0\n   j 20f\n"
+    "11:  li a4, 1\n   j 20f\n"
+    "12:  li a4, 2\n   j 20f\n"
+    "13:  li a4, 3\n   j 20f\n"
+    "20: beqz a1, 21f\n   sd a4, 0(a1)\n"
+    "21: mv a0, a3\n" ASM_RET
+    ASM_END(string_digits_max_4)
+
+    ASM_FUNC(string_digits_max_5)
+    "mv a3, zero\n   li t2, 9\n"
+    "lbu t0, 0(a0)\n   addi t0, t0, -48\n   bltu t2, t0, 10f\n   li t1, 10\n   mul a3, a3, t1\n   add a3, a3, t0\n"
+    "lbu t0, 1(a0)\n   addi t0, t0, -48\n   bltu t2, t0, 11f\n   li t1, 10\n   mul a3, a3, t1\n   add a3, a3, t0\n"
+    "lbu t0, 2(a0)\n   addi t0, t0, -48\n   bltu t2, t0, 12f\n   li t1, 10\n   mul a3, a3, t1\n   add a3, a3, t0\n"
+    "lbu t0, 3(a0)\n   addi t0, t0, -48\n   bltu t2, t0, 13f\n   li t1, 10\n   mul a3, a3, t1\n   add a3, a3, t0\n"
+    "lbu t0, 4(a0)\n   addi t0, t0, -48\n   bltu t2, t0, 14f\n   li t1, 10\n   mul a3, a3, t1\n   add a3, a3, t0\n"
+    "li a4, 5\n   j 20f\n"
+    "10:  li a4, 0\n   j 20f\n"
+    "11:  li a4, 1\n   j 20f\n"
+    "12:  li a4, 2\n   j 20f\n"
+    "13:  li a4, 3\n   j 20f\n"
+    "14:  li a4, 4\n   j 20f\n"
+    "20: beqz a1, 21f\n   sd a4, 0(a1)\n"
+    "21: mv a0, a3\n" ASM_RET
+    ASM_END(string_digits_max_5)
+
     //       string_digits_octal_escape_max: the arm64 block carries the reasoning.
     ASM_FUNC(string_digits_octal_escape_max)
     "mv a3, zero\n   mv a4, zero\n   li t2, 7\n   beqz a1, 2f\n"
@@ -48866,6 +48991,8 @@ CONST positive positive_digits(positive value);
 bool string_digits_exact(string_address source, positive address_to value);
 positive string_digits_max(string_address source, positive bound,
                            positive address_to used);
+positive string_digits_max_4(string_address source, positive address_to used);
+positive string_digits_max_5(string_address source, positive address_to used);
 positive string_digits_octal_max(string_address source, positive bound,
                                  positive address_to used);
 positive string_digits_octal_escape_max(string_address source, positive bound,

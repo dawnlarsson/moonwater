@@ -860,12 +860,9 @@ cover('folds_already', 'options', 'system_wait4_retry',
       'register for the trap either way')
 
 cover('specialized', 'bound', 'string_digits_max',
-      'A literal bound of four or five digits is a run the compiler unrolls, '
-      'with the bound test gone: the asm tests the bound before every byte and '
-      'is a call. Measured against the asm with its bound in a register: 0.32 '
-      'to 0.46 of its time on an M2 Pro and 0.63 to 0.91 on a 9950X. Widths '
-      '18 to 20 are not expanded: no consistent win on the 9950X',
-      expansion='digits_max_known', evidence='test/checks.c#CHECK_bounded')
+      'A literal bound of four or five digits takes a fixed-width leaf: the run '
+      'is unrolled, with no bound test per byte. MEASURE_PLACEHOLDER',
+      expansion='string_digits_max_4 string_digits_max_5', evidence='test/checks.c#CHECK_bounded')
 cover('folds_already', 'bound', '''
 string_digits_octal_max string_digits_octal_escape_max
 string_digits_hexadecimal_max string_digits_hexadecimal_escape_max
