@@ -11627,6 +11627,11 @@ static positive expand_brace_made(string_address word,
         return shell_expand_braces(made, out, split);
 }
 
+/* The most items one numeric range may make. Bash makes as many as its
+   allocator allows, which on a machine with memory to spare is far more
+   than a shell line should ever ask for. */
+#define EXPAND_BRACE_MAX ((positive)1 << 24)
+
 static bool expand_brace_range(string_address word, string_address open,
                                string_address close, shell_words address_to out,
                                bool split)
@@ -11701,6 +11706,28 @@ static bool expand_brace_range(string_address word, string_address open,
 
                 if (step_number == bipolar_min)
                         return false;
+
+                /* The items are counted before the first is made. Made one
+                   by one, {1..9223372036854775807} kept every item it made
+                   until the machine ran out, which is where bash stops
+                   with a refusal, not after the items. Such a word stays as
+                   written, as bash leaves it. */
+                {
+                        positive span = first_number <= last_number
+                            ? (positive)last_number - (positive)first_number
+                            : (positive)first_number - (positive)last_number;
+                        positive stride = (positive)(step_number < 0
+                                                         ? -step_number
+                                                         : step_number);
+
+                        if (!stride)
+                                stride = 1;
+                        if (span / stride >= EXPAND_BRACE_MAX)
+                        {
+                                writer_stderr_once(str("brace expansion: range too large\n"));
+                                return false;
+                        }
+                }
 
                 /* The padded field is as wide as the operand was written,
                    and positive_into_padded wants room for the widest
