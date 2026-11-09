@@ -1022,7 +1022,7 @@ static p32 font_advance_units(const font_face address_to face, p32 glyph)
         return font_u16(face, face->hmtx + 4 * (positive)(glyph < face->metrics ? glyph : face->metrics - 1));
 }
 
-__attribute__((used)) b32 font_advance(const font_face address_to face, p32 glyph, p32 size)
+__attribute__((used)) b32 font_advance_reference(const font_face address_to face, p32 glyph, p32 size)
 {
         return font_fixed(face, font_advance_units(face, glyph), size);
 }
@@ -1993,6 +1993,96 @@ __asm__(".pushsection " FONT_KERN_TEXT "\n"
         ".popsection\n");
 #else
 #define font_kerning_units font_kerning_units_reference
+#endif
+
+/*
+        font_advance: a glyph's advance in 16.16, which font_advance_reference above computes in C. Its assembly takes the
+        two unit counts the faces use: 2048 (Inter), where the division is a shift by 11, and 1000 (IBM Plex Mono), where
+        it is a multiply by the reciprocal ceil(2^68 / 1000) and a shift by 4, exact for every numerator below 2^58, which
+        is every one this can make (adv < 2^16, size < 2^32, times 1024). Any other units, and no units at all, tail-call
+        the C. The rounding is the C's: (value + units / 2) / units with value = adv * size * 1024, never negative, halves
+        up. The hmtx read and the clamp to FONT_FIXED_MOST are the C's too, with the same bounds check; a read past the
+        file is 0, and then the advance is 0 for either units. The Inter path is laid out to take no branch but its return.
+        test/font_advance_check.c compares the routine with font_advance_reference, bit for bit, over every glyph of four
+        real faces, sizes from none to past the largest drawn, every units value from 1 to 65535 on copies of them, and
+        random metrics, hmtx and size (the bounds that hold them) besides.
+*/
+_Static_assert(sizeof(positive) == 8 && offset_of(font_face, data) == 0 && offset_of(font_face, size) == 8 &&
+               offset_of(font_face, hmtx) == 40 && offset_of(font_face, metrics) == 100 &&
+               offset_of(font_face, units) == 104,
+               "font_advance: the assembly reads these fields at these offsets, and positive is 64 bits");
+_Static_assert(FONT_FIXED_MOST == 1 << 30, "font_advance: the assembly clamps to 1 << 30");
+
+#if X64 && defined(__ELF__) && !defined(_WIN32)
+#define FONT_ADVANCE_X64 1
+#endif
+
+#if defined(FONT_ADVANCE_X64)
+b32 font_advance(const font_face address_to face, p32 glyph, p32 size);
+__asm__(".pushsection " FONT_KERN_TEXT "\n"
+        ".globl " FONT_SYM(font_advance) "\n"
+        ".p2align 4\n"
+        ".type " FONT_SYM(font_advance) ", " ASM_TYPE "\n"
+        FONT_SYM(font_advance) ":\n" ASM_ENDBR
+        "    movl 104(%rdi), %r8d\n"
+        "    cmpl $2048, %r8d\n"
+        "    jne 8f\n"
+        "    movl 100(%rdi), %r9d\n"
+        "    leal -1(%r9), %r10d\n"
+        "    cmpl %r9d, %esi\n"
+        "    cmovae %r10d, %esi\n"
+        "    movl %esi, %esi\n"
+        "    movq 40(%rdi), %r9\n"
+        "    leaq (%r9,%rsi,4), %r9\n"
+        "    leaq 2(%r9), %rcx\n"
+        "    cmpq 8(%rdi), %rcx\n"
+        "    ja 7f\n"
+        "    movq (%rdi), %rcx\n"
+        "    movzwl (%rcx,%r9,1), %eax\n"
+        "    rolw $8, %ax\n"
+        "    movl %edx, %edx\n"
+        "    imulq %rdx, %rax\n"
+        "    addq $1, %rax\n"
+        "    shrq $1, %rax\n"
+        "    movl $0x40000000, %ecx\n"
+        "    cmpq %rcx, %rax\n"
+        "    cmovaq %rcx, %rax\n"
+        "    ret\n"
+        "8:\n"
+        "    cmpl $1000, %r8d\n"
+        "    jne " FONT_SYM(font_advance_reference) "\n"
+        "    movl 100(%rdi), %r9d\n"
+        "    leal -1(%r9), %r10d\n"
+        "    cmpl %r9d, %esi\n"
+        "    cmovae %r10d, %esi\n"
+        "    movl %esi, %esi\n"
+        "    movq 40(%rdi), %r9\n"
+        "    leaq (%r9,%rsi,4), %r9\n"
+        "    leaq 2(%r9), %rcx\n"
+        "    cmpq 8(%rdi), %rcx\n"
+        "    ja 7f\n"
+        "    movq (%rdi), %rcx\n"
+        "    movzwl (%rcx,%r9,1), %eax\n"
+        "    rolw $8, %ax\n"
+        "    movl %edx, %edx\n"
+        "    imulq %rdx, %rax\n"
+        "    shlq $10, %rax\n"
+        "    addq $500, %rax\n"
+        "    movabsq $0x4189374bc6a7efa, %rcx\n"
+        "    mulq %rcx\n"
+        "    shrq $4, %rdx\n"
+        "    movl $0x40000000, %ecx\n"
+        "    movq %rdx, %rax\n"
+        "    cmpq %rcx, %rax\n"
+        "    cmovaq %rcx, %rax\n"
+        "    ret\n"
+        "7:\n"
+        "    xorl %eax, %eax\n"
+        "    ret\n"
+        ".size " FONT_SYM(font_advance) ", .-" FONT_SYM(font_advance) "\n"
+        ".popsection\n");
+#else
+#define font_advance font_advance_reference
 #endif
 
 b32 font_kerning(const font_face address_to face, p32 left, p32 right, p32 size)
