@@ -637,6 +637,12 @@ typedef struct
         p32 fallbacks, plan_turn;
         font_plan plan[FONT_PLANS];
         font_work work;
+
+        //      The tones of text on a ground not known, by ground: eight ways, round-robin, and the one ground being
+        //      counted towards a way (font_unknown_make). Last, with the rest of this block's engine state.
+        font_pairing unknown_ways[8];
+        p64 unknown_seen;
+        p32 unknown_seen_count, unknown_turn;
 } font_engine;
 
 /*
@@ -9427,11 +9433,747 @@ static const p32 address_to font_tones(font_engine address_to e, p32 colour, p32
 }
 #endif
 
-//      A glyph's coverage onto the target at x, y: through the pair's tones
-//      where the pixel under it is still the background, by the full mix
-//      where another glyph has already drawn there or the ground is unknown.
-//      On a known ground the library lays the tones and stops at a pixel
-//      that is not the ground; that one is mixed here and the rest resumed.
+/*
+        font_unknown_tones: the tones of text on a ground not known, for the ground under the glyph's first covered pixel.
+        A ground not yet seen often enough is not given tones: its pixels are mixed as they are, by memory_mix_u32_rect.
+        A ground seen FONT_UNKNOWN_SIGHTINGS times in a row is given a way, its 256 pixels made by that same mix over
+        every coverage, so each is the value the mix gives a pixel of that ground, and a glyph on it is then blended as
+        on a known ground. A way costs about as much as 256 pixels of the mix, so it waits for the sightings to repay it.
+        Eight ways, round-robin. The hit path is font_unknown_tones in assembly; its miss is font_unknown_make, the streak
+        and the way, in assembly too; font_unknown_make_reference is the C it replaces, and font_unknown_tones_reference
+        is the whole of it in C, the reference on the other targets and for the differential test.
+*/
+#define FONT_UNKNOWN_SIGHTINGS 32
+static __attribute__((used)) const p32 address_to font_unknown_make_reference(font_engine address_to e, p32 colour, p32 strength,
+                                                                             p32 ground)
+{
+        strength = strength > 255 ? 255 : strength;
+        p64 key = (p64)1 << 63 | (p64)strength << 48 | (p64)e->linear << 56 | (p64)(colour & 0xffffff) << 24 |
+                  (ground & 0xffffff);
+
+        //      The streak: a key other than the last one counted starts a count of one.
+        if (e->unknown_seen != key)
+        {
+                e->unknown_seen = key;
+                e->unknown_seen_count = 0;
+        }
+        if (++e->unknown_seen_count < FONT_UNKNOWN_SIGHTINGS)
+                return null;
+
+        font_pairing address_to way = &e->unknown_ways[e->unknown_turn];
+        p32 row[256];
+        p8 cover[256];
+
+        e->unknown_turn = (e->unknown_turn + 1) & 7;
+        for (p32 c = 0; c < 256; c++)
+        {
+                row[c] = ground & 0xffffff;
+                cover[c] = (p8)c;
+        }
+        memory_mix_u32_rect(row, 256, cover, 256, 256, 1, colour & 0xffffff, e->linear ? e->plain : 64, e->ramp,
+                            font_to_linear, font_srgb_bytes);
+        for (p32 c = 0; c < 256; c++)
+        {
+                way->pixel[c] = row[c];
+                for (p32 k = 0; k < 4; k++)
+                        way->planes[k][c] = (p8)(row[c] >> (8 * k));
+        }
+        way->ground = ground & 0xffffff;
+        way->key = key;
+        return way->pixel;
+}
+
+static __attribute__((used)) const p32 address_to font_unknown_tones_reference(font_engine address_to e, p32 colour, p32 strength,
+                                                                              p32 ground)
+{
+        strength = strength > 255 ? 255 : strength;
+        p64 key = (p64)1 << 63 | (p64)strength << 48 | (p64)e->linear << 56 | (p64)(colour & 0xffffff) << 24 |
+                  (ground & 0xffffff);
+
+        for (p32 w = 0; w < 8; w++)
+                if (e->unknown_ways[w].key == key)
+                        return e->unknown_ways[w].pixel;
+        return font_unknown_make_reference(e, colour, strength, ground);
+}
+
+//      font_unknown_tones: the hit path, in assembly, for arm64 and x86-64 (SysV, not Windows). The key is the reference's
+//      as font_tones builds it. Eight ways, 2064 bytes apart from e->unknown_ways, probed in turn; a way with the key answers
+//      with its pixel table. A miss is a tail call to font_unknown_make with the arguments untouched. The
+//      offset is font_engine's, checked below.
+#if (defined(__aarch64__) || defined(__x86_64__)) && !defined(_WIN32)
+_Static_assert(offset_of(font_engine, unknown_ways) == 1501456 && sizeof(font_pairing) == 2064 && FONT_WAYS == 4,
+               "font_unknown_tones' assembly: the layout it probes");
+#endif
+
+#if defined(__aarch64__) && !defined(_WIN32)
+const p32 address_to font_unknown_tones(font_engine address_to e, p32 colour, p32 strength, p32 ground);
+// arm64 (AAPCS64): x0 e, w1 colour, w2 strength, w3 ground; the arguments are left as they came for the tail call.
+// Scratch x12-x16 only; a leaf with no stack.
+__asm__(".text\n"
+        ".globl " FONT_SYM(font_unknown_tones) "\n"
+        ".p2align 2\n"
+        FONT_SYM(font_unknown_tones) ":\n"
+        "mov w12, #255\n"
+        "cmp w2, #255\n"
+        "csel w12, w2, w12, ls\n"                 // strength = min(strength, 255)
+        "and w13, w1, #0xffffff\n"                // colour & 0xffffff << 24
+        "lsl x13, x13, #24\n"
+        "and w14, w3, #0xffffff\n"                // ground & 0xffffff
+        "orr x13, x13, x14\n"
+        "lsl x14, x12, #48\n"                     // strength << 48
+        "orr x13, x13, x14\n"
+        "ldrb w14, [x0, #20]\n"                   // e->linear, a bool, << 56
+        "lsl x14, x14, #56\n"
+        "orr x13, x13, x14\n"
+        "orr x13, x13, #0x8000000000000000\n"     // x13 = key
+        "add x15, x0, #0x16e, lsl #12\n"          // x15 = &e->unknown_ways[0], at 1501456
+        "add x15, x15, #0x910\n"
+        "mov w12, #8\n"
+        "10:\n"
+        "ldr x14, [x15]\n"
+        "cmp x14, x13\n"
+        "b.eq 11f\n"
+        "add x15, x15, #2064\n"
+        "subs w12, w12, #1\n"
+        "b.ne 10b\n"
+        "b " FONT_SYM(font_unknown_make) "\n"   // a miss: the way is made, or not yet
+        "11:\n"
+        "add x0, x15, #8\n"                       // the way's pixel table
+        "ret\n"
+        FONT_TYPE(font_unknown_tones)
+        FONT_SIZE(font_unknown_tones));
+#elif defined(__x86_64__) && !defined(_WIN32)
+const p32 address_to font_unknown_tones(font_engine address_to e, p32 colour, p32 strength, p32 ground);
+// x86-64 (SysV): rdi e, esi colour, edx strength, ecx ground. The arguments are left as they came for the tail call;
+// rax and r8-r11 are scratch, and there is no stack to restore.
+__asm__(".intel_syntax noprefix\n"
+        ".text\n"
+        ".globl " FONT_SYM(font_unknown_tones) "\n"
+        ".p2align 4\n"
+        FONT_SYM(font_unknown_tones) ":\n"
+        "mov r8d, edx\n"
+        "mov r9d, 255\n"
+        "cmp r8d, 255\n"
+        "cmova r8d, r9d\n"                        // strength = min(strength, 255)
+        "mov r10d, esi\n"
+        "and r10d, 0xffffff\n"                    // colour & 0xffffff << 24
+        "shl r10, 24\n"
+        "mov r11d, ecx\n"
+        "and r11d, 0xffffff\n"                    // ground & 0xffffff
+        "or r10, r11\n"
+        "shl r8, 48\n"                            // strength << 48
+        "or r10, r8\n"
+        "movzx eax, byte ptr [rdi + 20]\n"        // e->linear, a bool, << 56
+        "shl rax, 56\n"
+        "or r10, rax\n"
+        "bts r10, 63\n"                           // r10 = key
+        "lea r11, [rdi + 1501456]\n"              // r11 = &e->unknown_ways[0]
+        "mov eax, 8\n"
+        "10:\n"
+        "cmp qword ptr [r11], r10\n"
+        "je 11f\n"
+        "add r11, 2064\n"
+        "dec eax\n"
+        "jnz 10b\n"
+        "jmp " FONT_SYM(font_unknown_make) "\n"   // a miss: the way is made, or not yet
+        "11:\n"
+        "lea rax, [r11 + 8]\n"                    // the way's pixel table
+        "ret\n"
+        FONT_TYPE(font_unknown_tones)
+        FONT_SIZE(font_unknown_tones)
+        ".att_syntax prefix\n");
+#else
+static const p32 address_to font_unknown_tones(font_engine address_to e, p32 colour, p32 strength, p32 ground)
+{
+        return font_unknown_tones_reference(e, colour, strength, ground);
+}
+#endif
+
+//      font_unknown_make: the miss of font_unknown_tones, in assembly for arm64 and x86-64 (SysV, not Windows). It is
+//      font_unknown_make_reference: the streak of the key, and past FONT_UNKNOWN_SIGHTINGS sightings a way made, its 256
+//      pixels by memory_mix_u32_rect over every coverage, with its planes and ground. It is called only by the hit path
+//      after the eight ways missed, so it does not look for the key again. The offsets are font_engine's and font_pairing's,
+//      checked below; the frame holds the colour, the row and the coverage, and the memory_mix_u32_rect stack arguments.
+#if (defined(__aarch64__) || defined(__x86_64__)) && !defined(_WIN32)
+_Static_assert(offset_of(font_engine, linear) == 20 && offset_of(font_engine, ramp) == 2400 &&
+               offset_of(font_engine, plain) == 2412 && offset_of(font_engine, unknown_seen) == 1517968 &&
+               offset_of(font_engine, unknown_seen_count) == 1517976 &&
+               offset_of(font_engine, unknown_turn) == 1517980 && offset_of(font_pairing, planes) == 1032 &&
+               offset_of(font_pairing, ground) == 2056 && FONT_UNKNOWN_SIGHTINGS == 32 && sizeof(positive) == 8,
+               "font_unknown_make's and font_blend_run's assembly: the layouts they read and write");
+#endif
+
+#if defined(__APPLE__)
+#define FONT_PAGE(name) "_" #name "@PAGE"
+#define FONT_LO12(name) "_" #name "@PAGEOFF"
+#else
+#define FONT_PAGE(name) #name
+#define FONT_LO12(name) ":lo12:" #name
+#endif
+
+#if defined(__aarch64__) && !defined(_WIN32)
+// arm64 (AAPCS64): x0 e, w1 colour, w2 strength, w3 ground. Frame 1392: the memory_mix_u32_rect stack arguments at 0, the
+// masked colour at 32, the row at 64, the coverage at 1088, and x29, x30, x19 to x22 at 1344.
+__asm__(".text\n"
+        ".globl " FONT_SYM(font_unknown_make) "\n"
+        ".p2align 2\n"
+        FONT_SYM(font_unknown_make) ":\n"
+        "sub sp, sp, #1392\n"
+        "str x29, [sp, #1344]\n   str x30, [sp, #1352]\n   str x19, [sp, #1360]\n   str x20, [sp, #1368]\n"
+        "str x21, [sp, #1376]\n   str x22, [sp, #1384]\n"
+        "and w12, w1, #0xffffff\n   str x12, [sp, #32]\n"
+        "mov x19, x0\n"                           // e
+        "mov w12, #255\n"
+        "cmp w2, #255\n"
+        "csel w12, w2, w12, ls\n"                 // strength = min(strength, 255)
+        "and w13, w1, #0xffffff\n"                // the key, as the hit path builds it
+        "lsl x13, x13, #24\n"
+        "and w22, w3, #0xffffff\n"                // ground & 0xffffff
+        "orr x13, x13, x22\n"
+        "lsl x14, x12, #48\n"
+        "orr x13, x13, x14\n"
+        "ldrb w14, [x0, #20]\n"
+        "lsl x14, x14, #56\n"
+        "orr x13, x13, x14\n"
+        "orr x13, x13, #0x8000000000000000\n"     // x13 = key
+        "mov x21, x13\n"
+        "add x15, x0, #0x172, lsl #12\n"          // x15 = &e->unknown_seen, at 1517968
+        "add x15, x15, #0x990\n"
+        "ldr x14, [x15]\n"                        // the streak
+        "cmp x14, x13\n"
+        "b.eq 1f\n"
+        "str x13, [x15]\n"
+        "str wzr, [x15, #8]\n"
+        "1:\n"
+        "ldr w14, [x15, #8]\n"
+        "add w14, w14, #1\n"
+        "str w14, [x15, #8]\n"
+        "cmp w14, #32\n"
+        "b.hs 2f\n"
+        "mov x0, #0\n"                            // not yet: null
+        "b 9f\n"
+        "2:\n"
+        "ldr w14, [x15, #12]\n"                   // the way: e->unknown_ways[turn], 2064 bytes each, at 1501456
+        "mov w16, #2064\n"
+        "mul x16, x14, x16\n"
+        "add x20, x19, #0x16e, lsl #12\n"
+        "add x20, x20, #0x910\n"
+        "add x20, x20, x16\n"                     // x20 = the way
+        "add w14, w14, #1\n"
+        "and w14, w14, #7\n"
+        "str w14, [x15, #12]\n"
+        "add x17, sp, #64\n"                      // row[c] = ground, cover[c] = c
+        "add x9, sp, #1088\n"
+        "mov x16, #0\n"
+        "3:\n"
+        "str w22, [x17, x16, lsl #2]\n"
+        "strb w16, [x9, x16]\n"
+        "add x16, x16, #1\n"
+        "cmp x16, #256\n"
+        "b.lo 3b\n"
+        "mov w7, #64\n"                           // weight: e->linear ? e->plain : 64
+        "ldrb w10, [x19, #20]\n"
+        "cbz w10, 4f\n"
+        "ldr w7, [x19, #2412]\n"
+        "4:\n"
+        "ldr x10, [x19, #2400]\n   str x10, [sp]\n"
+        "adrp x10, " FONT_PAGE(font_to_linear) "\n   add x10, x10, " FONT_LO12(font_to_linear) "\n   str x10, [sp, #8]\n"
+        "adrp x10, " FONT_PAGE(font_srgb_bytes) "\n   add x10, x10, " FONT_LO12(font_srgb_bytes) "\n   str x10, [sp, #16]\n"
+        "add x0, sp, #64\n"
+        "mov x1, #256\n"
+        "add x2, sp, #1088\n"
+        "mov x3, #256\n"
+        "mov x4, #256\n"
+        "mov x5, #1\n"
+        "ldr w6, [sp, #32]\n"
+        "bl " FONT_SYM(memory_mix_u32_rect) "\n"
+        "add x17, sp, #64\n"                      // the way's pixels, and its planes
+        "add x10, x20, #8\n"
+        "add x11, x20, #1032\n"
+        "mov x16, #0\n"
+        "6:\n"
+        "ldr w9, [x17, x16, lsl #2]\n"
+        "str w9, [x10, x16, lsl #2]\n"
+        "strb w9, [x11, x16]\n"
+        "lsr w12, w9, #8\n"
+        "add x13, x11, #256\n"
+        "strb w12, [x13, x16]\n"
+        "lsr w12, w9, #16\n"
+        "add x13, x11, #512\n"
+        "strb w12, [x13, x16]\n"
+        "lsr w12, w9, #24\n"
+        "add x13, x11, #768\n"
+        "strb w12, [x13, x16]\n"
+        "add x16, x16, #1\n"
+        "cmp x16, #256\n"
+        "b.lo 6b\n"
+        "str w22, [x20, #2056]\n"                 // way->ground, way->key
+        "str x21, [x20]\n"
+        "add x0, x20, #8\n"                       // the way's pixel table
+        "9:\n"
+        "ldr x29, [sp, #1344]\n   ldr x30, [sp, #1352]\n   ldr x19, [sp, #1360]\n   ldr x20, [sp, #1368]\n"
+        "ldr x21, [sp, #1376]\n   ldr x22, [sp, #1384]\n"
+        "add sp, sp, #1392\n"
+        "ret\n"
+        FONT_TYPE(font_unknown_make)
+        FONT_SIZE(font_unknown_make));
+#elif defined(__x86_64__) && !defined(_WIN32)
+// x86-64 (SysV): rdi e, esi colour, edx strength, ecx ground. Pushes rbx, rbp, r12, r13 and a frame of 1336: the
+// memory_mix_u32_rect stack arguments at 0, the row at 48, the coverage at 1072. The return is in rax.
+__asm__(".intel_syntax noprefix\n"
+        ".text\n"
+        ".globl " FONT_SYM(font_unknown_make) "\n"
+        ".p2align 4\n"
+        FONT_SYM(font_unknown_make) ":\n"
+        "push rbx\n   push rbp\n   push r12\n   push r13\n"
+        "sub rsp, 1336\n"
+        "mov r8d, edx\n"
+        "mov r9d, 255\n"
+        "cmp r8d, 255\n"
+        "cmova r8d, r9d\n"                        // strength = min(strength, 255)
+        "mov r10d, esi\n"
+        "and r10d, 0xffffff\n"                    // the key, as the hit path builds it
+        "shl r10, 24\n"
+        "mov r11d, ecx\n"
+        "and r11d, 0xffffff\n"                    // ground & 0xffffff
+        "or r10, r11\n"
+        "shl r8, 48\n"
+        "or r10, r8\n"
+        "movzx eax, byte ptr [rdi + 20]\n"
+        "shl rax, 56\n"
+        "or r10, rax\n"
+        "bts r10, 63\n"                           // r10 = key
+        "mov rbx, rdi\n"                          // e
+        "mov r12, r10\n"
+        "mov r13d, r11d\n"                        // ground & 0xffffff
+        "lea r11, [rbx + 1517968]\n"              // the streak: &e->unknown_seen
+        "cmp qword ptr [r11], r12\n"
+        "je 1f\n"
+        "mov qword ptr [r11], r12\n"
+        "mov dword ptr [r11 + 8], 0\n"
+        "1:\n"
+        "mov eax, dword ptr [r11 + 8]\n"
+        "inc eax\n"
+        "mov dword ptr [r11 + 8], eax\n"
+        "cmp eax, 32\n"
+        "jae 2f\n"
+        "xor eax, eax\n"                          // not yet: null
+        "jmp 9f\n"
+        "2:\n"
+        "mov eax, dword ptr [r11 + 12]\n"         // the way: e->unknown_ways[turn]
+        "mov ebp, eax\n"
+        "imul rbp, rbp, 2064\n"
+        "lea rbp, [rbx + rbp + 1501456]\n"
+        "inc eax\n"
+        "and eax, 7\n"
+        "mov dword ptr [r11 + 12], eax\n"
+        "xor eax, eax\n"                          // row[c] = ground, cover[c] = c
+        "3:\n"
+        "mov dword ptr [rsp + 48 + rax*4], r13d\n"
+        "mov byte ptr [rsp + 1072 + rax], al\n"
+        "inc eax\n"
+        "cmp eax, 256\n"
+        "jb 3b\n"
+        "movzx eax, byte ptr [rbx + 20]\n"        // weight: e->linear ? e->plain : 64
+        "test eax, eax\n"
+        "mov eax, 64\n"
+        "jz 4f\n"
+        "mov eax, dword ptr [rbx + 2412]\n"
+        "4:\n"
+        "mov qword ptr [rsp + 8], rax\n"
+        "mov rax, qword ptr [rbx + 2400]\n"       // ramp
+        "mov qword ptr [rsp + 16], rax\n"
+        "lea rax, [rip + " FONT_SYM(font_to_linear) "]\n"
+        "mov qword ptr [rsp + 24], rax\n"
+        "lea rax, [rip + " FONT_SYM(font_srgb_bytes) "]\n"
+        "mov qword ptr [rsp + 32], rax\n"
+        "mov eax, esi\n"                          // colour & 0xffffff
+        "and eax, 0xffffff\n"
+        "mov qword ptr [rsp], rax\n"
+        "lea rdi, [rsp + 48]\n"
+        "mov esi, 256\n"
+        "lea rdx, [rsp + 1072]\n"
+        "mov ecx, 256\n"
+        "mov r8d, 256\n"
+        "mov r9d, 1\n"
+        "call " FONT_SYM(memory_mix_u32_rect) "\n"
+        "xor eax, eax\n"                          // the way's pixels, and its planes
+        "5:\n"
+        "mov ecx, dword ptr [rsp + 48 + rax*4]\n"
+        "mov dword ptr [rbp + 8 + rax*4], ecx\n"
+        "mov byte ptr [rbp + 1032 + rax], cl\n"
+        "mov edx, ecx\n   shr edx, 8\n   mov byte ptr [rbp + 1288 + rax], dl\n"
+        "mov edx, ecx\n   shr edx, 16\n   mov byte ptr [rbp + 1544 + rax], dl\n"
+        "shr ecx, 24\n   mov byte ptr [rbp + 1800 + rax], cl\n"
+        "inc eax\n"
+        "cmp eax, 256\n"
+        "jb 5b\n"
+        "mov dword ptr [rbp + 2056], r13d\n"      // way->ground, way->key
+        "mov qword ptr [rbp], r12\n"
+        "lea rax, [rbp + 8]\n"                    // the way's pixel table
+        "9:\n"
+        "add rsp, 1336\n"
+        "pop r13\n   pop r12\n   pop rbp\n   pop rbx\n"
+        "ret\n"
+        FONT_TYPE(font_unknown_make)
+        FONT_SIZE(font_unknown_make)
+        ".att_syntax prefix\n");
+#endif
+
+/*
+        font_first_ground: the ground of a glyph's first covered pixel, as the pixel under it: 1 << 32 | ground, or 0 when the
+        glyph covers nothing. font_first_ground_reference is the C; the assembly for arm64 and x86-64 is the routine there.
+*/
+static __attribute__((used)) p64 font_first_ground_reference(const p8 address_to from, positive from_stride, const p32 address_to into,
+                                                             positive stride, positive width, positive height)
+{
+        for (positive r = 0; r < height; r++)
+                for (positive c = 0; c < width; c++)
+                        if (from[r * from_stride + c])
+                                return (p64)1 << 32 | into[r * stride + c];
+        return 0;
+}
+
+#if defined(__aarch64__) && !defined(_WIN32)
+p64 font_first_ground(const p8 address_to from, positive from_stride, const p32 address_to into, positive stride, positive width,
+                      positive height);
+// arm64 (AAPCS64): x0 from, x1 from_stride, x2 into, x3 stride in words, x4 width, x5 height. A leaf, x6 to x12 scratch.
+__asm__(".text\n"
+        ".globl " FONT_SYM(font_first_ground) "\n"
+        ".p2align 2\n"
+        FONT_SYM(font_first_ground) ":\n"
+        "lsl x3, x3, #2\n"                        // the stride in bytes
+        "mov x6, #0\n"                            // r
+        "1:\n"
+        "cmp x6, x5\n   b.hs 9f\n"
+        "madd x10, x6, x1, x0\n"                  // from + r * from_stride
+        "madd x11, x6, x3, x2\n"                  // into + r * stride
+        "mov x7, #0\n"                            // c
+        "2:\n"
+        "cmp x7, x4\n   b.hs 3f\n"
+        "ldrb w12, [x10, x7]\n"
+        "cbnz w12, 8f\n"
+        "add x7, x7, #1\n"
+        "b 2b\n"
+        "3:\n"
+        "add x6, x6, #1\n"
+        "b 1b\n"
+        "8:\n"
+        "ldr w12, [x11, x7, lsl #2]\n"
+        "mov x0, #1\n   lsl x0, x0, #32\n   orr x0, x0, x12\n"
+        "ret\n"
+        "9:\n"
+        "mov x0, #0\n"
+        "ret\n"
+        FONT_TYPE(font_first_ground)
+        FONT_SIZE(font_first_ground));
+#elif defined(__x86_64__) && !defined(_WIN32)
+p64 font_first_ground(const p8 address_to from, positive from_stride, const p32 address_to into, positive stride, positive width,
+                      positive height);
+// x86-64 (SysV): rdi from, rsi from_stride, rdx into, rcx stride in words, r8 width, r9 height. A leaf; rax and r8 to r11
+// are scratch, and rcx is the column once the stride is used.
+__asm__(".intel_syntax noprefix\n"
+        ".text\n"
+        ".globl " FONT_SYM(font_first_ground) "\n"
+        ".p2align 4\n"
+        FONT_SYM(font_first_ground) ":\n"
+        "xor eax, eax\n"                          // r
+        "1:\n"
+        "cmp rax, r9\n"
+        "jae 9f\n"
+        "mov r10, rax\n   imul r10, rsi\n   add r10, rdi\n"       // from + r * from_stride
+        "mov r11, rax\n   imul r11, rcx\n   lea r11, [rdx + r11*4]\n"  // into + r * stride
+        "xor ecx, ecx\n"                          // c
+        "2:\n"
+        "cmp rcx, r8\n"
+        "jae 3f\n"
+        "cmp byte ptr [r10 + rcx], 0\n"
+        "jne 8f\n"
+        "inc rcx\n"
+        "jmp 2b\n"
+        "3:\n"
+        "inc rax\n"
+        "jmp 1b\n"
+        "8:\n"
+        "mov eax, dword ptr [r11 + rcx*4]\n"
+        "bts rax, 32\n"
+        "ret\n"
+        "9:\n"
+        "xor eax, eax\n"
+        "ret\n"
+        FONT_TYPE(font_first_ground)
+        FONT_SIZE(font_first_ground)
+        ".att_syntax prefix\n");
+#else
+static __attribute__((used)) p64 font_first_ground(const p8 address_to from, positive from_stride, const p32 address_to into,
+                                                   positive stride, positive width, positive height)
+{
+        return font_first_ground_reference(from, from_stride, into, stride, width, height);
+}
+#endif
+
+/*
+        font_blend_run: the glyph laid over the target once its tones are known: the tones (memory_blend_u32_rect) laid
+        as far as they go, and each pixel that is not the one they were made for mixed by font_mix, then the run resumed.
+        On a ground not known, a pixel that is not the ground stops the run again and again, and past two such stops the
+        rest of the glyph is mixed whole, as the reference mixes it. known says the ground is known; colour is the ink's
+        24 bits. font_blend_run_reference is the C it replaces, and the assembly for arm64 and x86-64 is the routine
+        there. Its colour and known are 64-bit so that the stack arguments are the same size on every ABI.
+*/
+static __attribute__((used)) void font_blend_run_reference(font_engine address_to e, p32 address_to into, positive stride,
+                                                          const p8 address_to from, positive from_stride, positive width,
+                                                          positive height, const p32 address_to pixel, p32 colour, bool known)
+{
+        positive at = memory_blend_u32_rect(into, stride, from, from_stride, width, height, pixel);
+        positive r = at / width, c = at % width, stops = 0;
+
+        while (r < height)
+        {
+                p32 address_to here = into + r * stride + c;
+
+                *here = font_mix(e, *here, colour, e->ramp[from[r * from_stride + c]]);
+
+                if (!known && ++stops > 2)
+                {
+                        if (c + 1 < width)
+                                memory_mix_u32_rect(here + 1, stride, from + r * from_stride + c + 1, from_stride, width - c - 1, 1,
+                                                    colour, e->linear ? e->plain : 64, e->ramp, font_to_linear, font_srgb_bytes);
+                        if (r + 1 < height)
+                                memory_mix_u32_rect(into + (r + 1) * stride, stride, from + (r + 1) * from_stride, from_stride, width,
+                                                    height - r - 1, colour, e->linear ? e->plain : 64, e->ramp, font_to_linear,
+                                                    font_srgb_bytes);
+                        return;
+                }
+
+                //      The rest of row r, then every row after it.
+                if (++c < width &&
+                    (at = memory_blend_u32_rect(here + 1, stride, from + r * from_stride + c, from_stride, width - c, 1, pixel)) <
+                        width - c)
+                {
+                        c += at;
+                        continue;
+                }
+                if (++r >= height)
+                        break;
+                at = memory_blend_u32_rect(into + r * stride, stride, from + r * from_stride, from_stride, width, height - r, pixel);
+                r += at / width, c = at % width;
+        }
+}
+
+// The memory_mix_u32_rect stack arguments for the run's mixes, by the engine's weight: the ramp, the linear table, the
+// sRGB table at 0, 8 and 16 of the frame, the colour in w6 and the weight in w7. Clobbers x9 to x11 only.
+#if defined(__aarch64__) && !defined(_WIN32)
+#define FONT_RUN_MIX_ARM64                                                                                                    \
+        "ldr x9, [sp, #32]\n   ldrb w10, [x9, #20]\n   mov w11, #64\n   cbz w10, 7f\n   ldr w11, [x9, #2412]\n"                      \
+        "7:\n   ldr x10, [x9, #2400]\n   str x10, [sp]\n"                                                                          \
+        "adrp x10, " FONT_PAGE(font_to_linear) "\n   add x10, x10, " FONT_LO12(font_to_linear) "\n   str x10, [sp, #8]\n"        \
+        "adrp x10, " FONT_PAGE(font_srgb_bytes) "\n   add x10, x10, " FONT_LO12(font_srgb_bytes) "\n   str x10, [sp, #16]\n"    \
+        "ldr w6, [sp, #96]\n   mov w7, w11\n"
+#endif
+
+#if defined(__aarch64__) && !defined(_WIN32)
+void font_blend_run(font_engine address_to e, p32 address_to into, positive stride, const p8 address_to from, positive from_stride,
+                    positive width, positive height, const p32 address_to pixel, positive colour, positive known);
+// arm64 (AAPCS64): x0 e, x1 into, x2 stride, x3 from, x4 from_stride, x5 width, x6 height, x7 pixel, and on the stack the colour
+// and known. A frame of 160: the memory_mix_u32_rect stack arguments at 0, the state at 32 (e, into, stride, from, from_stride,
+// width, height, pixel, colour, known, r, c, stops, at), and x29 and x30 at 144.
+__asm__(".text\n"
+        ".globl " FONT_SYM(font_blend_run) "\n"
+        ".p2align 2\n"
+        FONT_SYM(font_blend_run) ":\n"
+        "sub sp, sp, #160\n"
+        "stp x29, x30, [sp, #144]\n"
+        "str x0, [sp, #32]\n   str x1, [sp, #40]\n   str x2, [sp, #48]\n   str x3, [sp, #56]\n"
+        "str x4, [sp, #64]\n   str x5, [sp, #72]\n   str x6, [sp, #80]\n   str x7, [sp, #88]\n"
+        "ldr x9, [sp, #160]\n   str x9, [sp, #96]\n"
+        "ldr x9, [sp, #168]\n   str x9, [sp, #104]\n"
+        "ldr x0, [sp, #40]\n   ldr x1, [sp, #48]\n   ldr x2, [sp, #56]\n   ldr x3, [sp, #64]\n"
+        "ldr x4, [sp, #72]\n   ldr x5, [sp, #80]\n   ldr x6, [sp, #88]\n"
+        "bl " FONT_SYM(memory_blend_u32_rect) "\n"
+        "ldr x9, [sp, #72]\n"                     // r = at / width, c = at % width, stops = 0
+        "udiv x10, x0, x9\n"
+        "msub x11, x10, x9, x0\n"
+        "str x10, [sp, #112]\n   str x11, [sp, #120]\n   str xzr, [sp, #128]\n"
+        "20:\n"                                   // the run's top: the pixel at (r, c) mixed by font_mix
+        "ldr x9, [sp, #112]\n   ldr x10, [sp, #80]\n   cmp x9, x10\n   b.hs 29f\n"
+        "ldr x11, [sp, #48]\n   ldr x12, [sp, #120]\n   madd x13, x9, x11, x12\n"
+        "ldr x14, [sp, #40]\n   add x14, x14, x13, lsl #2\n"
+        "ldr x15, [sp, #64]\n   madd x16, x9, x15, x12\n"
+        "ldr x17, [sp, #56]\n   add x2, x17, x16\n"
+        "mov x0, x14\n   mov x1, #1\n   mov x3, #1\n   mov x4, #1\n   mov x5, #1\n"
+        FONT_RUN_MIX_ARM64
+        "bl " FONT_SYM(memory_mix_u32_rect) "\n"
+        "ldr x9, [sp, #104]\n   cbnz x9, 22f\n"  // known: no stops
+        "ldr x10, [sp, #128]\n   add x10, x10, #1\n   str x10, [sp, #128]\n   cmp x10, #2\n   b.hi 30f\n"
+        "22:\n"                                   // the next column, or the next row
+        "ldr x9, [sp, #120]\n   add x9, x9, #1\n   str x9, [sp, #120]\n"
+        "ldr x10, [sp, #72]\n   cmp x9, x10\n   b.hs 24f\n"
+        "ldr x11, [sp, #112]\n   ldr x12, [sp, #48]\n   madd x13, x11, x12, x9\n"
+        "ldr x14, [sp, #40]\n   add x0, x14, x13, lsl #2\n   mov x1, x12\n"
+        "ldr x15, [sp, #64]\n   madd x16, x11, x15, x9\n   ldr x17, [sp, #56]\n   add x2, x17, x16\n   mov x3, x15\n"
+        "sub x4, x10, x9\n   mov x5, #1\n   ldr x6, [sp, #88]\n"
+        "bl " FONT_SYM(memory_blend_u32_rect) "\n"
+        "ldr x9, [sp, #120]\n   ldr x10, [sp, #72]\n   sub x11, x10, x9\n   cmp x0, x11\n   b.hs 24f\n"
+        "add x9, x9, x0\n   str x9, [sp, #120]\n   b 20b\n"
+        "24:\n"                                   // the next row
+        "ldr x9, [sp, #112]\n   add x9, x9, #1\n   str x9, [sp, #112]\n"
+        "ldr x10, [sp, #80]\n   cmp x9, x10\n   b.hs 29f\n"
+        "ldr x12, [sp, #48]\n   mul x13, x9, x12\n   ldr x14, [sp, #40]\n   add x0, x14, x13, lsl #2\n   mov x1, x12\n"
+        "ldr x15, [sp, #64]\n   mul x16, x9, x15\n   ldr x17, [sp, #56]\n   add x2, x17, x16\n   mov x3, x15\n"
+        "ldr x4, [sp, #72]\n   sub x5, x10, x9\n   ldr x6, [sp, #88]\n"
+        "bl " FONT_SYM(memory_blend_u32_rect) "\n"
+        "ldr x10, [sp, #72]\n   udiv x11, x0, x10\n   msub x12, x11, x10, x0\n"
+        "ldr x9, [sp, #112]\n   add x9, x9, x11\n   str x9, [sp, #112]\n   str x12, [sp, #120]\n"
+        "b 20b\n"
+        "30:\n"                                   // past two stops on a ground not known: the rest mixed whole
+        "ldr x9, [sp, #120]\n   add x10, x9, #1\n   ldr x11, [sp, #72]\n   cmp x10, x11\n   b.hs 31f\n"
+        "ldr x12, [sp, #112]\n   ldr x13, [sp, #48]\n   madd x14, x12, x13, x10\n"
+        "ldr x15, [sp, #40]\n   add x0, x15, x14, lsl #2\n   mov x1, x13\n"
+        "ldr x16, [sp, #64]\n   madd x17, x12, x16, x10\n   ldr x2, [sp, #56]\n   add x2, x2, x17\n   mov x3, x16\n"
+        "sub x4, x11, x10\n   mov x5, #1\n"
+        FONT_RUN_MIX_ARM64
+        "bl " FONT_SYM(memory_mix_u32_rect) "\n"
+        "31:\n"
+        "ldr x12, [sp, #112]\n   add x10, x12, #1\n   ldr x11, [sp, #80]\n   cmp x10, x11\n   b.hs 29f\n"
+        "ldr x13, [sp, #48]\n   mul x14, x10, x13\n   ldr x15, [sp, #40]\n   add x0, x15, x14, lsl #2\n   mov x1, x13\n"
+        "ldr x16, [sp, #64]\n   mul x17, x10, x16\n   ldr x2, [sp, #56]\n   add x2, x2, x17\n   mov x3, x16\n"
+        "ldr x4, [sp, #72]\n   sub x5, x11, x10\n"
+        FONT_RUN_MIX_ARM64
+        "bl " FONT_SYM(memory_mix_u32_rect) "\n"
+        "29:\n"
+        "ldp x29, x30, [sp, #144]\n   add sp, sp, #160\n"
+        "ret\n"
+        FONT_TYPE(font_blend_run)
+        FONT_SIZE(font_blend_run));
+#undef FONT_RUN_MIX_ARM64
+#elif defined(__x86_64__) && !defined(_WIN32)
+void font_blend_run(font_engine address_to e, p32 address_to into, positive stride, const p8 address_to from, positive from_stride,
+                    positive width, positive height, const p32 address_to pixel, positive colour, positive known);
+// The memory_mix_u32_rect stack arguments for the run's mixes at 0 to 32 of the frame: the colour, the weight, the ramp, the
+// linear table and the sRGB table. Clobbers rax and r11 only.
+#define FONT_RUN_MIX_X64                                                                                                      \
+        "mov r11, qword ptr [rsp + 56]\n"                                                                                     \
+        "mov eax, 64\n   cmp byte ptr [r11 + 20], 0\n   je 7f\n   mov eax, dword ptr [r11 + 2412]\n"                           \
+        "7:\n   mov qword ptr [rsp + 8], rax\n"                                                                               \
+        "mov rax, qword ptr [r11 + 2400]\n   mov qword ptr [rsp + 16], rax\n"                                                 \
+        "lea rax, [rip + " FONT_SYM(font_to_linear) "]\n   mov qword ptr [rsp + 24], rax\n"                                  \
+        "lea rax, [rip + " FONT_SYM(font_srgb_bytes) "]\n   mov qword ptr [rsp + 32], rax\n"                                 \
+        "mov rax, qword ptr [rsp + 120]\n   and eax, 0xffffff\n   mov qword ptr [rsp], rax\n"
+// x86-64 (SysV): rdi e, rsi into, rdx stride, rcx from, r8 from_stride, r9 width, and on the stack the height, pixel, colour
+// and known. A frame of 200 (with the return, 16-byte aligned for the calls): the memory_mix_u32_rect and the blend's
+// seventh argument at 0, the state at 56 (e, into, stride, from, from_stride, width, height, pixel, colour, known, r, c,
+// stops, at). Nothing is saved: every register used is scratch.
+__asm__(".intel_syntax noprefix\n"
+        ".text\n"
+        ".globl " FONT_SYM(font_blend_run) "\n"
+        ".p2align 4\n"
+        FONT_SYM(font_blend_run) ":\n"
+        "sub rsp, 200\n"
+        "mov qword ptr [rsp + 56], rdi\n   mov qword ptr [rsp + 64], rsi\n   mov qword ptr [rsp + 72], rdx\n"
+        "mov qword ptr [rsp + 80], rcx\n   mov qword ptr [rsp + 88], r8\n   mov qword ptr [rsp + 96], r9\n"
+        "mov rax, qword ptr [rsp + 208]\n   mov qword ptr [rsp + 104], rax\n"
+        "mov rax, qword ptr [rsp + 216]\n   mov qword ptr [rsp + 112], rax\n"
+        "mov rax, qword ptr [rsp + 224]\n   mov qword ptr [rsp + 120], rax\n"
+        "mov rax, qword ptr [rsp + 232]\n   mov qword ptr [rsp + 128], rax\n"
+        "mov rdi, qword ptr [rsp + 64]\n   mov rsi, qword ptr [rsp + 72]\n   mov rdx, qword ptr [rsp + 80]\n"
+        "mov rcx, qword ptr [rsp + 88]\n   mov r8, qword ptr [rsp + 96]\n   mov r9, qword ptr [rsp + 104]\n"
+        "mov rax, qword ptr [rsp + 112]\n   mov qword ptr [rsp], rax\n"
+        "call " FONT_SYM(memory_blend_u32_rect) "\n"
+        "xor edx, edx\n   mov rcx, qword ptr [rsp + 96]\n   div rcx\n"    // r = at / width, c = at % width, stops = 0
+        "mov qword ptr [rsp + 136], rax\n   mov qword ptr [rsp + 144], rdx\n   mov qword ptr [rsp + 152], 0\n"
+        "20:\n"                                   // the run's top: the pixel at (r, c) mixed by font_mix
+        "mov rax, qword ptr [rsp + 136]\n   cmp rax, qword ptr [rsp + 104]\n   jae 29f\n"
+        "mov r11, qword ptr [rsp + 72]\n   imul r11, rax\n   add r11, qword ptr [rsp + 144]\n"
+        "mov r10, qword ptr [rsp + 64]\n   lea r10, [r10 + r11*4]\n"
+        "mov rdx, qword ptr [rsp + 88]\n   imul rdx, rax\n   add rdx, qword ptr [rsp + 144]\n   add rdx, qword ptr [rsp + 80]\n"
+        FONT_RUN_MIX_X64
+        "mov rdi, r10\n   mov esi, 1\n   mov ecx, 1\n   mov r8d, 1\n   mov r9d, 1\n"
+        "call " FONT_SYM(memory_mix_u32_rect) "\n"
+        "cmp qword ptr [rsp + 128], 0\n   jne 22f\n"    // known: no stops
+        "mov rax, qword ptr [rsp + 152]\n   inc rax\n   mov qword ptr [rsp + 152], rax\n   cmp rax, 2\n   ja 30f\n"
+        "22:\n"                                   // the next column, or the next row
+        "mov rax, qword ptr [rsp + 144]\n   inc rax\n   mov qword ptr [rsp + 144], rax\n"
+        "cmp rax, qword ptr [rsp + 96]\n   jae 24f\n"
+        "mov r10, qword ptr [rsp + 136]\n"
+        "mov r11, qword ptr [rsp + 72]\n   imul r11, r10\n   add r11, rax\n"
+        "mov rdi, qword ptr [rsp + 64]\n   lea rdi, [rdi + r11*4]\n"
+        "mov rsi, qword ptr [rsp + 72]\n"
+        "mov rdx, qword ptr [rsp + 88]\n   imul rdx, r10\n   add rdx, rax\n   add rdx, qword ptr [rsp + 80]\n"
+        "mov rcx, qword ptr [rsp + 88]\n"
+        "mov r8, qword ptr [rsp + 96]\n   sub r8, rax\n"
+        "mov r9d, 1\n"
+        "mov rax, qword ptr [rsp + 112]\n   mov qword ptr [rsp], rax\n"
+        "call " FONT_SYM(memory_blend_u32_rect) "\n"
+        "mov rcx, qword ptr [rsp + 144]\n   mov rdx, qword ptr [rsp + 96]\n   sub rdx, rcx\n"
+        "cmp rax, rdx\n   jae 24f\n"
+        "add rcx, rax\n   mov qword ptr [rsp + 144], rcx\n   jmp 20b\n"
+        "24:\n"                                   // the next row
+        "mov rax, qword ptr [rsp + 136]\n   inc rax\n   mov qword ptr [rsp + 136], rax\n"
+        "cmp rax, qword ptr [rsp + 104]\n   jae 29f\n"
+        "mov r10, rax\n"
+        "mov r11, qword ptr [rsp + 72]\n   imul r11, r10\n"
+        "mov rdi, qword ptr [rsp + 64]\n   lea rdi, [rdi + r11*4]\n"
+        "mov rsi, qword ptr [rsp + 72]\n"
+        "mov rdx, qword ptr [rsp + 88]\n   imul rdx, r10\n   add rdx, qword ptr [rsp + 80]\n"
+        "mov rcx, qword ptr [rsp + 88]\n"
+        "mov r8, qword ptr [rsp + 96]\n"
+        "mov r9, qword ptr [rsp + 104]\n   sub r9, r10\n"
+        "mov rax, qword ptr [rsp + 112]\n   mov qword ptr [rsp], rax\n"
+        "call " FONT_SYM(memory_blend_u32_rect) "\n"
+        "xor edx, edx\n   mov rcx, qword ptr [rsp + 96]\n   div rcx\n"
+        "add qword ptr [rsp + 136], rax\n   mov qword ptr [rsp + 144], rdx\n"
+        "jmp 20b\n"
+        "30:\n"                                   // past two stops on a ground not known: the rest mixed whole
+        "mov r10, qword ptr [rsp + 136]\n   mov r11, qword ptr [rsp + 144]\n"
+        "lea rax, [r11 + 1]\n   cmp rax, qword ptr [rsp + 96]\n   jae 31f\n"
+        "mov rdi, qword ptr [rsp + 72]\n   imul rdi, r10\n   add rdi, rax\n"
+        "mov r9, qword ptr [rsp + 64]\n   lea rdi, [r9 + rdi*4]\n"
+        "mov rsi, qword ptr [rsp + 72]\n"
+        "mov rdx, qword ptr [rsp + 88]\n   imul rdx, r10\n   add rdx, rax\n   add rdx, qword ptr [rsp + 80]\n"
+        "mov rcx, qword ptr [rsp + 88]\n"
+        "mov r8, qword ptr [rsp + 96]\n   sub r8, rax\n"
+        "mov r9d, 1\n"
+        FONT_RUN_MIX_X64
+        "call " FONT_SYM(memory_mix_u32_rect) "\n"
+        "31:\n"
+        "mov r10, qword ptr [rsp + 136]\n   lea rax, [r10 + 1]\n   cmp rax, qword ptr [rsp + 104]\n   jae 29f\n"
+        "mov rdi, qword ptr [rsp + 72]\n   imul rdi, rax\n   mov r9, qword ptr [rsp + 64]\n   lea rdi, [r9 + rdi*4]\n"
+        "mov rsi, qword ptr [rsp + 72]\n"
+        "mov rdx, qword ptr [rsp + 88]\n   imul rdx, rax\n   add rdx, qword ptr [rsp + 80]\n"
+        "mov rcx, qword ptr [rsp + 88]\n"
+        "mov r8, qword ptr [rsp + 96]\n"
+        "mov r9, qword ptr [rsp + 104]\n   sub r9, rax\n"
+        FONT_RUN_MIX_X64
+        "call " FONT_SYM(memory_mix_u32_rect) "\n"
+        "29:\n"
+        "add rsp, 200\n"
+        "ret\n"
+        FONT_TYPE(font_blend_run)
+        FONT_SIZE(font_blend_run)
+        ".att_syntax prefix\n");
+#undef FONT_RUN_MIX_X64
+#else
+static __attribute__((used)) void font_blend_run(font_engine address_to e, p32 address_to into, positive stride,
+                                                 const p8 address_to from, positive from_stride, positive width, positive height,
+                                                 const p32 address_to pixel, positive colour, positive known)
+{
+        font_blend_run_reference(e, into, stride, from, from_stride, width, height, pixel, (p32)colour, known != 0);
+}
+#endif
+
+/*
+        A glyph's coverage onto the target at x, y: through the pair's tones
+        where the pixel under it is still the background, by the full mix
+        where another glyph has already drawn there or the ground is unknown.
+        On a known ground the library lays the tones and stops at a pixel
+        that is not the ground; that one is mixed here and the rest resumed.
+        On a ground not known the tones are those of the first covered
+        pixel's ground once that ground has been seen often enough
+        (font_unknown_tones), and the same loop lays them; a pixel that is not
+        that ground is mixed here too, and past two of them the rest of the
+        glyph is mixed whole. The ground scan and the loop are assembly
+        (font_first_ground, font_blend_run); this is the glue between them.
+*/
 static __attribute__((used)) fn font_blend(font_engine address_to e, const font_target address_to target,
                      b32 x, b32 y, font_bitmap glyph, p32 colour, p32 background, p32 strength)
 {
@@ -9450,37 +10192,23 @@ static __attribute__((used)) fn font_blend(font_engine address_to e, const font_
         p32 address_to into = target->pixels + (positive)(y + y0) * stride + (positive)(x + x0);
         const p8 address_to from = glyph.coverage + (positive)y0 * glyph.stride + (positive)x0;
 
-        if (known)
+        if (!known)
         {
-                positive at = memory_blend_u32_rect(into, stride, from, glyph.stride, width, height, pixel);
-                positive r = at / width, c = at % width;
+                p64 ground = font_first_ground(from, glyph.stride, into, stride, width, height);
 
-                while (r < height)
-                {
-                        p32 address_to here = into + r * stride + c;
-
-                        *here = font_mix(e, *here, colour, e->ramp[from[r * glyph.stride + c]]);
-
-                        //      The rest of row r, then every row after it.
-                        if (++c < width &&
-                            (at = memory_blend_u32_rect(here + 1, stride, from + r * glyph.stride + c, glyph.stride,
-                                                        width - c, 1, pixel)) < width - c)
-                        {
-                                c += at;
-                                continue;
-                        }
-                        if (++r >= height)
-                                break;
-                        at = memory_blend_u32_rect(into + r * stride, stride, from + r * glyph.stride, glyph.stride,
-                                                   width, height - r, pixel);
-                        r += at / width, c = at % width;
-                }
+                if (!ground)
+                        return;
+                pixel = font_unknown_tones(e, colour, strength, (p32)ground);
+        }
+        if (!pixel)
+        {
+                //      Each covered pixel is font_mix of itself and the colour: the library
+                //      lays the rows with the same weight and tables (memory_mix_u32_rect).
+                memory_mix_u32_rect(into, stride, from, glyph.stride, width, height, colour, e->linear ? e->plain : 64,
+                                    e->ramp, font_to_linear, font_srgb_bytes);
                 return;
         }
-        //      Each covered pixel is font_mix of itself and the colour: the library
-        //      lays the rows with the same weight and tables (memory_mix_u32_rect).
-        memory_mix_u32_rect(into, stride, from, glyph.stride, width, height, colour, e->linear ? e->plain : 64,
-                            e->ramp, font_to_linear, font_srgb_bytes);
+        font_blend_run(e, into, stride, from, glyph.stride, width, height, pixel, colour, known);
 }
 
 /*
