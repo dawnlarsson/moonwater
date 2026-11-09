@@ -2091,6 +2091,13 @@ __asm__(".pushsection " FONT_KERN_TEXT "\n"
 #define font_advance font_advance_reference
 #endif
 
+//      The symbol font_draw's assembly calls for each glyph's advance: the assembly where there is some, else the C.
+#if defined(FONT_ADVANCE_X64)
+#define FONT_ADVANCE_CALL FONT_SYM(font_advance)
+#else
+#define FONT_ADVANCE_CALL FONT_SYM(font_advance_reference)
+#endif
+
 b32 font_kerning(const font_face address_to face, p32 left, p32 right, p32 size)
 {
         b32 value = font_kerning_units(face, left, right);
@@ -11933,7 +11940,7 @@ __asm__(".text\n"
         "mov x0, x24\n"                            // the advance
         "mov w1, w23\n"
         "ldr w2, [sp, #12]\n"
-        "bl " FONT_SYM(font_advance) "\n"
+        "bl " FONT_ADVANCE_CALL "\n"
         "sxtw x0, w0\n"
         "add x21, x21, x0\n"
         "mov x22, x23\n"
@@ -12276,7 +12283,7 @@ __asm__(".intel_syntax noprefix\n"
         "mov rdi, rbp\n"                           // the advance
         "mov esi, r15d\n"
         "mov edx, dword ptr [rsp + 12]\n"
-        "call " FONT_SYM(font_advance) "\n"
+        "call " FONT_ADVANCE_CALL "\n"
         "movsxd rax, eax\n"
         "add r13, rax\n"
         "mov r14, r15\n"
