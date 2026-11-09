@@ -14008,8 +14008,98 @@ __asm__(
     //       the count is read. Cover 0 and 255 are chosen by mask, not by
     //       branch, in the four-pixel turn.
     //
+    //       With AVX2, eight pixels a turn in two ymm chains of four, and the
+    //       same arithmetic in sixteen-bit lanes: the weights are 255 - c and c
+    //       (the xor with 255), the products and their sum are at most 65153,
+    //       and floor (x / 255) is mulhi (x + 1, 257) for every x the mix makes
+    //       (checked for all 65153). A lane of the alpha byte takes the mix
+    //       only when the cover is 0 or 255 (its weights are both zero in the
+    //       middle, so mulhi (128, 257) clears it), so the pixel is left or
+    //       taken whole there and the top byte is zero everywhere else; the
+    //       three colour lanes need no such test, since 255 g + 127 and
+    //       255 i + 127 divide to g and i. Fewer than eight pixels go to the
+    //       SSE2 body below.
+    //
     ASM_FUNC(memory_mix_u32_row)
     "test %rcx, %rcx\n   jz 90f\n"
+    ASM_NARROW("cpu_has_avx512", "" ASM_LABEL(mix_x64_avx2) "")
+    "cmp $8, %rcx\n   jb " ASM_LABEL(mix_x64_sse2) "\n"
+    "" ASM_RODATA_PUSH "\n   .p2align 6\n"
+    "" ASM_LABEL(mix_x64_z_k255) ": .short 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, "
+    "255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255\n"
+    "" ASM_LABEL(mix_x64_z_k128) ": .short 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, "
+    "128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128\n"
+    "" ASM_LABEL(mix_x64_z_k257) ": .short 257, 257, 257, 257, 257, 257, 257, 257, 257, 257, 257, 257, 257, 257, 257, 257, "
+    "257, 257, 257, 257, 257, 257, 257, 257, 257, 257, 257, 257, 257, 257, 257, 257\n"
+    "" ASM_LABEL(mix_x64_z_one) ": .short 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, "
+    "1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1\n"
+    "" ASM_LABEL(mix_x64_z_alpha) ": .long 0, 0xffff0000, 0, 0xffff0000, 0, 0xffff0000, 0, 0xffff0000, "
+    "0, 0xffff0000, 0, 0xffff0000, 0, 0xffff0000, 0, 0xffff0000\n"
+    /* sixteen bytes a lane: lane k's eight covers are its bytes 0 to 7 (vpbroadcastq put them there), and its words
+       0 to 3 take cover 2k, 4 to 7 take cover 2k + 1, the high byte of each word zero */
+    "" ASM_LABEL(mix_x64_z_ctrl) ": .byte 0, 0x80, 0, 0x80, 0, 0x80, 0, 0x80, 1, 0x80, 1, 0x80, 1, 0x80, 1, 0x80, "
+    "2, 0x80, 2, 0x80, 2, 0x80, 2, 0x80, 3, 0x80, 3, 0x80, 3, 0x80, 3, 0x80, "
+    "4, 0x80, 4, 0x80, 4, 0x80, 4, 0x80, 5, 0x80, 5, 0x80, 5, 0x80, 5, 0x80, "
+    "6, 0x80, 6, 0x80, 6, 0x80, 6, 0x80, 7, 0x80, 7, 0x80, 7, 0x80, 7, 0x80\n"
+    ".popsection\n"
+    /* AVX-512 (F, BW): 32 words a zmm, eight pixels a turn, no mask register written: the same arithmetic, with the
+       alpha test as vpminuw and vpsubw (0xffff exactly where the product of the weights is zero, the covers 0 and 255)
+       and one vpternlogd that keeps a pixel's alpha only there, and vpmovwb as the pack and the store. */
+    "" ASM_LABEL(mix_x64_avx512_turn) ":\n"
+    "vpbroadcastq (%rdx), %zmm0\n"
+    "vpshufb " ASM_LABEL(mix_x64_z_ctrl) "(%rip), %zmm0, %zmm1\n"
+    "vpmovzxbw (%rdi), %zmm3\n   vpmovzxbw (%rsi), %zmm4\n"
+    "vpxord " ASM_LABEL(mix_x64_z_k255) "(%rip), %zmm1, %zmm5\n"
+    "vpmullw %zmm5, %zmm3, %zmm3\n   vpmullw %zmm1, %zmm4, %zmm4\n   vpaddw %zmm4, %zmm3, %zmm3\n"
+    "vpaddw " ASM_LABEL(mix_x64_z_k128) "(%rip), %zmm3, %zmm3\n"
+    "vpmulhuw " ASM_LABEL(mix_x64_z_k257) "(%rip), %zmm3, %zmm4\n"
+    "vpminuw %zmm1, %zmm5, %zmm5\n   vpminuw " ASM_LABEL(mix_x64_z_one) "(%rip), %zmm5, %zmm5\n"
+    "vpsubw " ASM_LABEL(mix_x64_z_one) "(%rip), %zmm5, %zmm5\n"
+    "vpternlogd $0xd0, " ASM_LABEL(mix_x64_z_alpha) "(%rip), %zmm5, %zmm4\n"
+    "vpmovwb %zmm4, (%rdi)\n"
+    "add $32, %rdi\n   add $32, %rsi\n   add $8, %rdx\n   sub $8, %rcx\n"
+    "cmp $8, %rcx\n   jae " ASM_LABEL(mix_x64_avx512_turn) "\n"
+    "vzeroupper\n   jmp " ASM_LABEL(mix_x64_sse2) "\n"
+    "" ASM_LABEL(mix_x64_avx2) ":\n"
+    ASM_NARROW("cpu_has_avx2", "" ASM_LABEL(mix_x64_sse2) "")
+    "cmp $8, %rcx\n   jb " ASM_LABEL(mix_x64_sse2) "\n"
+    "" ASM_RODATA_PUSH "\n   .p2align 5\n"
+    "" ASM_LABEL(mix_x64_k255) ": .short 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255\n"
+    "" ASM_LABEL(mix_x64_k128) ": .short 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128\n"
+    "" ASM_LABEL(mix_x64_k257) ": .short 257, 257, 257, 257, 257, 257, 257, 257, 257, 257, 257, 257, 257, 257, 257, 257\n"
+    "" ASM_LABEL(mix_x64_alpha) ": .long 0, 0xffff0000, 0, 0xffff0000, 0, 0xffff0000, 0, 0xffff0000\n"
+    "" ASM_LABEL(mix_x64_ctrl_a) ": .byte 0, 0x80, 0, 0x80, 0, 0x80, 0, 0x80, 1, 0x80, 1, 0x80, 1, 0x80, 1, 0x80, "
+    "2, 0x80, 2, 0x80, 2, 0x80, 2, 0x80, 3, 0x80, 3, 0x80, 3, 0x80, 3, 0x80\n"
+    "" ASM_LABEL(mix_x64_ctrl_b) ": .byte 4, 0x80, 4, 0x80, 4, 0x80, 4, 0x80, 5, 0x80, 5, 0x80, 5, 0x80, 5, 0x80, "
+    "6, 0x80, 6, 0x80, 6, 0x80, 6, 0x80, 7, 0x80, 7, 0x80, 7, 0x80, 7, 0x80\n"
+    ".popsection\n"
+    "vpxor %xmm15, %xmm15, %xmm15\n"
+    "" ASM_LABEL(mix_x64_avx2_turn) ":\n"
+    "vpbroadcastq (%rdx), %ymm0\n"
+    "vpshufb " ASM_LABEL(mix_x64_ctrl_a) "(%rip), %ymm0, %ymm1\n"
+    "vpshufb " ASM_LABEL(mix_x64_ctrl_b) "(%rip), %ymm0, %ymm2\n"
+    /* pixels 0 to 3: weights in ymm5 (255 - c) and ymm1 (c), the pixels in ymm3, the inks in ymm4 */
+    "vpmovzxbw (%rdi), %ymm3\n   vpmovzxbw (%rsi), %ymm4\n"
+    "vpxor " ASM_LABEL(mix_x64_k255) "(%rip), %ymm1, %ymm5\n"
+    "vpmullw %ymm5, %ymm3, %ymm3\n   vpmullw %ymm1, %ymm4, %ymm4\n   vpaddw %ymm4, %ymm3, %ymm3\n"
+    "vpaddw " ASM_LABEL(mix_x64_k128) "(%rip), %ymm3, %ymm3\n"
+    "vpmulhuw " ASM_LABEL(mix_x64_k257) "(%rip), %ymm3, %ymm4\n"
+    "vpmullw %ymm1, %ymm5, %ymm5\n   vpcmpeqw %ymm15, %ymm5, %ymm5\n"
+    "vpandn " ASM_LABEL(mix_x64_alpha) "(%rip), %ymm5, %ymm5\n   vpandn %ymm4, %ymm5, %ymm4\n"
+    /* pixels 4 to 7, the same with the second half of the covers (ymm2) and the next sixteen bytes of each pointer */
+    "vpmovzxbw 16(%rdi), %ymm6\n   vpmovzxbw 16(%rsi), %ymm7\n"
+    "vpxor " ASM_LABEL(mix_x64_k255) "(%rip), %ymm2, %ymm8\n"
+    "vpmullw %ymm8, %ymm6, %ymm6\n   vpmullw %ymm2, %ymm7, %ymm7\n   vpaddw %ymm7, %ymm6, %ymm6\n"
+    "vpaddw " ASM_LABEL(mix_x64_k128) "(%rip), %ymm6, %ymm6\n"
+    "vpmulhuw " ASM_LABEL(mix_x64_k257) "(%rip), %ymm6, %ymm7\n"
+    "vpmullw %ymm2, %ymm8, %ymm8\n   vpcmpeqw %ymm15, %ymm8, %ymm8\n"
+    "vpandn " ASM_LABEL(mix_x64_alpha) "(%rip), %ymm8, %ymm8\n   vpandn %ymm7, %ymm8, %ymm7\n"
+    /* the eight pixels packed to bytes in order: the packs interleave the two halves by 128-bit lane, and vpermq puts them back */
+    "vpackuswb %ymm7, %ymm4, %ymm3\n   vpermq $0xd8, %ymm3, %ymm3\n   vmovdqu %ymm3, (%rdi)\n"
+    "add $32, %rdi\n   add $32, %rsi\n   add $8, %rdx\n   sub $8, %rcx\n"
+    "cmp $8, %rcx\n   jae " ASM_LABEL(mix_x64_avx2_turn) "\n"
+    "vzeroupper\n"
+    "" ASM_LABEL(mix_x64_sse2) ":\n"
     "pxor %xmm7, %xmm7\n"
     "" ASM_RODATA_PUSH "\n   .p2align 4\n"
     "" ASM_LABEL(mix_words255) ": .long 0x00ff00ff, 0x00ff00ff, 0x00ff00ff, 0x00ff00ff\n"

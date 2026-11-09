@@ -117093,7 +117093,7 @@ static fn check_tint(void)
         255 takes the ink whole, and between each channel is (g (255 - c) + i c + 127) / 255 rounded down, the top byte
         zero. Every width to 300 at every alignment of pixels, ink and cover, the covers cycling through zero, 255 and
         values between; the words and bytes outside the run untouched. Then every channel value against every ink
-        channel at every cover from 1 to 254, the other channels held.
+        channel at every cover from 0 to 255, the other channels held.
 */
 static p32 mix_reference(p32 pixel, p32 ink, p32 cover)
 {
@@ -117152,7 +117152,7 @@ static fn check_mix(void)
                                 }
 
         for (p32 channel = 0; channel < 3; channel++)
-                for (p32 c = 1; c < 255; c++)
+                for (p32 c = 0; c < 256; c++)
                 {
                         p32 shift = 8 * channel;
 
