@@ -122418,8 +122418,13 @@ static string_address address_to bowl_environment(string_address address_to inhe
 #ifdef CHECK_gpu_kit
 static int gpu_fake_busy, gpu_fake_idle; // the check's fake fence: while gpu_fake_busy is set, every job waited for is answered as still running (nothing on the card is held); gpu_fake_idle answers done
 static unsigned int gpu_fake_waits; // the waits answered as still running before the fence goes on to say what gpu_fake_idle or the card says: a job that ends within the late cap
-static int gpu_fake_errno;          // a wait the kernel refuses is answered as failed while it is set (the fence has an error)
-#define GPU_WAIT_CS(wait) (gpu_fake_errno ? false : gpu_fake_busy ? ((wait)[0] = 1, true) : gpu_fake_waits ? (gpu_fake_waits--, (wait)[0] = 1, true) : gpu_fake_idle ? ((wait)[0] = 0, true) : gpu_io(3u, 9, 32, wait))
+static unsigned int gpu_fake_errno, gpu_fake_errno_left; // the errno the next gpu_fake_errno_left waits are answered with (the job's fence carries an error), then the fake's or the card's fence
+#define GPU_WAIT_CS(wait) (gpu_fake_errno_left ? (gpu_fake_errno_left--, gpu_fake_errno) : gpu_fake_busy ? ((wait)[0] = 1, 0u) : gpu_fake_waits ? (gpu_fake_waits--, (wait)[0] = 1, 0u) : gpu_fake_idle ? ((wait)[0] = 0, 0u) : gpu_call(3u, 9, 32, wait))
+// The fake card's contexts: while gpu_fake_ctx is set a context is made (its ids count from 100) and let go of with no call, and the state of one is gpu_fake_flags.
+static int gpu_fake_ctx;
+static positive gpu_fake_flags;
+static unsigned int gpu_fake_ctx_next = 100, gpu_fake_ctx_made, gpu_fake_ctx_freed;
+#define GPU_CTX_FAKE(op, id, answer, error) do { if (gpu_fake_ctx) { (error) = 0; if ((op) == 1) { *(answer) = ++gpu_fake_ctx_next; gpu_fake_ctx_made++; } else if ((op) == 2) gpu_fake_ctx_freed++; else *(answer) = gpu_fake_flags; } } while (0)
 // The fake card with no hardware under it: the submit is taken (its sequence number 1) without a call, and the kernel's log has a page fault in it while gpu_fake_fault is set.
 static int gpu_fake_card, gpu_fake_fault;
 #define GPU_LOG_FAKE(since, out) do { if (gpu_fake_fault) (out)->have_at = 1, (out)->at = 0x2000000100ull; } while (0)
@@ -122432,10 +122437,10 @@ static long gpu_fake_userptr;
 #define GPU_MAP_FAKE(taken) do { if (gpu_fake_userptr) (taken) = -gpu_fake_userptr; } while (0)
 // The fake card's losses: a submit answers ECANCELED while gpu_fake_cancel is set (and the call is not made), and a node is absent (ENOENT) while
 // gpu_fake_absent counts down.
-static int gpu_fake_cancel, gpu_fake_absent, gpu_fake_again;
+static int gpu_fake_cancel, gpu_fake_absent, gpu_fake_again, gpu_fake_submit; // gpu_fake_submit: the errno every submit is answered with while it is set
 // The words of the IB of the last job submitted (gpu_run_job's ib, which is in scope where this is expanded), kept before any answer is made: a check reads the packets a job sent.
 static unsigned int gpu_fake_ib[256], gpu_fake_ib_words;
-#define GPU_SUBMIT_FAKE(error, taken) do { gpu_fake_ib_words = sizeof(ib) / sizeof(ib[0]) <= 256 ? (unsigned int)(sizeof(ib) / sizeof(ib[0])) : 256; memory_copy(gpu_fake_ib, ib, 4u * gpu_fake_ib_words); if (gpu_fake_cancel) gpu_fake_cancel--, (error) = 125; else if (gpu_fake_again) gpu_fake_again--, (error) = 11; else if (gpu_fake_card) (taken) = true; } while (0)
+#define GPU_SUBMIT_FAKE(error, taken) do { gpu_fake_ib_words = sizeof(ib) / sizeof(ib[0]) <= 256 ? (unsigned int)(sizeof(ib) / sizeof(ib[0])) : 256; memory_copy(gpu_fake_ib, ib, 4u * gpu_fake_ib_words); if (gpu_fake_cancel) gpu_fake_cancel--, (error) = 125; else if (gpu_fake_again) gpu_fake_again--, (error) = 11; else if (gpu_fake_submit) (error) = (unsigned int)gpu_fake_submit; else if (gpu_fake_card) (taken) = true; } while (0)
 #define GPU_OPEN_FAKE(fd) do { if (gpu_fake_absent) gpu_fake_absent--, (fd) = -2; } while (0)
 // The buffers the last submit named (gpu_run_job's bos, seen before the call is made or answered): the rows ask whether a map's handle is in the list.
 static p64 gpu_seen_bos[1 + 8 + 256];
@@ -224284,8 +224289,8 @@ static void gpu_fault_rows(void)
         compositor_gpu_state.hung_at = 0, compositor_gpu_state.hung_off = 0, compositor_gpu_state.restart_due = 0, compositor_gpu_state.cool_steps = 0;
         gpu_last_error = 62, gpu_end = GPU_END_HUNG;
         compositor_gpu_job_failed();
-        check("hang: one hang cools the card for two seconds, and marks it to start again with no maps",
-              compositor_gpu_state.cool_until > clock_monotonic_nanoseconds() && compositor_gpu_state.restart_due && !compositor_gpu_state.dead &&
+        check("hang: one hang cools the card for two seconds, and does not start it again (a ring reset leaves the VM as it was)",
+              compositor_gpu_state.cool_until > clock_monotonic_nanoseconds() && !compositor_gpu_state.restart_due && !compositor_gpu_state.dead &&
               !compositor_gpu_state.hung_off);
         check("hang: while it cools, a present is the processor's and the card is not tried", compositor_gpu_draw(0, 0) == COMPOSITOR_GPU_WHY_DEAD);
         gpu_last_error = 62, gpu_end = GPU_END_HUNG;
@@ -224639,24 +224644,27 @@ static void gpu_flight_rows(void)
         compositor_gpu = saved_gpu, compositor.card = saved_card;
 }
 
-static unsigned int gpu_late_buffer[(4 << 20) / 4]; // the fake card's buffer (gpu_late_rows): the ops, the tables and the bins of a 64 by 4 scene
-static unsigned int gpu_late_screen[64 * 4];        // and its scanout
+static unsigned int gpu_late_screen[64 * 4]; // the fake card's scanout (gpu_late_rows)
 
-// The compositor's state as a card that has just started has it, and the fake card (no descriptor, a submit the fake takes, a fence it answers).
+// The compositor's state as a card that has just started has it, and the fake card (no descriptor, a submit the fake takes, a fence and contexts it answers).
 static void gpu_late_reset(void)
 {
-        gpu.pending = 0, gpu_owed = 0, gpu_found = GPU_END_NONE, gpu_end = GPU_END_NONE, gpu_last_error = 0;
-        gpu_fake_busy = 0, gpu_fake_idle = 1, gpu_fake_waits = 0, gpu_fake_errno = 0, gpu_fake_fault = 0;
+        gpu.pending = 0, gpu_owed = 0, gpu_found = GPU_END_NONE, gpu_end = GPU_END_NONE, gpu_last_error = 0, gpu_lost = 0;
+        gpu_fake_busy = 0, gpu_fake_idle = 1, gpu_fake_waits = 0, gpu_fake_errno = 0, gpu_fake_errno_left = 0, gpu_fake_fault = 0, gpu_fake_submit = 0;
+        gpu_fake_ctx = 1, gpu_fake_flags = 0, gpu.ctx = 1;
         compositor_gpu_state.up = 1, compositor_gpu_state.dead = 0, compositor_gpu_state.told = 1, compositor_gpu_state.force = 1, compositor_gpu_state.cool_until = 0;
         compositor_gpu_state.restart_due = 0, compositor_gpu_state.failures = 0, compositor_gpu_state.hung_at = 0, compositor_gpu_state.hung_off = 0;
         compositor_gpu_state.cool_steps = 0;
 }
 
 /*
-        A job the card is late with, with no card (the buffer is memory, the descriptor none, the fence the fake's, the submit one the fake takes): the wait is
-        in slices up to a tick and then gives the job up as late, pending, and the present is the processor's with no cool-down; the card is hung only by the
-        late job's end (its fence answers an error, the kernel's log has a page fault since it was submitted, or it is two seconds old). The present is
-        compositor_gpu_present on a headless 64 by 4 scanout held by a written map, drawn by the card when the job finishes.
+        A job the card is late with, and a job a reset ends, with no card (the buffer is memory, the descriptor none, the fence, the submit, the contexts and the
+        kernel's log the fake's): the wait is in slices up to a tick and then gives the job up as late, pending, and the present is the processor's with no
+        cool-down; the card is hung only by the late job's end (its fence answers an error, the kernel's log has a page fault since it was submitted, or it is two
+        seconds old). A job whose fence answers an error is classed by the errno: ETIME is a hang, ENODATA a soft recovery, ECANCELED a victim of a reset. After a
+        reset the descriptor, its VM and its maps are the same and the context is a new one; the card is started again only for video memory lost, a submit
+        answered ECANCELED or ENODEV, and never while a reset is under way. The present is compositor_gpu_present on a headless 64 by 4 scanout held by a written
+        map, drawn by the card when the job finishes.
 */
 static void gpu_late_rows(void)
 {
@@ -224666,16 +224674,23 @@ static void gpu_late_rows(void)
         int kept_damage[4];
         unsigned int *kept_scanout = compositor.scanout;
         unsigned long kept_pitch = compositor.scanout_pitch, kept_bytes = compositor.scanout_bytes;
+        long buffer = system_call_6(syscall(mmap), 0, 4 << 20, 3, 0x22, (positive)-1, 0); // the card's buffer: memory gpu_stop may give back, as it does a card's
         positive base = GPU_DATA + 65536, ops_at = base, bins_at = base + 4096, d_at = base + 8192, now;
-        unsigned int address_to ops = (unsigned int address_to)((p8 address_to)gpu_late_buffer + ops_at);
+        unsigned int address_to ops;
         unsigned int q[8] = {0, 0, 0, 64, 4, 0xff336699u, 0, 0};
         struct compositor_frame f;
         int drew;
 
+        if (buffer < 0 && buffer > -4096)
+        {
+                check("gpu late: the fake card's buffer is made", false);
+                return;
+        }
+        ops = (unsigned int address_to)((p8 address_to)buffer + ops_at);
         memory_copy(kept_gpu, &gpu, sizeof(gpu)), memory_copy(kept_state, &compositor_gpu_state, sizeof(compositor_gpu_state));
         memory_copy(kept_gscene, &compositor_gscene, sizeof(compositor_gscene)), memory_copy(kept_map, &gpu_maps[0], sizeof(gpu_maps[0]));
         memory_copy(kept_damage, compositor.damage[0], sizeof(kept_damage));
-        gpu.fd = -1, gpu.ctx = 1, gpu.at = (unsigned int address_to)gpu_late_buffer, gpu.size = sizeof(gpu_late_buffer), gpu.imports = 0;
+        gpu.fd = -1, gpu.ctx = 1, gpu.at = (unsigned int address_to)buffer, gpu.size = 4 << 20, gpu.imports = 0;
         gpu_fake_card = 1, gpu_tick = 100, gpu_map_count = 1;
         gpu_maps[0].from = (positive)gpu_late_screen, gpu_maps[0].to = (positive)gpu_late_screen + sizeof(gpu_late_screen), gpu_maps[0].va = GPU_VA_MAPS;
         gpu_maps[0].bytes = sizeof(gpu_late_screen), gpu_maps[0].handle = 7, gpu_maps[0].used = gpu_tick, gpu_maps[0].written = 1, gpu_maps[0].dma = 0, gpu_maps[0].handed = 0;
@@ -224710,7 +224725,7 @@ static void gpu_late_rows(void)
         check("gpu late: a late job that finishes costs nothing, and the card draws the next present", drew == 1 && !gpu.pending && !gpu_owed && compositor_gpu_state.cool_until == 0 &&
               compositor_gpu_state.failures == 0 && compositor_gpu_state.hung_at == 0);
 
-        // 4. A late job two seconds old and still running takes the hang path: the card cools and is to start again, the present is the processor's.
+        // 4. A late job two seconds old and still running takes the hang path: the card cools, the present is the processor's. The card is not started again.
         gpu_late_reset();
         gpu_fake_idle = 0, gpu_fake_busy = 1;
         compositor_gpu_present(&f, 0);
@@ -224721,21 +224736,22 @@ static void gpu_late_rows(void)
         now = clock_monotonic_nanoseconds();
         gpu_job_began = now - GPU_HANG_NS; // and now it is two seconds old
         drew = compositor_gpu_present(&f, 0);
-        check("gpu late: a late job two seconds old and still running takes the hang path (cool-down, restart due, the hang counted)", !drew && gpu_end == GPU_END_HUNG &&
-              gpu_last_error == 62 && compositor_gpu_state.cool_until > now && compositor_gpu_state.restart_due && compositor_gpu_state.hung_at != 0 &&
-              compositor_gpu_state.cool_steps == 1 && !compositor_gpu_state.dead);
-        check("gpu late: the hang is said once (the job's end is no longer owed)", !gpu_owed && gpu.pending);
+        check("gpu late: a late job two seconds old and still running takes the hang path (cool-down, the hang counted)", !drew && gpu_end == GPU_END_HUNG &&
+              gpu_last_error == 62 && compositor_gpu_state.cool_until > now && compositor_gpu_state.hung_at != 0 && compositor_gpu_state.cool_steps == 1 &&
+              !compositor_gpu_state.dead);
+        check("gpu late: the hang is said once (the job's end is no longer owed), and the card is not to be started again for it", !gpu_owed && gpu.pending &&
+              !compositor_gpu_state.restart_due);
 
         // 5. A late job whose fence then answers an error is a hang, at its first look.
         gpu_late_reset();
         gpu_fake_idle = 0, gpu_fake_busy = 1;
         compositor_gpu_present(&f, 0);
         check("gpu late: before its fence answers an error the late job is nothing", gpu.pending && compositor_gpu_state.cool_until == 0);
-        gpu_fake_busy = 0, gpu_fake_errno = 1;
+        gpu_fake_busy = 0, gpu_fake_errno = 62, gpu_fake_errno_left = 1;
         now = clock_monotonic_nanoseconds();
         drew = compositor_gpu_present(&f, 0);
-        check("gpu late: a late job whose fence answers an error takes the hang path", !drew && gpu_end == GPU_END_WAIT && compositor_gpu_state.cool_until > now &&
-              compositor_gpu_state.hung_at != 0 && compositor_gpu_state.restart_due);
+        check("gpu late: a late job whose fence answers ETIME takes the hang path", !drew && gpu_end == GPU_END_HUNG && gpu_last_error == 62 &&
+              compositor_gpu_state.cool_until > now && compositor_gpu_state.hung_at != 0);
 
         // 6. A page fault in the kernel's log since the late job was submitted is a hang, at the next look at the log.
         gpu_late_reset();
@@ -224750,14 +224766,135 @@ static void gpu_late_rows(void)
         check("gpu late: a page fault in the kernel's log since the late job was submitted takes the hang path", !drew && gpu_end == GPU_END_HUNG &&
               compositor_gpu_state.cool_until > now && compositor_gpu_state.hung_at != 0 && gpu_text_has(gpu_fault, "card faulted reading 0x2000000100"));
 
+        // 7. A wait answered ECANCELED: the job was ended by a reset that was not its own (the context was reset under it). The present is the processor's and nothing is
+        // cooled or counted; the next present finds the job over, gives the jobs after it a context of their own beside the same descriptor, VM and maps, and draws.
+        {
+                unsigned int was, epoch, recovered, made, freed, maps;
+                int fd;
+
+                gpu_late_reset();
+                was = gpu.ctx, epoch = gpu_epoch, recovered = gpu_recovered, made = gpu_fake_ctx_made, freed = gpu_fake_ctx_freed, maps = gpu_map_count, fd = gpu.fd;
+                gpu_fake_flags = GPU_CTX_RESET, gpu_fake_errno = 125, gpu_fake_errno_left = 2; // the job's wait, and the look after it
+                drew = compositor_gpu_present(&f, 0);
+                check("gpu reset: a wait answered ECANCELED is a victim of a reset, its errno kept, and the job is pending", !drew && gpu_end == GPU_END_VICTIM &&
+                      gpu_last_error == 125 && gpu.pending);
+                check("gpu reset: a victim costs the card nothing: no cool-down, no failure counted, no restart due, not given up", compositor_gpu_state.cool_until == 0 &&
+                      compositor_gpu_state.failures == 0 && compositor_gpu_state.hung_at == 0 && !compositor_gpu_state.restart_due && !compositor_gpu_state.dead && !gpu_lost);
+                drew = compositor_gpu_present(&f, 0);
+                check("gpu reset: the next present finds the job over, a new context made and the old one let go of, and the card draws", drew == 1 && !gpu.pending &&
+                      gpu.ctx != was && gpu_fake_ctx_made == made + 1 && gpu_fake_ctx_freed == freed + 1);
+                check("gpu reset: an ECANCELED wait does not restart the card: the descriptor, its epoch, the restarts and the maps are the same",
+                      gpu.fd == fd && gpu_epoch == epoch && gpu_recovered == recovered && gpu_map_count == maps && !gpu_lost);
+        }
+
+        // 8. A wait answered ETIME (the guilty job of a hang): the hang path (a cool-down, the hang counted), and when it is over the card draws on a new context. The card
+        // is not started again for it: a ring reset leaves the VM as it was.
+        {
+                unsigned int was, epoch, recovered, made, maps;
+
+                gpu_late_reset();
+                was = gpu.ctx, epoch = gpu_epoch, recovered = gpu_recovered, made = gpu_fake_ctx_made, maps = gpu_map_count;
+                gpu_fake_flags = GPU_CTX_RESET | GPU_CTX_GUILTY, gpu_fake_errno = 62, gpu_fake_errno_left = 2;
+                now = clock_monotonic_nanoseconds();
+                drew = compositor_gpu_present(&f, 0);
+                check("gpu reset: a wait answered ETIME is a hang: the processor draws and the card cools, with no restart due", !drew && gpu_end == GPU_END_HUNG &&
+                      compositor_gpu_state.cool_until > now && compositor_gpu_state.hung_at != 0 && !compositor_gpu_state.restart_due);
+                compositor_gpu_state.cool_until = 1; // the cool-down is over
+                drew = compositor_gpu_present(&f, 0);
+                check("gpu reset: when it is over the card draws on a new context, and was not started again (same descriptor, epoch, restarts, maps)", drew == 1 &&
+                      gpu.ctx != was && gpu_fake_ctx_made == made + 1 && gpu_epoch == epoch && gpu_recovered == recovered && gpu_map_count == maps);
+        }
+
+        // 9. A wait answered ENODATA (the ring was soft-recovered, nothing was reset): counted as a hang, and the context is kept when the card says no reset touched it.
+        {
+                unsigned int was, made;
+
+                gpu_late_reset();
+                was = gpu.ctx, made = gpu_fake_ctx_made;
+                gpu_fake_flags = 0, gpu_fake_errno = 61, gpu_fake_errno_left = 2;
+                now = clock_monotonic_nanoseconds();
+                drew = compositor_gpu_present(&f, 0);
+                check("gpu reset: a wait answered ENODATA is a soft recovery, counted as a hang", !drew && gpu_end == GPU_END_SOFT && gpu_last_error == 61 &&
+                      compositor_gpu_state.cool_until > now && compositor_gpu_state.hung_at != 0);
+                compositor_gpu_state.cool_until = 1;
+                drew = compositor_gpu_present(&f, 0);
+                check("gpu reset: no reset touched its context, so the context is kept, and the job is over", drew == 1 && !gpu.pending && gpu.ctx == was && gpu_fake_ctx_made == made);
+        }
+
+        // 10. A context whose video memory is lost: counted, the job is over with no new context, and the card is lost (to be started again, descriptor and all), so the
+        // present is the processor's and the card is not given a job.
+        {
+                unsigned int was, made, lost;
+
+                gpu_late_reset();
+                was = gpu.ctx, made = gpu_fake_ctx_made, lost = gpu_vram_lost;
+                gpu_fake_flags = GPU_CTX_RESET | GPU_CTX_VRAMLOST, gpu_fake_errno = 125, gpu_fake_errno_left = 2;
+                compositor_gpu_present(&f, 0);
+                drew = compositor_gpu_present(&f, 0);
+                check("gpu reset: a context found with its video memory lost is counted, and the card is lost", gpu_vram_lost == lost + 1 && gpu_lost && !gpu.pending);
+                check("gpu reset: and no context is made for it (the card is to be started again), and that present is the processor's", !drew && gpu.ctx == was &&
+                      gpu_fake_ctx_made == made && compositor_gpu_held());
+                gpu_lost = 0;
+        }
+
+        // 11. A context is not made in a reset still under way, and the card is not started again in one: QUERY_STATE2 says the reset is in progress and the request waits
+        // for it to be over.
+        {
+                unsigned int was, made, epoch, recovered;
+
+                gpu_late_reset();
+                was = gpu.ctx, made = gpu_fake_ctx_made;
+                gpu_fake_flags = GPU_CTX_RESET | GPU_CTX_IN_PROGRESS, gpu_fake_errno = 125, gpu_fake_errno_left = 3;
+                gpu_scene(ops_at, 1, bins_at, d_at, 64, 64, 4, 0, 0, 64, 4);
+                check("gpu reset: a job ended in a reset still under way is not over: no context is made in it", gpu.pending && !gpu_idle() && gpu.pending && gpu.ctx == was &&
+                      gpu_fake_ctx_made == made);
+                gpu_fake_flags = GPU_CTX_RESET;
+                check("gpu reset: once the reset is over the job is over and the context is a new one", gpu_idle() && !gpu.pending && gpu.ctx != was && gpu_fake_ctx_made == made + 1);
+                gpu_late_reset();
+                epoch = gpu_epoch, recovered = gpu_recovered;
+                gpu_lost = 1, gpu_fake_flags = GPU_CTX_VRAMLOST | GPU_CTX_IN_PROGRESS;
+                compositor_gpu_lost_check();
+                check("gpu reset: a card that lost its state is not started again while a reset is under way (asked again at the next present)", gpu_lost && gpu_epoch == epoch &&
+                      gpu_recovered == recovered);
+                compositor_gpu_state.restart_due = 1;
+                compositor_gpu_restart_check();
+                check("gpu reset: nor is a restart that is due (it stays due)", compositor_gpu_state.restart_due && gpu_epoch == epoch && gpu_recovered == recovered);
+                compositor_gpu_state.restart_due = 0, gpu_lost = 0;
+        }
+
+        // 12. A late job whose end is a reset's victim: no cool-down, a new context, and the card draws the present that found it.
+        {
+                unsigned int was, made;
+
+                gpu_late_reset();
+                gpu_fake_idle = 0, gpu_fake_busy = 1;
+                compositor_gpu_present(&f, 0);
+                was = gpu.ctx, made = gpu_fake_ctx_made;
+                gpu_fake_busy = 0, gpu_fake_idle = 1, gpu_fake_flags = GPU_CTX_RESET, gpu_fake_errno = 125, gpu_fake_errno_left = 1;
+                drew = compositor_gpu_present(&f, 0);
+                check("gpu reset: a late job whose end is a victim's costs no cool-down, gets a new context, and the card draws the present", drew == 1 &&
+                      compositor_gpu_state.cool_until == 0 && compositor_gpu_state.hung_at == 0 && gpu.ctx != was && gpu_fake_ctx_made == made + 1 && !gpu.pending);
+        }
+
+        // 13. What a refused submit says of the card: ECANCELED and ENODEV are a lost card (it is started again), EINVAL is the job's own refusal and not.
         gpu_late_reset();
-        gpu_fake_card = 0, gpu_fake_idle = 0, gpu_fake_busy = 0;
+        gpu_fake_submit = 22;
+        check("gpu reset: a submit answered EINVAL is a refusal of the job, not a lost card", !gpu_scene(ops_at, 1, bins_at, d_at, 64, 64, 4, 0, 0, 64, 4) && gpu_last_error == 22 &&
+              !gpu_lost);
+        gpu_fake_submit = 19;
+        check("gpu reset: a submit answered ENODEV is a lost card", !gpu_scene(ops_at, 1, bins_at, d_at, 64, 64, 4, 0, 0, 64, 4) && gpu_last_error == 19 && gpu_lost);
+        gpu_lost = 0, gpu_fake_submit = 125;
+        check("gpu reset: a submit answered ECANCELED is a lost card", !gpu_scene(ops_at, 1, bins_at, d_at, 64, 64, 4, 0, 0, 64, 4) && gpu_last_error == 125 && gpu_lost);
+
+        gpu_late_reset();
+        gpu_fake_card = 0, gpu_fake_idle = 0, gpu_fake_busy = 0, gpu_fake_ctx = 0, gpu_fake_flags = 0, gpu_lost = 0;
         memory_copy(&gpu, kept_gpu, sizeof(gpu)), memory_copy(&compositor_gpu_state, kept_state, sizeof(compositor_gpu_state));
         memory_copy(&compositor_gscene, kept_gscene, sizeof(compositor_gscene)), memory_copy(&gpu_maps[0], kept_map, sizeof(gpu_maps[0]));
         memory_copy(compositor.damage[0], kept_damage, sizeof(kept_damage));
         gpu_map_count = kept_count, gpu_tick = kept_tick, gpu_fault[0] = 0;
         compositor.card = kept_card, compositor_gpu = kept_gpu_on, compositor.width = kept_width, compositor.height = kept_height, compositor.damages = kept_damages;
         compositor.scanout = kept_scanout, compositor.scanout_pitch = kept_pitch, compositor.scanout_bytes = kept_bytes;
+        system_call_2(syscall(munmap), (positive)buffer, 4 << 20);
 }
 
 // A flip the card has not completed is waited for (compositor_flip_wait), to a deadline of COMPOSITOR_FLIP_PERIODS periods after it was asked: a present tried against
@@ -226315,33 +226452,34 @@ b32 main(void)
                         check("gpu pending: the new context runs a scene", gpu_scene(ops_at, 1, bins_at, pic_at, PP, 64, 4, 0, 0, 64, 4) && pic[0] == 0xff336699u);
                 }
                 // A hang (a job two seconds old and still running; the fake fence says running, and the job's age is set back) is the processor's present, and the card
-                // is given up for two seconds: the presents in them are the processor's, and when the cool-down is over the card is started again once with no maps
-                // (gpu_recover), and the next present draws. A second hang within a minute gives the card up for the session: the processor's presents from then on,
-                // and canvas gpu turned off and on does not bring it back (compositor_gpu_settings). A job that is only late is the processor's present and no more.
+                // is given up for two seconds: the presents in them are the processor's, and when the cool-down is over the card draws again on a new context, beside the
+                // same descriptor and maps (a ring reset leaves the VM as it was: the card is not started again). A second hang within a minute gives the card up for the
+                // session: the processor's presents from then on, and canvas gpu turned off and on does not bring it back (compositor_gpu_settings). A job that is only
+                // late is the processor's present and no more.
                 {
-                        unsigned int recovered = gpu_recovered;
+                        unsigned int recovered = gpu_recovered, epoch = gpu_epoch, was = gpu.ctx, maps = gpu_map_count;
                         int cooling, drew;
 
                         gpu_fake_busy = 1, gpu_patient = 0;
                         check("gpu hang: a job still running at the late cap is the processor's present, held as pending, with no cool-down",
                               !compositor_gpu_present(&f, 1) && gpu.pending && compositor_gpu_state.cool_until == 0 && !compositor_gpu_state.restart_due);
                         gpu_job_began = clock_monotonic_nanoseconds() - GPU_HANG_NS;
-                        check("gpu hang: a hang is the processor's present, and cools the card for two seconds to start again with no maps",
-                              !compositor_gpu_present(&f, 1) && compositor_gpu_state.cool_until > clock_monotonic_nanoseconds() && compositor_gpu_state.restart_due &&
+                        check("gpu hang: a hang is the processor's present, and cools the card for two seconds (no restart is due: the VM is as it was)",
+                              !compositor_gpu_present(&f, 1) && compositor_gpu_state.cool_until > clock_monotonic_nanoseconds() && !compositor_gpu_state.restart_due &&
                               compositor_gpu_state.failures == 0 && !compositor_gpu_state.dead);
                         gpu_fake_busy = 0, gpu_patient = 1;
                         for (positive began = clock_monotonic_nanoseconds(); !gpu_idle() && clock_monotonic_nanoseconds() - began < 1000000000ull;)
                                 ; // the real job the fake said was running is over before a made-up one is put in its place (on a loaded box it may not be)
                         gpu.pending = 1ull << 40;
-                        gpu_idle(); // the hung job is over (a new context: the card reset)
+                        gpu_idle(); // the hung job is over (a new context: the ring was reset)
                         cooling = !compositor_gpu_present(&f, 1);
                         check("gpu hang: while it cools, the present is the processor's and the card is not started", cooling && gpu_recovered == recovered);
                         compositor_gpu_state.cool_until = 1; // the cool-down is over
                         for (positive began = clock_monotonic_nanoseconds(); !gpu_idle() && clock_monotonic_nanoseconds() - began < 1000000000ull;)
                                 ; // the last hung job is over (the wait is answered at once only once it is)
                         drew = compositor_gpu_present(&f, 1) == 1;
-                        check("gpu hang: when the cool-down is over the card starts again once, with no maps, and draws", drew && gpu_recovered == recovered + 1 &&
-                              !compositor_gpu_state.restart_due);
+                        check("gpu hang: when the cool-down is over the card draws on a new context, and was not started again (same descriptor, restarts, maps)", drew &&
+                              gpu_recovered == recovered && gpu_epoch == epoch && gpu.ctx != was && gpu_map_count >= maps && !compositor_gpu_state.restart_due);
                         gpu_fake_busy = 1, gpu_patient = 0;
                         compositor_gpu_present(&f, 1); // late
                         gpu_job_began = clock_monotonic_nanoseconds() - GPU_HANG_NS;

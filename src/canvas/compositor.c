@@ -7823,9 +7823,13 @@ static int compositor_gpu_up(void)
 
 // The card lost its state: started again (gpu.c's gpu_recover). Everything the compositor kept of the card's addresses is forgotten with it: the scanout's
 // import and the turned screens' maps (their addresses are the old maps'). A card that does not start again is given up for now (dead, no card: the late
-// probe starts it again when it is due). The failures of a present are counted by the caller, so repeated losses cool the card down as hangs do.
-static void compositor_gpu_recover(void)
+// probe starts it again when it is due). The failures of a present are counted by the caller, so repeated losses cool the card down as hangs do. Never while a reset is
+// under way on the card (false: asked again at the next present, the flag that asked for it stays): the new descriptor's context would be born reset. It is for a
+// card that lost its video memory, a submit answered ECANCELED or ENODEV, or a machine that slept; a ring reset leaves the VM as it was and only needs a new context.
+static b32 compositor_gpu_recover(void)
 {
+        if (gpu_reset_busy())
+                return false;
         compositor_gpu_state.out = 0, compositor_gpu_state.out_key = 0;
         compositor_gpu_state.cache[0] = compositor_gpu_state.cache[1] = compositor_gpu_state.cache_key[0] = compositor_gpu_state.cache_key[1] = 0;
         memory_zero(compositor_gpu_state.turn_va, sizeof(compositor_gpu_state.turn_va));
@@ -7834,10 +7838,11 @@ static void compositor_gpu_recover(void)
         {
                 compositor_gpu_state.up = 0, compositor_gpu_state.dead = 1, compositor_gpu_state.dead_why = COMPOSITOR_GPU_WHY_NO_CARD;
                 compositor_gpu_requirements();
-                return;
+                return true;
         }
         compositor_gpu_layout();
         compositor_gpu_requirements();
+        return true;
 }
 
 // A submit said the card lost its state (gpu_lost): started again before anything is drawn on it, so the present that found it draws on the processor
@@ -7859,11 +7864,13 @@ static int compositor_gpu_held(void)
         A job of the card that failed (gpu_end says how, gpu_last_error why, as this call's answer). A late job (GPU_END_LATE: not done in a tick) has not
         failed: the processor draws this frame, the job stays pending (gpu_idle holds the buffer, and every present after is the processor's while it runs),
         and nothing is cooled or counted. It becomes a hang only by its end (compositor_gpu_late_check): its fence answers an error, a page fault is in the
-        kernel's log, or it is two seconds old. A hang (HUNG: the ring did not finish the job in two seconds; WAIT: the wait itself failed) is the card's one
-        lesson, not a run of refusals: the processor draws for two seconds, and when the cool-down is over the card is
-        started again with a clean table of maps (gpu_recover lets every map go: a present no longer names the addresses the hang read). A second hang within
-        a minute gives the card up for the session, the processor draws until it ends, and the board says so. Any other refused job counts as it always did:
-        three in a row cool the card down, each cool-down longer.
+        kernel's log, or it is two seconds old. A victim of a reset (GPU_END_VICTIM: ECANCELED, the context was reset under the job) is no failure of the
+        card's either: the processor draws this frame, and gpu_idle gives the jobs after it a context of their own. A hang (HUNG: ETIME or two seconds old; SOFT:
+        the ring was soft-recovered, ENODATA; WAIT: the wait itself failed) is the card's one lesson, not a run of refusals: the processor draws for two seconds.
+        The card is not started again: a ring reset leaves the VM and the maps as they were, and the job's end gives the jobs after it a new context (gpu_idle's
+        gpu_job_over); only a card that lost its video memory, or a submit answered ECANCELED or ENODEV, is (gpu_lost, compositor_gpu_recover). A second hang
+        within a minute gives the card up for the session, the processor draws until it ends, and the board says so. Any other refused job counts as it always
+        did: three in a row cool the card down, each cool-down longer.
 */
 #define COMPOSITOR_GPU_HUNG_COOL 2000000000ull
 #define COMPOSITOR_GPU_HUNG_WINDOW 60000000000ull
@@ -7871,9 +7878,9 @@ static void compositor_gpu_job_failed(void)
 {
         b64 now = clock_monotonic_nanoseconds();
 
-        if (gpu_end == GPU_END_LATE)
+        if (gpu_end == GPU_END_LATE || gpu_end == GPU_END_VICTIM)
                 return;
-        if (gpu_end != GPU_END_HUNG && gpu_end != GPU_END_WAIT)
+        if (gpu_end != GPU_END_HUNG && gpu_end != GPU_END_SOFT && gpu_end != GPU_END_WAIT)
         {
                 if (++compositor_gpu_state.failures >= 3)
                 {
@@ -7896,8 +7903,7 @@ static void compositor_gpu_job_failed(void)
         compositor_gpu_state.hung_at = now;
         compositor_gpu_state.cool_until = now + COMPOSITOR_GPU_HUNG_COOL;
         compositor_gpu_state.cool_steps++;
-        compositor_gpu_state.restart_due = 1; // started again when the cool-down is over, with no maps (gpu_recover)
-        string_format(log, "compositor: the GPU hung (%s): the processor draws for two seconds, then the card starts again with no maps\n", gpu_fault);
+        string_format(log, "compositor: the GPU hung (%s): the processor draws for two seconds, then the card is tried again with a new context\n", gpu_fault);
         log_flush();
 }
 
@@ -8178,6 +8184,8 @@ static enum compositor_gpu_why compositor_gpu_draw(const struct compositor_frame
                 return compositor_gpu_state.dead_why;
         if (!gpu_idle()) // a job given up on may still read the buffer: no record is written into it until it is done
                 return COMPOSITOR_GPU_WHY_BUSY;
+        if (gpu_lost) // the card lost its state: a reset still under way kept compositor_gpu_lost_check from starting it again, or gpu_idle has just found the context's video
+                return COMPOSITOR_GPU_WHY_BUSY; // memory lost; no job is given to a lost context, and the next present asks again
         // A present is a tick of the maps' (gpu_trim) whether the GPU draws it or not: a run of presents the processor draws (a window landing, scaled) made
         // maps of the pictures and let none go, and once all were held the GPU drew nothing again.
         gpu_trim();
@@ -8383,11 +8391,11 @@ static void compositor_gpu_restart_check(void)
         if (!compositor_gpu_state.restart_due || !compositor_gpu_state.up || compositor_gpu_state.dead)
                 return;
         if (compositor_gpu_state.cool_until && clock_monotonic_nanoseconds() < compositor_gpu_state.cool_until)
-                return; // after a hang the card is started again when its cool-down is over (compositor_gpu_job_failed)
+                return; // a restart due waits for a cool-down to be over
         if (!gpu_idle())
                 return; // a job given up on may still be on the card: a new context is not started on its queue until it is over
-        compositor_gpu_state.restart_due = 0;
-        compositor_gpu_recover();
+        if (compositor_gpu_recover())
+                compositor_gpu_state.restart_due = 0; // not while a reset is under way: the next present asks again
 }
 
 // The late probe's deadline for the loop: 0 when there is nothing to look for (canvas gpu off, a card up, a card that drew its self-test wrong), else when

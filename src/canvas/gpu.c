@@ -463,7 +463,10 @@ typedef char gpu_kernels_fit[sizeof(gpu_k_copy) + sizeof(gpu_k_fill) + sizeof(gp
 
 #define gpu_io(dir, n, size, a) (system_control(gpu.fd, GPU_IO(dir, n, size), a) == 0)
 #ifndef GPU_WAIT_CS
-#define GPU_WAIT_CS(wait) gpu_io(3u, 9, 32, wait) // a check puts a fake fence here
+#define GPU_WAIT_CS(wait) gpu_call(3u, 9, 32, wait) // 0 when the kernel answered (wait[0] 0: the job is done, else it runs), else its errno; a check puts a fake fence here
+#endif
+#ifndef GPU_CTX_FAKE
+#define GPU_CTX_FAKE(op, id, answer, error) // a check's fake card answers the context calls here: op 1 makes a context (answer its id), 2 lets one go, 4 asks its state (answer its flags)
 #endif
 
 // The card must draw what it should before anything is trusted to it: families of the ISA the kernels are in (RDNA2, gfx10.3: Van Gogh 144, Yellow Carp 146, Raphael 149,
@@ -491,19 +494,25 @@ enum gpu_req
 static struct { unsigned int first, error, mask, mode, owner, family, device, route, route_error, pick; char driver[8], node[20], bus[32]; } gpu_req;
 static char gpu_display[32]; // the display card's bus (set by the compositor before the start: "" for a headless one, or one the kernel does not name)
 #define GPU_NODES 8
-static unsigned int gpu_last_error; // the last job's refusal: the submit's errno, 62 (ETIME) for one that hung (two seconds old, not done), 5 for a wait that failed
+static unsigned int gpu_last_error; // the last job's refusal: the submit's errno, or its wait's (62 ETIME: hung, also a job two seconds old and not done; 61 ENODATA; 125 ECANCELED)
 // How the last job came to be given up on (gpu_end; gpu_last_error is its errno). LATE: the wait's cap (a tick) passed with the job running: the job is only slow,
-// it stays pending (gpu_idle holds the buffer) and the frame is drawn some other way, with no cool-down. HUNG: two seconds old and not done, or the kernel's log has
-// a page fault since it was submitted. WAIT: the wait itself failed. A refused submit has none. gpu_late_end says a late job's end when it comes, once.
+// it stays pending (gpu_idle holds the buffer) and the frame is drawn some other way, with no cool-down. HUNG: the fence says ETIME (the job was the guilty one of
+// a reset), or it is two seconds old and not done, or the kernel's log has a page fault since it was submitted. SOFT: ENODATA, the ring was soft-recovered (the job's
+// waves were killed, nothing was reset). VICTIM: ECANCELED, the job was ended by a reset that was not its own (the context was reset under it). WAIT: the wait
+// failed in another way. A refused submit has none. gpu_late_end says a late job's end when it comes, once.
 enum gpu_end
 {
         GPU_END_NONE,
         GPU_END_LATE,
         GPU_END_HUNG,
+        GPU_END_SOFT,
+        GPU_END_VICTIM,
         GPU_END_WAIT
 };
 static enum gpu_end gpu_end;   // the last call's
 static enum gpu_end gpu_found; // the end of a late job that gpu_idle came on after the fact, until gpu_late_end has said it
+static unsigned int gpu_found_error; // and its errno
+static unsigned int gpu_vram_lost;   // the contexts found with their video memory lost (QUERY_STATE2): the card is started again for each (gpu_recover)
 static b32 gpu_owed;           // a late job is pending and its end is not yet said to the caller
 static positive gpu_fault_poll; // when the kernel's log is next looked at for a page fault of the late job (monotonic ns)
 static b32 gpu_patient;        // the self-test waits the hang's two seconds for its job, not a tick: a card just opened is slow to its first
@@ -653,7 +662,7 @@ static void gpu_stop(void)
                 system_call_2(syscall(munmap), (positive)gpu.at, gpu.size);
         if (gpu.fd >= 0)
                 system_close(gpu.fd);
-        gpu.fd = -1, gpu.at = 0, gpu.size = 0, gpu.ctx = 0, gpu.handle = 0, gpu.imports = 0, gpu.pending = 0, gpu_owed = 0, gpu_found = GPU_END_NONE;
+        gpu.fd = -1, gpu.at = 0, gpu.size = 0, gpu.ctx = 0, gpu.handle = 0, gpu.imports = 0, gpu.pending = 0, gpu_owed = 0, gpu_found = GPU_END_NONE, gpu_found_error = 0;
         gpu_epoch++;
 }
 
@@ -1302,34 +1311,91 @@ static void gpu_release_import(positive at)
 struct gpu_args { positive s, d, g; unsigned int sp, dp, gp, w, op, v, x0, y0, rows, pad; positive tab; };
 #define GPU_ARGS ((struct gpu_args address_to)(gpu.at + 128))
 
+// A request on the compute context (the ioctl AMDGPU_CTX): op 1 makes one, 2 lets id go, 4 (AMDGPU_CTX_OP_QUERY_STATE2) asks the state of id. 0 when the kernel did it,
+// else its errno; answer is the new context's id, or the state's flags.
+static unsigned int gpu_ctx_call(unsigned int op, unsigned int id, positive *answer)
+{
+        p64 request[2] = {op, id}; // op and flags 0, then the context's id and priority 0 (union drm_amdgpu_ctx's in); out is the id, or the state's flags in its first 8 bytes
+        unsigned int error = gpu_call(3u, 2, 16, request);
+
+        *answer = request[0];
+        GPU_CTX_FAKE(op, id, answer, error);
+        return error;
+}
+
+// What AMDGPU_CTX_OP_QUERY_STATE2 says of a context: a reset has happened since it was made, its video memory was lost, a job of it was the guilty one of a hang, and a
+// reset is under way on the card now. ~0 for a kernel that would not say.
+#define GPU_CTX_RESET 1ull
+#define GPU_CTX_VRAMLOST 2ull
+#define GPU_CTX_GUILTY 4ull
+#define GPU_CTX_IN_PROGRESS 0x20ull
+static positive gpu_ctx_state(void)
+{
+        positive flags;
+
+        return gpu_ctx_call(4, gpu.ctx, &flags) ? ~0ull : flags;
+}
+
+// Whether a reset is under way on the card: nothing is started again, and no context made, until it is over (a context made in it is born reset, and every job
+// submitted to it is answered ECANCELED).
+static b32 gpu_reset_busy(void)
+{
+        positive flags = gpu_ctx_state();
+
+        return flags != ~0ull && (flags & GPU_CTX_IN_PROGRESS) != 0;
+}
+
+// How a wait's errno classes the job it ended: ETIME, the guilty job of a hang; ENODATA, a soft recovery; ECANCELED, a victim of a reset; any other, a wait that failed.
+static enum gpu_end gpu_end_of(unsigned int error)
+{
+        return error == 62 ? GPU_END_HUNG : error == 61 ? GPU_END_SOFT : error == 125 ? GPU_END_VICTIM : GPU_END_WAIT;
+}
+
+// The job in gpu.pending ended in an error (its fence answered e): over, and the context looked at. A late job's end is kept for gpu_late_end to say. A reset still under
+// way is waited out (false: asked again at the next look). Video memory lost is counted and the card is lost (gpu_lost: the caller starts it again, descriptor and all).
+// Any other reset leaves the VM as it was, so only the context is replaced, beside the same descriptor and maps; a soft recovery reset nothing and keeps the context.
+static b32 gpu_job_over(unsigned int e)
+{
+        positive flags = gpu_ctx_state(), made;
+        b32 known = flags != ~0ull;
+
+        if (gpu_owed)
+                gpu_found = gpu_end_of(e), gpu_found_error = e, gpu_owed = 0;
+        if (known && (flags & GPU_CTX_IN_PROGRESS))
+                return false;
+        if (known && (flags & GPU_CTX_VRAMLOST))
+                return gpu_vram_lost++, gpu_lost = 1, true;
+        if (known && gpu_end_of(e) == GPU_END_SOFT && !(flags & (GPU_CTX_RESET | GPU_CTX_GUILTY)))
+                return true;
+        if (gpu_ctx_call(1, 0, &made))
+                return false;
+        gpu_ctx_call(2, gpu.ctx, &flags), gpu.ctx = (unsigned int)made;
+        return true;
+}
+
 /*
         Whether the buffer is the processor's again: no job that was given up on (gpu_run waits a tick for each, GPU_LATE_NS) can still read it. A job not
         seen done is asked after again with a deadline already past; while it may run nothing may write the buffer (its arguments, lists and records would
         change under it: a wave that starts late reads them as they are then), so the compositor draws on the processor. Answered with an error (the job
-        ended by the queue's reset, or the context the reset left guilty), it is over and the jobs after it go to a context of their own; if the job was a
-        late one whose end is still owed, that end is kept for gpu_late_end to say.
+        ended by a reset, or the context the reset left guilty), it is over (gpu_job_over: a context of its own for the jobs after it, unless a reset is still
+        under way or the video memory was lost); if the job was a late one whose end is still owed, that end is kept for gpu_late_end to say.
 */
 static b32 gpu_idle(void)
 {
         p64 wait[4] = {gpu.pending, clock_monotonic_nanoseconds(), 1, (positive)gpu.ctx << 32};
-        unsigned int ctx[4] = {1, 0, 0, 0}, old[4] = {2, 0, gpu.ctx, 0}; // AMDGPU_CTX_OP_ALLOC_CTX, and FREE_CTX of the one before
+        unsigned int e;
 
         if (!gpu.pending)
                 return true;
-        if (GPU_WAIT_CS(wait))
+        e = GPU_WAIT_CS(wait);
+        if (!e || e == 4) // 4, EINTR: no answer, asked again
         {
-                if (wait[0])
+                if (e || wait[0])
                         return false; // still running
                 gpu_owed = 0, gpu_last_job = clock_monotonic_nanoseconds();
         }
-        else
-        {
-                if (gpu_owed)
-                        gpu_found = GPU_END_WAIT, gpu_owed = 0;
-                if (!gpu_io(3u, 2, 16, ctx))
-                        return false;
-                gpu_io(3u, 2, 16, old), gpu.ctx = ctx[0];
-        }
+        else if (!gpu_job_over(e))
+                return false;
         gpu.pending = 0;
         return true;
 }
@@ -1590,7 +1656,8 @@ static void gpu_fault_note(b32 hang)
 
 // The job in gpu.pending waited for, in slices of GPU_SLICE_NS, until it is done or cap has passed since it was submitted (gpu_job_began). True when it is done.
 // Otherwise gpu_end says how it was given up on: LATE (the cap was a tick: the job stays pending and its end is owed, gpu_late_end says it), HUNG (the cap was the
-// hang's two seconds), WAIT (the wait itself failed). A hang or a failed wait is read in the kernel's log at once (gpu_fault) and is the caller's to take.
+// hang's two seconds), or by the errno of its fence (gpu_end_of): HUNG, SOFT, VICTIM, WAIT. All but LATE are read in the kernel's log at once (gpu_fault) and are the
+// caller's to take.
 static b32 gpu_wait_job(positive cap)
 {
         p64 wait[4];
@@ -1598,11 +1665,13 @@ static b32 gpu_wait_job(positive cap)
         for (;;)
         {
                 positive now = clock_monotonic_nanoseconds(), until = gpu_job_began + cap;
+                unsigned int e;
 
                 wait[0] = gpu.pending, wait[1] = until < now + GPU_SLICE_NS ? until : now + GPU_SLICE_NS, wait[2] = 1, wait[3] = (positive)gpu.ctx << 32;
-                if (!GPU_WAIT_CS(wait))
-                        gpu_end = GPU_END_WAIT, gpu_last_error = 5; // EIO: the wait itself failed
-                else if (!wait[0])
+                e = GPU_WAIT_CS(wait);
+                if (e && e != 4) // 4, EINTR: no answer, asked again
+                        gpu_end = gpu_end_of(e), gpu_last_error = e;
+                else if (!e && !wait[0])
                         return true;
                 else if (clock_monotonic_nanoseconds() < until)
                         continue;
@@ -1620,10 +1689,10 @@ static b32 gpu_wait_job(positive cap)
 
 /*
         The end of a job the wait gave up on as late, said once to the caller (the compositor asks at each present): GPU_END_NONE while the job is within bounds,
-        or ended without trouble. The job's end is a bad one when its fence answers an error (gpu_idle comes on it: WAIT), when it is GPU_HANG_NS old and not
-        done (HUNG), or when the kernel's log has a page fault since it was submitted (HUNG; the log is read from GPU_FAULT_FIRST after the job went late, then
-        every GPU_FAULT_EVERY, so a frame does not pay for it). Each of those is read in the kernel's log and said in gpu_fault; gpu_end and gpu_last_error say it
-        as a job that failed in the call would.
+        or ended without trouble. The job's end is a bad one when its fence answers an error (gpu_idle comes on it, gpu_job_over classes it by the errno: HUNG,
+        SOFT, VICTIM, WAIT), when it is GPU_HANG_NS old and not done (HUNG), or when the kernel's log has a page fault since it was submitted (HUNG; the log is
+        read from GPU_FAULT_FIRST after the job went late, then every GPU_FAULT_EVERY, so a frame does not pay for it). Each of those is read in the kernel's log
+        and said in gpu_fault; gpu_end and gpu_last_error say it as a job that failed in the call would.
 */
 static enum gpu_end gpu_late_end(void)
 {
@@ -1653,7 +1722,7 @@ static enum gpu_end gpu_late_end(void)
         over = gpu_found, gpu_found = GPU_END_NONE;
         if (over)
         {
-                gpu_end = over, gpu_last_error = 5, gpu_job_error = 5;
+                gpu_end = over, gpu_last_error = gpu_found_error, gpu_job_error = gpu_found_error;
                 gpu_fault_note(true);
         }
         return over;
@@ -1735,8 +1804,9 @@ static b32 gpu_run_job(void)
                         gpu_last_error = gpu_raw(gpu.fd, GPU_IO(3u, 4, 24), cs);
                 if (gpu_last_error == 0)
                         break;
-                // The card lost the context or its VM (ECANCELED after a reset, ENODEV, EINVAL): nothing this job can do again succeeds: the caller recovers (gpu_recover).
-                if (gpu_last_error == 125 || gpu_last_error == 19 || gpu_last_error == 22)
+                // The card lost the context or its VM (ECANCELED after a reset, ENODEV): nothing this job can do again succeeds: the caller recovers (gpu_recover), once no
+                // reset is under way. Any other refusal is the job's (EINVAL is a bad request, not a lost card).
+                if (gpu_last_error == 125 || gpu_last_error == 19)
                 {
                         gpu_job_error = gpu_last_error, gpu_fault_note(false);
                         gpu_lost = 1;
