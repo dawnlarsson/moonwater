@@ -244,7 +244,7 @@ static monitor_sensor address_to monitor_sensor_add(monitor_hardware address_to 
         memory_fill(sensor, 0, sizeof(*sensor));
         sensor->kind = kind;
         sensor->slow = slow;
-        string_copy_bounded(sensor->label, label, sizeof(sensor->label));
+        string_copy_bounded_3_16(sensor->label, label, sizeof(sensor->label));
         return sensor;
 }
 
