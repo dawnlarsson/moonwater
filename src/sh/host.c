@@ -5244,7 +5244,7 @@ static fn host_canvas_places(struct canvas_control address_to control, int (*pla
 
         for (positive at = 0; at < count; at++)
         {
-                string_copy_bounded((p8 address_to)names[at], (string_address)control->output[at].connector, WINDOWS_OUTPUT_NAME);
+                string_copy_bounded_3_16((p8 address_to)names[at], (string_address)control->output[at].connector, WINDOWS_OUTPUT_NAME);
                 sizes[at][0] = (int)control->output[at].width;
                 sizes[at][1] = (int)control->output[at].height;
                 places[at][0] = places[at][1] = 0;
@@ -10106,7 +10106,7 @@ static fn radio_kernel_said(string_address address, radio_said address_to said)
                 }
                 found = string_find(text, probe);
                 if (found && (found = string_find(found, (string_address) "with error ")))
-                        string_copy_bounded(said->probe, found + 11, sizeof(said->probe));
+                        string_copy_bounded_3_16(said->probe, found + 11, sizeof(said->probe));
         }
         system_close(handle);
 }
@@ -12933,7 +12933,7 @@ static bipolar radio_internet_run(string_address which)
 {
         p8 line[8];
 
-        string_copy_bounded(line, which, sizeof(line));
+        string_copy_bounded_3_16(line, which, sizeof(line));
         string_append_bounded(line, "\n", sizeof(line));
         host_state_ready();
         return host_publish(NET_INTERNET_RUN, line, string_length(line), 0644);
@@ -18968,7 +18968,7 @@ static bool locale_network(p8 address_to into, positive room)
                      LOCALE_ROUTE_GATEWAY))
                 {
                         string_copy_bounded(device, word[0], sizeof(device));
-                        string_copy_bounded(gateway, word[2], sizeof(gateway));
+                        string_copy_bounded_3_16(gateway, word[2], sizeof(gateway));
                         break;
                 }
                 line = next ? next + 1 : null;
