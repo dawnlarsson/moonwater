@@ -350,6 +350,19 @@ menu "Moonwater"
           remapping need from a bowl. The bowls' users are in the group. The
           hardened, locked and server profiles leave this off.
 
+    config MOONWATER_DISK_GATE
+        bool "No drive is read or written until it is unlocked"
+        depends on MOONWATER_CORE
+        default n
+        help
+          kernel.moonwater_disk_gate starts at 1 instead of 0 (kernel/kernel.c,
+          mw_disk_gate_check): the block layer fails every I/O to a whole disk
+          that is not in kernel.moonwater_disk_allow, and so to its partitions,
+          until moonwater device unlock puts it there. A disk that is not
+          unlocked is not scanned for partitions and nothing can mount it. The
+          live profile (kernel/profile/live) turns it on. The file is there
+          whether or not this is: off, a root can still write 1 to it.
+
     config MOONWATER_INPUT_GID
         int "The input group's number, which the input device nodes are owned by"
         depends on MOONWATER_INPUT_GROUP

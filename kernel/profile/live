@@ -1,0 +1,18 @@
+#
+# Live
+#
+# An image to boot a machine from a stick and look at it: no drive in it is
+# read or written until somebody has said it may be. kernel.moonwater_disk_gate
+# is 1 from the first probe (kernel/kernel.c, mw_disk_gate_check): the block
+# layer fails every I/O to a whole disk that moonwater device unlock has not
+# put in kernel.moonwater_disk_allow, and to its partitions with it, so a disk
+# nobody chose is not scanned, has no partitions and cannot be mounted, and
+# init has nothing of the machine's to mount at boot.
+#
+# An installed image leaves this out: its gate stays at 0, a root may still
+# write 1, and no drive of an installed machine is refused. Name this last, as
+# the tiers are, after the rest of the line:
+#
+#   sh build.sh debug_none limbo desktop wifi sec_default serial live
+#
+CONFIG_MOONWATER_DISK_GATE=y
