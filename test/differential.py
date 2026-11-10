@@ -43215,13 +43215,21 @@ static bipolar system_make_directory_exact_at(bipolar d, string_address p, posit
 }
 typedef struct { unsigned short mode; } system_path_identity;
 #define address_of &
-#define SYSTEM_PATH_AT_EMPTY_PATH AT_EMPTY_PATH
+/* lib.util.c's value, Linux's AT_EMPTY_PATH. The host's header may not have
+   the name (Darwin has no such flag), so the shim does not take it from there:
+   an empty name with this flag is the descriptor, which fstat asks for. */
+#define SYSTEM_PATH_AT_EMPTY_PATH 0x1000
 #define SYSTEM_PATH_STATX_TYPE 1
 static bipolar system_path_identity_at(bipolar d, string_address p, positive f, positive r,
                                        system_path_identity *into) {
         struct stat seen;
+        int got;
         (void)r;
-        if (fstatat((int)d, p, &seen, (int)f) < 0) return -errno;
+        if ((f & SYSTEM_PATH_AT_EMPTY_PATH) && p[0] == 0)
+                got = fstat((int)d, &seen);
+        else
+                got = fstatat((int)d, p, &seen, (int)(f & AT_SYMLINK_NOFOLLOW));
+        if (got < 0) return -errno;
         into->mode = (unsigned short)seen.st_mode;
         return 0;
 }
