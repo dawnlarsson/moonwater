@@ -44276,8 +44276,14 @@ static bipolar system_open_at_mode(int at, const p8 *path, int flags, int mode)
 { int fd = openat(at, (const char *)path, flags, mode); return fd < 0 ? -errno_value() : fd; }
 static bipolar system_remove_at(int at, const p8 *path, int flags)
 { return unlinkat(at, (const char *)path, flags); }
+#if defined(__APPLE__)
+/* Darwin has getentropy where Linux has getrandom; the namer's 8 bytes fit. */
+static bipolar system_random_fill(void *into, positive length, positive flags)
+{ (void)flags; return getentropy(into, length) == 0 ? 0 : -5; }
+#else
 static bipolar system_random_fill(void *into, positive length, positive flags)
 { return getrandom(into, length, (unsigned)flags) == (ssize_t)length ? 0 : -5; }
+#endif
 '''.replace("errno_value()", "errno").replace("#include <dirent.h>", "#include <dirent.h>\n#include <errno.h>")
     driver = r'''
 static int count(const char *dir)
