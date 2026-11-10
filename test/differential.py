@@ -46956,6 +46956,9 @@ def harness_moonwater_cli(argv):
                 "usb forget 0627:0001/S1", "usb forget 0627:0001/S2", "usb forget", "usb log", "usb log 5",
                 "usb log 0", "usb log x", "usb log 5 6", "usb apply", "usb apply extra", "usb watch",
                 "usb watch extra", "usb unlock", "usb unlock extra",
+                #       And the drives: with no gate under it each is refused, with the word it was given.
+                "usb unlock sda", "usb unlock /dev/sda", "usb unlock nvme0n1", "usb unlock ../sda", "usb unlock sda extra",
+                "usb block", "usb block sda", "usb block /dev/", "usb allow-boot", "usb allow-boot sda", "usb allow-boot sda extra",
                 #       The verbs of the settings and the input, which had no vector: latency
                 #       reads the kernel's counts (no /dev/spark here), debug maps the
                 #       compositor's table (none here), taskbar and mouse are rows of the
@@ -50662,6 +50665,131 @@ while True:
               "runs unknown",
               repr(said[-500:]))
         session("rm -rf /sys /root/usb.policy /root/usb.log; chmod 600 /run/moonwater/usb.watcher\n")
+
+        # The drive gate: moonwater usb unlock, block and allow-boot against the kernel's two files, which a tmpfs
+        # over /proc/sys makes plain files here, and a /sys of plain files with three disks, a partition and a loop
+        # device. The kernel's half (a bio to a locked disk fails, a partition follows its disk, a disk that goes is
+        # forgotten, a stack meets the gate at the disks under it) is the diskgate lane's, in a guest; this is the
+        # verbs: what they write, in what words, what they refuse and what the log says.
+        probe, _ = session("mount -t tmpfs tmpfs /proc/sys && echo mounted\n")
+        if "mounted" not in probe:
+            print("moonwater cli: the drive gate rows are NOT RUN -- no tmpfs can be mounted over /proc/sys here")
+        else:
+            zeros = "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0"
+            gate_tree = (
+                "rm -rf /sys /root/device.policy /root/device.log /root/device.log.1 /dev/sdb /dev/sdc /dev/sdd\n"
+                ": > /dev/sdb; : > /dev/sdc; : > /dev/sdd; mkdir -p /mnt\n"
+                "mount -t tmpfs tmpfs /proc/sys && mkdir -p /proc/sys/kernel\n"
+                f"allow=/proc/sys/kernel/moonwater_disk_allow; gate=/proc/sys/kernel/moonwater_disk_gate\n"
+                f"echo 1 > $gate; echo '{zeros}' > $allow\n"
+                "pci=/sys/devices/pci0000:00/0000:00:03.0/block; mkdir -p /sys/block /sys/class/block\n"
+                "disk() { mkdir -p $pci/$1/device; echo $2 > $pci/$1/dev; printf '%s\\n' \"$3\" > $pci/$1/device/model; "
+                "printf '%s\\n' \"$4\" > $pci/$1/device/serial; ln -s ../devices/pci0000:00/0000:00:03.0/block/$1 /sys/block/$1; "
+                "ln -s ../../devices/pci0000:00/0000:00:03.0/block/$1 /sys/class/block/$1; }\n"
+                "disk sdb 8:16 'QEMU HARDDISK  ' 'SER 1/x'; disk sdc 8:32 Other S2; disk sdd 8:48 Third S3\n"
+                "mkdir -p $pci/sdb/sdb1; echo 8:17 > $pci/sdb/sdb1/dev; : > $pci/sdb/sdb1/partition; "
+                "ln -s ../../devices/pci0000:00/0000:00:03.0/block/sdb/sdb1 /sys/class/block/sdb1\n"
+                "mkdir -p /sys/devices/virtual/block/loop0; echo 7:0 > /sys/devices/virtual/block/loop0/dev; "
+                "ln -s ../devices/virtual/block/loop0 /sys/block/loop0; "
+                "ln -s ../../devices/virtual/block/loop0 /sys/class/block/loop0\n")
+            # The kernel's list as the verbs write it: sdb is 8:16, sdc 8:32 and sdd 8:48, major << 20 | minor.
+            sdb, sdc, sdd = (8 << 20) | 16, (8 << 20) | 32, (8 << 20) | 48
+            control = "$(printf 'x\\033[31my\\007')"
+            script = (gate_tree +
+                      "rm $gate\n" + say("usb unlock sdd") + "echo 0 > $gate\n" +
+                      say("usb unlock anything") + say("usb block sdd") + say("usb allow-boot sdd") + "echo 1 > $gate\n" +
+                      say("usb unlock sdb") + usb_show("one", "cat $allow") + say("usb unlock /dev/sdb") +
+                      usb_show("again", "cat $allow") + say("usb unlock sdc") + usb_show("two", "cat $allow") +
+                      say("usb unlock sdb1") + say("usb unlock loop0") + say("usb unlock nosuch") +
+                      say("usb unlock sdb extra") +
+                      f"echo '@@ usb unlock control'; /tmp/moonwater usb unlock \"{control}\" 2>&1; echo \"@@status $?\"\n" +
+                      usb_show("raw bytes", f"{{ cat /root/device.log; /tmp/moonwater usb unlock \"{control}\" 2>&1; }} "
+                                            "| tr -cd '\\033\\007' | wc -c") +
+                      say("usb allow-boot sdb") + say("usb allow-boot /dev/sdb") + usb_show("policy", "cat /root/device.policy") +
+                      "mount -t tmpfs /dev/sdc1 /mnt\n" + say("usb block sdc") + usb_show("held", "cat $allow") +
+                      "umount /mnt\n" + say("usb block /dev/sdc") + usb_show("sdc blocked", "cat $allow") +
+                      say("usb block sdb") + say("usb block /dev/sdb") +
+                      usb_show("sdb blocked", "cat $allow; cat /root/device.policy | wc -c") +
+                      "echo '16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31' > $allow\n" + say("usb unlock /dev/sdd") +
+                      usb_show("full", "cat $allow") + usb_show("log", "cat /root/device.log") +
+                      usb_show("modes", "stat -c '%a' /root/device.log /root/device.policy") + say("usb unlock") +
+                      "umount /proc/sys\n")
+            lines, finished = session(script, raw=True)
+            seen = answers(lines)
+            out = {key: "\n".join(value["out"]) for key, value in seen.items()}
+            status = lambda key: seen.get(key, {}).get("status")
+            check(finished and status("usb unlock sdd") == 1 and "this kernel has no drive gate" in out.get("usb unlock sdd", "") and
+                  "nothing is to be unlocked" in out.get("usb unlock sdd", ""),
+                  "usb unlock is refused where the kernel has no drive gate, and says so", repr(seen.get("usb unlock sdd")))
+            check(status("usb unlock anything") == 1 and "the drive gate is off" in out.get("usb unlock anything", "") and
+                  status("usb block sdd") == 1 and "the drive gate is off" in out.get("usb block sdd", "") and
+                  status("usb allow-boot sdd") == 1 and "nothing is to be allowed" in out.get("usb allow-boot sdd", ""),
+                  "and where it reads 0 each of the three is refused for every drive, whatever the word, in words that name the gate",
+                  repr((out.get("usb unlock anything"), out.get("usb block sdd"), out.get("usb allow-boot sdd"))))
+            check(status("usb unlock sdb") == 0 and out.get("one") == "%d 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0" % sdb and
+                  out.get("two") == "%d %d 0 0 0 0 0 0 0 0 0 0 0 0 0 0" % (sdb, sdc),
+                  "with the gate on, usb unlock puts the drive's number (major << 20 | minor) in the first empty place",
+                  repr((out.get("one"), out.get("two"))))
+            check(status("usb unlock /dev/sdb") == 0 and out.get("again") == out.get("one") and
+                  "already unlocked" in out.get("usb unlock /dev/sdb", ""),
+                  "a /dev/ in front of the name is taken off, and unlocking a drive that is unlocked changes nothing and says so",
+                  repr((out.get("again"), out.get("usb unlock /dev/sdb"))))
+            check(status("usb unlock sdb1") == 1 and "sdb1 is a partition of sdb" in out.get("usb unlock sdb1", "") and
+                  status("usb unlock loop0") == 1 and "virtual disk" in out.get("usb unlock loop0", "") and
+                  status("usb unlock nosuch") == 1 and "no drive of that name" in out.get("usb unlock nosuch", "") and
+                  status("usb unlock sdb extra") in (1, 2),
+                  "a partition (naming its disk), a virtual disk, a name that is no drive and a surplus word are refused",
+                  repr([seen.get(k) for k in ("usb unlock sdb1", "usb unlock loop0", "usb unlock nosuch", "usb unlock sdb extra")]))
+            check(status("usb unlock control") == 1 and out.get("raw bytes") == "0",
+                  "a word with a control in it is refused, and is in the answer and in the log as no control byte",
+                  repr((seen.get("usb unlock control"), out.get("raw bytes"))))
+            check(status("usb allow-boot sdb") == 0 and status("usb allow-boot /dev/sdb") == 0 and
+                  out.get("policy") == "boot QEMU_HARDDISK/SER_1_x",
+                  "usb allow-boot keeps one line, boot MODEL/SERIAL as the drive spells itself, and not twice", repr(out.get("policy")))
+            check(status("usb block sdc") == 1 and "/dev/sdc1 is mounted at /mnt: unmount it first" in out.get("usb block sdc", "") and
+                  out.get("held") == "%d %d 0 0 0 0 0 0 0 0 0 0 0 0 0 0" % (sdb, sdc),
+                  "usb block is refused while a partition of the drive is mounted, and the list is as it was",
+                  repr((seen.get("usb block sdc"), out.get("held"))))
+            check(status("usb block /dev/sdc") == 0 and out.get("sdc blocked") == "%d 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0" % sdb and
+                  out.get("sdb blocked") == "%s\n0" % zeros,
+                  "once nothing is mounted, usb block empties the drive's place, and drops the drive's line of the policy",
+                  repr((out.get("sdc blocked"), out.get("sdb blocked"))))
+            check(status("usb block sdb") == 0 and status("usb block /dev/sdb") == 0 and
+                  "already blocked" in out.get("usb block /dev/sdb", "") and status("usb unlock /dev/sdd") == 1 and
+                  "16 drives are unlocked at most" in out.get("usb unlock /dev/sdd", "") and
+                  out.get("full") == "16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31",
+                  "a drive that is not unlocked is already blocked, and a full list refuses another and keeps what it has",
+                  repr((out.get("usb block /dev/sdb"), out.get("usb unlock /dev/sdd"), out.get("full"))))
+            stamp = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ "
+            ident = r'"QEMU_HARDDISK/SER_1_x"'
+            log = out.get("log", "").split("\n")
+            expected = (
+                r'unlock "sdd" refused \(no gate\)', r'unlock "anything" refused \(gate off\)',
+                r'block "sdd" refused \(gate off\)', r'allow-boot "sdd" refused \(gate off\)',
+                r"unlock sdb 8:16 " + ident + r" unlocked, partitions not read", r"unlock sdb 8:16 " + ident + r" already unlocked",
+                r'unlock sdc 8:32 "Other/S2" unlocked, partitions not read',
+                r'unlock "sdb1" refused \(partition\)', r'unlock "loop0" refused \(virtual disk\)',
+                r'unlock "nosuch" refused \(not a drive\)',
+                r"allow-boot sdb 8:16 " + ident + r" allowed at boot", r"allow-boot sdb 8:16 " + ident + r" already allowed",
+                r'block sdc 8:32 "Other/S2" refused \(mounted\)', r'block sdc 8:32 "Other/S2" blocked',
+                r"block sdb 8:16 " + ident + r" blocked", r"block sdb 8:16 " + ident + r" already blocked",
+                r"unlock sdd 8:48 \"Third/S3\" refused \(list full\)")
+            check(finished and len(log) >= len(expected) and all(re.match(stamp, line) for line in log) and
+                  all(any(re.fullmatch(stamp + pattern, line) for line in log) for pattern in expected),
+                  "every verb is a line of /root/device.log, the refusals too: when in UTC, the verb, the drive, MAJ:MIN, "
+                  "what it says of itself, and what became of it",
+                  repr([pattern for pattern in expected if not any(re.fullmatch(stamp + pattern, line) for line in log)] + log[:4]))
+            check(out.get("modes") == "600\n600" and status("usb unlock") == 0 and "usb unlock" in out.get("usb unlock", ""),
+                  "the log and the policy are root's alone, and usb unlock with no drive is the one it was",
+                  repr((out.get("modes"), seen.get("usb unlock"))))
+            # Somebody who is not root is told so, for each of the three, before the gate or the drive is looked at.
+            lines, finished = session(say("usb unlock sdb") + say("usb block sdb") + say("usb allow-boot sdb"), nobody=True)
+            seen = answers(lines)
+            check(finished and all(seen.get(f"usb {verb} sdb", {}).get("status") == 1 and
+                                   "needs root" in "\n".join(seen.get(f"usb {verb} sdb", {}).get("out", []))
+                                   for verb in ("unlock", "block", "allow-boot")),
+                  "usb unlock, block and allow-boot need root", repr(seen))
+            session("rm -rf /sys /root/device.policy /root/device.log /root/device.log.1 /dev/sdb /dev/sdc /dev/sdd\n")
 
         # Wipe against what a machine really has under /home and /root.
         #   A file system mounted there is not userspace to forget: a stick
