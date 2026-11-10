@@ -211,6 +211,7 @@ static fn usb_restore(void);
 static fn usb_recover(void);
 //      Whether the kernel's drive gate is on (kernel.moonwater_disk_gate), which init mount is not separately a switch of.
 static bool host_disk_gated(void);
+static b32 disk_verb(string_address address_to arguments);
 static fn locale_restore(void);
 static fn dns_restore(void);
 static bipolar security_publish(host_settings address_to settings);
@@ -17077,6 +17078,12 @@ static b32 host_usb(string_address address_to arguments, positive count)
                 host_need_root();
                 return usb_forget(arguments[3]);
         }
+        //      A drive and not a device on a port: unlock, block and allow-boot name a disk, as the kernel's gate keeps them.
+        if (count == 4 && (string_equals(word, "unlock") || string_equals(word, "block") || string_equals(word, "allow-boot")))
+        {
+                host_need_root();
+                return disk_verb(arguments);
+        }
         if (string_equals(word, "log") && count <= 4)
         {
                 positive asked = USB_LOG_SHOWN;
@@ -17109,10 +17116,59 @@ static b32 host_usb(string_address address_to arguments, positive count)
         return host_usage();
 }
 
-/* ---- the drive gate: what init mount is while it is on. ---- */
+/* ---- device unlock, block and allow-boot: which drives the kernel lets be read. ---- */
 
-//      The kernel's own switch (kernel/kernel.c, mw_disk_gate), which moonwater device unlock and block work with.
+/*
+        moonwater device unlock DRIVE, block DRIVE and allow-boot DRIVE.
+
+        The kernel holds the gate. With kernel.moonwater_disk_gate at 1 (a
+        live image starts there, kernel/profile/live) the block layer fails
+        every I/O to a whole disk whose number is not in
+        kernel.moonwater_disk_allow, and so to its partitions: nothing reads
+        a drive nobody chose, a partition table included, so it is not
+        scanned and cannot be mounted. unlock puts the drive's number in the
+        list and has the kernel read its partitions; block takes it out,
+        refusing while one of its partitions is mounted. A drive that is
+        unplugged leaves the list by itself, and the stick that comes back
+        is a new drive with a number it must be given again.
+
+        What the verbs keep: every one is a line of /root/device.log, the
+        refusals as well; allow-boot is a line of /root/device.policy, the
+        drive named by what it says of itself (its model and serial, in the
+        spelling of disk_spell), which is how a drive is found again where
+        its name is not the same. Nothing reads that line at boot yet: a
+        live session has no /root of its own to keep it in, and the verb says
+        so. The gate is one int, so no verb has a say where it is off: each
+        is refused, with the kernel's reason, and so is one for a disk that
+        is not a drive somebody put there (loop, RAM, device-mapper, md: the
+        gate keeps the drives under them) and one for a partition, which is
+        its disk's.
+*/
 #define DISK_GATE "/proc/sys/kernel/moonwater_disk_gate"
+#define DISK_ALLOW "/proc/sys/kernel/moonwater_disk_allow"
+#define DISK_POLICY "/root/device.policy"
+#define DISK_LOG "/root/device.log"
+#define DISK_ROOM 16
+#define DISK_LOG_MOST 65536
+#define DISK_LOG_LINE 640
+#define DISK_POLICY_ROOM 4096
+#define DISK_IDENTITY_ROOM 160
+
+typedef struct
+{
+        p8 name[HOST_NAME_ROOM];
+        p32 number;                  // major << 20 | minor, as the kernel's list holds it
+        p8 identity[DISK_IDENTITY_ROOM]; // model/serial as disk_spell spells them, or empty
+} disk_drive;
+
+enum
+{
+        DISK_OK,
+        DISK_NONE,
+        DISK_PARTITION,
+        DISK_VIRTUAL,
+        DISK_NUMBER
+};
 
 // 1 or 0 as kernel.moonwater_disk_gate says, and -1 where there is no such file: a kernel built stock, or by another tree.
 static bipolar disk_gate(void)
@@ -17127,6 +17183,488 @@ static bipolar disk_gate(void)
 static bool host_disk_gated(void)
 {
         return disk_gate() == 1;
+}
+
+// The sixteen numbers of kernel.moonwater_disk_allow, an empty place 0; false when the file is not that.
+static bool disk_list_read(p32 address_to list)
+{
+        p8 text[DISK_ROOM * 12];
+        positive at = 0;
+        positive place = 0;
+
+        if (host_read_kernel(DISK_ALLOW, text, sizeof(text)) <= 0)
+                return false;
+        while (place < DISK_ROOM)
+        {
+                positive used = 0;
+                positive number;
+
+                while (text[at] == ' ' || text[at] == '\t')
+                        at++;
+                if (!text[at])
+                        break;
+                number = string_digits_max((string_address)text + at, 10, address_of used);
+                if (!used || number > 0x7fffffffu)
+                        return false;
+                list[place++] = (p32)number;
+                at += used;
+        }
+        while (place < DISK_ROOM)
+                list[place++] = 0;
+        return !text[at];
+}
+
+// The whole list over the kernel's, in one write: the places are read together, and a number is never half of one.
+static bipolar disk_list_write(p32 address_to list)
+{
+        p8 text[DISK_ROOM * 12 + 4];
+        positive length = 0;
+
+        for (positive place = 0; place < DISK_ROOM; place++)
+        {
+                p8 number[24];
+                positive digits = positive_into_string(number, (positive)list[place]);
+
+                if (place)
+                        text[length++] = ' ';
+                memory_copy(text + length, number, digits);
+                length += digits;
+        }
+        text[length++] = '\n';
+        text[length] = end;
+        return tune_write(DISK_ALLOW, (string_address)text);
+}
+
+static positive disk_list_place(p32 address_to list, p32 number)
+{
+        for (positive place = 0; place < DISK_ROOM; place++)
+                if (list[place] == number)
+                        return place;
+        return DISK_ROOM;
+}
+
+/* What a drive says of itself, in the spelling the policy and the log can hold: the bytes of letters, digits, dot,
+   plus and dash, and an underscore for every other, a blank and a control and a quote among them; trailing blanks
+   dropped. */
+static positive disk_spell(p8 address_to into, positive room, p8 address_to text)
+{
+        positive used = 0;
+        positive length = string_length((string_address)text);
+
+        while (length && (text[length - 1] == ' ' || text[length - 1] == '\n'))
+                length--;
+        for (positive at = 0; at < length && used + 1 < room; at++)
+        {
+                p8 byte = text[at];
+                bool plain = (byte >= '0' && byte <= '9') || (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') ||
+                             byte == '.' || byte == '-' || byte == '+';
+
+                into[used++] = plain ? byte : (p8)'_';
+        }
+        into[used] = end;
+        return used;
+}
+
+// The text of one of a drive's attributes, from the first of two places that has one.
+static bool disk_attribute(string_address name, string_address first, string_address second, p8 address_to into, positive room)
+{
+        string_address places[2] = {first, second};
+
+        for (positive at = 0; at < 2 && places[at]; at++)
+        {
+                p8 path[HOST_PATH_ROOM];
+
+                if (host_join(path, sizeof(path), "/sys/block/", name, places[at]) &&
+                    host_read_kernel(path, into, room) > 0)
+                        return true;
+        }
+        into[0] = end;
+        return false;
+}
+
+// model/serial of a drive, as it spells them; empty where it says neither.
+static fn disk_identity(string_address name, p8 address_to into, positive room)
+{
+        p8 text[64];
+        positive used = 0;
+
+        into[0] = end;
+        if (disk_attribute(name, "/device/model", "/model", text, sizeof(text)))
+                used = disk_spell(into, room, text);
+        if (disk_attribute(name, "/device/serial", "/serial", text, sizeof(text)) ||
+            disk_attribute(name, "/device/wwid", "/wwid", text, sizeof(text)))
+        {
+                if (used && used + 1 < room)
+                        into[used++] = '/';
+                into[used] = end;
+                disk_spell(into + used, room - used, text);
+        }
+}
+
+/* The drive a word names: its whole disk's name, its number and what it says of itself, or why it is not one the
+   gate has a say in. A DISK as the rest of the command takes one, a /dev/ allowed in front. */
+static positive disk_find(string_address word, disk_drive address_to drive)
+{
+        p8 sysfs[HOST_PATH_ROOM];
+        p8 path[HOST_PATH_ROOM];
+        p8 link[HOST_PATH_ROOM * 2];
+        p8 text[32];
+        p8 whole[HOST_NAME_ROOM];
+        string_address name = host_disk_word(word);
+        positive major;
+        positive minor;
+        positive used = 0;
+
+        memory_zero(drive, sizeof(address_to drive));
+        if (!host_name_valid(name) || !host_join(sysfs, sizeof(sysfs), "/sys/class/block/", name) ||
+            system_access_at(AT_FDCWD, sysfs, 0) < 0 || !host_parent(name, whole, sizeof(whole)))
+                return DISK_NONE;
+        string_copy(drive->name, (string_address)whole);
+        if (!string_equals((string_address)whole, name))
+                return DISK_PARTITION;
+        if (file_link_text(sysfs, link, sizeof(link)) > 0 && string_find((string_address)link, "/devices/virtual/"))
+                return DISK_VIRTUAL;
+        if (!host_join(path, sizeof(path), "/sys/block/", name, "/dev") ||
+            host_read_kernel(path, text, sizeof(text)) <= 0)
+                return DISK_NUMBER;
+        major = string_digits_max((string_address)text, 7, address_of used);
+        if (!used || text[used] != ':')
+                return DISK_NUMBER;
+        minor = string_digits_max((string_address)text + used + 1, 7, address_of used);
+        if (!used || minor > 0xfffffu || !major || major > 0x7ffu)
+                return DISK_NUMBER;
+        drive->number = (p32)((major << 20) | minor);
+        disk_identity(name, drive->identity, sizeof(drive->identity));
+        return DISK_OK;
+}
+
+// A line of /root/device.log: when, in UTC, and what was asked and what became of it. Root's, 0600, only added to,
+// and the one before kept when it passes DISK_LOG_MOST. What a drive says of itself is in it as disk_spell spells it.
+static fn disk_log_line(string_address what)
+{
+        p8 line[DISK_LOG_LINE + 32];
+        p8 when[32];
+        time_t stamp = time(null);
+        tm broken;
+        bipolar handle;
+        bipolar size;
+
+        gmtime_r(address_of stamp, address_of broken);
+        strftime(when, sizeof(when), "%Y-%m-%dT%H:%M:%SZ ", address_of broken);
+        (void)string_join(line, sizeof(line) - 1, (string_address)when, what);
+        string_append_bounded(line, "\n", sizeof(line));
+
+        handle = host_open_state(AT_FDCWD, DISK_LOG, 0600, FILE_APPEND);
+        if (handle < 0)
+                return;
+        (void)system_write_all_checked((positive)handle, (const address_any)line, string_length((string_address)line));
+        size = system_seek(handle, 0, 2);
+        system_close(handle);
+        if (size > DISK_LOG_MOST)
+                (void)system_rename_at(AT_FDCWD, DISK_LOG, AT_FDCWD, DISK_LOG ".1", 0);
+}
+
+/* What a verb did, to the log: its word, the drive as far as it was found (its name, its number as MAJ:MIN and what
+   it says of itself) and the outcome. A word that named no drive is there as what it was, escaped. */
+static fn disk_tell(string_address verb, string_address word, disk_drive address_to drive, string_address outcome)
+{
+        p8 line[DISK_LOG_LINE];
+        p8 shown[USB_SHOWN * 4 + 8];
+        p8 major[16];
+        p8 minor[16];
+
+        if (!drive || !drive->number)
+        {
+                usb_shown(shown, sizeof(shown), (p8 address_to)word, string_length(word));
+                (void)string_join(line, sizeof(line), verb, " \"", (string_address)shown, "\" ", outcome);
+        }
+        else
+        {
+                usb_shown(shown, sizeof(shown), drive->identity, string_length((string_address)drive->identity));
+                positive_into_string(major, drive->number >> 20);
+                positive_into_string(minor, drive->number & 0xfffffu);
+                (void)string_join(line, sizeof(line), verb, " ", (string_address)drive->name, " ", (string_address)major, ":",
+                                  (string_address)minor, " \"", (string_address)shown, "\" ", outcome);
+        }
+        disk_log_line((string_address)line);
+}
+
+/* A refusal, said and logged: the words the verb was given are the reason the line has. */
+static b32 disk_refused(string_address verb, string_address word, disk_drive address_to drive, string_address outcome,
+                        string_address because)
+{
+        p8 line[DISK_LOG_LINE];
+
+        (void)string_join(line, sizeof(line), "refused (", outcome, ")");
+        disk_tell(verb, word, drive, (string_address)line);
+        return host_refuse("device %s %w: %s\n", verb, writer_terminal_name, word, because);
+}
+
+/* The partitions of a drive that are mounted, the first one said: its name and where. 1 for one, 0 for none, -1 where
+   the table of mounts could not be read and so nothing is known. */
+static bipolar disk_mounted(string_address name, p8 address_to source, positive source_room, p8 address_to target,
+                            positive target_room)
+{
+        storage_mount_table table;
+        bipolar answer = 0;
+        positive length = string_length(name);
+        bool digit = byte_is_digit((p8)name[length - 1]);
+
+        if (!storage_mount_table_load(address_of table, null))
+                return -1;
+        for (positive at = 0; at < table.count && !answer; at++)
+        {
+                string_address mounted = table.entry[at].source;
+                string_address rest;
+
+                if (!host_starts(mounted, "/dev/") || string_compare_max(mounted + 5, name, length))
+                        continue;
+                rest = mounted + 5 + length;
+                //      The disk itself, or its partition: sda1, and nvme0n1p1 where the disk's own name ends in a digit
+                //      (nvme0n12 is another disk), the number after it all digits.
+                if (*rest)
+                {
+                        if (digit && *rest++ != 'p')
+                                continue;
+                        if (!*rest || string_span_of_set(rest, "0123456789") != string_length(rest))
+                                continue;
+                }
+                answer = 1;
+                string_copy_bounded(source, mounted, source_room);
+                string_copy_bounded(target, table.entry[at].target, target_room);
+        }
+        storage_mount_table_release(address_of table);
+        return answer;
+}
+
+/* The kernel reads a drive's partitions again, which it did not while the drive was locked. */
+static string_address disk_rescan(string_address name)
+{
+        p8 path[HOST_NAME_ROOM + 8];
+        bipolar handle;
+        bipolar failed;
+
+        if (!host_join(path, sizeof(path), "/dev/", name))
+                return "its name is too long";
+        handle = system_open_at(AT_FDCWD, path, FILE_READ | O_CLOEXEC | O_NONBLOCK);
+        if (handle < 0)
+                return file_reason(handle);
+        failed = host_rescan(handle);
+        system_close(handle);
+        return failed < 0 ? file_reason(failed) : null;
+}
+
+/* The policy's boot rules, each a line "boot IDENTITY". Absent is none; a file that is not a plain file, or is
+   not read, is neither and is not written over. */
+static bipolar disk_policy_load(p8 address_to text, positive room)
+{
+        bipolar got = host_read_state(DISK_POLICY, text, room - 1);
+
+        if (got == -ENOENT)
+        {
+                text[0] = end;
+                return 0;
+        }
+        if (got < 0)
+        {
+                text[0] = end;
+                return got;
+        }
+        text[got] = end;
+        return got;
+}
+
+// Where the line "boot IDENTITY" is in the text, as its start and its end past the newline; false where it is not.
+static bool disk_policy_find(p8 address_to text, string_address identity, positive address_to from, positive address_to to)
+{
+        positive length = string_length(identity);
+        positive at = 0;
+
+        while (text[at])
+        {
+                positive end_of = at;
+
+                while (text[end_of] && text[end_of] != '\n')
+                        end_of++;
+                if (end_of - at == length + 5 && !string_compare_max((string_address)text + at, "boot ", 5) &&
+                    !memory_compare(text + at + 5, identity, length))
+                {
+                        *from = at;
+                        *to = end_of + (text[end_of] == '\n');
+                        return true;
+                }
+                at = end_of + (text[end_of] == '\n');
+        }
+        return false;
+}
+
+static b32 disk_unlock(string_address word, disk_drive address_to drive)
+{
+        p32 list[DISK_ROOM];
+        positive place;
+        bipolar failed;
+        string_address rescan;
+
+        if (!disk_list_read(list))
+                return disk_refused("unlock", word, drive, "list", "the kernel's list of unlocked drives cannot be read");
+        place = disk_list_place(list, drive->number);
+        if (place < DISK_ROOM)
+        {
+                disk_tell("unlock", word, drive, "already unlocked");
+                host_say(log, host_label "device unlock %s: already unlocked\n", (string_address)drive->name);
+                return 0;
+        }
+        place = disk_list_place(list, 0);
+        if (place == DISK_ROOM)
+                return disk_refused("unlock", word, drive, "list full",
+                                    "16 drives are unlocked at most; block one first");
+        list[place] = drive->number;
+        failed = disk_list_write(list);
+        if (failed < 0)
+        {
+                disk_tell("unlock", word, drive, "failed");
+                return host_fail(DISK_ALLOW, failed);
+        }
+        rescan = disk_rescan((string_address)drive->name);
+        disk_tell("unlock", word, drive, rescan ? "unlocked, partitions not read" : "unlocked");
+        if (rescan)
+                host_say(log, host_label "device unlock %s: unlocked, but its partitions could not be read again: %s\n",
+                         (string_address)drive->name, rescan);
+        else
+                host_say(log, host_label "device unlock %s: unlocked, its partitions are read again\n", (string_address)drive->name);
+        return 0;
+}
+
+static b32 disk_block(string_address word, disk_drive address_to drive)
+{
+        p32 list[DISK_ROOM];
+        p8 source[HOST_PATH_ROOM];
+        p8 target[HOST_PATH_ROOM];
+        p8 text[DISK_POLICY_ROOM];
+        p8 line[HOST_PATH_ROOM * 2 + 64];
+        positive place;
+        positive from;
+        positive to;
+        bipolar failed;
+        bipolar mounted;
+
+        if (!disk_list_read(list))
+                return disk_refused("block", word, drive, "list", "the kernel's list of unlocked drives cannot be read");
+        place = disk_list_place(list, drive->number);
+        mounted = place < DISK_ROOM ? disk_mounted((string_address)drive->name, source, sizeof(source), target, sizeof(target)) : 0;
+        if (mounted)
+        {
+                if (mounted < 0)
+                        return disk_refused("block", word, drive, "mounts", "the table of mounts could not be read, so what is mounted is not known");
+                (void)string_join(line, sizeof(line), (string_address)source, " is mounted at ", (string_address)target,
+                                  ": unmount it first");
+                return disk_refused("block", word, drive, "mounted", (string_address)line);
+        }
+        if (place < DISK_ROOM)
+        {
+                list[place] = 0;
+                failed = disk_list_write(list);
+                if (failed < 0)
+                {
+                        disk_tell("block", word, drive, "failed");
+                        return host_fail(DISK_ALLOW, failed);
+                }
+        }
+        //      A drive blocked is no longer one that boot may take, whatever was said of it before.
+        failed = disk_policy_load(text, sizeof(text));
+        if (failed >= 0 && drive->identity[0] && disk_policy_find(text, (string_address)drive->identity, address_of from, address_of to))
+        {
+                memory_copy(text + from, text + to, string_length((string_address)text + to) + 1);
+                failed = host_write_file(DISK_POLICY, text, string_length((string_address)text), 0600, true);
+                if (failed < 0)
+                        return host_fail(DISK_POLICY, failed);
+        }
+        disk_tell("block", word, drive, place < DISK_ROOM ? "blocked" : "already blocked");
+        host_say(log, host_label "device block %s: %s\n", (string_address)drive->name,
+                 place < DISK_ROOM ? "blocked, and read by nothing again" : "already blocked");
+        return 0;
+}
+
+static b32 disk_allow_boot(string_address word, disk_drive address_to drive)
+{
+        p8 text[DISK_POLICY_ROOM];
+        positive from;
+        positive to;
+        positive length;
+        bipolar failed;
+
+        if (!drive->identity[0])
+                return disk_refused("allow-boot", word, drive, "no identity",
+                                    "it says neither a model nor a serial, so no rule could name it again");
+        failed = disk_policy_load(text, sizeof(text));
+        if (failed < 0)
+                return disk_refused("allow-boot", word, drive, "policy", "/root/device.policy cannot be read, and is not written over");
+        if (disk_policy_find(text, (string_address)drive->identity, address_of from, address_of to))
+        {
+                disk_tell("allow-boot", word, drive, "already allowed");
+                host_say(log, host_label "device allow-boot %s: already allowed\n", (string_address)drive->name);
+                return 0;
+        }
+        length = string_length((string_address)text);
+        if (length + string_length((string_address)drive->identity) + 7 > sizeof(text))
+                return disk_refused("allow-boot", word, drive, "policy full", "/root/device.policy is full");
+        memory_copy(text + length, "boot ", 5);
+        length += 5;
+        memory_copy(text + length, drive->identity, string_length((string_address)drive->identity));
+        length += string_length((string_address)drive->identity);
+        text[length++] = '\n';
+        failed = host_write_file(DISK_POLICY, text, length, 0600, true);
+        if (failed < 0)
+        {
+                disk_tell("allow-boot", word, drive, "failed");
+                return host_fail(DISK_POLICY, failed);
+        }
+        disk_tell("allow-boot", word, drive, "allowed at boot");
+        host_say(log, host_label "device allow-boot %s: kept in " DISK_POLICY " as a drive boot may take read-only; "
+                                 "nothing reads it at boot yet, and a live session's /root is gone at power off\n",
+                 (string_address)drive->name);
+        return 0;
+}
+
+/* unlock, block or allow-boot of a drive: what is asked is judged before the drive, the gate first (every verb is
+   refused where it is off, for every drive), then what the word names. */
+static b32 disk_verb(string_address address_to arguments)
+{
+        string_address verb = arguments[2];
+        string_address word = arguments[3];
+        disk_drive drive;
+        bipolar gate = disk_gate();
+        positive found;
+        p8 line[HOST_PATH_ROOM];
+
+        if (gate != 1)
+        {
+                (void)string_join(line, sizeof(line), gate < 0 ? "this kernel has no drive gate (there is no " DISK_GATE
+                                                               "), so every drive is open to it and nothing is to be "
+                                                             : "the drive gate is off (kernel.moonwater_disk_gate is 0), so every drive is open and nothing "
+                                                               "is to be ",
+                                  string_equals(verb, "unlock") ? "unlocked" : string_equals(verb, "block") ? "blocked" : "allowed");
+                return disk_refused(verb, word, null, gate < 0 ? "no gate" : "gate off", (string_address)line);
+        }
+        found = disk_find(word, address_of drive);
+        if (found == DISK_NONE)
+                return disk_refused(verb, word, null, "not a drive", "no drive of that name is here (a whole disk, as sda or nvme0n1)");
+        if (found == DISK_PARTITION)
+        {
+                (void)string_join(line, sizeof(line), word, " is a partition of ", (string_address)drive.name,
+                                  ": a drive is gated as a whole, so name ", (string_address)drive.name);
+                return disk_refused(verb, word, null, "partition", (string_address)line);
+        }
+        if (found == DISK_VIRTUAL)
+                return disk_refused(verb, word, null, "virtual disk",
+                                    "it is a virtual disk (loop, RAM, device-mapper, md): the gate is on the drives under it");
+        if (found == DISK_NUMBER)
+                return disk_refused(verb, word, null, "no number", "it has no device number a list could hold");
+        if (string_equals(verb, "unlock"))
+                return disk_unlock(word, address_of drive);
+        if (string_equals(verb, "block"))
+                return disk_block(word, address_of drive);
+        return disk_allow_boot(word, address_of drive);
 }
 
 /* ---- locale: the timezone and the clock, and the SNTP that sets it. ---- */
@@ -25160,6 +25698,9 @@ static const host_row host_rows[] = {
     {null, "usb forget ID|PORT", "drop the rule of one device", 'b'},
     {null, "usb log [N]", "the last decisions, the newest last [20]", 'b'},
     {null, "usb apply", "judge every device again now, as boot does", 'b'},
+    {null, "usb unlock DRIVE", "let the kernel read a drive, as sda or nvme0n1: with the drive gate on, nothing does until then", 'b'},
+    {null, "usb block DRIVE", "take a drive out again; refused while one of its partitions is mounted", 'b'},
+    {null, "usb allow-boot DRIVE", "keep a drive as one boot may take, read-only (kept in /root/device.policy; boot does not read it yet)", 'b'},
     {null, "@priority", null, 'r'},
     {null, "@time", null, 'r'},
     {null, "@timezone", null, 'r'},

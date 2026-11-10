@@ -155,6 +155,9 @@ moonwater usb allow|deny ID|PORT       let one device in, or hold it, now and at
 moonwater usb forget ID|PORT           drop the rule of one device
 moonwater usb log [N]                  the last decisions, the newest last [20]
 moonwater usb apply                    judge every device again now, as boot does
+moonwater usb unlock DRIVE             let the kernel read a drive, as sda or nvme0n1: with the drive gate on, nothing does until then
+moonwater usb block DRIVE              take a drive out again; refused while one of its partitions is mounted
+moonwater usb allow-boot DRIVE         keep a drive as one boot may take, read-only (kept in /root/device.policy; boot does not read it yet)
 moonwater power [performance|balanced|powersave]  profile and CPU governor, kept across boots
 moonwater brightness [N%|+N|-N]        the screen backlight
 moonwater cpu [boost|smt on|off]       turbo and SMT, kept across boots
@@ -262,6 +265,21 @@ until then: only the kernel command line `usbcore.authorized_default=2`, which
 USB has settled, and a /root it takes later with no policy of its own; a lock that cannot
 be written to /root, or finds a policy there it cannot read (which it does not write over), is in
 force from /run until the machine restarts, and `usb` says why.
+
+A live image does the same for drives. Built with `kernel/profile/live`, its kernel starts with
+`kernel.moonwater_disk_gate` at 1: the block layer fails every read and write to a whole disk
+that `moonwater usb unlock DRIVE` has not put in `kernel.moonwater_disk_allow` (sixteen device
+numbers), a partition following its disk, so a drive nobody chose is not scanned, has no
+partitions and cannot be mounted, and boot, which has nothing of the machine's it may look at,
+mounts nothing: `bind init mount` is off while the gate is on. `usb block DRIVE` takes one out
+again, and is refused while one of its partitions is mounted; a drive that is unplugged is
+forgotten with its number, so the stick that comes back must be unlocked again. Every verb is
+a line of /root/device.log, the refused ones too, and every one is refused where the gate is
+off, which is every other image: a root may write 1 to the file there, and the drives it
+refuses are then the ones nobody has unlocked. Not covered: a request that never is a bio, which
+is SG_IO, /dev/sg, the NVMe passthrough ioctls and io_uring's, and which a root can read a
+locked drive with; and a loop, RAM, device-mapper or md disk, which has no drive of its own and
+meets the gate at the disks under it.
 
 `moonwater settings` opens the same command as a window on the desktop: the groups
 (machine, canvas, display, input, taskbar, time, network, Wi-Fi, Bluetooth, USB, power, boot, and all commands) are
