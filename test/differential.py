@@ -44611,6 +44611,7 @@ typedef int b32;
 #define memory_compare memcmp
 #define memory_copy memmove
 #define memory_zero(at, size) memset(at, 0, size)
+#define offset_of(type, member) __builtin_offsetof(type, member)
 #define null 0
 static positive memory_span_byte(const void *block, p8 byte, positive size) {
         const p8 *at = block;
