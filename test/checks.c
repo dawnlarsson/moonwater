@@ -155320,43 +155320,325 @@ b32 main()
 
 #ifdef CHECK_settings_ref
 /*
-        The Settings page as a reference frame, not a check: the page the window opens at (its first group, Machine), drawn by the
-        kit's painter at the size the window opens at (700 by 520 at 100 per cent) on the light theme with the kit's standard accent.
-        The rows' values come from the verbs the window runs. A verb is answered by settings_ref_fake (the SETTINGS_VERB_FAKE seam in
-        settings.c's settings_start) with fixed words, so no value is read from the machine and no program is run. The window's own
-        loop is not run; its verbs are drained here, one at a time, then the page is drawn.
+        The Settings page as a reference frame, not a check: one page of the window (its group, by the name the sidebar shows), drawn
+        by the kit's painter at the window's size at a scale, in the theme named, as the window opens. The rows' values come from the
+        verbs the window runs. Each verb is answered in its own child by settings_ref_fake (settings.c's SETTINGS_VERB_FAKE seam) from
+        the table below, so no value is read from the machine and no program is run. The battery is read from a fixture tree
+        (tools/settings-ref/power_supply) through battery.c's battery_root. The window table, which the compositor fills, is a fixture
+        too: one screen, 1920 by 1080, no listed rates beyond 60 Hz. The window's own loop is not run: its verbs and feeds are drained
+        here, one at a time, then the page is drawn.
 
-            settings-ref REGULAR BOLD MONO OUTFILE
+            settings-ref REGULAR BOLD MONO OUTFILE [PAGE [THEME [SCALE [SWITCH OUTFILE2]]]]
 
-        OUTFILE is a binary PPM (P6) of the picture; tools/settings_ref_png.py makes the PNG from it.
+        PAGE is a sidebar group (Machine by default), THEME light or dark (light), SCALE a percent (100). SWITCH is a theme the Theme row is
+        set to through the window's own change path; the page is then drawn again into OUTFILE2. OUTFILE is a binary PPM (P6), and
+        tools/settings_ref_png.py makes the PNG.
+
+        The answers are the lines the verb prints (host.c's status functions, and the generic plain-row line: the words after moonwater,
+        then the value), with a fixed value for each. A plain row's value is kept in a record the verb can set, shared with the child
+        through an anonymous shared mapping, so that a change reads back as the verb would say it.
 */
-// The answers of the reference's machine: one line a verb says, in the form the window reads it (settings_parse). A verb with no
-// answer here says nothing, and its rows show no value.
-void settings_ref_fake(string_address address_to words, positive count)
-{
-        string_address said = null;
-
-        if (count > 1 && string_equals(words[1], (string_address) "name"))
-                said = (string_address) "space-wizard\n";
-        else if (count > 1 && string_equals(words[1], (string_address) "language"))
-                said = (string_address) "language en\n";
-        if (said)
-                system_write_once(1, said, string_length(said));
-        system_call_1(syscall(exit), 0);
-}
-
-#define SETTINGS_REF_W 700
-#define SETTINGS_REF_H 520
-static unsigned int settings_ref_pixels[SETTINGS_REF_W * SETTINGS_REF_H];
+#define SETTINGS_REF_LABEL "[Moonwater] "
+#define SETTINGS_REF_VERB 96
+#define SETTINGS_REF_TEXT 512
+#define SETTINGS_REF_RECORDS 48
+#define SETTINGS_REF_MISSING 8
+#define SETTINGS_REF_MAX_W 1400
+#define SETTINGS_REF_MAX_H 1040
+static unsigned int settings_ref_pixels[SETTINGS_REF_MAX_W * SETTINGS_REF_MAX_H];
 static unsigned int settings_ref_scratch[1400 * UI_SCRATCH_ROWS];
 static p8 settings_ref_atlas[1024 * 1024];
 static font_face settings_ref_faces[3];
 static struct windows settings_ref_table;
 
-// Writes the picture as a binary PPM named name.
-static fn settings_ref_write(string_address name)
+// What a set verb kept (its verb's words and its value), and the verbs that were asked and had no answer: shared with the children.
+struct settings_ref_record
 {
-        p8 head[64], row[3 * SETTINGS_REF_W];
+        char verb[SETTINGS_REF_VERB];
+        char value[SETTINGS_REF_TEXT];
+};
+struct settings_ref_shared
+{
+        unsigned int records, missing;
+        struct settings_ref_record record[SETTINGS_REF_RECORDS];
+        char missing_verb[SETTINGS_REF_MISSING][SETTINGS_REF_VERB];
+};
+static struct settings_ref_shared *settings_ref_shared_page;
+
+/*
+        One answer. text is what the verb says after the label, one line a newline; a plain row's answer is its value alone, and the line
+        is the words after the verb's first word and then the value (host.c's host_setting_says). An empty text says nothing.
+*/
+struct settings_ref_answer
+{
+        const char *verb;
+        const char *text;
+        unsigned char plain;
+};
+
+static const struct settings_ref_answer settings_ref_answers[] = {
+    // Machine
+    {"name", "space-wizard", 0},
+    {"language", "language en", 0},
+    // Canvas: the colours, the theme and the sizes of the windows
+    {"canvas background", "#1e1e1e", 1},
+    {"canvas theme", "light", 1},
+    {"canvas theme accent", "#ffffff", 1},
+    {"canvas motion", "full", 1},
+    {"canvas caret blink", "normal", 1},
+    {"canvas caret thickness", "normal", 1},
+    {"canvas text scale", "100", 1},
+    {"canvas windows remember", "on", 1},
+    {"canvas clipboard", "on", 1},
+    {"canvas gpu", "on", 1},
+    {"canvas clipboard history", "0", 1},
+    {"canvas clipboard limit", "16", 1},
+    // Display: the screen's modes (the screens themselves are the window table's)
+    {"canvas modes", "largest", 1},
+    {"brightness", "brightness 60%", 0},
+    // Input
+    {"keyboard", "keyboard us", 0},
+    {"keyboard onscreen", "auto", 1},
+    {"keyboard repeat delay", "250", 1},
+    {"keyboard repeat rate", "30", 1},
+    {"mouse sensitivity", "100", 1},
+    {"mouse acceleration", "on", 1},
+    {"canvas wheel smooth", "on", 1},
+    {"canvas cursor size", "auto", 1},
+    {"canvas cursor look", "auto", 1},
+    {"canvas cursor shake", "on", 1},
+    {"canvas cursor shake delay", "1200", 1},
+    {"canvas predict touch", "on", 1},
+    {"canvas touch", "on", 1},
+    {"canvas touch left", "off", 1},
+    {"canvas touch right", "off", 1},
+    // Scrolling
+    {"canvas scroll natural", "off", 1},
+    {"canvas trackpad speed", "normal", 1},
+    {"canvas scroll momentum", "on", 1},
+    {"canvas scroll rubber", "on", 1},
+    // Sound
+    {"audio volume", "70", 1},
+    {"audio mute", "off", 1},
+    {"audio device", "audio device default", 0},
+    {"audio server", "on", 1},
+    {"audio capture", "on", 1},
+    {"audio source", "audio source default", 0},
+    {"audio input volume", "100", 1},
+    {"audio input mute", "off", 1},
+    // Taskbar
+    {"taskbar position", "bottom", 1},
+    {"taskbar display", "primary", 1},
+    {"taskbar launcher", "off", 1},
+    {"taskbar fullscreen", "on", 1},
+    {"taskbar text", "center", 1},
+    {"taskbar tray", "{battery}  {time.24h.hour}:{time.24h.min}", 1},
+    // Time
+    {"ntp", "ntp on, time.cloudflare.com, sampling on, synchronised", 0},
+    {"timezone", "timezone Europe/Stockholm (manual)", 0},
+    {"time format", "24h", 1},
+    {"time date", "off", 1},
+    {"time", "  utc 2026-11-10 05:30:00\n  local 2026-11-10 06:30:00 CET\n  ntp on, synchronised", 0},
+    {"ntp server", "ntp server auto", 0},
+    {"ntp sampling", "ntp sampling on", 0},
+    {"ntp nts", "ntp nts on\n  servers time.cloudflare.com:4460", 0},
+    {"ntp nts servers", "ntp nts servers time.cloudflare.com:4460", 0},
+    // Network
+    {"wired", "wired on\n  enp3s0: up, carrier", 0},
+    {"airplane", "airplane off", 0},
+    {"priority", "internet prefers wired", 0},
+    {"priority internet", "internet prefers wired", 0},
+    {"dns tls", "dns tls off", 0},
+    {"dns", "dns auto", 0},
+    // Wi-Fi: the switch, and the networks heard, in the lines wifi prints (radio_air_row)
+    {"wifi", "wifi on\n* HomeNet      -48 dBm ####  WPA2    5 GHz ch 36\n  Cafe-Guest   -71 dBm ##..  open    2.4 GHz ch 6", 0},
+    // Bluetooth: the switch, and the devices kept
+    {"bluetooth", "bluetooth on\n  Keyboard K380", 0},
+    // USB
+    {"usb", "usb unlock\nusb class storage deny\nusb class hid allow\nusb class audio allow\nusb class video allow\nusb class net allow\nusb class bluetooth allow\nusb class hub allow\nusb class other allow", 0},
+    {"usb class storage", "usb class storage deny", 0},
+    {"usb class hid", "usb class hid allow", 0},
+    {"usb class audio", "usb class audio allow", 0},
+    {"usb class video", "usb class video allow", 0},
+    {"usb class net", "usb class net allow", 0},
+    {"usb class bluetooth", "usb class bluetooth allow", 0},
+    {"usb class hub", "usb class hub allow", 0},
+    {"usb class other", "usb class other allow", 0},
+    // Power: the battery (battery.c reads it from the fixture) and the profile and CPU
+    {"charge", "battery 78% discharging\ncharging stops at 80%", 0},
+    {"battery", "battery auto", 0},
+    {"power", "power balanced; platform profile balanced; governor performance; preference balance_performance", 0},
+    {"cpu", "cpu boost on\ncpu smt on", 0},
+    {"cpu boost", "cpu boost on", 0},
+    {"cpu smt", "cpu smt on", 0},
+    // Boot
+    {"bind init canvas", "init canvas on", 0},
+    {"bind init mount", "init mount on", 0},
+    // The help page, which All commands reads: none, so that group holds no command rows
+    {"help", "", 0},
+};
+
+// Writes one line of text for the window to read, with the label moonwater's lines start with.
+static void settings_ref_line(const char *text, positive length)
+{
+        char line[SETTINGS_REF_TEXT + 32];
+        positive at = 0;
+
+        for (positive at2 = 0; at2 < sizeof(SETTINGS_REF_LABEL) - 1; at2++)
+                line[at++] = SETTINGS_REF_LABEL[at2];
+        for (positive at2 = 0; at2 < length && at < sizeof(line) - 2; at2++)
+                line[at++] = text[at2];
+        line[at++] = '\n';
+        system_write_once(1, line, at);
+}
+
+// What the answer says: each of its lines, the value of a plain row being said as the words after its verb's first word, then it.
+static void settings_ref_say(const struct settings_ref_answer address_to answer, const char *value)
+{
+        const char *text = value;
+        positive at = 0;
+
+        if (answer->plain)
+        {
+                char line[SETTINGS_REF_TEXT];
+                positive made = 0;
+                const char *says = answer->verb;
+
+                while (*says && *says != ' ')
+                        says++;
+                while (*says == ' ')
+                        says++;
+                for (; *says && made + 2 < sizeof(line); says++)
+                        line[made++] = *says;
+                line[made++] = ' ';
+                for (; *value && made + 2 < sizeof(line); value++)
+                        line[made++] = *value;
+                settings_ref_line(line, made);
+                return;
+        }
+        while (text[at])
+        {
+                positive start = at;
+
+                while (text[at] && text[at] != '\n')
+                        at++;
+                settings_ref_line(text + start, at - start);
+                if (text[at] == '\n')
+                        at++;
+        }
+}
+
+static positive settings_ref_length(const char *text)
+{
+        positive length = 0;
+
+        while (text[length])
+                length++;
+        return length;
+}
+
+/*
+        The seam (settings.c's settings_start, in the verb's child): the words the row asks, after moonwater. A read answers with its
+        line; a set (the verb and a value after it) keeps the value in the shared record, which the next read says. A verb with no
+        answer is counted and says nothing.
+*/
+void settings_ref_fake(string_address address_to words, positive count)
+{
+        char verb[SETTINGS_REF_VERB];
+        positive length = 0, best_length = 0;
+        const struct settings_ref_answer address_to best = null;
+
+        verb[0] = 0;
+        for (positive at = 1; at < count && words[at]; at++)
+        {
+                positive size = settings_ref_length((const char *)words[at]);
+
+                if (length + size + 2 >= sizeof(verb))
+                        break;
+                if (length)
+                        verb[length++] = ' ';
+                memory_copy(verb + length, words[at], size);
+                length += size;
+                verb[length] = 0;
+        }
+        for (positive at = 0; at < sizeof(settings_ref_answers) / sizeof(settings_ref_answers[0]); at++)
+        {
+                positive size = settings_ref_length(settings_ref_answers[at].verb);
+
+                if (size <= length && !memory_compare(verb, settings_ref_answers[at].verb, size) &&
+                    (size == length || verb[size] == ' ') && (!best || size > best_length))
+                        best = &settings_ref_answers[at], best_length = size;
+        }
+        if (!best)
+        {
+                if (settings_ref_shared_page->missing < SETTINGS_REF_MISSING)
+                        memory_copy(settings_ref_shared_page->missing_verb[settings_ref_shared_page->missing], verb,
+                                    length < SETTINGS_REF_VERB ? length + 1 : SETTINGS_REF_VERB);
+                settings_ref_shared_page->missing++;
+                system_call_1(syscall(exit), 0);
+        }
+        if (length > best_length)
+        {
+                // A set: the words after the verb are its value.
+                const char *value = verb + best_length + 1;
+                unsigned int at = 0;
+
+                if (best->plain)
+                {
+                        for (at = 0; at < settings_ref_shared_page->records && memory_compare(settings_ref_shared_page->record[at].verb,
+                                                                                            best->verb, settings_ref_length(best->verb) + 1); at++)
+                                ;
+                        if (at == settings_ref_shared_page->records && at < SETTINGS_REF_RECORDS)
+                                settings_ref_shared_page->records++;
+                        if (at < SETTINGS_REF_RECORDS)
+                        {
+                                memory_copy(settings_ref_shared_page->record[at].verb, best->verb, settings_ref_length(best->verb) + 1);
+                                memory_copy(settings_ref_shared_page->record[at].value, value, settings_ref_length(value) + 1);
+                        }
+                }
+                system_call_1(syscall(exit), 0);
+        }
+        // A read: a plain row's value is the one a set kept, if one did.
+        for (unsigned int at = 0; best->plain && at < settings_ref_shared_page->records; at++)
+                if (!memory_compare(settings_ref_shared_page->record[at].verb, best->verb, settings_ref_length(best->verb) + 1))
+                {
+                        settings_ref_say(best, settings_ref_shared_page->record[at].value);
+                        system_call_1(syscall(exit), 0);
+                }
+        settings_ref_say(best, best->text);
+        system_call_1(syscall(exit), 0);
+}
+
+// The shared record of a set verb, as the window's parent reads it: the value kept for verb, or none.
+static const char *settings_ref_kept(const char *verb)
+{
+        for (unsigned int at = 0; at < settings_ref_shared_page->records; at++)
+                if (!memory_compare(settings_ref_shared_page->record[at].verb, verb, settings_ref_length(verb) + 1))
+                        return settings_ref_shared_page->record[at].value;
+        return null;
+}
+
+// Keeps a value for a verb in the parent before the children run (the page's theme is the one the reference names).
+static void settings_ref_keep(const char *verb, const char *value)
+{
+        unsigned int at = 0;
+
+        while (at < settings_ref_shared_page->records && memory_compare(settings_ref_shared_page->record[at].verb, verb, settings_ref_length(verb) + 1))
+                at++;
+        if (at == settings_ref_shared_page->records && at < SETTINGS_REF_RECORDS)
+                settings_ref_shared_page->records++;
+        if (at < SETTINGS_REF_RECORDS)
+        {
+                memory_copy(settings_ref_shared_page->record[at].verb, verb, settings_ref_length(verb) + 1);
+                memory_copy(settings_ref_shared_page->record[at].value, value, settings_ref_length(value) + 1);
+        }
+}
+
+// Writes the picture as a binary PPM named name, width by height.
+static fn settings_ref_write(string_address name, int width, int height)
+{
+        p8 head[64];
+        p8 row[3 * SETTINGS_REF_MAX_W];
         positive length = 0;
         bipolar handle = system_open_at_mode(AT_FDCWD, name, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
 
@@ -155364,55 +155646,160 @@ static fn settings_ref_write(string_address name)
                 return;
         string_copy(head, (string_address) "P6\n");
         length = 3;
-        length += positive_into_string(head + length, (positive)SETTINGS_REF_W);
+        length += positive_into_string(head + length, (positive)width);
         head[length++] = ' ';
-        length += positive_into_string(head + length, (positive)SETTINGS_REF_H);
+        length += positive_into_string(head + length, (positive)height);
         string_copy(head + length, (string_address) "\n255\n");
         length += 5;
         system_write_once((b32)handle, head, length);
-        for (int y = 0; y < SETTINGS_REF_H; y++)
+        for (int y = 0; y < height; y++)
         {
-                for (int x = 0; x < SETTINGS_REF_W; x++)
+                for (int x = 0; x < width; x++)
                 {
-                        unsigned int pixel = settings_ref_pixels[(positive)y * SETTINGS_REF_W + (positive)x];
+                        unsigned int pixel = settings_ref_pixels[(positive)y * (positive)width + (positive)x];
 
                         row[x * 3] = (p8)(pixel >> 16), row[x * 3 + 1] = (p8)(pixel >> 8), row[x * 3 + 2] = (p8)pixel;
                 }
-                system_write_once((b32)handle, row, sizeof(row));
+                system_write_once((b32)handle, row, (positive)width * 3);
         }
         system_close(handle);
 }
 
-// Runs the verbs the window has asked for, one at a time, as its loop would: each one's output is drained and the next started.
-static fn settings_ref_drain(void)
+// The verbs and feeds the window asks, run one at a time as its loop would: each one's output is drained and the next started. A feed
+// is due after its interval of the kit's clock, which this moves on a few seconds at a time until nothing is asked or due.
+static fn settings_ref_run(void)
 {
-        for (positive spins = 0; spins < 20000; spins++)
+        int quiet = 0;
+
+        for (positive spins = 0; spins < 2000 && quiet < 3; spins++)
         {
                 b32 waiting = false;
                 timespec nap = {0, 1000000};
 
                 for (positive word = 0; word < SETTINGS_UNREAD_WORDS; word++)
                         waiting |= settings.unread[word] != 0;
-                if (!waiting && settings.child <= 0 && !settings.queued)
-                        return;
-                settings_next_job();
-                settings_drain();
-                system_call_2(syscall(nanosleep), (positive)address_of nap, 0);
+                if (waiting || settings.child > 0 || settings.queued)
+                {
+                        settings_next_job();
+                        settings_drain();
+                        system_call_2(syscall(nanosleep), (positive)address_of nap, 0);
+                        quiet = 0;
+                        continue;
+                }
+                ui_kit.now += 3000000000ll;
+                settings_feed_tick();
+                if (settings.child > 0 || settings.queued || settings_unread_any())
+                        quiet = 0;
+                else
+                        quiet++;
         }
+}
+
+// The window table as the compositor fills it for one screen: 1920 by 1080, 60 Hz, turned 0, at the top left.
+static void settings_ref_screen(void)
+{
+        struct windows address_to table = &settings_ref_table;
+
+        table->outputs = 1;
+        table->output_x[0] = 0, table->output_y[0] = 0, table->output_w[0] = 1920, table->output_h[0] = 1080;
+        memory_copy(table->output_name[0], "HDMI-A-1", sizeof("HDMI-A-1"));
+        table->output_rates[0] = 1, table->output_hz[0][0] = 60, table->output_now[0] = 60;
+        table->output_turn[0] = 0, table->output_software[0] = 0;
+        table->output_asked_hz[0] = 0, table->output_asked_turn[0] = 0, table->output_refused[0] = 0;
+        table->output_asked_scale[0] = 100;
+        table->output_width = 1920, table->output_height = 1080;
+}
+
+// Two seconds of the window's frames, at 60 a second, so that the theme's turn (ui_kit_turn, a tween on the kit's clock) and the springs
+// of the page (settings_fold_step: the chooser's highlight, the folds) run to their ends, as they do while the window is shown.
+// Each frame is drawn as well, as the window draws it: a choice's pip starts its travel when its list is drawn, and a fold or a turn is
+// stepped by the frames that draw it. draw is 0 before the page has its size.
+static void settings_ref_settle(int draw)
+{
+        for (int frame = 0; frame < 120; frame++)
+        {
+                ui_kit.now += 16666667ll;
+                ui_kit.busy = 0;
+                ui_kit_turn();
+                settings_fold_step();
+                if (draw)
+                        settings_draw_rows(settings_ref_pixels, 0, 0);
+        }
+}
+
+// The window's theme as the compositor keeps it in the table: the theme named, the standard accent, and themed set.
+static void settings_ref_theme(b32 dark)
+{
+        settings_ref_table.theme = dark ? UI_THEME_DARK : UI_THEME_LIGHT;
+        settings_ref_table.accent = UI_ACCENT_STANDARD;
+        settings_ref_table.motion = 0;
+        settings_ref_table.themed = settings_ref_table.themed + 1;
+        ui_kit_theme(settings_ref_table.theme, settings_ref_table.accent, settings_ref_table.motion);
+        settings_ref_settle(0);
+        ui_kit_inks(&settings.ui);
+}
+
+// Counts the rows read, and says those that are not, as the window shows them.
+static int settings_ref_report(string_address output)
+{
+        int left = 0, read = 0;
+
+        for (positive at = 0; at < SETTINGS_ROWS; at++)
+        {
+                if (settings_rows[at].output != SETTINGS_OUT_NONE)
+                        continue;
+                if (settings.state[at] == SETTINGS_READ)
+                        read++;
+                else
+                {
+                        left++;
+                        string_format(log, "  not answered: %s (%s)\n", settings_rows[at].label, settings_rows[at].read[0] ? settings_rows[at].read[0] : "-");
+                }
+        }
+        string_format(log, "  settings ref: %p rows answered, %p left, %p verbs had no answer, drawn to %s\n", (positive)read, (positive)left,
+                      (positive)settings_ref_shared_page->missing, output);
+        for (unsigned int at = 0; at < settings_ref_shared_page->missing && at < SETTINGS_REF_MISSING; at++)
+                string_format(log, "  no answer for: %s\n", settings_ref_shared_page->missing_verb[at]);
+        return left;
 }
 
 b32 main()
 {
         positive size = 0;
         long engine;
-        string_address output;
+        string_address output, page_name = (string_address) "Machine", theme_name = (string_address) "light", after = null, switch_to = null;
+        int scale = 100, dev_w, dev_h, group = -1;
+        b32 dark;
 
         if (program_argument_count() < 5)
         {
-                string_format(log, "  settings-ref REGULAR BOLD MONO OUTFILE\n");
+                string_format(log, "  settings-ref REGULAR BOLD MONO OUTFILE [PAGE [THEME [SCALE [SWITCH OUTFILE2]]]]\n");
                 return test_report(null);
         }
         output = program_argument(4);
+        if (program_argument_count() > 5)
+                page_name = program_argument(5);
+        if (program_argument_count() > 6)
+                theme_name = program_argument(6);
+        if (program_argument_count() > 7)
+                scale = (int)string_to_number_unsigned(program_argument(7), null, 10);
+        if (program_argument_count() > 8)
+        {
+                if (program_argument_count() < 10)
+                {
+                        string_format(log, "  settings-ref: SWITCH needs OUTFILE2 after it\n");
+                        return test_report(null);
+                }
+                switch_to = program_argument(8);
+                after = program_argument(9);
+        }
+        if (!(string_equals(theme_name, (string_address) "light") || string_equals(theme_name, (string_address) "dark")) || scale < 50 || scale > 200)
+        {
+                string_format(log, "  settings-ref: THEME is light or dark, SCALE 50 to 200\n");
+                return test_report(null);
+        }
+        dark = string_equals(theme_name, (string_address) "dark");
+
         engine = compositor_call(syscall(mmap), 0, sizeof(font_engine), 3, 0x22, (positive)-1, 0);
         font_start((font_engine address_to)engine, settings_ref_atlas, 1024, 1024);
         for (int k = 0; k < 3; k++)
@@ -155423,8 +155810,11 @@ b32 main()
         }
         if (failures)
                 return test_report(null);
+        settings_ref_shared_page = (struct settings_ref_shared address_to)compositor_call(syscall(mmap), 0, sizeof(struct settings_ref_shared), 3,
+                                                                                          0x21, (positive)-1, 0);
+        battery_root = (string_address) "tools/settings-ref/power_supply"; // the battery's fixture: one battery, 78 per cent, discharging
 
-        // The window's state as settings_main leaves it, then the kit's: the fonts, the light theme, the size it opens at.
+        // The window's state as settings_main leaves it, then the kit's: the fonts, the theme, the scale and the size it opens at.
         memory_zero(&settings, sizeof(settings));
         settings.moonwater = (string_address) "/moonwater";
         settings.output = -1;
@@ -155436,32 +155826,76 @@ b32 main()
         settings.ui.mono = &settings_ref_faces[2];
         settings.ui.scratch = settings_ref_scratch;
         settings.ui.scratch_width = 1400;
-        settings.ui.scale = 100;
-        settings.ui.pixels = settings_ref_pixels;
-        settings.ui.pitch = SETTINGS_REF_W;
-        settings.ui.width = SETTINGS_REF_W;
-        settings.ui.height = SETTINGS_REF_H;
+        settings.ui.scale = scale;
         settings.ui.opaque = 1;
+        dev_w = ui_px(&settings.ui, SETTINGS_WIDTH), dev_h = ui_px(&settings.ui, SETTINGS_HEIGHT);
+        settings.ui.pixels = settings_ref_pixels;
+        settings.ui.pitch = dev_w;
+        settings.ui.width = dev_w;
+        settings.ui.height = dev_h;
         language_directory = "languages/"; // the tree's files, as the language checks read them (the rig runs in the tree)
         language_take(0);
-        ui_kit_theme(UI_THEME_LIGHT, UI_ACCENT_STANDARD, 0);
-        ui_kit_inks(&settings.ui);
-        settings_ref_table.stride = SETTINGS_REF_W, settings_ref_table.output_width = 1920, settings_ref_table.output_height = 1080;
+        settings_ref_screen();
+        settings_ref_table.stride = (unsigned int)dev_w;
         settings.own.table = &settings_ref_table;
+        settings_ref_keep("canvas theme", dark ? "dark" : "light");
+        settings_ref_theme(dark);
         if (!settings_map())
                 return test_report(null);
-        settings_size(SETTINGS_REF_W, SETTINGS_REF_H);
+        settings_size((unsigned int)dev_w, (unsigned int)dev_h);
 
-        // settings_open's start: the rows are asked, the verbs run, and the page is drawn once they have all been read.
+        // settings_open's start: the groups, the page, the rows asked, and the verbs run.
         settings_refilter();
+        for (int at = 0; at < settings_groups(); at++)
+                if (string_equals(settings_group_name(at), page_name))
+                        group = at;
+        if (group < 0)
+        {
+                string_format(log, "  settings-ref: no page named %s\n", page_name);
+                return test_report(null);
+        }
+        settings_group_choose(group);
         settings_say((string_address) "");
         settings_ask_all();
         settings.help = 1;
-        settings_next_job();
-        settings_ref_drain();
+        settings_ref_run();
         settings_draw_rows(settings_ref_pixels, 0, 0);
-        settings_ref_write(output);
-        string_format(log, "  settings ref: the page of %p rows drawn to %s\n", (positive)SETTINGS_ROWS, output);
+        settings_ref_report(output);
+        settings_ref_write(output, dev_w, dev_h);
+
+        if (switch_to)
+        {
+                int theme_row = -1;
+
+                for (positive at = 0; at < SETTINGS_ROWS; at++)
+                        if (settings_rows[at].label && string_equals(settings_rows[at].label, (string_address) "Theme"))
+                                theme_row = (int)at;
+                if (theme_row < 0)
+                {
+                        string_format(log, "  settings-ref: no Theme row\n");
+                        return test_report(null);
+                }
+                // The choice made the way a person makes it: the row's value changed through settings_change, which runs the verb.
+                settings_change(theme_row, switch_to);
+                settings_ref_run();
+                // The compositor's part: the kept value is the window table's theme, and the window turns to it.
+                {
+                        const char *kept = settings_ref_kept("canvas theme");
+
+                        dark = kept && string_equals((string_address)kept, (string_address) "dark");
+                        settings_ref_theme(dark);
+                }
+                // The whole page is drawn again, as a theme turn draws it (settings_language's ui_page_redraw): the rows that changed are not the only ones.
+                // The rows are laid out again with the values read back (the segmented choice's pip moves to the value), and the pip's travel
+                // runs to its end before the page is drawn.
+                settings_rebuild();
+                ui_page_redraw(&settings.page);
+                settings_ref_settle(1);
+                settings_draw_rows(settings_ref_pixels, 0, 0);
+                string_format(log, "  settings ref: Theme changed to %s (kept: %s), drawn to %s\n", switch_to,
+                              settings_ref_kept("canvas theme") ? settings_ref_kept("canvas theme") : "none", after);
+                settings_ref_write(after, dev_w, dev_h);
+        }
         return test_report(null);
 }
 #endif
