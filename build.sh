@@ -116,9 +116,13 @@ if [ "$(uname)" = "Linux" ]; then
                 # never a half-written file. clang has no nested functions,
                 # and scope_exit is its defer statement, which it takes when
                 # asked (src/lib.util.c).
+                #       Asked of the compiler rather than read from its banner:
+                #       Apple's clang says "clang" and has no -fdefer-ts.
                 defer=
                 case $("$compiler" --version 2> /dev/null) in
-                *clang*) defer=-fdefer-ts ;;
+                *clang*)
+                        "$compiler" -fdefer-ts -E -x c /dev/null > /dev/null 2>&1 &&
+                                defer=-fdefer-ts ;;
                 esac
                 "$compiler" -O2 -static -nostdlib -nostartfiles \
                         -fno-stack-protector -fno-builtin -w $defer \

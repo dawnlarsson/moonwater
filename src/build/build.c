@@ -2905,13 +2905,16 @@ static string_address build_compiler()
 }
 
 /*
-        Which compiler it is, from its banner: 'c' clang, 'g' gcc, 0 neither
-        or no answer. clang first: it answers "clang version" and also names
-        GCC nowhere, while gcc's banner says gcc and GCC both.
+        Which compiler it is, from its banner: 'c' clang, 'a' Apple's clang,
+        'g' gcc, 0 neither or no answer. clang first: it answers "clang
+        version" and also names GCC nowhere, while gcc's banner says gcc and
+        GCC both. Apple's is checked before it: its banner says Apple clang,
+        and the clang it is takes no -fdefer-ts.
 
         clang is told -fdefer-ts wherever it compiles the programs: it has no
         nested functions, and scope_exit (src/lib.util.c) is its defer
-        statement there.
+        statement there. Apple's clang has no defer statement, so it is not
+        told, and scope_exit is the static assert that says so.
 */
 static p8 build_compiler_kind(string_address compiler)
 {
@@ -2927,6 +2930,9 @@ static p8 build_compiler_kind(string_address compiler)
                 return 0;
 
         length = string_length((string_address)build_file_two);
+
+        if (memory_search(build_file_two, length, "Apple clang", 11))
+                return 'a';
 
         if (memory_search(build_file_two, length, "clang", 5) ||
             memory_search(build_file_two, length, "Clang", 5))
