@@ -549,7 +549,7 @@ static const struct settings_row settings_rows[] = {
     {"Boot", "Start the desktop", SETTINGS_SWITCH, 1, 0, {"bind", "init", "canvas"}, "init canvas ", null, {"bind", "init", "canvas"},
      null, 0, null, .usage = "bind init canvas [on|off]", .help = "start Canvas at boot [on]"},
     {null, "Mount kept disks", SETTINGS_SWITCH, 1, 0, {"bind", "init", "mount"}, "init mount ", null, {"bind", "init", "mount"}, null,
-     0, null, .usage = "bind init mount [on|off]", .help = "mount kept disks at boot [on]"},
+     0, null, .usage = "bind init mount [on|off]", .help = "mount kept disks at boot [on; off while the drive gate is on]"},
     //  The kernel's own notices (the feeder puts the errors and warnings of the kernel's log under the key system notices): no verb of its
     //  own (moonwater notices is the command), so no read; its value is the count, and opening the row lists each notice to copy.
     {"System", "System notices", SETTINGS_INFO, 0, 0, {null}, null, null, {null}, null, 0, null, .output = SETTINGS_OUT_NOTICES,

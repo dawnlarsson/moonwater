@@ -209,6 +209,8 @@ static fn radio_restore(void);
 static fn radio_recover(void);
 static fn usb_restore(void);
 static fn usb_recover(void);
+//      Whether the kernel's drive gate is on (kernel.moonwater_disk_gate), which init mount is not separately a switch of.
+static bool host_disk_gated(void);
 static fn locale_restore(void);
 static fn dns_restore(void);
 static bipolar security_publish(host_settings address_to settings);
@@ -2523,6 +2525,21 @@ static b32 host_boot(void)
                 host_bind_apply(address_of settings);
         }
 
+        /*      The drive gate is what init mount is while it is on: a kernel that
+                refuses every drive until it is unlocked has no disk for boot to look
+                at, so nothing is searched for and nothing mounted, and a drive let
+                in later is the person's to use. It is the one switch, not a second
+                one beside init mount, whose stored word is kept for when the gate
+                is off. */
+        if (host_disk_gated())
+        {
+                host_settle_live();
+                host_say(log, host_label "the drive gate is on: no drive of this machine is read or mounted this "
+                                         "session until moonwater device unlock lets it in\n");
+                host_booted(known ? address_of settings : null);
+                return 0;
+        }
+
         if (known && settings.flags & SPARK_SETTINGS_MOUNT_OFF)
         {
                 host_settle_live();
@@ -4616,12 +4633,25 @@ static b32 host_settings_apply(host_settings address_to settings,
         {
                 p32 flag = host_switches[at].flag;
 
+                //      Mount is the drive gate's while the gate is on: off, whatever word is kept, and not a second
+                //      switch to turn on beside it.
+                bool gated = flag == SPARK_SETTINGS_MOUNT_OFF && host_disk_gated();
+
                 if (count == 3)
                 {
                         host_say(log, host_label "%s %s %s\n", verb,
                                  host_switches[at].word,
-                                 settings->flags & flag ? "off" : "on");
+                                 settings->flags & flag || gated ? "off" : "on");
                         return HOST_SETTINGS_SHOWN;
+                }
+
+                if (gated && host_onoff(arguments[3]) == 1)
+                {
+                        host_say(log_error, host_label "%s %s stays off while the drive gate is on "
+                                                       "(kernel.moonwater_disk_gate): moonwater device unlock DRIVE lets "
+                                                       "one drive in\n",
+                                 verb, host_switches[at].word);
+                        return HOST_SETTINGS_REFUSED;
                 }
 
                 //      A switch already as asked is not written again.
@@ -17079,6 +17109,26 @@ static b32 host_usb(string_address address_to arguments, positive count)
         return host_usage();
 }
 
+/* ---- the drive gate: what init mount is while it is on. ---- */
+
+//      The kernel's own switch (kernel/kernel.c, mw_disk_gate), which moonwater device unlock and block work with.
+#define DISK_GATE "/proc/sys/kernel/moonwater_disk_gate"
+
+// 1 or 0 as kernel.moonwater_disk_gate says, and -1 where there is no such file: a kernel built stock, or by another tree.
+static bipolar disk_gate(void)
+{
+        p8 text[8];
+
+        if (host_read_kernel(DISK_GATE, text, sizeof(text)) <= 0)
+                return -1;
+        return string_equals((string_address)text, "1") ? 1 : string_equals((string_address)text, "0") ? 0 : -1;
+}
+
+static bool host_disk_gated(void)
+{
+        return disk_gate() == 1;
+}
+
 /* ---- locale: the timezone and the clock, and the SNTP that sets it. ---- */
 
 /*
@@ -25427,7 +25477,7 @@ static b32 host_status(void)
         {
                 host_settings_lines(address_of settings, 0, true);
                 string_format(log, "  init mount is %s\n",
-                              settings.flags & SPARK_SETTINGS_MOUNT_OFF ? "off" : "on");
+                              settings.flags & SPARK_SETTINGS_MOUNT_OFF || host_disk_gated() ? "off" : "on");
                 string_format(log, "  init canvas is %s\n",
                               settings.flags & SPARK_SETTINGS_CANVAS_OFF ? "off" : "on");
                 host_settings_lines(address_of settings, 1, true);

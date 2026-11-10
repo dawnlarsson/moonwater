@@ -138413,7 +138413,7 @@ static fn check_settings(string_address regular, string_address bold)
 "  bind EVENT [COMMAND]              one event; empty puts the default back\n"
 "  bind init [add|remove ...]        what runs at boot\n"
 "  bind exit [add|remove ...]        what runs when the machine stops\n"
-"  bind init mount [on|off]          mount kept disks at boot [on]\n"
+"  bind init mount [on|off]          mount kept disks at boot [on; off while the drive gate is on]\n"
 "  bind init canvas [on|off]         start Canvas at boot [on]\n"
 "  canvas                            whether Canvas is on, and the screens it draws on\n"
 "  canvas modes [largest|preferred]  which mode a screen is driven at [largest]\n"

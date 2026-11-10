@@ -163,7 +163,7 @@ moonwater charge [limit N|limit off]   where the battery stops charging, 20 to 1
 moonwater battery [NAME|auto|none]     which battery the Battery row reads:
                                        auto is the first present one, none is no battery [auto]
 moonwater bind init canvas [on|off]    start Canvas at boot [on]
-moonwater bind init mount [on|off]     mount kept disks at boot [on]
+moonwater bind init mount [on|off]     mount kept disks at boot [on; off while the drive gate is on]
 moonwater sleep | hibernate            suspend to RAM or to disk
 moonwater bios [reboot]                whether firmware setup is on offer; reboot goes
 moonwater wifi add SSID [PASSWORD|-] [wpa2]  remember a network, joined once wifi is on; asks for
