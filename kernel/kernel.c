@@ -21,7 +21,8 @@
         here is a change to a GPL-2.0 file and is contributed as one.
         mw_net_silent_gate is the exception to "a port": it is new, a check the
         kernel's own TCP and UDP code calls, written for this file and under
-        the same license as the rest of it.
+        the same license as the rest of it. So are mw_disk_gate_check and
+        mw_disk_gone, the checks the block layer calls.
 
         WHAT IT IS. lib.c's style, for the kernel's own functions: top-level
         asm, one ASM_FUNC to a routine, no C body anywhere in it. Where a C
@@ -57,8 +58,10 @@
 //    free_rb_tree_fname       fs/ext4/dir.c free_rb_tree_fname        yes     yes     yes     x86_64 ext4 getdents: 1000 names 54.4 -> 35.8 us (-34%) with call_filldir; the tree half -17%
 //    ext4_dir_open            fs/ext4/dir.c ext4_dir_open             yes     yes     yes     x86_64 ext4 getdents: 1000 names 54.4 -> 35.8 us (-34%) with call_filldir; the tree half -17%
 //    mw_net_silent_gate       nothing; 5 guard lines                  yes     yes     yes     closed-port SYN flood: target CPU 21.2 -> 7.4 ms/1000 pkt (-65%, no RST) at switch 1; loopback flood (gate on-path, exempt) 1.52 ms/1000 at 0, 1 and no-gate alike (x86_64 KVM guest)
+//    mw_disk_gate_check       nothing; 3 guard lines                  yes     yes     yes     -
+//    mw_disk_gone             nothing; 1 guard line                   yes     yes     yes     -
 //
-//    8 routines.
+//    10 routines.
 //  (index end)
 */
 
@@ -2972,6 +2975,251 @@ __asm__(
     "        lw      t1, MW_DEV_FLAGS(t0)\n   andi    t1, t1, MW_IFF_LOOPBACK\n   seqz    a0, t1\n"
     "2:      " ASM_RET
     ASM_END(mw_net_silent_gate)
+);
+#endif // CONFIG_RISCV
+
+//
+//       mw_disk_gate_check -- new; called from block/blk-core.c
+//       submit_bio_noacct
+//
+//       int mw_disk_gate_check(const struct bio *bio)
+//       int mw_disk_gate                   /proc/sys/kernel/moonwater_disk_gate
+//       int mw_disk_allow[16]              /proc/sys/kernel/moonwater_disk_allow
+//
+//       A drive is not read or written until somebody has said it may be. With
+//       kernel.moonwater_disk_gate at 1, submit_bio_noacct fails a bio with
+//       an I/O error unless the whole disk it is for is in
+//       kernel.moonwater_disk_allow: sixteen device numbers (major << 20 |
+//       minor, the "MAJ:MIN" of /sys/block/NAME/dev), 0 an empty place. A
+//       partition has no say of its own; it is the disk's. Every kind of
+//       I/O that becomes a bio is stopped at that one place -- a read or a
+//       write through the page cache, direct I/O, mmap, a discard, a write
+//       of zeroes, a filesystem's journal -- and so is the read of the
+//       partition table: a disk that is not allowed is not scanned, has no
+//       partitions, and nothing can mount it. The first refusal for a disk
+//       says so once in the kernel log, with the disk's name (GD_MW_DENIED,
+//       a bit of gendisk.state, is the "once").
+//
+//       Not covered: a request that never is a bio. SG_IO, /dev/sg*, the
+//       NVMe passthrough ioctls and io_uring's passthrough build a request
+//       and hand it to the driver, and so does the SCSI layer's own probing
+//       (INQUIRY, READ CAPACITY), which has to keep working or no disk
+//       would appear to be unlocked. Root can read a locked disk with
+//       sg_dd or nvme read, and the gate does not pretend otherwise: it
+//       keeps the kernel, udev-style tools, mount and the programs of the
+//       machine out of a drive nobody has chosen, not a root that is out to
+//       get it.
+//
+//       What the gate does not stop on purpose, because it never is a drive
+//       somebody put there: a disk with no parent device (loop, ram, zram,
+//       device-mapper, md, nbd -- /sys/devices/virtual/block), whose bios the
+//       block layer resubmits to the disks under it, where they meet the
+//       gate; and a hidden disk (GENHD_FL_HIDDEN: an NVMe path under its
+//       multipath head), which only its head addresses. A stack over a
+//       locked disk fails at the bottom.
+//
+//       A disk that is unplugged is taken out of the list (mw_disk_gone, from
+//       __del_gendisk, once the disk is drained). Device numbers are reused:
+//       the stick that comes back as sdb is a new disk with the old number,
+//       and the answer for it is no.
+//
+//       The int is 0 in a kernel built without CONFIG_MOONWATER_DISK_GATE
+//       (the file is there all the same and moonwater device says so) and 1
+//       in one built with it, from the first bio of the first probe. Turning
+//       it on with a filesystem mounted fails that filesystem's I/O the
+//       next time it touches the disk, which is what the switch is.
+//
+//       Gate off: one load, one test and a branch not taken in
+//       submit_bio_noacct, read where the call would be -- the call is not
+//       made. Gate on: the bio's disk, its flags, its parent, its number and
+//       up to sixteen compares, a leaf with no lock and no store; the list
+//       is a place the writer fills with plain stores, so a reader that
+//       races one sees the old entry or the new, never half.
+//
+//       NOT measured: no booted kernel has run this, on any architecture.
+//       The routines are held to a C rule by kernel_ports (the machine's own
+//       architecture, the others under qemu-user), and the tags were applied
+//       to a 7.3 tree's own files; a boot is the evidence still owed.
+//
+//> arch x86_64 arm64 riscv64
+//> declare block/blk-core.c extern int mw_disk_gate;
+//> declare block/blk-core.c int mw_disk_gate_check(const struct bio *bio);
+//> guard block/blk-core.c if (should_fail_bio(bio)) => if (unlikely(mw_disk_gate) && mw_disk_gate_check(bio)) { if (!test_and_set_bit(GD_MW_DENIED, &bio->bi_bdev->bd_disk->state)) pr_warn("moonwater: %pg is not unlocked, its I/O is refused (moonwater device unlock)\n", bdev_whole(bio->bi_bdev)); goto end_io; }
+//> guard include/linux/blkdev.h unsigned long state; => #define GD_MW_DENIED 9
+//> declare kernel/panic.c extern int mw_disk_gate, mw_disk_allow[16];
+//> guard kernel/panic.c #if (defined(CONFIG_X86_32) || defined(CONFIG_PARISC)) && \ => { .procname = "moonwater_disk_gate", .data = &mw_disk_gate, .maxlen = sizeof(int), .mode = 0644, .proc_handler = proc_dointvec_minmax, .extra1 = SYSCTL_ZERO, .extra2 = SYSCTL_ONE }, { .procname = "moonwater_disk_allow", .data = mw_disk_allow, .maxlen = sizeof(int) * 16, .mode = 0644, .proc_handler = proc_dointvec },
+//> assert block/blk-core.c sizeof_field(struct block_device, bd_dev) == 4
+//> assert block/blk-core.c sizeof_field(struct gendisk, flags) == 4
+//> include <linux/blkdev.h>
+//> offset MW_BIO_BDEV bio bi_bdev
+//> offset MW_BDEV_DISK block_device bd_disk
+//> offset MW_BDEV_DEV block_device bd_dev
+//> offset MW_BDEV_PARENT block_device bd_device.parent
+//> offset MW_DISK_PART0 gendisk part0
+//> offset MW_DISK_FLAGS gendisk flags
+//> const MW_GENHD_FL_HIDDEN GENHD_FL_HIDDEN
+#if defined(CONFIG_X86_64) || defined(CONFIG_ARM64) || defined(CONFIG_RISCV)
+#ifdef CONFIG_MOONWATER_DISK_GATE
+#define MW_DISK_GATE_FIRST "1"
+#else
+#define MW_DISK_GATE_FIRST "0"
+#endif
+
+__asm__(
+    "        .pushsection .data..read_mostly, \"aw\"\n"
+    "        .balign 4\n"
+    "        .globl  mw_disk_gate\n"
+    "        .type   mw_disk_gate, %object\n"
+    "        .size   mw_disk_gate, 4\n"
+    "mw_disk_gate:  .long " MW_DISK_GATE_FIRST "\n"
+    "        .globl  mw_disk_allow\n"
+    "        .type   mw_disk_allow, %object\n"
+    "        .size   mw_disk_allow, 64\n"
+    "mw_disk_allow: .fill 16, 4, 0\n"
+    "        .popsection\n"
+);
+#endif
+
+#ifdef CONFIG_X86_64
+__asm__(
+    MWSET(MW_BIO_BDEV)
+    MWSET(MW_BDEV_DISK)
+    MWSET(MW_BDEV_DEV)
+    MWSET(MW_BDEV_PARENT)
+    MWSET(MW_DISK_PART0)
+    MWSET(MW_DISK_FLAGS)
+    MWSET(MW_GENHD_FL_HIDDEN)
+    "        .set    MW_DISK_ROOM, 16\n"
+);
+
+__asm__(
+    ASM_FUNC(mw_disk_gate_check)
+    "        mov     MW_BIO_BDEV(%rdi), %rax\n   mov     MW_BDEV_DISK(%rax), %rax\n"
+    "        testl   $MW_GENHD_FL_HIDDEN, MW_DISK_FLAGS(%rax)\n   jnz     2f\n"
+    "        mov     MW_DISK_PART0(%rax), %rax\n   cmpq    $0, MW_BDEV_PARENT(%rax)\n   je      2f\n"
+    "        mov     MW_BDEV_DEV(%rax), %ecx\n   lea     mw_disk_allow(%rip), %rdx\n   mov     $MW_DISK_ROOM, %esi\n"
+    "1:      cmp     %ecx, (%rdx)\n   je      2f\n   add     $4, %rdx\n   dec     %esi\n   jnz     1b\n"
+    "        mov     $1, %eax\n"
+    "        " ASM_RET
+    "2:      xor     %eax, %eax\n"
+    "        " ASM_RET
+    ASM_END(mw_disk_gate_check)
+);
+#endif // CONFIG_X86_64
+
+#ifdef CONFIG_ARM64
+__asm__(
+    MWSET(MW_BIO_BDEV)
+    MWSET(MW_BDEV_DISK)
+    MWSET(MW_BDEV_DEV)
+    MWSET(MW_BDEV_PARENT)
+    MWSET(MW_DISK_PART0)
+    MWSET(MW_DISK_FLAGS)
+    MWSET(MW_GENHD_FL_HIDDEN)
+    "        .set    MW_DISK_ROOM, 16\n"
+);
+
+__asm__(
+    ASM_FUNC(mw_disk_gate_check)
+    "        ldr     x1, [x0, #MW_BIO_BDEV]\n   ldr     x1, [x1, #MW_BDEV_DISK]\n"
+    "        ldr     w2, [x1, #MW_DISK_FLAGS]\n   tst     w2, #MW_GENHD_FL_HIDDEN\n   b.ne    2f\n"
+    "        ldr     x1, [x1, #MW_DISK_PART0]\n   ldr     x2, [x1, #MW_BDEV_PARENT]\n   cbz     x2, 2f\n"
+    "        ldr     w2, [x1, #MW_BDEV_DEV]\n   adrp    x3, mw_disk_allow\n   add     x3, x3, :lo12:mw_disk_allow\n   mov     w4, #MW_DISK_ROOM\n"
+    "1:      ldr     w5, [x3], #4\n   cmp     w5, w2\n   b.eq    2f\n   subs    w4, w4, #1\n   b.ne    1b\n"
+    "        mov     w0, #1\n"
+    "        " ASM_RET
+    "2:      mov     w0, #0\n"
+    "        " ASM_RET
+    ASM_END(mw_disk_gate_check)
+);
+#endif // CONFIG_ARM64
+
+#ifdef CONFIG_RISCV
+//       A load's offset is twelve signed bits here, and andi's immediate the
+//       same; a configuration that put one past them stops the build.
+#define MW_RV_FIT(name) ".if " #name " > 2047\n.error \"mw_disk_gate_check: " #name " is past an immediate\"\n.endif\n"
+__asm__(
+    MWSET(MW_BIO_BDEV)
+    MWSET(MW_BDEV_DISK)
+    MWSET(MW_BDEV_DEV)
+    MWSET(MW_BDEV_PARENT)
+    MWSET(MW_DISK_PART0)
+    MWSET(MW_DISK_FLAGS)
+    MWSET(MW_GENHD_FL_HIDDEN)
+    "        .set    MW_DISK_ROOM, 16\n"
+    MW_RV_FIT(MW_BIO_BDEV)
+    MW_RV_FIT(MW_BDEV_DISK)
+    MW_RV_FIT(MW_BDEV_DEV)
+    MW_RV_FIT(MW_BDEV_PARENT)
+    MW_RV_FIT(MW_DISK_PART0)
+    MW_RV_FIT(MW_DISK_FLAGS)
+    MW_RV_FIT(MW_GENHD_FL_HIDDEN)
+);
+
+__asm__(
+    ASM_FUNC(mw_disk_gate_check)
+    "        ld      t0, MW_BIO_BDEV(a0)\n   ld      t0, MW_BDEV_DISK(t0)\n"
+    "        lw      t1, MW_DISK_FLAGS(t0)\n   andi    t1, t1, MW_GENHD_FL_HIDDEN\n   bnez    t1, 2f\n"
+    "        ld      t0, MW_DISK_PART0(t0)\n   ld      t1, MW_BDEV_PARENT(t0)\n   beqz    t1, 2f\n"
+    "        lw      t1, MW_BDEV_DEV(t0)\n   lla     t2, mw_disk_allow\n   li      t3, MW_DISK_ROOM\n"
+    "1:      lw      t4, 0(t2)\n   beq     t4, t1, 2f\n   addi    t2, t2, 4\n   addi    t3, t3, -1\n   bnez    t3, 1b\n"
+    "        li      a0, 1\n"
+    "        " ASM_RET
+    "2:      li      a0, 0\n"
+    "        " ASM_RET
+    ASM_END(mw_disk_gate_check)
+);
+#endif // CONFIG_RISCV
+
+//
+//       mw_disk_gone -- new; called from block/genhd.c __del_gendisk
+//
+//       void mw_disk_gone(const struct gendisk *disk)
+//
+//       A disk that is taken out of the system, by the hand that pulled it or
+//       by the kernel, is dropped from kernel.moonwater_disk_allow: its
+//       device number, which the next disk of the driver will have, is not
+//       its to keep. The call sits after the disk's queue is drained and its
+//       device is gone from sysfs, so nothing it was still writing is
+//       refused. It writes zero over each place that holds the number, which
+//       is a store a reader of the list cannot see half of.
+//
+//> arch x86_64 arm64 riscv64
+//> declare block/genhd.c void mw_disk_gone(struct gendisk *disk);
+//> guard block/genhd.c rq_qos_exit(q); => mw_disk_gone(disk);
+#ifdef CONFIG_X86_64
+__asm__(
+    ASM_FUNC(mw_disk_gone)
+    "        mov     MW_DISK_PART0(%rdi), %rax\n   mov     MW_BDEV_DEV(%rax), %ecx\n   test    %ecx, %ecx\n   jz      3f\n"
+    "        lea     mw_disk_allow(%rip), %rdx\n   mov     $MW_DISK_ROOM, %esi\n"
+    "1:      cmp     %ecx, (%rdx)\n   jne     2f\n   movl    $0, (%rdx)\n"
+    "2:      add     $4, %rdx\n   dec     %esi\n   jnz     1b\n"
+    "3:      " ASM_RET
+    ASM_END(mw_disk_gone)
+);
+#endif // CONFIG_X86_64
+
+#ifdef CONFIG_ARM64
+__asm__(
+    ASM_FUNC(mw_disk_gone)
+    "        ldr     x1, [x0, #MW_DISK_PART0]\n   ldr     w2, [x1, #MW_BDEV_DEV]\n   cbz     w2, 3f\n"
+    "        adrp    x3, mw_disk_allow\n   add     x3, x3, :lo12:mw_disk_allow\n   mov     w4, #MW_DISK_ROOM\n"
+    "1:      ldr     w5, [x3]\n   cmp     w5, w2\n   b.ne    2f\n   str     wzr, [x3]\n"
+    "2:      add     x3, x3, #4\n   subs    w4, w4, #1\n   b.ne    1b\n"
+    "3:      " ASM_RET
+    ASM_END(mw_disk_gone)
+);
+#endif // CONFIG_ARM64
+
+#ifdef CONFIG_RISCV
+__asm__(
+    ASM_FUNC(mw_disk_gone)
+    "        ld      t0, MW_DISK_PART0(a0)\n   lw      t1, MW_BDEV_DEV(t0)\n   beqz    t1, 3f\n"
+    "        lla     t2, mw_disk_allow\n   li      t3, MW_DISK_ROOM\n"
+    "1:      lw      t4, 0(t2)\n   bne     t4, t1, 2f\n   sw      zero, 0(t2)\n"
+    "2:      addi    t2, t2, 4\n   addi    t3, t3, -1\n   bnez    t3, 1b\n"
+    "3:      " ASM_RET
+    ASM_END(mw_disk_gone)
 );
 #endif // CONFIG_RISCV
 

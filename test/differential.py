@@ -31672,6 +31672,20 @@ int main(void) {
             "linux/net/ipv4/sysctl_net_ipv4.c":
                 "#include <net/tcp.h>\n\nstatic struct ctl_table ipv4_table[] = {\n"
                 "#ifdef CONFIG_NETLABEL\n};\n",
+            # mw_disk_gate_check's and mw_disk_gone's: the line above which the check goes in the
+            # block layer's submit path, the member the once-a-disk bit is put above, the table
+            # the two sysctl rows go in, and the line in __del_gendisk the disk is taken out of
+            # the list at.
+            "linux/block/blk-core.c":
+                "#include <linux/blkdev.h>\n#include \"error-injection.h\"\n\nstruct dentry *blk_debugfs_root;\n\n"
+                "void submit_bio_noacct(struct bio *bio)\n{\n\tif (should_fail_bio(bio))\n\t\tgoto end_io;\n}\n",
+            "linux/include/linux/blkdev.h":
+                "struct gendisk {\n\tint flags;\n\tunsigned long state;\n};\n",
+            "linux/kernel/panic.c":
+                "#include <kunit/test-bug.h>\n\nstatic const struct ctl_table kern_panic_table[] = {\n"
+                "#if (defined(CONFIG_X86_32) || defined(CONFIG_PARISC)) && \\\n\tdefined(CONFIG_DEBUG_STACKOVERFLOW)\n#endif\n};\n",
+            "linux/block/genhd.c":
+                "#include \"blk-cgroup.h\"\n\nstatic void __del_gendisk(struct gendisk *disk)\n{\n\trq_qos_exit(q);\n}\n",
         }
 
         def settings_placed(tree):
@@ -31722,7 +31736,8 @@ int main(void) {
                     "void moonwater_offsets(void)" in offsets and
                     "OFFSET(MW_INODE_SB, inode, i_sb);" in offsets and
                     "DEFINE(MW_AVX2_BIT, (X86_FEATURE_AVX2 & 31));" in offsets and
-                    net_gate_placed(tree, offsets))
+                    net_gate_placed(tree, offsets) and
+                    disk_gate_placed(tree, offsets))
 
         # mw_net_silent_gate replaces nothing, so its //> guard and //> declare
         # put it into Linux's own C: a declaration above the first line of each
@@ -31747,6 +31762,36 @@ int main(void) {
                     sysctl.index('.procname = "moonwater_silent"') < sysctl.index("#ifdef CONFIG_NETLABEL") and
                     "OFFSET(MW_SKB_DEV, sk_buff, dev);" in offsets and
                     "DEFINE(MW_IFF_LOOPBACK, IFF_LOOPBACK);" in offsets)
+
+        # mw_disk_gate_check and mw_disk_gone are placed the same way: the check
+        # above the first test of submit_bio_noacct that can fail a bio, the bit
+        # that says a disk was told of above the gendisk's state, the two sysctl
+        # rows in the table before its conditional rows, the asserts of the two
+        # widths the asm loads, and the removal at the end of __del_gendisk.
+        def disk_gate_placed(tree, offsets):
+            read = lambda name: (tree / name).read_text()
+            core = read("linux/block/blk-core.c")
+            genhd = read("linux/block/genhd.c")
+            panic = read("linux/kernel/panic.c")
+            return ("extern int mw_disk_gate;" in core and
+                    "int mw_disk_gate_check(const struct bio *bio);" in core and
+                    core.index("if (unlikely(mw_disk_gate) && mw_disk_gate_check(bio)) {") <
+                    core.index("if (should_fail_bio(bio))") and
+                    "test_and_set_bit(GD_MW_DENIED, &bio->bi_bdev->bd_disk->state)" in core and
+                    "goto end_io; }" in core and
+                    "_Static_assert(sizeof_field(struct block_device, bd_dev) == 4," in core and
+                    "_Static_assert(sizeof_field(struct gendisk, flags) == 4," in core and
+                    read("linux/include/linux/blkdev.h").index("#define GD_MW_DENIED 9") <
+                    read("linux/include/linux/blkdev.h").index("unsigned long state;") and
+                    "extern int mw_disk_gate, mw_disk_allow[16];" in panic and
+                    panic.index('.procname = "moonwater_disk_gate"') <
+                    panic.index('.procname = "moonwater_disk_allow"') <
+                    panic.index("#if (defined(CONFIG_X86_32) || defined(CONFIG_PARISC))") and
+                    "void mw_disk_gone(struct gendisk *disk);" in genhd and
+                    genhd.index("mw_disk_gone(disk);") < genhd.index("rq_qos_exit(q);") and
+                    "OFFSET(MW_BIO_BDEV, bio, bi_bdev);" in offsets and
+                    "OFFSET(MW_BDEV_PARENT, block_device, bd_device.parent);" in offsets and
+                    "DEFINE(MW_GENHD_FL_HIDDEN, GENHD_FL_HIDDEN);" in offsets)
 
         # Where a new process starts: each scheduler edit inside the function
         # it belongs to, ahead of the line it is placed by.
@@ -93149,6 +93194,15 @@ struct dir_context { filldir_t actor; loff_t pos; int count; unsigned int dt_fla
 #define IFF_LOOPBACK 0x8
 struct net_device { unsigned long priv_flags; const void *ops[22]; unsigned long state; unsigned int flags; unsigned short hard_header_len; };
 struct sk_buff { struct sk_buff *next, *prev; struct net_device *dev; char cb[48]; };
+/* what mw_disk_gate_check and mw_disk_gone read: the bio's device, the device's disk, and of the disk's whole device
+   its parent, its number and the disk's flags -- in no order the asm may rely on, as the offsets are generated */
+#define GENHD_FL_HIDDEN (1 << 1)
+typedef u32 mw_dev_t;
+struct gendisk;
+struct device { char kobj[64]; struct device *parent; char more[96]; };
+struct block_device { unsigned long long start; struct gendisk *bd_disk; unsigned long stamp; int flags; mw_dev_t bd_dev; char mid[120]; struct device bd_device; };
+struct gendisk { int major, first_minor, minors; char name[32]; struct block_device *part0; char more[200]; int flags; unsigned long state; };
+struct bio { struct bio *bi_next; struct block_device *bi_bdev; unsigned int bi_opf; char more[56]; };
 """
 
 KERNEL_PORTS_LIBFS_PRELUDE = r"""
@@ -94124,6 +94178,79 @@ int main(int argc, char **argv)
 }
 """
 
+KERNEL_PORTS_DISK_ORACLE = r"""
+/* mw_disk_gate_check and mw_disk_gone are new, so their oracle is the rule they keep, in C: a bio is refused when the whole
+   disk it is for has a parent (it is a drive somebody put there), is not hidden, and has no place in the list */
+extern int mw_disk_gate;
+extern int mw_disk_allow[16];
+static int mw_disk_gate_check_c(const struct bio *bio)
+{
+        const struct gendisk *disk = bio->bi_bdev->bd_disk;
+        const struct block_device *whole = disk->part0;
+        if ((disk->flags & GENHD_FL_HIDDEN) || !whole->bd_device.parent)
+                return 0;
+        for (int at = 0; at < 16; at++)
+                if ((mw_dev_t)mw_disk_allow[at] == whole->bd_dev)
+                        return 0;
+        return 1;
+}
+"""
+
+KERNEL_PORTS_DISK_TEST = r"""
+int mw_disk_gate_check(const struct bio *bio);
+void mw_disk_gone(struct gendisk *disk);
+
+int main(int argc, char **argv)
+{
+        long iters = argc > 1 ? atol(argv[1]) : 3000, bad = 0, asked = 0;
+        static const mw_dev_t pool[] = {(8u << 20) | 0, (8u << 20) | 16, (8u << 20) | 32, (259u << 20) | 0, (259u << 20) | 1,
+                                        (259u << 20) | 524288, (7u << 20) | 0, 0x7ffffff0u, 1};
+        static char parent;
+        for (long it = 0; it < iters * 20; it++) {
+                struct gendisk disk;
+                struct block_device whole, part;
+                struct bio bio;
+                /* the bytes around each field poisoned, so a read of the wrong width or place disagrees */
+                memset(&disk, 0xa5, sizeof disk);
+                memset(&whole, 0x5a, sizeof whole);
+                memset(&part, 0x3c, sizeof part);
+                memset(&bio, 0xc3, sizeof bio);
+                mw_dev_t dev = pool[rnd() % (sizeof pool / sizeof pool[0])];
+                int hidden = rnd() % 6 == 0, virt = rnd() % 5 == 0, on_partition = rnd() % 2;
+                disk.flags = (rnd() & ~GENHD_FL_HIDDEN) | (hidden ? GENHD_FL_HIDDEN : 0);
+                disk.part0 = &whole;
+                whole.bd_dev = dev;
+                whole.bd_disk = &disk;
+                whole.bd_device.parent = virt ? NULL : (struct device *)&parent;
+                part.bd_dev = dev + 1;
+                part.bd_disk = &disk;
+                part.bd_device.parent = (struct device *)&parent;
+                bio.bi_bdev = on_partition ? &part : &whole;
+                for (int at = 0; at < 16; at++)
+                        mw_disk_allow[at] = rnd() % 3 ? 0 : (int)pool[rnd() % (sizeof pool / sizeof pool[0])];
+                if (rnd() % 7 == 0)
+                        mw_disk_allow[rnd() % 16] = (int)dev;
+                int want = mw_disk_gate_check_c(&bio), got = mw_disk_gate_check(&bio);
+                asked++;
+                if (want != got && bad++ < 5)
+                        printf("case %ld differs: disk %x hidden %d virtual %d partition %d: %d, the rule says %d\n", it, dev, hidden, virt, on_partition, got, want);
+                /* the disk goes: each place that holds its number is cleared and no other, and the number 0 clears none */
+                int before[16];
+                memcpy(before, mw_disk_allow, sizeof before);
+                mw_dev_t going = rnd() % 4 ? dev : 0;
+                whole.bd_dev = going;
+                mw_disk_gone(&disk);
+                for (int at = 0; at < 16; at++) {
+                        int want_place = going && (mw_dev_t)before[at] == going ? 0 : before[at];
+                        if (mw_disk_allow[at] != want_place && bad++ < 5)
+                                printf("case %ld: gone %x left %x at place %d, the rule says %x\n", it, going, mw_disk_allow[at], at, want_place);
+                }
+        }
+        printf("cases %ld differ %ld stores %ld\n", iters, bad, asked);
+        return bad != 0;
+}
+"""
+
 def harness_kernel_ports(argv):
     """The kernel functions in kernel/kernel.c against Linux's own C, call for call.
 
@@ -94154,6 +94281,13 @@ def harness_kernel_ports(argv):
     devices whose flags are random with the loopback bit on and off, a NULL
     device and seven values of the switch; switched off, the device is a
     pointer to nothing, which it must not read.
+
+    mw_disk_gate_check and mw_disk_gone are new too, and held to their rule
+    the same way: a bio is refused unless its disk is hidden, has no parent
+    device, or has its whole device's number in the list of sixteen, whether
+    the bio is for the whole device or a partition of it, over random lists
+    and numbers (the bytes around every field poisoned); and a disk that goes
+    clears each place that holds its number and no other, number 0 included.
     """
     import tarfile
     root = HARNESS_ROOT
@@ -94229,6 +94363,10 @@ def harness_kernel_ports(argv):
                               KERNEL_PORTS_FIND_TEST, "return -EEXIST;", "return -EEXIST - 1;"),
         "mw_net_silent_gate": (KERNEL_PORTS_GATE_ORACLE, KERNEL_PORTS_GATE_TEST,
                                "skb->dev && !(skb->dev->flags & IFF_LOOPBACK);", "skb->dev;"),
+        # mw_disk_gone is held by the same program: it is the other half of the rule's list
+        "mw_disk_gate_check": (KERNEL_PORTS_DISK_ORACLE, KERNEL_PORTS_DISK_TEST,
+                               "if ((disk->flags & GENHD_FL_HIDDEN) || !whole->bd_device.parent)",
+                               "if (!whole->bd_device.parent)"),
     }
     kernel_c = (root / "kernel/kernel.c").read_text()
 
@@ -94331,8 +94469,9 @@ def harness_kernel_ports(argv):
     for arch, compiler, runner, cflags, count in targets:
         replaced = {rest.split()[1] for verb, rest in tags(arch) if verb == "replace"}
         # the gate replaces nothing; its guards are what put it in this architecture's kernel
-        if "ASM_FUNC(mw_net_silent_gate)" in kernel_c and any(verb == "guard" for verb, rest in tags(arch)):
-            replaced.add("mw_net_silent_gate")
+        for gate in ("mw_net_silent_gate", "mw_disk_gate_check"):
+            if "ASM_FUNC(%s)" % gate in kernel_c and any(verb == "guard" for verb, rest in tags(arch)):
+                replaced.add(gate)
         if not replaced:
             print("kernel ports: %s has no port to test" % arch)
             continue
