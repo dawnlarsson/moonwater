@@ -122416,7 +122416,7 @@ b32 main()
 }
 #endif
 
-#if defined(CHECK_terminal) || defined(CHECK_kit_frames) || defined(CHECK_gpu_kit) || defined(CHECK_draw_list)
+#if defined(CHECK_terminal) || defined(CHECK_kit_frames) || defined(CHECK_gpu_kit) || defined(CHECK_draw_list) || defined(CHECK_settings_ref)
 #include "../src/lib.util.c"
 #include "../src/moonwater/spark.c"
 #include "../src/canvas/window.c"
@@ -122895,6 +122895,11 @@ static void rtl_keep_add(int x, int y, int w, int h);
 #include "../src/canvas/ui/terminal.c"
 #if MOONWATER_UI_SETTINGS || MOONWATER_UI_TASKBAR
 #include "../src/canvas/ui/battery.c"
+#endif
+#ifdef CHECK_settings_ref
+// settings.c's verb seam (settings_start's child): the reference's answers, written in place of running the moonwater command.
+void settings_ref_fake(string_address address_to words, positive count);
+#define SETTINGS_VERB_FAKE(words, count) settings_ref_fake(words, count)
 #endif
 #if MOONWATER_UI_SETTINGS
 #include "../src/canvas/ui/gallery.c"
@@ -155309,6 +155314,154 @@ b32 main()
                 }
         }
         string_format(log, "  kit frames: %p frames drawn\n", frames_count);
+        return test_report(null);
+}
+#endif
+
+#ifdef CHECK_settings_ref
+/*
+        The Settings page as a reference frame, not a check: the page the window opens at (its first group, Machine), drawn by the
+        kit's painter at the size the window opens at (700 by 520 at 100 per cent) on the light theme with the kit's standard accent.
+        The rows' values come from the verbs the window runs. A verb is answered by settings_ref_fake (the SETTINGS_VERB_FAKE seam in
+        settings.c's settings_start) with fixed words, so no value is read from the machine and no program is run. The window's own
+        loop is not run; its verbs are drained here, one at a time, then the page is drawn.
+
+            settings-ref REGULAR BOLD MONO OUTFILE
+
+        OUTFILE is a binary PPM (P6) of the picture; tools/settings_ref_png.py makes the PNG from it.
+*/
+// The answers of the reference's machine: one line a verb says, in the form the window reads it (settings_parse). A verb with no
+// answer here says nothing, and its rows show no value.
+void settings_ref_fake(string_address address_to words, positive count)
+{
+        string_address said = null;
+
+        if (count > 1 && string_equals(words[1], (string_address) "name"))
+                said = (string_address) "space-wizard\n";
+        else if (count > 1 && string_equals(words[1], (string_address) "language"))
+                said = (string_address) "language en\n";
+        if (said)
+                system_write_once(1, said, string_length(said));
+        system_call_1(syscall(exit), 0);
+}
+
+#define SETTINGS_REF_W 700
+#define SETTINGS_REF_H 520
+static unsigned int settings_ref_pixels[SETTINGS_REF_W * SETTINGS_REF_H];
+static unsigned int settings_ref_scratch[1400 * UI_SCRATCH_ROWS];
+static p8 settings_ref_atlas[1024 * 1024];
+static font_face settings_ref_faces[3];
+static struct windows settings_ref_table;
+
+// Writes the picture as a binary PPM named name.
+static fn settings_ref_write(string_address name)
+{
+        p8 head[64], row[3 * SETTINGS_REF_W];
+        positive length = 0;
+        bipolar handle = system_open_at_mode(AT_FDCWD, name, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+
+        if (handle < 0)
+                return;
+        string_copy(head, (string_address) "P6\n");
+        length = 3;
+        length += positive_into_string(head + length, (positive)SETTINGS_REF_W);
+        head[length++] = ' ';
+        length += positive_into_string(head + length, (positive)SETTINGS_REF_H);
+        string_copy(head + length, (string_address) "\n255\n");
+        length += 5;
+        system_write_once((b32)handle, head, length);
+        for (int y = 0; y < SETTINGS_REF_H; y++)
+        {
+                for (int x = 0; x < SETTINGS_REF_W; x++)
+                {
+                        unsigned int pixel = settings_ref_pixels[(positive)y * SETTINGS_REF_W + (positive)x];
+
+                        row[x * 3] = (p8)(pixel >> 16), row[x * 3 + 1] = (p8)(pixel >> 8), row[x * 3 + 2] = (p8)pixel;
+                }
+                system_write_once((b32)handle, row, sizeof(row));
+        }
+        system_close(handle);
+}
+
+// Runs the verbs the window has asked for, one at a time, as its loop would: each one's output is drained and the next started.
+static fn settings_ref_drain(void)
+{
+        for (positive spins = 0; spins < 20000; spins++)
+        {
+                b32 waiting = false;
+                timespec nap = {0, 1000000};
+
+                for (positive word = 0; word < SETTINGS_UNREAD_WORDS; word++)
+                        waiting |= settings.unread[word] != 0;
+                if (!waiting && settings.child <= 0 && !settings.queued)
+                        return;
+                settings_next_job();
+                settings_drain();
+                system_call_2(syscall(nanosleep), (positive)address_of nap, 0);
+        }
+}
+
+b32 main()
+{
+        positive size = 0;
+        long engine;
+        string_address output;
+
+        if (program_argument_count() < 5)
+        {
+                string_format(log, "  settings-ref REGULAR BOLD MONO OUTFILE\n");
+                return test_report(null);
+        }
+        output = program_argument(4);
+        engine = compositor_call(syscall(mmap), 0, sizeof(font_engine), 3, 0x22, (positive)-1, 0);
+        font_start((font_engine address_to)engine, settings_ref_atlas, 1024, 1024);
+        for (int k = 0; k < 3; k++)
+        {
+                positive bytes = compositor_map_file(program_argument((positive)k + 1), &size);
+
+                check("settings ref: the faces load", bytes && font_load(&settings_ref_faces[k], (const p8 address_to)bytes, size, 0) == 0);
+        }
+        if (failures)
+                return test_report(null);
+
+        // The window's state as settings_main leaves it, then the kit's: the fonts, the light theme, the size it opens at.
+        memory_zero(&settings, sizeof(settings));
+        settings.moonwater = (string_address) "/moonwater";
+        settings.output = -1;
+        settings.page.pane = 1;
+        settings.page.menu_row = -1;
+        settings.ui.engine = (font_engine address_to)engine;
+        settings.ui.regular = &settings_ref_faces[0];
+        settings.ui.bold = &settings_ref_faces[1];
+        settings.ui.mono = &settings_ref_faces[2];
+        settings.ui.scratch = settings_ref_scratch;
+        settings.ui.scratch_width = 1400;
+        settings.ui.scale = 100;
+        settings.ui.pixels = settings_ref_pixels;
+        settings.ui.pitch = SETTINGS_REF_W;
+        settings.ui.width = SETTINGS_REF_W;
+        settings.ui.height = SETTINGS_REF_H;
+        settings.ui.opaque = 1;
+        language_directory = "languages/"; // the tree's files, as the language checks read them (the rig runs in the tree)
+        language_take(0);
+        ui_kit_theme(UI_THEME_LIGHT, UI_ACCENT_STANDARD, 0);
+        ui_kit_inks(&settings.ui);
+        settings_ref_table.stride = SETTINGS_REF_W, settings_ref_table.output_width = 1920, settings_ref_table.output_height = 1080;
+        settings.own.table = &settings_ref_table;
+        if (!settings_map())
+                return test_report(null);
+        settings_size(SETTINGS_REF_W, SETTINGS_REF_H);
+
+        // settings_open's start: the rows are asked, the verbs run, and the page is drawn once they have all been read.
+        settings_refilter();
+        settings_say((string_address) "");
+        settings_ask_all();
+        settings.help = 1;
+        settings_next_job();
+        settings_ref_drain();
+        settings_draw_rows(settings_ref_pixels, 0, 0);
+        settings_ref_write(output);
+        string_format(log, "  settings ref: the page of %p rows drawn to %s\n", (positive)SETTINGS_ROWS, output);
         return test_report(null);
 }
 #endif

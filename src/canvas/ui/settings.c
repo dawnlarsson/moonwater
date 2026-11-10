@@ -2239,6 +2239,11 @@ static b32 settings_start(string_address address_to words, positive count, const
                         system_call_3(syscall(dup3), (positive)quiet, 0, 0);
                 system_call_3(syscall(dup3), (positive)ends[1], 1, 0);
                 system_call_3(syscall(dup3), (positive)ends[1], 2, 0);
+#ifdef SETTINGS_VERB_FAKE
+                // A host check's seam (test/checks.c's settings-ref): the verb is answered in this child, which writes what it says
+                // to the pipe and exits, and no program is run. Not defined in the image.
+                SETTINGS_VERB_FAKE(words, count);
+#endif
                 // As its own: not reading from where this program writes.
                 (void)shell_exec_file(words[0], words, count, window_asked_environment());
                 system_call_1(syscall(exit), 127);
