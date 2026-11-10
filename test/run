@@ -174,7 +174,7 @@ fi
 #       fuzz an hour a target, msan a clang with MemorySanitizer, ring0 an
 #       image and a machine that boots it, best one built with
 #       kernel/profile/sec_sanitize.
-asked_lanes="gpulists gpuanim wifi fuzz msan proof mutation ring0 tier input scale desktop chrome usb firewall sound gate net_fast net_x86_64 net_arm64 net_riscv64 net_crypto net_tls net_fuzz net_http"
+asked_lanes="gpulists gpuanim wifi fuzz msan proof mutation ring0 tier input scale desktop chrome usb firewall diskgate sound gate net_fast net_x86_64 net_arm64 net_riscv64 net_crypto net_tls net_fuzz net_http"
 
 lanes="standard declare fold allocator reserve utf8 hex codec fixed table error strings stdlib leaving numbers clock math format scan stream spool process signal lock verify exact libdiff text_asm shell_asm known socket net waterlink modem link netem bowl tar zstd gzip xz compression_floor compression reuse_shell audit regex editing slurp wait writer native probe stack checksum storage_io storage_format machine snapshot sensors font font_shape cli script differential_oracle text files misc util_linux shell builtins awk term edit kit switches boot install canvas sleep tensor matrix train ranged audiolib clang wayland osk audio dbus issues"
 
@@ -286,6 +286,7 @@ describe()
         desktop)  echo "a compositor's input in a booted guest: Alpine's libinput over a bowl's udev, keys and a pointer reaching it, and weston drawing on the card once desktop off has handed it over (NOT RUN without a network, an image or mke2fs)" ;;
         chrome)   echo "a browser that will not run as root, from Debian's package in a booted guest: who a bowl's programs are, and Chromium's sandbox on (NOT RUN without a network, an image or mke2fs)" ;;
         usb)      echo "moonwater usb in a booted guest with devices hot-plugged over QMP: what lock keeps, a stick and a keyboard held, allow, a class, a deny across unlock, hostile serials, the policy read at a second boot, and with MOONWATER_USB_TIER a sec_host_locked image's first boot (NOT RUN without qemu-system-x86_64 or an image)" ;;
+        diskgate) echo "kernel.moonwater_disk_gate in a booted guest with a virtio disk of seeded bytes: with the gate on a read and a write of it are I/O errors said once, the list empty and the disk's hash on the host unchanged; usb unlock puts its number in the list and the same dd reads, the partition is there and a write moves the hash; usb block refuses again; a hot-unplugged and replugged disk is not unlocked (NOT RUN without qemu-system-x86_64, python3, truncate, an image, or an image whose kernel has the gate)" ;;
         firewall) echo "net.ipv4.moonwater_silent between two guests on a private link: a closed TCP and UDP port refused with the switch 0 and the RST and unreachable counters moving, silently dropped with it 1 while loopback and an open port still answer, back at 0, IPv6 over link-local, and a tight net tier booting at 1 (NOT RUN without qemu-system-x86_64, cc or an image)" ;;
         wifi)     echo "networks in the air of a machine with simulated radios, joined and listed" ;;
         fuzz)     echo "every network libFuzzer target for an hour each, or a release report" ;;
@@ -339,7 +340,7 @@ seam_apart()
         net) echo "net wifi fuzz msan proof mutation" ;;
         tools) echo "scale" ;;
         desktop) echo "desktop chrome gpulists gpuanim" ;;
-        image) echo "ring0 tier input usb firewall sound" ;;
+        image) echo "ring0 tier input usb firewall diskgate sound" ;;
         engine) echo "gate" ;;
         *) ;;
         esac
@@ -27596,6 +27597,225 @@ if [ ! -s "$work/answers" ]; then
         exit 1
 fi
 [ -n "${MOONWATER_FW_ANSWERS:-}" ] && cp "$work/answers" "$MOONWATER_FW_ANSWERS"
+
+while IFS='|' read -r name got want; do
+        case $name in
+        NOTE) not_run_part "$got" ;;
+        *) same "$name" "$want" "$got" ;;
+        esac
+done < "$work/answers"
+
+counted
+)
+
+#       The drive gate against a booted kernel: kernel.moonwater_disk_gate and
+#       kernel.moonwater_disk_allow (kernel/kernel.c, mw_disk_gate_check), and
+#       moonwater usb unlock and block that work them.
+#
+#       One guest of the image with a virtio disk of its own: 4 MiB of seeded
+#       bytes behind an MBR with one partition, so that a scan has something
+#       to find. The disk's SHA-256 is taken on the host before the guest
+#       starts and again after every step that must not have changed it. With
+#       the gate on, dd of the disk fails with an I/O error for a read and for
+#       a write (conv=fsync, since a buffered write only reaches the page
+#       cache), the kernel says so once and the list is empty, and the hash is
+#       the one it was. usb unlock puts the disk's number in the list (read
+#       back from /sys/block/vda/dev), the same dd now reads, the partition is
+#       there, a write lands and the hash moves; usb block makes it refuse
+#       again. Last the disk is hot-unplugged and put back (QMP device_del
+#       and device_add), which is the same disk number and a new disk: the
+#       list must be empty and the dd refused. An image built with
+#       kernel/profile/live starts at 1, and then the disk has no partition
+#       until it is unlocked and init mount reads off; an image built without
+#       starts at 0, and the lane turns the gate on itself and says those
+#       rows are not run.
+#
+#       NOT RUN without qemu-system-x86_64, python3, truncate, an image, or an
+#       image whose kernel has the gate (one built before it, or with
+#       MOONWATER_STOCK, has no /proc/sys/kernel/moonwater_disk_gate).
+lane_diskgate()
+(
+image=${MOONWATER_IMAGE:-dist/bootx64.efi}
+
+counting diskgate 10 56
+
+for need in qemu-system-x86_64 python3 truncate; do
+        if ! command -v "$need" > /dev/null 2>&1; then
+                echo "  diskgate     NOT RUN -- no $need"
+                exit 2
+        fi
+done
+if [ ! -f "$image" ]; then
+        echo "  diskgate     NOT RUN -- no image at $image"
+        exit 2
+fi
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/dawning-diskgate.XXXXXX") || exit 1
+trap 'rm -rf "$work"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
+
+MOONWATER_GATE_WORK=$work
+export MOONWATER_GATE_WORK
+qmp_guest_module "$work"
+
+PYTHONPATH=$work python3 - "$image" > "$work/answers" 2>"$work/why" <<'PY'
+import hashlib, os, random, sys, time
+from qmp_guest import *
+
+image = sys.argv[1]
+work = os.environ["MOONWATER_GATE_WORK"]
+disk = work + "/gate.img"
+out = []
+
+#       4 MiB of seeded bytes; sector 0 is an MBR with one Linux partition (LBA 2048, 2 MiB) and its signature.
+data = bytearray(random.Random(20261110).randbytes(4 << 20))
+entry = bytes([0, 0, 0, 0, 0x83, 0, 0, 0]) + (2048).to_bytes(4, "little") + (4096).to_bytes(4, "little")
+data[0:512] = bytes(446) + entry + bytes(48) + b"\x55\xaa"
+with open(disk, "wb") as handle:
+    handle.write(data)
+
+def digest():
+    with open(disk, "rb") as handle:
+        return hashlib.sha256(handle.read()).hexdigest()
+
+accel = ["-cpu", "Nehalem"]
+if os.access("/dev/kvm", os.R_OK | os.W_OK):
+    accel = ["-cpu", "host", "-enable-kvm"]
+
+def machine(name):
+    """A guest of the image with the disk as a virtio-blk device, and a serial shell."""
+    args = ["qemu-system-x86_64", "-m", "1G", "-smp", "2"] + accel + [
+        "-kernel", image, "-no-reboot", "-display", "none", "-vga", "none",
+        "-drive", "if=none,id=d0,format=raw,file=" + disk,
+        "-device", "virtio-blk-pci,drive=d0,id=vb0",
+        "-chardev", "socket,id=s0,path=%s/%s.ser,server=on,wait=off" % (work, name),
+        "-serial", "chardev:s0",
+        "-append", "console=ttyS0 drm_client_lib.active= moonwater.desktop=none mac80211_hwsim.radios=0"]
+    guest = Guest(args, "%s/%s.qmp" % (work, name), "%s/%s.mon" % (work, name), work,
+                  sockets=("%s/%s.ser" % (work, name),))
+    shell = Shell("%s/%s.ser" % (work, name))
+    shell.ready()
+    shell.run("echo 1 > /proc/sys/kernel/printk; until [ -e /run/moonwater/verdict ]; do sleep 1; done", 120)
+    return guest, shell
+
+def stop(guest):
+    guest.quit()
+    time.sleep(1)
+    guest.terminate()
+    try:
+        guest.wait(10)
+    except Exception:
+        guest.kill()
+
+GATE, ALLOW = "/proc/sys/kernel/moonwater_disk_gate", "/proc/sys/kernel/moonwater_disk_allow"
+
+def dd(shell, command):
+    """What a dd of the disk did: refused (an I/O error), done, or what else it said."""
+    text, status = shell.run(command + " 2>&1", 40)
+    if status == 0:
+        return "done"
+    return "refused" if "Input/output error" in text else "failed (%s): %s" % (status, " ".join(text.split())[-80:])
+
+def number(shell):
+    """The disk's number as the kernel's list holds it: major << 20 | minor, from /sys/block/vda/dev."""
+    text = shell.run("cat /sys/block/vda/dev", 10)[0].strip().split("\n")[-1]
+    major, minor = text.split(":")
+    return (int(major) << 20) | int(minor)
+
+def list_of(shell):
+    return shell.run("cat " + ALLOW, 10)[0].strip().split("\n")[-1].split()
+
+def partitions(shell):
+    return shell.run("ls /sys/block/vda 2>/dev/null | grep -c '^vda[0-9]'", 10)[0].strip().split("\n")[-1]
+
+READ = "dd if=/dev/vda of=/dev/null bs=512 count=8"
+WRITE = "dd if=/dev/zero of=/dev/vda bs=512 seek=4000 count=4 conv=fsync"
+
+before = digest()
+guest, shell = machine("g1")
+present = shell.run("[ -e %s ] && [ -e %s ] && echo yes" % (GATE, ALLOW), 10)[0].strip().endswith("yes")
+if not present:
+    #       The image is older than the gate, or stock: nothing to test.
+    out.append(("NOGATE", "the image has no %s (built before the gate, or with MOONWATER_STOCK)" % GATE, ""))
+    stop(guest)
+else:
+    started = shell.run("cat " + GATE, 10)[0].strip().split("\n")[-1]
+    out.append(("G0 the gate is 0 or 1 at boot", started, started if started in ("0", "1") else "0 or 1"))
+    out.append(("G0 and the list starts empty", " ".join(list_of(shell)), " ".join(["0"] * 16)))
+    if started == "1":
+        out.append(("G1 an image of the live profile: the disk has no partition though its table has one", partitions(shell), "0"))
+        out.append(("G1 and init mount reads off", shell.run("moonwater bind init mount 2>&1 | grep -c 'init mount off'", 20)[0].strip().split("\n")[-1], "1"))
+        out.append(("G1 and bind init mount on is refused", str(shell.run("moonwater bind init mount on > /dev/null 2>&1", 20)[1] != 0), "True"))
+    else:
+        out.append(("NOTE", "diskgate: the image starts the gate at 0 (not built with kernel/profile/live): the boot rows are NOT RUN", ""))
+        shell.run("echo 1 > " + GATE, 10)
+
+    out.append(("G2 with the gate on a read of the disk is an I/O error", dd(shell, READ), "refused"))
+    out.append(("G2 and so is a write", dd(shell, WRITE), "refused"))
+    time.sleep(1)
+    out.append(("G2 and the disk is as it was on the host", "same" if digest() == before else "changed", "same"))
+    told = shell.run("dmesg 2>/dev/null | grep -c 'moonwater: vda is not unlocked'", 20)[0].strip().split("\n")[-1]
+    out.append(("G3 the kernel said so once for the disk, however many I/Os failed", told, "1"))
+    out.append(("G3 and the list is still empty", " ".join(list_of(shell)), " ".join(["0"] * 16)))
+
+    said, status = shell.run("moonwater usb unlock vda 2>&1", 60)
+    out.append(("G4 usb unlock vda answers 0", str(status), "0"))
+    out.append(("G4 and the list holds the disk's number, major << 20 | minor", " ".join(list_of(shell)[:2]), "%d 0" % number(shell)))
+    out.append(("G4 the same read now works", dd(shell, READ), "done"))
+    out.append(("G4 and the partition is read: the kernel has vda1", partitions(shell), "1"))
+    out.append(("G4 and a write lands", dd(shell, WRITE), "done"))
+    time.sleep(1)
+    after = digest()
+    out.append(("G4 and moves the disk's hash on the host", "moved" if after != before else "same", "moved"))
+
+    said, status = shell.run("moonwater usb block vda 2>&1", 60)
+    out.append(("G5 usb block vda answers 0", str(status), "0"))
+    out.append(("G5 and the list is empty again", " ".join(list_of(shell)), " ".join(["0"] * 16)))
+    out.append(("G5 and the read is refused again", dd(shell, READ), "refused"))
+    out.append(("G5 /root/device.log has the unlock and the block, each with the disk's number",
+                shell.run("grep -c -e ' unlock vda %s' -e ' block vda %s' /root/device.log" % ("[0-9]*:[0-9]*", "[0-9]*:[0-9]*"), 10)[0].strip().split("\n")[-1], "2"))
+    out.append(("G5 and a partition is refused, as a name that is no drive for the gate",
+                str(shell.run("moonwater usb unlock vda1 > /dev/null 2>&1", 20)[1]), "1"))
+
+    #       The disk goes and comes back: the same number, a new disk.
+    shell.run("moonwater usb unlock vda > /dev/null 2>&1", 60)
+    unlocked = list_of(shell)[0]
+    answer = qcmd({"execute": "device_del", "arguments": {"id": "vb0"}})
+    if "error" in answer:
+        out.append(("NOTE", "diskgate: the disk could not be hot-unplugged (%s): the unplug rows are NOT RUN" % answer["error"].get("desc", ""), ""))
+    else:
+        gone = ""
+        for _ in range(60):
+            gone = shell.run("[ -e /sys/block/vda ] && echo here || echo gone", 10)[0].strip().split("\n")[-1]
+            if gone == "gone":
+                break
+            time.sleep(0.5)
+        out.append(("G6 the disk is unplugged", gone, "gone"))
+        out.append(("G6 and it is taken out of the list with it", " ".join(list_of(shell)), " ".join(["0"] * 16)))
+        out.append(("G6 (it was in the list before)", "yes" if unlocked != "0" else "no", "yes"))
+        qcmd({"execute": "device_add", "arguments": {"driver": "virtio-blk-pci", "drive": "d0", "id": "vb1"}})
+        back = ""
+        for _ in range(60):
+            back = shell.run("[ -e /sys/block/vda ] && echo here || echo gone", 10)[0].strip().split("\n")[-1]
+            if back == "here":
+                break
+            time.sleep(0.5)
+        out.append(("G6 it comes back as a disk of the same name", back, "here"))
+        out.append(("G6 and it is not unlocked: its read is refused", dd(shell, READ), "refused"))
+    stop(guest)
+
+for name, got, want in out:
+    print("%s|%s|%s" % (name, " ".join(got.split()).replace("|", "/"), want))
+PY
+
+if [ ! -s "$work/answers" ]; then
+        echo "  diskgate     the guest answered nothing"
+        sed 's/^/    /' "$work/why" | tail -8
+        exit 1
+fi
+if grep -q '^NOGATE|' "$work/answers"; then
+        echo "  diskgate     NOT RUN -- $(sed -n 's/^NOGATE|\([^|]*\)|.*/\1/p' "$work/answers")"
+        exit 2
+fi
 
 while IFS='|' read -r name got want; do
         case $name in
