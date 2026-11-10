@@ -54430,7 +54430,9 @@ __asm__(
 #if defined(MACOS) || defined(IOS)
 // Darwin passes the syscall number in x16 and traps with svc #0x80.
 #define SYSCALL_NUMBER_REGISTER "x16"
-#define SYSCALL_INSTRUCTION "svc #0x80"
+// Darwin answers an error with a positive errno in x0 and the carry flag set.
+// cneg makes it -errno, which is what every stub below and its callers read.
+#define SYSCALL_INSTRUCTION "svc #0x80\n   cneg x0, x0, cs"
 #else
 // Linux passes the syscall number in x8 and traps with svc #0.
 #define SYSCALL_NUMBER_REGISTER "x8"
@@ -54851,6 +54853,18 @@ typedef b64 ptrdiff_t;
 #define O_DIRECTORY 0200000
 #define O_NOFOLLOW 0400000
 #endif
+/*
+        Darwin's own values, from its sys/fcntl.h: AT_FDCWD is -2 there and the
+        flags are not Linux's. The Linux numbers below would reach the kernel
+        unchanged and mean something else.
+*/
+#if defined(MACOS)
+#define AT_FDCWD -2
+#define AT_SYMLINK_NOFOLLOW 0x20
+#define AT_REMOVEDIR 0x80
+#define AT_EACCESS 0x10
+#define AT_SYMLINK_FOLLOW 0x40
+#else
 #define AT_FDCWD -100
 #ifndef AT_SYMLINK_NOFOLLOW
 #define AT_SYMLINK_NOFOLLOW 0x100
@@ -54863,6 +54877,7 @@ typedef b64 ptrdiff_t;
 #endif
 #ifndef AT_SYMLINK_FOLLOW
 #define AT_SYMLINK_FOLLOW 0x400
+#endif
 #endif
 #ifndef AT_NO_AUTOMOUNT
 #define AT_NO_AUTOMOUNT 0x800
