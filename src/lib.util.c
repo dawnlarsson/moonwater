@@ -1013,10 +1013,129 @@ bipolar system_read_retry(positive handle, address_any into, positive length);
                       (positive)(path), (positive)(into),                    \
                       (positive)(length))
 
+#if defined(MACOS)
+/*
+        Darwin has no fchmodat2. Its fchmodat takes a name and a flag, and has
+        no empty name that means the descriptor, so an empty name here is
+        fchmod on the descriptor and anything else is fchmodat.
+*/
+static bipolar system_change_mode_darwin(bipolar directory, string_address path,
+                                         positive mode, positive flags)
+{
+        if (path[0] == 0)
+                return system_call_2(syscall(fchmod), (positive)(bipolar)(directory), mode);
+        return system_call_4(syscall(fchmodat), (positive)(bipolar)(directory),
+                             (positive)(path), mode, flags & AT_SYMLINK_NOFOLLOW);
+}
+
+#define system_change_mode_at(directory, path, mode, flags) \
+        system_change_mode_darwin((directory), (path), (mode), (flags))
+#else
+#define system_change_mode_at(directory, path, mode, flags)                  \
+        system_call_4(syscall(fchmodat2), (positive)(directory),             \
+                      (positive)(path), (mode), (flags))
+#endif
+
+#if defined(MACOS)
+/*
+        Darwin has no statx. fstatat64 answers a struct stat64 (144 bytes on
+        arm64) and fstat64 the same for a descriptor, so this fills the 256
+        byte statx record the callers read: the fields they use at the offsets
+        statx gives them, and the ones they would have had the same way. An
+        empty name with AT_EMPTY_PATH is the descriptor, as on Linux. The only
+        flag passed on is AT_SYMLINK_NOFOLLOW; AT_NO_AUTOMOUNT and
+        AT_EMPTY_PATH have no Darwin meaning and are not sent. A device is
+        split as Darwin's dev_t is: major in the top eight bits, minor in the
+        low twenty-four.
+*/
+static bipolar system_stat_darwin(bipolar directory, string_address path,
+                                  positive flags, positive mask, address_any into)
+{
+        p8 darwin[144];
+        p8 address_to record = into;
+        p8 address_to from = darwin;
+        bipolar got;
+        p32 device;
+        p32 rdevice;
+        p32 links;
+        p32 owner;
+        p32 group;
+        p32 block_size;
+        p32 filled = 0x7ff;
+        p64 nanoseconds;
+        p32 nanos32;
+        p16 kind;
+        p64 inode;
+        p64 size;
+        p64 blocks;
+
+        (void)mask;
+        memory_fill(record, 0, 256);
+        if ((flags & AT_EMPTY_PATH) && path[0] == 0)
+                got = system_call_2(syscall(fstat64), (positive)(bipolar)(directory),
+                                    (positive)darwin);
+        else
+                got = system_call_4(syscall(fstatat64), (positive)(bipolar)(directory),
+                                    (positive)(path), (positive)darwin,
+                                    flags & AT_SYMLINK_NOFOLLOW);
+        if (got < 0)
+                return got;
+
+        memory_copy(address_of device, from, 4);
+        memory_copy(address_of kind, from + 4, 2);
+        memory_copy(address_of links, from + 6, 2);
+        memory_copy(address_of inode, from + 8, 8);
+        memory_copy(address_of owner, from + 16, 4);
+        memory_copy(address_of group, from + 20, 4);
+        memory_copy(address_of rdevice, from + 24, 4);
+        memory_copy(address_of size, from + 96, 8);
+        memory_copy(address_of blocks, from + 104, 8);
+        memory_copy(address_of block_size, from + 112, 4);
+
+        memory_copy(record, address_of filled, 4);
+        memory_copy(record + 4, address_of block_size, 4);
+        memory_copy(record + 16, address_of links, 4);
+        memory_copy(record + 20, address_of owner, 4);
+        memory_copy(record + 24, address_of group, 4);
+        memory_copy(record + 28, address_of kind, 2);
+        memory_copy(record + 32, address_of inode, 8);
+        memory_copy(record + 40, address_of size, 8);
+        memory_copy(record + 48, address_of blocks, 8);
+
+        /* struct timespec on Darwin is two 8-byte words; statx's is 8 bytes of
+           seconds and a 4-byte nanosecond word. Darwin's order: atime, mtime,
+           ctime, birth time. statx's: atime 64, birth 80, ctime 96, mtime 112. */
+        {
+                static const positive darwin_at[4] = {32, 48, 64, 80};
+                static const positive statx_at[4] = {64, 112, 96, 80};
+                for (positive i = 0; i < 4; i++)
+                {
+                        memory_copy(record + statx_at[i], from + darwin_at[i], 8);
+                        memory_copy(address_of nanoseconds, from + darwin_at[i] + 8, 8);
+                        nanos32 = (p32)nanoseconds;
+                        memory_copy(record + statx_at[i] + 8, address_of nanos32, 4);
+                }
+        }
+
+        p32 major = ((p32)device >> 24) & 0xff;
+        p32 minor = (p32)device & 0xffffff;
+        memory_copy(record + 136, address_of major, 4);
+        memory_copy(record + 140, address_of minor, 4);
+        p32 rdev_major = ((p32)rdevice >> 24) & 0xff;
+        p32 rdev_minor = (p32)rdevice & 0xffffff;
+        memory_copy(record + 128, address_of rdev_major, 4);
+        memory_copy(record + 132, address_of rdev_minor, 4);
+        return 0;
+}
+
+#define system_stat_at(directory, path, flags, mask, into) \
+        system_stat_darwin((directory), (path), (flags), (mask), (into))
+#else
 #define system_stat_at(directory, path, flags, mask, into)                   \
         system_call_5(syscall(statx), (positive)(bipolar)(directory),        \
                       (positive)(path), (positive)(flags), (positive)(mask), \
                       (positive)(into))
+#endif
 
 #define system_status_at(directory, path, into, flags)                       \
         system_call_4(syscall(newfstatat),                                   \
@@ -1246,9 +1365,8 @@ static COLD bipolar system_make_directory_exact_at(
                 }
         }
 
-        bipolar set = system_call_4(
-            syscall(fchmodat2), (positive)handle,
-            (positive)(string_address)"", (mode & 01777) | inherited,
+        bipolar set = system_change_mode_at(
+            handle, (string_address)"", (mode & 01777) | inherited,
             AT_EMPTY_PATH);
 
         system_close(handle);
@@ -1479,7 +1597,7 @@ static COLD bool system_temporary_name(
 
 #define SYSTEM_PATH_LEAF_ROOM 256
 
-#if defined(LINUX)
+#if defined(LINUX) || defined(MACOS)
 /* The statx fields needed to compare an open descriptor with a directory
    entry.  The surrounding bytes keep the kernel's fixed 256-byte ABI. */
 typedef struct
@@ -1684,9 +1802,8 @@ static COLD bipolar system_path_private_directory_open_at(
                 valid = -13;
         bool change_mode = valid >= 0 && (opened.mode & 07777) != 0700;
         if (change_mode)
-                valid = system_call_4(
-                    syscall(fchmodat2), (positive)handle,
-                    (positive)(string_address)"", 0700,
+                valid = system_change_mode_at(
+                    handle, (string_address)"", 0700,
                     SYSTEM_PATH_AT_EMPTY_PATH);
         if (valid >= 0)
                 valid = system_path_private_directory_valid(

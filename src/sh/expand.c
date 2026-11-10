@@ -10707,7 +10707,7 @@ static bool glob_exists(string_address path)
 {
         p8 facts[256];
 
-        return system_stat_at(AT_FDCWD, path, 0x100, 0, facts) == 0;
+        return system_stat_at(AT_FDCWD, path, AT_SYMLINK_NOFOLLOW, 0, facts) == 0;
 }
 
 /*

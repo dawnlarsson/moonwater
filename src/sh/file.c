@@ -22696,18 +22696,16 @@ static fn chmod_decide(bipolar directory, string_address name,
         bipolar done;
 
         if (trusted && !through && !operand)
-                done = system_call_4(syscall(fchmodat2), (positive)directory,
-                                     (positive)name, wanted,
-                                     AT_SYMLINK_NOFOLLOW);
+                done = system_change_mode_at(directory, name, wanted,
+                                             AT_SYMLINK_NOFOLLOW);
         else
         {
                 bipolar handle = file_open_same(
                     directory, name, address_of facts,
                     O_PATH | O_CLOEXEC | (through ? 0 : O_NOFOLLOW));
 
-                done = handle < 0 ? handle : system_call_4(
-                    syscall(fchmodat2), (positive)handle,
-                    (positive)(string_address)"", wanted, AT_EMPTY_PATH);
+                done = handle < 0 ? handle : system_change_mode_at(
+                    handle, (string_address)"", wanted, AT_EMPTY_PATH);
                 if (handle >= 0)
                         system_close(handle);
         }
@@ -36005,8 +36003,8 @@ static bool file_backup_taken(file_taking address_to taking, string_address prog
    one alike, where fchmod refuses the second with EBADF. */
 static bipolar file_change_mode_handle(bipolar destination, positive mode)
 {
-        return system_call_4(syscall(fchmodat2), (positive)destination,
-                             (positive)(string_address)"", mode, AT_EMPTY_PATH);
+        return system_change_mode_at(destination, (string_address)"", mode,
+                                     AT_EMPTY_PATH);
 }
 
 /* A plain copy creates an object owned by the caller. Never carry the
