@@ -2299,7 +2299,7 @@ static fn link_request(struct link_session address_to s, p8 address_to payload,
         if (s->kind == LINK_KIND_PUSH)
         {
                 memory_copy(address_of mode, payload + 1, 4);
-                s->mode = mode & 07777;
+                s->mode = mode & 0777;
         }
         if ((s->kind == LINK_KIND_PUSH || s->kind == LINK_KIND_PULL) &&
             link_path_is_own((string_address)text))
@@ -2333,7 +2333,7 @@ static fn link_request(struct link_session address_to s, p8 address_to payload,
                 break;
         case LINK_KIND_PUSH:
                 started = text[0] && link_start_push(s, text, length - skip,
-                                                     mode & 07777);
+                                                     mode & 0777);
                 break;
         default:
                 link_refuse(s, "that is not something this machine offers");
