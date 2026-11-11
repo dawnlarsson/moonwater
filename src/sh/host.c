@@ -9351,6 +9351,9 @@ static bipolar radio_write_word(string_address path, string_address word)
         p8 line[96];
         p8 have[96];
 
+        //      A word too long for the line is refused, not cut and written.
+        if (string_length(word) > sizeof(line) - 2)
+                return -ENAMETOOLONG;
         string_copy_bounded(line, word, sizeof(line));
         string_append_bounded(line, "\n", sizeof(line));
         //      A word that is already there is not written again: two syncs,
