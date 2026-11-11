@@ -156,7 +156,7 @@
 #define SETTINGS_WORDS 24
 #define SETTINGS_WAIT_NS 20000000000ll
 #define SETTINGS_FILTER 64   // what the filter holds, in bytes: its field holds no more
-#define SETTINGS_GENERATED 128 // rows of All commands, at most: help's main page is 123, and the kit's list holds 320 in all (ui.c)
+#define SETTINGS_GENERATED 160 // rows of All commands, at most: help's main page is 129, and the kit's list holds 512 in all (ui.c)
 #define SETTINGS_POOL 16384    // the bytes of their words
 #define SETTINGS_CARD 12288   // the bytes of what a command said, shown as a card
 #define SETTINGS_CARD_LINES 256

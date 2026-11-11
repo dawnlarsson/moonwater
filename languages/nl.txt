@@ -255,6 +255,8 @@ ui_field_full	fe02	meer past er niet in
 =Devices	f320	Apparaten
 =Devices in this machine	d7b8	Apparaten in deze machine
 =Display	d9b5	Scherm
+=Dynamic cursor scale (cells, or default)	463a	Grootte van de dynamische aanwijzer (cellen of default)
+=Dynamic cursor transition (ms, or default)	749a	Overgang van de dynamische aanwijzer (ms of default)
 =Editor	bf98	Editor
 =GPU rendering (alpha)	e5e6	GPU-rendering (alpha)
 =Gallery	4cdd	Galerij

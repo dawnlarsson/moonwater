@@ -256,6 +256,8 @@ ui_field_full	fe02	بیش از این جا ندارد
 =Devices	f320	دستگاه‌ها
 =Devices in this machine	d7b8	دستگاه‌های این دستگاه
 =Display	d9b5	نمایشگر
+=Dynamic cursor scale (cells, or default)	463a	اندازه نشانگر پویا (خانه یا default)
+=Dynamic cursor transition (ms, or default)	749a	گذار نشانگر پویا (ms یا default)
 =Editor	bf98	ویرایشگر
 =GPU rendering (alpha)	e5e6	رندر با GPU (آلفا)
 =Gallery	4cdd	گالری

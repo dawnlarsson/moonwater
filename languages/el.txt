@@ -255,6 +255,8 @@ ui_field_full	fe02	δεν χωράει περισσότερο
 =Devices	f320	Συσκευές
 =Devices in this machine	d7b8	Συσκευές σε αυτό το μηχάνημα
 =Display	d9b5	Οθόνη
+=Dynamic cursor scale (cells, or default)	463a	Μέγεθος δυναμικού δείκτη (κελιά ή default)
+=Dynamic cursor transition (ms, or default)	749a	Μετάβαση δυναμικού δείκτη (ms ή default)
 =Editor	bf98	Επεξεργαστής
 =GPU rendering (alpha)	e5e6	Απόδοση με GPU (άλφα)
 =Gallery	4cdd	Συλλογή

@@ -255,6 +255,8 @@ ui_field_full	fe02	mehr passt nicht hinein
 =Devices	f320	Geräte
 =Devices in this machine	d7b8	Geräte in diesem Rechner
 =Display	d9b5	Anzeige
+=Dynamic cursor scale (cells, or default)	463a	Größe des dynamischen Zeigers (Zellen oder default)
+=Dynamic cursor transition (ms, or default)	749a	Übergang des dynamischen Zeigers (ms oder default)
 =Editor	bf98	Editor
 =GPU rendering (alpha)	e5e6	GPU-Rendering (alpha)
 =Gallery	4cdd	Galerie

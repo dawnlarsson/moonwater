@@ -255,6 +255,8 @@ ui_field_full	fe02	daha fazlası sığmaz
 =Devices	f320	Aygıtlar
 =Devices in this machine	d7b8	Bu makinedeki aygıtlar
 =Display	d9b5	Ekran
+=Dynamic cursor scale (cells, or default)	463a	Dinamik işaretçi boyutu (hücre veya default)
+=Dynamic cursor transition (ms, or default)	749a	Dinamik işaretçi geçişi (ms veya default)
 =Editor	bf98	Düzenleyici
 =GPU rendering (alpha)	e5e6	GPU ile oluşturma (alfa)
 =Gallery	4cdd	Galeri

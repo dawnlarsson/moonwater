@@ -91,6 +91,8 @@
 #define SETTING_CURSOR_LOOK_PATH "/root/canvas.cursor.look"
 #define SETTING_CURSOR_STYLE_PATH "/root/canvas.cursor.style"
 #define SETTING_SQUEEZE_PATH "/root/canvas.cursor.squeeze"
+#define SETTING_CURSOR_SCALE_PATH "/root/canvas.cursor.scale"
+#define SETTING_CURSOR_TRANSITION_PATH "/root/canvas.cursor.transition"
 #define SETTING_SHAKE_PATH "/root/canvas.cursor.shake"
 #define SETTING_SHAKE_DELAY_PATH "/root/canvas.cursor.shake.delay"
 #define SETTING_CURSOR_CLICK_PATH "/root/canvas.cursor.click"
@@ -376,13 +378,13 @@ static const struct settings_row settings_rows[] = {
     SETTING_PLAIN_ROW(null, "Cursor look", SETTINGS_CHOICE, 0, ("canvas", "cursor", "look"), "look ", "auto light dark",
                       .path = SETTING_CURSOR_LOOK_PATH, .standard = "auto", .reset = "auto",
                       .refusal = "cursor look is light, dark or auto, not %s\n"),
-    //  The pointer's shape: the classic bitmaps, or one circle that stretches with the hand and shows the state as a mark
-    //  (compositor.c's dynamic cursor). A touch always uses the circle, whatever this says.
+    //  The pointer's shape: the classic bitmaps, or one filled circle with nothing inside it that stretches with the hand and is a
+    //  terminal's cell over text (compositor.c's dynamic cursor). A touch always uses the circle, whatever this says.
     SETTING_PLAIN_ROW(null, "Cursor style", SETTINGS_CHOICE, 0, ("canvas", "cursor", "style"), "style ", "classic dynamic",
                       .path = SETTING_CURSOR_STYLE_PATH, .standard = "dynamic", .reset = "dynamic",
                       .refusal = "cursor style is classic or dynamic, not %s\n",
                       .usage = "canvas cursor style [classic|dynamic]",
-                      .help = "the classic pointers, or one circle that stretches with the hand and shows the state inside it [dynamic]"),
+                      .help = "the classic pointers, or one circle that stretches with the hand and becomes a text cell over text [dynamic]"),
     //  How far a pointer shrinks when a button is pressed (compositor.c's compositor_pointer_squeeze, which both the dynamic
     //  circle's press and the click squeeze read): 0 is none.
     SETTING_PLAIN_ROW(null, "Pointer squeeze (percent, or default)", SETTINGS_SLIDER, 0, ("canvas", "cursor", "squeeze"), "squeeze ", null,
@@ -390,6 +392,20 @@ static const struct settings_row settings_rows[] = {
                       .standard = "25", .unit = "percent", .low = 0, .high = 50,
                       .usage = "canvas cursor squeeze [PERCENT|default]",
                       .help = "how far a pointer shrinks when a button is pressed, 0 to 50 percent, 0 for none [25]"),
+    //  The dynamic cursor's size (compositor.c's compositor_dyn_setup): its circle's radius in cells, a cell a pixel at 100 percent and
+    //  the desktop's scale above it. The text state's cell is half the circle's width and all of its height.
+    SETTING_PLAIN_ROW(null, "Dynamic cursor scale (cells, or default)", SETTINGS_SLIDER, 0, ("canvas", "cursor", "scale"), "scale ", null,
+                      .type = SETTING_NUMBER, .path = SETTING_CURSOR_SCALE_PATH,
+                      .standard = "8", .unit = "cells", .low = 4, .high = 16,
+                      .usage = "canvas cursor scale [CELLS|default]",
+                      .help = "how large the dynamic cursor is: the radius of its circle, 4 to 16 cells, a cell a pixel at 100 percent [8]"),
+    //  How long the dynamic cursor takes to turn from the circle into the cell of a text and back (compositor.c's compositor_dyn_turn):
+    //  0 changes it at once.
+    SETTING_PLAIN_ROW(null, "Dynamic cursor transition (ms, or default)", SETTINGS_SLIDER, 0, ("canvas", "cursor", "transition"), "transition ",
+                      null, .type = SETTING_NUMBER, .path = SETTING_CURSOR_TRANSITION_PATH,
+                      .standard = "160", .unit = "ms", .low = 0, .high = 400,
+                      .usage = "canvas cursor transition [MS|default]",
+                      .help = "how long the dynamic cursor takes to change from its circle to the cell of a text and back, 0 to 400 ms, 0 at once [160]"),
     SETTING_PLAIN_ROW(null, "Shake the pointer to find it", SETTINGS_SWITCH, 0, ("canvas", "cursor", "shake"), "shake ", null,
                       .path = SETTING_SHAKE_PATH, .standard = "on",
                       .usage = "canvas cursor shake [on|off]", .help = "a shake of the hand makes the pointer large for a moment [on]"),
