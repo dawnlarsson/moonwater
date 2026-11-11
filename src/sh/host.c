@@ -23760,8 +23760,12 @@ static positive desktop_session(void)
         p8 word[24];
         p32 member;
         bool leader;
-        positive recorded = host_read_word(DESKTOP_SESSION, word, sizeof(word)) <= 0 ? 0 : string_to_positive(word);
+        positive recorded = 0;
         positive found;
+
+        if (host_read_word(DESKTOP_SESSION, word, sizeof(word)) < 0 ||
+            !string_digits_checked_exact(word, 10, address_of recorded) || recorded > 0x7fffffff)
+                recorded = 0;
 
         return_if(recorded && desktop_scan(recorded, address_of member, 1, address_of leader), recorded);
         found = desktop_compositor_session();
