@@ -573,6 +573,7 @@ static p8 link_pair_keep(positive group, p8 address_to key,
                 memory_copy(peer->address, address, 16);
                 peer->port = port;
                 peer->seen = stamped;
+                link_keep_heard(peer->key);
         }
         if (changed)
         {

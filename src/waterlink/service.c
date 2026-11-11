@@ -928,6 +928,7 @@ struct link_stream {
 struct link_session {
         p8 used;
         p8 finished;
+        p8 dialed; // this machine dialled it: the keeper dials it again when it drops
         p8 kind;
         p8 name[WATERLINK_NAME_MAX];
         p8 peer[32];
@@ -2940,6 +2941,72 @@ static fn link_session_watch(struct link_session address_to s,
                    s->exited ? 0 : SYSTEM_POLL_READ, address_of s->pid_quiet);
 }
 
+/*
+        The keeper's table (see link_keep_turn, which dials): the peers it
+        keeps, paired by a code or linked while this listener ran, with the
+        wait after a dial that failed. It lives in the listener and nowhere
+        else, so a restart forgets what it linked and only a code or a session
+        makes a peer kept again.
+*/
+#define LINK_KEEP_TRIES 4
+#define LINK_KEEP_FIRST 2000000ull   // the first wait after a dial that failed
+#define LINK_KEEP_LAST 300000000ull  // the longest one
+#define LINK_KEEP_LOOK 2000000ull    // how often the peers are read
+
+struct link_keep_entry
+{
+        p8 key[32];
+        p8 used;
+        p8 linked; // a session came up with it while this listener ran
+        p64 next;  // when a dial is next due, in microseconds; 0 for now
+        p64 wait;  // the wait after the last dial that failed; 0 for none
+};
+
+static struct link_keep_entry link_keep[LINK_PEERS_MAX];
+static struct link_session address_to link_keep_dial; // the dial in progress
+static p8 link_keep_rekey;                             // ... and it is a rekey
+static p64 link_keep_looked;
+
+static struct link_keep_entry address_to link_keep_for(p8 address_to key,
+                                                       p8 create)
+{
+        struct link_keep_entry address_to free_slot = null;
+
+        for (positive at = 0; at < LINK_PEERS_MAX; at++)
+        {
+                struct link_keep_entry address_to entry = link_keep + at;
+
+                if (entry->used && crypto_same(entry->key, key, 32))
+                        return entry;
+                if (!entry->used && !free_slot)
+                        free_slot = entry;
+        }
+        if (!create || !free_slot)
+                return null;
+        memory_zero(free_slot, sizeof(address_to free_slot));
+        memory_copy(free_slot->key, key, 32);
+        free_slot->used = true;
+        return free_slot;
+}
+
+/* A session with this peer came up: the peer is linked, and kept. */
+static fn link_keep_linked(p8 address_to key)
+{
+        struct link_keep_entry address_to entry = link_keep_for(key, true);
+
+        if (entry)
+                entry->linked = true;
+}
+
+/* A greeting from a kept peer: it is dialled now, not when its wait ends. */
+static fn link_keep_heard(p8 address_to key)
+{
+        struct link_keep_entry address_to entry = link_keep_for(key, false);
+
+        if (entry)
+                entry->next = 0;
+}
+
 #include "nearby.c"
 
 // The handshake, at the machine's end -----------------------------------------
@@ -3154,6 +3221,7 @@ static fn link_server_initiation(p8 address_to datagram, positive length,
         memory_copy(s->address, address, 16);
         s->port = port;
         s->heard = now;
+        link_keep_linked(who);
         (void)link_send_to(answer, WATERLINK_DATAGRAM, address, port);
         link_self.state_dirty = true;
 forget:
@@ -3835,14 +3903,14 @@ static fn link_datagram(p8 address_to datagram, positive length,
         if (head.kind == WATERLINK_KIND_CARRY || head.kind == WATERLINK_KIND_CLOSE)
                 (void)link_carried(datagram, length, address, port, now,
                                    link_hear);
-        else if (!link_self.server)
-        {
-                if (head.kind == WATERLINK_KIND_RESPOND)
-                        link_client_answered(datagram, length);
-                else if (head.kind == WATERLINK_KIND_COOKIE)
-                        link_client_cookie(datagram, length, now);
-        }
-        else if (head.kind == WATERLINK_KIND_INITIATE)
+        /* An answer or a cookie is for the initiation this machine has out,
+           if it has one: a client run's, or the listener's keeper's. With none
+           out they are ignored, as they were. */
+        else if (head.kind == WATERLINK_KIND_RESPOND)
+                link_client_answered(datagram, length);
+        else if (head.kind == WATERLINK_KIND_COOKIE)
+                link_client_cookie(datagram, length, now);
+        else if (link_self.server && head.kind == WATERLINK_KIND_INITIATE)
                 link_server_initiation(datagram, length, address, port, now);
 }
 
@@ -3892,6 +3960,8 @@ static fn link_modem_heard(p8 address_to datagram, positive length, p64 now)
         `moonwater link serve`: the listener in the foreground. `link on` and
         the machine process start exactly this, detached.
 */
+static p64 link_keep_turn(p64 now);
+
 static b32 link_serve(string_address ready_text)
 {
         system_poll_descriptor watch[3 + LINK_SESSIONS * 5];
@@ -3957,6 +4027,12 @@ static b32 link_serve(string_address ready_text)
                         break;
 
                 wake = link_sessions_turn(now);
+                {
+                        p64 keep = link_keep_turn(now);
+
+                        if (keep < wake)
+                                wake = keep;
+                }
                 link_reap();
                 link_state_write(now);
                 due = link_nearby_tick(now);
@@ -4010,6 +4086,7 @@ typedef struct
         positive sent;      // initiations that left, for the reason a link fails
         bipolar send_error; // the last send's error, or 0
         p8 unverified;      // an answer to our initiation that did not verify
+        struct link_session address_to session; // the session its keys are for
 } link_client_state;
 
 static link_client_state link_client;
@@ -4157,6 +4234,7 @@ static p8 link_client_answer(struct link_session address_to s,
         if (s->now.live)
                 s->before = s->now;
         link_keys_install(address_of s->now, send, receive, ours, theirs);
+        link_keep_linked(s->peer);
         crypto_forget(send, sizeof send);
         crypto_forget(receive, sizeof receive);
         return true;
@@ -4165,7 +4243,7 @@ static p8 link_client_answer(struct link_session address_to s,
 static fn link_client_answered(p8 address_to datagram, positive length)
 {
         if (link_client.ours &&
-            link_client_answer(link_self.session, address_of link_client.noise,
+            link_client_answer(link_client.session, address_of link_client.noise,
                                link_client.ours, datagram, length))
                 link_client.ours = 0;
 }
@@ -4177,7 +4255,7 @@ static fn link_client_answered(p8 address_to datagram, positive length)
 static fn link_client_cookie(p8 address_to datagram, positive length, p64 now)
 {
         if (!link_client.ours ||
-            !waterlink_cookie_take(link_self.session->peer, link_client.mac1,
+            !waterlink_cookie_take(link_client.session->peer, link_client.mac1,
                                    datagram, length, link_client.cookie))
                 return;
         link_client.cookie_at = now ? now : 1;
@@ -4205,6 +4283,220 @@ static p64 link_rekey_after(void)
 static p8 link_modem_in_use(void);
 static b32 modem_send_file(string_address path);
 
+/*
+        The keeper, in the listener: a link that drops is dialled again on
+        its own, with no new code. It keeps the peers paired by a code and
+        the peers a session came up with while this listener ran (link_keep).
+        A dial is a session under a conversation of its own, with the client
+        run's initiation, once a second and LINK_KEEP_TRIES at most; one not
+        answered is closed, and the next dial waits, doubling from two seconds
+        to five minutes. A greeting from a kept peer makes it due at once. A
+        session that is up is dialled again before its keys run out, as a
+        client run dials. One dial is in progress at a time, and no peer is
+        dialled while a session with it is up or being made, either way; two
+        machines that dial at once keep two sessions, which is harmless.
+*/
+
+/* Whether a session with this peer is up, or being made, in either direction. */
+static p8 link_keep_has(p8 address_to key)
+{
+        for (positive at = 0; at < LINK_SESSIONS; at++)
+        {
+                struct link_session address_to s = link_self.session + at;
+
+                if (s->used && crypto_same(s->peer, key, 32))
+                        return true;
+        }
+        return false;
+}
+
+/* The peers the keeper keeps, as the file has them now. */
+static fn link_keep_look(void)
+{
+        link_peers peers;
+
+        link_peers_load(address_of peers);
+        for (positive at = 0; at < LINK_PEERS_MAX; at++)
+        {
+                struct link_keep_entry address_to entry = link_keep + at;
+
+                if (entry->used && !link_peer_keyed(address_of peers, entry->key))
+                        entry->used = false;
+        }
+        for (positive at = 0; at < peers.count; at++)
+                if (peers.peer[at].group)
+                        (void)link_keep_for(peers.peer[at].key, true);
+}
+
+/* The dial in progress has its answer: a dial that was not a rekey makes its
+   peer one that is up, and the peer is dialled again when it drops -- not
+   sooner than LINK_KEEP_FIRST after this, so a peer that drops at once is not
+   dialled in a loop. */
+static fn link_keep_made(p64 now)
+{
+        if (!link_keep_rekey)
+        {
+                struct link_keep_entry address_to entry =
+                        link_keep_for(link_keep_dial->peer, false);
+
+                if (entry)
+                {
+                        entry->wait = 0;
+                        entry->next = now + LINK_KEEP_FIRST;
+                }
+        }
+        link_keep_dial = null;
+        link_keep_rekey = false;
+}
+
+/* The dial in progress has failed: its session is closed and the peer waits
+   longer, unless it was a rekey, which ends and leaves its session as it is
+   until its keys run out. */
+static fn link_keep_fail(p64 now)
+{
+        struct link_session address_to s = link_keep_dial;
+        struct link_keep_entry address_to entry;
+
+        link_keep_dial = null;
+        link_client.ours = 0;
+        if (link_keep_rekey)
+        {
+                link_keep_rekey = false;
+                return;
+        }
+        entry = link_keep_for(s->peer, false);
+        link_session_close(s);
+        if (!entry)
+                return;
+        entry->wait = entry->wait
+                              ? (entry->wait * 2 < LINK_KEEP_LAST ? entry->wait * 2
+                                                                  : LINK_KEEP_LAST)
+                              : LINK_KEEP_FIRST;
+        entry->next = now + entry->wait;
+}
+
+/* Starts a dial on the session s, a new one or a rekey, with its first
+   initiation. False when that could not be sent. */
+static p8 link_keep_begin(struct link_session address_to s, p64 now, p8 rekey)
+{
+        link_keep_dial = s;
+        link_keep_rekey = rekey;
+        link_client.session = s;
+        link_client.attempts = 1;
+        link_client.ours = 0;
+        if (!rekey)
+                link_client.cookie_at = 0;
+        return link_client_initiate(s, now);
+}
+
+/* A dial to the first kept peer that is due and has no session: the session
+   is taken, the peer's own address and name are put in it, and the first
+   initiation goes at once. */
+static fn link_keep_dial_new(p64 now)
+{
+        link_peers peers;
+
+        for (positive at = 0; at < LINK_PEERS_MAX && !link_keep_dial; at++)
+        {
+                struct link_keep_entry address_to entry = link_keep + at;
+                struct waterlink_peer address_to peer;
+                struct link_session address_to s = null;
+
+                if (!entry->used || entry->next > now || link_keep_has(entry->key))
+                        continue;
+                link_peers_load(address_of peers);
+                peer = link_peer_keyed(address_of peers, entry->key);
+                if (!peer)
+                {
+                        entry->used = false;
+                        continue;
+                }
+                if (!peer->port || !(peer->group || entry->linked))
+                {
+                        entry->next = now + LINK_KEEP_LOOK;
+                        continue;
+                }
+                for (positive slot = 0; slot < LINK_SESSIONS && !s; slot++)
+                        if (!link_self.session[slot].used)
+                                s = link_self.session + slot;
+                if (!s || !link_session_open(s))
+                {
+                        entry->next = now + LINK_KEEP_LOOK;
+                        continue;
+                }
+                memory_copy(s->peer, peer->key, 32);
+                memory_copy(s->name, peer->name, WATERLINK_NAME_MAX);
+                memory_copy(s->address, peer->address, 16);
+                s->port = peer->port;
+                s->dialed = true;
+                if (system_random_fill(address_of s->conversation, 8, 0) < 0)
+                {
+                        link_session_close(s);
+                        entry->next = now + LINK_KEEP_LOOK;
+                        continue;
+                }
+                if (!link_keep_begin(s, now, false))
+                        link_keep_fail(now);
+        }
+}
+
+/*
+        The keeper's turn: the dial in progress, a rekey when a session that
+        was dialled is due for one, or a new dial when a kept peer is due.
+        Returns when it next wants a turn.
+*/
+static p64 link_keep_turn(p64 now)
+{
+        if (!link_keep_looked || link_age(now, link_keep_looked) >= LINK_KEEP_LOOK)
+        {
+                link_keep_looked = now ? now : 1;
+                link_keep_look();
+        }
+
+        if (link_keep_dial)
+        {
+                struct link_session address_to s = link_keep_dial;
+
+                if (!s->used)
+                {
+                        link_keep_dial = null;
+                        link_keep_rekey = false;
+                        link_client.ours = 0;
+                }
+                else if (!link_client.ours)
+                        link_keep_made(now);
+                else if (link_age(now, link_client.initiated) < LINK_ATTEMPT)
+                        return link_client.initiated + LINK_ATTEMPT;
+                else
+                {
+                        if (link_client.attempts < LINK_KEEP_TRIES)
+                        {
+                                link_client.attempts++;
+                                if (link_client_initiate(s, now))
+                                        return link_client.initiated + LINK_ATTEMPT;
+                        }
+                        link_keep_fail(now);
+                }
+        }
+
+        for (positive at = 0; at < LINK_SESSIONS && !link_keep_dial; at++)
+        {
+                struct link_session address_to s = link_self.session + at;
+
+                if (s->used && s->dialed && s->now.live &&
+                    link_age(now, s->now.made) >= link_rekey_after())
+                {
+                        if (!link_keep_begin(s, now, true))
+                                link_keep_fail(now);
+                }
+        }
+        if (!link_keep_dial)
+                link_keep_dial_new(now);
+        if (link_keep_dial)
+                return link_client.initiated + LINK_ATTEMPT;
+        return now + LINK_KEEP_LOOK;
+}
+
 static b32 link_client_run(string_address name, p8 kind,
                            string_address address_to words, positive count)
 {
@@ -4230,6 +4522,7 @@ static b32 link_client_run(string_address name, p8 kind,
         link_client.sent = 0;
         link_client.send_error = 0;
         link_client.unverified = false;
+        link_client.session = link_self.session;
 
         //      Every send reads the transport once, here. The audio modem takes a push, a file over the sound card to the
         //      receiver, which writes it where it chooses, so the machine and the path are not used; it sends nothing back, so
