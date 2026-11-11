@@ -250,6 +250,8 @@ ui_field_full	fe02	זה המקסימום שהוא מכיל
 =Devices	f320	התקנים
 =Devices in this machine	d7b8	התקנים במכונה זו
 =Display	d9b5	מסך
+=Dynamic cursor scale (cells, or default)	463a	גודל המצביע הדינמי (תאים או default)
+=Dynamic cursor transition (ms, or default)	749a	מעבר המצביע הדינמי (ms או default)
 =Editor	bf98	עורך
 =GPU rendering (alpha)	e5e6	רינדור ב-GPU (אלפא)
 =Gallery	4cdd	גלריה

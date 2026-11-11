@@ -2975,34 +2975,42 @@ _Static_assert(WINDOW_POINTER_ARROW == CP_ARROW && WINDOW_POINTER_TEXT == CP_TEX
 #define CP_PLANE 64
 
 /*
-        The dynamic cursor (`moonwater canvas cursor style dynamic`, and every pointer a touch uses): one cell of CP_PLANE by CP_PLANE, the
-        plane itself, with its hot cell at its centre, CP_DYN_HOT. The circle's radius is CP_DYN_RADIUS cells, and it grows and stretches
-        along the last motion by at most CP_DYN_SPEED pixels of speed: at the most its outline reaches 16 * 1.25 * 1.5 = 30 cells from the
-        hot cell, and the plane holds 31 on each side of it, so the stretch is always inside the plane and nothing is clipped. A cell is one
-        pixel at a scale of 1, so a cell at a larger scale is a block of pixels and the cell is larger than the plane: a dynamic pointer
-        that is larger than 1 is drawn on the scene, as a classic one is when it is larger than its plane allows (compositor_cursor_fit).
-        A press's squeeze takes CP_DYN_PULSE_NS, two frames of 16 ms.
+        The dynamic cursor (`moonwater canvas cursor style dynamic`, and every pointer a touch uses): one shape with nothing inside it, a
+        fill that lets the scene show through (CP_DYN_FILL) in an edge one cell wide, both smoothed by the share of each pixel they cover.
+        Every state is a circle but the text's, which is a terminal's cell: a rounded rectangle half the circle's width and all of its
+        height, upright, with corners of one cell. A change of state between the two turns one outline into the other over `canvas cursor
+        transition` ms (compositor_dyn_turn). The circle's radius is `canvas cursor scale` cells (CP_DYN_RADIUS when nothing is kept),
+        measured to the middle of its edge from the middle of the pointer's cell, and a cell is a pixel at 100 percent and the desktop's
+        scale above it (or the size `canvas cursor size` asks), so at 100 percent the edge's middle is the slider's pixels out from the
+        middle of the pointer's pixel, and the edge is that pixel row, whole.
+
+        It grows and stretches along the hand's motion by at most CP_DYN_SPEED cells a frame, a quarter larger and half as long again
+        along it at the most, so a circle of 16 cells at 100 percent reaches 16 * 1.25 * 1.5 = 30 pixels out, its edge's outer half and
+        the half pixel its smoothing covers 31: the plane holds 31 on each side of its pixel CP_DYN_HOT, so the plane holds it. A pointer
+        larger than that is drawn on the scene (compositor_cursor_in_scene). Everything is worked in 64ths of a pixel.
 */
 #define CP_DYN_HOT 32
-#define CP_DYN_RADIUS 8
-#define CP_DYN_SPEED 48
-#define CP_DYN_PULSE_NS 32000000ull
-#define CP_DYN_IDLE_NS 120000000ull
-#define CP_DYN_SPIN_NS 125000000ull
+#define CP_DYN_RADIUS 8          // `canvas cursor scale`, its standard: the circle's radius in cells
+#define CP_DYN_RADIUS_LOW 4
+#define CP_DYN_RADIUS_HIGH 16
+#define CP_DYN_MORPH_MOST 400    // `canvas cursor transition`, at most, in ms (its standard is the row's, 160; 0 is a snap)
+#define CP_DYN_SPEED 48          // the motion that stretches it most, in cells a frame
+#define CP_DYN_FILL 153          // the fill's alpha, of 255: 60 percent; the edge is opaque
 
-// The geometry of one dynamic shape, in units of a cell's 64th (so a cell is 64): the outline's semi-axes along and across the
-// stretch, a rounded rectangle's corner radius, and the same one cell in for the inner edge, with the unit direction of the stretch.
+// The geometry of one dynamic shape, in 64ths of a pixel: the middle of its edge, which is an ellipse for the circle (its corners'
+// radii its half lengths) and a rounded rectangle for the text's cell (corners of one cell), in the frame of the stretch.
 struct compositor_dyn
 {
-        long long ux, uy;      // the unit direction, times 64
-        long long a, b, c;     // the outer edge: semi-axis along the stretch, across it, and the rectangle's corner radius
-        long long ai, bi, ci;  // the inner edge, a cell in from the outer
-        int length;            // the inner mark's half length, in cells
-        int spin;              // the wait arc's eighth of a turn, 0 to 7
+        long long ux, uy;      // the unit direction the outline's first axis lies along, times 64
+        long long a, b;        // its half lengths along that axis and across it
+        long long ca, cb;      // the corners' radii along and across
+        long long line;        // the edge's width: one cell
+        long long fx, fy;      // where its middle is from the middle of the pointer's pixel: its cell's middle and the glide's fraction
+        int half;              // the pixels it may reach on each side of the pointer's pixel (compositor_dyn_reach), the glide's one with them
 };
 
 static int compositor_cursor_dynamic(void);
-static void compositor_dyn_setup(struct compositor_dyn *d);
+static void compositor_dyn_setup(struct compositor_dyn *d, unsigned int shape);
 
 // The bitmap of each shape, one row of CP_CURSOR_W pixels a line (see above).
 static const char compositor_cursor_art[CP_SHAPES][CP_CURSOR_H][CP_CURSOR_W + 1] = {
@@ -3401,17 +3409,24 @@ static const unsigned char compositor_cursor_by_edges[16] = {
     [CP_EDGE_BOTTOM | CP_EDGE_LEFT] = CP_RESIZE_NESW,
 };
 
-// The cell of a shape at a scale with the pointer at x, y: its top left.
+// The cell of a shape at a scale with the pointer at x, y: its top left. The dynamic one's is the plane's, whatever the scale: its
+// shape is drawn at its own size in pixels (compositor_dyn_draw), round the plane's pixel CP_DYN_HOT.
 static void compositor_cursor_cell(int *left, int *top, int x, int y, unsigned int shape, int scale)
 {
         const signed char *hot = compositor_cursor_hot[shape < CP_SHAPES ? shape : 0];
-        int hx = compositor_cursor_dynamic() ? CP_DYN_HOT : hot[0], hy = compositor_cursor_dynamic() ? CP_DYN_HOT : hot[1];
 
-        *left = x - hx * scale;
-        *top = y - hy * scale;
+        if (compositor_cursor_dynamic())
+        {
+                *left = x - CP_DYN_HOT;
+                *top = y - CP_DYN_HOT;
+                return;
+        }
+        *left = x - hot[0] * scale;
+        *top = y - hot[1] * scale;
 }
 
-// The largest whole scale of a shape the plane holds: a classic shape is CP_CURSOR_W cells across, the dynamic one CP_PLANE.
+// The largest whole scale of a shape the plane holds: a classic shape is CP_CURSOR_W cells across; the dynamic one is drawn at one
+// pixel a pixel, its size its own (compositor_cursor_in_scene says whether the plane holds it).
 static int compositor_cursor_fit(int scale)
 {
         int span = compositor_cursor_dynamic() ? CP_PLANE : CP_CURSOR_W;
@@ -3429,91 +3444,97 @@ static int compositor_cursor_inside(unsigned int shape, int row, int column)
 }
 
 /*
-        The dynamic pointer's ink, a cell of the plane at a time, with its geometry (compositor_dyn_setup). The circle is an ellipse
-        whose axes are the stretch's: along the last motion it is a times the radius, across it b, and the outline is the one cell
-        at its edge. The shapes that are not the text's are marked inside it, and the text's is a rounded rectangle, which is its
-        own outline and has no mark. Positions are in a cell's 64ths, so the stretch is worked in whole numbers.
+        The dynamic pointer, a pixel at a time, with its geometry (compositor_dyn_setup). A pixel is covered by the share of it inside
+        the outer side of the edge, and filled by the share inside its inner side, each the distance of the pixel's middle from that
+        side cut to the pixel's width, so the outline is smooth at any size and place, a fraction of a pixel included. The distance is
+        to the middle of the edge, half its width from either side: straight to a side, and to a corner, a quarter of an ellipse, its
+        first-order measure (the curve's value over its slope), which is exact for a circle and good to a fraction of a pixel near the
+        curve, where it is read.
 */
-static int compositor_dyn_within(int box, long long along, long long across, long long a, long long b, long long c)
+// How far the point along, across (the outline's frame) is outside the middle of the edge of d, in 64ths of a pixel: below 0 inside.
+static long long compositor_dyn_distance(const struct compositor_dyn *d, long long along, long long across)
 {
-        long long aa = along < 0 ? -along : along, bb = across < 0 ? -across : across, da, db;
+        long long x = along < 0 ? -along : along, y = across < 0 ? -across : across;
+        long long ca = d->ca < 1 ? 1 : d->ca, cb = d->cb < 1 ? 1 : d->cb, dx = x - (d->a - ca), dy = y - (d->b - cb);
+        long long qx, qy, n, mx, my, m, big;
+        int shift = 0;
 
-        if (a <= 0 || b <= 0)
-                return 0;
-        if (!box)
-                return along * along * b * b + across * across * a * a <= a * a * b * b;
-        if (aa > a || bb > b)
-                return 0;
-        if (aa > a - c && bb > b - c)
-        {
-                da = aa - (a - c);
-                db = bb - (b - c);
-                return da * da + db * db <= c * c;
-        }
-        return 1;
+        // Beside a side, or inside the rectangle the corners' middles make: the nearer side's.
+        if (dx <= 0 || dy <= 0)
+                return x - d->a > y - d->b ? x - d->a : y - d->b;
+        // In a corner: (n - ca cb) n / m, with n = |(dx cb, dy ca)| and m = |(dx cb cb, dy ca ca)|; m's terms are cut by a shift so
+        // that their squares fit, and the shift is put back on m.
+        qx = dx * cb;
+        qy = dy * ca;
+        n = (long long)compositor_isqrt((unsigned long long)(qx * qx) + (unsigned long long)(qy * qy));
+        mx = qx * cb;
+        my = qy * ca;
+        big = mx > my ? mx : my;
+        while ((big >> shift) >= (1ll << 31))
+                shift++;
+        mx >>= shift;
+        my >>= shift;
+        m = (long long)compositor_isqrt((unsigned long long)(mx * mx) + (unsigned long long)(my * my)) << shift;
+        if (!m)
+                return -(ca < cb ? ca : cb);
+        return (n - ca * cb) * n / m;
 }
 
-// The quarter turns of the wait arc: each eighth is the two directions its quarter lies between, which are at right angles.
-static const signed char compositor_dyn_quarters[8][2][2] = {{{1, 0}, {0, 1}},   {{1, 1}, {-1, 1}}, {{0, 1}, {-1, 0}}, {{-1, 1}, {-1, -1}},
-                                                             {{-1, 0}, {0, -1}}, {{-1, -1}, {1, -1}}, {{0, -1}, {1, 0}}, {{1, -1}, {1, 1}}};
-
-// The mark a shape wears inside the circle, at dx, dy cells from the hot cell (ax, ay their sizes), with its arms L cells long.
-// The arrows of a resize are double-ended, the cross of move is four-armed, the hand's mark is a dot, the wait is a quarter of an
-// arc turning, and not-allowed is the slash (the same diagonal as a resize's bar).
-static int compositor_dyn_mark(unsigned int shape, int dx, int dy, int ax, int ay, int L, int spin)
+// The covers of the pixel whose middle is px, py from the outline's middle (64ths of a pixel): its fill's and its edge's, in 64ths.
+static void compositor_dyn_cover(const struct compositor_dyn *d, long long px, long long py, int *fill, int *edge)
 {
-        int d2 = ax * ax + ay * ay;
-        int hx = ax <= L && ax >= L - 4 && ay == L - ax, hy = ay <= L && ay >= L - 4 && ax == L - ay;
-        int tip = ax <= L && ay <= L && ((ax == L && ay >= L - 4) || (ay == L && ax >= L - 4));
-        const signed char (*q)[2] = compositor_dyn_quarters[spin & 7];
-
-        switch (shape)
-        {
-        case CP_RESIZE_H:
-                return (ay == 0 && ax <= L) || hx;
-        case CP_RESIZE_V:
-                return (ax == 0 && ay <= L) || hy;
-        case CP_RESIZE_NWSE:
-                return (dx == dy && ax <= L) || (dx * dy > 0 && tip);
-        case CP_RESIZE_NESW:
-                return (dx == -dy && ax <= L) || (dx * dy < 0 && tip);
-        case CP_CROSS:
-                return (ax == 0 && ay <= L) || (ay == 0 && ax <= L);
-        case CP_MOVE:
-                return (ax == 0 && ay <= L) || (ay == 0 && ax <= L) || hx || hy;
-        case CP_HAND:
-                return d2 <= 9;
-        case CP_WAIT:
-                return d2 <= L * L && d2 >= (L - 1) * (L - 1) && dx * q[0][0] + dy * q[0][1] >= 0 && dx * q[1][0] + dy * q[1][1] >= 0;
-        case CP_NOTALLOWED:
-                return dx == dy && ax <= L;
-        default:
-                return 0;
-        }
-}
-
-// The ink of a cell of the plane for the dynamic shape d (NULL for the classic bitmap).
-static int compositor_dyn_pixel(const struct compositor_dyn *d, unsigned int shape, int row, int column)
-{
-        int dx = column - CP_DYN_HOT, dy = row - CP_DYN_HOT, ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
-        long long px = dx * 64ll, py = dy * 64ll;
         long long along = (px * d->ux + py * d->uy) / 64, across = (py * d->ux - px * d->uy) / 64;
-        int text = shape == CP_TEXT;
+        long long away = compositor_dyn_distance(d, along, across), out = 32 + d->line / 2 - away, in = 32 - d->line / 2 - away;
 
-        if (!compositor_dyn_within(text, along, across, d->a, d->b, d->c))
-                return 0;
-        if (!compositor_dyn_within(text, along, across, d->ai, d->bi, d->ci))
-                return 2;
-        // The inside is filled (ink 1, as the classic cursors' white); a mark is drawn over it in outline ink (2). The text's is all fill.
-        if (text)
-                return 1;
-        return compositor_dyn_mark(shape, dx, dy, ax, ay, d->length, d->spin) ? 2 : 1;
+        out = out < 0 ? 0 : out > 64 ? 64 : out;
+        in = in < 0 ? 0 : in > 64 ? 64 : in;
+        *fill = (int)in;
+        *edge = (int)(out - in);
 }
 
-static int compositor_cursor_pixel(const struct compositor_dyn *d, unsigned int shape, int row, int column)
+// A pixel with the fill over it at fa and the edge at ea (255ths, at most 255 together): each colour mixed, and on the plane, whose
+// pixels are an alpha and their colours times it, the alpha laid over the pixel's own.
+static unsigned int compositor_dyn_ink(unsigned int ground, unsigned int fill, unsigned int edge, unsigned int fa, unsigned int ea, int plane)
 {
-        if (d)
-                return compositor_dyn_pixel(d, shape, row, column);
+        unsigned int alpha = fa + ea, out = plane ? (alpha + (ground >> 24) * (255 - alpha) / 255) << 24 : ground & 0xff000000u;
+
+        for (int shift = 0; shift < 24; shift += 8)
+                out |= (((ground >> shift & 255) * (255 - alpha) + (fill >> shift & 255) * fa + (edge >> shift & 255) * ea + 127) / 255)
+                       << shift;
+        return out;
+}
+
+/*
+        The dynamic pointer d with the pointer's pixel at x, y, laid over the target's pixels, which it reads: a slice of the scene,
+        a scratch the scene was composed into (compositor_cursor_compose), or the plane's buffer, whose inks carry an alpha and whose
+        pixels are kept times their alpha, as a card's cursor plane reads them. Only the box the shape may reach is looked at.
+*/
+static void compositor_dyn_draw(const struct compositor_target *t, int x, int y, const struct compositor_dyn *d, unsigned int fill,
+                                unsigned int edge)
+{
+        int plane = ((fill | edge) >> 24) != 0;
+        int x1 = x - d->half > t->x1 ? x - d->half : t->x1, y1 = y - d->half > t->y1 ? y - d->half : t->y1;
+        int x2 = x + d->half + 1 < t->x2 ? x + d->half + 1 : t->x2, y2 = y + d->half + 1 < t->y2 ? y + d->half + 1 : t->y2;
+
+        for (int row = y1; row < y2; row++)
+        {
+                unsigned int *at = t->pixels + (unsigned long)(row - t->oy) * t->pitch + (unsigned long)(x1 - t->ox);
+
+                for (int column = x1; column < x2; column++, at++)
+                {
+                        int f, e;
+
+                        compositor_dyn_cover(d, (column - x) * 64ll - d->fx, (row - y) * 64ll - d->fy, &f, &e);
+                        if (f | e)
+                                *at = compositor_dyn_ink(*at, fill, edge, (unsigned int)f * CP_DYN_FILL / 64, (unsigned int)e * 255 / 64,
+                                                         plane);
+                }
+        }
+}
+
+// The ink of a pixel of a classic shape's cell: 0 clear, 1 its fill, 2 its outline.
+static int compositor_cursor_pixel(unsigned int shape, int row, int column)
+{
         if (!compositor_cursor_inside(shape, row, column))
                 return 0;
         if (compositor_cursor_inside(shape, row - 1, column) && compositor_cursor_inside(shape, row + 1, column) &&
@@ -3523,32 +3544,33 @@ static int compositor_cursor_pixel(const struct compositor_dyn *d, unsigned int 
 }
 
 /*
-        The cursor with its hotspot at x, y, in two colours that never share a
-        pixel: runs of a row become rectangles, clipped to the target's damage
-        like everything else it draws.
+        The cursor with its hotspot at x, y. A classic one in two colours that
+        never share a pixel: runs of a row become rectangles, clipped to the
+        target's damage like everything else it draws. The dynamic one is laid
+        over the target (compositor_dyn_draw), so the target is read.
 */
 static void compositor_cursor_draw(const struct compositor_target *t, int x, int y, unsigned int shape,
                                    int scale, unsigned int fill, unsigned int edge)
 {
-        struct compositor_dyn dyn;
-        const struct compositor_dyn *d = 0;
-        int left, top, span;
+        int left, top, span = CP_CURSOR_W;
 
         if (shape >= CP_SHAPES)
                 shape = CP_ARROW;
         if (compositor_cursor_dynamic())
         {
-                compositor_dyn_setup(&dyn);
-                d = &dyn;
+                struct compositor_dyn dyn;
+
+                compositor_dyn_setup(&dyn, shape);
+                compositor_dyn_draw(t, x, y, &dyn, fill, edge);
+                return;
         }
-        span = d ? CP_PLANE : CP_CURSOR_W;
         compositor_cursor_cell(&left, &top, x, y, shape, scale);
         for (int row = 0; row < span; row++)
                 for (int column = 0; column < span;)
                 {
-                        int ink = compositor_cursor_pixel(d, shape, row, column), run = column + 1;
+                        int ink = compositor_cursor_pixel(shape, row, column), run = column + 1;
 
-                        while (run < span && compositor_cursor_pixel(d, shape, row, run) == ink)
+                        while (run < span && compositor_cursor_pixel(shape, row, run) == ink)
                                 run++;
                         if (ink)
                                 compositor_fill(t, left + column * scale, top + row * scale, (run - column) * scale, scale,
@@ -3558,34 +3580,65 @@ static void compositor_cursor_draw(const struct compositor_target *t, int x, int
 }
 
 #ifdef MOONWATER_GPU_C
-// The pointer the compositor draws into the scene (compositor_cursor_draw): its runs of the shape's bitmap, as fills over everything.
-static void compositor_gpu_cursor(int x, int y, unsigned int shape, int scale, unsigned int fill, unsigned int edge)
+/*
+        The pointer the compositor draws into the scene (compositor_cursor_draw), as records. The classic one is its bitmap's runs,
+        filled over everything. The dynamic one is its rows' runs of one cover, the covers in sixteenths so the card keeps few tables:
+        the fill mixed over the scene and the edge over that, each at a constant cover (compositor_gpu_const_rect). False when the
+        records or the tables are full, and the processor draws the present.
+*/
+static b32 compositor_gpu_cursor(int x, int y, unsigned int shape, int scale, unsigned int fill, unsigned int edge)
 {
-        struct compositor_dyn dyn;
-        const struct compositor_dyn *d = 0;
-        int left, top, span;
+        struct compositor_gscene *g = &compositor_gscene;
+        int left, top, span = CP_CURSOR_W;
 
         if (shape >= CP_SHAPES)
                 shape = CP_ARROW;
         if (compositor_cursor_dynamic())
         {
-                compositor_dyn_setup(&dyn);
-                d = &dyn;
+                struct compositor_dyn d;
+
+                compositor_dyn_setup(&d, shape);
+                for (int row = y - d.half; row <= y + d.half; row++)
+                {
+                        int f, e, nf = 0, ne = 0;
+
+                        compositor_dyn_cover(&d, -d.half * 64ll - d.fx, (row - y) * 64ll - d.fy, &f, &e);
+                        for (int column = x - d.half, run; column <= x + d.half; column = run, f = nf, e = ne)
+                        {
+                                // The run is as long as its pixels' covers are the same sixteenths; the pixel that ends it starts the next.
+                                nf = ne = 0;
+                                for (run = column + 1; run <= x + d.half; run++)
+                                {
+                                        compositor_dyn_cover(&d, (run - x) * 64ll - d.fx, (row - y) * 64ll - d.fy, &nf, &ne);
+                                        if ((nf + 2) >> 2 != (f + 2) >> 2 || (ne + 2) >> 2 != (e + 2) >> 2)
+                                                break;
+                                }
+                                if (!((f + 2) >> 2) && !((e + 2) >> 2))
+                                        continue;
+                                if (g->count + 8 > g->room - 400 ||
+                                    ((f + 2) >> 2 && !compositor_gpu_const_rect(column, row, run, row + 1, fill,
+                                                                               (unsigned int)((f + 2) >> 2) * CP_DYN_FILL / 16)) ||
+                                    ((e + 2) >> 2 && !compositor_gpu_const_rect(column, row, run, row + 1, edge,
+                                                                               (unsigned int)((e + 2) >> 2) * 255 / 16)))
+                                        return g->why = COMPOSITOR_GPU_WHY_POOL, false;
+                        }
+                }
+                return true;
         }
-        span = d ? CP_PLANE : CP_CURSOR_W;
         compositor_cursor_cell(&left, &top, x, y, shape, scale);
         for (int row = 0; row < span; row++)
                 for (int column = 0; column < span;)
                 {
-                        int ink = compositor_cursor_pixel(d, shape, row, column), run = column + 1;
+                        int ink = compositor_cursor_pixel(shape, row, column), run = column + 1;
 
-                        while (run < span && compositor_cursor_pixel(d, shape, row, run) == ink)
+                        while (run < span && compositor_cursor_pixel(shape, row, run) == ink)
                                 run++;
                         if (ink)
                                 compositor_gpu_rect(0, left + column * scale, top + row * scale, left + run * scale,
                                                     top + (row + 1) * scale, ink == 2 ? edge : fill, 0, 0, 0);
                         column = run;
                 }
+        return true;
 }
 
 #endif
@@ -4795,11 +4848,17 @@ static struct
                 int squeeze;            // `moonwater canvas cursor squeeze`: the percent a pointer shrinks by on a press (compositor_pointer_squeeze)
                 int pulsing;            // a primary press squeezes the dynamic circle until pulse_until
                 positive pulse_until;
-                int ux, uy;             // the unit direction of the last motion, times 64 (64, 0 for none): the axis the circle stretches along
-                int speed;              // the last motion's speed in pixels, 0 to CP_DYN_SPEED: how far the circle grows and stretches
-                positive idle_until;    // the stretch lets go at this time when nothing moved
-                int last_x, last_y;     // where the pointer was at the last motion
-                int spin;               // the wait arc's eighth of a turn, from the clock when it was drawn
+                int radius;             // `moonwater canvas cursor scale`: the dynamic circle's radius in cells (0 before it is read: CP_DYN_RADIUS)
+                int morph_ms;           // `moonwater canvas cursor transition`: how long one outline takes to turn into the other, 0 a snap
+                struct compositor_dyn from; // the outline drawn when the state last changed between the circle and the text's cell
+                positive morph_at;      // when that was, 0 when no change is under way (compositor_dyn_turn)
+                long long vx, vy;       // the hand's motion a frame, low-passed, in 64ths of a pixel: what the circle stretches along and by
+                long long gx, gy;       // where the dynamic pointer's pixel is drawn, in 64ths of a pixel: it glides to the pointer's (compositor_dyn_frame)
+                int frame_x, frame_y;   // the pointer at the last of the dynamic pointer's frames
+                positive frame_next;    // and when the next is due
+                int drawn_half;         // the pixels the drawn dynamic pointer may reach on each side of its pixel: its damage's
+                unsigned int *scratch;  // where the scene under it is composed again, for a target that is only written (compositor_cursor_compose)
+                unsigned long scratch_bytes;
         } cursor;
         struct compositor_shake shake;
         char driver[16];            // the card's driver, which says whether it is a real card
@@ -4924,6 +4983,7 @@ static void compositor_spots_marks(const struct compositor_target *t);
 static void compositor_spots_compose(const struct compositor_target *t, const struct compositor_frame *frames,
                                      unsigned int count);
 static void compositor_spots_ready(void);
+static void compositor_cursor_compose(const struct compositor_target *t, const struct compositor_frame *frames, unsigned int count);
 
 // A colour of the pointer: its fill is white and its outline black, or the other way for the dark one.
 // The plane's pixels have an alpha, the scanout's none.
@@ -4932,15 +4992,39 @@ static unsigned int compositor_cursor_ink(int outline, unsigned int alpha)
         return ((compositor.cursor.look == 2) == outline ? 0xffffffu : 0u) | alpha;
 }
 
+// The dynamic circle's radius in cells: `canvas cursor scale`, or its standard before the settings are read.
+static long long compositor_dyn_radius(void)
+{
+        return compositor.cursor.radius ? compositor.cursor.radius : CP_DYN_RADIUS;
+}
+
+// A cell of the dynamic pointer in 64ths of a pixel: a pixel at 100 percent, and the desktop's scale above it, or the size asked.
+static long long compositor_dyn_base(void)
+{
+        long long percent = compositor.cursor.size ? 100 * compositor.cursor.size : compositor.scale > 0 ? compositor.scale : 100;
+
+        return 64 * percent / 100;
+}
+
+// The pixels the dynamic pointer reaches from the middle of its pixel at a cell of unit 64ths: the stretch at its most, the edge's
+// outer half, the half pixel its smoothing covers past it, and the shift of its middle to its cell's (compositor_dyn_setup), which
+// is a pixel's half less than the cell's.
+static int compositor_dyn_reach(long long unit)
+{
+        return (int)((compositor_dyn_radius() * unit * 15 / 8 + (unit > 64 ? unit : 64) + 63) / 64);
+}
+
 // Whether the pointer is drawn into the scanout: when the card has no plane for it, or the plane is too
 // small for the size it was asked to be.
 static int compositor_turning(void);
 
 static int compositor_cursor_in_scene(void)
 {
-        // A screen turned (by the card or by Canvas) has no plane that turns with it: its pointer is drawn into the scene.
+        // A screen turned (by the card or by Canvas) has no plane that turns with it: its pointer is drawn into the scene. So is a
+        // dynamic one the plane does not hold at its full stretch, at the desktop's scale: the plane holds 31 pixels on each side.
         return compositor.cursor.soft || compositor_turning() ||
-               (compositor.cursor.handle[0] && compositor.cursor.size > compositor_cursor_fit(compositor.cursor.size));
+               (compositor.cursor.handle[0] && (compositor_cursor_dynamic() ? compositor_dyn_reach(compositor_dyn_base()) >= CP_DYN_HOT
+                                                                            : compositor.cursor.size > compositor_cursor_fit(compositor.cursor.size)));
 }
 
 // The screens as rectangles of the space, and how many: one, the whole space, where none is listed.
@@ -9436,9 +9520,10 @@ static enum compositor_gpu_why compositor_gpu_draw(const struct compositor_frame
                 return g->why;
         if (!compositor_gpu_spots()) // the fingers' marks over the scene, and the pointer over them
                 return g->why;
-        if (compositor.cursor.drawn)
-                compositor_gpu_cursor(compositor.cursor.x, compositor.cursor.y, compositor.cursor.drawn_shape, compositor.cursor.drawn_scale, compositor_cursor_ink(0, 0),
-                                      compositor_cursor_ink(1, 0));
+        if (compositor.cursor.drawn &&
+            !compositor_gpu_cursor(compositor.cursor.x, compositor.cursor.y, compositor.cursor.drawn_shape, compositor.cursor.drawn_scale,
+                                   compositor_cursor_ink(0, 0), compositor_cursor_ink(1, 0)))
+                return g->why;
         for (unsigned int at = 0; at < compositor.damages; at++)
         {
                 const int *d = compositor.damage[at];
@@ -10280,10 +10365,7 @@ static void compositor_present_frames(void)
                                 compositor_scene_banded(&strip, frames, count, 0, rows);
                                 if (compositor_spots_any(0))
                                         compositor_spots_compose(&strip, frames, count);
-                                if (compositor.cursor.drawn)
-                                        compositor_cursor_draw(&strip, compositor.cursor.x, compositor.cursor.y,
-                                                               compositor.cursor.drawn_shape, compositor.cursor.drawn_scale,
-                                                               compositor_cursor_ink(0, 0), compositor_cursor_ink(1, 0));
+                                compositor_cursor_compose(&strip, frames, count);
                         }
                 }
                 else
@@ -10293,13 +10375,11 @@ static void compositor_present_frames(void)
                 if (compositor_splash.up)
                         compositor_splash_draw(&target);
 
-                // Composed apart, each slice had the fingers' marks; on a scanout only written, they are composed aside.
+                // Composed apart, each slice had the fingers' marks and the pointer; on a scanout only written, they are composed aside.
                 if (!apart && compositor_spots_any(0))
                         compositor_spots_compose(&target, frames, count);
-                if (!apart && compositor.cursor.drawn)
-                        compositor_cursor_draw(&target, compositor.cursor.x, compositor.cursor.y,
-                                               compositor.cursor.drawn_shape, compositor.cursor.drawn_scale,
-                                               compositor_cursor_ink(0, 0), compositor_cursor_ink(1, 0));
+                if (!apart)
+                        compositor_cursor_compose(&target, frames, count);
                 }
 
                 compositor.painted += (unsigned long)compositor_area(rectangle);
@@ -11573,100 +11653,255 @@ static int compositor_pointer_dynamic(void)
         return compositor.cursor.style || compositor.touch.hidden;
 }
 
-// The geometry of the dynamic pointer as it is drawn now: a circle of CP_DYN_RADIUS cells, grown and stretched by the last motion,
-// squeezed while a press's pulse is on. The wait arc's turn and the stretch are what compositor_cursor_moved and the clock left.
-static void compositor_dyn_setup(struct compositor_dyn *d)
+// A cell of the dynamic pointer as it is drawn now, in 64ths of a pixel: three times its own while it is shaken, and on the plane
+// no larger than the plane holds (the largest cell whose reach, compositor_dyn_reach, is short of CP_DYN_HOT), as a classic shape is.
+static long long compositor_dyn_unit(void)
 {
-        int squeeze = compositor.cursor.pulsing ? compositor_pointer_squeeze() : 0;
-        long long g = compositor.cursor.speed, radius, along, across;
+        long long unit = compositor_dyn_base() * (compositor.cursor.magnified ? 3 : 1);
+        long long most = (CP_DYN_HOT * 64 - 64) * 8 / (15 * compositor_dyn_radius() + 8);
 
-        // Units of a cell's 64th: the radius, then grown by up to a quarter, then stretched along the motion by up to a half and
-        // thinned across it by up to a quarter (the speed's g, from 0 to CP_DYN_SPEED).
-        radius = (CP_DYN_RADIUS * 100ll * (100 - squeeze) / 100) * 64 / 100;
-        radius = radius * (192 + g) / 192;
-        along = radius * (96 + g) / 96;
-        across = radius * (192 - g) / 192;
-        d->ux = compositor.cursor.ux;
-        d->uy = compositor.cursor.uy;
-        if (!d->ux && !d->uy)
-                d->ux = 64;
-        d->a = along;
-        d->b = across;
-        d->c = across / 4;
-        d->ai = along - 64;
-        d->bi = across - 64;
-        d->ci = d->c - 64 > 0 ? d->c - 64 : 0;
-        d->length = (int)(2 * (across / 64) / 3);
-        if (d->length < 4)
-                d->length = 4;
-        d->spin = compositor.cursor.spin;
+        if (compositor.cursor.handle[0] && !compositor_cursor_in_scene() && unit > most)
+                unit = most;
+        return unit;
 }
 
-// A motion of the pointer: the last movement's direction and speed are what the dynamic circle stretches by, and it lets go of them
-// CP_DYN_IDLE_NS after the last one. A motion with no movement (a button, a redraw) changes nothing.
-static void compositor_cursor_moved(positive now)
+// A press's squeeze of the dynamic pointer: two of the screen's frames and a millisecond, so that two frames show it wherever in a
+// frame the press comes, and the plane's next image after them is the full size again (compositor_button).
+static positive compositor_dyn_pulse_ns(void)
 {
-        int dx = compositor.pointer_x - compositor.cursor.last_x, dy = compositor.pointer_y - compositor.cursor.last_y;
-        int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy, major, minor, length = 1;
+        return 2 * (compositor.period ? compositor.period : 1000000000ull / 60) + 1000000ull;
+}
 
-        compositor.cursor.last_x = compositor.pointer_x;
-        compositor.cursor.last_y = compositor.pointer_y;
-        if (!dx && !dy)
+/*
+        A change between the circle and the text's cell turns the outline drawn then (compositor_dyn_turn) into the one of the state now,
+        a frame at a time over `canvas cursor transition`: each of the outline's lengths, its corners and its direction is the straight
+        mix of the two by the share of the time gone, by the monotonic clock. An outline is the same turned half round, or turned a
+        quarter with its lengths swapped, so the one it starts from is first taken in the frame within an eighth of a turn of the one it
+        ends at (compositor_dyn_face), and the mix turns it by no more than that.
+*/
+static void compositor_dyn_face(struct compositor_dyn *d, long long ux, long long uy)
+{
+        long long same = d->ux * ux + d->uy * uy, quarter = d->ux * uy - d->uy * ux, swap;
+
+        if ((quarter < 0 ? -quarter : quarter) > (same < 0 ? -same : same))
+        {
+                swap = d->ux, d->ux = -d->uy, d->uy = swap;
+                swap = d->a, d->a = d->b, d->b = swap;
+                swap = d->ca, d->ca = d->cb, d->cb = swap;
+                same = quarter;
+        }
+        if (same < 0)
+                d->ux = -d->ux, d->uy = -d->uy;
+}
+
+static long long compositor_dyn_mix(long long from, long long to, long long part, long long whole)
+{
+        return from + (to - from) * part / whole;
+}
+
+// The outline d, the state's now, as it is part of whole of the way from the outline from.
+static void compositor_dyn_blend(struct compositor_dyn *d, const struct compositor_dyn *from, long long part, long long whole)
+{
+        struct compositor_dyn start = *from;
+        long long ux, uy, length;
+
+        compositor_dyn_face(&start, d->ux, d->uy);
+        ux = compositor_dyn_mix(start.ux, d->ux, part, whole);
+        uy = compositor_dyn_mix(start.uy, d->uy, part, whole);
+        length = (long long)compositor_isqrt((unsigned long long)(ux * ux + uy * uy));
+        if (length)
+                d->ux = ux * 64 / length, d->uy = uy * 64 / length;
+        d->a = compositor_dyn_mix(start.a, d->a, part, whole);
+        d->b = compositor_dyn_mix(start.b, d->b, part, whole);
+        d->ca = compositor_dyn_mix(start.ca, d->ca, part, whole);
+        d->cb = compositor_dyn_mix(start.cb, d->cb, part, whole);
+        d->line = compositor_dyn_mix(start.line, d->line, part, whole);
+}
+
+/*
+        The geometry of the dynamic pointer as it is drawn now (see CP_DYN_HOT), for a shape. The circle's radius is the scale's cells; the
+        hand's motion, low-passed a frame at a time (compositor_dyn_frame), grows it by up to a quarter and stretches it along the motion
+        by up to a half, thinning it across by up to a quarter, by the motion's cells a frame up to CP_DYN_SPEED. The text's cell is
+        upright, half the circle's width and its height, and neither grows nor stretches. A press's pulse squeezes either by the squeeze
+        percent with no stretch to undo it. While a change of state is under way the outline is the mix of the one it was and this one.
+*/
+static void compositor_dyn_setup(struct compositor_dyn *d, unsigned int shape)
+{
+        long long unit = compositor_dyn_unit(), radius = compositor_dyn_radius() * unit, speed = 0, g = 0;
+        positive whole = (positive)compositor.cursor.morph_ms * 1000000ull, now;
+
+        memory_zero(d, sizeof(*d));
+        d->ux = 64;
+        d->line = unit;
+        if (compositor.cursor.pulsing)
+                radius = radius * (100 - compositor_pointer_squeeze()) / 100;
+        else
+                speed = (long long)compositor_isqrt((unsigned long long)(compositor.cursor.vx * compositor.cursor.vx +
+                                                                         compositor.cursor.vy * compositor.cursor.vy));
+        if (speed)
+        {
+                // The motion in 64ths of a cell a frame, and the direction it is along.
+                g = speed * 64 / unit;
+                g = g > CP_DYN_SPEED * 64 ? CP_DYN_SPEED * 64 : g;
+                d->ux = compositor.cursor.vx * 64 / speed;
+                d->uy = compositor.cursor.vy * 64 / speed;
+        }
+        if (shape == CP_TEXT)
+        {
+                d->ux = 64, d->uy = 0;
+                d->a = radius / 2;
+                d->b = radius;
+                d->ca = d->cb = unit < d->a ? unit : d->a;
+        }
+        else
+        {
+                radius = radius * (192 * 64 + g) / (192 * 64);
+                d->a = d->ca = radius * (96 * 64 + g) / (96 * 64);
+                d->b = d->cb = radius * (192 * 64 - g) / (192 * 64);
+        }
+        if (compositor.cursor.morph_at && whole)
+        {
+                now = clock_monotonic_nanoseconds();
+                if (now < compositor.cursor.morph_at + whole)
+                        compositor_dyn_blend(d, &compositor.cursor.from,
+                                             (long long)(now > compositor.cursor.morph_at ? now - compositor.cursor.morph_at : 0), (long long)whole);
+        }
+        // Its middle is its cell's, the cell the pointer's pixel is the top left of (a pixel at 100 percent, a block of two by two at
+        // 200), so each side of an edge of whole cells is on a pixel's side and the edge is sharp; and the glide's fraction past that.
+        d->fx = (compositor.cursor.gx & 63) + unit / 2 - 32;
+        d->fy = (compositor.cursor.gy & 63) + unit / 2 - 32;
+        d->half = compositor_dyn_reach(unit) + 1;
+}
+
+/*
+        The dynamic pointer's state changed from was to the one it wears now (compositor_motion). Between two states of the circle the
+        outline is the same, and a change under way goes on; between the circle and the text's cell the outline drawn now is kept and
+        the new one is turned to from it (compositor_dyn_setup). With no outline to turn from (the pointer was not drawn dynamic, or a
+        client hid it) or a transition of 0, it snaps.
+*/
+static void compositor_dyn_turn(unsigned int was, int shown)
+{
+        struct compositor_dyn from;
+        positive now;
+
+        if ((was == CP_TEXT) == (compositor.cursor.shape == CP_TEXT))
                 return;
-        // The speed is the longer axis and half the shorter (an octagon's edge), which needs no square root.
-        major = ax > ay ? ax : ay;
-        minor = ax > ay ? ay : ax;
-        compositor.cursor.speed = major + minor / 2 > CP_DYN_SPEED ? CP_DYN_SPEED : major + minor / 2;
-        // The direction, times 64: the vector over its length, which is worked out by counting up to it.
-        while (length * length < dx * dx + dy * dy)
-                length++;
-        compositor.cursor.ux = dx * 64 / length;
-        compositor.cursor.uy = dy * 64 / length;
-        compositor.cursor.idle_until = now + CP_DYN_IDLE_NS;
+        if (!shown || !compositor.cursor.morph_ms)
+        {
+                compositor.cursor.morph_at = 0;
+                return;
+        }
+        compositor_dyn_setup(&from, was);
+        now = clock_monotonic_nanoseconds();
+        compositor.cursor.from = from;
+        compositor.cursor.morph_at = now ? now : 1;
 }
 
-// What the dynamic pointer's own times are: the press's pulse, the stretch letting go, and the next eighth of a turn of the wait arc
-// (0 for none). The main loop sleeps until the first of them.
+// Half of the way from value to toward, and toward itself when a 64th is all that is left.
+static long long compositor_dyn_ease(long long value, long long toward)
+{
+        long long step = (toward - value) / 2;
+
+        return step ? value + step : toward;
+}
+
+/*
+        Where the dynamic pointer is drawn glides to the pointer, so a slow hand moves it a fraction of a pixel a frame and never a whole
+        pixel at once: it is never more than a pixel behind on either axis (a motion takes up the rest at once, so a fast hand is not
+        followed late), and each frame takes half of what is left, down to the pointer's pixel itself, which is where it rests.
+*/
+static void compositor_dyn_aim(void)
+{
+        long long x = compositor.pointer_x * 64ll, y = compositor.pointer_y * 64ll, gx = compositor.cursor.gx, gy = compositor.cursor.gy;
+
+        compositor.cursor.gx = gx < x - 64 ? x - 64 : gx > x + 64 ? x + 64 : gx;
+        compositor.cursor.gy = gy < y - 64 ? y - 64 : gy > y + 64 ? y + 64 : gy;
+}
+
+// The pointer at rest where it is, with no glide, motion or change of state: a pointer that has just become the dynamic one.
+static void compositor_dyn_rest(void)
+{
+        compositor.cursor.gx = compositor.pointer_x * 64ll;
+        compositor.cursor.gy = compositor.pointer_y * 64ll;
+        compositor.cursor.frame_x = compositor.pointer_x;
+        compositor.cursor.frame_y = compositor.pointer_y;
+        compositor.cursor.vx = compositor.cursor.vy = 0;
+        compositor.cursor.morph_at = 0;
+}
+
+// Whether the dynamic pointer has a frame to draw: it moved since the last, it glides, its stretch has not let go, or a change of state is under way.
+static int compositor_dyn_moving(void)
+{
+        return compositor.cursor.vx || compositor.cursor.vy || compositor.cursor.morph_at || compositor.cursor.gx != compositor.pointer_x * 64ll ||
+               compositor.cursor.gy != compositor.pointer_y * 64ll || compositor.cursor.frame_x != compositor.pointer_x ||
+               compositor.cursor.frame_y != compositor.pointer_y;
+}
+
+/*
+        One of the dynamic pointer's frames, a period of the screen apart while it has one to draw: the hand's motion since the last
+        frame is low-passed into vx, vy (half of the difference a frame, so the stretch eases in and out and no motion's step shows),
+        the glide takes its step, and a change of state that is over ends. Whether anything that is drawn changed.
+*/
+static int compositor_dyn_frame(positive now)
+{
+        long long vx = compositor.cursor.vx, vy = compositor.cursor.vy, gx = compositor.cursor.gx, gy = compositor.cursor.gy;
+        int changed;
+
+        compositor.cursor.vx = compositor_dyn_ease(vx, (compositor.pointer_x - compositor.cursor.frame_x) * 64ll);
+        compositor.cursor.vy = compositor_dyn_ease(vy, (compositor.pointer_y - compositor.cursor.frame_y) * 64ll);
+        compositor.cursor.gx = compositor_dyn_ease(gx, compositor.pointer_x * 64ll);
+        compositor.cursor.gy = compositor_dyn_ease(gy, compositor.pointer_y * 64ll);
+        changed = compositor.cursor.vx != vx || compositor.cursor.vy != vy || compositor.cursor.gx != gx || compositor.cursor.gy != gy;
+        if (compositor.cursor.morph_at)
+        {
+                changed = 1;
+                if (now >= compositor.cursor.morph_at + (positive)compositor.cursor.morph_ms * 1000000ull)
+                        compositor.cursor.morph_at = 0;
+        }
+        compositor.cursor.frame_x = compositor.pointer_x;
+        compositor.cursor.frame_y = compositor.pointer_y;
+        compositor.cursor.frame_next = now + (compositor.period ? compositor.period : 1000000000ull / 60);
+        return changed;
+}
+
+// What the pointer's own times are: the press's pulse, and the dynamic pointer's next frame while it has one (0 for none). The main
+// loop sleeps until the first of them.
 static positive compositor_cursor_due(void)
 {
-        positive due = 0, now;
+        positive due = 0, frame = compositor.cursor.frame_next ? compositor.cursor.frame_next : 1;
 
         if (compositor.cursor.pulsing)
                 due = compositor.cursor.pulse_until;
-        if (compositor.cursor.speed && (!due || compositor.cursor.idle_until < due))
-                due = compositor.cursor.idle_until;
-        if (compositor.cursor.dyn && compositor.cursor.shape == CP_WAIT)
-        {
-                now = clock_monotonic_nanoseconds();
-                now = (now / CP_DYN_SPIN_NS + 1) * CP_DYN_SPIN_NS;
-                if (!due || now < due)
-                        due = now;
-        }
+        if (compositor.cursor.dyn && compositor_dyn_moving() && (!due || frame < due))
+                due = frame;
         return due;
 }
 
-// The dynamic pointer's times that are up: the press lets go, the stretch goes, and the arc has turned, which redraws it.
+// The pointer's times that are up: the press lets go, and the dynamic pointer's frame, which redraws it when anything of it changed.
 static void compositor_cursor_tick(positive now)
 {
         int wake = 0;
 
         if (compositor.cursor.pulsing && now >= compositor.cursor.pulse_until)
                 compositor.cursor.pulsing = 0, wake = 1;
-        if (compositor.cursor.speed && now >= compositor.cursor.idle_until)
-                compositor.cursor.speed = 0, compositor.cursor.ux = 64, compositor.cursor.uy = 0, wake = 1;
-        if (compositor.cursor.dyn && compositor.cursor.shape == CP_WAIT && (int)((now / CP_DYN_SPIN_NS) & 7) != compositor.cursor.spin)
-                wake = 1;
+        if (compositor.cursor.dyn && compositor_dyn_moving() && now >= compositor.cursor.frame_next)
+                wake |= compositor_dyn_frame(now);
         if (wake)
                 compositor_cursor_move();
 }
 
+// The pointer's cell, as damage: a classic shape's at its scale, the dynamic one's the box it may reach as it was last placed.
 static void compositor_cursor_cell_damage(int x, int y, unsigned int shape, int scale)
 {
-        int left, top, span = compositor.cursor.dyn ? CP_PLANE : CP_CURSOR_W;
+        int left = x - compositor.cursor.drawn_half, top = y - compositor.cursor.drawn_half, span = 2 * compositor.cursor.drawn_half + 1;
 
-        compositor_cursor_cell(&left, &top, x, y, shape, scale);
+        if (!compositor.cursor.dyn)
+        {
+                compositor_cursor_cell(&left, &top, x, y, shape, scale);
+                span = CP_CURSOR_W * scale;
+        }
         compositor.damage_by = COMPOSITOR_OVER;
-        compositor_damage(left, top, span * scale, span * scale);
+        compositor_damage(left, top, span, span);
         compositor.damage_by = 0;
 }
 
@@ -11817,15 +12052,16 @@ static void compositor_cursor_start(void)
         compositor.cursor.handle[1] = dumb[1].handle;
 }
 
-// Where the pointer is drawn: the pointer, which is already where it will be (compositor_pointer_shown).
+// Where the pointer is drawn: the pointer, which is already where it will be (compositor_pointer_shown); the dynamic one the pixel
+// its glide is in (compositor_dyn_aim), the fraction of a pixel past it in its geometry (compositor_dyn_setup).
 static int compositor_drawn_x(void)
 {
-        return compositor.pointer_x;
+        return compositor.cursor.dyn ? (int)(compositor.cursor.gx >> 6) : compositor.pointer_x;
 }
 
 static int compositor_drawn_y(void)
 {
-        return compositor.pointer_y;
+        return compositor.cursor.dyn ? (int)(compositor.cursor.gy >> 6) : compositor.pointer_y;
 }
 
 static void compositor_cursor_move(void)
@@ -11847,9 +12083,11 @@ static void compositor_cursor_move(void)
                 if (compositor.cursor.handle[0] && compositor.cursor.plane_shape >= 0)
                         compositor_cursor_planes_off();
                 compositor.cursor.dyn = dyn;
+                // The dynamic one starts at rest where the pointer is: no glide from where it was last, and no change of state to finish.
+                compositor_dyn_rest();
         }
         if (compositor.cursor.dyn)
-                compositor.cursor.spin = (int)((clock_monotonic_nanoseconds() / CP_DYN_SPIN_NS) & 7);
+                compositor_dyn_aim();
 
         if (compositor.cursor.client_hidden)
         {
@@ -11876,6 +12114,7 @@ static void compositor_cursor_move(void)
                 compositor.cursor.y = compositor_drawn_y();
                 compositor.cursor.drawn_shape = shape;
                 compositor.cursor.drawn_scale = scale;
+                compositor.cursor.drawn_half = compositor_dyn_reach(compositor_dyn_unit()) + 1;
                 compositor.cursor.drawn = 1;
                 compositor_cursor_cell_damage(compositor.cursor.x, compositor.cursor.y, shape, scale);
                 return;
@@ -11897,7 +12136,7 @@ static void compositor_cursor_move(void)
 
                 compositor_cursor_cell(&left, &top, compositor_drawn_x(), compositor_drawn_y(), shape, fitted);
 
-                // The dynamic circle changes with every motion, a press and the arc's turn, so its plane is painted again each time.
+                // The dynamic pointer changes with every motion, press and frame of its glide or stretch, so its plane is painted each time.
                 if ((!compositor.cursor.dyn && (int)shape == compositor.cursor.plane_shape && fitted == compositor.cursor.plane_scale) ||
                     compositor_cursor_paint(shape, fitted) == 0)
                         if (compositor_cursor_planes(left, top) == 0)
@@ -12107,8 +12346,9 @@ static void compositor_word(const char *path, char *word, unsigned int room)
 /*
         What `moonwater canvas background` and `moonwater canvas cursor` kept in /root: the desktop's ink,
         the pointer's size (1 to 4, or the desktop's own) and its colours (light or dark, or the light it
-        always was). Read when the compositor starts and again when a file of them is written; a word it
-        does not know is the default, as if nothing were kept. What changed is drawn at once.
+        always was), its style, its squeeze, and the dynamic one's scale and transition. Read when the
+        compositor starts and again when a file of them is written; a word it does not know is the
+        default, as if nothing were kept. What changed is drawn at once.
 */
 static p8 compositor_setting_kept(const char *path, const char *word, long *value);
 
@@ -12116,8 +12356,8 @@ static void compositor_look_read(void)
 {
         char word[16];
         long colour;
-        int size = 0, look = 0, style, squeeze = 25;
-        long percent = 25;
+        int size = 0, look = 0, style, squeeze = 25, radius, morph;
+        long percent = 25, value;
 
         compositor_word(SETTING_BACKGROUND_PATH, word, sizeof(word));
         colour = word[0] ? window_colour_parse((string_address)word) : -1;
@@ -12142,14 +12382,24 @@ static void compositor_look_read(void)
         compositor_word(SETTING_SQUEEZE_PATH, word, sizeof(word));
         compositor_setting_kept(SETTING_SQUEEZE_PATH, word, &percent);
         squeeze = percent < 0 ? 0 : percent > 50 ? 50 : (int)percent;
+        // The dynamic one's scale, its circle's radius in cells (8 when nothing is kept, 4 to 16), and its transition from one outline
+        // to the other in ms (160 when nothing is kept, 0 to 400, 0 a snap): each what is kept, or the row's standard.
+        compositor_word(SETTING_CURSOR_SCALE_PATH, word, sizeof(word));
+        compositor_setting_kept(SETTING_CURSOR_SCALE_PATH, word, &value);
+        radius = value < CP_DYN_RADIUS_LOW ? CP_DYN_RADIUS_LOW : value > CP_DYN_RADIUS_HIGH ? CP_DYN_RADIUS_HIGH : (int)value;
+        compositor_word(SETTING_CURSOR_TRANSITION_PATH, word, sizeof(word));
+        compositor_setting_kept(SETTING_CURSOR_TRANSITION_PATH, word, &value);
+        morph = value < 0 ? 0 : value > CP_DYN_MORPH_MOST ? CP_DYN_MORPH_MOST : (int)value;
 
         if (size != compositor.cursor.size || look != compositor.cursor.look || style != compositor.cursor.style ||
-            squeeze != compositor.cursor.squeeze)
+            squeeze != compositor.cursor.squeeze || radius != compositor.cursor.radius || morph != compositor.cursor.morph_ms)
         {
                 compositor.cursor.size = size;
                 compositor.cursor.look = look;
                 compositor.cursor.style = style;
                 compositor.cursor.squeeze = squeeze;
+                compositor.cursor.radius = radius;
+                compositor.cursor.morph_ms = morph;
                 // The plane wears the old one, and is painted again (a scale it is not at); a plane that is
                 // to be hidden still is told so.
                 compositor.cursor.plane_scale = 0;
@@ -17532,6 +17782,9 @@ static void compositor_motion(void)
                                     : compositor_edge_zone(under, compositor.pointer_x, compositor.pointer_y);
                 int of = compositor.resize < 0 && compositor.drag < 0 && under >= 0 && !zone ? under : COMPOSITOR_NONE;
                 int asked = of >= 0 ? compositor_asked_shape(of) : -1;
+                // What the dynamic pointer wore, and whether it was drawn: the outline a change of state turns from (compositor_dyn_turn).
+                unsigned int was = compositor.cursor.shape;
+                int shown = compositor.cursor.dyn && !compositor.cursor.client_hidden;
 
                 compositor.cursor.shape = compositor.resize >= 0 ? compositor_cursor_by_edges[compositor.edges[compositor.resize] & 15]
                                           : compositor.drag >= 0 || under < 0 ? CP_ARROW
@@ -17542,8 +17795,8 @@ static void compositor_motion(void)
                 compositor.cursor.client_hidden = asked == -2;
                 compositor.cursor.asked_row = of;
                 compositor.cursor.asked_seen = asked;
+                compositor_dyn_turn(was, shown);
         }
-        compositor_cursor_moved(clock_monotonic_nanoseconds());
         if (compositor.cursor.magnify)
                 compositor_magnify(clock_monotonic_nanoseconds());
         compositor_cursor_move();
@@ -17958,11 +18211,12 @@ static void compositor_button(unsigned int code, int down)
                 return;
         }
 
-        // A primary press squeezes the dynamic pointer for two frames (compositor_dyn_setup), by the squeeze the settings give.
+        // A primary press squeezes the dynamic pointer for two frames (compositor_dyn_setup), by the squeeze the settings give: two whole
+        // periods of the screen and a millisecond (compositor_dyn_pulse_ns), so two frames show it wherever in a frame the press is.
         if (code == COMPOSITOR_BTN_LEFT && compositor_pointer_squeeze() && compositor_pointer_dynamic())
         {
                 compositor.cursor.pulsing = 1;
-                compositor.cursor.pulse_until = clock_monotonic_nanoseconds() + CP_DYN_PULSE_NS;
+                compositor.cursor.pulse_until = clock_monotonic_nanoseconds() + compositor_dyn_pulse_ns();
                 compositor_cursor_move();
         }
 
@@ -19354,6 +19608,48 @@ static void compositor_spots_compose(const struct compositor_target *t, const st
                 }
         }
         compositor_chip_compose(t, frames, count);
+}
+
+/*
+        The pointer drawn into a target that is only written (the scanout, and the processor's strip past the GPU's columns). A classic
+        one is filled over it. The dynamic one is laid over what is under it, which is not read from there: the box it may reach is
+        composed again into a scratch of its own, with the splash, the fingers' marks and the chip over the scene as the target has them,
+        the pointer is laid over that, and the box is copied out, as the marks are (compositor_spots_compose).
+*/
+static void compositor_cursor_compose(const struct compositor_target *t, const struct compositor_frame *frames, unsigned int count)
+{
+        int x = compositor.cursor.x, y = compositor.cursor.y, half = compositor.cursor.drawn_half;
+        int box[4] = {x - half, y - half, x + half + 1, y + half + 1}, clip[4] = {t->x1, t->y1, t->x2, t->y2};
+        unsigned int *scratch;
+
+        if (!compositor.cursor.drawn)
+                return;
+        if (!compositor.cursor.dyn)
+        {
+                compositor_cursor_draw(t, x, y, compositor.cursor.drawn_shape, compositor.cursor.drawn_scale, compositor_cursor_ink(0, 0),
+                                       compositor_cursor_ink(1, 0));
+                return;
+        }
+        compositor_meet(box, clip);
+        if (box[2] <= box[0] || box[3] <= box[1])
+                return;
+        scratch = compositor_scratch(&compositor.cursor.scratch, &compositor.cursor.scratch_bytes,
+                                     (unsigned long)4 * (unsigned long)(box[2] - box[0]) * (unsigned long)(box[3] - box[1]));
+        if (!scratch)
+                return;
+        {
+                struct compositor_target square = {scratch, (unsigned long)(box[2] - box[0]), t->width, t->height, box[0], box[1], box[2], box[3],
+                                                   box[0], box[1], 0};
+
+                compositor_scene(&square, frames, count);
+                if (compositor_splash.up)
+                        compositor_splash_draw(&square);
+                if (compositor_spots_any(0))
+                        compositor_spots_draw(&square);
+                compositor_cursor_draw(&square, x, y, compositor.cursor.drawn_shape, compositor.cursor.drawn_scale, compositor_cursor_ink(0, 0),
+                                       compositor_cursor_ink(1, 0));
+                compositor_blit(t, box[0], box[1], box[2] - box[0], box[3] - box[1], scratch, (unsigned long)(box[2] - box[0]));
+        }
 }
 
 // `moonwater canvas touch`, read with the other settings the compositor takes at once: on (the row's standard, nothing
@@ -21181,7 +21477,7 @@ static b32 compositor_main()
                                                                                      : until;
                 }
 
-                // The dynamic pointer's own times: a press's squeeze, the stretch letting go, the wait arc's next turn.
+                // The dynamic pointer's own times: a press's squeeze, and its next frame while it glides, stretches or changes shape.
                 {
                         positive due = compositor_cursor_due();
 
@@ -21350,7 +21646,7 @@ static b32 compositor_main()
                         compositor_cursor_move();
                 }
 
-                // The dynamic pointer's press lets go, its stretch goes and its arc turns when their times are up (compositor_cursor_tick).
+                // The dynamic pointer's press lets go, and its frame (glide, stretch, change of shape) is drawn, when due (compositor_cursor_tick).
                 compositor_cursor_tick(clock_monotonic_nanoseconds());
 
                 // The shape the window under a resting pointer publishes is shown (compositor_shape_sync).

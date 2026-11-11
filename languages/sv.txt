@@ -249,6 +249,8 @@ ui_field_full	fe02	mer ryms inte
 =Devices	f320	Enheter
 =Devices in this machine	d7b8	Enheter i den här datorn
 =Display	d9b5	Skärm
+=Dynamic cursor scale (cells, or default)	463a	Storlek på dynamisk pekare (celler eller default)
+=Dynamic cursor transition (ms, or default)	749a	Övergång för dynamisk pekare (ms eller default)
 =Editor	bf98	Redigerare
 =GPU rendering (alpha)	e5e6	GPU-rendering (alfa)
 =Gallery	4cdd	Galleri

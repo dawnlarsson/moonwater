@@ -249,6 +249,8 @@ ui_field_full	fe02	c'est tout ce que ce champ peut contenir
 =Devices	f320	Périphériques
 =Devices in this machine	d7b8	Périphériques de cette machine
 =Display	d9b5	Écran
+=Dynamic cursor scale (cells, or default)	463a	Taille du pointeur dynamique (cellules ou default)
+=Dynamic cursor transition (ms, or default)	749a	Transition du pointeur dynamique (ms ou default)
 =Editor	bf98	Éditeur
 =GPU rendering (alpha)	e5e6	Rendu par GPU (alpha)
 =Gallery	4cdd	Galerie

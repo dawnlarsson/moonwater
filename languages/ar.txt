@@ -250,6 +250,8 @@ ui_field_full	fe02	هذا أقصى ما يتسع له
 =Devices	f320	الأجهزة
 =Devices in this machine	d7b8	الأجهزة في هذا الجهاز
 =Display	d9b5	الشاشة
+=Dynamic cursor scale (cells, or default)	463a	حجم المؤشر الديناميكي (خلايا أو default)
+=Dynamic cursor transition (ms, or default)	749a	انتقال المؤشر الديناميكي (ms أو default)
 =Editor	bf98	المحرر
 =GPU rendering (alpha)	e5e6	التصيير على GPU (ألفا)
 =Gallery	4cdd	المعرض

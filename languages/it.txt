@@ -249,6 +249,8 @@ ui_field_full	fe02	non ce ne sta di più
 =Devices	f320	Dispositivi
 =Devices in this machine	d7b8	Dispositivi di questa macchina
 =Display	d9b5	Schermo
+=Dynamic cursor scale (cells, or default)	463a	Dimensione del puntatore dinamico (celle o default)
+=Dynamic cursor transition (ms, or default)	749a	Transizione del puntatore dinamico (ms o default)
 =Editor	bf98	Editor
 =GPU rendering (alpha)	e5e6	Rendering con GPU (alpha)
 =Gallery	4cdd	Galleria

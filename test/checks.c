@@ -127681,20 +127681,27 @@ static void check_compositor_click(void)
 }
 
 /*
-        The cursor style (compositor.c): classic draws the bitmap with its tip on the pointer; dynamic draws a circle of CP_DYN_RADIUS
-        cells about the hot cell with the state's mark inside it, the text's rounded rectangle instead; a stretch and a press's squeeze
-        stay on the plane; a touch is always dynamic; and the setting rows say dynamic and 25 when nothing is kept.
+        The cursor style (compositor.c): classic draws the bitmap with its tip on the pointer. Dynamic draws one shape with nothing
+        inside it, round the pointer's pixel, on the plane as an alpha and its colours times it (the inks the plane is painted with
+        carry an alpha): a fill at 60 percent (CP_DYN_FILL, 0x99 of 0xff) in an opaque edge one cell wide, each pixel at the share of
+        it covered, so at 100 percent the edge of a circle of radius 8 is whole on the pixels 8 out and smoothed between. Every state is
+        that circle but the text's, a cell of 8 by 16 with corners of one cell; a change between them is a mix over the transition; the
+        hand's motion stretches it smoothly and its drawn place glides less than a pixel a frame; a press squeezes it for two frames;
+        the plane holds it at 100 percent and the scene draws it at 200; a touch is always dynamic; and the rows say their standards.
 */
 static void check_compositor_cursor_style(void)
 {
-    static unsigned int plane[CP_PLANE * CP_PLANE];
+    static unsigned int plane[CP_PLANE * CP_PLANE], other[CP_PLANE * CP_PLANE];
     static unsigned int wide[CP_PLANE * 2 * CP_PLANE];
     struct compositor_target t = {plane, CP_PLANE, CP_PLANE, CP_PLANE, 0, 0, CP_PLANE, CP_PLANE};
+    struct compositor_target t_other = {other, CP_PLANE, CP_PLANE, CP_PLANE, 0, 0, CP_PLANE, CP_PLANE};
     struct compositor_target margin = {wide, CP_PLANE * 2, CP_PLANE, CP_PLANE, 0, 0, CP_PLANE, CP_PLANE};
     struct compositor_dyn d;
-    const unsigned int fill = 0xffffffffu, edge = 0xff000000u;
-    unsigned int sentinel = 0x5a5a5a5au;
-    int left, top, row_at, column_at, sentinel_ok = 1, squeeze_row, style_row, squeezed, unsqueezed, touched, mouse;
+    const unsigned int fill = 0xffffffffu, edge = 0xff000000u, half_fill = 0x99999999u;
+    unsigned int sentinel = 0x5a5a5a5au, alpha;
+    int left, top, row_at, column_at, sentinel_ok = 1, squeeze_row, style_row, scale_row, transition_row, squeezed, unsqueezed;
+    int touched, mouse, same = 1, steps = 0, small = 1, eased, settled;
+    long long was;
 
     memory_zero(&compositor, sizeof(compositor));
     compositor.cursor.style = 0;
@@ -127706,26 +127713,39 @@ static void check_compositor_cursor_style(void)
 
     compositor.cursor.style = 1;
     compositor.cursor.dyn = 1;
-    compositor.cursor.speed = 0;
-    compositor.cursor.ux = 64;
-    compositor.cursor.uy = 0;
-    compositor.cursor.pulsing = 0;
     compositor_cursor_cell(&left, &top, 100, 50, CP_ARROW, 1);
-    check("cursor style: dynamic: the hot cell is the centre of the circle, so the pointer is the circle's middle",
+    check("cursor style: dynamic: the plane's cell has the pointer at its pixel CP_DYN_HOT, the shape's middle",
           left + CP_DYN_HOT == 100 && top + CP_DYN_HOT == 50);
     memory_zero(plane, sizeof(plane));
     compositor_cursor_draw(&t, 32, 32, CP_ARROW, 1, fill, edge);
-    check("cursor style: dynamic draws a filled circle of radius 8 about the hot cell: an outline one cell thick at 8 in four "
-          "directions and on the diagonal, filled inside, clear outside it, and the square's corner not drawn",
-          plane[32 * 64 + 40] != 0 && plane[32 * 64 + 24] != 0 && plane[24 * 64 + 32] != 0 && plane[40 * 64 + 32] != 0 &&
-          plane[37 * 64 + 37] != 0 && plane[32 * 64 + 32] != 0 && plane[32 * 64 + 41] == 0 && plane[40 * 64 + 40] == 0 &&
-          plane[44 * 64 + 44] == 0);
+    alpha = plane[38 * 64 + 38] >> 24;
+    check("cursor style: dynamic draws a circle of radius 8 about the pointer's pixel at 100 percent: its edge whole and opaque 8 out in "
+          "four directions, the fill at 60 percent inside it up to 7, nothing at 9, a pixel on the diagonal partly covered, and nothing "
+          "at the square's corner",
+          plane[32 * 64 + 40] == edge && plane[32 * 64 + 24] == edge && plane[24 * 64 + 32] == edge && plane[40 * 64 + 32] == edge &&
+              plane[32 * 64 + 32] == half_fill && plane[32 * 64 + 39] == half_fill && plane[32 * 64 + 41] == 0 &&
+              plane[32 * 64 + 23] == 0 && alpha > 0 && alpha < 255 && plane[26 * 64 + 26] == plane[38 * 64 + 38] &&
+              plane[39 * 64 + 39] == 0 && plane[44 * 64 + 44] == 0);
 
-    compositor.cursor.speed = CP_DYN_SPEED;
+    // No state has a mark: every shape but the text's is the arrow's circle, pixel for pixel.
+    for (unsigned int shape = 0; shape < CP_SHAPES; shape++)
+    {
+        if (shape == CP_TEXT)
+            continue;
+        memory_zero(other, sizeof(other));
+        compositor_cursor_draw(&t_other, 32, 32, shape, 1, fill, edge);
+        same &= !memory_compare(plane, other, sizeof(plane));
+    }
+    check("cursor style: no state draws a mark inside the shape: the resizes, the hand, the wait, move, the cross and not-allowed are "
+          "all the arrow's circle",
+          same);
+
+    compositor.cursor.vx = CP_DYN_SPEED * 64;
     memory_zero(plane, sizeof(plane));
     compositor_cursor_draw(&t, 32, 32, CP_ARROW, 1, fill, edge);
-    check("cursor style: a fast motion stretches the circle along it, 15 cells out and not 16, and 7 across it",
-          plane[32 * 64 + 47] != 0 && plane[32 * 64 + 48] == 0 && plane[39 * 64 + 32] != 0 && plane[40 * 64 + 32] == 0);
+    check("cursor style: the fastest motion stretches the circle along it to 15 pixels and not 16, and thins it across to 7 and a half",
+          plane[32 * 64 + 47] == edge && plane[32 * 64 + 48] == 0 && plane[32 * 64 + 17] == edge && plane[32 * 64 + 16] == 0 &&
+              plane[40 * 64 + 32] >> 24 == 127 && plane[41 * 64 + 32] == 0);
 
     for (unsigned int at = 0; at < CP_PLANE * 2 * CP_PLANE; at++)
         wide[at] = sentinel;
@@ -127736,35 +127756,116 @@ static void check_compositor_cursor_style(void)
             sentinel_ok &= wide[row_at * CP_PLANE * 2 + column_at] == sentinel;
     check("cursor style: a stretched circle at the plane's edge is clipped to the plane: nothing is written past its width", sentinel_ok);
 
-    compositor.cursor.speed = 0;
+    compositor.cursor.vx = 0;
     memory_zero(plane, sizeof(plane));
     compositor_cursor_draw(&t, 32, 32, CP_TEXT, 1, fill, edge);
-    check("cursor style: the text state is a rounded rectangle on the same outline, with no bar inside it",
-          plane[32 * 64 + 48] != 0 && plane[48 * 64 + 32] != 0 && plane[32 * 64 + 40] == 0 && plane[40 * 64 + 32] == 0 &&
-          plane[48 * 64 + 48] == 0);
+    alpha = plane[40 * 64 + 36] >> 24;
+    check("cursor style: the text state is a terminal's cell of 8 by 16, upright round the pointer's pixel: its edge whole 4 out across "
+          "and 8 down, nothing past them where the circle was, the same fill inside, and its corners round by a cell",
+          plane[32 * 64 + 36] == edge && plane[32 * 64 + 28] == edge && plane[32 * 64 + 37] == 0 && plane[32 * 64 + 38] == 0 &&
+              plane[40 * 64 + 32] == edge && plane[24 * 64 + 32] == edge && plane[41 * 64 + 32] == 0 && plane[32 * 64 + 32] == half_fill &&
+              plane[39 * 64 + 35] == half_fill && alpha > 0 && alpha < 255 && plane[24 * 64 + 28] == plane[40 * 64 + 36]);
 
+    // A change between the circle and the text's cell is a mix of the two over the transition, by the clock; at its end it is the cell.
+    compositor.cursor.morph_ms = 160;
+    compositor_dyn_setup(&compositor.cursor.from, CP_ARROW);
+    compositor.cursor.morph_at = clock_monotonic_nanoseconds() - 80000000ull;
+    compositor_dyn_setup(&d, CP_TEXT);
+    check("cursor style: halfway through a change from the circle to the text's cell the outline is between the two, its height the same",
+          d.a > 5 * 64 && d.a < 7 * 64 && d.b == 8 * 64 && d.ca > 64 && d.ca < 8 * 64);
+    compositor.cursor.morph_at = clock_monotonic_nanoseconds() - 200000000ull;
+    compositor_dyn_setup(&d, CP_TEXT);
+    check("cursor style: and once the transition is over it is the cell", d.a == 4 * 64 && d.b == 8 * 64 && d.ca == 64);
+    compositor.cursor.morph_at = 0;
+    compositor.cursor.shape = CP_TEXT;
+    compositor_dyn_turn(CP_ARROW, 1);
+    was = compositor.cursor.from.a;
+    eased = compositor.cursor.morph_at != 0;
+    compositor.cursor.morph_at = 0;
+    compositor.cursor.shape = CP_HAND;
+    compositor_dyn_turn(CP_ARROW, 1);
+    settled = compositor.cursor.morph_at == 0;
+    compositor.cursor.shape = CP_TEXT;
+    compositor_dyn_turn(CP_HAND, 0);
+    settled &= compositor.cursor.morph_at == 0;
+    compositor.cursor.morph_ms = 0;
+    compositor_dyn_turn(CP_ARROW, 1);
+    settled &= compositor.cursor.morph_at == 0;
+    check("cursor style: the arrow turning into text keeps the circle it was to turn from; two states of the circle change nothing; "
+          "a pointer that was not drawn, or a transition of 0, snaps",
+          eased && was == 8 * 64 && settled);
+
+    // The scale slider sets the radius in cells, a pixel each at 100 percent, the edge whole on the pixel row that far out.
+    compositor.cursor.radius = 16;
     memory_zero(plane, sizeof(plane));
-    compositor_cursor_draw(&t, 32, 32, CP_HAND, 1, fill, edge);
-    check("cursor style: the hand's mark is a dot at the hot cell", plane[32 * 64 + 32] != 0 && plane[32 * 64 + 48] != 0);
-
+    compositor_cursor_draw(&t, 32, 32, CP_ARROW, 1, fill, edge);
+    squeezed = plane[32 * 64 + 48] == edge && plane[32 * 64 + 49] == 0 && plane[32 * 64 + 47] == half_fill;
+    compositor.cursor.radius = 4;
     memory_zero(plane, sizeof(plane));
-    compositor_cursor_draw(&t, 32, 32, CP_RESIZE_H, 1, fill, edge);
-    check("cursor style: a horizontal resize's mark is a double-ended bar along the circle's middle",
-          plane[32 * 64 + 42] != 0 && plane[32 * 64 + 22] != 0 && plane[37 * 64 + 32] == 0);
+    compositor_cursor_draw(&t, 32, 32, CP_ARROW, 1, fill, edge);
+    check("cursor style: the scale is the circle's radius exactly: its edge 16 pixels out at 16 and 4 out at 4",
+          squeezed && plane[32 * 64 + 36] == edge && plane[32 * 64 + 37] == 0 && plane[32 * 64 + 35] == half_fill);
+    compositor.cursor.radius = 0;
 
-    compositor.cursor.speed = 0;
+    // The plane holds the circle at 100 percent; at 200 percent it is drawn on the scene at its full size, its cell two pixels.
+    compositor.cursor.handle[0] = 7;
+    compositor.scale = 100;
+    squeezed = !compositor_cursor_in_scene() && compositor_dyn_unit() == 64;
+    compositor.cursor.magnified = 1;
+    unsqueezed = compositor_dyn_reach(compositor_dyn_unit()) < CP_DYN_HOT;
+    compositor.cursor.magnified = 0;
+    compositor.scale = 200;
+    check("cursor style: the plane holds the circle at 100 percent and a shaken one as large as it holds; at 200 percent it is drawn on "
+          "the scene at twice the size",
+          squeezed && unsqueezed && compositor_cursor_in_scene() && compositor_dyn_unit() == 128);
+    compositor.cursor.handle[0] = 0;
+    compositor.scale = 0;
+
     compositor.cursor.squeeze = 50;
     compositor.cursor.pulsing = 1;
-    compositor_dyn_setup(&d);
-    squeezed = d.a == 8 * 64;
+    compositor_dyn_setup(&d, CP_ARROW);
+    squeezed = d.a == 4 * 64;
     compositor.cursor.squeeze = 0;
-    compositor_dyn_setup(&d);
-    unsqueezed = d.a == 16 * 64;
+    compositor_dyn_setup(&d, CP_ARROW);
+    unsqueezed = d.a == 8 * 64;
+    compositor.cursor.squeeze = 25;
+    compositor.cursor.vx = CP_DYN_SPEED * 64;
+    compositor_dyn_setup(&d, CP_ARROW);
+    touched = d.a == 6 * 64 && d.b == 6 * 64;
+    compositor.cursor.vx = 0;
     compositor.cursor.squeeze = 50;
     compositor.cursor.pulsing = 0;
-    compositor_dyn_setup(&d);
-    check("cursor style: a press squeezes the circle by the squeeze percent (8 cells at 50), a squeeze of 0 is none, and none when not pressed",
-          squeezed && unsqueezed && d.a == 16 * 64);
+    compositor_dyn_setup(&d, CP_ARROW);
+    compositor.period = 16666667;
+    check("cursor style: a press squeezes the circle by the squeeze percent (4 cells at 50), a squeeze of 0 is none, a motion does not "
+          "undo it, none when not pressed, and it lasts past two whole frames of the screen",
+          squeezed && unsqueezed && touched && d.a == 8 * 64 && compositor_dyn_pulse_ns() > 2 * compositor.period);
+
+    // A slow move of one pixel: the drawn place glides there, less than a pixel a frame, and rests on the pointer's pixel.
+    compositor.pointer_x = compositor.pointer_y = 100;
+    compositor_dyn_rest();
+    compositor.pointer_x = 101;
+    compositor_dyn_aim();
+    was = compositor.cursor.gx;
+    small = was == 100 * 64;
+    for (positive frame = 1; frame <= 16 && compositor_dyn_moving(); frame++)
+    {
+        compositor_dyn_frame(frame * 16666667ull);
+        small &= compositor.cursor.gx - was < 64 && compositor.cursor.gx >= was;
+        was = compositor.cursor.gx;
+        steps++;
+    }
+    check("cursor style: a slow move of one pixel moves the drawn place less than a pixel a frame, over frames, to the pointer's pixel",
+          small && steps > 2 && compositor.cursor.gx == 101 * 64 && compositor_drawn_x() == 101 && !compositor_dyn_moving());
+    compositor.pointer_x = 160;
+    compositor_dyn_aim();
+    eased = compositor.cursor.gx == 159 * 64;
+    compositor_dyn_frame(20 * 16666667ull);
+    was = compositor.cursor.vx;
+    compositor_dyn_frame(21 * 16666667ull);
+    check("cursor style: a fast move is followed at once to within a pixel, and its stretch comes in at half and lets go by halves",
+          eased && was == 59 * 32 && compositor.cursor.vx == 59 * 16);
+    compositor_dyn_rest();
 
     compositor.touch.hidden = 1;
     compositor.cursor.style = 0;
@@ -127775,9 +127876,19 @@ static void check_compositor_cursor_style(void)
 
     squeeze_row = settings_row_named("Pointer squeeze (percent, or default)");
     style_row = settings_row_named("Cursor style");
-    check("cursor style: the style row is dynamic when nothing is kept, and the squeeze row is 25 percent",
-          style_row >= 0 && squeeze_row >= 0 && string_equals((string_address)settings_rows[style_row].standard, (string_address)"dynamic") &&
-              string_equals((string_address)settings_rows[squeeze_row].standard, (string_address)"25"));
+    scale_row = settings_row_named("Dynamic cursor scale (cells, or default)");
+    transition_row = settings_row_named("Dynamic cursor transition (ms, or default)");
+    check("cursor style: the style row is dynamic when nothing is kept, the squeeze row 25 percent, the scale 8 cells from 4 to 16 and the "
+          "transition 160 ms from 0 to 400",
+          style_row >= 0 && squeeze_row >= 0 && scale_row >= 0 && transition_row >= 0 &&
+              string_equals((string_address)settings_rows[style_row].standard, (string_address)"dynamic") &&
+              string_equals((string_address)settings_rows[squeeze_row].standard, (string_address)"25") &&
+              string_equals((string_address)settings_rows[scale_row].standard, (string_address)"8") && settings_rows[scale_row].low == 4 &&
+              settings_rows[scale_row].high == 16 && string_equals((string_address)settings_rows[transition_row].standard, (string_address)"160") &&
+              settings_rows[transition_row].low == 0 && settings_rows[transition_row].high == 400);
+    // The classic pointer again, for the checks after these.
+    compositor.cursor.dyn = 0;
+    compositor.period = 0;
 }
 
 /*
@@ -139383,9 +139494,13 @@ static fn check_settings(string_address regular, string_address bold)
 "  canvas cursor [size [N|auto]|look [light|dark|auto]]\n"
 "                                    the pointer: size 1 to 4, colours [auto]\n"
 "  canvas cursor style [classic|dynamic]\n"
-"                                    the classic pointers, or one circle that stretches with the hand and shows the state inside it [dynamic]\n"
+"                                    the classic pointers, or one circle that stretches with the hand and becomes a text cell over text [dynamic]\n"
 "  canvas cursor squeeze [PERCENT|default]\n"
 "                                    how far a pointer shrinks when a button is pressed, 0 to 50 percent, 0 for none [25]\n"
+"  canvas cursor scale [CELLS|default]\n"
+"                                    how large the dynamic cursor is: the radius of its circle, 4 to 16 cells, a cell a pixel at 100 percent [8]\n"
+"  canvas cursor transition [MS|default]\n"
+"                                    how long the dynamic cursor takes to change from its circle to the cell of a text and back, 0 to 400 ms, 0 at once [160]\n"
 "  canvas cursor shake [on|off]      a shake of the hand makes the pointer large for a moment [on]\n"
 "  canvas cursor shake delay [MS|default]\n"
 "                                    how long it stays large after the last shake, 100 to 10000 ms [1200]\n"
@@ -142395,6 +142510,7 @@ static fn check_settings_groups(void)
             {"Key repeat rate (per second, off or default)", "Input"}, {"Mouse sensitivity (percent, or default)", "Input"},
             {"Mouse acceleration", "Input"}, {"Smooth mouse wheel", "Input"}, {"Cursor size", "Input"}, {"Cursor look", "Input"},
             {"Cursor style", "Input"}, {"Pointer squeeze (percent, or default)", "Input"},
+            {"Dynamic cursor scale (cells, or default)", "Input"}, {"Dynamic cursor transition (ms, or default)", "Input"},
             {"Shake the pointer to find it", "Input"}, {"Large pointer stays (ms, or default)", "Input"},
             {"Pointer squeezes on click", "Input"},
             {"Predict touch and pen", "Input"}, {"Show touch area", "Input"}, {"Left edge", "Input"}, {"Right edge", "Input"},
@@ -170935,7 +171051,7 @@ static void check_compositor_pointer(void) {
               compositor_cursor_by_edges[CP_EDGE_BOTTOM|CP_EDGE_LEFT]==CP_RESIZE_NESW&&
               compositor_cursor_by_edges[CP_EDGE_LEFT|CP_EDGE_RIGHT]==CP_ARROW);
         /* The click hand is hand-drawn with its index finger up: the pointer is the fingertip, the top row of the finger. */
-        ck_ok(compositor_cursor_hot[CP_HAND][0]==4&&compositor_cursor_hot[CP_HAND][1]==0&&compositor_cursor_pixel(0,CP_HAND,0,4)==2);
+        ck_ok(compositor_cursor_hot[CP_HAND][0]==4&&compositor_cursor_hot[CP_HAND][1]==0&&compositor_cursor_pixel(CP_HAND,0,4)==2);
     }
 }
 

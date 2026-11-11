@@ -63,8 +63,10 @@ moonwater canvas modes [largest|preferred]  which mode a screen is driven at [la
 
 # Input
 moonwater canvas cursor [size [N|auto]|look [light|dark|auto]]  the pointer: size 1 to 4, colours [auto]
-moonwater canvas cursor style [classic|dynamic]  the classic pointers, or one circle that stretches with the hand and shows the state inside it [dynamic]
+moonwater canvas cursor style [classic|dynamic]  the classic pointers, or one circle that stretches with the hand and becomes a text cell over text [dynamic]
 moonwater canvas cursor squeeze [PERCENT|default]  how far a pointer shrinks when a button is pressed, 0 to 50 percent, 0 for none [25]
+moonwater canvas cursor scale [CELLS|default]  how large the dynamic cursor is: the radius of its circle, 4 to 16 cells, a cell a pixel at 100 percent [8]
+moonwater canvas cursor transition [MS|default]  how long the dynamic cursor takes to change from its circle to the cell of a text and back, 0 to 400 ms, 0 at once [160]
 moonwater canvas cursor shake [on|off]  a shake of the hand makes the pointer large for a moment [on]
 moonwater canvas cursor shake delay [MS|default]  how long it stays large after the last shake, 100 to 10000 ms [1200]
 moonwater canvas cursor click [on|off]  a press of the left button makes the pointer smaller for two frames [on]
