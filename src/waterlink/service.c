@@ -2958,6 +2958,7 @@ struct link_keep_entry
         p8 key[32];
         p8 used;
         p8 linked; // a session came up with it while this listener ran
+        p8 place;  // which of the peer's places the next dial takes; the next after a failure
         p64 next;  // when a dial is next due, in microseconds; 0 for now
         p64 wait;  // the wait after the last dial that failed; 0 for none
 };
@@ -4310,6 +4311,30 @@ static p8 link_keep_has(p8 address_to key)
         return false;
 }
 
+/*
+        A peer's record names the place that answered, when it is not the one
+        it names: the record's place goes to the peer's places, and the one
+        that worked is the record's, so the next connect tries it first.
+*/
+static fn link_peer_moved(p8 address_to key, p8 address_to address, p16 port)
+{
+        link_peers peers;
+        struct waterlink_peer address_to peer;
+        bipolar lock = link_peers_lock();
+
+        link_peers_load(address_of peers);
+        peer = link_peer_keyed(address_of peers, key);
+        if (peer && (peer->port != port ||
+                     memory_compare(peer->address, address, 16)))
+        {
+                link_place_learn(peer->key, peer->address, peer->port);
+                memory_copy(peer->address, address, 16);
+                peer->port = port;
+                (void)link_peers_save(address_of peers);
+        }
+        link_peers_unlock(lock);
+}
+
 /* The peers the keeper keeps, as the file has them now. */
 static fn link_keep_look(void)
 {
@@ -4341,6 +4366,11 @@ static fn link_keep_made(p64 now)
 
                 if (entry)
                 {
+                        if (entry->place)
+                                link_peer_moved(link_keep_dial->peer,
+                                                link_keep_dial->address,
+                                                link_keep_dial->port);
+                        entry->place = 0;
                         entry->wait = 0;
                         entry->next = now + LINK_KEEP_FIRST;
                 }
@@ -4368,6 +4398,7 @@ static fn link_keep_fail(p64 now)
         link_session_close(s);
         if (!entry)
                 return;
+        entry->place = (entry->place + 1) % LINK_PLACES_PER_PEER;
         entry->wait = entry->wait
                               ? (entry->wait * 2 < LINK_KEEP_LAST ? entry->wait * 2
                                                                   : LINK_KEEP_LAST)
@@ -4424,10 +4455,16 @@ static fn link_keep_dial_new(p64 now)
                         entry->next = now + LINK_KEEP_LOOK;
                         continue;
                 }
+                {
+                        struct link_place places[LINK_PLACES_PER_PEER];
+                        positive count = link_places_for(peer->key, peer->address,
+                                                         peer->port, places);
+
+                        memory_copy(s->address, places[entry->place % count].address, 16);
+                        s->port = places[entry->place % count].port;
+                }
                 memory_copy(s->peer, peer->key, 32);
                 memory_copy(s->name, peer->name, WATERLINK_NAME_MAX);
-                memory_copy(s->address, peer->address, 16);
-                s->port = peer->port;
                 s->dialed = true;
                 if (system_random_fill(address_of s->conversation, 8, 0) < 0)
                 {
@@ -4728,7 +4765,7 @@ static b32 link_client_run(string_address name, p8 kind,
                                                          "not at the place "
                                                          "its record names\n",
                                          name, (string_address)answered_at);
-                                link_place_learn(s->peer, s->address, s->port);
+                                link_peer_moved(s->peer, s->address, s->port);
                         }
                         if (kind == LINK_KIND_PULL)
                         {
