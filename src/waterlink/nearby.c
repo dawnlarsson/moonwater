@@ -548,6 +548,8 @@ static p8 link_pair_keep(positive group, p8 address_to key,
                 changed |= peer->seen != stamped ||
                            memory_compare(peer->address, address, 16) ||
                            peer->port != port;
+                if (memory_compare(peer->address, address, 16) || peer->port != port)
+                        link_place_learn(peer->key, address, port);
                 memory_copy(peer->address, address, 16);
                 peer->port = port;
                 peer->seen = stamped;

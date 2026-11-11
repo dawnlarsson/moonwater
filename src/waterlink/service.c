@@ -106,6 +106,7 @@ extern int _NSGetExecutablePath(char *buffer, unsigned int *size);
 #define LINK_SWITCH_PATH link_state_path(LINK_LEAF_SWITCH)
 #define LINK_KEY_PATH link_state_path(LINK_LEAF_KEY)
 #define LINK_PEERS_PATH link_state_path(LINK_LEAF_PEERS)
+#define LINK_PLACES_PATH link_state_path(LINK_LEAF_PLACES)
 #define LINK_GROUPS_PATH link_state_path(LINK_LEAF_GROUPS)
 #define LINK_PORT_PATH link_state_path(LINK_LEAF_PORT)
 #define LINK_TRANSPORT_PATH link_state_path(LINK_LEAF_TRANSPORT)
@@ -121,6 +122,7 @@ extern int _NSGetExecutablePath(char *buffer, unsigned int *size);
 #define LINK_SWITCH_PATH "/root/link"
 #define LINK_KEY_PATH "/root/link.key"
 #define LINK_PEERS_PATH "/root/link.peers"
+#define LINK_PLACES_PATH "/root/link.places"
 #define LINK_GROUPS_PATH "/root/link.groups"
 #define LINK_PORT_PATH "/root/link.port"
 #define LINK_TRANSPORT_PATH "/root/link.transport"
@@ -558,6 +560,174 @@ static struct waterlink_peer address_to link_peer_keyed(link_peers address_to pe
                 if (crypto_same(peers->peer[at].key, key, 32))
                         return peers->peer + at;
         return null;
+}
+
+/*
+        The places a peer was heard at, besides the one its record names. A
+        record names the last place the listener heard it from; a machine that
+        moved, or whose lease changed, is found at another, and the one before
+        is worth a try when the named place does not answer. A place is the
+        address and port a packet that opened from the peer came from, after
+        its tag was checked, so nothing a stranger sends writes one. Kept in
+        /root/link.places, root's alone, and written only when a peer shows a
+        place it had not been seen at, so the file changes when a machine
+        moves and not with every datagram. An address is a cache here too:
+        a place that does not answer is passed over, never believed.
+*/
+#define LINK_PLACES_MAX 128
+#define LINK_PLACES_PER_PEER 4
+#define LINK_PLACE_ATTEMPTS 3 // a second and later place, in initiations
+
+struct link_place {
+        p8 key[32];
+        p8 address[16];
+        p16 port;
+        p16 reserved; // zero, so the record is whole words
+        p32 seen;     // seconds of this machine's clock, when it was heard
+};
+
+_Static_assert(sizeof(struct link_place) == 56,
+               "a link place record is 56 bytes");
+
+typedef struct
+{
+        struct link_place place[LINK_PLACES_MAX];
+        positive count;
+} link_places;
+
+static fn link_places_load(link_places address_to places)
+{
+        positive got = 0;
+
+        memory_zero(places, sizeof(address_to places));
+        if (link_read_private_records(LINK_PLACES_PATH,
+                                      (p8 address_to)places->place,
+                                      sizeof(places->place),
+                                      sizeof(struct link_place),
+                                      address_of got) < 0)
+                return;
+        places->count = got / sizeof(struct link_place);
+}
+
+static bipolar link_places_save(link_places address_to places)
+{
+        return link_file_replace(LINK_PLACES_PATH, places->place,
+                                 places->count * sizeof(struct link_place),
+                                 true);
+}
+
+/* Removes the record at at: the last record takes its place, so the order is
+   not kept. Returns the count left. */
+static positive link_places_drop(link_places address_to places, positive at)
+{
+        places->count--;
+        if (at != places->count)
+                memory_copy(places->place + at, places->place + places->count,
+                            sizeof(struct link_place));
+        return places->count;
+}
+
+/* Keeps a place its peer was heard at: the newest of the peer's, and the
+   oldest of the file's dropped to make room. A place is never kept twice. */
+static fn link_place_learn(p8 address_to key, p8 address_to address, p16 port)
+{
+        link_places places;
+        positive at;
+        positive oldest;
+        positive mine = 0;
+        p32 now = (p32)(system_clock_ns(0) / 1000000000ull);
+
+        link_places_load(address_of places);
+        for (at = 0; at < places.count; at++)
+                if (crypto_same(places.place[at].key, key, 32) &&
+                    places.place[at].port == port &&
+                    !memory_compare(places.place[at].address, address, 16))
+                        break;
+        if (at < places.count)
+        {
+                places.place[at].seen = now;
+        }
+        else
+        {
+                for (positive look = 0; look < places.count; look++)
+                        if (crypto_same(places.place[look].key, key, 32))
+                                mine++;
+                if (mine >= LINK_PLACES_PER_PEER)
+                {
+                        oldest = places.count;
+                        for (positive look = 0; look < places.count; look++)
+                                if (crypto_same(places.place[look].key, key, 32) &&
+                                    (oldest == places.count ||
+                                     places.place[look].seen < places.place[oldest].seen))
+                                        oldest = look;
+                        (void)link_places_drop(address_of places, oldest);
+                }
+                if (places.count == LINK_PLACES_MAX)
+                {
+                        oldest = 0;
+                        for (positive look = 1; look < places.count; look++)
+                                if (places.place[look].seen < places.place[oldest].seen)
+                                        oldest = look;
+                        link_places_drop(address_of places, oldest);
+                }
+                at = places.count++;
+                memory_copy(places.place[at].key, key, 32);
+                memory_copy(places.place[at].address, address, 16);
+                places.place[at].port = port;
+                places.place[at].reserved = 0;
+                places.place[at].seen = now;
+        }
+        (void)link_places_save(address_of places);
+        crypto_forget(address_of places, sizeof places);
+}
+
+static p8 link_place_known(struct link_place address_to tried, positive count,
+                           struct link_place address_to place)
+{
+        for (positive at = 0; at < count; at++)
+                if (tried[at].port == place->port &&
+                    !memory_compare(tried[at].address, place->address, 16))
+                        return true;
+        return false;
+}
+
+/*
+        The places to try for a peer, in order: the one its record names
+        first, then the ones it was heard at, newest first, each at most once,
+        up to LINK_PLACES_PER_PEER. Returns how many were put in into.
+*/
+static positive link_places_for(p8 address_to key, p8 address_to first,
+                                p16 first_port, struct link_place address_to into)
+{
+        link_places places;
+        positive count = 1;
+
+        memory_zero(into, sizeof(struct link_place) * LINK_PLACES_PER_PEER);
+        memory_copy(into[0].key, key, 32);
+        memory_copy(into[0].address, first, 16);
+        into[0].port = first_port;
+        link_places_load(address_of places);
+        while (count < LINK_PLACES_PER_PEER)
+        {
+                positive best = places.count;
+
+                for (positive at = 0; at < places.count; at++)
+                {
+                        struct link_place address_to kept = places.place + at;
+
+                        if (!crypto_same(kept->key, key, 32) ||
+                            link_place_known(into, count, kept))
+                                continue;
+                        if (best == places.count ||
+                            kept->seen > places.place[best].seen)
+                                best = at;
+                }
+                if (best == places.count)
+                        break;
+                into[count++] = places.place[best];
+        }
+        crypto_forget(address_of places, sizeof places);
+        return count;
 }
 
 static p16 link_port(void)
@@ -2977,6 +3147,10 @@ static fn link_server_initiation(p8 address_to datagram, positive length,
         crypto_forget(send, sizeof send);
         crypto_forget(receive, sizeof receive);
 
+        //      A place not heard from before is kept for the peer's fallbacks;
+        //      a rekey from the place it is at is not.
+        if (memory_compare(s->address, address, 16) || s->port != port)
+                link_place_learn(who, address, port);
         memory_copy(s->address, address, 16);
         s->port = port;
         s->heard = now;
@@ -3095,6 +3269,8 @@ static p8 link_carried(p8 address_to datagram, positive length,
         link_self.state_dirty |= moved;
         if (!link_self.heard_modem)
         {
+                if (moved)
+                        link_place_learn(s->peer, address, port);
                 memory_copy(s->address, address, 16);
                 s->port = port;
         }
@@ -3866,6 +4042,22 @@ static positive link_client_reason(void)
         return LINK_REASON_NO_REPLY;
 }
 
+/*
+        The next place to try: its address and port, and a fresh start there,
+        an initiation at once. A cookie is the place's own, and is not sent
+        to another, so it is forgotten with the place it came from.
+*/
+static fn link_client_place(struct link_session address_to s,
+                            struct link_place address_to place)
+{
+        memory_copy(s->address, place->address, 16);
+        s->port = place->port;
+        link_client.attempts = 0;
+        link_client.ours = 0;
+        link_client.cookie_at = 0;
+        link_client.cookied = false;
+}
+
 /*      The client's terminal goes raw as the line editor's does, and back:
         edit.c's pair, which the shell includes after this. */
 static p8 edit_terminal_raw();
@@ -4022,6 +4214,9 @@ static b32 link_client_run(string_address name, p8 kind,
         link_peers peers;
         struct waterlink_peer address_to peer;
         struct link_session address_to s = link_self.session;
+        struct link_place places[LINK_PLACES_PER_PEER];
+        positive place_count;
+        positive tried = 0;
         p8 request[LINK_REQUEST_MAX + 64];
         positive request_length = 0;
         bipolar input = kind == LINK_KIND_PULL || kind == LINK_KIND_LOG ? -1 : 0;
@@ -4065,6 +4260,8 @@ static b32 link_client_run(string_address name, p8 kind,
                 return host_refuse("%s has no address: moonwater link add "
                                    "it again with one\n",
                                    name);
+        place_count = link_places_for(peer->key, peer->address, peer->port,
+                                      places);
 
         //      The request, before anything is sent: a command that cannot be
         //      asked for is refused here.
@@ -4194,11 +4391,21 @@ static b32 link_client_run(string_address name, p8 kind,
                             link_age(now, link_client.initiated) >= LINK_ATTEMPT)
                         {
                                 p8 place[64];
+                                positive budget = tried ? LINK_PLACE_ATTEMPTS
+                                                        : LINK_ATTEMPTS;
+                                p8 spent = link_client.attempts >= budget;
 
-                                if (link_client.attempts++ < LINK_ATTEMPTS &&
-                                    link_client_initiate(s, now))
-                                        ;
-                                else
+                                //      An initiation that could not be sent
+                                //      spends its place at once: no route is
+                                //      not a datagram lost.
+                                if (!spent)
+                                {
+                                        link_client.attempts++;
+                                        spent = !link_client_initiate(s, now);
+                                }
+                                if (spent && tried + 1 < place_count)
+                                        link_client_place(s, places + ++tried);
+                                else if (spent)
                                 {
                                         link_place_text(s->address, s->port,
                                                         place);
@@ -4217,6 +4424,19 @@ static b32 link_client_run(string_address name, p8 kind,
                 }
                 else if (!asked)
                 {
+                        if (tried)
+                        {
+                                p8 answered_at[64];
+
+                                //      Not the place the record names: the
+                                //      place that answered is kept first.
+                                link_place_text(s->address, s->port, answered_at);
+                                host_say(log, host_label "%s answered at %s, "
+                                                         "not at the place "
+                                                         "its record names\n",
+                                         name, (string_address)answered_at);
+                                link_place_learn(s->peer, s->address, s->port);
+                        }
                         if (kind == LINK_KIND_PULL)
                         {
                                 //      Private until it is whole and its
