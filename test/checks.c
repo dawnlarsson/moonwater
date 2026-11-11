@@ -91773,6 +91773,23 @@ static fn carried_replay(void)
         check("sec: and the old keys still refuse the counter they spent",
               !link_carried(datagram, length, from, 1234, now, null));
 
+        /*      The keys that rekey promoted leave their window behind in the
+                next slot. A second rekey must start that window empty, or
+                the counter the first next keys spent would still be marked
+                and this one refused. */
+        {
+                struct waterlink_datagram third = {WATERLINK_KIND_CARRY,
+                                                   0x55667788, 40};
+
+                link_keys_install(address_of s->next, raw_next, raw_next,
+                                  third.receiver, 0x90a0b0c0);
+                memory_copy(datagram, address_of third, sizeof third);
+                length = waterlink_seal(address_of next_key, datagram, 0);
+                check("sec: a second rekey starts an empty window, so the same "
+                      "counter is new under it",
+                      link_carried(datagram, length, from, 1234, now, null));
+        }
+
         link_session_close(s);
         crypto_forget(address_of sealing_key, sizeof sealing_key);
         crypto_forget(address_of next_key, sizeof next_key);
