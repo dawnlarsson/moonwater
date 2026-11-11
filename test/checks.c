@@ -91682,6 +91682,82 @@ static fn carried_lengths(void)
 }
 
 /*
+        A carried datagram that was accepted is a replay the second time,
+        whatever its tag says: its counter is spent once, and the refused copy
+        changes no state. An older counter not yet seen is still new, since
+        the window is not a strict count. A rekey gives the new keys a window
+        of their own, so the counter the old keys spent is new under the new
+        ones, and the old keys still refuse it.
+*/
+static fn carried_replay(void)
+{
+        struct link_session address_to s = link_self.session;
+        struct link_session before;
+        struct waterlink_link link_before;
+        struct waterlink_datagram head = {WATERLINK_KIND_CARRY, 0x10203040, 40};
+        struct waterlink_datagram next_head = {WATERLINK_KIND_CARRY, 0x11223344, 40};
+        crypto_aesgcm_key sealing_key;
+        crypto_aesgcm_key next_key;
+        p8 raw[16];
+        p8 raw_next[16];
+        p8 sealed[WATERLINK_DATAGRAM];
+        p8 datagram[WATERLINK_DATAGRAM];
+        p8 from[16];
+        positive length;
+        p64 now;
+
+        check("a session for replays opens", link_session_open(s));
+        wls_seeded(raw, sizeof raw, 93);
+        wls_seeded(raw_next, sizeof raw_next, 94);
+        link_keys_install(address_of s->now, raw, raw, head.receiver,
+                          0x50607080);
+        now = link_now();
+        crypto_aesgcm_prepare(address_of sealing_key, raw);
+        crypto_aesgcm_prepare(address_of next_key, raw_next);
+        memory_copy(from, wls_loopback, sizeof from);
+        from[15] = 2;
+
+        memory_copy(datagram, address_of head, sizeof head);
+        length = waterlink_seal(address_of sealing_key, datagram, 0);
+        memory_copy(sealed, datagram, length);
+        check("sec: a carried datagram is new the first time",
+              link_carried(datagram, length, from, 1234, now, null));
+
+        memory_copy(datagram, sealed, length);
+        before = *s;
+        link_before = *s->link;
+        check("sec: the same bytes again are a replay and are refused",
+              !link_carried(datagram, length, from, 1234, now, null));
+        check("sec: refusing the replay changes no session, replay or link state",
+              !memory_compare(s, address_of before, sizeof before) &&
+                      !memory_compare(s->link, address_of link_before,
+                                      sizeof link_before));
+
+        head.counter = 39;
+        memory_copy(datagram, address_of head, sizeof head);
+        length = waterlink_seal(address_of sealing_key, datagram, 0);
+        check("sec: an older counter not yet seen is still new",
+              link_carried(datagram, length, from, 1234, now, null));
+
+        memory_copy(datagram, address_of next_head, sizeof next_head);
+        link_keys_install(address_of s->next, raw_next, raw_next,
+                          next_head.receiver, 0x90a0b0c0);
+        length = waterlink_seal(address_of next_key, datagram, 0);
+        check("sec: the counter the old keys spent is new under the rekeyed keys",
+              link_carried(datagram, length, from, 1234, now, null));
+
+        head.counter = 40;
+        memory_copy(datagram, address_of head, sizeof head);
+        length = waterlink_seal(address_of sealing_key, datagram, 0);
+        check("sec: and the old keys still refuse the counter they spent",
+              !link_carried(datagram, length, from, 1234, now, null));
+
+        link_session_close(s);
+        crypto_forget(address_of sealing_key, sizeof sealing_key);
+        crypto_forget(address_of next_key, sizeof next_key);
+}
+
+/*
         The state file hears of a session once a second, and at once when it
         moves -- not at every datagram, which walked every peer seen and
         rewrote the file five times a second under any traffic.
@@ -96599,6 +96675,7 @@ b32 main(void)
         initiator_answer();
         carried_is_atomic();
         carried_lengths();
+        carried_replay();
         epochs_generated();
         seen_once_a_second();
         segment_runs(listener, port);
