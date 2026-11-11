@@ -1097,19 +1097,25 @@ static p8 link_pair_greeted(positive group, p8 address_to key,
         that dies or answers what cannot be believed is ended and started
         again for the next packet.
 
-        The reader is a Linux feature and is not compiled on Darwin. It is
-        built on seccomp (net.c's filter, net_apart_nobody and net_apart_tie
-        are the confinement), and Darwin has no seccomp to confine a child
-        with. Discovery on a Mac is therefore the multicast path of this file
-        only: it joins the group, announces itself and asks, and a machine
-        that hears it greets it; packets that come to it are taken off the
-        socket (link_nearby_receive) and are not read, as when a Linux
-        reader cannot be confined. Reading them unconfined is not the
-        fallback, for the reason above.
+        Linux confines the child with seccomp (net.c's filter, net_apart_nobody
+        and net_apart_tie). Darwin has no seccomp, so its child is confined by
+        Seatbelt (link_mdns_confine, below). The two differ in that one
+        function and in the socket kind the pair is made with; everything
+        else in the reader, the parent's side included, is the same code on
+        both systems. A child that cannot be confined on either reads
+        nothing, so a Mac that cannot confine it hears no machine nearby,
+        as a Linux box without seccomp does.
 */
-#if !defined(MACOS)
 #define LINK_MDNS_SOCK_SEQPACKET 5
 #define LINK_MDNS_ANSWER_SECONDS 1
+/* Darwin's unix socket pairs have no SOCK_SEQPACKET; a datagram is a whole
+   message there too, and it is the kind the pair is made with on that system. */
+#if defined(MACOS)
+#define LINK_MDNS_SOCK_KIND 2 /* SOCK_DGRAM */
+#define LINK_MDNS_DESCRIPTORS 1024 /* the child closes these bar its channel */
+#else
+#define LINK_MDNS_SOCK_KIND (LINK_MDNS_SOCK_SEQPACKET | SOCK_CLOEXEC)
+#endif
 
 struct link_mdns_said
 {
@@ -1124,6 +1130,7 @@ static struct
         p8 refused;
 } link_mdns = {-1, -1, false};
 
+#if !defined(MACOS)
 static COLD fn link_mdns_filter_build(net_filter address_to filter)
 {
         static const p32 plain[] = {
@@ -1148,14 +1155,48 @@ static COLD fn link_mdns_filter_build(net_filter address_to filter)
         net_filter_answer(filter, SECCOMP_RET_ALLOW);
 }
 
-static DEAD_END COLD fn link_mdns_child(b32 channel, bipolar parent)
+/*      The child's confinement: seccomp, and the descriptors but the channel
+        closed, the child made nobody's. False when any of it did not take,
+        which is the child's exit to say. */
+static COLD bool link_mdns_confine(b32 channel, bipolar parent)
 {
         p32 kept[1] = {(p32)channel};
         net_filter filter;
 
         link_mdns_filter_build(address_of filter);
-        if (!descriptors_close_outside(3, kept, 1) || !net_apart_nobody() ||
-            !net_apart_tie(parent) || !net_filter_install(address_of filter))
+        return descriptors_close_outside(3, kept, 1) && net_apart_nobody() &&
+               net_apart_tie(parent) && net_filter_install(address_of filter);
+}
+#else
+/*      Darwin's child: Seatbelt, which is what Darwin has in place of
+        seccomp. sandbox_init is libsystem's; it is declared here and not taken
+        from <sandbox.h>, whose deprecation would reach the build. The profile
+        denies everything, and allows only what a read of a packet is made of
+        (the sysctls libc consults and the metadata of files it already has
+        open). The descriptors are closed first, since a profile does not close
+        what is open: the channel alone is kept. A profile that does not take,
+        or a descriptor that will not close, leaves the child unconfined and it
+        exits so, as on Linux. */
+extern int sandbox_init(const char *profile, unsigned long long flags, char **error);
+
+#define LINK_MDNS_PROFILE                                                    \
+        "(version 1)(deny default)(allow sysctl-read)(allow file-read-metadata)"
+
+static COLD bool link_mdns_confine(b32 channel, bipolar parent)
+{
+        char *error = null;
+
+        (void)parent;
+        for (positive fd = 3; fd < LINK_MDNS_DESCRIPTORS; fd++)
+                if (fd != (positive)channel)
+                        (void)system_call_1(syscall(close), fd);
+        return sandbox_init(LINK_MDNS_PROFILE, 0, &error) == 0;
+}
+#endif
+
+static DEAD_END COLD fn link_mdns_child(b32 channel, bipolar parent)
+{
+        if (!link_mdns_confine(channel, parent))
                 system_call_1(syscall(exit_group), NET_APART_EXIT_UNCONFINED);
         for (;;)
         {
@@ -1206,8 +1247,8 @@ static COLD p8 link_mdns_start(void)
         bipolar parent = system_call(syscall(getpid));
         bipolar child;
 
-        if (system_call_4(syscall(socketpair), AF_UNIX,
-                          LINK_MDNS_SOCK_SEQPACKET | SOCK_CLOEXEC, 0, (positive)ends) < 0)
+        if (system_call_4(syscall(socketpair), AF_UNIX, LINK_MDNS_SOCK_KIND, 0,
+                          (positive)ends) < 0)
                 return false;
         child = system_fork();
         if (!child)
@@ -1275,21 +1316,6 @@ static COLD p8 link_mdns_read_apart(const p8 address_to packet, positive length,
         address_to found = said.found;
         return said.read != 0;
 }
-#else
-//      Darwin: no reader, so there is none to end and nothing is read.
-static COLD fn link_mdns_end(void)
-{
-}
-
-static COLD p8 link_mdns_read_apart(const p8 address_to packet, positive length,
-                                      struct waterlink_found address_to found)
-{
-        (void)packet;
-        (void)length;
-        memory_zero(found, sizeof(*found));
-        return false;
-}
-#endif
 
 /*
         One mDNS packet from the local link: a question about the service is
@@ -1538,8 +1564,8 @@ static p64 link_nearby_tick(p64 now)
           index, which is looked up among the interfaces joined for its
           address.
 
-        The reading of the packet is link_nearby_heard, which on Darwin reads
-        nothing (see the reader above): the packet is taken off the socket.
+        The reading of the packet is link_nearby_heard, the same on both
+        systems: the packet goes to the confined reader (link_mdns_read_apart).
 */
 static fn link_nearby_receive(p64 now)
 {
