@@ -91602,6 +91602,86 @@ static fn carried_is_atomic(void)
 }
 
 /*
+        A carried datagram's length is judged before its tag is read, and a
+        length that is not one of this link's is refused whatever the bytes
+        say. The oversized one is sealed properly: a close one block past a
+        whole datagram, under a tag that verifies, so only its length is
+        wrong, and a close would end the session if the length were not
+        checked. Every length that is not whole blocks is refused and changes
+        nothing, and the same keys still take a whole datagram afterwards.
+*/
+static fn carried_lengths(void)
+{
+        struct link_session address_to s = link_self.session;
+        struct link_session before;
+        struct waterlink_link link_before;
+        struct waterlink_datagram head = {WATERLINK_KIND_CLOSE, 0x10203040, 7};
+        crypto_aesgcm_key sealing_key;
+        p8 raw[16];
+        p8 datagram[WATERLINK_DATAGRAM + 64];
+        p8 copy[WATERLINK_DATAGRAM + 64];
+        p8 from[16];
+        positive oversized = WATERLINK_DATAGRAM + 16;
+        positive refused = 0;
+        positive unchanged = 0;
+        positive tried = 0;
+        positive length;
+        p64 now;
+
+        check("a session for length checks opens", link_session_open(s));
+        wls_seeded(raw, sizeof raw, 92);
+        link_keys_install(address_of s->now, raw, raw, head.receiver,
+                          0x50607080);
+        now = link_now();
+        crypto_aesgcm_prepare(address_of sealing_key, raw);
+        memory_copy(from, wls_loopback, sizeof from);
+        from[15] = 2;
+
+        memory_zero(datagram, sizeof datagram);
+        memory_copy(datagram, address_of head, sizeof head);
+        waterlink_seal_box(address_of sealing_key, datagram, 0, oversized - 32);
+        memory_copy(copy, datagram, oversized);
+        check("sec: the oversized close's tag verifies, so only its length is wrong",
+              waterlink_open_box(address_of sealing_key, copy, oversized - 32));
+
+        before = *s;
+        link_before = *s->link;
+        check("sec: an authenticated close longer than a datagram is refused",
+              !link_carried(datagram, oversized, from, 1234, now, null));
+        check("sec: refusing it changes no session, replay or link state",
+              !memory_compare(s, address_of before, sizeof before) &&
+                      !memory_compare(s->link, address_of link_before,
+                                      sizeof link_before));
+
+        for (length = 49; length < sizeof datagram; length++)
+        {
+                if (length % 16 == 0)
+                        continue;
+                tried++;
+                before = *s;
+                link_before = *s->link;
+                refused += !link_carried(datagram, length, from, 1234, now, null);
+                unchanged += !memory_compare(s, address_of before, sizeof before) &&
+                             !memory_compare(s->link, address_of link_before,
+                                             sizeof link_before);
+        }
+        check("sec: every carried length that is not whole blocks is refused",
+              tried > 0 && refused == tried);
+        check("sec: and every one of those refusals is state-atomic",
+              unchanged == tried);
+
+        head.kind = WATERLINK_KIND_CARRY;
+        head.counter = 1;
+        memory_copy(datagram, address_of head, sizeof head);
+        length = waterlink_seal(address_of sealing_key, datagram, 0);
+        check("sec: after all of them the same keys still take a whole datagram",
+              link_carried(datagram, length, from, 1234, now, null));
+
+        link_session_close(s);
+        crypto_forget(address_of sealing_key, sizeof sealing_key);
+}
+
+/*
         The state file hears of a session once a second, and at once when it
         moves -- not at every datagram, which walked every peer seen and
         rewrote the file five times a second under any traffic.
@@ -96518,6 +96598,7 @@ b32 main(void)
         client_cookie(listener, port);
         initiator_answer();
         carried_is_atomic();
+        carried_lengths();
         epochs_generated();
         seen_once_a_second();
         segment_runs(listener, port);
