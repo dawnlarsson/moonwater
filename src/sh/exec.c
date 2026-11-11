@@ -9142,7 +9142,7 @@ static bool exec_function_import_one(string_address entry)
                 // Before any line is read, so the name and no line.
                 string_format(log_error, "%s: ", shell_where_invoked());
                 log_error(str("error importing function definition for `"));
-                log_error(entry + sizeof(prefix) - 1, name_length);
+                writer_terminal_name_span(log_error, entry + sizeof(prefix) - 1, name_length);
                 log_error(str("'\n"));
                 return false;
         }
