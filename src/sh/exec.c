@@ -7759,6 +7759,15 @@ static HOT bool exec_redirect_apply(b32 index)
 
                         if (string_is(target, '-') && string_is(target + 1, end))
                         {
+                                /* A descriptor a variable named is not saved
+                                   for the restore, so the shell's own script
+                                   input and spawn device are refused here. */
+                                if (want->var_length && ((b32)fd == exec_script_fd || fd == spawn_device))
+                                {
+                                        exec_redirect_diagnostic_restore(redirect_mark);
+                                        return string_report(log_error, false, "Cannot redirect descriptor: %p\n",
+                                                             (positive)fd);
+                                }
                                 system_close(fd);
                                 continue;
                         }
