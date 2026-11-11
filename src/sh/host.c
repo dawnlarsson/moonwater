@@ -13225,7 +13225,7 @@ static positive radio_share_pid(void)
         if (host_read_word(NET_BLUETOOTH_SHARE_PID, text, sizeof(text)) < 0)
                 return 0;
         pid = string_digits_max(text, 10, null);
-        return pid > 1 ? pid : 0;
+        return pid > 1 && pid <= 0x7fffffff ? pid : 0;
 }
 
 // Whether the process the sharing was started as is still there.
