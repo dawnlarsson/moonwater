@@ -221,6 +221,18 @@ extern int _NSGetExecutablePath(char *buffer, unsigned int *size);
 #define LINK_EXIT_BUSY 3
 #define LINK_FAILED 255
 
+/*
+        Why a link did not come up, the same numbers for the CLI and the UI.
+        They are stable: a script may match the words, and a new reason takes
+        a new number at the end. A machine that does not know this key, or is
+        off, is silence on the wire, so it is NO_REPLY and not a key error.
+*/
+#define LINK_REASON_LINKED 0
+#define LINK_REASON_NO_ROUTE 1
+#define LINK_REASON_NO_REPLY 2
+#define LINK_REASON_BAD_KEY 3
+#define LINK_REASON_CODE_REFUSED 4
+
 /*      The most full datagrams one segment send carries. The run goes to the
         kernel as one UDP datagram before it is cut, and that datagram's
         length has sixteen bits: 65535 less an IPv6 header and a UDP header,
@@ -3819,9 +3831,40 @@ typedef struct
         p8 cookied;  // it carried a cookie
         p8 cookie[16]; // what the machine last handed out, under load
         p64 cookie_at; // when; 0 for never
+        positive sent;      // initiations that left, for the reason a link fails
+        bipolar send_error; // the last send's error, or 0
+        p8 unverified;      // an answer to our initiation that did not verify
 } link_client_state;
 
 static link_client_state link_client;
+
+/* Why the client's link failed, as the words the CLI and the UI print. The
+   order is the order of the reason codes. */
+static string_address link_reason_text(positive reason)
+{
+        static const string_address texts[] = {
+            "linked",
+            "no route to the address",
+            "no reply on the link port (it is off, unreachable, or does not know this machine's key)",
+            "reply but bad key: the machine there is not the one paired",
+            "code refused: it was used already, or by another machine",
+        };
+
+        return reason < array_count(texts) ? texts[reason] : "unknown reason";
+}
+
+/* The reason a client's failure is, from what it heard: an answer that did
+   not verify is a key; nothing sent with a route error is no route; anything
+   else is silence. */
+static positive link_client_reason(void)
+{
+        if (link_client.unverified)
+                return LINK_REASON_BAD_KEY;
+        if (!link_client.sent && link_client.send_error &&
+            link_client.send_error != -EAGAIN)
+                return LINK_REASON_NO_ROUTE;
+        return LINK_REASON_NO_REPLY;
+}
 
 /*      The client's terminal goes raw as the line editor's does, and back:
         edit.c's pair, which the shell includes after this. */
@@ -3865,8 +3908,16 @@ static p8 link_client_initiate(struct link_session address_to s, p64 now)
                         waterlink_mac2(link_client.cookie, datagram);
                 memory_copy(link_client.mac1,
                             datagram + 16 + WATERLINK_INITIATE_BYTES - 16, 16);
-                sent = link_send_to(datagram, WATERLINK_DATAGRAM, s->address,
-                                    s->port) >= 0;
+                {
+                        bipolar wrote = link_send_to(datagram, WATERLINK_DATAGRAM,
+                                                     s->address, s->port);
+
+                        sent = wrote >= 0;
+                        if (sent)
+                                link_client.sent++;
+                        else
+                                link_client.send_error = wrote;
+                }
         }
         crypto_forget(ephemeral, sizeof ephemeral);
         if (!sent)
@@ -3902,6 +3953,9 @@ static p8 link_client_answer(struct link_session address_to s,
         if (!waterlink_answered(address_of candidate, address_of link_self.me,
                                 datagram, address_of theirs))
         {
+                //      Addressed to this key and answering this initiation,
+                //      yet not made by the key the peer record names.
+                link_client.unverified = true;
                 crypto_forget(address_of candidate, sizeof candidate);
                 return false;
         }
@@ -3977,6 +4031,10 @@ static b32 link_client_run(string_address name, p8 kind,
         bipolar signals;
         b32 stopped = 0;
         b32 answer = LINK_FAILED;
+
+        link_client.sent = 0;
+        link_client.send_error = 0;
+        link_client.unverified = false;
 
         //      Every send reads the transport once, here. The audio modem takes a push, a file over the sound card to the
         //      receiver, which writes it where it chooses, so the machine and the path are not used; it sends nothing back, so
@@ -4147,13 +4205,11 @@ static b32 link_client_run(string_address name, p8 kind,
                                         string_format(log_error,
                                                       host_label "%s did not "
                                                                  "answer at %s: "
-                                                                 "it is off, "
-                                                                 "unreachable, or "
-                                                                 "does not know "
-                                                                 "this machine's "
-                                                                 "key\n",
+                                                                 "%s\n",
                                                       name,
-                                                      (string_address)place);
+                                                      (string_address)place,
+                                                      link_reason_text(
+                                                              link_client_reason()));
                                         log_flush();
                                         break;
                                 }
