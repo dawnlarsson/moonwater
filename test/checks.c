@@ -86297,6 +86297,27 @@ static fn replay(void)
         check("and the next counter after a full window is still new",
               waterlink_replay_new(address_of window,
                                    WATERLINK_REPLAY_WINDOW + 1));
+
+        //      The top at the largest counter there is. Every test of a
+        //      counter is on the counter and its block, never on top + 1, so
+        //      nothing wraps round to the bottom of the window: the last
+        //      counter is new once, the window below it still counts, and a
+        //      counter a window below the top is too old, not the next one up.
+        memory_zero(address_of window, sizeof window);
+        check("the largest counter is new",
+              waterlink_replay_new(address_of window, ~0ull));
+        check("and is not new twice",
+              !waterlink_replay_new(address_of window, ~0ull));
+        check("the counter below it is new",
+              waterlink_replay_new(address_of window, ~0ull - 1));
+        check("the oldest counter still in the window is new",
+              waterlink_replay_new(address_of window,
+                                   ~0ull - (WATERLINK_REPLAY_WINDOW - 1)));
+        check("one below the window at the top is refused, not wrapped in",
+              !waterlink_replay_new(address_of window,
+                                    ~0ull - WATERLINK_REPLAY_WINDOW));
+        check("counter zero is too old at the top",
+              !waterlink_replay_new(address_of window, 0));
 }
 
 static fn saturation(void)
