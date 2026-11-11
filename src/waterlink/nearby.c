@@ -57,6 +57,17 @@
 #define LINK_PENDING 4
 #define LINK_PREFER_WAIT 5000000ull      // the last-heard place, before the others
 
+/*      Why discovery has not linked a machine: the same numbers and words the
+        link's other reasons use, so a status or doctor line reads the same
+        whichever path said it. Stable: a new reason takes the next number. */
+#ifndef LINK_REASON_LINKED
+#define LINK_REASON_LINKED 0
+#define LINK_REASON_NO_ROUTE 1
+#define LINK_REASON_NO_REPLY 2
+#define LINK_REASON_BAD_KEY 3
+#define LINK_REASON_CODE_REFUSED 4
+#endif
+
 /*
         A pairing code is a group of one: the namespace is the name of the
         machine that is waiting, the secret is the code, and the group lets
@@ -395,6 +406,9 @@ typedef struct
         p8 labels_ready;
         struct link_greeted greeted[LINK_GREETED];
         struct link_pending pending[LINK_PENDING];
+        p8 linked;       // a member's greeting opened here
+        p8 refused_code; // a one-use code turned a greeting away
+        p8 no_route;     // the last send found no route to its place
         positive greeted_next;
         p8 name[WATERLINK_NAME_MAX];
         p64 expiry_look;
@@ -558,6 +572,8 @@ static p8 link_pair_keep(positive group, p8 address_to key,
                 (!held.expect ||
                  held.expect == link_name_check((string_address)offered,
                                                 WATERLINK_NAME_MAX)));
+        if (!open)
+                link_nearby.refused_code = true;
         peer = link_peer_keyed(address_of peers, key);
         if (!peer && open && peers.count < LINK_PEERS_MAX &&
             !crypto_same(key, link_self.me.public, 32))
@@ -895,6 +911,16 @@ static fn link_nearby_reload(p64 now)
         link_nearby.next_ask = now;
 }
 
+/*      The outcome of one send, from the sender's answer (its length, or a
+        negative errno). Whichever way it went, the last send says whether it
+        found no route, which is what discovery reports as no route. */
+static p8 link_nearby_outcome(bipolar sent, positive length)
+{
+        link_nearby.no_route = sent == -ENETUNREACH || sent == -EHOSTUNREACH ||
+                               sent == -ENETDOWN;
+        return sent == (bipolar)length;
+}
+
 static p8 link_nearby_send(p8 address_to packet, positive length,
                              positive interface_at)
 {
@@ -915,12 +941,15 @@ static p8 link_nearby_send(p8 address_to packet, positive length,
         /* IP_MULTICAST_IF is part of the destination, not a best-effort hint.
            If it fails, send would retain the preceding interface selection
            and put this interface's announcement onto another link. */
-        if (link_option_set((b32)link_nearby.socket, IPPROTO_IP,
-                            IP_MULTICAST_IF, address_of out, sizeof out) < 0)
-                return false;
-        return sendto((b32)link_nearby.socket, packet, length, 0,
-                      (struct sockaddr *)address_of to, sizeof to) ==
-               (ssize_t)length;
+        bipolar set = link_option_set((b32)link_nearby.socket, IPPROTO_IP,
+                                      IP_MULTICAST_IF, address_of out, sizeof out);
+        ssize_t sent;
+
+        if (set < 0)
+                return link_nearby_outcome(set, length);
+        sent = sendto((b32)link_nearby.socket, packet, length, 0,
+                      (struct sockaddr *)address_of to, sizeof to);
+        return link_nearby_outcome(sent < 0 ? -errno : (bipolar)sent, length);
 #else
         link_mreqn out = {0, 0, link_nearby.interface[interface_at]};
         socket_address_internet to = {
@@ -930,13 +959,51 @@ static p8 link_nearby_send(p8 address_to packet, positive length,
         /* IP_MULTICAST_IF is part of the destination, not a best-effort hint.
            If it fails, send would retain the preceding interface selection
            and put this interface's announcement onto another link. */
-        if (socket_option_set((b32)link_nearby.socket, IPPROTO_IP,
-                              IP_MULTICAST_IF, address_of out, sizeof out) < 0)
-                return false;
-        return socket_send((b32)link_nearby.socket, packet, length,
-                           MSG_NOSIGNAL, address_of to, sizeof to) ==
-               (bipolar)length;
+        bipolar set = socket_option_set((b32)link_nearby.socket, IPPROTO_IP,
+                                        IP_MULTICAST_IF, address_of out, sizeof out);
+
+        if (set < 0)
+                return link_nearby_outcome(set, length);
+        return link_nearby_outcome(
+            socket_send((b32)link_nearby.socket, packet, length, MSG_NOSIGNAL,
+                        address_of to, sizeof to),
+            length);
 #endif
+}
+
+/*
+        Why discovery has not linked a machine, as a number for a status or
+        doctor to keep and the words it prints. Linked is a greeting that
+        opened; a one-use code that turned one away is a code refused; a send
+        that found no route is no route; anything else is no reply on the port
+        (discovery hears nothing it can answer, and cannot tell a machine that
+        is off from one that does not know this key). Bad key is never said
+        here: discovery never reads a reply, and the reply that does not verify
+        is the client's to say.
+*/
+static __attribute__((unused)) positive link_discovery_reason(void)
+{
+        if (link_nearby.linked)
+                return LINK_REASON_LINKED;
+        if (link_nearby.refused_code)
+                return LINK_REASON_CODE_REFUSED;
+        if (link_nearby.no_route)
+                return LINK_REASON_NO_ROUTE;
+        return LINK_REASON_NO_REPLY;
+}
+
+/* The words for a reason, as the link's other reasons print them. */
+static __attribute__((unused)) string_address link_discovery_reason_text(positive reason)
+{
+        static const string_address texts[] = {
+            "linked",
+            "no route to the address",
+            "no reply on the link port (it is off, unreachable, or does not know this machine's key)",
+            "reply but bad key: the machine there is not the one paired",
+            "code refused: it was used already, or by another machine",
+        };
+
+        return reason < array_count(texts) ? texts[reason] : "unknown reason";
 }
 
 static p8 link_nearby_announce(p32 ttl)
@@ -1181,6 +1248,8 @@ static p8 link_pair_greeted(positive group, p8 address_to key,
                            network_load_32(hello + 4), address, port,
                            address_of accepted))
                 link_pair_begin(group, address, port, now, true);
+        if (accepted)
+                link_nearby.linked = true;
         return accepted;
 }
 
