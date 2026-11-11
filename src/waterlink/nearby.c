@@ -54,6 +54,8 @@
 #define LINK_ASK_EVERY 30000000ull
 #define LINK_GREET_AGAIN 10000000ull     // the same place, not sooner
 #define LINK_ANSWER_AGAIN 100000ull      // a one-shot asker's answer, not sooner
+#define LINK_PENDING 4
+#define LINK_PREFER_WAIT 5000000ull      // the last-heard place, before the others
 
 /*
         A pairing code is a group of one: the namespace is the name of the
@@ -351,6 +353,26 @@ struct link_greeted {
         p64 at;
 };
 
+/*
+        An announcement from a place a known member is not at, for a member
+        the announcement may be: the member's last-heard place is greeted at
+        once, and the place the announcement came from only if that place has
+        not answered by LINK_PREFER_WAIT. The announcement carries no key, so
+        it cannot say which member it is; the answer does, and the record's
+        address and stamp say whether the last-heard place answered.
+*/
+struct link_pending {
+        p8 key[32];
+        p8 last[16];
+        p16 last_port;
+        p32 seen;
+        p8 heard[16];
+        p16 heard_port;
+        positive group;
+        p64 due;
+        p8 used;
+};
+
 typedef struct
 {
         link_groups groups;
@@ -372,6 +394,7 @@ typedef struct
         p64 interfaces_looked;
         p8 labels_ready;
         struct link_greeted greeted[LINK_GREETED];
+        struct link_pending pending[LINK_PENDING];
         positive greeted_next;
         p8 name[WATERLINK_NAME_MAX];
         p64 expiry_look;
@@ -864,6 +887,8 @@ static fn link_nearby_reload(p64 now)
                 link_nearby_close();
 
         (void)link_nearby_labels();
+        //      Deferred places index the groups as they were: none survives a change.
+        memory_zero(link_nearby.pending, sizeof link_nearby.pending);
         link_nearby.announced = 0;
         link_nearby.asked = 0;
         link_nearby.next_announce = now;
@@ -1034,6 +1059,86 @@ static fn link_pair_begin(positive group, p8 address_to address, p16 port,
         }
         crypto_forget(ephemeral, sizeof ephemeral);
         crypto_forget(address_of noise, sizeof noise);
+}
+
+/*
+        A place an announcement came from, deferred behind the member's
+        last-heard place (link_pending). With the table full nothing is
+        deferred, and the next announcement from the place asks again.
+*/
+static fn link_pair_defer(positive group, struct waterlink_peer address_to peer,
+                          p8 address_to heard, p16 port, p64 now)
+{
+        struct link_pending address_to slot = null;
+
+        for (positive at = 0; at < LINK_PENDING && !slot; at++)
+                if (!link_nearby.pending[at].used)
+                        slot = link_nearby.pending + at;
+        if (!slot)
+                return;
+        memory_copy(slot->key, peer->key, 32);
+        memory_copy(slot->last, peer->address, 16);
+        slot->last_port = peer->port;
+        slot->seen = peer->seen;
+        memory_copy(slot->heard, heard, 16);
+        slot->heard_port = port;
+        slot->group = group;
+        slot->due = now + LINK_PREFER_WAIT;
+        slot->used = true;
+}
+
+/*
+        A deferred place whose time is up: the member's record says whether its
+        last-heard place answered, which it did if the record has moved or been
+        stamped since the place was greeted. If it did not, the place the
+        announcement came from is greeted now. A record that has gone since is
+        not greeted for.
+*/
+static fn link_pending_due(struct link_pending address_to slot, p64 now)
+{
+        link_peers peers;
+        p8 silent = false;
+
+        link_peers_load(address_of peers);
+        for (positive at = 0; at < peers.count; at++)
+        {
+                struct waterlink_peer address_to peer = peers.peer + at;
+
+                if (!crypto_same(peer->key, slot->key, 32))
+                        continue;
+                silent = !memory_compare(peer->address, slot->last, 16) &&
+                         peer->port == slot->last_port && peer->seen == slot->seen;
+                break;
+        }
+        if (silent && link_greet_allowed(slot->heard, now))
+                link_pair_begin(slot->group, slot->heard, slot->heard_port, now,
+                                false);
+}
+
+/*
+        The deferred places that are due, and when the next one is (0 for
+        none). Each is looked at once and dropped, greeted or not.
+*/
+static p64 link_pending_turn(p64 now)
+{
+        p64 next = 0;
+
+        for (positive at = 0; at < LINK_PENDING; at++)
+        {
+                struct link_pending address_to slot = link_nearby.pending + at;
+
+                if (!slot->used)
+                        continue;
+                if (now < slot->due)
+                {
+                        if (!next || slot->due < next)
+                                next = slot->due;
+                        continue;
+                }
+                slot->used = false;
+                link_pending_due(slot, now);
+        }
+        return next;
 }
 
 /*
@@ -1419,6 +1524,7 @@ static fn link_nearby_heard(p8 address_to packet, positive length,
                 for (positive group = 0; group < link_nearby.groups.count; group++)
                 {
                         p8 known = false;
+                        struct waterlink_peer address_to last = null;
                         p32 once = link_nearby.groups.record[group].flags;
 
                         //      A code that is used up greets nobody, and one that
@@ -1431,12 +1537,26 @@ static fn link_nearby_heard(p8 address_to packet, positive length,
                              link_nearby.groups.record[group].expect))
                                 continue;
 
+                        //      A member of this group on this port, heard at the
+                        //      place the announcement came from (known), or at
+                        //      another (last): the first such one is kept.
                         for (positive p = 0; p < peers.count && !known; p++)
-                                known = peers.peer[p].group ==
-                                                link_nearby.keys[group].mark &&
-                                        peers.peer[p].port == instance->port &&
-                                        !memory_compare(peers.peer[p].address,
-                                                        address, 16);
+                        {
+                                struct waterlink_peer address_to peer = peers.peer + p;
+
+                                if (peer->group != link_nearby.keys[group].mark ||
+                                    peer->port != instance->port)
+                                        continue;
+                                if (!memory_compare(peer->address, address, 16))
+                                        known = true;
+                                else if (!last)
+                                        last = peer;
+                        }
+                        if (known)
+                                continue;
+                        //      The last-heard place of a known member is greeted
+                        //      first, and the place the announcement came from
+                        //      only if that one does not answer (link_pending).
                         //      Anyone may announce, naming any port, as many as
                         //      a packet holds: the ring of places greeted is
                         //      also the budget, LINK_GREETED greetings in
@@ -1444,7 +1564,15 @@ static fn link_nearby_heard(p8 address_to packet, positive length,
                         //      cannot turn this machine into a sprayer of
                         //      handshakes. A greeting back to a member whose
                         //      own greeting opened is not held to it.
-                        if (!known && link_greet_allowed(address, now))
+                        if (last)
+                        {
+                                if (link_greet_allowed(last->address, now))
+                                        link_pair_begin(group, last->address,
+                                                        last->port, now, false);
+                                link_pair_defer(group, last, address,
+                                                instance->port, now);
+                        }
+                        else if (link_greet_allowed(address, now))
                                 link_pair_begin(group, address, instance->port,
                                                 now, false);
                 }
@@ -1538,6 +1666,12 @@ static p64 link_nearby_tick(p64 now)
                 wake = link_nearby.next_announce;
         if (link_nearby.next_ask < wake)
                 wake = link_nearby.next_ask;
+        {
+                p64 due = link_pending_turn(now);
+
+                if (due && due < wake)
+                        wake = due;
+        }
         return wake;
 }
 
