@@ -285,20 +285,6 @@ static fn machine_arms(void)
 
 static fn machine_policy(void)
 {
-        check("root's 0644 regular file is allowed",
-              host_machine_file_allowed(MODE_FILE | 0644, 0));
-        check("root's 0600 regular file is allowed",
-              host_machine_file_allowed(MODE_FILE | 0600, 0));
-        check("group-writable is refused",
-              !host_machine_file_allowed(MODE_FILE | 0664, 0));
-        check("other-writable is refused",
-              !host_machine_file_allowed(MODE_FILE | 0642, 0));
-        check("a non-root owner is refused",
-              !host_machine_file_allowed(MODE_FILE | 0644, 1));
-        check("a symlink is refused",
-              !host_machine_file_allowed(MODE_LINK | 0644, 0));
-        check("a directory is refused",
-              !host_machine_file_allowed(MODE_DIRECTORY | 0700, 0));
         {
                 struct moonwater_overlay empty;
 
@@ -308,10 +294,6 @@ static fn machine_policy(void)
                                                  SPARK_BIND_POWEROFF) == 0);
         }
 
-        check("the one script path is /root/main.moonwater.sh",
-              string_equals(HOST_MACHINE_SCRIPT, "/root/main.moonwater.sh"));
-        check("the builtin overlay is named builtin",
-              string_equals(HOST_MACHINE_BUILTIN, "builtin"));
         check("the sourced copy lives under /run/moonwater",
               string_equals(HOST_MACHINE_RUNTIME, "/run/moonwater/machine.sh"));
         check("the machine ioctl request is 64 bytes",

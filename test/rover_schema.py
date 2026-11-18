@@ -29,7 +29,7 @@ LIB = ROOT / 'src/lib.c'
 TOOLS = ROOT / 'src/sh/tools.inc'
 REGISTRY = ROOT / 'src/sh/registry.c'
 TUNE = ROOT / 'src/sh/host/tune.c'
-BOOT_SOURCES = [ROOT / 'src', ROOT / 'main.moonwater.sh']
+BOOT_SOURCES = [ROOT / 'src']
 OUT = ROOT / 'src/rover/schema.inc'
 DEBUG = False   # --why: say why each routine left out is left out
 
