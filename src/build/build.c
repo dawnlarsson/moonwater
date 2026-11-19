@@ -431,8 +431,13 @@ static fn build_label(string_address colour, string_address text)
         log_flush();
 }
 
+//      A failed build stops the kernel's make it started beside user space
+//      (build_beside_start) rather than leave it writing into the tree.
+static fn build_beside_stop();
+
 static b32 build_die(string_address text)
 {
+        build_beside_stop();
         string_format(log_error, BUILD_RED "build failed: %s" BUILD_RESET "\n",
                       text);
         exit(1);
@@ -643,6 +648,8 @@ typedef struct build_command
         //      Descriptor for the child's stdout, 0 to leave it alone. Opened
         //      close-on-exec, so the child keeps only the copy on 1.
         b32 output;
+        //      Its stderr goes there too.
+        bool both;
 } build_command;
 
 static bool build_root()
@@ -731,6 +738,9 @@ static b32 build_start(build_command address_to what)
                         exit(126);
 
                 if (sink > 0 && dup2(sink, 1) < 0)
+                        exit(127);
+
+                if (sink > 0 && what->both && dup2(sink, 2) < 0)
                         exit(127);
 
                 execve(path, words, environment);
@@ -3075,6 +3085,297 @@ static b32 build_spark_symbols(string_address objdump, string_address elf,
 }
 
 static string_address build_name_of(string_address path);
+static string_address build_directory_of(string_address path);
+
+/*
+        The spark cache: the linked ELF of a program, kept under
+        artifacts/spark-cache/ by a key every input of the link is in, so a
+        build that changes none of them (one that touches only the kernel,
+        the tooling or the tests) reuses the last ELF instead of the
+        whole-program compile that has one core to itself for minutes.
+
+        The key is SHA-256 over: the compile's words but the output path (a
+        fresh working directory each build), the compiler's and the linker's
+        --version, the linker script, the program preprocessed by the same
+        compiler with the same words -- every header it includes is in that
+        text, the configuration header and the GPU kernels among them -- and
+        the file of each .incbin in it, which the assembler reads and the
+        preprocessor never sees. Anything that keeps a key from being made,
+        an .incbin whose file cannot be read among them, is a compile with
+        nothing kept: no key is never a hit.
+
+        Everything after the compile (the sections, the symbols, the flat
+        image) is read back from the ELF, so the ELF is all that is kept,
+        one for each program and command line: a new one replaces the last.
+*/
+#define BUILD_CACHE_BLOCK (1u << 20)
+#define BUILD_CACHE_CARRY 1024u
+
+//      The preprocessed text's blocks, and apart from them the blocks of a
+//      file read in the middle of one (an .incbin's).
+static p8 build_cache_block[BUILD_CACHE_CARRY + BUILD_CACHE_BLOCK];
+static p8 build_cache_file_block[1u << 16];
+
+static bool build_cache_digest_file(digest_state address_to digest,
+                                    string_address path)
+{
+        bipolar input = system_open_at(AT_FDCWD, path, O_RDONLY | O_CLOEXEC);
+        bipolar got;
+
+        if (input < 0)
+                return false;
+
+        while ((got = system_read_retry((positive)input, build_cache_file_block,
+                                        sizeof(build_cache_file_block))) > 0)
+                digest_write(digest, build_cache_file_block, (positive)got);
+
+        system_close(input);
+
+        return got == 0;
+}
+
+//      What a command says on its standard output, into the digest. Saying
+//      nothing is no answer.
+static bool build_cache_digest_said(digest_state address_to digest,
+                                    string_address address_to words)
+{
+        bipolar got = build_capture_words(words, build_file_two, BUILD_FILE_ROOM);
+
+        if (got <= 0)
+                return false;
+
+        digest_write(digest, build_file_two, (positive)got);
+
+        return true;
+}
+
+/*
+        The path of one .incbin in the preprocessed text, which is still C:
+        the directive sits in a string literal with the path between \" and
+        \", and a stringified macro argument splits it into adjacent literals
+        ("src/rover/examples/" "buttons" ".rover\"), joined here as the
+        compiler joins them. at is just past `.incbin \"`. False for any
+        other shape, and for one that runs past stop.
+*/
+static bool build_cache_incbin_path(p8 address_to at, p8 address_to stop,
+                                    p8 address_to path, positive room)
+{
+        positive length = 0;
+
+        while (at < stop)
+        {
+                if (at[0] == '\\' && at + 1 < stop && at[1] == '"')
+                {
+                        path[length] = end;
+                        return length > 0;
+                }
+
+                if (at[0] == '"')
+                {
+                        at++;
+                        while (at < stop && (*at == ' ' || *at == '\t' || *at == '\n'))
+                                at++;
+                        if (at >= stop || *at != '"')
+                                return false;
+                        at++;
+                        continue;
+                }
+
+                if (at[0] == '\\' || length + 1 >= room)
+                        return false;
+
+                path[length++] = *at++;
+        }
+
+        return false;
+}
+
+//      The preprocessed text, and the file of every .incbin in it, into the
+//      digest. A directive cut by the end of a block is found whole in the
+//      next one, which starts with the last CARRY bytes of this one; one
+//      found whole in both is digested twice, the same way every time.
+static bool build_cache_digest_source(digest_state address_to digest,
+                                      string_address path)
+{
+        static const char needle[] = ".incbin \\\"";
+        positive needle_length = sizeof(needle) - 1;
+        bipolar input = system_open_at(AT_FDCWD, path, O_RDONLY | O_CLOEXEC);
+        positive carried = 0;
+        bipolar got = 0;
+        bool good = true;
+
+        if (input < 0)
+                return false;
+
+        while (good && (got = system_read_retry((positive)input,
+                                                build_cache_block + carried,
+                                                BUILD_CACHE_BLOCK)) > 0)
+        {
+                p8 address_to stop = build_cache_block + carried + (positive)got;
+                p8 address_to at = build_cache_block;
+
+                digest_write(digest, build_cache_block + carried, (positive)got);
+
+                while (good && at + needle_length <= stop)
+                {
+                        p8 address_to found = memory_search(at, (positive)(stop - at),
+                                                            needle, needle_length);
+                        p8 named[1024];
+
+                        if (!found)
+                                break;
+
+                        if (build_cache_incbin_path(found + needle_length, stop,
+                                                    named, sizeof(named)))
+                        {
+                                digest_write(digest, named,
+                                             string_length((string_address)named) + 1);
+                                good = build_cache_digest_file(digest, (string_address)named);
+                        }
+                        //      Open to the end of the block: the next one has
+                        //      it whole, if it is shorter than the carry.
+                        else if ((positive)(stop - found) >= BUILD_CACHE_CARRY)
+                                good = false;
+
+                        at = found + needle_length;
+                }
+
+                carried = (positive)(stop - build_cache_block);
+                if (carried > BUILD_CACHE_CARRY)
+                        carried = BUILD_CACHE_CARRY;
+                memmove(build_cache_block, stop - carried, carried);
+        }
+
+        system_close(input);
+
+        return good && got == 0;
+}
+
+//      Where the ELF of these words is kept, or null when no key could be
+//      made. words is the compile's vector: compiler, source, -o, output.
+static string_address build_spark_cache_key(string_address address_to words,
+                                            string_address script,
+                                            string_address work,
+                                            string_address name)
+{
+        static const char digits[] = "0123456789abcdef";
+        static const char tag[] = "moonwater spark cache 1";
+        string_address ask[BUILD_ARGUMENT_ROOM];
+        string_address source = build_join(work, "/source.i", null);
+        string_address linker;
+        digest_state digest;
+        digest_state line;
+        build_command what = {0};
+        positive count = 0;
+        p8 sum[32];
+        p8 hex[65];
+        p8 line_hex[17];
+
+        digest_open(address_of digest, DIGEST_SHA256, 32);
+        digest_write(address_of digest, tag, sizeof(tag));
+        digest_open(address_of line, DIGEST_SHA256, 32);
+
+        for (positive at = 0; words[at]; at++)
+                if (at != 3)
+                {
+                        digest_write(address_of digest, words[at],
+                                     string_length(words[at]) + 1);
+                        digest_write(address_of line, words[at],
+                                     string_length(words[at]) + 1);
+                }
+
+        //      The command line alone names the slot: one ELF is kept for
+        //      each, so a benchmark's build (SPARK_CPPFLAGS) does not put out
+        //      the image's.
+        digest_close(address_of line, sum);
+        for (positive at = 0; at < 8; at++)
+        {
+                line_hex[2 * at] = (p8)digits[sum[at] >> 4];
+                line_hex[2 * at + 1] = (p8)digits[sum[at] & 15];
+        }
+        line_hex[16] = end;
+
+        //      The same words preprocessing into the working directory.
+        ask[count++] = words[0];
+        ask[count++] = "-E";
+        ask[count++] = words[1];
+        ask[count++] = "-o";
+        ask[count++] = source;
+        for (positive at = 4; words[at]; at++)
+        {
+                if (count + 1 >= BUILD_ARGUMENT_ROOM)
+                        return null;
+                ask[count++] = words[at];
+        }
+        ask[count] = null;
+
+        what.words = (string_address address_to)ask;
+        if (build_execute(address_of what))
+                return null;
+
+        ask[0] = words[0];
+        ask[1] = "--version";
+        ask[2] = null;
+        if (!build_cache_digest_said(address_of digest, (string_address address_to)ask))
+                return null;
+
+        //      The linker the compiler drives, by its own answer.
+        ask[1] = "-print-prog-name=ld";
+        if (build_capture_words((string_address address_to)ask, build_file_two,
+                                BUILD_FILE_ROOM) <= 0)
+                return null;
+        linker = build_join((string_address)build_file_two, null);
+        for (p8 address_to at = (p8 address_to)linker; *at; at++)
+                if (*at == '\n')
+                        *at = end;
+        ask[0] = linker;
+        if (!build_cache_digest_said(address_of digest, (string_address address_to)ask))
+                return null;
+
+        if (!build_cache_digest_file(address_of digest, script) ||
+            !build_cache_digest_source(address_of digest, source))
+                return null;
+
+        digest_close(address_of digest, sum);
+        for (positive at = 0; at < 32; at++)
+        {
+                hex[2 * at] = (p8)digits[sum[at] >> 4];
+                hex[2 * at + 1] = (p8)digits[sum[at] & 15];
+        }
+        hex[64] = end;
+
+        return build_join(build_setting_get("artifacts"), "/spark-cache/", name,
+                          ".", (string_address)line_hex, ".", (string_address)hex,
+                          ".elf", null);
+}
+
+//      The ELF just linked, kept at its key in place of the last one kept
+//      for the program and command line (NAME.LINE.KEY.elf, the key 64
+//      digits). Written beside it and renamed, so a build stopped halfway
+//      never leaves a short ELF where the next one would take it.
+static fn build_spark_cache_keep(string_address elf, string_address kept,
+                                 string_address name)
+{
+        string_address directory = build_directory_of(kept);
+        string_address temporary = build_join(kept, ".part", null);
+        string_address slot = build_name_of(kept);
+        p8 address_to pattern = build_text_take(string_length(slot) + 1);
+        positive keep = string_length(slot) - 68;
+
+        memory_copy(pattern, slot, keep);
+        pattern[keep] = '*';
+        pattern[keep + 1] = end;
+
+        if (build_tool("mkdir", "-p", directory, null) ||
+            build_tool("find", directory, "-maxdepth", "1", "-type", "f", "-name",
+                       (string_address)pattern, "-delete", null) ||
+            build_tool("cp", elf, temporary, null) || rename(temporary, kept) < 0)
+        {
+                unlink(temporary);
+                string_format(log, "spark: could not keep %s in the cache\n", name);
+                log_flush();
+        }
+}
 
 static b32 build_spark(string_address source, string_address output,
                        string_address mode)
@@ -3259,8 +3560,39 @@ static b32 build_spark(string_address source, string_address output,
         words[count++] = "-Wl,--no-warn-rwx-segments";
         words[count] = null;
 
-        if (build_run_words((string_address address_to)words))
-                return string_report(log_error, 1, "spark: compilation failed\n");
+        //      The coverage build links test/checks.c's hook object too, which
+        //      no key covers: it always compiles.
+        {
+                string_address name = build_name_of(source);
+                string_address kept = hook ? null
+                                           : build_spark_cache_key((string_address address_to)words,
+                                                                   script, work, name);
+
+                //      A copy that fails (another build replacing the kept
+                //      one under this) is a miss.
+                if (kept && build_is_type(kept, S_IFREG) && !build_tool("cp", kept, elf, null))
+                {
+                        string_format(log, "spark: cache hit, %s is the ELF kept at %s: not compiled\n",
+                                      name, kept);
+                        log_flush();
+                }
+                else
+                {
+                        if (kept)
+                                string_format(log, "spark: cache miss, compiling %s (to be kept at %s)\n",
+                                              name, kept);
+                        else
+                                string_format(log, "spark: no cache key for %s, compiling it and keeping nothing\n",
+                                              name);
+                        log_flush();
+
+                        if (build_run_words((string_address address_to)words))
+                                return string_report(log_error, 1, "spark: compilation failed\n");
+
+                        if (kept)
+                                build_spark_cache_keep(elf, kept, name);
+                }
+        }
 
         count = 0;
         words[count++] = objdump;
@@ -6130,6 +6462,211 @@ static b32 build_userspace()
         return build_fonts(image) || build_languages(image) || build_rules(image) || build_diagnostics(image);
 }
 
+/*
+        The kernel's objects, made while user space is built.
+
+        The kernel takes one thing from the user space build: the initramfs,
+        which usr/ packs out of ../fs into the image. Nothing else it compiles
+        reads anything that build writes, and that build is mostly one
+        compile of the whole shell with one core to itself. So every
+        directory the kernel's top Kbuild names, but usr/, is made at the
+        same time with every core, and the kernel build after user space has
+        only usr/, what the directory targets leave, and the link to do. The
+        objects are the ones that build would have made, from the same
+        command line, so the image is the same bytes.
+
+        The directories are the Kbuild's own literal ones that are on (a
+        line on a CONFIG_ the .config does not set to y is left to the kernel
+        build), and the architecture's, arch/SRCARCH/; anything named
+        through another make variable is left to the kernel build too. A
+        Kbuild that cannot be read, or names none, is no overlap: the kernel
+        build below does it all, as it always has.
+
+        Its lines come through prefixed "kernel | " so the two builds' lines
+        can be told apart. MOONWATER_BUILD_SERIAL in the environment turns it
+        off, for timing a build without it.
+*/
+#define BUILD_BESIDE_ROOM 48
+#define BUILD_BESIDE_PREFIX "kernel | "
+
+static b32 build_beside_make;
+static b32 build_beside_relay;
+
+//      The relay: lines from the pipe to stdout, each with the prefix, each
+//      in one write so it is never cut into by the user space build's.
+static DEAD_END fn build_beside_relay_run(b32 input)
+{
+        static p8 line[8192];
+        static p8 chunk[4096];
+        positive prefix = sizeof(BUILD_BESIDE_PREFIX) - 1;
+        positive used = 0;
+        bipolar got;
+
+        while ((got = system_read_retry((positive)input, chunk, sizeof(chunk))) > 0)
+                for (bipolar at = 0; at < got; at++)
+                {
+                        if (!used)
+                        {
+                                memory_copy(line, BUILD_BESIDE_PREFIX, prefix);
+                                used = prefix;
+                        }
+
+                        line[used++] = chunk[at];
+
+                        if (chunk[at] == '\n' || used == sizeof(line))
+                        {
+                                system_write_all(1, line, used);
+                                used = 0;
+                        }
+                }
+
+        if (used)
+        {
+                line[used++] = '\n';
+                system_write_all(1, line, used);
+        }
+
+        exit(0);
+}
+
+static fn build_beside_start(string_address tree, string_address address_to base,
+                             positive count)
+{
+        string_address words[BUILD_ARGUMENT_ROOM];
+        string_address found[BUILD_ARGUMENT_ROOM];
+        string_address source_arch = null;
+        build_command what = {.directory = tree, .both = true};
+        build_lines walk;
+        positive parts;
+        positive directories = 0;
+        b32 pair[2];
+
+        if (string_get_environment(environ, "MOONWATER_BUILD_SERIAL"))
+                return;
+
+        memory_copy(words, base, count * sizeof(string_address));
+
+        for (positive at = 0; at < count; at++)
+                if (string_has_prefix(base[at], "ARCH="))
+                        source_arch = base[at] + 5;
+
+        if (file_slurp(build_join(tree, "/.config", null), build_file_one, BUILD_FILE_ROOM) < 0 ||
+            file_slurp(build_join(tree, "/Kbuild", null), build_file_two, BUILD_FILE_ROOM) < 0)
+                return;
+
+        build_lines_open(address_of walk, (string_address)build_file_two);
+
+        while (build_lines_words(address_of walk, (string_address address_to)found, address_of parts))
+        {
+                string_address name;
+                positive length;
+
+                if (parts != 3 || !word_is(found[1], "+=") ||
+                    !string_has_prefix(found[0], "obj-"))
+                        continue;
+
+                name = found[2];
+                length = string_length(name);
+
+                if (!length || name[length - 1] != '/' || string_first_of(name, '$') ||
+                    word_is(name, "usr/") || directories == BUILD_BESIDE_ROOM - 1)
+                        continue;
+
+                //      obj-$(CONFIG_X): only when the .config has CONFIG_X=y.
+                if (!word_is(found[0], "obj-y"))
+                {
+                        positive option = string_length(found[0]);
+                        p8 address_to wanted;
+
+                        if (option < 8 || !string_has_prefix(found[0], "obj-$(") ||
+                            found[0][option - 1] != ')')
+                                continue;
+
+                        //      "\nCONFIG_X=y\n" out of "obj-$(CONFIG_X)".
+                        wanted = build_text_take(option);
+                        wanted[0] = '\n';
+                        memory_copy(wanted + 1, found[0] + 6, option - 7);
+                        memory_copy(wanted + option - 6, "=y\n", 3);
+                        if (!memory_search(build_file_one, string_length((string_address)build_file_one),
+                                           wanted, option - 3))
+                                continue;
+                }
+
+                words[count++] = build_join(name, null);
+                directories++;
+        }
+
+        if (!directories)
+                return;
+
+        if (source_arch)
+        {
+                if (word_is(source_arch, "x86_64") || word_is(source_arch, "i386"))
+                        source_arch = "x86";
+                words[count++] = build_join("arch/", source_arch, "/", null);
+        }
+
+        words[count] = null;
+        what.words = (string_address address_to)words;
+
+        if (system_pipe(pair, O_CLOEXEC) < 0)
+                return;
+
+        string_format(log, BUILD_BOLD "The kernel's objects, beside user space:" BUILD_RESET
+                           " its lines are \"" BUILD_BESIDE_PREFIX "\"\n");
+        what.output = pair[1];
+        build_beside_make = build_start(address_of what);
+        close(pair[1]);
+
+        if (build_beside_make <= 0)
+        {
+                build_beside_make = 0;
+                close(pair[0]);
+                return;
+        }
+
+        log_flush();
+        build_beside_relay = fork();
+        if (build_beside_relay == 0)
+                build_beside_relay_run(pair[0]);
+        if (build_beside_relay < 0)
+                build_beside_relay = 0;
+        close(pair[0]);
+}
+
+static fn build_beside_stop()
+{
+        build_stop(address_of build_beside_make);
+        if (build_beside_relay > 0)
+                build_wait(build_beside_relay);
+        build_beside_relay = 0;
+}
+
+//      Its end, before the kernel build. A failure there is said, and left
+//      to the kernel build, which makes the same objects and stops on the
+//      same error with nothing else beside it.
+static fn build_beside_wait()
+{
+        b32 status;
+
+        if (!build_beside_make)
+                return;
+
+        status = build_wait(build_beside_make);
+        build_beside_make = 0;
+        if (build_beside_relay > 0)
+                build_wait(build_beside_relay);
+        build_beside_relay = 0;
+
+        if (status)
+                string_format(log, BUILD_YELLOW "The kernel's objects beside user space failed (%p):"
+                                   " the kernel build below makes them again" BUILD_RESET "\n",
+                              (positive)status);
+        else
+                string_format(log, BUILD_BOLD "The kernel's objects beside user space are made" BUILD_RESET "\n");
+        log_flush();
+}
+
 static b32 build_local(string_address address_to profiles, positive count,
                        string_address arch_profile)
 {
@@ -6481,13 +7018,6 @@ static b32 build_local(string_address address_to profiles, positive count,
         build_label("", "PRE BUILD");
         return_if(build_shell_key("pre"), build_die("pre-build hook"));
 
-        build_label("", "USER SPACE BUILD");
-
-        if (build_userspace())
-                return 1;
-
-        build_label("", "KERNEL BUILD");
-
         make_flags = build_key("make_flags");
 
         //      The kernel used to be built with whatever its own Makefile
@@ -6511,13 +7041,28 @@ static b32 build_local(string_address address_to profiles, positive count,
 
                 words[at++] = "make";
                 words[at++] = build_join("-j", cores, null);
-                //      The KCFLAGS word and the null below have to fit after.
+                //      The KCFLAGS word and the null below have to fit after,
+                //      and the directories build_beside_start adds.
                 at = build_add_split((string_address address_to)words, at,
-                                     BUILD_ARGUMENT_ROOM - 2, make_flags);
+                                     BUILD_ARGUMENT_ROOM - 2 - BUILD_BESIDE_ROOM, make_flags);
 
                 words[at++] = build_join("KCFLAGS=", kernel_cflags, null);
                 words[at] = null;
                 what.words = (string_address address_to)words;
+
+                build_label("", "USER SPACE BUILD");
+
+                build_beside_start(tree, (string_address address_to)words, at);
+
+                if (build_userspace())
+                {
+                        build_beside_stop();
+                        return 1;
+                }
+
+                build_beside_wait();
+
+                build_label("", "KERNEL BUILD");
 
                 /*
                         make's exit status was discarded once, so a failed

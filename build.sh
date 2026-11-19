@@ -112,23 +112,48 @@ if [ "$(uname)" = "Linux" ]; then
         fi
 
         # The tool is built again when it is missing, when the compiler's own
-        # list of the files it was built from names one that is newer than the
-        # tool or gone, or when build.sh is newer. The list is the compiler's
-        # (-MMD), so an edit to a file the tool does not include costs nothing.
+        # list of the files it was built from names one that is gone, or when
+        # its key is not the one it was built with. The key is a digest of the
+        # compiler's banner, build.sh and the name and bytes of every file on
+        # that list (-MMD), so an edit to a file the tool does not include
+        # costs nothing, and the bytes decide rather than the times: a tree
+        # copied to a build host keeps the times of the machine it came from,
+        # and a file put back with an older time is still a change.
+        #
+        # This is a single-threaded compile of the whole shell, a minute and
+        # more, so a build host keeps the tool between builds (--host and --on
+        # leave build, build.d and build.key alone) and only a change to what
+        # it is built from pays it again.
+        if command -v sha256sum > /dev/null 2>&1; then
+                tool_sum=sha256sum
+        else
+                tool_sum=cksum
+        fi
+        tool_key() {
+                {
+                        "$compiler" --version 2> /dev/null
+                        cat "$here/build.sh"
+                        for dep in $(sed -e 's/\\$//' -e 's/^[^:]*://' "$depfile"); do
+                                printf '\n%s\n' "$dep"
+                                cat "$dep"
+                        done
+                } | $tool_sum | cut -d' ' -f1
+        }
         tool_stale() {
+                [ -f "$tool.key" ] || return 0
                 for dep in $(sed -e 's/\\$//' -e 's/^[^:]*://' "$depfile"); do
                         [ -e "$dep" ] || return 0
-                        [ -n "$(find "$dep" -newer "$tool" -print -quit)" ] && return 0
                 done
-                [ -n "$(find "$here/build.sh" -newer "$tool" -print -quit)" ]
+                [ "$(tool_key)" != "$(cat "$tool.key")" ]
         }
 
         # Root does not exec a tool anyone else can write, whatever its
-        # timestamp says: an old user-writable ./build with a future timestamp
+        # key says: an old user-writable ./build beside a key that matches
         # would otherwise run unchanged under sudo. Only a file root owns, and
-        # that no group or other can write, is taken as built.
+        # that no group or other can write, is taken as built, and the same
+        # of its key.
         tool_untrusted() {
-                [ -n "$(find "$tool" \( ! -user 0 -o -perm -020 -o -perm -002 \) -print -quit)" ]
+                [ -n "$(find "$tool" "$tool.key" \( ! -user 0 -o -perm -020 -o -perm -002 \) -print -quit)" ]
         }
 
         if [ ! -x "$tool" ] || [ ! -f "$depfile" ] || tool_stale ||
@@ -158,9 +183,11 @@ if [ "$(uname)" = "Linux" ]; then
                         -MMD -MT "$tool" -MF "$depfile.$$" \
                         -o "$tool.$$" "$source" &&
                         mv -f "$depfile.$$" "$depfile" &&
-                        mv -f "$tool.$$" "$tool" ||
+                        mv -f "$tool.$$" "$tool" &&
+                        tool_key > "$tool.key.$$" &&
+                        mv -f "$tool.key.$$" "$tool.key" ||
                         {
-                                rm -f "$tool.$$" "$depfile.$$"
+                                rm -f "$tool.$$" "$depfile.$$" "$tool.key.$$"
                                 echo "build.sh: could not build the build tool" >&2
                                 exit 1
                         }
@@ -685,6 +712,9 @@ build_remote() {
                 --exclude 'artifacts' \
                 --exclude 'fs' \
                 --exclude 'dist' \
+                --exclude '/build' \
+                --exclude '/build.d' \
+                --exclude '/build.key' \
                 ./ "$host:$remote_target" || rsync_status=$?
         if [ -n "$rsync_link" ]; then
                 rm -f "$rsync_link/ssh.config"
@@ -910,8 +940,9 @@ image_receive() {
 #       archive, the files rsync would have sent and no others, with its
 #       SHA-256. There it is unpacked beside the stage and made the stage's by
 #       the bowl's rsync with the same excludes, so what the build directory
-#       keeps (the kernel tree, artifacts/, fs/, dist/, the stage's marker and
-#       its .moonwater-groups) and what it drops are what --host's copy keeps
+#       keeps (the kernel tree, artifacts/, fs/, dist/, the stage's marker,
+#       its .moonwater-groups and the build tool with its dependency list and
+#       key) and what it drops are what --host's copy keeps
 #       and drops. The stage is the same directory --host would use, under the
 #       home the link's commands start in, made safe by the same script.
 #
@@ -960,7 +991,8 @@ unpack)
         bowl --root "$bowl_root" /usr/bin/rsync -a --delete --no-perms \
                 --exclude /.moonwater-stage-v1 --exclude .git --exclude .claude \
                 --exclude /.moonwater-groups --exclude linux --exclude artifacts \
-                --exclude fs --exclude dist "$tree/" ./
+                --exclude fs --exclude dist \
+                --exclude /build --exclude /build.d --exclude /build.key "$tree/" ./
         ;;
 build)
         #       At idle priority, which every compiler under it inherits: the
