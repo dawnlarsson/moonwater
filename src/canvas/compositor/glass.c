@@ -1402,9 +1402,72 @@ static unsigned int compositor_glass_tint(unsigned int blurred, unsigned int sid
 */
 static positive __attribute__((unused)) compositor_glass_ground_va(const unsigned int *ground, unsigned long bytes)
 {
-        if (!ground || !bytes || !gpu_map(ground, (positive)bytes))
+        positive at;
+
+        if (!ground || !bytes)
+                return 0;
+        // The import cache first, as the scene path does: a map that already holds the bytes is used as it is. gpu_map (gpu_map_try) drops the
+        // written maps it overlaps, so calling it on every present churned the card's maps (one userptr and two dma-buf per present, measured).
+        if ((at = gpu_va_bytes(ground, (positive)bytes)))
+                return at;
+        if (!gpu_map(ground, (positive)bytes))
                 return 0;
         return gpu_va_bytes(ground, (positive)bytes);
+}
+#endif
+
+#ifdef MOONWATER_GPU_C
+// The last glass job submitted and not yet collected (0 for none). The ring runs jobs in order, so collecting the last one collects them all.
+static positive compositor_glass_seq;
+
+// Collects the card's glass jobs before the processor reads a composed picture (C2-glass-op3, step 4): gpu_finish waits on the pending job with its
+// deadline. False when the card did not finish it; the composed pictures of this present are then not the card's (a path for that is still to land).
+static int compositor_glass_collect(void)
+{
+        int ok = 1;
+
+        if (compositor_glass_seq)
+                ok = gpu_finish() ? 1 : 0, compositor_glass_seq = 0;
+        return ok;
+}
+
+/*
+        A band of a glass row composed by the card (C2-glass-op3, step 4): gpu_glass writes the band's rectangle of the row's composed picture from the
+        picture under it and the risen ground, grain included, the same inputs and the same grain as memory_glass_over_u32 on the processor. False,
+        with nothing written, when one of the three is not a card address (the composed picture, the picture or the ground: a map the card cannot
+        have) or the card did not finish; the processor then composes the band from the same inputs.
+*/
+static int compositor_glass_card(int row, const int *c, int y0, int y1, const unsigned int *ground, unsigned long gpitch)
+{
+        int x = compositor.x[row], y = compositor.y[row], width = c[2] - c[0], rows = y1 - y0;
+        unsigned long stride = (unsigned long)compositor_stride();
+        const unsigned int *picture = compositor_pixels(row);
+        positive d, s, g;
+
+        if (!picture || !compositor.composed[row] || !compositor.composed_fd[row] || width <= 0 || rows <= 0)
+                return 0;
+        // Each buffer is mapped whole and the band is an offset into it: a map of a band's own pages misses at the next present (the bands move), and
+        // each miss is a new map (bench: 3 userptr and 2 dma-buf maps per present, against 8 maps for the whole base run).
+        d = compositor_composed_va(compositor.composed[row], compositor.composed_bytes[row]);
+        s = compositor_glass_ground_va(picture, compositor_buffer_room());
+        g = compositor_glass_ground_va(compositor.rise, compositor.rise_bytes);
+        if (!d || !s || !g)
+                return 0;
+        s += 4 * ((positive)(y0 - y) * stride + (positive)(c[0] - x));
+        g += 4 * (positive)(ground - compositor.rise);
+        d += 4 * ((positive)(y0 - y) * (positive)compositor.w[row] + (positive)(c[0] - x));
+        // Submitted without a wait (gpu_glass_go, C2-glass-op3): the ring runs the jobs in order, so the frame's copy reads the band after it, and the
+        // CPU collects it before the first processor read of a composed picture (compositor_glass_collect, from compositor_close_mean).
+        {
+                positive seq = gpu_glass_go(s, (unsigned int)stride, g, (unsigned int)gpitch, d, (unsigned int)compositor.w[row], (unsigned int)c[0],
+                                            (unsigned int)y0, (unsigned int)width, (unsigned int)rows, (unsigned int)compositor.glass_side[row]);
+
+                if (!seq)
+                        return 0;
+                compositor_glass_seq = seq;
+        }
+        compositor.glass_band_card++;
+        return 1;
 }
 #endif
 
@@ -1415,9 +1478,30 @@ static int compositor_glass_compose(int row, const int *c)
         unsigned long picture_pitch = (unsigned long)compositor_stride();
         const unsigned int *picture = compositor_lent_pixels(row, &picture_pitch);
         int *blocks = compositor.glass_blocks[row], width = c[2] - c[0];
+#ifdef MOONWATER_GPU_C
+        int lent = compositor_lent_pixels(row, 0) != 0;
+#endif
 
         if (!picture)
                 picture = compositor_pixels(row), picture_pitch = (unsigned long)compositor_stride();
+#ifdef MOONWATER_GPU_C
+        // The card composes the whole rectangle in one job: gpu_glass waits for the card, so a job per band was a wait per 64 rows (4824 a
+        // 10 s hover, measured: 30% more main-thread CPU than the processor). The ground is risen for the rectangle once; the band loop below is
+        // the processor's, and the fallback when the card refuses.
+        if (!lent) {
+                unsigned long whole_pitch = 0;
+                const unsigned int *whole = compositor_rise(compositor.tinted[row], (unsigned long)blocks[2], blocks[0], blocks[1], c[0], c[1], c[2], c[3], &whole_pitch);
+
+                if (whole && compositor_glass_card(row, c, c[1], c[3], whole, whole_pitch)) {
+                        compositor.recomposed += (positive)width * (positive)(c[3] - c[1]);
+                        return 1;
+                }
+        }
+#endif
+        // The processor writes the composed picture on the CPU: the card's pending glass jobs that write it are collected first.
+#ifdef MOONWATER_GPU_C
+        compositor_glass_collect();
+#endif
 
         for (int y0 = c[1]; y0 < c[3]; y0 += COMPOSITOR_GLASS_BAND)
         {
@@ -1428,6 +1512,10 @@ static int compositor_glass_compose(int row, const int *c)
 
                 if (!ground)
                         return 0;
+#ifdef MOONWATER_GPU_C
+                if (!lent && compositor_glass_card(row, c, y0, y1, ground, pitch))
+                        continue;
+#endif
                 for (int y = y0; y < y1; y++)
                         memory_glass_over_u32(compositor.composed[row] + (unsigned long)(y - compositor.y[row]) * compositor.w[row] + (unsigned long)(c[0] - compositor.x[row]),
                                               picture + (unsigned long)(y - compositor.y[row]) * picture_pitch + (unsigned long)(c[0] - compositor.x[row]),
@@ -1459,6 +1547,10 @@ static int compositor_glass_side(int row)
         return compositor.glass_side[row] != was;
 }
 
+// The close mean of each glass row, read one present late (compositor_close_ink_read); ready once a row has its first mean.
+static unsigned int compositor_close_ink[WINDOWS];
+static unsigned char compositor_close_ink_ready[WINDOWS];
+
 static void compositor_glass_drop(int row)
 {
         int left = 0;
@@ -1471,8 +1563,12 @@ static void compositor_glass_drop(int row)
                 compositor_call(syscall(madvise), (positive)compositor.frost, compositor.frost_bytes, 4, 0, 0, 0);
         if (!left && compositor.rise)
                 compositor_call(syscall(madvise), (positive)compositor.rise, compositor.rise_bytes, 4, 0, 0, 0);
+        // The row's composed memfd (step 3) is released before its pointer goes; a processor buffer (composed_fd 0) is the backdrop's, not released here.
+        if (compositor.composed_fd[row])
+                compositor_composed_drop(&compositor.composed[row], &compositor.composed_bytes[row], &compositor.composed_fd[row]);
         compositor.backdrop[row] = compositor.tinted[row] = compositor.boosted[row] = compositor.composed[row] = null;
         compositor.glassy[row] = 0;
+        compositor_close_ink_ready[row] = 0;
         memory_zero(compositor.glass_sum[row], sizeof(compositor.glass_sum[row]));
         memory_zero(compositor.glass_made[row], sizeof(compositor.glass_made[row]));
         memory_zero(compositor.glass_blocks[row], sizeof(compositor.glass_blocks[row]));
@@ -1505,13 +1601,98 @@ static int compositor_glass_room(int row)
         }
         compositor.tinted[row] = compositor.backdrop[row] + cells;
         compositor.boosted[row] = compositor.tinted[row] + cells;
+#ifdef MOONWATER_GPU_C
+        // Step 4: the composed picture is the row's own memfd where it can be made (compositor_composed_make), so the card's op 3 writes it; else the
+        // processor buffer above. A processor buffer is never released here: a null pointer and no fd are taken before the make.
+        if (!compositor.composed_fd[row])
+                compositor.composed[row] = null;
+        if (!compositor_composed_make(&compositor.composed[row], &compositor.composed_bytes[row], &compositor.composed_fd[row],
+                                      (unsigned long)compositor.w[row] * (unsigned long)compositor.h[row] * 4))
+                compositor.composed[row] = compositor.boosted[row] + cells;
+#else
         compositor.composed[row] = compositor.boosted[row] + cells;
+#endif
         return 1;
+}
+
+/*
+        The close button's mean over a glass row, read one present late (coordinator's option (iv)): when the backdrop of the box (the box plus the blur's
+        reach) was damaged in this present, the box as the scanout holds it now (the previous present's picture) is averaged, and the mean stands until
+        the next damage there. A frozen hover reads nothing. The first present of a row takes compositor_close_mean's own mean. The scanout is written
+        by the previous present's job, so the read waits for it (gpu_finish) only when it is due.
+*/
+static int compositor_close_ink_damaged(const int *box)
+{
+        for (unsigned int at = 0; at < compositor.damages; at++)
+        {
+                const int *d = compositor.damage[at];
+
+                if (d[0] < box[2] && d[2] > box[0] && d[1] < box[3] && d[3] > box[1])
+                        return 1;
+        }
+        return 0;
+}
+
+static unsigned int compositor_close_ink_scan(int bx, int by, int side)
+{
+        unsigned long sum[3] = {0, 0, 0}, count = 0, pitch = compositor.scanout_pitch / 4;
+
+#ifdef MOONWATER_GPU_C
+        gpu_finish(); // the previous present's job wrote the scanout; the read is after it
+#endif
+        for (int py = by; py < by + side; py++)
+        {
+                const unsigned int *row = compositor.scanout + (unsigned long)py * pitch + (unsigned long)bx;
+
+                for (int px = 0; px < side; px++)
+                {
+                        unsigned int under = row[px];
+
+                        sum[0] += under >> 16 & 255, sum[1] += under >> 8 & 255, sum[2] += under & 255;
+                        count++;
+                }
+        }
+        if (!count)
+                return 0;
+        return (unsigned int)(sum[0] / count << 16 | sum[1] / count << 8 | sum[2] / count);
+}
+
+// The glass row whose composed picture is this frame's, or -1: its close mean is the lagged one.
+static int compositor_close_ink_row(const struct compositor_frame *frame)
+{
+        for (int row = 0; row < (int)compositor_rows_in_use; row++)
+                if (compositor.glassy[row] && frame->pixels && frame->pixels == compositor.composed[row])
+                        return row;
+        return -1;
+}
+
+static void compositor_close_ink_read(struct compositor_frame *frames, const unsigned int *rows, unsigned int count)
+{
+        for (unsigned int at = 0; at < count; at++)
+        {
+                int row = (int)rows[at], bx, by, side, reach = compositor_glass_reach(COMPOSITOR_GLASS_ACROSS), box[4];
+
+                if (row < 0 || row >= (int)WINDOWS || !compositor.glassy[row] || frames[at].layer)
+                        continue;
+                if (!compositor_close_box(&frames[at], &bx, &by, &side))
+                {
+                        compositor_close_ink_ready[row] = 0;
+                        continue;
+                }
+                if (!compositor_close_ink_ready[row])
+                        continue;
+                box[0] = bx - reach, box[1] = by - reach, box[2] = bx + side + reach, box[3] = by + side + reach;
+                if (compositor_close_ink_damaged(box))
+                        compositor_close_ink[row] = compositor_close_ink_scan(bx, by, side);
+        }
 }
 
 static void compositor_glass_pass(struct compositor_frame *frames, const unsigned int *rows, unsigned int count)
 {
         int shift = COMPOSITOR_GLASS_LEVELS, spread = COMPOSITOR_GLASS_SPREAD, block = COMPOSITOR_GLASS_BLOCK;
+
+        // Before this present composes anything: the scanout still holds the previous present's glass, which the close mean is read from.
+        compositor_close_ink_read(frames, rows, count);
 
         for (unsigned int at = 0; at < count; at++)
         {
@@ -1618,12 +1799,18 @@ static void compositor_glass_pass(struct compositor_frame *frames, const unsigne
 
 static void compositor_close_mean(struct compositor_frame *frame)
 {
-        int bx, by, side, touched = 0, step;
+        int bx, by, side, touched = 0, step, glass = compositor_close_ink_row(frame);
         unsigned long sum[3] = {0, 0, 0}, count = 0;
         const unsigned int *picture;
 
         if (!compositor_close_box(frame, &bx, &by, &side))
                 return;
+        // A glass row's mean after its first present is the lagged one (compositor_close_ink_read): it is not read here.
+        if (glass >= 0 && compositor_close_ink_ready[glass])
+        {
+                frame->close_mean = compositor_close_ink[glass];
+                return;
+        }
         for (unsigned int at = 0; at < compositor.damages && !touched; at++)
         {
                 int box[4] = {bx, by, bx + side, by + side};
@@ -1633,6 +1820,10 @@ static void compositor_close_mean(struct compositor_frame *frame)
         }
         if (!touched)
                 return;
+        // The first present of a glass row reads this present's glass from the processor's picture: its job is collected first.
+#ifdef MOONWATER_GPU_C
+        compositor_glass_collect();
+#endif
         picture = compositor_scaled(frame) ? 0 : frame->pixels;
         // Stride by 4 when reading write-combined client dma-bufs to cut uncached PCIe reads 16x with identical lightness mean.
         step = frame->gpu_base ? 4 : 1;
@@ -1657,5 +1848,7 @@ static void compositor_close_mean(struct compositor_frame *frame)
                 sum[2] = sum[0], sum[0] = red;
         }
         frame->close_mean = (unsigned int)(sum[0] / count << 16 | sum[1] / count << 8 | sum[2] / count);
+        if (glass >= 0)
+                compositor_close_ink[glass] = frame->close_mean, compositor_close_ink_ready[glass] = 1;
 }
 
