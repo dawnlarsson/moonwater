@@ -1408,6 +1408,36 @@ static positive __attribute__((unused)) compositor_glass_ground_va(const unsigne
 }
 #endif
 
+#ifdef MOONWATER_GPU_C
+/*
+        A band of a glass row composed by the card (C2-glass-op3, step 4): gpu_glass writes the band's rectangle of the row's composed picture from the
+        picture under it and the risen ground, grain included, the same inputs and the same grain as memory_glass_over_u32 on the processor. False,
+        with nothing written, when one of the three is not a card address (the composed picture, the picture or the ground: a map the card cannot
+        have) or the card did not finish; the processor then composes the band from the same inputs.
+*/
+static int compositor_glass_card(int row, const int *c, int y0, int y1, const unsigned int *ground, unsigned long gpitch)
+{
+        int x = compositor.x[row], y = compositor.y[row], width = c[2] - c[0], rows = y1 - y0;
+        unsigned long stride = (unsigned long)compositor_stride();
+        const unsigned int *picture = compositor_pixels(row);
+        positive d, s, g;
+
+        if (!picture || !compositor.composed[row] || !compositor.composed_fd[row] || width <= 0 || rows <= 0)
+                return 0;
+        d = compositor_composed_va(compositor.composed[row], compositor.composed_bytes[row]);
+        s = compositor_glass_ground_va(picture + (unsigned long)(y0 - y) * stride + (unsigned long)(c[0] - x), ((unsigned long)(rows - 1) * stride + (unsigned long)width) * 4);
+        g = compositor_glass_ground_va(ground, ((unsigned long)(rows - 1) * gpitch + (unsigned long)width) * 4);
+        if (!d || !s || !g)
+                return 0;
+        d += 4 * ((positive)(y0 - y) * (positive)compositor.w[row] + (positive)(c[0] - x));
+        if (!gpu_glass(s, (unsigned int)stride, g, (unsigned int)gpitch, d, (unsigned int)compositor.w[row], (unsigned int)c[0], (unsigned int)y0,
+                       (unsigned int)width, (unsigned int)rows, (unsigned int)compositor.glass_side[row]))
+                return 0;
+        compositor.glass_band_card++;
+        return 1;
+}
+#endif
+
 static int compositor_glass_compose(int row, const int *c)
 {
         // A lent buffer is a client's, with the client's pitch; the table's own picture is the compositor's stride (wl-host: no lent row
@@ -1415,6 +1445,9 @@ static int compositor_glass_compose(int row, const int *c)
         unsigned long picture_pitch = (unsigned long)compositor_stride();
         const unsigned int *picture = compositor_lent_pixels(row, &picture_pitch);
         int *blocks = compositor.glass_blocks[row], width = c[2] - c[0];
+#ifdef MOONWATER_GPU_C
+        int lent = compositor_lent_pixels(row, 0) != 0;
+#endif
 
         if (!picture)
                 picture = compositor_pixels(row), picture_pitch = (unsigned long)compositor_stride();
@@ -1428,6 +1461,10 @@ static int compositor_glass_compose(int row, const int *c)
 
                 if (!ground)
                         return 0;
+#ifdef MOONWATER_GPU_C
+                if (!lent && compositor_glass_card(row, c, y0, y1, ground, pitch))
+                        continue;
+#endif
                 for (int y = y0; y < y1; y++)
                         memory_glass_over_u32(compositor.composed[row] + (unsigned long)(y - compositor.y[row]) * compositor.w[row] + (unsigned long)(c[0] - compositor.x[row]),
                                               picture + (unsigned long)(y - compositor.y[row]) * picture_pitch + (unsigned long)(c[0] - compositor.x[row]),
@@ -1471,6 +1508,9 @@ static void compositor_glass_drop(int row)
                 compositor_call(syscall(madvise), (positive)compositor.frost, compositor.frost_bytes, 4, 0, 0, 0);
         if (!left && compositor.rise)
                 compositor_call(syscall(madvise), (positive)compositor.rise, compositor.rise_bytes, 4, 0, 0, 0);
+        // The row's composed memfd (step 3) is released before its pointer goes; a processor buffer (composed_fd 0) is the backdrop's, not released here.
+        if (compositor.composed_fd[row])
+                compositor_composed_drop(&compositor.composed[row], &compositor.composed_bytes[row], &compositor.composed_fd[row]);
         compositor.backdrop[row] = compositor.tinted[row] = compositor.boosted[row] = compositor.composed[row] = null;
         compositor.glassy[row] = 0;
         memory_zero(compositor.glass_sum[row], sizeof(compositor.glass_sum[row]));
@@ -1505,7 +1545,17 @@ static int compositor_glass_room(int row)
         }
         compositor.tinted[row] = compositor.backdrop[row] + cells;
         compositor.boosted[row] = compositor.tinted[row] + cells;
+#ifdef MOONWATER_GPU_C
+        // Step 4: the composed picture is the row's own memfd where it can be made (compositor_composed_make), so the card's op 3 writes it; else the
+        // processor buffer above. A processor buffer is never released here: a null pointer and no fd are taken before the make.
+        if (!compositor.composed_fd[row])
+                compositor.composed[row] = null;
+        if (!compositor_composed_make(&compositor.composed[row], &compositor.composed_bytes[row], &compositor.composed_fd[row],
+                                      (unsigned long)compositor.w[row] * (unsigned long)compositor.h[row] * 4))
+                compositor.composed[row] = compositor.boosted[row] + cells;
+#else
         compositor.composed[row] = compositor.boosted[row] + cells;
+#endif
         return 1;
 }
 
