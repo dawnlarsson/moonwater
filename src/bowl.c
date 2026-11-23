@@ -18740,7 +18740,7 @@ static b32 bowl_shaders(positive count, string_address address_to arguments)
 struct bowl_prewarm
 {
         positive reaper, budget, read, cached;
-        p8 root[48]; // /proc/PID/root, the reaper's
+        p8 cmdline[BOWL_PATH_LIMIT], root[BOWL_PATH_LIMIT]; // PROC/PID/cmdline and PROC/PID/root, the reaper's
 };
 
 struct bowl_cachestat_range
@@ -18819,7 +18819,9 @@ static fn bowl_prewarm_path(struct bowl_prewarm address_to warm, const p8 addres
 
         if (root + length + more >= sizeof full)
                 return;
-        memory_copy(full, warm->root, root), memory_copy(full + root, path, length), memory_copy(full + root + length, tail ? tail : "", more);
+        memory_copy(full, warm->root, root), memory_copy(full + root, path, length);
+        if (tail)
+                memory_copy(full + root + length, tail, more);
         full[root + length + more] = 0;
         bowl_prewarm_tree(warm, AT_FDCWD, (string_address)full, skip);
 }
@@ -18832,11 +18834,11 @@ static positive bowl_prewarm_common(const p8 address_to word, positive length)
         for (positive at = 0; at + sizeof common - 1 < length; at++)
                 if (!memory_compare(word + at, common, sizeof common - 1))
                 {
-                        positive end = at + sizeof common - 1;
+                        positive stop = at + sizeof common - 1;
 
-                        while (end < length && word[end] != '/')
-                                end++;
-                        return end;
+                        while (stop < length && word[stop] != '/')
+                                stop++;
+                        return stop;
                 }
         return 0;
 }
@@ -18848,13 +18850,11 @@ static positive bowl_prewarm_common(const p8 address_to word, positive length)
 */
 static positive bowl_prewarm_dirs(struct bowl_prewarm address_to warm, positive read_before, p8 address_to last, positive address_to last_length)
 {
-        p8 path[96], chunk[4096], word[BOWL_PATH_LIMIT], previous[BOWL_PATH_LIMIT];
-        positive length = 0, count = 0, previous_length = 0, at_path = string_length("/proc/");
+        p8 chunk[4096], word[BOWL_PATH_LIMIT], previous[BOWL_PATH_LIMIT];
+        positive length = 0, count = 0, previous_length = 0;
         bipolar handle, got;
 
-        memory_copy(path, "/proc/", at_path), at_path += positive_into_string((string_address)path + at_path, warm->reaper);
-        memory_copy(path + at_path, "/cmdline", sizeof "/cmdline");
-        if ((handle = system_open_at(AT_FDCWD, (string_address)path, FILE_READ | O_CLOEXEC)) < 0)
+        if ((handle = system_open_at(AT_FDCWD, (string_address)warm->cmdline, FILE_READ | O_CLOEXEC)) < 0)
                 return 0;
         while ((got = system_read_once((positive)handle, chunk, sizeof chunk)) > 0)
                 for (bipolar at = 0; at < got; at++)
@@ -18903,17 +18903,23 @@ static positive bowl_prewarm_budget(void)
         return 0;
 }
 
-static fn bowl_prewarm_launch(positive reaper, positive appid)
-{
-        struct bowl_prewarm warm = {reaper, bowl_prewarm_budget(), 0, 0, {0}};
-        p8 last[BOWL_PATH_LIMIT], tail[64];
-        positive last_length = 0, count, at = string_length("/proc/"), steamapps;
+static positive bowl_prewarm_read; // the last launch's bytes read in
 
-        memory_copy(warm.root, "/proc/", at), at += positive_into_string((string_address)warm.root + at, reaper);
-        memory_copy(warm.root + at, "/root", sizeof "/root");
-        count = bowl_prewarm_dirs(address_of warm, 0, last, address_of last_length);
-        if (!count)
-                return;
+// A launch's files read in (its reaper's pid under proc, its AppId): the bytes passed over, read in or found cached.
+static positive bowl_prewarm_launch(string_address proc, positive reaper, positive appid)
+{
+        static struct bowl_prewarm warm;
+        p8 last[BOWL_PATH_LIMIT], tail[64], pid[24];
+        positive last_length = 0, count, at, steamapps;
+
+        warm.reaper = reaper, warm.budget = bowl_prewarm_budget(), warm.read = warm.cached = 0;
+        pid[0] = '/', at = 1 + positive_into_string((string_address)pid + 1, reaper), pid[at] = 0;
+        if (!bowl_root_path(warm.cmdline, sizeof warm.cmdline, proc, (string_address)pid) ||
+            !bowl_root_path(warm.cmdline + string_length(warm.cmdline), sizeof warm.cmdline - string_length(warm.cmdline), "/cmdline", "") ||
+            !bowl_root_path(warm.root, sizeof warm.root, proc, (string_address)pid) ||
+            !bowl_root_path(warm.root + string_length(warm.root), sizeof warm.root - string_length(warm.root), "/root", "") ||
+            !(count = bowl_prewarm_dirs(address_of warm, 0, last, address_of last_length)))
+                return 0;
         // The game's library: the last DIR's path up to its steamapps/, which has the game's shadercache/N and compatdata/N
         steamapps = bowl_prewarm_common(last, last_length);
         while (steamapps && last[steamapps - 1] != '/')
@@ -18929,7 +18935,8 @@ static fn bowl_prewarm_launch(positive reaper, positive appid)
         if (steamapps)
                 bowl_prewarm_path(address_of warm, last, steamapps, (string_address)tail, null);
         bowl_prewarm_path(address_of warm, last, last_length, null, null);
-        string_format(log, "prewarm: app %lu, %lu MiB read in, %lu MiB were cached\n", appid, warm.read >> 20, warm.cached >> 20), log_flush();
+        bowl_prewarm_read = warm.read;
+        return warm.read + warm.cached;
 }
 
 static b32 bowl_prewarm(positive count, string_address address_to arguments)
@@ -18945,7 +18952,17 @@ static b32 bowl_prewarm(positive count, string_address address_to arguments)
                 positive appid = 0, reaper = bowl_steam_launch("/proc", address_of appid);
 
                 if (reaper && reaper != warmed && appid)
-                        warmed = reaper, bowl_prewarm_launch(reaper, appid);
+                {
+                        timespec start, stop;
+                        positive seen;
+
+                        system_call_2(syscall(clock_gettime), 1, (positive)address_of start);
+                        warmed = reaper, seen = bowl_prewarm_launch("/proc", reaper, appid);
+                        system_call_2(syscall(clock_gettime), 1, (positive)address_of stop);
+                        string_format(log, bowl_label "prewarm: app %lu: %lu MiB passed, %lu MiB read in, in %lu ms\n", appid, seen >> 20, bowl_prewarm_read >> 20,
+                                      (positive)((stop.tv_sec * 1000000000ull + stop.tv_nsec - start.tv_sec * 1000000000ull - start.tv_nsec) / 1000000)),
+                            log_flush();
+                }
                 bowl_shaders_nap(1);
         }
         return 0;
