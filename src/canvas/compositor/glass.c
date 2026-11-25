@@ -1076,6 +1076,20 @@ static void compositor_glass_drop(int row)
         memory_zero(compositor.unsettled[row], sizeof(compositor.unsettled[row]));
 }
 
+// A shown window that turned its glass on or off (the kit's terminal, canvas terminal glass): its backdrop is let go, or made again as
+// for a window that moved (compositor_glass_pass), and the window drawn again.
+static void compositor_glass_turn(int row, unsigned int glass)
+{
+        if (!glass)
+                compositor_glass_drop(row);
+        else
+        {
+                compositor.glassy[row] = glass, compositor.glass_side[row] = COMPOSITOR_GLASS_UNSIDED;
+                memory_zero(compositor.glass_made[row], sizeof(compositor.glass_made[row]));
+        }
+        compositor_damage_row(row);
+}
+
 static int compositor_glass_room(int row)
 {
         int shift = COMPOSITOR_GLASS_LEVELS, margin = COMPOSITOR_GLASS_MARGIN;

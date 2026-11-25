@@ -43,6 +43,7 @@
 # machine-made 2026-11-25 (a curated wallpaper's fetch on its card), not yet read by a person: wallpaper_got wallpaper_lost wallpaper_lost_busy wallpaper_lost_digest wallpaper_retry wallpaper_unsynced
 # machine-made 2026-11-30 (Waterlink's pairing pop-ups), not yet read by a person: settings_link_cancel settings_link_close settings_link_code_field settings_link_code_rule settings_link_connect settings_link_connect_keys settings_link_name_field settings_link_name_rule
 # machine-made 2026-11-30 (the timed switches of Settings, each now a switch and its number), not yet read by a person: =Slow keys =Slow keys delay (ms, or default) =Bounce keys =Bounce keys delay (ms, or default) =Dwell click =Dwell click delay (ms, or default) =Key repeat =Key repeat rate (per second, or default) =Taskbar moon spin =Taskbar moon turn time (seconds a turn, or default) =Charge limit =Charge limit level (percent, or default) =Time limit =Time limit duration (minutes, or default) =A held key types again and again =How many times a second a held key repeats
+# machine-made 2026-11-25 (the glass terminal), not yet read by a person: =Glass terminal
 @language pt
 @name Português
 @translated machine
@@ -741,6 +742,7 @@ wallpaper_unsynced	da83	Não foi possível obter os papéis de parede selecionad
 =Gallery	4cdd	Galeria
 =Game frame cadence	fb65	Cadência de quadros em jogos
 =Glass opacity (percent, or default)	0aba	Opacidade do vidro (porcentagem ou default)
+=Glass terminal	b165	Terminal de vidro
 =Graphics	9fa8	Gráficos
 =Hold the pointer still to click	e349	Mantenha o ponteiro parado para clicar
 =Host key fingerprint	2398	Impressão digital da chave do servidor

@@ -696,6 +696,7 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =Gallery	4cdd	Gallery
 =Game frame cadence	fb65	Game frame cadence
 =Glass opacity (percent, or default)	0aba	Glass opacity (percent, or default)
+=Glass terminal	b165	Glass terminal
 =Graphics	9fa8	Graphics
 =Hold the pointer still to click	e349	Hold the pointer still to click
 =Host key fingerprint	2398	Host key fingerprint

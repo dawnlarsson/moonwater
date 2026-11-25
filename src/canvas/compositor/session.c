@@ -657,6 +657,9 @@ static void compositor_theme_core_read(void)
         compositor_text_publish(text == 100 ? 0 : (unsigned int)text);
         compositor_setting_num(SETTING_BORDER_WIDTH_PATH, &border);
         compositor_border_publish((unsigned int)(border < 1 ? 1 : border > COMPOSITOR_BORDER_MOST ? COMPOSITOR_BORDER_MOST : border));
+        compositor_word(SETTING_TERMINAL_GLASS_PATH, word, sizeof(word));
+        if (compositor.table)
+                compositor_table_publish(&compositor.table->terminal_solid, !compositor_switch_on(SETTING_TERMINAL_GLASS_PATH, word), 0, 0);
         compositor_theme_set(compositor.theme_word == 2 ? !compositor_theme_day() : compositor.theme_word,
                              accent < 0 ? 0xffffffu : (unsigned int)accent, motion);
         compositor_word(SETTING_MOTION_SPEED_PATH, word, sizeof(word));
@@ -1264,6 +1267,7 @@ static const struct compositor_setting_spec compositor_setting_specs[] = {
         CS_G(SETTING_WHEEL_SMOOTH_PATH, COMPOSITOR_SET_THEME), CS_G(SETTING_CARET_BLINK_PATH, COMPOSITOR_SET_THEME),
         CS_G(SETTING_CARET_THICKNESS_PATH, COMPOSITOR_SET_THEME), CS_G(SETTING_LANGUAGE_PATH, COMPOSITOR_SET_THEME),
         CS_G(SETTING_TEXT_SCALE_PATH, COMPOSITOR_SET_THEME), CS_G(SETTING_BORDER_WIDTH_PATH, COMPOSITOR_SET_THEME),
+        CS_G(SETTING_TERMINAL_GLASS_PATH, COMPOSITOR_SET_THEME),
         CS_G(SETTING_SCROLL_NATURAL_PATH, COMPOSITOR_SET_SCROLL), CS_G(SETTING_SCROLL_MOMENTUM_PATH, COMPOSITOR_SET_SCROLL),
         CS_G(SETTING_SCROLL_RUBBER_PATH, COMPOSITOR_SET_SCROLL), CS_G(SETTING_SCROLL_DRAG_PATH, COMPOSITOR_SET_SCROLL),
         {SETTING_TRACKPAD_SPEED_PATH, COMPOSITOR_SET_SCROLL, COMPOSITOR_BIND_UINT, 0, 10000, 100, &compositor.trackpad_speed},

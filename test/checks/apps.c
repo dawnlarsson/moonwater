@@ -10734,6 +10734,255 @@ static fn terminal_selection_check(void)
 }
 
 /*
+        The glass terminal's tones (font.c's FONT_CLEAR and FONT_SOLID), for inks and grounds of both themes and the glass, plain and linear
+        mixing, three strengths: a clear tone laid over its ground (the compositor's premultiplied over) is the opaque tone within one a
+        channel, no colour over its alpha, and nothing at no cover; a solid tone is the opaque one with the alpha byte 255.
+*/
+static fn glass_tones_check(font_engine address_to e)
+{
+        static const p32 inks[] = {0xd9d9d9, 0x1a1a1a, 0xff5555, 0x00aaff, 0xffffff, 0x000000, 0xededef};
+        static const p32 grounds[] = {0x101012, 0x2a2c33, 0x5c5c5c, 0xe0e0e0, 0xf7f7f8, 0x808080, 0x000000, 0xffffff};
+        static const p32 strengths[] = {0, 64, 200};
+        p32 opaque[256], clear[256], solid[256];
+        positive off_over = 0, over_alpha = 0, some = 0, solid_off = 0;
+        p8 linear = e->linear;
+
+        for (p32 mode = 0; mode < 2; mode++)
+                for (positive i = 0; i < array_count(inks); i++)
+                        for (positive g = 0; g < array_count(grounds); g++)
+                                for (positive k = 0; k < array_count(strengths); k++)
+                                {
+                                        e->linear = (p8)mode;
+                                        memory_copy(opaque, font_tones(e, inks[i], grounds[g], strengths[k]), sizeof(opaque));
+                                        memory_copy(clear, font_tones(e, inks[i], FONT_CLEAR | grounds[g], strengths[k]), sizeof(clear));
+                                        memory_copy(solid, font_tones(e, inks[i], FONT_SOLID | grounds[g], strengths[k]), sizeof(solid));
+                                        some += clear[0] == 0;
+                                        for (p32 c = 0; c < 256; c++)
+                                        {
+                                                p32 alpha = clear[c] >> 24;
+
+                                                solid_off += solid[c] != (opaque[c] | 0xff000000u);
+                                                for (p32 shift = 0; shift < 24; shift += 8)
+                                                {
+                                                        b32 over = (b32)(clear[c] >> shift & 255) + (b32)(((grounds[g] >> shift & 255) * (255 - alpha) + 127) / 255);
+                                                        b32 want = (b32)(opaque[c] >> shift & 255);
+
+                                                        off_over += over - want > 1 || want - over > 1;
+                                                        over_alpha += (clear[c] >> shift & 255) > alpha;
+                                                }
+                                        }
+                                }
+        e->linear = linear;
+        string_format(log, "  glass tones: clear over its ground off by more than 1 %p, a colour over its alpha %p, clear at no cover %p of %p, solid not opaque | ff %p\n",
+                      off_over, over_alpha, some, (positive)(2 * array_count(inks) * array_count(grounds) * array_count(strengths)), solid_off);
+        check("glass terminal tones: a clear tone over its ground is the opaque tone within 1 a channel, premultiplied, nothing at no cover; a solid tone is the opaque one at alpha 255",
+              off_over == 0 && over_alpha == 0 && some == 2 * array_count(inks) * array_count(grounds) * array_count(strengths) && solid_off == 0);
+}
+
+// A line of a flood: 150 letters and spaces of the seed's, the 40th to the 50th in green, then a new line.
+static positive glass_flood_line(p8 address_to line, p64 address_to seed)
+{
+        positive at = 0;
+
+        for (positive k = 0; k < 150; k++)
+        {
+                if (k == 40)
+                        memory_copy(line + at, "\x1b[32m", 5), at += 5;
+                if (k == 50)
+                        memory_copy(line + at, "\x1b[0m", 4), at += 4;
+                XORSHIFT64(*seed);
+                line[at++] = (p8)(*seed % 9 == 0 ? ' ' : 'a' + *seed % 26);
+        }
+        line[at++] = '\r', line[at++] = '\n';
+        return at;
+}
+
+/*
+        A scroll flood's frames: line after line printed at the foot of a 160 by 48 grid, a frame drawn after each, every row of it moved;
+        the least and the middle of frames frames' times, in nanoseconds.
+*/
+static fn glass_flood(positive frames, positive address_to least, positive address_to middle)
+{
+        static positive times[512];
+        struct windows address_to table = terminal.own.table;
+        p8 line[256];
+        p64 seed = 0x2545f4914f6cdd1dull;
+        positive length, drawn = 0, damaged = 0;
+        unsigned int was;
+
+        // Each line its own letters, a word of it in colour, so that no cell of a row moved up is the cell that was there.
+#define GLASS_FLOOD_LINE(n) (length = glass_flood_line(line, &seed), term_bytes(line, length), to_shell_length = 0)
+        frames = frames > 512 ? 512 : frames;
+        for (positive k = 0; k < 64; k++)
+                GLASS_FLOOD_LINE(k);
+        table->shown[terminal.own.row] = table->frame[terminal.own.row], terminal_frame();
+        table->shown[terminal.own.row] = table->frame[terminal.own.row], terminal_frame();
+        for (positive k = 0; k < frames; k++)
+        {
+                positive started;
+
+                GLASS_FLOOD_LINE(64 + k);
+                table->shown[terminal.own.row] = table->frame[terminal.own.row];
+                started = render_clock();
+                was = table->frame[terminal.own.row];
+                terminal_frame();
+                times[k] = render_clock() - started;
+                drawn += table->frame[terminal.own.row] != was;
+                damaged += table->frame[terminal.own.row] != was ? (positive)table->damage_height[terminal.own.row] : 0;
+        }
+        string_format(log, "  flood: a grid of %p by %p, %p by %p px cells, %p of %p frames shown, %p rows of pixels damaged\n", (positive)COLUMNS, (positive)ROWS,
+                      (positive)terminal.cell_w, (positive)terminal.cell_h, drawn, frames, damaged);
+        for (positive k = 1; k < frames; k++)
+                for (positive j = k; j > 0 && times[j - 1] > times[j]; j--)
+                {
+                        positive was = times[j];
+                        times[j] = times[j - 1], times[j - 1] = was;
+                }
+        *least = times[0], *middle = times[frames / 2];
+#undef GLASS_FLOOD_LINE
+}
+
+/*
+        The glass terminal (canvas terminal glass, the table's terminal_solid 0): a line of every kind of paper on a ground told, drawn whole
+        (render_reference) on glass and opaque, the kit's surface and ink set to that ground and its ink so the two are the same terminal.
+        On glass: a cell whose paper a program left as it is is clear (a blank one nothing, a glyph's pixels premultiplied, the margin beside
+        it nothing), and over the ground it is the opaque cell within one a channel, so a glyph's edge has no fringe; an explicit paper
+        (41, 48;5, 48;2, 100) and reverse video are solid, alpha 255 and the opaque cell's colour; a selection over a clear cell and a block
+        caret while it shows are solid, and the caret's off phase is clear. The default ink is the ground's (ui_inks). Off, no pixel has an
+        alpha byte, as before. The list of a glass frame replays to the processor's full draw. Then a scroll flood, off and on glass.
+*/
+static fn glass_terminal_check(void)
+{
+        static const char segments[] = "plain \x1b[41mred\x1b[0m \x1b[48;5;27mcube\x1b[0m \x1b[48;2;10;200;30mtrue\x1b[0m \x1b[7mreverse\x1b[0m \x1b[100mbright\x1b[0m end\r\n"
+                                       "selected text\r\n";
+        static const p8 solid_column[40] = {[6] = 1, [7] = 1, [8] = 1, [10] = 1, [11] = 1, [12] = 1, [13] = 1, [15] = 1, [16] = 1, [17] = 1, [18] = 1,
+                                            [20] = 1, [21] = 1, [22] = 1, [23] = 1, [24] = 1, [25] = 1, [26] = 1, [28] = 1, [29] = 1, [30] = 1, [31] = 1, [32] = 1, [33] = 1};
+        static p32 address_to on_glass, address_to opaque, address_to later;
+        const p32 ground = 0x2a2c33u, surface_was = ui_kit.shown.role[UI_SURFACE], on_was = ui_kit.shown.role[UI_ON_SURFACE];
+        unsigned int size_was = terminal.size >> 6, caret_index_was = terminal_caret_index, caret_cover_was = terminal_caret_cover;
+        b32 caret_block_was = terminal_caret_block;
+        positive blank_lit = 0, glyph_bad = 0, glyph_pixels = 0, margin_lit = 0, solid_bad = 0, fringe = 0, chosen_bad = 0, caret_bad = 0, off_alpha = 0;
+        positive off_least = 0, off_middle = 0, glass_least = 0, glass_middle = 0, hash = 1469598103934665603ull;
+        b32 inks, listed = false;
+
+        if (!on_glass)
+                on_glass = render_map((positive)2048 * 1280 * 4), opaque = render_map((positive)2048 * 1280 * 4), later = render_map((positive)2048 * 1280 * 4);
+        // The rig's grid at 14 px (as many cells as its window holds), cleared, the view live: the lines are its first two rows.
+        cursor_hide();
+        terminal_text_set(-1, 14);
+        render_surface();
+        full_reset();
+        term_bytes((const p8 address_to) "\x1b[H\x1b[2J", 7);
+        terminal_view_clamp();
+        terminal_view_live();
+        term_bytes((const p8 address_to)segments, sizeof(segments) - 1);
+        to_shell_length = 0;
+        terminal.glassy = true, terminal.ui.glass = true, terminal.ui.opaque = false;
+        ui_inks(&terminal.ui, ground);
+        inks = terminal_default_ink() == window_contrast(ground) && terminal_default_paper() == ground;
+        ui_kit.shown.role[UI_SURFACE] = 0xff000000u | ground, ui_kit.shown.role[UI_ON_SURFACE] = 0xff000000u | terminal.ui.ink;
+        for (int pass = 0; pass < 2; pass++)
+        {
+                struct window_cell address_to cells = terminal.frame[2];
+
+                terminal.glassy = pass == 0;
+                terminal_build(cells);
+                for (unsigned int column = 0; column < 8; column++)
+                        cells[COLUMNS + column].flags |= WINDOW_CELL_SELECTED;
+                terminal_caret_index = 2 * COLUMNS + 3, terminal_caret_block = true, terminal_caret_cover = 0;
+                render_reference(pass == 0 ? on_glass : opaque, cells);
+                terminal_caret_cover = UI_CARET_FULL;
+                if (pass == 0)
+                        render_reference(later, cells);
+        }
+        for (unsigned int y = 0; y < terminal.height; y++)
+                for (unsigned int x = 0; x < terminal.width; x++)
+                {
+                        p32 glass = on_glass[(positive)y * terminal.pitch + x], plain = opaque[(positive)y * terminal.pitch + x];
+                        p32 off_phase = later[(positive)y * terminal.pitch + x];
+                        int gx = (int)x - (int)terminal.pad, gy = (int)y - (int)terminal.pad_y;
+                        int row = gy < 0 ? -1 : gy / (int)terminal.cell_h, column = gx < 0 ? -1 : gx / (int)terminal.cell_w;
+                        p32 alpha = glass >> 24, over = 0;
+
+                        if (x >= terminal.width - UI_SCROLL_WIDTH * (unsigned int)terminal_scale() / 100 || row >= (int)ROWS)
+                                continue;
+                        hash = (hash ^ plain) * 1099511628211ull;
+                        off_alpha += plain >> 24 != 0;
+                        for (p32 shift = 0; shift < 24; shift += 8)
+                        {
+                                p32 c = (glass >> shift & 255) + ((ground >> shift & 255) * (255 - alpha) + 127) / 255;
+                                over |= (c > 255 ? 255 : c) << shift;
+                                glyph_bad += (glass >> shift & 255) > alpha;
+                        }
+                        for (p32 shift = 0; shift < 24; shift += 8)
+                        {
+                                int d = (int)(over >> shift & 255) - (int)(plain >> shift & 255);
+                                fringe += d > 1 || d < -1;
+                        }
+                        if (row < 0 || column < 0)
+                                margin_lit += row == 0 && column < 0 && glass != 0;
+                        else if (row == 0 && column < 40 && solid_column[column])
+                                solid_bad += alpha != 255 || (glass & 0xffffffu) != (plain & 0xffffffu);
+                        else if (row == 1 && column < 8)
+                                chosen_bad += alpha != 255;
+                        else if (row == 2 && column == 3)
+                                caret_bad += alpha != 255 || off_phase != 0;
+                        else if (row == 0 && (column < 5 || (column >= 35 && column < 38)))
+                                glyph_pixels += alpha != 0, glyph_bad += !alpha && glass;
+                        else if (row != 1)
+                                blank_lit += glass != 0;
+                }
+        // The list of a glass frame, recorded and replayed (the rig's lists, as the stream's are).
+        {
+                unsigned int generation;
+
+                ui_kit.shown.role[UI_SURFACE] = surface_was, ui_kit.shown.role[UI_ON_SURFACE] = on_was;
+                terminal.glassy = true;
+                terminal_caret_index = caret_index_was, terminal_caret_cover = caret_cover_was, terminal_caret_block = caret_block_was;
+                render_listing = true;
+                ui_draw_list_init(&ui_app_list, (unsigned char address_to)ui_map(WINDOW_LIST_BYTES), WINDOW_LIST_BYTES, WINDOW_LIST_ROOM);
+                ui_app_ui = &terminal.ui, ui_app_row = terminal.own.row;
+                render_surface();
+                ui_list_skip = ui_list_wait = ui_list_whole_run = 0;
+                terminal.list_lost = 0;
+                generation = render_generation();
+                terminal.own.table->shown[terminal.own.row] = terminal.own.table->frame[terminal.own.row];
+                listed = terminal_frame() && render_generation() != generation && render_list_check();
+                render_listing = false;
+                ui_app_list.ready = 0, ui_app_ui = null;
+                terminal.own.table->list_mode = 0, terminal.own.table->list_state[terminal.own.row] = 0;
+        }
+        glass_tones_check(terminal_painters[0].ui.engine);
+        // The flood on the rig's grid, opaque and then glass: the same lines, the same frames.
+        for (int pass = 0; pass < 2; pass++)
+        {
+                full_reset();
+                term_bytes((const p8 address_to) "\x1b[H\x1b[2J", 7);
+                terminal_view_clamp();
+                terminal_view_live();
+                render_surface();
+                terminal.glassy = pass == 1;
+                glass_flood(400, pass ? &glass_least : &off_least, pass ? &glass_middle : &off_middle);
+        }
+        terminal.glassy = false, terminal.ui.glass = false, terminal.ui.opaque = true;
+        ui_kit_inks(&terminal.ui);
+        terminal_text_set(-1, size_was);
+        string_format(log, "  glass terminal: blank clear cells lit %p, glyph pixels %p (bad %p), margin lit %p, solid wrong %p, over the ground off by more than 1 %p, selection %p, caret %p, inks %p, list %p\n",
+                      blank_lit, glyph_pixels, glyph_bad, margin_lit, solid_bad, fringe, chosen_bad, caret_bad, (positive)inks, (positive)listed);
+        string_format(log, "  glass terminal off: pixels with an alpha byte %p, the picture's hash %p\n", off_alpha, hash);
+        string_format(log, "  terminal scroll flood, a line a frame (least, middle of 400): opaque %p us %p us, glass %p us %p us\n",
+                      off_least / 1000, off_middle / 1000, glass_least / 1000, glass_middle / 1000);
+        check("glass terminal: a cell whose paper a program left as it is is clear: a blank one nothing, a glyph's pixels premultiplied, the margin beside it nothing",
+              blank_lit == 0 && glyph_pixels > 0 && glyph_bad == 0 && margin_lit == 0);
+        check("glass terminal: an explicit paper (41, 48;5, 48;2, 100) and reverse video are solid, alpha 255, the opaque terminal's colours", solid_bad == 0);
+        check("glass terminal: over the ground told every cell is the opaque terminal's on that ground within 1 a channel, so a glyph's edge has no fringe", fringe == 0);
+        check("glass terminal: a selection and a block caret while it shows are solid, the caret's off phase clear, and the default ink is the ground's",
+              chosen_bad == 0 && caret_bad == 0 && inks);
+        check("glass terminal: off, no pixel has an alpha byte, as the opaque terminal never had", off_alpha == 0);
+        check("glass terminal lists: the list of a glass frame replays to the processor's full draw of it", listed);
+}
+
+/*
         The terminal at its edges. A selection made from the top row of a view scrolled to the top copies the lines it
         covers, the same text after the wheel moves the view and in the frame's top rows. A selection that runs past the
         new right edge of a narrower grid keeps its text, and the grid's cursor is held inside the new columns.
@@ -11453,6 +11702,8 @@ b32 main()
                 check("terminal lists: the window's list took frames, and the steps drew them", render_list_frames > 0);
                 check("terminal lists: each list replays to the processor's full draw, left of the bar", listed_wrong == 0 && listed_compared > 0);
         }
+
+        GROUP("glass_terminal_check", glass_terminal_check());
 
         //      What the stream left is no later check's to start from: a grid of one row, the alternate screen, a
         //      program's pointer modes or a view scrolled back failed the killed and pointer rows for some starts of

@@ -249,6 +249,7 @@
 #define SETTING_SCROLL_RUBBER_PATH "/root/canvas.scroll.rubber"
 #define SETTING_SCROLL_DRAG_PATH "/root/canvas.scroll.drag"
 #define SETTING_TERMINAL_WHEEL_PATH "/root/canvas.terminal.wheel"
+#define SETTING_TERMINAL_GLASS_PATH "/root/canvas.terminal.glass"
 #define SETTING_CARET_BLINK_PATH "/root/canvas.caret.blink"
 #define SETTING_CARET_THICKNESS_PATH "/root/canvas.caret.thickness"
 // The text's size, in percent of what every role's size says: ui.c's ui_em multiplies it in, and the portal says it as text-scaling-factor.
@@ -398,6 +399,12 @@ static const struct settings_row settings_rows[] = {
                       .unit = "percent", .low = 0, .high = 100,
                       .usage = "canvas glass opacity [PERCENT|default]",
                       .help = "how solid the glass of menus, side panes and the taskbar is, 0 to 100: 0 shows the most of the blur under it that text on it still reads over, 100 is solid [50]"),
+    //  The terminal's ground (terminal.c, the window table's terminal_solid): glass, as the menus are, where a program left the colour
+    //  as it is; a colour a program asks for, and reverse video, stay solid, so a full-screen program looks as it does on the surface.
+    SETTING_PLAIN_ROW(null, "Glass terminal", SETTINGS_SWITCH, 0, ("canvas", "terminal", "glass"), "glass ", null,
+                      .live = SETTING_LIVE_COMPOSITOR, .path = SETTING_TERMINAL_GLASS_PATH, .standard = "on",
+                      .usage = "canvas terminal glass [on|off]",
+                      .help = "the ground of the terminal is glass where a program leaves it as it is; a colour a program sets, and reverse video, stay solid [on]"),
     SETTING_PLAIN_ROW(null, "Motion", SETTINGS_CHOICE, 0, ("canvas", "motion"), "motion ", "full reduced",
                       .path = SETTING_MOTION_PATH, .standard = "full", .reset = "full",
                       .refusal = "motion is full or reduced, not %s\n",

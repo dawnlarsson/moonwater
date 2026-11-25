@@ -36,6 +36,16 @@
 
 #define FONT_DRAWN 0xffff
 #define FONT_UNKNOWN 0xff000000u
+/*
+        A ground's top byte, for font_cell, font_cells and their plans: 0 the ground as it is (the pixels' alpha byte 0), FONT_SOLID the
+        ground kept opaque in a picture laid over glass (every pixel, the cell's ground and its glyph, alpha 255), and FONT_CLEAR nothing
+        under the glyph (a glass window's clear cell): the ground's colour shapes the ramp and the tones as it would, but the cell is
+        cleared to 0 and each tone is premultiplied, the opaque tone less what the ground gives, at its cover or the least alpha over it
+        that holds each colour, so the glyph laid over that ground is the opaque one within a step and over any other is its ink at its
+        cover. font_draw's blend is not for them. Any other top byte is a ground not known.
+*/
+#define FONT_SOLID 0x01000000u
+#define FONT_CLEAR 0x02000000u
 #define FONT_PHASES 8
 #define FONT_EXACT 14
 #define FONT_ONE 1024
@@ -6273,6 +6283,13 @@ static p32 font_style(const font_engine address_to e, p32 size, p32 flags)
 }
 
 //      Lightness of a colour as 0.30 red, 0.59 green and 0.11 blue, of 65280.
+// Whether a ground is not known (its top byte none of 0, FONT_SOLID and FONT_CLEAR), and what a cell on a known one is filled with.
+static inline p8 font_unknown(p32 background) { return background >> 24 > FONT_CLEAR >> 24; }
+static inline p32 font_cell_fill(p32 background)
+{
+        return background >> 24 == FONT_SOLID >> 24 ? background | 0xff000000u : background >> 24 == FONT_CLEAR >> 24 ? 0 : background & 0xffffff;
+}
+
 static inline p32 font_luma(p32 colour)
 {
         return 77 * (colour >> 16 & 255) + 150 * (colour >> 8 & 255) + 29 * (colour & 255);
@@ -6288,7 +6305,7 @@ static inline p32 font_luma(p32 colour)
 static inline p32 font_polarity(p32 flags, p32 colour, p32 background)
 {
         p32 ink = font_luma(colour);
-        p32 ground = background & FONT_UNKNOWN ? (ink < 32640 ? 65280 : 0) : font_luma(background);
+        p32 ground = font_unknown(background) ? (ink < 32640 ? 65280 : 0) : font_luma(background);
 
         if (flags & FONT_UNDARKENED)
                 return flags & ~(p32)(FONT_DARKEN | FONT_UNDARKENED);
@@ -7070,7 +7087,7 @@ static fn font_ramp(font_engine address_to e, p32 colour, p32 background, p32 st
         e->ramp_turn = (e->ramp_turn + 1) % FONT_RAMPS;
 
         f32 light = font_luma(colour) / 65280.0f;
-        f32 ground = background & FONT_UNKNOWN ? (light < 0.5f ? 1 : 0) : font_luma(background) / 65280.0f;
+        f32 ground = font_unknown(background) ? (light < 0.5f ? 1 : 0) : font_luma(background) / 65280.0f;
         f32 dark = ground - light, bright = 2 * (light - ground);
         f32 share = dark <= 0 ? 0 : dark * dark / 0.81f;
         f32 k = strength / 64.0f * (share > 1 ? 1 : share);
@@ -7111,7 +7128,7 @@ static p32 font_mix(const font_engine address_to e, p32 back, p32 fore, p32 a)
 static const p32 address_to font_tones(font_engine address_to e, p32 colour, p32 background, p32 strength)
 {
         strength = strength > 255 ? 255 : strength;
-        p64 key = (p64)1 << 63 | (p64)strength << 48 | (p64)e->linear << 56 |
+        p64 key = (p64)1 << 63 | (p64)(background >> 24 & 3) << 57 | (p64)strength << 48 | (p64)e->linear << 56 |
                   (p64)(colour & 0xffffff) << 24 | (background & 0xffffff);
         p32 set = (p32)((key * 0x9e3779b97f4a7c15ull) >> 60), turn = (e->pair_turns >> (2 * set)) & 3;
         font_pairing address_to pair = &e->pairs[set * FONT_WAYS];
@@ -7124,11 +7141,34 @@ static const p32 address_to font_tones(font_engine address_to e, p32 colour, p32
         font_ramp(e, colour, background, strength);
         for (p32 c = 0; c < 256; c++)
         {
-                pair->pixel[c] = font_mix(e, background, colour, e->ramp[c]);
+                p32 tone = font_mix(e, background, colour, e->ramp[c]), a = e->ramp[c];
+
+                if (background >> 24 == FONT_SOLID >> 24)
+                        tone |= 0xff000000u;
+                else if (background >> 24 == FONT_CLEAR >> 24)
+                {
+                        // Premultiplied: the opaque tone less the ground's share, at the cover or at the least alpha that lets each colour
+                        // be what the opaque one is over the ground (a linear mix can be further from the ground than the cover reaches).
+                        p32 clear;
+                        for (p32 shift = 0; shift < 24; shift += 8)
+                        {
+                                p32 o = tone >> shift & 255, g = background >> shift & 255;
+                                p32 need = o > g ? ((o - g) * 255 + 254 - g) / (255 - g) : o < g ? ((g - o) * 255 + g - 1) / g : 0;
+                                a = need > a ? need : a;
+                        }
+                        clear = a << 24;
+                        for (p32 shift = 0; shift < 24; shift += 8)
+                        {
+                                b32 left = (b32)(tone >> shift & 255) - (b32)(((background >> shift & 255) * (255 - a) + 127) / 255);
+                                clear |= (p32)(left < 0 ? 0 : left > (b32)a ? (b32)a : left) << shift;
+                        }
+                        tone = clear;
+                }
+                pair->pixel[c] = tone;
                 for (p32 k = 0; k < 4; k++)
                         pair->planes[k][c] = (p8)(pair->pixel[c] >> (8 * k));
         }
-        pair->ground = background & 0xffffff;
+        pair->ground = font_cell_fill(background) & 0xffffff;
         pair->key = key;
         return pair->pixel;
 }
@@ -7141,7 +7181,7 @@ static fn font_blend(font_engine address_to e, const font_target address_to targ
         b64 x0 = x < 0 ? -(b64)x : 0, y0 = y < 0 ? -(b64)y : 0;
         b64 x1 = (b64)x + glyph.width > target->width ? (b64)target->width - x : glyph.width;
         b64 y1 = (b64)y + glyph.height > target->height ? (b64)target->height - y : glyph.height;
-        p8 known = !(background & FONT_UNKNOWN);
+        p8 known = !font_unknown(background);
 
         if (x0 >= x1 || y0 >= y1)
                 return;
@@ -8198,13 +8238,13 @@ positive font_segments(font_engine address_to e, const font_face address_to cons
         return n;
 }
 
-//      A rectangle of a cell's ground.
+//      A rectangle of a cell's ground: fill, a plan's ground (font_cell_fill of what it was asked on).
 static fn font_ground(const font_target address_to target, b32 left, b32 top, b32 right, b32 bottom,
-                      p32 background)
+                      p32 fill)
 {
         if (left < right && top < bottom)
                 memory_fill_u32_rect(target->pixels + (positive)top * target->stride + left, target->stride,
-                                     (positive)(right - left), (positive)(bottom - top), background & 0xffffff);
+                                     (positive)(right - left), (positive)(bottom - top), fill);
 }
 
 //      What a cell is, less its code: one 64-bit key a run shares, and the
@@ -8419,7 +8459,7 @@ static inline p64 font_cell_key(font_engine address_to e, const font_face addres
 
 static inline p8 font_plan_begin(font_cell_plan_t address_to plan, p32 background)
 {
-        *plan = (font_cell_plan_t){.ground = background & 0xffffff, .unknown = !!(background & FONT_UNKNOWN)};
+        *plan = (font_cell_plan_t){.ground = font_cell_fill(background), .unknown = font_unknown(background)};
         return !plan->unknown;
 }
 
@@ -8434,7 +8474,7 @@ fn font_cell_run(font_engine address_to e, const font_face address_to const addr
 {
         b32 width = (b32)(cells ? cells : 1) * grid->cell_width, height = grid->cell_height;
 
-        if (background & FONT_UNKNOWN)
+        if (font_unknown(background))
         {
                 for (p32 i = 0; i < n; i++)
                         plans[i] = (font_cell_plan_t){.ground = background & 0xffffff, .unknown = true};
@@ -8451,7 +8491,7 @@ fn font_cell_run(font_engine address_to e, const font_face address_to const addr
                 b16 ink[2];
                 font_bitmap box = font_cell_box(e, faces, count, codes[i], cells, grid, size, flags, base, ident, &dx, &dy, ink);
 
-                plans[i] = (font_cell_plan_t){.ground = background & 0xffffff};
+                plans[i] = (font_cell_plan_t){.ground = font_cell_fill(background)};
                 font_plan_finish(e, target, cell_x, y, width, height, cell_x + dx, y + dy, box, strength, tones, colour, background,
                                  &plans[i]);
         }
@@ -8511,7 +8551,7 @@ fn font_cell(font_engine address_to e, const font_face address_to const address_
              p32 count, p32 code, p32 cells, const font_metrics address_to grid, p32 size,
              p32 flags, const font_target address_to target, b32 x, b32 y, p32 colour, p32 background)
 {
-        if (background & FONT_UNKNOWN)
+        if (font_unknown(background))
         {
                 b32 dx, dy;
                 b16 ink[2];
@@ -8565,7 +8605,7 @@ fn font_cells(font_engine address_to e, const font_face address_to const address
         p8 found = false;
         p32 asked = flags;
 
-        if (!(background & FONT_UNKNOWN) && n && n <= FONT_RUN && width > 0 && height > 0 && x >= 0 && y >= 0 &&
+        if (!font_unknown(background) && n && n <= FONT_RUN && width > 0 && height > 0 && x >= 0 && y >= 0 &&
             x + (b64)across <= target->width && y + height <= target->height && across + 16 <= FONT_STRIP)
         {
                 p32 ident;
@@ -8604,10 +8644,10 @@ fn font_cells(font_engine address_to e, const font_face address_to const address
                 lo = height, hi = height - 1;
         if (lo > 0)
                 memory_fill_u32_rect(target->pixels + (positive)y * target->stride + (positive)x, target->stride, across,
-                                     (positive)lo, background & 0xffffff);
+                                     (positive)lo, font_cell_fill(background));
         if (hi + 1 < height)
                 memory_fill_u32_rect(target->pixels + (positive)(y + hi + 1) * target->stride + (positive)x,
-                                     target->stride, across, (positive)(height - hi - 1), background & 0xffffff);
+                                     target->stride, across, (positive)(height - hi - 1), font_cell_fill(background));
 
         positive stride = across + 16;
         const p8 address_to limit = e->atlas + (positive)e->atlas_width * e->atlas_height;

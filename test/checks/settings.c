@@ -7883,7 +7883,7 @@ static fn check_settings_groups(void)
             {"Volume (percent, or default)", "Sound"}, {"Mute", "Sound"}, {"Output device (name, or default)", "Sound"}, {"Sound server", "Sound"},
             {"Allow recording", "Sound"}, {"Input device (name, or default)", "Sound"}, {"Input volume (percent, or default)", "Sound"}, {"Input mute", "Sound"},
             {"Wallpaper", "Canvas"}, {"Theme", "Canvas"},
-            {"Accent", "Canvas"}, {"Accent colour (rrggbb or reset)", "Canvas"}, {"Glass opacity (percent, or default)", "Canvas"}, {"Motion", "Canvas"},
+            {"Accent", "Canvas"}, {"Accent colour (rrggbb or reset)", "Canvas"}, {"Glass opacity (percent, or default)", "Canvas"}, {"Glass terminal", "Canvas"}, {"Motion", "Canvas"},
             {"Caret blink speed", "Canvas"}, {"Caret thickness", "Canvas"}, {"Text size (percent, or default)", "Canvas"},
             {"Resize border width (pixels, or default)", "Canvas"},
             {"Open windows where they were last put", "Canvas"},
