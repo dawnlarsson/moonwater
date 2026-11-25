@@ -2211,6 +2211,8 @@ static void compositor_take(int row)
         if (compositor.front[row] != front)
                 compositor.patched[row][compositor.front[row] & 1u] = 0;
         compositor.front[row] = front;
+        if ((table->glass[row] & WINDOW_GLASS) != compositor.glassy[row] && !compositor.layer[row])
+                compositor_glass_turn(row, table->glass[row] & WINDOW_GLASS), damage[2] = 0;
         if (compositor.asking[row] && width == table->want_width[row] && height == table->want_height[row])
         {
                 compositor.asking[row] = 0;

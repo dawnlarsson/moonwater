@@ -8516,7 +8516,7 @@ static b32 ui_scene_translate(struct ui_scene address_to scene, const font_cell_
         w = plan->to - plan->from, h = plan->below - plan->above;
         if (w <= 0 || h <= 0 || (unsigned long)w * (unsigned long)h > 256ul * 256ul)
                 return scene->lost = UI_LOST_CELL, false;
-        if (!ui_scene_copy_rect(scene, scene->tone_slots, (p64)(unsigned long)plan->tones, (p64)colour << 32 | (background & 0xffffff), plan->strength,
+        if (!ui_scene_copy_rect(scene, scene->tone_slots, (p64)(unsigned long)plan->tones, (p64)colour << 32 | (background & 0x03ffffffu), plan->strength,
                                 (const unsigned char address_to)plan->tones, 256 * sizeof(p32), 1, 256 * sizeof(p32), &tones_at) ||
             !ui_scene_copy_rect(scene, scene->cover_slots, cover_key, (p64)w << 40 | (p64)h << 20 | plan->stride, cover_gen,
                                 plan->coverage, (unsigned long)w, (unsigned long)h, (unsigned long)plan->stride, &cover_at))
@@ -8575,13 +8575,13 @@ static void ui_scene_cells(struct ui address_to ui, const font_face address_to c
         b64 rx1 = (b64)x + (b64)run * (b64)width, ry1 = (b64)y + (b64)height;
         int left = x < 0 ? 0 : x, right = rx1 > target->width ? target->width : rx1 < 0 ? 0 : (int)rx1;
         int top = y < 0 ? 0 : y, bottom = ry1 > target->height ? target->height : ry1 < 0 ? 0 : (int)ry1;
-        if (background & FONT_UNKNOWN)
+        if (font_unknown(background))
         {
                 scene->lost = UI_LOST_GROUND;
                 return;
         }
         if (left < right && top < bottom)
-                ui_scene_record(scene, ox + left, oy + top, ox + right, oy + bottom, background & 0xffffff, true);
+                ui_scene_record(scene, ox + left, oy + top, ox + right, oy + bottom, font_cell_fill(background), true);
         // A run's plans come from one font call, which owns the tones pointer until the next font_tones call: each plan is recorded (its tones and coverage copied) before the next run.
         for (p32 at = 0; at < run;)
         {

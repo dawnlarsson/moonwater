@@ -77,6 +77,7 @@ static struct
         b32 modes_fresh, title_owed, margin_spoiled[2], stretched[2];
         int shift[2];
         unsigned int painted_ink, painted_paper;
+        b32 glassy; // canvas terminal glass: the window is glass, and a cell whose paper is the default's is clear (terminal_paper_of)
 
         b32 dirty, changed, reading, gone, hung, keyed, sync_held;
         int phase;
@@ -104,8 +105,9 @@ static unsigned int terminal_caret_index = ~0u, terminal_caret_cover = UI_CARET_
 static b32 terminal_caret_block;
 static unsigned int terminal_colour[256];
 
-static unsigned int terminal_default_ink(void) { return ui_role(UI_ON_SURFACE) & 0xffffffu; }
-static unsigned int terminal_default_paper(void) { return ui_role(UI_SURFACE) & 0xffffffu; }
+// The default colours: the surface's on an opaque terminal; on a glass one the ground the compositor told and its ink (ui_inks).
+static unsigned int terminal_default_ink(void) { return (terminal.glassy ? terminal.ui.ink : ui_role(UI_ON_SURFACE)) & 0xffffffu; }
+static unsigned int terminal_default_paper(void) { return (terminal.glassy ? terminal.ui.ground : ui_role(UI_SURFACE)) & 0xffffffu; }
 
 static unsigned int terminal_ink_of(const struct window_cell address_to cell)
 {
@@ -114,11 +116,32 @@ static unsigned int terminal_ink_of(const struct window_cell address_to cell)
         return cell->flags & WINDOW_CELL_SWAP ? terminal_default_paper() : terminal_default_ink();
 }
 
+/*
+        A cell's paper. On a glass terminal the paper a program left as it is (no SGR 40 to 47, 100 to 107, 48;5 or 48;2, no reverse
+        video) is the glass: its colour is the ground told, with no alpha byte, and its pixels are clear (terminal_fill, FONT_CLEAR);
+        every other paper has the alpha byte 255 and stays solid. An opaque terminal's papers have no alpha byte, as they always had.
+*/
 static unsigned int terminal_paper_of(const struct window_cell address_to cell)
 {
+        unsigned int paper;
+
         if (cell->flags & WINDOW_CELL_PAPER_SET)
-                return terminal_colour[cell->paper];
-        return cell->flags & WINDOW_CELL_SWAP ? terminal_default_ink() : terminal_default_paper();
+                paper = terminal_colour[cell->paper];
+        else if (cell->flags & WINDOW_CELL_SWAP)
+                paper = terminal_default_ink();
+        else
+                return terminal_default_paper();
+        return terminal.glassy ? paper | 0xff000000u : paper;
+}
+
+// A colour made solid on a glass terminal (an ink filled as a rule or a caret, a paper mixed from others); as it is on an opaque one.
+static unsigned int terminal_solid(unsigned int colour) { return terminal.glassy ? colour | 0xff000000u : colour; }
+
+// The ground a glyph is drawn on, for font.c: an opaque terminal's paper as it is; on glass a solid paper kept opaque, and the clear
+// one nothing, its glyph premultiplied as it would read over the ground told.
+static unsigned int terminal_font_ground(unsigned int paper)
+{
+        return !terminal.glassy ? paper : paper >> 24 ? FONT_SOLID | (paper & 0xffffffu) : FONT_CLEAR | paper;
 }
 
 static unsigned int terminal_palette(unsigned int index)
@@ -617,6 +640,8 @@ static void terminal_fill(unsigned int address_to pixels, int x, int y, unsigned
 
         if (x0 >= x2 || y0 >= y2)
                 return;
+        // (on glass, a colour with no alpha byte is the clear paper: nothing)
+        colour = terminal.glassy && !(colour >> 24) ? 0 : colour;
         if (terminal_recording())
         {
                 int ox = pixels == terminal.rec_grid ? (int)terminal.pad : 0, oy = pixels == terminal.rec_grid ? (int)terminal.pad_y : 0;
@@ -660,6 +685,7 @@ static void terminal_decorate(unsigned int address_to pixels, const struct windo
 {
         unsigned int width = terminal.cell_w * cells, thick = (unsigned int)((terminal.grid.thickness + 0x8000) >> 16);
 
+        ink = terminal_solid(ink);
         thick = caret ? caret : thick ? thick : terminal.cell_h / 16 ? terminal.cell_h / 16 : 1;
         if (cell->flags & WINDOW_CELL_UNDERLINE)
         {
@@ -694,7 +720,7 @@ static void terminal_rec_glyphs(struct terminal_painter address_to painter, unsi
         painter->ui.scene = terminal.ui.scene;
         ui_scene_cells(&painter->ui, heavy ? terminal.bold : terminal.plain, heavy ? terminal.bold_count : terminal.plain_count, flags,
                        painter->codes, count, &terminal.grid, terminal.size, &target, (b32)terminal.pad, (b32)terminal.pad_y,
-                       (b32)(from * terminal.cell_w), y, ink, paper);
+                       (b32)(from * terminal.cell_w), y, ink, terminal_font_ground(paper));
         painter->ui.scene = null;
 }
 
@@ -708,7 +734,8 @@ static void terminal_rec_wide(struct terminal_painter address_to painter, unsign
                 return (void)(terminal.ui.scene->lost = UI_LOST_TERM_FONT);
         painter->ui.scene = terminal.ui.scene;
         ui_scene_wide(&painter->ui, heavy ? terminal.bold : terminal.plain, heavy ? terminal.bold_count : terminal.plain_count, flags, code,
-                      &terminal.grid, terminal.size, &target, (b32)terminal.pad, (b32)terminal.pad_y, (b32)(from * terminal.cell_w), y, ink, paper);
+                      &terminal.grid, terminal.size, &target, (b32)terminal.pad, (b32)terminal.pad_y, (b32)(from * terminal.cell_w), y, ink,
+                      terminal_font_ground(paper));
         painter->ui.scene = null;
 }
 
@@ -789,7 +816,7 @@ static void terminal_row(struct terminal_painter address_to painter, unsigned in
                         font_cells(painter->ui.engine, glyphs_heavy ? terminal.bold : terminal.plain,                    \
                                    glyphs_heavy ? terminal.bold_count : terminal.plain_count, painter->codes,            \
                                    glyphs - trail, &terminal.grid, terminal.size, glyphs_flags, &target,                 \
-                                   (b32)(glyphs_from * terminal.cell_w), y, glyphs_ink, glyphs_paper);                   \
+                                   (b32)(glyphs_from * terminal.cell_w), y, glyphs_ink, terminal_font_ground(glyphs_paper)); \
                 if (trail)                                                                                               \
                         terminal_blanks(pixels, glyphs_from + glyphs - trail, trail, y, glyphs_paper);                   \
                 glyphs = 0;                                                                                              \
@@ -803,13 +830,14 @@ static void terminal_row(struct terminal_painter address_to painter, unsigned in
                 b32 here = at == caret, pair, glyph, decor, plain_glyph, plain_space;
                 unsigned int cells;
 
+                // A selection, and a block caret while it shows, are solid on glass: mixed over the ground told.
                 if (cell->flags & WINDOW_CELL_SELECTED)
-                        paper = ui_over(ui_premultiplied(ui_role(UI_SELECTION), UI_FULL), paper) & 0xffffffu;
+                        paper = terminal_solid(ui_over(ui_premultiplied(ui_role(UI_SELECTION), UI_FULL), paper) & 0xffffffu);
                 if (here && terminal_caret_block)
                 {
                         unsigned int on_ink = ink, on_paper = paper;
                         ink = terminal_blend(on_paper, on_ink, caret_cover);
-                        paper = terminal_blend(on_ink, on_paper, caret_cover);
+                        paper = caret_cover >= UI_CARET_FULL && terminal.glassy ? on_paper : terminal_solid(terminal_blend(on_ink, on_paper, caret_cover));
                 }
                 pair = (cell->flags & WINDOW_CELL_WIDE) && at + 1 < COLUMNS && (cell[1].flags & WINDOW_CELL_WIDE_RIGHT);
                 cells = pair ? 2 : 1;
@@ -893,7 +921,7 @@ static void terminal_row(struct terminal_painter address_to painter, unsigned in
                                 font_cell(painter->ui.engine, heavy ? terminal.bold : terminal.plain,
                                           heavy ? terminal.bold_count : terminal.plain_count, cell->character,
                                           cells, &terminal.grid, terminal.size, terminal_style(cell), &target,
-                                          (b32)(at * terminal.cell_w), y, ink, paper);
+                                          (b32)(at * terminal.cell_w), y, ink, terminal_font_ground(paper));
                 }
                 else
                         terminal_fill(pixels, (int)(at * terminal.cell_w), y, cells * terminal.cell_w, terminal.cell_h, paper, true);
@@ -923,7 +951,7 @@ static unsigned int terminal_ground(const struct window_cell address_to frame, u
 {
         unsigned int at = row * COLUMNS + column;
 
-        return at == terminal.cursor_at ? terminal_ink_of(frame + at) : terminal_paper_of(frame + at);
+        return at == terminal.cursor_at ? terminal_solid(terminal_ink_of(frame + at)) : terminal_paper_of(frame + at);
 }
 
 static void terminal_band(unsigned int row, unsigned int address_to top, unsigned int address_to height)
@@ -2303,10 +2331,34 @@ static void terminal_on_ready(void)
                 terminal.drain_until = (positive)ui_kit.now + TERMINAL_DRAIN_HOLD_NANOSECONDS;
 }
 
+/*
+        Glass or not, as the table says (canvas terminal glass, the compositor's terminal_solid): the window's WINDOW_GLASS is set or
+        cleared, which the compositor takes with its next picture (compositor_take), the kit's inks are the ground's or the surface's,
+        and every cell is drawn again. Before the compositor has told a ground, the glass's is the surface's. The log viewer is never glass.
+*/
+static void terminal_glass_sync(void)
+{
+        struct windows address_to table = terminal.own.table;
+        unsigned int row = terminal.own.row;
+        b32 want = table && !terminal.reading && !__atomic_load_n(&table->terminal_solid, __ATOMIC_ACQUIRE);
+
+        if (want == terminal.glassy || !table)
+                return;
+        terminal.glassy = want, terminal.ui.glass = want, terminal.ui.opaque = !want;
+        __atomic_store_n(&table->glass[row], (__atomic_load_n(&table->glass[row], __ATOMIC_ACQUIRE) & ~(unsigned int)WINDOW_GLASS) | (want ? WINDOW_GLASS : 0u),
+                         __ATOMIC_RELEASE);
+        if (want)
+                ui_inks(&terminal.ui, terminal.ground ? terminal.ground : ui_role(UI_SURFACE) & 0xffffffu);
+        else
+                ui_kit_inks(&terminal.ui);
+        terminal.valid[0] = terminal.valid[1] = 0, terminal.margin_spoiled[0] = terminal.margin_spoiled[1] = true, terminal.dirty = true;
+}
+
 static void terminal_on_pass(void)
 {
         if (terminal.phase != TERMINAL_RUNNING)
                 return;
+        terminal_glass_sync();
         if (!synchronized_output)
                 touched_top = ROWS, touched_bottom = 0;
         terminal.modes_fresh = false;
@@ -2603,6 +2655,7 @@ static int terminal_start(void)
         if (!window || !terminal_frames())
                 return terminal_refused(terminal.reading, " has no memory for its cells"), 1;
         full_reset();
+        terminal_glass_sync();
         if (terminal.reading)
                 cursor_visible = false,
                 terminal.master = (b32)system_open_at(AT_FDCWD, (string_address) "/dev/kmsg", FILE_READ | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW),
