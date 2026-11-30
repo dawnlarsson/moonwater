@@ -324,14 +324,17 @@ static p8 link_group_spent(struct link_group_record address_to record,
         //      A code made in another boot is spent whatever its seconds say:
         //      the clock restarts near zero, and a code made T seconds into
         //      the boot before read as live again from T seconds into this one
-        //      for its five minutes, with nobody waiting for it. A record with
-        //      no boot in it (made before this, or where there is none) goes
-        //      by its seconds alone.
+        //      for its five minutes, with nobody waiting for it.
+        //      A record with no boot in it, read where there is one, is from
+        //      before codes kept it, or was written by something that is not
+        //      this machine's command: its boot is not known to be this one,
+        //      and it is spent too. Only where no boot can be read at all, and
+        //      none was kept, do the seconds alone decide.
         memory_copy(address_of made, record->boot, sizeof made);
         return (record->flags & LINK_GROUP_ONCE) &&
                (record->expires <= now ||
                 record->expires - now > LINK_PAIR_SECONDS ||
-                (made && here && made != here));
+                made != here);
 }
 
 /*
@@ -367,38 +370,52 @@ static fn link_peers_unlock(bipolar handle)
 
 /*      Which boot this is, as eight bytes of the kernel's boot id (never
         zero), kept in a code's record so that the next boot can tell it is
-        another's. Zero on a Mac, which reads none here: its codes go by
-        their seconds alone, as every code did. */
+        another's: Linux's /proc/sys/kernel/random/boot_id, and a Mac's
+        kern.bootsessionuuid, which it draws at every boot as Linux does. A
+        Mac's clock for a code's seconds (CLOCK_MONOTONIC there) starts again
+        at a boot as Linux's does, so it needs the boot as much. Zero where
+        none can be read; a read that failed is asked again at the next look,
+        and one that answered is kept, as the boot does not change. */
 static p64 link_boot_token(void)
 {
-#if defined(MACOS)
-        return 0;
-#else
         static p64 token;
-        static p8 looked;
+        p8 text[64];
+        bipolar got;
 
-        if (!looked)
+        if (token)
+                return token;
+#if defined(MACOS)
         {
-                p8 text[64];
-                bipolar got;
+                positive length = sizeof text;
+                static const char name[] = "kern.bootsessionuuid";
 
-                looked = true;
-                got = host_read_kernel("/proc/sys/kernel/random/boot_id", text,
-                                       sizeof text);
-                if (got > 0)
-                {
-                        crypto_sha256 hash;
-                        p8 digest[32];
+                got = system_call_6(syscall(sysctlbyname), (positive)name,
+                                    sizeof name - 1, (positive)text,
+                                    (positive)address_of length, 0, 0) < 0
+                          ? -1
+                          : (bipolar)string_length_max((string_address)text,
+                                                       length < sizeof text
+                                                           ? length
+                                                           : sizeof text);
+        }
+#else
+        got = host_read_kernel("/proc/sys/kernel/random/boot_id", text,
+                               sizeof text);
+#endif
+        if (got > 0)
+        {
+                crypto_sha256 hash;
+                p8 digest[32];
+                p64 made;
 
-                        crypto_sha256_open(address_of hash);
-                        crypto_sha256_write(address_of hash, text, (positive)got);
-                        crypto_sha256_close(address_of hash, digest);
-                        memory_copy(address_of token, digest, sizeof token);
-                        token |= 1;
-                }
+                crypto_sha256_open(address_of hash);
+                crypto_sha256_write(address_of hash, text, (positive)got);
+                crypto_sha256_close(address_of hash, digest);
+                memory_copy(address_of made, digest, sizeof made);
+                token = made | 1;
+                crypto_forget(digest, sizeof digest);
         }
         return token;
-#endif
 }
 
 /*
@@ -1215,14 +1232,20 @@ static fn link_name_heard(struct link_session address_to s,
 */
 
 /* The first group that is a code still waiting for its machine, or the
-   number of groups when there is none. */
+   number of groups when there is none. A code that is spent (its time, or
+   another boot's) waits for nobody, even while a file that could not be
+   written still holds it: a greeting under it is a guess's oracle for a
+   code nobody is using. */
 static positive link_sweep_waiting(void)
 {
+        p64 now = link_boot_seconds();
+
         for (positive group = 0; group < link_nearby.groups.count; group++)
         {
                 p32 flags = link_nearby.groups.record[group].flags;
 
-                if ((flags & LINK_GROUP_ONCE) && !(flags & LINK_GROUP_DONE))
+                if ((flags & LINK_GROUP_ONCE) && !(flags & LINK_GROUP_DONE) &&
+                    !link_group_spent(link_nearby.groups.record + group, now))
                         return group;
         }
         return link_nearby.groups.count;
@@ -1862,8 +1885,8 @@ static fn link_nearby_heard(p8 address_to packet, positive length,
                         struct waterlink_peer address_to last = null;
                         p32 once = link_nearby.groups.record[group].flags;
 
-                        //      A code that is used up greets nobody, and one that
-                        //      waits for a named machine only answers: it cannot
+                        //      A code that is used up or spent greets nobody, and
+                        //      one that waits for a named machine only answers: it cannot
                         //      tell whose announcement this is, and a greeting to
                         //      the wrong machine would link that machine to this
                         //      one, which would not link back. The code typed
@@ -1873,7 +1896,9 @@ static fn link_nearby_heard(p8 address_to packet, positive length,
                         if ((once & LINK_GROUP_ONCE) &&
                             ((once & LINK_GROUP_DONE) ||
                              (link_nearby.groups.record[group].expect &&
-                              !(once & LINK_GROUP_THERE))))
+                              !(once & LINK_GROUP_THERE)) ||
+                             link_group_spent(link_nearby.groups.record + group,
+                                              link_boot_seconds())))
                                 continue;
 
                         //      A member of this group on this port, heard at the
