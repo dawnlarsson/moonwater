@@ -11744,6 +11744,35 @@ static p8 wls_change_expired(void)
         return true;
 }
 
+/*
+        A file that could not be read is said with why (link_unread_why): a
+        refusal that said only that left the person to find which of a dozen
+        things it was. Each of wls_groups_hostile's files, and one that is not
+        there at all.
+*/
+static fn unread_reasons(void)
+{
+        static const string_address said[WLS_HOSTILE] = {
+            "no whole number of its 128-byte records", "its mode is 644",
+            "more than the 1024 it may hold", "not a plain file",
+            "a symbolic link"};
+        link_groups groups;
+        p8 all = true;
+
+        for (positive kind = 0; kind < WLS_HOSTILE; kind++)
+        {
+                wls_groups_hostile(kind);
+                all &= !link_groups_for_change(address_of groups) &&
+                       string_find(link_unread_why(), said[kind]) != null;
+        }
+        check("a groups file cut short, readable by others, too large, a FIFO "
+              "or a link is refused with what is wrong with it", all);
+        (void)system_remove_at(AT_FDCWD, LINK_GROUPS_PATH, 0);
+        (void)system_remove_at(AT_FDCWD, "/root/groups.elsewhere", 0);
+        check("a file that is not there is no refusal: an empty list",
+              link_groups_for_change(address_of groups) && !groups.count);
+}
+
 static fn groups_unreadable(void)
 {
         static p8 (*const changes[])(void) = {
@@ -16477,6 +16506,7 @@ b32 main(void)
         nearby_tick();
         groups_scrub_edges();
         groups_unreadable();
+        unread_reasons();
         nearby_reload_failures();
         records_named();
         machine_names();

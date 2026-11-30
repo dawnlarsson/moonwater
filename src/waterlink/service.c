@@ -462,11 +462,34 @@ static fn link_records_named(p8 address_to records, positive address_to count,
         }
 }
 
+/*      Why the last read of a private records file was refused, for the line
+        that says so (link_unread_why): what link_read_private_records
+        answered, and for a file it refused for what it is, what it found. */
+#define LINK_UNREAD_LOOK 1   // its facts could not be read
+#define LINK_UNREAD_FORMAT 2 // not a plain file
+#define LINK_UNREAD_OWNER 3  // another user's
+#define LINK_UNREAD_MODE 4   // others may read or write it
+#define LINK_UNREAD_LARGE 5  // more than it may hold
+#define LINK_UNREAD_PART 6   // no whole number of records
+#define LINK_UNREAD_SHORT 7  // a read gave less than its size
+
+static struct
+{
+        bipolar error;
+        p8 why;
+        p32 owner;
+        p32 mode;
+        p64 size;
+        positive room;
+        positive record;
+} link_unread;
+
 /* Everything waterlink keeps is records only root may read: the key, the
    peers, the groups and the listener's state. Refuse a partial, oversized,
    linked, non-root-owned or publicly accessible file rather than
    interpreting the valid-looking prefix of a replaced one, and open it
-   nonblocking so a FIFO there is refused rather than waited on. */
+   nonblocking so a FIFO there is refused rather than waited on. What was
+   wrong with a refused one is kept in link_unread. */
 static bipolar link_read_private_records(string_address path,
                                          p8 address_to into, positive room,
                                          positive record,
@@ -477,15 +500,33 @@ static bipolar link_read_private_records(string_address path,
                                         FILE_READ | O_NONBLOCK | O_NOFOLLOW |
                                             O_CLOEXEC);
         bipolar read;
+        p8 looked;
 
         address_to got = 0;
+        memory_zero(address_of link_unread, sizeof link_unread);
+        link_unread.error = handle < 0 ? handle : 0;
         if (handle < 0)
                 return handle;
-        if (!file_look(handle, (string_address)"", AT_EMPTY_PATH,
-                       address_of facts) ||
-            (facts.mode & MODE_FORMAT) != MODE_FILE || facts.owner != LINK_STATE_OWNER ||
-            (facts.mode & 077) || facts.size > room || facts.size % record)
+        looked = file_look(handle, (string_address)"", AT_EMPTY_PATH,
+                           address_of facts);
+        link_unread.why = !looked ? LINK_UNREAD_LOOK
+                          : (facts.mode & MODE_FORMAT) != MODE_FILE ? LINK_UNREAD_FORMAT
+                          : facts.owner != LINK_STATE_OWNER         ? LINK_UNREAD_OWNER
+                          : (facts.mode & 077)                      ? LINK_UNREAD_MODE
+                          : facts.size > room                       ? LINK_UNREAD_LARGE
+                          : facts.size % record                     ? LINK_UNREAD_PART
+                                                                    : 0;
+        if (link_unread.why)
         {
+                link_unread.error = -EPERM;
+                if (looked)
+                {
+                        link_unread.owner = facts.owner;
+                        link_unread.mode = facts.mode;
+                        link_unread.size = facts.size;
+                }
+                link_unread.room = room;
+                link_unread.record = record;
                 system_close(handle);
                 return -EPERM;
         }
@@ -495,9 +536,107 @@ static bipolar link_read_private_records(string_address path,
         read = system_read_retry((positive)handle, into, (positive)facts.size);
         system_close(handle);
         if (read != (bipolar)facts.size)
+        {
+                link_unread.error = read < 0 ? read : -EIO;
+                link_unread.why = read < 0 ? 0 : LINK_UNREAD_SHORT;
+                link_unread.size = facts.size;
                 return -EIO;
+        }
         address_to got = (positive)read;
         return 0;
+}
+
+//      A number at the end of a line being made.
+static fn link_unread_number(p8 address_to line, positive room, p64 value,
+                             p8 octal)
+{
+        p8 digits[24];
+        positive used = 0;
+
+        if (octal)
+        {
+                for (positive shift = 9; shift; shift -= 3)
+                        digits[used++] = (p8)('0' + ((value >> (shift - 3)) & 7));
+        }
+        else
+                used = positive_into(digits, (positive)value);
+        digits[used] = 0;
+        string_append_bounded((string_address)line, (string_address)digits, room);
+}
+
+/*      What was wrong with the last records file that could not be read, in
+        words for the line that refuses: a refusal that only said a file
+        could not be read left the person to find which of a dozen things it
+        was. The file is never named twice: the caller says which it was. */
+static string_address link_unread_why(void)
+{
+        static p8 line[128];
+        positive room = sizeof line;
+
+        line[0] = 0;
+        switch (link_unread.why)
+        {
+        case LINK_UNREAD_LOOK:
+                string_copy_bounded((string_address)line, "what it is could not be looked at",
+                                    room);
+                break;
+        case LINK_UNREAD_FORMAT:
+                string_copy_bounded((string_address)line,
+                                    "it is not a plain file (a directory, a FIFO or a "
+                                    "device)",
+                                    room);
+                break;
+        case LINK_UNREAD_OWNER:
+                string_copy_bounded((string_address)line, "it belongs to user ", room);
+                link_unread_number(line, room, link_unread.owner, false);
+                string_append_bounded((string_address)line, ", where it must be user ",
+                                      room);
+                link_unread_number(line, room, LINK_STATE_OWNER, false);
+                string_append_bounded((string_address)line, "'s", room);
+                break;
+        case LINK_UNREAD_MODE:
+                string_copy_bounded((string_address)line, "its mode is ", room);
+                link_unread_number(line, room, link_unread.mode & 0777, true);
+                string_append_bounded((string_address)line,
+                                      ", and nobody but its owner may have it (600)",
+                                      room);
+                break;
+        case LINK_UNREAD_LARGE:
+                string_copy_bounded((string_address)line, "it is ", room);
+                link_unread_number(line, room, link_unread.size, false);
+                string_append_bounded((string_address)line, " bytes, more than the ",
+                                      room);
+                link_unread_number(line, room, link_unread.room, false);
+                string_append_bounded((string_address)line, " it may hold", room);
+                break;
+        case LINK_UNREAD_PART:
+                string_copy_bounded((string_address)line, "it is ", room);
+                link_unread_number(line, room, link_unread.size, false);
+                string_append_bounded((string_address)line,
+                                      " bytes, which is no whole number of its ", room);
+                link_unread_number(line, room, link_unread.record, false);
+                string_append_bounded((string_address)line, "-byte records", room);
+                break;
+        case LINK_UNREAD_SHORT:
+                string_copy_bounded((string_address)line, "a read of its ", room);
+                link_unread_number(line, room, link_unread.size, false);
+                string_append_bounded((string_address)line, " bytes came back short",
+                                      room);
+                break;
+        default:
+                //      What the open or the read said: a link is refused by
+                //      O_NOFOLLOW, which says only that there are too many.
+                if (link_unread.error == -ELOOP)
+                        string_copy_bounded((string_address)line,
+                                            "it is a symbolic link", room);
+                else if (link_unread.error < 0)
+                        string_copy_bounded((string_address)line,
+                                            file_reason(link_unread.error), room);
+                else
+                        string_copy_bounded((string_address)line, "no reason was given",
+                                            room);
+        }
+        return (string_address)line;
 }
 
 /* Written beside its name and renamed over it: whole or not at all. Synced,
