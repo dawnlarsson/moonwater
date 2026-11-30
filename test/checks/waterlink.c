@@ -10760,6 +10760,69 @@ static bipolar wls_quiet_socket(void)
 }
 
 /*
+        A code's shape: eight symbols of Crockford's alphabet, forty bits from
+        one draw, printed as two halves and a hyphen and taken back however it
+        was typed (capitals, look-alikes, hyphens and spaces anywhere), and
+        never at six symbols, the thirty bits a code was before: a greeting
+        is a guessing oracle for anyone on the link who hears one, and thirty
+        bits were a day of one graphics card.
+*/
+static fn pairing_code_shape(void)
+{
+        p8 code[LINK_CODE_LENGTH + 1];
+        p8 first[LINK_CODE_LENGTH + 1];
+        p8 text[LINK_CODE_TEXT];
+        p8 clean[LINK_CODE_LENGTH + 1];
+        p8 alphabet = true;
+        p8 differ = false;
+        string_address split[] = {"moonwater", "link", "box", "abcd", "efgh"};
+        string_address joined[] = {"moonwater", "link", "box", "abcdefgh"};
+
+        check("a code is eight symbols, forty bits, from one draw",
+              LINK_CODE_LENGTH == 8 && 5 * LINK_CODE_LENGTH <= 64);
+        for (positive draw = 0; draw < 64; draw++)
+        {
+                alphabet &= link_code_make(code) && code[LINK_CODE_LENGTH] == 0;
+                for (positive at = 0; at < LINK_CODE_LENGTH; at++)
+                        alphabet &= code[at] &&
+                                    string_first_of(link_code_alphabet, code[at]) != null;
+                if (!draw)
+                        memory_copy(first, code, sizeof first);
+                else
+                        differ |= memory_compare(first, code, LINK_CODE_LENGTH) != 0;
+        }
+        check("every code drawn is eight symbols of the alphabet, and they differ",
+              alphabet && differ);
+        link_code_text((p8 address_to) "abcdefgh", text);
+        check("a code is printed abcd-efgh",
+              string_equals((string_address)text, "abcd-efgh"));
+        check("and taken back as printed, in capitals with look-alikes, and "
+              "with spaces where the hyphen was",
+              link_code_clean("abcd-efgh", clean) &&
+                      string_equals((string_address)clean, "abcdefgh") &&
+                      link_code_clean("ABCD-EFGO", clean) &&
+                      string_equals((string_address)clean, "abcdefg0") &&
+                      link_code_clean("ab cd ef il", clean) &&
+                      string_equals((string_address)clean, "abcdef11") &&
+                      link_code_symbols("abcd-efgh") == 8);
+        check("sec: six symbols, the length a code had, are no code, nor nine, "
+              "nor eight with a u",
+              !link_code_clean("abc-def", clean) &&
+                      !link_code_clean("abcd-efghj", clean) &&
+                      !link_code_clean("abcd-efgu", clean));
+        check("a word is shaped as a code only as it is printed",
+              link_code_shaped("abcd-efgh") && !link_code_shaped("abc-def") &&
+                      !link_code_shaped("abcdefgh") &&
+                      !link_code_shaped("abc-defgh"));
+        check("a code typed with no hyphen, or as its two halves, is told why "
+              "it is not taken",
+              string_first_of(link_code_hint("box", joined, 4), '-') != null &&
+                      string_length(link_code_hint("box", split, 5)) > 0);
+        crypto_forget(code, sizeof code);
+        crypto_forget(first, sizeof first);
+}
+
+/*
         A code, and what keeps a member: it lets one machine in and is closed
         to every other at once; it lets in no machine after its minutes, nor
         one that is not the name it waits for; the member that came in is
@@ -11449,7 +11512,7 @@ static p8 wls_change_leave(void)
 
 static p8 wls_change_open(void)
 {
-        p8 code[LINK_CODE_LENGTH] = {'a', 'b', 'c', 'd', 'e', 'f'};
+        p8 code[LINK_CODE_LENGTH] = {'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'};
         link_pair_made mark;
 
         memory_zero(address_of mark, sizeof mark);
@@ -11489,7 +11552,7 @@ static fn groups_unreadable(void)
         struct link_group_record three[3];
         link_groups groups;
         p8 want[2 * sizeof(struct link_group_record)];
-        p8 code[LINK_CODE_LENGTH] = {'a', 'b', 'c', 'd', 'e', 'f'};
+        p8 code[LINK_CODE_LENGTH] = {'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'};
         link_pair_made mark;
 
         memory_zero(address_of mark, sizeof mark);
@@ -16202,6 +16265,7 @@ b32 main(void)
         mdns_interface_selection();
         mdns_names_one();
         mdns_hop_limit();
+        pairing_code_shape();
         pairing_codes(listener, port);
         group_revocations(listener, port);
         nearby_reload();

@@ -2107,7 +2107,7 @@ static b32 link_group_stamp(string_address address_to words, positive count)
 /*
         A code, and the machines that use it.
 
-        pair [NAME] makes six symbols, thirty bits, and waits; NAME CODE is
+        pair [NAME] makes eight symbols, forty bits, and waits; NAME CODE is
         said on the other machine. Both sides are the same group of one: the
         namespace is the name of the machine that is waiting, the secret is
         the code, and the key is what PBKDF2 makes of the two, the same slow
@@ -2117,16 +2117,29 @@ static b32 link_group_stamp(string_address address_to words, positive count)
         and is gone (nearby.c), and the two know each other by the names they
         are called, which is what `link NAME` takes after.
 
+        Why forty bits: the waiting machine greets every host of its subnet
+        (nearby.c's sweep), and a greeting is a guessing oracle for anyone on
+        the link who hears one, offline, at one PBKDF2 a guess. Thirty bits
+        were a day of one graphics card; forty are a thousand times that. A
+        password-authenticated exchange (CPace) would leave nothing to guess
+        offline at all, and is the proper end of this; it is not built.
+
         Crockford's alphabet: no u, and o, i and l read as 0 and 1, so a code
         read off one screen and typed on another survives a misread letter.
 */
 static const char link_code_alphabet[] = "0123456789abcdefghjkmnpqrstvwxyz";
-#define LINK_CODE_LENGTH 6
+#define LINK_CODE_LENGTH 8
+//      Printed as two halves and a hyphen, abcd-efgh, and that and its end
+//      is the room the text takes.
+#define LINK_CODE_HALF (LINK_CODE_LENGTH / 2)
+#define LINK_CODE_TEXT (LINK_CODE_LENGTH + 2)
 #define LINK_PAIR_MAY WATERLINK_MAY_ALL
+
+_Static_assert(5 * LINK_CODE_LENGTH <= 64, "a code's symbols come from one 64-bit draw");
 
 static p8 link_code_make(p8 address_to code)
 {
-        p32 bits;
+        p64 bits;
 
         if (system_random_fill(address_of bits, sizeof(bits), 0) < 0)
                 return false;
@@ -2139,8 +2152,8 @@ static p8 link_code_make(p8 address_to code)
 
 /*      A code as typed: capitals folded, hyphens and spaces left out, the
         look-alikes read as what they stand for. False unless it comes to
-        exactly six symbols of the alphabet, which is also how a word after a
-        machine's name is told from a command. */
+        exactly LINK_CODE_LENGTH symbols of the alphabet, which is also how a
+        word after a machine's name is told from a command. */
 static p8 link_code_clean(string_address text, p8 address_to code)
 {
         positive used = 0;
@@ -2173,13 +2186,14 @@ static fn link_fold_name(string_address name, p8 address_to into)
         into[length] = 0;
 }
 
-//      abc-def, as it is said aloud and typed.
+//      abcd-efgh, as it is said aloud and typed: LINK_CODE_TEXT bytes.
 static fn link_code_text(p8 address_to code, p8 address_to text)
 {
-        memory_copy(text, code, 3);
-        text[3] = '-';
-        memory_copy(text + 4, code + 3, 3);
-        text[7] = 0;
+        memory_copy(text, code, LINK_CODE_HALF);
+        text[LINK_CODE_HALF] = '-';
+        memory_copy(text + LINK_CODE_HALF + 1, code + LINK_CODE_HALF,
+                    LINK_CODE_LENGTH - LINK_CODE_HALF);
+        text[LINK_CODE_LENGTH + 1] = 0;
 }
 
 /*      Five minutes, or less when the environment says so, which is how a
@@ -2624,7 +2638,7 @@ static b32 link_pair_here(string_address expect)
 {
         p8 name[WATERLINK_NAME_MAX];
         p8 code[LINK_CODE_LENGTH + 1];
-        p8 said[8];
+        p8 said[LINK_CODE_TEXT];
         b32 refused;
         p8 only[WATERLINK_NAME_MAX];
         link_pair_made made;
@@ -2734,7 +2748,7 @@ static b32 link_pair_there(string_address typed_name, string_address typed)
         if (symbols != LINK_CODE_LENGTH)
                 return host_refuse("wrong code length: %s has %p symbols, and a code "
                                    "has %p, as moonwater link pair prints it: "
-                                   "abc-def; " LINK_UNSENT "\n",
+                                   "abcd-efgh; " LINK_UNSENT "\n",
                                    link_typed_shown(typed, 2 * LINK_CODE_LENGTH),
                                    (positive)symbols,
                                    (positive)LINK_CODE_LENGTH);
@@ -3444,15 +3458,15 @@ static const link_verb_desc link_verbs[] = {
     {"group",     3, ~(positive)0, LINK_DM_ARGS,   LINK_VF_CHANGE, 1, {.args = link_group_dispatch}},
 };
 
-//      The code as it is printed, abc-def: a word of six letters is as likely
-//      to be a command (whoami, reboot) as a code, and a misspelt machine
-//      would otherwise start a five minute wait.
+//      The code as it is printed, abcd-efgh: a word of eight letters is as
+//      likely to be a command (shutdown, readlink) as a code, and a misspelt
+//      machine would otherwise start a five minute wait.
 static p8 link_code_shaped(string_address word)
 {
         p8 code[LINK_CODE_LENGTH + 1];
 
-        p8 shaped = string_length(word) == LINK_CODE_LENGTH + 1 && word[3] == '-' &&
-                    link_code_clean(word, code);
+        p8 shaped = string_length(word) == LINK_CODE_LENGTH + 1 &&
+                    word[LINK_CODE_HALF] == '-' && link_code_clean(word, code);
 
         crypto_forget(code, sizeof code);
         return shaped;
@@ -3460,10 +3474,10 @@ static p8 link_code_shaped(string_address word)
 
 /*      What a refused `link WORD ...` adds when the words look like a code that
         was typed so it is not one: the code alone, where the name goes first;
-        six symbols with no hyphen, which is told from a command by its hyphen
-        (whoami, reboot); or the two halves said as two words. Only the typed
-        words are looked at, never the peers: whether a machine is known is
-        not told here. */
+        eight symbols with no hyphen, which is told from a command by its
+        hyphen (shutdown, readlink); or the two halves said as two words. Only
+        the typed words are looked at, never the peers: whether a machine is
+        known is not told here. */
 static string_address link_code_hint(string_address verb,
                                      string_address address_to arguments,
                                      positive count)
@@ -3477,15 +3491,16 @@ static string_address link_code_hint(string_address verb,
                                         "a code comes after the machine's name";
         else if (count == 4 && link_code_clean(arguments[3], code))
                 hint = (string_address) ". A code is told from a command by its "
-                                        "hyphen: abc-def";
-        else if (count == 5 && string_length(arguments[3]) == 3 &&
-                 string_length(arguments[4]) == 3)
+                                        "hyphen: abcd-efgh";
+        else if (count == 5 && string_length(arguments[3]) == LINK_CODE_HALF &&
+                 string_length(arguments[4]) == LINK_CODE_LENGTH - LINK_CODE_HALF)
         {
-                memory_copy(joined, arguments[3], 3);
-                memory_copy(joined + 3, arguments[4], 3);
+                memory_copy(joined, arguments[3], LINK_CODE_HALF);
+                memory_copy(joined + LINK_CODE_HALF, arguments[4],
+                            LINK_CODE_LENGTH - LINK_CODE_HALF);
                 joined[LINK_CODE_LENGTH] = 0;
                 if (link_code_clean((string_address)joined, code))
-                        hint = (string_address) ". A code is one word, abc-def, "
+                        hint = (string_address) ". A code is one word, abcd-efgh, "
                                                 "and not two";
         }
         crypto_forget(code, sizeof code);
