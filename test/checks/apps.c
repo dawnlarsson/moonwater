@@ -11746,6 +11746,7 @@ b32 main()
         GROUP("check_compositor_scenes_frames", check_compositor_scenes_frames());
         GROUP("check_compositor_scenes_motion", check_compositor_scenes_motion());
         GROUP("check_compositor_scenes_more", check_compositor_scenes_more());
+        GROUP("check_compositor_scenes_fullscreen", check_compositor_scenes_fullscreen());
         GROUP("check_screen_numbers", check_screen_numbers());
         GROUP("check_no_tab", check_no_tab());
         GROUP("check_identify_numbers", check_identify_numbers());

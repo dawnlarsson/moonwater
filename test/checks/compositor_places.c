@@ -1472,3 +1472,65 @@ static void check_compositor_scenes_more(void)
         compositor.drag = COMPOSITOR_NONE;
     }
 }
+
+/*
+        A fullscreen window is the Scene's it was made fullscreen from. Made fullscreen from Scene 1 (the key, the menu and its own ask
+        all come to compositor_space_enter_fullscreen), its Space is Scene 1's; its Space is not active while Scene 1 or Scene 2 is
+        shown, so its own ask to leave fullscreen is refused there (d0f02987a) and it keeps its Space; out of fullscreen it is Scene 1's.
+        A window that opens fullscreen has no Space yet (compositor_take_first leaves it none and compositor_first_put places it
+        fullscreen): it is the Scene's shown, Scene 2's while Scene 2 is, its Space after Scene 2, and out of fullscreen it goes back
+        to Scene 2, not to Scene 1.
+*/
+static void check_compositor_scenes_fullscreen(void)
+{
+    unsigned int one, two, fs;
+
+    if (!layout_table_map(512))
+    {
+        check("scenes fullscreen: the table is mapped", false);
+        return;
+    }
+    layout_setup(512, 1);
+    compositor.table->motion = 1;
+    compositor.outputs = 1;
+    compositor.screen[0][0] = 0, compositor.screen[0][1] = 0, compositor.screen[0][2] = 512, compositor.screen[0][3] = 512;
+    compositor_spaces_ensure();
+    one = compositor_space_first_desktop(0);
+    two = compositor_space_add_id(0, 0);
+    for (int row = 1; row <= 4; row++)
+    {
+        layout_show(row, 40 * row, 100, 120, 80);
+        // layout_show's rows have no tab; these are ordinary windows, which have.
+        compositor.asks[row] = 0, compositor_popup_parent[row] = -1, compositor_owner[row] = 0;
+    }
+    compositor.showing[4] = 0; // row 4 opens later
+    compositor_space_assign_new(1, 0), compositor_space_assign_new(2, 0);
+    compositor.row_space[3] = two;
+
+    compositor.fullscreen[2] = 1, compositor_space_enter_fullscreen(2, 0);
+    fs = compositor.row_space[2];
+    check("scenes fullscreen: a window made fullscreen from Scene 1 is Scene 1's, and its Space is shown",
+          compositor_space_find(fs) && compositor_space_find(fs)->kind == COMPOSITOR_SPACE_FULLSCREEN &&
+              compositor_space_find(fs)->return_id == one && compositor.spaces.active[0] == fs);
+    compositor_space_activate(0, one);
+    check("scenes fullscreen: on Scene 1 its Space is not active, so its own ask to leave fullscreen is refused, and it keeps its Space",
+          !compositor_space_row_active(2) && compositor.fullscreen[2] && compositor.row_space[2] == fs);
+    compositor_space_activate(0, two);
+    check("scenes fullscreen: on Scene 2 it is neither moved to Scene 1 nor out of its Space",
+          compositor.fullscreen[2] && compositor.row_space[2] == fs && compositor_space_find(fs) != 0);
+    compositor_space_activate(0, fs);
+    compositor.fullscreen[2] = 0, compositor_space_exit_fullscreen(2, 0);
+    check("scenes fullscreen: out of fullscreen it is a window of Scene 1, and its Space is gone",
+          compositor.row_space[2] == one && !compositor_space_find(fs) && compositor.spaces.active[0] == one);
+
+    compositor_space_activate(0, two);
+    compositor.showing[4] = 1, compositor.row_space[4] = 0;
+    compositor.fullscreen[4] = 1, compositor_space_enter_fullscreen(4, 0);
+    fs = compositor.row_space[4];
+    check("scenes fullscreen: a window that opens fullscreen while Scene 2 is shown is Scene 2's, its Space after Scene 2",
+          compositor_space_find(fs) && compositor_space_find(fs)->return_id == two &&
+              compositor_space_index_of(fs) == compositor_space_index_of(two) + 1);
+    compositor_space_activate(0, two);
+    compositor.fullscreen[4] = 0, compositor_space_exit_fullscreen(4, 0);
+    check("scenes fullscreen: out of fullscreen it goes back to Scene 2, not to Scene 1", compositor.row_space[4] == two);
+}
