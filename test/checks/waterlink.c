@@ -14799,7 +14799,7 @@ static fn group_carried(void)
                 words[0] = (string_address)typed;
                 check("the tight tier refuses a key on the command line",
                       link_group_add(words, 1) != 0 && !wls_group_record("lab", address_of record));
-                (void)link_group_store("lab", key, LINK_GROUP_MAY, address_of word[0], null);
+                (void)link_group_store("lab", key, LINK_GROUP_MAY, address_of word[0], null, null);
                 link_group_carry("lab", key, LINK_GROUP_MAY);
         }
         //      A word of the line, as argv is: writable, since a key text taken from the line is wiped where it was given.
@@ -14833,12 +14833,12 @@ static fn group_carried(void)
         //      A record with another key (the image was written again) takes
         //      the image's; one with the same key is left as it is.
         memory_fill(held, 0x3e, sizeof held);
-        (void)link_group_store("lab", held, 0x1, address_of word[0], null);
+        (void)link_group_store("lab", held, 0x1, address_of word[0], null, null);
         link_group_restore();
         check("a group the file has with another key takes the image's key and grants",
               wls_group_record("lab", address_of record) && !memory_compare(record.key, key, 32) &&
                   record.may == may);
-        (void)link_group_store("lab", key, 0x4, address_of word[0], null);
+        (void)link_group_store("lab", key, 0x4, address_of word[0], null, null);
         link_group_restore();
         check("and one with the same key is left as it is, grants and all",
               wls_group_record("lab", address_of record) && record.may == 0x4);
