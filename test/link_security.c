@@ -255,6 +255,85 @@ static p8 security_record(p8 address_to key, struct waterlink_peer address_to in
         return peer != null;
 }
 
+/*
+        A greeting moves the record of a member its group paired to where it
+        came from. Over Bluetooth, back through a relay and off the modem that
+        is no place a network has, and it was written into the record all the
+        same.
+*/
+static fn security_greeting_place(void)
+{
+        p8 group_key[32];
+        p8 member[32];
+        p8 offered[WATERLINK_NAME_MAX];
+        p8 network[16];
+        p8 bluetooth[16];
+        p8 relayed[16];
+        p8 nowhere[16];
+        p16 relayed_port;
+        p8 replaced;
+        p8 accepted = false;
+        positive old = 0;
+        struct waterlink_peer record;
+        static const p8 device[6] = {0x66, 0x55, 0x44, 0x33, 0x22, 0x11};
+
+        if (system_random_fill(group_key, 32, 0) < 0 || system_random_fill(member, 32, 0) < 0 ||
+            link_group_store((string_address) "seclab", group_key, WATERLINK_MAY_FILES, address_of replaced,
+                             null, null) != 0)
+        {
+                security_check("greeting: a group in the scratch home's groups file", false);
+                return;
+        }
+        //      The listener's copy of the groups, with no socket opened for it.
+        memory_zero(address_of link_nearby, sizeof link_nearby);
+        link_nearby.lan.socket = -1;
+        if (link_groups_read(address_of link_nearby.groups, address_of old) < 0 ||
+            link_nearby.groups.count != 1)
+        {
+                security_check("greeting: the group read back", false);
+                return;
+        }
+        waterlink_group_keys_from(link_nearby.keys, link_nearby.groups.record[0].key,
+                                  link_nearby.groups.record[0].namespace);
+        security_place(network, 21);
+        link_bluetooth_place_make(bluetooth, device);
+        link_relay_place(3, relayed, address_of relayed_port);
+        memory_zero(nowhere, sizeof nowhere);
+
+        memory_zero(offered, sizeof offered);
+        string_copy_bounded((string_address)offered, "secmember", sizeof offered);
+        (void)link_pair_keep(0, member, offered, 1000, network, 22348, address_of accepted);
+        security_check("greeting: a member's greeting from a network address keeps it there",
+                       accepted && security_record(member, address_of record) &&
+                               link_place_same(record.address, record.port, network, 22348) &&
+                               record.seen == 1000);
+
+        (void)link_pair_keep(0, member, offered, 1001, bluetooth, LINK_BLUETOOTH_CHANNEL, address_of accepted);
+        security_check("greeting: one that came on Bluetooth leaves the record's place a network's",
+                       accepted && security_record(member, address_of record) &&
+                               link_place_same(record.address, record.port, network, 22348));
+        security_check("greeting: and is stamped, so it is not taken twice", record.seen == 1001);
+
+        (void)link_pair_keep(0, member, offered, 1002, relayed, relayed_port, address_of accepted);
+        security_check("greeting: one that came back through a relay leaves it too",
+                       accepted && security_record(member, address_of record) &&
+                               link_place_same(record.address, record.port, network, 22348) &&
+                               record.seen == 1002);
+
+        (void)link_pair_keep(0, member, offered, 1003, nowhere, 0, address_of accepted);
+        security_check("greeting: and one off the modem, which has no place",
+                       accepted && security_record(member, address_of record) &&
+                               link_place_same(record.address, record.port, network, 22348) &&
+                               record.seen == 1003);
+
+        security_place(network, 22);
+        (void)link_pair_keep(0, member, offered, 1004, network, 22348, address_of accepted);
+        security_check("greeting: a later one from another network address still moves it",
+                       accepted && security_record(member, address_of record) &&
+                               link_place_same(record.address, record.port, network, 22348));
+        crypto_forget(group_key, sizeof group_key);
+}
+
 b32 main(void)
 {
         if (!security_scratch_home())
@@ -267,6 +346,7 @@ b32 main(void)
         }
         security_carrier();
         security_cookie();
+        security_greeting_place();
         string_format(security_failed ? log_error : log, "link_security: %p of %p rows hold\n",
                       security_rows - security_failed, security_rows);
         log_flush();

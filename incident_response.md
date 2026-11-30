@@ -41,6 +41,26 @@ Times are UTC unless a `+02:00` follows. Commit times are the author dates in
 
 ## Log
 
+### MW-2026-223: a greeting that came on Bluetooth, through a relay or off the modem wrote no network's place into a member's record
+
+| | |
+|---|---|
+| Status | Fixed, 2026-11-30, the commit that adds this entry (`git log -S 'MW-2026-223' -- incident_response.md`) |
+| Class | CWE-20 (a place written to a record with no check that it is one a network has) |
+| Attacker | a holder of a group's secret (a member, or whoever has a stick of the group), who greets over RFCOMM, back through a relay it is, or over the audio modem, naming any member's key: a greeting proves the group's secret and not the key it names |
+| Reachable | `link_pair_keep` (src/waterlink/nearby.c), the move of a record the group paired |
+| Tests that fail without it | `test/link_security.py`: three of the `greeting:` rows |
+
+**What it was.** `link_pair_keep` moved the record of a member its group paired to wherever the greeting came from.
+`link_place_learn` and `link_peer_moved` refuse a place of Bluetooth's (bluetooth.c: "never kept in a machine's record") and
+a relay's stand-in; this one did not, and with the Bluetooth carrier and the relay (both 2026-11-30) a greeting comes from
+either, as it always could from the modem's nowhere (`::`, port 0). The record's one address was then no address: the
+direct route dialled a place nothing is sent to, and a relay asked for the member refused it, until the member greeted
+again over a network. No key is involved: every session still proves the member's own.
+
+**The fix.** The record moves only to an address `link_address_unicast` takes (0100::/64 and `::` are not); the greeting is
+stamped all the same, so it is not taken twice.
+
 ### MW-2026-222: a stream connection anybody opened from a peer's address and port was sent that peer's session
 
 | | |
