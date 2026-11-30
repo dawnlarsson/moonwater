@@ -752,6 +752,22 @@ static struct
         int drawn; // the buffer holds the menu's picture
 } compositor_menu;
 
+// The line round the menu's frame, a pixel at 100 percent: drawn outside its rectangle (compositor_outline), as a window's is.
+static int compositor_moon_menu_line(void) { return compositor.scale / 100 > 0 ? compositor.scale / 100 : 1; }
+
+/*
+        The menu as it is drawn, its rectangle and the line round it, damaged: when it opens, and before it is put away, so what is under
+        all of it is drawn again. Its rectangle alone left the line on the desktop where the menu had been, and parts of it drawn by other
+        damage (the pointer passing, a hover) stayed there until something else drew over them.
+*/
+static void compositor_moon_menu_damage(void)
+{
+        int rect[4], line = compositor_moon_menu_line();
+
+        if (taskbar_menu_rect(rect))
+                compositor_damage(rect[0] - line, rect[1] - line, rect[2] + 2 * line, rect[3] + 2 * line);
+}
+
 static unsigned int compositor_moon_menu_frame(struct compositor_frame *frame)
 {
         struct taskbar_view view;
@@ -783,7 +799,7 @@ static unsigned int compositor_moon_menu_frame(struct compositor_frame *frame)
         memory_zero(frame, sizeof(*frame));
         frame->x = rect[0], frame->y = rect[1], frame->width = rect[2], frame->height = rect[3];
         frame->scale = compositor.scale, frame->pixels = compositor_menu.pixels, frame->pitch = pitch;
-        frame->radius = 8 * compositor.scale / 100, frame->line = compositor.scale / 100 > 0 ? compositor.scale / 100 : 1;
+        frame->radius = 8 * compositor.scale / 100, frame->line = compositor_moon_menu_line();
         frame->edge = window_mix(compositor_tab_target(0) & 0xffffffu, window_contrast(compositor_tab_target(0)) & 0xffffffu, 48), frame->slot = -5;
         return 1;
 }

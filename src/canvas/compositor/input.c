@@ -2193,12 +2193,12 @@ static void compositor_menu_close(void)
 
         if (!taskbar_menu_rect(rect))
                 return;
-        taskbar_menu_shut(), compositor_damage(rect[0], rect[1], rect[2], rect[3]);
+        compositor_moon_menu_damage(), taskbar_menu_shut();
 }
 
 static void compositor_menu_open(int x, int y)
 {
-        int slot = TASKBAR_HIT_NONE, band = compositor_slot_band(x, y, 1, &slot), rect[4];
+        int slot = TASKBAR_HIT_NONE, band = compositor_slot_band(x, y, 1, &slot);
         struct taskbar_view view;
 
         compositor_menu_close();
@@ -2206,7 +2206,7 @@ static void compositor_menu_open(int x, int y)
                 return;
         compositor.band_at = band, view = compositor_band_view(), compositor_menu.band = band, compositor_menu.drawn = 0;
         if (slot == TASKBAR_LAUNCHER ? taskbar_menu_open(&view) : taskbar_tab_menu_open(&view, slot))
-                taskbar_menu_rect(rect), compositor_damage(rect[0], rect[1], rect[2], rect[3]);
+                compositor_moon_menu_damage();
         compositor.band_at = 0;
 }
 
@@ -2218,7 +2218,7 @@ static void compositor_desk_menu_open(int x, int y)
 {
         unsigned int count;
         const int (*screens)[4] = compositor_screens(&count);
-        int screen = compositor_screen_at(screens, count, x, y), rect[4];
+        int screen = compositor_screen_at(screens, count, x, y);
         struct taskbar_view view;
 
         compositor_menu_close();
@@ -2227,7 +2227,7 @@ static void compositor_desk_menu_open(int x, int y)
         compositor.band_at = screen < compositor_bands() ? screen : 0, view = compositor_band_view();
         compositor_menu.band = compositor.band_at, compositor_menu.drawn = 0, compositor_desk_screen = screen;
         if (taskbar_desk_menu_open(&view, x, y, screens[screen], compositor.touching))
-                taskbar_menu_rect(rect), compositor_damage(rect[0], rect[1], rect[2], rect[3]);
+                compositor_moon_menu_damage();
         compositor.band_at = 0;
 }
 

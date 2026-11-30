@@ -1406,7 +1406,7 @@ static void compositor_wall_edit(int screen, int how)
                 screen = 0;
         compositor_spaces_ensure();
         compositor_scenes_close();
-        taskbar_menu_shut();
+        compositor_moon_menu_damage(), taskbar_menu_shut();
         if (compositor_wall_editor.open && compositor_wall_editor.screen != screen)
                 compositor_wall_editor_damage();
         if (!compositor_wall_editor.open)

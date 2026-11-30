@@ -2416,11 +2416,28 @@ static void desk_menu_key(unsigned int code)
     compositor_key(0, code, 1, 0), compositor_key(0, code, 0, 0);
 }
 
+// Whether the damage holds every pixel of the screen in x, y, width, height.
+static b32 desk_menu_damaged(int x, int y, int width, int height)
+{
+    for (int py = y; py < y + height; py++)
+        for (int px = x; px < x + width; px++)
+        {
+            b32 in = 0;
+
+            for (unsigned int at = 0; at < compositor.damages && !in; at++)
+                in = px >= compositor.damage[at][0] && px < compositor.damage[at][2] && py >= compositor.damage[at][1] && py < compositor.damage[at][3];
+            if (!in && px >= 0 && py >= 0 && px < compositor.width && py < compositor.height)
+                return 0;
+        }
+    return 1;
+}
+
 static void check_desk_menu(void)
 {
     static unsigned int screen[GLASS_SIDE * GLASS_SIDE];
-    int rect[4], mouse_h = 0, row[4];
-    b32 opened, placed, turned, outside, escaped, keyed, pressed, mirrored, started, touched, padded;
+    int rect[4], mouse_h = 0, row[4], drawn[4] = {0};
+    b32 opened, placed, turned, outside, escaped, keyed, pressed, mirrored, started, touched, padded, open_damaged, gone_damaged;
+    struct compositor_frame frame;
 
     compositor_zero();
     compositor.focus = compositor.hover = compositor.grab = compositor.drag = COMPOSITOR_NONE;
@@ -2440,16 +2457,24 @@ static void check_desk_menu(void)
     compositor_wall_starts = 0;
     memory_zero(&ui_kit.shown, sizeof(ui_kit.shown)), memory_zero(&ui_kit.to, sizeof(ui_kit.to)), ui_kit.made = 0;
 
+    compositor.damages = 0;
     desk_menu_right(40, 40);
     opened = desk_menu_rect(rect) && taskbar_menu.menu.items[0].id == TASKBAR_MENU_WALLPAPER && (taskbar_menu.menu.items[0].flags & UI_MENU_ICON) &&
              taskbar_menu.menu.items[0].icon == UI_ICON_BRUSH && string_equals((string_address)taskbar_menu.menu.items[0].label, "Change wallpaper") &&
              (taskbar_menu.menu.items[1].flags & UI_MENU_SEPARATOR) && taskbar_menu.menu.items[2].id == TASKBAR_MENU_SETTINGS && !taskbar_menu.menu.touch;
     placed = opened && rect[0] == 40 && rect[1] == 40 && rect[2] < GLASS_SIDE - 40;
     mouse_h = opened ? rect[3] : 0;
+    // What it draws is its frame's outline (compositor_outline): its rectangle and the line round it, outside it. Its opening damages all
+    // of that, and so does its going, or the line is left on the wallpaper where it was.
+    if (opened && compositor_moon_menu_frame(&frame))
+        compositor_outline(&frame, &drawn[0], &drawn[1], &drawn[2], &drawn[3]);
+    open_damaged = drawn[2] > rect[2] && drawn[3] > rect[3] && desk_menu_damaged(drawn[0], drawn[1], drawn[2], drawn[3]);
+    compositor.damages = 0;
     // A press off it puts it away and is no more than that.
     compositor.pointer_x = 200, compositor.pointer_y = 200;
     compositor_button(COMPOSITOR_BTN_LEFT, 1), compositor_button(COMPOSITOR_BTN_LEFT, 0);
     outside = opened && !taskbar_menu.open;
+    gone_damaged = outside && drawn[2] > 0 && desk_menu_damaged(drawn[0], drawn[1], drawn[2], drawn[3]);
     // At the second screen's foot and end it is turned back over the hand: above it, and before it.
     desk_menu_right(2 * GLASS_SIDE - 10, GLASS_SIDE - 10);
     turned = desk_menu_rect(rect) && rect[0] + rect[2] == 2 * GLASS_SIDE - 10 && rect[1] + rect[3] == GLASS_SIDE - 10 && rect[0] >= GLASS_SIDE;
@@ -2505,6 +2530,8 @@ static void check_desk_menu(void)
     check("desktop menu: a right press on the bare desktop opens it, Change wallpaper with the kit's brush, then Settings", opened);
     check("desktop menu: its top left is at the hand", placed);
     check("desktop menu: a press off it puts it away", outside);
+    check("desktop menu: its opening and its going damage all it draws, the line round its rectangle too, so none of it is left on the wallpaper",
+          open_damaged && gone_damaged);
     check("desktop menu: at a screen's foot and end it is turned back over the hand, above it and before it", turned);
     check("desktop menu: Escape puts it away", escaped);
     check("desktop menu: Down and Enter choose Change wallpaper, the editor on the Scene of the screen under the hand", keyed);
