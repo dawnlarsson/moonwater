@@ -765,6 +765,8 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =Output device (name, or default)	d73c	Output device (name, or default)
 =Pair a machine	b39b	Pair a machine
 =Paths	263f	Paths
+=Pin the on-screen keyboard	3ac0	Pin the on-screen keyboard
+=Pinned, it stays up until its X closes it	54e9	Pinned, it stays up until its X closes it
 =Plain Text	2bbe	Plain Text
 =Pointer	4dca	Pointer
 =Pointer squeeze (percent, or default)	bbee	Pointer squeeze (percent, or default)

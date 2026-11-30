@@ -45,6 +45,7 @@
 # machine-made 2026-11-30 (the timed switches of Settings, each now a switch and its number), not yet read by a person: =Slow keys =Slow keys delay (ms, or default) =Bounce keys =Bounce keys delay (ms, or default) =Dwell click =Dwell click delay (ms, or default) =Key repeat =Key repeat rate (per second, or default) =Taskbar moon spin =Taskbar moon turn time (seconds a turn, or default) =Charge limit =Charge limit level (percent, or default) =Time limit =Time limit duration (minutes, or default) =A held key types again and again =How many times a second a held key repeats
 # machine-made 2026-11-25 (the glass terminal), not yet read by a person: =Glass terminal
 # machine-made 2026-11-30 (the unit words of the sliders and of a field's number, the words a verb says as a value (any, ready), the Desktop jingles label and Wi-Fi's note when it is switched off), not yet read by a person: =Desktop jingles =any =lines =minutes =ms =pixels =px =ready =seconds =wifi: switched off (moonwater wifi on)
+# machine-made 2026-11-30 (the on-screen keyboard's pin), not yet read by a person: =Pin the on-screen keyboard =Pinned, it stays up until its X closes it
 @language it
 @name Italiano
 @translated machine
@@ -812,6 +813,8 @@ wallpaper_unsynced	da83	Impossibile scaricare gli sfondi selezionati
 =Output device (name, or default)	d73c	Dispositivo di uscita (nome o default)
 =Pair a machine	b39b	Abbina una macchina
 =Paths	263f	Percorsi
+=Pin the on-screen keyboard	3ac0	Blocca la tastiera a schermo
+=Pinned, it stays up until its X closes it	54e9	Bloccata, resta visibile finché la sua X non la chiude
 =Plain Text	2bbe	Testo semplice
 =Pointer	4dca	Puntatore
 =Pointer squeeze (percent, or default)	bbee	Schiacciamento del puntatore (percentuale, o predefinito)

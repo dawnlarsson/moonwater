@@ -2475,10 +2475,13 @@ static bool taskbar_pin_put(struct taskbar_pin *pin, positive *used, const char 
         return true;
 }
 
+/* A window of the app is up. The keyboard on the screen put away is none: its program stays up with its window minimized and no tab,
+   so its pin stands in for it there, and a start of it (the pin's, the launcher's) turns until it is up. */
 static bool taskbar_app_showing(const char *key, const char *id)
 {
         for (int row = 0; row < COMPOSITOR_ROWS; row++)
-                if (compositor.showing[row] && (ui_apps_same(compositor.app_id[row], key) || ui_apps_same(compositor.app_id[row], id)))
+                if (compositor.showing[row] && (ui_apps_same(compositor.app_id[row], key) || ui_apps_same(compositor.app_id[row], id)) &&
+                    !((compositor.asks[row] & WINDOW_KEYBOARD) && (compositor.state[row] & WINDOW_MINIMIZED)))
                         return true;
         return false;
 }

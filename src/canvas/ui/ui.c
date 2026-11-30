@@ -20424,7 +20424,7 @@ static int ui_icon_of(const char *app_id)
         static const struct { const char *name; int which; } known[] = {
                 {"settings", UI_ICON_SETTINGS}, {"files", UI_ICON_FILES}, {"terminal", UI_ICON_TERMINAL}, {"editor", UI_ICON_EDITOR},
                 {"mixer", UI_ICON_MIXER}, {"mixer-quick", UI_ICON_MIXER}, {"launcher", UI_ICON_APPS}, {"klog", UI_ICON_NOTE},
-                {"notices", UI_ICON_NOTE}, {"gallery", UI_ICON_WINDOW}, {"software", UI_ICON_APPS},
+                {"notices", UI_ICON_NOTE}, {"gallery", UI_ICON_WINDOW}, {"software", UI_ICON_APPS}, {"osk", UI_ICON_KEYBOARD},
         };
         for (unsigned int at = 0; app_id && at < sizeof(known) / sizeof(known[0]); at++)
                 if (string_equals((string_address)app_id, (string_address)known[at].name))
@@ -20864,6 +20864,9 @@ static const struct ui_kit_program
 #endif
 #if MOONWATER_UI_SOFTWARE
         {"Software", "software apps store install packages flatpak pacman apt dnf apk", "/software", 0},
+#endif
+#if MOONWATER_UI_KEYBOARD // the keyboard on the screen, up by hand (osk.c: a start asks the one the desktop keeps up)
+        {"Keyboard", "keyboard on-screen onscreen osk touch typing", "/osk", 0},
 #endif
 #if MOONWATER_UI_INSTALLER // last, and listed only where the launcher offers it
         {"Install Moonwater", "install installer disk drive", "/installer", 0},

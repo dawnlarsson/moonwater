@@ -2047,6 +2047,9 @@ static b32 compositor_osk_is(int row)
         return osk != 0 && pid == osk && windows_owner_ok(&windows_owner_held[row], osk);
 }
 
+static void compositor_osk_ask(void);  // the keyboard asked up by a person (below, with the keyboard)
+static void compositor_osk_away(void); // put away by one
+
 static void compositor_identity_take(int row)
 {
         struct windows *table = compositor.table;
@@ -2113,7 +2116,11 @@ static void compositor_take_first(int row, unsigned int width, unsigned int heig
                 compositor_focus(row);
         compositor_land(row);
         compositor_tabs_changed();
-        if (compositor.asks[row] & WINDOW_KEYBOARD)
+        // A keyboard a person started (MOONWATER_ASKED: the launcher's Keyboard, a pin of it, osk typed) comes up at once, as one asked
+        // for; the desktop's own start (osk -k, which says no ask) waits for a field.
+        if ((compositor.asks[row] & WINDOW_KEYBOARD) && asked)
+                compositor_osk_ask();
+        else if (compositor.asks[row] & WINDOW_KEYBOARD)
                 compositor_osk_sync();
 }
 
@@ -2160,6 +2167,13 @@ static void compositor_close_request(int row)
                 compositor_put_away(row);
                 return;
         }
+        // The keyboard's close of its own row is its X: put away as by hand, pinned or not (compositor_osk_away).
+        if (want == row && (compositor.asks[row] & WINDOW_KEYBOARD) && compositor.showing[row] &&
+            windows_owner_ok(&windows_owner_held[row], __atomic_load_n(&table->pid[row], __ATOMIC_ACQUIRE)))
+        {
+                compositor_osk_away();
+                return;
+        }
         if (want == row || want >= (int)compositor_rows_in_use || !compositor.showing[want] || !compositor.showing[row] || !compositor.app_id[row][0])
                 return;
         if (!windows_owner_ok(&windows_owner_held[row], __atomic_load_n(&table->pid[row], __ATOMIC_ACQUIRE)) ||
@@ -2204,7 +2218,10 @@ static void compositor_take(int row)
         if (compositor.showing[row] && lift != compositor.lifted[row])
         {
                 compositor.lifted[row] = lift;
-                if (compositor_space_row_active(row))
+                // The keyboard's row lifted is the keyboard asked up by a person (a start of osk by hand, osk.c osk_ask_up).
+                if (compositor.asks[row] & WINDOW_KEYBOARD)
+                        compositor_osk_ask();
+                else if (compositor_space_row_active(row))
                         compositor_reveal(row);
         }
         if (compositor.showing[row] && moved != compositor.moved[row])
@@ -3338,6 +3355,10 @@ static void compositor_spaces_on_outputs_changed(const char (*was_names)[WINDOWS
 #define COMPOSITOR_OSK_OFF 1
 #define COMPOSITOR_OSK_ON 2
 
+// The keyboard's pin (keyboard onscreen pin, /root/keyboard.onscreen.pin), and whether the pinned keyboard is up and held so: it is held
+// from when it comes up (a field, an ask, the pin turned on, its window at a start while pinned) until it is put away by hand.
+static unsigned char compositor_osk_pin, compositor_osk_pin_up;
+
 static int compositor_osk_row(void)
 {
         for (unsigned int row = 0; row < compositor_rows_in_use; row++)
@@ -3432,6 +3453,10 @@ static void compositor_osk_sync(void)
         // into all the same), until it is put away, as Steam's keyboard is on Steam+X.
         if (kb >= 0 && compositor.osk_asked)
                 want = 1;
+        // Pinned: up as it is for any of those, and then held up when the field lets the keys go, whatever has them, until it is put
+        // away (its X, the chord, the tray's cell: compositor_osk_away).
+        if (kb >= 0 && compositor_osk_pin && (want || compositor_osk_pin_up))
+                want = 1, compositor_osk_pin_up = 1;
         for (unsigned int row = 0; row < compositor_rows_in_use; row++)
                 if ((compositor.osk_pan[row] || compositor.osk_height[row]) && (!want || (int)row != focus))
                         compositor_osk_unpan((int)row);
@@ -3466,38 +3491,68 @@ static void compositor_osk_sync(void)
         table->osk_start = compositor.osk_setting == COMPOSITOR_OSK_ON ||
                            (compositor.osk_setting == COMPOSITOR_OSK_AUTO && (compositor_input_has(1) || !kb_plugged));
         purpose = field ? compositor.text_purpose[focus] : 0;
-        if (table->osk_purpose != purpose && kb >= 0)
+        if ((table->osk_purpose != purpose || table->osk_pin != compositor_osk_pin) && kb >= 0)
                 rows_add(&compositor.woken, kb);
-        table->osk_purpose = purpose;
+        table->osk_purpose = purpose, table->osk_pin = compositor_osk_pin;
         table->osk_caret = field && compositor.caret[focus] > 0 ? (unsigned int)compositor.caret[focus] : 0;
 }
 
-static void compositor_osk_turned(void)
+/*
+        The keyboard on the screen put away by a person: its X (a close of its own row), Super+Ctrl+O, a controller's top face button
+        (access.c), the tray's cell. It stays away from the field it was on until the keys leave it, as a keyboard put away by hand
+        always did; a pinned one too, until a field or an ask brings it up again.
+*/
+static void compositor_osk_away(void)
 {
         compositor.osk_turned = 1, compositor.osk_turn_blur = 0, compositor.osk_turn_focus = compositor.focus, compositor.osk_asked = 0;
+        compositor_osk_pin_up = 0;
         compositor_osk_sync();
 }
 
+// Asked up by a person (the chord, the tray's cell, a start of osk by hand): up whatever has the keys until it is put away.
+static void compositor_osk_ask(void)
+{
+        compositor.osk_asked = 1, compositor.osk_turned = 0;
+        compositor_osk_sync();
+}
+
+// A screen turned (compositor_space_retake): the keyboard is put away as by hand, but a pinned one that is up keeps its place, and sizes
+// itself to the turned output (it is woken, osk.c).
+static void compositor_osk_turned(void)
+{
+        if (compositor_osk_pin && compositor.osk_shown)
+                compositor_osk_sync();
+        else
+                compositor_osk_away();
+}
+
 /*
-        The keyboard on the screen asked for, or put away, by a person: Super+Ctrl+O, or a controller's top face button (access.c).
-        Asked for, it is up whatever has the keys until it is asked away; put away, it stays away from the field it was on until
-        the keys leave it (compositor_osk_turned), as a keyboard put away by hand always did.
+        The keyboard on the screen asked for, or put away, by a person: Super+Ctrl+O, a controller's top face button (access.c), the
+        tray's cell. Asked for, it is up whatever has the keys until it is asked away; put away, it stays away from the field it was on
+        until the keys leave it (compositor_osk_away).
 */
 static void compositor_osk_toggle(void)
 {
         if (compositor.osk_shown)
-                compositor_osk_turned();
+                compositor_osk_away();
         else
-                compositor.osk_asked = 1, compositor.osk_turned = 0, compositor_osk_sync();
+                compositor_osk_ask();
 }
 
 static void compositor_osk_setting_read(void)
 {
         char word[16];
+        unsigned char pin;
 
         compositor_word(SETTING_ONSCREEN_PATH, word, sizeof(word));
         compositor.osk_setting = string_equals((string_address)word, (string_address) "off") ? COMPOSITOR_OSK_OFF
                                  : string_equals((string_address)word, (string_address) "on") ? COMPOSITOR_OSK_ON : COMPOSITOR_OSK_AUTO;
+        // The pin turned on (or read on at the start) brings the keyboard up, now or with its window; turned off, the field decides again.
+        compositor_word(SETTING_ONSCREEN_PIN_PATH, word, sizeof(word));
+        pin = string_equals((string_address)word, (string_address) "on");
+        if (pin && !compositor_osk_pin)
+                compositor_osk_pin_up = 1;
+        compositor_osk_pin = pin;
         compositor_osk_sync();
 }
 
