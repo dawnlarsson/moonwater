@@ -547,6 +547,15 @@ static fn link_routes_failed_say(string_address name, struct link_route address_
 
                 if (!why || why == LINK_WHY_WORKED)
                         continue;
+                if (kind == LINK_ROUTE_RELAY && why != LINK_WHY_NONE_KNOWN && why != LINK_WHY_BACKOFF &&
+                    why != LINK_WHY_OFF)
+                {
+                        string_format(log_error, host_label "%s: route relay: %s: asked through %s\n", name,
+                                      link_why_tags[why < LINK_WHYS ? why : 1],
+                                      link_relay_said[0] ? (string_address)link_relay_said
+                                                         : (string_address) "no machine");
+                        continue;
+                }
                 if (why == LINK_WHY_NO_ANSWER && before > from)
                         why = route->why[kind] = link_route_heard(probes, from, before,
                                                                   address_of subnets,
@@ -584,11 +593,17 @@ static fn link_routes_failed_say(string_address name, struct link_route address_
                                       name, route_name, (string_address)list);
                         break;
                 case LINK_WHY_NONE_KNOWN:
-                        string_format(log_error, host_label "%s: route %s: NONE-KNOWN: not "
-                                                            "tried: no address of %s's is known but "
-                                                            "its record's (the listener keeps each "
-                                                            "one %s is heard at)\n",
-                                      name, route_name, name, name);
+                        if (kind == LINK_ROUTE_RELAY)
+                                string_format(log_error, host_label "%s: route relay: NONE-KNOWN: not "
+                                                                    "tried: no other machine is linked "
+                                                                    "here to ask\n",
+                                              name);
+                        else
+                                string_format(log_error, host_label "%s: route %s: NONE-KNOWN: not "
+                                                                    "tried: no address of %s's is known but "
+                                                                    "its record's (the listener keeps each "
+                                                                    "one %s is heard at)\n",
+                                              name, route_name, name, name);
                         break;
                 case LINK_WHY_BACKOFF:
                         string_format(log_error, host_label "%s: route %s: BACKOFF: not tried: "
