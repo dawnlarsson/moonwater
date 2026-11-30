@@ -418,6 +418,7 @@ static const string_address link_words[] = {
     "on",   "off",   "key",   "serve", "port", "pair", "add",  "remove",
     "purge", "allow", "deny",  "group", "leave", "push", "pull", "log",  "shell",
     "run",  "help",  "transport", "modem", "cancel", "doctor", "paths", "pad", "allow-all", "deny-all",
+    "bluetooth",
     //  The network's, which were the link's once: `link discovery` is
     //  `network discovery` now, and neither word is a machine's to take.
     "discovery", "network",
@@ -943,6 +944,10 @@ static positive link_places_oldest(link_places address_to places)
         return oldest;
 }
 
+//      Bluetooth's places (bluetooth.c): a machine's are kept in link.bluetooth by its key, and never here or in its record.
+static p8 link_bluetooth_place(p8 address_to address);
+static fn link_bluetooth_place_text(p8 address_to address, p16 port, p8 address_to text);
+
 static p8 link_place_same(const p8 address_to a, p16 a_port,
                           const p8 address_to b, p16 b_port)
 {
@@ -962,8 +967,10 @@ static fn link_place_learn(p8 address_to key, p8 address_to address, p16 port)
         positive mine = 0;
         p32 now = (p32)(system_clock_ns(0) / 1000000000ull);
 
-        //      A relay's stand-in address (Relay, below) is no place.
-        if (!link_address_unicast(address) || link_address_relayed(address))
+        //      A relay's stand-in address (Relay, below) is no place, nor is one of
+        //      Bluetooth's (bluetooth.c).
+        if (!link_address_unicast(address) || link_address_relayed(address) ||
+            link_bluetooth_place(address))
                 return;
         link_places_load(address_of places);
         for (at = 0; at < places.count; at++)
@@ -1203,6 +1210,11 @@ static fn link_place_text(p8 address_to address, p16 port, p8 address_to text)
 {
         positive used = 0;
 
+        if (link_bluetooth_place(address))
+        {
+                link_bluetooth_place_text(address, port, text);
+                return;
+        }
         if (link_address_mapped(address))
                 used = host_into(text, network_load_32(address + 12));
         else
@@ -2579,6 +2591,7 @@ static bipolar link_udp_send_to(p8 address_to bytes, positive length,
 }
 
 #include "stream.c"
+#include "bluetooth.c" // RFCOMM, the last carrier: its connections are stream.c's
 
 /*
         A datagram of the link's, to one place: onto the socket, or, while the transport is the modem, into the modem's queue
@@ -2595,6 +2608,8 @@ static bipolar link_send_to(p8 address_to bytes, positive length,
                 return link_modem_put(bytes, length, link_self.put_at)
                                ? (bipolar)length
                                : -EAGAIN;
+        if (link_bluetooth_place(address))
+                return link_bluetooth_send(bytes, length, address, port);
         //      A place is dialled here only while the carrier is TCP alone.
         //      Under auto the handshake dials the place it falls back on
         //      (link_client_initiate), and a session that came up over TCP has
@@ -6277,6 +6292,7 @@ static positive link_sessions_watch(system_poll_descriptor address_to watch,
         link_watch(watch, quiet, address_of count, link_nearby.lan.socket,
                    SYSTEM_POLL_READ, null);
         link_tcp_watch(watch, quiet, address_of count);
+        link_bluetooth_watch(watch, quiet, address_of count);
         if (link_self.server)
                 link_cast_watch(watch, quiet, address_of count);
         for (positive at = 0; at < LINK_SESSIONS; at++)
@@ -6419,8 +6435,9 @@ static b32 link_serve(string_address ready_text)
 {
         //      A session's five, and its cast streams' wakes (cast.c: three
         //      kinds, each way); the listener's own, and the sound server's.
-        system_poll_descriptor watch[3 + LINK_SESSIONS * (5 + 6) + 2 + LINK_TCP_MOST];
-        p8 address_to quiet[3 + LINK_SESSIONS * (5 + 6) + 2 + LINK_TCP_MOST];
+        //      And the two listeners beside UDP: TCP's and Bluetooth's.
+        system_poll_descriptor watch[3 + LINK_SESSIONS * (5 + 6) + 2 + LINK_TCP_MOST + 2];
+        p8 address_to quiet[3 + LINK_SESSIONS * (5 + 6) + 2 + LINK_TCP_MOST + 2];
         p8 signals_quiet = false;
         bipolar lock;
         bipolar signals;
@@ -6503,6 +6520,7 @@ static b32 link_serve(string_address ready_text)
                                               address_of signals_quiet),
                           due < wake ? due : wake, now);
                 link_tcp_turn(link_self.now = link_now());
+                link_bluetooth_turn(link_self.now);
                 if (link_self.socket_quiet && link_nearby.lan.socket < 0)
                         continue;
                 now = link_self.now = link_now();
@@ -6521,6 +6539,7 @@ static b32 link_serve(string_address ready_text)
                         link_session_close(link_self.session + at);
                 }
         link_tcp_close_all();
+        link_bluetooth_close();
         link_signals_close(signals);
         socket_close((b32)link_self.socket);
         link_self.socket = -1;
@@ -6615,6 +6634,9 @@ static p8 link_client_other(struct link_session address_to s, p8 address_to into
 
         p16 record_port;
 
+        //      A dial on Bluetooth's places is on them alone: the record's is the network's (bluetooth.c).
+        if (link_bluetooth_place(s->address))
+                return false;
         link_peers_load(address_of peers);
         peer = link_peer_keyed(address_of peers, s->peer);
         if (!peer || !peer->port)
@@ -6871,7 +6893,8 @@ static fn link_peer_moved(p8 address_to key, p8 address_to address, p16 port)
 {
         link_peers peers;
         struct waterlink_peer address_to peer;
-        bipolar lock = link_peers_lock();
+        //      A place of Bluetooth's is kept in link.bluetooth, never in the record (bluetooth.c).
+        bipolar lock = link_bluetooth_place(address) ? -1 : link_peers_lock();
 
         //      Only under the lock every writer of the file takes: read and
         //      written without it, this put back a grant a link deny took
@@ -7182,6 +7205,9 @@ static b32 link_client_run(string_address name, p8 kind,
         positive direct = 0;
         p8 route_on = LINK_ROUTE_DIRECT; // the route the dial is on
         struct link_route address_to route = null;
+        struct link_place bluetooth[LINK_BLUETOOTH_PLACES]; // the last carrier's places, after every route
+        positive bluetooth_count = 0;
+        p8 bluetooth_on = false; // the dial is on Bluetooth's places
         //      A pad's request is its description, which is a frame.
         p8 request[LINK_REQUEST_MAX + 64 > WATERLINK_FRAME_MAX ? LINK_REQUEST_MAX + 64
                                                                : WATERLINK_FRAME_MAX];
@@ -7239,8 +7265,16 @@ static b32 link_client_run(string_address name, p8 kind,
                                    name);
         place_count = link_places_for(peer->key, peer->address, peer->port,
                                       places);
+        //      Bluetooth's places alone, or kept for after every route, as the
+        //      transport says (bluetooth.c): none of the routes, so none is counted.
+        place_count = link_bluetooth_places(peer->key, places, place_count, bluetooth,
+                                            address_of bluetooth_count);
+        if (!place_count)
+                return host_refuse("%s has no Bluetooth address, and the transport is bluetooth: "
+                                   "moonwater link bluetooth %s AA:BB:CC:DD:EE:FF\n", name, name);
+        bluetooth_on = link_bluetooth_place(places[0].address);
         direct = link_places_direct(places, place_count);
-        route = link_route_for(peer->key, true);
+        route = bluetooth_on ? null : link_route_for(peer->key, true);
         if (route)
                 link_route_begin(route);
 
@@ -7446,6 +7480,21 @@ static b32 link_client_run(string_address name, p8 kind,
                                         link_client.attempts = 1;
                                         spent = !link_client_initiate(s, now);
                                 }
+                                //      After every route, the machine's Bluetooth places, the
+                                //      last carrier (bluetooth.c): none of the routes, so none
+                                //      is counted or kept for it.
+                                if (spent && link_bluetooth_last(bluetooth, bluetooth_count, address_of bluetooth_on))
+                                {
+                                        route_on = LINK_ROUTES;
+                                        link_client_place(s, bluetooth);
+                                        link_client.fan = bluetooth + 1;
+                                        link_client.fan_count = bluetooth_count - 1;
+                                        link_client.unverified = false;
+                                        link_client.sent = 0;
+                                        link_client.send_error = 0;
+                                        link_client.attempts = 1;
+                                        spent = !link_client_initiate(s, now);
+                                }
                                 if (spent)
                                 {
                                         link_place_text(places[0].address, places[0].port,
@@ -7471,16 +7520,19 @@ static b32 link_client_run(string_address name, p8 kind,
                 }
                 else if (!asked)
                 {
-                        p8 kind = link_places_route(places, direct, s->address, s->port);
+                        p8 kind = bluetooth_on ? LINK_ROUTE_NONE
+                                               : link_places_route(places, direct, s->address, s->port);
 
                         link_client.fan_count = 0;
                         s->route = kind;
-                        if (route)
+                        if (route && kind)
                         {
                                 link_route_worked(route, kind, null, link_route_clock());
                                 (void)link_route_save(route);
                         }
-                        if (kind != LINK_ROUTE_DIRECT)
+                        if (bluetooth_on)
+                                link_bluetooth_answered(name, s->address, s->port);
+                        else if (kind != LINK_ROUTE_DIRECT)
                         {
                                 p8 answered_at[64];
 

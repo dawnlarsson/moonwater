@@ -16728,6 +16728,265 @@ static fn cast_channels(void)
         link_self.server = server;
 }
 
+/*
+        Bluetooth (bluetooth.c): its places, its records and where a client
+        puts them, that nothing of a place of Bluetooth's reaches UDP or a
+        machine's record, a whole session over a socketpair standing in for
+        the RFCOMM stream, and what this kernel's RFCOMM socket answers --
+        made, or refused with nothing left behind (a kernel with no
+        Bluetooth, or a radio nobody has).
+*/
+static fn bluetooth_carrier(void)
+{
+        static const p8 device[6] = {0x00, 0x11, 0x22, 0x33, 0x44, 0x55};
+        p8 place[16], other[16], parsed[6], text[64];
+        struct link_place list[LINK_PLACES_PER_PEER];
+        struct link_place last[LINK_BLUETOOTH_PLACES];
+        struct link_bluetooth_record record;
+        positive count;
+        positive last_count;
+        p64 now = link_now();
+
+        //      The place, and its words.
+        link_bluetooth_place_make(place, device);
+        check("bluetooth: a place is in 100::/64 with bt and the device, and is one",
+              place[0] == 1 && place[1] == 0 && place[8] == 'b' && place[9] == 't' &&
+                      !memory_compare(place + 10, device, 6) && link_bluetooth_place(place) &&
+                      !link_bluetooth_place(wls_tcp_place_a));
+        link_place_text(place, 22, text);
+        check("bluetooth: it is said as bluetooth ADDRESS channel N",
+              string_equals((string_address)text, "bluetooth 00:11:22:33:44:55 channel 22"));
+        check("bluetooth: an address is six pairs of hex digits, colons or dashes between",
+              link_bluetooth_address_parse("00:11:22:33:44:55", parsed) &&
+                      !memory_compare(parsed, device, 6) &&
+                      link_bluetooth_address_parse("aa-BB-cc-dd-ee-0f", parsed) && parsed[0] == 0xaa &&
+                      parsed[5] == 0x0f);
+        check("bluetooth: and nothing else is one, nor any device's or every device's",
+              !link_bluetooth_address_parse("00:11:22:33:44", parsed) &&
+                      !link_bluetooth_address_parse("00:11:22:33:44:5g", parsed) &&
+                      !link_bluetooth_address_parse("00.11.22.33.44.55", parsed) &&
+                      !link_bluetooth_address_parse("00:11:22:33:44:555", parsed) &&
+                      !link_bluetooth_address_parse("00:00:00:00:00:00", parsed) &&
+                      !link_bluetooth_address_parse("ff:ff:ff:ff:ff:ff", parsed));
+
+        //      Never among a machine's places.
+        wls_tcp_two_peers();
+        (void)system_remove_at(AT_FDCWD, LINK_PLACES_PATH, 0);
+        link_place_learn(wls_server.public, place, 22);
+        {
+                link_places kept;
+
+                link_places_load(address_of kept);
+                check("bluetooth: a place of Bluetooth's is never learned as a machine's",
+                      kept.count == 0);
+        }
+
+        //      Where a client puts them: none under network, after every route under auto, alone under bluetooth.
+        memory_zero(address_of record, sizeof record);
+        memory_copy(record.key, wls_server.public, 32);
+        memory_copy(record.device, device, 6);
+        record.channel = LINK_BLUETOOTH_CHANNEL;
+        (void)wls_write(LINK_BLUETOOTH_PATH, address_of record, sizeof record, 0600);
+#define WLS_BT_LIST()                                                                     \
+        (memory_zero(list, sizeof list), memory_zero(last, sizeof last),                  \
+         memory_copy(list[0].address, wls_tcp_place_a, 16), list[0].port = 22348,         \
+         link_bluetooth_place_make(list[1].address, device), list[1].port = 9, 2)
+        (void)wls_write(LINK_TRANSPORT_PATH, "network\n", 8, 0600);
+        count = link_bluetooth_places(wls_server.public, list, WLS_BT_LIST(), last, address_of last_count);
+        check("bluetooth: under network a client tries none of Bluetooth's places",
+              count == 1 && !memory_compare(list[0].address, wls_tcp_place_a, 16) && !last_count);
+        (void)wls_write(LINK_TRANSPORT_PATH, "auto\n", 5, 0600);
+        count = link_bluetooth_places(wls_server.public, list, WLS_BT_LIST(), last, address_of last_count);
+        check("bluetooth: under auto the network's routes as they were, and the machine's Bluetooth "
+              "place kept for after them",
+              count == 1 && !memory_compare(list[0].address, wls_tcp_place_a, 16) && last_count == 1 &&
+                      !memory_compare(last[0].address, place, 16) && last[0].port == LINK_BLUETOOTH_CHANNEL);
+        {
+                p8 on = false;
+
+                check("bluetooth: which a client turns to once, after every route",
+                      link_bluetooth_last(last, last_count, address_of on) && on &&
+                              !link_bluetooth_last(last, last_count, address_of on));
+        }
+        count = link_bluetooth_places(wls_client.public, list, WLS_BT_LIST(), last, address_of last_count);
+        check("bluetooth: and a machine with no Bluetooth address has the network's alone",
+              count == 1 && !memory_compare(list[0].address, wls_tcp_place_a, 16) && !last_count);
+        (void)wls_write(LINK_TRANSPORT_PATH, "bluetooth\n", 10, 0600);
+        record.channel = 5;
+        (void)wls_write(LINK_BLUETOOTH_PATH, address_of record, sizeof record, 0600);
+        count = link_bluetooth_places(wls_server.public, list, WLS_BT_LIST(), last, address_of last_count);
+        check("bluetooth: under bluetooth its places alone, its channel and then the listener's",
+              count == 2 && !memory_compare(list[0].address, place, 16) && list[0].port == 5 &&
+                      !memory_compare(list[1].address, place, 16) &&
+                      list[1].port == LINK_BLUETOOTH_CHANNEL && !last_count);
+        count = link_bluetooth_places(wls_client.public, list, WLS_BT_LIST(), last, address_of last_count);
+        check("bluetooth: and none for a machine with no Bluetooth address", count == 0);
+#undef WLS_BT_LIST
+
+        //      With no connection: no room, and no send, on UDP or anywhere, from a listener.
+        wls_tcp_reset();
+        link_tcp_self.client = false;
+        link_self.now = now;
+        check("bluetooth: a place of Bluetooth's with no connection has no room, and a "
+              "listener's send there goes nowhere",
+              link_tcp_room(place, 22) == 0 && link_send_to(text, 48, place, 22) == -ENETUNREACH &&
+                      !link_tcp_for(place, 22));
+        check("bluetooth: and nothing dials one over TCP (auto's dial of every place of a route)",
+              !link_tcp_dial(place, 22, now) && !link_tcp_for(place, 22));
+
+        //      A whole session, the client's end of a socketpair at the place of Bluetooth's.
+        {
+                bipolar ends[2];
+                b32 to_server[2];
+                struct link_session address_to client = link_self.session;
+                struct link_session address_to server = null;
+                struct link_tcp address_to client_end;
+                struct link_tcp address_to server_end;
+                static p8 sent[64 * 1024], got[64 * 1024];
+                positive up = 0, got_u = 0;
+                p8 linked = false;
+
+                for (positive at = 0; at < LINK_SESSIONS; at++)
+                        if (link_self.session[at].used)
+                                link_session_close(link_self.session + at);
+                memory_zero(address_of link_client, sizeof link_client);
+                //      The sessions before ran their clocks ahead of this one: the admission's
+                //      buckets and cookie secret are theirs, and would answer this initiation
+                //      with a cookie as if under load.
+                memory_zero(address_of link_self.admission, sizeof link_self.admission);
+                if (!wls_pair(ends) ||
+                    system_call_2(syscall(pipe2), (positive)to_server, O_NONBLOCK | O_CLOEXEC) < 0)
+                {
+                        check("bluetooth: a socketpair and a pipe for the session", false);
+                        return;
+                }
+                link_self.server = true;
+                client_end = link_tcp_adopt(ends[0], place, 22, true, now);
+                link_bluetooth_place_make(other, (const p8 address_to) "\x66\x55\x44\x33\x22\x11");
+                server_end = link_tcp_adopt(ends[1], other, 22, false, now);
+                link_self.me = wls_client;
+                if (client_end && server_end && link_session_open(client))
+                {
+                        memory_copy(client->peer, wls_server.public, 32);
+                        string_copy((string_address)client->name, "server");
+                        memory_copy(client->address, place, 16);
+                        client->port = 22;
+                        client->conversation = 0x5566778899aabbccull;
+                        check("bluetooth: the client's initiation goes on the stream",
+                              link_client_initiate(client, now) && link_client.sent == 1);
+                        for (positive turn = 0; turn < 8 && !linked; turn++)
+                        {
+                                now += 250000;
+                                wls_tcp_pump(client_end, server_end, now);
+                                linked = client->now.live;
+                        }
+                        for (positive at = 1; at < LINK_SESSIONS; at++)
+                                if (link_self.session[at].used &&
+                                    crypto_same(link_self.session[at].peer, wls_client.public, 32))
+                                        server = link_self.session + at;
+                        check("bluetooth: the handshake is made over it, the machine's session at the "
+                              "client's place of Bluetooth's",
+                              linked && server && server->now.live && server->port == 22 &&
+                                      !memory_compare(server->address, other, 16));
+                }
+                if (linked && server)
+                {
+                        link_stream_set(server->writes, to_server[1], LINK_KEY_INPUT, 0);
+                        wls_tcp_seed = 31;
+                        for (positive at = 0; at < sizeof sent; at++)
+                                sent[at] = (p8)wls_tcp_random(256);
+                        for (positive turn = 0; turn < 80 && got_u < sizeof sent; turn++)
+                        {
+                                now += 250000;
+                                while (up < sizeof sent && waterlink_room(client->link) > 8)
+                                {
+                                        positive piece = sizeof sent - up < 1000 ? sizeof sent - up : 1000;
+
+                                        if (!link_post(client, LINK_KEY_INPUT, WATERLINK_FRAME_DURABLE,
+                                                       LINK_DATA, sent + up, piece))
+                                                break;
+                                        up += piece;
+                                }
+                                wls_tcp_pump(client_end, server_end, now);
+                                (void)wls_tcp_drain(to_server[0], got, sizeof got, address_of got_u);
+                        }
+                        check("bluetooth: data arrives whole and in order, and none of it is sent again",
+                              got_u == sizeof sent && !memory_compare(got, sent, sizeof sent) &&
+                                      client->link->retransmitted == 0);
+                        check("bluetooth: the state says the session is on bluetooth",
+                              string_equals(link_tcp_carrier_word(server->address, server->port), "bluetooth"));
+                        {
+                                link_peers peers;
+                                struct waterlink_peer address_to known;
+                                p8 between[16];
+                                p16 between_port = 0;
+
+                                //      The record at a network place: a dial on Bluetooth's tries none of it between.
+                                link_peers_load(address_of peers);
+                                known = link_peer_keyed(address_of peers, wls_server.public);
+                                if (known)
+                                {
+                                        memory_copy(known->address, wls_tcp_place_a, 16);
+                                        known->port = 22348;
+                                        (void)link_peers_save(address_of peers);
+                                }
+                                check("bluetooth: a dial on Bluetooth's places tries no network place between "
+                                      "(link_client_other)",
+                                      known && !link_client_other(client, between, address_of between_port));
+                                link_peer_moved(wls_server.public, place, 22);
+                                link_peers_load(address_of peers);
+                                known = link_peer_keyed(address_of peers, wls_server.public);
+                                check("bluetooth: and a place of Bluetooth's that answered is never "
+                                      "written in the machine's record",
+                                      known && !link_bluetooth_place(known->address));
+                        }
+                }
+                for (positive at = 0; at < LINK_SESSIONS; at++)
+                        if (link_self.session[at].used)
+                                link_session_close(link_self.session + at);
+                memory_zero(address_of link_client, sizeof link_client);
+                system_close(to_server[0]);
+                link_self.server = false;
+                wls_tcp_reset();
+        }
+
+        //      This kernel's RFCOMM: a client's dial, and the listener.
+        {
+                string_address why = link_bluetooth_why();
+                struct link_tcp address_to dialled;
+
+                link_tcp_self.client = true;
+                link_self.now = now;
+                dialled = link_bluetooth_dial(place, 22, now);
+                //      With RFCOMM and no radio the connect is refused at once (no route to a device).
+                check("bluetooth: a dial is a connection being made, not looked at before it is, or "
+                      "refused with none left behind (always when the kernel has no RFCOMM)",
+                      !dialled ? !link_tcp_for(place, 22)
+                               : !why && dialled->outgoing &&
+                                         (dialled->state == LINK_TCP_OPEN ||
+                                          (dialled->state == LINK_TCP_CONNECTING && dialled->quiet)));
+                wls_tcp_reset();
+                link_tcp_self.client = false;
+                link_self.server = true;
+                memory_zero(address_of link_bluetooth_self, sizeof link_bluetooth_self);
+                link_bluetooth_turn(now);
+                check("bluetooth: under bluetooth the listener takes RFCOMM, or says why it cannot",
+                      why ? !link_bluetooth_self.listener && link_bluetooth_self.why < 0
+                          : link_bluetooth_self.listener > 0 || link_bluetooth_self.why < 0);
+                (void)wls_write(LINK_TRANSPORT_PATH, "network\n", 8, 0600);
+                link_bluetooth_turn(now + 2000000);
+                check("bluetooth: and under network there is none",
+                      !link_bluetooth_self.listener);
+                string_format(log, "waterlink service: bluetooth here: %s\n",
+                              why ? why : (string_address) "an RFCOMM socket is made");
+                log_flush();
+                link_bluetooth_close();
+                link_self.server = false;
+        }
+        (void)system_remove_at(AT_FDCWD, LINK_BLUETOOTH_PATH, 0);
+        (void)system_remove_at(AT_FDCWD, LINK_TRANSPORT_PATH, 0);
+}
+
 b32 main(void)
 {
         bipolar listener;
@@ -16750,6 +17009,7 @@ b32 main(void)
         tcp_connections();
         tcp_session();
         tcp_auto();
+        bluetooth_carrier();
 
         listener = wls_listener(address_of port);
         link_self.socket = socket_new(AF_INET6, SOCK_DGRAM | SOCK_CLOEXEC |

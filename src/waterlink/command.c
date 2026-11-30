@@ -4754,6 +4754,7 @@ static fn link_doctor_carriers(bipolar owner, positive port)
                               (string_address)proxy);
         else
                 string_format(log, "        proxy: none, a tcp dial goes straight there\n");
+        link_bluetooth_doctor();
 
         if (!link_state_read(owner, address_of state))
                 return;
@@ -5095,7 +5096,7 @@ static b32 link_modem_send(string_address path)
         return modem_send_file(path);
 }
 
-static const string_address link_transport_names[] = {"network", "tcp", "auto", "modem"};
+static const string_address link_transport_names[] = {"network", "tcp", "auto", "modem", "bluetooth"};
 
 static b32 link_transport_verb(string_address word)
 {
@@ -5108,7 +5109,8 @@ static b32 link_transport_verb(string_address word)
                 //      What is said is what is used: a file written by hand as
                 //      modem, when the modem is not there, is network.
                 host_say(log, host_label "transport %s\n",
-                         link_modem_in_use() ? (string_address) "modem" : link_carrier_names[link_carrier(0)]);
+                         link_modem_in_use() ? (string_address) "modem"
+                         : link_bluetooth_said() ? link_bluetooth_said() : link_carrier_names[link_carrier(0)]);
                 if (why)
                         host_say(log, host_label "audio modem not ready: %s\n", why);
                 else
@@ -5125,7 +5127,9 @@ static b32 link_transport_verb(string_address word)
                                                 array_count(link_transport_names));
 
                 if (at == array_count(link_transport_names))
-                        return host_refuse("transport is network, tcp, auto or modem, not %s\n", word);
+                        return host_refuse("transport is network, tcp, auto, modem or bluetooth, not %s\n", word);
+                if (at == 4 && link_bluetooth_refused())
+                        return 1;
                 if (at == 3)
                 {
                         string_address why = link_modem_why();
@@ -5290,6 +5294,7 @@ static const link_verb_desc link_verbs[] = {
     {"port",      3, 4,            LINK_DM_FN1,    LINK_VF_CHANGE, 0, {.fn1 = link_port_verb}},
     {"transport", 3, 4,            LINK_DM_FN1,    LINK_VF_CHANGE, 0, {.fn1 = link_transport_verb}},
     {"modem",     4, 5,            LINK_DM_ARGS,   0,              0, {.args = link_modem_dispatch}},
+    {"bluetooth", 3, 6,            LINK_DM_ARGS,   LINK_VF_CHANGE, 0, {.args = link_bluetooth_dispatch}},
     {"pair",      3, 4,            LINK_DM_FN1,    LINK_VF_CHANGE, 0, {.fn1 = link_pair_here}},
     {"add",       5, 6,            LINK_DM_LOCKED, LINK_VF_CHANGE, 0, {0}},
     {"remove",    4, 4,            LINK_DM_LOCKED, LINK_VF_CHANGE, 1, {0}},
