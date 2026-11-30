@@ -1225,11 +1225,14 @@ static regex_program address_to awk_regex_keep(string_address pattern, positive 
 }
 
 
-static regex_program address_to awk_regex_dynamic(awk_text address_to pattern)
+/* The program for the pattern bytes: found by its bytes in the cache, and
+   only a miss makes a key for them. A field separator asks this once a
+   record, and the copy it used to make for the lookup was most of the
+   allocation a record cost. */
+static regex_program address_to awk_regex_dynamic_bytes(string_address bytes, positive length)
 {
         for (b32 i = 0; i < awk_regex_cache_count; i++)
-                if (awk_text_is(awk_regex_cache_key[i], pattern->text,
-                                pattern->length))
+                if (awk_text_is(awk_regex_cache_key[i], bytes, length))
                         return address_of awk_regex_cache[i];
 
         if (awk_regex_cache_count == AWK_REGEX_CACHED)
@@ -1245,9 +1248,14 @@ static regex_program address_to awk_regex_dynamic(awk_text address_to pattern)
 
         b32 which = awk_regex_cache_count++;
 
-        awk_regex_cache_key[which] = awk_text_hold(pattern);
-        awk_regex_build(address_of awk_regex_cache[which], pattern->text, pattern->length);
+        awk_regex_cache_key[which] = awk_text_new(bytes, length);
+        awk_regex_build(address_of awk_regex_cache[which], awk_regex_cache_key[which]->text, length);
         return address_of awk_regex_cache[which];
+}
+
+static regex_program address_to awk_regex_dynamic(awk_text address_to pattern)
+{
+        return awk_regex_dynamic_bytes(pattern->text, pattern->length);
 }
 
 /*
@@ -1432,12 +1440,10 @@ static fn awk_split_pieces(string_address text, positive length, string_address 
                 return;
         }
 
-        awk_text address_to pattern = awk_text_new(separator, separator_length);
-        regex_program address_to program = awk_regex_dynamic(pattern);
+        regex_program address_to program = awk_regex_dynamic_bytes(separator, separator_length);
         positive start = 0;
         positive at = 0;
 
-        awk_text_drop(pattern);
         regex_current = *program;
 
         while (at < length)
