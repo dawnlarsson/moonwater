@@ -4391,6 +4391,28 @@ static b32 storage_mount_fstab(string_address wanted, bool all, storage_mount_op
         return failed;
 }
 
+/* One line of the listing.  The fstype is spelled like the target: a FUSE
+   subtype is named by its daemon, so its control bytes are '?' too. */
+static fn storage_mount_list_row(writer write, storage_mount address_to record)
+{
+        /* util-linux writes the target's control bytes
+           as '?' and the source's whole; safe spells the
+           source the same way, since a FUSE user names it. */
+#if MOONWATER_STRICT_TEXT >= STRICT_SAFE
+        file_write_controls_hidden(write, record->source, 0);
+#else
+        write(record->source, 0);
+#endif
+        write(str(" on "));
+        file_write_controls_hidden(write, record->target, 0);
+        write(str(" type "));
+        file_write_controls_hidden(write, record->type, 0);
+        write(str(" ("));
+        storage_combined_options_write(write, record, false, false);
+        if (write)
+                write(str(")\n"));
+}
+
 static b32 storage_mount_list(writer write, writer diagnostic,
                               string_address type_filter)
 {
@@ -4404,23 +4426,7 @@ static b32 storage_mount_list(writer write, writer diagnostic,
         {
                 storage_mount address_to record = table.entry + at;
                 if (storage_type_match(type_filter, record->type))
-                {
-                        /* util-linux writes the target's control bytes
-                           as '?' and the source's whole; safe spells the
-                           source the same way, since a FUSE user names it. */
-#if MOONWATER_STRICT_TEXT >= STRICT_SAFE
-                        file_write_controls_hidden(write, record->source, 0);
-#else
-                        write(record->source, 0);
-#endif
-                        write(str(" on "));
-                        file_write_controls_hidden(write, record->target, 0);
-                        string_format(write, " type %s (", record->type);
-                        storage_combined_options_write(write, record, false,
-                                                       false);
-                        if (write)
-                                write(str(")\n"));
-                }
+                        storage_mount_list_row(write, record);
         }
         storage_mount_table_release(address_of table);
         return 0;

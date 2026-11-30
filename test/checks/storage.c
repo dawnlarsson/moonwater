@@ -579,6 +579,21 @@ static positive storage_test_encode(p8 address_to into, string_address text,
         return used;
 }
 
+/* mount's listing spells the fstype as it spells the target: a FUSE daemon
+   names its subtype, so a control byte there is '?' on the root's terminal. */
+static fn storage_test_mount_list_row(void)
+{
+        storage_mount mount = {.source = "fuse", .target = "/t\x1b[2Jx",
+            .type = "fuse.a\x1b[2Jb", .options = "rw", .filesystem_options = ""};
+        static const p8 wanted[] = "fuse on /t?[2Jx type fuse.a?[2Jb (rw)\n";
+
+        storage_test_output_used = 0;
+        storage_mount_list_row(storage_test_capture, address_of mount);
+        check("mount listing spells fstype control bytes as '?'",
+              storage_test_output_used == sizeof(wanted) - 1 &&
+              !memory_compare(storage_test_output, wanted, sizeof(wanted) - 1));
+}
+
 static fn storage_test_findmnt(void)
 {
         static const p8 columns[] = {STORAGE_SOURCE, STORAGE_OPTIONS, STORAGE_ID,
@@ -3416,6 +3431,7 @@ b32 main(void)
         storage_test_lsfd();
         storage_test_consumed_mounts();
         storage_test_findmnt();
+        storage_test_mount_list_row();
         storage_test_script_rollback();
         storage_test_link_state();
         storage_test_lease_clock_origin();
