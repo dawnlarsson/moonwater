@@ -1775,7 +1775,14 @@ static COLD bipolar system_make_directory_exact_at(
         //      the same mode with fchmod. Opening it to read takes the owner's
         //      read bit, so there a mode without it is still refused, as all
         //      of them were.
+#if defined(MACOS)
+        //      Darwin has no fchmodat2: its kernel, or the Mac's programs
+        //      with SIGSYS ignored, answers ENOSYS, which is 78 there, so a
+        //      fresh Mac could not make its link directory at all.
+        if (set == -38 || set == -78)
+#else
         if (set == -38)
+#endif
         {
                 bipolar opened = system_open_at(
                     handle, (string_address)".",
