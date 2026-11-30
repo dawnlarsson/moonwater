@@ -43,6 +43,7 @@
 # machine-made 2026-11-25 (a curated wallpaper's fetch on its card), not yet read by a person: wallpaper_got wallpaper_lost wallpaper_lost_busy wallpaper_lost_digest wallpaper_retry wallpaper_unsynced
 # machine-made 2026-11-30 (Waterlink's pairing pop-ups), not yet read by a person: settings_link_cancel settings_link_close settings_link_code_field settings_link_code_rule settings_link_connect settings_link_connect_keys settings_link_name_field settings_link_name_rule
 # machine-made 2026-11-30 (the timed switches of Settings, each now a switch and its number), not yet read by a person: =Slow keys =Slow keys delay (ms, or default) =Bounce keys =Bounce keys delay (ms, or default) =Dwell click =Dwell click delay (ms, or default) =Key repeat =Key repeat rate (per second, or default) =Taskbar moon spin =Taskbar moon turn time (seconds a turn, or default) =Charge limit =Charge limit level (percent, or default) =Time limit =Time limit duration (minutes, or default) =A held key types again and again =How many times a second a held key repeats
+# machine-made 2026-11-30 (the unit words of the sliders and of a field's number, the words a verb says as a value (any, ready), the Desktop jingles label and Wi-Fi's note when it is switched off), not yet read by a person: =Desktop jingles =any =lines =minutes =ms =pixels =px =ready =seconds =wifi: switched off (moonwater wifi on)
 @language uk
 @name Українська
 @translated machine
@@ -722,6 +723,7 @@ wallpaper_unsynced	da83	Не вдалося завантажити добірк�
 =Cursor style	ad1e	Стиль вказівника
 =Date format	7a44	Формат дати
 =Default servers (or reset)	3873	Сервери за замовчуванням (або reset)
+=Desktop jingles	279d	Звуки робочого стола
 =Devices	f320	Пристрої
 =Discover now	398a	Виявити зараз
 =Discovery	2db5	Виявлення
@@ -937,6 +939,7 @@ wallpaper_unsynced	da83	Не вдалося завантажити добірк�
 =allow	a832	дозволити
 =always	afe4	завжди
 =amber	bec0	бурштиновий
+=any	f04d	усі
 =auto	a396	авто
 =balanced	b71d	збалансований
 =before	ff3e	перед
@@ -972,14 +975,17 @@ wallpaper_unsynced	da83	Не вдалося завантажити добірк�
 =left	ec70	ліворуч
 =light	1e2f	світла
 =light-grey	ed41	світло-сірий
+=lines	263c	рядків
 =lock	7842	заблокувати
 =low	6a81	низько
 =mdy	3697	mdy
 =midnight-blue	4008	опівнічно-синій
+=minutes	c5ee	хв.
 =modem	67ed	модем
 =moon	ae40	місяць
 =moon-tasks-tray	6c42	місяць-завдання-трей
 =moon-tray-tasks	c2c4	місяць-трей-завдання
+=ms	0e51	ms
 =network	86c5	мережа
 =none	afdb	Немає
 =normal	9c52	нормально
@@ -989,13 +995,17 @@ wallpaper_unsynced	da83	Не вдалося завантажити добірк�
 =per second	4f98	за секунду
 =percent	fa5a	відсотки
 =performance	8ca5	продуктивність
+=pixels	692c	пікс.
 =plum	b06b	сливовий
 =powersave	2283	енергозбереження
 =primary	5fd9	основний
+=px	66b5	px
+=ready	c0f4	готовий
 =realistic	b65f	реалістичний
 =reduced	5839	зменшений
 =right	2de5	праворуч
 =rose	1806	рожевий
+=seconds	cdea	сек.
 =separate	bb18	окремо
 =settings preferences options	8c78	налаштування параметри опції
 =slate	deee	сланцевий
@@ -1018,6 +1028,7 @@ wallpaper_unsynced	da83	Не вдалося завантажити добірк�
 =volume	698f	гучність
 =white	0766	білий
 =wifi	6448	Wi-Fi
+=wifi: switched off (moonwater wifi on)	f30f	Wi-Fi: вимкнено (moonwater wifi on)
 =windows	26ea	вікна
 =wired	bfb4	дротова
 =ymd	faad	ymd

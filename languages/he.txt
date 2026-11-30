@@ -44,6 +44,7 @@
 # machine-made 2026-11-25 (a curated wallpaper's fetch on its card), not yet read by a person: wallpaper_got wallpaper_lost wallpaper_lost_busy wallpaper_lost_digest wallpaper_retry wallpaper_unsynced
 # machine-made 2026-11-30 (Waterlink's pairing pop-ups), not yet read by a person: settings_link_cancel settings_link_close settings_link_code_field settings_link_code_rule settings_link_connect settings_link_connect_keys settings_link_name_field settings_link_name_rule
 # machine-made 2026-11-30 (the timed switches of Settings, each now a switch and its number), not yet read by a person: =Slow keys =Slow keys delay (ms, or default) =Bounce keys =Bounce keys delay (ms, or default) =Dwell click =Dwell click delay (ms, or default) =Key repeat =Key repeat rate (per second, or default) =Taskbar moon spin =Taskbar moon turn time (seconds a turn, or default) =Charge limit =Charge limit level (percent, or default) =Time limit =Time limit duration (minutes, or default) =A held key types again and again =How many times a second a held key repeats
+# machine-made 2026-11-30 (the unit words of the sliders and of a field's number, the words a verb says as a value (any, ready), the Desktop jingles label and Wi-Fi's note when it is switched off), not yet read by a person: =Desktop jingles =any =lines =minutes =ms =pixels =px =ready =seconds =wifi: switched off (moonwater wifi on)
 @language he
 @name עברית
 @translated machine
@@ -723,6 +724,7 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =Cursor style	ad1e	סגנון המצביע
 =Date format	7a44	תבנית תאריך
 =Default servers (or reset)	3873	שרתי ברירת מחדל (או reset)
+=Desktop jingles	279d	צלילי שולחן העבודה
 =Devices	f320	התקנים
 =Discover now	398a	גלה עכשיו
 =Discovery	2db5	גילוי
@@ -938,6 +940,7 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =allow	a832	אפשר
 =always	afe4	תמיד
 =amber	bec0	ענבר
+=any	f04d	הכול
 =auto	a396	אוטומטי
 =balanced	b71d	מאוזן
 =before	ff3e	לפני
@@ -973,14 +976,17 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =left	ec70	שמאל
 =light	1e2f	בהיר
 =light-grey	ed41	אפור בהיר
+=lines	263c	שורות
 =lock	7842	נעל
 =low	6a81	נמוך
 =mdy	3697	mdy
 =midnight-blue	4008	כחול חצות
+=minutes	c5ee	דקות
 =modem	67ed	מודם
 =moon	ae40	ירח
 =moon-tasks-tray	6c42	ירח-משימות-מגש
 =moon-tray-tasks	c2c4	ירח-מגש-משימות
+=ms	0e51	ms
 =network	86c5	רשת
 =none	afdb	אין
 =normal	9c52	רגיל
@@ -990,13 +996,17 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =per second	4f98	בשנייה
 =percent	fa5a	אחוזים
 =performance	8ca5	ביצועים
+=pixels	692c	פיקסלים
 =plum	b06b	שזיף
 =powersave	2283	חיסכון באנרגיה
 =primary	5fd9	ראשי
+=px	66b5	px
+=ready	c0f4	מוכן
 =realistic	b65f	מציאותי
 =reduced	5839	מופחת
 =right	2de5	ימין
 =rose	1806	ורד
+=seconds	cdea	שניות
 =separate	bb18	נפרדות
 =settings preferences options	8c78	הגדרות העדפות אפשרויות
 =slate	deee	צפחה
@@ -1019,6 +1029,7 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =volume	698f	עוצמת קול
 =white	0766	לבן
 =wifi	6448	Wi-Fi
+=wifi: switched off (moonwater wifi on)	f30f	Wi-Fi: כבוי, להפעלה: moonwater wifi on
 =windows	26ea	חלונות
 =wired	bfb4	קווי
 =ymd	faad	ymd

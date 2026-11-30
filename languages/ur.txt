@@ -44,6 +44,7 @@
 # machine-made 2026-11-25 (a curated wallpaper's fetch on its card), not yet read by a person: wallpaper_got wallpaper_lost wallpaper_lost_busy wallpaper_lost_digest wallpaper_retry wallpaper_unsynced
 # machine-made 2026-11-30 (Waterlink's pairing pop-ups), not yet read by a person: settings_link_cancel settings_link_close settings_link_code_field settings_link_code_rule settings_link_connect settings_link_connect_keys settings_link_name_field settings_link_name_rule
 # machine-made 2026-11-30 (the timed switches of Settings, each now a switch and its number), not yet read by a person: =Slow keys =Slow keys delay (ms, or default) =Bounce keys =Bounce keys delay (ms, or default) =Dwell click =Dwell click delay (ms, or default) =Key repeat =Key repeat rate (per second, or default) =Taskbar moon spin =Taskbar moon turn time (seconds a turn, or default) =Charge limit =Charge limit level (percent, or default) =Time limit =Time limit duration (minutes, or default) =A held key types again and again =How many times a second a held key repeats
+# machine-made 2026-11-30 (the unit words of the sliders and of a field's number, the words a verb says as a value (any, ready), the Desktop jingles label and Wi-Fi's note when it is switched off), not yet read by a person: =Desktop jingles =any =lines =minutes =ms =pixels =px =ready =seconds =wifi: switched off (moonwater wifi on)
 @language ur
 @name اردو
 @translated machine
@@ -723,6 +724,7 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =Cursor style	ad1e	پوائنٹر کا انداز
 =Date format	7a44	تاریخ کی شکل
 =Default servers (or reset)	3873	طے شدہ سرورز (یا reset)
+=Desktop jingles	279d	ڈیسک ٹاپ کی آوازیں
 =Devices	f320	ڈیوائسز
 =Discover now	398a	ابھی دریافت کریں
 =Discovery	2db5	دریافت
@@ -938,6 +940,7 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =allow	a832	اجازت
 =always	afe4	ہمیشہ
 =amber	bec0	عنبری
+=any	f04d	سب
 =auto	a396	خودکار
 =balanced	b71d	متوازن
 =before	ff3e	پہلے
@@ -973,14 +976,17 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =left	ec70	بائیں
 =light	1e2f	روشن
 =light-grey	ed41	ہلکا خاکستری
+=lines	263c	لائنیں
 =lock	7842	لاک
 =low	6a81	کم
 =mdy	3697	mdy
 =midnight-blue	4008	رات کا نیلا
+=minutes	c5ee	منٹ
 =modem	67ed	موڈیم
 =moon	ae40	چاند
 =moon-tasks-tray	6c42	چاند-کام-ٹرے
 =moon-tray-tasks	c2c4	چاند-ٹرے-کام
+=ms	0e51	ms
 =network	86c5	نیٹ ورک
 =none	afdb	کوئی نہیں
 =normal	9c52	عام
@@ -990,13 +996,17 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =per second	4f98	فی سیکنڈ
 =percent	fa5a	فیصد
 =performance	8ca5	کارکردگی
+=pixels	692c	پکسل
 =plum	b06b	آلو بخارا
 =powersave	2283	بجلی کی بچت
 =primary	5fd9	بنیادی
+=px	66b5	px
+=ready	c0f4	تیار
 =realistic	b65f	حقیقی
 =reduced	5839	کم
 =right	2de5	دائیں
 =rose	1806	گلابی
+=seconds	cdea	سیکنڈ
 =separate	bb18	الگ
 =settings preferences options	8c78	ترتیبات ترجیحات اختیارات
 =slate	deee	سلیٹی
@@ -1019,6 +1029,7 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =volume	698f	آواز
 =white	0766	سفید
 =wifi	6448	Wi-Fi
+=wifi: switched off (moonwater wifi on)	f30f	Wi-Fi: بند ہے، آن کرنے کے لیے: moonwater wifi on
 =windows	26ea	ونڈوز
 =wired	bfb4	وائرڈ
 =ymd	faad	ymd

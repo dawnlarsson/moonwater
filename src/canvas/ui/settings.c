@@ -2433,8 +2433,12 @@ static fn settings_feed_wifi(void)
         }
         if (nets)
                 system_call_2(syscall(munmap), (positive)nets, nets_bytes);
+        // What wifi says is wrong with the radio is a line of the verb's, with a keyed line of its own where it is a text the window knows.
         if (note[0])
-                settings_note_add(0, &count, 0, note, string_length((string_address)note));
+        {
+                const char address_to said = language_of(note);
+                settings_note_add(0, &count, 0, said, string_length((string_address)said));
+        }
         settings.item_count[0] = (int)count;
 }
 
@@ -4526,8 +4530,19 @@ static const char address_to settings_label_of(int row, const char address_to wo
         if (settings_rows[row].flags & SETTINGS_BATTERIES)
                 return language_of(word);
         if (!settings_is_modes(row))
-                return settings_rows[row].kind == SETTINGS_CHOICE && settings_rows[row].choices && setting_place(settings_rows[row].choices, (string_address)word) >= 0
-                           ? language_of(settings_choice_said(row, word)) : word;
+        {
+                // The few words a verb says as the value of a field or a line that are state and no data (default, any, off, on, ready): shown in the
+                // language, and kept as the verb said them where a field's text, a comparison or what is typed reads them (a person types default
+                // and any; the window shows them).
+                static const char address_to const states[] = {"default", "any", "off", "on", "ready"};
+                if (settings_rows[row].kind == SETTINGS_CHOICE && settings_rows[row].choices && setting_place(settings_rows[row].choices, (string_address)word) >= 0)
+                        return language_of(settings_choice_said(row, word));
+                if (settings_rows[row].kind == SETTINGS_FIELD || settings_rows[row].kind == SETTINGS_INFO)
+                        for (positive at = 0; at < sizeof(states) / sizeof(states[0]); at++)
+                                if (string_equals((string_address)word, (string_address)states[at]))
+                                        return language_of(states[at]);
+                return word;
+        }
         return string_equals((string_address)word, (string_address) "largest") ? WORDS(settings_mode_largest) // shown for a key
                : string_equals((string_address)word, (string_address) "preferred") ? WORDS(settings_mode_preferred) : word; // shown for a key
 }
@@ -5283,7 +5298,7 @@ static const char address_to settings_number_shown(int row, const char address_t
         if (setting_percent(w))
                 settings_cat(shown, sizeof(shown), len, "%");
         else if (w->unit)
-                settings_cat_sep(shown, sizeof(shown), len, " ", w->unit);
+                settings_cat_sep(shown, sizeof(shown), len, " ", language_of(w->unit));
         return shown;
 }
 

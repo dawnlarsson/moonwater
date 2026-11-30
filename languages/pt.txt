@@ -43,6 +43,7 @@
 # machine-made 2026-11-25 (a curated wallpaper's fetch on its card), not yet read by a person: wallpaper_got wallpaper_lost wallpaper_lost_busy wallpaper_lost_digest wallpaper_retry wallpaper_unsynced
 # machine-made 2026-11-30 (Waterlink's pairing pop-ups), not yet read by a person: settings_link_cancel settings_link_close settings_link_code_field settings_link_code_rule settings_link_connect settings_link_connect_keys settings_link_name_field settings_link_name_rule
 # machine-made 2026-11-30 (the timed switches of Settings, each now a switch and its number), not yet read by a person: =Slow keys =Slow keys delay (ms, or default) =Bounce keys =Bounce keys delay (ms, or default) =Dwell click =Dwell click delay (ms, or default) =Key repeat =Key repeat rate (per second, or default) =Taskbar moon spin =Taskbar moon turn time (seconds a turn, or default) =Charge limit =Charge limit level (percent, or default) =Time limit =Time limit duration (minutes, or default) =A held key types again and again =How many times a second a held key repeats
+# machine-made 2026-11-30 (the unit words of the sliders and of a field's number, the words a verb says as a value (any, ready), the Desktop jingles label and Wi-Fi's note when it is switched off), not yet read by a person: =Desktop jingles =any =lines =minutes =ms =pixels =px =ready =seconds =wifi: switched off (moonwater wifi on)
 @language pt
 @name Português
 @translated machine
@@ -722,6 +723,7 @@ wallpaper_unsynced	da83	Não foi possível obter os papéis de parede selecionad
 =Cursor style	ad1e	Estilo do ponteiro
 =Date format	7a44	Formato da data
 =Default servers (or reset)	3873	Servidores padrão (ou reset)
+=Desktop jingles	279d	Sons da área de trabalho
 =Devices	f320	Dispositivos
 =Discover now	398a	Descobrir agora
 =Discovery	2db5	Descoberta
@@ -937,6 +939,7 @@ wallpaper_unsynced	da83	Não foi possível obter os papéis de parede selecionad
 =allow	a832	permitir
 =always	afe4	sempre
 =amber	bec0	âmbar
+=any	f04d	todos
 =auto	a396	automático
 =balanced	b71d	equilibrado
 =before	ff3e	antes
@@ -972,14 +975,17 @@ wallpaper_unsynced	da83	Não foi possível obter os papéis de parede selecionad
 =left	ec70	à esquerda
 =light	1e2f	claro
 =light-grey	ed41	cinza-claro
+=lines	263c	linhas
 =lock	7842	bloquear
 =low	6a81	baixo
 =mdy	3697	mdy
 =midnight-blue	4008	azul-meia-noite
+=minutes	c5ee	minutos
 =modem	67ed	modem
 =moon	ae40	lua
 =moon-tasks-tray	6c42	lua-tarefas-bandeja
 =moon-tray-tasks	c2c4	lua-bandeja-tarefas
+=ms	0e51	ms
 =network	86c5	rede
 =none	afdb	Nenhuma
 =normal	9c52	normal
@@ -989,13 +995,17 @@ wallpaper_unsynced	da83	Não foi possível obter os papéis de parede selecionad
 =per second	4f98	por segundo
 =percent	fa5a	porcentagem
 =performance	8ca5	desempenho
+=pixels	692c	pixels
 =plum	b06b	ameixa
 =powersave	2283	economia de energia
 =primary	5fd9	principal
+=px	66b5	px
+=ready	c0f4	pronto
 =realistic	b65f	realista
 =reduced	5839	reduzido
 =right	2de5	à direita
 =rose	1806	rosa
+=seconds	cdea	segundos
 =separate	bb18	separadas
 =settings preferences options	8c78	configurações preferências opções
 =slate	deee	ardósia
@@ -1018,6 +1028,7 @@ wallpaper_unsynced	da83	Não foi possível obter os papéis de parede selecionad
 =volume	698f	volume
 =white	0766	branco
 =wifi	6448	Wi-Fi
+=wifi: switched off (moonwater wifi on)	f30f	Wi-Fi: desligado (moonwater wifi on)
 =windows	26ea	janelas
 =wired	bfb4	com fio
 =ymd	faad	ymd

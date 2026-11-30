@@ -43,6 +43,7 @@
 # machine-made 2026-11-25 (a curated wallpaper's fetch on its card), not yet read by a person: wallpaper_got wallpaper_lost wallpaper_lost_busy wallpaper_lost_digest wallpaper_retry wallpaper_unsynced
 # machine-made 2026-11-30 (Waterlink's pairing pop-ups), not yet read by a person: settings_link_cancel settings_link_close settings_link_code_field settings_link_code_rule settings_link_connect settings_link_connect_keys settings_link_name_field settings_link_name_rule
 # machine-made 2026-11-30 (the timed switches of Settings, each now a switch and its number), not yet read by a person: =Slow keys =Slow keys delay (ms, or default) =Bounce keys =Bounce keys delay (ms, or default) =Dwell click =Dwell click delay (ms, or default) =Key repeat =Key repeat rate (per second, or default) =Taskbar moon spin =Taskbar moon turn time (seconds a turn, or default) =Charge limit =Charge limit level (percent, or default) =Time limit =Time limit duration (minutes, or default) =A held key types again and again =How many times a second a held key repeats
+# machine-made 2026-11-30 (the unit words of the sliders and of a field's number, the words a verb says as a value (any, ready), the Desktop jingles label and Wi-Fi's note when it is switched off), not yet read by a person: =Desktop jingles =any =lines =minutes =ms =pixels =px =ready =seconds =wifi: switched off (moonwater wifi on)
 @language tr
 @name Türkçe
 @translated machine
@@ -722,6 +723,7 @@ wallpaper_unsynced	da83	Seçilmiş duvar kağıtları indirilemedi
 =Cursor style	ad1e	İmleç stili
 =Date format	7a44	Tarih biçimi
 =Default servers (or reset)	3873	Varsayılan sunucular (veya reset)
+=Desktop jingles	279d	Masaüstü sesleri
 =Devices	f320	Aygıtlar
 =Discover now	398a	Şimdi keşfet
 =Discovery	2db5	Keşif
@@ -937,6 +939,7 @@ wallpaper_unsynced	da83	Seçilmiş duvar kağıtları indirilemedi
 =allow	a832	izin ver
 =always	afe4	her zaman
 =amber	bec0	kehribar
+=any	f04d	tümü
 =auto	a396	otomatik
 =balanced	b71d	dengeli
 =before	ff3e	önce
@@ -972,14 +975,17 @@ wallpaper_unsynced	da83	Seçilmiş duvar kağıtları indirilemedi
 =left	ec70	solda
 =light	1e2f	açık
 =light-grey	ed41	açık gri
+=lines	263c	satır
 =lock	7842	kilitle
 =low	6a81	düşük
 =mdy	3697	mdy
 =midnight-blue	4008	gece mavisi
+=minutes	c5ee	dakika
 =modem	67ed	modem
 =moon	ae40	ay
 =moon-tasks-tray	6c42	ay-görevler-tepsi
 =moon-tray-tasks	c2c4	ay-tepsi-görevler
+=ms	0e51	ms
 =network	86c5	ağ
 =none	afdb	Yok
 =normal	9c52	normal
@@ -989,13 +995,17 @@ wallpaper_unsynced	da83	Seçilmiş duvar kağıtları indirilemedi
 =per second	4f98	saniyede
 =percent	fa5a	yüzde
 =performance	8ca5	performans
+=pixels	692c	piksel
 =plum	b06b	erik
 =powersave	2283	güç tasarrufu
 =primary	5fd9	birincil
+=px	66b5	px
+=ready	c0f4	hazır
 =realistic	b65f	gerçekçi
 =reduced	5839	azaltılmış
 =right	2de5	sağda
 =rose	1806	pembe
+=seconds	cdea	saniye
 =separate	bb18	ayrı
 =settings preferences options	8c78	ayarlar tercihler seçenekler
 =slate	deee	arduvaz
@@ -1018,6 +1028,7 @@ wallpaper_unsynced	da83	Seçilmiş duvar kağıtları indirilemedi
 =volume	698f	ses
 =white	0766	beyaz
 =wifi	6448	Wi-Fi
+=wifi: switched off (moonwater wifi on)	f30f	Wi-Fi: kapalı (moonwater wifi on)
 =windows	26ea	pencereler
 =wired	bfb4	kablolu
 =ymd	faad	ymd

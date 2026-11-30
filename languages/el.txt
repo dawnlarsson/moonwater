@@ -43,6 +43,7 @@
 # machine-made 2026-11-25 (a curated wallpaper's fetch on its card), not yet read by a person: wallpaper_got wallpaper_lost wallpaper_lost_busy wallpaper_lost_digest wallpaper_retry wallpaper_unsynced
 # machine-made 2026-11-30 (Waterlink's pairing pop-ups), not yet read by a person: settings_link_cancel settings_link_close settings_link_code_field settings_link_code_rule settings_link_connect settings_link_connect_keys settings_link_name_field settings_link_name_rule
 # machine-made 2026-11-30 (the timed switches of Settings, each now a switch and its number), not yet read by a person: =Slow keys =Slow keys delay (ms, or default) =Bounce keys =Bounce keys delay (ms, or default) =Dwell click =Dwell click delay (ms, or default) =Key repeat =Key repeat rate (per second, or default) =Taskbar moon spin =Taskbar moon turn time (seconds a turn, or default) =Charge limit =Charge limit level (percent, or default) =Time limit =Time limit duration (minutes, or default) =A held key types again and again =How many times a second a held key repeats
+# machine-made 2026-11-30 (the unit words of the sliders and of a field's number, the words a verb says as a value (any, ready), the Desktop jingles label and Wi-Fi's note when it is switched off), not yet read by a person: =Desktop jingles =any =lines =minutes =ms =pixels =px =ready =seconds =wifi: switched off (moonwater wifi on)
 @language el
 @name Ελληνικά
 @translated machine
@@ -722,6 +723,7 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =Cursor style	ad1e	Στυλ δείκτη
 =Date format	7a44	Μορφή ημερομηνίας
 =Default servers (or reset)	3873	Προεπιλεγμένοι διακομιστές (ή reset)
+=Desktop jingles	279d	Ήχοι της επιφάνειας εργασίας
 =Devices	f320	Συσκευές
 =Discover now	398a	Ανακάλυψη τώρα
 =Discovery	2db5	Ανακάλυψη
@@ -937,6 +939,7 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =allow	a832	επιτρέπεται
 =always	afe4	πάντα
 =amber	bec0	κεχριμπαρί
+=any	f04d	όλες
 =auto	a396	αυτόματο
 =balanced	b71d	ισορροπημένο
 =before	ff3e	πριν
@@ -972,14 +975,17 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =left	ec70	αριστερά
 =light	1e2f	φωτεινό
 =light-grey	ed41	ανοιχτό γκρι
+=lines	263c	γραμμές
 =lock	7842	κλείδωμα
 =low	6a81	χαμηλά
 =mdy	3697	mdy
 =midnight-blue	4008	μεσονύχτιο μπλε
+=minutes	c5ee	λεπτά
 =modem	67ed	μόντεμ
 =moon	ae40	σελήνη
 =moon-tasks-tray	6c42	σελήνη-εργασίες-περιοχή
 =moon-tray-tasks	c2c4	σελήνη-περιοχή-εργασίες
+=ms	0e51	ms
 =network	86c5	δίκτυο
 =none	afdb	Καμία
 =normal	9c52	κανονικά
@@ -989,13 +995,17 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =per second	4f98	ανά δευτερόλεπτο
 =percent	fa5a	ποσοστό
 =performance	8ca5	απόδοση
+=pixels	692c	pixel
 =plum	b06b	δαμάσκηνο
 =powersave	2283	εξοικονόμηση ενέργειας
 =primary	5fd9	κύριο
+=px	66b5	px
+=ready	c0f4	έτοιμο
 =realistic	b65f	ρεαλιστική
 =reduced	5839	μειωμένο
 =right	2de5	δεξιά
 =rose	1806	ροζ
+=seconds	cdea	δευτερόλεπτα
 =separate	bb18	χωριστές
 =settings preferences options	8c78	ρυθμίσεις προτιμήσεις επιλογές
 =slate	deee	σχιστόλιθος
@@ -1018,6 +1028,7 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =volume	698f	ένταση
 =white	0766	λευκό
 =wifi	6448	Wi-Fi
+=wifi: switched off (moonwater wifi on)	f30f	Wi-Fi: κλειστό (moonwater wifi on)
 =windows	26ea	παράθυρα
 =wired	bfb4	ενσύρματη
 =ymd	faad	ymd
