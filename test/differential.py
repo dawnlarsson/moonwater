@@ -7449,6 +7449,27 @@ def builtins_getopts_scope(rng):
     return "builtins-getopts-scope", ALL, script
 
 
+def builtins_getopts_named(rng):
+    # getopts writes its letter into OPTIND when OPTIND is the name it was
+    # given. Bash keeps walking the words from its own place and the loop ends
+    # when they run out; the walk used to start over at the first word, so this
+    # loop never ended. Bash's body sees OPTIND as 0 (the letter is no number),
+    # and the count and OPTARG are what is compared: OPTIND after the loop is
+    # not, since the reference's final value is its own.
+    spec = rng.choice(("ab", "a:b", ":ab", "abc", "a:"))
+    words = rng.choice((("-a", "-b"), ("-ab",), ("-a", "-b", "tail"),
+                        ("-z", "-a"), ("-a", "x", "-b"), ("-b", "-a"),
+                        ("-abc", "-a"), ("--", "-a"), ("-a", "-a")))
+    script = ("set -- " + " ".join(shlex.quote(word) for word in words) + "\n"
+              "OPTIND=1; n=0\n"
+              "while getopts " + shlex.quote(spec) + " OPTIND; do\n"
+              "printf '<%s>:<%s>\\n' \"$OPTIND\" \"${OPTARG-unset}\"\n"
+              "n=$((n+1)); [ \"$n\" -lt 8 ] || break\n"
+              "done\n"
+              "printf 'end:%s\\n' \"$n\"\n")
+    return "builtins-getopts-named", ("bash",), script
+
+
 # --- value spaces absorbed from shell_variables.sh --------------------------
 
 def builtins_array_machinery(rng):
@@ -7737,7 +7758,7 @@ BUILTINS_FAMILIES = (
     builtins_printf_hex_roundtrip, builtins_printf_dynamic_fields,
     builtins_printf_escapes, builtins_printf_collectors, builtins_option_walk,
     builtins_mapfile_records, builtins_getopts_state, builtins_getopts_reset,
-    builtins_getopts_scope, builtins_array_machinery, builtins_nameref,
+    builtins_getopts_scope, builtins_getopts_named, builtins_array_machinery, builtins_nameref,
     builtins_scope_snapshot, builtins_readonly_scope, builtins_pipestatus,
     builtins_dynamic_variables, builtins_umask_symbolic, builtins_test_forms,
     builtins_allexport, builtins_option_views, builtins_option_effect,

@@ -406,16 +406,23 @@ typedef struct
         bipolar offset;
         positive word;
         positive next;
+        bool named;
 } shell_getopts_state;
 
 static bipolar getopts_offset = -1;
 static positive getopts_word;
 static positive getopts_next;
 static bool getopts_publishing;
+// OPTIND holds the letter the walk last wrote there rather than an index, so
+// the walk's own getopts_next is where the next call goes, not OPTIND.
+static bool getopts_named;
 
 static shell_getopts_state shell_getopts_save()
 {
-        shell_getopts_state saved = {getopts_offset, getopts_word, getopts_next};
+        shell_getopts_state saved = {getopts_offset, getopts_word, getopts_next,
+                                     getopts_named};
+        // A local OPTIND is a value the walk has not written.
+        getopts_named = false;
         return saved;
 }
 
@@ -424,6 +431,7 @@ static fn shell_getopts_restore(shell_getopts_state saved)
         getopts_offset = saved.offset;
         getopts_word = saved.word;
         getopts_next = saved.next;
+        getopts_named = saved.named;
 }
 static bool exec_assignment_promote(const_string name, positive length);
 static b32 exec_unset_prefix(const_string name, positive length);
@@ -15612,7 +15620,11 @@ static fn shell_getopts_parameters_changed()
 
 static COLD fn shell_getopts_index_changed()
 {
-        if (!getopts_publishing && shell_number(env_get("OPTIND")) <= 1)
+        if (getopts_publishing)
+                return;
+
+        getopts_named = false;
+        if (shell_number(env_get("OPTIND")) <= 1)
                 getopts_offset = -1;
 }
 
@@ -15623,6 +15635,30 @@ static bool getopts_publish(positive index)
         getopts_publishing = true;
         assigned = env_set_number("OPTIND", index);
         getopts_publishing = false;
+        if (assigned)
+                getopts_named = false;
+        return assigned;
+}
+
+/*
+        The walk writes the name it was given. When that name is OPTIND, the
+        letter it writes is not an index: the walk's place is already in
+        getopts_offset, getopts_word and getopts_next, so the write must not
+        start the walk over, and the next call must not read the letter back
+        as its index. Read as one, a letter is zero, and a loop over OPTIND
+        began again at the first word on every call.
+*/
+static bool getopts_name_set(string_address name, string_address value)
+{
+        bool assigned;
+
+        if (!memory_is_word((address_any)name, string_length(name), "OPTIND"))
+                return env_assign(name, value);
+
+        getopts_publishing = true;
+        assigned = env_assign(name, value);
+        getopts_publishing = false;
+        getopts_named = assigned;
         return assigned;
 }
 
@@ -15679,7 +15715,7 @@ fn shell_getopts_answer(string_address name, string_address said,
         if (!getopts_publish(next + 1 -
                              (shell_bash_compat && getopts_offset >= 0)))
                 assigned = false;
-        if (!env_assign(name, said))
+        if (!getopts_name_set(name, said))
                 assigned = false;
 
         shell_answer(assigned ? 0 : 2);
@@ -15771,8 +15807,15 @@ COLD fn shell_getopts(writer write)
                                   count * sizeof(string_address));
         }
 
-        optind = shell_dash_compat ? getopts_next + 1
-                                  : shell_number(env_get("OPTIND"));
+        //      OPTIND holding the walk's letter, the index it was published
+        //      as is what the walk's own state gives back: one less while
+        //      the word still has letters left, as the publish above did.
+        if (shell_dash_compat)
+                optind = getopts_next + 1;
+        else if (getopts_named)
+                optind = getopts_next + 1 - (getopts_offset >= 0);
+        else
+                optind = shell_number(env_get("OPTIND"));
 
         if (optind < 1)
                 optind = 1;
