@@ -2,8 +2,12 @@
         The on-screen keyboard, as a window on the compositor in userspace.
 
         A strip along the bottom of the primary screen, above the panel: four rows of keys laid out by the kit's view and drawn with
-        the kit's buttons (ui.c), and nothing round them. The keyboard never has the keys. Its window is WINDOW_NO_KEYS, so a press on a key does not move the keys
-        from the field that has them (the compositor never gives a WINDOW_NO_KEYS window the keys, when it is made or pressed), and
+        the kit's buttons (ui.c), and at the end of the top two rows a column of two more, the same on every page: the X, which puts the
+        keyboard away whatever it is showing (a close of its own row, which the compositor takes for that, manage.c compositor_osk_away),
+        and the pin, the setting keyboard onscreen pin (/root/keyboard.onscreen.pin), which the compositor reads and says back in the
+        table's osk_pin: pinned, a keyboard that is up stays up when no field needs it, until its X puts it away.
+
+        The keyboard never has the keys. Its window is WINDOW_NO_KEYS, so a press on a key does not move the keys from the field that has them (the compositor never gives a WINDOW_NO_KEYS window the keys, when it is made or pressed), and
         WINDOW_NO_TAB, so it is in no focus cycle. A key is sent to the window with the keys as a key of the keyboard's own would be:
         its evdev code, the character the key makes, and the modifiers (Shift), through the window table's key ring (windows_keyboard_send,
         window.c), which the compositor reads (compositor_osk_read) only while a press of the person's is on this window. So the
@@ -24,17 +28,21 @@
         letter back with one Backspace and types the accent on the key's own code (and its character: the windows of the kit read that,
         a client of Wayland has it from the layout's key or a text commit, as above); lifting anywhere else sends nothing more.
 
-        The keyboard's height is a share of the output's (osk_height_of): 40 percent landscape, 50 percent portrait, never over half, and
-        its rows at least the touch target. The keyboard is sized again when the output changes (osk_tick), and the compositor puts it away
-        when a screen turns (compositor_osk_turned).
+        The keyboard is a thin strip across the output (osk_width_of, osk_height_of): as wide as the output, up to OSK_WIDTH_MOST, and as
+        high as four rows of the kit's touch target, UI_TARGET a row: a key and the gap under it, which the kit's reach (ui_reach_hit)
+        takes a touch on for the nearer key; never over half of an output too short for that. It is sized again when the output changes
+        (osk_tick), and the compositor puts it away when a screen turns (compositor_osk_turned), unless it is pinned.
 
         Two fingers at once (a shift held with a letter) is not done: a window's events carry no finger, so the compositor does not tell
         a second press from a first. The keyboard takes presses one at a time.
 
-            osk [-f FONT.ttf] [-t FILE]
+            osk [-f FONT.ttf] [-t FILE] [-k]
 
         -f is the face the keys are drawn in. -t FILE writes the screen rectangle of each key, in pixels, when the keyboard opens (the
-        keyboard's own test hook, for the e2e lane): one line a key, "page row column x y w h label".
+        keyboard's own test hook, for the e2e lane): one line a key, "page row column x y w h label", and the X and the pin after the
+        pages as page OSK_PAGE_SIDE. -k is the desktop's start (session.rover): kept away until a field needs it. A person's start
+        (MOONWATER_ASKED: the launcher's Keyboard, a pin of it, osk typed) comes up at once (manage.c compositor_take_first); with a
+        keyboard up already, a start asks that one up instead and stops.
 
         Dawn Larsson - Apache-2.0 license
         github.com/dawnlarsson/moonwater
@@ -42,26 +50,28 @@
 #ifndef MOONWATER_CANVAS_OSK
 #define MOONWATER_CANVAS_OSK
 
-#define OSK_WIDTH_PERCENT 88 // landscape share of the output's width; portrait fills the output
-#define OSK_WIDTH_MOST 1120  // logical pixels: widest the keyboard spans on large/ultrawide displays
-#define OSK_TOUCH 42         // a key's touch target, logical: the rows are never shorter
-#define OSK_GAP UI_KEY_GAP   // between keys, logical (the classes "keys" and "keyrow" say it for the view)
+#define OSK_WIDTH_MOST 1920  // logical pixels: the widest the strip spans (an ultrawide screen, a 4K one at 100 percent), centred there
+#define OSK_GAP UI_KEY_GAP   // between keys and between rows, logical (the class "keyrow" says it for the view)
+#define OSK_TOUCH (UI_TARGET - OSK_GAP) // a key's height, logical: with the gap under it a row is the kit's touch target, UI_TARGET
+#define OSK_EDGE (OSK_GAP / 2)          // from the keyboard's edge to its keys, logical: half a gap, so the outer rows' targets are whole
+#define OSK_SIDE UI_TARGET              // the side column's width, logical: the X and the pin, each a target across
 #define OSK_ROWS 4
 #define OSK_COLS 12          // the most keys a row has (spacers count)
 #define OSK_PAGES 3
-// The keyboard's height is a compact share of the output's height, in device pixels: 26 percent landscape (capped at OSK_HEIGHT_MOST
-// logical pixels so large displays stay sleek), 34 percent portrait, never over half, and rows at least the touch target when that fits.
-#define OSK_HEIGHT_LANDSCAPE 26
-#define OSK_HEIGHT_PORTRAIT 34
-#define OSK_HEIGHT_MOST 300 // logical pixels
-#define OSK_HEIGHT_LEAST (2 * UI_PAD + OSK_ROWS * OSK_TOUCH + (OSK_ROWS - 1) * OSK_GAP) // logical
+#define OSK_KEYS (OSK_ROWS * OSK_COLS) // the keys' controls; the side column's come after them
+#define OSK_SIDE_CLOSE 0                // the X, at the end of the top row
+#define OSK_SIDE_PIN 1                  // the pin, under it
+#define OSK_SIDES 2
+#define OSK_CONTROLS (OSK_KEYS + OSK_SIDES)
+// The keyboard's height, logical: four rows of the touch target (192 at the kit's 48), a thin strip on any output.
+#define OSK_HEIGHT (2 * OSK_EDGE + OSK_ROWS * OSK_TOUCH + (OSK_ROWS - 1) * OSK_GAP)
 #define OSK_HOLD_NS 500000000ull   // a held key repeats after this
 #define OSK_REPEAT_NS 60000000ull  // and then every this
 #define OSK_SHIFT_NS 400000000ull  // two taps of Shift this close make it hold (caps)
 #define OSK_ALT_MOST 9             // the accents a letter has in the table below (its row is ten: the letter and nine)
 #define OSK_ALT_PATH_MOST 256      // the trace's name with ".alt" on it
 #define OSK_TRACE_LINE 96
-#define OSK_TRACE_MOST ((OSK_PAGES + 1) * OSK_ROWS * OSK_COLS * OSK_TRACE_LINE) // the pages, and the email page the trace writes after them
+#define OSK_TRACE_MOST (((OSK_PAGES + 1) * OSK_KEYS + OSK_SIDES) * OSK_TRACE_LINE) // the pages, the email page and the side column
 
 // What a key does.
 #define OSK_NONE 0   // a space between keys: drawn nowhere, hit by nothing
@@ -109,6 +119,12 @@ struct osk_key
 #define OSK_PAGE_LETTERS 0
 #define OSK_PAGE_NUMBERS 1
 #define OSK_PAGE_SYMBOLS 2
+#define OSK_PAGE_SIDE (OSK_PAGES + 1) // the trace's page of the side column, after the email page (OSK_PAGES)
+
+// The pin's symbol, on the grid of the kit's symbols (struct ui_icon_part, halves of a 24th of its side): a pushpin on its point, its
+// head, its body and its collar over the needle. The X is the kit's cross (UI_ICON_REMOVE).
+static const struct ui_icon_part osk_pin_parts[] = {
+    {UI_ICON_BOX, 15, 6, 33, 11, 2}, {UI_ICON_BOX, 19, 11, 29, 24, 1}, {UI_ICON_BOX, 12, 24, 36, 29, 2}, {UI_ICON_LINE, 24, 29, 24, 43, 0}};
 
 // The letter rows of each keyboard layout the compositor keeps (keymap.c's compositor_layouts), by its name (two letters, packed: us is
 // 'u' | 's' << 8). Each key is the evdev code of the physical key the layout has the letter on (osk_pair), so the letter a press sends
@@ -292,16 +308,22 @@ static void osk_letters_build(unsigned int name)
                 osk_letter_keys[3][k] = osk_bottom[k];
 }
 
-// The keyboard's state. keys are the kit's controls, one a key of the page shown (the spacers and the empty ones are none); the view
-// lays the page out (osk_layout), and box is the rectangle it gave each key.
+// The keyboard's state. keys are the kit's controls, one a key of the page shown (the spacers and the empty ones are none), and after
+// them the side column's X and pin; the view lays the page out (osk_layout), and box is the rectangle it gave each key, side_box each
+// row's cell of the side column.
 static struct
 {
         struct window_row own;
         struct ui ui;
-        struct ui_control keys[OSK_ROWS * OSK_COLS];
+        struct ui_control keys[OSK_CONTROLS];
         struct ui_view view;
-        struct ui_rect box[OSK_ROWS * OSK_COLS];
-        char words[OSK_ROWS * OSK_COLS][5]; // the character a key makes, drawn (UTF-8, a NUL): upper case under Shift
+        struct ui_rect box[OSK_KEYS];
+        struct ui_rect side_box[OSK_ROWS];  // the X's, the pin's, and two that stay empty
+        b32 kept;                           // -k: the desktop's start, away until a field needs it
+        b32 pinned;                         // the pin as it is drawn
+        unsigned int pin_seen;              // the table's osk_pin as it was last taken (~0 before the first)
+        int side_held;                      // the side control a press is on (its index in keys), or -1
+        char words[OSK_KEYS][5];            // the character a key makes, drawn (UTF-8, a NUL): upper case under Shift
         int width, height, shown;
         int screen_width, screen_height;    // the output the keyboard is sized for (osk_metrics); another one sizes it again (osk_tick)
         int left, top;                      // where the keyboard is placed, in the screen's pixels
@@ -358,35 +380,59 @@ static void osk_word_put(char address_to into, unsigned int ch)
         into[size < 4 ? size : 4] = 0;
 }
 
+// A control's box, logical, from the view's rectangle (device pixels, in from the keyboard's edge by edge, in a view width wide). The keys
+// are the physical keys' and are not read from the right, so what the view mirrors there is turned back, and the side column with them.
+static void osk_place(struct ui_control address_to c, struct ui_rect box, int edge, int width)
+{
+        int scale = osk.ui.scale;
+
+        c->x = (edge + ui_mirror(box.x, box.w, 0, width)) * 100 / scale, c->y = (edge + box.y) * 100 / scale;
+        c->w = box.w * 100 / scale, c->h = box.h * 100 / scale;
+}
+
 // The keys of the page shown, laid out in the window's pixels by the view: the four rows are a column and each key a box weighted by its
-// span of the row's halves (a spacer is one too, and is drawn nowhere), so the rows fill the window and the view does the arithmetic. The
-// keys are the physical keys' and are not read from the right, so what the view mirrors there is turned back.
+// span of the row's halves (a spacer is one too, and is drawn nowhere), so the rows fill the window and the view does the arithmetic. Each
+// row ends in its cell of the side column, OSK_SIDE wide whatever the row's keys are: the X on the top row, the pin under it, and the
+// cells of the other two empty. The view is the window less half a gap all round (OSK_EDGE).
 static void osk_layout(void)
 {
         struct ui address_to ui = &osk.ui;
+        int edge = ui_px(ui, OSK_EDGE), width = osk.width - 2 * edge;
 
-        ui_view_begin(&osk.view, ui, osk.width, -osk.height);
-        ui_col(.class = "keys")
+        ui_view_begin(&osk.view, ui, width, -(osk.height - 2 * edge));
+        ui_col(.class = "keyrow")
                 for (int row = 0; row < OSK_ROWS; row++)
                         ui_row(.class = "keyrow")
+                        {
                                 for (int k = 0; k < OSK_COLS && osk_page_keys[osk.page][row][k].span; k++)
                                         ui_host(&osk.box[row * OSK_COLS + k], .grow = osk_page_keys[osk.page][row][k].span);
+                                ui_host(&osk.side_box[row], .w = OSK_SIDE);
+                        }
         ui_view_end(&osk.view);
-        for (int index = 0; index < OSK_ROWS * OSK_COLS; index++)
+        for (int index = 0; index < OSK_KEYS; index++)
         {
                 const struct osk_key address_to key = &osk_page_keys[osk.page][index / OSK_COLS][index % OSK_COLS];
-                const struct ui_rect box = osk.box[index];
                 struct ui_control address_to c = &osk.keys[index];
 
                 c->kind = key->kind == OSK_NONE ? 0 : UI_BUTTON;
                 c->variant = key->kind == OSK_SHIFT && osk.shift ? UI_BUTTON_PRIMARY : UI_BUTTON_KEY;
                 c->disabled = 0;
-                c->x = ui_mirror(box.x, box.w, 0, osk.width) * 100 / ui->scale, c->y = box.y * 100 / ui->scale;
-                c->w = box.w * 100 / ui->scale, c->h = box.h * 100 / ui->scale;
+                osk_place(c, osk.box[index], edge, width);
                 if (key->kind == OSK_CHAR)
                         osk_word_put(osk.words[index], osk_character(key));
                 // Backspace draws a vector icon (osk_draw) instead of a text label; trace still writes key->word ("Back").
                 c->label = key->kind == OSK_CHAR ? osk.words[index] : key->kind == OSK_BACK ? "" : key->word;
+        }
+        // The X and the pin, on every page and over nothing: symbols (osk_draw), the pin filled while it holds.
+        for (int side = 0; side < OSK_SIDES; side++)
+        {
+                struct ui_control address_to c = &osk.keys[OSK_KEYS + side];
+
+                c->kind = UI_BUTTON;
+                c->variant = side == OSK_SIDE_PIN && osk.pinned ? UI_BUTTON_PRIMARY : UI_BUTTON_KEY;
+                c->disabled = 0;
+                osk_place(c, osk.side_box[side], edge, width);
+                c->label = "";
         }
 }
 
@@ -396,31 +442,42 @@ static void osk_relayout(void)
         osk.dirty = true;
 }
 
+// A symbol on a key, in its middle and moved with its press, in its ink: the kit's (which), or the keyboard's own parts (count of them).
+static void osk_symbol(struct ui address_to ui, struct ui_control address_to c, int which, const struct ui_icon_part address_to parts, int count)
+{
+        b64 sx, sy;
+        b32 tx, ty;
+        int side = ui_px(ui, 24), cx, cy;
+
+        if (side > ui_dev(ui, c->h) * 2 / 3)
+                side = ui_dev(ui, c->h) * 2 / 3;
+        ui_kit_press_transform(ui, c, 1, &sx, &sy, &tx, &ty);
+        cx = (ui_q8(ui, c->x) + ui_q8(ui, c->w) / 2 + tx) / 256;
+        cy = (ui_q8(ui, c->y) + ui_q8(ui, c->h) / 2 + ty) / 256;
+        if (parts)
+                ui_icon_draw_parts_styled(ui, parts, count, cx - side / 2, cy - side / 2, side, ui_kit_colour(&c->ink), false);
+        else
+                ui_icon(ui, which, cx - side / 2, cy - side / 2, side, 0, ui_kit_colour(&c->ink));
+}
+
 static void osk_draw(unsigned int address_to pixels)
 {
         struct ui address_to ui = &osk.ui;
 
         ui_begin(ui, pixels, osk.own.table->stride, osk.width, osk.height);
-        for (int k = 0; k < OSK_ROWS * OSK_COLS; k++)
+        for (int k = 0; k < OSK_CONTROLS; k++)
                 if (osk.keys[k].kind)
                 {
-                        const struct osk_key address_to key = &osk_page_keys[osk.page][k / OSK_COLS][k % OSK_COLS];
                         struct ui_control address_to c = &osk.keys[k];
 
                         ui_control_draw(ui, c);
-                        if (key->kind == OSK_BACK)
-                        {
-                                b64 sx, sy;
-                                b32 tx, ty;
-                                int side = ui_px(ui, 24), cx, cy;
-
-                                if (side > ui_dev(ui, c->h) * 2 / 3)
-                                        side = ui_dev(ui, c->h) * 2 / 3;
-                                ui_kit_press_transform(ui, c, 1, &sx, &sy, &tx, &ty);
-                                cx = (ui_q8(ui, c->x) + ui_q8(ui, c->w) / 2 + tx) / 256;
-                                cy = (ui_q8(ui, c->y) + ui_q8(ui, c->h) / 2 + ty) / 256;
-                                ui_icon(ui, UI_ICON_BACKSPACE, cx - side / 2, cy - side / 2, side, 0, ui_kit_colour(&c->ink));
-                        }
+                        // Backspace, the X and the pin are symbols, not words.
+                        if (k == OSK_KEYS + OSK_SIDE_CLOSE)
+                                osk_symbol(ui, c, UI_ICON_REMOVE, null, 0);
+                        else if (k == OSK_KEYS + OSK_SIDE_PIN)
+                                osk_symbol(ui, c, 0, osk_pin_parts, (int)(sizeof(osk_pin_parts) / sizeof(osk_pin_parts[0])));
+                        else if (k < OSK_KEYS && osk_page_keys[osk.page][k / OSK_COLS][k % OSK_COLS].kind == OSK_BACK)
+                                osk_symbol(ui, c, UI_ICON_BACKSPACE, null, 0);
                 }
         // The accents of a long press are drawn over the keys, after them.
         if (osk.alt_key >= 0)
@@ -653,10 +710,10 @@ static void osk_alts_trace(void)
 }
 
 // The accents of the letter held (its index): the row is laid out above the key, or over it on the top row, centred on it, kept on the
-// keyboard, and its accents are the letter's (capitals when the press typed one). A letter with none, or a press no longer held, is no row.
+// keys (the X beside them is never covered), and its accents are the letter's (capitals when the press typed one). A letter with none, or
+// a press no longer held, is no row.
 static void osk_alts_open(void)
 {
-        struct ui address_to ui = &osk.ui;
         int letter = osk.long_key, count = 0, gap = OSK_GAP, row = letter / OSK_COLS;
         const struct osk_key address_to key;
         const unsigned int address_to accents;
@@ -674,12 +731,12 @@ static void osk_alts_open(void)
                 osk.alt_chars[count++] = osk.long_capital ? (unsigned int)unicode_case(accents[n], UNICODE_CASE_UPPER) : accents[n];
         k = &osk.keys[letter];
         width = k->w, total = count * width + (count - 1) * gap;
-        most = osk.width * 100 / ui->scale;
+        most = osk.keys[OSK_KEYS + OSK_SIDE_CLOSE].x - gap;
         x0 = k->x + k->w / 2 - total / 2;
-        if (x0 < UI_PAD)
-                x0 = UI_PAD;
-        if (x0 + total > most - UI_PAD)
-                x0 = most - UI_PAD - total;
+        if (x0 < OSK_EDGE)
+                x0 = OSK_EDGE;
+        if (x0 + total > most)
+                x0 = most - total;
         y = row > 0 ? k->y - k->h - gap : k->y;
         for (at = 0; at < count; at++)
         {
@@ -709,13 +766,33 @@ static void osk_repeat_key(void)
         osk.next = ui_kit.now + OSK_REPEAT_NS;
 }
 
-// The key under a point of the window, or -1.
+// The key or the side control under a point of the window, or -1.
 static int osk_hit(int x, int y)
 {
-        for (int k = 0; k < OSK_ROWS * OSK_COLS; k++)
+        for (int k = 0; k < OSK_CONTROLS; k++)
                 if (osk.keys[k].kind && ui_control_hit(&osk.ui, &osk.keys[k], x, y) >= 0)
                         return k;
         return -1;
+}
+
+// The X: the keyboard put away as the tray's cell and the chord put it away (manage.c compositor_osk_away), pinned or not: a close of its
+// own row, which the compositor takes for that, and a knock so it reads it now. It comes back for the next field that needs it, or asked.
+static void osk_close(void)
+{
+        osk_alts_close();
+        ui_app_put_away(&osk_app);
+        windows_knock(&osk.own);
+}
+
+// The pin turned over: the setting written (keyboard onscreen pin), which the compositor reads and says back in the table's osk_pin
+// (osk_pin_take). It is drawn turned at once; a write that fails leaves it as it was.
+static void osk_pin_flip(void)
+{
+        b32 pin = !osk.pinned;
+
+        if (compositor_row_write(SETTING_ONSCREEN_PIN_PATH, pin ? "on" : "off"))
+                osk.pinned = pin;
+        osk_relayout();
 }
 
 static b32 osk_event(const struct window_event address_to event)
@@ -728,14 +805,14 @@ static b32 osk_event(const struct window_event address_to event)
                 if (osk.alt_key >= 0)
                         ui_kit_pointer(ui, osk.alts, osk.alt_count, WINDOW_EVENT_MOTION, event->a, event->b, false, event->flags);
                 else
-                        ui_kit_pointer(ui, osk.keys, OSK_ROWS * OSK_COLS, WINDOW_EVENT_MOTION, event->a, event->b, false, event->flags);
+                        ui_kit_pointer(ui, osk.keys, OSK_CONTROLS, WINDOW_EVENT_MOTION, event->a, event->b, false, event->flags);
                 osk.dirty = true;
         }
         else if (event->type == WINDOW_EVENT_BUTTON && event->a == UI_POINTER_LEFT)
         {
                 b32 down = (event->flags & WINDOW_KEY_DOWN) != 0;
 
-                ui_kit_pointer(ui, osk.keys, OSK_ROWS * OSK_COLS, WINDOW_EVENT_BUTTON, ui_kit.pointer_x, ui_kit.pointer_y, down, event->flags);
+                ui_kit_pointer(ui, osk.keys, OSK_CONTROLS, WINDOW_EVENT_BUTTON, ui_kit.pointer_x, ui_kit.pointer_y, down, event->flags);
                 if (down)
                 {
                         int index = osk_hit(ui_kit.pointer_x, ui_kit.pointer_y);
@@ -745,19 +822,25 @@ static b32 osk_event(const struct window_event address_to event)
                                 // A press while another key is still down (a second finger, a press whose release went nowhere) lets that
                                 // key up first: osk_press would forget it, and the program would keep it down.
                                 osk_release();
-                                osk_press(index);
+                                // The X and the pin act where the press is lifted, on them (a press slid off does nothing); a key as it goes down.
+                                osk.side_held = index >= OSK_KEYS ? index : -1;
+                                if (index < OSK_KEYS)
+                                        osk_press(index);
                         }
                 }
                 else
                 {
                         // Lifted on an accent of the row: it is typed (osk_accent). Lifted anywhere else, nothing is sent but the key's up.
-                        int letter = osk.alt_key, at = letter >= 0 ? osk_alt_hit(ui_kit.pointer_x, ui_kit.pointer_y) : -1;
+                        int letter = osk.alt_key, at = letter >= 0 ? osk_alt_hit(ui_kit.pointer_x, ui_kit.pointer_y) : -1, side = osk.side_held;
                         unsigned int ch = at >= 0 ? osk.alt_chars[at] : 0;
 
+                        osk.side_held = -1;
                         osk_release();
                         osk_alts_close();
                         if (ch)
                                 osk_accent(letter, ch);
+                        if (side >= 0 && osk_hit(ui_kit.pointer_x, ui_kit.pointer_y) == side)
+                                side == OSK_KEYS + OSK_SIDE_CLOSE ? osk_close() : osk_pin_flip();
                 }
                 osk.dirty = true;
         }
@@ -766,6 +849,7 @@ static b32 osk_event(const struct window_event address_to event)
 
 static b32 osk_layout_take(void);
 static b32 osk_purpose_take(void);
+static b32 osk_pin_take(void);
 static b32 osk_screen_changed(void);
 static void osk_metrics(void);
 
@@ -784,6 +868,12 @@ static long osk_tick(long timeout, long address_to other)
         {
                 osk.long_key = -1;
                 osk_alts_close();
+                osk_relayout();
+                return 0;
+        }
+        // The pin turned (here, in Settings or by the verb; the compositor woke the keyboard for it): it is drawn as it is now.
+        if (osk_pin_take())
+        {
                 osk_relayout();
                 return 0;
         }
@@ -819,33 +909,21 @@ static void osk_moving(int top, int bottom, b32 all)
 
 static void osk_dock(b32 moved);
 
-// The keyboard's height in device pixels for an output of this size: its share of the output's height, 40 percent when the output is
-// wider than it is and 50 percent when it is not, and never more than half of it. The rows are at least the touch target (48 logical
-// pixels), so a height too short for them is the least that gives them; a screen too short for that is still never over half.
-static int osk_height_of(const struct ui address_to ui, int screen_width, int screen_height)
+// The keyboard's height in device pixels on an output this high: four rows of the kit's touch target (OSK_HEIGHT), a thin strip on any
+// output, landscape or portrait, and never more than half of one too short for it.
+static int osk_height_of(const struct ui address_to ui, int screen_height)
 {
-        b32 landscape = screen_width > screen_height;
-        int percent = landscape ? OSK_HEIGHT_LANDSCAPE : OSK_HEIGHT_PORTRAIT;
-        int height = screen_height * percent / 100, most = screen_height / 2, least = ui_px(ui, OSK_HEIGHT_LEAST);
-        int cap = ui_px(ui, OSK_HEIGHT_MOST);
+        int height = ui_px(ui, OSK_HEIGHT), most = screen_height / 2;
 
-        if (landscape && height > cap)
-                height = cap;
-        if (height < least && least <= most)
-                height = least;
         return height > most ? most : height;
 }
 
-static int osk_width_of(const struct ui address_to ui, int screen_width, int screen_height)
+// Its width on an output this wide: all of it, a strip from edge to edge, up to OSK_WIDTH_MOST (where it is centred, osk_dock).
+static int osk_width_of(const struct ui address_to ui, int screen_width)
 {
-        int width = screen_width > screen_height ? screen_width * OSK_WIDTH_PERCENT / 100 : screen_width;
         int cap = ui_px(ui, OSK_WIDTH_MOST);
 
-        if (width > cap)
-                width = cap;
-        if (width > screen_width)
-                width = screen_width;
-        return width;
+        return screen_width > cap ? cap : screen_width;
 }
 
 // The output the keyboard is on has another size than the one it was sized for (osk_metrics).
@@ -857,17 +935,17 @@ static b32 osk_screen_changed(void)
         return width != osk.screen_width || height != osk.screen_height;
 }
 
-// The keyboard's size and place for the scale it is drawn at and the output it is on: its pixels (wide across the output in landscape,
-// full-width in portrait), its compact height (osk_height_of), the scratch rows its text is written through (ui_scratch_fit), its keys
-// laid out again, and its place asked of the compositor (osk_dock), which moves it when it is up.
+// The keyboard's size and place for the scale it is drawn at and the output it is on: its pixels (across the output, osk_width_of), its
+// strip's height (osk_height_of), the scratch rows its text is written through (ui_scratch_fit), its keys laid out again, and its place
+// asked of the compositor (osk_dock), which moves it when it is up.
 static void osk_metrics(void)
 {
         b32 up = osk.shown >= 0;
         int x, y;
 
         windows_output(osk.own.table, 0, &x, &y, &osk.screen_width, &osk.screen_height);
-        osk.width = osk_width_of(&osk.ui, osk.screen_width, osk.screen_height);
-        osk.height = osk_height_of(&osk.ui, osk.screen_width, osk.screen_height);
+        osk.width = osk_width_of(&osk.ui, osk.screen_width);
+        osk.height = osk_height_of(&osk.ui, osk.screen_height);
         ui_scratch_fit(&osk.ui, (unsigned int)osk.width);
         osk_alts_close();
         osk_layout();
@@ -925,6 +1003,20 @@ static b32 osk_purpose_take(void)
         osk.repeat = -1;
         osk.long_key = -1;
         osk.alt_key = -1;
+        return true;
+}
+
+// The pin as the compositor says it (the table's osk_pin, the setting keyboard onscreen pin), taken when it changed: a pin turned in
+// Settings or by the verb shows here too, and one turned here (osk_pin_flip) is not turned back before the compositor has read it. True
+// when it changed; the caller lays the keys out again.
+static b32 osk_pin_take(void)
+{
+        unsigned int pin = __atomic_load_n(&osk.own.table->osk_pin, __ATOMIC_ACQUIRE);
+
+        if (pin == osk.pin_seen)
+                return false;
+        osk.pin_seen = pin;
+        osk.pinned = pin != 0;
         return true;
 }
 
@@ -998,18 +1090,76 @@ static void osk_trace(void)
         osk_symbols_use(osk.purpose == OSK_PURPOSE_EMAIL || osk.purpose == OSK_PURPOSE_URL);
         osk.page = shown;
         osk_layout();
+        // The side column after them, as page OSK_PAGE_SIDE: the X and the pin, in the column after the keys' (the same on every page).
+        for (int side = 0; side < OSK_SIDES; side++)
+        {
+                int prefix[3] = {OSK_PAGE_SIDE, side, OSK_COLS};
+
+                length += osk_trace_line(osk.trace_text + length, OSK_TRACE_MOST - length, prefix, 3, &osk.keys[OSK_KEYS + side],
+                                         side == OSK_SIDE_CLOSE ? "Close" : "Pin");
+        }
         osk_trace_save(osk.trace, osk.trace_text, length);
 }
 
 static struct ui_app osk_app;
 
+// Another keyboard: the row of the program osk whose window is a keyboard's and has shown a picture, or -1.
+static int osk_other(void)
+{
+        struct windows address_to table = osk.own.table;
+
+        for (unsigned int row = 0; row < windows_rows(table); row++)
+        {
+                unsigned int pid = __atomic_load_n(&table->pid[row], __ATOMIC_ACQUIRE);
+
+                if (row != osk.own.row && pid && (__atomic_load_n(&table->glass[row], __ATOMIC_ACQUIRE) & WINDOW_KEYBOARD) &&
+                    __atomic_load_n(&table->frame[row], __ATOMIC_ACQUIRE) && ui_is_program(pid, (string_address) "osk"))
+                        return (int)row;
+        }
+        return -1;
+}
+
+// That keyboard asked up by a person: its row lifted, which the compositor takes for an ask of the keyboard's (manage.c compositor_take),
+// and its door knocked so the compositor reads it now.
+static void osk_ask_up(int row)
+{
+        char door_name[48];
+        bipolar door;
+
+        __atomic_add_fetch(&osk.own.table->lift[row], 1, __ATOMIC_RELEASE);
+        windows_door_name(door_name, (unsigned int)row, 0);
+        door = system_open_at(AT_FDCWD, (string_address)door_name, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+        if (door >= 0)
+        {
+                system_write_once((b32)door, "", 1);
+                system_close(door);
+        }
+}
+
 static int osk_open(void)
 {
-        // A second keyboard lifts the one up (it is none of a person's keys): its window goes on as it is, and this one stops.
-        if (ui_lift_other(&osk.own, (string_address) "osk", false))
+        struct windows address_to table = osk.own.table;
+        int other = osk_other();
+
+        // The desktop's start (-k) is no person's ask: the compositor keeps that keyboard away until a field needs it.
+        if (osk.kept)
+                __atomic_store_n(&table->asked[osk.own.row], 0u, __ATOMIC_RELEASE);
+        // A keyboard is up already: a person's start (MOONWATER_ASKED, the launcher's Keyboard, a pin) asks that one up and this one
+        // stops; the desktop's start again leaves it as it is. The keyboard on record is that one again (this start recorded its own pid,
+        // ui_start and rover's runner).
+        if (other >= 0)
+        {
+                unsigned int mine = (unsigned int)system_call(syscall(getpid));
+
+                if (__atomic_load_n(&table->asked[osk.own.row], __ATOMIC_ACQUIRE))
+                        osk_ask_up(other);
+                __atomic_compare_exchange_n(&table->osk_pid, &mine, __atomic_load_n(&table->pid[other], __ATOMIC_ACQUIRE), false,
+                                            __ATOMIC_RELEASE, __ATOMIC_RELAXED);
                 return 0;
+        }
         osk_layout_take();
         osk_purpose_take();
+        osk_pin_take();
         osk_metrics();
         ui_app_frame(&osk_app); // the first picture before the trace, which says where the keys are as the keyboard opens
         osk_trace();
@@ -1054,6 +1204,8 @@ static b32 osk_main()
         osk.purpose = ~0u; // no purpose yet: the first take picks the page
         osk.held = -1;
         osk.repeat = -1;
+        osk.side_held = -1;
+        osk.pin_seen = ~0u; // no pin yet: the first take draws it as the table says
         osk.page = OSK_PAGE_LETTERS;
         osk_app.font = (string_address)UI_FONT_REGULAR;
         for (positive at = 1, took; at < (positive)program_argument_count(); at += took)
@@ -1065,6 +1217,8 @@ static b32 osk_main()
                 took = 1;
                 if ((value = ui_argument(at, (string_address) "-t")))
                         osk.trace = (const char address_to)value, took = 2;
+                else if (string_equals(program_argument(at), (string_address) "-k"))
+                        osk.kept = true;
         }
         return ui_app_run(&osk_app);
 }

@@ -69,15 +69,15 @@ session()
                 # the same program from another file: a copy of the executable, which is not the keyboard's file
                 mkdir -p "$work/other"
                 cp "$compositor" "$work/other/osk"
-                "$work/other/osk" -t "$work/keys.txt" > osk.log 2>&1 &
+                "$work/other/osk" -k -t "$work/keys.txt" > osk.log 2>&1 &
                 ;;
         renamed)
                 # the same file, but a process named keyb (its comm), with the applet's name for its arguments
                 ln -sf "$compositor" "$work/bin/keyb"
-                python3 -I -c 'import os, sys; os.execv(sys.argv[1], ["osk", "-t", sys.argv[2]])' "$work/bin/keyb" "$work/keys.txt" > osk.log 2>&1 &
+                python3 -I -c 'import os, sys; os.execv(sys.argv[1], ["osk", "-k", "-t", sys.argv[2]])' "$work/bin/keyb" "$work/keys.txt" > osk.log 2>&1 &
                 ;;
         *)
-                bin/osk -t "$work/keys.txt" > osk.log 2>&1 &
+                bin/osk -k -t "$work/keys.txt" > osk.log 2>&1 &
                 ;;
         esac
         sleep 3
@@ -145,7 +145,7 @@ boot_session()
         sleep 2
         bin/moonwater keyboard start > start.txt 2>&1
         echo $? > start.status
-        bin/osk > osk.log 2>&1 &
+        bin/osk -k > osk.log 2>&1 &
         opid=$!
         sleep 3
         bin/moonwater debug > debug.boot.txt 2>&1
@@ -349,21 +349,22 @@ else
         row FAIL "the maximised editor gets its height back when the keyboard is put away" "height $h0, then $h2"
 fi
 
-# the height: 40 percent of a landscape output's height (240 of 600), raised to the least that gives 48-pixel rows (242), and the keys are
-# at least 48 pixels high; a portrait output (600 by 800) is 50 percent (400) and as wide as the output is (the keyboard is 640 otherwise)
-land_h=$(python3 -I "$here/osk_debug.py" place "$work/debug.shown.txt" Keyboard | awk '{ print $4 }')
+# the size: a thin strip as wide as the output (800) and four rows of the kit's 48-pixel touch target high (192), each key 42 high with
+# the 6 of the gap under it (a touch on the gap is the nearer key's); a portrait output (600 by 800) has the same strip, 600 wide
+set -- $placed
+land_w=$3 land_h=$4
 set -- $(python3 -I "$here/osk_debug.py" place "$work/portrait/debug.shown.txt" Keyboard)
 port_w=$3 port_h=$4
-short=$(awk '$7 < 48' "$work/keys.txt" 2> /dev/null | wc -l)
-if [ "$land_h" = 242 ] && [ "${short:-1}" -eq 0 ]; then
-        row ok "the keyboard is 40 percent of a landscape output's height, and at least the 48-pixel rows (242 of 600; the keys are all 48 or more)"
+short=$(awk '$7 < 42' "$work/keys.txt" 2> /dev/null | wc -l)
+if [ "$land_h" = 192 ] && [ "$land_w" = 800 ] && [ "${short:-1}" -eq 0 ]; then
+        row ok "the keyboard is a strip across a landscape output, four 48-pixel rows high (800 by 192; the keys are all 42 or more)"
 else
-        row FAIL "the keyboard is 40 percent of a landscape output's height" "height ${land_h:-none}, keys under 48: ${short:-?}"
+        row FAIL "the keyboard is a strip across a landscape output, four 48-pixel rows high" "placed ${land_w:-none} by ${land_h:-none}, keys under 42: ${short:-?}"
 fi
-if [ "$port_h" = 400 ] && [ "$port_w" = 600 ]; then
-        row ok "a portrait output (600 by 800): the keyboard is half its height (400) and as wide as the output (600)"
+if [ "$port_h" = 192 ] && [ "$port_w" = 600 ]; then
+        row ok "a portrait output (600 by 800): the keyboard is the same strip (192 high) as wide as the output (600)"
 else
-        row FAIL "a portrait output (600 by 800): the keyboard is half its height and as wide as the output" "placed ${port_w:-none} by ${port_h:-none}"
+        row FAIL "a portrait output (600 by 800): the keyboard is the same strip as wide as the output" "placed ${port_w:-none} by ${port_h:-none}"
 fi
 
 # the accents: a letter held for the kit's hold shows its accents; a lift on one types it in place of the letter (the letter is taken back

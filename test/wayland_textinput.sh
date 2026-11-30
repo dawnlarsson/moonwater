@@ -78,7 +78,7 @@ bin/compositor -H 800x600 "$work/after.img" -i "$work/input.fifo" > compositor.l
 cpid=$!
 sleep 2
 bin/moonwater keyboard start > start.txt 2>&1
-bin/osk -t "$work/keys.txt" > osk.log 2>&1 &
+bin/osk -k -t "$work/keys.txt" > osk.log 2>&1 &
 sleep 2
 
 # the field: 320 by 400, put at the top of the screen, where the keyboard (its top at 318) overlaps it and it has no room above the

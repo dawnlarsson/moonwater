@@ -416,7 +416,7 @@ struct windows
         unsigned int glass[WINDOWS], pointer_shape[WINDOWS], asked[WINDOWS], ground[WINDOWS], window_scale[WINDOWS];
         unsigned int lift[WINDOWS], field[WINDOWS], body_state[WINDOWS];
         int body_raw[WINDOWS], body_drawn[WINDOWS], body_speed[WINDOWS];
-        unsigned int osk_setting, osk_shown, osk_input, osk_physical, osk_start, osk_layout, osk_purpose, osk_caret;
+        unsigned int osk_setting, osk_shown, osk_input, osk_physical, osk_start, osk_layout, osk_purpose, osk_caret, osk_pin;
         /* The on-screen keyboard's own process, written when it is started. The compositor grants keyboard keys to a row only
            when that row's recorded owner is this process (windows_owner_ok). A global, not a per-row column: 0 is none. */
         unsigned int osk_pid;

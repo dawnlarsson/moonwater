@@ -101,6 +101,7 @@
 #define SETTING_CURSOR_CLICK_PATH "/root/canvas.cursor.click"
 #define SETTING_REPEAT_DELAY_PATH "/root/keyboard.repeat.delay"
 #define SETTING_ONSCREEN_PATH "/root/keyboard.onscreen"
+#define SETTING_ONSCREEN_PIN_PATH "/root/keyboard.onscreen.pin"
 #define SETTING_REPEAT_RATE_PATH "/root/keyboard.repeat.rate"
 #define SETTING_REPEAT_HZ_PATH "/root/keyboard.repeat.rate.hz"
 #define SETTING_SENSITIVITY_PATH "/root/mouse.sensitivity"
@@ -537,6 +538,13 @@ static const struct settings_row settings_rows[] = {
                       .usage = "keyboard onscreen [auto|off|on]",
                       .help = "a keyboard on the screen while a text field has the keys: auto when no keyboard is plugged in, off, or on [auto]",
                       .about = "Automatic shows it when no keyboard is plugged in"),
+    //  The keyboard's pin (its own pin key, osk.c, writes it too): a keyboard that is up stays up when no field needs it, until its X
+    //  puts it away; it comes up when it is pinned, and with its window at a start (manage.c compositor_osk_sync).
+    SETTING_PLAIN_ROW(null, "Pin the on-screen keyboard", SETTINGS_SWITCH, 0, ("keyboard", "onscreen", "pin"), "pin ", null,
+                      .need = "", .path = SETTING_ONSCREEN_PIN_PATH, .standard = "off",
+                      .usage = "keyboard onscreen pin [on|off]",
+                      .help = "the keyboard on the screen stays up when no text field has the keys, until its X puts it away [off]",
+                      .about = "Pinned, it stays up until its X closes it"),
     SETTING_PLAIN_ROW(null, "Key repeat delay (ms, or default)", SETTINGS_SLIDER, 0, ("keyboard", "repeat", "delay"), "delay ", null,
                       .type = SETTING_NUMBER, .need = "", .path = SETTING_REPEAT_DELAY_PATH,
                       .standard = "250", .unit = "ms", .low = 100, .high = 2000,

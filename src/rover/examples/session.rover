@@ -8,11 +8,12 @@ rule autostart
 	once
 	run autostart
 
-# The on-screen keyboard, unless its setting is off: it starts hidden, and shows while a text field has the keys.
+# The on-screen keyboard, unless its setting is off: it starts hidden (-k: kept away, where a person's start of it comes up at once), and
+# shows while a text field has the keys, or from the start when it is pinned.
 rule onscreen-keyboard
 	on service up compositor
 	if setting.keyboard.onscreen != off
-	do open osk
+	do open osk -k
 
 # The launcher kept up: started put away once the desktop is up, so its button shows it at once with no program started, and put
 # away again when it is dismissed. One that ends is started by its button, as before.

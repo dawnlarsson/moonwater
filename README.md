@@ -101,6 +101,7 @@ moonwater canvas touch right [off|windows|volume]  a swipe in from the right edg
 moonwater canvas wheel smooth [on|off]  a notch runs to its step (two and a half rows) at once and eases out; off moves a whole step at once [on]
 moonwater keyboard [LAYOUT|list|xkb]   us uk gb de se sv no nb dk fi fr es it ar il ir [us]
 moonwater keyboard onscreen [auto|off|on]  a keyboard on the screen while a text field has the keys: auto when no keyboard is plugged in, off, or on [auto]
+moonwater keyboard onscreen pin [on|off]  the keyboard on the screen stays up when no text field has the keys, until its X puts it away [off]
 moonwater keyboard repeat delay [MS|default]  how long a key is held before it repeats, 100 to 2000 ms [250]
 moonwater keyboard repeat rate [on|off]  a held key repeats; off, it types once and no more [on]
 moonwater keyboard repeat rate hz [PER-SECOND|default]  repeats a second of a held key, 1 to 100 [30]
