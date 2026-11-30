@@ -29217,6 +29217,7 @@ def harness_core_state(argv):
             "/* ---- outputs: the screens one desktop spans ---- */",
             "/* ---- end of the outputs ---- */"))
         (canvas_work / "ui" / "ui.c").write_text((root / "src/canvas/ui/ui.c").read_text())
+        (canvas_work / "ui" / "ui.asm.c").write_text((root / "src/canvas/ui/ui.asm.c").read_text())
         shutil.copytree(root / "src/audio", work / "audio", dirs_exist_ok=True)
         # The renderer's own assembly bodies. lib.c assembles them only into
         # a kernel build with Canvas, so they are lifted out of it rather than linked.

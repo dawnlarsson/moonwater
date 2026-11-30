@@ -15,7 +15,7 @@ trap 'rm -rf "$in"' EXIT
 work="$in"
 cc_alpine="bowl /bowls/alpine /usr/bin/clang"
 flags="-target x86_64-linux-gnu -std=gnu11 -O2 -fPIC -ffreestanding -fno-builtin -fno-stack-protector -fvisibility=hidden -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-ident -ffunction-sections -fdata-sections"
-cp src/lib.c "$in/src/" && cp src/shim/libc.c src/shim/libc.map "$in/src/shim/" && cp test/libc_shim.c "$in/test/" || exit 2
+cp src/lib.c "$in/src/" && cp src/shim/libc.c src/shim/libc.asm.c src/shim/libc.map "$in/src/shim/" && cp test/libc_shim.c "$in/test/" || exit 2
 
 $cc_alpine $flags -S -emit-llvm -o "$in/libc.ll" "$in/src/shim/libc.c" 2> "$work/ir.log" || { echo "libc_shim: FAIL the IR did not build"; head -20 "$work/ir.log"; exit 1; }
 bodies=$(grep -c '^define ' "$in/libc.ll")
