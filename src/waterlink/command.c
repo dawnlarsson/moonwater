@@ -2134,6 +2134,28 @@ static b32 link_key_gate_moved(string_address namespace)
                            namespace);
 }
 
+static fn link_group_say(string_address namespace, p32 may, const p8 address_to key);
+
+/*      link group NAME, for a group this machine is in, with no secret and no
+        grants: a look, said from the file as it is. It took the write path,
+        the file scrubbed (an old record's check zeroed, 32 bytes of it) and
+        written again whole with nothing changed, under the lock, on every
+        look; a status writes nothing, and the scrub is a change's. True when
+        the group is here and was said; false, and the join goes on, when it
+        is not (made then) or the file cannot be read (said by the join). */
+static p8 link_group_look(string_address namespace)
+{
+        link_groups groups;
+        struct link_group_record address_to record = null;
+
+        if (link_groups_for_show(address_of groups))
+                record = link_group_named(address_of groups, namespace);
+        if (record)
+                link_group_say(namespace, record->may, record->key);
+        crypto_forget(address_of groups, sizeof groups);
+        return record != null;
+}
+
 static b32 link_group_join(string_address address_to words, positive count)
 {
         string_address namespace = words[0];
@@ -2189,6 +2211,8 @@ static b32 link_group_join(string_address address_to words, positive count)
                                            "log input\n");
                 granted = true;
         }
+        if (!secret && !granted && link_group_look(namespace))
+                return 0;
         /*      A secret typed here is in /proc/PID/cmdline, which every user
                 reads, for as long as the command lives: through the slow
                 derivation and the listener's start, seconds. It is taken
