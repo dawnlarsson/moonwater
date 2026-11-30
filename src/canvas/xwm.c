@@ -1097,6 +1097,7 @@ static void xwm_property(struct compositor_xwm *x, const unsigned char *in, long
                         {
                                 if (!had_max)
                                         w->restore_w = w->width, w->restore_h = w->height;
+                                xwm_tab_class(x, w);
                                 compositor_fullscreen_on(w->row, compositor_xwm_covers(w));
                         }
                         else if ((w->state & COMPOSITOR_XWM_MAXIMIZED) && !had_max && !(w->state & COMPOSITOR_XWM_FULLSCREEN) &&
@@ -1645,6 +1646,9 @@ static void compositor_xwm_fullscreen(struct compositor_xwm *x, struct composito
                 if (!(w->state & COMPOSITOR_XWM_MAXIMIZED))
                         w->restore_w = w->width, w->restore_h = w->height;
                 w->state |= COMPOSITOR_XWM_FULLSCREEN;
+                // A part of another window made fullscreen is a window of its own (compositor_xwm_part): its tab back first, so it takes a
+                // Fullscreen Space and the band slides off it. With none it stayed out of the Spaces, the band over its foot.
+                xwm_tab_class(x, w);
                 if (w->row >= 0)
                         compositor_fullscreen_row(w->row);
                 xwm_fullscreen_place(w, &c);
@@ -1664,6 +1668,7 @@ static void compositor_xwm_fullscreen(struct compositor_xwm *x, struct composito
                         compositor_float(w->row);
                 if (w->row < 0 || compositor.arranged[w->row] == COMPOSITOR_FLOATING)
                         xwm_restore_size(x, w);
+                xwm_tab_class(x, w);
         }
 }
 
