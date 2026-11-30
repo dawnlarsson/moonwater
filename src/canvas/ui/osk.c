@@ -10,9 +10,10 @@
         editor, the terminal, the launcher and the Settings fields take the keys unchanged.
 
         Pages: the letters; the numbers and the common symbols, with Tab and the arrows on the second symbols page; and the
-        second symbols page. The letters follow the keyboard layout the compositor keeps (the table's osk_layout): QWERTY, QWERTZ
-        (de) or AZERTY (fr), and QWERTY for every other layout (osk_layouts). Dvorak is not one of the layouts the setting offers. Shift is a latch: one tap makes the next letter a capital, two taps in a row (within OSK_SHIFT_NS) hold it
-        for every letter, one more tap lets go. Backspace and the arrows repeat while their key is held (after OSK_HOLD_NS, every
+        second symbols page. The letters follow the keyboard layout the compositor keeps (the table's osk_layout): osk_layouts has the
+        letter rows of each layout (QWERTY, QWERTZ, AZERTY, and the Nordic, Spanish, Italian, Arabic, Hebrew and Persian ones), and
+        QWERTY for a layout that is not listed. Shift is a latch: one tap makes the next letter a capital, two taps in a row (within
+        OSK_SHIFT_NS) hold it for every letter, one more tap lets go. Backspace and the arrows repeat while their key is held (after OSK_HOLD_NS, every
         OSK_REPEAT_NS). A key's feedback is the kit's: its ripple, its press and its hover.
 
         A letter held for the kit's hold (UI_HOLD_NS) shows its accents (osk_accents, the Latin letters of the Settings languages) in a
@@ -73,6 +74,7 @@
 // The content purposes the page is picked by (the protocol's content_purpose values, the table's osk_purpose).
 #define OSK_PURPOSE_DIGITS 2
 #define OSK_PURPOSE_NUMBER 3
+#define OSK_PURPOSE_PHONE 4
 #define OSK_PURPOSE_URL 5
 #define OSK_PURPOSE_EMAIL 6
 
@@ -104,20 +106,102 @@ struct osk_key
 #define OSK_PAGE_NUMBERS 1
 #define OSK_PAGE_SYMBOLS 2
 
-// The letter rows of each keyboard layout the compositor keeps, by its name (two letters, packed: us is 'u' | 's' << 8). A row's
-// letters are in order, and the row's evdev codes are the physical keys' from the row's first code on (osk_letter_start): the key a
-// letter is on, as the layout has it. QWERTY is the default, for a layout that is not listed.
+// The letter rows of each keyboard layout the compositor keeps (keymap.c's compositor_layouts), by its name (two letters, packed: us is
+// 'u' | 's' << 8). Each key is the evdev code of the physical key the layout has the letter on (osk_pair), so the letter a press sends
+// is the one the layout types there (a Wayland client makes its character from the code). A row ends at code 0. A layout with its own
+// rows is listed by each of its names (sv, nb and gb are the layouts se, no and uk). QWERTY is the default, for a layout that is not listed.
 #define OSK_LAYOUT(a, b) ((unsigned int)(a) | (unsigned int)(b) << 8)
+#define OSK_K(code, ch) {code, ch}
+struct osk_pair
+{
+        unsigned short code;
+        unsigned int ch;
+};
+static const struct osk_pair osk_qwerty_0[] = {OSK_K(16, 'q'), OSK_K(17, 'w'), OSK_K(18, 'e'), OSK_K(19, 'r'), OSK_K(20, 't'), OSK_K(21, 'y'),
+                                               OSK_K(22, 'u'), OSK_K(23, 'i'), OSK_K(24, 'o'), OSK_K(25, 'p'), {0, 0}};
+static const struct osk_pair osk_qwerty_1[] = {OSK_K(30, 'a'), OSK_K(31, 's'), OSK_K(32, 'd'), OSK_K(33, 'f'), OSK_K(34, 'g'), OSK_K(35, 'h'),
+                                               OSK_K(36, 'j'), OSK_K(37, 'k'), OSK_K(38, 'l'), {0, 0}};
+static const struct osk_pair osk_qwerty_2[] = {OSK_K(44, 'z'), OSK_K(45, 'x'), OSK_K(46, 'c'), OSK_K(47, 'v'), OSK_K(48, 'b'), OSK_K(49, 'n'),
+                                               OSK_K(50, 'm'), {0, 0}};
+// QWERTZ (de): the Z is where Y is, the Y where Z is, and the umlauts on the keys after P, L and the apostrophe.
+static const struct osk_pair osk_de_0[] = {OSK_K(16, 'q'), OSK_K(17, 'w'), OSK_K(18, 'e'), OSK_K(19, 'r'), OSK_K(20, 't'), OSK_K(21, 'z'),
+                                           OSK_K(22, 'u'), OSK_K(23, 'i'), OSK_K(24, 'o'), OSK_K(25, 'p'), OSK_K(26, 0xfc), {0, 0}};
+static const struct osk_pair osk_de_1[] = {OSK_K(30, 'a'), OSK_K(31, 's'), OSK_K(32, 'd'), OSK_K(33, 'f'), OSK_K(34, 'g'), OSK_K(35, 'h'),
+                                           OSK_K(36, 'j'), OSK_K(37, 'k'), OSK_K(38, 'l'), OSK_K(39, 0xf6), OSK_K(40, 0xe4), {0, 0}};
+static const struct osk_pair osk_de_2[] = {OSK_K(44, 'y'), OSK_K(45, 'x'), OSK_K(46, 'c'), OSK_K(47, 'v'), OSK_K(48, 'b'), OSK_K(49, 'n'),
+                                           OSK_K(50, 'm'), {0, 0}};
+// AZERTY (fr): A is on Q's key, Z on W's, and M is the key after L; the rows have 10, 10 and 6 letters.
+static const struct osk_pair osk_fr_0[] = {OSK_K(16, 'a'), OSK_K(17, 'z'), OSK_K(18, 'e'), OSK_K(19, 'r'), OSK_K(20, 't'), OSK_K(21, 'y'),
+                                           OSK_K(22, 'u'), OSK_K(23, 'i'), OSK_K(24, 'o'), OSK_K(25, 'p'), {0, 0}};
+static const struct osk_pair osk_fr_1[] = {OSK_K(30, 'q'), OSK_K(31, 's'), OSK_K(32, 'd'), OSK_K(33, 'f'), OSK_K(34, 'g'), OSK_K(35, 'h'),
+                                           OSK_K(36, 'j'), OSK_K(37, 'k'), OSK_K(38, 'l'), OSK_K(39, 'm'), {0, 0}};
+static const struct osk_pair osk_fr_2[] = {OSK_K(44, 'w'), OSK_K(45, 'x'), OSK_K(46, 'c'), OSK_K(47, 'v'), OSK_K(48, 'b'), OSK_K(49, 'n'),
+                                           {0, 0}};
+// Spanish (es): QWERTY with the n-tilde on the key after L.
+static const struct osk_pair osk_es_1[] = {OSK_K(30, 'a'), OSK_K(31, 's'), OSK_K(32, 'd'), OSK_K(33, 'f'), OSK_K(34, 'g'), OSK_K(35, 'h'),
+                                           OSK_K(36, 'j'), OSK_K(37, 'k'), OSK_K(38, 'l'), OSK_K(39, 0xf1), {0, 0}};
+// Italian (it): the e-grave after P, the o-grave and a-grave after L and the apostrophe, and the u-grave on the backslash key (43).
+static const struct osk_pair osk_it_0[] = {OSK_K(16, 'q'), OSK_K(17, 'w'), OSK_K(18, 'e'), OSK_K(19, 'r'), OSK_K(20, 't'), OSK_K(21, 'y'),
+                                           OSK_K(22, 'u'), OSK_K(23, 'i'), OSK_K(24, 'o'), OSK_K(25, 'p'), OSK_K(26, 0xe8), {0, 0}};
+static const struct osk_pair osk_it_1[] = {OSK_K(30, 'a'), OSK_K(31, 's'), OSK_K(32, 'd'), OSK_K(33, 'f'), OSK_K(34, 'g'), OSK_K(35, 'h'),
+                                           OSK_K(36, 'j'), OSK_K(37, 'k'), OSK_K(38, 'l'), OSK_K(39, 0xf2), OSK_K(40, 0xe0), OSK_K(43, 0xf9),
+                                           {0, 0}};
+// Swedish and Finnish (se, sv, fi): the a-ring after P, the o-diaeresis and a-diaeresis after L and the apostrophe.
+static const struct osk_pair osk_se_0[] = {OSK_K(16, 'q'), OSK_K(17, 'w'), OSK_K(18, 'e'), OSK_K(19, 'r'), OSK_K(20, 't'), OSK_K(21, 'y'),
+                                           OSK_K(22, 'u'), OSK_K(23, 'i'), OSK_K(24, 'o'), OSK_K(25, 'p'), OSK_K(26, 0xe5), {0, 0}};
+static const struct osk_pair osk_se_1[] = {OSK_K(30, 'a'), OSK_K(31, 's'), OSK_K(32, 'd'), OSK_K(33, 'f'), OSK_K(34, 'g'), OSK_K(35, 'h'),
+                                           OSK_K(36, 'j'), OSK_K(37, 'k'), OSK_K(38, 'l'), OSK_K(39, 0xf6), OSK_K(40, 0xe4), {0, 0}};
+// Norwegian and Danish (no, nb, dk): the a-ring after P, the o-stroke and ae after L and the apostrophe.
+static const struct osk_pair osk_no_1[] = {OSK_K(30, 'a'), OSK_K(31, 's'), OSK_K(32, 'd'), OSK_K(33, 'f'), OSK_K(34, 'g'), OSK_K(35, 'h'),
+                                           OSK_K(36, 'j'), OSK_K(37, 'k'), OSK_K(38, 'l'), OSK_K(39, 0xf8), OSK_K(40, 0xe6), {0, 0}};
+// Arabic (ar), Hebrew (il) and Persian (ir): the base letters of keymap.c's tables, on the keys of their place (the grave key is a letter
+// in Arabic, and the Hebrew and Persian rows end in punctuation that the layout puts there). A row of ten letters has Shift and Back.
+static const struct osk_pair osk_ar_0[] = {OSK_K(16, 0x636), OSK_K(17, 0x635), OSK_K(18, 0x62b), OSK_K(19, 0x642), OSK_K(20, 0x641),
+                                           OSK_K(21, 0x63a), OSK_K(22, 0x639), OSK_K(23, 0x647), OSK_K(24, 0x62e), OSK_K(25, 0x62d),
+                                           OSK_K(26, 0x62c), OSK_K(27, 0x62f), {0, 0}};
+static const struct osk_pair osk_ar_1[] = {OSK_K(30, 0x634), OSK_K(31, 0x633), OSK_K(32, 0x64a), OSK_K(33, 0x628), OSK_K(34, 0x644),
+                                           OSK_K(35, 0x627), OSK_K(36, 0x62a), OSK_K(37, 0x646), OSK_K(38, 0x645), OSK_K(39, 0x643),
+                                           OSK_K(40, 0x637), OSK_K(41, 0x630), {0, 0}};
+static const struct osk_pair osk_ar_2[] = {OSK_K(44, 0x626), OSK_K(45, 0x621), OSK_K(46, 0x624), OSK_K(47, 0x631), OSK_K(48, 0xfefb),
+                                           OSK_K(49, 0x649), OSK_K(50, 0x629), OSK_K(51, 0x648), OSK_K(52, 0x632), OSK_K(53, 0x638), {0, 0}};
+static const struct osk_pair osk_il_0[] = {OSK_K(16, '/'), OSK_K(17, '\''), OSK_K(18, 0x5e7), OSK_K(19, 0x5e8), OSK_K(20, 0x5d0),
+                                           OSK_K(21, 0x5d8), OSK_K(22, 0x5d5), OSK_K(23, 0x5df), OSK_K(24, 0x5dd), OSK_K(25, 0x5e4),
+                                           OSK_K(26, ']'), OSK_K(27, '['), {0, 0}};
+static const struct osk_pair osk_il_1[] = {OSK_K(30, 0x5e9), OSK_K(31, 0x5d3), OSK_K(32, 0x5d2), OSK_K(33, 0x5db), OSK_K(34, 0x5e2),
+                                           OSK_K(35, 0x5d9), OSK_K(36, 0x5d7), OSK_K(37, 0x5dc), OSK_K(38, 0x5da), OSK_K(39, 0x5e3),
+                                           OSK_K(40, ','), OSK_K(41, ';'), {0, 0}};
+static const struct osk_pair osk_il_2[] = {OSK_K(44, 0x5d6), OSK_K(45, 0x5e1), OSK_K(46, 0x5d1), OSK_K(47, 0x5d4), OSK_K(48, 0x5e0),
+                                           OSK_K(49, 0x5de), OSK_K(50, 0x5e6), OSK_K(51, 0x5ea), OSK_K(52, 0x5e5), OSK_K(53, '.'), {0, 0}};
+static const struct osk_pair osk_ir_0[] = {OSK_K(16, 0x636), OSK_K(17, 0x635), OSK_K(18, 0x62b), OSK_K(19, 0x642), OSK_K(20, 0x641),
+                                           OSK_K(21, 0x63a), OSK_K(22, 0x639), OSK_K(23, 0x647), OSK_K(24, 0x62e), OSK_K(25, 0x62d),
+                                           OSK_K(26, 0x62c), OSK_K(27, 0x686), {0, 0}};
+static const struct osk_pair osk_ir_1[] = {OSK_K(30, 0x634), OSK_K(31, 0x633), OSK_K(32, 0x6cc), OSK_K(33, 0x628), OSK_K(34, 0x644),
+                                           OSK_K(35, 0x627), OSK_K(36, 0x62a), OSK_K(37, 0x646), OSK_K(38, 0x645), OSK_K(39, 0x6a9),
+                                           OSK_K(40, 0x6af), {0, 0}};
+static const struct osk_pair osk_ir_2[] = {OSK_K(44, 0x638), OSK_K(45, 0x637), OSK_K(46, 0x632), OSK_K(47, 0x631), OSK_K(48, 0x630),
+                                           OSK_K(49, 0x62f), OSK_K(50, 0x67e), OSK_K(51, 0x648), OSK_K(52, '.'), OSK_K(53, '/'), {0, 0}};
 static const struct osk_layout
 {
         unsigned int name;
-        const char address_to rows[3];
+        const struct osk_pair address_to rows[3];
 } osk_layouts[] = {
-    {OSK_LAYOUT('u', 's'), {"qwertyuiop", "asdfghjkl", "zxcvbnm"}},
-    {OSK_LAYOUT('d', 'e'), {"qwertzuiop", "asdfghjkl", "yxcvbnm"}},
-    {OSK_LAYOUT('f', 'r'), {"azertyuiop", "qsdfghjklm", "wxcvbn"}},
+    {OSK_LAYOUT('u', 's'), {osk_qwerty_0, osk_qwerty_1, osk_qwerty_2}},
+    {OSK_LAYOUT('u', 'k'), {osk_qwerty_0, osk_qwerty_1, osk_qwerty_2}},
+    {OSK_LAYOUT('g', 'b'), {osk_qwerty_0, osk_qwerty_1, osk_qwerty_2}},
+    {OSK_LAYOUT('d', 'e'), {osk_de_0, osk_de_1, osk_de_2}},
+    {OSK_LAYOUT('f', 'r'), {osk_fr_0, osk_fr_1, osk_fr_2}},
+    {OSK_LAYOUT('e', 's'), {osk_qwerty_0, osk_es_1, osk_qwerty_2}},
+    {OSK_LAYOUT('i', 't'), {osk_it_0, osk_it_1, osk_qwerty_2}},
+    {OSK_LAYOUT('s', 'e'), {osk_se_0, osk_se_1, osk_qwerty_2}},
+    {OSK_LAYOUT('s', 'v'), {osk_se_0, osk_se_1, osk_qwerty_2}},
+    {OSK_LAYOUT('f', 'i'), {osk_se_0, osk_se_1, osk_qwerty_2}},
+    {OSK_LAYOUT('n', 'o'), {osk_se_0, osk_no_1, osk_qwerty_2}},
+    {OSK_LAYOUT('n', 'b'), {osk_se_0, osk_no_1, osk_qwerty_2}},
+    {OSK_LAYOUT('d', 'k'), {osk_se_0, osk_no_1, osk_qwerty_2}},
+    {OSK_LAYOUT('a', 'r'), {osk_ar_0, osk_ar_1, osk_ar_2}},
+    {OSK_LAYOUT('i', 'l'), {osk_il_0, osk_il_1, osk_il_2}},
+    {OSK_LAYOUT('i', 'r'), {osk_ir_0, osk_ir_1, osk_ir_2}},
 };
-static const unsigned short osk_letter_start[3] = {16, 30, 44};
 
 // The accents a long press of a letter shows: each row is the lower-case letter and the characters it takes (code points), in the
 // order they are shown. They cover the Latin-script languages of the Settings list (Español, Français, Deutsch, Português, Italiano,
@@ -131,7 +215,7 @@ static const unsigned int osk_accents[][10] = {
     {'i', 0xec, 0xed, 0xee, 0xef, 0x131},                            // ì í î ï ı
     {'l', 0x142},                                                    // ł
     {'n', 0xf1, 0x144},                                              // ñ ń
-    {'o', 0xf3, 0xf2, 0xf4, 0xf6, 0xf5, 0x153},                      // ó ò ô ö õ œ
+    {'o', 0xf3, 0xf2, 0xf4, 0xf6, 0xf5, 0x153, 0xf8},                // ó ò ô ö õ œ ø
     {'s', 0xdf, 0x15b, 0x15f, 0x161},                                // ß ś ş š
     {'u', 0xf9, 0xfa, 0xfb, 0xfc},                                   // ù ú û ü
     {'y', 0xff},                                                     // ÿ
@@ -181,9 +265,12 @@ static void osk_letters_build(unsigned int name)
                         layout = &osk_layouts[at];
         for (int row = 0; row < 3; row++)
         {
-                const char address_to letters = layout->rows[row];
-                int count = (int)string_length((string_address)letters), at = 0;
+                const struct osk_pair address_to letters = layout->rows[row];
+                int count = 0, at = 0;
 
+                // A row of letters is at most OSK_COLS keys; the last row has Shift and Back as well, so at most OSK_COLS - 2 letters.
+                while (letters[count].code)
+                        count++;
                 for (int k = 0; k < OSK_COLS; k++)
                         osk_letter_keys[row][k] = (struct osk_key){OSK_NONE, 0, 0, 0, 0, null};
                 if (row == 1 && count == 9)
@@ -191,7 +278,7 @@ static void osk_letters_build(unsigned int name)
                 if (row == 2)
                         osk_letter_keys[row][at++] = (struct osk_key)OSK_W(OSK_SHIFT, 3, 42, "Shift");
                 for (int k = 0; k < count; k++, at++)
-                        osk_letter_keys[row][at] = (struct osk_key)OSK_L(osk_letter_start[row] + k, letters[k]);
+                        osk_letter_keys[row][at] = (struct osk_key)OSK_L(letters[k].code, letters[k].ch);
                 if (row == 1 && count == 9)
                         osk_letter_keys[row][at++] = (struct osk_key)OSK_S(OSK_NONE, 1);
                 if (row == 2)
@@ -210,7 +297,7 @@ static struct
         struct ui_control keys[OSK_ROWS * OSK_COLS];
         struct ui_view view;
         struct ui_rect box[OSK_ROWS * OSK_COLS];
-        char words[OSK_ROWS * OSK_COLS][4]; // the character a key makes, drawn: upper case under Shift
+        char words[OSK_ROWS * OSK_COLS][5]; // the character a key makes, drawn (UTF-8, a NUL): upper case under Shift
         int width, height, shown;
         int screen_width, screen_height;    // the output the keyboard is sized for (osk_metrics); another one sizes it again (osk_tick)
         int left, top;                      // where the keyboard is placed, in the screen's pixels
@@ -256,6 +343,17 @@ static unsigned int osk_modifiers(void)
         return osk.shift ? WINDOW_KEY_SHIFT : 0;
 }
 
+// A key's label: the character as UTF-8 (a letter of Arabic, Hebrew or Persian is more than one byte), with a NUL after it.
+static void osk_word_put(char address_to into, unsigned int ch)
+{
+        p8 bytes[4];
+        positive size = memory_utf8_encode(bytes, sizeof(bytes), ch);
+
+        for (positive b = 0; b < size && b < 4; b++)
+                into[b] = (char)bytes[b];
+        into[size < 4 ? size : 4] = 0;
+}
+
 // The keys of the page shown, laid out in the window's pixels by the view: the four rows are a column and each key a box weighted by its
 // span of the row's halves (a spacer is one too, and is drawn nowhere), so the rows fill the window and the view does the arithmetic. The
 // keys are the physical keys' and are not read from the right, so what the view mirrors there is turned back.
@@ -282,7 +380,7 @@ static void osk_layout(void)
                 c->x = ui_mirror(box.x, box.w, 0, osk.width) * 100 / ui->scale, c->y = box.y * 100 / ui->scale;
                 c->w = box.w * 100 / ui->scale, c->h = box.h * 100 / ui->scale;
                 if (key->kind == OSK_CHAR)
-                        osk.words[index][0] = (char)osk_character(key), osk.words[index][1] = 0;
+                        osk_word_put(osk.words[index], osk_character(key));
                 // Backspace draws a vector icon (osk_draw) instead of a text label; trace still writes key->word ("Back").
                 c->label = key->kind == OSK_CHAR ? osk.words[index] : key->kind == OSK_BACK ? "" : key->word;
         }
@@ -580,17 +678,12 @@ static void osk_alts_open(void)
         for (at = 0; at < count; at++)
         {
                 struct ui_control address_to c = &osk.alts[at];
-                p8 bytes[4];
-                positive size;
 
                 memory_zero(c, sizeof(*c));
                 c->kind = UI_BUTTON;
                 c->variant = UI_BUTTON_KEY;
                 c->x = x0 + at * (width + gap), c->y = y, c->w = width, c->h = k->h;
-                size = memory_utf8_encode(bytes, sizeof(bytes), osk.alt_chars[at]);
-                for (positive b = 0; b < size && b < 4; b++)
-                        osk.alt_words[at][b] = (char)bytes[b];
-                osk.alt_words[at][size < 4 ? size : 4] = 0;
+                osk_word_put(osk.alt_words[at], osk.alt_chars[at]);
                 c->label = osk.alt_words[at];
         }
         osk.alt_key = letter;
@@ -817,7 +910,7 @@ static b32 osk_purpose_take(void)
                 return false;
         osk.purpose = purpose;
         osk_symbols_use(mail);
-        osk.page = purpose == OSK_PURPOSE_DIGITS || purpose == OSK_PURPOSE_NUMBER ? OSK_PAGE_NUMBERS
+        osk.page = purpose == OSK_PURPOSE_DIGITS || purpose == OSK_PURPOSE_NUMBER || purpose == OSK_PURPOSE_PHONE ? OSK_PAGE_NUMBERS
                    : mail                                                          ? OSK_PAGE_SYMBOLS
                                                                                    : OSK_PAGE_LETTERS;
         osk_release();

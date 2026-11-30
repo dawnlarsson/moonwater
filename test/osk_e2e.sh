@@ -318,7 +318,7 @@ done
 for layout in de fr; do
         letters=$(awk '$1 == 0 && $2 == 0 { printf "%s", $8 }' "$work/$layout/keys.txt" 2> /dev/null)
         lower=$(awk '$1 == 0 && $2 == 2 && length($8) == 1 { printf "%s", $8 }' "$work/$layout/keys.txt" 2> /dev/null)
-        want=$( [ "$layout" = de ] && echo "qwertzuiop yxcvbnm" || echo "azertyuiop wxcvbn" )
+        want=$( [ "$layout" = de ] && echo "qwertzuiopü yxcvbnm" || echo "azertyuiop wxcvbn" )
         if [ "$letters $lower" = "$want" ]; then
                 row ok "the keyboard's letters are $layout's: $letters, $lower"
         else
