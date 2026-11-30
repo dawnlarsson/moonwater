@@ -3230,6 +3230,11 @@ static b32 link_group_text_take(string_address word, p8 address_to made)
                 return_if(radio_password_read(typed, sizeof typed, "group key", false,
                                               true) < 0,
                           host_refuse("nothing saved\n"));
+                //      A line that fills the room has no end in made, which is
+                //      read as text to its end (link_group_text_parse): past
+                //      made, into the caller's stack. No key is that long.
+                return_if(string_length((string_address)typed) >= LINK_GROUP_LINE,
+                          host_refuse("that is not a group's key\n"));
                 memory_copy(made, typed, LINK_GROUP_LINE);
                 return 0;
         }

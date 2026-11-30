@@ -41,6 +41,22 @@ Times are UTC unless a `+02:00` follows. Commit times are the author dates in
 
 ## Log
 
+### MW-2026-225: `link group add -` read a key line that filled its room as text past the room
+
+| | |
+|---|---|
+| Status | Fixed, 2026-11-30, the commit that adds this entry (`git log -S 'MW-2026-225' -- incident_response.md`) |
+| Class | CWE-170 (a copy with no end), CWE-126 (a read past a buffer) |
+| Attacker | none found: whoever writes the command's own standard input, which is the person running it or the file they name |
+| Reachable | `link_group_text_take` (src/waterlink/command.c), since `2f626d926` (2026-11-17); found reading the key gate of 2026-11-30 |
+| Tests that fail without it | `test/link_security.py`: `key line: a line that fills its room is refused, or ends inside it` |
+
+**What it was.** One line of standard input is read into `LINK_GROUP_LINE + 1` bytes and `LINK_GROUP_LINE` of them copied
+to the caller's `made`, which has that many: a line of 128 characters or more left `made` with no end, and
+`link_group_text_parse` spans it as a string, past `made` into the stack until a byte that is no name's. It then refuses
+(no name is that long), and nothing read is said or kept, so nothing was disclosed. **The fix.** A line that fills the
+room is refused before the copy: no key is that long (a name of 31, a colon and 44 of base64).
+
 ### MW-2026-224: a linked machine could have the listener write the places file with every frame it sent
 
 | | |

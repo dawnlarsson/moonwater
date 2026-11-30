@@ -396,6 +396,35 @@ static fn security_public(void)
                        link_public_places(s->peer, kept, array_count(kept)) == 0);
 }
 
+/*
+        link group add - reads one line of standard input into a room of
+        LINK_GROUP_LINE. A line that filled it was copied with no end, and
+        read as text past the room.
+*/
+static fn security_key_line(void)
+{
+        static p8 line[2 * LINK_GROUP_LINE + 1];
+        p8 made[LINK_GROUP_LINE];
+        b32 ends[2];
+        b32 refused;
+
+        //      The last row: standard input is the pipe's from here on.
+        memory_fill(line, 'a', sizeof line - 1);
+        line[sizeof line - 1] = '\n';
+        if (system_pipe(ends, 0) < 0)
+        {
+                security_check("key line: a pipe for standard input", false);
+                return;
+        }
+        (void)system_write_all((positive)ends[1], line, sizeof line);
+        (void)system_close((bipolar)ends[1]);
+        (void)dup2(ends[0], 0);
+        (void)system_close((bipolar)ends[0]);
+        refused = link_group_text_take((string_address) "-", made);
+        security_check("key line: a line that fills its room is refused, or ends inside it",
+                       refused || memory_first_of(made, 0, sizeof made) != null);
+}
+
 b32 main(void)
 {
         if (!security_scratch_home())
@@ -410,6 +439,7 @@ b32 main(void)
         security_cookie();
         security_greeting_place();
         security_public();
+        security_key_line();
         string_format(security_failed ? log_error : log, "link_security: %p of %p rows hold\n",
                       security_rows - security_failed, security_rows);
         log_flush();
