@@ -873,9 +873,27 @@ typedef struct
         positive count;
 } link_places;
 
+static p16 link_port(void);
+
+/*      Whether a port is one a listener is on: this machine's link port, the
+        link's own, or one below 32768. The ports a system hands a program
+        that sends without binding are 32768 and up (Linux's 32768 to 60999,
+        Darwin's 49152 to 65535), and a command's datagrams come from one: a
+        place learned at one was where a command ran from, never where the
+        machine listens, and it is not a place to dial. */
+static p8 link_port_listens(p16 port)
+{
+        return port && (port < 32768 || port == LINK_PORT || port == link_port());
+}
+
+/*      The places as the file has them, without the ones at a port no
+        listener is on (link_port_listens), which listeners before this kept
+        from a command's datagrams: they are gone from the file at its next
+        write, which starts from this. Route records are kept as they are. */
 static fn link_places_load(link_places address_to places)
 {
         positive got = 0;
+        positive kept = 0;
 
         memory_zero(places, sizeof(address_to places));
         if (link_read_private_records(LINK_PLACES_PATH,
@@ -885,6 +903,11 @@ static fn link_places_load(link_places address_to places)
                                       address_of got) < 0)
                 return;
         places->count = got / sizeof(struct link_place);
+        for (positive at = 0; at < places->count; at++)
+                if (places->place[at].reserved == 0x5254 || link_port_listens(places->place[at].port))
+                        places->place[kept++] = places->place[at];
+        memory_zero(places->place + kept, (places->count - kept) * sizeof(struct link_place));
+        places->count = kept;
 }
 
 static bipolar link_places_save(link_places address_to places)
@@ -1009,6 +1032,10 @@ static positive link_places_for(p8 address_to key, p8 address_to first,
         positive count = 1;
         p16 def_port = link_port();
 
+        //      A record that kept a command's port, as listeners before this
+        //      wrote one, is dialled at the link port.
+        if (!link_port_listens(first_port))
+                first_port = def_port;
         memory_zero(into, sizeof(struct link_place) * LINK_PLACES_PER_PEER);
         memory_copy(into[0].key, key, 32);
         memory_copy(into[0].address, first, 16);
@@ -5345,7 +5372,7 @@ static p8 link_server_initiation(p8 address_to datagram, positive length,
         //      client source port as a peer's listening port (would evict 22348).
         if (memory_compare(s->address, address, 16) || s->port != port)
         {
-                p16 learn_port = port == link_port() ? port : (peer->port ? peer->port : link_port());
+                p16 learn_port = port == link_port() ? port : (link_port_listens(peer->port) ? peer->port : link_port());
 
                 s->moved = true;
                 link_place_learn(who, address, learn_port);
@@ -5471,8 +5498,14 @@ static p8 link_carried(p8 address_to datagram, positive length,
         link_self.state_dirty |= moved;
         if (!link_self.heard_modem)
         {
+                //      A session the far end opened is heard from whatever
+                //      port it sends from, a command's own for a command:
+                //      the place is kept at the link port, not at that.
                 if (moved)
-                        link_place_learn(s->peer, address, port);
+                        link_place_learn(s->peer, address,
+                                         link_self.server && !s->dialed && !link_port_listens(port)
+                                                 ? link_port()
+                                                 : port);
                 memory_copy(s->address, address, 16);
                 s->port = port;
         }
@@ -6055,7 +6088,9 @@ static fn link_peers_moved(void)
                 //      is the place.
                 if (peer && !link_address_relayed(s->address))
                 {
-                        p16 port = s->dialed || !peer->port || s->port == link_port() ? s->port : peer->port;
+                        p16 port = s->dialed || s->port == link_port()  ? s->port
+                                   : link_port_listens(peer->port) ? peer->port
+                                                                   : link_port();
 
                         if (memory_compare(peer->address, s->address, 16) || peer->port != port)
                         {
@@ -6489,14 +6524,18 @@ static p8 link_client_other(struct link_session address_to s, p8 address_to into
         link_peers peers;
         struct waterlink_peer address_to peer;
 
+        p16 record_port;
+
         link_peers_load(address_of peers);
         peer = link_peer_keyed(address_of peers, s->peer);
-        if (!peer || !peer->port ||
-            (!memory_compare(peer->address, s->address, 16) &&
-             peer->port == s->port))
+        if (!peer || !peer->port)
+                return false;
+        //      A record that kept a command's port is at the link port.
+        record_port = link_port_listens(peer->port) ? peer->port : link_port();
+        if (!memory_compare(peer->address, s->address, 16) && record_port == s->port)
                 return false;
         memory_copy(into, peer->address, 16);
-        address_to port = peer->port;
+        address_to port = record_port;
         return true;
 }
 
@@ -6533,7 +6572,13 @@ static p8 link_client_initiate(struct link_session address_to s, p64 now)
         if (!link_client.unanswered_since)
                 link_client.unanswered_since = now ? now : 1;
         if (link_tcp_wanted(link_age(now, link_client.unanswered_since), now))
+        {
                 (void)link_tcp_dial(target, port, now);
+                //      Every place of the route over TCP as well, each at its
+                //      port: the initiation below goes on each connection.
+                for (positive at = 0; at < link_client.fan_count; at++)
+                        (void)link_tcp_dial(link_client.fan[at].address, link_client.fan[at].port, now);
+        }
 
         /* A failed index or entropy draw leaves no initiation.  Do not retain
            an earlier MAC, and do not read the still-uninitialized datagram in
@@ -7220,8 +7265,9 @@ static b32 link_client_run(string_address name, p8 kind,
         scope_exit(link_session_close(s));
         memory_copy(s->peer, peer->key, 32);
         memory_copy(s->name, peer->name, WATERLINK_NAME_MAX);
-        memory_copy(s->address, peer->address, 16);
-        s->port = peer->port;
+        //      Its first place, which is the record's at a port a listener is on.
+        memory_copy(s->address, places[0].address, 16);
+        s->port = places[0].port;
         s->kind = kind;
         s->mode = 0644;
         //      Direct: the record's place, and its address at the link port
@@ -7355,10 +7401,21 @@ static b32 link_client_run(string_address name, p8 kind,
                                 host_say(log, host_label "%s answered at %s, "
                                                          "not at the place "
                                                          "its record names: "
-                                                         "linked via %s\n",
+                                                         "linked via %s%s\n",
                                          name, (string_address)answered_at,
-                                         link_route_names[kind]);
+                                         link_route_names[kind],
+                                         link_tcp_for(s->address, s->port) ? " over tcp" : "");
                                 link_peer_moved(s->peer, s->address, s->port);
+                        }
+                        else if (link_tcp_for(s->address, s->port))
+                        {
+                                p8 answered_at[64];
+
+                                //      UDP was not answered and TCP was: said,
+                                //      since it is the carrier from now on.
+                                link_place_text(s->address, s->port, answered_at);
+                                host_say(log, host_label "%s answered at %s over tcp: linked via direct\n",
+                                         name, (string_address)answered_at);
                         }
                         if (kind == LINK_KIND_PULL)
                         {
