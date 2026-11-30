@@ -235,6 +235,7 @@ moonwater link pull NAME PATH FILE     PATH there to a file here
 moonwater link push NAME FILE PATH     a file here to PATH there, whole or not at all
 moonwater link remove NAME             stop knowing it
 moonwater link transport [network|modem]  how linked machines reach each other: network, or the audio modem, which needs a sound card open on the sound server [network]
+moonwater link public [on|off]         the public route, the last way to a linked machine: on, it tells the machines it links with its public address and dials theirs when nothing nearer answers; it helps only where the link port is open to the internet, and nothing opens it [off]
 
 
 # SSH (bowl profile ssh)
