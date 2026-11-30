@@ -92,7 +92,7 @@ static build_setting build_settings[BUILD_SETTING_ROOM] = {
                 To move to a new release: take the .sign file from the
                 mirror's linux-VERSION.tar.sign and paste it here along with
                 the version. */
-        {"kernel_version", "7.4-rc3"},
+        {"kernel_version", "7.4-rc5"},
         {"kernel_mirror", "https://cdn.kernel.org/pub/linux/kernel"},
         {"kernel_keys", "torvalds@kernel.org gregkh@kernel.org"},
         /*      A release candidate has no tarball on the mirror and no .sign:
@@ -103,8 +103,8 @@ static build_setting build_settings[BUILD_SETTING_ROOM] = {
                 same bytes the release's .tar.sign is a signature of. A version
                 with no -rc in it takes the tarball and kernel_signature. */
         {"kernel_git", "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git"},
-        {"kernel_tag_object", "19d1b4de6d37bccecc3ad9144d279f1baa405eb1"},
-        {"kernel_tag_commit", "aebb7274476403040d582c61478df8f4a7bf9cd3"},
+        {"kernel_tag_object", "c8cbaa094f4f7cc4e4d5a1e3ea7be5dfb362dcbb"},
+        {"kernel_tag_commit", "fe6ff8d5d675c01793b9f051d16055dd4aa75244"},
         {"kernel_signature", ""},
 
         /*      Linking a freestanding binary of this tree's own shape.
