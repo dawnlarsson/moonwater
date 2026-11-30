@@ -76,6 +76,7 @@ struct icons_one
         unsigned int label; // its name as words (ui_label_foreign), at this place in icons_state.text
         unsigned int name;  // its name as the folder has it, or a drive's folder from /, at this place in icons_state.text
         unsigned char folder;
+        unsigned char opens; // a folder or a plain file (icons_mode_opens): a device, a pipe or a socket is shown and never opened
 };
 
 static struct
@@ -131,7 +132,8 @@ static unsigned int icons_keep(const char *bytes, positive length, b32 foreign)
         return at;
 }
 
-static void icons_add(const char *label, positive label_length, const char *name, positive name_length, unsigned int kind, b32 folder)
+static void icons_add(const char *label, positive label_length, const char *name, positive name_length, unsigned int kind, b32 folder,
+                      b32 opens)
 {
         void *p = icons_state.icon;
         unsigned int shown, kept;
@@ -141,7 +143,7 @@ static void icons_add(const char *label, positive label_length, const char *name
         icons_state.icon = (struct icons_one *)p;
         if ((shown = icons_keep(label, label_length, 1)) == ~0u || (kept = icons_keep(name, name_length, 0)) == ~0u)
                 return;
-        icons_state.icon[icons_state.count++] = (struct icons_one){kind, shown, kept, (unsigned char)(folder != 0)};
+        icons_state.icon[icons_state.count++] = (struct icons_one){kind, shown, kept, (unsigned char)(folder != 0), (unsigned char)(opens != 0)};
 }
 
 // The folder's icons sorted from first: folders, then files, each by name (icons.h's icons_before), a gap's sort.
@@ -192,7 +194,7 @@ static void icons_list_folder(void)
                                 facts.mode = 0100000u; // a link to nothing: a plain file's symbol, with the arrow
                         kind = (unsigned int)ui_file_kind(name, facts.mode) | (linked ? UI_FILE_LINKED : 0u);
                         icons_add(name, string_length((string_address)name), name, string_length((string_address)name), kind,
-                                    (facts.mode & 0170000u) == 0040000u);
+                                    (facts.mode & 0170000u) == 0040000u, icons_mode_opens(facts.mode));
                 }
         system_close(handle);
         icons_sort(first);
@@ -442,7 +444,9 @@ static void icons_open(int at)
         string_address argv[4] = {(string_address) "/open", (string_address) "--", (string_address)path, null};
         const char *name;
 
-        if (at < 0 || at >= (int)icons_state.count)
+        //      A device, a pipe or a socket in the folder (or a link to one) is an icon and nothing to open: the open tool opens its
+        //      target to tell what it is, and Files hands it no such thing either.
+        if (at < 0 || at >= (int)icons_state.count || !icons_state.icon[at].opens)
                 return;
         name = icons_text(icons_state.icon[at].name);
         if (!(name[0] == '/' ? string_copy_bounded((p8 *)path, (string_address)name, sizeof(path)) < sizeof(path)
@@ -455,7 +459,7 @@ static void icons_open(int at)
 // the keys, and a second press on it soon after opens it; anywhere else it lets the choice go. 1 when it was an icon's.
 static int icons_press(unsigned int code, int x, int y)
 {
-        int at;
+        int at, again;
 
         if (code != COMPOSITOR_BTN_LEFT || !icons_state.begun)
                 return 0;
@@ -465,9 +469,11 @@ static int icons_press(unsigned int code, int x, int y)
                 icons_choose(-1, 0);
                 return 0;
         }
+        //      Whether this place still holds the icon the press before chose (icons_press_again): asked before this press chooses.
+        again = icons_press_again(at, icons_state.chosen);
         icons_choose(at, 1);
         compositor_focus(COMPOSITOR_NONE);
-        if (ui_click_same(&icons_state.click, clock_monotonic_nanoseconds(), at))
+        if (ui_click_same(&icons_state.click, clock_monotonic_nanoseconds(), at) && again)
                 icons_open(at);
         return 1;
 }
