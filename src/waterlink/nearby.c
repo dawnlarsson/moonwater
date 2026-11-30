@@ -9,8 +9,10 @@
         key rides in it as in any initiation, with its name where a session's
         conversation would be. A machine outside the group cannot even pass
         the gate, since the gate is keyed by the group's key; a member that
-        can read it has proof of the secret and of the key, and keeps the
-        sender as a peer with what the group grants. A greeting is never
+        can read it has proof of the secret -- and only a claim of the key,
+        since every member holds the group's static secret and can make the
+        greeting for any key -- and keeps the sender as a peer with what the
+        group grants. A greeting is never
         answered: the greeted machine greets back when the sender was new to
         it, and that is how both sides learn each other -- even when only one
         of them can see the other's announcements. A member that moved is
@@ -779,11 +781,16 @@ static p8 link_pair_keep(positive group, p8 address_to key,
         else if (peer && peer->group == keys->mark && stamped <= peer->seen)
                 peer = null;
         //      A member that is known by its key and says another name than the
-        //      record has was renamed: the key is what proved it is the same
-        //      machine, so the record follows it (link_peer_follow), whichever
-        //      group or code paired it, and not one paired by hand, which is a
-        //      person's own name; a new member has the name it offered already.
-        if (peer && !new && open)
+        //      record has was renamed, and the record follows it
+        //      (link_peer_follow) -- when this group paired it. A greeting
+        //      proves the group's secret and not the key it names: any member
+        //      makes one for any key (service.c), so another group's member,
+        //      or whoever holds a code, could rename a record this group never
+        //      paired and pair itself under the name that went. A session,
+        //      which does prove the key, renames any record (link_name_heard).
+        //      Not one paired by hand, which is a person's own name; a new
+        //      member has the name it offered already.
+        if (peer && !new && open && peer->group == keys->mark)
         {
                 memory_copy(asked, offered, WATERLINK_NAME_MAX);
                 renamed = link_peer_follow(address_of peers, peer, asked, was,
@@ -1218,6 +1225,31 @@ static fn link_nearby_reload(p64 now)
                 crypto_forget(address_of fresh, sizeof fresh);
                 memory_zero(link_nearby.groups_mark, sizeof mark);
         }
+        //      A code this listener closed stays closed, whatever the file
+        //      says: link_group_close cannot always tell the file (no lock, a
+        //      file that cannot be read or written), and the copy read now
+        //      would open it again to a second machine for the minutes it has
+        //      left. Closed here is closed (link_pair_keep).
+        for (positive at = 0; at < fresh.count; at++)
+                for (positive had = 0; had < link_nearby.groups.count; had++)
+                {
+                        struct link_group_record address_to closed =
+                                link_nearby.groups.record + had;
+                        struct link_group_record address_to read_now =
+                                fresh.record + at;
+
+                        if ((closed->flags & LINK_GROUP_ONCE) &&
+                            (closed->flags & LINK_GROUP_DONE) &&
+                            (read_now->flags & LINK_GROUP_ONCE) &&
+                            crypto_same(closed->key, read_now->key, 32) &&
+                            string_equals((string_address)closed->namespace,
+                                          (string_address)read_now->namespace))
+                        {
+                                read_now->flags |= LINK_GROUP_DONE;
+                                if (read_now->expires > closed->expires)
+                                        read_now->expires = closed->expires;
+                        }
+                }
         link_nearby.groups = fresh;
         crypto_forget(address_of fresh, sizeof fresh);
         crypto_forget(link_nearby.keys, sizeof link_nearby.keys);

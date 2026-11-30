@@ -4733,14 +4733,20 @@ static p8 link_server_initiation(p8 address_to datagram, positive length,
                 goto forget;
         if (!waterlink_accept(address_of noise, me, psk, datagram, who, hello))
                 goto forget;
+        /*      A greeting proves its sender holds the group's secret and
+                nothing about the static key it names: every member holds the
+                group's own static secret, so the ss it carries is any
+                member's to make for any key. So the key is a claim, and a
+                claim never writes the replay marker of the machine it names
+                -- dated 2100 under a code, which no clock holds to, it would
+                refuse every initiation that machine makes until the listener
+                starts again. A greeting played back is the record's seen
+                (link_pair_keep); the marker is the sessions'. */
         if (psk)
         {
                 if (link_stamp_new(who, hello) &&
                     link_pair_greeted(group, who, hello, address, port, now))
-                {
-                        link_stamp_keep(who, hello);
                         ok = true;
-                }
                 goto forget;
         }
 

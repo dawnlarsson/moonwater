@@ -10438,7 +10438,7 @@ static fn renamed_looks(void)
 }
 
 //      A greeting names its sender, and a member the machine knows by its key
-//      that greets under another name is renamed, whichever way it was paired.
+//      that greets under another name is renamed, when the group paired it.
 static fn renamed_greetings(bipolar listener, p16 port)
 {
         static link_peers peers;
@@ -10516,18 +10516,20 @@ static fn renamed_greetings(bipolar listener, p16 port)
                       peers.peer[0].may == WATERLINK_MAY_RUN &&
                       peers.peer[0].port == 0 && !link_nearby.renamed[0].used);
 
-        //      Paired by a code, which is gone now, or by another group: it is
-        //      the machine by its key, and follows, and is not moved.
+        //      Paired by a code, which is gone now, or by another group: this
+        //      group's greeting proves this group's secret and not the key it
+        //      names (forged_greetings), so it renames nothing the group did
+        //      not pair; a session, which proves the key, does.
         peers.peer[0].group = 12345;
         (void)wls_write(LINK_PEERS_PATH, peers.peer, sizeof peers.peer[0], 0600);
         wls_greeted(address_of wls_client, "lab-pc", 63, port, at + 4500);
         link_peers_load(address_of peers);
-        check("a record a code paired, which no group of this machine's is, "
-              "follows too, and is not made a member, moved or widened",
-              string_equals(peers.peer[0].name, "lab-pc") &&
+        check("sec: a record a code or another group paired is not renamed, "
+              "made a member, moved or widened by this group's greeting",
+              string_equals(peers.peer[0].name, "intel2") &&
                       peers.peer[0].group == 12345 &&
                       peers.peer[0].may == WATERLINK_MAY_RUN &&
-                      peers.peer[0].port == 0 && link_nearby.renamed[0].used);
+                      peers.peer[0].port == 0 && !link_nearby.renamed[0].used);
         link_names_said();
 
         peers.peer[0].flags = WATERLINK_PEER_LABELLED;
@@ -10583,6 +10585,104 @@ static fn renamed_greetings(bipolar listener, p16 port)
         link_self.stamps = 0;
         link_self.server = server;
         wls_drain(listener);
+}
+
+/*
+        A greeting proves the group's secret and not the static key it names:
+        every member holds the group's own static secret, so the ss it carries
+        is any member's to make for any key, and here one is made for
+        wls_client's without its secret. Dated 2100 under a code, which no
+        clock holds a greeting to, it must not write wls_client's replay
+        marker, or every initiation wls_client makes is refused until the
+        listener starts again. And a code this listener closed stays closed
+        when the file could not be told and is read again.
+*/
+static fn wls_forged(p8 address_to victim, string_address name,
+                     p64 stamp_seconds, p8 address_to datagram)
+{
+        struct waterlink_noise noise;
+        struct waterlink_noise address_to n = address_of noise;
+        p8 hello[WATERLINK_HELLO_BYTES];
+        p8 ephemeral[32];
+        p8 address_to at = datagram + 16;
+        p8 gate[32];
+
+        memory_zero(hello, sizeof hello);
+        waterlink_stamp(hello, stamp_seconds, 0);
+        string_copy((string_address)hello + WATERLINK_STAMP_BYTES, name);
+        wls_seeded(ephemeral, 32, 77);
+        waterlink_head(datagram, WATERLINK_KIND_INITIATE, 0);
+        waterlink_noise_start(n, wls_office.identity.public, true);
+        waterlink_ephemeral(n, ephemeral, at);
+        waterlink_mix_hash(n, at, 32);
+        waterlink_mix_key(n, at, 32, false);
+        at += 32;
+        (void)waterlink_mix_dh(n, n->ephemeral, wls_office.identity.public);
+        memory_copy(at, victim, 32);
+        waterlink_seal_hash(n, at, 32);
+        at += 48;
+        //      ss from the group's end: its static secret and the victim's key.
+        (void)waterlink_mix_dh(n, wls_office.identity.secret, victim);
+        waterlink_mix_key(n, wls_office.psk, 32, true);
+        memory_copy(at, hello, WATERLINK_HELLO_BYTES);
+        waterlink_seal_hash(n, at, WATERLINK_HELLO_BYTES);
+        at += WATERLINK_HELLO_BYTES + 16;
+        waterlink_gate_of(wls_office.identity.public, gate);
+        waterlink_mac1(gate, datagram, (positive)(at - datagram), at);
+        crypto_forget(address_of noise, sizeof noise);
+}
+
+static fn forged_greetings(bipolar listener, p16 port)
+{
+        struct waterlink_noise noise;
+        p8 datagram[WATERLINK_DATAGRAM];
+        p8 stamp[WATERLINK_HELLO_BYTES], heard[WATERLINK_HELLO_BYTES], who[32];
+        p64 wall = system_clock_ns(0) / 1000000000ull;
+        p64 boot = link_boot_seconds();
+
+        link_self.me = wls_b;
+        wls_group_file(LINK_GROUP_ONCE, boot + 300, 0);
+        wls_peers_with(wls_client.public, WATERLINK_MAY_LOG);
+        link_self.stamps = 0;
+        wls_drain(listener);
+        waterlink_stamp(stamp, wall, 0);
+        link_stamp_keep(wls_client.public, stamp);
+
+        wls_forged(wls_client.public, "anything", 4102444800ull, datagram);
+        check("a member makes a greeting the group reads as from a key it does "
+              "not hold",
+              waterlink_accept(address_of noise, address_of wls_office.identity,
+                               wls_office.psk, datagram, who, heard) &&
+                      !memory_compare(who, wls_client.public, 32));
+        crypto_forget(address_of noise, sizeof noise);
+        memory_zero(address_of link_self.admission, sizeof link_self.admission);
+        link_server_initiation(datagram, WATERLINK_DATAGRAM, wls_loopback, port,
+                               9900000);
+        waterlink_stamp(stamp, wall + 5, 0);
+        check("sec: such a greeting, dated 2100 under a code, does not write "
+              "the named machine's replay marker",
+              link_stamp_new(wls_client.public, stamp));
+
+        //      Closed in memory, and the file not told: read again, it stays
+        //      closed.
+        wls_group_file(LINK_GROUP_ONCE, boot + 300, 0);
+        link_nearby.groups.record[0].flags |= LINK_GROUP_DONE;
+        link_nearby.groups.record[0].expires = boot + LINK_PAIR_GRACE;
+        memory_zero(link_nearby.groups_mark, sizeof link_nearby.groups_mark);
+        link_nearby.looked = 0;
+        link_nearby.lan.socket = wls_quiet_socket();
+        link_nearby_reload(40000000);
+        check("sec: a code closed here stays closed when the file still says "
+              "it waits and is read again",
+              link_nearby.groups.count == 1 &&
+                      (link_nearby.groups.record[0].flags & LINK_GROUP_DONE) &&
+                      link_nearby.groups.record[0].expires <= boot + LINK_PAIR_GRACE);
+        discovery_lan_close(address_of link_nearby.lan);
+
+        wls_drain(listener);
+        (void)system_remove_at(AT_FDCWD, LINK_PEERS_PATH, 0);
+        (void)system_remove_at(AT_FDCWD, LINK_GROUPS_PATH, 0);
+        link_self.stamps = 0;
 }
 
 //      Renamed here: the members of the groups this machine is in, that it
@@ -16076,6 +16176,7 @@ b32 main(void)
         cast_channels();
         renamed_looks();
         renamed_greetings(listener, port);
+        forged_greetings(listener, port);
         renamed_regreets(listener, port);
         mdns_amplification();
         mdns_interface_selection();
