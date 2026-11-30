@@ -41,6 +41,30 @@ Times are UTC unless a `+02:00` follows. Commit times are the author dates in
 
 ## Log
 
+### MW-2026-227: a Settings switch on whose server does not run showed off and could not be turned off
+
+| | |
+|---|---|
+| Status | Fixed, 2026-11-30, the commit that adds this entry (`git log -S 'MW-2026-227' -- incident_response.md`) |
+| Class | CWE-451 (the interface shows a state the machine is not in), CWE-655 (the safe act is the one with no control) |
+| Attacker | none needed: the person's own belief that the SSH server, the link's listener or Bluetooth sharing is off |
+| Reachable | `settings_row_activate` (src/canvas/ui/settings.c), for every switch with `down` words (registry.c: `ssh`, `link`, `bluetooth share`), since `9f32eee15` (2026-11-30) |
+| Tests that fail without it | `test/settings_state.c`, `a press of a switch that is down` (the rule before fails two of its rows: `-DSETTINGS_STATE_BEFORE` exits 1 on them) |
+
+**What it was.** A switch whose word is on and whose verb says `not running` is shown off, with why in the banner. A switch
+turns from what it shows, so every press of that row ran `ssh on` again: the row had no way to say off, the word stayed
+on, and `ssh_keep_machine` tries the server again at every backoff, so it came up by itself once what stopped it was gone
+(the profile's files recorded again, a key added), behind a switch the person had seen off and pressed. Only the command
+line (`moonwater ssh off`) took the word back.
+
+**The fix.** A press of a row that is down sends off (`settings_state_down_press_on`, src/canvas/ui/settings_state.h): the
+word is taken back and the banner's line goes with it. The press after it is on, and the verb tries again; a press that
+says on by itself asks again at once.
+
+**Still open.** `link off, still running` (the listener did not stop) is shown as plain off with nothing in the banner
+once the failed verb's own line is gone (src/waterlink/command.c says it; the row's down words are `not running` only):
+the switch says off while the listener still takes sessions.
+
 ### MW-2026-226: an AppImage's file name of 74 bytes or more overflowed the stack of the compositor, and one that came to `..` emptied ~/Applications
 
 | | |
