@@ -966,8 +966,11 @@ static p8 link_pair_keep(positive group, p8 address_to key,
         //      under the lock held here, so no restart of the listener finds
         //      it open with its machine already kept: a close the file does
         //      not take keeps nobody, and the code stays as it was, open for
-        //      the machine's next greeting (link_group_close_locked).
-        if (once && (peer || taken) &&
+        //      the machine's next greeting (link_group_close_locked). Only a
+        //      code the greeting opened is closed by it: a machine known here
+        //      that greets under a name the code does not wait for is
+        //      followed, and the code still waits for the name it is for.
+        if (once && open && (peer || taken) &&
             !((held.flags | record->flags) & LINK_GROUP_DONE) &&
             !link_group_close_locked(
                     group,
