@@ -2659,11 +2659,32 @@ static bipolar system_path_file_finish(system_path_file address_to input,
 }
 #endif
 
+#if defined(MACOS)
+/*      Darwin has no renameat2 (its number is the table's invalid one, so every
+        rename through here failed there: a link pull's file was never put in
+        place). A rename with no flags is renameat; with flags it is
+        renameatx_np, whose bits differ: Linux's RENAME_NOREPLACE (1) is its
+        RENAME_EXCL (4), RENAME_EXCHANGE (2) its RENAME_SWAP (2). */
+#define system_rename_at(from_directory, from, to_directory, to, flags)      \
+        ((flags) ? system_call_5(syscall(renameatx_np),                      \
+                                 (positive)(bipolar)(from_directory),        \
+                                 (positive)(from),                           \
+                                 (positive)(bipolar)(to_directory),          \
+                                 (positive)(to),                             \
+                                 (positive)((((flags) & 1) ? 4 : 0) |        \
+                                            (((flags) & 2) ? 2 : 0)))        \
+                 : system_call_4(syscall(renameat),                          \
+                                 (positive)(bipolar)(from_directory),        \
+                                 (positive)(from),                           \
+                                 (positive)(bipolar)(to_directory),          \
+                                 (positive)(to)))
+#else
 #define system_rename_at(from_directory, from, to_directory, to, flags)      \
         system_call_5(syscall(renameat2),                                    \
                       (positive)(bipolar)(from_directory), (positive)(from), \
                       (positive)(bipolar)(to_directory), (positive)(to),     \
                       (positive)(flags))
+#endif
 
 #define system_access_at(directory, path, mode)                              \
         system_call_3(syscall(faccessat), (positive)(bipolar)(directory),    \
