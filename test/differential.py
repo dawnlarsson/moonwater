@@ -94271,6 +94271,9 @@ int main(int argc, char **argv)
     #   judge_model does for the judge.
     core_text = sec(link, "// The largest frame that can share",
                     "#endif // WATERLINK_LINK_INCLUDED")
+    #   link.c includes its assembly from link.asm.c at three spots; the core is
+    #   compiled from a temporary file, so each include is put in as its text.
+    core_text = core_text.replace('#include "link.asm.c"', read("src/waterlink/link.asm.c"))
     fill_c = "#else\npositive waterlink_fill(" in core_text
     apply_c = "#else\nfn waterlink_apply(" in core_text
     jmodel = sec(checks, "static p8 judge_model_number(",
