@@ -11812,6 +11812,7 @@ b32 main()
         GROUP("check_compositor_focus_line", check_compositor_focus_line());
         GROUP("check_compositor_minimise", check_compositor_minimise());
         GROUP("check_compositor_glyphs", check_compositor_glyphs());
+        GROUP("check_compositor_controls_fullscreen", check_compositor_controls_fullscreen());
         GROUP("check_compositor_predict", check_compositor_predict());
         GROUP("check_compositor_predict_drag", check_compositor_predict_drag());
         GROUP("check_compositor_predict_model", check_compositor_predict_model());

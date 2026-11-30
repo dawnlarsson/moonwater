@@ -1528,6 +1528,9 @@ static int compositor_direct_eligible(int row, int blend)
                 return compositor_direct_why = COMPOSITOR_DIRECT_BLEND, 0;
         if (compositor.glassy[row] || compositor.landing[row] || compositor.glide[row] || compositor.asking[row])
                 return compositor_direct_why = COMPOSITOR_DIRECT_STATE, 0;
+        // The close and minimise buttons Canvas laid over the bar it found in the picture (compositor_controls) are drawn where it is composed.
+        if (compositor_controls_shown(row))
+                return compositor_direct_why = COMPOSITOR_DIRECT_SHAPE, 0;
         if (compositor.x[row] != ox || compositor.y[row] != oy ||
             compositor.w[row] != (unsigned int)ow || compositor.h[row] != (unsigned int)oh)
                 return compositor_direct_why = COMPOSITOR_DIRECT_PLACE, 0;

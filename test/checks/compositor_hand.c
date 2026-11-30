@@ -5577,6 +5577,68 @@ static void check_compositor_glyphs(void)
     }
 }
 
+/*
+        Canvas's buttons over a window that draws no frame of its own (compositor_controls, damage.c): the bar of one colour at the top
+        of the window's own picture has the close and the minimise laid over it, and they stay while the window is fullscreen and its
+        fullscreen picture has the bar. They were taken away whenever the window was fullscreen (2026-11-30: the "- X" went with it). A
+        window with them is composed for them, never shown straight (compositor_controls_shown, which compositor_direct_eligible
+        refuses), and a click on the close closes it fullscreen too: the click waited for the grab, which is none there.
+*/
+static void check_compositor_controls_fullscreen(void)
+{
+    static unsigned int screen[GLASS_SIDE * GLASS_SIDE];
+    struct windows address_to table;
+    struct compositor_frame frame;
+    int bx = 0, by = 0, side = 0, mx, my;
+
+    compositor_zero();
+    compositor.focus = compositor.hover = compositor.grab = compositor.drag = COMPOSITOR_NONE;
+    compositor.resize = compositor.press = compositor.keys_to = compositor.told_row = COMPOSITOR_NONE;
+    compositor.width = compositor.height = GLASS_SIDE;
+    compositor.scale = 100;
+    compositor.card = -1;
+    compositor.scanout = screen;
+    compositor.scanout_pitch = GLASS_SIDE * 4;
+    if (!glass_table_map())
+    {
+        check("controls: the table is mapped", false);
+        return;
+    }
+    table = compositor.table;
+    // A client's row asks no close and no grab of the kit's (wayland_host.c): its picture a bar 24 pixels deep over a page.
+    table->x[1] = 10, table->y[1] = 20, table->width[1] = 236, table->height[1] = 150;
+    table->glass[1] = WINDOW_NO_CLOSE | WINDOW_NO_GRAB;
+    glass_paint(1, 0, 0, 236, 150, 0xe0e0e0u, true);
+    glass_paint(1, 0, 0, 236, 24, 0x303030u, true);
+    compositor_controls_want(1, 1);
+    compositor.focus = 1;
+    compositor_damage(0, 0, GLASS_SIDE, GLASS_SIDE);
+    compositor_present();
+    compositor_frame_of(1, &frame);
+    check("controls: a client's window with an empty bar at its top has Canvas's close and minimise over it",
+          compositor_close_box(&frame, &bx, &by, &side) && compositor_minimize_box(&frame, &mx, &my, &side));
+
+    // Fullscreen: its picture is the screen's size, the bar still at its top.
+    compositor_fullscreen_row(1);
+    table->width[1] = table->height[1] = GLASS_SIDE;
+    glass_paint(1, 0, 0, GLASS_SIDE, GLASS_SIDE, 0xe0e0e0u, true);
+    glass_paint(1, 0, 0, GLASS_SIDE, 24, 0x303030u, true);
+    compositor_damage(0, 0, GLASS_SIDE, GLASS_SIDE);
+    compositor_present();
+    compositor_frame_of(1, &frame);
+    bx = by = side = 0;
+    check("controls: fullscreen, the bar's close and minimise stay, at the screen's top right",
+          compositor.fullscreen[1] && frame.width == GLASS_SIDE && compositor_minimize_box(&frame, &mx, &my, &side) &&
+              compositor_close_box(&frame, &bx, &by, &side) && bx + side + UI_CLOSE_IN == GLASS_SIDE && by == UI_CLOSE_IN);
+    check("controls: and the window is composed for them, never shown straight", compositor_controls_shown(1));
+
+    // A click on the close closes the fullscreen window (a mouse's: a finger's close is its own gesture).
+    compositor.pointer_x = bx + side / 2, compositor.pointer_y = by + side / 2;
+    compositor_press(COMPOSITOR_BTN_LEFT, 1);
+    compositor_press(COMPOSITOR_BTN_LEFT, 0);
+    check("controls: a click on the close of a fullscreen window closes it", side > 0 && (compositor.state[1] & WINDOW_CLOSING));
+}
+
 static void check_compositor_ias_regressions(void)
 {
         static unsigned int screen[GLASS_SIDE * GLASS_SIDE];
