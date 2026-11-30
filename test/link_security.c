@@ -334,6 +334,68 @@ static fn security_greeting_place(void)
         crypto_forget(group_key, sizeof group_key);
 }
 
+/*
+        A machine says its public address once a session, and each one kept
+        is the places file written whole. A session that said another with
+        every frame wrote it every time.
+*/
+static fn security_public(void)
+{
+        struct link_session address_to s = link_self.session + 2;
+        struct link_place kept[2];
+        p8 payload[19];
+        p8 last[16];
+        positive count;
+
+        memory_zero(s, sizeof(address_to s));
+        if (system_random_fill(s->peer, 32, 0) < 0)
+        {
+                security_check("public: a key for the session's far end", false);
+                return;
+        }
+        payload[0] = 'P';
+        network_store_16(payload + 17, 22348);
+        for (p8 said = 0; said < LINK_PUBLICS_MOST + 4; said++)
+        {
+                security_place(payload + 1, (p8)(100 + said));
+                link_public_heard(s, payload, sizeof payload);
+        }
+        security_place(last, (p8)(100 + LINK_PUBLICS_MOST - 1));
+        count = link_public_places(s->peer, kept, array_count(kept));
+        security_check("public: a session's public address is kept, one record a machine",
+                       count == 1 && kept[0].port == 22348);
+        security_check("public: and a session changes it LINK_PUBLICS_MOST times and no more",
+                       count == 1 && !memory_compare(kept[0].address, last, 16));
+
+        //      Refused whatever the count: no port, no machine's address, a
+        //      relay's stand-in, a place of Bluetooth's, a wrong length or type.
+        memory_zero(s, sizeof(address_to s));
+        (void)system_random_fill(s->peer, 32, 0);
+        network_store_16(payload + 17, 0);
+        security_place(payload + 1, 50);
+        link_public_heard(s, payload, sizeof payload);
+        network_store_16(payload + 17, 22348);
+        memory_zero(payload + 1, 16);
+        link_public_heard(s, payload, sizeof payload);
+        {
+                p16 port;
+                static const p8 device[6] = {1, 2, 3, 4, 5, 6};
+
+                link_relay_place(1, payload + 1, address_of port);
+                link_public_heard(s, payload, sizeof payload);
+                link_bluetooth_place_make(payload + 1, device);
+                link_public_heard(s, payload, sizeof payload);
+        }
+        memory_fill(payload + 1, 0xff, 16);
+        link_public_heard(s, payload, sizeof payload);
+        security_place(payload + 1, 51);
+        link_public_heard(s, payload, sizeof payload - 1);
+        payload[0] = 'Q';
+        link_public_heard(s, payload, sizeof payload);
+        security_check("public: what is no machine's address, has no port or is no announcement is not kept",
+                       link_public_places(s->peer, kept, array_count(kept)) == 0);
+}
+
 b32 main(void)
 {
         if (!security_scratch_home())
@@ -347,6 +409,7 @@ b32 main(void)
         security_carrier();
         security_cookie();
         security_greeting_place();
+        security_public();
         string_format(security_failed ? log_error : log, "link_security: %p of %p rows hold\n",
                       security_rows - security_failed, security_rows);
         log_flush();

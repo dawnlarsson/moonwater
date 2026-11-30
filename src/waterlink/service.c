@@ -1653,7 +1653,8 @@ static positive link_public_places(const p8 address_to key, struct link_place ad
 }
 
 //      A machine's public address as it said it, in the place of the one it said before.
-static fn link_public_keep(const p8 address_to key, const p8 address_to address, p16 port)
+//      True when the file was written for it: false for the one it has already.
+static p8 link_public_keep(const p8 address_to key, const p8 address_to address, p16 port)
 {
         link_places places;
         positive at;
@@ -1667,7 +1668,7 @@ static fn link_public_keep(const p8 address_to key, const p8 address_to address,
                                                  address, port))
         {
                 crypto_forget(address_of places, sizeof places);
-                return;
+                return false;
         }
         if (at == places.count)
         {
@@ -1683,6 +1684,7 @@ static fn link_public_keep(const p8 address_to key, const p8 address_to address,
         places.place[at].seen = (p32)(system_clock_ns(0) / 1000000000ull);
         (void)link_places_save(address_of places);
         crypto_forget(address_of places, sizeof places);
+        return true;
 }
 
 /*      A relay's stand-in for the place of a machine reached through it
@@ -1782,6 +1784,7 @@ struct link_session {
         p8 hwid_sent;
         p8 hwid_heard;
         p8 public_said; // this machine's public address was told on it, or there was none to tell
+        p8 publics;     // the public addresses the far end said that changed the places file, which a session has only so many of
         struct waterlink_link address_to link;
 
         //      The streams, and the command behind them at the machine.
@@ -4975,17 +4978,24 @@ static fn link_public_post(struct link_session address_to s)
         (void)link_post(s, LINK_KEY_PUBLIC, WATERLINK_FRAME_DURABLE, 'P', said, sizeof said);
 }
 
-//      A machine's public address, as it told it on its session: kept.
+/*      A machine's public address, as it told it on its session: kept. A
+        session changes the file only so many times (LINK_PUBLICS_MOST), as it
+        changes its record's name only so many (LINK_NAMES_MOST): each is the
+        places file read, written whole and synced, a machine says its address
+        once a session, and one that said another with every frame had the
+        listener writing the disk for as long as it cared to. */
+#define LINK_PUBLICS_MOST 4
+
 static fn link_public_heard(struct link_session address_to s, p8 address_to payload, positive length)
 {
         p16 port;
 
-        if (length != 19 || payload[0] != 'P')
+        if (length != 19 || payload[0] != 'P' || s->publics >= LINK_PUBLICS_MOST)
                 return;
         port = network_load_16(payload + 17);
         if (!port || !link_address_unicast(payload + 1) || link_address_relayed(payload + 1))
                 return;
-        link_public_keep(s->peer, payload + 1, port);
+        s->publics += link_public_keep(s->peer, payload + 1, port);
 }
 
 static fn link_hwid_post(struct link_session address_to s)

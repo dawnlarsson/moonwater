@@ -41,6 +41,26 @@ Times are UTC unless a `+02:00` follows. Commit times are the author dates in
 
 ## Log
 
+### MW-2026-224: a linked machine could have the listener write the places file with every frame it sent
+
+| | |
+|---|---|
+| Status | Fixed, 2026-11-30, the commit that adds this entry (`git log -S 'MW-2026-224' -- incident_response.md`) |
+| Class | CWE-770 (no bound on a file write a far end asks for) |
+| Attacker | a linked machine, with any grants or none: its session's frames on `LINK_KEY_PUBLIC` |
+| Reachable | `link_public_heard` (src/waterlink/service.c), new with the public route on 2026-11-30, whatever `link public` says here |
+| Tests that fail without it | `test/link_security.py`: `public: and a session changes it LINK_PUBLICS_MOST times and no more` |
+
+**What it was.** A machine says its public address once a session; the listener kept whatever each such frame said, and
+each one that differed from the last was link.places read, written whole beside its name, synced and renamed, as root.
+A far end that said another address with every frame had the disk written thousands of times a second for as long as its
+session lived. The same was foreseen for a name (`LINK_NAMES_MOST`) and for a hardware id (once a session).
+
+**The fix.** A session changes the file `LINK_PUBLICS_MOST` (4) times; the address it said already is no write and is
+not counted. What an announcement may name is unchanged: a unicast address with a port, never a relay's stand-in or a
+place of Bluetooth's (rows of the same test). An address is still any unicast one, loopback and private ones among them,
+which is where a linked machine can already have this one dial by being heard there.
+
 ### MW-2026-223: a greeting that came on Bluetooth, through a relay or off the modem wrote no network's place into a member's record
 
 | | |
