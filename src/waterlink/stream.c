@@ -515,8 +515,16 @@ static struct link_tcp address_to link_tcp_dial(p8 address_to address, p16 port,
         bipolar status;
         b32 one = 1;
 
-        if (c)
+        //      The one there already: this machine's own, one that has shown the
+        //      keys, or the one being answered now. A connection taken from the
+        //      place and not yet heard is nobody's (link_tcp_carrying), and a
+        //      peer's own comes from a port its system chose, never from the one
+        //      it listens on: left there, it kept this machine from dialling the
+        //      peer for as long as a stranger held it, so it is closed.
+        if (c && (c->outgoing || c->frames || c == link_tcp_self.hearing))
                 return c;
+        if (c)
+                link_tcp_close(c);
         //      A place of Bluetooth's is dialled over RFCOMM or not at all (bluetooth.c).
         if (!link_tcp_slot() || !link_address_unicast(address) || link_bluetooth_place(address))
                 return null;
