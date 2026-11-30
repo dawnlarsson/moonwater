@@ -48708,7 +48708,7 @@ def harness_moonwater_cli(argv):
                 "bluetooth add", "bluetooth sideways", "bluetooth add x", "wired off", "priority internet cable",
                 "priority sideways", "priority internet wired", "wipe", "init add x", "link", "link on x",
                 "link add x", "link push b f", "link run b", "link help", "link leave", "link a@b",
-                "link a@b abc-def", "name keeper",
+                "link a@b abcd-efgh", "name keeper",
                 "cpu online 0", "cpu online x", "charge limit", "charge limit 5", "brightness bogus", "brightness 50",
                 "power bogus", "power powersave", "brightness", "charge", "power", "ntp sideways", "ntp off",
                 "keyboard xx", "timezone Mars/Olympus", "setup install x", "setup bogus", "setup use /dev/", "setup install /dev/", "bios reboot",
@@ -48732,7 +48732,7 @@ def harness_moonwater_cli(argv):
                 "init add x": (1, "moonwater init needs root"), "link": (1, "moonwater link needs root"),
                 "link on x": (2, ""), "link add x": (2, ""), "link push b f": (2, ""), "link run b": (2, ""),
                 "link help": (2, ""), "link leave": (2, ""), "link a@b": (2, ""),
-                "link a@b abc-def": (1, "a@b is not a machine name"),
+                "link a@b abcd-efgh": (1, "a@b is not a machine name"),
                 "name keeper": (1, "moonwater name needs root"), "cpu online 0": (1, "cpu 0 stays"),
                 "cpu online x": (2, ""), "charge limit": (2, ""), "charge limit 5": (1, "no battery"),
                 "brightness bogus": (2, ""), "brightness 50": (1, "moonwater brightness needs root"),
@@ -48866,7 +48866,7 @@ def harness_moonwater_cli(argv):
                 "link group .bad", "link group ok allow", "link group ok allow nonsense",
                 "link group leave", "link group leave nobody", "link group leave nobody forget",
                 "link group leave a b c", "link nobody", "link nobody abc", "link nobody ab-cd",
-                "link nobody not-a-code", "link nobody whoami", "link nobody reboot",
+                "link nobody not-a-real-code", "link nobody whoami", "link nobody reboot",
                 "link nobody abcdef", "link log", "link push nobody", "link off",
                 #       moonwater device with no USB under it: a lock with nothing to
                 #       keep, and a watcher that finds no sysfs and ends.
@@ -49092,7 +49092,7 @@ def harness_moonwater_cli(argv):
             'link nobody',
             'link nobody abc',
             'link nobody ab-cd',
-            'link nobody not-a-code',
+            'link nobody not-a-real-code',
             'link nobody whoami',
             'link nobody reboot',
             'link nobody abcdef',
@@ -52864,7 +52864,7 @@ int main(int count, char **words)
                  "link", "ntp", "time", "wired", "bluetooth", "airplane", "priority", "setup", "device")
         hostile = ("timezone x${e}", "keyboard x${e}", "name x${e}", "wifi remove x${e}", "bluetooth remove x${e}",
                    "init remove x${e}", "setup install x${e}", "setup use x${e}", "setup update x${e}",
-                   "link remove x${e}", "link x${e} abc-def", "link group x${e}", "link allow x${e} shell",
+                   "link remove x${e}", "link x${e} abcd-efgh", "link group x${e}", "link allow x${e} shell",
                    "link add x${e} AAAA", "canvas x${e}", "canvas background x${e}", "canvas cursor size x${e}",
                    "canvas cursor look x${e}", "wifi add x${e} pw", "priority x${e}", "x${e}", "help x${e}",
                    "device allow x${e}", "device deny 0627:0001/x${e}", "device forget x${e}", "device class x${e}")
@@ -55514,7 +55514,7 @@ def harness_moonwater_script(argv):
     ]
     #       The two that wait five minutes for a person on another machine,
     #       and say so: killed at three seconds, they must have said it.
-    waits = [("link pair", "five minutes"), ("link nobody abc-def", "five minutes")]
+    waits = [("link pair", "five minutes"), ("link nobody abcd-efgh", "five minutes")]
 
     def line_of(command, limit, runner="v", redirect=""):
         words = shlex.split(command)
@@ -85820,7 +85820,7 @@ status, key_c, err = on("c", moon + " link key")
 import base64
 say(base64.b64decode(key_c.strip()) not in known, "and neither member stored its key")
 
-#       A code. a waits and prints its name and six symbols, and c says them.
+#       A code. a waits and prints its name and eight symbols, and c says them.
 #       The wait is cut to seconds where a test wants the code to run out,
 #       and WATERLINK_PAIR_SECONDS can only shorten it.
 import re
@@ -85841,8 +85841,8 @@ def code_said(waiter, name):
             if not chunk:
                 break
             said += chunk
-            found = re.search(name.encode() + rb" (" + code_alphabet + rb"{3}-" +
-                              code_alphabet + rb"{3})", said)
+            found = re.search(name.encode() + rb" (" + code_alphabet + rb"{4}-" +
+                              code_alphabet + rb"{4})", said)
             if found:
                 return found.group(1).decode(), said
     return None, said
@@ -85857,7 +85857,7 @@ def once_records(side):
 for word in ("log", "leave", "pair", "run", "port"):
     status, _, err = on("c", moon + " link add " + word + " " + keys["a"])
     say(status != 0 and b"is not a name" in err, "a machine cannot be called " + word)
-for word in ("abcdefg", "u0u0u0", "abc", "", "whoami", "reboot", "abcdef"):
+for word in ("abcdefg", "u0u0u0u0", "abc", "", "whoami", "reboot", "abcdef", "abcdefgh"):
     status, _, err = on("c", moon + " link box-a " + word, timeout=30)
     say(status != 0 and b"no machine is called box-a" in err,
         "link box-a %r is not a code, and a machine nobody linked is not a command" % word)
