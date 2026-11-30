@@ -105,12 +105,20 @@
         a machine had the code and gave a name the code does not wait for, so
         the command waiting on it can say so; the code stays open for the
         name it waits for.
+
+        TAKEN is a code closed on a machine that gave a name a machine here
+        has already, under another key: a code replaces the record of a name
+        only when the person named it (link pair NAME, or NAME typed with link
+        NAME CODE), and otherwise the record stays as it is and the code ends,
+        so the person forgets the old record first. The record keeps the check
+        of the name it turned away (taken), for the command to say which.
 */
 #define LINK_GROUP_ONCE 1u
 #define LINK_GROUP_DONE 2u
 #define LINK_GROUP_INPUT_SET 4u
 #define LINK_GROUP_THERE 8u
 #define LINK_GROUP_STRANGER 16u
+#define LINK_GROUP_TAKEN 32u
 #define LINK_PAIR_SECONDS 300
 #define LINK_PAIR_GRACE 30
 
@@ -122,7 +130,8 @@ struct link_group_record {
         p32 flags;
         p64 expires;
         p32 expect;
-        p8 reserved[12];
+        p8 boot[8];  // the boot a code was made in (link_boot_token), or zero
+        p8 taken[4]; // the name check a TAKEN code turned away
 };
 
 _Static_assert(sizeof(struct link_group_record) == 128,
@@ -310,7 +319,7 @@ static p8 link_group_spent(struct link_group_record address_to record,
         //      for its five minutes, with nobody waiting for it. A record with
         //      no boot in it (made before this, or where there is none) goes
         //      by its seconds alone.
-        memory_copy(address_of made, record->reserved, sizeof made);
+        memory_copy(address_of made, record->boot, sizeof made);
         return (record->flags & LINK_GROUP_ONCE) &&
                (record->expires <= now ||
                 record->expires - now > LINK_PAIR_SECONDS ||
@@ -491,9 +500,12 @@ static p8 link_name_for(link_peers address_to peers, p8 address_to offered,
         Whose word that is: a code is single use -- the one machine that used
         it is the only one kept under it, since the listener closes it in the
         turn that kept the first, so two machines are never answering one
-        code -- and a person typed it on both machines, which is that person's
-        own say that this is the machine. Any record of that name is its old
-        one, however it was paired. A group's word is the group's: a member
+        code -- and a person typed it on both machines, and named this machine
+        for it (link pair NAME, or the NAME of link NAME CODE), which is that
+        person's own say that this is the machine. Any record of that name is
+        its old one, however it was paired; a code nobody named the machine
+        for takes no record, and link_pair_keep refuses it before it asks
+        here (LINK_GROUP_TAKEN). A group's word is the group's: a member
         that comes back under a name takes the record of a member of the same
         group, and a record paired by hand or by another group is never
         replaced, for anybody who holds the group's key can say any name.
@@ -704,15 +716,19 @@ static p8 link_group_mark_locked(p8 address_to key, p32 set, p64 expires)
 }
 
 //      The one-use group that has taken its machine: closed to anyone else
-//      at once, here and in the file, and gone in half a minute.
-static fn link_group_close(positive group)
+//      at once, here and in the file, and gone in half a minute. why is
+//      what else it says (LINK_GROUP_TAKEN), with the check of the name it
+//      turned away.
+static fn link_group_close(positive group, p32 why, p32 taken)
 {
         link_groups groups;
         p64 now = link_boot_seconds();
         bipolar lock;
 
-        link_nearby.groups.record[group].flags |= LINK_GROUP_DONE;
+        link_nearby.groups.record[group].flags |= LINK_GROUP_DONE | why;
         link_nearby.groups.record[group].expires = now + LINK_PAIR_GRACE;
+        memory_copy(link_nearby.groups.record[group].taken, address_of taken,
+                    sizeof taken);
 
         //      Without the lock, or with a file that cannot be read (which is
         //      no empty list to save over), the file keeps the code a little
@@ -728,8 +744,10 @@ static fn link_group_close(positive group)
                             crypto_same(groups.record[at].key,
                                         link_nearby.groups.record[group].key, 32))
                         {
-                                groups.record[at].flags |= LINK_GROUP_DONE;
+                                groups.record[at].flags |= LINK_GROUP_DONE | why;
                                 groups.record[at].expires = now + LINK_PAIR_GRACE;
+                                memory_copy(groups.record[at].taken,
+                                            address_of taken, sizeof taken);
                         }
                 (void)link_groups_save(address_of groups);
         }
@@ -804,7 +822,9 @@ static p8 link_group_held(positive group,
         Keeping a member whose greeting opened: new, with the group's grants,
         or moved, when the record is the group's own. A record paired by hand
         or by another group is never moved or widened, and is replaced only
-        by a code, which is a person's own word (link_peer_returned). True
+        by a code the person named that machine for, which is their own word
+        (link_peer_returned); a code nobody named it for is refused and
+        closed, and the record stays as it was (LINK_GROUP_TAKEN). True
         when the member was new here, which is also a machine that came back
         under a name with a new key.
 
@@ -836,6 +856,7 @@ static p8 link_pair_keep(positive group, p8 address_to key,
         p8 open;
         p8 named;
         p8 waiting;
+        p8 taken = false;
 
         address_to accepted = false;
 
@@ -881,11 +902,34 @@ static p8 link_pair_keep(positive group, p8 address_to key,
                 peer = null;
         else if (!peer && open && !crypto_same(key, link_self.me.public, 32))
         {
-                peer = link_peer_returned(address_of peers, offered, key, once,
-                                          keys->mark, held.may);
+                //      A code takes over the record of a name a machine here
+                //      has already, under another key, only when the person
+                //      named that machine for this code (link pair NAME, or
+                //      NAME typed with link NAME CODE: expect, which the name
+                //      offered has matched to be open): that is their word
+                //      that it is the same machine with a new key. A code
+                //      nobody named it for would hand the record, its grants
+                //      and every `link NAME` typed after to whoever had the
+                //      code, so it is refused and closed, and the record
+                //      stays as it was until it is forgotten (link remove),
+                //      as is one switched off or blocked, whoever named it.
+                struct waterlink_peer address_to holder = null;
+
+                offered[WATERLINK_NAME_MAX - 1] = 0;
+                if (once)
+                        holder = link_peer_named(address_of peers,
+                                                 (string_address)offered);
+                if (holder && (!held.expect || (holder->flags & WATERLINK_PEER_SHUT)))
+                {
+                        taken = true;
+                        link_nearby.refused_code = true;
+                }
+                else
+                        peer = link_peer_returned(address_of peers, offered, key,
+                                                  once, keys->mark, held.may);
                 if (peer)
                         new = changed = true;
-                else if (peers.count < LINK_PEERS_MAX &&
+                else if (!taken && peers.count < LINK_PEERS_MAX &&
                          link_name_for(address_of peers, offered, key, name))
                 {
                         peer = peers.peer + peers.count++;
@@ -956,7 +1000,11 @@ static p8 link_pair_keep(positive group, p8 address_to key,
         crypto_forget(address_of held, sizeof held);
         link_self.state_dirty = true;
         if (once && peer && !(record->flags & LINK_GROUP_DONE))
-                link_group_close(group);
+                link_group_close(group, 0, 0);
+        else if (taken && !(record->flags & LINK_GROUP_DONE))
+                link_group_close(group, LINK_GROUP_TAKEN,
+                                 link_name_check((string_address)offered,
+                                                 WATERLINK_NAME_MAX));
         return new;
 }
 
