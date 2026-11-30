@@ -7671,6 +7671,39 @@ static void grab_protocol_rows(void)
                 compositor_focus(0);
         }
 
+        /*
+                A part of another window (borderless and transient for a window Canvas shows: an owned window of a Wine game) has no tab.
+                Made fullscreen by its own _NET_WM_STATE it is a window of its own again (compositor_xwm_part), so it has its tab, its
+                minimise and its Fullscreen Space before it is made fullscreen, and the band slides off it; with none it stayed out of the
+                Spaces, the band over its foot. Out of fullscreen it is a part again.
+        */
+        {
+                struct compositor_xwm_window *owner = compositor_xwm_find(0x880002u, 1);
+                int was_showing = compositor.showing[1];
+                b32 parted = false, tabbed = false, again = false;
+
+                if (xw && owner)
+                {
+                        owner->row = 1, compositor.showing[1] = 1;
+                        xw->transient = 0x880002u, xw->state |= COMPOSITOR_XWM_BORDERLESS | COMPOSITOR_XWM_ADOPTED;
+                        xwm_tab_class(&compositor_xwm, xw);
+                        parted = (compositor.asks[0] & WINDOW_NO_TAB) != 0;
+                        ev.atom = compositor_xwm.atoms[COMPOSITOR_XWM_A_NET_STATE], ev.data[0] = COMPOSITOR_XWM_NET_ADD;
+                        ev.data[1] = compositor_xwm.atoms[COMPOSITOR_XWM_A_FULLSCREEN], ev.data[2] = 0;
+                        compositor_xwm_event(&ev);
+                        tabbed = compositor.fullscreen[0] && !(compositor.asks[0] & WINDOW_NO_TAB);
+                        ev.data[0] = COMPOSITOR_XWM_NET_REMOVE;
+                        compositor_xwm_event(&ev);
+                        again = !compositor.fullscreen[0] && (compositor.asks[0] & WINDOW_NO_TAB) != 0;
+                        xw->transient = 0, xw->state &= ~(COMPOSITOR_XWM_BORDERLESS | COMPOSITOR_XWM_ADOPTED), xw->tabless = 0;
+                        compositor_row_tabbed(0, 1);
+                }
+                compositor_xwm_forget(0x880002u);
+                compositor.showing[1] = was_showing;
+                check("xwm ewmh: a borderless transient part made fullscreen by its _NET_WM_STATE has its tab back, and is a part again out of it",
+                      parted && tabbed && again);
+        }
+
         compositor.state[0] = 0, compositor.close_asks[0] = 0;
         ev.atom = compositor_xwm.atoms[COMPOSITOR_XWM_A_NET_CLOSE];
         compositor_xwm_event(&ev);
