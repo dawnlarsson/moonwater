@@ -2065,9 +2065,10 @@ static unsigned int compositor_windows_for(int band)
 
                 // A popup has no tab: it is its window's. Nor has a window that asked for none (WINDOW_NO_TAB), nor the launcher, whose tab
                 // is the band's launcher button, lit while it is up (compositor_launcher_row's test: a window that is dismissed and has no close).
+                // Nor has a window of a Scene not shown; a fullscreen window is its Scene's, and they share the band (compositor_space_row_listed).
                 if (!compositor.showing[row] || compositor_popup_parent[row] >= 0 || (compositor.asks[row] & WINDOW_NO_TAB) ||
                     (compositor.asks[row] & (WINDOW_DISMISS | WINDOW_NO_CLOSE)) == (WINDOW_DISMISS | WINDOW_NO_CLOSE) ||
-                    !compositor_space_row_active(row) ||
+                    !compositor_space_row_listed(row) ||
                     (bands > 1 && compositor_screen_of(row) != band))
                         continue;
                 while (place && compositor.made[compositor.listed[place - 1]] > compositor.made[row])
