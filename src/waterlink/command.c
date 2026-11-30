@@ -2282,7 +2282,7 @@ static bipolar link_pair_open(string_address namespace, p8 address_to code,
                 record->may = LINK_PAIR_MAY;
                 record->flags = LINK_GROUP_ONCE | (there && expect ? LINK_GROUP_THERE : 0);
                 record->expires = now + link_pair_seconds();
-                memory_copy(record->reserved, address_of boot, sizeof boot);
+                memory_copy(record->boot, address_of boot, sizeof boot);
                 record->expect = expect ? link_name_check(expect, WATERLINK_NAME_MAX)
                                         : 0;
                 answer = link_groups_save(address_of groups) < 0 ? -EIO : 0;
@@ -2405,15 +2405,18 @@ static fn link_pair_release(void)
 //      used and is kept its half minute, and live while one still waits. A
 //      file that cannot be read says nothing, so it is taken as live. The
 //      flags of the codes it found, together, are the answer: whether one
-//      turned away a machine under another name (LINK_GROUP_STRANGER).
+//      turned away a machine under another name (LINK_GROUP_STRANGER), or
+//      one under a name a machine here has (LINK_GROUP_TAKEN, and taken is
+//      the check of that name).
 static p32 link_pair_look(string_address namespace, p8 address_to closed,
-                          p8 address_to live)
+                          p8 address_to live, p32 address_to taken)
 {
         link_groups groups;
         p32 flags = 0;
 
         address_to closed = false;
         address_to live = false;
+        address_to taken = 0;
         if (!link_groups_for_change(address_of groups))
                 address_to live = true;
         else
@@ -2422,6 +2425,9 @@ static p32 link_pair_look(string_address namespace, p8 address_to closed,
                             string_equals(groups.record[at].namespace, namespace))
                         {
                                 flags |= groups.record[at].flags;
+                                if (groups.record[at].flags & LINK_GROUP_TAKEN)
+                                        memory_copy(taken, groups.record[at].taken,
+                                                    sizeof(address_to taken));
                                 if (groups.record[at].flags & LINK_GROUP_DONE)
                                         address_to closed = true;
                                 else
@@ -2429,6 +2435,19 @@ static p32 link_pair_look(string_address namespace, p8 address_to closed,
                         }
         crypto_forget(address_of groups, sizeof groups);
         return flags;
+}
+
+/*      The name a code turned away because a machine here has it, from the
+        check the listener kept of it: one of the machines linked before the
+        code was made (only those could have had it), or none. */
+static string_address link_pair_taken_name(link_pair_made address_to made,
+                                           p32 taken)
+{
+        for (positive at = 0; at < made->had.count; at++)
+                if (link_name_check((string_address)made->had.peer[at].name,
+                                    WATERLINK_NAME_MAX) == taken)
+                        return (string_address)made->had.peer[at].name;
+        return null;
 }
 
 /*      The countdown on a terminal, once a second: the line goes back to its
@@ -2463,6 +2482,8 @@ static b32 link_pair_wait(link_pair_made address_to made, string_address namespa
         p8 tty = stream_is_terminal(1);
         p8 strangers = false;
         p64 shown = 0;
+        p32 seen = 0;
+        p32 taken = 0;
 
         scope_exit(if (signals >= 0) link_signals_close(signals));
         scope_exit(link_pair_release());
@@ -2472,8 +2493,9 @@ static b32 link_pair_wait(link_pair_made address_to made, string_address namespa
                 link_peers peers;
                 timespec limit = {0, 250000000};
                 p64 now = link_boot_seconds();
-                p32 seen = link_pair_look(namespace, address_of closed,
-                                          address_of live);
+
+                seen = link_pair_look(namespace, address_of closed,
+                                      address_of live, address_of taken);
 
                 //      A machine had the code and gave another name than the
                 //      one it is for: the listener refused it, and the wait
@@ -2558,7 +2580,30 @@ static b32 link_pair_wait(link_pair_made address_to made, string_address namespa
         link_before_restore(before);
         //      Five ways a wait ends, and each says which, with its own next
         //      step: used (above), refused (a machine had the code and was
-        //      already linked), stopped, cancelled, or expired.
+        //      already linked, or gave a name a machine here has), stopped,
+        //      cancelled, or expired.
+        if (closed && (seen & LINK_GROUP_TAKEN))
+        {
+                string_address name = link_pair_taken_name(made, taken);
+
+                if (!name)
+                        name = (string_address) "NAME";
+                return there ? host_refuse("refused: %s answered with this code, but "
+                                           "the machine called %s here is switched "
+                                           "off or blocked, and is kept as it was; "
+                                           "already linked, forget it first  next: "
+                                           "moonwater link remove %s, then link %s "
+                                           "CODE again\n",
+                                           name, name, name, name)
+                             : host_refuse("refused: a machine used the code under "
+                                           "the name %s, which a machine linked here "
+                                           "already has; %s is kept as it was, and "
+                                           "nothing was linked: already linked, "
+                                           "forget it first  next: moonwater link "
+                                           "remove %s, then pair again, or moonwater "
+                                           "link pair %s to give %s its new key\n",
+                                           name, name, name, name, name);
+        }
         if (closed)
                 return host_refuse("refused: a machine used the code, but it is "
                                    "already linked, and keeps what it may do  "

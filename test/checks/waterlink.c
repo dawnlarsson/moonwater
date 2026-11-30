@@ -10921,6 +10921,71 @@ static fn pairing_codes(bipolar listener, p16 port)
               "late: the code took its one machine",
               wls_peers_count() == 1);
 
+        //      A name a machine here has already, under another key. A code
+        //      nobody named that machine for (link pair) takes no record: it
+        //      is refused and closed, and the record is as it was.
+        {
+                struct waterlink_peer had;
+                link_peers peers;
+                p32 check_of = link_name_check("machine-a", WATERLINK_NAME_MAX);
+                p32 kept = 0;
+
+                memory_zero(address_of had, sizeof had);
+                memory_copy(had.key, wls_server.public, 32);
+                string_copy(had.name, "machine-a");
+                had.may = WATERLINK_MAY_RUN;
+                had.port = 4000;
+                (void)wls_write(LINK_PEERS_PATH, address_of had, sizeof had, 0600);
+                wls_group_file(LINK_GROUP_ONCE, boot + 300, 0);
+                link_self.stamps = 0;
+                wls_drain(listener);
+                wls_greeted(address_of wls_client, "machine-a", 30, port, 8580000);
+                link_peers_load(address_of peers);
+                link_groups_load(address_of groups);
+                memory_copy(address_of kept, groups.record[0].taken, sizeof kept);
+                check("sec: a code nobody named a machine for does not take the "
+                      "record of a name a machine here has: refused, not greeted "
+                      "back, and the record is as it was",
+                      peers.count == 1 &&
+                              !memory_compare(peers.peer[0].key, wls_server.public, 32) &&
+                              peers.peer[0].may == WATERLINK_MAY_RUN &&
+                              peers.peer[0].port == 4000 &&
+                              wls_heard(listener, back) <= 0);
+                check("and the code is closed, saying it turned that name away",
+                      groups.count == 1 && (groups.record[0].flags & LINK_GROUP_DONE) &&
+                              (groups.record[0].flags & LINK_GROUP_TAKEN) &&
+                              kept == check_of);
+
+                //      link pair machine-a: the person named it, and the
+                //      record takes the new key, keeping its name.
+                wls_group_file(LINK_GROUP_ONCE, boot + 300, check_of);
+                link_self.stamps = 0;
+                wls_greeted(address_of wls_client, "machine-a", 31, port, 8590000);
+                link_peers_load(address_of peers);
+                check("a code made for that name (link pair NAME) gives the "
+                      "record its new key",
+                      peers.count == 1 &&
+                              !memory_compare(peers.peer[0].key, wls_client.public, 32) &&
+                              string_equals(peers.peer[0].name, "machine-a"));
+
+                //      Named, but switched off here: kept as it was.
+                memory_copy(had.key, wls_server.public, 32);
+                had.flags = WATERLINK_PEER_OFF;
+                (void)wls_write(LINK_PEERS_PATH, address_of had, sizeof had, 0600);
+                wls_group_file(LINK_GROUP_ONCE, boot + 300, check_of);
+                link_self.stamps = 0;
+                wls_greeted(address_of wls_client, "machine-a", 32, port, 8600000);
+                link_peers_load(address_of peers);
+                link_groups_load(address_of groups);
+                check("sec: and a record switched off is not taken even by a "
+                      "code made for its name",
+                      peers.count == 1 &&
+                              !memory_compare(peers.peer[0].key, wls_server.public, 32) &&
+                              (peers.peer[0].flags & WATERLINK_PEER_OFF) &&
+                              (groups.record[0].flags & LINK_GROUP_TAKEN));
+                wls_drain(listener);
+        }
+
         //      A code left in the file by the boot before this one: its time
         //      is seconds since that boot, and reads here as hours ahead. No
         //      code is given more than its five minutes, so it is spent.
@@ -10944,17 +11009,17 @@ static fn pairing_codes(bipolar listener, p16 port)
                 p64 here = link_boot_token();
                 p64 other = here ^ 0x5a5a5a5a5a5a5a5aull;
 
-                memory_copy(link_nearby.groups.record[0].reserved,
+                memory_copy(link_nearby.groups.record[0].boot,
                             address_of here, sizeof here);
                 check("a code made in this boot, with its minutes left, is open",
                       here && !link_group_spent(link_nearby.groups.record, boot));
-                memory_copy(link_nearby.groups.record[0].reserved,
+                memory_copy(link_nearby.groups.record[0].boot,
                             address_of other, sizeof other);
                 check("sec: a code made in another boot is spent, whatever "
                       "seconds it has left",
                       here && link_group_spent(link_nearby.groups.record, boot));
-                memory_zero(link_nearby.groups.record[0].reserved,
-                            sizeof link_nearby.groups.record[0].reserved);
+                memory_zero(link_nearby.groups.record[0].boot,
+                            sizeof link_nearby.groups.record[0].boot);
         }
 
         //      Runs out in the file as well, as the listener's turn finds it.
@@ -11564,7 +11629,7 @@ static p8 wls_change_taken_back(void)
 static p8 wls_change_closed(void)
 {
         wls_group();
-        link_group_close(0);
+        link_group_close(0, 0, 0);
         return true;
 }
 

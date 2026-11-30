@@ -86002,10 +86002,13 @@ if code:
             for line in out.decode(errors="replace").splitlines()),
         "a shows what c may do, and that no group did it")
 
-#       c comes back with a new key, as a live stick does at every boot, and
-#       is paired by a code under the name a knows: a's record of it takes the
-#       new key and keeps the name (it is not box-c-xyz beside the old one),
-#       a says the key changed, and the old key is nobody's.
+#       c comes back with a new key, as a live stick does at every boot. A
+#       code a made for no name takes no record of a name a knows: a refuses
+#       c, says it is already linked and to forget it first, and its record
+#       is as it was. Paired again by a code a made for that name (link pair
+#       box-c), a's record of it takes the new key and keeps the name (it is
+#       not box-c-xyz beside the old one), a says the key changed, and the
+#       old key is nobody's.
 if code:
     old_c = keys["c"]
     #       Its machine stops, as one does that is powered off: the listener is
@@ -86026,6 +86029,29 @@ if code:
     #       A machine that starts with a key of its own knows nobody yet.
     on("c", moon + " link remove box-a")
     waiter = waiting("a", "pair", 90)
+    code, said = code_said(waiter, "box-a")
+    say(code is not None, "a prints a code for no name (%r)" % (said[-200:],))
+    if code:
+        status, out, err = on("c", moon + " link box-a " + code, timeout=90,
+                              extra={"WATERLINK_PAIR_SECONDS": "10"})
+        try:
+            waited, waited_err = waiter.communicate(timeout=60)
+        except subprocess.TimeoutExpired:
+            waiter.kill()
+            waited, waited_err = waiter.communicate()
+        say(waiter.returncode != 0 and b"already linked, forget it first" in waited_err and
+            b"the name box-c" in waited_err and b"link pair box-c" in waited_err,
+            "sec: a code made for no name does not give a's box-c to a new key, and says to forget it first (%r)" %
+            (waited_err[-240:],))
+        _, shown, _ = on("a", moon + " link")
+        kept = [line for line in shown.decode(errors="replace").splitlines() if line.startswith("  box-c")]
+        say(len(kept) == 1 and kept[0].split()[1] == old_c[:8] + "...",
+            "sec: and a's record of box-c keeps its old key (%r)" % (kept,))
+        #       a may have greeted c before c's greeting was refused, and c
+        #       kept a then (one way, as any refusal on the waiting side
+        #       leaves it): c starts from nobody again.
+        on("c", moon + " link remove box-a")
+    waiter = waiting("a", "pair box-c", 90)
     code, said = code_said(waiter, "box-a")
     say(code is not None, "a prints a code for c's pairing with a new key (%r)" % (said[-200:],))
     if code:
