@@ -536,6 +536,12 @@ static fn link_tcp_heard(address_any context, p8 address_to datagram,
 {
         struct link_tcp address_to c = context;
 
+        //      A stranger's first frame that was no peer's datagram ended its
+        //      connection (broken, closed at the turn): what it sent behind
+        //      that frame in the same read is not looked at, or a burst of
+        //      initiations would be paid for one frame at a time and not once.
+        if (c->broken && !c->outgoing && !c->frames)
+                return;
         if (link_datagram(datagram, length, c->address, c->port, link_self.now))
         {
                 c->frames++;
@@ -671,10 +677,15 @@ static fn link_tcp_listen(p16 port, p64 now)
         link_tcp_self.listener_quiet = false;
 }
 
-//      Every connection the listener has waiting, taken while a place is free.
+/*      Every connection the listener has waiting, taken while a place is free:
+        twice the places a turn at the most, so a stream of connections that
+        never lets the backlog empty cannot keep the loop here. What is left
+        waits in the backlog, and the listener is readable again at the next
+        wait. */
 static fn link_tcp_accept(p64 now)
 {
-        while (link_tcp_self.listener)
+        for (positive turn = 0; link_tcp_self.listener && turn < 2 * LINK_TCP_MOST;
+             turn++)
         {
                 socket_address_internet6 from;
                 b32 size = sizeof from;
