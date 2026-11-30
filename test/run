@@ -447,6 +447,15 @@ seam_apart()
 #       for a path that is nobody's yet, which --changed refuses to guess.
 seam_of_path()
 {
+        #       A source's assembly is in the child file named after it
+        #       (src/sh/builtin.asm.c beside src/sh/builtin.c): a change to it is
+        #       a change to the file that includes it, so it is in that file's seams.
+        case $1 in
+        src/*.asm.c)
+                if [ -f "${1%.asm.c}.c" ]; then
+                        set -- "${1%.asm.c}.c"
+                fi ;;
+        esac
         case $1 in
         src/lib.c | src/lib.util.c | src/platform/*) echo lib ;;
         src/net/* | src/sh/net.c) echo net ;;
@@ -3760,7 +3769,7 @@ lane_libdiff()
 text_asm_one()
 {
         python3 test/differential.py --harness native_extract --source \
-                src/sh/text.c text_blank_field > "$work/text_asm.h" || return 1
+                src/sh/text.asm.c text_blank_field > "$work/text_asm.h" || return 1
         target_build freestanding_check text_asm "$work/text_asm.$target" "$target" \
                 "-I$work" || return 1
         $run_limit $target_runner "$work/text_asm.$target" > "$work/text_asm.$target.out" 2>&1
@@ -3780,16 +3789,16 @@ lane_text_asm() { target_lane text_asm_one; }
 shell_asm_one()
 {
         { python3 test/differential.py --harness native_extract --source \
-                src/sh/builtin.c floodlight_status_clear env_find_hashed_span_probe \
+                src/sh/builtin.asm.c floodlight_status_clear env_find_hashed_span_probe \
                 test_operator_kind env_write_destination shell_name_index_probe shell_key_next &&
           python3 test/differential.py --harness native_extract --source \
-                src/sh/parse.c parse_keyword_of parse_word_kind &&
+                src/sh/parse.asm.c parse_keyword_of parse_word_kind &&
           python3 test/differential.py --harness native_extract --source \
-                src/sh/exec.c exec_function_slot &&
+                src/sh/exec.asm.c exec_function_slot &&
           python3 test/differential.py --harness native_extract --source \
-                src/sh/shell.c shell_assignment_kind &&
+                src/sh/shell.asm.c shell_assignment_kind &&
           python3 test/differential.py --harness native_extract --source \
-                src/sh/expand.c arith_plain_natural arith_plain_scalar; } > "$work/shell_asm.h" || return 1
+                src/sh/expand.asm.c arith_plain_natural arith_plain_scalar; } > "$work/shell_asm.h" || return 1
         target_build freestanding_check shell_asm "$work/shell_asm.$target" "$target" \
                 "-I$work" || return 1
         $run_limit $target_runner "$work/shell_asm.$target" > "$work/shell_asm.$target.out" 2>&1
@@ -6251,8 +6260,9 @@ lane_writer()
 native_lifted()
 (
 lib=${1:-src/lib.c}
-# The assembly the text tools keep in their own source lifts the same way.
-text=${2:-src/sh/text.c}
+# The assembly the text tools keep in their own source lifts the same way, out of the child file
+# (src/sh/text.asm.c) that holds it: a source file's assembly is in the .asm.c named after it.
+text=${2:-src/sh/text.asm.c}
 
 [ -f "$lib" ] || { echo "run: no such library: $lib" >&2; exit 1; }
 
@@ -6273,17 +6283,19 @@ trap 'rm -rf "$work"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 #       hunts are kept from string_find's followers; and where a case supplies
 #       a reference itself -- the decimal tail of positive_into_base, human.c's
 #       buffer adapters, fields.c's positive_into, reserve.c's allocator calls
-#       -- it is left out. text_blank_field comes from the tool's own source,
-#       floodlight_status_clear, env_find_hashed_span_probe, parse_keyword_of,
-#       exec_function_slot and shell_assignment_kind from the shell's.
+#       -- it is left out. text_blank_field comes from the tool's own assembly
+#       file (src/sh/text.asm.c), floodlight_status_clear,
+#       env_find_hashed_span_probe, parse_keyword_of, exec_function_slot and
+#       shell_assignment_kind from the shell's (src/sh/builtin.asm.c, parse.asm.c,
+#       exec.asm.c, shell.asm.c), argument_option_take from src/lib.util.asm.c.
 while read -r lifted_header lifted_source lifted_routines; do
         case $lifted_source in
         text) lifted_source=$text ;;
-        builtin) lifted_source=src/sh/builtin.c ;;
-        parse) lifted_source=src/sh/parse.c ;;
-        exec) lifted_source=src/sh/exec.c ;;
-        shell) lifted_source=src/sh/shell.c ;;
-        util) lifted_source=src/lib.util.c ;;
+        builtin) lifted_source=src/sh/builtin.asm.c ;;
+        parse) lifted_source=src/sh/parse.asm.c ;;
+        exec) lifted_source=src/sh/exec.asm.c ;;
+        shell) lifted_source=src/sh/shell.asm.c ;;
+        util) lifted_source=src/lib.util.asm.c ;;
         *) lifted_source=$lib ;;
         esac
         # shellcheck disable=SC2086 # the routines are separate arguments

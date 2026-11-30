@@ -1393,7 +1393,7 @@ int main(void)
 #endif /* CHECK_native_hash */
 
 #ifdef CHECK_native_join
-/* ARM64 text_blank_field lifted verbatim from src/sh/text.c: every start in
+/* ARM64 text_blank_field lifted verbatim from src/sh/text.asm.c: every start in
    records of blanks and words at every alignment against the byte walk join
    used to run, the last bytes of a page, then that walk against the body over
    a read of join-shaped records. */
@@ -1523,7 +1523,7 @@ int main(void)
 #endif /* CHECK_native_join */
 
 #ifdef CHECK_native_keyword
-/* ARM64 parse_keyword_of lifted verbatim from src/sh/parse.c, against the
+/* ARM64 parse_keyword_of lifted verbatim from src/sh/parse.asm.c, against the
    length switch it replaced, over tokens drawn the way the parser meets
    them: the forty commonest words of 1.6 million calls made reading five
    configure scripts, test/run and two ltmain.sh, each as often as it came,
@@ -1673,7 +1673,7 @@ int main(void)
 #endif /* CHECK_native_keyword */
 
 #ifdef CHECK_native_envprobe
-/* ARM64 env_find_hashed_span_probe lifted verbatim from src/sh/builtin.c,
+/* ARM64 env_find_hashed_span_probe lifted verbatim from src/sh/builtin.asm.c,
    with the C check of the name found last in front of it as the shell has
    it, against the C probe it replaced calling memory_compare lifted from
    lib.c: a table the size make's configure builds, 972 variables in 2048
@@ -1934,7 +1934,7 @@ int main(void)
 #endif /* CHECK_native_envprobe */
 
 #ifdef CHECK_native_funcslot
-/* ARM64 exec_function_slot lifted verbatim from src/sh/exec.c, against the
+/* ARM64 exec_function_slot lifted verbatim from src/sh/exec.asm.c, against the
    walk it replaced calling memory_compare lifted from lib.c: a table the size
    libtool's ltmain.sh defines, 118 functions, and lookups shaped like the
    755 that ltmain.sh --help and a --mode=compile made -- eval, test, unset
@@ -2068,7 +2068,7 @@ int main(void)
 #endif /* CHECK_native_funcslot */
 
 #ifdef CHECK_native_assignment
-/* ARM64 shell_assignment_kind lifted verbatim from src/sh/shell.c, against
+/* ARM64 shell_assignment_kind lifted verbatim from src/sh/shell.asm.c, against
    the C it replaced calling string_span lifted from lib.c, over words drawn
    the way the parser meets them: the commonest of 1.36 million words met
    reading five configure scripts, test/run and two ltmain.sh, as often as
@@ -2310,7 +2310,7 @@ int main(void)
 #endif /* CHECK_native_assignment */
 
 #ifdef CHECK_native_arguments
-/* ARM64 argument_option_take lifted verbatim from src/lib.util.c, against
+/* ARM64 argument_option_take lifted verbatim from src/lib.util.asm.c, against
    the four C functions it folds -- argument_next, argument_option_short,
    argument_option_long and argument_value, with string_first_of and
    string_compare_max lifted from lib.c -- over whole option loops as tools
@@ -2567,7 +2567,7 @@ int main(void)
 #endif /* CHECK_native_arguments */
 
 #ifdef CHECK_native_floodlight
-/* ARM64 floodlight_status_clear lifted verbatim from src/sh/builtin.c,
+/* ARM64 floodlight_status_clear lifted verbatim from src/sh/builtin.asm.c,
    against the line walk it replaced -- memory_first_of to each newline and
    memory_compare on the two names, both lifted from lib.c -- over a real
    /proc/self/status and random edits of it at every alignment, then both

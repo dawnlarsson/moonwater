@@ -29217,7 +29217,12 @@ def harness_core_state(argv):
             "/* ---- outputs: the screens one desktop spans ---- */",
             "/* ---- end of the outputs ---- */"))
         (canvas_work / "ui" / "ui.c").write_text((root / "src/canvas/ui/ui.c").read_text())
-        (canvas_work / "ui" / "ui.asm.c").write_text((root / "src/canvas/ui/ui.asm.c").read_text())
+        # ui.c includes its asm children by name (ui.asm.c, and the text blit's and the box edge's beside it).
+        for child in sorted((root / "src/canvas/ui").glob("*.asm.c")):
+            (canvas_work / "ui" / child.name).write_text(child.read_text())
+        # The backend cut above runs through compose.c as far as the end of the backend, and compose.c includes its
+        # asm child (canvas_ext_abgr_to_argb) by name: the cut is in canvas_work, so the child is beside it.
+        (canvas_work / "compose.asm.c").write_text((root / "src/canvas/compositor/compose.asm.c").read_text())
         shutil.copytree(root / "src/audio", work / "audio", dirs_exist_ok=True)
         # The renderer's own assembly bodies. lib.c assembles them only into
         # a kernel build with Canvas, so they are lifted out of it rather than linked.
@@ -33908,8 +33913,9 @@ def harness_native_extract(argv):
 
     Any file whose assembly is written as lib.c's is -- ASM_FUNC and ASM_END
     between #if X64 / #elif ARM64 / #elif RISCV64 -- lifts the same way, so a
-    branching function that a tool keeps as assembly in its own source, such
-    as src/sh/text.c, is timed natively on an arm64 Mac by the same cases.
+    branching function that a tool keeps as assembly beside its source, in the
+    child file named after it such as src/sh/text.asm.c, is timed natively on
+    an arm64 Mac by the same cases.
 
     Writes a C file to standard output holding each routine's body under a
     _<name> symbol, with the three prologue lines Darwin needs instead of
@@ -35705,11 +35711,16 @@ def harness_floodlight(argv):
              'a confined launch in a process not proved unfiltered is '
              'refused, and a final child enters the silent terminal path '
              'before any diagnostic or cleanup syscall'),
+            #   The loop's barrier is lib.c's memory_barrier, which is the empty
+            #   asm with a memory clobber that this loop used to spell out: no
+            #   instruction at all, so no syscall and no write.
             (bool(re.search(
                 r'static DEAD_END fn floodlight_silent_stop\(\)\s*\{\s*'
                 r'system_call_1\(syscall\(exit_group\), 126\);\s*'
-                r'for \(;;\)\s*asm volatile\("" ::: "memory"\);\s*\}',
-                shell)),
+                r'for \(;;\)\s*memory_barrier\(\);\s*\}',
+                shell)) and
+             '#define memory_barrier() __asm__ __volatile__("" ::: "memory")\n' in
+                 (ROOT / 'src/lib.c').read_text(),
              'the silent terminal path tries exit once and otherwise performs '
              'no more syscalls or writes'),
             (calls('!', 'floodlight_own_seccomp', '&', '&',
@@ -36171,6 +36182,8 @@ static p8 program_entry_facts;
 typedef char *string_address;
 typedef void *address_any;
 #define DEAD_END __attribute__((noreturn))
+/* lib.c's compiler barrier, which floodlight_silent_stop's loop spells. */
+#define memory_barrier() __asm__ __volatile__("" ::: "memory")
 #define address_to *
 #define address_of &
 #define null NULL
@@ -43369,7 +43382,8 @@ def harness_objtool_shape(argv):
         names, macros = set(), {}
         for name in ("src/moonwater/core.c", "src/moonwater/spark.c",
                      "src/moonwater/moonwater.c", "src/canvas/canvas.c",
-                     "src/canvas/window.c", "src/canvas/term.c", "src/lib.util.c"):
+                     "src/canvas/window.c", "src/canvas/window.asm.c", "src/canvas/term.c",
+                     "src/lib.util.c", "src/lib.util.asm.c"):
             tokens, directives = lex((HARNESS_ROOT / name).read_text(errors="replace"))
             events = sorted([(d.start, 0, d) for d in directives] +
                             [(t.start, 1, t) for t in tokens], key=lambda e: (e[0], e[1]))
@@ -79790,7 +79804,7 @@ WIRE_FAMILIES = ("NLM_", "NLMSG_", "NLA_", "RTM_", "RTA_", "RT_", "RTN_", "RTPRO
 
 WIRE_FILES = ("src/net/net.c", "src/net/wait.c", "src/net/discovery.c", "src/sh/net.c",
               "src/sh/host.c", "src/waterlink/waterlink.c", "src/waterlink/group.c",
-              "src/waterlink/nearby.c", "src/waterlink/link.c",
+              "src/waterlink/nearby.c", "src/waterlink/link.c", "src/waterlink/link.asm.c",
               "src/waterlink/service.c")
 
 
