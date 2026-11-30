@@ -7520,19 +7520,19 @@ static b32 link_client_run(string_address name, p8 kind,
                 }
                 else if (!asked)
                 {
-                        p8 kind = bluetooth_on ? LINK_ROUTE_NONE
+                        p8 reached = bluetooth_on ? LINK_ROUTE_NONE
                                                : link_places_route(places, direct, s->address, s->port);
 
                         link_client.fan_count = 0;
-                        s->route = kind;
-                        if (route && kind)
+                        s->route = reached;
+                        if (route && reached)
                         {
-                                link_route_worked(route, kind, null, link_route_clock());
+                                link_route_worked(route, reached, null, link_route_clock());
                                 (void)link_route_save(route);
                         }
                         if (bluetooth_on)
                                 link_bluetooth_answered(name, s->address, s->port);
-                        else if (kind != LINK_ROUTE_DIRECT)
+                        else if (reached != LINK_ROUTE_DIRECT)
                         {
                                 p8 answered_at[64];
 
@@ -7544,7 +7544,7 @@ static b32 link_client_run(string_address name, p8 kind,
                                                          "its record names: "
                                                          "linked via %s%s\n",
                                          name, (string_address)answered_at,
-                                         link_route_names[kind],
+                                         link_route_names[reached],
                                          link_tcp_for(s->address, s->port) ? " over tcp" : "");
                                 link_peer_moved(s->peer, s->address, s->port);
                         }
