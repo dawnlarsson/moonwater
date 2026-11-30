@@ -41,6 +41,28 @@ Times are UTC unless a `+02:00` follows. Commit times are the author dates in
 
 ## Log
 
+### MW-2026-229: an image stamped with a link group's key was published readable by every account of the machine
+
+| | |
+|---|---|
+| Status | Fixed, 2026-11-30, the commit that adds this entry (`git log -S 'MW-2026-229' -- incident_response.md`). The images already in dist are as they were made: `chmod 600 dist/boot*.efi`, or build again |
+| Class | CWE-732 (a file that holds a key published with a mode others read) |
+| Attacker | another account of the machine that builds (on a Mac every account is in `staff`, and a home is 0750 to it by default), or anything that reads its files as one |
+| Reachable | `image_receive` (build.sh), for a build with `--groupkey` or a kept default group: the image fetched from the build host after its stamp |
+| Tests that fail without it | none: read, and `sh -n build.sh`. Seen on the Mac of this tree: `dist` 0755, `dist/bootx64.efi` 0644, stamped the same day |
+
+**What it was.** The group's key file is the owner's alone (`.moonwater-groups`, 0700, the key 0600), never on a command
+line and never printed; the stamp writes it into the image, where it is as plain as the image is, and `link group` says so:
+anybody who holds an image of the group can join it, with every grant the group gives. `image_receive` then published the
+image 0644, in a `dist` it takes as it is when no other user can write it (`artifact_directory_safe` passes 0755). So the
+key that was kept from every other account in one file was readable by them all in the next.
+
+**The fix.** An image fetched while a group is stamped is published 0600; one with no group in it is 0644 as before.
+
+**Still open.** A build on the machine itself (`build_local`) leaves the image's mode to the build tool; `dist` is not made
+private when it is there already; and the stamp's fingerprint line (`group_fingerprint`) says a fingerprint for a key file
+that holds no key (the stamp itself refuses such a file, so no image is made of one).
+
 ### MW-2026-228: the desktop's icons opened what slid under a double press, opened pipes and devices, and the alert of a file nothing opens said its name raw
 
 | | |
