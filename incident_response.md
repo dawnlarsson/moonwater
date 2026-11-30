@@ -212,7 +212,9 @@ and `link_tcp_heard` counted it as carried, so the connection was a heard one, p
 **The fix.** `link_tcp_carrying` (stream.c): a place's datagrams go on a connection this machine dialled, one it took that
 has carried a datagram the link kept, or the one the datagram being taken came on (so an initiation, a cookie and a
 greeting are still answered where they came from). A cookie reply marks the datagram as kept and nothing proved
-(`link_tcp_self.cookied`), and is not counted.
+(`link_tcp_self.cookied`), and is not counted. And `link_tcp_dial`, which handed back whatever connection was at the place
+it was asked to dial, closes one taken from there and not yet heard, and dials (a commit of its own, after this one): the
+stranger's connection otherwise kept this machine from falling back to TCP for that peer for as long as it was held.
 
 **Not run.** `CHECK_waterlink_service` (`test/checks/waterlink.c`) reads with no errors for x86_64, aarch64 and riscv64
 Linux (`clang -fsyntax-only`) with its one changed row and one new one; it was not run on the box.

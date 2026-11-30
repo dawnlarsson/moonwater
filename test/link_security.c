@@ -164,6 +164,30 @@ static fn security_carrier(void)
 
         link_tcp_close_all();
         (void)system_close(pair[1]);
+
+        //      A place dialled while a connection taken from it sits there unheard: that one is closed and the dial is this
+        //      machine's own, where the dial was handed the stranger's. The place is loopback's, at a port nothing listens on,
+        //      so the connect goes nowhere and nothing leaves the machine.
+        {
+                struct link_tcp address_to stranger, address_to dialled;
+                p8 near[16];
+                p8 byte;
+                bipolar ended;
+
+                link_address_v4(near, 0x7f000001u);
+                if (socketpair(1, 1, 0, pair) != 0)
+                {
+                        security_check("stream: a socket pair for the stranger", false);
+                        return;
+                }
+                stranger = link_tcp_adopt(pair[0], near, 9, false, now);
+                dialled = link_tcp_dial(near, 9, now);
+                ended = socket_receive((b32)pair[1], address_of byte, 1, MSG_DONTWAIT, null, null);
+                security_check("stream: a place dialled while a stranger's connection sits at it is dialled anew, and the stranger's closed",
+                               stranger && (!dialled || dialled->outgoing) && ended == 0);
+                link_tcp_close_all();
+                (void)system_close(pair[1]);
+        }
 }
 
 /*
