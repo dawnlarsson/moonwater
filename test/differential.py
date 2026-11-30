@@ -85861,6 +85861,13 @@ for word in ("abcdefg", "u0u0u0", "abc", "", "whoami", "reboot", "abcdef"):
     status, _, err = on("c", moon + " link box-a " + word, timeout=30)
     say(status != 0 and b"no machine is called box-a" in err,
         "link box-a %r is not a code, and a machine nobody linked is not a command" % word)
+#       The refusal says why the word was not taken for a code, when it could have been one.
+status, _, err = on("c", moon + " link box-a abcdef", timeout=30)
+say(status != 0 and b"told from a command by its hyphen" in err and b"nothing was sent" not in err,
+    "link box-a abcdef says a code has its hyphen (%r)" % (err[-120:],))
+status, _, err = on("c", moon + " link box-a abc def", timeout=30)
+say(status != 0 and b"no machine is called box-a" in err and b"A code is one word" in err,
+    "link box-a abc def says a code is one word (%r)" % (err[-120:],))
 #       A word with a hyphen after a name nobody linked is a code that was
 #       meant: it is told what is wrong with it, and nothing is sent.
 status, _, err = on("c", moon + " link box-a a-b-c-d-e-f-g", timeout=30)
