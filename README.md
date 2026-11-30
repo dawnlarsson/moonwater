@@ -102,7 +102,8 @@ moonwater canvas wheel smooth [on|off]  a notch runs to its step (two and a half
 moonwater keyboard [LAYOUT|list|xkb]   us uk gb de se sv no nb dk fi fr es it ar il ir [us]
 moonwater keyboard onscreen [auto|off|on]  a keyboard on the screen while a text field has the keys: auto when no keyboard is plugged in, off, or on [auto]
 moonwater keyboard repeat delay [MS|default]  how long a key is held before it repeats, 100 to 2000 ms [250]
-moonwater keyboard repeat rate [PER-SECOND|off|default]  repeats a second of a held key, 1 to 100, or none [30]
+moonwater keyboard repeat rate [on|off]  a held key repeats; off, it types once and no more [on]
+moonwater keyboard repeat rate hz [PER-SECOND|default]  repeats a second of a held key, 1 to 100 [30]
 moonwater keyboard start               exit 0 when the desktop starts the on-screen keyboard: the setting on, or auto with a touch screen plugged in or no keyboard
 moonwater mouse acceleration [on|off]  the pointer outruns a fast hand; off is one to one [on]
 moonwater mouse double click [MS|default]  how soon a second press near the first is a double click, 200 to 900 ms; a third as soon is a triple [450]
@@ -119,10 +120,13 @@ moonwater canvas trackpad speed [PERCENT|slow|normal|fast|default]  how far a wh
 
 
 # Accessibility
-moonwater access bounce [MS|off|default]  a key pressed again this soon after it was let go is a bounce, and it and its release are dropped, up to 2000 ms, 0 or off for none [off]
-moonwater access dwell [MS|off|default]  the pointer held still this long clicks the left button once, up to 5000 ms, 0 or off for none; it clicks again after it moves [off]
+moonwater access bounce [on|off]       a key pressed again within access bounce ms of being let go is a bounce, and it and its release are dropped [off]
+moonwater access bounce ms [MS|default]  how soon after a key is let go a second press of it is a bounce, 1 to 2000 ms [300]
+moonwater access dwell [on|off]        the pointer held still for access dwell ms clicks the left button once; it clicks again after it moves [off]
+moonwater access dwell ms [MS|default]  how long the pointer is held still before it clicks, 1 to 5000 ms [1000]
 moonwater access mousekeys [on|off]    the keypad moves the pointer, faster the longer it is held, whatever Num Lock says: 5 clicks, / * - choose the left, middle or right button, 0 holds it and . lets it go; numbers are typed on the top row [off]
-moonwater access slow [MS|off|default]  a key counts only once it is held this long, up to 5000 ms, 0 or off for none; one let go sooner types nothing [off]
+moonwater access slow [on|off]         a key counts only once it is held as long as access slow ms says; one let go sooner types nothing [off]
+moonwater access slow ms [MS|default]  how long a key is held before it counts, 1 to 5000 ms [300]
 moonwater access sticky [on|off]       Shift, Ctrl, Alt, AltGr or Super pressed and let go alone holds for the next key; pressed twice, it holds until pressed again [off]
 
 
@@ -155,7 +159,8 @@ moonwater taskbar item text [before|after]  which side of the tasks the tray tex
 moonwater taskbar launcher [on|off]    a tab with the launcher mark at the start of the taskbar that opens the launcher beside it and puts it away again, as the logo key alone does [on]
 moonwater taskbar moon [start|center|end]  where the moon is along the taskbar while the tasks are not split about it: its start, its center or its end [center]
 moonwater taskbar moon look [realistic|ink]  the moon on the taskbar as it is, lit and turning, or drawn in ink as the wallpaper can be [realistic]
-moonwater taskbar moon spin [SECONDS|off|default]  how long the moon on the taskbar takes to turn once, 10 to 3600 seconds, or off; it rests with reduced motion and two minutes after the last key or move [60]
+moonwater taskbar moon spin [on|off]   the moon on the taskbar turns, once in taskbar moon spin seconds; it rests with reduced motion and two minutes after the last key or move [on]
+moonwater taskbar moon spin seconds [SECONDS|default]  how long the moon on the taskbar takes to turn once, 10 to 3600 seconds [60]
 moonwater taskbar newest [left|right]  the end of the tasks the newest one is at, left or right [left]
 moonwater taskbar order [moon-tasks-tray|...]  the order of the moon, the tasks and the tray where they share a place on the taskbar, any of the six [moon-tasks-tray]
 moonwater taskbar padding [PX|default]  the room inside each taskbar button before what it shows and after it (the icon and title of a task, the moon, a tray item), 0 to 24 pixels at the taskbar scale [12]
@@ -235,7 +240,8 @@ moonwater ssh [on|off]                 OpenSSH from bowl profile ssh, keys only 
 moonwater ssh root [on|off]            root may log in, by a key of the list only; it is the one account that can [off]
 moonwater ssh port [N|default]         the tcp port the server listens on, 1 to 65535 [22]
 moonwater ssh address [ADDRESS|any]    the one IPv4 or IPv6 address of this machine it listens on, or every address [any]
-moonwater ssh limit [MINUTES|off|default]  an on ends by itself after this many minutes, 1 to 1440, and at the next boot whatever is left; off is no limit [60]
+moonwater ssh limit [on|off]           an on ends by itself after ssh limit minutes, and at the next boot whatever is left; off is no limit [on]
+moonwater ssh limit minutes [MINUTES|default]  how long an on lasts before it ends by itself, 1 to 1440 [60]
 moonwater ssh key add LABEL KEY        let an ssh-ed25519 or sk-ssh-ed25519 public key log in, by a label; - reads the key from standard input
 moonwater ssh key remove LABEL         take a key back by its label; every session ends
 moonwater ssh end                      end every session of the server now; it stays on
@@ -282,7 +288,8 @@ moonwater disc eject DRIVE             stop its play, let go of the disc where d
 
 # Power
 moonwater battery [NAME|auto|none]     which battery the Battery row reads: auto is the first present one, none is no battery [auto]
-moonwater charge [limit N|limit off]   where the battery stops charging, 20 to 100
+moonwater charge limit [on|off]        the battery stops charging at charge limit percent, not at full; off, it charges to 100 [off]
+moonwater charge limit percent [N|default]  where the battery stops charging while the limit is on, 20 to 100 [80]
 moonwater cpu [boost|smt on|off]       turbo and SMT, kept across boots
 moonwater cpu online|offline N         hotplug one processor
 moonwater power [performance|balanced|powersave]  profile and CPU governor, kept across boots

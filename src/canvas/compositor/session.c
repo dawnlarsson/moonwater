@@ -717,14 +717,16 @@ static void compositor_repeat_apply(unsigned int at)
 }
 
 /*
-        `moonwater canvas cursor shake` (and its delay), `moonwater keyboard repeat` (delay and rate) and
-        `moonwater mouse` (sensitivity and acceleration), as the words their files hold (none is an empty
+        `moonwater canvas cursor shake` (and its delay), `moonwater keyboard repeat` (delay, the rate's switch and its
+        rate hz) and `moonwater mouse` (sensitivity and acceleration), as the words their files hold (none is an empty
         word): taken at once. The defaults are what the compositor did before there were settings, to the
         bit; a repeat that is not kept leaves each keyboard the way it opened, and one that was kept and is
-        put back is told to the keyboards as they were.
+        put back is told to the keyboards as they were. A rate switched off is a period of none, whatever the rate
+        row holds; on, or with nothing kept, the rate is the rate row's when it holds one.
 */
 static void compositor_input_settings_set(const char *shake, const char *shake_delay, const char *sensitivity,
-                                          const char *acceleration, const char *repeat_delay, const char *repeat_rate)
+                                          const char *acceleration, const char *repeat_delay, const char *repeat_rate,
+                                          const char *repeat_hz)
 {
         long value;
         int was_off = compositor.cursor.shake_off;
@@ -742,7 +744,12 @@ static void compositor_input_settings_set(const char *shake, const char *shake_d
                 compositor.repeat_kept |= 1;
                 compositor.repeat_delay = (int)value;
         }
-        if (compositor_setting_kept(SETTING_REPEAT_RATE_PATH, repeat_rate, &value))
+        if (compositor_setting_kept(SETTING_REPEAT_RATE_PATH, repeat_rate, &value) && value == 1)
+        {
+                compositor.repeat_kept |= 2;
+                compositor.repeat_rate = 0;
+        }
+        else if (compositor_setting_kept(SETTING_REPEAT_HZ_PATH, repeat_hz, &value))
         {
                 compositor.repeat_kept |= 2;
                 compositor.repeat_rate = (int)value;
@@ -790,7 +797,7 @@ static void compositor_taskbar_settings_read(void)
                                                   SETTING_TASKBAR_ITEM_BATTERY_PATH, SETTING_TASKBAR_ITEM_TEXT_PATH, SETTING_TASKBAR_ITEM_CLOCK_PATH};
         char position[16], display[16], tune[512], tray[SETTING_TRAY_MOST + 8], word[16], clock[64];
         int was[WINDOWS_OUTPUTS][4], now[WINDOWS_OUTPUTS][4], is12;
-        long kept[7], edge = 0, percent = TASKBAR_SCALE_STANDARD, pixels = TASKBAR_PADDING_STANDARD, grouped = 0, bar_edge = 0, spin = 0, side = 0;
+        long kept[7], edge = 0, percent = TASKBAR_SCALE_STANDARD, pixels = TASKBAR_PADDING_STANDARD, grouped = 0, bar_edge = 0, spin = 0, spin_seconds = 0, side = 0;
         unsigned int before = 0;
 
         compositor_word(SETTING_TASKBAR_POSITION_PATH, position, sizeof(position));
@@ -829,8 +836,10 @@ static void compositor_taskbar_settings_read(void)
         compositor_setting_num(SETTING_TASKBAR_GROUPED_PATH, &grouped);
         compositor_setting_num(SETTING_TASKBAR_EDGE_PATH, &bar_edge);
         taskbar_bar_set(grouped == 1, (int)bar_edge);
+        // The moon turns while its switch is on (0 is on), once in the seconds of its time row, whose standard is a turn a minute.
         compositor_setting_num(SETTING_TASKBAR_MOON_SPIN_PATH, &spin);
-        taskbar_spin_set((int)spin);
+        compositor_setting_num(SETTING_TASKBAR_MOON_SECONDS_PATH, &spin_seconds);
+        taskbar_spin_set(spin == 0 ? (int)spin_seconds : 0);
         taskbar_arrange_set((int)kept[0], (int)kept[1], (int)kept[2], (int)kept[3], before, (int)kept[4], (int)kept[5], (int)kept[6], is12);
         compositor_band_room();
         compositor_tabs_changed();
@@ -1264,6 +1273,7 @@ static const struct compositor_setting_spec compositor_setting_specs[] = {
         CS_G(SETTING_SHAKE_PATH, COMPOSITOR_SET_INPUT), CS_G(SETTING_SHAKE_DELAY_PATH, COMPOSITOR_SET_INPUT),
         CS_G(SETTING_SENSITIVITY_PATH, COMPOSITOR_SET_INPUT), CS_G(SETTING_ACCELERATION_PATH, COMPOSITOR_SET_INPUT),
         CS_G(SETTING_REPEAT_DELAY_PATH, COMPOSITOR_SET_INPUT), CS_G(SETTING_REPEAT_RATE_PATH, COMPOSITOR_SET_INPUT),
+        CS_G(SETTING_REPEAT_HZ_PATH, COMPOSITOR_SET_INPUT),
         CS_G(SETTING_TASKBAR_POSITION_PATH, COMPOSITOR_SET_TASKBAR), CS_G(SETTING_TASKBAR_DISPLAY_PATH, COMPOSITOR_SET_TASKBAR),
         CS_G(SETTING_TASKBAR_TRAY_PATH, COMPOSITOR_SET_TASKBAR), CS_G(SETTING_CLOCK_FORMAT_PATH, COMPOSITOR_SET_TASKBAR),
         CS_G(SETTING_DATE_FORMAT_PATH, COMPOSITOR_SET_TASKBAR), CS_G(SETTING_TASKBAR_TEXT_PATH, COMPOSITOR_SET_TASKBAR),
@@ -1277,6 +1287,7 @@ static const struct compositor_setting_spec compositor_setting_specs[] = {
         CS_G(SETTING_TASKBAR_ITEM_BATTERY_PATH, COMPOSITOR_SET_TASKBAR), CS_G(SETTING_TASKBAR_ITEM_TEXT_PATH, COMPOSITOR_SET_TASKBAR),
         CS_G(SETTING_TASKBAR_ITEM_CLOCK_PATH, COMPOSITOR_SET_TASKBAR), CS_G(SETTING_TASKBAR_GROUPED_PATH, COMPOSITOR_SET_TASKBAR),
         CS_G(SETTING_TASKBAR_EDGE_PATH, COMPOSITOR_SET_TASKBAR), CS_G(SETTING_TASKBAR_MOON_SPIN_PATH, COMPOSITOR_SET_TASKBAR),
+        CS_G(SETTING_TASKBAR_MOON_SECONDS_PATH, COMPOSITOR_SET_TASKBAR),
         CS_G(TASKBAR_TUNE_PATH, COMPOSITOR_SET_TASKBAR),
         CS_G(SETTING_TOUCH_PATH, COMPOSITOR_SET_TOUCH),
         {SETTING_TOUCH_LEFT_PATH, COMPOSITOR_SET_TOUCH, COMPOSITOR_BIND_INT, COMPOSITOR_SIDE_OFF, COMPOSITOR_SIDE_ACT, COMPOSITOR_SIDE_OFF, &compositor.side_left},
@@ -1288,8 +1299,9 @@ static const struct compositor_setting_spec compositor_setting_specs[] = {
         CS_G(SETTING_BORDER_GRIP_PATH, COMPOSITOR_SET_HAND),
         CS_G(SETTING_ONSCREEN_PATH, COMPOSITOR_SET_OSK),
         CS_G(SETTING_ACCESS_STICKY_PATH, COMPOSITOR_SET_ACCESS), CS_G(SETTING_ACCESS_SLOW_PATH, COMPOSITOR_SET_ACCESS),
-        CS_G(SETTING_ACCESS_BOUNCE_PATH, COMPOSITOR_SET_ACCESS), CS_G(SETTING_ACCESS_MOUSEKEYS_PATH, COMPOSITOR_SET_ACCESS),
-        CS_G(SETTING_ACCESS_DWELL_PATH, COMPOSITOR_SET_ACCESS),
+        CS_G(SETTING_ACCESS_SLOW_MS_PATH, COMPOSITOR_SET_ACCESS), CS_G(SETTING_ACCESS_BOUNCE_PATH, COMPOSITOR_SET_ACCESS),
+        CS_G(SETTING_ACCESS_BOUNCE_MS_PATH, COMPOSITOR_SET_ACCESS), CS_G(SETTING_ACCESS_MOUSEKEYS_PATH, COMPOSITOR_SET_ACCESS),
+        CS_G(SETTING_ACCESS_DWELL_PATH, COMPOSITOR_SET_ACCESS), CS_G(SETTING_ACCESS_DWELL_MS_PATH, COMPOSITOR_SET_ACCESS),
         CS_G(SETTING_CANVAS_ARRANGE_PATH, COMPOSITOR_SET_DISPLAYS), CS_G(SETTING_CANVAS_DISPLAYS_PATH, COMPOSITOR_SET_DISPLAYS),
 };
 #undef CS_G
@@ -1363,10 +1375,10 @@ static void compositor_settings_apply(unsigned int mask)
                 compositor_vrr_keep();
         if (mask & COMPOSITOR_SET_INPUT)
         {
-                char words[6][16];
+                char words[7][16];
 
-                compositor_setting_read_group(COMPOSITOR_SET_INPUT, words, 6);
-                compositor_input_settings_set(words[0], words[1], words[2], words[3], words[4], words[5]);
+                compositor_setting_read_group(COMPOSITOR_SET_INPUT, words, 7);
+                compositor_input_settings_set(words[0], words[1], words[2], words[3], words[4], words[5], words[6]);
         }
         if (mask & COMPOSITOR_SET_TASKBAR)
                 compositor_taskbar_settings_read();

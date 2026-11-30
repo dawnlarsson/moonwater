@@ -4541,24 +4541,43 @@ static fn ssh_rows(void)
                 p8 kept[512];
                 positive length;
                 static const char address_to bad[] = {
-                    "on\nwhat 1\n", "port 0\n", "port 65536\n", "port 022\n", "limit 0\n", "limit 1441\n", "root yes\n",
+                    "on\nwhat 1\n", "port 0\n", "port 65536\n", "port 022\n", "limit 0\n", "limit 1441\n", "limit maybe\n", "limit on \n", "minutes 0\n", "minutes 1441\n", "minutes\n", "minutes x\n", "root yes\n",
                     "address 2001:DB8::7\n", "address 1.2.3.4.5\n", "until 1234 5\n", "until 00000000-0000-0000-0000-00000000000g 5\n",
                     "on \n", "address [::1]\n"};
                 bool refuses = true, round = true;
 
                 ssh_settings_standard(&settings);
-                check("ssh: the standard is off, root off, port 22, every address, 60 minutes",
-                      !settings.on && !settings.root && settings.port == 22 && !settings.address[0] && settings.limit == 60);
+                check("ssh: the standard is off, root off, port 22, every address, limited to 60 minutes",
+                      !settings.on && !settings.root && settings.port == 22 && !settings.address[0] && settings.limited && settings.limit == 60 &&
+                          ssh_limit_minutes(&settings) == 60);
                 settings.on = settings.root = true;
                 settings.port = 2200;
-                settings.limit = 0;
+                settings.limited = false;
+                settings.limit = 90;
                 string_copy_bounded(settings.address, (string_address) "2001:db8::7", sizeof(settings.address));
                 string_copy_bounded(settings.boot, (string_address) "0123abcd-0000-1111-2222-333344445555", sizeof(settings.boot));
                 settings.until = 123456;
                 length = ssh_settings_text(&settings, kept, sizeof(kept));
                 round &= length && ssh_settings_parse(kept, length, &back) && back.on && back.root && back.port == 2200 &&
-                         !back.limit && string_equals(back.address, (string_address) "2001:db8::7") && back.until == 123456 &&
-                         string_equals(back.boot, settings.boot);
+                         !back.limited && back.limit == 90 && !ssh_limit_minutes(&back) && string_equals(back.address, (string_address) "2001:db8::7") &&
+                         back.until == 123456 && string_equals(back.boot, settings.boot);
+                //      The limit is a switch and its minutes, each a line; the file of before them said limit N or limit off.
+                {
+                        static const struct
+                        {
+                                const char address_to text;
+                                bool limited;
+                                positive limit;
+                        } limits[] = {{"limit on\nminutes 30\n", true, 30}, {"limit off\nminutes 30\n", false, 30}, {"minutes 30\nlimit off\n", false, 30},
+                                      {"limit 45\n", true, 45}, {"limit off\n", false, 60}, {"limit on\n", true, 60}, {"", true, 60}};
+                        bool limits_ok = true;
+
+                        for (positive at = 0; at < sizeof(limits) / sizeof(limits[0]); at++)
+                                limits_ok &= ssh_settings_parse((string_address)limits[at].text, string_length((string_address)limits[at].text), &back) &&
+                                             (bool)back.limited == limits[at].limited && back.limit == limits[at].limit &&
+                                             ssh_limit_minutes(&back) == (limits[at].limited ? limits[at].limit : 0);
+                        check("ssh: a limit is on or off with its minutes beside it, and a number alone, as before, is on at it", limits_ok);
+                }
                 for (positive at = 0; at < sizeof(bad) / sizeof(bad[0]); at++)
                         refuses &= !ssh_settings_parse((string_address)bad[at], string_length((string_address)bad[at]), &back);
                 check("ssh: the settings read back as they were written", round);

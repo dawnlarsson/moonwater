@@ -621,6 +621,7 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =24h	f841	24h
 =A circle under each finger on a touch screen	1bd7	A circle under each finger on a touch screen
 =A finger or pen is followed a frame ahead, so it lags less	c7a3	A finger or pen is followed a frame ahead, so it lags less
+=A held key types again and again	b300	A held key types again and again
 =A key pressed again too soon after it is let go types once	8a76	A key pressed again too soon after it is let go types once
 =A key types only after it is held this long	c4b2	A key types only after it is held this long
 =A quick shake makes the pointer large for a moment	4d81	A quick shake makes the pointer large for a moment
@@ -647,14 +648,16 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =Bluetooth	14bd	Bluetooth
 =Boost	a6cc	Boost
 =Boot	38f5	Boot
-=Bounce keys (ms, off or default)	a3cb	Bounce keys (ms, off or default)
+=Bounce keys	e6b7	Bounce keys
+=Bounce keys delay (ms, or default)	f64b	Bounce keys delay (ms, or default)
 =Bowl tier	7b7f	Bowl tier
 =Brightness	324a	Brightness
 =Build	7543	Build
 =Canvas	5091	Canvas
 =Caret blink speed	4085	Caret blink speed
 =Caret thickness	1e9a	Caret thickness
-=Charge limit (20 to 100, or off)	c92d	Charge limit (20 to 100, or off)
+=Charge limit	28be	Charge limit
+=Charge limit level (percent, or default)	efb8	Charge limit level (percent, or default)
 =Choose each Scene's wallpaper on the desktop	25bd	Choose each Scene's wallpaper on the desktop
 =Clipboard	99b1	Clipboard
 =Clipboard history (copies kept)	7423	Clipboard history (copies kept)
@@ -672,7 +675,8 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =Display	d9b5	Display
 =Double-click time (ms, or default)	9af1	Double-click time (ms, or default)
 =Drag lists with the mouse	4ee2	Drag lists with the mouse
-=Dwell click (ms, off or default)	de27	Dwell click (ms, off or default)
+=Dwell click	c99b	Dwell click
+=Dwell click delay (ms, or default)	1677	Dwell click delay (ms, or default)
 =Edge swipes	7aaf	Edge swipes
 =Editor	bf98	Editor
 =End every session	12e1	End every session
@@ -690,7 +694,7 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =How fast the pointer follows the mouse	0a45	How fast the pointer follows the mouse
 =How long it stays large after a shake	82a0	How long it stays large after a shake
 =How long to hold a finger to right-click	b301	How long to hold a finger to right-click
-=How many times a second a held key repeats, or off	e430	How many times a second a held key repeats, or off
+=How many times a second a held key repeats	acd0	How many times a second a held key repeats
 =How much it shrinks while held	e457	How much it shrinks while held
 =How much shaking makes the pointer grow	b625	How much shaking makes the pointer grow
 =How quickly the two clicks must come	24ce	How quickly the two clicks must come
@@ -707,8 +711,9 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =Keep the lowest-delay sample	d8b9	Keep the lowest-delay sample
 =Keepalive (seconds, or default)	0cc5	Keepalive (seconds, or default)
 =Kernel log	e57a	Kernel log
+=Key repeat	955b	Key repeat
 =Key repeat delay (ms, or default)	4eb7	Key repeat delay (ms, or default)
-=Key repeat rate (per second, off or default)	1e94	Key repeat rate (per second, off or default)
+=Key repeat rate (per second, or default)	2f59	Key repeat rate (per second, or default)
 =Keyboard	a714	Keyboard
 =LAN announce (mDNS)	02ac	LAN announce (mDNS)
 =LAN listen (mDNS)	c944	LAN listen (mDNS)
@@ -797,7 +802,8 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =Show touch area	9ca8	Show touch area
 =Side taskbar text faces	d115	Side taskbar text faces
 =Simultaneous threads (SMT)	e836	Simultaneous threads (SMT)
-=Slow keys (ms, off or default)	8f8e	Slow keys (ms, off or default)
+=Slow keys	5a2c	Slow keys
+=Slow keys delay (ms, or default)	5102	Slow keys delay (ms, or default)
 =Smooth mouse wheel	0dab	Smooth mouse wheel
 =Software	f4b0	Software
 =Sound	9a34	Sound
@@ -817,7 +823,8 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =Taskbar microphone place	76d8	Taskbar microphone place
 =Taskbar moon look	a24d	Taskbar moon look
 =Taskbar moon place	6f19	Taskbar moon place
-=Taskbar moon spin (seconds a turn, off or default)	a763	Taskbar moon spin (seconds a turn, off or default)
+=Taskbar moon spin	d616	Taskbar moon spin
+=Taskbar moon turn time (seconds a turn, or default)	373e	Taskbar moon turn time (seconds a turn, or default)
 =Taskbar newest task side	b5a9	Taskbar newest task side
 =Taskbar notices place	a793	Taskbar notices place
 =Taskbar order	ccfd	Taskbar order
@@ -849,7 +856,8 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =Theme	7c92	Theme
 =This machine	3790	This machine
 =Time	e404	Time
-=Time limit (minutes, or off)	d2cf	Time limit (minutes, or off)
+=Time limit	d64f	Time limit
+=Time limit duration (minutes, or default)	e08d	Time limit duration (minutes, or default)
 =Time server (auto for the pool)	67e5	Time server (auto for the pool)
 =Time zone	741a	Time zone
 =Touch	fb78	Touch

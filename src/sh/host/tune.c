@@ -493,9 +493,84 @@ static bipolar tune_charge_apply(string_address percent_text)
         return tune_write(path, percent_text);
 }
 
-/* moonwater charge [limit N|off]: where the battery stops charging. */
+/*
+        The charge limit is a switch and its level, as the pointer's shake is: charge limit on|off, and charge limit percent N|default
+        (the level a limit takes, 20 to 100, 80 by default). What stops the charge is the battery's own threshold; what outlasts a boot is
+        the one line of /root/tune charge.limit, which says the limit and its level together: N is on at N, as it always was, off N is
+        off with N remembered for the next on, and no line is off at the standard level. charge limit N is still on at N (100 is off),
+        which is what a rule's set charge limit N says.
+*/
+#define TUNE_CHARGE_STANDARD 80
+
+/* A whole number of at most four digits, from low to high. */
+static bool tune_charge_number(string_address text, positive low, positive high, positive address_to number)
+{
+        positive used;
+
+        if (!byte_is_digit(text[0]))
+                return false;
+        address_to number = string_digits_max(text, 4, address_of used);
+        return !text[used] && address_to number >= low && address_to number <= high;
+}
+
+/* What /root/tune keeps of the charge limit, as far as it was read: on is whether the limit is on, level the one it takes. */
+static fn tune_charge_kept(p8 address_to text, bipolar got, bool address_to on, positive address_to level)
+{
+        p8 value[24];
+        string_address number = (string_address)value;
+
+        address_to on = false;
+        address_to level = TUNE_CHARGE_STANDARD;
+        if (got <= 0 || !tune_find(text, (positive)got, "charge.limit", value, sizeof(value)))
+                return;
+        if (string_has_prefix((string_address)value, "off "))
+                number = (string_address)value + 4;
+        else
+                address_to on = true;
+        if (!tune_charge_number(number, 20, 100, level))
+        {
+                address_to on = false;
+                address_to level = TUNE_CHARGE_STANDARD;
+        }
+}
+
+/* Keep the limit and its level: N while the limit is on, off N while it is off and the level is not the standard, nothing otherwise. */
+static b32 tune_charge_keep(bool on, positive level)
+{
+        p8 text[16];
+        p8 number[8];
+
+        number[positive_into_string(number, level)] = end;
+        if (on)
+                string_copy_bounded(text, (string_address)number, sizeof(text));
+        else if (level != TUNE_CHARGE_STANDARD)
+                (void)string_join(text, sizeof(text), "off ", (string_address)number);
+        else
+                text[0] = end;
+        return tune_remember("charge.limit", (string_address)text);
+}
+
+/* What setting the battery's threshold said when it could not be set. */
+static b32 tune_charge_failure(bipolar failed)
+{
+        return failed == -ENODEV   ? host_refuse("this machine has no battery\n")
+               : failed == -ENOENT ? host_refuse("this battery has no charge limit\n")
+                                   : host_fail("charge", failed);
+}
+
+/* moonwater charge [limit [on|off|N]|limit percent [N|default]]: where the battery stops charging. */
 static b32 tune_charge(string_address address_to arguments, positive count)
 {
+        enum
+        {
+                CHARGE_SAY,
+                CHARGE_LIMIT,
+                CHARGE_LEVEL,
+                CHARGE_ON,
+                CHARGE_OFF,
+                CHARGE_NUMBER,
+                CHARGE_SET_LEVEL
+        } form = CHARGE_SAY;
         p8 name[64];
         p8 path[160];
         positive capacity = 0;
@@ -503,28 +578,44 @@ static b32 tune_charge(string_address address_to arguments, positive count)
         p8 status[24];
         bool have_limit;
 
-        if (count != 2 && !(count == 4 && string_equals(arguments[2], "limit") &&
-                            (string_equals(arguments[3], "off") ||
-                             byte_is_digit(arguments[3][0]))))
-                return host_usage();
+        if (count != 2)
+        {
+                if (count < 3 || !string_equals(arguments[2], "limit"))
+                        return host_usage();
+                if (count == 3)
+                        form = CHARGE_LIMIT;
+                else if (count == 4 && string_equals(arguments[3], "on"))
+                        form = CHARGE_ON;
+                else if (count == 4 && string_equals(arguments[3], "off"))
+                        form = CHARGE_OFF;
+                else if (count == 4 && string_equals(arguments[3], "percent"))
+                        form = CHARGE_LEVEL;
+                else if (count == 4 && byte_is_digit(arguments[3][0]))
+                        form = CHARGE_NUMBER;
+                else if (count == 5 && string_equals(arguments[3], "percent") &&
+                         (string_equals(arguments[4], "default") || byte_is_digit(arguments[4][0])))
+                        form = CHARGE_SET_LEVEL;
+                else
+                        return host_usage();
+        }
 
         if (!tune_battery(name, sizeof(name)))
         {
-                if (count == 2)
+                if (form == CHARGE_SAY || form == CHARGE_LIMIT || form == CHARGE_LEVEL)
                 {
                         host_say(log, host_label "this machine has no battery\n");
                         return 0;
                 }
                 return host_refuse("this machine has no battery\n");
         }
+        have_limit = string_join(path, sizeof(path), TUNE_SYS_BATTERY "/", (string_address)name,
+                                 "/charge_control_end_threshold") &&
+                     tune_number(path, address_of limit);
 
-        if (count == 2)
+        if (form == CHARGE_SAY)
         {
                 bool have_capacity;
 
-                have_limit = string_join(path, sizeof(path), TUNE_SYS_BATTERY "/",
-                                         (string_address)name, "/charge_control_end_threshold") &&
-                             tune_number(path, address_of limit);
                 have_capacity = string_join(path, sizeof(path), TUNE_SYS_BATTERY "/",
                                             (string_address)name, "/capacity") &&
                                 tune_number(path, address_of capacity);
@@ -547,38 +638,68 @@ static b32 tune_charge(string_address address_to arguments, positive count)
                 return 0;
         }
 
+        //      The limit is on while the battery stops short of full; its level is that stop, or what the next on will take.
+        if (form == CHARGE_LIMIT || form == CHARGE_LEVEL)
         {
-                positive number = 100;
+                p8 text[512];
+                bool on;
+                positive level;
+
+                if (!have_limit)
+                {
+                        host_say(log, host_label "this battery has no charge limit\n");
+                        return 0;
+                }
+                tune_charge_kept(text, tune_load(text, sizeof(text)), address_of on, address_of level);
+                if (form == CHARGE_LIMIT)
+                        host_say(log, host_label "charge limit %s\n", limit < 100 ? "on" : "off");
+                else
+                        host_say(log, host_label "charge limit percent %p%%\n", limit < 100 ? limit : level);
+                return 0;
+        }
+
+        {
+                //      What is typed: a level, the standard for default, or nothing for on and off, which take the level kept.
+                positive typed = TUNE_CHARGE_STANDARD;
+                p8 text[512];
+                p8 digits[8];
+                bool was_on, on;
+                positive level, number;
                 bipolar failed;
 
-                if (!string_equals(arguments[3], "off"))
+                if (form == CHARGE_NUMBER || (form == CHARGE_SET_LEVEL && !string_equals(arguments[4], "default")))
                 {
+                        string_address word = form == CHARGE_NUMBER ? arguments[3] : arguments[4];
                         positive used;
 
-                        number = string_digits_max(arguments[3], 4, address_of used);
+                        typed = string_digits_max(word, 4, address_of used);
                         //      A letter after the digits is no number, so a usage; more digits are one out of range.
-                        if (arguments[3][used] && !byte_is_digit(arguments[3][used]))
+                        if (word[used] && !byte_is_digit(word[used]))
                                 return host_usage();
-                        if (arguments[3][used] || number < 20 || number > 100)
+                        if (word[used] || typed < 20 || typed > 100)
                                 return host_refuse("a charge limit is 20 to 100 percent\n");
                 }
                 host_need_root();
-                {
-                        p8 text[8];
-
-                        positive_into_string(text, number);
-                        failed = tune_charge_apply((string_address)text);
-                        if (failed < 0)
-                                return failed == -ENODEV
-                                           ? host_refuse("this machine has no battery\n")
-                                           : failed == -ENOENT
-                                                 ? host_refuse("this battery has no charge limit\n")
-                                                 : host_fail("charge", failed);
-                        //      A limit of a full charge is the default: nothing to bring back.
-                        if (tune_remember("charge.limit", number == 100 ? (string_address)"" : (string_address)text))
-                                return 1;
-                }
-                host_say(log, host_label "charging stops at %p%%\n", number);
+                if (form == CHARGE_SET_LEVEL && !have_limit)
+                        return host_refuse("this battery has no charge limit\n");
+                tune_charge_kept(text, tune_load(text, sizeof(text)), address_of was_on, address_of level);
+                was_on = was_on || (have_limit && limit < 100);
+                //      on and its level after the word: a full charge is no limit, and the level a person chose stays for the next on.
+                on = form == CHARGE_ON || (form == CHARGE_NUMBER && typed < 100) || (form == CHARGE_SET_LEVEL && was_on);
+                number = form == CHARGE_NUMBER || form == CHARGE_SET_LEVEL ? (form == CHARGE_NUMBER && typed == 100 ? level : typed) : level;
+                //      A level set while the limit is off is only kept: the battery is not told it.
+                digits[positive_into_string(digits, on ? number : 100)] = end;
+                failed = form == CHARGE_SET_LEVEL && !on ? 0 : tune_charge_apply((string_address)digits);
+                if (failed < 0)
+                        return tune_charge_failure(failed);
+                if (tune_charge_keep(on, number))
+                        return 1;
+                if (form == CHARGE_SET_LEVEL)
+                        host_say(log, host_label "charge limit percent %p%%\n", number);
+                else if (on)
+                        host_say(log, host_label "charge limit on; charging stops at %p%%\n", number);
+                else
+                        host_say(log, host_label "charge limit off; charging stops at 100%%\n");
                 return 0;
         }
 }

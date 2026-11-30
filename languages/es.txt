@@ -41,6 +41,7 @@
 # machine-made 2026-11-25 (the glass opacity), not yet read by a person: =Glass opacity (percent, or default)
 # machine-made 2026-11-25 (the desktop's menu and the Scenes' brush), not yet read by a person: wallpaper_change
 # machine-made 2026-11-25 (a curated wallpaper's fetch on its card), not yet read by a person: wallpaper_got wallpaper_lost wallpaper_lost_busy wallpaper_lost_digest wallpaper_retry wallpaper_unsynced
+# machine-made 2026-11-30 (the timed switches of Settings, each now a switch and its number), not yet read by a person: =Slow keys =Slow keys delay (ms, or default) =Bounce keys =Bounce keys delay (ms, or default) =Dwell click =Dwell click delay (ms, or default) =Key repeat =Key repeat rate (per second, or default) =Taskbar moon spin =Taskbar moon turn time (seconds a turn, or default) =Charge limit =Charge limit level (percent, or default) =Time limit =Time limit duration (minutes, or default) =A held key types again and again =How many times a second a held key repeats
 @language es
 @name Español
 @translated machine
@@ -664,6 +665,7 @@ wallpaper_unsynced	da83	No se pudieron descargar los fondos seleccionados
 =24h	f841	24h
 =A circle under each finger on a touch screen	1bd7	Un círculo bajo cada dedo en una pantalla táctil
 =A finger or pen is followed a frame ahead, so it lags less	c7a3	Un dedo o lápiz se sigue un fotograma por delante, así se retrasa menos
+=A held key types again and again	b300	Una tecla mantenida escribe una y otra vez
 =A key pressed again too soon after it is let go types once	8a76	Una tecla pulsada otra vez demasiado pronto tras soltarla escribe una vez
 =A key types only after it is held this long	c4b2	Una tecla escribe solo tras mantenerla pulsada este tiempo
 =A quick shake makes the pointer large for a moment	4d81	Una sacudida rápida agranda el puntero un momento
@@ -690,14 +692,16 @@ wallpaper_unsynced	da83	No se pudieron descargar los fondos seleccionados
 =Bluetooth	14bd	Bluetooth
 =Boost	a6cc	Boost
 =Boot	38f5	Arranque
-=Bounce keys (ms, off or default)	a3cb	Teclas de rebote (ms, off o default)
+=Bounce keys	e6b7	Teclas de rebote
+=Bounce keys delay (ms, or default)	f64b	Retardo de las teclas de rebote (ms o default)
 =Bowl tier	7b7f	Nivel de los bowls
 =Brightness	324a	Brillo
 =Build	7543	Compilación
 =Canvas	5091	Canvas
 =Caret blink speed	4085	Velocidad de parpadeo del cursor de texto
 =Caret thickness	1e9a	Grosor del cursor de texto
-=Charge limit (20 to 100, or off)	c92d	Límite de carga (20 a 100, o off)
+=Charge limit	28be	Límite de carga
+=Charge limit level (percent, or default)	efb8	Nivel del límite de carga (porcentaje o default)
 =Choose each Scene's wallpaper on the desktop	25bd	Elija el fondo de cada escena en el escritorio
 =Clipboard	99b1	Portapapeles
 =Clipboard history (copies kept)	7423	Historial del portapapeles (copias guardadas)
@@ -715,7 +719,8 @@ wallpaper_unsynced	da83	No se pudieron descargar los fondos seleccionados
 =Display	d9b5	Pantalla
 =Double-click time (ms, or default)	9af1	Tiempo de doble clic (ms o default)
 =Drag lists with the mouse	4ee2	Arrastrar listas con el ratón
-=Dwell click (ms, off or default)	de27	Clic al detenerse (ms, off o default)
+=Dwell click	c99b	Clic al detenerse
+=Dwell click delay (ms, or default)	1677	Retardo del clic al detenerse (ms o default)
 =Edge swipes	7aaf	Deslizar desde el borde
 =Editor	bf98	Editor
 =End every session	12e1	Terminar todas las sesiones
@@ -733,7 +738,7 @@ wallpaper_unsynced	da83	No se pudieron descargar los fondos seleccionados
 =How fast the pointer follows the mouse	0a45	Lo rápido que el puntero sigue al ratón
 =How long it stays large after a shake	82a0	Cuánto tiempo sigue grande tras una sacudida
 =How long to hold a finger to right-click	b301	Cuánto mantener el dedo para un clic derecho
-=How many times a second a held key repeats, or off	e430	Cuántas veces por segundo se repite una tecla pulsada, o desactivado
+=How many times a second a held key repeats	acd0	Cuántas veces por segundo se repite una tecla pulsada
 =How much it shrinks while held	e457	Cuánto se encoge mientras se pulsa
 =How much shaking makes the pointer grow	b625	Cuánto hay que agitar para que el puntero crezca
 =How quickly the two clicks must come	24ce	Lo rápido que deben llegar los dos clics
@@ -750,8 +755,9 @@ wallpaper_unsynced	da83	No se pudieron descargar los fondos seleccionados
 =Keep the lowest-delay sample	d8b9	Conservar la muestra de menor retardo
 =Keepalive (seconds, or default)	0cc5	Mantenimiento de conexión (segundos o default)
 =Kernel log	e57a	Registro del kernel
+=Key repeat	955b	Repetición de teclas
 =Key repeat delay (ms, or default)	4eb7	Retardo de repetición de teclas (ms o default)
-=Key repeat rate (per second, off or default)	1e94	Frecuencia de repetición de teclas (por segundo, off o default)
+=Key repeat rate (per second, or default)	2f59	Frecuencia de repetición de teclas (por segundo o default)
 =Keyboard	a714	Teclado
 =LAN announce (mDNS)	02ac	Anuncio en la LAN (mDNS)
 =LAN listen (mDNS)	c944	Escucha en la LAN (mDNS)
@@ -840,7 +846,8 @@ wallpaper_unsynced	da83	No se pudieron descargar los fondos seleccionados
 =Show touch area	9ca8	Mostrar el área táctil
 =Side taskbar text faces	d115	Orientación del texto de la barra lateral
 =Simultaneous threads (SMT)	e836	Hilos simultáneos (SMT)
-=Slow keys (ms, off or default)	8f8e	Teclas lentas (ms, off o default)
+=Slow keys	5a2c	Teclas lentas
+=Slow keys delay (ms, or default)	5102	Retardo de las teclas lentas (ms o default)
 =Smooth mouse wheel	0dab	Rueda del ratón suave
 =Software	f4b0	Software
 =Sound	9a34	Sonido
@@ -860,7 +867,8 @@ wallpaper_unsynced	da83	No se pudieron descargar los fondos seleccionados
 =Taskbar microphone place	76d8	Lugar del micrófono en la barra de tareas
 =Taskbar moon look	a24d	Aspecto de la luna en la barra de tareas
 =Taskbar moon place	6f19	Lugar de la luna en la barra de tareas
-=Taskbar moon spin (seconds a turn, off or default)	a763	Giro de la luna en la barra de tareas (segundos por vuelta, desactivado o predeterminado)
+=Taskbar moon spin	d616	Giro de la luna en la barra de tareas
+=Taskbar moon turn time (seconds a turn, or default)	373e	Duración de una vuelta de la luna en la barra de tareas (segundos por vuelta o predeterminado)
 =Taskbar newest task side	b5a9	Lado de la tarea más reciente en la barra de tareas
 =Taskbar notices place	a793	Lugar de los avisos en la barra de tareas
 =Taskbar order	ccfd	Orden de la barra de tareas
@@ -892,7 +900,8 @@ wallpaper_unsynced	da83	No se pudieron descargar los fondos seleccionados
 =Theme	7c92	Tema
 =This machine	3790	Esta máquina
 =Time	e404	Hora
-=Time limit (minutes, or off)	d2cf	Límite de tiempo (minutos, u off)
+=Time limit	d64f	Límite de tiempo
+=Time limit duration (minutes, or default)	e08d	Duración del límite de tiempo (minutos o default)
 =Time server (auto for the pool)	67e5	Servidor de hora (auto para el grupo)
 =Time zone	741a	Zona horaria
 =Touch	fb78	Táctil

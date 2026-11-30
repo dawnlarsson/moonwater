@@ -41,6 +41,7 @@
 # machine-made 2026-11-25 (the glass opacity), not yet read by a person: =Glass opacity (percent, or default)
 # machine-made 2026-11-25 (the desktop's menu and the Scenes' brush), not yet read by a person: wallpaper_change
 # machine-made 2026-11-25 (a curated wallpaper's fetch on its card), not yet read by a person: wallpaper_got wallpaper_lost wallpaper_lost_busy wallpaper_lost_digest wallpaper_retry wallpaper_unsynced
+# machine-made 2026-11-30 (the timed switches of Settings, each now a switch and its number), not yet read by a person: =Slow keys =Slow keys delay (ms, or default) =Bounce keys =Bounce keys delay (ms, or default) =Dwell click =Dwell click delay (ms, or default) =Key repeat =Key repeat rate (per second, or default) =Taskbar moon spin =Taskbar moon turn time (seconds a turn, or default) =Charge limit =Charge limit level (percent, or default) =Time limit =Time limit duration (minutes, or default) =A held key types again and again =How many times a second a held key repeats
 @language nl
 @name Nederlands
 @translated machine
@@ -664,6 +665,7 @@ wallpaper_unsynced	da83	De geselecteerde achtergronden konden niet worden opgeha
 =24h	f841	24h
 =A circle under each finger on a touch screen	1bd7	Een cirkel onder elke vinger op een aanraakscherm
 =A finger or pen is followed a frame ahead, so it lags less	c7a3	Een vinger of pen wordt een beeld vooruit gevolgd, met minder vertraging
+=A held key types again and again	b300	Een vastgehouden toets typt steeds opnieuw
 =A key pressed again too soon after it is let go types once	8a76	Een toets die te snel na het loslaten opnieuw wordt ingedrukt, typt één keer
 =A key types only after it is held this long	c4b2	Een toets typt pas als hij zo lang is vastgehouden
 =A quick shake makes the pointer large for a moment	4d81	Even schudden maakt de aanwijzer kort groot
@@ -690,14 +692,16 @@ wallpaper_unsynced	da83	De geselecteerde achtergronden konden niet worden opgeha
 =Bluetooth	14bd	Bluetooth
 =Boost	a6cc	Boost
 =Boot	38f5	Opstarten
-=Bounce keys (ms, off or default)	a3cb	Stuitertoetsen (ms, off of default)
+=Bounce keys	e6b7	Stuitertoetsen
+=Bounce keys delay (ms, or default)	f64b	Vertraging stuitertoetsen (ms of default)
 =Bowl tier	7b7f	Bowl-niveau
 =Brightness	324a	Helderheid
 =Build	7543	Build
 =Canvas	5091	Canvas
 =Caret blink speed	4085	Knippersnelheid van de tekstcursor
 =Caret thickness	1e9a	Dikte van de tekstcursor
-=Charge limit (20 to 100, or off)	c92d	Laadlimiet (20 tot 100, of off)
+=Charge limit	28be	Laadlimiet
+=Charge limit level (percent, or default)	efb8	Niveau van de laadlimiet (procent of default)
 =Choose each Scene's wallpaper on the desktop	25bd	Kies de achtergrond van elke scène op het bureaublad
 =Clipboard	99b1	Klembord
 =Clipboard history (copies kept)	7423	Klembordgeschiedenis (bewaarde kopieën)
@@ -715,7 +719,8 @@ wallpaper_unsynced	da83	De geselecteerde achtergronden konden niet worden opgeha
 =Display	d9b5	Scherm
 =Double-click time (ms, or default)	9af1	Dubbelkliktijd (ms of default)
 =Drag lists with the mouse	4ee2	Lijsten met de muis slepen
-=Dwell click (ms, off or default)	de27	Klikken door stilhouden (ms, off of default)
+=Dwell click	c99b	Klikken door stilhouden
+=Dwell click delay (ms, or default)	1677	Vertraging klikken door stilhouden (ms of default)
 =Edge swipes	7aaf	Vegen vanaf de rand
 =Editor	bf98	Editor
 =End every session	12e1	Alle sessies beëindigen
@@ -733,7 +738,7 @@ wallpaper_unsynced	da83	De geselecteerde achtergronden konden niet worden opgeha
 =How fast the pointer follows the mouse	0a45	Hoe snel de aanwijzer de muis volgt
 =How long it stays large after a shake	82a0	Hoe lang hij groot blijft na het schudden
 =How long to hold a finger to right-click	b301	Hoe lang een vinger blijft voor een rechtsklik
-=How many times a second a held key repeats, or off	e430	Hoe vaak per seconde een vastgehouden toets herhaalt, of uit
+=How many times a second a held key repeats	acd0	Hoe vaak per seconde een vastgehouden toets herhaalt
 =How much it shrinks while held	e457	Hoeveel hij krimpt tijdens het vasthouden
 =How much shaking makes the pointer grow	b625	Hoeveel schudden de aanwijzer laat groeien
 =How quickly the two clicks must come	24ce	Hoe snel de twee klikken moeten komen
@@ -750,8 +755,9 @@ wallpaper_unsynced	da83	De geselecteerde achtergronden konden niet worden opgeha
 =Keep the lowest-delay sample	d8b9	Monster met laagste vertraging bewaren
 =Keepalive (seconds, or default)	0cc5	Keepalive (seconden of default)
 =Kernel log	e57a	Kernellogboek
+=Key repeat	955b	Toetsherhaling
 =Key repeat delay (ms, or default)	4eb7	Vertraging toetsherhaling (ms of default)
-=Key repeat rate (per second, off or default)	1e94	Herhaalsnelheid van toetsen (per seconde, off of default)
+=Key repeat rate (per second, or default)	2f59	Herhaalsnelheid van toetsen (per seconde of default)
 =Keyboard	a714	Toetsenbord
 =LAN announce (mDNS)	02ac	Aankondigen op het LAN (mDNS)
 =LAN listen (mDNS)	c944	Luisteren op het LAN (mDNS)
@@ -840,7 +846,8 @@ wallpaper_unsynced	da83	De geselecteerde achtergronden konden niet worden opgeha
 =Show touch area	9ca8	Aanraakgebied tonen
 =Side taskbar text faces	d115	Tekstrichting van de zijtaakbalk
 =Simultaneous threads (SMT)	e836	Gelijktijdige threads (SMT)
-=Slow keys (ms, off or default)	8f8e	Trage toetsen (ms, off of default)
+=Slow keys	5a2c	Trage toetsen
+=Slow keys delay (ms, or default)	5102	Vertraging trage toetsen (ms of default)
 =Smooth mouse wheel	0dab	Soepel muiswiel
 =Software	f4b0	Software
 =Sound	9a34	Geluid
@@ -860,7 +867,8 @@ wallpaper_unsynced	da83	De geselecteerde achtergronden konden niet worden opgeha
 =Taskbar microphone place	76d8	Plaats van de microfoon op de taakbalk
 =Taskbar moon look	a24d	Uiterlijk van de maan op de taakbalk
 =Taskbar moon place	6f19	Plaats van de maan op de taakbalk
-=Taskbar moon spin (seconds a turn, off or default)	a763	Draaiing van de maan op de taakbalk (seconden per omwenteling, uit of standaard)
+=Taskbar moon spin	d616	Draaiing van de maan op de taakbalk
+=Taskbar moon turn time (seconds a turn, or default)	373e	Duur van een omwenteling van de maan op de taakbalk (seconden per omwenteling of standaard)
 =Taskbar newest task side	b5a9	Kant van de nieuwste taak op de taakbalk
 =Taskbar notices place	a793	Plaats van de meldingen op de taakbalk
 =Taskbar order	ccfd	Volgorde van de taakbalk
@@ -892,7 +900,8 @@ wallpaper_unsynced	da83	De geselecteerde achtergronden konden niet worden opgeha
 =Theme	7c92	Thema
 =This machine	3790	Deze machine
 =Time	e404	Tijd
-=Time limit (minutes, or off)	d2cf	Tijdslimiet (minuten, of off)
+=Time limit	d64f	Tijdslimiet
+=Time limit duration (minutes, or default)	e08d	Duur van de tijdslimiet (minuten of default)
 =Time server (auto for the pool)	67e5	Tijdserver (auto voor de pool)
 =Time zone	741a	Tijdzone
 =Touch	fb78	Aanraking

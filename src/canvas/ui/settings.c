@@ -1585,7 +1585,7 @@ static const struct settings_try
         const char address_to shows[6];
         unsigned int label_id, about_id;
 } settings_tries[SETTINGS_TRIES] = {
-    [SETTINGS_TRY_REPEAT]  = {SETTING_REPEAT_RATE_PATH, false, {null}, LANGUAGE_settings_try_repeat, LANGUAGE_settings_try_repeat_about},
+    [SETTINGS_TRY_REPEAT]  = {SETTING_REPEAT_HZ_PATH, false, {null}, LANGUAGE_settings_try_repeat, LANGUAGE_settings_try_repeat_about},
     [SETTINGS_TRY_CLICK]   = {SETTING_DOUBLE_CLICK_PATH, false, {SETTING_DOUBLE_CLICK_PATH}, LANGUAGE_settings_try_click, LANGUAGE_settings_try_click_about},
     [SETTINGS_TRY_POINTER] = {SETTING_CURSOR_STYLE_PATH, true, {SETTING_CURSOR_STYLE_PATH, SETTING_CURSOR_SIZE_PATH, SETTING_CURSOR_LOOK_PATH, SETTING_SQUEEZE_PATH, SETTING_CURSOR_CLICK_PATH}, LANGUAGE_settings_try_pointer, 0},
 };

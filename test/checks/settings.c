@@ -1337,31 +1337,70 @@ static fn check_registry(void)
         /* Normalised as they are kept, and said as they are shown. */
         {
                 p8 shown[48];
-                int rate = -1, shake = -1;
+                int rate = -1, hz = -1, shake = -1;
 
                 for (positive at = 0; at < SETTINGS_ROWS; at++)
                 {
                         rate = string_equals((string_address)settings_rows[at].path ? (string_address)settings_rows[at].path : (string_address) "", (string_address)SETTING_REPEAT_RATE_PATH) ? (int)at : rate;
+                        hz = string_equals((string_address)settings_rows[at].path ? (string_address)settings_rows[at].path : (string_address) "", (string_address)SETTING_REPEAT_HZ_PATH) ? (int)at : hz;
                         shake = string_equals((string_address)settings_rows[at].path ? (string_address)settings_rows[at].path : (string_address) "", (string_address)SETTING_SHAKE_PATH) ? (int)at : shake;
                 }
-                check("registry: the rows are found by their files", rate >= 0 && shake >= 0);
-                check("registry: a rate of off is kept as off and means none", setting_parse(&settings_rows[rate], (string_address) "off", kept, sizeof(kept), &value) &&
-                      !string_compare(kept, (string_address) "off") && value == 0);
-                check("registry: a number is shown with its unit, off without",
-                      !string_compare(setting_shown(&settings_rows[rate], (string_address) "45", shown, sizeof(shown)), (string_address) "45 per second") &&
+                check("registry: the rows are found by their files", rate >= 0 && hz >= 0 && shake >= 0);
+                check("registry: a repeat of off is kept as off, which is 1 for who applies it, as every switch's off is", settings_rows[rate].kind == SETTINGS_SWITCH &&
+                      setting_parse(&settings_rows[rate], (string_address) "off", kept, sizeof(kept), &value) &&
+                      !string_compare(kept, (string_address) "off") && value == 1 &&
+                      !setting_parse(&settings_rows[rate], (string_address) "0", kept, sizeof(kept), &value));
+                check("registry: a number is shown with its unit, and the switch beside it on, or off, with none",
+                      !string_compare(setting_shown(&settings_rows[hz], (string_address) "45", shown, sizeof(shown)), (string_address) "45 per second") &&
                       !string_compare(setting_shown(&settings_rows[rate], (string_address) "off", shown, sizeof(shown)), (string_address) "off") &&
-                      !string_compare(setting_shown(&settings_rows[rate], (string_address) "", shown, sizeof(shown)), (string_address) "30 per second") &&
-                      !string_compare(setting_shown(&settings_rows[rate], (string_address) "999", shown, sizeof(shown)), (string_address) "30 per second"));
+                      !string_compare(setting_shown(&settings_rows[hz], (string_address) "", shown, sizeof(shown)), (string_address) "30 per second") &&
+                      !string_compare(setting_shown(&settings_rows[hz], (string_address) "999", shown, sizeof(shown)), (string_address) "30 per second") &&
+                      !string_compare(setting_shown(&settings_rows[rate], (string_address) "", shown, sizeof(shown)), (string_address) "on") &&
+                      !string_compare(setting_shown(&settings_rows[rate], (string_address) "30", shown, sizeof(shown)), (string_address) "on"));
                 check("registry: a switch is on with nothing kept, and its off is 1 for who applies it",
                       !string_compare(setting_shown(&settings_rows[shake], (string_address) "", shown, sizeof(shown)), (string_address) "on") &&
                       !setting_kept(&settings_rows[shake], (string_address) "", &value) && value == 0 &&
                       setting_kept(&settings_rows[shake], (string_address) "off", &value) && value == 1 &&
                       !setting_kept(&settings_rows[shake], (string_address) "default", &value) && value == 0 &&
                       !setting_kept(&settings_rows[shake], (string_address) "maybe", &value) && value == 0);
-                check("registry: a rate kept is a rate, a bad one is the standard",
-                      setting_kept(&settings_rows[rate], (string_address) "45", &value) && value == 45 &&
-                      !setting_kept(&settings_rows[rate], (string_address) "9999", &value) && value == 30 &&
-                      setting_kept(&settings_rows[rate], (string_address) "off", &value) && value == 0);
+                check("registry: a rate kept is a rate, a bad one (and off, which is the switch's word) is the standard",
+                      setting_kept(&settings_rows[hz], (string_address) "45", &value) && value == 45 &&
+                      !setting_kept(&settings_rows[hz], (string_address) "9999", &value) && value == 30 &&
+                      !setting_kept(&settings_rows[hz], (string_address) "off", &value) && value == 30 &&
+                      !setting_kept(&settings_rows[hz], (string_address) "0", &value) && value == 30 &&
+                      setting_kept(&settings_rows[rate], (string_address) "off", &value) && value == 1);
+                // The three timed aids, the repeat rate and the moon's turn are each a switch and, the row after it, a time: the switch is off unless
+                // its standard says on, and the time has a number for a standard of its own (an aid turned on is at once a time).
+                {
+                        static const struct
+                        {
+                                const char address_to switch_path, address_to time_path, address_to switch_standard, address_to time_standard, address_to time_word;
+                        } pairs[] = {
+                            {SETTING_ACCESS_SLOW_PATH, SETTING_ACCESS_SLOW_MS_PATH, "off", "300", "ms"},
+                            {SETTING_ACCESS_BOUNCE_PATH, SETTING_ACCESS_BOUNCE_MS_PATH, "off", "300", "ms"},
+                            {SETTING_ACCESS_DWELL_PATH, SETTING_ACCESS_DWELL_MS_PATH, "off", "1000", "ms"},
+                            {SETTING_REPEAT_RATE_PATH, SETTING_REPEAT_HZ_PATH, "on", "30", "hz"},
+                            {SETTING_TASKBAR_MOON_SPIN_PATH, SETTING_TASKBAR_MOON_SECONDS_PATH, "on", "60", "seconds"}};
+                        b32 pair_ok = true;
+
+                        for (positive at = 0; at < sizeof(pairs) / sizeof(pairs[0]); at++)
+                        {
+                                const struct settings_row address_to first = setting_by_path((string_address)pairs[at].switch_path);
+                                const struct settings_row address_to second = setting_by_path((string_address)pairs[at].time_path);
+
+                                pair_ok &= first && second && first->kind == SETTINGS_SWITCH && first->type == SETTING_WORD && second->kind == SETTINGS_SLIDER &&
+                                           second->type == SETTING_NUMBER && !second->choices && second == first + 1 &&
+                                           string_equals((string_address)first->standard, (string_address)pairs[at].switch_standard) &&
+                                           string_equals((string_address)second->standard, (string_address)pairs[at].time_standard) &&
+                                           setting_words(second) == setting_words(first) + 1 &&
+                                           string_equals((string_address)second->read[setting_words(first)], (string_address)pairs[at].time_word) &&
+                                           // the number a switch's file held before it was two rows is none of its words: off for an aid, on for a rate and a turn
+                                           !setting_kept(first, (string_address) "250", &value) && value == (string_equals((string_address)first->standard, (string_address) "on") ? 0 : 1) &&
+                                           // and the time takes no word of off, or 0
+                                           !setting_kept(second, (string_address) "off", &value) && !setting_kept(second, (string_address) "0", &value);
+                        }
+                        check("registry: the timed aids, the repeat rate and the moon's turn are each a switch and, the next row, a time with a number for a standard", pair_ok);
+                }
         }
 
         /* The compositor, from the words the files hold. */
@@ -1370,7 +1409,7 @@ static fn check_registry(void)
                 int found = 0;
 
                 compositor.cursor.magnified = compositor.cursor.magnify = 0;
-                compositor_input_settings_set("", "", "", "", "", "");
+                compositor_input_settings_set("", "", "", "", "", "", "");
                 check("compositor: nothing kept is what it always did: a shake finds, the pointer stays large 1200 ms, the gain is the curve, no repeat is set",
                       !compositor.cursor.shake_off && compositor.cursor.shake_ns == COMPOSITOR_MAGNIFIED_NS && compositor.sensitivity == 100 &&
                       !compositor.flat && !compositor.repeat_kept);
@@ -1381,10 +1420,21 @@ static fn check_registry(void)
                 for (int step = 0; step < 12; step++) { found += compositor_shaken(step & 1 ? -8 : 8, now); now += 50000000ull; }
                 check("compositor: a shake is found", found == 2);
 
-                compositor_input_settings_set("off", "300", "150", "off", "300", "off");
+                compositor_input_settings_set("off", "300", "150", "off", "300", "off", "");
                 check("compositor: shake off, delay 300, sensitivity 150, acceleration off, repeat delay 300 and no repeat are taken",
                       compositor.cursor.shake_off && compositor.cursor.shake_ns == 300000000ull && compositor.sensitivity == 150 &&
                       compositor.flat && compositor.repeat_kept == 3 && compositor.repeat_delay == 300 && compositor.repeat_rate == 0);
+                /* The rate is its switch and its rate: off is none whatever the rate says, on or nothing kept is the rate, and none of them is the keyboard's own. */
+                compositor_input_settings_set("", "", "", "", "", "off", "20");
+                check("compositor: a repeat switched off is none, whatever the rate row holds", compositor.repeat_kept == 2 && compositor.repeat_rate == 0);
+                compositor_input_settings_set("", "", "", "", "", "on", "20");
+                check("compositor: a repeat switched on is the rate row's", compositor.repeat_kept == 2 && compositor.repeat_rate == 20);
+                compositor_input_settings_set("", "", "", "", "", "", "20");
+                check("compositor: and so is one whose switch holds nothing, or the number it held before it was two rows",
+                      compositor.repeat_kept == 2 && compositor.repeat_rate == 20);
+                compositor_input_settings_set("", "", "", "", "", "30", "");
+                check("compositor: a switch that holds a number is on, and with no rate kept the keyboard's own repeat is left alone", !compositor.repeat_kept);
+                compositor_input_settings_set("off", "300", "150", "off", "300", "off", "");
                 compositor.shake = (struct compositor_shake){0};
                 found = 0;
                 now = 1000000000ull;
@@ -1398,26 +1448,26 @@ static fn check_registry(void)
                 /* A hand moving 10 counts slowly (a second between reports) and 1000 counts quickly (a millisecond). */
                 compositor.pointer_x = compositor.pointer_y = 0;
                 compositor.raw_x = 10; compositor.raw_y = 0; compositor.stamp = 1; compositor.accel_x = compositor.accel_y = 0;
-                compositor_input_settings_set("", "", "200", "", "", "");
+                compositor_input_settings_set("", "", "200", "", "", "", "");
                 compositor_report(1000000000ull, 0);
                 check("compositor: a sensitivity of 200 doubles the pixels of a slow hand", compositor.real_x == 20);
                 compositor.pointer_x = 0; compositor.raw_x = 1000; compositor.stamp = 1000000000ull; compositor.accel_x = 0;
-                compositor_input_settings_set("", "", "100", "", "", "");
+                compositor_input_settings_set("", "", "100", "", "", "", "");
                 compositor_report(1000000000ull + 1000000ull, 0);
                 check("compositor: the curve makes a fast hand two and a half times", compositor.real_x == 2500);
                 compositor.pointer_x = 0; compositor.raw_x = 1000; compositor.stamp = 1000000000ull; compositor.accel_x = 0;
-                compositor_input_settings_set("", "", "100", "off", "", "");
+                compositor_input_settings_set("", "", "100", "off", "", "", "");
                 compositor_report(1000000000ull + 1000000ull, 0);
                 check("compositor: with acceleration off it is one to one", compositor.real_x == 1000);
                 compositor.pointer_x = 0; compositor.raw_x = 1000; compositor.stamp = 1000000000ull; compositor.accel_x = 0;
-                compositor_input_settings_set("", "", "50", "off", "", "");
+                compositor_input_settings_set("", "", "50", "off", "", "", "");
                 compositor_report(1000000000ull + 1000000ull, 0);
                 check("compositor: and the sensitivity scales that", compositor.real_x == 500);
 
-                compositor_input_settings_set("maybe", "5", "9", "x", "1", "0");
+                compositor_input_settings_set("maybe", "5", "9", "x", "1", "0", "0");
                 check("compositor: a word that is none is as if nothing were kept", !compositor.cursor.shake_off && compositor.cursor.shake_ns == COMPOSITOR_MAGNIFIED_NS &&
                       compositor.sensitivity == 100 && !compositor.flat && !compositor.repeat_kept);
-                compositor_input_settings_set("", "", "", "", "", "");
+                compositor_input_settings_set("", "", "", "", "", "", "");
         }
 }
 
@@ -2164,7 +2214,8 @@ static fn check_settings(string_address regular, string_address bold)
                     nts = settings_row_named("Authenticated time (NTS)"),
                     nts_servers = settings_row_named("NTS servers (or default)"),
                     dns = settings_row_named("Name servers (auto for the network)"),
-                    smt = settings_row_named("Simultaneous threads (SMT)"), charge = settings_row_named("Charge limit (20 to 100, or off)"),
+                    smt = settings_row_named("Simultaneous threads (SMT)"), charge = settings_row_named("Charge limit"),
+                    charge_level = settings_row_named("Charge limit level (percent, or default)"),
                     desktop = settings_row_named("Start the desktop"), mount = settings_row_named("Mount kept disks");
 
                 check("settings: the screen modes", settings_parsed(modes, "[Moonwater] modes preferred, kept across boots\n", value) == SETTINGS_READ &&
@@ -2186,11 +2237,17 @@ static fn check_settings(string_address regular, string_address bold)
                 check("settings: the name servers are the addresses before their word in brackets",
                       settings_parsed(dns, "[Moonwater] dns 1.1.1.1 9.9.9.9 (kept)\n[Moonwater] dns tls off\n", value) == SETTINGS_READ &&
                           string_equals((string_address)value, (string_address) "1.1.1.1 9.9.9.9"));
-                check("settings: the charge limit is its number, and a battery without one has none",
-                      settings_parsed(charge, "[Moonwater] battery 80%, Charging; charging stops at 80%\n", value) == SETTINGS_READ &&
-                          string_equals((string_address)value, (string_address) "80") &&
-                          settings_parsed(charge, "[Moonwater] battery 90%, Full; this battery has no charge limit\n", value) == SETTINGS_ABSENT &&
-                          settings_parsed(charge, "[Moonwater] this machine has no battery\n", value) == SETTINGS_ABSENT);
+                check("settings: the charge limit is a switch and its level a number, and a battery without a limit has neither",
+                      settings_parsed(charge, "[Moonwater] charge limit on\n", value) == SETTINGS_READ && string_equals((string_address)value, (string_address) "on") &&
+                          settings_parsed(charge, "[Moonwater] charge limit off\n", value) == SETTINGS_READ && string_equals((string_address)value, (string_address) "off") &&
+                          settings_parsed(charge_level, "[Moonwater] charge limit percent 80%\n", value) == SETTINGS_READ &&
+                          string_equals((string_address)value, (string_address) "80%") &&
+                          settings_parsed(charge, "[Moonwater] this battery has no charge limit\n", value) == SETTINGS_ABSENT &&
+                          settings_parsed(charge_level, "[Moonwater] this battery has no charge limit\n", value) == SETTINGS_ABSENT &&
+                          settings_parsed(charge, "[Moonwater] this machine has no battery\n", value) == SETTINGS_ABSENT &&
+                          settings_parsed(charge_level, "[Moonwater] this machine has no battery\n", value) == SETTINGS_ABSENT &&
+                          settings_rows[charge].kind == SETTINGS_SWITCH && settings_rows[charge_level].kind == SETTINGS_SLIDER &&
+                          settings_rows[charge_level].low == 20 && settings_rows[charge_level].high == 100);
                 check("settings: SMT is on or off, and a machine that cannot say so has none",
                       settings_parsed(smt, "[Moonwater] cpu: 8 online; boost on; smt on\n", value) == SETTINGS_READ &&
                           string_equals((string_address)value, (string_address) "on") &&
@@ -2209,9 +2266,13 @@ static fn check_settings(string_address regular, string_address bold)
                 check("settings: and after three words of the verb", count == 6 && string_equals(words[3], (string_address) "servers") &&
                                                                          string_equals(words[4], (string_address) "a:1") &&
                                                                          string_equals(words[5], (string_address) "b"));
-                count = settings_command(&settings_rows[charge], (string_address) "/moonwater", "80", words, SETTINGS_WORDS, false);
-                check("settings: a charge limit is charge limit and the number",
-                      count == 4 && string_equals(words[2], (string_address) "limit") && string_equals(words[3], (string_address) "80"));
+                count = settings_command(&settings_rows[charge], (string_address) "/moonwater", "on", words, SETTINGS_WORDS, false);
+                check("settings: the charge limit's switch is charge limit and on or off",
+                      count == 4 && string_equals(words[2], (string_address) "limit") && string_equals(words[3], (string_address) "on"));
+                count = settings_command(&settings_rows[charge_level], (string_address) "/moonwater", "80", words, SETTINGS_WORDS, false);
+                check("settings: and its level is charge limit percent and the number",
+                      count == 5 && string_equals(words[2], (string_address) "limit") && string_equals(words[3], (string_address) "percent") &&
+                          string_equals(words[4], (string_address) "80"));
 
                 // The desktop's colour and the pointer: what canvas background and canvas cursor say, and the words that set them.
                 {
@@ -2353,8 +2414,9 @@ static fn check_settings(string_address regular, string_address bold)
 "  keyboard onscreen [auto|off|on]   a keyboard on the screen while a text field has the keys: auto when no keyboard is plugged in, off, or on [auto]\n"
 "  keyboard repeat delay [MS|default]\n"
 "                                    how long a key is held before it repeats, 100 to 2000 ms [250]\n"
-"  keyboard repeat rate [PER-SECOND|off|default]\n"
-"                                    repeats a second of a held key, 1 to 100, or none [30]\n"
+"  keyboard repeat rate [on|off]     a held key repeats; off, it types once and no more [on]\n"
+"  keyboard repeat rate hz [PER-SECOND|default]\n"
+"                                    repeats a second of a held key, 1 to 100 [30]\n"
 "  keyboard start                    exit 0 when the desktop starts the on-screen keyboard: the setting on, or auto with a touch screen plugged in or no keyboard\n"
 "  mouse acceleration [on|off]       the pointer outruns a fast hand; off is one to one [on]\n"
 "  mouse sensitivity [PERCENT|default]\n"
@@ -2453,7 +2515,8 @@ static fn check_settings(string_address regular, string_address bold)
 "\n"
 "Power\n"
 "  battery [NAME|auto|none]          which battery the Battery row reads: auto is the first present one, none is no battery [auto]\n"
-"  charge [limit N|limit off]        where the battery stops charging, 20 to 100\n"
+"  charge limit [on|off]             the battery stops charging at charge limit percent, not at full; off, it charges to 100 [off]\n"
+"  charge limit percent [N|default]  where the battery stops charging while the limit is on, 20 to 100 [80]\n"
 "  cpu [boost|smt on|off]            turbo and SMT, kept across boots\n"
 "  cpu online|offline N              hotplug one processor\n"
 "  power [performance|balanced|powersave]\n"
@@ -3778,10 +3841,10 @@ static fn check_settings(string_address regular, string_address bold)
 
                         // The rows that change by themselves, and when a feed is run.
                         {
-                                int charge = settings_row_named("Charge limit (20 to 100, or off)");
+                                int boost = settings_row_named("Boost"), threads = settings_row_named("Simultaneous threads (SMT)");
                                 char value[SETTINGS_VALUE];
 
-                                check("settings: a verb that two rows ask is one run", settings_same_verb(&settings_rows[battery], &settings_rows[charge]) &&
+                                check("settings: a verb that two rows ask is one run", settings_same_verb(&settings_rows[boost], &settings_rows[threads]) &&
                                           !settings_same_verb(&settings_rows[wifi], &settings_rows[bt]) &&
                                           settings_same_verb(&settings_rows[wifi], &settings_rows[wifi]));
                                 check("settings: the battery says its charge and state, and is not a row that is set",
@@ -7565,15 +7628,16 @@ static fn check_settings_groups(void)
                 const char address_to group;
         } placed[] = {
             {"Keyboard", "Input"}, {"On-screen keyboard", "Input"}, {"Key repeat delay (ms, or default)", "Input"},
-            {"Key repeat rate (per second, off or default)", "Input"}, {"Mouse sensitivity (percent, or default)", "Input"},
+            {"Key repeat", "Input"}, {"Key repeat rate (per second, or default)", "Input"}, {"Mouse sensitivity (percent, or default)", "Input"},
             {"Mouse acceleration", "Input"}, {"Smooth mouse wheel", "Input"}, {"Cursor size (percent, or default)", "Input"}, {"Cursor look", "Input"},
             {"Cursor style", "Input"}, {"Pointer squeeze (percent, or default)", "Input"},
             {"Shake the pointer to find it", "Input"}, {"Large pointer stays (ms, or default)", "Input"},
             {"Pointer squeezes on click", "Input"},
             {"Predict touch and pen", "Input"}, {"Show touch area", "Input"}, {"Left edge", "Input"}, {"Right edge", "Input"},
             {"Natural direction", "Scrolling"}, {"Scroll speed", "Scrolling"}, {"Momentum", "Scrolling"}, {"Rubber band", "Scrolling"},
-            {"Sticky keys", "Accessibility"}, {"Slow keys (ms, off or default)", "Accessibility"}, {"Bounce keys (ms, off or default)", "Accessibility"},
-            {"Mouse keys", "Accessibility"}, {"Dwell click (ms, off or default)", "Accessibility"},
+            {"Sticky keys", "Accessibility"}, {"Slow keys", "Accessibility"}, {"Slow keys delay (ms, or default)", "Accessibility"}, {"Bounce keys", "Accessibility"},
+            {"Bounce keys delay (ms, or default)", "Accessibility"},
+            {"Mouse keys", "Accessibility"}, {"Dwell click", "Accessibility"}, {"Dwell click delay (ms, or default)", "Accessibility"},
             {"Time zone", "Time"},
             {"Volume (percent, or default)", "Sound"}, {"Mute", "Sound"}, {"Output device (name, or default)", "Sound"}, {"Sound server", "Sound"},
             {"Allow recording", "Sound"}, {"Input device (name, or default)", "Sound"}, {"Input volume (percent, or default)", "Sound"}, {"Input mute", "Sound"},

@@ -9,7 +9,8 @@
                 ssh root on | off       root may log in, by key only
                 ssh port N | default    the tcp port [22]
                 ssh address ADDRESS | any       one address, or every one
-                ssh limit MINUTES | off | default   an on ends by itself [60]
+                ssh limit on | off      an on ends by itself, or never [on]
+                ssh limit minutes N | default   how long an on lasts [60]
                 ssh key add LABEL KEY   allow a public key, by a label
                 ssh key remove LABEL    and take it back; every session ends
                 ssh end                 end every session now
@@ -183,7 +184,8 @@ typedef struct
         p8 on;
         p8 root;
         p16 port;
-        p16 limit;            // minutes an on lasts; 0 for none
+        p8 limited;           // an on ends by itself, after limit minutes
+        p16 limit;            // minutes an on lasts while it is limited, kept while it is not
         p8 address[48];       // empty for every address; else one, as sshd -T writes it
         p8 boot[40];          // the boot a timed on was made in
         p64 until;            // the boot clock's second it ends at, 0 for none
@@ -193,7 +195,14 @@ static fn ssh_settings_standard(ssh_settings address_to settings)
 {
         memory_zero(settings, sizeof(address_to settings));
         settings->port = SSH_PORT;
+        settings->limited = true;
         settings->limit = SSH_LIMIT;
+}
+
+// The minutes an on lasts, 0 for none: the limit while it is on.
+static positive ssh_limit_minutes(const ssh_settings address_to settings)
+{
+        return settings->limited ? settings->limit : 0;
 }
 
 // A whole number of digits only, no more than five, from low to high.
@@ -386,12 +395,22 @@ static bool ssh_settings_parse(string_address text, positive length, ssh_setting
                 }
                 else if (word == 5 && !memory_compare(line, "limit", 5))
                 {
-                        if (rest == 9 && !memory_compare(line + 6, "off", 3))
-                                settings->limit = 0;
+                        //      limit on or limit off, and its minutes on a line of their own; limit N, which is what the file said
+                        //      before the limit was a switch and its minutes, is on at N.
+                        if (rest == 8 && !memory_compare(line + 6, "on", 2))
+                                settings->limited = true;
+                        else if (rest == 9 && !memory_compare(line + 6, "off", 3))
+                                settings->limited = false;
                         else if (!ssh_number(line + 6, rest - 6, 1, SSH_LIMIT_MOST, address_of value))
                                 return false;
                         else
-                                settings->limit = (p16)value;
+                                settings->limited = true, settings->limit = (p16)value;
+                }
+                else if (word == 7 && !memory_compare(line, "minutes", 7))
+                {
+                        if (!ssh_number(line + 8, rest - 8, 1, SSH_LIMIT_MOST, address_of value))
+                                return false;
+                        settings->limit = (p16)value;
                 }
                 else if (word == 7 && !memory_compare(line, "address", 7))
                 {
@@ -450,14 +469,9 @@ static positive ssh_settings_text(const ssh_settings address_to settings, p8 add
         string_append_bounded(into, (string_address)number, room);
         string_append_bounded(into, "\naddress ", room);
         string_append_bounded(into, settings->address[0] ? (string_address)settings->address : (string_address) "any", room);
-        string_append_bounded(into, "\nlimit ", room);
-        if (settings->limit)
-        {
-                number[positive_into_string(number, settings->limit)] = end;
-                string_append_bounded(into, (string_address)number, room);
-        }
-        else
-                string_append_bounded(into, "off", room);
+        string_append_bounded(into, settings->limited ? "\nlimit on\nminutes " : "\nlimit off\nminutes ", room);
+        number[positive_into_string(number, settings->limit ? settings->limit : SSH_LIMIT)] = end;
+        string_append_bounded(into, (string_address)number, room);
         string_append_bounded(into, "\n", room);
         if (settings->until && settings->boot[0])
         {
@@ -2849,10 +2863,9 @@ static fn ssh_say_state(const ssh_settings address_to settings)
         host_say(log, "  port %p\n", (positive)settings->port);
         host_say(log, "  address %s\n", settings->address[0] ? (string_address)settings->address : (string_address) "any");
         host_say(log, "  root %s\n", settings->root ? "on" : "off");
-        if (settings->limit)
-                host_say(log, "  limit %p minutes\n", (positive)settings->limit);
-        else
-                host_say(log, "  limit off\n");
+        //      The switch's line before its minutes: the window's rows read the first line that says limit and then limit minutes.
+        host_say(log, "  limit %s\n", settings->limited ? "on" : "off");
+        host_say(log, "  limit minutes %p\n", (positive)(settings->limit ? settings->limit : SSH_LIMIT));
         if (settings->on && settings->until)
         {
                 p64 now = system_clock_ns(HOST_CLOCK_BOOTTIME) / 1000000000ull;
@@ -2992,15 +3005,15 @@ static b32 ssh_on(ssh_settings address_to settings)
         settings->on = true;
         settings->until = 0;
         settings->boot[0] = end;
-        if (settings->limit)
+        if (ssh_limit_minutes(settings))
         {
                 ssh_boot(settings->boot, sizeof(settings->boot));
-                settings->until = system_clock_ns(HOST_CLOCK_BOOTTIME) / 1000000000ull + (p64)settings->limit * 60;
+                settings->until = system_clock_ns(HOST_CLOCK_BOOTTIME) / 1000000000ull + (p64)ssh_limit_minutes(settings) * 60;
         }
         return_if(ssh_settings_save(settings) < 0, host_refuse("ssh: %s could not be written\n", SSH_SETTINGS));
-        number[positive_into_string(number, settings->limit)] = end;
-        (void)string_join(line, sizeof(line), "on", settings->limit ? ", for " : ", with no time limit",
-                          settings->limit ? (string_address)number : (string_address) "", settings->limit ? " minutes" : "");
+        number[positive_into_string(number, ssh_limit_minutes(settings))] = end;
+        (void)string_join(line, sizeof(line), "on", ssh_limit_minutes(settings) ? ", for " : ", with no time limit",
+                          ssh_limit_minutes(settings) ? (string_address)number : (string_address) "", ssh_limit_minutes(settings) ? " minutes" : "");
         ssh_log_change((string_address)line);
         failed = ssh_apply(settings, settings->root ? "on: root may log in by a key of the list"
                                                     : "on: no account may log in until moonwater ssh root on");
@@ -3009,8 +3022,8 @@ static b32 ssh_on(ssh_settings address_to settings)
         if (ssh_host_fingerprint(fingerprint))
                 host_say(log, "  host key ed25519 %s: compare it with what the client says before it is trusted\n",
                          (string_address)fingerprint);
-        if (settings->limit)
-                host_say(log, "  off by itself in %p minutes, and at the next boot\n", (positive)settings->limit);
+        if (ssh_limit_minutes(settings))
+                host_say(log, "  off by itself in %p minutes, and at the next boot\n", ssh_limit_minutes(settings));
         return 0;
 }
 
@@ -3178,15 +3191,17 @@ static b32 ssh_dispatch(string_address address_to arguments, positive count)
                     {"root", 'r'}, {"port", 'p'}, {"address", 'a'}, {"limit", 'l'},
                 };
                 positive found = string_table_lookup(verb, setting_verbs);
+                //      ssh limit minutes N|default is the minutes an on lasts: one word more than the other settings take.
+                bool minutes_word = string_equals(verb, "limit") && count >= 4 && string_equals(arguments[3], "minutes");
 
                 if (found == array_count(setting_verbs))
                         return host_usage();
-                if (count == 3)
+                if (count == 3 || (minutes_word && count == 4))
                 {
                         ssh_say_state(address_of settings);
                         return 0;
                 }
-                if (count != 4)
+                if (count != (minutes_word ? 5 : 4))
                         return host_usage();
                 switch (setting_verbs[found].value)
                 {
@@ -3218,24 +3233,36 @@ static b32 ssh_dispatch(string_address address_to arguments, positive count)
                 case 'l':
                 {
                         positive minutes = SSH_LIMIT;
+                        string_address word = arguments[count - 1];
 
-                        if (string_equals(arguments[3], "off"))
-                                minutes = 0;
+                        if (minutes_word)
+                        {
+                                return_if(!string_equals(word, "default") && !ssh_number(word, string_length(word), 1, SSH_LIMIT_MOST, &minutes),
+                                          host_refuse("ssh limit minutes is 1 to %p, or default, not %s\n", (positive)SSH_LIMIT_MOST, word));
+                                settings.limit = (p16)minutes;
+                        }
+                        else if (string_equals(word, "on"))
+                                settings.limited = true;
+                        else if (string_equals(word, "off"))
+                                settings.limited = false;
                         else
-                                return_if(!string_equals(arguments[3], "default") &&
-                                              !ssh_number(arguments[3], string_length(arguments[3]), 1, SSH_LIMIT_MOST, &minutes),
-                                          host_refuse("ssh limit is 1 to %p minutes, off or default, not %s\n", (positive)SSH_LIMIT_MOST,
-                                                      arguments[3]));
-                        settings.limit = (p16)minutes;
+                        {
+                                //      A number alone is what the verb took before the limit was a switch and its minutes: minutes N, and on.
+                                return_if(!ssh_number(word, string_length(word), 1, SSH_LIMIT_MOST, &minutes),
+                                          host_refuse("ssh limit is on or off, not %s (its minutes are ssh limit minutes, 1 to %p or default)\n", word,
+                                                      (positive)SSH_LIMIT_MOST));
+                                settings.limit = (p16)minutes;
+                                settings.limited = true;
+                        }
                         //      A server on now ends as the new limit says, from now.
                         if (settings.on)
                         {
                                 settings.until = 0;
                                 settings.boot[0] = end;
-                                if (minutes)
+                                if (ssh_limit_minutes(&settings))
                                 {
                                         ssh_boot(settings.boot, sizeof(settings.boot));
-                                        settings.until = system_clock_ns(HOST_CLOCK_BOOTTIME) / 1000000000ull + (p64)minutes * 60;
+                                        settings.until = system_clock_ns(HOST_CLOCK_BOOTTIME) / 1000000000ull + (p64)ssh_limit_minutes(&settings) * 60;
                                 }
                         }
                         break;
@@ -3243,9 +3270,11 @@ static b32 ssh_dispatch(string_address address_to arguments, positive count)
                 }
         }
         return_if(ssh_settings_save(address_of settings) < 0, host_refuse("ssh: %s could not be written\n", SSH_SETTINGS));
-        (void)string_join(line, sizeof(line), verb, " ", arguments[3]);
+        //      Only ssh limit minutes N takes a word more than a setting's one, and the log and the answer say it whole.
+        (void)string_join(line, sizeof(line), verb, " ", count == 5 ? "minutes " : "", arguments[count - 1]);
         ssh_log_change((string_address)line);
-        (void)string_join(line, sizeof(line), verb, " ", arguments[3], settings.on ? ": the server is started again with it" : "");
+        (void)string_join(line, sizeof(line), verb, " ", count == 5 ? "minutes " : "", arguments[count - 1],
+                          settings.on ? ": the server is started again with it" : "");
         if (!settings.on)
         {
                 host_say(log, host_label "ssh %s\n", (string_address)line);

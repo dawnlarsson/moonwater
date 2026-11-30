@@ -42,6 +42,7 @@
 # machine-made 2026-11-25 (the glass opacity), not yet read by a person: =Glass opacity (percent, or default)
 # machine-made 2026-11-25 (the desktop's menu and the Scenes' brush), not yet read by a person: wallpaper_change
 # machine-made 2026-11-25 (a curated wallpaper's fetch on its card), not yet read by a person: wallpaper_got wallpaper_lost wallpaper_lost_busy wallpaper_lost_digest wallpaper_retry wallpaper_unsynced
+# machine-made 2026-11-30 (the timed switches of Settings, each now a switch and its number), not yet read by a person: =Slow keys =Slow keys delay (ms, or default) =Bounce keys =Bounce keys delay (ms, or default) =Dwell click =Dwell click delay (ms, or default) =Key repeat =Key repeat rate (per second, or default) =Taskbar moon spin =Taskbar moon turn time (seconds a turn, or default) =Charge limit =Charge limit level (percent, or default) =Time limit =Time limit duration (minutes, or default) =A held key types again and again =How many times a second a held key repeats
 @language fa
 @name فارسی
 @translated machine
@@ -665,6 +666,7 @@ wallpaper_unsynced	da83	تصاویر زمینه برگزیده دریافت نش
 =24h	f841	24h
 =A circle under each finger on a touch screen	1bd7	دایره‌ای زیر هر انگشت روی صفحه لمسی
 =A finger or pen is followed a frame ahead, so it lags less	c7a3	انگشت یا قلم یک فریم جلوتر دنبال می‌شود تا کمتر عقب بماند
+=A held key types again and again	b300	کلید نگه‌داشته‌شده بارها و بارها تایپ می‌کند
 =A key pressed again too soon after it is let go types once	8a76	کلیدی که خیلی زود پس از رها شدن دوباره فشرده شود یک بار تایپ می‌کند
 =A key types only after it is held this long	c4b2	کلید فقط پس از این مدت نگه داشتن تایپ می‌کند
 =A quick shake makes the pointer large for a moment	4d81	یک تکان سریع نشانگر را لحظه‌ای بزرگ می‌کند
@@ -691,14 +693,16 @@ wallpaper_unsynced	da83	تصاویر زمینه برگزیده دریافت نش
 =Bluetooth	14bd	Bluetooth
 =Boost	a6cc	Boost
 =Boot	38f5	بوت
-=Bounce keys (ms, off or default)	a3cb	کلیدهای جهشی (ms، off یا default)
+=Bounce keys	e6b7	کلیدهای جهشی
+=Bounce keys delay (ms, or default)	f64b	تأخیر کلیدهای جهشی (ms یا default)
 =Bowl tier	7b7f	سطح bowl
 =Brightness	324a	روشنایی
 =Build	7543	ساخت
 =Canvas	5091	Canvas
 =Caret blink speed	4085	سرعت چشمک‌زدن مکان‌نما
 =Caret thickness	1e9a	ضخامت مکان‌نما
-=Charge limit (20 to 100, or off)	c92d	حد شارژ (20 تا 100 یا off)
+=Charge limit	28be	حد شارژ
+=Charge limit level (percent, or default)	efb8	سطح حد شارژ (درصد یا default)
 =Choose each Scene's wallpaper on the desktop	25bd	پس‌زمینهٔ هر صحنه را روی میز کار انتخاب کنید
 =Clipboard	99b1	کلیپ‌بورد
 =Clipboard history (copies kept)	7423	تاریخچه کلیپ‌بورد (کپی‌های نگه‌داشته‌شده)
@@ -716,7 +720,8 @@ wallpaper_unsynced	da83	تصاویر زمینه برگزیده دریافت نش
 =Display	d9b5	نمایشگر
 =Double-click time (ms, or default)	9af1	زمان دوبار کلیک (ms یا default)
 =Drag lists with the mouse	4ee2	کشیدن فهرست‌ها با ماوس
-=Dwell click (ms, off or default)	de27	کلیک با مکث (ms، off یا default)
+=Dwell click	c99b	کلیک با مکث
+=Dwell click delay (ms, or default)	1677	تأخیر کلیک با مکث (ms یا default)
 =Edge swipes	7aaf	کشیدن از لبه‌ها
 =Editor	bf98	ویرایشگر
 =End every session	12e1	پایان همه نشست‌ها
@@ -734,7 +739,7 @@ wallpaper_unsynced	da83	تصاویر زمینه برگزیده دریافت نش
 =How fast the pointer follows the mouse	0a45	سرعت دنبال کردن ماوس توسط نشانگر
 =How long it stays large after a shake	82a0	پس از تکان چه مدت بزرگ بماند
 =How long to hold a finger to right-click	b301	انگشت را چه مدت نگه دارید تا کلیک راست شود
-=How many times a second a held key repeats, or off	e430	چند بار در ثانیه کلید نگه‌داشته تکرار شود، یا خاموش
+=How many times a second a held key repeats	acd0	چند بار در ثانیه کلید نگه‌داشته تکرار شود
 =How much it shrinks while held	e457	هنگام نگه داشتن چقدر کوچک شود
 =How much shaking makes the pointer grow	b625	چقدر تکان نشانگر را بزرگ می‌کند
 =How quickly the two clicks must come	24ce	دو کلیک باید چقدر سریع پشت هم بیایند
@@ -751,8 +756,9 @@ wallpaper_unsynced	da83	تصاویر زمینه برگزیده دریافت نش
 =Keep the lowest-delay sample	d8b9	نگه‌داشتن نمونه با کمترین تأخیر
 =Keepalive (seconds, or default)	0cc5	زنده نگه‌داشتن اتصال (ثانیه یا default)
 =Kernel log	e57a	گزارش هسته
+=Key repeat	955b	تکرار کلید
 =Key repeat delay (ms, or default)	4eb7	تأخیر تکرار کلید (ms یا default)
-=Key repeat rate (per second, off or default)	1e94	نرخ تکرار کلید (در ثانیه، off یا default)
+=Key repeat rate (per second, or default)	2f59	نرخ تکرار کلید (در ثانیه یا default)
 =Keyboard	a714	صفحه‌کلید
 =LAN announce (mDNS)	02ac	اعلام در شبکه محلی (mDNS)
 =LAN listen (mDNS)	c944	شنیدن در شبکه محلی (mDNS)
@@ -841,7 +847,8 @@ wallpaper_unsynced	da83	تصاویر زمینه برگزیده دریافت نش
 =Show touch area	9ca8	نمایش ناحیه لمس
 =Side taskbar text faces	d115	جهت متن نوار وظیفه کناری
 =Simultaneous threads (SMT)	e836	رشته‌های هم‌زمان (SMT)
-=Slow keys (ms, off or default)	8f8e	کلیدهای کند (ms، off یا default)
+=Slow keys	5a2c	کلیدهای کند
+=Slow keys delay (ms, or default)	5102	تأخیر کلیدهای کند (ms یا default)
 =Smooth mouse wheel	0dab	چرخ ماوس نرم
 =Software	f4b0	نرم‌افزار
 =Sound	9a34	صدا
@@ -861,7 +868,8 @@ wallpaper_unsynced	da83	تصاویر زمینه برگزیده دریافت نش
 =Taskbar microphone place	76d8	جای میکروفون در نوار وظیفه
 =Taskbar moon look	a24d	نمای ماه در نوار وظیفه
 =Taskbar moon place	6f19	جای ماه در نوار وظیفه
-=Taskbar moon spin (seconds a turn, off or default)	a763	چرخش ماه در نوار وظیفه (ثانیه برای هر دور، خاموش یا پیش‌فرض)
+=Taskbar moon spin	d616	چرخش ماه در نوار وظیفه
+=Taskbar moon turn time (seconds a turn, or default)	373e	مدت هر دور چرخش ماه در نوار وظیفه (ثانیه برای هر دور یا پیش‌فرض)
 =Taskbar newest task side	b5a9	سوی جدیدترین وظیفه در نوار وظیفه
 =Taskbar notices place	a793	جای اعلان‌ها در نوار وظیفه
 =Taskbar order	ccfd	ترتیب نوار وظیفه
@@ -893,7 +901,8 @@ wallpaper_unsynced	da83	تصاویر زمینه برگزیده دریافت نش
 =Theme	7c92	تم
 =This machine	3790	این رایانه
 =Time	e404	زمان
-=Time limit (minutes, or off)	d2cf	محدودیت زمان (دقیقه، یا off)
+=Time limit	d64f	محدودیت زمان
+=Time limit duration (minutes, or default)	e08d	مدت محدودیت زمان (دقیقه یا default)
 =Time server (auto for the pool)	67e5	سرور زمان (auto برای مجموعه)
 =Time zone	741a	منطقه زمانی
 =Touch	fb78	لمس

@@ -1682,18 +1682,26 @@ static void compositor_access_aid_set(unsigned int on, positive slow_ns, positiv
         __atomic_store_n(&compositor_access_gate, (on & ACCESS_KEYED) != 0 ? 1u : 0u, __ATOMIC_RELEASE);
 }
 
-// The Accessibility rows read (session.c's COMPOSITOR_SET_ACCESS): a switch's value is 0 for on, a time's is its ms or 0 for off.
+// The Accessibility rows read (session.c's COMPOSITOR_SET_ACCESS): a switch's value is 0 for on, and a timed aid (slow keys, bounce keys,
+// dwell click) is its switch on and its time in ms, which is the time row's standard when none is kept. A switch file that still holds the
+// number it held before each aid was a switch and a time is none of the switch's words, which is its standard, off.
 static void compositor_access_settings_read(void)
 {
-        long sticky = 1, slow = 0, bounce = 0, mouse = 1, dwell = 0;
+        long sticky = 1, slow = 1, slow_ms = 0, bounce = 1, bounce_ms = 0, mouse = 1, dwell = 1, dwell_ms = 0;
+        positive slow_ns, bounce_ns, dwell_ns;
 
         compositor_setting_num(SETTING_ACCESS_STICKY_PATH, &sticky);
         compositor_setting_num(SETTING_ACCESS_SLOW_PATH, &slow);
+        compositor_setting_num(SETTING_ACCESS_SLOW_MS_PATH, &slow_ms);
         compositor_setting_num(SETTING_ACCESS_BOUNCE_PATH, &bounce);
+        compositor_setting_num(SETTING_ACCESS_BOUNCE_MS_PATH, &bounce_ms);
         compositor_setting_num(SETTING_ACCESS_MOUSEKEYS_PATH, &mouse);
         compositor_setting_num(SETTING_ACCESS_DWELL_PATH, &dwell);
-        compositor_access_aid_set((sticky == 0 ? ACCESS_STICKY : 0u) | (slow > 0 ? ACCESS_SLOW : 0u) | (bounce > 0 ? ACCESS_BOUNCE : 0u) |
-                                      (mouse == 0 ? ACCESS_MOUSE : 0u) | (dwell > 0 ? ACCESS_DWELL : 0u),
-                                  slow > 0 ? (positive)slow * 1000000ull : 0, bounce > 0 ? (positive)bounce * 1000000ull : 0,
-                                  dwell > 0 ? (positive)dwell * 1000000ull : 0);
+        compositor_setting_num(SETTING_ACCESS_DWELL_MS_PATH, &dwell_ms);
+        slow_ns = slow == 0 && slow_ms > 0 ? (positive)slow_ms * 1000000ull : 0;
+        bounce_ns = bounce == 0 && bounce_ms > 0 ? (positive)bounce_ms * 1000000ull : 0;
+        dwell_ns = dwell == 0 && dwell_ms > 0 ? (positive)dwell_ms * 1000000ull : 0;
+        compositor_access_aid_set((sticky == 0 ? ACCESS_STICKY : 0u) | (slow_ns ? ACCESS_SLOW : 0u) | (bounce_ns ? ACCESS_BOUNCE : 0u) |
+                                      (mouse == 0 ? ACCESS_MOUSE : 0u) | (dwell_ns ? ACCESS_DWELL : 0u),
+                                  slow_ns, bounce_ns, dwell_ns);
 }

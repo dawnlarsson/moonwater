@@ -41,6 +41,7 @@
 # machine-made 2026-11-25 (the glass opacity), not yet read by a person: =Glass opacity (percent, or default)
 # machine-made 2026-11-25 (the desktop's menu and the Scenes' brush), not yet read by a person: wallpaper_change
 # machine-made 2026-11-25 (a curated wallpaper's fetch on its card), not yet read by a person: wallpaper_got wallpaper_lost wallpaper_lost_busy wallpaper_lost_digest wallpaper_retry wallpaper_unsynced
+# machine-made 2026-11-30 (the timed switches of Settings, each now a switch and its number), not yet read by a person: =Slow keys =Slow keys delay (ms, or default) =Bounce keys =Bounce keys delay (ms, or default) =Dwell click =Dwell click delay (ms, or default) =Key repeat =Key repeat rate (per second, or default) =Taskbar moon spin =Taskbar moon turn time (seconds a turn, or default) =Charge limit =Charge limit level (percent, or default) =Time limit =Time limit duration (minutes, or default) =A held key types again and again =How many times a second a held key repeats
 @language ru
 @name Русский
 @translated machine
@@ -664,6 +665,7 @@ wallpaper_unsynced	da83	Не удалось загрузить подборку 
 =24h	f841	24h
 =A circle under each finger on a touch screen	1bd7	Круг под каждым пальцем на сенсорном экране
 =A finger or pen is followed a frame ahead, so it lags less	c7a3	Палец или перо отслеживаются на кадр вперёд и меньше отстают
+=A held key types again and again	b300	Удерживаемая клавиша печатает снова и снова
 =A key pressed again too soon after it is let go types once	8a76	Клавиша, нажатая снова слишком скоро после отпускания, печатает один раз
 =A key types only after it is held this long	c4b2	Клавиша печатает, только если её держать столько времени
 =A quick shake makes the pointer large for a moment	4d81	Быстрое встряхивание ненадолго увеличивает указатель
@@ -690,14 +692,16 @@ wallpaper_unsynced	da83	Не удалось загрузить подборку 
 =Bluetooth	14bd	Bluetooth
 =Boost	a6cc	Boost
 =Boot	38f5	Загрузка
-=Bounce keys (ms, off or default)	a3cb	Отскок клавиш (мс, off или default)
+=Bounce keys	e6b7	Отскок клавиш
+=Bounce keys delay (ms, or default)	f64b	Задержка отскока клавиш (мс или default)
 =Bowl tier	7b7f	Уровень bowl
 =Brightness	324a	Яркость
 =Build	7543	Сборка
 =Canvas	5091	Canvas
 =Caret blink speed	4085	Скорость мигания текстового курсора
 =Caret thickness	1e9a	Толщина текстового курсора
-=Charge limit (20 to 100, or off)	c92d	Предел зарядки (от 20 до 100 или off)
+=Charge limit	28be	Предел зарядки
+=Charge limit level (percent, or default)	efb8	Уровень предела зарядки (проценты или default)
 =Choose each Scene's wallpaper on the desktop	25bd	Выберите обои каждой сцены на рабочем столе
 =Clipboard	99b1	Буфер обмена
 =Clipboard history (copies kept)	7423	История буфера обмена (хранимых копий)
@@ -715,7 +719,8 @@ wallpaper_unsynced	da83	Не удалось загрузить подборку 
 =Display	d9b5	Экран
 =Double-click time (ms, or default)	9af1	Время двойного щелчка (мс или default)
 =Drag lists with the mouse	4ee2	Перетаскивать списки мышью
-=Dwell click (ms, off or default)	de27	Щелчок при задержке (мс, off или default)
+=Dwell click	c99b	Щелчок при задержке
+=Dwell click delay (ms, or default)	1677	Время задержки щелчка (мс или default)
 =Edge swipes	7aaf	Жесты от края
 =Editor	bf98	Редактор
 =End every session	12e1	Завершить все сеансы
@@ -733,7 +738,7 @@ wallpaper_unsynced	da83	Не удалось загрузить подборку 
 =How fast the pointer follows the mouse	0a45	Как быстро указатель следует за мышью
 =How long it stays large after a shake	82a0	Сколько он остаётся крупным после встряхивания
 =How long to hold a finger to right-click	b301	Сколько держать палец для правого щелчка
-=How many times a second a held key repeats, or off	e430	Сколько раз в секунду повторяется удерживаемая клавиша, или выкл.
+=How many times a second a held key repeats	acd0	Сколько раз в секунду повторяется удерживаемая клавиша
 =How much it shrinks while held	e457	Насколько он сжимается при нажатии
 =How much shaking makes the pointer grow	b625	Сколько нужно трясти, чтобы указатель вырос
 =How quickly the two clicks must come	24ce	Как быстро должны следовать два щелчка
@@ -750,8 +755,9 @@ wallpaper_unsynced	da83	Не удалось загрузить подборку 
 =Keep the lowest-delay sample	d8b9	Оставлять замер с наименьшей задержкой
 =Keepalive (seconds, or default)	0cc5	Keepalive (секунды или default)
 =Kernel log	e57a	Журнал ядра
+=Key repeat	955b	Повтор клавиш
 =Key repeat delay (ms, or default)	4eb7	Задержка повтора клавиш (мс или default)
-=Key repeat rate (per second, off or default)	1e94	Скорость повтора клавиш (в секунду, off или default)
+=Key repeat rate (per second, or default)	2f59	Скорость повтора клавиш (в секунду или default)
 =Keyboard	a714	Клавиатура
 =LAN announce (mDNS)	02ac	Объявление в LAN (mDNS)
 =LAN listen (mDNS)	c944	Прослушивание LAN (mDNS)
@@ -840,7 +846,8 @@ wallpaper_unsynced	da83	Не удалось загрузить подборку 
 =Show touch area	9ca8	Показывать область касания
 =Side taskbar text faces	d115	Направление текста боковой панели
 =Simultaneous threads (SMT)	e836	Одновременные потоки (SMT)
-=Slow keys (ms, off or default)	8f8e	Медленные клавиши (мс, off или default)
+=Slow keys	5a2c	Медленные клавиши
+=Slow keys delay (ms, or default)	5102	Задержка медленных клавиш (мс или default)
 =Smooth mouse wheel	0dab	Плавное колесо мыши
 =Software	f4b0	Программы
 =Sound	9a34	Звук
@@ -860,7 +867,8 @@ wallpaper_unsynced	da83	Не удалось загрузить подборку 
 =Taskbar microphone place	76d8	Место микрофона на панели задач
 =Taskbar moon look	a24d	Вид луны на панели задач
 =Taskbar moon place	6f19	Место луны на панели задач
-=Taskbar moon spin (seconds a turn, off or default)	a763	Вращение луны на панели задач (секунд на оборот, выкл. или по умолчанию)
+=Taskbar moon spin	d616	Вращение луны на панели задач
+=Taskbar moon turn time (seconds a turn, or default)	373e	Время одного оборота луны на панели задач (секунд на оборот или по умолчанию)
 =Taskbar newest task side	b5a9	Сторона новейшей задачи на панели задач
 =Taskbar notices place	a793	Место уведомлений на панели задач
 =Taskbar order	ccfd	Порядок на панели задач
@@ -892,7 +900,8 @@ wallpaper_unsynced	da83	Не удалось загрузить подборку 
 =Theme	7c92	Тема
 =This machine	3790	Этот компьютер
 =Time	e404	Время
-=Time limit (minutes, or off)	d2cf	Ограничение времени (минуты или off)
+=Time limit	d64f	Ограничение времени
+=Time limit duration (minutes, or default)	e08d	Длительность ограничения времени (минуты или default)
 =Time server (auto for the pool)	67e5	Сервер времени (auto для пула)
 =Time zone	741a	Часовой пояс
 =Touch	fb78	Касание
