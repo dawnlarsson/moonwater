@@ -505,13 +505,18 @@ static string_address link_state_dir(void)
                               "/Library/Application Support/moonwater",
                               LINK_STATE_ROOM);
         {
-                bipolar made = system_make_directory_exact_at(
+                //      A plain mkdir, then the directory looked at through a
+                //      descriptor either way, and set to 0700 when it is
+                //      anything else: system_make_directory_exact_at sets the
+                //      mode with fchmodat2, which Darwin has not, so on a Mac
+                //      with no directory yet it made none and every file of
+                //      the link was nowhere (an empty path).
+                bipolar made = system_make_directory_at(
                     AT_FDCWD, (string_address)link_dir_text, 0700);
                 file_facts facts;
 
-                if (made < 0)
                 {
-                        bipolar dirfd = made == -EEXIST
+                        bipolar dirfd = made == 0 || made == -EEXIST
                                             ? system_open_at(AT_FDCWD,
                                                              (string_address)link_dir_text,
                                                              FILE_READ | O_DIRECTORY |
