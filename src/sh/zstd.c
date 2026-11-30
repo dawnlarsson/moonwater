@@ -1987,13 +1987,7 @@ static fn zstd_par_job(address_any context, positive index, parallel_output addr
 #define ZSTD_PAR_QUEUE 256
 #define ZSTD_PAR_SPIN 0
 
-#if X64
-#define ZSTD_PAUSE() __asm__ volatile("pause" ::: "memory")
-#elif ARM64
-#define ZSTD_PAUSE() __asm__ volatile("yield" ::: "memory")
-#else
-#define ZSTD_PAUSE() __asm__ volatile("" ::: "memory")
-#endif
+#include "zstd.asm.c"
 
 typedef struct
 {
