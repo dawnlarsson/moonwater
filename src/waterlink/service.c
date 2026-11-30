@@ -150,6 +150,7 @@ extern int link_darwin_mounts(struct link_darwin_mount *into, int bytes, int mod
 #define LINK_PEERS_LOCK link_state_path(LINK_LEAF_PEERS_LOCK)
 #define LINK_STATE_PATH link_state_path(LINK_LEAF_STATE)
 #define LINK_STAMPS_PATH link_state_path(LINK_LEAF_STAMPS)
+#define LINK_PUBLIC_PATH link_state_path(LINK_LEAF_PUBLIC)
 #define LINK_HOME_DIR link_run_home()
 #define LINK_EXECUTABLE link_executable()
 //      Whose the private files must be: the user's, who runs the link here.
@@ -174,6 +175,7 @@ extern unsigned int geteuid(void);
 #define LINK_PEERS_LOCK HOST_STATE "/link.peers.lock"
 #define LINK_STATE_PATH HOST_STATE "/link.state"
 #define LINK_STAMPS_PATH "/root/link.stamps"
+#define LINK_PUBLIC_PATH "/root/link.public"
 #define LINK_HOME_DIR "/root"
 #define LINK_EXECUTABLE "/proc/self/exe"
 //      Whose the private files must be: root's, who runs the link.
@@ -251,6 +253,9 @@ static p64 link_keepalive = 10000000ull;
 #define LINK_KEY_CAST_SOUND 14
 #define LINK_KEY_CAST_MIC 15
 #define LINK_KEY_CAST_SPEAKERS 16
+//      Either end to the other, durable: 'P', the sender's public address (16
+//      bytes) and its link port, big endian, said only with link public on.
+#define LINK_KEY_PUBLIC 17
 #define LINK_HWID_BYTES 16
 #define LINK_NAME_SAY 'M'
 #define LINK_NAMES_MOST 8 // names one session may change its record by: a peer can rename itself, and a file is written for each
@@ -418,7 +423,7 @@ static const string_address link_words[] = {
     "on",   "off",   "key",   "serve", "port", "pair", "add",  "remove",
     "purge", "allow", "deny",  "group", "leave", "push", "pull", "log",  "shell",
     "run",  "help",  "transport", "modem", "cancel", "doctor", "paths", "pad", "allow-all", "deny-all",
-    "bluetooth",
+    "bluetooth", "public",
     //  The network's, which were the link's once: `link discovery` is
     //  `network discovery` now, and neither word is a machine's to take.
     "discovery", "network",
@@ -860,9 +865,20 @@ struct link_place {
         reader of places passes them over. */
 #define LINK_PLACE_ROUTE 0x5254
 
+/*      A machine's public address, as it said it (link public, below), is kept
+        the same way: beside its places, marked where a place has zero, and no
+        place itself: it is the public route's alone. */
+#define LINK_PLACE_PUBLIC 0x5055
+
 static p8 link_place_is_route(const struct link_place address_to place)
 {
         return place->reserved == LINK_PLACE_ROUTE;
+}
+
+//      A record of the file's that is no place: a route record or a public one.
+static p8 link_place_apart(const struct link_place address_to place)
+{
+        return place->reserved != 0;
 }
 
 _Static_assert(sizeof(struct link_place) == 56,
@@ -905,7 +921,7 @@ static fn link_places_load(link_places address_to places)
                 return;
         places->count = got / sizeof(struct link_place);
         for (positive at = 0; at < places->count; at++)
-                if (places->place[at].reserved == 0x5254 || link_port_listens(places->place[at].port))
+                if (places->place[at].reserved || link_port_listens(places->place[at].port))
                         places->place[kept++] = places->place[at];
         memory_zero(places->place + kept, (places->count - kept) * sizeof(struct link_place));
         places->count = kept;
@@ -937,8 +953,8 @@ static positive link_places_oldest(link_places address_to places)
 
         for (positive look = 0; look < places->count; look++)
                 if (oldest == places->count ||
-                    link_place_is_route(places->place + oldest) > link_place_is_route(places->place + look) ||
-                    (link_place_is_route(places->place + oldest) == link_place_is_route(places->place + look) &&
+                    link_place_apart(places->place + oldest) > link_place_apart(places->place + look) ||
+                    (link_place_apart(places->place + oldest) == link_place_apart(places->place + look) &&
                      places->place[look].seen < places->place[oldest].seen))
                         oldest = look;
         return oldest;
@@ -974,7 +990,7 @@ static fn link_place_learn(p8 address_to key, p8 address_to address, p16 port)
                 return;
         link_places_load(address_of places);
         for (at = 0; at < places.count; at++)
-                if (!link_place_is_route(places.place + at) &&
+                if (!link_place_apart(places.place + at) &&
                     crypto_same(places.place[at].key, key, 32) &&
                     link_place_same(places.place[at].address, places.place[at].port,
                                     address, port))
@@ -986,14 +1002,14 @@ static fn link_place_learn(p8 address_to key, p8 address_to address, p16 port)
         else
         {
                 for (positive look = 0; look < places.count; look++)
-                        if (!link_place_is_route(places.place + look) &&
+                        if (!link_place_apart(places.place + look) &&
                             crypto_same(places.place[look].key, key, 32))
                                 mine++;
                 if (mine >= LINK_PLACES_KEPT)
                 {
                         oldest = places.count;
                         for (positive look = 0; look < places.count; look++)
-                                if (!link_place_is_route(places.place + look) &&
+                                if (!link_place_apart(places.place + look) &&
                                     crypto_same(places.place[look].key, key, 32) &&
                                     (oldest == places.count ||
                                      places.place[look].seen < places.place[oldest].seen))
@@ -1064,7 +1080,7 @@ static positive link_places_for(p8 address_to key, p8 address_to first,
                 {
                         struct link_place address_to kept = places.place + at;
 
-                        if (link_place_is_route(kept) ||
+                        if (link_place_apart(kept) ||
                             !crypto_same(kept->key, key, 32) ||
                             link_place_known(into, count, kept))
                                 continue;
@@ -1597,6 +1613,78 @@ static p8 link_places_route(const struct link_place address_to places, positive 
         return LINK_ROUTE_ADDRESS;
 }
 
+/*
+        The public route: a machine's public address, the last way tried. OFF
+        unless moonwater link public on (LINK_PUBLIC_PATH holds "on"; no file
+        is off), because it is two things at once: this machine tells each
+        machine it links with its own public address (what discovery found,
+        src/net/discovery.c), which only helps when its link port is open to
+        the internet there (a port forward, or a NAT that keeps the port), and
+        it dials the public address a machine told it when nothing nearer
+        answered. Nothing here opens a port: the switch says the person has.
+        What a machine told is kept in link.places, one public record a
+        machine (LINK_PLACE_PUBLIC), whatever this machine's switch says, and
+        dialled only while it is on.
+*/
+static p8 link_public_on(void)
+{
+        p8 word[8];
+
+        host_read_word(LINK_PUBLIC_PATH, word, sizeof word);
+        return string_equals((string_address)word, "on");
+}
+
+//      The public places a machine told this one: into, how many.
+static positive link_public_places(const p8 address_to key, struct link_place address_to into, positive room)
+{
+        link_places places;
+        positive count = 0;
+
+        link_places_load(address_of places);
+        for (positive at = 0; at < places.count && count < room; at++)
+                if (places.place[at].reserved == LINK_PLACE_PUBLIC &&
+                    crypto_same(places.place[at].key, (p8 address_to)key, 32))
+                {
+                        into[count] = places.place[at];
+                        into[count++].reserved = 0;
+                }
+        crypto_forget(address_of places, sizeof places);
+        return count;
+}
+
+//      A machine's public address as it said it, in the place of the one it said before.
+static fn link_public_keep(const p8 address_to key, const p8 address_to address, p16 port)
+{
+        link_places places;
+        positive at;
+
+        link_places_load(address_of places);
+        for (at = 0; at < places.count; at++)
+                if (places.place[at].reserved == LINK_PLACE_PUBLIC &&
+                    crypto_same(places.place[at].key, (p8 address_to)key, 32))
+                        break;
+        if (at < places.count && link_place_same(places.place[at].address, places.place[at].port,
+                                                 address, port))
+        {
+                crypto_forget(address_of places, sizeof places);
+                return;
+        }
+        if (at == places.count)
+        {
+                if (places.count == LINK_PLACES_MAX)
+                        (void)link_places_drop(address_of places, link_places_oldest(address_of places));
+                at = places.count++;
+        }
+        memory_zero(places.place + at, sizeof(struct link_place));
+        memory_copy(places.place[at].key, key, 32);
+        memory_copy(places.place[at].address, address, 16);
+        places.place[at].port = port;
+        places.place[at].reserved = LINK_PLACE_PUBLIC;
+        places.place[at].seen = (p32)(system_clock_ns(0) / 1000000000ull);
+        (void)link_places_save(address_of places);
+        crypto_forget(address_of places, sizeof places);
+}
+
 /*      A relay's stand-in for the place of a machine reached through it
         (Relay, below): in 0100::/64, the discard prefix, so it is sent
         nowhere by anything that does not know it, and never kept as a
@@ -1693,6 +1781,7 @@ struct link_session {
         p64 rx_bytes;
         p8 hwid_sent;
         p8 hwid_heard;
+        p8 public_said; // this machine's public address was told on it, or there was none to tell
         struct waterlink_link address_to link;
 
         //      The streams, and the command behind them at the machine.
@@ -2124,7 +2213,7 @@ static p8 link_path_in_rules(string_address path)
         LINK_PEERS_LOCK, HOST_MACHINE_SCRIPT, LINK_MODEM_PATH,                \
         LINK_MODEM_SEQ_PATH, LINK_MODEM_RX_PATH, LINK_MODEM_ZIP_PATH,         \
         LINK_MODEM_STREAMS_PATH, LINK_PLACES_PATH, LINK_SWITCH_PATH,          \
-        LINK_PORT_PATH, LINK_TRANSPORT_PATH
+        LINK_PORT_PATH, LINK_TRANSPORT_PATH, LINK_PUBLIC_PATH
 
 static p8 link_facts_is_own(const file_facts address_to target)
 {
@@ -4845,6 +4934,60 @@ static fn link_hwid_set_block(const p8 key[32], p8 blocked)
                 link_hwids_save(entries, count);
 }
 
+/*      This machine's public address to the machine at the other end, once a
+        session, with link public on: what discovery last found (the STUN
+        mapping, or the HTTPS trace), at the link port. Test only:
+        WATERLINK_PUBLIC_ADDRESS (HOST:PORT) stands for what discovery found,
+        so a test on loopback has one; nothing on a machine sets it. */
+static fn link_public_post(struct link_session address_to s)
+{
+        p8 said[16 + 2];
+        p8 address[16];
+        p16 port = link_port();
+        string_address stand_in = file_environment((string_address) "WATERLINK_PUBLIC_ADDRESS");
+        p8 known = false;
+
+        s->public_said = true;
+        if (!link_public_on())
+                return;
+        if (stand_in && stand_in[0])
+                known = link_parse_place(stand_in, address, address_of port);
+        else
+        {
+                discovery_found found;
+
+                discovery_found_read(address_of found);
+                if (found.answered & 1)
+                {
+                        memory_copy(address, found.mapped[0], 16);
+                        known = true;
+                }
+                else if (found.https == DISCOVERY_HTTPS_ANSWERED)
+                {
+                        memory_copy(address, found.trace, 16);
+                        known = true;
+                }
+        }
+        if (!known || !link_address_unicast(address))
+                return;
+        memory_copy(said, address, 16);
+        network_store_16(said + 16, port);
+        (void)link_post(s, LINK_KEY_PUBLIC, WATERLINK_FRAME_DURABLE, 'P', said, sizeof said);
+}
+
+//      A machine's public address, as it told it on its session: kept.
+static fn link_public_heard(struct link_session address_to s, p8 address_to payload, positive length)
+{
+        p16 port;
+
+        if (length != 19 || payload[0] != 'P')
+                return;
+        port = network_load_16(payload + 17);
+        if (!port || !link_address_unicast(payload + 1) || link_address_relayed(payload + 1))
+                return;
+        link_public_keep(s->peer, payload + 1, port);
+}
+
 static fn link_hwid_post(struct link_session address_to s)
 {
         p8 hwid[LINK_HWID_BYTES];
@@ -5042,6 +5185,9 @@ static p8 link_hear(address_any context, struct waterlink_frame address_to head,
         case LINK_KEY_HWID:
                 link_hwid_heard(s, payload, length);
                 break;
+        case LINK_KEY_PUBLIC:
+                link_public_heard(s, payload, length);
+                break;
         case LINK_KEY_SIGNAL:
                 if (length == 2 && payload[0] == 'K' && s->pid > 0 &&
                     !s->exited &&
@@ -5188,6 +5334,8 @@ static p8 link_keep_rekey;                             // ... and it is a rekey
 static struct link_place link_keep_places[LINK_PLACES_PER_PEER];
 #define LINK_KEEP_RELAYS 4
 static struct link_place link_keep_relays[LINK_KEEP_RELAYS];
+static struct link_place link_keep_public[2];
+static positive link_keep_public_count;
 static positive link_keep_place_count;
 static positive link_keep_direct;
 static p8 link_keep_route;
@@ -6283,6 +6431,8 @@ static p64 link_sessions_turn(p64 now)
                         link_name_post(s);
                 if (s->now.live && !s->hwid_sent)
                         link_hwid_post(s);
+                if (s->now.live && !s->public_said)
+                        link_public_post(s);
                 if (s->now.live)
                 {
                         link_session_flush(s, now);
@@ -7590,6 +7740,9 @@ static fn link_keep_made(p64 now)
                 p8 kind = link_places_route(link_keep_places, link_keep_direct,
                                             link_keep_dial->address, link_keep_dial->port);
 
+                if (link_keep_route == LINK_ROUTE_PUBLIC && kind == LINK_ROUTE_ADDRESS)
+                        kind = LINK_ROUTE_PUBLIC;
+
                 //      Whichever place answered is the record's from now on;
                 //      a relay's stand-in is no place.
                 if (kind == LINK_ROUTE_ADDRESS)
@@ -7674,9 +7827,14 @@ static p8 link_keep_next_route(struct link_session address_to s, p64 now)
         if (link_relay_fan_fill(s->peer, link_keep_relays, LINK_KEEP_RELAYS))
                 have |= (p8)(1u << LINK_ROUTE_RELAY);
         empty |= (p8)(1u << LINK_ROUTE_RELAY);
+        link_keep_public_count = link_public_places(s->peer, link_keep_public, array_count(link_keep_public));
+        if (link_keep_public_count && link_public_on())
+                have |= (p8)(1u << LINK_ROUTE_PUBLIC);
+        empty |= (p8)(1u << LINK_ROUTE_PUBLIC);
         for (;;)
         {
-                link_keep_route = link_route_next(route, link_keep_route, have, empty, 0, wall);
+                link_keep_route = link_route_next(route, link_keep_route, have, empty,
+                                                  link_public_on() ? 0 : (p8)(1u << LINK_ROUTE_PUBLIC), wall);
                 if (link_keep_route == LINK_ROUTE_ADDRESS)
                 {
                         link_client_place(s, link_keep_places + link_keep_direct);
@@ -7694,6 +7852,12 @@ static p8 link_keep_next_route(struct link_session address_to s, p64 now)
                         link_client_place(s, link_keep_relays);
                         link_client.fan = link_keep_relays;
                         link_client.fan_count = count;
+                }
+                else if (link_keep_route == LINK_ROUTE_PUBLIC)
+                {
+                        link_client_place(s, link_keep_public);
+                        link_client.fan = link_keep_public;
+                        link_client.fan_count = link_keep_public_count;
                 }
                 else
                         return false;
@@ -8000,6 +8164,9 @@ static b32 link_client_run(string_address name, p8 kind,
         struct link_place bluetooth[LINK_BLUETOOTH_PLACES]; // the last carrier's places, after every route
         positive bluetooth_count = 0;
         p8 bluetooth_on = false; // the dial is on Bluetooth's places
+        //      The public route's: where the machine said it is on the internet.
+        struct link_place public_places[2];
+        positive public_count = 0;
         //      The relay route's: the client's second session is a relay's.
         struct link_session address_to relay = link_self.session + 1;
         link_client_relaying relaying = {0};
@@ -8272,6 +8439,11 @@ static b32 link_client_run(string_address name, p8 kind,
                                                 if (!crypto_same(peers.peer[at].key, s->peer, 32) && peers.peer[at].port &&
                                                     !(peers.peer[at].flags & WATERLINK_PEER_SHUT))
                                                         have |= (p8)(1u << LINK_ROUTE_RELAY);
+                                        //      Its public address, while link public is on.
+                                        public_count = link_public_places(s->peer, public_places,
+                                                                          array_count(public_places));
+                                        if (public_count && link_public_on())
+                                                have |= (p8)(1u << LINK_ROUTE_PUBLIC);
                                         link_route_failed(route, route_on,
                                                           route_on == LINK_ROUTE_RELAY && relaying.refused &&
                                                                           relaying.refused == relaying.asked
@@ -8279,8 +8451,9 @@ static b32 link_client_run(string_address name, p8 kind,
                                                                   : link_client_why(),
                                                           wall);
                                         route_on = link_route_next(route, route_on, have,
-                                                                   (p8)((1u << LINK_ROUTE_ADDRESS) | (1u << LINK_ROUTE_RELAY)),
-                                                                   0, wall);
+                                                                   (p8)((1u << LINK_ROUTE_ADDRESS) | (1u << LINK_ROUTE_RELAY) |
+                                                                        (1u << LINK_ROUTE_PUBLIC)),
+                                                                   link_public_on() ? 0 : (p8)(1u << LINK_ROUTE_PUBLIC), wall);
                                         link_client.unverified = false;
                                         link_client.sent = 0;
                                         link_client.send_error = 0;
@@ -8298,6 +8471,14 @@ static b32 link_client_run(string_address name, p8 kind,
                                                 link_client.ours = 0;
                                                 spent = !link_client_relay_turn(s, relay, address_of peers,
                                                                                  address_of relaying, now);
+                                        }
+                                        else if (route_on == LINK_ROUTE_PUBLIC)
+                                        {
+                                                link_client_relay_drop(relay);
+                                                link_client_place(s, public_places);
+                                                link_client.fan = public_places;
+                                                link_client.fan_count = public_count;
+                                                spent = !link_client_initiate(s, now);
                                         }
                                         else
                                                 break;
@@ -8344,6 +8525,10 @@ static b32 link_client_run(string_address name, p8 kind,
                 {
                         p8 reached = bluetooth_on ? LINK_ROUTE_NONE
                                                : link_places_route(places, direct, s->address, s->port);
+
+                        //      Off every place it was heard at, on the public route: its public address.
+                        if (route_on == LINK_ROUTE_PUBLIC && reached == LINK_ROUTE_ADDRESS)
+                                reached = LINK_ROUTE_PUBLIC;
 
                         link_client.fan_count = 0;
                         s->route = reached;

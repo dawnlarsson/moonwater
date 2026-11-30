@@ -13,6 +13,7 @@
                                         where multicast and the sweep do not
                                         reach (another subnet or /24)
                 link transport [network|tcp|auto|modem]   how machines reach each other
+                link public [on|off]    the public route: tell and dial public addresses [off]
                 link modem key          the modem's key, made on first use, in hex
                 link modem send FILE    FILE over the sound card, to the receiver
                 link NAME [COMMAND...]  a terminal on NAME, or one command
@@ -551,6 +552,19 @@ static fn link_routes_failed_say(string_address name, struct link_route address_
 
                 if (!why || why == LINK_WHY_WORKED)
                         continue;
+                if (kind == LINK_ROUTE_PUBLIC && why != LINK_WHY_NONE_KNOWN && why != LINK_WHY_BACKOFF &&
+                    why != LINK_WHY_OFF)
+                {
+                        struct link_place told[2];
+                        positive count_told = link_public_places(route->key, told, array_count(told));
+
+                        link_places_text(told, 0, count_told, list, sizeof list);
+                        string_format(log_error, host_label "%s: route public: %s: nothing answered at the "
+                                                            "public address %s told, %s %s\n",
+                                      name, link_why_tags[why < LINK_WHYS ? why : 1], name,
+                                      (string_address)list, over);
+                        continue;
+                }
                 if (kind == LINK_ROUTE_RELAY && why != LINK_WHY_NONE_KNOWN && why != LINK_WHY_BACKOFF &&
                     why != LINK_WHY_OFF)
                 {
@@ -599,7 +613,13 @@ static fn link_routes_failed_say(string_address name, struct link_route address_
                                       name, route_name, (string_address)list);
                         break;
                 case LINK_WHY_NONE_KNOWN:
-                        if (kind == LINK_ROUTE_RELAY)
+                        if (kind == LINK_ROUTE_PUBLIC)
+                                string_format(log_error, host_label "%s: route public: NONE-KNOWN: not "
+                                                                    "tried: %s has told this machine no public "
+                                                                    "address (it tells one with link public on "
+                                                                    "there)\n",
+                                              name, name);
+                        else if (kind == LINK_ROUTE_RELAY)
                                 string_format(log_error, host_label "%s: route relay: NONE-KNOWN: not "
                                                                     "tried: no other machine is linked "
                                                                     "here to ask\n",
@@ -622,7 +642,8 @@ static fn link_routes_failed_say(string_address name, struct link_route address_
                         break;
                 case LINK_WHY_OFF:
                         string_format(log_error, host_label "%s: route %s: OFF: not tried: "
-                                                            "moonwater link %s on turns it on\n",
+                                                            "moonwater link %s on turns it on, where the "
+                                                            "link port is open to the internet\n",
                                       name, route_name, route_name);
                         break;
                 default:
@@ -5043,6 +5064,35 @@ static b32 link_port_verb(string_address word)
 }
 
 /*
+        moonwater link public [on|off]: the public route (service.c,
+        link_public_on), kept in /root/link.public, off when nothing is kept.
+        Said as "public on" or "public off", the word the Settings row reads.
+        Turning it on opens nothing: it says the person has opened the link
+        port to the internet, and from then on this machine tells the machines
+        it links with its public address and dials theirs last.
+*/
+static b32 link_public_verb(string_address word)
+{
+        bipolar failed;
+
+        if (!word)
+        {
+                host_say(log, host_label "public %s\n", link_public_on() ? "on" : "off");
+                return 0;
+        }
+        if (!string_equals(word, "on") && !string_equals(word, "off"))
+                return host_refuse("link public is on or off, not %s\n", word);
+        failed = radio_write_word(LINK_PUBLIC_PATH, word);
+        return_if(failed < 0, host_fail("link public", failed));
+        host_say(log, host_label "public %s%s\n", word,
+                 string_equals(word, "on")
+                         ? ": this machine tells the machines it links with its public address, and dials "
+                           "theirs last; only where its link port is open to the internet does that reach it"
+                         : "");
+        return 0;
+}
+
+/*
         moonwater link transport [network|tcp|auto|modem]: how linked machines
         reach each other, kept in /root/link.transport, network when nothing is
         kept. network is UDP; tcp is the link's datagrams on a TCP connection,
@@ -5332,6 +5382,7 @@ static const link_verb_desc link_verbs[] = {
     {"serve",     3, 4,            LINK_DM_FN1,    0,              1, {.fn1 = link_serve}},
     {"port",      3, 4,            LINK_DM_FN1,    LINK_VF_CHANGE, 0, {.fn1 = link_port_verb}},
     {"transport", 3, 4,            LINK_DM_FN1,    LINK_VF_CHANGE, 0, {.fn1 = link_transport_verb}},
+    {"public",    3, 4,            LINK_DM_FN1,    LINK_VF_CHANGE, 0, {.fn1 = link_public_verb}},
     {"modem",     4, 5,            LINK_DM_ARGS,   0,              0, {.args = link_modem_dispatch}},
     {"bluetooth", 3, 6,            LINK_DM_ARGS,   LINK_VF_CHANGE, 0, {.args = link_bluetooth_dispatch}},
     {"pair",      3, 4,            LINK_DM_FN1,    LINK_VF_CHANGE, 0, {.fn1 = link_pair_here}},

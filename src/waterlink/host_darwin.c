@@ -464,6 +464,7 @@ enum
         LINK_LEAF_HINT,
         LINK_LEAF_SILENT,
         LINK_LEAF_BLUETOOTH,
+        LINK_LEAF_PUBLIC,
         LINK_LEAF_COUNT
 };
 
@@ -475,7 +476,7 @@ static const string_address link_leaf_names[LINK_LEAF_COUNT] = {
     "link.state",    "link.stamps",       "link.peers.lock",
     "link.places",   "link.hwids",        "link.policy",
     "main.moonwater.sh", "link.hint",         "link.silent",
-    "link.bluetooth",
+    "link.bluetooth",  "link.public",
 };
 
 #define LINK_STATE_ROOM 1024
@@ -895,6 +896,7 @@ static const string_address host_link_rows[] = {
     "  moonwater link on | off        the listener",
     "  moonwater link doctor          the listener, port, addresses, route, discovery",
     "  moonwater link transport [network|tcp|auto|modem|bluetooth]   how machines reach each other",
+    "  moonwater link public [on|off]   the public route: tell and dial public addresses [off]",
     "  moonwater link bluetooth [NAME [ADDRESS [CHANNEL]|forget]]   a machine's Bluetooth address, the last carrier",
     "  moonwater link modem key       the modem's key, made on first use",
     "  moonwater link modem send FILE       FILE over the sound card, to the receiver",

@@ -223,6 +223,7 @@ static const host_row host_rows[] = {
     {null, "link paths", "the ways in this machine has (its udp port, discovery on the network, its public address) and where each machine linked was last heard", 'f'},
     {null, "link port [N|auto]", "the udp port it takes, and `link add` assumes [22348]", 'f'},
     {null, "link transport [network|tcp|auto|modem|bluetooth]", "how linked machines reach each other: network (udp), tcp, auto (udp, then tcp, then Bluetooth for a machine whose address is kept), the audio modem, which needs a sound card open on the sound server, or Bluetooth alone (RFCOMM, channel 22) [network]", 'f'},
+    {null, "link public [on|off]", "the public route, last of the ways to a linked machine: on, this machine tells the machines it links with the public address discovery found, and dials the one each told it when nothing nearer answers; it helps only where the link port is open to the internet, which nothing here opens [off]", 'f'},
     {null, "link bluetooth [NAME [ADDRESS [CHANNEL]|forget]]", "the Bluetooth address of the machine called NAME, AA:BB:CC:DD:EE:FF, and the RFCOMM channel its listener takes [22]: the link's own keys and handshake run over it as over the network, so Bluetooth is trusted with nothing", 'f'},
     {null, "link modem key", "the key of the audio modem, in hex, made on first use: the receiver needs the same", 'f'},
     {null, "link modem send FILE", "FILE over the sound card to the receiver on the Mac (tools/modem_rx.c); nothing is acknowledged", 'f'},
