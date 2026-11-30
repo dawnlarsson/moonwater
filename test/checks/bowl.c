@@ -5263,11 +5263,63 @@ static fn security_remediation_rows(void)
         }
 }
 
+/*
+        Steam left to replay its shader caches while it idles (bowl_steam_shaders_in): config.vdf's ShaderCacheManager block gets
+        EnableShaderBackgroundProcessing 1 as its first line, in the block's indentation, and steam_dev.cfg the thread count; a file that
+        already says either is left as it is (a person's 0 kept), and the second run changes nothing.
+*/
+static b32 steam_shaders_is(string_address path, const char *want)
+{
+        p8 text[1024];
+        bipolar got = file_slurp_regular_at(AT_FDCWD, path, text, sizeof text - 1, 0);
+
+        return got == (bipolar)string_length(want) && !memory_compare(text, want, (positive)got);
+}
+
+static fn steam_shaders_rows(void)
+{
+        static const char before[] = "\"InstallConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\t\t\"ShaderCacheManager\"\n\t\t\t\t{\n"
+                                     "\t\t\t\t\t\"HasCurrentBucket\"\t\t\"1\"\n\t\t\t\t}\n\t}\n}\n";
+        static const char after[] = "\"InstallConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\t\t\"ShaderCacheManager\"\n\t\t\t\t{\n"
+                                    "\t\t\t\t\t\"EnableShaderBackgroundProcessing\"\t\t\"1\"\n\t\t\t\t\t\"HasCurrentBucket\"\t\t\"1\"\n\t\t\t\t}\n\t}\n}\n";
+        static const char kept[] = "\"ShaderCacheManager\"\n{\n\t\"EnableShaderBackgroundProcessing\"\t\t\"0\"\n}\n";
+        p8 home[96] = "/tmp/moonwater-bowl-check-steam-", config[256], dev[256], line[64], *word;
+        positive self = (positive)system_call_1(syscall(getpid), 0), at = string_length(home);
+        b32 set, again, person, threads;
+
+        at += positive_into_string((string_address)home + at, self), home[at] = 0;
+        prewarm_tree_file((string_address)home, "/.local/share/Steam/config/config.vdf", 0);
+        bowl_root_path(config, sizeof config, (string_address)home, BOWL_STEAM_CONFIG), bowl_root_path(dev, sizeof dev, (string_address)home, BOWL_STEAM_DEV);
+        shaders_file((string_address)config, before, sizeof before - 1);
+        shaders_file((string_address)dev, "@ShowFPS 1", 10);
+        bowl_steam_shaders_in((string_address)home);
+        set = steam_shaders_is((string_address)config, after);
+        {
+                p8 text[256];
+                bipolar got = file_slurp_regular_at(AT_FDCWD, (string_address)dev, text, sizeof text - 1, 0);
+
+                text[got > 0 ? got : 0] = 0;
+                word = (p8 *)strstr((const char *)text, "\nunShaderBackgroundProcessingThreads ");
+                threads = !memory_compare(text, "@ShowFPS 1\n", 11) && word && word[37] >= '1' && word[37] <= '9' && text[got - 1] == '\n';
+                got = got < (bipolar)sizeof line - 1 ? got : (bipolar)sizeof line - 1;
+                memory_copy(line, text, (positive)(got > 0 ? got : 0)), line[got > 0 ? got : 0] = 0;
+        }
+        bowl_steam_shaders_in((string_address)home);
+        again = steam_shaders_is((string_address)config, after) && steam_shaders_is((string_address)dev, (const char *)line);
+        shaders_file((string_address)config, kept, sizeof kept - 1);
+        bowl_steam_shaders_in((string_address)home);
+        person = steam_shaders_is((string_address)config, kept);
+        check("steam shaders: background processing is the ShaderCacheManager block's first line, in its indentation", set);
+        check("steam shaders: steam_dev.cfg gets the thread count on a line of its own after the person's lines", threads);
+        check("steam shaders: a second run changes nothing, and a person's own setting (0) is kept", again && person);
+}
+
 b32 main(void)
 {
         shader_warm_rows();
         prewarm_rows();
         security_remediation_rows();
+        steam_shaders_rows();
         ssh_rows();
         names();
         launchers();
