@@ -13658,6 +13658,72 @@ static fn wifi_scan_checks(void)
         system_remove_at(AT_FDCWD, RADIO_SCAN_PATH, 0);
 }
 
+/*
+        The broker answers its station's questions for the one name its join
+        is for, and for what a join may learn of that name: protection and
+        WPA3, never the WPA2 bit, which only `wifi add NAME PASS wpa2` gives.
+        The station is confined, but it parses what the air sends, so a
+        question about another name, or about the WPA2 bit, is answered as
+        nothing at all.
+*/
+static fn wifi_broker_checks(void)
+{
+        radio_ask ask;
+        radio_answer answer;
+        p8 home[] = "home";
+        p8 victim[] = "victim";
+
+        host_state_ready();
+        system_remove_at(AT_FDCWD, RADIO_RULES_PATH, 0);
+        system_remove_at(AT_FDCWD, RADIO_SCAN_PATH, 0);
+
+        //      The station asks for WPA2 for a name that is not its own.
+        memory_fill(address_of ask, 0, sizeof(ask));
+        ask.what = RADIO_ASK_RULES_PUT;
+        ask.named = 1;
+        ask.ssid_length = 6;
+        memory_copy(ask.ssid, victim, 6);
+        ask.mask = WIFI_RULE_WPA2;
+        ask.rules = WIFI_RULE_WPA2;
+        radio_broker_answer(address_of ask, address_of answer, home, 4);
+        check("a station's question for another name teaches its rules nothing",
+              radio_rules_get(victim, 6) == 0 && radio_rules_get(home, 4) == 0);
+
+        //      The same for the name it was asked to join: WPA2 is the owner's.
+        ask.ssid_length = 4;
+        memory_copy(ask.ssid, home, 4);
+        radio_broker_answer(address_of ask, address_of answer, home, 4);
+        check("a station's question for its own name cannot give it WPA2",
+              (radio_rules_get(home, 4) & WIFI_RULE_WPA2) == 0);
+
+        //      What a join learns of its own name is still taken.
+        ask.mask = WIFI_RULE_PMF;
+        ask.rules = WIFI_RULE_PMF;
+        radio_broker_answer(address_of ask, address_of answer, home, 4);
+        check("what the join learned of its own name is kept",
+              radio_rules_get(home, 4) == WIFI_RULE_PMF);
+
+        //      A station does not clear what a join learned: it only adds.
+        ask.mask = WIFI_RULE_PMF;
+        ask.rules = 0;
+        radio_broker_answer(address_of ask, address_of answer, home, 4);
+        check("a station's question cannot clear the protection its join learned",
+              radio_rules_get(home, 4) == WIFI_RULE_PMF);
+
+        //      A scan line for another name is not the broker's to write.
+        memory_fill(address_of ask, 0, sizeof(ask));
+        ask.what = RADIO_ASK_SCAN_NOTE;
+        ask.named = 1;
+        ask.ssid_length = 6;
+        memory_copy(ask.ssid, victim, 6);
+        radio_broker_answer(address_of ask, address_of answer, home, 4);
+        check("a station's scan line for another name is not written",
+              radio_scan_age(victim, 6) == ~(p64)0);
+
+        system_remove_at(AT_FDCWD, RADIO_RULES_PATH, 0);
+        system_remove_at(AT_FDCWD, RADIO_SCAN_PATH, 0);
+}
+
 //      What a join waits on: the deadline, or, where the asking is what tells
 //      of the association, the next time to ask when that comes first.
 static fn wifi_wait_checks(void)
@@ -16548,6 +16614,7 @@ b32 main(void)
         wifi_password_checks();
         wifi_last_checks();
         wifi_scan_checks();
+        wifi_broker_checks();
         wifi_wait_checks();
         wifi_keeper_checks();
         wifi_source_checks();
