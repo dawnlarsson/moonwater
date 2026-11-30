@@ -298,6 +298,7 @@ static b32 link_status(void)
                 {
                         struct waterlink_group_keys keys;
                         p8 grants[96];
+                        p8 fingerprint[WATERLINK_GROUP_FINGERPRINT_TEXT];
                         p8 shown;
 
                         if (groups.record[g].flags & LINK_GROUP_ONCE)
@@ -336,13 +337,16 @@ static b32 link_status(void)
                                                   groups.record[g].namespace);
                         marks[g] = keys.mark;
                         crypto_forget(address_of keys, sizeof keys);
+                        waterlink_group_fingerprint(groups.record[g].key, fingerprint);
                         link_grants_text(groups.record[g].may, grants,
                                          sizeof grants);
                         string_format(log, "  group %s: machines on this network "
-                                           "link themselves, and may %s  next: "
+                                           "link themselves, and may %s; key "
+                                           "fingerprint %s  next: "
                                            "moonwater link group leave %s\n",
                                       (string_address)groups.record[g].namespace,
                                       (string_address)grants,
+                                      (string_address)fingerprint,
                                       (string_address)groups.record[g].namespace);
                         if (shown)
                                 string_format(log,
@@ -1022,6 +1026,9 @@ static const char link_base32[] = "abcdefghijklmnopqrstuvwxyz234567";
 static p8 link_group_name_good(string_address name);
 static struct link_group_record address_to link_group_named(
     link_groups address_to groups, string_address namespace);
+static fn link_group_fingerprint_say(string_address namespace, const p8 address_to key);
+static fn link_group_replaced_say(string_address namespace, const p8 address_to key,
+                                  string_address was);
 
 static b32 link_group_join(string_address address_to words, positive count)
 {
@@ -1041,10 +1048,13 @@ static b32 link_group_join(string_address address_to words, positive count)
         p8 grants[96];
         bipolar lock;
         p8 fresh[32];
+        p8 had[32];
+        p8 was[WATERLINK_GROUP_FINGERPRINT_TEXT] = {0};
         p8 derived;
 
         scope_exit(crypto_forget(typed, sizeof typed));
         scope_exit(crypto_forget(fresh, sizeof fresh));
+        scope_exit(crypto_forget(had, sizeof had));
 
         if (!link_group_name_good(namespace))
                 return link_refuse_name(namespace, "group name");
@@ -1166,6 +1176,13 @@ static b32 link_group_join(string_address address_to words, positive count)
                         record->may = WATERLINK_MAY_DEFAULT;
                 }
 
+                //      A secret given for a group this machine is in already:
+                //      the key it had, to say GROUP-KEY when the new one is another.
+                if (secret && mark)
+                {
+                        memory_copy(had, record->key, sizeof had);
+                        waterlink_group_fingerprint(record->key, was);
+                }
                 if (secret)
                 {
                         //      The slow part, every time. A salted hash of the secret
@@ -1232,6 +1249,9 @@ static b32 link_group_join(string_address address_to words, positive count)
                 link_grants_text(record->may, grants, sizeof grants);
                 string_format(log, host_label "in group %s; its members may %s here\n",
                               namespace, (string_address)grants);
+                if (was[0] && !crypto_same(had, record->key, 32))
+                        link_group_replaced_say(namespace, record->key, (string_address)was);
+                link_group_fingerprint_say(namespace, record->key);
                 if (narrowed)
                 {
                         link_grants_text(taken, grants, sizeof grants);
@@ -1396,16 +1416,19 @@ static p32 link_group_mark(string_address namespace)
 /*
         A group's key into the groups file, under the peers lock: the group
         of that name takes it, with these grants, or one is made. replaced
-        says it was one already, whose key is not this one. 0, or a refusal.
+        says it was one already, whose key is not this one, and was (when it
+        is given) has the fingerprint of the key it had then. 0, or a refusal.
 */
 static b32 link_group_store(string_address namespace, p8 address_to key,
-                            p32 may, p8 address_to replaced)
+                            p32 may, p8 address_to replaced, p8 address_to was)
 {
         link_groups groups;
         struct link_group_record address_to record;
         bipolar lock = link_peers_lock();
 
         address_to replaced = false;
+        if (was)
+                was[0] = 0;
         if (lock < 0)
                 return host_refuse("%s could not be locked\n", LINK_PEERS_LOCK);
         if (!link_groups_for_change(address_of groups))
@@ -1416,7 +1439,12 @@ static b32 link_group_store(string_address namespace, p8 address_to key,
         }
         record = link_group_named(address_of groups, namespace);
         if (record)
+        {
                 address_to replaced = !crypto_same(record->key, key, 32);
+                //      The key it had, as its fingerprint, for GROUP-KEY to say.
+                if (address_to replaced && was)
+                        waterlink_group_fingerprint(record->key, was);
+        }
         else if (groups.count >= LINK_GROUPS_MAX)
         {
                 link_peers_unlock(lock);
@@ -1836,13 +1864,42 @@ static b32 link_group_allowed(string_address address_to words, positive count,
         return 0;
 }
 
-static fn link_group_say(string_address namespace, p32 may)
+/*      A group's key fingerprint, said where a group is joined (and by link
+        group NAME again): what a person holds against the other machine's,
+        or a stick's build, to see that the two keys are one. */
+static fn link_group_fingerprint_say(string_address namespace, const p8 address_to key)
+{
+        p8 fingerprint[WATERLINK_GROUP_FINGERPRINT_TEXT];
+
+        waterlink_group_fingerprint(key, fingerprint);
+        host_say(log, host_label "group %s's key fingerprint is %s: a machine with the "
+                                 "same key says the same (moonwater link, and the stamp "
+                                 "line of a build), and one with another key does not\n",
+                 namespace, (string_address)fingerprint);
+}
+
+/*      GROUP-KEY, said where a group's key was replaced here: what the old
+        key paired with no longer links with this machine. */
+static fn link_group_replaced_say(string_address namespace, const p8 address_to key,
+                                  string_address was)
+{
+        p8 now[WATERLINK_GROUP_FINGERPRINT_TEXT];
+
+        waterlink_group_fingerprint(key, now);
+        host_say(log, host_label "GROUP-KEY: group %s had another key here (fingerprint "
+                                 "%s) and has this one now (%s): a machine that still "
+                                 "carries the old key is not in the group with this one\n",
+                 namespace, was, (string_address)now);
+}
+
+static fn link_group_say(string_address namespace, p32 may, const p8 address_to key)
 {
         p8 grants[96];
 
         link_grants_text(may, grants, sizeof grants);
         host_say(log, host_label "in group %s; its members may %s here\n", namespace,
                  (string_address)grants);
+        link_group_fingerprint_say(namespace, key);
         if (!link_switch_is_on())
                 host_say(log, host_label "the listener is off: moonwater link on starts "
                                          "it\n");
@@ -1864,6 +1921,7 @@ static b32 link_group_new(string_address address_to words, positive count)
         p8 own[WATERLINK_NAME_MAX];
         p8 key[32];
         p8 text[LINK_GROUP_TEXT];
+        p8 was[WATERLINK_GROUP_FINGERPRINT_TEXT];
         p8 replaced;
         p32 may;
         positive at = 0;
@@ -1903,12 +1961,14 @@ static b32 link_group_new(string_address address_to words, positive count)
         if (!link_group_name_good(namespace))
                 return link_refuse_name(namespace, "group name");
         return_if(system_random_fill(key, sizeof key, 0) < 0, host_fail("randomness", -EIO));
-        refused = link_group_store(namespace, key, may, address_of replaced);
+        refused = link_group_store(namespace, key, may, address_of replaced, was);
         if (refused)
                 return refused;
         if (replaced)
         {
                 bipolar forgot = link_group_forget_members(link_group_mark(namespace));
+
+                link_group_replaced_say(namespace, key, (string_address)was);
 
                 //      The new key is in the file already; the machines the old
                 //      one paired are the point of making it again, and are said
@@ -1939,7 +1999,7 @@ static b32 link_group_new(string_address address_to words, positive count)
         host_say(log, host_label "on another machine, with the key on standard "
                                  "input: moonwater link group add -; in an image: "
                                  "moonwater link group stamp IMAGE\n");
-        link_group_say(namespace, may);
+        link_group_say(namespace, may, key);
         return 0;
 }
 
@@ -2023,6 +2083,7 @@ static b32 link_group_add(string_address address_to words, positive count)
 {
         p8 name[WATERLINK_NAMESPACE_MAX];
         p8 key[32];
+        p8 was[WATERLINK_GROUP_FINGERPRINT_TEXT];
         p8 replaced;
         p32 may;
         b32 refused;
@@ -2031,11 +2092,14 @@ static b32 link_group_add(string_address address_to words, positive count)
         refused = link_group_parse_key_and_grants(words, count, name, key, address_of may);
         if (refused)
                 return refused;
-        refused = link_group_store((string_address)name, key, may, address_of replaced);
+        refused = link_group_store((string_address)name, key, may, address_of replaced, was);
         if (refused)
                 return refused;
+        //      Another key under the name before: what it paired is on it still.
+        if (replaced)
+                link_group_replaced_say((string_address)name, key, (string_address)was);
         link_group_carry((string_address)name, key, may);
-        link_group_say((string_address)name, may);
+        link_group_say((string_address)name, may, key);
         return 0;
 }
 
@@ -2106,10 +2170,17 @@ static b32 link_group_stamp(string_address address_to words, positive count)
         crypto_forget(address_of settings, sizeof settings);
         if (stamped)
                 return host_refuse("%s could not be written\n", words[0]);
-        host_say(log, host_label "%s carries group %s: a machine that starts from it "
-                                 "is in the group, and so is anybody who has a copy "
-                                 "of it\n",
-                 words[0], (string_address)name);
+        //      With the key's fingerprint, which a member's moonwater link
+        //      says too: the build's line and the member's, side by side.
+        {
+                p8 fingerprint[WATERLINK_GROUP_FINGERPRINT_TEXT];
+
+                waterlink_group_fingerprint(key, fingerprint);
+                host_say(log, host_label "%s carries group %s (key fingerprint %s): a "
+                                         "machine that starts from it is in the group, "
+                                         "and so is anybody who has a copy of it\n",
+                         words[0], (string_address)name, (string_address)fingerprint);
+        }
         return 0;
 #endif
 }

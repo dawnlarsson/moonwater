@@ -766,7 +766,7 @@ build_remote() {
         image_check
 
         if [ -n "$group_name" ]; then
-                say "Stamping $image with link group $group_name"
+                say "Stamping $image with link group $group_name ($group_print)"
                 # shellcheck disable=SC2029
                 ssh "$host" "$(remote_command sudo sh -c "$group_stamp_script" sh "$image" "$(image_arch "$image" || echo unknown)")" < "$group_key" ||
                         die "stamping $image with link group $group_name failed on $host"
@@ -1165,7 +1165,7 @@ build_link() {
         image_check
 
         if [ -n "$group_name" ]; then
-                say "Stamping $image with link group $group_name"
+                say "Stamping $image with link group $group_name ($group_print)"
                 link_run "$(link_step stamp "$bowl_root" "$image" "$(image_arch "$image" || echo unknown)")" < "$group_key" ||
                         die "stamping $image with link group $group_name failed on $link_host"
         fi
@@ -1254,6 +1254,39 @@ if [ -s "$groups_dir/default" ]; then
         esac
         group_key=$groups_dir/$group_name.key
         [ -s "$group_key" ] || die "link group $group_name has no key at $group_key: --groupkey $group_name makes one, --groupkey none stops it"
+fi
+
+#       The key's fingerprint, as `moonwater link` and `moonwater link group NAME` say it on a member and the stamp's
+#       "carries group" line says it (src/waterlink/group.c, waterlink_group_fingerprint): the first eight hex digits of
+#       SHA-256 over "waterlink group fingerprint" and the key's 32 bytes. Those bytes are KEY of the file's NAME:KEY decoded
+#       from base64, which is what `link group add` and the stamp keep as the group's key, with no derivation between, so a
+#       stick built here and a member holding this key say the same eight digits, and a member holding another key does not.
+#       The key goes through builtins and pipes only, never an argument. Empty when no tool here can say it.
+group_decode() {
+        if printf 'QQ==' | base64 -d > /dev/null 2>&1; then base64 -d
+        elif printf 'QQ==' | base64 -D > /dev/null 2>&1; then base64 -D
+        else openssl base64 -d -A
+        fi
+}
+group_sha256() {
+        if command -v sha256sum > /dev/null 2>&1; then sha256sum
+        elif command -v shasum > /dev/null 2>&1; then shasum -a 256
+        else openssl dgst -sha256 -r
+        fi
+}
+group_fingerprint() {
+        {
+                printf '%s' 'waterlink group fingerprint'
+                sed -n '1s/^[^:]*://p' "$1" | tr -d '\r\n' | group_decode 2> /dev/null
+        } | group_sha256 2> /dev/null | cut -c1-8
+}
+group_print=""
+if [ -n "$group_name" ]; then
+        group_print=$(group_fingerprint "$group_key" || true)
+        case $group_print in
+        [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) group_print="key fingerprint $group_print" ;;
+        *) group_print="key fingerprint not known here (no base64 with sha256sum, shasum or openssl)" ;;
+        esac
 fi
 
 #       The stamp, run where the image is (the build host, under sudo when the build ran there): the image's own program with
@@ -1362,7 +1395,7 @@ fi
 #       A build here is stamped here (a build on another machine was, before its image came: build_remote over ssh,
 #       build_link on a linked machine, which brings no artifacts/shell.elf back to stamp with).
 if [ -n "$group_name" ] && [ "$do_build" -eq 1 ] && [ -z "$host" ] && [ -z "$link_host" ] && [ -f "$image" ]; then
-        say "Stamping $image with link group $group_name"
+        say "Stamping $image with link group $group_name ($group_print)"
         stamp_as=
         [ -w "$image" ] || stamp_as=sudo
         (cd "$here" && $stamp_as sh -c "$group_stamp_script" sh "$image" "$(image_arch "$image" || echo unknown)") < "$group_key" ||
