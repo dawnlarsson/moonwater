@@ -1532,6 +1532,23 @@ static void compositor_fullscreen_on(int row, int screen)
 static void compositor_fullscreen_row(int row) { compositor_row_mode(row, COMPOSITOR_MAXIMIZED, 1, -1); }
 static void compositor_float(int row) { compositor_row_mode(row, COMPOSITOR_FLOATING, 0, -1); }
 
+/*
+        A program's own ask to be maximized, or no longer (xdg_toplevel set_maximized and unset_maximized): the room of its screen, the
+        taskbar left out, or floating. Fullscreen, the ask has no direct effect (xdg-shell) and changes only what the window goes back to
+        when it leaves fullscreen: it took a fullscreen window out to the room, which stopped above the taskbar where the screen was.
+*/
+static void compositor_maximize_asked(int row, int on)
+{
+        if (row < 0 || row >= COMPOSITOR_ROWS)
+                return;
+        if (!compositor.fullscreen[row])
+                on ? compositor_arrange(row, COMPOSITOR_ROOM) : compositor_float(row);
+        else if (on)
+                compositor.fullscreen_was[row] = COMPOSITOR_ROOM;
+        else if (compositor.fullscreen_was[row] == COMPOSITOR_ROOM || compositor.fullscreen_was[row] == COMPOSITOR_MAXIMIZED)
+                compositor.fullscreen_was[row] = COMPOSITOR_FLOATING;
+}
+
 static void compositor_layer_set(int row, signed char layer, int screen)
 {
         layer = compositor_layer_clamp(layer);
