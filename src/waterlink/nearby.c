@@ -112,6 +112,13 @@
         NAME CODE), and otherwise the record stays as it is and the code ends,
         so the person forgets the old record first. The record keeps the check
         of the name it turned away (taken), for the command to say which.
+
+        A code is closed in the file before the machine it took is written
+        as a peer, both under the peers lock, and a close the file does not
+        take keeps nobody (link_group_close_locked). KEPT is a code closed for
+        a machine new here, so a closed code with no new machine behind it
+        is one whose machine could not be written, and not one that was
+        already linked.
 */
 #define LINK_GROUP_ONCE 1u
 #define LINK_GROUP_DONE 2u
@@ -119,6 +126,7 @@
 #define LINK_GROUP_THERE 8u
 #define LINK_GROUP_STRANGER 16u
 #define LINK_GROUP_TAKEN 32u
+#define LINK_GROUP_KEPT 64u
 #define LINK_PAIR_SECONDS 300
 #define LINK_PAIR_GRACE 30
 
@@ -688,11 +696,13 @@ static p8 link_nearby_labels(void)
 }
 
 /*      The one-use records with this key, in the file, given the flags set
-        (and, when expires is not zero, that time): read, changed and saved
-        whole. The caller holds the peers lock, which every change to the
+        (and, when expires is not zero, that time; with LINK_GROUP_TAKEN, the
+        check of the name turned away): read, changed and saved whole,
+        synced. The caller holds the peers lock, which every change to the
         file is made under. False when the file could not be read or written,
         or holds no such record, and then it is as it was. */
-static p8 link_group_mark_locked(p8 address_to key, p32 set, p64 expires)
+static p8 link_group_mark_locked(p8 address_to key, p32 set, p64 expires,
+                                 p32 taken)
 {
         link_groups groups;
         p8 found = false;
@@ -707,6 +717,9 @@ static p8 link_group_mark_locked(p8 address_to key, p32 set, p64 expires)
                                 groups.record[at].flags |= set;
                                 if (expires)
                                         groups.record[at].expires = expires;
+                                if (set & LINK_GROUP_TAKEN)
+                                        memory_copy(groups.record[at].taken,
+                                                    address_of taken, sizeof taken);
                                 found = true;
                         }
                 saved = found && link_groups_save(address_of groups) >= 0;
@@ -715,44 +728,30 @@ static p8 link_group_mark_locked(p8 address_to key, p32 set, p64 expires)
         return saved;
 }
 
-//      The one-use group that has taken its machine: closed to anyone else
-//      at once, here and in the file, and gone in half a minute. why is
-//      what else it says (LINK_GROUP_TAKEN), with the check of the name it
-//      turned away.
-static fn link_group_close(positive group, p32 why, p32 taken)
+/*      The one-use group that has taken its machine (or turned one away,
+        why): closed to anyone else, in the file first and then here, and
+        gone in half a minute. The caller holds the peers lock, and writes
+        the machine it keeps only after this said true: a code closed only
+        in memory was open again to a second machine after a restart of the
+        listener (a reload keeps what memory closed, a restart has nothing
+        in memory), for the minutes it had left, with the first already
+        written as a peer. So a close the file did not take is no close: false,
+        nothing changed here either, and the caller keeps nobody -- the code
+        stays open, as it was, for the machine to greet again. why is what
+        else it says (LINK_GROUP_TAKEN, LINK_GROUP_KEPT), with the check of
+        the name it turned away. */
+static p8 link_group_close_locked(positive group, p32 why, p32 taken)
 {
-        link_groups groups;
-        p64 now = link_boot_seconds();
-        bipolar lock;
+        struct link_group_record address_to record = link_nearby.groups.record + group;
+        p64 until = link_boot_seconds() + LINK_PAIR_GRACE;
 
-        link_nearby.groups.record[group].flags |= LINK_GROUP_DONE | why;
-        link_nearby.groups.record[group].expires = now + LINK_PAIR_GRACE;
-        memory_copy(link_nearby.groups.record[group].taken, address_of taken,
-                    sizeof taken);
-
-        //      Without the lock, or with a file that cannot be read (which is
-        //      no empty list to save over), the file keeps the code a little
-        //      longer: it is spent by its time in memory and dropped from the
-        //      file at the next turn that has both.
-        lock = link_peers_lock();
-        if (lock < 0)
-                return;
-        if (link_groups_for_change(address_of groups))
-        {
-                for (positive at = 0; at < groups.count; at++)
-                        if ((groups.record[at].flags & LINK_GROUP_ONCE) &&
-                            crypto_same(groups.record[at].key,
-                                        link_nearby.groups.record[group].key, 32))
-                        {
-                                groups.record[at].flags |= LINK_GROUP_DONE | why;
-                                groups.record[at].expires = now + LINK_PAIR_GRACE;
-                                memory_copy(groups.record[at].taken,
-                                            address_of taken, sizeof taken);
-                        }
-                (void)link_groups_save(address_of groups);
-        }
-        link_peers_unlock(lock);
-        crypto_forget(address_of groups, sizeof groups);
+        if (!link_group_mark_locked(record->key, LINK_GROUP_DONE | why, until, taken))
+                return false;
+        record->flags |= LINK_GROUP_DONE | why;
+        record->expires = until;
+        if (why & LINK_GROUP_TAKEN)
+                memory_copy(record->taken, address_of taken, sizeof taken);
+        return true;
 }
 
 //      One-use groups that ran out, dropped from the file whether or not
@@ -891,7 +890,7 @@ static p8 link_pair_keep(positive group, p8 address_to key,
         //      open for the name it waits for.
         if (waiting && !named &&
             !((held.flags | record->flags) & LINK_GROUP_STRANGER) &&
-            link_group_mark_locked(record->key, LINK_GROUP_STRANGER, 0))
+            link_group_mark_locked(record->key, LINK_GROUP_STRANGER, 0, 0))
                 record->flags |= LINK_GROUP_STRANGER;
         peer = link_peer_keyed(address_of peers, key);
         //      A machine back under its name with a new key keeps the name
@@ -943,6 +942,25 @@ static p8 link_pair_keep(positive group, p8 address_to key,
         }
         else if (peer && peer->group == keys->mark && stamped <= peer->seen)
                 peer = null;
+        //      A code that takes a machine, or turns one away for its name, is
+        //      closed in the file before anything of the machine is written,
+        //      under the lock held here, so no restart of the listener finds
+        //      it open with its machine already kept: a close the file does
+        //      not take keeps nobody, and the code stays as it was, open for
+        //      the machine's next greeting (link_group_close_locked).
+        if (once && (peer || taken) &&
+            !((held.flags | record->flags) & LINK_GROUP_DONE) &&
+            !link_group_close_locked(
+                    group,
+                    taken ? LINK_GROUP_TAKEN : new ? LINK_GROUP_KEPT : 0,
+                    taken ? link_name_check((string_address)offered,
+                                            WATERLINK_NAME_MAX)
+                          : 0))
+        {
+                link_nearby.refused_code = true;
+                peer = null;
+                new = changed = false;
+        }
         //      A member that is known by its key and says another name than the
         //      record has was renamed, and the record follows it
         //      (link_peer_follow) -- when this group paired it. A greeting
@@ -999,12 +1017,6 @@ static p8 link_pair_keep(positive group, p8 address_to key,
         link_peers_unlock(lock);
         crypto_forget(address_of held, sizeof held);
         link_self.state_dirty = true;
-        if (once && peer && !(record->flags & LINK_GROUP_DONE))
-                link_group_close(group, 0, 0);
-        else if (taken && !(record->flags & LINK_GROUP_DONE))
-                link_group_close(group, LINK_GROUP_TAKEN,
-                                 link_name_check((string_address)offered,
-                                                 WATERLINK_NAME_MAX));
         return new;
 }
 
@@ -1393,10 +1405,12 @@ static fn link_nearby_reload(p64 now)
                 memory_zero(link_nearby.groups_mark, sizeof mark);
         }
         //      A code this listener closed stays closed, whatever the file
-        //      says: link_group_close cannot always tell the file (no lock, a
-        //      file that cannot be read or written), and the copy read now
-        //      would open it again to a second machine for the minutes it has
-        //      left. Closed here is closed (link_pair_keep).
+        //      says. It is closed in the file before it is here
+        //      (link_group_close_locked), so a file that says it waits is one
+        //      changed behind the listener (put back from a copy, written by
+        //      hand), and the copy read now would open it again to a second
+        //      machine for the minutes it has left. Closed here is closed
+        //      (link_pair_keep).
         for (positive at = 0; at < fresh.count; at++)
                 for (positive had = 0; had < link_nearby.groups.count; had++)
                 {

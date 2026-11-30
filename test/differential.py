@@ -95533,7 +95533,11 @@ static void wl_step(bool server)
                         wl_groups_file = before;
                         wl_groups_unreadable = true;
                         link_groups_expire();
-                        link_group_close(0);
+                        //      A close the file does not take is no close,
+                        //      here either (link_group_close_locked).
+                        wl_check(!link_group_close_locked(0, 0, 0) &&
+                                         !memcmp(&link_nearby.groups, &memory, sizeof memory),
+                                 "a code was closed in memory that the file did not close");
                         wl_groups_unreadable = false;
                         wl_check(!memcmp(&wl_groups_file, &before, sizeof before),
                                  "a turn with a groups file that could not be read "
@@ -95562,9 +95566,11 @@ static void wl_step(bool server)
                         wl_check(wl_greeted_count - greeted <= link_nearby.groups.count,
                                  "an announcement was more than one greeting to a group");
                         //      A code that is used up, or waits for a named
-                        //      machine, only answers: it greets nobody.
+                        //      machine, only answers: it greets nobody. The
+                        //      code typed on this machine (THERE) greets.
                         wl_check(!((record->flags & LINK_GROUP_ONCE) &&
-                                   ((record->flags & LINK_GROUP_DONE) || record->expect)) ||
+                                   ((record->flags & LINK_GROUP_DONE) ||
+                                    (record->expect && !(record->flags & LINK_GROUP_THERE)))) ||
                                          wl_greeted_count == greeted,
                                  "a code that only answers sent a greeting");
                 }

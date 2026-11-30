@@ -2462,10 +2462,14 @@ static fn link_pair_show(p64 left)
 /*      Until a machine carrying the mark is among the ones this machine
         knows, the code has run out, or somebody stops it. The listener does
         the pairing and writes the file this reads, a few times a second.
-        The listener closes the code after it has written the machine, so the
-        code is read first and the machines after: a closed code with no
-        machine behind it is one used by a machine that was already linked,
-        which keeps what it had.
+        The listener closes the code before it writes the machine, both under
+        the peers lock (nearby.c, link_pair_keep), so a closed code seen with
+        no machine behind it is looked at once more with that lock had, which
+        is after the listener's turn that closed it: then a closed code with
+        no new machine is one used by a machine that was already linked,
+        which keeps what it had, one that turned a machine away for a name a
+        machine here has (TAKEN), or one whose machine the peers file did not
+        take (KEPT).
 
         The wait ends in one of three ways, and says which: linked (0),
         expired (the code's five minutes ran out with nobody using it), or no
@@ -2481,6 +2485,7 @@ static b32 link_pair_wait(link_pair_made address_to made, string_address namespa
         p8 live = true;
         p8 tty = stream_is_terminal(1);
         p8 strangers = false;
+        p8 settled = false;
         p64 shown = 0;
         p32 seen = 0;
         p32 taken = 0;
@@ -2550,6 +2555,16 @@ static b32 link_pair_wait(link_pair_made address_to made, string_address namespa
                                          (string_address)peers.peer[at].name);
                                 return 0;
                         }
+                //      Closed, and no machine yet: the listener may be between
+                //      the two writes it makes under the peers lock. With the
+                //      lock had once, its turn is over, and the next look is
+                //      the last.
+                if (closed && !settled)
+                {
+                        link_peers_unlock(link_peers_lock());
+                        settled = true;
+                        continue;
+                }
                 if (closed || !live || now >= made->expires)
                         break;
                 if (tty && now != shown)
@@ -2604,6 +2619,12 @@ static b32 link_pair_wait(link_pair_made address_to made, string_address namespa
                                            "link pair %s to give %s its new key\n",
                                            name, name, name, name, name);
         }
+        if (closed && (seen & LINK_GROUP_KEPT))
+                return host_refuse("refused: a machine used the code, but %s could "
+                                   "not be written, so it is not linked, and the "
+                                   "code is spent  next: moonwater link doctor, "
+                                   "then pair again\n",
+                                   LINK_PEERS_PATH);
         if (closed)
                 return host_refuse("refused: a machine used the code, but it is "
                                    "already linked, and keeps what it may do  "

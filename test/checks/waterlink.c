@@ -10986,6 +10986,47 @@ static fn pairing_codes(bipolar listener, p16 port)
                 wls_drain(listener);
         }
 
+        //      A code is closed in the file before its machine is written, and
+        //      a close the file does not take keeps nobody: a groups file
+        //      mounted over itself reads, and no rename replaces it, while
+        //      the peers file takes its writes. A machine written with its
+        //      code still open in the file was let in again by the code after
+        //      a restart of the listener, which has nothing in memory.
+        {
+                link_peers peers;
+                p8 bound;
+
+                wls_group_file(LINK_GROUP_ONCE, boot + 300, 0);
+                (void)system_remove_at(AT_FDCWD, LINK_PEERS_PATH, 0);
+                link_self.stamps = 0;
+                wls_drain(listener);
+                bound = system_call_5(syscall(mount), (positive)LINK_GROUPS_PATH,
+                                      (positive)LINK_GROUPS_PATH, 0, 4096 /* MS_BIND */,
+                                      0) >= 0;
+                wls_greeted(address_of wls_client, "machine-a", 35, port, 8630000);
+                link_peers_load(address_of peers);
+                link_groups_load(address_of groups);
+                check("sec: a code that cannot be closed in the file keeps nobody, "
+                      "greets nobody back, and is not closed in memory either",
+                      bound && peers.count == 0 && wls_heard(listener, back) <= 0 &&
+                              groups.count == 1 &&
+                              !(groups.record[0].flags & LINK_GROUP_DONE) &&
+                              !(link_nearby.groups.record[0].flags & LINK_GROUP_DONE));
+                if (bound)
+                        (void)system_call_2(syscall(umount2), (positive)LINK_GROUPS_PATH, 0);
+                link_self.stamps = 0;
+                wls_greeted(address_of wls_client, "machine-a", 36, port, 8640000);
+                link_peers_load(address_of peers);
+                link_groups_load(address_of groups);
+                check("and once the file takes the close, the machine's next "
+                      "greeting is linked, behind a code closed for it",
+                      peers.count == 1 && wls_heard(listener, back) == WATERLINK_DATAGRAM &&
+                              groups.count == 1 &&
+                              (groups.record[0].flags & LINK_GROUP_DONE) &&
+                              (groups.record[0].flags & LINK_GROUP_KEPT));
+                wls_drain(listener);
+        }
+
         //      A code left in the file by the boot before this one: its time
         //      is seconds since that boot, and reads here as hours ahead. No
         //      code is given more than its five minutes, so it is spent.
@@ -11628,9 +11669,17 @@ static p8 wls_change_taken_back(void)
 
 static p8 wls_change_closed(void)
 {
+        bipolar lock;
+        p8 closed;
+
         wls_group();
-        link_group_close(0, 0, 0);
-        return true;
+        link_nearby.groups.record[0].flags = LINK_GROUP_ONCE;
+        lock = link_peers_lock();
+        closed = link_group_close_locked(0, LINK_GROUP_KEPT, 0);
+        link_peers_unlock(lock);
+        //      A close the file did not take is none here either: the code
+        //      was not closed in memory, and its machine is not kept.
+        return !closed && !(link_nearby.groups.record[0].flags & LINK_GROUP_DONE);
 }
 
 static p8 wls_change_expired(void)
