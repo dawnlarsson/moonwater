@@ -49803,6 +49803,20 @@ def harness_moonwater_cli(argv):
                     "echo '@@ kept'; cat /root/tune; echo '@@end'\n")
         check(sys_read("class/power_supply/BAT0/charge_control_end_threshold") == "60" and "charge.limit 60" in got,
               "the level a limit had when it was turned off is the one it has when it is turned on", repr(got[-8:]))
+        #       A level of 100 is no limit, so it is off: set while on it tells the battery full and the switch reads off; a level set
+        #       while off after that does not turn the switch on; and on after it takes the standard 80, not a limit of 100 that is none.
+        tuned(say("charge limit 60"))
+        got = tuned(say("charge limit percent 100") + "echo '@@ kept'; cat /root/tune; echo '@@end'\n")
+        check(sys_read("class/power_supply/BAT0/charge_control_end_threshold") == "100" and "charge.limit off 100" in got,
+              "a level of 100 set while the limit is on is off: the battery is told full and the line says off 100", repr(got[-8:]))
+        got = answers(tuned(say("charge limit percent 70") + say("charge limit")))
+        check(sys_read("class/power_supply/BAT0/charge_control_end_threshold") == "100" and
+              any("charge limit off" in line for line in got["charge limit"]["out"]),
+              "a level set after a 100 does not turn the switch on", repr(got))
+        got = tuned(say("charge limit percent 100") + say("charge limit on") + "echo '@@ kept'; cat /root/tune; echo '@@end'\n")
+        check(sys_read("class/power_supply/BAT0/charge_control_end_threshold") == "80" and "charge.limit 80" in got,
+              "on after a level of 100 takes the standard 80, which is a limit", repr(got[-8:]))
+        tuned(say("charge limit 60"))
         got = answers(tuned(say("charge limit percent 19") + say("charge limit percent 101") + say("charge limit percent 70x") +
                             say("charge limit percent x") + say("charge limit sideways") + say("charge limit on off")))
         check(got["charge limit percent 19"]["status"] == 1 and got["charge limit percent 101"]["status"] == 1 and
