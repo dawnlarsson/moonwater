@@ -461,6 +461,8 @@ enum
         LINK_LEAF_HWIDS,
         LINK_LEAF_POLICY,
         LINK_LEAF_MACHINE,
+        LINK_LEAF_HINT,
+        LINK_LEAF_SILENT,
         LINK_LEAF_COUNT
 };
 
@@ -471,7 +473,7 @@ static const string_address link_leaf_names[LINK_LEAF_COUNT] = {
     "link.modem.gz", "link.modem.streams", "link.lock",
     "link.state",    "link.stamps",       "link.peers.lock",
     "link.places",   "link.hwids",        "link.policy",
-    "main.moonwater.sh",
+    "main.moonwater.sh", "link.hint",         "link.silent",
 };
 
 #define LINK_STATE_ROOM 1024
@@ -877,7 +879,7 @@ static bipolar radio_password_read(p8 address_to into, positive room,
 static const string_address host_link_rows[] = {
     "  moonwater link                 who this machine is linked with, and what each may do",
     "  moonwater link pair [NAME]     a code, and wait for a machine to use it",
-    "  moonwater link NAME CODE       link to the machine called NAME",
+    "  moonwater link NAME CODE [HOST[:PORT]]   link to the machine called NAME; HOST, its address, from another subnet",
     "  moonwater link cancel          end every wait for a code",
     "  moonwater link NAME [COMMAND]  a terminal on NAME, or one command",
     "  moonwater link push NAME FILE PATH   a file there, whole or not at all",

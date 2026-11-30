@@ -8,7 +8,10 @@
                                         off, kept with its grants either way
                 link pair [NAME]        a code, and wait for a machine to use it
                 link cancel             end every wait for a code
-                link NAME CODE          link to the machine called NAME
+                link NAME CODE [HOST[:PORT]]   link to the machine called NAME;
+                                        HOST, its address, greeted directly
+                                        where multicast and the sweep do not
+                                        reach (another subnet or /24)
                 link transport [network|tcp|auto|modem]   how machines reach each other
                 link modem key          the modem's key, made on first use, in hex
                 link modem send FILE    FILE over the sound card, to the receiver
@@ -88,6 +91,486 @@ static fn link_grants_text(p32 may, p8 address_to text, positive room)
                 }
         if (!text[0])
                 string_copy_bounded(text, "nothing", room);
+}
+
+/*
+        Where a machine is, against where this one is.
+
+        Multicast discovery reaches the machines on this machine's own links
+        and no further: a router does not pass 224.0.0.251, and an mDNS packet
+        that crossed one is not believed (its TTL is short of 255). Within one
+        subnet it reaches as far as the network passes it, which is not always
+        all of it: a router that hands Wi-Fi and the cable a /24 each out of
+        one /22 often keeps multicast on the side it came from. A code's sweep
+        greets the hosts of the waiting machine's subnets, a /24 at the most
+        around each address (nearby.c, link_sweep_fill). So a machine outside
+        every /24 around this machine's addresses is not swept for, one on no
+        subnet of this machine's is found by neither, and both are reached
+        for certain only at their address: link NAME CODE HOST for a code,
+        link add NAME KEY HOST by key. The subnets are this machine's IPv4
+        ones as the network setup walks them (discovery_interfaces_each),
+        loopback left out.
+*/
+#define LINK_SUBNETS DISCOVERY_LAN_INTERFACES // as many as the network setup walks
+#define LINK_SUBNET_TEXT 21 // a.b.c.d/NN and a blank
+
+typedef struct
+{
+        p32 address[LINK_SUBNETS]; // host order
+        p32 mask[LINK_SUBNETS];    // host order; all ones when none was said
+        positive count;
+} link_subnets;
+
+static fn link_subnets_add(address_any context, b32 index, p32 host, p32 mask)
+{
+        link_subnets address_to subnets = context;
+
+        (void)index;
+        if (!host || (host >> 24) == 127 || subnets->count == LINK_SUBNETS)
+                return;
+        for (positive at = 0; at < subnets->count; at++)
+                if (subnets->address[at] == host)
+                        return;
+        subnets->address[subnets->count] = host;
+        subnets->mask[subnets->count++] = mask ? mask : 0xffffffffu;
+}
+
+static fn link_subnets_read(link_subnets address_to subnets)
+{
+        memory_zero(subnets, sizeof(address_to subnets));
+        discovery_interfaces_each(link_subnets_add, subnets);
+}
+
+//      What the sweep greets of a subnet: a /24 at the most (link_sweep_fill).
+static p32 link_swept_mask(p32 mask)
+{
+        return mask < 0xffffff00u ? 0xffffff00u : mask;
+}
+
+//      The ones of a mask from the top, which is a subnet's prefix length.
+static positive link_mask_bits(p32 mask)
+{
+        positive bits = 0;
+
+        while (bits < 32 && (mask & (0x80000000u >> bits)))
+                bits++;
+        return bits;
+}
+
+//      a.b.c.d/N, of an address and a mask: the address as it is with
+//      address_too, else the subnet's first address. Up to 18 bytes and the end.
+static positive link_subnet_text(p32 host, p32 mask, p8 address_too,
+                                 p8 address_to text)
+{
+        positive used = host_into(text, address_too ? host : host & mask);
+
+        text[used++] = '/';
+        used += positive_into(text + used, link_mask_bits(mask));
+        text[used] = 0;
+        return used;
+}
+
+/*      Every subnet, after one another with a blank, LINK_SUBNET_TEXT bytes
+        each at most: the addresses with theirs (address_too), the subnets, or
+        the /24s the sweep greets of them (swept). */
+static fn link_subnets_text(const link_subnets address_to subnets, p8 address_too,
+                            p8 swept, p8 address_to text, positive room)
+{
+        positive used = 0;
+
+        text[0] = 0;
+        for (positive at = 0; at < subnets->count && used + LINK_SUBNET_TEXT < room; at++)
+        {
+                p32 mask = swept ? link_swept_mask(subnets->mask[at]) : subnets->mask[at];
+
+                if (used)
+                        text[used++] = ' ';
+                used += link_subnet_text(subnets->address[at], mask, address_too,
+                                         text + used);
+        }
+}
+
+/*      How far an address is from this machine, as multicast and a code's
+        sweep see it: in the /24 (or narrower subnet) around an address of
+        this machine's, which both reach (NEAR); on a subnet of this
+        machine's but outside all of those, which the sweep does not greet
+        and multicast reaches only where the network passes it (WIDE); or on
+        no subnet of this machine's, which neither reaches (FAR). Only IPv4
+        is judged: anything else (IPv6, whose link-local scope is an
+        interface's and whose global addresses go where the routes say) is
+        NEAR, and so is any address when this machine has no subnet, which is
+        NO-ROUTE's to say and not this. */
+#define LINK_REACH_NEAR 0
+#define LINK_REACH_WIDE 1
+#define LINK_REACH_FAR 2
+
+static positive link_subnet_reach(const link_subnets address_to subnets,
+                                  const p8 address_to address)
+{
+        positive reach = LINK_REACH_FAR;
+        p32 host;
+
+        if (!subnets->count || !link_address_mapped((p8 address_to)address))
+                return LINK_REACH_NEAR;
+        host = network_load_32((p8 address_to)address + 12);
+        if ((host >> 24) == 127)
+                return LINK_REACH_NEAR;
+        for (positive at = 0; at < subnets->count; at++)
+        {
+                if (!((host ^ subnets->address[at]) & link_swept_mask(subnets->mask[at])))
+                        return LINK_REACH_NEAR;
+                if (!((host ^ subnets->address[at]) & subnets->mask[at]))
+                        reach = LINK_REACH_WIDE;
+        }
+        return reach;
+}
+
+/*      NET-SUBNET's words for an address that is not NEAR, with this
+        machine's side of it (its subnets for FAR, the /24s its sweep greets
+        for WIDE) in here, which has room for LINK_SUBNETS of them. */
+static string_address link_reach_words(const link_subnets address_to subnets,
+                                       positive reach, p8 address_to here,
+                                       positive room)
+{
+        link_subnets_text(subnets, false, reach == LINK_REACH_WIDE, here, room);
+        return reach == LINK_REACH_WIDE
+                   ? (string_address) "it is on a subnet of this machine's but outside the "
+                                      "/24 around each of its addresses, which is all a "
+                                      "code's sweep greets, and multicast reaches it only "
+                                      "where the network passes it between the two (Wi-Fi "
+                                      "and the cable often do not)"
+                   : (string_address) "no address of this machine's is on its subnet, so "
+                                      "neither multicast discovery nor a code's sweep "
+                                      "reaches it";
+}
+
+/*
+        HOST[:PORT], the other machine's address given with a code (link NAME
+        CODE HOST): an IP address as digits, a.b.c.d or a.b.c.d:PORT, or
+        IPv6 bare or in brackets ([fe80::1]:PORT), and one machine's: not
+        0.0.0.0, multicast or the broadcast block. A name is refused and not
+        looked up: a code's greeting goes to whatever the word comes to, and
+        what a resolver answers is an address somebody else chose. PORT is 1
+        to 65535; with none it is the link port this machine keeps (moonwater
+        link port, 22348 unless that says another), as link add takes it.
+        0 when it is one, else which of the reasons below it is not.
+*/
+#define LINK_HINT_NOT_IP 1
+#define LINK_HINT_BAD_PORT 2
+#define LINK_HINT_NOT_ONE 3
+
+static positive link_hint_parse(string_address text, p8 address_to address,
+                                p16 address_to port)
+{
+        p8 host[64];
+        positive length = string_length(text);
+        string_address colon = null;
+        p8 six;
+
+        memory_zero(address, 16);
+        address_to port = link_port();
+        if (text[0] == '[')
+        {
+                string_address close = string_first_of(text, ']');
+
+                if (!close)
+                        return LINK_HINT_NOT_IP;
+                if (close[1] == ':')
+                        colon = close + 1;
+                else if (close[1])
+                        return LINK_HINT_NOT_IP;
+                length = (positive)(close - text - 1);
+                text++;
+                six = true;
+        }
+        else
+        {
+                string_address first = string_first_of(text, ':');
+
+                six = first && string_first_of(first + 1, ':');
+                colon = six ? null : first;
+                if (colon)
+                        length = (positive)(colon - text);
+        }
+        if (!length || length >= sizeof host)
+                return LINK_HINT_NOT_IP;
+        memory_copy(host, text, length);
+        host[length] = 0;
+        if (six ? !net_ipv6_literal(host, length, address)
+                : !discovery_parse4(host, length, address))
+                return LINK_HINT_NOT_IP;
+        if (colon)
+        {
+                positive value = 0;
+
+                if (!colon[1] || !string_digits_checked_exact(colon + 1, 10, address_of value) ||
+                    !value || value > 65535)
+                        return LINK_HINT_BAD_PORT;
+                address_to port = (p16)value;
+        }
+        return link_address_unicast(address) ? 0 : LINK_HINT_NOT_ONE;
+}
+
+/*
+        Whether anything takes datagrams at a place: one empty datagram to
+        it, on a socket connected to it, and up to wait for what comes back.
+        A port nothing has open is answered by the machine there with ICMP's
+        port unreachable, which the connected socket reads as ECONNREFUSED:
+        LINK_PROBE_CLOSED, the link there is off. A network that says it has
+        no way there is LINK_PROBE_NO_ROUTE. Anything else is
+        LINK_PROBE_SILENT, which says nothing: a listener drops an empty
+        datagram unread, and so does a firewall, or a machine that is off.
+        The datagram is empty: no handshake, no name, no key, nothing to
+        answer. Up to LINK_PROBES places at once, each on a socket of its own.
+*/
+#define LINK_PROBE_SILENT 0
+#define LINK_PROBE_CLOSED 1
+#define LINK_PROBE_NO_ROUTE 2
+#define LINK_PROBES 8
+
+typedef struct
+{
+        p8 address[16];
+        p16 port;
+        p8 said; // LINK_PROBE_*
+} link_probe;
+
+static p8 link_probe_word(bipolar error)
+{
+        if (error == -ECONNREFUSED)
+                return LINK_PROBE_CLOSED;
+        if (error == -ENETUNREACH || error == -EHOSTUNREACH ||
+            error == -ENETDOWN || error == -EHOSTDOWN)
+                return LINK_PROBE_NO_ROUTE;
+        return LINK_PROBE_SILENT;
+}
+
+static bipolar link_probe_socket(const link_probe address_to probe)
+{
+        b32 zero = 0;
+        bipolar handle = link_datagram_socket(AF_INET6);
+        bipolar connected;
+
+        if (handle >= 0)
+        {
+                socket_address_internet6 to;
+
+                (void)socket_option_set((b32)handle, SOL_IPV6, IPV6_V6ONLY,
+                                        address_of zero, sizeof zero);
+                link_socket_address(address_of to, (p8 address_to)probe->address,
+                                    probe->port);
+                connected = socket_connect((b32)handle, address_of to, sizeof to);
+        }
+        else if (link_address_mapped((p8 address_to)probe->address) &&
+                 (handle = link_datagram_socket(AF_INET)) >= 0)
+        {
+                socket_address_internet to = {
+                    .family = AF_INET, .port = network_order_16(probe->port),
+                    .host = network_order_32(network_load_32((p8 address_to)probe->address + 12))};
+
+#if defined(MACOS)
+                to.length = sizeof to;
+#endif
+                connected = socket_connect((b32)handle, address_of to, sizeof to);
+        }
+        else
+                return handle;
+        if (connected < 0)
+        {
+                socket_close((b32)handle);
+                return connected;
+        }
+        return handle;
+}
+
+static fn link_probe_places(link_probe address_to probes, positive count,
+                            p64 wait_ns)
+{
+        bipolar handle[LINK_PROBES];
+        positive open = 0;
+        p64 until = system_clock_ns(HOST_CLOCK_BOOTTIME) + wait_ns;
+
+        if (count > LINK_PROBES)
+                count = LINK_PROBES;
+        for (positive at = 0; at < count; at++)
+        {
+                p8 nothing = 0;
+                bipolar sent;
+
+                probes[at].said = LINK_PROBE_SILENT;
+                handle[at] = link_probe_socket(probes + at);
+                if (handle[at] < 0)
+                {
+                        probes[at].said = link_probe_word(handle[at]);
+                        continue;
+                }
+                sent = socket_send((b32)handle[at], address_of nothing, 0, 0, null, 0);
+                if (sent < 0)
+                {
+                        probes[at].said = link_probe_word(sent);
+                        socket_close((b32)handle[at]);
+                        handle[at] = -1;
+                        continue;
+                }
+                open++;
+        }
+        while (open)
+        {
+                system_poll_descriptor watch[LINK_PROBES];
+                positive which[LINK_PROBES];
+                positive watched = 0;
+                p64 now = system_clock_ns(HOST_CLOCK_BOOTTIME);
+                timespec limit;
+                bipolar ready;
+
+                if (now >= until)
+                        break;
+                limit = (timespec){(until - now) / 1000000000ull, (until - now) % 1000000000ull};
+                for (positive at = 0; at < count; at++)
+                        if (handle[at] >= 0)
+                        {
+                                watch[watched] = (system_poll_descriptor){(b32)handle[at],
+                                                                          SYSTEM_POLL_READ, 0};
+                                which[watched++] = at;
+                        }
+                ready = system_poll_wait(watch, watched, address_of limit, null);
+                if (ready == -EINTR)
+                        continue;
+                if (ready <= 0)
+                        break;
+                for (positive at = 0; at < watched; at++)
+                {
+                        positive place = which[at];
+                        p8 byte;
+                        bipolar got;
+
+                        if (!watch[at].returned)
+                                continue;
+                        got = socket_receive((b32)handle[place], address_of byte, 1, 0,
+                                             null, null);
+                        if (got == -EAGAIN || got == -EINTR)
+                                continue;
+                        probes[place].said = got < 0 ? link_probe_word(got) : LINK_PROBE_SILENT;
+                        socket_close((b32)handle[place]);
+                        handle[place] = -1;
+                        open--;
+                }
+        }
+        for (positive at = 0; at < count; at++)
+                if (handle[at] >= 0)
+                        socket_close((b32)handle[at]);
+}
+
+/*      The place given with a code typed here, handed to the listener for
+        the one wait (nearby.c, LINK_HINT_PATH), and taken back when the wait
+        ends whatever ended it: never kept past the code. A hint of another
+        wait's namespace is left as it is. */
+static b32 link_hint_hand(string_address namespace, const p8 address_to address,
+                          p16 port)
+{
+        struct link_hint_record hint;
+        bipolar written;
+
+        memory_zero(address_of hint, sizeof hint);
+        string_copy_bounded(hint.namespace, namespace, sizeof hint.namespace);
+        memory_copy(hint.address, (p8 address_to)address, 16);
+        hint.port = port;
+        written = link_file_replace(LINK_HINT_PATH, address_of hint, sizeof hint, false);
+        return written < 0 ? (b32)written : 0;
+}
+
+static fn link_hint_drop(string_address namespace)
+{
+        struct link_hint_record hint;
+        positive got = 0;
+
+        if (link_read_private_records(LINK_HINT_PATH, (p8 address_to)address_of hint,
+                                      sizeof hint, sizeof hint, address_of got) < 0 ||
+            got != sizeof hint)
+                return;
+        hint.namespace[WATERLINK_NAMESPACE_MAX - 1] = 0;
+        if (string_equals((string_address)hint.namespace, namespace))
+                (void)system_remove_at(AT_FDCWD, LINK_HINT_PATH, 0);
+}
+
+/*      What a wait for a code typed here was given to look with besides the
+        network: the address typed after the code, if one was. */
+typedef struct
+{
+        p8 given;
+        p8 address[16];
+        p16 port;
+} link_pair_place;
+
+/*      The places the listener greeted for a group and heard nothing back
+        from (nearby.c, link_silent), as its file says: none when no listener
+        runs, since a clean stop takes the file away. */
+static positive link_silent_load(struct link_silent address_to into)
+{
+        positive got = 0;
+
+        if (link_read_private_records(LINK_SILENT_PATH, (p8 address_to)into,
+                                      LINK_SILENT * sizeof(struct link_silent),
+                                      sizeof(struct link_silent), address_of got) < 0)
+                return 0;
+        return got / sizeof(struct link_silent);
+}
+
+//      Whether the running listener has heard a machine since it started,
+//      or has a session open with its key now.
+static p8 link_peer_heard(const struct waterlink_peer address_to peer,
+                          const link_state address_to state)
+{
+        for (positive at = 0; at < state->seen_count && at < LINK_PEERS_MAX; at++)
+                if (crypto_same((p8 address_to)state->seen[at].key, (p8 address_to)peer->key, 32))
+                        return true;
+        for (positive at = 0; at < state->open_count && at < LINK_SESSIONS; at++)
+                if (crypto_same((p8 address_to)state->open[at].key, (p8 address_to)peer->key, 32))
+                        return true;
+        return false;
+}
+
+/*      Whether a machine a group paired has been heard since the listener
+        started, or has a session open now: a group that works. */
+static p8 link_group_heard(p32 mark, const link_peers address_to peers,
+                           const link_state address_to state)
+{
+        for (positive at = 0; at < peers->count; at++)
+                if (peers->peer[at].group == mark && link_peer_heard(peers->peer + at, state))
+                        return true;
+        return false;
+}
+
+/*      GROUP-KEY: each place that announces a link listener here and has not
+        answered the group's greeting in LINK_SILENT_AFTER seconds, a line
+        each, with the fingerprint to hold against the other machine's. How
+        many were said. */
+static positive link_group_silent_say(string_address prefix, string_address namespace,
+                                      p32 mark, string_address fingerprint,
+                                      struct link_silent address_to silent, positive count)
+{
+        p64 now = link_boot_seconds();
+        positive said = 0;
+
+        for (positive at = 0; at < count; at++)
+        {
+                struct link_silent address_to place = silent + at;
+                p8 text[64];
+
+                if (place->mark != mark || place->greets < 2 ||
+                    now < (p64)place->first + LINK_SILENT_AFTER)
+                        continue;
+                link_place_text(place->address, place->port, text);
+                string_format(log, "%sGROUP-KEY: %s announces a link listener here and has not "
+                                   "answered group %s's greeting in %p seconds: if it is in "
+                                   "group %s, its key is another  next: compare key "
+                                   "fingerprints, %s here and moonwater link there (a stick's "
+                                   "is in the stamp line of the build it was written from)\n",
+                              prefix, (string_address)text, namespace,
+                              (positive)(now - place->first), namespace, fingerprint);
+                said++;
+        }
+        return said;
 }
 
 /*
@@ -236,6 +719,11 @@ static b32 link_status(void)
         p8 key[48];
         b32 routed = false;
         b32 asked = false;
+        struct link_silent silent[LINK_SILENT];
+        positive silent_count;
+        p8 peers_read;
+        link_subnets subnets;
+        p8 subnets_read = false;
 
         //      A listener that is off, or older than this, left no state. One
         //      that was killed left its state behind, and it says nothing of
@@ -286,6 +774,13 @@ static b32 link_status(void)
         if (!link_groups_for_show(address_of groups))
                 string_format(log, "  %s could not be read: %s  next: ls -l %s\n",
                               LINK_GROUPS_PATH, link_unread_why(), LINK_GROUPS_PATH);
+        //      What the listener heard of the groups, and the machines, read
+        //      before the groups are said: a group none of whose machines has
+        //      been heard says which places did not answer it. The machines'
+        //      own refusal is said below, as it was; nothing read in between
+        //      takes its reason.
+        silent_count = owner > 0 ? link_silent_load(silent) : 0;
+        peers_read = link_peers_for_change(address_of peers);
         {
                 p8 script[16384];
                 bipolar script_length = file_slurp_regular_at(
@@ -348,6 +843,14 @@ static b32 link_status(void)
                                       (string_address)grants,
                                       (string_address)fingerprint,
                                       (string_address)groups.record[g].namespace);
+                        //      A group that works says nothing of the places
+                        //      that did not answer it: they are in other groups.
+                        if (peers_read && !link_group_heard(marks[g], address_of peers,
+                                                            address_of state))
+                                (void)link_group_silent_say("    ",
+                                                            groups.record[g].namespace,
+                                                            marks[g], (string_address)fingerprint,
+                                                            silent, silent_count);
                         if (shown)
                                 string_format(log,
                                               "    the machine script holds "
@@ -366,7 +869,7 @@ static b32 link_status(void)
         //      nobody linked is said only of one that is empty, and of none
         //      that has a session open, which is a link up under whatever
         //      name it has (the open section below says which).
-        if (!link_peers_for_change(address_of peers))
+        if (!peers_read)
                 string_format(log, "  %s could not be read: %s  next: ls -l %s\n",
                               LINK_PEERS_PATH, link_unread_why(), LINK_PEERS_PATH);
         else if (!peers.count && !link_any_open(address_of state))
@@ -491,7 +994,30 @@ static b32 link_status(void)
                                 asked = true;
                         }
                         link_place_text(peer->address, peer->port, place);
-                        if (routed)
+                        if (routed && !subnets_read)
+                        {
+                                link_subnets_read(address_of subnets);
+                                subnets_read = true;
+                        }
+                        //      Off every subnet here, a group's machine is
+                        //      greeted by nothing: multicast does not get there.
+                        if (routed && link_subnet_reach(address_of subnets, peer->address) !=
+                                              LINK_REACH_NEAR)
+                                string_format(log, "      not heard since boot, last address "
+                                                   "%s, %s (NET-SUBNET: multicast %s reach it, "
+                                                   "and a code's sweep does not; a session "
+                                                   "goes to the address)  next: moonwater "
+                                                   "link doctor\n",
+                                              (string_address)place,
+                                              link_subnet_reach(address_of subnets, peer->address) ==
+                                                              LINK_REACH_FAR
+                                                  ? (string_address) "on no subnet of this machine's"
+                                                  : (string_address) "outside the /24 around this machine's address",
+                                              link_subnet_reach(address_of subnets, peer->address) ==
+                                                              LINK_REACH_FAR
+                                                  ? (string_address) "does not"
+                                                  : (string_address) "may not");
+                        else if (routed)
                                 string_format(log, "      not heard since boot, last address "
                                                    "%s  next: moonwater link doctor\n",
                                               (string_address)place);
@@ -2441,7 +2967,8 @@ static fn link_before_restore(link_before address_to before)
         command that did not, which the process then does for it. */
 static bipolar link_pair_leash = -1;
 
-static fn link_pair_guard(p32 mark, link_before address_to before)
+static fn link_pair_guard(p32 mark, link_before address_to before,
+                          string_address hinted)
 {
         b32 ends[2];
         p8 done;
@@ -2461,6 +2988,8 @@ static fn link_pair_guard(p32 mark, link_before address_to before)
                 {
                         link_pair_close(mark);
                         link_before_restore(before);
+                        if (hinted)
+                                link_hint_drop(hinted);
                 }
 #if defined(MACOS)
                 _exit(0);
@@ -2545,10 +3074,147 @@ static fn link_pair_show(p64 left)
         and a blank (CODE-LENGTH: wrong code length: ...), which a program
         that shows it says as it is (Settings' pairing pop-ups). The tag is
         what failed and stays; the words after it are a person's and may
-        change. No tag says whether a machine of a name exists: a name is
-        judged by its spelling alone, and a wait that nothing answered ends
-        NO-ANSWER whatever the name and the code were. */
+        change. No tag says what the other machine did with a name or a code:
+        a name is judged by its spelling alone, and the other machine says
+        nothing of whether a code waits for it, so a wait that nothing
+        answered says only what this machine knows of its own -- a machine it
+        has linked before and where that was last heard, the address the
+        person typed, and what the network said of either (NET-SUBNET,
+        LISTENER-OFF, NO-ROUTE) -- and NO-ANSWER when that is nothing. */
 #define LINK_TAG(tag) tag ": "
+
+//      This machine's first IPv4 address, as the other machine would type it
+//      after a code; empty when it has none.
+static fn link_own_address(p8 address_to text)
+{
+        link_subnets subnets;
+
+        link_subnets_read(address_of subnets);
+        text[0] = 0;
+        if (subnets.count)
+                text[host_into(text, subnets.address[0])] = 0;
+}
+
+/*      The first words of every refusal of a code typed here that nothing
+        answered, whatever is said after them. */
+#define LINK_UNANSWERED "no answer: no machine answered to %s and this code in %p seconds, so none was linked"
+
+/*
+        Why a code typed here found nobody, as far as this machine can know
+        it, as one tagged line. Looked at: the address typed with the code,
+        or else where the machine of that name was last heard, if it is one
+        this machine has linked; then whether that place is on a subnet of
+        this machine's (NET-SUBNET when it is not and was not typed: neither
+        multicast nor the sweep went there), and what an empty datagram to it
+        brings back (LISTENER-OFF when nothing listens there, NO-ROUTE when
+        there is no way there). Nothing known is NO-ANSWER, as it was: a wrong
+        name or code, a code no longer waiting and a machine elsewhere look
+        the same from here.
+*/
+static b32 link_pair_unanswered(string_address name, const link_pair_place address_to typed)
+{
+        link_peers peers;
+        struct waterlink_peer address_to peer;
+        link_subnets subnets;
+        link_probe probe;
+        link_probe also = {0};
+        positive probes = 1;
+        positive reach;
+        p8 place[64];
+        p8 here[LINK_SUBNETS * LINK_SUBNET_TEXT];
+        positive seconds = (positive)link_pair_seconds();
+
+        memory_zero(address_of probe, sizeof probe);
+        link_peers_load(address_of peers);
+        peer = link_peer_named(address_of peers, name);
+        if (typed && typed->given)
+        {
+                memory_copy(probe.address, typed->address, 16);
+                probe.port = typed->port;
+        }
+        else if (peer && peer->port && link_address_unicast(peer->address))
+        {
+                memory_copy(probe.address, peer->address, 16);
+                probe.port = peer->port;
+                //      A record's port can be a client's own that it was heard
+                //      from: the link port is asked too, and the link is said
+                //      to be off only when both are closed.
+                if (peer->port != link_port())
+                {
+                        memory_copy(also.address, peer->address, 16);
+                        also.port = link_port();
+                        probes = 2;
+                }
+        }
+        else
+                return host_refuse(LINK_TAG("NO-ANSWER") LINK_UNANSWERED ". A name or code "
+                                   "typed other than the other machine printed it, a code "
+                                   "it no longer waits on (a code lasts five minutes, and "
+                                   "moonwater link cancel there ends it), and a machine on "
+                                   "another network all look the same from here, and a "
+                                   "machine does not say which  next: moonwater link pair "
+                                   "there, and type its name and code as it prints them; "
+                                   "from another subnet or /24, which the sweep does not "
+                                   "greet and multicast may not reach, its address after "
+                                   "them: moonwater link %s CODE HOST\n",
+                                   name, seconds, name);
+
+        link_place_text(probe.address, probe.port, place);
+        {
+                link_probe both[2] = {probe, also};
+
+                link_probe_places(both, probes, 1000000000ull);
+                probe.said = both[0].said;
+                if (probes == 2 && both[1].said != LINK_PROBE_CLOSED &&
+                    probe.said == LINK_PROBE_CLOSED)
+                        probe.said = both[1].said;
+        }
+        if (probe.said == LINK_PROBE_CLOSED)
+                return host_refuse(LINK_TAG("LISTENER-OFF") LINK_UNANSWERED ", and %s answers "
+                                   "that nothing listens on udp %p there%s: the link there is "
+                                   "off  next: on %s, moonwater link on (moonwater link pair "
+                                   "turns it on too), and check that its port (moonwater link "
+                                   "port, there) is %p\n",
+                                   name, seconds, (string_address)place, (positive)probe.port,
+                                   typed && typed->given ? (string_address) "" : (string_address) ", where it was last heard",
+                                   name, (positive)probe.port);
+        if (probe.said == LINK_PROBE_NO_ROUTE)
+                return host_refuse(LINK_TAG("NO-ROUTE") LINK_UNANSWERED ", and this machine has "
+                                   "no route to %s%s  next: moonwater link doctor\n",
+                                   name, seconds, (string_address)place,
+                                   typed && typed->given ? (string_address) "" : (string_address) ", where it was last heard");
+        link_subnets_read(address_of subnets);
+        reach = link_subnet_reach(address_of subnets, probe.address);
+        if (!(typed && typed->given) && reach != LINK_REACH_NEAR)
+        {
+                p8 host[48];
+                string_address words = link_reach_words(address_of subnets, reach, here,
+                                                        sizeof here);
+
+                host[host_into(host, network_load_32(probe.address + 12))] = 0;
+                return host_refuse(LINK_TAG("NET-SUBNET") LINK_UNANSWERED ". %s was last heard "
+                                   "at %s, and %s (this machine: %s)  next: moonwater link %s "
+                                   "CODE %s, with its address now and a code it waits on\n",
+                                   name, seconds, name, (string_address)place, words,
+                                   (string_address)here, name, (string_address)host);
+        }
+        if (typed && typed->given)
+                return host_refuse(LINK_TAG("NO-ANSWER") LINK_UNANSWERED ", at %s either, "
+                                   "where it was greeted directly. A name or code typed other "
+                                   "than the other machine printed it, a code it no longer waits "
+                                   "on, and a machine there that drops the link's port look the "
+                                   "same from here  next: moonwater link pair there, and type "
+                                   "its name, its code and its address as it prints them\n",
+                                   name, seconds, (string_address)place);
+        return host_refuse(LINK_TAG("NO-ANSWER") LINK_UNANSWERED ". %s was last heard at %s, on "
+                           "a subnet of this machine's, and nothing there says its link is off. "
+                           "A name or code typed other than the other machine printed it, a "
+                           "code it no longer waits on, and a machine that has moved look the "
+                           "same from here  next: moonwater link pair there, and type its name "
+                           "and code as it prints them, with its address after them if it is "
+                           "elsewhere now\n",
+                           name, seconds, name, (string_address)place);
+}
 
 /*      Until a machine carrying the mark is among the ones this machine
         knows, the code has run out, or somebody stops it. The listener does
@@ -2568,7 +3234,8 @@ static fn link_pair_show(p64 left)
         was already linked). A code that a cancel removed is seen gone within a
         quarter of a second; one that runs out is removed by the listener. */
 static b32 link_pair_wait(link_pair_made address_to made, string_address namespace,
-                          link_before address_to before, p8 there)
+                          link_before address_to before, p8 there,
+                          const link_pair_place address_to typed)
 {
         bipolar signals = link_signals_open(false);
         b32 stopped = 0;
@@ -2583,6 +3250,8 @@ static b32 link_pair_wait(link_pair_made address_to made, string_address namespa
 
         scope_exit(if (signals >= 0) link_signals_close(signals));
         scope_exit(link_pair_release());
+        //      The place given with the code is the wait's, and goes with it.
+        scope_exit(if (there) link_hint_drop(namespace));
 
         for (;;)
         {
@@ -2748,25 +3417,25 @@ static b32 link_pair_wait(link_pair_made address_to made, string_address namespa
         //      one on another network look alike from here, and the other
         //      machine says nothing of which to anyone, so none is guessed.
         if (there)
-                return host_refuse(LINK_TAG("NO-ANSWER") "no answer: no machine answered to %s and this "
-                                   "code in %p seconds, so none was linked. A name "
-                                   "or code typed other than the other machine "
-                                   "printed it, a code it no longer waits on (a "
-                                   "code lasts five minutes, and moonwater link "
-                                   "cancel there ends it), and a machine on "
-                                   "another network all look the same from here, "
-                                   "and a machine does not say which  next: "
-                                   "moonwater link pair there, and type its name "
-                                   "and code as it prints them\n",
-                                   namespace, (positive)link_pair_seconds());
+                return link_pair_unanswered(namespace, typed);
         //      This machine keeps no record of a try it refused, so the one
-        //      thing an expiry can say is that nobody got the code through.
-        return host_refuse(LINK_TAG("EXPIRED") "expired: nobody used the code in %p seconds, so no "
-                           "machine was linked. This machine keeps no record of a "
-                           "try it refused, so it cannot say whether one came  "
-                           "next: moonwater link pair, and type the code as it is "
-                           "printed\n",
-                           (positive)link_pair_seconds());
+        //      thing an expiry can say is that nobody got the code through,
+        //      and how a machine the sweep did not reach gets it through.
+        {
+                p8 own[48];
+
+                link_own_address(own);
+                return host_refuse(LINK_TAG("EXPIRED") "expired: nobody used the code in %p seconds, so no "
+                                   "machine was linked. This machine keeps no record of a "
+                                   "try it refused, so it cannot say whether one came  "
+                                   "next: moonwater link pair, and type the code as it is "
+                                   "printed; from outside this machine's /24, which the "
+                                   "sweep does not greet and multicast may not reach, with "
+                                   "this machine's address after it: moonwater link %s "
+                                   "CODE %s\n",
+                                   (positive)link_pair_seconds(), namespace,
+                                   own[0] ? (string_address)own : (string_address) "HOST");
+        }
 }
 
 //      The code in the groups file and the listener on, or why not.
@@ -2808,7 +3477,7 @@ static b32 link_pair_start(string_address namespace, p8 address_to code,
         //      and a command killed in them left the code in the file and the
         //      switch on, with nothing to take either back.
         link_before_take(before);
-        link_pair_guard(made->mark, before);
+        link_pair_guard(made->mark, before, there ? namespace : null);
         if (!link_switch(true, false))
                 return 0;
         link_pair_close(made->mark);
@@ -2887,13 +3556,26 @@ static b32 link_pair_here(string_address expect)
                          (string_address)expect);
         host_say(log, host_label "on the other machine, run: moonwater link %s %s\n",
                  (string_address)name, (string_address)said);
+        //      Multicast and the sweep reach this machine's subnets alone; a
+        //      machine elsewhere is told where this one is, with the code.
+        {
+                p8 own[48];
+
+                link_own_address(own);
+                if (own[0])
+                        host_say(log, host_label "from outside this machine's /24, which "
+                                                 "the sweep does not greet and multicast may "
+                                                 "not reach: moonwater link %s %s %s\n",
+                                 (string_address)name, (string_address)said,
+                                 (string_address)own);
+        }
         host_say(log, host_label "waiting five minutes for it; the code runs out "
                                  "after %p seconds, and moonwater link cancel ends "
                                  "the wait\n",
                  (positive)link_pair_seconds());
         crypto_forget(code, sizeof code);
         return link_pair_wait(address_of made, (string_address)name,
-                              address_of before, false);
+                              address_of before, false, null);
 }
 
 /*      Said by each refusal that comes before anything is sent: the other
@@ -2914,7 +3596,17 @@ static string_address link_typed_shown(string_address text, positive most)
         return length > most ? (string_address) "that word" : text;
 }
 
-static b32 link_pair_there(string_address typed_name, string_address typed)
+/*
+        link NAME CODE [HOST[:PORT]]: the code the machine called NAME printed,
+        and, from a subnet multicast and the sweep do not reach, where it is.
+        HOST is judged with the name and the code, before anything is sent
+        (link_hint_parse); the listener greets it with the code besides the
+        network for as long as the code waits (nearby.c, link_hint_take), and
+        nothing keeps it after: the machine is kept, as any is, where its
+        greeting came from, and only when the code is used.
+*/
+static b32 link_pair_there(string_address typed_name, string_address typed,
+                           string_address host)
 {
         p8 code[LINK_CODE_LENGTH + 1];
         p8 name[WATERLINK_NAME_MAX];
@@ -2924,6 +3616,7 @@ static b32 link_pair_there(string_address typed_name, string_address typed)
         link_pair_made made;
         b32 refused;
         link_before before;
+        link_pair_place place = {0};
 
         scope_exit(crypto_forget(code, sizeof code));
         //      The name, the code and the route are judged here, before
@@ -2962,6 +3655,30 @@ static b32 link_pair_there(string_address typed_name, string_address typed)
         //      waits, which every user reads below the locked tier, and it
         //      opens every grant a code gives: wiped, as a group's secret is.
         crypto_forget(typed, string_length(typed));
+        if (host)
+        {
+                positive wrong = link_hint_parse(host, place.address, address_of place.port);
+
+                if (wrong == LINK_HINT_BAD_PORT)
+                        return host_refuse(LINK_TAG("HOST-REJECTED") "not an address: %s has no port "
+                                           "1 to 65535 after its colon; give HOST or HOST:PORT, "
+                                           "as 192.168.1.20:%p; " LINK_UNSENT "\n",
+                                           link_typed_shown(host, 64), (positive)LINK_PORT);
+                if (wrong == LINK_HINT_NOT_ONE)
+                        return host_refuse(LINK_TAG("HOST-REJECTED") "not an address: %s is not one "
+                                           "machine's address (no 0.0.0.0, multicast or "
+                                           "broadcast); " LINK_UNSENT "\n",
+                                           link_typed_shown(host, 64));
+                if (wrong)
+                        return host_refuse(LINK_TAG("HOST-REJECTED") "not an address: %s is not an "
+                                           "IP address; give the other machine's address in "
+                                           "digits (192.168.1.20, 192.168.1.20:%p or "
+                                           "[fe80::1]:%p), as a name is not looked up; "
+                                           LINK_UNSENT "\n",
+                                           link_typed_shown(host, 64), (positive)LINK_PORT,
+                                           (positive)LINK_PORT);
+                place.given = true;
+        }
         host_read_word(LINK_TRANSPORT_PATH, transport, sizeof transport);
         if (!string_equals((string_address)transport, "modem") && !link_has_route())
                 return host_refuse(LINK_TAG("NO-ROUTE") "peer not reachable: this machine has no route to "
@@ -2982,12 +3699,90 @@ static b32 link_pair_there(string_address typed_name, string_address typed)
         if (refused)
                 return refused;
 
-        host_say(log, host_label "looking for %s on this network, for five "
-                                 "minutes at most; the code runs out after %p "
-                                 "seconds\n",
-                 (string_address)name, (positive)link_pair_seconds());
+        //      The code is this name's one wait now (another is refused as
+        //      CODE-WAITING), so the place handed for it, or one a wait
+        //      that was killed left, is this wait's to set or take away.
+        if (place.given && link_hint_hand((string_address)name, place.address, place.port))
+        {
+                host_say(log, host_label "the listener could not be handed the "
+                                         "address to greet; looking on this "
+                                         "network alone\n");
+                place.given = false;
+        }
+        if (!place.given)
+                link_hint_drop((string_address)name);
+
+        if (place.given)
+        {
+                p8 shown[64];
+                link_subnets subnets;
+                link_probe probe = {0};
+
+                link_place_text(place.address, place.port, shown);
+                link_subnets_read(address_of subnets);
+                host_say(log, host_label "looking for %s on this network and at %s%s, "
+                                         "for five minutes at most; the code runs out "
+                                         "after %p seconds\n",
+                         (string_address)name, (string_address)shown,
+                         link_subnet_reach(address_of subnets, place.address) == LINK_REACH_NEAR
+                             ? (string_address) ""
+                             : (string_address) ", which the sweep does not reach, greeted there directly",
+                         (positive)link_pair_seconds());
+                //      What the place says at once, so a wait that cannot
+                //      be answered there is known now and not in five minutes.
+                memory_copy(probe.address, place.address, 16);
+                probe.port = place.port;
+                link_probe_places(address_of probe, 1, 300000000ull);
+                if (probe.said == LINK_PROBE_CLOSED)
+                        host_say(log, host_label "%s answers that nothing listens on udp "
+                                                 "%p there: is that %s's address and link "
+                                                 "port? still looking\n",
+                                 (string_address)shown, (positive)place.port,
+                                 (string_address)name);
+                else if (probe.said == LINK_PROBE_NO_ROUTE)
+                        host_say(log, host_label "this machine has no route to %s; still "
+                                                 "looking on this network\n",
+                                 (string_address)shown);
+        }
+        else
+        {
+                link_peers peers;
+                struct waterlink_peer address_to known;
+                link_subnets subnets;
+
+                host_say(log, host_label "looking for %s on this network, for five "
+                                         "minutes at most; the code runs out after %p "
+                                         "seconds\n",
+                         (string_address)name, (positive)link_pair_seconds());
+                //      A machine linked before, last heard on a subnet that
+                //      nothing here reaches, is said at once with the way
+                //      around it, and not only when the wait is over.
+                link_peers_load(address_of peers);
+                known = link_peer_named(address_of peers, (string_address)name);
+                link_subnets_read(address_of subnets);
+                if (known && known->port && link_address_unicast(known->address) &&
+                    link_subnet_reach(address_of subnets, known->address) != LINK_REACH_NEAR)
+                {
+                        p8 shown[64];
+                        p8 host_text[24];
+                        p8 here[LINK_SUBNETS * LINK_SUBNET_TEXT];
+                        string_address words = link_reach_words(
+                                address_of subnets,
+                                link_subnet_reach(address_of subnets, known->address),
+                                here, sizeof here);
+
+                        link_place_text(known->address, known->port, shown);
+                        host_text[host_into(host_text, network_load_32(known->address + 12))] = 0;
+                        host_say(log, host_label "%s was last heard at %s, and %s (NET-SUBNET; "
+                                                 "this machine: %s): if it is there now, stop "
+                                                 "this and run moonwater link %s CODE %s\n",
+                                 (string_address)name, (string_address)shown, words,
+                                 (string_address)here, (string_address)name,
+                                 (string_address)host_text);
+                }
+        }
         return link_pair_wait(address_of made, (string_address)name,
-                              address_of before, true);
+                              address_of before, true, address_of place);
 }
 
 /*      The codes this machine has waiting, cleared: a pairing that is waiting
@@ -3746,7 +4541,7 @@ static b32 link_dispatch(string_address address_to arguments, positive count)
         //      and leave are words of the groups, not verbs) is a machine of
         //      nobody's: what root would be told, anyone is.
         if (verb && !v && !link_name_good(verb))
-                return count == 4 && link_code_shaped(arguments[3])
+                return (count == 4 || count == 5) && link_code_shaped(arguments[3])
                            ? host_refuse("unknown name: %s is not a machine name; "
                                          "letters, digits, . - _, up to 31, and "
                                          "not one of the words link uses; "
@@ -3797,9 +4592,12 @@ static b32 link_dispatch(string_address address_to arguments, positive count)
         //      A word with a hyphen after a name that is not linked is a code
         //      that was meant: link_pair_there says what is wrong with it, and
         //      nothing goes on the air.
-        if (count == 4 && (link_code_shaped(arguments[3]) ||
-                           (!link_known(verb) && string_first_of(arguments[3], '-'))))
-                return link_pair_there(verb, arguments[3]);
+        //      A word after the code is the other machine's address (link
+        //      NAME CODE HOST), which link_pair_there judges with the rest.
+        if ((count == 4 || count == 5) &&
+            (link_code_shaped(arguments[3]) ||
+             (!link_known(verb) && string_first_of(arguments[3], '-'))))
+                return link_pair_there(verb, arguments[3], count == 5 ? arguments[4] : null);
         if (link_known(verb))
                 return link_client_run(verb,
                                        count == 3 ? LINK_KIND_SHELL : LINK_KIND_RUN,
