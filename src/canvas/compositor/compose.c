@@ -3338,6 +3338,18 @@ static inline unsigned int canvas_ext_over(unsigned int over, unsigned int under
         return compositor_over_pixel(under, over) | 0xff000000u;
 }
 
+#if defined(__has_include)
+# if __has_include("compose.asm.c")
+#  include "compose.asm.c"
+# elif __has_include("compositor/compose.asm.c")
+#  include "compositor/compose.asm.c"
+# else
+#  include "src/canvas/compositor/compose.asm.c"
+# endif
+#else
+# include "compose.asm.c"
+#endif
+
 static inline INLINE CONST unsigned int canvas_ext_pixel_argb(unsigned int v, unsigned int fourcc)
 {
         unsigned int r, g, b, a;
@@ -3345,22 +3357,14 @@ static inline INLINE CONST unsigned int canvas_ext_pixel_argb(unsigned int v, un
         switch (fourcc)
         {
         case CANVAS_FOURCC_ABGR8888:
-#if defined(__x86_64__)
-                __asm__("bswap %0\n\tror $8, %0" : "+r"(v));
-                return v;
-#elif defined(__aarch64__)
-                __asm__("rev %w0, %w0\n\tror %w0, %w0, #8" : "+r"(v));
-                return v;
+#if defined(__x86_64__) || defined(__aarch64__)
+                return canvas_ext_abgr_to_argb(v);
 #else
                 return (v & 0xff00ff00u) | ((v & 0xffu) << 16) | ((v >> 16) & 0xffu);
 #endif
         case CANVAS_FOURCC_XBGR8888:
-#if defined(__x86_64__)
-                __asm__("bswap %0\n\tror $8, %0" : "+r"(v));
-                return v | 0xff000000u;
-#elif defined(__aarch64__)
-                __asm__("rev %w0, %w0\n\tror %w0, %w0, #8" : "+r"(v));
-                return v | 0xff000000u;
+#if defined(__x86_64__) || defined(__aarch64__)
+                return canvas_ext_abgr_to_argb(v) | 0xff000000u;
 #else
                 return 0xff000000u | (v & 0x0000ff00u) | ((v & 0xffu) << 16) | ((v >> 16) & 0xffu);
 #endif

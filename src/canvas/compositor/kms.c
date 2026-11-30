@@ -2263,6 +2263,18 @@ static struct
         int last_left, last_top;
 } compositor_cursor_async;
 
+#if defined(__has_include)
+# if __has_include("kms.asm.c")
+#  include "kms.asm.c"
+# elif __has_include("compositor/kms.asm.c")
+#  include "compositor/kms.asm.c"
+# else
+#  include "src/canvas/compositor/kms.asm.c"
+# endif
+#else
+# include "kms.asm.c"
+#endif
+
 static void compositor_cursor_lock_take(void)
 {
         while (__atomic_exchange_n(&compositor_cursor_async.lock, 1u, __ATOMIC_ACQUIRE))
@@ -2270,7 +2282,7 @@ static void compositor_cursor_lock_take(void)
 #if defined(__x86_64__)
                         __builtin_ia32_pause();
 #elif defined(__aarch64__)
-                        __asm__ __volatile__("yield");
+                        compositor_cursor_yield();
 #else
                         ;
 #endif

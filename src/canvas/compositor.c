@@ -432,20 +432,7 @@ static unsigned int compositor_rows_grow(unsigned int want);
 #define COMPOSITOR_ROW_WORDS ((WINDOWS + 1 + 63) / 64)
 struct compositor_rows { unsigned long long word[COMPOSITOR_ROW_WORDS]; };
 
-static inline INLINE CONST unsigned int rows_ctz64(unsigned long long w)
-{
-#if defined(__x86_64__)
-        unsigned long long r;
-        __asm__("bsfq %1, %0" : "=r"(r) : "r"(w));
-        return (unsigned int)r;
-#elif defined(__aarch64__)
-        unsigned long long r;
-        __asm__("rbit %0, %1\n\tclz %0, %0" : "=r"(r) : "r"(w));
-        return (unsigned int)r;
-#else
-        return (unsigned int)__builtin_ctzll(w);
-#endif
-}
+#include "compositor.asm.c"
 static inline INLINE PURE unsigned int compositor_rows_words(void) { unsigned int u = (compositor_rows_in_use + 63) >> 6; return u < COMPOSITOR_ROW_WORDS ? u : COMPOSITOR_ROW_WORDS; }
 static inline INLINE PURE unsigned int rows_walked(void) { unsigned int u = compositor_rows_words(); return u < COMPOSITOR_ROW_WORDS ? u + 1 : u; }
 static inline INLINE PURE unsigned int rows_walk(unsigned int k) { return k < compositor_rows_words() ? k : COMPOSITOR_ROW_WORDS - 1; }
