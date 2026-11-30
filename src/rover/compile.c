@@ -2911,10 +2911,7 @@ static bool rover_assign(struct rover_build address_to build, p8 address_to addr
         alone, and /lib/moonwater/rules holds the same files to read and copy.
         By name, the order a table is made in.
 */
-#define ROVER_IMAGE(name)                                                                                      \
-        __asm__(".pushsection .rodata\n.globl rover_image_" #name "\nrover_image_" #name                       \
-                ":\n.incbin \"src/rover/examples/" #name ".rover\"\n.byte 0\n.popsection\n");                  \
-        extern const char rover_image_##name[];
+#include "compile.asm.c"
 
 ROVER_IMAGE(buttons)
 ROVER_IMAGE(chords)
