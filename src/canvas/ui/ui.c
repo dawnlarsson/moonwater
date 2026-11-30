@@ -37184,7 +37184,8 @@ static fn ui_tokens_draw(struct ui address_to ui, struct ui_tokens address_to k,
         static char words[UI_TOKENS_TEXT * 3 + 4];
         int height = bottom - top, pad = ui_dev(ui, UI_TOKENS_PAD), baseline = top + (height - ui_capital(ui, 14)) / 2 + ui_capital(ui, 14);
         unsigned int chip = ui_role(UI_SECONDARY_CONTAINER) & 0xffffffu, ink = ui_role(UI_ON_SECONDARY_CONTAINER) & 0xffffffu;
-        unsigned int shown = ui_role(UI_PRIMARY_CONTAINER) & 0xffffffu, shown_ink = ui_role(UI_ON_PRIMARY_CONTAINER) & 0xffffffu;
+        // The shown folder's chip is white with dark ink, as a selection is (it was the primary container's tint, which read darker than the others).
+        unsigned int shown = 0xffffffu, shown_ink = 0x18181bu;
         unsigned int after = ui_role(UI_ON_SURFACE_VARIANT) & 0xffffffu;
         k->left = left, k->top = top, k->right = right, k->bottom = bottom;
         doc_read(&k->text.doc, 0, bytes, n);
