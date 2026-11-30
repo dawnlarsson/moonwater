@@ -5041,13 +5041,7 @@ static void compositor_wl_start(void)
 */
 #define COMPOSITOR_WL_DIRECT_IDS 4
 #define COMPOSITOR_WL_DIRECT_TRIES 2000 // the reader's spins on the loop's hold of the lock, some 20 us
-#if defined(__x86_64__)
-#define COMPOSITOR_WL_SPIN() __asm__ volatile("pause" ::: "memory")
-#elif defined(__aarch64__)
-#define COMPOSITOR_WL_SPIN() __asm__ volatile("yield" ::: "memory")
-#else
-#define COMPOSITOR_WL_SPIN() __asm__ volatile("" ::: "memory")
-#endif
+#include "wayland_host.asm.c"
 static struct
 {
         unsigned int lock;  // 1: one thread has it
