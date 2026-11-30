@@ -11542,6 +11542,204 @@ static fn nearby_tick(void)
 }
 
 /*
+        The ways around a network that carries neither multicast nor a
+        code's sweep to the other machine, and the words for why nothing
+        answered. HOST after a code is an IP address in digits and one
+        machine's, or it is refused before anything is sent. This machine's
+        subnets say how far multicast and a sweep reach (NET-SUBNET). The
+        place given with a code is handed to the listener for the one wait,
+        greeted there with the code's greeting from the listener's own port,
+        with no socket for the local link at all, while the code waits and
+        no longer, and taken back. A place that answers nothing, and one
+        whose port is closed (LISTENER-OFF), are told apart by an empty
+        datagram. A place that announces and does not answer a group is kept
+        for GROUP-KEY, and let go when it does.
+*/
+static fn net_diagnostics(bipolar listener, p16 port)
+{
+        p8 address[16], v4[16], text[LINK_SUBNETS * LINK_SUBNET_TEXT];
+        p8 back[WATERLINK_DATAGRAM + 16], who[32], hello[WATERLINK_HELLO_BYTES];
+        struct waterlink_noise noise;
+        struct link_silent silent[LINK_SILENT];
+        link_subnets subnets;
+        link_probe probes[2];
+        p16 at_port = 0;
+        p64 now = 40000000;
+
+        check("HOST: an IPv4 address in digits, on the link port when it names none",
+              link_hint_parse("192.168.109.27", address, address_of at_port) == 0 &&
+                      at_port == link_port() && address[10] == 0xff && address[11] == 0xff &&
+                      network_load_32(address + 12) == 0xc0a86d1bu);
+        check("HOST: with its port, and IPv6 bare or in brackets",
+              link_hint_parse("192.168.109.27:4000", address, address_of at_port) == 0 &&
+                      at_port == 4000 &&
+                      link_hint_parse("fe80::1", address, address_of at_port) == 0 &&
+                      link_hint_parse("[fe80::1]:9", address, address_of at_port) == 0 &&
+                      at_port == 9 && address[0] == 0xfe && address[15] == 1);
+        check("sec: HOST that is a name is refused, not looked up",
+              link_hint_parse("box", address, address_of at_port) == LINK_HINT_NOT_IP &&
+                      link_hint_parse("box.lan:22348", address, address_of at_port) == LINK_HINT_NOT_IP &&
+                      link_hint_parse("localhost", address, address_of at_port) == LINK_HINT_NOT_IP);
+        check("HOST: a dotted address of three or five parts, or past 255, is none",
+              link_hint_parse("1.2.3", address, address_of at_port) == LINK_HINT_NOT_IP &&
+                      link_hint_parse("1.2.3.4.5", address, address_of at_port) == LINK_HINT_NOT_IP &&
+                      link_hint_parse("256.1.1.1", address, address_of at_port) == LINK_HINT_NOT_IP &&
+                      link_hint_parse("1.2.3.4x", address, address_of at_port) == LINK_HINT_NOT_IP &&
+                      link_hint_parse("[1.2.3.4]", address, address_of at_port) == LINK_HINT_NOT_IP &&
+                      link_hint_parse("", address, address_of at_port) == LINK_HINT_NOT_IP);
+        check("HOST: a port is 1 to 65535 in digits",
+              link_hint_parse("1.2.3.4:0", address, address_of at_port) == LINK_HINT_BAD_PORT &&
+                      link_hint_parse("1.2.3.4:65536", address, address_of at_port) == LINK_HINT_BAD_PORT &&
+                      link_hint_parse("1.2.3.4:", address, address_of at_port) == LINK_HINT_BAD_PORT &&
+                      link_hint_parse("1.2.3.4:-1", address, address_of at_port) == LINK_HINT_BAD_PORT &&
+                      link_hint_parse("1.2.3.4:1x", address, address_of at_port) == LINK_HINT_BAD_PORT &&
+                      link_hint_parse("1.2.3.4:65535", address, address_of at_port) == 0);
+        check("sec: HOST is one machine's address: not none, a group or everyone",
+              link_hint_parse("0.0.0.0", address, address_of at_port) == LINK_HINT_NOT_ONE &&
+                      link_hint_parse("224.0.0.251", address, address_of at_port) == LINK_HINT_NOT_ONE &&
+                      link_hint_parse("255.255.255.255", address, address_of at_port) == LINK_HINT_NOT_ONE &&
+                      link_hint_parse("::", address, address_of at_port) == LINK_HINT_NOT_ONE &&
+                      link_hint_parse("[ff02::fb]", address, address_of at_port) == LINK_HINT_NOT_ONE);
+
+        //      A machine on 192.168.110.138/22 and 10.0.0.5/24, as a router that
+        //      hands Wi-Fi and the cable a /24 each of one /22 leaves it.
+        memory_zero(address_of subnets, sizeof subnets);
+        subnets.count = 2;
+        subnets.address[0] = 0xc0a86e8au;
+        subnets.mask[0] = 0xfffffc00u;
+        subnets.address[1] = 0x0a000005u;
+        subnets.mask[1] = 0xffffff00u;
+        link_address_v4(v4, 0xc0a86e01u);
+        check("NET-SUBNET: the /24 around an address here is near",
+              link_subnet_reach(address_of subnets, v4) == LINK_REACH_NEAR);
+        link_address_v4(v4, 0xc0a86d1bu);
+        check("NET-SUBNET: the same /22 and another /24 is wide: no sweep greets it",
+              link_subnet_reach(address_of subnets, v4) == LINK_REACH_WIDE);
+        link_address_v4(v4, 0xc0a8691bu);
+        check("NET-SUBNET: no subnet here is far",
+              link_subnet_reach(address_of subnets, v4) == LINK_REACH_FAR);
+        link_address_v4(v4, 0x0a0000feu);
+        check("NET-SUBNET: every subnet here is looked at",
+              link_subnet_reach(address_of subnets, v4) == LINK_REACH_NEAR);
+        (void)link_hint_parse("fe80::1", address, address_of at_port);
+        link_address_v4(v4, 0x7f000001u);
+        check("NET-SUBNET: IPv6 and loopback are not judged",
+              link_subnet_reach(address_of subnets, address) == LINK_REACH_NEAR &&
+                      link_subnet_reach(address_of subnets, v4) == LINK_REACH_NEAR);
+        link_subnets_text(address_of subnets, true, false, text, sizeof text);
+        check("the addresses with their prefixes",
+              string_equals((string_address)text, "192.168.110.138/22 10.0.0.5/24"));
+        link_subnets_text(address_of subnets, false, false, text, sizeof text);
+        check("the subnets", string_equals((string_address)text, "192.168.108.0/22 10.0.0.0/24"));
+        link_subnets_text(address_of subnets, false, true, text, sizeof text);
+        check("and what a sweep greets of them",
+              string_equals((string_address)text, "192.168.110.0/24 10.0.0.0/24"));
+        subnets.count = 0;
+        link_address_v4(v4, 0xc0a8691bu);
+        check("with no subnet here nothing is far: that is NO-ROUTE's",
+              link_subnet_reach(address_of subnets, v4) == LINK_REACH_NEAR);
+
+        //      An empty datagram to the test's own socket finds it open; to a
+        //      port just closed, the kernel's port unreachable says so.
+        {
+                bipolar closed = wls_listener(address_of probes[1].port);
+
+                memory_zero(probes, sizeof probes[0]);
+                memory_copy(probes[0].address, wls_loopback, 16);
+                probes[0].port = port;
+                memory_copy(probes[1].address, wls_loopback, 16);
+                if (closed >= 0)
+                        socket_close((b32)closed);
+                link_probe_places(probes, 2, 1000000000ull);
+                check("LISTENER-OFF: a closed port is told from one that is open, by an empty datagram",
+                      closed >= 0 && probes[0].said == LINK_PROBE_SILENT &&
+                              probes[1].said == LINK_PROBE_CLOSED);
+                wls_drain(listener);
+        }
+
+        //      The place given with a code typed here.
+        link_self.me = wls_b;
+        wls_group_file(LINK_GROUP_ONCE | LINK_GROUP_THERE, link_boot_seconds() + 60,
+                       link_name_check("office", WATERLINK_NAME_MAX));
+        memory_zero(link_nearby.groups_mark, sizeof link_nearby.groups_mark);
+        check("the place is handed for the wait",
+              link_hint_hand("office", wls_loopback, port) == 0);
+        wls_drain(listener);
+        (void)link_nearby_tick(now);
+        check("and greeted at once, from the listener, with the code's own greeting and no "
+              "socket for the local link",
+              link_nearby.hint_on && wls_heard(listener, back) == WATERLINK_DATAGRAM &&
+                      waterlink_gate_passes(address_of wls_office.identity, back,
+                                            WATERLINK_DATAGRAM) &&
+                      waterlink_accept(address_of noise, address_of wls_office.identity,
+                                       wls_office.psk, back, who, hello) &&
+                      !memory_compare(who, wls_b.public, 32) &&
+                      string_equals((string_address)hello + WATERLINK_STAMP_BYTES, "machine"));
+        wls_drain(listener);
+        (void)link_nearby_tick(now + LINK_HINT_EVERY - 1);
+        check("sec: not again before its time", wls_heard(listener, back) <= 0);
+        (void)link_nearby_tick(now + LINK_HINT_EVERY);
+        check("then again, while the code waits", wls_heard(listener, back) == WATERLINK_DATAGRAM);
+        wls_drain(listener);
+        link_nearby.groups.record[0].flags |= LINK_GROUP_DONE;
+        (void)link_nearby_tick(now + 2 * LINK_HINT_EVERY);
+        check("sec: a code that was used greets the place no more",
+              !link_nearby.hint_on && wls_heard(listener, back) <= 0);
+        link_hint_drop("elsewhere");
+        check("a wait for another name leaves the place as it is",
+              system_access_at(AT_FDCWD, LINK_HINT_PATH, 0) == 0);
+        link_hint_drop("office");
+        check("and the wait it was for takes it back",
+              system_access_at(AT_FDCWD, LINK_HINT_PATH, 0) < 0);
+
+        //      A place for a code that waits here, or for another name, is
+        //      greeted by nobody.
+        wls_group_file(LINK_GROUP_ONCE, link_boot_seconds() + 60, 0);
+        (void)link_hint_hand("office", wls_loopback, port);
+        link_hint_take(now);
+        check("sec: a code that waits here takes no place", !link_nearby.hint_on);
+        wls_group_file(LINK_GROUP_ONCE | LINK_GROUP_THERE, link_boot_seconds() + 60, 0);
+        (void)link_hint_hand("another", wls_loopback, port);
+        link_hint_take(now);
+        check("sec: nor does a place handed for another name", !link_nearby.hint_on);
+        (void)system_remove_at(AT_FDCWD, LINK_HINT_PATH, 0);
+        wls_drain(listener);
+
+        //      GROUP-KEY's places.
+        wls_nearby_fresh();
+        (void)system_remove_at(AT_FDCWD, LINK_SILENT_PATH, 0);
+        link_silent_greeted(wls_loopback, 22348, 0x1234u);
+        link_silent_greeted(wls_loopback, 22348, 0x1234u);
+        link_silent_greeted(wls_loopback, 22348, 0x5678u);
+        link_silent_save(now);
+        check("a place greeted for a group and not answered is kept, a group at a time",
+              link_silent_load(silent) == 2 && silent[0].greets == 2 &&
+                      silent[0].mark == 0x1234u && silent[1].greets == 1);
+        check("GROUP-KEY waits LINK_SILENT_AFTER before it says a place",
+              link_group_silent_say("  ", "lab", 0x1234u, "00000000", silent, 2) == 0);
+        //      Greeted long enough ago, where the boot is old enough to say so.
+        silent[0].first = 0;
+        silent[1].first = 0;
+        check("GROUP-KEY is said of a place greeted twice and unanswered, and of no other",
+              link_boot_seconds() <= LINK_SILENT_AFTER ||
+                      (link_group_silent_say("  ", "lab", 0x1234u, "00000000", silent, 2) == 1 &&
+                       link_group_silent_say("  ", "lab", 0x5678u, "00000000", silent, 2) == 0 &&
+                       link_group_silent_say("  ", "lab", 0x9999u, "00000000", silent, 2) == 0));
+        link_silent_answered(wls_loopback, 0x1234u);
+        link_silent_save(now + 1000000);
+        check("sec: written at most every two seconds", link_silent_load(silent) == 2);
+        link_silent_save(now + 2000000);
+        check("and a place that answered is let go", link_silent_load(silent) == 1 &&
+                                                          silent[0].mark == 0x5678u);
+        link_silent_answered(wls_loopback, 0x5678u);
+        link_silent_save(now + 4000000);
+        check("none left is no file", system_access_at(AT_FDCWD, LINK_SILENT_PATH, 0) < 0);
+        log_flush();
+        wls_nearby_fresh();
+        (void)system_remove_at(AT_FDCWD, LINK_GROUPS_PATH, 0);
+}
+
+/*
         A groups file is read as root's own, private, whole records. The old
         check in each -- a hash of the secret, a guessing oracle at full speed
         -- is taken out of the file as well as out of memory, and only from a
@@ -16619,6 +16817,7 @@ b32 main(void)
         nearby_reload();
         nearby_address();
         nearby_tick();
+        net_diagnostics(listener, port);
         groups_scrub_edges();
         groups_unreadable();
         unread_reasons();

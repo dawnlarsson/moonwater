@@ -88,6 +88,65 @@
 #define LINK_SWEEP_STEP 250000ull
 
 /*
+        A place a code is greeted at besides the network, which the person
+        gave with it (link NAME CODE HOST[:PORT], command.c): multicast and
+        the sweep reach this machine's own subnets and no further, and a
+        machine on another one is found only at its address. The command
+        writes it here, beside the lock, for the one wait it is for (the
+        namespace is the name typed, which only one code at a time can
+        wait for), and takes it away when the wait ends however it ends;
+        the listener reads it with the groups and greets the place every
+        LINK_HINT_EVERY while the code waits, from its own port, so the
+        greeting back comes to it as a sweep's would. Nothing keeps the
+        place unless the code is used: then the machine is kept where its
+        greeting came from, as any member is (link_pair_keep).
+*/
+#if defined(MACOS)
+#define LINK_HINT_PATH link_state_path(LINK_LEAF_HINT)
+#define LINK_SILENT_PATH link_state_path(LINK_LEAF_SILENT)
+#else
+#define LINK_HINT_PATH HOST_STATE "/link.hint"
+#define LINK_SILENT_PATH HOST_STATE "/link.silent"
+#endif
+#define LINK_HINT_EVERY 3000000ull
+
+struct link_hint_record {
+        char namespace[WATERLINK_NAMESPACE_MAX];
+        p8 address[16];
+        p16 port;
+        p8 reserved[14];
+};
+
+_Static_assert(sizeof(struct link_hint_record) == 64, "a hint is 64 bytes");
+
+/*
+        GROUP-KEY's evidence. A machine that announces a link listener here,
+        and is greeted for a group, and never greets back under that group's
+        key, is in no group with this one by that name: it is in another
+        group, or in this one with another key, and from here the two look
+        the same -- a greeting under a key the other side does not hold fails
+        its first gate, unanswered, both ways. The places greeted so are
+        kept with when, and dropped once a greeting of the group comes from
+        them; `moonwater link doctor`, and the status of a group none of
+        whose members has been heard, read them and say GROUP-KEY with the
+        fingerprint to compare. The file is the running listener's, and a
+        clean stop removes it.
+*/
+#define LINK_SILENT 8
+#define LINK_SILENT_AFTER 45 // seconds a place has gone unanswered before it is said
+
+struct link_silent {
+        p8 address[16];
+        p16 port;
+        p16 greets;
+        p32 mark;
+        p32 first; // seconds since boot
+        p32 last;
+};
+
+_Static_assert(sizeof(struct link_silent) == 32, "a silent place is 32 bytes");
+
+/*
         A pairing code is a group of one: the namespace is the name of the
         machine that is waiting, the secret is the code, and the group lets
         in one machine and is gone. ONCE says so; expires is when it goes in
@@ -698,6 +757,18 @@ typedef struct
         p8 sweep_datagram[WATERLINK_DATAGRAM];
         struct waterlink_bucket heard_budget; // mDNS packets read (link_nearby_admit)
         p64 heard_dropped; // and the ones dropped unread past it
+        //      The place a waiting code is greeted at besides the network
+        //      (link_hint_take), while hint_on.
+        p8 hint_on;
+        positive hint_group;
+        p8 hint_address[16];
+        p16 hint_port;
+        p64 hint_next;
+        p64 hint_looked;
+        //      Places greeted for a group that have not answered (link_silent).
+        struct link_silent silent[LINK_SILENT];
+        p8 silent_dirty;
+        p64 silent_written;
 } link_nearby_state;
 
 static link_nearby_state link_nearby;
@@ -712,6 +783,56 @@ static p8 link_nearby_labels(void)
                 system_random_fill(link_nearby.instance,
                                    sizeof link_nearby.instance, 0) >= 0;
         return link_nearby.labels_ready;
+}
+
+/*      A place greeted for a group, which is not yet known to be in it
+        (link_silent): kept, or its count and time moved on. With the table
+        full the place heard least lately makes room. */
+static fn link_silent_greeted(p8 address_to address, p16 port, p32 mark)
+{
+        p32 now = (p32)link_boot_seconds();
+        struct link_silent address_to slot = null;
+
+        for (positive at = 0; at < LINK_SILENT && !slot; at++)
+                if (link_nearby.silent[at].greets &&
+                    link_nearby.silent[at].mark == mark &&
+                    !memory_compare(link_nearby.silent[at].address, address, 16))
+                        slot = link_nearby.silent + at;
+        if (!slot)
+        {
+                slot = link_nearby.silent;
+                for (positive at = 0; at < LINK_SILENT; at++)
+                {
+                        if (!link_nearby.silent[at].greets)
+                        {
+                                slot = link_nearby.silent + at;
+                                break;
+                        }
+                        if (link_nearby.silent[at].last < slot->last)
+                                slot = link_nearby.silent + at;
+                }
+                memory_zero(slot, sizeof(address_to slot));
+                memory_copy(slot->address, address, 16);
+                slot->mark = mark;
+                slot->first = now;
+        }
+        slot->port = port;
+        slot->last = now;
+        if (slot->greets < 0xffff)
+                slot->greets++;
+        link_nearby.silent_dirty = true;
+}
+
+//      A greeting of the group came from the place: it is not silent.
+static fn link_silent_answered(p8 address_to address, p32 mark)
+{
+        for (positive at = 0; at < LINK_SILENT; at++)
+                if (link_nearby.silent[at].greets && link_nearby.silent[at].mark == mark &&
+                    !memory_compare(link_nearby.silent[at].address, address, 16))
+                {
+                        memory_zero(link_nearby.silent + at, sizeof link_nearby.silent[at]);
+                        link_nearby.silent_dirty = true;
+                }
 }
 
 /*      The one-use records with this key, in the file, given the flags set
@@ -1374,6 +1495,104 @@ static p64 link_sweep_turn(p64 now)
         return link_sweep_later(now);
 }
 
+/*      The place the command gave a waiting code (LINK_HINT_PATH), taken with
+        the groups: only for a code typed here (THERE) that still waits under
+        the namespace it names, and only one machine's address. Anything
+        else, or no file, is no place. */
+static fn link_hint_take(p64 now)
+{
+        struct link_hint_record hint;
+        positive got = 0;
+
+        link_nearby.hint_on = false;
+        if (link_read_private_records(LINK_HINT_PATH, (p8 address_to)address_of hint,
+                                      sizeof hint, sizeof hint, address_of got) < 0 ||
+            got != sizeof hint || !hint.port || !link_address_unicast(hint.address))
+                return;
+        hint.namespace[WATERLINK_NAMESPACE_MAX - 1] = 0;
+        for (positive group = 0; group < link_nearby.groups.count; group++)
+        {
+                struct link_group_record address_to record = link_nearby.groups.record + group;
+
+                if ((record->flags & (LINK_GROUP_ONCE | LINK_GROUP_THERE | LINK_GROUP_DONE)) !=
+                            (LINK_GROUP_ONCE | LINK_GROUP_THERE) ||
+                    !string_equals((string_address)record->namespace,
+                                   (string_address)hint.namespace))
+                        continue;
+                link_nearby.hint_on = true;
+                link_nearby.hint_group = group;
+                memory_copy(link_nearby.hint_address, hint.address, 16);
+                link_nearby.hint_port = hint.port;
+                link_nearby.hint_next = now;
+                return;
+        }
+}
+
+/*      The code's greeting to the place given with it, from the listener's
+        own port, at once and every LINK_HINT_EVERY while the code waits; the
+        same greeting the sweep sends, to the one host. Whatever the LAN
+        switches say: the place is the person's word, as link add's is. When
+        the next is due, or 0 for none. */
+static p64 link_hint_turn(p64 now)
+{
+        positive group = link_nearby.hint_group;
+        struct link_group_record address_to record;
+        p8 datagram[WATERLINK_DATAGRAM];
+
+        //      The command hands the place once its code is in the file, so a
+        //      code typed here that waits with none is looked at again once a
+        //      second: the place may come a moment after the code.
+        if (!link_nearby.hint_on && link_age(now, link_nearby.hint_looked) >= 1000000)
+        {
+                link_nearby.hint_looked = now ? now : 1;
+                for (positive at = 0; at < link_nearby.groups.count; at++)
+                        if ((link_nearby.groups.record[at].flags &
+                             (LINK_GROUP_ONCE | LINK_GROUP_THERE | LINK_GROUP_DONE)) ==
+                            (LINK_GROUP_ONCE | LINK_GROUP_THERE))
+                        {
+                                link_hint_take(now);
+                                break;
+                        }
+                group = link_nearby.hint_group;
+        }
+        if (!link_nearby.hint_on)
+                return 0;
+        record = link_nearby.groups.record + group;
+        if (group >= link_nearby.groups.count || (record->flags & LINK_GROUP_DONE) ||
+            link_group_spent(record, link_boot_seconds()))
+        {
+                link_nearby.hint_on = false;
+                return 0;
+        }
+        if (now < link_nearby.hint_next)
+                return link_nearby.hint_next;
+        link_nearby.hint_next = now + LINK_HINT_EVERY;
+        if (link_self.socket >= 0 && link_greeting_make(group, datagram))
+                (void)link_udp_send_to(datagram, WATERLINK_DATAGRAM,
+                                       link_nearby.hint_address, link_nearby.hint_port);
+        return link_nearby.hint_next;
+}
+
+//      The silent places into their file, at most every two seconds; none is no file.
+static fn link_silent_save(p64 now)
+{
+        struct link_silent kept[LINK_SILENT];
+        positive count = 0;
+
+        if (!link_nearby.silent_dirty ||
+            (link_nearby.silent_written && link_age(now, link_nearby.silent_written) < 2000000))
+                return;
+        link_nearby.silent_dirty = false;
+        link_nearby.silent_written = now ? now : 1;
+        for (positive at = 0; at < LINK_SILENT; at++)
+                if (link_nearby.silent[at].greets)
+                        kept[count++] = link_nearby.silent[at];
+        if (count)
+                (void)link_file_replace(LINK_SILENT_PATH, kept, count * sizeof kept[0], false);
+        else
+                (void)system_remove_at(AT_FDCWD, LINK_SILENT_PATH, 0);
+}
+
 /*
         The groups as the file says now, when it has changed: keys derived
         (cheaply -- the slow derivation happened at join), labels drawn, the
@@ -1481,6 +1700,9 @@ static fn link_nearby_reload(p64 now)
                                          ? LINK_SWEEPS
                                          : 0;
         link_nearby.sweep_next = now;
+        //      The place given with a code typed here: the command wrote it
+        //      before the code, so it is there when the code is.
+        link_hint_take(now);
 }
 
 /*
@@ -1577,6 +1799,7 @@ static fn link_nearby_stop(void)
                 link_nearby_announce(0);
         discovery_lan_close(address_of link_nearby.lan);
         discovery_mdns_reader_end();
+        (void)system_remove_at(AT_FDCWD, LINK_SILENT_PATH, 0);
 }
 
 // The same place is greeted once in a while, not at every announcement.
@@ -1781,7 +2004,10 @@ static p8 link_pair_greeted(positive group, p8 address_to key,
         else if (accepted && link_greet_allowed(address, now))
                 link_pair_begin(group, address, port, now, false);
         if (accepted)
+        {
                 link_nearby.linked = true;
+                link_silent_answered(address, link_nearby.keys[group].mark);
+        }
         return accepted;
 }
 
@@ -1942,8 +2168,22 @@ static fn link_nearby_heard(p8 address_to packet, positive length,
                                                 instance->port, now);
                         }
                         else if (link_greet_allowed(address, now))
+                        {
+                                //      Counted when a greeting leaves, which a
+                                //      place greeted lately is not sent; and a
+                                //      group's only, not a code's: a code greets
+                                //      every machine that announces, and most
+                                //      of them are not the one it is for.
+                                p8 counted = !(once & LINK_GROUP_ONCE) &&
+                                             !link_greeted_recent(address, link_nearby.keys[group].mark,
+                                                                  instance->port, true, now);
+
                                 link_pair_begin(group, address, instance->port,
                                                 now, false);
+                                if (counted)
+                                        link_silent_greeted(address, instance->port,
+                                                            link_nearby.keys[group].mark);
+                        }
                 }
                 //      A machine announces the one instance that is it, so the
                 //      first a packet names is where it is greeted: a packet
@@ -1963,6 +2203,15 @@ static p64 link_nearby_tick(p64 now)
 
         link_nearby_switches(now);
         link_nearby_reload(now);
+        link_silent_save(now);
+        //      A code's place given with it is greeted with no socket for the
+        //      local link at all: it is the way around that link.
+        {
+                p64 hint = link_hint_turn(now);
+
+                if (hint && hint < wake)
+                        wake = hint;
+        }
         if (link_nearby.lan.socket < 0 || !link_nearby.groups.count)
                 return wake;
         if (!link_nearby.labels_ready && !link_nearby_labels())
