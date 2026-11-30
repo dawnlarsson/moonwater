@@ -114,4 +114,43 @@ fn waterlink_group_keys_from(struct waterlink_group_keys address_to keys,
                 keys->mark = 1;
 }
 
+/*
+        THE FINGERPRINT
+
+        What two machines compare to see whether they hold one group's key:
+        the first four bytes of SHA-256 over WATERLINK_GROUP_FINGERPRINT and
+        then the 32 bytes the groups file keeps as the group's key (a link
+        group record's key), as eight hex digits. Those bytes are the key
+        itself for a group made or added by its key (link group new, link
+        group add NAME:KEY, a stamped image, build.sh's .moonwater-groups/
+        NAME.key decoded from base64), and what PBKDF2 made of a secret for a
+        group joined by one (waterlink_group_derive): either way the bytes
+        every member derives its group identity from, so one key is one
+        fingerprint on every machine and another key is, but for one in four
+        billion, another. Printing it is safe: 32 bits of a hash say nothing
+        of the 256 behind them, and a guess at a secret costs one PBKDF2 to
+        check against it, as it does against any greeting heard. build.sh
+        prints the same eight digits for the key it stamps (shasum or
+        openssl over the label and the decoded key), so a stick's build and a
+        member's `moonwater link group NAME` can be read side by side.
+*/
+#define WATERLINK_GROUP_FINGERPRINT "waterlink group fingerprint"
+#define WATERLINK_GROUP_FINGERPRINT_TEXT 9 // eight hex digits and the end
+
+fn waterlink_group_fingerprint(const p8 address_to key, p8 address_to text)
+{
+        crypto_sha256 hash;
+        p8 digest[32];
+
+        crypto_sha256_open(address_of hash);
+        crypto_sha256_write(address_of hash, (p8 address_to)WATERLINK_GROUP_FINGERPRINT,
+                            sizeof WATERLINK_GROUP_FINGERPRINT - 1);
+        crypto_sha256_write(address_of hash, (p8 address_to)key, 32);
+        crypto_sha256_close(address_of hash, digest);
+        memory_into_hex(text, digest, 4);
+        text[8] = 0;
+        crypto_forget(address_of hash, sizeof hash);
+        crypto_forget(digest, sizeof digest);
+}
+
 #endif // WATERLINK_GROUP_INCLUDED

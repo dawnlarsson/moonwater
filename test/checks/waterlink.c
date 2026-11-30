@@ -4483,6 +4483,34 @@ static fn group_identity(void)
 }
 
 /*
+        A group's key fingerprint: eight hex digits of SHA-256 over the label
+        and the 32 key bytes, as hashlib and build.sh's shasum say them
+        (python3: hashlib.sha256(b"waterlink group fingerprint" + key)), so a
+        build's stamp line and a member's status can be held side by side.
+*/
+static fn group_fingerprint(void)
+{
+        p8 counting[32];
+        p8 same[32];
+        p8 text[WATERLINK_GROUP_FINGERPRINT_TEXT];
+        p8 again[WATERLINK_GROUP_FINGERPRINT_TEXT];
+
+        for (positive at = 0; at < 32; at++)
+                counting[at] = (p8)at;
+        waterlink_group_fingerprint(counting, text);
+        check("a key's fingerprint is hashlib's, eight digits and the end",
+              !memory_compare(text, "211b6936", 9));
+        memory_fill(same, 0x5a, sizeof same);
+        waterlink_group_fingerprint(same, text);
+        check("and another key's is another", !memory_compare(text, "1790ed62", 9));
+        memory_zero(same, sizeof same);
+        waterlink_group_fingerprint(same, text);
+        waterlink_group_fingerprint(same, again);
+        check("one key is one fingerprint every time",
+              !memory_compare(text, "971f947d", 9) && !memory_compare(text, again, 9));
+}
+
+/*
         A greeting: the ordinary first message, to the group's key, with the
         group's pre-shared key. A member reads the sender's key and name out
         of it; a machine with another secret cannot pass its gate; the right
@@ -6303,6 +6331,7 @@ b32 main(void)
         pbkdf2_vectors();
         group_derivation();
         group_identity();
+        group_fingerprint();
         group_pairing();
         mdns_parse();
         mdns_wire_exact();
@@ -14572,7 +14601,7 @@ static fn group_carried(void)
                 words[0] = (string_address)typed;
                 check("the tight tier refuses a key on the command line",
                       link_group_add(words, 1) != 0 && !wls_group_record("lab", address_of record));
-                (void)link_group_store("lab", key, LINK_GROUP_MAY, address_of word[0]);
+                (void)link_group_store("lab", key, LINK_GROUP_MAY, address_of word[0], null);
                 link_group_carry("lab", key, LINK_GROUP_MAY);
         }
         //      A word of the line, as argv is: writable, since a key text taken from the line is wiped where it was given.
@@ -14606,12 +14635,12 @@ static fn group_carried(void)
         //      A record with another key (the image was written again) takes
         //      the image's; one with the same key is left as it is.
         memory_fill(held, 0x3e, sizeof held);
-        (void)link_group_store("lab", held, 0x1, address_of word[0]);
+        (void)link_group_store("lab", held, 0x1, address_of word[0], null);
         link_group_restore();
         check("a group the file has with another key takes the image's key and grants",
               wls_group_record("lab", address_of record) && !memory_compare(record.key, key, 32) &&
                   record.may == may);
-        (void)link_group_store("lab", key, 0x4, address_of word[0]);
+        (void)link_group_store("lab", key, 0x4, address_of word[0], null);
         link_group_restore();
         check("and one with the same key is left as it is, grants and all",
               wls_group_record("lab", address_of record) && record.may == 0x4);
