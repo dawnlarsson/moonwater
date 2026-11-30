@@ -16,6 +16,7 @@
           org.freedesktop.appearance contrast        0 (no setting yet)
           org.gnome.desktop.interface color-scheme, gtk-theme, enable-animations (canvas motion), text-scaling-factor (1.0),
                                       cursor-size (canvas cursor size: 24 pixels times the percent over 100, 12 at least)
+          org.gnome.desktop.wm.preferences button-layout    menu:minimize,maximize,close, always
         and a change of any is told to the programs that listen (SettingChanged) within the time the loop takes to wake: at
         once for a file written, within 20 s for the clock turning auto from dark to light.
 
@@ -557,6 +558,10 @@ static void sessionbus_settings(void)
         dbus_setting_set("org.freedesktop.appearance", "contrast", 'u', 0, 0, 0);
         dbus_setting_set("org.gnome.desktop.interface", "color-scheme", 's', 0, 0, dark ? "prefer-dark" : "prefer-light");
         dbus_setting_set("org.gnome.desktop.interface", "gtk-theme", 's', 0, 0, dark ? "Adwaita-dark" : "Adwaita");
+        // The buttons a program that draws its own title bar puts at its end (GTK's gtk-decoration-layout, which libadwaita and
+        // Qt's Adwaita decorations read too): GTK 3's own full set. Unsaid, GTK 4 took its fallback, "menu:close", and drew a close
+        // button alone, and Canvas lays none of its own over a bar that holds the program's (compositor_controls, damage.c).
+        dbus_setting_set("org.gnome.desktop.wm.preferences", "button-layout", 's', 0, 0, "menu:minimize,maximize,close");
         sessionbus_word(SETTING_MOTION_PATH, word, sizeof word);
         dbus_setting_set("org.gnome.desktop.interface", "enable-animations", 'b', !string_equals((string_address)word, (string_address) "reduced"), 0, 0);
         // The text's size, a percent from 50 to 300 in /root/canvas.text.scale: GNOME's factor is that over 100.

@@ -45,6 +45,10 @@ if command -v busctl > /dev/null 2>&1; then
         [ "$out" -ge 2 ] && row ok "and lists the names on the bus" || row FAIL "and lists the names on the bus" "$out"
         out=$(busctl --address="$address" introspect org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop 2>&1 | grep -c "SettingChanged")
         [ "$out" -ge 1 ] && row ok "and introspects the portal: SettingChanged is there" || row FAIL "and introspects the portal" "$out"
+        # The buttons of a program's own title bar: unsaid, GTK 4 drew a close button alone (its fallback, menu:close).
+        out=$(busctl --address="$address" call org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop org.freedesktop.portal.Settings ReadOne ss org.gnome.desktop.wm.preferences button-layout 2>&1)
+        [ "$out" = 'v s "menu:minimize,maximize,close"' ] && row ok "sd-bus reads the title bar's buttons: a minimise beside the close" ||
+                row FAIL "sd-bus reads the title bar's buttons: a minimise beside the close" "$out"
 fi
 if command -v dbus-send > /dev/null 2>&1; then
         out=$(dbus-send --bus="$address" --print-reply --dest=org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop org.freedesktop.portal.Settings.ReadOne string:org.freedesktop.appearance string:color-scheme 2>&1)
@@ -63,6 +67,12 @@ if command -v gdbus > /dev/null 2>&1; then
         case $out in
         *"'color-scheme': <uint32 1>"*) row ok "GDBus (gdbus) reads all of org.freedesktop.appearance" ;;
         *) row FAIL "GDBus (gdbus) reads all of org.freedesktop.appearance" "$out" ;;
+        esac
+        # GTK 4 reads its settings as one ReadAll of org.gnome.*: the button layout is in it.
+        out=$(gdbus call --address "$address" --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop --method org.freedesktop.portal.Settings.ReadAll "['org.gnome.*']" 2>&1)
+        case $out in
+        *"'org.gnome.desktop.wm.preferences': {'button-layout': <'menu:minimize,maximize,close'>}"*) row ok "GDBus reads all of org.gnome.*: the title bar's buttons have a minimise" ;;
+        *) row FAIL "GDBus reads all of org.gnome.*: the title bar's buttons have a minimise" "$out" ;;
         esac
         gdbus monitor --address "$address" --dest org.freedesktop.portal.Desktop > "$work/monitor.out" 2>&1 &
         mpid=$!
