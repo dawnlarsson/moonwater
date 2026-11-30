@@ -840,16 +840,29 @@ static struct waterlink_peer address_to link_peer_keyed(link_peers address_to pe
         a place that does not answer is passed over, never believed.
 */
 #define LINK_PLACES_MAX 128
-#define LINK_PLACES_PER_PEER 4
+#define LINK_PLACES_KEPT 8    // places the file keeps of one peer
+#define LINK_PLACES_PER_PEER (LINK_PLACES_KEPT + 2) // to try: the record's, at the link port too, and every one kept
 #define LINK_PLACE_ATTEMPTS 3 // a second and later place, in initiations
 
 struct link_place {
         p8 key[32];
         p8 address[16];
         p16 port;
-        p16 reserved; // zero, so the record is whole words
+        p16 reserved; // zero, so the record is whole words; LINK_PLACE_ROUTE in a route record
         p32 seen;     // seconds of this machine's clock, when it was heard
 };
+
+/*      The file holds each machine's route record beside its places (Routes,
+        below): the same size, with this where a place has zero, and its
+        address in 0100::/64, the discard prefix (RFC 6666), so a reader from
+        before routes that took one for a place sends to nowhere. Every
+        reader of places passes them over. */
+#define LINK_PLACE_ROUTE 0x5254
+
+static p8 link_place_is_route(const struct link_place address_to place)
+{
+        return place->reserved == LINK_PLACE_ROUTE;
+}
 
 _Static_assert(sizeof(struct link_place) == 56,
                "a link place record is 56 bytes");
@@ -892,11 +905,29 @@ static positive link_places_drop(link_places address_to places, positive at)
         return places->count;
 }
 
+/*      The place to drop when the file is full: the oldest place, and a route
+        record only when there is no place left to drop. */
+static positive link_places_oldest(link_places address_to places)
+{
+        positive oldest = places->count;
+
+        for (positive look = 0; look < places->count; look++)
+                if (oldest == places->count ||
+                    link_place_is_route(places->place + oldest) > link_place_is_route(places->place + look) ||
+                    (link_place_is_route(places->place + oldest) == link_place_is_route(places->place + look) &&
+                     places->place[look].seen < places->place[oldest].seen))
+                        oldest = look;
+        return oldest;
+}
+
 static p8 link_place_same(const p8 address_to a, p16 a_port,
                           const p8 address_to b, p16 b_port)
 {
         return a_port == b_port && !memory_compare((p8 address_to)a, (p8 address_to)b, 16);
 }
+
+static p8 link_address_unicast(p8 address_to address);
+static p8 link_address_relayed(const p8 address_to address);
 
 /* Keeps a place its peer was heard at: the newest of the peer's, and the
    oldest of the file's dropped to make room. A place is never kept twice. */
@@ -908,9 +939,13 @@ static fn link_place_learn(p8 address_to key, p8 address_to address, p16 port)
         positive mine = 0;
         p32 now = (p32)(system_clock_ns(0) / 1000000000ull);
 
+        //      A relay's stand-in address (Relay, below) is no place.
+        if (!link_address_unicast(address) || link_address_relayed(address))
+                return;
         link_places_load(address_of places);
         for (at = 0; at < places.count; at++)
-                if (crypto_same(places.place[at].key, key, 32) &&
+                if (!link_place_is_route(places.place + at) &&
+                    crypto_same(places.place[at].key, key, 32) &&
                     link_place_same(places.place[at].address, places.place[at].port,
                                     address, port))
                         break;
@@ -921,26 +956,22 @@ static fn link_place_learn(p8 address_to key, p8 address_to address, p16 port)
         else
         {
                 for (positive look = 0; look < places.count; look++)
-                        if (crypto_same(places.place[look].key, key, 32))
+                        if (!link_place_is_route(places.place + look) &&
+                            crypto_same(places.place[look].key, key, 32))
                                 mine++;
-                if (mine >= LINK_PLACES_PER_PEER)
+                if (mine >= LINK_PLACES_KEPT)
                 {
                         oldest = places.count;
                         for (positive look = 0; look < places.count; look++)
-                                if (crypto_same(places.place[look].key, key, 32) &&
+                                if (!link_place_is_route(places.place + look) &&
+                                    crypto_same(places.place[look].key, key, 32) &&
                                     (oldest == places.count ||
                                      places.place[look].seen < places.place[oldest].seen))
                                         oldest = look;
                         (void)link_places_drop(address_of places, oldest);
                 }
                 if (places.count == LINK_PLACES_MAX)
-                {
-                        oldest = 0;
-                        for (positive look = 1; look < places.count; look++)
-                                if (places.place[look].seen < places.place[oldest].seen)
-                                        oldest = look;
-                        link_places_drop(address_of places, oldest);
-                }
+                        link_places_drop(address_of places, link_places_oldest(address_of places));
                 at = places.count++;
                 memory_copy(places.place[at].key, key, 32);
                 memory_copy(places.place[at].address, address, 16);
@@ -964,8 +995,10 @@ static p8 link_place_known(struct link_place address_to tried, positive count,
 
 /*
         The places to try for a peer, in order: the one its record names
-        first, then the ones it was heard at, newest first, each at most once,
-        up to LINK_PLACES_PER_PEER. Returns how many were put in into.
+        first (and at the link port, when the record has another), then every
+        one it was heard at, newest first, each at most once: up to
+        LINK_PLACES_PER_PEER, which is all the file keeps of one peer. Returns
+        how many were put in into.
 */
 static p16 link_port(void);
 
@@ -997,7 +1030,8 @@ static positive link_places_for(p8 address_to key, p8 address_to first,
                 {
                         struct link_place address_to kept = places.place + at;
 
-                        if (!crypto_same(kept->key, key, 32) ||
+                        if (link_place_is_route(kept) ||
+                            !crypto_same(kept->key, key, 32) ||
                             link_place_known(into, count, kept))
                                 continue;
                         if (best == places.count ||
@@ -1192,6 +1226,342 @@ static p8 link_address_from_sockaddr(const socket_address_internet6 address_to f
         return false;
 }
 
+// Routes ------------------------------------------------------------------
+
+/*
+        The ways to a linked machine, tried in this order when it does not
+        answer where it was last heard:
+
+                direct    the address its record names, at its port and at
+                          the link port (link_places_for's first one or two)
+                address   every other address it was heard at, each place
+                          link.places keeps of it, all of them at once
+                sweep     the hosts of its last subnet and of this machine's
+                relay     a machine linked to both, which forwards the sealed
+                          datagrams and reads none of them
+                public    its public address, and only with link public on
+
+        A route after direct is tried only once direct has been silent for its
+        whole budget, so a link that answers where it was is never slowed by
+        the others. Per machine the table keeps the route that last worked and
+        when, and for each route the last attempt's outcome as the stable tag
+        a status and a refusal both say (NO-ANSWER, NO-ROUTE, LISTENER-OFF,
+        NET-SUBNET, GROUP-KEY, ...) and how many times in a row it failed: a
+        route other than direct that failed is not tried again before
+        LINK_ROUTE_WAIT_FIRST seconds, doubling to LINK_ROUTE_WAIT_LAST, and a
+        route that works starts its count again. The table lives in memory and
+        in link.places, one record a machine beside its places, so it is never
+        a file of its own to go stale.
+*/
+#define LINK_ROUTE_NONE 0
+#define LINK_ROUTE_DIRECT 1
+#define LINK_ROUTE_ADDRESS 2
+#define LINK_ROUTE_SWEEP 3
+#define LINK_ROUTE_RELAY 4
+#define LINK_ROUTE_PUBLIC 5
+#define LINK_ROUTES 6 // the routes, and none before them
+
+static const string_address link_route_names[LINK_ROUTES] = {
+    "none", "direct", "address", "sweep", "relay", "public"};
+
+#define LINK_WHY_NONE 0
+#define LINK_WHY_NO_ANSWER 1    // sent, and nothing came back
+#define LINK_WHY_NO_ROUTE 2     // this machine has no way there
+#define LINK_WHY_LISTENER_OFF 3 // the place says nothing listens on the port
+#define LINK_WHY_NET_SUBNET 4   // nothing came back, and the place is on no subnet here
+#define LINK_WHY_GROUP_KEY 5    // it answers a group under another key
+#define LINK_WHY_BAD_KEY 6      // a machine answered with another key
+#define LINK_WHY_NONE_KNOWN 7   // not tried: nothing to try it at
+#define LINK_WHY_BACKOFF 8      // not tried: it failed lately, and its wait is not over
+#define LINK_WHY_OFF 9          // not tried: switched off
+#define LINK_WHY_REFUSED 10     // a relay said no
+#define LINK_WHY_WORKED 11      // the route that worked
+#define LINK_WHYS 12
+
+static const string_address link_why_tags[LINK_WHYS] = {
+    "", "NO-ANSWER", "NO-ROUTE", "LISTENER-OFF", "NET-SUBNET", "GROUP-KEY",
+    "BAD-KEY", "NONE-KNOWN", "BACKOFF", "OFF", "RELAY-REFUSED", "WORKED"};
+
+#define LINK_ROUTE_WAIT_FIRST 10 // seconds after a route first failed
+#define LINK_ROUTE_WAIT_LAST 300 // the longest wait
+#define LINK_ROUTE_FAILS_MOST 15
+
+struct link_route {
+        p8 key[32];
+        p8 used;
+        p8 via;                    // the route that last worked, 0 for none
+        p8 tried;                  // the routes the last attempt tried, a bit each
+        p8 why[LINK_ROUTES];       // each one's outcome in the last attempt
+        p8 fails[LINK_ROUTES];     // its failures in a row
+        p32 failed[LINK_ROUTES];   // seconds, when it last failed
+        p32 worked;                // seconds, when via last worked
+        p8 via_name[WATERLINK_NAME_MAX]; // the relay's name, for a relay
+};
+
+/*      A route record, in link.places beside the places and the same size:
+
+                address[0..7]   0100::/64's first half, the discard prefix
+                address[8]      the route that last worked
+                address[9]      the routes the last attempt tried, a bit each
+                address[10..12] each route's outcome, a nibble each from direct
+                address[13..15] each route's failures in a row, a nibble each
+                port            the low sixteen bits of when a route after
+                                direct last failed, in seconds: its wait is
+                                five minutes at the most, so a failure is
+                                found again from the clock within eighteen
+                                hours, and one older than that waits no more
+                reserved        LINK_PLACE_ROUTE
+                seen            when the route last worked */
+#define LINK_ROUTE_RECORD_AT 8
+
+static struct link_route link_routes[LINK_PEERS_MAX];
+static p8 link_routes_known; // the table has been read from the file
+
+static p32 link_route_clock(void)
+{
+        return (p32)(system_clock_ns(0) / 1000000000ull);
+}
+
+static p8 link_nibble(const p8 address_to bytes, positive at)
+{
+        return (p8)((bytes[at / 2] >> ((at & 1) * 4)) & 15);
+}
+
+static fn link_nibble_put(p8 address_to bytes, positive at, p8 value)
+{
+        positive shift = (at & 1) * 4;
+
+        bytes[at / 2] = (p8)((bytes[at / 2] & ~(15u << shift)) | ((value & 15u) << shift));
+}
+
+static fn link_route_to_record(const struct link_route address_to route,
+                               struct link_place address_to record)
+{
+        p8 address_to data = record->address + LINK_ROUTE_RECORD_AT;
+        p32 failed = 0;
+
+        memory_zero(record, sizeof(address_to record));
+        memory_copy(record->key, route->key, 32);
+        record->address[0] = 0x01;
+        data[0] = route->via;
+        data[1] = route->tried;
+        for (positive kind = 1; kind < LINK_ROUTES; kind++)
+        {
+                link_nibble_put(data + 2, kind - 1, route->why[kind]);
+                link_nibble_put(data + 5, kind - 1, route->fails[kind]);
+                if (kind != LINK_ROUTE_DIRECT && route->failed[kind] > failed)
+                        failed = route->failed[kind];
+        }
+        record->port = (p16)failed;
+        record->reserved = LINK_PLACE_ROUTE;
+        record->seen = route->worked;
+}
+
+static fn link_route_from_record(const struct link_place address_to record,
+                                 struct link_route address_to route, p32 now)
+{
+        const p8 address_to data = record->address + LINK_ROUTE_RECORD_AT;
+        //      The latest second before now whose low sixteen bits are the
+        //      record's.
+        p32 failed = now - (p32)((p16)(now - record->port));
+
+        memory_zero(route, sizeof(address_to route));
+        memory_copy(route->key, record->key, 32);
+        route->used = true;
+        route->via = data[0] < LINK_ROUTES ? data[0] : 0;
+        route->tried = data[1];
+        route->worked = record->seen;
+        for (positive kind = 1; kind < LINK_ROUTES; kind++)
+        {
+                p8 why = link_nibble(data + 2, kind - 1);
+
+                route->why[kind] = why < LINK_WHYS ? why : 0;
+                route->fails[kind] = link_nibble(data + 5, kind - 1);
+                if (route->fails[kind] && kind != LINK_ROUTE_DIRECT)
+                        route->failed[kind] = failed;
+        }
+}
+
+//      The routes as the file has them, into the table: once in a process.
+static fn link_routes_load(void)
+{
+        link_places places;
+        positive used = 0;
+        p32 now = link_route_clock();
+
+        memory_zero(link_routes, sizeof link_routes);
+        link_places_load(address_of places);
+        for (positive at = 0; at < places.count && used < LINK_PEERS_MAX; at++)
+                if (link_place_is_route(places.place + at))
+                        link_route_from_record(places.place + at, link_routes + used++, now);
+        crypto_forget(address_of places, sizeof places);
+        link_routes_known = true;
+}
+
+static struct link_route address_to link_route_for(const p8 address_to key, p8 create)
+{
+        struct link_route address_to free_slot = null;
+
+        if (!link_routes_known)
+                link_routes_load();
+        for (positive at = 0; at < LINK_PEERS_MAX; at++)
+        {
+                struct link_route address_to route = link_routes + at;
+
+                if (route->used && crypto_same(route->key, (p8 address_to)key, 32))
+                        return route;
+                if (!route->used && !free_slot)
+                        free_slot = route;
+        }
+        if (!create || !free_slot)
+                return null;
+        memory_zero(free_slot, sizeof(address_to free_slot));
+        memory_copy(free_slot->key, key, 32);
+        free_slot->used = true;
+        return free_slot;
+}
+
+//      The route's record into link.places, in the place of the one it had.
+static bipolar link_route_save(const struct link_route address_to route)
+{
+        link_places places;
+        positive at;
+        bipolar saved;
+
+        link_places_load(address_of places);
+        for (at = 0; at < places.count; at++)
+                if (link_place_is_route(places.place + at) &&
+                    crypto_same(places.place[at].key, (p8 address_to)route->key, 32))
+                        break;
+        if (at == places.count)
+        {
+                if (places.count == LINK_PLACES_MAX)
+                        (void)link_places_drop(address_of places, link_places_oldest(address_of places));
+                at = places.count++;
+        }
+        link_route_to_record(route, places.place + at);
+        saved = link_places_save(address_of places);
+        crypto_forget(address_of places, sizeof places);
+        return saved;
+}
+
+//      The wait after a route's fails-th failure in a row, in seconds.
+static p32 link_route_wait(p8 fails)
+{
+        p32 wait = LINK_ROUTE_WAIT_FIRST;
+
+        for (p8 at = 1; at < fails && wait < LINK_ROUTE_WAIT_LAST; at++)
+                wait *= 2;
+        return wait < LINK_ROUTE_WAIT_LAST ? wait : LINK_ROUTE_WAIT_LAST;
+}
+
+//      Seconds until a route may be tried again, 0 when it may be now. Direct
+//      always may: it is where the machine was, and nothing is slower than
+//      not asking there.
+static p32 link_route_left(const struct link_route address_to route, p8 kind, p32 now)
+{
+        p32 until;
+
+        if (kind == LINK_ROUTE_DIRECT || !route->fails[kind] || now < route->failed[kind])
+                return 0;
+        until = route->failed[kind] + link_route_wait(route->fails[kind]);
+        return now < until ? until - now : 0;
+}
+
+//      An attempt begins: what the last one said of each route is cleared,
+//      and the counts and waits stay.
+static fn link_route_begin(struct link_route address_to route)
+{
+        route->tried = 0;
+        memory_zero(route->why, sizeof route->why);
+}
+
+static fn link_route_failed(struct link_route address_to route, p8 kind, p8 why, p32 now)
+{
+        route->tried |= (p8)(1u << kind);
+        route->why[kind] = why ? why : LINK_WHY_NO_ANSWER;
+        if (route->fails[kind] < LINK_ROUTE_FAILS_MOST)
+                route->fails[kind]++;
+        route->failed[kind] = now;
+}
+
+static fn link_route_worked(struct link_route address_to route, p8 kind,
+                            const p8 address_to via_name, p32 now)
+{
+        route->tried |= (p8)(1u << kind);
+        route->via = kind;
+        route->worked = now;
+        route->why[kind] = LINK_WHY_WORKED;
+        route->fails[kind] = 0;
+        route->failed[kind] = 0;
+        memory_zero(route->via_name, sizeof route->via_name);
+        if (via_name)
+                string_copy_bounded((string_address)route->via_name, (string_address)via_name,
+                                    sizeof route->via_name);
+}
+
+/*      The route a dial takes after the one it is on: the first after it
+        that has something to try (have, a bit a route) and is due. A route
+        passed over says why: OFF for one switched off (off), NONE-KNOWN for
+        one with nothing to try (empty), BACKOFF for one whose wait is not
+        over. A route in none of the three is not one this dial has, and says
+        nothing. LINK_ROUTES when there is none left. */
+static p8 link_route_next(struct link_route address_to route, p8 after, p8 have,
+                          p8 empty, p8 off, p32 now)
+{
+        for (p8 kind = after + 1; kind < LINK_ROUTES; kind++)
+        {
+                p8 bit = (p8)(1u << kind);
+
+                if (off & bit)
+                        route->why[kind] = LINK_WHY_OFF;
+                else if (!(have & bit))
+                {
+                        if (empty & bit)
+                                route->why[kind] = LINK_WHY_NONE_KNOWN;
+                }
+                else if (link_route_left(route, kind, now))
+                        route->why[kind] = LINK_WHY_BACKOFF;
+                else
+                        return kind;
+        }
+        return LINK_ROUTES;
+}
+
+/*      How many of a peer's places (link_places_for's) are its direct route:
+        the record's, and the record's at the link port when that is the
+        next. */
+static positive link_places_direct(const struct link_place address_to places, positive count)
+{
+        return count > 1 && !memory_compare((p8 address_to)places[0].address,
+                                            (p8 address_to)places[1].address, 16)
+                   ? 2
+                   : count ? 1 : 0;
+}
+
+//      Which route a place that answered is: direct when it is one of the
+//      direct places, and address otherwise.
+static p8 link_places_route(const struct link_place address_to places, positive direct,
+                            const p8 address_to address, p16 port)
+{
+        for (positive at = 0; at < direct; at++)
+                if (link_place_same(places[at].address, places[at].port, address, port))
+                        return LINK_ROUTE_DIRECT;
+        return LINK_ROUTE_ADDRESS;
+}
+
+/*      A relay's stand-in for the place of a machine reached through it
+        (Relay, below): in 0100::/64, the discard prefix, so it is sent
+        nowhere by anything that does not know it, and never kept as a
+        place. */
+static const p8 link_relay_prefix[12] = {0x01, 0, 0, 0, 0, 0, 0, 0, 'W', 'L', 'R', 'Y'};
+
+static p8 link_address_relayed(const p8 address_to address)
+{
+        return !memory_compare((p8 address_to)address, (p8 address_to)link_relay_prefix,
+                               sizeof link_relay_prefix);
+}
+
 // The lock --------------------------------------------------------------
 
 /*
@@ -1260,6 +1630,8 @@ struct link_session {
         p8 address[16];
         p16 port;
         p8 moved; // the address changed under a datagram that passed: the peers file is told at the turn's end
+        p8 route; // how it was reached (LINK_ROUTE_*): direct for one the far end opened
+        p8 via[WATERLINK_NAME_MAX]; // the relay's name, when route is relay
         struct link_keys now;
         struct link_keys next;   // made by a rekey, waiting to be confirmed
         struct link_keys before; // what the last rekey replaced
@@ -1339,6 +1711,8 @@ typedef struct
         p64 tx_bytes;
         p64 rx_bytes;
         p8 carrier[24]; // udp, tcp, tcp through the proxy, or modem (link_tcp_carrier_word)
+        p8 route;       // how it was reached (LINK_ROUTE_*)
+        p8 via[WATERLINK_NAME_MAX]; // the relay's name, for a relay
 } link_open_entry;
 
 typedef struct
@@ -4683,7 +5057,6 @@ struct link_keep_entry
         p8 key[32];
         p8 used;
         p8 linked; // a session came up with it while this listener ran
-        p8 place;  // which of the peer's places the next dial takes; the next after a failure
         p64 next;  // when a dial is next due, in microseconds; 0 for now
         p64 wait;  // the wait after the last dial that failed; 0 for none
 };
@@ -4691,6 +5064,12 @@ struct link_keep_entry
 static struct link_keep_entry link_keep[LINK_PEERS_MAX];
 static struct link_session address_to link_keep_dial; // the dial in progress
 static p8 link_keep_rekey;                             // ... and it is a rekey
+//      The dial's places (link_places_for), how many of them are its direct
+//      route, and the route it is on.
+static struct link_place link_keep_places[LINK_PLACES_PER_PEER];
+static positive link_keep_place_count;
+static positive link_keep_direct;
+static p8 link_keep_route;
 static p64 link_keep_looked;
 
 static struct link_keep_entry address_to link_keep_for(p8 address_to key,
@@ -4939,6 +5318,7 @@ static p8 link_server_initiation(p8 address_to datagram, positive length,
                 memory_copy(s->peer, who, 32);
                 memory_copy(s->name, peer->name, WATERLINK_NAME_MAX);
                 s->conversation = conversation;
+                s->route = LINK_ROUTE_DIRECT;
         }
 
         /* Only a handshake that can actually become a session spends its
@@ -5295,6 +5675,8 @@ static fn link_state_write(p64 now)
                 string_copy_bounded((string_address)open->carrier,
                                     link_tcp_carrier_word(s->address, s->port),
                                     sizeof open->carrier);
+                open->route = s->route ? s->route : LINK_ROUTE_DIRECT;
+                memory_copy(open->via, s->via, WATERLINK_NAME_MAX);
                 state->open_count++;
         }
         (void)link_file_replace(LINK_STATE_PATH, state, sizeof(address_to state),
@@ -5665,12 +6047,22 @@ static fn link_peers_moved(void)
                 if (!s->used || !s->moved)
                         continue;
                 peer = link_peer_keyed(address_of peers, s->peer);
-                if (peer && (memory_compare(peer->address, s->address, 16) ||
-                             peer->port != s->port))
+                //      A session the far end opened came from whatever port
+                //      it sent from, a command's own for a command: the
+                //      record keeps its port, the one the machine listens
+                //      on, as link_peer_moved keeps it, unless that is the
+                //      link port or there was none. A place a dial reached
+                //      is the place.
+                if (peer && !link_address_relayed(s->address))
                 {
-                        memory_copy(peer->address, s->address, 16);
-                        peer->port = s->port;
-                        changed = true;
+                        p16 port = s->dialed || !peer->port || s->port == link_port() ? s->port : peer->port;
+
+                        if (memory_compare(peer->address, s->address, 16) || peer->port != port)
+                        {
+                                memory_copy(peer->address, s->address, 16);
+                                peer->port = port;
+                                changed = true;
+                        }
                 }
         }
         if (changed && link_peers_save(address_of peers) < 0)
@@ -5802,6 +6194,10 @@ typedef struct
         p8 unverified;      // an answer to our initiation that did not verify
         struct link_session address_to session; // the session its keys are for
         p64 unanswered_since; // the first initiation since the last answer, 0 for none
+        //      The other places each initiation goes to as well, the answer
+        //      coming from whichever the machine is at: the route's places.
+        struct link_place address_to fan;
+        positive fan_count;
 } link_client_state;
 
 static link_client_state link_client;
@@ -6073,6 +6469,7 @@ static fn link_client_place(struct link_session address_to s,
         link_client.ours = 0;
         link_client.cookie_at = 0;
         link_client.cookied = false;
+        link_client.fan_count = 0;
         link_client_fresh_place();
 }
 
@@ -6101,6 +6498,17 @@ static p8 link_client_other(struct link_session address_to s, p8 address_to into
         memory_copy(into, peer->address, 16);
         address_to port = peer->port;
         return true;
+}
+
+/* The tag of the route a dial was on when it gave up, from what it heard:
+   link_client_reason's, in a route's words. */
+static p8 link_client_why(void)
+{
+        positive reason = link_client_reason();
+
+        return reason == LINK_REASON_BAD_KEY    ? LINK_WHY_BAD_KEY
+               : reason == LINK_REASON_NO_ROUTE ? LINK_WHY_NO_ROUTE
+                                                : LINK_WHY_NO_ANSWER;
 }
 
 // The initiator's half of the handshake, for a new session or a rekey.
@@ -6168,6 +6576,25 @@ static p8 link_client_initiate(struct link_session address_to s, p64 now)
                                 link_client.sent++;
                         else
                                 link_client.send_error = wrote;
+                        //      The same initiation to each of the route's
+                        //      other places: one machine holds the key, and
+                        //      it answers from wherever it is.
+                        for (positive at = 0; at < link_client.fan_count; at++)
+                        {
+                                struct link_place address_to other = link_client.fan + at;
+
+                                if (link_place_same(other->address, other->port, target, port))
+                                        continue;
+                                wrote = link_send_to(datagram, WATERLINK_DATAGRAM,
+                                                     other->address, other->port);
+                                if (wrote >= 0)
+                                {
+                                        link_client.sent++;
+                                        sent = true;
+                                }
+                                else
+                                        link_client.send_error = wrote;
+                        }
                 }
         }
         crypto_forget(ephemeral, sizeof ephemeral);
@@ -6363,20 +6790,29 @@ static fn link_keep_made(p64 now)
         {
                 struct link_keep_entry address_to entry =
                         link_keep_for(link_keep_dial->peer, false);
+                struct link_route address_to route = link_route_for(link_keep_dial->peer, true);
+                p8 kind = link_places_route(link_keep_places, link_keep_direct,
+                                            link_keep_dial->address, link_keep_dial->port);
 
+                //      Whichever place answered is the record's from now on.
+                if (kind != LINK_ROUTE_DIRECT)
+                        link_peer_moved(link_keep_dial->peer, link_keep_dial->address,
+                                        link_keep_dial->port);
+                link_keep_dial->route = kind;
+                if (route)
+                {
+                        link_route_worked(route, kind, null, link_route_clock());
+                        (void)link_route_save(route);
+                }
                 if (entry)
                 {
-                        if (entry->place)
-                                link_peer_moved(link_keep_dial->peer,
-                                                link_keep_dial->address,
-                                                link_keep_dial->port);
-                        entry->place = 0;
                         entry->wait = 0;
                         entry->next = now + LINK_KEEP_FIRST;
                 }
         }
         link_keep_dial = null;
         link_keep_rekey = false;
+        link_client.fan_count = 0;
 }
 
 /* The dial in progress has failed: its session is closed and the peer waits
@@ -6395,16 +6831,58 @@ static fn link_keep_fail(p64 now)
                 link_keep_rekey = false;
                 return;
         }
+        link_client.fan_count = 0;
         entry = link_keep_for(s->peer, false);
+        {
+                struct link_route address_to route = link_route_for(s->peer, true);
+
+                if (route)
+                        (void)link_route_save(route);
+        }
         link_session_close(s);
         if (!entry)
                 return;
-        entry->place = (entry->place + 1) % LINK_PLACES_PER_PEER;
         entry->wait = entry->wait
                               ? (entry->wait * 2 < LINK_KEEP_LAST ? entry->wait * 2
                                                                   : LINK_KEEP_LAST)
                               : LINK_KEEP_FIRST;
         entry->next = now + entry->wait;
+}
+
+/* The dial's route was silent for its budget: it is said to have failed,
+   and the dial goes on to the next route that has places and is due, its
+   first initiation at once. False when no route is left. */
+static p8 link_keep_next_route(struct link_session address_to s, p64 now)
+{
+        struct link_route address_to route = link_route_for(s->peer, true);
+        p32 wall = link_route_clock();
+        p8 have = 0;
+        p8 empty = (p8)(1u << LINK_ROUTE_ADDRESS);
+
+        if (!route)
+                return false;
+        link_route_failed(route, link_keep_route, link_client_why(), wall);
+        if (link_keep_place_count > link_keep_direct)
+                have |= (p8)(1u << LINK_ROUTE_ADDRESS);
+        for (;;)
+        {
+                link_keep_route = link_route_next(route, link_keep_route, have, empty, 0, wall);
+                if (link_keep_route == LINK_ROUTE_ADDRESS)
+                {
+                        link_client_place(s, link_keep_places + link_keep_direct);
+                        link_client.fan = link_keep_places + link_keep_direct;
+                        link_client.fan_count = link_keep_place_count - link_keep_direct;
+                }
+                else
+                        return false;
+                link_client.attempts = 1;
+                link_client.unverified = false;
+                link_client.sent = 0;
+                link_client.send_error = 0;
+                if (link_client_initiate(s, now))
+                        return true;
+                link_route_failed(route, link_keep_route, link_client_why(), wall);
+        }
 }
 
 /* Starts a dial on the session s, a new one or a rekey, with its first
@@ -6416,7 +6894,9 @@ static p8 link_keep_begin(struct link_session address_to s, p64 now, p8 rekey)
         link_client.attempts = 1;
         link_client.ours = 0;
         link_client_fresh_place();
-        if (!rekey)
+        if (rekey)
+                link_client.fan_count = 0;
+        else
                 link_client.cookie_at = 0;
         return link_client_initiate(s, now);
 }
@@ -6456,14 +6936,22 @@ static fn link_keep_dial_new(p64 now)
                         entry->next = now + LINK_KEEP_LOOK;
                         continue;
                 }
+                //      Direct first: the record's place, and the record's
+                //      address at the link port too.
+                link_keep_place_count = link_places_for(peer->key, peer->address,
+                                                        peer->port, link_keep_places);
+                link_keep_direct = link_places_direct(link_keep_places, link_keep_place_count);
+                link_keep_route = LINK_ROUTE_DIRECT;
                 {
-                        struct link_place places[LINK_PLACES_PER_PEER];
-                        positive count = link_places_for(peer->key, peer->address,
-                                                         peer->port, places);
+                        struct link_route address_to route = link_route_for(peer->key, true);
 
-                        memory_copy(s->address, places[entry->place % count].address, 16);
-                        s->port = places[entry->place % count].port;
+                        if (route)
+                                link_route_begin(route);
                 }
+                memory_copy(s->address, link_keep_places[0].address, 16);
+                s->port = link_keep_places[0].port;
+                link_client.fan = link_keep_places + 1;
+                link_client.fan_count = link_keep_direct - 1;
                 memory_copy(s->peer, peer->key, 32);
                 memory_copy(s->name, peer->name, WATERLINK_NAME_MAX);
                 s->dialed = true;
@@ -6473,7 +6961,7 @@ static fn link_keep_dial_new(p64 now)
                         entry->next = now + LINK_KEEP_LOOK;
                         continue;
                 }
-                if (!link_keep_begin(s, now, false))
+                if (!link_keep_begin(s, now, false) && !link_keep_next_route(s, now))
                         link_keep_fail(now);
         }
 }
@@ -6513,6 +7001,10 @@ static p64 link_keep_turn(p64 now)
                                 if (link_client_initiate(s, now))
                                         return link_client.initiated + LINK_ATTEMPT;
                         }
+                        //      The route was silent for its budget: the next
+                        //      one, while there is one.
+                        if (!link_keep_rekey && link_keep_next_route(s, now))
+                                return link_client.initiated + LINK_ATTEMPT;
                         link_keep_fail(now);
                 }
         }
@@ -6535,6 +7027,13 @@ static p64 link_keep_turn(p64 now)
         return now + LINK_KEEP_LOOK;
 }
 
+/*      The routes a dial tried and why each failed, a line each (command.c,
+        which has the probes that tell LISTENER-OFF and NO-ROUTE from silence,
+        and the subnets that tell NET-SUBNET). */
+static fn link_routes_failed_say(string_address name, struct link_route address_to route,
+                                 const struct link_place address_to places, positive count,
+                                 positive direct);
+
 static b32 link_client_run(string_address name, p8 kind,
                            string_address address_to words, positive count)
 {
@@ -6546,7 +7045,9 @@ static b32 link_client_run(string_address name, p8 kind,
         struct link_session address_to s = link_self.session;
         struct link_place places[LINK_PLACES_PER_PEER];
         positive place_count;
-        positive tried = 0;
+        positive direct = 0;
+        p8 route_on = LINK_ROUTE_DIRECT; // the route the dial is on
+        struct link_route address_to route = null;
         //      A pad's request is its description, which is a frame.
         p8 request[LINK_REQUEST_MAX + 64 > WATERLINK_FRAME_MAX ? LINK_REQUEST_MAX + 64
                                                                : WATERLINK_FRAME_MAX];
@@ -6604,6 +7105,10 @@ static b32 link_client_run(string_address name, p8 kind,
                                    name);
         place_count = link_places_for(peer->key, peer->address, peer->port,
                                       places);
+        direct = link_places_direct(places, place_count);
+        route = link_route_for(peer->key, true);
+        if (route)
+                link_route_begin(route);
 
         //      The request, before anything is sent: a command that cannot be
         //      asked for is refused here.
@@ -6719,6 +7224,10 @@ static b32 link_client_run(string_address name, p8 kind,
         s->port = peer->port;
         s->kind = kind;
         s->mode = 0644;
+        //      Direct: the record's place, and its address at the link port
+        //      with each initiation.
+        link_client.fan = places + 1;
+        link_client.fan_count = direct - 1;
         if (system_random_fill(address_of s->conversation, 8, 0) < 0)
         {
                 if (input > 2)
@@ -6767,23 +7276,44 @@ static b32 link_client_run(string_address name, p8 kind,
                             link_age(now, link_client.initiated) >= LINK_ATTEMPT)
                         {
                                 p8 place[64];
-                                positive budget = tried ? LINK_PLACE_ATTEMPTS
-                                                        : LINK_ATTEMPTS;
+                                positive budget = route_on == LINK_ROUTE_DIRECT
+                                                          ? LINK_ATTEMPTS
+                                                          : LINK_PLACE_ATTEMPTS;
                                 p8 spent = link_client.attempts >= budget;
 
                                 //      An initiation that could not be sent
-                                //      spends its place at once: no route is
+                                //      spends its route at once: no route is
                                 //      not a datagram lost.
                                 if (!spent)
                                 {
                                         link_client.attempts++;
                                         spent = !link_client_initiate(s, now);
                                 }
-                                if (spent && tried + 1 < place_count)
-                                        link_client_place(s, places + ++tried);
-                                else if (spent)
+                                //      The route was silent for its whole
+                                //      budget: the next that has places and
+                                //      is due, each initiation to all of them.
+                                while (spent && route && route_on < LINK_ROUTES)
                                 {
-                                        link_place_text(s->address, s->port,
+                                        p8 have = place_count > direct ? (p8)(1u << LINK_ROUTE_ADDRESS) : 0;
+                                        p32 wall = link_route_clock();
+
+                                        link_route_failed(route, route_on, link_client_why(), wall);
+                                        route_on = link_route_next(route, route_on, have,
+                                                                   (p8)(1u << LINK_ROUTE_ADDRESS), 0, wall);
+                                        if (route_on != LINK_ROUTE_ADDRESS)
+                                                break;
+                                        link_client_place(s, places + direct);
+                                        link_client.fan = places + direct;
+                                        link_client.fan_count = place_count - direct;
+                                        link_client.unverified = false;
+                                        link_client.sent = 0;
+                                        link_client.send_error = 0;
+                                        link_client.attempts = 1;
+                                        spent = !link_client_initiate(s, now);
+                                }
+                                if (spent)
+                                {
+                                        link_place_text(places[0].address, places[0].port,
                                                         place);
                                         string_format(log_error,
                                                       host_label "%s did not "
@@ -6793,6 +7323,12 @@ static b32 link_client_run(string_address name, p8 kind,
                                                       (string_address)place,
                                                       link_reason_text(
                                                               link_client_reason()));
+                                        if (route)
+                                        {
+                                                link_routes_failed_say(name, route, places,
+                                                                       place_count, direct);
+                                                (void)link_route_save(route);
+                                        }
                                         log_flush();
                                         break;
                                 }
@@ -6800,7 +7336,16 @@ static b32 link_client_run(string_address name, p8 kind,
                 }
                 else if (!asked)
                 {
-                        if (tried)
+                        p8 kind = link_places_route(places, direct, s->address, s->port);
+
+                        link_client.fan_count = 0;
+                        s->route = kind;
+                        if (route)
+                        {
+                                link_route_worked(route, kind, null, link_route_clock());
+                                (void)link_route_save(route);
+                        }
+                        if (kind != LINK_ROUTE_DIRECT)
                         {
                                 p8 answered_at[64];
 
@@ -6809,8 +7354,10 @@ static b32 link_client_run(string_address name, p8 kind,
                                 link_place_text(s->address, s->port, answered_at);
                                 host_say(log, host_label "%s answered at %s, "
                                                          "not at the place "
-                                                         "its record names\n",
-                                         name, (string_address)answered_at);
+                                                         "its record names: "
+                                                         "linked via %s\n",
+                                         name, (string_address)answered_at,
+                                         link_route_names[kind]);
                                 link_peer_moved(s->peer, s->address, s->port);
                         }
                         if (kind == LINK_KIND_PULL)

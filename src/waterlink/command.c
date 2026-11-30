@@ -463,6 +463,213 @@ static fn link_probe_places(link_probe address_to probes, positive count,
                         socket_close((b32)handle[at]);
 }
 
+/*      A route's places as text, after one another: from up to before. */
+static fn link_places_text(const struct link_place address_to places, positive from,
+                           positive before, p8 address_to text, positive room)
+{
+        text[0] = 0;
+        for (positive at = from; at < before; at++)
+        {
+                p8 place[64];
+
+                link_place_text((p8 address_to)places[at].address, places[at].port, place);
+                if (at > from)
+                        string_append_bounded((string_address)text, ", ", room);
+                string_append_bounded((string_address)text, (string_address)place, room);
+        }
+}
+
+/*      What a route that heard nothing found, from the empty datagram to each
+        of its places (link_probe_places): LISTENER-OFF when one says nothing
+        listens on its port, NO-ROUTE when none has a way there, NET-SUBNET
+        when every one is on no subnet of this machine's, and NO-ANSWER as it
+        was otherwise. at is the first place that says so, for the line. */
+static p8 link_route_heard(const link_probe address_to probes, positive from, positive before,
+                           const link_subnets address_to subnets, positive address_to at)
+{
+        positive no_route = 0;
+        positive far = 0;
+
+        address_to at = from;
+        for (positive look = from; look < before; look++)
+                if (probes[look].said == LINK_PROBE_CLOSED)
+                {
+                        address_to at = look;
+                        return LINK_WHY_LISTENER_OFF;
+                }
+        for (positive look = from; look < before; look++)
+        {
+                no_route += probes[look].said == LINK_PROBE_NO_ROUTE;
+                far += link_subnet_reach(subnets, probes[look].address) == LINK_REACH_FAR;
+        }
+        if (before > from && no_route == before - from)
+                return LINK_WHY_NO_ROUTE;
+        if (before > from && far == before - from)
+                return LINK_WHY_NET_SUBNET;
+        return LINK_WHY_NO_ANSWER;
+}
+
+/*      The routes a dial to name tried, and why each failed, a line each
+        after the line that says it did not answer, with the stable tag
+        first: the same words the status says of the attempt. A route that
+        heard nothing is asked once more why, with an empty datagram to each
+        of its places (link_route_heard), and its tag is kept as that says. */
+static fn link_routes_failed_say(string_address name, struct link_route address_to route,
+                                 const struct link_place address_to places, positive count,
+                                 positive direct)
+{
+        link_probe probes[LINK_PLACES_PER_PEER];
+        link_subnets subnets;
+        p32 now = link_route_clock();
+
+        link_subnets_read(address_of subnets);
+        memory_zero(probes, sizeof probes);
+        for (positive at = 0; at < count && at < LINK_PLACES_PER_PEER; at++)
+        {
+                memory_copy(probes[at].address, places[at].address, 16);
+                probes[at].port = places[at].port;
+        }
+        for (positive at = 0; at < count; at += LINK_PROBES)
+                link_probe_places(probes + at, count - at < LINK_PROBES ? count - at : LINK_PROBES,
+                                  300000000ull);
+
+        for (p8 kind = 1; kind < LINK_ROUTES; kind++)
+        {
+                p8 why = route->why[kind];
+                positive from = kind == LINK_ROUTE_DIRECT ? 0 : direct;
+                positive before = kind == LINK_ROUTE_DIRECT    ? direct
+                                  : kind == LINK_ROUTE_ADDRESS ? count
+                                                               : direct;
+                positive first = from;
+                p8 list[LINK_PLACES_PER_PEER * 50];
+                p8 place[64];
+                string_address route_name = link_route_names[kind];
+
+                if (!why || why == LINK_WHY_WORKED)
+                        continue;
+                if (why == LINK_WHY_NO_ANSWER && before > from)
+                        why = route->why[kind] = link_route_heard(probes, from, before,
+                                                                  address_of subnets,
+                                                                  address_of first);
+                link_places_text(places, from, before, list, sizeof list);
+                place[0] = 0;
+                if (first < count)
+                        link_place_text((p8 address_to)places[first].address, places[first].port,
+                                        place);
+                switch (why)
+                {
+                case LINK_WHY_LISTENER_OFF:
+                        string_format(log_error, host_label "%s: route %s: LISTENER-OFF: %s "
+                                                            "answers that nothing listens on udp %p "
+                                                            "there  next: moonwater link on, on %s\n",
+                                      name, route_name, (string_address)place,
+                                      (positive)places[first].port, name);
+                        break;
+                case LINK_WHY_NO_ROUTE:
+                        string_format(log_error, host_label "%s: route %s: NO-ROUTE: this machine "
+                                                            "has no way to %s  next: moonwater link "
+                                                            "doctor\n",
+                                      name, route_name, (string_address)list);
+                        break;
+                case LINK_WHY_NET_SUBNET:
+                        string_format(log_error, host_label "%s: route %s: NET-SUBNET: nothing "
+                                                            "answered at %s, and no address of this "
+                                                            "machine's is on its subnet\n",
+                                      name, route_name, (string_address)list);
+                        break;
+                case LINK_WHY_BAD_KEY:
+                        string_format(log_error, host_label "%s: route %s: BAD-KEY: a machine at "
+                                                            "%s answered with another key, so it is "
+                                                            "not the one linked\n",
+                                      name, route_name, (string_address)list);
+                        break;
+                case LINK_WHY_NONE_KNOWN:
+                        string_format(log_error, host_label "%s: route %s: NONE-KNOWN: not "
+                                                            "tried: no address of %s's is known but "
+                                                            "its record's (the listener keeps each "
+                                                            "one %s is heard at)\n",
+                                      name, route_name, name, name);
+                        break;
+                case LINK_WHY_BACKOFF:
+                        string_format(log_error, host_label "%s: route %s: BACKOFF: not tried: "
+                                                            "%p %s in a row, the last %p seconds ago, "
+                                                            "and it is tried again in %p seconds\n",
+                                      name, route_name, (positive)route->fails[kind],
+                                      route->fails[kind] == 1 ? "failure" : "failures",
+                                      (positive)(now - route->failed[kind]),
+                                      (positive)link_route_left(route, kind, now));
+                        break;
+                case LINK_WHY_OFF:
+                        string_format(log_error, host_label "%s: route %s: OFF: not tried: "
+                                                            "moonwater link %s on turns it on\n",
+                                      name, route_name, route_name);
+                        break;
+                default:
+                        string_format(log_error, host_label "%s: route %s: %s: nothing answered "
+                                                            "at %s\n",
+                                      name, route_name, link_why_tags[why < LINK_WHYS ? why : 1],
+                                      (string_address)list);
+                }
+        }
+}
+
+/*      A route's words, for a status line: its name, and the relay's after a
+        relay's. */
+static fn link_route_text(p8 kind, const p8 address_to via, p8 address_to text, positive room)
+{
+        string_copy_bounded((string_address)text,
+                            link_route_names[kind < LINK_ROUTES ? kind : 0], room);
+        if (kind == LINK_ROUTE_RELAY && via && via[0])
+        {
+                string_append_bounded((string_address)text, " ", room);
+                string_append_bounded((string_address)text, (string_address)via, room);
+        }
+}
+
+/*      The status's lines of a machine not open now, from its route record:
+        the route that last worked and when, and what the last attempt said
+        of each route it tried or passed over. */
+static fn link_route_status(const p8 address_to key)
+{
+        struct link_route address_to route = link_route_for(key, false);
+        p32 now = link_route_clock();
+
+        if (!route)
+                return;
+        if (route->via)
+        {
+                p8 when[32];
+                p8 via[64];
+
+                discovery_ago(route->worked, when);
+                link_route_text(route->via, route->via_name, via, sizeof via);
+                string_format(log, "      last linked via %s, %s\n", (string_address)via,
+                              (string_address)when);
+        }
+        for (p8 kind = 1; kind < LINK_ROUTES; kind++)
+        {
+                p8 why = route->why[kind];
+
+                if (!why || why == LINK_WHY_WORKED || why >= LINK_WHYS)
+                        continue;
+                if (why == LINK_WHY_BACKOFF || (route->fails[kind] && link_route_left(route, kind, now)))
+                        string_format(log, "      route %s: %s (%p %s in a row), tried again in "
+                                           "%p seconds\n",
+                                      link_route_names[kind], link_why_tags[why],
+                                      (positive)route->fails[kind],
+                                      route->fails[kind] == 1 ? "failure" : "failures",
+                                      (positive)link_route_left(route, kind, now));
+                else if (route->fails[kind])
+                        string_format(log, "      route %s: %s (%p %s in a row)\n",
+                                      link_route_names[kind], link_why_tags[why],
+                                      (positive)route->fails[kind],
+                                      route->fails[kind] == 1 ? "failure" : "failures");
+                else
+                        string_format(log, "      route %s: %s\n", link_route_names[kind],
+                                      link_why_tags[why]);
+        }
+}
+
 /*      The place given with a code typed here, handed to the listener for
         the one wait (nearby.c, LINK_HINT_PATH), and taken back when the wait
         ends whatever ended it: never kept past the code. A hint of another
@@ -939,14 +1146,18 @@ static b32 link_status(void)
                                       (string_address)peer->name);
                 else if (open_now)
                 {
+                        p8 via[64];
+
                         link_place_text(open_now->address, open_now->port, place);
-                        string_format(log, "      open now  \xe2\x86\x91%p \xe2\x86\x93%p pkts  rtt %p.%p ms  from %s  next: "
+                        link_route_text(open_now->route ? open_now->route : LINK_ROUTE_DIRECT,
+                                        open_now->via, via, sizeof via);
+                        string_format(log, "      open now  \xe2\x86\x91%p \xe2\x86\x93%p pkts  rtt %p.%p ms  from %s via %s  next: "
                                            "moonwater link %s%s%s\n",
                                       (positive)open_now->tx_packets,
                                       (positive)open_now->rx_packets,
                                       (positive)(open_now->rtt / 1000),
                                       (positive)(open_now->rtt % 1000 / 100),
-                                      (string_address)place,
+                                      (string_address)place, (string_address)via,
                                       !peer->may ? "allow " : "",
                                       (string_address)peer->name,
                                       !peer->may ? " run" : "");
@@ -1033,6 +1244,8 @@ static b32 link_status(void)
                         string_format(log, "      never answered: no address to ask it at  "
                                            "next: moonwater link add %s KEY HOST[:PORT]\n",
                                       (string_address)peer->name);
+                if (!open_now && !(peer->flags & WATERLINK_PEER_OFF))
+                        link_route_status(peer->key);
         }
 
         positive shown = 0;
@@ -1045,10 +1258,14 @@ static b32 link_status(void)
                 open->name[WATERLINK_NAME_MAX - 1] = 0;
                 if (!link_name_good((string_address)open->name))
                         continue;
+                p8 via[64];
+
                 link_place_text(open->address, open->port, place);
+                link_route_text(open->route ? open->route : LINK_ROUTE_DIRECT, open->via, via,
+                                sizeof via);
                 if (!shown++)
                         string_format(log, "  open\n");
-                string_format(log, "    %s  %s  %ps  \xe2\x86\x91%p \xe2\x86\x93%p pkts  rtt %p.%p ms  from %s\n",
+                string_format(log, "    %s  %s  %ps  \xe2\x86\x91%p \xe2\x86\x93%p pkts  rtt %p.%p ms  from %s via %s\n",
                               (string_address)open->name,
                               link_kind_names[open->kind < array_count(link_kind_names)
                                                       ? open->kind
@@ -1058,7 +1275,7 @@ static b32 link_status(void)
                               (positive)open->rx_packets,
                               (positive)(open->rtt / 1000),
                               (positive)(open->rtt % 1000 / 100),
-                              (string_address)place);
+                              (string_address)place, (string_address)via);
         }
 
         crypto_forget(address_of groups, sizeof groups);
@@ -3871,7 +4088,8 @@ static fn link_paths_places(string_address prefix)
                               (string_address)peer->name, (string_address)place);
                 for (positive seen = 0; seen < places.count; seen++)
                 {
-                        if (!crypto_same(places.place[seen].key, peer->key, 32) ||
+                        if (link_place_is_route(places.place + seen) ||
+                            !crypto_same(places.place[seen].key, peer->key, 32) ||
                             link_place_same(places.place[seen].address,
                                             places.place[seen].port,
                                             peer->address, peer->port))
