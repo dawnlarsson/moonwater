@@ -62,6 +62,16 @@ static inline struct settings_ran settings_state_reduce(unsigned int asked, unsi
 static inline int settings_state_on(unsigned int shown) { return shown == SETTINGS_SHOWN_ON || shown == SETTINGS_SHOWN_STARTING; }
 
 /*
+        What a press of a switch that is down sends: on (true) or off. The row shows off and its word is on, and the machine starts what
+        the word starts whenever it can (the SSH server is tried again at every backoff, the listener at every start). A switch turns
+        from what it shows, so a press there sent on again, and the row had no way to take the word back: the person saw off, pressed,
+        saw off, and the server came up by itself once what stopped it was gone. So a press of a row that is down is the person's off:
+        the word is taken back, and what stood in the banner goes with it; the press after that is on, and the verb tries again. Only a
+        press that says on by itself (way above 1, as settings_next reads it) asks again at once.
+*/
+static inline int settings_state_down_press_on(int way) { return way > 1; }
+
+/*
         Whether a line (the one the switch's word is on, its label taken off) says down, and why: what follows the words, past the blanks
         and the stops between (, ; :), into why, cut to room. The words are found where they start the line or follow a blank, a comma or
         a semicolon, as a row's key is.

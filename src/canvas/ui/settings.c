@@ -5127,6 +5127,13 @@ static fn settings_row_activate(int row, int offset, int way)
                 return;
         }
         }
+        // A switch that is down shows off and its word is on: its press takes the word back (settings_state_down_press_on), where a
+        // turn from what it shows sent on again and left no way to turn off what the machine keeps starting.
+        if (w->kind == SETTINGS_SWITCH && !settings_turning_is(row) && settings_bit(settings.down, row))
+        {
+                settings_change(row, settings_state_down_press_on(way) ? "on" : "off");
+                return;
+        }
         // A switch turns from what it shows: where it goes while it turns (a second press takes the first back), else what was read.
         settings_next(w, w->kind == SETTINGS_SWITCH ? settings_switch_word(row) : settings.value[row], way, next, sizeof(next));
         if (next[0] && !string_equals((string_address)next, (string_address)(w->kind == SETTINGS_SWITCH ? settings_switch_word(row) : settings.value[row])))

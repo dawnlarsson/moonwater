@@ -293,16 +293,57 @@ static int banner_rows(void)
         return failed;
 }
 
+/*
+        A press of a switch that is down (it shows off, its word is on, and the machine starts it again whenever it can). The rule
+        before turned every switch from what it shows (settings.c's settings_next: on above 1, off below -1, else the other of the word
+        shown), so a press of a row shown off sent on, and the row had no way to take the word back. Now it is the person's off, and
+        the turn after it is read back off with nothing down.
+*/
+static int press_before(int way) { return way > 1 ? 1 : way < -1 ? 0 : 1; } // shown off: the other of off is on
+
+static int press_rows(int (*rule)(int), int quiet)
+{
+        static const struct { const char *name; int way, on; } presses[] = {
+            {"a press of a switch that is down takes its word back: off", 1, 0},
+            {"so does a turn the other way", -1, 0},
+            {"and a press that says off", -2, 0},
+            {"a press that says on by itself asks again", 2, 1},
+        };
+        struct settings_ran down = settings_state_reduce(SETTINGS_ASKED_NONE, SETTINGS_RAN_DOWN, 0, 0);
+        struct settings_ran stopping = settings_state_reduce(SETTINGS_ASKED_OFF, SETTINGS_RAN_UNREAD, 1, 0);
+        struct settings_ran off = settings_state_reduce(SETTINGS_ASKED_OFF, SETTINGS_RAN_OFF, 1, 0);
+        int failed = 0, held;
+
+        if (!quiet)
+                printf("a press of a switch that is down:\n");
+        for (size_t at = 0; at < sizeof(presses) / sizeof(presses[0]); at++)
+        {
+                held = rule(presses[at].way) == presses[at].on;
+                failed += !held;
+                if (!quiet || !held)
+                        printf("  %s  %s\n", held ? "ok  " : "FAIL", presses[at].name);
+        }
+        held = down.shown == SETTINGS_SHOWN_OFF && down.down && stopping.shown == SETTINGS_SHOWN_STOPPING && !stopping.down &&
+               off.shown == SETTINGS_SHOWN_OFF && !off.down && off.say == SETTINGS_SAY_NOTHING;
+        failed += !held;
+        if (!quiet || !held)
+                printf("  %s  down shows off; its off is stopping, then off with nothing down and nothing said\n", held ? "ok  " : "FAIL");
+        return failed;
+}
+
 int main(void)
 {
 #ifdef SETTINGS_STATE_BEFORE
         // The old logic against the table: the rows it cannot hold are the desync (a switch on that does not run, said nowhere).
         (void)after, (void)down_rows, (void)warns_rows, (void)banner_rows;
-        return run("before (the word after the key, nothing said):", before, 0) ? 1 : 0;
+        return (run("before (the word after the key, nothing said):", before, 0) + press_rows(press_before, 0)) ? 1 : 0;
 #else
         int failed = down_rows() + warns_rows() + banner_rows();
 
         failed += run("after (settings_state.h):", after, 0);
+        failed += press_rows(settings_state_down_press_on, 0);
+        if (!press_rows(press_before, 1))
+                printf("the old press holds every row: the rows prove nothing\n"), failed++;
         // And the old logic against the same table, which is to fail it: a table the old logic held would prove nothing.
         if (!run("before, for comparison (rows it fails are listed):", before, 1))
                 printf("the old logic holds every row: the table proves nothing\n"), failed++;
