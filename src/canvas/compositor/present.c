@@ -1537,6 +1537,8 @@ static unsigned int compositor_scenes_frames(struct compositor_frame *frames, un
 // The wallpaper's editor (wallpaper.c): whether it is drawn, and its frames, the veil over its screen's windows and its cards.
 static int compositor_wall_editor_shown(void);
 static unsigned int compositor_wall_editor_frames(struct compositor_frame *frames, unsigned int *rows, unsigned int at, unsigned int room);
+// The desktop's icons (ui/icons.c): their picture, a frame over the wallpaper and under every window.
+static unsigned int icons_frames(struct compositor_frame *frames, unsigned int *rows, unsigned int at, unsigned int room);
 
 // Whether the overview or the wallpaper's editor is drawn: the screen is composed, no window shown straight from its buffer or on a plane.
 static int compositor_overview_drawn(void)
@@ -1554,6 +1556,8 @@ static unsigned int present_build_frames(struct compositor_frame *frames, unsign
 
         if (compositor_roll.on && !scenes)
                 count += compositor_roll_wall_frames(frames, rows, count, room);
+        else if (!scenes)
+                count += icons_frames(frames, rows, count, room);
         for (unsigned int at = 0; at < compositor.stacked; at++)
                 if (compositor_visible(compositor.stack[at]) || compositor_roll_holds((int)compositor.stack[at]))
                 {

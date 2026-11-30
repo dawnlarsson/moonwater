@@ -2831,6 +2831,7 @@ static int compositor_plane_candidate(const struct compositor_frame *frames, con
         if (!windows || compositor.drag >= 0 || compositor.resize >= 0 || compositor.preview_draw) return *why = 4, -1;
         if (compositor_spots_any(0)) return *why = 14, -1;
         row = rows[windows - 1], frame = &frames[windows - 1];
+        if (row >= COMPOSITOR_ROWS) return *why = 4, -1; // a frame of no row's on top (the desktop's icons with no window over them): none to lift
         if (!compositor_client_scans(row) && (compositor.driver_flags & DRV_SCANS_PAST_CACHE)) return *why = 23, -1;
         if (!compositor_client_scans(row) && (compositor.direct_refused || !compositor.table_memfd))
                 return *why = compositor.direct_refused ? 11 : 2, -1;

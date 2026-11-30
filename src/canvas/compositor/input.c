@@ -1954,6 +1954,9 @@ static void compositor_globe_cancel(void);
 static void compositor_globe_move(void);
 static void compositor_globe_release(int x, int y);
 static int compositor_menu_key(unsigned int code, int value, unsigned int mods4);
+// The desktop's icons (ui/icons.c): a press on the bare desktop, and a key while an icon has the keys and no window does.
+static int icons_press(unsigned int code, int x, int y);
+static int icons_key(unsigned int code, int value, unsigned int modifiers);
 
 static void compositor_key(unsigned int at, unsigned int code, int value, positive reported)
 {
@@ -2040,6 +2043,8 @@ static void compositor_key(unsigned int at, unsigned int code, int value, positi
                 return;
         // The wallpaper editor's colour wheel has the keys while the editor is open (wallpaper.c), not the window under its veil.
         if (compositor_wall_editor_key(code, (int)value, modifiers, characters, count))
+                return;
+        if (compositor.focus < 0 && icons_key(code, (int)value, modifiers))
                 return;
         if (compositor.focus < 0)
                 compositor_refocus();
@@ -2980,6 +2985,8 @@ static void compositor_button(unsigned int code, int down)
                     !compositor_in_row(r, compositor.pointer_x, compositor.pointer_y))
                         compositor_close(r);
         if (compositor_button_band(tab, code, up))
+                return;
+        if (under < 0 && tab == TASKBAR_HIT_NONE && icons_press(code, compositor.pointer_x, compositor.pointer_y))
                 return;
         if (under < 0 && tab == TASKBAR_HIT_NONE && code == COMPOSITOR_BTN_RIGHT)
                 compositor_desk_menu_open(compositor.pointer_x, compositor.pointer_y);

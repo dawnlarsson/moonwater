@@ -998,6 +998,7 @@ SHELL_OPTIMIZE_OS_POP
 #endif
 SHELL_OPTIMIZE_OS_PUSH
 #include "../canvas/ui/taskbar.c"
+#include "../canvas/ui/icons.c" // the desktop's icons: its folder's entries under every window, which the compositor calls
 SHELL_OPTIMIZE_OS_POP
 #endif
 SHELL_OPTIMIZE_OS_PUSH

@@ -1413,6 +1413,8 @@ static void compositor_settings_sync(const char *changed_name)
         compositor_settings_apply(compositor_setting_mask(changed_name));
 }
 
+static void icons_heard(int wd, const char *name); // ui/icons.c: the desktop's icons, their folder's watch and the names they read
+
 // What appeared in /dev/input since the last look: a name that is eventN is a device;
 // and a keyboard written in /root is a layout that was changed.
 static void compositor_inputs_watch(void)
@@ -1435,6 +1437,7 @@ static void compositor_inputs_watch(void)
                         memory_copy(address_of length, entry + 12, 4);
                         if (at + 16 + (long)length > got)
                                 break;
+                        icons_heard(wd, length && name[length - 1] == '\0' ? name : "");
                         if (!length || name[length - 1] != '\0')
                         {
                                 at += 16 + (long)length;
