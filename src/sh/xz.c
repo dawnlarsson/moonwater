@@ -3149,13 +3149,7 @@ static fn xz_finder_skip(xz_finder address_to e, p32 amount)
         Both sides publish and wait on two counters, sleeping only when the
         ring is empty or full.
 */
-#if X64
-#define XZ_PIPE_PAUSE() __asm__ volatile("pause" ::: "memory")
-#elif ARM64
-#define XZ_PIPE_PAUSE() __asm__ volatile("yield" ::: "memory")
-#else
-#define XZ_PIPE_PAUSE() __asm__ volatile("" ::: "memory")
-#endif
+#include "xz.asm.c"
 /* Loads of the other side's counter before a thread goes to sleep on it:
    a futex round trip costs more than a batch of finds, and the side that
    waits is the faster one, which has nothing better to do. */
