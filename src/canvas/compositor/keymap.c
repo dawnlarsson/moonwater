@@ -103,7 +103,7 @@ static const struct compositor_patch compositor_de[] = {
     {40, {0xE4, 0xC4}},      {41, {D(CK_CIRCUMFLEX), 0xB0}},   {43, {'#', '\''}},
     {44, {'y', 'Y'}},        {CK_102ND, {'<', '>', '|'}},      {8, {'7', '/', '{'}},
     {9, {'8', '(', '['}},    {10, {'9', ')', ']'}},            {11, {'0', '=', '}'}},
-    {16, {'q', 'Q', '@'}},   {18, {'e', 'E', 0x20AC}},
+    {16, {'q', 'Q', '@'}},   {18, {'e', 'E', 0x20AC}},     {51, {',', ';'}},                 {52, {'.', ':'}},
 };
 
 static const struct compositor_patch compositor_se[] = {
@@ -114,17 +114,19 @@ static const struct compositor_patch compositor_se[] = {
     {26, {0xE5, 0xC5}},     {27, {D(CK_DIAERESIS), D(CK_CIRCUMFLEX), D(CK_TILDE)}},
     {39, {0xF6, 0xD6}},     {40, {0xE4, 0xC4}},      {41, {0xA7, 0xBD}},
     {43, {'\'', '*'}},      {53, {'-', '_'}},        {CK_102ND, {'<', '>', '|'}},
+    {51, {',', ';'}},       {52, {'.', ':'}},
 };
 
 // The Norwegian table has the ¨ ^ ~ key the kernel desktop's left as the US bracket.
 static const struct compositor_patch compositor_no[] = {
     {3, {'2', '"', '@'}},   {4, {'3', '#', 0xA3}},   {5, {'4', 0xA4, '$'}},
-    {6, {'5', '%', 0x20AC}}, {8, {'7', '/', '{'}},   {9, {'8', '(', '['}},
+    {6, {'5', '%', 0x20AC}}, {7, {'6', '&'}},        {8, {'7', '/', '{'}},   {9, {'8', '(', '['}},
     {10, {'9', ')', ']'}},  {11, {'0', '=', '}'}},   {12, {'+', '?'}},
     {13, {'\\', D(CK_GRAVE), D(CK_ACUTE)}},          {26, {0xE5, 0xC5}},
     {27, {D(CK_DIAERESIS), D(CK_CIRCUMFLEX), D(CK_TILDE)}},
     {39, {0xF8, 0xD8}},     {40, {0xE6, 0xC6}},      {41, {'|', 0xA7}},
     {43, {'\'', '*'}},      {53, {'-', '_'}},        {CK_102ND, {'<', '>'}},
+    {51, {',', ';'}},       {52, {'.', ':'}},
 };
 
 static const struct compositor_patch compositor_fr[] = {
@@ -147,16 +149,20 @@ static const struct compositor_patch compositor_es[] = {
     {26, {D(CK_GRAVE), D(CK_CIRCUMFLEX), '['}},       {27, {'+', '*', ']'}},
     {39, {0xF1, 0xD1}},      {40, {D(CK_ACUTE), D(CK_DIAERESIS), '{'}},
     {41, {0xBA, 0xAA, '\\'}}, {43, {0xE7, 0xC7, '}'}}, {CK_102ND, {'<', '>'}},
-    {18, {'e', 'E', 0x20AC}},
+    {18, {'e', 'E', 0x20AC}}, {2, {'1', '!', '|'}},    {5, {'4', '$', '~'}},
+    {51, {',', ';'}},        {52, {'.', ':'}},        {53, {'-', '_'}},
 };
 
+// Italian: Shift on 6 to 0 is & / ( ) =, as on the keyboard; the braces and brackets are AltGr on the digit row (7 8 9 0) and on the e-grave and
+// plus keys (with Shift), and ~ and ` are AltGr on the i-grave and apostrophe keys.
 static const struct compositor_patch compositor_it[] = {
-    {3, {'2', '"'}},         {4, {'3', 0xA3}},        {8, {'7', '{'}},
-    {9, {'8', '['}},         {10, {'9', ']'}},        {11, {'0', '}'}},
-    {12, {'\'', '?'}},       {13, {0xEC, '^'}},       {26, {0xE8, 0xE9, '['}},
-    {27, {'+', '*', ']'}},   {39, {0xF2, 0xE7, '@'}}, {40, {0xE0, 0xB0, '#'}},
-    {41, {'\\', '|'}},       {43, {0xF9, 0xA7}},      {CK_102ND, {'<', '>'}},
-    {18, {'e', 'E', 0x20AC}},
+    {3, {'2', '"'}},           {4, {'3', 0xA3}},          {7, {'6', '&'}},
+    {8, {'7', '/', '{'}},      {9, {'8', '(', '['}},      {10, {'9', ')', ']'}},
+    {11, {'0', '=', '}'}},     {12, {'\'', '?', '`'}},    {13, {0xEC, '^', '~'}},
+    {26, {0xE8, 0xE9, '[', '{'}}, {27, {'+', '*', ']', '}'}}, {39, {0xF2, 0xE7, '@'}},
+    {40, {0xE0, 0xB0, '#'}},   {41, {'\\', '|'}},         {43, {0xF9, 0xA7}},
+    {CK_102ND, {'<', '>'}},    {18, {'e', 'E', 0x20AC}},  {51, {',', ';'}},
+    {52, {'.', ':'}},          {53, {'-', '_'}},
 };
 
 // Arabic: the letters of the standard 101-key layout (XKB's ara) on the keys of their place, the marks (the vowel signs, shadda, sukun) and

@@ -3606,6 +3606,23 @@ static void check_compositor_keymap(void) {
     ck_ok(ck_layout(&m,"es")>0&&ck_one(&m,39,0)==0xF1&&ck_one(&m,13,0)==0xA1&&ck_one(&m,43,0)==0xE7);
     ck_press(&m,40,0,out);ck_ok(ck_one(&m,30,0)==0xE1);
     ck_ok(ck_layout(&m,"it")>0&&ck_one(&m,26,0)==0xE8&&ck_one(&m,26,KEY_SHIFT)==0xE9&&ck_one(&m,39,0)==0xF2&&ck_one(&m,41,0)=='\\');
+    /* Italian's Shift on 6 to 0 is & / ( ) =, its braces and brackets are AltGr (on 7 and on the e-grave and plus keys), and its ~ and `
+       are AltGr on the i-grave and apostrophe keys. */
+    ck_ok(ck_one(&m,7,KEY_SHIFT)=='&'&&ck_one(&m,8,KEY_SHIFT)=='/'&&ck_one(&m,9,KEY_SHIFT)=='('&&ck_one(&m,10,KEY_SHIFT)==')'&&
+             ck_one(&m,11,KEY_SHIFT)=='=');
+    ck_ok(ck_one(&m,8,KEY_ALTGR)=='{'&&ck_one(&m,26,KEY_ALTGR)=='['&&ck_one(&m,26,KEY_ALTGR|KEY_SHIFT)=='{'&&
+             ck_one(&m,27,KEY_ALTGR)==']'&&ck_one(&m,27,KEY_ALTGR|KEY_SHIFT)=='}'&&ck_one(&m,13,KEY_ALTGR)=='~'&&ck_one(&m,12,KEY_ALTGR)=='`');
+    /* The comma and period keys of the Nordic, German, Spanish and Italian layouts are , ; and . : (they were the US's < and >), Spanish and
+       Italian have - _ on the slash key, Spanish has | and ~ on AltGr 1 and 4, and Norwegian has & on Shift 6. */
+    {
+        static const char *const comma[] = {"de", "se", "sv", "fi", "no", "nb", "dk", "es", "it"};
+
+        for(unsigned at=0;at<sizeof comma/sizeof comma[0];at++)
+            ck_ok(ck_layout(&m,comma[at])>0&&ck_one(&m,51,0)==','&&ck_one(&m,51,KEY_SHIFT)==';'&&ck_one(&m,52,0)=='.'&&ck_one(&m,52,KEY_SHIFT)==':');
+        ck_ok(ck_layout(&m,"es")>0&&ck_one(&m,53,0)=='-'&&ck_one(&m,53,KEY_SHIFT)=='_'&&ck_one(&m,2,KEY_ALTGR)=='|'&&ck_one(&m,5,KEY_ALTGR)=='~');
+        ck_ok(ck_layout(&m,"it")>0&&ck_one(&m,53,0)=='-'&&ck_one(&m,53,KEY_SHIFT)=='_');
+        ck_ok(ck_layout(&m,"no")>0&&ck_one(&m,7,KEY_SHIFT)=='&'&&ck_layout(&m,"dk")>0&&ck_one(&m,7,KEY_SHIFT)=='&');
+    }
     /* Arabic, Hebrew and Persian: the letters of their keys, the digits as they are, and a chord with Control is the Latin key. */
     ck_ok(ck_layout(&m,"ar")>0&&ck_one(&m,35,0)==0x627&&ck_one(&m,30,0)==0x634&&ck_one(&m,16,0)==0x636&&ck_one(&m,53,0)==0x638&&
              ck_one(&m,53,KEY_SHIFT)==0x61F&&ck_one(&m,2,0)=='1'&&ck_one(&m,16,KEY_SHIFT)==0x64E&&ck_one(&m,34,KEY_SHIFT)==0xFEF7);
