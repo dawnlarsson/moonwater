@@ -2721,7 +2721,7 @@ static bipolar link_send_to(p8 address_to bytes, positive length,
         //      (link_client_initiate), and a session that came up over TCP has
         //      its stream; one up over UDP stays there, whatever another
         //      session's place did (Files holds a session to each machine).
-        stream = link_tcp_for(address, port);
+        stream = link_tcp_carrying(address, port);
         if (!stream && link_tcp_self.client && link_carrier(link_self.now) == LINK_CARRIER_TCP)
                 stream = link_tcp_dial(address, port, link_self.now);
         if (stream)
@@ -2742,7 +2742,7 @@ static fn link_transport_tell(struct link_session address_to s)
 
         if (link_modem_carrying())
                 waterlink_transport(s->link, link_modem_floor(), link_modem_ceiling(), link_modem_queued_from());
-        else if ((stream = link_tcp_for(s->address, s->port)))
+        else if ((stream = link_tcp_carrying(s->address, s->port)))
                 waterlink_transport_stream(s->link, stream->opened);
         else
                 waterlink_transport(s->link, 0, WATERLINK_WINDOW_MOST, ~0ull);
@@ -2763,7 +2763,7 @@ static fn link_batch_flush(void)
 
         if (count > 1 && link_self.gso && !link_modem_carrying() &&
             !link_address_relayed(link_self.batch_address) &&
-            !link_tcp_for(link_self.batch_address, link_self.batch_port))
+            !link_tcp_carrying(link_self.batch_address, link_self.batch_port))
         {
                 socket_address_internet6 to;
                 socket_iovec part = {link_self.batch, count * WATERLINK_DATAGRAM};
@@ -5517,6 +5517,9 @@ static p8 link_server_initiation(p8 address_to datagram, positive length,
                                        answer);
                 (void)link_send_to(answer, WATERLINK_COOKIE_DATAGRAM, address,
                                    port);
+                //      Kept, and nothing proved: a stream it came on is a
+                //      stranger's still (link_tcp_heard).
+                link_tcp_self.cookied = true;
                 ok = true;
         }
         if (admitted <= 0)

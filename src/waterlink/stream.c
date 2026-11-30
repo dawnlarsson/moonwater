@@ -102,6 +102,8 @@ static struct
         positive taken;   // connections accepted
         positive refused; // accepted and closed at once: every place was held
         positive closed_idle;
+        struct link_tcp address_to hearing; // the connection the datagram being taken came on; null outside link_tcp_heard
+        p8 cookied; // the datagram being taken was answered with a cookie and nothing more: kept, and it proved nothing
 } link_tcp_self;
 
 static p8 link_datagram(p8 address_to datagram, positive length,
@@ -352,10 +354,34 @@ static struct link_tcp address_to link_tcp_for(p8 address_to address, p16 port)
         return null;
 }
 
+/*
+        The connection a place's datagrams go out on: one this machine
+        dialled, one it took that has carried a datagram the link kept
+        (link_tcp_heard: a peer's keys made it, or a group's), or the one the
+        datagram being taken came on, which is answered where it came from. A
+        connection taken and not yet heard is nobody's. Anybody can open one
+        from an address, and link_tcp_for finds it by its place alone: taken
+        as the place's carrier, a stranger at a peer's address and port (a
+        program on its machine, another machine behind its NAT, a radio with
+        its Bluetooth address) was sent the session's sealed datagrams in the
+        peer's stead, and the session, which sends nothing again on a stream,
+        stood still for as long as the stranger cared to connect. So a session
+        stays on what carried it (UDP; for a place of Bluetooth's, nothing)
+        until a connection from its place has shown the keys.
+*/
+static struct link_tcp address_to link_tcp_carrying(p8 address_to address, p16 port)
+{
+        struct link_tcp address_to c = link_tcp_for(address, port);
+
+        return c && (c->outgoing || c->frames || c == link_tcp_self.hearing) ? c : null;
+}
+
 static fn link_tcp_close(struct link_tcp address_to c)
 {
         if (c->state == LINK_TCP_FREE)
                 return;
+        if (link_tcp_self.hearing == c)
+                link_tcp_self.hearing = null;
         socket_close((b32)c->fd);
         c->state = LINK_TCP_FREE;
         c->fd = -1;
@@ -453,7 +479,7 @@ static p8 link_tcp_send(struct link_tcp address_to c, p8 address_to datagram,
         Bluetooth's with none has no room: nothing goes there but on one. */
 static positive link_tcp_room(p8 address_to address, p16 port)
 {
-        struct link_tcp address_to c = link_tcp_for(address, port);
+        struct link_tcp address_to c = link_tcp_carrying(address, port);
 
         if (!c)
                 return link_bluetooth_place(address) ? 0 : ~(positive)0;
@@ -545,15 +571,27 @@ static fn link_tcp_heard(address_any context, p8 address_to datagram,
         if (c->broken && !c->outgoing && !c->frames)
                 return;
         link_self.heard_tcp = true;
+        link_tcp_self.hearing = c;
+        link_tcp_self.cookied = false;
         if (link_datagram(datagram, length, c->address, c->port, link_self.now))
         {
                 link_self.heard_tcp = false;
-                c->frames++;
+                //      A cookie is the answer anybody gets under load, to an
+                //      initiation that opened nothing: the connection is kept
+                //      for the initiation that brings the cookie back, and has
+                //      carried no datagram of a peer's until that one is
+                //      taken. Counted, it made a stranger's connection a heard
+                //      one: past the bounds strangers are held to, and its
+                //      place's carrier (link_tcp_carrying).
+                if (!link_tcp_self.cookied)
+                        c->frames++;
                 c->heard = link_self.now;
         }
         else if (!c->outgoing && !c->frames)
                 c->broken = true;
         link_self.heard_tcp = false;
+        link_tcp_self.hearing = null;
+        link_tcp_self.cookied = false;
 }
 
 /*      A connect that finished: its error, or on through the proxy's CONNECT
@@ -804,7 +842,7 @@ static fn link_tcp_watch(system_poll_descriptor address_to watch,
 //      The words a place's carrier is called by, for the state and the doctor.
 static string_address link_tcp_carrier_word(p8 address_to address, p16 port)
 {
-        struct link_tcp address_to c = link_tcp_for(address, port);
+        struct link_tcp address_to c = link_tcp_carrying(address, port);
 
         if (link_modem_carrying())
                 return (string_address) "modem";
