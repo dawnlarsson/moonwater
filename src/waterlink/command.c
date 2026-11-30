@@ -284,8 +284,8 @@ static b32 link_status(void)
         //      sits in the machine script, where /dev/spark shows it to any
         //      user on the machine.
         if (!link_groups_for_show(address_of groups))
-                string_format(log, "  %s could not be read  next: ls -l %s\n",
-                              LINK_GROUPS_PATH, LINK_GROUPS_PATH);
+                string_format(log, "  %s could not be read: %s  next: ls -l %s\n",
+                              LINK_GROUPS_PATH, link_unread_why(), LINK_GROUPS_PATH);
         {
                 p8 script[16384];
                 bipolar script_length = file_slurp_regular_at(
@@ -363,8 +363,8 @@ static b32 link_status(void)
         //      that has a session open, which is a link up under whatever
         //      name it has (the open section below says which).
         if (!link_peers_for_change(address_of peers))
-                string_format(log, "  %s could not be read  next: ls -l %s\n",
-                              LINK_PEERS_PATH, LINK_PEERS_PATH);
+                string_format(log, "  %s could not be read: %s  next: ls -l %s\n",
+                              LINK_PEERS_PATH, link_unread_why(), LINK_PEERS_PATH);
         else if (!peers.count && !link_any_open(address_of state))
                 string_format(log, "  nobody linked yet  next: moonwater link pair, "
                                    "and on the other machine moonwater link NAME CODE\n");
@@ -615,7 +615,8 @@ static b32 link_add_locked(string_address name, string_address text,
         peer.flags = WATERLINK_PEER_LABELLED;
 
         if (!link_peers_for_change(address_of peers))
-                return host_refuse("%s could not be read\n", LINK_PEERS_PATH);
+                return host_refuse("%s could not be read: %s\n",
+                                   LINK_PEERS_PATH, link_unread_why());
         found = link_peer_named(address_of peers, name);
         keyed = link_peer_keyed(address_of peers, peer.key);
         //      The name is one machine's and the key another's: replacing the
@@ -679,7 +680,8 @@ static b32 link_remove_locked(string_address name)
         struct waterlink_peer address_to found;
 
         if (!link_peers_for_change(address_of peers))
-                return host_refuse("%s could not be read\n", LINK_PEERS_PATH);
+                return host_refuse("%s could not be read: %s\n",
+                                   LINK_PEERS_PATH, link_unread_why());
         found = link_peer_named(address_of peers, name);
         if (!found)
                 return host_refuse("no machine is called %s\n", name);
@@ -705,7 +707,8 @@ static b32 link_peer_switch_locked(string_address name, p8 on)
         struct waterlink_peer address_to found;
 
         if (!link_peers_for_change(address_of peers))
-                return host_refuse("%s could not be read\n", LINK_PEERS_PATH);
+                return host_refuse("%s could not be read: %s\n",
+                                   LINK_PEERS_PATH, link_unread_why());
         found = link_peer_named(address_of peers, name);
         if (!found)
                 return host_refuse("no machine is called %s\n", name);
@@ -737,7 +740,8 @@ static b32 link_purge_locked(void)
         if (!link_state_read(owner, address_of state))
                 return host_refuse("the listener is not running; start it first with moonwater link on\n");
         if (!link_peers_for_change(address_of peers))
-                return host_refuse("%s could not be read\n", LINK_PEERS_PATH);
+                return host_refuse("%s could not be read: %s\n",
+                                   LINK_PEERS_PATH, link_unread_why());
 
         for (positive at = 0; at < peers.count; at++)
         {
@@ -793,7 +797,8 @@ static b32 link_grant_locked(string_address name, p8 allow,
         string_address bad = null;
 
         if (!link_peers_for_change(address_of peers))
-                return host_refuse("%s could not be read\n", LINK_PEERS_PATH);
+                return host_refuse("%s could not be read: %s\n",
+                                   LINK_PEERS_PATH, link_unread_why());
         found = link_peer_named(address_of peers, name);
         if (!found)
                 return host_refuse("no machine is called %s\n", name);
@@ -1112,7 +1117,8 @@ static b32 link_group_join(string_address address_to words, positive count)
                 if (!link_groups_for_change(address_of groups))
                 {
                         link_peers_unlock(lock);
-                        return host_refuse("%s could not be read\n", LINK_GROUPS_PATH);
+                        return host_refuse("%s could not be read: %s\n",
+                                           LINK_GROUPS_PATH, link_unread_why());
                 }
                 record = link_group_named(address_of groups, namespace);
 
@@ -1197,8 +1203,8 @@ static b32 link_group_join(string_address address_to words, positive count)
                         if (!link_peers_for_change(address_of peers))
                         {
                                 link_peers_unlock(lock);
-                                return host_refuse("%s could not be read\n",
-                                                   LINK_PEERS_PATH);
+                                return host_refuse("%s could not be read: %s\n",
+                                                   LINK_PEERS_PATH, link_unread_why());
                         }
                         for (positive look = 0; look < peers.count; look++)
                                 if (peers.peer[look].group == mark &&
@@ -1405,7 +1411,8 @@ static b32 link_group_store(string_address namespace, p8 address_to key,
         if (!link_groups_for_change(address_of groups))
         {
                 link_peers_unlock(lock);
-                return host_refuse("%s could not be read\n", LINK_GROUPS_PATH);
+                return host_refuse("%s could not be read: %s\n",
+                                   LINK_GROUPS_PATH, link_unread_why());
         }
         record = link_group_named(address_of groups, namespace);
         if (record)
@@ -1711,7 +1718,8 @@ static b32 link_group_leave(string_address namespace, p8 forget)
         if (!link_groups_for_change(address_of groups))
         {
                 link_peers_unlock(lock);
-                return host_refuse("%s could not be read\n", LINK_GROUPS_PATH);
+                return host_refuse("%s could not be read: %s\n",
+                                   LINK_GROUPS_PATH, link_unread_why());
         }
         for (positive at = 0; at < groups.count; at++)
                 if (string_equals(groups.record[at].namespace, namespace) &&
@@ -1785,7 +1793,8 @@ static b32 link_group_pick(string_address namespace,
         positive found = 0;
 
         if (!link_groups_for_show(address_of groups))
-                return host_refuse("%s could not be read\n", LINK_GROUPS_PATH);
+                return host_refuse("%s could not be read: %s\n",
+                                   LINK_GROUPS_PATH, link_unread_why());
         if (namespace)
                 record = link_group_named(address_of groups, namespace);
         else
@@ -1873,7 +1882,8 @@ static b32 link_group_new(string_address address_to words, positive count)
                 positive found = 0;
 
                 if (!link_groups_for_show(address_of groups))
-                        return host_refuse("%s could not be read\n", LINK_GROUPS_PATH);
+                        return host_refuse("%s could not be read: %s\n",
+                                           LINK_GROUPS_PATH, link_unread_why());
                 for (positive g = 0; g < groups.count; g++)
                         if (!(groups.record[g].flags & LINK_GROUP_ONCE))
                         {
@@ -2214,8 +2224,9 @@ static p64 link_pair_seconds(void)
         replaced once it has run out, and while it still waits the new one is
         refused with LINK_PAIR_WAITING, and made says when that one runs out.
         Answers 0, or why not: -ENOSPC when the file holds its eight groups,
-        -ENODATA when it is there and cannot be read, which leaves it as it
-        is, and -EIO when it cannot be written. there is the code typed here
+        -ENOLCK when the lock was not had, -ENODATA when it is there and
+        cannot be read, which leaves it as it is (link_unread_why says why),
+        and -EIO when it cannot be written. there is the code typed here
         (link NAME CODE), whose expect is the name typed: the waiting
         machine's (LINK_GROUP_THERE). */
 #define LINK_PAIR_WAITING 1
@@ -2257,7 +2268,7 @@ static bipolar link_pair_open(string_address namespace, p8 address_to code,
 
         lock = link_peers_lock();
         if (lock < 0)
-                return lock;
+                return -ENOLCK;
         scope_exit(link_peers_unlock(lock));
         if (!link_groups_for_change(address_of groups))
                 return -ENODATA;
@@ -2706,8 +2717,11 @@ static b32 link_pair_start(string_address namespace, p8 address_to code,
         }
         if (opened == -ENOSPC)
                 return host_refuse("this machine is in 8 groups already\n");
+        if (opened == -ENOLCK)
+                return host_refuse("%s could not be locked\n", LINK_PEERS_LOCK);
         if (opened == -ENODATA)
-                return host_refuse("%s could not be read\n", LINK_GROUPS_PATH);
+                return host_refuse("%s could not be read: %s\n",
+                                   LINK_GROUPS_PATH, link_unread_why());
         if (opened < 0)
                 return host_refuse("%s could not be written\n", LINK_GROUPS_PATH);
         //      The leash first: starting the listener waits up to three seconds,
@@ -2909,7 +2923,8 @@ static b32 link_cancel(void)
         if (!link_groups_for_change(address_of groups))
         {
                 link_peers_unlock(lock);
-                return host_refuse("%s could not be read\n", LINK_GROUPS_PATH);
+                return host_refuse("%s could not be read: %s\n",
+                                   LINK_GROUPS_PATH, link_unread_why());
         }
         for (positive at = 0; at < groups.count;)
                 if ((groups.record[at].flags & LINK_GROUP_ONCE) &&
@@ -3433,7 +3448,8 @@ static b32 link_policy_verb(p8 allow, string_address address_to words, positive 
                 if (read < 0 && read != -ENOENT)
                 {
                         link_peers_unlock(lock);
-                        return host_refuse("%s could not be read\n", LINK_POLICY_PATH);
+                        return host_refuse("%s could not be read: %s\n",
+                                           LINK_POLICY_PATH, link_unread_why());
                 }
         }
         mask = link_policy_load();
