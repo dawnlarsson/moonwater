@@ -41,6 +41,28 @@ Times are UTC unless a `+02:00` follows. Commit times are the author dates in
 
 ## Log
 
+### MW-2026-226: an AppImage's file name of 74 bytes or more overflowed the stack of the compositor, and one that came to `..` emptied ~/Applications
+
+| | |
+|---|---|
+| Status | Fixed, 2026-11-30, the commit that adds this entry (`git log -S 'MW-2026-226' -- incident_response.md`) |
+| Class | CWE-121 (a stack buffer written past its end), and for the helper CWE-22 (a name taken from a file's joined to a folder that is then removed) |
+| Attacker | whoever names a file in /root/Applications: a bowl's program (its user is the machine's root to the file system, and none of root's powers outside the bowl), an archive unpacked there, a download saved there. The file must be root's, a plain file, not writable by others; nothing of it is read |
+| Reachable | `ui_apps_appimage_name` from `ui_apps_appimages` (src/canvas/ui/ui.c, since `5916f6651`, 2026-11-24), wherever the appimage profile is installed: the compositor's taskbar, the launcher, Settings and Software, each as the machine's root; and `name_of` in the profile's helper (src/bowl.c), at `appimage FILE`, `appimage add` and `appimage remove` |
+| Tests that fail without it | `test/appimage_name.py` (4 of its 6 rows on fc3cb2fa7, the overflow as AddressSanitizer's stack-buffer-overflow at a stem of 65 bytes); `CHECK_compositor_hand`, the two `apps: sec:` rows (not run: the box) |
+
+**What it was.** The launcher names an AppImage by its file's stem, sanitised, 48 bytes at most. It wrote every byte of the
+stem into its caller's `name[64]` and counted the 48 afterwards: a file's name is 255 bytes, so a stem of 65 to 246
+wrote up to 182 bytes past the room, of letters, digits, `.`, `_`, `+` and `-`, in a process built with no stack protector.
+At the least the desktop stops at every start while the file is there; it was not tried further. The helper's name for
+the same file is the folder it unpacks into, which it first takes away whole (`shutil.rmtree`): a stem that sanitises to
+`..` (`" .. .AppImage"`) named `~/Applications/.appimage/..`, so running that AppImage, or removing it, emptied
+~/Applications. An AppImage that is run can do as much itself; the name alone should not.
+
+**The fix.** `ui_apps_appimage_name` takes the dashes off the stem's ends first and writes 48 bytes and an end, whatever
+the stem's length; and in both places a name of dots alone is `app`, as an empty one is. The two give the same name for
+every stem, which `test/appimage_name.py` holds them to (the C function and the helper's Python, cut out of the sources).
+
 ### MW-2026-225: `link group add -` read a key line that filled its room as text past the room
 
 | | |
