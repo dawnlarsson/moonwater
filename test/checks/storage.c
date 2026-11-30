@@ -5501,6 +5501,95 @@ static fn image_hostile(void)
 }
 #endif
 
+/*
+        host_image_whole reads a PE image's head and judges its sections by the
+        size of the file the head was read from, taken from the same descriptor.
+        A child process swaps the name between two images, both of them not
+        whole: a short one whose only section runs past its end, and a long
+        one whose last section runs past its end. A head of the short one
+        with the size of the long one is whole, which neither image is: so a
+        size taken by the name, after the open, is a size of whatever the name
+        holds by then, and no answer may be true. The swap is a rename of a
+        hard link, so the name is a regular file at every look.
+*/
+static fn image_whole_build(p8 address_to image, positive length, p16 sections, p32 raw, p32 size, p32 last_raw,
+                            p32 last_size)
+{
+        p8 address_to table = image + 0x80 + 24 + 0xf0;
+
+        memory_zero(image, length);
+        image[0] = 'M';
+        image[1] = 'Z';
+        storage_put32(image + 0x3c, 0x80);
+        memory_copy_apart(image + 0x80, "PE\0\0", 4);
+        storage_put16(image + 0x86, sections);
+        storage_put16(image + 0x94, 0xf0);
+        memory_copy_apart(table, ".text\0\0\0", 8);
+        storage_put32(table + 16, size);
+        storage_put32(table + 20, raw);
+        if (sections > 1)
+        {
+                memory_copy_apart(table + 40, ".data\0\0\0", 8);
+                storage_put32(table + 40 + 16, last_size);
+                storage_put32(table + 40 + 20, last_raw);
+        }
+}
+
+static fn image_whole_race(void)
+{
+        string_address short_image = "/tmp/mw-whole-short";
+        string_address long_image = "/tmp/mw-whole-long";
+        string_address name = "/tmp/mw-whole-name";
+        string_address swap = "/tmp/mw-whole-swap";
+        static p8 image[0x8000];
+        positive bad = 0;
+        positive answered = 0;
+        positive gone = 0;
+        bipolar child;
+        bool held = true;
+
+        system_remove_at(AT_FDCWD, name, 0);
+        system_remove_at(AT_FDCWD, swap, 0);
+        //      Neither image is whole, and the name is each one in turn.
+        image_whole_build(image, 0x1000, 1, 0x2000, 0x2000, 0, 0);
+        held &= host_write_file(short_image, image, 0x1000, 0644, false) == 0;
+        image_whole_build(image, sizeof(image), 3, 0x1000, 0x1000, 0x7000, 0x2000);
+        held &= host_write_file(long_image, image, sizeof(image), 0644, false) == 0;
+        held &= system_link_at(AT_FDCWD, short_image, AT_FDCWD, name, 0) == 0;
+        held &= !host_image_whole(name);
+        system_remove_at(AT_FDCWD, name, 0);
+        held &= system_link_at(AT_FDCWD, long_image, AT_FDCWD, name, 0) == 0;
+        held &= !host_image_whole(name);
+
+        child = system_fork();
+        if (!child)
+        {
+                for (positive turn = 0;; turn ^= 1)
+                {
+                        system_remove_at(AT_FDCWD, swap, 0);
+                        system_link_at(AT_FDCWD, turn ? long_image : short_image, AT_FDCWD, swap, 0);
+                        system_rename_at(AT_FDCWD, swap, AT_FDCWD, name, 0);
+                }
+        }
+
+        for (positive at = 0; at < 200000; at++)
+        {
+                answered++;
+                if (host_image_whole(name))
+                        bad++;
+        }
+
+        system_call_2(syscall(kill), (positive)child, SIGKILL);
+        system_wait4_retry(child, address_of gone, 0, null);
+        system_remove_at(AT_FDCWD, name, 0);
+        system_remove_at(AT_FDCWD, swap, 0);
+        system_remove_at(AT_FDCWD, short_image, 0);
+        system_remove_at(AT_FDCWD, long_image, 0);
+
+        check("an image is judged by the size of the file its head was read from, so a name swapped mid-look is never whole",
+              held && child > 0 && answered == 200000 && bad == 0);
+}
+
 /* The answers a settings image gives and takes: what is in it, damaged, or not
    there at all, and what stamping it did. */
 static fn settings_codes(void)
@@ -7142,6 +7231,7 @@ b32 main(void)
         image_hostile();
 #endif
         settings_codes();
+        image_whole_race();
         format_sums();
         format_spans();
         format_places();
