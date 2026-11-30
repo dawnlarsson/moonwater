@@ -96,10 +96,21 @@
         for any. DONE is a code that has taken its machine and is kept half a
         minute, closed to everyone else, so a greeting back that was lost can
         still be answered.
+
+        Both machines keep a code: the one that waits (link pair [NAME]) and
+        the one it was typed on (link NAME CODE), which is THERE, and whose
+        expect is the name typed, the waiting machine's: a machine that
+        answers it under any other name is not the one the person meant, and
+        is refused like any name a code does not wait for. STRANGER says that
+        a machine had the code and gave a name the code does not wait for, so
+        the command waiting on it can say so; the code stays open for the
+        name it waits for.
 */
 #define LINK_GROUP_ONCE 1u
 #define LINK_GROUP_DONE 2u
 #define LINK_GROUP_INPUT_SET 4u
+#define LINK_GROUP_THERE 8u
+#define LINK_GROUP_STRANGER 16u
 #define LINK_PAIR_SECONDS 300
 #define LINK_PAIR_GRACE 30
 
@@ -664,6 +675,34 @@ static p8 link_nearby_labels(void)
         return link_nearby.labels_ready;
 }
 
+/*      The one-use records with this key, in the file, given the flags set
+        (and, when expires is not zero, that time): read, changed and saved
+        whole. The caller holds the peers lock, which every change to the
+        file is made under. False when the file could not be read or written,
+        or holds no such record, and then it is as it was. */
+static p8 link_group_mark_locked(p8 address_to key, p32 set, p64 expires)
+{
+        link_groups groups;
+        p8 found = false;
+        p8 saved = false;
+
+        if (link_groups_for_change(address_of groups))
+        {
+                for (positive at = 0; at < groups.count; at++)
+                        if ((groups.record[at].flags & LINK_GROUP_ONCE) &&
+                            crypto_same(groups.record[at].key, key, 32))
+                        {
+                                groups.record[at].flags |= set;
+                                if (expires)
+                                        groups.record[at].expires = expires;
+                                found = true;
+                        }
+                saved = found && link_groups_save(address_of groups) >= 0;
+        }
+        crypto_forget(address_of groups, sizeof groups);
+        return saved;
+}
+
 //      The one-use group that has taken its machine: closed to anyone else
 //      at once, here and in the file, and gone in half a minute.
 static fn link_group_close(positive group)
@@ -795,6 +834,8 @@ static p8 link_pair_keep(positive group, p8 address_to key,
                 link_nearby.groups.record + group;
         p8 once;
         p8 open;
+        p8 named;
+        p8 waiting;
 
         address_to accepted = false;
 
@@ -809,15 +850,28 @@ static p8 link_pair_keep(positive group, p8 address_to key,
                 return false;
         }
         //      Closed here is closed, whether or not the file could be told.
+        //      The name a code waits for is the name inside the greeting,
+        //      which only a holder of the code could have sealed: on the
+        //      machine that waits it is the one link pair NAME named, and on
+        //      the one the code was typed on, the name typed (THERE).
         once = (held.flags & LINK_GROUP_ONCE) != 0;
-        open = !once ||
-               (!((held.flags | record->flags) & LINK_GROUP_DONE) &&
-                !link_group_spent(address_of held, link_boot_seconds()) &&
-                (!held.expect ||
-                 held.expect == link_name_check((string_address)offered,
-                                                WATERLINK_NAME_MAX)));
+        named = !held.expect ||
+                held.expect == link_name_check((string_address)offered,
+                                               WATERLINK_NAME_MAX);
+        waiting = once &&
+                  !((held.flags | record->flags) & LINK_GROUP_DONE) &&
+                  !link_group_spent(address_of held, link_boot_seconds());
+        open = !once || (waiting && named);
         if (!open)
                 link_nearby.refused_code = true;
+        //      A machine with the code under a name the code does not wait
+        //      for: refused, and said in the file once, so the command that
+        //      waits on the code can say why nothing came. The code stays
+        //      open for the name it waits for.
+        if (waiting && !named &&
+            !((held.flags | record->flags) & LINK_GROUP_STRANGER) &&
+            link_group_mark_locked(record->key, LINK_GROUP_STRANGER, 0))
+                record->flags |= LINK_GROUP_STRANGER;
         peer = link_peer_keyed(address_of peers, key);
         //      A machine back under its name with a new key keeps the name
         //      (link_peer_returned); another is named before it is in the
@@ -1750,10 +1804,14 @@ static fn link_nearby_heard(p8 address_to packet, positive length,
                         //      waits for a named machine only answers: it cannot
                         //      tell whose announcement this is, and a greeting to
                         //      the wrong machine would link that machine to this
-                        //      one, which would not link back.
+                        //      one, which would not link back. The code typed
+                        //      here (THERE) greets as it always did: the machine
+                        //      it names is the one that waits, and holds the
+                        //      code, and none but a holder reads a greeting.
                         if ((once & LINK_GROUP_ONCE) &&
                             ((once & LINK_GROUP_DONE) ||
-                             link_nearby.groups.record[group].expect))
+                             (link_nearby.groups.record[group].expect &&
+                              !(once & LINK_GROUP_THERE))))
                                 continue;
 
                         //      A member of this group on this port, heard at the

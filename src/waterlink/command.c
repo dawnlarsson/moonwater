@@ -2215,7 +2215,9 @@ static p64 link_pair_seconds(void)
         refused with LINK_PAIR_WAITING, and made says when that one runs out.
         Answers 0, or why not: -ENOSPC when the file holds its eight groups,
         -ENODATA when it is there and cannot be read, which leaves it as it
-        is, and -EIO when it cannot be written. */
+        is, and -EIO when it cannot be written. there is the code typed here
+        (link NAME CODE), whose expect is the name typed: the waiting
+        machine's (LINK_GROUP_THERE). */
 #define LINK_PAIR_WAITING 1
 
 typedef struct
@@ -2223,6 +2225,7 @@ typedef struct
         p32 mark;
         p64 expires; // seconds since boot
         link_peers had; // the machines linked before the code was made
+        p8 expect[WATERLINK_NAME_MAX]; // the one name the code is for, or none
 } link_pair_made;
 
 static p8 link_pair_waiting(struct link_group_record address_to record,
@@ -2235,7 +2238,8 @@ static p8 link_pair_waiting(struct link_group_record address_to record,
 }
 
 static bipolar link_pair_open(string_address namespace, p8 address_to code,
-                              string_address expect, link_pair_made address_to made)
+                              string_address expect, p8 there,
+                              link_pair_made address_to made)
 {
         link_groups groups;
         struct link_group_record address_to record;
@@ -2276,7 +2280,7 @@ static bipolar link_pair_open(string_address namespace, p8 address_to code,
                 record = link_group_append(address_of groups, namespace);
                 memory_copy(record->key, key, 32);
                 record->may = LINK_PAIR_MAY;
-                record->flags = LINK_GROUP_ONCE;
+                record->flags = LINK_GROUP_ONCE | (there && expect ? LINK_GROUP_THERE : 0);
                 record->expires = now + link_pair_seconds();
                 memory_copy(record->reserved, address_of boot, sizeof boot);
                 record->expect = expect ? link_name_check(expect, WATERLINK_NAME_MAX)
@@ -2399,11 +2403,14 @@ static fn link_pair_release(void)
 
 //      What the groups file says of this namespace's codes: closed when one was
 //      used and is kept its half minute, and live while one still waits. A
-//      file that cannot be read says nothing, so it is taken as live.
-static fn link_pair_look(string_address namespace, p8 address_to closed,
-                         p8 address_to live)
+//      file that cannot be read says nothing, so it is taken as live. The
+//      flags of the codes it found, together, are the answer: whether one
+//      turned away a machine under another name (LINK_GROUP_STRANGER).
+static p32 link_pair_look(string_address namespace, p8 address_to closed,
+                          p8 address_to live)
 {
         link_groups groups;
+        p32 flags = 0;
 
         address_to closed = false;
         address_to live = false;
@@ -2414,12 +2421,14 @@ static fn link_pair_look(string_address namespace, p8 address_to closed,
                         if ((groups.record[at].flags & LINK_GROUP_ONCE) &&
                             string_equals(groups.record[at].namespace, namespace))
                         {
+                                flags |= groups.record[at].flags;
                                 if (groups.record[at].flags & LINK_GROUP_DONE)
                                         address_to closed = true;
                                 else
                                         address_to live = true;
                         }
         crypto_forget(address_of groups, sizeof groups);
+        return flags;
 }
 
 /*      The countdown on a terminal, once a second: the line goes back to its
@@ -2452,6 +2461,7 @@ static b32 link_pair_wait(link_pair_made address_to made, string_address namespa
         p8 closed = false;
         p8 live = true;
         p8 tty = stream_is_terminal(1);
+        p8 strangers = false;
         p64 shown = 0;
 
         scope_exit(if (signals >= 0) link_signals_close(signals));
@@ -2462,8 +2472,31 @@ static b32 link_pair_wait(link_pair_made address_to made, string_address namespa
                 link_peers peers;
                 timespec limit = {0, 250000000};
                 p64 now = link_boot_seconds();
+                p32 seen = link_pair_look(namespace, address_of closed,
+                                          address_of live);
 
-                link_pair_look(namespace, address_of closed, address_of live);
+                //      A machine had the code and gave another name than the
+                //      one it is for: the listener refused it, and the wait
+                //      goes on for the name, which is said here once.
+                if ((seen & LINK_GROUP_STRANGER) && !strangers && made->expect[0])
+                {
+                        strangers = true;
+                        if (tty && shown)
+                                host_say(log, "\n");
+                        shown = 0;
+                        host_say(log, there ? host_label "refused: a machine that "
+                                                         "has this code answered "
+                                                         "under another name than "
+                                                         "%s, and is not linked; "
+                                                         "still looking for %s\n"
+                                            : host_label "refused: a machine used "
+                                                         "the code under another "
+                                                         "name than %s, and is not "
+                                                         "linked; still waiting for "
+                                                         "%s\n",
+                                 (string_address)made->expect,
+                                 (string_address)made->expect);
+                }
                 link_peers_load(address_of peers);
                 //      A machine this code linked: one with the mark that was
                 //      not here before. The mark is the name's alone, the same
@@ -2581,14 +2614,19 @@ static b32 link_pair_wait(link_pair_made address_to made, string_address namespa
 
 //      The code in the groups file and the listener on, or why not.
 static b32 link_pair_start(string_address namespace, p8 address_to code,
-                           string_address expect, link_pair_made address_to made,
+                           string_address expect, p8 there,
+                           link_pair_made address_to made,
                            link_before address_to before)
 {
         bipolar opened;
 
+        memory_zero(made->expect, sizeof made->expect);
+        if (expect)
+                string_copy_bounded((string_address)made->expect, expect,
+                                    sizeof made->expect);
         //      Before the code exists, so nothing it links is among them.
         link_peers_load(address_of made->had);
-        opened = link_pair_open(namespace, code, expect, made);
+        opened = link_pair_open(namespace, code, expect, there, made);
 
         if (opened == LINK_PAIR_WAITING)
         {
@@ -2669,7 +2707,7 @@ static b32 link_pair_here(string_address expect)
                                    (string_address)name);
         return_if(!link_code_make(code), host_fail("randomness", -EIO));
 
-        refused = link_pair_start((string_address)name, code, expect,
+        refused = link_pair_start((string_address)name, code, expect, false,
                                   address_of made, address_of before);
         if (refused)
         {
@@ -2769,8 +2807,15 @@ static b32 link_pair_there(string_address typed_name, string_address typed)
                                    LINK_UNSENT ". moonwater link doctor says why\n",
                                    (string_address)name);
 
-        refused = link_pair_start((string_address)name, code, null,
-                                  address_of made, address_of before);
+        //      The code is for the machine typed and no other: one that holds
+        //      it and answers under another name (a third machine that has
+        //      the code too) is refused, as the waiting side refuses a name
+        //      link pair NAME did not name. The name it answers under is the
+        //      one sealed in its greeting, which only a holder of the code
+        //      could seal (nearby.c, link_pair_keep).
+        refused = link_pair_start((string_address)name, code,
+                                  (string_address)name, true, address_of made,
+                                  address_of before);
         crypto_forget(code, sizeof code);
         if (refused)
                 return refused;
