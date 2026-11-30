@@ -3297,6 +3297,35 @@ cannot open. Found with it, and not fixed here: a bowl's program can create and 
 machine's root to the file system), so the window table's link and the doors there are not the desktop's alone. The capture
 engine follows the table's link only to the compositor of its own user namespace (src/cast/service.c).
 
+### MW-2026-220: `mount` listed a mount's fstype with its control bytes, which a FUSE user names
+
+| | |
+|---|---|
+| Status | Fixed on main, 2026-11-30, the commit that adds this entry |
+| Class | CWE-150 (an escape or control sequence from a user-chosen name that reaches a terminal unneutralised), CWE-20 (the listing takes the name whole) |
+| Attacker | an unprivileged user who mounts a FUSE filesystem through `fusermount3` and names its subtype with control bytes; the bytes reach the terminal of whoever runs `mount` with no operand, which is root when root lists the table |
+| Moonwater exposure window | from `e443c1afd` (2026-09-23), which spelled the target and the source and left the fstype whole, to the fixing commit |
+| Tests that fail without it | `CHECK_storage_io`, `mount listing spells fstype control bytes as '?'` (`test/checks/storage.c`) |
+
+**What it was.** `mount` with no operand printed each mount as source, target, `type` and options. The target and, at the
+safe level, the source were written through `file_write_controls_hidden`, which spells a control byte as `?`; the fstype
+went through `%s` and was written whole. A FUSE daemon names its subtype (`fuse.<subtype>` in mountinfo), and the kernel
+escapes only space, tab, newline and backslash in that column, so an ESC from the subtype reached the terminal. `findmnt`
+already spelled the same column as `\x1b`.
+
+**The repro.** A minimal libfuse3 daemon mounted with `-o subtype=$'evil\033[2Jx'` on a directory under the user's control.
+`mount | cat -v` printed `... type fuse.evil^[[2Jx (rw,...)` with the ESC byte raw; `findmnt -o TARGET,FSTYPE` printed
+`fuse.evil\x1b[2Jx`.
+
+**The fix.** The listing's line is written by `storage_mount_list_row` (`src/sh/storage.c`), which spells the fstype with
+the same `file_write_controls_hidden` as the target. A printable fstype is written as it was.
+
+**Tests that fail without the fix.** `CHECK_storage_io` (`sh test/run storage_io`): `mount listing spells fstype control
+bytes as '?'`, which writes a crafted entry through `storage_mount_list_row` and compares the bytes.
+
+**Still open.** None in this entry. The `--no-canonicalize` symlink check in `storage_mount_command` (`file_look` with
+no-follow, then `mount(2)` by name) has a window between the two calls; it is a policy question, not fixed here.
+
 ## Reviews with no exposure found
 
 Disclosures read against the code on 2026-10-23, each with the check that was
