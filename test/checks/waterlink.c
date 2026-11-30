@@ -10896,6 +10896,26 @@ static fn pairing_codes(bipolar listener, p16 port)
         //      refused, and the code stays open for the name typed.
         wls_group_file(LINK_GROUP_ONCE | LINK_GROUP_THERE, boot + 300,
                        link_name_check("machine-a", WATERLINK_NAME_MAX));
+        {
+                struct waterlink_peer known;
+
+                //      A machine known here by its key, under its own name:
+                //      followed as it is, and the code is not closed by a
+                //      greeting it did not open.
+                memory_zero(address_of known, sizeof known);
+                memory_copy(known.key, wls_server.public, 32);
+                string_copy(known.name, "lab-pc");
+                known.may = WATERLINK_MAY_RUN;
+                (void)wls_write(LINK_PEERS_PATH, address_of known, sizeof known, 0600);
+                link_self.stamps = 0;
+                wls_greeted(address_of wls_server, "lab-pc", 26, port, 8540000);
+                link_groups_load(address_of groups);
+                check("sec: a machine known here that greets the code under "
+                      "another name than the one typed does not close it",
+                      groups.count == 1 &&
+                              !(groups.record[0].flags & LINK_GROUP_DONE) &&
+                              !(link_nearby.groups.record[0].flags & LINK_GROUP_DONE));
+        }
         (void)system_remove_at(AT_FDCWD, LINK_PEERS_PATH, 0);
         link_self.stamps = 0;
         wls_drain(listener);
