@@ -9361,10 +9361,15 @@ static fn wls_group(void)
 //      that pairs a member writes the file as well as the listener's copy.
 static fn wls_group_file(p32 flags, p64 expires, p32 expect)
 {
+        p64 boot = flags & LINK_GROUP_ONCE ? link_boot_token() : 0;
+
         wls_group();
         link_nearby.groups.record[0].flags = flags;
         link_nearby.groups.record[0].expires = expires;
         link_nearby.groups.record[0].expect = expect;
+        //      A code is made in this boot, as link_pair_open makes one.
+        memory_copy(link_nearby.groups.record[0].boot, address_of boot,
+                    sizeof boot);
         (void)wls_write(LINK_GROUPS_PATH,
                         address_of link_nearby.groups.record[0],
                         sizeof(struct link_group_record), 0600);
@@ -11081,6 +11086,16 @@ static fn pairing_codes(bipolar listener, p16 port)
                       here && link_group_spent(link_nearby.groups.record, boot));
                 memory_zero(link_nearby.groups.record[0].boot,
                             sizeof link_nearby.groups.record[0].boot);
+                check("sec: and so is one that says no boot, where this one "
+                      "has one: it is not known to be this boot's",
+                      here && link_group_spent(link_nearby.groups.record, boot));
+                link_nearby.groups.record[0].flags = LINK_GROUP_ONCE;
+                check("sec: a spent code is no code waiting to sweep for",
+                      link_sweep_waiting() == link_nearby.groups.count);
+                memory_copy(link_nearby.groups.record[0].boot,
+                            address_of here, sizeof here);
+                check("while this boot's is",
+                      link_sweep_waiting() == 0);
         }
 
         //      Runs out in the file as well, as the listener's turn finds it.
@@ -11623,6 +11638,11 @@ static fn wls_groups_three(struct link_group_record address_to three)
         }
         three[2].flags = LINK_GROUP_ONCE;
         three[2].expires = link_boot_seconds() + 300;
+        {
+                p64 boot = link_boot_token();
+
+                memory_copy(three[2].boot, address_of boot, sizeof boot);
+        }
 }
 
 enum { WLS_HOSTILE = 5 };
