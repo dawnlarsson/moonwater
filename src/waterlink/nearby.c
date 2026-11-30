@@ -2037,7 +2037,10 @@ static p8 link_pair_greeted(positive group, p8 address_to key,
         p8 accepted;
 
         if (!link_greeting_fresh(group, hello))
+        {
+                link_drop(LINK_DROP_CLOCK, address, port);
                 return false;
+        }
         //      A new member is greeted back at once. One kept already is too,
         //      as any place is, not sooner than LINK_GREET_AGAIN after the
         //      last greeting sent there: it greets because it does not have
@@ -2060,6 +2063,8 @@ static p8 link_pair_greeted(positive group, p8 address_to key,
                 link_nearby.linked = true;
                 link_silent_answered(address, link_nearby.keys[group].mark);
         }
+        else
+                link_drop(LINK_DROP_REFUSED, address, port);
         return accepted;
 }
 

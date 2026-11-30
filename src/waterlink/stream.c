@@ -542,13 +542,16 @@ static fn link_tcp_heard(address_any context, p8 address_to datagram,
         //      initiations would be paid for one frame at a time and not once.
         if (c->broken && !c->outgoing && !c->frames)
                 return;
+        link_self.heard_tcp = true;
         if (link_datagram(datagram, length, c->address, c->port, link_self.now))
         {
+                link_self.heard_tcp = false;
                 c->frames++;
                 c->heard = link_self.now;
         }
         else if (!c->outgoing && !c->frames)
                 c->broken = true;
+        link_self.heard_tcp = false;
 }
 
 /*      A connect that finished: its error, or on through the proxy's CONNECT

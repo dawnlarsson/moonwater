@@ -1742,12 +1742,54 @@ typedef struct
         p8 via[WATERLINK_NAME_MAX]; // the relay's name, for a relay
 } link_open_entry;
 
+/*
+        What the listener did with each initiation and greeting that came to
+        it since it started, for `moonwater link doctor`: how many it took,
+        and how many it dropped for each reason, with where and when the last
+        of each came from and whether over TCP. A pairing or a link that
+        fails at the other end leaves nothing to see there but this, so every
+        drop is counted, never only logged. The reasons are stable words.
+*/
+#define LINK_DROP_NOT_LINK 0    // no datagram of the link's: another program's, or mangled
+#define LINK_DROP_GATE 1        // to no key held here: another machine's, or a group or code not held
+#define LINK_DROP_PROOF 2       // passed the gate and its handshake did not open: a wrong code or group secret
+#define LINK_DROP_UNKNOWN_KEY 3 // from a key no machine linked here has
+#define LINK_DROP_SHUT 4        // from a machine switched off or blocked here
+#define LINK_DROP_REPLAY 5      // older than one taken from the same key
+#define LINK_DROP_CLOCK 6       // a greeting whose clock is more than an hour from this one's
+#define LINK_DROP_REFUSED 7     // a greeting the code or group would not keep (a name it does not wait for, taken)
+#define LINK_DROP_LOAD 8        // answered with a cookie, under load
+#define LINK_DROP_FULL 9        // no session free for it
+#define LINK_DROPS 10
+
+static const string_address link_drop_tags[LINK_DROPS] = {
+    "NOT-LINK", "GATE", "PROOF", "UNKNOWN-KEY", "SHUT", "REPLAY", "CLOCK", "REFUSED", "LOAD", "FULL"};
+
+typedef struct
+{
+        p8 address[16];
+        p16 port;
+        p8 tcp;
+        p8 reserved;
+        p32 at; // seconds, this machine's clock
+} link_drop_last;
+
+typedef struct
+{
+        p32 count[LINK_DROPS];
+        p32 greeted; // greetings of a group or code taken
+        p32 opened;  // initiations that made or rekeyed a session
+        p32 since;   // seconds: when the listener started
+        link_drop_last last[LINK_DROPS];
+} link_drops;
+
 typedef struct
 {
         link_seen_entry seen[LINK_PEERS_MAX];
         link_open_entry open[LINK_SESSIONS];
         p32 seen_count;
         p32 open_count;
+        link_drops drops;
 } link_state;
 
 static const string_address link_kind_names[] = {"open", "shell", "run",
@@ -1768,6 +1810,7 @@ typedef struct
         p8 server;
         p8 gso;
         p8 heard_modem; // the datagram being taken came off the modem: it has no place
+        p8 heard_tcp;   // the datagram being taken came on a TCP connection
         p8 v4; // no IPv6 here: the socket is AF_INET
         struct waterlink_identity me;
         struct waterlink_admission admission;
@@ -1787,6 +1830,22 @@ typedef struct
 } link_service;
 
 static link_service link_self;
+
+//      One initiation or greeting dropped, counted with where it came from.
+static fn link_drop(positive why, const p8 address_to address, p16 port)
+{
+        link_drops address_to drops = address_of link_self.state.drops;
+
+        if (!link_self.server || why >= LINK_DROPS)
+                return;
+        if (drops->count[why] < 0xffffffffu)
+                drops->count[why]++;
+        memory_copy(drops->last[why].address, address, 16);
+        drops->last[why].port = port;
+        drops->last[why].tcp = link_self.heard_tcp;
+        drops->last[why].at = (p32)(system_clock_ns(0) / 1000000000ull);
+        link_self.state_dirty = true;
+}
 
 static p32 link_index_new(void)
 {
@@ -5251,7 +5310,10 @@ static p8 link_server_initiation(p8 address_to datagram, positive length,
                                datagram, length))
                         group++;
                 if (group == link_nearby.groups.count)
+                {
+                        link_drop(LINK_DROP_GATE, address, port);
                         return false;
+                }
                 me = address_of link_nearby.keys[group].identity;
                 psk = link_nearby.keys[group].psk;
         }
@@ -5275,9 +5337,15 @@ static p8 link_server_initiation(p8 address_to datagram, positive length,
                 ok = true;
         }
         if (admitted <= 0)
+        {
+                link_drop(LINK_DROP_LOAD, address, port);
                 goto forget;
+        }
         if (!waterlink_accept(address_of noise, me, psk, datagram, who, hello))
+        {
+                link_drop(LINK_DROP_PROOF, address, port);
                 goto forget;
+        }
         /*      A greeting proves its sender holds the group's secret and
                 nothing about the static key it names: every member holds the
                 group's own static secret, so the ss it carries is any
@@ -5289,9 +5357,15 @@ static p8 link_server_initiation(p8 address_to datagram, positive length,
                 (link_pair_keep); the marker is the sessions'. */
         if (psk)
         {
-                if (link_stamp_new(who, hello) &&
-                    link_pair_greeted(group, who, hello, address, port, now))
+                if (!link_stamp_new(who, hello))
+                        link_drop(LINK_DROP_REPLAY, address, port);
+                else if (link_pair_greeted(group, who, hello, address, port, now))
+                {
+                        link_self.state.drops.greeted++;
+                        link_self.state_dirty = true;
                         ok = true;
+                }
+                //      link_pair_greeted counted why it did not keep it.
                 goto forget;
         }
 
@@ -5304,6 +5378,7 @@ static p8 link_server_initiation(p8 address_to datagram, positive length,
                 keys. */
         if (!peer || (peer->flags & WATERLINK_PEER_SHUT))
         {
+                link_drop(peer ? LINK_DROP_SHUT : LINK_DROP_UNKNOWN_KEY, address, port);
                 link_self.granted = 0;
                 link_sessions_granted(now);
                 goto forget;
@@ -5312,7 +5387,10 @@ static p8 link_server_initiation(p8 address_to datagram, positive length,
            issues it, and no carried reply can find it. Refuse it before it
            can reserve a session or consume the peer's replay stamp. */
         if (!link_stamp_new(who, hello) || !theirs)
+        {
+                link_drop(LINK_DROP_REPLAY, address, port);
                 goto forget;
+        }
 
         for (positive at = 0; at < LINK_SESSIONS; at++)
         {
@@ -5341,7 +5419,10 @@ static p8 link_server_initiation(p8 address_to datagram, positive length,
                                 if (!link_self.session[at].used)
                                         s = link_self.session + at;
                 if (!s || !link_session_open(s))
+                {
+                        link_drop(LINK_DROP_FULL, address, port);
                         goto forget;
+                }
                 memory_copy(s->peer, who, 32);
                 memory_copy(s->name, peer->name, WATERLINK_NAME_MAX);
                 s->conversation = conversation;
@@ -5382,6 +5463,7 @@ static p8 link_server_initiation(p8 address_to datagram, positive length,
         s->heard = now;
         link_keep_linked(who);
         (void)link_send_to(answer, WATERLINK_DATAGRAM, address, port);
+        link_self.state.drops.opened++;
         link_self.state_dirty = true;
         ok = true;
 forget:
@@ -6243,7 +6325,10 @@ static p8 link_datagram(p8 address_to datagram, positive length,
         struct waterlink_datagram head;
 
         if (length < 16)
+        {
+                link_drop(LINK_DROP_NOT_LINK, address, port);
                 return false;
+        }
         memory_copy(address_of head, datagram, 16);
         if (head.kind == WATERLINK_KIND_CARRY || head.kind == WATERLINK_KIND_CLOSE)
                 return link_carried(datagram, length, address, port, now,
@@ -6276,6 +6361,9 @@ static p8 link_datagram(p8 address_to datagram, positive length,
                 return link_client_cookie(datagram, length, now);
         if (link_self.server && head.kind == WATERLINK_KIND_INITIATE)
                 return link_server_initiation(datagram, length, address, port, now);
+        //      No kind of the link's: something else sent to its port.
+        if (head.kind > WATERLINK_KIND_COOKIE)
+                link_drop(LINK_DROP_NOT_LINK, address, port);
         return false;
 }
 
@@ -6375,6 +6463,7 @@ static b32 link_serve(string_address ready_text)
         link_self.server = true;
         link_self.gso = LINK_GSO;
         link_self.state_dirty = true;
+        link_self.state.drops.since = (p32)(system_clock_ns(0) / 1000000000ull);
         link_stamps_load();
 
         signals = link_signals_open(false);

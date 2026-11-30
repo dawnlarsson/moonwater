@@ -4393,6 +4393,73 @@ static fn link_doctor_carriers(bipolar owner, positive port)
 
 /*      The checks print the words the status line prints, for the same state
         of the same thing, so a check and the status cannot disagree. */
+/*      What the running listener did with each initiation and greeting that
+        came since it started (link_drops): how many it took, and each reason
+        it dropped some for, with the last place, the carrier and when. The
+        drops are warnings, a line each; nothing at all come is one too. */
+static const string_address link_drop_words[LINK_DROPS] = {
+    "not a datagram of the link's (another program's traffic on this port, or a mangled one)",
+    "to no key held here: another machine's key, or a code or group secret that is not this "
+    "machine's (a code typed wrong, or for another machine; a group with another key)",
+    "it passed the gate and its handshake did not open (a damaged or forged one)",
+    "from a key no machine linked here has (link remove there and pair again, or link add)",
+    "from a machine switched off or blocked here (moonwater link on NAME)",
+    "older than one already taken from the same key (a copy played back, or a clock that went back)",
+    "a greeting whose clock is more than an hour from this machine's (set the clock there)",
+    "a greeting the code or group would not keep: a name the code does not wait for, or one taken "
+    "here by another key (moonwater link remove NAME, then pair again)",
+    "answered with a cookie, under load: the next try carries it",
+    "no session free for it: every one is in use",
+};
+
+static positive link_doctor_drops(bipolar owner, positive port)
+{
+        link_state state;
+        link_drops address_to drops = address_of state.drops;
+        positive warned = 0;
+        positive total = 0;
+        p8 since[32];
+
+        if (!link_state_read(owner, address_of state))
+                return 0;
+        discovery_ago(drops->since, since);
+        for (positive at = 0; at < LINK_DROPS; at++)
+                total += drops->count[at];
+        string_format(log, "  greetings and initiations (since the listener started, %s):\n",
+                      (string_address)since);
+        string_format(log, "        taken: %p greeting%s of a code or group, %p initiation%s of a session\n",
+                      (positive)drops->greeted, drops->greeted == 1 ? "" : "s",
+                      (positive)drops->opened, drops->opened == 1 ? "" : "s");
+        if (!total && !drops->greeted && !drops->opened)
+        {
+                string_format(log, "  warn  nothing came: no greeting or initiation reached udp or tcp "
+                                   "%p since the listener started; one sent to another port or address, "
+                                   "or one the network drops on the way, never arrives here\n"
+                                   "        fix: on the other machine, moonwater link doctor; from it, "
+                                   "this machine's address and link port %p\n",
+                              port, port);
+                return 1;
+        }
+        for (positive at = 0; at < LINK_DROPS; at++)
+        {
+                p8 place[64];
+                p8 when[32];
+
+                if (!drops->count[at])
+                        continue;
+                link_place_text(drops->last[at].address, drops->last[at].port, place);
+                discovery_ago(drops->last[at].at, when);
+                string_format(log, "  warn  dropped %p %s: %s; the last from %s over %s, %s\n",
+                              (positive)drops->count[at], link_drop_tags[at], link_drop_words[at],
+                              (string_address)place, drops->last[at].tcp ? "tcp" : "udp",
+                              (string_address)when);
+                warned++;
+        }
+        if (!warned)
+                string_format(log, "        dropped: none\n");
+        return warned;
+}
+
 static b32 link_doctor(void)
 {
         bipolar owner = host_lock_owner(LINK_LOCK_PATH);
@@ -4481,6 +4548,7 @@ static b32 link_doctor(void)
         warned += link_doctor_groups(owner);
 
         link_doctor_carriers(owner, port);
+        warned += link_doctor_drops(owner, port);
 
         {
                 discovery_settings settings;
