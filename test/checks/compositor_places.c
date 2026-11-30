@@ -1475,12 +1475,29 @@ static void check_compositor_scenes_more(void)
 
 /*
         A fullscreen window is the Scene's it was made fullscreen from. Made fullscreen from Scene 1 (the key, the menu and its own ask
-        all come to compositor_space_enter_fullscreen), its Space is Scene 1's; its Space is not active while Scene 1 or Scene 2 is
-        shown, so its own ask to leave fullscreen is refused there (d0f02987a) and it keeps its Space; out of fullscreen it is Scene 1's.
-        A window that opens fullscreen has no Space yet (compositor_take_first leaves it none and compositor_first_put places it
-        fullscreen): it is the Scene's shown, Scene 2's while Scene 2 is, its Space after Scene 2, and out of fullscreen it goes back
-        to Scene 2, not to Scene 1.
+        all come to compositor_space_enter_fullscreen), its Space is Scene 1's and the two share one band: while it is shown the band
+        lists Scene 1's windows with it, and while Scene 1 is shown it lists it with them; Scene 2's band lists neither. Its Space is
+        not active while Scene 1 or Scene 2 is shown, so its own ask to leave fullscreen is refused there (d0f02987a) and it keeps its
+        Space; out of fullscreen it is Scene 1's. A window that opens fullscreen has no Space yet (compositor_take_first leaves it none
+        and compositor_first_put places it fullscreen): it is the Scene's shown, Scene 2's while Scene 2 is, its Space after Scene 2,
+        on Scene 2's band, and out of fullscreen it goes back to Scene 2, not to Scene 1.
 */
+static int scenes_band_lists(const int *rows, unsigned int n)
+{
+    unsigned int count = compositor_windows_for(0);
+    int same = count == n;
+
+    for (unsigned int i = 0; same && i < n; i++)
+    {
+        int found = 0;
+
+        for (unsigned int at = 0; at < count; at++)
+            found |= (int)compositor.listed[at] == rows[i];
+        same &= found;
+    }
+    return same;
+}
+
 static void check_compositor_scenes_fullscreen(void)
 {
     unsigned int one, two, fs;
@@ -1512,10 +1529,13 @@ static void check_compositor_scenes_fullscreen(void)
     check("scenes fullscreen: a window made fullscreen from Scene 1 is Scene 1's, and its Space is shown",
           compositor_space_find(fs) && compositor_space_find(fs)->kind == COMPOSITOR_SPACE_FULLSCREEN &&
               compositor_space_find(fs)->return_id == one && compositor.spaces.active[0] == fs);
+    check("scenes fullscreen: while it is shown the band is Scene 1's, its window and the fullscreen one", scenes_band_lists((const int[]){1, 2}, 2));
     compositor_space_activate(0, one);
+    check("scenes fullscreen: while Scene 1 is shown its band lists the fullscreen window", scenes_band_lists((const int[]){1, 2}, 2));
     check("scenes fullscreen: on Scene 1 its Space is not active, so its own ask to leave fullscreen is refused, and it keeps its Space",
           !compositor_space_row_active(2) && compositor.fullscreen[2] && compositor.row_space[2] == fs);
     compositor_space_activate(0, two);
+    check("scenes fullscreen: Scene 2's band lists Scene 2's window alone", scenes_band_lists((const int[]){3}, 1));
     check("scenes fullscreen: on Scene 2 it is neither moved to Scene 1 nor out of its Space",
           compositor.fullscreen[2] && compositor.row_space[2] == fs && compositor_space_find(fs) != 0);
     compositor_space_activate(0, fs);
@@ -1530,7 +1550,11 @@ static void check_compositor_scenes_fullscreen(void)
     check("scenes fullscreen: a window that opens fullscreen while Scene 2 is shown is Scene 2's, its Space after Scene 2",
           compositor_space_find(fs) && compositor_space_find(fs)->return_id == two &&
               compositor_space_index_of(fs) == compositor_space_index_of(two) + 1);
+    check("scenes fullscreen: while it is shown the band is Scene 2's", scenes_band_lists((const int[]){3, 4}, 2));
+    compositor_space_activate(0, one);
+    check("scenes fullscreen: Scene 1's band does not list Scene 2's fullscreen window", scenes_band_lists((const int[]){1, 2}, 2));
     compositor_space_activate(0, two);
+    check("scenes fullscreen: Scene 2's band lists it", scenes_band_lists((const int[]){3, 4}, 2));
     compositor.fullscreen[4] = 0, compositor_space_exit_fullscreen(4, 0);
     check("scenes fullscreen: out of fullscreen it goes back to Scene 2, not to Scene 1", compositor.row_space[4] == two);
 }

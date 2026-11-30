@@ -2697,7 +2697,7 @@ static int compositor_space_same(int a, int b)
 
 /*
         The Scene a Space is a part of: a desktop Space is one, and a fullscreen window's Space is the Scene's it was made fullscreen
-        from (its return_id), or its screen's first when that one is gone. 0 for none.
+        from (its return_id), or its screen's first when that one is gone. 0 for none. A Scene and its fullscreen windows share a band.
 */
 static unsigned int compositor_space_scene(unsigned int sid)
 {
@@ -2715,6 +2715,21 @@ static unsigned int compositor_space_scene_on(int screen)
         unsigned int scene = screen >= 0 && screen < WINDOWS_OUTPUTS ? compositor_space_scene(compositor.spaces.active[screen]) : 0u;
 
         return scene ? scene : compositor_space_first_desktop(screen);
+}
+
+// Whether a window has a tab on its screen's band: it is shown, or it is of the Scene shown there, so the band lists a Scene's
+// windows and its fullscreen windows alike whichever of them is shown, and another Scene's band neither.
+static int compositor_space_row_listed(int row)
+{
+        const struct compositor_space *s;
+        unsigned int scene;
+
+        if (compositor_space_row_active(row))
+                return 1;
+        if (compositor_row_space_exempt(row) || !(s = compositor_space_find(compositor.row_space[row])))
+                return 0;
+        scene = compositor_space_scene(s->id);
+        return scene && scene == compositor_space_scene_on(s->screen);
 }
 
 static int compositor_spaces_count_on(int screen)

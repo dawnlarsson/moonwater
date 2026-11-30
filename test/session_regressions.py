@@ -946,8 +946,9 @@ def test_canvas_spaces_invariants():
           "X(compositor.row_space, COMPOSITOR_ROWS_ROW)" in comp and
           "X(compositor.row_space_prev, COMPOSITOR_ROWS_ROW)" in comp and
           "compositor_spaces_ensure();" in comp)
-    check("Spaces: compositor_visible & compositor_windows_for filter by compositor_space_row_active",
-          "compositor_space_row_active(row)" in dmg and
+    check("Spaces: compositor_visible filters by compositor_space_row_active, compositor_windows_for by compositor_space_row_listed "
+          "(a fullscreen window shares its Scene's band)",
+          "compositor_space_row_active(row)" in dmg and "!compositor_space_row_listed(row)" in dmg and
           re.search(r"static int compositor_visible\(int row\)\s*\{[^}]*compositor_space_row_active\(row\)", dmg, re.S) is not None)
     check("Spaces: compositor_row_facts marks inactive-Space windows minimized (XWM IconicState + WL SUSPENDED)",
           "!compositor_space_row_active(row)" in manage and

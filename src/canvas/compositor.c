@@ -994,6 +994,7 @@ static int compositor_input_override_pointer(int row, unsigned int type, unsigne
 static void compositor_row_notify_stack(int row);
 static unsigned int compositor_rows_grow(unsigned int want);
 static int compositor_space_row_active(int row);
+static int compositor_space_row_listed(int row);
 static int compositor_space_screen_fullscreen(int screen);
 static int compositor_space_all_fullscreen(void);
 static int compositor_space_is_fs_row(int row);
