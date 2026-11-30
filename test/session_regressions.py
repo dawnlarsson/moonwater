@@ -783,7 +783,7 @@ def test_compositor_and_xwm_invariants():
           "extern CONST unsigned int ui_over_body(" in ui_src and
           "sqrtsd %%xmm0, %%xmm0" in read_text("src/canvas/compositor/pointer.c") and
           "static inline INLINE PURE int rows_next(" in comp_main and
-          "bswap %0\\n\\tror $8, %0" in comp_c and
+          "bswap %0\\n\\tror $8, %0" in comp_c + read_text("src/canvas/compositor/compose.asm.c") and
           "WAYLAND_API long wayland_out_dirty_next(" in wl_c and
           "wayland_out_dirty_next(0)" in wlh_src)
     check("Hardware Floor Pass 2: pointer.c OVER SIMD, wayland_host NV12 SIMD + prefetch, ui_kit_run partial spans, settings/taskbar SIMD & HOT/restrict/INLINE",
