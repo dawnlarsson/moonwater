@@ -2730,7 +2730,7 @@ b32 main(void)
 
 #ifdef CHECK_text_asm
 /*
-        The branching assembly the text tools keep in src/sh/text.c, lifted
+        The branching assembly the text tools keep in src/sh/text.asm.c, lifted
         block and all by the extractor's --source mode and built here on each
         machine: text_blank_field against the byte walk join ran before it, at
         every length, start and alignment, through bytes of every class, and
@@ -2820,7 +2820,7 @@ b32 main(void)
 
 #ifdef CHECK_shell_asm
 /*
-        The branching assembly the shell keeps in src/sh/builtin.c, lifted
+        The branching assembly the shell keeps in src/sh/builtin.asm.c, lifted
         block and all by the extractor's --source mode and built here on each
         machine: floodlight_status_clear against the byte walk that read
         /proc/self/status before it, over status files built line by line,
@@ -3000,7 +3000,7 @@ static positive shell_asm_edit(p8 address_to text, positive length, positive roo
 }
 
 /*
-        parse_keyword_of from src/sh/parse.c against the length switch it
+        parse_keyword_of from src/sh/parse.asm.c against the length switch it
         replaced, over every reserved word, each cut, stretched and changed
         by a byte, words of every length to twelve drawn from their letters,
         tokens that are not words, at every alignment, and words that end on
@@ -3182,7 +3182,7 @@ static fn shell_asm_keywords(p8 address_to pages)
 }
 
 /*
-        env_find_hashed_span_probe from src/sh/builtin.c against the C probe
+        env_find_hashed_span_probe from src/sh/builtin.asm.c against the C probe
         it replaced, with memory_compare, which keeps its own copy of the last
         hit so the two can be compared after every call as well as their
         answers, alone and behind the C check of the name found last. The tables are built here: names
@@ -3439,7 +3439,7 @@ static fn shell_asm_variables(p8 address_to pages)
 }
 
 /*
-        exec_function_slot from src/sh/exec.c against the walk it replaced,
+        exec_function_slot from src/sh/exec.asm.c against the walk it replaced,
         which keeps its own copy of the slot found last: tables of up to two
         hundred functions, some unset, names that collide on a weak hash,
         the one found last valid, unset, gone or past the count, and names
@@ -3576,7 +3576,7 @@ static fn shell_asm_functions(p8 address_to pages)
 }
 
 /*
-        shell_assignment_kind from src/sh/shell.c against the C it replaced,
+        shell_assignment_kind from src/sh/shell.asm.c against the C it replaced,
         string_span over the name set and a look at what follows, over words
         drawn from the bytes a name, an assignment and a subscript are made
         of, at every alignment and ending on the last byte before a page
@@ -3633,7 +3633,7 @@ static p8 shell_asm_assignment_former(string_address word, positive address_to n
         return string_get(word + length) == '+' && string_get(word + length + 1) == '=' ? 2 : 0;
 }
 
-/* parse_word_kind from src/sh/parse.c: the same words, both questions at
+/* parse_word_kind from src/sh/parse.asm.c: the same words, both questions at
    once, against the two C answers it replaced, at the word's own length and
    shorter, since the name is walked to the terminator and the rest to the
    length. */
@@ -3943,7 +3943,7 @@ static fn shell_asm_arguments(p8 address_to pages)
 }
 
 /*
-        test_operator_kind from src/sh/builtin.c against the letter-pair walk it
+        test_operator_kind from src/sh/builtin.asm.c against the letter-pair walk it
         replaced, read the way that walk read it but never past a terminator.
         Every word of up to four bytes over the bytes an operator is made of
         and a few that are not, at every alignment, with the bytes after the
@@ -4164,7 +4164,7 @@ static fn shell_asm_binaries(p8 address_to pages)
 }
 
 /*
-        env_write_destination from src/sh/builtin.c: the assignment it takes
+        env_write_destination from src/sh/builtin.asm.c: the assignment it takes
         and the ones it hands to the whole way. A variable, its cell and a
         value are built each round -- attributes, ownership, rooms around
         the sixteen bytes it stores and around what a long value needs, names
@@ -4365,7 +4365,7 @@ static fn shell_asm_writes(p8 address_to pages)
 }
 
 /*
-        shell_name_index_probe from src/sh/builtin.c against the C probe it
+        shell_name_index_probe from src/sh/builtin.asm.c against the C probe it
         replaced, with memory_compare, over the word-sized slots the shell
         fills now: tables of a name and a function a row filled into an index
         the way the shell fills it, the first free slot from the hash's own,
@@ -4509,7 +4509,7 @@ static fn shell_asm_names(p8 address_to pages)
 }
 
 /*
-        shell_key_next from src/sh/builtin.c against the loop it replaces,
+        shell_key_next from src/sh/builtin.asm.c against the loop it replaces,
         over tables of every count to 300 (and every count that is a whole
         number of vectors, of words and one short of them), from every place
         in the table, with keys drawn from a few values so that matches repeat,
@@ -4584,7 +4584,7 @@ static fn shell_asm_keys(p8 address_to pages)
 }
 
 /*
-        arith_plain_natural from src/sh/expand.c against the C it replaced,
+        arith_plain_natural from src/sh/expand.asm.c against the C it replaced,
         which asked at every digit whether the next would overflow: every
         byte after 7, 0 and 123, every pair and triple of bytes a literal,
         a name and a base are made of, digit runs of every length to 24 with
@@ -4748,7 +4748,7 @@ static fn shell_asm_naturals(p8 address_to pages)
 }
 
 /*
-        arith_plain_scalar from src/sh/expand.c against the C it replaced,
+        arith_plain_scalar from src/sh/expand.asm.c against the C it replaced,
         blanks, a sign, the former literal reader and blanks to the end:
         every text of up to five bytes drawn from blanks, signs, digits and
         the bytes that end a number, the signed-word boundaries with signs
