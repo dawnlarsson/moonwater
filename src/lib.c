@@ -52679,9 +52679,12 @@ __asm__(
     ASM_END(f32_planes_from_law)
 
     //      memory_s16_to_u8: x0 dst, x1 src, x2 count. Sixteen a turn: sqrshrn by 8 is (v + 128) >> 8 held to the byte, then xor 0x80.
+    //      Eight to fifteen: two eight-sample blocks, the second ending at the count; both are loaded before either is stored, so
+    //      dst may be src. Under eight a sample at a time.
     ASM_FUNC(memory_s16_to_u8)
-    "cmp x2, #16\n   b.lo 2f\n   movi v7.16b, #0x80\n"
+    "cmp x2, #16\n   b.lo 4f\n   movi v7.16b, #0x80\n"
     "1:  ld1 {v0.8h, v1.8h}, [x1], #32\n   sqrshrn v2.8b, v0.8h, #8\n   sqrshrn2 v2.16b, v1.8h, #8\n   eor v2.16b, v2.16b, v7.16b\n   st1 {v2.16b}, [x0], #16\n   sub x2, x2, #16\n   cmp x2, #16\n   b.hs 1b\n"
+    "4:  cmp x2, #8\n   b.lo 2f\n   movi v7.8b, #0x80\n   ldr q0, [x1]\n   add x3, x1, x2, lsl #1\n   ldr q1, [x3, #-16]\n   sqrshrn v2.8b, v0.8h, #8\n   sqrshrn v3.8b, v1.8h, #8\n   eor v2.8b, v2.8b, v7.8b\n   eor v3.8b, v3.8b, v7.8b\n   add x4, x0, x2\n   sub x4, x4, #8\n   st1 {v2.8b}, [x0]\n   st1 {v3.8b}, [x4]\n   b 9f\n"
     "2:  cbz x2, 9f\n3:  ldrsh w3, [x1], #2\n   add w3, w3, #128\n   asr w3, w3, #8\n   mov w4, #127\n   cmp w3, w4\n   csel w3, w4, w3, gt\n   add w3, w3, #128\n   strb w3, [x0], #1\n   subs x2, x2, #1\n   b.ne 3b\n"
     "9:  \n"
     ASM_RET
