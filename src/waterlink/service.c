@@ -1125,6 +1125,10 @@ static p8 link_address_unicast(p8 address_to address)
 
                 return host >> 24 && host < 0xe0000000u;
         }
+        //      0100::/64 is the discard prefix: a relay's stand-in (Relay) and
+        //      a route record are there, and neither is a machine's.
+        if (address[0] == 0x01 && memory_span_byte(address + 1, 0, 7) == 7)
+                return false;
         return address[0] != 0xff && memory_span_byte(address, 0, 16) != 16;
 }
 
@@ -1580,9 +1584,13 @@ static positive link_places_direct(const struct link_place address_to places, po
 
 //      Which route a place that answered is: direct when it is one of the
 //      direct places, and address otherwise.
+static p8 link_address_relayed(const p8 address_to address);
+
 static p8 link_places_route(const struct link_place address_to places, positive direct,
                             const p8 address_to address, p16 port)
 {
+        if (link_address_relayed(address))
+                return LINK_ROUTE_RELAY;
         for (positive at = 0; at < direct; at++)
                 if (link_place_same(places[at].address, places[at].port, address, port))
                         return LINK_ROUTE_DIRECT;
@@ -2461,8 +2469,11 @@ static fn link_cast_watch(system_poll_descriptor address_to watch, p8 address_to
 static fn link_cast_turn(p64 now);
 static p64 link_cast_due(struct link_session address_to s, p64 due);
 
+static fn link_relays_release(struct link_session address_to s);
+
 static fn link_session_close(struct link_session address_to s)
 {
+        link_relays_release(s);
         link_fs_state_free(s);
         link_pad_close(s);
         link_cast_close(s);
@@ -2599,10 +2610,16 @@ static bipolar link_udp_send_to(p8 address_to bytes, positive length,
         open to it is that connection (stream.c), and a client run whose carrier is TCP dials a place it has none to. Answers the
         length sent, or a negative error; a full queue loses the datagram, as a full socket does, and the link sends it again.
 */
+static bipolar link_relay_send(const p8 address_to bytes, positive length, const p8 address_to address);
+
 static bipolar link_send_to(p8 address_to bytes, positive length,
                             p8 address_to address, p16 port)
 {
         struct link_tcp address_to stream;
+
+        //      A session through a relay is at the relay's stand-in (Relay).
+        if (link_address_relayed(address))
+                return link_relay_send(bytes, length, address);
 
         if (link_modem_carrying())
                 return link_modem_put(bytes, length, link_self.put_at)
@@ -2656,6 +2673,7 @@ static fn link_batch_flush(void)
                 return;
 
         if (count > 1 && link_self.gso && !link_modem_carrying() &&
+            !link_address_relayed(link_self.batch_address) &&
             !link_tcp_for(link_self.batch_address, link_self.batch_port))
         {
                 socket_address_internet6 to;
@@ -5168,6 +5186,8 @@ static p8 link_keep_rekey;                             // ... and it is a rekey
 //      The dial's places (link_places_for), how many of them are its direct
 //      route, and the route it is on.
 static struct link_place link_keep_places[LINK_PLACES_PER_PEER];
+#define LINK_KEEP_RELAYS 4
+static struct link_place link_keep_relays[LINK_KEEP_RELAYS];
 static positive link_keep_place_count;
 static positive link_keep_direct;
 static p8 link_keep_route;
@@ -5762,6 +5782,8 @@ static fn link_note_seen(struct link_session address_to s, p64 wall)
 }
 
 //      Never more than once a fifth of a second, and only when it changed.
+static p8 link_relay_where(const p8 address_to stand_in, p8 address_to address, p16 address_to port);
+
 static fn link_state_write(p64 now)
 {
         link_state address_to state = address_of link_self.state;
@@ -5807,6 +5829,12 @@ static fn link_state_write(p64 now)
                                     sizeof open->carrier);
                 open->route = s->route ? s->route : LINK_ROUTE_DIRECT;
                 memory_copy(open->via, s->via, WATERLINK_NAME_MAX);
+                //      Through a relay, the place is the relay's.
+                if (link_address_relayed(s->address))
+                {
+                        open->route = LINK_ROUTE_RELAY;
+                        (void)link_relay_where(s->address, open->address, address_of open->port);
+                }
                 state->open_count++;
         }
         (void)link_file_replace(LINK_STATE_PATH, state, sizeof(address_to state),
@@ -6279,6 +6307,9 @@ static p64 link_sessions_turn(p64 now)
         return wake;
 }
 
+static fn link_relays_watch(system_poll_descriptor address_to watch, p8 address_to address_to quiet,
+                            positive address_to count);
+
 static positive link_sessions_watch(system_poll_descriptor address_to watch,
                                     p8 address_to address_to quiet,
                                     bipolar signals, p8 address_to signalled)
@@ -6294,7 +6325,10 @@ static positive link_sessions_watch(system_poll_descriptor address_to watch,
         link_tcp_watch(watch, quiet, address_of count);
         link_bluetooth_watch(watch, quiet, address_of count);
         if (link_self.server)
+        {
                 link_cast_watch(watch, quiet, address_of count);
+                link_relays_watch(watch, quiet, address_of count);
+        }
         for (positive at = 0; at < LINK_SESSIONS; at++)
                 if (link_self.session[at].used)
                 {
@@ -6336,6 +6370,608 @@ typedef struct
 static link_client_state link_client;
 
 static p8 link_datagram(p8 address_to datagram, positive length,
+                        p8 address_to address, p16 port, p64 now);
+
+// Relay ---------------------------------------------------------------------
+
+/*
+        A machine linked to both ends forwards the sealed datagrams of a
+        session between them that cannot reach each other: the relay route.
+
+        The asker (A) has a session with the relay (R), and R knows the
+        target (B): a live session with it, or its record's place. A wraps
+        each datagram of its session with B, the handshake's first message
+        included, in a RELAY datagram sealed under the A-R session's keys,
+        with the target named by its key; R opens it, and only R's own peer
+        session proves who asked, so only a machine linked to R can ask.
+        R sends the inner datagram, as it came, to B's place from a socket
+        of its own for that pair, and whatever B sends back to that socket
+        from that place goes to A the same way, sealed under R's half of the
+        A-R session. B's session with A roams to R's socket as it would to
+        any new address, and A's to a stand-in address for the relay
+        (link_relay_prefix, then the slot), which link_send_to turns back
+        into a RELAY datagram.
+
+        What R holds is what the inner datagrams show on the wire: their
+        kind, the session index they are for, their counter and length, and
+        when they pass. Their bodies are sealed under the A-B session's keys,
+        which only A and B derived (the handshake is Noise_IK between their
+        static keys, and the initiator's key travels encrypted to B's), so R
+        reads no frame, cannot make one B takes, and a replay is B's window's
+        to drop. B sees R's address as where A's datagrams come from, and the
+        handshake's own proof of A's key; nothing in the inner datagrams
+        says that a relay asked or which.
+
+        R forwards only inner datagrams of the link's kinds, at most
+        LINK_RELAY_RATE a second through one pair (each way together, a
+        burst of LINK_RELAY_BURST; what is over is dropped, and the link
+        sends it again), for at most LINK_RELAYS_MOST pairs at once and
+        LINK_RELAYS_A_PEER for one asker, and lets a pair go when the asker's
+        session ends or nothing has passed for LINK_RELAY_IDLE. A target it
+        has no record of, one switched off, or the asker itself, is refused
+        (an 'N' back, so A tries the next relay at once); so is a pair past
+        the caps.
+
+        The envelope's box: the op ('F' A to R, 'B' R to A, 'N' a refusal),
+        A's slot, the inner datagram's length, a refusal's reason, the
+        target's key, and the inner datagram from LINK_RELAY_HEAD.
+*/
+#define LINK_KIND_RELAY 6u
+#define LINK_RELAY_HEAD 64
+#define LINK_RELAY_DATAGRAM (16 + LINK_RELAY_HEAD + WATERLINK_DATAGRAM + 16)
+#define LINK_RELAY_FORWARD 'F'
+#define LINK_RELAY_BACK 'B'
+#define LINK_RELAY_REFUSE 'N'
+#define LINK_RELAY_NOT_LINKED 1 // the relay has no record of the target, or it is off
+#define LINK_RELAY_FULL 2       // the relay serves as many pairs as it will
+#define LINK_RELAY_SLOTS 8      // relays one machine asks through at once
+#define LINK_RELAYS_MOST 4      // pairs one machine relays for at once
+#define LINK_RELAYS_A_PEER 2    // of them, for one asker
+#define LINK_RELAY_RATE 4000ull // datagrams a second through one pair, both ways
+#define LINK_RELAY_BURST 512ull
+#define LINK_RELAY_IDLE 60000000ull
+
+//      The asker's side: a relay it asks through, for one target.
+struct link_relay_slot {
+        p8 used;
+        p8 refused; // the relay's reason, when it said no
+        p8 via[32];
+        p8 target[32];
+};
+
+//      The relay's side: one pair it forwards for.
+struct link_relay_served {
+        p8 used;
+        p8 quiet;
+        p8 slot; // the asker's
+        bipolar socket;
+        struct link_session address_to asker;
+        p8 asker_key[32];
+        p8 target[32];
+        p8 address[16]; // where the target is sent to, and heard from
+        p16 port;
+        p64 tokens; // in millionths of a datagram
+        p64 refilled;
+        p64 used_at;
+        p64 forwarded;
+        p64 returned;
+        p64 dropped;
+};
+
+static struct link_relay_slot link_relay_slots[LINK_RELAY_SLOTS];
+static struct link_relay_served link_relays[LINK_RELAYS_MOST];
+static p8 link_relay_buffer[LINK_RELAY_DATAGRAM];
+
+/*      Test only: WATERLINK_RELAY_TAP names a file that each box a relay
+        opens, and each datagram it forwards back, is appended to -- every
+        byte the relay holds of what passes -- so a test can show that the
+        plaintext of a relayed session is not among them. Nothing on a
+        machine sets it. */
+static bipolar link_relay_tap_handle = -2;
+
+static fn link_relay_tap(const p8 address_to bytes, positive length)
+{
+        if (link_relay_tap_handle == -2)
+        {
+                string_address path = file_environment((string_address) "WATERLINK_RELAY_TAP");
+
+                link_relay_tap_handle = path && path[0]
+                                                ? system_open_at_mode(AT_FDCWD, path,
+                                                                      O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600)
+                                                : -1;
+        }
+        if (link_relay_tap_handle >= 0)
+                (void)system_write_all((positive)link_relay_tap_handle, (p8 address_to)bytes, length);
+}
+
+static fn link_relay_place(positive slot, p8 address_to address, p16 address_to port)
+{
+        memory_zero(address, 16);
+        memory_copy(address, link_relay_prefix, sizeof link_relay_prefix);
+        address[15] = (p8)slot;
+        address_to port = 1;
+}
+
+static bipolar link_relay_slot_of(const p8 address_to address)
+{
+        if (!link_address_relayed(address) || address[15] >= LINK_RELAY_SLOTS ||
+            !link_relay_slots[address[15]].used)
+                return -1;
+        return address[15];
+}
+
+//      Whether a session is at the slot's stand-in now.
+static p8 link_relay_slot_busy(positive slot)
+{
+        for (positive at = 0; at < LINK_SESSIONS; at++)
+                if (link_self.session[at].used && link_relay_slot_of(link_self.session[at].address) == (bipolar)slot)
+                        return true;
+        return false;
+}
+
+/*      The slot for asking via about target: the one it has, or a new one,
+        a free slot or one no session is at; -1 when none is left. A new
+        slot forgets the refusal of the one it replaced. */
+static bipolar link_relay_slot_for(const p8 address_to via, const p8 address_to target)
+{
+        bipolar free_slot = -1;
+
+        for (positive at = 0; at < LINK_RELAY_SLOTS; at++)
+        {
+                struct link_relay_slot address_to slot = link_relay_slots + at;
+
+                if (slot->used && crypto_same(slot->via, (p8 address_to)via, 32) &&
+                    crypto_same(slot->target, (p8 address_to)target, 32))
+                        return (bipolar)at;
+                if (free_slot < 0 && (!slot->used || !link_relay_slot_busy(at)))
+                        free_slot = (bipolar)at;
+        }
+        if (free_slot < 0)
+                return -1;
+        memory_zero(link_relay_slots + free_slot, sizeof link_relay_slots[0]);
+        link_relay_slots[free_slot].used = true;
+        memory_copy(link_relay_slots[free_slot].via, via, 32);
+        memory_copy(link_relay_slots[free_slot].target, target, 32);
+        return free_slot;
+}
+
+//      A session that is up with the machine of this key, and not itself
+//      through a relay.
+static struct link_session address_to link_relay_session_with(const p8 address_to key)
+{
+        for (positive at = 0; at < LINK_SESSIONS; at++)
+        {
+                struct link_session address_to s = link_self.session + at;
+
+                if (s->used && !s->finished && s->now.live && !link_address_relayed(s->address) &&
+                    crypto_same(s->peer, (p8 address_to)key, 32))
+                        return s;
+        }
+        return null;
+}
+
+/*      A RELAY datagram on the session s into out: the op, the slot, the
+        reason of a refusal, the key (the target's, or none), and the inner
+        datagram. Its length, or 0 when the session cannot send. */
+static positive link_relay_seal(struct link_session address_to s, p8 op, p8 slot, p8 reason,
+                                const p8 address_to key, const p8 address_to inner,
+                                positive inner_length, p8 address_to out)
+{
+        struct waterlink_datagram head;
+        p8 address_to box = out + 16;
+        positive used = LINK_RELAY_HEAD + inner_length;
+        positive boxed = (used + 15) & ~(positive)15;
+
+        if (inner_length > WATERLINK_DATAGRAM || !s->now.live ||
+            waterlink_session_spent(link_age(link_now(), s->now.made), s->now.counter))
+                return 0;
+        head = (struct waterlink_datagram){LINK_KIND_RELAY, s->now.theirs, s->now.counter++};
+        memory_copy(out, address_of head, 16);
+        memory_zero(box, LINK_RELAY_HEAD);
+        box[0] = op;
+        box[1] = slot;
+        network_store_16(box + 2, (p16)inner_length);
+        box[4] = reason;
+        if (key)
+                memory_copy(box + 16, key, 32);
+        if (inner_length && inner != box + LINK_RELAY_HEAD)
+                memory_copy(box + LINK_RELAY_HEAD, inner, inner_length);
+        waterlink_seal_box(address_of s->now.send, out, used, boxed);
+        s->tx_packets++;
+        s->tx_bytes += 16 + boxed + 16;
+        s->spoke = link_self.now;
+        return 16 + boxed + 16;
+}
+
+/*      The asker's send to a stand-in address: the datagram in a RELAY to
+        the slot's relay, for its target. Answers as link_udp_send_to does. */
+static bipolar link_relay_send(const p8 address_to bytes, positive length, const p8 address_to address)
+{
+        bipolar slot = link_relay_slot_of(address);
+        struct link_session address_to via;
+        p8 out[LINK_RELAY_DATAGRAM];
+        positive sealed;
+
+        if (slot < 0)
+                return -EHOSTUNREACH;
+        via = link_relay_session_with(link_relay_slots[slot].via);
+        if (!via)
+                return -EHOSTUNREACH;
+        sealed = link_relay_seal(via, LINK_RELAY_FORWARD, (p8)slot, 0, link_relay_slots[slot].target,
+                                 bytes, length, out);
+        if (!sealed)
+                return -EHOSTUNREACH;
+        return link_udp_send_to(out, sealed, via->address, via->port) >= 0 ? (bipolar)length : -EAGAIN;
+}
+
+//      The place of the relay a stand-in is for: its session's.
+static p8 link_relay_where(const p8 address_to stand_in, p8 address_to address, p16 address_to port)
+{
+        bipolar slot = link_relay_slot_of(stand_in);
+        struct link_session address_to via = slot >= 0 ? link_relay_session_with(link_relay_slots[slot].via) : null;
+
+        if (!via)
+                return false;
+        memory_copy(address, via->address, 16);
+        address_to port = via->port;
+        return true;
+}
+
+/*      The relays the listener asks through for target: each machine with a
+        session up here besides the target, a slot each, their stand-ins into
+        into. How many. */
+static positive link_relay_fan_fill(const p8 address_to target, struct link_place address_to into, positive room)
+{
+        positive count = 0;
+
+        for (positive at = 0; at < LINK_SESSIONS && count < room; at++)
+        {
+                struct link_session address_to s = link_self.session + at;
+                p8 again = false;
+                bipolar slot;
+
+                if (!s->used || s->finished || !s->now.live || link_address_relayed(s->address) ||
+                    crypto_same(s->peer, (p8 address_to)target, 32))
+                        continue;
+                for (positive look = 0; look < at; look++)
+                        again |= link_self.session[look].used &&
+                                 crypto_same(link_self.session[look].peer, s->peer, 32);
+                slot = again ? -1 : link_relay_slot_for(s->peer, target);
+                if (slot < 0)
+                        continue;
+                link_relay_slots[slot].refused = 0;
+                memory_zero(into + count, sizeof(struct link_place));
+                memory_copy(into[count].key, target, 32);
+                link_relay_place((positive)slot, into[count].address, address_of into[count].port);
+                count++;
+        }
+        return count;
+}
+
+//      Whether every relay of a fan said no.
+static p8 link_relay_fan_refused(const struct link_place address_to fan, positive count)
+{
+        for (positive at = 0; at < count; at++)
+        {
+                bipolar slot = link_relay_slot_of(fan[at].address);
+
+                if (slot < 0 || !link_relay_slots[slot].refused)
+                        return false;
+        }
+        return count != 0;
+}
+
+//      The name of the relay a stand-in is for, as this machine's record has it.
+static fn link_relay_name(const p8 address_to stand_in, p8 address_to name)
+{
+        bipolar slot = link_relay_slot_of(stand_in);
+        link_peers peers;
+        struct waterlink_peer address_to peer;
+
+        memory_zero(name, WATERLINK_NAME_MAX);
+        if (slot < 0)
+                return;
+        link_peers_load(address_of peers);
+        peer = link_peer_keyed(address_of peers, link_relay_slots[slot].via);
+        if (peer)
+                memory_copy(name, peer->name, WATERLINK_NAME_MAX);
+}
+
+/*      What a client run's relay route did, relay by relay, for the line
+        that says why it failed (link_routes_failed_say). */
+static p8 link_relay_said[256];
+
+static fn link_relay_say(const p8 address_to name, string_address what)
+{
+        if (link_relay_said[0])
+                string_append_bounded((string_address)link_relay_said, "; ", sizeof link_relay_said);
+        string_append_bounded((string_address)link_relay_said, (string_address)name, sizeof link_relay_said);
+        string_append_bounded((string_address)link_relay_said, " ", sizeof link_relay_said);
+        string_append_bounded((string_address)link_relay_said, what, sizeof link_relay_said);
+}
+
+//      An inner datagram of a kind the link sends, of a length it can be.
+static p8 link_relay_inner_good(const p8 address_to inner, positive length)
+{
+        p32 kind;
+
+        if (length < 16 || length > WATERLINK_DATAGRAM)
+                return false;
+        memory_copy(address_of kind, inner, 4);
+        return kind >= WATERLINK_KIND_INITIATE && kind <= WATERLINK_KIND_COOKIE;
+}
+
+//      Whether a pair may pass one more datagram now (a token bucket).
+static p8 link_relay_take(struct link_relay_served address_to relay, p64 now)
+{
+        p64 most = LINK_RELAY_BURST * 1000000ull;
+
+        if (relay->refilled && now > relay->refilled)
+        {
+                p64 earned = (now - relay->refilled) * LINK_RELAY_RATE;
+
+                relay->tokens = most - relay->tokens < earned ? most : relay->tokens + earned;
+        }
+        else if (!relay->refilled)
+                relay->tokens = most;
+        relay->refilled = now;
+        if (relay->tokens < 1000000ull)
+        {
+                relay->dropped++;
+                return false;
+        }
+        relay->tokens -= 1000000ull;
+        return true;
+}
+
+static fn link_relay_let_go(struct link_relay_served address_to relay)
+{
+        if (relay->socket >= 0)
+                socket_close((b32)relay->socket);
+        memory_zero(relay, sizeof(address_to relay));
+        relay->socket = -1;
+}
+
+//      Every pair the asker's session had, let go with it.
+static fn link_relays_release(struct link_session address_to s)
+{
+        for (positive at = 0; at < LINK_RELAYS_MOST; at++)
+                if (link_relays[at].used && link_relays[at].asker == s)
+                        link_relay_let_go(link_relays + at);
+}
+
+/*      Where this machine sends a target's datagrams: its session's place
+        while one is up, else its record's, for a machine linked here and not
+        switched off. */
+static p8 link_relay_target_place(const p8 address_to key, p8 address_to address, p16 address_to port)
+{
+        struct link_session address_to s = link_relay_session_with(key);
+        link_peers peers;
+        struct waterlink_peer address_to peer;
+
+        link_peers_load(address_of peers);
+        peer = link_peer_keyed(address_of peers, (p8 address_to)key);
+        if (!peer || (peer->flags & WATERLINK_PEER_SHUT))
+                return false;
+        if (s)
+        {
+                memory_copy(address, s->address, 16);
+                address_to port = s->port;
+                return true;
+        }
+        if (!peer->port || !link_address_unicast(peer->address))
+                return false;
+        memory_copy(address, peer->address, 16);
+        address_to port = peer->port;
+        return true;
+}
+
+/*      The pair for an asker's slot and target: the one it has, with the
+        target's place brought up to date, or a new one with a socket of its
+        own. Null with the reason when it is refused. */
+static struct link_relay_served address_to link_relay_pair(struct link_session address_to s, p8 slot,
+                                                          const p8 address_to target, p8 address_to why,
+                                                          p64 now)
+{
+        struct link_relay_served address_to free_pair = null;
+        positive mine = 0;
+        p8 address[16];
+        p16 port;
+
+        address_to why = LINK_RELAY_NOT_LINKED;
+        if (crypto_same((p8 address_to)target, s->peer, 32) ||
+            crypto_same((p8 address_to)target, link_self.me.public, 32) ||
+            !link_relay_target_place(target, address, address_of port))
+                return null;
+        for (positive at = 0; at < LINK_RELAYS_MOST; at++)
+        {
+                struct link_relay_served address_to relay = link_relays + at;
+
+                if (!relay->used)
+                {
+                        if (!free_pair)
+                                free_pair = relay;
+                        continue;
+                }
+                if (relay->asker == s && relay->slot == slot &&
+                    crypto_same(relay->target, (p8 address_to)target, 32))
+                {
+                        memory_copy(relay->address, address, 16);
+                        relay->port = port;
+                        return relay;
+                }
+                mine += relay->asker == s;
+        }
+        address_to why = LINK_RELAY_FULL;
+        if (!free_pair || mine >= LINK_RELAYS_A_PEER)
+                return null;
+        memory_zero(free_pair, sizeof(address_to free_pair));
+        free_pair->socket = link_datagram_socket(link_self.v4 ? AF_INET : AF_INET6);
+        if (free_pair->socket < 0)
+        {
+                free_pair->socket = -1;
+                return null;
+        }
+        if (!link_self.v4)
+        {
+                b32 zero = 0;
+
+                (void)socket_option_set((b32)free_pair->socket, SOL_IPV6, IPV6_V6ONLY,
+                                        address_of zero, sizeof zero);
+        }
+        free_pair->used = true;
+        free_pair->asker = s;
+        memory_copy(free_pair->asker_key, s->peer, 32);
+        free_pair->slot = slot;
+        memory_copy(free_pair->target, target, 32);
+        memory_copy(free_pair->address, address, 16);
+        free_pair->port = port;
+        free_pair->used_at = now;
+        return free_pair;
+}
+
+//      The relay's half: an asker's datagram to its target, from the pair's own socket.
+static fn link_relay_serve(struct link_session address_to s, p8 address_to box, positive inner_length, p64 now)
+{
+        p8 why = 0;
+        struct link_relay_served address_to relay;
+        socket_address_internet6 to;
+        positive size;
+
+        link_relay_tap(box, LINK_RELAY_HEAD + inner_length);
+        relay = link_relay_pair(s, box[1], box + 16, address_of why, now);
+        if (!relay)
+        {
+                p8 out[16 + LINK_RELAY_HEAD + 16];
+                positive sealed = link_relay_seal(s, LINK_RELAY_REFUSE, box[1], why, box + 16, null, 0, out);
+
+                if (sealed)
+                        (void)link_udp_send_to(out, sealed, s->address, s->port);
+                return;
+        }
+        if (!link_relay_inner_good(box + LINK_RELAY_HEAD, inner_length) || !link_relay_take(relay, now))
+                return;
+        relay->used_at = now;
+        relay->quiet = false;
+        size = link_destination(address_of to, relay->address, relay->port);
+        if (socket_send((b32)relay->socket, box + LINK_RELAY_HEAD, inner_length, MSG_NOSIGNAL,
+                        address_of to, size) >= 0)
+                relay->forwarded++;
+}
+
+//      The pairs' sockets, for the listener's wait.
+static fn link_relays_watch(system_poll_descriptor address_to watch, p8 address_to address_to quiet,
+                            positive address_to count)
+{
+        for (positive at = 0; at < LINK_RELAYS_MOST; at++)
+                if (link_relays[at].used)
+                        link_watch(watch, quiet, count, link_relays[at].socket, SYSTEM_POLL_READ,
+                                   address_of link_relays[at].quiet);
+}
+
+/*      What the targets sent back, each to its asker in a RELAY on the
+        asker's session; and the pairs nothing has used for LINK_RELAY_IDLE,
+        or whose asker's session is gone, let go. */
+static fn link_relays_turn(p64 now)
+{
+        for (positive at = 0; at < LINK_RELAYS_MOST; at++)
+        {
+                struct link_relay_served address_to relay = link_relays + at;
+
+                if (!relay->used)
+                        continue;
+                if (!relay->asker->used || relay->asker->finished || !relay->asker->now.live ||
+                    !crypto_same(relay->asker->peer, relay->asker_key, 32) ||
+                    link_age(now, relay->used_at) > LINK_RELAY_IDLE)
+                {
+                        link_relay_let_go(relay);
+                        continue;
+                }
+                for (positive turn = 0; turn < 64 && !relay->quiet; turn++)
+                {
+                        p8 address_to inner = link_relay_buffer + 16 + LINK_RELAY_HEAD;
+                        socket_address_internet6 from;
+                        b32 from_length = sizeof from;
+                        p8 address[16];
+                        p16 port;
+                        bipolar got = socket_receive((b32)relay->socket, inner, WATERLINK_DATAGRAM + 1,
+                                                     MSG_DONTWAIT, address_of from, address_of from_length);
+                        positive sealed;
+
+                        if (got < 0)
+                        {
+                                relay->quiet = true;
+                                break;
+                        }
+                        //      Only from the target's place, and only what the
+                        //      link sends: anything else is nobody's to pass on.
+                        if (!link_address_from_sockaddr(address_of from, address, address_of port) ||
+                            !link_place_same(address, port, relay->address, relay->port) ||
+                            !link_relay_inner_good(inner, (positive)got) || !link_relay_take(relay, now))
+                                continue;
+                        link_relay_tap(inner, (positive)got);
+                        relay->used_at = now;
+                        sealed = link_relay_seal(relay->asker, LINK_RELAY_BACK, relay->slot, 0, null, inner,
+                                                 (positive)got, link_relay_buffer);
+                        if (sealed && link_udp_send_to(link_relay_buffer, sealed, relay->asker->address,
+                                                       relay->asker->port) >= 0)
+                                relay->returned++;
+                }
+        }
+}
+
+/*      A RELAY datagram, at either end: opened under the session its index
+        names, as a carried one is, then forwarded (at the relay), or taken
+        as the inner datagram from the slot's stand-in (at the asker). */
+static p8 link_relay_heard(p8 address_to datagram, positive length, p8 address_to address, p16 port,
+                           p64 now)
+{
+        struct waterlink_datagram head;
+        struct link_session address_to s = null;
+        struct link_keys address_to keys;
+        p8 address_to box = datagram + 16;
+        positive inner_length;
+
+        if (length < 16 + LINK_RELAY_HEAD + 16 || length > LINK_RELAY_DATAGRAM || length % 16)
+                return false;
+        memory_copy(address_of head, datagram, 16);
+        keys = link_keys_for(head.receiver, address_of s);
+        if (!keys || !waterlink_open_box(address_of keys->receive, datagram, length - 32))
+                return false;
+        if (waterlink_session_spent(link_age(now, keys->made), head.counter) ||
+            !waterlink_replay_new(address_of keys->replay, head.counter))
+                return false;
+        inner_length = network_load_16(box + 2);
+        if (LINK_RELAY_HEAD + inner_length > length - 32)
+                return false;
+        //      The relay's session is heard as any is; it does not move for
+        //      what it carries.
+        s->heard = now;
+        s->rx_packets++;
+        s->rx_bytes += length;
+        (void)address;
+        (void)port;
+        if (box[0] == LINK_RELAY_FORWARD && link_self.server)
+                link_relay_serve(s, box, inner_length, now);
+        else if ((box[0] == LINK_RELAY_BACK || box[0] == LINK_RELAY_REFUSE) && box[1] < LINK_RELAY_SLOTS &&
+                 link_relay_slots[box[1]].used && crypto_same(link_relay_slots[box[1]].via, s->peer, 32))
+        {
+                p8 stand_in[16];
+                p16 stand_in_port;
+
+                if (box[0] == LINK_RELAY_REFUSE)
+                        link_relay_slots[box[1]].refused = box[4] ? box[4] : LINK_RELAY_NOT_LINKED;
+                else if (link_relay_inner_good(box + LINK_RELAY_HEAD, inner_length))
+                {
+                        link_relay_place(box[1], stand_in, address_of stand_in_port);
+                        (void)link_datagram(box + LINK_RELAY_HEAD, inner_length, stand_in, stand_in_port, now);
+                }
+        }
+        crypto_forget(box, length - 32);
+        return true;
+}
+
+static p8 link_datagram(p8 address_to datagram, positive length,
                         p8 address_to address, p16 port, p64 now)
 {
         struct waterlink_datagram head;
@@ -6349,6 +6985,8 @@ static p8 link_datagram(p8 address_to datagram, positive length,
         if (head.kind == WATERLINK_KIND_CARRY || head.kind == WATERLINK_KIND_CLOSE)
                 return link_carried(datagram, length, address, port, now,
                                     link_hear);
+        if (head.kind == LINK_KIND_RELAY)
+                return link_relay_heard(datagram, length, address, port, now);
         /* An answer or a cookie is for the initiation this machine has out,
            if it has one: a client run's, or the listener's keeper's. With none
            out they are ignored, as they were. */
@@ -6436,8 +7074,8 @@ static b32 link_serve(string_address ready_text)
         //      A session's five, and its cast streams' wakes (cast.c: three
         //      kinds, each way); the listener's own, and the sound server's.
         //      And the two listeners beside UDP: TCP's and Bluetooth's.
-        system_poll_descriptor watch[3 + LINK_SESSIONS * (5 + 6) + 2 + LINK_TCP_MOST + 2];
-        p8 address_to quiet[3 + LINK_SESSIONS * (5 + 6) + 2 + LINK_TCP_MOST + 2];
+        system_poll_descriptor watch[3 + LINK_SESSIONS * (5 + 6) + 2 + LINK_TCP_MOST + 2 + LINK_RELAYS_MOST];
+        p8 address_to quiet[3 + LINK_SESSIONS * (5 + 6) + 2 + LINK_TCP_MOST + 2 + LINK_RELAYS_MOST];
         p8 signals_quiet = false;
         bipolar lock;
         bipolar signals;
@@ -6521,6 +7159,7 @@ static b32 link_serve(string_address ready_text)
                           due < wake ? due : wake, now);
                 link_tcp_turn(link_self.now = link_now());
                 link_bluetooth_turn(link_self.now);
+                link_relays_turn(link_self.now);
                 if (link_self.socket_quiet && link_nearby.lan.socket < 0)
                         continue;
                 now = link_self.now = link_now();
@@ -6951,14 +7590,16 @@ static fn link_keep_made(p64 now)
                 p8 kind = link_places_route(link_keep_places, link_keep_direct,
                                             link_keep_dial->address, link_keep_dial->port);
 
-                //      Whichever place answered is the record's from now on.
-                if (kind != LINK_ROUTE_DIRECT)
+                //      Whichever place answered is the record's from now on;
+                //      a relay's stand-in is no place.
+                if (kind == LINK_ROUTE_ADDRESS)
                         link_peer_moved(link_keep_dial->peer, link_keep_dial->address,
                                         link_keep_dial->port);
                 link_keep_dial->route = kind;
+                link_relay_name(link_keep_dial->address, link_keep_dial->via);
                 if (route)
                 {
-                        link_route_worked(route, kind, null, link_route_clock());
+                        link_route_worked(route, kind, link_keep_dial->via, link_route_clock());
                         (void)link_route_save(route);
                 }
                 if (entry)
@@ -7006,6 +7647,15 @@ static fn link_keep_fail(p64 now)
         entry->next = now + entry->wait;
 }
 
+/* Why the keeper's route failed: the client's reason, or RELAY-REFUSED when
+   every relay it asked said no. */
+static p8 link_keep_why(void)
+{
+        if (link_keep_route == LINK_ROUTE_RELAY && link_relay_fan_refused(link_client.fan, link_client.fan_count))
+                return LINK_WHY_REFUSED;
+        return link_client_why();
+}
+
 /* The dial's route was silent for its budget: it is said to have failed,
    and the dial goes on to the next route that has places and is due, its
    first initiation at once. False when no route is left. */
@@ -7018,9 +7668,12 @@ static p8 link_keep_next_route(struct link_session address_to s, p64 now)
 
         if (!route)
                 return false;
-        link_route_failed(route, link_keep_route, link_client_why(), wall);
+        link_route_failed(route, link_keep_route, link_keep_why(), wall);
         if (link_keep_place_count > link_keep_direct)
                 have |= (p8)(1u << LINK_ROUTE_ADDRESS);
+        if (link_relay_fan_fill(s->peer, link_keep_relays, LINK_KEEP_RELAYS))
+                have |= (p8)(1u << LINK_ROUTE_RELAY);
+        empty |= (p8)(1u << LINK_ROUTE_RELAY);
         for (;;)
         {
                 link_keep_route = link_route_next(route, link_keep_route, have, empty, 0, wall);
@@ -7030,6 +7683,18 @@ static p8 link_keep_next_route(struct link_session address_to s, p64 now)
                         link_client.fan = link_keep_places + link_keep_direct;
                         link_client.fan_count = link_keep_place_count - link_keep_direct;
                 }
+                else if (link_keep_route == LINK_ROUTE_RELAY)
+                {
+                        //      Through every machine up here at once: the
+                        //      first that reaches it is the route.
+                        positive count = link_relay_fan_fill(s->peer, link_keep_relays, LINK_KEEP_RELAYS);
+
+                        if (!count)
+                                return false;
+                        link_client_place(s, link_keep_relays);
+                        link_client.fan = link_keep_relays;
+                        link_client.fan_count = count;
+                }
                 else
                         return false;
                 link_client.attempts = 1;
@@ -7038,7 +7703,7 @@ static p8 link_keep_next_route(struct link_session address_to s, p64 now)
                 link_client.send_error = 0;
                 if (link_client_initiate(s, now))
                         return true;
-                link_route_failed(route, link_keep_route, link_client_why(), wall);
+                link_route_failed(route, link_keep_route, link_keep_why(), wall);
         }
 }
 
@@ -7184,6 +7849,133 @@ static p64 link_keep_turn(p64 now)
         return now + LINK_KEEP_LOOK;
 }
 
+/*
+        A client run's relay route, a step at a time. Each machine linked
+        here besides the one dialled, with a place, is asked in turn, at most
+        LINK_RELAYS_ASKED of them: a session with it is made on the client's
+        second session at its record's place (phase 1), and once that is up
+        the dial goes on through it (phase 2). A relay that does not answer,
+        says no, or does not get through for LINK_PLACE_ATTEMPTS is let go
+        and the next is asked. True while the route is still trying.
+*/
+#define LINK_RELAYS_ASKED 4
+
+typedef struct
+{
+        positive next;   // the next of the peers to ask
+        positive asked;  // relays asked
+        positive refused;
+        p8 phase;        // 0 none, 1 dialling the relay, 2 dialling through it
+} link_client_relaying;
+
+static fn link_client_relay_drop(struct link_session address_to relay)
+{
+        if (!relay->used)
+                return;
+        link_session_end(relay, true);
+        link_session_close(relay);
+}
+
+static p8 link_client_relay_turn(struct link_session address_to s, struct link_session address_to relay,
+                                 link_peers address_to peers, link_client_relaying address_to state, p64 now)
+{
+        for (;;)
+        {
+                if (!state->phase)
+                {
+                        struct waterlink_peer address_to candidate = null;
+                        struct link_place place;
+
+                        link_client_relay_drop(relay);
+                        while (state->next < peers->count && !candidate)
+                        {
+                                struct waterlink_peer address_to look = peers->peer + state->next++;
+
+                                if (!crypto_same(look->key, s->peer, 32) && look->port &&
+                                    !(look->flags & WATERLINK_PEER_SHUT) && link_address_unicast(look->address))
+                                        candidate = look;
+                        }
+                        if (!candidate || state->asked >= LINK_RELAYS_ASKED || !link_session_open(relay))
+                                return false;
+                        state->asked++;
+                        memory_copy(relay->peer, candidate->key, 32);
+                        memory_copy(relay->name, candidate->name, WATERLINK_NAME_MAX);
+                        relay->route = LINK_ROUTE_DIRECT;
+                        if (system_random_fill(address_of relay->conversation, 8, 0) < 0)
+                                return false;
+                        memory_zero(address_of place, sizeof place);
+                        memory_copy(place.address, candidate->address, 16);
+                        place.port = candidate->port;
+                        link_client_place(relay, address_of place);
+                        link_client.attempts = 1;
+                        link_client.unverified = false;
+                        state->phase = 1;
+                        if (link_client_initiate(relay, now))
+                                return true;
+                        link_relay_say(relay->name, "(could not be asked)");
+                        state->phase = 0;
+                        continue;
+                }
+                if (state->phase == 1)
+                {
+                        if (relay->now.live && !link_client.ours)
+                        {
+                                bipolar slot = link_relay_slot_for(relay->peer, s->peer);
+                                struct link_place place;
+
+                                if (slot < 0)
+                                        return false;
+                                link_relay_slots[slot].refused = 0;
+                                memory_zero(address_of place, sizeof place);
+                                link_relay_place((positive)slot, place.address, address_of place.port);
+                                link_client_place(s, address_of place);
+                                link_client.attempts = 1;
+                                link_client.unverified = false;
+                                state->phase = 2;
+                                if (link_client_initiate(s, now))
+                                        return true;
+                                link_relay_say(relay->name, "(nothing could be sent through it)");
+                                state->phase = 0;
+                                continue;
+                        }
+                        if (link_client.ours && link_age(now, link_client.initiated) < LINK_ATTEMPT)
+                                return true;
+                        if (link_client.attempts < LINK_PLACE_ATTEMPTS)
+                        {
+                                link_client.attempts++;
+                                if (link_client_initiate(relay, now))
+                                        return true;
+                        }
+                        link_relay_say(relay->name, "(did not answer here)");
+                        state->phase = 0;
+                        continue;
+                }
+                {
+                        bipolar slot = link_relay_slot_of(s->address);
+
+                        if (slot >= 0 && link_relay_slots[slot].refused)
+                        {
+                                state->refused++;
+                                link_relay_say(relay->name, link_relay_slots[slot].refused == LINK_RELAY_FULL
+                                                                    ? "(refused: it relays as many as it will)"
+                                                                    : "(refused: it has no link to it)");
+                                state->phase = 0;
+                                continue;
+                        }
+                        if (link_client.ours && link_age(now, link_client.initiated) < LINK_ATTEMPT)
+                                return true;
+                        if (link_client.attempts < LINK_PLACE_ATTEMPTS)
+                        {
+                                link_client.attempts++;
+                                if (link_client_initiate(s, now))
+                                        return true;
+                        }
+                        link_relay_say(relay->name, "(asked, and nothing answered through it)");
+                        state->phase = 0;
+                }
+        }
+}
+
 /*      The routes a dial tried and why each failed, a line each (command.c,
         which has the probes that tell LISTENER-OFF and NO-ROUTE from silence,
         and the subnets that tell NET-SUBNET). */
@@ -7208,6 +8000,9 @@ static b32 link_client_run(string_address name, p8 kind,
         struct link_place bluetooth[LINK_BLUETOOTH_PLACES]; // the last carrier's places, after every route
         positive bluetooth_count = 0;
         p8 bluetooth_on = false; // the dial is on Bluetooth's places
+        //      The relay route's: the client's second session is a relay's.
+        struct link_session address_to relay = link_self.session + 1;
+        link_client_relaying relaying = {0};
         //      A pad's request is its description, which is a frame.
         p8 request[LINK_REQUEST_MAX + 64 > WATERLINK_FRAME_MAX ? LINK_REQUEST_MAX + 64
                                                                : WATERLINK_FRAME_MAX];
@@ -7386,6 +8181,8 @@ static b32 link_client_run(string_address name, p8 kind,
                 return host_fail("memory", -ENOMEM);
         }
         scope_exit(link_session_close(s));
+        scope_exit(link_client_relay_drop(relay));
+        link_relay_said[0] = 0;
         memory_copy(s->peer, peer->key, 32);
         memory_copy(s->name, peer->name, WATERLINK_NAME_MAX);
         //      Its first place, which is the record's at a port a listener is on.
@@ -7441,7 +8238,7 @@ static b32 link_client_run(string_address name, p8 kind,
 
                 if (!s->now.live)
                 {
-                        if (!link_client.ours ||
+                        if (route_on == LINK_ROUTE_RELAY || !link_client.ours ||
                             link_age(now, link_client.initiated) >= LINK_ATTEMPT)
                         {
                                 p8 place[64];
@@ -7452,8 +8249,12 @@ static b32 link_client_run(string_address name, p8 kind,
 
                                 //      An initiation that could not be sent
                                 //      spends its route at once: no route is
-                                //      not a datagram lost.
-                                if (!spent)
+                                //      not a datagram lost. The relay route
+                                //      keeps its own count, relay by relay.
+                                if (route_on == LINK_ROUTE_RELAY)
+                                        spent = !link_client_relay_turn(s, relay, address_of peers,
+                                                                         address_of relaying, now);
+                                else if (!spent)
                                 {
                                         link_client.attempts++;
                                         spent = !link_client_initiate(s, now);
@@ -7466,19 +8267,40 @@ static b32 link_client_run(string_address name, p8 kind,
                                         p8 have = place_count > direct ? (p8)(1u << LINK_ROUTE_ADDRESS) : 0;
                                         p32 wall = link_route_clock();
 
-                                        link_route_failed(route, route_on, link_client_why(), wall);
+                                        //      Another machine linked here is a relay to ask.
+                                        for (positive at = 0; at < peers.count; at++)
+                                                if (!crypto_same(peers.peer[at].key, s->peer, 32) && peers.peer[at].port &&
+                                                    !(peers.peer[at].flags & WATERLINK_PEER_SHUT))
+                                                        have |= (p8)(1u << LINK_ROUTE_RELAY);
+                                        link_route_failed(route, route_on,
+                                                          route_on == LINK_ROUTE_RELAY && relaying.refused &&
+                                                                          relaying.refused == relaying.asked
+                                                                  ? LINK_WHY_REFUSED
+                                                                  : link_client_why(),
+                                                          wall);
                                         route_on = link_route_next(route, route_on, have,
-                                                                   (p8)(1u << LINK_ROUTE_ADDRESS), 0, wall);
-                                        if (route_on != LINK_ROUTE_ADDRESS)
-                                                break;
-                                        link_client_place(s, places + direct);
-                                        link_client.fan = places + direct;
-                                        link_client.fan_count = place_count - direct;
+                                                                   (p8)((1u << LINK_ROUTE_ADDRESS) | (1u << LINK_ROUTE_RELAY)),
+                                                                   0, wall);
                                         link_client.unverified = false;
                                         link_client.sent = 0;
                                         link_client.send_error = 0;
                                         link_client.attempts = 1;
-                                        spent = !link_client_initiate(s, now);
+                                        if (route_on == LINK_ROUTE_ADDRESS)
+                                        {
+                                                link_client_place(s, places + direct);
+                                                link_client.fan = places + direct;
+                                                link_client.fan_count = place_count - direct;
+                                                spent = !link_client_initiate(s, now);
+                                        }
+                                        else if (route_on == LINK_ROUTE_RELAY)
+                                        {
+                                                link_client.fan_count = 0;
+                                                link_client.ours = 0;
+                                                spent = !link_client_relay_turn(s, relay, address_of peers,
+                                                                                 address_of relaying, now);
+                                        }
+                                        else
+                                                break;
                                 }
                                 //      After every route, the machine's Bluetooth places, the
                                 //      last carrier (bluetooth.c): none of the routes, so none
@@ -7532,6 +8354,17 @@ static b32 link_client_run(string_address name, p8 kind,
                         }
                         if (bluetooth_on)
                                 link_bluetooth_answered(name, s->address, s->port);
+                        else if (reached == LINK_ROUTE_RELAY)
+                        {
+                                memory_copy(s->via, relay->name, WATERLINK_NAME_MAX);
+                                if (route)
+                                {
+                                        link_route_worked(route, reached, s->via, link_route_clock());
+                                        (void)link_route_save(route);
+                                }
+                                host_say(log, host_label "%s answered through %s: linked via relay %s\n",
+                                         name, (string_address)relay->name, (string_address)relay->name);
+                        }
                         else if (reached != LINK_ROUTE_DIRECT)
                         {
                                 p8 answered_at[64];
