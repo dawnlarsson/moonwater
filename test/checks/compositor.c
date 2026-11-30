@@ -473,6 +473,48 @@ static fn check_take(void)
                         check("compositor COMP-007: compositor_band_test hits taskbar on lower-DPI secondary output rendered at global scale",
                               bh > 0 && hit != TASKBAR_HIT_NONE);
                 }
+
+#ifdef CONFIG_MOONWATER_WAYLAND
+                /* COMP-008: a fullscreen Wayland toplevel's set_maximized and unset_maximized have no direct effect (xdg-shell): the
+                   window stays fullscreen over the whole screen, and the ask is only what it goes back to. set_maximized took it out
+                   to the room, which stopped above the taskbar where the screen was. */
+                {
+                        int sc[4] = {0, 0, 640, 480}, room[4];
+                        b32 stays, back_to_room, unset_stays, back_floating;
+
+                        compositor_zero();
+                        windows_scratch_zero(table_at);
+                        table_at->motion = 1;
+                        compositor.table = table_at;
+                        compositor.width = 640, compositor.height = 480, compositor.scale = 100;
+                        compositor.focus = compositor.hover = compositor.grab = compositor.drag = COMPOSITOR_NONE;
+                        compositor.resize = compositor.press = compositor.keys_to = COMPOSITOR_NONE;
+                        taskbar_position_default(TASKBAR_BOTTOM);
+                        compositor_spaces_ensure();
+                        table_at->width[1] = 300, table_at->height[1] = 200;
+                        table_at->x[1] = 40, table_at->y[1] = 40;
+                        table_at->frame[1] = 1, table_at->asked[1] = 1;
+                        string_copy((string_address)table_at->title[1], (string_address) "fullwin");
+                        compositor_take(1);
+                        compositor_room(sc, room);
+                        compositor_wl_row_do(0, 1, WAYLAND_DO_FULLSCREEN, -1, 0);
+                        compositor_wl_row_do(0, 1, WAYLAND_DO_MAXIMIZE, 0, 0);
+                        stays = compositor.fullscreen[1] && compositor.y[1] == 0 && (int)compositor.w[1] == 640 && (int)compositor.h[1] == 480;
+                        compositor_wl_row_do(0, 1, WAYLAND_DO_UNFULLSCREEN, 0, 0);
+                        back_to_room = !compositor.fullscreen[1] && compositor.arranged[1] == COMPOSITOR_ROOM && room[3] < 480 &&
+                                       (int)compositor.h[1] == room[3];
+                        compositor_wl_row_do(0, 1, WAYLAND_DO_FULLSCREEN, -1, 0);
+                        compositor_wl_row_do(0, 1, WAYLAND_DO_UNMAXIMIZE, 0, 0);
+                        unset_stays = compositor.fullscreen[1] && (int)compositor.h[1] == 480;
+                        compositor_wl_row_do(0, 1, WAYLAND_DO_UNFULLSCREEN, 0, 0);
+                        back_floating = !compositor.fullscreen[1] && compositor.arranged[1] == COMPOSITOR_FLOATING;
+                        check("compositor COMP-008: a fullscreen Wayland toplevel's set_maximized keeps it fullscreen over the whole screen",
+                              stays);
+                        check("compositor COMP-008: and is what it goes back to, the room, when it leaves fullscreen", back_to_room);
+                        check("compositor COMP-008: unset_maximized keeps it fullscreen too, and it then goes back to floating",
+                              unset_stays && back_floating);
+                }
+#endif
         }
 }
 
