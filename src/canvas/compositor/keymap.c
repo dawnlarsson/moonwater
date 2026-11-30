@@ -129,6 +129,18 @@ static const struct compositor_patch compositor_no[] = {
     {51, {',', ';'}},       {52, {'.', ':'}},
 };
 
+// Danish is the Norwegian table with the two Nordic letters the other way round: ae is on the ; key and oslash on the ' key (XKB's dk).
+static const struct compositor_patch compositor_dk[] = {
+    {3, {'2', '"', '@'}},   {4, {'3', '#', 0xA3}},   {5, {'4', 0xA4, '$'}},
+    {6, {'5', '%', 0x20AC}}, {7, {'6', '&'}},        {8, {'7', '/', '{'}},   {9, {'8', '(', '['}},
+    {10, {'9', ')', ']'}},  {11, {'0', '=', '}'}},   {12, {'+', '?'}},
+    {13, {'\\', D(CK_GRAVE), D(CK_ACUTE)}},          {26, {0xE5, 0xC5}},
+    {27, {D(CK_DIAERESIS), D(CK_CIRCUMFLEX), D(CK_TILDE)}},
+    {39, {0xE6, 0xC6}},     {40, {0xF8, 0xD8}},      {41, {'|', 0xA7}},
+    {43, {'\'', '*'}},      {53, {'-', '_'}},        {CK_102ND, {'<', '>'}},
+    {51, {',', ';'}},       {52, {'.', ':'}},
+};
+
 static const struct compositor_patch compositor_fr[] = {
     {2, {'&', '1'}},         {3, {0xE9, '2', '~'}},   {4, {'"', '3', '#'}},
     {5, {'\'', '4', '{'}},   {6, {'(', '5', '['}},    {7, {'-', '6', '|'}},
@@ -209,7 +221,7 @@ static const struct
     {"us", 0, 0},
     CK_LAYOUT("uk", compositor_uk), CK_LAYOUT("gb", compositor_uk), CK_LAYOUT("de", compositor_de),
     CK_LAYOUT("se", compositor_se), CK_LAYOUT("sv", compositor_se), CK_LAYOUT("fi", compositor_se),
-    CK_LAYOUT("no", compositor_no), CK_LAYOUT("nb", compositor_no), CK_LAYOUT("dk", compositor_no),
+    CK_LAYOUT("no", compositor_no), CK_LAYOUT("nb", compositor_no), CK_LAYOUT("dk", compositor_dk),
     CK_LAYOUT("fr", compositor_fr), CK_LAYOUT("es", compositor_es), CK_LAYOUT("it", compositor_it),
     CK_LAYOUT("ar", compositor_ar), CK_LAYOUT("il", compositor_il), CK_LAYOUT("ir", compositor_ir),
 };
