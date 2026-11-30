@@ -16097,6 +16097,12 @@ static fn tcp_connections(void)
                 p64 before = link_now();
 
                 c = link_tcp_adopt(ends[0], wls_tcp_place_a, 1, false, now);
+                //      A peer's: it has carried one of its datagrams. One taken and not yet heard is no
+                //      place's carrier, and bounds nothing (link_tcp_carrying; test/link_security.c).
+                check("tcp: sec: a connection taken and not yet heard is not its place's carrier",
+                      c && link_tcp_room(wls_tcp_place_a, 1) == ~(positive)0 &&
+                              string_equals(link_tcp_carrier_word(wls_tcp_place_a, 1), "udp"));
+                c->frames = 1;
                 for (positive at = 0; at < 100000; at++)
                 {
                         if (!link_tcp_send(c, datagram, WATERLINK_DATAGRAM, now))

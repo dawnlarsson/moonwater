@@ -482,7 +482,7 @@ static struct link_tcp address_to link_bluetooth_dial(p8 address_to place, p16 c
 */
 static bipolar link_bluetooth_send(p8 address_to bytes, positive length, p8 address_to place, p16 channel)
 {
-        struct link_tcp address_to stream = link_tcp_for(place, channel);
+        struct link_tcp address_to stream = link_tcp_carrying(place, channel);
 
         if (!stream && link_tcp_self.client && link_bluetooth_carrier(link_self.now))
                 stream = link_bluetooth_dial(place, channel, link_self.now);

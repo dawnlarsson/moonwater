@@ -41,6 +41,33 @@ Times are UTC unless a `+02:00` follows. Commit times are the author dates in
 
 ## Log
 
+### MW-2026-222: a stream connection anybody opened from a peer's address and port was sent that peer's session
+
+| | |
+|---|---|
+| Status | Fixed, 2026-11-30, the commit that adds this entry (`git log -S 'MW-2026-222' -- incident_response.md`) |
+| Class | CWE-290 (a source address taken for an identity), CWE-940 (a channel's far end not verified before it is used) |
+| Attacker | no key at all: a program on a linked machine, another machine behind its NAT (a port-preserving mapping), or a radio with its Bluetooth address, who connects to the listener's TCP port (link transport tcp or auto) or RFCOMM channel from the address and port a session's place has |
+| Reachable | `link_send_to`, `link_transport_tell`, `link_batch_flush` (src/waterlink/service.c), `link_tcp_room` (stream.c), `link_bluetooth_send` (bluetooth.c), each of which found a connection by its place alone (`link_tcp_for`); and `link_tcp_heard`, which counted a cookie reply as a datagram carried |
+| Tests that fail without it | `test/link_security.py`: the `stream:` and `cookie:` rows (6 of 9 fail on fc3cb2fa7) |
+
+**What it was.** A session is where its place is, and a place was a connection whenever one was open to it. `link_tcp_accept`
+(and `link_bluetooth_accept`) take a connection from any address and keep it at that address and port; the session whose
+place that is then sent its sealed datagrams on it and not on UDP, and, since a stream sends nothing again
+(`waterlink_transport_stream`), stood still. The stranger read only ciphertext, and was closed after `LINK_TCP_FIRST` (5 s)
+for carrying nothing, and could connect again. Under load it was not closed: an initiation that passes mac1 (the
+listener's public key is all it takes) is answered with a cookie, `link_server_initiation` said the datagram was kept,
+and `link_tcp_heard` counted it as carried, so the connection was a heard one, past the strangers' bounds and held for
+`LINK_TCP_IDLE`.
+
+**The fix.** `link_tcp_carrying` (stream.c): a place's datagrams go on a connection this machine dialled, one it took that
+has carried a datagram the link kept, or the one the datagram being taken came on (so an initiation, a cookie and a
+greeting are still answered where they came from). A cookie reply marks the datagram as kept and nothing proved
+(`link_tcp_self.cookied`), and is not counted.
+
+**Not run.** `CHECK_waterlink_service` (`test/checks/waterlink.c`) reads with no errors for x86_64, aarch64 and riscv64
+Linux (`clang -fsyntax-only`) with its one changed row and one new one; it was not run on the box.
+
 ### MW-2026-221: `bowl bus` signalled whatever process a pidfile's number named, past the int kill(2) reads
 
 | | |
