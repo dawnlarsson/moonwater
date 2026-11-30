@@ -494,8 +494,22 @@ fn link_machine_name(p8 address_to name)
         p8 uts[6 * 65];
 #endif
         positive used;
+        //      Test only: two listeners on one host share its name, and one
+        //      cannot pair with the other under it. WATERLINK_MACHINE_NAME is
+        //      set by the pairing tests and by nothing on a machine.
+        string_address named = file_environment((string_address) "WATERLINK_MACHINE_NAME");
 
         memory_zero(name, WATERLINK_NAME_MAX);
+        if (named && named[0] && string_length(named) < WATERLINK_NAME_MAX)
+        {
+                memory_copy(name, named, string_length(named));
+                memory_to_lower_ascii(name, string_length(named));
+                used = string_span_of_set((string_address)name, "abcdefghijklmnopqrstuvwxyz0123456789-_");
+                memory_zero(name + used, WATERLINK_NAME_MAX - used);
+                if (used && byte_is_alnum(name[0]))
+                        return;
+                memory_zero(name, WATERLINK_NAME_MAX);
+        }
 #ifdef MACOS
         //      Darwin has no uname the kernel takes. The nodename uname
         //      reports is the kernel's hostname, which sysctl gives directly.
@@ -765,6 +779,8 @@ typedef struct
         p16 hint_port;
         p64 hint_next;
         p64 hint_looked;
+        p64 hint_since; // the first greeting to the place, for auto's second
+        p8 hint_tcp;    // and it has been greeted over TCP
         //      Places greeted for a group that have not answered (link_silent).
         struct link_silent silent[LINK_SILENT];
         p8 silent_dirty;
@@ -1524,6 +1540,8 @@ static fn link_hint_take(p64 now)
                 memory_copy(link_nearby.hint_address, hint.address, 16);
                 link_nearby.hint_port = hint.port;
                 link_nearby.hint_next = now;
+                link_nearby.hint_since = 0;
+                link_nearby.hint_tcp = false;
                 return;
         }
 }
@@ -1567,9 +1585,30 @@ static p64 link_hint_turn(p64 now)
         if (now < link_nearby.hint_next)
                 return link_nearby.hint_next;
         link_nearby.hint_next = now + LINK_HINT_EVERY;
+        if (!link_nearby.hint_since)
+                link_nearby.hint_since = now ? now : 1;
+        //      Over TCP as well, as a session's route is (link transport):
+        //      with tcp from the first greeting, with auto once a second has
+        //      gone unanswered over UDP, the next greeting then and not three
+        //      later. A pairing then works where UDP is dark and the link's
+        //      TCP port is open; the greeting back comes on the connection.
+        {
+                p8 carrier = link_carrier(now);
+                p8 tcp = carrier == LINK_CARRIER_TCP ||
+                         (carrier == LINK_CARRIER_AUTO &&
+                          link_age(now, link_nearby.hint_since) >= LINK_TCP_AUTO);
+
+                if (tcp)
+                {
+                        (void)link_tcp_dial(link_nearby.hint_address, link_nearby.hint_port, now);
+                        link_nearby.hint_tcp = true;
+                }
+                else if (carrier == LINK_CARRIER_AUTO && !link_nearby.hint_tcp)
+                        link_nearby.hint_next = now + LINK_TCP_AUTO;
+        }
         if (link_self.socket >= 0 && link_greeting_make(group, datagram))
-                (void)link_udp_send_to(datagram, WATERLINK_DATAGRAM,
-                                       link_nearby.hint_address, link_nearby.hint_port);
+                (void)link_send_to(datagram, WATERLINK_DATAGRAM,
+                                   link_nearby.hint_address, link_nearby.hint_port);
         return link_nearby.hint_next;
 }
 
@@ -1733,6 +1772,13 @@ static fn link_nearby_switches(p64 now)
         link_nearby.switches_looked = now;
         discovery_settings_read(address_of settings);
         link_nearby.lan.ask = settings.ask & (DISCOVERY_ASK_ANNOUNCE | DISCOVERY_ASK_LISTEN);
+        //      Test only: a listener that neither announces nor listens on the
+        //      local network, whatever the switches say, so a test on one host
+        //      reaches the other machine only by the place it gives (a Mac's
+        //      switches are not the scratch HOME's). Set by the pairing tests
+        //      and by nothing on a machine.
+        if (file_environment((string_address) "WATERLINK_LAN_OFF"))
+                link_nearby.lan.ask = 0;
         if (link_nearby.lan.ask & ~was & DISCOVERY_ASK_ANNOUNCE)
         {
                 link_nearby.announced = 0;
@@ -1863,7 +1909,9 @@ static fn link_pair_begin(positive group, p8 address_to address, p16 port,
                 struct link_greeted address_to next =
                         link_nearby.greeted + link_nearby.greeted_next;
 
-                (void)link_udp_send_to(datagram, WATERLINK_DATAGRAM, address, port);
+                //      On the connection the greeting came on, when it came
+                //      on one (link_send_to finds it by the place).
+                (void)link_send_to(datagram, WATERLINK_DATAGRAM, address, port);
                 link_nearby.greeted_next =
                         (link_nearby.greeted_next + 1) % LINK_GREETED;
                 memory_copy(next->address, address, 16);
@@ -1997,8 +2045,12 @@ static p8 link_pair_greeted(positive group, p8 address_to key,
         //      else would ever send it another -- it is known here, so its
         //      announcements are not greeted, and it stayed a peer of this
         //      machine that refused this machine, for good.
+        //      A greeting over a connection comes from the connection's port,
+        //      which the far end's system chose: the member is kept at the link
+        //      port, and greeted back where the greeting came from.
         if (link_pair_keep(group, key, hello + WATERLINK_STAMP_BYTES,
-                           network_load_32(hello + 4), address, port,
+                           network_load_32(hello + 4), address,
+                           link_port_listens(port) ? port : link_port(),
                            address_of accepted))
                 link_pair_begin(group, address, port, now, true);
         else if (accepted && link_greet_allowed(address, now))
