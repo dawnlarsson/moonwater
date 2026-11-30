@@ -1139,13 +1139,24 @@ static p8 link_pair_keep(positive group, p8 address_to key,
         }
         if (peer && peer->group == keys->mark)
         {
-                p8 moved = !link_place_same(peer->address, peer->port, address, port);
+                //      A greeting that came on Bluetooth, back through a relay
+                //      or off the modem came from no place a network has (a
+                //      place of Bluetooth's, a relay's stand-in, nowhere): the
+                //      record stays where it was, as link_place_learn and
+                //      link_peer_moved leave it, and is stamped all the same.
+                //      Written there, the record's one address was no address,
+                //      and the member could not be dialled where it was until
+                //      it greeted again over a network.
+                p8 moved = link_address_unicast(address) &&
+                           !link_place_same(peer->address, peer->port, address, port);
 
                 changed |= peer->seen != stamped || moved;
                 if (moved)
+                {
                         link_place_learn(peer->key, address, port);
-                memory_copy(peer->address, address, 16);
-                peer->port = port;
+                        memory_copy(peer->address, address, 16);
+                        peer->port = port;
+                }
                 peer->seen = stamped;
                 link_keep_heard(peer->key);
         }
