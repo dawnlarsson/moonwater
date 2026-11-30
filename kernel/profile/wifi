@@ -146,3 +146,12 @@ CONFIG_BT_HCIBTUSB_MTK=y
 CONFIG_BT_HCIBTUSB_RTL=y
 CONFIG_BT_RTL=y
 CONFIG_BT_HIDP=y
+#
+# RFCOMM, the Serial Port profile's stream: the link's last carrier (moonwater
+# link transport bluetooth, or auto with a machine's Bluetooth address kept;
+# src/waterlink/bluetooth.c), a socket the listener takes on channel 22 and a
+# client dials. The link's own keys run over it, so it is trusted with
+# nothing. Its tty devices (rfcomm bind) are nobody's here, and stay out.
+#
+CONFIG_BT_RFCOMM=y
+CONFIG_BT_RFCOMM_TTY=n
