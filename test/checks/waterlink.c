@@ -9791,6 +9791,39 @@ static fn mdns_interface_selection(void)
         question at 255 is. Real sockets, so the TTL is the kernel's
         control message and not a value the test makes up.
 */
+/*
+        The local link is read on a budget (link_nearby_admit): every packet
+        read is a round trip to the confined reader, and an announcement a
+        read of the peers file, for anybody on the link who sends one. So
+        LINK_HEARD_BURST at once and LINK_HEARD_RATE a second after, and past
+        it a packet is dropped unread and counted.
+*/
+static fn mdns_budget(void)
+{
+        positive taken = 0;
+
+        wls_nearby_fresh();
+        for (positive at = 0; at < 3 * LINK_HEARD_BURST; at++)
+                taken += link_nearby_admit(50000000);
+        check("sec: the link is read LINK_HEARD_BURST packets at once, and "
+              "the rest are dropped unread and counted",
+              taken == LINK_HEARD_BURST &&
+                      link_nearby.heard_dropped == 2 * LINK_HEARD_BURST);
+        taken = 0;
+        for (positive at = 0; at < 3 * LINK_HEARD_RATE; at++)
+                taken += link_nearby_admit(50500000);
+        check("half a second on, half a second's worth more",
+              taken == LINK_HEARD_RATE / 2);
+        taken = 0;
+        for (positive at = 0; at < 3 * LINK_HEARD_BURST; at++)
+                taken += link_nearby_admit(60000000);
+        check("and after a quiet while, the burst again and no more",
+              taken == LINK_HEARD_BURST);
+        check("sec: a clock that went back reads nothing",
+              !link_nearby_admit(59000000));
+        wls_nearby_fresh();
+}
+
 static fn mdns_hop_limit(void)
 {
         socket_address_internet where, to;
@@ -16455,6 +16488,7 @@ b32 main(void)
         mdns_interface_selection();
         mdns_names_one();
         mdns_hop_limit();
+        mdns_budget();
         pairing_code_shape();
         pairing_codes(listener, port);
         group_revocations(listener, port);

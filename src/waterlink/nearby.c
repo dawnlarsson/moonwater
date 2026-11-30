@@ -696,6 +696,8 @@ typedef struct
         p64 sweep_next;
         p32 sweep_target[LINK_SWEEP_HOSTS];
         p8 sweep_datagram[WATERLINK_DATAGRAM];
+        struct waterlink_bucket heard_budget; // mDNS packets read (link_nearby_admit)
+        p64 heard_dropped; // and the ones dropped unread past it
 } link_nearby_state;
 
 static link_nearby_state link_nearby;
@@ -2054,8 +2056,35 @@ static p64 link_nearby_tick(p64 now)
         return wake;
 }
 
-// What is waiting on the network's socket for the local link, each datagram
-// it believes (discovery_lan_receive) heard.
+// What is waiting on the network's socket for the local link: the budget a
+// second it is read on, and each datagram it believes (discovery_lan_receive)
+// heard, while the budget lasts.
+
+/*
+        What the local link may make this listener read, a second. Every
+        packet it reads costs a round trip to the network's confined reader
+        (discovery_mdns_read_apart), and an announcement a read of the peers
+        file, and anybody on the link sends as many as it likes: so packets
+        are read on a budget, as initiations are admitted on one
+        (waterlink_admit's buckets, and the same bucket), LINK_HEARD_BURST at
+        once and LINK_HEARD_RATE a second after. Past it a packet is taken
+        off the socket and dropped unread, which costs the receive alone, at
+        most the 64 a turn takes; a link that announces a little and asks
+        now and then is far below it, and a member that was dropped is heard
+        at its next announcement, or answers the next question.
+*/
+#define LINK_HEARD_BURST 64
+#define LINK_HEARD_RATE 64
+
+static p8 link_nearby_admit(p64 now)
+{
+        if (waterlink_bucket_take(address_of link_nearby.heard_budget,
+                                  LINK_HEARD_BURST, LINK_HEARD_RATE, now))
+                return true;
+        link_nearby.heard_dropped++;
+        return false;
+}
+
 static fn link_nearby_receive(p64 now)
 {
         for (positive turn = 0; turn < 64 && link_nearby.lan.socket >= 0; turn++)
@@ -2070,7 +2099,7 @@ static fn link_nearby_receive(p64 now)
 
                 if (got < 0)
                         return;
-                if (!got)
+                if (!got || !link_nearby_admit(now))
                         continue;
                 link_address_v4(address, source);
                 link_nearby_heard(packet, (positive)got, address, port, arrived, now);
