@@ -155,9 +155,12 @@ static const struct osk_pair osk_se_0[] = {OSK_K(16, 'q'), OSK_K(17, 'w'), OSK_K
                                            OSK_K(22, 'u'), OSK_K(23, 'i'), OSK_K(24, 'o'), OSK_K(25, 'p'), OSK_K(26, 0xe5), {0, 0}};
 static const struct osk_pair osk_se_1[] = {OSK_K(30, 'a'), OSK_K(31, 's'), OSK_K(32, 'd'), OSK_K(33, 'f'), OSK_K(34, 'g'), OSK_K(35, 'h'),
                                            OSK_K(36, 'j'), OSK_K(37, 'k'), OSK_K(38, 'l'), OSK_K(39, 0xf6), OSK_K(40, 0xe4), {0, 0}};
-// Norwegian and Danish (no, nb, dk): the a-ring after P, the o-stroke and ae after L and the apostrophe.
+// Norwegian (no, nb): the a-ring after P, the o-stroke and ae after L and the apostrophe.
 static const struct osk_pair osk_no_1[] = {OSK_K(30, 'a'), OSK_K(31, 's'), OSK_K(32, 'd'), OSK_K(33, 'f'), OSK_K(34, 'g'), OSK_K(35, 'h'),
                                            OSK_K(36, 'j'), OSK_K(37, 'k'), OSK_K(38, 'l'), OSK_K(39, 0xf8), OSK_K(40, 0xe6), {0, 0}};
+// Danish (dk): the same row with ae after L and the o-stroke on the apostrophe (keymap.c's compositor_dk).
+static const struct osk_pair osk_dk_1[] = {OSK_K(30, 'a'), OSK_K(31, 's'), OSK_K(32, 'd'), OSK_K(33, 'f'), OSK_K(34, 'g'), OSK_K(35, 'h'),
+                                           OSK_K(36, 'j'), OSK_K(37, 'k'), OSK_K(38, 'l'), OSK_K(39, 0xe6), OSK_K(40, 0xf8), {0, 0}};
 // Arabic (ar), Hebrew (il) and Persian (ir): the base letters of keymap.c's tables, on the keys of their place (the grave key is a letter
 // in Arabic, and the Hebrew and Persian rows end in punctuation that the layout puts there). A row of ten letters has Shift and Back.
 static const struct osk_pair osk_ar_0[] = {OSK_K(16, 0x636), OSK_K(17, 0x635), OSK_K(18, 0x62b), OSK_K(19, 0x642), OSK_K(20, 0x641),
@@ -201,7 +204,7 @@ static const struct osk_layout
     {OSK_LAYOUT('f', 'i'), {osk_se_0, osk_se_1, osk_qwerty_2}},
     {OSK_LAYOUT('n', 'o'), {osk_se_0, osk_no_1, osk_qwerty_2}},
     {OSK_LAYOUT('n', 'b'), {osk_se_0, osk_no_1, osk_qwerty_2}},
-    {OSK_LAYOUT('d', 'k'), {osk_se_0, osk_no_1, osk_qwerty_2}},
+    {OSK_LAYOUT('d', 'k'), {osk_se_0, osk_dk_1, osk_qwerty_2}},
     {OSK_LAYOUT('a', 'r'), {osk_ar_0, osk_ar_1, osk_ar_2}},
     {OSK_LAYOUT('i', 'l'), {osk_il_0, osk_il_1, osk_il_2}},
     {OSK_LAYOUT('i', 'r'), {osk_ir_0, osk_ir_1, osk_ir_2}},

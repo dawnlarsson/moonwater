@@ -6,6 +6,7 @@
           cc -O2 -Wall -Werror test/keymap_eval.c -o /tmp/mw_keymap_eval && /tmp/mw_keymap_eval
           cc -O2 -fsanitize=address,undefined -Wall -Werror test/keymap_eval.c -o /tmp/mw_keymap_eval_asan && /tmp/mw_keymap_eval_asan
 */
+#include <ctype.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,8 +15,23 @@
 #include <time.h>
 #include <unistd.h>
 
-#define COMPOSITOR_KEYMAP_EVAL_ASM_IMPLEMENTATION
-#include "../src/canvas/compositor/keymap_eval.asm.c"
+/* window.c's WINDOW_KEY_* flags, which keymap.c checks against the asm's KM_MOD_* values. keymap.c includes keymap_eval.asm.c itself,
+   and the table checks at the end of this file read the real layout tables from it. */
+enum { WINDOW_KEY_SHIFT = 2u, WINDOW_KEY_CONTROL = 4u, WINDOW_KEY_ALT = 8u, WINDOW_KEY_ALTGR = 64u, WINDOW_KEY_SUPER = 256u };
+/* keymap.c's wrappers over the asm are the compositor's; this file uses its tables and not every wrapper, so they are unused here. */
+#if defined(__clang__)
+# pragma clang diagnostic push
+# pragma clang diagnostic ignored "-Wunused-function"
+#elif defined(__GNUC__)
+# pragma GCC diagnostic push
+# pragma GCC diagnostic ignored "-Wunused-function"
+#endif
+#include "../src/canvas/compositor/keymap.c"
+#if defined(__clang__)
+# pragma clang diagnostic pop
+#elif defined(__GNUC__)
+# pragma GCC diagnostic pop
+#endif
 
 /* ── Real Moonwater keymap tables (exact copy from src/canvas/compositor/keymap.c) ── */
 
@@ -685,6 +701,267 @@ static void test_guard_pages(void)
         guarded_free(g_out);
 }
 
+/* ── 5b. Layout tables: the Keyboard setting's layouts against keymap.c and the on-screen keyboard (osk.c) ──
+   The tables are keymap.c's own. osk.c is a window of the kit and does not build here, so its layout rows are read from its source:
+   the osk_layouts table and each row array named by it. The Keyboard row's names are read from registry.c. */
+
+#define LT_NAMES_MOST 32
+#define LT_ROWS 3
+#define LT_KEYS_MOST 16
+
+struct lt_key { unsigned int code, ch; };
+struct lt_osk
+{
+        char name[3];
+        int count[LT_ROWS];
+        struct lt_key key[LT_ROWS][LT_KEYS_MOST];
+};
+
+static const char lt_empty[] = "";
+
+static char *lt_read(const char *rel)
+{
+        const char *self = __FILE__;
+        const char *slash = strrchr(self, '/');
+        char path[512];
+        FILE *f;
+        long size;
+        char *text;
+
+        snprintf(path, sizeof path, "%.*s../%s", slash ? (int)(slash - self + 1) : 0, self, rel);
+        f = fopen(path, "rb");
+        CHECK(f != NULL, "cannot open %s", path);
+        if (!f)
+                return (char *)lt_empty;
+        fseek(f, 0, SEEK_END);
+        size = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        text = malloc((size_t)size + 1);
+        CHECK(text && fread(text, 1, (size_t)size, f) == (size_t)size, "cannot read %s", path);
+        fclose(f);
+        if (!text)
+                return (char *)lt_empty;
+        text[size] = 0;
+        return text;
+}
+
+static int lt_has(char names[][3], int n, const char *s)
+{
+        for (int i = 0; i < n; i++)
+                if (names[i][0] == s[0] && names[i][1] == s[1])
+                        return 1;
+        return 0;
+}
+
+/* The two-letter layout names in the Keyboard row (its choice list and its help line): quoted words of exactly two lower-case letters. */
+static int lt_keyboard_names(const char *reg, char names[][3], int most)
+{
+        const char *row = strstr(reg, "\"Keyboard\", SETTINGS_CHOICE");
+        const char *end = row ? strstr(row, "\"},\n") : 0; /* the row's last field: {"keyboard"} is closed the same way, before it */
+        int n = 0;
+
+        if (!row || !end)
+                return 0;
+        for (const char *p = row; p < end;) {
+                const char *close;
+
+                if (*p++ != '"')
+                        continue;
+                close = strchr(p, '"');
+                if (!close)
+                        break;
+                /* A list is a quoted string of codes only: each word is two letters, or a bracketed one like the default "[us]". */
+                int list = 1, codes = 0;
+                for (const char *t = p; t < close && list;) {
+                        const char *e = t;
+
+                        while (e < close && *e != ' ')
+                                e++;
+                        if (e - t == 2 && islower((unsigned char)t[0]) && islower((unsigned char)t[1]))
+                                codes++;
+                        else if (!(e - t > 2 && t[0] == '[' && e[-1] == ']'))
+                                list = 0;
+                        t = e + 1;
+                }
+                for (const char *t = p; list && codes && t < close;) {
+                        const char *e = t;
+
+                        while (e < close && *e != ' ')
+                                e++;
+                        if (e - t == 2 && n < most && !lt_has(names, n, t)) {
+                                names[n][0] = t[0], names[n][1] = t[1], names[n][2] = 0;
+                                n++;
+                        }
+                        t = e + 1;
+                }
+                p = close + 1;
+        }
+        return n;
+}
+
+/* The rows of one osk.c row array (osk_pair NAME[] = {OSK_K(code, ch), ...}) into out->key[row]. */
+static void lt_osk_row(const char *src, const char *id, struct lt_osk *out, int row)
+{
+        char needle[96];
+        const char *s, *end;
+
+        snprintf(needle, sizeof needle, "osk_pair %s[] = {", id);
+        s = strstr(src, needle);
+        end = s ? strstr(s, "};") : 0;
+        CHECK(s && end, "osk.c has no row array %s", id);
+        if (!s || !end)
+                return;
+        s += strlen(needle);
+        while (out->count[row] < LT_KEYS_MOST && (s = strstr(s, "OSK_K(")) && s < end) {
+                unsigned int code = 0;
+                char chb[16] = {0};
+                unsigned int ch;
+
+                if (sscanf(s, "OSK_K(%u, %15[^)])", &code, chb) != 2)
+                        break;
+                if (chb[0] == '\'')
+                        ch = chb[1] == '\\' ? (unsigned char)chb[2] : (unsigned char)chb[1];
+                else
+                        ch = (unsigned int)strtoul(chb, 0, 0);
+                out->key[row][out->count[row]].code = code;
+                out->key[row][out->count[row]].ch = ch;
+                out->count[row]++;
+                s++;
+        }
+}
+
+/* The osk_layouts table: each OSK_LAYOUT('a', 'b') with its three row arrays. Returns the number of layouts. */
+static int lt_osk_read(const char *src, struct lt_osk *out, int most)
+{
+        const char *block = strstr(src, "osk_layouts[] = {");
+        const char *end = block ? strstr(block, "\n};") : 0;
+        int n = 0;
+
+        if (!block || !end)
+                return 0;
+        for (const char *p = block; n < most && (p = strstr(p, "OSK_LAYOUT('")) && p < end; p++) {
+                char a = 0, b = 0, ids[LT_ROWS][64];
+                const char *q;
+
+                if (sscanf(p, "OSK_LAYOUT('%c', '%c')", &a, &b) != 2)
+                        continue;
+                q = strchr(p, '{');
+                if (!q)
+                        break;
+                q++;
+                for (int r = 0; r < LT_ROWS; r++) {
+                        int k = 0;
+
+                        while (*q == ' ' || *q == ',')
+                                q++;
+                        while ((*q >= 'a' && *q <= 'z') || (*q >= '0' && *q <= '9') || *q == '_') {
+                                if (k < 63)
+                                        ids[r][k++] = *q;
+                                q++;
+                        }
+                        ids[r][k] = 0;
+                }
+                memset(&out[n], 0, sizeof out[n]);
+                out[n].name[0] = a, out[n].name[1] = b;
+                for (int r = 0; r < LT_ROWS; r++)
+                        lt_osk_row(src, ids[r], &out[n], r);
+                n++;
+        }
+        return n;
+}
+
+static int lt_osk_find(const struct lt_osk *osk, int n, const char *name)
+{
+        for (int i = 0; i < n; i++)
+                if (osk[i].name[0] == name[0] && osk[i].name[1] == name[1])
+                        return i;
+        return -1;
+}
+
+static void test_layout_tables(void)
+{
+        /* XKB's layouts (the reference): the Nordic letters are on the key after L (evdev 39) and the apostrophe (40). The Norwegian
+           layout has oslash on 39 and ae on 40; the Danish one (XKB's dk) has ae on 39 and oslash on 40. German and Finnish/Swedish
+           are included so the same rows are checked against a second source. */
+        static const struct { char layout[3]; unsigned int code, ch; const char *what; } expect[] = {
+            {"no", 39, 0xF8, "Norwegian oslash"}, {"no", 40, 0xE6, "Norwegian ae"},
+            {"dk", 39, 0xE6, "Danish ae"},        {"dk", 40, 0xF8, "Danish oslash"},
+            {"se", 39, 0xF6, "Swedish o-umlaut"}, {"se", 40, 0xE4, "Swedish a-umlaut"},
+            {"fi", 39, 0xF6, "Finnish o-umlaut"}, {"fi", 40, 0xE4, "Finnish a-umlaut"},
+            {"de", 21, 'z', "German z (QWERTZ)"}, {"de", 44, 'y', "German y"},
+            {"de", 39, 0xF6, "German o-umlaut"}, {"de", 40, 0xE4, "German a-umlaut"},
+            {"fr", 16, 'a', "French a (AZERTY)"}, {"fr", 17, 'z', "French z"},
+            {"fr", 39, 'm', "French m"},
+        };
+        char names[LT_NAMES_MOST][3];
+        struct lt_osk osk[LT_NAMES_MOST];
+        const char *reg = lt_read("src/sh/registry.c"), *src = lt_read("src/canvas/ui/osk.c");
+        int nn = lt_keyboard_names(reg, names, LT_NAMES_MOST), no = lt_osk_read(src, osk, LT_NAMES_MOST);
+        int nlayouts = (int)(sizeof(compositor_layouts) / sizeof(compositor_layouts[0]));
+        static char xkb[65536];
+
+        CHECK(nn > 0, "the Keyboard row names no layouts");
+        CHECK(no > 0, "osk.c names no layouts");
+        for (int i = 0; i < nn; i++) {
+                CHECK(compositor_layout_index(names[i]) >= 0, "Keyboard names %s: no keymap table", names[i]);
+                CHECK(lt_osk_find(osk, no, names[i]) >= 0, "Keyboard names %s: no OSK rows", names[i]);
+                if (compositor_layout_index(names[i]) >= 0)
+                        CHECK(compositor_keymap_xkb_build((unsigned int)compositor_layout_index(names[i]), xkb, sizeof xkb) > 0,
+                              "Keyboard names %s: no XKB keymap builds", names[i]);
+        }
+
+        /* No two patches of one keymap table name the same evdev code. */
+        for (int at = 0; at < nlayouts; at++)
+                for (unsigned int i = 0; i < compositor_layouts[at].count; i++)
+                        for (unsigned int j = i + 1; j < compositor_layouts[at].count; j++)
+                                CHECK(compositor_layouts[at].patch[i].code != compositor_layouts[at].patch[j].code,
+                                      "keymap %s: evdev code %u is patched twice", compositor_layouts[at].name, compositor_layouts[at].patch[i].code);
+
+        for (int i = 0; i < no; i++) {
+                int at = compositor_layout_index(osk[i].name);
+                struct compositor_keymap map = {0};
+
+                CHECK(at >= 0, "OSK rows for %s: no keymap table", osk[i].name);
+                if (at < 0)
+                        continue;
+                map.layout = (unsigned char)at;
+                /* No two keys of one OSK layout share an evdev code, and each key types its letter at the plain level. */
+                for (int r = 0; r < LT_ROWS; r++)
+                        for (int k = 0; k < osk[i].count[r]; k++) {
+                                struct lt_key key = osk[i].key[r][k];
+
+                                CHECK(key.code < 128, "OSK %s: key code %u is out of the table", osk[i].name, key.code);
+                                for (int r2 = 0; r2 < LT_ROWS; r2++)
+                                        for (int k2 = 0; k2 < osk[i].count[r2]; k2++) {
+                                                int same = r2 == r && k2 == k;
+
+                                                CHECK(same || osk[i].key[r2][k2].code != key.code, "OSK %s: evdev code %u is on two keys",
+                                                      osk[i].name, key.code);
+                                        }
+                                {
+                                        unsigned int got = compositor_keymap_character(&map, key.code, 0);
+
+                                        CHECK(got == key.ch, "OSK %s: evdev %u shows 0x%x, but the layout types 0x%x there",
+                                              osk[i].name, key.code, key.ch, got);
+                                }
+                        }
+        }
+
+        for (size_t i = 0; i < sizeof(expect) / sizeof(expect[0]); i++) {
+                int at = compositor_layout_index(expect[i].layout);
+                struct compositor_keymap map = {0};
+                unsigned int got;
+
+                CHECK(at >= 0, "%s: no keymap table", expect[i].layout);
+                if (at < 0)
+                        continue;
+                map.layout = (unsigned char)at;
+                got = compositor_keymap_character(&map, expect[i].code, 0);
+                CHECK(got == expect[i].ch, "%s: evdev %u types 0x%x, want 0x%x (%s)", expect[i].layout, expect[i].code, got, expect[i].ch,
+                      expect[i].what);
+        }
+}
+
 /* ── 6. Throughput benchmark (ns/op ASM vs -O2 C reference) ── */
 
 static void bench(void)
@@ -789,6 +1066,7 @@ int main(void)
         test_events_deterministic();
         test_fuzz();
         test_guard_pages();
+        test_layout_tables();
 
         if (failures) {
                 fprintf(stderr, "FAILED: %d errors\n", failures);
