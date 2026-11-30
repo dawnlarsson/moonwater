@@ -45,6 +45,7 @@
 # machine-made 2026-11-30 (Waterlink's pairing pop-ups), not yet read by a person: settings_link_cancel settings_link_close settings_link_code_field settings_link_code_rule settings_link_connect settings_link_connect_keys settings_link_name_field settings_link_name_rule
 # machine-made 2026-11-30 (the timed switches of Settings, each now a switch and its number), not yet read by a person: =Slow keys =Slow keys delay (ms, or default) =Bounce keys =Bounce keys delay (ms, or default) =Dwell click =Dwell click delay (ms, or default) =Key repeat =Key repeat rate (per second, or default) =Taskbar moon spin =Taskbar moon turn time (seconds a turn, or default) =Charge limit =Charge limit level (percent, or default) =Time limit =Time limit duration (minutes, or default) =A held key types again and again =How many times a second a held key repeats
 # machine-made 2026-11-25 (the glass terminal), not yet read by a person: =Glass terminal
+# machine-made 2026-11-30 (the unit words of the sliders and of a field's number, the words a verb says as a value (any, ready), the Desktop jingles label and Wi-Fi's note when it is switched off), not yet read by a person: =Desktop jingles =any =lines =minutes =ms =pixels =px =ready =seconds =wifi: switched off (moonwater wifi on)
 @language fa
 @name فارسی
 @translated machine
@@ -724,6 +725,7 @@ wallpaper_unsynced	da83	تصاویر زمینه برگزیده دریافت نش
 =Cursor style	ad1e	سبک نشانگر
 =Date format	7a44	قالب تاریخ
 =Default servers (or reset)	3873	سرورهای پیش‌فرض (یا reset)
+=Desktop jingles	279d	صداهای رومیزی
 =Devices	f320	دستگاه‌ها
 =Discover now	398a	اکنون کشف کن
 =Discovery	2db5	کشف
@@ -940,6 +942,7 @@ wallpaper_unsynced	da83	تصاویر زمینه برگزیده دریافت نش
 =allow	a832	اجازه
 =always	afe4	همیشه
 =amber	bec0	کهربایی
+=any	f04d	همه
 =auto	a396	خودکار
 =balanced	b71d	متعادل
 =before	ff3e	پیش
@@ -975,14 +978,17 @@ wallpaper_unsynced	da83	تصاویر زمینه برگزیده دریافت نش
 =left	ec70	چپ
 =light	1e2f	روشن
 =light-grey	ed41	خاکستری روشن
+=lines	263c	خط
 =lock	7842	قفل
 =low	6a81	کم
 =mdy	3697	mdy
 =midnight-blue	4008	آبی نیمه‌شب
+=minutes	c5ee	دقیقه
 =modem	67ed	مودم
 =moon	ae40	ماه
 =moon-tasks-tray	6c42	ماه-وظیفه‌ها-سینی
 =moon-tray-tasks	c2c4	ماه-سینی-وظیفه‌ها
+=ms	0e51	ms
 =network	86c5	شبکه
 =none	afdb	هیچ‌کدام
 =normal	9c52	عادی
@@ -992,13 +998,17 @@ wallpaper_unsynced	da83	تصاویر زمینه برگزیده دریافت نش
 =per second	4f98	در ثانیه
 =percent	fa5a	درصد
 =performance	8ca5	عملکرد
+=pixels	692c	پیکسل
 =plum	b06b	آلویی
 =powersave	2283	صرفه‌جویی در انرژی
 =primary	5fd9	اصلی
+=px	66b5	px
+=ready	c0f4	آماده
 =realistic	b65f	واقعی
 =reduced	5839	کاهش‌یافته
 =right	2de5	راست
 =rose	1806	گلی
+=seconds	cdea	ثانیه
 =separate	bb18	جدا
 =settings preferences options	8c78	تنظیمات ترجیحات گزینه‌ها
 =slate	deee	سربی
@@ -1021,6 +1031,7 @@ wallpaper_unsynced	da83	تصاویر زمینه برگزیده دریافت نش
 =volume	698f	صدا
 =white	0766	سفید
 =wifi	6448	Wi-Fi
+=wifi: switched off (moonwater wifi on)	f30f	Wi-Fi: خاموش است، برای روشن کردن: moonwater wifi on
 =windows	26ea	پنجره‌ها
 =wired	bfb4	سیمی
 =ymd	faad	ymd

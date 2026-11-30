@@ -44,6 +44,7 @@
 # machine-made 2026-11-30 (Waterlink's pairing pop-ups), not yet read by a person: settings_link_cancel settings_link_close settings_link_code_field settings_link_code_rule settings_link_connect settings_link_connect_keys settings_link_name_field settings_link_name_rule
 # machine-made 2026-11-30 (the timed switches of Settings, each now a switch and its number), not yet read by a person: =Slow keys =Slow keys delay (ms, or default) =Bounce keys =Bounce keys delay (ms, or default) =Dwell click =Dwell click delay (ms, or default) =Key repeat =Key repeat rate (per second, or default) =Taskbar moon spin =Taskbar moon turn time (seconds a turn, or default) =Charge limit =Charge limit level (percent, or default) =Time limit =Time limit duration (minutes, or default) =A held key types again and again =How many times a second a held key repeats
 # machine-made 2026-11-25 (the glass terminal), not yet read by a person: =Glass terminal
+# machine-made 2026-11-30 (the unit words of the sliders and of a field's number, the words a verb says as a value (any, ready), the Desktop jingles label and Wi-Fi's note when it is switched off), not yet read by a person: =Desktop jingles =any =lines =minutes =ms =pixels =px =ready =seconds =wifi: switched off (moonwater wifi on)
 @language fr
 @name Français
 @translated machine
@@ -723,6 +724,7 @@ wallpaper_unsynced	da83	Impossible de récupérer les fonds d'écran choisis
 =Cursor style	ad1e	Style du pointeur
 =Date format	7a44	Format de la date
 =Default servers (or reset)	3873	Serveurs par défaut (ou reset)
+=Desktop jingles	279d	Sons du bureau
 =Devices	f320	Périphériques
 =Discover now	398a	Découvrir maintenant
 =Discovery	2db5	Découverte
@@ -939,6 +941,7 @@ wallpaper_unsynced	da83	Impossible de récupérer les fonds d'écran choisis
 =allow	a832	autoriser
 =always	afe4	toujours
 =amber	bec0	ambre
+=any	f04d	toutes
 =auto	a396	automatique
 =balanced	b71d	équilibré
 =before	ff3e	avant
@@ -974,14 +977,17 @@ wallpaper_unsynced	da83	Impossible de récupérer les fonds d'écran choisis
 =left	ec70	à gauche
 =light	1e2f	clair
 =light-grey	ed41	gris clair
+=lines	263c	lignes
 =lock	7842	verrouiller
 =low	6a81	faible
 =mdy	3697	mdy
 =midnight-blue	4008	bleu nuit
+=minutes	c5ee	minutes
 =modem	67ed	modem
 =moon	ae40	lune
 =moon-tasks-tray	6c42	lune-tâches-zone
 =moon-tray-tasks	c2c4	lune-zone-tâches
+=ms	0e51	ms
 =network	86c5	réseau
 =none	afdb	Aucune
 =normal	9c52	normal
@@ -991,13 +997,17 @@ wallpaper_unsynced	da83	Impossible de récupérer les fonds d'écran choisis
 =per second	4f98	par seconde
 =percent	fa5a	pourcentage
 =performance	8ca5	performance
+=pixels	692c	pixels
 =plum	b06b	prune
 =powersave	2283	économie d'énergie
 =primary	5fd9	principal
+=px	66b5	px
+=ready	c0f4	prêt
 =realistic	b65f	réaliste
 =reduced	5839	réduite
 =right	2de5	à droite
 =rose	1806	rose
+=seconds	cdea	secondes
 =separate	bb18	séparées
 =settings preferences options	8c78	paramètres réglages préférences options
 =slate	deee	ardoise
@@ -1020,6 +1030,7 @@ wallpaper_unsynced	da83	Impossible de récupérer les fonds d'écran choisis
 =volume	698f	volume
 =white	0766	blanc
 =wifi	6448	Wi-Fi
+=wifi: switched off (moonwater wifi on)	f30f	Wi-Fi : désactivé (moonwater wifi on)
 =windows	26ea	fenêtres
 =wired	bfb4	filaire
 =ymd	faad	ymd

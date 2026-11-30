@@ -44,6 +44,7 @@
 # machine-made 2026-11-30 (Waterlink's pairing pop-ups), not yet read by a person: settings_link_cancel settings_link_close settings_link_code_field settings_link_code_rule settings_link_connect settings_link_connect_keys settings_link_name_field settings_link_name_rule
 # machine-made 2026-11-30 (the timed switches of Settings, each now a switch and its number), not yet read by a person: =Slow keys =Slow keys delay (ms, or default) =Bounce keys =Bounce keys delay (ms, or default) =Dwell click =Dwell click delay (ms, or default) =Key repeat =Key repeat rate (per second, or default) =Taskbar moon spin =Taskbar moon turn time (seconds a turn, or default) =Charge limit =Charge limit level (percent, or default) =Time limit =Time limit duration (minutes, or default) =A held key types again and again =How many times a second a held key repeats
 # machine-made 2026-11-25 (the glass terminal), not yet read by a person: =Glass terminal
+# machine-made 2026-11-30 (the unit words of the sliders and of a field's number, the words a verb says as a value (any, ready), the Desktop jingles label and Wi-Fi's note when it is switched off), not yet read by a person: =Desktop jingles =any =lines =minutes =ms =pixels =px =ready =seconds =wifi: switched off (moonwater wifi on)
 @language de
 @name Deutsch
 @translated machine
@@ -723,6 +724,7 @@ wallpaper_unsynced	da83	Die ausgewählten Hintergründe konnten nicht geladen we
 =Cursor style	ad1e	Stil des Mauszeigers
 =Date format	7a44	Datumsformat
 =Default servers (or reset)	3873	Standardserver (oder reset)
+=Desktop jingles	279d	Desktop-Klänge
 =Devices	f320	Geräte
 =Discover now	398a	Jetzt erkennen
 =Discovery	2db5	Erkennung
@@ -939,6 +941,7 @@ wallpaper_unsynced	da83	Die ausgewählten Hintergründe konnten nicht geladen we
 =allow	a832	Erlauben
 =always	afe4	Immer
 =amber	bec0	Bernstein
+=any	f04d	Alle
 =auto	a396	Automatisch
 =balanced	b71d	Ausgewogen
 =before	ff3e	davor
@@ -974,14 +977,17 @@ wallpaper_unsynced	da83	Die ausgewählten Hintergründe konnten nicht geladen we
 =left	ec70	Links
 =light	1e2f	Hell
 =light-grey	ed41	Hellgrau
+=lines	263c	Zeilen
 =lock	7842	Sperren
 =low	6a81	Niedrig
 =mdy	3697	mdy
 =midnight-blue	4008	Mitternachtsblau
+=minutes	c5ee	Minuten
 =modem	67ed	Modem
 =moon	ae40	Mond
 =moon-tasks-tray	6c42	Mond-Aufgaben-Infobereich
 =moon-tray-tasks	c2c4	Mond-Infobereich-Aufgaben
+=ms	0e51	ms
 =network	86c5	Netzwerk
 =none	afdb	Keine
 =normal	9c52	Normal
@@ -991,13 +997,17 @@ wallpaper_unsynced	da83	Die ausgewählten Hintergründe konnten nicht geladen we
 =per second	4f98	pro Sekunde
 =percent	fa5a	Prozent
 =performance	8ca5	Leistung
+=pixels	692c	Pixel
 =plum	b06b	Pflaume
 =powersave	2283	Energiesparen
 =primary	5fd9	Primär
+=px	66b5	px
+=ready	c0f4	Bereit
 =realistic	b65f	realistisch
 =reduced	5839	Reduziert
 =right	2de5	Rechts
 =rose	1806	Rosé
+=seconds	cdea	Sekunden
 =separate	bb18	getrennt
 =settings preferences options	8c78	einstellungen optionen präferenzen
 =slate	deee	Schiefer
@@ -1020,6 +1030,7 @@ wallpaper_unsynced	da83	Die ausgewählten Hintergründe konnten nicht geladen we
 =volume	698f	Lautstärke
 =white	0766	Weiß
 =wifi	6448	WLAN
+=wifi: switched off (moonwater wifi on)	f30f	WLAN: ausgeschaltet (moonwater wifi on)
 =windows	26ea	Fenster
 =wired	bfb4	Kabelgebunden
 =ymd	faad	ymd

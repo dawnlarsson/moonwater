@@ -44,6 +44,7 @@
 # machine-made 2026-11-30 (Waterlink's pairing pop-ups), not yet read by a person: settings_link_cancel settings_link_close settings_link_code_field settings_link_code_rule settings_link_connect settings_link_connect_keys settings_link_name_field settings_link_name_rule
 # machine-made 2026-11-30 (the timed switches of Settings, each now a switch and its number), not yet read by a person: =Slow keys =Slow keys delay (ms, or default) =Bounce keys =Bounce keys delay (ms, or default) =Dwell click =Dwell click delay (ms, or default) =Key repeat =Key repeat rate (per second, or default) =Taskbar moon spin =Taskbar moon turn time (seconds a turn, or default) =Charge limit =Charge limit level (percent, or default) =Time limit =Time limit duration (minutes, or default) =A held key types again and again =How many times a second a held key repeats
 # machine-made 2026-11-25 (the glass terminal), not yet read by a person: =Glass terminal
+# machine-made 2026-11-30 (the unit words of the sliders and of a field's number, the words a verb says as a value (any, ready), the Desktop jingles label and Wi-Fi's note when it is switched off), not yet read by a person: =Desktop jingles =any =lines =minutes =ms =pixels =px =ready =seconds =wifi: switched off (moonwater wifi on)
 @language it
 @name Italiano
 @translated machine
@@ -723,6 +724,7 @@ wallpaper_unsynced	da83	Impossibile scaricare gli sfondi selezionati
 =Cursor style	ad1e	Stile del puntatore
 =Date format	7a44	Formato della data
 =Default servers (or reset)	3873	Server predefiniti (o reset)
+=Desktop jingles	279d	Suoni del desktop
 =Devices	f320	Dispositivi
 =Discover now	398a	Rileva ora
 =Discovery	2db5	Rilevamento
@@ -939,6 +941,7 @@ wallpaper_unsynced	da83	Impossibile scaricare gli sfondi selezionati
 =allow	a832	consenti
 =always	afe4	sempre
 =amber	bec0	ambra
+=any	f04d	tutti
 =auto	a396	automatico
 =balanced	b71d	bilanciato
 =before	ff3e	prima
@@ -974,14 +977,17 @@ wallpaper_unsynced	da83	Impossibile scaricare gli sfondi selezionati
 =left	ec70	a sinistra
 =light	1e2f	chiaro
 =light-grey	ed41	grigio chiaro
+=lines	263c	righe
 =lock	7842	blocca
 =low	6a81	basso
 =mdy	3697	mdy
 =midnight-blue	4008	blu notte
+=minutes	c5ee	minuti
 =modem	67ed	modem
 =moon	ae40	luna
 =moon-tasks-tray	6c42	luna-attività-area
 =moon-tray-tasks	c2c4	luna-area-attività
+=ms	0e51	ms
 =network	86c5	rete
 =none	afdb	Nessuna
 =normal	9c52	normale
@@ -991,13 +997,17 @@ wallpaper_unsynced	da83	Impossibile scaricare gli sfondi selezionati
 =per second	4f98	al secondo
 =percent	fa5a	percentuale
 =performance	8ca5	prestazioni
+=pixels	692c	pixel
 =plum	b06b	prugna
 =powersave	2283	risparmio energetico
 =primary	5fd9	principale
+=px	66b5	px
+=ready	c0f4	pronto
 =realistic	b65f	realistico
 =reduced	5839	ridotto
 =right	2de5	a destra
 =rose	1806	rosa
+=seconds	cdea	secondi
 =separate	bb18	separate
 =settings preferences options	8c78	impostazioni preferenze opzioni
 =slate	deee	ardesia
@@ -1020,6 +1030,7 @@ wallpaper_unsynced	da83	Impossibile scaricare gli sfondi selezionati
 =volume	698f	volume
 =white	0766	bianco
 =wifi	6448	Wi-Fi
+=wifi: switched off (moonwater wifi on)	f30f	Wi-Fi: spento (moonwater wifi on)
 =windows	26ea	finestre
 =wired	bfb4	cablata
 =ymd	faad	ymd

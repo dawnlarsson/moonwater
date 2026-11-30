@@ -4581,7 +4581,7 @@ static positive check_hits(const char address_to text, positive size, const char
         is a file with the same ids and the same keyed texts as English, no more and no fewer, each line stamped with the
         English it was made from (an English edit makes it old), its placeholders and braces the English's one for one, its
         mnemonics before an ASCII letter and none twice in a menu, and every letter of it a glyph the faces have. The keyed
-        texts are the Settings window's: every group, label and choice word of registry.c, which stay English as the keys
+        texts are the Settings window's: every group, label, unit and choice word of registry.c, which stay English as the keys
         code compares and are shown through language_of. Code is held to the table too: every id is used, no lookup is
         compared as a key, and in a file that is converted no English literal is left that is not a key, a path, a log line
         or assembly (languages/keep lists the few that are none of those, one `file TAB literal` a line). The kit is one file
@@ -4901,6 +4901,8 @@ static fn language_files_check(const font_face address_to regular, const font_fa
                 missing_keys += lcheck_keyed_missing(row->label, row->label ? string_length((string_address)row->label) : 0);
                 missing_keys += lcheck_keyed_missing(row->part, row->part ? string_length((string_address)row->part) : 0);
                 missing_keys += lcheck_keyed_missing(row->about, row->about ? string_length((string_address)row->about) : 0);
+                // A number's unit is said after it in the language (a slider's words, a field's value), so each has its keyed line too.
+                missing_keys += lcheck_keyed_missing(row->unit, row->unit ? string_length((string_address)row->unit) : 0);
                 while (words && *words)
                 {
                         positive length = (positive)(string_first_of_or_end((string_address)words, ' ') - (string_address)words);
@@ -5045,7 +5047,7 @@ static fn language_files_check(const font_face address_to regular, const font_fa
         if (missing_keys + order + absent + bad_header + bad_text + bad_stamp + bad_ids + bad_keys + bad_specs + bad_menus + bad_glyphs)
                 string_format(log, "  languages: keys %p, order %p, absent %p, header %p, text %p, stamp %p, ids %p, lines %p, placeholders %p, mnemonics %p, glyphs %p\n",
                               missing_keys, order, absent, bad_header, bad_text, bad_stamp, bad_ids, bad_keys, bad_specs, bad_menus, bad_glyphs);
-        check("languages: every group, part, label, description and choice word of the registry has its keyed line in English", !missing_keys);
+        check("languages: every group, part, label, description, unit and choice word of the registry has its keyed line in English", !missing_keys);
         check("languages: the words the tabs of the theme and the motion show are single words in every language", !tab_words);
         check("languages: no text of English or of a translation has two blanks in a row", !doubled);
         check("languages: the Language row offers the table of names' codes in its order, and each is a file", !order && !absent);
@@ -6470,6 +6472,36 @@ static fn settings_words_check(void)
                   !string_compare_max((string_address)settings_tab_words(theme), (string_address) "Hell Dunkel Automatisch", 24));
         check("settings words: the filter finds the Keyboard row by its group's word in German and by the English one",
               settings_matches_word(keyboard, "eingabe", 7) && settings_matches_word(keyboard, "input", 5) && !settings_matches_word(keyboard, "xyzzy", 5));
+        /*
+                What a number says after it (its unit) and the words a verb says as a value (default, any, ready) are shown in the language, and a
+                name or a number that is none of those is shown as it is: a field's value in English is the verb's, and in German the unit is
+                German (a slider's words are language_of(unit), a field's number is followed by the same), and so are default, any and ready.
+        */
+        {
+                int keepalive = lcheck_row("Keepalive (seconds, or default)"), device = lcheck_row("Output device (name, or default)"),
+                    listen = lcheck_row("Listen address (any for every address)"), modem = lcheck_row("Audio modem"),
+                    lines = lcheck_row("Terminal lines per wheel notch");
+                positive english = 0, german = 0;
+                b32 found = keepalive >= 0 && device >= 0 && listen >= 0 && modem >= 0 && lines >= 0;
+
+                if (found)
+                {
+                        language_take(0);
+                        english += string_equals((string_address)settings_number_shown(keepalive, "30"), (string_address) "30 seconds");
+                        english += string_equals((string_address)settings_number_shown(device, "default"), (string_address) "default");
+                        english += string_equals((string_address)settings_number_shown(listen, "any"), (string_address) "any");
+                        english += string_equals((string_address)settings_number_shown(modem, "ready"), (string_address) "ready");
+                        language_take('d' | 'e' << 8);
+                        german += string_equals((string_address)settings_number_shown(keepalive, "30"), (string_address) "30 Sekunden");
+                        german += string_equals((string_address)settings_number_shown(device, "default"), (string_address) "Standard");
+                        german += string_equals((string_address)settings_number_shown(device, "Speakers"), (string_address) "Speakers");
+                        german += string_equals((string_address)settings_number_shown(listen, "any"), (string_address) "Alle");
+                        german += string_equals((string_address)settings_number_shown(modem, "ready"), (string_address) "Bereit");
+                        german += string_equals((string_address)language_of(settings_rows[lines].unit), (string_address) "Zeilen");
+                }
+                check("settings words: a field's number is followed by its unit in the language and default, any and ready are shown in it, in German and in English",
+                      found && english == 4 && german == 6);
+        }
         language_take(0);
         check("settings words: back in English the German is gone from the filter and the labels", !settings_matches_word(keyboard, "eingabe", 7) &&
                                                                                                       settings_label_shown(language_row) == settings_rows[language_row].label);
