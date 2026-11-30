@@ -449,13 +449,14 @@ static p8 link_tcp_send(struct link_tcp address_to c, p8 address_to datagram,
 }
 
 /*      How many whole datagrams a place's connection has room for, ~0 for a
-        place with none: a session fills no more than this. */
+        place with none: a session fills no more than this. A place of
+        Bluetooth's with none has no room: nothing goes there but on one. */
 static positive link_tcp_room(p8 address_to address, p16 port)
 {
         struct link_tcp address_to c = link_tcp_for(address, port);
 
         if (!c)
-                return ~(positive)0;
+                return link_bluetooth_place(address) ? 0 : ~(positive)0;
         return (LINK_TCP_OUT - c->out_used) / (2 + WATERLINK_DATAGRAM);
 }
 
@@ -490,7 +491,8 @@ static struct link_tcp address_to link_tcp_dial(p8 address_to address, p16 port,
 
         if (c)
                 return c;
-        if (!link_tcp_slot() || !link_address_unicast(address))
+        //      A place of Bluetooth's is dialled over RFCOMM or not at all (bluetooth.c).
+        if (!link_tcp_slot() || !link_address_unicast(address) || link_bluetooth_place(address))
                 return null;
         memory_copy(there, address, 16);
         proxied = link_proxy_for(address, there, address_of there_port);
@@ -806,6 +808,8 @@ static string_address link_tcp_carrier_word(p8 address_to address, p16 port)
 
         if (link_modem_carrying())
                 return (string_address) "modem";
+        if (link_bluetooth_place(address))
+                return (string_address) "bluetooth";
         if (!c)
                 return (string_address) "udp";
         return c->proxied ? (string_address) "tcp, through the proxy" : (string_address) "tcp";
