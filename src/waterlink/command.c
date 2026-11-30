@@ -1756,7 +1756,9 @@ static struct link_group_record address_to link_group_append(
         boots, install and wipe; the secret itself is never kept, only what
         PBKDF2 makes of it. Without one, the group already joined is joined
         again, or a new group gets a secret of 160 random bits, printed once
-        for the other machines.
+        for the other machines. A secret that derives another key than the
+        group has here is a change of its key, asked twice at the terminal
+        first (link_key_gate_check above), and refused where there is none.
         Members get the grants named here, and none when none are. A grant
         the group stops giving is taken from the machines it paired, at
         once: what a member got from the group it does not keep after the
@@ -1774,6 +1776,351 @@ static struct link_group_record address_to link_group_named(
 static fn link_group_fingerprint_say(string_address namespace, const p8 address_to key);
 static fn link_group_replaced_say(string_address namespace, const p8 address_to key,
                                   string_address was);
+
+/*
+        A GROUP'S KEY CHANGED BY HAND
+
+        A key given for a group this machine is in already (link group add,
+        or link group NAME SECRET), and another key than the one it has, is a
+        change of the group's key: the machines that have the old key stop
+        seeing this one, the group's grants are kept for the new key alone,
+        and the old key is gone from here, so nothing this command does
+        brings it back. On 2026-11-30 a Mac's group took a stick's key that
+        way with one line said after it, and the old key's machines fell
+        silent. So a change is asked first: a banner of !, then `join anyway`
+        typed twice at the controlling terminal (/dev/tty: standard input may
+        be the key), both within LINK_KEY_GATE_SECONDS of the banner by the
+        boot clock, which no change of the wall clock stretches. Anything else
+        typed, an empty line, the end of input, the time run out, a terminal
+        this command is not in the foreground of, or none at all, refuses and
+        changes nothing, with the banner said to standard error when there is
+        no terminal to ask at: a script never changes a key, and one that
+        meets a change (build.sh adds a key only for a group it has just made)
+        fails loudly. The same key again, and a group this machine is not in,
+        are no change and are not asked. What was asked about is held against
+        the groups file again under the peers lock, so a key that changed
+        while the person read the banner is not replaced unseen.
+
+        link_key_gate_step is the asking with no terminal in it, which
+        test/link_key_gate.c drives; link_key_gate_ask is the terminal's half.
+*/
+#define LINK_KEY_GATE_SECONDS 120
+#define LINK_KEY_GATE_PHRASE "join anyway"
+#define LINK_KEY_GATE_LINE 64
+#if defined(MACOS)
+#define LINK_TERMINAL_GROUP 0x40047477u // TIOCGPGRP, _IOR('t', 119, int)
+#else
+#define LINK_TERMINAL_GROUP 0x540Fu // TIOCGPGRP
+#endif
+
+enum
+{
+        LINK_KEY_GATE_NONE,      // nothing asked, or the asking ended refused
+        LINK_KEY_GATE_FIRST,     // the banner said, the first answer awaited
+        LINK_KEY_GATE_SECOND,    // the first answer right, the second awaited
+        LINK_KEY_GATE_CONFIRMED, // both right and in time: the key may change
+};
+
+typedef struct
+{
+        p8 state;
+        p64 until; // the boot second the asking is void at
+} link_key_gate;
+
+//      Whether a key given for a group is a change of its key: the group is
+//      here (had is the key it has, null when it is not) and the two keys'
+//      fingerprints, or the two keys, are not one.
+static p8 link_key_gate_needed(const p8 address_to had, const p8 address_to key)
+{
+        p8 was[WATERLINK_GROUP_FINGERPRINT_TEXT];
+        p8 now[WATERLINK_GROUP_FINGERPRINT_TEXT];
+
+        if (!had)
+                return false;
+        waterlink_group_fingerprint(had, was);
+        waterlink_group_fingerprint(key, now);
+        return !string_equals((string_address)was, (string_address)now) ||
+               !crypto_same(had, key, 32);
+}
+
+//      The banner said at now: the first answer is awaited, for seconds.
+static fn link_key_gate_open(link_key_gate address_to gate, p64 now, p64 seconds)
+{
+        gate->state = LINK_KEY_GATE_FIRST;
+        gate->until = now + seconds;
+}
+
+/*      One answer: typed is the line (null for the end of input, an error or
+        no terminal) and now the boot second it came. The gate's next state,
+        and true when it is CONFIRMED, the one state the key changes in. A
+        wrong answer at either step, an empty line, no answer and one that
+        came at or after until all end the asking at NONE; from NONE and
+        CONFIRMED nothing moves, and only a new banner asks again. */
+static p8 link_key_gate_step(link_key_gate address_to gate, string_address typed, p64 now)
+{
+        if (gate->state != LINK_KEY_GATE_FIRST && gate->state != LINK_KEY_GATE_SECOND)
+                return gate->state == LINK_KEY_GATE_CONFIRMED;
+        if (!typed || now >= gate->until || !string_equals(typed, LINK_KEY_GATE_PHRASE))
+        {
+                gate->state = LINK_KEY_GATE_NONE;
+                return false;
+        }
+        gate->state = gate->state == LINK_KEY_GATE_FIRST ? LINK_KEY_GATE_SECOND
+                                                         : LINK_KEY_GATE_CONFIRMED;
+        return gate->state == LINK_KEY_GATE_CONFIRMED;
+}
+
+/*      The time to answer in: LINK_KEY_GATE_SECONDS, or less when the
+        environment says so, which is how test/link_key_gate.py sees it run
+        out. A longer one is never taken. */
+static p64 link_key_gate_seconds(void)
+{
+        bipolar seconds = link_decimal(
+            file_environment((string_address) "WATERLINK_KEY_GATE_SECONDS"));
+
+        return seconds > 0 && seconds < LINK_KEY_GATE_SECONDS ? (p64)seconds
+                                                              : LINK_KEY_GATE_SECONDS;
+}
+
+static bipolar link_key_gate_tty = -1;
+
+//      To the terminal asked at, as a writer: a zero length is a string to its end.
+static fn link_key_gate_write(address_any data, positive length)
+{
+        if (link_key_gate_tty >= 0)
+                (void)system_write_all((positive)link_key_gate_tty, data,
+                                       length ? length : string_length((string_address)data));
+}
+
+//      The banner, to a writer: the terminal, or standard error with no terminal.
+static fn link_key_gate_banner(writer write, string_address namespace,
+                               string_address was, string_address now)
+{
+        static const char bar[] = "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
+                                  "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n";
+
+        string_format(write, "\n%s%s", (string_address)bar, (string_address)bar);
+        string_format(write, "!!\n!!  WARNING: THE KEY OF GROUP %s IS CHANGING\n!!\n", namespace);
+        string_format(write, "!!  the key this machine has now:  fingerprint %s\n"
+                             "!!  the key given here:            fingerprint %s\n!!\n",
+                      was, now);
+        string_format(write, "!!  IF IT CHANGES:\n"
+                             "!!  - MACHINES THAT HAVE THE OLD KEY (%s) STOP SEEING THIS\n"
+                             "!!    MACHINE in group %s, and it stops seeing them\n"
+                             "!!  - THE GROUP'S GRANTS ARE KEPT ONLY FOR THE NEW KEY (%s)\n"
+                             "!!  - NOTHING CAN BE UNDONE BY THIS COMMAND: the old key is\n"
+                             "!!    not kept here, and only a copy of it, added again, and\n"
+                             "!!    confirmed again, brings it back\n!!\n",
+                      was, namespace, now);
+        string_format(write, "!!  Compare the fingerprint on the group's other machines first\n"
+                             "!!  (moonwater link there says each group's).\n!!\n");
+        string_format(write, "%s%s\n", (string_address)bar, (string_address)bar);
+}
+
+//      Whether this command's process group is the terminal's foreground
+//      one: a person typing there is typing to it.
+static p8 link_key_gate_foreground(bipolar tty)
+{
+        b32 group = -1;
+
+        return system_control(tty, LINK_TERMINAL_GROUP, address_of group) >= 0 &&
+               group > 0 && (bipolar)group == system_call_1(syscall(getpgid), 0);
+}
+
+#if defined(MACOS)
+/*      Darwin's poll takes no device ("does not support devices", its man
+        page says): /dev/tty came back ready at once and the read after it
+        waited past the time with no end. select takes one, by its libSystem
+        symbol as lib.util.c binds poll's; its sets are 32 words of bits
+        (FD_SETSIZE 1024) and its limit Darwin's timeval. */
+extern b32 link_key_gate_select(b32 count, address_any read, address_any write,
+                                address_any error, address_any limit) __asm__("_select");
+#endif
+
+//      Whether the terminal has something to read within nanoseconds: the
+//      count ready, or the negative errno.
+static bipolar link_key_gate_wait(bipolar tty, p64 nanoseconds)
+{
+#if defined(MACOS)
+        p32 set[32];
+        struct
+        {
+                b64 seconds;
+                b32 microseconds;
+                b32 unused;
+        } limit = {(b64)(nanoseconds / 1000000000ull),
+                   (b32)(nanoseconds % 1000000000ull / 1000), 0};
+        b32 ready;
+
+        if (tty < 0 || tty >= 1024)
+                return -EBADF;
+        memory_zero(set, sizeof set);
+        set[tty / 32] |= (p32)1 << (tty % 32);
+        ready = link_key_gate_select((b32)tty + 1, set, null, null, address_of limit);
+        return ready < 0 ? -(bipolar)*system_poll_error() : (bipolar)ready;
+#else
+        system_poll_descriptor watch = {(b32)tty, SYSTEM_POLL_READ, 0};
+        timespec limit = {nanoseconds / 1000000000ull, nanoseconds % 1000000000ull};
+
+        return system_poll_wait(address_of watch, 1, address_of limit, null);
+#endif
+}
+
+/*      A line typed at the terminal before until (a boot second): its length,
+        -1 at the end of input or an error, -2 when the time ran out first. A
+        line longer than the room is read to its end and kept as no answer
+        that matches (an empty one). */
+static bipolar link_key_gate_line(bipolar tty, p8 address_to into, positive room,
+                                  p64 until)
+{
+        p64 end_ns = until * 1000000000ull;
+        positive used = 0;
+        p8 over = false;
+
+        for (;;)
+        {
+                p64 now = system_clock_ns(CLOCK_BOOTTIME);
+                bipolar ready;
+                bipolar got;
+                p8 byte;
+
+                if (now >= end_ns)
+                        return -2;
+                ready = link_key_gate_wait(tty, end_ns - now);
+                if (ready == -EINTR || ready == 0)
+                        continue;
+                if (ready < 0)
+                        return -1;
+                got = system_read_once((positive)tty, address_of byte, 1);
+                if (got == -EINTR)
+                        continue;
+                if (got <= 0)
+                        return -1;
+                if (byte == '\n' || byte == '\r')
+                        break;
+                if (used + 1 < room)
+                        into[used++] = byte;
+                else
+                        over = true;
+        }
+        if (over)
+                used = 0;
+        into[used] = 0;
+        return (bipolar)used;
+}
+
+/*
+        A change of a group's key asked of the person at the terminal: 0 when
+        `join anyway` was typed twice in time, else the refusal said and
+        nothing changed. had is the key the group has here, key the one given.
+*/
+static b32 link_key_gate_ask(string_address namespace, const p8 address_to had,
+                             const p8 address_to key)
+{
+        p8 was[WATERLINK_GROUP_FINGERPRINT_TEXT];
+        p8 now[WATERLINK_GROUP_FINGERPRINT_TEXT];
+        p8 typed[LINK_KEY_GATE_LINE];
+        p64 seconds = link_key_gate_seconds();
+        link_key_gate gate;
+        bipolar got = 0;
+        bipolar tty;
+
+        waterlink_group_fingerprint(had, was);
+        waterlink_group_fingerprint(key, now);
+        log_flush();
+        tty = system_open_at(AT_FDCWD, (string_address) "/dev/tty",
+                             FILE_READ_WRITE | O_CLOEXEC);
+        if (tty < 0 || !link_key_gate_foreground(tty))
+        {
+                p8 none = tty < 0;
+
+                if (tty >= 0)
+                        system_close((positive)tty);
+                link_key_gate_banner(log_error, namespace, (string_address)was,
+                                     (string_address)now);
+                return host_refuse("not joined: the key of %s was not changed: %s; a "
+                                   "group's key changes only when a person types %s twice "
+                                   "at the terminal the command runs in, in its foreground\n",
+                                   namespace,
+                                   none ? "this command has no terminal to ask at"
+                                        : "this command is not in its terminal's foreground",
+                                   LINK_KEY_GATE_PHRASE);
+        }
+        link_key_gate_tty = tty;
+        link_key_gate_banner(link_key_gate_write, namespace, (string_address)was,
+                             (string_address)now);
+        link_key_gate_open(address_of gate, link_boot_seconds(), seconds);
+        string_format(link_key_gate_write,
+                      "To change the key of group %s, type %s and Enter; anything else "
+                      "keeps the key it has (%p seconds): ",
+                      namespace, LINK_KEY_GATE_PHRASE, seconds);
+        while (gate.state == LINK_KEY_GATE_FIRST || gate.state == LINK_KEY_GATE_SECOND)
+        {
+                got = link_key_gate_line(tty, typed, sizeof typed, gate.until);
+                (void)link_key_gate_step(address_of gate, got >= 0 ? (string_address)typed : null,
+                                         link_boot_seconds());
+                if (gate.state == LINK_KEY_GATE_SECOND)
+                        string_format(link_key_gate_write,
+                                      "\n!!!! ONCE MORE: THE KEY OF GROUP %s CHANGES FROM %s TO %s, "
+                                      "AND THE OLD KEY'S MACHINES STOP SEEING THIS ONE !!!!\n"
+                                      "To change it, type %s again and Enter: ",
+                                      namespace, (string_address)was, (string_address)now,
+                                      LINK_KEY_GATE_PHRASE);
+        }
+        //      Control-D or the time left the cursor after a prompt.
+        if (got < 0)
+                string_format(link_key_gate_write, "\n");
+        link_key_gate_tty = -1;
+        system_close((positive)tty);
+        if (gate.state == LINK_KEY_GATE_CONFIRMED)
+                return 0;
+        if (got == -2)
+                return host_refuse("not joined: the key of %s was not changed: %p seconds "
+                                   "passed before both answers; run it again to be asked "
+                                   "again\n",
+                                   namespace, seconds);
+        return host_refuse("not joined: the key of %s was not changed: %s\n", namespace,
+                           got < 0 ? "no answer came from the terminal"
+                                   : "the answer was not " LINK_KEY_GATE_PHRASE);
+}
+
+/*
+        Whether the key given for a group may go into the groups file: 0, with
+        expect the key the file may hold under the name and be replaced (the
+        given key itself when that is no change, or the one the person
+        confirmed replacing), or the refusal. Read without the lock: the
+        asking can take minutes, and the listener takes that lock for every
+        greeting it hears. Whoever saves holds expect against the file under it.
+*/
+static b32 link_key_gate_check(string_address namespace, const p8 address_to key,
+                               p8 address_to expect)
+{
+        link_groups groups;
+        struct link_group_record address_to record;
+        b32 refused = 0;
+
+        memory_copy(expect, key, 32);
+        if (!link_groups_for_show(address_of groups))
+                return host_refuse("%s could not be read: %s\n", LINK_GROUPS_PATH,
+                                   link_unread_why());
+        record = link_group_named(address_of groups, namespace);
+        if (record && link_key_gate_needed(record->key, key))
+        {
+                refused = link_key_gate_ask(namespace, record->key, key);
+                if (!refused)
+                        memory_copy(expect, record->key, 32);
+        }
+        crypto_forget(address_of groups, sizeof groups);
+        return refused;
+}
+
+//      The refusal of a key that is not the one the person was asked about.
+static b32 link_key_gate_moved(string_address namespace)
+{
+        return host_refuse("not joined: the key of %s was not changed: it changed here "
+                           "while this asked; run it again to be asked again\n",
+                           namespace);
+}
 
 static b32 link_group_join(string_address address_to words, positive count)
 {
@@ -1794,12 +2141,14 @@ static b32 link_group_join(string_address address_to words, positive count)
         bipolar lock;
         p8 fresh[32];
         p8 had[32];
+        p8 expect[32];
         p8 was[WATERLINK_GROUP_FINGERPRINT_TEXT] = {0};
         p8 derived;
 
         scope_exit(crypto_forget(typed, sizeof typed));
         scope_exit(crypto_forget(fresh, sizeof fresh));
         scope_exit(crypto_forget(had, sizeof had));
+        scope_exit(crypto_forget(expect, sizeof expect));
 
         if (!link_group_name_good(namespace))
                 return link_refuse_name(namespace, "group name");
@@ -1866,6 +2215,15 @@ static b32 link_group_join(string_address address_to words, positive count)
         {
                 scope_exit(crypto_forget(made, sizeof made);
                            crypto_forget(address_of groups, sizeof groups));
+                //      A secret that derives another key than the group has
+                //      here changes the group's key: asked first, unlocked.
+                if (derived)
+                {
+                        b32 refused = link_key_gate_check(namespace, fresh, expect);
+
+                        if (refused)
+                                return refused;
+                }
                 lock = link_peers_lock();
                 if (lock < 0)
                         return host_refuse("%s could not be locked\n", LINK_PEERS_LOCK);
@@ -1876,6 +2234,12 @@ static b32 link_group_join(string_address address_to words, positive count)
                                            LINK_GROUPS_PATH, link_unread_why());
                 }
                 record = link_group_named(address_of groups, namespace);
+                if (derived && record && !crypto_same(record->key, fresh, 32) &&
+                    !crypto_same(record->key, expect, 32))
+                {
+                        link_peers_unlock(lock);
+                        return link_key_gate_moved(namespace);
+                }
 
                 if (!secret && !record)
                 {
@@ -2162,10 +2526,14 @@ static p32 link_group_mark(string_address namespace)
         A group's key into the groups file, under the peers lock: the group
         of that name takes it, with these grants, or one is made. replaced
         says it was one already, whose key is not this one, and was (when it
-        is given) has the fingerprint of the key it had then. 0, or a refusal.
+        is given) has the fingerprint of the key it had then. expect, when it
+        is given, is the one key besides this one the group may have here
+        (link_key_gate_check's): any other is refused and nothing changes.
+        0, or a refusal.
 */
 static b32 link_group_store(string_address namespace, p8 address_to key,
-                            p32 may, p8 address_to replaced, p8 address_to was)
+                            p32 may, p8 address_to replaced, p8 address_to was,
+                            const p8 address_to expect)
 {
         link_groups groups;
         struct link_group_record address_to record;
@@ -2183,6 +2551,13 @@ static b32 link_group_store(string_address namespace, p8 address_to key,
                                    LINK_GROUPS_PATH, link_unread_why());
         }
         record = link_group_named(address_of groups, namespace);
+        if (record && expect && !crypto_same(record->key, key, 32) &&
+            !crypto_same(record->key, expect, 32))
+        {
+                link_peers_unlock(lock);
+                crypto_forget(address_of groups, sizeof groups);
+                return link_key_gate_moved(namespace);
+        }
         if (record)
         {
                 address_to replaced = !crypto_same(record->key, key, 32);
@@ -2706,7 +3081,7 @@ static b32 link_group_new(string_address address_to words, positive count)
         if (!link_group_name_good(namespace))
                 return link_refuse_name(namespace, "group name");
         return_if(system_random_fill(key, sizeof key, 0) < 0, host_fail("randomness", -EIO));
-        refused = link_group_store(namespace, key, may, address_of replaced, was);
+        refused = link_group_store(namespace, key, may, address_of replaced, was, null);
         if (refused)
                 return refused;
         if (replaced)
@@ -2822,22 +3197,29 @@ static b32 link_group_parse_key_and_grants(string_address address_to words,
         group add NAME:KEY|- [allow GRANT...]
 
         A group by its key text, joined and carried. "-" reads the text from
-        standard input, as a secret is.
+        standard input, as a secret is. Another key than a group this machine
+        is in has is a change of its key, asked twice at the terminal first
+        (link_key_gate_check), and refused where there is none.
 */
 static b32 link_group_add(string_address address_to words, positive count)
 {
         p8 name[WATERLINK_NAMESPACE_MAX];
         p8 key[32];
+        p8 expect[32];
         p8 was[WATERLINK_GROUP_FINGERPRINT_TEXT];
         p8 replaced;
         p32 may;
         b32 refused;
 
-        scope_exit(crypto_forget(key, sizeof key));
+        scope_exit(crypto_forget(key, sizeof key); crypto_forget(expect, sizeof expect));
         refused = link_group_parse_key_and_grants(words, count, name, key, address_of may);
         if (refused)
                 return refused;
-        refused = link_group_store((string_address)name, key, may, address_of replaced, was);
+        refused = link_key_gate_check((string_address)name, key, expect);
+        if (refused)
+                return refused;
+        refused = link_group_store((string_address)name, key, may, address_of replaced, was,
+                                   expect);
         if (refused)
                 return refused;
         //      Another key under the name before: what it paired is on it still.
