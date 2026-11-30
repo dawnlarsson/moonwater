@@ -263,6 +263,40 @@ static void check_names(void)
         check("order: bytes, so capitals before small letters and UTF-8 after both", icons_before(0, "Z", 0, "a") && icons_before(0, "z", 0, "\xc3\xa9"));
 }
 
+/*
+        A double press opens the icon the first press chose, and only a folder or a plain file is opened at all. The folder as icons.c
+        keeps it: names in icons_before's order, the one chosen kept by its name when the folder is read again (icons_list). Before, a
+        second press opened whatever was at the place pressed.
+*/
+static int place_of(const char *const *names, int count, const char *name)
+{
+        for (int at = 0; at < count; at++)
+                if (!strcmp(names[at], name))
+                        return at;
+        return -1;
+}
+
+static void check_press(void)
+{
+        static const char *const first[] = {"notes.txt", "report.pdf", "todo.txt"};
+        // The folder read again between the two presses: a file come whose name sorts before report.pdf.
+        static const char *const second[] = {"notes.txt", "open-me.sh", "report.pdf", "todo.txt"};
+        int pressed = place_of(first, 3, "report.pdf"), chosen;
+
+        check("press: the names are in the order the desktop lays them",
+              icons_before(0, second[0], 0, second[1]) && icons_before(0, second[1], 0, second[2]) && icons_before(0, second[2], 0, second[3]));
+        check("press: a second press on the icon just chosen opens it", icons_press_again(pressed, pressed));
+        chosen = place_of(second, 4, first[pressed]); // where the icon chosen is after the reading
+        check("press: the place pressed holds another icon once a file came before it", strcmp(second[pressed], first[pressed]) != 0 && chosen == pressed + 1);
+        check("press: so a second press there opens nothing", !icons_press_again(pressed, chosen));
+        check("press: and a press on the icon where it is now does", icons_press_again(chosen, chosen));
+        check("press: a press with nothing chosen, or on no icon, is no second press", !icons_press_again(0, -1) && !icons_press_again(-1, -1));
+        check("opens: a folder and a plain file", icons_mode_opens(0040755u) && icons_mode_opens(0100644u) && icons_mode_opens(0100755u));
+        check("opens: no pipe, socket, character or block device", !icons_mode_opens(0010644u) && !icons_mode_opens(0140755u) &&
+                                                                         !icons_mode_opens(0020666u) && !icons_mode_opens(0060660u));
+        check("opens: nor a link read without following it, nor a mode of no type", !icons_mode_opens(0120777u) && !icons_mode_opens(0644u));
+}
+
 int main(void)
 {
         check_lay();
@@ -270,6 +304,7 @@ int main(void)
         check_step();
         check_drives();
         check_names();
+        check_press();
         printf("desktop icons: %d passed, %d failed\n", passed, failed);
         return failed != 0;
 }

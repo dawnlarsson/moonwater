@@ -140,4 +140,27 @@ static inline int icons_before(int a_folder, const char *a, int b_folder, const 
         return (unsigned char)*a < (unsigned char)*b;
 }
 
+/*
+        Whether a second press opens: it is on the icon the press before chose. A press is found by its place (icons_at), and the folder
+        may be read again between the two presses of a double press: a file come or gone moves every icon after it (icons_before's
+        order), the place then holds another icon, and a double press opened whatever had slid under the hand, for anything that can
+        put a file in the folder at the right moment. The icon chosen is kept by its name across a reading, so at the second press
+        chosen is where the first press's icon is now: the place pressed is that icon only when the two are one.
+*/
+static inline int icons_press_again(int at, int chosen)
+{
+        return at >= 0 && at == chosen;
+}
+
+/*
+        Whether an icon is opened at all, by the mode of what it is (a link's: of what it points to): a folder and a plain file are; a
+        device, a pipe and a socket are not, as Files hands none of them on. The open tool opens what it is handed to tell its type.
+*/
+static inline int icons_mode_opens(unsigned int mode)
+{
+        unsigned int type = mode & 0170000u;
+
+        return type == 0040000u || type == 0100000u;
+}
+
 #endif /* MOONWATER_CANVAS_UI_ICONS_H */

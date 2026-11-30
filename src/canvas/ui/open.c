@@ -158,8 +158,12 @@ static b32 open_runs(const char address_to type)
 */
 static fn open_last_way(string_address target, int said)
 {
-        positive length = string_length(target), room = length + 512;
-        char address_to message = (char address_to)memory_checked(room);
+        //      The target is a file's name or a link, which whoever made the file or the page chose: said as words (ui_label_foreign,
+        //      three bytes for each of its own at the most), so a newline, a control or a reading-order mark in it is shown as one and
+        //      is no second line of the alert and no text the alert did not write. What is put on the clipboard is the target itself.
+        positive length = string_length(target), named = 3 * length + 1, room = named + 512;
+        char address_to message = (char address_to)memory_checked(room + named);
+        char address_to name = message ? message + room : null;
         b32 link = false, copied = false;
         positive scheme = 0;
 
@@ -175,10 +179,11 @@ static fn open_last_way(string_address target, int said)
         }
         if (!message)
                 return;
-        language_format(message, room, copied ? WORDS(open_copied) : WORDS(open_nothing), (long)target);
+        (void)ui_label_foreign(name, named, (const p8 address_to)target, length);
+        language_format(message, room, copied ? WORDS(open_copied) : WORDS(open_nothing), (long)name);
         if (said != UI_OPEN_NOT_THERE || link)
                 ui_alert_show(UI_ALERT_ERROR, WORDS(open_failed), message);
-        memory_free(message, room);
+        memory_free(message, room + named);
 }
 
 static b32 open_main()

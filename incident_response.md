@@ -41,6 +41,31 @@ Times are UTC unless a `+02:00` follows. Commit times are the author dates in
 
 ## Log
 
+### MW-2026-228: the desktop's icons opened what slid under a double press, opened pipes and devices, and the alert of a file nothing opens said its name raw
+
+| | |
+|---|---|
+| Status | Fixed, 2026-11-30, the commit that adds this entry (`git log -S 'MW-2026-228' -- incident_response.md`) |
+| Class | CWE-367 (the icon looked at is not the icon opened), CWE-241 (a file of an unexpected type handed on), CWE-150 (a name's control and reading-order bytes in a system alert) |
+| Attacker | whoever can put a file in ~/Desktop or name one there: a bowl's program, an archive unpacked there, a download, a file a linked machine pushed |
+| Reachable | `icons_press` and `icons_open` (src/canvas/ui/icons.c, new 2026-11-30), in the compositor; `open_last_way` (src/canvas/ui/open.c, since `91f474f68`, 2026-11-24), for every target the open tool is handed |
+| Tests that fail without it | none that the code before can be held to: `test/desktop_icons.c` has the two rules (`press:`, `opens:`, nine rows) as icons.h now states them; icons.c and open.c are not built on a Mac |
+
+**What it was.** A double press opened the icon at the place pressed, and the folder is read again at the next present after
+any change in it: a file made between the two presses, with a name that sorts earlier, moved every icon after it one place,
+and the second press opened what had slid under the hand. A pipe, a socket or a device in the folder (or a link to one) was
+handed to the open tool, which opens its target to tell its type; Files hands on plain files only. And where no app opens a
+target, the alert said `No app here opens` and the target as its bytes are: a newline in a file's name began a line of the
+alert the name's author wrote, and a reading-order mark turned the rest.
+
+**The fix.** The second press opens only when its place holds the icon the first chose, which is kept by its name across a
+reading (`icons_press_again`); an icon is opened only when it is a folder or a plain file (`icons_mode_opens`); the alert
+says the target through `ui_label_foreign`, as the icon's own label is said, and the clipboard still gets the target itself.
+
+**Still open.** The folder is read whole, each entry looked at (a link followed), at the next present after every change,
+on the compositor's own thread: a program that keeps changing ~/Desktop, or a link there into a filesystem that does not
+answer, holds the desktop. A debounce, and a look that follows no link into another filesystem, are the owner's to choose.
+
 ### MW-2026-227: a Settings switch on whose server does not run showed off and could not be turned off
 
 | | |
