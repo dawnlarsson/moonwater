@@ -41,6 +41,7 @@
 # machine-made 2026-11-25 (the glass opacity), not yet read by a person: =Glass opacity (percent, or default)
 # machine-made 2026-11-25 (the desktop's menu and the Scenes' brush), not yet read by a person: wallpaper_change
 # machine-made 2026-11-25 (a curated wallpaper's fetch on its card), not yet read by a person: wallpaper_got wallpaper_lost wallpaper_lost_busy wallpaper_lost_digest wallpaper_retry wallpaper_unsynced
+# machine-made 2026-11-30 (Waterlink's pairing pop-ups), not yet read by a person: settings_link_cancel settings_link_close settings_link_code_field settings_link_code_rule settings_link_connect settings_link_connect_keys settings_link_name_field settings_link_name_rule
 @language sv
 @name Svenska
 @translated machine
@@ -416,6 +417,12 @@ settings_kept	4759	sparad
 settings_link_add	cf33	Länka en maskin
 settings_link_add_keys	73ee	Enter visar en kod för en annan maskin, eller tar en annan maskins kod
 settings_link_address	60f3	Adress
+settings_link_cancel	ca3b	Avbryt
+settings_link_close	acc3	Stäng
+settings_link_code_field	19e9	Kod (abc-def)
+settings_link_code_rule	ae9b	en kod är sex bokstäver och siffror (inget u), så som den andra maskinen visar den: abc-def
+settings_link_connect	a899	Anslut
+settings_link_connect_keys	e9db	Tab flyttar mellan fälten, Enter ansluter, Escape avbryter
 settings_link_disabled	08dd	Avstängt globalt på den här maskinen
 settings_link_down	5035	Mottaget
 settings_link_files	b058	Åtkomst till filsystemet
@@ -429,6 +436,8 @@ settings_link_log_about	f0d9	Strömma systemloggar
 settings_link_mic	1969	Mikrofon
 settings_link_mic_about	f1e8	Höra den här datorns mikrofon
 settings_link_mismatch	5778	Nyckeln stämmer inte
+settings_link_name_field	b331	Maskinens namn
+settings_link_name_rule	1ce7	en maskins namn är bokstäver, siffror, punkter, bindestreck och understreck, och inget av links egna ord
 settings_link_no_key	9963	ingen nyckel än
 settings_link_offline	37c8	Offline
 settings_link_online	88aa	Online

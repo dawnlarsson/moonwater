@@ -2197,6 +2197,7 @@ static positive settings_not_understood(void)
 }
 
 static b32 settings_startup_start(void);
+static fn settings_dialog_unrun(int row);
 static fn settings_next_job(void)
 {
         string_address words[SETTINGS_WORDS];
@@ -2256,7 +2257,7 @@ static fn settings_next_job(void)
                 }
                 settings_wipe(settings.job_value, sizeof(settings.job_value));
                 settings_wipe(settings_large->split, sizeof(settings_large->split));
-                if (settings.job_sets) settings_say((string_address)(count || settings.job < SETTINGS_ANY ? WORDS(settings_cannot_run) : WORDS(settings_too_many)));
+                if (settings.job_sets) settings_say((string_address)(count || settings.job < SETTINGS_ANY ? WORDS(settings_cannot_run) : WORDS(settings_too_many))), settings_dialog_unrun(settings.job);
                 else if (settings.job >= 0) settings.state[settings.job] = SETTINGS_FAILED;
                 settings_turning(settings.job, false, false); // a switch whose verb could not run is what it was
                 ui_page_redraw(&settings.page);
@@ -3361,11 +3362,7 @@ static positive settings_said_line(char address_to line, positive room, b32 last
 
 #define SETTINGS_PAIR_SECONDS 300
 #define SETTINGS_PAIR_CODE 16
-#define SETTINGS_PAIR_SIZE 36
 #define SETTINGS_PAIR_TICK_NS 1000000000ull
-static b32 settings_pair_on;
-static char settings_pair_code[SETTINGS_PAIR_CODE];
-static positive settings_pair_due;
 
 static b32 settings_pair_row(int row) { return row >= 0 && row < SETTINGS_ANY && settings_rows[row].kind == SETTINGS_ACTION && settings_waits(row); }
 static b32 settings_pair_waiting(int row) { return settings.runner.child > 0 && settings.job_sets && settings.job == row && settings_pair_row(row); }
@@ -3389,42 +3386,677 @@ static const char address_to settings_button_words(int row)
         return WORDS(settings_button_run);
 }
 
-static fn settings_pair_paint(struct ui address_to ui)
-{
-        char text[SETTINGS_PROBE], line[SETTINGS_PROBE];
-        positive now = (positive)ui_kit.now, gone = now > settings.runner.began ? (now - settings.runner.began) / 1000000000ull : 0;
-        positive left = gone < SETTINGS_PAIR_SECONDS ? SETTINGS_PAIR_SECONDS - gone : 0, at;
-        int edge = ui_px(ui, UI_PAD) + ui_dev(ui, UI_INSET), x = ui_rtl() ? ui->width - edge : edge;
-        int baseline = settings.card.y + ui_dev(ui, UI_LINES_PAD + SETTINGS_PAIR_SIZE), y = baseline + ui_dev(ui, 52);
+/* ---- Waterlink's pairing pop-ups ---- */
 
-        ui_kit_start_at(ui, x, baseline, (string_address)settings_pair_code, UI_CODE, SETTINGS_PAIR_SIZE, ui_role(UI_ON_SURFACE), 0, 0, ui->width);
-        at = positive_into((p8 address_to)text, left / 60), text[at++] = ':';
-        text[at + positive_into_pair((p8 address_to)(text + at), left % 60)] = 0;
-        ui_kit_text_flipped(ui, edge, baseline + ui_dev(ui, 28), (string_address)text, UI_BODY_MEDIUM, ui_role(UI_ON_SURFACE), 0, 0, ui->width);
-        for (int e = 0; e < settings.card_text.count; e++, y += ui_dev(ui, UI_LINE))
-                ui_kit_text_flipped(ui, edge, ui_kit_baseline(ui, y, UI_BODY_MEDIUM), (string_address)ui_lines_copy(&settings.card_text, e, line, sizeof(line)), UI_BODY_MEDIUM, ui_role(UI_ON_SURFACE), 0, 0, ui->width);
+/*
+        Waterlink's pairing is two pop-ups over the page: a scrim over it and a panel in the middle, which take every key and press
+        while one is up. The add row's first way (Pair a machine, link pair) shows the code the command made, large, with its time
+        left and the command's other lines; Cancel or Escape ends the pairing with link cancel and closes it. Its other way (Type
+        another machine's code) has two fields, the machine's name and its code (Tab and Shift+Tab move between them), and Enter in
+        the code (or Connect) runs link NAME CODE as the registry's row of it (.way 2) always has: the name folded to lowercase, the
+        code as abc-def whether its hyphen was typed or not.
+
+        Each pop-up says how it ended in a tag and a line: LINKED and the command's line of it, or the tag a pairing's refusal opens
+        with (waterlink's command.c, LINK_TAG: NAME-UNKNOWN, CODE-LENGTH, NO-ANSWER, EXPIRED, CANCELLED, LISTENER-OFF and the rest)
+        and the words after it. What this window refuses before it sends anything is said the same way (NAME-EMPTY, CODE-REJECTED,
+        NOT-RUN), and so is a refusal with no tag (REFUSED) or a wait the runner stopped (TIMED-OUT); any line of the command's the
+        waiting pop-up had not drawn is said under the refusal, so none is lost. The code's pop-up closes itself a moment after the
+        code is used or runs out; every other ending stays until it is closed, and a refusal of the connect pop-up leaves its fields
+        to be typed again.
+*/
+enum { SETTINGS_DIALOG_NONE = 0, SETTINGS_DIALOG_PAIR = 1, SETTINGS_DIALOG_CONNECT = 2 };
+enum { SETTINGS_DIALOG_TYPING = 0, SETTINGS_DIALOG_WAITING = 1, SETTINGS_DIALOG_DONE = 2 };
+#define SETTINGS_DIALOG_W 440                  // the panel's width at most, logical
+#define SETTINGS_DIALOG_PAD 24                 // its padding
+#define SETTINGS_DIALOG_CODE_SIZE 40           // the code's size, logical
+#define SETTINGS_DIALOG_CODE_ROW 60            // and the row it is drawn in (the tag's, when the pairing is over)
+#define SETTINGS_DIALOG_FIELD 78               // a field and its label above it (ui_input_draw: 30 and UI_FIELD_H)
+#define SETTINGS_DIALOG_LABEL 30
+#define SETTINGS_DIALOG_TAG 24                 // a tag's room
+#define SETTINGS_DIALOG_LINE 1024              // a line of the command's, whole (a refusal can be four hundred letters)
+#define SETTINGS_DIALOG_TEXT 4096              // the lines the panel says
+#define SETTINGS_DIALOG_LINES 32
+#define SETTINGS_DIALOG_HOLD_NS 4000000000ull  // a code used or run out: its result is shown this long before the pop-up closes
+#define SETTINGS_DIALOG_STOP_NS 3000000000ull  // a cancel's link cancel, given this long before the wait is stopped by a signal
+#define SETTINGS_DIALOG_NAME_MOST 31           // a machine's name (waterlink's WATERLINK_NAME_MAX less its end)
+#define SETTINGS_DIALOG_CODE_MOST 15           // a code as typed: room for a mistyped one, which is said back as one
+#define SETTINGS_DIALOG_SYMBOLS 6              // a code's symbols (waterlink's LINK_CODE_LENGTH)
+
+static struct settings_dialog
+{
+        int kind, phase, row, focus;           // the pop-up, how far it is, the registry row whose job it waits on, the field with the keys
+        positive seconds, due, closes, said, seen; // the code's life, the countdown's next redraw, when it closes itself, the lines said and drawn
+        char code[SETTINGS_PAIR_CODE], tag[SETTINGS_DIALOG_TAG], text[SETTINGS_DIALOG_TEXT];
+        unsigned short at[SETTINGS_DIALOG_LINES], size[SETTINGS_DIALOG_LINES];
+        unsigned int fields;                   // the connect pop-up's fields that are open, a bit each (3: both, which it types in)
+        struct ui_lines lines;
+        struct ui_text field[2];               // the machine's name and its code
+        struct ui_control well[2], spin;       // the fields as the kit draws them, and the spinner while the code is made
+        struct ui_buttons buttons;             // Cancel (Close once it is over) and Connect
+} settings_dialog;
+// A cancelled wait the runner still has: its link cancel was started, and this is when it is stopped by a signal if it is still there.
+static positive settings_dialog_stop_due;
+static int settings_dialog_stop_row = -1;
+
+static b32 settings_dialog_running(int row) { return settings.runner.child > 0 && settings.job_sets && settings.job == row; }
+
+// A line of the command's into the panel's text, after the lines before it (each ended by a newline); the room it filled.
+static positive settings_dialog_add(positive used, const char address_to text, positive length)
+{
+        if (!length || used + length + 1 >= sizeof(settings_dialog.text))
+                return used;
+        memory_copy(settings_dialog.text + used, text, length), used += length;
+        settings_dialog.text[used++] = '\n';
+        return used;
+}
+
+static fn settings_dialog_set(positive used)
+{
+        struct settings_dialog address_to d = &settings_dialog;
+        used -= used && d->text[used - 1] == '\n';
+        d->text[used] = 0;
+        ui_lines_set(&d->lines, d->text, used, d->at, d->size, SETTINGS_DIALOG_LINES);
 }
 
 /*
-        A pairing's code, from the line of link pair's that says it (waterlink's command.c): "code ABC-DEF; this machine is called NAME",
-        the word after code to its semicolon, into settings_pair_code (a code is LINK_CODE_LENGTH letters and a dash: 7). False until a
-        line of what was said so far is that one. It was read from the first line as NAME CODE: on the other machine, which link pair has
-        not said since c065143b5, so the card of the code never opened.
+        A line that opens with a tag: capitals, digits and hyphens, a letter first, then a colon and a blank, as waterlink's command.c
+        opens a pairing's refusal (LINK_TAG). The tag into tag, and where the words after it start; 0 for a line that has none.
 */
-static b32 settings_pair_code_read(void)
+static positive settings_tag_of(const char address_to line, positive length, char address_to tag, positive room)
 {
-        for (positive at = 0; at < settings.runner.length;)
+        positive at = 0;
+        if (!length || line[0] < 'A' || line[0] > 'Z')
+                return 0;
+        while (at < length && ((line[at] >= 'A' && line[at] <= 'Z') || (line[at] >= '0' && line[at] <= '9') || line[at] == '-'))
+                at++;
+        if (at < 2 || at >= room || at + 1 >= length || line[at] != ':' || line[at + 1] != ' ')
+                return 0;
+        memory_copy(tag, line, at), tag[at] = 0;
+        for (at += 2; at < length && line[at] == ' '; at++)
+                ;
+        return at;
+}
+
+// The code's life as the command says it (the code runs out after N seconds), which a test's WATERLINK_PAIR_SECONDS shortens.
+static fn settings_dialog_seconds(const char address_to line, positive length)
+{
+        positive at = settings_find(line, length, "after"), seconds = 0, digits = 0;
+        for (at += 5; at < length && line[at] == ' '; at++)
+                ;
+        while (at < length && line[at] >= '0' && line[at] <= '9' && digits < 6)
+                seconds = seconds * 10 + (positive)(line[at++] - '0'), digits++;
+        if (digits && seconds)
+                settings_dialog.seconds = seconds;
+}
+
+/*
+        What the command has said while it waits: link pair's code (the word after code in its line, "code abc-def; this machine is
+        called NAME") is shown large and the rest of that line with the others; link NAME CODE's lines as they are.
+*/
+static fn settings_dialog_fill(void)
+{
+        struct settings_dialog address_to d = &settings_dialog;
+        char got[SETTINGS_DIALOG_LINE];
+        positive at = 0, used = 0, lines = 0;
+        while (at < settings.runner.length)
         {
-                char got[SETTINGS_STATUS];
-                positive made = settings_line(settings_large->said, settings.runner.length, &at, got, sizeof(got)), from = 5, kept = 0;
-                if (made <= from || memory_compare(got, "code ", 5))
+                positive made = settings_line(settings_large->said, settings.runner.length, &at, got, sizeof(got)), from = 0, kept = 0;
+                if (!made)
                         continue;
-                while (from < made && got[from] != ';' && got[from] != ' ' && kept + 1 < sizeof(settings_pair_code))
-                        settings_pair_code[kept++] = got[from++];
-                settings_pair_code[kept] = 0;
-                return kept > 0;
+                lines++;
+                if (d->kind == SETTINGS_DIALOG_PAIR && made > 5 && !memory_compare(got, "code ", 5))
+                {
+                        for (from = 5; from < made && got[from] != ';' && got[from] != ' ' && kept + 1 < sizeof(d->code);)
+                                d->code[kept++] = got[from++];
+                        d->code[kept] = 0;
+                        while (from < made && (got[from] == ';' || got[from] == ' '))
+                                from++;
+                }
+                settings_dialog_seconds(got, made);
+                used = settings_dialog_add(used, got + from, made - from);
         }
-        return false;
+        settings_wipe(got, sizeof(got));
+        d->said = lines;
+        settings_dialog_set(used);
+}
+
+// An ending of the pop-up's own: its tag and its line, the fields of the connect pop-up typed again (field, the one at fault, or -1).
+static fn settings_dialog_result(const char address_to tag, const char address_to reason, int field)
+{
+        struct settings_dialog address_to d = &settings_dialog;
+        string_copy_bounded((string_address)d->tag, (string_address)tag, sizeof(d->tag));
+        settings_dialog_set(settings_dialog_add(0, reason, string_length((string_address)reason)));
+        d->phase = d->kind == SETTINGS_DIALOG_CONNECT ? SETTINGS_DIALOG_TYPING : SETTINGS_DIALOG_DONE, d->closes = 0;
+        if (d->kind == SETTINGS_DIALOG_CONNECT)
+        {
+                d->focus = field >= 0 ? field : d->focus;
+                d->field[0].read_only = d->field[1].read_only = false;
+        }
+        ui_page_redraw(&settings.page);
+}
+
+// The job the pop-up waits on was never run (settings_next_job could not start it, or the change was not taken): what was said of it.
+static fn settings_dialog_unrun(int row)
+{
+        if (settings_dialog.kind && settings_dialog.phase == SETTINGS_DIALOG_WAITING && settings_dialog.row == row)
+                settings_dialog_result("NOT-RUN", settings.status[0] && settings.status[0] != '.' ? settings.status : WORDS(settings_cannot_run), -1);
+}
+
+static fn settings_dialog_started(void)
+{
+        if (settings_dialog.phase == SETTINGS_DIALOG_WAITING && !settings_action_busy(settings_dialog.row))
+                settings_dialog_unrun(settings_dialog.row);
+}
+
+/*
+        The job the pop-up waited on is over: LINKED and the command's last line when it linked, else the tag and the words of its
+        last tagged line, and under them the lines the waiting pop-up had not drawn (the listener's own word when it did not start).
+*/
+static fn settings_dialog_done(b32 killed, positive status)
+{
+        struct settings_dialog address_to d = &settings_dialog;
+        char got[SETTINGS_DIALOG_LINE], reason[SETTINGS_DIALOG_LINE], last[SETTINGS_DIALOG_LINE], tag[SETTINGS_DIALOG_TAG];
+        positive at = 0, index = 0, tagged = ~(positive)0, final = ~(positive)0, used, from, said;
+        b32 linked = !killed && !wait_status_code(status);
+        reason[0] = last[0] = tag[0] = 0;
+        while (at < settings.runner.length)
+        {
+                positive made = settings_line(settings_large->said, settings.runner.length, &at, got, sizeof(got));
+                if (!made)
+                        continue;
+                if ((from = settings_tag_of(got, made, tag, sizeof(tag))) != 0)
+                        tagged = index, string_copy_bounded((string_address)reason, (string_address)got + from, sizeof(reason)),
+                        string_copy_bounded((string_address)d->tag, (string_address)tag, sizeof(d->tag));
+                final = index++, string_copy_bounded((string_address)last, (string_address)got, sizeof(last));
+        }
+        if (linked)
+                string_copy_bounded((string_address)d->tag, (string_address) "LINKED", sizeof(d->tag)),
+                string_copy_bounded((string_address)reason, (string_address)last, sizeof(reason)), tagged = final;
+        else if (tagged == ~(positive)0)
+        {
+                string_copy_bounded((string_address)d->tag, (string_address)(killed ? "TIMED-OUT" : "REFUSED"), sizeof(d->tag));
+                string_copy_bounded((string_address)reason, (string_address)(killed ? WORDS(settings_too_long) : last[0] ? last : WORDS(settings_refused)), sizeof(reason));
+                tagged = killed ? ~(positive)0 : final;
+        }
+        used = settings_dialog_add(0, reason, string_length((string_address)reason));
+        // The lines the waiting pop-up had not drawn, but the code's line and the one said above.
+        for (at = 0, index = 0, said = d->seen; at < settings.runner.length;)
+        {
+                positive made = settings_line(settings_large->said, settings.runner.length, &at, got, sizeof(got));
+                if (!made)
+                        continue;
+                if (index >= said && index != tagged && !(d->kind == SETTINGS_DIALOG_PAIR && made > 5 && !memory_compare(got, "code ", 5)))
+                        used = settings_dialog_add(used, got, made);
+                index++;
+        }
+        settings_wipe(got, sizeof(got)), settings_wipe(last, sizeof(last));
+        settings_wipe(d->code, sizeof(d->code));
+        settings_dialog_set(used);
+        d->closes = 0;
+        // A connect refused: its fields typed again, the keys on the one the tag names (NAME-..., CODE-...).
+        if (d->kind == SETTINGS_DIALOG_CONNECT && !linked)
+        {
+                d->phase = SETTINGS_DIALOG_TYPING, d->field[0].read_only = d->field[1].read_only = false;
+                d->focus = !memory_compare(d->tag, "NAME", 4) ? 0 : !memory_compare(d->tag, "CODE", 4) ? 1 : d->focus;
+                return ui_page_redraw(&settings.page);
+        }
+        d->phase = SETTINGS_DIALOG_DONE;
+        // Used (linked, or by a machine that was linked already) or run out: the pop-up closes itself once its result has been read.
+        if (linked || string_equals((string_address)d->tag, (string_address) "EXPIRED") || string_equals((string_address)d->tag, (string_address) "ALREADY-LINKED"))
+                d->closes = (positive)ui_kit.now + SETTINGS_DIALOG_HOLD_NS;
+        ui_page_redraw(&settings.page);
+}
+
+// A machine's name as it is typed: letters, digits, dot, hyphen and underscore (waterlink's LINK_NAME_CHARACTERS).
+static const char address_to settings_link_name_accepts(p32 code)
+{
+        return (code >= '0' && code <= '9') || ((code | 32) >= 'a' && (code | 32) <= 'z') || code == '.' || code == '-' || code == '_' ? null
+                                                                                                                                  : WORDS(settings_link_name_rule);
+}
+
+// A code as it is typed: letters, digits and its hyphen; one that is not six of a code's symbols is said so when it is sent.
+static const char address_to settings_link_code_accepts(p32 code)
+{
+        return (code >= '0' && code <= '9') || ((code | 32) >= 'a' && (code | 32) <= 'z') || code == '-' ? null : WORDS(settings_link_code_rule);
+}
+
+// Every secret the pop-up held wiped, its fields let go: the window keeps none of a code after the pop-up is gone.
+static fn settings_dialog_wipe(void)
+{
+        struct settings_dialog address_to d = &settings_dialog;
+        for (int k = 0; k < 2; k++)
+                if (d->fields & (1u << k))
+                        d->field[k].masked = true, ui_text_close(&d->field[k]), d->field[k].masked = false; // masked: what was typed is wiped as it closes
+        settings_wipe(d->code, sizeof(d->code)), settings_wipe(d->text, sizeof(d->text));
+        d->fields = 0, d->kind = SETTINGS_DIALOG_NONE, d->closes = 0, d->tag[0] = 0;
+}
+
+static fn settings_dialog_close(void) { settings_dialog_wipe(), ui_page_redraw(&settings.page); }
+
+static fn settings_dialog_open(int kind, int row)
+{
+        struct settings_dialog address_to d = &settings_dialog;
+        settings_dialog_wipe();
+        settings_edit_end(), ui_confirm_drop(&settings.confirm);
+        memory_zero(&d->buttons, sizeof(d->buttons)), memory_zero(&d->well, sizeof(d->well)), memory_zero(&d->spin, sizeof(d->spin));
+        d->kind = kind, d->row = row, d->focus = 0, d->seconds = SETTINGS_PAIR_SECONDS, d->due = d->said = d->seen = 0;
+        d->phase = kind == SETTINGS_DIALOG_PAIR ? SETTINGS_DIALOG_WAITING : SETTINGS_DIALOG_TYPING;
+        ui_buttons_set(&d->buttons, 0, WORDS(settings_link_cancel), null);
+        ui_buttons_set(&d->buttons, 1, WORDS(settings_link_connect), null);
+        ui_control_start(&d->buttons.button[0]), ui_control_start(&d->buttons.button[1]);
+        d->spin.kind = UI_SPINNER, ui_control_start(&d->spin);
+        if (kind == SETTINGS_DIALOG_CONNECT)
+        {
+                d->well[0].kind = d->well[1].kind = UI_INPUT;
+                ui_control_start(&d->well[0]), ui_control_start(&d->well[1]);
+                d->fields = (unsigned int)ui_field_open(&d->field[0], &settings.own, "") | (unsigned int)ui_field_open(&d->field[1], &settings.own, "") << 1;
+                d->field[0].accept = settings_link_name_accepts, d->field[0].most = SETTINGS_DIALOG_NAME_MOST;
+                d->field[0].most_said = WORDS(settings_name_long);
+                d->field[1].accept = settings_link_code_accepts, d->field[1].most = SETTINGS_DIALOG_CODE_MOST;
+                d->field[1].most_said = WORDS(settings_link_code_rule);
+                ui_field_focus(&d->field[1], false);
+        }
+        settings_dialog_set(0);
+        ui_page_redraw(&settings.page);
+}
+
+// Pair a machine: the pop-up of the code, and link pair run for it (or the pairing that runs already shown in it).
+static fn settings_dialog_pair(void)
+{
+        int pair = settings_way_row(1);
+        if (pair < 0)
+                return;
+        // A pairing whose cancel is still ending: a new one waits for it to be gone.
+        if (settings_dialog_stop_due && settings_dialog_stop_row == pair && settings_dialog_running(pair))
+                return settings_say_redraw(WORDS(settings_busy));
+        if (settings_action_busy(pair))
+        {
+                settings_dialog_open(SETTINGS_DIALOG_PAIR, pair);
+                return settings_dialog_running(pair) ? settings_dialog_fill() : (void)0;
+        }
+        settings_dialog_open(SETTINGS_DIALOG_PAIR, pair);
+        settings_change(pair, "");
+        settings_dialog_started();
+}
+
+static fn settings_dialog_connect(void)
+{
+        if (settings_way_row(2) >= 0)
+                settings_dialog_open(SETTINGS_DIALOG_CONNECT, settings_way_row(2));
+}
+
+static fn settings_dialog_lower(char address_to text, positive length)
+{
+        for (positive at = 0; at < length; at++)
+                text[at] = text[at] >= 'A' && text[at] <= 'Z' ? (char)(text[at] + 32) : text[at];
+}
+
+/*
+        The name and the code as link NAME CODE takes them, or why not. The name is a machine's (letters, digits, dot, hyphen and
+        underscore, a letter or digit first), folded to lowercase; the code is six of the code's symbols, sent as abc-def. Nothing that
+        is not both goes out: a code that is not of a code's shape after a machine that is linked is a command run on it, and a name
+        that is one of link's own words is that verb (link remove abc-def), so the shell's rule of a name is asked where it is in the
+        program (waterlink's link_name_good, which knows link's words).
+*/
+static fn settings_dialog_submit(void)
+{
+        struct settings_dialog address_to d = &settings_dialog;
+        char name[SETTINGS_DIALOG_NAME_MOST + 2], typed[SETTINGS_DIALOG_CODE_MOST + 2], symbol[SETTINGS_DIALOG_SYMBOLS], value[SETTINGS_TYPED];
+        positive length, symbols = 0, at;
+        b32 good;
+        if (d->kind != SETTINGS_DIALOG_CONNECT || d->phase != SETTINGS_DIALOG_TYPING || d->fields != 3)
+                return;
+        length = ui_text_string(&d->field[0], (p8 address_to)name, sizeof(name));
+        settings_dialog_lower(name, length);
+        good = length && ((name[0] >= 'a' && name[0] <= 'z') || (name[0] >= '0' && name[0] <= '9'));
+        for (at = 0; good && at < length; at++)
+                good = !settings_link_name_accepts((p32)(p8)name[at]);
+#ifdef LINK_NAME_CHARACTERS
+        good = good && link_name_good((string_address)name);
+#endif
+        if (!length)
+                return settings_dialog_result("NAME-EMPTY", WORDS(settings_nothing_typed), 0);
+        if (!good)
+                return settings_dialog_result("NAME-UNKNOWN", WORDS(settings_link_name_rule), 0);
+        length = ui_text_string(&d->field[1], (p8 address_to)typed, sizeof(typed));
+        settings_dialog_lower(typed, length);
+        good = true;
+        for (at = 0; at < length; at++)
+                if (typed[at] != '-')
+                {
+                        good = good && ((typed[at] >= '0' && typed[at] <= '9') || (typed[at] >= 'a' && typed[at] <= 'z' && typed[at] != 'u'));
+                        if (symbols < SETTINGS_DIALOG_SYMBOLS)
+                                symbol[symbols] = typed[at];
+                        symbols++;
+                }
+        settings_wipe(typed, sizeof(typed));
+        if (!symbols)
+                return settings_wipe(symbol, sizeof(symbol)), settings_dialog_result("CODE-EMPTY", WORDS(settings_nothing_typed), 1);
+        if (symbols != SETTINGS_DIALOG_SYMBOLS)
+                return settings_wipe(symbol, sizeof(symbol)), settings_dialog_result("CODE-LENGTH", WORDS(settings_link_code_rule), 1);
+        if (!good)
+                return settings_wipe(symbol, sizeof(symbol)), settings_dialog_result("CODE-REJECTED", WORDS(settings_link_code_rule), 1);
+        // A connect of this row's that was cancelled and is still ending: the next waits for it to be gone.
+        if (settings_dialog_running(d->row))
+                return settings_wipe(symbol, sizeof(symbol)), settings_dialog_result("BUSY", WORDS(settings_busy), -1);
+        // NAME abc-def: the name (31 at most) and the code's six symbols with the hyphen after the third, in a change's room.
+        length = string_length((string_address)name);
+        memory_copy(value, name, length), value[length++] = ' ';
+        memory_copy(value + length, symbol, 3), value[length + 3] = '-', memory_copy(value + length + 4, symbol + 3, 3), value[length + 7] = 0;
+        settings_wipe(symbol, sizeof(symbol));
+        d->tag[0] = 0, d->phase = SETTINGS_DIALOG_WAITING, d->seconds = SETTINGS_PAIR_SECONDS, d->said = d->seen = d->due = 0;
+        d->field[0].read_only = d->field[1].read_only = true;
+        settings_dialog_set(0);
+        settings_change(d->row, value);
+        settings_wipe(value, sizeof(value));
+        settings_dialog_started();
+        ui_page_redraw(&settings.page);
+}
+
+/*
+        Escape, Cancel or Close: a pairing that waits is ended with link cancel (moonwater link cancel, started apart; a wait it has
+        not ended a few seconds on is stopped by a signal, which ends it the same way), one that waits in the queue is taken out of it,
+        and the pop-up closes. What the command says as it ends is the page's status line.
+*/
+static fn settings_dialog_escape(void)
+{
+        struct settings_dialog address_to d = &settings_dialog;
+        if (d->phase == SETTINGS_DIALOG_WAITING && settings_dialog_running(d->row))
+        {
+                string_address words[4] = {settings.moonwater, (string_address) "link", (string_address) "cancel", null};
+                if (ui_start_apart(words, 3))
+                        settings_dialog_stop_due = (positive)ui_kit.now + SETTINGS_DIALOG_STOP_NS, settings_dialog_stop_row = d->row;
+                else
+                        system_call_2(syscall(kill), (positive)settings.runner.child, SIGTERM);
+        }
+        else if (d->phase == SETTINGS_DIALOG_WAITING)
+        {
+                positive slot = settings_slot(d->row);
+                if (slot < settings.queued)
+                {
+                        memory_copy(settings.queue + slot, settings.queue + slot + 1, (settings.queued - slot - 1) * sizeof(settings.queue[0]));
+                        settings_wipe(&settings.queue[--settings.queued], sizeof(settings.queue[0]));
+                }
+        }
+        settings_dialog_close();
+}
+
+// What a field asked after a key or a press: a refusal of a letter said in the panel, and a redraw.
+static fn settings_dialog_asked(struct ui_text address_to t, p32 asks)
+{
+        if (asks & UI_TEXT_REFUSED)
+                settings_dialog.tag[0] = 0, settings_dialog_set(settings_dialog_add(0, t->refused, string_length((string_address)t->refused)));
+        if (asks & UI_TEXT_SUBMIT)
+                return settings_dialog_submit();
+        if (asks & UI_TEXT_CANCEL)
+                return settings_dialog_escape();
+        if (asks)
+                ui_page_redraw(&settings.page);
+}
+
+static fn settings_dialog_focus(int field)
+{
+        struct settings_dialog address_to d = &settings_dialog;
+        d->focus = field;
+        ui_field_focus(&d->field[!field], false), ui_field_focus(&d->field[field], true), ui_text_wake(&d->field[field]);
+        ui_page_redraw(&settings.page);
+}
+
+// Every key is the pop-up's while it is up: Escape ends it, Tab and Shift+Tab move between the fields, Enter connects (or closes).
+static b32 settings_dialog_key(const struct window_event address_to event)
+{
+        struct settings_dialog address_to d = &settings_dialog;
+        b32 typing = d->kind == SETTINGS_DIALOG_CONNECT && d->phase == SETTINGS_DIALOG_TYPING && d->fields == 3;
+        int key = (int)event->a;
+        if (!(event->flags & WINDOW_KEY_DOWN) || ui_key_modifier(key))
+                return true;
+        if (key == UI_KEY_ESCAPE)
+                return settings_dialog_escape(), true;
+        // Tab to the next field and Shift+Tab to the one before it (of two, each is the other).
+        if (key == UI_KEY_TAB)
+        {
+                int step = (event->flags & WINDOW_KEY_SHIFT) ? -1 : 1;
+                if (typing)
+                        settings_dialog_focus((d->focus + step + 2) % 2);
+                return true;
+        }
+        if (key == UI_KEY_ENTER || key == UI_KEY_ENTER_PAD)
+        {
+                if (typing && d->focus == 0 && !doc_length(&d->field[1].doc))
+                        settings_dialog_focus(1);
+                else if (typing)
+                        settings_dialog_submit();
+                else if (d->phase == SETTINGS_DIALOG_DONE)
+                        settings_dialog_close();
+                return true;
+        }
+        if (!typing)
+                return true;
+        ui_field_focus(&d->field[!d->focus], false), ui_field_focus(&d->field[d->focus], true);
+        settings_dialog_asked(&d->field[d->focus], ui_field_event(&settings.ui, &d->field[d->focus], &settings.popup, event, ui_kit.pointer_x, ui_kit.pointer_y));
+        return true;
+}
+
+// The hand: the buttons, and a press in a field gives it the keys; the page under the scrim takes nothing while the pop-up is up.
+static b32 settings_dialog_event(const struct window_event address_to event)
+{
+        struct settings_dialog address_to d = &settings_dialog;
+        b32 typing = d->kind == SETTINGS_DIALOG_CONNECT && d->phase == SETTINGS_DIALOG_TYPING && d->fields == 3;
+        int x = event->type == WINDOW_EVENT_MOTION ? (int)event->a : ui_kit.pointer_x, y = event->type == WINDOW_EVENT_MOTION ? (int)event->b : ui_kit.pointer_y;
+        p32 asks;
+        if (event->type == WINDOW_EVENT_KEY)
+                return settings_dialog_key(event);
+        // A paste's answer is the field's that asked for it.
+        if (event->type == WINDOW_EVENT_CLIP)
+        {
+                if (d->fields == 3)
+                {
+                        struct ui_text address_to t = d->field[1].pasting ? &d->field[1] : d->field[0].pasting ? &d->field[0] : &d->field[d->focus];
+                        settings_dialog_asked(t, ui_field_event(&settings.ui, t, &settings.popup, event, x, y));
+                }
+                return true;
+        }
+        if (event->type != WINDOW_EVENT_MOTION && event->type != WINDOW_EVENT_BUTTON)
+                return true;
+        asks = ui_buttons_pointer(&settings.ui, &d->buttons, event, x, y);
+        if (asks & UI_BUTTONS_DRAW)
+                ui_page_redraw(&settings.page);
+        if (asks & UI_BUTTONS_FIRED)
+        {
+                if (d->buttons.fired == 1)
+                        settings_dialog_submit();
+                else if (d->buttons.fired == 0)
+                        settings_dialog_escape();
+                return true;
+        }
+        if ((asks & UI_BUTTONS_TAKEN) || !typing)
+                return true;
+        for (int k = 0; k < 2; k++)
+                if (event->type == WINDOW_EVENT_BUTTON && (event->flags & WINDOW_KEY_DOWN) && k != d->focus && ui_text_reach(&settings.ui, &d->field[k], x, y))
+                        settings_dialog_focus(k);
+        asks = ui_field_event(&settings.ui, &d->field[d->focus], &settings.popup, event, x, y);
+        // A press outside the field is no commit and no cancel here: the pop-up stays until it is ended.
+        settings_dialog_asked(&d->field[d->focus], asks & ~(p32)(UI_TEXT_COMMIT | UI_TEXT_CANCEL));
+        return true;
+}
+
+// The pop-up's clock: its countdown each second, its close after a result, a cancelled wait's signal and its field's caret.
+static long settings_dialog_tick(long timeout)
+{
+        struct settings_dialog address_to d = &settings_dialog;
+        positive now = (positive)ui_kit.now;
+        if (settings_dialog_stop_due)
+        {
+                if (!settings_dialog_running(settings_dialog_stop_row))
+                        settings_dialog_stop_due = 0;
+                else if (now >= settings_dialog_stop_due)
+                        system_call_2(syscall(kill), (positive)settings.runner.child, SIGTERM), settings_dialog_stop_due = 0;
+                else
+                        timeout = ui_deadline_wait(timeout, (b64)now, (b64)settings_dialog_stop_due);
+        }
+        if (!d->kind)
+                return timeout;
+        if (d->closes)
+        {
+                if (now >= d->closes)
+                        return settings_dialog_close(), timeout;
+                timeout = ui_deadline_wait(timeout, (b64)now, (b64)d->closes);
+        }
+        if (d->phase == SETTINGS_DIALOG_WAITING && settings_dialog_running(d->row))
+        {
+                if (now >= d->due)
+                        d->due = now + (positive)SETTINGS_PAIR_TICK_NS, ui_page_redraw(&settings.page);
+                timeout = ui_deadline_wait(timeout, (b64)now, (b64)d->due);
+        }
+        if (d->kind == SETTINGS_DIALOG_CONNECT && d->phase == SETTINGS_DIALOG_TYPING && d->fields == 3)
+                timeout = ui_field_tick(&settings.ui, &settings.page, &d->field[d->focus], timeout, settings.focused);
+        return timeout;
+}
+
+// A tag drawn as a chip of its role's (LINKED a success, a cancel or a stop a warning, any other an error) with its left at x.
+static int settings_dialog_chip(struct ui address_to ui, int x, int top, b32 measure)
+{
+        const char address_to tag = settings_dialog.tag;
+        int role = string_equals((string_address)tag, (string_address) "LINKED") ? UI_SUCCESS
+                   : string_equals((string_address)tag, (string_address) "CANCELLED") || string_equals((string_address)tag, (string_address) "STOPPED") ? UI_WARNING
+                                                                                                                                   : UI_ERROR;
+        int wide = ui_kit_measure(ui, (string_address)tag, UI_LABEL_LARGE) + 2 * ui_dev(ui, 12), high = ui_dev(ui, 28);
+        unsigned int fill, ink;
+        struct ui_box chip;
+        if (measure)
+                return wide;
+        ui_role_pair(role, &fill, &ink);
+        chip = (struct ui_box){x * 256, top * 256, (x + wide) * 256, (top + high) * 256, high * 128, high * 128};
+        ui_kit_fill(ui, &chip, fill | 0xff000000u, null);
+        ui_kit_text(ui, x + ui_dev(ui, 12), ui_kit_baseline(ui, top + (high - ui_dev(ui, ui_types[UI_LABEL_LARGE].line)) / 2, UI_LABEL_LARGE), (string_address)tag,
+                    UI_LABEL_LARGE, ink | 0xff000000u, 0);
+        return wide;
+}
+
+/*
+        The pop-up over the page, drawn after it: the scrim, the panel in the middle (as wide as SETTINGS_DIALOG_W at most, as tall as
+        what it says), its title, the code and its time left or the two fields, the tag of how it ended, the lines, and the buttons.
+*/
+static fn settings_dialog_paint(struct ui address_to ui)
+{
+        struct settings_dialog address_to d = &settings_dialog;
+        int scale = ui->scale > 0 ? ui->scale : 100, wide = settings.width * 100 / scale, tall = settings.height * 100 / scale;
+        int w = wide - 2 * UI_PAD < SETTINGS_DIALOG_W ? wide - 2 * UI_PAD : SETTINGS_DIALOG_W, inner = w - 2 * SETTINGS_DIALOG_PAD, x = (wide - w) / 2;
+        b32 pair = d->kind == SETTINGS_DIALOG_PAIR, waiting = d->phase == SETTINGS_DIALOG_WAITING && settings_dialog_running(d->row);
+        b32 clock = waiting && (!pair || d->code[0]), chip = d->tag[0] && !waiting;
+        int lines, shown, h, y, top, left, right, start, buttons = d->phase == SETTINGS_DIALOG_DONE ? 1 : pair ? 1 : 2;
+        unsigned int ink = ui_role(UI_ON_SURFACE) | 0xff000000u, quiet = ui_text_colour(ui, UI_ON_SURFACE_VARIANT) | 0xff000000u;
+        const char address_to title = pair ? language_of(settings_rows[d->row].label) : WORDS(settings_link_type);
+        char line[SETTINGS_DIALOG_LINE], left_text[16];
+        struct ui_box panel;
+        // The window is never this narrow (its least width is the widest group's): the panel is drawn at its least, cut at the edge.
+        if (!d->kind)
+                return;
+        if (inner < 160)
+                inner = 160, w = inner + 2 * SETTINGS_DIALOG_PAD, x = (wide - w) / 2;
+        // The countdown: the code's life less the time since the command started, m:ss.
+        {
+                positive now = (positive)ui_kit.now, gone = now > settings.runner.began ? (now - settings.runner.began) / 1000000000ull : 0;
+                positive rest = gone < d->seconds ? d->seconds - gone : 0, at = positive_into((p8 address_to)left_text, rest / 60);
+                left_text[at++] = ':';
+                left_text[at + positive_into_pair((p8 address_to)(left_text + at), rest % 60)] = 0;
+        }
+        if (!d->tag[0] && !d->lines.length && d->kind == SETTINGS_DIALOG_CONNECT && d->phase == SETTINGS_DIALOG_TYPING)
+                ui_lines_set(&d->lines, WORDS(settings_link_connect_keys), string_length((string_address)WORDS(settings_link_connect_keys)), d->at, d->size,
+                             SETTINGS_DIALOG_LINES);
+        ui_lines_wrap(ui, &d->lines, ui_dev(ui, inner) + 2 * ui_px(ui, UI_PAD) + 2 * ui_px(ui, UI_INSET));
+        lines = d->lines.count;
+        h = SETTINGS_DIALOG_PAD + ui_types[UI_TITLE_LARGE].line + UI_GAP4;
+        h += pair ? SETTINGS_DIALOG_CODE_ROW + (clock ? ui_types[UI_TITLE_MEDIUM].line : 0) + UI_GAP3
+                  : 2 * (SETTINGS_DIALOG_FIELD + UI_GAP2) + (chip || clock ? 28 + UI_GAP3 : 0);
+        h += lines * UI_LINE + UI_GAP3 + UI_ROW + SETTINGS_DIALOG_PAD - UI_GAP2;
+        // Taller than the window: the lines that do not fit are cut from the end (the status line of the page has the last one too).
+        shown = lines;
+        if (h > tall - 2 * UI_PAD && shown > 0)
+        {
+                int over = (h - (tall - 2 * UI_PAD) + UI_LINE - 1) / UI_LINE;
+                over = over > shown ? shown : over;
+                shown -= over, h -= over * UI_LINE;
+        }
+        y = (tall - h) / 2, y = y < UI_PAD ? UI_PAD : y;
+        left = ui_dev(ui, x + SETTINGS_DIALOG_PAD), right = ui_dev(ui, x + w - SETTINGS_DIALOG_PAD), start = ui_rtl() ? right : left;
+
+        ui->top = 0, ui->bottom = settings.height;
+        ui_fill(ui, 0, 0, settings.width, settings.height, 0x88000000u);
+        panel = ui_box_of(ui, ui_q(x), ui_q(y), ui_q(w), ui_q(h), ui_q(16));
+        ui_kit_fill(ui, &panel, ui_role(UI_SURFACE) | 0xff000000u, null);
+        ui_kit_ring(ui, &panel, ui_q8(ui, 1), ui_role(UI_OUTLINE_VARIANT) | 0xff000000u);
+        top = y + SETTINGS_DIALOG_PAD;
+        ui_kit_start(ui, start, ui_kit_baseline(ui, ui_dev(ui, top), UI_TITLE_LARGE), (string_address)title, UI_TITLE_LARGE, ink, 0, left, right);
+        top += ui_types[UI_TITLE_LARGE].line + UI_GAP4;
+        if (pair)
+        {
+                int middle = ui_dev(ui, x + w / 2);
+                if (chip)
+                        settings_dialog_chip(ui, middle - settings_dialog_chip(ui, 0, 0, true) / 2, ui_dev(ui, top + (SETTINGS_DIALOG_CODE_ROW - 28) / 2), false);
+                else if (d->code[0])
+                {
+                        int across = ui_kit_measure_at(ui, (string_address)d->code, UI_CODE, SETTINGS_DIALOG_CODE_SIZE);
+                        ui_kit_text_in_at(ui, middle - across / 2, ui_dev(ui, top + SETTINGS_DIALOG_CODE_ROW - 14), (string_address)d->code, UI_CODE,
+                                          SETTINGS_DIALOG_CODE_SIZE, ink, 0, left, right);
+                }
+                else
+                {
+                        d->spin.w = d->spin.h = 28, d->spin.x = x + w / 2 - 14, d->spin.y = top + (SETTINGS_DIALOG_CODE_ROW - 28) / 2;
+                        ui_control_draw(ui, &d->spin);
+                }
+                top += SETTINGS_DIALOG_CODE_ROW;
+                if (clock)
+                {
+                        int across = ui_kit_measure(ui, (string_address)left_text, UI_TITLE_MEDIUM);
+                        ui_kit_text(ui, middle - across / 2, ui_kit_baseline(ui, ui_dev(ui, top), UI_TITLE_MEDIUM), (string_address)left_text, UI_TITLE_MEDIUM, quiet, 0);
+                        top += ui_types[UI_TITLE_MEDIUM].line;
+                }
+                top += UI_GAP3;
+        }
+        else
+        {
+                for (int k = 0; k < 2; k++)
+                {
+                        struct ui_control address_to c = &d->well[k];
+                        b32 lit = d->focus == k && d->phase == SETTINGS_DIALOG_TYPING && settings.focused;
+                        struct ui_box well = ui_box_of(ui, ui_q(x + SETTINGS_DIALOG_PAD), ui_q(top + SETTINGS_DIALOG_LABEL), ui_q(inner), ui_q(UI_FIELD_H), ui_q(8));
+                        c->kind = UI_INPUT, c->variant = 0, c->x = x + SETTINGS_DIALOG_PAD, c->y = top, c->w = inner, c->h = SETTINGS_DIALOG_FIELD;
+                        c->label = k ? WORDS(settings_link_code_field) : WORDS(settings_link_name_field);
+                        c->items[0] = k ? "abc-def" : null, c->edit = &d->field[k], c->focused = lit;
+                        ui_kit_ring(ui, &well, ui_q8(ui, lit ? 2 : 1), (lit ? ui_role(UI_PRIMARY) : ui_role(UI_OUTLINE)) | 0xff000000u);
+                        if (d->fields == 3)
+                                ui_control_draw(ui, c);
+                        top += SETTINGS_DIALOG_FIELD + UI_GAP2;
+                }
+                if (chip || clock)
+                {
+                        int at_x = ui_rtl() ? right - settings_dialog_chip(ui, 0, 0, true) : left;
+                        if (chip)
+                                settings_dialog_chip(ui, at_x, ui_dev(ui, top), false);
+                        if (clock)
+                        {
+                                int across = ui_kit_measure(ui, (string_address)left_text, UI_TITLE_MEDIUM);
+                                ui_kit_text(ui, ui_rtl() ? left : right - across, ui_kit_baseline(ui, ui_dev(ui, top + 2), UI_TITLE_MEDIUM), (string_address)left_text,
+                                            UI_TITLE_MEDIUM, quiet, 0);
+                        }
+                        top += 28 + UI_GAP3;
+                }
+        }
+        for (int at = 0; at < shown; at++)
+                ui_kit_start(ui, start, ui_kit_baseline(ui, ui_dev(ui, top + at * UI_LINE), UI_BODY_MEDIUM), (string_address)ui_lines_copy(&d->lines, at, line, sizeof(line)),
+                             UI_BODY_MEDIUM, waiting ? quiet : ink, 0, left, right);
+        settings_wipe(line, sizeof(line));
+        // What the person could see of the command's lines while it waited: a line after these is said under its result.
+        if (d->phase == SETTINGS_DIALOG_WAITING)
+                d->seen = d->said;
+        top += lines * UI_LINE + UI_GAP3 - (lines - shown) * UI_LINE;
+        d->buttons.count = buttons;
+        d->buttons.button[0].label = d->phase == SETTINGS_DIALOG_DONE ? WORDS(settings_link_close) : WORDS(settings_link_cancel);
+        ui_buttons_place(ui, &d->buttons, left, ui_dev(ui, top), right - left);
+        if (buttons > 1)
+                d->buttons.button[1].variant = UI_BUTTON_PRIMARY, d->buttons.button[1].disabled = d->phase != SETTINGS_DIALOG_TYPING;
+        ui_buttons_draw(ui, &d->buttons, false);
 }
 
 static fn settings_waiting_say(void)
@@ -3433,8 +4065,8 @@ static fn settings_waiting_say(void)
         if (settings.runner.child > 0 && settings.job_sets && settings_waits(settings.job) && settings_said_line(line, sizeof(line), false))
         {
                 settings_say((string_address)line);
-                if (!settings_pair_on && settings_pair_row(settings.job) && settings_pair_code_read())
-                        settings_pair_on = true, settings_pair_due = 0, settings_card_open(settings_label_shown(settings.job));
+                if (settings_dialog.kind && settings_dialog.phase == SETTINGS_DIALOG_WAITING && settings_dialog.row == settings.job)
+                        settings_dialog_fill(), ui_page_redraw(&settings.page);
         }
 }
 
@@ -3455,15 +4087,14 @@ static fn settings_complete(b32 killed, positive status)
                         positive sz = settings_said_line(line, sizeof(line), settings_waits(row));
                         settings_say((string_address)(killed ? WORDS(settings_too_long) : sz ? line : wait_status_code(status) ? WORDS(settings_refused) : WORDS(settings_done)));
                 }
-                if (settings_pair_on)
-                {
-                        settings_pair_on = false;
-                        settings_wipe(settings_pair_code, sizeof(settings_pair_code));
-                        if (settings.page.card)
-                                settings_card_fill(), ui_lines_wrap(&settings.ui, &settings.card_text, settings.width), settings_layout();
-                        settings_wipe(settings_large->said, sizeof(settings_large->said));
-                        ui_page_redraw(&settings.page);
-                }
+                // A pairing's pop-up says how it ended (the line above is the page's status line too); its cancel is over with it.
+                if (settings_dialog.kind && settings_dialog.row == row && settings_dialog.phase == SETTINGS_DIALOG_WAITING)
+                        settings_dialog_done(killed, status);
+                if (row == settings_dialog_stop_row)
+                        settings_dialog_stop_due = 0, settings_dialog_stop_row = -1;
+                // What link pair said holds its code: wiped once the pairing is over.
+                if (settings_pair_row(row))
+                        settings_wipe(settings_large->said, sizeof(settings_large->said)), ui_page_redraw(&settings.page);
                 settings_wipe(settings.job_value, sizeof(settings.job_value));
                 settings_wipe(settings_large->split, sizeof(settings_large->split));
                 if (row == SETTINGS_JOB_ACT)
@@ -3818,16 +4449,15 @@ static fn settings_startup_way(int row, int way)
 
 /*
         Waterlink's add row, its ways the two rows of the registry that are no rows of their own (.way): 0 a code shown for another machine
-        to type (link pair, its card while it waits, as the row had it), 1 another machine's name and code typed in the row as a field
-        (link NAME CODE). While a pairing waits the row stops it.
+        to type (link pair, in its pop-up while it waits), 1 another machine's name and code typed in the pop-up's two fields (link NAME
+        CODE). While a pairing waits the row stops it.
 */
 static fn settings_link_way(int row, int way)
 {
-        int pair = settings_way_row(1);
+        (void)row;
         if (way == 0)
-                return pair >= 0 && !settings_action_busy(pair) ? settings_change(pair, "") : (void)0;
-        settings_edit_begin(row, "", false);
-        settings_say((string_address)WORDS(settings_edit_keys));
+                return settings_dialog_pair();
+        settings_dialog_connect();
 }
 
 // A way of an add row taken (ui_list_ways' menu, or an add row with one way): the startup list's, or Waterlink's.
@@ -4254,7 +4884,7 @@ static fn settings_row_activate(int row, int offset, int way)
         case SETTINGS_FIELD:  return settings_edit_begin(row, settings.value[row], false), settings_say((string_address)WORDS(settings_edit_keys));
         case SETTINGS_INFO:   return;
         case SETTINGS_CHOICE: return settings_menu_open(row);
-        case SETTINGS_ACTION: if (!settings_action_busy(row)) settings_change(row, ""); return;
+        case SETTINGS_ACTION: if (settings_pair_row(row)) settings_dialog_pair(); else if (!settings_action_busy(row)) settings_change(row, ""); return;
         case SETTINGS_SLIDER:
         {
                 long number = 0, to;
@@ -5792,6 +6422,9 @@ static b32 settings_event_take(const struct window_event address_to event)
                         else ui_page_redraw(&settings.page);
                 return keep;
         }
+        // A pairing's pop-up has every key and press while it is up (settings_dialog_event): the page under its scrim takes none.
+        if (settings_dialog.kind)
+                return settings_dialog_event(event);
         if (settings_map_on() && settings.page.menu_row < 0 && event->type != WINDOW_EVENT_KEY) { if (settings_map_event(event)) return true; }
         else if (!settings_map_on()) ui_graph_let_go(&settings.map.graph);
         if (settings_router_on() && settings.page.menu_row < 0 && event->type != WINDOW_EVENT_KEY && settings_router_event(event))
@@ -5903,8 +6536,7 @@ static void settings_map_paint(struct ui address_to ui)
 
 static void settings_card_paint(struct ui address_to ui)
 {
-        if (settings_pair_on && settings.runner.child > 0) settings_pair_paint(ui);
-        else ui_lines_draw(ui, &settings.card, ui_px(ui, UI_PAD), &settings.card_text);
+        ui_lines_draw(ui, &settings.card, ui_px(ui, UI_PAD), &settings.card_text);
 }
 
 static fn settings_draw_rows(unsigned int address_to pixels, int band_top, int band_bottom)
@@ -5919,14 +6551,16 @@ static fn settings_draw_rows(unsigned int address_to pixels, int band_top, int b
         settings.page.search.items[0] = settings.page.card ? null : WORDS(settings_filter_hint);
         settings.page.search.edit = settings.page.card ? null : settings_filter_field();
         memory_zero(&parts, sizeof(parts));
-        parts.keys = settings_editing() < 0 && settings.focused, parts.group_name = settings_group_text, parts.groups = settings_groups();
-        parts.column_keys = settings.focused && !settings.page.pane, parts.column_off = settings_filter_length() != 0;
+        parts.keys = settings_editing() < 0 && settings.focused && !settings_dialog.kind, parts.group_name = settings_group_text, parts.groups = settings_groups();
+        parts.column_keys = settings.focused && !settings.page.pane && !settings_dialog.kind, parts.column_off = settings_filter_length() != 0;
         parts.list_lit = (settings.page.pane || settings_filter_length()) && settings_editing() < 0 && !settings.map.keys;
-        parts.list_keys = settings.focused && settings.page.pane && !settings.map.keys;
+        parts.list_keys = settings.focused && settings.page.pane && !settings.map.keys && !settings_dialog.kind;
         parts.list = &settings.list, parts.between = settings_map_paint, parts.card = settings_card_paint;
         parts.overlays[0] = settings_editing() >= 0 && settings_edit_shown() ? &settings.edit : null;
         parts.overlays[1] = settings.filter_open && !settings.page.card ? &settings.filter_edit : null;
         ui_page_paint(ui, &settings.page, &parts);
+        if (settings_dialog.kind)
+                settings_dialog_paint(ui);
 }
 
 static b32 settings_frame(void)
@@ -6012,6 +6646,8 @@ static fn settings_chose(int id)
                 settings_filter_asked(ui_text_menu_do(&settings.ui, t, id)), ui_page_redraw(&settings.page);
         else if (t && (t == &gallery.field[0] || t == &gallery.field[1]))
                 ui_text_menu_do(&settings.ui, t, id), ui_page_redraw(&settings.page);
+        else if (t && settings_dialog.fields == 3 && (t == &settings_dialog.field[0] || t == &settings_dialog.field[1]))
+                settings_dialog_asked(t, ui_text_menu_do(&settings.ui, t, id)), ui_page_redraw(&settings.page);
 }
 
 static fn settings_chose_hand(int id, b32 hand)
@@ -6082,16 +6718,10 @@ static fn settings_pass(void)
 
 static long settings_tick(long timeout, long address_to other)
 {
-        if (settings_pair_on && settings.page.card && settings.runner.child > 0)
-        {
-                positive now = (positive)ui_kit.now;
-                if (now >= settings_pair_due)
-                        settings_pair_due = now + (positive)SETTINGS_PAIR_TICK_NS, ui_page_redraw(&settings.page);
-                timeout = ui_deadline_wait(timeout, (b64)now, (b64)settings_pair_due);
-        }
+        timeout = settings_dialog_tick(timeout);
         if (settings.list.ids)
                 timeout = ui_timeout_min(timeout, settings_board_tick());
-        if (!settings.page.card && (gallery.on || settings_editing() >= 0 || settings.filter_open))
+        if (!settings.page.card && !settings_dialog.kind && (gallery.on || settings_editing() >= 0 || settings.filter_open))
         {
                 struct ui_text address_to t = gallery.on ? &gallery.field[gallery.field[1].focused] : settings_editing() >= 0 ? &settings.edit : &settings.filter_edit;
                 timeout = ui_field_tick(&settings.ui, &settings.page, t, timeout, gallery.on ? t->focused : settings.focused);
@@ -6130,7 +6760,7 @@ static long settings_tick(long timeout, long address_to other)
 static fn settings_close(void)
 {
         settings_wall_free();
-        settings_wipe(settings_pair_code, sizeof(settings_pair_code));
+        settings_dialog_wipe();
         settings_wipe(settings.job_value, sizeof(settings.job_value));
         settings_wipe(settings.status, sizeof(settings.status));
         if (settings_large)
@@ -6151,7 +6781,8 @@ static fn settings_close(void)
         if (settings.runner.child > 0)
         {
                 positive status = 0;
-                system_call_2(syscall(kill), (positive)settings.runner.child, settings_pair_on ? SIGTERM : SIGKILL);
+                // A pairing that waits is ended by its signal (it takes its code back and puts the listener as it was); any other is killed.
+                system_call_2(syscall(kill), (positive)settings.runner.child, settings.job_sets && settings_waits(settings.job) ? SIGTERM : SIGKILL);
                 system_wait4_retry(settings.runner.child, address_of status, 1, null);
         }
 }

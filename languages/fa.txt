@@ -42,6 +42,7 @@
 # machine-made 2026-11-25 (the glass opacity), not yet read by a person: =Glass opacity (percent, or default)
 # machine-made 2026-11-25 (the desktop's menu and the Scenes' brush), not yet read by a person: wallpaper_change
 # machine-made 2026-11-25 (a curated wallpaper's fetch on its card), not yet read by a person: wallpaper_got wallpaper_lost wallpaper_lost_busy wallpaper_lost_digest wallpaper_retry wallpaper_unsynced
+# machine-made 2026-11-30 (Waterlink's pairing pop-ups), not yet read by a person: settings_link_cancel settings_link_close settings_link_code_field settings_link_code_rule settings_link_connect settings_link_connect_keys settings_link_name_field settings_link_name_rule
 @language fa
 @name فارسی
 @translated machine
@@ -417,6 +418,12 @@ settings_kept	4759	نگه‌داشته‌شده
 settings_link_add	cf33	پیوند یک دستگاه
 settings_link_add_keys	73ee	Enter کدی برای دستگاه دیگر نشان می‌دهد یا کد دستگاه دیگری را می‌گیرد
 settings_link_address	60f3	نشانی
+settings_link_cancel	ca3b	لغو
+settings_link_close	acc3	بستن
+settings_link_code_field	19e9	کد (abc-def)
+settings_link_code_rule	ae9b	کد شش حرف و رقم است (بدون u)، همان‌طور که دستگاه دیگر نشان می‌دهد: abc-def
+settings_link_connect	a899	اتصال
+settings_link_connect_keys	e9db	Tab بین فیلدها جابه‌جا می‌شود، Enter وصل می‌کند، Escape لغو می‌کند
 settings_link_disabled	08dd	در این رایانه به‌طور کلی غیرفعال است
 settings_link_down	5035	دریافتی
 settings_link_files	b058	دسترسی به سامانه پرونده
@@ -430,6 +437,8 @@ settings_link_log_about	f0d9	پخش زنده گزارش‌های سامانه
 settings_link_mic	1969	میکروفون
 settings_link_mic_about	f1e8	شنیدن میکروفون این دستگاه
 settings_link_mismatch	5778	کلید مطابقت ندارد
+settings_link_name_field	b331	نام دستگاه
+settings_link_name_rule	1ce7	نام دستگاه از حروف، ارقام، نقطه، خط تیره و زیرخط تشکیل می‌شود و هیچ‌یک از واژه‌های خود link نیست
 settings_link_no_key	9963	هنوز کلیدی ندارد
 settings_link_offline	37c8	برون‌خط
 settings_link_online	88aa	برخط
