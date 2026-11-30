@@ -2556,8 +2556,8 @@ static positive link_code_symbols(string_address text)
 {
         positive length = string_length(text);
 
-        return length - memory_count(text, '-', length) -
-               memory_count(text, ' ', length);
+        return length - memory_count(text, length, '-') -
+               memory_count(text, length, ' ');
 }
 
 static p8 link_has_route(void)
