@@ -31,9 +31,11 @@
                                         themselves; new, key, add and stamp
                                         are the group a stick carries (below,
                                         before link_group_leave)
-                link doctor             the listener, port, addresses, route and
-                                        discovery: each pass or fail, and the fix;
-                                        then how this machine is reached
+                link doctor             the listener, port, addresses, subnets,
+                                        route, discovery and the machines linked:
+                                        each pass, fail or warn, and the fix; each
+                                        group's key fingerprint; then how this
+                                        machine is reached
                 link paths              the ways in this machine has, and where
                                         each machine linked was last heard
 
@@ -3932,26 +3934,168 @@ static b32 link_paths_verb(void)
 }
 
 /*      link doctor's checks: read only. The listener's state and the port
-        are read; the addresses come from the same walk the network setup
-        uses; the route is a connect that sends nothing; discovery is one
-        multicast join on a socket closed again. No pairing request is sent.
+        are read; the addresses and their subnets come from the same walk the
+        network setup uses; the route is a connect that sends nothing;
+        discovery is one multicast join on a socket closed again; a machine
+        linked that the running listener has not heard is sent one empty
+        datagram, which asks nothing and carries nothing, to see whether its
+        port is closed (link_probe_places). No pairing request is sent.
         After the checks the network's discovery looks again at how the
         machine is reached, as far as its switches allow (moonwater network
         discovery refresh), and the link says its paths. */
-static p8 link_doctor_list[96];
-static positive link_doctor_used;
+#define LINK_DOCTOR_CHECKS "seven"
 
-static fn link_doctor_add(address_any context, b32 index, p32 host, p32 mask)
+/*
+        The machines linked, against this machine's subnets and the network.
+        One last heard outside every /24 around this machine's addresses is
+        NET-SUBNET (link_subnet_reach): a code's sweep does not reach it, and
+        multicast and a group's greeting may not (on no subnet of this
+        machine's, do not), so a code pairs with it for certain only by its
+        address. One the running listener has not heard since it started is
+        asked with an empty datagram at its last address, and at the link
+        port there too when the record's port is another (a client's own it
+        was heard from): both closed is LISTENER-OFF, no way there NO-ROUTE.
+        Warnings, not failures: a session goes to a machine's address on
+        whatever subnet it is. The warnings said.
+*/
+static positive link_doctor_machines(bipolar owner, const link_subnets address_to subnets)
 {
-        (void)context;
-        (void)index;
-        (void)mask;
-        if ((host >> 24) == 127 || link_doctor_used + 20 >= sizeof link_doctor_list)
-                return;
-        if (link_doctor_used)
-                link_doctor_list[link_doctor_used++] = ' ';
-        link_doctor_used += host_into(link_doctor_list + link_doctor_used, host);
-        link_doctor_list[link_doctor_used] = 0;
+        link_peers peers;
+        link_state state;
+        link_probe probes[2 * LINK_PEERS_MAX];
+        positive asked[2 * LINK_PEERS_MAX];
+        positive count = 0;
+        positive warned = 0;
+        positive addressed = 0;
+        positive reach;
+        p8 here[LINK_SUBNETS * LINK_SUBNET_TEXT];
+        p8 running = link_state_read(owner, address_of state);
+
+        link_peers_load(address_of peers);
+        for (positive at = 0; at < peers.count; at++)
+        {
+                struct waterlink_peer address_to peer = peers.peer + at;
+                p8 place[64];
+
+                if ((peer->flags & WATERLINK_PEER_OFF) || !peer->port ||
+                    !link_address_unicast(peer->address))
+                        continue;
+                addressed++;
+                link_place_text(peer->address, peer->port, place);
+                reach = link_subnet_reach(subnets, peer->address);
+                if (reach != LINK_REACH_NEAR)
+                {
+                        p8 host[24];
+                        string_address words = link_reach_words(subnets, reach, here, sizeof here);
+
+                        host[host_into(host, network_load_32(peer->address + 12))] = 0;
+                        warned++;
+                        string_format(log, "  warn  NET-SUBNET: %s was last heard at %s, and %s "
+                                           "(this machine: %s)\n"
+                                           "        fix: moonwater link %s CODE %s pairs with it "
+                                           "by its address; moonwater link %s goes to that "
+                                           "address as it is\n",
+                                      (string_address)peer->name, (string_address)place, words,
+                                      (string_address)here, (string_address)peer->name,
+                                      (string_address)host, (string_address)peer->name);
+                }
+                if (!running || link_peer_heard(peer, address_of state))
+                        continue;
+                memory_zero(probes + count, sizeof probes[0]);
+                memory_copy(probes[count].address, peer->address, 16);
+                probes[count].port = peer->port;
+                asked[count++] = at;
+                if (peer->port != link_port())
+                {
+                        memory_zero(probes + count, sizeof probes[0]);
+                        memory_copy(probes[count].address, peer->address, 16);
+                        probes[count].port = link_port();
+                        asked[count++] = at;
+                }
+        }
+        for (positive at = 0; at < count; at += LINK_PROBES)
+                link_probe_places(probes + at, count - at < LINK_PROBES ? count - at : LINK_PROBES,
+                                  1000000000ull);
+        for (positive at = 0; at < count;)
+        {
+                struct waterlink_peer address_to peer = peers.peer + asked[at];
+                p8 said = probes[at].said;
+                p8 place[64];
+
+                //      The record's port and the link port, when the two differ:
+                //      off only when both are closed.
+                if (at + 1 < count && asked[at + 1] == asked[at])
+                {
+                        if (said == LINK_PROBE_CLOSED && probes[at + 1].said != LINK_PROBE_CLOSED)
+                                said = probes[at + 1].said;
+                        at++;
+                }
+                at++;
+                link_place_text(peer->address, peer->port, place);
+                if (said == LINK_PROBE_CLOSED)
+                {
+                        warned++;
+                        string_format(log, "  warn  LISTENER-OFF: %s, not heard since the listener "
+                                           "started, answers at %s that nothing listens on its "
+                                           "port: its link is off\n"
+                                           "        fix: on %s, moonwater link on\n",
+                                      (string_address)peer->name, (string_address)place,
+                                      (string_address)peer->name);
+                }
+                else if (said == LINK_PROBE_NO_ROUTE)
+                {
+                        warned++;
+                        string_format(log, "  warn  NO-ROUTE: %s was last heard at %s, and this "
+                                           "machine has no route there now\n"
+                                           "        fix: join the network it is on, or moonwater "
+                                           "link add %s KEY HOST with where it is now\n",
+                                      (string_address)peer->name, (string_address)place,
+                                      (string_address)peer->name);
+                }
+        }
+        if (!warned)
+                string_format(log, addressed ? "  pass  machines: each one linked was last heard "
+                                               "where multicast and a code's sweep reach\n"
+                                             : "  pass  machines: none linked has an address "
+                                               "to judge yet\n");
+        crypto_forget(address_of peers, sizeof peers);
+        return warned;
+}
+
+/*      Each group's key fingerprint, to hold against another member's or a
+        stick's build, and GROUP-KEY for each place that announces a link
+        listener and has not answered the group (link_group_silent_say). The
+        warnings said. */
+static positive link_doctor_groups(bipolar owner)
+{
+        link_groups groups;
+        struct link_silent silent[LINK_SILENT];
+        positive silent_count = owner > 0 ? link_silent_load(silent) : 0;
+        positive warned = 0;
+        positive shown = 0;
+
+        if (!link_groups_for_show(address_of groups))
+                return 0;
+        for (positive g = 0; g < groups.count; g++)
+        {
+                p8 fingerprint[WATERLINK_GROUP_FINGERPRINT_TEXT];
+
+                if (groups.record[g].flags & LINK_GROUP_ONCE)
+                        continue;
+                if (!shown++)
+                        string_format(log, "  groups (a member with the same key says the same "
+                                           "fingerprint; a stick's is its build's stamp line):\n");
+                waterlink_group_fingerprint(groups.record[g].key, fingerprint);
+                string_format(log, "        %s: key fingerprint %s\n",
+                              (string_address)groups.record[g].namespace,
+                              (string_address)fingerprint);
+                warned += link_group_silent_say("  warn  ", groups.record[g].namespace,
+                                                link_group_mark(groups.record[g].namespace),
+                                                (string_address)fingerprint, silent,
+                                                silent_count);
+        }
+        crypto_forget(address_of groups, sizeof groups);
+        return warned;
 }
 
 /*      Whether the port is free to take: a socket bound to it, closed again. */
@@ -4023,9 +4167,12 @@ static b32 link_doctor(void)
 {
         bipolar owner = host_lock_owner(LINK_LOCK_PATH);
         positive failed = 0;
+        positive warned = 0;
         positive port = (positive)link_port();
         positive listener = link_listener_status(owner);
         positive reach = discovery_lan_reach();
+        link_subnets subnets;
+        p8 text[LINK_SUBNETS * LINK_SUBNET_TEXT];
 
         if (listener == LINK_LISTENER_ON || listener == LINK_LISTENER_BY_HAND)
                 string_format(log, "  pass  listener: %s\n",
@@ -4052,18 +4199,29 @@ static b32 link_doctor(void)
                               port);
         }
 
-        link_doctor_used = 0;
-        link_doctor_list[0] = 0;
-        discovery_interfaces_each(link_doctor_add, null);
-        if (link_doctor_used)
-                string_format(log, "  pass  addresses: %s\n",
-                              (string_address)link_doctor_list);
+        link_subnets_read(address_of subnets);
+        if (subnets.count)
+        {
+                link_subnets_text(address_of subnets, true, false, text, sizeof text);
+                string_format(log, "  pass  addresses: %s\n", (string_address)text);
+                link_subnets_text(address_of subnets, false, false, text, sizeof text);
+                string_format(log, "  pass  subnets: %s, which multicast discovery reaches as "
+                                   "far as the network passes it, and no further; ",
+                              (string_address)text);
+                link_subnets_text(address_of subnets, false, true, text, sizeof text);
+                string_format(log, "a code's sweep greets %s; a machine elsewhere is reached "
+                                   "by its address (moonwater link NAME CODE HOST)\n",
+                              (string_address)text);
+        }
         else
         {
-                failed++;
+                failed += 2;
                 string_format(log, "  fail  addresses: none but loopback\n"
                                    "        fix: join a network (moonwater wifi, or the "
-                                   "cable), then moonwater link doctor\n");
+                                   "cable), then moonwater link doctor\n"
+                                   "  fail  subnets: none, so neither multicast nor a code's "
+                                   "sweep reaches any machine\n"
+                                   "        fix: as above\n");
         }
 
         if (reach & DISCOVERY_LAN_ROUTE)
@@ -4084,9 +4242,13 @@ static b32 link_doctor(void)
                 failed++;
                 string_format(log, "  fail  discovery: multicast is refused here\n"
                                    "        fix: moonwater link add NAME KEY HOST[:PORT], "
-                                   "with the other machine's address; that needs no "
+                                   "with the other machine's address, or moonwater link "
+                                   "NAME CODE HOST[:PORT] for a code; neither needs "
                                    "discovery\n");
         }
+
+        warned += link_doctor_machines(owner, address_of subnets);
+        warned += link_doctor_groups(owner);
 
         link_doctor_carriers(owner, port);
 
@@ -4106,9 +4268,15 @@ static b32 link_doctor(void)
         }
 
         if (failed)
-                return host_refuse("%p of the five checks fail; each fix is above\n",
+                return host_refuse("%p of the " LINK_DOCTOR_CHECKS " checks fail; each fix "
+                                   "is above\n",
                                    (positive)failed);
-        host_say(log, host_label "all five checks pass\n");
+        if (warned)
+                host_say(log, host_label "all " LINK_DOCTOR_CHECKS " checks pass, with %p "
+                                         "warning%s above, each with its fix\n",
+                         warned, warned == 1 ? "" : "s");
+        else
+                host_say(log, host_label "all " LINK_DOCTOR_CHECKS " checks pass\n");
         return 0;
 }
 
