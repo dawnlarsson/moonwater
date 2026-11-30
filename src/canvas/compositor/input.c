@@ -2925,7 +2925,9 @@ static int compositor_button_window(int under, unsigned int code, int alt)
                  px >= compositor.x[under] && px < compositor.x[under] + (int)compositor.w[under] &&
                  py >= compositor.y[under] && py < compositor.y[under] + COMPOSITOR_GRAB * compositor.scale / 100) ||
                 compositor_controls_grabs(under, px, py));
-        if (band && compositor_on_button(under, px, py, compositor_close_box))
+        // The close button drawn over a fullscreen window closes it as the minimise beside it puts it away (compositor_minimize_press):
+        // only the grab is none there.
+        if ((band || (!alt && code == COMPOSITOR_BTN_LEFT && compositor.fullscreen[under])) && compositor_on_button(under, px, py, compositor_close_box))
                 return compositor.press = COMPOSITOR_NONE, compositor_close(under), 1;
         asked = compositor_asked_shape(under);
         if (!alt && !(band && asked >= -1 && asked <= (int)WINDOW_POINTER_ARROW))

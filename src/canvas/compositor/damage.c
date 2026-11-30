@@ -1625,7 +1625,9 @@ static int compositor_row_shaped(int row)
         it (compositor_controls_apply). A press on the bar where its column is the bar's colour to the bar's foot moves the window,
         and two maximise it, as on a title bar (compositor_controls_grabs). Anything the window drew there (a word, a button, an edge)
         is the window's and takes the press. A colour deeper than the most (a game's sky) is no bar. A window with no bar found
-        gets neither, and keeps the alt hold.
+        gets neither, and keeps the alt hold. Fullscreen, the buttons are read off the fullscreen picture as off any other and kept
+        where it has a bar, as the kit's windows keep theirs (the grab is none there); a window with them is composed, never shown
+        straight, which would leave them out (compositor_direct_eligible).
 */
 #define COMPOSITOR_CONTROLS_LEAST 14 // logical pixels: a bar shallower than this has no room for a button
 #define COMPOSITOR_CONTROLS_MOST 48  // logical pixels: one colour deeper than this is a picture, not a bar
@@ -1655,6 +1657,14 @@ static void compositor_controls_want(int row, int want)
         compositor_damage_row(row);
 }
 
+// Whether the buttons are laid over the row: a bar was found, and the picture is not a fullscreen one shown at another size than it was
+// drawn at (compositor_fullscreen_fit), whose bar was read in its own pixels.
+static int compositor_controls_shown(int row)
+{
+        return compositor_controls_wanted(row) && compositor_controls[row].band &&
+               !(compositor.fullscreen[row] && (compositor.picture_w[row] != compositor.w[row] || compositor.picture_h[row] != compositor.h[row]));
+}
+
 // The buttons on the bar found, where every window of the system has them: the kit's size and its inset from the top and the side
 // (compositor_close_box's own place) when the bar is as deep as that; on a shallower bar the kit's inset across and as large as the bar
 // leaves room for, centred down it.
@@ -1665,8 +1675,9 @@ static void compositor_controls_apply(int row, struct compositor_frame *frame)
         if (!compositor_controls || !compositor_controls[row].want)
                 return;
         frame->close = frame->minimize = 0;
-        if (!(band = compositor_controls[row].band) || compositor.fullscreen[row])
+        if (!compositor_controls_shown(row))
                 return;
+        band = compositor_controls[row].band;
         box = UI_CLOSE * frame->scale / 100, in = UI_CLOSE_IN * frame->scale / 100;
         frame->close = 1, frame->minimize = !(compositor.asks[row] & WINDOW_NO_TAB);
         if (band >= box + in)
