@@ -1125,6 +1125,9 @@ static int popmenu_row(const struct ui_popmenu address_to m)
 #if 1 // the taskbar is always built
 #include "../../src/canvas/ui/taskbar.c"
 #endif
+// The desktop's icons, as the compositor calls them, of a folder no home has: no picture a row composes has an icon in it.
+#define ICONS_FOLDER ".moonwater-checks-have-no-desktop"
+#include "../../src/canvas/ui/icons.c"
 #if MOONWATER_UI_MIXER
 #ifndef offset_of
 #include <stddef.h>
