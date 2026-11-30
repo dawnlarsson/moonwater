@@ -6242,6 +6242,71 @@ static void check_compositor_lit(void)
     check("lit: and none once it is let go", glass_at(100, 29) == 0xa7a7a7u && glass_at(39, 70) == 0xa7a7a7u);
 }
 
+// Whether the damage holds every pixel of the screen in x, y, width, height.
+static b32 osk_pan_damaged(int x, int y, int width, int height)
+{
+    for (int py = y; py < y + height; py++)
+        for (int px = x; px < x + width; px++)
+        {
+            b32 in = 0;
+
+            for (unsigned int at = 0; at < compositor.damages && !in; at++)
+                in = px >= compositor.damage[at][0] && px < compositor.damage[at][2] && py >= compositor.damage[at][1] && py < compositor.damage[at][3];
+            if (!in && px >= 0 && py >= 0 && px < compositor.width && py < compositor.height)
+                return 0;
+        }
+    return 1;
+}
+
+/*
+        The keyboard on the screen moves the window with the keys up out from under it (compositor_osk_pan), and back down when it goes
+        (compositor_osk_unpan). Each time, where the window was and where it is are both damaged: the strip it left kept its old picture
+        over the wallpaper, beside a keyboard narrower than the screen and above it when it went, until something else drew there.
+*/
+static void check_compositor_osk_pan(void)
+{
+    static unsigned int screen[GLASS_SIDE * GLASS_SIDE];
+    struct windows address_to table;
+    int was, now;
+
+    compositor_zero();
+    compositor.focus = compositor.hover = compositor.grab = compositor.drag = COMPOSITOR_NONE;
+    compositor.resize = compositor.press = compositor.keys_to = compositor.told_row = COMPOSITOR_NONE;
+    compositor.width = compositor.height = GLASS_SIDE;
+    compositor.scale = 100;
+    compositor.card = -1;
+    compositor.scanout = screen;
+    compositor.scanout_pitch = GLASS_SIDE * 4;
+    if (!glass_table_map())
+    {
+        check("keyboard pan: the table is mapped", false);
+        return;
+    }
+    table = compositor.table;
+    table->asked[1] = 1;
+    table->x[1] = 50, table->y[1] = 100, table->width[1] = 120, table->height[1] = 80;
+    glass_paint(1, 0, 0, 120, 80, 0x404040u, true);
+    compositor_damage(0, 0, GLASS_SIDE, GLASS_SIDE);
+    compositor_present();
+
+    // The keyboard's top at 150: the window's foot (180) is 30 under it, and it has 100 above it to go up into.
+    compositor.y[2] = 150;
+    was = compositor.y[1];
+    compositor.damages = 0;
+    compositor_osk_pan(1, 2);
+    now = compositor.y[1];
+    check("keyboard pan: shown, the window with the keys goes up out from under it by as much as it was under",
+          compositor.showing[1] && was == 100 && now == 70 && compositor.osk_pan[1] == 30);
+    check("keyboard pan: shown, where the window was and where it is now are both damaged",
+          osk_pan_damaged(50, was, 120, 80) && osk_pan_damaged(50, now, 120, 80));
+    compositor_present();
+    compositor.damages = 0;
+    compositor_osk_unpan(1);
+    check("keyboard pan: gone, the window is back where it was", compositor.y[1] == was && !compositor.osk_pan[1]);
+    check("keyboard pan: gone, where the window was over it and where it is again are both damaged",
+          osk_pan_damaged(50, now, 120, 80) && osk_pan_damaged(50, was, 120, 80));
+}
+
 // The pixels of the hover ink on the left edge's row (y 70) of the window at 50, 30: the band is the line's one at width 1, and
 // four pixels inward from the outline at 4.
 static unsigned int border_lit_pixels(void)

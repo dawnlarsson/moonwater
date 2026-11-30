@@ -3377,7 +3377,11 @@ static void compositor_osk_pan(int row, int keyboard)
         if (amount <= 0)
                 return;
         was = compositor.y[row];
+        // Where it was and where it is are both drawn again (compositor_place damages neither): the strip it left showed its old picture
+        // over the wallpaper until something else drew there.
+        compositor_damage_row(row);
         compositor_place(row, compositor.x[row], was - amount);
+        compositor_damage_row(row);
         compositor.osk_pan[row] = was - compositor.y[row];
 }
 
@@ -3393,7 +3397,7 @@ static void compositor_osk_unpan(int row)
                         compositor_want(row, (int)compositor.w[row], height);
         }
         if (amount && compositor.showing[row])
-                compositor_place(row, compositor.x[row], compositor.y[row] + amount);
+                compositor_damage_row(row), compositor_place(row, compositor.x[row], compositor.y[row] + amount), compositor_damage_row(row);
 }
 
 static int taskbar_keyboard_set(int present); // ui/taskbar.c: the tray's keyboard cell there or not
