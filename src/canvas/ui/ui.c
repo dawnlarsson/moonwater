@@ -21524,29 +21524,35 @@ static positive ui_apps_names(bipolar directory, char address_to names, positive
 static const char address_to ui_apps_appimages_dir = UI_APPS_APPIMAGES; // a check's own directory in its place
 
 // The name the appimage profile's helper gives an AppImage's file (appimage-moonwater's name_of): its stem, every byte that is no
-// letter, digit, '.', '_', '+' or '-' a dash, dashes run together and taken off its ends, 48 bytes at most; "app" for none.
+// letter, digit, '.', '_', '+' or '-' a dash, dashes run together and taken off its ends, 48 bytes at most; "app" for none, and
+// for a name of dots alone ("." and ".." are no names of a folder's). into has UI_APPS_APPIMAGE_NAME + 1 bytes and no more are
+// written, whatever the stem's length: every byte of the stem was written before the 48 were counted, and a file's name is 255
+// bytes where the caller's room is 64, so a long-named AppImage in ~/Applications wrote 182 bytes past it, on the stack of the
+// compositor and of every program that lists the apps.
+#define UI_APPS_APPIMAGE_NAME 48
+
+static b32 ui_apps_appimage_dash(unsigned char byte)
+{
+        return byte == '-' || !ui_apps_id_byte(byte);
+}
+
 static positive ui_apps_appimage_name(const char address_to file, positive stem, char address_to into)
 {
-        positive made = 0;
-        for (positive at = 0; at < stem; at++)
+        positive made = 0, from = 0, dots = 0;
+        while (from < stem && ui_apps_appimage_dash((unsigned char)file[from]))
+                from++;
+        while (stem > from && ui_apps_appimage_dash((unsigned char)file[stem - 1]))
+                stem--;
+        for (positive at = from; at < stem && made < UI_APPS_APPIMAGE_NAME; at++)
         {
                 unsigned char byte = (unsigned char)file[at];
-                char c = ui_apps_id_byte(byte) ? (char)byte : '-';
+                char c = ui_apps_appimage_dash(byte) ? '-' : (char)byte;
                 if (c == '-' && made && into[made - 1] == '-')
                         continue;
                 into[made++] = c;
+                dots += c == '.';
         }
-        while (made && into[made - 1] == '-')
-                made--;
-        positive from = 0;
-        while (from < made && into[from] == '-')
-                from++;
-        for (positive at = from; at < made; at++)
-                into[at - from] = into[at];
-        made -= from;
-        if (made > 48)
-                made = 48;
-        if (!made)
+        if (dots == made)
                 memory_copy(into, "app", 3), made = 3;
         into[made] = 0;
         return made;

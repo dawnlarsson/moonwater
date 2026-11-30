@@ -2923,6 +2923,24 @@ static void check_taskbar_pins(void)
                           ui_apps_appimage_name("\xc3\xa9", 2, name) == 3 && string_equals((string_address)name, (string_address) "app") &&
                           ui_apps_appimage_name("abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz", 62, name) == 48);
         }
+        {
+                //      A file's name is 255 bytes, its stem 246, and the name's room 64 (ui_apps_appimages): the bytes after the
+                //      name's 49 are as they were (test/appimage_name.py holds it to the helper's name_of, under a sanitizer).
+                static char stem[246];
+                char room[64 + 64];
+                positive made;
+                p8 held = true;
+                memory_fill(stem, 'a', sizeof stem);
+                memory_fill(room, 0x7e, sizeof room);
+                made = ui_apps_appimage_name(stem, sizeof stem, room);
+                for (positive at = 49; at < sizeof room; at++)
+                        held &= room[at] == 0x7e;
+                check("apps: sec: an AppImage's name of 246 bytes writes 48 bytes and an end, and nothing past them", made == 48 && !room[48] && held);
+                check("apps: sec: and a name of dots alone, which is no name in a folder, is app",
+                      ui_apps_appimage_name(" .. ", 4, room) == 3 && string_equals((string_address)room, (string_address) "app") &&
+                          ui_apps_appimage_name(".", 1, room) == 3 && ui_apps_appimage_name(".a.", 3, room) == 3 &&
+                          string_equals((string_address)room, (string_address) ".a."));
+        }
     }
     /* An app's picture is made off the draw: the first draw of its task reads no file and decodes nothing, so the task is the window
        symbol's and the entry has no picture yet, the worker's job; when the worker is done, the loop's pass takes it and asks for the
