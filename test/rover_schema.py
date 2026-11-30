@@ -211,6 +211,10 @@ def strip_comments(text):
                 end += 2 if text[end] == '\\' else 1
             out.append(text[at:end + 1])
             at = end + 1
+        elif text[at] == "'" and (m := re.match(r"'(?:\\.[^'\n]*|[^\\'\n])'", text[at:at + 12])):
+            #   A character constant: its quote, as in c == '"', opens no string.
+            out.append(m.group(0))
+            at += len(m.group(0))
         else:
             out.append(text[at])
             at += 1
