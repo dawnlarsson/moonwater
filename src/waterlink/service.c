@@ -5062,8 +5062,12 @@ static bipolar link_receive(link_run address_to run)
                                        ? (positive)segment
                                        : run[at].length;
 
-                (void)link_address_from_sockaddr(from + at, run[at].address,
-                                                 address_of run[at].port);
+                //      A source that is no address is not a place to answer or
+                //      to count against: the run is dropped, and nothing of
+                //      the run's stack is read as one.
+                if (!link_address_from_sockaddr(from + at, run[at].address,
+                                                address_of run[at].port))
+                        run[at].length = 0;
         }
         return count;
 }
