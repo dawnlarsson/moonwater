@@ -521,6 +521,10 @@ static fn link_routes_failed_say(string_address name, struct link_route address_
         link_probe probes[LINK_PLACES_PER_PEER];
         link_subnets subnets;
         p32 now = link_route_clock();
+        p8 carrier = link_carrier(link_now());
+        string_address over = carrier == LINK_CARRIER_TCP    ? (string_address) "over tcp"
+                              : carrier == LINK_CARRIER_AUTO ? (string_address) "over udp, then tcp"
+                                                             : (string_address) "over udp";
 
         link_subnets_read(address_of subnets);
         memory_zero(probes, sizeof probes);
@@ -547,7 +551,9 @@ static fn link_routes_failed_say(string_address name, struct link_route address_
 
                 if (!why || why == LINK_WHY_WORKED)
                         continue;
-                if (why == LINK_WHY_NO_ANSWER && before > from)
+                //      The probe is a UDP datagram: with TCP the carrier, a
+                //      closed UDP port says nothing of the listener.
+                if (why == LINK_WHY_NO_ANSWER && before > from && carrier != LINK_CARRIER_TCP)
                         why = route->why[kind] = link_route_heard(probes, from, before,
                                                                   address_of subnets,
                                                                   address_of first);
@@ -573,9 +579,9 @@ static fn link_routes_failed_say(string_address name, struct link_route address_
                         break;
                 case LINK_WHY_NET_SUBNET:
                         string_format(log_error, host_label "%s: route %s: NET-SUBNET: nothing "
-                                                            "answered at %s, and no address of this "
+                                                            "answered at %s %s, and no address of this "
                                                             "machine's is on its subnet\n",
-                                      name, route_name, (string_address)list);
+                                      name, route_name, (string_address)list, over);
                         break;
                 case LINK_WHY_BAD_KEY:
                         string_format(log_error, host_label "%s: route %s: BAD-KEY: a machine at "
@@ -606,9 +612,9 @@ static fn link_routes_failed_say(string_address name, struct link_route address_
                         break;
                 default:
                         string_format(log_error, host_label "%s: route %s: %s: nothing answered "
-                                                            "at %s\n",
+                                                            "at %s %s\n",
                                       name, route_name, link_why_tags[why < LINK_WHYS ? why : 1],
-                                      (string_address)list);
+                                      (string_address)list, over);
                 }
         }
 }
@@ -1151,6 +1157,9 @@ static b32 link_status(void)
                         link_place_text(open_now->address, open_now->port, place);
                         link_route_text(open_now->route ? open_now->route : LINK_ROUTE_DIRECT,
                                         open_now->via, via, sizeof via);
+                        open_now->carrier[sizeof open_now->carrier - 1] = 0;
+                        if (!memory_compare(open_now->carrier, "tcp", 3))
+                                string_append_bounded((string_address)via, " over tcp", sizeof via);
                         string_format(log, "      open now  \xe2\x86\x91%p \xe2\x86\x93%p pkts  rtt %p.%p ms  from %s via %s  next: "
                                            "moonwater link %s%s%s\n",
                                       (positive)open_now->tx_packets,
@@ -1263,6 +1272,9 @@ static b32 link_status(void)
                 link_place_text(open->address, open->port, place);
                 link_route_text(open->route ? open->route : LINK_ROUTE_DIRECT, open->via, via,
                                 sizeof via);
+                open->carrier[sizeof open->carrier - 1] = 0;
+                if (!memory_compare(open->carrier, "tcp", 3))
+                        string_append_bounded((string_address)via, " over tcp", sizeof via);
                 if (!shown++)
                         string_format(log, "  open\n");
                 string_format(log, "    %s  %s  %ps  \xe2\x86\x91%p \xe2\x86\x93%p pkts  rtt %p.%p ms  from %s via %s\n",
