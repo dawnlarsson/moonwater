@@ -42,6 +42,7 @@
 # machine-made 2026-11-25 (the desktop's menu and the Scenes' brush), not yet read by a person: wallpaper_change
 # machine-made 2026-11-25 (a curated wallpaper's fetch on its card), not yet read by a person: wallpaper_got wallpaper_lost wallpaper_lost_busy wallpaper_lost_digest wallpaper_retry wallpaper_unsynced
 # machine-made 2026-11-30 (Waterlink's pairing pop-ups), not yet read by a person: settings_link_cancel settings_link_close settings_link_code_field settings_link_code_rule settings_link_connect settings_link_connect_keys settings_link_name_field settings_link_name_rule
+# machine-made 2026-11-30 (the timed switches of Settings, each now a switch and its number), not yet read by a person: =Slow keys =Slow keys delay (ms, or default) =Bounce keys =Bounce keys delay (ms, or default) =Dwell click =Dwell click delay (ms, or default) =Key repeat =Key repeat rate (per second, or default) =Taskbar moon spin =Taskbar moon turn time (seconds a turn, or default) =Charge limit =Charge limit level (percent, or default) =Time limit =Time limit duration (minutes, or default) =A held key types again and again =How many times a second a held key repeats
 @language el
 @name Ελληνικά
 @translated machine
@@ -673,6 +674,7 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =24h	f841	24h
 =A circle under each finger on a touch screen	1bd7	Ένας κύκλος κάτω από κάθε δάχτυλο σε οθόνη αφής
 =A finger or pen is followed a frame ahead, so it lags less	c7a3	Δάχτυλο ή πένα ακολουθούνται ένα καρέ μπροστά, με λιγότερη καθυστέρηση
+=A held key types again and again	b300	Ένα πατημένο πλήκτρο πληκτρολογεί ξανά και ξανά
 =A key pressed again too soon after it is let go types once	8a76	Ένα πλήκτρο που πατιέται ξανά πολύ σύντομα αφού αφεθεί γράφει μία φορά
 =A key types only after it is held this long	c4b2	Ένα πλήκτρο γράφει μόνο αφού κρατηθεί τόσο
 =A quick shake makes the pointer large for a moment	4d81	Ένα γρήγορο κούνημα μεγαλώνει τον δείκτη για λίγο
@@ -699,14 +701,16 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =Bluetooth	14bd	Bluetooth
 =Boost	a6cc	Boost
 =Boot	38f5	Εκκίνηση
-=Bounce keys (ms, off or default)	a3cb	Πλήκτρα αναπήδησης (ms, off ή default)
+=Bounce keys	e6b7	Πλήκτρα αναπήδησης
+=Bounce keys delay (ms, or default)	f64b	Καθυστέρηση πλήκτρων αναπήδησης (ms ή default)
 =Bowl tier	7b7f	Επίπεδο bowl
 =Brightness	324a	Φωτεινότητα
 =Build	7543	Κατασκευή
 =Canvas	5091	Canvas
 =Caret blink speed	4085	Ταχύτητα αναβοσβήματος του δρομέα κειμένου
 =Caret thickness	1e9a	Πάχος του δρομέα κειμένου
-=Charge limit (20 to 100, or off)	c92d	Όριο φόρτισης (20 έως 100 ή off)
+=Charge limit	28be	Όριο φόρτισης
+=Charge limit level (percent, or default)	efb8	Επίπεδο ορίου φόρτισης (ποσοστό ή default)
 =Choose each Scene's wallpaper on the desktop	25bd	Επιλέξτε την ταπετσαρία κάθε σκηνής στην επιφάνεια εργασίας
 =Clipboard	99b1	Πρόχειρο
 =Clipboard history (copies kept)	7423	Ιστορικό προχείρου (αντίγραφα που κρατούνται)
@@ -724,7 +728,8 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =Display	d9b5	Οθόνη
 =Double-click time (ms, or default)	9af1	Χρόνος διπλού κλικ (ms ή default)
 =Drag lists with the mouse	4ee2	Σύρσιμο λιστών με το ποντίκι
-=Dwell click (ms, off or default)	de27	Κλικ με παραμονή (ms, off ή default)
+=Dwell click	c99b	Κλικ με παραμονή
+=Dwell click delay (ms, or default)	1677	Καθυστέρηση κλικ με παραμονή (ms ή default)
 =Edge swipes	7aaf	Σαρώσεις από τις άκρες
 =Editor	bf98	Επεξεργαστής
 =End every session	12e1	Τερματισμός όλων των συνεδριών
@@ -742,7 +747,7 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =How fast the pointer follows the mouse	0a45	Πόσο γρήγορα ακολουθεί ο δείκτης το ποντίκι
 =How long it stays large after a shake	82a0	Πόση ώρα μένει μεγάλος μετά από κούνημα
 =How long to hold a finger to right-click	b301	Πόση ώρα κρατιέται ένα δάχτυλο για δεξί κλικ
-=How many times a second a held key repeats, or off	e430	Πόσες φορές το δευτερόλεπτο επαναλαμβάνεται ένα πλήκτρο, ή ανενεργό
+=How many times a second a held key repeats	acd0	Πόσες φορές το δευτερόλεπτο επαναλαμβάνεται ένα πατημένο πλήκτρο
 =How much it shrinks while held	e457	Πόσο μικραίνει όσο πατιέται
 =How much shaking makes the pointer grow	b625	Πόσο κούνημα κάνει τον δείκτη να μεγαλώσει
 =How quickly the two clicks must come	24ce	Πόσο γρήγορα πρέπει να έρθουν τα δύο κλικ
@@ -759,8 +764,9 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =Keep the lowest-delay sample	d8b9	Διατήρηση του δείγματος με τη μικρότερη καθυστέρηση
 =Keepalive (seconds, or default)	0cc5	Keepalive (δευτερόλεπτα ή default)
 =Kernel log	e57a	Αρχείο καταγραφής πυρήνα
+=Key repeat	955b	Επανάληψη πλήκτρων
 =Key repeat delay (ms, or default)	4eb7	Καθυστέρηση επανάληψης πλήκτρων (ms ή default)
-=Key repeat rate (per second, off or default)	1e94	Ρυθμός επανάληψης πλήκτρων (ανά δευτερόλεπτο, off ή default)
+=Key repeat rate (per second, or default)	2f59	Ρυθμός επανάληψης πλήκτρων (ανά δευτερόλεπτο ή default)
 =Keyboard	a714	Πληκτρολόγιο
 =LAN announce (mDNS)	02ac	Ανακοίνωση στο LAN (mDNS)
 =LAN listen (mDNS)	c944	Ακρόαση στο LAN (mDNS)
@@ -849,7 +855,8 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =Show touch area	9ca8	Εμφάνιση περιοχής αφής
 =Side taskbar text faces	d115	Προσανατολισμός κειμένου πλευρικής γραμμής
 =Simultaneous threads (SMT)	e836	Ταυτόχρονα νήματα (SMT)
-=Slow keys (ms, off or default)	8f8e	Αργά πλήκτρα (ms, off ή default)
+=Slow keys	5a2c	Αργά πλήκτρα
+=Slow keys delay (ms, or default)	5102	Καθυστέρηση αργών πλήκτρων (ms ή default)
 =Smooth mouse wheel	0dab	Ομαλός τροχός ποντικιού
 =Software	f4b0	Λογισμικό
 =Sound	9a34	Ήχος
@@ -869,7 +876,8 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =Taskbar microphone place	76d8	Θέση του μικροφώνου στη γραμμή εργασιών
 =Taskbar moon look	a24d	Όψη της σελήνης στη γραμμή εργασιών
 =Taskbar moon place	6f19	Θέση της σελήνης στη γραμμή εργασιών
-=Taskbar moon spin (seconds a turn, off or default)	a763	Περιστροφή της σελήνης στη γραμμή εργασιών (δευτερόλεπτα ανά στροφή, ανενεργή ή προεπιλογή)
+=Taskbar moon spin	d616	Περιστροφή της σελήνης στη γραμμή εργασιών
+=Taskbar moon turn time (seconds a turn, or default)	373e	Διάρκεια στροφής της σελήνης στη γραμμή εργασιών (δευτερόλεπτα ανά στροφή ή προεπιλογή)
 =Taskbar newest task side	b5a9	Πλευρά της νεότερης εργασίας στη γραμμή εργασιών
 =Taskbar notices place	a793	Θέση των ειδοποιήσεων στη γραμμή εργασιών
 =Taskbar order	ccfd	Σειρά της γραμμής εργασιών
@@ -901,7 +909,8 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =Theme	7c92	Θέμα
 =This machine	3790	Αυτό το μηχάνημα
 =Time	e404	Ώρα
-=Time limit (minutes, or off)	d2cf	Χρονικό όριο (λεπτά, ή off)
+=Time limit	d64f	Χρονικό όριο
+=Time limit duration (minutes, or default)	e08d	Διάρκεια χρονικού ορίου (λεπτά ή default)
 =Time server (auto for the pool)	67e5	Διακομιστής ώρας (auto για το pool)
 =Time zone	741a	Ζώνη ώρας
 =Touch	fb78	Αφή

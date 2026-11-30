@@ -43,6 +43,7 @@
 # machine-made 2026-11-25 (the desktop's menu and the Scenes' brush), not yet read by a person: wallpaper_change
 # machine-made 2026-11-25 (a curated wallpaper's fetch on its card), not yet read by a person: wallpaper_got wallpaper_lost wallpaper_lost_busy wallpaper_lost_digest wallpaper_retry wallpaper_unsynced
 # machine-made 2026-11-30 (Waterlink's pairing pop-ups), not yet read by a person: settings_link_cancel settings_link_close settings_link_code_field settings_link_code_rule settings_link_connect settings_link_connect_keys settings_link_name_field settings_link_name_rule
+# machine-made 2026-11-30 (the timed switches of Settings, each now a switch and its number), not yet read by a person: =Slow keys =Slow keys delay (ms, or default) =Bounce keys =Bounce keys delay (ms, or default) =Dwell click =Dwell click delay (ms, or default) =Key repeat =Key repeat rate (per second, or default) =Taskbar moon spin =Taskbar moon turn time (seconds a turn, or default) =Charge limit =Charge limit level (percent, or default) =Time limit =Time limit duration (minutes, or default) =A held key types again and again =How many times a second a held key repeats
 @language ur
 @name اردو
 @translated machine
@@ -674,6 +675,7 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =24h	f841	24h
 =A circle under each finger on a touch screen	1bd7	ٹچ اسکرین پر ہر انگلی کے نیچے ایک دائرہ
 =A finger or pen is followed a frame ahead, so it lags less	c7a3	انگلی یا قلم کو ایک فریم آگے رکھا جاتا ہے تاکہ تاخیر کم ہو
+=A held key types again and again	b300	دبی ہوئی کلید بار بار لکھتی ہے
 =A key pressed again too soon after it is let go types once	8a76	چھوڑنے کے بہت جلد بعد دوبارہ دبائی گئی کلید ایک بار لکھتی ہے
 =A key types only after it is held this long	c4b2	کلید صرف اتنی دیر دبائے رکھنے کے بعد لکھتی ہے
 =A quick shake makes the pointer large for a moment	4d81	تیز ہلانے سے پوائنٹر ایک لمحے کے لیے بڑا ہو جاتا ہے
@@ -700,14 +702,16 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =Bluetooth	14bd	Bluetooth
 =Boost	a6cc	Boost
 =Boot	38f5	بوٹ
-=Bounce keys (ms, off or default)	a3cb	اچھلنے والی کلیدیں (ms، off یا default)
+=Bounce keys	e6b7	اچھلنے والی کلیدیں
+=Bounce keys delay (ms, or default)	f64b	اچھلنے والی کلیدوں کی تاخیر (ms یا default)
 =Bowl tier	7b7f	bowl کی سطح
 =Brightness	324a	چمک
 =Build	7543	بلڈ
 =Canvas	5091	Canvas
 =Caret blink speed	4085	ٹیکسٹ کرسر کے جھپکنے کی رفتار
 =Caret thickness	1e9a	ٹیکسٹ کرسر کی موٹائی
-=Charge limit (20 to 100, or off)	c92d	چارج کی حد (20 سے 100 یا off)
+=Charge limit	28be	چارج کی حد
+=Charge limit level (percent, or default)	efb8	چارج کی حد کی سطح (فیصد یا default)
 =Choose each Scene's wallpaper on the desktop	25bd	ڈیسک ٹاپ پر ہر منظر کا وال پیپر منتخب کریں
 =Clipboard	99b1	کلپ بورڈ
 =Clipboard history (copies kept)	7423	کلپ بورڈ کی تاریخ (محفوظ کی گئی کاپیاں)
@@ -725,7 +729,8 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =Display	d9b5	اسکرین
 =Double-click time (ms, or default)	9af1	ڈبل کلک کا وقت (ms یا default)
 =Drag lists with the mouse	4ee2	ماؤس سے فہرستیں گھسیٹیں
-=Dwell click (ms, off or default)	de27	ٹھہر کر کلک (ms، off یا default)
+=Dwell click	c99b	ٹھہر کر کلک
+=Dwell click delay (ms, or default)	1677	ٹھہر کر کلک کی تاخیر (ms یا default)
 =Edge swipes	7aaf	کنارے سے سوائپ
 =Editor	bf98	ایڈیٹر
 =End every session	12e1	تمام سیشن ختم کریں
@@ -743,7 +748,7 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =How fast the pointer follows the mouse	0a45	پوائنٹر ماؤس کے ساتھ کتنا تیز چلے
 =How long it stays large after a shake	82a0	ہلانے کے بعد کتنی دیر بڑا رہے
 =How long to hold a finger to right-click	b301	دائیں کلک کے لیے انگلی کتنی دیر رکھیں
-=How many times a second a held key repeats, or off	e430	دبی ہوئی کلید ایک سیکنڈ میں کتنی بار دہرائے، یا بند
+=How many times a second a held key repeats	acd0	دبی ہوئی کلید ایک سیکنڈ میں کتنی بار دہرائے
 =How much it shrinks while held	e457	دبانے کے دوران کتنا سکڑے
 =How much shaking makes the pointer grow	b625	کتنا ہلانے سے پوائنٹر بڑا ہو
 =How quickly the two clicks must come	24ce	دونوں کلک کتنی جلدی آنے چاہئیں
@@ -760,8 +765,9 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =Keep the lowest-delay sample	d8b9	کم سے کم تاخیر والا نمونہ رکھیں
 =Keepalive (seconds, or default)	0cc5	کنکشن برقرار رکھنا (سیکنڈ یا default)
 =Kernel log	e57a	کرنل لاگ
+=Key repeat	955b	کلید دہرانا
 =Key repeat delay (ms, or default)	4eb7	کلید دہرانے کی تاخیر (ms یا default)
-=Key repeat rate (per second, off or default)	1e94	کلید دہرانے کی شرح (فی سیکنڈ، off یا default)
+=Key repeat rate (per second, or default)	2f59	کلید دہرانے کی شرح (فی سیکنڈ یا default)
 =Keyboard	a714	کی بورڈ
 =LAN announce (mDNS)	02ac	LAN پر اعلان (mDNS)
 =LAN listen (mDNS)	c944	LAN پر سننا (mDNS)
@@ -850,7 +856,8 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =Show touch area	9ca8	ٹچ کا علاقہ دکھائیں
 =Side taskbar text faces	d115	سائیڈ ٹاسک بار کے متن کا رخ
 =Simultaneous threads (SMT)	e836	بیک وقت تھریڈز (SMT)
-=Slow keys (ms, off or default)	8f8e	سست کلیدیں (ms، off یا default)
+=Slow keys	5a2c	سست کلیدیں
+=Slow keys delay (ms, or default)	5102	سست کلیدوں کی تاخیر (ms یا default)
 =Smooth mouse wheel	0dab	ہموار ماؤس وہیل
 =Software	f4b0	سافٹ ویئر
 =Sound	9a34	آواز
@@ -870,7 +877,8 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =Taskbar microphone place	76d8	ٹاسک بار میں مائیکروفون کی جگہ
 =Taskbar moon look	a24d	ٹاسک بار میں چاند کی شکل
 =Taskbar moon place	6f19	ٹاسک بار میں چاند کی جگہ
-=Taskbar moon spin (seconds a turn, off or default)	a763	ٹاسک بار میں چاند کی گردش (فی چکر سیکنڈ، بند یا طے شدہ)
+=Taskbar moon spin	d616	ٹاسک بار میں چاند کی گردش
+=Taskbar moon turn time (seconds a turn, or default)	373e	ٹاسک بار میں چاند کے ایک چکر کا وقت (فی چکر سیکنڈ یا طے شدہ)
 =Taskbar newest task side	b5a9	ٹاسک بار میں سب سے نئے کام کی طرف
 =Taskbar notices place	a793	ٹاسک بار میں اطلاعات کی جگہ
 =Taskbar order	ccfd	ٹاسک بار کی ترتیب
@@ -902,7 +910,8 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =Theme	7c92	تھیم
 =This machine	3790	یہ کمپیوٹر
 =Time	e404	وقت
-=Time limit (minutes, or off)	d2cf	وقت کی حد (منٹ، یا off)
+=Time limit	d64f	وقت کی حد
+=Time limit duration (minutes, or default)	e08d	وقت کی حد کا دورانیہ (منٹ یا default)
 =Time server (auto for the pool)	67e5	ٹائم سرور (auto پول کے لیے)
 =Time zone	741a	ٹائم زون
 =Touch	fb78	ٹچ

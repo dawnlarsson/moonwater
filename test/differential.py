@@ -48709,7 +48709,8 @@ def harness_moonwater_cli(argv):
                 "priority sideways", "priority internet wired", "wipe", "init add x", "link", "link on x",
                 "link add x", "link push b f", "link run b", "link help", "link leave", "link a@b",
                 "link a@b abcd-efgh", "name keeper",
-                "cpu online 0", "cpu online x", "charge limit", "charge limit 5", "brightness bogus", "brightness 50",
+                "cpu online 0", "cpu online x", "charge limit", "charge limit 5", "charge limit on", "charge limit percent",
+                "charge limit percent 70", "brightness bogus", "brightness 50",
                 "power bogus", "power powersave", "brightness", "charge", "power", "ntp sideways", "ntp off",
                 "keyboard xx", "timezone Mars/Olympus", "setup install x", "setup bogus", "setup use /dev/", "setup install /dev/", "bios reboot",
                 "airplane on", "sleep", "time sync", "boot", "boot extra", "ask", "machine", "machine extra",
@@ -48734,7 +48735,9 @@ def harness_moonwater_cli(argv):
                 "link help": (2, ""), "link leave": (2, ""), "link a@b": (2, ""),
                 "link a@b abcd-efgh": (1, "a@b is not a machine name"),
                 "name keeper": (1, "moonwater name needs root"), "cpu online 0": (1, "cpu 0 stays"),
-                "cpu online x": (2, ""), "charge limit": (2, ""), "charge limit 5": (1, "no battery"),
+                "cpu online x": (2, ""), "charge limit": (0, "no battery"), "charge limit 5": (1, "no battery"),
+                "charge limit on": (1, "no battery"), "charge limit percent": (0, "no battery"),
+                "charge limit percent 70": (1, "no battery"),
                 "brightness bogus": (2, ""), "brightness 50": (1, "moonwater brightness needs root"),
                 "power bogus": (2, ""), "power powersave": (1, "moonwater power needs root"),
                 "brightness": (0, "no backlight"), "charge": (0, "no battery"), "power": (0, "no power profile"),
@@ -48845,7 +48848,9 @@ def harness_moonwater_cli(argv):
                 "wifi remove a b", 'wifi remove ""', "wired", "wired on", "wired off",
                 "wired on extra", "wired sideways", "airplane", "airplane extra", "airplane on extra",
                 "brightness", "brightness 50 extra", "power", "power extra", "cpu", "cpu bogus",
-                "cpu boost", "charge", "charge limit", "charge bogus", "sleep extra",
+                "cpu boost", "charge", "charge limit", "charge limit on", "charge limit percent", "charge limit percent 70",
+                "charge limit percent default", "charge limit percent 70 80", "charge bogus", "sleep extra",
+                "keyboard repeat rate hz", "keyboard repeat rate hz 20", "keyboard repeat rate hz off", "keyboard repeat rate hz 5 6",
                 "hibernate extra", "bluetooth remove", "bluetooth remove nobody", "bios", "bios extra", "bios bogus",
                 "bios reboot extra", "bluetooth", "bluetooth off",
                 "bluetooth on", "priority internet", "priority internet wired",
@@ -48978,6 +48983,9 @@ def harness_moonwater_cli(argv):
             'keyboard repeat rate',
             'keyboard repeat rate off',
             'keyboard repeat rate default',
+            'keyboard repeat rate hz',
+            'keyboard repeat rate hz 20',
+            'keyboard repeat rate hz default',
             'mouse',
             'mouse sensitivity',
             'mouse sensitivity 150',
@@ -49002,6 +49010,8 @@ def harness_moonwater_cli(argv):
             'power',
             'cpu',
             'charge',
+            'charge limit',
+            'charge limit percent',
             'bios',
             'bluetooth',
             'bluetooth off',
@@ -49064,6 +49074,7 @@ def harness_moonwater_cli(argv):
             'canvas touch maybe',
             'keyboard repeat delay 50',
             'keyboard repeat rate 0',
+            'keyboard repeat rate hz off',
             'mouse sensitivity 5',
             'mouse acceleration maybe',
             'settings',
@@ -49166,7 +49177,8 @@ def harness_moonwater_cli(argv):
             'power extra',
             'cpu bogus',
             'cpu boost',
-            'charge limit',
+            'charge limit percent 70 80',
+            'keyboard repeat rate hz 5 6',
             'charge bogus',
             'sleep extra',
             'hibernate extra',
@@ -49760,6 +49772,48 @@ def harness_moonwater_cli(argv):
               "charge limit off puts the battery back to full")
         got = tuned(say("charge limit 60") + "echo '@@ kept'; cat /root/tune; echo '@@end'\n")
         check("charge.limit 60" in got, "a limit is kept for the next boot", repr(got[-6:]))
+
+        #       The limit is a switch (charge limit on|off) and its level (charge limit percent N|default), as the pointer's shake is:
+        #       bare, each says where it stands, a level set while the limit is off is only kept, on takes the level kept, and the file
+        #       says both in the one line (N is on at N, off N is off with N remembered, none is off at the standard 80).
+        got = answers(tuned(say("charge limit") + say("charge limit percent")))
+        check(got["charge limit"]["status"] == 0 and any("charge limit off" in line for line in got["charge limit"]["out"]) and
+              got["charge limit percent"]["status"] == 0 and
+              any("charge limit percent 80%" in line for line in got["charge limit percent"]["out"]),
+              "the limit says it is off and its level 80 when nothing is set", repr(got))
+        got = tuned(say("charge limit percent 70") + "echo '@@ kept'; cat /root/tune; echo '@@end'\n")
+        check(sys_read("class/power_supply/BAT0/charge_control_end_threshold") == "100" and "charge.limit off 70" in got,
+              "a level set while the limit is off is kept and not told to the battery", repr(got[-8:]))
+        got = answers(tuned(say("charge limit percent 70") + say("charge limit on") + say("charge limit") + say("charge limit percent")))
+        check(sys_read("class/power_supply/BAT0/charge_control_end_threshold") == "70" and
+              any("charge limit on" in line for line in got["charge limit"]["out"]) and
+              any("charge limit percent 70%" in line for line in got["charge limit percent"]["out"]),
+              "on takes the level that was kept, and the bare verbs say on and 70", repr(got))
+        got = tuned(say("charge limit on") + say("charge limit off") + say("charge limit percent 65") +
+                    "echo '@@ kept'; cat /root/tune; echo '@@end'\n")
+        check(sys_read("class/power_supply/BAT0/charge_control_end_threshold") == "100" and "charge.limit off 65" in got,
+              "off puts the battery back to full and keeps the level for the next on", repr(got[-8:]))
+        got = tuned(say("charge limit 60") + say("charge limit percent 75") + "echo '@@ kept'; cat /root/tune; echo '@@end'\n")
+        check(sys_read("class/power_supply/BAT0/charge_control_end_threshold") == "75" and "charge.limit 75" in got,
+              "a level set while the limit is on is told to the battery at once", repr(got[-8:]))
+        got = tuned(say("charge limit 60") + say("charge limit percent default") + "echo '@@ kept'; cat /root/tune; echo '@@end'\n")
+        check(sys_read("class/power_supply/BAT0/charge_control_end_threshold") == "80" and "charge.limit 80" in got,
+              "percent default is 80", repr(got[-8:]))
+        got = tuned(say("charge limit 60") + say("charge limit off") + say("charge limit on") +
+                    "echo '@@ kept'; cat /root/tune; echo '@@end'\n")
+        check(sys_read("class/power_supply/BAT0/charge_control_end_threshold") == "60" and "charge.limit 60" in got,
+              "the level a limit had when it was turned off is the one it has when it is turned on", repr(got[-8:]))
+        got = answers(tuned(say("charge limit percent 19") + say("charge limit percent 101") + say("charge limit percent 70x") +
+                            say("charge limit percent x") + say("charge limit sideways") + say("charge limit on off")))
+        check(got["charge limit percent 19"]["status"] == 1 and got["charge limit percent 101"]["status"] == 1 and
+              got["charge limit percent 70x"]["status"] == 2 and got["charge limit percent x"]["status"] == 2 and
+              got["charge limit sideways"]["status"] == 2 and got["charge limit on off"]["status"] == 2 and
+              sys_read("class/power_supply/BAT0/charge_control_end_threshold") == "100",
+              "a level outside 20 to 100 is refused, a word that is none is a usage, and nothing reaches the battery", repr(got))
+        got = tuned("printf 'charge.limit 55\\n' > /root/tune\n" + say("charge limit") + say("charge limit percent") + say("charge limit off") +
+                    "echo '@@ kept'; cat /root/tune; echo '@@end'\n")
+        check("charge.limit off 55" in got,
+              "a limit kept before it was a switch and a level is on at its number, and off keeps that number", repr(got[-8:]))
 
         #       moonwater battery counted its words from the verb, not from the
         #       program: bare it asked for a battery called "battery", and the
@@ -51863,8 +51917,10 @@ int main(int count, char **words)
              "cursor shake delay 800 ms", "cursor shake delay 1200 ms"),
             ("keyboard repeat delay", "keyboard.repeat.delay", "300", "300", ["99", "2001", "x", "0", '""'],
              "repeat delay 300 ms", "repeat delay 250 ms"),
-            ("keyboard repeat rate", "keyboard.repeat.rate", "off", "off", ["0", "101", "x", "Off", '""'],
-             "repeat rate off", "repeat rate 30 per second"),
+            ("keyboard repeat rate", "keyboard.repeat.rate", "off", "off", ["0", "101", "x", "Off", "30", '""'],
+             "repeat rate off", "repeat rate on"),
+            ("keyboard repeat rate hz", "keyboard.repeat.rate.hz", "20", "20", ["0", "101", "x", "off", "1.5", '""'],
+             "repeat rate hz 20 per second", "repeat rate hz 30 per second"),
             ("mouse sensitivity", "mouse.sensitivity", "150", "150", ["9", "501", "x", "1.5", '""'],
              "sensitivity 150 percent", "sensitivity 100 percent"),
             ("mouse acceleration", "mouse.acceleration", "off", "off", ["maybe", "0", '""'],
@@ -51877,6 +51933,23 @@ int main(int count, char **words)
              "padding 12 px", "padding 6 px"),
             ("canvas touch", "canvas.touch", "off", "off", ["maybe", "OFF", "0", '""', "off,on"],
              "touch off", "touch on"),
+            #       Each timed aid and the moon's turn is a switch and its time, the time with a number for a standard and no word of off.
+            ("access slow", "access.slow", "on", "on", ["maybe", "ON", "300", "0", '""'],
+             "slow on", "slow off"),
+            ("access slow ms", "access.slow.ms", "500", "500", ["0", "5001", "x", "off", '""'],
+             "slow ms 500 ms", "slow ms 300 ms"),
+            ("access bounce", "access.bounce", "on", "on", ["maybe", "ON", "300", "0", '""'],
+             "bounce on", "bounce off"),
+            ("access bounce ms", "access.bounce.ms", "250", "250", ["0", "2001", "x", "off", '""'],
+             "bounce ms 250 ms", "bounce ms 300 ms"),
+            ("access dwell", "access.dwell", "on", "on", ["maybe", "ON", "1000", "0", '""'],
+             "dwell on", "dwell off"),
+            ("access dwell ms", "access.dwell.ms", "1500", "1500", ["0", "5001", "x", "off", '""'],
+             "dwell ms 1500 ms", "dwell ms 1000 ms"),
+            ("taskbar moon spin", "taskbar.moon.spin", "off", "off", ["maybe", "ON", "60", "0", '""'],
+             "moon spin off", "moon spin on"),
+            ("taskbar moon spin seconds", "taskbar.moon.spin.seconds", "90", "90", ["9", "3601", "x", "off", '""'],
+             "moon spin seconds 90 seconds", "moon spin seconds 60 seconds"),
         ]
 
         def plain_step(label, command):
@@ -51899,7 +51972,10 @@ int main(int count, char **words)
         script += (plain_step("group-mouse", "mouse") + plain_step("group-repeat", "keyboard repeat") +
                    plain_step("group-cursor", "canvas cursor") + plain_step("group-repeat-extra", "keyboard repeat rate 3 4") +
                    "echo 'tool' > /root/keyboard.repeat.rate; echo 9 > /root/mouse.sensitivity; echo 0 > /root/canvas.cursor.shake.delay\n" +
+                   "echo 30 > /root/access.slow; echo 120 > /root/taskbar.moon.spin; echo off > /root/taskbar.moon.spin.seconds\n" +
                    plain_step("garbage-rate", "keyboard repeat rate") + plain_step("garbage-sens", "mouse sensitivity") +
+                   plain_step("garbage-old-slow", "access slow") + plain_step("garbage-old-spin", "taskbar moon spin") +
+                   plain_step("garbage-spin-seconds", "taskbar moon spin seconds") +
                    plain_step("garbage-delay", "canvas cursor shake delay") +
                    "printf 'off\\r\\n' > /root/canvas.cursor.shake\n" + plain_step("crlf", "canvas cursor shake") +
                    "rm -f " + " ".join("/root/" + row[1] for row in plain_rows) + "\n")
@@ -51935,7 +52011,7 @@ int main(int count, char **words)
         check(all(word in plain_text("group-mouse") for word in ("sensitivity 100 percent", "acceleration on")) and
               plain_seen.get("group-mouse", {}).get("status") == 0,
               "a verb of several rows says them all bare", plain_text("group-mouse"))
-        check(all(word in plain_text("group-repeat") for word in ("repeat delay 250 ms", "repeat rate 30 per second")) and
+        check(all(word in plain_text("group-repeat") for word in ("repeat delay 250 ms", "repeat rate on", "repeat rate hz 30 per second")) and
               plain_seen.get("group-repeat", {}).get("status") == 0,
               "and so does keyboard repeat", plain_text("group-repeat"))
         check("cursor shake on" in plain_text("group-cursor") and "cursor shake delay 1200 ms" in plain_text("group-cursor") and
@@ -51943,7 +52019,13 @@ int main(int count, char **words)
               "canvas cursor says its size and look and then its shake rows", plain_text("group-cursor"))
         check(plain_seen.get("group-repeat-extra", {}).get("status") == 2,
               "a word too many to a row under a group is a usage page", repr(plain_seen.get("group-repeat-extra")))
-        check("repeat rate 30 per second" in plain_text("garbage-rate") and "sensitivity 100 percent" in plain_text("garbage-sens") and
+        #       A switch whose file still holds the number it held before it was a switch and a time is none of its words: the
+        #       standard, which is off for an aid and on for the moon's turn, and a time that holds off is the standard's number.
+        check("slow off" in plain_text("garbage-old-slow") and "moon spin on" in plain_text("garbage-old-spin") and
+              "moon spin seconds 60 seconds" in plain_text("garbage-spin-seconds"),
+              "a switch file that holds a number is the standard, never an aid turned on by it",
+              plain_text("garbage-old-slow") + plain_text("garbage-old-spin") + plain_text("garbage-spin-seconds"))
+        check("repeat rate on" in plain_text("garbage-rate") and "sensitivity 100 percent" in plain_text("garbage-sens") and
               "cursor shake delay 1200 ms" in plain_text("garbage-delay") and "cursor shake off" in plain_text("crlf"),
               "a file that holds a word that is none says the standard, and a CRLF is the word it ends",
               plain_text("garbage-rate") + plain_text("garbage-sens") + plain_text("garbage-delay") + plain_text("crlf"))
@@ -54356,7 +54438,7 @@ FUZZ_PREFAB = (
     "name alpha-one", "link key", "link add peer1 bZOZjGi3+wRTI3dKplm7TSptcD6cjFeYxvDqPYCDSnI= 192.0.2.1:22348",
     "link allow peer1 shell", "link group lab S3cretOne11 allow run", "link port 4000",
     "priority internet wifi", "charge limit 80", "power powersave", "canvas background 112233",
-    "mouse sensitivity 150", "keyboard repeat rate 20", "security block add " + "ab" * 32, "wired off",
+    "mouse sensitivity 150", "keyboard repeat rate hz 20", "security block add " + "ab" * 32, "wired off",
     "sleep", "battery BAT0", "brightness 40", "cpu smt off", "taskbar position top", "airplane on")
 #   What is said of that machine after a file of it was changed.
 FUZZ_AFTER = (
@@ -80891,7 +80973,7 @@ def harness_state_cuts(argv):
         ("desktop", ["desktop off"], "desktop on", None),
         ("mouse", ["mouse sensitivity 90"], "mouse sensitivity 120", None),
         ("taskbar", ["taskbar position top"], "taskbar position left", None),
-        ("keyboard repeat", ["keyboard repeat rate 20"], "keyboard repeat rate 40", None),
+        ("keyboard repeat", ["keyboard repeat rate hz 20"], "keyboard repeat rate hz 40", None),
         ("ntp server", ["ntp server a.example"], "ntp server b.example", None),
         ("ntp nts servers", ["ntp nts servers a.example"], "ntp nts servers b.example", None),
         ("bind add", ["init add xx"], "init add yy", None),
@@ -81250,7 +81332,7 @@ def harness_moonwater_state_fuzz(argv):
         "device allow 0627:0001/S1", "device deny 0627:0001/S2", "device class storage allow",
         "canvas modes preferred", "canvas background 112233",
         "canvas cursor size 200", "canvas cursor look dark", "canvas cursor shake off",
-        "canvas cursor shake delay 800", "keyboard repeat delay 300", "keyboard repeat rate 20",
+        "canvas cursor shake delay 800", "keyboard repeat delay 300", "keyboard repeat rate hz 20",
         "mouse sensitivity 150", "mouse acceleration off", "taskbar position top",
         "taskbar display all", "desktop on", "airplane on", "airplane off", "power powersave",
         "cpu boost", "charge limit 80", "brightness 50", "wired off", "wifi off", "bluetooth off",
@@ -81378,7 +81460,8 @@ def harness_moonwater_state_fuzz(argv):
         ("canvas.cursor.shake", "/root/canvas.cursor.shake", ["canvas cursor shake", "canvas cursor shake on", "canvas cursor"], "word"),
         ("canvas.cursor.shake.delay", "/root/canvas.cursor.shake.delay", ["canvas cursor shake delay", "canvas cursor shake delay 900", "canvas cursor shake delay default"], "word"),
         ("keyboard.repeat.delay", "/root/keyboard.repeat.delay", ["keyboard repeat delay", "keyboard repeat delay 400", "keyboard repeat"], "word"),
-        ("keyboard.repeat.rate", "/root/keyboard.repeat.rate", ["keyboard repeat rate", "keyboard repeat rate 25", "keyboard repeat"], "word"),
+        ("keyboard.repeat.rate", "/root/keyboard.repeat.rate", ["keyboard repeat rate", "keyboard repeat rate off", "keyboard repeat"], "word"),
+        ("keyboard.repeat.rate.hz", "/root/keyboard.repeat.rate.hz", ["keyboard repeat rate hz", "keyboard repeat rate hz 25", "keyboard repeat"], "word"),
         ("mouse.sensitivity", "/root/mouse.sensitivity", ["mouse sensitivity", "mouse sensitivity 120", "mouse"], "word"),
         ("mouse.acceleration", "/root/mouse.acceleration", ["mouse acceleration", "mouse acceleration on", "mouse"], "word"),
         ("taskbar.position", "/root/taskbar.position", ["taskbar position", "taskbar position left", "taskbar"], "word"),

@@ -102,15 +102,19 @@
 #define SETTING_REPEAT_DELAY_PATH "/root/keyboard.repeat.delay"
 #define SETTING_ONSCREEN_PATH "/root/keyboard.onscreen"
 #define SETTING_REPEAT_RATE_PATH "/root/keyboard.repeat.rate"
+#define SETTING_REPEAT_HZ_PATH "/root/keyboard.repeat.rate.hz"
 #define SETTING_SENSITIVITY_PATH "/root/mouse.sensitivity"
 #define SETTING_DOUBLE_CLICK_PATH "/root/mouse.double.click"
 #define SETTING_ACCELERATION_PATH "/root/mouse.acceleration"
 // The aids of the keys and the pointer (src/canvas/compositor/access.c), the Accessibility group's.
 #define SETTING_ACCESS_STICKY_PATH "/root/access.sticky"
 #define SETTING_ACCESS_SLOW_PATH "/root/access.slow"
+#define SETTING_ACCESS_SLOW_MS_PATH "/root/access.slow.ms"
 #define SETTING_ACCESS_BOUNCE_PATH "/root/access.bounce"
+#define SETTING_ACCESS_BOUNCE_MS_PATH "/root/access.bounce.ms"
 #define SETTING_ACCESS_MOUSEKEYS_PATH "/root/access.mousekeys"
 #define SETTING_ACCESS_DWELL_PATH "/root/access.dwell"
+#define SETTING_ACCESS_DWELL_MS_PATH "/root/access.dwell.ms"
 #define SETTING_TASKBAR_POSITION_PATH "/root/taskbar.position"
 #define SETTING_TASKBAR_DISPLAY_PATH "/root/taskbar.display"
 #define SETTING_TASKBAR_SCALE_PATH "/root/taskbar.scale"
@@ -121,6 +125,7 @@
 #define SETTING_TASKBAR_MOON_PATH "/root/taskbar.moon"
 #define SETTING_TASKBAR_MOON_LOOK_PATH "/root/taskbar.moon.look"
 #define SETTING_TASKBAR_MOON_SPIN_PATH "/root/taskbar.moon.spin"
+#define SETTING_TASKBAR_MOON_SECONDS_PATH "/root/taskbar.moon.spin.seconds"
 #define SETTING_TASKBAR_GROUPED_PATH "/root/taskbar.tasks.grouped"
 #define SETTING_TASKBAR_EDGE_PATH "/root/taskbar.edge"
 #define SETTING_TASKBAR_TASKS_PATH "/root/taskbar.tasks"
@@ -538,12 +543,19 @@ static const struct settings_row settings_rows[] = {
                       .usage = "keyboard repeat delay [MS|default]",
                       .help = "how long a key is held before it repeats, 100 to 2000 ms [250]",
                       .about = "The wait before a held key repeats"),
-    SETTING_PLAIN_ROW(null, "Key repeat rate (per second, off or default)", SETTINGS_FIELD, 0, ("keyboard", "repeat", "rate"), "rate ", "off",
-                      .type = SETTING_NUMBER, .need = "", .path = SETTING_REPEAT_RATE_PATH,
+    //  Whether a held key repeats at all (off: it types once), and how often (keyboard repeat rate hz). The switch keeps the file the
+    //  rate was kept in, so a rate of off kept before is still off; a number kept there is none of the switch's words, which is on.
+    SETTING_PLAIN_ROW(null, "Key repeat", SETTINGS_SWITCH, 0, ("keyboard", "repeat", "rate"), "rate ", null,
+                      .need = "", .path = SETTING_REPEAT_RATE_PATH, .standard = "on",
+                      .usage = "keyboard repeat rate [on|off]",
+                      .help = "a held key repeats; off, it types once and no more [on]",
+                      .about = "A held key types again and again"),
+    SETTING_PLAIN_ROW(null, "Key repeat rate (per second, or default)", SETTINGS_SLIDER, 0, ("keyboard", "repeat", "rate", "hz"), "hz ", null,
+                      .type = SETTING_NUMBER, .need = "", .path = SETTING_REPEAT_HZ_PATH,
                       .standard = "30", .unit = "per second", .low = 1, .high = 100,
-                      .usage = "keyboard repeat rate [PER-SECOND|off|default]",
-                      .help = "repeats a second of a held key, 1 to 100, or none [30]",
-                      .about = "How many times a second a held key repeats, or off"),
+                      .usage = "keyboard repeat rate hz [PER-SECOND|default]",
+                      .help = "repeats a second of a held key, 1 to 100 [30]",
+                      .about = "How many times a second a held key repeats"),
     SETTING_PLAIN_ROW(null, "Mouse sensitivity (percent, or default)", SETTINGS_SLIDER, 0, ("mouse", "sensitivity"), "sensitivity ", null,
                       .type = SETTING_NUMBER, .need = "", .path = SETTING_SENSITIVITY_PATH,
                       .standard = "100", .unit = "percent", .low = 10, .high = 500,
@@ -706,29 +718,43 @@ static const struct settings_row settings_rows[] = {
                       .usage = "access sticky [on|off]",
                       .help = "Shift, Ctrl, Alt, AltGr or Super pressed and let go alone holds for the next key; pressed twice, it holds until pressed again [off]",
                       .about = "Press a modifier, then the key, instead of both at once"),
-    SETTING_PLAIN_ROW(null, "Slow keys (ms, off or default)", SETTINGS_FIELD, 0, ("access", "slow"), "slow ", "off",
-                      .type = SETTING_NUMBER, .need = "", .path = SETTING_ACCESS_SLOW_PATH,
-                      .standard = "off", .unit = "ms", .low = 0, .high = 5000,
-                      .usage = "access slow [MS|off|default]",
-                      .help = "a key counts only once it is held this long, up to 5000 ms, 0 or off for none; one let go sooner types nothing [off]",
+    //  Each timed aid is a switch and its time (access slow, access slow ms): the switch is off until the person turns it on, and a file
+    //  of the switch that still holds the number it held before the aid was two rows is none of its words, which is off.
+    SETTING_PLAIN_ROW(null, "Slow keys", SETTINGS_SWITCH, 0, ("access", "slow"), "slow ", null,
+                      .need = "", .path = SETTING_ACCESS_SLOW_PATH, .standard = "off",
+                      .usage = "access slow [on|off]",
+                      .help = "a key counts only once it is held as long as access slow ms says; one let go sooner types nothing [off]",
                       .about = "A key types only after it is held this long"),
-    SETTING_PLAIN_ROW(null, "Bounce keys (ms, off or default)", SETTINGS_FIELD, 0, ("access", "bounce"), "bounce ", "off",
-                      .type = SETTING_NUMBER, .need = "", .path = SETTING_ACCESS_BOUNCE_PATH,
-                      .standard = "off", .unit = "ms", .low = 0, .high = 2000,
-                      .usage = "access bounce [MS|off|default]",
-                      .help = "a key pressed again this soon after it was let go is a bounce, and it and its release are dropped, up to 2000 ms, 0 or off for none [off]",
+    SETTING_PLAIN_ROW(null, "Slow keys delay (ms, or default)", SETTINGS_SLIDER, 0, ("access", "slow", "ms"), "ms ", null,
+                      .type = SETTING_NUMBER, .need = "", .path = SETTING_ACCESS_SLOW_MS_PATH,
+                      .standard = "300", .unit = "ms", .low = 1, .high = 5000,
+                      .usage = "access slow ms [MS|default]",
+                      .help = "how long a key is held before it counts, 1 to 5000 ms [300]"),
+    SETTING_PLAIN_ROW(null, "Bounce keys", SETTINGS_SWITCH, 0, ("access", "bounce"), "bounce ", null,
+                      .need = "", .path = SETTING_ACCESS_BOUNCE_PATH, .standard = "off",
+                      .usage = "access bounce [on|off]",
+                      .help = "a key pressed again within access bounce ms of being let go is a bounce, and it and its release are dropped [off]",
                       .about = "A key pressed again too soon after it is let go types once"),
+    SETTING_PLAIN_ROW(null, "Bounce keys delay (ms, or default)", SETTINGS_SLIDER, 0, ("access", "bounce", "ms"), "ms ", null,
+                      .type = SETTING_NUMBER, .need = "", .path = SETTING_ACCESS_BOUNCE_MS_PATH,
+                      .standard = "300", .unit = "ms", .low = 1, .high = 2000,
+                      .usage = "access bounce ms [MS|default]",
+                      .help = "how soon after a key is let go a second press of it is a bounce, 1 to 2000 ms [300]"),
     SETTING_PLAIN_ROW(null, "Mouse keys", SETTINGS_SWITCH, 0, ("access", "mousekeys"), "mousekeys ", null,
                       .need = "", .path = SETTING_ACCESS_MOUSEKEYS_PATH, .standard = "off",
                       .usage = "access mousekeys [on|off]",
                       .help = "the keypad moves the pointer, faster the longer it is held, whatever Num Lock says: 5 clicks, / * - choose the left, middle or right button, 0 holds it and . lets it go; numbers are typed on the top row [off]",
                       .about = "The number pad moves the pointer and clicks"),
-    SETTING_PLAIN_ROW(null, "Dwell click (ms, off or default)", SETTINGS_FIELD, 0, ("access", "dwell"), "dwell ", "off",
-                      .type = SETTING_NUMBER, .need = "", .path = SETTING_ACCESS_DWELL_PATH,
-                      .standard = "off", .unit = "ms", .low = 0, .high = 5000,
-                      .usage = "access dwell [MS|off|default]",
-                      .help = "the pointer held still this long clicks the left button once, up to 5000 ms, 0 or off for none; it clicks again after it moves [off]",
+    SETTING_PLAIN_ROW(null, "Dwell click", SETTINGS_SWITCH, 0, ("access", "dwell"), "dwell ", null,
+                      .need = "", .path = SETTING_ACCESS_DWELL_PATH, .standard = "off",
+                      .usage = "access dwell [on|off]",
+                      .help = "the pointer held still for access dwell ms clicks the left button once; it clicks again after it moves [off]",
                       .about = "Hold the pointer still to click"),
+    SETTING_PLAIN_ROW(null, "Dwell click delay (ms, or default)", SETTINGS_SLIDER, 0, ("access", "dwell", "ms"), "ms ", null,
+                      .type = SETTING_NUMBER, .need = "", .path = SETTING_ACCESS_DWELL_MS_PATH,
+                      .standard = "1000", .unit = "ms", .low = 1, .high = 5000,
+                      .usage = "access dwell ms [MS|default]",
+                      .help = "how long the pointer is held still before it clicks, 1 to 5000 ms [1000]"),
     //  The sound server's master volume, mute and card (src/audio): files the server reads again twice a second and writes back
     //  when a program (the mixer, the tray, a volume key) changes the volume, so a row here and a slider there are one value.
     //  The window stops at 100 percent, as the mixer does; the server itself takes up to 200 from a file. default puts the volume
@@ -823,10 +849,16 @@ static const struct settings_row settings_rows[] = {
                       .help = "the moon on the taskbar as it is, lit and turning, or drawn in ink as the wallpaper can be [realistic]"),
     //  The moon's turn: once in this many seconds, five small steps a second, each the moon's square drawn again and nothing else; none
     //  with reduced motion, with off, or two minutes after the last thing a hand did.
-    SETTING_PLAIN_ROW(null, "Taskbar moon spin (seconds a turn, off or default)", SETTINGS_FIELD, 0, ("taskbar", "moon", "spin"), "spin ", "off",
-                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_MOON_SPIN_PATH, .standard = "60", .unit = "seconds", .low = 10, .high = 3600,
-                      .usage = "taskbar moon spin [SECONDS|off|default]",
-                      .help = "how long the moon on the taskbar takes to turn once, 10 to 3600 seconds, or off; it rests with reduced motion and two minutes after the last key or move [60]"),
+    //  The switch keeps the file the turn was kept in (a turn of off kept before is still off; a number kept there is none of the
+    //  switch's words, which is its standard, on), and the time of a turn is its own row.
+    SETTING_PLAIN_ROW(null, "Taskbar moon spin", SETTINGS_SWITCH, 0, ("taskbar", "moon", "spin"), "spin ", null,
+                      .path = SETTING_TASKBAR_MOON_SPIN_PATH, .standard = "on",
+                      .usage = "taskbar moon spin [on|off]",
+                      .help = "the moon on the taskbar turns, once in taskbar moon spin seconds; it rests with reduced motion and two minutes after the last key or move [on]"),
+    SETTING_PLAIN_ROW(null, "Taskbar moon turn time (seconds a turn, or default)", SETTINGS_SLIDER, 0, ("taskbar", "moon", "spin", "seconds"), "seconds ", null,
+                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_MOON_SECONDS_PATH, .standard = "60", .unit = "seconds", .low = 10, .high = 3600,
+                      .usage = "taskbar moon spin seconds [SECONDS|default]",
+                      .help = "how long the moon on the taskbar takes to turn once, 10 to 3600 seconds [60]"),
     SETTING_PLAIN_ROW(null, "Taskbar tasks place", SETTINGS_CHOICE, 0, ("taskbar", "tasks"), "tasks ", "split start center end",
                       .path = SETTING_TASKBAR_TASKS_PATH, .standard = "split",
                       .usage = "taskbar tasks [split|start|center|end]",
@@ -1077,9 +1109,13 @@ static const struct settings_row settings_rows[] = {
     {null, "Boost", SETTINGS_SWITCH, 1, 0, {"cpu"}, "boost ", null, {"cpu", "boost"}, null, 0,
      .usage = "cpu [boost|smt on|off]", .help = "turbo and SMT, kept across boots"},
     {null, "Simultaneous threads (SMT)", SETTINGS_SWITCH, 1, 0, {"cpu"}, "smt ", null, {"cpu", "smt"}, null, 0},
-    {null, "Charge limit (20 to 100, or off)", SETTINGS_FIELD, 1, 0, {"charge"}, "charging stops at ", null,
-     {"charge", "limit"}, null, '%',
-     .usage = "charge [limit N|limit off]", .help = "where the battery stops charging, 20 to 100"},
+    //  The limit is a switch and its percent, as the pointer's shake is (src/sh/host/tune.c): charge limit on|off, and charge limit percent N.
+    //  The bare charge verb still says where charging stops, which the Battery row reads; charge limit N is on at N, as the rules' set charge limit N.
+    {null, "Charge limit", SETTINGS_SWITCH, 1, 0, {"charge", "limit"}, "limit ", null, {"charge", "limit"}, null, 0,
+     .usage = "charge limit [on|off]", .help = "the battery stops charging at charge limit percent, not at full; off, it charges to 100 [off]"},
+    {null, "Charge limit level (percent, or default)", SETTINGS_SLIDER, 1, 0, {"charge", "limit", "percent"}, "percent ", null,
+     {"charge", "limit", "percent"}, null, 0, .type = SETTING_NUMBER, .unit = "percent", .low = 20, .high = 100,
+     .usage = "charge limit percent [N|default]", .help = "where the battery stops charging while the limit is on, 20 to 100 [80]"},
     {"Boot", "Start the desktop", SETTINGS_SWITCH, 1, 0, {"init", "canvas"}, "init canvas ", null, {"init", "canvas"},
      null, 0, .usage = "init canvas [on|off]", .help = "start Canvas at boot [on]"},
     {null, "Mount kept disks", SETTINGS_SWITCH, 1, 0, {"init", "mount"}, "init mount ", null, {"init", "mount"}, null,
@@ -1102,9 +1138,12 @@ static const struct settings_row settings_rows[] = {
      .usage = "ssh port [N|default]", .help = "the tcp port the server listens on, 1 to 65535 [22]"},
     {null, "Listen address (any for every address)", SETTINGS_FIELD, 1, 0, {"ssh"}, "address ", null, {"ssh", "address"}, null, 0,
      .usage = "ssh address [ADDRESS|any]", .help = "the one IPv4 or IPv6 address of this machine it listens on, or every address [any]"},
-    {null, "Time limit (minutes, or off)", SETTINGS_FIELD, 1, 0, {"ssh"}, "limit ", null, {"ssh", "limit"}, null, 0,
-     .usage = "ssh limit [MINUTES|off|default]",
-     .help = "an on ends by itself after this many minutes, 1 to 1440, and at the next boot whatever is left; off is no limit [60]"},
+    {null, "Time limit", SETTINGS_SWITCH, 1, 0, {"ssh"}, "limit ", null, {"ssh", "limit"}, null, 0,
+     .usage = "ssh limit [on|off]",
+     .help = "an on ends by itself after ssh limit minutes, and at the next boot whatever is left; off is no limit [on]"},
+    {null, "Time limit duration (minutes, or default)", SETTINGS_SLIDER, 1, 0, {"ssh"}, "limit minutes ", null, {"ssh", "limit", "minutes"}, null, 0,
+     .type = SETTING_NUMBER, .unit = "minutes", .low = 1, .high = 1440,
+     .usage = "ssh limit minutes [MINUTES|default]", .help = "how long an on lasts before it ends by itself, 1 to 1440 [60]"},
     {null, "Host key fingerprint", SETTINGS_INFO, 1, SETTINGS_LINE, {"ssh"}, "host key ", null, {null}, null, 0,
      .help = "what a client shows at its first connection: compare the two before the client is told yes"},
     {null, "Server files", SETTINGS_INFO, 1, SETTINGS_LINE, {"ssh"}, "binaries ", null, {null}, null, 0,

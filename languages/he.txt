@@ -43,6 +43,7 @@
 # machine-made 2026-11-25 (the desktop's menu and the Scenes' brush), not yet read by a person: wallpaper_change
 # machine-made 2026-11-25 (a curated wallpaper's fetch on its card), not yet read by a person: wallpaper_got wallpaper_lost wallpaper_lost_busy wallpaper_lost_digest wallpaper_retry wallpaper_unsynced
 # machine-made 2026-11-30 (Waterlink's pairing pop-ups), not yet read by a person: settings_link_cancel settings_link_close settings_link_code_field settings_link_code_rule settings_link_connect settings_link_connect_keys settings_link_name_field settings_link_name_rule
+# machine-made 2026-11-30 (the timed switches of Settings, each now a switch and its number), not yet read by a person: =Slow keys =Slow keys delay (ms, or default) =Bounce keys =Bounce keys delay (ms, or default) =Dwell click =Dwell click delay (ms, or default) =Key repeat =Key repeat rate (per second, or default) =Taskbar moon spin =Taskbar moon turn time (seconds a turn, or default) =Charge limit =Charge limit level (percent, or default) =Time limit =Time limit duration (minutes, or default) =A held key types again and again =How many times a second a held key repeats
 @language he
 @name עברית
 @translated machine
@@ -674,6 +675,7 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =24h	f841	24h
 =A circle under each finger on a touch screen	1bd7	עיגול מתחת לכל אצבע במסך מגע
 =A finger or pen is followed a frame ahead, so it lags less	c7a3	אצבע או עט נעקבים פריים אחד קדימה, כך שיש פחות השהיה
+=A held key types again and again	b300	מקש מוחזק מקליד שוב ושוב
 =A key pressed again too soon after it is let go types once	8a76	מקש שנלחץ שוב מהר מדי אחרי ששוחרר מקליד פעם אחת
 =A key types only after it is held this long	c4b2	מקש מקליד רק אחרי שהוחזק זמן כזה
 =A quick shake makes the pointer large for a moment	4d81	ניעור מהיר מגדיל את המצביע לרגע
@@ -700,14 +702,16 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =Bluetooth	14bd	Bluetooth
 =Boost	a6cc	Boost
 =Boot	38f5	אתחול
-=Bounce keys (ms, off or default)	a3cb	מקשי ניתור (ms, off או default)
+=Bounce keys	e6b7	מקשי ניתור
+=Bounce keys delay (ms, or default)	f64b	השהיית מקשי ניתור (ms או default)
 =Bowl tier	7b7f	רמת bowl
 =Brightness	324a	בהירות
 =Build	7543	בנייה
 =Canvas	5091	Canvas
 =Caret blink speed	4085	מהירות הבהוב סמן הטקסט
 =Caret thickness	1e9a	עובי סמן הטקסט
-=Charge limit (20 to 100, or off)	c92d	מגבלת טעינה (20 עד 100, או off)
+=Charge limit	28be	מגבלת טעינה
+=Charge limit level (percent, or default)	efb8	רמת מגבלת הטעינה (אחוזים או default)
 =Choose each Scene's wallpaper on the desktop	25bd	בחרו את הרקע של כל סצנה על שולחן העבודה
 =Clipboard	99b1	לוח גזירים
 =Clipboard history (copies kept)	7423	היסטוריית לוח הגזירים (עותקים שנשמרו)
@@ -725,7 +729,8 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =Display	d9b5	מסך
 =Double-click time (ms, or default)	9af1	זמן לחיצה כפולה (ms או default)
 =Drag lists with the mouse	4ee2	גרירת רשימות בעכבר
-=Dwell click (ms, off or default)	de27	לחיצה בהשהיה (ms, off או default)
+=Dwell click	c99b	לחיצה בהשהיה
+=Dwell click delay (ms, or default)	1677	זמן ההמתנה ללחיצה בהשהיה (ms או default)
 =Edge swipes	7aaf	החלקה מהקצוות
 =Editor	bf98	עורך
 =End every session	12e1	סיום כל ההפעלות
@@ -743,7 +748,7 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =How fast the pointer follows the mouse	0a45	כמה מהר המצביע עוקב אחרי העכבר
 =How long it stays large after a shake	82a0	כמה זמן הוא נשאר גדול אחרי ניעור
 =How long to hold a finger to right-click	b301	כמה זמן להחזיק אצבע ללחיצה ימנית
-=How many times a second a held key repeats, or off	e430	כמה פעמים בשנייה מקש מוחזק חוזר, או כבוי
+=How many times a second a held key repeats	acd0	כמה פעמים בשנייה מקש מוחזק חוזר
 =How much it shrinks while held	e457	כמה הוא מתכווץ בזמן ההחזקה
 =How much shaking makes the pointer grow	b625	כמה ניעור מגדיל את המצביע
 =How quickly the two clicks must come	24ce	כמה מהר שתי הלחיצות צריכות לבוא
@@ -760,8 +765,9 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =Keep the lowest-delay sample	d8b9	שמור את הדגימה עם ההשהיה הנמוכה ביותר
 =Keepalive (seconds, or default)	0cc5	שמירת חיבור (שניות או default)
 =Kernel log	e57a	יומן הליבה
+=Key repeat	955b	חזרת מקשים
 =Key repeat delay (ms, or default)	4eb7	השהיית חזרת מקש (ms או default)
-=Key repeat rate (per second, off or default)	1e94	קצב חזרת מקש (בשנייה, off או default)
+=Key repeat rate (per second, or default)	2f59	קצב חזרת מקש (בשנייה או default)
 =Keyboard	a714	מקלדת
 =LAN announce (mDNS)	02ac	הכרזה ברשת המקומית (mDNS)
 =LAN listen (mDNS)	c944	האזנה ברשת המקומית (mDNS)
@@ -850,7 +856,8 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =Show touch area	9ca8	הצג אזור מגע
 =Side taskbar text faces	d115	כיוון הטקסט בשורת המשימות הצדדית
 =Simultaneous threads (SMT)	e836	תהליכונים בו-זמניים (SMT)
-=Slow keys (ms, off or default)	8f8e	מקשים איטיים (ms, off או default)
+=Slow keys	5a2c	מקשים איטיים
+=Slow keys delay (ms, or default)	5102	השהיית מקשים איטיים (ms או default)
 =Smooth mouse wheel	0dab	גלגלת עכבר חלקה
 =Software	f4b0	תוכנה
 =Sound	9a34	צליל
@@ -870,7 +877,8 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =Taskbar microphone place	76d8	מיקום המיקרופון בשורת המשימות
 =Taskbar moon look	a24d	מראה הירח בשורת המשימות
 =Taskbar moon place	6f19	מיקום הירח בשורת המשימות
-=Taskbar moon spin (seconds a turn, off or default)	a763	סיבוב הירח בשורת המשימות (שניות לסיבוב, כבוי או ברירת מחדל)
+=Taskbar moon spin	d616	סיבוב הירח בשורת המשימות
+=Taskbar moon turn time (seconds a turn, or default)	373e	זמן סיבוב הירח בשורת המשימות (שניות לסיבוב או ברירת מחדל)
 =Taskbar newest task side	b5a9	הצד של המשימה החדשה ביותר בשורת המשימות
 =Taskbar notices place	a793	מיקום ההתראות בשורת המשימות
 =Taskbar order	ccfd	סדר שורת המשימות
@@ -902,7 +910,8 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =Theme	7c92	ערכת נושא
 =This machine	3790	המחשב הזה
 =Time	e404	זמן
-=Time limit (minutes, or off)	d2cf	מגבלת זמן (דקות, או off)
+=Time limit	d64f	מגבלת זמן
+=Time limit duration (minutes, or default)	e08d	משך מגבלת הזמן (דקות או default)
 =Time server (auto for the pool)	67e5	שרת זמן (auto עבור המאגר)
 =Time zone	741a	אזור זמן
 =Touch	fb78	מגע

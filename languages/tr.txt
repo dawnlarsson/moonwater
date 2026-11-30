@@ -42,6 +42,7 @@
 # machine-made 2026-11-25 (the desktop's menu and the Scenes' brush), not yet read by a person: wallpaper_change
 # machine-made 2026-11-25 (a curated wallpaper's fetch on its card), not yet read by a person: wallpaper_got wallpaper_lost wallpaper_lost_busy wallpaper_lost_digest wallpaper_retry wallpaper_unsynced
 # machine-made 2026-11-30 (Waterlink's pairing pop-ups), not yet read by a person: settings_link_cancel settings_link_close settings_link_code_field settings_link_code_rule settings_link_connect settings_link_connect_keys settings_link_name_field settings_link_name_rule
+# machine-made 2026-11-30 (the timed switches of Settings, each now a switch and its number), not yet read by a person: =Slow keys =Slow keys delay (ms, or default) =Bounce keys =Bounce keys delay (ms, or default) =Dwell click =Dwell click delay (ms, or default) =Key repeat =Key repeat rate (per second, or default) =Taskbar moon spin =Taskbar moon turn time (seconds a turn, or default) =Charge limit =Charge limit level (percent, or default) =Time limit =Time limit duration (minutes, or default) =A held key types again and again =How many times a second a held key repeats
 @language tr
 @name Türkçe
 @translated machine
@@ -673,6 +674,7 @@ wallpaper_unsynced	da83	Seçilmiş duvar kağıtları indirilemedi
 =24h	f841	24h
 =A circle under each finger on a touch screen	1bd7	Dokunmatik ekranda her parmağın altında bir daire
 =A finger or pen is followed a frame ahead, so it lags less	c7a3	Parmak ya da kalem bir kare önden izlenir, böylece daha az gecikir
+=A held key types again and again	b300	Basılı tutulan tuş tekrar tekrar yazar
 =A key pressed again too soon after it is let go types once	8a76	Bırakıldıktan çok kısa süre sonra yeniden basılan tuş bir kez yazar
 =A key types only after it is held this long	c4b2	Bir tuş ancak bu kadar basılı tutulunca yazar
 =A quick shake makes the pointer large for a moment	4d81	Hızlı bir sallama işaretçiyi bir an büyütür
@@ -699,14 +701,16 @@ wallpaper_unsynced	da83	Seçilmiş duvar kağıtları indirilemedi
 =Bluetooth	14bd	Bluetooth
 =Boost	a6cc	Boost
 =Boot	38f5	Açılış
-=Bounce keys (ms, off or default)	a3cb	Sıçrama tuşları (ms, off veya default)
+=Bounce keys	e6b7	Sıçrama tuşları
+=Bounce keys delay (ms, or default)	f64b	Sıçrama tuşlarının gecikmesi (ms veya default)
 =Bowl tier	7b7f	Bowl düzeyi
 =Brightness	324a	Parlaklık
 =Build	7543	Derleme
 =Canvas	5091	Canvas
 =Caret blink speed	4085	Metin imlecinin yanıp sönme hızı
 =Caret thickness	1e9a	Metin imlecinin kalınlığı
-=Charge limit (20 to 100, or off)	c92d	Şarj sınırı (20 ile 100 arası veya off)
+=Charge limit	28be	Şarj sınırı
+=Charge limit level (percent, or default)	efb8	Şarj sınırı düzeyi (yüzde veya default)
 =Choose each Scene's wallpaper on the desktop	25bd	Her sahnenin duvar kâğıdını masaüstünde seçin
 =Clipboard	99b1	Pano
 =Clipboard history (copies kept)	7423	Pano geçmişi (saklanan kopyalar)
@@ -724,7 +728,8 @@ wallpaper_unsynced	da83	Seçilmiş duvar kağıtları indirilemedi
 =Display	d9b5	Ekran
 =Double-click time (ms, or default)	9af1	Çift tıklama süresi (ms veya default)
 =Drag lists with the mouse	4ee2	Listeleri fareyle sürükle
-=Dwell click (ms, off or default)	de27	Bekleyerek tıklama (ms, off veya default)
+=Dwell click	c99b	Bekleyerek tıklama
+=Dwell click delay (ms, or default)	1677	Bekleyerek tıklamanın gecikmesi (ms veya default)
 =Edge swipes	7aaf	Kenardan kaydırma
 =Editor	bf98	Düzenleyici
 =End every session	12e1	Tüm oturumları sonlandır
@@ -742,7 +747,7 @@ wallpaper_unsynced	da83	Seçilmiş duvar kağıtları indirilemedi
 =How fast the pointer follows the mouse	0a45	İşaretçinin fareyi ne kadar hızlı izlediği
 =How long it stays large after a shake	82a0	Sallamadan sonra ne kadar büyük kaldığı
 =How long to hold a finger to right-click	b301	Sağ tıklama için parmağın ne kadar tutulacağı
-=How many times a second a held key repeats, or off	e430	Basılı tuşun saniyede kaç kez tekrarladığı ya da kapalı
+=How many times a second a held key repeats	acd0	Basılı tuşun saniyede kaç kez tekrarladığı
 =How much it shrinks while held	e457	Basılı tutulurken ne kadar küçüldüğü
 =How much shaking makes the pointer grow	b625	İşaretçiyi büyütmek için ne kadar sallamak gerektiği
 =How quickly the two clicks must come	24ce	İki tıklamanın ne kadar çabuk gelmesi gerektiği
@@ -759,8 +764,9 @@ wallpaper_unsynced	da83	Seçilmiş duvar kağıtları indirilemedi
 =Keep the lowest-delay sample	d8b9	En düşük gecikmeli örneği tut
 =Keepalive (seconds, or default)	0cc5	Bağlantıyı canlı tutma (saniye veya default)
 =Kernel log	e57a	Çekirdek günlüğü
+=Key repeat	955b	Tuş tekrarı
 =Key repeat delay (ms, or default)	4eb7	Tuş tekrarı gecikmesi (ms veya default)
-=Key repeat rate (per second, off or default)	1e94	Tuş tekrar hızı (saniyede, off veya default)
+=Key repeat rate (per second, or default)	2f59	Tuş tekrar hızı (saniyede veya default)
 =Keyboard	a714	Klavye
 =LAN announce (mDNS)	02ac	LAN duyurusu (mDNS)
 =LAN listen (mDNS)	c944	LAN dinleme (mDNS)
@@ -849,7 +855,8 @@ wallpaper_unsynced	da83	Seçilmiş duvar kağıtları indirilemedi
 =Show touch area	9ca8	Dokunma alanını göster
 =Side taskbar text faces	d115	Yan çubuğun metin yönü
 =Simultaneous threads (SMT)	e836	Eşzamanlı iş parçacıkları (SMT)
-=Slow keys (ms, off or default)	8f8e	Yavaş tuşlar (ms, off veya default)
+=Slow keys	5a2c	Yavaş tuşlar
+=Slow keys delay (ms, or default)	5102	Yavaş tuşların gecikmesi (ms veya default)
 =Smooth mouse wheel	0dab	Düzgün fare tekerleği
 =Software	f4b0	Yazılım
 =Sound	9a34	Ses
@@ -869,7 +876,8 @@ wallpaper_unsynced	da83	Seçilmiş duvar kağıtları indirilemedi
 =Taskbar microphone place	76d8	Görev çubuğunda mikrofonun yeri
 =Taskbar moon look	a24d	Görev çubuğunda ayın görünümü
 =Taskbar moon place	6f19	Görev çubuğunda ayın yeri
-=Taskbar moon spin (seconds a turn, off or default)	a763	Görev çubuğunda ayın dönüşü (tur başına saniye, kapalı veya varsayılan)
+=Taskbar moon spin	d616	Görev çubuğunda ayın dönüşü
+=Taskbar moon turn time (seconds a turn, or default)	373e	Görev çubuğunda ayın bir tur süresi (tur başına saniye veya varsayılan)
 =Taskbar newest task side	b5a9	Görev çubuğunda en yeni görevin tarafı
 =Taskbar notices place	a793	Görev çubuğunda bildirimlerin yeri
 =Taskbar order	ccfd	Görev çubuğu sırası
@@ -901,7 +909,8 @@ wallpaper_unsynced	da83	Seçilmiş duvar kağıtları indirilemedi
 =Theme	7c92	Tema
 =This machine	3790	Bu makine
 =Time	e404	Saat
-=Time limit (minutes, or off)	d2cf	Süre sınırı (dakika veya off)
+=Time limit	d64f	Süre sınırı
+=Time limit duration (minutes, or default)	e08d	Süre sınırının uzunluğu (dakika veya default)
 =Time server (auto for the pool)	67e5	Zaman sunucusu (havuz için auto)
 =Time zone	741a	Saat dilimi
 =Touch	fb78	Dokunma

@@ -42,6 +42,7 @@
 # machine-made 2026-11-25 (the desktop's menu and the Scenes' brush), not yet read by a person: wallpaper_change
 # machine-made 2026-11-25 (a curated wallpaper's fetch on its card), not yet read by a person: wallpaper_got wallpaper_lost wallpaper_lost_busy wallpaper_lost_digest wallpaper_retry wallpaper_unsynced
 # machine-made 2026-11-30 (Waterlink's pairing pop-ups), not yet read by a person: settings_link_cancel settings_link_close settings_link_code_field settings_link_code_rule settings_link_connect settings_link_connect_keys settings_link_name_field settings_link_name_rule
+# machine-made 2026-11-30 (the timed switches of Settings, each now a switch and its number), not yet read by a person: =Slow keys =Slow keys delay (ms, or default) =Bounce keys =Bounce keys delay (ms, or default) =Dwell click =Dwell click delay (ms, or default) =Key repeat =Key repeat rate (per second, or default) =Taskbar moon spin =Taskbar moon turn time (seconds a turn, or default) =Charge limit =Charge limit level (percent, or default) =Time limit =Time limit duration (minutes, or default) =A held key types again and again =How many times a second a held key repeats
 @language de
 @name Deutsch
 @translated machine
@@ -673,6 +674,7 @@ wallpaper_unsynced	da83	Die ausgewählten Hintergründe konnten nicht geladen we
 =24h	f841	24h
 =A circle under each finger on a touch screen	1bd7	Ein Kreis unter jedem Finger auf einem Touchscreen
 =A finger or pen is followed a frame ahead, so it lags less	c7a3	Finger oder Stift werden ein Bild im Voraus verfolgt und hinken weniger nach
+=A held key types again and again	b300	Eine gehaltene Taste schreibt immer wieder
 =A key pressed again too soon after it is let go types once	8a76	Eine Taste, die zu bald nach dem Loslassen erneut gedrückt wird, schreibt einmal
 =A key types only after it is held this long	c4b2	Eine Taste schreibt erst, wenn sie so lange gehalten wird
 =A quick shake makes the pointer large for a moment	4d81	Ein kurzes Schütteln macht den Zeiger kurz groß
@@ -699,14 +701,16 @@ wallpaper_unsynced	da83	Die ausgewählten Hintergründe konnten nicht geladen we
 =Bluetooth	14bd	Bluetooth
 =Boost	a6cc	Boost
 =Boot	38f5	Start
-=Bounce keys (ms, off or default)	a3cb	Prellende Tasten (ms, off oder default)
+=Bounce keys	e6b7	Prellende Tasten
+=Bounce keys delay (ms, or default)	f64b	Verzögerung prellender Tasten (ms oder default)
 =Bowl tier	7b7f	Bowl-Stufe
 =Brightness	324a	Helligkeit
 =Build	7543	Build
 =Canvas	5091	Canvas
 =Caret blink speed	4085	Blinkgeschwindigkeit des Textcursors
 =Caret thickness	1e9a	Dicke des Textcursors
-=Charge limit (20 to 100, or off)	c92d	Ladegrenze (20 bis 100 oder off)
+=Charge limit	28be	Ladegrenze
+=Charge limit level (percent, or default)	efb8	Stufe der Ladegrenze (Prozent oder default)
 =Choose each Scene's wallpaper on the desktop	25bd	Das Hintergrundbild jeder Szene auf dem Schreibtisch wählen
 =Clipboard	99b1	Zwischenablage
 =Clipboard history (copies kept)	7423	Verlauf der Zwischenablage (gemerkte Kopien)
@@ -724,7 +728,8 @@ wallpaper_unsynced	da83	Die ausgewählten Hintergründe konnten nicht geladen we
 =Display	d9b5	Anzeige
 =Double-click time (ms, or default)	9af1	Doppelklickzeit (ms oder default)
 =Drag lists with the mouse	4ee2	Listen mit der Maus ziehen
-=Dwell click (ms, off or default)	de27	Verweilklick (ms, off oder default)
+=Dwell click	c99b	Verweilklick
+=Dwell click delay (ms, or default)	1677	Verzögerung des Verweilklicks (ms oder default)
 =Edge swipes	7aaf	Wischen vom Rand
 =Editor	bf98	Editor
 =End every session	12e1	Alle Sitzungen beenden
@@ -742,7 +747,7 @@ wallpaper_unsynced	da83	Die ausgewählten Hintergründe konnten nicht geladen we
 =How fast the pointer follows the mouse	0a45	Wie schnell der Zeiger der Maus folgt
 =How long it stays large after a shake	82a0	Wie lange er nach einem Schütteln groß bleibt
 =How long to hold a finger to right-click	b301	Wie lange ein Finger für einen Rechtsklick gehalten wird
-=How many times a second a held key repeats, or off	e430	Wie oft pro Sekunde eine gehaltene Taste sich wiederholt, oder aus
+=How many times a second a held key repeats	acd0	Wie oft pro Sekunde sich eine gehaltene Taste wiederholt
 =How much it shrinks while held	e457	Wie stark er beim Halten schrumpft
 =How much shaking makes the pointer grow	b625	Wie viel Schütteln den Zeiger wachsen lässt
 =How quickly the two clicks must come	24ce	Wie schnell die zwei Klicks aufeinander folgen müssen
@@ -759,8 +764,9 @@ wallpaper_unsynced	da83	Die ausgewählten Hintergründe konnten nicht geladen we
 =Keep the lowest-delay sample	d8b9	Die Probe mit der geringsten Verzögerung behalten
 =Keepalive (seconds, or default)	0cc5	Keepalive (Sekunden oder default)
 =Kernel log	e57a	Kernel-Protokoll
+=Key repeat	955b	Tastenwiederholung
 =Key repeat delay (ms, or default)	4eb7	Verzögerung der Tastenwiederholung (ms oder default)
-=Key repeat rate (per second, off or default)	1e94	Wiederholrate der Tasten (pro Sekunde, off oder default)
+=Key repeat rate (per second, or default)	2f59	Wiederholrate der Tasten (pro Sekunde oder default)
 =Keyboard	a714	Tastatur
 =LAN announce (mDNS)	02ac	Im LAN ankündigen (mDNS)
 =LAN listen (mDNS)	c944	Im LAN zuhören (mDNS)
@@ -849,7 +855,8 @@ wallpaper_unsynced	da83	Die ausgewählten Hintergründe konnten nicht geladen we
 =Show touch area	9ca8	Berührungsbereich anzeigen
 =Side taskbar text faces	d115	Textausrichtung der seitlichen Taskleiste
 =Simultaneous threads (SMT)	e836	Simultane Threads (SMT)
-=Slow keys (ms, off or default)	8f8e	Langsame Tasten (ms, off oder default)
+=Slow keys	5a2c	Langsame Tasten
+=Slow keys delay (ms, or default)	5102	Verzögerung langsamer Tasten (ms oder default)
 =Smooth mouse wheel	0dab	Sanftes Mausrad
 =Software	f4b0	Software
 =Sound	9a34	Ton
@@ -869,7 +876,8 @@ wallpaper_unsynced	da83	Die ausgewählten Hintergründe konnten nicht geladen we
 =Taskbar microphone place	76d8	Platz des Mikrofons in der Taskleiste
 =Taskbar moon look	a24d	Aussehen des Mondes in der Taskleiste
 =Taskbar moon place	6f19	Platz des Mondes in der Taskleiste
-=Taskbar moon spin (seconds a turn, off or default)	a763	Drehung des Mondes in der Taskleiste (Sekunden je Umdrehung, aus oder Standard)
+=Taskbar moon spin	d616	Drehung des Mondes in der Taskleiste
+=Taskbar moon turn time (seconds a turn, or default)	373e	Umdrehungszeit des Mondes in der Taskleiste (Sekunden je Umdrehung oder Standard)
 =Taskbar newest task side	b5a9	Seite der neuesten Aufgabe in der Taskleiste
 =Taskbar notices place	a793	Platz der Meldungen in der Taskleiste
 =Taskbar order	ccfd	Reihenfolge der Taskleiste
@@ -901,7 +909,8 @@ wallpaper_unsynced	da83	Die ausgewählten Hintergründe konnten nicht geladen we
 =Theme	7c92	Design
 =This machine	3790	Diese Maschine
 =Time	e404	Zeit
-=Time limit (minutes, or off)	d2cf	Zeitlimit (Minuten oder off)
+=Time limit	d64f	Zeitlimit
+=Time limit duration (minutes, or default)	e08d	Dauer des Zeitlimits (Minuten oder default)
 =Time server (auto for the pool)	67e5	Zeitserver (auto für den Pool)
 =Time zone	741a	Zeitzone
 =Touch	fb78	Berührung
