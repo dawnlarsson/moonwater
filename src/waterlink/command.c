@@ -2470,6 +2470,15 @@ static fn link_pair_show(p64 left)
         log_flush();
 }
 
+/*      A pairing's refusal opens with a tag: capitals and hyphens, a colon
+        and a blank (CODE-LENGTH: wrong code length: ...), which a program
+        that shows it says as it is (Settings' pairing pop-ups). The tag is
+        what failed and stays; the words after it are a person's and may
+        change. No tag says whether a machine of a name exists: a name is
+        judged by its spelling alone, and a wait that nothing answered ends
+        NO-ANSWER whatever the name and the code were. */
+#define LINK_TAG(tag) tag ": "
+
 /*      Until a machine carrying the mark is among the ones this machine
         knows, the code has run out, or somebody stops it. The listener does
         the pairing and writes the file this reads, a few times a second.
@@ -2637,27 +2646,27 @@ static b32 link_pair_wait(link_pair_made address_to made, string_address namespa
                                    "then pair again\n",
                                    LINK_PEERS_PATH);
         if (closed)
-                return host_refuse("refused: a machine used the code, but it is "
+                return host_refuse(LINK_TAG("ALREADY-LINKED") "refused: a machine used the code, but it is "
                                    "already linked, and keeps what it may do  "
                                    "next: moonwater link shows it\n");
         if (stopped)
-                return there ? host_refuse("no answer: stopped before the other "
+                return there ? host_refuse(LINK_TAG("STOPPED") "no answer: stopped before the other "
                                            "machine answered, and this machine "
                                            "looks for it no more  next: moonwater "
                                            "link NAME CODE again, while the other "
                                            "machine still waits\n")
-                             : host_refuse("no answer: stopped before a machine "
+                             : host_refuse(LINK_TAG("STOPPED") "no answer: stopped before a machine "
                                            "used the code, and the code no longer "
                                            "works  next: moonwater link pair makes "
                                            "another\n");
         if (!live && link_boot_seconds() < made->expires)
-                return there ? host_refuse("no answer: moonwater link cancel ended "
+                return there ? host_refuse(LINK_TAG("CANCELLED") "no answer: moonwater link cancel ended "
                                            "the wait before the other machine "
                                            "answered, and this machine looks for it "
                                            "no more  next: moonwater link NAME CODE "
                                            "again, while the other machine still "
                                            "waits\n")
-                             : host_refuse("no answer: moonwater link cancel ended "
+                             : host_refuse(LINK_TAG("CANCELLED") "no answer: moonwater link cancel ended "
                                            "the wait before a machine used the "
                                            "code, and the code no longer works  "
                                            "next: moonwater link pair makes "
@@ -2668,7 +2677,7 @@ static b32 link_pair_wait(link_pair_made address_to made, string_address namespa
         //      one on another network look alike from here, and the other
         //      machine says nothing of which to anyone, so none is guessed.
         if (there)
-                return host_refuse("no answer: no machine answered to %s and this "
+                return host_refuse(LINK_TAG("NO-ANSWER") "no answer: no machine answered to %s and this "
                                    "code in %p seconds, so none was linked. A name "
                                    "or code typed other than the other machine "
                                    "printed it, a code it no longer waits on (a "
@@ -2681,7 +2690,7 @@ static b32 link_pair_wait(link_pair_made address_to made, string_address namespa
                                    namespace, (positive)link_pair_seconds());
         //      This machine keeps no record of a try it refused, so the one
         //      thing an expiry can say is that nobody got the code through.
-        return host_refuse("expired: nobody used the code in %p seconds, so no "
+        return host_refuse(LINK_TAG("EXPIRED") "expired: nobody used the code in %p seconds, so no "
                            "machine was linked. This machine keeps no record of a "
                            "try it refused, so it cannot say whether one came  "
                            "next: moonwater link pair, and type the code as it is "
@@ -2710,20 +2719,20 @@ static b32 link_pair_start(string_address namespace, p8 address_to code,
                 p64 now = link_boot_seconds();
                 p64 left = made->expires > now ? made->expires - now : 0;
 
-                return host_refuse("a code for %s is already waiting, %p seconds "
+                return host_refuse(LINK_TAG("CODE-WAITING") "a code for %s is already waiting, %p seconds "
                                    "left: moonwater link cancel ends that wait, "
                                    "then pair again\n",
                                    namespace, (positive)left);
         }
         if (opened == -ENOSPC)
-                return host_refuse("this machine is in 8 groups already\n");
+                return host_refuse(LINK_TAG("GROUPS-FULL") "this machine is in 8 groups already\n");
         if (opened == -ENOLCK)
                 return host_refuse("%s could not be locked\n", LINK_PEERS_LOCK);
         if (opened == -ENODATA)
-                return host_refuse("%s could not be read: %s\n",
+                return host_refuse(LINK_TAG("GROUPS-UNREADABLE") "%s could not be read: %s\n",
                                    LINK_GROUPS_PATH, link_unread_why());
         if (opened < 0)
-                return host_refuse("%s could not be written\n", LINK_GROUPS_PATH);
+                return host_refuse(LINK_TAG("GROUPS-UNWRITABLE") "%s could not be written\n", LINK_GROUPS_PATH);
         //      The leash first: starting the listener waits up to three seconds,
         //      and a command killed in them left the code in the file and the
         //      switch on, with nothing to take either back.
@@ -2734,7 +2743,9 @@ static b32 link_pair_start(string_address namespace, p8 address_to code,
         link_pair_close(made->mark);
         link_before_restore(before);
         link_pair_release();
-        return 1;
+        //      The listener said why above; this is the pairing's tag of it.
+        return host_refuse(LINK_TAG("LISTENER-OFF") "the listener could not be turned on, so the "
+                                                    "code was taken back\n");
 }
 
 //      The symbols a code is typed as: all but the hyphens and spaces that may
@@ -2768,24 +2779,24 @@ static b32 link_pair_here(string_address expect)
         //      as those: the code would then admit the machine with that
         //      shorter name, which is not the one typed.
         if (expect && string_length(expect) >= WATERLINK_NAME_MAX)
-                return host_refuse("%s is not a machine name\n", expect);
+                return host_refuse(LINK_TAG("NAME-UNKNOWN") "%s is not a machine name\n", expect);
         if (expect)
         {
                 link_fold_name(expect, only);
                 expect = (string_address)only;
         }
         if (expect && !link_name_good(expect))
-                return host_refuse("%s is not a machine name\n", expect);
+                return host_refuse(LINK_TAG("NAME-UNKNOWN") "%s is not a machine name\n", expect);
 
         //      What peers will call this machine, which is what the other
         //      one types; a machine called by one of link's own words is
         //      told how to be called something else.
         link_machine_name(name);
         if (!link_name_good((string_address)name))
-                return host_refuse("%s is not a name to link by: moonwater name "
+                return host_refuse(LINK_TAG("NAME-UNUSABLE") "%s is not a name to link by: moonwater name "
                                    "NEW gives one that is\n",
                                    (string_address)name);
-        return_if(!link_code_make(code), host_fail("randomness", -EIO));
+        return_if(!link_code_make(code), host_fail(LINK_TAG("NO-RANDOMNESS") "randomness", -EIO));
 
         refused = link_pair_start((string_address)name, code, expect, false,
                                   address_of made, address_of before);
@@ -2848,30 +2859,30 @@ static b32 link_pair_there(string_address typed_name, string_address typed)
         //      anything goes on the air: a refusal that comes after the wait
         //      says nothing of what was wrong with them.
         if (string_length(typed_name) >= WATERLINK_NAME_MAX)
-                return host_refuse("unknown name: %s is not a machine name; "
+                return host_refuse(LINK_TAG("NAME-UNKNOWN") "unknown name: %s is not a machine name; "
                                    "letters, digits, . - _, up to 31; " LINK_UNSENT "\n",
                                    link_typed_shown(typed_name,
                                                     WATERLINK_NAME_MAX - 1));
         link_fold_name(typed_name, name);
         if (!link_name_good((string_address)name))
-                return host_refuse("unknown name: %s is not a machine name; "
+                return host_refuse(LINK_TAG("NAME-UNKNOWN") "unknown name: %s is not a machine name; "
                                    "letters, digits, . - _, up to 31, and not one "
                                    "of the words link uses; " LINK_UNSENT "\n",
                                    link_typed_shown(typed_name,
                                                     WATERLINK_NAME_MAX - 1));
         link_machine_name(own);
         if (string_equals((string_address)own, (string_address)name))
-                return host_refuse("%s is this machine's own name; " LINK_UNSENT "\n",
+                return host_refuse(LINK_TAG("NAME-SELF") "%s is this machine's own name; " LINK_UNSENT "\n",
                                    (string_address)name);
         if (symbols != LINK_CODE_LENGTH)
-                return host_refuse("wrong code length: %s has %p symbols, and a code "
+                return host_refuse(LINK_TAG("CODE-LENGTH") "wrong code length: %s has %p symbols, and a code "
                                    "has %p, as moonwater link pair prints it: "
                                    "abcd-efgh; " LINK_UNSENT "\n",
                                    link_typed_shown(typed, 2 * LINK_CODE_LENGTH),
                                    (positive)symbols,
                                    (positive)LINK_CODE_LENGTH);
         if (!link_code_clean(typed, code))
-                return host_refuse("code not accepted: %s has a character that no "
+                return host_refuse(LINK_TAG("CODE-REJECTED") "code not accepted: %s has a character that no "
                                    "code uses; a code is letters and digits, and "
                                    "no u. Copy it again from moonwater link pair; "
                                    LINK_UNSENT "\n",
@@ -2882,7 +2893,7 @@ static b32 link_pair_there(string_address typed_name, string_address typed)
         crypto_forget(typed, string_length(typed));
         host_read_word(LINK_TRANSPORT_PATH, transport, sizeof transport);
         if (!string_equals((string_address)transport, "modem") && !link_has_route())
-                return host_refuse("peer not reachable: this machine has no route to "
+                return host_refuse(LINK_TAG("NO-ROUTE") "peer not reachable: this machine has no route to "
                                    "a network, so %s cannot be reached from here; "
                                    LINK_UNSENT ". moonwater link doctor says why\n",
                                    (string_address)name);

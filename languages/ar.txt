@@ -42,6 +42,7 @@
 # machine-made 2026-11-25 (the glass opacity), not yet read by a person: =Glass opacity (percent, or default)
 # machine-made 2026-11-25 (the desktop's menu and the Scenes' brush), not yet read by a person: wallpaper_change
 # machine-made 2026-11-25 (a curated wallpaper's fetch on its card), not yet read by a person: wallpaper_got wallpaper_lost wallpaper_lost_busy wallpaper_lost_digest wallpaper_retry wallpaper_unsynced
+# machine-made 2026-11-30 (Waterlink's pairing pop-ups), not yet read by a person: settings_link_cancel settings_link_close settings_link_code_field settings_link_code_rule settings_link_connect settings_link_connect_keys settings_link_name_field settings_link_name_rule
 @language ar
 @name العربية
 @translated machine
@@ -417,6 +418,12 @@ settings_kept	4759	محفوظ
 settings_link_add	cf33	ربط جهاز
 settings_link_add_keys	73ee	Enter يعرض رمزا لجهاز آخر أو يأخذ رمز جهاز آخر
 settings_link_address	60f3	العنوان
+settings_link_cancel	ca3b	إلغاء
+settings_link_close	acc3	إغلاق
+settings_link_code_field	19e9	الرمز (abc-def)
+settings_link_code_rule	ae9b	الرمز ستة أحرف وأرقام (دون u) كما يعرضه الجهاز الآخر: abc-def
+settings_link_connect	a899	اتصال
+settings_link_connect_keys	e9db	ينتقل Tab بين الحقلين، ويتصل Enter، ويلغي Escape
 settings_link_disabled	08dd	معطل بشكل عام على هذا الحاسوب
 settings_link_down	5035	المستلمة
 settings_link_files	b058	الوصول إلى نظام الملفات
@@ -430,6 +437,8 @@ settings_link_log_about	f0d9	بث سجلات النظام
 settings_link_mic	1969	الميكروفون
 settings_link_mic_about	f1e8	سماع ميكروفون هذا الجهاز
 settings_link_mismatch	5778	المفتاح غير مطابق
+settings_link_name_field	b331	اسم الجهاز
+settings_link_name_rule	1ce7	اسم الجهاز حروف وأرقام ونقاط وشرطات وشرطات سفلية، وليس أيًّا من كلمات link الخاصة
 settings_link_no_key	9963	لا يوجد مفتاح بعد
 settings_link_offline	37c8	غير متصل
 settings_link_online	88aa	متصل

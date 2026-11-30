@@ -6957,6 +6957,12 @@ LANGUAGE_ID(settings_kept, "kept") \
 LANGUAGE_ID(settings_link_add, "Link a machine") \
 LANGUAGE_ID(settings_link_add_keys, "Enter shows a code for another machine to type, or takes the code another machine shows") \
 LANGUAGE_ID(settings_link_address, "Address") \
+LANGUAGE_ID(settings_link_cancel, "Cancel") \
+LANGUAGE_ID(settings_link_close, "Close") \
+LANGUAGE_ID(settings_link_code_field, "Code (abc-def)") \
+LANGUAGE_ID(settings_link_code_rule, "a code is six letters and digits (no u), as the other machine shows it: abc-def") \
+LANGUAGE_ID(settings_link_connect, "Connect") \
+LANGUAGE_ID(settings_link_connect_keys, "Tab moves between the fields, Enter connects, Escape cancels") \
 LANGUAGE_ID(settings_link_disabled, "Disabled globally on this machine") \
 LANGUAGE_ID(settings_link_down, "Down") \
 LANGUAGE_ID(settings_link_files, "Filesystem access") \
@@ -6970,6 +6976,8 @@ LANGUAGE_ID(settings_link_log_about, "Stream system logs") \
 LANGUAGE_ID(settings_link_mic, "Microphone") \
 LANGUAGE_ID(settings_link_mic_about, "Hear this machine's microphone") \
 LANGUAGE_ID(settings_link_mismatch, "Key mismatch") \
+LANGUAGE_ID(settings_link_name_field, "Machine name") \
+LANGUAGE_ID(settings_link_name_rule, "a machine's name is letters, digits, dots, hyphens and underscores, and none of link's own words") \
 LANGUAGE_ID(settings_link_no_key, "no key yet") \
 LANGUAGE_ID(settings_link_offline, "Offline") \
 LANGUAGE_ID(settings_link_online, "Online") \

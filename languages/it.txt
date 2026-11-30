@@ -41,6 +41,7 @@
 # machine-made 2026-11-25 (the glass opacity), not yet read by a person: =Glass opacity (percent, or default)
 # machine-made 2026-11-25 (the desktop's menu and the Scenes' brush), not yet read by a person: wallpaper_change
 # machine-made 2026-11-25 (a curated wallpaper's fetch on its card), not yet read by a person: wallpaper_got wallpaper_lost wallpaper_lost_busy wallpaper_lost_digest wallpaper_retry wallpaper_unsynced
+# machine-made 2026-11-30 (Waterlink's pairing pop-ups), not yet read by a person: settings_link_cancel settings_link_close settings_link_code_field settings_link_code_rule settings_link_connect settings_link_connect_keys settings_link_name_field settings_link_name_rule
 @language it
 @name Italiano
 @translated machine
@@ -416,6 +417,12 @@ settings_kept	4759	conservato
 settings_link_add	cf33	Collega una macchina
 settings_link_add_keys	73ee	Enter mostra un codice per un'altra macchina, o prende il codice di un'altra macchina
 settings_link_address	60f3	Indirizzo
+settings_link_cancel	ca3b	Annulla
+settings_link_close	acc3	Chiudi
+settings_link_code_field	19e9	Codice (abc-def)
+settings_link_code_rule	ae9b	un codice è di sei lettere e cifre (senza u), come lo mostra l'altra macchina: abc-def
+settings_link_connect	a899	Connetti
+settings_link_connect_keys	e9db	Tab passa da un campo all'altro, Invio connette, Esc annulla
 settings_link_disabled	08dd	Disattivato globalmente su questa macchina
 settings_link_down	5035	Ricevuti
 settings_link_files	b058	Accesso al file system
@@ -429,6 +436,8 @@ settings_link_log_about	f0d9	Trasmettere i registri di sistema
 settings_link_mic	1969	Microfono
 settings_link_mic_about	f1e8	Sentire il microfono di questa macchina
 settings_link_mismatch	5778	Chiave non corrispondente
+settings_link_name_field	b331	Nome della macchina
+settings_link_name_rule	1ce7	il nome di una macchina è fatto di lettere, cifre, punti, trattini e trattini bassi, e non è nessuna delle parole proprie di link
 settings_link_no_key	9963	ancora nessuna chiave
 settings_link_offline	37c8	Non in linea
 settings_link_online	88aa	In linea

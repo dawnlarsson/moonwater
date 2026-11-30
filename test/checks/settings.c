@@ -4002,13 +4002,14 @@ static fn check_settings_stuck_child(void)
         settings.runner.child = child;
         settings.runner.output = ends[0];
         settings.runner.ending = 0;
-        settings.job = 0;
-        settings.job_sets = false;
-        settings_pair_on = true;
+        // A pairing's job (link pair, which waits) is the one the close ends with SIGTERM.
+        settings.job = settings_way_row(1);
+        settings.job_sets = true;
         before = (positive)ui_kit_clock();
         settings_close();
         took = (positive)ui_kit_clock() - before;
-        settings_pair_on = false;
+        settings.job = 0;
+        settings.job_sets = false;
         check("settings stuck: the close of a window whose verb's child will not exit returns within a second",
               took < 1000000000ull);
 
@@ -7021,22 +7022,37 @@ static fn check_settings_actions(void)
                         check("settings lists: a machine linked has a remove button, whose first press is said in its row, and the second is link remove",
                               linked.remove && asked && settings.queued == 1 && string_equals((string_address)settings.queue[0].value, (string_address) "r\nzeta"));
                         settings.queued = 0;
+                        //      Show a code is link pair's job, in the code's pop-up, which waits on it; Escape while the job is still in
+                        //      the queue takes it out and closes the pop-up (a job under way is ended with link cancel, which no check runs).
                         settings_way_taken(add_id, 0);
-                        ways_ok = settings.queued == 1 && settings.queue[0].row == pair;
-                        settings.queued = 0;
+                        ways_ok = settings.queued == 1 && settings.queue[0].row == pair && settings_dialog.kind == SETTINGS_DIALOG_PAIR &&
+                                  settings_dialog.phase == SETTINGS_DIALOG_WAITING && settings_dialog.row == pair && settings_editing() < 0;
+                        {
+                                struct window_event escape = {WINDOW_EVENT_KEY, WINDOW_KEY_DOWN, UI_KEY_ESCAPE, 0};
+                                settings_event(&escape);
+                                ways_ok = ways_ok && !settings_dialog.kind && settings.queued == 0;
+                        }
+                        //      The other way is the connect pop-up, its two fields the name and the code; what they send is link's
+                        //      NAME CODE, the row of it (.way 2), the name folded and the code as abc-def.
                         settings_way_taken(add_id, 1);
-                        memory_zero(&add, sizeof(add)), settings_describe(add_id, &add);
-                        field_ok = settings_editing() == add_id && add.kind == UI_ROW_FIELD &&
-                                   string_equals((string_address)add.label, (string_address)language_of(settings_rows[typed].label));
-                        ui_text_set(&settings.edit, (const p8 address_to) "laptop 4821", 11);
-                        settings_edit_commit();
-                        field_ok = field_ok && settings_editing() < 0 && settings.queued == 1 && settings.queue[0].row == typed &&
-                                   string_equals((string_address)settings.queue[0].value, (string_address) "laptop 4821");
+                        field_ok = settings_dialog.kind == SETTINGS_DIALOG_CONNECT && settings_dialog.phase == SETTINGS_DIALOG_TYPING &&
+                                   settings_dialog.row == typed && settings_dialog.fields == 3 && settings_editing() < 0;
+                        ui_text_set(&settings_dialog.field[0], (const p8 address_to) "Laptop", 6);
+                        ui_text_set(&settings_dialog.field[1], (const p8 address_to) "ABCDEF", 6);
+                        settings_dialog_submit();
+                        field_ok = field_ok && settings.queued == 1 && settings.queue[0].row == typed &&
+                                   string_equals((string_address)settings.queue[0].value, (string_address) "laptop abc-def") &&
+                                   settings_dialog.phase == SETTINGS_DIALOG_WAITING;
+                        {
+                                struct window_event escape = {WINDOW_EVENT_KEY, WINDOW_KEY_DOWN, UI_KEY_ESCAPE, 0};
+                                settings_event(&escape);
+                                field_ok = field_ok && !settings_dialog.kind && !settings_dialog.fields && settings.queued == 0;
+                        }
                         settings.queued = 0;
                         settings.job = pair, settings.job_sets = true;
                         memory_zero(&add, sizeof(add)), settings_describe(add_id, &add);
                         stop_ok = add.kind == UI_ROW_ADD && !add.words && string_equals((string_address)add.label, (string_address)WORDS(settings_link_stop));
-                        //      link pair's words as waterlink's command.c says them: the code is the word after code, and the card of it opens.
+                        //      link pair's words as waterlink's command.c says them: the code is the word after code, shown in the pop-up.
                         {
                                 static const char paired[] = "[Moonwater] code ABC-DEF; this machine is called left\n"
                                                              "[Moonwater] on the other machine, run: moonwater link left ABC-DEF\n";
@@ -7044,14 +7060,15 @@ static fn check_settings_actions(void)
                                 bipolar kept_child = settings.runner.child;
                                 memory_copy(settings_large->said, paired, sizeof(paired) - 1), settings.runner.length = sizeof(paired) - 1;
                                 settings.runner.child = kept_child > 0 ? kept_child : 1; // the pairing is under way (no child is run here)
-                                settings_pair_on = false, settings_waiting_say();
-                                check("settings lists: a pairing's code is read from link pair's code line, and its card opens with it",
-                                      settings_pair_on && settings.page.card && string_equals((string_address)settings_pair_code, (string_address) "ABC-DEF"));
-                                settings_pair_on = false, settings.page.card = false, settings.runner.length = kept_length, settings.runner.child = kept_child;
+                                settings_dialog_open(SETTINGS_DIALOG_PAIR, pair), settings_waiting_say();
+                                check("settings lists: a pairing's code is read from link pair's code line, and its pop-up shows it",
+                                      settings_dialog.kind == SETTINGS_DIALOG_PAIR && !settings.page.card &&
+                                          string_equals((string_address)settings_dialog.code, (string_address) "ABC-DEF"));
+                                settings_dialog_close(), settings.runner.length = kept_length, settings.runner.child = kept_child;
                         }
                         settings.job = saved_job, settings.job_sets = saved_sets;
-                        check("settings lists: Show a code is link pair's job, the other way the add row as a field whose name and code are link's, "
-                              "and a pairing that waits makes the row Stop pairing",
+                        check("settings lists: Show a code is link pair's job in its pop-up, the other way the connect pop-up whose name and code are "
+                              "link's, and a pairing that waits makes the row Stop pairing",
                               ways_ok && field_ok && stop_ok);
                 }
 
@@ -7062,6 +7079,229 @@ static fn check_settings_actions(void)
         }
         popup_fake.screen = 0;
         settings.queued = 0, settings.runner.child = 0, settings.job_sets = false;
+}
+
+/*
+        Waterlink's pairing pop-ups (settings_dialog_*), drawn over the page and driven as a person drives them. The code's pop-up:
+        over a scrim, link pair's code large, its time left as the command says it and the command's other lines, and Cancel; how it
+        ended in the command's tag and line (EXPIRED, which closes it a moment later; LINKED; LISTENER-OFF with the listener's own word
+        under it, which no waiting pop-up had drawn). The connect pop-up: the name and the code in two fields, Tab and Shift+Tab
+        between them, a letter a name cannot have refused, the refusals it makes before it sends anything, Enter in the code and a
+        press on Connect sending link NAME CODE (the name folded, the code's hyphen put back), nothing typed while it waits, the
+        command's tagged refusal back in the fields, a press in a field giving it the keys, and Escape taking the job out of the queue.
+        A job stands in for the runner's (child 1), so nothing is run: a change waits in the queue, and what a job said is put in place.
+*/
+static b32 pairing_seen(const char address_to text)
+{
+        for (int k = 0; k < kit_seen.count; k++)
+                if (string_equals((string_address)kit_seen.text[k], (string_address)text))
+                        return true;
+        return false;
+}
+
+static fn pairing_said(const char address_to said)
+{
+        positive length = string_length((string_address)said);
+        memory_copy(settings_large->said, said, length), settings.runner.length = length;
+}
+
+static fn pairing_key(int key, unsigned int code, unsigned int flags)
+{
+        struct window_event event = {WINDOW_EVENT_KEY, WINDOW_KEY_DOWN | flags, key, (int)code};
+        settings_event(&event);
+}
+
+static fn pairing_type(const char address_to text)
+{
+        for (positive at = 0; text[at]; at++)
+                pairing_key(0, (unsigned char)text[at], 0);
+}
+
+static b32 pairing_holds(int field, const char address_to want)
+{
+        char held[64];
+        ui_text_string(&settings_dialog.field[field], (p8 address_to)held, sizeof(held));
+        return string_equals((string_address)held, (string_address)want);
+}
+
+// The dialog drawn alone over the page just drawn, the runs it hands the font engine heard.
+static fn pairing_paint(void)
+{
+        settings_draw_rows(settings_frames_whole, 0, 0);
+        if (ui_cuts)
+                memory_zero(ui_cuts, sizeof(struct ui_cut) * UI_CUTS);
+        kit_seen.count = 0, kit_seen.on = 1;
+        settings_dialog_paint(&settings.ui);
+        kit_seen.on = 0;
+}
+
+static b32 pairing_text_starts(const char address_to want)
+{
+        positive length = string_length((string_address)want);
+        return settings_dialog.lines.length >= length && !memory_compare(settings_dialog.lines.text, want, length);
+}
+
+static fn check_settings_pairing(void)
+{
+        int pair = settings_way_row(1), typed = settings_way_row(2), saved_job = settings.job;
+        b32 saved_sets = settings.job_sets, saved_focus = settings.focused, opened, drawn, expired, closed, linked, listener, typing, tabs;
+        b32 refusals, sent, still, back, pressed, escaped;
+        bipolar saved_child = settings.runner.child;
+        positive saved_length = settings.runner.length;
+        unsigned int before, after;
+
+        if (pair < 0 || typed < 0)
+        {
+                check("settings pairing: the registry has link pair's row and link NAME CODE's (.way 1 and 2)", false);
+                return;
+        }
+        settings.runner.child = 1, settings.job = SETTINGS_JOB_HELP, settings.job_sets = false, settings.queued = 0; // a stand-in: no verb is started
+        settings.focused = true;
+        settings_draw_rows(settings_frames_whole, 0, 0);
+        before = settings_frames_whole[8 * SETTINGS_FRAMES_W + 8];
+
+        // Show a code: the pop-up opens and link pair waits in the queue for the runner.
+        settings_link_way(-1, 0);
+        opened = settings_dialog.kind == SETTINGS_DIALOG_PAIR && settings_dialog.phase == SETTINGS_DIALOG_WAITING && settings.queued == 1 &&
+                 settings.queue[0].row == pair;
+        // It runs, and says its code: shown large over a scrim, its two minutes left (the command's), its other lines, and Cancel.
+        settings.queued = 0, settings.job = pair, settings.job_sets = true, settings.runner.began = (positive)ui_kit.now;
+        pairing_said("[Moonwater] code ABC-DEF; this machine is called left\n"
+                     "[Moonwater] waiting: the code runs out after 120 seconds\n");
+        settings_waiting_say();
+        pairing_paint();
+        after = settings_frames_whole[8 * SETTINGS_FRAMES_W + 8];
+        drawn = string_equals((string_address)settings_dialog.code, (string_address) "ABC-DEF") && settings_dialog.seconds == 120 &&
+                pairing_seen("ABC-DEF") && pairing_seen("2:00") && pairing_seen("this machine is called left") &&
+                pairing_seen(language_of(settings_rows[pair].label)) && pairing_seen(WORDS(settings_link_cancel)) &&
+                ui_luminance(after & 0xffffffu) < ui_luminance(before & 0xffffffu) && settings_dialog.seen == 2;
+        check("settings pairing: Show a code opens the code's pop-up and queues link pair", opened);
+        check("settings pairing: the pop-up is over a scrim, the code large with its time left as the command says it, its other lines and Cancel",
+              drawn);
+
+        // The code ran out: EXPIRED and its line, the code gone, Close; and a moment later the pop-up closes itself.
+        pairing_said("[Moonwater] code ABC-DEF; this machine is called left\n"
+                     "[Moonwater] waiting: the code runs out after 120 seconds\n"
+                     "[Moonwater] EXPIRED: expired: nobody used the code in 120 seconds, so no machine was linked\n");
+        settings_dialog_done(false, 1u << 8);
+        pairing_paint();
+        expired = string_equals((string_address)settings_dialog.tag, (string_address) "EXPIRED") && settings_dialog.phase == SETTINGS_DIALOG_DONE &&
+                  !settings_dialog.code[0] && settings_dialog.closes > (positive)ui_kit.now &&
+                  string_equals((string_address)settings_dialog.text, (string_address) "expired: nobody used the code in 120 seconds, so no machine was linked") &&
+                  pairing_seen("EXPIRED") && pairing_seen(WORDS(settings_link_close)) && !pairing_seen("ABC-DEF");
+        {
+                b64 kept = ui_kit.now;
+                ui_kit.now = (b64)settings_dialog.closes;
+                settings_dialog_tick(-1);
+                closed = !settings_dialog.kind;
+                ui_kit.now = kept;
+        }
+        check("settings pairing: a code that ran out says EXPIRED and the command's line, with Close, and the pop-up closes itself after",
+              expired && closed);
+
+        // Used: LINKED and the command's line; Escape closes it at once.
+        settings_dialog_open(SETTINGS_DIALOG_PAIR, pair);
+        pairing_said("[Moonwater] code XYZ-123; this machine is called left\n");
+        settings_waiting_say();
+        pairing_said("[Moonwater] code XYZ-123; this machine is called left\n"
+                     "[Moonwater] linked with right: it and this machine may each use a terminal, commands, files and the log of the other\n");
+        settings_dialog_done(false, 0);
+        linked = string_equals((string_address)settings_dialog.tag, (string_address) "LINKED") && settings_dialog.closes != 0 &&
+                 pairing_text_starts("linked with right: it and this machine");
+        pairing_key(UI_KEY_ESCAPE, 0, 0);
+        linked = linked && !settings_dialog.kind;
+        check("settings pairing: a code used says LINKED and the command's line, and Escape closes the pop-up", linked);
+
+        // A refusal before any code, the listener's own word before it and never drawn: both are said, the tag's first, and it stays.
+        settings_dialog_open(SETTINGS_DIALOG_PAIR, pair);
+        pairing_said("[Moonwater] the listener did not start: is udp 41900 taken?\n"
+                     "[Moonwater] LISTENER-OFF: the listener could not be turned on, so the code was taken back\n");
+        settings_dialog_done(false, 1u << 8);
+        listener = string_equals((string_address)settings_dialog.tag, (string_address) "LISTENER-OFF") && !settings_dialog.closes &&
+                   string_equals((string_address)settings_dialog.text, (string_address) "the listener could not be turned on, so the code was taken back\n"
+                                                                                       "the listener did not start: is udp 41900 taken?");
+        settings_dialog_close();
+        check("settings pairing: a refusal says its tag and line, and a line of the command's the pop-up had not drawn under it", listener);
+
+        // Type another machine's code: the connect pop-up, the keys in the name's field.
+        settings.job = SETTINGS_JOB_HELP, settings.job_sets = false, settings.queued = 0;
+        settings_link_way(-1, 1);
+        typing = settings_dialog.kind == SETTINGS_DIALOG_CONNECT && settings_dialog.phase == SETTINGS_DIALOG_TYPING && settings_dialog.focus == 0;
+        pairing_type("Laptop-2");
+        pairing_type(" ");
+        typing = typing && pairing_holds(0, "Laptop-2") && pairing_text_starts(WORDS(settings_link_name_rule));
+        pairing_key(UI_KEY_TAB, 0, 0);
+        tabs = settings_dialog.focus == 1;
+        pairing_key(UI_KEY_TAB, 0, WINDOW_KEY_SHIFT);
+        tabs = tabs && settings_dialog.focus == 0;
+        pairing_key(UI_KEY_TAB, 0, 0);
+        tabs = tabs && settings_dialog.focus == 1;
+        check("settings pairing: the connect pop-up types the name, refuses a blank in it, and Tab and Shift+Tab move between its two fields",
+              typing && tabs);
+
+        // What it refuses before anything is sent: a code too short, one with a letter no code has, a name that is no name.
+        pairing_type("ABC");
+        pairing_key(UI_KEY_ENTER, 0, 0);
+        refusals = string_equals((string_address)settings_dialog.tag, (string_address) "CODE-LENGTH") && settings_dialog.focus == 1 &&
+                   settings.queued == 0 && settings_dialog.phase == SETTINGS_DIALOG_TYPING;
+        pairing_type("DEU");
+        pairing_key(UI_KEY_ENTER, 0, 0);
+        refusals = refusals && string_equals((string_address)settings_dialog.tag, (string_address) "CODE-REJECTED") && settings.queued == 0;
+        ui_text_set(&settings_dialog.field[0], (const p8 address_to) "-x", 2);
+        pairing_key(UI_KEY_ENTER, 0, 0);
+        refusals = refusals && string_equals((string_address)settings_dialog.tag, (string_address) "NAME-UNKNOWN") && settings_dialog.focus == 0 &&
+                   settings.queued == 0;
+        ui_text_set(&settings_dialog.field[0], (const p8 address_to) "", 0);
+        pairing_key(UI_KEY_ENTER, 0, 0); // in the name's field, with a code typed: sent, and refused for the name
+        refusals = refusals && string_equals((string_address)settings_dialog.tag, (string_address) "NAME-EMPTY") && settings_dialog.focus == 0 &&
+                   settings.queued == 0;
+        check("settings pairing: a code too short, a letter no code has, a name that is no name and no name at all are refused before anything is sent",
+              refusals);
+
+        // Enter in the code sends link NAME CODE: the name folded, the code's hyphen put back; nothing is typed while it waits.
+        ui_text_set(&settings_dialog.field[0], (const p8 address_to) "Laptop-2", 8);
+        settings_dialog_focus(1);
+        pairing_key(UI_KEY_BACKSPACE, 0, 0);
+        pairing_type("F");
+        pairing_key(UI_KEY_ENTER, 0, 0);
+        sent = settings.queued == 1 && settings.queue[0].row == typed &&
+               string_equals((string_address)settings.queue[0].value, (string_address) "laptop-2 abc-def") && settings_dialog.phase == SETTINGS_DIALOG_WAITING;
+        pairing_type("x");
+        still = pairing_holds(1, "ABCDEF") && pairing_holds(0, "Laptop-2");
+        check("settings pairing: Enter in the code sends link NAME CODE as the row of it does, the name folded and the code as abc-def",
+              sent && still);
+
+        // It ran, and nothing answered: NO-ANSWER and its line, the fields to be typed again.
+        settings.queued = 0, settings.job = typed, settings.job_sets = true;
+        pairing_said("[Moonwater] looking for laptop-2 on this network, for five minutes at most; the code runs out after 300 seconds\n"
+                     "[Moonwater] NO-ANSWER: no answer: no machine answered to laptop-2 and this code in 300 seconds, so none was linked\n");
+        settings_dialog_done(false, 1u << 8);
+        back = string_equals((string_address)settings_dialog.tag, (string_address) "NO-ANSWER") && settings_dialog.phase == SETTINGS_DIALOG_TYPING &&
+               !settings_dialog.field[0].read_only && !settings_dialog.field[1].read_only &&
+               pairing_text_starts("no answer: no machine answered to laptop-2");
+        check("settings pairing: a connect that nothing answered says NO-ANSWER and its line, and its fields can be typed again", back);
+
+        // The hand: a press in the name's field gives it the keys, and a press on Connect sends it again.
+        settings.job = SETTINGS_JOB_HELP, settings.job_sets = false;
+        pairing_paint();
+        drive_click(ui_dev(&settings.ui, settings_dialog.well[0].x + 20), ui_dev(&settings.ui, settings_dialog.well[0].y + SETTINGS_DIALOG_LABEL + UI_FIELD_H / 2));
+        pressed = settings_dialog.focus == 0;
+        pairing_paint();
+        {
+                const struct ui_control address_to connect = &settings_dialog.buttons.button[1];
+                drive_click(ui_dev(&settings.ui, connect->x + connect->w / 2), ui_dev(&settings.ui, connect->y + connect->h / 2));
+                pressed = pressed && connect->w > 0 && !connect->disabled && settings.queued == 1 &&
+                          string_equals((string_address)settings.queue[0].value, (string_address) "laptop-2 abc-def");
+        }
+        check("settings pairing: a press in a field gives it the keys, and a press on Connect sends the pair", pressed);
+
+        // Escape while the job waits in the queue: it is taken out, and the pop-up closes with its fields wiped.
+        pairing_key(UI_KEY_ESCAPE, 0, 0);
+        escaped = settings.queued == 0 && !settings_dialog.kind && !settings_dialog.fields;
+        check("settings pairing: Escape takes a connect that waits out of the queue and closes the pop-up", escaped);
+
+        settings.runner.child = saved_child, settings.runner.length = saved_length, settings.job = saved_job, settings.job_sets = saved_sets;
+        settings.focused = saved_focus, settings.queued = 0;
 }
 
 static fn check_settings_drive_rows(string_address regular, string_address bold)
@@ -7530,8 +7770,9 @@ static fn check_settings_drive_rows(string_address regular, string_address bold)
                 check("settings devices: a section with no rows is not drawn, and a list with nothing in it says so under no header", alone);
         }
 
-        // The action rows and a row's copies, on the same window.
+        // The action rows and a row's copies, on the same window, and Waterlink's pairing pop-ups over it.
         check_settings_actions();
+        check_settings_pairing();
         memory_zero(settings_drives_open, sizeof(settings_drives_open));
         ui_kit.rtl = 0;
         if (ui_cuts)
