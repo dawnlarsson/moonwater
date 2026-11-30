@@ -99,4 +99,187 @@ static inline int settings_state_down(const char *line, unsigned long length, co
         return 0;
 }
 
+/*
+        The banner: what the command line says is wrong, said at the top of the page as long as it stands, and on the row it concerns.
+        Each is a line of the verb's own (or the switch's not running above), kept with the row it concerns, the reading that said it
+        (its owner: a row's reading, a verb the window ran, the compositor's issue board) and how bad it is:
+
+          a warning    a line of waterlink's with its tag (NET-SUBNET: ..., GROUP-KEY: ...) or a status's refusal (binaries refused: ...)
+          an error     the line of a verb the window ran that failed
+          blocking     something the person turned on that does not run (the switch's down, a radio blocked though it is switched on)
+
+        A reading says again what still stands and the rest clears (settings_alarms_begin, _put, _end); one the person dismissed stays
+        dismissed while it stands, and the next refresh of the page (a change, or the page opened) shows it again if it still does.
+*/
+#define SETTINGS_ALARM_TEXT 240
+enum { SETTINGS_ALARM_WARNING = 0, SETTINGS_ALARM_ERROR = 1, SETTINGS_ALARM_BLOCKING = 2 };
+enum { SETTINGS_FROM_READING = 0, SETTINGS_FROM_VERB = 1, SETTINGS_FROM_BOARD = 2 };
+
+struct settings_alarm
+{
+        int row, owner;                      // the row it concerns, and the one whose reading said it
+        unsigned char from, kind, dismissed, seen;
+        unsigned long long since;            // when it began to stand
+        char text[SETTINGS_ALARM_TEXT];
+};
+
+/*
+        Whether two lines say the same thing: the same words, a count as any count (has not answered in 12 seconds is in 13 a reading
+        later), so a line that counts stands as one, and its dismissal and its start with it. A count is a number apart from the words
+        round it; the numbers of an address (10.0.0.5:4433) are its words, so two places are two lines. Up to the room a line is kept in.
+*/
+static inline unsigned long settings_state_count(const char *text, unsigned long at)
+{
+        unsigned long stop = at;
+
+        if (text[at] < '0' || text[at] > '9' || (at && (text[at - 1] == '.' || text[at - 1] == ':' || (text[at - 1] >= '0' && text[at - 1] <= '9'))))
+                return 0;
+        while (stop + 1 < SETTINGS_ALARM_TEXT && text[stop] >= '0' && text[stop] <= '9')
+                stop++;
+        return text[stop] == '.' || text[stop] == ':' ? 0 : stop - at;
+}
+
+static inline int settings_state_same(const char *a, const char *b)
+{
+        unsigned long i = 0, j = 0;
+
+        while (i + 1 < SETTINGS_ALARM_TEXT && j + 1 < SETTINGS_ALARM_TEXT && a[i] && b[j])
+        {
+                unsigned long ca = settings_state_count(a, i), cb = settings_state_count(b, j);
+
+                if (ca && cb)
+                {
+                        i += ca, j += cb;
+                        continue;
+                }
+                if (a[i] != b[j])
+                        return 0;
+                i++, j++;
+        }
+        return (!a[i] || i + 1 >= SETTINGS_ALARM_TEXT) && (!b[j] || j + 1 >= SETTINGS_ALARM_TEXT);
+}
+
+// A reading of owner from one source begins: what it said before is unseen until it says it again.
+static inline void settings_alarms_begin(struct settings_alarm *list, unsigned long count, int owner, unsigned int from)
+{
+        for (unsigned long at = 0; at < count; at++)
+                if (list[at].owner == owner && list[at].from == from)
+                        list[at].seen = 0;
+}
+
+/*
+        One thing the reading says: kept as it stood (its dismissal and its start, the worse of the two kinds) when it stood already,
+        else a new one at now. The list has room for one more; the count it has now, *changed set when one came.
+*/
+static inline unsigned long settings_alarms_put(struct settings_alarm *list, unsigned long count, int row, int owner, unsigned int from,
+                                                unsigned int kind, const char *text, unsigned long long now, int *changed)
+{
+        struct settings_alarm *a;
+        unsigned long made = 0;
+
+        if (!text || !text[0])
+                return count;
+        for (unsigned long at = 0; at < count; at++)
+                if (list[at].owner == owner && list[at].from == from && list[at].row == row && settings_state_same(list[at].text, text))
+                {
+                        // Its numbers as they are now; the line is laid again with the next change (no change is made of a count).
+                        while (text[made] && made + 1 < SETTINGS_ALARM_TEXT)
+                                list[at].text[made] = text[made], made++;
+                        list[at].text[made] = 0, list[at].seen = 1;
+                        if (kind > list[at].kind)
+                                list[at].kind = (unsigned char)kind, *changed = 1;
+                        return count;
+                }
+        a = &list[count];
+        a->row = row, a->owner = owner, a->from = (unsigned char)from, a->kind = (unsigned char)kind, a->dismissed = 0, a->seen = 1, a->since = now;
+        while (text[made] && made + 1 < SETTINGS_ALARM_TEXT)
+                a->text[made] = text[made], made++;
+        a->text[made] = 0;
+        *changed = 1;
+        return count + 1;
+}
+
+// The reading ends: what it did not say again has cleared. The count it has now, *changed set when one went.
+static inline unsigned long settings_alarms_end(struct settings_alarm *list, unsigned long count, int owner, unsigned int from, int *changed)
+{
+        unsigned long kept = 0;
+
+        for (unsigned long at = 0; at < count; at++)
+                if (list[at].owner != owner || list[at].from != from || list[at].seen)
+                {
+                        if (kept != at)
+                                list[kept] = list[at];
+                        kept++;
+                }
+        if (kept != count)
+                *changed = 1;
+        return kept;
+}
+
+// The page refreshed: what the person dismissed and still stands is shown again.
+static inline int settings_alarms_refresh(struct settings_alarm *list, unsigned long count)
+{
+        int shown = 0;
+
+        for (unsigned long at = 0; at < count; at++)
+                shown |= list[at].dismissed, list[at].dismissed = 0;
+        return shown;
+}
+
+// The worst of what stands for a row, the person's dismissals aside: its kind and one, or 0 for none.
+static inline unsigned int settings_alarms_worst(const struct settings_alarm *list, unsigned long count, int row)
+{
+        unsigned int worst = 0;
+
+        for (unsigned long at = 0; at < count; at++)
+                if (list[at].row == row && list[at].kind + 1u > worst)
+                        worst = list[at].kind + 1u;
+        return worst;
+}
+
+/*
+        Whether a line is a warning the command line marks: a tag of capitals joined by hyphens with a colon after it (waterlink's
+        LINK_TAG: NET-SUBNET:, GROUP-KEY:), where it starts the line or follows a blank or a bracket, or a word of capitals with a colon
+        that starts it (EXPIRED:); never the person's own end of a wait (CANCELLED, STOPPED). Or a status's refusal: a word, then
+        refused and a colon (binaries refused: ...). A name a verb prints is letters, digits and hyphens, so none is a tag.
+*/
+static inline int settings_state_warns(const char *line, unsigned long length)
+{
+        unsigned long at, stop, word = 0;
+
+        for (at = 0; at < length; at = stop + 1)
+        {
+                int hyphens = 0, capitals = 0;
+
+                if (at && line[at - 1] != ' ' && line[at - 1] != '(')
+                {
+                        stop = at;
+                        continue;
+                }
+                for (stop = at; stop < length && ((line[stop] >= 'A' && line[stop] <= 'Z') || (line[stop] == '-' && stop > at)); stop++)
+                        hyphens += line[stop] == '-', capitals += line[stop] != '-';
+                if (stop < length && line[stop] == ':' && stop > at && line[stop - 1] != '-' &&
+                    ((hyphens && capitals >= 4) || (!at && capitals >= 4)))
+                {
+                        static const char *const own[] = {"CANCELLED", "STOPPED"};
+                        int mine = 0;
+
+                        for (unsigned int k = 0; k < sizeof(own) / sizeof(own[0]); k++)
+                        {
+                                unsigned long n = 0;
+
+                                while (own[k][n] && at + n < stop && line[at + n] == own[k][n])
+                                        n++;
+                                mine |= !own[k][n] && at + n == stop;
+                        }
+                        return !mine;
+                }
+        }
+        // A word, then "refused:".
+        while (word < length && line[word] != ' ')
+                word++;
+        return word && word + 9 <= length && line[word] == ' ' && line[word + 1] == 'r' && line[word + 2] == 'e' && line[word + 3] == 'f' &&
+               line[word + 4] == 'u' && line[word + 5] == 's' && line[word + 6] == 'e' && line[word + 7] == 'd' && line[word + 8] == ':';
+}
+
 #endif

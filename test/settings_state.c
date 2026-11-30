@@ -193,14 +193,114 @@ static int down_rows(void)
         return failed;
 }
 
+/*
+        The banner (settings_state.h's alarms) and the lines the command line marks: a reading says again what stands, what it does not
+        say clears, a dismissal holds while it stands and a refresh shows it again, the worst of a row is its badge; and a line is a
+        warning by its tag (NET-SUBNET:, EXPIRED: at its start) or a status's refusal, never by a name, a lowercase word or the person's
+        own end of a wait. Before, the page had no banner: every one of these said nothing.
+*/
+static int warns_rows(void)
+{
+        static const struct { const char *line; int warns; } lines[] = {
+            {"not heard since boot, last address 10.0.1.5:4433, on no subnet of this machine's (NET-SUBNET: multicast does not reach it)", 1},
+            {"warn  NET-SUBNET: lab was last heard at 10.0.1.5:4433", 1},
+            {"GROUP-KEY: group home had another key here (fingerprint 0a1b2c3d) and has this one now (9f8e7d6c)", 1},
+            {"EXPIRED: expired: nobody used the code in 300 seconds", 1},
+            {"HOST-REJECTED: not an address: lab.local is not an IPv4 address", 1},
+            {"binaries refused: /usr/lib/libcrypto.so.3 is not the file the profile recorded", 1},
+            {"CANCELLED: no answer: moonwater link cancel ended the wait", 0},
+            {"STOPPED: no answer: stopped before the other machine answered", 0},
+            {"NO-ROUTE  last heard 10.0.0.2:4433", 0},
+            {"ssh on, not running: refused: this file of the Alpine bowl is not the one the profile recorded", 0},
+            {"link on, running, udp 4433  next: moonwater link pair", 0},
+            {"net-subnet: lowercase is no tag", 0},
+            {"A-B: two capitals", 0},
+            {"key refused ssh-ed25519 SHA256:abc", 0},
+            {"session root from 10.0.0.9 since 12:00", 0},
+        };
+        int failed = 0;
+
+        for (size_t at = 0; at < sizeof(lines) / sizeof(lines[0]); at++)
+                if (settings_state_warns(lines[at].line, strlen(lines[at].line)) != lines[at].warns)
+                        printf("  FAIL  warns %d: %s\n", !lines[at].warns, lines[at].line), failed++;
+        printf("settings_state_warns: %d of %d lines\n", (int)(sizeof(lines) / sizeof(lines[0])) - failed, (int)(sizeof(lines) / sizeof(lines[0])));
+        return failed;
+}
+
+static int banner_rows(void)
+{
+        struct settings_alarm list[8];
+        unsigned long count = 0;
+        int changed = 0, failed = 0;
+        const int ssh = 7, files = 9, link = 3;
+        const char *down = "SSH server is not running: refused: this file of the Alpine bowl is not the one the profile recorded";
+        const char *files_line = "binaries refused: /usr/lib/libcrypto.so.3 is not the file the profile recorded";
+
+#define BANNER_CHECK(what, holds)                                                     \
+        do                                                                            \
+        {                                                                             \
+                int held = (holds);                                                   \
+                failed += !held, printf("  %s  %s\n", held ? "ok  " : "FAIL", what); \
+        } while (0)
+        printf("the banner:\n");
+        // The SSH server's reading: down (blocking) and its refusal line, on Server files' row.
+        settings_alarms_begin(list, count, ssh, SETTINGS_FROM_READING);
+        count = settings_alarms_put(list, count, ssh, ssh, SETTINGS_FROM_READING, SETTINGS_ALARM_BLOCKING, down, 100, &changed);
+        count = settings_alarms_put(list, count, files, ssh, SETTINGS_FROM_READING, SETTINGS_ALARM_WARNING, files_line, 100, &changed);
+        count = settings_alarms_end(list, count, ssh, SETTINGS_FROM_READING, &changed);
+        BANNER_CHECK("a reading's down and its refusal stand, on their rows", count == 2 && changed && settings_alarms_worst(list, count, ssh) == SETTINGS_ALARM_BLOCKING + 1u &&
+                                                                                  settings_alarms_worst(list, count, files) == SETTINGS_ALARM_WARNING + 1u);
+        changed = 0, list[0].dismissed = 1;
+        settings_alarms_begin(list, count, ssh, SETTINGS_FROM_READING);
+        count = settings_alarms_put(list, count, ssh, ssh, SETTINGS_FROM_READING, SETTINGS_ALARM_BLOCKING, down, 200, &changed);
+        count = settings_alarms_put(list, count, files, ssh, SETTINGS_FROM_READING, SETTINGS_ALARM_WARNING, files_line, 200, &changed);
+        count = settings_alarms_end(list, count, ssh, SETTINGS_FROM_READING, &changed);
+        BANNER_CHECK("read again, they stand as they were: no change, the dismissal kept, the start kept",
+                     count == 2 && !changed && list[0].dismissed && list[0].since == 100 && settings_alarms_worst(list, count, ssh));
+        BANNER_CHECK("a refresh shows the dismissed one again", settings_alarms_refresh(list, count) && !list[0].dismissed);
+        // A verb the window ran: a pairing that failed, then one that did not.
+        settings_alarms_begin(list, count, link, SETTINGS_FROM_VERB);
+        count = settings_alarms_put(list, count, link, link, SETTINGS_FROM_VERB, SETTINGS_ALARM_ERROR, "EXPIRED: expired: nobody used the code in 300 seconds", 300, &changed);
+        count = settings_alarms_end(list, count, link, SETTINGS_FROM_VERB, &changed);
+        BANNER_CHECK("a verb that failed stands on its row, apart from the readings", count == 3 && settings_alarms_worst(list, count, link) == SETTINGS_ALARM_ERROR + 1u);
+        changed = 0;
+        settings_alarms_begin(list, count, ssh, SETTINGS_FROM_READING);
+        count = settings_alarms_put(list, count, ssh, ssh, SETTINGS_FROM_READING, SETTINGS_ALARM_BLOCKING, "", 400, &changed);
+        count = settings_alarms_end(list, count, ssh, SETTINGS_FROM_READING, &changed);
+        BANNER_CHECK("the server running again: the reading's lines clear, the verb's stands", count == 1 && changed && !settings_alarms_worst(list, count, ssh) &&
+                                                                                                   settings_alarms_worst(list, count, link));
+        settings_alarms_begin(list, count, link, SETTINGS_FROM_VERB);
+        count = settings_alarms_end(list, count, link, SETTINGS_FROM_VERB, &changed);
+        BANNER_CHECK("the next verb of the row that says nothing wrong clears it", count == 0);
+        // A line that counts is one line: its numbers move, its dismissal and its start stay; other words are another line.
+        changed = 0;
+        settings_alarms_begin(list, count, link, SETTINGS_FROM_READING);
+        count = settings_alarms_put(list, count, link, link, SETTINGS_FROM_READING, SETTINGS_ALARM_WARNING,
+                                    "GROUP-KEY: 10.0.0.5:4433 has not answered group home's greeting in 12 seconds", 500, &changed);
+        count = settings_alarms_end(list, count, link, SETTINGS_FROM_READING, &changed);
+        list[0].dismissed = 1, changed = 0;
+        settings_alarms_begin(list, count, link, SETTINGS_FROM_READING);
+        count = settings_alarms_put(list, count, link, link, SETTINGS_FROM_READING, SETTINGS_ALARM_WARNING,
+                                    "GROUP-KEY: 10.0.0.5:4433 has not answered group home's greeting in 130 seconds", 600, &changed);
+        count = settings_alarms_end(list, count, link, SETTINGS_FROM_READING, &changed);
+        BANNER_CHECK("a line that counts stands as one: its number now, no change, dismissed still, its start kept",
+                     count == 1 && !changed && list[0].dismissed && list[0].since == 500 && strstr(list[0].text, "130 seconds") != 0);
+        BANNER_CHECK("other words are another line", !settings_state_same("GROUP-KEY: group home", "GROUP-KEY: group work") &&
+                                                       !settings_state_same("in 12 seconds", "in 12 minutes") && settings_state_same("a 1 b 22", "a 333 b 4") &&
+                                                       !settings_state_same("GROUP-KEY: 10.0.0.5:4433 has not", "GROUP-KEY: 10.0.0.6:4433 has not") &&
+                                                       !settings_state_same("fingerprint 0a1b2c3d", "fingerprint 9f8e7d6c"));
+#undef BANNER_CHECK
+        return failed;
+}
+
 int main(void)
 {
 #ifdef SETTINGS_STATE_BEFORE
         // The old logic against the table: the rows it cannot hold are the desync (a switch on that does not run, said nowhere).
-        (void)after, (void)down_rows;
+        (void)after, (void)down_rows, (void)warns_rows, (void)banner_rows;
         return run("before (the word after the key, nothing said):", before, 0) ? 1 : 0;
 #else
-        int failed = down_rows();
+        int failed = down_rows() + warns_rows() + banner_rows();
 
         failed += run("after (settings_state.h):", after, 0);
         // And the old logic against the same table, which is to fail it: a table the old logic held would prove nothing.
