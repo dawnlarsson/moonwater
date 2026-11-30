@@ -23854,6 +23854,119 @@ static b32 bowl_shaders(positive count, string_address address_to arguments)
         return 0;
 }
 /*
+        Steam left to finish its own shader work while it idles (`bowl steam-shaders`, which the steam session runs before Steam starts, behind
+        `wa steam-shader-idle`). Steam replays each game's downloaded Fossilize caches into the game's Mesa cache only while background
+        processing is allowed, and a desktop Steam does not allow it unless asked to. On the box its queue (ShaderCacheManager's
+        ProcessingQueue) held 19 installed games for days, and each compiled its pipelines as it was played. The setting is the
+        ShaderCacheManager block's "EnableShaderBackgroundProcessing" in config.vdf: it is set to 1 where it is not set at all (a person's
+        0 is kept). steam_dev.cfg's unShaderBackgroundProcessingThreads gets the background's CPUs (bowl_shaders_cpus: the CPUs past cpu0's
+        L3, half of them where there is one), where the file does not set it. Both files are written in place, so their owner and mode stay.
+        A config.vdf with no such block yet (a Steam that has not looked at its GPU) is left; the next session writes it.
+*/
+#define BOWL_STEAM_CONFIG "/.local/share/Steam/config/config.vdf"
+#define BOWL_STEAM_DEV "/.local/share/Steam/steam_dev.cfg"
+#define BOWL_STEAM_BACKGROUND "\"EnableShaderBackgroundProcessing\"\t\t\"1\"\n"
+
+// The text a file holds, in a mapping of its own (its length into length); null for none.
+static p8 address_to bowl_text_map(string_address path, positive address_to length, bipolar address_to handle)
+{
+        bipolar size, mapped, got = 0, step;
+
+        *length = 0;
+        if ((*handle = system_open_at(AT_FDCWD, path, FILE_READ_WRITE | O_NOFOLLOW | O_CLOEXEC)) < 0)
+                return null;
+        if ((size = system_call_3(syscall(lseek), (positive)*handle, 0, 2)) <= 0 ||
+            (mapped = system_call_6(syscall(mmap), 0, (positive)size + 4096, FILE_PROTECT_READ | FILE_PROTECT_WRITE,
+                                    FILE_MAP_PRIVATE | FILE_MAP_ANONYMOUS, (positive)-1, 0)) < 0)
+                return null;
+        while (got < size && (step = system_call_4(syscall(pread64), (positive)*handle, (positive)mapped + (positive)got, (positive)(size - got), (positive)got)) > 0)
+                got += step;
+        *length = (positive)got;
+        return (p8 address_to)mapped;
+}
+
+// Where text has needle, from at: its offset, or length for none.
+static positive bowl_text_find(const p8 address_to text, positive length, positive at, string_address needle)
+{
+        positive size = string_length(needle);
+
+        for (; at + size <= length; at++)
+                if (!memory_compare(text + at, needle, size))
+                        return at;
+        return length;
+}
+
+static b32 bowl_steam_shaders_in(string_address home)
+{
+        p8 path[BOWL_PATH_LIMIT], line[128];
+        positive length, at, open;
+        bipolar handle = -1;
+        p8 address_to text;
+        unsigned long mask[2];
+
+        // config.vdf: the line after the block's "{", in the indentation of the block's own lines
+        if (bowl_root_path(path, sizeof path, home, BOWL_STEAM_CONFIG) && (text = bowl_text_map((string_address)path, address_of length, address_of handle)) &&
+            bowl_text_find(text, length, 0, "\"EnableShaderBackgroundProcessing\"") == length &&
+            (at = bowl_text_find(text, length, 0, "\"ShaderCacheManager\"")) < length && (open = bowl_text_find(text, length, at, "{")) < length)
+        {
+                positive indent = open, k = 0;
+
+                while (indent && text[indent - 1] == '\t')
+                        indent--;
+                for (positive t = indent; t < open + 1 && k < sizeof line - 48; t++)
+                        line[k++] = '\t';
+                memory_copy(line + k, BOWL_STEAM_BACKGROUND, sizeof BOWL_STEAM_BACKGROUND - 1), k += sizeof BOWL_STEAM_BACKGROUND - 1;
+                // The block's first line goes after its "{": the rest of the file from there, then the line where it was
+                if ((at = bowl_text_find(text, length, open, "\n")) < length)
+                        at++, system_call_4(syscall(pwrite64), (positive)handle, (positive)(text + at), length - at, at + k),
+                            system_call_4(syscall(pwrite64), (positive)handle, (positive)line, k, at);
+        }
+        if (handle >= 0)
+                system_close((positive)handle), handle = -1;
+        // steam_dev.cfg: a line of its own for the thread count
+        if (bowl_root_path(path, sizeof path, home, BOWL_STEAM_DEV))
+        {
+                positive cpus = bowl_shaders_cpus(mask), had = 0;
+
+                // One CCD: half the CPUs there are
+                for (p8 entry[96] = "/sys/devices/system/cpu/cpu"; !cpus; had++)
+                {
+                        positive end_at = sizeof "/sys/devices/system/cpu/cpu" - 1;
+
+                        end_at += positive_into_string((string_address)entry + end_at, had), entry[end_at] = 0;
+                        if (system_access_at(AT_FDCWD, (string_address)entry, 0) < 0)
+                                cpus = had > 1 ? had / 2 : 1;
+                }
+                text = bowl_text_map((string_address)path, address_of length, address_of handle);
+                if (!text || bowl_text_find(text, length, 0, "unShaderBackgroundProcessingThreads") == length)
+                {
+                        if (handle < 0)
+                                handle = system_open_at_mode(AT_FDCWD, (string_address)path, FILE_WRITE | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644);
+                        memory_copy(line, "unShaderBackgroundProcessingThreads ", sizeof "unShaderBackgroundProcessingThreads " - 1);
+                        at = sizeof "unShaderBackgroundProcessingThreads " - 1;
+                        at += positive_into_string((string_address)line + at, cpus), line[at++] = '\n';
+                        if (handle >= 0)
+                        {
+                                if (length && text && text[length - 1] != '\n')
+                                        system_call_4(syscall(pwrite64), (positive)handle, (positive)"\n", 1, length++);
+                                system_call_4(syscall(pwrite64), (positive)handle, (positive)line, at, length);
+                        }
+                }
+                if (handle >= 0)
+                        system_close((positive)handle);
+        }
+        return 0;
+}
+
+static b32 bowl_steam_shaders(positive count, string_address address_to arguments)
+{
+        string_address home = string_get_environment(file_environment_all(), "HOME");
+
+        (void)count, (void)arguments;
+        return home ? bowl_steam_shaders_in(home) : 1;
+}
+
+/*
         A game's files read into the page cache as Steam launches it (`bowl prewarm`, which the steam session starts in the background behind
         `wa game-prewarm`, for the session's life). A game's first run after a boot read its archives from the drive as it went: its start,
         its loads and its streaming were each as long as their reads. The launch names its files. The command line of Steam's reaper for it
@@ -24228,6 +24341,9 @@ static string_address bowl_steam_session[] = {
     // A game's files read into the page cache as Steam launches it (bowl_prewarm: the runtime, Proton, its shader caches, its prefix and
     // its own directory, at idle, a megabyte at a time, up to half the memory available).
     "wa game-prewarm && { bowl prewarm >/dev/null 2>&1 & } || true",
+    // Steam's own replay of each game's downloaded shader caches, let run while it idles (bowl_steam_shaders: config.vdf and
+    // steam_dev.cfg), before Steam reads them.
+    "wa steam-shader-idle && bowl steam-shaders >/dev/null 2>&1 || true",
     // Steam's overlay drawn into OpenGL games (bowl_steam_overlay_gl_install): ld.so takes /usr/local/$LIB as each program's own.
     "wa steam-overlay-gl && [ -r " BOWL_ROOT_PREFIX "arch" BOWL_STEAM_OVERLAY_GL_LIB64 "/" BOWL_STEAM_OVERLAY_GL_NAME " ] && "
     "export LD_PRELOAD='" BOWL_STEAM_OVERLAY_GL_PRELOAD "'${LD_PRELOAD:+:$LD_PRELOAD}",
@@ -26584,6 +26700,7 @@ static b32 bowl_main()
             {"bus", bowl_bus},
             {"shaders", bowl_shaders},
             {"prewarm", bowl_prewarm},
+            {"steam-shaders", bowl_steam_shaders},
         };
         static const struct
         {
