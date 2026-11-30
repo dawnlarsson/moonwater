@@ -41,6 +41,37 @@ Times are UTC unless a `+02:00` follows. Commit times are the author dates in
 
 ## Log
 
+### MW-2026-220: `bowl bus` signalled whatever process a pidfile's number named, past the int kill(2) reads
+
+| | |
+|---|---|
+| Status | Fixed, 2026-11-30, the commit that adds this entry (`git log -S 'MW-2026-220' -- incident_response.md`) |
+| Class | CWE-20 (a number from a file is not range-checked) and CWE-190 (the 64-bit value is handed to a syscall that reads a 32-bit pid_t) |
+| Attacker | whoever can write `/run/dbus/relay.pid` or `/run/dbus/pid`; the bus's own pidfiles, read by `bowl_bus_kill` (src/bowl.c) |
+| Reachable | the bus's pidfile reads (`bowl_bus_kill`, `bowl_bus_stop`, `bowl bus` start) |
+| Tests that fail without it | `CHECK_bowl`, `bus kill leaves alone a pid past the int a kernel's kill reads` (`test/checks/bowl.c`, `bus_kill_pids`) |
+
+**What it was.** `bowl_bus_kill` read the pid from a pidfile with `string_digits_max`, which keeps 64 bits, then passed it to
+`kill(2)` through `system_call_2`. The kernel reads `pid_t`, the low 32 bits of the register. A pidfile naming 2^32 plus a
+process signalled that process, and 2^32 itself was passed as 0, which signals the caller's own process group. The only
+guard was `pid > 1`, which the wide value passes.
+
+**How it was exposed.** A pidfile that a bowl or a stale write can name. The bus starts by calling `bowl_bus_kill` on
+`relay.pid`, and `bowl bus stop` calls it on both files.
+
+**The fix.** `pid <= BOWL_PID_MAX` (4194304, the kernel's 64-bit `PID_MAX_LIMIT`): a number past it names no process and
+nothing is sent.
+
+**Tests that fail without it.** `CHECK_bowl`, `bus kill leaves alone a pid past the int a kernel's kill reads`: the
+check forks a child that sleeps, writes its pid plus 2^32 into a pidfile, runs `bowl_bus_kill`, and reports whether the
+child died. Measured on the box on 2026-11-09 when the fix was first written (built from that tree and from a copy with the
+bound removed): without the fix the row failed in four of its tiers and the child was signalled; with it the row passed and
+the child lived. The positive row, a pidfile naming the child's own pid, still ends the child with the fix. This tree's
+port of the test has not been run: the box was down when it was moved onto the current tests.
+
+**Still open.** The pidfile names a pid with no check that the process is the bus's own (no ownership or start-time
+check); a stale number that the kernel reuses still receives SIGTERM. That is a separate design item.
+
 ### MW-2026-203: a GLOBIGNORE in a script's environment chose which files the script's globs reached
 
 | | |

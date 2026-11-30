@@ -9457,6 +9457,13 @@ static bool bowl_bus_running(void)
         return bowl_bus_pid_is_daemon(pid);
 }
 
+/* The highest pid a 64-bit kernel hands out (PID_MAX_LIMIT). The pid a
+   pidfile names is read as a number of any width, and kill(2) takes a pid_t,
+   the low 32 bits of the register: a pidfile naming 2^32 plus a process would
+   signal that process, and 2^32 itself would signal the caller's group.
+   Past this bound no process is named, so nothing is sent. */
+#define BOWL_PID_MAX 4194304
+
 /* The process a pidfile names, asked to finish, and the pidfile with it. */
 static fn bowl_bus_kill(string_address pidfile)
 {
@@ -9470,7 +9477,7 @@ static fn bowl_bus_kill(string_address pidfile)
         {
                 text[got] = end;
                 pid = string_digits_max(text, (positive)got, address_of taken);
-                if (taken && pid > 1)
+                if (taken && pid > 1 && pid <= BOWL_PID_MAX)
                         system_call_2(syscall(kill), pid, SIGTERM);
         }
         system_remove_at(AT_FDCWD, pidfile, 0);

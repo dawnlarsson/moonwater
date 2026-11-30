@@ -5263,6 +5263,50 @@ static fn security_remediation_rows(void)
         }
 }
 
+/*
+        bowl_bus_kill signals the pid a pidfile names. The pid is read as a
+        64-bit number and handed to kill(2), which takes a pid_t, so a pidfile
+        naming 2^32 plus a child's pid signals that child. Forks a child that
+        sleeps, writes the pidfile with that number, and reports whether the
+        child died of it.
+*/
+static bool bus_kill_reached(positive high)
+{
+        string_address path = BOWL_ROOT_DIRECTORY "/bus-kill.pid";
+        p8 text[32];
+        positive length;
+        positive status = 0;
+        bipolar child = system_fork();
+        bool reaped;
+
+        if (!child)
+                for (;;)
+                        process_nap_ns(20000000);
+        if (child < 0)
+                return false;
+        length = positive_into_string(text, (positive)child + high);
+        text[length] = end;
+        bowl_quiet = true;
+        bowl_write_bytes(path, (string_address)text, length);
+        bowl_quiet = false;
+        bowl_bus_kill(path);
+        process_nap_ns(200000000);
+        reaped = system_wait4_retry(child, address_of status, WNOHANG, null) == child;
+        if (!reaped)
+        {
+                system_call_2(syscall(kill), (positive)child, SIGKILL);
+                system_wait4_retry(child, address_of status, 0, null);
+        }
+        return reaped;
+}
+
+static fn bus_kill_pids(void)
+{
+        check("bus kill signals the pid a pidfile names", bus_kill_reached(0));
+        check("bus kill leaves alone a pid past the int a kernel's kill reads",
+              !bus_kill_reached((positive)1 << 32));
+}
+
 b32 main(void)
 {
         shader_warm_rows();
@@ -5273,6 +5317,7 @@ b32 main(void)
         launchers();
         isolation();
         kernel_settings();
+        bus_kill_pids();
         isolated_root_children();
         fast_view_nodev();
         launch_failure_words();
