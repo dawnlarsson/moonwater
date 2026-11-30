@@ -684,12 +684,16 @@ static b32 tune_charge(string_address address_to arguments, positive count)
                         return host_refuse("this battery has no charge limit\n");
                 tune_charge_kept(text, tune_load(text, sizeof(text)), address_of was_on, address_of level);
                 was_on = was_on || (have_limit && limit < 100);
-                //      on and its level after the word: a full charge is no limit, and the level a person chose stays for the next on.
-                on = form == CHARGE_ON || (form == CHARGE_NUMBER && typed < 100) || (form == CHARGE_SET_LEVEL && was_on);
-                number = form == CHARGE_NUMBER || form == CHARGE_SET_LEVEL ? (form == CHARGE_NUMBER && typed == 100 ? level : typed) : level;
+                //      on and its level after the word: a full charge is no limit, so a level of 100 turns the limit off (it is kept, and
+                //      the battery is told full when a limit was on), and on takes the standard level when the level kept is 100, which
+                //      would be no limit at all. The level a person chose stays for the next on.
+                on = form == CHARGE_ON || (form == CHARGE_NUMBER && typed < 100) || (form == CHARGE_SET_LEVEL && was_on && typed < 100);
+                number = form == CHARGE_NUMBER || form == CHARGE_SET_LEVEL ? (form == CHARGE_NUMBER && typed == 100 ? level : typed)
+                         : form == CHARGE_ON && level == 100 ? TUNE_CHARGE_STANDARD
+                         : level;
                 //      A level set while the limit is off is only kept: the battery is not told it.
                 digits[positive_into_string(digits, on ? number : 100)] = end;
-                failed = form == CHARGE_SET_LEVEL && !on ? 0 : tune_charge_apply((string_address)digits);
+                failed = form == CHARGE_SET_LEVEL && !was_on ? 0 : tune_charge_apply((string_address)digits);
                 if (failed < 0)
                         return tune_charge_failure(failed);
                 if (tune_charge_keep(on, number))
