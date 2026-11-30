@@ -11522,6 +11522,7 @@ b32 main()
         GROUP("check_compositor_cycle", check_compositor_cycle());
         GROUP("check_compositor_hover", check_compositor_hover());
         GROUP("check_compositor_lit", check_compositor_lit());
+        GROUP("check_compositor_osk_pan", check_compositor_osk_pan());
         GROUP("check_compositor_border", check_compositor_border());
         GROUP("check_compositor_chrome", check_compositor_chrome());
         GROUP("check_compositor_focus_line", check_compositor_focus_line());
