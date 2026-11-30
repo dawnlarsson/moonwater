@@ -902,7 +902,17 @@ image_receive() {
         [ -f "$fetched" ] && [ ! -L "$fetched" ] &&
                 artifact_same_file "$fetched" /dev/fd/9 ||
                 die "temporary image changed while it was fetched"
-        chmod 0644 /dev/fd/9 || die "could not set image permissions"
+        #       An image stamped with a link group holds the group's key as plainly as
+        #       the image is, and whoever reads it can join the group, with all the
+        #       group grants: it is published the owner's alone. dist is taken as it is
+        #       when no other user can write it (artifact_directory_safe), which a dist
+        #       others can read passes, and the image was 0644 there for every account
+        #       of the machine. An image with no group in it is as it was.
+        if [ -n "${group_name:-}" ]; then
+                chmod 0600 /dev/fd/9 || die "could not set image permissions"
+        else
+                chmod 0644 /dev/fd/9 || die "could not set image permissions"
+        fi
         artifact_destination=$artifact_parent/$artifact_leaf
         # BSD mv -h replaces a destination link itself, including a link to a
         # directory. Keep the source descriptor open across that atomic
