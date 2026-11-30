@@ -1975,6 +1975,77 @@ static fn check_settings(string_address regular, string_address bold)
                 memory_zero(settings.turning, sizeof(settings.turning)), memory_zero(settings.unread, sizeof(settings.unread));
                 settings.runner.length = 0, settings.job = clock;
         }
+        /*
+                A switch that starts something (registry.c's down: the SSH server, Waterlink's listener, the sharing over Bluetooth) shows
+                what its verb says runs, never the word pressed: read back on and not running it is off, at rest, and the status says why in
+                the verb's words, did not start for the person's turn (unless the turn's own verb failed, whose line stands), is not running
+                when it stops by itself, once; running again it is on. A switch with no down words is its word, as above.
+        */
+        {
+                static const char down[] = "[Moonwater] ssh on, not running: refused: this file of the Alpine bowl is not the one the profile recorded: /usr/lib/libcrypto.so.3\n"
+                                           "[Moonwater]   port 22\n";
+                static const char died[] = "[Moonwater] ssh on, not running: the server ended, status 255\n";
+                static const char running[] = "[Moonwater] ssh on, running\n[Moonwater]   port 22\n";
+                static const char verb_line[] = "ssh: the server did not start: refused: this file of the Alpine bowl is not the one the profile recorded: /usr/lib/libcrypto.so.3";
+                int server = settings_row_named("SSH server"), link = settings_row_named("Waterlink"), share = settings_row_named("Internet sharing over Bluetooth");
+                struct ui_row shown;
+                b32 declared, refused_kept, refused_off, died_said, stopped_said, said_once, back_on, plain;
+                char wanted[SETTINGS_STATUS];
+
+                declared = server >= 0 && settings_rows[server].down && link >= 0 && settings_rows[link].down && share >= 0 && settings_rows[share].down &&
+                           !settings_rows[settings_row_named("Wi-Fi")].down && (settings_rows[server].flags & SETTINGS_TICK) && (settings_rows[share].flags & SETTINGS_TICK);
+                memory_zero(settings.turning, sizeof(settings.turning)), memory_zero(settings.unread, sizeof(settings.unread));
+                memory_zero(settings.down, sizeof(settings.down)), memory_zero(settings.refused, sizeof(settings.refused));
+                settings.queued = 0, settings.help = 2;
+                // The person's on, whose verb failed (its line in the status), read back on and not running: off, the verb's line kept.
+                settings.state[server] = SETTINGS_READ;
+                string_copy_bounded((string_address)settings.value[server], (string_address) "off", SETTINGS_VALUE);
+                settings_turning(server, true, true), settings_bit_set(settings.refused, server, true), settings_unread_set((positive)server, 1);
+                settings_say((string_address)verb_line);
+                memory_copy(settings_large->said, down, sizeof(down) - 1), settings.runner.length = sizeof(down) - 1;
+                settings.job = server, settings.job_sets = false;
+                settings_complete(false, 0);
+                memory_zero(&shown, sizeof(shown)), settings_describe(server, &shown);
+                refused_kept = string_equals((string_address)settings.status, (string_address)verb_line);
+                refused_off = shown.kind == UI_ROW_SWITCH && !shown.on && !shown.working && settings_bit(settings.down, server) &&
+                              string_equals((string_address)settings.value[server], (string_address) "on") && !settings_bit(settings.refused, server);
+                // The same turn whose verb said on, and the server died after: off, and did not start with the log's why.
+                memory_zero(settings.down, sizeof(settings.down));
+                settings_turning(server, true, true), settings_unread_set((positive)server, 1);
+                memory_copy(settings_large->said, died, sizeof(died) - 1), settings.runner.length = sizeof(died) - 1;
+                settings.job = server, settings_complete(false, 0);
+                language_format(wanted, sizeof(wanted), WORDS(settings_did_not_start), language_of(settings_rows[server].label), "the server ended, status 255");
+                died_said = string_equals((string_address)settings.status, (string_address)wanted) && string_equals((string_address)settings_switch_word(server), (string_address) "off");
+                // Running, then read again by itself not running: is not running with why, said once.
+                settings_unread_set((positive)server, 1);
+                memory_copy(settings_large->said, running, sizeof(running) - 1), settings.runner.length = sizeof(running) - 1;
+                settings.job = server, settings_complete(false, 0);
+                back_on = !settings_bit(settings.down, server) && string_equals((string_address)settings_switch_word(server), (string_address) "on");
+                settings_unread_set((positive)server, 1);
+                memory_copy(settings_large->said, down, sizeof(down) - 1), settings.runner.length = sizeof(down) - 1;
+                settings.job = server, settings_complete(false, 0);
+                language_format(wanted, sizeof(wanted), WORDS(settings_not_running), language_of(settings_rows[server].label),
+                                "refused: this file of the Alpine bowl is not the one the profile recorded: /usr/lib/libcrypto.so.3");
+                stopped_said = string_equals((string_address)settings.status, (string_address)wanted) && string_equals((string_address)settings_switch_word(server), (string_address) "off");
+                settings_say((string_address) "");
+                settings_unread_set((positive)server, 1);
+                settings.job = server, settings_complete(false, 0);
+                said_once = !settings.status[0] && settings_bit(settings.down, server);
+                // A switch with no down words is its word whatever its line says after it.
+                settings.state[bluetooth] = SETTINGS_READ;
+                string_copy_bounded((string_address)settings.value[bluetooth], (string_address) "on", SETTINGS_VALUE);
+                plain = !settings_runs(bluetooth, SETTINGS_ASKED_NONE, down, sizeof(down) - 1) && string_equals((string_address)settings_switch_word(bluetooth), (string_address) "on");
+                string_format(log, "  settings down: declared %p, refused kept %p off %p, died %p, back on %p, stopped %p, once %p, plain %p\n", (positive)declared,
+                              (positive)refused_kept, (positive)refused_off, (positive)died_said, (positive)back_on, (positive)stopped_said, (positive)said_once, (positive)plain);
+                check("settings: the SSH server, Waterlink and the sharing over Bluetooth say down words, and are read again while shown", declared);
+                check("settings: a switch turned on whose verb failed reads back on and not running: off, at rest, the verb's line kept", refused_kept && refused_off);
+                check("settings: one whose verb said on and that did not stay up is off, and did not start says the log's why", died_said);
+                check("settings: running it is on; stopped by itself it is off and is not running says why, once", back_on && stopped_said && said_once);
+                check("settings: a switch with no down words is its word", plain);
+                memory_zero(settings.turning, sizeof(settings.turning)), memory_zero(settings.unread, sizeof(settings.unread));
+                memory_zero(settings.down, sizeof(settings.down)), memory_zero(settings.refused, sizeof(settings.refused));
+                settings_say((string_address) ""), settings.runner.length = 0, settings.job = clock;
+        }
         //      The window's least width lays every group out in turn: the keys stay on their row and the rows where they were scrolled (each
         //      group's rebuild put the keys on its first row, so a value read back, which asks for the least again, lost the person's row).
         {
@@ -3575,9 +3646,9 @@ static fn check_settings(string_address regular, string_address bold)
                                   string_equals((string_address)settings_group_name(wifi_group), (string_address) "Wi-Fi") &&
                                   string_equals((string_address)settings_group_name(bt_group), (string_address) "Bluetooth"));
                         settings.page.chosen = wifi_group;
-                        // The table of feeds (settings_feeds) is Wi-Fi, Bluetooth, Devices, Waterlink, Boot, Power, Time and Network, in that order:
-                        // the first five are lists, each feed's place its list's.
-                        check("settings: the feeds are of Wi-Fi, Bluetooth, Devices, Waterlink, Boot, Power, Time and Network and no others",
+                        // The table of feeds (settings_feeds) is Wi-Fi, Bluetooth, Devices, Waterlink, Boot, Power, Time, Network and SSH, in that
+                        // order: the first five are lists, each feed's place its list's; SSH's reads its server's switch again (registry.c's down).
+                        check("settings: the feeds are of Wi-Fi, Bluetooth, Devices, Waterlink, Boot, Power, Time, Network and SSH and no others",
                               settings_feed_of_group() == 0 && (settings.page.chosen = bt_group, settings_feed_of_group() == 1) &&
                                   (settings.page.chosen = settings_group_of(settings_row_named("New devices")), settings_feed_of_group() == 2) &&
                                   (settings.page.chosen = settings_group_of(settings_row_named("Pair a machine")), settings_feed_of_group() == 3) &&
@@ -3585,7 +3656,8 @@ static fn check_settings(string_address regular, string_address bold)
                                   (settings.page.chosen = settings_group_of(battery), settings_feed_of_group() == 5) &&
                                   (settings.page.chosen = settings_group_of(clock_row), settings_feed_of_group() == 6) &&
                                   (settings.page.chosen = settings_group_of(settings_row_named("Wired IP address")), settings_feed_of_group() == 7) &&
-                                  (settings.page.chosen = 0, settings_feed_of_group() < 0) && SETTINGS_FEEDS == 8);
+                                  (settings.page.chosen = settings_group_of(settings_row_named("SSH server")), settings_feed_of_group() == 8) &&
+                                  (settings.page.chosen = 0, settings_feed_of_group() < 0) && SETTINGS_FEEDS == 9);
 
                         // What moonwater wifi says, as the list: marker, name (with blanks), dBm, bars, what it asks for.
                         settings.page.chosen = wifi_group;

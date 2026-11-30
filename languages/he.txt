@@ -47,6 +47,7 @@
 # machine-made 2026-11-25 (the glass terminal), not yet read by a person: =Glass terminal
 # machine-made 2026-11-30 (the unit words of the sliders and of a field's number, the words a verb says as a value (any, ready), the Desktop jingles label and Wi-Fi's note when it is switched off), not yet read by a person: =Desktop jingles =any =lines =minutes =ms =pixels =px =ready =seconds =wifi: switched off (moonwater wifi on)
 # machine-made 2026-11-30 (the on-screen keyboard's pin), not yet read by a person: =Pin the on-screen keyboard =Pinned, it stays up until its X closes it
+# machine-made 2026-11-30 (a Settings switch that starts something and is not running), not yet read by a person: settings_did_not_start settings_not_running
 @language he
 @name עברית
 @translated machine
@@ -388,6 +389,7 @@ settings_device_sd	14ec	כרטיס SD, %s
 settings_device_usb	20ae	USB %1$s, %2$s
 settings_device_usb_drive	e9fb	כונן USB %s
 settings_device_usb_port	42c3	USB %s
+settings_did_not_start	253e	%1$s לא הופעל: %2$s
 settings_done	8071	בוצע
 settings_edit_keys	d161	Enter קובע, Escape משאיר כפי שהיה, ולחיצה בחוץ קובעת גם כן
 settings_filter_hint	4aa0	הקלד כדי לסנן
@@ -477,6 +479,7 @@ settings_no_rates	185b	המסך לא מציג קצבים
 settings_no_screen	55fd	אין מסך מחובר
 settings_no_sizes	0f7e	המסך לא מציג גדלים
 settings_not_here	4e20	לא קיים במחשב הזה
+settings_not_running	e930	%1$s אינו פועל: %2$s
 settings_not_shown	8efd	עוד %d שלא מוצגים
 settings_nothing_kept	85a2	לא הוקלד דבר: הערך נשמר
 settings_nothing_matches	14e9	אין התאמה למה שהוקלד

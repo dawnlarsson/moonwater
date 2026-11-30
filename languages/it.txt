@@ -46,6 +46,7 @@
 # machine-made 2026-11-25 (the glass terminal), not yet read by a person: =Glass terminal
 # machine-made 2026-11-30 (the unit words of the sliders and of a field's number, the words a verb says as a value (any, ready), the Desktop jingles label and Wi-Fi's note when it is switched off), not yet read by a person: =Desktop jingles =any =lines =minutes =ms =pixels =px =ready =seconds =wifi: switched off (moonwater wifi on)
 # machine-made 2026-11-30 (the on-screen keyboard's pin), not yet read by a person: =Pin the on-screen keyboard =Pinned, it stays up until its X closes it
+# machine-made 2026-11-30 (a Settings switch that starts something and is not running), not yet read by a person: settings_did_not_start settings_not_running
 @language it
 @name Italiano
 @translated machine
@@ -387,6 +388,7 @@ settings_device_sd	14ec	scheda SD, %s
 settings_device_usb	20ae	USB %1$s, %2$s
 settings_device_usb_drive	e9fb	unità USB %s
 settings_device_usb_port	42c3	USB %s
+settings_did_not_start	253e	%1$s non è partito: %2$s
 settings_done	8071	fatto
 settings_edit_keys	d161	Enter lo imposta, Escape lo lascia com'era, anche un clic fuori lo imposta
 settings_filter_hint	4aa0	Digita per filtrare
@@ -476,6 +478,7 @@ settings_no_rates	185b	Lo schermo non elenca frequenze
 settings_no_screen	55fd	Nessuno schermo è collegato
 settings_no_sizes	0f7e	Lo schermo non elenca dimensioni
 settings_not_here	4e20	non presente su questa macchina
+settings_not_running	e930	%1$s non è in esecuzione: %2$s
 settings_not_shown	8efd	altri %d non mostrati
 settings_nothing_kept	85a2	niente digitato: il valore resta
 settings_nothing_matches	14e9	Nessuna corrispondenza con il testo

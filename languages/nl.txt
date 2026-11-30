@@ -46,6 +46,7 @@
 # machine-made 2026-11-25 (the glass terminal), not yet read by a person: =Glass terminal
 # machine-made 2026-11-30 (the unit words of the sliders and of a field's number, the words a verb says as a value (any, ready), the Desktop jingles label and Wi-Fi's note when it is switched off), not yet read by a person: =Desktop jingles =any =lines =minutes =ms =pixels =px =ready =seconds =wifi: switched off (moonwater wifi on)
 # machine-made 2026-11-30 (the on-screen keyboard's pin), not yet read by a person: =Pin the on-screen keyboard =Pinned, it stays up until its X closes it
+# machine-made 2026-11-30 (a Settings switch that starts something and is not running), not yet read by a person: settings_did_not_start settings_not_running
 @language nl
 @name Nederlands
 @translated machine
@@ -387,6 +388,7 @@ settings_device_sd	14ec	SD-kaart, %s
 settings_device_usb	20ae	USB %1$s, %2$s
 settings_device_usb_drive	e9fb	USB-schijf %s
 settings_device_usb_port	42c3	USB %s
+settings_did_not_start	253e	%1$s is niet gestart: %2$s
 settings_done	8071	klaar
 settings_edit_keys	d161	Enter stelt het in, Escape laat het zoals het was, een klik ernaast stelt het ook in
 settings_filter_hint	4aa0	Typ om te filteren
@@ -476,6 +478,7 @@ settings_no_rates	185b	Het scherm geeft geen frequenties op
 settings_no_screen	55fd	Er is geen scherm aangesloten
 settings_no_sizes	0f7e	Het scherm noemt geen formaten
 settings_not_here	4e20	niet op deze machine
+settings_not_running	e930	%1$s draait niet: %2$s
 settings_not_shown	8efd	%d meer niet getoond
 settings_nothing_kept	85a2	niets getypt: de waarde blijft
 settings_nothing_matches	14e9	Niets komt overeen met de invoer

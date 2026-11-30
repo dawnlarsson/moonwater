@@ -46,6 +46,7 @@
 # machine-made 2026-11-25 (the glass terminal), not yet read by a person: =Glass terminal
 # machine-made 2026-11-30 (the unit words of the sliders and of a field's number, the words a verb says as a value (any, ready), the Desktop jingles label and Wi-Fi's note when it is switched off), not yet read by a person: =Desktop jingles =any =lines =minutes =ms =pixels =px =ready =seconds =wifi: switched off (moonwater wifi on)
 # machine-made 2026-11-30 (the on-screen keyboard's pin), not yet read by a person: =Pin the on-screen keyboard =Pinned, it stays up until its X closes it
+# machine-made 2026-11-30 (a Settings switch that starts something and is not running), not yet read by a person: settings_did_not_start settings_not_running
 @language el
 @name Ελληνικά
 @translated machine
@@ -387,6 +388,7 @@ settings_device_sd	14ec	κάρτα SD, %s
 settings_device_usb	20ae	USB %1$s, %2$s
 settings_device_usb_drive	e9fb	δίσκος USB %s
 settings_device_usb_port	42c3	USB %s
+settings_did_not_start	253e	Το %1$s δεν ξεκίνησε: %2$s
 settings_done	8071	έγινε
 settings_edit_keys	d161	το Enter το ορίζει, το Escape το αφήνει όπως ήταν, και ένα κλικ έξω το ορίζει
 settings_filter_hint	4aa0	Πληκτρολογήστε για φιλτράρισμα
@@ -476,6 +478,7 @@ settings_no_rates	185b	Η οθόνη δεν αναφέρει ρυθμούς
 settings_no_screen	55fd	Δεν είναι συνδεδεμένη καμία οθόνη
 settings_no_sizes	0f7e	Η οθόνη δεν αναφέρει μεγέθη
 settings_not_here	4e20	δεν υπάρχει σε αυτό το μηχάνημα
+settings_not_running	e930	Το %1$s δεν εκτελείται: %2$s
 settings_not_shown	8efd	%d ακόμα δεν εμφανίζονται
 settings_nothing_kept	85a2	δεν πληκτρολογήθηκε τίποτα: η τιμή διατηρείται
 settings_nothing_matches	14e9	Τίποτα δεν ταιριάζει με το κείμενο

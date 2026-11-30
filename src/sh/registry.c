@@ -312,6 +312,11 @@ struct settings_row
         // A row of the command and its pages alone, which the window does not list (canvas background: its colour is chosen in the
         // wallpaper editor's Solid colour card now, settings.c's settings_rebuild passes it over).
         unsigned char unlisted;
+        // A switch whose on starts something its read verb then says runs or not (a server, a listener, a sharing): the words that
+        // verb says after the switch's word, on its line, when it is on and what it starts does not run, and why after them (ssh on,
+        // not running: WHY). The window shows the row off then and says why (settings.c's settings_runs, settings_state.h); its on is
+        // the word without them. None for every other switch, whose word is all it is.
+        const char address_to down;
 };
 
 /*
@@ -1086,7 +1091,7 @@ static const struct settings_row settings_rows[] = {
     {"Waterlink", "This machine", SETTINGS_INFO, 0, SETTINGS_LINE, {"name"}, "", null, {null}, null, 0,
      .help = "the name the other machines know this one by: moonwater name NEW changes it"},
     {null, "Waterlink", SETTINGS_SWITCH, 0, 0, {"link"}, "link ", null, {"link"}, null, 0,
-     .help = "the listener: linked machines reach this one, and it them, while it is on [off]"},
+     .help = "the listener: linked machines reach this one, and it them, while it is on [off]", .down = "not running"},
     {null, "Pair a machine", SETTINGS_ACTION, 0, SETTINGS_WAITS, {null}, null, null, {"link", "pair"}, null, 0,
      .help = "shows a code, and waits up to five minutes for the other machine to type it with this machine's name", .way = 1},
     {null, "Purge unconnected links", SETTINGS_ACTION, 0, 0, {null}, null, null, {"link", "purge"}, null, 0,
@@ -1108,9 +1113,10 @@ static const struct settings_row settings_rows[] = {
      .usage = "bluetooth [on|off]", .help = "the radio and the remembered devices [off]"},
     //  Internet sharing over Bluetooth: the machine's connection, offered to the devices that pair with it. Its verb (host.c's
     //  radio_share) starts and stops the sharing, so the row is not a plain one; the word it reads is the verb's own output.
-    {null, "Internet sharing over Bluetooth", SETTINGS_SWITCH, 0, 0, {"bluetooth", "share"}, "share ", null, {"bluetooth", "share"}, null, 0,
+    {null, "Internet sharing over Bluetooth", SETTINGS_SWITCH, 0, SETTINGS_TICK, {"bluetooth", "share"}, "share ", null, {"bluetooth", "share"}, null, 0,
      .usage = "bluetooth share [on|off]",
-     .help = "the internet of this machine, shared with the Bluetooth devices that pair with it; needs the Bluetooth network tools [off]"},
+     .help = "the internet of this machine, shared with the Bluetooth devices that pair with it; needs the Bluetooth network tools [off]",
+     .down = "not running"},
     // The Devices group: the devices the system sees are a list under this row (the feed device list, settings.c), and a press
     // on one allows or blocks it. The row says what device lock says: whether a new device waits for its allow.
     {"Devices", "New devices", SETTINGS_CHOICE, 0, 0, {"device"}, "device ", null, {"device"}, "unlock lock", 0,
@@ -1142,10 +1148,10 @@ static const struct settings_row settings_rows[] = {
     //  switch first, then who may log in and where it listens, what a client is to compare, and the keys. Every row reads
     //  moonwater ssh, which says "this machine has no ssh server" until the profile is installed, so each is not here then.
     //  Only root can log in: the machine's other account is the one every program of a bowl runs as.
-    {"SSH", "SSH server", SETTINGS_SWITCH, 1, 0, {"ssh"}, "ssh ", null, {"ssh"}, null, 0,
+    {"SSH", "SSH server", SETTINGS_SWITCH, 1, SETTINGS_TICK, {"ssh"}, "ssh ", null, {"ssh"}, null, 0,
      .usage = "ssh [on|off]",
      .help = "OpenSSH from bowl profile ssh, keys only and no forwarding; on ends by itself after its limit, off stops it and ends every session [off]",
-     .about = "Lets the keys of the list log in over the network; off stops it and ends every session", .deliberate = 1},
+     .about = "Lets the keys of the list log in over the network; off stops it and ends every session", .deliberate = 1, .down = "not running"},
     {null, "Root login", SETTINGS_SWITCH, 1, 0, {"ssh"}, "root ", null, {"ssh", "root"}, null, 0,
      .usage = "ssh root [on|off]", .help = "root may log in, by a key of the list only; it is the one account that can [off]",
      .about = "Root may log in by a key of the list, and by nothing else", .deliberate = 1},

@@ -14,6 +14,7 @@
 #include "../../sh/splash_mark.c"
 #include "../../audio/state.c"
 #include "../../audio/control.c"
+#include "settings_state.h"
 
 enum { SETTINGS_UNREAD = 0u, SETTINGS_READ = 1u, SETTINGS_ABSENT = 2u, SETTINGS_FAILED = 3u };
 #define SETTINGS_VALUE 128
@@ -97,6 +98,7 @@ static const struct settings_feed settings_feeds[] = {
     {"Power", null, {null}, null, 2000, SETTINGS_FEED_ROWS},
     {"Time", null, {null}, null, 1000, SETTINGS_FEED_ROWS},
     {"Network", null, {null}, null, 2000, SETTINGS_FEED_ROWS},
+    {"SSH", null, {null}, null, 3000, SETTINGS_FEED_ROWS}, // the server's switch read again: whether it still runs (registry.c's down)
 };
 #define SETTINGS_FEEDS (sizeof(settings_feeds) / sizeof(settings_feeds[0]))
 
@@ -369,7 +371,8 @@ static struct
         struct settings_generic generic[SETTINGS_GENERATED];
         positive generic_count, pool_used, feed_due, battery_menu_count, unread[SETTINGS_UNREAD_WORDS], queue_room, queued;
         // The switches turned and not read back yet (settings_turning): a bit a row, as unread is, and where each goes (its turning_on bit).
-        positive turning[SETTINGS_UNREAD_WORDS], turning_on[SETTINGS_UNREAD_WORDS];
+        // A switch that starts something read on and not running (down: shown off, settings_runs), and one whose turn's verb failed.
+        positive turning[SETTINGS_UNREAD_WORDS], turning_on[SETTINGS_UNREAD_WORDS], down[SETTINGS_UNREAD_WORDS], refused[SETTINGS_UNREAD_WORDS];
         unsigned int last_text, least_key, ground;
         b32 truncated, filter_open, focused, hand, job_sets, told;
         int help, feed_list, width, height, least_w, least_h, job;
@@ -2180,10 +2183,54 @@ static positive settings_unread_first(void)
         return first;
 }
 
-// What a switch row says: where it goes while it turns, else what was read.
+static b32 settings_bit(const positive address_to bits, int row) { return (bits[row / 64] >> (row % 64)) & 1; }
+static fn settings_bit_set(positive address_to bits, int row, b32 on) { bits[row / 64] = on ? bits[row / 64] | (positive)1 << (row % 64) : bits[row / 64] & ~((positive)1 << (row % 64)); }
+
+// What a switch's reading said (settings_state.h): nothing a switch says, off, on, or on and not running (down).
+static unsigned int settings_ran(int row, b32 down)
+{
+        return settings.state[row] != SETTINGS_READ ? SETTINGS_RAN_UNKNOWN
+               : string_equals((string_address)settings.value[row], (string_address) "off") ? SETTINGS_RAN_OFF
+               : !string_equals((string_address)settings.value[row], (string_address) "on") ? SETTINGS_RAN_UNKNOWN
+               : down ? SETTINGS_RAN_DOWN : SETTINGS_RAN_ON;
+}
+
+// What a switch row says: where it goes while it turns, else what was read, and off for one on whose verb says it does not run.
 static const char address_to settings_switch_word(int row)
 {
-        return !settings_turning_is(row) ? settings.value[row] : (settings.turning_on[row / 64] >> (row % 64)) & 1 ? "on" : "off";
+        b32 turning = settings_turning_is(row);
+        unsigned int shown = settings_state_reduce(!turning ? SETTINGS_ASKED_NONE : settings_bit(settings.turning_on, row) ? SETTINGS_ASKED_ON : SETTINGS_ASKED_OFF,
+                                                   turning ? SETTINGS_RAN_UNREAD : settings_ran(row, settings_bit(settings.down, row)), false, false).shown;
+        return settings_state_on(shown) ? "on" : shown == SETTINGS_SHOWN_WORD ? settings.value[row] : "off";
+}
+
+/*
+        A switch that starts something read (registry.c's down): down when its verb says it on and its line says it does not run, shown off
+        so, and said once, with the verb's own why, as settings_state.h decides: back from the person's turn (asked), or read again by
+        itself (none). Whether its row is to be drawn again.
+*/
+static b32 settings_runs(int row, unsigned int asked, const char address_to said, positive length)
+{
+        const struct settings_row address_to w = &settings_rows[row];
+        char line[SETTINGS_STATUS], why[SETTINGS_STATUS];
+        positive at = 0, size;
+        b32 was = settings_bit(settings.down, row), found = false, says = false;
+        struct settings_ran ran;
+        if (!w->down || w->kind != SETTINGS_SWITCH)
+                return false;
+        why[0] = 0;
+        // The line the switch's word is on: the first that says its key, as settings_parse reads the word from.
+        while (!found && at < length)
+                if ((size = settings_line(said, length, &at, line, sizeof(line))) && (!w->key || !w->key[0] || settings_find(line, size, w->key) < size))
+                        found = true, says = settings_state_down(line, size, w->down, why, sizeof(why));
+        ran = settings_state_reduce(asked, settings_ran(row, says), was, settings_bit(settings.refused, row));
+        settings_bit_set(settings.down, row, ran.down);
+        if (asked != SETTINGS_ASKED_NONE)
+                settings_bit_set(settings.refused, row, false);
+        if (ran.say)
+                language_format(line, sizeof(line), ran.say == SETTINGS_SAY_DID_NOT_START ? WORDS(settings_did_not_start) : WORDS(settings_not_running),
+                                language_of(w->label), why[0] ? why : WORDS(settings_unknown)), settings_say_redraw(line);
+        return was != (b32)ran.down || ran.say;
 }
 static b32 settings_action_row(int row) { return row >= 0 && row < SETTINGS_ANY && settings_rows[row].kind == SETTINGS_ACTION; }
 
@@ -3291,7 +3338,8 @@ static fn settings_feed_read(b32 killed, b32 failed)
                 positive was = settings.state[owner];
                 string_copy_bounded((string_address)value, (string_address)settings.value[owner], sizeof(value));
                 settings.state[owner] = (unsigned char)settings_read(&settings_rows[owner], settings_large->said, settings.runner.length, settings.value[owner], SETTINGS_VALUE, failed);
-                changed = was != settings.state[owner] || !string_equals((string_address)value, (string_address)settings.value[owner]);
+                changed = settings_runs(owner, SETTINGS_ASKED_NONE, settings_large->said, settings.runner.length) | (was != settings.state[owner]) ||
+                          !string_equals((string_address)value, (string_address)settings.value[owner]);
         }
         before = settings_list_sum(list);
         settings_focus_keep(list, keep, sizeof(keep));
@@ -4090,6 +4138,9 @@ static fn settings_complete(b32 killed, positive status)
                 {
                         positive sz = settings_said_line(line, sizeof(line), settings_waits(row));
                         settings_say((string_address)(killed ? WORDS(settings_too_long) : sz ? line : wait_status_code(status) ? WORDS(settings_refused) : WORDS(settings_done)));
+                        // A turn whose verb failed: its line, which says why, stands when its row reads back not running (settings_runs).
+                        if (row >= 0)
+                                settings_bit_set(settings.refused, row, killed || wait_status_code(status) != 0);
                 }
                 // A pairing's pop-up says how it ended (the line above is the page's status line too); its cancel is over with it.
                 if (settings_dialog.kind && settings_dialog.row == row && settings_dialog.phase == SETTINGS_DIALOG_WAITING)
@@ -4123,14 +4174,17 @@ static fn settings_complete(b32 killed, positive status)
                         unsigned char was = settings.state[o];
                         if (((int)o != row && !settings_unread_is(o)) || !settings_same_verb(&settings_rows[row], &settings_rows[o]))
                                 continue;
-                        // Read back, a switch is done turning, unless the person turned it again and that change waits.
-                        b32 turned = settings_turning_is((int)o);
+                        // Read back, a switch is done turning, unless the person turned it again and that change waits; one that starts
+                        // something is then what its verb says of it (settings_runs).
+                        b32 turned = settings_turning_is((int)o), on = settings_bit(settings.turning_on, (int)o), ran = false;
                         settings_unread_set(o, 0);
                         if (settings_slot((int)o) == settings.queued)
                                 settings_turning((int)o, false, false);
                         string_copy_bounded((string_address)before, (string_address)settings.value[o], sizeof(before));
                         settings.state[o] = killed ? SETTINGS_FAILED : (unsigned char)settings_read(&settings_rows[o], settings_large->said, settings.runner.length, settings.value[o], SETTINGS_VALUE, wait_status_code(status) != 0);
-                        if (turned || settings.state[o] != was || !string_equals((string_address)before, (string_address)settings.value[o]))
+                        if (!settings_turning_is((int)o))
+                                ran = settings_runs((int)o, !turned ? SETTINGS_ASKED_NONE : on ? SETTINGS_ASKED_ON : SETTINGS_ASKED_OFF, settings_large->said, settings.runner.length);
+                        if (ran || turned || settings.state[o] != was || !string_equals((string_address)before, (string_address)settings.value[o]))
                                 settings_reading_changed((int)o);
                 }
         settings_next_job();

@@ -47,6 +47,7 @@
 # machine-made 2026-11-25 (the glass terminal), not yet read by a person: =Glass terminal
 # machine-made 2026-11-30 (the unit words of the sliders and of a field's number, the words a verb says as a value (any, ready), the Desktop jingles label and Wi-Fi's note when it is switched off), not yet read by a person: =Desktop jingles =any =lines =minutes =ms =pixels =px =ready =seconds =wifi: switched off (moonwater wifi on)
 # machine-made 2026-11-30 (the on-screen keyboard's pin), not yet read by a person: =Pin the on-screen keyboard =Pinned, it stays up until its X closes it
+# machine-made 2026-11-30 (a Settings switch that starts something and is not running), not yet read by a person: settings_did_not_start settings_not_running
 @language ur
 @name اردو
 @translated machine
@@ -388,6 +389,7 @@ settings_device_sd	14ec	SD کارڈ، %s
 settings_device_usb	20ae	USB %1$s، %2$s
 settings_device_usb_drive	e9fb	USB ڈرائیو %s
 settings_device_usb_port	42c3	USB %s
+settings_did_not_start	253e	%1$s شروع نہیں ہوا: %2$s
 settings_done	8071	ہو گیا
 settings_edit_keys	d161	Enter اسے لاگو کرتا ہے، Escape پہلے جیسا رکھتا ہے، اور باہر کلک بھی لاگو کرتا ہے
 settings_filter_hint	4aa0	فلٹر کرنے کے لیے لکھیں
@@ -477,6 +479,7 @@ settings_no_rates	185b	اسکرین کوئی ریٹ فہرست نہیں کرتی
 settings_no_screen	55fd	کوئی اسکرین منسلک نہیں
 settings_no_sizes	0f7e	اسکرین کوئی سائز فہرست نہیں کرتی
 settings_not_here	4e20	اس کمپیوٹر پر نہیں ہے
+settings_not_running	e930	%1$s نہیں چل رہا: %2$s
 settings_not_shown	8efd	%d مزید نہیں دکھائے گئے
 settings_nothing_kept	85a2	کچھ نہیں لکھا: قدر برقرار رہتی ہے
 settings_nothing_matches	14e9	جو لکھا ہے اس سے کچھ مطابقت نہیں رکھتا

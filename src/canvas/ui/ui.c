@@ -6873,6 +6873,7 @@ LANGUAGE_ID(settings_device_sd, "SD card, %s") \
 LANGUAGE_ID(settings_device_usb, "USB %1$s, %2$s") \
 LANGUAGE_ID(settings_device_usb_drive, "USB drive %s") \
 LANGUAGE_ID(settings_device_usb_port, "USB %s") \
+LANGUAGE_ID(settings_did_not_start, "%1$s did not start: %2$s") \
 LANGUAGE_ID(settings_done, "done") \
 LANGUAGE_ID(settings_edit_keys, "Enter sets it, Escape keeps it, a click outside sets it too") \
 LANGUAGE_ID(settings_filter_hint, "Type to filter") \
@@ -6963,6 +6964,7 @@ LANGUAGE_ID(settings_no_rates, "The screen lists no rates") \
 LANGUAGE_ID(settings_no_screen, "No screen is connected") \
 LANGUAGE_ID(settings_no_sizes, "The screen lists no sizes") \
 LANGUAGE_ID(settings_not_here, "not on this machine") \
+LANGUAGE_ID(settings_not_running, "%1$s is not running: %2$s") \
 LANGUAGE_ID(settings_not_shown, "%d more not shown") \
 LANGUAGE_ID(settings_nothing_kept, "nothing typed: the value is kept") \
 LANGUAGE_ID(settings_nothing_matches, "Nothing matches what is typed") \

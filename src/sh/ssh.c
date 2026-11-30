@@ -2844,6 +2844,47 @@ static bool ssh_machine_root(void)
 
 #define SSH_NOT_HERE "this machine has no ssh server: moonwater bowl profile ssh install puts OpenSSH in the Alpine bowl\n"
 
+/*
+        Why the server is not running, as its log says it, into into: the newest refusal since the newest start (refused: WHY, from the
+        view's child or the supervisor), else how that start ended (the server ended, status N), else false. The line is the log's, past
+        its time. The status's not running and a start that failed say it, so the window's switch says the same why (settings_runs).
+*/
+static bool ssh_log_why(p8 address_to into, positive room)
+{
+        static p8 text[SSH_LOG_MOST + 2];
+        bipolar got = ssh_read_owned(SSH_LOG, text, sizeof(text));
+        positive at = 0, refused = 0, ended = 0, chosen, made = 0;
+        bool have_refused = false, have_ended = false;
+
+        if (room)
+                into[0] = end;
+        if (got <= 0 || !room)
+                return false;
+        while (at < (positive)got)
+        {
+                positive stop = at, from = at;
+
+                while (stop < (positive)got && text[stop] != '\n')
+                        stop++;
+                while (from < stop && text[from] != ' ')
+                        from++;
+                from += from < stop;
+                if (host_starts(text + from, "starting: "))
+                        have_refused = have_ended = false;
+                else if (host_starts(text + from, "refused: "))
+                        refused = from, have_refused = true;
+                else if (host_starts(text + from, "the server ended"))
+                        ended = from, have_ended = true;
+                at = stop + 1;
+        }
+        if (!have_refused && !have_ended)
+                return false;
+        for (chosen = have_refused ? refused : ended; chosen < (positive)got && text[chosen] != '\n' && made + 1 < room; chosen++)
+                into[made++] = text[chosen];
+        into[made] = end;
+        return made != 0;
+}
+
 static fn ssh_say_state(const ssh_settings address_to settings)
 {
         static ssh_keys keys;
@@ -2853,11 +2894,14 @@ static fn ssh_say_state(const ssh_settings address_to settings)
         positive listener = ssh_running(null, 0);
         positive count;
         bool listed = ssh_keys_read(address_of keys);
+        p8 why[SSH_LOG_LINE];
 
+        //      Not running says why on its line, the log's newest refusal: the window's switch reads it there (registry.c's down).
         if (settings->on && listener)
                 host_say(log, host_label "ssh on, running\n");
         else if (settings->on)
-                host_say(log, host_label "ssh on, not running: moonwater ssh log says why\n");
+                host_say(log, host_label "ssh on, not running: %s\n",
+                         ssh_log_why(why, sizeof(why)) ? (string_address)why : (string_address) "moonwater ssh log says why");
         else
                 host_say(log, host_label "ssh off\n");
         host_say(log, "  port %p\n", (positive)settings->port);
@@ -2987,7 +3031,13 @@ static b32 ssh_apply(const ssh_settings address_to settings, string_address done
                 return host_refuse("ssh: the server did not stop in five seconds to start again\n");
         if (!ssh_start())
         {
-                host_say(log_error, host_label "ssh: the server did not start; the last of the log:\n");
+                p8 why[SSH_LOG_LINE];
+
+                //      The first line says why, as the status's not running does: it is what the window shows of a turn that failed.
+                if (ssh_log_why(why, sizeof(why)))
+                        host_say(log_error, host_label "ssh: the server did not start: %s; the last of the log:\n", (string_address)why);
+                else
+                        host_say(log_error, host_label "ssh: the server did not start; the last of the log:\n");
                 (void)ssh_log_show(4);
                 return 1;
         }
