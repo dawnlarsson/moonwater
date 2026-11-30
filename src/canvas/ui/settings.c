@@ -444,7 +444,17 @@ enum { SETTINGS_ABOUT_BRAND = 0, SETTINGS_ABOUT_DISCORD = 1, SETTINGS_ABOUT_GITH
 #define SETTINGS_LEFT 8
 #define SETTINGS_GPU_SAMPLES 10
 #define SETTINGS_METRIC_NS 10000000000ll
-enum { SETTINGS_SUB_COPY = 0u, SETTINGS_SUB_DISMISS_ALL = 1u, SETTINGS_SUB_PARTITIONS = 2u, SETTINGS_SUB_PARTITION = 3u, SETTINGS_SUB_LINK_GRANT = 4u, SETTINGS_SUB_LINK_INFO = 5u };
+enum { SETTINGS_SUB_COPY = 0u, SETTINGS_SUB_DISMISS_ALL = 1u, SETTINGS_SUB_PARTITIONS = 2u, SETTINGS_SUB_PARTITION = 3u, SETTINGS_SUB_LINK_GRANT = 4u, SETTINGS_SUB_LINK_INFO = 5u,
+       SETTINGS_SUB_ALARM = 6u }; // a line of the banner at the page's top (settings_state.h's alarms): its code the alarm's place
+#define SETTINGS_ALARM_SECTION -2 // the banner's lines are a section of their own, with no header
+// The banner (settings_state.h): what stands, grown as it fills; laid again when what it shows changed (settings_alarm_end).
+static struct settings_alarm address_to settings_alarm_list;
+static positive settings_alarm_count, settings_alarm_room;
+static int settings_alarm_changed;
+static const char address_to settings_label_shown(int row);
+static fn settings_alarm_board(void);
+static positive settings_said_line(char address_to line, positive room, b32 last);
+static int settings_feed_of_group(void);
 // The cast engine's three (src/waterlink/cast.c) come last: each is off for every machine until it is turned on here or with
 // `moonwater link allow NAME screen` (mic, speakers). The masks of them are a byte: eight grants at most.
 #define SETTINGS_LINK_GRANTS 8
@@ -611,6 +621,10 @@ static void settings_badge(int row, struct ui_row address_to out)
         if (settings_key_of(row, key, sizeof(key)) && (w = windows_issues_worst(&settings_board, key, null)))
                 out->badge = w == WINDOWS_ISSUE_ERROR ? UI_ROW_BADGE_ERROR : UI_ROW_BADGE_WARNING,
                 out->badge_words = w == WINDOWS_ISSUE_ERROR ? WORDS(settings_badge_error) : WORDS(settings_badge_warning);
+        // What the banner says of the row while it stands, dismissed or not: an error over a warning, as the board's.
+        if ((w = settings_alarms_worst(settings_alarm_list, settings_alarm_count, row)) && out->badge != UI_ROW_BADGE_ERROR)
+                out->badge = w > SETTINGS_ALARM_WARNING + 1u ? UI_ROW_BADGE_ERROR : UI_ROW_BADGE_WARNING,
+                out->badge_words = out->badge == UI_ROW_BADGE_ERROR ? WORDS(settings_badge_error) : WORDS(settings_badge_warning);
 }
 
 static void settings_gpu_sample(void)
@@ -742,6 +756,16 @@ static fn settings_sub_describe(int at, struct ui_row address_to row)
         const struct settings_sub address_to sub = &settings_sub[at];
         if (sub->action == SETTINGS_SUB_PARTITIONS || sub->action == SETTINGS_SUB_PARTITION)
                 return settings_part_describe(sub, row);
+        // A line of the banner: the row it concerns, what stands in the verb's words under it, loud (the kit's alarm), and Dismiss. One
+        // that blocks what the person turned on is ringed, the ring breathing while the window has the keys.
+        if (sub->action == SETTINGS_SUB_ALARM)
+        {
+                const struct settings_alarm address_to a = sub->code < settings_alarm_count ? &settings_alarm_list[sub->code] : null;
+                row->section = sub->section, row->label = a ? settings_label_shown(a->row) : sub->text, row->about = sub->text, row->reveal = UI_ONE;
+                row->kind = UI_ROW_BUTTON, row->words = WORDS(settings_alarm_dismiss);
+                row->alarm = !a || a->kind != SETTINGS_ALARM_BLOCKING ? UI_ROW_ALARM : settings.focused ? UI_ROW_ALARM_PULSE : UI_ROW_ALARM_RING;
+                return;
+        }
         if (sub->action == SETTINGS_SUB_LINK_INFO)
         {
                 row->sub = 1, row->section = sub->section, row->label = sub->words, row->value = sub->text, row->dim = true;
@@ -784,6 +808,7 @@ static long settings_board_tick(void)
         if (memory_compare(&copy, &settings_board, sizeof(copy)) || settings_gpu_key != was ||
             (!string_equals((string_address)settings_metric_shown, (string_address)settings_metric_line) && now - settings_metric_at >= (positive)SETTINGS_METRIC_NS))
                 settings_board = copy, settings_metric_at = now, settings_rebuild();
+        settings_alarm_board();
         return (long)SETTINGS_BOARD_NS;
 }
 
@@ -1853,6 +1878,10 @@ static fn settings_rebuild(void)
         string_copy_bounded((string_address)settings_metric_shown, (string_address)settings_metric_line, sizeof(settings_metric_shown));
         settings_sub_count = 0, settings_sub_cut = 0;
         ui_list_begin(&settings.list);
+        // The banner first, whatever group is shown or typed for: each thing that stands and was not dismissed (settings_state.h).
+        for (positive at = 0; at < settings_alarm_count; at++)
+                if (!settings_alarm_list[at].dismissed)
+                        settings_sub_owner = -1, count = settings_sub_add(SETTINGS_ALARM_SECTION, false, null, settings_alarm_list[at].text, (unsigned int)at, SETTINGS_SUB_ALARM, 0, count);
         for (positive row = 0; row < settings_rows_count(); row++)
                 // A row that is a way of a list's add row (.way) is no row of its own, and an unlisted one is the command's alone.
                 if ((row >= SETTINGS_ROWS || (!settings_rows[row].way && !settings_rows[row].unlisted)) &&
@@ -2205,14 +2234,54 @@ static const char address_to settings_switch_word(int row)
 }
 
 /*
+        The banner (settings_state.h's alarms). A reading of a row, a verb the window ran, or the compositor's issue board says again
+        what stands (begin, say, end), what it does not say again clears, and the list is laid again when what it shows changed.
+*/
+static fn settings_alarm_begin(int owner, unsigned int from) { settings_alarms_begin(settings_alarm_list, settings_alarm_count, owner, from); }
+static fn settings_alarm_say(int row, int owner, unsigned int from, unsigned int kind, const char address_to text)
+{
+        if (array_store_reserve(settings_alarm_list, settings_alarm_room, settings_alarm_count, settings_alarm_count + 1, 8))
+                settings_alarm_count = settings_alarms_put(settings_alarm_list, settings_alarm_count, row, owner, from, kind, text, (unsigned long long)ui_kit.now, &settings_alarm_changed);
+}
+static fn settings_alarm_end(int owner, unsigned int from)
+{
+        settings_alarm_count = settings_alarms_end(settings_alarm_list, settings_alarm_count, owner, from, &settings_alarm_changed);
+        if (settings_alarm_changed)
+                settings_alarm_changed = 0, settings_rebuild();
+}
+// Every line of what a verb said that the command line marks a warning (settings_state_warns): on the row of the same verb whose key
+// starts the line (binaries refused: is Server files'), else on row.
+static fn settings_alarm_lines(int row, int owner, unsigned int from, const char address_to said, positive length)
+{
+        char line[SETTINGS_ALARM_TEXT];
+        positive at = 0, size;
+        while (at < length)
+                if ((size = settings_line(said, length, &at, line, sizeof(line))) && settings_state_warns(line, size))
+                {
+                        int concerned = row;
+                        for (positive r = 0; row >= 0 && row < SETTINGS_ANY && r < SETTINGS_ROWS; r++)
+                                if (settings_rows[r].key && settings_rows[r].key[0] && settings_same_verb(&settings_rows[row], &settings_rows[r]) && settings_find(line, size, settings_rows[r].key) == 0)
+                                        concerned = (int)r;
+                        settings_alarm_say(concerned, owner, from, SETTINGS_ALARM_WARNING, line);
+                }
+}
+
+// Whether a row's verb is waterlink's, whose tags the command line marks its warnings with.
+static b32 settings_link_verb(int row)
+{
+        return row >= 0 && row < SETTINGS_ANY && ((settings_rows[row].read[0] && string_equals((string_address)settings_rows[row].read[0], (string_address) "link")) ||
+                                                  (settings_rows[row].set[0] && string_equals((string_address)settings_rows[row].set[0], (string_address) "link")));
+}
+
+/*
         A switch that starts something read (registry.c's down): down when its verb says it on and its line says it does not run, shown off
         so, and said once, with the verb's own why, as settings_state.h decides: back from the person's turn (asked), or read again by
-        itself (none). Whether its row is to be drawn again.
+        itself (none). Down stands in the banner, ringed, with what else the reading marks a warning. Whether its row is to be drawn again.
 */
 static b32 settings_runs(int row, unsigned int asked, const char address_to said, positive length)
 {
         const struct settings_row address_to w = &settings_rows[row];
-        char line[SETTINGS_STATUS], why[SETTINGS_STATUS];
+        char line[SETTINGS_STATUS], why[SETTINGS_STATUS], text[SETTINGS_ALARM_TEXT];
         positive at = 0, size;
         b32 was = settings_bit(settings.down, row), found = false, says = false;
         struct settings_ran ran;
@@ -2227,10 +2296,98 @@ static b32 settings_runs(int row, unsigned int asked, const char address_to said
         settings_bit_set(settings.down, row, ran.down);
         if (asked != SETTINGS_ASKED_NONE)
                 settings_bit_set(settings.refused, row, false);
+        settings_alarm_begin(row, SETTINGS_FROM_READING);
+        if (ran.down)
+                language_format(text, sizeof(text), WORDS(settings_not_running), language_of(w->label), why[0] ? why : WORDS(settings_unknown)),
+                settings_alarm_say(row, row, SETTINGS_FROM_READING, SETTINGS_ALARM_BLOCKING, text);
+        if (settings.state[row] == SETTINGS_READ)
+                settings_alarm_lines(row, row, SETTINGS_FROM_READING, said, length);
+        settings_alarm_end(row, SETTINGS_FROM_READING);
         if (ran.say)
                 language_format(line, sizeof(line), ran.say == SETTINGS_SAY_DID_NOT_START ? WORDS(settings_did_not_start) : WORDS(settings_not_running),
                                 language_of(w->label), why[0] ? why : WORDS(settings_unknown)), settings_say_redraw(line);
         return was != (b32)ran.down || ran.say;
+}
+
+/*
+        A verb the window ran ended (a change of a row, an act of a list's, a command typed in All commands): the row it concerns says its
+        failure, an error (its line the command line marks a warning, else its first), and a waterlink verb's marked lines besides, as
+        warnings, until the next verb of that row ends; a verb the person stopped says nothing. A command typed concerns the row whose
+        verb it is (the longest of the registry's that starts it), else its own row; an act, the row of the group shown that its list is
+        of. Nothing a verb says is lost to a status line the next change writes over.
+*/
+static fn settings_alarm_verb(int row, b32 killed, positive status)
+{
+        string_address words[SETTINGS_WORDS];
+        char text[SETTINGS_ALARM_TEXT];
+        positive count = 0, at = 0, size, best = 0;
+        int concerned = row;
+        b32 link = false, failed = !killed && wait_status_code(status) != 0;
+        if (row >= SETTINGS_ANY && (count = settings_generic_words(row, settings.job_value, words, SETTINGS_WORDS)) >= 2)
+        {
+                link = string_equals(words[1], (string_address) "link");
+                for (positive r = 0; r < SETTINGS_ROWS; r++)
+                {
+                        positive n = 0;
+                        while (n < SETTING_WORDS && settings_rows[r].read[n] && 1 + n < count && string_equals(words[1 + n], (string_address)settings_rows[r].read[n]))
+                                n++;
+                        if (n > best && (n == SETTING_WORDS || !settings_rows[r].read[n]))
+                                best = n, concerned = (int)r;
+                }
+        }
+        else if (row == SETTINGS_JOB_ACT)
+        {
+                // The list's own row (its feed's owner: Waterlink, Wi-Fi, Bluetooth), else the group's first that reads a verb.
+                int feed = settings_feed_of_group();
+                concerned = -1;
+                for (positive r = 0; r < SETTINGS_ROWS && concerned < 0; r++)
+                        if (feed >= 0 && settings_feeds[feed].owner && string_equals((string_address)settings_rows[r].label, (string_address)settings_feeds[feed].owner))
+                                concerned = (int)r;
+                for (positive r = 0; r < SETTINGS_ROWS && concerned < 0; r++)
+                        if (settings_group_of((int)r) == settings.page.chosen && settings_rows[r].read[0])
+                                concerned = (int)r;
+        }
+        else if (row < 0)
+                return;
+        if (concerned < 0)
+                return;
+        link |= settings_link_verb(concerned);
+        settings_alarm_begin(concerned, SETTINGS_FROM_VERB);
+        if (failed)
+        {
+                text[0] = 0;
+                while (at < settings.runner.length && !text[0])
+                        if ((size = settings_line(settings_large->said, settings.runner.length, &at, text, sizeof(text))) && !settings_state_warns(text, size))
+                                text[0] = 0;
+                if (!text[0] && !settings_said_line(text, sizeof(text), false))
+                        string_copy_bounded((string_address)text, (string_address)WORDS(settings_refused), sizeof(text));
+                settings_alarm_say(concerned, concerned, SETTINGS_FROM_VERB, SETTINGS_ALARM_ERROR, text);
+        }
+        if (link)
+                settings_alarm_lines(concerned, concerned, SETTINGS_FROM_VERB, settings_large->said, settings.runner.length);
+        settings_alarm_end(concerned, SETTINGS_FROM_VERB);
+}
+
+// A radio the compositor's board says is blocked though it is switched on (WINDOWS_ISSUE_RADIO): blocking, on its switch's row.
+static fn settings_alarm_board(void)
+{
+        char key[WINDOWS_ISSUE_KEY], text[SETTINGS_ALARM_TEXT];
+        settings_alarm_begin(-1, SETTINGS_FROM_BOARD);
+        for (int i = 0; i < WINDOWS_ISSUES; i++)
+        {
+                const struct windows_issue address_to issue = &settings_board.issue[i];
+                if (!issue->used || issue->code != WINDOWS_ISSUE_RADIO)
+                        continue;
+                for (positive r = 0; r < SETTINGS_ROWS; r++)
+                        if (settings_rows[r].kind == SETTINGS_SWITCH && settings_key_of((int)r, key, sizeof(key)) && windows_issue_same(issue->key, key) &&
+                            string_equals((string_address)settings_switch_word((int)r), (string_address) "on"))
+                        {
+                                language_format(text, sizeof(text), WORDS(settings_not_running), language_of(settings_rows[r].label), issue->detail);
+                                settings_alarm_say((int)r, -1, SETTINGS_FROM_BOARD, SETTINGS_ALARM_BLOCKING, text);
+                                break;
+                        }
+        }
+        settings_alarm_end(-1, SETTINGS_FROM_BOARD);
 }
 static b32 settings_action_row(int row) { return row >= 0 && row < SETTINGS_ANY && settings_rows[row].kind == SETTINGS_ACTION; }
 
@@ -2313,6 +2470,9 @@ static fn settings_next_job(void)
 
 static fn settings_ask_all(void)
 {
+        // A refresh: what the person dismissed shows again where it still stands (laid with the next reading's end).
+        if (settings_alarms_refresh(settings_alarm_list, settings_alarm_count))
+                settings_alarm_changed = 1;
         memory_zero(settings.unread, sizeof(settings.unread));
         for (positive r = 0; r < SETTINGS_ROWS; r++)
                 if (settings_rows[r].output == SETTINGS_OUT_NONE) { if (settings_rows[r].read[0]) settings_unread_set(r, 1); else settings.state[r] = SETTINGS_READ; }
@@ -4142,6 +4302,8 @@ static fn settings_complete(b32 killed, positive status)
                         if (row >= 0)
                                 settings_bit_set(settings.refused, row, killed || wait_status_code(status) != 0);
                 }
+                // And what it said that is wrong stands in the banner (before a pairing's lines are wiped below).
+                settings_alarm_verb(row, killed, status);
                 // A pairing's pop-up says how it ended (the line above is the page's status line too); its cancel is over with it.
                 if (settings_dialog.kind && settings_dialog.row == row && settings_dialog.phase == SETTINGS_DIALOG_WAITING)
                         settings_dialog_done(killed, status);
@@ -5016,6 +5178,9 @@ static fn settings_activate(int row, int way)
         case SETTINGS_DOM_SUB:
                 if (settings_partitions_owner(row) >= 0) settings_toggle(settings_partitions_owner(row)), ui_page_redraw(&settings.page);
                 else if (offset < settings_sub_count && settings_sub[offset].action == SETTINGS_SUB_LINK_GRANT) settings_link_grant_toggle(offset), ui_page_redraw(&settings.page);
+                // Dismiss: a line of the banner is hidden while it stands, and shown again at the page's next refresh if it still does.
+                else if (offset < settings_sub_count && settings_sub[offset].action == SETTINGS_SUB_ALARM && settings_sub[offset].code < settings_alarm_count)
+                        settings_alarm_list[settings_sub[offset].code].dismissed = 1, settings_rebuild(), ui_page_redraw(&settings.page);
                 break;
         case SETTINGS_DOM_TRY:     if (offset == SETTINGS_TRY_REPEAT) settings_edit_begin(row, "", false); break;
         case SETTINGS_DOM_ABOUT:   settings_about_press(row), ui_page_redraw(&settings.page); break;

@@ -2042,6 +2042,47 @@ static fn check_settings(string_address regular, string_address bold)
                 check("settings: one whose verb said on and that did not stay up is off, and did not start says the log's why", died_said);
                 check("settings: running it is on; stopped by itself it is off and is not running says why, once", back_on && stopped_said && said_once);
                 check("settings: a switch with no down words is its word", plain);
+                /*
+                        The banner (settings_state.h's alarms): the server's down stands at the top of the page whatever group is shown,
+                        ringed, and its row has an error badge; dismissed it goes, and the page's next refresh shows it again while it
+                        stands; a verb that failed stands on its row, its tagged line the one said, until the next verb of that row.
+                */
+                {
+                        static const char refused_line[] = "[Moonwater] LISTENER-OFF: the listener could not be turned on, so the code waits for nothing\n";
+                        static const char fine[] = "[Moonwater] link on, udp 4433; this machine is AAAA\n";
+                        struct ui_row banner, badge;
+                        int offset = -1, top;
+                        b32 stands, loud, badged, dismissed, again, verb_failed, verb_cleared;
+
+                        settings.page.chosen = settings_group_of(settings_row_named("Wired")), settings_rebuild();
+                        top = settings.list.count ? settings.list.id[0] : -1;
+                        stands = top >= 0 && settings_domain_of(top, &offset) == SETTINGS_DOM_SUB && settings_sub[offset].action == SETTINGS_SUB_ALARM;
+                        memory_zero(&banner, sizeof(banner)), settings_describe(top, &banner);
+                        language_format(wanted, sizeof(wanted), WORDS(settings_not_running), language_of(settings_rows[server].label),
+                                        "refused: this file of the Alpine bowl is not the one the profile recorded: /usr/lib/libcrypto.so.3");
+                        loud = banner.alarm >= UI_ROW_ALARM_RING && banner.kind == UI_ROW_BUTTON && banner.about && string_equals((string_address)banner.about, (string_address)wanted) &&
+                               banner.label && string_equals((string_address)banner.label, (string_address)language_of(settings_rows[server].label));
+                        memory_zero(&badge, sizeof(badge)), settings_describe(server, &badge);
+                        badged = badge.badge == UI_ROW_BADGE_ERROR;
+                        settings_activate(top, 1);
+                        dismissed = !settings.list.count || settings_domain_of(settings.list.id[0], &offset) != SETTINGS_DOM_SUB || settings_sub[offset].action != SETTINGS_SUB_ALARM;
+                        settings_ask_all(), memory_zero(settings.unread, sizeof(settings.unread));
+                        settings_runs(server, SETTINGS_ASKED_NONE, down, sizeof(down) - 1);
+                        again = settings.list.count && settings_domain_of(settings.list.id[0], &offset) == SETTINGS_DOM_SUB && settings_sub[offset].action == SETTINGS_SUB_ALARM;
+                        memory_copy(settings_large->said, refused_line, sizeof(refused_line) - 1), settings.runner.length = sizeof(refused_line) - 1;
+                        settings_alarm_verb(link, false, 1u << 8);
+                        verb_failed = settings_alarms_worst(settings_alarm_list, settings_alarm_count, link) == SETTINGS_ALARM_ERROR + 1u;
+                        memory_copy(settings_large->said, fine, sizeof(fine) - 1), settings.runner.length = sizeof(fine) - 1;
+                        settings_alarm_verb(link, false, 0);
+                        verb_cleared = !settings_alarms_worst(settings_alarm_list, settings_alarm_count, link);
+                        string_format(log, "  settings banner: stands %p, loud %p, badge %p, dismissed %p, again %p, verb %p %p\n", (positive)stands, (positive)loud,
+                                      (positive)badged, (positive)dismissed, (positive)again, (positive)verb_failed, (positive)verb_cleared);
+                        check("settings: what stands is a line of the banner at the page's top in another group, loud, ringed, and its row has an error badge",
+                              stands && loud && badged);
+                        check("settings: a banner's line dismissed goes, and the next refresh shows it again while it stands", dismissed && again);
+                        check("settings: a verb that failed stands on its row with its tagged line, until the next verb of the row", verb_failed && verb_cleared);
+                        settings_alarm_count = 0, settings_rebuild();
+                }
                 memory_zero(settings.turning, sizeof(settings.turning)), memory_zero(settings.unread, sizeof(settings.unread));
                 memory_zero(settings.down, sizeof(settings.down)), memory_zero(settings.refused, sizeof(settings.refused));
                 settings_say((string_address) ""), settings.runner.length = 0, settings.job = clock;

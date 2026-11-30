@@ -47,6 +47,7 @@
 # machine-made 2026-11-30 (the unit words of the sliders and of a field's number, the words a verb says as a value (any, ready), the Desktop jingles label and Wi-Fi's note when it is switched off), not yet read by a person: =Desktop jingles =any =lines =minutes =ms =pixels =px =ready =seconds =wifi: switched off (moonwater wifi on)
 # machine-made 2026-11-30 (the on-screen keyboard's pin), not yet read by a person: =Pin the on-screen keyboard =Pinned, it stays up until its X closes it
 # machine-made 2026-11-30 (a Settings switch that starts something and is not running), not yet read by a person: settings_did_not_start settings_not_running
+# machine-made 2026-11-30 (the Settings banner's Dismiss), not yet read by a person: settings_alarm_dismiss
 @language ru
 @name Русский
 @translated machine
@@ -335,6 +336,7 @@ settings_about_discord	0061	Присоединиться к сообществу
 settings_about_github	b59f	Сообщить об ошибках и проблемах: %s
 settings_about_header	96de	О системе
 settings_about_made_by	f019	Создано Dawn Larsson
+settings_alarm_dismiss	15f3	Скрыть
 settings_already_joined	71fb	уже подключено к %s
 settings_already_set	0053	уже установлено
 settings_any_text	89dc	любая команда, как слова после moonwater: её глагол, затем аргументы

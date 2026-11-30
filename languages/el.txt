@@ -47,6 +47,7 @@
 # machine-made 2026-11-30 (the unit words of the sliders and of a field's number, the words a verb says as a value (any, ready), the Desktop jingles label and Wi-Fi's note when it is switched off), not yet read by a person: =Desktop jingles =any =lines =minutes =ms =pixels =px =ready =seconds =wifi: switched off (moonwater wifi on)
 # machine-made 2026-11-30 (the on-screen keyboard's pin), not yet read by a person: =Pin the on-screen keyboard =Pinned, it stays up until its X closes it
 # machine-made 2026-11-30 (a Settings switch that starts something and is not running), not yet read by a person: settings_did_not_start settings_not_running
+# machine-made 2026-11-30 (the Settings banner's Dismiss), not yet read by a person: settings_alarm_dismiss
 @language el
 @name Ελληνικά
 @translated machine
@@ -335,6 +336,7 @@ settings_about_discord	0061	Συμμετοχή στην κοινότητα: %s
 settings_about_github	b59f	Αναφορά σφαλμάτων και προβλημάτων: %s
 settings_about_header	96de	Σχετικά
 settings_about_made_by	f019	Δημιουργία: Dawn Larsson
+settings_alarm_dismiss	15f3	Απόκρυψη
 settings_already_joined	71fb	ήδη συνδεδεμένο με %s
 settings_already_set	0053	ήδη ορισμένο
 settings_any_text	89dc	οποιαδήποτε εντολή, ως οι λέξεις μετά το moonwater: το ρήμα και μετά τα ορίσματα

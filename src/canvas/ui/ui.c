@@ -6820,6 +6820,7 @@ LANGUAGE_ID(settings_about_discord, "Join the community: %s") \
 LANGUAGE_ID(settings_about_github, "Report bugs and issues: %s") \
 LANGUAGE_ID(settings_about_header, "About") \
 LANGUAGE_ID(settings_about_made_by, "Made By Dawn Larsson") \
+LANGUAGE_ID(settings_alarm_dismiss, "Dismiss") \
 LANGUAGE_ID(settings_already_joined, "already joined to %s") \
 LANGUAGE_ID(settings_already_set, "already set") \
 LANGUAGE_ID(settings_any_text, "any command, as the words after moonwater: its verb, then its arguments") \
@@ -25027,6 +25028,12 @@ static p32 ui_strips_event(struct ui address_to ui, struct ui_strips address_to 
 // A row's badge (ui_row.badge): the severity of the issues its option has, the words the badge says being ui_row.badge_words.
 #define UI_ROW_BADGE_WARNING 1
 #define UI_ROW_BADGE_ERROR 2
+// A row that is an alarm (ui_row.alarm): the whole row a block in the error's container, its words in the ink that reads on it; a ringed
+// one (something the person turned on that does not run) has a ring of the error round it, and a pulsing one's ring breathes.
+#define UI_ROW_ALARM 1
+#define UI_ROW_ALARM_RING 2
+#define UI_ROW_ALARM_PULSE 3
+#define UI_ROW_ALARM_BREATH_MS 1200 // a pulsing ring's breath, in and out
 // A row's check (ui_row.check): a tick or a radio dot before its label, drawn when ui_row.on; its part is UI_ROW_CHECK_W logical pixels.
 #define UI_ROW_CHECK_TICK 1
 #define UI_ROW_CHECK_RADIO 2
@@ -25135,6 +25142,7 @@ struct ui_row
         unsigned int cell_check;           // under columns: the cells (bit k, column k, 1 on) that are a check the person presses in place (ui_list.toggled)
         unsigned int cell_on;              // which of those checks are on
         unsigned int cell_dim;             // which of those are dimmed: shown as they stand, and pressed still (the app says why it does not turn)
+        int alarm;                         // UI_ROW_ALARM_*: the row is an alarm, drawn loud (a banner's line), 0 none
         int badge;                         // UI_ROW_BADGE_* at the row's right (left of a switch): the worst issue its option has, 0 none
         const char address_to badge_words; // what that badge says
         b32 sub;                           // a line under its option (an issue, its detail, a status): indented, in the quiet ink
@@ -27914,6 +27922,25 @@ static fn ui_list_row(struct ui address_to ui, struct ui_list address_to l, int 
         }
         trailing = ui_list_row_place(ui, l, id, &row, y, height, seen);
         ui_list_across(l, &across, &across_w);
+        // An alarm: the row a block of the error's container, set in a little and rounded, its words in the ink on it; a ringed one in a
+        // ring of the error, which a pulsing one breathes (its strength from a third to whole and back) while motion is not reduced.
+        if (row.alarm && seen)
+        {
+                int in = ui_dev(ui, 4) > 1 ? ui_dev(ui, 4) : 1;
+                struct ui_box block = {(across + in) * 256, (y + in / 2) * 256, (across + across_w - in) * 256, (y + height - in / 2) * 256, ui_q8(ui, 8), ui_q8(ui, 8)};
+                unsigned int strength = 0xffu;
+                ui_kit_fill(ui, &block, ui_role(UI_ERROR_CONTAINER) | 0xff000000u, null);
+                if (row.alarm == UI_ROW_ALARM_PULSE && !ui_kit.motion)
+                {
+                        b64 breath = ui_progress((b64)(ui_kit.now % (UI_ROW_ALARM_BREATH_MS * UI_MS)), UI_ROW_ALARM_BREATH_MS * UI_MS);
+                        b64 swell = breath < UI_HALF ? 2 * breath : 2 * (UI_ONE - breath);
+                        strength = 0x55u + (unsigned int)((0xaall * swell) >> UI_Q);
+                        ui_kit.busy = 1;
+                }
+                if (row.alarm >= UI_ROW_ALARM_RING)
+                        ui_kit_ring(ui, &block, ui_q8(ui, 2), strength << 24 | (ui_role(UI_ERROR) & 0xffffffu));
+                ink = strong = quiet = ui_role(UI_ON_ERROR_CONTAINER) | 0xff000000u;
+        }
         if (row.separator)
         {
                 int pad = ui_dev(ui, UI_INSET), line = ui_dev(ui, 1);

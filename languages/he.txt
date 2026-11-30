@@ -48,6 +48,7 @@
 # machine-made 2026-11-30 (the unit words of the sliders and of a field's number, the words a verb says as a value (any, ready), the Desktop jingles label and Wi-Fi's note when it is switched off), not yet read by a person: =Desktop jingles =any =lines =minutes =ms =pixels =px =ready =seconds =wifi: switched off (moonwater wifi on)
 # machine-made 2026-11-30 (the on-screen keyboard's pin), not yet read by a person: =Pin the on-screen keyboard =Pinned, it stays up until its X closes it
 # machine-made 2026-11-30 (a Settings switch that starts something and is not running), not yet read by a person: settings_did_not_start settings_not_running
+# machine-made 2026-11-30 (the Settings banner's Dismiss), not yet read by a person: settings_alarm_dismiss
 @language he
 @name עברית
 @translated machine
@@ -336,6 +337,7 @@ settings_about_discord	0061	הצטרפו לקהילה: %s
 settings_about_github	b59f	דווחו על באגים ותקלות: %s
 settings_about_header	96de	אודות
 settings_about_made_by	f019	נוצר על ידי Dawn Larsson
+settings_alarm_dismiss	15f3	הסתרה
 settings_already_joined	71fb	כבר מחובר אל %s
 settings_already_set	0053	כבר מוגדר
 settings_any_text	89dc	כל פקודה, כמילים שאחרי moonwater: הפעולה שלה ואז הארגומנטים
