@@ -5444,10 +5444,10 @@ static fn discovery_vectors(void)
         check("discovery: a Binding request is its header and a FINGERPRINT, "
               "28 bytes",
               request[0] == 0 && request[1] == 1 && request[2] == 0 && request[3] == 8 &&
-                  discovery_get32(request + 4) == DISCOVERY_STUN_MAGIC &&
+                  network_load_32(request + 4) == DISCOVERY_STUN_MAGIC &&
                   !memory_compare(request + 8, transaction, 12) &&
-                  discovery_get32(request + 20) == 0x80280004u &&
-                  discovery_get32(request + 24) ==
+                  network_load_32(request + 20) == 0x80280004u &&
+                  network_load_32(request + 24) ==
                       discovery_stun_fingerprint(request, 20));
 
         wrong = !discovery_trace_address(
@@ -12742,14 +12742,14 @@ static fn wifi_unwrap_checks(void)
         p8 inverts = true;
 
         for (positive value = 0; value < 256; value++)
-                inverts &= crypto_aes_unsubstitute(crypto_aes_substitute((p8)value)) ==
+                inverts &= aes_core_inv_sbox_byte(aes_core_sbox_byte((p8)value)) ==
                                (p8)value &&
-                           crypto_aes_substitute(crypto_aes_unsubstitute((p8)value)) ==
+                           aes_core_sbox_byte(aes_core_inv_sbox_byte((p8)value)) ==
                                (p8)value;
         check("the inverse S-box undoes the S-box for every byte", inverts);
         check("and is FIPS-197's: 0x63 gives 0x00, 0xed gives 0x53",
-              crypto_aes_unsubstitute(0x63) == 0x00 &&
-                  crypto_aes_unsubstitute(0xed) == 0x53);
+              aes_core_inv_sbox_byte(0x63) == 0x00 &&
+                  aes_core_inv_sbox_byte(0xed) == 0x53);
 
         crypto_aes128_expand((p8 address_to)kek, round);
         crypto_aes128_decrypt(round, cipher, out);
