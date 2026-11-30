@@ -2695,6 +2695,28 @@ static int compositor_space_same(int a, int b)
         return compositor.row_space[a] == compositor.row_space[b];
 }
 
+/*
+        The Scene a Space is a part of: a desktop Space is one, and a fullscreen window's Space is the Scene's it was made fullscreen
+        from (its return_id), or its screen's first when that one is gone. 0 for none.
+*/
+static unsigned int compositor_space_scene(unsigned int sid)
+{
+        const struct compositor_space *s = compositor_space_find(sid), *from;
+
+        if (!s || s->kind == COMPOSITOR_SPACE_DESKTOP)
+                return s ? s->id : 0u;
+        from = compositor_space_find(s->return_id);
+        return from && from->kind == COMPOSITOR_SPACE_DESKTOP && from->screen == s->screen ? from->id : compositor_space_first_desktop(s->screen);
+}
+
+// The Scene shown on a screen: its active Space's. A window made fullscreen there with no Scene of its own on it is this one's.
+static unsigned int compositor_space_scene_on(int screen)
+{
+        unsigned int scene = screen >= 0 && screen < WINDOWS_OUTPUTS ? compositor_space_scene(compositor.spaces.active[screen]) : 0u;
+
+        return scene ? scene : compositor_space_first_desktop(screen);
+}
+
 static int compositor_spaces_count_on(int screen)
 {
         int n = 0;
@@ -2908,7 +2930,7 @@ static void compositor_space_enter_fullscreen(int row, int screen)
         prev_id = compositor.row_space[row];
         prev = compositor_space_find(prev_id);
         if (!prev || prev->kind != COMPOSITOR_SPACE_DESKTOP || prev->screen != screen)
-                prev_id = compositor_space_first_desktop(screen);
+                prev_id = compositor_space_scene_on(screen); // one that opens fullscreen has no Space yet: the Scene shown, not Scene 1
         compositor.row_space_prev[row] = prev_id;
         fs = compositor_space_alloc(screen, COMPOSITOR_SPACE_FULLSCREEN, row, prev_id, compositor_space_index_of(prev_id));
         if (!fs)
@@ -3205,7 +3227,7 @@ static void compositor_space_move_to_screen_mode(unsigned int sid, int to_screen
         was_active = compositor.spaces.active[from] == sid;
         sp->screen = to_screen;
         if (sp->kind == COMPOSITOR_SPACE_FULLSCREEN)
-                sp->return_id = compositor_space_first_desktop(to_screen);
+                sp->return_id = compositor_space_scene_on(to_screen);
         for (int row = 0; row < (int)compositor_rows_in_use; row++)
                 if (compositor.showing[row] && compositor.row_space[row] == sid)
                 {
