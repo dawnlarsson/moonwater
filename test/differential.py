@@ -85877,7 +85877,7 @@ say(code is not None, "pair [NAME] prints the machine's name and a code (%r)" % 
 if code:
     status, out, err = on("c", moon + " link box-a " + code, timeout=60,
                           extra={"WATERLINK_PAIR_SECONDS": "6"})
-    say(status != 0 and b"nobody used the code" in err,
+    say(status != 0 and b"no machine answered to box-a and this code" in err,
         "c, which is not the name a waits for, is not let in (%r %r)" % (status, err[-120:]))
     status, out, err = on("a", moon + " link")
     say(b"box-c" not in out, "and a did not keep it, nor did c's try link c to a")
@@ -85949,9 +85949,9 @@ if code:
     wrong = ("1" if code[0] != "1" else "2") + code[1:]
     short = {"WATERLINK_PAIR_SECONDS": "6"}
     status, out, err = on("c", moon + " link box-a " + wrong, timeout=60, extra=short)
-    say(status != 0 and b"nobody used the code" in err, "a wrong code links nobody")
+    say(status != 0 and b"no machine answered to box-a and this code" in err, "a wrong code links nobody")
     status, out, err = on("c", moon + " link box-ax " + code, timeout=60, extra=short)
-    say(status != 0 and b"nobody used the code" in err, "a wrong name links nobody")
+    say(status != 0 and b"no machine answered to box-ax and this code" in err, "a wrong name links nobody")
     status, out, err = on("a", moon + " link")
     say(b"box-c" not in out, "and a has not linked c")
     sloppy = code.upper().replace("0", "O").replace("1", "L")
@@ -85977,7 +85977,7 @@ if code:
     on("a", moon + " link remove box-c")
     on("c", moon + " link remove box-a")
     status, out, err = on("c", moon + " link box-a " + code, timeout=60, extra=short)
-    say(status != 0 and b"nobody used the code" in err, "a code is good for one machine")
+    say(status != 0 and b"no machine answered to box-a and this code" in err, "a code is good for one machine")
 
 #       And once more, to use what a code gives: a terminal and a command
 #       each way, and the grants it carries.
