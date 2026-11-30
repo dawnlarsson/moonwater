@@ -10423,6 +10423,21 @@ static fn ui_kit_ring(struct ui address_to ui, const struct ui_box address_to bo
                 ui_kit_ring_cols(ui, box, thickness, argb, at, at + UI_KIT_LINE < last ? at + UI_KIT_LINE : last);
 }
 
+// A ring cut to clip's columns as well as the ui's rows (a graph's panel): ui_kit_ring, for a ring that may pass its sides.
+static fn ui_kit_ring_in(struct ui address_to ui, const struct ui_box address_to box, b32 thickness, unsigned int argb, const struct ui_box address_to clip)
+{
+        b32 first, last;
+        if (ui->scene)
+        {
+                ui_scene_box(ui, box, argb, true, thickness, clip);
+                return;
+        }
+        if (!ui_kit_columns(ui, box, clip, &first, &last))
+                return;
+        for (b32 at = first; at < last; at += UI_KIT_LINE)
+                ui_kit_ring_cols(ui, box, thickness, argb, at, at + UI_KIT_LINE < last ? at + UI_KIT_LINE : last);
+}
+
 /* ---- end of the kit's shapes ---- */
 
 /* ---- kit: controls ---- */
@@ -18094,7 +18109,7 @@ static fn ui_graph_knob(struct ui address_to ui, const struct ui_graph address_t
         if (disc.x1 <= panel->x0 || disc.x0 >= panel->x1 || disc.y1 <= panel->y0 || disc.y0 >= panel->y1)
                 return;
         ui_kit_fill(ui, &disc, lit ? ui_mix(ui_role(UI_ON_SURFACE) | 0xff000000u, 10, face) : face, panel);
-        ui_kit_ring(ui, &disc, ui_q8(ui, 1), ui_role(lit ? UI_PRIMARY : UI_OUTLINE));
+        ui_kit_ring_in(ui, &disc, ui_q8(ui, 1), ui_role(lit ? UI_PRIMARY : UI_OUTLINE), panel);
         // 225 degrees (the lower left) less 270 of the level, the screen's y down: 3/4 pi less 3/2 pi of it, Q30 radians, kept 0 or more.
         for (int at = 0; at <= shown && at <= steps; at++)
         {
@@ -18261,9 +18276,9 @@ static fn ui_graph_face(struct ui address_to ui, const struct ui_graph address_t
                 int in = ui_dev(ui, 1) > 0 ? ui_dev(ui, 1) : 1, wide = ui_dev(ui, 3) > 1 ? ui_dev(ui, 3) : 2;
                 struct ui_box ring = ui_graph_rect(x0 + in, y0 + in, x1 - in, y1 - in, radius > in ? radius - in : 0);
                 struct ui_box bar = ui_graph_rect(x0 + in, y0 + radius, x0 + in + wide, y1 - radius, 0);
-                ui_kit_ring(ui, &ring, ui_q8(ui, 2), ui_role(UI_INFO));
+                ui_kit_ring_in(ui, &ring, ui_q8(ui, 2), ui_role(UI_INFO), panel);
                 if (y1 - y0 > 2 * radius)
-                        ui_kit_fill(ui, &bar, ui_role(UI_INFO) | 0xff000000u, &box);
+                        ui_kit_fill(ui, &bar, ui_role(UI_INFO) | 0xff000000u, panel);
         }
         for (int side = 0; side < 2; side++)
                 for (int port = 0; port < (side ? n->outs : n->ins); port++)
@@ -18280,7 +18295,8 @@ static fn ui_graph_face(struct ui address_to ui, const struct ui_graph address_t
         // Over a picture the words are on a piece of the face, so they read whatever the picture is.
         if (n->picture && words.shown && x1 - x0 > 4 * pad)
         {
-                struct ui_box scrim = ui_graph_rect(x0 + pad, words.top[0] - pad / 2, x1 - pad, words.top[0] + words.used + pad / 2, radius);
+                struct ui_box scrim = ui_graph_rect(x0 + pad > g->x ? x0 + pad : g->x, words.top[0] - pad / 2, x1 - pad < g->x + g->w ? x1 - pad : g->x + g->w,
+                                                    words.top[0] + words.used + pad / 2, radius);
                 ui_kit_fill(ui, &scrim, (face & 0xffffffu) | 0xc8000000u, &box);
         }
         for (int at = 0, low = x0 > g->x ? x0 : g->x, high = x1 < g->x + g->w ? x1 : g->x + g->w; at < words.shown; at++)
@@ -18291,7 +18307,7 @@ static fn ui_graph_face(struct ui address_to ui, const struct ui_graph address_t
         {
                 int end_x = words.left[0] + (g->naming_length ? ui_kit_measure_at(ui, (string_address)words.text[0], UI_TITLE_LARGE, words.size[0]) : 0);
                 struct ui_box caret = ui_graph_rect(end_x, words.top[0] + words.line[0] / 8, end_x + (ui_dev(ui, 2) > 1 ? ui_dev(ui, 2) : 1), words.top[0] + words.line[0] * 7 / 8, 0);
-                ui_kit_fill(ui, &caret, ink | 0xff000000u, &box);
+                ui_kit_fill(ui, &caret, ink | 0xff000000u, panel);
         }
         ui->top = top, ui->bottom = bottom;
         if (g->keys && k == g->chosen && x0 >= g->x && x1 <= g->x + g->w)
