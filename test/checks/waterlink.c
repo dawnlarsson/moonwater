@@ -10881,9 +10881,45 @@ static fn pairing_codes(bipolar listener, p16 port)
                        link_name_check("machine-a", WATERLINK_NAME_MAX));
         link_self.stamps = 0;
         wls_greeted(address_of wls_client, "machine-b", 24, port, 8400000);
-        check("sec: a code for one name lets in no other", wls_peers_count() == 0);
+        link_groups_load(address_of groups);
+        check("sec: a code for one name lets in no other, and the file says "
+              "that one came",
+              wls_peers_count() == 0 && groups.count == 1 &&
+                      (groups.record[0].flags & LINK_GROUP_STRANGER) &&
+                      !(groups.record[0].flags & LINK_GROUP_DONE));
         wls_greeted(address_of wls_client, "machine-a", 25, port, 8500000);
         check("while the name it waits for is let in", wls_peers_count() == 1);
+
+        //      The machine the code was typed on (link NAME CODE, THERE): its
+        //      code waits for the name typed, the waiting machine's. A third
+        //      machine that has the code and answers under another name is
+        //      refused, and the code stays open for the name typed.
+        wls_group_file(LINK_GROUP_ONCE | LINK_GROUP_THERE, boot + 300,
+                       link_name_check("machine-a", WATERLINK_NAME_MAX));
+        (void)system_remove_at(AT_FDCWD, LINK_PEERS_PATH, 0);
+        link_self.stamps = 0;
+        wls_drain(listener);
+        wls_greeted(address_of wls_server, "intruder", 27, port, 8550000);
+        link_groups_load(address_of groups);
+        check("sec: the machine a code was typed on links no machine under "
+              "another name than the one typed, greets it not, and says so",
+              wls_peers_count() == 0 && wls_heard(listener, back) <= 0 &&
+                      groups.count == 1 &&
+                      (groups.record[0].flags & LINK_GROUP_STRANGER) &&
+                      !(groups.record[0].flags & LINK_GROUP_DONE) &&
+                      !(link_nearby.groups.record[0].flags & LINK_GROUP_DONE));
+        wls_greeted(address_of wls_client, "machine-a", 28, port, 8560000);
+        link_groups_load(address_of groups);
+        check("and the machine typed is linked, greeted back, and the code "
+              "closes behind it",
+              wls_peers_count() == 1 &&
+                      wls_heard(listener, back) == WATERLINK_DATAGRAM &&
+                      groups.count == 1 &&
+                      (groups.record[0].flags & LINK_GROUP_DONE));
+        wls_greeted(address_of wls_server, "machine-a", 29, port, 8570000);
+        check("sec: and a machine with the code and the name typed comes too "
+              "late: the code took its one machine",
+              wls_peers_count() == 1);
 
         //      A code left in the file by the boot before this one: its time
         //      is seconds since that boot, and reads here as hours ahead. No
@@ -11516,7 +11552,7 @@ static p8 wls_change_open(void)
         link_pair_made mark;
 
         memory_zero(address_of mark, sizeof mark);
-        return link_pair_open("gadget", code, null, address_of mark) < 0;
+        return link_pair_open("gadget", code, null, false, address_of mark) < 0;
 }
 
 static p8 wls_change_taken_back(void)
@@ -11596,7 +11632,7 @@ static fn groups_unreadable(void)
         (void)system_remove_at(AT_FDCWD, LINK_GROUPS_PATH, 0);
         (void)system_remove_at(AT_FDCWD, "/root/groups.elsewhere", 0);
         check("a code made where no file was written is the one group",
-              link_pair_open("gadget", code, null, address_of mark) == 0 &&
+              link_pair_open("gadget", code, null, false, address_of mark) == 0 &&
                       link_groups_load(address_of groups) && groups.count == 1 &&
                       string_equals(groups.record[0].namespace, "gadget") &&
                       (groups.record[0].flags & LINK_GROUP_ONCE));
@@ -11607,7 +11643,7 @@ static fn groups_unreadable(void)
                       string_equals(groups.record[0].namespace, "office") &&
                       string_equals(groups.record[1].namespace, "kiosk"));
         check("a code made where the file reads is the third",
-              link_pair_open("gadget", code, null, address_of mark) == 0 &&
+              link_pair_open("gadget", code, null, false, address_of mark) == 0 &&
                       mark.mark != 0 && link_groups_load(address_of groups) &&
                       groups.count == 3 &&
                       string_equals(groups.record[2].namespace, "gadget"));
