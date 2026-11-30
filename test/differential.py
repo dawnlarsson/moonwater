@@ -94767,6 +94767,8 @@ static p16 link_port(void) { return LINK_PORT; }
     NEARBY_STUBS = r'''
 static bipolar link_peers_lock(void) { return 5; }
 static fn link_peers_unlock(bipolar handle) { (void)handle; }
+//      The kernel's boot id is not read here: every record is of this boot.
+static p64 link_boot_token(void) { return 0; }
 //      A pairing code's record is read, closed and saved in the driver's own
 //      copy of the groups; the file is the driver's, not a path.
 static bool link_groups_for_change(link_groups address_to groups);

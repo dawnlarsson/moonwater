@@ -275,6 +275,8 @@ static p32 link_name_check(string_address name, positive room)
                            string_length_max(name, room));
 }
 
+static p64 link_boot_token(void);
+
 //      A one-use group that has run out, or has taken its machine and been
 //      kept its half minute.
 /*      A code is spent when its time is past, and when it has more time left
@@ -286,9 +288,20 @@ static p32 link_name_check(string_address name, positive room)
 static p8 link_group_spent(struct link_group_record address_to record,
                              p64 now)
 {
+        p64 made;
+        p64 here = link_boot_token();
+
+        //      A code made in another boot is spent whatever its seconds say:
+        //      the clock restarts near zero, and a code made T seconds into
+        //      the boot before read as live again from T seconds into this one
+        //      for its five minutes, with nobody waiting for it. A record with
+        //      no boot in it (made before this, or where there is none) goes
+        //      by its seconds alone.
+        memory_copy(address_of made, record->reserved, sizeof made);
         return (record->flags & LINK_GROUP_ONCE) &&
                (record->expires <= now ||
-                record->expires - now > LINK_PAIR_SECONDS);
+                record->expires - now > LINK_PAIR_SECONDS ||
+                (made && here && made != here));
 }
 
 /*
@@ -297,13 +310,65 @@ static p8 link_group_spent(struct link_group_record address_to record,
 */
 static bipolar link_peers_lock(void)
 {
-        return host_lock_file(LINK_PEERS_LOCK, HOST_FILE_SETLKW, null);
+        //      Ten seconds and no more. The kernel drops a dead holder's lock,
+        //      so none goes stale, but a holder that is alive and stuck (a
+        //      command whose output nobody reads, stopped) kept the listener
+        //      in its loop for ever, and every command behind it; each caller
+        //      takes a lock it could not get as it takes any refusal.
+        p64 until = system_clock_ns(HOST_CLOCK_BOOTTIME) + 10000000000ull;
+        bipolar handle;
+
+        while ((handle = host_lock_file(LINK_PEERS_LOCK, HOST_FILE_SETLK, null)) ==
+                   -EAGAIN ||
+               handle == -EACCES)
+        {
+                if (system_clock_ns(HOST_CLOCK_BOOTTIME) >= until)
+                        return -EAGAIN;
+                host_pause(2000000);
+        }
+        return handle;
 }
 
 static fn link_peers_unlock(bipolar handle)
 {
         if (handle >= 0)
                 system_close(handle);
+}
+
+/*      Which boot this is, as eight bytes of the kernel's boot id (never
+        zero), kept in a code's record so that the next boot can tell it is
+        another's. Zero on a Mac, which reads none here: its codes go by
+        their seconds alone, as every code did. */
+static p64 link_boot_token(void)
+{
+#if defined(MACOS)
+        return 0;
+#else
+        static p64 token;
+        static p8 looked;
+
+        if (!looked)
+        {
+                p8 text[64];
+                bipolar got;
+
+                looked = true;
+                got = host_read_kernel("/proc/sys/kernel/random/boot_id", text,
+                                       sizeof text);
+                if (got > 0)
+                {
+                        crypto_sha256 hash;
+                        p8 digest[32];
+
+                        crypto_sha256_open(address_of hash);
+                        crypto_sha256_write(address_of hash, text, (positive)got);
+                        crypto_sha256_close(address_of hash, digest);
+                        memory_copy(address_of token, digest, sizeof token);
+                        token |= 1;
+                }
+        }
+        return token;
+#endif
 }
 
 /*
