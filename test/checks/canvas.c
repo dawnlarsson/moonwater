@@ -3623,6 +3623,40 @@ static void check_compositor_keymap(void) {
         ck_ok(ck_layout(&m,"it")>0&&ck_one(&m,53,0)=='-'&&ck_one(&m,53,KEY_SHIFT)=='_');
         ck_ok(ck_layout(&m,"no")>0&&ck_one(&m,7,KEY_SHIFT)=='&'&&ck_layout(&m,"dk")>0&&ck_one(&m,7,KEY_SHIFT)=='&');
     }
+    /* The key a layout types a character with (compositor_keymap_find), which is how a client of Wayland is given what the on-screen
+       keyboard means: the key it is asked on first, at any level; else the plainest level of the keys that type text, never the keypad
+       (a key of its own page: the digit row's); a dead accent, a control character and what the layout has no key for are none; and Caps
+       Lock, which the client keeps, turns a letter's Shift over. */
+    {
+        unsigned code=0,mods=0;
+        #define FIND(layout,ch,prefer,wcode,wmods) (ck_layout(&m,layout)>=0&&compositor_keymap_find(&m,ch,prefer,&code,&mods)==1&&code==(wcode)&&mods==(wmods))
+        #define DEADKEY(layout,ch,wcode,wmods) (ck_layout(&m,layout)>=0&&compositor_keymap_find(&m,ch,0,&code,&mods)==2&&code==(wcode)&&mods==(wmods))
+        #define NOFIND(layout,ch) (ck_layout(&m,layout)>=0&&!compositor_keymap_find(&m,ch,0,&code,&mods))
+        ck_ok(FIND("us",'1',2,2,0)&&FIND("us",'!',2,2,KEY_SHIFT)&&FIND("us",'a',30,30,0)&&FIND("us",'A',30,30,KEY_SHIFT)&&FIND("us",' ',57,57,0));
+        ck_ok(FIND("us",'5',0,6,0)&&FIND("us",'+',0,13,KEY_SHIFT)&&FIND("us",'/',0,53,0)&&FIND("us",'.',0,52,0));
+        ck_ok(FIND("fr",'1',2,2,KEY_SHIFT)&&FIND("fr",'&',2,2,0)&&FIND("fr",'@',3,11,KEY_ALTGR)&&FIND("fr",0xE9,18,3,0)&&FIND("fr",'a',16,16,0));
+        ck_ok(FIND("fr",',',51,50,0)&&FIND("fr",';',51,51,0)&&FIND("fr",'.',52,51,KEY_SHIFT)&&FIND("fr",'{',26,5,KEY_ALTGR));
+        ck_ok(FIND("de",'/',53,8,KEY_SHIFT)&&FIND("de",'{',26,8,KEY_ALTGR)&&FIND("de",0xFC,22,26,0)&&FIND("de",':',39,52,KEY_SHIFT)&&
+                 FIND("de",'|',43,CK_102ND,KEY_ALTGR));
+        ck_ok(FIND("it",'/',53,8,KEY_SHIFT)&&FIND("it",':',39,52,KEY_SHIFT)&&FIND("it",';',39,51,KEY_SHIFT)&&FIND("it",'~',41,13,KEY_ALTGR));
+        ck_ok(FIND("ar",0x634,30,30,0)&&FIND("il",'.',52,53,0)&&FIND("ir",0x6A9,39,39,0)&&FIND("il",0x5D0,20,20,0));
+        ck_ok(NOFIND("us",0xEA)&&NOFIND("us",'\n')&&NOFIND("us",127)&&NOFIND("us",0)&&NOFIND("us",'^'|CK_DEAD)&&NOFIND("us",0xB4)&&
+                 NOFIND("ar",'a')&&NOFIND("ar",'?')&&NOFIND("il",'a'));
+        /* An accent the layout has only as a dead key is that key, answered 2: the key and then Space is the accent on its own. */
+        ck_ok(DEADKEY("de",'^',41,0)&&DEADKEY("de",'`',13,KEY_SHIFT)&&DEADKEY("de",0xB4,13,0)&&DEADKEY("se",'~',27,KEY_ALTGR)&&
+                 DEADKEY("es",'^',26,KEY_SHIFT)&&DEADKEY("es",'`',26,0)&&DEADKEY("no",'^',27,KEY_SHIFT)&&DEADKEY("se",0xA8,27,0));
+        ck_ok(ck_layout(&m,"us")==0);
+        m.caps=1;
+        ck_ok(compositor_keymap_find(&m,'a',30,&code,&mods)&&code==30&&mods==KEY_SHIFT&&compositor_keymap_find(&m,'A',30,&code,&mods)&&code==30&&mods==0);
+        ck_ok(compositor_keymap_find(&m,'1',2,&code,&mods)&&code==2&&mods==0&&compositor_keymap_find(&m,'!',2,&code,&mods)&&code==2&&mods==KEY_SHIFT);
+        ck_ok(ck_layout(&m,"fr")>0);
+        m.caps=1;
+        ck_ok(compositor_keymap_find(&m,'a',16,&code,&mods)&&code==16&&mods==KEY_SHIFT&&compositor_keymap_find(&m,'A',16,&code,&mods)&&mods==0);
+        #undef FIND
+        #undef NOFIND
+        #undef DEADKEY
+        ck_layout(&m,"us");
+    }
     /* Arabic, Hebrew and Persian: the letters of their keys, the digits as they are, and a chord with Control is the Latin key. */
     ck_ok(ck_layout(&m,"ar")>0&&ck_one(&m,35,0)==0x627&&ck_one(&m,30,0)==0x634&&ck_one(&m,16,0)==0x636&&ck_one(&m,53,0)==0x638&&
              ck_one(&m,53,KEY_SHIFT)==0x61F&&ck_one(&m,2,0)=='1'&&ck_one(&m,16,KEY_SHIFT)==0x64E&&ck_one(&m,34,KEY_SHIFT)==0xFEF7);

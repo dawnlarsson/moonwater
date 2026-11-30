@@ -7,7 +7,10 @@
         WINDOW_NO_TAB, so it is in no focus cycle. A key is sent to the window with the keys as a key of the keyboard's own would be:
         its evdev code, the character the key makes, and the modifiers (Shift), through the window table's key ring (windows_keyboard_send,
         window.c), which the compositor reads (compositor_osk_read) only while a press of the person's is on this window. So the
-        editor, the terminal, the launcher and the Settings fields take the keys unchanged.
+        editor, the terminal, the launcher and the Settings fields take the keys unchanged. A client of Wayland has no character to read,
+        only keys by its keymap, so for it the compositor looks the character up in the layout in use and sends the key and the Shift or
+        AltGr that types it there (compositor_wl_osk_key, wayland_host.c): the keyboard's code is only where it asks first, and a character
+        no key of the layout has (a long press's accent) is committed to the client's text field when it has one open.
 
         Pages: the letters; the numbers and the common symbols, with Tab and the arrows on the second symbols page; and the
         second symbols page. The letters follow the keyboard layout the compositor keeps (the table's osk_layout): osk_layouts has the
@@ -18,7 +21,8 @@
 
         A letter held for the kit's hold (UI_HOLD_NS) shows its accents (osk_accents, the Latin letters of the Settings languages) in a
         row above the key, or over it on the top row. The letter is typed on the press, as any key's; lifting on an accent takes that
-        letter back with one Backspace and types the accent on the key's own code; lifting anywhere else sends nothing more.
+        letter back with one Backspace and types the accent on the key's own code (and its character: the windows of the kit read that,
+        a client of Wayland has it from the layout's key or a text commit, as above); lifting anywhere else sends nothing more.
 
         The keyboard's height is a share of the output's (osk_height_of): 40 percent landscape, 50 percent portrait, never over half, and
         its rows at least the touch target. The keyboard is sized again when the output changes (osk_tick), and the compositor puts it away
@@ -424,8 +428,10 @@ static void osk_draw(unsigned int address_to pixels)
                         ui_control_draw(ui, &osk.alts[at]);
 }
 
-// A capital or a symbol that is a shifted key on the US keyboard: its key is sent with Shift, so a client that makes its character from
-// the key and the modifiers (a Wayland client) makes the same one. The kit's windows take the character as it is.
+// A capital or a symbol that is a shifted key on the US keyboard: its key is sent with Shift. The kit's windows take the character as it is
+// and ignore this. A client of Wayland makes its character from the key and the modifiers, so the compositor looks the character up in
+// the layout in use and sends the key and the Shift or AltGr that types it there (compositor_wl_osk_key, wayland_host.c); the flag is
+// what it falls back on for a character the layout has no key for and the client's text field cannot be given.
 static b32 osk_shifted(unsigned int ch)
 {
         static const char shifted[] = "!@#$%^&*()_+{}|:\"~<>?";

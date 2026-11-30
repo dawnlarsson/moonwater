@@ -4544,6 +4544,158 @@ static void test_seat(void)
         wayland_stop();
 }
 
+/* What a keyboard's keys were told a client, in order: a key as its code and d (pressed) or u, the modifiers as m and what is depressed. */
+static void key_story(struct wlc *c, char *into, long room)
+{
+        long used = 0;
+
+        into[0] = 0;
+        for (long at = 0; at < c->events && used < room - 24; at++)
+        {
+                const struct wl_event_seen *e = &c->ev[at];
+
+                if (e->iface != WLI_wl_keyboard)
+                        continue;
+                if (e->opcode == WLE_wl_keyboard_key)
+                        used += snprintf(into + used, (size_t)(room - used), "%s%lu%c", used ? " " : "", e->u[2],
+                                         e->u[3] == WLN_wl_keyboard_key_state_pressed ? 'd' : 'u');
+                else if (e->opcode == WLE_wl_keyboard_modifiers)
+                        used += snprintf(into + used, (size_t)(room - used), "%sm%lu", used ? " " : "", e->u[1]);
+        }
+}
+
+/* A key of the on-screen keyboard (wayland_key_mods): Shift and AltGr are told down before the key it asks for, as a person's would be, and
+   let go with it; one the keyboard (or the person) already holds is not pressed again, and one a lost release left is let go first. */
+static void test_key_levels(void)
+{
+        struct seated t;
+        struct wlc *c;
+        char story[256];
+
+        wl_reset();
+        wayland_start(&fake_host);
+        seated_open(&t, 9, 9);
+        c = t.s.c;
+        wayland_keyboard_to(0);
+        wlc_pump(c);
+        wlc_forget(c);
+        wayland_key_mods(0, 2, 1, 1, 0);
+        wayland_key_mods(0, 2, 0, 0, 0);
+        wlc_pump(c);
+        key_story(c, story, sizeof story);
+        WLCHECK(!strcmp(story, "42d m1 2d 2u 42u m0"), "a key with Shift: Shift down, the key, the key up, Shift up (%s)", story);
+        wlc_forget(c);
+        wayland_key_mods(0, 3, 1, 0, 1);
+        wayland_key_mods(0, 3, 0, 0, 0);
+        wlc_pump(c);
+        key_story(c, story, sizeof story);
+        WLCHECK(!strcmp(story, "100d m128 3d 3u 100u m0"), "a key with AltGr is Mod5 down for the press (%s)", story);
+        wlc_forget(c);
+        wayland_key_mods(0, 8, 1, 1, 1);
+        wayland_key_mods(0, 8, 0, 0, 0);
+        wlc_pump(c);
+        key_story(c, story, sizeof story);
+        WLCHECK(!strcmp(story, "42d m1 100d m129 8d 8u 42u m128 100u m0"), "Shift and AltGr both, and both let go (%s)", story);
+        wlc_forget(c);
+        wayland_key_mods(0, 30, 1, 0, 0);
+        wayland_key_mods(0, 30, 0, 0, 0);
+        wlc_pump(c);
+        key_story(c, story, sizeof story);
+        WLCHECK(!strcmp(story, "30d 30u"), "a key at no level is the key and no modifier (%s)", story);
+        wlc_forget(c);
+        /* a Shift that is already held (a person's, or the compositor's) is not pressed again, nor let go of */
+        wayland_key(0, 42, 1);
+        wayland_key_mods(0, 30, 1, 1, 0);
+        wayland_key_mods(0, 30, 0, 0, 0);
+        wayland_key(0, 42, 0);
+        wlc_pump(c);
+        key_story(c, story, sizeof story);
+        WLCHECK(!strcmp(story, "42d m1 30d 30u 42u m0"), "a Shift already down is the person's: not pressed again, not let go (%s)", story);
+        wlc_forget(c);
+        /* a release that never came: the next press lets the modifier go first, and the same key pressed again is no new press of Shift */
+        wayland_key_mods(0, 30, 1, 1, 0);
+        wayland_key_mods(0, 31, 1, 0, 0);
+        wayland_key_mods(0, 31, 0, 0, 0);
+        wlc_pump(c);
+        key_story(c, story, sizeof story);
+        WLCHECK(!strcmp(story, "42d m1 30d 42u m0 31d 31u"), "a Shift a lost release left is let go before the next key (%s)", story);
+        wlc_forget(c);
+        wayland_key_mods(0, 30, 1, 1, 0);
+        wayland_key_mods(0, 30, 1, 1, 0);
+        wayland_key_mods(0, 30, 0, 0, 0);
+        wlc_pump(c);
+        key_story(c, story, sizeof story);
+        WLCHECK(!strcmp(story, "42d m1 30d 30d 30u 42u m0"), "a key pressed again under its Shift is the key again (%s)", story);
+        wlc_forget(c);
+        /* a key that is a modifier, or no key, is passed as it is */
+        wayland_key_mods(0, 42, 1, 1, 1);
+        wayland_key_mods(0, 42, 0, 0, 0);
+        wlc_pump(c);
+        key_story(c, story, sizeof story);
+        WLCHECK(!strcmp(story, "42d m1 42u m0"), "Shift asked for with Shift is Shift (%s)", story);
+        wlc_end(c);
+        leak_check("key levels");
+        wayland_stop();
+}
+
+/* A string the layout has no key for (wayland_text_commit): the text field the client has open on the window with the keys is given it,
+   with a done that counts the commits the client has made; a window with no field open, or without the keys, is given nothing. */
+static void test_text_commit(void)
+{
+        struct session s;
+        struct wlc *c;
+        struct wl_event_seen *e;
+        unsigned long manager, text;
+
+        wl_reset();
+        wayland_start(&fake_host);
+        session_open(&s);
+        session_window(&s, 0xff000000);
+        c = s.c;
+        manager = wl_global(c, s.registry, WLI_zwp_text_input_manager_v3, 1);
+        text = wlc_id(c, WLI_zwp_text_input_v3, 1);
+        wlc_send(c, manager, WLQ_zwp_text_input_manager_v3_get_text_input, text, s.seat);
+        WLCHECK(wayland_text_commit(0, "\xc3\xa9") == 0, "a window without the keys is committed nothing");
+        wayland_keyboard_to(0);
+        WLCHECK(wayland_text_commit(0, "\xc3\xa9") == 0, "a text input that is not enabled is committed nothing");
+        wlc_send(c, text, WLQ_zwp_text_input_v3_enable);
+        wlc_send(c, text, WLQ_zwp_text_input_v3_commit);
+        wlc_pump(c);
+        wlc_forget(c);
+        WLCHECK(wayland_text_commit(0, "\xc3\xa9") == 1, "an enabled text input on the window with the keys is committed to");
+        wlc_pump(c);
+        e = wlc_take(c, WLI_zwp_text_input_v3, WLE_zwp_text_input_v3_commit_string);
+        WLCHECK(e && !strcmp(e->text[0], "\xc3\xa9") && c->malformed == 0, "the string is a commit_string, as it was given");
+        e = wlc_take(c, WLI_zwp_text_input_v3, WLE_zwp_text_input_v3_done);
+        WLCHECK(e && e->u[0] == 1, "and a done with the one commit the client has made");
+        wlc_forget(c);
+        wlc_send(c, text, WLQ_zwp_text_input_v3_commit);
+        wlc_pump(c);
+        wlc_forget(c);
+        WLCHECK(wayland_text_commit(0, "\xe2\x82\xac") == 1, "a second commit");
+        wlc_pump(c);
+        e = wlc_take(c, WLI_zwp_text_input_v3, WLE_zwp_text_input_v3_commit_string);
+        WLCHECK(e && !strcmp(e->text[0], "\xe2\x82\xac"), "of its own string");
+        e = wlc_take(c, WLI_zwp_text_input_v3, WLE_zwp_text_input_v3_done);
+        WLCHECK(e && e->u[0] == 2, "after the client's second commit its done says two");
+        wlc_forget(c);
+        wlc_send(c, text, WLQ_zwp_text_input_v3_disable);
+        wlc_send(c, text, WLQ_zwp_text_input_v3_commit);
+        wlc_pump(c);
+        wlc_forget(c);
+        WLCHECK(wayland_text_commit(0, "a") == 0 && wlc_pump(c) == 0, "a disabled text input is committed nothing");
+        wlc_send(c, text, WLQ_zwp_text_input_v3_enable);
+        wlc_send(c, text, WLQ_zwp_text_input_v3_commit);
+        wlc_pump(c);
+        wayland_keyboard_to(-1);
+        wlc_pump(c);
+        wlc_forget(c);
+        WLCHECK(wayland_text_commit(0, "a") == 0 && wlc_pump(c) == 0, "the keys gone, nothing is committed");
+        wlc_end(c);
+        leak_check("text commit");
+        wayland_stop();
+}
+
 
 /* A buffer of one colour, on a pool of its own: its id. */
 static unsigned long wl_buffer_of(struct session *t, long width, long height, unsigned colour, long format)
@@ -10715,6 +10867,8 @@ int main(int argc, char **argv)
         test_wire();
         test_caps();
         test_seat();
+        test_key_levels();
+        test_text_commit();
         test_subsurfaces();
         test_holds();
         test_subsurface_count();

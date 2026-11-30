@@ -324,6 +324,70 @@ static unsigned int compositor_keymap_compose(unsigned int accent, unsigned int 
         return km_compose(accent, c, compositor_km_tables.composed, compositor_km_tables.composed_count);
 }
 
+// Whether a key's two lowest levels are the two cases of one letter, which is what makes Caps Lock mean something on it (XKB's ALPHABETIC).
+static int compositor_keymap_cased(unsigned int plain, unsigned int shifted)
+{
+        return plain && shifted && !(plain & CK_DEAD) && !(shifted & CK_DEAD) && compositor_letter_flip(plain) == shifted && plain != shifted;
+}
+
+// Whether a key is one the layouts type text on: the number row, the three letter rows and the key beside Left Shift. Not the keypad (a
+// client's keymap names those keys by what Num Lock makes of them), nor Escape, Tab, Return or Backspace.
+static int compositor_keymap_text_key(unsigned int key)
+{
+        return (key >= 2 && key <= 13) || (key >= 16 && key <= 27) || (key >= 30 && key <= 41) || (key >= 43 && key <= 53) || key == CK_102ND;
+}
+
+// Whether a key types a character at a level (0 plain, 1 Shift, 2 AltGr, 3 both).
+static int compositor_keymap_types(const struct compositor_keymap *map, unsigned int key, unsigned int level, unsigned int ch)
+{
+        return compositor_keymap_character(map, key, ((level & 1) ? WINDOW_KEY_SHIFT : 0) | ((level & 2) ? WINDOW_KEY_ALTGR : 0)) == ch;
+}
+
+// The level (0 plain, 1 Shift, 2 AltGr, 3 both) at which a key types what is wanted (a character, or a dead accent) and that key, or CK_LEVELS
+// when none does: the key the caller names first, at every level, so a letter stays on its key; then the keys that type text, the plainest
+// level first, so a digit is the number row's.
+static unsigned int compositor_keymap_search(const struct compositor_keymap *map, unsigned int want, unsigned int prefer, unsigned int *key)
+{
+        for (unsigned int at = 0; prefer < CK_TABLE && at < CK_LEVELS; at++)
+                if (compositor_keymap_types(map, prefer, at, want))
+                        return *key = prefer, at;
+        for (unsigned int at = 0; at < CK_LEVELS; at++)
+                for (unsigned int each = 2; each < CK_TABLE; each++)
+                        if (compositor_keymap_text_key(each) && compositor_keymap_types(map, each, at, want))
+                                return *key = each, at;
+        return CK_LEVELS;
+}
+
+/*
+        The key a layout types a character with, and the modifiers it is held with (Shift, AltGr): 1, or 0 when the layout has no key for it.
+        A client of Wayland makes its character from a key and the modifiers by the keymap it was handed (compositor_keymap_xkb_build, these
+        same tables), so a keyboard that means a character (the on-screen one, osk.c) says it through the key and modifiers the layout in
+        use has it on (compositor_keymap_search). An accent that the layout has only as a dead key (^ ` ~ on the German, Nordic and Spanish
+        ones) is that key, with 2 for an answer: the accent on its own is the dead key and then Space, as a person types it. Caps Lock, which the
+        client keeps in the keymap state it was told of, turns a letter's Shift over.
+*/
+static int compositor_keymap_find(const struct compositor_keymap *map, unsigned int ch, unsigned int prefer, unsigned int *code,
+                                  unsigned int *mods)
+{
+        struct compositor_keymap plain = *map;
+        unsigned int key = 0, level;
+        int dead = 0;
+
+        if (ch < ' ' || ch == 127 || (ch & CK_DEAD))
+                return 0;
+        plain.caps = 0;
+        level = compositor_keymap_search(&plain, ch, prefer, &key);
+        if (level == CK_LEVELS && (ch == CK_ACUTE || ch == CK_GRAVE || ch == CK_DIAERESIS || ch == CK_CIRCUMFLEX || ch == CK_TILDE))
+                level = compositor_keymap_search(&plain, CK_DEAD | ch, prefer, &key), dead = 1;
+        if (level == CK_LEVELS)
+                return 0;
+        *code = key;
+        *mods = ((level & 1) ? WINDOW_KEY_SHIFT : 0) | ((level & 2) ? WINDOW_KEY_ALTGR : 0);
+        if (map->caps && compositor_keymap_cased(compositor_keymap_character(&plain, key, 0), compositor_keymap_character(&plain, key, WINDOW_KEY_SHIFT)))
+                *mods ^= WINDOW_KEY_SHIFT;
+        return dead ? 2 : 1;
+}
+
 /*
         A key went down (value 1), repeated (2) or came up (0), with these
         modifiers held. What comes back is how many characters it makes, which
@@ -540,8 +604,7 @@ static unsigned long compositor_keymap_xkb_build(unsigned int layout, char *into
                 lv[2] = compositor_keymap_character(&map, code, WINDOW_KEY_ALTGR);
                 lv[3] = compositor_keymap_character(&map, code, WINDOW_KEY_SHIFT | WINDOW_KEY_ALTGR);
                 {
-                        int alpha = lv[0] && lv[1] && !(lv[0] & CK_DEAD) && !(lv[1] & CK_DEAD) &&
-                                    compositor_letter_flip(lv[0]) == lv[1] && lv[0] != lv[1];
+                        int alpha = compositor_keymap_cased(lv[0], lv[1]);
                         int four = lv[2] != lv[0] || lv[3] != lv[1];
                         int n = four ? 4 : lv[0] == lv[1] ? 1 : 2;
 

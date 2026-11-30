@@ -6034,6 +6034,67 @@ static int compositor_wl_key(unsigned int code, int value)
         return 1;
 }
 
+/*
+        A key of the on-screen keyboard (osk.c) from a client's ring: its evdev code, the character it means (none for Enter, Backspace, an arrow),
+        and the Shift the keyboard holds. A client makes its character from the key and the modifiers by the keymap it was handed, so a key that
+        means a character is sent as the key the layout in use types it on, with the Shift and AltGr that takes (compositor_keymap_find): the 1 of
+        the numbers page is Shift and the & key on a French keyboard, and the capital of a letter is the Shift of its key. A character the layout has
+        no key for (an accent it has none of), or has only as a dead key, is committed to the text field the client has open, when it has one
+        (wayland_text_commit); with none open a dead accent is its key and then Space, and any other goes as the keyboard's own key, which is all
+        it did before.
+        A key that means a character goes by it, whatever Shift the keyboard holds (as the kit's windows take the character as it is); one that
+        means none goes as it is, with that Shift. The release has no character: it lets go of the key the press was sent as
+        (compositor_wl_osk_sent), and of none after a commit or a dead key's Space, which are whole at the press.
+*/
+#define COMPOSITOR_WL_OSK_WHOLE 0xffffu
+static unsigned short compositor_wl_osk_sent[128];
+
+static void compositor_wl_osk_key(int row, unsigned int code, unsigned int character, unsigned int flags)
+{
+        unsigned int key = code, held = flags & WINDOW_KEY_SHIFT, found = 0, mods = 0;
+        int down = (flags & WINDOW_KEY_DOWN) != 0, how = 0;
+
+        if (code >= 128)
+        {
+                wayland_key_mods(row, (long)code, down, (held & WINDOW_KEY_SHIFT) != 0, 0);
+                return;
+        }
+        if (!down)
+        {
+                unsigned int sent = compositor_wl_osk_sent[code];
+
+                compositor_wl_osk_sent[code] = 0;
+                if (sent != COMPOSITOR_WL_OSK_WHOLE)
+                        wayland_key_mods(row, (long)(sent ? sent : code), 0, 0, 0);
+                return;
+        }
+        compositor_wl_osk_sent[code] = 0;
+        if (character)
+                how = compositor_keymap_find(&compositor.keymap, character, code, &found, &mods);
+        if (character && how != 1)
+        {
+                p8 text[5] = {0};
+                positive size = memory_utf8_encode(text, 4, character);
+
+                if (size && wayland_text_commit(row, (const char *)text))
+                {
+                        compositor_wl_osk_sent[code] = COMPOSITOR_WL_OSK_WHOLE;
+                        return;
+                }
+        }
+        if (how)
+                key = found, held = mods;
+        compositor_wl_osk_sent[code] = how == 2 ? COMPOSITOR_WL_OSK_WHOLE : key == code ? 0 : (unsigned short)key;
+        wayland_key_mods(row, (long)key, 1, (held & WINDOW_KEY_SHIFT) != 0, (held & WINDOW_KEY_ALTGR) != 0);
+        if (how == 2)
+        {
+                // The dead key let go, and Space (evdev 57) after it: the accent that was waiting is typed as it is.
+                wayland_key_mods(row, (long)key, 0, 0, 0);
+                wayland_key_mods(row, 57, 1, 0, 0);
+                wayland_key_mods(row, 57, 0, 0, 0);
+        }
+}
+
 // A client's ring, read as the compositor posted it: a motion, a button, a turn of the wheel, and the releases of keys held.
 static void compositor_wl_drain(int row)
 {
@@ -6047,9 +6108,9 @@ static void compositor_wl_drain(int row)
 
                 if (type == WINDOW_EVENT_KEY)
                 {
-                        // The keyboard's key carries the Shift it makes its character with (osk.c): the client is told Shift as a person's.
+                        // The keyboard's key carries the character it means (osk.c), which the client is given by its keymap's keys.
                         if (!(flags & WINDOW_KEY_REPEAT))
-                                wayland_key_shift(row, a, (flags & WINDOW_KEY_DOWN) ? 1 : 0, (flags & WINDOW_KEY_SHIFT) ? 1 : 0);
+                                compositor_wl_osk_key(row, (unsigned int)a, (unsigned int)b, flags);
                         continue;
                 }
                 if (type == WINDOW_EVENT_PINCH)

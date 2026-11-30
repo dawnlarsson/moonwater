@@ -428,7 +428,7 @@ static struct
         long tokens;
         struct wayland_table token_table;
         long pinch_x, pinch_y;
-        unsigned long synth_code;
+        unsigned long synth_code, synth_mods; // the key a press held Shift and AltGr for (wayland_key_mods), and which of the two (bits 1 and 2)
         long xwayland_uid, idle_notifies;
         unsigned long pool_id;
         long cursor_client, cursor_surface, cursor_hot_x, cursor_hot_y;
@@ -4353,15 +4353,50 @@ WAYLAND_API void wayland_key(long row, long code, long pressed)
         }
 }
 
-WAYLAND_API void wayland_key_shift(long row, long code, long pressed, long shift)
+// The Shift and AltGr a key was pressed with that the keyboard did not hold (wayland_key_mods) let go: the press's, or a release that never came.
+static void wayland_synth_end(long row)
 {
+        if (wayland.synth_mods & 1u) wayland_key(row, 42, 0);
+        if (wayland.synth_mods & 2u) wayland_key(row, 100, 0);
+        wayland.synth_mods = 0, wayland.synth_code = 0;
+}
+
+// A key of a keyboard that holds no modifier of its own (the on-screen one) at the level its character is on: the client is told Shift and
+// AltGr are down, as a person's would be, for the press and not for longer, whatever the keyboard held before. A release of the key lets them go.
+WAYLAND_API void wayland_key_mods(long row, long code, long pressed, long shift, long altgr)
+{
+        long want[2] = {shift != 0, altgr != 0};
+
         if (!wayland.host) return;
-        if (pressed && shift && code != 42 && code != 54 && code >= 1 && code < 128 && !wayland.synth_code &&
-            !wayland_key_down(42) && !wayland_key_down(54))
-                wayland_key(row, 42, 1), wayland.synth_code = (unsigned long)code;
+        if (pressed && wayland.synth_code && wayland.synth_code != (unsigned long)code) wayland_synth_end(row);
+        if (pressed && (want[0] || want[1]) && !wayland.synth_code && code >= 1 && code < 128 && code != 42 && code != 54 && code != 100)
+        {
+                if (want[0] && !wayland_key_down(42) && !wayland_key_down(54)) wayland_key(row, 42, 1), wayland.synth_mods |= 1u;
+                if (want[1] && !wayland_key_down(100)) wayland_key(row, 100, 1), wayland.synth_mods |= 2u;
+                if (wayland.synth_mods) wayland.synth_code = (unsigned long)code;
+        }
         wayland_key(row, code, pressed);
-        if (!pressed && wayland.synth_code == (unsigned long)code)
-                wayland_key(row, 42, 0), wayland.synth_code = 0;
+        if (!pressed && wayland.synth_code == (unsigned long)code) wayland_synth_end(row);
+}
+
+// A string the keyboard means and the layout has no key for (a long press's accent on a keyboard without it), committed to the text field its
+// client has open, as an input method does it. 0 when the client has no field open on the row that has the keys.
+WAYLAND_API long wayland_text_commit(long row, const char *text)
+{
+        struct wayland_client *c;
+        long sent = 0;
+
+        if (!wayland.host || row != wayland.keyboard_row || !wayland_row_surface(row, &c)) return 0;
+        for (long at = 0; at < c->tbl[WLT_TEXT].count; at++)
+        {
+                struct wayland_text *t = &c->texts[at];
+
+                if (!t->live || !t->enabled || t->row != row) continue;
+                wayland_ev_str(c, t->id, WLE_zwp_text_input_v3_commit_string, text);
+                wayland_ev(c, t->id, WLE_zwp_text_input_v3_done, (unsigned int)t->serial);
+                sent = 1;
+        }
+        return sent;
 }
 
 static void wayland_keyboards_update(int keymap)
