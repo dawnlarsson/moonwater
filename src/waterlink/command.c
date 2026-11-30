@@ -1900,7 +1900,21 @@ static b32 link_group_new(string_address address_to words, positive count)
         {
                 bipolar forgot = link_group_forget_members(link_group_mark(namespace));
 
-                dropped = forgot > 0 ? (positive)forgot : 0;
+                //      The new key is in the file already; the machines the old
+                //      one paired are the point of making it again, and are said
+                //      to be kept when the peers file did not take their going,
+                //      not counted as none and forgotten.
+                if (forgot < 0)
+                {
+                        link_group_carry(namespace, key, may);
+                        return host_refuse("group %s has a new key, but %s could not be "
+                                           "locked, read or written, so the machines "
+                                           "the old key paired are still linked: run "
+                                           "moonwater link group new again to forget "
+                                           "them\n",
+                                           namespace, LINK_PEERS_PATH);
+                }
+                dropped = (positive)forgot;
                 host_say(log, host_label "group %s has a new key, and the %p machines "
                                          "the old one paired are forgotten here: "
                                          "anything that carries the old key is out of "
@@ -2243,11 +2257,14 @@ static bipolar link_pair_open(string_address namespace, p8 address_to code,
 
         if (groups.count < LINK_GROUPS_MAX)
         {
+                p64 boot = link_boot_token();
+
                 record = link_group_append(address_of groups, namespace);
                 memory_copy(record->key, key, 32);
                 record->may = LINK_PAIR_MAY;
                 record->flags = LINK_GROUP_ONCE;
                 record->expires = now + link_pair_seconds();
+                memory_copy(record->reserved, address_of boot, sizeof boot);
                 record->expect = expect ? link_name_check(expect, WATERLINK_NAME_MAX)
                                         : 0;
                 answer = link_groups_save(address_of groups) < 0 ? -EIO : 0;
@@ -2484,6 +2501,13 @@ static b32 link_pair_wait(link_pair_made address_to made, string_address namespa
 
         if (tty && shown)
                 host_say(log, "\n");
+        //      The code goes before the listener does, as the leash's process
+        //      does it: putting the switch back waits up to three seconds for
+        //      the listener to stop, and a code that was stopped, cancelled or
+        //      out of time still opened for a machine for all of them. A code
+        //      a machine used is closed already, and kept its half minute.
+        if (!closed)
+                link_pair_close(made->mark);
         link_before_restore(before);
         //      Five ways a wait ends, and each says which, with its own next
         //      step: used (above), refused (a machine had the code and was
@@ -2492,7 +2516,6 @@ static b32 link_pair_wait(link_pair_made address_to made, string_address namespa
                 return host_refuse("refused: a machine used the code, but it is "
                                    "already linked, and keeps what it may do  "
                                    "next: moonwater link shows it\n");
-        link_pair_close(made->mark);
         if (stopped)
                 return host_refuse("no answer: stopped before a machine used the "
                                    "code, and the code no longer works  next: "
@@ -2539,14 +2562,16 @@ static b32 link_pair_start(string_address namespace, p8 address_to code,
                 return host_refuse("%s could not be read\n", LINK_GROUPS_PATH);
         if (opened < 0)
                 return host_refuse("%s could not be written\n", LINK_GROUPS_PATH);
+        //      The leash first: starting the listener waits up to three seconds,
+        //      and a command killed in them left the code in the file and the
+        //      switch on, with nothing to take either back.
         link_before_take(before);
+        link_pair_guard(made->mark, before);
         if (!link_switch(true, false))
-        {
-                link_pair_guard(made->mark, before);
                 return 0;
-        }
         link_pair_close(made->mark);
         link_before_restore(before);
+        link_pair_release();
         return 1;
 }
 
@@ -3207,19 +3232,47 @@ static b32 link_transport_verb(string_address word)
 
 static b32 link_policy_verb(p8 allow, string_address address_to words, positive count)
 {
-        p32 mask = link_policy_load();
+        p32 mask;
         p32 change = 0;
         p8 grants[96];
         string_address bad = null;
+        bipolar lock;
 
         if (!count)
                 return host_usage();
         if (!link_grants_parse(words, count, address_of change, address_of bad))
                 return host_refuse("unknown grant %s (expected shell, run, files, log, input, or all)\n",
                                    bad);
+        //      Read, changed and written under the lock every other change to
+        //      what this machine keeps is made under: two of these at once
+        //      each read the same mask and the last write kept one change, so
+        //      a deny-all was lost to an allow-all beside it. A policy that is
+        //      there and cannot be read is no mask to change (it reads as
+        //      nothing allowed): saved over, it would make one up.
+        lock = link_peers_lock();
+        if (lock < 0)
+                return host_refuse("%s could not be locked\n", LINK_PEERS_LOCK);
+        {
+                p32 held;
+                positive got = 0;
+                bipolar read = link_read_private_records(
+                        LINK_POLICY_PATH, (p8 address_to)address_of held,
+                        sizeof held, sizeof held, address_of got);
+
+                if (read < 0 && read != -ENOENT)
+                {
+                        link_peers_unlock(lock);
+                        return host_refuse("%s could not be read\n", LINK_POLICY_PATH);
+                }
+        }
+        mask = link_policy_load();
         mask = allow ? (mask | change) : (mask & ~change);
         if (!link_policy_save(mask))
+        {
+                link_peers_unlock(lock);
                 return host_refuse("%s could not be written\n", LINK_POLICY_PATH);
+        }
+        link_peers_unlock(lock);
         link_grants_text(mask, grants, sizeof grants);
         host_say(log, "this machine allows %s\n", (string_address)grants);
         return 0;

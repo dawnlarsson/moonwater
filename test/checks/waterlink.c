@@ -10738,6 +10738,26 @@ static fn pairing_codes(bipolar listener, p16 port)
         check("while one with exactly its five minutes left is open",
               !link_group_spent(link_nearby.groups.record, boot));
 
+        //      A code left by an earlier boot whose seconds happen to read as
+        //      live in this one (made T seconds in, read again T seconds in):
+        //      the boot it records says it is another's, and it is spent.
+        {
+                p64 here = link_boot_token();
+                p64 other = here ^ 0x5a5a5a5a5a5a5a5aull;
+
+                memory_copy(link_nearby.groups.record[0].reserved,
+                            address_of here, sizeof here);
+                check("a code made in this boot, with its minutes left, is open",
+                      here && !link_group_spent(link_nearby.groups.record, boot));
+                memory_copy(link_nearby.groups.record[0].reserved,
+                            address_of other, sizeof other);
+                check("sec: a code made in another boot is spent, whatever "
+                      "seconds it has left",
+                      here && link_group_spent(link_nearby.groups.record, boot));
+                memory_zero(link_nearby.groups.record[0].reserved,
+                            sizeof link_nearby.groups.record[0].reserved);
+        }
+
         //      Runs out in the file as well, as the listener's turn finds it.
         wls_group_file(LINK_GROUP_ONCE, boot, 0);
         link_nearby.lan.socket = wls_quiet_socket();
