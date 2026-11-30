@@ -2414,7 +2414,7 @@ static fn link_pair_show(p64 left)
         was already linked). A code that a cancel removed is seen gone within a
         quarter of a second; one that runs out is removed by the listener. */
 static b32 link_pair_wait(link_pair_made address_to made, string_address namespace,
-                          link_before address_to before)
+                          link_before address_to before, p8 there)
 {
         bipolar signals = link_signals_open(false);
         b32 stopped = 0;
@@ -2494,14 +2494,44 @@ static b32 link_pair_wait(link_pair_made address_to made, string_address namespa
                                    "next: moonwater link shows it\n");
         link_pair_close(made->mark);
         if (stopped)
-                return host_refuse("no answer: stopped before a machine used the "
-                                   "code, and the code no longer works  next: "
-                                   "moonwater link pair makes another\n");
+                return there ? host_refuse("no answer: stopped before the other "
+                                           "machine answered, and this machine "
+                                           "looks for it no more  next: moonwater "
+                                           "link NAME CODE again, while the other "
+                                           "machine still waits\n")
+                             : host_refuse("no answer: stopped before a machine "
+                                           "used the code, and the code no longer "
+                                           "works  next: moonwater link pair makes "
+                                           "another\n");
         if (!live && link_boot_seconds() < made->expires)
-                return host_refuse("no answer: moonwater link cancel ended the wait "
-                                   "before a machine used the code, and the code "
-                                   "no longer works  next: moonwater link pair "
-                                   "makes another\n");
+                return there ? host_refuse("no answer: moonwater link cancel ended "
+                                           "the wait before the other machine "
+                                           "answered, and this machine looks for it "
+                                           "no more  next: moonwater link NAME CODE "
+                                           "again, while the other machine still "
+                                           "waits\n")
+                             : host_refuse("no answer: moonwater link cancel ended "
+                                           "the wait before a machine used the "
+                                           "code, and the code no longer works  "
+                                           "next: moonwater link pair makes "
+                                           "another\n");
+        //      The machine that typed NAME CODE did not make the code: what
+        //      it can say is that nothing answered, and not whose fault. A
+        //      wrong code, a wrong name, a machine that is not waiting, and
+        //      one on another network look alike from here, and the other
+        //      machine says nothing of which to anyone, so none is guessed.
+        if (there)
+                return host_refuse("no answer: no machine answered to %s and this "
+                                   "code in %p seconds, so none was linked. A name "
+                                   "or code typed other than the other machine "
+                                   "printed it, a code it no longer waits on (a "
+                                   "code lasts five minutes, and moonwater link "
+                                   "cancel there ends it), and a machine on "
+                                   "another network all look the same from here, "
+                                   "and a machine does not say which  next: "
+                                   "moonwater link pair there, and type its name "
+                                   "and code as it prints them\n",
+                                   namespace, (positive)link_pair_seconds());
         //      This machine keeps no record of a try it refused, so the one
         //      thing an expiry can say is that nobody got the code through.
         return host_refuse("expired: nobody used the code in %p seconds, so no "
@@ -2624,13 +2654,26 @@ static b32 link_pair_here(string_address expect)
                  (positive)link_pair_seconds());
         crypto_forget(code, sizeof code);
         return link_pair_wait(address_of made, (string_address)name,
-                              address_of before);
+                              address_of before, false);
 }
 
 /*      Said by each refusal that comes before anything is sent: the other
         machine is not reached, so a person is not left to wonder whether it
         was. */
 #define LINK_UNSENT "nothing was sent, so the other machine was not reached"
+
+/*      A typed word as a refusal says it back: itself while it is short and
+        printable, else only that it was a word, so escape codes in a name or
+        a megabyte in a code are never written to the terminal. */
+static string_address link_typed_shown(string_address text, positive most)
+{
+        positive length = string_length(text);
+
+        for (positive at = 0; at < length; at++)
+                if ((p8)text[at] < 32 || (p8)text[at] > 126)
+                        return (string_address) "that word";
+        return length > most ? (string_address) "that word" : text;
+}
 
 static b32 link_pair_there(string_address typed_name, string_address typed)
 {
@@ -2650,13 +2693,15 @@ static b32 link_pair_there(string_address typed_name, string_address typed)
         if (string_length(typed_name) >= WATERLINK_NAME_MAX)
                 return host_refuse("unknown name: %s is not a machine name; "
                                    "letters, digits, . - _, up to 31; " LINK_UNSENT "\n",
-                                   typed_name);
+                                   link_typed_shown(typed_name,
+                                                    WATERLINK_NAME_MAX - 1));
         link_fold_name(typed_name, name);
         if (!link_name_good((string_address)name))
                 return host_refuse("unknown name: %s is not a machine name; "
                                    "letters, digits, . - _, up to 31, and not one "
                                    "of the words link uses; " LINK_UNSENT "\n",
-                                   typed_name);
+                                   link_typed_shown(typed_name,
+                                                    WATERLINK_NAME_MAX - 1));
         link_machine_name(own);
         if (string_equals((string_address)own, (string_address)name))
                 return host_refuse("%s is this machine's own name; " LINK_UNSENT "\n",
@@ -2665,14 +2710,15 @@ static b32 link_pair_there(string_address typed_name, string_address typed)
                 return host_refuse("wrong code length: %s has %p symbols, and a code "
                                    "has %p, as moonwater link pair prints it: "
                                    "abc-def; " LINK_UNSENT "\n",
-                                   typed, (positive)symbols,
+                                   link_typed_shown(typed, 2 * LINK_CODE_LENGTH),
+                                   (positive)symbols,
                                    (positive)LINK_CODE_LENGTH);
         if (!link_code_clean(typed, code))
                 return host_refuse("code not accepted: %s has a character that no "
                                    "code uses; a code is letters and digits, and "
                                    "no u. Copy it again from moonwater link pair; "
                                    LINK_UNSENT "\n",
-                                   typed);
+                                   link_typed_shown(typed, 2 * LINK_CODE_LENGTH));
         //      The code is in /proc/PID/cmdline for the five minutes this
         //      waits, which every user reads below the locked tier, and it
         //      opens every grant a code gives: wiped, as a group's secret is.
@@ -2695,7 +2741,7 @@ static b32 link_pair_there(string_address typed_name, string_address typed)
                                  "seconds\n",
                  (string_address)name, (positive)link_pair_seconds());
         return link_pair_wait(address_of made, (string_address)name,
-                              address_of before);
+                              address_of before, true);
 }
 
 /*      The codes this machine has waiting, cleared: a pairing that is waiting
@@ -3352,8 +3398,46 @@ static p8 link_code_shaped(string_address word)
 {
         p8 code[LINK_CODE_LENGTH + 1];
 
-        return string_length(word) == LINK_CODE_LENGTH + 1 && word[3] == '-' &&
-               link_code_clean(word, code);
+        p8 shaped = string_length(word) == LINK_CODE_LENGTH + 1 && word[3] == '-' &&
+                    link_code_clean(word, code);
+
+        crypto_forget(code, sizeof code);
+        return shaped;
+}
+
+/*      What a refused `link WORD ...` adds when the words look like a code that
+        was typed so it is not one: the code alone, where the name goes first;
+        six symbols with no hyphen, which is told from a command by its hyphen
+        (whoami, reboot); or the two halves said as two words. Only the typed
+        words are looked at, never the peers: whether a machine is known is
+        not told here. */
+static string_address link_code_hint(string_address verb,
+                                     string_address address_to arguments,
+                                     positive count)
+{
+        p8 code[LINK_CODE_LENGTH + 1];
+        p8 joined[LINK_CODE_LENGTH + 1];
+        string_address hint = (string_address) "";
+
+        if (count == 3 && link_code_shaped(verb))
+                hint = (string_address) ". That word is shaped like a code, and "
+                                        "a code comes after the machine's name";
+        else if (count == 4 && link_code_clean(arguments[3], code))
+                hint = (string_address) ". A code is told from a command by its "
+                                        "hyphen: abc-def";
+        else if (count == 5 && string_length(arguments[3]) == 3 &&
+                 string_length(arguments[4]) == 3)
+        {
+                memory_copy(joined, arguments[3], 3);
+                memory_copy(joined + 3, arguments[4], 3);
+                joined[LINK_CODE_LENGTH] = 0;
+                if (link_code_clean((string_address)joined, code))
+                        hint = (string_address) ". A code is one word, abc-def, "
+                                                "and not two";
+        }
+        crypto_forget(code, sizeof code);
+        crypto_forget(joined, sizeof joined);
+        return hint;
 }
 
 static b32 link_dispatch(string_address address_to arguments, positive count)
@@ -3386,7 +3470,12 @@ static b32 link_dispatch(string_address address_to arguments, positive count)
         //      nobody's: what root would be told, anyone is.
         if (verb && !v && !link_name_good(verb))
                 return count == 4 && link_code_shaped(arguments[3])
-                           ? host_refuse("%s is not a machine name\n", verb)
+                           ? host_refuse("unknown name: %s is not a machine name; "
+                                         "letters, digits, . - _, up to 31, and "
+                                         "not one of the words link uses; "
+                                         LINK_UNSENT "\n",
+                                         link_typed_shown(verb,
+                                                          WATERLINK_NAME_MAX - 1))
                            : host_usage();
 
         //      The key, the machines and the groups are root's files: for
@@ -3439,8 +3528,8 @@ static b32 link_dispatch(string_address address_to arguments, positive count)
                                        count == 3 ? LINK_KIND_SHELL : LINK_KIND_RUN,
                                        arguments + 3, count - 3);
         return host_refuse("no machine is called %s: moonwater link pair "
-                           "on it, then moonwater link NAME CODE here\n",
-                           verb);
+                           "on it, then moonwater link NAME CODE here%s\n",
+                           verb, link_code_hint(verb, arguments, count));
 }
 
 /*
