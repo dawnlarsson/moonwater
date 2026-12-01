@@ -12032,6 +12032,7 @@ b32 main()
         GROUP("check_taskbar_edit", check_taskbar_edit());
         GROUP("check_taskbar_tab_menu", check_taskbar_tab_menu());
         GROUP("check_desk_menu", check_desk_menu());
+        GROUP("check_desktop_icons", check_desktop_icons()); // not run here: the box is down (written 2026-12-01)
         GROUP("check_apps_registry", check_apps_registry());
         GROUP("check_taskbar_pins", check_taskbar_pins());
         GROUP("check_launcher_kept", check_launcher_kept());
