@@ -150,6 +150,9 @@ static const struct { const char *name; unsigned char len; } xwm_ext_spec[] = {
 #define COMPOSITOR_XWM_FOCUSED 262144u
 #define COMPOSITOR_XWM_BORDERLESS 524288u
 #define COMPOSITOR_XWM_UTILITY 1048576u // _NET_WM_WINDOW_TYPE lists UTILITY: a tool window, or laf's menus and tooltips
+// The window has been told what the compositor has of its row (compositor_xwm_sync): till then its FULLSCREEN is its own ask, which the
+// first pass with a picture asks of the rules as the state it maps with (WR_BY_MAP); from then on its state word is what it was told.
+#define COMPOSITOR_XWM_TOLD 2097152u
 #define COMPOSITOR_XWM_POPUPISH (COMPOSITOR_XWM_OVERRIDE | COMPOSITOR_XWM_POPUPTYPE)
 // Where a window's place came from (compositor_xwm_window.placed): its WM_NORMAL_HINTS (USPosition or PPosition), or before they
 // are read a place it asked before its map; and a place it asked after its map, before Canvas has the window, which the hints
@@ -174,7 +177,9 @@ struct compositor_xwm_window
         unsigned int width, height, sent_w, sent_h, restore_w, restore_h, min_w, min_h, max_w, max_h;
         unsigned char closes, placed, no_input;
         unsigned char tabless; // xwm took the row's tab away: the window is a part of another (compositor_xwm_part)
-        unsigned char left_fullscreen; // the person took it out of fullscreen (F11, Super+F11): its own asks to go back are refused till they put it back
+        // The person took it out of fullscreen (F11, Super+F11): the compositor's choice of its row (compositor_fullscreen_left), read at each
+        // pass and kept here only across an unmap, so a row it is bound to again keeps it (compositor_xwm_resolve). Never inferred here.
+        unsigned char left_fullscreen;
         // The monitor as the window's own client sees it under Xwayland's resolution emulation (_XWAYLAND_RANDR_EMU_MONITOR_RECTS): a game
         // that set a mode of 1600x900 on a 1920x1080 screen is made fullscreen at 1600x900, and Xwayland scales its surface to the screen
         // (a viewport, which the plane scales for nothing). 0 by 0 when it set none.
@@ -1091,14 +1096,18 @@ static void xwm_property(struct compositor_xwm *x, const unsigned char *in, long
                         w->state |= xwm_net_state_bits(x, xwm_get32(r.value + at), 0);
                 if ((w->state & COMPOSITOR_XWM_ADOPTED) && w->row >= 0 && w->row < COMPOSITOR_ROWS)
                 {
-                        if ((w->state & COMPOSITOR_XWM_FULLSCREEN) && !had_fs && !compositor.fullscreen[w->row] && w->left_fullscreen)
-                                w->state &= ~COMPOSITOR_XWM_FULLSCREEN, compositor_xwm_net_state(x, w->id, (int)w->state), compositor_xwm_counted_refusal();
-                        else if ((w->state & COMPOSITOR_XWM_FULLSCREEN) && !had_fs && !compositor.fullscreen[w->row])
+                        // The state it maps with, asked of the rules (WR_BY_MAP: refused where the person took it out of fullscreen). A row with
+                        // no picture yet keeps the ask as the window's own, for its first pass (compositor_xwm_sync); a refusal is told.
+                        if ((w->state & COMPOSITOR_XWM_FULLSCREEN) && !had_fs && !compositor.fullscreen[w->row])
                         {
                                 if (!had_max)
                                         w->restore_w = w->width, w->restore_h = w->height;
                                 xwm_tab_class(x, w);
-                                compositor_fullscreen_on(w->row, compositor_xwm_covers(w));
+                                if (compositor_window_event(w->row, WR_EV_FULLSCREEN_ON, WR_BY_MAP, compositor_xwm_covers(w), 0) == WR_REFUSE &&
+                                    compositor.showing[w->row])
+                                        compositor_xwm_counted_refusal();
+                                if (compositor.showing[w->row] && !compositor.fullscreen[w->row])
+                                        w->state &= ~COMPOSITOR_XWM_FULLSCREEN, xwm_tab_class(x, w), compositor_xwm_net_state(x, w->id, (int)w->state);
                         }
                         else if ((w->state & COMPOSITOR_XWM_MAXIMIZED) && !had_max && !(w->state & COMPOSITOR_XWM_FULLSCREEN) &&
                                  compositor.arranged[w->row] == COMPOSITOR_FLOATING)
@@ -1374,7 +1383,7 @@ static void xwm_unmapped(struct compositor_xwm *x, struct compositor_xwm_window 
         if (w->id && w->id == x->focus_window)
                 x->focus_window = 0, x->focus_row = -3;
         xwm_row_unbind(x, w);
-        w->state &= ~(COMPOSITOR_XWM_ADOPTED | COMPOSITOR_XWM_RAISED | COMPOSITOR_XWM_COVERED | COMPOSITOR_XWM_HIDDEN);
+        w->state &= ~(COMPOSITOR_XWM_ADOPTED | COMPOSITOR_XWM_RAISED | COMPOSITOR_XWM_COVERED | COMPOSITOR_XWM_HIDDEN | COMPOSITOR_XWM_TOLD);
         w->closes = 0, w->sent_x = w->sent_y = COMPOSITOR_XWM_NO_PLACE, w->sent_w = w->sent_h = 0, x->last_stack_gen = 0;
 }
 
@@ -1542,6 +1551,9 @@ static void compositor_xwm_resolve(struct compositor_xwm *x, struct compositor_x
         if (row < 0 || w->row == (int)row)
                 return;
         xwm_row_bind(x, w, (int)row);
+        // The person's choice of the window before it was unmapped is its new row's (compositor_fullscreen_left), before its state is asked.
+        if (w->left_fullscreen)
+                compositor_fullscreen_left_keep((int)row);
         xwm_shape_ask(x, w);
         x->last_stack_gen = 0;
         compositor_xwm_app(w);
@@ -1557,9 +1569,11 @@ static void compositor_xwm_resolve(struct compositor_xwm *x, struct compositor_x
                         compositor_layer_set((int)row, WINDOW_LAYER_ABOVE, -1);
                 if (w->state & COMPOSITOR_XWM_FULLSCREEN)
                 {
-                        compositor_fullscreen_on((int)row, covers >= 0 ? covers : compositor_xwm_covers(w));
-                        if (!compositor_xwm_is_popup(w) && !w->transient && !w->no_input && compositor_space_row_active((int)row))
-                                compositor_reveal((int)row);
+                        // The state it maps with (WR_BY_MAP), and shown with the keys on the Space shown. A row with no picture yet is asked
+                        // again at its first pass (compositor_xwm_sync), where this made nothing and the sync took it for the person's choice.
+                        compositor_window_event((int)row, WR_EV_FULLSCREEN_ON, WR_BY_MAP, covers >= 0 ? covers : compositor_xwm_covers(w), 0);
+                        if (!compositor_xwm_is_popup(w) && !w->transient && !w->no_input)
+                                compositor_window_event((int)row, WR_EV_REVEAL, WR_BY_MAP, 0, 0);
                 }
                 else if (w->state & COMPOSITOR_XWM_MAXIMIZED)
                         compositor_arrange((int)row, COMPOSITOR_ROOM);
@@ -1568,7 +1582,7 @@ static void compositor_xwm_resolve(struct compositor_xwm *x, struct compositor_x
                 compositor_xwm_takes_keys(w, (int)row);
 }
 
-// An ask of a window's own the person's choice outweighs (compositor_xwm_may_show, left_fullscreen): counted, and said in the compositor's log
+// An ask of a window's own the person's choice outweighs (the rules' refusals, window_rules.h): counted, and said in the compositor's log
 // for the first few, so a game that fights the person shows there.
 static unsigned int compositor_xwm_refusals;
 static void compositor_xwm_counted_refusal(void)
@@ -1578,98 +1592,89 @@ static void compositor_xwm_counted_refusal(void)
 }
 
 /*
-        Whether a window's own ask to be the one shown is taken: _NET_ACTIVE_WINDOW from it, or WM_CHANGE_STATE or _NET_WM_STATE
-        back from hidden. A pager's ask (source 2: a taskbar, Steam's overlay) is a person's and is always taken. A program's is taken
-        while it, or another of its own windows, has the keys, or nothing does; never while another program has them. A Proton game
-        the person left for another window through Scenes, the taskbar or a click asked straight to be shown again, was revealed,
-        and its fullscreen Space came back over what the person chose (Skyrim). Its own windows are told by the X server's owner of
-        each (XRes) or, where that is not known, by the client's resource base.
+        What only the X window manager knows of a window's ask to be shown (window_rules.h WR_KIN_KEYS, WR_OTHER_KEYS): whether the window
+        that has the keys, shown, is another of its own program's, told by the X server's owner of each (XRes) or, where that is not known, by
+        the client's resource base; or another program's. The rules judge the ask with it (the reveal rows, which were
+        compositor_xwm_may_show): a program's ask is taken while it, or another of its own windows, has the keys, or nothing does; never
+        while another program has them, and never for a window on a Scene the person left (a Proton game the person left for another window
+        asked straight to be shown again, and its fullscreen Space came back over what the person chose: Skyrim, HL2), unless one of its own
+        windows has the keys. A pager's ask (source 2) is taken on the Space shown.
 */
-static int compositor_xwm_may_show(struct compositor_xwm *x, const struct compositor_xwm_window *w, unsigned int source)
+static unsigned int compositor_xwm_kin(struct compositor_xwm *x, const struct compositor_xwm_window *w)
 {
         int focus = (int)compositor.focus;
         const struct compositor_xwm_window *f;
         unsigned int base = x->resource_mask ? ~x->resource_mask : 0xffe00000u;
 
-        if (focus == w->row)
-                return 1;
-        if (!compositor_space_row_active(w->row))
-        {
-                // A window on an inactive Scene (e.g. a fullscreen game like HL2 the person switched away from) must not yank
-                // the active Scene back — even if it spoofs _NET_ACTIVE_WINDOW source=2 (SDL2/Source Engine) or the new Scene
-                // is empty (focus < 0) — unless another of its own windows currently has focus on the active Scene.
-                if (focus >= 0 && focus < COMPOSITOR_ROWS && compositor.showing[focus])
-                {
-                        f = xwm_row_lookup(x, focus, 0);
-                        if (f && ((f->owner && f->owner == w->owner) || (!f->owner && (f->id & base) == (w->id & base))))
-                                return 1;
-                }
-                compositor_xwm_counted_refusal();
+        if (focus < 0 || focus >= COMPOSITOR_ROWS || focus == w->row || !compositor.showing[focus])
                 return 0;
-        }
-        if (source == 2)
-                return 1;
-        if (focus < 0 || focus >= COMPOSITOR_ROWS || !compositor.showing[focus])
-                return 1;
         f = xwm_row_lookup(x, focus, 0);
-        if (f && ((f->owner && f->owner == w->owner) || (!f->owner && (f->id & base) == (w->id & base))))
-                return 1;
-        compositor_xwm_counted_refusal();
-        return 0;
+        return f && ((f->owner && f->owner == w->owner) || (!f->owner && (f->id & base) == (w->id & base))) ? (unsigned int)WR_KIN_KEYS
+                                                                                                           : (unsigned int)WR_OTHER_KEYS;
 }
 
+// A window's own ask to be shown (_NET_ACTIVE_WINDOW, WM_CHANGE_STATE Normal, _NET_WM_STATE_HIDDEN removed), asked of the rules.
+static void compositor_xwm_show_asked(struct compositor_xwm *x, const struct compositor_xwm_window *w, unsigned int source)
+{
+        if (compositor_window_event(w->row, WR_EV_REVEAL, source == 2 ? WR_BY_PAGER : WR_BY_X11, 0, compositor_xwm_kin(x, w)) == WR_REFUSE)
+                compositor_xwm_counted_refusal();
+}
+
+/*
+        The window's own _NET_WM_STATE ask to be fullscreen or not, asked of the rules (WR_BY_X11): refused while its Space is not shown (an
+        SDL2 or Source game on a Fullscreen Space the person left, that leaves fullscreen as it loses the keys, stays in its Space) and, to go
+        back to fullscreen, while the person keeps it out (a Proton game put back what F11 took away). It is told what the compositor has
+        then, taken or not. A window with no picture yet is the X server's alone: its ask is its own state, placed and told as it was, and the
+        rules are asked as it maps (compositor_xwm_sync).
+*/
 static void compositor_xwm_fullscreen(struct compositor_xwm *x, struct compositor_xwm_window *w, int on)
 {
         struct xwm_configure c;
+        int row = w->row, verdict;
 
         w->state &= ~COMPOSITOR_XWM_COVERED;
         if (on == !!(w->state & COMPOSITOR_XWM_FULLSCREEN))
                 return;
-        // A window on an inactive Scene (e.g. an SDL2/Source game on a background Fullscreen Space that tries to unfullscreen on
-        // focus loss) must stay on its own Space instead of tearing it down and dumping itself onto the Desktop Scene it came from.
-        if (w->row >= 0 && !compositor_space_row_active(w->row))
+        if (row < 0 || row >= COMPOSITOR_ROWS || !compositor.showing[row])
         {
+                w->state = on ? (w->state | COMPOSITOR_XWM_FULLSCREEN) : (w->state & ~COMPOSITOR_XWM_FULLSCREEN);
+                if (on)
+                {
+                        if (!(w->state & COMPOSITOR_XWM_MAXIMIZED))
+                                w->restore_w = w->width, w->restore_h = w->height;
+                        xwm_fullscreen_place(w, &c);
+                        compositor_xwm_configure(x, w->id, &c);
+                        w->sent_x = c.x, w->sent_y = c.y, w->sent_w = c.width, w->sent_h = c.height;
+                }
+                else
+                        xwm_restore_size(x, w);
                 compositor_xwm_net_state(x, w->id, (int)w->state);
-                compositor_xwm_counted_refusal();
                 return;
         }
-        // A window the person took out of fullscreen stays out of it on its own ask (a Proton game put back what F11 took away): it is
-        // told its state again, without fullscreen, and goes back when the person puts it back.
-        if (on && w->left_fullscreen)
-        {
-                compositor_xwm_net_state(x, w->id, (int)w->state);
-                compositor_xwm_counted_refusal();
-                return;
-        }
+        // A part of another window made fullscreen is a window of its own (compositor_xwm_part): its tab back first, so it takes a
+        // Fullscreen Space and the band slides off it. With none it stayed out of the Spaces, the band over its foot.
         if (on)
+                w->state |= COMPOSITOR_XWM_FULLSCREEN, xwm_tab_class(x, w);
+        verdict = compositor_window_event(row, on ? WR_EV_FULLSCREEN_ON : WR_EV_FULLSCREEN_OFF, WR_BY_X11, -1, 0);
+        if (verdict == WR_REFUSE)
+                compositor_xwm_counted_refusal();
+        // What the compositor has is what the window is told.
+        w->state = compositor.fullscreen[row] ? (w->state | COMPOSITOR_XWM_FULLSCREEN) : (w->state & ~COMPOSITOR_XWM_FULLSCREEN);
+        if (compositor.fullscreen[row] && verdict == WR_TAKE)
         {
                 if (!(w->state & COMPOSITOR_XWM_MAXIMIZED))
                         w->restore_w = w->width, w->restore_h = w->height;
-                w->state |= COMPOSITOR_XWM_FULLSCREEN;
-                // A part of another window made fullscreen is a window of its own (compositor_xwm_part): its tab back first, so it takes a
-                // Fullscreen Space and the band slides off it. With none it stayed out of the Spaces, the band over its foot.
-                xwm_tab_class(x, w);
-                if (w->row >= 0)
-                        compositor_fullscreen_row(w->row);
                 xwm_fullscreen_place(w, &c);
                 compositor_xwm_configure(x, w->id, &c);
                 w->sent_x = c.x, w->sent_y = c.y, w->sent_w = c.width, w->sent_h = c.height;
-                compositor_xwm_net_state(x, w->id, (int)w->state);
         }
-        else
+        else if (!compositor.fullscreen[row])
         {
-                w->state &= ~COMPOSITOR_XWM_FULLSCREEN;
-                compositor_xwm_net_state(x, w->id, (int)w->state);
-                if (w->row >= 0 && compositor.fullscreen[w->row])
-                        compositor_fullscreen_off(w->row);
-                else if (w->row >= 0 && (w->state & COMPOSITOR_XWM_MAXIMIZED))
-                        compositor_arrange(w->row, COMPOSITOR_ROOM);
-                else if (w->row >= 0)
-                        compositor_float(w->row);
-                if (w->row < 0 || compositor.arranged[w->row] == COMPOSITOR_FLOATING)
+                if (verdict == WR_TAKE && compositor.arranged[row] == COMPOSITOR_FLOATING)
                         xwm_restore_size(x, w);
                 xwm_tab_class(x, w);
         }
+        compositor_xwm_net_state(x, w->id, (int)w->state);
 }
 
 static void compositor_xwm_clamp_size(const struct compositor_xwm_window *w, unsigned int *width, unsigned int *height)
@@ -1698,14 +1703,29 @@ static void compositor_xwm_sync(struct compositor_xwm *x, struct compositor_xwm_
 
         if (compositor_row_facts(w->row, &f) != 0)
                 return;
-        // The compositor's side changed it (the person's F11 or Super+F11, Scenes): what the person chose is kept against the window's own asks.
+        /*
+                The window is told what the compositor has (window_rules.h), and nothing is inferred of a difference: its fullscreen is the
+                compositor's, and so is the person's choice to keep it out (compositor_fullscreen_left, recorded where the person took it out).
+                Any fullscreen lost on the compositor's side was taken here for the person's F11, and the window's own asks to go back were
+                refused for good: a minimise (Wine's late iconify) or an ask made before the row had a picture was enough. At the first pass
+                with a picture, the state the window mapped with is asked of the rules (WR_BY_MAP).
+        */
+        if (!(w->state & COMPOSITOR_XWM_TOLD))
+        {
+                w->state |= COMPOSITOR_XWM_TOLD;
+                if ((w->state & COMPOSITOR_XWM_FULLSCREEN) && !f.fullscreen &&
+                    compositor_window_event(w->row, WR_EV_FULLSCREEN_ON, WR_BY_MAP, compositor_xwm_covers(w), 0) == WR_TAKE &&
+                    compositor_row_facts(w->row, &f) != 0)
+                        return;
+        }
         if (!!(w->state & COMPOSITOR_XWM_FULLSCREEN) != !!f.fullscreen)
         {
                 if (f.fullscreen)
-                        w->restore_w = w->width, w->restore_h = w->height, w->state |= COMPOSITOR_XWM_FULLSCREEN, w->left_fullscreen = 0;
+                        w->restore_w = w->width, w->restore_h = w->height, w->state |= COMPOSITOR_XWM_FULLSCREEN;
                 else
-                        w->state &= ~(COMPOSITOR_XWM_FULLSCREEN | COMPOSITOR_XWM_COVERED), w->left_fullscreen = 1;
+                        w->state &= ~(COMPOSITOR_XWM_FULLSCREEN | COMPOSITOR_XWM_COVERED);
         }
+        w->left_fullscreen = (unsigned char)compositor_fullscreen_left_of(w->row);
         if (!(w->state & COMPOSITOR_XWM_FULLSCREEN))
                 w->state = f.filling ? (w->state | COMPOSITOR_XWM_MAXIMIZED) : (w->state & ~COMPOSITOR_XWM_MAXIMIZED);
         w->state = f.layer == WINDOW_LAYER_ABOVE ? (w->state | COMPOSITOR_XWM_ABOVE) : (w->state & ~COMPOSITOR_XWM_ABOVE);
@@ -3465,10 +3485,19 @@ static void xwm_event(struct compositor_xwm *x, const struct xwm_event *e)
                         // A shape is told whole by the window's size (xwm_shape_reply): a shaped window's new size asks it again.
                         if (w->row >= 0 && (w->width != prev_w || w->height != prev_h) && compositor_row_shaped(w->row))
                                 xwm_shape_ask(x, w);
+                        // An override (or a borderless window) grown to cover a screen is a fullscreen toplevel: the window a toplevel, then
+                        // its fullscreen asked of the rules as the state it maps with, and the window told what the compositor made of it.
                         if ((w->state & COMPOSITOR_XWM_ADOPTED) && (w->state & (COMPOSITOR_XWM_OVERRIDE | COMPOSITOR_XWM_BORDERLESS)) &&
-                            w->row >= 0 && w->row < COMPOSITOR_ROWS && !(w->state & COMPOSITOR_XWM_FULLSCREEN) && !w->left_fullscreen &&
-                            (w->width != prev_w || w->height != prev_h) && (covers = compositor_xwm_covers(w)) >= 0)
-                                xwm_promote_fullscreen(x, w, prev_w, prev_h), compositor_row_promote_toplevel(w->row, covers);
+                            w->row >= 0 && w->row < COMPOSITOR_ROWS && !(w->state & COMPOSITOR_XWM_FULLSCREEN) &&
+                            !compositor_fullscreen_left_of(w->row) && (w->width != prev_w || w->height != prev_h) &&
+                            (covers = compositor_xwm_covers(w)) >= 0)
+                        {
+                                xwm_promote_fullscreen(x, w, prev_w, prev_h);
+                                compositor_row_promote_toplevel(w->row, -1);
+                                compositor_window_event(w->row, WR_EV_FULLSCREEN_ON, WR_BY_MAP, covers, 0);
+                                if (compositor.showing[w->row] && !compositor.fullscreen[w->row])
+                                        w->state &= ~(COMPOSITOR_XWM_FULLSCREEN | COMPOSITOR_XWM_COVERED), compositor_xwm_net_state(x, w->id, (int)w->state);
+                        }
                         else if ((w->state & COMPOSITOR_XWM_ADOPTED) && compositor_xwm_is_popup(w) && w->row >= 0)
                                 w->dirty = 1;
                 }
@@ -3587,9 +3616,9 @@ static void xwm_event(struct compositor_xwm *x, const struct xwm_event *e)
                         if (hidden && (e->data[1] == hidden || e->data[2] == hidden) && xwm_row_showing(w) && !compositor_xwm_is_popup(w))
                         {
                                 if (xwm_net_state_apply(e->data[0], (compositor.state[w->row] & WINDOW_MINIMIZED) ? 1u : 0u, 1u))
-                                        compositor_minimize_row(w->row);
-                                else if (compositor_xwm_may_show(x, w, 1))
-                                        compositor_reveal(w->row);
+                                        compositor_window_event(w->row, WR_EV_MINIMIZE, WR_BY_X11, 0, 0);
+                                else
+                                        compositor_xwm_show_asked(x, w, 1);
                         }
                         if ((bits & COMPOSITOR_XWM_ABOVE) && !(w->state & COMPOSITOR_XWM_DESKTOP))
                         {
@@ -3615,9 +3644,8 @@ static void xwm_event(struct compositor_xwm *x, const struct xwm_event *e)
                         compositor_xwm_moveresize(xwm_find(x, e->window, 0), e->data[2]);
                 else if (e->atom && e->atom == x->atoms[COMPOSITOR_XWM_A_NET_ACTIVE])
                 {
-                        if ((w = xwm_find(x, e->window, 0)) && xwm_row_showing(w) && !compositor_xwm_is_popup(w) &&
-                            compositor_xwm_may_show(x, w, e->format == XWM_FORMAT_32 ? e->data[0] : 0))
-                                compositor_reveal(w->row);
+                        if ((w = xwm_find(x, e->window, 0)) && xwm_row_showing(w) && !compositor_xwm_is_popup(w))
+                                compositor_xwm_show_asked(x, w, e->format == XWM_FORMAT_32 ? e->data[0] : 0);
                 }
                 else if (e->atom && e->atom == x->atoms[COMPOSITOR_XWM_A_NET_CLOSE])
                 {
@@ -3630,10 +3658,11 @@ static void xwm_event(struct compositor_xwm *x, const struct xwm_event *e)
                 {
                         if ((w = xwm_find(x, e->window, 0)) && xwm_row_showing(w) && !compositor_xwm_is_popup(w))
                         {
+                                // Late or not, the window's own minimise: put away, fullscreen and its Space kept (the rules' minimise rows).
                                 if (e->data[0] == COMPOSITOR_XWM_STATE_ICONIC)
-                                        compositor_minimize_row(w->row);
-                                else if (compositor_xwm_may_show(x, w, 1))
-                                        compositor_reveal(w->row);
+                                        compositor_window_event(w->row, WR_EV_MINIMIZE, WR_BY_X11, 0, 0);
+                                else
+                                        compositor_xwm_show_asked(x, w, 1);
                         }
                 }
                 break;

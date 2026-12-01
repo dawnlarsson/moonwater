@@ -3,6 +3,20 @@
         persistence, row intake/teardown (compositor_take, compositor_leave), OSK, clipboard, DnD, popups, and doors.
 */
 
+#include "window_rules.h" // the window rules: the table compositor_window_event reads, and what a window's clients are told of it
+
+/*
+        The person's choice to keep a window out of fullscreen (window_rules.h WR_LEFT), the compositor's and no client's: set where
+        fullscreen is lost (compositor_space_exit_fullscreen) by the cause of the change in progress (compositor_fullscreen_cause, the asker
+        of compositor_window_event; -1 outside one, which is the person's hand, a drag, a resize or a tile, as every such loss was taken
+        before), cleared where fullscreen is taken (compositor_row_mode) and with the row. The X window manager reads it
+        (compositor_xwm_sync), where it inferred it from a difference of its own word and the compositor's.
+*/
+static unsigned char compositor_fullscreen_left[WINDOWS];
+static int compositor_fullscreen_cause = -1;
+static unsigned int compositor_window_facts(int row, unsigned int extra);
+static int compositor_window_event(int row, unsigned int event, unsigned int by, int arg, unsigned int extra);
+
 static void compositor_stack_remove(int row)
 {
         unsigned int at = 0;
@@ -428,21 +442,25 @@ struct compositor_row_facts
         signed char layer;
 };
 
+// What the clients are told of a row (the shim's facts, the X window manager's sync): its fullscreen, hidden and focused from the rules' one
+// derivation of the compositor's own state (wr_tell), never from a copy of their own.
 static int compositor_row_facts(int row, struct compositor_row_facts *out)
 {
         struct windows *table = compositor.table;
+        struct wr_told told;
         b32 want;
 
         if (!out || row < 0 || row >= COMPOSITOR_ROWS || !compositor.showing[row])
                 return -1;
         want = table && (compositor.arranged[row] != COMPOSITOR_FLOATING || compositor.asking[row]);
+        told = wr_tell(compositor_window_facts(row, 0));
         *out = (struct compositor_row_facts){
             .x = compositor.x[row], .y = compositor.y[row], .scale = compositor_row_scale(row),
             .width = compositor.w[row], .height = compositor.h[row],
             .want_width = want ? table->want_width[row] : 0, .want_height = want ? table->want_height[row] : 0,
-            .arranged = compositor.arranged[row], .fullscreen = compositor.fullscreen[row], .layer = compositor.layer[row],
-            .focused = compositor.focus == row, .resizing = compositor.resize == row,
-            .minimized = (compositor.state[row] & WINDOW_MINIMIZED) != 0 || !compositor_space_row_active(row),
+            .arranged = compositor.arranged[row], .fullscreen = told.fullscreen, .layer = compositor.layer[row],
+            .focused = told.focused, .resizing = compositor.resize == row,
+            .minimized = told.hidden,
             .filling = compositor_filling(row) != 0,
             .closing = (compositor.state[row] & WINDOW_CLOSING) ? (unsigned int)compositor.close_asks[row] : 0,
         };
@@ -1481,7 +1499,10 @@ static void compositor_row_mode(int row, unsigned int arrange, int fullscreen, i
                         return;
                 }
                 compositor.fullscreen_was[row] = (unsigned char)was;
-                if (compositor_space_row_active(row))
+                compositor_fullscreen_left[row] = 0;
+                // A window put away that is made fullscreen (its own ask) stays put away in its Space (compositor_space_enter_fullscreen):
+                // it is not given the keys.
+                if (compositor_visible(row))
                 {
                         compositor_raise(row);
                         compositor_focus(row);
@@ -1511,7 +1532,7 @@ static void compositor_row_promote_toplevel(int row, int fullscreen_output)
                 compositor_row_mode(row, COMPOSITOR_MAXIMIZED, 1, fullscreen_output);
         else if (compositor.spaces.ready && !compositor.row_space[row])
                 compositor_space_assign_new(row, 0);
-        if (compositor_space_row_active(row))
+        if (compositor_visible(row))
         {
                 compositor_raise(row);
                 compositor_focus(row);
@@ -1600,10 +1621,11 @@ static void compositor_fullscreen_off(int row)
         compositor_damage_row(row);
 }
 
+// The person's F11 (Super+F11): asked of the rules as the person's, so the choice is kept against the window's own asks.
 static void compositor_fullscreen_toggle(int row)
 {
         if (row >= 0 && row < COMPOSITOR_ROWS)
-                compositor.fullscreen[row] ? compositor_fullscreen_off(row) : compositor_fullscreen_on(row, -1);
+                compositor_window_event(row, compositor.fullscreen[row] ? WR_EV_FULLSCREEN_OFF : WR_EV_FULLSCREEN_ON, WR_BY_PERSON, -1, 0);
 }
 
 static void compositor_float_for_drag(int row)
@@ -2426,7 +2448,7 @@ static void compositor_leave(int row)
         compositor.landing[row] = compositor.glide[row] = compositor.asking[row] = compositor.asks[row] = 0;
         compositor.w[row] = compositor.h[row] = compositor.edges[row] = compositor.picture_w[row] = compositor.picture_h[row] = 0;
         compositor.arranged[row] = compositor.fullscreen_was[row] = COMPOSITOR_FLOATING;
-        compositor.fullscreen[row] = compositor.banded[row] = 0;
+        compositor.fullscreen[row] = compositor.banded[row] = compositor_fullscreen_left[row] = 0;
         compositor_space_exit_fullscreen(row, 1);
         compositor.row_space[row] = compositor.row_space_prev[row] = 0;
         compositor.layer[row] = WINDOW_LAYER_NORMAL;
@@ -2556,6 +2578,77 @@ static void compositor_minimize_row(int row)
         if (row == compositor.focus)
                 compositor_refocus();
         compositor_tabs_changed();
+}
+
+/* ---- the window rules' routine (window_rules.h): every ask of a window's state, the person's or its client's ---- */
+
+/*
+        What the compositor has of a window, as the rules read it: its picture, its Space shown on its screen, fullscreen, put away, the
+        keys, the person's choice to keep it out of fullscreen, and whether it is a part of another (no tab); extra is what only the asker
+        knows (the X window manager's WR_KIN_KEYS and WR_OTHER_KEYS).
+*/
+static unsigned int compositor_window_facts(int row, unsigned int extra)
+{
+        if (row < 0 || row >= COMPOSITOR_ROWS)
+                return extra;
+        return (compositor.showing[row] ? (unsigned int)WR_SHOWN : 0u) | (compositor_space_row_active(row) ? (unsigned int)WR_ACTIVE : 0u) |
+               (compositor.fullscreen[row] ? (unsigned int)WR_FULLSCREEN : 0u) |
+               ((compositor.state[row] & WINDOW_MINIMIZED) ? (unsigned int)WR_MINIMIZED : 0u) |
+               (compositor.focus == row ? (unsigned int)WR_FOCUSED : 0u) | (compositor_fullscreen_left[row] ? (unsigned int)WR_LEFT : 0u) |
+               ((compositor.asks[row] & WINDOW_NO_TAB) ? (unsigned int)WR_TABLESS : 0u) | extra;
+}
+
+/*
+        The one routine an ask of a window's state goes through (window_rules.h): the rule for the ask by the facts now, the verdict applied
+        by the compositor's own steps with the asker as the cause (compositor_fullscreen_cause, which compositor_space_exit_fullscreen records),
+        what the rule makes of the person's choice, and the row woken, so every client of the window is told the state as it now is, taken or
+        not: the Wayland window by its configure (compositor_wl_settle), the X window by the window manager's next pass (compositor_xwm_sync,
+        which reads compositor_row_facts). arg is the screen a window is made fullscreen on (-1 its own). Answers the verdict (WR_TAKE,
+        WR_REFUSE, WR_ALREADY).
+*/
+static int compositor_window_event(int row, unsigned int event, unsigned int by, int arg, unsigned int extra)
+{
+        const struct wr_rule *rule;
+        int was = compositor_fullscreen_cause;
+
+        if (row < 0 || row >= COMPOSITOR_ROWS || !(rule = wr_decide(event, by, compositor_window_facts(row, extra))))
+                return WR_REFUSE;
+        if (rule->verdict == WR_TAKE)
+        {
+                compositor_fullscreen_cause = (int)by;
+                if (event == WR_EV_FULLSCREEN_ON)
+                        compositor_fullscreen_on(row, arg);
+                else if (event == WR_EV_FULLSCREEN_OFF)
+                        compositor_fullscreen_off(row);
+                else if (event == WR_EV_MINIMIZE)
+                        compositor_minimize_row(row);
+                else
+                        compositor_reveal(row);
+                compositor_fullscreen_cause = was;
+                if (rule->set & WR_LEFT)
+                        compositor_fullscreen_left[row] = 1;
+                if (rule->clear & WR_LEFT)
+                        compositor_fullscreen_left[row] = 0;
+        }
+        // Fullscreen already, asked of a screen by name (xdg_toplevel set_fullscreen with an output) on the Space shown: placed there, its
+        // state as it was, as compositor_wl_row_do did.
+        else if (rule->verdict == WR_ALREADY && event == WR_EV_FULLSCREEN_ON && arg >= 0 && by == WR_BY_WAYLAND && compositor_space_row_active(row))
+                compositor_fullscreen_on(row, arg);
+        rows_add(&compositor.woken, row);
+        compositor_wl_settle(row);
+        return rule->verdict;
+}
+
+// The person's choice of an X window, as the window manager keeps it across an unmap: a row it is bound to again keeps it (compositor_xwm_resolve).
+static void compositor_fullscreen_left_keep(int row)
+{
+        if (row >= 0 && row < COMPOSITOR_ROWS && !compositor.fullscreen[row])
+                compositor_fullscreen_left[row] = 1;
+}
+
+static int compositor_fullscreen_left_of(int row)
+{
+        return row >= 0 && row < COMPOSITOR_ROWS && compositor_fullscreen_left[row];
 }
 
 /* ---- Spaces (per-output desktops & automatic fullscreen Spaces) ---- */
@@ -2981,7 +3074,9 @@ static void compositor_space_enter_fullscreen(int row, int screen)
         if (!compositor.spaces.ready || compositor_row_space_exempt(row) || row < 0 || row >= COMPOSITOR_ROWS)
                 return;
         compositor_spaces_ensure();
-        was_active = compositor_space_row_active(row);
+        // A window put away is made fullscreen in its Space, which is not shown: a13134d70's step in compositor_space_activate showed it
+        // again, so its own ask undid the minimise. Its tab brings it back fullscreen, as a fullscreen window put away comes back.
+        was_active = compositor_space_row_active(row) && !(compositor.state[row] & WINDOW_MINIMIZED);
         if (screen < 0 || screen >= compositor_output_count())
                 screen = compositor_screen_of(row);
         for (unsigned int i = 0; i < compositor.spaces.count; i++)
@@ -3017,6 +3112,10 @@ static void compositor_space_exit_fullscreen(int row, int closing)
         unsigned int fs_id, ret_id;
         struct compositor_space *ret;
 
+        // Fullscreen lost: the cause is recorded here, where it is known (window_rules.h WR_LEFT). The person's (an F11, or outside the
+        // rules' routine the person's hand) keeps the window out of fullscreen against its own asks; the window's own leave keeps nothing.
+        if (!closing && row >= 0 && row < COMPOSITOR_ROWS)
+                compositor_fullscreen_left[row] = (unsigned char)(compositor_fullscreen_cause < 0 || compositor_fullscreen_cause == WR_BY_PERSON);
         if (!compositor.spaces.ready || row < 0 || row >= COMPOSITOR_ROWS)
                 return;
         for (unsigned int i = 0; i < compositor.spaces.count; i++)
@@ -4939,6 +5038,7 @@ static int compositor_row_open_external(const struct compositor_row_spec *spec)
                         continue;
                 windows_reset_row_with_list(table, (unsigned int)row, compositor_list_of(row));
                 compositor_controls[row] = (struct compositor_controls_row){0, 0, 0, 0};
+                compositor_fullscreen_left[row] = 0;
                 table->glass[row] = spec->glass, table->asked[row] = spec->asked ? 1u : 0u;
                 compositor_owner[row] = (spec->kind == COMPOSITOR_ROW_TOPLEVEL || spec->kind == COMPOSITOR_ROW_PLACED) &&
                                                 spec->parent >= 0 && spec->parent < (int)compositor_rows_in_use

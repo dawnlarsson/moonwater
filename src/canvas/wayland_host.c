@@ -3357,28 +3357,17 @@ static void compositor_wl_row_do(void *context, int row, long what, long a, long
         if (what == WAYLAND_DO_CARET) { compositor_wl_caret(row, a); return; }
         if (!compositor.showing[row])
                 return;
+        // The window's own asks of its state (xdg_toplevel set_minimized, set_fullscreen, unset_fullscreen, an activation) are asked of the
+        // rules (window_rules.h, WR_BY_WAYLAND), which settle the window with the state as it then is, taken or refused.
         switch (what)
         {
-        case WAYLAND_DO_MINIMIZE: compositor_minimize_row(row); break;
+        case WAYLAND_DO_MINIMIZE: compositor_window_event(row, WR_EV_MINIMIZE, WR_BY_WAYLAND, 0, 0); break;
         case WAYLAND_DO_MAXIMIZE: compositor_maximize_asked(row, 1); break;
-        case WAYLAND_DO_FULLSCREEN:
-                if (compositor_space_row_active(row))
-                        compositor_fullscreen_on(row, (int)a);
-                else
-                        compositor_wl_settle(row);
-                break;
-        case WAYLAND_DO_UNFULLSCREEN:
-                if (compositor_space_row_active(row))
-                        compositor_fullscreen_off(row);
-                else
-                        compositor_wl_settle(row);
-                break;
+        case WAYLAND_DO_FULLSCREEN: compositor_window_event(row, WR_EV_FULLSCREEN_ON, WR_BY_WAYLAND, (int)a, 0); break;
+        case WAYLAND_DO_UNFULLSCREEN: compositor_window_event(row, WR_EV_FULLSCREEN_OFF, WR_BY_WAYLAND, -1, 0); break;
         case WAYLAND_DO_UNMAXIMIZE: compositor_maximize_asked(row, 0); break;
         case WAYLAND_DO_CLOSE: compositor_close(row); break;
-        case WAYLAND_DO_FOCUS:
-                if (compositor_space_row_active(row))
-                        compositor_reveal(row);
-                break;
+        case WAYLAND_DO_FOCUS: compositor_window_event(row, WR_EV_REVEAL, WR_BY_WAYLAND, 0, 0); break;
         case WAYLAND_DO_LAYER: compositor_layer_set(row, (signed char)a, (int)b); break;
         case WAYLAND_DO_PINCH_WANT: compositor.table->pinch_wanted[row] = a ? 1u : 0u; break;
         case WAYLAND_DO_MOVE: (void)compositor_grab_begin_client(row, 0, 1, 0); break;

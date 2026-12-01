@@ -1,0 +1,170 @@
+/*
+        The window rules (comp-manage): one authority for what a window is doing, and for what each of its clients is told of it.
+
+        The compositor's own state is the truth: compositor.fullscreen, the row's WINDOW_MINIMIZED, compositor.focus, its Space
+        (row_space and the Space shown on its screen), and the person's choice that a window stays out of fullscreen
+        (compositor_fullscreen_left, manage.c). Every client-visible state is derived from it, never kept beside it as a second truth:
+        an X window's _NET_WM_STATE and WM_STATE (compositor_xwm_sync), a Wayland window's xdg_toplevel configure (compositor_row_facts
+        through the shim's facts).
+
+        A change asked of a window, by the person or by its own client, is an event (WR_EV_*) from an asker (WR_BY_*). The table below
+        (wr_rules) says, by the facts the compositor has of the window now (WR_*), whether it is taken, refused or already so, and what
+        it sets and clears; the first row that matches is the rule. compositor_window_event (manage.c) is the one routine that reads it:
+        it applies the verdict through the compositor's own steps (compositor_fullscreen_on/off, compositor_minimize_row,
+        compositor_reveal), records the cause, and wakes the row, so its clients are told the result through their outboxes (the xdg
+        configure of compositor_wl_settle, and the X window manager's pass, which tells the X window what the compositor has).
+
+        The pattern this replaces, the told copy kept as a truth: the X window manager kept each window's fullscreen in its own state word
+        and, when it found the compositor's different, inferred the cause. Any fullscreen lost on the compositor's side was taken for the
+        person's F11 (left_fullscreen), and the window's own asks to be fullscreen again were refused for good. A minimise (a late
+        WM_CHANGE_STATE from Wine) took fullscreen away on the compositor's side and was read as the person's choice: the Skyrim drop. The
+        cause is now recorded where the change is made, and the X side reads it.
+
+        This file is freestanding (no library, no compositor state): the compositor includes it (manage.c), and so does the fuzzer
+        (test/window_rules.c), which runs random events against these rules and checks the invariants after each.
+*/
+#ifndef MOONWATER_CANVAS_COMPOSITOR_WINDOW_RULES_H
+#define MOONWATER_CANVAS_COMPOSITOR_WINDOW_RULES_H
+
+// Who asks.
+enum
+{
+        WR_BY_PERSON = 0,  // a key, a press on a tab or a Scene card, a chord: the person's own hand
+        WR_BY_X11 = 1,     // the window's own X client: _NET_WM_STATE, WM_CHANGE_STATE, _NET_ACTIVE_WINDOW source 1, a ConfigureRequest
+        WR_BY_WAYLAND = 2, // the window's own Wayland client: xdg_toplevel set_fullscreen, unset_fullscreen, set_minimized, activation
+        WR_BY_MAP = 3,     // the state a window maps with: an X window's _NET_WM_STATE as it is adopted, an override that covers a screen
+        WR_BY_PAGER = 4,   // an X pager's ask (_NET_ACTIVE_WINDOW source 2: a taskbar, Steam's overlay; SDL2 and the Source engine send it too)
+        WR_BYS = 5
+};
+// A rule's askers, as a mask of them.
+#define WR_ASK(by) (1u << (by))
+#define WR_ANY (WR_ASK(WR_BY_PERSON) | WR_ASK(WR_BY_X11) | WR_ASK(WR_BY_WAYLAND) | WR_ASK(WR_BY_MAP) | WR_ASK(WR_BY_PAGER))
+#define WR_CLIENTS (WR_ASK(WR_BY_X11) | WR_ASK(WR_BY_WAYLAND))
+#define WR_XS (WR_ASK(WR_BY_X11) | WR_ASK(WR_BY_PAGER))
+
+// What is asked.
+enum
+{
+        WR_EV_FULLSCREEN_ON = 0,
+        WR_EV_FULLSCREEN_OFF = 1,
+        WR_EV_MINIMIZE = 2,
+        WR_EV_REVEAL = 3, // shown, raised and given the keys (compositor_reveal), its Space brought to its screen
+        WR_EVENTS = 4
+};
+
+// The facts a rule reads: what the compositor has of the window now (compositor_window_facts, manage.c).
+enum
+{
+        WR_SHOWN = 1u << 0,      // compositor.showing: it has shown a picture
+        WR_ACTIVE = 1u << 1,     // its Space is the one shown on its screen (compositor_space_row_active)
+        WR_FULLSCREEN = 1u << 2, // compositor.fullscreen
+        WR_MINIMIZED = 1u << 3,  // WINDOW_MINIMIZED
+        WR_FOCUSED = 1u << 4,    // compositor.focus is this row
+        WR_LEFT = 1u << 5,       // the person took it out of fullscreen: an X window's own asks to go back are refused till the person does
+        WR_TABLESS = 1u << 6,    // a part of another window (WINDOW_NO_TAB): no tab, no minimise
+        WR_KIN_KEYS = 1u << 7,   // another window of its own program has the keys (an X window's owner or resource base: xwm.c says)
+        WR_OTHER_KEYS = 1u << 8  // a window of another program has the keys and is shown (xwm.c says)
+};
+
+enum
+{
+        WR_TAKE = 0,    // done, and its clients told the result
+        WR_REFUSE = 1,  // not done: the asker is told the state as it is
+        WR_ALREADY = 2  // so already: the asker is told the state as it is
+};
+
+struct wr_rule
+{
+        unsigned char event, by;    // by: a mask of the askers the row is for (WR_ASK, WR_ANY, WR_CLIENTS, WR_XS)
+        unsigned short need, never; // the facts that must all be set, and those that must all be clear
+        unsigned char verdict;
+        unsigned short set, clear;  // what a TAKE makes so (WR_FULLSCREEN, WR_MINIMIZED, WR_LEFT, WR_FOCUSED, WR_ACTIVE)
+        const char *why;
+};
+
+/*
+        THE TABLE. Read top to bottom within an event; the first row whose asker, need and never match is the rule. Each event ends with
+        a row that matches every asker, so every ask has a verdict. Where a row stands for code that was there before, its commit or
+        function is named. The person's F11 outweighs an X window's own ask to go back to fullscreen and not a Wayland window's, as the
+        code before had it (only the X window manager kept left_fullscreen): written down here so it is one decision, not two places' habits.
+*/
+static const struct wr_rule wr_rules[] = {
+        // ---- fullscreen on
+        {WR_EV_FULLSCREEN_ON, WR_ANY, 0, WR_SHOWN, WR_REFUSE, 0, 0, "no picture yet: there is no window to make fullscreen (compositor_row_mode)"},
+        {WR_EV_FULLSCREEN_ON, WR_ANY, WR_FULLSCREEN, 0, WR_ALREADY, 0, 0, "fullscreen already"},
+        {WR_EV_FULLSCREEN_ON, WR_CLIENTS, 0, WR_ACTIVE, WR_REFUSE, 0, 0,
+         "its Space is not shown: a window on a Scene the person left does not take the screen back (d0f02987a, compositor_wl_row_do)"},
+        {WR_EV_FULLSCREEN_ON, WR_ASK(WR_BY_X11) | WR_ASK(WR_BY_MAP), WR_LEFT, 0, WR_REFUSE, 0, 0,
+         "the person took it out of fullscreen: the window's own ask is refused till the person puts it back (c942ed3af)"},
+        {WR_EV_FULLSCREEN_ON, WR_ANY, 0, 0, WR_TAKE, WR_FULLSCREEN, WR_LEFT, "made fullscreen in a Fullscreen Space of its own"},
+        // ---- fullscreen off
+        {WR_EV_FULLSCREEN_OFF, WR_ANY, 0, WR_SHOWN, WR_REFUSE, 0, 0, "no picture yet"},
+        {WR_EV_FULLSCREEN_OFF, WR_ANY, 0, WR_FULLSCREEN, WR_ALREADY, 0, 0, "not fullscreen"},
+        {WR_EV_FULLSCREEN_OFF, WR_CLIENTS, 0, WR_ACTIVE, WR_REFUSE, 0, 0,
+         "its Space is not shown: a game that leaves fullscreen as it loses the keys stays in its Space (d0f02987a)"},
+        {WR_EV_FULLSCREEN_OFF, WR_ASK(WR_BY_PERSON), 0, 0, WR_TAKE, WR_LEFT, WR_FULLSCREEN, "the person's F11: kept against the window's own asks"},
+        {WR_EV_FULLSCREEN_OFF, WR_ANY, 0, 0, WR_TAKE, 0, WR_FULLSCREEN, "the window's own leave: not the person's choice, nothing kept against it"},
+        // ---- minimise: a fullscreen window keeps fullscreen and its Space, and its Scene is shown (a13134d70)
+        {WR_EV_MINIMIZE, WR_ANY, 0, WR_SHOWN, WR_REFUSE, 0, 0, "no picture yet"},
+        {WR_EV_MINIMIZE, WR_ANY, WR_MINIMIZED, 0, WR_ALREADY, 0, 0, "put away already"},
+        {WR_EV_MINIMIZE, WR_ANY, 0, WR_ACTIVE, WR_REFUSE, 0, 0, "not on the screen: its Space is not shown (compositor_minimize_row)"},
+        {WR_EV_MINIMIZE, WR_ANY, WR_TABLESS, 0, WR_REFUSE, 0, 0, "a part of another window has no tab to come back by"},
+        {WR_EV_MINIMIZE, WR_ANY, 0, 0, WR_TAKE, WR_MINIMIZED, WR_FOCUSED, "put away; fullscreen and its Space kept"},
+        // ---- reveal (compositor_reveal; an X window's own asks as compositor_xwm_may_show judged them, 137f4dabc)
+        {WR_EV_REVEAL, WR_ANY, 0, WR_SHOWN, WR_REFUSE, 0, 0, "no picture yet"},
+        {WR_EV_REVEAL, WR_ASK(WR_BY_PERSON), 0, 0, WR_TAKE, WR_FOCUSED | WR_ACTIVE, WR_MINIMIZED, "the person's: its Space brought to its screen"},
+        {WR_EV_REVEAL, WR_ASK(WR_BY_MAP), 0, WR_ACTIVE, WR_REFUSE, 0, 0, "mapped on a Space not shown: it waits there"},
+        {WR_EV_REVEAL, WR_ASK(WR_BY_MAP), 0, 0, WR_TAKE, WR_FOCUSED | WR_ACTIVE, WR_MINIMIZED, "a window that maps fullscreen is shown with the keys"},
+        {WR_EV_REVEAL, WR_ASK(WR_BY_WAYLAND), 0, WR_ACTIVE, WR_REFUSE, 0, 0, "its Space is not shown (compositor_wl_row_do)"},
+        {WR_EV_REVEAL, WR_ASK(WR_BY_WAYLAND), 0, 0, WR_TAKE, WR_FOCUSED | WR_ACTIVE, WR_MINIMIZED, "an activation on the Space shown"},
+        {WR_EV_REVEAL, WR_XS, WR_FOCUSED, 0, WR_TAKE, WR_FOCUSED | WR_ACTIVE, WR_MINIMIZED, "it has the keys: its own ask is taken"},
+        {WR_EV_REVEAL, WR_XS, WR_KIN_KEYS, 0, WR_TAKE, WR_FOCUSED | WR_ACTIVE, WR_MINIMIZED, "another window of its own program has the keys"},
+        {WR_EV_REVEAL, WR_XS, 0, WR_ACTIVE, WR_REFUSE, 0, 0,
+         "its Space is not shown: a game on a Scene the person left does not yank the Scene back, a pager's ask or not"},
+        {WR_EV_REVEAL, WR_ASK(WR_BY_PAGER), 0, 0, WR_TAKE, WR_FOCUSED | WR_ACTIVE, WR_MINIMIZED, "a pager's ask on the Space shown"},
+        {WR_EV_REVEAL, WR_ASK(WR_BY_X11), WR_OTHER_KEYS, 0, WR_REFUSE, 0, 0, "another program has the keys: the person chose it"},
+        {WR_EV_REVEAL, WR_ANY, 0, 0, WR_TAKE, WR_FOCUSED | WR_ACTIVE, WR_MINIMIZED, "nothing else has the keys"},
+};
+
+#define WR_RULES (sizeof wr_rules / sizeof wr_rules[0])
+
+// The rule for an ask: the first row of the table that matches. Never null for an event and an asker in range (each event ends with a row for anything).
+static inline const struct wr_rule *wr_decide(unsigned int event, unsigned int by, unsigned int facts)
+{
+        for (unsigned long at = 0; at < WR_RULES; at++)
+        {
+                const struct wr_rule *r = &wr_rules[at];
+
+                if (r->event == event && by < WR_BYS && (r->by & WR_ASK(by)) && (facts & r->need) == r->need && !(facts & r->never))
+                        return r;
+        }
+        return 0;
+}
+
+// The facts after a verdict: what the rule makes so.
+static inline unsigned int wr_after(const struct wr_rule *r, unsigned int facts)
+{
+        return r && r->verdict == WR_TAKE ? (facts | r->set) & ~(unsigned int)r->clear : facts;
+}
+
+/*
+        What a window's clients are told of it, derived from the facts and nothing else: the X window's _NET_WM_STATE_FULLSCREEN, its
+        _NET_WM_STATE_HIDDEN and WM_STATE Iconic, its _NET_WM_STATE_FOCUSED; the xdg_toplevel's fullscreen, suspended and activated
+        states (compositor_wl_row_facts). Hidden is put away, or of a Space that is not shown.
+*/
+struct wr_told
+{
+        unsigned char fullscreen, hidden, focused;
+};
+
+static inline struct wr_told wr_tell(unsigned int facts)
+{
+        struct wr_told t;
+
+        t.fullscreen = (facts & WR_FULLSCREEN) != 0;
+        t.hidden = (facts & WR_MINIMIZED) != 0 || !(facts & WR_ACTIVE);
+        t.focused = (facts & WR_FOCUSED) != 0;
+        return t;
+}
+
+#endif
