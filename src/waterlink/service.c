@@ -7473,6 +7473,16 @@ static p8 link_client_initiate(struct link_session address_to s, p64 now)
         p8 target[16];
         p16 port = s->port;
         p8 sent;
+        //      Unanswered so far: the place is greeted under this machine's
+        //      groups as well (link_dial_greet), after the initiation two tries
+        //      and before it the next two (the tries alternate places, so each
+        //      place has both). Over a stream a stranger's first frame that the
+        //      far side cannot read ends the connection with what follows it,
+        //      and whether that is the greeting (a peer in no group of this
+        //      machine's) or the initiation (a member that does not know this
+        //      machine yet) is not known here. After it first: a peer that knows
+        //      this machine is linked on the try it always was.
+        p8 greet = !link_client.ours ? 0 : ((link_client.tries >> 1) & 1) ? 2 : 1;
 
         //      Every other try goes to the record's address, when it has one
         //      that is not the session's: the last address heard and the one
@@ -7526,9 +7536,13 @@ static p8 link_client_initiate(struct link_session address_to s, p64 now)
                 memory_copy(link_client.mac1,
                             datagram + 16 + WATERLINK_INITIATE_BYTES - 16, 16);
                 {
-                        bipolar wrote = link_send_to(datagram, WATERLINK_DATAGRAM,
-                                                     target, port);
+                        bipolar wrote;
 
+                        if (greet == 2)
+                                link_dial_greet(target, port);
+                        wrote = link_send_to(datagram, WATERLINK_DATAGRAM, target, port);
+                        if (greet == 1)
+                                link_dial_greet(target, port);
                         sent = wrote >= 0;
                         if (sent)
                                 link_client.sent++;
@@ -8226,7 +8240,10 @@ static b32 link_client_run(string_address name, p8 kind,
                 crypto_forget(address_of link_self.me, sizeof link_self.me);
                 crypto_forget(address_of link_client, sizeof link_client);
                 crypto_forget(link_inbound, sizeof link_inbound);
+                crypto_forget(address_of link_nearby, sizeof link_nearby);
         });
+        //      The groups an unanswered initiation greets under (link_dial_greet).
+        link_dial_groups();
 
         link_peers_load(address_of peers);
         peer = link_peer_named(address_of peers, name);
@@ -8349,7 +8366,8 @@ static b32 link_client_run(string_address name, p8 kind,
         });
         link_self.gso = LINK_GSO;
         link_tcp_self.client = true;
-        //      The client greets nobody. Left at zero, the wait watched
+        //      The client greets nothing on the local link (only the place it
+        //      dials, link_dial_greet). Left at zero, the wait watched
         //      descriptor 0, standard input, as the greeting socket, and an
         //      input at its end or on a file woke it at once, every turn.
         link_nearby.lan.socket = -1;
@@ -8867,6 +8885,7 @@ static p8 link_fs_ensure_socket(void)
         link_self.gso = LINK_GSO;
         link_self.server = false;
         link_tcp_self.client = true;
+        link_dial_groups();
         link_nearby.lan.socket = -1;
         link_keepalive = (p64)discovery_keepalive_seconds() * 1000000ull;
         return true;
