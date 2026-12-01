@@ -1357,6 +1357,17 @@ static b32 link_key_verb(void)
                     "not one of the words link uses\n",                        \
                     (name), (what))
 
+/*      A machine blocked by its key (keys waterlink block, below): the peers
+        file's next flag after WATERLINK_PEER_INPUT_SET (waterlink.c), set
+        with WATERLINK_PEER_BLOCKED, which is what every reader of the file
+        refuses a machine by. BLOCKED alone is also what denying a machine
+        every grant sets, and an allow of one clears it; this says the block
+        was the person's own and an allow leaves it, until keys waterlink
+        unblock. A file written before it has the bit clear in every record,
+        so it reads as it did, and a reader that does not know the bit still
+        refuses the machine by BLOCKED: there is nothing to migrate. */
+#define LINK_PEER_KEY_BLOCKED 0x0010u
+
 /*      Under the peers lock. where is the address it is reached at, looked
         up before the lock was taken -- a name is a wait of seconds on a
         resolver, and every other writer of the file waits behind it -- or
@@ -1440,7 +1451,7 @@ static b32 link_add_locked(string_address name, string_address text,
                         peer.may = found->may;
                         peer.group = found->group;
                         peer.seen = found->seen;
-                        peer.flags |= found->flags & WATERLINK_PEER_SHUT;
+                        peer.flags |= found->flags & (WATERLINK_PEER_SHUT | LINK_PEER_KEY_BLOCKED);
                         if (!where)
                         {
                                 memory_copy(peer.address, found->address,
@@ -1611,7 +1622,8 @@ static b32 link_grant_locked(string_address name, p8 allow,
         found->flags |= WATERLINK_PEER_INPUT_SET;
         if (!allow && !found->may)
                 found->flags |= WATERLINK_PEER_BLOCKED;
-        else if (allow && found->may)
+        //      A block by its key stays: an allow is a grant, not an unblock.
+        else if (allow && found->may && !(found->flags & LINK_PEER_KEY_BLOCKED))
                 found->flags &= (unsigned short)~WATERLINK_PEER_BLOCKED;
         link_hwid_set_block(found->key, (found->flags & WATERLINK_PEER_BLOCKED) != 0);
 
@@ -1904,11 +1916,12 @@ static fn link_key_gate_open(link_key_gate address_to gate, p64 now, p64 seconds
         wrong answer at either step, an empty line, no answer and one that
         came at or after until all end the asking at NONE; from NONE and
         CONFIRMED nothing moves, and only a new banner asks again. */
-static p8 link_key_gate_step(link_key_gate address_to gate, string_address typed, p64 now)
+static p8 link_key_gate_step_phrase(link_key_gate address_to gate, string_address typed, p64 now,
+                                    string_address phrase)
 {
         if (gate->state != LINK_KEY_GATE_FIRST && gate->state != LINK_KEY_GATE_SECOND)
                 return gate->state == LINK_KEY_GATE_CONFIRMED;
-        if (!typed || now >= gate->until || !string_equals(typed, LINK_KEY_GATE_PHRASE))
+        if (!typed || now >= gate->until || !string_equals(typed, phrase))
         {
                 gate->state = LINK_KEY_GATE_NONE;
                 return false;
@@ -1916,6 +1929,13 @@ static p8 link_key_gate_step(link_key_gate address_to gate, string_address typed
         gate->state = gate->state == LINK_KEY_GATE_FIRST ? LINK_KEY_GATE_SECOND
                                                          : LINK_KEY_GATE_CONFIRMED;
         return gate->state == LINK_KEY_GATE_CONFIRMED;
+}
+
+//      A group's key changed: the phrase is join anyway. A key forgotten
+//      (keys waterlink remove, below) asks the same way for its own words.
+static p8 link_key_gate_step(link_key_gate address_to gate, string_address typed, p64 now)
+{
+        return link_key_gate_step_phrase(gate, typed, now, LINK_KEY_GATE_PHRASE);
 }
 
 /*      The time to answer in: LINK_KEY_GATE_SECONDS, or less when the
@@ -5355,6 +5375,1114 @@ static b32 link_peers_dispatch(p8 op, string_address address_to arguments, posit
         link_peers_unlock(lock);
         return answer;
 }
+
+/*
+        THE KEYS
+
+        `moonwater keys` says every key the machine keeps, an area a table
+        (src/sh/host/keys.c; on a Mac, where the link is all moonwater is,
+        keys_main below): each key one line, its id, its kind, its name, its
+        state, its fingerprint where it has one, and what may be done with
+        it. The link's area is this file's, `keys waterlink`. Nothing here
+        is a store of its own: a line is read from the file that keeps the
+        key, and an action is that file's own verb under its own lock and
+        rules (link on|off NAME, link group leave, link remove, link add,
+        link group add's gate), so a key is described in one place and kept
+        in one.
+
+        A key's id is the first ten hexadecimal digits of the SHA-256 of its
+        bytes: a machine's public key, so this machine's id here is its id
+        on every machine it is linked with; the 32 bytes a group keeps, which
+        its fingerprint is made from under a label of its own; an ssh key's
+        blob; an anchor's SubjectPublicKeyInfo. Forty bits of a hash say
+        nothing of the bytes behind them, as the fingerprint's thirty two do
+        not. No line prints a key, public or secret: export writes one to a
+        file, owner only, and link key and link group key print them as they
+        always have.
+
+        The link's kinds:
+
+            this-machine  link.key, this machine's own; its on and off are the listener's
+            group         a group of link.groups; its fingerprint is link group NAME's
+            code          a pairing code waiting (a group of one), or one spent and kept
+            machine       a machine of link.peers: on, off (link off NAME) or blocked
+            bluetooth     a Bluetooth address of link.bluetooth whose key no machine has
+            hardware      a hardware id of link.hwids whose key no machine has: blocked or kept
+            modem         the audio modem's key, link.modem
+
+        and what may be done (keys_action_words), each refused with why for
+        a kind it is not for:
+
+            enable, disable   a machine switched on or off, kept with its key
+                              and grants; this machine's, the listener
+            block             a machine refused by its key from now on: no link
+                              to it or from it, a group it is in does not link
+                              it again, and its hardware is marked, so a new key
+                              on the same machine is refused too
+            unblock           the block lifted, its grants as they were
+            remove            forgotten. A group's says what becomes of its
+                              machines, leave (kept) or forget, as link group
+                              leave does; a blocked machine is unblocked first,
+                              since one forgotten is linked again by a group it
+                              is in; this machine's key and the modem's are
+                              asked at the terminal first, as a group's key
+                              changed is (link_key_gate_*), and a new one is
+                              made in place of this machine's
+            export FILE       a group's key (NAME:KEY, as build.sh keeps it in
+                              .moonwater-groups and link group key prints it)
+                              or a machine's public key (NAME KEY) written to
+                              FILE, 0600, never over a file that is there
+                              unless replace follows
+            import FILE       a key file of either form: a group's joined,
+                              through the gate when it changes the key of a
+                              group this machine is in; a machine's, link add
+            new-group NAME    a group of a new key, 256 random bits, as link
+                              group new makes one, refused for a group that is
+                              here; its key is not printed (export writes it)
+*/
+#define LINK_KEYS_ID 10
+#define LINK_KEYS_ID_TEXT (LINK_KEYS_ID + 1)
+#define LINK_KEYS_FILE_MOST 256 // a key file read: NAME:KEY or NAME KEY is a line of under a hundred
+#define LINK_KEYS_GATE_PHRASE "remove anyway"
+#define LINK_KEYS_MOST (1 + LINK_GROUPS_MAX + LINK_PEERS_MAX + LINK_BLUETOOTH_MOST + LINK_HWIDS_MAX + 1)
+
+enum
+{
+        LINK_KEYS_THIS,
+        LINK_KEYS_GROUP,
+        LINK_KEYS_CODE,
+        LINK_KEYS_MACHINE,
+        LINK_KEYS_BLUETOOTH,
+        LINK_KEYS_HARDWARE,
+        LINK_KEYS_MODEM,
+        LINK_KEYS_KINDS
+};
+static const string_address link_keys_kinds[LINK_KEYS_KINDS] = {"this-machine", "group", "code", "machine",
+                                                                 "bluetooth", "hardware", "modem"};
+
+enum
+{
+        LINK_KEYS_ON,
+        LINK_KEYS_OFF,
+        LINK_KEYS_BLOCKED,
+        LINK_KEYS_WAITING,
+        LINK_KEYS_SPENT,
+        LINK_KEYS_KEPT,
+        LINK_KEYS_STATES
+};
+static const string_address link_keys_states[LINK_KEYS_STATES] = {"on", "off", "blocked", "waiting", "spent", "kept"};
+
+//      What may be done with a key, a bit each, as the table's last column
+//      says it: the words, a comma apart, and GATED a ! after remove, which
+//      is asked at a terminal (Settings offers it not).
+enum
+{
+        KEYS_ENABLE = 1,
+        KEYS_DISABLE = 2,
+        KEYS_BLOCK = 4,
+        KEYS_UNBLOCK = 8,
+        KEYS_REMOVE = 16,
+        KEYS_EXPORT = 32,
+        KEYS_GATED = 64
+};
+static const string_address keys_action_words[] = {"enable", "disable", "block", "unblock", "remove", "export"};
+
+//      A key's id: the first LINK_KEYS_ID hexadecimal digits of the SHA-256 of its bytes.
+static fn link_keys_id(const p8 address_to bytes, positive length, p8 address_to text)
+{
+        crypto_sha256 hash;
+        p8 digest[32];
+
+        crypto_sha256_open(address_of hash);
+        crypto_sha256_write(address_of hash, (p8 address_to)bytes, length);
+        crypto_sha256_close(address_of hash, digest);
+        memory_into_hex(text, digest, LINK_KEYS_ID / 2);
+        text[LINK_KEYS_ID] = 0;
+        crypto_forget(address_of hash, sizeof hash);
+        crypto_forget(digest, sizeof digest);
+}
+
+/*      A key's state, from what its record says: its kind, the record's flags
+        (a machine's and a hardware id's WATERLINK_PEER_*, a code's
+        LINK_GROUP_*) and live, which is this machine's listener switched on,
+        or a code not spent. */
+static p8 link_keys_state(p8 kind, p32 flags, p8 live)
+{
+        switch (kind)
+        {
+        case LINK_KEYS_THIS:
+                return live ? LINK_KEYS_ON : LINK_KEYS_OFF;
+        case LINK_KEYS_GROUP:
+                return LINK_KEYS_ON;
+        case LINK_KEYS_CODE:
+                return (flags & LINK_GROUP_DONE) || !live ? LINK_KEYS_SPENT : LINK_KEYS_WAITING;
+        case LINK_KEYS_MACHINE:
+                return (flags & WATERLINK_PEER_BLOCKED) ? LINK_KEYS_BLOCKED
+                       : (flags & WATERLINK_PEER_OFF)   ? LINK_KEYS_OFF
+                                                        : LINK_KEYS_ON;
+        case LINK_KEYS_HARDWARE:
+                return (flags & WATERLINK_PEER_BLOCKED) ? LINK_KEYS_BLOCKED : LINK_KEYS_KEPT;
+        default:
+                return LINK_KEYS_KEPT;
+        }
+}
+
+/*      What the table offers for a key in a state: the one switch that turns
+        it (enable for one off), block or unblock, remove and export. A
+        machine that is blocked offers unblock and export alone: forgotten,
+        it would be linked again by a group it is in. */
+static p32 link_keys_offers(p8 kind, p8 state)
+{
+        switch (kind)
+        {
+        case LINK_KEYS_THIS:
+                return (state == LINK_KEYS_ON ? KEYS_DISABLE : KEYS_ENABLE) | KEYS_REMOVE | KEYS_GATED | KEYS_EXPORT;
+        case LINK_KEYS_GROUP:
+                return KEYS_REMOVE | KEYS_EXPORT;
+        case LINK_KEYS_MACHINE:
+                return state == LINK_KEYS_BLOCKED ? KEYS_UNBLOCK | KEYS_EXPORT
+                                                  : (state == LINK_KEYS_OFF ? KEYS_ENABLE : KEYS_DISABLE) |
+                                                            KEYS_BLOCK | KEYS_REMOVE | KEYS_EXPORT;
+        case LINK_KEYS_HARDWARE:
+                return (state == LINK_KEYS_BLOCKED ? KEYS_UNBLOCK : KEYS_BLOCK) | KEYS_REMOVE;
+        case LINK_KEYS_MODEM:
+                return KEYS_REMOVE | KEYS_GATED;
+        default:
+                return KEYS_REMOVE; // a code, a Bluetooth address
+        }
+}
+
+//      The actions as the table's last column says them: enable,block,remove!
+static fn keys_actions_text(p32 actions, p8 address_to text, positive room)
+{
+        text[0] = 0;
+        for (positive at = 0; at < array_count(keys_action_words); at++)
+                if (actions & (1u << at))
+                {
+                        if (text[0])
+                                string_append_bounded((string_address)text, ",", room);
+                        string_append_bounded((string_address)text, keys_action_words[at], room);
+                        if ((1u << at) == KEYS_REMOVE && (actions & KEYS_GATED))
+                                string_append_bounded((string_address)text, "!", room);
+                }
+        if (!text[0])
+                string_copy_bounded((string_address)text, "-", room);
+}
+
+/*
+        An area's table, as it is said: a line of the area's word and how many
+        keys it has (or why it could not be read), then a line of the columns'
+        names and a line a key. Grown as it fills; each area's keys.c or this
+        file fills.
+*/
+typedef struct
+{
+        p8 id[LINK_KEYS_ID_TEXT];
+        p8 kind[16];
+        p8 name[64];
+        p8 state[12];
+        p8 fingerprint[72];
+        p32 actions;
+} keys_row;
+
+typedef struct
+{
+        keys_row address_to row;
+        positive count, room;
+        p8 why[160]; // the area could not be read, and why: said in place of a count
+} keys_area;
+
+static fn keys_row_put(keys_area address_to area, string_address id, string_address kind, string_address name,
+                       string_address state, string_address fingerprint, p32 actions)
+{
+        keys_row address_to row;
+
+        if (!array_store_reserve(area->row, area->room, area->count, area->count + 1, 16))
+                return;
+        row = area->row + area->count++;
+        memory_zero(row, sizeof(address_to row));
+        string_copy_bounded((string_address)row->id, id, sizeof row->id);
+        string_copy_bounded((string_address)row->kind, kind, sizeof row->kind);
+        string_copy_bounded((string_address)row->name, name && name[0] ? name : (string_address) "-", sizeof row->name);
+        string_copy_bounded((string_address)row->state, state, sizeof row->state);
+        string_copy_bounded((string_address)row->fingerprint, fingerprint && fingerprint[0] ? fingerprint : (string_address) "-",
+                            sizeof row->fingerprint);
+        row->actions = actions;
+}
+
+static fn keys_area_free(keys_area address_to area)
+{
+        if (area->row)
+                memory_zero(area->row, area->room * sizeof(area->row[0]));
+        array_store_release(area->row, area->room, area->count);
+        area->why[0] = 0;
+}
+
+//      A cell of a line: the word and blanks to its width, and two after.
+static fn keys_cell(p8 address_to line, positive room, string_address word, positive width)
+{
+        positive length = string_length(word);
+
+        string_append_bounded((string_address)line, word, room);
+        while (length++ < width)
+                string_append_bounded((string_address)line, " ", room);
+        string_append_bounded((string_address)line, "  ", room);
+}
+
+//      A key's line of the table, as it is said (and as Settings reads it back: settings_state.h's settings_keys_line).
+static fn keys_row_line(const keys_row address_to row, p8 address_to line, positive room)
+{
+        p8 actions[64];
+
+        keys_actions_text(row->actions, actions, sizeof actions);
+        line[0] = 0;
+        string_append_bounded((string_address)line, "  ", room);
+        keys_cell(line, room, (string_address)row->id, LINK_KEYS_ID);
+        keys_cell(line, room, (string_address)row->kind, 12);
+        keys_cell(line, room, (string_address)row->name, 17);
+        keys_cell(line, room, (string_address)row->state, 7);
+        keys_cell(line, room, (string_address)row->fingerprint, 11);
+        string_append_bounded((string_address)line, (string_address)actions, room);
+}
+
+static fn keys_area_say(string_address word, const keys_area address_to area)
+{
+        p8 line[384];
+
+        if (area->why[0])
+        {
+                string_format(log, "%s: %s\n", word, (string_address)area->why);
+                return;
+        }
+        string_format(log, "%s: %p key%s\n", word, area->count, area->count == 1 ? "" : "s");
+        if (!area->count)
+                return;
+        line[0] = 0;
+        string_append_bounded((string_address)line, "  ", sizeof line);
+        keys_cell(line, sizeof line, "ID", LINK_KEYS_ID);
+        keys_cell(line, sizeof line, "KIND", 12);
+        keys_cell(line, sizeof line, "NAME", 17);
+        keys_cell(line, sizeof line, "STATE", 7);
+        keys_cell(line, sizeof line, "FINGERPRINT", 11);
+        string_append_bounded((string_address)line, "ACTIONS", sizeof line);
+        string_format(log, "%s\n", (string_address)line);
+        for (positive at = 0; at < area->count; at++)
+        {
+                keys_row_line(area->row + at, line, sizeof line);
+                string_format(log, "%s\n", (string_address)line);
+        }
+}
+
+/*      The row of an area a word names: its id or the start of it (four
+        digits at least), or its name; the area's verb says which word it
+        refuses, and why, when none is or more than one is. */
+static b32 keys_row_pick(const keys_area address_to area, string_address area_word, string_address word,
+                         positive address_to at)
+{
+        positive length = string_length(word);
+        p8 hex = length >= 4 && length <= LINK_KEYS_ID && string_span_of_set(word, "0123456789abcdef") == length;
+        positive found = 0;
+
+        for (positive look = 0; look < area->count; look++)
+                if ((hex && !memory_compare(area->row[look].id, word, length)) ||
+                    string_equals((string_address)area->row[look].name, word))
+                {
+                        address_to at = look;
+                        found++;
+                }
+        if (!found)
+                return host_refuse("no key of %s is %s: moonwater keys %s lists them, each by its id\n", area_word, word,
+                                   area_word);
+        if (found > 1)
+                return host_refuse("%s names %p keys of %s: give the id moonwater keys %s says\n", word, found,
+                                   area_word, area_word);
+        return 0;
+}
+
+/*      The link's keys, as they are read: each with its key's bytes, to act
+        on (forgotten with the table). Read and never written: the groups for
+        show, which never scrub, the identity never made, the switch's word
+        and no lock looked at. */
+typedef struct
+{
+        p8 kind, state;
+        p32 flags;
+        p8 name[WATERLINK_NAME_MAX];
+        p8 key[32];
+} link_keys_entry;
+
+static link_keys_entry link_keys_entries[LINK_KEYS_MOST];
+
+static link_keys_entry address_to link_keys_entry_add(positive address_to count, p8 kind, const p8 address_to key,
+                                                      string_address name)
+{
+        link_keys_entry address_to entry = link_keys_entries + address_to count;
+
+        if (address_to count >= LINK_KEYS_MOST)
+                return null;
+        (address_to count)++;
+        memory_zero(entry, sizeof(address_to entry));
+        entry->kind = kind;
+        memory_copy(entry->key, key, 32);
+        string_copy_bounded((string_address)entry->name, name, sizeof entry->name);
+        return entry;
+}
+
+static fn link_keys_forget(void)
+{
+        crypto_forget(link_keys_entries, sizeof link_keys_entries);
+}
+
+//      Every key the link keeps, into the table; why says the first file that
+//      is there and could not be read, and the area's line says it.
+static positive link_keys_gather(keys_area address_to area)
+{
+        struct waterlink_identity me;
+        link_groups groups;
+        link_peers peers;
+        link_bluetooth_records records;
+        link_hwid_entry hwids[LINK_HWIDS_MAX];
+        p8 secret[32];
+        positive count = 0, hwid_count;
+        bipolar read;
+        link_keys_entry address_to entry;
+
+        area->why[0] = 0;
+        if (link_identity(address_of me, false) >= 0)
+        {
+                p8 own[WATERLINK_NAME_MAX];
+
+                link_machine_name(own);
+                entry = link_keys_entry_add(address_of count, LINK_KEYS_THIS, me.public, (string_address)own);
+                if (entry)
+                        entry->state = link_keys_state(LINK_KEYS_THIS, 0, link_switch_is_on());
+                crypto_forget(address_of me, sizeof me);
+        }
+        if (!link_groups_for_show(address_of groups))
+                (void)string_join(area->why, sizeof area->why, LINK_GROUPS_PATH, " could not be read: ", link_unread_why());
+        for (positive at = 0; at < groups.count; at++)
+        {
+                struct link_group_record address_to record = groups.record + at;
+                p8 once = (record->flags & LINK_GROUP_ONCE) != 0;
+
+                entry = link_keys_entry_add(address_of count, once ? LINK_KEYS_CODE : LINK_KEYS_GROUP, record->key,
+                                            record->namespace);
+                if (!entry)
+                        break;
+                entry->flags = record->flags;
+                entry->state = link_keys_state(entry->kind, record->flags,
+                                               once && !link_group_spent(record, link_boot_seconds()));
+        }
+        crypto_forget(address_of groups, sizeof groups);
+        read = link_peers_read(address_of peers);
+        if (read < 0 && read != -ENOENT && !area->why[0])
+                (void)string_join(area->why, sizeof area->why, LINK_PEERS_PATH, " could not be read: ", link_unread_why());
+        for (positive at = 0; at < peers.count; at++)
+        {
+                entry = link_keys_entry_add(address_of count, LINK_KEYS_MACHINE, peers.peer[at].key, peers.peer[at].name);
+                if (!entry)
+                        break;
+                entry->flags = peers.peer[at].flags;
+                entry->state = link_keys_state(LINK_KEYS_MACHINE, entry->flags, false);
+        }
+        if (link_bluetooth_read(address_of records) >= 0)
+                for (positive at = 0; at < records.count; at++)
+                        if (!link_peer_keyed(address_of peers, records.record[at].key))
+                        {
+                                p8 address[18];
+
+                                link_bluetooth_address_text(address, records.record[at].device);
+                                entry = link_keys_entry_add(address_of count, LINK_KEYS_BLUETOOTH,
+                                                            records.record[at].key, (string_address)address);
+                                if (entry)
+                                        entry->state = LINK_KEYS_KEPT;
+                        }
+        hwid_count = link_hwids_load(hwids);
+        for (positive at = 0; at < hwid_count; at++)
+                if (!link_peer_keyed(address_of peers, hwids[at].key))
+                {
+                        p8 hex[33];
+
+                        link_hwid_text(hwids[at].hwid, hex);
+                        hex[12] = 0;
+                        entry = link_keys_entry_add(address_of count, LINK_KEYS_HARDWARE, hwids[at].key, (string_address)hex);
+                        if (!entry)
+                                break;
+                        entry->flags = hwids[at].flags;
+                        entry->state = link_keys_state(LINK_KEYS_HARDWARE, entry->flags, false);
+                }
+        if (link_secret_at(LINK_MODEM_PATH, secret, false) >= 0)
+        {
+                entry = link_keys_entry_add(address_of count, LINK_KEYS_MODEM, secret, (string_address) "modem");
+                if (entry)
+                        entry->state = LINK_KEYS_KEPT;
+        }
+        crypto_forget(secret, sizeof secret);
+        crypto_forget(address_of peers, sizeof peers);
+        crypto_forget(hwids, sizeof hwids);
+
+        for (positive at = 0; at < count; at++)
+        {
+                link_keys_entry address_to look = link_keys_entries + at;
+                p8 id[LINK_KEYS_ID_TEXT];
+                p8 fingerprint[WATERLINK_GROUP_FINGERPRINT_TEXT] = {0};
+
+                link_keys_id(look->key, 32, id);
+                if (look->kind == LINK_KEYS_GROUP)
+                        waterlink_group_fingerprint(look->key, fingerprint);
+                keys_row_put(area, (string_address)id, link_keys_kinds[look->kind], (string_address)look->name,
+                             link_keys_states[look->state], (string_address)fingerprint,
+                             link_keys_offers(look->kind, look->state));
+        }
+        return count;
+}
+
+/*      The asking before a key is removed that is not had back: this
+        machine's own, which every machine linked knows it by, and the
+        modem's, which its receiver holds. As a group's key changed is asked
+        (link_key_gate_ask): a banner, then LINK_KEYS_GATE_PHRASE typed twice
+        at the controlling terminal in time; anything else, no terminal or
+        not its foreground refuses and removes nothing. */
+static fn link_keys_gate_banner(writer write, string_address what, string_address id, string_address after)
+{
+        static const char bar[] = "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
+                                  "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n";
+
+        string_format(write, "\n%s%s", (string_address)bar, (string_address)bar);
+        string_format(write, "!!\n!!  WARNING: %s IS BEING REMOVED (key id %s)\n!!\n", what, id);
+        string_format(write, "!!  IF IT IS:\n!!  - %s\n"
+                             "!!  - NOTHING CAN BE UNDONE BY THIS COMMAND: the key is not kept\n!!\n",
+                      after);
+        string_format(write, "%s%s\n", (string_address)bar, (string_address)bar);
+}
+
+static b32 link_keys_gate_ask(string_address what, string_address id, string_address after)
+{
+        p8 typed[LINK_KEY_GATE_LINE];
+        p64 seconds = link_key_gate_seconds();
+        link_key_gate gate;
+        bipolar got = 0;
+        bipolar tty;
+
+        log_flush();
+        tty = system_open_at(AT_FDCWD, (string_address) "/dev/tty", FILE_READ_WRITE | O_CLOEXEC);
+        if (tty < 0 || !link_key_gate_foreground(tty))
+        {
+                p8 none = tty < 0;
+
+                if (tty >= 0)
+                        system_close((positive)tty);
+                link_keys_gate_banner(log_error, what, id, after);
+                return host_refuse("not removed: key %s is kept: %s; a key that is not had back is removed only "
+                                   "when a person types %s twice at the terminal the command runs in, in its "
+                                   "foreground\n",
+                                   id,
+                                   none ? "this command has no terminal to ask at"
+                                        : "this command is not in its terminal's foreground",
+                                   LINK_KEYS_GATE_PHRASE);
+        }
+        link_key_gate_tty = tty;
+        link_keys_gate_banner(link_key_gate_write, what, id, after);
+        link_key_gate_open(address_of gate, link_boot_seconds(), seconds);
+        string_format(link_key_gate_write, "To remove key %s, type %s and Enter; anything else keeps it (%p seconds): ",
+                      id, LINK_KEYS_GATE_PHRASE, seconds);
+        while (gate.state == LINK_KEY_GATE_FIRST || gate.state == LINK_KEY_GATE_SECOND)
+        {
+                got = link_key_gate_line(tty, typed, sizeof typed, gate.until);
+                (void)link_key_gate_step_phrase(address_of gate, got >= 0 ? (string_address)typed : null,
+                                                link_boot_seconds(), LINK_KEYS_GATE_PHRASE);
+                if (gate.state == LINK_KEY_GATE_SECOND)
+                        string_format(link_key_gate_write,
+                                      "\n!!!! ONCE MORE: KEY %s IS REMOVED, AND NOTHING HERE BRINGS IT BACK !!!!\n"
+                                      "To remove it, type %s again and Enter: ",
+                                      id, LINK_KEYS_GATE_PHRASE);
+        }
+        if (got < 0)
+                string_format(link_key_gate_write, "\n");
+        link_key_gate_tty = -1;
+        system_close((positive)tty);
+        if (gate.state == LINK_KEY_GATE_CONFIRMED)
+                return 0;
+        if (got == -2)
+                return host_refuse("not removed: key %s is kept: %p seconds passed before both answers\n", id,
+                                   seconds);
+        return host_refuse("not removed: key %s is kept: %s\n", id,
+                           got < 0 ? "no answer came from the terminal"
+                                   : "the answer was not " LINK_KEYS_GATE_PHRASE);
+}
+
+//      An action a kind of key does not take, and why, in the words of what it does take.
+static b32 link_keys_cannot(const link_keys_entry address_to entry, string_address id, p32 action)
+{
+        string_address word = action == KEYS_ENABLE    ? "enable"
+                              : action == KEYS_DISABLE ? "disable"
+                              : action == KEYS_BLOCK   ? "block"
+                              : action == KEYS_UNBLOCK ? "unblock"
+                              : action == KEYS_EXPORT  ? "export"
+                                                       : "remove";
+        string_address why = entry->kind == LINK_KEYS_GROUP
+                                 ? "a group has no switch and no block of its own: its machines are each switched "
+                                   "or blocked by their ids, and a group whose key is where it should not be is made "
+                                   "again (moonwater link group new NAME), which forgets what the old key linked"
+                             : entry->kind == LINK_KEYS_THIS
+                                 ? "this machine's own key is not blocked here: remove replaces it with a new one"
+                             : entry->kind == LINK_KEYS_HARDWARE
+                                 ? "a hardware id is blocked, unblocked or removed, and is no key to switch or export"
+                                 : "it is only kept, and is removed or left as it is";
+
+        return host_refuse("key %s (%s %s) is not one to %s: %s\n", id, link_keys_kinds[entry->kind],
+                           (string_address)entry->name, word, why);
+}
+
+//      A machine's or this machine's link switched on or off: its own verb.
+static b32 link_keys_switch(const link_keys_entry address_to entry, string_address id, p8 on)
+{
+        bipolar lock;
+        b32 answer;
+
+        if (entry->kind == LINK_KEYS_THIS)
+                return link_switch(on, true);
+        if (entry->kind != LINK_KEYS_MACHINE)
+                return link_keys_cannot(entry, id, on ? KEYS_ENABLE : KEYS_DISABLE);
+        lock = link_peers_lock();
+        if (lock < 0)
+                return host_refuse("%s could not be locked\n", LINK_PEERS_LOCK);
+        answer = link_peer_switch_locked((string_address)entry->name, on);
+        link_peers_unlock(lock);
+        return answer;
+}
+
+/*      A machine blocked by its key or unblocked, and its hardware with it
+        (link_hwid_set_block, as a machine denied every grant has it); a
+        hardware id of no machine blocked or unblocked alone. */
+static b32 link_keys_block(const link_keys_entry address_to entry, string_address id, p8 block)
+{
+        link_peers peers;
+        struct waterlink_peer address_to peer;
+        unsigned short was;
+        bipolar lock;
+
+        if (entry->kind != LINK_KEYS_MACHINE && entry->kind != LINK_KEYS_HARDWARE)
+                return link_keys_cannot(entry, id, block ? KEYS_BLOCK : KEYS_UNBLOCK);
+        lock = link_peers_lock();
+        if (lock < 0)
+                return host_refuse("%s could not be locked\n", LINK_PEERS_LOCK);
+        if (entry->kind == LINK_KEYS_HARDWARE)
+        {
+                link_hwid_set_block(entry->key, block);
+                link_peers_unlock(lock);
+                host_say(log, host_label "hardware %s is %s\n", (string_address)entry->name,
+                         block ? "blocked: a machine of it is refused under any key" : "no longer blocked");
+                return 0;
+        }
+        if (!link_peers_for_change(address_of peers))
+        {
+                link_peers_unlock(lock);
+                return host_refuse("%s could not be read: %s\n", LINK_PEERS_PATH, link_unread_why());
+        }
+        peer = link_peer_keyed(address_of peers, (p8 address_to)entry->key);
+        if (!peer)
+        {
+                link_peers_unlock(lock);
+                return host_refuse("no machine has key %s now: moonwater keys waterlink lists them again\n", id);
+        }
+        was = peer->flags;
+        if (block)
+                peer->flags |= WATERLINK_PEER_BLOCKED | LINK_PEER_KEY_BLOCKED;
+        else
+        {
+                peer->flags &= (unsigned short)~LINK_PEER_KEY_BLOCKED;
+                if (peer->may)
+                        peer->flags &= (unsigned short)~WATERLINK_PEER_BLOCKED;
+        }
+        if (peer->flags == was)
+        {
+                link_peers_unlock(lock);
+                host_say(log, host_label "%s is %s already\n", (string_address)entry->name,
+                         block ? "blocked" : "not blocked by its key");
+                return 0;
+        }
+        if (link_peers_save(address_of peers) < 0)
+        {
+                link_peers_unlock(lock);
+                return host_refuse("%s could not be written\n", LINK_PEERS_PATH);
+        }
+        link_hwid_set_block(entry->key, (peer->flags & WATERLINK_PEER_BLOCKED) != 0);
+        link_peers_unlock(lock);
+        if (block)
+                host_say(log, host_label "%s is blocked: no link to it or from it, a group it is in does not link it "
+                                         "again, and its hardware is marked, so a new key on it is refused too "
+                                         "(moonwater keys waterlink unblock %s)\n",
+                         (string_address)entry->name, id);
+        else if (peer->flags & WATERLINK_PEER_BLOCKED)
+                host_say(log, host_label "%s is no longer blocked by its key, and may do nothing, which still "
+                                         "blocks it: moonwater link allow %s GRANT...\n",
+                         (string_address)entry->name, (string_address)entry->name);
+        else
+                host_say(log, host_label "%s is unblocked, with its grants as they were\n", (string_address)entry->name);
+        return 0;
+}
+
+//      What else a machine forgotten leaves keyed by its key: its Bluetooth
+//      address, and its hardware id unless that is blocked. Under the lock.
+static fn link_keys_forget_traces(const p8 address_to key)
+{
+        link_bluetooth_records records;
+        link_hwid_entry hwids[LINK_HWIDS_MAX];
+        positive count = link_hwids_load(hwids), kept = 0;
+
+        if (link_bluetooth_read(address_of records) >= 0)
+        {
+                positive before = records.count;
+
+                for (positive at = 0; at < records.count;)
+                        if (crypto_same(records.record[at].key, (p8 address_to)key, 32))
+                                records.record[at] = records.record[--records.count];
+                        else
+                                at++;
+                if (records.count != before)
+                        (void)link_file_replace(LINK_BLUETOOTH_PATH, records.record,
+                                                records.count * sizeof(struct link_bluetooth_record), true);
+        }
+        for (positive at = 0; at < count; at++)
+                if (!crypto_same(hwids[at].key, (p8 address_to)key, 32) || (hwids[at].flags & WATERLINK_PEER_BLOCKED))
+                        hwids[kept++] = hwids[at];
+        if (kept != count)
+                link_hwids_save(hwids, kept);
+        crypto_forget(hwids, sizeof hwids);
+}
+
+//      A record of the groups file, a code's, taken out by its key.
+static b32 link_keys_code_clear(const link_keys_entry address_to entry)
+{
+        link_groups groups;
+        positive before;
+        bipolar lock = link_peers_lock();
+
+        if (lock < 0)
+                return host_refuse("%s could not be locked\n", LINK_PEERS_LOCK);
+        if (!link_groups_for_change(address_of groups))
+        {
+                link_peers_unlock(lock);
+                return host_refuse("%s could not be read: %s\n", LINK_GROUPS_PATH, link_unread_why());
+        }
+        before = groups.count;
+        for (positive at = 0; at < groups.count;)
+                if ((groups.record[at].flags & LINK_GROUP_ONCE) &&
+                    crypto_same(groups.record[at].key, (p8 address_to)entry->key, 32))
+                        groups.record[at] = groups.record[--groups.count];
+                else
+                        at++;
+        if (groups.count != before && link_groups_save(address_of groups) < 0)
+        {
+                link_peers_unlock(lock);
+                crypto_forget(address_of groups, sizeof groups);
+                return host_refuse("%s could not be written\n", LINK_GROUPS_PATH);
+        }
+        link_peers_unlock(lock);
+        crypto_forget(address_of groups, sizeof groups);
+        host_say(log, host_label "the code for %s is cleared: a wait for it ends with no answer\n",
+                 (string_address)entry->name);
+        return 0;
+}
+
+//      A Bluetooth address or a hardware id of no machine, forgotten.
+static b32 link_keys_trace_clear(const link_keys_entry address_to entry)
+{
+        link_bluetooth_records records;
+        link_hwid_entry hwids[LINK_HWIDS_MAX];
+        positive count, kept = 0;
+        bipolar saved = 0;
+        bipolar lock = link_peers_lock();
+
+        if (lock < 0)
+                return host_refuse("%s could not be locked\n", LINK_PEERS_LOCK);
+        if (entry->kind == LINK_KEYS_BLUETOOTH)
+        {
+                if (link_bluetooth_read(address_of records) >= 0)
+                {
+                        for (positive at = 0; at < records.count;)
+                                if (crypto_same(records.record[at].key, (p8 address_to)entry->key, 32))
+                                        records.record[at] = records.record[--records.count];
+                                else
+                                        at++;
+                        saved = link_file_replace(LINK_BLUETOOTH_PATH, records.record,
+                                                  records.count * sizeof(struct link_bluetooth_record), true);
+                }
+        }
+        else
+        {
+                count = link_hwids_load(hwids);
+                for (positive at = 0; at < count; at++)
+                        if (!crypto_same(hwids[at].key, (p8 address_to)entry->key, 32))
+                                hwids[kept++] = hwids[at];
+                link_hwids_save(hwids, kept);
+                crypto_forget(hwids, sizeof hwids);
+        }
+        link_peers_unlock(lock);
+        return_if(saved < 0, host_fail(LINK_BLUETOOTH_PATH, saved));
+        host_say(log, host_label "%s %s is forgotten\n", link_keys_kinds[entry->kind], (string_address)entry->name);
+        return 0;
+}
+
+/*      This machine's own key replaced, or the modem's forgotten, each asked
+        first. This machine's new key is made at once, and a listener that
+        runs is started again with it. */
+static b32 link_keys_secret_remove(const link_keys_entry address_to entry, string_address id)
+{
+        p8 own = entry->kind == LINK_KEYS_THIS;
+        b32 refused = link_keys_gate_ask(own ? "THIS MACHINE'S OWN KEY" : "THE AUDIO MODEM'S KEY", id,
+                                         own ? "EVERY MACHINE LINKED WITH THIS ONE STOPS KNOWING IT, until each "
+                                               "links it again"
+                                             : "THE RECEIVER CANNOT READ WHAT THE MODEM SENDS until it is given "
+                                               "the new key");
+        struct waterlink_identity me;
+        p8 made[LINK_KEYS_ID_TEXT];
+        bipolar removed;
+        p8 running;
+
+        if (refused)
+                return refused;
+        running = own && link_switch_is_on() && host_lock_owner(LINK_LOCK_PATH) > 0;
+        removed = system_remove_at(AT_FDCWD, own ? LINK_KEY_PATH : LINK_MODEM_PATH, 0);
+        if (removed < 0 && removed != -ENOENT)
+                return host_fail(own ? LINK_KEY_PATH : LINK_MODEM_PATH, removed);
+        if (!own)
+        {
+                host_say(log, host_label "the audio modem's key %s is forgotten: moonwater link modem key makes a "
+                                         "new one, and the receiver is given it\n",
+                         id);
+                return 0;
+        }
+        if (link_identity(address_of me, true) < 0)
+                return host_refuse("%s could not be made: moonwater link on makes it\n", LINK_KEY_PATH);
+        link_keys_id(me.public, 32, made);
+        crypto_forget(address_of me, sizeof me);
+        if (running && !link_switch(false, false))
+                (void)link_switch(true, false);
+        host_say(log, host_label "this machine's key %s is replaced by key %s%s: every machine linked with it knows "
+                                 "it by the old one, and on each it is removed (moonwater link remove NAME) and "
+                                 "linked again (moonwater link pair here)\n",
+                 id, (string_address)made, running ? ", and the listener runs with it" : "");
+        return 0;
+}
+
+static b32 link_keys_remove(const link_keys_entry address_to entry, string_address id, string_address word)
+{
+        bipolar lock;
+        b32 answer;
+
+        if (entry->kind == LINK_KEYS_GROUP)
+        {
+                if (!word || (!string_equals(word, "leave") && !string_equals(word, "forget")))
+                        return host_refuse("key %s is group %s's, and removed it leaves the group: say what becomes "
+                                           "of the machines it linked, moonwater keys waterlink remove %s leave "
+                                           "(they are kept) or forget (they are forgotten too), as link group "
+                                           "leave does\n",
+                                           id, (string_address)entry->name, id);
+                return link_group_leave((string_address)entry->name, string_equals(word, "forget"));
+        }
+        if (word)
+                return host_usage();
+        switch (entry->kind)
+        {
+        case LINK_KEYS_THIS:
+        case LINK_KEYS_MODEM:
+                return link_keys_secret_remove(entry, id);
+        case LINK_KEYS_CODE:
+                return link_keys_code_clear(entry);
+        case LINK_KEYS_BLUETOOTH:
+        case LINK_KEYS_HARDWARE:
+                return link_keys_trace_clear(entry);
+        }
+        if (entry->state == LINK_KEYS_BLOCKED)
+                return host_refuse("%s is blocked, and forgotten a group it is in would link it again at its next "
+                                   "greeting: it stays as it is; moonwater keys waterlink unblock %s first, then "
+                                   "remove it\n",
+                                   (string_address)entry->name, id);
+        lock = link_peers_lock();
+        if (lock < 0)
+                return host_refuse("%s could not be locked\n", LINK_PEERS_LOCK);
+        answer = link_remove_locked((string_address)entry->name);
+        if (!answer)
+                link_keys_forget_traces(entry->key);
+        link_peers_unlock(lock);
+        return answer;
+}
+
+/*      A key written to a file of its own: a group's as NAME:KEY, a
+        machine's public key as NAME KEY, one line, 0600, never over a file
+        that is there unless replace says so, and never through a link that
+        is there (a new name is made beside it and renamed into place). */
+static b32 link_keys_export(const link_keys_entry address_to entry, string_address id, string_address path,
+                            string_address word)
+{
+        p8 text[LINK_GROUP_LINE + 4];
+        p8 group = entry->kind == LINK_KEYS_GROUP;
+        p8 replace = word && string_equals(word, "replace");
+        positive length;
+        bipolar written;
+
+        if (word && !replace)
+                return host_usage();
+        if (!group && entry->kind != LINK_KEYS_MACHINE && entry->kind != LINK_KEYS_THIS)
+                return link_keys_cannot(entry, id, KEYS_EXPORT);
+        memory_zero(text, sizeof text);
+        if (group)
+                link_group_text((string_address)entry->name, (p8 address_to)entry->key, text);
+        else
+        {
+                length = string_length((string_address)entry->name);
+                memory_copy(text, entry->name, length);
+                text[length] = ' ';
+                link_key_text((p8 address_to)entry->key, text + length + 1);
+        }
+        length = string_length((string_address)text);
+        text[length++] = '\n';
+        written = file_publish_with(path, text, length, 0600, true,
+                                   replace ? FILE_STAGED_EXACT_MODE : FILE_STAGED_NO_REPLACE);
+        crypto_forget(text, sizeof text);
+        if (written == -ERROR_EXISTS)
+                return host_refuse("%s is there already, and nothing was written: moonwater keys waterlink export "
+                                   "%s %s replace writes over it\n",
+                                   path, id, path);
+        return_if(written < 0, host_fail(path, written));
+        if (group)
+        {
+                p8 fingerprint[WATERLINK_GROUP_FINGERPRINT_TEXT];
+
+                waterlink_group_fingerprint(entry->key, fingerprint);
+                host_say(log, host_label "group %s's key is in %s, its owner's alone (0600); its fingerprint is %s\n",
+                         (string_address)entry->name, path, (string_address)fingerprint);
+                host_say(log, "KEY-SECRET: %s is group %s's key: anybody who has a copy of it can join the group, "
+                              "with every grant it gives; keep it as the key is kept, and delete it where it is "
+                              "not needed\n",
+                         path, (string_address)entry->name);
+        }
+        else
+                host_say(log, host_label "%s's public key is in %s: on another machine, moonwater keys waterlink "
+                                         "import %s links it\n",
+                         (string_address)entry->name, path, path);
+        return 0;
+}
+
+/*      A group's key taken here, from a file or made: a group this machine
+        is in with this key already is left as it is; one with another key is
+        asked first (link_key_gate_check, as link group add asks), then the
+        key stored, carried, and the fingerprint said. */
+static b32 link_keys_join(string_address name, p8 address_to key, p32 may)
+{
+        link_groups groups;
+        struct link_group_record address_to record = null;
+        p8 expect[32];
+        p8 was[WATERLINK_GROUP_FINGERPRINT_TEXT];
+        p8 replaced;
+        b32 refused;
+
+        if (link_groups_for_show(address_of groups))
+                record = link_group_named(address_of groups, name);
+        if (record && crypto_same(record->key, key, 32))
+        {
+                p8 fingerprint[WATERLINK_GROUP_FINGERPRINT_TEXT];
+
+                crypto_forget(address_of groups, sizeof groups);
+                waterlink_group_fingerprint(key, fingerprint);
+                host_say(log, host_label "this machine is in group %s with this key already (fingerprint %s): "
+                                         "nothing changed\n",
+                         name, (string_address)fingerprint);
+                return 0;
+        }
+        crypto_forget(address_of groups, sizeof groups);
+        refused = link_key_gate_check(name, key, expect);
+        if (!refused)
+                refused = link_group_store(name, key, may, address_of replaced, was, expect);
+        crypto_forget(expect, sizeof expect);
+        if (refused)
+                return refused;
+        if (replaced)
+                link_group_replaced_say(name, key, (string_address)was);
+        link_group_carry(name, key, may);
+        link_group_say(name, may, key);
+        return 0;
+}
+
+/*      A key file: one line, NAME:KEY (a group's) or NAME KEY (a machine's
+        public key), read from the file itself and never through a link, no
+        larger than LINK_KEYS_FILE_MOST. Anything else is refused, and why. */
+static b32 link_keys_import(string_address path)
+{
+        p8 text[LINK_KEYS_FILE_MOST + 1];
+        p8 name[WATERLINK_NAMESPACE_MAX];
+        p8 key[32];
+        file_facts facts;
+        bipolar handle;
+        bipolar got;
+        positive length;
+        string_address space;
+        b32 answer;
+
+        scope_exit(crypto_forget(text, sizeof text); crypto_forget(key, sizeof key));
+        handle = system_open_at(AT_FDCWD, path, FILE_READ | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+        if (handle == -ELOOP)
+                return host_refuse("%s is a symbolic link: a key is read from its file alone, never through a "
+                                   "link\n",
+                                   path);
+        return_if(handle < 0, host_fail(path, handle));
+        if (!file_look(handle, (string_address) "", AT_EMPTY_PATH, address_of facts) ||
+            (facts.mode & MODE_FORMAT) != MODE_FILE)
+        {
+                system_close((positive)handle);
+                return host_refuse("%s is not a plain file, and a key is one\n", path);
+        }
+        if (facts.size > LINK_KEYS_FILE_MOST)
+        {
+                system_close((positive)handle);
+                return host_refuse("%s is %p bytes, and a key file is one line of %p at most: it was not read\n",
+                                   path, (positive)facts.size, (positive)LINK_KEYS_FILE_MOST);
+        }
+        got = system_read_retry((positive)handle, text, (positive)facts.size);
+        system_close((positive)handle);
+        if (got != (bipolar)facts.size)
+                return host_refuse("%s could not be read whole\n", path);
+        length = (positive)got;
+        if (length && text[length - 1] == '\n')
+                length--;
+        if (length && text[length - 1] == '\r')
+                length--;
+        text[length] = 0;
+        for (positive at = 0; at < length; at++)
+                if (text[at] < 0x20 || text[at] == 0x7f)
+                        return host_refuse("%s is not a key file: a key file is one line\n", path);
+        if (string_first_of((string_address)text, ':'))
+        {
+                if (!link_group_text_parse((string_address)text, name, key))
+                        return host_refuse("%s is not a group's key: NAME:KEY, a group's name and 44 characters "
+                                           "of base64, as moonwater keys waterlink export writes it and build.sh "
+                                           "keeps it\n",
+                                           path);
+                return link_keys_join((string_address)name, key, LINK_GROUP_MAY);
+        }
+        space = string_first_of((string_address)text, ' ');
+        if (space)
+        {
+                *space = 0;
+                if (link_name_good((string_address)text) && link_key_parse(space + 1, key))
+                {
+                        bipolar lock = link_peers_lock();
+
+                        if (lock < 0)
+                                return host_refuse("%s could not be locked\n", LINK_PEERS_LOCK);
+                        answer = link_add_locked((string_address)text, space + 1, null);
+                        link_peers_unlock(lock);
+                        return answer;
+                }
+        }
+        return host_refuse("%s is not a key file this reads: one line, NAME:KEY for a group's key (as moonwater "
+                           "keys waterlink export writes it, and build.sh keeps it) or NAME KEY for a machine's "
+                           "public key\n",
+                           path);
+}
+
+//      keys waterlink new-group NAME [allow GRANT...]: a group of a new key, for a name that is no group here.
+static b32 link_keys_new_group(string_address address_to words, positive count)
+{
+        string_address name = words[0];
+        link_groups groups;
+        p8 key[32];
+        p8 id[LINK_KEYS_ID_TEXT];
+        p8 there = false;
+        p32 may;
+        b32 refused;
+
+        if (!link_group_name_good(name))
+                return link_refuse_name(name, "group name");
+        refused = link_group_allowed(words + 1, count - 1, address_of may);
+        if (refused)
+                return refused;
+        if (!link_groups_for_show(address_of groups))
+                return host_refuse("%s could not be read: %s\n", LINK_GROUPS_PATH, link_unread_why());
+        there = link_group_named(address_of groups, name) != null;
+        crypto_forget(address_of groups, sizeof groups);
+        if (there)
+                return host_refuse("this machine is in group %s already: moonwater keys waterlink export ID FILE "
+                                   "copies its key, and moonwater link group new %s makes it again, which forgets "
+                                   "the machines its key linked\n",
+                                   name, name);
+        return_if(system_random_fill(key, sizeof key, 0) < 0, host_fail("randomness", -EIO));
+        refused = link_keys_join(name, key, may);
+        link_keys_id(key, sizeof key, id);
+        crypto_forget(key, sizeof key);
+        if (refused)
+                return refused;
+        host_say(log, host_label "group %s is made, key %s; its key is not printed: moonwater keys waterlink "
+                                 "export %s FILE writes it to a file for the other machines\n",
+                 name, (string_address)id, (string_address)id);
+        return 0;
+}
+
+/*
+        keys waterlink [ACTION ID|NAME [WORD]]: words are those after
+        waterlink. Bare, the table; an action finds its key in the table read
+        now, and acts through the file's own verb.
+*/
+static b32 link_keys_verb(string_address address_to words, positive count)
+{
+        static const struct
+        {
+                string_address word;
+                positive least, most;
+        } verbs[] = {
+            {"enable", 2, 2}, {"disable", 2, 2}, {"block", 2, 2},  {"unblock", 2, 2},
+            {"remove", 2, 3}, {"export", 3, 4},  {"import", 2, 2}, {"new-group", 2, ~(positive)0},
+        };
+        keys_area area = {0};
+        positive verb, at = 0;
+        b32 answer;
+
+        host_need_root();
+        verb = count ? string_table_find(words[0], verbs, sizeof verbs[0], array_count(verbs)) : 0;
+        if (count && (verb == array_count(verbs) || count < verbs[verb].least || count > verbs[verb].most))
+                return host_usage();
+        if (count && verb == 6)
+                return link_keys_import(words[1]);
+        if (count && verb == 7)
+                return link_keys_new_group(words + 1, count - 1);
+        (void)link_keys_gather(address_of area);
+        if (!count)
+        {
+                string_format(log, "keys %p: waterlink %p\n", area.count, area.count);
+                keys_area_say("waterlink", address_of area);
+                keys_area_free(address_of area);
+                link_keys_forget();
+                return 0;
+        }
+        answer = keys_row_pick(address_of area, "waterlink", words[1], address_of at);
+        if (!answer)
+        {
+                const link_keys_entry address_to entry = link_keys_entries + at;
+                string_address id = (string_address)area.row[at].id;
+                string_address more = count > 2 ? words[2] : null;
+
+                answer = verb <= 1   ? link_keys_switch(entry, id, verb == 0)
+                         : verb <= 3 ? link_keys_block(entry, id, verb == 2)
+                         : verb == 4 ? link_keys_remove(entry, id, more)
+                                     : link_keys_export(entry, id, words[2], count > 3 ? words[3] : null);
+        }
+        keys_area_free(address_of area);
+        link_keys_forget();
+        return answer;
+}
+
+#if defined(MACOS)
+/*      moonwater keys [waterlink [ACTION ...]] on a Mac, where the link is
+        all moonwater is: its keys are the only ones there. */
+static b32 keys_main(string_address address_to arguments, positive count)
+{
+        if (count >= 3 && !string_equals(arguments[2], "waterlink"))
+                return host_refuse("a Mac's moonwater keeps the link's keys alone: moonwater keys waterlink\n");
+        return link_keys_verb(arguments + 3, count > 3 ? count - 3 : 0);
+}
+#endif
 
 /*
         Descriptor table for every built-in verb of `moonwater link`: word,
