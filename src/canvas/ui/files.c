@@ -175,15 +175,15 @@ static inline b32 files_in_rect(int x, int y, int rx, int ry, int rw, int rh) { 
 static inline fn files_clear_msg(void) { files.said = 0, files.big->note[0] = 0; }
 
 /*
-        Pick mode. files -pick image, which the wallpaper's editor starts: a picture opened is the wallpaper of the Scene you are on, and Files
-        ends. files -pick open|folder|save, which the session bus's FileChooser portal starts for a program (src/dbus/service.c): what the
-        person picks is written to standard output, each path ended by a NUL, and Files ends; Cancel, or the window shut, writes nothing.
+        Pick mode. files -pick open|folder|save, which the session bus's FileChooser portal starts for a program (src/dbus/service.c), and
+        the wallpaper's editor through canvas wallpaper choose (setting.c): what the person picks is written to standard output, each path
+        ended by a NUL, and Files ends; Cancel, or the window shut, writes nothing. What is done with it is the asker's, never Files'.
         open picks a file (Enter, a double press, or Open on the bar), and with -multiple every file chosen when more than one is; folder
         picks the folder shown (Choose this folder); save picks a name in the folder shown, from the bar's field (-name NAME suggests one,
         a file opened puts its name there), and a name that is there already is picked only at a second Save. -title TITLE is the
         program's words for what it asks, the status line's. Paths are this machine's: a linked machine's folder picks nothing.
 */
-enum { FILES_PICK_NONE, FILES_PICK_IMAGE, FILES_PICK_OPEN, FILES_PICK_FOLDER, FILES_PICK_SAVE };
+enum { FILES_PICK_NONE, FILES_PICK_OPEN, FILES_PICK_FOLDER, FILES_PICK_SAVE };
 static int files_pick_kind;
 static b32 files_picking, files_picked, files_pick_many, files_pick_armed;
 static string_address files_pick_title, files_pick_suggested;
@@ -525,8 +525,6 @@ static fn files_status_text(void)
                 string_copy_bounded((string_address)into, (string_address)files.big->note, room);
         else if (files.said)
                 string_copy_bounded((string_address)into, (string_address)language_text(files.said), room);
-        else if (files_pick_kind == FILES_PICK_IMAGE)
-                string_copy_bounded((string_address)into, (string_address)WORDS(files_pick), room);
         else if (files_picking && files_pick_title)
                 string_copy_bounded((string_address)into, files_pick_title, room);
         else if (m->state == FILES_READY && m->chosen_count > 1)
@@ -1975,30 +1973,19 @@ static fn files_wallpaper(void)
                 (void)ui_start_apart(words, 5);
 }
 
-// The editor of the wallpaper opened again, over the desktop (pick mode's end, a picture taken or none).
-static fn files_pick_back(void)
-{
-        string_address words[6] = {(string_address) "/moonwater", (string_address) "canvas", (string_address) "wallpaper", (string_address) "edit",
-                                   (string_address) "on", null};
-        (void)ui_start_apart(words, 5);
-}
-
-// A path picked for the program that asked: written to standard output with its NUL (the session bus reads it).
+// A path picked for the program that asked: written to standard output with its NUL (the session bus, or canvas wallpaper choose, reads it).
 static b32 files_pick_say(const p8 address_to path)
 {
         positive length = string_length((string_address)path) + 1;
         return path[0] == '/' && system_write_all(1, path, length) == (bipolar)length;
 }
 
-// A file opened in pick mode. The wallpaper's: a picture of this machine is remembered and the Scene's (Set as Wallpaper's verb), the editor
-// shown again with it, and Files ends; anything else is not a picture, and it says so. A program's open: the file, or every file chosen
-// when it takes many and more than one is, and Files ends. A program's save: the file's name is the one to save under. A folder pick
-// takes no file.
+// A file opened in pick mode. A program's open: the file, or every file chosen when it takes many and more than one is, and Files ends.
+// A program's save: the file's name is the one to save under. A folder pick takes no file.
 static fn files_pick(struct files_model address_to m, const struct files_entry address_to e)
 {
         static p8 path[FILES_PATH];
-        string_address words[6] = {(string_address) "/moonwater", (string_address) "canvas", (string_address) "wallpaper", (string_address) "picture",
-                                   (string_address)path, null};
+        b32 said = false;
         if (files_pick_kind == FILES_PICK_SAVE)
         {
                 const p8 address_to name = files_model_name(m, e);
@@ -2006,29 +1993,18 @@ static fn files_pick(struct files_model address_to m, const struct files_entry a
                 files_pick_armed = false, files.said = 0, files.focus = FILES_FOCUS_PICK, files.dirty = true;
                 return;
         }
-        if (files_pick_kind == FILES_PICK_FOLDER)
+        if (files_pick_kind != FILES_PICK_OPEN || files_model_is_remote(m))
                 return;
-        if (files_pick_kind == FILES_PICK_OPEN)
+        for (p32 at = 0; files_pick_many && m->chosen_count > 1 && at < files_model_count(m); at++)
         {
-                b32 said = false;
-                if (files_model_is_remote(m))
-                        return;
-                for (p32 at = 0; files_pick_many && m->chosen_count > 1 && at < files_model_count(m); at++)
-                {
-                        const struct files_entry address_to chosen = files_model_entry(m, at);
-                        if (chosen && chosen->kind == FILES_KIND_FILE && files_model_chosen(m, at) &&
-                            files_path_join(path, sizeof(path), m->path, files_model_name(m, chosen)))
-                                said |= files_pick_say(path);
-                }
-                if (!said && files_path_join(path, sizeof(path), m->path, files_model_name(m, e)))
-                        (void)files_pick_say(path);
-                files_picked = true;
-                return;
+                const struct files_entry address_to chosen = files_model_entry(m, at);
+                if (chosen && chosen->kind == FILES_KIND_FILE && files_model_chosen(m, at) &&
+                    files_path_join(path, sizeof(path), m->path, files_model_name(m, chosen)))
+                        said |= files_pick_say(path);
         }
-        if (files_model_is_remote(m) || !files_is_picture(m, e) || !files_path_join(path, sizeof(path), m->path, files_model_name(m, e)))
-                return (void)(files.said = LANGUAGE_files_pick, files.dirty = true);
-        (void)ui_start_apart(words, 5);
-        files_pick_back(), files_picked = true;
+        if (!said && files_path_join(path, sizeof(path), m->path, files_model_name(m, e)))
+                (void)files_pick_say(path);
+        files_picked = true;
 }
 
 // The bar's buttons of a program's pick: Cancel (0) ends with nothing picked; the act (1) opens the file at the cursor, picks the folder
@@ -2787,8 +2763,6 @@ static fn files_remote_tick(long address_to timeout, long address_to other)
 
 static fn files_close_window(void)
 {
-        if (files_pick_kind == FILES_PICK_IMAGE && !files_picked)
-                files_pick_back(), files_picked = true;
         if (!files.big)
                 return;
         files_remote_read_abort();
@@ -4197,13 +4171,13 @@ static b32 files_main()
         files_pick_title = files_pick_suggested = null;
         for (positive at = 1, took; at < (positive)program_argument_count(); at += took ? took : 1)
         {
-                static const string_address kinds[] = {"image", "open", "folder", "save"};
+                static const string_address kinds[] = {"open", "folder", "save"};
                 b32 more = at + 1 < (positive)program_argument_count();
                 if ((took = ui_app_option(&files_app, at)))
                         continue;
                 if (string_equals(program_argument(at), (string_address) "-pick") && more &&
                     string_table_lookup(program_argument(at + 1), kinds) < array_count(kinds))
-                        files_pick_kind = FILES_PICK_IMAGE + (int)string_table_lookup(program_argument(at + 1), kinds), took = 2;
+                        files_pick_kind = FILES_PICK_OPEN + (int)string_table_lookup(program_argument(at + 1), kinds), took = 2;
                 else if (string_equals(program_argument(at), (string_address) "-multiple"))
                         files_pick_many = true;
                 else if (string_equals(program_argument(at), (string_address) "-title") && more)

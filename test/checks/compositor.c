@@ -3857,8 +3857,9 @@ static void wall_mini_put(const char *hex, b32 here)
 /*
         The wallpaper's editor over a Scene (wallpaper.c): opened, its cards are Solid colour, the moon's three words and the folder, the Scene's own ringed in
         the accent; all the way open the veil over the screen is the wallpaper at 245 of 255, premultiplied, a blended frame before the cards;
-        a press on the dark moon's card gives the Scene its word and the editor stays; a press off the cards shuts it; the overview opened
-        shuts it too; and while it is drawn no window takes the pointer under it.
+        a press on the dark moon's card gives the Scene its word and the editor stays; a press off the cards shuts it; a press on the folder
+        shuts it and starts canvas wallpaper choose, which asks Files, the picker every program has (the command's half is test/checks/
+        machine.c's machine_wallpaper_pick); the overview opened shuts it too; and while it is drawn no window takes the pointer under it.
 */
 static void check_wallpaper_editor(void)
 {
@@ -3869,7 +3870,7 @@ static void check_wallpaper_editor(void)
     struct windows *const table_at = windows_scratch_table(&table_scratch);
     unsigned int made = 0, px, want;
     positive length;
-    b32 opened, veiled, framed, chose, shut, overview, pointed, curated;
+    b32 opened, veiled, framed, chose, shut, overview, pointed, curated, picker;
 
     length = positive_into_string((p8 address_to)scenes_path + 23, (positive)system_call(syscall(getpid)));
     memory_copy(scenes_path, "/tmp/moonwater-walls-e.", 23), scenes_path[23 + length] = 0;
@@ -3924,6 +3925,22 @@ static void check_wallpaper_editor(void)
     compositor.pointer_x = 160, compositor.pointer_y = 190;
     compositor_wall_editor_button(COMPOSITOR_BTN_LEFT, 1), compositor_wall_editor_button(COMPOSITOR_BTN_LEFT, 0);
     shut = !compositor_wall_editing();
+    // The folder: the editor shuts and the command is started to ask Files, the picker every program has, with the words it shows (canvas
+    // wallpaper choose TITLE, setting.c: files -pick open), never Files in a mode of its own that sets the wallpaper itself.
+    {
+        const int *folder;
+
+        compositor_wall_edit(0, 1);
+        folder = compositor_wall_editor.card[compositor_wall_editor.cards - 1];
+        compositor_wall_starts = 2, compositor_wall_started[0] = null;
+        compositor.pointer_x = folder[0] + folder[2] / 2, compositor.pointer_y = folder[1] + folder[3] / 2;
+        compositor_wall_editor_button(COMPOSITOR_BTN_LEFT, 1), compositor_wall_editor_button(COMPOSITOR_BTN_LEFT, 0);
+        picker = !compositor_wall_editing() && compositor_wall_started[0] && string_equals(compositor_wall_started[0], "/moonwater") &&
+                 string_equals(compositor_wall_started[1], "canvas") && string_equals(compositor_wall_started[2], "wallpaper") &&
+                 string_equals(compositor_wall_started[3], "choose") && compositor_wall_started[4] &&
+                 string_equals(compositor_wall_started[4], (string_address)ui_wallpaper_pick_words()) && !compositor_wall_started[5];
+        compositor_wall_starts = 0;
+    }
     // The feed's the command verified: a card each after the pictures, before the folder; a line that is not one is none.
     {
         static const char list[] = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef dusk\nnot a line\n";
@@ -3958,6 +3975,9 @@ static void check_wallpaper_editor(void)
     check("wallpaper editor: a point on its screen is its own, and it takes the press", pointed);
     check("wallpaper editor: a card pressed is the Scene's word, and the editor stays open", chose);
     check("wallpaper editor: a press off the cards shuts it", shut);
+    check("wallpaper editor: the folder card shuts it and starts canvas wallpaper choose with the words Files shows, which asks Files, the "
+          "picker every program has (files -pick open); no Files of its own sets the wallpaper",
+          picker);
     check("wallpaper editor: the overview opened shuts it", overview);
     check("wallpaper editor: a curated wallpaper the command verified is a card after the pictures, before the folder", curated);
 }

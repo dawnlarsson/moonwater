@@ -76,6 +76,7 @@ static const host_row host_rows[] = {
     {null, "canvas wallpaper edit [on|off]", "the editor over the desktop, of the Scene you are on (a solid colour on its colour wheel, the moon, the pictures): open, shut, or turned", 'b'},
     {null, "canvas wallpaper scene N CHOICE [SCREEN]", "Scene N's: auto, dark, white (the moon), colour:rrggbb (a solid colour) or a picture's name, on SCREEN or the one you are on", 'b'},
     {null, "canvas wallpaper picture FILE", "remember a picture (a PNG or a JPEG) and make it the wallpaper of the Scene you are on", 'b'},
+    {null, "canvas wallpaper choose [TITLE]", "pick a picture in Files, remember it and make it the wallpaper of the Scene you are on, then open the editor again; TITLE is what Files says it asks", 'b'},
     {null, "canvas wallpaper forget NAME", "remember a picture no more; a Scene that had it has the moon", 'b'},
     {null, "canvas wallpaper curated [fetch|get HEX]", "the feed's curated wallpapers: those kept, fetched and verified anew, or one's picture by its digest", 'b'},
     {null, "canvas wallpaper sharpen [PERCENT|default]", "how much a picture wallpaper is sharpened once made the screen's size, 0 to 100 percent [35]", 'b'},

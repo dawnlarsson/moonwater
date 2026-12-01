@@ -1168,6 +1168,8 @@ static void ui_glass_mark_card_draw(unsigned int *pixels, unsigned long pitch, i
 static void ui_brush_mark_card_draw(unsigned int *pixels, unsigned long pitch, int side, int scale, unsigned int theme, unsigned int accent, int lifted,
                                     int keyed);
 static const char *ui_brush_name(void);
+// What Files shows it is asked for when the editor's folder card opens it to pick a picture with (files -pick open -title WORDS).
+static const char *ui_wallpaper_pick_words(void);
 
 
 // The panel's cells and what a press on one does:
@@ -19987,6 +19989,7 @@ static void ui_brush_mark_card_draw(unsigned int *pixels, unsigned long pitch, i
 }
 
 static const char *ui_brush_name(void) { return WORDS(wallpaper_change); }
+static const char *ui_wallpaper_pick_words(void) { return WORDS(files_pick); }
 
 // A place of a symbol's grid (halves of a 24th) on the picture, in 256ths of a device pixel: a whole pixel, the nearest.
 static inline b32 ui_icon_at(int origin, int size, int halves)

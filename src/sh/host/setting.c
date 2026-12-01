@@ -466,17 +466,19 @@ static b32 locale_canvas_arrange(string_address address_to arguments, positive c
         lower case), or the name of a picture remembered; on SCREEN by its connector's name, or on the screen you are on. picture FILE
         remembers a PNG or a JPEG (a copy of it in SETTING_WALLPAPER_DIR as NAME.png or NAME.jpg, by what its bytes are and never by its name,
         its miniature beside it, its name first in the list) and makes it the wallpaper of the Scene you are on; the name is the file's, in
-        letters, digits and dashes, and another picture of the same name already remembered gives it a number after. forget NAME remembers
+        letters, digits and dashes, and another picture of the same name already remembered gives it a number after. choose [TITLE] is the
+        same for a picture picked in Files, the picker every program has (locale_wallpaper_choose). forget NAME remembers
         the picture no more: its copy and miniature are taken away, and a Scene that had it has the moon again. The compositor alone writes
         the Scenes' words, so what changes one is asked of it in a file of SETTING_WALLPAPER_ASK's name; the list is this command's alone.
         sharpen [PERCENT|default] is how much a picture is sharpened once it is made a screen's size (locale_wallpaper_sharpen).
 
-        A file that is not a picture the desktop can read, or one over 64 MiB, is refused before root is asked for. Its miniature is made
-        from a decode at the fewest eighths that still give SETTING_WALLPAPER_MINI each way, so a 50-megapixel photograph is read in a
-        moment.
+        A file that is not a picture the desktop can read, or one over 64 MiB, is refused before root is asked for, and one that is not a
+        file (a folder, a device, a pipe, a socket) before it is opened (wallpaper_pick.h). Its miniature is made from a decode at the
+        fewest eighths that still give SETTING_WALLPAPER_MINI each way, so a 50-megapixel photograph is read in a moment.
 */
+#include "wallpaper_pick.h"
 #define LOCALE_WALLPAPER_MOST (64ul << 20)
-#define LOCALE_WALLPAPER_USAGE "canvas wallpaper is bare, edit [on|off], scene N CHOICE [SCREEN], picture FILE, forget NAME, curated [fetch|get HEX], sharpen [PERCENT|default] or enhance [off|PERCENT]\n"
+#define LOCALE_WALLPAPER_USAGE "canvas wallpaper is bare, edit [on|off], scene N CHOICE [SCREEN], picture FILE, choose [TITLE], forget NAME, curated [fetch|get HEX], sharpen [PERCENT|default] or enhance [off|PERCENT]\n"
 
 #ifndef SHELL_UTILITY_PROGRAM
 static unsigned int ui_image_kind(const p8 address_to file, positive size);
@@ -713,43 +715,102 @@ static b32 locale_wallpaper_sharpen(string_address how)
         return failed < 0 ? host_fail("canvas wallpaper sharpen", failed) : 0;
 }
 
-// canvas wallpaper picture FILE: the picture read, judged, unpacked for its miniature, named, kept, listed first and asked for the Scene
-// you are on.
-static b32 locale_wallpaper_remember(string_address file)
+// A picture to be a wallpaper as it was read and judged (locale_wallpaper_take): its bytes, LOCALE_WALLPAPER_ROOM of room and got of them,
+// .png or .jpg by what they are, and decoded for its miniature, width by height.
+#define LOCALE_WALLPAPER_ROOM (LOCALE_WALLPAPER_MOST + 1)
+struct locale_wallpaper_taken
 {
-        p8 name[SETTING_WALLPAPER_NAME], stem[SETTING_WALLPAPER_NAME], target[sizeof(SETTING_WALLPAPER_DIR "/") + SETTING_WALLPAPER_NAME + 8];
-        p8 mini[sizeof(target)], other[sizeof(target)], word[SETTING_WALLPAPER_WORD];
-        p8 address_to bytes = null, address_to list;
-        unsigned int address_to picture = null;
-        int width = 0, height = 0;
-        positive got = 0, used, room, from, to;
-        bipolar failed, handle;
-        string_address suffix = null;
+        p8 address_to bytes;
+        positive got;
+        string_address suffix;
+        unsigned int address_to picture;
+        int width, height;
+};
 
-        handle = system_open_at(AT_FDCWD, file, FILE_READ | O_CLOEXEC);
+static fn locale_wallpaper_let_go(struct locale_wallpaper_taken address_to taken)
+{
+        if (taken->bytes)
+                memory_free(taken->bytes, LOCALE_WALLPAPER_ROOM);
+        if (taken->picture)
+                memory_free(taken->picture, (positive)taken->width * (positive)taken->height * 4);
+        memory_zero(taken, sizeof(*taken));
+}
+
+// A file of mode that is no wallpaper's picture, refused and said (wallpaper_pick.h): 0 for a regular file, which is to be read.
+static b32 locale_wallpaper_not_file(string_address file, unsigned int mode)
+{
+        unsigned int kind = wallpaper_pick_kind(mode);
+
+        if (kind == WALLPAPER_PICK_FOLDER)
+                return host_refuse("%s is a folder: a wallpaper is a PNG or a JPEG file\n", file);
+        if (kind == WALLPAPER_PICK_DEVICE)
+                return host_refuse("%s is a device, which is never opened for a wallpaper: a wallpaper is a PNG or a JPEG file\n", file);
+        if (kind != WALLPAPER_PICK_FILE)
+                return host_refuse("%s is not a file but a pipe or a socket: a wallpaper is a PNG or a JPEG file\n", file);
+        return 0;
+}
+
+/*
+        FILE's picture read and judged (wallpaper_pick.h): a regular file by its name, a link followed as the open follows it, so a folder,
+        a device, a pipe or a socket is refused before it is opened; the same of what opened, so what is read is what was judged; readable;
+        at most LOCALE_WALLPAPER_MOST bytes; and a PNG or a JPEG by its bytes that the kit decodes. 0 with it in taken (let go of it by
+        locale_wallpaper_let_go), else the refusal, said.
+*/
+static b32 locale_wallpaper_take(string_address file, struct locale_wallpaper_taken address_to taken)
+{
+        file_facts facts;
+        bipolar looked, handle;
+
+        memory_zero(taken, sizeof(*taken));
+        looked = file_look_code(AT_FDCWD, file, 0, address_of facts);
+        if (looked < 0)
+                return host_fail(file, looked);
+        if (locale_wallpaper_not_file(file, facts.mode))
+                return 1;
+        handle = system_open_at(AT_FDCWD, file, FILE_READ | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
         if (handle < 0)
                 return host_fail(file, handle);
-        bytes = (p8 address_to)memory_checked(LOCALE_WALLPAPER_MOST + 1);
-        while (bytes && got <= LOCALE_WALLPAPER_MOST)
+        looked = file_look_code(handle, (string_address) "", AT_EMPTY_PATH, address_of facts);
+        if (looked < 0 || locale_wallpaper_not_file(file, facts.mode))
         {
-                bipolar read = system_read_once(handle, bytes + got, LOCALE_WALLPAPER_MOST + 1 - got);
+                system_close(handle);
+                return looked < 0 ? host_fail(file, looked) : 1;
+        }
+        if (facts.size <= LOCALE_WALLPAPER_MOST)
+                taken->bytes = (p8 address_to)memory_checked(LOCALE_WALLPAPER_ROOM);
+        while (taken->bytes && taken->got < LOCALE_WALLPAPER_ROOM)
+        {
+                bipolar read = system_read_once(handle, taken->bytes + taken->got, LOCALE_WALLPAPER_ROOM - taken->got);
 
                 if (read <= 0)
                         break;
-                got += (positive)read;
+                taken->got += (positive)read;
         }
         system_close(handle);
-        if (bytes && got <= LOCALE_WALLPAPER_MOST && (suffix = locale_wallpaper_suffix(bytes, got)))
-                picture = locale_wallpaper_decoded(bytes, got, &width, &height);
-        if (!picture)
+        if (taken->bytes && taken->got <= LOCALE_WALLPAPER_MOST && (taken->suffix = locale_wallpaper_suffix(taken->bytes, taken->got)))
+                taken->picture = locale_wallpaper_decoded(taken->bytes, taken->got, &taken->width, &taken->height);
+        if (!taken->picture)
         {
-                if (bytes)
-                        memory_free(bytes, LOCALE_WALLPAPER_MOST + 1);
+                locale_wallpaper_let_go(taken);
                 return host_refuse("%s is not a picture of at most 64 MiB the desktop can read: a wallpaper is a PNG or a JPEG\n", file);
         }
+        return 0;
+}
+
+// FILE's picture, taken (locale_wallpaper_take), named, kept, listed first and asked for the Scene you are on; let go of either way.
+static b32 locale_wallpaper_keep(string_address file, struct locale_wallpaper_taken address_to taken_in)
+{
+        p8 name[SETTING_WALLPAPER_NAME], stem[SETTING_WALLPAPER_NAME], target[sizeof(SETTING_WALLPAPER_DIR "/") + SETTING_WALLPAPER_NAME + 8];
+        p8 mini[sizeof(target)], other[sizeof(target)], word[SETTING_WALLPAPER_WORD];
+        p8 address_to list;
+        struct locale_wallpaper_taken taken = *taken_in;
+        positive used, room, from, to;
+        bipolar failed;
+
+        memory_zero(taken_in, sizeof(*taken_in));
         if (!bowl_is_root())
         {
-                memory_free(bytes, LOCALE_WALLPAPER_MOST + 1), memory_free(picture, (positive)width * (positive)height * 4);
+                locale_wallpaper_let_go(address_of taken);
                 return host_refuse("setting how Canvas draws needs root (CAP_SYS_ADMIN)\n");
         }
         // The name: the file's, and a number after it while another picture of the list has it.
@@ -768,19 +829,19 @@ static b32 locale_wallpaper_remember(string_address file)
         if (list)
                 memory_free(list, room);
         string_join(target, sizeof(target), (string_address)SETTING_WALLPAPER_DIR "/", name);
-        string_append_bounded(target, suffix, sizeof(target));
+        string_append_bounded(target, taken.suffix, sizeof(target));
         string_join(mini, sizeof(mini), (string_address)SETTING_WALLPAPER_DIR "/", name);
         string_append_bounded(mini, (string_address) ".mini", sizeof(mini));
         // A copy in the other form left by an earlier picture of the name is not this one's: the compositor reads .png first.
         string_join(other, sizeof(other), (string_address)SETTING_WALLPAPER_DIR "/", name);
-        string_append_bounded(other, string_equals(suffix, ".png") ? (string_address) ".jpg" : (string_address) ".png", sizeof(other));
+        string_append_bounded(other, string_equals(taken.suffix, ".png") ? (string_address) ".jpg" : (string_address) ".png", sizeof(other));
         (void)system_remove_at(AT_FDCWD, other, 0);
         failed = host_make_directory((string_address)SETTING_WALLPAPER_DIR, 0755, false);
         if (failed >= 0)
-                failed = host_write_file(target, bytes, got, 0644, true);
+                failed = host_write_file(target, taken.bytes, taken.got, 0644, true);
         if (failed >= 0)
-                failed = locale_wallpaper_mini(mini, picture, width, height);
-        memory_free(bytes, LOCALE_WALLPAPER_MOST + 1), memory_free(picture, (positive)width * (positive)height * 4);
+                failed = locale_wallpaper_mini(mini, taken.picture, taken.width, taken.height);
+        locale_wallpaper_let_go(address_of taken);
         if (failed < 0)
                 return host_fail("canvas wallpaper picture", failed);
         if (locale_wallpaper_list_put(name, null))
@@ -791,6 +852,167 @@ static b32 locale_wallpaper_remember(string_address file)
                 return 1;
         host_say(log, host_label "the wallpaper of the Scene you are on is %s, remembered as %s\n", file, target);
         return 0;
+}
+
+// canvas wallpaper picture FILE: the picture read, judged, unpacked for its miniature, named, kept, listed first and asked for the Scene
+// you are on.
+static b32 locale_wallpaper_remember(string_address file)
+{
+        struct locale_wallpaper_taken taken;
+
+        return locale_wallpaper_take(file, address_of taken) || locale_wallpaper_keep(file, address_of taken);
+}
+
+/*
+        canvas wallpaper choose [TITLE]: a picture picked in Files made the wallpaper of the Scene you are on, as picture FILE makes one;
+        the wallpaper editor's folder card runs it, with TITLE the words Files shows for what it asks, in the person's language. Files is
+        the picker every program has, started as the session bus's FileChooser portal starts it (src/dbus/service.c's sessionbus_choose):
+        files -pick open, as the person's (MOONWATER_ASKED, so its window takes the keys), its standard output a pipe read here until Files
+        ends. Its answer and nothing else is the picture (wallpaper_pick.h): the first path it wrote, whole. TITLE is words alone, shown and
+        never taken as a path, and nothing is read from standard input. Cancel, or the window shut, writes nothing and nothing changes. A
+        file refused as picture FILE refuses one (not a file, not readable, not a PNG or a JPEG that decodes) changes nothing either, and
+        Files is asked again in its folder with the same words, until a picture is taken or nothing is picked. Then the editor is opened
+        again over the desktop, as it was shut for Files.
+*/
+static string_address locale_wallpaper_picker = (string_address) "/files"; // Files; a check's own program in its place
+
+// The picker's words (wallpaper_pick.h's) into argv, seven of room: Files opened in folder where there is one.
+static fn locale_wallpaper_picker_words(string_address address_to argv, string_address title, string_address folder)
+{
+        const char address_to words[7];
+        unsigned int count = wallpaper_pick_words(words, (const char address_to)locale_wallpaper_picker, (const char address_to)title,
+                                                  (const char address_to)folder);
+
+        for (unsigned int at = 0; at <= count; at++)
+                argv[at] = (string_address)words[at];
+}
+
+// The picker started as the person's, its standard output out and its standard input nothing: its pid, or the failure.
+static bipolar locale_wallpaper_picker_start(string_address address_to argv, bipolar out)
+{
+        bipolar child = system_fork();
+
+        if (child == 0)
+        {
+                string_address address_to inherited = file_environment_all();
+                positive have = 0, used = 0;
+                bipolar quiet = system_open_at(AT_FDCWD, (string_address) "/dev/null", FILE_READ | O_CLOEXEC);
+
+                while (inherited && inherited[have])
+                        have++;
+                string_address environment[have + 2];
+                environment[used++] = (string_address) "MOONWATER_ASKED=1";
+                for (positive at = 0; at < have; at++)
+                        if (!string_has_prefix(inherited[at], "MOONWATER_ASKED="))
+                                environment[used++] = inherited[at];
+                environment[used] = null;
+                (void)system_signal_install(13, 0, 0, 0, null);
+                system_call_3(syscall(dup3), (positive)out, 1, 0);
+                if (quiet >= 0)
+                        system_call_3(syscall(dup3), (positive)quiet, 0, 0);
+                system_call(syscall(setsid));
+                system_execute(argv[0], argv, environment);
+                system_call_1(syscall(exit_group), 127);
+        }
+        return child;
+}
+
+// All the picker wrote to the pipe's end from, until it ended: in memory that grows as it is written, *room of it (memory_free it with
+// that), *used bytes of it; null for none.
+static p8 address_to locale_wallpaper_picker_read(bipolar from, positive address_to used, positive address_to room)
+{
+        p8 address_to said = null;
+
+        *used = *room = 0;
+        for (;;)
+        {
+                bipolar got;
+
+                if (*used == *room)
+                {
+                        positive more = *room ? 2 * *room : 4096;
+                        p8 address_to grown = (p8 address_to)memory_checked(more);
+
+                        if (!grown)
+                                break;
+                        if (said)
+                                memory_copy(grown, said, *used), memory_free(said, *room);
+                        said = grown, *room = more;
+                }
+                got = system_read_once(from, said + *used, *room - *used);
+                if (got == -EINTR)
+                        continue;
+                if (got <= 0)
+                        break;
+                *used += (positive)got;
+        }
+        return said;
+}
+
+// What the person picked in the picker asked with title, opened in folder where there is one: its answer (wallpaper_pick.h), the first
+// path whole and ended, in memory of *room bytes (memory_free it with that); null for none (Cancel, the window shut, an answer cut
+// short), or for a picker not started, said.
+static p8 address_to locale_wallpaper_picked(string_address title, string_address folder, positive address_to room)
+{
+        string_address argv[7];
+        b32 ends[2];
+        p8 address_to said;
+        positive used;
+        bipolar child;
+
+        *room = 0;
+        if (system_call_2(syscall(pipe2), (positive)ends, O_CLOEXEC) < 0)
+                return (void)host_refuse("Files could not be asked for a picture: no pipe for its answer\n"), null;
+        // The picker's standard output is made the end it writes to: an end that is one of the first three would be lost to that.
+        if (ends[0] < 3 || ends[1] < 3)
+        {
+                system_close(ends[0]), system_close(ends[1]);
+                return (void)host_refuse("Files could not be asked for a picture: no standard files to start it with\n"), null;
+        }
+        locale_wallpaper_picker_words(argv, title, folder);
+        child = locale_wallpaper_picker_start(argv, ends[1]);
+        system_close(ends[1]);
+        if (child < 0)
+        {
+                system_close(ends[0]);
+                return (void)host_fail(argv[0], child), null;
+        }
+        said = locale_wallpaper_picker_read(ends[0], address_of used, room);
+        system_close(ends[0]);
+        (void)system_wait4_retry(child, null, 0, null);
+        if (said && wallpaper_pick_answer((const char address_to)said, used))
+                return said;
+        if (said)
+                memory_free(said, *room);
+        *room = 0;
+        return null;
+}
+
+static b32 locale_wallpaper_choose(string_address title)
+{
+        struct locale_wallpaper_taken taken;
+        positive room, folder_room = 0, length;
+        p8 address_to picked, address_to folder = null;
+        b32 failed = 0, kept = false;
+
+        host_need_root();
+        // A file refused is no change: Files is asked again in its folder, until a picture is taken or nothing is picked.
+        while (!kept && (picked = locale_wallpaper_picked(title, (string_address)folder, address_of room)))
+        {
+                if (folder)
+                        memory_free(folder, folder_room), folder = null;
+                if (!locale_wallpaper_take((string_address)picked, address_of taken))
+                        failed = locale_wallpaper_keep((string_address)picked, address_of taken), kept = true;
+                else if ((length = wallpaper_pick_folder((const char address_to)picked, string_length((string_address)picked))) &&
+                         (folder = (p8 address_to)memory_checked(folder_room = length + 1)))
+                        memory_copy(folder, picked, length), folder[length] = end;
+                memory_free(picked, room);
+        }
+        if (folder)
+                memory_free(folder, folder_room);
+        if (!kept)
+                host_say(log, host_label "no picture was picked: the wallpaper is as it was\n");
+        return locale_wallpaper_ask((string_address) "edit on\n") || failed;
 }
 
 // canvas wallpaper forget NAME: out of the list, its copy and its miniature taken away (the compositor hears the list and gives a Scene
@@ -1377,6 +1599,8 @@ static b32 locale_canvas_wallpaper(string_address address_to arguments, positive
         }
         if (string_equals(form, "picture") && count == 5)
                 return locale_wallpaper_remember(arguments[4]);
+        if (string_equals(form, "choose") && count <= 5)
+                return locale_wallpaper_choose(count == 5 ? arguments[4] : null);
         if (string_equals(form, "forget") && count == 5)
                 return locale_wallpaper_forget(arguments[4]);
         if (string_equals(form, "sharpen") && count <= 5)
