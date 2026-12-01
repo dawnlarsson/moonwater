@@ -20,6 +20,10 @@
             the hold and the hidden cursor were not the window's and its screen's: a locked row stayed the pointer's window wherever
             the pointer went (compositor_wl_pointer_row), and a client's hidden cursor was drawn over any window it was asked for
 
+        or, built with -DWINDOW_RULES_BEFORE_FORCING=1, by the tree at 7c28dff8b, before the forcing rule: a hidden cursor asked for the
+            window with the keys was drawn, so with Steam given the keys while Wine still held Skyrim's pointer grab, the X server's
+            grab cursor (Skyrim's, hidden) was drawn over Steam
+
         The screens are the windows' places: Steam "on the other screen" is a window the game does not cover, the pointer over it.
 
         The windows: row 0 a Proton game (an X window; opened either managed, or unmanaged: an override the shim marks a popup, a popup
@@ -43,8 +47,9 @@
                                             window no longer shown straight from its buffer); the steps settle what they change
             I12 Super shows the pointer     after the person's Super, till they press a window, press Super again or give the keys to a
                                             client's window or back (wr_free_event, the spec's own oracle), the pointer is drawn and held by none
-            I13 a hide is the window's      a client's hidden cursor is drawn only over the window with the keys (or a popup over it): never
-                                            over another window, another screen's Steam, whatever Xwayland asked for it
+            I13 a hide is the window's      a client's hidden cursor is drawn only over the window with the keys (or a popup over it), and
+                                            only when it is that window's own: never over another window, another screen's Steam, and never
+                                            an X grab's over the window with the keys (Steam given the keys, Skyrim's grab still on)
 
         Build and run (any C compiler with a C library; on the Mac, Homebrew's clang):
             cc -O1 -Wall -Wextra -fsanitize=address,undefined test/window_rules.c -o window_rules && ./window_rules [seconds] [seed]
@@ -63,6 +68,9 @@
 #endif
 #ifndef WINDOW_RULES_LANDED
 #define WINDOW_RULES_LANDED 0
+#endif
+#ifndef WINDOW_RULES_BEFORE_FORCING
+#define WINDOW_RULES_BEFORE_FORCING 0
 #endif
 
 enum { ROWS = 4, GAME = 0, STEAM = 1, WLGAME = 2, MENU = 3 };
@@ -658,11 +666,26 @@ static void wl_wake(struct world *w)
         the window under the pointer asked for, compositor_asked_shape and compositor.cursor.client_hidden). A client's hidden cursor is
         not shown while the person's Super has freed the pointer (the authority; before, always).
 */
+// Whether another X window holds a pointer constraint, taken or waiting (compositor_wl_pointer_grabbed_elsewhere): an X client's grab.
+static int grabbed_elsewhere(const struct world *w, int r)
+{
+        for (int g = 0; w->kind[r] == KIND_X && g < ROWS; g++)
+                if (w->open[g] && w->kind[g] == KIND_X && w->con_live[g] && root_of(w, g) != root_of(w, r))
+                        return 1;
+        return 0;
+}
+
+// The hide judged where the cursor is chosen (wl_ext_asked_shape, compositor_wl_hide_taken: the table's WR_EV_HIDE rows).
 static int hide_honoured(const struct world *w, int r)
 {
         int keys = keys_of(w);
+        unsigned int facts = (keys >= 0 && root_of(w, r) == root_of(w, keys) ? (unsigned int)WR_FOCUSED : 0u) |
+                             (wr_freed(&w->freed) ? (unsigned int)WR_FREED : 0u) |
+                             (!WINDOW_RULES_BEFORE_FORCING && grabbed_elsewhere(w, r) ? (unsigned int)WR_FOREIGN : 0u);
 
-        return WINDOW_RULES_BEFORE || WINDOW_RULES_LANDED || wr_may_hide(root_of(w, r), keys >= 0 ? root_of(w, keys) : -1, wr_freed(&w->freed));
+        if (WINDOW_RULES_BEFORE || WINDOW_RULES_LANDED)
+                return 1;
+        return wr_may_hide(w->kind[r] == KIND_X ? WR_BY_X11 : WR_BY_WAYLAND, facts);
 }
 
 // What the client asked the cursor over a row to be: hidden by its own window, or, over an X window, by an X window holding a pointer grab
@@ -673,6 +696,17 @@ static int asked_hidden(const struct world *w, int r)
                 return 1;
         for (int g = 0; w->kind[r] == KIND_X && g < ROWS; g++)
                 if (w->open[g] && w->kind[g] == KIND_X && w->x_grab[g] && w->hides[g])
+                        return 1;
+        return 0;
+}
+
+// The oracle's own hide (I13): the window asked it, or the X grab it comes from is of the window's popup family (Steam's over its menu).
+static int own_hide(const struct world *w, int r)
+{
+        if (w->hides[r])
+                return 1;
+        for (int g = 0; w->kind[r] == KIND_X && g < ROWS; g++)
+                if (w->open[g] && w->kind[g] == KIND_X && w->x_grab[g] && w->hides[g] && root_of(w, g) == root_of(w, r))
                         return 1;
         return 0;
 }
@@ -711,13 +745,13 @@ enum
         EV_F11, EV_MINIMIZE, EV_TAB, EV_SCENE, EV_ALT_TAB, EV_MENU, EV_SCENES, EV_POINTER, EV_OVERLAY, EV_DRAG,
         EV_X_FULLSCREEN, EV_X_UNFULLSCREEN, EV_X_ICONIFY, EV_X_NORMAL, EV_X_ACTIVE, EV_X_PAGER, EV_X_PROMOTE,
         EV_WL_FULLSCREEN, EV_WL_UNFULLSCREEN, EV_LOCK, EV_CONFINE, EV_UNLOCK, EV_OPEN, EV_PICTURE, EV_CLOSE,
-        EV_SUPER, EV_PRESS, EV_ESCAPE, EV_HIDE, EV_LAUNCHER_SETTING, EV_PEN, EV_X_GRAB, EV_KINDS
+        EV_SUPER, EV_PRESS, EV_ESCAPE, EV_HIDE, EV_LAUNCHER_SETTING, EV_PEN, EV_X_GRAB, EV_X_CAPTURE, EV_KINDS
 };
 static const char *const ev_name[EV_KINDS] = {
         "F11", "minimise", "tab", "Scene step", "Alt-Tab", "band menu", "Scenes overview", "pointer to", "Steam overlay", "drag",
         "X fullscreen", "X unfullscreen", "X iconify", "X normal", "X active", "X pager", "X promote",
         "WL fullscreen", "WL unfullscreen", "lock", "confine", "unlock", "open", "first picture", "close",
-        "Super", "press", "Escape", "cursor hidden", "launcher setting", "pen to", "X pointer grab"};
+        "Super", "press", "Escape", "cursor hidden", "launcher setting", "pen to", "X pointer grab", "X capture"};
 
 struct step { unsigned char ev, row, arg; };
 
@@ -834,7 +868,8 @@ static void apply(struct world *w, const struct step *s)
                         w->con_live[r] = 1, w->con_kind[r] = s->ev == EV_LOCK ? 1 : 2, constraints_update(w);
                 break;
         case EV_UNLOCK:
-                if (w->con_live[r])
+                // A confining X grab's constraint is Xwayland's till the ungrab (EV_X_GRAB): no unlock of the client's takes it away.
+                if (w->con_live[r] && !w->x_grab[r])
                         w->con_live[r] = 0, constraints_update(w);
                 break;
         case EV_OPEN: open_row(w, r, s->arg % 3); break;
@@ -871,6 +906,21 @@ static void apply(struct world *w, const struct step *s)
         case EV_LAUNCHER_SETTING: w->launcher_on ^= 1, w->launcher_up = 0; break;
         case EV_PEN: w->pointer_at = s->arg & 1 ? r : -1; break; // an absolute device: the pointer goes where it points, held or not
         case EV_X_GRAB:
+                // Wine's ClipCursor (its fullscreen clip): an X pointer grab confined to the grab window, which Xwayland asks the shim to
+                // confine to that window's surface; the ungrab destroys the confinement.
+                if (w->open[r] && w->kind[r] == KIND_X)
+                {
+                        w->x_grab[r] ^= 1;
+                        if (w->x_grab[r])
+                                w->con_live[r] = 1, w->con_kind[r] = 2;
+                        else
+                                w->con_live[r] = 0;
+                        constraints_update(w);
+                }
+                break;
+        case EV_X_CAPTURE:
+                // A grab with no confinement (SetCapture): the X server shows its cursor everywhere, and the shim is asked nothing. Not
+                // among the random events: the forcing rule cannot see it (its open case, a row of its own).
                 if (w->open[r] && w->kind[r] == KIND_X)
                         w->x_grab[r] ^= 1;
                 break;
@@ -962,7 +1012,7 @@ static unsigned int broken(const struct world *w)
                 bad |= 1u << I11;
         if (wr_freed(&w->want_free) && (cursor_hidden(w) || w->host_hold))
                 bad |= 1u << I12;
-        if (hide_drawn(w) && (keys_of(w) < 0 || root_of(w, w->pointer_row) != root_of(w, keys_of(w))))
+        if (hide_drawn(w) && (keys_of(w) < 0 || root_of(w, w->pointer_row) != root_of(w, keys_of(w)) || !own_hide(w, w->pointer_row)))
                 bad |= 1u << I13;
         return bad;
 }
@@ -977,7 +1027,7 @@ static int shortest_len[INVARIANTS];
 static void random_step(struct step *s)
 {
         static const unsigned char weight[EV_KINDS] = {
-                3, 2, 3, 3, 3, 2, 2, 4, 1, 1, 3, 2, 3, 2, 2, 1, 2, 2, 1, 4, 2, 2, 3, 3, 1, 3, 3, 1, 3, 1, 2, 2};
+                3, 2, 3, 3, 3, 2, 2, 4, 1, 1, 3, 2, 3, 2, 2, 1, 2, 2, 1, 4, 2, 2, 3, 3, 1, 3, 3, 1, 3, 1, 2, 2, 0};
         unsigned int total = 0, pick;
 
         for (int k = 0; k < EV_KINDS; k++)
@@ -1032,6 +1082,7 @@ int main(int argc, char **argv)
         printf("window rules fuzzer: %s\n", WINDOW_RULES_BEFORE == 2 ? "the tree's rules at dbf6de3bc (before a13134d70)"
                                             : WINDOW_RULES_BEFORE ? "the tree's rules at a13134d70 (before the authority)"
                                             : WINDOW_RULES_LANDED ? "the authority as it landed (f494815c0)"
+                                            : WINDOW_RULES_BEFORE_FORCING ? "the authority at 7c28dff8b (before the forcing rule)"
                                                                   : "the authority (window_rules.h)");
         // The regression rows: the sequences each bug was found by.
         w = run(STEPS({EV_OPEN, GAME, 0}, {EV_PICTURE, GAME, 1}, {EV_SCENE, 0, 0}, {EV_TAB, GAME, 0}, {EV_X_ICONIFY, GAME, 0},
@@ -1067,6 +1118,18 @@ int main(int argc, char **argv)
                       {EV_POINTER, STEAM, 1}));
         row("Skyrim hides its cursor and holds an X grab: the pointer over Steam on the other screen is drawn (fix 3: it disappeared)",
             w.focus == GAME && w.pointer_row == STEAM && !cursor_hidden(&w));
+        // The forcing rule: Steam given the keys (Alt-Tab), the pointer over Steam, Wine's grab of Skyrim's pointer still on.
+        w = run(STEPS({EV_OPEN, GAME, 0}, {EV_PICTURE, GAME, 1}, {EV_F11, 0, 0}, {EV_HIDE, GAME, 0}, {EV_X_GRAB, GAME, 0},
+                      {EV_ALT_TAB, 0, 0}, {EV_POINTER, STEAM, 1}));
+        row("Steam has the keys and Skyrim's X grab still holds: the pointer over Steam is the arrow (the forcing rule: it was hidden)",
+            w.focus == STEAM && w.pointer_row == STEAM && !cursor_hidden(&w));
+        w = run(STEPS({EV_OPEN, GAME, 0}, {EV_PICTURE, GAME, 1}, {EV_F11, 0, 0}, {EV_HIDE, GAME, 0}, {EV_X_GRAB, GAME, 0},
+                      {EV_POINTER, GAME, 1}));
+        row("  and Skyrim with the keys and its grab hides its own pointer over itself", w.focus == GAME && cursor_hidden(&w));
+        w = run(STEPS({EV_OPEN, GAME, 0}, {EV_PICTURE, GAME, 1}, {EV_F11, 0, 0}, {EV_HIDE, GAME, 0}, {EV_X_CAPTURE, GAME, 0},
+                      {EV_ALT_TAB, 0, 0}, {EV_POINTER, STEAM, 1}));
+        printf("open %s: %s\n", "a grab Xwayland is not asked to confine (SetCapture), Steam with the keys: the pointer over Steam",
+               cursor_hidden(&w) ? "hidden (the X server's grab cursor; the shim is told nothing of the grab)" : "drawn");
         w = run(STEPS({EV_OPEN, GAME, 0}, {EV_PICTURE, GAME, 1}, {EV_F11, 0, 0}, {EV_POINTER, GAME, 1}, {EV_LOCK, GAME, 0},
                       {EV_PEN, STEAM, 1}));
         row("a pen takes the pointer off the locked game to Steam's screen: the lock is let go of, the pointer drawn there",
