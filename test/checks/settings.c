@@ -6908,7 +6908,7 @@ static fn check_settings_actions(void)
                         settings.own.table->rows = 8;
                 settings.own.table->pid[settings.own.row] = (unsigned int)window_call(WINDOW_SYS_GETPID, 0, 0, 0, 0, 0, 0);
                 b32 ext_table = false, ext_sort = false, ext_menu = false;
-                b32 link_table = false, link_menu = false, link_remove = false, link_del = false, link_named = false, link_details = false;
+                b32 link_table = false, link_menu = false, link_remove = false, link_del = false, link_named = false, link_details = false, link_titles = false;
 
                 // External devices: details columns, dense rows, column sort, right-click Allow/Deny + Copy + Copy row.
                 memory_copy(settings_large->said, ext_out, sizeof(ext_out) - 1);
@@ -7050,6 +7050,16 @@ static fn check_settings_actions(void)
                                        described.cell_check == (((1u << SETTINGS_LINK_GRANTS) - 1) << SETTINGS_LINK_GRANT_COLUMN | 1u << SETTINGS_LINK_ON_COLUMN) &&
                                        settings.list.count == before;
                 }
+                // Every column has its own title, a grant's its column word: the cast engine's three (screen, mic, speakers) had none, and
+                // showed the Devices table's fallback, Port, over their checks.
+                {
+                        const struct ui_columns address_to c = &settings_large->columns[3];
+                        link_titles = c->count == SETTINGS_LINK_COLUMNS;
+                        for (int k = 0; k < SETTINGS_LINK_COLUMNS && link_titles; k++)
+                                link_titles = c->title[k] && c->title[k][0] && !string_equals((string_address)c->title[k], (string_address)language_of("Port")) &&
+                                              (k < SETTINGS_LINK_GRANT_COLUMN ||
+                                               string_equals((string_address)c->title[k], (string_address)language_text(settings_link_grants[k - SETTINGS_LINK_GRANT_COLUMN].column)));
+                }
                 settings.queued = 0;
                 actions_press(UI_POINTER_RIGHT, x, y, 0);
                 actions_pick(4, 0);
@@ -7131,6 +7141,7 @@ static fn check_settings_actions(void)
                 }
                 check("settings lists: the right button on a cell offers Copy and its column's title, which copies that cell, and on the Name cell takes Copy's place", link_menu && link_named);
                 check("settings lists: a machine has no fold: its address is its row's, its grants its checks, and a press opens nothing under it", link_details);
+                check("settings lists: each of Waterlink's columns has its title, a grant's its own word (Screen, Mic and Speakers showed Port)", link_titles);
                 //      The kit's managed rows: a machine linked has the remove button (link remove, asking first); after them the add row,
                 //      whose ways are the two rows that are no rows of their own now (.way): a code shown (link pair) and one typed.
                 {

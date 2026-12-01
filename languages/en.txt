@@ -326,11 +326,14 @@ settings_column_access	ae0b	Access
 settings_column_files	1b30	Files
 settings_column_input	e11b	Input
 settings_column_log	7bf1	Log
+settings_column_mic	3180	Mic
 settings_column_on	7df0	On
 settings_column_run	e66a	Run
+settings_column_screen	c631	Screen
 settings_column_security	21db	Security
 settings_column_shell	69a1	Shell
 settings_column_signal	4529	Signal
+settings_column_speakers	b343	Speakers
 settings_column_status	f20f	Status
 settings_copied	0bd7	copied to the clipboard
 settings_copy_both	257a	Copy label and value

@@ -51,6 +51,7 @@
 # machine-made 2026-12-01 (the Keys of the Security group), not yet read by a person: settings_keys_add settings_keys_add_keys settings_keys_block settings_keys_disable settings_keys_enable settings_keys_export settings_keys_fingerprint settings_keys_id settings_keys_keys settings_keys_pick_export settings_keys_pick_import settings_keys_trust settings_keys_unblock =Create a group =Import a key from a file =Keys =Security
 # machine-made 2026-12-01 (the desktop's icon of a link to nothing), not yet read by a person: icons_missing
 # machine-made 2026-12-01 (desktop shortcuts: the desktop menu's New shortcut, Files' Make a desktop shortcut and its shortcut picker), not yet read by a person: files_pick_shortcut files_pick_shortcut_title icons_new_shortcut menu_desktop_shortcut shortcut_again shortcut_failed shortcut_gone shortcut_made shortcut_taken
+# machine-made 2026-12-01 (the titles of Waterlink's three cast grants as columns), not yet read by a person: settings_column_mic settings_column_screen settings_column_speakers
 @language es
 @name Español
 @translated machine
@@ -379,11 +380,14 @@ settings_column_access	ae0b	Acceso
 settings_column_files	1b30	Archivos
 settings_column_input	e11b	Entrada
 settings_column_log	7bf1	Registro
+settings_column_mic	3180	Micrófono
 settings_column_on	7df0	Activo
 settings_column_run	e66a	Ejecutar
+settings_column_screen	c631	Pantalla
 settings_column_security	21db	Seguridad
 settings_column_shell	69a1	Shell
 settings_column_signal	4529	Señal
+settings_column_speakers	b343	Altavoces
 settings_column_status	f20f	Estado
 settings_copied	0bd7	copiado al portapapeles
 settings_copy_both	257a	Copiar etiqueta y valor
