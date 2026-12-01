@@ -403,4 +403,22 @@ static inline unsigned int settings_keys_offered(const struct settings_key_line 
         return key->actions & ~key->gated;
 }
 
+/*
+        A graph's camera (the kit's ui_graph: where the person panned it and how far they zoomed) is the person's once it is set. The mix
+        router lists its nodes again at each new page of the sound server's (twice a second when all is quiet, sixty times while anything
+        plays), and the camera frames the nodes again only for a node new to the graph: one the list before did not have, which the person
+        has put nowhere, so the app sets it in a column of its own where the camera may not show it. A node the list before had keeps the
+        camera where it is, put somewhere or not; so does a node gone, and the same nodes in another order. was: the ids of the list before,
+        count of them; id: a node of the list now; placed: the person put it somewhere (where it was let go is kept by its id).
+*/
+static inline int settings_graph_fresh(const unsigned long *was, long count, unsigned long id, int placed)
+{
+        if (placed)
+                return 0;
+        for (long at = 0; at < count; at++)
+                if (was[at] == id)
+                        return 0;
+        return 1;
+}
+
 #endif
