@@ -5,7 +5,7 @@
         (row_space and the Space shown on its screen), and the person's choice that a window stays out of fullscreen
         (compositor_fullscreen_left, manage.c). Every client-visible state is derived from it, never kept beside it as a second truth:
         an X window's _NET_WM_STATE and WM_STATE (compositor_xwm_sync), a Wayland window's xdg_toplevel configure (compositor_row_facts
-        through the shim's facts).
+        through the shim's facts), and the pointer held by a zwp_pointer_constraints lock or confinement (wr_may_hold).
 
         A change asked of a window, by the person or by its own client, is an event (WR_EV_*) from an asker (WR_BY_*). The table below
         (wr_rules) says, by the facts the compositor has of the window now (WR_*), whether it is taken, refused or already so, and what
@@ -165,6 +165,31 @@ static inline struct wr_told wr_tell(unsigned int facts)
         t.hidden = (facts & WR_MINIMIZED) != 0 || !(facts & WR_ACTIVE);
         t.focused = (facts & WR_FOCUSED) != 0;
         return t;
+}
+
+/*
+        The pointer held: which window may hold it (a zwp_pointer_constraints lock or confinement, the shim's choice among its clients'
+        constraints). Only the window the pointer is over for the clients (compositor_wl_pointer_row), when it is on the screen, nothing of
+        the compositor's own is over it (the Scenes, the wallpaper's editor, the band's menu, the globe held: compositor_pointer_taken), no
+        overlay of the game's has the pointer (Steam's: compositor_input_override_query 2), and it has the keys: it is the window that has
+        them, or a popup over it (its popup root is the root of the window the keys go to). The shim's own rule (wayland_constraints_update)
+        took a popup's client having the keys for the popup having them; Xwayland is one client for every X window, so an X window that is a
+        popup to the shim (an unmanaged Wine window, or an override promoted to a fullscreen toplevel by the X window manager, whose shim
+        surface keeps the popup mark it was adopted with) kept the pointer locked after the person gave the keys to another X window
+        (Steam, another game): the pointer stayed hidden and still, its counts going to the game. The compositor lets go of any window this
+        says no to (wayland_unhold_row, compositor_wl_hold_judge in wayland_host.c, once a turn from compositor_wl_wake).
+*/
+struct wr_hold
+{
+        int row;          // the window the pointer is over for the clients, -1 none
+        int row_root;     // its popup root: the row itself for a toplevel
+        int keys_root;    // the popup root of the window the keys go to (compositor_wl_key_row), -1 none
+        unsigned char visible, ui_over, override;
+};
+
+static inline int wr_may_hold(const struct wr_hold *h)
+{
+        return h->row >= 0 && h->visible && !h->ui_over && !h->override && h->keys_root >= 0 && h->row_root == h->keys_root;
 }
 
 #endif

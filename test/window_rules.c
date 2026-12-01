@@ -4,7 +4,7 @@
         manager's told state; after every event (and the turn's end that tells the clients) the invariants are checked.
 
         The model is the compositor's steps as manage.c has them (each names its function), driven either by the authority,
-        src/canvas/compositor/window_rules.h (its table, wr_decide and wr_tell, used as compositor_window_event uses them), or,
+        src/canvas/compositor/window_rules.h (its table, wr_decide, wr_tell, wr_may_hold, used as compositor_window_event uses them), or,
         built with -DWINDOW_RULES_BEFORE, by the rules the tree had before it, transcribed:
 
             -DWINDOW_RULES_BEFORE=1   the tree at a13134d70: the X window manager infers the cause of a fullscreen lost on the
@@ -22,10 +22,14 @@
             I2 put away is not shown        the Space shown is never a Fullscreen Space whose window is put away; no put-away window has the keys
             I3 X told the truth             an X window's _NET_WM_STATE_FULLSCREEN is the compositor's fullscreen, once it has a picture
             I4 Wayland told the truth       an xdg_toplevel's configure says fullscreen exactly when the compositor has it fullscreen
+            I5 the pointer's holder         a held pointer (lock or confinement) is the one window the pointer is over, on the screen, with
+                                            the keys (itself or a popup over the window that has them), nothing of the compositor's over it
+            I6 one constraint active        at most one constraint is active, and it is the holder's
             I7 refused only by the person   an X window refused fullscreen on its own ask (left_fullscreen) was taken out by the person
             I8 never refused for good       a game the person brings back and that asks to be fullscreen is fullscreen, unless the person
                                             took it out (the probe: its tab, then its ask)
             I9 the table is what happens    (the authority only) what the routine did is what the rule says it makes so
+            I10 no hold flaps               a window is never told locked (or confined) and let go of in one turn
 
         Build and run (any C compiler with a C library; on the Mac, Homebrew's clang):
             cc -O1 -Wall -Wextra -fsanitize=address,undefined test/window_rules.c -o window_rules && ./window_rules [seconds] [seed]
@@ -572,8 +576,11 @@ static int pointer_row_of(const struct world *w)
 }
 
 /*
-        compositor_wl_wake: who the keys and the pointer are on for the clients. The band's menu, the Scenes and Steam's overlay let go of
-        the keys' window (wayland_unhold_row) first, then the keys, then the pointer.
+        compositor_wl_wake: who the keys and the pointer are on for the clients, the hold let go of where it may not be. Before: the band's
+        menu, the Scenes and Steam's overlay let go of the keys' window (wayland_unhold_row) first, then the keys, then the pointer. The
+        authority: the keys first (a lock on the window that lost them is let go of there), then the pointer's window, then the one row
+        let go of, said once a turn so a lock never flaps: the keys' window under the compositor's own, else the pointer's window when
+        wr_may_hold says no.
 */
 static void wl_wake(struct world *w)
 {
@@ -581,11 +588,23 @@ static void wl_wake(struct world *w)
 
         unhold_row = keys >= 0 ? keys : w->host_hold_row;
         unhold = unhold_row >= 0 && (ui_over(w) || (keys >= 0 && w->overlay));
-        if ((unhold ? unhold_row : -1) != w->unheld_row)
+        if (WINDOW_RULES_BEFORE && (unhold ? unhold_row : -1) != w->unheld_row)
                 w->unheld_row = unhold ? unhold_row : -1, constraints_update(w);
         if (keys != w->keyboard_row)
                 w->keyboard_row = keys, constraints_update(w);
         want = pointer_row_of(w);
+        if (!WINDOW_RULES_BEFORE)
+        {
+                struct wr_hold h = {want, root_of(w, want), keys >= 0 ? root_of(w, keys) : -1, (unsigned char)visible(w, want),
+                                    (unsigned char)ui_over(w), (unsigned char)(keys >= 0 && w->overlay)};
+                int no = want >= 0 && !wr_may_hold(&h) ? want : unhold ? unhold_row : -1;
+
+                // compositor_wl_hold_judge: off the window let go of first, when the pointer leaves it, so its hold is not taken again.
+                if (want != w->pointer_row && w->pointer_row >= 0 && w->unheld_row == w->pointer_row && no != w->pointer_row)
+                        w->pointer_row = -1, constraints_update(w);
+                if (no != w->unheld_row)
+                        w->unheld_row = no, constraints_update(w);
+        }
         if (want != w->pointer_row)
                 w->pointer_row = want, constraints_update(w);
         for (int r = 0; r < ROWS; r++)
@@ -770,10 +789,11 @@ static void start(struct world *w)
 
 /* ---- the invariants ---- */
 
-enum { I1, I2, I3, I4, I7, I8, I9, INVARIANTS };
+enum { I1, I2, I3, I4, I5, I6, I7, I8, I9, I10, INVARIANTS };
 static const char *const inv_name[INVARIANTS] = {
         "I1 fullscreen owns its Space", "I2 put away is not shown", "I3 X told the truth", "I4 Wayland told the truth",
-        "I7 refused only by the person", "I8 never refused for good", "I9 the table is what happens"};
+        "I5 the pointer's holder has the keys", "I6 one constraint active", "I7 refused only by the person",
+        "I8 never refused for good", "I9 the table is what happens", "I10 no hold flaps"};
 
 // The probe (I8): the person presses the game's tab, and the game asks to be fullscreen, as a restored Proton game does.
 static int stuck_for_good(const struct world *at)
@@ -791,6 +811,7 @@ static int stuck_for_good(const struct world *at)
 static unsigned int broken(const struct world *w)
 {
         unsigned int bad = 0;
+        int actives = 0;
 
         for (int r = 0; r < ROWS; r++)
         {
@@ -806,11 +827,25 @@ static unsigned int broken(const struct world *w)
                         bad |= 1u << I4;
                 if (w->kind[r] == KIND_X && w->x_left[r] && !w->person_left[r])
                         bad |= 1u << I7;
+                actives += w->con_active[r];
+                if (w->con_active[r] && w->hold_row != r)
+                        bad |= 1u << I6;
+        }
+        if (actives > 1)
+                bad |= 1u << I6;
+        if (w->host_hold && w->host_hold_row >= 0)
+        {
+                int h = w->host_hold_row;
+
+                if (!visible(w, h) || w->focus < 0 || root_of(w, h) != root_of(w, w->focus) || ui_over(w) || w->overlay || w->pointer_row != h)
+                        bad |= 1u << I5;
         }
         if (stuck_for_good(w))
                 bad |= 1u << I8;
         if (w->table_broken)
                 bad |= 1u << I9;
+        if (w->flapped)
+                bad |= 1u << I10;
         return bad;
 }
 
@@ -889,6 +924,15 @@ int main(int argc, char **argv)
         w = run(STEPS({EV_OPEN, GAME, 0}, {EV_PICTURE, GAME, 0}, {EV_X_FULLSCREEN, GAME, 0}));
         row("a game that maps fullscreen before its picture is taken is fullscreen, never refused as the person's choice",
             w.fullscreen[GAME] && w.x_fs[GAME] && !w.x_left[GAME]);
+        w = run(STEPS({EV_OPEN, GAME, 1}, {EV_PICTURE, GAME, 1}, {EV_POINTER, GAME, 1}, {EV_LOCK, GAME, 0}, {EV_ALT_TAB, 0, 0}));
+        row("the lock bug: an unmanaged game (an X popup to the shim) lets go of the lock when Alt-Tab gives Steam the keys",
+            w.focus == STEAM && w.host_hold == 0 && !w.con_active[GAME]);
+        w = run(STEPS({EV_OPEN, GAME, 1}, {EV_PICTURE, GAME, 1}, {EV_POINTER, GAME, 1}, {EV_LOCK, GAME, 0}, {EV_ALT_TAB, 0, 0},
+                      {EV_TAB, GAME, 0}));
+        row("  and the lock comes back with the keys (its tab)", w.focus == GAME && w.host_hold == 1 && w.host_hold_row == GAME);
+        w = run(STEPS({EV_OPEN, MENU, 0}, {EV_OPEN, GAME, 0}, {EV_PICTURE, GAME, 1}, {EV_F11, 0, 0}, {EV_POINTER, MENU, 1},
+                      {EV_CONFINE, MENU, 0}));
+        row("  a menu of Steam's holds no pointer while the game has the keys", w.focus == GAME && !(w.host_hold && w.host_hold_row == MENU));
         w = run(STEPS({EV_OPEN, GAME, 0}, {EV_PICTURE, GAME, 1}, {EV_POINTER, GAME, 1}, {EV_LOCK, GAME, 0}, {EV_MENU, 0, 0}));
         row("the band's menu lets go of the lock (1f836930a)", w.host_hold == 0);
         w = run(STEPS({EV_OPEN, GAME, 0}, {EV_PICTURE, GAME, 1}, {EV_POINTER, GAME, 1}, {EV_LOCK, GAME, 0}, {EV_MENU, 0, 0}, {EV_MENU, 0, 0}));

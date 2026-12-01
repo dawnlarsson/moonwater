@@ -5082,6 +5082,20 @@ static void compositor_wl_direct_release(void)
                 __atomic_store_n(&compositor_wl_direct.lock, 0u, __ATOMIC_RELEASE);
 }
 
+/*
+        Whether something of the compositor's own has the pointer over the windows: the Scenes, the wallpaper's editor, the band's menu, the
+        globe held. The one test of it, where there were four of the same list (1f836930a added the band's menu and the globe to each): the
+        pointer's window for the clients (compositor_wl_pointer_row), the hold let go of (compositor_wl_hold_judge, window_rules.h
+        wr_may_hold), the reader's targets (compositor_wl_direct_make, compositor_wl_direct_keys_make) and their snapshot
+        (compositor_wl_direct_publish), so a fifth thing that takes the pointer is said once and every one of them follows it.
+*/
+static int compositor_pointer_taken(void)
+{
+        int menu[4];
+
+        return compositor_scenes_shown() || compositor_wall_editing() || taskbar_menu_rect(menu) || taskbar_globe_held();
+}
+
 // The loop, holding the lock: what the reader sends to made again from the shim as it is now (nothing, when no client holds it locked).
 static void compositor_wl_direct_make(void)
 {
@@ -5093,9 +5107,9 @@ static void compositor_wl_direct_make(void)
                 return;
         if (compositor_wl_locked())
         {
-                int row = compositor_wl.hold_row, menu[4];
+                int row = compositor_wl.hold_row;
 
-                if (compositor_scenes_shown() || compositor_wall_editing() || taskbar_menu_rect(menu) || taskbar_globe_held())
+                if (compositor_pointer_taken())
                         return;
 
                 slot = wayland_pointer_direct(row, compositor_wl_direct.relative, &compositor_wl_direct.relatives,
@@ -5136,13 +5150,9 @@ static void compositor_wl_direct_keys_make(void)
         if (!compositor_reader.on || !compositor_wl.started || (row = compositor_wl_key_row()) < 0 || row != wayland.keyboard_row)
                 return;
         modifiers = compositor_modifiers();
-        {
-                int menu[4];
-                if ((modifiers & (WINDOW_KEY_CONTROL | WINDOW_KEY_ALT | WINDOW_KEY_ALTGR | WINDOW_KEY_SUPER)) || compositor.drag >= 0 || compositor.resize >= 0 ||
-                    compositor.assist_armed || compositor.cycle || compositor.scenes.open || compositor_wall_editing() ||
-                    taskbar_menu_rect(menu) || taskbar_globe_held())
-                        return;
-        }
+        if ((modifiers & (WINDOW_KEY_CONTROL | WINDOW_KEY_ALT | WINDOW_KEY_ALTGR | WINDOW_KEY_SUPER)) || compositor.drag >= 0 || compositor.resize >= 0 ||
+            compositor.assist_armed || compositor.cycle || compositor_pointer_taken())
+                return;
         if (compositor.keys_to != row)
                 for (unsigned int k = 0; k < sizeof compositor.keys_down; k++)
                         if (compositor.keys_down[k])
@@ -5227,10 +5237,8 @@ static void compositor_wl_focus_name(void)
 
 static void compositor_wl_direct_publish(void)
 {
-        int locked, hold_row, key_row, kb_row, ptr_row, focus, drag, resize, chip, ov, keys_to, menu[4];
-        unsigned int ui_mask = (compositor.scenes.open ? 1u : 0u) | (compositor_scenes_shown() ? 2u : 0u) |
-                               (compositor_wall_editing() ? 4u : 0u) | (taskbar_menu_rect(menu) ? 8u : 0u) |
-                               (taskbar_globe_held() ? 16u : 0u);
+        int locked, hold_row, key_row, kb_row, ptr_row, focus, drag, resize, chip, ov, keys_to;
+        unsigned int ui_mask = compositor_pointer_taken() ? 1u : 0u; // what the targets read of the compositor's own (compositor_pointer_taken)
         unsigned int mods, keys_any = 0, dirty = 0, gen = compositor_wl.direct_gen ^ wayland.seat_gen ^ (ui_mask << 24) ^ (unsigned int)(wayland_dragging() ? 0x80000000u : 0u);
 
         if (!compositor_reader.on)
@@ -5919,9 +5927,9 @@ static void compositor_wl_pass(const struct compositor_poll *wanted)
 */
 static int compositor_wl_pointer_row(void)
 {
-        int tab, row, menu[4];
+        int tab, row;
 
-        if (compositor_scenes_shown() || compositor_wall_editing() || taskbar_menu_rect(menu) || taskbar_globe_held())
+        if (compositor_pointer_taken())
                 return -1;
         // A pointer locked to a window is over that window, and stays where it was locked: no other window can be under it, so it is not looked
         // for (compositor_under, which walks the band's tree for a tab first: a third of a game's every report on hasty-tail, 8000 a second).
@@ -6151,6 +6159,42 @@ static void compositor_wl_drain(int row)
 }
 
 /*
+        The pointer's hold judged by the compositor (window_rules.h wr_may_hold): the one row the shim lets go of the hold of
+        (wayland_unhold_row), said once a turn, after the keys' window and before the pointer's, so a hold is let go of where it may not be
+        and never taken and let go of in one turn. The window the pointer is over for the clients (keys and want, compositor_wl_wake) may hold
+        the pointer only while nothing of the compositor's own is over it, Steam's overlay is not up over the window with the keys, and it has
+        the keys: it is that window, or a popup over it. Else that window is let go of; and while the compositor's own or the overlay is up, the
+        keys' window, as before (the shim then has no pointer's window to hold, or it is the overlay's game).
+        The shim's own choice (wayland_constraints_update) took a popup's client having the keys for the popup having them, and Xwayland is one
+        client for every X window: an unmanaged Wine game (an override, a popup to the shim, alone or a promoted fullscreen toplevel to the
+        compositor) kept the pointer locked or confined after the person gave the keys to another X window, Steam or another game: the pointer
+        hidden and still, its counts the game's, till a Wayland window or one of Canvas's own was given the keys.
+*/
+static int compositor_wl_hold_judge(int keys, int want)
+{
+        int taken, override, no, off = 0;
+
+        if (!compositor.table)
+                return 0;
+        taken = compositor_pointer_taken(), override = keys >= 0 && compositor_input_override_query(keys) == 2;
+        no = taken || override ? (keys >= 0 ? keys : compositor_wl.hold_row) : -1;
+        if (want >= 0 && want < COMPOSITOR_ROWS)
+        {
+                struct wr_hold hold = {want, compositor_popup_root(want), keys >= 0 ? compositor_popup_root(keys) : -1,
+                                       (unsigned char)(compositor_visible(want) != 0), (unsigned char)taken, (unsigned char)override};
+
+                if (!wr_may_hold(&hold))
+                        no = want;
+        }
+        // The window the pointer leaves was the one let go of: off it first, so the shim does not take its hold again for the moment
+        // between this and the pointer's move (a lock and an unlock in one turn). 1 when it was, so the caller moves the pointer.
+        if (want != wayland.pointer_row && wayland.pointer_row >= 0 && wayland.unheld_row == wayland.pointer_row && no != wayland.pointer_row)
+                wayland_pointer_to(-1, 0, 0), off = 1;
+        wayland_unhold_row(no);
+        return off;
+}
+
+/*
         What changed for the clients this pass: where the pointer and the keys are, the layout (every keyboard is sent the
         new keymap), and each window the compositor knocked on, its ring read and its state and size said. Called before the
         frame is drawn, so no event waits for it; everything queued is sent.
@@ -6207,18 +6251,6 @@ static void compositor_wl_wake(void)
         for (int row = rows_next(&compositor.woken, 0); row >= 0; row = rows_next(&compositor.woken, row + 1))
                 if (wayland_row_owner(row) >= 0)
                         compositor_wl_drain(row);
-        // Steam's overlay open over the game with the keys: the game's hold of the pointer is let go (the overlay has the pointer,
-        // as on X11), and taken again when it closes.
-        if (compositor.table)
-        {
-                int keys = compositor_wl_key_row(), menu[4];
-                int unhold_row = keys >= 0 ? keys : compositor_wl.hold_row;
-                int unhold = unhold_row >= 0 && (compositor_scenes_shown() || compositor_wall_editing() ||
-                                                 taskbar_menu_rect(menu) || taskbar_globe_held() ||
-                                                 (keys >= 0 && compositor_input_override_query(keys) == 2));
-
-                wayland_unhold_row(unhold ? unhold_row : -1);
-        }
         if (stats.rows > 0 || stats.clients > 0)
         {
                 int want, keys = compositor_wl_key_row();
@@ -6248,7 +6280,8 @@ static void compositor_wl_wake(void)
                 // pointer is not on that window for the client, the touch is; no enter is sent for the finger's move.
                 if (want >= 0 && compositor.touch.hidden && wayland_row_takes_touch(want))
                         want = -1;
-                if (want != wayland.pointer_row)
+                // Who may hold the pointer, judged by the rules before the pointer's window is told (wayland_pointer_to chooses the hold).
+                if (compositor_wl_hold_judge(keys, want) || want != wayland.pointer_row)
                 {
                         int ex = 0, ey = 0;
 
