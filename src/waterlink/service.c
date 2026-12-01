@@ -3299,7 +3299,12 @@ static DEAD_END fn link_child_exec(string_address address_to words,
 
         (void)system_call_1(syscall(chdir), (positive)(string_address)LINK_HOME_DIR);
 
-        //      The machine's own binary, as whichever utility words[0] names.
+        //      The machine's own binary, as whichever utility words[0] names. A
+        //      Mac's is the link alone, which is no shell: its shell is /bin/sh.
+#if defined(MACOS)
+        if (string_equals(words[0], "sh"))
+                (void)shell_exec_file((string_address) "/bin/sh", words, count, environment);
+#endif
         (void)shell_exec_file((string_address)LINK_EXECUTABLE, words, count,
                               environment);
         system_call_1(syscall(exit), 127);
@@ -3382,10 +3387,19 @@ static p8 link_start_command(struct link_session address_to s,
         if (!child)
         {
                 (void)system_call(syscall(setsid));
+#if defined(MACOS)
+                //      Darwin has no dup3 (lib.c's table names it nosys): dup2,
+                //      which leaves the new number open across the exec.
+                if (system_call_2(syscall(dup2), (positive)in[0], 0) < 0 ||
+                    system_call_2(syscall(dup2), (positive)out[1], 1) < 0 ||
+                    system_call_2(syscall(dup2), (positive)err[1], 2) < 0)
+                        system_call_1(syscall(exit), 126);
+#else
                 if (system_descriptor_install(in[0], 0) < 0 ||
                     system_descriptor_install(out[1], 1) < 0 ||
                     system_descriptor_install(err[1], 2) < 0)
                         system_call_1(syscall(exit), 126);
+#endif
                 link_child_exec(words, count, (p8 address_to) "dumb");
         }
 
@@ -5395,6 +5409,9 @@ static fn link_session_watch(struct link_session address_to s,
         if (s->pad && s->pad->begun && (s->pad->sender ? !s->pad->gone : s->pad->forces))
                 link_watch(watch, quiet, count, s->pad->fd, SYSTEM_POLL_READ,
                            address_of s->pad->quiet);
+        //      A sync's watch of DIR (sync.c).
+        if (s->app && s->app->sync)
+                link_app_watch(s, watch, quiet, count);
 }
 
 /*
@@ -8272,8 +8289,8 @@ static fn link_routes_failed_say(string_address name, struct link_route address_
 static b32 link_client_run(string_address name, p8 kind,
                            string_address address_to words, positive count)
 {
-        system_poll_descriptor watch[3 + 5 + 1 + LINK_TCP_MOST];
-        p8 address_to quiet[3 + 5 + 1 + LINK_TCP_MOST];
+        system_poll_descriptor watch[3 + 5 + 1 + 1 + LINK_TCP_MOST];
+        p8 address_to quiet[3 + 5 + 1 + 1 + LINK_TCP_MOST];
         p8 signals_quiet = false;
         link_peers peers;
         struct waterlink_peer address_to peer;

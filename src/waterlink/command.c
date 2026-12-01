@@ -19,9 +19,12 @@
                 link NAME [COMMAND...]  a terminal on NAME, or one command
                 link push NAME FILE PATH   a file there, whole or not at all
                 link pull NAME PATH FILE   and back
-                link sync NAME DIR PATH [--exclude PATTERN]... [--dry-run]
-                                        [--full]   PATH there made the same
-                                        as DIR, what changed alone (sync.c)
+                link sync NAME DIR PATH [--exclude PATTERN]... [--watch]
+                                        [--dry-run] [--full]   PATH there made
+                                        the same as DIR, what changed alone,
+                                        and with --watch kept so (sync.c)
+                link NAME --sync DIR:PATH COMMAND...   the sync, then the
+                                        command in PATH, in one session
                 link bench NAME [--size MB] [--keys N]   random bytes and
                                         zeros each way, and what the link
                                         did with them (sync.c)
@@ -6682,6 +6685,10 @@ static b32 link_dispatch(string_address address_to arguments, positive count)
             (link_code_shaped(arguments[3]) ||
              (!link_known(verb) && string_first_of(arguments[3], '-'))))
                 return link_pair_there(verb, arguments[3], count == 5 ? arguments[4] : null);
+        //      link NAME --sync DIR:PATH COMMAND...: PATH made DIR's, then the
+        //      command in PATH, in the one session (sync.c).
+        if (link_known(verb) && count >= 6 && string_equals(arguments[3], "--sync"))
+                return link_client_run(verb, LINK_KIND_SYNC, arguments + 3, count - 3);
         if (link_known(verb))
                 return link_client_run(verb,
                                        count == 3 ? LINK_KIND_SHELL : LINK_KIND_RUN,
