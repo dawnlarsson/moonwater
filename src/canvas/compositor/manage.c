@@ -602,6 +602,7 @@ static void compositor_space_assign_new(int row, int focus_switch);
 static void compositor_space_enter_fullscreen(int row, int screen);
 static void compositor_space_exit_fullscreen(int row, int closing);
 static int compositor_space_activate(int screen, unsigned int sid);
+static unsigned int compositor_space_scene(unsigned int sid);
 static void compositor_cast_took(int row); // cast.c: a window of a shared Scene took a picture while its Scene is not shown
 
 static int compositor_meets(int row, unsigned int edge)
@@ -2540,8 +2541,15 @@ static void compositor_minimize_row(int row)
         compositor_damage_row(row);
         compositor.state[row] |= WINDOW_MINIMIZED;
         compositor.table->state[row] = compositor.state[row];
-        if (compositor.fullscreen[row])
-                compositor_fullscreen_off(row);
+        /*
+                A fullscreen window put away stays fullscreen in its Space, as an iconic X window keeps _NET_WM_STATE_FULLSCREEN (Wine keeps
+                it on a minimised window): its screen shows the Scene it is of, and its tab (compositor_reveal) or a Scene step onto its Space
+                shows it fullscreen again. It was taken out of fullscreen here, which compositor_xwm_sync took for the person's F11
+                (left_fullscreen), so the window's own ask to be fullscreen again was refused for good: a Proton game's iconify, sent for a
+                Scene the person had switched to and arriving after they came back, left Skyrim a floating window.
+        */
+        if (compositor.fullscreen[row] && compositor_space_is_fs_row(row))
+                compositor_space_activate(compositor_space_find(compositor.row_space[row])->screen, compositor_space_scene(compositor.row_space[row]));
         compositor.stack_gen++;
         if (compositor.chip.kind == COMPOSITOR_CHIP_CONTROLS && compositor.chip.row == row)
                 compositor_chip_hide();
@@ -2863,6 +2871,13 @@ static int compositor_space_activate(int screen, unsigned int sid)
         compositor.spaces.active[screen] = sid;
         compositor.spaces.gen++;
         compositor.stack_gen++;
+        // A fullscreen window put away keeps its Space (compositor_minimize_row): the Space shown is the window shown, never an empty one.
+        if (target->kind == COMPOSITOR_SPACE_FULLSCREEN && target->fs_row >= 0 && target->fs_row < COMPOSITOR_ROWS &&
+            compositor.showing[target->fs_row] && (compositor.state[target->fs_row] & WINDOW_MINIMIZED))
+        {
+                compositor.state[target->fs_row] &= ~WINDOW_MINIMIZED;
+                compositor.table->state[target->fs_row] = compositor.state[target->fs_row];
+        }
         if (compositor.direct_row >= 0 && !compositor_visible(compositor.direct_row))
                 compositor.direct_row = -1;
         if (compositor.plane_row >= 0 && !compositor_visible(compositor.plane_row))

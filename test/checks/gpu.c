@@ -7667,6 +7667,33 @@ static void grab_protocol_rows(void)
                 compositor_fullscreen_off(0), compositor_xwm_sync(&compositor_xwm, xw);
                 if (xw)
                         xw->left_fullscreen = 0;
+
+                /*
+                        Put away by its own WM_CHANGE_STATE IconicState while fullscreen (a Proton game's XIconifyWindow, sent for a Scene the
+                        person had switched to and arriving after they came back), the window stays fullscreen and is not taken for one the
+                        person took out of it: shown again it is fullscreen, and its own ask to be fullscreen is no refusal. Minimising took it
+                        out of fullscreen, the next sync set left_fullscreen, and Skyrim was a floating window for the rest of its run.
+                */
+                {
+                        b32 put_away, shown;
+
+                        compositor_fullscreen_on(0, -1), compositor_xwm_sync(&compositor_xwm, xw);
+                        ev.atom = compositor_xwm.atoms[COMPOSITOR_XWM_A_CHANGE_STATE], ev.data[0] = COMPOSITOR_XWM_STATE_ICONIC;
+                        ev.data[1] = ev.data[2] = 0;
+                        compositor_xwm_event(&ev), compositor_xwm_sync(&compositor_xwm, xw);
+                        put_away = (compositor.state[0] & WINDOW_MINIMIZED) && compositor.fullscreen[0] && xw && !xw->left_fullscreen &&
+                                   (xw->state & COMPOSITOR_XWM_FULLSCREEN) && (xw->state & COMPOSITOR_XWM_HIDDEN);
+                        compositor_reveal(0), compositor_xwm_sync(&compositor_xwm, xw);
+                        ev.atom = compositor_xwm.atoms[COMPOSITOR_XWM_A_NET_STATE], ev.data[0] = COMPOSITOR_XWM_NET_ADD;
+                        ev.data[1] = compositor_xwm.atoms[COMPOSITOR_XWM_A_FULLSCREEN], ev.data[2] = 0;
+                        compositor_xwm_event(&ev), compositor_xwm_sync(&compositor_xwm, xw);
+                        shown = compositor.fullscreen[0] && compositor_visible(0) && xw && !xw->left_fullscreen && (xw->state & COMPOSITOR_XWM_FULLSCREEN);
+                        check("xwm icccm: a fullscreen window put away by its own WM_CHANGE_STATE IconicState stays fullscreen, and is fullscreen shown again",
+                              put_away && shown);
+                        compositor_fullscreen_off(0), compositor_xwm_sync(&compositor_xwm, xw);
+                        if (xw)
+                                xw->left_fullscreen = 0;
+                }
                 compositor.showing[1] = was_showing;
                 compositor_focus(0);
         }

@@ -1555,6 +1555,23 @@ static void check_compositor_scenes_fullscreen(void)
     check("scenes fullscreen: Scene 1's band does not list Scene 2's fullscreen window", scenes_band_lists((const int[]){1, 2}, 2));
     compositor_space_activate(0, two);
     check("scenes fullscreen: Scene 2's band lists it", scenes_band_lists((const int[]){3, 4}, 2));
+
+    // Put away (the minimise, Alt+F9, a program's own iconify) it stays fullscreen in its Space and the screen shows its Scene; its tab
+    // or a Scene step onto its Space shows it fullscreen again. Out of fullscreen, an X window was told the person had left it and its
+    // own ask to be fullscreen again was refused for good (Skyrim, 2026-12-01).
+    compositor_space_activate(0, fs);
+    compositor_minimize_row(4);
+    check("scenes fullscreen: put away it stays fullscreen in its Space, and the screen shows Scene 2",
+          compositor.fullscreen[4] && compositor.row_space[4] == fs && compositor_space_find(fs) && compositor.spaces.active[0] == two &&
+              (compositor.state[4] & WINDOW_MINIMIZED) && compositor.focus != 4);
+    check("scenes fullscreen: put away it is on Scene 2's band", scenes_band_lists((const int[]){3, 4}, 2));
+    compositor_reveal(4);
+    check("scenes fullscreen: its tab shows it fullscreen again, in its Space, with the keys",
+          compositor.fullscreen[4] && compositor.spaces.active[0] == fs && compositor_visible(4) && compositor.focus == 4);
+    compositor_minimize_row(4), compositor_space_activate(0, fs);
+    check("scenes fullscreen: a Scene step onto the Space of a fullscreen window put away shows it, with the keys",
+          compositor_visible(4) && compositor.focus == 4 && !(compositor.table->state[4] & WINDOW_MINIMIZED));
+    compositor_space_activate(0, two);
     compositor.fullscreen[4] = 0, compositor_space_exit_fullscreen(4, 0);
     check("scenes fullscreen: out of fullscreen it goes back to Scene 2, not to Scene 1", compositor.row_space[4] == two);
 }
