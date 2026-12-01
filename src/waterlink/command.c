@@ -19,6 +19,9 @@
                 link NAME [COMMAND...]  a terminal on NAME, or one command
                 link push NAME FILE PATH   a file there, whole or not at all
                 link pull NAME PATH FILE   and back
+                link bench NAME [--size MB] [--keys N]   random bytes and
+                                        zeros each way, and what the link
+                                        did with them (sync.c)
                 link log NAME           follow the far kernel log
                 link pad NAME [DEVICE]  this machine's game pad played on
                                         NAME, as if plugged in there (pad.c)
@@ -6531,6 +6534,7 @@ static const link_verb_desc link_verbs[] = {
     {"push",      6, 6,            LINK_DM_KIND,   0,              LINK_KIND_PUSH,  {0}},
     {"pull",      6, 6,            LINK_DM_KIND,   0,              LINK_KIND_PULL,  {0}},
     {"log",       4, 4,            LINK_DM_KIND,   0,              LINK_KIND_LOG,   {0}},
+    {"bench",     4, 8,            LINK_DM_KIND,   0,              LINK_KIND_BENCH, {0}},
     {"pad",       3, 5,            LINK_DM_ARGS,   LINK_VF_CHANGE, 0, {.args = link_pad_dispatch}},
     {"cancel",    3, 3,            LINK_DM_FN0,    LINK_VF_CHANGE, 0, {.fn0 = link_cancel}},
     {"doctor",    3, 3,            LINK_DM_FN0,    0,              0, {.fn0 = link_doctor}},

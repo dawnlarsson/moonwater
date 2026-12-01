@@ -887,6 +887,7 @@ static const string_address host_link_rows[] = {
     "  moonwater link NAME [COMMAND]  a terminal on NAME, or one command",
     "  moonwater link push NAME FILE PATH   a file there, whole or not at all",
     "  moonwater link pull NAME PATH FILE   and back",
+    "  moonwater link bench NAME [--size MB] [--keys N]   bytes each way, and where the time goes",
     "  moonwater link log NAME        follow the far kernel log",
     "  moonwater link add NAME KEY [HOST[:PORT]]   link by key, with no code",
     "  moonwater link remove NAME",
