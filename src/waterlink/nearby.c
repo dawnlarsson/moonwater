@@ -1458,6 +1458,50 @@ static p8 link_greeting_make(positive group, p8 address_to datagram)
         return made;
 }
 
+/*
+        A dial greets the place it dials under each group this machine is in
+        (link_client_initiate, once its first initiation there has gone
+        unanswered): a member of the group that does not know this machine
+        yet keeps it from the greeting, as it keeps any member's
+        (link_pair_keep), and takes the initiation after it. A member is
+        greeted otherwise only where announcements reach, so one on another
+        subnet that knew nothing of this machine refused every initiation it
+        made (UNKNOWN-KEY), for as long as the two were apart, the group's
+        key and all. A code is a pairing, and greets only where it greets
+        (the sweep, the place given with it). Each greeting is one
+        datagram, made as any is, and a place in no group of this
+        machine's drops it at the gate. Not through a relay: the member
+        would hear it from the relay's address, and keep this machine there.
+*/
+static fn link_dial_greet(p8 address_to address, p16 port)
+{
+        p8 datagram[WATERLINK_DATAGRAM];
+
+        if (link_address_relayed(address))
+                return;
+        for (positive group = 0; group < link_nearby.groups.count; group++)
+                if (!(link_nearby.groups.record[group].flags & LINK_GROUP_ONCE) &&
+                    link_greeting_make(group, datagram))
+                        (void)link_send_to(datagram, WATERLINK_DATAGRAM, address, port);
+}
+
+/*      The groups a client run greets under (link_dial_greet), and the name it
+        greets with: the listener has both from its own turn. Read and never
+        written; a file that still holds an old check is greeted under by
+        nobody until the listener has scrubbed it (link_nearby_reload). */
+static fn link_dial_groups(void)
+{
+        positive old = 0;
+
+        if (link_groups_read(address_of link_nearby.groups, address_of old) < 0 || old)
+                crypto_forget(address_of link_nearby.groups, sizeof link_nearby.groups);
+        for (positive at = 0; at < link_nearby.groups.count; at++)
+                waterlink_group_keys_from(link_nearby.keys + at,
+                                          link_nearby.groups.record[at].key,
+                                          link_nearby.groups.record[at].namespace);
+        link_machine_name(link_nearby.name);
+}
+
 /* When the next sweep is due: the gaps grow, and none comes after the last. */
 static p64 link_sweep_later(p64 now)
 {
