@@ -6633,14 +6633,18 @@ static fn settings_router_answer(long answer)
                 ctl_disconnect(&settings_route->ctl), settings_route->connected = false;
 }
 
-// A wire's two ends as the file names them: Main's wire to the output that plays is to output:default, whichever output that is.
+// A wire's two ends as the file names them: Main's wire to the output that plays is to output:default, whichever output that is, and the
+// server's wire of the default microphone to a machine that hears it is from capture:default (the route's line, graph.c, names it so).
 static fn settings_router_ends(int e, char address_to from, char address_to to)
 {
         const struct ui_graph_edge address_to edge = &settings_route->edge[e];
+        unsigned int flags = e < (int)settings_route->copy.graph_edges ? settings_route->wires[e].flags : 0;
         settings_router_key(edge->from, from, AUDIO_GRAPH_KEY);
         settings_router_key(edge->to, to, AUDIO_GRAPH_KEY);
-        if (e < (int)settings_route->copy.graph_edges && (settings_route->wires[e].flags & AUDIO_EDGE_PLAYING))
+        if (flags & AUDIO_EDGE_PLAYING)
                 string_copy_bounded((string_address)to, (string_address)AUDIO_GRAPH_DEFAULT_OUTPUT, AUDIO_GRAPH_KEY);
+        if ((flags & AUDIO_EDGE_FAR) && settings_route->rows[edge->from].kind == AUDIO_NODE_CAPTURE)
+                string_copy_bounded((string_address)from, (string_address)AUDIO_GRAPH_DEFAULT_CAPTURE, AUDIO_GRAPH_KEY);
 }
 
 // The page's wire an edge is, while the list is the page's (a held edge is none): its flags, else 0.

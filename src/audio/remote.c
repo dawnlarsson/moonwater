@@ -46,6 +46,9 @@
         machine that is AWAY is not pulled or pushed, and is wanted while it is wired (audio_remote_wired, each build), so
         the link dials that machine and the route comes back with it.
 
+        The server tells the link when the graph's file moved ('G', no descriptor): the link keeps the routes across
+        machines the same at both ends (graph.c's routes), reading and writing that file as the person's editors do.
+
         WHAT IS TRUSTED
 
         Nothing the link says, though it is root's (the socket is root's alone, mode 0600, and its peer must be uid 0): a
@@ -101,7 +104,7 @@ struct audio_remote_row
 struct audio_remote_message
 {
         unsigned char op;     // the link's: 'R' a row of a machine, 'H' a stream of ours a machine takes ('I' with its in-ring), 'I' an in-ring, 'X' gone
-                              // the server's: 'W' wanted (on) or not (off); an output's 'W' on brings its out-ring and eventfd
+                              // the server's: 'W' wanted (on) or not (off); an output's 'W' on brings its out-ring and eventfd; 'G' the graph's file moved
         unsigned char kind;   // AUDIO_REMOTE_SPEAKERS, _MIC, _SOUND
         unsigned char heard;  // 0 the machine's own device; 1 the machine's stream of this one
         unsigned char on;
@@ -705,6 +708,16 @@ static void audio_remote_wired(long dev, int wired)
 {
         if (dev >= 1 && dev <= audio_remote.count)
                 audio_remote.streams[dev - 1].wired = wired;
+}
+
+// The graph's file moved: the link is told, to look at the routes it keeps with the other machines.
+static void audio_remote_graph_moved(void)
+{
+        struct audio_remote_message m;
+
+        memory_zero(&m, sizeof(m));
+        m.op = 'G';
+        audio_remote_send(&m, 0, 0);
 }
 
 static struct audio_remote_stream *audio_remote_dev(long dev, unsigned int way)

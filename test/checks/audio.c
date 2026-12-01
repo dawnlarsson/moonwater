@@ -12110,6 +12110,67 @@ static void sv_test_remote_away(void)
         audio_graph_read(0);
 }
 
+/*
+        The routes across machines (graph.c's), at the server: the link is told when the graph's file moved ('G'), to keep the routes
+        the same at both machines; the server's wire of the default microphone to a machine that hears it is said capture:default in
+        the file; and a far machine's stream's own wire shows the route's level and plays at a whole (the level is applied by the asker,
+        once, or a route at 30 would be played at 30 of 30), while its mute is applied here (nothing leaves).
+*/
+static long sv_graph_edge(const char *from, const char *to)
+{
+        const struct audio_graph *g = &audio_service.graph;
+        long a = audio_graph_named(g, from), b = audio_graph_named(g, to);
+
+        for (long e = 0; a >= 0 && b >= 0 && e < g->edges; e++)
+                if (g->from[e] == (unsigned int)a && g->to[e] == (unsigned int)b)
+                        return e;
+        return -1;
+}
+
+static void sv_test_graph_routes(void)
+{
+        struct pulse *p = &audio_service.pulse;
+        struct audio_graph *g = &audio_service.graph;
+        struct audio_remote_message m, got;
+        int pair[2], fds[1] = {-1}, heard;
+        long e;
+
+        audio_remote_lost();
+        if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, pair) < 0)
+                return;
+        audio_remote.link = pair[0];
+        p->default_source = audio_service.input[0].slot;
+        // far hearing this machine's microphone and what plays here (two streams it takes of this one).
+        m = sv_message('H', AUDIO_REMOTE_MIC, 1, "far");
+        audio_remote_take(&m, fds, 0);
+        m = sv_message('H', AUDIO_REMOTE_SOUND, 1, "far");
+        audio_remote_take(&m, fds, 0);
+        sv_write_file(AUDIO_GRAPH_FILE, "wire\tcapture:default\tremote:remote.far.hears-mic\t40\n"
+                                        "wire\tcombiner:Main\tremote:remote.far.hears-sound\t30\n");
+        audio_graph_read(0);
+        heard = sv_link_heard(pair[1], &got, 'G');
+        printf("  routes: the graph's file read, the link told it moved: %s\n", heard ? "yes" : "no");
+        SVCHECK(heard, "the link is told the graph's file moved ('G'), so it keeps the routes the same at both machines");
+        audio_graph_build();
+        e = sv_graph_edge("capture:alsa_input.test.00", "remote:remote.far.hears-mic");
+        printf("  routes: the default microphone's wire to far: %s, level %d, played at %.3f\n", e < 0 ? "none" : "there", e < 0 ? -1 : g->level[e],
+               e < 0 ? -1.0 : (double)g->target[e]);
+        SVCHECK(e >= 0 && g->level[e] == 40, "capture:default names the default microphone: its wire to far says 40 (%d)", e < 0 ? -1 : g->level[e]);
+        SVCHECK(e >= 0 && g->target[e] == 1.0f, "and plays at a whole: the route's level is applied at far, once (%.3f)", e < 0 ? -1.0 : (double)g->target[e]);
+        e = sv_graph_edge("combiner:Main", "remote:remote.far.hears-sound");
+        printf("  routes: Main's wire to far (what plays): level %d, played at %.3f\n", e < 0 ? -1 : g->level[e], e < 0 ? -1.0 : (double)g->target[e]);
+        SVCHECK(e >= 0 && g->level[e] == 30 && g->target[e] == 1.0f, "what plays, to far at 30: shown 30, played at a whole (%.3f)", e < 0 ? -1.0 : (double)g->target[e]);
+        sv_write_file(AUDIO_GRAPH_FILE, "wire\tcombiner:Main\tremote:remote.far.hears-sound\t30\tmuted\n");
+        audio_graph_read(0);
+        audio_graph_build();
+        e = sv_graph_edge("combiner:Main", "remote:remote.far.hears-sound");
+        SVCHECK(e >= 0 && g->target[e] == 0.0f, "muted here, it is muted here (privacy: nothing leaves)");
+        close(pair[1]);
+        audio_remote_lost();
+        sv_write_file(AUDIO_GRAPH_FILE, "");
+        audio_graph_read(0);
+}
+
 // The cost of an edge: a block of 512 frames given along N edges into N buses, in nanoseconds an edge and a block (the median of passes,
 // each of 64 blocks).
 static void sv_bench_graph(int cpu)
@@ -12194,6 +12255,7 @@ static int sv_main_checks(void)
         sv_test_graph_live();
         sv_test_graph_service();
         sv_test_remote_away();
+        sv_test_graph_routes();
         printf("CHECK_audio_service: %u checks, %u failures\n", sv_checks, sv_failures);
         return sv_failures != 0;
 }
@@ -12994,4 +13056,529 @@ int main(void)
 }
 #endif /* CHECK_audio_state */
 
+#ifdef CHECK_audio_routes
+/*
+        CHECK_audio_routes: the routes between machines (src/audio/graph.c's routes), which the link keeps the same at both ends
+        (src/waterlink/cast.c), for three machines in one process. Each machine is a scratch home of its own with its sound graph's
+        file and its ledger, as /root has them; a person's edit is the file read, changed and written as the mix router writes it
+        (control.c's ctl_graph_change); the listener's part is what cast.c does with the file and a session: a look when the file
+        moved, the rows that moved told to the machine they are of, the whole state told when a session comes up, and what comes
+        written into the file when it is newer. A link between two machines is up or down; what is told while it is up is queued
+        and handed over in order, as a durable key does. It runs anywhere C does (the Mac too): the sound server and the link's
+        sockets are not in it, which CHECK_audio_service (Linux) and a run of two listeners and two servers are for.
 
+            cc -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-comment -DCHECK_audio_routes test/checks.c
+*/
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+typedef unsigned long positive;
+#define memory_copy(to, from, size) memmove((to), (from), (size))
+#include "../../src/audio/graph.c"
+
+static unsigned rt_checks, rt_failures;
+
+#define RTCHECK(condition, ...)                                                                                       \
+        do                                                                                                            \
+        {                                                                                                             \
+                rt_checks++;                                                                                          \
+                if (!(condition))                                                                                     \
+                {                                                                                                     \
+                        rt_failures++;                                                                                \
+                        printf("  FAIL: ");                                                                           \
+                        printf(__VA_ARGS__);                                                                          \
+                        printf(" (line %d)\n", __LINE__);                                                             \
+                }                                                                                                     \
+        } while (0)
+
+#define RT_MACHINES 3
+#define RT_QUEUE 64
+
+static struct rt_machine
+{
+        const char *name;
+        char home[300];
+        struct audio_route_peer peer[RT_MACHINES]; // its routes with each other machine
+        unsigned long long clock;                  // its wall clock, microseconds
+} rt[RT_MACHINES];
+static const char *const rt_names[RT_MACHINES] = {"ay", "bee", "sea"};
+static int rt_up[RT_MACHINES][RT_MACHINES];
+static struct
+{
+        int to, from;
+        long length;
+        unsigned char rows[1 + AUDIO_ROUTE_ROWS * AUDIO_ROUTE_BYTES];
+} rt_queue[RT_QUEUE];
+static int rt_queued;
+static long rt_said, rt_rows_taken, rt_rows_stale;
+
+enum { AY, BEE, SEA };
+
+static void *rt_memory(void *context, void *old, long old_bytes, long bytes)
+{
+        (void)context, (void)old_bytes;
+        free(old);
+        return bytes > 0 ? calloc(1, (size_t)bytes) : 0;
+}
+
+static char *rt_slurp(int m, const char *leaf, long *length)
+{
+        char path[400];
+        FILE *f;
+        char *text = calloc(1, 1 << 16);
+
+        snprintf(path, sizeof path, "%s/%s", rt[m].home, leaf);
+        *length = 0;
+        if (text && (f = fopen(path, "r")))
+        {
+                *length = (long)fread(text, 1, (1 << 16) - 1, f);
+                fclose(f);
+        }
+        return text;
+}
+
+static void rt_spill(int m, const char *leaf, const char *text, long length)
+{
+        char path[400], staged[420];
+        FILE *f;
+
+        snprintf(path, sizeof path, "%s/%s", rt[m].home, leaf);
+        snprintf(staged, sizeof staged, "%s.new", path);
+        if ((f = fopen(staged, "w")))
+        {
+                fwrite(text, 1, (size_t)length, f);
+                fclose(f);
+                rename(staged, path);
+        }
+}
+
+static void rt_read(int m, struct audio_plan *plan)
+{
+        long length;
+        char *text = rt_slurp(m, AUDIO_GRAPH_FILE, &length);
+
+        plan->grow = rt_memory;
+        audio_plan_parse(plan, text ? text : "", length);
+        free(text);
+}
+
+static void rt_write(int m, const struct audio_plan *plan)
+{
+        long need = audio_plan_format(plan, 0, 0);
+        char *text = calloc(1, (size_t)need + 1);
+
+        audio_plan_format(plan, text, need + 1);
+        rt_spill(m, AUDIO_GRAPH_FILE, text, need);
+        free(text);
+}
+
+static struct audio_route_peer *rt_peer(int m, int o)
+{
+        struct audio_route_peer *p = &rt[m].peer[o];
+
+        if (!p->machine[0])
+        {
+                snprintf(p->machine, sizeof p->machine, "%s", rt[o].name);
+                for (int r = 0; r < AUDIO_ROUTE_ROWS; r++)
+                        p->said[r].level = 100;
+        }
+        return p;
+}
+
+static void rt_ledger_write(int m)
+{
+        long need;
+        char *text;
+
+        for (int o = 0; o < RT_MACHINES; o++)
+                if (o != m)
+                        rt_peer(m, o);
+        need = audio_route_ledger(rt[m].peer, RT_MACHINES, 0, 0);
+        text = calloc(1, (size_t)need + 1);
+        audio_route_ledger(rt[m].peer, RT_MACHINES, text, need + 1);
+        rt_spill(m, "audio.routes", text, need);
+        free(text);
+}
+
+// The listener of m starts again: what it agreed is read back from its ledger, nothing else is kept.
+static void rt_restart(int m)
+{
+        long length;
+        char *text = rt_slurp(m, "audio.routes", &length);
+
+        memset(rt[m].peer, 0, sizeof rt[m].peer);
+        for (int o = 0; o < RT_MACHINES; o++)
+                if (o != m)
+                        audio_route_ledger_read(rt_peer(m, o), text, length);
+        free(text);
+}
+
+static void rt_tell(int m, int o, int all)
+{
+        struct audio_route_peer *p = rt_peer(m, o);
+
+        if (!rt_up[m][o] || rt_queued == RT_QUEUE)
+                return;
+        rt_queue[rt_queued].to = o, rt_queue[rt_queued].from = m;
+        rt_queue[rt_queued].length = audio_route_pack(p, all, rt_queue[rt_queued].rows, sizeof rt_queue[rt_queued].rows);
+        if (rt_queue[rt_queued].length > 1)
+                rt_queued++, rt_said++, p->tell = 0;
+}
+
+// The listener's look at m's file (the sound server said it moved): each row that moved is said again, told where the link is up.
+static int rt_look(int m)
+{
+        struct audio_plan plan = {0};
+        int marked = 0;
+
+        rt_read(m, &plan);
+        rt[m].clock += 1000;
+        for (int o = 0; o < RT_MACHINES; o++)
+                if (o != m)
+                {
+                        marked += audio_route_look(&plan, rt_peer(m, o), rt[m].clock);
+                        if (rt_peer(m, o)->tell)
+                                rt_tell(m, o, 0);
+                }
+        audio_plan_free(&plan);
+        if (marked)
+                rt_ledger_write(m);
+        return marked;
+}
+
+// What o said, at m: m's own moves said first, then each row newer than what m agreed written into m's file.
+static long rt_take(int m, int from, const unsigned char *rows, long length)
+{
+        struct audio_plan plan = {0};
+        int moved = 0;
+        long taken;
+
+        rt_look(m);
+        rt_read(m, &plan);
+        taken = audio_route_take(&plan, rt_peer(m, from), rows, length, &moved);
+        if (taken > 0 && moved)
+                rt_write(m, &plan);
+        if (taken > 0)
+                rt_ledger_write(m);
+        if (taken >= 0)
+                rt_rows_taken += taken, rt_rows_stale += rows[0] - taken;
+        audio_plan_free(&plan);
+        return taken;
+}
+
+static void rt_deliver(void)
+{
+        for (int at = 0; at < rt_queued; at++)
+                if (rt_up[rt_queue[at].from][rt_queue[at].to])
+                        rt_take(rt_queue[at].to, rt_queue[at].from, rt_queue[at].rows, rt_queue[at].length);
+        rt_queued = 0;
+}
+
+// A session comes up between two machines: each says its whole state, and what came is taken.
+static void rt_connect(int a, int b)
+{
+        rt_up[a][b] = rt_up[b][a] = 1;
+        rt_look(a), rt_look(b);
+        rt_tell(a, b, 1), rt_tell(b, a, 1);
+        rt_deliver();
+}
+
+static void rt_down(int a, int b)
+{
+        rt_up[a][b] = rt_up[b][a] = 0;
+}
+
+// A person's edit of m's file as the mix router makes one (control.c's ctl_graph_change), then the server's word that it moved.
+static void rt_wire(int m, const char *from, const char *to, long level, int mute, int was_default)
+{
+        struct audio_plan plan = {0};
+
+        rt_read(m, &plan);
+        audio_plan_wired(&plan, from, to, level, mute, was_default);
+        rt_write(m, &plan);
+        audio_plan_free(&plan);
+        rt_look(m);
+        rt_deliver();
+}
+
+static void rt_unwire(int m, const char *from, const char *to, int was_default)
+{
+        struct audio_plan plan = {0};
+
+        rt_read(m, &plan);
+        audio_plan_unwired(&plan, from, to, was_default);
+        rt_write(m, &plan);
+        audio_plan_free(&plan);
+        rt_look(m);
+        rt_deliver();
+}
+
+// A line of m's file: its level, -1 for none, -2 for a cut; muted says whether it is muted.
+static long rt_line(int m, const char *from, const char *to, int *muted)
+{
+        struct audio_plan plan = {0};
+        long w, level;
+
+        rt_read(m, &plan);
+        w = audio_plan_find(&plan, from, to);
+        level = w < 0 ? -1 : (plan.flags[w] & AUDIO_EDGE_CUT) ? -2 : plan.level[w];
+        if (muted)
+                *muted = w >= 0 && (plan.flags[w] & AUDIO_EDGE_MUTED);
+        audio_plan_free(&plan);
+        return level;
+}
+
+static struct audio_route rt_route(int m, int o, int kind, int heard)
+{
+        struct audio_plan plan = {0};
+        struct audio_route r;
+
+        rt_read(m, &plan);
+        r = audio_route_of(&plan, rt[o].name, kind, heard);
+        audio_plan_free(&plan);
+        return r;
+}
+
+// Whether two machines agree on every row between them: the same on, level, mute and version.
+static int rt_agree(int a, int b)
+{
+        for (int r = 0; r < AUDIO_ROUTE_ROWS; r++)
+        {
+                const struct audio_route *x = rt_peer(a, b)->said + r, *y = rt_peer(b, a)->said + ((r / 2) * 2 + !(r % 2));
+
+                if (x->on != y->on || x->version != y->version || (x->on && (x->level != y->level || x->muted != y->muted)))
+                        return 0;
+        }
+        return 1;
+}
+
+static void rt_print(int m)
+{
+        long length;
+        char *text = rt_slurp(m, AUDIO_GRAPH_FILE, &length);
+
+        printf("    %s's audio.graph:\n", rt[m].name);
+        for (char *line = text; line && *line;)
+        {
+                char *stop = strchr(line, '\n');
+
+                printf("      %.*s\n", (int)(stop ? stop - line : (long)strlen(line)), line);
+                line = stop ? stop + 1 : line + strlen(line);
+        }
+        free(text);
+}
+
+static long rt_file_same(int m, const char *was)
+{
+        long length;
+        char *now = rt_slurp(m, AUDIO_GRAPH_FILE, &length);
+        long same = !strcmp(was, now);
+
+        free(now);
+        return same;
+}
+
+int main(void)
+{
+        const char *base = getenv("TMPDIR");
+        int muted = 0;
+
+        for (int m = 0; m < RT_MACHINES; m++)
+        {
+                rt[m].name = rt_names[m];
+                snprintf(rt[m].home, sizeof rt[m].home, "%s/rt-%s-XXXXXX", base && *base ? base : "/tmp", rt[m].name);
+                if (!mkdtemp(rt[m].home))
+                {
+                        printf("CHECK_audio_routes: no scratch home\n");
+                        return 1;
+                }
+                rt[m].clock = 1764600000000000ull + (unsigned long long)m * 7; // three clocks, a little apart
+        }
+        rt_connect(AY, BEE);
+        RTCHECK(rt_agree(AY, BEE) && rt_said == 2, "two machines with nothing wired meet and agree (%ld said)", rt_said);
+
+        // A microphone sent to another machine: bee wires ay's microphone to its output; ay is the giver, and agrees the route is on.
+        rt_wire(BEE, "remote:remote.ay.mic", AUDIO_GRAPH_DEFAULT_OUTPUT, 100, 0, 0);
+        RTCHECK(rt_line(BEE, "remote:remote.ay.mic", AUDIO_GRAPH_DEFAULT_OUTPUT, 0) == 100 && rt_route(BEE, AY, 2, 0).on == AUDIO_ROUTE_ON,
+                "bee's file wires ay's microphone to its output");
+        RTCHECK(rt_peer(AY, BEE)->said[2 * 1 + 1].on == AUDIO_ROUTE_ON && rt_agree(AY, BEE), "ay agrees: bee hears its microphone, the same version at both");
+        RTCHECK(rt_line(AY, AUDIO_GRAPH_DEFAULT_CAPTURE, "remote:remote.bee.hears-mic", 0) == -1, "at a whole and not muted, ay's server wire needs no line");
+        // The level, on the asker: the giver's server wire shows it.
+        rt_wire(BEE, "remote:remote.ay.mic", AUDIO_GRAPH_DEFAULT_OUTPUT, 40, 0, 0);
+        RTCHECK(rt_line(AY, AUDIO_GRAPH_DEFAULT_CAPTURE, "remote:remote.bee.hears-mic", 0) == 40 && rt_agree(AY, BEE),
+                "bee turns the microphone's wire to 40: ay's wire of its default microphone to bee says 40 (%ld)",
+                rt_line(AY, AUDIO_GRAPH_DEFAULT_CAPTURE, "remote:remote.bee.hears-mic", 0));
+        // Speakers: bee plays its mix on ay's speakers; ay's wire of bee playing there into Main shows the level.
+        rt_wire(BEE, "combiner:Main", "remote:remote.ay.speakers", 70, 0, 0);
+        RTCHECK(rt_line(AY, "remote:remote.bee.plays", "combiner:Main", 0) == 70 && rt_agree(AY, BEE),
+                "bee plays on ay's speakers at 70: ay's wire of bee playing there says 70");
+        // A change at the giver: ay mutes bee playing there, and turns its microphone's wire to bee to 55.
+        rt_wire(AY, "remote:remote.bee.plays", "combiner:Main", 70, 1, 1);
+        RTCHECK(rt_line(BEE, "combiner:Main", "remote:remote.ay.speakers", &muted) == 70 && muted && rt_agree(AY, BEE),
+                "ay mutes bee playing on its speakers: bee's wire to ay's speakers is muted");
+        rt_wire(AY, AUDIO_GRAPH_DEFAULT_CAPTURE, "remote:remote.bee.hears-mic", 55, 0, 1);
+        RTCHECK(rt_line(BEE, "remote:remote.ay.mic", AUDIO_GRAPH_DEFAULT_OUTPUT, &muted) == 55 && !muted && rt_agree(AY, BEE),
+                "ay turns its microphone's wire to bee to 55: bee's wire from ay's microphone says 55");
+        {
+                long before = rt_said;
+
+                rt_look(AY), rt_look(BEE);
+                rt_deliver();
+                RTCHECK(rt_said == before, "a look with nothing moved says nothing (no echo): %ld said", rt_said - before);
+        }
+        printf("  routes: after the wiring\n");
+        rt_print(AY), rt_print(BEE);
+
+        // A removed route is removed at both: ay takes its microphone's wire to bee off (a cut of the server's own wire).
+        rt_unwire(AY, AUDIO_GRAPH_DEFAULT_CAPTURE, "remote:remote.bee.hears-mic", 1);
+        RTCHECK(rt_line(BEE, "remote:remote.ay.mic", AUDIO_GRAPH_DEFAULT_OUTPUT, 0) == -1 && rt_route(BEE, AY, 2, 0).on == AUDIO_ROUTE_OFF && rt_agree(AY, BEE),
+                "ay takes the wire to bee off its microphone: bee's wire from ay's microphone is gone too");
+        RTCHECK(rt_route(AY, BEE, 2, 1).on == AUDIO_ROUTE_OFF, "and ay's side says off (its cut)");
+        // Wired again by the asker: the giver's cut goes, so the next stream is not cut there.
+        rt_wire(BEE, "remote:remote.ay.mic", AUDIO_GRAPH_DEFAULT_OUTPUT, 100, 0, 0);
+        RTCHECK(rt_line(AY, AUDIO_GRAPH_DEFAULT_CAPTURE, "remote:remote.bee.hears-mic", 0) == -1 && rt_route(AY, BEE, 2, 1).on == AUDIO_ROUTE_FOLLOW &&
+                    rt_agree(AY, BEE),
+                "bee wires ay's microphone again: ay's cut is taken away");
+        // The asker takes its wire off: the giver's line of it goes.
+        rt_unwire(BEE, "combiner:Main", "remote:remote.ay.speakers", 0);
+        RTCHECK(rt_line(AY, "remote:remote.bee.plays", "combiner:Main", 0) == -1 && rt_agree(AY, BEE),
+                "bee stops playing on ay's speakers: ay's line of it goes");
+        rt_wire(BEE, "combiner:Main", "remote:remote.ay.speakers", 80, 0, 0);
+
+        // A route survives the far machine's reconnect: the link goes down, ay's listener starts again (its ledger is all it has), and the
+        // session comes up again: nothing is lost, nothing moves.
+        {
+                long length, taken_before;
+                char *a_was = rt_slurp(AY, AUDIO_GRAPH_FILE, &length), *b_was = rt_slurp(BEE, AUDIO_GRAPH_FILE, &length);
+
+                rt_down(AY, BEE);
+                rt_restart(AY);
+                taken_before = rt_rows_taken;
+                rt_connect(AY, BEE);
+                RTCHECK(rt_file_same(AY, a_was) && rt_file_same(BEE, b_was) && rt_agree(AY, BEE) && rt_rows_taken == taken_before,
+                        "after ay starts again and they meet, both files are as they were and they agree (%ld rows taken)", rt_rows_taken - taken_before);
+                free(a_was), free(b_was);
+        }
+        // Changes made while the two were apart: each is newer than what they agreed, and both come through when they meet. A stale
+        // snapshot (one said before them) is refused, row by row.
+        {
+                unsigned char stale[1 + AUDIO_ROUTE_ROWS * AUDIO_ROUTE_BYTES];
+                long n = audio_route_pack(rt_peer(BEE, AY), 1, stale, sizeof stale), stale_before, taken;
+
+                rt_down(AY, BEE);
+                rt_wire(AY, AUDIO_GRAPH_DEFAULT_CAPTURE, "remote:remote.bee.hears-mic", 100, 1, 1); // ay mutes its microphone to bee
+                rt_wire(BEE, "combiner:Main", "remote:remote.ay.speakers", 25, 0, 0);                // bee turns its mix on ay to 25
+                RTCHECK(rt_line(BEE, "remote:remote.ay.mic", AUDIO_GRAPH_DEFAULT_OUTPUT, &muted) == 100 && !muted, "apart, bee does not hear of ay's mute");
+                rt_connect(AY, BEE);
+                RTCHECK(rt_line(BEE, "remote:remote.ay.mic", AUDIO_GRAPH_DEFAULT_OUTPUT, &muted) == 100 && muted, "they meet: bee's wire from ay's microphone is muted");
+                RTCHECK(rt_line(AY, "remote:remote.bee.plays", "combiner:Main", 0) == 25 && rt_agree(AY, BEE), "and ay's wire of bee playing there says 25");
+                stale_before = rt_rows_stale;
+                taken = rt_take(AY, BEE, stale, n);
+                RTCHECK(taken == 0 && rt_rows_stale - stale_before == AUDIO_ROUTE_ROWS && rt_line(AY, "remote:remote.bee.plays", "combiner:Main", 0) == 25,
+                        "a snapshot of bee's from before is refused, all six rows (%ld taken)", taken);
+        }
+        // The same route changed at both while apart: the later change is the one at both (the giver's, then the asker's).
+        rt_down(AY, BEE);
+        rt_wire(BEE, "remote:remote.ay.mic", AUDIO_GRAPH_DEFAULT_OUTPUT, 30, 1, 0);
+        rt[AY].clock = rt[BEE].clock + 5000;
+        rt_wire(AY, AUDIO_GRAPH_DEFAULT_CAPTURE, "remote:remote.bee.hears-mic", 60, 0, 1);
+        rt_connect(AY, BEE);
+        RTCHECK(rt_line(BEE, "remote:remote.ay.mic", AUDIO_GRAPH_DEFAULT_OUTPUT, &muted) == 60 && !muted &&
+                    rt_line(AY, AUDIO_GRAPH_DEFAULT_CAPTURE, "remote:remote.bee.hears-mic", 0) == 60 && rt_agree(AY, BEE),
+                "both changed the microphone's route apart: the later (ay's 60, not muted) is the one at both");
+        rt_down(AY, BEE);
+        rt_wire(AY, AUDIO_GRAPH_DEFAULT_CAPTURE, "remote:remote.bee.hears-mic", 45, 0, 1);
+        rt[BEE].clock = rt[AY].clock + 5000;
+        rt_unwire(BEE, "remote:remote.ay.mic", AUDIO_GRAPH_DEFAULT_OUTPUT, 0);
+        rt_connect(AY, BEE);
+        RTCHECK(rt_route(BEE, AY, 2, 0).on == AUDIO_ROUTE_OFF && rt_line(AY, AUDIO_GRAPH_DEFAULT_CAPTURE, "remote:remote.bee.hears-mic", 0) == -1 && rt_agree(AY, BEE),
+                "the asker took it off after the giver turned it: off at both, the giver's line gone");
+
+        // A third machine: sea hears what ay plays. ay and sea agree on it, and nothing of ay's and bee's moves.
+        {
+                long length;
+                char *bee_was = rt_slurp(BEE, AUDIO_GRAPH_FILE, &length);
+                struct audio_route_peer ay_bee = *rt_peer(AY, BEE);
+
+                rt_connect(AY, SEA), rt_connect(BEE, SEA);
+                rt_wire(SEA, "remote:remote.ay.sound", "combiner:Main", 90, 0, 0);
+                RTCHECK(rt_line(AY, "combiner:Main", "remote:remote.sea.hears-sound", 0) == 90 && rt_agree(AY, SEA) && rt_agree(BEE, SEA),
+                        "sea hears what ay plays at 90: ay's wire of its mix to sea says 90");
+                RTCHECK(rt_file_same(BEE, bee_was) && !memcmp(&ay_bee, rt_peer(AY, BEE), sizeof ay_bee) && rt_agree(AY, BEE),
+                        "and bee's file and ay's routes with bee are as they were");
+                free(bee_was);
+        }
+        printf("  routes: three machines\n");
+        rt_print(AY), rt_print(BEE), rt_print(SEA);
+
+        // The ledger: written and read back, every row agreed is the same.
+        {
+                struct audio_route_peer copy = *rt_peer(AY, SEA);
+
+                rt_restart(AY);
+                RTCHECK(!memcmp(copy.said, rt_peer(AY, SEA)->said, sizeof copy.said), "the ledger read back is what was agreed");
+        }
+        // What a far machine says, judged whole: random bytes, and rows of good shape with a field out of range. A message refused whole
+        // leaves the plan as it was; whatever is taken writes only lines of the machine that said it.
+        {
+                long length, refused = 0, wrong = 0;
+                char *was = rt_slurp(BEE, AUDIO_GRAPH_FILE, &length);
+
+                srand(11);
+                for (int k = 0; k < 20000; k++)
+                {
+                        unsigned char rows[1 + AUDIO_ROUTE_ROWS * AUDIO_ROUTE_BYTES + 4];
+                        long n = 1 + (rand() % 7) * AUDIO_ROUTE_BYTES + (k % 5 == 0 ? rand() % 3 : 0);
+                        struct audio_plan plan = {0};
+                        struct audio_route_peer p = *rt_peer(BEE, SEA);
+                        int moved = 0;
+
+                        for (long b = 0; b < (long)sizeof rows; b++)
+                                rows[b] = (unsigned char)rand();
+                        rows[0] = (unsigned char)(rand() % 8);
+                        for (int r = 0; r < AUDIO_ROUTE_ROWS && (k & 1); r++)
+                        {
+                                unsigned char *q = rows + 1 + r * AUDIO_ROUTE_BYTES;
+
+                                q[0] = (unsigned char)(rand() % 4), q[1] = (unsigned char)(rand() % 2), q[2] = (unsigned char)(rand() % 3);
+                                q[3] = (unsigned char)(rand() % 2), q[4] = (unsigned char)(rand() % 220), q[5] = 0;
+                        }
+                        n = n > (long)sizeof rows ? (long)sizeof rows : n;
+                        rt_read(BEE, &plan);
+                        if (audio_route_take(&plan, &p, rows, n, &moved) < 0)
+                        {
+                                long l = audio_plan_format(&plan, 0, 0);
+                                char *text = calloc(1, (size_t)l + 1);
+
+                                audio_plan_format(&plan, text, l + 1);
+                                refused++;
+                                wrong += moved || strcmp(text, was) != 0;
+                                free(text);
+                        }
+                        else
+                                for (long w = 0; w < plan.wires; w++)
+                                {
+                                        const char *ends[2] = {plan.from[w], plan.to[w]};
+
+                                        for (int e = 0; e < 2; e++)
+                                                wrong += !strncmp(ends[e], "remote:", 7) && strncmp(ends[e], "remote:remote.sea.", 18) && strncmp(ends[e], "remote:remote.ay.", 17);
+                                }
+                        audio_plan_free(&plan);
+                }
+                RTCHECK(refused > 1000 && !wrong, "20000 messages of random and out-of-range rows: %ld refused whole, none moved the file; %ld wrong", refused, wrong);
+                free(was);
+        }
+        for (int m = 0; m < RT_MACHINES; m++)
+        {
+                char path[400];
+
+                snprintf(path, sizeof path, "%s/%s", rt[m].home, AUDIO_GRAPH_FILE), unlink(path);
+                snprintf(path, sizeof path, "%s/audio.routes", rt[m].home), unlink(path);
+                rmdir(rt[m].home);
+        }
+        printf("CHECK_audio_routes: %u checks, %u failures (%ld told, %ld rows taken, %ld stale)\n", rt_checks, rt_failures, rt_said, rt_rows_taken, rt_rows_stale);
+        return rt_failures ? 1 : 0;
+}
+#endif /* CHECK_audio_routes */
