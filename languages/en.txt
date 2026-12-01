@@ -139,6 +139,7 @@ files_undone	4da3	%d undone
 files_unreadable	986c	This folder may not be read
 files_up	5940	Up
 files_view	aa18	View
+icons_missing	0207	missing
 installer_apps_about	af1b	They are installed on the new system once it is written.
 installer_apps_head	0024	Add apps
 installer_apps_offline	ff16	Connect to the internet to add apps.

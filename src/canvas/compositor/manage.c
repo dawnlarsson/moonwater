@@ -3980,6 +3980,14 @@ static struct
 #define COMPOSITOR_DND_ARM_NONE 0
 #define COMPOSITOR_DND_ARM_WL 1
 
+/*
+        The desktop's icons (ui/icons.c): the drag of an icon on the desktop runs through these hooks (the motion, the release and
+        Escape), so the pointer's paths need nothing more.
+*/
+static int icons_dragging(void);
+static void icons_drag_move(int x, int y);
+static void icons_drag_release(int x, int y, int cancel);
+
 static void compositor_dnd_reset(int active, int source, unsigned int actions, int ext)
 {
         compositor_dnd.active = active, compositor_dnd.source = source, compositor_dnd.target = -1, compositor_dnd.take = -1;
@@ -4140,7 +4148,7 @@ static const char *compositor_dnd_name(long nth)
 
 static int compositor_dnd_active(void)
 {
-        return compositor_dnd.active || compositor_dnd_arm_active();
+        return compositor_dnd.active || compositor_dnd_arm_active() || icons_dragging();
 }
 
 static int compositor_dnd_action(void)
@@ -4240,6 +4248,11 @@ static void compositor_dnd_motion(int under)
         int nb = 0; // the Wayland arm owns the row under the hand
         int wx = 0, wy = 0;
 
+        if (!compositor_dnd.active && icons_dragging())
+        {
+                icons_drag_move(compositor.pointer_x, compositor.pointer_y);
+                return;
+        }
         if (!compositor_dnd.active)
         {
                 if (compositor.chip.kind == COMPOSITOR_CHIP_DRAG)
@@ -4374,6 +4387,13 @@ static void compositor_dnd_ready(void)
 
 static void compositor_dnd_release(int to)
 {
+        // An icon of the desktop let go (the left button up): put where it is let go, or back.
+        if (icons_dragging())
+        {
+                if (!(compositor.cursor.held & 1u))
+                        icons_drag_release(compositor.pointer_x, compositor.pointer_y, 0);
+                return;
+        }
         if (compositor_dnd.active != 1 || to != compositor_dnd.source || compositor_dnd.dropped)
                 return;
         if (compositor_dnd.target_wl)
@@ -4425,6 +4445,12 @@ static int compositor_dnd_escape(int value)
 {
         if (!compositor_dnd_active())
                 return 0;
+        if (icons_dragging())
+        {
+                if (value == 1)
+                        icons_drag_release(compositor.pointer_x, compositor.pointer_y, 1);
+                return 1;
+        }
         if (value == 1)
         {
                 if (compositor_dnd.ext_wl)

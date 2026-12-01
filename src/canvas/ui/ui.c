@@ -6675,6 +6675,7 @@ LANGUAGE_ID(files_undone, "%d undone") \
 LANGUAGE_ID(files_unreadable, "This folder may not be read") \
 LANGUAGE_ID(files_up, "Up") \
 LANGUAGE_ID(files_view, "View") \
+LANGUAGE_ID(icons_missing, "missing") \
 LANGUAGE_ID(installer_apps_about, "They are installed on the new system once it is written.") \
 LANGUAGE_ID(installer_apps_head, "Add apps") \
 LANGUAGE_ID(installer_apps_offline, "Connect to the internet to add apps.") \

@@ -1127,6 +1127,7 @@ static int popmenu_row(const struct ui_popmenu address_to m)
 #endif
 // The desktop's icons, as the compositor calls them, of a folder no home has: no picture a row composes has an icon in it.
 #define ICONS_FOLDER ".moonwater-checks-have-no-desktop"
+#define ICONS_LAYOUT_AT ".moonwater-checks-have-no-desktop.layout"
 #include "../../src/canvas/ui/icons.c"
 #if MOONWATER_UI_MIXER
 #ifndef offset_of
