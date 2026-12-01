@@ -16586,6 +16586,74 @@ static fn cast_refusal(struct link_session address_to s)
 }
 
 /*
+        The routes across machines (cast.c, graph.c's routes) on the session
+        cast_channels keeps with desk, the sound server's socket a socketpair:
+        the server's word that the graph's file moved is taken, not a
+        malformed record, and what the file says of desk is told it and agreed
+        in the ledger; a row desk says, newer, is written into the file, and
+        one older is refused.
+*/
+static p8 cast_routes_file(string_address path, string_address has)
+{
+        static p8 text[4096];
+        bipolar got = file_slurp(path, text, sizeof text - 1);
+
+        text[got > 0 ? got : 0] = 0;
+        return string_search(text, has) != null;
+}
+
+static fn cast_routes(struct link_session address_to s)
+{
+        struct waterlink_frame head;
+        p8 payload[64];
+        b32 pair[2] = {-1, -1};
+        link_cast_message m;
+        positive posted;
+        p8 sent;
+
+        memory_zero(address_of head, sizeof head);
+        (void)wls_text("/root/audio.graph", "wire\tremote:remote.desk.mic\toutput:default\t40\n");
+        if (system_call_4(syscall(socketpair), 1, 5 | 0x80000 | 0x800, 0, (positive)pair) < 0)
+        {
+                check("routes: a socketpair stands in for the sound server", false);
+                return;
+        }
+        link_cast_server.fd = pair[0], link_cast_server.quiet = false, link_cast_server.tried = link_now();
+        memory_zero(address_of m, sizeof m);
+        m.op = 'G';
+        (void)system_call_3(syscall(write), (positive)pair[1], (positive)address_of m, sizeof m);
+        posted = s->link->posted;
+        link_cast_turn(link_now());
+        sent = s->link->posted > posted;
+        string_format(log, "  routes: the server said the graph moved: its socket %s, %p frames told desk, the ledger %s\n",
+                      link_cast_server.fd >= 0 ? "kept" : "let go", (positive)(s->link->posted - posted),
+                      cast_routes_file("/root/audio.routes", "desk\tmic\t1\t0\t40\t") ? "says desk's microphone at 40" : "says nothing");
+        log_flush();
+        check("routes: the server's 'G' (the graph moved) is taken, its socket kept", link_cast_server.fd == pair[0]);
+        check("routes: what the file says of desk is told desk, and agreed in the ledger",
+              sent && cast_routes_file("/root/audio.routes", "desk\tmic\t1\t0\t40\t"));
+        //      desk, the giver, mutes it (newer): written into the file. Then a row from before it: refused.
+        payload[0] = 'D', payload[1] = 1, payload[2] = LINK_CAST_MIC, payload[3] = 1, payload[4] = 2, payload[5] = 1, payload[6] = 40, payload[7] = 0;
+        memory_store_unaligned(p64, payload + 8, 1ull << 62);
+        head.key = LINK_KEY_CAST_CONTROL, head.length = 16, head.flags = WATERLINK_FRAME_DURABLE, head.sequence = 80001;
+        (void)link_hear(s, address_of head, payload);
+        check("routes: desk mutes it there: this machine's wire from desk's microphone is muted",
+              cast_routes_file("/root/audio.graph", "wire\tremote:remote.desk.mic\toutput:default\t40\tmuted\n"));
+        payload[0] = 'S', payload[5] = 0, payload[6] = 90;
+        memory_store_unaligned(p64, payload + 8, 1ull);
+        head.sequence = 80002;
+        (void)link_hear(s, address_of head, payload);
+        check("routes: a row from before that is refused: the file is as it was",
+              cast_routes_file("/root/audio.graph", "wire\tremote:remote.desk.mic\toutput:default\t40\tmuted\n"));
+        system_close(pair[1]);
+        if (link_cast_server.fd >= 0)
+                system_close(link_cast_server.fd);
+        link_cast_server.fd = -1;
+        (void)system_remove_at(AT_FDCWD, "/root/audio.graph", 0);
+        (void)system_remove_at(AT_FDCWD, "/root/audio.routes", 0);
+}
+
+/*
         The cast engine's channels (cast.c): the grants off for every machine
         a pairing, a group or a new record gives, and on in the machine's own
         switch from the start; the frames on the cast keys judged before a byte
@@ -16774,6 +16842,7 @@ static fn cast_channels(void)
         link_cast_session_turn(s, link_now());
         check("taken away, it is said, and the microphone's stream ends", s->cast->grants_said == 0 && s->cast->give[LINK_CAST_MIC].state == 0);
         cast_refusal(s);
+        cast_routes(s);
         link_session_close(s);
         check("a session closed lets its cast state go", !s->used || !s->cast);
         link_self.server = server;

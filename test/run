@@ -7249,6 +7249,10 @@ lane_wayland()
 #       fixed-seed fuzz that gives every ring and table back. The output's rate follows its first stream (test/audio_rates.sh): a
 #       44100 Hz stream on an idle output is passed through sample for sample, a second stream of another rate is resampled to it,
 #       and the output takes the rate of the next first stream after five seconds idle.
+#       CHECK_audio_routes holds the routes between machines (src/audio/graph.c's, which the link keeps the same at both ends) to
+#       three machines in one process, each a scratch home with its graph's file and its ledger: a route made, turned, muted and
+#       taken off at either end is the same at the other, a listener started again and a session that comes up again lose nothing,
+#       a change made while apart is newer, a stale snapshot is refused, and a fuzz of what a far machine says moves nothing.
 #       The apps' draw lists on the card, end to end (test/gpu_lists_e2e.sh): the headless compositor composes on the card with the
 #       settings and the mixer started the same way in two sessions, once with canvas gpu on (their rows are drawn from their lists,
 #       none refused) and once with it off; the two screens are compared pixel for pixel, the table's list state is read, and the
@@ -7394,6 +7398,8 @@ lane_audio()
                         -DCHECK_audio_pulse test/checks.c -o '$work/check-pulse-$audio_cc' -lm && '$work/check-pulse-$audio_cc'"
                 audio_row "service-checks-$audio_cc" sh -c "$audio_cc -std=gnu11 -O2 -w -D_GNU_SOURCE \
                         -DCHECK_audio_service test/checks.c -o '$work/check-service-$audio_cc' -lm && '$work/check-service-$audio_cc'"
+                audio_row "routes-checks-$audio_cc" sh -c "$audio_cc $audio_warn -Wno-comment \
+                        -DCHECK_audio_routes test/checks.c -o '$work/check-routes-$audio_cc' && TMPDIR='$work' '$work/check-routes-$audio_cc'"
         done
 
         #       The server, idle, with a card and a client connected (a tray's or a mixer's control connection, which is

@@ -20,7 +20,8 @@
             cut FROM TO                      a wire the server makes of its own (below) that the person took off
 
         A key is a node's kind and name: program:UID/NAME, capture:NAME, combiner:NAME, output:NAME, loopback:NAME,
-        remote:NAME, and output:default, the output that plays whichever it is. The server's own wires, there unless cut:
+        remote:NAME, output:default, the output that plays whichever it is, and capture:default, the default microphone.
+        The server's own wires, there unless cut:
         each program into Main, Main to the output that plays, a machine's sound playing here into Main, and Main and the
         default microphone to a machine that listens here. A line this file does not know is passed over. The old list of
         mirrors (/root/audio.mirror, a name and a level a line) is read once, as wires from Main, when there is no graph.
@@ -49,6 +50,7 @@
 #define AUDIO_GRAPH_LEVEL_MOST 200               // a wire's level in percent at most
 #define AUDIO_GRAPH_MAIN "Main"                  // the first combiner's name
 #define AUDIO_GRAPH_DEFAULT_OUTPUT "output:default" // the output that plays, whichever it is
+#define AUDIO_GRAPH_DEFAULT_CAPTURE "capture:default" // the default microphone, whichever it is
 
 /* The kinds of node. */
 #define AUDIO_NODE_PROGRAM 1       // a program's playback streams (its name and its user)
@@ -77,6 +79,7 @@
 #define AUDIO_EDGE_DEFAULT 2u // the server's own wire (not in the file): taken off, it is cut
 #define AUDIO_EDGE_PLAYING 4u // Main to the output that plays: its level is the master volume's, not its own
 #define AUDIO_EDGE_LIVE 8u    // carrying sound now
+#define AUDIO_EDGE_FAR 16u    // the server's wire of a stream a machine takes of this one: its level is the route's, applied there (shown here), its mute here too
 #define AUDIO_EDGE_CUT 128u   // the plan's: a wire of the server's the person took off
 
 /*
@@ -573,6 +576,336 @@ AUDIO_GRAPH_API long audio_plan_mirrors(struct audio_plan *plan, const char *lis
         return made;
 }
 
+/*
+        ROUTES BETWEEN MACHINES
+
+        A machine M linked to this one is six rows of the graph here (remote.c): what this machine asks of M, remote.M.speakers
+        (pushed into), remote.M.mic and remote.M.sound (pulled from), and what M asks of this one while it runs, remote.M.plays,
+        remote.M.hears-mic and remote.M.hears-sound. Each is one end of a stream; M has the other end as the same kind heard the
+        other way (remote.A.mic at B is remote.B.hears-mic at A). A route is one stream's wiring, one state at both machines: on
+        or off, a level and a mute, and a version, kept in each machine's file as its own lines.
+
+        The asker's lines (the person's wires to or from its row) say whether the route is on, and its level and mute. The
+        giver's row is wired by the server (the far machine playing here into Main; Main and the default microphone into what
+        the far machine hears): its lines say off (that wire cut, and no other) and the level and mute, as a line over that wire.
+        A level is applied once, by the asker's wire: the giver's wire shows it and applies only its mute (AUDIO_EDGE_FAR).
+
+        A row that moved here is said with a version past its last and past the wall clock's microseconds, so a change made
+        while the two machines were apart is newer than what they agreed; the far side takes a row only when it is newer than
+        what it has (equal: the asker's stands). A whole state (a snapshot: the six rows) goes when the two meet, a row (a delta)
+        when it moves; on the wire a row is kind, heard, on, muted, the level (16 bits) and the version (64), little endian, after
+        a count. What was agreed is kept apart from the file (the ledger, a row a line), so a change made while the link was
+        down is seen as one when it comes back.
+*/
+#define AUDIO_ROUTE_ROWS 6    // (kind 1 speakers, 2 mic, 3 sound) by (heard 0, 1): row (kind - 1) * 2 + heard
+#define AUDIO_ROUTE_OFF 0
+#define AUDIO_ROUTE_ON 1
+#define AUDIO_ROUTE_FOLLOW 2  // the giver's: it says off, never on
+#define AUDIO_ROUTE_BYTES 14  // a row on the wire
+
+struct audio_route
+{
+        unsigned long long version;
+        unsigned short level;
+        unsigned char on, muted;
+};
+
+// One machine's routes with this one: what was last agreed (or said) of each row, and the rows that moved here and are not told yet.
+struct audio_route_peer
+{
+        char machine[32];
+        struct audio_route said[AUDIO_ROUTE_ROWS];
+        unsigned char tell;
+};
+
+#ifdef COLD_RODATA
+#define AUDIO_GRAPH_COLD COLD_RODATA // lib.c's: past the hot set (spark.ld)
+#else
+#define AUDIO_GRAPH_COLD // a build with no library (a hosted check): where it is put does not matter
+#endif
+
+AUDIO_GRAPH_API const char *audio_route_word(int kind, int heard)
+{
+        // Read when a route is looked at, never by a start.
+        AUDIO_GRAPH_COLD static const char words[2][4][12] = {{"", "speakers", "mic", "sound"}, {"", "plays", "hears-mic", "hears-sound"}};
+
+        return kind >= 1 && kind <= 3 && (heard == 0 || heard == 1) ? words[heard][kind] : "";
+}
+
+// Whether a row is an in of the graph (pushed into): this machine's ask of the far speakers; the far machine's asks of this one's sound.
+AUDIO_GRAPH_API int audio_route_into(int kind, int heard)
+{
+        return (kind == 1) == !heard;
+}
+
+// A row's key: remote:remote.MACHINE.WORD.
+AUDIO_GRAPH_API long audio_route_key(char *key, long room, const char *machine, int kind, int heard)
+{
+        char name[AUDIO_GRAPH_KEY];
+        const char *parts[4] = {"remote.", machine, ".", audio_route_word(kind, heard)};
+        long n = 0;
+
+        for (int p = 0; p < 4; p++)
+                for (const char *at = parts[p]; *at && n < (long)sizeof(name) - 1; at++)
+                        name[n++] = *at;
+        name[n] = 0;
+        return audio_node_key(key, room, AUDIO_NODE_REMOTE_SOURCE, name);
+}
+
+// The server's own wire of a giver's row: its other end (Main, or the default microphone), the key it is said by.
+AUDIO_GRAPH_API const char *audio_route_end(int kind)
+{
+        return kind == 2 ? AUDIO_GRAPH_DEFAULT_CAPTURE : "combiner:" AUDIO_GRAPH_MAIN;
+}
+
+// A row's state in the plan: the last line of it says the level and the mute (the build takes the last line of a pair).
+AUDIO_GRAPH_API struct audio_route audio_route_of(const struct audio_plan *plan, const char *machine, int kind, int heard)
+{
+        char key[AUDIO_GRAPH_KEY];
+        struct audio_route r = {0, 100, AUDIO_ROUTE_OFF, 0};
+        int wires = 0, cut = 0;
+
+        audio_route_key(key, sizeof(key), machine, kind, heard);
+        for (long w = 0; w < plan->wires; w++)
+                if (audio_graph_same(plan->from[w], key) || audio_graph_same(plan->to[w], key))
+                {
+                        if (plan->flags[w] & AUDIO_EDGE_CUT)
+                                cut = 1;
+                        else
+                                wires = 1, r.level = plan->level[w], r.muted = (plan->flags[w] & AUDIO_EDGE_MUTED) != 0;
+                }
+        r.on = heard ? (cut && !wires ? AUDIO_ROUTE_OFF : AUDIO_ROUTE_FOLLOW) : wires ? AUDIO_ROUTE_ON : AUDIO_ROUTE_OFF;
+        return r;
+}
+
+// Whether a row here moved from what was said: the giver's follow is not a change of on, and the level and mute of a route that is off say nothing.
+AUDIO_GRAPH_API int audio_route_moved(const struct audio_route *now, const struct audio_route *said)
+{
+        unsigned char on = now->on == AUDIO_ROUTE_FOLLOW ? said->on : now->on;
+
+        if (on != said->on)
+                return 1;
+        return on != AUDIO_ROUTE_OFF && (now->level != said->level || now->muted != said->muted);
+}
+
+/*
+        The far side's state of a row put in the plan (machine's row, kind and heard as they are here): off takes every line of it;
+        the asker's on takes the giver's cut away; the level and mute go on every wire of it, and on the giver's server wire as a line
+        over it where there is none (none where it is at a whole and not muted). The asker's wire is never made here: only its person
+        makes a route. 1 when the plan changed.
+*/
+AUDIO_GRAPH_API int audio_route_apply(struct audio_plan *plan, const char *machine, int kind, int heard, const struct audio_route *far)
+{
+        char key[AUDIO_GRAPH_KEY];
+        const char *server_end = audio_route_end(kind);
+        int moved = 0, wires = 0, into = audio_route_into(kind, heard), whole = far->level == 100 && !far->muted;
+        unsigned char flags = far->muted ? AUDIO_EDGE_MUTED : 0;
+
+        audio_route_key(key, sizeof(key), machine, kind, heard);
+        for (long w = plan->wires - 1; w >= 0; w--)
+        {
+                int ours = audio_graph_same(plan->from[w], key) || audio_graph_same(plan->to[w], key);
+                int over = heard && audio_graph_same(into ? plan->from[w] : plan->to[w], server_end); // a line over the giver's server wire
+
+                if (!ours)
+                        continue;
+                if (far->on == AUDIO_ROUTE_OFF || ((plan->flags[w] & AUDIO_EDGE_CUT) && far->on == AUDIO_ROUTE_ON) ||
+                    (over && whole && !(plan->flags[w] & AUDIO_EDGE_CUT)))
+                {
+                        audio_plan_drop(plan, w);
+                        moved = 1;
+                        continue;
+                }
+                if (plan->flags[w] & AUDIO_EDGE_CUT)
+                        continue;
+                wires++;
+                if (plan->level[w] != far->level || plan->flags[w] != flags)
+                        plan->level[w] = far->level, plan->flags[w] = flags, moved = 1;
+        }
+        if (heard && far->on != AUDIO_ROUTE_OFF && !wires && !whole &&
+            audio_plan_set(plan, into ? server_end : key, into ? key : server_end, far->level, flags) >= 0)
+                moved = 1;
+        return moved;
+}
+
+/*
+        The plan looked at for one machine: each row that moved from what was said is said again, its version past its last and the
+        clock (the wall clock's microseconds), and marked to be told. Answers the rows marked.
+*/
+AUDIO_GRAPH_API int audio_route_look(const struct audio_plan *plan, struct audio_route_peer *peer, unsigned long long clock)
+{
+        int marked = 0;
+
+        for (int r = 0; r < AUDIO_ROUTE_ROWS; r++)
+        {
+                struct audio_route now = audio_route_of(plan, peer->machine, r / 2 + 1, r % 2), *said = peer->said + r;
+
+                if (!audio_route_moved(&now, said))
+                        continue;
+                said->on = now.on == AUDIO_ROUTE_FOLLOW ? said->on : now.on;
+                said->level = now.level, said->muted = now.muted;
+                said->version = clock > said->version ? clock : said->version + 1;
+                peer->tell |= (unsigned char)(1u << r);
+                marked++;
+        }
+        return marked;
+}
+
+// The rows to tell as the wire has them (a count, then a row each): all six (a snapshot) or the marked. The bytes, or 0 with no room.
+AUDIO_GRAPH_API long audio_route_pack(const struct audio_route_peer *peer, int all, unsigned char *out, long room)
+{
+        long n = 1;
+
+        if (room < 1 + AUDIO_ROUTE_ROWS * AUDIO_ROUTE_BYTES)
+                return 0;
+        out[0] = 0;
+        for (int r = 0; r < AUDIO_ROUTE_ROWS; r++)
+                if (all || (peer->tell & (1u << r)))
+                {
+                        const struct audio_route *s = peer->said + r;
+                        unsigned char *p = out + n;
+
+                        p[0] = (unsigned char)(r / 2 + 1), p[1] = (unsigned char)(r % 2);
+                        p[2] = r % 2 && s->on != AUDIO_ROUTE_OFF ? AUDIO_ROUTE_FOLLOW : s->on;
+                        p[3] = s->muted, p[4] = (unsigned char)s->level, p[5] = (unsigned char)(s->level >> 8);
+                        for (int b = 0; b < 8; b++)
+                                p[6 + b] = (unsigned char)(s->version >> (8 * b));
+                        n += AUDIO_ROUTE_BYTES, out[0]++;
+                }
+        return n;
+}
+
+/*
+        The far machine's rows, judged whole first (a count of one to six, the length the count's, every field in its range, on said
+        only by an asker and follow only by a giver, a version under 2^63, so one past it here never wraps), else refused whole (-1). Each row is this side's row heard the other way, taken
+        when it is newer than what was said here (equal: the asker's stands), put in the plan and said. Answers the rows taken, and
+        sets *moved when the plan changed.
+*/
+AUDIO_GRAPH_API long audio_route_take(struct audio_plan *plan, struct audio_route_peer *peer, const unsigned char *in, long length, int *moved)
+{
+        long taken = 0;
+        int count = length > 0 ? in[0] : 0;
+
+        if (count < 1 || count > AUDIO_ROUTE_ROWS || length != 1 + (long)count * AUDIO_ROUTE_BYTES)
+                return -1;
+        for (int k = 0; k < count; k++)
+        {
+                const unsigned char *p = in + 1 + k * AUDIO_ROUTE_BYTES;
+                unsigned int level = p[4] | (unsigned int)p[5] << 8;
+
+                if (p[0] < 1 || p[0] > 3 || p[1] > 1 || p[3] > 1 || level > AUDIO_GRAPH_LEVEL_MOST || (p[13] & 0x80) ||
+                    p[2] != (p[1] ? (p[2] == AUDIO_ROUTE_OFF ? AUDIO_ROUTE_OFF : AUDIO_ROUTE_FOLLOW) : (p[2] == AUDIO_ROUTE_ON ? AUDIO_ROUTE_ON : AUDIO_ROUTE_OFF)))
+                        return -1;
+        }
+        for (int k = 0; k < count; k++)
+        {
+                const unsigned char *p = in + 1 + k * AUDIO_ROUTE_BYTES;
+                int kind = p[0], heard = !p[1], r = (kind - 1) * 2 + heard;
+                struct audio_route far = {0, (unsigned short)(p[4] | p[5] << 8), p[2], p[3]}, *said = peer->said + r;
+
+                for (int b = 0; b < 8; b++)
+                        far.version |= (unsigned long long)p[6 + b] << (8 * b);
+                // Older, or as old and the asker's own (or the same as here): nothing to take.
+                if (far.version < said->version ||
+                    (far.version == said->version &&
+                     (!heard || (far.on == said->on && (far.on == AUDIO_ROUTE_OFF || (far.level == said->level && far.muted == said->muted))))))
+                        continue;
+                if (audio_route_apply(plan, peer->machine, kind, heard, &far))
+                        *moved = 1;
+                said->on = far.on == AUDIO_ROUTE_FOLLOW ? audio_route_of(plan, peer->machine, kind, heard).on : far.on;
+                said->level = far.level, said->muted = far.muted, said->version = far.version;
+                peer->tell &= (unsigned char)~(1u << r);
+                taken++;
+        }
+        return taken;
+}
+
+/*
+        The ledger: what was agreed with each machine, a row a line (machine, word, on, muted, level, version, apart by a tab), which
+        the link keeps beside the graph's file. Format: the bytes (more than room when it does not fit). Read: the rows of one machine
+        said as the ledger has them; a line it does not know is passed over.
+*/
+AUDIO_GRAPH_API long audio_route_ledger(const struct audio_route_peer *peers, long count, char *text, long room)
+{
+        long n = 0;
+
+#define AUDIO_ROUTE_PUT(c)                                                                                                               \
+        do                                                                                                                               \
+        {                                                                                                                                \
+                if (n < room)                                                                                                            \
+                        text[n] = (c);                                                                                                   \
+                n++;                                                                                                                     \
+        } while (0)
+        for (long m = 0; m < count; m++)
+                for (int r = 0; peers[m].machine[0] && r < AUDIO_ROUTE_ROWS; r++)
+                {
+                        const struct audio_route *s = peers[m].said + r;
+                        unsigned long long fields[4] = {s->on, s->muted, s->level, s->version};
+
+                        if (!s->version)
+                                continue;
+                        for (const char *at = peers[m].machine; *at; at++)
+                                AUDIO_ROUTE_PUT(*at);
+                        AUDIO_ROUTE_PUT('\t');
+                        for (const char *at = audio_route_word(r / 2 + 1, r % 2); *at; at++)
+                                AUDIO_ROUTE_PUT(*at);
+                        for (int f = 0; f < 4; f++)
+                        {
+                                char digits[24];
+                                int d = 0;
+
+                                do
+                                        digits[d++] = (char)('0' + fields[f] % 10);
+                                while ((fields[f] /= 10) > 0);
+                                AUDIO_ROUTE_PUT('\t');
+                                while (d-- > 0)
+                                        AUDIO_ROUTE_PUT(digits[d]); // the count moved apart: the macro takes its byte only when there is room
+                        }
+                        AUDIO_ROUTE_PUT('\n');
+                }
+#undef AUDIO_ROUTE_PUT
+        if (n < room)
+                text[n] = 0;
+        return n;
+}
+
+AUDIO_GRAPH_API void audio_route_ledger_read(struct audio_route_peer *peer, const char *text, long length)
+{
+        const char *at = text, *limit = text + (length > 0 ? length : 0);
+
+        while (at < limit)
+        {
+                const char *stop = at;
+                char machine[32], word[16], field[24];
+                unsigned long long value[4] = {0, 0, 0, 0};
+                int r = -1, fields = 0;
+
+                while (stop < limit && *stop != '\n')
+                        stop++;
+                word[0] = 0;
+                at = audio_graph_field(machine, sizeof(machine), at, stop);
+                if (at < stop)
+                        at = audio_graph_field(word, sizeof(word), at + 1, stop);
+                for (; fields < 4 && at < stop; fields++)
+                {
+                        at = audio_graph_field(field, sizeof(field), at + 1, stop);
+                        for (const char *d = field; *d >= '0' && *d <= '9' && value[fields] < 922337203685477580ull; d++) // under 2^63
+                                value[fields] = value[fields] * 10 + (unsigned long long)(*d - '0');
+                }
+                for (int k = 0; k < AUDIO_ROUTE_ROWS && fields == 4 && at == stop; k++)
+                        if (audio_graph_same(word, audio_route_word(k / 2 + 1, k % 2)))
+                                r = k;
+                if (r >= 0 && audio_graph_same(machine, peer->machine) && value[0] <= AUDIO_ROUTE_ON && value[1] <= 1 && value[2] <= AUDIO_GRAPH_LEVEL_MOST &&
+                    value[3] < 1ull << 63)
+                {
+                        struct audio_route *s = peer->said + r;
+
+                        s->on = (unsigned char)value[0], s->muted = (unsigned char)value[1], s->level = (unsigned short)value[2], s->version = value[3];
+                }
+                at = stop < limit ? stop + 1 : stop;
+        }
+}
+
 #endif // AUDIO_GRAPH_INCLUDED
 
 /*
@@ -718,11 +1051,14 @@ AUDIO_GRAPH_API int audio_graph_wire(struct audio_graph *g, long from, long to, 
         }
         else
                 // An edge made again keeps whether it is the server's own and whether it goes to the output that plays: the person's line over
-                // a wire of the server's sets its level or mutes it, and taken off it is still cut, its knob still the master volume's.
-                kept = g->eflags[e] & (AUDIO_EDGE_DEFAULT | AUDIO_EDGE_PLAYING);
+                // a wire of the server's sets its level or mutes it, and taken off it is still cut, its knob still the master volume's. A far
+                // machine's stream's wire stays one whose level is applied there.
+                kept = g->eflags[e] & (AUDIO_EDGE_DEFAULT | AUDIO_EDGE_PLAYING | AUDIO_EDGE_FAR);
         g->level[e] = (unsigned short)(level < 0 ? 0 : level > AUDIO_GRAPH_LEVEL_MOST ? AUDIO_GRAPH_LEVEL_MOST : level);
         g->eflags[e] = (unsigned char)((flags & ~AUDIO_EDGE_CUT) | kept);
-        g->target[e] = (flags & AUDIO_EDGE_MUTED) ? 0.0f : g->level[e] == 100 ? 1.0f : audio_volume_gain((unsigned long)g->level[e] * AUDIO_VOLUME_NORM / 100);
+        g->target[e] = (flags & AUDIO_EDGE_MUTED) ? 0.0f
+                       : g->level[e] == 100 || (g->eflags[e] & AUDIO_EDGE_FAR) ? 1.0f
+                                                                               : audio_volume_gain((unsigned long)g->level[e] * AUDIO_VOLUME_NORM / 100);
         return 1;
 }
 

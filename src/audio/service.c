@@ -238,7 +238,7 @@ static struct
         struct audio_graph graph;
         int graph_dirty, graph_read, graph_absorbed;
         int graph_keeps;                // something is wired that plays with no stream of the engine's (a microphone, a machine): the output is kept
-        long node_main, node_clock, node_loopback;
+        long node_main, node_clock, node_loopback, node_capture; // node_capture: the default microphone's (capture:default)
         long *stream_node;
         long stream_node_room;
         unsigned long long *stream_id; // and what that node is, which a stream fading out (no program any more) is still found by
@@ -2888,6 +2888,10 @@ static void audio_remote_wired(long dev, int wired)
 {
         (void)dev, (void)wired;
 }
+
+static void audio_remote_graph_moved(void)
+{
+}
 #endif
 
 /* ---- the sound graph ---- */
@@ -2937,11 +2941,13 @@ static int audio_stream_program(const struct pulse_stream *s, char *key, long ke
         return 1;
 }
 
-// A node of the graph a key names: output:default is the output that plays.
+// A node of the graph a key names: output:default is the output that plays, capture:default the default microphone.
 static long audio_graph_key_node(const char *key)
 {
         if (audio_text_equal(key, AUDIO_GRAPH_DEFAULT_OUTPUT))
                 return audio_service.node_clock;
+        if (audio_text_equal(key, AUDIO_GRAPH_DEFAULT_CAPTURE))
+                return audio_service.node_capture;
         return audio_graph_named(&audio_service.graph, key);
 }
 
@@ -3170,7 +3176,7 @@ static void audio_graph_build(void)
         audio_service.streams_seen = p->streams_freed;
         g->grow = audio_graph_memory;
         audio_graph_begin(g);
-        audio_service.node_clock = audio_service.node_loopback = -1;
+        audio_service.node_clock = audio_service.node_loopback = audio_service.node_capture = -1;
         main = audio_service.node_main = audio_graph_add(g, AUDIO_NODE_COMBINER, AUDIO_GRAPH_MAIN, AUDIO_GRAPH_MAIN);
         for (long c = 0; c < audio_service.plan.combiners; c++)
         {
@@ -3221,7 +3227,7 @@ static void audio_graph_build(void)
                                 continue;
                         g->slot[k] = j;
                         if (audio_service.input[j].slot == p->default_source)
-                                capture_default = k;
+                                capture_default = audio_service.node_capture = k;
                 }
         // The outputs (a node's slot is its place in the list of devices), the one that plays marked, and the loopback microphone.
         for (long d = 0; d < audio_service.device_count; d++)
@@ -3260,15 +3266,16 @@ static void audio_graph_build(void)
                         audio_graph_wire(g, k, main, 100, AUDIO_EDGE_DEFAULT);
         if (audio_service.node_clock >= 0)
                 audio_graph_wire(g, main, audio_service.node_clock, 100, AUDIO_EDGE_DEFAULT | AUDIO_EDGE_PLAYING);
+        // (Their levels are the routes', applied at the machine that asked: AUDIO_EDGE_FAR, graph.c's routes.)
         for (long k = 0; k < g->nodes; k++)
                 if (g->flags[k] & AUDIO_NODE_HEARD)
                 {
                         if (g->kind[k] == AUDIO_NODE_REMOTE_SOURCE)
-                                audio_graph_wire(g, k, main, 100, AUDIO_EDGE_DEFAULT);
+                                audio_graph_wire(g, k, main, 100, AUDIO_EDGE_DEFAULT | AUDIO_EDGE_FAR);
                         else if (g->flags[k] & AUDIO_NODE_MONITOR)
-                                audio_graph_wire(g, main, k, 100, AUDIO_EDGE_DEFAULT);
+                                audio_graph_wire(g, main, k, 100, AUDIO_EDGE_DEFAULT | AUDIO_EDGE_FAR);
                         else
-                                audio_graph_wire(g, capture_default, k, 100, AUDIO_EDGE_DEFAULT);
+                                audio_graph_wire(g, capture_default, k, 100, AUDIO_EDGE_DEFAULT | AUDIO_EDGE_FAR);
                 }
         // The person's: a cut takes a wire of the server's off, a wire is made (or its level and mute set).
         for (long w = 0; w < audio_service.plan.wires; w++)
@@ -3457,6 +3464,7 @@ static void audio_graph_read(int first)
                 audio_say_text("no memory for all of the sound graph's file; what fitted is used", "");
         audio_service.graph_read = 1;
         audio_service.graph_dirty = 1;
+        audio_remote_graph_moved(); // the link keeps the routes across machines the same at both ends (graph.c)
 }
 
 /* ---- a tone, to hear ---- */

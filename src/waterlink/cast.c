@@ -42,6 +42,17 @@
                 'N' kind, line               the giver's no, and the line that grants it, run on the giver
                 'E' kind                     the giver ended it (the grant went, or its sound server)
                 'P' asked (64 bits)          the clock asked, as the pad's is; 'Q' asked, told: the answer
+                'S' rows                     the routes' whole state with the far machine, when a session comes up
+                'D' rows                     the routes' rows that moved here (graph.c's routes: count, then
+                                             kind, heard, on, muted, level, version a row)
+
+        THE ROUTES
+
+        The wires across machines are kept the same at both ends: each machine's file of the sound graph
+        (/root/audio.graph) is its truth, and the listener reads it when the sound server says it moved ('G' on the
+        server's socket), says the rows that moved to the machine they are of, and writes what the far machine said
+        into it when it is newer (graph.c's routes say how). What was agreed with each machine is kept in
+        /root/audio.routes, so a change made while the link was down is newer when it comes back.
 
         WHAT IS TRUSTED
 
@@ -132,9 +143,12 @@ struct link_cast
         link_cast_stream ask[LINK_CAST_KINDS];   // streams this side asked of the far one
         link_cast_stream give[LINK_CAST_KINDS];  // streams the far side asked of this one
         p8 stopped; // kinds the person stopped (the share app's Stop): the far side's asks of them refused while this session lasts
+        p8 routes_said; // the routes' whole state (graph.c's) was said on this session
 };
 
 #if !defined(MACOS)
+
+#include "../audio/graph.c" // the plan of the sound graph's file, and the routes (what the link keeps the same at both ends)
 
 static struct
 {
@@ -491,6 +505,253 @@ static fn link_cast_allow_line(struct link_cast address_to c, p8 kind, p8 addres
         string_append_bounded((string_address)line, link_cast_grant_words[kind], room);
 }
 
+/* ---- the routes: the sound graph's wires across machines, the same at both ends ---- */
+
+// The sound graph's file (graph.c's AUDIO_GRAPH_PATH), and what was agreed with each machine (graph.c's ledger): no start reads them.
+COLD_RODATA static const p8 link_cast_graph_path[] = "/root/audio.graph";
+COLD_RODATA static const p8 link_cast_ledger_path[] = "/root/audio.routes";
+#define LINK_CAST_GRAPH ((string_address)link_cast_graph_path)
+#define LINK_CAST_LEDGER ((string_address)link_cast_ledger_path)
+
+static struct
+{
+        struct audio_route_peer peer[LINK_PEERS_MAX];
+        p8 read;       // the ledger was read
+        p8 look;       // the file is to be read now (the server said it moved)
+        p64 looked;    // the last look at the file's facts
+        p64 seen[3];   // and they were: its size, inode and time
+} link_cast_routes = {.look = true};
+
+static address_any link_cast_plan_memory(address_any context, address_any old, long old_bytes, long bytes)
+{
+        bipolar got;
+
+        (void)context;
+        if (old && old_bytes > 0)
+                (void)system_call_2(syscall(munmap), (positive)old, (positive)old_bytes);
+        if (bytes <= 0)
+                return null;
+        got = system_call_6(syscall(mmap), 0, (positive)bytes, FILE_PROTECT_READ | FILE_PROTECT_WRITE, FILE_MAP_PRIVATE | FILE_MAP_ANONYMOUS,
+                            (positive)(bipolar)-1, 0);
+        return got < 0 && got > -4096 ? null : (address_any)got;
+}
+
+// A file of root's whole, in memory of the plan's kind (*bytes, *length; give back *length + 1): no file is none. False when it could not be read.
+static p8 link_cast_slurp(string_address path, p8 address_to address_to bytes, positive address_to length, p64 address_to seen)
+{
+        file_facts facts;
+        bipolar fd = system_open_at(AT_FDCWD, path, FILE_READ | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK), got;
+        positive have = 0;
+
+        *bytes = null, *length = 0;
+        if (fd < 0)
+                return fd == -ENOENT;
+        if (system_stat_at(fd, "", 0x1000, 0x7ff, address_of facts) < 0 || // AT_EMPTY_PATH, the basic facts
+            !(*bytes = link_cast_plan_memory(null, null, 0, (long)facts.size + 1)))
+        {
+                system_close(fd);
+                return false;
+        }
+        while (have < facts.size && (got = system_read_once(fd, *bytes + have, facts.size - have)) > 0)
+                have += (positive)got;
+        system_close(fd);
+        if (seen)
+                seen[0] = facts.size, seen[1] = facts.inode, seen[2] = (p64)facts.modified.seconds * 1000000000ull + facts.modified.nanoseconds;
+        *length = have;
+        return true;
+}
+
+// The graph's file as a plan: false when it could not be read (none is an empty plan).
+static p8 link_cast_graph_read(struct audio_plan address_to plan)
+{
+        p8 address_to text;
+        positive length;
+
+        if (!link_cast_slurp(LINK_CAST_GRAPH, address_of text, address_of length, link_cast_routes.seen))
+                return false;
+        if (text)
+        {
+                long taken = audio_plan_parse(plan, (const char address_to)text, (long)length);
+
+                link_cast_plan_memory(null, text, (long)length + 1, 0);
+                return taken >= 0;
+        }
+        audio_plan_clear(plan);
+        return true;
+}
+
+// The plan written over the graph's file, whole or not at all (the server reads it when it moves).
+static p8 link_cast_graph_write(const struct audio_plan address_to plan)
+{
+        long need = audio_plan_format(plan, null, 0);
+        p8 address_to text = link_cast_plan_memory(null, null, 0, need + 1);
+        p8 done;
+
+        if (!text)
+                return false;
+        audio_plan_format(plan, (char address_to)text, need + 1);
+        done = file_publish_bytes(LINK_CAST_GRAPH, text, (positive)need, 0644, false) >= 0;
+        link_cast_plan_memory(null, text, need + 1, 0);
+        return done;
+}
+
+// A machine's routes, found or made (a machine of the peers file has one: there is room for every peer).
+static struct audio_route_peer address_to link_cast_routes_for(string_address machine)
+{
+        struct audio_route_peer address_to free = null;
+
+        for (positive at = 0; at < LINK_PEERS_MAX; at++)
+        {
+                struct audio_route_peer address_to rp = link_cast_routes.peer + at;
+
+                if (rp->machine[0] && string_equals((string_address)rp->machine, machine))
+                        return rp;
+                if (!rp->machine[0] && !free)
+                        free = rp;
+        }
+        if (free)
+        {
+                memory_zero(free, sizeof(address_to free));
+                string_copy_bounded((string_address)free->machine, machine, sizeof free->machine);
+                for (positive r = 0; r < AUDIO_ROUTE_ROWS; r++)
+                        free->said[r].level = 100;
+        }
+        return free;
+}
+
+// The ledger, read once: every machine of the peers file takes what was agreed with it.
+static fn link_cast_ledger_read(void)
+{
+        link_peers peers;
+        p8 address_to text;
+        positive length;
+
+        if (link_cast_routes.read)
+                return;
+        link_cast_routes.read = true;
+        if (!link_cast_slurp(LINK_CAST_LEDGER, address_of text, address_of length, null) || !text)
+                return;
+        link_peers_load(address_of peers);
+        for (positive at = 0; at < peers.count; at++)
+        {
+                struct audio_route_peer address_to rp = link_cast_routes_for((string_address)peers.peer[at].name);
+
+                if (rp)
+                        audio_route_ledger_read(rp, (const char address_to)text, (long)length);
+        }
+        link_cast_plan_memory(null, text, (long)length + 1, 0);
+}
+
+static fn link_cast_ledger_write(void)
+{
+        long need = audio_route_ledger(link_cast_routes.peer, LINK_PEERS_MAX, null, 0);
+        p8 address_to text = link_cast_plan_memory(null, null, 0, need + 1);
+
+        if (!text)
+                return;
+        audio_route_ledger(link_cast_routes.peer, LINK_PEERS_MAX, (char address_to)text, need + 1);
+        (void)file_publish_bytes(LINK_CAST_LEDGER, text, (positive)need, 0600, false);
+        link_cast_plan_memory(null, text, need + 1, 0);
+}
+
+static struct link_session address_to link_cast_session_of(p8 address_to key);
+
+// A machine's routes told on the session its channels ride: the whole state ('S'), or the rows that moved ('D'). Untold, they wait for the snapshot.
+static fn link_cast_routes_tell(struct link_session address_to s, struct audio_route_peer address_to rp, p8 all)
+{
+        p8 rows[1 + AUDIO_ROUTE_ROWS * AUDIO_ROUTE_BYTES];
+        positive n = (positive)audio_route_pack(rp, all, rows, sizeof rows);
+
+        if (!s || !s->cast || n < 1 + AUDIO_ROUTE_BYTES)
+                return;
+        link_self.now = link_now();
+        if (link_post(s, LINK_KEY_CAST_CONTROL, WATERLINK_FRAME_DURABLE, all ? 'S' : 'D', rows, n))
+                rp->tell = 0;
+}
+
+static p64 link_cast_clock(void)
+{
+        return (p64)system_clock_ns(0) / 1000; // CLOCK_REALTIME, microseconds: a version is newer than the one agreed before it
+}
+
+/*
+        The graph's file looked at (now, or when its facts moved since the last look): every machine of the peers file has each row
+        that moved said again and told it, and the ledger is written when anything was said. A machine gone from the peers file
+        has its routes let go.
+*/
+static fn link_cast_routes_look(p8 now)
+{
+        struct audio_plan plan = {.grow = link_cast_plan_memory};
+        link_peers peers;
+        p8 still[LINK_PEERS_MAX], moved = false;
+
+        link_cast_ledger_read();
+        if (!now && !link_cast_routes.look)
+        {
+                file_facts facts;
+                p64 seen[3] = {0, 0, 0};
+
+                if (system_stat_at(AT_FDCWD, LINK_CAST_GRAPH, 0x100, 0x7ff, address_of facts) == 0)
+                        seen[0] = facts.size, seen[1] = facts.inode, seen[2] = (p64)facts.modified.seconds * 1000000000ull + facts.modified.nanoseconds;
+                if (memory_compare(seen, link_cast_routes.seen, sizeof seen) == 0)
+                        return;
+        }
+        link_cast_routes.look = false;
+        if (!link_cast_graph_read(address_of plan))
+        {
+                audio_plan_free(address_of plan);
+                return;
+        }
+        memory_zero(still, sizeof still);
+        link_peers_load(address_of peers);
+        for (positive at = 0; at < peers.count; at++)
+        {
+                struct waterlink_peer address_to peer = peers.peer + at;
+                struct audio_route_peer address_to rp = peer->flags & WATERLINK_PEER_SHUT ? null : link_cast_routes_for((string_address)peer->name);
+
+                if (!rp)
+                        continue;
+                still[rp - link_cast_routes.peer] = true;
+                moved |= audio_route_look(address_of plan, rp, link_cast_clock()) > 0;
+                if (rp->tell)
+                        link_cast_routes_tell(link_cast_session_of(peer->key), rp, false);
+        }
+        for (positive at = 0; at < LINK_PEERS_MAX; at++)
+                if (link_cast_routes.peer[at].machine[0] && !still[at])
+                        link_cast_routes.peer[at].machine[0] = 0, moved = true;
+        audio_plan_free(address_of plan);
+        if (moved)
+                link_cast_ledger_write();
+}
+
+// A machine's rows, as it said them: each newer than what was agreed is written into the graph's file, and agreed.
+static fn link_cast_routes_take(struct waterlink_peer address_to peer, p8 address_to rows, positive length)
+{
+        struct audio_plan plan = {.grow = link_cast_plan_memory};
+        struct audio_route_peer address_to rp, was;
+        int moved = 0;
+        long taken;
+
+        link_cast_routes_look(false); // what moved here is said first: the far rows are judged against it
+        if (!(rp = link_cast_routes_for((string_address)peer->name)) || !link_cast_graph_read(address_of plan))
+        {
+                audio_plan_free(address_of plan);
+                return;
+        }
+        was = *rp;
+        taken = audio_route_take(address_of plan, rp, rows, (long)length, address_of moved);
+        if (taken > 0 && moved && !link_cast_graph_write(address_of plan))
+                *rp = was; // not written: nothing was agreed, and what this side has is said again
+        else if (taken > 0)
+        {
+                link_cast_ledger_write();
+                link_cast_routes.look = moved; // the file read again for its facts (nothing in it moved from what was said)
+                string_format(log, host_label "routes with %s: %p rows taken%s\n", peer->name, (positive)taken, moved ? ", the sound graph written" : "");
+                log_flush();
+        }
+        audio_plan_free(address_of plan);
+}
+
 // A stream that ends: its rings let go, and the server told (a heard row goes; a source of the far machine's is left to its 'R').
 static fn link_cast_end(struct link_session address_to s, p8 give, p8 kind, string_address machine)
 {
@@ -636,6 +897,11 @@ static fn link_cast_hear(struct link_session address_to s, p8 key, p8 address_to
                                 return;
                         c->offset = (b64)told - (b64)(asked + rtt / 2);
                         c->offset_rtt = rtt, c->offset_at = now;
+                }
+                else if ((type == 'S' || type == 'D') && length >= 2)
+                {
+                        if ((peer = link_cast_peer(address_of peers, s->peer)))
+                                link_cast_routes_take(peer, payload + 1, length - 1);
                 }
                 else if (known && length == 2 && (type == 'O' || type == 'C'))
                 {
@@ -870,6 +1136,12 @@ static fn link_cast_read(void)
                                 }
                         at += (c->length + 7) & ~(positive)7;
                 }
+                // The graph's file moved: the routes are looked at.
+                if (got == (bipolar)sizeof m && !extra && !(msg.flags & (0x20 | 0x8)) && m.op == 'G' && !count)
+                {
+                        link_cast_routes.look = true;
+                        continue;
+                }
                 if (got != (bipolar)sizeof m || extra || (msg.flags & (0x20 | 0x8)) || m.op != 'W' || m.kind < LINK_CAST_SPEAKERS ||
                     m.kind > LINK_CAST_SOUND || m.heard > 1 || m.on > 1 || !memory_first_of(m.machine, 0, sizeof m.machine) ||
                     count != (m.on && link_cast_sends(m.heard, m.kind) ? 2u : 0u))
@@ -976,6 +1248,12 @@ static fn link_cast_turn(p64 now)
                 link_cast_server.looked = now ? now : 1;
                 link_cast_rows();
         }
+        // The routes: at once when the server said the graph moved, else a look at the file's facts now and then.
+        if (link_cast_routes.look || !link_cast_routes.looked || link_age(now, link_cast_routes.looked) >= LINK_CAST_LOOK)
+        {
+                link_cast_routes.looked = now ? now : 1;
+                link_cast_routes_look(false);
+        }
 }
 
 static fn link_cast_watch(system_poll_descriptor address_to watch, p8 address_to address_to quiet, positive address_to count)
@@ -1010,6 +1288,16 @@ static fn link_cast_session_turn(struct link_session address_to s, p64 now)
                         memory_copy(said + 4, peer->name, named);
                         link_cast_post(s, 'G', said, 4 + named);
                         c->grants_said = grants;
+                }
+                // The routes' whole state, once a session: what moved while the two were apart is judged by its version at both ends.
+                if (peer && !c->routes_said)
+                {
+                        struct audio_route_peer address_to rp;
+
+                        link_cast_routes_look(false);
+                        if ((rp = link_cast_routes_for((string_address)peer->name)))
+                                link_cast_routes_tell(s, rp, true);
+                        c->routes_said = true;
                 }
                 for (p8 kind = LINK_CAST_SPEAKERS; kind <= LINK_CAST_SOUND; kind++)
                         if (c->give[kind].state != LINK_CAST_IDLE && !(grants & link_cast_bits[kind]))
