@@ -66,6 +66,10 @@ struct link_app {
 static p8 link_hear(address_any context, struct waterlink_frame address_to head,
                     p8 address_to payload);
 static struct link_app address_to link_app_new(struct link_session address_to s, p8 kind);
+static fn link_watch(system_poll_descriptor address_to watch, p8 address_to address_to quiet,
+                     positive address_to count, bipolar handle, p16 events, p8 address_to flag);
+struct link_sync;
+static p8 sync_watch_open(struct link_sync address_to y);
 
 static address_any link_app_map(positive bytes)
 {
@@ -898,7 +902,9 @@ struct link_sync {
         positive sending, sending_at; // the need and its wanted index being sent
         bipolar reading;              // the file being sent
         positive reading_need;
-        bipolar watch_fd;             // readable when DIR changed (FSEvents)
+        bipolar watch_fd;             // readable when DIR changed (FSEvents, inotify)
+        p8 watch_quiet;               // read to its end, and no wait has heard it since
+        p64 changed_at;               // the first change not yet synced, 0 for none
         address_any watcher;
 
         //      The far side's.
@@ -3007,9 +3013,16 @@ struct sync_walk_state {
         positive hashed; // files read this walk
 };
 
+#if !defined(MACOS)
+static fn sync_watch_folder(struct link_sync address_to y, bipolar folder);
+#endif
+
 static p8 sync_walk(struct sync_walk_state address_to w, bipolar folder, positive length, positive depth)
 {
         struct link_sync address_to y = w->y;
+#if !defined(MACOS)
+        sync_watch_folder(y, folder);
+#endif
         struct sync_grow names = {0};
         p8 good = depth < SYNC_DEPTH_MOST &&
                   sync_folder_names(folder, y->listing, sizeof y->listing, sync_folder_list_one, address_of names);
@@ -3907,8 +3920,6 @@ static p8 link_app_client_sync(struct link_session address_to s, string_address 
                 return host_refuse("link sync NAME DIR PATH [--exclude PATTERN]... [--watch] [--dry-run] [--full]\n"), false;
         if ((y->flags & SYNC_OPEN_DRY) && y->watch)
                 return host_refuse("--dry-run says what one sync would do; --watch keeps syncing: one or the other\n"), false;
-        if (y->watch || y->run)
-                return host_refuse("--watch and link NAME --sync are not in this build yet\n"), false;
         //      DIR as an absolute path: the cache is kept by it.
         if (dir[0] == '/')
                 string_copy_bounded((string_address)y->dir, dir, sizeof y->dir);
@@ -3972,6 +3983,9 @@ static p8 link_app_client_sync(struct link_session address_to s, string_address 
         sync_gear_make();
         if (!zstd_dictionary_load(push_dictionary, PUSH_DICTIONARY_SIZE))
                 return host_fail("the dictionary", -EIO), false;
+        //      Watched before the first walk, so what changes during it is a round of its own.
+        if (y->watch && !sync_watch_open(y))
+                return host_refuse("%s cannot be watched here\n", y->dir), false;
         request[0] = LINK_ASK_SYNC;
         memory_copy(request + 1, y->path, string_length((string_address)y->path));
         address_to request_length = 1 + string_length((string_address)y->path);
@@ -3979,21 +3993,206 @@ static p8 link_app_client_sync(struct link_session address_to s, string_address 
         return true;
 }
 
-//      A command after the sync, and the watch: not in this build yet.
+/*      `link NAME --sync DIR:PATH COMMAND`: once PATH is DIR's, COMMAND runs in
+        PATH in the same session, as `link NAME COMMAND` runs one, its output,
+        errors and status the session's from then on. It reads no input. The
+        run grant is asked of it as of any command. */
 static fn sync_far_run(struct link_session address_to s)
 {
-        sync_far_say_error(s, "a command after the sync is not built yet", null, 0);
+        struct link_sync address_to y = s->app->sync;
+        string_address words[] = {"sh", "-c", "cd -- \"$1\" || exit 126; eval \"$2\"", "link-sync",
+                                  (string_address)y->path, (string_address)y->command, null};
+
+        if (!(link_policy_load() & WATERLINK_MAY_RUN) || !(y->may & WATERLINK_MAY_RUN))
+        {
+                sync_far_say_error(s, "PATH is synced, and run is not granted to this machine there", null, 0);
+                return;
+        }
+        if (!link_start_command(s, words, 6))
+        {
+                sync_far_say_error(s, "PATH is synced, and the command could not be started there", null, 0);
+                return;
+        }
+        link_stream_close(s, s->writes);
+        y->stage = SYNC_RUNNING;
+        link_self.state_dirty = true;
 }
+
+/*
+        --watch: the session kept, and a round each time DIR changes. A change
+        is coalesced over SYNC_COALESCE, so a save that is many writes is one
+        round, and the far tree is current before a build asks for it.
+
+        On a Mac the changes are FSEvents', a stream on DIR delivered on a
+        dispatch queue of its own with SYNC_COALESCE as its latency; the
+        callback writes a byte to a pipe the client's wait watches, and does
+        nothing else, since it runs on a thread of libdispatch's. CoreServices
+        is opened at the first watch (dlopen), so the link is built as it
+        always was, with no framework named. On Linux they are inotify's, a
+        watch on each folder a walk opens, added again each round (a folder
+        already watched keeps its watch), and the coalescing is the client's
+        timer.
+*/
+#define SYNC_COALESCE 50000ull // microseconds
+
+#if defined(MACOS)
+extern void *dlopen(const char *path, int mode);
+extern void *dlsym(void *handle, const char *name);
+extern void *dispatch_queue_create(const char *label, void *attributes);
+
+typedef void (*sync_fsevents_seen)(const void *stream, void *info, unsigned long count, void *paths,
+                                   const unsigned int *flags, const unsigned long long *ids);
+
+struct sync_fsevents_context {
+        long version;
+        void *info;
+        void *retain, *release, *describe;
+};
+
+static void sync_fsevents_changed(const void *stream, void *info, unsigned long count, void *paths,
+                                  const unsigned int *flags, const unsigned long long *ids)
+{
+        p8 byte = 1;
+
+        (void)stream, (void)count, (void)paths, (void)flags, (void)ids;
+        (void)write((int)(long)info, &byte, 1);
+}
+
+static p8 sync_watch_open(struct link_sync address_to y)
+{
+        void *core = dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", 1);
+        void *found = core ? dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", 1) : null;
+        void *(*string_make)(void *, const char *, unsigned int) =
+                found ? (void *(*)(void *, const char *, unsigned int))dlsym(found, "CFStringCreateWithCString") : null;
+        void *(*array_make)(void *, const void **, long, const void *) =
+                found ? (void *(*)(void *, const void **, long, const void *))dlsym(found, "CFArrayCreate") : null;
+        const void *callbacks = found ? dlsym(found, "kCFTypeArrayCallBacks") : null;
+        void *(*stream_make)(void *, sync_fsevents_seen, struct sync_fsevents_context *, void *, unsigned long long,
+                             double, unsigned int) =
+                core ? (void *(*)(void *, sync_fsevents_seen, struct sync_fsevents_context *, void *, unsigned long long,
+                                  double, unsigned int))dlsym(core, "FSEventStreamCreate")
+                     : null;
+        void (*stream_queue)(void *, void *) = core ? (void (*)(void *, void *))dlsym(core, "FSEventStreamSetDispatchQueue") : null;
+        unsigned char (*stream_start)(void *) = core ? (unsigned char (*)(void *))dlsym(core, "FSEventStreamStart") : null;
+        struct sync_fsevents_context context = {0, null, null, null, null};
+        int ends[2];
+        void *folder, *paths, *stream;
+
+        if (!string_make || !array_make || !callbacks || !stream_make || !stream_queue || !stream_start ||
+            pipe(ends) != 0)
+                return false;
+        (void)fcntl(ends[0], F_SETFL, O_NONBLOCK);
+        (void)fcntl(ends[1], F_SETFL, O_NONBLOCK);
+        (void)fcntl(ends[0], F_SETFD, FD_CLOEXEC);
+        (void)fcntl(ends[1], F_SETFD, FD_CLOEXEC);
+        context.info = (void *)(long)ends[1];
+        folder = string_make(null, (const char *)y->dir, 0x08000100u); // kCFStringEncodingUTF8
+        paths = folder ? array_make(null, (const void **)&folder, 1, callbacks) : null;
+        //      Since now, with the file events, its latency the coalescing.
+        stream = paths ? stream_make(null, sync_fsevents_changed, &context, paths, ~0ull,
+                                     (double)SYNC_COALESCE / 1000000.0, 0x10u)
+                       : null;
+        if (!stream)
+        {
+                (void)close(ends[0]);
+                (void)close(ends[1]);
+                return false;
+        }
+        stream_queue(stream, dispatch_queue_create("waterlink.sync", null));
+        if (!stream_start(stream))
+                return false;
+        y->watch_fd = ends[0];
+        y->watcher = stream;
+        return true;
+}
+#else
+#define SYNC_IN_CHANGES (0x002u | 0x004u | 0x008u | 0x040u | 0x080u | 0x100u | 0x200u) // modify attrib close_write moved create delete
+
+static p8 sync_watch_open(struct link_sync address_to y)
+{
+        y->watch_fd = system_call_1(syscall(inotify_init1), O_NONBLOCK | O_CLOEXEC);
+        return y->watch_fd >= 0;
+}
+
+//      A folder the walk opened, watched by its descriptor's name.
+static fn sync_watch_folder(struct link_sync address_to y, bipolar folder)
+{
+        p8 path[32];
+        positive used = 14;
+
+        if (y->watch_fd < 0)
+                return;
+        memory_copy(path, "/proc/self/fd/", 14);
+        used += positive_into(path + used, (positive)folder);
+        path[used] = 0;
+        (void)system_call_3(syscall(inotify_add_watch), (positive)y->watch_fd, (positive)path, SYNC_IN_CHANGES);
+}
+#endif
 
 static fn sync_watch_start(struct link_session address_to s)
 {
-        (void)s;
+        struct link_sync address_to y = s->app->sync;
+
+        if (y->watch_fd >= 0)
+                return;
+        if (!sync_watch_open(y))
+        {
+                sync_client_failed(s, "DIR cannot be watched here");
+                s->app->done = true;
+                s->app->status = 1;
+        }
 }
 
+/*      Whether DIR changed and the change has settled: the pipe or the
+        inotify descriptor read to its end, and SYNC_COALESCE since the first
+        change of the run. */
 static p8 sync_watch_changed(struct link_session address_to s)
 {
-        (void)s;
+        struct link_sync address_to y = s->app->sync;
+        p8 drained[512];
+        p64 now = link_now();
+
+        if (y->watch_fd < 0)
+                return false;
+        while (!y->watch_quiet)
+        {
+                bipolar got = system_read_once(y->watch_fd, drained, sizeof drained);
+
+                if (got <= 0)
+                {
+                        y->watch_quiet = true;
+                        break;
+                }
+                if (!y->changed_at)
+                        y->changed_at = now;
+        }
+#if defined(MACOS)
+        //      FSEvents coalesced already.
+        if (y->changed_at)
+        {
+                y->changed_at = 0;
+                return true;
+        }
         return false;
+#else
+        if (y->changed_at && link_age(now, y->changed_at) >= SYNC_COALESCE)
+        {
+                y->changed_at = 0;
+                return true;
+        }
+        return false;
+#endif
+}
+
+//      What the client's wait watches for the watch: its descriptor while it watches.
+static fn link_app_watch(struct link_session address_to s, system_poll_descriptor address_to watch,
+                         p8 address_to address_to quiet, positive address_to count)
+{
+        struct link_sync address_to y = s->app->sync;
+
+        if (link_self.server || !y || y->watch_fd < 0)
+                return;
+        link_watch(watch, quiet, count, y->watch_fd, SYSTEM_POLL_READ, address_of y->watch_quiet);
 }
 
 // Either kind's -----------------------------------------------------------------
@@ -4135,6 +4334,15 @@ static p64 link_app_due(struct link_session address_to s, p64 due, p64 now)
                 //      The client before its first round, or the far side asking again for a lock.
                 if (!link_self.server && y->stage == SYNC_WAITING && s->answered)
                         return now;
+                if (!link_self.server && y->stage == SYNC_WATCHING && y->changed_at)
+                {
+                        p64 settled = y->changed_at + SYNC_COALESCE;
+
+                        if (settled <= now)
+                                return now;
+                        if (settled < due)
+                                due = settled;
+                }
                 if (link_self.server && y->stage == SYNC_OPENING && now + 10000 < due)
                         due = now + 10000;
         }
