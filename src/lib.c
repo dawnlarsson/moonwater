@@ -895,6 +895,15 @@
 #else
 #define HOT_RODATA __attribute__((section(".rodata.hot")))
 #endif
+//      And a large table no start reads, which spark.ld lays last in the text,
+//      past spark_hot_end: the rest of the read only data is ahead of it and
+//      counts against the first 2 MiB (SPARK_HOT_LIMIT), read or not. Not a
+//      .rodata.* name, which spark.ld's catch-all ahead of the hot end takes.
+#if defined(KERNEL_MODE) || defined(__APPLE__)
+#define COLD_RODATA
+#else
+#define COLD_RODATA __attribute__((section(".rodata_cold")))
+#endif
 #define INLINE __attribute__((always_inline))
 #define NO_FRAME __attribute__((noframe))
 #define KEEP __attribute__((used))
