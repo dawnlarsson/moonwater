@@ -187,12 +187,31 @@ struct wr_hold
         int row_root;     // its popup root: the row itself for a toplevel
         int keys_root;    // the popup root of the window the keys go to (compositor_wl_key_row), -1 none
         unsigned char visible, ui_over, override;
-        unsigned char freed; // the person's Super has the pointer (wr_freed)
+        unsigned char freed;  // the person's Super has the pointer (wr_freed)
+        unsigned char inside; // the pointer is in the window's picture, on its screen
 };
 
+/*
+        A hold is the window's and its screen's: only while the pointer is in its picture. The window that held the pointer was the
+        pointer's window for the clients wherever the pointer went (compositor_wl_pointer_row's shortcut for a locked row), so a pen, a
+        finger, a cursor hint or a button held across to the other screen left the lock on, and the pointer hidden over Steam there.
+*/
 static inline int wr_may_hold(const struct wr_hold *h)
 {
-        return h->row >= 0 && h->visible && !h->ui_over && !h->override && !h->freed && h->keys_root >= 0 && h->row_root == h->keys_root;
+        return h->row >= 0 && h->visible && h->inside && !h->ui_over && !h->override && !h->freed && h->keys_root >= 0 &&
+               h->row_root == h->keys_root;
+}
+
+/*
+        A client's hidden cursor is drawn only over the window with the keys (or a popup over it), and not while the person's Super has
+        freed the pointer. Over any other window, and so on any other screen, the pointer is drawn: a child's pointer state never reaches a
+        parent's window or another screen's. Xwayland is one client for every X window, and while Wine holds an X pointer grab the X
+        server shows the grab window's cursor over every X window the pointer is in: Skyrim's hidden cursor was asked for Steam's window on
+        the other screen, and the pointer disappeared there. Who asked for a cursor over an X window is not known; who has the keys is.
+*/
+static inline int wr_may_hide(int row_root, int keys_root, int freed)
+{
+        return !freed && keys_root >= 0 && row_root == keys_root;
 }
 
 /*

@@ -16,7 +16,11 @@
         or, built with -DWINDOW_RULES_LANDED=1, by the authority as it landed (f40ad1afe, f494815c0), with what was wrong in it:
             the routine settled the window's picture at every ask, taken or not (compositor_window_event, manage.c), a copy of a
             fullscreen game's whole frame at each of Wine's asks around a Scene step; the person's Super only opened the launcher
-            (compositor_logo_act, input.c), so a game's lock stayed with the launcher off and its hidden cursor stayed hidden
+            (compositor_logo_act, input.c), so a game's lock stayed with the launcher off and its hidden cursor stayed hidden;
+            the hold and the hidden cursor were not the window's and its screen's: a locked row stayed the pointer's window wherever
+            the pointer went (compositor_wl_pointer_row), and a client's hidden cursor was drawn over any window it was asked for
+
+        The screens are the windows' places: Steam "on the other screen" is a window the game does not cover, the pointer over it.
 
         The windows: row 0 a Proton game (an X window; opened either managed, or unmanaged: an override the shim marks a popup, a popup
         of Steam's or alone, which the X window manager promotes to a fullscreen toplevel when it covers the screen), row 1 Steam (an X
@@ -27,7 +31,7 @@
             I2 put away is not shown        the Space shown is never a Fullscreen Space whose window is put away; no put-away window has the keys
             I3 X told the truth             an X window's _NET_WM_STATE_FULLSCREEN is the compositor's fullscreen, once it has a picture
             I4 Wayland told the truth       an xdg_toplevel's configure says fullscreen exactly when the compositor has it fullscreen
-            I5 the pointer's holder         a held pointer (lock or confinement) is the one window the pointer is over, on the screen, with
+            I5 the pointer's holder         a held pointer (lock or confinement) is the one window the pointer is in, on the screen, with
                                             the keys (itself or a popup over the window that has them), nothing of the compositor's over it
             I6 one constraint active        at most one constraint is active, and it is the holder's
             I7 refused only by the person   an X window refused fullscreen on its own ask (left_fullscreen) was taken out by the person
@@ -39,6 +43,8 @@
                                             window no longer shown straight from its buffer); the steps settle what they change
             I12 Super shows the pointer     after the person's Super, till they press a window, press Super again or give the keys to a
                                             client's window or back (wr_free_event, the spec's own oracle), the pointer is drawn and held by none
+            I13 a hide is the window's      a client's hidden cursor is drawn only over the window with the keys (or a popup over it): never
+                                            over another window, another screen's Steam, whatever Xwayland asked for it
 
         Build and run (any C compiler with a C library; on the Mac, Homebrew's clang):
             cc -O1 -Wall -Wextra -fsanitize=address,undefined test/window_rules.c -o window_rules && ./window_rules [seconds] [seed]
@@ -87,6 +93,7 @@ struct world
         unsigned int ask_settles;        // pictures settled (a frame copied, the buffer let go of) by asks that changed nothing
         // The person's Super (input.c compositor_pointer_super) and the launcher it opens (a window of Canvas's: the keys on no client's)
         unsigned char launcher_on, launcher_up, hides[ROWS]; // the launcher's setting, the launcher up, a client's hidden cursor
+        unsigned char x_grab[ROWS]; // an X client's pointer grab (Wine's ClipCursor, SetCapture): the X server shows its window's cursor
         struct wr_free freed, want_free; // the compositor's (the authority's own), and the spec's (the oracle, in every build)
 };
 
@@ -302,7 +309,7 @@ static void close_row(struct world *w, int r)
 {
         if (!w->open[r])
                 return;
-        w->open[r] = w->shown[r] = w->minimized[r] = w->fullscreen[r] = w->left[r] = 0;
+        w->open[r] = w->shown[r] = w->minimized[r] = w->fullscreen[r] = w->left[r] = w->x_grab[r] = w->hides[r] = 0;
         exit_fullscreen(w, r, 1);
         w->space[r] = 0, w->con_live[r] = w->con_active[r] = 0, w->person_left[r] = 0;
         w->x_fs[r] = w->x_left[r] = w->x_hidden[r] = w->x_told[r] = 0, w->wl_fs[r] = w->wl_hidden[r] = 0;
@@ -598,7 +605,8 @@ static int pointer_row_of(const struct world *w)
 {
         if (ui_over(w))
                 return -1;
-        if (w->host_hold == 1 && w->host_hold_row >= 0 && visible(w, w->host_hold_row))
+        if (w->host_hold == 1 && w->host_hold_row >= 0 && visible(w, w->host_hold_row) &&
+            (WINDOW_RULES_BEFORE || WINDOW_RULES_LANDED || w->pointer_at == w->host_hold_row))
                 return w->host_hold_row;
         return visible(w, w->pointer_at) ? w->pointer_at : -1;
 }
@@ -628,7 +636,8 @@ static void wl_wake(struct world *w)
         if (!WINDOW_RULES_BEFORE)
         {
                 struct wr_hold h = {want, root_of(w, want), keys >= 0 ? root_of(w, keys) : -1, (unsigned char)visible(w, want),
-                                    (unsigned char)ui_over(w), (unsigned char)(keys >= 0 && w->overlay), (unsigned char)wr_freed(&w->freed)};
+                                    (unsigned char)ui_over(w), (unsigned char)(keys >= 0 && w->overlay), (unsigned char)wr_freed(&w->freed),
+                                    (unsigned char)(WINDOW_RULES_LANDED || (want >= 0 && w->pointer_at == want))};
                 int no = want >= 0 && !wr_may_hold(&h) ? want : unhold ? unhold_row : -1;
 
                 // compositor_wl_hold_judge: off the window let go of first, when the pointer leaves it, so its hold is not taken again.
@@ -642,9 +651,6 @@ static void wl_wake(struct world *w)
         for (int r = 0; r < ROWS; r++)
                 if ((w->taken_now >> r & 1) && !w->con_active[r])
                         w->flapped |= 1u << r;
-        // The pointer the hold keeps is where it was held.
-        if (w->host_hold == 1)
-                w->pointer_at = w->host_hold_row;
 }
 
 /*
@@ -654,15 +660,33 @@ static void wl_wake(struct world *w)
 */
 static int hide_honoured(const struct world *w, int r)
 {
-        (void)r;
-        return WINDOW_RULES_BEFORE || WINDOW_RULES_LANDED || !wr_freed(&w->freed);
+        int keys = keys_of(w);
+
+        return WINDOW_RULES_BEFORE || WINDOW_RULES_LANDED || wr_may_hide(root_of(w, r), keys >= 0 ? root_of(w, keys) : -1, wr_freed(&w->freed));
+}
+
+// What the client asked the cursor over a row to be: hidden by its own window, or, over an X window, by an X window holding a pointer grab
+// with its cursor hidden (the X server shows the grab window's cursor wherever the pointer is: Skyrim's, over Steam's window).
+static int asked_hidden(const struct world *w, int r)
+{
+        if (w->hides[r])
+                return 1;
+        for (int g = 0; w->kind[r] == KIND_X && g < ROWS; g++)
+                if (w->open[g] && w->kind[g] == KIND_X && w->x_grab[g] && w->hides[g])
+                        return 1;
+        return 0;
+}
+
+static int hide_drawn(const struct world *w)
+{
+        int over = w->pointer_row;
+
+        return over >= 0 && asked_hidden(w, over) && hide_honoured(w, over);
 }
 
 static int cursor_hidden(const struct world *w)
 {
-        int over = w->pointer_row;
-
-        return w->host_hold == 1 || (over >= 0 && w->hides[over] && hide_honoured(w, over));
+        return w->host_hold == 1 || hide_drawn(w);
 }
 
 // The turn's end: the X window manager's pass, the seat, the Wayland configures (compositor_wl_wake's flush).
@@ -687,13 +711,13 @@ enum
         EV_F11, EV_MINIMIZE, EV_TAB, EV_SCENE, EV_ALT_TAB, EV_MENU, EV_SCENES, EV_POINTER, EV_OVERLAY, EV_DRAG,
         EV_X_FULLSCREEN, EV_X_UNFULLSCREEN, EV_X_ICONIFY, EV_X_NORMAL, EV_X_ACTIVE, EV_X_PAGER, EV_X_PROMOTE,
         EV_WL_FULLSCREEN, EV_WL_UNFULLSCREEN, EV_LOCK, EV_CONFINE, EV_UNLOCK, EV_OPEN, EV_PICTURE, EV_CLOSE,
-        EV_SUPER, EV_PRESS, EV_ESCAPE, EV_HIDE, EV_LAUNCHER_SETTING, EV_KINDS
+        EV_SUPER, EV_PRESS, EV_ESCAPE, EV_HIDE, EV_LAUNCHER_SETTING, EV_PEN, EV_X_GRAB, EV_KINDS
 };
 static const char *const ev_name[EV_KINDS] = {
         "F11", "minimise", "tab", "Scene step", "Alt-Tab", "band menu", "Scenes overview", "pointer to", "Steam overlay", "drag",
         "X fullscreen", "X unfullscreen", "X iconify", "X normal", "X active", "X pager", "X promote",
         "WL fullscreen", "WL unfullscreen", "lock", "confine", "unlock", "open", "first picture", "close",
-        "Super", "press", "Escape", "cursor hidden", "launcher setting"};
+        "Super", "press", "Escape", "cursor hidden", "launcher setting", "pen to", "X pointer grab"};
 
 struct step { unsigned char ev, row, arg; };
 
@@ -845,6 +869,11 @@ static void apply(struct world *w, const struct step *s)
                         w->hides[r] ^= 1;
                 break;
         case EV_LAUNCHER_SETTING: w->launcher_on ^= 1, w->launcher_up = 0; break;
+        case EV_PEN: w->pointer_at = s->arg & 1 ? r : -1; break; // an absolute device: the pointer goes where it points, held or not
+        case EV_X_GRAB:
+                if (w->open[r] && w->kind[r] == KIND_X)
+                        w->x_grab[r] ^= 1;
+                break;
         default: break;
         }
         turn_end(w);
@@ -871,11 +900,11 @@ static void start(struct world *w)
 
 /* ---- the invariants ---- */
 
-enum { I1, I2, I3, I4, I5, I6, I7, I8, I9, I10, I11, I12, INVARIANTS };
+enum { I1, I2, I3, I4, I5, I6, I7, I8, I9, I10, I11, I12, I13, INVARIANTS };
 static const char *const inv_name[INVARIANTS] = {
         "I1 fullscreen owns its Space", "I2 put away is not shown", "I3 X told the truth", "I4 Wayland told the truth",
         "I5 the pointer's holder has the keys", "I6 one constraint active", "I7 refused only by the person",
-        "I8 never refused for good", "I9 the table is what happens", "I10 no hold flaps", "I11 an ask keeps the picture", "I12 Super shows the pointer"};
+        "I8 never refused for good", "I9 the table is what happens", "I10 no hold flaps", "I11 an ask keeps the picture", "I12 Super shows the pointer", "I13 a hide is the window's"};
 
 // The probe (I8): the person presses the game's tab, and the game asks to be fullscreen, as a restored Proton game does.
 static int stuck_for_good(const struct world *at)
@@ -919,7 +948,8 @@ static unsigned int broken(const struct world *w)
         {
                 int h = w->host_hold_row;
 
-                if (!visible(w, h) || w->focus < 0 || root_of(w, h) != root_of(w, w->focus) || ui_over(w) || w->overlay || w->pointer_row != h)
+                if (!visible(w, h) || w->focus < 0 || root_of(w, h) != root_of(w, w->focus) || ui_over(w) || w->overlay || w->pointer_row != h ||
+                    w->pointer_at != h)
                         bad |= 1u << I5;
         }
         if (stuck_for_good(w))
@@ -932,6 +962,8 @@ static unsigned int broken(const struct world *w)
                 bad |= 1u << I11;
         if (wr_freed(&w->want_free) && (cursor_hidden(w) || w->host_hold))
                 bad |= 1u << I12;
+        if (hide_drawn(w) && (keys_of(w) < 0 || root_of(w, w->pointer_row) != root_of(w, keys_of(w))))
+                bad |= 1u << I13;
         return bad;
 }
 
@@ -945,7 +977,7 @@ static int shortest_len[INVARIANTS];
 static void random_step(struct step *s)
 {
         static const unsigned char weight[EV_KINDS] = {
-                3, 2, 3, 3, 3, 2, 2, 4, 1, 1, 3, 2, 3, 2, 2, 1, 2, 2, 1, 4, 2, 2, 3, 3, 1, 3, 3, 1, 3, 1};
+                3, 2, 3, 3, 3, 2, 2, 4, 1, 1, 3, 2, 3, 2, 2, 1, 2, 2, 1, 4, 2, 2, 3, 3, 1, 3, 3, 1, 3, 1, 2, 2};
         unsigned int total = 0, pick;
 
         for (int k = 0; k < EV_KINDS; k++)
@@ -1030,6 +1062,18 @@ int main(int argc, char **argv)
         w = run(STEPS({EV_OPEN, GAME, 0}, {EV_PICTURE, GAME, 1}, {EV_POINTER, GAME, 1}, {EV_HIDE, GAME, 0}, {EV_LOCK, GAME, 0},
                       {EV_SUPER, 0, 0}, {EV_ESCAPE, 0, 0}));
         row("  and the launcher put away gives the keys home: the lock is back", !w.launcher_up && w.host_hold == 1 && cursor_hidden(&w));
+        // Steam on the other screen, Skyrim (out of fullscreen, so both are shown) with the keys (fix 3).
+        w = run(STEPS({EV_OPEN, GAME, 0}, {EV_PICTURE, GAME, 1}, {EV_F11, 0, 0}, {EV_HIDE, GAME, 0}, {EV_X_GRAB, GAME, 0},
+                      {EV_POINTER, STEAM, 1}));
+        row("Skyrim hides its cursor and holds an X grab: the pointer over Steam on the other screen is drawn (fix 3: it disappeared)",
+            w.focus == GAME && w.pointer_row == STEAM && !cursor_hidden(&w));
+        w = run(STEPS({EV_OPEN, GAME, 0}, {EV_PICTURE, GAME, 1}, {EV_F11, 0, 0}, {EV_POINTER, GAME, 1}, {EV_LOCK, GAME, 0},
+                      {EV_PEN, STEAM, 1}));
+        row("a pen takes the pointer off the locked game to Steam's screen: the lock is let go of, the pointer drawn there",
+            w.host_hold == 0 && w.pointer_row == STEAM && !cursor_hidden(&w));
+        w = run(STEPS({EV_OPEN, GAME, 0}, {EV_PICTURE, GAME, 1}, {EV_F11, 0, 0}, {EV_POINTER, GAME, 1}, {EV_LOCK, GAME, 0},
+                      {EV_PEN, STEAM, 1}, {EV_PEN, GAME, 1}));
+        row("  and back in the game, which has the keys, the lock is taken again", w.host_hold == 1 && w.host_hold_row == GAME);
         w = run(STEPS({EV_OPEN, GAME, 0}, {EV_PICTURE, GAME, 1}, {EV_F11, 0, 0}, {EV_X_FULLSCREEN, GAME, 0}));
         row("the person's F11 outweighs the game's own ask (c942ed3af)", !w.fullscreen[GAME] && w.x_left[GAME]);
         w = run(STEPS({EV_OPEN, GAME, 0}, {EV_PICTURE, GAME, 0}, {EV_X_FULLSCREEN, GAME, 0}));

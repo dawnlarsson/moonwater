@@ -2150,8 +2150,10 @@ static int compositor_asked_shape(int row)
         int asked = compositor_wl_asked_shape(row);
         unsigned int shape;
 
-        // The person's Super freed the pointer (window_rules.h wr_freed): no client's hidden cursor is shown till it is the window's again.
-        if (asked == -2 && wr_freed(&compositor_pointer_free))
+        // A client's hidden cursor is drawn only over the window with the keys or a popup over it, and not while the person's Super has
+        // freed the pointer (window_rules.h wr_may_hide): over another window, or on another screen, the pointer is drawn.
+        if (asked == -2 &&
+            !wr_may_hide(compositor_popup_root(row), compositor.focus >= 0 ? compositor_popup_root(compositor.focus) : -1, wr_freed(&compositor_pointer_free)))
                 asked = -1;
         if (asked == -2 || (asked >= 0 && CP_CLIENT_SHAPES))
                 return asked;

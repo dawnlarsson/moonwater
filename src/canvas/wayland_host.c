@@ -5925,6 +5925,13 @@ static void compositor_wl_pass(const struct compositor_poll *wanted)
         had the enter, the confinement and the lock together with the first report, and SDL2's mouse-look through Xwayland got
         counts that cancelled out (hasty-tail: -2 of 3999 counts in 8 of 10 runs).
 */
+// Whether the pointer is in a row's picture (on its screen): what a hold of the pointer is scoped to (window_rules.h wr_may_hold).
+static int compositor_wl_pointer_in(int row)
+{
+        return row >= 0 && row < COMPOSITOR_ROWS && compositor.pointer_x >= compositor.x[row] && compositor.pointer_y >= compositor.y[row] &&
+               compositor.pointer_x < compositor.x[row] + (int)compositor.w[row] && compositor.pointer_y < compositor.y[row] + (int)compositor.h[row];
+}
+
 static int compositor_wl_pointer_row(void)
 {
         int tab, row;
@@ -5933,16 +5940,16 @@ static int compositor_wl_pointer_row(void)
                 return -1;
         // A pointer locked to a window is over that window, and stays where it was locked: no other window can be under it, so it is not looked
         // for (compositor_under, which walks the band's tree for a tab first: a third of a game's every report on hasty-tail, 8000 a second).
+        // Only while it is in the window's picture: a pen, a finger or a cursor hint that put it elsewhere (another screen) takes it off the
+        // window, and the hold with it (the window and its screen's, window_rules.h wr_may_hold), where the lock and its hidden cursor stayed.
         if (compositor_wl.hold == 1 && compositor_wl.hold_row >= 0 && compositor.grab < 0 && compositor.drag < 0 && compositor.resize < 0 &&
-            wayland_row_owner(compositor_wl.hold_row) >= 0 && compositor_visible(compositor_wl.hold_row))
+            wayland_row_owner(compositor_wl.hold_row) >= 0 && compositor_visible(compositor_wl.hold_row) && compositor_wl_pointer_in(compositor_wl.hold_row))
                 return compositor_wl.hold_row;
         row = compositor.grab >= 0 ? compositor.grab : compositor_under(compositor.pointer_x, compositor.pointer_y, &tab);
 
         if (row < 0 || compositor.drag >= 0 || compositor.resize >= 0 || wayland_row_owner(row) < 0 || !compositor_visible(row))
                 return -1;
-        if (compositor.grab < 0 &&
-            (compositor.pointer_x < compositor.x[row] || compositor.pointer_y < compositor.y[row] ||
-             compositor.pointer_x >= compositor.x[row] + (int)compositor.w[row] || compositor.pointer_y >= compositor.y[row] + (int)compositor.h[row]))
+        if (compositor.grab < 0 && !compositor_wl_pointer_in(row))
                 return -1;
         return row;
 }
@@ -6182,7 +6189,7 @@ static int compositor_wl_hold_judge(int keys, int want)
         {
                 struct wr_hold hold = {want, compositor_popup_root(want), keys >= 0 ? compositor_popup_root(keys) : -1,
                                        (unsigned char)(compositor_visible(want) != 0), (unsigned char)taken, (unsigned char)override,
-                                       (unsigned char)wr_freed(&compositor_pointer_free)};
+                                       (unsigned char)wr_freed(&compositor_pointer_free), (unsigned char)compositor_wl_pointer_in(want)};
 
                 if (!wr_may_hold(&hold))
                         no = want;
