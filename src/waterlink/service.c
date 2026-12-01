@@ -271,6 +271,8 @@ static p64 link_keepalive = 10000000ull;
 #define LINK_ASK_LOG 'L'
 #define LINK_ASK_FS 'F'
 #define LINK_ASK_PAD 'J'
+#define LINK_ASK_BENCH 'B' // bytes each way and what the link did with them (sync.c)
+#define LINK_ASK_SYNC 'Y'  // a folder made the same there (sync.c)
 
 #define LINK_KIND_NONE 0
 #define LINK_KIND_SHELL 1
@@ -280,6 +282,8 @@ static p64 link_keepalive = 10000000ull;
 #define LINK_KIND_LOG 5
 #define LINK_KIND_FS 6
 #define LINK_KIND_PAD 7
+#define LINK_KIND_BENCH 8
+#define LINK_KIND_SYNC 9
 
 #define FS_OP_INFO 1
 #define FS_OP_LIST 2
@@ -330,12 +334,16 @@ typedef struct
         p8 ask;
         p8 ask_too;
         p8 ask_three;
+        p8 ask_four;
 } link_grant;
 
+/*      A bench writes and reads nothing but the link, as a command that
+        prints can: it is run's. A sync writes files where push would, and
+        is files'. */
 static const link_grant link_grants[] = {
     {"shell", WATERLINK_MAY_SHELL, LINK_ASK_SHELL, 0, 0},
-    {"run", WATERLINK_MAY_RUN, LINK_ASK_RUN, 0, 0},
-    {"files", WATERLINK_MAY_FILES, LINK_ASK_PUSH, LINK_ASK_PULL, LINK_ASK_FS},
+    {"run", WATERLINK_MAY_RUN, LINK_ASK_RUN, LINK_ASK_BENCH, 0},
+    {"files", WATERLINK_MAY_FILES, LINK_ASK_PUSH, LINK_ASK_PULL, LINK_ASK_FS, LINK_ASK_SYNC},
     {"log", WATERLINK_MAY_LOG, LINK_ASK_LOG, 0, 0},
     {"input", WATERLINK_MAY_PAD, LINK_ASK_PAD, 0, 0},
     {"screen", WATERLINK_MAY_SCREEN, 0, 0, 0},
@@ -362,7 +370,8 @@ static positive link_grant_asked(p8 ask)
         while (at < array_count(link_grants) &&
                (!ask || (link_grants[at].ask != ask &&
                          link_grants[at].ask_too != ask &&
-                         link_grants[at].ask_three != ask)))
+                         link_grants[at].ask_three != ask &&
+                         link_grants[at].ask_four != ask)))
                 at++;
         return at;
 }
@@ -423,7 +432,7 @@ static const string_address link_words[] = {
     "on",   "off",   "key",   "serve", "port", "pair", "add",  "remove",
     "purge", "allow", "deny",  "group", "leave", "push", "pull", "log",  "shell",
     "run",  "help",  "transport", "modem", "cancel", "doctor", "paths", "pad", "allow-all", "deny-all",
-    "bluetooth", "public",
+    "bluetooth", "public", "bench", "sync",
     //  The network's, which were the link's once: `link discovery` is
     //  `network discovery` now, and neither word is a machine's to take.
     "discovery", "network",
@@ -1810,6 +1819,7 @@ struct link_session {
         struct link_fs_client address_to fs_client;
         struct link_pad address_to pad; // a pad session's, at either end (pad.c)
         struct link_cast address_to cast; // a session two listeners keep: the cast engine's channels (cast.c)
+        struct link_app address_to app; // a bench's or a sync's, at either end (sync.c)
 };
 
 /*
@@ -1906,10 +1916,11 @@ typedef struct
 
 static const string_address link_kind_names[] = {"open", "shell", "run",
                                                   "push", "pull", "log", "fs",
-                                                  "pad"};
+                                                  "pad", "bench", "sync"};
 static const p8 link_kind_asks[] = {0, LINK_ASK_SHELL, LINK_ASK_RUN,
                                     LINK_ASK_PUSH, LINK_ASK_PULL, LINK_ASK_LOG,
-                                    LINK_ASK_FS, LINK_ASK_PAD};
+                                    LINK_ASK_FS, LINK_ASK_PAD, LINK_ASK_BENCH,
+                                    LINK_ASK_SYNC};
 
 typedef struct
 {
@@ -2562,11 +2573,13 @@ static fn link_cast_turn(p64 now);
 static p64 link_cast_due(struct link_session address_to s, p64 due);
 
 static fn link_relays_release(struct link_session address_to s);
+static fn link_app_close(struct link_session address_to s);
 
 static fn link_session_close(struct link_session address_to s)
 {
         link_relays_release(s);
         link_fs_state_free(s);
+        link_app_close(s);
         link_pad_close(s);
         link_cast_close(s);
         if (s->part[0])
@@ -2751,18 +2764,43 @@ static fn link_transport_tell(struct link_session address_to s)
                 waterlink_transport(s->link, 0, WATERLINK_WINDOW_MOST, ~0ull);
 }
 
+/*      What `link bench` reads of the seal, the open and the send (sync.c):
+        the time each took, in nanoseconds, and how many, counted only while
+        a bench session is open, so nothing else pays for the clock. */
+static positive link_bench_timing;
+static p64 link_bench_seal_ns, link_bench_sealed, link_bench_open_ns, link_bench_opened;
+static p64 link_bench_send_ns, link_bench_sends;
+
+static p64 link_clock_ns(void);
+
 /*
         A run of full datagrams to one place in one call, cut by the kernel:
         UDP_SEGMENT, which is what the fixed size is for (waterlink.c). A
         kernel or a device that refuses it once is not asked again.
 */
+static fn link_batch_send(positive count);
+
 static fn link_batch_flush(void)
 {
         positive count = link_self.batched;
+        p64 began;
 
         link_self.batched = 0;
         if (!count)
                 return;
+        if (!link_bench_timing)
+        {
+                link_batch_send(count);
+                return;
+        }
+        began = link_clock_ns();
+        link_batch_send(count);
+        link_bench_send_ns += link_clock_ns() - began;
+        link_bench_sends++;
+}
+
+static fn link_batch_send(positive count)
+{
 
         if (count > 1 && link_self.gso && !link_modem_carrying() &&
             !link_address_relayed(link_self.batch_address) &&
@@ -2807,6 +2845,19 @@ static fn link_batch_flush(void)
                 (void)link_send_to(link_self.batch + at * WATERLINK_DATAGRAM,
                                    WATERLINK_DATAGRAM, link_self.batch_address,
                                    link_self.batch_port);
+}
+
+/*      What `link bench` reads of the seal and the open (sync.c): the time
+        each took, in nanoseconds, and how many, counted only while a bench
+        session is open, so nothing else pays for the clock. */
+
+static p64 link_clock_ns(void)
+{
+#if defined(MACOS)
+        return system_clock_ns(CLOCK_MONOTONIC);
+#else
+        return system_clock_ns(1);
+#endif
 }
 
 /*
@@ -2868,7 +2919,16 @@ static fn link_session_flush(struct link_session address_to s, p64 now)
                 memory_copy(datagram, address_of head, 16);
                 s->spoke = now;
 
-                length = waterlink_seal(address_of s->now.send, datagram, used);
+                if (link_bench_timing)
+                {
+                        p64 began = link_clock_ns();
+
+                        length = waterlink_seal(address_of s->now.send, datagram, used);
+                        link_bench_seal_ns += link_clock_ns() - began;
+                        link_bench_sealed++;
+                }
+                else
+                        length = waterlink_seal(address_of s->now.send, datagram, used);
                 s->tx_packets++;
                 s->tx_bytes += length;
                 if (link_self.server)
@@ -2881,8 +2941,17 @@ static fn link_session_flush(struct link_session address_to s, p64 now)
                         //      acknowledgement made the run's frames look
                         //      three transmissions late, lost.
                         link_batch_flush();
-                        (void)link_send_to(datagram, length, s->address,
-                                           s->port);
+                        if (link_bench_timing)
+                        {
+                                p64 began = link_clock_ns();
+
+                                (void)link_send_to(datagram, length, s->address, s->port);
+                                link_bench_send_ns += link_clock_ns() - began;
+                                link_bench_sends++;
+                        }
+                        else
+                                (void)link_send_to(datagram, length, s->address,
+                                                   s->port);
                         continue;
                 }
 
@@ -4359,6 +4428,8 @@ static fn link_refuse(struct link_session address_to s, string_address why)
         s->kind = LINK_KIND_NONE;
 }
 
+#include "sync.c"
+
 /* Validate the shape before any request-specific field is read. A shell
    request always carries its four-byte window size; in particular, do not
    let a short authenticated request make link_start_shell or the mode reader
@@ -4529,6 +4600,9 @@ static fn link_request(struct link_session address_to s, p8 address_to payload,
                 break;
         case LINK_KIND_FS:
                 started = link_start_fs(s);
+                break;
+        case LINK_KIND_BENCH:
+                started = !text[0] && link_app_start_bench(s);
                 break;
         default:
                 link_refuse(s, "that is not something this machine offers");
@@ -5117,6 +5191,8 @@ static p8 link_hear(address_any context, struct waterlink_frame address_to head,
 
         if (!length)
                 return true;
+        if (s->app && head->key >= LINK_KEY_APP_UP && head->key <= LINK_KEY_APP_LAST)
+                return link_app_hear(s, head->key, payload, length);
         if (s->kind == LINK_KIND_FS)
         {
                 if (link_self.server && head->key == LINK_KEY_INPUT)
@@ -5236,6 +5312,8 @@ static fn link_session_streams(struct link_session address_to s, p64 now)
         if (s->pad)
                 link_pad_turn(s, now);
         link_cast_session_turn(s, now);
+        if (s->app)
+                link_app_turn(s, now);
 
         if (link_self.server && s->kind == LINK_KIND_FS && s->fs)
         {
@@ -5739,8 +5817,19 @@ static p8 link_carried(p8 address_to datagram, positive length,
                 return false;
         memory_copy(address_of head, datagram, 16);
         keys = link_keys_for(head.receiver, address_of s);
-        if (!keys || !waterlink_open(address_of keys->receive, datagram,
-                                     length))
+        if (!keys)
+                return false;
+        if (link_bench_timing)
+        {
+                p64 began = link_clock_ns();
+                p8 opened = waterlink_open(address_of keys->receive, datagram, length);
+
+                link_bench_open_ns += link_clock_ns() - began;
+                link_bench_opened++;
+                if (!opened)
+                        return false;
+        }
+        else if (!waterlink_open(address_of keys->receive, datagram, length))
                 return false;
 
         //      A tag says who sent a datagram, not that it is one: its kind
@@ -6451,9 +6540,11 @@ static p64 link_sessions_turn(p64 now)
                         link_session_flush(s, now);
                         if (link_age(now, s->spoke) > link_keepalive)
                                 link_session_say(s, WATERLINK_KIND_CARRY);
+                        if (s->app)
+                                link_app_flushed(s, now);
                 }
 
-                due = link_cast_due(s, link_pad_due(s, waterlink_wake(s->link, now)));
+                due = link_app_due(s, link_cast_due(s, link_pad_due(s, waterlink_wake(s->link, now))), now);
                 //      With the modem's queue full, nothing this session sends
                 //      can go until the queue plays: wait for it, do not spin.
                 if (((link_modem_carrying() && !link_modem_free()) ||
@@ -8202,7 +8293,8 @@ static b32 link_client_run(string_address name, p8 kind,
                                                                : WATERLINK_FRAME_MAX];
         positive request_length = 0;
         bipolar input = kind == LINK_KIND_PULL || kind == LINK_KIND_LOG ||
-                                        kind == LINK_KIND_PAD
+                                        kind == LINK_KIND_PAD || kind == LINK_KIND_BENCH ||
+                                        kind == LINK_KIND_SYNC
                                 ? -1
                                 : 0;
         p64 rekey_after = link_rekey_after();
@@ -8383,6 +8475,9 @@ static b32 link_client_run(string_address name, p8 kind,
         link_relay_said[0] = 0;
         memory_copy(s->peer, peer->key, 32);
         memory_copy(s->name, peer->name, WATERLINK_NAME_MAX);
+        //      A bench's or a sync's own state, and the words it takes (sync.c).
+        if (kind == LINK_KIND_BENCH && !link_app_client_bench(s, words, count))
+                return 2;
         //      Its first place, which is the record's at a port a listener is on.
         memory_copy(s->address, places[0].address, 16);
         s->port = places[0].port;
@@ -8755,6 +8850,14 @@ static b32 link_client_run(string_address name, p8 kind,
                 if (s->pad && (s->pad->gone || s->pad->deaf))
                 {
                         link_session_end(s, true);
+                        break;
+                }
+                //      A bench or a sync whose work is over, with its status.
+                if (s->app && s->app->done)
+                {
+                        link_session_flush(s, now);
+                        link_session_end(s, true);
+                        answer = s->app->status;
                         break;
                 }
                 if (!s->pad && s->writes[0].done &&

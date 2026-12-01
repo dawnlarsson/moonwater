@@ -216,6 +216,7 @@ moonwater wired [on|off]               the wired links; off keeps them down
 moonwater link                         who this machine is linked with, and what each may do
 moonwater link add NAME KEY [HOST[:PORT]]  link by key, with no code
 moonwater link allow|deny NAME GRANT...  shell run log files (any file but the link state)
+moonwater link bench NAME [--size MB] [--keys N]  random bytes and zeros each way, MB of each [16] on N keys at once [1]: the round trip idle and under load, what was sent again and lost, what held the sender back (every slot taken, the window, a key's window), the slots in use, and the time sealing and opening; NAME must allow run
 moonwater link group [NAME [SECRET|-] [allow GRANT...]]  machines on one network that link themselves; a secret that changes the key of one this machine is in is asked first: join anyway, typed twice at the terminal
 moonwater link group add NAME:KEY|- [allow GRANT...]  a group by its key, - reading it from standard input: it is kept in the image, so a machine that starts from it is in the group (every grant unless allow says fewer); another key for a group this machine is in is asked first: join anyway, typed twice at the terminal, and refused with none
 moonwater link group key [NAME]        the key of a group as NAME:KEY, which anybody who has it can join with

@@ -205,6 +205,7 @@ static const host_row host_rows[] = {
     {null, "link key", "the public key of this machine, which link add takes", 'f'},
     {null, "link push NAME FILE PATH", "a file here to PATH there, whole or not at all", 'f'},
     {null, "link pull NAME PATH FILE", "PATH there to a file here", 'f'},
+    {null, "link bench NAME [--size MB] [--keys N]", "random bytes and zeros each way, MB of each [16] on N keys at once [1]: the round trip idle and under load, what was sent again and lost, what held the sender back (every slot taken, the window, a key's window), the slots in use, and the time sealing and opening; NAME must allow run", 'f'},
     {null, "link log NAME", "follow the kernel log of NAME", 'f'},
     {null, "link pad NAME [DEVICE]", "this machine's game pad, the first or DEVICE (eventN), played on NAME as if plugged in there; NAME must allow input (pad, its old word, is taken too)", 'f'},
     {null, "link pad stop", "send no pad any more", 'f'},
