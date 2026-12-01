@@ -833,6 +833,11 @@ SECTIONS
                 spark_hot_end = .;
                 *(.text.unlikely .text.unlikely.*)
                 *(.text.*)
+                /* The tables no start reads (COLD_RODATA, src/lib.c): the
+                   libraries a bowl is given, 144 KB on x86_64. Named .rodata.*
+                   they were in the hot set with the rest of the read only
+                   data, and last they move no code. */
+                *(.rodata_cold)
         }
 
         . = ALIGN(4096);
