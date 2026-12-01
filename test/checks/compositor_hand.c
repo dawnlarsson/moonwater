@@ -2436,7 +2436,7 @@ static void check_desk_menu(void)
 {
     static unsigned int screen[GLASS_SIDE * GLASS_SIDE];
     int rect[4], mouse_h = 0, row[4], drawn[4] = {0};
-    b32 opened, placed, turned, outside, escaped, keyed, pressed, mirrored, started, touched, padded, open_damaged, gone_damaged;
+    b32 opened, placed, turned, outside, escaped, keyed, pressed, mirrored, started, touched, padded, open_damaged, gone_damaged, shortcut, chosen = 0;
     struct compositor_frame frame;
 
     compositor_zero();
@@ -2462,6 +2462,9 @@ static void check_desk_menu(void)
     opened = desk_menu_rect(rect) && taskbar_menu.menu.items[0].id == TASKBAR_MENU_WALLPAPER && (taskbar_menu.menu.items[0].flags & UI_MENU_ICON) &&
              taskbar_menu.menu.items[0].icon == UI_ICON_BRUSH && string_equals((string_address)taskbar_menu.menu.items[0].label, "Change wallpaper") &&
              (taskbar_menu.menu.items[1].flags & UI_MENU_SEPARATOR) && taskbar_menu.menu.items[2].id == TASKBAR_MENU_SETTINGS && !taskbar_menu.menu.touch;
+    // New shortcut after them, its own group: Files' picker of what the shortcut opens (files -pick shortcut, started apart).
+    shortcut = opened && taskbar_menu.menu.count == 5 && (taskbar_menu.menu.items[3].flags & UI_MENU_SEPARATOR) &&
+               taskbar_menu.menu.items[4].id == TASKBAR_MENU_SHORTCUT && string_equals((string_address)taskbar_menu.menu.items[4].label, "New shortcut");
     placed = opened && rect[0] == 40 && rect[1] == 40 && rect[2] < GLASS_SIDE - 40;
     mouse_h = opened ? rect[3] : 0;
     // What it draws is its frame's outline (compositor_outline): its rectangle and the line round it, outside it. Its opening damages all
@@ -2498,6 +2501,17 @@ static void check_desk_menu(void)
         pressed = !taskbar_menu.open && compositor_wall_editing() && compositor_wall_editor.screen == 0;
     }
     compositor_wall_edit(-1, 0), compositor_wall_editor.shown = 0;
+    // A press on New shortcut puts the menu away and opens no wallpaper editor (Files is started apart: none here, compositor_wall_starts 0).
+    desk_menu_right(50, 60);
+    if (desk_menu_rect(rect) && taskbar_menu.menu.count == 5)
+    {
+        const struct ui_node *n = &taskbar_menu.menu.tree.node[taskbar_menu.menu.items[4].node];
+
+        compositor.pointer_x = rect[0] + n->x + n->w / 2, compositor.pointer_y = rect[1] + n->y + n->h / 2;
+        compositor_button(COMPOSITOR_BTN_LEFT, 1), compositor_button(COMPOSITOR_BTN_LEFT, 0);
+        chosen = !taskbar_menu.open && !compositor_wall_editing();
+    }
+    compositor_menu_close();
     // Reading from the right: its top right at the hand, and past the screen's start its top left.
     ui_kit.rtl = 1;
     desk_menu_right(GLASS_SIDE + 240, 40);
@@ -2528,6 +2542,7 @@ static void check_desk_menu(void)
     compositor_wall_starts = 1;
     compositor.outputs = 0;
     check("desktop menu: a right press on the bare desktop opens it, Change wallpaper with the kit's brush, then Settings", opened);
+    check("desktop menu: then New shortcut, apart, and a press on it puts the menu away with no wallpaper editor", shortcut && chosen);
     check("desktop menu: its top left is at the hand", placed);
     check("desktop menu: a press off it puts it away", outside);
     check("desktop menu: its opening and its going damage all it draws, the line round its rectangle too, so none of it is left on the wallpaper",
@@ -2594,6 +2609,149 @@ static void tab_remove_tree(const char *path)
     }
     system_call_3(syscall(unlinkat), (positive)AT_FDCWD, (positive)path, 0x200);
     system_call_3(syscall(unlinkat), (positive)AT_FDCWD, (positive)path, 0);
+}
+
+/*
+        The desktop's icons as ui/icons.c reads and writes them, in a folder of /tmp standing for /root/Desktop and for its home (never a
+        home's): a link is an icon of its own name, told from its target; one to a folder is a folder, opened as that folder; one to
+        nothing is missing and never opened, and a pipe is never opened. The layout file a move writes is the desktop's alone and is read
+        back; a renamed link keeps its place by its target; a removed icon's place goes at the next save; a corrupt file is the grid, and a
+        reading leaves it as it is. A shortcut is a link, never to what is not there and never over a file of its name.
+*/
+static int desktop_named(const char *name) { return icons_named(name); }
+
+static void check_desktop_icons(void)
+{
+    char root[96], desk[160], elsewhere[160], path[240], target[ICONS_PATH], file[256];
+    b32 begun = icons_state.begun, kinds, opened, kept, renamed, removed, corrupt, alone, shortcuts;
+    char was_folder[ICONS_PATH], was_home[ICONS_PATH], was_layout[ICONS_PATH];
+    int wd = icons_state.wd, at, cells[16], before = -1;
+    struct icons_folder_disk on;
+    struct icons_disk disk;
+    struct icons_facts facts;
+    bipolar handle;
+    long got;
+
+    string_copy((string_address)was_folder, (string_address)icons_state.folder), string_copy((string_address)was_home, (string_address)icons_state.home);
+    string_copy((string_address)was_layout, (string_address)icons_state.layout);
+    string_copy((string_address)root, (string_address) "/tmp/moonwater-check-desktop-");
+    positive_into_string((p8 *)root + string_length((string_address)root), (positive)system_call(syscall(getpid)));
+    tab_remove_tree(root), tab_make_dir(root);
+    string_copy((string_address)desk, (string_address)root), string_append_bounded((string_address)desk, (string_address) "/Desktop", sizeof(desk));
+    string_copy((string_address)elsewhere, (string_address)root), string_append_bounded((string_address)elsewhere, (string_address) "/elsewhere", sizeof(elsewhere));
+    tab_make_dir(desk), tab_make_dir(elsewhere);
+    string_copy((string_address)path, (string_address)elsewhere), string_append_bounded((string_address)path, (string_address) "/Projects", sizeof(path));
+    tab_make_dir(path);
+    string_copy((string_address)target, (string_address)desk), string_append_bounded((string_address)target, (string_address) "/Projects", sizeof(target));
+    tab_make_link(path, target);
+    string_copy((string_address)path, (string_address)elsewhere), string_append_bounded((string_address)path, (string_address) "/notes.txt", sizeof(path));
+    tab_make_file(path, "notes\n", 6);
+    string_copy((string_address)target, (string_address)desk), string_append_bounded((string_address)target, (string_address) "/notes", sizeof(target));
+    tab_make_link("../elsewhere/notes.txt", target);
+    string_copy((string_address)target, (string_address)desk), string_append_bounded((string_address)target, (string_address) "/Gone", sizeof(target));
+    tab_make_link("/tmp/moonwater-check-desktop-none/nothing", target);
+    string_copy((string_address)target, (string_address)desk), string_append_bounded((string_address)target, (string_address) "/a.txt", sizeof(target));
+    tab_make_file(target, "a\n", 2);
+    string_copy((string_address)target, (string_address)desk), string_append_bounded((string_address)target, (string_address) "/pipe", sizeof(target));
+    system_call_4(syscall(mknodat), (positive)AT_FDCWD, (positive)target, 0010600, 0);
+
+    icons_state.begun = 1, icons_state.wd = -1;
+    string_copy((string_address)icons_state.folder, (string_address)desk), string_copy((string_address)icons_state.home, (string_address)root);
+    string_copy((string_address)icons_state.layout, (string_address)root);
+    string_append_bounded((string_address)icons_state.layout, (string_address) "/" ICONS_LAYOUT_AT, sizeof(icons_state.layout));
+    icons_list();
+    at = desktop_named("Gone");
+    kinds = icons_state.count == 5 && at >= 0 && icons_state.icon[at].linked && icons_state.icon[at].missing && !icons_state.icon[at].opens;
+    at = desktop_named("Projects");
+    kinds = kinds && at >= 0 && icons_state.icon[at].linked && icons_state.icon[at].folder && icons_state.icon[at].opens && !icons_state.icon[at].missing;
+    at = desktop_named("pipe");
+    kinds = kinds && at >= 0 && !icons_state.icon[at].opens && desktop_named("notes") >= 0 && icons_state.icon[desktop_named("notes")].opens;
+    at = desktop_named("Projects");
+    string_copy((string_address)path, (string_address)elsewhere), string_append_bounded((string_address)path, (string_address) "/Projects", sizeof(path));
+    opened = at >= 0 && icons_link_target(&icons_state.icon[at], target, sizeof(target)) && string_equals((string_address)target, (string_address)path);
+
+    // A move: every icon at a cell of a grid of 4 by 3, the last cells first, and the file written.
+    icons_state.rows = 4, icons_state.columns = 3;
+    for (unsigned int k = 0; k < icons_state.count; k++)
+        icons_state.icon[k].cell = 11 - (int)k;
+    for (unsigned int k = 0; k < icons_state.count && k < 16; k++)
+        cells[k] = icons_state.icon[k].cell;
+    before = desktop_named("Projects") >= 0 ? icons_state.icon[desktop_named("Projects")].cell : -1;
+    alone = icons_layout_write(null, 0) && icons_stat(AT_FDCWD, icons_state.layout, ICONS_AT_SYMLINK_NOFOLLOW, &facts) == 0 &&
+            (facts.mode & 0170000u) == 0100000u && (facts.mode & 0777u) == 0600u;
+    {
+        char stage[ICONS_PATH];
+
+        string_copy((string_address)stage, (string_address)icons_state.layout), string_append_bounded((string_address)stage, (string_address) ".new", sizeof(stage));
+        alone = alone && icons_stat(AT_FDCWD, stage, ICONS_AT_SYMLINK_NOFOLLOW, &facts) != 0;
+    }
+    kept = 1;
+    {
+        char names[16][64];
+        unsigned int count = icons_state.count;
+
+        for (unsigned int k = 0; k < count && k < 16; k++)
+            string_copy_bounded((p8 *)names[k], (string_address)icons_text(icons_state.icon[k].name), sizeof(names[k]));
+        icons_list();
+        for (unsigned int k = 0; k < count && k < 16; k++)
+        {
+            int now = desktop_named(names[k]);
+
+            kept = kept && now >= 0 && icons_state.icon[now].want[0] * 4 + icons_state.icon[now].want[1] == cells[k];
+        }
+    }
+    // The link Projects renamed Work: its place by its target.
+    string_copy((string_address)path, (string_address)desk), string_append_bounded((string_address)path, (string_address) "/Work", sizeof(path));
+    string_copy((string_address)target, (string_address)desk), string_append_bounded((string_address)target, (string_address) "/Projects", sizeof(target));
+    system_rename_at(AT_FDCWD, (string_address)target, AT_FDCWD, (string_address)path, 0);
+    icons_list();
+    at = desktop_named("Work");
+    renamed = at >= 0 && before >= 0 && icons_state.icon[at].want[0] * 4 + icons_state.icon[at].want[1] == before;
+    // a.txt removed: the next save writes no place for it.
+    string_copy((string_address)target, (string_address)desk), string_append_bounded((string_address)target, (string_address) "/a.txt", sizeof(target));
+    system_call_3(syscall(unlinkat), (positive)AT_FDCWD, (positive)target, 0);
+    icons_list();
+    for (unsigned int k = 0; k < icons_state.count; k++)
+        icons_state.icon[k].cell = icons_state.icon[k].want[0] * 4 + icons_state.icon[k].want[1];
+    removed = icons_layout_write(null, 0) && icons_state.saved_count == (long)icons_state.count && icons_state.count == 4;
+    // A corrupt file: no place kept, and the reading leaves it as it is.
+    handle = system_open_at_mode(AT_FDCWD, (string_address)icons_state.layout, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (handle >= 0)
+        system_write_all((b32)handle, "moonwater desktop layout 1\nnot a place\n", 39), system_close(handle);
+    icons_list(), icons_list();
+    corrupt = icons_state.saved_count == 0;
+    for (unsigned int k = 0; k < icons_state.count; k++)
+        corrupt = corrupt && icons_state.icon[k].want[0] < 0;
+    handle = system_open_at(AT_FDCWD, (string_address)icons_state.layout, FILE_READ | O_CLOEXEC);
+    got = handle >= 0 ? (long)system_call_3(syscall(read), (positive)handle, (positive)file, sizeof(file) - 1) : -1;
+    if (handle >= 0)
+        system_close(handle);
+    corrupt = corrupt && got == 39 && !memory_compare(file, "moonwater desktop layout 1\nnot a place\n", 39);
+    // Shortcuts in the folder: a link, never to what is not there, never over a file.
+    disk = icons_disk_of(&on, desk, 0);
+    string_copy((string_address)path, (string_address)elsewhere), string_append_bounded((string_address)path, (string_address) "/notes.txt", sizeof(path));
+    shortcuts = icons_link_make(&disk, desk, (const char *)path, "notes two", ".shortcut.new", 0) == ICONS_LINK_MADE;
+    string_copy((string_address)target, (string_address)desk), string_append_bounded((string_address)target, (string_address) "/notes two", sizeof(target));
+    shortcuts = shortcuts && icons_stat(AT_FDCWD, target, ICONS_AT_SYMLINK_NOFOLLOW, &facts) == 0 && (facts.mode & 0170000u) == 0120000u;
+    shortcuts = shortcuts && icons_link_make(&disk, desk, "/tmp/moonwater-check-desktop-none/nothing", "nothing", ".shortcut.new", 1) == ICONS_LINK_GONE;
+    shortcuts = shortcuts && icons_link_make(&disk, desk, (const char *)path, "pipe", ".shortcut.new", 1) == ICONS_LINK_TAKEN;
+    if (on.handle >= 0)
+        system_close(on.handle);
+
+    tab_remove_tree(root);
+    icons_state.begun = begun, icons_state.wd = wd, icons_state.count = 0, icons_state.laid = 0, icons_state.saved_count = 0;
+    icons_state.chosen = -1, icons_state.chosen_name[0] = 0, icons_state.dirty = 1, icons_state.relay = 1, icons_state.held = icons_state.moved = 0;
+    memory_zero(icons_state.picture, sizeof(icons_state.picture));
+    string_copy((string_address)icons_state.folder, (string_address)was_folder), string_copy((string_address)icons_state.home, (string_address)was_home);
+    string_copy((string_address)icons_state.layout, (string_address)was_layout);
+    check("desktop icons: a link is an icon of its own name, one to a folder a folder, one to nothing missing and never opened, a pipe never opened", kinds);
+    check("desktop icons: a link to a folder opens the folder itself, not the link", opened);
+    check("desktop icons: a move writes the layout file whole, the desktop's alone (0600), and nothing of the work is left", alone);
+    check("desktop icons: read again, every icon has the cell it was put at", kept);
+    check("desktop icons: a link renamed keeps its place, by its target", renamed);
+    check("desktop icons: a removed icon's place is gone from the next save", removed);
+    check("desktop icons: a corrupt layout file is the grid, and reading it twice leaves it as it is", corrupt);
+    check("desktop icons: a shortcut is a link, never to what is not there and never over a name that is no link", shortcuts);
 }
 
 // A fake process of the table: its stat (named, a parent), the executable it ran as, its command line (the bytes, as many) and its mount view.
