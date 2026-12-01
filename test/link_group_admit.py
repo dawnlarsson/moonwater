@@ -8,6 +8,13 @@ rename, and a dial greeted nobody: the far member dropped every initiation it ma
 A machine that holds another key under the group's name, or another group, is still not admitted (GATE, then
 UNKNOWN-KEY). A pairing by code with the other machine's address typed, as from another subnet, links. And a member
 that has forgotten a machine (one started again from its image) keeps it again when that machine's listener dials it.
+And the case of the network of 2026-12-01: a box under link transport auto that has taken a neighbour's greeting
+already and drops a stale record's initiations (GATE), its doctor saying taken: 1 greeting before the Mac has sent
+anything, and a Mac with the box's record that reaches it over UDP unanswered and then over TCP: the box keeps the
+Mac by the Mac's own key, read from its peers file, where a count of greetings is any machine's to raise. --client runs
+the Mac of that case alone on another build, as the Mac's link was one from before the box's: on a client from
+before 1515119ee the box's doctor says what it said that day (the neighbour's greeting taken, GATE, UNKNOWN-KEY
+from the Mac over tcp) and holds no key of the Mac's.
 
 Every machine is a listener on loopback with a scratch HOME of its own, no announcements and no sweep
 (WATERLINK_LAN_OFF), a name of its own (WATERLINK_MACHINE_NAME) and ports found free at the start: loopback stands
@@ -17,7 +24,7 @@ the user's own ~/Library/Application Support/moonwater, and refuses to run where
 home, hold it or be inside its Library. A command run on a Mac's listener exits 126 (the Mac's link runs no
 utilities), so a run is held linked by what it says and by what the far listener counts, not by its status.
 
-    python3 test/link_group_admit.py --scratch DIR [--binary PATH]
+    python3 test/link_group_admit.py --scratch DIR [--binary PATH] [--client PATH]
 
 DIR is made if it is not there and must not be the real home, hold it, or be inside its Library. Mac only.
 """
@@ -39,6 +46,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLANG = '/opt/homebrew/opt/llvm/bin/clang'
 ANSI = re.compile(rb'\x1b\[[0-9;]*m')
 FAILED = []
+# A record of the peers file (src/waterlink/waterlink.c, struct waterlink_peer): its key first, 32 bytes.
+PEER_RECORD = 96
 
 
 def check(what, held, said=b''):
@@ -173,6 +182,22 @@ class Machine:
         os.remove(path)
         return code, said
 
+    def public(self):
+        """This machine's public key, its 32 bytes."""
+        return base64.b64decode(self.key())
+
+    def holds(self, key):
+        """Whether this machine's peers file has a record of that key, read in the scratch home: by the key itself,
+        not by a name or a count of greetings, which another machine could have given it."""
+        path = os.path.join(self.home, 'Library', 'Application Support', 'moonwater', 'link.peers')
+        try:
+            with open(path, 'rb') as read:
+                records = read.read()
+        except OSError:
+            return False
+        whole = len(records) - len(records) % PEER_RECORD
+        return any(records[at:at + 32] == key for at in range(0, whole, PEER_RECORD))
+
     def knows(self, name):
         """Whether `link` lists a machine of that name, and its line(s)."""
         said = self.run(['link'])[1]
@@ -197,6 +222,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--scratch', required=True, help='a directory of this test\'s own')
     parser.add_argument('--binary', help='a link built already, in place of building src/waterlink/mac.c')
+    parser.add_argument('--client', help='the link the Mac of row 6 runs, its listener and its dial (the rest run '
+                                         'the --binary or the build); an older one, to see that row fail')
     options = parser.parse_args()
     real_home = os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
     scratch = os.path.realpath(options.scratch)
@@ -208,11 +235,13 @@ def main():
         binary = os.path.join(scratch, 'moonwater')
         build(binary)
     binary = os.path.realpath(binary)
+    client = os.path.realpath(options.client) if options.client else binary
 
     taken = set()
     lab = b'lab:' + base64.b64encode(os.urandom(32))
-    names = ['ant', 'bee', 'cat', 'dog', 'eel', 'fox', 'gnu', 'hen']
-    machines = {name: Machine(binary, scratch, name, low_port(taken), real_home) for name in names}
+    names = ['ant', 'bee', 'cat', 'dog', 'eel', 'fox', 'gnu', 'hen', 'box', 'owl', 'pig', 'mac']
+    machines = {name: Machine(client if name == 'mac' else binary, scratch, name, low_port(taken), real_home)
+                for name in names}
     forward = None
     try:
         # 1. Over UDP: ant has bee's record (its key and place), bee has nothing of ant's; both hold lab's key.
@@ -229,7 +258,8 @@ def main():
         check('udp: ant, a member bee does not know, links with bee on its first run: no pairing (exit %d)' % code,
               linked(said), said)
         known, line = bee.knows('ant')
-        check('udp: and bee keeps ant as a member of lab', known and b'in group lab' in line, line)
+        check('udp: and bee keeps ant as a member of lab, by ant\'s key',
+              known and b'in group lab' in line and bee.holds(ant.public()), line)
         greetings, initiations, page = bee.taken()
         check('udp: bee took ant\'s greeting and then its initiation (%d greetings, %d initiations)' %
               (greetings, initiations), greetings >= 1 and initiations >= 1, page)
@@ -326,6 +356,42 @@ def main():
                 time.sleep(0.5)
         check('keeper: hen\'s listener dials gnu, and gnu keeps hen again as a member of lab, with no pairing',
               known, line or gnu.taken()[2])
+
+        # 6. As on the network of 2026-12-01. box listens on udp and tcp (auto) in lab and knows nobody; owl, a
+        #    neighbour in lab, links with it first, so box has taken a greeting before mac has sent anything, and
+        #    pig holds a key box no longer has (a record from before box was started again from its image), whose
+        #    initiations box drops GATE. mac, in lab and a listener as well, has box's record and is not known
+        #    there: UDP reaches box and is not answered (UNKNOWN-KEY is silent), and the dial goes on over TCP.
+        #    The greeting box takes must be mac's own, so mac is looked for in box's peers file by its key.
+        box, owl, pig, mac = machines['box'], machines['owl'], machines['pig'], machines['mac']
+        for m in (box, owl, pig, mac):
+            if m is not pig:
+                code, said = m.group(scratch, lab)
+                check('%s joins group lab by its key' % m.name, code == 0, said)
+            code, said = m.start('auto')
+            check('%s listens on udp and tcp %d' % (m.name, m.port), code == 0, said)
+        code, said = owl.run(['link', 'add', 'box', box.key(), '127.0.0.1:%d' % box.port])
+        check('owl has box\'s record', code == 0, said)
+        code, said = owl.run(['link', 'box', 'true'])
+        check('live: owl, a neighbour in lab, links with box first (exit %d)' % code, linked(said), said)
+        code, said = pig.run(['link', 'add', 'box', base64.b64encode(os.urandom(32)).decode(),
+                              '127.0.0.1:%d' % box.port])
+        check('pig has a record at box\'s place of a key box does not hold', code == 0, said)
+        code, said = pig.run(['link', 'box', 'true'])
+        check('live: pig gets no link there', not linked(said), said)
+        before, _, page = box.taken()
+        check('live: box has taken a greeting, owl\'s, and dropped pig\'s initiations GATE (%d greetings taken)' %
+              before, before >= 1 and box.holds(owl.public()) and re.search(rb'dropped \d+ GATE', page) is not None,
+              page)
+        code, said = mac.run(['link', 'add', 'box', box.key(), '127.0.0.1:%d' % box.port])
+        check('mac has box\'s record, by its key and place (no code, nothing on box)', code == 0, said)
+        code, said = mac.run(['link', 'box', 'true'])
+        check('live: mac, a member box does not know, links with box over udp, then tcp: no pairing (exit %d)' % code,
+              linked(said), said)
+        greetings, _, page = box.taken()
+        check('live: and box keeps mac by mac\'s own key, a greeting of mac\'s taken and not only owl\'s (%d greetings '
+              'taken, %d before mac dialled)' % (greetings, before), box.holds(mac.public()) and greetings > before,
+              page)
     finally:
         if forward:
             forward.stopped = True
