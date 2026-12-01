@@ -16993,6 +16993,483 @@ static fn bluetooth_carrier(void)
         (void)system_remove_at(AT_FDCWD, LINK_TRANSPORT_PATH, 0);
 }
 
+// link sync rows begin
+/*
+        link sync, both ends in this process: a client session and a far one
+        (link_self.session + 2 and + 3), each message the client says handed
+        to the far side and its answers back, with no socket between them
+        (wls_sync_step), and link_self.server said for whichever end turns.
+        The rows are docs/waterlink_sync.md's: PATH equals DIR (bytes, x bit,
+        mtime), a 1-byte edit in a 12 MB file sends < 64 KB, a rename sends
+        no content, a sync cut off after any message leaves the last
+        generation as it was, files the sync does not own survive, .. and
+        links out of DIR are refused, and a watched save is there in under
+        100 ms. The trees are under wls_sync_base; the client's cache under
+        its home, HOME pointed there while the rows run.
+*/
+static string_address wls_sync_base = "/root/sync-check";
+static struct link_session address_to wls_sync_c;
+static struct link_session address_to wls_sync_f;
+static positive wls_sync_data;     // DATA messages the far side was handed in the round
+static positive wls_sync_messages; // messages the client said in it
+
+static fn wls_sync_name(p8 address_to into, string_address leaf)
+{
+        string_copy_bounded((string_address)into, wls_sync_base, 512);
+        string_append_bounded((string_address)into, leaf, 512);
+}
+
+static p8 wls_sync_begin(string_address extra)
+{
+        p8 dir[512], far[512], request[LINK_REQUEST_MAX + 8], key[32];
+        string_address words[4];
+        positive length = 0;
+        p8 good;
+
+        wls_sync_name(dir, "/dir");
+        wls_sync_name(far, "/far");
+        words[0] = (string_address)dir;
+        words[1] = (string_address)far;
+        words[2] = extra;
+        wls_sync_c = link_self.session + 2;
+        wls_sync_f = link_self.session + 3;
+        wls_seeded(key, 32, 12);
+        link_self.server = false;
+        if (!link_session_open(wls_sync_c))
+                return false;
+        memory_copy(wls_sync_c->peer, key, 32);
+        string_copy_bounded((string_address)wls_sync_c->name, "far", sizeof wls_sync_c->name);
+        wls_sync_c->kind = LINK_KIND_SYNC;
+        wls_sync_c->answered = true;
+        if (!link_app_client_sync(wls_sync_c, words, extra ? 3 : 2, request, address_of length))
+                return false;
+        link_self.server = true;
+        good = link_session_open(wls_sync_f);
+        if (good)
+        {
+                memory_copy(wls_sync_f->peer, key, 32);
+                wls_sync_f->kind = LINK_KIND_SYNC;
+                good = request[0] == LINK_ASK_SYNC &&
+                       link_app_start_sync(wls_sync_f, request + 1, length - 1, WATERLINK_MAY_ALL);
+        }
+        link_self.server = false;
+        return good;
+}
+
+//      Both ends gone, as a client that is killed and the session the far side then lets go.
+static fn wls_sync_end(void)
+{
+        link_self.server = false;
+        if (wls_sync_c->used)
+                link_session_close(wls_sync_c);
+        link_self.server = true;
+        if (wls_sync_f->used)
+                link_session_close(wls_sync_f);
+        link_self.server = false;
+}
+
+//      What one end said, handed to the other: everything it has, or at most one message of the client's.
+static p8 wls_sync_hand(p8 from_client, p8 one)
+{
+        struct link_session address_to from = from_client ? wls_sync_c : wls_sync_f;
+        struct link_session address_to to = from_client ? wls_sync_f : wls_sync_c;
+        struct link_fs_buf address_to out = address_of from->app->out;
+        p8 moved = false;
+
+        while (out->len - out->pos >= LINK_APP_HEAD && to->app)
+        {
+                p8 address_to at = out->data + out->pos;
+                positive whole = LINK_APP_HEAD + memory_load_unaligned(p32, at + 1);
+
+                if (from_client)
+                {
+                        wls_sync_messages++;
+                        wls_sync_data += at[0] == 'D';
+                }
+                link_self.server = from_client;
+                (void)link_app_messages(to, from_client ? LINK_KEY_APP_UP : LINK_KEY_APP_DOWN, to->app->in,
+                                        at, whole);
+                link_self.server = false;
+                out->pos += whole;
+                moved = true;
+                if (one)
+                        break;
+        }
+        if (out->pos == out->len)
+                out->pos = out->len = 0;
+        return moved;
+}
+
+/*      One turn of each end, and what each said handed across. most bounds
+        the client's messages the far side is handed: past it the rest are
+        never delivered, as if the client had been killed. */
+static p8 wls_sync_step(positive most)
+{
+        p64 now = link_self.now = link_now();
+        p8 moved = false;
+
+        link_self.server = false;
+        sync_client_turn(wls_sync_c, now);
+        while (!most || wls_sync_messages < most)
+        {
+                if (!wls_sync_hand(true, most != 0))
+                        break;
+                moved = true;
+                (void)wls_sync_hand(false, false);
+        }
+        link_self.server = true;
+        sync_far_turn(wls_sync_f, now);
+        link_self.server = false;
+        moved |= wls_sync_hand(false, false);
+        return moved;
+}
+
+//      Until the client's round is over, or most of its messages are handed: whether it is over.
+static p8 wls_sync_pump(positive most)
+{
+        wls_sync_data = wls_sync_messages = 0;
+        for (positive turn = 0; turn < 100000; turn++)
+        {
+                struct link_sync address_to y = wls_sync_c->app->sync;
+
+                if (!wls_sync_step(most))
+                {
+                        if (wls_sync_c->app->done || (y->stage == SYNC_WATCHING && turn))
+                                return true;
+                        if (most && wls_sync_messages >= most)
+                                return false;
+                        process_nap_ns(200000);
+                }
+        }
+        return false;
+}
+
+//      A whole round: begun, pumped through, ended; its client's status, or -1 when it did not end.
+static b32 wls_sync_round(string_address extra, p64 address_to sent)
+{
+        b32 status = -1;
+
+        if (wls_sync_begin(extra) && wls_sync_pump(0))
+        {
+                status = wls_sync_c->app->status;
+                if (sent)
+                        address_to sent = wls_sync_c->app->sync->sent;
+        }
+        wls_sync_end();
+        return status;
+}
+
+//      A tree as a manifest: every file and link under top in path order, but .waterlink and what is never sent.
+static p8 wls_sync_tree(string_address leaf, struct sync_list address_to into)
+{
+        struct link_sync address_to y = link_app_map(sizeof(struct link_sync));
+        struct sync_walk_state address_to w = link_app_map(sizeof(struct sync_walk_state));
+        static const string_address never[] = {".git/", ".DS_Store", "._*", "/.waterlink/"};
+        p8 top[512];
+        bipolar fd;
+        p8 good;
+
+        wls_sync_name(top, leaf);
+        memory_zero(into, sizeof address_to into);
+        if (!y || !w)
+                return false;
+        y->watch_fd = y->reading = y->root_fd = y->state_fd = y->lock_fd = y->stage_fd = y->pack_fd = -1;
+        for (positive at = 0; at < array_count(never); at++)
+                (void)sync_exclude_add(y, never[at], string_length(never[at]));
+        fd = system_open_at(AT_FDCWD, (string_address)top, FILE_READ | O_DIRECTORY | O_CLOEXEC);
+        w->y = y;
+        w->full = true;
+        good = fd >= 0 && sync_walk(w, fd, 0, 0) && sync_sort(address_of y->now);
+        if (fd >= 0)
+                system_close(fd);
+        address_to into = y->now;
+        memory_zero(address_of y->now, sizeof y->now);
+        link_sync_close(&(struct link_app){.sync = y});
+        link_app_unmap(w, sizeof(struct sync_walk_state));
+        return good;
+}
+
+//      Two trees the same: each entry's path, kind, mode, size, modification time, bytes and target.
+static p8 wls_sync_same(struct sync_list address_to one, struct sync_list address_to two)
+{
+        if (one->count != two->count)
+                return false;
+        for (positive at = 0; at < one->count; at++)
+        {
+                struct sync_entry address_to a = sync_at(one, at);
+                struct sync_entry address_to b = sync_at(two, at);
+
+                if (a->kind != b->kind || a->mode != b->mode || a->size != b->size || a->mtime != b->mtime ||
+                    memory_compare(a->hash, b->hash, SYNC_HASH) ||
+                    sync_compare_names(sync_name(one, a), a->name_length, sync_name(two, b), b->name_length) ||
+                    sync_compare_names(sync_target(one, a), a->target_length, sync_target(two, b), b->target_length))
+                        return false;
+        }
+        return true;
+}
+
+static p8 wls_sync_trees_same(void)
+{
+        struct sync_list dir, far;
+        p8 same = wls_sync_tree("/dir", address_of dir) && wls_sync_tree("/far", address_of far) &&
+                  wls_sync_same(address_of dir, address_of far);
+
+        sync_list_free(address_of dir);
+        sync_list_free(address_of far);
+        return same;
+}
+
+static p8 wls_sync_file(string_address leaf, address_any bytes, positive length, positive mode)
+{
+        p8 path[512];
+
+        wls_sync_name(path, leaf);
+        return wls_write((string_address)path, bytes, length, mode);
+}
+
+static p8 wls_sync_exists(string_address leaf)
+{
+        p8 path[512];
+        file_facts facts;
+
+        wls_sync_name(path, leaf);
+        return file_look(AT_FDCWD, (string_address)path, AT_SYMLINK_NOFOLLOW, address_of facts);
+}
+
+static p8 wls_sync_manifest(struct sync_grow address_to into)
+{
+        p8 path[512];
+
+        wls_sync_name(path, "/far/.waterlink/manifest");
+        return sync_slurp(AT_FDCWD, (string_address)path, into);
+}
+
+/*      HOME pointed under the base, where it is in the vector the process was
+        given, so the client's cache is the rows' own: answers what it was. */
+static string_address wls_sync_home(string_address home)
+{
+        string_address address_to environment = program_environment_list();
+        string_address was = null;
+
+        for (positive at = 0; environment && environment[at]; at++)
+                if (!memory_compare(environment[at], "HOME=", 5))
+                {
+                        was = environment[at];
+                        environment[at] = home;
+                        break;
+                }
+        return was;
+}
+
+static fn sync_rows(void)
+{
+        static p8 home_line[600];
+        static p8 big[12u << 20];
+        p8 path[512], other[512];
+        string_address home_was;
+        struct sync_grow before = {0}, after = {0};
+        struct sync_list tree_before, tree_after;
+        p64 sent = 0;
+        b32 status;
+
+        memory_copy(home_line, "HOME=", 5);
+        wls_sync_name(home_line + 5, "/home");
+        home_was = wls_sync_home((string_address)home_line);
+        for (positive at = 0; at < 8; at++)
+        {
+                static const string_address folders[] = {"", "/dir", "/dir/sub", "/dir/sub/deep", "/dir/.git",
+                                                          "/far", "/home", "/far/out"};
+
+                wls_sync_name(path, folders[at]);
+                (void)system_make_directory_at(AT_FDCWD, (string_address)path, 0755);
+        }
+        (void)wls_sync_file("/dir/a.txt", "hello\n", 6, 0644);
+        (void)wls_sync_file("/dir/run.sh", "#!/bin/sh\necho hi\n", 18, 0755);
+        (void)system_random_fill(big, 300000, 0);
+        (void)wls_sync_file("/dir/sub/mid.bin", big, 300000, 0644);
+        (void)wls_sync_file("/dir/sub/deep/d.txt", "deep\n", 5, 0600);
+        (void)wls_sync_file("/dir/empty", "", 0, 0644);
+        (void)wls_sync_file("/dir/.git/HEAD", "ref\n", 4, 0644);
+        wls_sync_name(path, "/dir/sub/link");
+        (void)system_symbolic_link_at("../a.txt", AT_FDCWD, (string_address)path);
+
+        status = wls_sync_round(null, null);
+        check("sync: a first sync makes PATH the same as DIR, bytes, x bit, mtime and links",
+              status == 0 && wls_sync_trees_same() && !wls_sync_exists("/far/.git"));
+
+        status = wls_sync_round(null, &sent);
+        check("sync: with nothing changed it is one message and under a kilobyte",
+              status == 0 && wls_sync_messages == 1 && sent < 1024);
+
+        (void)system_random_fill(big, sizeof big, 0);
+        (void)wls_sync_file("/dir/big.bin", big, sizeof big, 0644);
+        status = wls_sync_round(null, null);
+        check("sync: a 12 MB file goes", status == 0 && wls_sync_trees_same());
+        big[6000000] ^= 0x5a;
+        {
+                bipolar fd;
+
+                wls_sync_name(path, "/dir/big.bin");
+                fd = system_open_at(AT_FDCWD, (string_address)path, FILE_READ_WRITE | O_CLOEXEC);
+                (void)system_call_4(syscall(pwrite64), (positive)fd, (positive)(big + 6000000), 1, 6000000);
+                system_close(fd);
+        }
+        status = wls_sync_round(null, &sent);
+        check("sync: a 1-byte edit in it sends less than 64 KB",
+              status == 0 && wls_sync_trees_same() && sent < 65536);
+
+        wls_sync_name(path, "/dir/big.bin");
+        wls_sync_name(other, "/dir/sub/renamed.bin");
+        (void)system_rename_at(AT_FDCWD, (string_address)path, AT_FDCWD, (string_address)other, 0);
+        status = wls_sync_round(null, &sent);
+        check("sync: a rename sends no content, only the manifest",
+              status == 0 && !wls_sync_data && wls_sync_trees_same() && sent < 4096);
+
+        //      Cut off after each message of a round in turn: the far side is
+        //      as it was, its manifest the same bytes, until the commit.
+        (void)system_random_fill(big, 200000, 0);
+        (void)wls_sync_file("/dir/sub/new.bin", big, 200000, 0644);
+        (void)wls_sync_file("/dir/a.txt", "hello again\n", 12, 0644);
+        {
+                p8 intact = wls_sync_manifest(address_of before) && wls_sync_tree("/far", address_of tree_before);
+                positive cut = 0;
+
+                for (positive most = 1; intact && most < 200; most++)
+                {
+                        p8 over;
+
+                        if (!wls_sync_begin(null))
+                        {
+                                intact = false;
+                                break;
+                        }
+                        over = wls_sync_pump(most);
+                        wls_sync_end();
+                        if (over)
+                                break;
+                        cut++;
+                        intact = wls_sync_manifest(address_of after) && after.len == before.len &&
+                                 !memory_compare(after.data, before.data, before.len) &&
+                                 wls_sync_tree("/far", address_of tree_after) &&
+                                 wls_sync_same(address_of tree_before, address_of tree_after);
+                        sync_list_free(address_of tree_after);
+                }
+                check("sync: a sync cut off after any message leaves the last generation as it was",
+                      intact && cut >= 6);
+                sync_list_free(address_of tree_before);
+        }
+        status = wls_sync_round(null, null);
+        check("sync: and the next one makes PATH DIR's", status == 0 && wls_sync_trees_same());
+
+        (void)wls_sync_file("/far/out/build.o", "built\n", 6, 0644);
+        (void)wls_sync_file("/far/notes.txt", "mine\n", 5, 0644);
+        wls_sync_name(path, "/dir/empty");
+        (void)system_remove_at(AT_FDCWD, (string_address)path, 0);
+        status = wls_sync_round(null, null);
+        check("sync: files the sync did not put there survive, and what DIR lost goes",
+              status == 0 && wls_sync_exists("/far/out/build.o") && wls_sync_exists("/far/notes.txt") &&
+                      !wls_sync_exists("/far/empty"));
+        wls_sync_name(path, "/far/out/build.o");
+        (void)system_remove_at(AT_FDCWD, (string_address)path, 0);
+        wls_sync_name(path, "/far/out");
+        (void)system_remove_at(AT_FDCWD, (string_address)path, AT_REMOVEDIR);
+        wls_sync_name(path, "/far/notes.txt");
+        (void)system_remove_at(AT_FDCWD, (string_address)path, 0);
+
+        (void)wls_sync_file("/far/clash.txt", "theirs\n", 7, 0644);
+        (void)wls_sync_file("/dir/clash.txt", "ours\n", 5, 0644);
+        (void)wls_sync_manifest(address_of before);
+        status = wls_sync_round(null, null);
+        (void)wls_sync_manifest(address_of after);
+        check("sync: a new path where a file the sync did not put stands is refused, and nothing changes",
+              status == 1 && after.len == before.len && !memory_compare(after.data, before.data, before.len));
+        wls_sync_name(path, "/dir/clash.txt");
+        (void)system_remove_at(AT_FDCWD, (string_address)path, 0);
+        wls_sync_name(path, "/far/clash.txt");
+        (void)system_remove_at(AT_FDCWD, (string_address)path, 0);
+
+        wls_sync_name(path, "/dir/outside");
+        (void)system_symbolic_link_at("/etc/hostname", AT_FDCWD, (string_address)path);
+        status = wls_sync_round(null, null);
+        check("sec: sync: a link to an absolute path is refused", status == 1 && !wls_sync_exists("/far/outside"));
+        (void)system_remove_at(AT_FDCWD, (string_address)path, 0);
+        wls_sync_name(path, "/dir/sub/deep/up");
+        (void)system_symbolic_link_at("../../../x", AT_FDCWD, (string_address)path);
+        status = wls_sync_round(null, null);
+        check("sec: sync: a link that climbs out of DIR is refused", status == 1);
+        (void)system_remove_at(AT_FDCWD, (string_address)path, 0);
+
+        check("sec: sync: a manifest path with .., an empty or absolute one, or .waterlink's is refused",
+              !sync_path_good((p8 address_to) "a/../b", 6) && !sync_path_good((p8 address_to) "../x", 4) &&
+                      !sync_path_good((p8 address_to) "/x", 2) && !sync_path_good((p8 address_to) "a//b", 4) &&
+                      !sync_path_good((p8 address_to) ".waterlink/manifest", 19) &&
+                      !sync_path_good((p8 address_to) "a/./b", 5) && sync_path_good((p8 address_to) "a/.b/c", 6));
+        check("sec: sync: a link's target may not climb out of the tree",
+              !sync_target_good((p8 address_to) "sub/l", 5, (p8 address_to) "../../x", 7) &&
+                      sync_target_good((p8 address_to) "sub/l", 5, (p8 address_to) "../a", 4) &&
+                      !sync_target_good((p8 address_to) "l", 1, (p8 address_to) "/etc/x", 6));
+        //      A far side handed a manifest that names ../ refuses it and writes nothing.
+        if (wls_sync_begin(null))
+        {
+                struct link_app address_to f = wls_sync_f->app;
+                p8 open[1 + SYNC_HASH + 8 + 16 + SYNC_HASH];
+                p8 entry[1 + 4 + 8 + 8 + SYNC_HASH + 2 + 7];
+
+                memory_zero(open, sizeof open);
+                memory_zero(entry, sizeof entry);
+                entry[0] = SYNC_FILE;
+                memory_store_unaligned(p16, entry + 53, 7);
+                memory_copy(entry + 55, "../evil", 7);
+                link_self.server = true;
+                (void)sync_far_take_message(wls_sync_f, 'O', open, sizeof open);
+                (void)sync_far_take_message(wls_sync_f, 'M', entry, sizeof entry);
+                link_self.server = false;
+                check("sec: sync: the far side refuses a manifest that climbs out of PATH",
+                      f->sync->stage == SYNC_IDLE && f->out.len && !wls_sync_exists("/evil"));
+                wls_sync_end();
+        }
+
+        //      A watched save, timed from the write until the far side has it.
+        if (wls_sync_begin("--watch") && wls_sync_pump(0))
+        {
+                p64 began, took = ~0ull;
+
+                (void)wls_sync_file("/dir/saved.txt", "saved\n", 6, 0644);
+                began = link_now();
+                for (positive turn = 0; turn < 20000 && took == ~0ull; turn++)
+                {
+                        p8 seen[8];
+
+                        //      What the client's wait does when the watch is readable: here it is asked every turn.
+                        wls_sync_c->app->sync->watch_quiet = false;
+                        if (!wls_sync_step(0))
+                                process_nap_ns(200000);
+                        wls_sync_name(path, "/far/saved.txt");
+                        {
+                                bipolar fd = system_open_at(AT_FDCWD, (string_address)path, FILE_READ | O_CLOEXEC);
+
+                                if (fd >= 0)
+                                {
+                                        if (system_read_once(fd, seen, sizeof seen) == 6 && !memory_compare(seen, "saved\n", 6))
+                                                took = link_age(link_now(), began);
+                                        system_close(fd);
+                                }
+                        }
+                }
+                check("sync: a watched save is there in under 100 ms", took < 100000);
+                if (took >= 100000)
+                        string_format(log, "  the save took %p us\n", (positive)took), log_flush();
+        }
+        else
+                check("sync: a watch begins", false);
+        wls_sync_end();
+        sync_grow_free(address_of before);
+        sync_grow_free(address_of after);
+        if (home_was)
+                (void)wls_sync_home(home_was);
+}
+// link sync rows end
+
 b32 main(void)
 {
         bipolar listener;
@@ -17034,6 +17511,7 @@ b32 main(void)
         identity_creation_races();
         staging();
         publication();
+        sync_rows();
         own_files();
         missing_own_files();
         standard_stream_prepare_failures();
