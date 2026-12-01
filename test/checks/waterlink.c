@@ -16542,6 +16542,50 @@ done:
 
 
 /*
+        A refusal (cast.c) on the session cast_channels keeps with desk, the
+        sound server's socket a socketpair: an ask desk refused with a line
+        that is not its grant's (its person stopped it in the share app) is a
+        row DENIED with that line, not one that looks granted, plays nothing
+        and is asked again every five seconds.
+*/
+static fn cast_refusal(struct link_session address_to s)
+{
+        static const char line[] = "stopped there by its person, until the link comes up again";
+        struct waterlink_frame head;
+        p8 payload[96];
+        b32 pair[2] = {-1, -1};
+        link_cast_message m;
+        p8 denied = false;
+
+        if (system_call_4(syscall(socketpair), 1, 5 | 0x80000 | 0x800, 0, (positive)pair) < 0)
+        {
+                check("refusal: a socketpair stands in for the sound server", false);
+                return;
+        }
+        memory_zero(address_of head, sizeof head);
+        link_cast_server.fd = pair[0], link_cast_server.quiet = false, link_cast_server.tried = link_now();
+        memory_zero(link_cast_server.said, sizeof link_cast_server.said);
+        s->cast->heard = true, s->cast->grants = WATERLINK_MAY_MIC;
+        link_cast_unmap(s->cast->ask[LINK_CAST_MIC].in);
+        s->cast->ask[LINK_CAST_MIC].in = null, s->cast->ask[LINK_CAST_MIC].state = LINK_CAST_ASKED;
+        payload[0] = 'N', payload[1] = LINK_CAST_MIC;
+        memory_copy(payload + 2, line, sizeof line - 1);
+        head.key = LINK_KEY_CAST_CONTROL, head.length = (p16)(2 + sizeof line - 1), head.flags = WATERLINK_FRAME_DURABLE, head.sequence = 80003;
+        (void)link_hear(s, address_of head, payload);
+        link_cast_rows();
+        while (system_call_3(syscall(read), (positive)pair[1], (positive)address_of m, sizeof m) == (bipolar)sizeof m)
+                if (m.op == 'R' && m.kind == LINK_CAST_MIC && string_equals((string_address)m.machine, "desk"))
+                        denied = m.flags == LINK_CAST_DENIED && string_equals((string_address)m.allow, (string_address)line);
+        string_format(log, "  refusal: desk's person stopped its microphone: the row is %s\n", denied ? "DENIED, with desk's line" : "not DENIED");
+        log_flush();
+        check("refusal: an ask refused with a line that is not the grant's is a row DENIED with it", denied);
+        s->cast->refusal[LINK_CAST_MIC][0] = 0;
+        system_close(pair[1]);
+        system_close(pair[0]);
+        link_cast_server.fd = -1;
+}
+
+/*
         The cast engine's channels (cast.c): the grants off for every machine
         a pairing, a group or a new record gives, and on in the machine's own
         switch from the start; the frames on the cast keys judged before a byte
@@ -16729,6 +16773,7 @@ static fn cast_channels(void)
         s->cast->looked = 0;
         link_cast_session_turn(s, link_now());
         check("taken away, it is said, and the microphone's stream ends", s->cast->grants_said == 0 && s->cast->give[LINK_CAST_MIC].state == 0);
+        cast_refusal(s);
         link_session_close(s);
         check("a session closed lets its cast state go", !s->used || !s->cast);
         link_self.server = server;
