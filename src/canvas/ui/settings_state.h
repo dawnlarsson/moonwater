@@ -292,4 +292,115 @@ static inline int settings_state_warns(const char *line, unsigned long length)
                line[word + 4] == 'u' && line[word + 5] == 's' && line[word + 6] == 'e' && line[word + 7] == 'd' && line[word + 8] == ':';
 }
 
+/*
+        The Security group's Keys table, as moonwater keys says it (src/waterlink/command.c, THE KEYS, and src/sh/host/keys.c): an area's
+        line, its word and a colon (waterlink: 3 keys), then a line a key, two blanks and six words a blank or more apart: its id (hexadecimal
+        digits), its kind, its name, its state, its fingerprint (- for none) and what may be done with it, the words a comma apart (- for
+        none), remove with a ! after it where it is asked at a terminal. The command says what each key takes, so the window offers what the
+        line says and keeps no rules of its own; a remove asked at a terminal it does not offer, having none to ask at.
+*/
+enum { SETTINGS_KEYS_WATERLINK = 0, SETTINGS_KEYS_SSH = 1, SETTINGS_KEYS_TRUST = 2, SETTINGS_KEYS_OTHER = 3, SETTINGS_KEYS_AREAS = 4 };
+// The actions, a bit each in this order (the command's keys_action_words).
+enum { SETTINGS_KEY_ENABLE = 0, SETTINGS_KEY_DISABLE = 1, SETTINGS_KEY_BLOCK = 2, SETTINGS_KEY_UNBLOCK = 3, SETTINGS_KEY_REMOVE = 4,
+       SETTINGS_KEY_EXPORT = 5, SETTINGS_KEY_ACTIONS = 6 };
+static const char *const settings_keys_areas[SETTINGS_KEYS_AREAS] = {"waterlink", "ssh", "trust", "other"};
+static const char *const settings_keys_actions[SETTINGS_KEY_ACTIONS] = {"enable", "disable", "block", "unblock", "remove", "export"};
+
+struct settings_key_line
+{
+        char id[16], kind[16], name[64], state[16], fingerprint[72];
+        unsigned int actions; // a bit for each action the line says (1 << SETTINGS_KEY_*)
+        unsigned int gated;   // and of them, the ones asked at a terminal
+};
+
+// Whether a word of a line (length bytes at text) is the word given, whole.
+static inline int settings_keys_is(const char *text, unsigned long length, const char *word)
+{
+        unsigned long at = 0;
+
+        while (at < length && word[at] && text[at] == word[at])
+                at++;
+        return at == length && !word[at];
+}
+
+// The area a line starts, by its word and a colon at its start: its SETTINGS_KEYS_*, or -1 for a line that starts none.
+static inline int settings_keys_area(const char *line, unsigned long length)
+{
+        unsigned long word = 0;
+
+        while (word < length && line[word] != ':' && line[word] != ' ')
+                word++;
+        if (word == length || line[word] != ':')
+                return -1;
+        for (int area = 0; area < SETTINGS_KEYS_AREAS; area++)
+                if (settings_keys_is(line, word, settings_keys_areas[area]))
+                        return area;
+        return -1;
+}
+
+/*
+        A key's line taken apart: true, and its words in out (each cut to its room), for a line of two blanks and six words whose first is
+        four to fifteen hexadecimal digits; false for any other line (an area's, the columns' names, a note). An action word the window does
+        not know is passed over.
+*/
+static inline int settings_keys_line(const char *line, unsigned long length, struct settings_key_line *out)
+{
+        const char *word[6];
+        unsigned long size[6], at = 2, count = 0;
+
+        if (length < 3 || line[0] != ' ' || line[1] != ' ' || line[2] == ' ')
+                return 0;
+        while (at < length && count < 6)
+        {
+                word[count] = line + at;
+                while (at < length && line[at] != ' ')
+                        at++;
+                size[count] = (unsigned long)(line + at - word[count]);
+                count++;
+                while (at < length && line[at] == ' ')
+                        at++;
+        }
+        if (count != 6 || at != length || size[0] < 4 || size[0] >= sizeof(out->id))
+                return 0;
+        for (unsigned long k = 0; k < size[0]; k++)
+                if (!((word[0][k] >= '0' && word[0][k] <= '9') || (word[0][k] >= 'a' && word[0][k] <= 'f')))
+                        return 0;
+        {
+                char *const into[5] = {out->id, out->kind, out->name, out->state, out->fingerprint};
+                const unsigned long room[5] = {sizeof(out->id), sizeof(out->kind), sizeof(out->name), sizeof(out->state), sizeof(out->fingerprint)};
+
+                for (int w = 0; w < 5; w++)
+                {
+                        unsigned long kept = size[w] < room[w] ? size[w] : room[w] - 1;
+
+                        for (unsigned long k = 0; k < kept; k++)
+                                into[w][k] = word[w][k];
+                        into[w][kept] = 0;
+                }
+        }
+        out->actions = out->gated = 0;
+        for (unsigned long from = 0; from < size[5];)
+        {
+                unsigned long stop = from, last;
+                int bang;
+
+                while (stop < size[5] && word[5][stop] != ',')
+                        stop++;
+                last = stop;
+                bang = last > from && word[5][last - 1] == '!';
+                last -= (unsigned long)bang;
+                for (int a = 0; a < SETTINGS_KEY_ACTIONS; a++)
+                        if (settings_keys_is(word[5] + from, last - from, settings_keys_actions[a]))
+                                out->actions |= 1u << a, out->gated |= bang ? 1u << a : 0u;
+                from = stop + 1;
+        }
+        return 1;
+}
+
+// What the window offers for a key: what its line says, less what is asked at a terminal, which the window has none of.
+static inline unsigned int settings_keys_offered(const struct settings_key_line *key)
+{
+        return key->actions & ~key->gated;
+}
+
 #endif

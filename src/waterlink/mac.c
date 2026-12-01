@@ -86,6 +86,9 @@ b32 main(void)
 
         if (count >= 2 && string_equals(words[1], "link"))
                 answer = link_main(words, count);
+        //      moonwater keys: the link's keys, the only ones a Mac's moonwater keeps (command.c, THE KEYS).
+        else if (count >= 2 && string_equals(words[1], "keys"))
+                answer = keys_main(words, count);
         else if (count >= 1 && mac_invoked_as_waterlink(words[0]))
         {
                 string_address shifted[128];
