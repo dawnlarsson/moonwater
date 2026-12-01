@@ -53,9 +53,12 @@ enum { SETTINGS_UNREAD = 0u, SETTINGS_READ = 1u, SETTINGS_ABSENT = 2u, SETTINGS_
 #define SETTINGS_ALL_HEADER "All commands"
 #define SETTINGS_EXTERNAL_HEADER "External devices"
 
-enum { SETTINGS_FEED_ROWS = 1u, SETTINGS_FEED_WIFI, SETTINGS_FEED_DEVICES, SETTINGS_FEED_HARDWARE, SETTINGS_FEED_LINKS, SETTINGS_FEED_STARTUP };
-#define SETTINGS_LISTS 5
+enum { SETTINGS_FEED_ROWS = 1u, SETTINGS_FEED_WIFI, SETTINGS_FEED_DEVICES, SETTINGS_FEED_HARDWARE, SETTINGS_FEED_LINKS, SETTINGS_FEED_STARTUP,
+       SETTINGS_FEED_KEYS };
+#define SETTINGS_LISTS 6
 #define SETTINGS_STARTUP_LIST 4  // the Boot group's: what the desktop starts with it (desktop startup), the person's to order
+#define SETTINGS_KEYS_LIST 5     // the Security group's: every key the machine keeps, an area a section (moonwater keys)
+#define SETTINGS_KEYS_COLUMNS 5  // a key's name, its kind, its id, its state and its fingerprint
 #define SETTINGS_STARTUP_ORDER 1 // and its entries are one ordered group of the kit's (ui_row.order)
 #define SETTINGS_STARTUP_COLUMNS 3   // a table as Waterlink's is: the program (or the command), its command, and a check that starts it
 #define SETTINGS_STARTUP_ON_COLUMN 2
@@ -95,6 +98,7 @@ static const struct settings_feed settings_feeds[] = {
     {"Devices", null, {"device", "list"}, "Internal storage", 3000, SETTINGS_FEED_HARDWARE},
     {"Waterlink", "Waterlink", {"link"}, "Linked machines", 500, SETTINGS_FEED_LINKS},
     {"Boot", null, {"desktop", "startup"}, "Programs started with the desktop", 3000, SETTINGS_FEED_STARTUP},
+    {"Security", "Keys", {"keys"}, "Keys", 3000, SETTINGS_FEED_KEYS},
     {"Power", null, {null}, null, 2000, SETTINGS_FEED_ROWS},
     {"Time", null, {null}, null, 1000, SETTINGS_FEED_ROWS},
     {"Network", null, {null}, null, 2000, SETTINGS_FEED_ROWS},
@@ -154,6 +158,7 @@ static const char address_to const settings_asks[][3] = {
     {"wipe"}, {"install"}, {"setup", "install"}, {"setup", "update"}, {"setup", "use"}, {"setup", "rollback"}, {"sleep"},
     {"hibernate"}, {"bios", "reboot"}, {"desktop", "start"}, {"desktop", "rest"}, {"desktop", "off"}, {"link", "remove"},
     {"link", "group", "leave"}, {"wifi", "remove"}, {"bluetooth", "remove"}, {"cpu", "offline"}, {"init", "remove"}, {"exit", "remove"},
+    {"keys", "waterlink", "remove"}, {"keys", "ssh", "remove"}, {"keys", "trust", "remove"}, {"keys", "other", "remove"},
 };
 
 /* ---- model & string helpers ---- */
@@ -403,6 +408,9 @@ static struct
         int picker_out;
         char address_to picked;
         positive picked_used, picked_room;
+        // What the picker is up for (SETTINGS_PICK_*), and for a key's export its area and id.
+        int pick_purpose;
+        char pick_area[16], pick_id[16];
 } settings;
 
 static struct settings_large
@@ -843,6 +851,13 @@ static const struct settings_generic address_to settings_generic_of(int row) { i
 static int settings_list_of(int row) { int at; return settings_domain_of(row, &at) == SETTINGS_DOM_LIST ? at / SETTINGS_LIST_STEP : -1; }
 static int settings_device_section(const struct settings_item address_to item) { return item->where == SETTINGS_WHERE_INTERNAL ? 0 : item->where == SETTINGS_WHERE_NONE ? 2 : 1; }
 static int settings_link_section(const struct settings_item address_to item) { return item->kind != SETTINGS_LIST_ACTION && item->where == 0 ? 0 : 1; }
+// A keys' area as its section is headed: the link's and ssh's by their groups' names, which the language says, the others' in its words.
+static const char address_to settings_keys_area_name(unsigned char where)
+{
+        return where == SETTINGS_KEYS_WATERLINK ? "Waterlink" : where == SETTINGS_KEYS_SSH ? "SSH"
+               : where == SETTINGS_KEYS_TRUST   ? WORDS(settings_keys_trust)
+                                                : WORDS(settings_role_other);
+}
 static int settings_pos(int row) { return ui_list_at(&settings.list, row); }
 static int settings_editing(void) { return settings.edit.open ? settings.edit.owner : -1; }
 
@@ -931,6 +946,10 @@ static int settings_way_row(unsigned char way);
 
 static const char address_to settings_item_text(const struct settings_item address_to item)
 {
+        if (item->kind == SETTINGS_KEY)
+                return WORDS(settings_keys_keys);
+        if (item->kind == SETTINGS_ADD && settings_item_in(item, SETTINGS_KEYS_LIST))
+                return WORDS(settings_keys_add_keys);
         if (item->kind == SETTINGS_STARTUP)
                 return WORDS(settings_startup_keys);
         if (item->kind == SETTINGS_ADD && settings_item_startup(item))
@@ -991,6 +1010,13 @@ static int settings_section_start(int row)
                                 at--;
                         return SETTINGS_LIST_ID(3, at);
                 }
+                // The keys' areas, a section each (where): the link's, with its add row last, then ssh's, trust's and the others'.
+                if (list == SETTINGS_KEYS_LIST && item)
+                {
+                        while (at > 0 && settings.item[list][at - 1].where == item->where)
+                                at--;
+                        return SETTINGS_LIST_ID(list, at);
+                }
                 return SETTINGS_LIST_ID(list, 0);
         }
         default: return row;
@@ -1015,6 +1041,8 @@ static const char address_to settings_section(int row)
                         return settings_device_section(it) == 1 ? SETTINGS_EXTERNAL_HEADER : "";
                 if (list == 3 && it && settings_link_section(it) == 0)
                         return "This machine";
+                if (list == SETTINGS_KEYS_LIST && it)
+                        return settings_keys_area_name(it->where);
                 return settings_feeds[list].heading;
         }
         default: return "";
@@ -2143,6 +2171,22 @@ static const char address_to settings_act_words(string_address address_to words)
         words[0] = null;
         if (!what[0] || what[1] != '\n')
                 return null;
+        // A key's action (settings_keys_act): moonwater keys and its words, a line each of the value after its code.
+        if (what[0] == 'K')
+        {
+                positive count = 2;
+                words[0] = settings.moonwater, words[1] = (string_address) "keys";
+                for (char address_to at = what + 2; *at && count < 8;)
+                {
+                        words[count++] = (string_address)at;
+                        while (*at && *at != '\n')
+                                at++;
+                        if (*at)
+                                *at++ = 0;
+                }
+                words[count] = null;
+                return null;
+        }
         for (positive at = 0; at < sizeof(settings_act_specs) / sizeof(settings_act_specs[0]); at++)
                 if (settings_act_specs[at].code == what[0]) { spec = &settings_act_specs[at]; break; }
         if (!spec || !(name = what + 2)[0])
@@ -2269,8 +2313,11 @@ static fn settings_alarm_lines(int row, int owner, unsigned int from, const char
 // Whether a row's verb is waterlink's, whose tags the command line marks its warnings with.
 static b32 settings_link_verb(int row)
 {
-        return row >= 0 && row < SETTINGS_ANY && ((settings_rows[row].read[0] && string_equals((string_address)settings_rows[row].read[0], (string_address) "link")) ||
-                                                  (settings_rows[row].set[0] && string_equals((string_address)settings_rows[row].set[0], (string_address) "link")));
+        return row >= 0 && row < SETTINGS_ANY &&
+               ((settings_rows[row].read[0] && (string_equals((string_address)settings_rows[row].read[0], (string_address) "link") ||
+                                                string_equals((string_address)settings_rows[row].read[0], (string_address) "keys"))) ||
+                (settings_rows[row].set[0] && (string_equals((string_address)settings_rows[row].set[0], (string_address) "link") ||
+                                               string_equals((string_address)settings_rows[row].set[0], (string_address) "keys"))));
 }
 
 /*
@@ -2434,7 +2481,11 @@ static fn settings_next_job(void)
                 else if (settings.job == SETTINGS_JOB_ACT)
                 {
                         const char address_to pass = settings_act_words(words);
-                        b32 started = words[0] && settings_start(words, words[4] ? 5 : 4, pass);
+                        positive said = 0;
+                        b32 started;
+                        while (said < SETTINGS_WORDS && words[said])
+                                said++;
+                        started = words[0] && settings_start(words, said, pass);
                         settings_wipe(settings.job_value, sizeof(settings.job_value));
                         if (started) return;
                         count = 0;
@@ -2481,12 +2532,23 @@ static fn settings_ask_all(void)
 static positive settings_slot(int row) { positive at = 0; while (at < settings.queued && settings.queue[at].row != row) at++; return at; }
 static b32 settings_action_busy(int row) { return settings_slot(row) < settings.queued || (settings.runner.child > 0 && settings.job == row && settings.job_sets); }
 
+// A key's action that lets something in or writes a secret out (switched on, unblocked, exported): the hand of a person's, as allowing is.
+static b32 settings_keys_deliberate(const char address_to value)
+{
+        const char address_to action = value[0] == 'K' && value[1] == '\n' ? string_first_of((string_address)value + 2, '\n') : null;
+        static const char address_to const words[] = {"enable\n", "unblock\n", "export\n"};
+        for (positive at = 0; action && at < sizeof(words) / sizeof(words[0]); at++)
+                if (!string_compare_max((string_address)action + 1, (string_address)words[at], string_length((string_address)words[at])))
+                        return true;
+        return false;
+}
+
 static b32 settings_refused(int row, const char address_to value)
 {
         b32 delib = false;
         if (settings.hand) return false;
         if (row == SETTINGS_JOB_ACT)
-                delib = value && (value[0] == 'v' || value[0] == 'l' || value[0] == 'L' || value[0] == 'o');
+                delib = value && (value[0] == 'v' || value[0] == 'l' || value[0] == 'L' || value[0] == 'o' || settings_keys_deliberate(value));
         else if (row >= 0 && row < SETTINGS_ANY)
                 delib = settings_rows[row].deliberate && (settings_rows[row].kind != SETTINGS_SWITCH || string_equals((string_address)value, (string_address) "on"));
         else if (row >= SETTINGS_ANY && row < (int)SETTINGS_LIST)
@@ -3316,6 +3378,61 @@ static fn settings_feed_startup(void)
         settings.item_count[SETTINGS_STARTUP_LIST] = (int)count;
 }
 
+/*
+        The Security group's list, as moonwater keys says it (settings_state.h reads each line): an area's line starts its section, a key's
+        line is an item of it (its name the label, its id in port, its kind in access, its state and its fingerprint in detail, and the
+        actions the window offers for it, a bit each, in grants), and after the link's keys comes the add row, whose ways import a key file
+        and make a group (the registry's rows of them, .way 4 and 5). The command says what each key takes; the window keeps no rules of its
+        own.
+*/
+static fn settings_feed_keys(void)
+{
+        char line[SETTINGS_PROBE], address_to text;
+        positive at, size, count = 0;
+        int area = SETTINGS_KEYS_WATERLINK;
+        b32 added = false;
+
+        for (at = 0; settings_feed_line(&at, line, sizeof(line), &text, &size);)
+        {
+                struct settings_key_line key;
+                struct settings_item address_to it;
+                int started = settings_keys_area(text, size);
+
+                if (started >= 0)
+                {
+                        // The link's area ends: its add row, before the next area's keys.
+                        if (area == SETTINGS_KEYS_WATERLINK && started != SETTINGS_KEYS_WATERLINK && !added && (it = settings_item_slot(SETTINGS_KEYS_LIST, count)))
+                                it->kind = SETTINGS_ADD, it->where = SETTINGS_KEYS_WATERLINK, count++, added = true,
+                                settings_item_label(it, WORDS(settings_keys_add), string_length((string_address)WORDS(settings_keys_add)));
+                        area = started;
+                        continue;
+                }
+                if (!settings_keys_line(text, size, &key) || !(it = settings_item_slot(SETTINGS_KEYS_LIST, count)))
+                        continue;
+                it->kind = SETTINGS_KEY, it->where = (unsigned char)area, it->grants = (unsigned char)settings_keys_offered(&key);
+                settings_item_label(it, key.name, string_length((string_address)key.name));
+                string_copy_bounded((string_address)it->port, (string_address)key.id, sizeof(it->port));
+                string_copy_bounded((string_address)it->access, (string_address)key.kind, sizeof(it->access));
+                string_copy_bounded((string_address)it->state, (string_address)key.state, sizeof(it->state));
+                string_copy_bounded((string_address)it->detail, (string_address)key.fingerprint, sizeof(it->detail));
+                count++;
+        }
+        if (!added && (area == SETTINGS_KEYS_WATERLINK || !count))
+        {
+                struct settings_item address_to it = settings_item_slot(SETTINGS_KEYS_LIST, count);
+                if (it)
+                        it->kind = SETTINGS_ADD, it->where = SETTINGS_KEYS_WATERLINK, count++,
+                        settings_item_label(it, WORDS(settings_keys_add), string_length((string_address)WORDS(settings_keys_add)));
+        }
+        if (settings.runner.cut_lines)
+        {
+                char note[SETTINGS_ITEM_LABEL];
+                language_format(note, sizeof(note), WORDS(settings_not_shown), (long)settings.runner.cut_lines);
+                settings_note_add(SETTINGS_KEYS_LIST, &count, SETTINGS_KEYS_OTHER, note, string_length((string_address)note));
+        }
+        settings.item_count[SETTINGS_KEYS_LIST] = (int)count;
+}
+
 static struct ui_columns address_to settings_columns_for(int list)
 {
         // Waterlink's: a machine's name, its state, and a check of each grant (settings_link_grants' order), turned in its cell.
@@ -3329,12 +3446,17 @@ static struct ui_columns address_to settings_columns_for(int list)
               LANGUAGE_settings_column_input}},
             // The startup list's: a program (or a command), its command, and a check that starts it; its order is the person's (no sort).
             {SETTINGS_STARTUP_COLUMNS, 0, {0, 220, 52}, {LANGUAGE_settings_startup_program, LANGUAGE_settings_startup_command, LANGUAGE_settings_column_on}},
+            // The keys': a key's name, its kind, its id, its state and its fingerprint; each area keeps the command's order (no sort).
+            {SETTINGS_KEYS_COLUMNS, 0, {0, 96, 96, 64, 150},
+             {LANGUAGE_files_column_name, LANGUAGE_files_column_type, LANGUAGE_settings_keys_id, LANGUAGE_settings_column_status,
+              LANGUAGE_settings_keys_fingerprint}},
         };
         struct ui_columns address_to c;
         if (!settings_large || list < 0 || list >= SETTINGS_LISTS)
                 return null;
         // Each table's name, which the columns a person hid in it are kept by (ui_columns.key).
-        static const char address_to const keys[SETTINGS_LISTS] = {"settings.wifi", "settings.bluetooth", "settings.devices", "settings.waterlink", "settings.startup"};
+        static const char address_to const keys[SETTINGS_LISTS] = {"settings.wifi", "settings.bluetooth", "settings.devices", "settings.waterlink", "settings.startup",
+                                                                   "settings.keys"};
         c = &settings_large->columns[list];
         if (!c->count)
         {
@@ -3386,7 +3508,7 @@ static int settings_list_compare(int list, int col, const struct settings_item a
         return cmp ? cmp : (int)string_compare_folded((string_address)a->label, (string_address)b->label);
 }
 
-static b32 settings_item_sortable(int list, const struct settings_item address_to it) { return it->kind != SETTINGS_NOTE && it->kind != SETTINGS_ADD && it->kind != SETTINGS_LIST_ACTION && list != SETTINGS_STARTUP_LIST && (list != 2 || settings_device_section(it) == 1) && (list != 3 || it->where == 1); }
+static b32 settings_item_sortable(int list, const struct settings_item address_to it) { return it->kind != SETTINGS_NOTE && it->kind != SETTINGS_ADD && it->kind != SETTINGS_LIST_ACTION && list != SETTINGS_STARTUP_LIST && list != SETTINGS_KEYS_LIST && (list != 2 || settings_device_section(it) == 1) && (list != 3 || it->where == 1); }
 
 /* The sort of a list's column: the kit orders the ids of each run of sortable items of one list (ui_list_order_range); the items
    themselves do not move, so the rows keep their ids and the section adjacency the items keep. */
@@ -3471,7 +3593,8 @@ static fn settings_feed_rows(void); // below
 static fn settings_feed_read(b32 killed, b32 failed)
 {
         static fn (*const parsers[])(void) = {[SETTINGS_FEED_WIFI] = settings_feed_wifi, [SETTINGS_FEED_DEVICES] = settings_feed_devices, [SETTINGS_FEED_HARDWARE] = settings_feed_hardware,
-                                              [SETTINGS_FEED_LINKS] = settings_feed_links, [SETTINGS_FEED_STARTUP] = settings_feed_startup};
+                                              [SETTINGS_FEED_LINKS] = settings_feed_links, [SETTINGS_FEED_STARTUP] = settings_feed_startup,
+                                              [SETTINGS_FEED_KEYS] = settings_feed_keys};
         int feed = settings.feed_list, list = feed, owner = -1, at;
         char keep[SETTINGS_ITEM_LABEL];
         positive before;
@@ -4600,14 +4723,48 @@ static fn settings_startup_typed(void)
         is asked as desktop startup add app ID COMMAND when it ends with 0; nothing chosen, it ends with 1 and nothing is said. Its line is
         read as it comes (settings_picker_read: at each pass, and when its pipe wakes the loop), into a buffer grown as it fills.
 */
+/*
+        Files in pick mode is a picker too (files -pick open|save, files.c), for a key file: what the person picks is a path ended by a NUL,
+        imported (the add row's first way, the registry's row of it, .way 4) or a key exported to it (keys waterlink export ID PATH replace:
+        Files asks a second Save before a name that is there, so the replace is the person's). One picker at a time; its purpose says
+        which line it says.
+*/
+enum { SETTINGS_PICK_PROGRAM = 0, SETTINGS_PICK_KEY_FILE = 1, SETTINGS_PICK_KEY_SAVE = 2 };
+
+static fn settings_picker_start(string_address address_to words, positive count, int purpose)
+{
+        if (settings.picker > 0)
+                return;
+        settings.picked_used = 0, settings.pick_purpose = purpose;
+        if (!ui_start_piped(words, count, null, &settings.picker, &settings.picker_out))
+                settings.picker = 0, settings.picker_out = -1, settings_say((string_address)WORDS(settings_cannot_run));
+}
+
 static fn settings_picker_open(void)
 {
         string_address words[3] = {(string_address) "/launcher", (string_address) "-p", null};
-        if (settings.picker > 0)
-                return;
-        settings.picked_used = 0;
-        if (!ui_start_piped(words, 2, null, &settings.picker, &settings.picker_out))
-                settings.picker = 0, settings.picker_out = -1, settings_say((string_address)WORDS(settings_cannot_run));
+        settings_picker_start(words, 2, SETTINGS_PICK_PROGRAM);
+}
+
+static fn settings_keys_act(const char address_to const address_to words, positive count);
+
+// A key file picked: its path, up to the NUL Files ends it with; imported, or the key exported to it. False for no path.
+static b32 settings_keys_picked(char address_to line, positive length)
+{
+        positive size = 0;
+        while (size < length && line[size] && line[size] != '\n')
+                size++;
+        if (!size || line[0] != '/' || size >= SETTINGS_TYPED)
+                return false;
+        line[size] = 0;
+        if (settings.pick_purpose == SETTINGS_PICK_KEY_FILE && settings_way_row(4) >= 0)
+                settings_change(settings_way_row(4), line);
+        else if (settings.pick_purpose == SETTINGS_PICK_KEY_SAVE)
+        {
+                const char address_to words[5] = {settings.pick_area, "export", settings.pick_id, line, "replace"};
+                settings_keys_act(words, 5);
+        }
+        return true;
 }
 
 // The picker's line taken (length bytes, with room for a 0 after them): its id up to the tab, its command after it to the line's end,
@@ -4615,6 +4772,8 @@ static fn settings_picker_open(void)
 static b32 settings_picker_take(char address_to line, positive length)
 {
         positive tab = 0;
+        if (settings.pick_purpose != SETTINGS_PICK_PROGRAM)
+                return settings_keys_picked(line, length);
         while (tab < length && line[tab] != '\t')
                 tab++;
         length -= length && line[length - 1] == '\n';
@@ -4680,7 +4839,102 @@ static fn settings_link_way(int row, int way)
         settings_dialog_connect();
 }
 
-// A way of an add row taken (ui_list_ways' menu, or an add row with one way): the startup list's, or Waterlink's.
+/*
+        The keys' add row, its ways the registry's two rows that are no rows of their own (.way 4 and 5): 0 a key file chosen in Files (or
+        dropped on the window, settings_drop_event) and imported, 1 a group's name typed in the row and made a group of a new key. A
+        key's own row is its menu of what its line offers (settings_keys_menu), each asked of the command (settings_keys_act).
+*/
+static fn settings_keys_way(int row, int way)
+{
+        if (way == 0)
+        {
+                string_address words[6] = {(string_address) "/files", (string_address) "-pick", (string_address) "open", (string_address) "-title",
+                                           (string_address)WORDS(settings_keys_pick_import), null};
+                return settings_picker_start(words, 5, SETTINGS_PICK_KEY_FILE);
+        }
+        settings_edit_begin(row, "", false);
+}
+
+// A key's action asked of the command: moonwater keys and the words (settings_act_words), a line each after the code K.
+static fn settings_keys_act(const char address_to const address_to words, positive count)
+{
+        char value[SETTINGS_TYPED];
+        positive at = settings_cat(value, sizeof(value), 0, "K");
+        for (positive w = 0; w < count; w++)
+        {
+                if (!words[w] || !words[w][0] || string_first_of((string_address)words[w], '\n'))
+                        return;
+                at = settings_cat(value, sizeof(value), settings_cat(value, sizeof(value), at, "\n"), words[w]);
+        }
+        if (at + 1 < sizeof(value))
+                settings_change(SETTINGS_JOB_ACT, value);
+        settings_wipe(value, sizeof(value));
+}
+
+// A key exported: Files asks where (a name of the key's own, NAME.key for a group's and NAME.pub for a machine's), then the command writes it.
+static fn settings_keys_export(const struct settings_item address_to it)
+{
+        char name[SETTINGS_ITEM_LABEL + 8];
+        string_address words[8] = {(string_address) "/files", (string_address) "-pick", (string_address) "save", (string_address) "-name",
+                                   (string_address)name, (string_address) "-title", (string_address)WORDS(settings_keys_pick_export), null};
+        settings_cat(name, sizeof(name), settings_cat(name, sizeof(name), 0, it->label),
+                     string_equals((string_address)it->access, (string_address) "group") ? ".key" : ".pub");
+        string_copy_bounded((string_address)settings.pick_area, (string_address)settings_keys_areas[it->where < SETTINGS_KEYS_AREAS ? it->where : 0],
+                            sizeof(settings.pick_area));
+        string_copy_bounded((string_address)settings.pick_id, (string_address)it->port, sizeof(settings.pick_id));
+        settings_picker_start(words, 7, SETTINGS_PICK_KEY_SAVE);
+}
+
+/*
+        What may be done with a key, as its line offered it (grants, a bit an action): a menu under its row, each item's id UI_LIST_WAY plus
+        the action's number (settings_chose). A remove and a block are pressed twice, the first saying what goes.
+*/
+static fn settings_keys_menu(int row, const struct settings_item address_to it)
+{
+        static const unsigned int labels[SETTINGS_KEY_ACTIONS] = {LANGUAGE_settings_keys_enable, LANGUAGE_settings_keys_disable, LANGUAGE_settings_keys_block,
+                                                                  LANGUAGE_settings_keys_unblock, LANGUAGE_menu_remove, LANGUAGE_settings_keys_export};
+        int x, y, w, h;
+        if (!it->grants || !ui_list_row_rect(&settings.list, row, &x, &y, &w, &h))
+                return settings_say((string_address)WORDS(settings_keys_keys));
+        settings.popup.menu.count = 0;
+        for (int action = 0; action < SETTINGS_KEY_ACTIONS; action++)
+                if (it->grants & 1u << action)
+                        ui_popmenu_add(&settings.popup.menu, language_text(labels[action]), null, 0, UI_LIST_WAY + action);
+        settings.popup.field = null, settings.popup.list = null, settings.popup.list_row = -1;
+        ui_popmenu_open(&settings.popup, &settings.own, &settings.ui, ui_rtl() ? x + w - ui_dev(&settings.ui, UI_INSET) : x + ui_dev(&settings.ui, UI_INSET), y + h, 0, 0,
+                        WINDOW_POPUP_POINT, false);
+        settings.ways = row + 1;
+}
+
+static fn settings_keys_take(int row, int action)
+{
+        const struct settings_item address_to it = settings_item(row);
+        char text[SETTINGS_STATUS];
+        const char address_to words[5];
+        positive count = 0;
+        if (!it || it->kind != SETTINGS_KEY || action < 0 || action >= SETTINGS_KEY_ACTIONS || !(it->grants & 1u << action))
+                return;
+        if ((action == SETTINGS_KEY_REMOVE || action == SETTINGS_KEY_BLOCK) && !ui_confirm_ask(&settings.confirm, -100 - action, it->port))
+        {
+                settings_cat(text, sizeof(text),
+                             settings_cat(text, sizeof(text), settings_cat(text, sizeof(text), 0, action == SETTINGS_KEY_REMOVE ? WORDS(menu_remove) : WORDS(settings_keys_block)), " "),
+                             it->label);
+                return settings_confirm_say(text), ui_page_redraw(&settings.page);
+        }
+        if (action == SETTINGS_KEY_EXPORT)
+                return settings_keys_export(it);
+        words[count++] = settings_keys_areas[it->where < SETTINGS_KEYS_AREAS ? it->where : SETTINGS_KEYS_OTHER];
+        words[count++] = settings_keys_actions[action];
+        // Trust's block is security block add; a group's remove leaves it, its machines kept (keys waterlink remove ID forget is the command's).
+        if (it->where == SETTINGS_KEYS_TRUST && action == SETTINGS_KEY_BLOCK)
+                words[count++] = "add";
+        words[count++] = it->port;
+        if (it->where == SETTINGS_KEYS_WATERLINK && action == SETTINGS_KEY_REMOVE && string_equals((string_address)it->access, (string_address) "group"))
+                words[count++] = "leave";
+        settings_keys_act(words, count);
+}
+
+// A way of an add row taken (ui_list_ways' menu, or an add row with one way): the startup list's, Waterlink's, or the keys'.
 static fn settings_way_taken(int row, int way)
 {
         int list = settings_list_of(row);
@@ -4688,6 +4942,8 @@ static fn settings_way_taken(int row, int way)
                 settings_startup_way(row, way);
         else if (list == 3)
                 settings_link_way(row, way);
+        else if (list == SETTINGS_KEYS_LIST)
+                settings_keys_way(row, way);
 }
 
 static b32 settings_output_choice(const struct settings_row address_to which, positive index, char address_to into, positive room);
@@ -5047,7 +5303,9 @@ static fn settings_item_activate(int row, const struct settings_item address_to 
         // ways a menu under it, and where the language's words left one, the last. Waterlink's stops a pairing that waits.
         else if (item->kind == SETTINGS_ADD && settings_item_in(item, 3) && settings_pair_waiting(settings_way_row(1)))
                 system_call_2(syscall(kill), (positive)settings.runner.child, SIGTERM);
-        else if (item->kind == SETTINGS_ADD && (settings_item_startup(item) || settings_item_in(item, 3)))
+        else if (item->kind == SETTINGS_KEY)
+                settings_keys_menu(row, item);
+        else if (item->kind == SETTINGS_ADD && (settings_item_startup(item) || settings_item_in(item, 3) || settings_item_in(item, SETTINGS_KEYS_LIST)))
         {
                 if (ui_list_ways(&settings.ui, &settings.list, &settings.popup, &settings.own, row))
                         settings.ways = row + 1;
@@ -5238,6 +5496,7 @@ static fn settings_edit_commit(void)
                 if (!length) settings_say((string_address)WORDS(settings_nothing_typed));
                 else if (it && it->kind == SETTINGS_NETWORK) settings_act('j', it->label, typed + start);
                 else if (it && it->kind == SETTINGS_ADD && settings_item_in(it, 3) && settings_way_row(2) >= 0) settings_change(settings_way_row(2), typed + start);
+                else if (it && it->kind == SETTINGS_ADD && settings_item_in(it, SETTINGS_KEYS_LIST) && settings_way_row(5) >= 0) settings_change(settings_way_row(5), typed + start);
                 else if (it && it->kind == SETTINGS_ADD) settings_act('a', typed + start, null);
                 break;
         }
@@ -5559,6 +5818,15 @@ static const char address_to settings_link_ways(void)
         return settings_ways_of(ways, sizeof(ways), WORDS(settings_link_show), WORDS(settings_link_type));
 }
 
+// The keys' add row's two ways, by the registry's rows of them (.way 4 and 5) in the language.
+static const char address_to settings_keys_ways(void)
+{
+        static char ways[2 * UI_ROW_WAY_TEXT + 2];
+        int import = settings_way_row(4), group = settings_way_row(5);
+        return import < 0 || group < 0 ? null
+                                        : settings_ways_of(ways, sizeof(ways), language_of(settings_rows[import].label), language_of(settings_rows[group].label));
+}
+
 /*
         A startup entry's row: one of the ordered group (its grip at the start), a remove button at its end and a switch for on or off. An
         app is its picture (its symbol where it has none yet) and its name, its command the quiet note; a command is the terminal's symbol
@@ -5583,6 +5851,18 @@ static fn settings_describe_item(int id, const struct settings_item address_to i
         int list = settings_list_of(id);
         if (item->kind == SETTINGS_STARTUP)
                 return settings_startup_describe(item, row);
+        // A key: one row of columns, its name, kind, id, state and fingerprint, dim while it is off or blocked; Enter is its menu.
+        if (item->kind == SETTINGS_KEY)
+        {
+                row->columns = settings_columns_for(SETTINGS_KEYS_LIST);
+                row->cells[1] = item->access, row->cells[2] = item->port, row->cells[3] = language_of(item->state), row->cells[4] = item->detail;
+                row->value = row->cells[3];
+                row->dim = string_equals((string_address)item->state, (string_address) "off") || string_equals((string_address)item->state, (string_address) "blocked");
+                return;
+        }
+        // The keys' add row: its ways a key file imported and a group made (settings_keys_way).
+        if (item->kind == SETTINGS_ADD && list == SETTINGS_KEYS_LIST)
+                return (void)(row->kind = UI_ROW_ADD, row->label = WORDS(settings_keys_add), row->words = settings_keys_ways());
         if (item->kind == SETTINGS_ADD && list == SETTINGS_STARTUP_LIST)
                 return (void)(row->kind = UI_ROW_ADD, row->words = settings_startup_ways());
         // A list's row of a registry row: drawn as the add row is, its mark the one of taking away.
@@ -5717,6 +5997,8 @@ static fn settings_describe(int id, struct ui_row address_to row)
                         row->label = WORDS(settings_startup_command), row->placeholder = WORDS(settings_startup_hint);
                 else if (item && settings_item_in(item, 3) && settings_way_row(2) >= 0)
                         row->label = language_of(settings_rows[settings_way_row(2)].label);
+                else if (item && settings_item_in(item, SETTINGS_KEYS_LIST) && settings_way_row(5) >= 0)
+                        row->label = language_of(settings_rows[settings_way_row(5)].label);
                 else if (item)
                         row->label = item->kind == SETTINGS_ADD ? WORDS(settings_device_name) : settings.joining;
                 else if (!w)
@@ -6653,6 +6935,36 @@ static void settings_slid(void)
                 settings_change(row, word);
 }
 
+/*
+        A file dropped on the window while the Security group is shown (as Files and the editor take one: a list of URIs, the kit's
+        ui_drop_*) is a key file, imported as the keys' add row's first way imports one; anywhere else, and anything else, is declined.
+*/
+static struct ui_drop settings_drop;
+
+static b32 settings_drop_event(const struct window_event address_to event)
+{
+        static const char address_to const uri_name[1] = {WINDOWS_CLIP_URIS};
+        int what = ui_drop_event(&settings_drop, event), import = settings_way_row(4);
+        b32 keys = import >= 0 && settings_feed_of_group() == SETTINGS_KEYS_LIST && !settings.page.card;
+        if (what == UI_DROP_OVER)
+                ui_drop_pick(&settings.own, &settings_drop, uri_name, keys ? 1 : 0, WINDOWS_DRAG_COPY, WINDOWS_DRAG_COPY);
+        else if (what == UI_DROP_READY && settings_drop.nth == 0)
+        {
+                p8 address_to bytes, path[SETTINGS_TYPED];
+                unsigned long length;
+                positive at = 0;
+                b32 took = false;
+                if (keys && ui_drop_read(&settings.own, &settings_drop, &bytes, &length))
+                {
+                        if (ui_uri_next(bytes, (positive)length, &at, path, sizeof(path)))
+                                settings_change(import, (const char address_to)path), took = true;
+                        windows_clip_free(bytes, length);
+                }
+                ui_drop_done(&settings.own, &settings_drop, took);
+        }
+        return true;
+}
+
 static b32 settings_event_take(const struct window_event address_to event)
 {
         if (gallery.on)
@@ -6666,6 +6978,8 @@ static b32 settings_event_take(const struct window_event address_to event)
         // A pairing's pop-up has every key and press while it is up (settings_dialog_event): the page under its scrim takes none.
         if (settings_dialog.kind)
                 return settings_dialog_event(event);
+        if (event->type == WINDOW_EVENT_DRAG)
+                return settings_drop_event(event);
         if (settings_map_on() && settings.page.menu_row < 0 && event->type != WINDOW_EVENT_KEY) { if (settings_map_event(event)) return true; }
         else if (!settings_map_on()) ui_graph_let_go(&settings.map.graph);
         if (settings_router_on() && settings.page.menu_row < 0 && event->type != WINDOW_EVENT_KEY && settings_router_event(event))
@@ -6871,8 +7185,11 @@ static fn settings_chose(int id)
         if (settings.ways && !settings.popup.list && !t && settings.page.menu_row < 0)
         {
                 int row = settings.ways - 1;
+                const struct settings_item address_to it = settings_item(row);
                 settings.ways = 0;
-                if (id >= UI_LIST_WAY && id <= UI_LIST_WAY + 1 && settings_pos(row) >= 0)
+                if (it && it->kind == SETTINGS_KEY && id >= UI_LIST_WAY && id < UI_LIST_WAY + SETTINGS_KEY_ACTIONS && settings_pos(row) >= 0)
+                        settings_keys_take(row, id - UI_LIST_WAY);
+                else if (id >= UI_LIST_WAY && id <= UI_LIST_WAY + 1 && settings_pos(row) >= 0)
                         settings_way_taken(row, id - UI_LIST_WAY);
                 return ui_page_redraw(&settings.page);
         }

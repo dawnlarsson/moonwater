@@ -48,6 +48,7 @@
 # machine-made 2026-11-30 (the on-screen keyboard's pin), not yet read by a person: =Pin the on-screen keyboard =Pinned, it stays up until its X closes it
 # machine-made 2026-11-30 (a Settings switch that starts something and is not running), not yet read by a person: settings_did_not_start settings_not_running
 # machine-made 2026-11-30 (the Settings banner's Dismiss), not yet read by a person: settings_alarm_dismiss
+# machine-made 2026-12-01 (the Keys of the Security group), not yet read by a person: settings_keys_add settings_keys_add_keys settings_keys_block settings_keys_disable settings_keys_enable settings_keys_export settings_keys_fingerprint settings_keys_id settings_keys_keys settings_keys_pick_export settings_keys_pick_import settings_keys_trust settings_keys_unblock =Create a group =Import a key from a file =Keys =Security
 @language es
 @name Español
 @translated machine
@@ -422,6 +423,19 @@ settings_item_open	4429	Enter se conecta y la guarda
 settings_item_saved	3ffd	guardada: Enter vuelve a pedir su contraseña, Delete la olvida
 settings_joined	1050	conectado
 settings_kept	4759	guardado
+settings_keys_add	520c	Añadir una clave
+settings_keys_add_keys	35b8	Intro importa un archivo de clave o crea un grupo; un archivo de clave soltado aquí se importa
+settings_keys_block	4002	Bloquear
+settings_keys_disable	7280	Apagar
+settings_keys_enable	607e	Encender
+settings_keys_export	38de	Exportar a un archivo
+settings_keys_fingerprint	441b	Huella
+settings_keys_id	b900	Id
+settings_keys_keys	08ad	Intro muestra lo que se puede hacer con esta clave
+settings_keys_pick_export	61bc	Guardar la clave en un archivo
+settings_keys_pick_import	f6a4	Elegir un archivo de clave para importar
+settings_keys_trust	b715	Confianza
+settings_keys_unblock	7d5f	Desbloquear
 settings_link_add	cf33	Vincular una máquina
 settings_link_add_keys	73ee	Enter muestra un código para otra máquina o toma el código de otra máquina
 settings_link_address	60f3	Dirección
@@ -725,6 +739,7 @@ wallpaper_unsynced	da83	No se pudieron descargar los fondos seleccionados
 =Clock	80fd	Reloj
 =Clock format	70d0	Formato de hora
 =Connect over	2789	Conectar por
+=Create a group	21a9	Crear un grupo
 =Cursor look	34ce	Aspecto del puntero
 =Cursor size (percent, or default)	dc84	Tamaño del puntero (por ciento, o predeterminado)
 =Cursor style	ad1e	Estilo del puntero
@@ -762,6 +777,7 @@ wallpaper_unsynced	da83	No se pudieron descargar los fondos seleccionados
 =How much shaking makes the pointer grow	b625	Cuánto hay que agitar para que el puntero crezca
 =How quickly the two clicks must come	24ce	Lo rápido que deben llegar los dos clics
 =Identify	033d	Identificar
+=Import a key from a file	0deb	Importar una clave desde un archivo
 =In range and saved	7941	A su alcance y guardadas
 =Input	e11b	Entrada
 =Input device (name, or default)	af7b	Dispositivo de entrada (nombre o default)
@@ -778,6 +794,7 @@ wallpaper_unsynced	da83	No se pudieron descargar los fondos seleccionados
 =Key repeat delay (ms, or default)	4eb7	Retardo de repetición de teclas (ms o default)
 =Key repeat rate (per second, or default)	2f59	Frecuencia de repetición de teclas (por segundo o default)
 =Keyboard	a714	Teclado
+=Keys	32ed	Claves
 =LAN announce (mDNS)	02ac	Anuncio en la LAN (mDNS)
 =LAN listen (mDNS)	c944	Escucha en la LAN (mDNS)
 =Language	db9b	Idioma
@@ -857,6 +874,7 @@ wallpaper_unsynced	da83	No se pudieron descargar los fondos seleccionados
 =Screen modes	85ad	Modos de pantalla
 =Scroll speed	e7af	Velocidad de desplazamiento
 =Scrolling	74ec	Desplazamiento
+=Security	21db	Seguridad
 =Server files	5af9	Archivos del servidor
 =Servers in order	0a76	Servidores en orden
 =Set the clock from the network	b2a3	Poner el reloj en hora desde la red

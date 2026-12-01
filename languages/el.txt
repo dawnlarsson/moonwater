@@ -48,6 +48,7 @@
 # machine-made 2026-11-30 (the on-screen keyboard's pin), not yet read by a person: =Pin the on-screen keyboard =Pinned, it stays up until its X closes it
 # machine-made 2026-11-30 (a Settings switch that starts something and is not running), not yet read by a person: settings_did_not_start settings_not_running
 # machine-made 2026-11-30 (the Settings banner's Dismiss), not yet read by a person: settings_alarm_dismiss
+# machine-made 2026-12-01 (the Keys of the Security group), not yet read by a person: settings_keys_add settings_keys_add_keys settings_keys_block settings_keys_disable settings_keys_enable settings_keys_export settings_keys_fingerprint settings_keys_id settings_keys_keys settings_keys_pick_export settings_keys_pick_import settings_keys_trust settings_keys_unblock =Create a group =Import a key from a file =Keys =Security
 @language el
 @name Ελληνικά
 @translated machine
@@ -422,6 +423,19 @@ settings_item_open	4429	το Enter συνδέεται και το αποθηκε
 settings_item_saved	3ffd	αποθηκευμένο: το Enter ζητά ξανά τον κωδικό, το Delete το ξεχνά
 settings_joined	1050	συνδεδεμένο
 settings_kept	4759	κρατημένο
+settings_keys_add	520c	Προσθήκη κλειδιού
+settings_keys_add_keys	35b8	Το Enter εισάγει ένα αρχείο κλειδιού ή δημιουργεί μια ομάδα, και ένα αρχείο κλειδιού που αφήνεται εδώ εισάγεται
+settings_keys_block	4002	Αποκλεισμός
+settings_keys_disable	7280	Απενεργοποίηση
+settings_keys_enable	607e	Ενεργοποίηση
+settings_keys_export	38de	Εξαγωγή σε αρχείο
+settings_keys_fingerprint	441b	Αποτύπωμα
+settings_keys_id	b900	Αναγνωριστικό
+settings_keys_keys	08ad	Το Enter δείχνει τι μπορεί να γίνει με αυτό το κλειδί
+settings_keys_pick_export	61bc	Αποθήκευση του κλειδιού σε αρχείο
+settings_keys_pick_import	f6a4	Επιλογή αρχείου κλειδιού για εισαγωγή
+settings_keys_trust	b715	Εμπιστοσύνη
+settings_keys_unblock	7d5f	Άρση αποκλεισμού
 settings_link_add	cf33	Σύνδεση μηχανήματος
 settings_link_add_keys	73ee	Το Enter δείχνει κωδικό για άλλο μηχάνημα ή παίρνει τον κωδικό ενός άλλου
 settings_link_address	60f3	Διεύθυνση
@@ -725,6 +739,7 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =Clock	80fd	Ρολόι
 =Clock format	70d0	Μορφή ώρας
 =Connect over	2789	Σύνδεση μέσω
+=Create a group	21a9	Δημιουργία ομάδας
 =Cursor look	34ce	Εμφάνιση δείκτη
 =Cursor size (percent, or default)	dc84	Μέγεθος δείκτη (ποσοστό, ή προεπιλογή)
 =Cursor style	ad1e	Στυλ δείκτη
@@ -762,6 +777,7 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =How much shaking makes the pointer grow	b625	Πόσο κούνημα κάνει τον δείκτη να μεγαλώσει
 =How quickly the two clicks must come	24ce	Πόσο γρήγορα πρέπει να έρθουν τα δύο κλικ
 =Identify	033d	Αναγνώριση
+=Import a key from a file	0deb	Εισαγωγή κλειδιού από αρχείο
 =In range and saved	7941	Σε εμβέλεια και αποθηκευμένα
 =Input	e11b	Είσοδος
 =Input device (name, or default)	af7b	Συσκευή εισόδου (όνομα ή default)
@@ -778,6 +794,7 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =Key repeat delay (ms, or default)	4eb7	Καθυστέρηση επανάληψης πλήκτρων (ms ή default)
 =Key repeat rate (per second, or default)	2f59	Ρυθμός επανάληψης πλήκτρων (ανά δευτερόλεπτο ή default)
 =Keyboard	a714	Πληκτρολόγιο
+=Keys	32ed	Κλειδιά
 =LAN announce (mDNS)	02ac	Ανακοίνωση στο LAN (mDNS)
 =LAN listen (mDNS)	c944	Ακρόαση στο LAN (mDNS)
 =Language	db9b	Γλώσσα
@@ -857,6 +874,7 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =Screen modes	85ad	Λειτουργίες οθόνης
 =Scroll speed	e7af	Ταχύτητα κύλισης
 =Scrolling	74ec	Κύλιση
+=Security	21db	Ασφάλεια
 =Server files	5af9	Αρχεία διακομιστή
 =Servers in order	0a76	Διακομιστές με τη σειρά
 =Set the clock from the network	b2a3	Ρύθμιση ρολογιού από το δίκτυο

@@ -251,6 +251,19 @@ moonwater ssh end                      end every session of the server now; it s
 moonwater ssh log [N]                  the last changes, starts, refusals and logins, the newest last [20]
 
 
+# Keys (Settings: Security)
+moonwater keys [waterlink|ssh|trust|other]  every key this machine keeps, an area a table: its id (the start of the SHA-256 of the key), its kind, its name, its state, its fingerprint where it has one and what may be done with it; no key is printed
+moonwater keys waterlink import FILE   a key file of one line: NAME:KEY, the key of a group, joined (another key for a group this machine is in is asked first: join anyway, typed twice at the terminal), or NAME KEY, a machine linked by its public key
+moonwater keys waterlink new-group NAME  a group of a new random key, for a name that is no group here; its key is not printed, and keys waterlink export writes it to a file
+moonwater keys waterlink enable|disable|block|unblock ID  switch a machine on or off, kept with its key and grants (this machine: the listener), or block it by its key from now on, its hardware with it, and unblock it
+moonwater keys waterlink remove ID [leave|forget]  forget a key: for a group, leave keeps the machines it linked and forget forgets them; the key of this machine and of the modem are asked first: remove anyway, typed twice at the terminal
+moonwater keys waterlink export ID FILE [replace]  the key of a group as NAME:KEY, or the public key of a machine as NAME KEY, to FILE, owner only, and not over a file that is there without replace: whoever has a copy of the key of a group is in the group
+moonwater keys ssh remove ID           ssh key remove, by the id of the key: it may not log in, and every session ends
+moonwater keys trust remove ID         security trust remove or security block remove, by the id of the key
+moonwater keys trust block add ID|SHA256|FILE  security block add: an anchor added, by its id, or any key
+moonwater keys other remove ID         bluetooth forget, by the id of the device
+
+
 # Wi-Fi
 moonwater wifi [on|off]                the radio, saved networks and those in range [off]
 moonwater wifi add SSID [PASSWORD|-] [wpa2]  remember a network, joined once wifi is on; asks for the password, - reads it from stdin; wpa2 lets a tight tier join it without WPA3
