@@ -49,6 +49,7 @@
 #define SETTINGS_LINK 13u // a machine linked, as moonwater link says it: its name and what it was last heard as (not pressed)
 #define SETTINGS_STARTUP 15u // a program the desktop starts with it, as desktop startup says it (setting_startup_entry): on or off, in its place
 #define SETTINGS_LIST_ACTION 16u // a row of a list, after its add row, that is a row of the registry with no row of its own (.way): pressed, it runs that row's verb
+#define SETTINGS_KEY 17u // a key moonwater keys says, in the Security group's list: its name, kind, id, state and fingerprint, and a menu of what its line offers
 
 // How a row's value is taken from the line it is on.
 #define SETTINGS_LINE 1u  // the value is the rest of the line and not a word
@@ -1181,6 +1182,21 @@ static const struct settings_row settings_rows[] = {
      .deliberate = 1},
     {null, "End every session", SETTINGS_ACTION, 1, 0, {null}, null, null, {"ssh", "end"}, null, 0,
      .usage = "ssh end", .help = "end every session of the server now; it stays on"},
+    //  Security: every key the machine keeps, an area a section (moonwater keys: src/sh/host/keys.c, and src/waterlink/command.c for
+    //  the link's), a list settings.c feeds from keys: the link's keys and the add row after them, whose ways import a key file and make a
+    //  group (the two rows after this one, .way 4 and 5, rows of their own nowhere), then ssh's, trust's and the Bluetooth pairings'. A
+    //  key's menu is what its line offers, each the area's own verb; the row says how many each area has.
+    {"Security", "Keys", SETTINGS_INFO, 0, SETTINGS_LINE, {"keys"}, "keys ", null, {null}, null, 0,
+     .usage = "keys [waterlink|ssh|trust|other]",
+     .help = "every key this machine keeps, an area a table: its id (the start of the SHA-256 of the key), its kind, its name, its state, its fingerprint where it has one and what may be done with it; no key is printed"},
+    {null, "Import a key from a file", SETTINGS_FIELD, 0, SETTINGS_LINE, {null}, null, null, {"keys", "waterlink", "import"}, null, 0,
+     .usage = "keys waterlink import FILE",
+     .help = "a key file of one line: NAME:KEY, the key of a group, joined (another key for a group this machine is in is asked first: join anyway, typed twice at the terminal), or NAME KEY, a machine linked by its public key",
+     .deliberate = 1, .way = 4},
+    {null, "Create a group", SETTINGS_FIELD, 0, SETTINGS_LINE, {null}, null, null, {"keys", "waterlink", "new-group"}, null, 0,
+     .usage = "keys waterlink new-group NAME",
+     .help = "a group of a new random key, for a name that is no group here; its key is not printed, and keys waterlink export writes it to a file",
+     .deliberate = 1, .way = 5},
 };
 
 #define SETTINGS_ROWS (sizeof(settings_rows) / sizeof(settings_rows[0]))

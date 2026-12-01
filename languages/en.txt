@@ -372,6 +372,19 @@ settings_item_open	4429	Enter joins it, and saves it
 settings_item_saved	3ffd	saved: Enter types its passphrase again, Delete forgets it
 settings_joined	1050	joined
 settings_kept	4759	kept
+settings_keys_add	520c	Add a key
+settings_keys_add_keys	35b8	Enter imports a key file, or makes a group; a key file dropped here is imported
+settings_keys_block	4002	Block
+settings_keys_disable	7280	Switch off
+settings_keys_enable	607e	Switch on
+settings_keys_export	38de	Export to file
+settings_keys_fingerprint	441b	Fingerprint
+settings_keys_id	b900	Id
+settings_keys_keys	08ad	Enter shows what can be done with this key
+settings_keys_pick_export	61bc	Save the key to a file
+settings_keys_pick_import	f6a4	Choose a key file to import
+settings_keys_trust	b715	Trust
+settings_keys_unblock	7d5f	Unblock
 settings_link_add	cf33	Link a machine
 settings_link_add_keys	73ee	Enter shows a code for another machine to type, or takes the code another machine shows
 settings_link_address	60f3	Address
@@ -675,6 +688,7 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =Clock	80fd	Clock
 =Clock format	70d0	Clock format
 =Connect over	2789	Connect over
+=Create a group	21a9	Create a group
 =Cursor look	34ce	Cursor look
 =Cursor size (percent, or default)	dc84	Cursor size (percent, or default)
 =Cursor style	ad1e	Cursor style
@@ -712,6 +726,7 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =How much shaking makes the pointer grow	b625	How much shaking makes the pointer grow
 =How quickly the two clicks must come	24ce	How quickly the two clicks must come
 =Identify	033d	Identify
+=Import a key from a file	0deb	Import a key from a file
 =In range and saved	7941	In range and saved
 =Input	e11b	Input
 =Input device (name, or default)	af7b	Input device (name, or default)
@@ -728,6 +743,7 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =Key repeat delay (ms, or default)	4eb7	Key repeat delay (ms, or default)
 =Key repeat rate (per second, or default)	2f59	Key repeat rate (per second, or default)
 =Keyboard	a714	Keyboard
+=Keys	32ed	Keys
 =LAN announce (mDNS)	02ac	LAN announce (mDNS)
 =LAN listen (mDNS)	c944	LAN listen (mDNS)
 =Language	db9b	Language
@@ -807,6 +823,7 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =Screen modes	85ad	Screen modes
 =Scroll speed	e7af	Scroll speed
 =Scrolling	74ec	Scrolling
+=Security	21db	Security
 =Server files	5af9	Server files
 =Servers in order	0a76	Servers in order
 =Set the clock from the network	b2a3	Set the clock from the network

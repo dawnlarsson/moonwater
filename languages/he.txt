@@ -49,6 +49,7 @@
 # machine-made 2026-11-30 (the on-screen keyboard's pin), not yet read by a person: =Pin the on-screen keyboard =Pinned, it stays up until its X closes it
 # machine-made 2026-11-30 (a Settings switch that starts something and is not running), not yet read by a person: settings_did_not_start settings_not_running
 # machine-made 2026-11-30 (the Settings banner's Dismiss), not yet read by a person: settings_alarm_dismiss
+# machine-made 2026-12-01 (the Keys of the Security group), not yet read by a person: settings_keys_add settings_keys_add_keys settings_keys_block settings_keys_disable settings_keys_enable settings_keys_export settings_keys_fingerprint settings_keys_id settings_keys_keys settings_keys_pick_export settings_keys_pick_import settings_keys_trust settings_keys_unblock =Create a group =Import a key from a file =Keys =Security
 @language he
 @name עברית
 @translated machine
@@ -423,6 +424,19 @@ settings_item_open	4429	Enter מתחבר ושומר
 settings_item_saved	3ffd	שמורה: Enter מבקש שוב את הסיסמה, Delete שוכח אותה
 settings_joined	1050	מחוברת
 settings_kept	4759	שמור
+settings_keys_add	520c	הוספת מפתח
+settings_keys_add_keys	35b8	Enter מייבא קובץ מפתח או יוצר קבוצה; קובץ מפתח שמושלך לכאן מיובא
+settings_keys_block	4002	חסימה
+settings_keys_disable	7280	כיבוי
+settings_keys_enable	607e	הפעלה
+settings_keys_export	38de	ייצוא לקובץ
+settings_keys_fingerprint	441b	טביעת אצבע
+settings_keys_id	b900	מזהה
+settings_keys_keys	08ad	Enter מציג מה אפשר לעשות במפתח הזה
+settings_keys_pick_export	61bc	שמירת המפתח לקובץ
+settings_keys_pick_import	f6a4	בחירת קובץ מפתח לייבוא
+settings_keys_trust	b715	אמון
+settings_keys_unblock	7d5f	ביטול חסימה
 settings_link_add	cf33	קישור מכונה
 settings_link_add_keys	73ee	Enter מציג קוד למכונה אחרת או לוקח קוד של מכונה אחרת
 settings_link_address	60f3	כתובת
@@ -726,6 +740,7 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =Clock	80fd	שעון
 =Clock format	70d0	תבנית שעה
 =Connect over	2789	חיבור דרך
+=Create a group	21a9	יצירת קבוצה
 =Cursor look	34ce	מראה המצביע
 =Cursor size (percent, or default)	dc84	גודל המצביע (אחוזים, או ברירת מחדל)
 =Cursor style	ad1e	סגנון המצביע
@@ -763,6 +778,7 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =How much shaking makes the pointer grow	b625	כמה ניעור מגדיל את המצביע
 =How quickly the two clicks must come	24ce	כמה מהר שתי הלחיצות צריכות לבוא
 =Identify	033d	זיהוי
+=Import a key from a file	0deb	ייבוא מפתח מקובץ
 =In range and saved	7941	בטווח ושמורות
 =Input	e11b	קלט
 =Input device (name, or default)	af7b	התקן קלט (שם או default)
@@ -779,6 +795,7 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =Key repeat delay (ms, or default)	4eb7	השהיית חזרת מקש (ms או default)
 =Key repeat rate (per second, or default)	2f59	קצב חזרת מקש (בשנייה או default)
 =Keyboard	a714	מקלדת
+=Keys	32ed	מפתחות
 =LAN announce (mDNS)	02ac	הכרזה ברשת המקומית (mDNS)
 =LAN listen (mDNS)	c944	האזנה ברשת המקומית (mDNS)
 =Language	db9b	שפה
@@ -858,6 +875,7 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =Screen modes	85ad	מצבי מסך
 =Scroll speed	e7af	מהירות גלילה
 =Scrolling	74ec	גלילה
+=Security	21db	אבטחה
 =Server files	5af9	קובצי השרת
 =Servers in order	0a76	שרתים לפי הסדר
 =Set the clock from the network	b2a3	קבע את השעון מהרשת

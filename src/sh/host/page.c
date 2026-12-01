@@ -230,6 +230,14 @@ static const host_row host_rows[] = {
     {null, "@ssh", null, 'r'},
     {null, "ssh key remove LABEL", "take a key back by its label; every session ends", 'b'},
     {null, "ssh log [N]", "the last changes, starts, refusals and logins, the newest last [20]", 'b'},
+    {null, "@keys", null, 'r'},
+    {null, "keys waterlink enable|disable|block|unblock ID", "switch a machine on or off, kept with its key and grants (this machine: the listener), or block it by its key from now on, its hardware with it, and unblock it", 'b'},
+    {null, "keys waterlink remove ID [leave|forget]", "forget a key: for a group, leave keeps the machines it linked and forget forgets them; the key of this machine and of the modem are asked first: remove anyway, typed twice at the terminal", 'b'},
+    {null, "keys waterlink export ID FILE [replace]", "the key of a group as NAME:KEY, or the public key of a machine as NAME KEY, to FILE, owner only, and not over a file that is there without replace: whoever has a copy of the key of a group is in the group", 'b'},
+    {null, "keys ssh remove ID", "ssh key remove, by the id of the key: it may not log in, and every session ends", 'b'},
+    {null, "keys trust remove ID", "security trust remove or security block remove, by the id of the key", 'b'},
+    {null, "keys trust block add ID|SHA256|FILE", "security block add: an anchor added, by its id, or any key", 'b'},
+    {null, "keys other remove ID", "bluetooth forget, by the id of the device", 'b'},
 };
 
 /* The column the words of a row start in. A command that would not leave two

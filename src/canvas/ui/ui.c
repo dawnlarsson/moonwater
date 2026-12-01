@@ -6906,6 +6906,19 @@ LANGUAGE_ID(settings_item_open, "Enter joins it, and saves it") \
 LANGUAGE_ID(settings_item_saved, "saved: Enter types its passphrase again, Delete forgets it") \
 LANGUAGE_ID(settings_joined, "joined") \
 LANGUAGE_ID(settings_kept, "kept") \
+LANGUAGE_ID(settings_keys_add, "Add a key") \
+LANGUAGE_ID(settings_keys_add_keys, "Enter imports a key file, or makes a group; a key file dropped here is imported") \
+LANGUAGE_ID(settings_keys_block, "Block") \
+LANGUAGE_ID(settings_keys_disable, "Switch off") \
+LANGUAGE_ID(settings_keys_enable, "Switch on") \
+LANGUAGE_ID(settings_keys_export, "Export to file") \
+LANGUAGE_ID(settings_keys_fingerprint, "Fingerprint") \
+LANGUAGE_ID(settings_keys_id, "Id") \
+LANGUAGE_ID(settings_keys_keys, "Enter shows what can be done with this key") \
+LANGUAGE_ID(settings_keys_pick_export, "Save the key to a file") \
+LANGUAGE_ID(settings_keys_pick_import, "Choose a key file to import") \
+LANGUAGE_ID(settings_keys_trust, "Trust") \
+LANGUAGE_ID(settings_keys_unblock, "Unblock") \
 LANGUAGE_ID(settings_link_add, "Link a machine") \
 LANGUAGE_ID(settings_link_add_keys, "Enter shows a code for another machine to type, or takes the code another machine shows") \
 LANGUAGE_ID(settings_link_address, "Address") \
