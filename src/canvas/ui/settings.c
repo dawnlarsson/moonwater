@@ -6244,8 +6244,9 @@ static struct settings_router
         struct audio_state_node address_to rows;
         struct audio_state_edge address_to wires;
         unsigned long address_to id;          // what a node is (its kind and name), for where it was put and what the hand did
+        unsigned long address_to listed;      // the ids the list before had: a node new to them frames the nodes again (settings_graph_fresh)
         char (address_to lines)[2][128];      // a node's two lines under its label
-        long node_room, edge_room, row_room, wire_room, id_room, lines_room;
+        long node_room, edge_room, row_room, wire_room, id_room, lines_room, listed_room, listed_count;
         unsigned int address_to ends;         // the check of a loop's: the combiners' wires (from, to a pair) and a mark a node
         unsigned char address_to marks;
         long ends_room, marks_room;
@@ -6369,6 +6370,7 @@ static fn settings_router_list(void)
         b32 fresh = false;
         if (!settings_router_fit((void address_to address_to)&r->node, &r->node_room, nodes + 1, sizeof(r->node[0])) ||
             !settings_router_fit((void address_to address_to)&r->id, &r->id_room, nodes + 1, sizeof(r->id[0])) ||
+            !settings_router_fit((void address_to address_to)&r->listed, &r->listed_room, nodes + 1, sizeof(r->listed[0])) ||
             !settings_router_fit((void address_to address_to)&r->lines, &r->lines_room, nodes + 1, sizeof(r->lines[0])) ||
             !settings_router_fit((void address_to address_to)&r->edge, &r->edge_room, edges + SETTINGS_ROUTER_HOLDS + 1, sizeof(r->edge[0])))
                 return;
@@ -6392,9 +6394,13 @@ static fn settings_router_list(void)
                         if (r->place[at].id == r->id[k])
                                 node->x = r->place[at].x, node->y = r->place[at].y, placed = true;
                 if (!placed)
-                        node->x = side * 300, node->y = (int)column[side] * 80, fresh = true;
+                        node->x = side * 300, node->y = (int)column[side] * 80;
+                // Only a node new to the graph, in a column of its own, frames the nodes again: every node the person never moved was
+                // fresh at every page the server wrote, and the camera was taken back from the hand at each (settings_graph_fresh).
+                fresh = fresh || settings_graph_fresh(r->listed, r->listed_count, r->id[k], placed);
                 column[side]++;
         }
+        memory_copy(r->listed, r->id, (positive)nodes * sizeof(r->id[0])), r->listed_count = nodes;
         g->nodes = (int)nodes;
         // Main sits in the middle of its column's height where nobody moved it.
         for (long k = 0; k < nodes; k++)
@@ -6767,10 +6773,17 @@ static fn settings_router_did(unsigned int did)
         if ((did & UI_GRAPH_NAMED) && settings_router_combiner() >= 0)
         {
                 long k = settings_router_combiner();
+                unsigned long named = settings_router_id_of(AUDIO_NODE_COMBINER, g->naming_text);
+                // A combiner renamed is the node it was: its place and its id in the list before go with its name, so the camera stays.
                 if (ctl_graph_combiner(CTL_GRAPH_RENAME, r->rows[k].name, g->naming_text) == 0)
+                {
                         for (long at = 0; at < r->places; at++)
                                 if (r->place[at].id == r->id[k])
-                                        r->place[at].id = settings_router_id_of(AUDIO_NODE_COMBINER, g->naming_text);
+                                        r->place[at].id = named;
+                        for (long at = 0; at < r->listed_count; at++)
+                                if (r->listed[at] == r->id[k])
+                                        r->listed[at] = named;
+                }
                 r->polled = 0;
         }
         if ((did & UI_GRAPH_DROP) && g->dropped >= 0 && g->dropped < g->nodes)

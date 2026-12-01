@@ -1,7 +1,8 @@
 /*
         The reducer of a Settings switch that starts something (src/canvas/ui/settings_state.h), on its own with any C compiler: the
         table of what a row shows and says for each turn and each reading its verb gives, against the logic it replaced, which showed
-        the word after the key (ssh on, not running: WHY read as on) and said nothing.
+        the word after the key (ssh on, not running: WHY read as on) and said nothing. And the mix router's camera across a listing of its
+        nodes (settings_graph_fresh), against the rule before, which framed the nodes again at every page the sound server wrote.
 
         Build & run (after: exit 0 when every row holds; before: the old logic against the same table, exit 1 when a row fails):
           cc -O2 -Wall -Wextra -Werror test/settings_state.c -o /tmp/mw_settings_state && /tmp/mw_settings_state
@@ -331,12 +332,72 @@ static int press_rows(int (*rule)(int), int quiet)
         return failed;
 }
 
+/*
+        The mix router's camera across a listing of its nodes (settings.c's settings_router_list, as settings_graph_fresh decides): the
+        person panned and zoomed, the sound server wrote its page again, and the next picture draws with the camera they left unless the
+        listing took it back (the kit's ui_graph homed, its ui_graph_home on the next draw). The rule before took it back for any node the
+        person had not moved, which is every node of a graph nobody arranged, at every page: twice a second, sixty while anything plays.
+*/
+struct camera { int homed; long zoom, pan_x, pan_y; };
+
+static void camera_draw(struct camera *c)
+{
+        if (!c->homed)
+                c->homed = 1, c->zoom = 256, c->pan_x = c->pan_y = 0; // ui_graph_home: every node framed
+}
+
+static int graph_before(const unsigned long *was, long count, unsigned long id, int placed) { return (void)was, (void)count, (void)id, !placed; }
+
+static int graph_rows(int (*rule)(const unsigned long *, long, unsigned long, int), int quiet)
+{
+        enum { A = 11, B = 22, C = 33, D = 44 };
+        static const struct
+        {
+                const char *name;
+                long was_count, now_count;
+                unsigned long was[4], now[4];
+                int placed[4], kept;
+        } rows[] = {
+            {"the same nodes listed again, none moved by the hand: the camera stays", 3, 3, {A, B, C}, {A, B, C}, {0, 0, 0}, 1},
+            {"the same nodes, one the person put somewhere", 3, 3, {A, B, C}, {A, B, C}, {0, 1, 0}, 1},
+            {"the same nodes, every one put somewhere", 3, 3, {A, B, C}, {A, B, C}, {1, 1, 1}, 1},
+            {"the same nodes in another order", 3, 3, {A, B, C}, {C, A, B}, {0, 0, 0}, 1},
+            {"a node gone (a program stopped playing)", 3, 2, {A, B, C}, {A, C}, {0, 0}, 1},
+            {"a new node, set in its column: the nodes framed again", 3, 4, {A, B, C}, {A, B, C, D}, {0, 0, 0, 0}, 0},
+            {"a new node where the person put one of its name before", 3, 4, {A, B, C}, {A, B, C, D}, {0, 0, 0, 1}, 1},
+            {"the first listing: the nodes framed", 0, 3, {0}, {A, B, C}, {0, 0, 0}, 0},
+        };
+        int failed = 0;
+
+        printf(quiet ? "the camera's rule before, for comparison (rows it fails are listed):\n" : "the mix router's camera across a listing:\n");
+        for (size_t at = 0; at < sizeof(rows) / sizeof(rows[0]); at++)
+        {
+                struct camera c = {0, 256, 0, 0};
+                int fresh = 0, held;
+
+                camera_draw(&c);
+                c.zoom = 512, c.pan_x = 4000, c.pan_y = -900; // the person zoomed in and panned
+                if (rows[at].was_count == 0)
+                        c.homed = 0; // a graph never listed: its camera is not set (ui_graph_start)
+                for (long k = 0; k < rows[at].now_count; k++)
+                        fresh = fresh || rule(rows[at].was, rows[at].was_count, rows[at].now[k], rows[at].placed[k]);
+                if (fresh)
+                        c.homed = 0;
+                camera_draw(&c);
+                held = (c.zoom == 512 && c.pan_x == 4000 && c.pan_y == -900) == rows[at].kept;
+                failed += !held;
+                if (!quiet || !held)
+                        printf("  %s  %s (%s)\n", held ? "ok  " : "FAIL", rows[at].name, rows[at].kept ? "kept" : "framed again");
+        }
+        return failed;
+}
+
 int main(void)
 {
 #ifdef SETTINGS_STATE_BEFORE
         // The old logic against the table: the rows it cannot hold are the desync (a switch on that does not run, said nowhere).
         (void)after, (void)down_rows, (void)warns_rows, (void)banner_rows;
-        return (run("before (the word after the key, nothing said):", before, 0) + press_rows(press_before, 0)) ? 1 : 0;
+        return (run("before (the word after the key, nothing said):", before, 0) + press_rows(press_before, 0) + graph_rows(graph_before, 0)) ? 1 : 0;
 #else
         int failed = down_rows() + warns_rows() + banner_rows();
 
@@ -344,6 +405,9 @@ int main(void)
         failed += press_rows(settings_state_down_press_on, 0);
         if (!press_rows(press_before, 1))
                 printf("the old press holds every row: the rows prove nothing\n"), failed++;
+        failed += graph_rows(settings_graph_fresh, 0);
+        if (!graph_rows(graph_before, 1))
+                printf("the old camera rule holds every row: the rows prove nothing\n"), failed++;
         // And the old logic against the same table, which is to fail it: a table the old logic held would prove nothing.
         if (!run("before, for comparison (rows it fails are listed):", before, 1))
                 printf("the old logic holds every row: the table proves nothing\n"), failed++;
