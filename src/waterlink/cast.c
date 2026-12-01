@@ -607,6 +607,10 @@ static fn link_cast_hear(struct link_session address_to s, p8 key, p8 address_to
                 {
                         c->grants = memory_load_unaligned(p32, payload + 1) & (WATERLINK_MAY_SCREEN | WATERLINK_MAY_MIC | WATERLINK_MAY_SPEAKERS);
                         c->heard = true;
+                        // A kind granted now is asked again: a refusal it had (one the grant did not say, the person's Stop) is said again if it holds.
+                        for (p8 k = LINK_CAST_SPEAKERS; k <= LINK_CAST_SOUND; k++)
+                                if (c->grants & link_cast_bits[k])
+                                        c->refusal[k][0] = 0;
                         memory_zero(c->known_as, sizeof c->known_as);
                         for (positive at = 0; at < length - 5; at++)
                                 c->known_as[at] = byte_is_printable(payload[5 + at]) && payload[5 + at] != ' ' ? payload[5 + at] : '?';
@@ -901,7 +905,10 @@ static fn link_cast_rows(void)
                         continue;
                 for (p8 kind = LINK_CAST_SPEAKERS; kind <= LINK_CAST_SOUND; kind++)
                 {
-                        p32 flags = !s || !s->cast->heard ? LINK_CAST_AWAY : (s->cast->grants & link_cast_bits[kind]) ? 0 : LINK_CAST_DENIED;
+                        // DENIED: not granted there, or refused with a line that is not the grant's (the person there stopped it).
+                        p32 flags = !s || !s->cast->heard                                                         ? LINK_CAST_AWAY
+                                    : (s->cast->grants & link_cast_bits[kind]) && !s->cast->refusal[kind][0] ? 0
+                                                                                                             : LINK_CAST_DENIED;
                         p8 allow[64];
                         positive slot = LINK_PEERS_MAX * 3, free = LINK_PEERS_MAX * 3;
 
