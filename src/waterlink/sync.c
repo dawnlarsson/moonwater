@@ -862,6 +862,7 @@ struct sync_need {
         p32 chunk, chunks;
         p32 wanted, wants; // in the wanted list
         p8 asked;          // its 'w' came
+        p8 raw;            // its first chunk did not pack: the rest go as they are
 };
 
 struct link_sync {
@@ -3522,11 +3523,16 @@ static fn sync_client_data(struct link_session address_to s)
                 }
                 memory_copy(packed, c->hash, SYNC_HASH);
                 memory_store_unaligned(p32, packed + SYNC_HASH, c->length);
-                frame = zstd_deflate_mem(chunk, c->length, packed + SYNC_HASH + 5, PUSH_FRAME_MAX);
+                //      A file whose first chunk does not pack is packed already or
+                //      random, and the rest of it is not tried, as a push's is not
+                //      (push_pack): the encoder over 192 MB of random bytes was 28%
+                //      of the client, for nothing.
+                frame = need->raw ? 0 : zstd_deflate_mem(chunk, c->length, packed + SYNC_HASH + 5, PUSH_FRAME_MAX);
                 if (frame > 0 && (positive)frame < c->length)
                         packed[SYNC_HASH + 4] = PUSH_FORMAT_DICTIONARY;
                 else
                 {
+                        need->raw = true;
                         packed[SYNC_HASH + 4] = PUSH_FORMAT_RAW;
                         memory_copy(packed + SYNC_HASH + 5, chunk, c->length);
                         frame = c->length;
