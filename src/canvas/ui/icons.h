@@ -714,17 +714,49 @@ enum
         ICONS_LINK_FAILED, // the disk said no
 };
 
+// Whether path is name in folder (each from /, a slash at the end of either no matter): a shortcut there would point at itself.
+static inline int icons_link_self(const char *folder, const char *path, const char *name)
+{
+        unsigned long head = 0, length = 0, at = 0, own = 0;
+
+        for (; folder && folder[head]; head++)
+                ;
+        for (; path && path[length]; length++)
+                ;
+        for (; name && name[own]; own++)
+                ;
+        while (head > 1 && folder[head - 1] == '/')
+                head--;
+        while (length > 1 && path[length - 1] == '/')
+                length--;
+        if (!folder || !path || !name || !own || length != head + (head > 1) + own)
+                return 0;
+        for (; at < head; at++)
+                if (path[at] != folder[at])
+                        return 0;
+        if (head > 1 && path[at++] != '/')
+                return 0;
+        for (unsigned long k = 0; k < own; k++)
+                if (path[at + k] != name[k])
+                        return 0;
+        return 1;
+}
+
 /*
-        A shortcut: a symbolic link named name in the folder, to target (a path from /), never a copy. Made only to what is there, and
-        never over a name that is there; with replace (the person said yes to replacing it) a link of that name is replaced by the new one
-        through stage, whole: made beside it and renamed over it. A file or a folder of that name is never replaced.
+        A shortcut: a symbolic link named name in the folder (its path, folder: null when it is not known), to target (a path from /),
+        never a copy. Made only to what is there, and never over a name that is there; with replace (the person said yes to replacing it)
+        a link of that name is replaced by the new one through stage, whole: made beside it and renamed over it. A file or a folder of
+        that name is never replaced, and a name of the folder is never made a shortcut to itself (asked again, it would point at itself).
 */
-static inline int icons_link_make(const struct icons_disk *disk, const char *target, const char *name, const char *stage, int replace)
+static inline int icons_link_make(const struct icons_disk *disk, const char *folder, const char *target, const char *name, const char *stage,
+                                  int replace)
 {
         unsigned int mode = 0;
 
         if (!name || !icons_link_name_ok(name) || !target || target[0] != '/')
                 return ICONS_LINK_BAD;
+        if (icons_link_self(folder, target, name))
+                return ICONS_LINK_TAKEN;
         if (disk->look(disk->context, target, 1, &mode) != 0)
                 return ICONS_LINK_GONE;
         if (disk->folder(disk->context) != 0)

@@ -525,7 +525,7 @@ static void check_link_names(void)
 
 static void check_make(void)
 {
-        char desk[1100], other[1100], target[2300], said[2300], bytes[64];
+        char desk[1100], other[1100], target[2300], said[2300], bytes[64], target_before[2300];
         int folder = scratch_folder("Shortcuts", desk, sizeof(desk)), outside = scratch_folder("Things", other, sizeof(other));
         struct scratch_disk on = {folder, 0};
         struct icons_disk disk = disk_of(&on);
@@ -535,34 +535,43 @@ static void check_make(void)
 
         scratch_put(outside, "report.pdf", "%PDF\n"), scratch_put(outside, "second.pdf", "%PDF 2\n");
         snprintf(target, sizeof(target), "%s/report.pdf", other);
-        made = icons_link_make(&disk, target, "report.pdf", ".stage", 0);
+        made = icons_link_make(&disk, desk, target, "report.pdf", ".stage", 0);
         length = (long)readlinkat(folder, "report.pdf", said, sizeof(said) - 1);
         check("make: a shortcut is a symbolic link to what it opens, never a copy", made == ICONS_LINK_MADE && fstatat(folder, "report.pdf", &facts, AT_SYMLINK_NOFOLLOW) == 0 &&
                                                                                       S_ISLNK(facts.st_mode) && length == (long)strlen(target) && !strncmp(said, target, (size_t)length));
         snprintf(target, sizeof(target), "%s/not-there", other);
-        made = icons_link_make(&disk, target, "not-there", ".stage", 1);
+        made = icons_link_make(&disk, desk, target, "not-there", ".stage", 1);
         check("make: a shortcut to what is not there is refused, and nothing is made", made == ICONS_LINK_GONE && fstatat(folder, "not-there", &facts, AT_SYMLINK_NOFOLLOW) != 0);
         symlinkat("nowhere", folder, "dangling");
         snprintf(target, sizeof(target), "%s/dangling", desk);
-        check("make: so is one to a link to nothing", icons_link_make(&disk, target, "again", ".stage", 1) == ICONS_LINK_GONE);
+        check("make: so is one to a link to nothing", icons_link_make(&disk, desk, target, "again", ".stage", 1) == ICONS_LINK_GONE);
         snprintf(target, sizeof(target), "%s/second.pdf", other);
-        made = icons_link_make(&disk, target, "report.pdf", ".stage", 0);
+        made = icons_link_make(&disk, desk, target, "report.pdf", ".stage", 0);
         length = (long)readlinkat(folder, "report.pdf", said, sizeof(said) - 1);
         check("make: a name that is a link already is asked about, and the link is left as it was",
               made == ICONS_LINK_ASK && length > 0 && !strncmp(said + length - 10, "report.pdf", 10));
-        made = icons_link_make(&disk, target, "report.pdf", ".stage", 1);
+        made = icons_link_make(&disk, desk, target, "report.pdf", ".stage", 1);
         length = (long)readlinkat(folder, "report.pdf", said, sizeof(said) - 1);
         check("make: said yes, the link of that name is the new one, and nothing of the work is left",
               made == ICONS_LINK_MADE && length == (long)strlen(target) && !strncmp(said, target, (size_t)length) &&
                   fstatat(folder, ".stage", &facts, AT_SYMLINK_NOFOLLOW) != 0);
         scratch_put(folder, "letter.txt", "dear\n"), mkdirat(folder, "Photos", 0755);
         check("make: a file or a folder of that name is never replaced, said yes or not",
-              icons_link_make(&disk, target, "letter.txt", ".stage", 1) == ICONS_LINK_TAKEN && icons_link_make(&disk, target, "Photos", ".stage", 0) == ICONS_LINK_TAKEN &&
+              icons_link_make(&disk, desk, target, "letter.txt", ".stage", 1) == ICONS_LINK_TAKEN && icons_link_make(&disk, desk, target, "Photos", ".stage", 0) == ICONS_LINK_TAKEN &&
                   scratch_get(folder, "letter.txt", bytes, sizeof(bytes)) == 5 && !strcmp(bytes, "dear\n") && fstatat(folder, "Photos", &facts, AT_SYMLINK_NOFOLLOW) == 0 &&
                   S_ISDIR(facts.st_mode));
         check("make: a name no icon may have, or a target that is no path from /, is refused",
-              icons_link_make(&disk, target, ".hidden", ".stage", 0) == ICONS_LINK_BAD && icons_link_make(&disk, target, "a/b", ".stage", 0) == ICONS_LINK_BAD &&
-                  icons_link_make(&disk, "relative", "x", ".stage", 0) == ICONS_LINK_BAD && icons_link_make(&disk, target, "", ".stage", 0) == ICONS_LINK_BAD);
+              icons_link_make(&disk, desk, target, ".hidden", ".stage", 0) == ICONS_LINK_BAD && icons_link_make(&disk, desk, target, "a/b", ".stage", 0) == ICONS_LINK_BAD &&
+                  icons_link_make(&disk, desk, "relative", "x", ".stage", 0) == ICONS_LINK_BAD && icons_link_make(&disk, desk, target, "", ".stage", 0) == ICONS_LINK_BAD);
+        // A name of the folder made a shortcut to itself (Make a desktop shortcut on an icon of the desktop, asked again) is never made.
+        snprintf(target, sizeof(target), "%s/report.pdf", desk);
+        length = (long)readlinkat(folder, "report.pdf", target_before, sizeof(target_before) - 1);
+        made = icons_link_make(&disk, desk, target, "report.pdf", ".stage", 1);
+        check("make: a name of the folder is never made a shortcut to itself, said yes or not",
+              made == ICONS_LINK_TAKEN && length > 0 && readlinkat(folder, "report.pdf", said, sizeof(said) - 1) == length &&
+                  !memcmp(said, target_before, (size_t)length) &&
+                  icons_link_self("/root/Desktop/", "/root/Desktop/a", "a") && icons_link_self("/root/Desktop", "/root/Desktop/a/", "a") && icons_link_self("/", "/a", "a") && !icons_link_self("/root/Desktop", "/root/Desktop/a/b", "b") &&
+                  !icons_link_self("/root/Desk", "/root/Desktop/a", "a") && !icons_link_self("/root/Desktop", "/root/Desktop/ab", "a"));
         close(folder), close(outside);
 }
 

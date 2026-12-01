@@ -2129,13 +2129,16 @@ static int taskbar_menu_open(const struct taskbar_view *view)
 /*
         The desktop's menu, at the point x, y of a screen (its rectangle): its top left at the point, or reading from the right its top
         right, and turned back over the point at an edge it would pass (above it at the foot, to its other side at the end), as a menu
-        opened under the hand is. Change wallpaper, then Settings. touch: opened by a finger's long press, its rows a finger's height.
+        opened under the hand is. Change wallpaper, then Settings, then New shortcut (a shortcut on the desktop to what Files' picker is
+        given). touch: opened by a finger's long press, its rows a finger's height.
 */
 static int taskbar_desk_menu_open(const struct taskbar_view *view, int x, int y, const int screen[4], int touch)
 {
         const struct ui_menu_spec specs[] = {{WORDS(wallpaper_change), null, UI_MENU_ICON, TASKBAR_MENU_WALLPAPER, false, UI_ICON_BRUSH},
                                              {null, null, UI_MENU_SEPARATOR, 0, false},
-                                             {WORDS(tray_settings), null, 0, TASKBAR_MENU_SETTINGS, false}};
+                                             {WORDS(tray_settings), null, 0, TASKBAR_MENU_SETTINGS, false},
+                                             {null, null, UI_MENU_SEPARATOR, 0, false},
+                                             {WORDS(icons_new_shortcut), null, 0, TASKBAR_MENU_SHORTCUT, false}};
         int left = screen[0], width = screen[2], at[4] = {x, y, 0, 0};
 
         if (!view->engine || !view->face || width <= 0 || screen[3] <= 0)

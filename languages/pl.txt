@@ -50,6 +50,7 @@
 # machine-made 2026-11-30 (the Settings banner's Dismiss), not yet read by a person: settings_alarm_dismiss
 # machine-made 2026-12-01 (the Keys of the Security group), not yet read by a person: settings_keys_add settings_keys_add_keys settings_keys_block settings_keys_disable settings_keys_enable settings_keys_export settings_keys_fingerprint settings_keys_id settings_keys_keys settings_keys_pick_export settings_keys_pick_import settings_keys_trust settings_keys_unblock =Create a group =Import a key from a file =Keys =Security
 # machine-made 2026-12-01 (the desktop's icon of a link to nothing), not yet read by a person: icons_missing
+# machine-made 2026-12-01 (desktop shortcuts: the desktop menu's New shortcut, Files' Make a desktop shortcut and its shortcut picker), not yet read by a person: files_pick_shortcut files_pick_shortcut_title icons_new_shortcut menu_desktop_shortcut shortcut_again shortcut_failed shortcut_gone shortcut_made shortcut_taken
 @language pl
 @name Polski
 @translated machine
@@ -150,6 +151,8 @@ files_pick_cancel	ca3b	Anuluj
 files_pick_folder	1108	Wybierz ten folder
 files_pick_replace	a2d7	Plik o tej nazwie już istnieje: zapisz ponownie, aby go zastąpić
 files_pick_save	5d68	Zapisz
+files_pick_shortcut	ac6b	Utwórz skrót
+files_pick_shortcut_title	4d97	Wybierz plik lub folder: skrót do niego trafi na pulpit
 files_place_downloads	07de	Pobrane
 files_place_home	0eae	Katalog domowy
 files_place_pictures	feae	Obrazy
@@ -192,6 +195,7 @@ files_unreadable	986c	Tego folderu nie wolno czytać
 files_up	5940	W górę
 files_view	aa18	Widok
 icons_missing	0207	brak
+icons_new_shortcut	1371	Nowy skrót
 installer_apps_about	af1b	Zostaną zainstalowane w nowym systemie po jego zapisaniu.
 installer_apps_head	0024	Dodaj aplikacje
 installer_apps_offline	ff16	Połącz się z internetem, aby dodać aplikacje.
@@ -279,6 +283,7 @@ menu_copy_path	cb2b	Kopiuj ścieżkę
 menu_copy_row	f3c8	Kopiuj wiersz
 menu_cut	5c17	&Wytnij
 menu_delete	1e3e	&Usuń
+menu_desktop_shortcut	1e56	Utwórz skrót na pulpicie
 menu_duplicate	0336	Duplikuj
 menu_find	1fa6	Zna&jdź
 menu_go_to_line	bc96	Prz&ejdź do wiersza
@@ -602,6 +607,11 @@ settings_virtual_refused	4202	urządzenie wirtualne nie może tego włączyć: u
 share_what_plays	fcd8	to, co gra
 share_your_microphone	53da	twój mikrofon
 share_your_speakers	9244	twoje głośniki
+shortcut_again	a614	Na pulpicie jest już skrót o tej nazwie: zrób to ponownie, aby go zastąpić, lub najpierw zmień jego nazwę
+shortcut_failed	8cb0	Nie udało się utworzyć skrótu
+shortcut_gone	c76b	To nie istnieje: skrót do tego nie zostanie utworzony
+shortcut_made	1398	Skrót jest na pulpicie
+shortcut_taken	c944	Na pulpicie jest plik lub folder o tej nazwie: najpierw zmień nazwę jednego z nich
 software_automatic	6784	Automatycznie
 software_cannot_start	69cd	Nie udało się uruchomić polecenia
 software_confirm_remove	be0f	usuń %s

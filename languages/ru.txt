@@ -50,6 +50,7 @@
 # machine-made 2026-11-30 (the Settings banner's Dismiss), not yet read by a person: settings_alarm_dismiss
 # machine-made 2026-12-01 (the Keys of the Security group), not yet read by a person: settings_keys_add settings_keys_add_keys settings_keys_block settings_keys_disable settings_keys_enable settings_keys_export settings_keys_fingerprint settings_keys_id settings_keys_keys settings_keys_pick_export settings_keys_pick_import settings_keys_trust settings_keys_unblock =Create a group =Import a key from a file =Keys =Security
 # machine-made 2026-12-01 (the desktop's icon of a link to nothing), not yet read by a person: icons_missing
+# machine-made 2026-12-01 (desktop shortcuts: the desktop menu's New shortcut, Files' Make a desktop shortcut and its shortcut picker), not yet read by a person: files_pick_shortcut files_pick_shortcut_title icons_new_shortcut menu_desktop_shortcut shortcut_again shortcut_failed shortcut_gone shortcut_made shortcut_taken
 @language ru
 @name Русский
 @translated machine
@@ -150,6 +151,8 @@ files_pick_cancel	ca3b	Отмена
 files_pick_folder	1108	Выбрать эту папку
 files_pick_replace	a2d7	Файл с таким именем уже есть: сохраните ещё раз, чтобы заменить его
 files_pick_save	5d68	Сохранить
+files_pick_shortcut	ac6b	Создать ярлык
+files_pick_shortcut_title	4d97	Выберите файл или папку: ярлык на него появится на рабочем столе
 files_place_downloads	07de	Загрузки
 files_place_home	0eae	Домашняя
 files_place_pictures	feae	Изображения
@@ -192,6 +195,7 @@ files_unreadable	986c	Эту папку нельзя читать
 files_up	5940	Вверх
 files_view	aa18	Вид
 icons_missing	0207	отсутствует
+icons_new_shortcut	1371	Новый ярлык
 installer_apps_about	af1b	Они устанавливаются в новую систему после её записи.
 installer_apps_head	0024	Добавить приложения
 installer_apps_offline	ff16	Подключитесь к интернету, чтобы добавить приложения.
@@ -279,6 +283,7 @@ menu_copy_path	cb2b	Копировать путь
 menu_copy_row	f3c8	Копировать строку
 menu_cut	5c17	Вырезать
 menu_delete	1e3e	Удалить
+menu_desktop_shortcut	1e56	Создать ярлык на рабочем столе
 menu_duplicate	0336	Дублировать
 menu_find	1fa6	Найти
 menu_go_to_line	bc96	Перейти к строке
@@ -602,6 +607,11 @@ settings_virtual_refused	4202	виртуальное устройство не �
 share_what_plays	fcd8	то, что играет
 share_your_microphone	53da	ваш микрофон
 share_your_speakers	9244	ваши динамики
+shortcut_again	a614	Ярлык с таким именем уже есть на рабочем столе: сделайте это ещё раз, чтобы заменить его, или сначала переименуйте тот
+shortcut_failed	8cb0	Не удалось создать ярлык
+shortcut_gone	c76b	Его не существует: ярлык на него не создаётся
+shortcut_made	1398	Ярлык на рабочем столе
+shortcut_taken	c944	Файл или папка с таким именем уже есть на рабочем столе: сначала переименуйте одно из них
 software_automatic	6784	Автоматически
 software_cannot_start	69cd	Не удалось запустить команду
 software_confirm_remove	be0f	удалить %s

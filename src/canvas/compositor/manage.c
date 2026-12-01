@@ -3981,12 +3981,16 @@ static struct
 #define COMPOSITOR_DND_ARM_WL 1
 
 /*
-        The desktop's icons (ui/icons.c): the drag of an icon on the desktop runs through these hooks (the motion, the release and
-        Escape), so the pointer's paths need nothing more.
+        The desktop's icons (ui/icons.c): the desktop itself as the target of a kit program's drag of files (Files'), let go on its bare
+        room where a shortcut is made to each file, never a copy (so the source is told a copy, and keeps its files); and the drag of an
+        icon on the desktop, which runs through these hooks (the motion, the release and Escape) so the pointer's paths need nothing more.
 */
+static int icons_drop_over(int x, int y);
+static int icons_drop(const p8 *uris, positive length, int x, int y);
 static int icons_dragging(void);
 static void icons_drag_move(int x, int y);
 static void icons_drag_release(int x, int y, int cancel);
+#define COMPOSITOR_DND_DESKTOP (-2) // the drag's target is the desktop: no row's, and told nothing
 
 static void compositor_dnd_reset(int active, int source, unsigned int actions, int ext)
 {
@@ -4151,6 +4155,19 @@ static int compositor_dnd_active(void)
         return compositor_dnd.active || compositor_dnd_arm_active() || icons_dragging();
 }
 
+// The drag's files, its text/uri-list part (a kit program's drag of files): null for none.
+static const p8 *compositor_dnd_uris(positive *length)
+{
+        struct windows_clip_type type;
+
+        if (!compositor_clip.map[WINDOWS_CLIP_DRAG] ||
+            !windows_clip_find(compositor_clip.map[WINDOWS_CLIP_DRAG], compositor_clip.map_len[WINDOWS_CLIP_DRAG], WINDOWS_CLIP_URIS,
+                               sizeof(WINDOWS_CLIP_URIS) - 1, &type))
+                return 0;
+        *length = (positive)type.length;
+        return (const p8 *)compositor_clip.map[WINDOWS_CLIP_DRAG] + type.offset;
+}
+
 static int compositor_dnd_action(void)
 {
         if (!compositor_dnd.active)
@@ -4247,6 +4264,7 @@ static void compositor_dnd_motion(int under)
         struct windows *table = compositor.table;
         int nb = 0; // the Wayland arm owns the row under the hand
         int wx = 0, wy = 0;
+        positive uris = 0;
 
         if (!compositor_dnd.active && icons_dragging())
         {
@@ -4288,6 +4306,10 @@ static void compositor_dnd_motion(int under)
         if (under < 0 || under >= COMPOSITOR_ROWS || !table || !table->drop_ok[under] || !table->pid[under])
         {
                 compositor_dnd_leave_target();
+                // The bare desktop, under a kit program's drag of files that may be copied: a shortcut is made to each where it is let go.
+                if (under < 0 && compositor_dnd.active == 1 && compositor_dnd.source >= 0 && (compositor_dnd.source_actions & WINDOWS_DRAG_COPY) &&
+                    compositor_dnd_uris(&uris) && icons_drop_over(compositor.pointer_x, compositor.pointer_y))
+                        compositor_dnd.target = COMPOSITOR_DND_DESKTOP, compositor_dnd.action = WINDOWS_DRAG_COPY;
                 if (compositor_dnd.ext_wl)
                         compositor_dnd_arm_status(0, 0);
                 goto done;
@@ -4396,6 +4418,14 @@ static void compositor_dnd_release(int to)
         }
         if (compositor_dnd.active != 1 || to != compositor_dnd.source || compositor_dnd.dropped)
                 return;
+        if (compositor_dnd.target == COMPOSITOR_DND_DESKTOP)
+        {
+                positive length = 0;
+                const p8 *uris = compositor_dnd_uris(&length);
+
+                compositor_dnd_end(uris && icons_drop(uris, length, compositor.pointer_x, compositor.pointer_y));
+                return;
+        }
         if (compositor_dnd.target_wl)
         {
                 if (compositor_dnd_arm_target(COMPOSITOR_DND_DROP, compositor_dnd.target, 0, 0))

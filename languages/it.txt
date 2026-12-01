@@ -50,6 +50,7 @@
 # machine-made 2026-11-30 (the Settings banner's Dismiss), not yet read by a person: settings_alarm_dismiss
 # machine-made 2026-12-01 (the Keys of the Security group), not yet read by a person: settings_keys_add settings_keys_add_keys settings_keys_block settings_keys_disable settings_keys_enable settings_keys_export settings_keys_fingerprint settings_keys_id settings_keys_keys settings_keys_pick_export settings_keys_pick_import settings_keys_trust settings_keys_unblock =Create a group =Import a key from a file =Keys =Security
 # machine-made 2026-12-01 (the desktop's icon of a link to nothing), not yet read by a person: icons_missing
+# machine-made 2026-12-01 (desktop shortcuts: the desktop menu's New shortcut, Files' Make a desktop shortcut and its shortcut picker), not yet read by a person: files_pick_shortcut files_pick_shortcut_title icons_new_shortcut menu_desktop_shortcut shortcut_again shortcut_failed shortcut_gone shortcut_made shortcut_taken
 @language it
 @name Italiano
 @translated machine
@@ -150,6 +151,8 @@ files_pick_cancel	ca3b	Annulla
 files_pick_folder	1108	Scegli questa cartella
 files_pick_replace	a2d7	Esiste già un file con questo nome: salva di nuovo per sostituirlo
 files_pick_save	5d68	Salva
+files_pick_shortcut	ac6b	Crea collegamento
+files_pick_shortcut_title	4d97	Scegli un file o una cartella: un collegamento a esso viene messo sulla scrivania
 files_place_downloads	07de	Scaricati
 files_place_home	0eae	Home
 files_place_pictures	feae	Immagini
@@ -192,6 +195,7 @@ files_unreadable	986c	Questa cartella non può essere letta
 files_up	5940	Su
 files_view	aa18	Visualizza
 icons_missing	0207	mancante
+icons_new_shortcut	1371	Nuovo collegamento
 installer_apps_about	af1b	Vengono installate sul nuovo sistema una volta scritto.
 installer_apps_head	0024	Aggiungi app
 installer_apps_offline	ff16	Connettiti a internet per aggiungere app.
@@ -279,6 +283,7 @@ menu_copy_path	cb2b	Copia percorso
 menu_copy_row	f3c8	Copia riga
 menu_cut	5c17	&Taglia
 menu_delete	1e3e	&Elimina
+menu_desktop_shortcut	1e56	Crea un collegamento sulla scrivania
 menu_duplicate	0336	Duplica
 menu_find	1fa6	Tr&ova
 menu_go_to_line	bc96	&Vai alla riga
@@ -602,6 +607,11 @@ settings_virtual_refused	4202	un dispositivo virtuale non può attivarlo: usare 
 share_what_plays	fcd8	ciò che suona
 share_your_microphone	53da	il tuo microfono
 share_your_speakers	9244	i tuoi altoparlanti
+shortcut_again	a614	Sulla scrivania c'è già un collegamento con questo nome: fallo di nuovo per sostituirlo, o rinomina prima quello
+shortcut_failed	8cb0	Impossibile creare il collegamento
+shortcut_gone	c76b	Non esiste: nessun collegamento viene creato
+shortcut_made	1398	Il collegamento è sulla scrivania
+shortcut_taken	c944	Sulla scrivania c'è un file o una cartella con questo nome: rinomina prima uno dei due
 software_automatic	6784	Automatico
 software_cannot_start	69cd	Impossibile avviare il comando
 software_confirm_remove	be0f	rimuovi %s

@@ -1957,6 +1957,7 @@ static int compositor_menu_key(unsigned int code, int value, unsigned int mods4)
 // The desktop's icons (ui/icons.c): a press on the bare desktop, and a key while an icon has the keys and no window does.
 static int icons_press(unsigned int code, int x, int y);
 static int icons_key(unsigned int code, int value, unsigned int modifiers);
+static void icons_shortcut_pick(void); // the desktop menu's New shortcut: Files' picker of what it opens
 
 static void compositor_key(unsigned int at, unsigned int code, int value, positive reported)
 {
@@ -2247,6 +2248,8 @@ static void compositor_menu_chose(int id)
                 taskbar_clock_turn(), compositor_tabs_changed();
         else if (id == TASKBAR_MENU_WALLPAPER)
                 compositor_wall_edit(compositor_desk_screen, 1);
+        else if (id == TASKBAR_MENU_SHORTCUT)
+                icons_shortcut_pick();
         else if (id >= TASKBAR_MENU_EXIT)
                 taskbar_tab_chose(id);
 }
