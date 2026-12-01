@@ -4570,7 +4570,8 @@ static fn link_request(struct link_session address_to s, p8 address_to payload,
                 memory_copy(address_of mode, payload + 1, 4);
                 s->mode = mode & 0777;
         }
-        if ((s->kind == LINK_KIND_PUSH || s->kind == LINK_KIND_PULL) &&
+        if ((s->kind == LINK_KIND_PUSH || s->kind == LINK_KIND_PULL ||
+             s->kind == LINK_KIND_SYNC) &&
             link_path_is_own((string_address)text))
         {
                 link_refuse(s, "that file is part of the link itself");
@@ -4603,6 +4604,9 @@ static fn link_request(struct link_session address_to s, p8 address_to payload,
                 break;
         case LINK_KIND_BENCH:
                 started = !text[0] && link_app_start_bench(s);
+                break;
+        case LINK_KIND_SYNC:
+                started = text[0] && link_app_start_sync(s, text, length - skip, may);
                 break;
         default:
                 link_refuse(s, "that is not something this machine offers");
@@ -8477,6 +8481,9 @@ static b32 link_client_run(string_address name, p8 kind,
         memory_copy(s->name, peer->name, WATERLINK_NAME_MAX);
         //      A bench's or a sync's own state, and the words it takes (sync.c).
         if (kind == LINK_KIND_BENCH && !link_app_client_bench(s, words, count))
+                return 2;
+        if (kind == LINK_KIND_SYNC &&
+            !link_app_client_sync(s, words, count, request, address_of request_length))
                 return 2;
         //      Its first place, which is the record's at a port a listener is on.
         memory_copy(s->address, places[0].address, 16);
