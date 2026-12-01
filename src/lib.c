@@ -24660,7 +24660,18 @@ __asm__(
     //       3, HWCAP_PMULL bit 4. A Spark loader hands _start the same two
     //       answers in x20 instead and this is not called.
     //
+    //       Darwin hands over no auxiliary vector and traps an EL0 read of the
+    //       ID registers, so both stayed at zero there and every Mac sealed
+    //       with the bitsliced floor: 4.76 us a 1200-byte datagram on an M2
+    //       Pro, where the instructions take a tenth of it. Every arm64 Mac is
+    //       an Apple M1 or later, and has both (sysctl hw.optional.arm.FEAT_AES
+    //       and FEAT_PMULL say 1 on each), so on macOS the answer is that fact.
+    //
     ASM_FUNC(moonwater_cpu_detect)
+#if defined(MACOS)
+    "mov w12, #1\n   adrp x13, " ASM_PAGE(cpu_has_pclmul) "\n   strb w12, [x13, " ASM_LO12(cpu_has_pclmul) "]\n   adrp x13, " ASM_PAGE(cpu_has_aes) "\n"
+    "strb w12, [x13, " ASM_LO12(cpu_has_aes) "]\n"
+#endif
 #if !defined(KERNEL_MODE) && !defined(MACOS)
     "adrp x9, " ASM_PAGE(program_stack_base) "\n   ldr x9, [x9, " ASM_LO12(program_stack_base) "]\n   cbz x9, " ASM_LABEL(cpu_detect_arm64_done) "\n   ldr x10, [x9], #8\n   add x9, x9, x10, lsl #3\n   add x9, x9, #8\n"
     "" ASM_LABEL(cpu_detect_arm64_environment) ":  ldr x10, [x9], #8\n   cbnz x10, " ASM_LABEL(cpu_detect_arm64_environment) "\n"
@@ -25306,14 +25317,22 @@ __asm__(
     // flags and nothing else, so x17 may carry a caller's return address.
     //
     // Darwin does not emulate it: an EL0 read of ID_AA64ISAR0_EL1 is a
-    // SIGILL there. Under MACOS or IOS the probe reads nothing, sets
-    // cpu_hash_probed and leaves every cpu_has_* at the zero .bss gave it, so
-    // each hash core takes its generic body. Linux is the else branch,
+    // SIGILL there. Under IOS the probe reads nothing, sets cpu_hash_probed
+    // and leaves every cpu_has_* at the zero .bss gave it, so each hash core
+    // takes its generic body. Under MACOS it answers what every arm64 Mac has,
+    // an Apple M1 or later: SHA1, SHA2, SHA512, SHA3 and CRC32 (the
+    // FEAT_ sysctls say 1 for each), and no SM3. The generic sha256_blocks
+    // was 30% of a sync's client on an M2 Pro. Linux is the else branch,
     // unchanged.
     //
 #ifndef KERNEL_MODE
     ASM_LOCAL_FUNC(cpu_hash_detect)
-#if defined(MACOS) || defined(IOS)
+#if defined(MACOS)
+    "stp x0, x1, [sp, #-16]!\n   mov w0, #1\n   adrp x16, " ASM_PAGE(cpu_has_sha) "\n   strb w0, [x16, " ASM_LO12(cpu_has_sha) "]\n"
+    "adrp x16, " ASM_PAGE(cpu_has_sha512) "\n   strb w0, [x16, " ASM_LO12(cpu_has_sha512) "]\n   adrp x16, " ASM_PAGE(cpu_has_sha3) "\n   strb w0, [x16, " ASM_LO12(cpu_has_sha3) "]\n"
+    "adrp x16, " ASM_PAGE(cpu_has_crc32) "\n   strb w0, [x16, " ASM_LO12(cpu_has_crc32) "]\n"
+    "adrp x16, " ASM_PAGE(cpu_hash_probed) "\n   strb w0, [x16, " ASM_LO12(cpu_hash_probed) "]\n   ldp x0, x1, [sp], #16\n" ASM_RET
+#elif defined(IOS)
     "stp x0, x1, [sp, #-16]!\n   mov w0, #1\n   adrp x16, " ASM_PAGE(cpu_hash_probed) "\n   strb w0, [x16, " ASM_LO12(cpu_hash_probed) "]\n   ldp x0, x1, [sp], #16\n" ASM_RET
 #else
     "stp x0, x1, [sp, #-48]!\n   stp x2, x3, [sp, #16]\n   stp x4, x5, [sp, #32]\n   mrs x16, id_aa64isar0_el1\n   ubfx x0, x16, #8, #4\n   ubfx x1, x16, #12, #4\n   ubfx x2, x16, #32, #4\n"
