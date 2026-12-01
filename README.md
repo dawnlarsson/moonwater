@@ -236,6 +236,7 @@ moonwater link port [N|auto]           the udp port it takes, and `link add` ass
 moonwater link pull NAME PATH FILE     PATH there to a file here
 moonwater link push NAME FILE PATH     a file here to PATH there, whole or not at all
 moonwater link remove NAME             stop knowing it
+moonwater link sync NAME DIR PATH [--exclude PATTERN]... [--dry-run] [--full]  make PATH there the same as DIR here: each file's bytes, mode and modification time, and what the sync put there and DIR no longer has removed; only what changed goes, in chunks the far side lacks, and the far side changes nothing until every file is built (.git/, .DS_Store, ._* and DIR's .waterlinkignore are left out; a file there the sync did not put is never touched; --dry-run says what would go, --full trusts no cache); NAME must allow files
 moonwater link transport [network|modem]  how linked machines reach each other: network, or the audio modem, which needs a sound card open on the sound server [network]
 moonwater link public [on|off]         the public route, the last way to a linked machine: on, it tells the machines it links with its public address and dials theirs when nothing nearer answers; it helps only where the link port is open to the internet, and nothing opens it [off]
 
