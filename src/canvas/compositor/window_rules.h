@@ -187,11 +187,54 @@ struct wr_hold
         int row_root;     // its popup root: the row itself for a toplevel
         int keys_root;    // the popup root of the window the keys go to (compositor_wl_key_row), -1 none
         unsigned char visible, ui_over, override;
+        unsigned char freed; // the person's Super has the pointer (wr_freed)
 };
 
 static inline int wr_may_hold(const struct wr_hold *h)
 {
-        return h->row >= 0 && h->visible && !h->ui_over && !h->override && h->keys_root >= 0 && h->row_root == h->keys_root;
+        return h->row >= 0 && h->visible && !h->ui_over && !h->override && !h->freed && h->keys_root >= 0 && h->row_root == h->keys_root;
+}
+
+/*
+        THE PERSON'S SUPER, a fixed event of the pointer's rules: the logo key alone, pressed and let go of, always frees the pointer. No
+        window holds it (wr_may_hold) and no client's hidden cursor is shown (compositor_asked_shape): the person sees the pointer and can
+        move it, whatever the game asked and whatever it inhibits (the tap is read before a shortcuts inhibitor is asked, compositor_key).
+        It is the game's again, and the game's own lock or confinement is taken back by the shim, when the person:
+
+            presses a window (compositor_button_deliver)                       WR_FREE_PRESS
+            presses Super again                                                WR_FREE_SUPER
+            gives the keys to another client's window (Alt-Tab, a tab)         WR_FREE_KEYS, keys to a client window not the one they were on
+            gives the keys back to the window that had them (the launcher      WR_FREE_KEYS, keys home again after they were away
+            Super opened is put away, Escape, a click on the desktop)
+
+        The keys on one of Canvas's own windows (the launcher, the band's menus) or on none keep it freed: that is where the person went.
+        Before, Super only opened the launcher: a game's lock was let go of only when the launcher took the keys, its hidden cursor stayed
+        hidden over the game, and with the launcher off Super did nothing for the pointer at all.
+*/
+enum { WR_FREE_SUPER = 0, WR_FREE_PRESS = 1, WR_FREE_KEYS = 2 };
+
+struct wr_free
+{
+        unsigned char on, away; // freed; the keys have been elsewhere since the Super
+        int keys;               // the client's window the keys were on at the Super, -1 none
+};
+
+static inline int wr_freed(const struct wr_free *f)
+{
+        return f->on != 0;
+}
+
+// An event of the pointer's rules: the person's Super (keys: where they are now), a press on a window, or the keys of this turn.
+static inline void wr_free_event(struct wr_free *f, unsigned int event, int keys)
+{
+        if (event == WR_FREE_SUPER)
+                f->on = !f->on, f->away = 0, f->keys = keys;
+        else if (event == WR_FREE_PRESS)
+                f->on = 0;
+        else if (f->on && keys != f->keys)
+                keys >= 0 ? (void)(f->on = 0) : (void)(f->away = 1);
+        else if (f->on && f->away)
+                f->on = 0;
 }
 
 #endif

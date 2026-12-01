@@ -14,6 +14,8 @@
 */
 static unsigned char compositor_fullscreen_left[WINDOWS];
 static int compositor_fullscreen_cause = -1;
+// The person's Super, which frees the pointer (window_rules.h wr_free_event): Super and a press in input.c, the keys in compositor_wl_wake.
+static struct wr_free compositor_pointer_free = {0, 0, -1};
 static unsigned int compositor_window_facts(int row, unsigned int extra);
 static int compositor_window_event(int row, unsigned int event, unsigned int by, int arg, unsigned int extra);
 

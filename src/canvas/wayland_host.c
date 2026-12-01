@@ -6181,7 +6181,8 @@ static int compositor_wl_hold_judge(int keys, int want)
         if (want >= 0 && want < COMPOSITOR_ROWS)
         {
                 struct wr_hold hold = {want, compositor_popup_root(want), keys >= 0 ? compositor_popup_root(keys) : -1,
-                                       (unsigned char)(compositor_visible(want) != 0), (unsigned char)taken, (unsigned char)override};
+                                       (unsigned char)(compositor_visible(want) != 0), (unsigned char)taken, (unsigned char)override,
+                                       (unsigned char)wr_freed(&compositor_pointer_free)};
 
                 if (!wr_may_hold(&hold))
                         no = want;
@@ -6280,6 +6281,9 @@ static void compositor_wl_wake(void)
                 // pointer is not on that window for the client, the touch is; no enter is sent for the finger's move.
                 if (want >= 0 && compositor.touch.hidden && wayland_row_takes_touch(want))
                         want = -1;
+                // The keys of this turn end a pointer the person's Super freed when they went to another client's window, or came home
+                // (window_rules.h WR_FREE_KEYS); the cursor is shown as it then is (compositor_shape_sync at the turn's end).
+                wr_free_event(&compositor_pointer_free, WR_FREE_KEYS, keys);
                 // Who may hold the pointer, judged by the rules before the pointer's window is told (wayland_pointer_to chooses the hold).
                 if (compositor_wl_hold_judge(keys, want) || want != wayland.pointer_row)
                 {

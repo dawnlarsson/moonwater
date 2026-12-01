@@ -1778,9 +1778,22 @@ static void compositor_wl_counts(int dx, int dy, int udx, int udy, positive now)
 static void compositor_wl_hold_keep(void);
 static void compositor_wl_input(void);
 static int compositor_wl_suspends(unsigned int code, int value, int super);
+static int compositor_wl_key_row(void);
 #else
 static int compositor_wl_locked(void) { return 0; }
+static int compositor_wl_key_row(void) { return -1; }
 #endif
+
+/*
+        The person's Super, a fixed event of the pointer's rules (window_rules.h wr_free_event): the pointer is freed, its hold let go of at
+        the turn's end (compositor_wl_hold_judge) and no client's hidden cursor shown (compositor_asked_shape); or, freed, given back. The
+        pointer is drawn as it now is at once.
+*/
+static void compositor_pointer_super(void)
+{
+        wr_free_event(&compositor_pointer_free, WR_FREE_SUPER, compositor_wl_key_row());
+        compositor_motion();
+}
 
 static int compositor_fullscreen_key(int super, int alone)
 {
@@ -1983,9 +1996,11 @@ static void compositor_key(unsigned int at, unsigned int code, int value, positi
                         return;
         if (bit)
                 compositor.held[at] = value ? (unsigned char)(compositor.held[at] | bit) : (unsigned char)(compositor.held[at] & ~bit);
+        // Super alone: the launcher, and always the pointer freed or given back (compositor_pointer_super). Read here, before the shortcuts
+        // inhibitor a game holds is asked (compositor_wl_suspends), so no game swallows it.
         if (compositor_logo_tap(&compositor.logo_alone, bit, value,
                                 (compositor_modifiers() & (WINDOW_KEY_SHIFT | WINDOW_KEY_CONTROL | WINDOW_KEY_ALT | WINDOW_KEY_ALTGR)) != 0))
-                compositor_logo_act();
+                compositor_logo_act(), compositor_pointer_super();
         if (bit)
         {
                 if (compositor.drag >= 0)
@@ -2135,6 +2150,9 @@ static int compositor_asked_shape(int row)
         int asked = compositor_wl_asked_shape(row);
         unsigned int shape;
 
+        // The person's Super freed the pointer (window_rules.h wr_freed): no client's hidden cursor is shown till it is the window's again.
+        if (asked == -2 && wr_freed(&compositor_pointer_free))
+                asked = -1;
         if (asked == -2 || (asked >= 0 && CP_CLIENT_SHAPES))
                 return asked;
         if (!compositor.table || row < 0 || row >= COMPOSITOR_ROWS)
@@ -2772,6 +2790,8 @@ static void compositor_edge_drag_start(int row)
 
 static void compositor_button_deliver(int row, unsigned int code, int save_left, int check_locked)
 {
+        // The person's press on a window: a pointer the Super freed is the window's again (window_rules.h WR_FREE_PRESS).
+        wr_free_event(&compositor_pointer_free, WR_FREE_PRESS, -1);
         compositor.grab = compositor.grab >= 0 ? compositor.grab : row;
         if (!check_locked || !compositor_wl_locked())
                 compositor_pointer_to(row);
