@@ -13,6 +13,10 @@
                                       while the popup's client has the keys (wayland_constraints_update, wayland.c:5733-5736)
             -DWINDOW_RULES_BEFORE=2   and the minimise of dbf6de3bc, which took a fullscreen window out of fullscreen (the Skyrim drop)
 
+        or, built with -DWINDOW_RULES_LANDED=1, by the authority as it landed (f40ad1afe, f494815c0), with what was wrong in it:
+            the routine settled the window's picture at every ask, taken or not (compositor_window_event, manage.c), a copy of a
+            fullscreen game's whole frame at each of Wine's asks around a Scene step
+
         The windows: row 0 a Proton game (an X window; opened either managed, or unmanaged: an override the shim marks a popup, a popup
         of Steam's or alone, which the X window manager promotes to a fullscreen toplevel when it covers the screen), row 1 Steam (an X
         window), row 2 a Wayland game, row 3 a menu of Steam's (an X popup). One screen, two Scenes, a Fullscreen Space per window.
@@ -30,6 +34,8 @@
                                             took it out (the probe: its tab, then its ask)
             I9 the table is what happens    (the authority only) what the routine did is what the rule says it makes so
             I10 no hold flaps               a window is never told locked (or confined) and let go of in one turn
+            I11 an ask keeps the picture    an ask that changes nothing never settles the window's picture (a copy of its frame, and the
+                                            window no longer shown straight from its buffer); the steps settle what they change
 
         Build and run (any C compiler with a C library; on the Mac, Homebrew's clang):
             cc -O1 -Wall -Wextra -fsanitize=address,undefined test/window_rules.c -o window_rules && ./window_rules [seconds] [seed]
@@ -45,6 +51,9 @@
 
 #ifndef WINDOW_RULES_BEFORE
 #define WINDOW_RULES_BEFORE 0
+#endif
+#ifndef WINDOW_RULES_LANDED
+#define WINDOW_RULES_LANDED 0
 #endif
 
 enum { ROWS = 4, GAME = 0, STEAM = 1, WLGAME = 2, MENU = 3 };
@@ -72,6 +81,7 @@ struct world
         int cause; // the asker of the event in progress (compositor_window_event), CAUSE_NONE outside one
         unsigned int table_broken;
         unsigned int taken_now, flapped; // the rows told locked in this wake; a row told locked and let go of in one wake
+        unsigned int ask_settles;        // pictures settled (a frame copied, the buffer let go of) by asks that changed nothing
 };
 
 static unsigned long long rng_state = 88172645463325252ull;
@@ -338,6 +348,13 @@ static int window_event(struct world *w, int r, unsigned int event, unsigned int
                 if (rule->clear & WR_LEFT)
                         w->left[r] = 0;
         }
+        /*
+                The settle (compositor_window_event): the landed routine settled the row at every ask; now only a Wayland window refused
+                fullscreen on a Space not shown, as compositor_wl_row_do did. A settle by an ask that took nothing breaks I11, but that one.
+        */
+        if (rule->verdict != WR_TAKE && WINDOW_RULES_LANDED &&
+            !(by == WR_BY_WAYLAND && (event == WR_EV_FULLSCREEN_ON || event == WR_EV_FULLSCREEN_OFF) && !row_active(w, r)))
+                w->ask_settles++;
         // I9: what was done is what the rule says it makes so (fullscreen, put away and the keys).
         after = facts_of(w, r, extra), want = wr_after(rule, before);
         if ((after ^ want) & (WR_FULLSCREEN | WR_MINIMIZED) || ((want & WR_FOCUSED) && !(after & WR_FOCUSED)) ||
@@ -396,6 +413,8 @@ static void x_ask_fullscreen(struct world *w, int r, int on)
                         fullscreen_off(w, r);
                 return;
         }
+        if (on == w->x_fs[r])
+                return;
         if (!w->shown[r] || w->popup_parent[r] >= 0)
         {
                 w->x_fs[r] = (unsigned char)on; // its own, till it has a window to be: asked as it maps (xwm_sync)
@@ -789,11 +808,11 @@ static void start(struct world *w)
 
 /* ---- the invariants ---- */
 
-enum { I1, I2, I3, I4, I5, I6, I7, I8, I9, I10, INVARIANTS };
+enum { I1, I2, I3, I4, I5, I6, I7, I8, I9, I10, I11, INVARIANTS };
 static const char *const inv_name[INVARIANTS] = {
         "I1 fullscreen owns its Space", "I2 put away is not shown", "I3 X told the truth", "I4 Wayland told the truth",
         "I5 the pointer's holder has the keys", "I6 one constraint active", "I7 refused only by the person",
-        "I8 never refused for good", "I9 the table is what happens", "I10 no hold flaps"};
+        "I8 never refused for good", "I9 the table is what happens", "I10 no hold flaps", "I11 an ask keeps the picture"};
 
 // The probe (I8): the person presses the game's tab, and the game asks to be fullscreen, as a restored Proton game does.
 static int stuck_for_good(const struct world *at)
@@ -846,6 +865,8 @@ static unsigned int broken(const struct world *w)
                 bad |= 1u << I9;
         if (w->flapped)
                 bad |= 1u << I10;
+        if (w->ask_settles)
+                bad |= 1u << I11;
         return bad;
 }
 
@@ -913,12 +934,19 @@ int main(int argc, char **argv)
 
         printf("window rules fuzzer: %s\n", WINDOW_RULES_BEFORE == 2 ? "the tree's rules at dbf6de3bc (before a13134d70)"
                                             : WINDOW_RULES_BEFORE ? "the tree's rules at a13134d70 (before the authority)"
+                                            : WINDOW_RULES_LANDED ? "the authority as it landed (f494815c0)"
                                                                   : "the authority (window_rules.h)");
         // The regression rows: the sequences each bug was found by.
         w = run(STEPS({EV_OPEN, GAME, 0}, {EV_PICTURE, GAME, 1}, {EV_SCENE, 0, 0}, {EV_TAB, GAME, 0}, {EV_X_ICONIFY, GAME, 0},
                       {EV_TAB, GAME, 0}, {EV_X_FULLSCREEN, GAME, 0}));
         row("the Skyrim drop: a late iconify while the game is shown again; its tab and its ask bring it back fullscreen",
             w.fullscreen[GAME] && visible(&w, GAME) && w.x_fs[GAME] && !w.x_left[GAME]);
+        // Skyrim's Scene step, there and back, with the asks Wine makes around it: the late iconify (refused, its Space not shown), its
+        // ask to be shown (refused, another program's Scene), the person's tab, its ask to be shown and to be fullscreen (so already).
+        w = run(STEPS({EV_OPEN, GAME, 0}, {EV_PICTURE, GAME, 1}, {EV_SCENE, 0, 0}, {EV_X_ICONIFY, GAME, 0}, {EV_X_ACTIVE, GAME, 0},
+                      {EV_X_NORMAL, GAME, 0}, {EV_TAB, GAME, 0}, {EV_X_ACTIVE, GAME, 0}, {EV_X_FULLSCREEN, GAME, 0}));
+        row("a Scene step there and back: no ask of Wine's copies Skyrim's frame (fix 1: the routine settled at every ask)",
+            w.ask_settles == 0 && w.fullscreen[GAME] && visible(&w, GAME));
         w = run(STEPS({EV_OPEN, GAME, 0}, {EV_PICTURE, GAME, 1}, {EV_F11, 0, 0}, {EV_X_FULLSCREEN, GAME, 0}));
         row("the person's F11 outweighs the game's own ask (c942ed3af)", !w.fullscreen[GAME] && w.x_left[GAME]);
         w = run(STEPS({EV_OPEN, GAME, 0}, {EV_PICTURE, GAME, 0}, {EV_X_FULLSCREEN, GAME, 0}));

@@ -12,7 +12,9 @@
         it sets and clears; the first row that matches is the rule. compositor_window_event (manage.c) is the one routine that reads it:
         it applies the verdict through the compositor's own steps (compositor_fullscreen_on/off, compositor_minimize_row,
         compositor_reveal), records the cause, and wakes the row, so its clients are told the result through their outboxes (the xdg
-        configure of compositor_wl_settle, and the X window manager's pass, which tells the X window what the compositor has).
+        configure of wayland_row_wake, and the X window manager's pass, which tells the X window what the compositor has). An ask never
+        touches the window's picture: what is shown is the steps' to settle (an ask that settled it cost a fullscreen game a copy of its
+        frame at each of Wine's asks around a Scene step).
 
         The pattern this replaces, the told copy kept as a truth: the X window manager kept each window's fullscreen in its own state word
         and, when it found the compositor's different, inferred the cause. Any fullscreen lost on the compositor's side was taken for the

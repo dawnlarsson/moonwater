@@ -2602,8 +2602,8 @@ static unsigned int compositor_window_facts(int row, unsigned int extra)
         The one routine an ask of a window's state goes through (window_rules.h): the rule for the ask by the facts now, the verdict applied
         by the compositor's own steps with the asker as the cause (compositor_fullscreen_cause, which compositor_space_exit_fullscreen records),
         what the rule makes of the person's choice, and the row woken, so every client of the window is told the state as it now is, taken or
-        not: the Wayland window by its configure (compositor_wl_settle), the X window by the window manager's next pass (compositor_xwm_sync,
-        which reads compositor_row_facts). arg is the screen a window is made fullscreen on (-1 its own). Answers the verdict (WR_TAKE,
+        not: the Wayland window by its configure (wayland_row_wake, when its facts changed), the X window by the window manager's next pass
+        (compositor_xwm_sync, which reads compositor_row_facts). arg is the screen a window is made fullscreen on (-1 its own). Answers the verdict (WR_TAKE,
         WR_REFUSE, WR_ALREADY).
 */
 static int compositor_window_event(int row, unsigned int event, unsigned int by, int arg, unsigned int extra)
@@ -2634,8 +2634,20 @@ static int compositor_window_event(int row, unsigned int event, unsigned int by,
         // state as it was, as compositor_wl_row_do did.
         else if (rule->verdict == WR_ALREADY && event == WR_EV_FULLSCREEN_ON && arg >= 0 && by == WR_BY_WAYLAND && compositor_space_row_active(row))
                 compositor_fullscreen_on(row, arg);
+        /*
+                The window's clients are told by the row woken (the shim's configure when its facts changed, wayland_row_wake; the X window
+                manager's pass reads compositor_row_facts every turn). Its picture is the steps' to settle where they change what is shown
+                (compositor_space_activate, compositor_want), never the ask's: settling a row copies the client's whole lent frame into the
+                table and stops showing the window straight from its buffer (wl_ext_settle, compositor_wl_seed), and every ask did it, taken
+                or not. Wine asks again and again around a Scene step (the late iconify, _NET_ACTIVE_WINDOW, _NET_WM_STATE, all refused or
+                so already), so Skyrim's every frame of the roll paid a copy of its frame on the loop, and it came back as that copy till its
+                next commit was lent again: frames dropped and repeated. The one settle an ask keeps is the one compositor_wl_row_do made, of a
+                Wayland window refused fullscreen on a Space that is not shown.
+        */
         rows_add(&compositor.woken, row);
-        compositor_wl_settle(row);
+        if (rule->verdict == WR_REFUSE && by == WR_BY_WAYLAND && (event == WR_EV_FULLSCREEN_ON || event == WR_EV_FULLSCREEN_OFF) &&
+            !compositor_space_row_active(row))
+                compositor_wl_settle(row);
         return rule->verdict;
 }
 
