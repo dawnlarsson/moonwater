@@ -8,6 +8,8 @@
 #ifndef MOONWATER_CANVAS_FILES
 #define MOONWATER_CANVAS_FILES
 
+#include "icons.h" // the desktop's shortcut rules (icons_link_make's ICONS_LINK_*): files_shortcut asks ui/icons.c for one
+
 #define FILES_WIDTH 720
 #define FILES_HEIGHT 480
 #define FILES_STEP 128
@@ -182,13 +184,19 @@ static inline fn files_clear_msg(void) { files.said = 0, files.big->note[0] = 0;
         picks the folder shown (Choose this folder); save picks a name in the folder shown, from the bar's field (-name NAME suggests one,
         a file opened puts its name there), and a name that is there already is picked only at a second Save. -title TITLE is the
         program's words for what it asks, the status line's. Paths are this machine's: a linked machine's folder picks nothing.
+        files -pick shortcut, which the desktop menu's New shortcut starts, is the one pick Files acts on itself, as its menu's Make a
+        desktop shortcut does: a file opened (Enter, a double press), or Make shortcut on the bar (the file or folder at the cursor, or
+        with none the folder shown), is made a shortcut on the desktop (files_shortcut), and Files ends once it is made; a name that is
+        there is said on the status line, and asked again replaces a link of that name. Nothing is written to standard output.
 */
-enum { FILES_PICK_NONE, FILES_PICK_OPEN, FILES_PICK_FOLDER, FILES_PICK_SAVE };
+enum { FILES_PICK_NONE, FILES_PICK_OPEN, FILES_PICK_FOLDER, FILES_PICK_SAVE, FILES_PICK_SHORTCUT };
 static int files_pick_kind;
 static b32 files_picking, files_picked, files_pick_many, files_pick_armed;
 static string_address files_pick_title, files_pick_suggested;
 static fn files_pick(struct files_model address_to m, const struct files_entry address_to e);
 static b32 files_pick_act(int which);
+// A shortcut on the desktop (ui/icons.c, which comes after Files in the program; icons.h's ICONS_LINK_* say what came of it).
+static int icons_shortcut(const char *target, const char *name, int replace, char *made, positive room);
 static inline fn files_reload(void)
 {
         if (files_model_is_remote(&files.big->model))
@@ -525,6 +533,8 @@ static fn files_status_text(void)
                 string_copy_bounded((string_address)into, (string_address)files.big->note, room);
         else if (files.said)
                 string_copy_bounded((string_address)into, (string_address)language_text(files.said), room);
+        else if (files_pick_kind == FILES_PICK_SHORTCUT)
+                string_copy_bounded((string_address)into, (string_address)WORDS(files_pick_shortcut_title), room);
         else if (files_picking && files_pick_title)
                 string_copy_bounded((string_address)into, files_pick_title, room);
         else if (m->state == FILES_READY && m->chosen_count > 1)
@@ -701,9 +711,10 @@ static fn files_layout(void)
                                                 ui_control(&files.pick_field, .grow = 1, .h = FILES_BAND);
                                         else
                                                 ui_col(.grow = 1);
-                                        const char address_to act = files_pick_kind == FILES_PICK_SAVE     ? WORDS(files_pick_save)
-                                                                    : files_pick_kind == FILES_PICK_FOLDER ? WORDS(files_pick_folder)
-                                                                                                           : WORDS(settings_button_open);
+                                        const char address_to act = files_pick_kind == FILES_PICK_SAVE       ? WORDS(files_pick_save)
+                                                                    : files_pick_kind == FILES_PICK_FOLDER   ? WORDS(files_pick_folder)
+                                                                    : files_pick_kind == FILES_PICK_SHORTCUT ? WORDS(files_pick_shortcut)
+                                                                                                             : WORDS(settings_button_open);
                                         ui_button(WORDS(files_pick_cancel), .class = "action.ghost", .on = files_pick_act, .arg = 0,
                                                   .w = files_pick_wide(WORDS(files_pick_cancel)));
                                         ui_button(act, .class = "action.primary", .on = files_pick_act, .arg = 1, .w = files_pick_wide(act));
@@ -1973,6 +1984,43 @@ static fn files_wallpaper(void)
                 (void)ui_start_apart(words, 5);
 }
 
+/*
+        A shortcut on the desktop to path (this machine's): a symbolic link in the desktop folder, never a copy (icons_shortcut), named
+        by path's last name. What came of it is said on the status line; a link of that name there is asked about, and the same shortcut
+        asked again (the menu's Make a desktop shortcut, or the picker's Make shortcut) replaces it, while a file or a folder of that name
+        is never replaced. The shortcut picker ends once one is made.
+*/
+static fn files_shortcut(const p8 address_to path)
+{
+        static p8 asked[FILES_PATH];
+        b32 again = asked[0] && string_equals((string_address)asked, (string_address)path);
+        int said = icons_shortcut((const char address_to)path, null, again, null, 0);
+
+        asked[0] = end;
+        if (said == ICONS_LINK_ASK)
+                string_copy_bounded(asked, (string_address)path, sizeof(asked));
+        files.said = said == ICONS_LINK_MADE    ? LANGUAGE_shortcut_made
+                     : said == ICONS_LINK_ASK   ? LANGUAGE_shortcut_again
+                     : said == ICONS_LINK_TAKEN ? LANGUAGE_shortcut_taken
+                     : said == ICONS_LINK_GONE  ? LANGUAGE_shortcut_gone
+                     : said == ICONS_LINK_BAD   ? LANGUAGE_files_name_bad
+                                                : LANGUAGE_shortcut_failed;
+        files.dirty = true;
+        if (said == ICONS_LINK_MADE && files_pick_kind == FILES_PICK_SHORTCUT)
+                files_picked = true;
+}
+
+// The menu's Make a desktop shortcut: to the item at the cursor, of this machine's folder.
+static fn files_shortcut_cursor(void)
+{
+        struct files_model address_to m = &files.big->model;
+        const struct files_entry address_to e = files_model_entry(m, m->cursor);
+        static p8 path[FILES_PATH];
+
+        if (!files_model_is_remote(m) && e && files_path_join(path, sizeof(path), m->path, files_model_name(m, e)))
+                files_shortcut(path);
+}
+
 // A path picked for the program that asked: written to standard output with its NUL (the session bus, or canvas wallpaper choose, reads it).
 static b32 files_pick_say(const p8 address_to path)
 {
@@ -1991,6 +2039,13 @@ static fn files_pick(struct files_model address_to m, const struct files_entry a
                 const p8 address_to name = files_model_name(m, e);
                 ui_text_set(&files.pick_name, name, string_length((string_address)name));
                 files_pick_armed = false, files.said = 0, files.focus = FILES_FOCUS_PICK, files.dirty = true;
+                return;
+        }
+        // The shortcut picker's: the file opened is made a shortcut on the desktop (files_shortcut), and Files ends once it is made.
+        if (files_pick_kind == FILES_PICK_SHORTCUT)
+        {
+                if (!files_model_is_remote(m) && files_path_join(path, sizeof(path), m->path, files_model_name(m, e)))
+                        files_shortcut(path);
                 return;
         }
         if (files_pick_kind != FILES_PICK_OPEN || files_model_is_remote(m))
@@ -2020,6 +2075,15 @@ static b32 files_pick_act(int which)
                 return true;
         if (files_pick_kind == FILES_PICK_FOLDER)
                 return files_picked = files_pick_say(m->path), true;
+        // The shortcut picker's Make shortcut: to the file or folder at the cursor, or with none to the folder shown.
+        if (files_pick_kind == FILES_PICK_SHORTCUT)
+        {
+                if (e)
+                        files_shortcut_cursor();
+                else
+                        files_shortcut(m->path);
+                return true;
+        }
         if (files_pick_kind == FILES_PICK_OPEN)
         {
                 if (e && e->kind == FILES_KIND_FILE)
@@ -2125,6 +2189,7 @@ static fn files_menu_open(b32 on, int x, int y)
                     {WORDS(menu_cut), "Ctrl+X", remote ? UI_MENU_DISABLED : 0, FILES_MENU_CUT, false}, {WORDS(menu_copy), "Ctrl+C", 0, FILES_MENU_COPY, false},
                     {WORDS(menu_copy_path), "Ctrl+Shift+C", 0, FILES_MENU_COPY_PATH, false},
                     {WORDS(menu_duplicate), "Ctrl+D", 0, FILES_MENU_DUPLICATE, remote},
+                    {WORDS(menu_desktop_shortcut), null, 0, FILES_MENU_SHORTCUT, remote},
                     {WORDS(menu_paste), "Ctrl+V", remote ? UI_MENU_DISABLED : 0, FILES_MENU_PASTE, false}, FILES_SEP,
                     {WORDS(menu_rename), "F2", m->chosen_count > 1 || remote ? UI_MENU_DISABLED : 0, FILES_MENU_RENAME, false},
                     {WORDS(menu_bin_restore), null, 0, FILES_MENU_RESTORE, !bin},
@@ -2205,6 +2270,7 @@ static fn files_menu_do(int id)
         case FILES_MENU_COPY: files_rows_copy(false); break;
         case FILES_MENU_COPY_PATH: files_copy_path(); break;
         case FILES_MENU_DUPLICATE: files_duplicate(); break;
+        case FILES_MENU_SHORTCUT: files_shortcut_cursor(); break;
         case FILES_MENU_PASTE: files.pasting = true, windows_clip_ask(&files.own, WINDOWS_CLIP_CLIPBOARD); break;
         case FILES_MENU_RENAME: files_edit(FILES_EDIT_NAME); break;
         case FILES_MENU_DELETE: if (files_in_bin()) files_delete(); else files_bin_act(false); break;
@@ -4171,7 +4237,7 @@ static b32 files_main()
         files_pick_title = files_pick_suggested = null;
         for (positive at = 1, took; at < (positive)program_argument_count(); at += took ? took : 1)
         {
-                static const string_address kinds[] = {"open", "folder", "save"};
+                static const string_address kinds[] = {"open", "folder", "save", "shortcut"};
                 b32 more = at + 1 < (positive)program_argument_count();
                 if ((took = ui_app_option(&files_app, at)))
                         continue;

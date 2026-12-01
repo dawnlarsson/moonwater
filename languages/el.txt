@@ -50,6 +50,7 @@
 # machine-made 2026-11-30 (the Settings banner's Dismiss), not yet read by a person: settings_alarm_dismiss
 # machine-made 2026-12-01 (the Keys of the Security group), not yet read by a person: settings_keys_add settings_keys_add_keys settings_keys_block settings_keys_disable settings_keys_enable settings_keys_export settings_keys_fingerprint settings_keys_id settings_keys_keys settings_keys_pick_export settings_keys_pick_import settings_keys_trust settings_keys_unblock =Create a group =Import a key from a file =Keys =Security
 # machine-made 2026-12-01 (the desktop's icon of a link to nothing), not yet read by a person: icons_missing
+# machine-made 2026-12-01 (desktop shortcuts: the desktop menu's New shortcut, Files' Make a desktop shortcut and its shortcut picker), not yet read by a person: files_pick_shortcut files_pick_shortcut_title icons_new_shortcut menu_desktop_shortcut shortcut_again shortcut_failed shortcut_gone shortcut_made shortcut_taken
 @language el
 @name Ελληνικά
 @translated machine
@@ -150,6 +151,8 @@ files_pick_cancel	ca3b	Ακύρωση
 files_pick_folder	1108	Επιλογή αυτού του φακέλου
 files_pick_replace	a2d7	Υπάρχει ήδη αρχείο με αυτό το όνομα: Αποθηκεύστε ξανά για να αντικατασταθεί
 files_pick_save	5d68	Αποθήκευση
+files_pick_shortcut	ac6b	Δημιουργία συντόμευσης
+files_pick_shortcut_title	4d97	Επιλέξτε ένα αρχείο ή έναν φάκελο: μια συντόμευση προς αυτό μπαίνει στην επιφάνεια εργασίας
 files_place_downloads	07de	Λήψεις
 files_place_home	0eae	Αρχική
 files_place_pictures	feae	Εικόνες
@@ -192,6 +195,7 @@ files_unreadable	986c	Δεν επιτρέπεται η ανάγνωση του �
 files_up	5940	Πάνω
 files_view	aa18	Προβολή
 icons_missing	0207	λείπει
+icons_new_shortcut	1371	Νέα συντόμευση
 installer_apps_about	af1b	Εγκαθίστανται στο νέο σύστημα μόλις γραφτεί.
 installer_apps_head	0024	Προσθήκη εφαρμογών
 installer_apps_offline	ff16	Συνδεθείτε στο διαδίκτυο για να προσθέσετε εφαρμογές.
@@ -279,6 +283,7 @@ menu_copy_path	cb2b	Αντιγραφή διαδρομής
 menu_copy_row	f3c8	Αντιγραφή γραμμής
 menu_cut	5c17	Αποκοπή
 menu_delete	1e3e	Διαγραφή
+menu_desktop_shortcut	1e56	Δημιουργία συντόμευσης στην επιφάνεια εργασίας
 menu_duplicate	0336	Διπλασιασμός
 menu_find	1fa6	Εύρεση
 menu_go_to_line	bc96	Μετάβαση στη γραμμή
@@ -602,6 +607,11 @@ settings_virtual_refused	4202	εικονική συσκευή δεν μπορε�
 share_what_plays	fcd8	ό,τι παίζει
 share_your_microphone	53da	το μικρόφωνό σας
 share_your_speakers	9244	τα ηχεία σας
+shortcut_again	a614	Υπάρχει συντόμευση με αυτό το όνομα στην επιφάνεια εργασίας: κάντε το ξανά για να την αντικαταστήσετε, ή μετονομάστε πρώτα εκείνη
+shortcut_failed	8cb0	Η συντόμευση δεν μπόρεσε να δημιουργηθεί
+shortcut_gone	c76b	Δεν υπάρχει: δεν δημιουργείται συντόμευση προς αυτό
+shortcut_made	1398	Η συντόμευση είναι στην επιφάνεια εργασίας
+shortcut_taken	c944	Υπάρχει αρχείο ή φάκελος με αυτό το όνομα στην επιφάνεια εργασίας: μετονομάστε πρώτα ένα από τα δύο
 software_automatic	6784	Αυτόματα
 software_cannot_start	69cd	Η εντολή δεν μπόρεσε να ξεκινήσει
 software_confirm_remove	be0f	αφαίρεση %s

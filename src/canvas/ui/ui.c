@@ -1094,6 +1094,7 @@ static int taskbar_edit_drop(const struct taskbar_view *view, int which, int px,
 #define TASKBAR_MENU_UNPIN 7    // Unpin from taskbar
 #define TASKBAR_MENU_UNINSTALL 8 // Uninstall: remove the app's profile or desktop shortcut
 #define TASKBAR_MENU_WALLPAPER 9 // the desktop's menu: Change wallpaper, the editor on the Scene of the screen it was opened on
+#define TASKBAR_MENU_SHORTCUT 10 // the desktop's menu: New shortcut, Files' picker of what a shortcut on the desktop opens
 #define TASKBAR_GHOST 0xffffffffu // the row a view gives the task of a pinned program that has no window (taskbar_pins_tabs)
 #define TASKBAR_EDIT_ROWS 8     // the rows the arrangement keeps
 static int taskbar_menu_rect(int rect[4]);
@@ -6634,6 +6635,8 @@ LANGUAGE_ID(files_pick_cancel, "Cancel") \
 LANGUAGE_ID(files_pick_folder, "Choose this folder") \
 LANGUAGE_ID(files_pick_replace, "A file of this name is here: Save again to replace it") \
 LANGUAGE_ID(files_pick_save, "Save") \
+LANGUAGE_ID(files_pick_shortcut, "Make shortcut") \
+LANGUAGE_ID(files_pick_shortcut_title, "Choose a file or a folder: a shortcut to it is put on the desktop") \
 LANGUAGE_ID(files_place_downloads, "Downloads") \
 LANGUAGE_ID(files_place_home, "Home") \
 LANGUAGE_ID(files_place_pictures, "Pictures") \
@@ -6676,6 +6679,7 @@ LANGUAGE_ID(files_unreadable, "This folder may not be read") \
 LANGUAGE_ID(files_up, "Up") \
 LANGUAGE_ID(files_view, "View") \
 LANGUAGE_ID(icons_missing, "missing") \
+LANGUAGE_ID(icons_new_shortcut, "New shortcut") \
 LANGUAGE_ID(installer_apps_about, "They are installed on the new system once it is written.") \
 LANGUAGE_ID(installer_apps_head, "Add apps") \
 LANGUAGE_ID(installer_apps_offline, "Connect to the internet to add apps.") \
@@ -6763,6 +6767,7 @@ LANGUAGE_ID(menu_copy_path, "Copy path") \
 LANGUAGE_ID(menu_copy_row, "Copy row") \
 LANGUAGE_ID(menu_cut, "Cu&t") \
 LANGUAGE_ID(menu_delete, "&Delete") \
+LANGUAGE_ID(menu_desktop_shortcut, "Make a desktop shortcut") \
 LANGUAGE_ID(menu_duplicate, "Duplicate") \
 LANGUAGE_ID(menu_find, "&Find") \
 LANGUAGE_ID(menu_go_to_line, "&Go to Line") \
@@ -7097,6 +7102,11 @@ LANGUAGE_ID(share_what_plays, "what plays") \
 LANGUAGE_ID(share_with_sound, "%s, with its sound") \
 LANGUAGE_ID(share_your_microphone, "your microphone") \
 LANGUAGE_ID(share_your_speakers, "your speakers") \
+LANGUAGE_ID(shortcut_again, "A shortcut of this name is on the desktop: do it again to replace it, or rename that one first") \
+LANGUAGE_ID(shortcut_failed, "The shortcut could not be made") \
+LANGUAGE_ID(shortcut_gone, "It is not there: no shortcut to it is made") \
+LANGUAGE_ID(shortcut_made, "The shortcut is on the desktop") \
+LANGUAGE_ID(shortcut_taken, "A file or folder of this name is on the desktop: rename one of them first") \
 LANGUAGE_ID(software_automatic, "Automatic") \
 LANGUAGE_ID(software_cannot_start, "The command could not start") \
 LANGUAGE_ID(software_confirm_remove, "remove %s") \

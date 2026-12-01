@@ -98,6 +98,8 @@ files_pick_cancel	ca3b	Cancel
 files_pick_folder	1108	Choose this folder
 files_pick_replace	a2d7	A file of this name is here: Save again to replace it
 files_pick_save	5d68	Save
+files_pick_shortcut	ac6b	Make shortcut
+files_pick_shortcut_title	4d97	Choose a file or a folder: a shortcut to it is put on the desktop
 files_place_downloads	07de	Downloads
 files_place_home	0eae	Home
 files_place_pictures	feae	Pictures
@@ -140,6 +142,7 @@ files_unreadable	986c	This folder may not be read
 files_up	5940	Up
 files_view	aa18	View
 icons_missing	0207	missing
+icons_new_shortcut	1371	New shortcut
 installer_apps_about	af1b	They are installed on the new system once it is written.
 installer_apps_head	0024	Add apps
 installer_apps_offline	ff16	Connect to the internet to add apps.
@@ -227,6 +230,7 @@ menu_copy_path	cb2b	Copy path
 menu_copy_row	f3c8	Copy row
 menu_cut	5c17	Cu&t
 menu_delete	1e3e	&Delete
+menu_desktop_shortcut	1e56	Make a desktop shortcut
 menu_duplicate	0336	Duplicate
 menu_find	1fa6	&Find
 menu_go_to_line	bc96	&Go to Line
@@ -550,6 +554,11 @@ settings_virtual_refused	4202	a virtual device cannot turn this on: use a keyboa
 share_what_plays	fcd8	what plays
 share_your_microphone	53da	your microphone
 share_your_speakers	9244	your speakers
+shortcut_again	a614	A shortcut of this name is on the desktop: do it again to replace it, or rename that one first
+shortcut_failed	8cb0	The shortcut could not be made
+shortcut_gone	c76b	It is not there: no shortcut to it is made
+shortcut_made	1398	The shortcut is on the desktop
+shortcut_taken	c944	A file or folder of this name is on the desktop: rename one of them first
 software_automatic	6784	Automatic
 software_cannot_start	69cd	The command could not start
 software_confirm_remove	be0f	remove %s

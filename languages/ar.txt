@@ -51,6 +51,7 @@
 # machine-made 2026-11-30 (the Settings banner's Dismiss), not yet read by a person: settings_alarm_dismiss
 # machine-made 2026-12-01 (the Keys of the Security group), not yet read by a person: settings_keys_add settings_keys_add_keys settings_keys_block settings_keys_disable settings_keys_enable settings_keys_export settings_keys_fingerprint settings_keys_id settings_keys_keys settings_keys_pick_export settings_keys_pick_import settings_keys_trust settings_keys_unblock =Create a group =Import a key from a file =Keys =Security
 # machine-made 2026-12-01 (the desktop's icon of a link to nothing), not yet read by a person: icons_missing
+# machine-made 2026-12-01 (desktop shortcuts: the desktop menu's New shortcut, Files' Make a desktop shortcut and its shortcut picker), not yet read by a person: files_pick_shortcut files_pick_shortcut_title icons_new_shortcut menu_desktop_shortcut shortcut_again shortcut_failed shortcut_gone shortcut_made shortcut_taken
 @language ar
 @name العربية
 @translated machine
@@ -151,6 +152,8 @@ files_pick_cancel	ca3b	إلغاء
 files_pick_folder	1108	اختر هذا المجلد
 files_pick_replace	a2d7	يوجد ملف بهذا الاسم: احفظ مرة أخرى لاستبداله
 files_pick_save	5d68	حفظ
+files_pick_shortcut	ac6b	إنشاء اختصار
+files_pick_shortcut_title	4d97	اختر ملفًا أو مجلدًا: يوضع اختصار إليه على سطح المكتب
 files_place_downloads	07de	التنزيلات
 files_place_home	0eae	المنزل
 files_place_pictures	feae	الصور
@@ -193,6 +196,7 @@ files_unreadable	986c	لا يُسمح بقراءة هذا المجلد
 files_up	5940	للأعلى
 files_view	aa18	عرض
 icons_missing	0207	مفقود
+icons_new_shortcut	1371	اختصار جديد
 installer_apps_about	af1b	تُثبَّت على النظام الجديد بعد كتابته.
 installer_apps_head	0024	إضافة تطبيقات
 installer_apps_offline	ff16	اتصل بالإنترنت لإضافة التطبيقات.
@@ -280,6 +284,7 @@ menu_copy_path	cb2b	نسخ المسار
 menu_copy_row	f3c8	نسخ الصف
 menu_cut	5c17	قص
 menu_delete	1e3e	حذف
+menu_desktop_shortcut	1e56	إنشاء اختصار على سطح المكتب
 menu_duplicate	0336	تكرار
 menu_find	1fa6	بحث
 menu_go_to_line	bc96	الانتقال إلى سطر
@@ -603,6 +608,11 @@ settings_virtual_refused	4202	لا يمكن لجهاز افتراضي تشغيل
 share_what_plays	fcd8	ما يُشغَّل
 share_your_microphone	53da	الميكروفون الخاص بك
 share_your_speakers	9244	مكبرات الصوت الخاصة بك
+shortcut_again	a614	يوجد اختصار بهذا الاسم على سطح المكتب: كرّر ذلك لاستبداله، أو أعد تسمية ذلك الاختصار أولًا
+shortcut_failed	8cb0	تعذّر إنشاء الاختصار
+shortcut_gone	c76b	إنه غير موجود: لا يُنشأ اختصار إليه
+shortcut_made	1398	الاختصار على سطح المكتب
+shortcut_taken	c944	يوجد ملف أو مجلد بهذا الاسم على سطح المكتب: أعد تسمية أحدهما أولًا
 software_automatic	6784	تلقائي
 software_cannot_start	69cd	تعذّر بدء الأمر
 software_confirm_remove	be0f	إزالة %s

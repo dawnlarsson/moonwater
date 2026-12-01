@@ -50,6 +50,7 @@
 # machine-made 2026-11-30 (the Settings banner's Dismiss), not yet read by a person: settings_alarm_dismiss
 # machine-made 2026-12-01 (the Keys of the Security group), not yet read by a person: settings_keys_add settings_keys_add_keys settings_keys_block settings_keys_disable settings_keys_enable settings_keys_export settings_keys_fingerprint settings_keys_id settings_keys_keys settings_keys_pick_export settings_keys_pick_import settings_keys_trust settings_keys_unblock =Create a group =Import a key from a file =Keys =Security
 # machine-made 2026-12-01 (the desktop's icon of a link to nothing), not yet read by a person: icons_missing
+# machine-made 2026-12-01 (desktop shortcuts: the desktop menu's New shortcut, Files' Make a desktop shortcut and its shortcut picker), not yet read by a person: files_pick_shortcut files_pick_shortcut_title icons_new_shortcut menu_desktop_shortcut shortcut_again shortcut_failed shortcut_gone shortcut_made shortcut_taken
 @language nl
 @name Nederlands
 @translated machine
@@ -150,6 +151,8 @@ files_pick_cancel	ca3b	Annuleren
 files_pick_folder	1108	Deze map kiezen
 files_pick_replace	a2d7	Er is al een bestand met deze naam: sla nogmaals op om het te vervangen
 files_pick_save	5d68	Opslaan
+files_pick_shortcut	ac6b	Snelkoppeling maken
+files_pick_shortcut_title	4d97	Kies een bestand of een map: er komt een snelkoppeling naar op het bureaublad
 files_place_downloads	07de	Downloads
 files_place_home	0eae	Persoonlijk
 files_place_pictures	feae	Afbeeldingen
@@ -192,6 +195,7 @@ files_unreadable	986c	Deze map mag niet worden gelezen
 files_up	5940	Omhoog
 files_view	aa18	Weergave
 icons_missing	0207	ontbreekt
+icons_new_shortcut	1371	Nieuwe snelkoppeling
 installer_apps_about	af1b	Ze worden op het nieuwe systeem geïnstalleerd zodra het geschreven is.
 installer_apps_head	0024	Apps toevoegen
 installer_apps_offline	ff16	Maak verbinding met internet om apps toe te voegen.
@@ -279,6 +283,7 @@ menu_copy_path	cb2b	Pad kopiëren
 menu_copy_row	f3c8	Rij kopiëren
 menu_cut	5c17	&Knippen
 menu_delete	1e3e	&Verwijderen
+menu_desktop_shortcut	1e56	Snelkoppeling op het bureaublad maken
 menu_duplicate	0336	Dupliceren
 menu_find	1fa6	&Zoeken
 menu_go_to_line	bc96	&Ga naar regel
@@ -602,6 +607,11 @@ settings_virtual_refused	4202	een virtueel apparaat kan dit niet aanzetten: gebr
 share_what_plays	fcd8	wat er speelt
 share_your_microphone	53da	je microfoon
 share_your_speakers	9244	je luidsprekers
+shortcut_again	a614	Er staat al een snelkoppeling met deze naam op het bureaublad: doe het opnieuw om die te vervangen, of hernoem die eerst
+shortcut_failed	8cb0	De snelkoppeling kon niet worden gemaakt
+shortcut_gone	c76b	Het bestaat niet: er wordt geen snelkoppeling naar gemaakt
+shortcut_made	1398	De snelkoppeling staat op het bureaublad
+shortcut_taken	c944	Er staat een bestand of map met deze naam op het bureaublad: hernoem eerst een van beide
 software_automatic	6784	Automatisch
 software_cannot_start	69cd	De opdracht kon niet starten
 software_confirm_remove	be0f	%s verwijderen

@@ -20,11 +20,17 @@
         lets it go too. A press held and moved drags the icon (the drag engine's hooks in manage.c: icons_dragging, icons_drag_move and
         icons_drag_release); let go on a free cell it is put there and every laid icon's place is written to the layout file, let go on
         the taskbar, over a window, off the room or on another icon it goes back. The layout file is read at the start and at every
-        reading of the folder, and written only by a move; a file this desktop cannot read is said once and left as it is.
+        reading of the folder, and written only by a move and by a shortcut let go on the desktop; a file this desktop cannot read is said
+        once and left as it is.
 
-        The compositor calls icons_frames, icons_press, icons_key, icons_heard and the drag engine's hooks, declared where it calls them.
-        This file comes after the compositor in the program (src/sh/shell.c, and the terminal's checks), so all of the compositor is here
-        to call.
+        A shortcut is a symbolic link in the folder, never a copy (icons_shortcut, icons.h's icons_link_make): made by a drag of files from
+        Files let go on the desktop (icons_drop_over and icons_drop, through the drag engine), by the desktop menu's New shortcut (Files'
+        picker, files -pick shortcut) and by Files' Make a desktop shortcut. Never to what is not there, never over a file or a folder, and
+        over a link of that name only when the person asks again.
+
+        The compositor calls icons_frames, icons_press, icons_key, icons_heard and the drag engine's hooks, declared where it calls them,
+        and Files calls icons_shortcut. This file comes after the compositor and Files in the program (src/sh/shell.c, and the terminal's
+        checks), so all of the compositor is here to call.
 */
 
 #include "icons.h"
@@ -44,6 +50,8 @@
 #endif
 #define ICONS_PATH 4096 // a path, as long as the kernel takes one
 #define ICONS_LOOK_NS (2ull * 1000000000ull) // how often a present looks whether the folder is still the one read
+#define ICONS_ASK_NS (60ull * 1000000000ull) // how long a shortcut asked about is replaced by the same drop again
+#define ICONS_STAGE ".shortcut.new"           // a link being made over another of its name, in the folder (hidden: no icon)
 #define ICONS_LAYOUT_LINE (12 + 3 * 255 + 3 * ICONS_PATH + 3) // the most bytes one place of the layout file is
 
 // inotify's: what changes the folder's names, and the folder going.
@@ -151,6 +159,9 @@ static struct
         int ghost[4];                   // the ghost's place and size in the space, w 0 for none
         unsigned int *ghost_pixels;
         unsigned long ghost_bytes;
+        // A shortcut let go on the desktop that was asked about: the same let go again soon replaces it.
+        char asked[ICONS_PATH];
+        positive asked_at;
 } icons_state = {.wd = -1, .chosen = -1};
 
 static struct ui icons_ui;
@@ -1015,6 +1026,134 @@ static void icons_drag_release(int x, int y, int cancel)
         icons_state.icon[at].cell = to;
         (void)icons_layout_write(null, 0);
         icons_damage();
+}
+
+/* ---- shortcuts ---- */
+
+/*
+        A shortcut on the desktop to target (a path from /), named name, or with none the last name of the target (icons.h's
+        icons_link_name), into made (its name, room bytes) when it is made: a symbolic link in the desktop folder, made where it is not
+        there (icons_link_make). replace: the person asked again, and a link of that name is replaced. ICONS_LINK_*. Files calls this
+        too (its menu's Make a desktop shortcut, and its shortcut picker), as the person's own program.
+*/
+static int icons_shortcut(const char *target, const char *name, int replace, char *made, positive room)
+{
+        char folder[ICONS_PATH], own[256];
+        const char *last;
+        unsigned long length;
+        struct icons_folder_disk desk;
+        struct icons_disk disk;
+        int said;
+
+        if (!name || !name[0])
+        {
+                length = icons_link_name(target, &last);
+                if (!length || length >= sizeof(own))
+                        return ICONS_LINK_BAD;
+                memory_copy(own, last, length), own[length] = 0, name = own;
+        }
+        if (made && room)
+                string_copy_bounded((p8 *)made, (string_address)name, room);
+        icons_home_path(folder, sizeof(folder), ICONS_FOLDER);
+        disk = icons_disk_of(&desk, folder, 0);
+        said = icons_link_make(&disk, folder, target, name, ICONS_STAGE, replace);
+        if (desk.handle >= 0)
+                system_close(desk.handle);
+        return said;
+}
+
+/*
+        The desktop menu's New shortcut: Files in its picker for a shortcut (files -pick shortcut), where the person picks a file or a
+        folder and Files makes the shortcut to it on the desktop (icons_shortcut, with its own words for a name that is there), then ends;
+        the folder's watch shows the new icon at the next free cell.
+*/
+static void icons_shortcut_pick(void)
+{
+        string_address argv[4] = {(string_address) "/files", (string_address) "-pick", (string_address) "shortcut", null};
+
+        (void)compositor_wall_start_program(argv);
+}
+
+// What a shortcut's coming to is said as, for a person.
+static const char *icons_shortcut_said(int said)
+{
+        return said == ICONS_LINK_MADE    ? WORDS(shortcut_made)
+               : said == ICONS_LINK_ASK   ? WORDS(shortcut_again)
+               : said == ICONS_LINK_TAKEN ? WORDS(shortcut_taken)
+               : said == ICONS_LINK_GONE  ? WORDS(shortcut_gone)
+                                          : WORDS(shortcut_failed);
+}
+
+// Whether a drag of files over x, y may be let go on the desktop: the primary screen's room, with no window and no band under the hand.
+static int icons_drop_over(int x, int y)
+{
+        int room[4], scale, rtl, tab = TASKBAR_HIT_NONE;
+
+        if (!icons_state.begun || !icons_state.folder[0] || compositor_under(x, y, &tab) >= 0 || tab != TASKBAR_HIT_NONE)
+                return 0;
+        icons_room(room, &scale, &rtl);
+        return x >= room[0] && y >= room[1] && x < room[0] + room[2] && y < room[1] + room[3];
+}
+
+/*
+        A drag of files let go on the desktop at x, y (the drag engine's, its text/uri-list): a shortcut made to each of this machine's
+        files and folders (icons_shortcut), never a copy, and the first one made put at the cell let go on where that is free, every laid
+        icon's place written with it. A name that is there is said in an alert (the first such one): a link of that name is replaced by
+        the same file let go again soon after; a file or a folder of that name never. 1 when one was made.
+*/
+static int icons_drop(const p8 *uris, positive length, int x, int y)
+{
+        char path[ICONS_PATH], name[256], first[256], target[ICONS_PATH];
+        positive at = 0, now = clock_monotonic_nanoseconds();
+        int made = 0, told = 0, cell[2] = {-1, -1}, room[4], scale, rtl, cw, ch, gap, margin, rows;
+
+        if (!uris || !icons_state.begun)
+                return 0;
+        first[0] = target[0] = 0;
+        while (ui_uri_next(uris, length, &at, (p8 *)path, sizeof(path)))
+        {
+                int again = icons_state.asked[0] && now - icons_state.asked_at < ICONS_ASK_NS &&
+                            string_equals((string_address)path, (string_address)icons_state.asked);
+                int said = (name[0] = 0, icons_shortcut(path, null, again, name, sizeof(name)));
+
+                if (said == ICONS_LINK_MADE)
+                {
+                        if (!made++)
+                                string_copy_bounded((p8 *)first, (string_address)name, sizeof(first)),
+                                    string_copy_bounded((p8 *)target, (string_address)path, sizeof(target));
+                        if (again)
+                                icons_state.asked[0] = 0;
+                        continue;
+                }
+                if (said == ICONS_LINK_ASK)
+                        string_copy_bounded((p8 *)icons_state.asked, (string_address)path, sizeof(icons_state.asked)), icons_state.asked_at = now;
+                if (!told++)
+                {
+                        char title[3 * 256 + 1];
+
+                        (void)ui_label_foreign(title, sizeof(title), (const p8 *)name, string_length((string_address)name));
+                        compositor_alert_show(1, title[0] ? title : WORDS(shortcut_failed), icons_shortcut_said(said));
+                }
+        }
+        if (!made)
+                return 0;
+        // The first one made, at the cell let go on where no icon is (the grid as it is laid now, an empty desktop's too): its place
+        // written with every laid icon's.
+        icons_room(room, &scale, &rtl);
+        cw = ICONS_CELL_W * scale / 100, ch = ICONS_CELL_H * scale / 100, gap = UI_GAP2 * scale / 100, margin = ICONS_MARGIN * scale / 100;
+        rows = icons_rows(room, ch, gap, margin);
+        if (rows > 0 && (rows == icons_state.rows || !icons_state.laid) && icons_cell_at(room, cw, ch, gap, margin, rtl, x, y, cell))
+        {
+                struct icons_spot spot = {cell[0], cell[1], {first, string_length((string_address)first), target, string_length((string_address)target)}};
+                int free = icons_named(first) < 0;
+
+                for (int k = 0; free && k < icons_state.laid; k++)
+                        free = icons_state.icon[k].cell != cell[0] * rows + cell[1];
+                if (free)
+                        (void)icons_layout_write(&spot, 1);
+        }
+        icons_changed();
+        return 1;
 }
 
 // A key while an icon has the keys and no window does: Enter opens it, the arrows, Home and End choose another, Escape lets it go. A key with
