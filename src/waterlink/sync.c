@@ -1642,7 +1642,7 @@ static p8 sync_list_read(struct sync_grow address_to in, struct sync_list addres
 //      A whole file into a buffer, as large as it is up to SYNC_BYTES_MOST: false when there is none.
 static p8 sync_slurp(bipolar folder, string_address name, struct sync_grow address_to into)
 {
-        bipolar fd = system_open_at(folder, name, FILE_READ | O_NOFOLLOW | O_CLOEXEC);
+        bipolar fd = system_open_at(folder, name, FILE_READ | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
         file_facts facts;
         p8 good;
 
@@ -1701,7 +1701,7 @@ static p8 sync_hash_file(struct link_sync address_to y, bipolar folder, const p8
 {
         p8 address_to block = y->block;
         positive room = sizeof y->block;
-        bipolar fd = system_open_at(folder, (string_address)name, FILE_READ | O_NOFOLLOW | O_CLOEXEC);
+        bipolar fd = system_open_at(folder, (string_address)name, FILE_READ | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
         crypto_sha256 hash;
         p64 total = 0;
 
@@ -2519,7 +2519,7 @@ static p8 sync_far_chunk_read(struct link_sync address_to y, const struct sync_c
                 folder = sync_folder_of(y->root_fd, sync_name(address_of y->old, owner), owner->name_length, leaf, false);
                 if (folder < 0)
                         return false;
-                fd = system_open_at(folder, leaf, FILE_READ | O_NOFOLLOW | O_CLOEXEC);
+                fd = system_open_at(folder, leaf, FILE_READ | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
                 if (folder != y->root_fd)
                         system_close(folder);
                 if (fd < 0)
@@ -2701,7 +2701,7 @@ static fn sync_far_commit(struct link_session address_to s)
                 }
                 else if (e->kind == SYNC_FILE)
                 {
-                        bipolar fd = system_open_at(folder, leaf, FILE_READ | O_NOFOLLOW | O_CLOEXEC);
+                        bipolar fd = system_open_at(folder, leaf, FILE_READ | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
 
                         if (fd >= 0)
                         {
@@ -3406,7 +3406,7 @@ static p8 sync_client_cut(struct link_session address_to s, struct sync_need add
         string_copy_bounded((string_address)whole, (string_address)y->dir, sizeof whole);
         string_append_bounded((string_address)whole, "/", sizeof whole);
         string_append_bounded((string_address)whole, (string_address)sync_name(address_of y->now, e), sizeof whole);
-        fd = system_open_at(AT_FDCWD, whole, FILE_READ | O_NOFOLLOW | O_CLOEXEC);
+        fd = system_open_at(AT_FDCWD, whole, FILE_READ | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0)
                 return false;
         sync_gear_make();
@@ -3499,7 +3499,7 @@ static fn sync_client_data(struct link_session address_to s)
                         string_copy_bounded((string_address)whole, (string_address)y->dir, sizeof whole);
                         string_append_bounded((string_address)whole, "/", sizeof whole);
                         string_append_bounded((string_address)whole, (string_address)sync_name(address_of y->now, e), sizeof whole);
-                        y->reading = system_open_at(AT_FDCWD, whole, FILE_READ | O_NOFOLLOW | O_CLOEXEC);
+                        y->reading = system_open_at(AT_FDCWD, whole, FILE_READ | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
                         y->reading_need = y->sending;
                         if (y->reading < 0)
                         {
