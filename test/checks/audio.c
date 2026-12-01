@@ -12045,6 +12045,71 @@ static void sv_test_graph_service(void)
         (void)right;
 }
 
+/*
+        Waterlink's rows and the graph together (remote.c), on the server sv_test_graph_service left. sv_link_heard reads what the server
+        told the link (a socketpair stands in for it) and closes what came with it. A microphone of a machine that is away, wired to an
+        output, is wanted all the same: the mix does not pull it, but the link is told 'W', and dials that machine, so a route wired while
+        the far machine was off (or after both listeners started again, each forgetting what it linked) comes back with it.
+*/
+static int sv_link_heard(int fd, struct audio_remote_message *got, char op)
+{
+        for (int k = 0; k < 16; k++)
+        {
+                struct audio_remote_message m;
+                unsigned char control[CMSG_SPACE(4 * sizeof(int))];
+                struct iovec iov = {&m, sizeof m};
+                struct msghdr msg = {0};
+
+                msg.msg_iov = &iov, msg.msg_iovlen = 1, msg.msg_control = control, msg.msg_controllen = sizeof control;
+                if (recvmsg(fd, &msg, MSG_DONTWAIT) != (ssize_t)sizeof m)
+                        return 0;
+                for (struct cmsghdr *c = CMSG_FIRSTHDR(&msg); c; c = CMSG_NXTHDR(&msg, c))
+                        for (unsigned long at = 0; c->cmsg_type == SCM_RIGHTS && at + sizeof(int) <= c->cmsg_len - CMSG_LEN(0); at += sizeof(int))
+                        {
+                                int fd_in;
+
+                                memcpy(&fd_in, CMSG_DATA(c) + at, sizeof fd_in);
+                                close(fd_in);
+                        }
+                if (m.op == op)
+                {
+                        *got = m;
+                        return 1;
+                }
+        }
+        return 0;
+}
+
+static void sv_test_remote_away(void)
+{
+        struct audio_remote_message m, got;
+        int pair[2], fds[1] = {-1}, heard;
+        unsigned long long now = 3000000000000ull;
+        long dev;
+
+        audio_remote_lost();
+        if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, pair) < 0)
+                return;
+        audio_remote.link = pair[0];
+        m = sv_message('R', AUDIO_REMOTE_MIC, 0, "far"), m.flags = AUDIO_NODE_AWAY;
+        audio_remote_take(&m, fds, 0);
+        sv_write_file(AUDIO_GRAPH_FILE, "wire\tremote:remote.far.mic\toutput:alsa_output.test.00\t100\n");
+        audio_graph_read(0);
+        audio_graph_build();
+        dev = sv_remote_named("remote.far.mic");
+        sv_remote_fake = now;
+        for (int pass = 0; pass < 4; pass++)
+                audio_remote_pass(now + (unsigned long long)pass * 50000000ull);
+        heard = sv_link_heard(pair[1], &got, 'W') && got.on == 1 && got.kind == AUDIO_REMOTE_MIC && !got.heard && !strcmp(got.machine, "far");
+        printf("  remote: far's microphone is away and wired to an output; the link is told it is wanted: %s\n", heard ? "yes" : "no");
+        SVCHECK(dev && heard, "a machine's microphone that is away and wired is wanted all the same (the link dials it)");
+        sv_remote_fake = 0;
+        close(pair[1]);
+        audio_remote_lost();
+        sv_write_file(AUDIO_GRAPH_FILE, "");
+        audio_graph_read(0);
+}
+
 // The cost of an edge: a block of 512 frames given along N edges into N buses, in nanoseconds an edge and a block (the median of passes,
 // each of 64 blocks).
 static void sv_bench_graph(int cpu)
@@ -12128,6 +12193,7 @@ static int sv_main_checks(void)
         sv_test_graph_plan();
         sv_test_graph_live();
         sv_test_graph_service();
+        sv_test_remote_away();
         printf("CHECK_audio_service: %u checks, %u failures\n", sv_checks, sv_failures);
         return sv_failures != 0;
 }
