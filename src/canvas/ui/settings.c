@@ -465,17 +465,19 @@ static positive settings_said_line(char address_to line, positive room, b32 last
 static int settings_feed_of_group(void);
 // The cast engine's three (src/waterlink/cast.c) come last: each is off for every machine until it is turned on here or with
 // `moonwater link allow NAME screen` (mic, speakers). The masks of them are a byte: eight grants at most.
+// Each has its column's title in the table of machines linked (column), so a grant added has its title with it.
 #define SETTINGS_LINK_GRANTS 8
-static const struct { const char address_to word; unsigned int label, note; } settings_link_grants[SETTINGS_LINK_GRANTS] = {
-    {"files",    LANGUAGE_settings_link_files,    LANGUAGE_settings_link_files_about},
-    {"run",      LANGUAGE_settings_link_run,      LANGUAGE_settings_link_run_about},
-    {"shell",    LANGUAGE_settings_link_shell,    LANGUAGE_settings_link_shell_about},
-    {"log",      LANGUAGE_settings_link_log,      LANGUAGE_settings_link_log_about},
-    {"input",    LANGUAGE_settings_link_input,    LANGUAGE_settings_link_input_about},
-    {"screen",   LANGUAGE_settings_link_screen,   LANGUAGE_settings_link_screen_about},
-    {"mic",      LANGUAGE_settings_link_mic,      LANGUAGE_settings_link_mic_about},
-    {"speakers", LANGUAGE_settings_link_speakers, LANGUAGE_settings_link_speakers_about},
+static const struct { const char address_to word; unsigned int label, note, column; } settings_link_grants[SETTINGS_LINK_GRANTS] = {
+    {"files",    LANGUAGE_settings_link_files,    LANGUAGE_settings_link_files_about,    LANGUAGE_settings_column_files},
+    {"run",      LANGUAGE_settings_link_run,      LANGUAGE_settings_link_run_about,      LANGUAGE_settings_column_run},
+    {"shell",    LANGUAGE_settings_link_shell,    LANGUAGE_settings_link_shell_about,    LANGUAGE_settings_column_shell},
+    {"log",      LANGUAGE_settings_link_log,      LANGUAGE_settings_link_log_about,      LANGUAGE_settings_column_log},
+    {"input",    LANGUAGE_settings_link_input,    LANGUAGE_settings_link_input_about,    LANGUAGE_settings_column_input},
+    {"screen",   LANGUAGE_settings_link_screen,   LANGUAGE_settings_link_screen_about,   LANGUAGE_settings_column_screen},
+    {"mic",      LANGUAGE_settings_link_mic,      LANGUAGE_settings_link_mic_about,      LANGUAGE_settings_column_mic},
+    {"speakers", LANGUAGE_settings_link_speakers, LANGUAGE_settings_link_speakers_about, LANGUAGE_settings_column_speakers},
 };
+#define SETTINGS_LINK_GRANT_W 52 // logical pixels a grant's column is given while its words are not measured yet
 _Static_assert(SETTINGS_LINK_GRANTS <= 8, "a machine's grants are the bits of a byte");
 // A machine linked is a row of columns: its name, its address, latency, the packets sent (Up) and received (Down) and its group, and from
 // SETTINGS_LINK_GRANT_COLUMN a check of each grant in the order above. No fold: all it says is in its row, and its state is its dot
@@ -3435,15 +3437,16 @@ static fn settings_feed_keys(void)
 
 static struct ui_columns address_to settings_columns_for(int list)
 {
-        // Waterlink's: a machine's name, its state, and a check of each grant (settings_link_grants' order), turned in its cell.
+        // Waterlink's: a machine's name, its address, latency, packets and group, its switch, and from SETTINGS_LINK_GRANT_COLUMN a check
+        // of each grant, turned in its cell. A grant's column is titled by its own word in settings_link_grants, not here: the three the
+        // cast engine added to that table had no title in this one, and showed the Devices table's fallback below (Port) over their checks.
         static const struct { unsigned char count, at_end; unsigned short w[UI_COLUMNS_MOST]; unsigned int title_id[UI_COLUMNS_MOST]; } specs[SETTINGS_LISTS] = {
             {4, 3, {0, 84, 84, 72},   {LANGUAGE_files_column_name, LANGUAGE_settings_column_status, LANGUAGE_settings_column_security, LANGUAGE_settings_column_signal}},
             {2, 1, {0, 100, 0, 0},    {LANGUAGE_files_column_name, LANGUAGE_settings_column_status, 0, 0}},
             {4, 3, {0, 108, 84, 128}, {LANGUAGE_files_column_name, 0, LANGUAGE_settings_column_status, LANGUAGE_settings_column_access}},
-            {SETTINGS_LINK_COLUMNS, 0, {0, 150, 72, 64, 64, 72, 52, 52, 52, 52, 52, 52},
+            {SETTINGS_LINK_COLUMNS, 0, {0, 150, 72, 64, 64, 72, 52},
              {LANGUAGE_files_column_name, LANGUAGE_settings_link_address, LANGUAGE_settings_link_latency, LANGUAGE_settings_link_up,
-              LANGUAGE_settings_link_down, LANGUAGE_settings_link_group, LANGUAGE_settings_column_on, LANGUAGE_settings_column_files, LANGUAGE_settings_column_run, LANGUAGE_settings_column_shell, LANGUAGE_settings_column_log,
-              LANGUAGE_settings_column_input}},
+              LANGUAGE_settings_link_down, LANGUAGE_settings_link_group, LANGUAGE_settings_column_on}},
             // The startup list's: a program (or a command), its command, and a check that starts it; its order is the person's (no sort).
             {SETTINGS_STARTUP_COLUMNS, 0, {0, 220, 52}, {LANGUAGE_settings_startup_program, LANGUAGE_settings_startup_command, LANGUAGE_settings_column_on}},
             // The keys': a key's name, its kind, its id, its state and its fingerprint; each area keeps the command's order (no sort).
@@ -3462,12 +3465,15 @@ static struct ui_columns address_to settings_columns_for(int list)
         {
                 c->sorted = c->hover = c->held = -1, c->count = specs[list].count, c->key = keys[list];
                 for (int k = 1; k < specs[list].count; k++)
-                        c->width[k] = specs[list].w[k];
+                        c->width[k] = list == 3 && k >= SETTINGS_LINK_GRANT_COLUMN ? SETTINGS_LINK_GRANT_W : specs[list].w[k];
                 if (specs[list].at_end)
                         c->at_end[specs[list].at_end] = true;
         }
         for (int k = 0; k < specs[list].count; k++)
-                c->title[k] = specs[list].title_id[k] ? language_text(specs[list].title_id[k]) : language_of("Port");
+        {
+                unsigned int id = list == 3 && k >= SETTINGS_LINK_GRANT_COLUMN ? settings_link_grants[k - SETTINGS_LINK_GRANT_COLUMN].column : specs[list].title_id[k];
+                c->title[k] = id ? language_text(id) : language_of("Port");
+        }
         return c;
 }
 

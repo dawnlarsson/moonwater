@@ -6863,11 +6863,14 @@ LANGUAGE_ID(settings_column_access, "Access") \
 LANGUAGE_ID(settings_column_files, "Files") \
 LANGUAGE_ID(settings_column_input, "Input") \
 LANGUAGE_ID(settings_column_log, "Log") \
+LANGUAGE_ID(settings_column_mic, "Mic") \
 LANGUAGE_ID(settings_column_on, "On") \
 LANGUAGE_ID(settings_column_run, "Run") \
+LANGUAGE_ID(settings_column_screen, "Screen") \
 LANGUAGE_ID(settings_column_security, "Security") \
 LANGUAGE_ID(settings_column_shell, "Shell") \
 LANGUAGE_ID(settings_column_signal, "Signal") \
+LANGUAGE_ID(settings_column_speakers, "Speakers") \
 LANGUAGE_ID(settings_column_status, "Status") \
 LANGUAGE_ID(settings_copied, "copied to the clipboard") \
 LANGUAGE_ID(settings_copy_both, "Copy label and value") \
