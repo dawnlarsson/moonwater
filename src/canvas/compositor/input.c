@@ -2147,14 +2147,11 @@ static int compositor_picture_poll(int row);
 
 static int compositor_asked_shape(int row)
 {
+        // The client's cursor as the rules judged it where it is chosen (wl_ext_asked_shape, window_rules.h's WR_EV_HIDE rows): -2, none, only
+        // for the window with the keys hiding its own pointer; a hide refused comes back as the arrow, drawn whoever asked for the hide.
         int asked = compositor_wl_asked_shape(row);
         unsigned int shape;
 
-        // A client's hidden cursor is drawn only over the window with the keys or a popup over it, and not while the person's Super has
-        // freed the pointer (window_rules.h wr_may_hide): over another window, or on another screen, the pointer is drawn.
-        if (asked == -2 &&
-            !wr_may_hide(compositor_popup_root(row), compositor.focus >= 0 ? compositor_popup_root(compositor.focus) : -1, wr_freed(&compositor_pointer_free)))
-                asked = -1;
         if (asked == -2 || (asked >= 0 && CP_CLIENT_SHAPES))
                 return asked;
         if (!compositor.table || row < 0 || row >= COMPOSITOR_ROWS)

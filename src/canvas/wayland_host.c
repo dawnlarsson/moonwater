@@ -3311,11 +3311,58 @@ static void compositor_wl_row_app(void *context, int row, const char *app_id)
 static const unsigned char compositor_wl_cursor_of[11] = {CP_ARROW, CP_TEXT, CP_CROSS, CP_MOVE, CP_RESIZE_H, CP_RESIZE_V, CP_RESIZE_NWSE,
                                                           CP_RESIZE_NESW, CP_HAND, CP_WAIT, CP_NOTALLOWED};
 
+/*
+        Whether another window of the row's client holds a pointer constraint, taken or waiting (the shim's constraint table: it has no
+        query of its own for it). For Xwayland, one client for every X window, that is an X client's pointer grab: Wine's ClipCursor and its
+        fullscreen clip are grabs confined to the grab window, which Xwayland asks the shim to confine, and its pointer warp emulation is a
+        lock. While it holds, the X server shows the grab window's cursor over every X window the pointer is in.
+*/
+static int compositor_wl_pointer_grabbed_elsewhere(int row)
+{
+        struct wayland_client *c = 0;
+        int mine;
+
+        if (!wayland.constraints || !wayland_row_surface(row, &c) || !c)
+                return 0;
+        mine = compositor_popup_root(row);
+        for (long at = 0; at < c->tbl[WLT_CONSTRAINT].count; at++)
+        {
+                const struct wayland_constraint *con = &c->constraints[at];
+                struct wayland_surface *s = con->live && con->surface ? &c->surfaces[con->surface - 1] : 0;
+                struct wayland_surface *root = s && s->live ? wayland_root_of(c, s) : 0;
+
+                if (root && root->row >= 0 && root->row < COMPOSITOR_ROWS && compositor_popup_root((int)root->row) != mine)
+                        return 1;
+        }
+        return 0;
+}
+
+/*
+        A client's ask to hide the pointer over its window, judged where the cursor is chosen (window_rules.h, the WR_EV_HIDE rows): taken only
+        over the window with the keys or a popup over it (compositor.focus, by compositor_popup_root), not while the person's Super has freed
+        the pointer, and over an X window only while no other X window holds the pointer. The ask is kept as it was made (the cursor's
+        WAYLAND_DO_CURSOR in compositor_wl_row_do) and judged each time the cursor is chosen, since the keys and the grabs move after it.
+*/
+static int compositor_wl_hide_taken(int row)
+{
+        struct wayland_client *c = 0;
+        struct wayland_surface *s = wayland_row_surface(row, &c);
+        int x = s && s->xsurface, keys = compositor.focus;
+        unsigned int facts = (keys >= 0 && keys < COMPOSITOR_ROWS && compositor_popup_root(row) == compositor_popup_root(keys) ? (unsigned int)WR_FOCUSED : 0u) |
+                             (wr_freed(&compositor_pointer_free) ? (unsigned int)WR_FREED : 0u) |
+                             (x && compositor_wl_pointer_grabbed_elsewhere(row) ? (unsigned int)WR_FOREIGN : 0u);
+
+        return wr_may_hide(x ? WR_BY_X11 : WR_BY_WAYLAND, facts);
+}
+
+// The cursor a row's client asked for (compositor_asked_shape): its shape, -2 for none when the rules take its hide, else the arrow.
 static int wl_ext_asked_shape(int row)
 {
         if (row < 0 || row >= COMPOSITOR_ROWS || !compositor_wl.cursor_asked[row])
                 return -1;
-        return compositor_wl.cursor_asked[row] == COMPOSITOR_WL_HIDDEN ? -2 : compositor_wl.cursor_asked[row] - 1;
+        if (compositor_wl.cursor_asked[row] == COMPOSITOR_WL_HIDDEN)
+                return compositor_wl_hide_taken(row) ? -2 : CP_ARROW;
+        return compositor_wl.cursor_asked[row] - 1;
 }
 
 static void compositor_wl_field(int row, long delta, long purpose)

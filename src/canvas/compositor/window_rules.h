@@ -51,7 +51,8 @@ enum
         WR_EV_FULLSCREEN_OFF = 1,
         WR_EV_MINIMIZE = 2,
         WR_EV_REVEAL = 3, // shown, raised and given the keys (compositor_reveal), its Space brought to its screen
-        WR_EVENTS = 4
+        WR_EV_HIDE = 4,   // a client's ask that the pointer over the window be hidden (wl_pointer.set_cursor with no surface)
+        WR_EVENTS = 5
 };
 
 // The facts a rule reads: what the compositor has of the window now (compositor_window_facts, manage.c).
@@ -65,7 +66,10 @@ enum
         WR_LEFT = 1u << 5,       // the person took it out of fullscreen: an X window's own asks to go back are refused till the person does
         WR_TABLESS = 1u << 6,    // a part of another window (WINDOW_NO_TAB): no tab, no minimise
         WR_KIN_KEYS = 1u << 7,   // another window of its own program has the keys (an X window's owner or resource base: xwm.c says)
-        WR_OTHER_KEYS = 1u << 8  // a window of another program has the keys and is shown (xwm.c says)
+        WR_OTHER_KEYS = 1u << 8, // a window of another program has the keys and is shown (xwm.c says)
+        // The facts of a hide (compositor_wl_hide_taken, wayland_host.c), where WR_FOCUSED is the window's popup root having the keys:
+        WR_FREED = 1u << 9,      // the person's Super has the pointer (wr_freed)
+        WR_FOREIGN = 1u << 10    // another window of its client holds a pointer constraint: for Xwayland, an X client's pointer grab
 };
 
 enum
@@ -126,6 +130,20 @@ static const struct wr_rule wr_rules[] = {
         {WR_EV_REVEAL, WR_ASK(WR_BY_PAGER), 0, 0, WR_TAKE, WR_FOCUSED | WR_ACTIVE, WR_MINIMIZED, "a pager's ask on the Space shown"},
         {WR_EV_REVEAL, WR_ASK(WR_BY_X11), WR_OTHER_KEYS, 0, WR_REFUSE, 0, 0, "another program has the keys: the person chose it"},
         {WR_EV_REVEAL, WR_ANY, 0, 0, WR_TAKE, WR_FOCUSED | WR_ACTIVE, WR_MINIMIZED, "nothing else has the keys"},
+        /*
+                ---- a hidden pointer, the forcing rule: the pointer over a window is the arrow, and a client's ask to hide it is refused,
+                whichever client made it, unless the window (or the window it is a popup over) has the keys, the person's Super has not
+                freed the pointer, and, over an X window, the hide is the window's own. Xwayland is one client for every X window: while an
+                X client holds a pointer grab, the X server shows the grab window's cursor over every X window the pointer is in, and Wine
+                grabs the pointer to clip it (ClipCursor, its fullscreen clip), Xwayland asking the shim to confine it to the grab window.
+                So while another X window holds a pointer constraint, taken or waiting, a hidden cursor asked for this one is that grab's
+                (Skyrim's, over Steam's window once Steam has the keys, till Wine lets go at its FocusOut), and the arrow is drawn.
+        */
+        {WR_EV_HIDE, WR_ANY, 0, WR_FOCUSED, WR_REFUSE, 0, 0, "not the window with the keys: the arrow, whoever asked (7c28dff8b)"},
+        {WR_EV_HIDE, WR_ANY, WR_FREED, 0, WR_REFUSE, 0, 0, "the person's Super has the pointer: the arrow (06a7650ab)"},
+        {WR_EV_HIDE, WR_ASK(WR_BY_X11), WR_FOREIGN, 0, WR_REFUSE, 0, 0,
+         "another X window holds the pointer: the X server shows its grab's cursor here, not this window's own: the arrow"},
+        {WR_EV_HIDE, WR_ANY, 0, 0, WR_TAKE, 0, 0, "the window with the keys hides its own pointer"},
 };
 
 #define WR_RULES (sizeof wr_rules / sizeof wr_rules[0])
@@ -203,15 +221,20 @@ static inline int wr_may_hold(const struct wr_hold *h)
 }
 
 /*
-        A client's hidden cursor is drawn only over the window with the keys (or a popup over it), and not while the person's Super has
-        freed the pointer. Over any other window, and so on any other screen, the pointer is drawn: a child's pointer state never reaches a
-        parent's window or another screen's. Xwayland is one client for every X window, and while Wine holds an X pointer grab the X
-        server shows the grab window's cursor over every X window the pointer is in: Skyrim's hidden cursor was asked for Steam's window on
-        the other screen, and the pointer disappeared there. Who asked for a cursor over an X window is not known; who has the keys is.
+        A client's hidden cursor is drawn only over the window with the keys (or a popup over it), not while the person's Super has freed
+        the pointer, and over an X window only while no other X window holds the pointer (the WR_EV_HIDE rows of the table, by the facts
+        WR_FOCUSED, WR_FREED and WR_FOREIGN). Over any other window, and so on any other screen, the arrow is drawn: a child's pointer
+        state never reaches a parent's window or another screen's. Xwayland is one client for every X window, and while Wine holds an X
+        pointer grab the X server shows the grab window's cursor over every X window the pointer is in: Skyrim's hidden cursor was asked
+        for Steam's window on the other screen, and the pointer disappeared there, with the keys on Skyrim (7c28dff8b drew the arrow
+        then) or on Steam (now the arrow too: Skyrim's grab is a constraint the shim keeps for Skyrim's window). by is WR_BY_X11 for an X
+        window's ask, WR_BY_WAYLAND for a Wayland window's.
 */
-static inline int wr_may_hide(int row_root, int keys_root, int freed)
+static inline int wr_may_hide(unsigned int by, unsigned int facts)
 {
-        return !freed && keys_root >= 0 && row_root == keys_root;
+        const struct wr_rule *r = wr_decide(WR_EV_HIDE, by, facts);
+
+        return r && r->verdict == WR_TAKE;
 }
 
 /*
