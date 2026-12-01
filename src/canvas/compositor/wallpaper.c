@@ -856,7 +856,8 @@ static const unsigned int *compositor_wall_card(const struct compositor_space *s
         its rrggbb in the kit's field), whose every move is the Scene's colour at once, kept in the file when the hand lets go; then the
         Moonwater moon with the theme (its card the dark moon and the white one, split along a diagonal), dark and white on its switch; then
         the pictures remembered, the most recent first, each with the close button over its corner under the hand, which forgets it; then the
-        feed's; and last a card with a folder, which opens Files to pick a picture (files -pick image). The card of the word the Scene has is
+        feed's; and last a card with a folder, which opens Files, the picker every program has, to pick a picture with (setting.c's canvas
+        wallpaper choose: files -pick open, whose answer the command takes, judges and remembers). The card of the word the Scene has is
         ringed in the accent, the one under the hand lit. The keys while the editor is open are the wheel's (the arrows move its marker,
         Page Up and Down its value, a digit or Enter its field; Escape leaves the field, then shuts the editor). The wheel starts at the
         Scene's colour, or for a Scene with none at the background colour kept (canvas background). A press on a card gives the Scene its word at once and the editor stays: a Scene
@@ -1448,14 +1449,23 @@ static void compositor_wall_editor_shut(void)
 }
 
 // A program started apart from the compositor, its own session with nothing on its standard files (as compositor_alert_show starts one).
-// The checks start none (compositor_wall_starts 0, or 2: as if it were started): what they press is the compositor's half alone.
+// The checks start none (compositor_wall_starts 0, or 2: as if it were started, its words kept in compositor_wall_started up to the
+// room there): what they press is the compositor's half alone.
 static int compositor_wall_starts = 1;
+static string_address compositor_wall_started[8];
 static int compositor_wall_start_program(string_address *argv)
 {
         bipolar child = compositor_wall_starts == 1 ? system_fork() : -1;
 
         if (compositor_wall_starts == 2)
+        {
+                positive at = 0;
+
+                for (; argv[at] && at + 1 < array_count(compositor_wall_started); at++)
+                        compositor_wall_started[at] = argv[at];
+                compositor_wall_started[at] = null;
                 return 1;
+        }
         if (child < 0)
                 return 0;
         if (child == 0)
@@ -1662,9 +1672,12 @@ static void compositor_wall_editor_click(int x, int y)
         }
         if (!word[0])
         {
-                // Files to pick a picture with, over the desktop and not under the veil: the editor shuts, and Files opens it again once
-                // the picture is the Scene's (files.c's pick mode runs canvas wallpaper picture FILE, then edit on).
-                string_address argv[4] = {(string_address) "/files", (string_address) "-pick", (string_address) "image", null};
+                // Files, the picker every program has, to pick a picture with, over the desktop and not under the veil: the editor
+                // shuts, and the command opens it again once Files has ended (setting.c's canvas wallpaper choose: what Files answers is
+                // judged and remembered there as picture FILE is, and nothing changes for a Cancel). Files shows the words for what it
+                // asks, in the person's language.
+                string_address argv[6] = {(string_address) "/moonwater", (string_address) "canvas", (string_address) "wallpaper",
+                                          (string_address) "choose", (string_address)ui_wallpaper_pick_words(), null};
 
                 compositor_wall_edit(-1, 0);
                 compositor_wall_start_program(argv);

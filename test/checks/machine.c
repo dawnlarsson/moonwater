@@ -2124,6 +2124,152 @@ static fn machine_bluetooth_regressions(void)
         }
 }
 
+/*
+        A wallpaper picked in Files (setting.c's canvas wallpaper choose, wallpaper_pick.h): the picture is Files' answer and nothing else,
+        the first path whole and ended by its NUL, and a path given to the verb is only the words Files shows; what the answer names is
+        taken only as a regular file (a link followed, as the open follows it), readable, and a PNG or a JPEG the kit decodes, and a
+        folder, a device or a pipe is refused before it is opened; after a file refused Files is asked again in its folder. Not run yet:
+        the box was down when it was written (2026-12-01). The picker here is a script in Files' place that writes an answer as
+        Files does (it needs /bin/sh); nothing is remembered, so no file of /root is written and nothing is asked of the compositor.
+*/
+static const p8 machine_wall_png[] = {
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02,
+    0x08, 0x06, 0x00, 0x00, 0x00, 0x72, 0xb6, 0x0d, 0x24, 0x00, 0x00, 0x00, 0x14, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0x38, 0x61, 0xa3, 0xf1,
+    0x5f, 0xe3, 0x84, 0xcd, 0x7f, 0x06, 0x18, 0x03, 0x00, 0x4b, 0x94, 0x08, 0xad, 0x98, 0x2d, 0x6f, 0xab, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e,
+    0x44, 0xae, 0x42, 0x60, 0x82,
+}; // 2 by 2, RGBA
+static const p8 machine_wall_jpg[] = {
+    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xdb, 0x00, 0x43,
+    0x00, 0x08, 0x06, 0x06, 0x07, 0x06, 0x05, 0x08, 0x07, 0x07, 0x07, 0x09, 0x09, 0x08, 0x0a, 0x0c, 0x14, 0x0d, 0x0c, 0x0b, 0x0b, 0x0c, 0x19, 0x12,
+    0x13, 0x0f, 0x14, 0x1d, 0x1a, 0x1f, 0x1e, 0x1d, 0x1a, 0x1c, 0x1c, 0x20, 0x24, 0x2e, 0x27, 0x20, 0x22, 0x2c, 0x23, 0x1c, 0x1c, 0x28, 0x37, 0x29,
+    0x2c, 0x30, 0x31, 0x34, 0x34, 0x34, 0x1f, 0x27, 0x39, 0x3d, 0x38, 0x32, 0x3c, 0x2e, 0x33, 0x34, 0x32, 0xff, 0xdb, 0x00, 0x43, 0x01, 0x09, 0x09,
+    0x09, 0x0c, 0x0b, 0x0c, 0x18, 0x0d, 0x0d, 0x18, 0x32, 0x21, 0x1c, 0x21, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32,
+    0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32,
+    0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x08, 0x00, 0x08, 0x03,
+    0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0xff, 0xc4, 0x00, 0x15, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x06, 0xff, 0xc4, 0x00, 0x14, 0x10, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xc4, 0x00, 0x15, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x05, 0x06, 0xff, 0xc4, 0x00, 0x14, 0x11, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0xff, 0xda, 0x00, 0x0c, 0x03, 0x01, 0x00, 0x02, 0x11, 0x03, 0x11, 0x00, 0x3f, 0x00, 0x92, 0x01, 0x4c, 0x0d, 0xff, 0xd9,
+}; // 8 by 8, baseline
+
+// A file of the check's scratch: dir/name, with bytes (none: not made), mode.
+static fn machine_wall_file(p8 address_to into, positive room, const p8 address_to dir, string_address name, const p8 address_to bytes, positive length,
+                            positive mode)
+{
+        bipolar handle;
+
+        string_join(into, room, (string_address)dir, (string_address) "/");
+        string_append_bounded(into, name, room);
+        if (!bytes)
+                return;
+        handle = system_open_at_mode(AT_FDCWD, (string_address)into, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, mode);
+        if (handle >= 0)
+                (void)system_write_all((b32)handle, bytes, length), system_close(handle);
+}
+
+// Whether FILE is taken as a wallpaper's picture (locale_wallpaper_take), of width by height where it is; nothing kept.
+static bool machine_wall_takes(const p8 address_to file, int width, int height)
+{
+        struct locale_wallpaper_taken taken;
+        bool took = locale_wallpaper_take((string_address)file, address_of taken) == 0;
+
+        if (took && (taken.width != width || taken.height != height || !taken.picture || !taken.got))
+                took = false;
+        locale_wallpaper_let_go(address_of taken);
+        return took;
+}
+
+static fn machine_wallpaper_pick(void)
+{
+        static const p8 fake[] = {0x89, 'P', 'N', 'G', 13, 10, 26, 10, 0, 0, 0, 13, 'I', 'H', 'D', 'R', 0, 0, 0, 2, 0, 0, 0, 2, 8, 6, 0, 0, 0, 0, 0,
+                                  0, 0, 'n', 'o', 't', ' ', 'a', ' ', 'p', 'i', 'c', 't', 'u', 'r', 'e'};
+        p8 dir[64], png[128], jpg[128], link[128], folder[128], fifo[128], text[128], fake_png[128], missing[128], picker[128], script[320];
+        p8 address_to said;
+        positive named, room = 0;
+        const char address_to words[7];
+        string_address argv[7];
+        bool kinds, refused, answer, typed, again, picked = false, cancelled = false, cut = false;
+        bool shell = file_look_at((string_address) "/bin/sh", &(file_facts){0});
+
+        string_copy(dir, (string_address) "/tmp/moonwater-wallpick.");
+        named = string_length((string_address)dir);
+        named += positive_into_string(dir + named, (positive)system_call(syscall(getpid)));
+        dir[named] = end;
+        system_call_3(syscall(mkdirat), (positive)AT_FDCWD, (positive)dir, 0700);
+        machine_wall_file(png, sizeof(png), dir, (string_address) "a.png", machine_wall_png, sizeof(machine_wall_png), 0644);
+        machine_wall_file(jpg, sizeof(jpg), dir, (string_address) "b.jpg", machine_wall_jpg, sizeof(machine_wall_jpg), 0644);
+        machine_wall_file(text, sizeof(text), dir, (string_address) "notes.txt", (const p8 address_to) "not a picture\n", 14, 0644);
+        machine_wall_file(fake_png, sizeof(fake_png), dir, (string_address) "fake.png", fake, sizeof(fake), 0644);
+        machine_wall_file(link, sizeof(link), dir, (string_address) "link.png", null, 0, 0);
+        machine_wall_file(folder, sizeof(folder), dir, (string_address) "folder", null, 0, 0);
+        machine_wall_file(fifo, sizeof(fifo), dir, (string_address) "fifo", null, 0, 0);
+        machine_wall_file(missing, sizeof(missing), dir, (string_address) "missing.png", null, 0, 0);
+        system_call_3(syscall(symlinkat), (positive) "a.png", (positive)AT_FDCWD, (positive)link);
+        system_call_3(syscall(mkdirat), (positive)AT_FDCWD, (positive)folder, 0700);
+        system_call_4(syscall(mknodat), (positive)AT_FDCWD, (positive)fifo, 0010600, 0);
+
+        // The rules of a file: a picture is taken, by its link as well; none of the rest is.
+        kinds = machine_wall_takes(png, 2, 2) && machine_wall_takes(jpg, 8, 8) && machine_wall_takes(link, 2, 2);
+        refused = !machine_wall_takes(folder, 0, 0) && !machine_wall_takes((const p8 address_to) "/dev/null", 0, 0) &&
+                  !machine_wall_takes(fifo, 0, 0) && !machine_wall_takes(text, 0, 0) && !machine_wall_takes(fake_png, 0, 0) &&
+                  !machine_wall_takes(missing, 0, 0);
+        // The answer: the first path, whole.
+        answer = wallpaper_pick_answer("", 0) == 0 && wallpaper_pick_answer("/a.png", 6) == 0 && wallpaper_pick_answer("/a.png", 7) == 6 &&
+                 wallpaper_pick_answer("a.png", 6) == 0 && wallpaper_pick_answer("/a.png\0/b.png", 14) == 6;
+        // A path given to the verb is the words Files shows, after -title, and nothing else.
+        locale_wallpaper_picker_words(argv, (string_address)png, null);
+        typed = string_equals(argv[0], locale_wallpaper_picker) && string_equals(argv[1], "-pick") && string_equals(argv[2], "open") &&
+                string_equals(argv[3], "-title") && argv[4] == (string_address)png && !argv[5] &&
+                wallpaper_pick_words(words, "/files", 0, 0) == 3 && !words[3];
+        // Asked again after a file refused: in that file's folder, with the same words.
+        named = wallpaper_pick_folder((const char address_to)text, string_length((string_address)text));
+        locale_wallpaper_picker_words(argv, (string_address) "Open a picture", dir);
+        again = named == string_length((string_address)dir) && !memory_compare(text, dir, named) && string_equals(argv[4], "Open a picture") &&
+                argv[5] == (string_address)dir && !argv[6];
+        // Through a picker in Files' place: what it answers is the picture, a path given to the verb never is.
+        if (shell)
+        {
+                string_address before = locale_wallpaper_picker;
+
+                string_join(script, sizeof(script), (string_address) "#!/bin/sh\nprintf '%s\\0' '", (string_address)png);
+                string_append_bounded(script, (string_address) "'\n", sizeof(script));
+                machine_wall_file(picker, sizeof(picker), dir, (string_address) "picker", script, string_length((string_address)script), 0755);
+                locale_wallpaper_picker = (string_address)picker;
+                said = locale_wallpaper_picked((string_address)text, null, address_of room);
+                picked = said && string_equals((string_address)said, (string_address)png) && machine_wall_takes(said, 2, 2);
+                if (said)
+                        memory_free(said, room);
+                machine_wall_file(picker, sizeof(picker), dir, (string_address) "picker", (const p8 address_to) "#!/bin/sh\nexit 0\n", 17, 0755);
+                said = locale_wallpaper_picked((string_address)png, null, address_of room);
+                cancelled = !said && !room;
+                string_join(script, sizeof(script), (string_address) "#!/bin/sh\nprintf '%s' '", (string_address)png);
+                string_append_bounded(script, (string_address) "'\n", sizeof(script));
+                machine_wall_file(picker, sizeof(picker), dir, (string_address) "picker", script, string_length((string_address)script), 0755);
+                said = locale_wallpaper_picked((string_address)png, null, address_of room);
+                cut = !said && !room;
+                locale_wallpaper_picker = before;
+                (void)system_remove_at(AT_FDCWD, (string_address)picker, 0);
+        }
+        else
+                string_format(log, "  NOT RUN: a wallpaper picked through a picker in Files' place, no /bin/sh to write its answer\n");
+        (void)system_remove_at(AT_FDCWD, (string_address)png, 0), (void)system_remove_at(AT_FDCWD, (string_address)jpg, 0);
+        (void)system_remove_at(AT_FDCWD, (string_address)text, 0), (void)system_remove_at(AT_FDCWD, (string_address)fake_png, 0);
+        (void)system_remove_at(AT_FDCWD, (string_address)link, 0), (void)system_remove_at(AT_FDCWD, (string_address)fifo, 0);
+        (void)system_remove_at(AT_FDCWD, (string_address)folder, AT_REMOVEDIR), (void)system_remove_at(AT_FDCWD, (string_address)dir, AT_REMOVEDIR);
+        check("wallpaper pick: a PNG and a JPEG the kit decodes are taken, and a link to one is that one", kinds);
+        check("wallpaper pick: a folder, a device, a pipe (at once), a text, a file that only begins as a PNG, and none are refused", refused);
+        check("wallpaper pick: the picker's answer is its first path, absolute and ended by its NUL, or none", answer);
+        check("wallpaper pick: a path given to the verb is only Files' title (files -pick open -title PATH)", typed);
+        check("wallpaper pick: after a file refused, Files is asked again in its folder with the same words", again);
+        if (shell)
+        {
+                check("wallpaper pick: what the picker answers is the picture, never the path given to the verb", picked);
+                check("wallpaper pick: a picker that answers nothing (Cancel) picks nothing", cancelled);
+                check("wallpaper pick: an answer cut short (no NUL) picks nothing", cut);
+        }
+}
+
 b32 main(void)
 {
         machine_hooks();
@@ -2140,6 +2286,7 @@ b32 main(void)
         machine_auto();
         machine_services();
         machine_bluetooth_regressions();
+        machine_wallpaper_pick();
         return test_report(null);
 }
 #endif /* CHECK_machine */
