@@ -2883,6 +2883,11 @@ static void audio_remote_pass(positive now)
 {
         (void)now;
 }
+
+static void audio_remote_wired(long dev, int wired)
+{
+        (void)dev, (void)wired;
+}
 #endif
 
 /* ---- the sound graph ---- */
@@ -3284,6 +3289,10 @@ static void audio_graph_build(void)
                 audio_say_text("no memory for the sound graph's buses; it is built again at the next change", "");
                 return;
         }
+        // Waterlink's rows told whether a wire is on them: one wired to a machine that is away is wanted all the same (the link dials it).
+        for (long k = 0; k < g->nodes; k++)
+                if (g->kind[k] == AUDIO_NODE_REMOTE_SOURCE || g->kind[k] == AUDIO_NODE_REMOTE_OUTPUT)
+                        audio_remote_wired(g->slot[k], g->kind[k] == AUDIO_NODE_REMOTE_SOURCE ? g->first[k + 1] > g->first[k] : g->ins[k] > 0);
         if (main >= 0 && audio_service.sink >= 0)
                 audio_graph_own(g, main, p->sink[audio_service.sink].mix.bus[0], p->sink[audio_service.sink].mix.bus[1]);
         audio_graph_apply();

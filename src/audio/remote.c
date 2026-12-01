@@ -42,7 +42,9 @@
             the time before, so a run of losses fades out and ends in silence, and the next block that comes plays as it is.
 
         The graph calls pull only while the row is wired out and push only while it is wired in: AUDIO_REMOTE_IDLE_NS of
-        neither is the row not wanted, and the link is told ('W'), which ends the stream at the far machine.
+        neither is the row not wanted, and the link is told ('W'), which ends the stream at the far machine. A row of a
+        machine that is AWAY is not pulled or pushed, and is wanted while it is wired (audio_remote_wired, each build), so
+        the link dials that machine and the route comes back with it.
 
         WHAT IS TRUSTED
 
@@ -118,6 +120,7 @@ struct audio_remote_stream
         struct cast_sound_ring *out;         // an output's ring, ours
         int out_fd, wake_fd;
         int told;                            // the link was told it is wanted
+        int wired;                           // the graph has a wire on it (its last build)
         unsigned long long pulled_at, pushed_at;
         // The output: blocks cut from what is pushed, stamped on the grid.
         unsigned long long out_block, out_stamp, grid;
@@ -666,9 +669,11 @@ static void audio_remote_pass(unsigned long long now)
                 struct audio_remote_stream *st = audio_remote.streams + i;
                 struct audio_remote_row *row = audio_remote.rows + i;
                 unsigned long long last = st->pulled_at > st->pushed_at ? st->pulled_at : st->pushed_at;
-                // AWAY is wanted all the same: the link dials the machine for it. DENIED is not: only that machine can change it.
+                // AWAY is wanted all the same while it is wired (the mix does not pull or push it): the link dials the machine for it.
+                // DENIED is not: only that machine can change it.
                 // (A pull or push of this pass came after the loop read its clock: that is now, not 2^64 ns ago.)
-                int wanted = last && (last >= now || now - last < AUDIO_REMOTE_IDLE_NS) && !(row->flags & AUDIO_NODE_DENIED);
+                int wanted = ((last && (last >= now || now - last < AUDIO_REMOTE_IDLE_NS)) || (st->wired && (row->flags & AUDIO_NODE_AWAY))) &&
+                             !(row->flags & AUDIO_NODE_DENIED);
                 unsigned long long written = st->in ? __atomic_load_n(&st->in->written, __ATOMIC_ACQUIRE) : 0;
 
                 if (st->dead)
@@ -693,6 +698,13 @@ static void audio_remote_pass(unsigned long long now)
                         log_flush();
                 }
         }
+}
+
+// The graph's build says which rows it has a wire on.
+static void audio_remote_wired(long dev, int wired)
+{
+        if (dev >= 1 && dev <= audio_remote.count)
+                audio_remote.streams[dev - 1].wired = wired;
 }
 
 static struct audio_remote_stream *audio_remote_dev(long dev, unsigned int way)
