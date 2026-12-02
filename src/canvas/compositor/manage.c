@@ -2136,7 +2136,7 @@ static void compositor_take_first(int row, unsigned int width, unsigned int heig
         compositor.glassy[row] = table->glass[row] & WINDOW_GLASS;
         compositor.asks[row] = table->glass[row] & (WINDOW_NO_CLOSE | WINDOW_DISMISS | WINDOW_NO_TAB | WINDOW_NO_GRAB | WINDOW_NO_KEYS | WINDOW_KEYBOARD | WINDOW_RESIDENT);
         if ((compositor.asks[row] & (WINDOW_NO_KEYS | WINDOW_KEYBOARD)) && !compositor_osk_is(row))
-                compositor.asks[row] &= ~(WINDOW_NO_KEYS | WINDOW_KEYBOARD);
+                compositor.asks[row] &= ~(WINDOW_NO_KEYS | WINDOW_KEYBOARD | WINDOW_NO_CLOSE);
         compositor.layer[row] = compositor_layer_clamp(table->layer[row]);
         if (compositor.layer[row] == WINDOW_LAYER_BACKGROUND)
                 compositor.asks[row] |= WINDOW_NO_TAB;
@@ -3631,14 +3631,17 @@ static void compositor_osk_sync(void)
         table->osk_setting = compositor.osk_setting, table->osk_shown = compositor.osk_shown;
         table->osk_input = compositor.osk_typed ? 2 : compositor.owner != COMPOSITOR_PREDICT_MOUSE ? 1 : 0;
         table->osk_physical = kb_plugged;
-        table->osk_layout = (unsigned int)(unsigned char)compositor_layouts[compositor.keymap.layout].name[0] |
-                            (unsigned int)(unsigned char)compositor_layouts[compositor.keymap.layout].name[1] << 8;
-        table->osk_start = compositor.osk_setting == COMPOSITOR_OSK_ON ||
-                           (compositor.osk_setting == COMPOSITOR_OSK_AUTO && (compositor_input_has(1) || !kb_plugged));
-        purpose = field ? compositor.text_purpose[focus] : 0;
-        if ((table->osk_purpose != purpose || table->osk_pin != compositor_osk_pin) && kb >= 0)
-                rows_add(&compositor.woken, kb);
-        table->osk_purpose = purpose, table->osk_pin = compositor_osk_pin;
+        {
+                unsigned int layout = (unsigned int)(unsigned char)compositor_layouts[compositor.keymap.layout].name[0] |
+                                      (unsigned int)(unsigned char)compositor_layouts[compositor.keymap.layout].name[1] << 8;
+
+                table->osk_start = compositor.osk_setting == COMPOSITOR_OSK_ON ||
+                                   (compositor.osk_setting == COMPOSITOR_OSK_AUTO && (compositor_input_has(1) || !kb_plugged));
+                purpose = field ? compositor.text_purpose[focus] : 0;
+                if ((table->osk_layout != layout || table->osk_purpose != purpose || table->osk_pin != compositor_osk_pin) && kb >= 0)
+                        rows_add(&compositor.woken, kb);
+                table->osk_layout = layout, table->osk_purpose = purpose, table->osk_pin = compositor_osk_pin;
+        }
         table->osk_caret = field && compositor.caret[focus] > 0 ? (unsigned int)compositor.caret[focus] : 0;
 }
 

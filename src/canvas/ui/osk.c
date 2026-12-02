@@ -50,7 +50,9 @@
 #ifndef MOONWATER_CANVAS_OSK
 #define MOONWATER_CANVAS_OSK
 
-#define OSK_WIDTH_MOST 1920  // logical pixels: the widest the strip spans (an ultrawide screen, a 4K one at 100 percent), centred there
+#define OSK_WIDTH_MOST 960   // logical pixels: the widest the strip spans on wide screens, centred at the bottom
+#define OSK_WIDTH_LEAST 360  // logical pixels: the narrowest a hand resize allows
+#define OSK_HEIGHT_LEAST 120 // logical pixels: the shortest a hand resize allows
 #define OSK_GAP UI_KEY_GAP   // between keys and between rows, logical (the class "keyrow" says it for the view)
 #define OSK_TOUCH (UI_TARGET - OSK_GAP) // a key's height, logical: with the gap under it a row is the kit's touch target, UI_TARGET
 #define OSK_EDGE (OSK_GAP / 2)          // from the keyboard's edge to its keys, logical: half a gap, so the outer rows' targets are whole
@@ -329,6 +331,8 @@ static struct
         char words[OSK_KEYS][5];            // the character a key makes, drawn (UTF-8, a NUL): upper case under Shift
         int width, height, shown;
         int screen_width, screen_height;    // the output the keyboard is sized for (osk_metrics); another one sizes it again (osk_tick)
+        int scale_seen;                     // the scale osk_metrics last sized for
+        b32 sized;                          // resized by hand: kept across theme/focus changes until the output or scale changes
         int left, top;                      // where the keyboard is placed, in the screen's pixels
         b32 dirty, focused;
         unsigned int ground;
@@ -779,12 +783,18 @@ static int osk_hit(int x, int y)
 }
 
 // The X: the keyboard put away as the tray's cell and the chord put it away (manage.c compositor_osk_away), pinned or not: a close of its
-// own row, which the compositor takes for that, and a knock so it reads it now. It comes back for the next field that needs it, or asked.
-static void osk_close(void)
+// own row, which the compositor takes for that, and a knock so it reads it now. If this process is not the compositor's recorded keyboard
+// (osk_pid), return false so the window closes and exits instead of being stuck open.
+static b32 osk_close(void)
 {
+        unsigned int mine = (unsigned int)system_call(syscall(getpid));
+
         osk_alts_close();
+        if (__atomic_load_n(&osk.own.table->osk_pid, __ATOMIC_ACQUIRE) != mine)
+                return false;
         ui_app_put_away(&osk_app);
         windows_knock(&osk.own);
+        return true;
 }
 
 // The pin turned over: the setting written (keyboard onscreen pin), which the compositor reads and says back in the table's osk_pin
@@ -843,7 +853,15 @@ static b32 osk_event(const struct window_event address_to event)
                         if (ch)
                                 osk_accent(letter, ch);
                         if (side >= 0 && osk_hit(ui_kit.pointer_x, ui_kit.pointer_y) == side)
-                                side == OSK_KEYS + OSK_SIDE_CLOSE ? osk_close() : osk_pin_flip();
+                        {
+                                if (side == OSK_KEYS + OSK_SIDE_CLOSE)
+                                {
+                                        if (!osk_close())
+                                                return false;
+                                }
+                                else
+                                        osk_pin_flip();
+                        }
                 }
                 osk.dirty = true;
         }
@@ -883,6 +901,7 @@ static long osk_tick(long timeout, long address_to other)
         // The output changed (a turn, a screen plugged in or out): the keyboard is sized for it, and placed, again.
         if (osk_screen_changed())
         {
+                osk.sized = false;
                 osk_metrics();
                 return 0;
         }
@@ -947,6 +966,7 @@ static void osk_metrics(void)
         int x, y;
 
         windows_output(osk.own.table, 0, &x, &y, &osk.screen_width, &osk.screen_height);
+        osk.scale_seen = osk.ui.scale;
         osk.width = osk_width_of(&osk.ui, osk.screen_width);
         osk.height = osk_height_of(&osk.ui, osk.screen_height);
         ui_scratch_fit(&osk.ui, (unsigned int)osk.width);
@@ -1045,14 +1065,36 @@ static void osk_dock(b32 moved)
                 __atomic_add_fetch(&table->moved[row], 1u, __ATOMIC_RELEASE);
 }
 
-static fn osk_changed(void)
+// The layout matching a UI language code (he -> il, fa -> ir; others match osk_layouts directly or fall back to QWERTY).
+static unsigned int osk_layout_for_language(unsigned int code)
 {
-        osk_metrics();
+        if (code == OSK_LAYOUT('h', 'e'))
+                return OSK_LAYOUT('i', 'l');
+        if (code == OSK_LAYOUT('f', 'a'))
+                return OSK_LAYOUT('i', 'r');
+        return code;
 }
 
-// The language changed: the keys' words are the same (they are letters and the few words the keys say), so the picture is due.
+static fn osk_changed(void)
+{
+        osk_layout_take();
+        if (osk.ui.scale != osk.scale_seen)
+        {
+                osk.sized = false;
+                osk_metrics();
+        }
+        else if (osk.sized)
+                osk_relayout();
+        else
+                osk_metrics();
+}
+
+// The language changed in Settings: switch the keyboard letters to match the chosen language and relayout.
 static fn osk_language(void)
 {
+        osk_letters_build(osk_layout_for_language(language.code));
+        osk.long_key = -1;
+        osk_alts_close();
         osk_relayout();
 }
 
@@ -1144,9 +1186,12 @@ static int osk_open(void)
         struct windows address_to table = osk.own.table;
         int other = osk_other();
 
-        // The desktop's start (-k) is no person's ask: the compositor keeps that keyboard away until a field needs it.
+        // The desktop's start (-k) is no person's ask: start minimized so the compositor keeps it away until a field needs it.
         if (osk.kept)
+        {
                 __atomic_store_n(&table->asked[osk.own.row], 0u, __ATOMIC_RELEASE);
+                table->state[osk.own.row] = WINDOW_MINIMIZED;
+        }
         // A keyboard is up already: a person's start (MOONWATER_ASKED, the launcher's Keyboard, a pin) asks that one up and this one
         // stops; the desktop's start again leaves it as it is. The keyboard on record is that one again (this start recorded its own pid,
         // ui_start and rover's runner).
@@ -1169,11 +1214,38 @@ static int osk_open(void)
         return -1;
 }
 
-// The keyboard's size is its own: the hand does not resize it.
+// Resized by hand or scale change: fit the keys to the new window size and redraw during and after resize.
 static fn osk_size(unsigned int width, unsigned int height)
 {
-        (void)width, (void)height;
-        osk_metrics();
+        struct windows address_to table = osk.own.table;
+        unsigned int row = osk.own.row;
+        int x, y, sw, sh, min_w, min_h, w, h;
+
+        windows_output(table, 0, &x, &y, &sw, &sh);
+        min_w = ui_px(&osk.ui, OSK_WIDTH_LEAST);
+        min_h = ui_px(&osk.ui, OSK_HEIGHT_LEAST);
+        if (min_w > sw)
+                min_w = sw;
+        if (min_h > sh)
+                min_h = sh;
+        w = (int)width;
+        h = (int)height;
+        if (w < min_w)
+                w = min_w;
+        if (w > sw)
+                w = sw;
+        if (h < min_h)
+                h = min_h;
+        if (h > sh)
+                h = sh;
+        if (table->want_width[row] == width && table->want_height[row] == height)
+                osk.sized = true;
+        osk.width = w;
+        osk.height = h;
+        ui_scratch_fit(&osk.ui, (unsigned int)osk.width);
+        osk_alts_close();
+        osk_layout();
+        osk.dirty = true;
 }
 
 static struct ui_app osk_app = {

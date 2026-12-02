@@ -1188,6 +1188,7 @@ static void compositor_input_add(unsigned int number)
         // The input thread takes the device into its set now that the count holds it (it reads the slots below the count).
         compositor_reader_changed(at);
         compositor_input_publish(at);
+        compositor_osk_sync();
 }
 
 static int compositor_watch_wd[3] = {-1, -1, -1};
