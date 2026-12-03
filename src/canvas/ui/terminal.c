@@ -124,7 +124,7 @@ static struct
 
 static unsigned int terminal_tab_bar_h(void)
 {
-        return terminal_tabs.count > 1 ? (unsigned int)ui_dev(&terminal.ui, 32) : 0u;
+        return !terminal.reading ? (unsigned int)ui_dev(&terminal.ui, 32) : 0u;
 }
 
 static void terminal_tab_save(int idx)
@@ -1012,11 +1012,14 @@ static void terminal_row(struct terminal_painter address_to painter, unsigned in
                 if (here && terminal_caret_block)
                 {
                         unsigned int on_ink = ink, on_paper = paper;
+                        b32 has_glyph = cell->character > ' ' && !(cell->flags & WINDOW_CELL_HIDDEN);
                         ink = terminal_blend(on_paper, on_ink, caret_cover);
                         if (terminal.glassy && !(cell->flags & WINDOW_CELL_PAPER_SET))
                         {
                                 unsigned int alpha = (caret_cover * 255u + UI_CARET_FULL / 2) / UI_CARET_FULL;
-                                paper = alpha ? ui_premultiplied(on_ink & 0xffffffu, alpha) : on_paper;
+                                paper = !alpha ? on_paper
+                                               : has_glyph ? terminal_solid(terminal_blend(on_ink, on_paper, caret_cover))
+                                                           : ui_premultiplied(on_ink & 0xffffffu, alpha);
                         }
                         else
                                 paper = terminal_solid(terminal_blend(on_ink, on_paper, caret_cover));
@@ -1131,31 +1134,31 @@ static void terminal_row(struct terminal_painter address_to painter, unsigned in
 
 static unsigned int terminal_ground(const struct window_cell address_to frame, unsigned int row, unsigned int column)
 {
-        unsigned int at = row * COLUMNS + column;
-
-        return at == terminal.cursor_at ? terminal_solid(terminal_ink_of(frame + at)) : terminal_paper_of(frame + at);
+        return terminal_paper_of(frame + row * COLUMNS + column);
 }
 
 static void terminal_band(unsigned int row, unsigned int address_to top, unsigned int address_to height)
 {
+        unsigned int tbh = terminal_tab_bar_h();
         unsigned int bottom = row + 1 < ROWS ? terminal.pad_y + (row + 1) * terminal.cell_h : terminal.height;
 
-        address_to top = row ? terminal.pad_y + row * terminal.cell_h : 0;
+        address_to top = row ? terminal.pad_y + row * terminal.cell_h : tbh;
         address_to height = bottom > address_to top ? bottom - address_to top : 0;
 }
 
 static void terminal_margin(unsigned int address_to whole, const struct window_cell address_to frame,
                             unsigned int row, unsigned int first, unsigned int last)
 {
+        unsigned int tbh = terminal_tab_bar_h();
         unsigned int top, height, below = terminal.pad_y + ROWS * terminal.cell_h;
 
         terminal_band(row, &top, &height);
         if (!first)
                 terminal_fill(whole, 0, (int)top, terminal.pad, height, terminal_ground(frame, row, 0), false);
-        if (!row)
+        if (!row && terminal.pad_y > tbh)
                 for (unsigned int column = first; column < last; column++)
-                        terminal_fill(whole, (int)(terminal.pad + column * terminal.cell_w), 0, terminal.cell_w,
-                                      terminal.pad_y, terminal_ground(frame, 0, column), false);
+                        terminal_fill(whole, (int)(terminal.pad + column * terminal.cell_w), (int)tbh, terminal.cell_w,
+                                      terminal.pad_y - tbh, terminal_ground(frame, 0, column), false);
         if (row + 1 == ROWS && terminal.height > below)
                 for (unsigned int column = first; column < last; column++)
                         terminal_fill(whole, (int)(terminal.pad + column * terminal.cell_w), (int)below, terminal.cell_w,
@@ -1481,7 +1484,7 @@ static b32 terminal_frame(void)
                 terminal.bar_first[slot] = first, terminal.bar_shown[slot] = shown,
                 terminal.bar_total[slot] = total, terminal.bar_drawn[slot] = TERMINAL_BAR_KEY();
         terminal_overlay(whole, slot);
-        if (terminal_tabs.count > 1)
+        if (!terminal.reading && terminal_tabs.count > 0)
         {
                 struct ui kit = terminal_kit(whole);
                 struct ui_dock_ws_ops ops = terminal_dock_ops();
@@ -2581,7 +2584,7 @@ static b32 terminal_on_event(const struct window_event address_to event)
                         return terminal_tab_switch((terminal_tabs.active + step) % terminal_tabs.count), true;
                 }
         }
-        if (terminal_tabs.count > 1)
+        if (!terminal.reading && terminal_tabs.count > 0)
         {
                 struct ui_dock_ws_ops ops = terminal_dock_ops();
                 unsigned int tbh = terminal_tab_bar_h();
