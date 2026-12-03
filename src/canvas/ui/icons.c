@@ -1110,15 +1110,6 @@ static unsigned int icons_frames(struct compositor_frame *frames, unsigned int *
         frame->scale = icons_state.scale, frame->pixels = icons_state.pixels, frame->pitch = compositor_whole_lines(icons_state.picture[2]);
         frame->blend = 1, frame->layer = 1;
         rows[at] = (unsigned int)COMPOSITOR_ROWS, put = 1;
-        if (icons_state.moved && icons_state.ghost_pixels && icons_state.ghost[2] > 0 && at + 1 < room)
-        {
-                frame = &frames[at + 1];
-                memory_zero(frame, sizeof(*frame));
-                frame->x = icons_state.ghost[0], frame->y = icons_state.ghost[1], frame->width = icons_state.ghost[2], frame->height = icons_state.ghost[3];
-                frame->scale = icons_state.scale, frame->pixels = icons_state.ghost_pixels, frame->pitch = compositor_whole_lines(icons_state.ghost[2]);
-                frame->blend = 1, frame->layer = 1;
-                rows[at + 1] = (unsigned int)COMPOSITOR_ROWS, put = 2;
-        }
         if (icons_state.band_on && icons_state.band_pixels && icons_state.band[2] > 0 && icons_state.band[3] > 0 && at + put < room)
         {
                 frame = &frames[at + put];
@@ -1129,6 +1120,20 @@ static unsigned int icons_frames(struct compositor_frame *frames, unsigned int *
                 rows[at + put] = (unsigned int)COMPOSITOR_ROWS, put++;
         }
         return put;
+}
+
+// The dragged desktop icon's ghost, laid AFTER every window so it renders over File Explorer and all other windows.
+static unsigned int icons_drag_frames(struct compositor_frame *frames, unsigned int *rows, unsigned int at, unsigned int room)
+{
+        if (at >= room || !icons_state.moved || !icons_state.ghost_pixels || icons_state.ghost[2] <= 0 || icons_state.ghost[3] <= 0)
+                return 0;
+        struct compositor_frame *frame = &frames[at];
+        memory_zero(frame, sizeof(*frame));
+        frame->x = icons_state.ghost[0], frame->y = icons_state.ghost[1], frame->width = icons_state.ghost[2], frame->height = icons_state.ghost[3];
+        frame->scale = icons_state.scale, frame->pixels = icons_state.ghost_pixels, frame->pitch = compositor_whole_lines(icons_state.ghost[2]);
+        frame->blend = 1, frame->layer = 1;
+        rows[at] = (unsigned int)COMPOSITOR_ROWS;
+        return 1;
 }
 
 static void icons_clear_selected(void)

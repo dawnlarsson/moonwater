@@ -3923,12 +3923,13 @@ static void compositor_spots_compose(const struct compositor_target *t, const st
                         if (!compositor_overlay_compose(t, frames, count, sbox, compositor_spots_marks))
                                 return;
                 }
-        if (c->kind == COMPOSITOR_CHIP_NONE || !c->alpha || !c->cover)
+        if (c->kind == COMPOSITOR_CHIP_NONE || !c->alpha || (!c->cover && !c->pixels))
                 return;
         compositor_chip_place(box);
         {
                 int edge[4] = {box[0], box[1], box[0] + box[2], box[1] + box[3]};
-                compositor_overlay_compose(t, frames, count, edge, compositor_spots_draw);
+                if (!compositor_overlay_compose(t, frames, count, edge, compositor_spots_draw))
+                        compositor_spots_draw(t);
         }
 }
 
@@ -3937,7 +3938,7 @@ static void compositor_cursor_overlay_draw(const struct compositor_target *squar
         if (compositor_spots_any(0))
         {
                 compositor_spots_marks(square);
-                if (compositor.chip.kind != COMPOSITOR_CHIP_NONE && compositor.chip.alpha && compositor.chip.cover)
+                if (compositor.chip.kind != COMPOSITOR_CHIP_NONE && compositor.chip.alpha && (compositor.chip.cover || compositor.chip.pixels))
                         compositor_chip_draw(square);
         }
         compositor_cursor_draw(square, compositor.cursor.x, compositor.cursor.y, &compositor.cursor.drawn_as,

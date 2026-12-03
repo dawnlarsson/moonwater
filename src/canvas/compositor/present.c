@@ -1539,6 +1539,7 @@ static int compositor_wall_editor_shown(void);
 static unsigned int compositor_wall_editor_frames(struct compositor_frame *frames, unsigned int *rows, unsigned int at, unsigned int room);
 // The desktop's icons (ui/icons.c): their picture, a frame over the wallpaper and under every window.
 static unsigned int icons_frames(struct compositor_frame *frames, unsigned int *rows, unsigned int at, unsigned int room);
+static unsigned int icons_drag_frames(struct compositor_frame *frames, unsigned int *rows, unsigned int at, unsigned int room);
 
 // Whether the overview or the wallpaper's editor is drawn: the screen is composed, no window shown straight from its buffer or on a plane.
 static int compositor_overview_drawn(void)
@@ -1594,6 +1595,8 @@ static unsigned int present_build_frames(struct compositor_frame *frames, unsign
                 count += compositor_scenes_frames(frames, rows, count, room);
         // The editor over every window, under the band: its veil and its cards.
         count += compositor_wall_editor_frames(frames, rows, count, room);
+        // Dragged desktop icon ghost over every window so it is never hidden behind File Explorer or other apps.
+        count += icons_drag_frames(frames, rows, count, room);
         return count;
 }
 
