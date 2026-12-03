@@ -2078,6 +2078,7 @@ static unsigned int compositor_windows_for(int band)
                 // is the band's launcher button, lit while it is up (compositor_launcher_row's test: a window that is dismissed and has no close).
                 // Nor has a window of a Scene not shown; a fullscreen window is its Scene's, and they share the band (compositor_space_row_listed).
                 if (!compositor.showing[row] || compositor_popup_parent[row] >= 0 || (compositor.asks[row] & WINDOW_NO_TAB) ||
+                    (compositor.table && !__atomic_load_n(&compositor.table->pid[row], __ATOMIC_ACQUIRE)) ||
                     (compositor.asks[row] & (WINDOW_DISMISS | WINDOW_NO_CLOSE)) == (WINDOW_DISMISS | WINDOW_NO_CLOSE) ||
                     !compositor_space_row_listed(row) ||
                     (bands > 1 && compositor_screen_of(row) != band))
@@ -2198,15 +2199,25 @@ static void compositor_damage_over(int x, int y, int width, int height)
 // What the tabs show changed: the windows, which has the keys, which are put away, a title, the minute, the battery.
 static void compositor_tabs_changed(void)
 {
+        int saved_band = compositor.band_at;
+
         taskbar_changed();
         for (int band = 0; band < compositor_bands(); band++)
         {
-                struct taskbar_view view = compositor_taskbar_view_for(band);
                 int x, y, width, height;
 
+                compositor.band_at = band;
+                struct taskbar_view old_view = compositor_taskbar_view_for(band);
+                taskbar_band(&old_view, &x, &y, &width, &height);
+                compositor_damage_over(x, y, width, height);
+
+                compositor_windows_for(band);
+                struct taskbar_view view = compositor_taskbar_view_for(band);
                 taskbar_band(&view, &x, &y, &width, &height);
                 compositor_damage_over(x, y, width, height);
         }
+        compositor.band_at = saved_band;
+        compositor_windows_for(saved_band);
 }
 
 /*

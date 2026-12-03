@@ -415,7 +415,19 @@ static int taskbar_tasks_fit(const struct taskbar_view *view, int strip, int *li
         room -= tabs;
         for (int k = 0; k < listed; k++)
         {
-                int at = list[k], w = view->lengths ? taskbar_tab_length(M->high, M->pad, M->scale, view->lengths[at]) : longest;
+                int at = list[k], w;
+                if (view->engine && view->face && view->titles && view->titles[at] && view->titles[at][0])
+                {
+                        const font_face *faces[1] = {view->face};
+                        p32 em = (p32)(M->high * 11 / 20) << 6;
+                        int tw = (int)((font_extent(view->engine, faces, 1, (const p8 address_to)view->titles[at],
+                                                    string_length((string_address)view->titles[at]), em, 0) + 65535) >> 16);
+                        w = 2 * M->pad + taskbar_icon_side(M->high, M->scale) + TASKBAR_ICON_GAP * M->scale / 100 + tw + 4;
+                        if (w < M->high)
+                                w = M->high;
+                }
+                else
+                        w = view->lengths ? taskbar_tab_length(M->high, M->pad, M->scale, view->lengths[at]) : longest;
                 widths[at] = w > longest ? longest : w, sum += widths[at];
         }
         int share = listed && room > 0 ? room / listed : 0;
@@ -1313,7 +1325,7 @@ static void taskbar_battery_refresh(void)
 /* Moon accent, wallpaper draw, background bake thread, and moon cell painting. */
 static unsigned int taskbar_wall_accent(void) { return taskbar_accent(); }
 
-static void taskbar_wall_draw(unsigned int *pixels, int pitch, int width, int height, int dark, int dimmed, int maria, int glow, unsigned int accent,
+void taskbar_wall_draw(unsigned int *pixels, int pitch, int width, int height, int dark, int dimmed, int maria, int glow, unsigned int accent,
                               b64 turn, int moon_alone, int rect[4])
 {
         struct ui ui = {0};
@@ -2132,13 +2144,8 @@ static int taskbar_menu_open(const struct taskbar_view *view)
         opened under the hand is. Change wallpaper, then Settings, then New shortcut (a shortcut on the desktop to what Files' picker is
         given). touch: opened by a finger's long press, its rows a finger's height.
 */
-static int taskbar_desk_menu_open(const struct taskbar_view *view, int x, int y, const int screen[4], int touch)
+static int taskbar_desk_menu_place(const struct taskbar_view *view, const struct ui_menu_spec *specs, int count, int x, int y, const int screen[4], int touch)
 {
-        const struct ui_menu_spec specs[] = {{WORDS(wallpaper_change), null, UI_MENU_ICON, TASKBAR_MENU_WALLPAPER, false, UI_ICON_BRUSH},
-                                             {null, null, UI_MENU_SEPARATOR, 0, false},
-                                             {WORDS(tray_settings), null, 0, TASKBAR_MENU_SETTINGS, false},
-                                             {null, null, UI_MENU_SEPARATOR, 0, false},
-                                             {WORDS(icons_new_shortcut), null, 0, TASKBAR_MENU_SHORTCUT, false}};
         int left = screen[0], width = screen[2], at[4] = {x, y, 0, 0};
 
         if (!view->engine || !view->face || width <= 0 || screen[3] <= 0)
@@ -2146,7 +2153,7 @@ static int taskbar_desk_menu_open(const struct taskbar_view *view, int x, int y,
         taskbar_menu.row = -1, taskbar_menu.pid = 0;
         memory_zero(&taskbar_menu.menu, sizeof(taskbar_menu.menu));
         taskbar_menu.menu.hot = -1, taskbar_menu.menu.touch = touch != 0;
-        if (!taskbar_menu_size(view, specs, (int)(sizeof(specs) / sizeof(specs[0]))))
+        if (!taskbar_menu_size(view, specs, count))
                 return 0;
         // Reading from the right the screen is placed in mirror, so the menu goes the other way from the point and turns back the same.
         at[0] = ui_rtl() ? 2 * left + width - x : x;
@@ -2154,6 +2161,31 @@ static int taskbar_desk_menu_open(const struct taskbar_view *view, int x, int y,
         if (ui_rtl())
                 taskbar_menu.x = 2 * left + width - taskbar_menu.x - taskbar_menu.width;
         return taskbar_menu.open = 1, taskbar_menu.dirty = 1, 1;
+}
+
+static int taskbar_desk_menu_open(const struct taskbar_view *view, int x, int y, const int screen[4], int touch)
+{
+        const struct ui_menu_spec specs[] = {{WORDS(icons_new_shortcut), null, UI_MENU_ICON, TASKBAR_MENU_SHORTCUT, false, UI_ICON_PLUS},
+                                             {null, null, UI_MENU_SEPARATOR, 0, false},
+                                             {WORDS(wallpaper_change), null, UI_MENU_ICON, TASKBAR_MENU_WALLPAPER, false, UI_ICON_BRUSH},
+                                             {WORDS(tray_settings), null, UI_MENU_ICON, TASKBAR_MENU_SETTINGS, false, UI_ICON_SETTINGS}};
+        return taskbar_desk_menu_place(view, specs, (int)(sizeof(specs) / sizeof(specs[0])), x, y, screen, touch);
+}
+
+static int taskbar_icon_menu_open(const struct taskbar_view *view, int x, int y, const int screen[4], int touch, int is_drive, int can_open)
+{
+        struct ui_menu_spec specs[6];
+        int count = 0;
+
+        if (can_open)
+                specs[count++] = (struct ui_menu_spec){WORDS(icons_open), null, UI_MENU_ICON, TASKBAR_MENU_ICON_OPEN, false, UI_ICON_FILES};
+        if (is_drive)
+                specs[count++] = (struct ui_menu_spec){WORDS(icons_eject), null, UI_MENU_ICON, TASKBAR_MENU_ICON_EJECT, false, UI_ICON_EJECT};
+        else
+                specs[count++] = (struct ui_menu_spec){WORDS(icons_remove), null, UI_MENU_ICON, TASKBAR_MENU_ICON_REMOVE, false, UI_ICON_REMOVE};
+        specs[count++] = (struct ui_menu_spec){null, null, UI_MENU_SEPARATOR, 0, false};
+        specs[count++] = (struct ui_menu_spec){WORDS(icons_new_shortcut), null, UI_MENU_ICON, TASKBAR_MENU_SHORTCUT, false, UI_ICON_PLUS};
+        return taskbar_desk_menu_place(view, specs, count, x, y, screen, touch);
 }
 
 static fn taskbar_menu_draw(const struct taskbar_view *view, unsigned int address_to pixels, unsigned long pitch)
@@ -2612,10 +2644,28 @@ static bool taskbar_starting_take(positive now)
                         windows_starting_done(compositor.table, slot);
                         continue;
                 }
-                if (taskbar_app_showing(ui_apps.app[which].key, ui_apps.app[which].id))
+                if (taskbar_app_showing(ui_apps.app[which].key, ui_apps.app[which].id) ||
+                    (ui_apps.app[which].terminal && taskbar_app_showing("terminal", "terminal")))
                 {
                         windows_starting_done(compositor.table, slot);
                         continue;
+                }
+                {
+                        const char *aname = ui_apps_name(which);
+                        bool title_hit = false;
+                        for (int row = 0; row < COMPOSITOR_ROWS && !title_hit; row++)
+                                if (compositor.showing[row] &&
+                                    (ui_apps_same(compositor.title[row], ui_apps.app[which].key) ||
+                                     ui_apps_same(compositor.title[row], ui_apps.app[which].id) ||
+                                     (aname && aname[0] && ui_apps_same(compositor.title[row], aname)) ||
+                                     ui_apps_same(compositor.name[row], ui_apps.app[which].key) ||
+                                     ui_apps_same(compositor.name[row], ui_apps.app[which].id)))
+                                        title_hit = true;
+                        if (title_hit)
+                        {
+                                windows_starting_done(compositor.table, slot);
+                                continue;
+                        }
                 }
                 if (is_failed)
                 {
@@ -2689,6 +2739,39 @@ static bool taskbar_starting_take(positive now)
                 string_copy_bounded((p8 *)taskbar_starting.failed_title[i], (string_address)ui_apps_name(fail_idx[i]), TASKBAR_PIN_TITLE);
         }
         return true;
+}
+
+static void taskbar_starting_clear_app(const char *app_id, const char *name, const char *title)
+{
+        char held[WINDOWS_APP_ID];
+        int cleared = 0;
+        bool is_term = (app_id && ui_apps_same(app_id, "terminal")) || (name && ui_apps_same(name, "terminal"));
+
+        if (!compositor.table || ((!app_id || !app_id[0]) && (!name || !name[0]) && (!title || !title[0])))
+                return;
+        for (unsigned int slot = 0; slot < WINDOWS_STARTING; slot++)
+        {
+                int is_failed = 0;
+                if (!windows_starting_read_state(compositor.table, slot, held, &is_failed))
+                        continue;
+                int which = ui_apps_find(held);
+                bool match = (app_id && app_id[0] && ui_apps_same(app_id, held)) ||
+                             (name && name[0] && ui_apps_same(name, held)) ||
+                             (title && title[0] && ui_apps_same(title, held));
+                if (!match && which >= 0)
+                {
+                        const char *aname = ui_apps_name(which);
+                        match = (is_term && ui_apps.app[which].terminal) ||
+                                (app_id && app_id[0] && (ui_apps_same(app_id, ui_apps.app[which].key) || ui_apps_same(app_id, ui_apps.app[which].id))) ||
+                                (name && name[0] && (ui_apps_same(name, ui_apps.app[which].key) || ui_apps_same(name, ui_apps.app[which].id))) ||
+                                (title && title[0] && (ui_apps_same(title, ui_apps.app[which].key) || ui_apps_same(title, ui_apps.app[which].id) ||
+                                                       (aname && aname[0] && ui_apps_same(title, aname))));
+                }
+                if (match)
+                        windows_starting_done(compositor.table, slot), cleared = 1;
+        }
+        if (cleared)
+                taskbar_starting_take(clock_monotonic_nanoseconds());
 }
 
 static positive taskbar_pictures_looked; // the loop's last pass while an app's picture was made off the draw (ui_apps_picture_kept)

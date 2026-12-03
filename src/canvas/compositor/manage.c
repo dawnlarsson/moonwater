@@ -2390,10 +2390,11 @@ static void compositor_leave(int row)
 {
         struct windows *table = compositor.table;
         int pointed = compositor.hover == row || compositor.cursor.asked_row == row;
+        int was_showing = compositor.showing[row];
 
         COMPOSITOR_ROW_HOOK_CALL(detach, row);
-        if (compositor.showing[row])
-                compositor_damage_row(row), compositor_tabs_changed();
+        if (was_showing)
+                compositor_damage_row(row);
         if (compositor.chip.kind == COMPOSITOR_CHIP_CONTROLS && compositor.chip.row == row)
                 compositor_chip_hide();
         compositor_osk_held[row] = 0;
@@ -2457,6 +2458,8 @@ static void compositor_leave(int row)
         if (table)
                 table->layer[row] = WINDOW_LAYER_NORMAL;
         compositor.saved_x[row] = compositor.saved_y[row] = 0, compositor.saved_w[row] = compositor.saved_h[row] = 0;
+        if (was_showing)
+                taskbar_starting_clear_app(compositor.app_id[row], compositor.name[row], compositor.title[row]);
         compositor.title[row][0] = compositor.name[row][0] = 0, compositor.icon_seq[row] = 0, compositor_close_seen[row] = 0;
         memory_zero(compositor.app_id[row], WINDOWS_APP_ID);
         compositor_glass_drop(row);
@@ -2503,6 +2506,8 @@ static void compositor_leave(int row)
         rows_del(&compositor.woken, row);
         __atomic_store_n(&table->pid[row], 0, __ATOMIC_RELEASE);
         windows_owner_held[row] = (struct windows_owner){0, 0};
+        if (was_showing)
+                compositor_tabs_changed();
         compositor_osk_sync();
         if (pointed)
                 compositor_motion();
