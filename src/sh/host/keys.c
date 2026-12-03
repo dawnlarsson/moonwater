@@ -116,7 +116,7 @@ static fn keys_trust_gather(keys_area address_to area)
         }
 }
 
-//      The other area: the Bluetooth devices paired here, by their addresses.
+//      The other area: the Bluetooth devices paired here, and saved Wi-Fi networks (whose passphrases are kept on disk).
 static fn keys_other_gather(keys_area address_to area)
 {
         bt_book book;
@@ -136,6 +136,21 @@ static fn keys_other_gather(keys_area address_to area)
         if (book.pad)
                 crypto_forget(book.pad, book.pads * sizeof(book.pad[0]));
         bt_book_free(address_of book);
+        {
+                radio_network networks[RADIO_WIFI_MOST];
+                bool cut = false;
+                bipolar loaded = radio_wifi_read(networks, RADIO_WIFI_MOST, address_of cut);
+
+                for (positive at = 0; loaded > 0 && at < (positive)loaded; at++)
+                {
+                        p8 id[LINK_KEYS_ID_TEXT];
+
+                        link_keys_id(networks[at].ssid, networks[at].ssid_length, id);
+                        keys_row_put(area, (string_address)id, "wifi-psk", (string_address)networks[at].ssid,
+                                     networks[at].pass_length ? "saved" : "open", "-", KEYS_REMOVE);
+                }
+                crypto_forget(networks, sizeof(networks));
+        }
 }
 
 static fn keys_gather(positive which, keys_area address_to area)
@@ -194,6 +209,8 @@ static b32 keys_act(positive which, string_address address_to words, positive co
         else if (which == 2)
                 answer = security_change(string_equals((string_address)area.row[at].kind, "anchor"), false,
                                          (string_address)area.row[at].fingerprint);
+        else if (string_equals((string_address)area.row[at].kind, "wifi-psk"))
+                answer = radio_wifi_remove((string_address)area.row[at].name);
         else
                 answer = bt_forget((string_address)area.row[at].name);
         keys_area_free(address_of area);

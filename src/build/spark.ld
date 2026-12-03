@@ -651,22 +651,22 @@ SECTIONS
                 *(.text.wc_row)
                 *(.text.writer_terminal_quoted_name)
                 /* hot_order end */
-                *(.text.hot .text.hot.*)
-                *(.text.startup .text.startup.*)
-                *(.text .text.exit .text.exit.*)
+                *(EXCLUDE_FILE(*tu_ui_asm.c.o *tu_audio.c.o *tu_dbus.c.o *tu_compositor.c.o *tu_gui.c.o) .text.hot .text.hot.*)
+                *(EXCLUDE_FILE(*tu_ui_asm.c.o *tu_audio.c.o *tu_dbus.c.o *tu_compositor.c.o *tu_gui.c.o) .text.startup .text.startup.*)
+                *(EXCLUDE_FILE(*tu_ui_asm.c.o *tu_audio.c.o *tu_dbus.c.o *tu_compositor.c.o *tu_gui.c.o) .text .text.exit .text.exit.*)
 
                 *(.moonwater.span_byte)
                 /* The configuration record, which nothing reads at run time
                    and the build looks for in the image: named before
                    .rodata.* so garbage collection cannot take it. */
                 KEEP(*(.rodata.moonwater_config))
-                *(.rodata .rodata.*)
+                *(EXCLUDE_FILE(*tu_ui_asm.c.o *tu_audio.c.o *tu_dbus.c.o *tu_compositor.c.o *tu_gui.c.o) .rodata .rodata.*)
                 /* riscv64 puts read only globals of a few bytes here. */
-                *(.srodata .srodata.*)
+                *(EXCLUDE_FILE(*tu_ui_asm.c.o *tu_audio.c.o *tu_dbus.c.o *tu_compositor.c.o *tu_gui.c.o) .srodata .srodata.*)
                 /* Tables of pointers that are const and so never written: with the
                    rodata, where a read of one is a fault on a page that is
                    mapped already or a clean one, not a page of .data. */
-                *(.data.rel.ro .data.rel.ro.*)
+                *(EXCLUDE_FILE(*tu_ui_asm.c.o *tu_audio.c.o *tu_dbus.c.o *tu_compositor.c.o *tu_gui.c.o) .data.rel.ro .data.rel.ro.*)
 
                 /* The routines written in assembly that every command runs,
                    each in a section of its own (ASM_FUNC), first among the
@@ -832,7 +832,10 @@ SECTIONS
                 /* hot_asm end */
                 spark_hot_end = .;
                 *(.text.unlikely .text.unlikely.*)
-                *(.text.*)
+                *(.text .text.*)
+                *(.rodata .rodata.*)
+                *(.srodata .srodata.*)
+                *(.data.rel.ro .data.rel.ro.*)
                 /* The tables no start reads (COLD_RODATA, src/lib.c): the
                    libraries a bowl is given, 144 KB on x86_64. Named .rodata.*
                    they were in the hot set with the rest of the read only

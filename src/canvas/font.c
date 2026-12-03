@@ -266,6 +266,82 @@ typedef struct
         font_work work;
 } font_engine;
 
+typedef struct
+{
+        b32 unknown, empty, translate;
+        b32 left, top, right, bottom;
+        b32 from, above, to, below;
+        const p8 address_to coverage;
+        positive stride;
+        const p32 address_to tones;
+        p32 ground, strength;
+} font_cell_plan_t;
+
+enum { FONT_BIDI_L = 0, FONT_BIDI_R = 1, FONT_BIDI_AL = 2, FONT_BIDI_EN = 3, FONT_BIDI_ES = 4, FONT_BIDI_ET = 5, FONT_BIDI_AN = 6, FONT_BIDI_CS = 7, FONT_BIDI_NSM = 8, FONT_BIDI_BN = 9, FONT_BIDI_B = 10, FONT_BIDI_S = 11, FONT_BIDI_WS = 12, FONT_BIDI_ON = 13, FONT_BIDI_LRE = 14, FONT_BIDI_LRO = 15, FONT_BIDI_RLE = 16, FONT_BIDI_RLO = 17, FONT_BIDI_PDF = 18, FONT_BIDI_LRI = 19, FONT_BIDI_RLI = 20, FONT_BIDI_FSI = 21, FONT_BIDI_PDI = 22 };
+
+static inline p8 font_bidi_initiator(p32 type)
+{
+        return type == FONT_BIDI_LRI || type == FONT_BIDI_RLI || type == FONT_BIDI_FSI;
+}
+
+static inline p8 font_unknown(p32 background) { return background >> 24 > FONT_CLEAR >> 24; }
+static inline p32 font_cell_fill(p32 background)
+{
+        return background >> 24 == FONT_SOLID >> 24 ? background | 0xff000000u : background >> 24 == FONT_CLEAR >> 24 ? 0 : background & 0xffffff;
+}
+
+static inline INLINE positive font_decode(const p8 address_to restrict text, positive length, positive at, p32 address_to restrict code)
+{
+        if (likely(at < length && text[at] < 0x80))
+        {
+                *code = text[at];
+                return at + 1;
+        }
+        if (at >= length)
+        {
+                *code = 0xfffd;
+                return at;
+        }
+        {
+                positive used = memory_utf8_decode(text + at, length - at, code);
+
+                if (*code & MEMORY_UTF8_INVALID)
+                        *code = 0xfffd;
+                return at + used;
+        }
+}
+
+#ifdef FONT_ABI_ONLY
+extern p32 font_bidi_class(p32 code);
+extern void font_bidi_classify(const p32 address_to code, const p8 address_to orig, p8 address_to action, p32 n);
+extern b32 font_bidi_islands(const p32 address_to code, const p8 address_to orig, p8 address_to action, p16 address_to pair, p16 address_to run_start, p32 n);
+extern b32 font_cell_width(const font_face address_to face, p32 size);
+extern fn font_find(font_engine address_to e, const font_face address_to const address_to faces, p32 count, p32 code, p32 address_to face, p32 address_to glyph);
+extern b32 font_kern(font_engine address_to e, const font_face address_to face, p32 left, p32 right, p32 size);
+extern b32 font_load(font_face address_to face, const p8 address_to bytes, positive size, p32 index);
+extern p32 font_glyph(const font_face address_to face, p32 code);
+extern b32 font_advance(const font_face address_to face, p32 glyph, p32 size);
+extern b32 font_kerning(const font_face address_to face, p32 left, p32 right, p32 size);
+extern font_metrics font_metrics_at(const font_face address_to face, p32 size);
+extern b32 font_render(font_engine address_to e, const font_face address_to face, p32 glyph, p32 size, p32 phase, p32 flags, p8 address_to coverage, positive stride, positive capacity, font_bitmap address_to box);
+extern fn font_start(font_engine address_to e, p8 address_to atlas, p32 width, p32 height);
+extern fn font_fallback(font_engine address_to e, const font_face address_to regular, const font_face address_to bold);
+extern p32 font_is_simple(const p8 address_to text, positive length);
+extern p32 font_base_level(const p8 address_to text, positive length, p32 flags);
+extern positive font_layout(font_engine address_to e, const font_face address_to const address_to faces, p32 count, const p8 address_to text, positive length, p32 size, p32 flags, font_place address_to out, positive room);
+extern b64 font_draw(font_engine address_to e, const font_face address_to const address_to faces, p32 count, const p8 address_to text, positive length, p32 size, p32 flags, const font_target address_to target, b32 x, b32 baseline, p32 colour, p32 background);
+extern b64 font_draw_turned(font_engine address_to e, const font_face address_to const address_to faces, p32 count, const p8 address_to text, positive length, p32 size, p32 flags, p32 turn, const font_target address_to target, b32 x, b32 baseline, p32 colour, p32 background);
+extern b64 font_draw_coverage(font_engine address_to e, const font_face address_to const address_to faces, p32 count, const p8 address_to text, positive len, p32 size, p32 flags, p8 address_to cov, positive stride, positive w, positive h, b32 x, b32 baseline);
+extern b64 font_extent(font_engine address_to e, const font_face address_to const address_to faces, p32 count, const p8 address_to text, positive length, p32 size, p32 flags);
+extern positive font_segments(font_engine address_to e, const font_face address_to const address_to faces, p32 count, const p8 address_to text, positive length, p32 size, p32 flags, const p32 address_to cuts, positive n, b32 address_to left, b32 address_to right, p8 address_to level);
+extern fn font_cell_run(font_engine address_to e, const font_face address_to const address_to faces, p32 count, const p32 address_to codes, p32 n, p32 cells, const font_metrics address_to grid, p32 size, p32 flags, const font_target address_to target, b32 x, b32 y, p32 colour, p32 background, font_cell_plan_t address_to plans);
+extern fn font_cell_plan(font_engine address_to e, const font_face address_to const address_to faces, p32 count, p32 code, p32 cells, const font_metrics address_to grid, p32 size, p32 flags, const font_target address_to target, b32 x, b32 y, p32 colour, p32 background, font_cell_plan_t address_to plan);
+extern fn font_cluster_plan(font_engine address_to e, const font_face address_to const address_to faces, p32 count, const p32 address_to codes, p32 n, const font_metrics address_to grid, p32 size, p32 flags, const font_target address_to target, b32 x, b32 y, p32 colour, p32 background, p8 address_to scratch, font_cell_plan_t address_to plan);
+extern fn font_plan_paint(const font_cell_plan_t address_to plan, const font_target address_to target);
+extern fn font_cell(font_engine address_to e, const font_face address_to const address_to faces, p32 count, p32 code, p32 cells, const font_metrics address_to grid, p32 size, p32 flags, const font_target address_to target, b32 x, b32 y, p32 colour, p32 background);
+extern fn font_cells(font_engine address_to e, const font_face address_to const address_to faces, p32 count, const p32 address_to codes, p32 n, const font_metrics address_to grid, p32 size, p32 flags, const font_target address_to target, b32 x, b32 y, p32 colour, p32 background);
+#else
+
 #ifndef CANVAS_FONT_CORE_ASM_NO_IMPL
 #define CANVAS_FONT_CORE_ASM_IMPLEMENTATION
 #endif
@@ -633,7 +709,7 @@ b32 font_kerning(const font_face address_to face, p32 left, p32 right, p32 size)
    DerivedCombiningClass, UnicodeData); a table here is data, not code, and is rebuilt from the UCD files. */
 #define FONT_UNICODE "18.0.0"
 
-enum { FONT_BIDI_L = 0, FONT_BIDI_R = 1, FONT_BIDI_AL = 2, FONT_BIDI_EN = 3, FONT_BIDI_ES = 4, FONT_BIDI_ET = 5, FONT_BIDI_AN = 6, FONT_BIDI_CS = 7, FONT_BIDI_NSM = 8, FONT_BIDI_BN = 9, FONT_BIDI_B = 10, FONT_BIDI_S = 11, FONT_BIDI_WS = 12, FONT_BIDI_ON = 13, FONT_BIDI_LRE = 14, FONT_BIDI_LRO = 15, FONT_BIDI_RLE = 16, FONT_BIDI_RLO = 17, FONT_BIDI_PDF = 18, FONT_BIDI_LRI = 19, FONT_BIDI_RLI = 20, FONT_BIDI_FSI = 21, FONT_BIDI_PDI = 22 };
+
 
 //      Bidi_Class of U+0000 to U+00FF, and from U+0100 on the ranges: (first code point << 5) | class, the last whose first is not above.
 static const p8 font_bidi_flat[256] = {
@@ -1119,7 +1195,7 @@ static inline p32 font_lower_bound(const void address_to values, p32 count, p32 
         return font_asm_lower_bound(values, count, stride, wide, code);
 }
 
-static inline p32 font_bidi_class(p32 code)
+p32 font_bidi_class(p32 code)
 {
         return code < 256 ? font_bidi_flat[code] : font_range_find(font_bidi_ranges, FONT_BIDI_RANGES, 5, code);
 }
@@ -1208,10 +1284,7 @@ static inline p32 font_script_of(p32 code)
 */
 #define FONT_GONE 0xff
 
-static inline p8 font_bidi_initiator(p32 type)
-{
-        return type == FONT_BIDI_LRI || type == FONT_BIDI_RLI || type == FONT_BIDI_FSI;
-}
+
 
 //      Removed by X9: the embeddings and overrides and their ends, and boundary neutrals.
 static inline p8 font_bidi_removed(p32 type)
@@ -1492,7 +1565,7 @@ static p8 font_bidi_word_start(const p32 address_to code, const p8 address_to or
 //      The explicit marks, the separators and the runs of their classes, as one kind a code point is: the classification
 //      the islands are found from. A code point inside an explicit isolate (or an embedding one) is INSIDE and BREAK, and
 //      with SHUT when it is inside an isolate (UI_BIDI_SHUT's rule, which the kit reads from the same kinds).
-static void font_bidi_classify(const p32 address_to code, const p8 address_to orig, p8 address_to action, p32 n)
+void font_bidi_classify(const p32 address_to code, const p8 address_to orig, p8 address_to action, p32 n)
 {
         p8 stack[FONT_STACK + 3];
         p32 depth = 0, over = 0, isolates = 0, before = 0;
@@ -1546,7 +1619,7 @@ static void font_bidi_classify(const p32 address_to code, const p8 address_to or
 //      LTR Latin islands inside an RTL paragraph, marked with FONT_ISO_ISLAND in action[0..n-1], which font_bidi_classify
 //      has classified (uses pair and run_start as scratch before X9/X10). The kit's islands are these: ui_bidi_islands
 //      was this function, and reads the same kinds. Answers whether any island was found.
-static b32 font_bidi_islands(const p32 address_to code, const p8 address_to orig, p8 address_to action, p16 address_to pair,
+b32 font_bidi_islands(const p32 address_to code, const p8 address_to orig, p8 address_to action, p16 address_to pair,
                              p16 address_to run_start, p32 n)
 {
         p16 opened[63];
@@ -3778,7 +3851,7 @@ static p32 font_shape_unit(font_engine address_to e, const font_face address_to 
 
 static inline b32 font_ceiling(b32 fixed) { return (b32)(((b64)fixed + 0xffff) >> 16); }
 
-static inline b32 font_cell_width(const font_face address_to face, p32 size)
+b32 font_cell_width(const font_face address_to face, p32 size)
 {
         b32 width = (font_fixed(face, face->em_advance, size) + 0x8000) >> 16;
         return width < 1 ? 1 : width;
@@ -6284,11 +6357,7 @@ static p32 font_style(const font_engine address_to e, p32 size, p32 flags)
 
 //      Lightness of a colour as 0.30 red, 0.59 green and 0.11 blue, of 65280.
 // Whether a ground is not known (its top byte none of 0, FONT_SOLID and FONT_CLEAR), and what a cell on a known one is filled with.
-static inline p8 font_unknown(p32 background) { return background >> 24 > FONT_CLEAR >> 24; }
-static inline p32 font_cell_fill(p32 background)
-{
-        return background >> 24 == FONT_SOLID >> 24 ? background | 0xff000000u : background >> 24 == FONT_CLEAR >> 24 ? 0 : background & 0xffffff;
-}
+
 
 static inline p32 font_luma(p32 colour)
 {
@@ -7255,27 +7324,7 @@ static fn font_blend_turned(font_engine address_to e, const font_target address_
         character map's answers and the kerning pairs it has looked up, a
         few thousand of each, which is what a page of text asks again.
 */
-static inline INLINE positive font_decode(const p8 address_to restrict text, positive length, positive at, p32 address_to restrict code)
-{
-        if (likely(at < length && text[at] < 0x80))
-        {
-                *code = text[at];
-                return at + 1;
-        }
-        if (at >= length)
-        {
-                *code = 0xfffd;
-                return at;
-        }
-        {
-                // A byte that is not UTF-8 is one U+FFFD, and the bytes after it are read as they come (lib's decoder).
-                positive used = memory_utf8_decode(text + at, length - at, code);
 
-                if (*code & MEMORY_UTF8_INVALID)
-                        *code = 0xfffd;
-                return at + used;
-        }
-}
 
 static inline INLINE CONST p8 font_is_drawn(p32 code)
 {
@@ -7290,7 +7339,7 @@ static font_memo address_to font_recall(font_memo address_to memo, p64 key)
         return &memo[((key * 0x9e3779b97f4a7c15ull) >> 40) & (FONT_MEMO - 1)];
 }
 
-static fn font_find(font_engine address_to e, const font_face address_to const address_to faces,
+fn font_find(font_engine address_to e, const font_face address_to const address_to faces,
                     p32 count, p32 code, p32 address_to face, p32 address_to glyph)
 {
         for (p32 i = 0; i < count; i++)
@@ -7310,7 +7359,7 @@ static fn font_find(font_engine address_to e, const font_face address_to const a
         *glyph = *face ? code : 0;
 }
 
-static b32 font_kern(font_engine address_to e, const font_face address_to face, p32 left, p32 right, p32 size)
+b32 font_kern(font_engine address_to e, const font_face address_to face, p32 left, p32 right, p32 size)
 {
         //      The way holds 16 bits of each glyph: a pair past that is looked up, not memo'd.
         if (left > 0xffff || right > 0xffff)
@@ -8396,17 +8445,6 @@ static inline INLINE font_bitmap font_cell_box(font_engine address_to e, const f
         return box;
 }
 
-typedef struct
-{
-        b32 unknown, empty, translate;
-        b32 left, top, right, bottom;
-        b32 from, above, to, below;
-        const p8 address_to coverage;
-        positive stride;
-        const p32 address_to tones;
-        p32 ground, strength;
-} font_cell_plan_t;
-
 //      The plan's rectangle and the glyph's translate, given the cell's strength and tones. tones may be null: then the
 //      plan asks for them now, and a run of cells passes the one pointer every cell of the run shares.
 static fn font_plan_finish(font_engine address_to e, const font_target address_to target, b32 x, b32 y,
@@ -8665,5 +8703,7 @@ fn font_cells(font_engine address_to e, const font_face address_to const address
                                           target->stride, e->strip, stride, across, (positive)rows, tones);
         }
 }
+
+#endif // FONT_ABI_ONLY
 
 #endif // MOONWATER_CANVAS_FONT

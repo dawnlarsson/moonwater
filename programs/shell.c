@@ -1,3 +1,8 @@
+#ifdef SHELL_MULTI_TU
+#define LIBRARY_BODIES_ELSEWHERE
+#define CANVAS_UI_ASM_NO_IMPL
+#define AUDIO_WIRE_ASM_NO_IMPL
+#endif
 #define STANDARD_APPLETS
 #include "../src/lib.util.c"
 #include "../src/moonwater/spark.c"

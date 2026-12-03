@@ -5112,4 +5112,38 @@ static b32 file_gzip(void)
         return status ? status : gzip_warned ? 2 : 0;
 }
 
+#ifdef SHELL_MULTI_TU
+positive ui_png_inflate(const p8 address_to from, positive size,
+                        p8 address_to into, positive room)
+{
+        gzip_inflater address_to z;
+        positive made = 0;
+        bipolar done;
+
+        if (size < 6 || (from[0] & 15) != 8 || (from[0] >> 4) > 7 ||
+            (from[1] & 32) || ((positive)from[0] << 8 | from[1]) % 31)
+                return 0;
+        if (!(z = gzip_inflater_new()))
+                return 0;
+        byte_input_open_memory(address_of z->input, (p8 address_to)from + 2,
+                               size - 2, (p8 address_to)(z + 1), GZIP_DECODE_IN);
+        for (;;)
+        {
+                done = gzip_inflate_blocks(z);
+                if (done < 0 || z->fill > room - made)
+                {
+                        done = -1;
+                        break;
+                }
+                memory_copy(into + made, z->out, z->fill);
+                made += z->fill;
+                if (done)
+                        break;
+                gzip_inflate_slide(z);
+        }
+        gzip_inflater_free(z);
+        return done > 0 ? made : 0;
+}
+#endif
+
 #endif /* GZIP_CORE_ONLY */

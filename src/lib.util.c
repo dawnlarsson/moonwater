@@ -5410,8 +5410,10 @@ _Static_assert(ARGUMENT_END == 0 && ARGUMENT_OPERAND == 256 && ARGUMENT_UNKNOWN 
                ARGUMENT_LONG_ONLY == 4 && ARGUMENT_LONG_OPTIONAL == 8,
                "argument_option_take spells these numbers");
 
+#ifndef LIB_UTIL_ASM_NO_IMPL
 #define LIB_UTIL_ASM_ARGUMENT_OPTION_TAKE
 #include "lib.util.asm.c"
+#endif
 
 /* Long-name policy stays with each option family; the ordered conflict scan
    only needs its decoded byte. This preserves the legacy scan's treatment
@@ -6386,7 +6388,7 @@ static inline INLINE address_any copy_running(address_any destination,
         this one to glibc through strtod and holds the routine, called by its
         own name, to the general path on the same generated text.
 */
-#if X64 && !defined(KERNEL_MODE) && LIBRARY_INLINE
+#if X64 && !defined(KERNEL_MODE) && LIBRARY_INLINE && !defined(LIBRARY_BODIES_ELSEWHERE)
 #define DECIMAL_SHORT_PLACED 1
 
 static inline INLINE bool decimal_short_placed(string_address input,
@@ -12328,7 +12330,7 @@ static fn parallel_tree_work(address_any argument)
 //      entered its parent takes itself, and every other thread woken for it
 //      goes back to sleep: 500 levels were 4,640 futex calls and 13 ms where
 //      the walk by one thread is 2.
-static positive clock_monotonic_nanoseconds();
+positive clock_monotonic_nanoseconds();
 
 //      Whether the caller has walked long enough alone for the pool to pay:
 //      asked every eighth directory entered, the clock being a call.
@@ -20393,7 +20395,7 @@ clock_t clock(void)
 
 /* One monotonic nanosecond clock for every polling/backoff state machine in
    the combined shell.  A failed clock safely reads as zero for all of them. */
-static HOT positive clock_monotonic_nanoseconds()
+HOT positive clock_monotonic_nanoseconds()
 {
         timespec now = {0, 0};
 

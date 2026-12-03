@@ -17,7 +17,7 @@
         miniature file read, never the picture.
 */
 
-static positive compositor_map_file(string_address path, positive address_to size); // compositor.c
+positive compositor_map_file(string_address path, positive address_to size); // compositor.c
 
 static const char *compositor_walls_path = SETTING_WALLPAPER_SCENES_PATH;
 static const char *compositor_walls_pictures_path = SETTING_WALLPAPER_PICTURES_PATH;

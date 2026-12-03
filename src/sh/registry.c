@@ -1197,6 +1197,21 @@ static const struct settings_row settings_rows[] = {
      .usage = "keys waterlink new-group NAME",
      .help = "a group of a new random key, for a name that is no group here; its key is not printed, and keys waterlink export writes it to a file",
      .deliberate = 1, .way = 5},
+    {null, "Add an SSH key (label, then the public key)", SETTINGS_FIELD, 0, SETTINGS_LINE | SETTINGS_SPLIT, {null}, null, null,
+     {"ssh", "key", "add"}, null, 0,
+     .usage = "ssh key add LABEL KEY",
+     .help = "let an ssh-ed25519 or sk-ssh-ed25519 public key log in, by a label",
+     .deliberate = 1, .way = 6},
+    {null, "Add a TLS anchor (certificate file)", SETTINGS_FIELD, 0, SETTINGS_LINE, {null}, null, null,
+     {"security", "trust", "add"}, null, 0,
+     .usage = "security trust add FILE",
+     .help = "trust an additional TLS root certificate from a PEM or DER file",
+     .deliberate = 1, .way = 7},
+    {null, "Block a TLS key (SHA-256 or file)", SETTINGS_FIELD, 0, SETTINGS_LINE, {null}, null, null,
+     {"security", "block", "add"}, null, 0,
+     .usage = "security block add SHA256|FILE",
+     .help = "block a TLS root or intermediate public key by its SHA-256 digest or certificate file",
+     .deliberate = 1, .way = 8},
 };
 
 #define SETTINGS_ROWS (sizeof(settings_rows) / sizeof(settings_rows[0]))

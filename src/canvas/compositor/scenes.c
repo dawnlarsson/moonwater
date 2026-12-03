@@ -179,7 +179,7 @@ static int compositor_scenes_title_h(int scale)
 */
 #define COMPOSITOR_SCENES_FULL (1000 * UI_ONE) // the whole share, in units the spring rests within a quarter of (BODY_REST)
 #define COMPOSITOR_SCENES_DIM 77               // the desktop under the overview all the way open: black at 30 percent over it
-static inline b32 ui_body_spring_step(b64 address_to pos, b64 address_to vel, b64 rest, b64 dt); // ui.c, the kit's spring
+// ui_body_spring_step is declared and implemented in ui.asm.c (included via ui.c)
 
 // The share shown, Q30 (0 to UI_ONE).
 static b64 compositor_scenes_t(void)

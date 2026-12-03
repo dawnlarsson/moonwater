@@ -881,7 +881,7 @@ static void sessionbus_drain_watch(void)
 
 #include "../cast/service.c" // the capture engine's half of this process: the ScreenCast portal's host and its PipeWire
 
-static b32 sessionbus_main()
+b32 sessionbus_main()
 {
         unsigned long mask = 1ul << (15 - 1) | 1ul << (2 - 1) | 1ul << (1 - 1);
         const char *claims[8];

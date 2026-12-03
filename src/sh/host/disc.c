@@ -251,7 +251,7 @@ static long disc_fill(address_any context, short address_to into, long frames)
         return written;
 }
 
-static b32 audio_play_stream(const char address_to name, long rate, long (*fill)(address_any context, short address_to into, long frames), address_any context); // audio/service.c
+b32 audio_play_stream(const char address_to name, long rate, long (*fill)(address_any context, short address_to into, long frames), address_any context); // audio/service.c
 
 // Whether pid is a player's: its command line is moonwater's (any path to it) and its words are disc play.
 static b32 disc_player(positive pid)

@@ -924,19 +924,71 @@ SHELL_OPTIMIZE_OS_PUSH
 #include "../canvas/screen.c"
 SHELL_OPTIMIZE_OS_POP
 #ifndef SHELL_UTILITY_PROGRAM
+#ifdef SHELL_MULTI_TU
+#define FONT_ABI_ONLY
+#include "../canvas/font.c"
+#undef FONT_ABI_ONLY
+#include "../audio/state.c"
+#define CP_CELL 24
+#define CP_DYN_CELL 32
+#define CP_DYN_RADIUS 8
+#define CP_DYN_TEXT_W 4
+#define CP_DYN_TEXT_H 12
+#define CP_DYN_TEXT_R 2
+#define CP_ARROW 0
+#define CP_TEXT 5
+struct compositor_pointer
+{
+        int dyn;
+        unsigned int shape;
+        int scale;
+        int hw, hh, c;
+        int ux, uy, grow;
+        int lens;
+        int span, hot_x, hot_y;
+        unsigned long picture;
+        int ring;
+};
+extern b32 compositor_main();
+extern b32 surface_main();
+extern long compositor_call(positive number, positive a, positive b, positive c, positive d, positive e, positive f);
+extern int compositor_uevents_open(void);
+extern bipolar compositor_number(string_address text, b32 hex);
+extern positive compositor_map_file(string_address path, positive address_to size);
+extern void compositor_fallbacks(font_engine address_to engine);
+extern int compositor_px1(int percent);
+extern int compositor_pointer_span(const struct compositor_pointer *p, int *hot_x, int *hot_y);
+extern void compositor_pointer_row(const struct compositor_pointer *p, int row, int span, int hot_x, int hot_y, unsigned char *fill, unsigned char *edge);
+extern void compositor_kmsg(string_address text, positive value, string_address tail);
+extern void compositor_volume_write(const char *path, const char *text);
+extern const char *compositor_settings_root;
+extern int compositor_row_write(const char *path, const char *word);
+#else
 SHELL_OPTIMIZE_OS_PUSH
 #include "../canvas/font.c"
 SHELL_OPTIMIZE_OS_POP
 SHELL_OPTIMIZE_OS_PUSH
 #include "../canvas/compositor.c"
 SHELL_OPTIMIZE_OS_POP
+#endif
 // The sound server: a process of its own, and plain C that is mostly loops over floats, which the size optimisation above would not vectorise.
 #define AUDIO_BOARD 1 // the board (window.c) is in this program: the audio service writes its sound card
+#ifdef SHELL_MULTI_TU
+#include "../audio/control.c"
+#define AUDIO_SOCKET "/run/moonwater/pulse/native"
+b32 audio_stream_open(struct ctl *c, const char *name, const char *role, long rate, unsigned long *channel, unsigned long *missing);
+b32 audio_main();
+#else
 #include "../audio/service.c"
+#endif
 // The audio modem: its codec and, after it, the send of a file over the sound card, which uses the sound server's client above.
 #include "../waterlink/modem.c"
 // The session bus: a process of its own too, which the programs of a bowl find at /run/moonwater/bus (src/dbus).
+#ifdef SHELL_MULTI_TU
+b32 sessionbus_main();
+#else
 #include "../dbus/service.c"
+#endif
 // The kit's switches (ui/ui.c's first part): the gate below reads them. The compositor took them already.
 #define UI_SHARED_ONLY
 #include "../canvas/ui/ui.c"
@@ -996,10 +1048,12 @@ SHELL_OPTIMIZE_OS_PUSH
 #include "../canvas/ui/installer.c"
 SHELL_OPTIMIZE_OS_POP
 #endif
+#ifndef SHELL_MULTI_TU
 SHELL_OPTIMIZE_OS_PUSH
 #include "../canvas/ui/taskbar.c"
 #include "../canvas/ui/icons.c" // the desktop's icons: its folder's entries under every window, which the compositor calls
 SHELL_OPTIMIZE_OS_POP
+#endif
 #endif
 SHELL_OPTIMIZE_OS_PUSH
 #include "edit.c"

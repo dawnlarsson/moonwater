@@ -3320,6 +3320,172 @@ static b32 build_spark(string_address source, string_address output,
                                              "spark: the coverage hook did not build\n");
         }
 
+        /*
+                Multi-TU parallel spark compilation: when <source>.tus exists beside <source>.c,
+                each non-empty, non-comment line names a translation unit to compile concurrently
+                with -c -DSHELL_MULTI_TU -ffunction-sections -fdata-sections (dropping -fwhole-program,
+                -fipa-pta, and linker-only flags), and all resulting .o files are linked in one step into image.elf.
+        */
+        {
+                string_address tus_path = build_join(source, ".tus", null);
+
+                if (build_is_type(tus_path, S_IFREG))
+                {
+                        bipolar fd = system_open_at(AT_FDCWD, tus_path, O_RDONLY | O_CLOEXEC);
+
+                        if (fd >= 0)
+                        {
+                                bipolar got = system_read_retry((positive)fd, build_file_one, BUILD_FILE_ROOM - 1);
+                                system_close(fd);
+
+                                if (got > 0)
+                                {
+                                        string_address tu_srcs[32];
+                                        string_address tu_objs[32];
+                                        bipolar tu_pids[32];
+                                        positive tu_count = 0;
+                                        build_lines walk;
+
+                                        build_file_one[got] = 0;
+                                        build_lines_open(address_of walk, (string_address)build_file_one);
+
+                                        while (build_lines_next(address_of walk) && tu_count < 32)
+                                        {
+                                                positive len = walk.length;
+                                                string_address p = walk.line;
+
+                                                while (len > 0 && (p[len - 1] == '\r' || p[len - 1] == ' ' || p[len - 1] == '\t'))
+                                                        len--;
+                                                p[len] = 0;
+                                                while (*p == ' ' || *p == '\t')
+                                                        p++;
+                                                if (!*p || *p == '#')
+                                                        continue;
+                                                tu_srcs[tu_count] = build_join(p, null);
+                                                {
+                                                        string_address base = string_last_of(p, '/');
+                                                        string_address stem = base ? base + 1 : p;
+
+                                                        tu_objs[tu_count] = build_join(work, "/", stem, ".o", null);
+                                                }
+                                                tu_count++;
+                                        }
+
+                                        if (tu_count > 0)
+                                        {
+                                                string_address pieces[BUILD_ARGUMENT_ROOM];
+                                                positive found = build_split(build_key("program_flags"),
+                                                                             (string_address address_to)pieces,
+                                                                             BUILD_ARGUMENT_ROOM);
+                                                static const string_address strip_flags[] = {
+                                                    "-s", "-Wl,--strip-all", "-Wl,--strip-debug", "-Wl,-x", "-Wl,-s",
+                                                };
+                                                b32 any_failed = 0;
+
+                                                string_format(log, "  parallel multi-TU: %p units\n", tu_count);
+                                                log_flush();
+
+                                                for (positive t = 0; t < tu_count; t++)
+                                                {
+                                                        string_address cwords[BUILD_ARGUMENT_ROOM];
+                                                        positive cc = 0;
+                                                        build_command cmd = {.words = cwords};
+
+                                                        cwords[cc++] = compiler;
+                                                        cwords[cc++] = "-c";
+                                                        cwords[cc++] = tu_srcs[t];
+                                                        cwords[cc++] = "-o";
+                                                        cwords[cc++] = tu_objs[t];
+                                                        cwords[cc++] = "-DSHELL_MULTI_TU";
+                                                        cwords[cc++] = "-ffunction-sections";
+                                                        cwords[cc++] = "-fdata-sections";
+
+                                                        for (positive at = 0; at < found && cc + 12 < BUILD_ARGUMENT_ROOM; at++)
+                                                        {
+                                                                string_address f = pieces[at];
+
+                                                                if (word_is(f, "-flto") || word_is(f, "-fwhole-program") ||
+                                                                    word_is(f, "-fipa-pta") || word_is(f, "-static") ||
+                                                                    word_is(f, "-nostdlib") || word_is(f, "-nostartfiles") ||
+                                                                    string_has_prefix(f, "-Wl,") ||
+                                                                    string_table_lookup(f, strip_flags) < array_count(strip_flags))
+                                                                        continue;
+                                                                cwords[cc++] = f;
+                                                        }
+
+                                                        if (mode && word_is(mode, "debug"))
+                                                                cwords[cc++] = "-g";
+                                                        if (build_compiler_kind(compiler) == 'c')
+                                                                cwords[cc++] = "-fdefer-ts";
+                                                        if (hook)
+                                                        {
+                                                                cwords[cc++] = "-g";
+                                                                cwords[cc++] = "-fsanitize-coverage=trace-pc";
+                                                        }
+                                                        {
+                                                                string_address cfg = build_setting_get("spark_config");
+                                                                string_address knl = build_setting_get("spark_gpu_kernels");
+                                                                string_address i915 = build_setting_get("spark_gpu_i915_kernels");
+
+                                                                if (cfg && *cfg && cc + 1 < BUILD_ARGUMENT_ROOM)
+                                                                        cwords[cc++] = cfg;
+                                                                if (knl && *knl && cc + 1 < BUILD_ARGUMENT_ROOM)
+                                                                        cwords[cc++] = knl;
+                                                                if (i915 && *i915 && cc + 1 < BUILD_ARGUMENT_ROOM)
+                                                                        cwords[cc++] = i915;
+                                                        }
+                                                        if (!build_root())
+                                                                cc = build_add_split((string_address address_to)cwords, cc,
+                                                                                     BUILD_ARGUMENT_ROOM - 2,
+                                                                                     string_get_environment(environ, "SPARK_CPPFLAGS"));
+                                                        cwords[cc] = null;
+                                                        tu_pids[t] = build_start(address_of cmd);
+                                                }
+
+                                                for (positive t = 0; t < tu_count; t++)
+                                                        if (build_wait(tu_pids[t]))
+                                                                any_failed = 1;
+
+                                                if (any_failed)
+                                                        return string_report(log_error, 1, "spark: multi-TU compilation failed\n");
+
+                                                count = 0;
+                                                words[count++] = compiler;
+                                                for (positive t = 0; t < tu_count; t++)
+                                                        words[count++] = tu_objs[t];
+                                                if (hook)
+                                                        words[count++] = hook;
+                                                words[count++] = "-o";
+                                                words[count++] = elf;
+                                                for (positive at = 0; at < found && count + 12 < BUILD_ARGUMENT_ROOM; at++)
+                                                {
+                                                        string_address f = pieces[at];
+
+                                                        if (string_has_prefix(f, "-Wl,") &&
+                                                            string_table_lookup(f, strip_flags) >= array_count(strip_flags))
+                                                                words[count++] = f;
+                                                }
+                                                words[count++] = "-static";
+                                                words[count++] = "-no-pie";
+                                                words[count++] = "-nostdlib";
+                                                words[count++] = "-nostartfiles";
+                                                words[count++] = "-T";
+                                                words[count++] = script;
+                                                words[count++] = "-Wl,--gc-sections";
+                                                words[count++] = "-Wl,--build-id=none";
+                                                words[count++] = entry_flag;
+                                                words[count++] = "-Wl,--no-warn-rwx-segments";
+                                                words[count] = null;
+
+                                                if (build_run_words((string_address address_to)words))
+                                                        return string_report(log_error, 1, "spark: multi-TU link failed\n");
+                                                goto spark_linked;
+                                        }
+                                }
+                        }
+                }
+        }
+
         words[count++] = compiler;
         words[count++] = build_join(source, ".c", null);
         words[count++] = "-o";
@@ -3422,6 +3588,7 @@ static b32 build_spark(string_address source, string_address output,
         if (build_run_words((string_address address_to)words))
                 return string_report(log_error, 1, "spark: compilation failed\n");
 
+spark_linked:
         count = 0;
         words[count++] = objdump;
         words[count++] = "-h";

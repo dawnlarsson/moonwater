@@ -755,7 +755,7 @@ static bool file_mode_masked(string_address specification, positive current,
 
 // The kernel's own code, for the callers that report why a look failed; the
 // bool form below is what the tests of existence and kind read.
-static HOT bipolar file_look_code(bipolar directory, string_address path,
+HOT bipolar file_look_code(bipolar directory, string_address path,
                               positive flags, file_facts address_to out)
 {
         memory_fill(out, 0, sizeof(file_facts));
@@ -6127,7 +6127,7 @@ PURE string_address env_get(const_string name);
 string_address address_to shell_environment();
 bool shell_environment_is_initialized();
 
-static string_address address_to file_environment_all()
+string_address address_to file_environment_all()
 {
         string_address address_to shell;
 

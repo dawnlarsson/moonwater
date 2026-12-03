@@ -680,7 +680,7 @@ static void compositor_picture_draw(const struct compositor_target *t, int left,
         whole scale that is the cell's own side times the scale; at a scale between, the cells before the hot cell rounded down would
         start the square inside the first column, and the tip of a resize arrow there (CP_RESIZE_H's, CP_MOVE's) was left out.
 */
-static int compositor_pointer_span(const struct compositor_pointer *p, int *hot_x, int *hot_y)
+int compositor_pointer_span(const struct compositor_pointer *p, int *hot_x, int *hot_y)
 {
         const signed char *hot = compositor_cursor_hot[p->shape];
         int span;
@@ -785,7 +785,7 @@ static void compositor_pointer_rows(const struct compositor_pointer *p, int span
 }
 
 // One row of a picture, span bytes of each cover: the settings' try-out of the pointer makes its picture a row at a time.
-static void compositor_pointer_row(const struct compositor_pointer *p, int row, int span, int hot_x, int hot_y, unsigned char *fill, unsigned char *edge)
+void compositor_pointer_row(const struct compositor_pointer *p, int row, int span, int hot_x, int hot_y, unsigned char *fill, unsigned char *edge)
 {
         compositor_pointer_rows(p, span, hot_x, hot_y, row, 1, fill, edge, span);
 }

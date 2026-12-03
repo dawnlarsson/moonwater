@@ -5142,7 +5142,7 @@ static b32 link_public_verb(string_address word)
 //      made later in the one unit: the sound server's page, and the send
 //      (the send section of src/waterlink/modem.c, after the sound server's client).
 static b32 modem_send_file(string_address path);
-static int audio_test_page(struct audio_state *copy);
+int audio_test_page(struct audio_state *copy);
 static void link_modem_streams_say(void);
 
 /*

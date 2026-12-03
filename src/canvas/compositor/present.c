@@ -715,7 +715,7 @@ static void compositor_card_commit(void)
         on the primary plane, or the errno it was refused with), or no flip at all (composed in place: a window on the overlay, more than one screen, a turned
         screen, a card that copies its damage).
 */
-static void compositor_kmsg(string_address text, positive value, string_address tail);
+void compositor_kmsg(string_address text, positive value, string_address tail);
 static void compositor_card_said(void)
 {
         static int said;
@@ -1004,7 +1004,7 @@ static struct compositor_wall_job
 static b64 compositor_wall_turn;       // the turn the wallpaper shown is at
 static positive compositor_wall_stepped; // the step of the real clock it was made for
 
-static void compositor_kmsg(string_address text, positive value, string_address tail);
+void compositor_kmsg(string_address text, positive value, string_address tail);
 
 /*
         What became of the wallpaper, in the kernel's log (dmesg): "compositor: wallpaper moon 1920x1080 made in 850 ms" or

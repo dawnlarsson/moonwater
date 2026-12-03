@@ -274,7 +274,7 @@ struct compositor_xwm_bound { long at; unsigned int id; };
 #define COMPOSITOR_XWM_FRESH {.fd = -1, .peer_uid = -1, .poll_at = -1, .focus_row = -2, .client = -1, .client_pid = -1, .walk_all = 1, \
                               .sel = {{0, 0, 0, 0, 0, -1}, {0, 0, 0, 0, 0, -1}, {0, 0, 0, 0, 0, -1}}, \
                               .xdrag = {.proxy_row = -1}}
-static const struct compositor_xwm compositor_xwm_fresh = COMPOSITOR_XWM_FRESH;
+static const struct compositor_xwm COLD_RODATA compositor_xwm_fresh = COMPOSITOR_XWM_FRESH;
 static struct compositor_xwm compositor_xwm_slots[COMPOSITOR_XWM_SLOTS] = {[0 ... COMPOSITOR_XWM_SLOTS - 1] = COMPOSITOR_XWM_FRESH};
 static struct compositor_xwm *compositor_xwm_at = &compositor_xwm_slots[0];
 static struct compositor_xwm_steam compositor_xwm_steam;
@@ -1245,10 +1245,22 @@ static unsigned char xwm_slot_tag(const struct compositor_xwm *x)
 
 static void xwm_row_unbind(const struct compositor_xwm *x, struct compositor_xwm_window *w)
 {
-        if (w->row >= 0 && w->row < WINDOWS && xwm_row_map[w->row].slot_plus1 == xwm_slot_tag(x) &&
-            x->window && xwm_row_map[w->row].win == (int)(w - x->window))
-                xwm_row_map[w->row].slot_plus1 = 0;
+        int old = w->row;
+        unsigned char tag = xwm_slot_tag(x);
+
         w->row = -1, w->tabless = 0;
+        if (old >= 0 && old < WINDOWS && xwm_row_map[old].slot_plus1 == tag &&
+            x->window && xwm_row_map[old].win == (int)(w - x->window))
+        {
+                xwm_row_map[old].slot_plus1 = 0;
+                for (long k = 0; k < x->window_table.count; k++)
+                        if (x->window[k].id && x->window[k].row == old)
+                        {
+                                xwm_row_map[old].slot_plus1 = tag, xwm_row_map[old].win = (int)k;
+                                if (!compositor_xwm_is_popup(&x->window[k]))
+                                        break;
+                        }
+        }
 }
 
 static void xwm_row_bind(const struct compositor_xwm *x, struct compositor_xwm_window *w, int row)
@@ -4339,14 +4351,7 @@ static struct compositor_xwm *compositor_xwm_slot_of_row(long row)
         struct compositor_xwm *sx = 0;
         if (row < 0 || row >= COMPOSITOR_ROWS)
                 return 0;
-        if (xwm_row_lookup(0, (int)row, &sx))
-                return sx;
-        for (int at = 0; at < COMPOSITOR_XWM_SLOTS; at++)
-                if (compositor_xwm_slots[at].fd >= 0)
-                        for (long w = 0; w < compositor_xwm_slots[at].window_table.count; w++)
-                                if (compositor_xwm_slots[at].window[w].id && compositor_xwm_slots[at].window[w].row == (int)row)
-                                        return &compositor_xwm_slots[at];
-        return 0;
+        return xwm_row_lookup(0, (int)row, &sx) ? sx : 0;
 }
 
 static struct compositor_xwm *compositor_xwm_first_ready(void)

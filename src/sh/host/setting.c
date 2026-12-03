@@ -481,7 +481,7 @@ static b32 locale_canvas_arrange(string_address address_to arguments, positive c
 #define LOCALE_WALLPAPER_USAGE "canvas wallpaper is bare, edit [on|off], scene N CHOICE [SCREEN], picture FILE, choose [TITLE], forget NAME, curated [fetch|get HEX], sharpen [PERCENT|default] or enhance [off|PERCENT]\n"
 
 #ifndef SHELL_UTILITY_PROGRAM
-static unsigned int ui_image_kind(const p8 address_to file, positive size);
+extern unsigned int ui_image_kind(const p8 address_to file, positive size);
 static unsigned int address_to ui_image_decode_at(const p8 address_to file, positive size, int address_to width_out, int address_to height_out,
                                                   unsigned int most, unsigned int want_w, unsigned int want_h);
 #endif
@@ -2225,7 +2225,7 @@ static b32 locale_audio_status(string_address address_to arguments)
         return 0;
 }
 
-static b32 audio_test_run(void);
+b32 audio_test_run(void);
 
 static b32 host_audio(string_address address_to arguments, positive count)
 {

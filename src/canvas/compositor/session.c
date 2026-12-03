@@ -62,7 +62,7 @@ static b32 compositor_slept(positive gap, positive *seen)
 }
 
 // A line in the machine's log: the compositor's own output goes where its parent put it.
-static void compositor_kmsg(string_address text, positive value, string_address tail)
+void compositor_kmsg(string_address text, positive value, string_address tail)
 {
         p8 line[160];
         positive length = 0;

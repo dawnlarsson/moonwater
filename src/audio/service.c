@@ -3476,7 +3476,7 @@ static void audio_graph_read(int first)
         exit is 0 when a tone was sent and played out, and 1 when it could not be: the verdict is for the person, and says
         what to look at.
 */
-static int audio_test_page(struct audio_state *copy)
+int audio_test_page(struct audio_state *copy)
 {
         static unsigned char raw[AUDIO_STATE_BYTES];
         //      The server sets its page's path when it starts; a program that only reads the page (the link asks whether the
@@ -3517,7 +3517,7 @@ static int audio_test_page(struct audio_state *copy)
         and says so in words. The tone plays at 48000 Hz; the modem (src/waterlink/modem.c) plays at MODEM_RATE, its symbols being
         timed for that rate, so a stream at any other would play them out of time.
 */
-static b32 audio_stream_open(struct ctl *c, const char *name, const char *role, long rate, unsigned long *channel, unsigned long *missing)
+b32 audio_stream_open(struct ctl *c, const char *name, const char *role, long rate, unsigned long *channel, unsigned long *missing)
 {
         struct wire_w w;
         struct wire_r r;
@@ -3750,7 +3750,7 @@ static b32 audio_stream_command(struct ctl *c, unsigned long command, unsigned l
         }
 }
 
-static b32 audio_play_stream(const char *name, long rate, long (*fill)(void *context, short *into, long frames), void *context)
+b32 audio_play_stream(const char *name, long rate, long (*fill)(void *context, short *into, long frames), void *context)
 {
         static struct ctl c;
         static unsigned char frame[20 + 65536];
@@ -3812,7 +3812,7 @@ static b32 audio_play_stream(const char *name, long rate, long (*fill)(void *con
 }
 
 // `moonwater audio test`: the tone, to the server at its own socket and page.
-static b32 audio_test_run(void)
+b32 audio_test_run(void)
 {
         audio_service.socket_path = AUDIO_SOCKET;
         audio_service.page_path = AUDIO_STATE_PATH;
@@ -4073,7 +4073,7 @@ static void audio_resume_said(void)
         }
 }
 
-static b32 audio_main()
+b32 audio_main()
 {
         positive rate = 48000;
         int running = 1;

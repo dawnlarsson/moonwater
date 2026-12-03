@@ -1,0 +1,7 @@
+# Parallel translation units for fs/shell (compiled concurrently by build_spark)
+programs/tu_lib.c
+programs/tu_ui_asm.c
+programs/tu_audio.c
+programs/tu_dbus.c
+programs/tu_compositor.c
+programs/shell.c
