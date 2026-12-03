@@ -6402,7 +6402,8 @@ static struct ui_kit
         b32 ringed;                        // the focus ring was shown at the loop's last pass (ui_kit_ringed): a change of it, or of the desktop's hand, is a picture due
         b64 test_clock;                    // a check's clock, ns (0: the monotonic clock): the kit reads it for every time, so a row needs no real one
         b64 stamp;                         // the device's stamp of the event being handled (window_event.when), or 0: a hand reads its time from it (ui_press_now)
-} ui_kit = {.caret_speed = UI_CARET_NORMAL, .caret_thick = UI_CARET_MID};
+        unsigned int border_grip;          // resize border width from Settings (SETTING_BORDER_GRIP_PATH, 2..16 dp, default 6)
+} ui_kit = {.caret_speed = UI_CARET_NORMAL, .caret_thick = UI_CARET_MID, .border_grip = 6};
 
 static positive ui_kit_time(void)
 {
@@ -6443,6 +6444,7 @@ static fn ui_kit_input_take(const struct windows address_to table)
         if (table->hold_ms >= UI_HOLD_LEAST && table->hold_ms <= UI_HOLD_MOST)
                 ui_hold_ns = (b64)table->hold_ms * UI_MS;
         ui_kit.wheel_lines = table->wheel_lines >= 1 && table->wheel_lines <= 10 ? table->wheel_lines : 0;
+        ui_kit.border_grip = table->border_grip >= 2 && table->border_grip <= 16 ? table->border_grip : 6;
 }
 
 // Whether a press of an event drags what it is on as a finger's does (ui_press_down):
@@ -32314,10 +32316,16 @@ static fn ui_dock_ws_move_tab(struct ui_dock_ws address_to ws, int src_node, int
         ws->active_leaf = new_leaf;
 }
 
+static int ui_dock_ws_gutter(const struct ui address_to ui)
+{
+        int dp = ui_kit.border_grip >= 2 && ui_kit.border_grip <= 16 ? (int)ui_kit.border_grip : 6;
+        return ui_dev(ui, dp);
+}
+
 static fn ui_dock_ws_draw(struct ui address_to ui, struct ui_dock_ws address_to ws, int ax, int ay, int aw, int ah,
                           const struct ui_dock_ws_ops address_to ops)
 {
-        int tab_h = ui_dev(ui, 32), tab_w = ui_dev(ui, 168), gutter = ui_dev(ui, 4);
+        int tab_h = ui_dev(ui, 32), tab_w = ui_dev(ui, 168), gutter = ui_dock_ws_gutter(ui);
         unsigned int bar_bg = ui_role(UI_SURFACE_CONTAINER) | 0xff000000u;
         unsigned int surf = ui_role(UI_SURFACE) | 0xff000000u;
         unsigned int ink = ui_role(UI_ON_SURFACE) | 0xff000000u;
@@ -32448,7 +32456,7 @@ static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_t
 {
         if (ops->tab_count <= 0 || ws->root < 0)
                 return false;
-        int tab_h = ui_dev(ui, 32), tab_w = ui_dev(ui, 168), gutter = ui_dev(ui, 4);
+        int tab_h = ui_dev(ui, 32), tab_w = ui_dev(ui, 168), gutter = ui_dock_ws_gutter(ui);
         ui_dock_layout(ws->nodes, (ui_u32)ws->root, aw, ah, gutter, ws->rects);
 
         if (event->type == WINDOW_EVENT_MOTION)

@@ -879,9 +879,9 @@ static void compositor_hand_set(const char *click, const char *hold, const char 
         compositor_setting_kept(SETTING_BORDER_GRIP_PATH, grip, &value);
         compositor.grip = value >= 2 && value <= 16 ? (int)value : COMPOSITOR_GRIP;
         ui_click_ns = (b64)click_ms * UI_MS, ui_hold_ns = (b64)hold_ms * UI_MS;
-        if (!table || (table->click_ms == click_ms && table->hold_ms == hold_ms && table->wheel_lines == lines))
+        if (!table || (table->click_ms == click_ms && table->hold_ms == hold_ms && table->wheel_lines == lines && table->border_grip == (unsigned int)compositor.grip))
                 return;
-        table->click_ms = click_ms, table->hold_ms = hold_ms, table->wheel_lines = lines;
+        table->click_ms = click_ms, table->hold_ms = hold_ms, table->wheel_lines = lines, table->border_grip = (unsigned int)compositor.grip;
         __atomic_add_fetch(&table->themed, 1, __ATOMIC_RELEASE);
         compositor_wake_all();
 }
