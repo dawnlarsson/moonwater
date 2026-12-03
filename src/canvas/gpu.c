@@ -1,6 +1,8 @@
 #ifndef MOONWATER_GPU_C
 #define MOONWATER_GPU_C
 // Canvas on the GPU: AMD compute, raw. One buffer holds the packets, the arguments, the kernel and the pixels.
+#include "canvas_hot2.asm.c"
+#include "canvas_hot.asm.c"
 
 #define GPU_IO(dir, n, size) ((dir) << 30 | (size) << 16 | 0x6400u | (0x40 + (n)))
 #define GPU_PKT(op, n) (0xc0000002u | (op) << 8 | (n) << 16) // type 3, for the compute shader type
@@ -4438,10 +4440,12 @@ static void gpu_import_handed(positive va)
         unsigned int i = hint;
 
         if (!(i < gpu.imports && va - gpu.imported_va[i] < gpu.imported_bytes[i]))
-                for (i = 0; i < gpu.imports && va - gpu.imported_va[i] >= gpu.imported_bytes[i]; i++)
-                        ;
-        if (i >= gpu.imports)
-                return;
+        {
+                long found = gpu_va_range_find((const unsigned long *)gpu.imported_va, (const unsigned long *)gpu.imported_bytes, gpu.imports, va);
+                if (found < 0)
+                        return;
+                i = (unsigned int)found;
+        }
         gpu.imported_handed[i] = 1, gpu.imported_used[i] = gpu_tick, hint = i;
 }
 
@@ -4644,24 +4648,7 @@ static positive gpu_go(void)
         return sequence;
 }
 
-// ui_box_radii on a box record's rx and ry (words 6 and 7): where two corners come to more than a side, the one factor that fits them all.
-static inline void gpu_radii(unsigned int *restrict r)
-{
-        long long w = (int)r[3] - (int)r[1], h = (int)r[4] - (int)r[2], f = 65536;
-
-        if (unlikely(w <= 0 || h <= 0))
-                return;
-        if ((int)r[6] > 0 && 2 * (long long)(int)r[6] > w)
-                f = (w << 16) / (2 * (long long)(int)r[6]);
-        if ((int)r[7] > 0 && 2 * (long long)(int)r[7] > h)
-        {
-                long long fy = (h << 16) / (2 * (long long)(int)r[7]);
-                if (fy < f)
-                        f = fy;
-        }
-        if (f < 65536)
-                r[6] = (unsigned int)(int)(((long long)(int)r[6] * f) >> 16), r[7] = (unsigned int)(int)(((long long)(int)r[7] * f) >> 16);
-}
+// ui_box_radii on a box record's rx and ry (words 6 and 7): implemented in canvas_hot2.asm.c (gpu_radii).
 
 // A scene: n ops of 8 words at ops_at, in order: {3 a text run (ui_scene_text's), or 0 fill or 1 tone over, x0, y0, x1, y1 in pixels, colour, 0, 0} or {2 box, x0, y0, x1, y1, colour, rx, ry} with
 // the box in 256ths as ui_kit_fill takes it (an anti-aliased rounded box). Only the damage rectangle dx0 dy0 dx1 dy1 is drawn by the kernel by hand
@@ -4674,31 +4661,7 @@ static inline void gpu_radii(unsigned int *restrict r)
         if (i + (unsigned int)m >= n) return -1; \
         x0 = x0 < (int)dx0 ? (int)dx0 : x0, y0 = y0 < (int)dy0 ? (int)dy0 : y0, x1 = x1 > (int)dx1 ? (int)dx1 : x1, y1 = y1 > (int)dy1 ? (int)dy1 : y1; \
         if (x0 < x1 && y0 < y1) { unsigned int tx0 = (unsigned int)x0 >> 6, ty0 = (unsigned int)y0 >> 6, tx1 = (unsigned int)(x1 - 1) >> 6, ty1 = (unsigned int)(y1 - 1) >> 6; body } i += m; }
-/*
-        The cells of the bins a record covers whole as the scene kernel draws it, by the kernel's own rule for a first record that holds its patch (gpu.asm's
-        .scene_first_rect and .scene_first_box): a fill (word 0 is 0: its colour is written over the pixel, whatever its alpha), a picture copied (4), or a box (word 0
-        is 2: no change of cover after it) of alpha 255 whose corners are in no row of the cell (its rows inside its vertical radius are not the cell's), with its
-        radii fitted (gpu_radii); each cell's part of the damage the lists are binned for (dx0 dy0 dx1 dy1) inside it. Every record of the cell's list before it
-        is then hidden by it: none of their pixels can show. cells: the first and last column and row of them; false for none.
-*/
-static inline b32 gpu_record_holds(const unsigned int *restrict r, unsigned int dx0, unsigned int dy0, unsigned int dx1, unsigned int dy1, unsigned int *restrict cells)
-{
-        long long x0, y0, x1, y1, ry = (int)r[7];
-
-        //      A copy of a picture with red and blue swapped (0x80) or sampled tiled/DCC (0x40, 0x20) covers its cells as a copy does.
-        if (r[0] == 0 || (r[0] & ~0xe0u) == 4)
-                x0 = (int)r[1], y0 = (int)r[2], x1 = (int)r[3], y1 = (int)r[4];
-        else if (r[0] == 2 && r[5] >> 24 == 255 && ry >= 0 && (int)r[6] >= 0)
-                x0 = ((long long)(int)r[1] + 255) >> 8, x1 = (long long)(int)r[3] >> 8, y0 = ((long long)(int)r[2] + ry + 255) >> 8, y1 = ((long long)(int)r[4] - ry) >> 8;
-        else
-                return false;
-        x0 = x0 <= (long long)dx0 ? (long long)dx0 : (x0 + 63) & ~63ll, y0 = y0 <= (long long)dy0 ? (long long)dy0 : (y0 + 63) & ~63ll;
-        x1 = x1 >= (long long)dx1 ? (long long)dx1 : x1 & ~63ll, y1 = y1 >= (long long)dy1 ? (long long)dy1 : y1 & ~63ll;
-        if (x0 >= x1 || y0 >= y1)
-                return false;
-        cells[0] = (unsigned int)(x0 >> 6), cells[1] = (unsigned int)(y0 >> 6), cells[2] = (unsigned int)((x1 - 1) >> 6), cells[3] = (unsigned int)((y1 - 1) >> 6);
-        return true;
-}
+// gpu_record_holds: implemented in canvas_hot2.asm.c.
 
 // The scene's job built: its records binned into the bins at bins_at (room bytes there for the table and the lists), and the arguments of the slot the job is
 // built in (gpu_slot) written. 1 built; 0 nothing to draw (the damage is empty); -1 refused (a record that runs past the scene, a scene the kernels by hand do not

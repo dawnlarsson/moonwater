@@ -70,6 +70,7 @@ static struct
         unsigned char *barred, *cursor_asked, *row_blend, *wc_reads, *wc_copy;
         struct compositor_wl_client *client;
         long slots, polled, transfers, dmabuf_table_size, dmabuf_entry_count, zero_row, map_live, map_hint, drag_reading;
+        volatile unsigned int bad_maps;
         struct wayland_table fd_table, pid_table, barred_table, client_table, transfer_table, map_table, map_index;
         unsigned long frames, keymap_size[16], screens_told, tiled_rects, tiled_refused[8], presents, render;
         struct { unsigned char open, touched, full, which, last; int x1, y1, x2, y2; } *laying;
@@ -340,6 +341,8 @@ static void compositor_wl_map_forget(unsigned long at)
         if (slot < 0)
                 return;
         canvas_htab_del(&compositor_wl.map_index, &compositor_wl.map_table, hole, 1);
+        if (compositor_wl.map[slot].bad)
+                __atomic_fetch_sub(&compositor_wl.bad_maps, 1u, __ATOMIC_RELAXED);
         compositor_wl.map[slot].at = 0;
         compositor_wl.map[slot].size = 0;
         compositor_wl.map[slot].bad = 0;
@@ -551,7 +554,11 @@ static void compositor_wl_bus(int number, void *info, void *context)
                                 got = compositor_call(syscall(mmap), where & ~4095ul, 4096, 1, 0x4032, (positive)-1, 0);
                         if (got < 0 && got > -4096)
                                 break;
-                        compositor_wl.map[slot].bad = 1;
+                        if (!compositor_wl.map[slot].bad)
+                        {
+                                compositor_wl.map[slot].bad = 1;
+                                __atomic_fetch_add(&compositor_wl.bad_maps, 1u, __ATOMIC_RELAXED);
+                        }
                         return;
                 }
         system_signal_install((b32)number, 0, 0, 0, null);
@@ -560,6 +567,8 @@ static void compositor_wl_bus(int number, void *info, void *context)
 /* Whether the pool the pixels are in was cut. */
 static int compositor_wl_cut(const void *pixels)
 {
+        if (!__atomic_load_n(&compositor_wl.bad_maps, __ATOMIC_RELAXED))
+                return 0;
         unsigned long at = (unsigned long)pixels;
         long hint = compositor_wl.map_hint;
 
@@ -1170,6 +1179,13 @@ static unsigned int *compositor_wl_gathered_room(struct compositor_wl_gathered *
 HOT static void compositor_wl_gather_run(const struct compositor_wl_layer *restrict l, long y, long x, unsigned long n, unsigned int *restrict run)
 {
         const unsigned int *line = l->pixels + compositor_wl_gather_line(l, y);
+        if (!l->transform && !l->y_invert && !l->sx && !(l->sw & 255) && l->ox + x >= 0 && l->sw >= 0 && l->tw > 0 && l->source_w > 0 && n <= 1024)
+        {
+                unsigned int cols[1024];
+                wl_gather_lut_u32(cols, l->ox + x, l->sw >> 8, l->tw, l->source_w - 1, (long)n);
+                wl_gather_row_u32(run, line, cols, (long)n);
+                return;
+        }
         for (unsigned long at = 0; at < n; at++)
                 run[at] = line[compositor_wl_gather_column(l, x + (long)at)];
 }
@@ -1226,8 +1242,11 @@ static void wl_ext_gathers_fill(void)
                         if (!compositor_wl_gathered_room(g, bytes))
                                 continue;
                         cols = g->memory + pixels, lines = cols + l->width;
-                        for (long x = 0; x < l->width; x++)
-                                cols[x] = compositor_wl_gather_column(l, x);
+                        if (!l->transform && !l->y_invert && !l->sx && !(l->sw & 255) && l->ox >= 0 && l->sw >= 0 && l->tw > 0 && l->source_w > 0)
+                                wl_gather_lut_u32(cols, l->ox, l->sw >> 8, l->tw, l->source_w - 1, l->width);
+                        else
+                                for (long x = 0; x < l->width; x++)
+                                        cols[x] = compositor_wl_gather_column(l, x);
                         for (long y = 0; y < l->height; y++)
                                 lines[y] = compositor_wl_gather_line(l, y);
                         g->va = 0;
@@ -2842,8 +2861,11 @@ static int compositor_wl_card_gather(int row, const struct wayland_picture *pict
         if (!compositor_wl_gathered_room(&compositor_wl_tables, aside + (swap ? 4 * (((positive)l.width + 3) & ~3ull) * (positive)l.height : 0)))
                 return 0;
         cols = compositor_wl_tables.memory, lines = cols + l.width;
-        for (long x = 0; x < l.width; x++)
-                cols[x] = compositor_wl_gather_column(&l, x);
+        if (!l.transform && !l.y_invert && !l.sx && !(l.sw & 255) && l.ox >= 0 && l.sw >= 0 && l.tw > 0 && l.source_w > 0)
+                wl_gather_lut_u32(cols, l.ox, l.sw >> 8, l.tw, l.source_w - 1, l.width);
+        else
+                for (long x = 0; x < l.width; x++)
+                        cols[x] = compositor_wl_gather_column(&l, x);
         for (long y = 0; y < l.height; y++)
                 lines[y] = compositor_wl_gather_line(&l, y);
         if (!(tables = wl_gpu_va_written(compositor_wl_tables.memory, compositor_wl_tables.bytes)) ||
@@ -6349,8 +6371,8 @@ static void compositor_wl_wake(void)
                         compositor_motion();
                 }
         }
-        for (int row = 0; row < (int)compositor_rows_in_use; row++)
-                if (rows_has(&compositor.woken, row) && wayland_row_owner(row) >= 0)
+        for (int row = rows_next(&compositor.woken, 0); row >= 0; row = rows_next(&compositor.woken, row + 1))
+                if (wayland_row_owner(row) >= 0)
                 {
                         wayland_row_wake(row);
                         rows_del(&compositor.woken, row);
@@ -6380,8 +6402,8 @@ static void compositor_wl_wake_input(void)
                 compositor_wl_wake();
                 return;
         }
-        for (int row = 0; row < (int)compositor_rows_in_use; row++)
-                if (rows_has(&compositor.woken, row) && wayland_row_owner(row) >= 0)
+        for (int row = rows_next(&compositor.woken, 0); row >= 0; row = rows_next(&compositor.woken, row + 1))
+                if (wayland_row_owner(row) >= 0)
                 {
                         compositor_wl_drain(row);
                         wayland_row_wake(row);

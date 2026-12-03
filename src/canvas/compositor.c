@@ -227,6 +227,8 @@ static positive compositor_epoll_close(long fd)
 #include "../audio/state.c"
 #include "../audio/control.c"
 #include "jingle.c"
+#include "canvas_hot2.asm.c"
+#include "canvas_hot.asm.c"
 #if !defined(SHELL_NO_GPU) && !defined(MOONWATER_BUILD_TOOL)
 #include "gpu.c"
 #else
@@ -417,10 +419,12 @@ struct compositor_swipe
 struct compositor_chip
 {
         int kind, row, rel_x, rel_y, w, h, cells, slide, drawn[5];
-        unsigned int alpha;
+        unsigned int alpha, drag_tag;
         positive shown, hold, fade;
         unsigned char *cover;
         unsigned int *scratch;
+        unsigned int *pixels;
+        unsigned long pixels_bytes, pitch;
 };
 
 /* Dynamic row high-water and row bitset (WINDOWS rows + 1 misc slot). */
@@ -927,7 +931,7 @@ static const char *compositor_output_name(int index)
 {
         return compositor.outputs && index >= 0 && (unsigned int)index < compositor.outputs ? compositor.output[index].name : "";
 }
-static long compositor_call(positive number, positive a, positive b, positive c, positive d, positive e, positive f)
+long compositor_call(positive number, positive a, positive b, positive c, positive d, positive e, positive f)
 {
         return (long)system_call_6(number, a, b, c, d, e, f);
 }
@@ -1248,7 +1252,7 @@ static void compositor_space_retake(void)
 }
 
 #define COMPOSITOR_UEVENT 15
-static int compositor_uevents_open(void)
+int compositor_uevents_open(void)
 {
         bipolar handle = socket_new(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, COMPOSITOR_UEVENT);
         socket_address_netlink self = {.family = AF_NETLINK, .groups = 1};
@@ -1409,7 +1413,7 @@ static b32 compositor_flag_exists(string_address path)
 }
 static b32 compositor_option(string_address argument, char letter) { return argument[0] == '-' && argument[1] == letter && !argument[2]; }
 
-static bipolar compositor_number(string_address text, b32 hex)
+bipolar compositor_number(string_address text, b32 hex)
 {
         bipolar value = 0, sign = 1;
         if (*text == '-') sign = -1, text++;
@@ -1422,7 +1426,7 @@ static bipolar compositor_number(string_address text, b32 hex)
         return value * sign;
 }
 
-static positive compositor_map_file(string_address path, positive address_to size)
+positive compositor_map_file(string_address path, positive address_to size)
 {
         bipolar h = system_open_at(AT_FDCWD, path, FILE_READ | O_CLOEXEC);
         long bytes, mapped;
@@ -1435,7 +1439,7 @@ static positive compositor_map_file(string_address path, positive address_to siz
         return (positive)mapped;
 }
 
-static void compositor_fallbacks(font_engine address_to engine)
+void compositor_fallbacks(font_engine address_to engine)
 {
         static const string_address paths[4] = {
                 "/usr/share/fonts/noto-sans-arabic/NotoSansArabic-Regular.ttf",
@@ -2198,7 +2202,7 @@ static void compositor_stats_log(void)
         log_flush();
 }
 
-static b32 compositor_main()
+b32 compositor_main()
 {
         b32 status;
         int running = 1, extra = -1, tablet = 0, up = -1, x, y, width, height;
@@ -2503,7 +2507,7 @@ static void surface_draw(const struct window_row *own, unsigned int which, unsig
         own->table->width[own->row] = width, own->table->height[own->row] = height, own->table->damage_width[own->row] = 0;
 }
 
-static b32 surface_main()
+b32 surface_main()
 {
         bipolar x = 0, y = 0, width = 320, height = 200, colour = 0x3366aa, seconds = -1, flood = 0, alpha = 0;
         b32 pointer = 0, never = 0, away = 0, sized = 0, focused = 0, glass = 0, placed = 0;

@@ -22,7 +22,7 @@
 */
 
 // A scale in percent as the whole device pixels of one logical pixel, never less than one.
-static int compositor_px1(int percent)
+int compositor_px1(int percent)
 {
         int px = (percent + 50) / 100;
 
@@ -384,7 +384,22 @@ static void compositor_blit_swapped(const struct compositor_target *t, const str
         if (!target_clip(t, frame->x, frame->y, frame->width, frame->height, &x1, &y1, &x2, &y2))
                 return;
         if (frame->blend == 1)
+        {
                 compositor_reading(t);
+                unsigned long n = (unsigned long)(x2 - x1);
+                for (int py = y1; py < y2; py++)
+                        canvas_swizzle_over_u32_row(t->pixels + (unsigned long)(py - t->oy) * t->pitch + (unsigned long)(x1 - t->ox),
+                                                    frame->pixels + (unsigned long)(py - frame->y) * frame->pitch + (unsigned long)(x1 - frame->x), n);
+                return;
+        }
+        if (!frame->blend && t->out)
+        {
+                unsigned long n = (unsigned long)(x2 - x1);
+                for (int py = y1; py < y2; py++)
+                        canvas_swizzle_copy_out_u32_row(t->pixels + (unsigned long)(py - t->oy) * t->pitch + (unsigned long)(x1 - t->ox),
+                                                        frame->pixels + (unsigned long)(py - frame->y) * frame->pitch + (unsigned long)(x1 - frame->x), n);
+                return;
+        }
         for (int py = y1; py < y2; py++)
                 for (int px = x1; px < x2; px += 1024)
                 {
@@ -1755,8 +1770,7 @@ static void compositor_gpu_rect(unsigned int kind, int x0, int y0, int x1, int y
                         unsigned int *tile = compositor_gpu_i915_solid_tile(slice_off, COMPOSITOR_I915_COVER, w, h, r, &cover_va, &hit);
 
                         for (int row = 0; tile && row < h && !hit; row++)
-                                for (int col = 0; col < w; col++)
-                                        tile[(unsigned long)row * tp + col] = (unsigned int)g->tables[slice_off + (unsigned int)(row * r + col)] * 0x01010101u;
+                                canvas_cover_broadcast_u32(tile + (unsigned long)row * tp, g->tables + slice_off + (unsigned int)(row * r), (unsigned long)w);
                         if (tile && g->count + 1 < g->room)
                         {
                                 op[0] = 0x20u, op[1] = (unsigned int)cx0, op[2] = (unsigned int)cy0, op[3] = (unsigned int)cx1, op[4] = (unsigned int)cy1;
@@ -1782,19 +1796,7 @@ static void compositor_gpu_rect(unsigned int kind, int x0, int y0, int x1, int y
                                 unsigned int opaque = 0xff000000u | (cr << 16) | (cg << 8) | cb;
 
                                 for (int row = 0; row < h && !hit; row++)
-                                {
-                                        const unsigned char *crow = cov + row * r;
-                                        unsigned int *drow = tile + (unsigned long)row * tp;
-
-                                        for (int col = 0; col < w; col++)
-                                        {
-                                                unsigned int a = crow[col];
-                                                drow[col] = a == 255u ? opaque
-                                                                      : a ? ((a << 24) | (compositor_gpu_mul255(cr, a) << 16) |
-                                                                             (compositor_gpu_mul255(cg, a) << 8) | compositor_gpu_mul255(cb, a))
-                                                                          : 0u;
-                                        }
-                                }
+                                        canvas_cover_tint_u32(tile + (unsigned long)row * tp, cov + row * r, (unsigned long)w, opaque);
                                 op[0] = 11u, op[1] = (unsigned int)cx0, op[2] = (unsigned int)cy0, op[3] = (unsigned int)cx1, op[4] = (unsigned int)cy1;
                                 op[5] = (unsigned int)tile_va, op[6] = (unsigned int)(tile_va >> 32), op[7] = tp;
                                 g->count++;
@@ -1815,8 +1817,7 @@ static void compositor_gpu_rect(unsigned int kind, int x0, int y0, int x1, int y
                         unsigned int *tile = compositor_gpu_i915_solid_tile(slice_off, COMPOSITOR_I915_COVER, w, h, r, &cover_va, &hit);
 
                         for (int row = 0; tile && row < h && !hit; row++)
-                                for (int col = 0; col < w; col++)
-                                        tile[(unsigned long)row * tp + col] = (unsigned int)g->tables[slice_off + (unsigned int)(row * r + col)] * 0x01010101u;
+                                canvas_cover_broadcast_u32(tile + (unsigned long)row * tp, g->tables + slice_off + (unsigned int)(row * r), (unsigned long)w);
                         if (tile && compositor_gpu_copied(frame))
                         {
                                 unsigned int *piece = compositor_gpu_i915_tile_alloc(tp, (unsigned long)h, &at);
@@ -3427,7 +3428,17 @@ static void canvas_ext_convert_row(unsigned int *dst, const unsigned int *src, l
                 memory_over_u32_rect(dst, (positive)count, src, (positive)count, (positive)count, 1);
                 return;
         }
-        if (fourcc == CANVAS_FOURCC_ABGR8888 || fourcc == CANVAS_FOURCC_ARGB2101010 || fourcc == CANVAS_FOURCC_ABGR2101010)
+        if (fourcc == CANVAS_FOURCC_ABGR8888)
+        {
+                canvas_swizzle_over_u32_row(dst, src, (unsigned long)count);
+                return;
+        }
+        if (fourcc == CANVAS_FOURCC_ABGR2101010)
+        {
+                canvas_pack_2101010_over_u32_row(dst, src, (unsigned long)count);
+                return;
+        }
+        if (fourcc == CANVAS_FOURCC_ARGB2101010)
         {
                 unsigned int chunk[1024];
 
@@ -3435,10 +3446,7 @@ static void canvas_ext_convert_row(unsigned int *dst, const unsigned int *src, l
                 {
                         long take = count - off < 1024 ? count - off : 1024;
 
-                        if (fourcc == CANVAS_FOURCC_ABGR8888)
-                                memory_swizzle_rb_u32(chunk, src + off, (positive)take, 0u);
-                        else
-                                memory_pack_2101010_u32(chunk, src + off, (positive)take, fourcc == CANVAS_FOURCC_ABGR2101010 ? 1u : 0u);
+                        memory_pack_2101010_u32(chunk, src + off, (positive)take, 0u);
                         memory_over_u32_rect(dst + off, (positive)take, chunk, (positive)take, (positive)take, 1);
                 }
                 return;
@@ -3818,8 +3826,7 @@ static int __attribute__((unused)) compositor_records_run(const unsigned int *op
                                                 else if (kind == 13)
                                                         canvas_mix_linear_row(into, ink, mask, (positive)n);
                                                 else
-                                                        for (int k = 0; k < n; k++)
-                                                                into[k] = compositor_over_weighted(into[k], ink[k], mask[k]);
+                                                        canvas_over_weighted_u32_row(into, ink, mask, (unsigned long)n);
                                         }
                         }
                         continue;
@@ -3846,7 +3853,22 @@ static int __attribute__((unused)) compositor_records_run(const unsigned int *op
                         if (!target_clip(t, x0, y0, w, h, &x2, &y2, &x3, &y3))
                                 continue;
                         if (kind == 11)
+                        {
                                 compositor_reading(t);
+                                unsigned long row_n = (unsigned long)(x3 - x2);
+                                for (int py = y2; py < y3; py++)
+                                        canvas_swizzle_over_u32_row(t->pixels + (unsigned long)(py - t->oy) * t->pitch + (unsigned long)(x2 - t->ox),
+                                                                    picture + (unsigned long)(py - y0) * op[7] + (unsigned long)(x2 - x0), row_n);
+                                continue;
+                        }
+                        if (t->out)
+                        {
+                                unsigned long row_n = (unsigned long)(x3 - x2);
+                                for (int py = y2; py < y3; py++)
+                                        canvas_swizzle_copy_out_u32_row(t->pixels + (unsigned long)(py - t->oy) * t->pitch + (unsigned long)(x2 - t->ox),
+                                                                        picture + (unsigned long)(py - y0) * op[7] + (unsigned long)(x2 - x0), row_n);
+                                continue;
+                        }
                         for (int py = y2; py < y3; py++)
                                 for (int px = x2; px < x3; px += 1024)
                                 {

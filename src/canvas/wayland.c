@@ -310,7 +310,7 @@ struct wayland_buffer
         unsigned char y_invert, rel_pending, explicit_sync;
         unsigned short rel_timeline;
         unsigned long long rel_point;
-        unsigned int id;
+        unsigned int id, pending_refs;
         long held, zombie;
 };
 
@@ -871,20 +871,12 @@ HOT static void wayland_send(struct wayland_client *restrict c, unsigned long ob
 static inline __attribute__((always_inline)) void wayland_emit(struct wayland_client *c, unsigned long object, long opcode,
                                                                const unsigned int *words, long count)
 {
-        unsigned char *at;
-
-        if (c->dead || !wayland_out_has(c))
+        if (c->dead || !wayland_pack_event(c->out, (unsigned long)c->out_room, (unsigned long *)&c->out_length,
+                                           (unsigned int)object, (unsigned int)opcode, words, count))
         {
                 wayland_send(c, object, opcode, words, count);
                 return;
         }
-        at = c->out + c->out_length;
-        wayland_put(at, object);
-        wayland_put(at + 4, (unsigned long)opcode | (unsigned long)(8 + 4 * count) << 16);
-#pragma GCC unroll 8
-        for (long word = 0; word < count; word++)
-                wayland_put(at + 8 + 4 * word, words[word]);
-        c->out_length += 8 + 4 * count;
         wayland_out_mark(c->slot);
 }
 
@@ -1636,19 +1628,7 @@ static struct wayland_rect wayland_rect_bounds(const struct wayland_rect *rects,
 
 static long wayland_rect_sub(struct wayland_rect b, struct wayland_rect sub, struct wayland_rect out[4])
 {
-        long bx2 = b.x + b.width, by2 = b.y + b.height, sx2 = sub.x + sub.width, sy2 = sub.y + sub.height, n = 0;
-
-        if (b.width <= 0 || b.height <= 0)
-                return 0;
-        if (sub.x >= bx2 || sx2 <= b.x || sub.y >= by2 || sy2 <= b.y)
-                return out[0] = b, 1;
-        long iy1 = wayland_max(b.y, sub.y), iy2 = wayland_min(by2, sy2);
-        struct wayland_rect p[4] = {{b.x, b.y, b.width, sub.y - b.y}, {b.x, sy2, b.width, by2 - sy2},
-                                    {b.x, iy1, sub.x - b.x, iy2 - iy1}, {sx2, iy1, bx2 - sx2, iy2 - iy1}};
-        for (long k = 0; k < 4; k++)
-                if (p[k].width > 0 && p[k].height > 0)
-                        out[n++] = p[k];
-        return n;
+        return wl_rect_sub(&b.x, &sub.x, &out[0].x);
 }
 
 static void wayland_window_rect(struct wayland_client *c, struct wayland_surface *root, long width, long height, long scale120,
@@ -2252,6 +2232,33 @@ static long wayland_viewport_error(const struct wayland_surf_state *st, const st
         return st->src_w > 0 && st->dst_w <= 0 && ((st->src_w & 255) || (st->src_h & 255)) ? WLN_wp_viewport_error_bad_size : 0;
 }
 
+static inline void wayland_buf_attach_set(struct wayland_client *c, unsigned int *slot, unsigned int id)
+{
+        if (*slot == id)
+                return;
+        if (*slot)
+        {
+                long old = wayland_find(c, *slot, WLI_wl_buffer);
+                if (old >= 0)
+                {
+                        long bi = c->objects[old].link;
+                        if (bi >= 0 && bi < c->tbl[WLT_BUFFER].count && c->buffers[bi].pending_refs)
+                                c->buffers[bi].pending_refs--;
+                }
+        }
+        *slot = id;
+        if (id)
+        {
+                long cur = wayland_find(c, id, WLI_wl_buffer);
+                if (cur >= 0)
+                {
+                        long bi = c->objects[cur].link;
+                        if (bi >= 0 && bi < c->tbl[WLT_BUFFER].count)
+                                c->buffers[bi].pending_refs++;
+                }
+        }
+}
+
 static void wayland_sub_apply(struct wayland_client *c, struct wayland_surface *s)
 {
         struct wayland_surface *root = wayland_root_of(c, s);
@@ -2264,7 +2271,7 @@ static void wayland_sub_apply(struct wayland_client *c, struct wayland_surface *
                         long old = wayland_find(c, s->cached.attached, WLI_wl_buffer);
                         if (old >= 0) wayland_release_buffer(c, old);
                 }
-                if (s->pending.attach_made) s->cached.attached = s->pending.attached;
+                if (s->pending.attach_made) wayland_buf_attach_set(c, &s->cached.attached, s->pending.attached);
                 if (root->row < 0)
                         wayland_callbacks_take(c, s), wayland_callbacks_done(c, s, wayland_now());
                 s->u.sub.dirty = 1;
@@ -2337,7 +2344,8 @@ static void wayland_sub_apply(struct wayland_client *c, struct wayland_surface *
         }
         else
                 s->u.sub.translucent = 0;
-        s->pending.attach_made = s->pending.attached = s->cached.attached = s->pending.damages = s->pending.damage_full = 0;
+        wayland_buf_attach_set(c, &s->pending.attached, 0), wayland_buf_attach_set(c, &s->cached.attached, 0);
+        s->pending.attach_made = s->pending.damages = s->pending.damage_full = 0;
         s->cur.transform = s->pending.transform, s->cur.alpha = s->pending.alpha, s->cur.async_hint = s->pending.async_hint;
         wayland_callbacks_take(c, s), wayland_feedback_take(c, s, 1);
 }
@@ -2365,7 +2373,8 @@ static int wayland_sub_commit(struct wayland_client *c, struct wayland_object *s
         {
                 long gone = s->pending.attach_made && s->pending.attached ? wayland_find(c, s->pending.attached, WLI_wl_buffer) : -1;
                 if (gone >= 0) wayland_release_buffer(c, gone);
-                s->pending.attach_made = s->pending.attached = s->pending.damages = 0;
+                wayland_buf_attach_set(c, &s->pending.attached, 0);
+                s->pending.attach_made = s->pending.damages = 0;
                 wayland_callbacks_take(c, s), wayland_feedback_take(c, s, 0), wayland_callbacks_done(c, s, wayland_now());
                 return WAYLAND_OK;
         }
@@ -2376,7 +2385,7 @@ static int wayland_sub_commit(struct wayland_client *c, struct wayland_object *s
                         long old = wayland_find(c, s->cached.attached, WLI_wl_buffer);
                         if (old >= 0) wayland_release_buffer(c, old);
                 }
-                if (s->pending.attach_made) s->cached.attached = s->pending.attached;
+                if (s->pending.attach_made) wayland_buf_attach_set(c, &s->cached.attached, s->pending.attached);
                 return s->u.sub.dirty = 1, WAYLAND_OK;
         }
         wayland_sub_apply(c, s), wayland_sub_apply_children(c, wayland_surface_index(c, s)), wayland_row_take(c, wayland_root_of(c, s));
@@ -3345,7 +3354,8 @@ static int wayland_commit(struct wayland_client *c, struct wayland_object *self,
         }
         else if (buffer < 0 && !initial && stood && s->row >= 0 && s->row < wayland.row_made && wayland.row[s->row].lifted)
                 wayland_sub_apply_children(c, wayland_surface_index(c, s)), wayland_lift_again(c, s); // its subsurfaces' state applied, as ever
-        s->pending.attach_made = s->pending.attached = s->pending.damages = s->pending.damage_full = 0;
+        wayland_buf_attach_set(c, &s->pending.attached, 0);
+        s->pending.attach_made = s->pending.damages = s->pending.damage_full = 0;
         if (s->cbq[WLCB_CALLBACK].count) wayland_callbacks_take(c, s);
         wayland_feedback_take(c, s, s->row >= 0);
         if (s->row < 0 && s->cbq[WLCB_READY].count) wayland_callbacks_done(c, s, wayland_now());
@@ -3362,11 +3372,12 @@ static int wayland_surface_request(struct wayland_client *c, struct wayland_obje
         {
         case WLQ_wl_surface_destroy:
                 while (s->cbq[WLCB_FEEDBACK].count) wayland_feedback_discard(c, wayland_cb_pop(c, &s->cbq[WLCB_FEEDBACK]));
+                wayland_buf_attach_set(c, &s->pending.attached, 0), wayland_buf_attach_set(c, &s->cached.attached, 0);
                 return wayland_presenting_drop(c, s), wayland_surface_drop(c, s), WAYLAND_OK;
         case WLQ_wl_surface_attach:
                 if (self->version >= 5 && (a[1].i || a[2].i))
                         return wayland_fail(c, self->id, WLN_wl_surface_error_invalid_offset, "attach with an offset");
-                s->pending.attached = a[0].slot >= 0 ? c->objects[a[0].slot].id : 0, s->pending.attach_made = 1;
+                wayland_buf_attach_set(c, &s->pending.attached, a[0].slot >= 0 ? c->objects[a[0].slot].id : 0), s->pending.attach_made = 1;
                 if (self->version < 5) s->pending.dx = a[1].i, s->pending.dy = a[2].i;
                 return WAYLAND_OK;
         case WLQ_wl_surface_damage:
@@ -3470,12 +3481,16 @@ static int wayland_buffer_request(struct wayland_client *c, struct wayland_objec
         struct wayland_buffer *b = &c->buffers[self->link];
 
         (void)op, (void)a;
-        for (long at = 0; at < c->tbl[WLT_SURFACE].count; at++)
+        if (b->pending_refs)
         {
-                struct wayland_surface *s = &c->surfaces[at];
-                if (!s->live) continue;
-                if (s->pending.attach_made && s->pending.attached == self->id) s->pending.attach_made = 0, s->pending.attached = 0;
-                if (s->cached.attached == self->id) s->cached.attached = 0;
+                for (long at = 0; at < c->tbl[WLT_SURFACE].count; at++)
+                {
+                        struct wayland_surface *s = &c->surfaces[at];
+                        if (!s->live) continue;
+                        if (s->pending.attach_made && s->pending.attached == self->id) s->pending.attach_made = 0, s->pending.attached = 0;
+                        if (s->cached.attached == self->id) s->cached.attached = 0;
+                }
+                b->pending_refs = 0;
         }
         if (b->held > 0)
                 return b->zombie = 1, WAYLAND_OK;
@@ -3932,11 +3947,7 @@ static int wayland_surface_hits(const struct wayland_surface *s, int is_root, lo
         if (!s->input_bounded)
                 return 1;
         long scale = s->scale120 > 0 ? s->scale120 : WAYLAND_UNIT, lx = wayland_units(px, scale), ly = wayland_units(py, scale);
-        for (long i = 0; i < s->input_count; i++)
-                if (lx >= s->input_rects[i].x && lx < s->input_rects[i].x + s->input_rects[i].width &&
-                    ly >= s->input_rects[i].y && ly < s->input_rects[i].y + s->input_rects[i].height)
-                        return 1;
-        return 0;
+        return wl_surface_hits_rects(&s->input_rects[0].x, s->input_count, lx, ly);
 }
 
 static struct wayland_surface *wayland_pick_node(struct wayland_client *c, struct wayland_surface *node, const struct wayland_surface *root,

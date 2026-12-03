@@ -677,6 +677,18 @@ static b32 compositor_gpu_spots(void)
                 cells = (unsigned long)c->w * (unsigned long)c->h;
 
                 compositor_chip_place(box);
+                if (c->kind == COMPOSITOR_CHIP_DRAG && c->pixels && c->pitch)
+                {
+                        struct compositor_frame f;
+                        memory_zero(&f, sizeof(f));
+                        f.x = box[0], f.y = box[1], f.width = c->w, f.height = c->h, f.pixels = c->pixels, f.pitch = c->pitch, f.blend = 1;
+                        if (g->count + 8 > g->room - 400)
+                                return g->why = COMPOSITOR_GPU_WHY_POOL, false;
+                        if (!compositor_gpu_picture(&f))
+                                return g->why = COMPOSITOR_GPU_WHY_PICTURE, false;
+                        compositor_gpu_rect(11, box[0], box[1], box[0] + c->w, box[1] + c->h, 0, &f, 0, 0);
+                }
+                else
                 for (int layer = 0; layer < layers; layer++)
                 {
                         const unsigned char *cover = c->cover + (unsigned long)layer * cells;
@@ -898,18 +910,8 @@ static enum compositor_gpu_why compositor_gpu_scale_frames(const struct composit
 
                         // The tables of the part made: the source's column of each column, then its row of each row (a column past the picture's
                         // width, in the pool's padding, reads the last).
-                        for (int x = rx1; x < rx2; x++)
-                        {
-                                positive from = (fx + (positive)x * step_x) >> 24;
-
-                                tables[x - rx1] = (unsigned int)((from < (positive)sw ? from : (positive)sw - 1) + lead);
-                        }
-                        for (int y = ry1; y < ry2; y++)
-                        {
-                                positive from = (fy + (positive)y * step_y) >> 24;
-
-                                tables[mw + (unsigned int)(y - ry1)] = (unsigned int)(from < (positive)sh ? from : (positive)sh - 1);
-                        }
+                        gpu_scale_lut_u32(tables, fx + (positive)rx1 * step_x, step_x, mw, (unsigned int)(sw - 1), (unsigned int)lead);
+                        gpu_scale_lut_u32(tables + mw, fy + (positive)ry1 * step_y, step_y, mh, (unsigned int)(sh - 1), 0u);
                         // A client's tiled or DCC picture is scaled in place with its descriptor (gpu_image_scaled, C2 op 8's scale bit), gated on
                         // gpu_scaled_ready: the processor cannot read a tiled picture either, so a card without it refuses the frame.
                         if (f->tiled_kind)

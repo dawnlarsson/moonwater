@@ -48,6 +48,11 @@
 #define AUDIO_FORMAT_U8 0
 #define AUDIO_FORMAT_ALAW 1
 #define AUDIO_FORMAT_ULAW 2
+#ifndef CANVAS_HOT_H
+#define CANVAS_HOT_ASM_NO_IMPL
+#include "../canvas/canvas_hot.asm.c"
+#undef CANVAS_HOT_ASM_NO_IMPL
+#endif
 #define AUDIO_FORMAT_S16LE 3
 #define AUDIO_FORMAT_S16BE 4
 #define AUDIO_FORMAT_F32LE 5
@@ -412,8 +417,7 @@ AUDIO_API long audio_encode(long format, unsigned char *dst, long frames, long c
 
                 if (channels == 1)
                 {
-                        for (long i = 0; i < take; i++)
-                                mean[i] = (l[i] + r[i]) * 0.5f;
+                        audio_mono_mix_f32(mean, l, r, (unsigned long)take);
                         l = r = mean;
                 }
                 if (channels == 2)
@@ -1125,38 +1129,7 @@ AUDIO_API long audio_voice_delay(const struct audio_voice *voice)
 */
 static inline __attribute__((always_inline)) void audio_gain_run(float *dst, const float *x, long n, float *now, float target, float slope, float *peak, int add)
 {
-        float g = *now, pk = *peak;
-        long i = 0, ramp = 0, steps = 0;
-
-        if (g != target)
-        {
-                float distance = target > g ? target - g : g - target;
-
-                steps = (long)(distance / slope);
-                if ((float)steps * slope < distance)
-                        steps++;
-                ramp = steps > n ? n : steps;
-                for (; i < ramp; i++)
-                {
-                        float y, a;
-
-                        // The last step of a ramp lands on the target itself, not on what the steps added up to.
-                        g = i + 1 == steps ? target : target > g ? (g + slope < target ? g + slope : target) : (g - slope > target ? g - slope : target);
-                        y = x[i] * g;
-                        a = y < 0 ? -y : y;
-                        pk = a > pk ? a : pk;
-                        dst[i] = add ? dst[i] + y : y;
-                }
-        }
-        // Held at its gain: a multiply and a sum rounded apart, and the greatest sample, in the library's loop.
-        if (i < n)
-        {
-                float held = add ? f32_scale_add_peak(dst + i, x + i, (unsigned long)(n - i), g) : f32_scale_peak(dst + i, x + i, (unsigned long)(n - i), g);
-
-                pk = held > pk ? held : pk;
-        }
-        *now = g;
-        *peak = pk;
+        audio_gain_ramp_f32(dst, x, n, now, target, slope, peak, add);
 }
 
 // The slope of a gain's ramp toward target from now.
