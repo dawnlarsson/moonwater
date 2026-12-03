@@ -50,16 +50,280 @@ static struct
         b32 leaving;
         string_address start_files[EDITOR_TABS];
         int start_count;
+        // Docking / multi-pane split tree (backed by pure-ASM ui_dock_* in ui.asm.c)
+        struct ui_dock_node dock[UI_DOCK_MAX_NODES];
+        ui_i32 dock_rects[UI_DOCK_MAX_NODES * 4];
+        int dock_root, dock_active_leaf;
+        int dock_split_drag;
+        int dock_drag_node, dock_drag_tab, dock_drag_x0, dock_drag_y0;
+        b32 dock_dragging, dock_tear_off;
+        int dock_drop_node, dock_drop_zone, dock_drop_idx;
+        unsigned char dock_tab_flags; // optional opt-out (UI_TAB_NO_REORDER / UI_TAB_NO_TEAR_OFF / UI_TAB_NO_DOCK); 0 = all enabled by default
+        // Blank welcome screen buttons ([0] = New File, [1] = Open File)
+        int blank_btn[2][4];
+        // Unsaved changes close warning dialog
+        struct {
+                int open;           // 0=closed, 1=close tab, 2=close window
+                int target_tab;
+                b32 check_always;
+                int box_save[4], box_discard[4], box_cancel[4], box_check[4];
+        } close_dlg;
+        b32 always_discard;
 } editor;
 
 static struct editor_tab address_to editor_now(void)
 {
-        return &editor.tabs[editor.tab];
+        return editor.count > 0 ? &editor.tabs[editor.tab >= 0 && editor.tab < editor.count ? editor.tab : 0] : null;
 }
 
 static fn editor_keys(void)
 {
-        ui_findbar_keys(&editor.find, &editor_now()->view, editor.focused);
+        if (editor.count > 0)
+                ui_findbar_keys(&editor.find, &editor_now()->view, editor.focused);
+        else
+                editor.find.field.focused = editor.focused && editor.find.mode != UI_FINDBAR_CLOSED;
+}
+
+/* ---- persistent "always discard" preference ---- */
+
+static fn editor_discard_pref_path(char out[EDITOR_PATH])
+{
+        const char address_to home = (const char address_to)getenv((string_address) "HOME");
+        if (home && home[0] == '/')
+                string_join((p8 *)out, EDITOR_PATH, (string_address)home, "/.editor_always_discard", "");
+        else
+                string_copy_bounded((p8 *)out, (string_address) "/root/.editor_always_discard", EDITOR_PATH);
+}
+
+static b32 editor_discard_pref_load(void)
+{
+        char path[EDITOR_PATH];
+        p8 buf[8];
+        editor_discard_pref_path(path);
+        bipolar fd = system_open_at(AT_FDCWD, (string_address)path, FILE_READ | O_CLOEXEC);
+        if (fd < 0)
+                return false;
+        bipolar got = system_call_3(syscall(read), (positive)fd, (positive)buf, sizeof(buf));
+        system_close(fd);
+        return got > 0 && buf[0] == '1';
+}
+
+static fn editor_discard_pref_save(void)
+{
+        char path[EDITOR_PATH];
+        editor_discard_pref_path(path);
+        bipolar fd = system_open_at_mode(AT_FDCWD, (string_address)path, FILE_WRITE | FILE_CREATE | FILE_TRUNCATE | O_CLOEXEC, 0600);
+        if (fd >= 0)
+        {
+                (void)system_call_3(syscall(write), (positive)fd, (positive) "1\n", 2);
+                system_close(fd);
+        }
+}
+
+/* ---- dock tree helpers (ui_dock_layout / ui_dock_hit / ui_dock_zone_of / ui_dock_resize) ---- */
+
+static fn editor_dock_init(void)
+{
+        for (int i = 0; i < UI_DOCK_MAX_NODES; i++)
+                editor.dock[i].kind = UI_DOCK_FREE;
+        editor.dock_root = -1, editor.dock_active_leaf = -1;
+        editor.dock_split_drag = -1, editor.dock_drag_node = -1, editor.dock_drag_tab = -1;
+        editor.dock_dragging = false, editor.dock_tear_off = false, editor.dock_drop_node = -1, editor.dock_drop_zone = -1, editor.dock_drop_idx = -1;
+}
+
+static int editor_dock_alloc(void)
+{
+        for (int i = 0; i < UI_DOCK_MAX_NODES; i++)
+                if (editor.dock[i].kind == UI_DOCK_FREE)
+                {
+                        memory_zero(&editor.dock[i], sizeof(editor.dock[i]));
+                        return i;
+                }
+        return -1;
+}
+
+static int editor_dock_find_parent(int target)
+{
+        for (int i = 0; i < UI_DOCK_MAX_NODES; i++)
+                if (editor.dock[i].kind == UI_DOCK_SPLIT &&
+                    ((int)editor.dock[i].child[0] == target || (int)editor.dock[i].child[1] == target))
+                        return i;
+        return -1;
+}
+
+static int editor_dock_first_leaf(void)
+{
+        for (int i = 0; i < UI_DOCK_MAX_NODES; i++)
+                if (editor.dock[i].kind == UI_DOCK_TABS && editor.dock[i].ntabs > 0)
+                        return i;
+        return -1;
+}
+
+static fn editor_dock_add_tab(int tab_idx)
+{
+        int leaf = editor.dock_active_leaf;
+        if (leaf < 0 || leaf >= UI_DOCK_MAX_NODES || editor.dock[leaf].kind != UI_DOCK_TABS || editor.dock[leaf].ntabs >= UI_DOCK_MAX_TABS)
+                leaf = editor_dock_first_leaf();
+        if (leaf < 0 || editor.dock[leaf].ntabs >= UI_DOCK_MAX_TABS)
+        {
+                leaf = editor_dock_alloc();
+                if (leaf < 0)
+                        return;
+                editor.dock[leaf].kind = UI_DOCK_TABS;
+                if (editor.dock_root < 0)
+                        editor.dock_root = leaf;
+                else
+                {
+                        int sp = editor_dock_alloc();
+                        if (sp >= 0)
+                        {
+                                editor.dock[sp].kind = UI_DOCK_SPLIT, editor.dock[sp].dir = UI_DOCK_H, editor.dock[sp].ratio = 5000;
+                                editor.dock[sp].child[0] = (ui_u8)editor.dock_root, editor.dock[sp].child[1] = (ui_u8)leaf;
+                                editor.dock_root = sp;
+                        }
+                }
+        }
+        struct ui_dock_node address_to n = &editor.dock[leaf];
+        n->tabs[n->ntabs] = (ui_u8)tab_idx;
+        n->active = n->ntabs++;
+        editor.dock_active_leaf = leaf;
+}
+
+static fn editor_dock_remove_tab(int tab_idx, b32 shift_indices)
+{
+        for (int i = 0; i < UI_DOCK_MAX_NODES; i++)
+        {
+                if (editor.dock[i].kind != UI_DOCK_TABS)
+                        continue;
+                struct ui_dock_node address_to n = &editor.dock[i];
+                for (int k = 0; k < (int)n->ntabs; k++)
+                {
+                        if ((int)n->tabs[k] == tab_idx)
+                        {
+                                for (int j = k; j + 1 < (int)n->ntabs; j++)
+                                        n->tabs[j] = n->tabs[j + 1];
+                                n->ntabs--;
+                                if (n->active >= n->ntabs && n->ntabs > 0)
+                                        n->active = (ui_u8)(n->ntabs - 1);
+                                k--;
+                        }
+                        else if (shift_indices && (int)n->tabs[k] > tab_idx)
+                                n->tabs[k]--;
+                }
+                if (n->ntabs == 0)
+                {
+                        int parent = editor_dock_find_parent(i);
+                        n->kind = UI_DOCK_FREE;
+                        if (parent >= 0)
+                        {
+                                int sib = (int)editor.dock[parent].child[0] == i ? (int)editor.dock[parent].child[1] : (int)editor.dock[parent].child[0];
+                                int grand = editor_dock_find_parent(parent);
+                                editor.dock[parent].kind = UI_DOCK_FREE;
+                                if (grand >= 0)
+                                {
+                                        if ((int)editor.dock[grand].child[0] == parent)
+                                                editor.dock[grand].child[0] = (ui_u8)sib;
+                                        else
+                                                editor.dock[grand].child[1] = (ui_u8)sib;
+                                }
+                                else
+                                        editor.dock_root = sib;
+                        }
+                        else if (editor.dock_root == i)
+                                editor.dock_root = -1;
+                        if (editor.dock_active_leaf == i)
+                                editor.dock_active_leaf = editor_dock_first_leaf();
+                }
+        }
+}
+
+static fn editor_dock_focus_tab(int tab_idx)
+{
+        for (int i = 0; i < UI_DOCK_MAX_NODES; i++)
+                if (editor.dock[i].kind == UI_DOCK_TABS)
+                        for (int k = 0; k < (int)editor.dock[i].ntabs; k++)
+                                if ((int)editor.dock[i].tabs[k] == tab_idx)
+                                {
+                                        editor.dock[i].active = (ui_u8)k;
+                                        editor.dock_active_leaf = i;
+                                        return;
+                                }
+}
+
+static fn editor_dock_reorder_tab(int leaf, int tab_idx, int dst_idx)
+{
+        if (leaf < 0 || leaf >= UI_DOCK_MAX_NODES || editor.dock[leaf].kind != UI_DOCK_TABS)
+                return;
+        struct ui_dock_node address_to n = &editor.dock[leaf];
+        int src_idx = -1;
+        for (int k = 0; k < (int)n->ntabs; k++)
+                if ((int)n->tabs[k] == tab_idx) { src_idx = k; break; }
+        if (src_idx < 0 || dst_idx < 0 || dst_idx >= (int)n->ntabs || src_idx == dst_idx)
+                return;
+        ui_u8 moved = n->tabs[src_idx];
+        if (src_idx < dst_idx)
+                for (int k = src_idx; k < dst_idx; k++) n->tabs[k] = n->tabs[k + 1];
+        else
+                for (int k = src_idx; k > dst_idx; k--) n->tabs[k] = n->tabs[k - 1];
+        n->tabs[dst_idx] = moved;
+        n->active = (ui_u8)dst_idx;
+        editor.dock_active_leaf = leaf;
+}
+
+static fn editor_dock_move_tab(int src_node, int tab_idx, int dst_node, int zone)
+{
+        if (src_node < 0 || dst_node < 0 || src_node >= UI_DOCK_MAX_NODES || dst_node >= UI_DOCK_MAX_NODES)
+                return;
+        if (editor.dock[dst_node].kind != UI_DOCK_TABS)
+                return;
+        if (src_node == dst_node && (zone == UI_DOCK_CENTER || editor.dock[src_node].ntabs <= 1))
+                return;
+        // Remove from source without shifting global tab indices
+        editor_dock_remove_tab(tab_idx, false);
+        if (editor.dock[dst_node].kind != UI_DOCK_TABS)
+        {
+                editor_dock_add_tab(tab_idx);
+                return;
+        }
+        if (zone == UI_DOCK_CENTER)
+        {
+                struct ui_dock_node address_to dn = &editor.dock[dst_node];
+                if (dn->ntabs < UI_DOCK_MAX_TABS)
+                {
+                        dn->tabs[dn->ntabs] = (ui_u8)tab_idx;
+                        dn->active = dn->ntabs++;
+                        editor.dock_active_leaf = dst_node;
+                        return;
+                }
+        }
+        int new_leaf = editor_dock_alloc(), sp = editor_dock_alloc();
+        if (new_leaf < 0 || sp < 0)
+        {
+                if (new_leaf >= 0) editor.dock[new_leaf].kind = UI_DOCK_FREE;
+                if (sp >= 0) editor.dock[sp].kind = UI_DOCK_FREE;
+                editor_dock_add_tab(tab_idx);
+                return;
+        }
+        editor.dock[new_leaf].kind = UI_DOCK_TABS;
+        editor.dock[new_leaf].tabs[0] = (ui_u8)tab_idx;
+        editor.dock[new_leaf].ntabs = 1, editor.dock[new_leaf].active = 0;
+        editor.dock[sp].kind = UI_DOCK_SPLIT;
+        editor.dock[sp].dir = (zone == UI_DOCK_LEFT || zone == UI_DOCK_RIGHT) ? UI_DOCK_H : UI_DOCK_V;
+        editor.dock[sp].ratio = 5000;
+        b32 before = (zone == UI_DOCK_LEFT || zone == UI_DOCK_TOP);
+        editor.dock[sp].child[0] = (ui_u8)(before ? new_leaf : dst_node);
+        editor.dock[sp].child[1] = (ui_u8)(before ? dst_node : new_leaf);
+        int parent = editor_dock_find_parent(dst_node);
+        if (parent >= 0 && parent != sp)
+        {
+                if ((int)editor.dock[parent].child[0] == dst_node)
+                        editor.dock[parent].child[0] = (ui_u8)sp;
+                else
+                        editor.dock[parent].child[1] = (ui_u8)sp;
+        }
+        else if (editor.dock_root == dst_node)
+                editor.dock_root = sp;
+        editor.dock_active_leaf = new_leaf;
 }
 
 static fn editor_status_set(const char address_to text)
@@ -370,6 +634,7 @@ static b32 editor_open(string_address path)
         if (editor_is_binary((const char address_to)path, tab->bytes, tab->length))
                 tab->view.hex = true;
         editor.tab = editor.count++;
+        editor_dock_add_tab(editor.tab);
         editor_title_sync();
         return true;
 }
@@ -388,8 +653,10 @@ static b32 editor_open_or_switch(string_address path)
                 return false;
         if (replace_blank && editor.count == 2)
         {
+                editor_dock_remove_tab(0, true);
                 editor_tab_release(&editor.tabs[0], true);
                 editor.tabs[0] = editor.tabs[1], editor.count = 1, editor.tab = 0;
+                editor_dock_focus_tab(0);
                 editor_keys(), editor_title_sync();
         }
         return true;
@@ -567,6 +834,7 @@ static fn editor_close_tab_at(int at)
 {
         if (at < 0 || at >= editor.count)
                 return;
+        editor_dock_remove_tab(at, true);
         editor_tab_release(&editor.tabs[at], true);
         editor.count--;
         memory_copy(&editor.tabs[at], &editor.tabs[at + 1], (positive)(editor.count - at) * sizeof(editor.tabs[0]));
@@ -574,8 +842,8 @@ static fn editor_close_tab_at(int at)
                 editor.tab--;
         if (editor.tab >= editor.count)
                 editor.tab = editor.count - 1;
-        if (editor.count <= 0)
-                editor_open(null), editor.tab = 0;
+        if (editor.tab >= 0)
+                editor_dock_focus_tab(editor.tab);
         editor_keys(), editor_title_sync();
 }
 
@@ -589,9 +857,14 @@ static fn editor_close_tab_asked_at(int at)
         if (at < 0 || at >= editor.count)
                 return;
         if (at != editor.tab)
-                editor.tab = at, editor_keys(), editor_title_sync();
-        if (editor_confirm_check(DOC_CMD_CLOSE, doc_dirty(&editor.tabs[at].view.doc), WORDS(editor_closes_unsaved)))
+                editor.tab = at, editor_dock_focus_tab(at), editor_keys(), editor_title_sync();
+        if (!doc_dirty(&editor.tabs[at].view.doc) || editor.always_discard)
+        {
                 editor_close_tab_at(at);
+                return;
+        }
+        editor.close_dlg.open = 1, editor.close_dlg.target_tab = at, editor.close_dlg.check_always = false;
+        editor.dirty = true;
 }
 
 static fn editor_close_others(int keep)
@@ -607,7 +880,7 @@ static fn editor_close_others(int keep)
 
 static fn editor_open_path_bar(int mode, b32 include_file)
 {
-        const char address_to path = editor_now()->path, address_to home;
+        const char address_to path = editor.count > 0 ? editor_now()->path : "", address_to home;
         char seed[EDITOR_PATH] = {0};
 
         if (path[0])
@@ -624,11 +897,13 @@ static fn editor_open_path_bar(int mode, b32 include_file)
                 if (n > 0 && seed[n - 1] != '/' && n + 1 < sizeof(seed))
                         seed[n++] = '/', seed[n] = 0;
         }
-        ui_findbar_open_path(&editor.own, &editor.find, &editor_now()->view, mode, seed, editor.focused);
+        ui_findbar_open_path(&editor.own, &editor.find, editor.count > 0 ? &editor_now()->view : null, mode, seed, editor.focused);
 }
 
 static fn editor_save_asked(void)
 {
+        if (editor.count <= 0)
+                return;
         struct editor_tab address_to tab = editor_now();
 
         if (!tab->path[0])
@@ -641,13 +916,14 @@ static fn editor_save_asked(void)
 
 static void editor_closing(void)
 {
-        for (int at = 0; at < editor.count; at++)
-                if (doc_dirty(&editor.tabs[at].view.doc))
-                {
-                        editor_status_set(WORDS(editor_unsaved));
-                        editor.dirty = true;
-                        return;
-                }
+        if (!editor.always_discard)
+                for (int at = 0; at < editor.count; at++)
+                        if (doc_dirty(&editor.tabs[at].view.doc))
+                        {
+                                editor.close_dlg.open = 2, editor.close_dlg.target_tab = at, editor.close_dlg.check_always = false;
+                                editor.dirty = true;
+                                return;
+                        }
         editor.leaving = true;
 }
 
@@ -737,7 +1013,7 @@ static fn editor_menu_open(int x, int y)
 static fn editor_tab_menu_open(int at, int x, int y)
 {
         const struct ui_menu_spec specs[] = {
-            {WORDS(menu_close_tab), "Ctrl+W", 0, EDITOR_MENU_TAB_CLOSE, false},
+            {WORDS(menu_close_tab), null, 0, EDITOR_MENU_TAB_CLOSE, false},
             {WORDS(menu_close_others), null, editor.count <= 1 ? UI_MENU_DISABLED : 0, EDITOR_MENU_TAB_OTHERS, false},
             {null, null, UI_MENU_SEPARATOR, 0, false},
             {WORDS(menu_new_window), "Ctrl+Shift+N", 0, EDITOR_MENU_TAB_WINDOW, false},
@@ -788,7 +1064,9 @@ static b32 editor_tab_dirty(int at)
 
 static fn editor_show_tab(int at)
 {
-        editor.tab = at, editor_keys(), editor_title_sync(), editor.dirty = true;
+        if (at < 0 || at >= editor.count)
+                return;
+        editor.tab = at, editor_dock_focus_tab(at), editor_keys(), editor_title_sync(), editor.dirty = true;
 }
 
 static b32 editor_tabbed(int which)
@@ -881,18 +1159,17 @@ static positive editor_status_text(char address_to text, positive room, struct d
 static fn editor_layout(void)
 {
         struct editor_tab address_to tab = editor_now();
-        struct ui_control address_to strip = &editor.strip;
 
-        if (tab->view.hex)
-                editor_hex_status_text(editor.bar_text, sizeof(editor.bar_text), &tab->view);
+        if (tab)
+        {
+                if (tab->view.hex)
+                        editor_hex_status_text(editor.bar_text, sizeof(editor.bar_text), &tab->view);
+                else
+                        editor_status_text(editor.bar_text, sizeof(editor.bar_text), &tab->view.doc);
+        }
         else
-                editor_status_text(editor.bar_text, sizeof(editor.bar_text), &tab->view.doc);
-        if (strip->kind != UI_TABS)
-                strip->kind = UI_TABS, strip->variant = UI_TABS_SEGMENTED, strip->closable = strip->addable = true,
-                strip->close_item = strip->close_hover = strip->tab_right_click = -1, ui_control_start(strip);
-        ui_tabs_fill(strip, editor.count, editor.tab, editor_tab_name, editor_tab_dirty);
+                editor.bar_text[0] = 0;
         ui_view_begin(&editor.view, &editor.ui, editor.width, -editor.height);
-        ui_control(strip, .class = "filetabs", .on = editor_tabbed);
         ui_host(&editor.find_box, .h = UI_FINDBAR_H, .hidden = editor.find.mode == UI_FINDBAR_CLOSED);
         ui_host(&editor.text_box, .grow = 1);
         ui_view_end(&editor.view);
@@ -1045,6 +1322,204 @@ static b32 editor_pill_event(struct editor_tab address_to tab, const struct wind
         return false;
 }
 
+static fn editor_blank_draw(struct ui address_to ui)
+{
+        unsigned int surf = ui_role(UI_SURFACE) | 0xff000000u;
+        unsigned int ink = ui_role(UI_ON_SURFACE) | 0xff000000u;
+        unsigned int sub = ui_role(UI_ON_SURFACE_VARIANT) | 0xff000000u;
+        unsigned int accent = ui_role(UI_ACCENT_BRIGHT) | 0xff000000u;
+        unsigned int card = ui_role(UI_SURFACE_CONTAINER) | 0xff000000u;
+        unsigned int rim = ui_tone(ui_role(UI_OUTLINE_VARIANT) & 0xffffffu, 140);
+        int bx = editor.text_box.x, by = editor.text_box.y, bw = editor.text_box.w, bh = editor.text_box.h;
+        int icon_sz = ui_dev(ui, 44), btn_w = ui_dev(ui, 136), btn_h = ui_dev(ui, 36), gap = ui_dev(ui, 14);
+        int cx = bx + bw / 2, cy = by + bh / 2;
+
+        ui_fill(ui, bx, by, bw, bh, surf);
+        ui_icon(ui, UI_ICON_EDITOR, cx - icon_sz / 2, cy - ui_dev(ui, 74), icon_sz, 0, sub);
+        const char address_to title = language_of("Editor");
+        int tw = ui_kit_measure(ui, (string_address)title, UI_TITLE_MEDIUM);
+        ui_kit_text(ui, cx - tw / 2, ui_kit_baseline(ui, cy - ui_dev(ui, 22), UI_TITLE_MEDIUM), (string_address)title, UI_TITLE_MEDIUM, ink, 0);
+
+        int total_w = 2 * btn_w + gap, x0 = cx - total_w / 2, y0 = cy + ui_dev(ui, 14);
+        const char address_to labels[2] = {"New File", "Open File"};
+        for (int k = 0; k < 2; k++)
+        {
+                int px = x0 + k * (btn_w + gap);
+                editor.blank_btn[k][0] = px, editor.blank_btn[k][1] = y0, editor.blank_btn[k][2] = btn_w, editor.blank_btn[k][3] = btn_h;
+                struct ui_box box = ui_box_px(px, y0, btn_w, btn_h, ui_dev(ui, UI_RADIUS) * 256);
+                ui_kit_fill(ui, &box, k == 0 ? accent : card, null);
+                if (k == 1)
+                        ui_kit_ring(ui, &box, ui_q8(ui, 1), rim);
+                int lw = ui_kit_measure(ui, (string_address)labels[k], UI_LABEL_MEDIUM);
+                int ty = y0 + (btn_h - ui_dev(ui, ui_types[UI_LABEL_MEDIUM].line)) / 2;
+                unsigned int tink = k == 0 ? (0xff000000u | window_contrast(accent & 0xffffffu)) : ink;
+                ui_kit_text(ui, px + (btn_w - lw) / 2, ui_kit_baseline(ui, ty, UI_LABEL_MEDIUM), (string_address)labels[k], UI_LABEL_MEDIUM, tink, 0);
+        }
+}
+
+static fn editor_close_dlg_draw(struct ui address_to ui)
+{
+        if (!editor.close_dlg.open)
+                return;
+        int w = editor.width, h = editor.height;
+        struct ui_box scrim = {0, 0, w * 256, h * 256, 0, 0};
+        ui_kit_fill(ui, &scrim, 0x80000000u, null);
+
+        int dw = ui_dev(ui, 380), dh = ui_dev(ui, 184), pad = ui_dev(ui, 20);
+        if (dw > w - ui_dev(ui, 32)) dw = w - ui_dev(ui, 32);
+        int dx = (w - dw) / 2, dy = (h - dh) / 2;
+        struct ui_box card = ui_box_px(dx, dy, dw, dh, ui_dev(ui, UI_RADIUS + 4) * 256);
+        unsigned int ink = ui_role(UI_ON_SURFACE) | 0xff000000u;
+        unsigned int sub = ui_role(UI_ON_SURFACE_VARIANT) | 0xff000000u;
+        unsigned int accent = ui_role(UI_ACCENT_BRIGHT) | 0xff000000u;
+        unsigned int surf = ui_role(UI_SURFACE_CONTAINER) | 0xff000000u;
+        unsigned int rim = ui_tone(ui_role(UI_OUTLINE_VARIANT) & 0xffffffu, 160);
+        ui_kit_fill(ui, &card, surf, null);
+        ui_kit_ring(ui, &card, ui_q8(ui, 1), rim);
+
+        ui_kit_text(ui, dx + pad, ui_kit_baseline(ui, dy + pad, UI_TITLE_MEDIUM), (string_address) "Unsaved changes", UI_TITLE_MEDIUM, ink, 0);
+        const char address_to msg = editor.close_dlg.open == 2 ? "Save changes before closing Editor?" : "Save changes before closing this file?";
+        ui_kit_text(ui, dx + pad, ui_kit_baseline(ui, dy + pad + ui_dev(ui, 28), UI_LABEL_MEDIUM), (string_address)msg, UI_LABEL_MEDIUM, sub, 0);
+
+        // Checkbox: "Always discard and never show this warning"
+        int chk_sz = ui_dev(ui, 16), chk_x = dx + pad, chk_y = dy + pad + ui_dev(ui, 62);
+        struct ui_box cbox = ui_box_px(chk_x, chk_y, chk_sz, chk_sz, ui_dev(ui, 4) * 256);
+        ui_kit_fill(ui, &cbox, editor.close_dlg.check_always ? accent : (ui_role(UI_SURFACE) | 0xff000000u), null);
+        ui_kit_ring(ui, &cbox, ui_q8(ui, 1), editor.close_dlg.check_always ? accent : rim);
+        if (editor.close_dlg.check_always)
+                ui_icon(ui, UI_ICON_PLUS, chk_x + ui_dev(ui, 2), chk_y + ui_dev(ui, 2), chk_sz - ui_dev(ui, 4), 0, 0xffffffffu);
+        const char address_to chk_lbl = "Always discard and never show this warning";
+        ui_kit_text(ui, chk_x + chk_sz + ui_dev(ui, 8), ui_kit_baseline(ui, chk_y - ui_dev(ui, 1), UI_LABEL_MEDIUM), (string_address)chk_lbl, UI_LABEL_MEDIUM, ink, 0);
+        editor.close_dlg.box_check[0] = chk_x, editor.close_dlg.box_check[1] = chk_y - ui_dev(ui, 4);
+        editor.close_dlg.box_check[2] = dw - 2 * pad, editor.close_dlg.box_check[3] = chk_sz + ui_dev(ui, 8);
+
+        // Buttons: Cancel | Discard | Save
+        int btn_h = ui_dev(ui, 32), btn_w = ui_dev(ui, 86), gap = ui_dev(ui, 10);
+        int by = dy + dh - pad - btn_h, bx_save = dx + dw - pad - btn_w;
+        int bx_disc = bx_save - btn_w - gap, bx_canc = bx_disc - btn_w - gap;
+        int xs[3] = {bx_canc, bx_disc, bx_save};
+        const char address_to bl[3] = {"Cancel", "Discard", "Save"};
+        int *boxes[3] = {editor.close_dlg.box_cancel, editor.close_dlg.box_discard, editor.close_dlg.box_save};
+        for (int k = 0; k < 3; k++)
+        {
+                boxes[k][0] = xs[k], boxes[k][1] = by, boxes[k][2] = btn_w, boxes[k][3] = btn_h;
+                struct ui_box b = ui_box_px(xs[k], by, btn_w, btn_h, ui_dev(ui, UI_RADIUS) * 256);
+                unsigned int bg = k == 2 ? accent : k == 1 ? 0xffb42318u : (ui_role(UI_SURFACE) | 0xff000000u);
+                unsigned int fg = k == 0 ? ink : 0xffffffffu;
+                ui_kit_fill(ui, &b, bg, null);
+                if (k == 0)
+                        ui_kit_ring(ui, &b, ui_q8(ui, 1), rim);
+                int lw = ui_kit_measure(ui, (string_address)bl[k], UI_LABEL_MEDIUM);
+                int ty = by + (btn_h - ui_dev(ui, ui_types[UI_LABEL_MEDIUM].line)) / 2;
+                ui_kit_text(ui, xs[k] + (btn_w - lw) / 2, ui_kit_baseline(ui, ty, UI_LABEL_MEDIUM), (string_address)bl[k], UI_LABEL_MEDIUM, fg, 0);
+        }
+}
+
+static fn editor_dock_draw(struct ui address_to ui)
+{
+        int ax = editor.text_box.x, ay = editor.text_box.y, aw = editor.text_box.w, ah = editor.text_box.h;
+        int tab_h = ui_dev(ui, 30), tab_w = ui_dev(ui, 148), gutter = ui_dev(ui, 4);
+        unsigned int bar_bg = ui_role(UI_SURFACE_CONTAINER) | 0xff000000u;
+        unsigned int surf = ui_role(UI_SURFACE) | 0xff000000u;
+        unsigned int ink = ui_role(UI_ON_SURFACE) | 0xff000000u;
+        unsigned int sub = ui_role(UI_ON_SURFACE_VARIANT) | 0xff000000u;
+        unsigned int accent = ui_role(UI_ACCENT_BRIGHT) | 0xff000000u;
+        unsigned int rim = ui_tone(ui_role(UI_OUTLINE_VARIANT) & 0xffffffu, 120);
+
+        if (editor.dock_root < 0 || editor.dock_root >= UI_DOCK_MAX_NODES)
+                return;
+        ui_dock_layout(editor.dock, (ui_u32)editor.dock_root, aw, ah, gutter, editor.dock_rects);
+        ui_fill(ui, ax, ay, aw, ah, bar_bg);
+
+        for (int i = 0; i < UI_DOCK_MAX_NODES; i++)
+        {
+                const struct ui_dock_node address_to n = &editor.dock[i];
+                if (n->kind != UI_DOCK_TABS || n->ntabs == 0)
+                        continue;
+                int rx = ax + editor.dock_rects[i * 4 + 0], ry = ay + editor.dock_rects[i * 4 + 1];
+                int rw = editor.dock_rects[i * 4 + 2], rh = editor.dock_rects[i * 4 + 3];
+                if (rw <= 0 || rh <= 0)
+                        continue;
+
+                // Tab bar background (leave top-right window controls clear when at top edge)
+                int chrome_r = (ry == ay && rx + rw >= ax + aw - ui_dev(ui, 8)) ? ui_dev(ui, 108) : 0;
+                int bar_right = rx + rw - chrome_r;
+                ui_fill(ui, rx, ry, rw, tab_h, bar_bg);
+                int cur_x = rx;
+                for (int k = 0; k < (int)n->ntabs; k++)
+                {
+                        int tid = (int)n->tabs[k];
+                        if (tid < 0 || tid >= editor.count)
+                                continue;
+                        b32 act = (k == (int)n->active);
+                        b32 focused_tab = act && (i == editor.dock_active_leaf);
+                        int tw = tab_w;
+                        if (cur_x + tw > bar_right)
+                                break;
+                        if (act)
+                                ui_fill(ui, cur_x, ry, tw, tab_h, surf);
+                        if (focused_tab)
+                                ui_fill(ui, cur_x, ry, tw, ui_dev(ui, 2), accent);
+                        char fitted[128], raw[128];
+                        const char address_to nm = editor_tab_name(tid);
+                        if (editor_tab_dirty(tid))
+                                string_join((p8 *)raw, sizeof(raw), (string_address) "\xe2\x97\x8f ", (string_address)nm, "");
+                        else
+                                string_copy_bounded((p8 *)raw, (string_address)nm, sizeof(raw));
+                        int close_sz = ui_dev(ui, 12), pad = ui_dev(ui, 8);
+                        int max_lbl = tw - 2 * pad - close_sz - ui_dev(ui, 4);
+                        string_address lbl = ui_fit(ui, (string_address)raw, UI_LABEL_MEDIUM, max_lbl > 8 ? max_lbl : 8, fitted, sizeof(fitted));
+                        int ty = ry + (tab_h - ui_dev(ui, ui_types[UI_LABEL_MEDIUM].line)) / 2;
+                        ui_kit_text(ui, cur_x + pad, ui_kit_baseline(ui, ty, UI_LABEL_MEDIUM), lbl, UI_LABEL_MEDIUM, act ? ink : sub, 0);
+                        ui_icon(ui, UI_ICON_REMOVE, cur_x + tw - pad - close_sz, ry + (tab_h - close_sz) / 2, close_sz, 0, sub);
+                        cur_x += tw;
+                }
+                // '+' add tab button
+                if (cur_x + tab_h <= bar_right)
+                {
+                        int plus_sz = ui_dev(ui, 12);
+                        ui_icon(ui, UI_ICON_PLUS, cur_x + (tab_h - plus_sz) / 2, ry + (tab_h - plus_sz) / 2, plus_sz, 0, sub);
+                }
+                ui_fill(ui, rx, ry + tab_h - 1, rw, 1, rim);
+
+                // Active tab content inside this dock leaf
+                int act_tid = (int)n->tabs[n->active < n->ntabs ? n->active : 0];
+                if (act_tid >= 0 && act_tid < editor.count && rh > tab_h)
+                        ui_text_draw(ui, &editor.tabs[act_tid].view, rx, ry + tab_h, rw, rh - tab_h, ui_role(UI_SURFACE) & 0xffffffu);
+        }
+
+        // Tab reorder insertion indicator, dock drop-zone preview, or tear-off new-window indicator while dragging a tab
+        if (editor.dock_dragging && editor.dock_tear_off)
+        {
+                struct ui_box outer = ui_box_px(ax + ui_dev(ui, 4), ay + ui_dev(ui, 4), aw - ui_dev(ui, 8), ah - ui_dev(ui, 8), ui_dev(ui, UI_RADIUS) * 256);
+                ui_kit_ring(ui, &outer, ui_q8(ui, 2), (accent & 0xffffffu) | 0xd0000000u);
+        }
+        else if (editor.dock_dragging && editor.dock_drop_node >= 0 && editor.dock_drop_node < UI_DOCK_MAX_NODES &&
+                 editor.dock[editor.dock_drop_node].kind == UI_DOCK_TABS && editor.dock_drop_idx >= 0)
+        {
+                int rx = ax + editor.dock_rects[editor.dock_drop_node * 4 + 0], ry = ay + editor.dock_rects[editor.dock_drop_node * 4 + 1];
+                int ix = rx + editor.dock_drop_idx * tab_w;
+                ui_fill(ui, ix - ui_dev(ui, 1), ry + ui_dev(ui, 3), ui_dev(ui, 3), tab_h - ui_dev(ui, 6), accent);
+        }
+        else if (editor.dock_dragging && editor.dock_drop_node >= 0 && editor.dock_drop_node < UI_DOCK_MAX_NODES &&
+            editor.dock[editor.dock_drop_node].kind == UI_DOCK_TABS)
+        {
+                int rx = ax + editor.dock_rects[editor.dock_drop_node * 4 + 0], ry = ay + editor.dock_rects[editor.dock_drop_node * 4 + 1] + tab_h;
+                int rw = editor.dock_rects[editor.dock_drop_node * 4 + 2], rh = editor.dock_rects[editor.dock_drop_node * 4 + 3] - tab_h;
+                int px = rx, py = ry, pw = rw, ph = rh;
+                if (editor.dock_drop_zone == UI_DOCK_LEFT) pw = rw / 2;
+                else if (editor.dock_drop_zone == UI_DOCK_RIGHT) px = rx + rw / 2, pw = rw - rw / 2;
+                else if (editor.dock_drop_zone == UI_DOCK_TOP) ph = rh / 2;
+                else if (editor.dock_drop_zone == UI_DOCK_BOTTOM) py = ry + rh / 2, ph = rh - rh / 2;
+                if (pw > 0 && ph > 0)
+                {
+                        struct ui_box dz = ui_box_px(px, py, pw, ph, ui_dev(ui, UI_RADIUS) * 256);
+                        ui_kit_fill(ui, &dz, (accent & 0xffffffu) | 0x38000000u, null);
+                        ui_kit_ring(ui, &dz, ui_q8(ui, 2), (accent & 0xffffffu) | 0xd0000000u);
+                }
+        }
+}
+
 static fn editor_draw(unsigned int address_to pixels)
 {
         struct ui address_to ui = &editor.ui;
@@ -1059,11 +1534,16 @@ static fn editor_draw(unsigned int address_to pixels)
                 ui_findbar_draw(ui, &editor.find, editor.find_box.y, editor.width,
                                 editor.find.mode >= 0 && editor.find.mode < 6 ? hints[editor.find.mode] : "");
         }
-        ui_text_draw(ui, &tab->view, editor.text_box.x, editor.text_box.y, editor.text_box.w, editor.text_box.h, ui_role(UI_SURFACE) & 0xffffffu);
-        ui_view_draw(ui, &editor.view, false);
-        editor_pill_draw(ui, tab);
+        if (editor.count <= 0)
+                editor_blank_draw(ui);
+        else
+        {
+                editor_dock_draw(ui);
+                editor_pill_draw(ui, tab);
+                ui_text_overlay(ui, &tab->view);
+        }
         ui_findbar_overlay(ui, &editor.find);
-        ui_text_overlay(ui, &tab->view);
+        editor_close_dlg_draw(ui);
 }
 
 /* ---- commands and events ---- */
@@ -1074,15 +1554,15 @@ static fn editor_command(p32 command)
                 editor_save_asked();
         else if (command == DOC_CMD_SAVE_AS || command == DOC_CMD_OPEN)
                 editor_open_path_bar(command == DOC_CMD_SAVE_AS ? UI_FINDBAR_SAVE_AS : UI_FINDBAR_OPEN, command == DOC_CMD_SAVE_AS);
-        else if (ui_findbar_is_command(command))
+        else if (editor.count > 0 && ui_findbar_is_command(command))
                 editor_bar(command);
         else if (command == DOC_CMD_NEW)
                 editor_open(null), editor_keys();
         else if (command == DOC_CMD_NEW_WINDOW)
                 editor_new_window(null);
         else if (command == DOC_CMD_CLOSE)
-                editor_close_tab_asked_at(editor.tab);
-        else if (command == DOC_CMD_NEXT_TAB || command == DOC_CMD_PREVIOUS_TAB)
+                return; // Ctrl+W disabled (use tab close button or context menu)
+        else if (editor.count > 0 && (command == DOC_CMD_NEXT_TAB || command == DOC_CMD_PREVIOUS_TAB))
                 editor_show_tab((editor.tab + (command == DOC_CMD_NEXT_TAB ? 1 : editor.count - 1)) % editor.count);
 }
 
@@ -1093,26 +1573,296 @@ static b32 editor_reload_key(const struct window_event address_to event)
         return event->type == WINDOW_EVENT_KEY && (event->flags & WINDOW_KEY_CONTROL) && ((p32)event->b | 0x60) == 'r';
 }
 
+static fn editor_close_dlg_confirm_discard(void)
+{
+        int mode = editor.close_dlg.open, victim = editor.close_dlg.target_tab;
+        if (editor.close_dlg.check_always)
+                editor.always_discard = true, editor_discard_pref_save();
+        editor.close_dlg.open = 0;
+        if (mode == 2)
+                editor.leaving = true;
+        else if (mode == 1)
+                editor_close_tab_at(victim);
+        editor.dirty = true;
+}
+
+static fn editor_close_dlg_confirm_save(void)
+{
+        int mode = editor.close_dlg.open, victim = editor.close_dlg.target_tab;
+        editor.close_dlg.open = 0;
+        if (mode == 1 && victim >= 0 && victim < editor.count)
+        {
+                editor.tab = victim;
+                if (!editor.tabs[victim].path[0])
+                        editor_open_path_bar(UI_FINDBAR_SAVE_AS, false);
+                else if (editor_save(&editor.tabs[victim]))
+                        editor_close_tab_at(victim);
+        }
+        else if (mode == 2)
+        {
+                b32 all_ok = true;
+                for (int at = 0; at < editor.count; at++)
+                        if (doc_dirty(&editor.tabs[at].view.doc))
+                        {
+                                if (!editor.tabs[at].path[0])
+                                {
+                                        editor.tab = at, editor_dock_focus_tab(at), editor_open_path_bar(UI_FINDBAR_SAVE_AS, false);
+                                        all_ok = false;
+                                        break;
+                                }
+                                if (!editor_save(&editor.tabs[at]))
+                                        all_ok = false;
+                        }
+                if (all_ok)
+                        editor.leaving = true;
+        }
+        editor.dirty = true;
+}
+
+static b32 editor_close_dlg_event(const struct window_event address_to event)
+{
+        if (!editor.close_dlg.open)
+                return false;
+        if (event->type == WINDOW_EVENT_KEY && (event->flags & WINDOW_KEY_DOWN))
+        {
+                if (event->a == 1) // Escape
+                        editor.close_dlg.open = 0, editor.dirty = true;
+                else if (event->a == 28 || event->a == 96) // Enter
+                        editor_close_dlg_confirm_save();
+                return true;
+        }
+        if (event->type == WINDOW_EVENT_MOTION)
+        {
+                int px = (int)event->a, py = (int)event->b;
+                if (editor_pill_in(editor.close_dlg.box_check, px, py) || editor_pill_in(editor.close_dlg.box_cancel, px, py) ||
+                    editor_pill_in(editor.close_dlg.box_discard, px, py) || editor_pill_in(editor.close_dlg.box_save, px, py))
+                        ui_kit_shape = WINDOW_POINTER_HAND;
+                return true;
+        }
+        if (event->type == WINDOW_EVENT_BUTTON && (p32)event->a == UI_POINTER_LEFT && (event->flags & WINDOW_KEY_DOWN))
+        {
+                int px = ui_kit.pointer_x, py = ui_kit.pointer_y;
+                if (editor_pill_in(editor.close_dlg.box_check, px, py))
+                        editor.close_dlg.check_always = !editor.close_dlg.check_always, editor.dirty = true;
+                else if (editor_pill_in(editor.close_dlg.box_cancel, px, py))
+                        editor.close_dlg.open = 0, editor.dirty = true;
+                else if (editor_pill_in(editor.close_dlg.box_discard, px, py))
+                        editor_close_dlg_confirm_discard();
+                else if (editor_pill_in(editor.close_dlg.box_save, px, py))
+                        editor_close_dlg_confirm_save();
+                return true;
+        }
+        return true;
+}
+
+static b32 editor_dock_event(const struct window_event address_to event)
+{
+        if (editor.count <= 0 || editor.dock_root < 0)
+                return false;
+        int ax = editor.text_box.x, ay = editor.text_box.y, aw = editor.text_box.w, ah = editor.text_box.h;
+        int tab_h = ui_dev(&editor.ui, 30), tab_w = ui_dev(&editor.ui, 148), gutter = ui_dev(&editor.ui, 4);
+        ui_dock_layout(editor.dock, (ui_u32)editor.dock_root, aw, ah, gutter, editor.dock_rects);
+
+        if (event->type == WINDOW_EVENT_MOTION)
+        {
+                int lx = event->a - ax, ly = event->b - ay;
+                if (editor.dock_split_drag >= 0)
+                {
+                        ui_kit_shape = WINDOW_POINTER_RESIZE + (editor.dock[editor.dock_split_drag].dir == UI_DOCK_V ? 1u : 0u);
+                        ui_dock_resize(editor.dock, editor.dock_rects, (ui_u32)editor.dock_split_drag,
+                                       editor.dock[editor.dock_split_drag].dir == UI_DOCK_H ? lx : ly, 0, gutter, 1500, 8500);
+                        editor.dirty = true;
+                        return true;
+                }
+                if (editor.dock_drag_tab >= 0)
+                {
+                        ui_kit_shape = WINDOW_POINTER_HAND;
+                        if (!editor.dock_dragging && ui_touch_past(editor.dock_drag_x0, editor.dock_drag_y0, event->a, event->b, ui_dev(&editor.ui, 8)))
+                                editor.dock_dragging = true;
+                        if (editor.dock_dragging)
+                        {
+                                editor.dock_tear_off = false, editor.dock_drop_idx = -1;
+                                if (!(editor.dock_tab_flags & UI_TAB_NO_TEAR_OFF) &&
+                                    (event->a < 0 || event->b < 0 || event->a >= editor.width || event->b >= editor.height))
+                                {
+                                        editor.dock_tear_off = true;
+                                        editor.dock_drop_node = -1, editor.dock_drop_zone = -1;
+                                        editor.dirty = true;
+                                        return true;
+                                }
+                                struct ui_dock_hit_out ho;
+                                ui_u32 hk = ui_dock_hit(editor.dock, editor.dock_rects, UI_DOCK_MAX_NODES, tab_h, tab_w, gutter, lx, ly, &ho);
+                                if (hk != UI_DOCK_HIT_NONE && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES && editor.dock[ho.node].kind == UI_DOCK_TABS)
+                                {
+                                        if (!(editor.dock_tab_flags & UI_TAB_NO_REORDER) &&
+                                            ho.node == editor.dock_drag_node && (hk == UI_DOCK_HIT_TAB || hk == UI_DOCK_HIT_BAR_FREE))
+                                        {
+                                                int rx = editor.dock_rects[ho.node * 4 + 0];
+                                                int ntabs = (int)editor.dock[ho.node].ntabs;
+                                                int idx = tab_w > 0 ? (lx - rx) / tab_w : 0;
+                                                if (idx < 0) idx = 0;
+                                                if (idx >= ntabs) idx = ntabs - 1;
+                                                editor.dock_drop_node = ho.node, editor.dock_drop_zone = -1, editor.dock_drop_idx = idx;
+                                        }
+                                        else if (!(editor.dock_tab_flags & UI_TAB_NO_DOCK))
+                                        {
+                                                editor.dock_drop_node = ho.node;
+                                                editor.dock_drop_zone = (hk == UI_DOCK_HIT_TAB || hk == UI_DOCK_HIT_BAR_FREE)
+                                                                            ? UI_DOCK_CENTER
+                                                                            : ui_dock_zone_of(&editor.dock_rects[ho.node * 4], lx, ly);
+                                        }
+                                        else
+                                                editor.dock_drop_node = -1, editor.dock_drop_zone = -1;
+                                }
+                                else
+                                        editor.dock_drop_node = -1, editor.dock_drop_zone = -1;
+                                editor.dirty = true;
+                                return true;
+                        }
+                        return true;
+                }
+                // Set cursor shape over tabs, '+' button, and splitters so the compositor's top grab band never steals clicks/drags.
+                {
+                        struct ui_dock_hit_out ho;
+                        ui_u32 hk = ui_dock_hit(editor.dock, editor.dock_rects, UI_DOCK_MAX_NODES, tab_h, tab_w, gutter, lx, ly, &ho);
+                        if (hk == UI_DOCK_HIT_SPLITTER && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES)
+                                ui_kit_shape = WINDOW_POINTER_RESIZE + (editor.dock[ho.node].dir == UI_DOCK_V ? 1u : 0u);
+                        else if (hk == UI_DOCK_HIT_TAB)
+                                ui_kit_shape = WINDOW_POINTER_HAND;
+                        else if (hk == UI_DOCK_HIT_BAR_FREE && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES)
+                        {
+                                int plus_x = editor.dock_rects[ho.node * 4 + 0] + (int)editor.dock[ho.node].ntabs * tab_w;
+                                if (lx >= plus_x && lx < plus_x + tab_h)
+                                        ui_kit_shape = WINDOW_POINTER_HAND;
+                        }
+                }
+                return false;
+        }
+        if (event->type == WINDOW_EVENT_BUTTON && !(event->flags & WINDOW_KEY_DOWN))
+        {
+                if (editor.dock_split_drag >= 0)
+                        return editor.dock_split_drag = -1, true;
+                if (editor.dock_drag_tab >= 0)
+                {
+                        if (editor.dock_dragging)
+                        {
+                                if (editor.dock_tear_off && editor.dock_drag_tab >= 0 && editor.dock_drag_tab < editor.count)
+                                {
+                                        int tid = editor.dock_drag_tab;
+                                        editor_new_window(editor.tabs[tid].path);
+                                        if (!editor_tab_dirty(tid) && editor.count > 1)
+                                                editor_close_tab_at(tid);
+                                }
+                                else if (editor.dock_drop_node >= 0 && editor.dock_drop_idx >= 0)
+                                        editor_dock_reorder_tab(editor.dock_drop_node, editor.dock_drag_tab, editor.dock_drop_idx);
+                                else if (editor.dock_drop_node >= 0 && editor.dock_drop_zone >= 0)
+                                        editor_dock_move_tab(editor.dock_drag_node, editor.dock_drag_tab, editor.dock_drop_node, editor.dock_drop_zone);
+                        }
+                        editor.dock_drag_node = -1, editor.dock_drag_tab = -1, editor.dock_dragging = false, editor.dock_tear_off = false;
+                        editor.dock_drop_node = -1, editor.dock_drop_zone = -1, editor.dock_drop_idx = -1, editor.dirty = true;
+                        return true;
+                }
+                return false;
+        }
+        if (event->type == WINDOW_EVENT_BUTTON && (event->flags & WINDOW_KEY_DOWN))
+        {
+                int lx = ui_kit.pointer_x - ax, ly = ui_kit.pointer_y - ay;
+                struct ui_dock_hit_out ho;
+                ui_u32 hk = ui_dock_hit(editor.dock, editor.dock_rects, UI_DOCK_MAX_NODES, tab_h, tab_w, gutter, lx, ly, &ho);
+                if (hk == UI_DOCK_HIT_SPLITTER && (p32)event->a == UI_POINTER_LEFT)
+                        return editor.dock_split_drag = ho.node, true;
+                if (hk == UI_DOCK_HIT_TAB && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES)
+                {
+                        struct ui_dock_node address_to n = &editor.dock[ho.node];
+                        int idx = ho.index;
+                        if (idx >= 0 && idx < (int)n->ntabs)
+                        {
+                                int tid = (int)n->tabs[idx];
+                                if ((p32)event->a == UI_POINTER_RIGHT)
+                                        return editor_tab_menu_open(tid, ui_kit.pointer_x, ui_kit.pointer_y), true;
+                                if ((p32)event->a == UI_POINTER_LEFT)
+                                {
+                                        int tab_right = editor.dock_rects[ho.node * 4 + 0] + (idx + 1) * tab_w;
+                                        if (lx >= tab_right - ui_dev(&editor.ui, 24))
+                                                return editor_close_tab_asked_at(tid), editor.dirty = true, true;
+                                        n->active = (ui_u8)idx, editor.dock_active_leaf = ho.node;
+                                        editor.tab = tid, editor_keys(), editor_title_sync();
+                                        editor.dock_drag_node = ho.node, editor.dock_drag_tab = tid;
+                                        editor.dock_drag_x0 = ui_kit.pointer_x, editor.dock_drag_y0 = ui_kit.pointer_y;
+                                        editor.dock_dragging = false, editor.dirty = true;
+                                        return true;
+                                }
+                        }
+                }
+                if (hk == UI_DOCK_HIT_BAR_FREE && (p32)event->a == UI_POINTER_LEFT && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES)
+                {
+                        struct ui_dock_node address_to n = &editor.dock[ho.node];
+                        int plus_x = editor.dock_rects[ho.node * 4 + 0] + (int)n->ntabs * tab_w;
+                        if (lx >= plus_x && lx < plus_x + tab_h)
+                        {
+                                editor.dock_active_leaf = ho.node;
+                                editor_open(null), editor_keys(), editor.dirty = true;
+                                return true;
+                        }
+                }
+                if (hk == UI_DOCK_HIT_CONTENT && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES && editor.dock[ho.node].kind == UI_DOCK_TABS)
+                {
+                        struct ui_dock_node address_to n = &editor.dock[ho.node];
+                        int tid = (int)n->tabs[n->active < n->ntabs ? n->active : 0];
+                        if (tid >= 0 && tid < editor.count && (tid != editor.tab || editor.dock_active_leaf != ho.node))
+                                editor.dock_active_leaf = ho.node, editor.tab = tid, editor_keys(), editor_title_sync(), editor.dirty = true;
+                }
+        }
+        return false;
+}
+
 static b32 editor_event(const struct window_event address_to event)
 {
         struct editor_tab address_to tab = editor_now();
         p32 asks;
 
+        if (editor_close_dlg_event(event))
+                return true;
         if ((event->flags & WINDOW_KEY_DOWN) &&
             (event->type == WINDOW_EVENT_BUTTON ||
              (event->type == WINDOW_EVENT_KEY && !ui_key_modifier(event->a) &&
               (editor_reload_key(event) ? EDITOR_RELOAD : ui_key_command(event)) != editor.confirm.what)))
                 ui_confirm_drop(&editor.confirm);
         editor_layout();
-        asks = ui_view_event(&editor.ui, &editor.view, event);
-        if (asks & UI_VIEW_DRAW)
-                editor.dirty = true;
-        if (asks & UI_VIEW_TAKEN)
+        if (editor.count <= 0)
         {
-                if (event->type == WINDOW_EVENT_BUTTON && (p32)event->a == UI_POINTER_LEFT && !(event->flags & WINDOW_KEY_DOWN))
-                        editor.pill_down = false;
+                if (editor.find.mode != UI_FINDBAR_CLOSED)
+                {
+                        struct ui_findbar_said said = ui_findbar_event(&editor.ui, &editor.find, null, &editor.menu, &editor.own, event, editor.focused);
+                        if (said.said) editor_said(said.said, said.count);
+                        if (said.command) editor_command(said.command);
+                        if (said.took || said.said || said.command) editor.dirty = true;
+                        if (said.took) return true;
+                }
+                if (event->type == WINDOW_EVENT_KEY && (event->flags & WINDOW_KEY_DOWN))
+                {
+                        p32 cmd = ui_key_command(event);
+                        if (cmd == DOC_CMD_NEW || cmd == DOC_CMD_OPEN || cmd == DOC_CMD_NEW_WINDOW)
+                                return editor_command(cmd), editor.dirty = true, true;
+                }
+                if (event->type == WINDOW_EVENT_MOTION)
+                {
+                        if (editor_pill_in(editor.blank_btn[0], (int)event->a, (int)event->b) ||
+                            editor_pill_in(editor.blank_btn[1], (int)event->a, (int)event->b))
+                                ui_kit_shape = WINDOW_POINTER_HAND;
+                        return true;
+                }
+                if (event->type == WINDOW_EVENT_BUTTON && (p32)event->a == UI_POINTER_LEFT && (event->flags & WINDOW_KEY_DOWN))
+                {
+                        if (editor_pill_in(editor.blank_btn[0], ui_kit.pointer_x, ui_kit.pointer_y))
+                                return editor_open(null), editor_keys(), editor.dirty = true, true;
+                        if (editor_pill_in(editor.blank_btn[1], ui_kit.pointer_x, ui_kit.pointer_y))
+                                return editor_open_path_bar(UI_FINDBAR_OPEN, false), editor.dirty = true, true;
+                }
                 return true;
         }
+        if (editor_dock_event(event))
+                return true;
         if (editor_pill_event(tab, event))
                 return true;
         if (editor_reload_key(event) && (event->flags & WINDOW_KEY_DOWN) && tab->changed_on_disk)
@@ -1161,6 +1911,8 @@ static b32 editor_event(const struct window_event address_to event)
                 }
         }
         tab = editor_now();
+        if (!tab)
+                return true;
         editor_keys();
         asks = ui_text_event(&editor.ui, &tab->view, event, ui_kit.pointer_x, ui_kit.pointer_y);
         if (asks & UI_TEXT_COMMAND)
@@ -1191,7 +1943,10 @@ static long editor_tick(long timeout, long address_to other)
         b32 redraw = false;
 
         (void)other;
-        timeout = ui_findbar_timeout(&editor.ui, &editor.find, &editor_now()->view, timeout, &redraw);
+        if (editor.count > 0)
+                timeout = ui_findbar_timeout(&editor.ui, &editor.find, &editor_now()->view, timeout, &redraw);
+        else if (editor.find.mode != UI_FINDBAR_CLOSED)
+                timeout = ui_findbar_timeout(&editor.ui, &editor.find, null, timeout, &redraw);
         if (redraw)
                 editor.dirty = true;
         return timeout;
@@ -1212,12 +1967,12 @@ static int editor_start(void)
         editor.width = screen_w * 3 / 5, editor.height = screen_h * 3 / 4;
         ui_free(table, editor.own.row, editor.width, editor.height, 0);
         ui_scratch_fit(&editor.ui, (unsigned int)screen_w);
+        editor_dock_init();
+        editor.always_discard = editor_discard_pref_load();
         for (int at = 0; at < editor.start_count; at++)
                 if (!editor_open(editor.start_files[at]) && !editor.count)
                         break;
-        if (!editor.count)
-                editor_open(null);
-        editor.tab = 0, editor_title_sync(), editor.dirty = true;
+        editor.tab = editor.count > 0 ? 0 : -1, editor_title_sync(), editor.dirty = true;
         return -1;
 }
 
