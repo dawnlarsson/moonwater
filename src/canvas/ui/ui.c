@@ -7430,8 +7430,9 @@ struct ui_control
                                         struct ui_tween pip_x, pip_w;
                                         unsigned int marks;
                                         b32 closable, addable, add_clicked;
-                                        int close_item, close_hover, tab_right_click;
+                                        int close_item, close_hover;
                                         unsigned char hit_kind;
+                                        signed char tab_right_click;
                                         // Tab drag reorder & tear-off (default enabled; set UI_TAB_NO_REORDER / UI_TAB_NO_TEAR_OFF to disable).
                                         unsigned char tab_flags;
                                         signed char drag_from, drag_to, torn_item;
@@ -7448,6 +7449,7 @@ struct ui_control
                 };
         };
 };
+_Static_assert(sizeof(struct ui_control) == 2064, "ui_control ABI must match ui.asm.c");
 
 // The row a control's ripple and hover cover, in logical pixels.
 static fn ui_control_row(const struct ui_control address_to c, int address_to x, int address_to y, int address_to w, int address_to h)
