@@ -1,5 +1,5 @@
 /* KMS outputs, displays config, scanout buffers, hotplug/VRR/DPMS, cursor plane, and native DRM/syncobj helpers. */
-static void compositor_kmsg(string_address text, positive value, string_address tail);
+void compositor_kmsg(string_address text, positive value, string_address tail);
 static void compositor_text(const char *path, char *text, unsigned int room);
 static int compositor_turn_buffer(unsigned int at, unsigned int width, unsigned int height, struct drm_dumb *retired);
 static void compositor_turn_retire(const struct drm_dumb *retired);
@@ -1490,7 +1490,7 @@ static b32 compositor_space_first(void)
 
 // Probe every DRM card minor (real cards first, firmware cards second) until one has a connected screen.
 #define COMPOSITOR_CARDS 64
-static int compositor_uevents_open(void);
+int compositor_uevents_open(void);
 static int compositor_uevent_drm(const char *message, long length);
 
 static long compositor_card_node(unsigned int minor)
@@ -1964,8 +1964,7 @@ static void compositor_pointer_now(struct compositor_pointer *p)
         morph = compositor_sway_at(&compositor.cursor.morph, now);
         lens = compositor_sway_at(&compositor.cursor.lens, now);
         grow = compositor_sway_at(&compositor.cursor.stretch, now) * CP_DYN_STRETCH >> 8;
-        // Over a window's edge (a resize) the pointer keeps its size whatever is held: a drag of the edge neither grows it nor eases it.
-        scale = resize ? compositor_cursor_size() : (compositor_cursor_size() * (256 + compositor_sway_at(&compositor.cursor.press, now)) + 128) >> 8;
+        scale = (compositor_cursor_size() * (256 + compositor_sway_at(&compositor.cursor.press, now)) + 128) >> 8;
         most = (CP_SPAN_MOST << 8) / (compositor.cursor.dyn ? CP_DYN_CELL : CP_CELL);
         *p = (struct compositor_pointer){.dyn = compositor.cursor.dyn, .scale = scale < most ? scale : most, .ring = ring};
         if (!p->dyn)

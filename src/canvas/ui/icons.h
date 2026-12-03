@@ -33,12 +33,17 @@ static inline int icons_columns(const int room[4], int cell_w, int gap, int marg
 }
 
 // The top left of the cell column, row of the room's grid (column 0 at the edge the language starts from), at place[0] and place[1].
+// Distributes columns and rows evenly from margin to margin so all four corners of the desktop are always occupied.
 static inline void icons_cell_place(const int room[4], int cell_w, int cell_h, int gap, int margin, int rtl, int column, int row, int *place)
 {
-        long step = (long)cell_w + gap;
+        int cols = icons_columns(room, cell_w, gap, margin), rows = icons_rows(room, cell_h, gap, margin);
+        long span_x = (long)room[2] - 2l * margin - cell_w;
+        long span_y = (long)room[3] - 2l * margin - cell_h;
+        long off_x = cols > 1 ? (span_x * column) / (cols - 1) : 0;
+        long off_y = rows > 1 ? (span_y * row) / (rows - 1) : 0;
 
-        place[0] = (int)(rtl ? (long)room[0] + margin + column * step : (long)room[0] + room[2] - margin - cell_w - column * step);
-        place[1] = (int)((long)room[1] + margin + row * ((long)cell_h + gap));
+        place[0] = (int)(rtl ? (long)room[0] + margin + off_x : (long)room[0] + room[2] - margin - cell_w - off_x);
+        place[1] = (int)((long)room[1] + margin + off_y);
 }
 
 // count icons laid in the room, each one's top left at place[2k] and place[2k + 1]: how many are laid, those that fit whole.
@@ -57,21 +62,24 @@ static inline int icons_lay(const int room[4], int cell_w, int cell_h, int gap, 
 }
 
 /*
-        The cell of the room's grid a point is in, its column and row at cell[0] and cell[1]: each cell owns half the gap round it, and a
-        point in the room's margin or past the last whole column or row is the nearest cell's. 0 for a point outside the room, or a room
-        with no cell in it: where an icon let go of there is put nowhere.
+        The cell of the room's grid a point is in, its column and row at cell[0] and cell[1]: matches icons_cell_place's
+        even distribution across the full desktop room so all four corners snap cleanly.
 */
 static inline int icons_cell_at(const int room[4], int cell_w, int cell_h, int gap, int margin, int rtl, int x, int y, int *cell)
 {
         int rows = icons_rows(room, cell_h, gap, margin), columns = icons_columns(room, cell_w, gap, margin);
-        long step_x = (long)cell_w + gap, step_y = (long)cell_h + gap, along, down, column, row;
+        long span_x = (long)room[2] - 2l * margin - cell_w;
+        long span_y = (long)room[3] - 2l * margin - cell_h;
+        long along, down, column, row;
 
         if (rows <= 0 || columns <= 0 || x < room[0] || y < room[1] || (long)x >= (long)room[0] + room[2] || (long)y >= (long)room[1] + room[3])
                 return 0;
-        along = rtl ? (long)x - ((long)room[0] + margin - gap / 2) : ((long)room[0] + room[2] - margin + gap / 2) - 1 - x;
-        down = (long)y - ((long)room[1] + margin - gap / 2);
-        column = along < 0 ? 0 : along / step_x, row = down < 0 ? 0 : down / step_y;
-        cell[0] = (int)(column >= columns ? columns - 1 : column), cell[1] = (int)(row >= rows ? rows - 1 : row);
+        along = rtl ? (long)x - ((long)room[0] + margin + cell_w / 2) : ((long)room[0] + room[2] - margin - cell_w / 2) - x;
+        down = (long)y - ((long)room[1] + margin + cell_h / 2);
+        column = columns > 1 && span_x > 0 ? (along * (columns - 1) + span_x / 2) / span_x : 0;
+        row = rows > 1 && span_y > 0 ? (down * (rows - 1) + span_y / 2) / span_y : 0;
+        cell[0] = (int)(column < 0 ? 0 : column >= columns ? columns - 1 : column);
+        cell[1] = (int)(row < 0 ? 0 : row >= rows ? rows - 1 : row);
         return 1;
 }
 

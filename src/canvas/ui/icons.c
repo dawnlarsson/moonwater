@@ -107,6 +107,10 @@ struct icons_one
         unsigned char opens;       // a folder or a plain file, a link's by its target (icons_entry): a device, a pipe or a socket is never opened
         unsigned char linked;      // a symbolic link
         unsigned char missing;     // a link to nothing: dimmed, said missing, never opened
+        unsigned char drive;       // 0: desktop file, 1: mounted removable USB/CD, 2: unmounted USB/CD
+        unsigned char optical;     // 1: optical disc (CD/DVD)
+        unsigned char selected;    // 1: selected via rubber-band chord drag
+        unsigned int dev;          // block device node name (e.g. "sdb1", "sr0") in icons_state.text, 0 for none
 };
 
 static struct
@@ -154,14 +158,19 @@ static struct
         unsigned long keys_bytes;
         struct icons_facts warned;      // the layout file last said to be none, so it is said once
         // The drag of the chosen icon: held by the left button, moved past the slop, and its ghost at the hand.
-        b32 held, moved;
+        // Also Right+Left chord rubber-band selection on the desktop (matching Files).
+        b32 held, moved, band_on;
         int press[2], grab[2];          // where the press was, and from the tile's top left
         int ghost[4];                   // the ghost's place and size in the space, w 0 for none
         unsigned int *ghost_pixels;
         unsigned long ghost_bytes;
+        int band[4];                    // rubber-band rect [x, y, w, h]
+        unsigned int *band_pixels;
+        unsigned long band_bytes;
         // A shortcut let go on the desktop that was asked about: the same let go again soon replaces it.
         char asked[ICONS_PATH];
         positive asked_at;
+        unsigned long drives_stamp; // hash of /proc/self/mounts + /sys/block removable drives
 } icons_state = {.wd = -1, .chosen = -1};
 
 static struct ui icons_ui;
@@ -186,19 +195,26 @@ static unsigned int icons_keep(const char *bytes, positive length, b32 foreign)
         return at;
 }
 
-static void icons_add(const char *name, positive name_length, const char *target, positive target_length, unsigned int kind, struct icons_kind is)
+static void icons_add_ex(const char *label, positive label_length, const char *name, positive name_length, const char *target, positive target_length,
+                         unsigned int kind, struct icons_kind is, unsigned char drive, unsigned char optical, const char *dev)
 {
         void *p = icons_state.icon;
-        unsigned int shown, kept, pointed = 0;
+        unsigned int shown, kept, pointed = 0, dev_at = 0;
 
         if (!mem_buf_grow(&p, &icons_state.icon_bytes, (icons_state.count + 1ul) * sizeof(struct icons_one), MEM_BUF_KEEP | MEM_BUF_GROW_2X))
                 return;
         icons_state.icon = (struct icons_one *)p;
-        if ((shown = icons_keep(name, name_length, 1)) == ~0u || (kept = icons_keep(name, name_length, 0)) == ~0u ||
-            (target_length && (pointed = icons_keep(target, target_length, 0)) == ~0u))
+        if ((shown = icons_keep(label, label_length, 1)) == ~0u || (kept = icons_keep(name, name_length, 0)) == ~0u ||
+            (target_length && (pointed = icons_keep(target, target_length, 0)) == ~0u) ||
+            (dev && dev[0] && (dev_at = icons_keep(dev, string_length((string_address)dev), 0)) == ~0u))
                 return;
         icons_state.icon[icons_state.count++] = (struct icons_one){kind,    shown,  kept, (unsigned int)name_length, pointed, (unsigned int)target_length,
-                                                                   {-1, -1}, -1,    is.folder, is.opens, is.linked, is.missing};
+                                                                   {-1, -1}, -1,    is.folder, is.opens, is.linked, is.missing, drive, optical, 0, dev_at};
+}
+
+static void icons_add(const char *name, positive name_length, const char *target, positive target_length, unsigned int kind, struct icons_kind is)
+{
+        icons_add_ex(name, name_length, name, name_length, target, target_length, kind, is, 0, 0, null);
 }
 
 // The folder's icons sorted from first: folders, then files, each by name (icons.h's icons_before), a gap's sort.
@@ -550,11 +566,237 @@ static int icons_named(const char *name)
         return -1;
 }
 
+/* ---- macOS-style USB drives & CDs on the desktop ---- */
+
+static long icons_read_small(const char *path, char *buf, positive room)
+{
+        bipolar fd = system_open_at(AT_FDCWD, (string_address)path, FILE_READ | O_CLOEXEC | O_NONBLOCK);
+        long got;
+
+        if (fd < 0)
+                return -1;
+        got = (long)system_call_3(syscall(read), (positive)fd, (positive)buf, room - 1);
+        system_close(fd);
+        if (got < 0)
+                return -1;
+        buf[got] = 0;
+        return got;
+}
+
+static void icons_unescape_mount(const char *src, positive len, char *dst, positive room)
+{
+        positive out = 0;
+        for (positive i = 0; i < len && out + 1 < room; i++)
+        {
+                if (src[i] == '\\' && i + 3 < len && src[i + 1] >= '0' && src[i + 1] <= '7' &&
+                    src[i + 2] >= '0' && src[i + 2] <= '7' && src[i + 3] >= '0' && src[i + 3] <= '7')
+                {
+                        dst[out++] = (char)(((src[i + 1] - '0') << 6) | ((src[i + 2] - '0') << 3) | (src[i + 3] - '0'));
+                        i += 3;
+                }
+                else
+                        dst[out++] = src[i];
+        }
+        dst[out] = 0;
+}
+
+static int icons_sysfs_removable(const char *disk)
+{
+        char path[128], buf[16];
+        if (!disk[0] || !string_join((p8 *)path, sizeof(path), (string_address) "/sys/block/", (string_address)disk, "/removable"))
+                return 0;
+        return icons_read_small(path, buf, sizeof(buf)) > 0 && buf[0] == '1';
+}
+
+static int icons_sysfs_nonzero_size(const char *disk)
+{
+        char path[128], buf[32];
+        if (!disk[0] || !string_join((p8 *)path, sizeof(path), (string_address) "/sys/block/", (string_address)disk, "/size"))
+                return 0;
+        return icons_read_small(path, buf, sizeof(buf)) > 0 && buf[0] > '0' && buf[0] <= '9';
+}
+
+static void icons_disk_base(const char *dev, char *disk, positive room)
+{
+        positive len = string_length((string_address)dev);
+        if (len >= room)
+                len = room - 1;
+        memory_copy(disk, dev, len), disk[len] = 0;
+        // Strip partition suffix: sdb1 -> sdb, mmcblk0p1 -> mmcblk0, nvme0n1p1 -> nvme0n1
+        if ((disk[0] == 's' && disk[1] == 'd') || (disk[0] == 'v' && disk[1] == 'd'))
+        {
+                while (len > 2 && disk[len - 1] >= '0' && disk[len - 1] <= '9')
+                        disk[--len] = 0;
+        }
+        else if (len > 2)
+        {
+                positive k = len;
+                while (k > 0 && disk[k - 1] >= '0' && disk[k - 1] <= '9')
+                        k--;
+                if (k > 1 && disk[k - 1] == 'p' && disk[k - 2] >= '0' && disk[k - 2] <= '9')
+                        disk[k - 1] = 0;
+        }
+}
+
+static void icons_disk_model(const char *disk, char *out, positive room)
+{
+        char path[160], raw[96];
+        out[0] = 0;
+        if (!string_join((p8 *)path, sizeof(path), (string_address) "/sys/block/", (string_address)disk, "/device/model"))
+                return;
+        long got = icons_read_small(path, raw, sizeof(raw));
+        if (got <= 0)
+                return;
+        while (got > 0 && (raw[got - 1] == '\n' || raw[got - 1] == '\r' || raw[got - 1] == ' ' || raw[got - 1] == '\t'))
+                raw[--got] = 0;
+        long start = 0;
+        while (start < got && (raw[start] == ' ' || raw[start] == '\t'))
+                start++;
+        if (got > start)
+                string_copy_bounded((p8 *)out, (string_address)(raw + start), room);
+}
+
+static unsigned long icons_drives_stamp(void)
+{
+        char buf[16384];
+        p8 dblock[4096];
+        unsigned long hash = 5381ul;
+        long got = icons_read_small("/proc/self/mounts", buf, sizeof(buf));
+        if (got > 0)
+                hash ^= (unsigned long)memory_hash_33((address_any)buf, (positive)got);
+        bipolar dir = system_open_at(AT_FDCWD, (string_address) "/sys/block", FILE_READ | O_DIRECTORY | O_CLOEXEC);
+        if (dir >= 0)
+        {
+                bipolar n;
+                while ((n = system_call_3(syscall(getdents64), (positive)dir, (positive)dblock, sizeof(dblock))) > 0)
+                        for (bipolar at = 0; at < n;)
+                        {
+                                const struct linux_dirent64 *rec = (const struct linux_dirent64 *)(dblock + at);
+                                const char *dn = (const char *)rec->d_name;
+                                at += rec->d_reclen ? rec->d_reclen : n;
+                                if (!icons_name_shown(dn))
+                                        continue;
+                                if ((dn[0] == 's' && dn[1] == 'r') || icons_sysfs_removable(dn))
+                                {
+                                        hash = hash * 33ul ^ (unsigned long)memory_hash_33((address_any)dn, string_length((string_address)dn));
+                                        hash = hash * 33ul ^ (unsigned long)icons_sysfs_nonzero_size(dn);
+                                }
+                        }
+                system_close(dir);
+        }
+        return hash ? hash : 1ul;
+}
+
+static void icons_list_drives(void)
+{
+        char mounts[16384], mounted_disks[32][32];
+        int mounted_count = 0;
+        long got = icons_read_small("/proc/self/mounts", mounts, sizeof(mounts));
+        struct icons_kind drive_is = {0040000u, 0, 0, 1, 1};
+
+        // 1. Mounted removable drives & CDs from /proc/self/mounts
+        if (got > 0)
+        {
+                long pos = 0;
+                while (pos < got)
+                {
+                        long line_end = pos;
+                        while (line_end < got && mounts[line_end] != '\n')
+                                line_end++;
+                        // Fields: dev mnt fstype ...
+                        long f0s = pos, f0e = pos;
+                        while (f0e < line_end && mounts[f0e] != ' ')
+                                f0e++;
+                        long f1s = f0e + 1, f1e = f1s;
+                        while (f1e < line_end && mounts[f1e] != ' ')
+                                f1e++;
+                        long f2s = f1e + 1, f2e = f2s;
+                        while (f2e < line_end && mounts[f2e] != ' ')
+                                f2e++;
+                        pos = line_end + 1;
+                        if (f1s >= line_end || f1e <= f1s)
+                                continue;
+
+                        char dev[128], mnt[ICONS_PATH], fstype[32], disk[32];
+                        positive dlen = (positive)(f0e - f0s);
+                        if (dlen >= sizeof(dev))
+                                dlen = sizeof(dev) - 1;
+                        memory_copy(dev, mounts + f0s, dlen), dev[dlen] = 0;
+                        icons_unescape_mount(mounts + f1s, (positive)(f1e - f1s), mnt, sizeof(mnt));
+                        positive flen = f2e > f2s ? (positive)(f2e - f2s) : 0;
+                        if (flen >= sizeof(fstype))
+                                flen = sizeof(fstype) - 1;
+                        memory_copy(fstype, mounts + f2s, flen), fstype[flen] = 0;
+
+                        const char *node = (dev[0] == '/' && dev[1] == 'd' && dev[2] == 'e' && dev[3] == 'v' && dev[4] == '/') ? dev + 5 : null;
+                        disk[0] = 0;
+                        if (node)
+                        {
+                                icons_disk_base(node, disk, sizeof(disk));
+                                if (mounted_count < 32 && disk[0])
+                                        string_copy_bounded((p8 *)mounted_disks[mounted_count++], (string_address)disk, sizeof(mounted_disks[0]));
+                        }
+                        int optical = (node && node[0] == 's' && node[1] == 'r') ||
+                                      string_equals((string_address)fstype, (string_address) "iso9660") ||
+                                      string_equals((string_address)fstype, (string_address) "udf");
+                        int shown = icons_mount_shown(mnt) ||
+                                    (node && (optical || icons_sysfs_removable(disk)) &&
+                                     ((mnt[0] == '/' && mnt[1] == 'm' && mnt[2] == 'e' && mnt[3] == 'd' && mnt[4] == 'i' && mnt[5] == 'a' && mnt[6] == '/') ||
+                                      (mnt[0] == '/' && mnt[1] == 'm' && mnt[2] == 'n' && mnt[3] == 't' && mnt[4] == '/')));
+                        if (!shown)
+                                continue;
+                        const char *label = mnt;
+                        for (const char *s = mnt; *s; s++)
+                                if (*s == '/' && s[1])
+                                        label = s + 1;
+                        icons_add_ex(label, string_length((string_address)label), mnt, string_length((string_address)mnt), "", 0,
+                                     optical ? UI_FILE_DISC : UI_FILE_STICK, drive_is, 1, (unsigned char)optical, node ? node : "");
+                }
+        }
+
+        // 2. Unmounted plugged-in USB drives & inserted CDs from /sys/block (macOS style)
+        p8 dblock[4096];
+        bipolar dir = system_open_at(AT_FDCWD, (string_address) "/sys/block", FILE_READ | O_DIRECTORY | O_CLOEXEC);
+        if (dir >= 0)
+        {
+                bipolar n;
+                while ((n = system_call_3(syscall(getdents64), (positive)dir, (positive)dblock, sizeof(dblock))) > 0)
+                        for (bipolar at = 0; at < n;)
+                        {
+                                const struct linux_dirent64 *rec = (const struct linux_dirent64 *)(dblock + at);
+                                const char *dn = (const char *)rec->d_name;
+                                at += rec->d_reclen ? rec->d_reclen : n;
+                                if (!icons_name_shown(dn))
+                                        continue;
+                                int optical = dn[0] == 's' && dn[1] == 'r';
+                                if (!optical && !icons_sysfs_removable(dn))
+                                        continue;
+                                if (!icons_sysfs_nonzero_size(dn))
+                                        continue;
+                                int already = 0;
+                                for (int k = 0; k < mounted_count; k++)
+                                        if (string_equals((string_address)mounted_disks[k], (string_address)dn))
+                                                already = 1;
+                                if (already)
+                                        continue;
+                                char model[64], key[96];
+                                icons_disk_model(dn, model, sizeof(model));
+                                const char *label = model[0] ? model : (optical ? "Disc" : dn);
+                                string_join((p8 *)key, sizeof(key), (string_address) "/dev/", (string_address)dn, "");
+                                icons_add_ex(label, string_length((string_address)label), key, string_length((string_address)key), "", 0,
+                                             optical ? UI_FILE_DISC : UI_FILE_STICK, drive_is, 2, (unsigned char)optical, dn);
+                        }
+                system_close(dir);
+        }
+}
+
 // The icons read again, and the layout file with them, the one chosen kept by its name, and laid again at the next present.
 static void icons_list(void)
 {
         icons_state.count = icons_state.text_used = 0;
+        icons_list_drives();
         icons_list_folder();
+        icons_state.drives_stamp = icons_drives_stamp();
         icons_layout_read();
         icons_layout_take();
         icons_state.chosen = icons_named(icons_state.chosen_name);
@@ -678,33 +920,41 @@ static void icons_tile(struct ui *ui, const struct icons_one *icon, int x, int y
         int scale = icons_state.scale, cw = icons_state.cell_w, ch = icons_state.cell_h, pad = ICONS_PAD * scale / 100;
         int glyph = ICONS_GLYPH * scale / 100, radius = UI_RADIUS * scale / 100, line = ICONS_LINE * scale / 100, top;
         unsigned int fade = dim ? 2u : 1u;
-        unsigned int glass = (ui_role(UI_SURFACE) & 0xffffffu) | ((chosen ? 0xd0u : 0x99u) / fade) << 24;
-        unsigned int rim = chosen ? (ui_role(UI_ACCENT_BRIGHT) & 0xffffffu) | (0xffu / fade) << 24 : (ui_role(UI_ON_SURFACE) & 0xffffffu) | (0x2eu / fade) << 24;
+        unsigned int glass = (ui_role(UI_SURFACE) & 0xffffffu) | ((chosen ? 0xd0u : 0x55u) / fade) << 24;
+        unsigned int rim = chosen ? (ui_role(UI_ACCENT_BRIGHT) & 0xffffffu) | (0xffu / fade) << 24 : (ui_role(UI_ON_SURFACE) & 0xffffffu) | (0x1eu / fade) << 24;
         unsigned int ink = (ui_role(UI_ON_SURFACE) & 0xffffffu) | (0xffu / fade) << 24;
         struct ui_box tile = {x * 256, y * 256, (x + cw) * 256, (y + ch) * 256, radius * 256, radius * 256};
         char extension[8], fitted[ICONS_PATH];
 
         if (icon->missing)
                 glyph = glyph * 2 / 3;
-        ui_kit_fill(ui, &tile, glass, null);
-        ui_kit_ring(ui, &tile, chosen ? 2 * ui_stroke(ui) : ui_stroke(ui), rim);
+        if (chosen)
+        {
+                ui_kit_fill(ui, &tile, glass, null);
+                ui_kit_ring(ui, &tile, 2 * ui_stroke(ui), rim);
+        }
         ui_file_icon(ui, icon->kind, icon->folder ? null : ui_file_extension(icons_text(icon->name), extension, sizeof(extension)),
                      x + (cw - glyph) / 2, y + pad, glyph, ink);
         top = y + pad + glyph + pad / 2;
         if (compositor.engine)
         {
                 string_address said;
-                int width;
+                int width, sh = scale >= 150 ? 2 : 1;
+                unsigned int shadow = (0x88u / fade) << 24;
 
                 if (icon->missing)
                 {
                         said = ui_fit(ui, (string_address)WORDS(icons_missing), UI_LABEL_MEDIUM, cw - 2 * pad, fitted, sizeof(fitted));
                         width = ui_kit_measure(ui, said, UI_LABEL_MEDIUM);
+                        if (!chosen)
+                                ui_kit_text(ui, x + (cw - width) / 2 + sh, ui_kit_baseline(ui, top + sh, UI_LABEL_MEDIUM), said, UI_LABEL_MEDIUM, shadow, 0);
                         ui_kit_text(ui, x + (cw - width) / 2, ui_kit_baseline(ui, top, UI_LABEL_MEDIUM), said, UI_LABEL_MEDIUM, ink, 0);
                         top += line;
                 }
                 said = ui_fit(ui, (string_address)icons_text(icon->label), UI_LABEL_MEDIUM, cw - 2 * pad, fitted, sizeof(fitted));
                 width = ui_kit_measure(ui, said, UI_LABEL_MEDIUM);
+                if (!chosen)
+                        ui_kit_text(ui, x + (cw - width) / 2 + sh, ui_kit_baseline(ui, top + sh, UI_LABEL_MEDIUM), said, UI_LABEL_MEDIUM, shadow, 0);
                 ui_kit_text(ui, x + (cw - width) / 2, ui_kit_baseline(ui, top, UI_LABEL_MEDIUM), said, UI_LABEL_MEDIUM, ink, 0);
         }
         if (chosen && keyed)
@@ -737,10 +987,10 @@ static void icons_paint(void)
         for (int k = 0; k < icons_state.laid; k++)
         {
                 const struct icons_one *icon = &icons_state.icon[k];
-                int chosen = k == icons_state.chosen;
+                int chosen = k == icons_state.chosen || icon->selected;
 
                 icons_tile(ui, icon, icons_state.place[2 * k] - icons_state.picture[0], icons_state.place[2 * k + 1] - icons_state.picture[1], chosen,
-                           icons_state.keyed && !icons_state.moved, icon->missing || (chosen && icons_state.moved), w, h);
+                           k == icons_state.chosen && icons_state.keyed && !icons_state.moved, icon->missing || (k == icons_state.chosen && icons_state.moved), w, h);
         }
         ui_card_theme_give(&kept);
 }
@@ -812,6 +1062,13 @@ static void icons_look_again(positive now)
                 return;
         icons_state.looked = now;
         here = icons_stat(AT_FDCWD, icons_state.folder, 0, &facts) == 0 && (facts.mode & 0170000u) == 0040000u;
+        unsigned long dstamp = icons_drives_stamp();
+        if (dstamp != icons_state.drives_stamp)
+        {
+                icons_state.drives_stamp = dstamp;
+                icons_changed();
+                return;
+        }
         if (here == (icons_state.read.inode != 0) &&
             (!here || (facts.inode == icons_state.read.inode && facts.device_major == icons_state.read.device_major && facts.device_minor == icons_state.read.device_minor)))
                 return;
@@ -862,7 +1119,26 @@ static unsigned int icons_frames(struct compositor_frame *frames, unsigned int *
                 frame->blend = 1, frame->layer = 1;
                 rows[at + 1] = (unsigned int)COMPOSITOR_ROWS, put = 2;
         }
+        if (icons_state.band_on && icons_state.band_pixels && icons_state.band[2] > 0 && icons_state.band[3] > 0 && at + put < room)
+        {
+                frame = &frames[at + put];
+                memory_zero(frame, sizeof(*frame));
+                frame->x = icons_state.band[0], frame->y = icons_state.band[1], frame->width = icons_state.band[2], frame->height = icons_state.band[3];
+                frame->scale = icons_state.scale, frame->pixels = icons_state.band_pixels, frame->pitch = compositor_whole_lines(icons_state.band[2]);
+                frame->blend = 1, frame->layer = 1;
+                rows[at + put] = (unsigned int)COMPOSITOR_ROWS, put++;
+        }
         return put;
+}
+
+static void icons_clear_selected(void)
+{
+        b32 any = 0;
+        for (unsigned int k = 0; k < icons_state.count; k++)
+                if (icons_state.icon[k].selected)
+                        icons_state.icon[k].selected = 0, any = 1;
+        if (any)
+                icons_state.stale = 1, icons_damage();
 }
 
 // One icon chosen (-1: none), with the keys or without, and painted so.
@@ -878,12 +1154,12 @@ static void icons_choose(int at, b32 keyed)
         icons_damage();
 }
 
-// A window took the keys: the choice stays, without them.
+// A window took the keys: unselect desktop icons so nothing stays stuck highlighted.
 static void icons_focus_moved(void *context, int was, int now)
 {
         (void)context, (void)was;
-        if (now >= 0 && icons_state.keyed)
-                icons_choose(icons_state.chosen, 0);
+        if (now >= 0)
+                icons_choose(-1, 0), icons_clear_selected();
 }
 
 /*
@@ -925,6 +1201,12 @@ static void icons_open(int at)
         if (at < 0 || at >= (int)icons_state.count || !icons_state.icon[at].opens || icons_state.icon[at].missing)
                 return;
         icon = &icons_state.icon[at], name = icons_text(icon->name);
+        if (icon->drive == 2)
+        {
+                string_address fargv[2] = {(string_address) "/files", null};
+                (void)compositor_wall_start_program(fargv);
+                return;
+        }
         if (icon->linked ? !icons_link_target(icon, path, sizeof(path))
                          : !(name[0] == '/' ? string_copy_bounded((p8 *)path, (string_address)name, sizeof(path)) < sizeof(path)
                                             : string_join((p8 *)path, sizeof(path), (string_address)icons_state.folder, "/", (string_address)name)))
@@ -932,26 +1214,337 @@ static void icons_open(int at)
         (void)compositor_wall_start_program(argv);
 }
 
-// A press on the bare desktop (no window and no band under the hand, compositor_button): the left button on an icon chooses it and takes
-// the keys, and a second press on it soon after opens it, else it is held for a drag; anywhere else it lets the choice go. 1 when it was an
-// icon's.
-static int icons_press(unsigned int code, int x, int y)
+static int icons_right_press(int x, int y, int *is_drive, int *can_open)
 {
-        int at, again;
+        int at;
 
-        if (code != COMPOSITOR_BTN_LEFT || !icons_state.begun)
+        if (!icons_state.begun)
                 return 0;
         at = icons_at(icons_state.place, icons_state.laid, icons_state.cell_w, icons_state.cell_h, x, y);
         if (at < 0)
+                return 0;
+        if (!icons_state.icon[at].selected)
+                icons_choose(at, 1);
+        else
         {
-                icons_choose(-1, 0);
+                icons_state.chosen = at, icons_state.keyed = 1;
+                string_copy_bounded((p8 *)icons_state.chosen_name, (string_address)icons_text(icons_state.icon[at].name), sizeof(icons_state.chosen_name));
+                icons_state.stale = 1, icons_damage();
+        }
+        compositor_focus(COMPOSITOR_NONE);
+        if (is_drive)
+                *is_drive = icons_state.icon[at].drive != 0;
+        if (can_open)
+                *can_open = icons_state.icon[at].opens && !icons_state.icon[at].missing;
+        return 1;
+}
+
+static void icons_open_chosen(void)
+{
+        if (icons_state.chosen >= 0 && icons_state.chosen < (int)icons_state.count)
+                icons_open(icons_state.chosen);
+}
+
+static int icons_unlink_tree(bipolar dir, const char *name, int depth)
+{
+        struct icons_facts own;
+        if (depth > 16 || icons_stat(dir, name, ICONS_AT_SYMLINK_NOFOLLOW, &own) < 0)
+                return -1;
+        if ((own.mode & 0170000u) == 0040000u)
+        {
+                bipolar sub = system_open_at(dir, (string_address)name, FILE_READ | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+                if (sub >= 0)
+                {
+                        p8 block[4096];
+                        bipolar got;
+                        while ((got = system_call_3(syscall(getdents64), (positive)sub, (positive)block, sizeof(block))) > 0)
+                                for (bipolar at = 0; at < got;)
+                                {
+                                        const struct linux_dirent64 *rec = (const struct linux_dirent64 *)(block + at);
+                                        const char *child = (const char *)rec->d_name;
+                                        at += rec->d_reclen ? rec->d_reclen : got;
+                                        if ((child[0] == '.' && !child[1]) || (child[0] == '.' && child[1] == '.' && !child[2]))
+                                                continue;
+                                        (void)icons_unlink_tree(sub, child, depth + 1);
+                                }
+                        system_close(sub);
+                }
+                return system_remove_at(dir, (string_address)name, 0x200) >= 0 ? 0 : -1; // AT_REMOVEDIR
+        }
+        return system_remove_at(dir, (string_address)name, 0) >= 0 ? 0 : -1;
+}
+
+static void icons_remove_chosen(void)
+{
+        int removed = 0, any_sel = 0;
+        for (unsigned int k = 0; k < icons_state.count; k++)
+                if (icons_state.icon[k].selected)
+                        any_sel = 1;
+        if (!any_sel && (icons_state.chosen < 0 || icons_state.chosen >= (int)icons_state.count))
+                return;
+        bipolar dir = system_open_at(AT_FDCWD, (string_address)icons_state.folder, FILE_READ | O_DIRECTORY | O_CLOEXEC);
+        if (dir < 0)
+                return;
+        for (unsigned int k = 0; k < icons_state.count; k++)
+        {
+                const struct icons_one *icon = &icons_state.icon[k];
+                if (icon->drive)
+                        continue;
+                if (any_sel ? (icon->selected || (int)k == icons_state.chosen) : ((int)k == icons_state.chosen))
+                        if (icons_unlink_tree(dir, icons_text(icon->name), 0) == 0)
+                                removed = 1;
+        }
+        system_close(dir);
+        if (removed)
+                icons_choose(-1, 0), icons_changed();
+}
+
+static void icons_eject_chosen(void)
+{
+        int at = icons_state.chosen;
+        if (at < 0 || at >= (int)icons_state.count)
+                return;
+        const struct icons_one *icon = &icons_state.icon[at];
+        if (!icon->drive || !icon->dev)
+                return;
+        const char *dev = icons_text(icon->dev);
+        string_address argv[5] = {(string_address) "/moonwater",
+                                  (string_address)(icon->optical ? "disc" : "device"),
+                                  (string_address) "eject",
+                                  (string_address)dev,
+                                  null};
+        (void)compositor_wall_start_program(argv);
+        icons_state.drives_stamp = 0;
+        icons_changed();
+}
+
+/*
+        Polished Windows-style system-wide drag-and-drop preview card:
+        frosted elevated rounded pill with real proportional UI font, crisp vector file icon,
+        optional filename or item count, and colored action badge (Copy / Move / Link to Desktop / Not allowed).
+*/
+static int icons_drag_preview_paint(int action, unsigned int items, unsigned int kind, int on_desktop, const p8 *uris, positive uri_len,
+                                    unsigned int **pixels_io, unsigned long *bytes_io, unsigned long *pitch_out, int *w_out, int *h_out)
+{
+        struct windows *table = compositor.table;
+        unsigned int themed = table && table->themed;
+        int scale = compositor.scale > 0 ? compositor.scale : 100;
+        int pad_x = 10 * scale / 100, pad_y = 6 * scale / 100, gap = 8 * scale / 100;
+        int icon_sz = 22 * scale / 100, badge_h = 20 * scale / 100, badge_pad = 7 * scale / 100;
+        int radius = UI_RADIUS * scale / 100;
+        int file_kind = kind > 0 && (int)kind - 1 < UI_FILE_KINDS ? (int)kind - 1 : -1;
+        const char *action_text = on_desktop && (action & (WINDOWS_DRAG_COPY | WINDOWS_DRAG_MOVE))
+                                      ? WORDS(drag_link_desktop)
+                                      : (action & WINDOWS_DRAG_COPY) ? WORDS(drag_copy)
+                                      : (action & WINDOWS_DRAG_MOVE) ? WORDS(drag_move)
+                                      : (action & WINDOWS_DRAG_ASK)  ? WORDS(drag_drop)
+                                                                     : WORDS(drag_not_allowed);
+        char sub_buf[128], fitted[128];
+        const char *sub_text = null;
+        struct ui ui;
+        struct ui_card_theme kept;
+
+        sub_buf[0] = 0;
+        if (items > 1)
+        {
+                unsigned int capped = items > 9999 ? 9999 : items;
+                char num[16];
+                positive nlen = positive_into_string((p8 *)num, capped);
+                num[nlen] = 0;
+                string_join((p8 *)sub_buf, sizeof(sub_buf), (string_address)num, " ", (string_address) "items");
+                sub_text = sub_buf;
+        }
+        else if (uris && uri_len > 0)
+        {
+                positive at = 0;
+                char path[512];
+                if (ui_uri_next(uris, uri_len, &at, (p8 *)path, sizeof(path)))
+                {
+                        positive len = string_length((string_address)path);
+                        while (len > 1 && path[len - 1] == '/')
+                                path[--len] = 0;
+                        positive start = len;
+                        while (start > 0 && path[start - 1] != '/')
+                                start--;
+                        (void)ui_label_foreign(sub_buf, sizeof(sub_buf), (const p8 *)(path + start), len - start);
+                        if (sub_buf[0])
+                                sub_text = sub_buf;
+                }
+        }
+
+        ui_card_theme_take(&kept, themed ? table->theme : UI_THEME_LIGHT, themed ? table->accent : UI_ACCENT_STANDARD);
+        // Measure text widths using a scratch ui with compositor's real font engine
+        memory_zero(&ui, sizeof(ui));
+        ui.scale = scale, ui.engine = compositor.engine, ui.regular = &compositor.face;
+        int act_w = compositor.engine ? ui_kit_measure(&ui, (string_address)action_text, UI_LABEL_MEDIUM) : 48 * scale / 100;
+        int sym_w = 12 * scale / 100;
+        int pill_w = badge_pad + sym_w + 4 * scale / 100 + act_w + badge_pad;
+        int sub_w = 0;
+        int max_sub = 160 * scale / 100;
+        if (sub_text && compositor.engine)
+        {
+                sub_text = (const char *)ui_fit(&ui, (string_address)sub_text, UI_LABEL_MEDIUM, max_sub, fitted, sizeof(fitted));
+                sub_w = ui_kit_measure(&ui, (string_address)sub_text, UI_LABEL_MEDIUM);
+        }
+
+        int has_icon = file_kind >= 0 || sub_text != null;
+        if (has_icon && file_kind < 0)
+                file_kind = UI_FILE_PLAIN;
+        int w = pad_x + (has_icon ? icon_sz + gap : 0) + (sub_w ? sub_w + gap : 0) + pill_w + pad_x;
+        int h = (has_icon ? icon_sz : badge_h) + 2 * pad_y + 2 * scale / 100;
+        if (h < 32 * scale / 100)
+                h = 32 * scale / 100;
+        if (w > COMPOSITOR_CHIP_W_MOST)
+                w = COMPOSITOR_CHIP_W_MOST;
+        if (h > COMPOSITOR_CHIP_H_MOST)
+                h = COMPOSITOR_CHIP_H_MOST;
+
+        unsigned long pitch = compositor_whole_lines(w);
+        void *p = *pixels_io;
+        if (!mem_buf_grow(&p, bytes_io, pitch * (unsigned long)h * 4, MEM_BUF_GPU_FORGET))
+        {
+                ui_card_theme_give(&kept);
+                return 0;
+        }
+        *pixels_io = (unsigned int *)p;
+        memory_zero(*pixels_io, pitch * (unsigned long)h * 4);
+        ui_card_ui(&ui, *pixels_io, pitch, w, h, scale, compositor.engine, &compositor.face);
+
+        unsigned int bg = (ui_role(UI_SURFACE) & 0xffffffu) | 0xf0000000u;
+        unsigned int border = (action & (WINDOWS_DRAG_COPY | WINDOWS_DRAG_MOVE | WINDOWS_DRAG_ASK))
+                                  ? ((ui_role(UI_ACCENT_BRIGHT) & 0xffffffu) | 0x88000000u)
+                                  : ((ui_role(UI_ON_SURFACE) & 0xffffffu) | 0x38000000u);
+        unsigned int ink = ui_role(UI_ON_SURFACE) | 0xff000000u;
+        struct ui_box card = {256, 256, (w - 1) * 256, (h - 1) * 256, radius * 256, radius * 256};
+        ui_kit_fill(&ui, &card, bg, null);
+        ui_kit_ring(&ui, &card, ui_stroke(&ui), border);
+
+        int cx = pad_x;
+        if (has_icon)
+        {
+                ui_file_icon(&ui, (unsigned int)file_kind, null, cx, (h - icon_sz) / 2, icon_sz, ink);
+                cx += icon_sz + gap;
+        }
+        if (sub_text && sub_w && compositor.engine)
+        {
+                int ty = (h - ICONS_LINE * scale / 100) / 2;
+                ui_kit_text(&ui, cx, ui_kit_baseline(&ui, ty, UI_LABEL_MEDIUM), (string_address)sub_text, UI_LABEL_MEDIUM, ink, 0);
+                cx += sub_w + gap;
+        }
+
+        // Colored Windows-style action badge pill
+        unsigned int pill_bg = on_desktop && (action & (WINDOWS_DRAG_COPY | WINDOWS_DRAG_MOVE))
+                                   ? (ui_role(UI_ACCENT_BRIGHT) | 0xff000000u)
+                                   : (action & WINDOWS_DRAG_COPY) ? 0xff1a7f37u
+                                   : (action & WINDOWS_DRAG_MOVE) ? (ui_role(UI_ACCENT_BRIGHT) | 0xff000000u)
+                                   : (action & WINDOWS_DRAG_ASK)  ? (ui_role(UI_ACCENT_BRIGHT) | 0xff000000u)
+                                                                  : 0xffb42318u;
+        unsigned int pill_ink = 0xffffffffu;
+        int py = (h - badge_h) / 2;
+        int pr = (badge_h / 2) * 256;
+        struct ui_box pill = {cx * 256, py * 256, (cx + pill_w) * 256, (py + badge_h) * 256, pr, pr};
+        ui_kit_fill(&ui, &pill, pill_bg, null);
+
+        // Crisp vector action glyph inside the pill
+        int gx = cx + badge_pad, gy = (h - sym_w) / 2;
+        if (on_desktop && (action & (WINDOWS_DRAG_COPY | WINDOWS_DRAG_MOVE)))
+                ui_icon(&ui, UI_ICON_LINK, gx, gy, sym_w, 0, pill_ink);
+        else if (action & WINDOWS_DRAG_COPY)
+                ui_icon(&ui, UI_ICON_PLUS, gx, gy, sym_w, 0, pill_ink);
+        else if (action & WINDOWS_DRAG_MOVE)
+                ui_icon(&ui, UI_ICON_FORWARD, gx, gy, sym_w, 0, pill_ink);
+        else if (action & WINDOWS_DRAG_ASK)
+                ui_icon(&ui, UI_ICON_MORE, gx, gy, sym_w, 0, pill_ink);
+        else
+                ui_icon(&ui, UI_ICON_REMOVE, gx, gy, sym_w, 0, pill_ink);
+
+        if (compositor.engine)
+        {
+                int ty = (h - ICONS_LINE * scale / 100) / 2;
+                ui_kit_text(&ui, gx + sym_w + 4 * scale / 100, ui_kit_baseline(&ui, ty, UI_LABEL_MEDIUM),
+                            (string_address)action_text, UI_LABEL_MEDIUM, pill_ink, 0);
+        }
+
+        ui_card_theme_give(&kept);
+        *pitch_out = pitch, *w_out = w, *h_out = h;
+        return 1;
+}
+
+// A press on the bare desktop (no window and no band under the hand, compositor_button): the left button on an icon chooses it and takes
+// the keys, and a second press on it soon after opens it, else it is held for a drag; anywhere else it lets the choice go. 1 when it was an
+// icon's.
+static void icons_band_damage(void)
+{
+        if (icons_state.band[2] > 0 && icons_state.band[3] > 0)
+                compositor_damage(icons_state.band[0], icons_state.band[1], icons_state.band[2], icons_state.band[3]);
+}
+
+static void icons_band_paint(int x0, int y0, int x1, int y1)
+{
+        int bx = x0 < x1 ? x0 : x1, by = y0 < y1 ? y0 : y1;
+        int bw = (x0 < x1 ? x1 - x0 : x0 - x1) + 1, bh = (y0 < y1 ? y1 - y0 : y0 - y1) + 1;
+        if (bw < 2 || bh < 2)
+                return;
+        icons_band_damage();
+        unsigned long pitch = compositor_whole_lines(bw);
+        void *p = icons_state.band_pixels;
+        if (!mem_buf_grow(&p, &icons_state.band_bytes, pitch * (unsigned long)bh * 4, MEM_BUF_GPU_FORGET))
+                return;
+        icons_state.band_pixels = (unsigned int *)p;
+        icons_state.band[0] = bx, icons_state.band[1] = by, icons_state.band[2] = bw, icons_state.band[3] = bh;
+        memory_zero(icons_state.band_pixels, pitch * (unsigned long)bh * 4);
+        struct windows *table = compositor.table;
+        unsigned int themed = table && table->themed;
+        struct ui_card_theme kept;
+        ui_card_theme_take(&kept, themed ? table->theme : UI_THEME_LIGHT, themed ? table->accent : UI_ACCENT_STANDARD);
+        ui_card_ui(&icons_ui, icons_state.band_pixels, pitch, bw, bh, icons_state.scale, compositor.engine, &compositor.face);
+        unsigned int accent = ui_role(UI_ACCENT_BRIGHT) & 0xffffffu;
+        struct ui_box box = {0, 0, bw * 256, bh * 256, 3 * 256, 3 * 256};
+        ui_kit_fill(&icons_ui, &box, accent | 0x38000000u, null);
+        ui_kit_ring(&icons_ui, &box, ui_stroke(&icons_ui), accent | 0xd0000000u);
+        ui_card_theme_give(&kept);
+        // Select all icons intersecting [bx, by, bx+bw, by+bh]
+        b32 changed = 0;
+        for (int k = 0; k < icons_state.laid; k++)
+        {
+                int ix = icons_state.place[2 * k], iy = icons_state.place[2 * k + 1];
+                unsigned char hit = (ix < bx + bw && ix + icons_state.cell_w > bx && iy < by + bh && iy + icons_state.cell_h > by) ? 1 : 0;
+                if (icons_state.icon[k].selected != hit)
+                        icons_state.icon[k].selected = hit, changed = 1;
+        }
+        if (changed)
+                icons_state.stale = 1, icons_damage();
+        icons_band_damage();
+}
+
+static int icons_press(unsigned int code, int x, int y)
+{
+        int at, again;
+        b32 chord = (compositor.cursor.held & 3u) == 3u; // Right + Left click chord (matching Files)
+
+        if ((code != COMPOSITOR_BTN_LEFT && !(code == COMPOSITOR_BTN_RIGHT && chord)) || !icons_state.begun)
+                return 0;
+        at = icons_at(icons_state.place, icons_state.laid, icons_state.cell_w, icons_state.cell_h, x, y);
+        if (chord)
+        {
+                icons_choose(-1, 0), icons_clear_selected();
+                compositor_focus(COMPOSITOR_NONE);
+                icons_state.held = 1, icons_state.moved = 0, icons_state.band_on = 1;
+                icons_state.press[0] = x, icons_state.press[1] = y;
+                icons_state.band[2] = icons_state.band[3] = 0;
+                return 1;
+        }
+        if (at < 0)
+        {
+                icons_choose(-1, 0), icons_clear_selected();
                 return 0;
         }
         //      Whether this place still holds the icon the press before chose (icons_press_again): asked before this press chooses.
         again = icons_press_again(at, icons_state.chosen);
+        icons_clear_selected();
         icons_choose(at, 1);
         compositor_focus(COMPOSITOR_NONE);
-        icons_state.held = icons_state.moved = 0;
+        icons_state.held = icons_state.moved = icons_state.band_on = 0;
         if (ui_click_same(&icons_state.click, clock_monotonic_nanoseconds(), at) && again)
                 icons_open(at);
         else
@@ -976,6 +1569,8 @@ static void icons_drag_end(void)
 {
         if (icons_state.moved)
                 icons_ghost_damage(), icons_state.stale = 1, icons_damage();
+        if (icons_state.band_on)
+                icons_band_damage(), icons_state.band_on = 0, icons_state.band[2] = icons_state.band[3] = 0;
         icons_state.held = icons_state.moved = 0, icons_state.ghost[2] = icons_state.ghost[3] = 0;
 }
 
@@ -987,6 +1582,13 @@ static void icons_drag_move(int x, int y)
 
         if (!icons_state.held)
                 return;
+        if (icons_state.band_on)
+        {
+                if (!(compositor.cursor.held & 3u))
+                        return icons_drag_end();
+                icons_band_paint(icons_state.press[0], icons_state.press[1], x, y);
+                return;
+        }
         if (!(compositor.cursor.held & 1u) || icons_state.chosen < 0)
                 return icons_drag_end();
         if (!icons_state.moved)
@@ -1036,7 +1638,7 @@ static void icons_drag_release(int x, int y, int cancel)
         there (icons_link_make). replace: the person asked again, and a link of that name is replaced. ICONS_LINK_*. Files calls this
         too (its menu's Make a desktop shortcut, and its shortcut picker), as the person's own program.
 */
-static int icons_shortcut(const char *target, const char *name, int replace, char *made, positive room)
+int icons_shortcut(const char *target, const char *name, int replace, char *made, positive room)
 {
         char folder[ICONS_PATH], own[256];
         const char *last;
@@ -1167,6 +1769,8 @@ static int icons_key(unsigned int code, int value, unsigned int modifiers)
                 return 0;
         if (code == 28 || code == 96) // Enter, the keypad's Enter
                 return value == 1 ? icons_open(icons_state.chosen), 1 : 1;
+        if (code == 111) // Delete: remove selected desktop shortcut/file
+                return value == 1 ? icons_remove_chosen(), 1 : 1;
         if (code == CK_KEY_ESC)
                 return value == 1 ? icons_choose(-1, 0), 1 : 1;
         if (code != CK_KEY_UP && code != CK_KEY_DOWN && code != CK_KEY_LEFT && code != CK_KEY_RIGHT && code != 102 && code != 107) // Home, End

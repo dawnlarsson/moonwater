@@ -1493,7 +1493,7 @@ static void compositor_volume_look(positive now)
         compositor_volume_show();
 }
 
-static void compositor_volume_write(const char *path, const char *text)
+void compositor_volume_write(const char *path, const char *text)
 {
         (void)file_write_atomic_at(AT_FDCWD, (string_address)path, text, string_length((string_address)text), 0644);
 }
@@ -1970,7 +1970,13 @@ static int compositor_menu_key(unsigned int code, int value, unsigned int mods4)
 // The desktop's icons (ui/icons.c): a press on the bare desktop, and a key while an icon has the keys and no window does.
 static int icons_press(unsigned int code, int x, int y);
 static int icons_key(unsigned int code, int value, unsigned int modifiers);
-static void icons_shortcut_pick(void); // the desktop menu's New shortcut: Files' picker of what it opens
+static void icons_shortcut_pick(void); // the desktop menu's Add desktop shortcut: Files' picker of what it opens
+static int icons_right_press(int x, int y, int *is_drive, int *can_open);
+static void icons_open_chosen(void);
+static void icons_remove_chosen(void);
+static void icons_eject_chosen(void);
+static int icons_drag_preview_paint(int action, unsigned int items, unsigned int kind, int on_desktop, const p8 *uris, positive uri_len,
+                                    unsigned int **pixels_io, unsigned long *bytes_io, unsigned long *pitch_out, int *w_out, int *h_out);
 
 static void compositor_key(unsigned int at, unsigned int code, int value, positive reported)
 {
@@ -2178,9 +2184,9 @@ static int compositor_slot_band(int x, int y, int tabs, int *slot)
 
 static int compositor_moon_band(int x, int y) { int slot; return compositor_slot_band(x, y, 0, &slot); }
 
-static const char *compositor_settings_root = "";
+const char *compositor_settings_root = "";
 
-static int compositor_row_write(const char *path, const char *word)
+int compositor_row_write(const char *path, const char *word)
 {
         const struct settings_row *row = setting_by_path((string_address)path);
         p8 kept[32];
@@ -2236,20 +2242,22 @@ static void compositor_menu_open(int x, int y)
 // The screen the desktop's menu was opened on: Change wallpaper opens the editor on its Scene.
 static int compositor_desk_screen;
 
-// A right press on the bare desktop (a finger's long press, a pad's second button): the desktop's menu at the hand, on the screen under it.
+// A right press on the desktop (a finger's long press, a pad's second button): an icon's menu on an icon, or the desktop's menu on bare desktop.
 static void compositor_desk_menu_open(int x, int y)
 {
         unsigned int count;
         const int (*screens)[4] = compositor_screens(&count);
-        int screen = compositor_screen_at(screens, count, x, y);
+        int screen = compositor_screen_at(screens, count, x, y), is_drive = 0, can_open = 0, hit;
         struct taskbar_view view;
 
         compositor_menu_close();
         if (screen < 0)
                 return;
+        hit = icons_right_press(x, y, &is_drive, &can_open);
         compositor.band_at = screen < compositor_bands() ? screen : 0, view = compositor_band_view();
         compositor_menu.band = compositor.band_at, compositor_menu.drawn = 0, compositor_desk_screen = screen;
-        if (taskbar_desk_menu_open(&view, x, y, screens[screen], compositor.touching))
+        if (hit ? taskbar_icon_menu_open(&view, x, y, screens[screen], compositor.touching, is_drive, can_open)
+                : taskbar_desk_menu_open(&view, x, y, screens[screen], compositor.touching))
                 compositor_moon_menu_damage();
         compositor.band_at = 0;
 }
@@ -2267,6 +2275,12 @@ static void compositor_menu_chose(int id)
                 compositor_wall_edit(compositor_desk_screen, 1);
         else if (id == TASKBAR_MENU_SHORTCUT)
                 icons_shortcut_pick();
+        else if (id == TASKBAR_MENU_ICON_OPEN)
+                icons_open_chosen();
+        else if (id == TASKBAR_MENU_ICON_REMOVE)
+                icons_remove_chosen();
+        else if (id == TASKBAR_MENU_ICON_EJECT)
+                icons_eject_chosen();
         else if (id >= TASKBAR_MENU_EXIT)
                 taskbar_tab_chose(id);
 }
@@ -3706,13 +3720,16 @@ static void compositor_chip_figure(unsigned char *glyph, int w, int h, long x, l
 
 static void compositor_chip_drag(int action)
 {
-        static const signed char s_copy[2][4] = {{-2, 0, 2, 0}, {0, -2, 0, 2}}, s_slash[1][4] = {{-2, 2, 2, -2}};
-        static const signed char s_move[3][4] = {{-2, 0, 2, 0}, {1, -1, 2, 0}, {1, 1, 2, 0}};
         struct compositor_chip *c = &compositor.chip;
-        int scale = compositor.scale, h = COMPOSITOR_CHIP_HEIGHT_DP * scale / 100, w = h * 3 / 2, gap = COMPOSITOR_CHIP_DRAG_GAP_DP * scale / 100;
-        unsigned int items = compositor_chip_drag_items > 1 ? (compositor_chip_drag_items > 999 ? 999 : compositor_chip_drag_items) : 0;
-        int figures = items >= 100 ? 3 : items >= 10 ? 2 : items ? 1 : 0, glyph_w = w, kind = (int)compositor_chip_drag_kind - 1;
-        int icon = kind >= 0 && kind < UI_FILE_KINDS ? h * 2 / 3 : 0, icon_x = glyph_w - h / 8;
+        struct windows *table = compositor.table;
+        int scale = compositor.scale, gap = COMPOSITOR_CHIP_DRAG_GAP_DP * scale / 100;
+        int on_desktop = compositor_dnd.target == COMPOSITOR_DND_DESKTOP;
+        unsigned int items = compositor_chip_drag_items;
+        unsigned int kind = compositor_chip_drag_kind;
+        unsigned int themed = table && table->themed ? ((table->theme * 16777619u) ^ (table->accent & 0xffffffu)) : 0u;
+        positive uri_len = 0;
+        const p8 *uris = items <= 1 ? compositor_dnd_uris(&uri_len) : null;
+        unsigned int tag;
 
         if (action < 0)
         {
@@ -3721,30 +3738,21 @@ static void compositor_chip_drag(int action)
                         compositor_chip_hide();
                 return;
         }
-        w += (icon ? icon + h / 6 : 0) + (figures ? figures * (h * 2 / 5) + h / 4 : 0);
-        glyph_w += icon ? icon + h / 6 : 0;
-        if (c->kind != COMPOSITOR_CHIP_DRAG || c->cells != action || c->w != w)
+        tag = themed ^ ((unsigned int)scale << 20) ^ ((unsigned int)(action & 15) << 12) ^ ((unsigned int)on_desktop << 16) ^
+              (kind << 8) ^ (items * 2654435761u) ^
+              (uris && uri_len > 0 ? (unsigned int)memory_hash_33((address_any)uris, uri_len > 256 ? 256 : uri_len) : 0u);
+        if (!tag)
+                tag = 1;
+        if (c->kind != COMPOSITOR_CHIP_DRAG || c->drag_tag != tag || !c->pixels)
         {
-                long g = COMPOSITOR_CHIP_GLYPH_DP * scale / 100, cx = (h * 3 / 2) / 2, cy = h / 2, r = 3 * scale / 200 > 2 ? 3 * scale / 200 : 2;
-                unsigned char *glyph;
-
-                if (!compositor_chip_prep(w, h, 1))
+                int w = 0, h = 0;
+                unsigned long pitch = 0;
+                if (!icons_drag_preview_paint(action, items, kind, on_desktop, uris, uri_len,
+                                              &c->pixels, &c->pixels_bytes, &pitch, &w, &h))
                         return;
-                glyph = c->cover + (unsigned long)w * h;
-                if (action & WINDOWS_DRAG_COPY)
-                        compositor_chip_segs(glyph, w, h, cx, cy, g, s_copy, 2, r);
-                else if (action & WINDOWS_DRAG_MOVE)
-                        compositor_chip_segs(glyph, w, h, cx, cy, g, s_move, 3, r);
-                else if (action & WINDOWS_DRAG_ASK)
-                        for (long dot = -1; dot <= 1; dot++)
-                                compositor_chip_stroke_into(glyph, w, h, cx + dot * g, cy, cx + dot * g, cy, r + 1);
-                else
-                        compositor_chip_segs(glyph, w, h, cx, cy, g, s_slash, 1, r);
-                if (icon)
-                        compositor_chip_icon(glyph, w, h, icon_x, (h - icon) / 2, icon, kind, r > 2 ? r - 1 : r);
-                for (int k = 0, value = (int)items; k < figures; k++, value /= 10)
-                        compositor_chip_figure(glyph, w, h, glyph_w - h / 8 + (figures - 1 - k) * (h * 2 / 5), cy - g, h / 4, 2 * g, value % 10, r);
-                c->kind = COMPOSITOR_CHIP_DRAG, c->row = COMPOSITOR_NONE, c->cells = action, c->w = w, c->h = h, c->slide = 0, c->alpha = 255;
+                compositor_chip_hide();
+                c->kind = COMPOSITOR_CHIP_DRAG, c->row = COMPOSITOR_NONE, c->cells = action, c->w = w, c->h = h;
+                c->pitch = pitch, c->drag_tag = tag, c->slide = 0, c->alpha = 255;
                 c->shown = clock_monotonic_nanoseconds(), c->hold = (positive)1 << 62, c->fade = 0;
         }
         c->rel_x = compositor.pointer_x + gap, c->rel_y = compositor.pointer_y + gap;
@@ -3813,6 +3821,13 @@ static void compositor_chip_draw(const struct compositor_target *t)
         if (x2 <= x1 || y2 <= y1)
                 return;
         compositor_reading(t);
+        if (c->kind == COMPOSITOR_CHIP_DRAG && c->pixels && c->pitch)
+        {
+                memory_over_u32_rect(t->pixels + (unsigned long)(y1 - t->oy) * t->pitch + (unsigned long)(x1 - t->ox), t->pitch,
+                                     c->pixels + (unsigned long)(y1 - box[1]) * c->pitch + (unsigned long)(x1 - box[0]), c->pitch,
+                                     (positive)(x2 - x1), (positive)(y2 - y1));
+                return;
+        }
         for (int layer = 0; layer < layers; layer++)
                 memory_mix_const_u32_rect(t->pixels + (unsigned long)(y1 - t->oy) * t->pitch + (unsigned long)(x1 - t->ox), t->pitch,
                                           c->cover + (unsigned long)layer * c->w * c->h + (unsigned long)(y1 - box[1]) * c->w + (unsigned long)(x1 - box[0]),
