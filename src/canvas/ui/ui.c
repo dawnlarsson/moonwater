@@ -33433,4 +33433,536 @@ static b32 battery_read(string_address name, struct battery_state address_to sta
         return true;
 }
 
+/* ---- unified docking workspace for all native Moonwater applications (backed by 3-ISA ASM ui_dock_*) ---- */
+
+enum ui_dock_tab_kind
+{
+        UI_DOCK_TAB_EDITOR = 0,
+        UI_DOCK_TAB_TERMINAL = 1,
+        UI_DOCK_TAB_FILES = 2,
+        UI_DOCK_TAB_CUSTOM = 3,
+};
+
+struct ui_dock_ws
+{
+        struct ui_dock_node nodes[UI_DOCK_MAX_NODES];
+        ui_i32 rects[UI_DOCK_MAX_NODES * 4];
+        int root, active_leaf;
+        int split_drag, drag_node, drag_tab, drag_x0, drag_y0;
+        b32 dragging, tear_off;
+        int drop_node, drop_zone, drop_idx;
+        int hover_node, hover_tab, hover_close, hover_add;
+        unsigned char flags; // optional opt-out: UI_TAB_NO_REORDER / UI_TAB_NO_TEAR_OFF / UI_TAB_NO_DOCK (0 = all enabled)
+};
+
+struct ui_dock_ws_ops
+{
+        int tab_count;
+        const char address_to (*tab_title)(int tid);
+        int (*tab_kind)(int tid);
+        unsigned int (*tab_status)(int tid);
+        void (*tab_icon)(struct ui address_to ui, int tid, int x, int y, int sz, unsigned int ink);
+        void (*tab_draw)(struct ui address_to ui, int tid, int x, int y, int w, int h);
+        void (*on_focus)(int tid, int leaf);
+        void (*on_close)(int tid);
+        void (*on_add)(int leaf, b32 menu_req, int px, int py);
+        void (*on_menu)(int tid, int px, int py);
+        void (*on_tear_off)(int tid);
+        void (*on_dirty)(void);
+};
+
+static fn ui_dock_ws_init(struct ui_dock_ws address_to ws)
+{
+        for (int i = 0; i < UI_DOCK_MAX_NODES; i++)
+                ws->nodes[i].kind = UI_DOCK_FREE;
+        ws->root = -1, ws->active_leaf = -1;
+        ws->split_drag = -1, ws->drag_node = -1, ws->drag_tab = -1;
+        ws->dragging = false, ws->tear_off = false;
+        ws->drop_node = -1, ws->drop_zone = -1, ws->drop_idx = -1;
+        ws->hover_node = -1, ws->hover_tab = -1, ws->hover_close = 0, ws->hover_add = -1;
+}
+
+static int ui_dock_ws_alloc(struct ui_dock_ws address_to ws)
+{
+        for (int i = 0; i < UI_DOCK_MAX_NODES; i++)
+                if (ws->nodes[i].kind == UI_DOCK_FREE)
+                {
+                        memory_zero(&ws->nodes[i], sizeof(ws->nodes[i]));
+                        return i;
+                }
+        return -1;
+}
+
+static int ui_dock_ws_parent(const struct ui_dock_ws address_to ws, int target)
+{
+        for (int i = 0; i < UI_DOCK_MAX_NODES; i++)
+                if (ws->nodes[i].kind == UI_DOCK_SPLIT &&
+                    ((int)ws->nodes[i].child[0] == target || (int)ws->nodes[i].child[1] == target))
+                        return i;
+        return -1;
+}
+
+static int ui_dock_ws_first_leaf(const struct ui_dock_ws address_to ws)
+{
+        for (int i = 0; i < UI_DOCK_MAX_NODES; i++)
+                if (ws->nodes[i].kind == UI_DOCK_TABS && ws->nodes[i].ntabs > 0)
+                        return i;
+        return -1;
+}
+
+static fn ui_dock_ws_add_tab(struct ui_dock_ws address_to ws, int tab_idx)
+{
+        int leaf = ws->active_leaf;
+        if (leaf < 0 || leaf >= UI_DOCK_MAX_NODES || ws->nodes[leaf].kind != UI_DOCK_TABS || ws->nodes[leaf].ntabs >= UI_DOCK_MAX_TABS)
+                leaf = ui_dock_ws_first_leaf(ws);
+        if (leaf < 0 || ws->nodes[leaf].ntabs >= UI_DOCK_MAX_TABS)
+        {
+                leaf = ui_dock_ws_alloc(ws);
+                if (leaf < 0)
+                        return;
+                ws->nodes[leaf].kind = UI_DOCK_TABS;
+                if (ws->root < 0)
+                        ws->root = leaf;
+                else
+                {
+                        int sp = ui_dock_ws_alloc(ws);
+                        if (sp >= 0)
+                        {
+                                ws->nodes[sp].kind = UI_DOCK_SPLIT, ws->nodes[sp].dir = UI_DOCK_H, ws->nodes[sp].ratio = 5000;
+                                ws->nodes[sp].child[0] = (ui_u8)ws->root, ws->nodes[sp].child[1] = (ui_u8)leaf;
+                                ws->root = sp;
+                        }
+                }
+        }
+        struct ui_dock_node address_to n = &ws->nodes[leaf];
+        n->tabs[n->ntabs] = (ui_u8)tab_idx;
+        n->active = n->ntabs++;
+        ws->active_leaf = leaf;
+}
+
+static fn ui_dock_ws_remove_tab(struct ui_dock_ws address_to ws, int tab_idx, b32 shift_indices)
+{
+        for (int i = 0; i < UI_DOCK_MAX_NODES; i++)
+        {
+                if (ws->nodes[i].kind != UI_DOCK_TABS)
+                        continue;
+                struct ui_dock_node address_to n = &ws->nodes[i];
+                for (int k = 0; k < (int)n->ntabs; k++)
+                {
+                        if ((int)n->tabs[k] == tab_idx)
+                        {
+                                for (int j = k; j + 1 < (int)n->ntabs; j++)
+                                        n->tabs[j] = n->tabs[j + 1];
+                                n->ntabs--;
+                                if (n->active >= n->ntabs && n->ntabs > 0)
+                                        n->active = (ui_u8)(n->ntabs - 1);
+                                k--;
+                        }
+                        else if (shift_indices && (int)n->tabs[k] > tab_idx)
+                                n->tabs[k]--;
+                }
+                if (n->ntabs == 0)
+                {
+                        int parent = ui_dock_ws_parent(ws, i);
+                        n->kind = UI_DOCK_FREE;
+                        if (parent >= 0)
+                        {
+                                int sib = (int)ws->nodes[parent].child[0] == i ? (int)ws->nodes[parent].child[1] : (int)ws->nodes[parent].child[0];
+                                int grand = ui_dock_ws_parent(ws, parent);
+                                ws->nodes[parent].kind = UI_DOCK_FREE;
+                                if (grand >= 0)
+                                {
+                                        if ((int)ws->nodes[grand].child[0] == parent)
+                                                ws->nodes[grand].child[0] = (ui_u8)sib;
+                                        else
+                                                ws->nodes[grand].child[1] = (ui_u8)sib;
+                                }
+                                else
+                                        ws->root = sib;
+                        }
+                        else if (ws->root == i)
+                                ws->root = -1;
+                        if (ws->active_leaf == i)
+                                ws->active_leaf = ui_dock_ws_first_leaf(ws);
+                }
+        }
+}
+
+static fn ui_dock_ws_focus_tab(struct ui_dock_ws address_to ws, int tab_idx)
+{
+        for (int i = 0; i < UI_DOCK_MAX_NODES; i++)
+                if (ws->nodes[i].kind == UI_DOCK_TABS)
+                        for (int k = 0; k < (int)ws->nodes[i].ntabs; k++)
+                                if ((int)ws->nodes[i].tabs[k] == tab_idx)
+                                {
+                                        ws->nodes[i].active = (ui_u8)k;
+                                        ws->active_leaf = i;
+                                        return;
+                                }
+}
+
+static fn ui_dock_ws_reorder_tab(struct ui_dock_ws address_to ws, int leaf, int tab_idx, int dst_idx)
+{
+        if (leaf < 0 || leaf >= UI_DOCK_MAX_NODES || ws->nodes[leaf].kind != UI_DOCK_TABS)
+                return;
+        struct ui_dock_node address_to n = &ws->nodes[leaf];
+        int src_idx = -1;
+        for (int k = 0; k < (int)n->ntabs; k++)
+                if ((int)n->tabs[k] == tab_idx) { src_idx = k; break; }
+        if (src_idx < 0 || dst_idx < 0 || dst_idx >= (int)n->ntabs || src_idx == dst_idx)
+                return;
+        ui_u8 moved = n->tabs[src_idx];
+        if (src_idx < dst_idx)
+                for (int k = src_idx; k < dst_idx; k++) n->tabs[k] = n->tabs[k + 1];
+        else
+                for (int k = src_idx; k > dst_idx; k--) n->tabs[k] = n->tabs[k - 1];
+        n->tabs[dst_idx] = moved;
+        n->active = (ui_u8)dst_idx;
+        ws->active_leaf = leaf;
+}
+
+static fn ui_dock_ws_move_tab(struct ui_dock_ws address_to ws, int src_node, int tab_idx, int dst_node, int zone)
+{
+        if (src_node < 0 || dst_node < 0 || src_node >= UI_DOCK_MAX_NODES || dst_node >= UI_DOCK_MAX_NODES)
+                return;
+        if (ws->nodes[dst_node].kind != UI_DOCK_TABS)
+                return;
+        if (src_node == dst_node && (zone == UI_DOCK_CENTER || ws->nodes[src_node].ntabs <= 1))
+                return;
+        ui_dock_ws_remove_tab(ws, tab_idx, false);
+        if (ws->nodes[dst_node].kind != UI_DOCK_TABS)
+                return ui_dock_ws_add_tab(ws, tab_idx);
+        if (zone == UI_DOCK_CENTER)
+        {
+                struct ui_dock_node address_to dn = &ws->nodes[dst_node];
+                if (dn->ntabs < UI_DOCK_MAX_TABS)
+                {
+                        dn->tabs[dn->ntabs] = (ui_u8)tab_idx;
+                        dn->active = dn->ntabs++;
+                        ws->active_leaf = dst_node;
+                        return;
+                }
+        }
+        int new_leaf = ui_dock_ws_alloc(ws), sp = ui_dock_ws_alloc(ws);
+        if (new_leaf < 0 || sp < 0)
+        {
+                if (new_leaf >= 0) ws->nodes[new_leaf].kind = UI_DOCK_FREE;
+                if (sp >= 0) ws->nodes[sp].kind = UI_DOCK_FREE;
+                return ui_dock_ws_add_tab(ws, tab_idx);
+        }
+        ws->nodes[new_leaf].kind = UI_DOCK_TABS;
+        ws->nodes[new_leaf].tabs[0] = (ui_u8)tab_idx;
+        ws->nodes[new_leaf].ntabs = 1, ws->nodes[new_leaf].active = 0;
+        ws->nodes[sp].kind = UI_DOCK_SPLIT;
+        ws->nodes[sp].dir = (zone == UI_DOCK_LEFT || zone == UI_DOCK_RIGHT) ? UI_DOCK_H : UI_DOCK_V;
+        ws->nodes[sp].ratio = 5000;
+        b32 before = (zone == UI_DOCK_LEFT || zone == UI_DOCK_TOP);
+        ws->nodes[sp].child[0] = (ui_u8)(before ? new_leaf : dst_node);
+        ws->nodes[sp].child[1] = (ui_u8)(before ? dst_node : new_leaf);
+        int parent = ui_dock_ws_parent(ws, dst_node);
+        if (parent >= 0 && parent != sp)
+        {
+                if ((int)ws->nodes[parent].child[0] == dst_node)
+                        ws->nodes[parent].child[0] = (ui_u8)sp;
+                else
+                        ws->nodes[parent].child[1] = (ui_u8)sp;
+        }
+        else if (ws->root == dst_node)
+                ws->root = sp;
+        ws->active_leaf = new_leaf;
+}
+
+static fn ui_dock_ws_draw(struct ui address_to ui, struct ui_dock_ws address_to ws, int ax, int ay, int aw, int ah,
+                          const struct ui_dock_ws_ops address_to ops)
+{
+        int tab_h = ui_dev(ui, 32), tab_w = ui_dev(ui, 168), gutter = ui_dev(ui, 4);
+        unsigned int bar_bg = ui_role(UI_SURFACE_CONTAINER) | 0xff000000u;
+        unsigned int surf = ui_role(UI_SURFACE) | 0xff000000u;
+        unsigned int ink = ui_role(UI_ON_SURFACE) | 0xff000000u;
+        unsigned int sub = ui_role(UI_ON_SURFACE_VARIANT) | 0xff000000u;
+        unsigned int accent = ui_role(UI_ACCENT_BRIGHT) | 0xff000000u;
+        unsigned int rim = ui_tone(ui_role(UI_OUTLINE_VARIANT) & 0xffffffu, 120);
+
+        if (ws->root < 0 || ws->root >= UI_DOCK_MAX_NODES)
+                return;
+        ui_dock_layout(ws->nodes, (ui_u32)ws->root, aw, ah, gutter, ws->rects);
+        ui_fill(ui, ax, ay, aw, ah, bar_bg);
+
+        for (int i = 0; i < UI_DOCK_MAX_NODES; i++)
+        {
+                const struct ui_dock_node address_to n = &ws->nodes[i];
+                if (n->kind != UI_DOCK_TABS || n->ntabs == 0)
+                        continue;
+                int rx = ax + ws->rects[i * 4 + 0], ry = ay + ws->rects[i * 4 + 1];
+                int rw = ws->rects[i * 4 + 2], rh = ws->rects[i * 4 + 3];
+                if (rw <= 0 || rh <= 0)
+                        continue;
+                int chrome_r = (ry == ay && rx + rw >= ax + aw - ui_dev(ui, 8)) ? ui_dev(ui, 108) : 0;
+                int bar_right = rx + rw - chrome_r;
+                ui_fill(ui, rx, ry, rw, tab_h, bar_bg);
+                int cur_x = rx;
+                for (int k = 0; k < (int)n->ntabs; k++)
+                {
+                        int tid = (int)n->tabs[k];
+                        if (tid < 0 || tid >= ops->tab_count)
+                                continue;
+                        b32 act = (k == (int)n->active);
+                        b32 focused_tab = act && (i == ws->active_leaf);
+                        b32 hovered = (ws->hover_node == i && ws->hover_tab == k);
+                        b32 close_hot = hovered && ws->hover_close;
+                        unsigned int status = ops->tab_status ? ops->tab_status(tid) : UI_TAB_STATUS_NONE;
+                        int tw = tab_w;
+                        if (cur_x + tw > bar_right)
+                                break;
+                        struct ui_box tbox = ui_box_px(cur_x, ry, tw, tab_h, 0);
+                        if (act)
+                                ui_fill(ui, cur_x, ry, tw, tab_h, surf);
+                        else if (hovered)
+                                ui_kit_layer_fill(ui, &tbox, ink & 0xffffffu, 18);
+                        if (status != UI_TAB_STATUS_NONE)
+                                ui_tab_status_tint(ui, &tbox, status, act);
+                        if (focused_tab)
+                                ui_fill(ui, cur_x, ry, tw, ui_dev(ui, 2), status != UI_TAB_STATUS_NONE ? (ui_tab_status_colour(status) | 0xff000000u) : accent);
+                        if (!act && k + 1 < (int)n->ntabs && k + 1 != (int)n->active)
+                                ui_fill(ui, cur_x + tw - 1, ry + ui_dev(ui, 7), 1, tab_h - ui_dev(ui, 14), rim);
+
+                        int pad = ui_dev(ui, 8), icon_sz = ui_dev(ui, 14), close_pill = ui_dev(ui, 18), close_sz = ui_dev(ui, 10);
+                        if (ops->tab_icon)
+                                ops->tab_icon(ui, tid, cur_x + pad, ry + (tab_h - icon_sz) / 2, icon_sz, act ? ink : sub);
+                        int lbl_x = cur_x + pad + (ops->tab_icon ? icon_sz + ui_dev(ui, 6) : 0);
+                        int close_x = cur_x + tw - pad - close_pill;
+                        int max_lbl = close_x - lbl_x - ui_dev(ui, 4);
+                        char fitted[128];
+                        const char address_to nm = ops->tab_title ? ops->tab_title(tid) : "";
+                        string_address lbl = ui_fit(ui, (string_address)nm, UI_LABEL_MEDIUM, max_lbl > 8 ? max_lbl : 8, fitted, sizeof(fitted));
+                        int ty = ry + (tab_h - ui_dev(ui, ui_types[UI_LABEL_MEDIUM].line)) / 2;
+                        ui_kit_text(ui, lbl_x, ui_kit_baseline(ui, ty, UI_LABEL_MEDIUM), lbl, UI_LABEL_MEDIUM, act ? ink : sub, 0);
+
+                        int close_y = ry + (tab_h - close_pill) / 2;
+                        if (close_hot)
+                        {
+                                struct ui_box cp = ui_box_px(close_x, close_y, close_pill, close_pill, (close_pill / 2) * 256);
+                                ui_kit_layer_fill(ui, &cp, ink & 0xffffffu, 36);
+                        }
+                        if (status != UI_TAB_STATUS_NONE && !close_hot)
+                        {
+                                int dot = ui_px(ui, UI_DOT);
+                                ui_kit_dot(ui, close_x + (close_pill - dot) / 2, ry + (tab_h - dot) / 2, ui_tab_status_colour(status) | 0xff000000u);
+                        }
+                        else if (close_hot || hovered || act)
+                                ui_icon(ui, UI_ICON_REMOVE, close_x + (close_pill - close_sz) / 2, ry + (tab_h - close_sz) / 2, close_sz, 0, close_hot ? ink : sub);
+                        cur_x += tw;
+                }
+                if (ops->on_add && cur_x + tab_h <= bar_right)
+                {
+                        int plus_sz = ui_dev(ui, 12), pill = ui_dev(ui, 22);
+                        if (ws->hover_add == i)
+                        {
+                                struct ui_box ap = ui_box_px(cur_x + (tab_h - pill) / 2, ry + (tab_h - pill) / 2, pill, pill, (pill / 2) * 256);
+                                ui_kit_layer_fill(ui, &ap, ink & 0xffffffu, 28);
+                        }
+                        ui_icon(ui, UI_ICON_PLUS, cur_x + (tab_h - plus_sz) / 2, ry + (tab_h - plus_sz) / 2, plus_sz, 0, ws->hover_add == i ? ink : sub);
+                }
+                ui_fill(ui, rx, ry + tab_h - 1, rw, 1, rim);
+
+                int act_tid = (int)n->tabs[n->active < n->ntabs ? n->active : 0];
+                if (ops->tab_draw && act_tid >= 0 && act_tid < ops->tab_count && rh > tab_h)
+                        ops->tab_draw(ui, act_tid, rx, ry + tab_h, rw, rh - tab_h);
+        }
+
+        if (ws->dragging && ws->tear_off)
+        {
+                struct ui_box outer = ui_box_px(ax + ui_dev(ui, 4), ay + ui_dev(ui, 4), aw - ui_dev(ui, 8), ah - ui_dev(ui, 8), ui_dev(ui, UI_RADIUS) * 256);
+                ui_kit_ring(ui, &outer, ui_q8(ui, 2), (accent & 0xffffffu) | 0xd0000000u);
+        }
+        else if (ws->dragging && ws->drop_node >= 0 && ws->drop_node < UI_DOCK_MAX_NODES &&
+                 ws->nodes[ws->drop_node].kind == UI_DOCK_TABS && ws->drop_idx >= 0)
+        {
+                int rx = ax + ws->rects[ws->drop_node * 4 + 0], ry = ay + ws->rects[ws->drop_node * 4 + 1];
+                int ix = rx + ws->drop_idx * tab_w;
+                ui_fill(ui, ix - ui_dev(ui, 1), ry + ui_dev(ui, 3), ui_dev(ui, 3), tab_h - ui_dev(ui, 6), accent);
+        }
+        else if (ws->dragging && ws->drop_node >= 0 && ws->drop_node < UI_DOCK_MAX_NODES &&
+                 ws->nodes[ws->drop_node].kind == UI_DOCK_TABS)
+        {
+                int rx = ax + ws->rects[ws->drop_node * 4 + 0], ry = ay + ws->rects[ws->drop_node * 4 + 1] + tab_h;
+                int rw = ws->rects[ws->drop_node * 4 + 2], rh = ws->rects[ws->drop_node * 4 + 3] - tab_h;
+                int px = rx, py = ry, pw = rw, ph = rh;
+                if (ws->drop_zone == UI_DOCK_LEFT) pw = rw / 2;
+                else if (ws->drop_zone == UI_DOCK_RIGHT) px = rx + rw / 2, pw = rw - rw / 2;
+                else if (ws->drop_zone == UI_DOCK_TOP) ph = rh / 2;
+                else if (ws->drop_zone == UI_DOCK_BOTTOM) py = ry + rh / 2, ph = rh - rh / 2;
+                if (pw > 0 && ph > 0)
+                {
+                        struct ui_box dz = ui_box_px(px, py, pw, ph, ui_dev(ui, UI_RADIUS) * 256);
+                        ui_kit_fill(ui, &dz, (accent & 0xffffffu) | 0x38000000u, null);
+                        ui_kit_ring(ui, &dz, ui_q8(ui, 2), (accent & 0xffffffu) | 0xd0000000u);
+                }
+        }
+}
+
+static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_to ws, int ax, int ay, int aw, int ah,
+                            int win_w, int win_h, const struct window_event address_to event, const struct ui_dock_ws_ops address_to ops)
+{
+        if (ops->tab_count <= 0 || ws->root < 0)
+                return false;
+        int tab_h = ui_dev(ui, 32), tab_w = ui_dev(ui, 168), gutter = ui_dev(ui, 4);
+        ui_dock_layout(ws->nodes, (ui_u32)ws->root, aw, ah, gutter, ws->rects);
+
+        if (event->type == WINDOW_EVENT_MOTION)
+        {
+                int lx = (int)event->a - ax, ly = (int)event->b - ay;
+                if (ws->split_drag >= 0)
+                {
+                        ui_kit_shape = WINDOW_POINTER_RESIZE + (ws->nodes[ws->split_drag].dir == UI_DOCK_V ? 1u : 0u);
+                        ui_dock_resize(ws->nodes, ws->rects, (ui_u32)ws->split_drag,
+                                       ws->nodes[ws->split_drag].dir == UI_DOCK_H ? lx : ly, 0, gutter, 1500, 8500);
+                        if (ops->on_dirty) ops->on_dirty();
+                        return true;
+                }
+                if (ws->drag_tab >= 0)
+                {
+                        ui_kit_shape = WINDOW_POINTER_HAND;
+                        if (!ws->dragging && ui_touch_past(ws->drag_x0, ws->drag_y0, (int)event->a, (int)event->b, ui_dev(ui, 8)))
+                                ws->dragging = true;
+                        if (ws->dragging)
+                        {
+                                ws->tear_off = false, ws->drop_idx = -1;
+                                if (!(ws->flags & UI_TAB_NO_TEAR_OFF) &&
+                                    ((int)event->a < 0 || (int)event->b < 0 || (int)event->a >= win_w || (int)event->b >= win_h))
+                                {
+                                        ws->tear_off = true, ws->drop_node = -1, ws->drop_zone = -1;
+                                        if (ops->on_dirty) ops->on_dirty();
+                                        return true;
+                                }
+                                struct ui_dock_hit_out ho;
+                                ui_u32 hk = ui_dock_hit(ws->nodes, ws->rects, UI_DOCK_MAX_NODES, tab_h, tab_w, gutter, lx, ly, &ho);
+                                if (hk != UI_DOCK_HIT_NONE && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES && ws->nodes[ho.node].kind == UI_DOCK_TABS)
+                                {
+                                        if (!(ws->flags & UI_TAB_NO_REORDER) &&
+                                            ho.node == ws->drag_node && (hk == UI_DOCK_HIT_TAB || hk == UI_DOCK_HIT_BAR_FREE))
+                                        {
+                                                int rx = ws->rects[ho.node * 4 + 0], ntabs = (int)ws->nodes[ho.node].ntabs;
+                                                int idx = tab_w > 0 ? (lx - rx) / tab_w : 0;
+                                                idx = idx < 0 ? 0 : idx >= ntabs ? ntabs - 1 : idx;
+                                                ws->drop_node = ho.node, ws->drop_zone = -1, ws->drop_idx = idx;
+                                        }
+                                        else if (!(ws->flags & UI_TAB_NO_DOCK))
+                                        {
+                                                ws->drop_node = ho.node;
+                                                ws->drop_zone = (hk == UI_DOCK_HIT_TAB || hk == UI_DOCK_HIT_BAR_FREE)
+                                                                    ? UI_DOCK_CENTER
+                                                                    : ui_dock_zone_of(&ws->rects[ho.node * 4], lx, ly);
+                                        }
+                                        else
+                                                ws->drop_node = -1, ws->drop_zone = -1;
+                                }
+                                else
+                                        ws->drop_node = -1, ws->drop_zone = -1;
+                                if (ops->on_dirty) ops->on_dirty();
+                        }
+                        return true;
+                }
+                {
+                        struct ui_dock_hit_out ho;
+                        ui_u32 hk = ui_dock_hit(ws->nodes, ws->rects, UI_DOCK_MAX_NODES, tab_h, tab_w, gutter, lx, ly, &ho);
+                        int hn = -1, ht = -1, hc = 0, ha = -1;
+                        if (hk == UI_DOCK_HIT_SPLITTER && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES)
+                                ui_kit_shape = WINDOW_POINTER_RESIZE + (ws->nodes[ho.node].dir == UI_DOCK_V ? 1u : 0u);
+                        else if (hk == UI_DOCK_HIT_TAB && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES)
+                        {
+                                int tab_right = ws->rects[ho.node * 4 + 0] + (ho.index + 1) * tab_w;
+                                ui_kit_shape = WINDOW_POINTER_HAND;
+                                hn = ho.node, ht = ho.index, hc = (lx >= tab_right - ui_dev(ui, 26)) ? 1 : 0;
+                        }
+                        else if (hk == UI_DOCK_HIT_BAR_FREE && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES && ops->on_add)
+                        {
+                                int plus_x = ws->rects[ho.node * 4 + 0] + (int)ws->nodes[ho.node].ntabs * tab_w;
+                                if (lx >= plus_x && lx < plus_x + tab_h)
+                                        ui_kit_shape = WINDOW_POINTER_HAND, ha = ho.node;
+                        }
+                        if (hn != ws->hover_node || ht != ws->hover_tab || hc != ws->hover_close || ha != ws->hover_add)
+                        {
+                                ws->hover_node = hn, ws->hover_tab = ht, ws->hover_close = hc, ws->hover_add = ha;
+                                if (ops->on_dirty) ops->on_dirty();
+                        }
+                }
+                return false;
+        }
+        if (event->type == WINDOW_EVENT_BUTTON && !(event->flags & WINDOW_KEY_DOWN))
+        {
+                if (ws->split_drag >= 0)
+                        return ws->split_drag = -1, true;
+                if (ws->drag_tab >= 0)
+                {
+                        if (ws->dragging)
+                        {
+                                if (ws->tear_off && ops->on_tear_off)
+                                        ops->on_tear_off(ws->drag_tab);
+                                else if (ws->drop_node >= 0 && ws->drop_idx >= 0)
+                                        ui_dock_ws_reorder_tab(ws, ws->drop_node, ws->drag_tab, ws->drop_idx);
+                                else if (ws->drop_node >= 0 && ws->drop_zone >= 0)
+                                        ui_dock_ws_move_tab(ws, ws->drag_node, ws->drag_tab, ws->drop_node, ws->drop_zone);
+                        }
+                        ws->drag_node = -1, ws->drag_tab = -1, ws->dragging = false, ws->tear_off = false;
+                        ws->drop_node = -1, ws->drop_zone = -1, ws->drop_idx = -1;
+                        if (ops->on_dirty) ops->on_dirty();
+                        return true;
+                }
+                return false;
+        }
+        if (event->type == WINDOW_EVENT_BUTTON && (event->flags & WINDOW_KEY_DOWN))
+        {
+                int lx = ui_kit.pointer_x - ax, ly = ui_kit.pointer_y - ay;
+                struct ui_dock_hit_out ho;
+                ui_u32 hk = ui_dock_hit(ws->nodes, ws->rects, UI_DOCK_MAX_NODES, tab_h, tab_w, gutter, lx, ly, &ho);
+                if (hk == UI_DOCK_HIT_SPLITTER && (p32)event->a == UI_POINTER_LEFT)
+                        return ws->split_drag = ho.node, true;
+                if (hk == UI_DOCK_HIT_TAB && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES)
+                {
+                        struct ui_dock_node address_to n = &ws->nodes[ho.node];
+                        int idx = ho.index;
+                        if (idx >= 0 && idx < (int)n->ntabs)
+                        {
+                                int tid = (int)n->tabs[idx];
+                                if ((p32)event->a == UI_POINTER_RIGHT && ops->on_menu)
+                                        return ops->on_menu(tid, ui_kit.pointer_x, ui_kit.pointer_y), true;
+                                if ((p32)event->a == UI_POINTER_MIDDLE && ops->on_close)
+                                        return ops->on_close(tid), true;
+                                if ((p32)event->a == UI_POINTER_LEFT)
+                                {
+                                        int tab_right = ws->rects[ho.node * 4 + 0] + (idx + 1) * tab_w;
+                                        if (lx >= tab_right - ui_dev(ui, 26) && ops->on_close)
+                                                return ops->on_close(tid), true;
+                                        n->active = (ui_u8)idx, ws->active_leaf = ho.node;
+                                        if (ops->on_focus) ops->on_focus(tid, ho.node);
+                                        ws->drag_node = ho.node, ws->drag_tab = tid;
+                                        ws->drag_x0 = ui_kit.pointer_x, ws->drag_y0 = ui_kit.pointer_y;
+                                        ws->dragging = false;
+                                        if (ops->on_dirty) ops->on_dirty();
+                                        return true;
+                                }
+                        }
+                }
+                if (hk == UI_DOCK_HIT_BAR_FREE && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES && ops->on_add)
+                {
+                        int plus_x = ws->rects[ho.node * 4 + 0] + (int)ws->nodes[ho.node].ntabs * tab_w;
+                        if (lx >= plus_x && lx < plus_x + tab_h)
+                        {
+                                ws->active_leaf = ho.node;
+                                ops->on_add(ho.node, (p32)event->a == UI_POINTER_RIGHT, ui_kit.pointer_x, ui_kit.pointer_y);
+                                return true;
+                        }
+                }
+                if (hk == UI_DOCK_HIT_CONTENT && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES && ws->nodes[ho.node].kind == UI_DOCK_TABS)
+                {
+                        struct ui_dock_node address_to n = &ws->nodes[ho.node];
+                        int tid = (int)n->tabs[n->active < n->ntabs ? n->active : 0];
+                        if (tid >= 0 && tid < ops->tab_count && ops->on_focus)
+                                ws->active_leaf = ho.node, ops->on_focus(tid, ho.node);
+                }
+        }
+        return false;
+}
+
 #endif /* MOONWATER_CANVAS_UI */
