@@ -1297,7 +1297,7 @@ static b32 editor_pty_spawn(int address_to master_out, bipolar address_to pid_ou
                 return system_close(mfd), false;
         if (pid == 0)
         {
-                (void)system_call_0(syscall(setsid));
+                (void)system_call_1(syscall(setsid), 0);
                 bipolar sfd = system_open_at(AT_FDCWD, (string_address)slave_path, FILE_READ_WRITE);
                 if (sfd < 0)
                         system_call_1(syscall(exit), 126);
@@ -1423,10 +1423,10 @@ static fn editor_term_draw(struct ui address_to ui, struct editor_tab address_to
         int dy = y + pad, last_x = x + pad, last_y = dy;
         while (start <= tab->term_len && dy + lh <= y + h)
         {
-                positive end = start;
-                while (end < tab->term_len && tab->term_buf[end] != '\n') end++;
+                positive stop = start;
+                while (stop < tab->term_len && tab->term_buf[stop] != '\n') stop++;
                 char line[512];
-                positive len = end - start;
+                positive len = stop - start;
                 if (len >= sizeof(line)) len = sizeof(line) - 1;
                 memory_copy(line, tab->term_buf + start, len);
                 line[len] = 0;
@@ -1434,8 +1434,8 @@ static fn editor_term_draw(struct ui address_to ui, struct editor_tab address_to
                 last_x = x + pad + ui_kit_measure(ui, (string_address)line, UI_CODE);
                 last_y = dy;
                 dy += lh;
-                if (end >= tab->term_len) break;
-                start = end + 1;
+                if (stop >= tab->term_len) break;
+                start = stop + 1;
         }
         if (tab->pty_fd >= 0 && tab == editor_now() && editor.focused)
                 ui_fill(ui, last_x + 1, last_y, ui_dev(ui, 8), lh - 2, accent);

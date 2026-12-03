@@ -176,15 +176,15 @@ static b32 terminal_tab_new(void)
         positive at = 9;
         at += positive_into_string((p8 address_to)(slave_path + at), (positive)pts);
         slave_path[at] = 0;
-        struct window address_to nwin = window_open(terminal_tabs.max_cols, terminal_tabs.history);
+        struct window address_to nwin = window_grid_open(COLUMNS ? COLUMNS : 80, ROWS ? ROWS : 24, terminal_tabs.max_cols, terminal_tabs.history);
         if (!nwin)
                 return system_close((bipolar)m_raw), false;
         cpid = system_fork();
         if (cpid < 0)
-                return window_close(nwin), system_close((bipolar)m_raw), false;
+                return (void)system_call_2(syscall(munmap), (positive)nwin, (positive)nwin->mapping), system_close((bipolar)m_raw), false;
         if (cpid == 0)
         {
-                (void)system_call_0(syscall(setsid));
+                (void)system_call_1(syscall(setsid), 0);
                 bipolar sfd = system_open_at(AT_FDCWD, (string_address)slave_path, FILE_READ_WRITE);
                 if (sfd < 0) system_call_1(syscall(exit), 126);
                 (void)system_call_3(syscall(ioctl), (positive)sfd, 0x540eu, 0);
@@ -224,7 +224,7 @@ static void terminal_tab_close(int idx)
         struct terminal_tab_slot address_to victim = &terminal_tabs.slot[idx];
         if ((bipolar)victim->master >= 0) system_close((bipolar)victim->master);
         if (victim->child > 0) (void)system_call_2(syscall(kill), (positive)victim->child, 1);
-        if (victim->win) window_close(victim->win);
+        if (victim->win) (void)system_call_2(syscall(munmap), (positive)victim->win, (positive)victim->win->mapping);
         ui_dock_ws_remove_tab(&terminal_tabs.dock, idx, true);
         terminal_tabs.count--;
         for (int k = idx; k < terminal_tabs.count; k++)
