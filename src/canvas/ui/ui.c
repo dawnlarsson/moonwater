@@ -48,63 +48,10 @@ struct ui_draw_view
 };
 
 // The reader's open: 1 when the published half may be read (its view is filled), 0 when a publish is writing the...
-static inline int ui_draw_list_open(unsigned char address_to base, unsigned long bytes, struct ui_draw_view address_to view)
-{
-        unsigned int address_to head = (unsigned int address_to)base;
-        unsigned int gen, magic, version, flags, half_index, room, count, cover_at, cover_used;
-        unsigned long half, ops, at;
-        if (!base || bytes < UI_DRAW_LIST_HEADER)
-                return -1;
-        gen = __atomic_load_n(&head[UI_DRAW_LIST_GEN], __ATOMIC_ACQUIRE);
-        if (gen & 1)
-                return 0;
-        magic = __atomic_load_n(&head[UI_DRAW_LIST_MAGIC_AT], __ATOMIC_RELAXED);
-        version = __atomic_load_n(&head[UI_DRAW_LIST_VERSION_AT], __ATOMIC_RELAXED);
-        flags = __atomic_load_n(&head[UI_DRAW_LIST_FLAGS], __ATOMIC_RELAXED);
-        if (magic != UI_DRAW_LIST_MAGIC || version != UI_DRAW_LIST_VERSION || (flags & 1))
-        {
-                __atomic_thread_fence(__ATOMIC_ACQUIRE);
-                return __atomic_load_n(&head[UI_DRAW_LIST_GEN], __ATOMIC_RELAXED) != gen ? 0 : -1;
-        }
-        half_index = __atomic_load_n(&head[UI_DRAW_LIST_HALF], __ATOMIC_RELAXED);
-        room = __atomic_load_n(&head[UI_DRAW_LIST_ROOM], __ATOMIC_RELAXED);
-        count = __atomic_load_n(&head[UI_DRAW_LIST_COUNT], __ATOMIC_RELAXED);
-        cover_at = __atomic_load_n(&head[UI_DRAW_LIST_COVER], __ATOMIC_RELAXED);
-        cover_used = __atomic_load_n(&head[UI_DRAW_LIST_COVER_USED], __ATOMIC_RELAXED);
-        half = (bytes - UI_DRAW_LIST_HEADER) / 2 & ~15ul;
-        ops = (unsigned long)room * UI_DRAW_LIST_OP;
-        if (half_index > 1 || !room || half <= ops + 16 || count > room)
-        {
-                __atomic_thread_fence(__ATOMIC_ACQUIRE);
-                return __atomic_load_n(&head[UI_DRAW_LIST_GEN], __ATOMIC_RELAXED) != gen ? 0 : -1;
-        }
-        at = UI_DRAW_LIST_HEADER + (unsigned long)half_index * half;
-        if ((unsigned long)cover_at != at + ops || (unsigned long)cover_used > half - ops)
-        {
-                __atomic_thread_fence(__ATOMIC_ACQUIRE);
-                return __atomic_load_n(&head[UI_DRAW_LIST_GEN], __ATOMIC_RELAXED) != gen ? 0 : -1;
-        }
-        view->ops = (const unsigned int address_to)(base + at);
-        view->cover = base + at + ops;
-        view->count = count, view->room = room, view->gen = gen, view->half = half_index;
-        view->width = __atomic_load_n(&head[UI_DRAW_LIST_WIDTH], __ATOMIC_RELAXED);
-        view->height = __atomic_load_n(&head[UI_DRAW_LIST_HEIGHT], __ATOMIC_RELAXED);
-        view->pitch = __atomic_load_n(&head[UI_DRAW_LIST_PITCH], __ATOMIC_RELAXED);
-        view->x0 = (int)__atomic_load_n(&head[UI_DRAW_LIST_DX0], __ATOMIC_RELAXED);
-        view->y0 = (int)__atomic_load_n(&head[UI_DRAW_LIST_DY0], __ATOMIC_RELAXED);
-        view->x1 = (int)__atomic_load_n(&head[UI_DRAW_LIST_DX1], __ATOMIC_RELAXED);
-        view->y1 = (int)__atomic_load_n(&head[UI_DRAW_LIST_DY1], __ATOMIC_RELAXED);
-        view->cover_at = cover_at, view->cover_used = cover_used;
-        return 1;
-}
+extern int ui_draw_list_open(unsigned char address_to base, unsigned long bytes, struct ui_draw_view address_to view); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // After the reader has read the ops it opened: 1 when the generation is the one it opened (what it read holds), 0 when it moved (refuse it).
-static inline b32 ui_draw_list_still(unsigned char address_to base, const struct ui_draw_view address_to view)
-{
-        unsigned int address_to head = (unsigned int address_to)base;
-        __atomic_thread_fence(__ATOMIC_ACQUIRE);
-        return __atomic_load_n(&head[UI_DRAW_LIST_GEN], __ATOMIC_RELAXED) == view->gen;
-}
+extern b32 ui_draw_list_still(unsigned char address_to base, const struct ui_draw_view address_to view); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 #endif /* MOONWATER_CANVAS_UI_LIST */
 
@@ -5314,10 +5261,7 @@ static inline INLINE CONST unsigned int ui_over(unsigned int pixel, unsigned int
 // A rectangle (pixels, already cut to what may be drawn) recorded for the GPU:
 // ui_scene_record: implemented in ui.asm.c
 
-static void ui_scene_rect(struct ui address_to ui, int x0, int y0, int x1, int y1, unsigned int tone, b32 write)
-{
-        ui_scene_record(ui->scene, x0, y0, x1, y1, tone, write);
-}
+extern void ui_scene_rect(struct ui address_to ui, int x0, int y0, int x1, int y1, unsigned int tone, b32 write); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 static fn ui_dot(struct ui address_to ui, int x, int y, unsigned int tone)
 {
@@ -5366,43 +5310,7 @@ static fn ui_begin(struct ui address_to ui, unsigned int address_to pixels, unsi
         ui_clear(ui);
 }
 
-static fn ui_fill(struct ui address_to ui, int x, int y, int width, int height, unsigned int tone)
-{
-        b64 x2_wide, y2_wide;
-        int x2, y2;
-        if (width <= 0 || height <= 0)
-                return;
-        x2_wide = (b64)x + (b64)width, y2_wide = (b64)y + (b64)height;
-        x = x < 0 ? 0 : x;
-        y = y < ui->top ? ui->top : y;
-        x2 = x2_wide > ui->width ? ui->width : x2_wide < 0 ? 0 : (int)x2_wide;
-        y2 = y2_wide > ui->bottom ? ui->bottom : y2_wide < 0 ? 0 : (int)y2_wide;
-        y2 = y2 > ui->height ? ui->height : y2;
-        if (ui->band_bottom > ui->band_top)
-        {
-                y = y < ui->band_top ? ui->band_top : y;
-                y2 = y2 > ui->band_bottom ? ui->band_bottom : y2;
-        }
-        // The rows are the picture's: a clip row or a band above the picture's first row is cut to it.
-        y = y < 0 ? 0 : y;
-        if (ui->scene)
-        {
-                if (x2 > x && y2 > y)
-                        ui_scene_rect(ui, x, y, x2, y2, tone, false);
-                return;
-        }
-        // An opaque tone over a pixel is that tone: the rectangle is one fill.
-        if (tone >> 24 == 255)
-        {
-                if (x2 > x && y2 > y)
-                        memory_fill_u32_rect(ui->pixels + (unsigned long)y * ui->pitch + (unsigned long)x, (positive)ui->pitch,
-                                             (positive)(x2 - x), (positive)(y2 - y), tone);
-                return;
-        }
-        if (x2 > x)
-                for (int row = y; row < y2; row++)
-                        memory_over_tone_u32(ui->pixels + (unsigned long)row * ui->pitch + (unsigned long)x, (positive)(x2 - x), tone);
-}
+extern fn ui_fill(struct ui address_to ui, int x, int y, int width, int height, unsigned int tone); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // A run laid a code point at a time:
 // Which way the window reads:
@@ -5631,67 +5539,12 @@ _Static_assert(sizeof(struct ui_walk) == sizeof(struct ui_text_blit_walk) &&
                "ui_walk ABI parity with ui_text_blit.asm.c");
 
 // A bordered cover bitmap allocated in the scene pool and emitted as op 3: returns the bitmap buffer, or null when out of room.
-static unsigned char address_to ui_scene_op3(struct ui_scene address_to scene, int wide, int rows, int x0, int y0, int x1, int y1,
-                                             int cover_dx, int cover_dy, unsigned int colour, unsigned int alpha, unsigned int stroke)
-{
-        int pitch;
-        unsigned long bytes, aligned;
-        unsigned char address_to bitmap;
-        unsigned int address_to op;
-        if (wide <= 0 || rows <= 0)
-                return null;
-        pitch = wide + 2;
-        bytes = (unsigned long)pitch * (unsigned long)(rows + 2);
-        aligned = (bytes + 15) & ~15ul;
-        if (scene->count >= scene->room || bytes > scene->size || aligned < bytes || aligned > scene->size || scene->used > scene->size - aligned)
-        {
-                scene->lost = scene->count >= scene->room ? UI_LOST_ROOM : UI_LOST_POOL;
-                return null;
-        }
-        bitmap = scene->cover + scene->used;
-        // Only zero the top and bottom border rows; callers write interior rows and zero their left/right 1-byte border.
-        memory_zero(bitmap, (positive)pitch);
-        memory_zero(bitmap + (unsigned long)(rows + 1) * (unsigned long)pitch, (positive)pitch);
-        op = scene->ops + 8 * scene->count++;
-        op[0] = 3u | (unsigned int)pitch << 8, op[1] = (unsigned int)(scene->ox + x0), op[2] = (unsigned int)(scene->oy + y0);
-        op[3] = (unsigned int)(scene->ox + x1), op[4] = (unsigned int)(scene->oy + y1);
-        op[5] = colour, op[6] = (alpha > 255 ? 255 : alpha) | (stroke > 255 ? 255 : stroke) << 8;
-        op[7] = (unsigned int)(scene->at + scene->used + (unsigned long)(1 + cover_dy) * (unsigned long)pitch + (unsigned long)(1 + cover_dx));
-        scene->used += aligned;
-        ui_scene_touch(scene, scene->ox + x0, scene->oy + y0, scene->ox + x1, scene->oy + y1);
-        return bitmap;
-}
+extern unsigned char address_to ui_scene_op3(struct ui_scene address_to scene, int wide, int rows, int x0, int y0, int x1, int y1,
+                                             int cover_dx, int cover_dy, unsigned int colour, unsigned int alpha, unsigned int stroke); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // A text run recorded for the GPU: its coverage (the scratch's green byte, as the ink's cover) as a bitmap with a border, and an op for it.
-HOT static void ui_scene_text(struct ui address_to ui, int wide, int rows, int top, int pen_x, int first, int last, unsigned int colour, unsigned int alpha,
-                              b32 light, unsigned int stroke)
-{
-        int from = top, to = top + rows, pad = stroke ? 1 : 0;
-        int c0, c1, r0, r1, cwide, crows, pitch;
-        unsigned char address_to bitmap;
-        unsigned char xor_v = light ? 0u : 0xffu;
-        from = from < ui->top ? ui->top : from, from = from < 0 ? 0 : from;
-        to = to > ui->bottom ? ui->bottom : to, to = to > ui->height ? ui->height : to;
-        if (ui->band_bottom > ui->band_top)
-                from = from < ui->band_top ? ui->band_top : from, to = to > ui->band_bottom ? ui->band_bottom : to;
-        if (first >= last || from >= to)
-                return;
-        c0 = first - pad > 0 ? first - pad : 0;
-        c1 = last + pad < wide ? last + pad : wide;
-        r0 = (from - top) - pad > 0 ? (from - top) - pad : 0;
-        r1 = (to - top) + pad < rows ? (to - top) + pad : rows;
-        cwide = c1 - c0, crows = r1 - r0, pitch = cwide + 2;
-        bitmap = ui_scene_op3(ui->scene, cwide, crows, pen_x + first, from, pen_x + last, to, first - c0, (from - top) - r0, colour, alpha, stroke);
-        if (unlikely(!bitmap))
-                return;
-        for (int row = 0; row < crows; row++)
-        {
-                const unsigned int *restrict s = ui->scratch + (unsigned long)(r0 + row) * (unsigned long)wide + (unsigned long)c0;
-                unsigned char *restrict d = bitmap + (unsigned long)(row + 1) * (unsigned long)pitch + 1;
-                d[-1] = 0, d[cwide] = 0;
-                ui_text_cover_row(s, d, (ui_txt_u64)cwide, xor_v);
-        }
-}
+extern void ui_scene_text(struct ui address_to ui, int wide, int rows, int top, int pen_x, int first, int last, unsigned int colour, unsigned int alpha,
+                          b32 light, unsigned int stroke); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // A picture of covers in one ink (the compositor's pointer is two, its fill's and its line's:
 static fn ui_kit_covers(struct ui address_to ui, int x, int y, int w, int h, const unsigned char address_to cover, int pitch, unsigned int ink)
@@ -5734,33 +5587,9 @@ static fn ui_kit_covers(struct ui address_to ui, int x, int y, int w, int h, con
 // ui_scene_probe: implemented in ui.asm.c
 
 // Copy a 2D (rows x width, stride) or 1D (rows==1) block into the scene pool once per frame per key (a, b, c).
-static b32 ui_scene_copy_rect(struct ui_scene address_to scene, struct ui_scene_slot address_to slots, p64 a, p64 b, p32 c,
+extern b32 ui_scene_copy_rect(struct ui_scene address_to scene, struct ui_scene_slot address_to slots, p64 a, p64 b, p32 c,
                               const unsigned char address_to bytes, unsigned long width, unsigned long rows, unsigned long stride,
-                              unsigned long address_to at)
-{
-        p32 slot = 0;
-        int found = ui_scene_probe(slots, scene->slot_gen, a, b, c, &slot, at);
-        unsigned long start, count;
-        if (found != 0)
-                return found > 0;
-        if (rows && width > (~0ul) / rows)
-                return false;
-        count = width * rows;
-        if (scene->used > scene->size)
-                return false;
-        start = (scene->used + 15) & ~15ul;
-        if (start < scene->used || start > scene->size || count > scene->size - start)
-                return false;
-        if (rows == 1 || stride == width)
-                memory_copy(scene->cover + start, bytes, (positive)count);
-        else
-                for (unsigned long r = 0; r < rows; r++)
-                        memory_copy(scene->cover + start + r * width, bytes + r * stride, (positive)width);
-        scene->used = start + count;
-        slots[slot] = (struct ui_scene_slot){a, b, c, scene->slot_gen, scene->at + start};
-        *at = scene->at + start;
-        return true;
-}
+                              unsigned long address_to at); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // Record a cell plan's glyph as GPU op 10 (deduplicating tones and coverage per frame).
 static b32 ui_scene_translate(struct ui_scene address_to scene, const font_cell_plan_t address_to plan, p32 colour, p32 background, p64 cover_key,
@@ -6053,10 +5882,7 @@ static b32 ui_kit_touch; // the event is a finger's (WINDOW_KEY_TOUCH): what it 
 static b32 ui_kit_retract; // the event is a hand's lead taken away (WINDOW_KEY_SETTLE): a place and no step the hand made
 
 // Whether px, py hits a shape x, y, width by height:
-static b32 ui_hit(const struct ui address_to ui, b32 touch, int px, int py, int x, int y, int width, int height)
-{
-        return ui_reach_hit(touch, UI_TARGET * ui->scale / 100, px, py, x, y, width, height);
-}
+extern b32 ui_hit(const struct ui address_to ui, b32 touch, int px, int py, int x, int y, int width, int height); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // A hand's reports are kept in its press (struct ui_press, the one tracker):
 // ui_exp_neg is declared and implemented in ui.asm.c
@@ -6205,10 +6031,7 @@ static void taskbar_globe_cancel(void)
 #define UI_TWO_OVER_PI 683565276ll         // 2 / pi
 
 // A whole number of logical pixels, or a count, as Q30.
-static inline b64 ui_q(b64 whole)
-{
-        return whole * UI_ONE;
-}
+extern b64 ui_q(b64 whole); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // A span of nanoseconds as milliseconds in Q30; past a minute it is a minute.
 
@@ -6227,12 +6050,7 @@ static const struct ui_bezier ui_ease_ripple = UI_BEZIER(UI_Q2(40), 0, UI_Q2(20)
 // ui.js's i(): the ripple's cubic-bezier(.4,0,.2,1) by five of Newton's steps from t = x, no bracket.
 
 // ui.js's C(): how far a pull of k units squashes, 0.064 of it and 0.064 more that comes on fast.
-static b64 ui_squash_curve(b64 k)
-{
-        b64 z = k < 0 ? -k : k;
-        b64 out = ui_qmul(68719477, z) + ui_qmul(68719477, UI_ONE - ui_exp_neg(ui_qmul(z, 8844645117ll)));
-        return k < 0 ? -out : out;
-}
+extern b64 ui_squash_curve(b64 k); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // BB(): a drag of dx, dy logical pixels (Q30) as the scale it squashes by along each axis and the nudge with it.
 struct ui_squash
@@ -6240,16 +6058,7 @@ struct ui_squash
         b64 sx, sy, tx, ty; // scales less one, and nudges in logical pixels, Q30
 };
 
-static struct ui_squash ui_squash_of(b64 dx, b64 dy)
-{
-        b64 z = ui_squash_curve((dx < 0 ? -dx : dx) / 400), w = ui_squash_curve((dy < 0 ? -dy : dy) / 400);
-        struct ui_squash out;
-        out.sx = z - ui_qmul(w, UI_Q2(35));
-        out.sy = w - ui_qmul(z, UI_Q2(35));
-        out.tx = dx > 0 ? out.sx * 8 : dx < 0 ? -out.sx * 8 : 0;
-        out.ty = dy > 0 ? out.sy * 8 : dy < 0 ? -out.sy * 8 : 0;
-        return out;
-}
+extern struct ui_squash ui_squash_of(b64 dx, b64 dy); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // P(): channels let go at amplitudes, the first a scale (at rest under 0.0001) and the second a nudge (at rest under...
 #define UI_SPRING_DECAY 25945897435ll // --rb-spring-decay 24.164
@@ -6346,15 +6155,7 @@ struct ui_tween
 // Start where it is: a value with no transition running.
 
 // The value wanted from now on, over duration ns on ease (0: at once); its caller paces the duration (ui_paced).
-static fn ui_tween_set(struct ui_tween address_to t, b64 value, b64 duration, const struct ui_bezier address_to ease)
-{
-        if (value == (t->pending ? t->want : t->to))
-                return;
-        t->want = value;
-        t->want_duration = duration;
-        t->ease = ease ? ease : &ui_ease;
-        t->pending = 1;
-}
+extern fn ui_tween_set(struct ui_tween address_to t, b64 value, b64 duration, const struct ui_bezier address_to ease); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // The value at a frame, taking a change first; live is set while it moves.
 static b64 ui_tween_at(struct ui_tween address_to t, b32 address_to live)
@@ -6833,10 +6634,7 @@ static fn ui_kit_inks(struct ui address_to ui)
 #define UI_SIDE_BODY_MIN 240 // logical pixels: the body kept beside a resized pane at least
 #define UI_SIDE_EDGE 5       // logical pixels either side of the pane's inner seam that take the hand to resize it
 
-static b32 ui_side_holds(const struct ui address_to ui, int x, int w)
-{
-        return ui->sided && ui->side_w > 0 && x >= ui->side_x && x + w <= ui->side_x + ui->side_w;
-}
+extern b32 ui_side_holds(const struct ui address_to ui, int x, int w); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // The inks for what is drawn now: the glass's inside the pane (on), the surface's outside it.
 static fn ui_side_inks(struct ui address_to ui, b32 on)
@@ -6930,17 +6728,7 @@ static inline void ui_flip(struct ui_box address_to box, b32 sum)
 }
 
 // A box from a logical rectangle (Q30 logical pixels) at the window's scale, with a corner radius (Q30, logical).
-static struct ui_box ui_box_of(const struct ui address_to ui, b64 x, b64 y, b64 w, b64 h, b64 radius)
-{
-        struct ui_box box;
-        b64 s = ui->scale;
-        box.x0 = (b32)((x * s / 100) >> 22);
-        box.y0 = (b32)((y * s / 100) >> 22);
-        box.x1 = (b32)(((x + w) * s / 100) >> 22);
-        box.y1 = (b32)(((y + h) * s / 100) >> 22);
-        box.rx = box.ry = (b32)((radius * s / 100) >> 22);
-        return box;
-}
+extern struct ui_box ui_box_of(const struct ui address_to ui, b64 x, b64 y, b64 w, b64 h, b64 radius); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 static inline struct ui_box ui_box_px(int x, int y, int w, int h, b32 r)
 {
@@ -6948,17 +6736,7 @@ static inline struct ui_box ui_box_px(int x, int y, int w, int h, b32 r)
 }
 
 // A box scaled by sx, sy (Q30) about the point ox, oy (256ths), then moved by tx, ty (256ths):
-static struct ui_box ui_box_transform(struct ui_box box, b64 sx, b64 sy, b32 ox, b32 oy, b32 tx, b32 ty)
-{
-        struct ui_box out;
-        out.x0 = ox + tx + (b32)ui_qmul(box.x0 - ox, sx);
-        out.x1 = ox + tx + (b32)ui_qmul(box.x1 - ox, sx);
-        out.y0 = oy + ty + (b32)ui_qmul(box.y0 - oy, sy);
-        out.y1 = oy + ty + (b32)ui_qmul(box.y1 - oy, sy);
-        out.rx = (b32)ui_qmul(box.rx, sx);
-        out.ry = (b32)ui_qmul(box.ry, sy);
-        return out;
-}
+extern struct ui_box ui_box_transform(struct ui_box box, b64 sx, b64 sy, b32 ox, b32 oy, b32 tx, b32 ty); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // ui_box_aa kernels live in ui.asm.c (included at top of ui.c)
 
@@ -6976,10 +6754,7 @@ _Static_assert(sizeof(struct ui_box) == sizeof(struct ui_aa_box) &&
 
 
 // A corner's half-width at a line, as the unit circle's:
-static p64 ui_arc(p64 u)
-{
-        return ui_box_aa_arc(u);
-}
+extern p64 ui_arc(p64 u); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // One line's span of a box, at y (256ths): false when the line misses it.
 // ui_box_span: implemented in ui.asm.c
@@ -7021,11 +6796,8 @@ HOT static inline INLINE PURE unsigned int ui_spans_cover(const struct ui_spans 
 // ui_box_ry: implemented in ui.asm.c
 
 // A span of a straight row, left to right (256ths, from pixel first), clamped to width pixels, as the line its cover...
-static inline b32 ui_span_ends(b32 first, b32 width, b32 left, b32 right, b32 address_to p0, b32 address_to p1, unsigned int address_to c0,
-                               unsigned int address_to c1)
-{
-        return ui_box_aa_span_ends(first, width, left, right, p0, p1, c0, c1);
-}
+extern b32 ui_span_ends(b32 first, b32 width, b32 left, b32 right, b32 address_to p0, b32 address_to p1, unsigned int address_to c0,
+                               unsigned int address_to c1); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // A pixel of a row at a cover of a colour (0xaarrggbb), over what is there:
 static inline fn ui_kit_put(unsigned int address_to row, b32 x, unsigned int cover, unsigned int argb)
@@ -7063,67 +6835,7 @@ static fn ui_kit_run(unsigned int address_to row, b32 count, unsigned int tone)
 // The tone of a colour at a cover, as ui_kit_put lays it:
 
 // A box, or a ring of it (the box less the box inset by thickness), cut to clip when there is one and to the rows...
-static void ui_scene_box(struct ui address_to ui, const struct ui_box address_to box, unsigned int argb, b32 ring, b32 thickness, const struct ui_box address_to clip)
-{
-        struct ui_scene address_to scene = ui->scene;
-        int from = ui->top < 0 ? 0 : ui->top, to = ui->bottom > ui->height ? ui->height : ui->bottom;
-        unsigned int cut, mods, address_to op;
-        int ox8, oy8;
-        if (ui->band_bottom > ui->band_top)
-                from = from < ui->band_top ? ui->band_top : from, to = to > ui->band_bottom ? ui->band_bottom : to;
-        if (!(argb >> 24) || from >= to || box->x1 <= box->x0 || box->y1 <= box->y0)
-                return;
-        {
-                int bx0 = box->x0, by0 = box->y0, bx1 = box->x1, by1 = box->y1;
-                if (clip)
-                {
-                        if (clip->x0 > bx0) bx0 = clip->x0;
-                        if (clip->y0 > by0) by0 = clip->y0;
-                        if (clip->x1 < bx1) bx1 = clip->x1;
-                        if (clip->y1 < by1) by1 = clip->y1;
-                }
-                if (bx1 <= 0 || bx0 >= (ui->width << 8) || by1 <= (from << 8) || by0 >= (to << 8) || bx1 <= bx0 || by1 <= by0)
-                        return;
-                cut = (from > 0 && by0 < (from << 8)) || (to < ui->height && by1 > (to << 8));
-        }
-        mods = (ring != 0) + (clip != 0) + cut;
-        if (scene->count + 1 + mods > scene->room)
-        {
-                scene->lost = UI_LOST_ROOM;
-                return;
-        }
-        op = scene->ops + 8 * scene->count;
-        scene->count += 1 + mods;
-        // The damage in picture pixels: the box's rows and columns cut to the rows it may draw, at the scene's origin.
-        ox8 = scene->ox << 8, oy8 = scene->oy << 8;
-        ui_scene_touch(scene, (box->x0 >> 8) + scene->ox, (box->y0 >> 8 < from ? from : box->y0 >> 8) + scene->oy, ((box->x1 + 255) >> 8) + scene->ox,
-                       ((box->y1 + 255) >> 8 > to ? to : (box->y1 + 255) >> 8) + scene->oy);
-        op[0] = 2u | mods << 8, op[1] = (unsigned int)(box->x0 + ox8), op[2] = (unsigned int)(box->y0 + oy8), op[3] = (unsigned int)(box->x1 + ox8),
-        op[4] = (unsigned int)(box->y1 + oy8);
-        op[5] = argb, op[6] = (unsigned int)box->rx, op[7] = (unsigned int)box->ry;
-        if (ring)
-        {
-                op += 8;
-                op[0] = 8, op[1] = (unsigned int)(box->x0 + thickness + ox8), op[2] = (unsigned int)(box->y0 + thickness + oy8),
-                op[3] = (unsigned int)(box->x1 - thickness + ox8), op[4] = (unsigned int)(box->y1 - thickness + oy8), op[5] = 0,
-                op[6] = box->rx > thickness ? (unsigned int)(box->rx - thickness) : 0;
-                op[7] = box->ry > thickness ? (unsigned int)(box->ry - thickness) : 0;
-        }
-        if (clip)
-        {
-                op += 8;
-                op[0] = 9, op[1] = (unsigned int)(clip->x0 + ox8), op[2] = (unsigned int)(clip->y0 + oy8), op[3] = (unsigned int)(clip->x1 + ox8),
-                op[4] = (unsigned int)(clip->y1 + oy8);
-                op[5] = 0, op[6] = (unsigned int)clip->rx, op[7] = (unsigned int)clip->ry;
-        }
-        if (cut)
-        {
-                op += 8;
-                op[0] = 9, op[1] = (unsigned int)ox8, op[2] = (unsigned int)(from << 8) + (unsigned int)oy8, op[3] = (unsigned int)(ui->width << 8) + (unsigned int)ox8,
-                op[4] = (unsigned int)(to << 8) + (unsigned int)oy8;
-                op[5] = op[6] = op[7] = 0;
-        }
-}
+extern void ui_scene_box(struct ui address_to ui, const struct ui_box address_to box, unsigned int argb, b32 ring, b32 thickness, const struct ui_box address_to clip); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 struct ui_draw_list
 {
@@ -7137,84 +6849,16 @@ struct ui_draw_list
 };
 
 // The list in memory (bytes of it, its header first): room ops a half. Answers 0 when the memory is too small for a half with its cover bytes.
-static b32 ui_draw_list_init(struct ui_draw_list address_to list, unsigned char address_to memory, unsigned long bytes, unsigned int room)
-{
-        unsigned int address_to head = (unsigned int address_to)memory;
-        unsigned long ops = (unsigned long)room * UI_DRAW_LIST_OP, half;
-        list->ready = 0;
-        if (!memory || !room || bytes < UI_DRAW_LIST_HEADER)
-                return 0;
-        half = (bytes - UI_DRAW_LIST_HEADER) / 2 & ~15ul;
-        if (half <= ops + 16)
-                return 0;
-        memory_zero(memory, UI_DRAW_LIST_HEADER);
-        head[UI_DRAW_LIST_MAGIC_AT] = UI_DRAW_LIST_MAGIC, head[UI_DRAW_LIST_VERSION_AT] = UI_DRAW_LIST_VERSION;
-        head[UI_DRAW_LIST_HALF] = 1, head[UI_DRAW_LIST_ROOM] = room;
-        list->base = memory, list->bytes = bytes, list->half = half, list->room = room, list->ready = 1;
-        return 1;
-}
+extern b32 ui_draw_list_init(struct ui_draw_list address_to list, unsigned char address_to memory, unsigned long bytes, unsigned int room); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // Begins a frame: records into the half that is not published, with ui->scene set to it. Answers 0 when the list is not ready or a frame is begun.
-static b32 ui_scene_begin(struct ui address_to ui, struct ui_draw_list address_to list)
-{
-        unsigned int address_to head = (unsigned int address_to)list->base;
-        unsigned long at, ops;
-        if (!list->ready || ui->scene)
-                return 0;
-        list->recording = head[UI_DRAW_LIST_HALF] ^ 1u;
-        at = UI_DRAW_LIST_HEADER + (unsigned long)list->recording * list->half;
-        ops = (unsigned long)list->room * UI_DRAW_LIST_OP;
-        list->scene.ops = (unsigned int address_to)(list->base + at);
-        list->scene.count = 0, list->scene.room = list->room;
-        list->scene.cover = list->base + at + ops;
-        list->scene.used = 0, list->scene.size = list->half - ops, list->scene.at = at + ops;
-        list->scene.lost = 0;
-        if (!++list->scene.slot_gen)
-        {
-                memory_zero(list->scene.cover_slots, sizeof(list->scene.cover_slots));
-                memory_zero(list->scene.tone_slots, sizeof(list->scene.tone_slots));
-                list->scene.slot_gen = 1;
-        }
-        list->scene.dx0 = list->scene.dy0 = list->scene.dx1 = list->scene.dy1 = 0;
-        list->scene.ox = list->scene.oy = 0;
-        ui->scene = &list->scene;
-        return 1;
-}
+extern b32 ui_scene_begin(struct ui address_to ui, struct ui_draw_list address_to list); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // The seqlock write: the generation goes odd, the header is written, and the generation goes even again, the release...
-static void ui_draw_list_publish(struct ui address_to ui, struct ui_draw_list address_to list)
-{
-        unsigned int address_to head = (unsigned int address_to)list->base;
-        struct ui_scene address_to scene = &list->scene;
-        unsigned int gen = __atomic_load_n(&head[UI_DRAW_LIST_GEN], __ATOMIC_RELAXED);
-        // The damage is what changed in the picture:
-        scene->dx0 = scene->dx0 < 0 ? 0 : scene->dx0, scene->dy0 = scene->dy0 < 0 ? 0 : scene->dy0;
-        scene->dx1 = scene->dx1 > ui->width ? ui->width : scene->dx1, scene->dy1 = scene->dy1 > ui->height ? ui->height : scene->dy1;
-        if (scene->dx1 <= scene->dx0 || scene->dy1 <= scene->dy0)
-                scene->dx0 = scene->dy0 = scene->dx1 = scene->dy1 = 0;
-        __atomic_store_n(&head[UI_DRAW_LIST_GEN], gen + 1, __ATOMIC_RELAXED);
-        __atomic_thread_fence(__ATOMIC_RELEASE);
-        head[UI_DRAW_LIST_COUNT] = scene->count;
-        head[UI_DRAW_LIST_WIDTH] = (unsigned int)ui->width, head[UI_DRAW_LIST_HEIGHT] = (unsigned int)ui->height;
-        head[UI_DRAW_LIST_PITCH] = (unsigned int)ui->pitch;
-        head[UI_DRAW_LIST_DX0] = (unsigned int)scene->dx0, head[UI_DRAW_LIST_DY0] = (unsigned int)scene->dy0;
-        head[UI_DRAW_LIST_DX1] = (unsigned int)scene->dx1, head[UI_DRAW_LIST_DY1] = (unsigned int)scene->dy1;
-        head[UI_DRAW_LIST_COVER] = (unsigned int)scene->at, head[UI_DRAW_LIST_COVER_USED] = (unsigned int)scene->used;
-        head[UI_DRAW_LIST_FLAGS] = scene->lost ? 1u : 0u;
-        head[UI_DRAW_LIST_HALF] = list->recording;
-        __atomic_thread_fence(__ATOMIC_RELEASE);
-        __atomic_store_n(&head[UI_DRAW_LIST_GEN], gen + 2, __ATOMIC_RELEASE);
-}
+extern void ui_draw_list_publish(struct ui address_to ui, struct ui_draw_list address_to list); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // Ends a frame begun by ui_scene_begin: ui->scene is cleared and the frame published. Answers 0 when the frame is not this list's.
-static b32 ui_scene_end(struct ui address_to ui, struct ui_draw_list address_to list)
-{
-        if (!list->ready || ui->scene != &list->scene)
-                return 0;
-        ui->scene = null;
-        ui_draw_list_publish(ui, list);
-        return 1;
-}
+extern b32 ui_scene_end(struct ui address_to ui, struct ui_draw_list address_to list); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // The columns a painter covers:
 
@@ -7631,14 +7275,7 @@ struct ui_squish
         b32 holding, pulled;
 };
 
-static fn ui_squish_press(struct ui_squish address_to q)
-{
-        ui_spring_stop(&q->x);
-        ui_spring_stop(&q->y);
-        q->holding = 1;
-        q->pulled = 0;
-        memory_zero(&q->pull, sizeof(q->pull));
-}
+extern fn ui_squish_press(struct ui_squish address_to q); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 static fn ui_squish_move(struct ui_squish address_to q, struct ui_squash pull)
 {
@@ -7649,19 +7286,7 @@ static fn ui_squish_move(struct ui_squish address_to q, struct ui_squash pull)
         q->pulled = 1;
 }
 
-static fn ui_squish_release(struct ui_squish address_to q)
-{
-        struct ui_squash s = q->pull;
-        q->holding = 0;
-        if (q->pulled && (s.sx > UI_REST_SCALE || s.sx < -UI_REST_SCALE || s.sy > UI_REST_SCALE || s.sy < -UI_REST_SCALE))
-        {
-                ui_spring_go(&q->x, s.sx, s.tx);
-                ui_spring_go(&q->y, s.sy, s.ty);
-                q->shown = s;
-        }
-        else
-                memory_zero(&q->shown, sizeof(q->shown));
-}
+extern fn ui_squish_release(struct ui_squish address_to q); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 static struct ui_squash ui_squish_at(struct ui_squish address_to q)
 {
@@ -8493,21 +8118,10 @@ static int ui_slider_along(const struct ui address_to ui, const struct ui_contro
 // A coordinate along the track, zero being the low end and p (256ths) the distance from it: an x across a flat slider, a y up a stood one.
 
 // A box from the along coordinates a0 to a1 and the across ones b0 to b1 (either order), its corner radii ra along the track and rb across it.
-static struct ui_box ui_slider_box(b32 vertical, b32 a0, b32 a1, b32 b0, b32 b1, b32 ra, b32 rb)
-{
-        b32 lo = a0 < a1 ? a0 : a1, hi = a0 < a1 ? a1 : a0;
-        if (vertical)
-                return (struct ui_box){b0, lo, b1, hi, rb, ra};
-        return (struct ui_box){lo, b0, hi, b1, ra, rb};
-}
+extern struct ui_box ui_slider_box(b32 vertical, b32 a0, b32 a1, b32 b0, b32 b1, b32 ra, b32 rb); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // A box stretched along the track by squish (the bend, Q30) about its origin along the track and the across line through the middle.
-static struct ui_box ui_slider_stretch(b32 vertical, struct ui_box box, b64 squish, b32 origin, b32 across)
-{
-        if (vertical)
-                return ui_box_transform(box, UI_ONE, UI_ONE + squish, across, origin, 0, 0);
-        return ui_box_transform(box, UI_ONE + squish, UI_ONE, origin, across, 0, 0);
-}
+extern struct ui_box ui_slider_stretch(b32 vertical, struct ui_box box, b64 squish, b32 origin, b32 across); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // A slider's box into the picture (sum: a flat one's left and right edges added, turned over its middle when the window reads from the right).
 static fn ui_slider_fill(struct ui address_to ui, const struct ui_control address_to c, struct ui_box box, unsigned int argb, const struct ui_box address_to clip, b32 sum)
@@ -8521,13 +8135,7 @@ static fn ui_slider_fill(struct ui address_to ui, const struct ui_control addres
 // A box's across edges taken from a bar's, so a ghost runs along the bar it is in.
 
 // The value a device point lands on along a slider, lx from its low end (ui_slider_along):
-static b64 ui_slider_of(const struct ui address_to ui, const struct ui_control address_to c, int lx)
-{
-        int thumb = ui_dev(ui, ui_slider_thumb(c)), track = ui_slider_span(ui, c) - thumb;
-        b64 ratio = track > 0 ? ui_qdiv(ui_q(lx - thumb / 2), ui_q(track)) : 0;
-        ratio = ratio < 0 ? 0 : ratio > UI_ONE ? UI_ONE : ratio;
-        return ui_slider_snap(c, c->low + ui_qmul(ratio, c->high - c->low));
-}
+extern b64 ui_slider_of(const struct ui address_to ui, const struct ui_control address_to c, int lx); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // A slider's value said as a whole number into out (a sign, then the digits): its length.
 
@@ -8764,11 +8372,7 @@ static int ui_tabs_add_left(struct ui address_to ui, const struct ui_control add
 #define UI_TAB_HIT_ADD 3
 
 
-static fn ui_vtabs_row(const struct ui_control address_to c, int address_to x, int address_to w)
-{
-        *x = c->row_w > 0 ? c->row_x : c->x;
-        *w = c->row_w > 0 ? c->row_w : c->w;
-}
+extern fn ui_vtabs_row(const struct ui_control address_to c, int address_to x, int address_to w); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // Item k of tabs as it is laid out, logical pixels.
 static fn ui_tab_box(struct ui address_to ui, const struct ui_control address_to c, int item, int address_to x, int address_to y, int address_to w, int address_to h)
@@ -8830,16 +8434,9 @@ struct ui_tab_axis
         struct ui_box pill;
 };
 
-static inline struct ui_place ui_tab_axis_place(b32 vertical, b64 dom, b32 anchor)
-{
-        return vertical ? (struct ui_place){UI_ONE, dom, 0, anchor, 0, 0} : (struct ui_place){dom, UI_ONE, anchor, 0, 0, 0};
-}
+extern struct ui_place ui_tab_axis_place(b32 vertical, b64 dom, b32 anchor); /* Wave 6 3-ISA ASM in ui.asm.c */
 
-static inline struct ui_box ui_tab_axis_stretch(struct ui_box box, b32 vertical, b64 dom, b32 anchor)
-{
-        struct ui_place p = ui_tab_axis_place(vertical, dom, anchor);
-        return ui_box_transform(box, p.sx, p.sy, p.ox, p.oy, 0, 0);
-}
+extern struct ui_box ui_tab_axis_stretch(struct ui_box box, b32 vertical, b64 dom, b32 anchor); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 #define UI_TABS_H 32 // a segmented tab's height, the pill (a strip of tabs)
 #define UI_ROW_DENSE 28 // compact row & file-tab height (matches file explorer left sidebar rows)
@@ -9157,18 +8754,7 @@ static fn ui_kit_dot(struct ui address_to ui, int x, int y, unsigned int argb)
 }
 
 // A strip of tabs from an app's content:
-static fn ui_tabs_fill(struct ui_control address_to c, int count, int at, const char address_to (*name)(int item), b32 (*marked)(int item))
-{
-        c->count = count < 0 ? 0 : count < UI_ITEMS ? count : UI_ITEMS;
-        c->at = at;
-        c->marks = 0;
-        for (int item = 0; item < c->count; item++)
-        {
-                c->items[item] = name(item);
-                if (marked(item))
-                        c->marks |= 1u << item;
-        }
-}
+extern fn ui_tabs_fill(struct ui_control address_to c, int count, int at, const char address_to (*name)(int item), b32 (*marked)(int item)); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // A tabs' marks (ui_tabs_draw, after the items):
 static fn ui_tabs_marks(struct ui address_to ui, struct ui_control address_to c, int height)
@@ -13451,12 +13037,7 @@ struct ui_buttons
         char said[UI_CONFIRM_TEXT];                  // the line as it is drawn
 };
 
-static fn ui_buttons_set(struct ui_buttons address_to b, int n, const char address_to label, const char address_to says)
-{
-        b->button[n].kind = UI_BUTTON, b->button[n].label = label;
-        b->says[n] = says;
-        b->count = b->count > n ? b->count : n + 1;
-}
+extern fn ui_buttons_set(struct ui_buttons address_to b, int n, const char address_to label, const char address_to says); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 static fn ui_buttons_place(struct ui address_to ui, struct ui_buttons address_to b, int left, int top, int width)
 {
@@ -13552,13 +13133,7 @@ static p32 ui_buttons_key(struct ui_buttons address_to b, const struct window_ev
         return UI_BUTTONS_DRAW | UI_BUTTONS_TAKEN;
 }
 
-static p32 ui_buttons_drop(struct ui_buttons address_to b)
-{
-        p32 asks = b->keys || b->confirm.armed ? UI_BUTTONS_DRAW : 0;
-        b->keys = 0;
-        ui_confirm_drop(&b->confirm);
-        return asks;
-}
+extern p32 ui_buttons_drop(struct ui_buttons address_to b); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 static p32 ui_buttons_pointer(struct ui address_to ui, struct ui_buttons address_to b, const struct window_event address_to event, int x, int y)
 {
@@ -13845,134 +13420,15 @@ static int ui_graph_at(const struct ui address_to ui, const struct ui_graph addr
         app lets be named in place, and while a name is typed the keys are its: a letter is put at its end, Backspace takes one off, Enter
         gives it (UI_GRAPH_NAMED), Escape keeps the old one.
 */
-static unsigned int ui_graph_wire_key(struct ui_graph address_to g, const struct window_event address_to event)
-{
-        int dx = (event->a == UI_KEY_RIGHT) - (event->a == UI_KEY_LEFT), dy = (event->a == UI_KEY_DOWN) - (event->a == UI_KEY_UP), k = g->chosen;
-        if (g->naming)
-        {
-                if (event->a == UI_KEY_ESCAPE)
-                        return g->naming = 0, UI_GRAPH_TAKEN | UI_GRAPH_DRAW;
-                if (event->a == UI_KEY_ENTER || event->a == UI_KEY_ENTER_PAD)
-                        return g->naming = 0, UI_GRAPH_TAKEN | UI_GRAPH_DRAW | (g->naming_length ? UI_GRAPH_NAMED : 0);
-                if (event->a == UI_KEY_BACKSPACE)
-                {
-                        while (g->naming_length > 0 && ((p8)g->naming_text[g->naming_length - 1] & 0xc0) == 0x80)
-                                g->naming_length--;
-                        g->naming_length -= g->naming_length > 0;
-                        g->naming_text[g->naming_length] = 0;
-                        return UI_GRAPH_TAKEN | UI_GRAPH_DRAW;
-                }
-                if (event->b >= 0x20 && event->b != 0x7f && event->b < 0x110000 && !(event->flags & (WINDOW_KEY_CONTROL | WINDOW_KEY_ALT)))
-                {
-                        p8 code[4];
-                        positive size = memory_utf8_encode(code, 4, (p32)event->b);
-                        if (size && g->naming_length + (int)size < UI_GRAPH_NAME)
-                                memory_copy(g->naming_text + g->naming_length, code, size), g->naming_length += (int)size, g->naming_text[g->naming_length] = 0;
-                }
-                return UI_GRAPH_TAKEN | UI_GRAPH_DRAW;
-        }
-        if (dx || dy)
-        {
-                int to = ui_graph_toward(g, dx, dy);
-                if (to < 0)
-                        return UI_GRAPH_TAKEN;
-                g->chosen = to, g->edge_chosen = -1;
-                return UI_GRAPH_TAKEN | UI_GRAPH_DRAW | UI_GRAPH_CHOSE;
-        }
-        if (k < 0 || k >= g->nodes)
-                return 0;
-        if (event->a == UI_KEY_ENTER || event->a == UI_KEY_ENTER_PAD)
-        {
-                if (g->key_wire)
-                {
-                        unsigned int did = UI_GRAPH_TAKEN | UI_GRAPH_DRAW;
-                        if (k != g->drag_from && g->node[k].ins)
-                                g->wired_from = g->drag_from, g->wired_out = g->drag_out, g->wired_to = k, g->wired_in = 0, did |= UI_GRAPH_WIRED;
-                        g->drag_from = -1, g->key_wire = 0;
-                        return did;
-                }
-                if (!g->node[k].outs)
-                        return UI_GRAPH_TAKEN;
-                g->drag_from = k, g->drag_out = 0, g->lifted = -1, g->key_wire = 1;
-                return UI_GRAPH_TAKEN | UI_GRAPH_DRAW;
-        }
-        if (event->a == UI_KEY_ESCAPE && g->key_wire)
-                return g->drag_from = -1, g->key_wire = 0, UI_GRAPH_TAKEN | UI_GRAPH_DRAW;
-        if (event->a == UI_KEY_TAB)
-        {
-                int count = 0, at = -1, step = (event->flags & WINDOW_KEY_SHIFT) ? -1 : 1;
-                for (int e = 0; e < g->edges; e++)
-                        if (g->edge[e].from == k || g->edge[e].to == k)
-                                at = e == g->edge_chosen ? count : at, count++;
-                if (!count)
-                        return UI_GRAPH_TAKEN;
-                at = at < 0 ? (step > 0 ? 0 : count - 1) : (at + step + count) % count;
-                for (int e = 0, n = 0; e < g->edges; e++)
-                        if (g->edge[e].from == k || g->edge[e].to == k)
-                                g->edge_chosen = n++ == at ? e : g->edge_chosen;
-                return UI_GRAPH_TAKEN | UI_GRAPH_DRAW;
-        }
-        if ((event->b == 'm' || event->b == 'M') && g->edge_chosen >= 0 && g->edge_chosen < g->edges)
-                return g->muted_edge = g->edge_chosen, UI_GRAPH_TAKEN | UI_GRAPH_DRAW | UI_GRAPH_MUTED;
-        if ((event->a == UI_KEY_DELETE || event->a == UI_KEY_BACKSPACE) && g->edge_chosen >= 0 && g->edge_chosen < g->edges)
-                return g->unwired = g->edge_chosen, g->edge_chosen = -1, UI_GRAPH_TAKEN | UI_GRAPH_DRAW | UI_GRAPH_UNWIRED;
-        if ((event->a == UI_KEY_PAGE_UP || event->a == UI_KEY_PAGE_DOWN || event->b == ']' || event->b == '[') && g->edge_chosen >= 0 && g->edge_chosen < g->edges &&
-            g->edge[g->edge_chosen].knob)
-        {
-                int step = ui_graph_most_level(g) / 20, up = event->a == UI_KEY_PAGE_UP || event->b == ']';
-                return UI_GRAPH_TAKEN | ui_graph_turn(g, g->edge_chosen, (int)g->edge[g->edge_chosen].level + (up ? step : -step));
-        }
-        if (event->a == UI_GRAPH_KEY_F2 && (g->node[k].flags & UI_GRAPH_NAMABLE))
-                return ui_graph_name_begin(g, k), UI_GRAPH_TAKEN | UI_GRAPH_DRAW;
-        return 0;
-}
+extern unsigned int ui_graph_wire_key(struct ui_graph address_to g, const struct window_event address_to event); /* Wave 6 3-ISA ASM in ui.asm.c */
 
-static unsigned int ui_graph_key(const struct ui address_to ui, struct ui_graph address_to g, const struct window_event address_to event)
-{
-        b32 down = (event->flags & WINDOW_KEY_DOWN) != 0;
-        int mx = g->x + g->w / 2, my = g->y + g->h / 2;
-        unsigned int did;
-        if (event->type != WINDOW_EVENT_KEY)
-                return 0;
-        if (event->a == UI_KEY_SPACE && !g->naming)
-        {
-                g->space = down && g->keys;
-                g->panning = !down && g->panning == 3 ? 0 : g->panning;
-                return g->keys ? UI_GRAPH_TAKEN : 0;
-        }
-        if (!down || !g->keys)
-                return 0;
-        if ((g->rules & UI_GRAPH_WIRING) && (did = ui_graph_wire_key(g, event)))
-                return did;
-        if (event->a == UI_KEY_HOME || event->b == 'f' || event->b == 'F')
-        {
-                ui_graph_home(ui, g);
-                return UI_GRAPH_TAKEN | UI_GRAPH_DRAW | UI_GRAPH_VIEW;
-        }
-        if (event->b == '+' || event->b == '=' || event->b == '-' || event->b == '_')
-                return UI_GRAPH_TAKEN | (ui_graph_zoom_at(g, event->b == '-' || event->b == '_' ? g->zoom * 4 / 5 : g->zoom * 5 / 4 + 1, mx, my)
-                                                 ? UI_GRAPH_DRAW | UI_GRAPH_VIEW : 0);
-        return 0;
-}
+extern unsigned int ui_graph_key(const struct ui address_to ui, struct ui_graph address_to g, const struct window_event address_to event); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // The zoom a wheel's turn asks: a fifth more for each notch up (120ths of one), a fifth less down, and a part of a notch its part of that.
 
 
 // The port of a node under the pointer (device pixels): its node (the last drawn first), whether it is an out, and its number; -1 none.
-static int ui_graph_port_at(const struct ui address_to ui, const struct ui_graph address_to g, int px, int py, b32 address_to out, int address_to port)
-{
-        b64 reach = (b64)ui_q8(ui, UI_GRAPH_PORT) * UI_GRAPH_REACH, qx = (b64)px * 256 + 128, qy = (b64)py * 256 + 128;
-        for (int k = g->nodes - 1; k >= 0; k--)
-                for (int side = 1; side >= 0; side--)
-                        for (int p = 0; p < (side ? g->node[k].outs : g->node[k].ins); p++)
-                        {
-                                b64 x, y;
-                                ui_graph_port(g, k, side, p, &x, &y);
-                                if (ui_graph_far(x, qx) <= reach && ui_graph_far(y, qy) <= reach)
-                                        return *out = side, *port = p, k;
-                        }
-        return -1;
-}
+extern int ui_graph_port_at(const struct ui address_to ui, const struct ui_graph address_to g, int px, int py, b32 address_to out, int address_to port); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // The edge whose knob is under the pointer, -1 none.
 // ui_graph_knob_at: implemented in ui.asm.c
@@ -14175,10 +13631,7 @@ static unsigned int ui_graph_event(const struct ui address_to ui, struct ui_grap
 }
 
 // The box of a rectangle of device pixels, its corners rounded by radius (all device pixels).
-static struct ui_box ui_graph_rect(int x0, int y0, int x1, int y1, int radius)
-{
-        return (struct ui_box){x0 * 256, y0 * 256, x1 * 256, y1 * 256, radius * 256, radius * 256};
-}
+extern struct ui_box ui_graph_rect(int x0, int y0, int x1, int y1, int radius); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // The grid, flush across the panel:
 static fn ui_graph_grid(struct ui address_to ui, const struct ui_graph address_to g, const struct ui_box address_to panel, unsigned int ground)
@@ -15848,10 +15301,7 @@ static fn ui_items_words(struct ui_control address_to c, const char address_to w
 }
 
 // The bars of a signal, its right edge at right and their middle on middle:
-static int ui_signal_width(const struct ui address_to ui)
-{
-        return 4 * ui_dev(ui, 3) + 3 * ui_dev(ui, 2);
-}
+extern int ui_signal_width(const struct ui address_to ui); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 static fn ui_signal(struct ui address_to ui, int right, int middle, int bars)
 {
@@ -16452,59 +15902,7 @@ static int ui_file_kind(const char address_to name, unsigned int mode)
 }
 
 // A byte count with a strict explicit unit (B, KB, MB, GB, TB, PB, EB):
-static fn ui_size_text(char address_to into, positive room, p64 bytes)
-{
-        static const char prefix[7] = {0, 'K', 'M', 'G', 'T', 'P', 'E'};
-        char digits[24];
-        positive used = 0;
-        int unit = 0;
-        if (!room)
-                return;
-        into[0] = 0;
-        if (bytes < 1024)
-                digits[positive_into_string((p8 address_to)digits, (positive)bytes)] = 0;
-        else
-        {
-                p64 scale = 1, whole, rem, r, s;
-                while (unit < 6 && bytes / scale >= 1024)
-                        scale *= 1024, unit++;
-                whole = bytes / scale, rem = bytes % scale;
-                r = unit >= 5 ? rem >> 10 : rem, s = unit >= 5 ? scale >> 10 : scale;
-                if (whole < 10)
-                {
-                        p64 tenths = (r * 10 + s / 2) / s;
-                        if (tenths >= 10)
-                                whole++, tenths = 0;
-                        if (whole < 10)
-                        {
-                                used = positive_into_string((p8 address_to)digits, (positive)whole);
-                                digits[used++] = '.', digits[used++] = (char)('0' + tenths), digits[used] = 0;
-                        }
-                        else
-                                digits[positive_into_string((p8 address_to)digits, (positive)whole)] = 0;
-                }
-                else
-                {
-                        if (r * 2 >= s)
-                                whole++;
-                        if (whole >= 1024 && unit < 6)
-                                unit++, digits[0] = '1', digits[1] = '.', digits[2] = '0', digits[3] = 0;
-                        else
-                                digits[positive_into_string((p8 address_to)digits, (positive)whole)] = 0;
-                }
-        }
-        used = string_length((string_address)digits);
-        if (used + 4 > room)
-                used = room > 4 ? room - 4 : 0;
-        memory_copy(into, digits, used);
-        if (used + 1 < room)
-                into[used++] = ' ';
-        if (prefix[unit] && used + 1 < room)
-                into[used++] = prefix[unit];
-        if (used + 1 < room)
-                into[used++] = 'B';
-        into[used] = 0;
-}
+extern fn ui_size_text(char address_to into, positive room, p64 bytes); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // What kind of thing a directory entry is, as a Type column writes it:
 static fn ui_file_type(char address_to into, positive room, const p8 address_to name, positive length, b32 is_dir, b32 is_link, b32 is_file)
@@ -17000,220 +16398,18 @@ struct ui_desktop
 };
 
 // A value's escapes undone into into (room bytes, a null after):
-static fn ui_desktop_value(char address_to into, positive room, const char address_to from, positive size, b32 list)
-{
-        positive made = 0;
-        for (positive at = 0; at < size && made + 1 < room; at++)
-        {
-                char c = from[at];
-                if (c == '\\' && at + 1 < size)
-                {
-                        char next = from[++at];
-                        c = next == 's' ? ' ' : next == 'n' ? '\n' : next == 't' ? '\t' : next == 'r' ? '\r' : next == '\\' ? '\\' : next;
-                        if (next == ';' && list)
-                        {
-                                if (made + 2 >= room)
-                                        break;
-                                into[made++] = '\\';
-                        }
-                        else if (next != 's' && next != 'n' && next != 't' && next != 'r' && next != '\\' && next != ';')
-                        {
-                                // Not an escape the specification has: the backslash is kept, as it was written.
-                                if (made + 2 >= room)
-                                        break;
-                                into[made++] = '\\';
-                        }
-                }
-                into[made++] = c;
-        }
-        // Cut short in a character: back to the byte that begins it, and that byte too where the character is not whole.
-        if (made + 1 >= room)
-        {
-                positive lead = made;
-                while (lead && ((unsigned char)into[lead - 1] & 0xc0) == 0x80)
-                        lead--;
-                if (lead && (unsigned char)into[lead - 1] >= 0xc0)
-                {
-                        unsigned char byte = (unsigned char)into[lead - 1];
-                        positive length = byte >= 0xf0 ? 4 : byte >= 0xe0 ? 3 : 2;
-                        if (made - (lead - 1) < length)
-                                made = lead - 1;
-                }
-        }
-        into[made] = 0;
-}
+extern fn ui_desktop_value(char address_to into, positive room, const char address_to from, positive size, b32 list); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // Whether a list's value (a; b;) has an item that is word.
-static b32 ui_desktop_lists(const char address_to value, positive size, const char address_to word)
-{
-        positive length = string_length((string_address)word);
-        for (positive at = 0; at < size;)
-        {
-                positive stop = at;
-                while (stop < size && value[stop] != ';')
-                        stop += value[stop] == '\\' && stop + 1 < size ? 2 : 1;
-                if (stop - at == length && !memory_compare(value + at, word, length))
-                        return true;
-                at = stop + 1;
-        }
-        return false;
-}
+extern b32 ui_desktop_lists(const char address_to value, positive size, const char address_to word); /* Wave 6 3-ISA ASM in ui.asm.c */
 
-static b32 ui_desktop_true(const char address_to value, positive size)
-{
-        return (size == 4 && !memory_compare(value, "true", 4)) || (size == 1 && value[0] == '1');
-}
+extern b32 ui_desktop_true(const char address_to value, positive size); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // The entry in text (size bytes), its localised keys taken in the language of code (windows_language_code's packing:
-static b32 ui_desktop_parse(const char address_to text, positive size, unsigned int code, struct ui_desktop address_to out)
-{
-        char tongue[4] = {0, 0, 0, 0};
-        b32 in = false, seen = false;
-        positive tongue_length;
-        memory_zero(out, sizeof(*out));
-        out->shown = true;
-        for (int at = 0; at < 3 && code >> (8 * at) & 255; at++)
-                tongue[at] = (char)(code >> (8 * at) & 255);
-        tongue_length = string_length((string_address)tongue);
-        for (positive at = 0; at < size;)
-        {
-                positive line = at, stop = at, key, key_end, value, value_end, locale = 0, locale_end = 0;
-                while (stop < size && text[stop] != '\n')
-                        stop++;
-                at = stop + 1, value_end = stop;
-                if (value_end > line && text[value_end - 1] == '\r')
-                        value_end--;
-                while (line < value_end && (text[line] == ' ' || text[line] == '\t'))
-                        line++;
-                if (line >= value_end || text[line] == '#')
-                        continue;
-                if (text[line] == '[')
-                {
-                        b32 entry = value_end - line >= 15 && !memory_compare(text + line, "[Desktop Entry]", 15);
-                        if (!seen && !entry)
-                                return false;
-                        in = entry && !seen, seen = true;
-                        continue;
-                }
-                if (!in)
-                        continue;
-                for (key = key_end = line; key_end < value_end && text[key_end] != '=' && text[key_end] != '[' && text[key_end] != ' ' && text[key_end] != '\t'; key_end++)
-                        ;
-                value = key_end;
-                if (value < value_end && text[value] == '[')
-                {
-                        for (locale = ++value; value < value_end && text[value] != ']'; value++)
-                                ;
-                        locale_end = value, value += value < value_end;
-                }
-                while (value < value_end && (text[value] == ' ' || text[value] == '\t'))
-                        value++;
-                if (value >= value_end || text[value] != '=')
-                        continue;
-                for (value++; value < value_end && (text[value] == ' ' || text[value] == '\t'); value++)
-                        ;
-                {
-                        positive length = key_end - key, said = value_end - value;
-                        const char address_to v = text + value;
-                        b32 tongued = locale != 0;
-                        if (tongued && (!tongue_length || locale_end - locale != tongue_length || memory_compare(text + locale, tongue, tongue_length)))
-                                continue;
-#define UI_DESKTOP_KEY(word) (length == sizeof(word) - 1 && !memory_compare(text + key, word, sizeof(word) - 1))
-                        if (UI_DESKTOP_KEY("Name") && (tongued || !out->name_local))
-                                ui_desktop_value(out->name, sizeof(out->name), v, said, false), out->name_local |= tongued;
-                        else if (UI_DESKTOP_KEY("GenericName") && (tongued || !out->generic_local))
-                                ui_desktop_value(out->generic, sizeof(out->generic), v, said, false), out->generic_local |= tongued;
-                        else if (UI_DESKTOP_KEY("Keywords") && (tongued || !out->keywords_local))
-                                ui_desktop_value(out->keywords, sizeof(out->keywords), v, said, true), out->keywords_local |= tongued;
-                        else if (tongued)
-                                continue;
-                        else if (UI_DESKTOP_KEY("Type"))
-                                out->application = said == 11 && !memory_compare(v, "Application", 11);
-                        else if (UI_DESKTOP_KEY("Exec"))
-                                ui_desktop_value(out->exec, sizeof(out->exec), v, said, false);
-                        else if (UI_DESKTOP_KEY("Icon"))
-                                ui_desktop_value(out->icon, sizeof(out->icon), v, said, false);
-                        else if (UI_DESKTOP_KEY("StartupWMClass"))
-                                ui_desktop_value(out->key, sizeof(out->key), v, said, false);
-                        else if (UI_DESKTOP_KEY("Terminal"))
-                                out->terminal = ui_desktop_true(v, said);
-                        else if (UI_DESKTOP_KEY("Hidden"))
-                                out->hidden = ui_desktop_true(v, said);
-                        else if (UI_DESKTOP_KEY("NoDisplay"))
-                                out->no_display = ui_desktop_true(v, said);
-                        else if (UI_DESKTOP_KEY("MimeType"))
-                                out->types = v, out->types_length = said;
-                        else if (UI_DESKTOP_KEY("OnlyShowIn"))
-                                out->shown &= ui_desktop_lists(v, said, UI_APPS_DESKTOP);
-                        else if (UI_DESKTOP_KEY("NotShowIn"))
-                                out->shown &= !ui_desktop_lists(v, said, UI_APPS_DESKTOP);
-#undef UI_DESKTOP_KEY
-                }
-        }
-        return seen;
-}
+extern b32 ui_desktop_parse(const char address_to text, positive size, unsigned int code, struct ui_desktop address_to out); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // An Exec value (its string escapes undone) as its words, into words (count at most, each room bytes):
-static int ui_desktop_exec(const char address_to exec, char (address_to words)[UI_APP_PATH], int count)
-{
-        int made = 0;
-        for (positive at = 0; exec[at];)
-        {
-                char word[UI_APP_PATH];
-                positive used = 0;
-                b32 any = false, coded = false;
-                while (exec[at] == ' ' || exec[at] == '\t')
-                        at++;
-                if (!exec[at])
-                        break;
-                while (exec[at] && exec[at] != ' ' && exec[at] != '\t')
-                {
-                        char c = exec[at];
-                        if (c == '"')
-                        {
-                                for (at++; exec[at] && exec[at] != '"'; at++)
-                                {
-                                        c = exec[at];
-                                        if (c == '\\' && (exec[at + 1] == '"' || exec[at + 1] == '`' || exec[at + 1] == '$' || exec[at + 1] == '\\'))
-                                                c = exec[++at];
-                                        if (used + 1 < sizeof(word))
-                                                word[used++] = c;
-                                }
-                                if (exec[at] != '"')
-                                        return -1;
-                                at++, any = true;
-                                continue;
-                        }
-                        if (c == '%')
-                        {
-                                char code = exec[at + 1];
-                                at += 2;
-                                if (code == '%')
-                                {
-                                        if (used + 1 < sizeof(word))
-                                                word[used++] = '%';
-                                        any = true;
-                                        continue;
-                                }
-                                if (!code || !string_first_of((string_address) "fFuUdDnNvmick", code))
-                                        return -1;
-                                coded = true;
-                                continue;
-                        }
-                        if (used + 1 < sizeof(word))
-                                word[used++] = c;
-                        any = true, at++;
-                }
-                // A word that was a field code alone goes; one with words of its own round a code keeps them.
-                if (!any || (coded && !used))
-                        continue;
-                word[used] = 0;
-                if (made < count)
-                        string_copy_bounded((p8 address_to)words[made], (string_address)word, UI_APP_PATH);
-                made++;
-        }
-        return made < count ? made : count;
-}
+extern int ui_desktop_exec(const char address_to exec, char (address_to words)[UI_APP_PATH], int count); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // The last part of a path.
 static const char address_to ui_apps_base(const char address_to path)
@@ -18265,27 +17461,7 @@ struct ui_jpeg
 #define UI_JPEG_AC_REFINE 4
 
 // A block's samples at the decoded scale (all of one value for a block whose data never came: grey).
-static fn ui_jpeg_put(struct ui_jpeg_component address_to c, positive bx, positive by, const b16 address_to block, unsigned int last)
-{
-        unsigned int scale = c->scale;
-        p8 address_to into = c->plane + by * scale * c->pitch + bx * scale;
-
-        if (block && last)
-        {
-                if (scale == 8)
-                        jpeg_idct_8x8(into, c->pitch, block, c->quantization);
-                else if (scale == 4)
-                        jpeg_idct_4x4(into, c->pitch, block, c->quantization);
-                else if (scale == 2)
-                        jpeg_idct_2x2(into, c->pitch, block, c->quantization);
-                else
-                        ui_jpeg_idct_1x1(into, c->pitch, block, c->quantization);
-                return;
-        }
-        p8 value = block ? ui_jpeg_flat(block[0], c->quantization[0], scale) : 128;
-        for (unsigned int row = 0; row < scale; row++, into += c->pitch)
-                memory_fill(into, value, scale);
-}
+extern fn ui_jpeg_put(struct ui_jpeg_component address_to c, positive bx, positive by, const b16 address_to block, unsigned int last); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 /*
         One block of a scan, by its mode, from the bits b (the scan loop's own copy of j->bits, so that the stores of coefficients are no
@@ -18301,68 +17477,7 @@ static fn ui_jpeg_put(struct ui_jpeg_component address_to c, positive bx, positi
         interval undecoded: grey in a sequential scan, the coefficients as they were in a progressive one. j->at is left on the marker
         that ends the scan.
 */
-static fn ui_jpeg_scan_data(struct ui_jpeg address_to j, unsigned int mode)
-{
-        struct ui_jpeg_component address_to only = &j->component[j->scan[0]];
-        b32 single = j->scan_count == 1;
-        positive across = single ? only->blocks_w : j->mcus_w, total = across * (single ? only->blocks_h : j->mcus_h);
-        positive left = 0;
-        b32 dry = false;
-        b16 block[64];
-        struct ui_jpeg_bits bits = j->bits;
-
-        for (positive m = 0; m < total; m++)
-        {
-                positive mx = m % across, my = m / across;
-
-                if (!left)
-                {
-                        if (m && !j->more)
-                                dry = true;
-                        else
-                        {
-                                ui_jpeg_segment(j);
-                                bits = j->bits;
-                                dry = false;
-                        }
-                        for (unsigned int each = 0; each < j->scan_count; each++)
-                                j->component[j->scan[each]].predictor = 0;
-                        j->eobrun = 0;
-                        left = j->restart ? j->restart : total;
-                }
-                left--;
-                dry = dry || ui_jpeg_spent(&bits);
-                if (dry && mode != UI_JPEG_SEQUENTIAL && !j->restart)
-                        break;
-                for (unsigned int each = 0; each < j->scan_count; each++)
-                {
-                        struct ui_jpeg_component address_to c = &j->component[j->scan[each]];
-                        unsigned int across_mcu = single ? 1 : c->h, down_mcu = single ? 1 : c->v;
-
-                        for (unsigned int k = 0; k < across_mcu * down_mcu; k++)
-                        {
-                                positive bx = single ? mx : mx * c->h + k % c->h, by = single ? my : my * c->v + k / c->h;
-
-                                if (mode == UI_JPEG_SEQUENTIAL)
-                                {
-                                        if (dry)
-                                        {
-                                                ui_jpeg_put(c, bx, by, null, 0);
-                                                continue;
-                                        }
-                                        memory_zero(block, sizeof(block));
-                                        ui_jpeg_put(c, bx, by, block, ui_jpeg_block(j, &bits, c, block, mode));
-                                }
-                                else if (!dry)
-                                        ui_jpeg_block(j, &bits, c, c->coefficients + (by * c->grid_w + bx) * 64, mode);
-                        }
-                }
-                j->decoded = true;
-        }
-        // Past the scan's data to the marker that ends it, through any segments its MCUs did not reach.
-        while (j->more)
-                ui_jpeg_segment(j);
-}
+extern fn ui_jpeg_scan_data(struct ui_jpeg address_to j, unsigned int mode); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 /*
         The frame's header (SOF0, SOF1 or SOF2): 8-bit samples, a height that is there, one or three components, each with an id of its
@@ -18441,60 +17556,7 @@ static b32 ui_jpeg_frame(struct ui_jpeg address_to j, const p8 address_to at, po
         and for a progressive frame a band and approximation T.81 allows (G.1.1.1.1), a band of AC for one component alone. Then its data.
         False: no more is decoded (a header the frame does not allow, or the scans' visits spent).
 */
-static b32 ui_jpeg_scan(struct ui_jpeg address_to j, const p8 address_to at, positive length)
-{
-        unsigned int count, mode;
-        positive visits = 0;
-
-        if (!j->frame || length < 1 || !(count = at[0]) || count > j->components || length < 4 + 2 * count)
-                return false;
-        for (unsigned int each = 0; each < count; each++)
-        {
-                unsigned int which = 0;
-
-                while (which < j->components && j->component[which].id != at[1 + 2 * each])
-                        which++;
-                if (which == j->components)
-                        return false;
-                for (unsigned int other = 0; other < each; other++)
-                        if (j->scan[other] == which)
-                                return false;
-                j->scan[each] = which;
-                j->component[which].dc = at[2 + 2 * each] >> 4, j->component[which].ac = at[2 + 2 * each] & 15;
-                if (j->component[which].dc > 3 || j->component[which].ac > 3)
-                        return false;
-        }
-        j->scan_count = count;
-        j->ss = at[1 + 2 * count], j->se = at[2 + 2 * count], j->ah = at[3 + 2 * count] >> 4, j->al = at[3 + 2 * count] & 15;
-        if (!j->progressive)
-                mode = UI_JPEG_SEQUENTIAL, j->ss = 0, j->se = 63, j->ah = j->al = 0;
-        else
-        {
-                if (j->se > 63 || j->ss > j->se || (j->ss == 0 && j->se != 0) || (j->ss && count != 1) || j->al > 13 || (j->ah && j->al != j->ah - 1))
-                        return false;
-                mode = j->ss ? (j->ah ? UI_JPEG_AC_REFINE : UI_JPEG_AC_FIRST) : (j->ah ? UI_JPEG_DC_REFINE : UI_JPEG_DC_FIRST);
-        }
-        for (unsigned int each = 0; each < count; each++)
-        {
-                struct ui_jpeg_component address_to c = &j->component[j->scan[each]];
-
-                if ((mode <= UI_JPEG_DC_FIRST && !j->dc[c->dc].defined) || ((mode == UI_JPEG_SEQUENTIAL || mode >= UI_JPEG_AC_FIRST) && !j->ac[c->ac].defined))
-                        return false;
-                if (!c->latched)
-                {
-                        if (!j->quantization_defined[c->table])
-                                return false;
-                        memory_copy(c->quantization, j->quantization[c->table], sizeof(c->quantization));
-                        c->latched = true;
-                }
-                c->seen = true;
-                visits += count == 1 ? c->blocks_w * c->blocks_h : j->mcus_w * j->mcus_h * c->h * c->v;
-        }
-        if ((j->visits += visits) > j->visits_most)
-                return false;
-        ui_jpeg_scan_data(j, mode);
-        return true;
-}
+extern b32 ui_jpeg_scan(struct ui_jpeg address_to j, const p8 address_to at, positive length); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 /*
         An EXIF block's orientation (TIFF tag 274 in IFD0, 1 to 8), 1 when it says none or says it wrong: the TIFF header, IFD0's offset
@@ -18633,94 +17695,7 @@ static fn ui_jpeg_release(struct ui_jpeg address_to j)
 
         A file made at a high quality has quantizers of 1 to 3, whose thresholds are under 2: nothing moves at all.
 */
-static fn ui_jpeg_clean(struct ui_jpeg_component address_to c)
-{
-        const p16 address_to q = c->quantization;
-        b32 step = ((b32)q[0] + 2 * (b32)q[1] + 2 * (b32)q[8] + 4) / 8, middle = 0, flat = step / 2, most = step / 2;
-        positive s = c->scale, w = c->width, h = c->height;
-        p8 address_to plane = c->plane;
-
-        for (int k = 10; k <= 30; k++)
-                middle += q[ui_jpeg_natural[k]];
-        middle = (middle + 84) / 168;
-        if (s < 2 || w < 2 || h < 2)
-                return;
-        // The steps across the block edges: down each column (positive 1 apart) and along each row (pitch apart).
-        for (int across = 0; step >= 2 && across < 2; across++)
-        {
-                positive lines = across ? w : h, length = across ? h : w, line_step = across ? 1 : c->pitch, sample = across ? c->pitch : 1;
-
-                for (positive line = 0; line < lines; line++)
-                {
-                        p8 address_to at = plane + line * line_step;
-
-                        for (positive edge = s; edge < length; edge += s)
-                        {
-                                p8 address_to p0 = at + (edge - 1) * sample, address_to q0 = at + edge * sample;
-                                p8 address_to p1 = edge >= 2 ? p0 - sample : p0, address_to q1 = edge + 1 < length ? q0 + sample : q0;
-                                b32 d = (b32)*q0 - (b32)*p0, delta;
-
-                                if (d >= step || -d >= step || (b32)*p1 - (b32)*p0 > flat || (b32)*p0 - (b32)*p1 > flat ||
-                                    (b32)*q1 - (b32)*q0 > flat || (b32)*q0 - (b32)*q1 > flat)
-                                        continue;
-                                delta = (d * 4 + ((b32)*p1 - (b32)*q1) + 4) >> 3;
-                                delta = delta > most ? most : delta < -most ? -most : delta;
-                                *p0 = ui_jpeg_held8((b32)*p0 + delta), *q0 = ui_jpeg_held8((b32)*q0 - delta);
-                                if (s >= 8 && p1 != p0 && q1 != q0)
-                                        *p1 = ui_jpeg_held8((b32)*p1 + delta / 2), *q1 = ui_jpeg_held8((b32)*q1 - delta / 2);
-                        }
-                }
-        }
-        // The ringing about strong edges, block by block, each from a copy of it and its border as they were.
-        if (middle < 2 || s < 4)
-                return;
-        p8 copy[(8 + 2) * (8 + 2)];
-        for (positive by = 0; by * s < h; by++)
-                for (positive bx = 0; bx * s < w; bx++)
-                {
-                        positive x0 = bx * s, y0 = by * s, x1 = x0 + s < w ? x0 + s : w, y1 = y0 + s < h ? y0 + s : h;
-                        b32 strongest = 0;
-
-                        for (positive y = y0; y < y1; y++)
-                                for (positive x = x0; x + 1 < x1; x++)
-                                {
-                                        b32 d = (b32)plane[y * c->pitch + x + 1] - (b32)plane[y * c->pitch + x];
-                                        strongest = d > strongest ? d : -d > strongest ? -d : strongest;
-                                }
-                        for (positive y = y0; y + 1 < y1; y++)
-                                for (positive x = x0; x < x1; x++)
-                                {
-                                        b32 d = (b32)plane[(y + 1) * c->pitch + x] - (b32)plane[y * c->pitch + x];
-                                        strongest = d > strongest ? d : -d > strongest ? -d : strongest;
-                                }
-                        if (strongest < 4 * middle)
-                                continue;
-                        for (positive y = 0; y < y1 - y0 + 2; y++)
-                                for (positive x = 0; x < x1 - x0 + 2; x++)
-                                {
-                                        positive sy = y0 + y ? y0 + y - 1 : 0, sx = x0 + x ? x0 + x - 1 : 0;
-
-                                        sy = sy < h ? sy : h - 1, sx = sx < w ? sx : w - 1;
-                                        copy[y * 10 + x] = plane[sy * c->pitch + sx];
-                                }
-                        for (positive y = y0; y < y1; y++)
-                                for (positive x = x0; x < x1; x++)
-                                {
-                                        const p8 address_to centre = copy + (y - y0 + 1) * 10 + (x - x0 + 1);
-                                        b32 sum = 0, count = 0;
-
-                                        for (int dy = -1; dy <= 1; dy++)
-                                                for (int dx = -1; dx <= 1; dx++)
-                                                {
-                                                        b32 n = centre[dy * 10 + dx], d = n - (b32)*centre;
-
-                                                        if (d <= middle && -d <= middle)
-                                                                sum += n, count++;
-                                                }
-                                        plane[y * c->pitch + x] = (p8)((sum + count / 2) / count);
-                                }
-                }
-}
+extern fn ui_jpeg_clean(struct ui_jpeg_component address_to c); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 /*
         A component's row y of the picture, at the picture's width: its plane's own row where it is full size, else made in into by the
@@ -18728,37 +17703,7 @@ static fn ui_jpeg_clean(struct ui_jpeg_component address_to c)
         eighth, as libjpeg chooses them) or a box of its samples for any other ratio. The rows above the first and below the last are those rows again, as libjpeg's
         context rows are.
 */
-static const p8 address_to ui_jpeg_row(struct ui_jpeg address_to j, struct ui_jpeg_component address_to c, positive y, p8 address_to into)
-{
-        unsigned int across = c->h * c->scale, across_out = j->hmax * j->scale, down = c->v * c->scale, down_out = j->vmax * j->scale;
-        b32 fancy = j->scale > 1, wide = c->width > 2;
-        const p8 address_to near;
-
-        if (across == across_out && down == down_out)
-                return c->plane + y * c->pitch;
-        if (fancy && down * 2 == down_out && (across == across_out || (wide && across * 2 == across_out)))
-        {
-                positive row = y / 2, other = y & 1 ? (row + 1 < c->height ? row + 1 : row) : (row ? row - 1 : row);
-
-                near = c->plane + row * c->pitch;
-                if (across == across_out)
-                        samples_blend_rows(into, near, c->plane + other * c->pitch, c->width, y & 1 ? 2 : 1);
-                else
-                        samples_double_rows(into, near, c->plane + other * c->pitch, c->width);
-                return into;
-        }
-        near = c->plane + (y * down / down_out) * c->pitch;
-        if (fancy && wide && down == down_out && across * 2 == across_out)
-        {
-                samples_double(into, near, c->width);
-                return into;
-        }
-        if (across == across_out)
-                return near;
-        for (positive x = 0; x < j->out_w; x++)
-                into[x] = near[x * across / across_out];
-        return into;
-}
+extern const p8 address_to ui_jpeg_row(struct ui_jpeg address_to j, struct ui_jpeg_component address_to c, positive y, p8 address_to into); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // Which scale a decode is at: the eighths of the whole (1, 2, 4 or 8) the fewest of which still give at least want_w by want_h
 // (both 0: the whole picture).
@@ -20154,19 +19099,7 @@ struct ui_level
 };
 
 // A peak as a share of the meter (Q30):
-static b64 ui_level_of(unsigned int peak)
-{
-        unsigned int octave = 0;
-        b64 log2, share;
-        if (!peak)
-                return 0;
-        peak = peak > UI_LEVEL_FULL ? UI_LEVEL_FULL : peak;
-        while (peak >> (octave + 1))
-                octave++;
-        log2 = ((b64)octave << 16) + (((b64)(peak - (1u << octave)) << 16) >> octave);
-        share = UI_ONE + (log2 - (15 << 16)) * (UI_ONE >> 16) * 100343 / 1000000; // 6.0206 dB an octave, over 60
-        return share < 0 ? 0 : share > UI_ONE ? UI_ONE : share;
-}
+extern b64 ui_level_of(unsigned int peak); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // What the meter shows at now: the bar after its fall, and the line after its wait and its fall, never under the bar.
 static fn ui_level_now(const struct ui_level address_to l, b64 address_to shown, b64 address_to hold)
@@ -20284,20 +19217,7 @@ struct ui_strips
         b32 listing, ready, dragging;
 };
 
-static fn ui_strips_begin(struct ui_strips address_to s)
-{
-        if (!s->ready)
-        {
-                memory_zero(&s->scroll, sizeof(s->scroll));
-                s->changed = -1;
-                s->focus = 0;
-                s->ready = 1;
-        }
-        memory_copy(s->before, s->item, (positive)s->count * sizeof(s->item[0]));
-        s->before_count = s->count;
-        s->count = 0;
-        s->listing = 1;
-}
+extern fn ui_strips_begin(struct ui_strips address_to s); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 static fn ui_strips_add(struct ui_strips address_to s, unsigned long id, const char address_to name, int percent, b32 muted, b32 master, b32 playing,
                         unsigned int left, unsigned int right, b64 now)
@@ -20376,14 +19296,7 @@ static int ui_strips_tree(const struct ui address_to ui, struct ui_strips addres
 }
 
 // An element of strip k (UI_STRIP_NODE_) where it is in the window: the last strip's, moved to strip k's column.
-static struct ui_node ui_strip_part(const struct ui_strips address_to s, int k, int part)
-{
-        ui_tree_ready(&s->tree);
-        const struct ui_node address_to last = &s->tree.node[s->tree.count - UI_STRIP_NODES];
-        struct ui_node n = last[part];
-        n.x += s->tree.node[1 + k].x - last->x;
-        return n;
-}
+extern struct ui_node ui_strip_part(const struct ui_strips address_to s, int k, int part); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // Where the strips are, and every control of them placed:
 static fn ui_strips_place(struct ui address_to ui, struct ui_strips address_to s, int x, int y, int w, int h)
@@ -20796,10 +19709,7 @@ _Static_assert(UI_LIST_MENU_COLUMN + UI_COLUMNS_MOST <= UI_LIST_MENU_REMOVE_ROW,
 #define UI_KEY_MENU 127 // keyboard menu key (compositor keycode)
 #define UI_KEY_F10 68   // F10 (Shift+F10 opens a context menu)
 
-static inline b32 ui_key_is_menu(const struct window_event address_to event)
-{
-        return event->a == UI_KEY_MENU || (event->a == UI_KEY_F10 && (event->flags & WINDOW_KEY_SHIFT));
-}
+extern b32 ui_key_is_menu(const struct window_event address_to event); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // An entry of the registry's symbol on a row or a tile, where its picture is not (the row's tile_picture gives that, ui_apps_picture_kept):
 // a kit program's own symbol, else a tile lettered with its name.
@@ -21779,7 +20689,7 @@ static fn ui_tree_origin(struct ui_tree address_to t, int x, int y)
 }
 
 // A length of the window in logical pixels: the one conversion of what the layout answers (device pixels) to what a control is told.
-static inline int ui_logical(const struct ui address_to ui, int device) { return device * 100 / ui->scale; }
+extern int ui_logical(const struct ui address_to ui, int device); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // A row's second control where it has one, made as the row says it and as large as it is (logical pixels):
 static struct ui_control address_to ui_list_trailing(struct ui address_to ui, struct ui_list address_to l, int id, const struct ui_row address_to row)
@@ -22839,20 +21749,7 @@ static fn ui_columns_file_free(struct ui_columns_file address_to f)
 }
 
 // Where a line of the file starts (at) whose key is key: its length to its newline, or 0 for none.
-static positive ui_columns_line(const struct ui_columns_file address_to f, const char address_to key, positive address_to at)
-{
-        positive length = string_length((string_address)key);
-        for (positive from = 0; f->text && from < f->used;)
-        {
-                positive stop = from;
-                while (stop < f->used && f->text[stop] != '\n')
-                        stop++;
-                if (stop - from > length && f->text[from + length] == '\t' && !memory_compare(f->text + from, key, length))
-                        return *at = from, stop - from;
-                from = stop + 1;
-        }
-        return 0;
-}
+extern positive ui_columns_line(const struct ui_columns_file address_to f, const char address_to key, positive address_to at); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // What was kept for a table, read once, when it is first laid out: its hidden columns, where its count is the one kept.
 static fn ui_columns_kept(struct ui_columns address_to c)
@@ -23575,19 +22472,7 @@ static fn ui_list_stripe(struct ui address_to ui, const struct ui_list address_t
 }
 
 // A list's rows in a window with a glass pane keep to their side of its edge:
-static fn ui_side_rows(const struct ui address_to ui, struct ui_list address_to l)
-{
-        int x = l->row_w ? l->row_x : l->x, w = l->row_w ? l->row_w : l->w, stop = x + w, a = ui->side_x, b = ui->side_x + ui->side_w;
-        if (!ui->sided || ui->side_w <= 0 || stop <= a || x >= b)
-                return;
-        if (l->x >= a && l->x + l->w <= b)
-                x = x < a ? a : x, stop = stop > b ? b : stop;
-        else if (l->x >= b)
-                x = x < b ? b : x;
-        else if (l->x + l->w <= a)
-                stop = stop > a ? a : stop;
-        l->row_x = x, l->row_w = stop - x > 0 ? stop - x : 0;
-}
+extern fn ui_side_rows(const struct ui address_to ui, struct ui_list address_to l); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // The folds of a list: the open byte and the share of each row id, mapped the first time one is asked (-1 share: the app's, as its describe says).
 static b32 ui_list_fold_map(struct ui_list address_to l)
@@ -25492,10 +24377,7 @@ static fn ui_page_paint(struct ui address_to ui, struct ui_page address_to p, co
 }
 
 // A page of text in the body:
-static int ui_lines_height(const struct ui address_to ui, int count)
-{
-        return count * ui_dev(ui, UI_LINE) + 2 * ui_dev(ui, UI_LINES_PAD);
-}
+extern int ui_lines_height(const struct ui address_to ui, int count); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // A page of wrapped text:
 #define UI_LINES_PROBE 512 // one line, cut: a probe of a plain line's width is at most this long
@@ -25519,11 +24401,8 @@ struct ui_lines_run
 };
 
 // The text given, to be cut again at the next wrap.
-static fn ui_lines_set(struct ui_lines address_to l, const char address_to text, positive length, unsigned short address_to at,
-                       unsigned short address_to size, int max)
-{
-        l->text = text, l->length = length, l->at = at, l->size = size, l->max = max, l->made = false;
-}
+extern fn ui_lines_set(struct ui_lines address_to l, const char address_to text, positive length, unsigned short address_to at,
+                       unsigned short address_to size, int max); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // A run of the text, measured as it is drawn: in pieces, so a line of more than a probe's bytes does not run past the window.
 static int ui_lines_width(struct ui address_to ui, const struct ui_lines address_to l, positive from, positive to)
@@ -25877,89 +24756,8 @@ struct ui_wifi_net
 // ui_copy_span: implemented in ui.asm.c
 
 // Parses `moonwater wifi` output into heard and saved networks, radio-on state (*on), and optional first status note line.
-static int ui_wifi_parse(const char address_to text, positive length, struct ui_wifi_net address_to nets, int most, b32 address_to on,
-                         char address_to note, positive note_room)
-{
-        int count = 0;
-        if (on)
-                *on = true;
-        if (note && note_room)
-                note[0] = 0;
-        if (!text || !length || !nets || most <= 0)
-                return 0;
-        for (int pass = 0; pass < 2; pass++)
-        {
-                const char address_to at = text, address_to limit = text + length;
-                while (at < limit)
-                {
-                        const char address_to stop = at, address_to line = at;
-                        positive size, dbm_at = 0;
-                        while (stop < limit && *stop != '\n')
-                                stop++;
-                        at = stop < limit ? stop + 1 : stop;
-                        while (stop > line && stop[-1] == '\r')
-                                stop--;
-                        size = (positive)(stop - line);
-                        line = ui_strip_verb_prefix(line, &size);
-                        if (!pass && on && size >= 8 && !memory_compare(line, "wifi off", 8))
-                                *on = false;
-                        for (positive k = 0; k + 5 <= size; k++)
-                                if (!memory_compare(line + k, " dBm ", 5))
-                                        dbm_at = k;
-                        if (!pass && dbm_at > 2 && size >= 4 && (line[0] == '*' || line[0] == '+' || line[0] == ' ') && line[1] == ' ')
-                        {
-                                positive number = dbm_at, name_end, word = dbm_at + 5;
-                                struct ui_wifi_net address_to n;
-                                int level = 0;
-                                b32 below = false;
-                                while (number > 2 && ((line[number - 1] >= '0' && line[number - 1] <= '9') || line[number - 1] == '-'))
-                                        number--;
-                                for (name_end = number; name_end > 2 && line[name_end - 1] == ' '; name_end--)
-                                        ;
-                                if (name_end <= 2 || count >= most)
-                                        continue;
-                                n = &nets[count++];
-                                memory_zero(n, sizeof(*n));
-                                ui_copy_span(n->name, sizeof(n->name), line + 2, name_end - 2);
-                                n->flags = UI_WIFI_HEARD | (line[0] == '*' ? (UI_WIFI_JOINED | UI_WIFI_SAVED) : line[0] == '+' ? UI_WIFI_SAVED : 0);
-                                for (positive d = number; d < dbm_at; d++)
-                                        line[d] == '-' ? (void)(below = true) : (void)(level = level * 10 + (line[d] - '0'));
-                                n->dbm = (signed short)(below ? -level : level);
-                                for (positive bar = 0; bar < 4 && word < size; bar++, word++)
-                                        n->bars += line[word] == '#';
-                                while (word < size && line[word] == ' ')
-                                        word++;
-                                for (positive own = 0; word + own < size && line[word + own] != ' ' && own + 1 < sizeof(n->security); own++)
-                                        n->security[own] = line[word + own];
-                                if (string_equals((string_address)n->security, (string_address) "open"))
-                                        n->flags |= UI_WIFI_OPEN;
-                        }
-                        else if (pass && !dbm_at && size > 2 && line[0] == ' ' && line[1] == ' ' && line[2] != ' ')
-                        {
-                                positive nlen = size - 2;
-                                int found = -1;
-                                if (nlen > 9 && !memory_compare(line + 2, "and ", 4) && !memory_compare(line + size - 5, " more", 5))
-                                        continue;
-                                for (int k = 0; k < count && found < 0; k++)
-                                        if (string_length((string_address)nets[k].name) == nlen && !memory_compare(nets[k].name, line + 2, nlen))
-                                                found = k;
-                                if (found >= 0)
-                                        nets[found].flags |= UI_WIFI_SAVED;
-                                else if (count < most)
-                                {
-                                        struct ui_wifi_net address_to n = &nets[count++];
-                                        memory_zero(n, sizeof(*n));
-                                        ui_copy_span(n->name, sizeof(n->name), line + 2, nlen);
-                                        n->flags = UI_WIFI_SAVED;
-                                }
-                        }
-                        else if (pass && !dbm_at && size && line[0] != ' ' && note && note_room && !note[0] &&
-                                 !(size >= 5 && !memory_compare(line, "wifi ", 5)) && !(size >= 8 && !memory_compare(line, "* joined", 8)))
-                                ui_copy_span(note, note_room, line, size);
-                }
-        }
-        return count;
-}
+extern int ui_wifi_parse(const char address_to text, positive length, struct ui_wifi_net address_to nets, int most, b32 address_to on,
+                         char address_to note, positive note_room); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // Async child-process job runner:
 #define UI_JOB_DRAIN_BUDGET (64u << 10)
@@ -27928,10 +26726,7 @@ static void ui_free(struct windows address_to table, unsigned int row, int width
 }
 
 // The side of a panel's button a window goes on: above a bottom panel, below a top one, right of a left one, left of the rest.
-static unsigned int ui_panel_side(unsigned int edge)
-{
-        return edge == TASKBAR_BOTTOM ? UI_ABOVE : edge == TASKBAR_TOP ? UI_BELOW : edge == TASKBAR_LEFT ? UI_RIGHT : UI_LEFT;
-}
+extern unsigned int ui_panel_side(unsigned int edge); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 static void ui_anchor_take(struct ui_anchor address_to anchor, const struct windows address_to table, b32 asked)
 {
@@ -29156,27 +27951,12 @@ static int ui_clip_chord(const struct window_event address_to event)
 }
 
 // Drag and drop, for every app:
-static fn ui_drag_arm(struct ui_drag address_to d, int x, int y)
-{
-        d->armed = true, d->x = x, d->y = y;
-}
+extern fn ui_drag_arm(struct ui_drag address_to d, int x, int y); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // A button's news for what may be dragged:
-static fn ui_drag_button(struct ui_drag address_to d, const struct window_event address_to event, int x, int y, b32 may)
-{
-        if (event->type != WINDOW_EVENT_BUTTON)
-                return;
-        if ((event->flags & WINDOW_KEY_DOWN) && may && event->a == UI_POINTER_LEFT && !(event->flags & WINDOW_KEY_TOUCH))
-                ui_drag_arm(d, x, y);
-        else
-                d->armed = false;
-}
+extern fn ui_drag_button(struct ui_drag address_to d, const struct window_event address_to event, int x, int y, b32 may); /* Wave 6 3-ISA ASM in ui.asm.c */
 
-static b32 ui_drag_past(const struct ui address_to ui, const struct ui_drag address_to d, int x, int y)
-{
-        int slop = UI_SLOP * ui->scale / 100, dx = x - d->x, dy = y - d->y;
-        return d->armed && !d->live && (dx > slop || -dx > slop || dy > slop || -dy > slop);
-}
+extern b32 ui_drag_past(const struct ui address_to ui, const struct ui_drag address_to d, int x, int y); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 static b32 ui_drag_offer(const struct window_row address_to own, struct ui_drag address_to d, const struct windows_clip_part address_to parts,
                          positive count, p32 actions)
@@ -30096,60 +28876,19 @@ static b32 ui_text_inside(const struct ui_text address_to t, int x, int y)
 }
 
 // A selection's place moves:
-static void ui_select_drag_to(struct ui address_to ui, struct ui_select address_to s, p64 at, b32 reveal)
-{
-        p64 start = at, finish = at, anchor, active;
-        s->ops->span(s->self, s->drag_kind, at, &start, &finish);
-        ui_select_extend(s->drag_kind, s->drag_start, s->drag_end, start, finish, at, &anchor, &active);
-        s->ops->extend(s->self, anchor, active);
-        s->ops->moved(ui, s->self, reveal);
-}
+extern void ui_select_drag_to(struct ui address_to ui, struct ui_select address_to s, p64 at, b32 reveal); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // A Shift click: the active end moves to the place and the anchor stays (the text widget's and the terminal's).
-static void ui_select_shift(struct ui address_to ui, struct ui_select address_to s, p64 at)
-{
-        p64 anchor, active;
-        (void)ui;
-        s->ops->get(s->self, &anchor, &active);
-        s->ops->extend(s->self, anchor, at);
-}
+extern void ui_select_shift(struct ui address_to ui, struct ui_select address_to s, p64 at); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // A press on a place by its click count:
-static void ui_select_start(struct ui_select address_to s, p64 at, int clicks, b32 set)
-{
-        int kind = ui_select_kind(clicks);
-        p64 start = at, finish = at;
-        s->ops->span(s->self, kind, at, &start, &finish);
-        if (set)
-                s->ops->set(s->self, start, finish);
-        s->clicks = clicks, s->drag_kind = kind, s->drag_start = start, s->drag_end = finish;
-}
+extern void ui_select_start(struct ui_select address_to s, p64 at, int clicks, b32 set); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // The place a drag is at, and the edge it is past.
-static p64 ui_select_track(struct ui address_to ui, struct ui_select address_to s, int px, int py, int ex, int ey, int inset, b32 clamp)
-{
-        struct ui_select_box b;
-        int edge_x = ex, edge_y = ey;
-        s->ops->box(s->self, &b);
-        s->drag_x = ex, s->drag_y = ey;
-        s->edge.past = b.field ? (px < b.left + inset ? px - (b.left + inset) : px >= b.right - inset ? px - (b.right - inset) + 1 : 0)
-                               : (py < b.top + inset ? py - (b.top + inset) : py >= b.bottom - inset ? py - (b.bottom - inset) + 1 : 0);
-        if (clamp)
-                edge_x = ex < b.left ? b.left : ex >= b.right ? b.right - 1 : ex;
-        edge_y = ey < b.top ? b.top : ey >= b.bottom ? b.bottom - 1 : ey;
-        return s->ops->place(ui, s->self, edge_x, edge_y);
-}
+extern p64 ui_select_track(struct ui address_to ui, struct ui_select address_to s, int px, int py, int ex, int ey, int inset, b32 clamp); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // The lines a finger's or a throw's pixels make, up positive:
-static long ui_select_lines_moved(struct ui_select address_to s, int up)
-{
-        struct ui_select_box b;
-        long pending = (long)s->finger_left + up, lines;
-        s->ops->box(s->self, &b);
-        lines = b.line_height > 0 ? pending / b.line_height : 0;
-        s->finger_left = b.line_height > 0 ? (int)(pending - lines * b.line_height) : 0;
-        return lines;
-}
+extern long ui_select_lines_moved(struct ui_select address_to s, int up); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // A long press or a double tap:
 static p32 ui_select_pick(struct ui address_to ui, struct ui_select address_to s, p64 at, int clicks, b32 holding)
@@ -30178,55 +28917,15 @@ static const char address_to ui_select_label(int id)
 }
 
 // The item of the bar under x, y as it was drawn, or -1: none when the bar is not up.
-static int ui_select_bar_item(const struct ui_select address_to s, int x, int y)
-{
-        if (!s->bar_up || x < s->bar_x || x >= s->bar_x + s->bar_w || y < s->bar_y || y >= s->bar_y + s->bar_h)
-                return -1;
-        for (int k = 0; k < s->bar_count; k++)
-                if (x - s->bar_x < s->bar_at[k + 1])
-                        return k;
-        return -1;
-}
+extern int ui_select_bar_item(const struct ui_select address_to s, int x, int y); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // Which end's handle a finger at x, y is on (1 the start, 2 the end), or 0:
-static fn ui_select_ordered(const struct ui_select address_to s, p64 address_to start, p64 address_to finish)
-{
-        p64 anchor, active;
-        s->ops->get(s->self, &anchor, &active);
-        *start = anchor < active ? anchor : active, *finish = anchor < active ? active : anchor;
-}
+extern fn ui_select_ordered(const struct ui_select address_to s, p64 address_to start, p64 address_to finish); /* Wave 6 3-ISA ASM in ui.asm.c */
 
-static int ui_select_handle_hit(struct ui address_to ui, struct ui_select address_to s, int x, int y)
-{
-        struct ui_select_box b;
-        p64 start, finish;
-        int radius = ui_dev(ui, UI_SELECT_HANDLE), best = 0;
-        long near = 0;
-        if (!s->handles || !s->ops->shown(s->self))
-                return 0;
-        s->ops->box(s->self, &b);
-        ui_select_ordered(s, &start, &finish);
-        for (int side = 1; side <= 2; side++)
-        {
-                int hx, top;
-                long dx, dy, far;
-                if (s->ops->where(ui, s->self, side == 2 ? finish : start, &hx, &top) ||
-                    !ui_hit(ui, true, x, y, hx - radius, top + b.line_height, 2 * radius, 2 * radius))
-                        continue;
-                dx = x - hx, dy = y - (top + b.line_height + radius);
-                far = dx * dx + dy * dy;
-                if (!best || far < near)
-                        best = side, near = far;
-        }
-        return best;
-}
+extern int ui_select_handle_hit(struct ui address_to ui, struct ui_select address_to s, int x, int y); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // Whether a press at x, y is the controller's: the bar over whatever is under it, or a handle.
-static b32 ui_select_reach(struct ui address_to ui, struct ui_select address_to s, int x, int y)
-{
-        return (s->bar_up && x >= s->bar_x && x < s->bar_x + s->bar_w && y >= s->bar_y && y < s->bar_y + s->bar_h) ||
-               ui_select_handle_hit(ui, s, x, y) != 0;
-}
+extern b32 ui_select_reach(struct ui address_to ui, struct ui_select address_to s, int x, int y); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // Where the bar goes:
 static b32 ui_select_bar_place(struct ui address_to ui, struct ui_select address_to s)
@@ -32159,14 +30858,7 @@ struct ui_tokens
 
 // The end of the token that starts at at: past its separator, or the text's end.
 // Splits the text (bytes s, length n) into tokens in k. A leading separator is the root's token, its label the separator alone.
-static int ui_tokens_split(const p8 address_to s, positive n, p8 sep, struct ui_tokens address_to k)
-{
-        struct ui_token_span spans[UI_TOKENS_MOST];
-        int count = (int)ui_tokens_split_scan(s, n, sep, spans, UI_TOKENS_MOST);
-        for (int i = 0; i < count; i++)
-                k->start[i] = spans[i].start, k->label[i] = spans[i].label, k->finish[i] = spans[i].finish;
-        return count;
-}
+extern int ui_tokens_split(const p8 address_to s, positive n, p8 sep, struct ui_tokens address_to k); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // Opens the token field over text (raw) with its separator: the caret at its end, nothing invalid.
 static b32 ui_tokens_open(struct ui_tokens address_to k, const struct window_row address_to own, const char address_to text, p8 separator)
@@ -32324,15 +31016,7 @@ static fn ui_tokens_draw(struct ui address_to ui, struct ui_tokens address_to k,
 }
 
 // The chip under x, y in the last draw, or -1.
-static int ui_tokens_chip_at(const struct ui_tokens address_to k, int x, int y)
-{
-        if (y < k->top || y >= k->bottom)
-                return -1;
-        for (int t = 0; t < k->count; t++)
-                if (k->chip_left[t] >= 0 && x >= k->chip_left[t] && x < k->chip_right[t])
-                        return t;
-        return -1;
-}
+extern int ui_tokens_chip_at(const struct ui_tokens address_to k, int x, int y); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // The token field's events: a press on a chip is UI_TOKENS_PRESSED with its prefix; the rest is the kit's field's, whose bits it maps.
 static p32 ui_tokens_event(struct ui address_to ui, struct ui_tokens address_to k, struct ui_popup address_to menu, const struct window_event address_to event, int x, int y)
@@ -32571,44 +31255,10 @@ static unsigned char ui_scene_identity[256];
         on a 16 byte line, its cover the identity, copied once a frame. The card reads a whole table of tones (1024 bytes) from the start of
         one, which *reach keeps the farthest of: the caller pads the pool to it after its last run (ui_scene_reach).
 */
-static b32 ui_scene_pixels(struct ui_scene address_to scene, int x, int y, const unsigned int address_to argb, int n, unsigned long address_to reach)
-{
-        unsigned long cover_at, start, bytes = (unsigned long)n * 4;
-        unsigned int address_to op;
-        if (n <= 0 || n > 256)
-                return n <= 0;
-        if (!ui_scene_identity[255])
-                for (int at = 0; at < 256; at++)
-                        ui_scene_identity[at] = (unsigned char)at;
-        if (scene->count >= scene->room)
-                return scene->lost = UI_LOST_ROOM, false;
-        if (!ui_scene_copy_rect(scene, scene->cover_slots, (p64)(unsigned long)ui_scene_identity, 256, 1, ui_scene_identity, 256, 1, 256, &cover_at))
-                return scene->lost = UI_LOST_POOL, false;
-        start = (scene->used + 15) & ~15ul;
-        if (start < scene->used || start > scene->size || bytes > scene->size - start)
-                return scene->lost = UI_LOST_POOL, false;
-        memory_copy(scene->cover + start, argb, (positive)bytes);
-        scene->used = start + bytes;
-        *reach = start + 1024 > *reach ? start + 1024 : *reach;
-        op = scene->ops + 8 * scene->count++;
-        op[0] = 10u | 256u << 8, op[1] = (unsigned int)(scene->ox + x), op[2] = (unsigned int)(scene->oy + y);
-        op[3] = (unsigned int)(scene->ox + x + n), op[4] = (unsigned int)(scene->oy + y + 1), op[5] = (unsigned int)(scene->at + start), op[6] = 0;
-        op[7] = (unsigned int)cover_at;
-        ui_scene_touch(scene, scene->ox + x, scene->oy + y, scene->ox + x + n, scene->oy + y + 1);
-        return true;
-}
+extern b32 ui_scene_pixels(struct ui_scene address_to scene, int x, int y, const unsigned int address_to argb, int n, unsigned long address_to reach); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // The pool padded to reach (from its start), so every table of tones a run was given can be read whole: false when it does not fit.
-static b32 ui_scene_reach(struct ui_scene address_to scene, unsigned long reach)
-{
-        if (reach <= scene->used)
-                return true;
-        if (reach > scene->size)
-                return scene->lost = UI_LOST_POOL, false;
-        memory_zero(scene->cover + scene->used, (positive)(reach - scene->used));
-        scene->used = reach;
-        return true;
-}
+extern b32 ui_scene_reach(struct ui_scene address_to scene, unsigned long reach); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 /*
         A row of opaque pixels at a device point, n of them (their alpha is taken as 255): laid into the picture, or recorded as runs of
@@ -32727,17 +31377,7 @@ static fn ui_colour_draw(struct ui address_to ui, struct ui_colour address_to k,
 }
 
 // The part under a device point of the last draw, 0 none: the disc (a press a little past its edge too, a finger's more), the bar or the well.
-static int ui_colour_part(struct ui address_to ui, const struct ui_colour address_to k, int x, int y, b32 touch)
-{
-        decimal r = k->side / 2.0, dx = x + 0.5 - (k->disc_x + r), dy = y + 0.5 - (k->disc_y + r), slop = ui_px(ui, touch ? 8 : 2);
-        if (k->side > 0 && dx * dx + dy * dy <= (r + slop) * (r + slop))
-                return UI_COLOUR_DISC;
-        if (ui_hit(ui, touch, x, y, k->bar_x, k->bar_y - ui_px(ui, 4), k->bar_w, k->bar_h + ui_px(ui, 8)))
-                return UI_COLOUR_BAR;
-        if (x >= k->well_x && x < k->well_x + k->well_w && y >= k->well_y && y < k->well_y + k->well_h)
-                return UI_COLOUR_WELL;
-        return 0;
-}
+extern int ui_colour_part(struct ui address_to ui, const struct ui_colour address_to k, int x, int y, b32 touch); /* Wave 6 3-ISA ASM in ui.asm.c */
 
 // A point of the disc or the bar the hand is at, as the colour (past the disc's edge, on the edge; past the bar's ends, at them).
 static fn ui_colour_point(struct ui_colour address_to k, int part, int x, int y)

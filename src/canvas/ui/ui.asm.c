@@ -112,6 +112,18 @@
 #ifndef LIB_UI_WAVE5C_IMPLEMENTATION
 #define LIB_UI_WAVE5C_IMPLEMENTATION
 #endif
+#ifndef LIB_UI_WAVE6A_IMPLEMENTATION
+#define LIB_UI_WAVE6A_IMPLEMENTATION
+#endif
+#ifndef LIB_UI_WAVE6B_IMPLEMENTATION
+#define LIB_UI_WAVE6B_IMPLEMENTATION
+#endif
+#ifndef LIB_UI_WAVE6C_IMPLEMENTATION
+#define LIB_UI_WAVE6C_IMPLEMENTATION
+#endif
+#ifndef LIB_UI_WAVE6D_IMPLEMENTATION
+#define LIB_UI_WAVE6D_IMPLEMENTATION
+#endif
 #endif
 
 
@@ -41571,6 +41583,6983 @@ __asm__(
 
 #endif
 #endif /* LIB_UI_DOCK_IMPLEMENTATION */
+
+
+#ifndef UI_RANGE_SNAP_SYM
+#define UI_RANGE_SNAP_SYM ui_range_snap
+#endif
+
+/* ==== Wave 6A (16 funcs) ==== */
+/*
+ * Wave 6A dual-use UI kernels in pure 3-ISA assembly (ARM64 + x86-64 + RISCV64).
+ * Zero C function bodies, zero allocations, zero syscalls, zero OS/Moonwater globals.
+ *
+ * Routines (16):
+ *   1. ui_slider_box        2. ui_slider_stretch    3. ui_slider_of
+ *   4. ui_tab_axis_place    5. ui_tab_axis_stretch  6. ui_tabs_fill
+ *   7. ui_vtabs_row         8. ui_drag_arm          9. ui_drag_button
+ *  10. ui_drag_past        11. ui_squash_curve     12. ui_squash_of
+ *  13. ui_squish_press     14. ui_squish_release   15. ui_buttons_set
+ *  16. ui_buttons_drop
+ *
+ * External ASM dependencies (already in lib/ui.c / ui.asm.c):
+ *   ui_qdiv, ui_slider_snap, ui_exp_neg
+ */
+
+#ifdef LIB_UI_WAVE6A_IMPLEMENTATION
+#ifndef LIB_UI_WAVE6A_IMPLEMENTED
+#define LIB_UI_WAVE6A_IMPLEMENTED
+
+#ifndef UI_RANGE_SNAP_SYM
+#define UI_RANGE_SNAP_SYM ui_slider_snap
+#endif
+#define UI_W6A_SYM_(x) SYM(x)
+#define UI_W6A_SYM(x)  UI_W6A_SYM_(x)
+
+/* ============================================================================
+   ARM64 (AArch64 Mach-O & ELF)
+   ============================================================================ */
+#if ARM64
+__asm__(
+TEXT
+
+/* ---- 1. ui_slider_box(x8=sret, w0=vertical, w1=a0, w2=a1, w3=b0, w4=b1, w5=ra, w6=rb) ---- */
+FUNC(ui_slider_box)
+BTI_C
+"cmp w1, w2\n   csel w9, w1, w2, lt\n   csel w10, w2, w1, lt\n"
+"cmp w0, #0\n"
+"csel w11, w3, w9, ne\n   csel w12, w9, w3, ne\n"
+"csel w13, w4, w10, ne\n   csel w14, w10, w4, ne\n"
+"csel w15, w6, w5, ne\n   csel w16, w5, w6, ne\n"
+"stp w11, w12, [x8]\n   stp w13, w14, [x8, #8]\n   stp w15, w16, [x8, #16]\n"
+"ret\n"
+END(ui_slider_box)
+
+/* ---- 2. ui_slider_stretch(x8=sret, w0=vertical, x1=&box, x2=squish, w3=origin, w4=across) ---- */
+FUNC(ui_slider_stretch)
+BTI_C
+"ldp w6, w7, [x1]\n   ldp w9, w10, [x1, #8]\n   ldp w11, w13, [x1, #16]\n"
+"mov w4, #0x40000000\n   add x2, x2, x4\n   mov w12, #0x20000000\n"
+"cmp w0, #0\n"
+"csel w14, w7, w6, ne\n   csel w15, w10, w9, ne\n   csel w16, w13, w11, ne\n"
+"sub w14, w14, w3\n   sub w15, w15, w3\n"
+"sxtw x14, w14\n   sxtw x15, w15\n   sxtw x16, w16\n"
+"madd x14, x14, x2, x12\n   madd x15, x15, x2, x12\n   madd x16, x16, x2, x12\n"
+"add x14, x3, x14, lsr #30\n   add x15, x3, x15, lsr #30\n   lsr x16, x16, #30\n"
+"csel w6, w6, w14, ne\n   csel w7, w14, w7, ne\n"
+"csel w9, w9, w15, ne\n   csel w10, w15, w10, ne\n"
+"csel w11, w11, w16, ne\n   csel w13, w16, w13, ne\n"
+"stp w6, w7, [x8]\n   stp w9, w10, [x8, #8]\n   stp w11, w13, [x8, #16]\n   ret\n"
+END(ui_slider_stretch)
+
+/* ---- 3. ui_slider_of(x0=ui, x1=c, w2=lx) -> x0 ---- */
+FUNC(ui_slider_of)
+BTI_C
+/* inline ui_slider_thumb(c) + ui_slider_span(ui, c) + ui_dev */
+"ldrb w3, [x1, #1]\n   ldp w4, w5, [x1, #56]\n   mov w6, #16\n   mov w7, #20\n"
+"cmp w4, #0\n   csel w6, w7, w6, ne\n   mov w8, #12\n   cmp w5, #0\n   csel w6, w8, w6, ne\n"
+"tst w3, #2\n   csel w6, w7, w6, ne\n"
+"ldr w9, [x0, #32]\n"
+"ldp w10, w11, [x1, #32]\n   tst w3, #4\n   csel w10, w11, w10, ne\n"
+"mul w6, w6, w9\n   mul w10, w10, w9\n"
+"mov w12, #0x851f\n   movk w12, #0x51eb, lsl #16\n"
+"smull x13, w6, w12\n   asr x13, x13, #37\n   add w6, w13, w6, lsr #31\n"
+"smull x14, w10, w12\n   asr x14, x14, #37\n   add w10, w14, w10, lsr #31\n"
+"subs w10, w10, w6\n   b.le 8f\n"
+/* track > 0: call ui_qdiv((b64)(lx - thumb/2) << 30, (b64)track << 30) */
+"add w6, w6, w6, lsr #31\n   sub w2, w2, w6, asr #1\n"
+"stp x29, x30, [sp, #-32]!\n   str x19, [sp, #16]\n   mov x19, x1\n"
+"sxtw x0, w2\n   lsl x0, x0, #30\n   sxtw x1, w10\n   lsl x1, x1, #30\n"
+CALL(ui_qdiv)
+"cmp x0, #0\n   csel x0, xzr, x0, lt\n"
+"mov w2, #0x40000000\n   cmp x0, x2\n   csel x0, x2, x0, gt\n"
+"ldr x3, [x19, #1448]\n   ldr x1, [x19, #1456]\n   ldr x2, [x19, #1464]\n   sub x4, x1, x3\n"
+"mul x5, x0, x4\n   smulh x6, x0, x4\n   mov w7, #0x20000000\n"
+"adds x5, x5, x7\n   adc x6, x6, xzr\n   extr x5, x6, x5, #30\n"
+"mov x0, x3\n   add x3, x3, x5\n"
+"ldr x19, [sp, #16]\n   ldp x29, x30, [sp], #32\n"
+"b " UI_W6A_SYM(UI_RANGE_SNAP_SYM) "\n"
+"8: ldr x0, [x1, #1448]\n   ldr x2, [x1, #1464]\n   ldr x1, [x1, #1456]\n   mov x3, x0\n   b " UI_W6A_SYM(UI_RANGE_SNAP_SYM) "\n"
+END(ui_slider_of)
+
+/* ---- 4. ui_tab_axis_place(x8=sret, w0=vertical, x1=dom, w2=anchor) ---- */
+FUNC(ui_tab_axis_place)
+BTI_C
+"mov w9, #0x40000000\n   cmp w0, #0\n"
+"csel x10, x9, x1, ne\n   csel x11, x1, x9, ne\n"
+"csel w12, wzr, w2, ne\n   csel w13, w2, wzr, ne\n"
+"stp x10, x11, [x8]\n   stp w12, w13, [x8, #16]\n   str xzr, [x8, #24]\n"
+"ret\n"
+END(ui_tab_axis_place)
+
+/* ---- 5. ui_tab_axis_stretch(x8=sret, x0=&box, w1=vertical, x2=dom, w3=anchor) ---- */
+FUNC(ui_tab_axis_stretch)
+BTI_C
+"ldp w6, w7, [x0]\n   ldp w9, w10, [x0, #8]\n   ldp w11, w13, [x0, #16]\n"
+"mov w12, #0x20000000\n   cmp w1, #0\n"
+"csel w14, w7, w6, ne\n   csel w15, w10, w9, ne\n   csel w16, w13, w11, ne\n"
+"sub w14, w14, w3\n   sub w15, w15, w3\n"
+"sxtw x14, w14\n   sxtw x15, w15\n   sxtw x16, w16\n"
+"madd x14, x14, x2, x12\n   madd x15, x15, x2, x12\n   madd x16, x16, x2, x12\n"
+"add x14, x3, x14, lsr #30\n   add x15, x3, x15, lsr #30\n   lsr x16, x16, #30\n"
+"csel w6, w6, w14, ne\n   csel w7, w14, w7, ne\n"
+"csel w9, w9, w15, ne\n   csel w10, w15, w10, ne\n"
+"csel w11, w11, w16, ne\n   csel w13, w16, w13, ne\n"
+"stp w6, w7, [x8]\n   stp w9, w10, [x8, #8]\n   stp w11, w13, [x8, #16]\n   ret\n"
+END(ui_tab_axis_stretch)
+
+/* ---- 6. ui_tabs_fill(x0=c, w1=count, w2=at, x3=name, x4=marked) ---- */
+FUNC(ui_tabs_fill)
+BTI_C
+"cmp w1, #0\n   csel w1, wzr, w1, lt\n"
+"mov w5, #32\n   cmp w1, w5\n   csel w1, w5, w1, gt\n"
+"str w1, [x0, #48]\n   str w2, [x0, #20]\n   str wzr, [x0, #2032]\n"
+"cbz w1, 9f\n"
+"stp x29, x30, [sp, #-64]!\n   stp x19, x20, [sp, #16]\n"
+"stp x21, x22, [sp, #32]\n   stp x23, x24, [sp, #48]\n"
+"mov x19, x0\n   mov w20, w1\n   mov x21, x3\n   mov x22, x4\n"
+"mov w23, #0\n   mov w24, #0\n"
+"1: mov w0, w23\n   blr x21\n"
+"add x1, x19, #1448\n   str x0, [x1, w23, uxtw #3]\n"
+"mov w0, w23\n   blr x22\n"
+"mov w1, #1\n   lsl w1, w1, w23\n   cmp w0, #0\n   csel w1, w1, wzr, ne\n"
+"orr w24, w24, w1\n   add w23, w23, #1\n   cmp w23, w20\n   b.lt 1b\n"
+"str w24, [x19, #2032]\n"
+"ldp x23, x24, [sp, #48]\n   ldp x21, x22, [sp, #32]\n"
+"ldp x19, x20, [sp, #16]\n   ldp x29, x30, [sp], #64\n"
+"9: ret\n"
+END(ui_tabs_fill)
+
+/* ---- 7. ui_vtabs_row(x0=c, x1=x, x2=w) ---- */
+FUNC(ui_vtabs_row)
+BTI_C
+"ldr w3, [x0, #1424]\n   ldr w4, [x0, #1416]\n"
+"ldr w5, [x0, #24]\n   ldr w6, [x0, #32]\n"
+"cmp w3, #0\n   csel w4, w4, w5, gt\n   csel w3, w3, w6, gt\n"
+"str w4, [x1]\n   str w3, [x2]\n   ret\n"
+END(ui_vtabs_row)
+
+/* ---- 8. ui_drag_arm(x0=d, w1=x, w2=y) ---- */
+FUNC(ui_drag_arm)
+BTI_C
+"mov w3, #1\n   str w3, [x0]\n   stp w1, w2, [x0, #12]\n   ret\n"
+END(ui_drag_arm)
+
+/* ---- 9. ui_drag_button(x0=d, x1=event, w2=x, w3=y, w4=may) ---- */
+FUNC(ui_drag_button)
+BTI_C
+"ldp w5, w6, [x1]\n   cmp w5, #3\n   b.ne 9f\n"
+"ldr w7, [x1, #8]\n   mov w8, #513\n   and w6, w6, w8\n   mov w8, #272\n"
+"cmp w6, #1\n   ccmp w7, w8, #0, eq\n   ccmp w4, #0, #4, eq\n   b.eq 1f\n"
+"mov w8, #1\n   str w8, [x0]\n   stp w2, w3, [x0, #12]\n   ret\n"
+"1: str wzr, [x0]\n"
+"9: ret\n"
+END(ui_drag_button)
+
+/* ---- 10. ui_drag_past(x0=ui, x1=d, w2=x, w3=y) -> w0 ---- */
+FUNC(ui_drag_past)
+BTI_C
+"ldp w4, w5, [x1]\n   cbz w4, 8f\n   cbnz w5, 8f\n"
+"ldr w6, [x0, #32]\n   lsl w6, w6, #3\n"
+"mov w7, #0x851f\n   movk w7, #0x51eb, lsl #16\n"
+"smull x8, w6, w7\n   asr x8, x8, #37\n   add w8, w8, w6, lsr #31\n"
+"ldp w9, w10, [x1, #12]\n   subs w2, w2, w9\n   cneg w2, w2, lt\n"
+"subs w3, w3, w10\n   cneg w3, w3, lt\n"
+"cmp w2, w3\n   csel w2, w2, w3, gt\n"
+"cmp w2, w8\n   cset w0, gt\n   ret\n"
+"8: mov w0, #0\n   ret\n"
+END(ui_drag_past)
+
+/* ---- 11. ui_squash_curve(x0=k) -> x0 ---- */
+FUNC(ui_squash_curve)
+BTI_C
+"stp x29, x30, [sp, #-32]!\n   stp x19, x20, [sp, #16]\n"
+"mov x19, x0\n   cmp x0, #0\n   cneg x20, x0, lt\n"
+/* ui_qmul(z, 8844645117ll = 0x20f2e92fd) */
+"movz x1, #0x92fd\n   movk x1, #0x0f2e, lsl #16\n   movk x1, #0x2, lsl #32\n"
+"mul x2, x20, x1\n   smulh x3, x20, x1\n   mov w4, #0x20000000\n"
+"adds x2, x2, x4\n   adc x3, x3, xzr\n   extr x0, x3, x2, #30\n"
+CALL(ui_exp_neg)
+"mov w1, #0x40000000\n   sub x0, x1, x0\n"
+/* 68719477 = 0x04189375 */
+"movz x2, #0x9375\n   movk x2, #0x0418, lsl #16\n   mov w4, #0x20000000\n"
+"mul x5, x20, x2\n   smulh x6, x20, x2\n   adds x5, x5, x4\n   adc x6, x6, xzr\n"
+"extr x5, x6, x5, #30\n"
+"mul x7, x0, x2\n   smulh x8, x0, x2\n   adds x7, x7, x4\n   adc x8, x8, xzr\n"
+"extr x7, x8, x7, #30\n"
+"add x0, x5, x7\n   cmp x19, #0\n   cneg x0, x0, lt\n"
+"ldp x19, x20, [sp, #16]\n   ldp x29, x30, [sp], #32\n   ret\n"
+END(ui_squash_curve)
+
+/* ---- 12. ui_squash_of(x8=sret, x0=dx, x1=dy) ---- */
+FUNC(ui_squash_of)
+BTI_C
+"stp x29, x30, [sp, #-48]!\n   stp x19, x20, [sp, #16]\n   stp x21, x22, [sp, #32]\n"
+"mov x19, x8\n   mov x20, x0\n   mov x21, x1\n"
+/* compute both |dx|/400 and |dy|/400 with one constant load */
+"movz x2, #0xd70b\n   movk x2, #0x70a3, lsl #16\n   movk x2, #0x0a3d, lsl #32\n   movk x2, #0xa3d7, lsl #48\n"
+"cmp x0, #0\n   cneg x0, x0, lt\n"
+"cmp x1, #0\n   cneg x5, x1, lt\n"
+"smulh x3, x0, x2\n   smulh x6, x5, x2\n"
+"add x3, x3, x0\n   add x6, x6, x5\n"
+"asr x4, x3, #8\n   asr x7, x6, #8\n"
+"add x0, x4, x3, lsr #63\n   add x22, x7, x6, lsr #63\n"
+CALL(ui_squash_curve)
+"mov x1, x22\n   mov x22, x0\n   mov x0, x1\n"
+CALL(ui_squash_curve)
+/* x22 = z, x0 = w; UI_Q2(35) = 375809638 = 0x16666666 */
+"movz x2, #0x6666\n   movk x2, #0x1666, lsl #16\n   mov w4, #0x20000000\n"
+"mul x5, x0, x2\n   smulh x6, x0, x2\n   adds x5, x5, x4\n   adc x6, x6, xzr\n"
+"extr x5, x6, x5, #30\n   sub x5, x22, x5\n"
+"mul x7, x22, x2\n   smulh x8, x22, x2\n   adds x7, x7, x4\n   adc x8, x8, xzr\n"
+"extr x7, x8, x7, #30\n   sub x7, x0, x7\n"
+/* tx = dx > 0 ? sx*8 : dx < 0 ? -sx*8 : 0 */
+"lsl x9, x5, #3\n   neg x10, x9\n   cmp x20, #0\n   csel x10, x10, xzr, lt\n   csel x9, x9, x10, gt\n"
+/* ty = dy > 0 ? sy*8 : dy < 0 ? -sy*8 : 0 */
+"lsl x11, x7, #3\n   neg x12, x11\n   cmp x21, #0\n   csel x12, x12, xzr, lt\n   csel x11, x11, x12, gt\n"
+"stp x5, x7, [x19]\n   stp x9, x11, [x19, #16]\n"
+"ldp x21, x22, [sp, #32]\n   ldp x19, x20, [sp, #16]\n   ldp x29, x30, [sp], #48\n   ret\n"
+END(ui_squash_of)
+
+/* ---- 13. ui_squish_press(x0=q) ---- */
+FUNC(ui_squish_press)
+BTI_C
+"stp xzr, xzr, [x0, #16]\n   str wzr, [x0, #40]\n"
+"stp xzr, xzr, [x0, #88]\n   str wzr, [x0, #112]\n"
+"stp xzr, xzr, [x0, #176]\n   stp xzr, xzr, [x0, #192]\n"
+"mov w1, #1\n   stp w1, wzr, [x0, #208]\n   ret\n"
+END(ui_squish_press)
+
+/* ---- 14. ui_squish_release(x0=q) ---- */
+FUNC(ui_squish_release)
+BTI_C
+"ldp x1, x2, [x0, #176]\n   ldp x3, x4, [x0, #192]\n"
+"ldr w5, [x0, #212]\n   str wzr, [x0, #208]\n"
+"cbz w5, 1f\n"
+/* check |sx| > 107374 || |sy| > 107374 via unsigned (v + 107374) > 214748 */
+"movz x6, #0xa36e\n   movk x6, #0x1, lsl #16\n"
+"movz x7, #0x46dc\n   movk x7, #0x3, lsl #16\n"
+"add x8, x1, x6\n   cmp x8, x7\n   b.hi 2f\n"
+"add x9, x2, x6\n   cmp x9, x7\n   b.hi 2f\n"
+"1: stp xzr, xzr, [x0, #144]\n   stp xzr, xzr, [x0, #160]\n   ret\n"
+"2: mov w8, #1\n"
+/* ui_spring_go(&q->x, sx=x1, tx=x3) */
+"stp x1, x3, [x0]\n   stp x1, x3, [x0, #16]\n   str xzr, [x0, #32]\n"
+"str w8, [x0, #40]\n   stp xzr, xzr, [x0, #48]\n   str xzr, [x0, #64]\n"
+/* ui_spring_go(&q->y, sy=x2, ty=x4) */
+"stp x2, x4, [x0, #72]\n   stp x2, x4, [x0, #88]\n   str xzr, [x0, #104]\n"
+"str w8, [x0, #112]\n   stp xzr, xzr, [x0, #120]\n   str xzr, [x0, #136]\n"
+/* q->shown = s */
+"stp x1, x2, [x0, #144]\n   stp x3, x4, [x0, #160]\n   ret\n"
+END(ui_squish_release)
+
+/* ---- 15. ui_buttons_set(x0=b, w1=n, x2=label, x3=says) ---- */
+FUNC(ui_buttons_set)
+BTI_C
+"sxtw x4, w1\n   lsl x5, x4, #11\n   add x5, x5, x4, lsl #4\n   add x5, x0, x5\n"
+"mov w6, #1\n   strb w6, [x5]\n   str x2, [x5, #40]\n"
+"add x7, x0, x4, lsl #3\n   str x3, [x7, #8272]\n"
+"ldr w8, [x0, #8304]\n   add w9, w1, #1\n   cmp w8, w1\n"
+"csel w8, w8, w9, gt\n   str w8, [x0, #8304]\n   ret\n"
+END(ui_buttons_set)
+
+/* ---- 16. ui_buttons_drop(x0=b) -> w0 ---- */
+FUNC(ui_buttons_drop)
+BTI_C
+"ldr w1, [x0, #8308]\n   ldr w2, [x0, #8320]\n"
+"str wzr, [x0, #8308]\n   str wzr, [x0, #8320]\n"
+"orr w1, w1, w2\n   cmp w1, #0\n   cset w0, ne\n   ret\n"
+END(ui_buttons_drop)
+);
+#endif /* ARM64 */
+
+/* ============================================================================
+   x86-64 (SysV ELF & Mach-O, Intel syntax)
+   ============================================================================ */
+#if X64
+__asm__(
+INTEL
+TEXT
+
+/* ---- 1. ui_slider_box(rdi=sret, esi=vertical, edx=a0, ecx=a1, r8d=b0, r9d=b1, [rsp+8]=ra, [rsp+16]=rb) -> rax=sret ---- */
+FUNC(ui_slider_box)
+"mov rax, rdi\n"
+"mov r10d, edx\n   cmp edx, ecx\n   cmovg r10d, ecx\n   cmovl edx, ecx\n"
+"mov r11d, dword ptr [rsp + 8]\n   mov ecx, dword ptr [rsp + 16]\n"
+"test esi, esi\n"
+"mov edi, r10d\n   cmovne edi, r8d\n   cmovne r8d, r10d\n"
+"mov esi, edx\n   cmovne esi, r9d\n   cmovne r9d, edx\n"
+"mov edx, r11d\n   cmovne edx, ecx\n   cmovne ecx, r11d\n"
+"mov dword ptr [rax], edi\n   mov dword ptr [rax + 4], r8d\n"
+"mov dword ptr [rax + 8], esi\n   mov dword ptr [rax + 12], r9d\n"
+"mov dword ptr [rax + 16], edx\n   mov dword ptr [rax + 20], ecx\n"
+"ret\n"
+END(ui_slider_box)
+
+/* ---- 2. ui_slider_stretch(rdi=sret, esi=vertical, [rsp+8..28]=box, rdx=squish, ecx=origin, r8d=across) -> rax=sret ---- */
+FUNC(ui_slider_stretch)
+"lea r8, [rdx + 0x40000000]\n"
+"xor r9d, r9d\n   mov r10d, 4\n   test esi, esi\n   cmovne r9d, r10d\n"
+"mov r11d, r9d\n   xor r11d, 4\n"
+"mov eax, dword ptr [rsp + r11 + 8]\n   mov edx, dword ptr [rsp + r11 + 16]\n   mov esi, dword ptr [rsp + r11 + 24]\n"
+"mov dword ptr [rdi + r11], eax\n   mov dword ptr [rdi + r11 + 8], edx\n   mov dword ptr [rdi + r11 + 16], esi\n"
+"lea r10, [rsp + r9 + 8]\n   add r9, rdi\n"
+"mov eax, dword ptr [r10]\n   mov edx, dword ptr [r10 + 8]\n   movsxd rsi, dword ptr [r10 + 16]\n"
+"sub eax, ecx\n   sub edx, ecx\n   movsxd rax, eax\n   movsxd rdx, edx\n"
+"imul rax, r8\n   imul rdx, r8\n   imul rsi, r8\n"
+"add rax, 0x20000000\n   add rdx, 0x20000000\n   add rsi, 0x20000000\n"
+"shr rax, 30\n   shr rdx, 30\n   shr rsi, 30\n"
+"add eax, ecx\n   add edx, ecx\n"
+"mov dword ptr [r9], eax\n   mov dword ptr [r9 + 8], edx\n   mov dword ptr [r9 + 16], esi\n"
+"mov rax, rdi\n   ret\n"
+END(ui_slider_stretch)
+
+/* ---- 3. ui_slider_of(rdi=ui, rsi=c, edx=lx) -> rax ---- */
+FUNC(ui_slider_of)
+"movzx r8d, byte ptr [rsi + 1]\n"
+"mov eax, 16\n   mov ecx, 20\n   cmp dword ptr [rsi + 56], 0\n   cmovne eax, ecx\n"
+"mov r9d, 12\n   cmp dword ptr [rsi + 60], 0\n   cmovne eax, r9d\n"
+"test r8b, 2\n   cmovne eax, ecx\n"
+"mov r9d, dword ptr [rdi + 32]\n"
+"mov ecx, dword ptr [rsi + 32]\n   test r8b, 4\n   cmovne ecx, dword ptr [rsi + 36]\n"
+"imul eax, r9d\n   imul ecx, r9d\n"
+"movsxd r10, eax\n   imul r10, r10, 0x51eb851f\n   sar r10, 37\n   shr eax, 31\n   add eax, r10d\n"
+"movsxd r11, ecx\n   imul r11, r11, 0x51eb851f\n   sar r11, 37\n   shr ecx, 31\n   add ecx, r11d\n"
+"sub ecx, eax\n   jle 8f\n"
+/* track > 0 */
+"mov r8d, eax\n   shr r8d, 31\n   add eax, r8d\n   sar eax, 1\n   sub edx, eax\n"
+"push rbx\n   mov rbx, rsi\n"
+"movsxd rdi, edx\n   shl rdi, 30\n   movsxd rsi, ecx\n   shl rsi, 30\n"
+CALL(ui_qdiv)
+"xor ecx, ecx\n   test rax, rax\n   cmovs rax, rcx\n"
+"mov ecx, 0x40000000\n   cmp rax, rcx\n   cmovg rax, rcx\n"
+"mov rdi, qword ptr [rbx + 1448]\n   mov rsi, qword ptr [rbx + 1456]\n   mov r9, rsi\n   sub r9, rdi\n"
+"imul r9\n   add rax, 0x20000000\n   adc rdx, 0\n   shrd rax, rdx, 30\n"
+"lea rcx, [rdi + rax]\n   mov rdx, qword ptr [rbx + 1464]\n   pop rbx\n"
+"jmp " UI_W6A_SYM(UI_RANGE_SNAP_SYM) "\n"
+"8: mov rdi, qword ptr [rsi + 1448]\n   mov rdx, qword ptr [rsi + 1464]\n   mov rsi, qword ptr [rsi + 1456]\n   mov rcx, rdi\n   jmp " UI_W6A_SYM(UI_RANGE_SNAP_SYM) "\n"
+END(ui_slider_of)
+
+/* ---- 4. ui_tab_axis_place(rdi=sret, esi=vertical, rdx=dom, ecx=anchor) -> rax=sret ---- */
+FUNC(ui_tab_axis_place)
+"mov rax, rdi\n   mov r8d, 0x40000000\n   mov r9, rdx\n"
+"xor r10d, r10d\n   mov r11d, ecx\n"
+"test esi, esi\n"
+"cmovne r9, r8\n   cmove rdx, r8\n"
+"cmovne r11d, r10d\n   cmove ecx, r10d\n"
+"mov qword ptr [rdi], r9\n   mov qword ptr [rdi + 8], rdx\n"
+"mov dword ptr [rdi + 16], r11d\n   mov dword ptr [rdi + 20], ecx\n"
+"mov qword ptr [rdi + 24], 0\n   ret\n"
+END(ui_tab_axis_place)
+
+/* ---- 5. ui_tab_axis_stretch(rdi=sret, [rsp+8..28]=box, esi=vertical, rdx=dom, ecx=anchor) -> rax=sret ---- */
+FUNC(ui_tab_axis_stretch)
+"mov r8, rdx\n"
+"xor r9d, r9d\n   mov r10d, 4\n   test esi, esi\n   cmovne r9d, r10d\n"
+"mov r11d, r9d\n   xor r11d, 4\n"
+"mov eax, dword ptr [rsp + r11 + 8]\n   mov edx, dword ptr [rsp + r11 + 16]\n   mov esi, dword ptr [rsp + r11 + 24]\n"
+"mov dword ptr [rdi + r11], eax\n   mov dword ptr [rdi + r11 + 8], edx\n   mov dword ptr [rdi + r11 + 16], esi\n"
+"lea r10, [rsp + r9 + 8]\n   add r9, rdi\n"
+"mov eax, dword ptr [r10]\n   mov edx, dword ptr [r10 + 8]\n   movsxd rsi, dword ptr [r10 + 16]\n"
+"sub eax, ecx\n   sub edx, ecx\n   movsxd rax, eax\n   movsxd rdx, edx\n"
+"imul rax, r8\n   imul rdx, r8\n   imul rsi, r8\n"
+"add rax, 0x20000000\n   add rdx, 0x20000000\n   add rsi, 0x20000000\n"
+"shr rax, 30\n   shr rdx, 30\n   shr rsi, 30\n"
+"add eax, ecx\n   add edx, ecx\n"
+"mov dword ptr [r9], eax\n   mov dword ptr [r9 + 8], edx\n   mov dword ptr [r9 + 16], esi\n"
+"mov rax, rdi\n   ret\n"
+END(ui_tab_axis_stretch)
+
+/* ---- 6. ui_tabs_fill(rdi=c, esi=count, edx=at, rcx=name, r8=marked) ---- */
+FUNC(ui_tabs_fill)
+"xor eax, eax\n   test esi, esi\n   cmovs esi, eax\n"
+"mov r9d, 32\n   cmp esi, r9d\n   cmovg esi, r9d\n"
+"mov dword ptr [rdi + 48], esi\n   mov dword ptr [rdi + 20], edx\n"
+"mov dword ptr [rdi + 2032], 0\n   test esi, esi\n   jz 9f\n"
+"push rbp\n   push rbx\n   push r12\n   push r13\n   push r14\n   push r15\n   sub rsp, 8\n"
+"mov rbx, rdi\n   mov ebp, esi\n   mov r12, rcx\n   mov r13, r8\n"
+"xor r14d, r14d\n   xor r15d, r15d\n"
+"1: mov edi, r14d\n   call r12\n"
+"mov qword ptr [rbx + r14*8 + 1448], rax\n"
+"mov edi, r14d\n   call r13\n"
+"mov ecx, r14d\n   mov edx, 1\n   shl edx, cl\n   xor ecx, ecx\n"
+"test eax, eax\n   cmove edx, ecx\n   or r15d, edx\n"
+"inc r14d\n   cmp r14d, ebp\n   jl 1b\n"
+"mov dword ptr [rbx + 2032], r15d\n"
+"add rsp, 8\n   pop r15\n   pop r14\n   pop r13\n   pop r12\n   pop rbx\n   pop rbp\n"
+"9: ret\n"
+END(ui_tabs_fill)
+
+/* ---- 7. ui_vtabs_row(rdi=c, rsi=x, rdx=w) ---- */
+FUNC(ui_vtabs_row)
+"mov eax, dword ptr [rdi + 1424]\n   mov ecx, dword ptr [rdi + 1416]\n"
+"test eax, eax\n   cmovle ecx, dword ptr [rdi + 24]\n   cmovle eax, dword ptr [rdi + 32]\n"
+"mov dword ptr [rsi], ecx\n   mov dword ptr [rdx], eax\n   ret\n"
+END(ui_vtabs_row)
+
+/* ---- 8. ui_drag_arm(rdi=d, esi=x, edx=y) ---- */
+FUNC(ui_drag_arm)
+"mov dword ptr [rdi], 1\n   mov dword ptr [rdi + 12], esi\n   mov dword ptr [rdi + 16], edx\n   ret\n"
+END(ui_drag_arm)
+
+/* ---- 9. ui_drag_button(rdi=d, rsi=event, edx=x, ecx=y, r8d=may) ---- */
+FUNC(ui_drag_button)
+"cmp dword ptr [rsi], 3\n   jne 9f\n"
+"mov eax, dword ptr [rsi + 4]\n   and eax, 513\n   cmp eax, 1\n   jne 1f\n"
+"test r8d, r8d\n   jz 1f\n"
+"cmp dword ptr [rsi + 8], 272\n   jne 1f\n"
+"mov dword ptr [rdi], 1\n   mov dword ptr [rdi + 12], edx\n   mov dword ptr [rdi + 16], ecx\n   ret\n"
+"1: mov dword ptr [rdi], 0\n"
+"9: ret\n"
+END(ui_drag_button)
+
+/* ---- 10. ui_drag_past(rdi=ui, rsi=d, edx=x, ecx=y) -> eax ---- */
+FUNC(ui_drag_past)
+"cmp dword ptr [rsi], 0\n   je 8f\n   cmp dword ptr [rsi + 4], 0\n   jne 8f\n"
+"mov eax, dword ptr [rdi + 32]\n   shl eax, 3\n"
+"movsxd r8, eax\n   imul r8, r8, 0x51eb851f\n   sar r8, 37\n   shr eax, 31\n   add r8d, eax\n"
+"sub edx, dword ptr [rsi + 12]\n   sub ecx, dword ptr [rsi + 16]\n"
+"mov eax, edx\n   neg eax\n   cmp edx, eax\n   cmovl edx, eax\n"
+"mov eax, ecx\n   neg eax\n   cmp ecx, eax\n   cmovl ecx, eax\n"
+"cmp edx, ecx\n   cmovl edx, ecx\n"
+"xor eax, eax\n   cmp edx, r8d\n   setg al\n   ret\n"
+"8: xor eax, eax\n   ret\n"
+END(ui_drag_past)
+
+/* ---- 11. ui_squash_curve(rdi=k) -> rax ---- */
+FUNC(ui_squash_curve)
+"push rbx\n   push r12\n   sub rsp, 8\n"
+"mov rbx, rdi\n   mov r12, rdi\n   neg r12\n   test rdi, rdi\n   cmovns r12, rdi\n"
+/* ui_qmul(z, 8844645117) */
+"movabs rax, 8844645117\n   imul r12\n   add rax, 0x20000000\n   adc rdx, 0\n   shrd rax, rdx, 30\n"
+"mov rdi, rax\n"
+CALL(ui_exp_neg)
+"mov ecx, 0x40000000\n   sub rcx, rax\n"
+"mov r8d, 68719477\n"
+"mov rax, r12\n   imul r8\n   add rax, 0x20000000\n   adc rdx, 0\n   shrd rax, rdx, 30\n   mov r9, rax\n"
+"mov rax, rcx\n   imul r8\n   add rax, 0x20000000\n   adc rdx, 0\n   shrd rax, rdx, 30\n"
+"add rax, r9\n   mov rcx, rax\n   neg rcx\n   test rbx, rbx\n   cmovs rax, rcx\n"
+"add rsp, 8\n   pop r12\n   pop rbx\n   ret\n"
+END(ui_squash_curve)
+
+/* ---- 12. ui_squash_of(rdi=sret, rsi=dx, rdx=dy) -> rax=sret ---- */
+FUNC(ui_squash_of)
+"push rbp\n   push rbx\n   push r12\n   push r13\n   push r14\n"
+"mov rbx, rdi\n   mov r12, rsi\n   mov r13, rdx\n"
+"movabs r14, 0xa3d70a3d70a3d70b\n"
+/* |dx| / 400 */
+"mov rcx, rsi\n   neg rcx\n   test rsi, rsi\n   cmovns rcx, rsi\n"
+"mov rax, rcx\n   imul r14\n   add rdx, rcx\n   mov rdi, rdx\n   shr rdx, 63\n   sar rdi, 8\n   add rdi, rdx\n"
+CALL(ui_squash_curve)
+"mov rbp, rax\n"
+/* |dy| / 400 */
+"mov rcx, r13\n   neg rcx\n   test r13, r13\n   cmovns rcx, r13\n"
+"mov rax, rcx\n   imul r14\n   add rdx, rcx\n   mov rdi, rdx\n   shr rdx, 63\n   sar rdi, 8\n   add rdi, rdx\n"
+CALL(ui_squash_curve)
+/* rbp = z, rax = w */
+"mov r8, rax\n   mov r9d, 375809638\n"
+"imul r9\n   add rax, 0x20000000\n   adc rdx, 0\n   shrd rax, rdx, 30\n   mov r10, rbp\n   sub r10, rax\n"
+"mov rax, rbp\n   imul r9\n   add rax, 0x20000000\n   adc rdx, 0\n   shrd rax, rdx, 30\n   sub r8, rax\n"
+/* r10 = sx, r8 = sy */
+"lea rcx, [r10*8]\n   mov rdx, rcx\n   neg rdx\n   xor eax, eax\n"
+"test r12, r12\n   cmovs rax, rdx\n   cmovg rax, rcx\n"
+"lea rcx, [r8*8]\n   mov rdx, rcx\n   neg rdx\n   xor edi, edi\n"
+"test r13, r13\n   cmovs rdi, rdx\n   cmovg rdi, rcx\n"
+"mov qword ptr [rbx], r10\n   mov qword ptr [rbx + 8], r8\n"
+"mov qword ptr [rbx + 16], rax\n   mov qword ptr [rbx + 24], rdi\n"
+"mov rax, rbx\n"
+"pop r14\n   pop r13\n   pop r12\n   pop rbx\n   pop rbp\n   ret\n"
+END(ui_squash_of)
+
+/* ---- 13. ui_squish_press(rdi=q) ---- */
+FUNC(ui_squish_press)
+"xorps xmm0, xmm0\n"
+"movups xmmword ptr [rdi + 16], xmm0\n   mov dword ptr [rdi + 40], 0\n"
+"movups xmmword ptr [rdi + 88], xmm0\n   mov dword ptr [rdi + 112], 0\n"
+"movups xmmword ptr [rdi + 176], xmm0\n   movups xmmword ptr [rdi + 192], xmm0\n"
+"mov qword ptr [rdi + 208], 1\n   ret\n"
+END(ui_squish_press)
+
+/* ---- 14. ui_squish_release(rdi=q) ---- */
+FUNC(ui_squish_release)
+"mov dword ptr [rdi + 208], 0\n"
+"cmp dword ptr [rdi + 212], 0\n   je 1f\n"
+"mov rsi, qword ptr [rdi + 176]\n   mov rdx, qword ptr [rdi + 184]\n"
+"lea rax, [rsi + 107374]\n   cmp rax, 214748\n   ja 2f\n"
+"lea rax, [rdx + 107374]\n   cmp rax, 214748\n   ja 2f\n"
+"1: xorps xmm0, xmm0\n   movups xmmword ptr [rdi + 144], xmm0\n   movups xmmword ptr [rdi + 160], xmm0\n   ret\n"
+"2: mov rcx, qword ptr [rdi + 192]\n   mov r8, qword ptr [rdi + 200]\n"
+"xorps xmm0, xmm0\n"
+/* ui_spring_go(&q->x, sx=rsi, tx=rcx) */
+"mov qword ptr [rdi], rsi\n   mov qword ptr [rdi + 8], rcx\n"
+"mov qword ptr [rdi + 16], rsi\n   mov qword ptr [rdi + 24], rcx\n"
+"mov qword ptr [rdi + 32], 0\n   mov dword ptr [rdi + 40], 1\n"
+"movups xmmword ptr [rdi + 48], xmm0\n   mov qword ptr [rdi + 64], 0\n"
+/* ui_spring_go(&q->y, sy=rdx, ty=r8) */
+"mov qword ptr [rdi + 72], rdx\n   mov qword ptr [rdi + 80], r8\n"
+"mov qword ptr [rdi + 88], rdx\n   mov qword ptr [rdi + 96], r8\n"
+"mov qword ptr [rdi + 104], 0\n   mov dword ptr [rdi + 112], 1\n"
+"movups xmmword ptr [rdi + 120], xmm0\n   mov qword ptr [rdi + 136], 0\n"
+/* q->shown = s */
+"mov qword ptr [rdi + 144], rsi\n   mov qword ptr [rdi + 152], rdx\n"
+"mov qword ptr [rdi + 160], rcx\n   mov qword ptr [rdi + 168], r8\n   ret\n"
+END(ui_squish_release)
+
+/* ---- 15. ui_buttons_set(rdi=b, esi=n, rdx=label, rcx=says) ---- */
+FUNC(ui_buttons_set)
+"movsxd r8, esi\n   imul r9, r8, 2064\n"
+"mov byte ptr [rdi + r9], 1\n   mov qword ptr [rdi + r9 + 40], rdx\n"
+"mov qword ptr [rdi + r8*8 + 8272], rcx\n"
+"mov eax, dword ptr [rdi + 8304]\n   lea edx, [esi + 1]\n   cmp eax, esi\n   cmovle eax, edx\n"
+"mov dword ptr [rdi + 8304], eax\n   ret\n"
+END(ui_buttons_set)
+
+/* ---- 16. ui_buttons_drop(rdi=b) -> eax ---- */
+FUNC(ui_buttons_drop)
+"mov ecx, dword ptr [rdi + 8308]\n   or ecx, dword ptr [rdi + 8320]\n"
+"xor eax, eax\n   test ecx, ecx\n   setne al\n"
+"mov dword ptr [rdi + 8308], 0\n   mov dword ptr [rdi + 8320], 0\n   ret\n"
+END(ui_buttons_drop)
+ATT
+);
+#endif /* X64 */
+
+/* ============================================================================
+   RISCV64 (RV64GC ELF)
+   ============================================================================ */
+#if RISCV64
+__asm__(
+TEXT
+
+/* ---- 1. ui_slider_box(a0=sret, a1=vertical, a2=a0, a3=a1, a4=b0, a5=b1, a6=ra, a7=rb) ---- */
+FUNC(ui_slider_box)
+"sext.w a2, a2\n   sext.w a3, a3\n   blt a2, a3, 1f\n"
+"mv t0, a2\n   mv a2, a3\n   mv a3, t0\n"
+"1: bnez a1, 2f\n"
+"sw a2, 0(a0)\n   sw a4, 4(a0)\n   sw a3, 8(a0)\n   sw a5, 12(a0)\n"
+"sw a6, 16(a0)\n   sw a7, 20(a0)\n   ret\n"
+"2: sw a4, 0(a0)\n   sw a2, 4(a0)\n   sw a5, 8(a0)\n   sw a3, 12(a0)\n"
+"sw a7, 16(a0)\n   sw a6, 20(a0)\n   ret\n"
+END(ui_slider_box)
+
+/* ---- 2. ui_slider_stretch(a0=sret, a1=vertical, a2=&box, a3=squish, a4=origin, a5=across) ---- */
+FUNC(ui_slider_stretch)
+"ld t0, 0(a2)\n   ld t1, 8(a2)\n   ld t2, 16(a2)\n"
+"sd t0, 0(a0)\n   sd t1, 8(a0)\n   sd t2, 16(a0)\n"
+"li t0, 0x40000000\n   add a3, a3, t0\n   li t5, 0x20000000\n"
+"mv t6, a2\n   mv a6, a0\n   beqz a1, 1f\n   addi t6, t6, 4\n   addi a6, a6, 4\n"
+"1: lw t0, 0(t6)\n   lw t1, 8(t6)\n   lw t2, 16(t6)\n"
+"subw t0, t0, a4\n   subw t1, t1, a4\n"
+"mul t0, t0, a3\n   mul t1, t1, a3\n   mul t2, t2, a3\n"
+"add t0, t0, t5\n   add t1, t1, t5\n   add t2, t2, t5\n"
+"srli t0, t0, 30\n   srli t1, t1, 30\n   srli t2, t2, 30\n"
+"addw t0, a4, t0\n   addw t1, a4, t1\n"
+"sw t0, 0(a6)\n   sw t1, 8(a6)\n   sw t2, 16(a6)\n   ret\n"
+END(ui_slider_stretch)
+
+/* ---- 3. ui_slider_of(a0=ui, a1=c, a2=lx) -> a0 ---- */
+FUNC(ui_slider_of)
+"lbu t0, 1(a1)\n   lw t1, 56(a1)\n   lw t2, 60(a1)\n"
+"li t3, 16\n   beqz t1, 1f\n   li t3, 20\n"
+"1: beqz t2, 2f\n   li t3, 12\n"
+"2: andi t4, t0, 2\n   beqz t4, 3f\n   li t3, 20\n"
+"3: lw t4, 32(a0)\n   andi t5, t0, 4\n   lw t6, 32(a1)\n   beqz t5, 4f\n   lw t6, 36(a1)\n"
+"4: mulw t3, t3, t4\n   mulw t6, t6, t4\n"
+"li t1, 0x51eb851f\n"
+"mul t2, t3, t1\n   srai t2, t2, 37\n   sraiw t5, t3, 31\n   subw t3, t2, t5\n"
+"mul t2, t6, t1\n   srai t2, t2, 37\n   sraiw t5, t6, 31\n   subw t6, t2, t5\n"
+"subw t6, t6, t3\n   blez t6, 8f\n"
+"srliw t5, t3, 31\n   addw t3, t3, t5\n   sraiw t3, t3, 1\n   subw a2, a2, t3\n"
+"addi sp, sp, -16\n   sd ra, 8(sp)\n   sd s0, 0(sp)\n   mv s0, a1\n"
+"slli a0, a2, 30\n   slli a1, t6, 30\n"
+CALL(ui_qdiv)
+"bgez a0, 5f\n   li a0, 0\n"
+"5: li t0, 0x40000000\n   ble a0, t0, 6f\n   mv a0, t0\n"
+"6: ld t1, 1448(s0)\n   ld t2, 1456(s0)\n   sub t2, t2, t1\n"
+"mul t3, a0, t2\n   mulh t4, a0, t2\n   li t5, 0x20000000\n"
+"add t6, t3, t5\n   sltu t5, t6, t3\n   add t4, t4, t5\n"
+"srli t6, t6, 30\n   slli t4, t4, 34\n   or t6, t6, t4\n"
+"add a3, t1, t6\n   mv a0, t1\n   ld a1, 1456(s0)\n   ld a2, 1464(s0)\n"
+"ld s0, 0(sp)\n   ld ra, 8(sp)\n   addi sp, sp, 16\n"
+"tail " UI_W6A_SYM(UI_RANGE_SNAP_SYM) "\n"
+"8: ld a0, 1448(a1)\n   ld a2, 1464(a1)\n   ld a1, 1456(a1)\n   mv a3, a0\n   tail " UI_W6A_SYM(UI_RANGE_SNAP_SYM) "\n"
+END(ui_slider_of)
+
+/* ---- 4. ui_tab_axis_place(a0=sret, a1=vertical, a2=dom, a3=anchor) ---- */
+FUNC(ui_tab_axis_place)
+"li t0, 0x40000000\n   bnez a1, 1f\n"
+"sd a2, 0(a0)\n   sd t0, 8(a0)\n   sw a3, 16(a0)\n   sw zero, 20(a0)\n   sd zero, 24(a0)\n   ret\n"
+"1: sd t0, 0(a0)\n   sd a2, 8(a0)\n   sw zero, 16(a0)\n   sw a3, 20(a0)\n   sd zero, 24(a0)\n   ret\n"
+END(ui_tab_axis_place)
+
+/* ---- 5. ui_tab_axis_stretch(a0=sret, a1=&box, a2=vertical, a3=dom, a4=anchor) ---- */
+FUNC(ui_tab_axis_stretch)
+"ld t0, 0(a1)\n   ld t1, 8(a1)\n   ld t2, 16(a1)\n"
+"sd t0, 0(a0)\n   sd t1, 8(a0)\n   sd t2, 16(a0)\n"
+"li t5, 0x20000000\n   mv t6, a1\n   mv a6, a0\n"
+"beqz a2, 1f\n   addi t6, t6, 4\n   addi a6, a6, 4\n"
+"1: lw t0, 0(t6)\n   lw t1, 8(t6)\n   lw t2, 16(t6)\n"
+"subw t0, t0, a4\n   subw t1, t1, a4\n"
+"mul t0, t0, a3\n   mul t1, t1, a3\n   mul t2, t2, a3\n"
+"add t0, t0, t5\n   add t1, t1, t5\n   add t2, t2, t5\n"
+"srli t0, t0, 30\n   srli t1, t1, 30\n   srli t2, t2, 30\n"
+"addw t0, a4, t0\n   addw t1, a4, t1\n"
+"sw t0, 0(a6)\n   sw t1, 8(a6)\n   sw t2, 16(a6)\n   ret\n"
+END(ui_tab_axis_stretch)
+
+/* ---- 6. ui_tabs_fill(a0=c, a1=count, a2=at, a3=name, a4=marked) ---- */
+FUNC(ui_tabs_fill)
+"sext.w a1, a1\n   bgez a1, 1f\n   li a1, 0\n"
+"1: li t0, 32\n   ble a1, t0, 2f\n   li a1, 32\n"
+"2: sw a1, 48(a0)\n   sw a2, 20(a0)\n   sw zero, 2032(a0)\n   beqz a1, 9f\n"
+"addi sp, sp, -64\n   sd ra, 56(sp)\n   sd s0, 48(sp)\n   sd s1, 40(sp)\n"
+"sd s2, 32(sp)\n   sd s3, 24(sp)\n   sd s4, 16(sp)\n   sd s5, 8(sp)\n"
+"mv s0, a0\n   mv s1, a1\n   mv s2, a3\n   mv s3, a4\n   li s4, 0\n   li s5, 0\n"
+"3: mv a0, s4\n   jalr s2\n"
+"slli t0, s4, 3\n   add t0, s0, t0\n   sd a0, 1448(t0)\n"
+"mv a0, s4\n   jalr s3\n"
+"beqz a0, 4f\n   li t0, 1\n   sllw t0, t0, s4\n   or s5, s5, t0\n"
+"4: addi s4, s4, 1\n   blt s4, s1, 3b\n"
+"sw s5, 2032(s0)\n"
+"ld s5, 8(sp)\n   ld s4, 16(sp)\n   ld s3, 24(sp)\n   ld s2, 32(sp)\n"
+"ld s1, 40(sp)\n   ld s0, 48(sp)\n   ld ra, 56(sp)\n   addi sp, sp, 64\n"
+"9: ret\n"
+END(ui_tabs_fill)
+
+/* ---- 7. ui_vtabs_row(a0=c, a1=x, a2=w) ---- */
+FUNC(ui_vtabs_row)
+"lw t0, 1424(a0)\n   blez t0, 1f\n"
+"lw t1, 1416(a0)\n   sw t1, 0(a1)\n   sw t0, 0(a2)\n   ret\n"
+"1: lw t1, 24(a0)\n   lw t0, 32(a0)\n   sw t1, 0(a1)\n   sw t0, 0(a2)\n   ret\n"
+END(ui_vtabs_row)
+
+/* ---- 8. ui_drag_arm(a0=d, a1=x, a2=y) ---- */
+FUNC(ui_drag_arm)
+"li t0, 1\n   sw t0, 0(a0)\n   sw a1, 12(a0)\n   sw a2, 16(a0)\n   ret\n"
+END(ui_drag_arm)
+
+/* ---- 9. ui_drag_button(a0=d, a1=event, a2=x, a3=y, a4=may) ---- */
+FUNC(ui_drag_button)
+"lwu t0, 0(a1)\n   li t1, 3\n   bne t0, t1, 9f\n"
+"lwu t0, 4(a1)\n   andi t0, t0, 513\n   li t1, 1\n   bne t0, t1, 1f\n"
+"beqz a4, 1f\n   lw t0, 8(a1)\n   li t2, 272\n   bne t0, t2, 1f\n"
+"sw t1, 0(a0)\n   sw a2, 12(a0)\n   sw a3, 16(a0)\n   ret\n"
+"1: sw zero, 0(a0)\n"
+"9: ret\n"
+END(ui_drag_button)
+
+/* ---- 10. ui_drag_past(a0=ui, a1=d, a2=x, a3=y) -> a0 ---- */
+FUNC(ui_drag_past)
+"lw t0, 0(a1)\n   beqz t0, 8f\n   lw t1, 4(a1)\n   bnez t1, 8f\n"
+"lw t2, 32(a0)\n   slliw t2, t2, 3\n   li t3, 0x51eb851f\n"
+"mul t4, t2, t3\n   srai t4, t4, 37\n   sraiw t5, t2, 31\n   subw t4, t4, t5\n"
+"lw t0, 12(a1)\n   lw t1, 16(a1)\n   subw t0, a2, t0\n   subw t1, a3, t1\n"
+"negw t2, t0\n   bge t0, t2, 1f\n   mv t0, t2\n"
+"1: negw t3, t1\n   bge t1, t3, 2f\n   mv t1, t3\n"
+"2: bge t0, t1, 3f\n   mv t0, t1\n"
+"3: slt a0, t4, t0\n   ret\n"
+"8: li a0, 0\n   ret\n"
+END(ui_drag_past)
+
+/* ---- 11. ui_squash_curve(a0=k) -> a0 ---- */
+FUNC(ui_squash_curve)
+"addi sp, sp, -32\n   sd ra, 24(sp)\n   sd s0, 16(sp)\n   sd s1, 8(sp)\n"
+"mv s0, a0\n   mv s1, a0\n   bgez s1, 1f\n   neg s1, s1\n"
+"1: li t0, 8844645117\n   mul t1, s1, t0\n   mulh t2, s1, t0\n   li t3, 0x20000000\n"
+"add t4, t1, t3\n   sltu t5, t4, t1\n   add t2, t2, t5\n"
+"srli t4, t4, 30\n   slli t2, t2, 34\n   or a0, t4, t2\n"
+CALL(ui_exp_neg)
+"li t0, 0x40000000\n   sub a0, t0, a0\n"
+"li t1, 68719477\n   li t3, 0x20000000\n"
+"mul t4, s1, t1\n   mulh t5, s1, t1\n   add t6, t4, t3\n   sltu t2, t6, t4\n   add t5, t5, t2\n"
+"srli t6, t6, 30\n   slli t5, t5, 34\n   or t6, t6, t5\n"
+"mul t4, a0, t1\n   mulh t5, a0, t1\n   add t2, t4, t3\n   sltu t0, t2, t4\n   add t5, t5, t0\n"
+"srli t2, t2, 30\n   slli t5, t5, 34\n   or t2, t2, t5\n"
+"add a0, t6, t2\n   bgez s0, 2f\n   neg a0, a0\n"
+"2: ld s1, 8(sp)\n   ld s0, 16(sp)\n   ld ra, 24(sp)\n   addi sp, sp, 32\n   ret\n"
+END(ui_squash_curve)
+
+/* ---- 12. ui_squash_of(a0=sret, a1=dx, a2=dy) ---- */
+FUNC(ui_squash_of)
+"addi sp, sp, -48\n   sd ra, 40(sp)\n   sd s0, 32(sp)\n   sd s1, 24(sp)\n"
+"sd s2, 16(sp)\n   sd s3, 8(sp)\n   sd s4, 0(sp)\n"
+"mv s0, a0\n   mv s1, a1\n   mv s2, a2\n"
+"li s4, 0xa3d70a3d70a3d70b\n"
+"mv t0, a1\n   bgez t0, 1f\n   neg t0, t0\n"
+"1: mulh t1, t0, s4\n   add t1, t1, t0\n   srai t2, t1, 8\n   srli t1, t1, 63\n   add a0, t2, t1\n"
+CALL(ui_squash_curve)
+"mv s3, a0\n"
+"mv t0, s2\n   bgez t0, 2f\n   neg t0, t0\n"
+"2: mulh t1, t0, s4\n   add t1, t1, t0\n   srai t2, t1, 8\n   srli t1, t1, 63\n   add a0, t2, t1\n"
+CALL(ui_squash_curve)
+"li t0, 375809638\n   li t3, 0x20000000\n"
+"mul t1, a0, t0\n   mulh t2, a0, t0\n   add t4, t1, t3\n   sltu t5, t4, t1\n   add t2, t2, t5\n"
+"srli t4, t4, 30\n   slli t2, t2, 34\n   or t4, t4, t2\n   sub t6, s3, t4\n"
+"mul t1, s3, t0\n   mulh t2, s3, t0\n   add t4, t1, t3\n   sltu t5, t4, t1\n   add t2, t2, t5\n"
+"srli t4, t4, 30\n   slli t2, t2, 34\n   or t4, t4, t2\n   sub a3, a0, t4\n"
+/* t6=sx, a3=sy */
+"li a4, 0\n   beqz s1, 4f\n   slli a4, t6, 3\n   bgtz s1, 4f\n   neg a4, a4\n"
+"4: li a5, 0\n   beqz s2, 5f\n   slli a5, a3, 3\n   bgtz s2, 5f\n   neg a5, a5\n"
+"5: sd t6, 0(s0)\n   sd a3, 8(s0)\n   sd a4, 16(s0)\n   sd a5, 24(s0)\n"
+"ld s4, 0(sp)\n   ld s3, 8(sp)\n   ld s2, 16(sp)\n   ld s1, 24(sp)\n"
+"ld s0, 32(sp)\n   ld ra, 40(sp)\n   addi sp, sp, 48\n   ret\n"
+END(ui_squash_of)
+
+/* ---- 13. ui_squish_press(a0=q) ---- */
+FUNC(ui_squish_press)
+"sd zero, 16(a0)\n   sd zero, 24(a0)\n   sw zero, 40(a0)\n"
+"sd zero, 88(a0)\n   sd zero, 96(a0)\n   sw zero, 112(a0)\n"
+"sd zero, 176(a0)\n   sd zero, 184(a0)\n   sd zero, 192(a0)\n   sd zero, 200(a0)\n"
+"li t0, 1\n   sw t0, 208(a0)\n   sw zero, 212(a0)\n   ret\n"
+END(ui_squish_press)
+
+/* ---- 14. ui_squish_release(a0=q) ---- */
+FUNC(ui_squish_release)
+"ld t0, 176(a0)\n   ld t1, 184(a0)\n   ld t2, 192(a0)\n   ld t3, 200(a0)\n"
+"lw t4, 212(a0)\n   sw zero, 208(a0)\n   beqz t4, 1f\n"
+"li t5, 107374\n   li t6, 214748\n"
+"add a1, t0, t5\n   bltu t6, a1, 2f\n"
+"add a2, t1, t5\n   bltu t6, a2, 2f\n"
+"1: sd zero, 144(a0)\n   sd zero, 152(a0)\n   sd zero, 160(a0)\n   sd zero, 168(a0)\n   ret\n"
+"2: li a1, 1\n"
+"sd t0, 0(a0)\n   sd t2, 8(a0)\n   sd t0, 16(a0)\n   sd t2, 24(a0)\n"
+"sd zero, 32(a0)\n   sw a1, 40(a0)\n   sd zero, 48(a0)\n   sd zero, 56(a0)\n   sd zero, 64(a0)\n"
+"sd t1, 72(a0)\n   sd t3, 80(a0)\n   sd t1, 88(a0)\n   sd t3, 96(a0)\n"
+"sd zero, 104(a0)\n   sw a1, 112(a0)\n   sd zero, 120(a0)\n   sd zero, 128(a0)\n   sd zero, 136(a0)\n"
+"sd t0, 144(a0)\n   sd t1, 152(a0)\n   sd t2, 160(a0)\n   sd t3, 168(a0)\n   ret\n"
+END(ui_squish_release)
+
+/* ---- 15. ui_buttons_set(a0=b, a1=n, a2=label, a3=says) ---- */
+FUNC(ui_buttons_set)
+"sext.w a1, a1\n   slli t0, a1, 11\n   slli t1, a1, 4\n   add t0, t0, t1\n   add t0, a0, t0\n"
+"li t2, 1\n   sb t2, 0(t0)\n   sd a2, 40(t0)\n"
+"li t3, 8272\n   add t3, a0, t3\n   slli t4, a1, 3\n   add t4, t3, t4\n   sd a3, 0(t4)\n"
+"lw t5, 32(t3)\n   addiw t6, a1, 1\n   bgt t5, a1, 1f\n   mv t5, t6\n"
+"1: sw t5, 32(t3)\n   ret\n"
+END(ui_buttons_set)
+
+/* ---- 16. ui_buttons_drop(a0=b) -> a0 ---- */
+FUNC(ui_buttons_drop)
+"li t0, 8308\n   add t0, a0, t0\n"
+"lw t1, 0(t0)\n   lw t2, 12(t0)\n   or t1, t1, t2\n   snez a0, t1\n"
+"sw zero, 0(t0)\n   sw zero, 12(t0)\n   ret\n"
+END(ui_buttons_drop)
+);
+#endif /* RISCV64 */
+
+#endif /* LIB_UI_WAVE6A_IMPLEMENTED */
+#endif /* LIB_UI_WAVE6A_IMPLEMENTATION */
+
+/* ==== Wave 6B (26 funcs) ==== */
+/*
+ * Wave 6B: 26 pure dual-use UI kernels in 3-ISA assembly (ARM64, x86-64 COFF+SysV, RISCV64).
+ * Zero C function bodies, zero Moonwater-only globals, zero syscalls.
+ *
+ * STB-style: define LIB_UI_WAVE6B_IMPLEMENTATION in one translation unit to emit.
+ */
+
+#ifdef LIB_UI_WAVE6B_IMPLEMENTATION
+#ifndef LIB_UI_WAVE6B_IMPLEMENTED
+#define LIB_UI_WAVE6B_IMPLEMENTED
+
+#if ARM64
+__asm__(
+TEXT
+
+/* ========================================================================= */
+/*  GROUP 2: ui_select_* (9 functions)                                       */
+/* ========================================================================= */
+
+/* ---- 1. ui_select_drag_to(x0=ui, x1=s, x2=at, w3=reveal) ---- */
+FUNC(ui_select_drag_to)
+"stp x29, x30, [sp, #-64]!\n   mov x29, sp\n"
+"stp x19, x20, [sp, #16]\n   stp x21, x22, [sp, #32]\n"
+"sub sp, sp, #32\n"
+"mov x19, x0\n   mov x20, x1\n   mov x21, x2\n   mov w22, w3\n"
+"stp x2, x2, [sp]\n"                                /* start = finish = at */
+"ldr x9, [x20]\n   ldr x0, [x20, #8]\n   ldr w1, [x20, #48]\n"
+"mov x2, x21\n   mov x3, sp\n   add x4, sp, #8\n"
+"ldr x9, [x9, #16]\n   blr x9\n"                    /* ops->span */
+"ldr w0, [x20, #48]\n   ldp x1, x2, [x20, #176]\n   ldp x3, x4, [sp]\n"
+"mov x5, x21\n   add x6, sp, #16\n   add x7, sp, #24\n"
+"bl " SYM(ui_select_extend) "\n"
+"ldr x9, [x20]\n   ldr x0, [x20, #8]\n   ldp x1, x2, [sp, #16]\n"
+"ldr x9, [x9, #48]\n   blr x9\n"                    /* ops->extend */
+"ldr x9, [x20]\n   mov x0, x19\n   ldr x1, [x20, #8]\n   mov w2, w22\n"
+"ldr x9, [x9, #96]\n"                               /* ops->moved */
+"add sp, sp, #32\n   ldp x19, x20, [sp, #16]\n   ldp x21, x22, [sp, #32]\n"
+"ldp x29, x30, [sp], #64\n   br x9\n"               /* tail-call ops->moved */
+END(ui_select_drag_to)
+
+/* ---- 2. ui_select_shift(x0=ui, x1=s, x2=at) ---- */
+FUNC(ui_select_shift)
+"stp x29, x30, [sp, #-48]!\n   mov x29, sp\n"
+"stp x19, x20, [sp, #16]\n"
+"mov x19, x1\n   mov x20, x2\n"
+"ldr x9, [x19]\n   ldr x0, [x19, #8]\n"
+"add x1, sp, #32\n   add x2, sp, #40\n"
+"ldr x9, [x9, #32]\n   blr x9\n"                    /* ops->get */
+"ldr x9, [x19]\n   ldr x0, [x19, #8]\n   ldr x1, [sp, #32]\n   mov x2, x20\n"
+"ldr x9, [x9, #48]\n"                               /* ops->extend */
+"ldp x19, x20, [sp, #16]\n   ldp x29, x30, [sp], #48\n   br x9\n"
+END(ui_select_shift)
+
+/* ---- 3. ui_select_start(x0=s, x1=at, w2=clicks, w3=set) ---- */
+FUNC(ui_select_start)
+"stp x29, x30, [sp, #-64]!\n   mov x29, sp\n"
+"stp x19, x20, [sp, #16]\n   stp x21, x22, [sp, #32]\n   str x23, [sp, #48]\n"
+"sub sp, sp, #16\n"
+"mov x19, x0\n   mov x20, x1\n   mov w21, w2\n   mov w22, w3\n"
+"stp x1, x1, [sp]\n"                                /* start = finish = at */
+"mov w0, w21\n   bl " SYM(ui_select_kind) "\n   mov w23, w0\n"
+"ldr x9, [x19]\n   ldr x0, [x19, #8]\n   mov w1, w23\n   mov x2, x20\n"
+"mov x3, sp\n   add x4, sp, #8\n   ldr x9, [x9, #16]\n   blr x9\n"
+"cbz w22, 1f\n"
+"ldr x9, [x19]\n   ldr x0, [x19, #8]\n   ldp x1, x2, [sp]\n"
+"ldr x9, [x9, #40]\n   blr x9\n"                    /* ops->set */
+"1: str w21, [x19, #76]\n   str w23, [x19, #48]\n"
+"ldp x1, x2, [sp]\n   stp x1, x2, [x19, #176]\n"
+"add sp, sp, #16\n   ldr x23, [sp, #48]\n   ldp x21, x22, [sp, #32]\n"
+"ldp x19, x20, [sp, #16]\n   ldp x29, x30, [sp], #64\n   ret\n"
+END(ui_select_start)
+
+/* ---- 4. ui_select_track(x0=ui, x1=s, w2=px, w3=py, w4=ex, w5=ey, w6=inset, w7=clamp) -> x0 ---- */
+FUNC(ui_select_track)
+"stp x29, x30, [sp, #-80]!\n   mov x29, sp\n"
+"stp x19, x20, [sp, #16]\n   stp x21, x22, [sp, #32]\n   stp x23, x24, [sp, #48]\n   stp x25, x26, [sp, #64]\n"
+"sub sp, sp, #32\n"
+"mov x19, x0\n   mov x20, x1\n   mov w21, w2\n   mov w22, w3\n"
+"mov w23, w4\n   mov w24, w5\n   mov w25, w6\n   mov w26, w7\n"
+"ldr x9, [x20]\n   ldr x0, [x20, #8]\n   mov x1, sp\n   ldr x9, [x9]\n   blr x9\n"
+"stp w23, w24, [x20, #52]\n"                        /* drag_x, drag_y */
+"ldp w8, w9, [sp]\n   ldp w10, w11, [sp, #8]\n   ldr w12, [sp, #20]\n"
+/* w8=left, w9=top, w10=right, w11=bottom, w12=field */
+"cmp w12, #0\n"
+"csel w13, w8, w9, ne\n"                            /* a = field ? left : top */
+"csel w14, w10, w11, ne\n"                          /* b = field ? right : bottom */
+"csel w15, w21, w22, ne\n"                          /* p = field ? px : py */
+"add w13, w13, w25\n   sub w14, w14, w25\n"         /* lo = a+inset, hi = b-inset */
+"sub w16, w15, w13\n   sub w17, w15, w14\n   add w17, w17, #1\n"
+"cmp w15, w14\n   csel w17, w17, wzr, ge\n"
+"cmp w15, w13\n   csel w16, w16, w17, lt\n"
+"str w16, [x20, #200]\n"                            /* edge.past */
+"cbz w26, 1f\n"
+"sub w12, w10, #1\n   cmp w23, w10\n   csel w13, w12, w23, ge\n"
+"cmp w23, w8\n   csel w23, w8, w13, lt\n"
+"1: sub w12, w11, #1\n   cmp w24, w11\n   csel w13, w12, w24, ge\n"
+"cmp w24, w9\n   csel w24, w9, w13, lt\n"
+"ldr x9, [x20]\n   mov x0, x19\n   ldr x1, [x20, #8]\n   mov w2, w23\n   mov w3, w24\n"
+"ldr x9, [x9, #8]\n"                                /* ops->place */
+"add sp, sp, #32\n   ldp x25, x26, [sp, #64]\n   ldp x23, x24, [sp, #48]\n"
+"ldp x21, x22, [sp, #32]\n   ldp x19, x20, [sp, #16]\n   ldp x29, x30, [sp], #80\n   br x9\n"
+END(ui_select_track)
+
+/* ---- 5. ui_select_lines_moved(x0=s, w1=up) -> x0 ---- */
+FUNC(ui_select_lines_moved)
+"stp x29, x30, [sp, #-64]!\n   mov x29, sp\n"
+"stp x19, x20, [sp, #16]\n"
+"mov x19, x0\n   sxtw x20, w1\n"
+"ldrsw x8, [x19, #72]\n   add x20, x20, x8\n"       /* pending = (long)finger_left + up */
+"ldr x9, [x19]\n   ldr x0, [x19, #8]\n   add x1, sp, #32\n   ldr x9, [x9]\n   blr x9\n"
+"ldrsw x8, [sp, #48]\n"                             /* b.line_height */
+"cmp x8, #0\n   b.le 1f\n"
+"sdiv x0, x20, x8\n   msub x9, x0, x8, x20\n   str w9, [x19, #72]\n"
+"ldp x19, x20, [sp, #16]\n   ldp x29, x30, [sp], #64\n   ret\n"
+"1: str wzr, [x19, #72]\n   mov x0, #0\n"
+"ldp x19, x20, [sp, #16]\n   ldp x29, x30, [sp], #64\n   ret\n"
+END(ui_select_lines_moved)
+
+/* ---- 6. ui_select_bar_item(x0=s, w1=x, w2=y) -> w0 ---- */
+FUNC(ui_select_bar_item)
+"ldr w3, [x0, #44]\n   cbz w3, 9f\n"
+"ldp w4, w5, [x0, #104]\n   ldp w6, w7, [x0, #112]\n"
+"sub w1, w1, w4\n   cmp w1, #0\n   b.lt 9f\n   cmp w1, w6\n   b.ge 9f\n"
+"sub w2, w2, w5\n   cmp w2, #0\n   b.lt 9f\n   cmp w2, w7\n   b.ge 9f\n"
+"ldr w3, [x0, #120]\n   cmp w3, #0\n   b.le 9f\n"
+"add x4, x0, #140\n   mov w5, #0\n"
+"1: ldr w6, [x4, x5, lsl #2]\n   cmp w1, w6\n   b.lt 2f\n"
+"add w5, w5, #1\n   cmp w5, w3\n   b.lt 1b\n"
+"9: mov w0, #-1\n   ret\n"
+"2: mov w0, w5\n   ret\n"
+END(ui_select_bar_item)
+
+/* ---- 7. ui_select_ordered(x0=s, x1=start, x2=finish) ---- */
+FUNC(ui_select_ordered)
+"stp x29, x30, [sp, #-48]!\n   mov x29, sp\n"
+"stp x19, x20, [sp, #16]\n"
+"mov x19, x1\n   mov x20, x2\n"
+"ldr x9, [x0]\n   ldr x0, [x0, #8]\n   add x1, sp, #32\n   add x2, sp, #40\n"
+"ldr x9, [x9, #32]\n   blr x9\n"                    /* ops->get */
+"ldp x3, x4, [sp, #32]\n   cmp x3, x4\n"
+"csel x5, x3, x4, lo\n   csel x6, x4, x3, lo\n"
+"str x5, [x19]\n   str x6, [x20]\n"
+"ldp x19, x20, [sp, #16]\n   ldp x29, x30, [sp], #48\n   ret\n"
+END(ui_select_ordered)
+
+/* ---- 8. ui_select_handle_hit(x0=ui, x1=s, w2=x, w3=y) -> w0 ---- */
+FUNC(ui_select_handle_hit)
+"ldr w4, [x1, #32]\n   cbnz w4, 0f\n   mov w0, #0\n   ret\n"
+"0: stp x29, x30, [sp, #-96]!\n   mov x29, sp\n"
+"stp x19, x20, [sp, #16]\n   stp x21, x22, [sp, #32]\n"
+"stp x23, x24, [sp, #48]\n   stp x25, x26, [sp, #64]\n   stp x27, x28, [sp, #80]\n"
+"sub sp, sp, #48\n"                                 /* [0..23]=b, [24]=start, [32]=finish, [40]=hx, [44]=top */
+"mov x19, x0\n   mov x20, x1\n   mov w21, w2\n   mov w22, w3\n"
+"ldr x9, [x20]\n   ldr x0, [x20, #8]\n   ldr x9, [x9, #64]\n   blr x9\n" /* ops->shown */
+"cbz w0, 8f\n"
+/* radius = (ui->scale * 6) / 100, target = (ui->scale * 48) / 100 */
+"ldr w8, [x19, #32]\n   mov w9, #0x851f\n   movk w9, #0x51eb, lsl #16\n"
+"add w10, w8, w8, lsl #1\n   lsl w10, w10, #1\n"    /* scale * 6 */
+"smull x11, w10, w9\n   asr x11, x11, #37\n   add w23, w11, w10, lsr #31\n" /* w23 = radius */
+"lsl w10, w10, #3\n"                                /* scale * 48 */
+"smull x11, w10, w9\n   asr x11, x11, #37\n   add w24, w11, w10, lsr #31\n" /* w24 = target */
+"ldr x9, [x20]\n   ldr x0, [x20, #8]\n   mov x1, sp\n   ldr x9, [x9]\n   blr x9\n" /* ops->box */
+"ldr x9, [x20]\n   ldr x0, [x20, #8]\n   add x1, sp, #24\n   add x2, sp, #32\n"
+"ldr x9, [x9, #32]\n   blr x9\n"                    /* ops->get */
+"ldp x3, x4, [sp, #24]\n   cmp x3, x4\n"
+"csel x5, x3, x4, lo\n   csel x6, x4, x3, lo\n   stp x5, x6, [sp, #24]\n"
+"mov w25, #0\n   mov x26, #0\n   mov w27, #1\n"     /* best=0, near=0, side=1 */
+"1: ldr x9, [x20]\n   mov x0, x19\n   ldr x1, [x20, #8]\n"
+"cmp w27, #2\n   ldp x3, x4, [sp, #24]\n   csel x2, x4, x3, eq\n"
+"add x3, sp, #40\n   add x4, sp, #44\n   ldr x9, [x9, #24]\n   blr x9\n" /* ops->where */
+"cbnz w0, 2f\n"
+"ldr w8, [sp, #40]\n   ldr w9, [sp, #44]\n   ldr w10, [sp, #16]\n" /* hx, top, line_height */
+"mov w0, #1\n   mov w1, w24\n   mov w2, w21\n   mov w3, w22\n"
+"sub w4, w8, w23\n   add w5, w9, w10\n   lsl w6, w23, #1\n   mov w7, w6\n"
+"bl " SYM(ui_reach_hit) "\n"
+"cbz w0, 2f\n"
+"ldr w8, [sp, #40]\n   ldr w9, [sp, #44]\n   ldr w10, [sp, #16]\n"
+"sub w8, w21, w8\n   sxtw x8, w8\n"                 /* dx */
+"add w9, w9, w10\n   add w9, w9, w23\n   sub w9, w22, w9\n   sxtw x9, w9\n" /* dy */
+"mul x8, x8, x8\n   madd x8, x9, x9, x8\n"          /* far */
+"cbz w25, 3f\n   cmp x8, x26\n   b.ge 2f\n"
+"3: mov w25, w27\n   mov x26, x8\n"
+"2: add w27, w27, #1\n   cmp w27, #2\n   b.le 1b\n"
+"mov w0, w25\n   b 9f\n"
+"8: mov w0, #0\n"
+"9: add sp, sp, #48\n   ldp x27, x28, [sp, #80]\n   ldp x25, x26, [sp, #64]\n"
+"ldp x23, x24, [sp, #48]\n   ldp x21, x22, [sp, #32]\n   ldp x19, x20, [sp, #16]\n"
+"ldp x29, x30, [sp], #96\n   ret\n"
+END(ui_select_handle_hit)
+
+/* ---- 9. ui_select_reach(x0=ui, x1=s, w2=x, w3=y) -> w0 ---- */
+FUNC(ui_select_reach)
+"ldr w4, [x1, #44]\n   cbz w4, 1f\n"
+"ldp w5, w6, [x1, #104]\n   ldp w7, w8, [x1, #112]\n"
+"sub w9, w2, w5\n   cmp w9, #0\n   b.lt 1f\n   cmp w9, w7\n   b.ge 1f\n"
+"sub w9, w3, w6\n   cmp w9, #0\n   b.lt 1f\n   cmp w9, w8\n   b.ge 1f\n"
+"mov w0, #1\n   ret\n"
+"1: stp x29, x30, [sp, #-16]!\n   mov x29, sp\n"
+"bl " SYM(ui_select_handle_hit) "\n"
+"cmp w0, #0\n   cset w0, ne\n"
+"ldp x29, x30, [sp], #16\n   ret\n"
+END(ui_select_reach)
+
+/* ========================================================================= */
+/*  GROUP 3: ui_draw_list_*, ui_scene_*, ui_side_*, ui_box_* (10 functions)  */
+/* ========================================================================= */
+
+/* ---- 10. ui_draw_list_open(x0=base, x1=bytes, x2=view) -> w0 ---- */
+FUNC(ui_draw_list_open)
+"cbz x0, 8f\n   cmp x1, #64\n   b.lo 8f\n"
+"add x9, x0, #8\n   ldar w3, [x9]\n"                /* gen = atomic acquire */
+"tbnz w3, #0, 7f\n"                                 /* odd gen -> return 0 */
+"ldp w4, w5, [x0]\n   ldr w6, [x0, #60]\n"          /* magic, version, flags */
+"mov w7, #0x4c53\n   movk w7, #0x4d57, lsl #16\n"   /* 0x4d574c53 */
+"cmp w4, w7\n   b.ne 6f\n   cmp w5, #1\n   b.ne 6f\n   tbnz w6, #0, 6f\n"
+"ldr w4, [x0, #12]\n   ldp w5, w6, [x0, #16]\n"     /* w4=half_index, w5=count, w6=room */
+"ldp w7, w8, [x0, #52]\n"                           /* w7=cover_at, w8=cover_used */
+"sub x10, x1, #64\n   lsr x10, x10, #1\n   and x10, x10, #~15\n" /* half */
+"lsl x11, x6, #5\n"                                 /* ops = (u64)room * 32 */
+"cmp w4, #1\n   b.hi 6f\n   cbz w6, 6f\n"
+"add x12, x11, #16\n   cmp x10, x12\n   b.ls 6f\n"
+"cmp w5, w6\n   b.hi 6f\n"
+"madd x13, x4, x10, xzr\n   add x13, x13, #64\n"    /* at = 64 + half_index * half */
+"add x14, x13, x11\n   cmp x7, x14\n   b.ne 6f\n"   /* cover_at != at + ops */
+"sub x15, x10, x11\n   cmp x8, x15\n   b.hi 6f\n"   /* cover_used > half - ops */
+"add x12, x0, x13\n   add x14, x0, x14\n"           /* base+at, base+at+ops */
+"stp x12, x14, [x2]\n"                              /* view->ops, view->cover */
+"stp w5, w6, [x2, #16]\n"                           /* count, room */
+"ldp w5, w6, [x0, #24]\n   stp w5, w6, [x2, #24]\n" /* width, height */
+"stp w3, w4, [x2, #32]\n"                           /* gen, half */
+"ldr w5, [x0, #32]\n   str x5, [x2, #40]\n"         /* pitch (u64) */
+"stp x7, x8, [x2, #48]\n"                           /* cover_at, cover_used (u64) */
+"ldp w5, w6, [x0, #36]\n   stp w5, w6, [x2, #64]\n"
+"ldp w5, w6, [x0, #44]\n   stp w5, w6, [x2, #72]\n" /* x0, y0, x1, y1 */
+"mov w0, #1\n   ret\n"
+"6: dmb ishld\n   ldr w4, [x0, #8]\n   cmp w4, w3\n   csetm w0, eq\n   ret\n"
+"7: mov w0, #0\n   ret\n"
+"8: mov w0, #-1\n   ret\n"
+END(ui_draw_list_open)
+
+/* ---- 11. ui_draw_list_still(x0=base, x1=view) -> w0 ---- */
+FUNC(ui_draw_list_still)
+"add x0, x0, #8\n   ldar w2, [x0]\n   ldr w3, [x1, #32]\n"
+"cmp w2, w3\n   cset w0, eq\n   ret\n"
+END(ui_draw_list_still)
+
+/* ---- 12. ui_draw_list_init(x0=list, x1=memory, x2=bytes, w3=room) -> w0 ---- */
+FUNC(ui_draw_list_init)
+"str wzr, [x0, #32]\n"                              /* list->ready = 0 */
+"cbz x1, 9f\n   cbz w3, 9f\n   cmp x2, #64\n   b.lo 9f\n"
+"sub x4, x2, #64\n   lsr x4, x4, #1\n   and x4, x4, #~15\n" /* half */
+"lsl x5, x3, #5\n   add x6, x5, #16\n   cmp x4, x6\n   b.ls 9f\n"
+"stp xzr, xzr, [x1]\n   stp xzr, xzr, [x1, #16]\n"
+"stp xzr, xzr, [x1, #32]\n   stp xzr, xzr, [x1, #48]\n"
+"mov w6, #0x4c53\n   movk w6, #0x4d57, lsl #16\n   mov w7, #1\n"
+"stp w6, w7, [x1]\n   str w7, [x1, #12]\n   str w3, [x1, #20]\n"
+"stp x1, x2, [x0]\n   str x4, [x0, #16]\n   str w3, [x0, #24]\n   str w7, [x0, #32]\n"
+"mov w0, #1\n   ret\n"
+"9: mov w0, #0\n   ret\n"
+END(ui_draw_list_init)
+
+/* ---- 13. ui_scene_begin(x0=ui, x1=list) -> w0 ---- */
+FUNC(ui_scene_begin)
+"ldr w2, [x1, #32]\n   cbz w2, 9f\n"
+"ldr x3, [x0, #640]\n   cbnz x3, 9f\n"
+"ldr x4, [x1]\n"                                    /* base */
+"ldr w5, [x4, #12]\n   eor w5, w5, #1\n   str w5, [x1, #28]\n" /* recording */
+"ldr x6, [x1, #16]\n   ldr w7, [x1, #24]\n"         /* half, room */
+"madd x8, x5, x6, xzr\n   add x8, x8, #64\n"        /* at */
+"lsl x9, x7, #5\n"                                  /* ops */
+"add x10, x1, #40\n"                                /* scene */
+"add x11, x4, x8\n   str x11, [x10]\n"              /* scene->ops */
+"str wzr, [x10, #8]\n   str w7, [x10, #12]\n"       /* count=0, room */
+"add x12, x11, x9\n   str x12, [x10, #16]\n"        /* cover */
+"str xzr, [x10, #24]\n"                             /* used=0 */
+"sub x13, x6, x9\n   add x14, x8, x9\n"
+"stp x13, x14, [x10, #32]\n"                        /* size, at */
+"str wzr, [x10, #48]\n"                             /* lost=0 */
+"stp wzr, wzr, [x10, #52]\n   stp wzr, wzr, [x10, #60]\n   stp wzr, wzr, [x10, #68]\n"
+"ldr w5, [x10, #76]\n   adds w5, w5, #1\n   str w5, [x10, #76]\n"
+"b.eq 1f\n"
+"2: str x10, [x0, #640]\n   mov w0, #1\n   ret\n"
+"1: add x11, x10, #80\n   mov w12, #32768\n"        /* zero cover_slots + tone_slots */
+"3: stp xzr, xzr, [x11], #16\n   stp xzr, xzr, [x11], #16\n"
+"subs w12, w12, #32\n   b.ne 3b\n"
+"mov w5, #1\n   str w5, [x10, #76]\n   b 2b\n"
+"9: mov w0, #0\n   ret\n"
+END(ui_scene_begin)
+
+/* ---- 14. ui_draw_list_publish(x0=ui, x1=list) ---- */
+FUNC(ui_draw_list_publish)
+"ldr x2, [x1]\n   add x3, x1, #40\n"                /* head, scene */
+"ldr w4, [x2, #8]\n"                                /* gen */
+"ldp w5, w6, [x3, #52]\n   ldp w7, w8, [x3, #60]\n" /* dx0, dy0, dx1, dy1 */
+"ldp w9, w10, [x0, #16]\n"                          /* ui->width, ui->height */
+"cmp w5, #0\n   csel w5, wzr, w5, lt\n"
+"cmp w6, #0\n   csel w6, wzr, w6, lt\n"
+"cmp w7, w9\n   csel w7, w9, w7, gt\n"
+"cmp w8, w10\n   csel w8, w10, w8, gt\n"
+"cmp w7, w5\n   b.le 1f\n   cmp w8, w6\n   b.gt 2f\n"
+"1: mov w5, #0\n   mov w6, #0\n   mov w7, #0\n   mov w8, #0\n"
+"2: stp w5, w6, [x3, #52]\n   stp w7, w8, [x3, #60]\n"
+"add w11, w4, #1\n   str w11, [x2, #8]\n   dmb ish\n"
+"ldr w12, [x3, #8]\n   str w12, [x2, #16]\n"        /* COUNT */
+"stp w9, w10, [x2, #24]\n"                          /* WIDTH, HEIGHT */
+"ldr w12, [x0, #8]\n   str w12, [x2, #32]\n"        /* PITCH */
+"stp w5, w6, [x2, #36]\n   stp w7, w8, [x2, #44]\n" /* DX0..DY1 */
+"ldr w12, [x3, #40]\n   ldr w13, [x3, #24]\n"       /* at, used */
+"stp w12, w13, [x2, #52]\n"                         /* COVER, COVER_USED */
+"ldr w14, [x3, #48]\n   cmp w14, #0\n   cset w14, ne\n   str w14, [x2, #60]\n" /* FLAGS */
+"ldr w15, [x1, #28]\n   str w15, [x2, #12]\n"       /* HALF */
+"add w4, w4, #2\n   add x9, x2, #8\n   stlr w4, [x9]\n"
+"ret\n"
+END(ui_draw_list_publish)
+
+/* ---- 15. ui_scene_end(x0=ui, x1=list) -> w0 ---- */
+FUNC(ui_scene_end)
+"ldr w2, [x1, #32]\n   cbz w2, 9f\n"
+"add x3, x1, #40\n   ldr x4, [x0, #640]\n   cmp x4, x3\n   b.ne 9f\n"
+"str xzr, [x0, #640]\n"
+"stp x29, x30, [sp, #-16]!\n   mov x29, sp\n"
+"bl " SYM(ui_draw_list_publish) "\n"
+"mov w0, #1\n   ldp x29, x30, [sp], #16\n   ret\n"
+"9: mov w0, #0\n   ret\n"
+END(ui_scene_end)
+
+/* ---- 16. ui_side_holds(x0=ui, w1=x, w2=w) -> w0 ---- */
+FUNC(ui_side_holds)
+"ldr w3, [x0, #648]\n   ldr w4, [x0, #652]\n   ldr w5, [x0, #656]\n"
+"add w6, w1, w2\n   add w7, w4, w5\n"
+"cmp w3, #0\n   ccmp w5, #0, #4, ne\n   ccmp w1, w4, #8, gt\n   ccmp w6, w7, #0, ge\n"
+"cset w0, le\n   ret\n"
+END(ui_side_holds)
+
+/* ---- 17. ui_side_rows(x0=ui, x1=l) ---- */
+FUNC(ui_side_rows)
+"ldr w2, [x0, #648]\n   ldr w4, [x0, #656]\n"
+"cmp w2, #0\n   ccmp w4, #0, #4, ne\n   b.le 9f\n"
+"ldr w3, [x0, #652]\n   add w4, w3, w4\n"           /* w3=a, w4=b */
+"ldr w5, [x1, #140]\n   ldr w6, [x1, #148]\n"       /* lx, lw */
+"ldp w7, w8, [x1, #156]\n"                          /* row_x, row_w */
+"cmp w8, #0\n   csel w9, w7, w5, ne\n   csel w10, w8, w6, ne\n"
+"add w10, w9, w10\n"                                /* stop */
+"cmp w10, w3\n   ccmp w9, w4, #0, gt\n   b.ge 9f\n"
+"add w11, w5, w6\n"                                 /* lx + lw */
+"cmp w5, w3\n   ccmp w11, w4, #2, ge\n   b.gt 1f\n"
+"cmp w9, w3\n   csel w9, w3, w9, lt\n"
+"cmp w10, w4\n   csel w10, w4, w10, gt\n   b 3f\n"
+"1: cmp w5, w4\n   b.lt 2f\n"
+"cmp w9, w4\n   csel w9, w4, w9, lt\n   b 3f\n"
+"2: cmp w11, w3\n   b.gt 3f\n"
+"cmp w10, w3\n   csel w10, w3, w10, gt\n"
+"3: subs w10, w10, w9\n   csel w10, w10, wzr, gt\n"
+"stp w9, w10, [x1, #156]\n"
+"9: ret\n"
+END(ui_side_rows)
+
+/* ---- 18. ui_box_of(x8=out, x0=ui, x1=x, x2=y, x3=w, x4=h, x5=radius) ---- */
+FUNC(ui_box_of)
+"ldrsw x6, [x0, #32]\n"                             /* s = ui->scale */
+"movz x7, #0xeb86\n   movk x7, #0xb851, lsl #16\n"
+"movk x7, #0x851e, lsl #32\n   movk x7, #0x51eb, lsl #48\n" /* 0x51eb851eb851eb86 */
+"add x3, x1, x3\n   add x4, x2, x4\n"               /* x+w, y+h */
+"mul x9, x1, x6\n   smulh x10, x9, x7\n   asr x10, x10, #5\n   sub x10, x10, x9, asr #63\n   asr x10, x10, #22\n"
+"mul x9, x2, x6\n   smulh x11, x9, x7\n   asr x11, x11, #5\n   sub x11, x11, x9, asr #63\n   asr x11, x11, #22\n"
+"stp w10, w11, [x8]\n"
+"mul x9, x3, x6\n   smulh x10, x9, x7\n   asr x10, x10, #5\n   sub x10, x10, x9, asr #63\n   asr x10, x10, #22\n"
+"mul x9, x4, x6\n   smulh x11, x9, x7\n   asr x11, x11, #5\n   sub x11, x11, x9, asr #63\n   asr x11, x11, #22\n"
+"stp w10, w11, [x8, #8]\n"
+"mul x9, x5, x6\n   smulh x10, x9, x7\n   asr x10, x10, #5\n   sub x10, x10, x9, asr #63\n   asr x10, x10, #22\n"
+"stp w10, w10, [x8, #16]\n   ret\n"
+END(ui_box_of)
+
+/* ---- 19. ui_box_transform(x8=out, x0=&box, x1=sx, x2=sy, w3=ox, w4=oy, w5=tx, w6=ty) ---- */
+FUNC(ui_box_transform)
+"mov w7, #0x20000000\n"                             /* half = 1<<29 */
+"add w14, w3, w5\n   add w15, w4, w6\n"             /* ox+tx, oy+ty */
+"sxtw x3, w3\n   sxtw x4, w4\n"
+"ldrsw x9, [x0]\n   sub x9, x9, x3\n"               /* box.x0 - ox */
+"mul x10, x9, x1\n   smulh x11, x9, x1\n   adds x10, x10, x7\n   adc x11, x11, xzr\n"
+"extr x10, x11, x10, #30\n   add w12, w14, w10\n"
+"ldrsw x9, [x0, #4]\n   sub x9, x9, x4\n"           /* box.y0 - oy */
+"mul x10, x9, x2\n   smulh x11, x9, x2\n   adds x10, x10, x7\n   adc x11, x11, xzr\n"
+"extr x10, x11, x10, #30\n   add w13, w15, w10\n"
+"stp w12, w13, [x8]\n"
+"ldrsw x9, [x0, #8]\n   sub x9, x9, x3\n"           /* box.x1 - ox */
+"mul x10, x9, x1\n   smulh x11, x9, x1\n   adds x10, x10, x7\n   adc x11, x11, xzr\n"
+"extr x10, x11, x10, #30\n   add w12, w14, w10\n"
+"ldrsw x9, [x0, #12]\n   sub x9, x9, x4\n"          /* box.y1 - oy */
+"mul x10, x9, x2\n   smulh x11, x9, x2\n   adds x10, x10, x7\n   adc x11, x11, xzr\n"
+"extr x10, x11, x10, #30\n   add w13, w15, w10\n"
+"stp w12, w13, [x8, #8]\n"
+"ldrsw x9, [x0, #16]\n"                             /* box.rx */
+"mul x10, x9, x1\n   smulh x11, x9, x1\n   adds x10, x10, x7\n   adc x11, x11, xzr\n"
+"extr x12, x11, x10, #30\n"
+"ldrsw x9, [x0, #20]\n"                             /* box.ry */
+"mul x10, x9, x2\n   smulh x11, x9, x2\n   adds x10, x10, x7\n   adc x11, x11, xzr\n"
+"extr x13, x11, x10, #30\n"
+"stp w12, w13, [x8, #16]\n   ret\n"
+END(ui_box_transform)
+
+/* ========================================================================= */
+/*  GROUP 4: ui_graph_*, ui_strips_*, ui_columns_* (7 functions)             */
+/* ========================================================================= */
+
+/* ---- 20. ui_graph_wire_key(x0=g, x1=event) -> w0 ---- */
+FUNC(ui_graph_wire_key)
+"ldr w2, [x1, #8]\n"                                /* ev->a */
+"ldr w3, [x0, #264]\n   cbz w3, 10f\n"              /* if (g->naming) */
+"cmp w2, #1\n   b.ne 1f\n"                          /* UI_KEY_ESCAPE */
+"str wzr, [x0, #264]\n   mov w0, #3\n   ret\n"
+"1: cmp w2, #28\n   b.eq 2f\n   cmp w2, #96\n   b.ne 3f\n" /* ENTER / ENTER_PAD */
+"2: str wzr, [x0, #264]\n   ldr w4, [x0, #268]\n"
+"mov w0, #3\n   mov w5, #515\n   cmp w4, #0\n   csel w0, w5, w0, ne\n   ret\n"
+"3: cmp w2, #14\n   b.ne 4f\n"                      /* BACKSPACE */
+"ldr w4, [x0, #268]\n   add x5, x0, #288\n"
+"31: cmp w4, #0\n   b.le 32f\n   sub w6, w4, #1\n   ldrb w7, [x5, x6]\n"
+"and w7, w7, #0xc0\n   cmp w7, #0x80\n   b.ne 32f\n   mov w4, w6\n   b 31b\n"
+"32: cmp w4, #0\n   cset w6, gt\n   sub w4, w4, w6\n"
+"str w4, [x0, #268]\n   strb wzr, [x5, x4]\n   mov w0, #3\n   ret\n"
+"4: ldr w4, [x1, #12]\n"                            /* ev->b */
+"cmp w4, #0x20\n   b.lt 9f\n   cmp w4, #0x7f\n   b.eq 9f\n"
+"mov w5, #0x110000\n   cmp w4, w5\n   b.ge 9f\n"
+"ldr w5, [x1, #4]\n   tst w5, #12\n   b.ne 9f\n"    /* CTRL|ALT */
+/* UTF-8 encode w4 -> up to 4 bytes in g->naming_text[len..] if len+size < 64 */
+"ldr w5, [x0, #268]\n   add x6, x0, #288\n   add x6, x6, w5, sxtw\n"
+"cmp w4, #0x80\n   b.hs 41f\n"
+"add w7, w5, #1\n   cmp w7, #64\n   b.ge 9f\n"
+"strb w4, [x6]\n   strb wzr, [x6, #1]\n   str w7, [x0, #268]\n   b 9f\n"
+"41: cmp w4, #0x800\n   b.hs 42f\n"
+"add w7, w5, #2\n   cmp w7, #64\n   b.ge 9f\n"
+"lsr w8, w4, #6\n   orr w8, w8, #0xc0\n   strb w8, [x6]\n"
+"and w8, w4, #0x3f\n   orr w8, w8, #0x80\n   strb w8, [x6, #1]\n"
+"strb wzr, [x6, #2]\n   str w7, [x0, #268]\n   b 9f\n"
+"42: cmp w4, #0x10000\n   b.hs 43f\n"
+"add w7, w5, #3\n   cmp w7, #64\n   b.ge 9f\n"
+"lsr w8, w4, #12\n   orr w8, w8, #0xe0\n   strb w8, [x6]\n"
+"lsr w8, w4, #6\n   and w8, w8, #0x3f\n   orr w8, w8, #0x80\n   strb w8, [x6, #1]\n"
+"and w8, w4, #0x3f\n   orr w8, w8, #0x80\n   strb w8, [x6, #2]\n"
+"strb wzr, [x6, #3]\n   str w7, [x0, #268]\n   b 9f\n"
+"43: add w7, w5, #4\n   cmp w7, #64\n   b.ge 9f\n"
+"lsr w8, w4, #18\n   orr w8, w8, #0xf0\n   strb w8, [x6]\n"
+"lsr w8, w4, #12\n   and w8, w8, #0x3f\n   orr w8, w8, #0x80\n   strb w8, [x6, #1]\n"
+"lsr w8, w4, #6\n   and w8, w8, #0x3f\n   orr w8, w8, #0x80\n   strb w8, [x6, #2]\n"
+"and w8, w4, #0x3f\n   orr w8, w8, #0x80\n   strb w8, [x6, #3]\n"
+"strb wzr, [x6, #4]\n   str w7, [x0, #268]\n"
+"9: mov w0, #3\n   ret\n"
+
+/* Not naming: fast single-range check for arrows (103, 105, 106, 108) */
+"10: sub w3, w2, #103\n   cmp w3, #5\n   b.hi 20f\n"
+"cmp w2, #106\n   cset w3, eq\n   cmp w2, #105\n   cset w4, eq\n   sub w3, w3, w4\n"
+"cmp w2, #108\n   cset w4, eq\n   cmp w2, #103\n   cset w5, eq\n   sub w4, w4, w5\n"
+"orr w5, w3, w4\n   cbz w5, 20f\n"
+"stp x29, x30, [sp, #-32]!\n   mov x29, sp\n   str x19, [sp, #16]\n   mov x19, x0\n"
+"mov w1, w3\n   mov w2, w4\n   bl " SYM(ui_graph_toward) "\n"
+"cmp w0, #0\n   b.lt 11f\n"
+"str w0, [x19, #108]\n   mov w1, #-1\n   str w1, [x19, #256]\n   mov w0, #7\n   b 12f\n"
+"11: mov w0, #1\n"
+"12: ldr x19, [sp, #16]\n   ldp x29, x30, [sp], #32\n   ret\n"
+
+"20: ldr w3, [x0, #108]\n   cmp w3, #0\n   b.lt 90f\n" /* k = g->chosen */
+"ldr w4, [x0, #16]\n   cmp w3, w4\n   b.ge 90f\n"      /* k >= g->nodes */
+"cmp w2, #28\n   b.eq 21f\n   cmp w2, #96\n   b.ne 30f\n" /* ENTER */
+"21: ldr w5, [x0, #260]\n   cbz w5, 22f\n"             /* key_wire */
+"mov w6, #3\n   ldr w7, [x0, #192]\n   cmp w3, w7\n   b.eq 23f\n"
+"ldr x8, [x0]\n   mov w9, #72\n   umull x10, w3, w9\n   add x8, x8, x10\n"
+"ldrb w11, [x8, #48]\n   cbz w11, 23f\n"               /* node[k].ins */
+"ldr w12, [x0, #196]\n   stp w7, w12, [x0, #228]\n"    /* wired_from, wired_out */
+"stp w3, wzr, [x0, #236]\n   orr w6, w6, #64\n"        /* wired_to, wired_in, WIRED */
+"23: mov w7, #-1\n   str w7, [x0, #192]\n   str wzr, [x0, #260]\n   mov w0, w6\n   ret\n"
+"22: ldr x8, [x0]\n   mov w9, #72\n   umull x10, w3, w9\n   add x8, x8, x10\n"
+"ldrb w11, [x8, #49]\n   cbz w11, 91f\n"               /* !node[k].outs -> TAKEN */
+"stp w3, wzr, [x0, #192]\n   mov w7, #-1\n   str w7, [x0, #200]\n"
+"mov w7, #1\n   str w7, [x0, #260]\n   mov w0, #3\n   ret\n"
+
+"30: cmp w2, #1\n   b.ne 35f\n   ldr w5, [x0, #260]\n   cbz w5, 35f\n" /* ESC && key_wire */
+"mov w6, #-1\n   str w6, [x0, #192]\n   str wzr, [x0, #260]\n   mov w0, #3\n   ret\n"
+
+"35: cmp w2, #15\n   b.ne 40f\n"                       /* TAB */
+"ldr w4, [x1, #4]\n   tst w4, #2\n   mov w5, #1\n   cneg w5, w5, ne\n" /* step = SHIFT ? -1 : 1 */
+"ldr w6, [x0, #20]\n   ldr x7, [x0, #8]\n   ldr w8, [x0, #256]\n" /* edges, edge[], edge_chosen */
+"mov w9, #0\n   mov w10, #-1\n   mov w11, #0\n"        /* count=0, at=-1, e=0 */
+"cmp w6, #0\n   b.le 91f\n"
+"mov x12, x7\n"
+"36: ldrh w13, [x12]\n   ldrh w14, [x12, #2]\n"
+"cmp w13, w3\n   b.eq 37f\n   cmp w14, w3\n   b.ne 38f\n"
+"37: cmp w11, w8\n   csel w10, w9, w10, eq\n   add w9, w9, #1\n"
+"38: add x12, x12, #14\n   add w11, w11, #1\n   cmp w11, w6\n   b.lt 36b\n"
+"cbz w9, 91f\n"
+"cmp w10, #0\n   b.ge 39f\n"
+"sub w13, w9, #1\n   cmp w5, #0\n   csel w10, wzr, w13, gt\n   b 34f\n"
+"39: add w10, w10, w5\n   cmp w10, #0\n   sub w13, w9, #1\n   csel w10, w13, w10, lt\n"
+"cmp w10, w9\n   csel w10, wzr, w10, ge\n"
+"34: mov w11, #0\n   mov w15, #0\n   mov x12, x7\n"
+"33: ldrh w13, [x12]\n   ldrh w14, [x12, #2]\n"
+"cmp w13, w3\n   b.eq 331f\n   cmp w14, w3\n   b.ne 332f\n"
+"331: cmp w15, w10\n   b.ne 333f\n   str w11, [x0, #256]\n"
+"333: add w15, w15, #1\n"
+"332: add x12, x12, #14\n   add w11, w11, #1\n   cmp w11, w6\n   b.lt 33b\n"
+"mov w0, #3\n   ret\n"
+
+"40: ldr w4, [x1, #12]\n   ldr w5, [x0, #256]\n   ldr w6, [x0, #20]\n" /* b, edge_chosen, edges */
+"cmp w5, #0\n   b.lt 50f\n   cmp w5, w6\n   b.ge 50f\n"
+"orr w7, w4, #0x20\n   cmp w7, #109\n   b.ne 45f\n"    /* 'm' or 'M' */
+"str w5, [x0, #220]\n   mov w0, #1027\n   ret\n"       /* TAKEN|DRAW|MUTED */
+"45: cmp w2, #111\n   b.eq 46f\n   cmp w2, #14\n   b.ne 47f\n" /* DEL/BS */
+"46: str w5, [x0, #244]\n   mov w7, #-1\n   str w7, [x0, #256]\n   mov w0, #131\n   ret\n"
+"47: cmp w2, #104\n   b.eq 48f\n   cmp w2, #109\n   b.eq 48f\n"
+"cmp w4, #93\n   b.eq 48f\n   cmp w4, #91\n   b.ne 50f\n"
+"48: ldr x7, [x0, #8]\n   mov w8, #14\n   umull x9, w5, w8\n   add x7, x7, x9\n"
+"ldrb w10, [x7, #7]\n   cbz w10, 50f\n"                /* edge.knob */
+"stp x29, x30, [sp, #-48]!\n   mov x29, sp\n"
+"stp x19, x20, [sp, #16]\n   stp x21, x22, [sp, #32]\n"
+"mov x19, x0\n   mov w20, w5\n   ldrh w21, [x7, #10]\n"
+"cmp w2, #104\n   cset w22, eq\n   cmp w4, #93\n   cset w8, eq\n   orr w22, w22, w8\n" /* up */
+"bl " SYM(ui_graph_most_level) "\n"
+"mov w8, #20\n   sdiv w8, w0, w8\n"
+"cmp w22, #0\n   cneg w8, w8, eq\n   add w2, w21, w8\n"
+"mov x0, x19\n   mov w1, w20\n   bl " SYM(ui_graph_turn) "\n"
+"orr w0, w0, #1\n"
+"ldp x21, x22, [sp, #32]\n   ldp x19, x20, [sp, #16]\n   ldp x29, x30, [sp], #48\n   ret\n"
+
+"50: cmp w2, #60\n   b.ne 90f\n"                       /* UI_GRAPH_KEY_F2 */
+"ldr x8, [x0]\n   mov w9, #72\n   umull x10, w3, w9\n   add x8, x8, x10\n"
+"ldr w11, [x8, #16]\n   tst w11, #32\n   b.eq 90f\n"   /* UI_GRAPH_NAMABLE */
+"stp x29, x30, [sp, #-16]!\n   mov x29, sp\n"
+"mov w1, w3\n   bl " SYM(ui_graph_name_begin) "\n"
+"mov w0, #3\n   ldp x29, x30, [sp], #16\n   ret\n"
+"90: mov w0, #0\n   ret\n"
+"91: mov w0, #1\n   ret\n"
+END(ui_graph_wire_key)
+
+/* ---- 21. ui_graph_key(x0=ui, x1=g, x2=event) -> w0 ---- */
+FUNC(ui_graph_key)
+"ldr w3, [x2]\n   cmp w3, #1\n   b.ne 9f\n"            /* WINDOW_EVENT_KEY */
+"ldr w4, [x2, #4]\n   and w4, w4, #1\n"                /* down */
+"ldr w5, [x2, #8]\n"                                   /* ev->a */
+"cmp w5, #57\n   b.ne 1f\n   ldr w6, [x1, #264]\n   cbnz w6, 1f\n" /* SPACE && !naming */
+"ldr w7, [x1, #72]\n"                                  /* g->keys */
+"cmp w4, #0\n   ccmp w7, #0, #4, ne\n   cset w8, ne\n   str w8, [x1, #172]\n" /* space */
+"ldr w9, [x1, #128]\n   cmp w4, #0\n   ccmp w9, #3, #0, eq\n   csel w9, wzr, w9, eq\n   str w9, [x1, #128]\n"
+"cmp w7, #0\n   cset w0, ne\n   ret\n"
+"1: cbz w4, 9f\n   ldr w6, [x1, #72]\n   cbz w6, 9f\n" /* !down || !keys */
+"stp x29, x30, [sp, #-48]!\n   mov x29, sp\n   stp x19, x20, [sp, #16]\n   str x21, [sp, #32]\n"
+"mov x19, x0\n   mov x20, x1\n   mov x21, x2\n"
+"ldr w7, [x20, #48]\n   tst w7, #16\n   b.eq 2f\n"     /* UI_GRAPH_WIRING */
+"mov x0, x20\n   mov x1, x21\n   bl " SYM(ui_graph_wire_key) "\n"
+"cbnz w0, 8f\n"
+"2: ldr w5, [x21, #8]\n   ldr w6, [x21, #12]\n"        /* a, b */
+"cmp w5, #102\n   b.eq 3f\n   orr w7, w6, #0x20\n   cmp w7, #102\n   b.ne 4f\n" /* HOME / f / F */
+"3: mov x0, x19\n   mov x1, x20\n   bl " SYM(ui_graph_home) "\n"
+"mov w0, #35\n   b 8f\n"                               /* TAKEN|DRAW|VIEW */
+"4: cmp w6, #43\n   b.eq 5f\n   cmp w6, #61\n   b.eq 5f\n" /* +, = */
+"cmp w6, #45\n   b.eq 6f\n   cmp w6, #95\n   b.eq 6f\n"    /* -, _ */
+"mov w0, #0\n   b 8f\n"
+"5: ldr x7, [x20, #80]\n   add x7, x7, x7, lsl #2\n"   /* zoom * 5 */
+"add x8, x7, #3\n   cmp x7, #0\n   csel x7, x8, x7, lt\n   asr x1, x7, #2\n   add x1, x1, #1\n   b 7f\n"
+"6: ldr x7, [x20, #80]\n   lsl x7, x7, #2\n   mov x8, #5\n   sdiv x1, x7, x8\n"
+"7: ldp w2, w3, [x20, #24]\n   ldp w4, w5, [x20, #32]\n" /* x, y, w, h */
+"add w4, w4, w4, lsr #31\n   add w2, w2, w4, asr #1\n" /* mx = x + w/2 */
+"add w5, w5, w5, lsr #31\n   add w3, w3, w5, asr #1\n" /* my = y + h/2 */
+"mov x0, x20\n   bl " SYM(ui_graph_zoom_at) "\n"
+"mov w1, #35\n   mov w2, #1\n   cmp w0, #0\n   csel w0, w1, w2, ne\n"
+"8: ldr x21, [sp, #32]\n   ldp x19, x20, [sp, #16]\n   ldp x29, x30, [sp], #48\n   ret\n"
+"9: mov w0, #0\n   ret\n"
+END(ui_graph_key)
+
+/* ---- 22. ui_graph_port_at(x0=ui, x1=g, w2=px, w3=py, x4=out, x5=port) -> w0 ---- */
+FUNC(ui_graph_port_at)
+"stp x29, x30, [sp, #-96]!\n   mov x29, sp\n"
+"stp x19, x20, [sp, #16]\n   stp x21, x22, [sp, #32]\n"
+"stp x23, x24, [sp, #48]\n   stp x25, x26, [sp, #64]\n   stp x27, x28, [sp, #80]\n"
+"sub sp, sp, #16\n"
+"mov x19, x1\n   mov x20, x4\n   mov x21, x5\n"
+/* reach = (i64)(((ui->scale * 4) / 100) << 8) * 3 */
+"ldr w6, [x0, #32]\n   lsl w6, w6, #2\n"
+"mov w7, #0x851f\n   movk w7, #0x51eb, lsl #16\n"
+"smull x8, w6, w7\n   asr x8, x8, #37\n   add w8, w8, w6, lsr #31\n"
+"lsl w8, w8, #8\n   sxtw x22, w8\n   add x22, x22, x22, lsl #1\n" /* reach */
+"sxtw x23, w2\n   lsl x23, x23, #8\n   add x23, x23, #128\n"      /* qx */
+"sxtw x24, w3\n   lsl x24, x24, #8\n   add x24, x24, #128\n"      /* qy */
+"ldr w25, [x19, #16]\n   sub w25, w25, #1\n"                      /* k = nodes - 1 */
+"cmp w25, #0\n   b.lt 8f\n"
+"ldr x8, [x19]\n   mov w9, #72\n   umull x10, w25, w9\n   add x28, x8, x10\n" /* x28 = &node[k] */
+"1: mov w26, #1\n"                                                /* side = 1 */
+"2: add x8, x28, #48\n   ldrb w9, [x8, x26]\n   cbz w9, 4f\n"
+"mov w27, #0\n   str w9, [sp, #12]\n"                             /* p = 0 */
+"3: mov x0, x19\n   mov w1, w25\n   mov w2, w26\n   mov w3, w27\n"
+"mov x4, sp\n   add x5, sp, #8\n   bl " SYM(ui_graph_port) "\n"
+"ldp x8, x9, [sp]\n"
+"subs x8, x8, x23\n   cneg x8, x8, mi\n   cmp x8, x22\n   b.gt 31f\n"
+"subs x9, x9, x24\n   cneg x9, x9, mi\n   cmp x9, x22\n   b.gt 31f\n"
+"str w26, [x20]\n   str w27, [x21]\n   mov w0, w25\n   b 9f\n"
+"31: add w27, w27, #1\n   ldr w9, [sp, #12]\n   cmp w27, w9\n   b.lt 3b\n"
+"4: subs w26, w26, #1\n   b.ge 2b\n"
+"sub x28, x28, #72\n   subs w25, w25, #1\n   b.ge 1b\n"
+"8: mov w0, #-1\n"
+"9: add sp, sp, #16\n   ldp x27, x28, [sp, #80]\n   ldp x25, x26, [sp, #64]\n"
+"ldp x23, x24, [sp, #48]\n   ldp x21, x22, [sp, #32]\n   ldp x19, x20, [sp, #16]\n"
+"ldp x29, x30, [sp], #96\n   ret\n"
+END(ui_graph_port_at)
+
+/* ---- 23. ui_graph_rect(x8=out, w0=x0, w1=y0, w2=x1, w3=y1, w4=radius) ---- */
+FUNC(ui_graph_rect)
+"lsl w0, w0, #8\n   lsl w1, w1, #8\n   lsl w2, w2, #8\n   lsl w3, w3, #8\n   lsl w4, w4, #8\n"
+"stp w0, w1, [x8]\n   stp w2, w3, [x8, #8]\n   stp w4, w4, [x8, #16]\n   ret\n"
+END(ui_graph_rect)
+
+/* ---- 24. ui_strips_begin(x0=s) ---- */
+FUNC(ui_strips_begin)
+"movz w1, #0xc000\n   movk w1, #2, lsl #16\n   add x1, x0, x1\n" /* 0x2c000 = 180224 */
+"ldr w2, [x1, #36]\n   cbnz w2, 2f\n"               /* s->ready at 180260 */
+/* zero 816 bytes at s + 179408 (= 0x2bcd0 = 0x2c000 - 816) */
+"sub x3, x1, #816\n   mov w4, #816\n"
+"1: stp xzr, xzr, [x3], #16\n   subs w4, w4, #16\n   b.ne 1b\n"
+"mov w2, #13600\n   add x5, x0, x2\n"
+"mov w6, #-1\n   stp w6, wzr, [x5, #8]\n"           /* changed=-1, focus=0 */
+"mov w6, #1\n   str w6, [x1, #36]\n"                /* ready=1 */
+"2: mov w2, #13600\n   add x5, x0, x2\n"
+"ldr w3, [x5]\n"                                    /* count */
+"cmp w3, #0\n   b.le 4f\n"
+"mov w4, #200\n   umull x4, w3, w4\n"               /* bytes = count * 200 */
+"mov x6, x0\n   mov w7, #6800\n   add x7, x0, x7\n" /* src=item, dst=before */
+"3: ldp q0, q1, [x6], #32\n   ldp q2, q3, [x6], #32\n"
+"stp q0, q1, [x7], #32\n   stp q2, q3, [x7], #32\n"
+"subs x4, x4, #64\n   b.hs 3b\n"
+"adds x4, x4, #64\n   b.eq 4f\n"
+"31: ldr x8, [x6], #8\n   str x8, [x7], #8\n   subs x4, x4, #8\n   b.ne 31b\n"
+"4: stp wzr, w3, [x5]\n"                            /* count=0, before_count=old_count */
+"mov w6, #1\n   str w6, [x1, #32]\n   ret\n"        /* listing=1 at 180256 */
+END(ui_strips_begin)
+
+/* ---- 25. ui_strip_part(x8=out, x0=s, w1=k, w2=part) ---- */
+FUNC(ui_strip_part)
+"stp x29, x30, [sp, #-48]!\n   mov x29, sp\n"
+"stp x19, x20, [sp, #16]\n   stp x21, x22, [sp, #32]\n"
+"mov x19, x8\n   mov x20, x0\n   mov w21, w1\n   mov w22, w2\n"
+"mov w3, #0x5980\n   movk w3, #2, lsl #16\n"        /* 153984 = 0x25980 */
+"add x0, x20, x3\n   bl " SYM(ui_tree_ready) "\n"
+"mov w3, #0x5980\n   movk w3, #2, lsl #16\n   add x4, x20, x3\n"
+"ldr x5, [x4]\n"                                    /* nodes = tree.node */
+"mov w6, #24784\n   ldr w7, [x4, x6]\n"             /* tree.count */
+"sub w7, w7, #8\n   mov w8, #192\n   smull x9, w7, w8\n"
+"add x9, x5, x9\n"                                  /* last = &nodes[count - 8] */
+"smull x10, w22, w8\n   add x10, x9, x10\n"         /* src = &last[part] */
+"mov x11, x19\n"
+"ldp q0, q1, [x10]\n   ldp q2, q3, [x10, #32]\n   ldp q4, q5, [x10, #64]\n"
+"stp q0, q1, [x11]\n   stp q2, q3, [x11, #32]\n   stp q4, q5, [x11, #64]\n"
+"ldp q0, q1, [x10, #96]\n   ldp q2, q3, [x10, #128]\n   ldp q4, q5, [x10, #160]\n"
+"stp q0, q1, [x11, #96]\n   stp q2, q3, [x11, #128]\n   stp q4, q5, [x11, #160]\n"
+"add w13, w21, #1\n   smull x13, w13, w8\n   add x13, x5, x13\n"
+"ldr w14, [x13, #168]\n   ldr w15, [x9, #168]\n   ldr w16, [x19, #168]\n"
+"sub w14, w14, w15\n   add w16, w16, w14\n   str w16, [x19, #168]\n"
+"ldp x21, x22, [sp, #32]\n   ldp x19, x20, [sp, #16]\n   ldp x29, x30, [sp], #48\n   ret\n"
+END(ui_strip_part)
+
+/* ---- 26. ui_columns_line(x0=f, x1=key, x2=at) -> x0 ---- */
+FUNC(ui_columns_line)
+"mov x3, #0\n"
+"1: ldrb w4, [x1, x3]\n   cbz w4, 2f\n   add x3, x3, #1\n   b 1b\n"
+"2: ldp x4, x5, [x0]\n   cbz x4, 9f\n   mov x6, #0\n"
+"movi v2.16b, #10\n"
+"3: cmp x6, x5\n   b.hs 9f\n   mov x7, x6\n"
+/* NEON 16-byte newline scan while x7 + 16 <= x5 */
+"40: add x15, x7, #16\n   cmp x15, x5\n   b.hi 4f\n"
+"ldr q0, [x4, x7]\n   cmeq v0.16b, v0.16b, v2.16b\n"
+"shrn v0.8b, v0.8h, #4\n   fmov x15, d0\n   cbnz x15, 41f\n"
+"add x7, x7, #16\n   b 40b\n"
+"41: rbit x15, x15\n   clz x15, x15\n   add x7, x7, x15, lsr #2\n   b 5f\n"
+"4: cmp x7, x5\n   b.hs 5f\n   ldrb w8, [x4, x7]\n   cmp w8, #10\n   b.eq 5f\n"
+"add x7, x7, #1\n   b 4b\n"
+"5: sub x9, x7, x6\n   cmp x9, x3\n   b.ls 7f\n"
+"add x10, x6, x3\n   ldrb w8, [x4, x10]\n   cmp w8, #9\n   b.ne 7f\n"
+"mov x11, #0\n   add x12, x4, x6\n"
+"60: add x15, x11, #8\n   cmp x15, x3\n   b.hi 6f\n"
+"ldr x13, [x12, x11]\n   ldr x14, [x1, x11]\n   cmp x13, x14\n   b.ne 7f\n"
+"add x11, x11, #8\n   b 60b\n"
+"6: cmp x11, x3\n   b.hs 8f\n"
+"ldrb w13, [x12, x11]\n   ldrb w14, [x1, x11]\n   cmp w13, w14\n   b.ne 7f\n"
+"add x11, x11, #1\n   b 6b\n"
+"7: add x6, x7, #1\n   b 3b\n"
+"8: str x6, [x2]\n   mov x0, x9\n   ret\n"
+"9: mov x0, #0\n   ret\n"
+END(ui_columns_line)
+
+);
+#elif X64
+#if COFF
+__asm__(
+TEXT INTEL
+
+/* ---- 1. ui_select_drag_to(rcx=ui, rdx=s, r8=at, r9d=reveal) ---- */
+FUNC(ui_select_drag_to)
+"push rbx\n   push rsi\n   push rdi\n   push r12\n   sub rsp, 104\n"
+"mov rbx, rcx\n   mov rsi, rdx\n   mov rdi, r8\n   mov r12d, r9d\n"
+"mov qword ptr [rsp+64], r8\n   mov qword ptr [rsp+72], r8\n"
+"mov rax, qword ptr [rsi]\n   mov rcx, qword ptr [rsi+8]\n   mov edx, dword ptr [rsi+48]\n"
+"lea r9, [rsp+64]\n   lea r10, [rsp+72]\n   mov qword ptr [rsp+32], r10\n"
+"call qword ptr [rax+16]\n"
+"mov ecx, dword ptr [rsi+48]\n   mov rdx, qword ptr [rsi+176]\n   mov r8, qword ptr [rsi+184]\n"
+"mov r9, qword ptr [rsp+64]\n   mov rax, qword ptr [rsp+72]\n   mov qword ptr [rsp+32], rax\n"
+"mov qword ptr [rsp+40], rdi\n   lea rax, [rsp+80]\n   mov qword ptr [rsp+48], rax\n"
+"lea rax, [rsp+88]\n   mov qword ptr [rsp+56], rax\n"
+"call " SYM(ui_select_extend) "\n"
+"mov rax, qword ptr [rsi]\n   mov rcx, qword ptr [rsi+8]\n"
+"mov rdx, qword ptr [rsp+80]\n   mov r8, qword ptr [rsp+88]\n"
+"call qword ptr [rax+48]\n"
+"mov rax, qword ptr [rsi]\n   mov rcx, rbx\n   mov rdx, qword ptr [rsi+8]\n   mov r8d, r12d\n"
+"mov rax, qword ptr [rax+96]\n"
+"add rsp, 104\n   pop r12\n   pop rdi\n   pop rsi\n   pop rbx\n   jmp rax\n"
+END(ui_select_drag_to)
+
+/* ---- 2. ui_select_shift(rcx=ui, rdx=s, r8=at) ---- */
+FUNC(ui_select_shift)
+"push rbx\n   push rsi\n   sub rsp, 56\n"
+"mov rbx, rdx\n   mov rsi, r8\n"
+"mov rax, qword ptr [rbx]\n   mov rcx, qword ptr [rbx+8]\n"
+"lea rdx, [rsp+32]\n   lea r8, [rsp+40]\n   call qword ptr [rax+32]\n"
+"mov rax, qword ptr [rbx]\n   mov rcx, qword ptr [rbx+8]\n"
+"mov rdx, qword ptr [rsp+32]\n   mov r8, rsi\n   mov rax, qword ptr [rax+48]\n"
+"add rsp, 56\n   pop rsi\n   pop rbx\n   jmp rax\n"
+END(ui_select_shift)
+
+/* ---- 3. ui_select_start(rcx=s, rdx=at, r8d=clicks, r9d=set) ---- */
+FUNC(ui_select_start)
+"push rbx\n   push rsi\n   push rdi\n   push r12\n   push r13\n   sub rsp, 64\n"
+"mov rbx, rcx\n   mov rsi, rdx\n   mov edi, r8d\n   mov r12d, r9d\n"
+"mov qword ptr [rsp+48], rdx\n   mov qword ptr [rsp+56], rdx\n"
+"mov ecx, edi\n   call " SYM(ui_select_kind) "\n   mov r13d, eax\n"
+"mov rax, qword ptr [rbx]\n   mov rcx, qword ptr [rbx+8]\n   mov edx, r13d\n"
+"mov r8, rsi\n   lea r9, [rsp+48]\n   lea r10, [rsp+56]\n   mov qword ptr [rsp+32], r10\n"
+"call qword ptr [rax+16]\n"
+"test r12d, r12d\n   jz 1f\n"
+"mov rax, qword ptr [rbx]\n   mov rcx, qword ptr [rbx+8]\n"
+"mov rdx, qword ptr [rsp+48]\n   mov r8, qword ptr [rsp+56]\n   call qword ptr [rax+40]\n"
+"1: mov dword ptr [rbx+76], edi\n   mov dword ptr [rbx+48], r13d\n"
+"mov rax, qword ptr [rsp+48]\n   mov rdx, qword ptr [rsp+56]\n"
+"mov qword ptr [rbx+176], rax\n   mov qword ptr [rbx+184], rdx\n"
+"add rsp, 64\n   pop r13\n   pop r12\n   pop rdi\n   pop rsi\n   pop rbx\n   ret\n"
+END(ui_select_start)
+
+/* ---- 4. ui_select_track(rcx=ui, rdx=s, r8d=px, r9d=py, [rsp+40]=ex, [rsp+48]=ey, [rsp+56]=inset, [rsp+64]=clamp) ---- */
+FUNC(ui_select_track)
+"push rbx\n   push rsi\n   push rdi\n   push r12\n   push r13\n   push r14\n   push r15\n   sub rsp, 64\n"
+"mov rbx, rcx\n   mov rsi, rdx\n   mov edi, r8d\n   mov r12d, r9d\n"
+"mov r13d, dword ptr [rsp+160]\n   mov r14d, dword ptr [rsp+168]\n"
+"mov r15d, dword ptr [rsp+176]\n"
+"mov rax, qword ptr [rsi]\n   mov rcx, qword ptr [rsi+8]\n   lea rdx, [rsp+32]\n   call qword ptr [rax]\n"
+"mov dword ptr [rsi+52], r13d\n   mov dword ptr [rsi+56], r14d\n"
+"mov eax, dword ptr [rsp+32]\n   mov ecx, dword ptr [rsp+36]\n"
+"mov edx, dword ptr [rsp+40]\n   mov r8d, dword ptr [rsp+44]\n"
+"cmp dword ptr [rsp+52], 0\n"
+"mov r9d, ecx\n   cmovne r9d, eax\n"
+"mov r10d, r8d\n   cmovne r10d, edx\n"
+"mov r11d, r12d\n   cmovne r11d, edi\n"
+"add r9d, r15d\n   sub r10d, r15d\n"
+"mov edi, r11d\n   sub edi, r9d\n"
+"mov r12d, r11d\n   sub r12d, r10d\n   inc r12d\n"
+"xor r15d, r15d\n   cmp r11d, r10d\n   cmovl r12d, r15d\n"
+"cmp r11d, r9d\n   cmovge edi, r12d\n"
+"mov dword ptr [rsi+200], edi\n"
+"cmp dword ptr [rsp+184], 0\n   je 1f\n"
+"lea r9d, [rdx-1]\n   cmp r13d, edx\n   cmovge r13d, r9d\n   cmp r13d, eax\n   cmovl r13d, eax\n"
+"1: lea r9d, [r8-1]\n   cmp r14d, r8d\n   cmovge r14d, r9d\n   cmp r14d, ecx\n   cmovl r14d, ecx\n"
+"mov rax, qword ptr [rsi]\n   mov rcx, rbx\n   mov rdx, qword ptr [rsi+8]\n"
+"mov r8d, r13d\n   mov r9d, r14d\n   mov rax, qword ptr [rax+8]\n"
+"add rsp, 64\n   pop r15\n   pop r14\n   pop r13\n   pop r12\n   pop rdi\n   pop rsi\n   pop rbx\n   jmp rax\n"
+END(ui_select_track)
+
+/* ---- 5. ui_select_lines_moved(rcx=s, edx=up) -> rax ---- */
+FUNC(ui_select_lines_moved)
+"push rbx\n   push rsi\n   sub rsp, 72\n"
+"mov rbx, rcx\n   movsxd rsi, edx\n   movsxd rax, dword ptr [rbx+72]\n   add rsi, rax\n"
+"mov rax, qword ptr [rbx]\n   mov rcx, qword ptr [rbx+8]\n   lea rdx, [rsp+32]\n   call qword ptr [rax]\n"
+"movsxd rcx, dword ptr [rsp+48]\n   test rcx, rcx\n   jle 1f\n"
+"mov rax, rsi\n   cqo\n   idiv rcx\n   mov dword ptr [rbx+72], edx\n"
+"add rsp, 72\n   pop rsi\n   pop rbx\n   ret\n"
+"1: mov dword ptr [rbx+72], 0\n   xor eax, eax\n"
+"add rsp, 72\n   pop rsi\n   pop rbx\n   ret\n"
+END(ui_select_lines_moved)
+
+/* ---- 6. ui_select_bar_item(rcx=s, edx=x, r8d=y) -> eax ---- */
+FUNC(ui_select_bar_item)
+"cmp dword ptr [rcx+44], 0\n   je 9f\n"
+"sub edx, dword ptr [rcx+104]\n   js 9f\n   cmp edx, dword ptr [rcx+112]\n   jge 9f\n"
+"sub r8d, dword ptr [rcx+108]\n   js 9f\n   cmp r8d, dword ptr [rcx+116]\n   jge 9f\n"
+"mov r9d, dword ptr [rcx+120]\n   test r9d, r9d\n   jle 9f\n"
+"xor eax, eax\n"
+"1: cmp edx, dword ptr [rcx+rax*4+140]\n   jl 2f\n"
+"inc eax\n   cmp eax, r9d\n   jl 1b\n"
+"9: mov eax, -1\n"
+"2: ret\n"
+END(ui_select_bar_item)
+
+/* ---- 7. ui_select_ordered(rcx=s, rdx=start, r8=finish) ---- */
+FUNC(ui_select_ordered)
+"push rbx\n   push rsi\n   sub rsp, 56\n"
+"mov rbx, rdx\n   mov rsi, r8\n"
+"mov rax, qword ptr [rcx]\n   mov rcx, qword ptr [rcx+8]\n"
+"lea rdx, [rsp+32]\n   lea r8, [rsp+40]\n   call qword ptr [rax+32]\n"
+"mov rax, qword ptr [rsp+32]\n   mov rdx, qword ptr [rsp+40]\n"
+"mov rcx, rax\n   cmp rax, rdx\n   cmovae rcx, rdx\n   cmovb rax, rdx\n"
+"mov qword ptr [rbx], rcx\n   mov qword ptr [rsi], rax\n"
+"add rsp, 56\n   pop rsi\n   pop rbx\n   ret\n"
+END(ui_select_ordered)
+
+/* ---- 8. ui_select_handle_hit(rcx=ui, rdx=s, r8d=x, r9d=y) -> eax ---- */
+FUNC(ui_select_handle_hit)
+"cmp dword ptr [rdx+32], 0\n   jne 0f\n   xor eax, eax\n   ret\n"
+"0: push rbx\n   push rsi\n   push rdi\n   push r12\n   push r13\n   push r14\n   push r15\n   sub rsp, 128\n"
+"mov rbx, rcx\n   mov rsi, rdx\n   mov edi, r8d\n   mov r12d, r9d\n"
+"mov rax, qword ptr [rsi]\n   mov rcx, qword ptr [rsi+8]\n   call qword ptr [rax+64]\n"
+"test eax, eax\n   jz 8f\n"
+"imul eax, dword ptr [rbx+32], 6\n   mov edx, eax\n   movsxd rax, eax\n"
+"imul rax, rax, 0x51eb851f\n   sar rax, 37\n   sar edx, 31\n   sub eax, edx\n   mov r13d, eax\n"
+"imul eax, dword ptr [rbx+32], 48\n   mov edx, eax\n   movsxd rax, eax\n"
+"imul rax, rax, 0x51eb851f\n   sar rax, 37\n   sar edx, 31\n   sub eax, edx\n   mov dword ptr [rsp+116], eax\n"
+"mov rax, qword ptr [rsi]\n   mov rcx, qword ptr [rsi+8]\n   lea rdx, [rsp+64]\n   call qword ptr [rax]\n"
+"mov rax, qword ptr [rsi]\n   mov rcx, qword ptr [rsi+8]\n   lea rdx, [rsp+88]\n   lea r8, [rsp+96]\n   call qword ptr [rax+32]\n"
+"mov rax, qword ptr [rsp+88]\n   mov rdx, qword ptr [rsp+96]\n"
+"mov rcx, rax\n   cmp rax, rdx\n   cmovae rcx, rdx\n   cmovb rax, rdx\n"
+"mov qword ptr [rsp+88], rcx\n   mov qword ptr [rsp+96], rax\n"
+"xor r14d, r14d\n   xor r15, r15\n   mov dword ptr [rsp+120], 1\n"
+"1: mov eax, dword ptr [rsp+120]\n   mov r8, qword ptr [rsp+88]\n   cmp eax, 2\n   cmove r8, qword ptr [rsp+96]\n"
+"mov rax, qword ptr [rsi]\n   mov rcx, rbx\n   mov rdx, qword ptr [rsi+8]\n"
+"lea r9, [rsp+104]\n   lea r10, [rsp+108]\n   mov qword ptr [rsp+32], r10\n   call qword ptr [rax+24]\n"
+"test eax, eax\n   jnz 2f\n"
+"mov eax, dword ptr [rsp+104]\n   sub eax, r13d\n   mov dword ptr [rsp+32], eax\n"
+"mov eax, dword ptr [rsp+108]\n   add eax, dword ptr [rsp+80]\n   mov dword ptr [rsp+40], eax\n"
+"lea eax, [r13+r13]\n   mov dword ptr [rsp+48], eax\n   mov dword ptr [rsp+56], eax\n"
+"mov ecx, 1\n   mov edx, dword ptr [rsp+116]\n   mov r8d, edi\n   mov r9d, r12d\n"
+"call " SYM(ui_reach_hit) "\n"
+"test eax, eax\n   jz 2f\n"
+"mov eax, edi\n   sub eax, dword ptr [rsp+104]\n   movsxd rax, eax\n   imul rax, rax\n"
+"mov edx, dword ptr [rsp+108]\n   add edx, dword ptr [rsp+80]\n   add edx, r13d\n"
+"mov ecx, r12d\n   sub ecx, edx\n   movsxd rcx, ecx\n   imul rcx, rcx\n   add rax, rcx\n"
+"test r14d, r14d\n   jz 3f\n   cmp rax, r15\n   jge 2f\n"
+"3: mov r14d, dword ptr [rsp+120]\n   mov r15, rax\n"
+"2: inc dword ptr [rsp+120]\n   cmp dword ptr [rsp+120], 2\n   jle 1b\n"
+"mov eax, r14d\n   jmp 9f\n"
+"8: xor eax, eax\n"
+"9: add rsp, 128\n   pop r15\n   pop r14\n   pop r13\n   pop r12\n   pop rdi\n   pop rsi\n   pop rbx\n   ret\n"
+END(ui_select_handle_hit)
+
+/* ---- 9. ui_select_reach(rcx=ui, rdx=s, r8d=x, r9d=y) -> eax ---- */
+FUNC(ui_select_reach)
+"cmp dword ptr [rdx+44], 0\n   je 1f\n"
+"mov eax, r8d\n   sub eax, dword ptr [rdx+104]\n   js 1f\n   cmp eax, dword ptr [rdx+112]\n   jge 1f\n"
+"mov eax, r9d\n   sub eax, dword ptr [rdx+108]\n   js 1f\n   cmp eax, dword ptr [rdx+116]\n   jge 1f\n"
+"mov eax, 1\n   ret\n"
+"1: sub rsp, 40\n   call " SYM(ui_select_handle_hit) "\n"
+"test eax, eax\n   setne al\n   movzx eax, al\n   add rsp, 40\n   ret\n"
+END(ui_select_reach)
+
+/* ---- 10. ui_draw_list_open(rcx=base, rdx=bytes, r8=view) -> eax ---- */
+FUNC(ui_draw_list_open)
+"test rcx, rcx\n   jz 8f\n   cmp rdx, 64\n   jb 8f\n"
+"mov r9d, dword ptr [rcx+8]\n   test r9b, 1\n   jnz 7f\n"
+"cmp dword ptr [rcx], 0x4d574c53\n   jne 6f\n"
+"cmp dword ptr [rcx+4], 1\n   jne 6f\n"
+"test byte ptr [rcx+60], 1\n   jnz 6f\n"
+"push rbx\n   push rsi\n"
+"mov eax, dword ptr [rcx+12]\n   mov r10d, dword ptr [rcx+20]\n   mov r11d, dword ptr [rcx+16]\n"
+"sub rdx, 64\n   shr rdx, 1\n   and rdx, -16\n"
+"mov rbx, r10\n   shl rbx, 5\n"
+"cmp eax, 1\n   ja 5f\n   test r10d, r10d\n   jz 5f\n"
+"lea rsi, [rbx+16]\n   cmp rdx, rsi\n   jbe 5f\n"
+"cmp r11d, r10d\n   ja 5f\n"
+"mov esi, eax\n   imul rsi, rdx\n   add rsi, 64\n"
+"push rdi\n   lea rdi, [rsi+rbx]\n"
+"mov ebx, dword ptr [rcx+52]\n   cmp rbx, rdi\n   jne 4f\n"
+"sub rdx, rdi\n   add rdx, rsi\n"
+"mov ebx, dword ptr [rcx+56]\n   cmp rbx, rdx\n   ja 4f\n"
+"add rsi, rcx\n   mov qword ptr [r8], rsi\n"
+"add rdi, rcx\n   mov qword ptr [r8+8], rdi\n"
+"mov dword ptr [r8+16], r11d\n   mov dword ptr [r8+20], r10d\n"
+"mov edx, dword ptr [rcx+24]\n   mov dword ptr [r8+24], edx\n"
+"mov edx, dword ptr [rcx+28]\n   mov dword ptr [r8+28], edx\n"
+"mov dword ptr [r8+32], r9d\n   mov dword ptr [r8+36], eax\n"
+"mov edx, dword ptr [rcx+32]\n   mov qword ptr [r8+40], rdx\n"
+"mov edx, dword ptr [rcx+52]\n   mov qword ptr [r8+48], rdx\n"
+"mov qword ptr [r8+56], rbx\n"
+"movups xmm0, xmmword ptr [rcx+36]\n   movups xmmword ptr [r8+64], xmm0\n"
+"pop rdi\n   pop rsi\n   pop rbx\n   mov eax, 1\n   ret\n"
+"4: pop rdi\n"
+"5: pop rsi\n   pop rbx\n"
+"6: xor eax, eax\n   cmp dword ptr [rcx+8], r9d\n   sete al\n   neg eax\n   ret\n"
+"7: xor eax, eax\n   ret\n"
+"8: mov eax, -1\n   ret\n"
+END(ui_draw_list_open)
+
+/* ---- 11. ui_draw_list_still(rcx=base, rdx=view) -> eax ---- */
+FUNC(ui_draw_list_still)
+"mov eax, dword ptr [rcx+8]\n   cmp eax, dword ptr [rdx+32]\n   sete al\n   movzx eax, al\n   ret\n"
+END(ui_draw_list_still)
+
+/* ---- 12. ui_draw_list_init(rcx=list, rdx=memory, r8=bytes, r9d=room) -> eax ---- */
+FUNC(ui_draw_list_init)
+"mov dword ptr [rcx+32], 0\n"
+"test rdx, rdx\n   jz 9f\n   test r9d, r9d\n   jz 9f\n   cmp r8, 64\n   jb 9f\n"
+"lea rax, [r8-64]\n   shr rax, 1\n   and rax, -16\n"
+"mov r10d, r9d\n   shl r10, 5\n   add r10, 16\n   cmp rax, r10\n   jbe 9f\n"
+"pxor xmm0, xmm0\n   movups xmmword ptr [rdx], xmm0\n   movups xmmword ptr [rdx+16], xmm0\n"
+"movups xmmword ptr [rdx+32], xmm0\n   movups xmmword ptr [rdx+48], xmm0\n"
+"mov dword ptr [rdx], 0x4d574c53\n   mov dword ptr [rdx+4], 1\n"
+"mov dword ptr [rdx+12], 1\n   mov dword ptr [rdx+20], r9d\n"
+"mov qword ptr [rcx], rdx\n   mov qword ptr [rcx+8], r8\n   mov qword ptr [rcx+16], rax\n"
+"mov dword ptr [rcx+24], r9d\n   mov dword ptr [rcx+32], 1\n"
+"mov eax, 1\n   ret\n"
+"9: xor eax, eax\n   ret\n"
+END(ui_draw_list_init)
+
+/* ---- 13. ui_scene_begin(rcx=ui, rdx=list) -> eax ---- */
+FUNC(ui_scene_begin)
+"cmp dword ptr [rdx+32], 0\n   je 9f\n"
+"cmp qword ptr [rcx+640], 0\n   jne 9f\n"
+"mov r8, qword ptr [rdx]\n   mov eax, dword ptr [r8+12]\n   xor eax, 1\n   mov dword ptr [rdx+28], eax\n"
+"mov r9, qword ptr [rdx+16]\n   mov r10d, dword ptr [rdx+24]\n"
+"imul rax, r9\n   add rax, 64\n"
+"mov r11d, r10d\n   shl r11, 5\n"
+"add r8, rax\n   mov qword ptr [rdx+40], r8\n"
+"mov dword ptr [rdx+48], 0\n   mov dword ptr [rdx+52], r10d\n"
+"add r8, r11\n   mov qword ptr [rdx+56], r8\n"
+"mov qword ptr [rdx+64], 0\n"
+"sub r9, r11\n   mov qword ptr [rdx+72], r9\n"
+"add rax, r11\n   mov qword ptr [rdx+80], rax\n"
+"pxor xmm0, xmm0\n   mov dword ptr [rdx+88], 0\n"
+"movups xmmword ptr [rdx+92], xmm0\n   mov qword ptr [rdx+108], 0\n"
+"inc dword ptr [rdx+116]\n   jz 1f\n"
+"2: lea rax, [rdx+40]\n   mov qword ptr [rcx+640], rax\n   mov eax, 1\n   ret\n"
+"1: push rdi\n   lea rdi, [rdx+120]\n   xor eax, eax\n   mov r8d, ecx\n"
+"mov r9, rcx\n   mov ecx, 4096\n   rep stosq\n   mov rcx, r9\n   pop rdi\n"
+"mov dword ptr [rdx+116], 1\n   jmp 2b\n"
+"9: xor eax, eax\n   ret\n"
+END(ui_scene_begin)
+
+/* ---- 14. ui_draw_list_publish(rcx=ui, rdx=list) ---- */
+FUNC(ui_draw_list_publish)
+"push rbx\n   mov r8, qword ptr [rdx]\n   mov r9d, dword ptr [r8+8]\n"
+"mov eax, dword ptr [rdx+92]\n   mov r10d, dword ptr [rdx+96]\n"
+"mov r11d, dword ptr [rdx+100]\n   mov ebx, dword ptr [rdx+104]\n"
+"test eax, eax\n   jns 10f\n   xor eax, eax\n"
+"10: test r10d, r10d\n   jns 11f\n   xor r10d, r10d\n"
+"11: cmp r11d, dword ptr [rcx+16]\n   cmovg r11d, dword ptr [rcx+16]\n"
+"cmp ebx, dword ptr [rcx+20]\n   cmovg ebx, dword ptr [rcx+20]\n"
+"cmp r11d, eax\n   jle 1f\n   cmp ebx, r10d\n   jg 2f\n"
+"1: xor eax, eax\n   xor r10d, r10d\n   xor r11d, r11d\n   xor ebx, ebx\n"
+"2: mov dword ptr [rdx+92], eax\n   mov dword ptr [rdx+96], r10d\n"
+"mov dword ptr [rdx+100], r11d\n   mov dword ptr [rdx+104], ebx\n"
+"lea eax, [r9+1]\n   mov dword ptr [r8+8], eax\n"
+"mov eax, dword ptr [rdx+48]\n   mov dword ptr [r8+16], eax\n"
+"mov eax, dword ptr [rcx+16]\n   mov dword ptr [r8+24], eax\n"
+"mov eax, dword ptr [rcx+20]\n   mov dword ptr [r8+28], eax\n"
+"mov eax, dword ptr [rcx+8]\n   mov dword ptr [r8+32], eax\n"
+"mov eax, dword ptr [rdx+92]\n   mov dword ptr [r8+36], eax\n"
+"mov dword ptr [r8+40], r10d\n   mov dword ptr [r8+44], r11d\n   mov dword ptr [r8+48], ebx\n"
+"mov eax, dword ptr [rdx+80]\n   mov dword ptr [r8+52], eax\n"
+"mov eax, dword ptr [rdx+64]\n   mov dword ptr [r8+56], eax\n"
+"cmp dword ptr [rdx+88], 0\n   setne al\n   movzx eax, al\n   mov dword ptr [r8+60], eax\n"
+"mov eax, dword ptr [rdx+28]\n   mov dword ptr [r8+12], eax\n"
+"add r9d, 2\n   mov dword ptr [r8+8], r9d\n   pop rbx\n   ret\n"
+END(ui_draw_list_publish)
+
+/* ---- 15. ui_scene_end(rcx=ui, rdx=list) -> eax ---- */
+FUNC(ui_scene_end)
+"cmp dword ptr [rdx+32], 0\n   je 9f\n"
+"lea rax, [rdx+40]\n   cmp qword ptr [rcx+640], rax\n   jne 9f\n"
+"mov qword ptr [rcx+640], 0\n"
+"sub rsp, 40\n   call " SYM(ui_draw_list_publish) "\n"
+"mov eax, 1\n   add rsp, 40\n   ret\n"
+"9: xor eax, eax\n   ret\n"
+END(ui_scene_end)
+
+/* ---- 16. ui_side_holds(rcx=ui, edx=x, r8d=w) -> eax ---- */
+FUNC(ui_side_holds)
+"xor eax, eax\n   cmp dword ptr [rcx+648], 0\n   je 9f\n"
+"mov r9d, dword ptr [rcx+656]\n   test r9d, r9d\n   jle 9f\n"
+"mov r10d, dword ptr [rcx+652]\n   cmp edx, r10d\n   jl 9f\n"
+"add edx, r8d\n   add r10d, r9d\n   cmp edx, r10d\n   setle al\n"
+"9: ret\n"
+END(ui_side_holds)
+
+/* ---- 17. ui_side_rows(rcx=ui, rdx=l) ---- */
+FUNC(ui_side_rows)
+"cmp dword ptr [rcx+648], 0\n   je 9f\n"
+"mov r8d, dword ptr [rcx+656]\n   test r8d, r8d\n   jle 9f\n"
+"mov eax, dword ptr [rcx+652]\n   add r8d, eax\n"
+"mov r9d, dword ptr [rdx+140]\n   mov r10d, dword ptr [rdx+148]\n"
+"mov r11d, dword ptr [rdx+156]\n   mov ecx, dword ptr [rdx+160]\n"
+"test ecx, ecx\n   cmove r11d, r9d\n   cmove ecx, r10d\n"
+"add ecx, r11d\n"
+"cmp ecx, eax\n   jle 9f\n   cmp r11d, r8d\n   jge 9f\n"
+"add r10d, r9d\n"
+"cmp r9d, eax\n   jl 1f\n   cmp r10d, r8d\n   jg 1f\n"
+"cmp r11d, eax\n   cmovl r11d, eax\n   cmp ecx, r8d\n   cmovg ecx, r8d\n   jmp 3f\n"
+"1: cmp r9d, r8d\n   jl 2f\n"
+"cmp r11d, r8d\n   cmovl r11d, r8d\n   jmp 3f\n"
+"2: cmp r10d, eax\n   jg 3f\n"
+"cmp ecx, eax\n   cmovg ecx, eax\n"
+"3: sub ecx, r11d\n   xor eax, eax\n   test ecx, ecx\n   cmovle ecx, eax\n"
+"mov dword ptr [rdx+156], r11d\n   mov dword ptr [rdx+160], ecx\n"
+"9: ret\n"
+END(ui_side_rows)
+
+/* ---- 18. ui_box_of(rcx=out, rdx=ui, r8=x, r9=y, [rsp+40]=w, [rsp+48]=h, [rsp+56]=radius) -> rax=out ---- */
+FUNC(ui_box_of)
+"movsxd r10, dword ptr [rdx+32]\n"
+"movabs r11, 0x51eb851eb851eb86\n"
+"push rsi\n   mov rsi, r8\n"
+"imul rsi, r10\n   mov rax, rsi\n   imul r11\n   sar rdx, 5\n   sar rsi, 63\n   sub rdx, rsi\n   sar rdx, 22\n   mov dword ptr [rcx], edx\n"
+"mov rsi, r9\n"
+"imul rsi, r10\n   mov rax, rsi\n   imul r11\n   sar rdx, 5\n   sar rsi, 63\n   sub rdx, rsi\n   sar rdx, 22\n   mov dword ptr [rcx+4], edx\n"
+"mov rsi, qword ptr [rsp+48]\n   add rsi, r8\n"
+"imul rsi, r10\n   mov rax, rsi\n   imul r11\n   sar rdx, 5\n   sar rsi, 63\n   sub rdx, rsi\n   sar rdx, 22\n   mov dword ptr [rcx+8], edx\n"
+"mov rsi, qword ptr [rsp+56]\n   add rsi, r9\n"
+"imul rsi, r10\n   mov rax, rsi\n   imul r11\n   sar rdx, 5\n   sar rsi, 63\n   sub rdx, rsi\n   sar rdx, 22\n   mov dword ptr [rcx+12], edx\n"
+"mov rsi, qword ptr [rsp+64]\n"
+"imul rsi, r10\n   mov rax, rsi\n   imul r11\n   sar rdx, 5\n   sar rsi, 63\n   sub rdx, rsi\n   sar rdx, 22\n"
+"mov dword ptr [rcx+16], edx\n   mov dword ptr [rcx+20], edx\n"
+"pop rsi\n   mov rax, rcx\n   ret\n"
+END(ui_box_of)
+
+/* ---- 19. ui_box_transform(rcx=out, rdx=&box, r8=sx, r9=sy, [rsp+40]=ox, [rsp+48]=oy, [rsp+56]=tx, [rsp+64]=ty) -> rax=out ---- */
+FUNC(ui_box_transform)
+"push rbx\n   push rsi\n   push rdi\n"
+"mov rbx, rdx\n   movsxd rsi, dword ptr [rsp+64]\n   movsxd rdi, dword ptr [rsp+72]\n"
+"mov r10d, esi\n   add r10d, dword ptr [rsp+80]\n"
+"mov r11d, edi\n   add r11d, dword ptr [rsp+88]\n"
+"movsxd rax, dword ptr [rbx]\n   sub rax, rsi\n   imul r8\n   add rax, 0x20000000\n   adc rdx, 0\n   shrd rax, rdx, 30\n   add eax, r10d\n   mov dword ptr [rcx], eax\n"
+"movsxd rax, dword ptr [rbx+4]\n   sub rax, rdi\n   imul r9\n   add rax, 0x20000000\n   adc rdx, 0\n   shrd rax, rdx, 30\n   add eax, r11d\n   mov dword ptr [rcx+4], eax\n"
+"movsxd rax, dword ptr [rbx+8]\n   sub rax, rsi\n   imul r8\n   add rax, 0x20000000\n   adc rdx, 0\n   shrd rax, rdx, 30\n   add eax, r10d\n   mov dword ptr [rcx+8], eax\n"
+"movsxd rax, dword ptr [rbx+12]\n   sub rax, rdi\n   imul r9\n   add rax, 0x20000000\n   adc rdx, 0\n   shrd rax, rdx, 30\n   add eax, r11d\n   mov dword ptr [rcx+12], eax\n"
+"movsxd rax, dword ptr [rbx+16]\n   imul r8\n   add rax, 0x20000000\n   adc rdx, 0\n   shrd rax, rdx, 30\n   mov dword ptr [rcx+16], eax\n"
+"movsxd rax, dword ptr [rbx+20]\n   imul r9\n   add rax, 0x20000000\n   adc rdx, 0\n   shrd rax, rdx, 30\n   mov dword ptr [rcx+20], eax\n"
+"pop rdi\n   pop rsi\n   pop rbx\n   mov rax, rcx\n   ret\n"
+END(ui_box_transform)
+
+/* ---- 20. ui_graph_wire_key(rcx=g, rdx=event) -> eax ---- */
+FUNC(ui_graph_wire_key)
+"mov r8d, dword ptr [rdx+8]\n"
+"cmp dword ptr [rcx+264], 0\n   je 10f\n"
+"cmp r8d, 1\n   jne 1f\n"
+"mov dword ptr [rcx+264], 0\n   mov eax, 3\n   ret\n"
+"1: cmp r8d, 28\n   je 2f\n   cmp r8d, 96\n   jne 3f\n"
+"2: mov dword ptr [rcx+264], 0\n   mov eax, 3\n   mov r9d, 515\n"
+"cmp dword ptr [rcx+268], 0\n   cmovne eax, r9d\n   ret\n"
+"3: cmp r8d, 14\n   jne 4f\n"
+"mov r9d, dword ptr [rcx+268]\n"
+"31: test r9d, r9d\n   jle 32f\n   movzx r10d, byte ptr [rcx+r9+287]\n"
+"and r10d, 0xc0\n   cmp r10d, 0x80\n   jne 32f\n   dec r9d\n   jmp 31b\n"
+"32: test r9d, r9d\n   setg al\n   movzx eax, al\n   sub r9d, eax\n"
+"mov dword ptr [rcx+268], r9d\n   movsxd r9, r9d\n   mov byte ptr [rcx+r9+288], 0\n"
+"mov eax, 3\n   ret\n"
+"4: mov r9d, dword ptr [rdx+12]\n"
+"cmp r9d, 0x20\n   jl 9f\n   cmp r9d, 0x7f\n   je 9f\n   cmp r9d, 0x110000\n   jge 9f\n"
+"test dword ptr [rdx+4], 12\n   jnz 9f\n"
+"mov r10d, dword ptr [rcx+268]\n   movsxd rax, r10d\n   lea r11, [rcx+rax+288]\n"
+"cmp r9d, 0x80\n   jae 41f\n"
+"lea eax, [r10+1]\n   cmp eax, 64\n   jge 9f\n"
+"mov byte ptr [r11], r9b\n   mov byte ptr [r11+1], 0\n   mov dword ptr [rcx+268], eax\n   jmp 9f\n"
+"41: cmp r9d, 0x800\n   jae 42f\n"
+"lea eax, [r10+2]\n   cmp eax, 64\n   jge 9f\n"
+"mov r8d, r9d\n   shr r8d, 6\n   or r8d, 0xc0\n   mov byte ptr [r11], r8b\n"
+"and r9d, 0x3f\n   or r9d, 0x80\n   mov byte ptr [r11+1], r9b\n   mov byte ptr [r11+2], 0\n"
+"mov dword ptr [rcx+268], eax\n   jmp 9f\n"
+"42: cmp r9d, 0x10000\n   jae 43f\n"
+"lea eax, [r10+3]\n   cmp eax, 64\n   jge 9f\n"
+"mov r8d, r9d\n   shr r8d, 12\n   or r8d, 0xe0\n   mov byte ptr [r11], r8b\n"
+"mov r8d, r9d\n   shr r8d, 6\n   and r8d, 0x3f\n   or r8d, 0x80\n   mov byte ptr [r11+1], r8b\n"
+"and r9d, 0x3f\n   or r9d, 0x80\n   mov byte ptr [r11+2], r9b\n   mov byte ptr [r11+3], 0\n"
+"mov dword ptr [rcx+268], eax\n   jmp 9f\n"
+"43: lea eax, [r10+4]\n   cmp eax, 64\n   jge 9f\n"
+"mov r8d, r9d\n   shr r8d, 18\n   or r8d, 0xf0\n   mov byte ptr [r11], r8b\n"
+"mov r8d, r9d\n   shr r8d, 12\n   and r8d, 0x3f\n   or r8d, 0x80\n   mov byte ptr [r11+1], r8b\n"
+"mov r8d, r9d\n   shr r8d, 6\n   and r8d, 0x3f\n   or r8d, 0x80\n   mov byte ptr [r11+2], r8b\n"
+"and r9d, 0x3f\n   or r9d, 0x80\n   mov byte ptr [r11+3], r9b\n   mov byte ptr [r11+4], 0\n"
+"mov dword ptr [rcx+268], eax\n"
+"9: mov eax, 3\n   ret\n"
+"10: xor r9d, r9d\n   cmp r8d, 106\n   sete r9b\n   xor r10d, r10d\n   cmp r8d, 105\n   sete r10b\n   sub r9d, r10d\n"
+"xor r11d, r11d\n   cmp r8d, 108\n   sete r11b\n   xor eax, eax\n   cmp r8d, 103\n   sete al\n   sub r11d, eax\n"
+"mov eax, r9d\n   or eax, r11d\n   jz 20f\n"
+"push rbx\n   sub rsp, 32\n   mov rbx, rcx\n   mov edx, r9d\n   mov r8d, r11d\n"
+"call " SYM(ui_graph_toward) "\n"
+"test eax, eax\n   js 11f\n"
+"mov dword ptr [rbx+108], eax\n   mov dword ptr [rbx+256], -1\n   mov eax, 7\n   add rsp, 32\n   pop rbx\n   ret\n"
+"11: mov eax, 1\n   add rsp, 32\n   pop rbx\n   ret\n"
+"20: mov r9d, dword ptr [rcx+108]\n   test r9d, r9d\n   js 90f\n"
+"cmp r9d, dword ptr [rcx+16]\n   jge 90f\n"
+"cmp r8d, 28\n   je 21f\n   cmp r8d, 96\n   jne 30f\n"
+"21: cmp dword ptr [rcx+260], 0\n   je 22f\n"
+"mov eax, 3\n   mov r10d, dword ptr [rcx+192]\n   cmp r9d, r10d\n   je 23f\n"
+"mov r11, qword ptr [rcx]\n   imul rdx, r9, 72\n   cmp byte ptr [r11+rdx+48], 0\n   je 23f\n"
+"mov dword ptr [rcx+228], r10d\n   mov edx, dword ptr [rcx+196]\n   mov dword ptr [rcx+232], edx\n"
+"mov dword ptr [rcx+236], r9d\n   mov dword ptr [rcx+240], 0\n   or eax, 64\n"
+"23: mov dword ptr [rcx+192], -1\n   mov dword ptr [rcx+260], 0\n   ret\n"
+"22: mov r11, qword ptr [rcx]\n   imul rdx, r9, 72\n   cmp byte ptr [r11+rdx+49], 0\n   je 91f\n"
+"mov dword ptr [rcx+192], r9d\n   mov dword ptr [rcx+196], 0\n"
+"mov dword ptr [rcx+200], -1\n   mov dword ptr [rcx+260], 1\n   mov eax, 3\n   ret\n"
+"30: cmp r8d, 1\n   jne 35f\n   cmp dword ptr [rcx+260], 0\n   je 35f\n"
+"mov dword ptr [rcx+192], -1\n   mov dword ptr [rcx+260], 0\n   mov eax, 3\n   ret\n"
+"35: cmp r8d, 15\n   jne 40f\n"
+"mov r10d, dword ptr [rcx+20]\n   test r10d, r10d\n   jle 91f\n"
+"push rbx\n   push rsi\n   mov rsi, qword ptr [rcx+8]\n   mov r11d, dword ptr [rcx+256]\n"
+"xor r8d, r8d\n   mov eax, -1\n   xor ebx, ebx\n   push rdi\n   mov rdi, rsi\n"
+"36: cmp word ptr [rdi], r9w\n   je 37f\n   cmp word ptr [rdi+2], r9w\n   jne 38f\n"
+"37: cmp ebx, r11d\n   cmove eax, r8d\n   inc r8d\n"
+"38: add rdi, 14\n   inc ebx\n   cmp ebx, r10d\n   jl 36b\n"
+"test r8d, r8d\n   jz 399f\n"
+"mov ebx, 1\n   test byte ptr [rdx+4], 2\n   mov r11d, -1\n   cmovne ebx, r11d\n"
+"test eax, eax\n   jns 39f\n"
+"lea r11d, [r8-1]\n   xor eax, eax\n   test ebx, ebx\n   cmovle eax, r11d\n   jmp 34f\n"
+"39: add eax, ebx\n   add eax, r8d\n   cdq\n   idiv r8d\n   mov eax, edx\n"
+"34: xor ebx, ebx\n   xor r11d, r11d\n   mov rdi, rsi\n"
+"33: cmp word ptr [rdi], r9w\n   je 331f\n   cmp word ptr [rdi+2], r9w\n   jne 332f\n"
+"331: cmp r11d, eax\n   jne 333f\n   mov dword ptr [rcx+256], ebx\n"
+"333: inc r11d\n"
+"332: add rdi, 14\n   inc ebx\n   cmp ebx, r10d\n   jl 33b\n"
+"pop rdi\n   pop rsi\n   pop rbx\n   mov eax, 3\n   ret\n"
+"399: pop rdi\n   pop rsi\n   pop rbx\n   mov eax, 1\n   ret\n"
+"40: mov r10d, dword ptr [rdx+12]\n   mov r11d, dword ptr [rcx+256]\n"
+"test r11d, r11d\n   js 50f\n   cmp r11d, dword ptr [rcx+20]\n   jge 50f\n"
+"mov eax, r10d\n   or eax, 0x20\n   cmp eax, 109\n   jne 45f\n"
+"mov dword ptr [rcx+220], r11d\n   mov eax, 1027\n   ret\n"
+"45: cmp r8d, 111\n   je 46f\n   cmp r8d, 14\n   jne 47f\n"
+"46: mov dword ptr [rcx+244], r11d\n   mov dword ptr [rcx+256], -1\n   mov eax, 131\n   ret\n"
+"47: cmp r8d, 104\n   je 48f\n   cmp r8d, 109\n   je 48f\n"
+"cmp r10d, 93\n   je 48f\n   cmp r10d, 91\n   jne 50f\n"
+"48: mov rax, qword ptr [rcx+8]\n   imul rdx, r11, 14\n   cmp byte ptr [rax+rdx+7], 0\n   je 50f\n"
+"push rbx\n   push rsi\n   push rdi\n   push r12\n   sub rsp, 40\n"
+"mov rbx, rcx\n   mov esi, r11d\n   movzx edi, word ptr [rax+rdx+10]\n"
+"xor r12d, r12d\n   cmp r8d, 104\n   sete r12b\n   cmp r10d, 93\n   sete al\n   or r12b, al\n"
+"call " SYM(ui_graph_most_level) "\n"
+"cdq\n   mov ecx, 20\n   idiv ecx\n"
+"mov ecx, eax\n   neg ecx\n   test r12d, r12d\n   cmove eax, ecx\n"
+"lea r8d, [rdi+rax]\n   mov rcx, rbx\n   mov edx, esi\n   call " SYM(ui_graph_turn) "\n"
+"or eax, 1\n   add rsp, 40\n   pop r12\n   pop rdi\n   pop rsi\n   pop rbx\n   ret\n"
+"50: cmp r8d, 60\n   jne 90f\n"
+"mov r11, qword ptr [rcx]\n   imul rdx, r9, 72\n   test dword ptr [r11+rdx+16], 32\n   jz 90f\n"
+"sub rsp, 40\n   mov edx, r9d\n   call " SYM(ui_graph_name_begin) "\n"
+"mov eax, 3\n   add rsp, 40\n   ret\n"
+"90: xor eax, eax\n   ret\n"
+"91: mov eax, 1\n   ret\n"
+END(ui_graph_wire_key)
+
+/* ---- 21. ui_graph_key(rcx=ui, rdx=g, r8=event) -> eax ---- */
+FUNC(ui_graph_key)
+"cmp dword ptr [r8], 1\n   jne 9f\n"
+"mov r9d, dword ptr [r8+4]\n   and r9d, 1\n"
+"mov r10d, dword ptr [r8+8]\n"
+"cmp r10d, 57\n   jne 1f\n   cmp dword ptr [rdx+264], 0\n   jne 1f\n"
+"mov r11d, dword ptr [rdx+72]\n   xor eax, eax\n"
+"test r9d, r9d\n   setne al\n   test r11d, r11d\n   setne cl\n   and al, cl\n"
+"mov dword ptr [rdx+172], eax\n"
+"test r9d, r9d\n   jnz 11f\n   cmp dword ptr [rdx+128], 3\n   jne 11f\n   mov dword ptr [rdx+128], 0\n"
+"11: xor eax, eax\n   test r11d, r11d\n   setne al\n   ret\n"
+"1: test r9d, r9d\n   jz 9f\n   cmp dword ptr [rdx+72], 0\n   je 9f\n"
+"push rbx\n   push rsi\n   push rdi\n   sub rsp, 32\n"
+"mov rbx, rcx\n   mov rsi, rdx\n   mov rdi, r8\n"
+"test dword ptr [rsi+48], 16\n   jz 2f\n"
+"mov rcx, rsi\n   mov rdx, rdi\n   call " SYM(ui_graph_wire_key) "\n"
+"test eax, eax\n   jnz 8f\n"
+"2: mov ecx, dword ptr [rdi+8]\n   mov edx, dword ptr [rdi+12]\n"
+"cmp ecx, 102\n   je 3f\n   mov eax, edx\n   or eax, 0x20\n   cmp eax, 102\n   jne 4f\n"
+"3: mov rcx, rbx\n   mov rdx, rsi\n   call " SYM(ui_graph_home) "\n"
+"mov eax, 35\n   jmp 8f\n"
+"4: cmp edx, 43\n   je 5f\n   cmp edx, 61\n   je 5f\n"
+"cmp edx, 45\n   je 6f\n   cmp edx, 95\n   je 6f\n"
+"xor eax, eax\n   jmp 8f\n"
+"5: mov rax, qword ptr [rsi+80]\n   lea rax, [rax+rax*4]\n"
+"lea rcx, [rax+3]\n   test rax, rax\n   cmovs rax, rcx\n   sar rax, 2\n   inc rax\n   mov rdx, rax\n   jmp 7f\n"
+"6: mov rax, qword ptr [rsi+80]\n   shl rax, 2\n   cqo\n   mov rcx, 5\n   idiv rcx\n   mov rdx, rax\n"
+"7: mov eax, dword ptr [rsi+32]\n   cdq\n   sub eax, edx\n   sar eax, 1\n   add eax, dword ptr [rsi+24]\n   mov r8d, eax\n"
+"mov eax, dword ptr [rsi+36]\n   cdq\n   sub eax, edx\n   sar eax, 1\n   add eax, dword ptr [rsi+28]\n   mov r9d, eax\n"
+"mov rcx, rsi\n   call " SYM(ui_graph_zoom_at) "\n"
+"mov ecx, 35\n   test eax, eax\n   mov eax, 1\n   cmovne eax, ecx\n"
+"8: add rsp, 32\n   pop rdi\n   pop rsi\n   pop rbx\n   ret\n"
+"9: xor eax, eax\n   ret\n"
+END(ui_graph_key)
+
+/* ---- 22. ui_graph_port_at(rcx=ui, rdx=g, r8d=px, r9d=py, [rsp+40]=out, [rsp+48]=port) -> eax ---- */
+FUNC(ui_graph_port_at)
+"push rbx\n   push rsi\n   push rdi\n   push r12\n   push r13\n   push r14\n   push r15\n   sub rsp, 96\n"
+"mov rbx, rdx\n"
+"mov rax, qword ptr [rsp+192]\n   mov qword ptr [rsp+64], rax\n"
+"mov rax, qword ptr [rsp+200]\n   mov qword ptr [rsp+72], rax\n"
+"mov eax, dword ptr [rcx+32]\n   shl eax, 2\n   mov r10d, eax\n   movsxd rax, eax\n"
+"imul rax, rax, 0x51eb851f\n   sar rax, 37\n   sar r10d, 31\n   sub eax, r10d\n"
+"shl eax, 8\n   movsxd rax, eax\n   lea r15, [rax+rax*2]\n"
+"movsxd rsi, r8d\n   shl rsi, 8\n   add rsi, 128\n"
+"movsxd rdi, r9d\n   shl rdi, 8\n   add rdi, 128\n"
+"mov r12d, dword ptr [rbx+16]\n   dec r12d\n"
+"1: test r12d, r12d\n   js 8f\n"
+"mov r13d, 1\n"
+"2: mov rax, qword ptr [rbx]\n   imul rdx, r12, 72\n   movsxd rcx, r13d\n   add rdx, rcx\n"
+"movzx eax, byte ptr [rax+rdx+48]\n   mov dword ptr [rsp+80], eax\n   xor r14d, r14d\n"
+"3: cmp r14d, dword ptr [rsp+80]\n   jge 4f\n"
+"mov rcx, rbx\n   mov edx, r12d\n   mov r8d, r13d\n   mov r9d, r14d\n"
+"lea rax, [rsp+48]\n   mov qword ptr [rsp+32], rax\n"
+"lea rax, [rsp+56]\n   mov qword ptr [rsp+40], rax\n"
+"call " SYM(ui_graph_port) "\n"
+"mov rax, qword ptr [rsp+48]\n   sub rax, rsi\n   mov rdx, rax\n   neg rdx\n   cmovs rdx, rax\n"
+"cmp rdx, r15\n   jg 31f\n"
+"mov rax, qword ptr [rsp+56]\n   sub rax, rdi\n   mov rdx, rax\n   neg rdx\n   cmovs rdx, rax\n"
+"cmp rdx, r15\n   jg 31f\n"
+"mov rax, qword ptr [rsp+64]\n   mov dword ptr [rax], r13d\n"
+"mov rax, qword ptr [rsp+72]\n   mov dword ptr [rax], r14d\n"
+"mov eax, r12d\n   jmp 9f\n"
+"31: inc r14d\n   jmp 3b\n"
+"4: dec r13d\n   jns 2b\n"
+"dec r12d\n   jmp 1b\n"
+"8: mov eax, -1\n"
+"9: add rsp, 96\n   pop r15\n   pop r14\n   pop r13\n   pop r12\n   pop rdi\n   pop rsi\n   pop rbx\n   ret\n"
+END(ui_graph_port_at)
+
+/* ---- 23. ui_graph_rect(rcx=out, edx=x0, r8d=y0, r9d=x1, [rsp+40]=y1, [rsp+48]=radius) -> rax=out ---- */
+FUNC(ui_graph_rect)
+"shl edx, 8\n   shl r8d, 8\n   shl r9d, 8\n"
+"mov eax, dword ptr [rsp+40]\n   shl eax, 8\n"
+"mov r10d, dword ptr [rsp+48]\n   shl r10d, 8\n"
+"mov dword ptr [rcx], edx\n   mov dword ptr [rcx+4], r8d\n"
+"mov dword ptr [rcx+8], r9d\n   mov dword ptr [rcx+12], eax\n"
+"mov dword ptr [rcx+16], r10d\n   mov dword ptr [rcx+20], r10d\n"
+"mov rax, rcx\n   ret\n"
+END(ui_graph_rect)
+
+/* ---- 24. ui_strips_begin(rcx=s) ---- */
+FUNC(ui_strips_begin)
+"push rsi\n   push rdi\n"
+"mov r8, rcx\n   cmp dword ptr [r8+180260], 0\n   jne 2f\n"
+"lea rdi, [r8+179408]\n   xor eax, eax\n   mov ecx, 102\n   rep stosq\n"
+"mov dword ptr [r8+13608], -1\n   mov dword ptr [r8+13612], 0\n   mov dword ptr [r8+180260], 1\n"
+"2: mov edx, dword ptr [r8+13600]\n   test edx, edx\n   jle 4f\n"
+"imul rcx, rdx, 25\n   mov rsi, r8\n   lea rdi, [r8+6800]\n   rep movsq\n"
+"4: mov dword ptr [r8+13604], edx\n   mov dword ptr [r8+13600], 0\n"
+"mov dword ptr [r8+180256], 1\n   pop rdi\n   pop rsi\n   ret\n"
+END(ui_strips_begin)
+
+/* ---- 25. ui_strip_part(rcx=out, rdx=s, r8d=k, r9d=part) -> rax=out ---- */
+FUNC(ui_strip_part)
+"push rbx\n   push rsi\n   push rdi\n   push r12\n   push r13\n   sub rsp, 40\n"
+"mov rbx, rcx\n   mov r12, rdx\n   mov r13d, r8d\n   mov esi, r9d\n"
+"lea rcx, [r12+153984]\n   call " SYM(ui_tree_ready) "\n"
+"mov r8, qword ptr [r12+153984]\n"
+"mov eax, dword ptr [r12+178768]\n   sub eax, 8\n   movsxd rax, eax\n   imul rax, rax, 192\n"
+"lea r9, [r8+rax]\n"
+"movsxd rdx, esi\n   imul rdx, rdx, 192\n   lea rsi, [r9+rdx]\n"
+"mov rdi, rbx\n   mov ecx, 24\n   rep movsq\n"
+"lea eax, [r13+1]\n   movsxd rax, eax\n   imul rax, rax, 192\n"
+"mov edx, dword ptr [r8+rax+168]\n   sub edx, dword ptr [r9+168]\n"
+"add dword ptr [rbx+168], edx\n"
+"mov rax, rbx\n   add rsp, 40\n   pop r13\n   pop r12\n   pop rdi\n   pop rsi\n   pop rbx\n   ret\n"
+END(ui_strip_part)
+
+/* ---- 26. ui_columns_line(rcx=f, rdx=key, r8=at) -> rax ---- */
+FUNC(ui_columns_line)
+"push rsi\n   push rdi\n   xor r9, r9\n"
+"1: cmp byte ptr [rdx+r9], 0\n   je 2f\n   inc r9\n   jmp 1b\n"
+"2: mov r10, qword ptr [rcx]\n   test r10, r10\n   jz 9f\n"
+"mov r11, qword ptr [rcx+8]\n   xor rsi, rsi\n"
+"3: cmp rsi, r11\n   jae 9f\n   mov rdi, rsi\n"
+"4: cmp rdi, r11\n   jae 5f\n   cmp byte ptr [r10+rdi], 10\n   je 5f\n   inc rdi\n   jmp 4b\n"
+"5: mov rax, rdi\n   sub rax, rsi\n   cmp rax, r9\n   jbe 7f\n"
+"lea rcx, [rsi+r9]\n   cmp byte ptr [r10+rcx], 9\n   jne 7f\n"
+"push rsi\n   push rdi\n   lea rsi, [r10+rsi]\n   mov rdi, rdx\n   mov rcx, r9\n   repe cmpsb\n"
+"pop rdi\n   pop rsi\n   je 8f\n"
+"7: lea rsi, [rdi+1]\n   jmp 3b\n"
+"8: mov qword ptr [r8], rsi\n   pop rdi\n   pop rsi\n   ret\n"
+"9: xor eax, eax\n   pop rdi\n   pop rsi\n   ret\n"
+END(ui_columns_line)
+
+ATT
+);
+#else /* SysV x86-64 (macOS + Linux) */
+__asm__(
+TEXT INTEL
+
+/* ========================================================================= */
+/*  GROUP 2: ui_select_* (9 functions)                                       */
+/* ========================================================================= */
+
+/* ---- 1. ui_select_drag_to(rdi=ui, rsi=s, rdx=at, ecx=reveal) ---- */
+FUNC(ui_select_drag_to)
+"push rbx\n   push r12\n   push r13\n   push r14\n   sub rsp, 40\n"
+"mov rbx, rdi\n   mov r12, rsi\n   mov r13, rdx\n   mov r14d, ecx\n"
+"mov qword ptr [rsp], rdx\n   mov qword ptr [rsp+8], rdx\n"
+"mov rax, qword ptr [r12]\n   mov rdi, qword ptr [r12+8]\n   mov esi, dword ptr [r12+48]\n"
+"mov rdx, r13\n   mov rcx, rsp\n   lea r8, [rsp+8]\n   call qword ptr [rax+16]\n"
+"mov edi, dword ptr [r12+48]\n   mov rsi, qword ptr [r12+176]\n   mov rdx, qword ptr [r12+184]\n"
+"mov rcx, qword ptr [rsp]\n   mov r8, qword ptr [rsp+8]\n   mov r9, r13\n"
+"lea rax, [rsp+24]\n   push rax\n   lea rax, [rsp+24]\n   push rax\n" /* [rsp]=&anchor, [rsp+8]=&active */
+"call " SYM(ui_select_extend) "\n   add rsp, 16\n"
+"mov rax, qword ptr [r12]\n   mov rdi, qword ptr [r12+8]\n"
+"mov rsi, qword ptr [rsp+16]\n   mov rdx, qword ptr [rsp+24]\n   call qword ptr [rax+48]\n"
+"mov rax, qword ptr [r12]\n   mov rdi, rbx\n   mov rsi, qword ptr [r12+8]\n   mov edx, r14d\n"
+"mov rax, qword ptr [rax+96]\n"
+"add rsp, 40\n   pop r14\n   pop r13\n   pop r12\n   pop rbx\n   jmp rax\n"
+END(ui_select_drag_to)
+
+/* ---- 2. ui_select_shift(rdi=ui, rsi=s, rdx=at) ---- */
+FUNC(ui_select_shift)
+"push rbx\n   push r12\n   sub rsp, 24\n"
+"mov rbx, rsi\n   mov r12, rdx\n"
+"mov rax, qword ptr [rbx]\n   mov rdi, qword ptr [rbx+8]\n"
+"mov rsi, rsp\n   lea rdx, [rsp+8]\n   call qword ptr [rax+32]\n"
+"mov rax, qword ptr [rbx]\n   mov rdi, qword ptr [rbx+8]\n"
+"mov rsi, qword ptr [rsp]\n   mov rdx, r12\n   mov rax, qword ptr [rax+48]\n"
+"add rsp, 24\n   pop r12\n   pop rbx\n   jmp rax\n"
+END(ui_select_shift)
+
+/* ---- 3. ui_select_start(rdi=s, rsi=at, edx=clicks, ecx=set) ---- */
+FUNC(ui_select_start)
+"push rbx\n   push r12\n   push r13\n   push r14\n   push r15\n   sub rsp, 16\n"
+"mov rbx, rdi\n   mov r12, rsi\n   mov r13d, edx\n   mov r14d, ecx\n"
+"mov qword ptr [rsp], rsi\n   mov qword ptr [rsp+8], rsi\n"
+"mov edi, r13d\n   call " SYM(ui_select_kind) "\n   mov r15d, eax\n"
+"mov rax, qword ptr [rbx]\n   mov rdi, qword ptr [rbx+8]\n   mov esi, r15d\n"
+"mov rdx, r12\n   mov rcx, rsp\n   lea r8, [rsp+8]\n   call qword ptr [rax+16]\n"
+"test r14d, r14d\n   jz 1f\n"
+"mov rax, qword ptr [rbx]\n   mov rdi, qword ptr [rbx+8]\n"
+"mov rsi, qword ptr [rsp]\n   mov rdx, qword ptr [rsp+8]\n   call qword ptr [rax+40]\n"
+"1: mov dword ptr [rbx+76], r13d\n   mov dword ptr [rbx+48], r15d\n"
+"mov rax, qword ptr [rsp]\n   mov rdx, qword ptr [rsp+8]\n"
+"mov qword ptr [rbx+176], rax\n   mov qword ptr [rbx+184], rdx\n"
+"add rsp, 16\n   pop r15\n   pop r14\n   pop r13\n   pop r12\n   pop rbx\n   ret\n"
+END(ui_select_start)
+
+/* ---- 4. ui_select_track(rdi=ui, rsi=s, edx=px, ecx=py, r8d=ex, r9d=ey, [rsp+8]=inset, [rsp+16]=clamp) -> rax ---- */
+FUNC(ui_select_track)
+"push rbx\n   push rbp\n   push r12\n   push r13\n   push r14\n   push r15\n   sub rsp, 40\n"
+/* 6 pushes (48) + sub 40 + ret (8) = 96. inset at [rsp+96], clamp at [rsp+104] */
+"mov rbx, rdi\n   mov rbp, rsi\n   mov r12d, edx\n   mov r13d, ecx\n"
+"mov r14d, r8d\n   mov r15d, r9d\n"
+"mov rax, qword ptr [rbp]\n   mov rdi, qword ptr [rbp+8]\n   mov rsi, rsp\n   call qword ptr [rax]\n"
+"mov dword ptr [rbp+52], r14d\n   mov dword ptr [rbp+56], r15d\n"
+"mov eax, dword ptr [rsp]\n   mov ecx, dword ptr [rsp+4]\n"      /* left, top */
+"mov edx, dword ptr [rsp+8]\n   mov r8d, dword ptr [rsp+12]\n"   /* right, bottom */
+"mov edi, dword ptr [rsp+96]\n"                                  /* inset */
+"cmp dword ptr [rsp+20], 0\n"                                    /* field */
+"mov r9d, ecx\n   cmovne r9d, eax\n"                             /* a */
+"mov r10d, r8d\n   cmovne r10d, edx\n"                           /* b */
+"mov r11d, r13d\n   cmovne r11d, r12d\n"                         /* p */
+"add r9d, edi\n   sub r10d, edi\n"                               /* lo, hi */
+"mov esi, r11d\n   sub esi, r9d\n"                               /* p - lo */
+"mov edi, r11d\n   sub edi, r10d\n   inc edi\n"                  /* p - hi + 1 */
+"xor r12d, r12d\n   cmp r11d, r10d\n   cmovl edi, r12d\n"
+"cmp r11d, r9d\n   cmovge esi, edi\n"
+"mov dword ptr [rbp+200], esi\n"                                 /* edge.past */
+"cmp dword ptr [rsp+104], 0\n   je 1f\n"                         /* clamp */
+"lea r9d, [rdx-1]\n   cmp r14d, edx\n   cmovge r14d, r9d\n   cmp r14d, eax\n   cmovl r14d, eax\n"
+"1: lea r9d, [r8-1]\n   cmp r15d, r8d\n   cmovge r15d, r9d\n   cmp r15d, ecx\n   cmovl r15d, ecx\n"
+"mov rax, qword ptr [rbp]\n   mov rdi, rbx\n   mov rsi, qword ptr [rbp+8]\n"
+"mov edx, r14d\n   mov ecx, r15d\n   mov rax, qword ptr [rax+8]\n"
+"add rsp, 40\n   pop r15\n   pop r14\n   pop r13\n   pop r12\n   pop rbp\n   pop rbx\n   jmp rax\n"
+END(ui_select_track)
+
+/* ---- 5. ui_select_lines_moved(rdi=s, esi=up) -> rax ---- */
+FUNC(ui_select_lines_moved)
+"push rbx\n   push r12\n   sub rsp, 40\n"
+"mov rbx, rdi\n   movsxd r12, esi\n   movsxd rax, dword ptr [rbx+72]\n   add r12, rax\n"
+"mov rax, qword ptr [rbx]\n   mov rdi, qword ptr [rbx+8]\n   mov rsi, rsp\n   call qword ptr [rax]\n"
+"movsxd rcx, dword ptr [rsp+16]\n   test rcx, rcx\n   jle 1f\n"
+"mov rax, r12\n   cqo\n   idiv rcx\n   mov dword ptr [rbx+72], edx\n"
+"add rsp, 40\n   pop r12\n   pop rbx\n   ret\n"
+"1: mov dword ptr [rbx+72], 0\n   xor eax, eax\n"
+"add rsp, 40\n   pop r12\n   pop rbx\n   ret\n"
+END(ui_select_lines_moved)
+
+/* ---- 6. ui_select_bar_item(rdi=s, esi=x, edx=y) -> eax ---- */
+FUNC(ui_select_bar_item)
+"cmp dword ptr [rdi+44], 0\n   je 9f\n"
+"sub esi, dword ptr [rdi+104]\n   js 9f\n   cmp esi, dword ptr [rdi+112]\n   jge 9f\n"
+"sub edx, dword ptr [rdi+108]\n   js 9f\n   cmp edx, dword ptr [rdi+116]\n   jge 9f\n"
+"mov ecx, dword ptr [rdi+120]\n   test ecx, ecx\n   jle 9f\n"
+"xor eax, eax\n"
+"1: cmp esi, dword ptr [rdi+rax*4+140]\n   jl 2f\n"
+"inc eax\n   cmp eax, ecx\n   jl 1b\n"
+"9: mov eax, -1\n"
+"2: ret\n"
+END(ui_select_bar_item)
+
+/* ---- 7. ui_select_ordered(rdi=s, rsi=start, rdx=finish) ---- */
+FUNC(ui_select_ordered)
+"push rbx\n   push r12\n   sub rsp, 24\n"
+"mov rbx, rsi\n   mov r12, rdx\n"
+"mov rax, qword ptr [rdi]\n   mov rdi, qword ptr [rdi+8]\n"
+"mov rsi, rsp\n   lea rdx, [rsp+8]\n   call qword ptr [rax+32]\n"
+"mov rax, qword ptr [rsp]\n   mov rdx, qword ptr [rsp+8]\n"
+"mov rcx, rax\n   cmp rax, rdx\n   cmovae rcx, rdx\n   cmovb rax, rdx\n"
+"mov qword ptr [rbx], rcx\n   mov qword ptr [r12], rax\n"
+"add rsp, 24\n   pop r12\n   pop rbx\n   ret\n"
+END(ui_select_ordered)
+
+/* ---- 8. ui_select_handle_hit(rdi=ui, rsi=s, edx=x, ecx=y) -> eax ---- */
+FUNC(ui_select_handle_hit)
+"cmp dword ptr [rsi+32], 0\n   jne 0f\n   xor eax, eax\n   ret\n"
+"0: push rbx\n   push rbp\n   push r12\n   push r13\n   push r14\n   push r15\n   sub rsp, 72\n"
+/* [0..23]=b, [24]=start, [32]=finish, [40]=hx, [44]=top, [48]=target, [52]=side, [56]=near */
+"mov rbx, rdi\n   mov rbp, rsi\n   mov r12d, edx\n   mov r13d, ecx\n"
+"mov rax, qword ptr [rbp]\n   mov rdi, qword ptr [rbp+8]\n   call qword ptr [rax+64]\n"
+"test eax, eax\n   jz 8f\n"
+"imul eax, dword ptr [rbx+32], 6\n   mov edx, eax\n   movsxd rax, eax\n"
+"imul rax, rax, 0x51eb851f\n   sar rax, 37\n   sar edx, 31\n   sub eax, edx\n   mov r14d, eax\n" /* radius */
+"imul eax, dword ptr [rbx+32], 48\n   mov edx, eax\n   movsxd rax, eax\n"
+"imul rax, rax, 0x51eb851f\n   sar rax, 37\n   sar edx, 31\n   sub eax, edx\n   mov dword ptr [rsp+48], eax\n"
+"mov rax, qword ptr [rbp]\n   mov rdi, qword ptr [rbp+8]\n   mov rsi, rsp\n   call qword ptr [rax]\n"
+"mov rax, qword ptr [rbp]\n   mov rdi, qword ptr [rbp+8]\n   lea rsi, [rsp+24]\n   lea rdx, [rsp+32]\n   call qword ptr [rax+32]\n"
+"mov rax, qword ptr [rsp+24]\n   mov rdx, qword ptr [rsp+32]\n"
+"mov rcx, rax\n   cmp rax, rdx\n   cmovae rcx, rdx\n   cmovb rax, rdx\n"
+"mov qword ptr [rsp+24], rcx\n   mov qword ptr [rsp+32], rax\n"
+"xor r15d, r15d\n   mov qword ptr [rsp+56], 0\n   mov dword ptr [rsp+52], 1\n"
+"1: mov eax, dword ptr [rsp+52]\n   mov rdx, qword ptr [rsp+24]\n   cmp eax, 2\n   cmove rdx, qword ptr [rsp+32]\n"
+"mov rax, qword ptr [rbp]\n   mov rdi, rbx\n   mov rsi, qword ptr [rbp+8]\n"
+"lea rcx, [rsp+40]\n   lea r8, [rsp+44]\n   call qword ptr [rax+24]\n"
+"test eax, eax\n   jnz 2f\n"
+"mov edi, 1\n   mov esi, dword ptr [rsp+48]\n   mov edx, r12d\n   mov ecx, r13d\n"
+"mov r8d, dword ptr [rsp+40]\n   sub r8d, r14d\n"
+"mov r9d, dword ptr [rsp+44]\n   add r9d, dword ptr [rsp+16]\n"
+"lea eax, [r14+r14]\n   push rax\n   push rax\n"
+"call " SYM(ui_reach_hit) "\n   add rsp, 16\n"
+"test eax, eax\n   jz 2f\n"
+"mov eax, r12d\n   sub eax, dword ptr [rsp+40]\n   movsxd rax, eax\n   imul rax, rax\n"
+"mov edx, dword ptr [rsp+44]\n   add edx, dword ptr [rsp+16]\n   add edx, r14d\n"
+"mov ecx, r13d\n   sub ecx, edx\n   movsxd rcx, ecx\n   imul rcx, rcx\n   add rax, rcx\n"
+"test r15d, r15d\n   jz 3f\n   cmp rax, qword ptr [rsp+56]\n   jge 2f\n"
+"3: mov r15d, dword ptr [rsp+52]\n   mov qword ptr [rsp+56], rax\n"
+"2: inc dword ptr [rsp+52]\n   cmp dword ptr [rsp+52], 2\n   jle 1b\n"
+"mov eax, r15d\n   jmp 9f\n"
+"8: xor eax, eax\n"
+"9: add rsp, 72\n   pop r15\n   pop r14\n   pop r13\n   pop r12\n   pop rbp\n   pop rbx\n   ret\n"
+END(ui_select_handle_hit)
+
+/* ---- 9. ui_select_reach(rdi=ui, rsi=s, edx=x, ecx=y) -> eax ---- */
+FUNC(ui_select_reach)
+"cmp dword ptr [rsi+44], 0\n   je 1f\n"
+"mov eax, edx\n   sub eax, dword ptr [rsi+104]\n   js 1f\n   cmp eax, dword ptr [rsi+112]\n   jge 1f\n"
+"mov eax, ecx\n   sub eax, dword ptr [rsi+108]\n   js 1f\n   cmp eax, dword ptr [rsi+116]\n   jge 1f\n"
+"mov eax, 1\n   ret\n"
+"1: sub rsp, 8\n   call " SYM(ui_select_handle_hit) "\n"
+"test eax, eax\n   setne al\n   movzx eax, al\n   add rsp, 8\n   ret\n"
+END(ui_select_reach)
+
+/* ========================================================================= */
+/*  GROUP 3: ui_draw_list_*, ui_scene_*, ui_side_*, ui_box_* (10 functions)  */
+/* ========================================================================= */
+
+/* ---- 10. ui_draw_list_open(rdi=base, rsi=bytes, rdx=view) -> eax ---- */
+FUNC(ui_draw_list_open)
+"test rdi, rdi\n   jz 8f\n   cmp rsi, 64\n   jb 8f\n"
+"mov ecx, dword ptr [rdi+8]\n   test cl, 1\n   jnz 7f\n"
+"cmp dword ptr [rdi], 0x4d574c53\n   jne 6f\n"
+"cmp dword ptr [rdi+4], 1\n   jne 6f\n"
+"test byte ptr [rdi+60], 1\n   jnz 6f\n"
+"mov r8d, dword ptr [rdi+12]\n   mov r9d, dword ptr [rdi+20]\n   mov r10d, dword ptr [rdi+16]\n"
+"sub rsi, 64\n   shr rsi, 1\n   and rsi, -16\n"           /* half */
+"mov r11, r9\n   shl r11, 5\n"                            /* ops */
+"cmp r8d, 1\n   ja 6f\n   test r9d, r9d\n   jz 6f\n"
+"lea rax, [r11+16]\n   cmp rsi, rax\n   jbe 6f\n"
+"cmp r10d, r9d\n   ja 6f\n"
+"push rbx\n"
+"mov eax, r8d\n   imul rax, rsi\n   add rax, 64\n"        /* at */
+"lea rbx, [rax+r11]\n"                                    /* at + ops */
+"mov r11d, dword ptr [rdi+52]\n   cmp r11, rbx\n   jne 5f\n"
+"sub rsi, rbx\n   add rsi, rax\n"                         /* half - ops */
+"mov r11d, dword ptr [rdi+56]\n   cmp r11, rsi\n   ja 5f\n"
+"add rax, rdi\n   mov qword ptr [rdx], rax\n"             /* ops */
+"add rbx, rdi\n   mov qword ptr [rdx+8], rbx\n"           /* cover */
+"mov dword ptr [rdx+16], r10d\n   mov dword ptr [rdx+20], r9d\n"
+"mov eax, dword ptr [rdi+24]\n   mov dword ptr [rdx+24], eax\n"
+"mov eax, dword ptr [rdi+28]\n   mov dword ptr [rdx+28], eax\n"
+"mov dword ptr [rdx+32], ecx\n   mov dword ptr [rdx+36], r8d\n"
+"mov eax, dword ptr [rdi+32]\n   mov qword ptr [rdx+40], rax\n"
+"mov eax, dword ptr [rdi+52]\n   mov qword ptr [rdx+48], rax\n"
+"mov qword ptr [rdx+56], r11\n"
+"movups xmm0, xmmword ptr [rdi+36]\n   movups xmmword ptr [rdx+64], xmm0\n"
+"pop rbx\n   mov eax, 1\n   ret\n"
+"5: pop rbx\n"
+"6: xor eax, eax\n   cmp dword ptr [rdi+8], ecx\n   sete al\n   neg eax\n   ret\n"
+"7: xor eax, eax\n   ret\n"
+"8: mov eax, -1\n   ret\n"
+END(ui_draw_list_open)
+
+/* ---- 11. ui_draw_list_still(rdi=base, rsi=view) -> eax ---- */
+FUNC(ui_draw_list_still)
+"mov eax, dword ptr [rdi+8]\n   cmp eax, dword ptr [rsi+32]\n   sete al\n   movzx eax, al\n   ret\n"
+END(ui_draw_list_still)
+
+/* ---- 12. ui_draw_list_init(rdi=list, rsi=memory, rdx=bytes, ecx=room) -> eax ---- */
+FUNC(ui_draw_list_init)
+"mov dword ptr [rdi+32], 0\n"
+"test rsi, rsi\n   jz 9f\n   test ecx, ecx\n   jz 9f\n   cmp rdx, 64\n   jb 9f\n"
+"lea rax, [rdx-64]\n   shr rax, 1\n   and rax, -16\n"
+"mov r8d, ecx\n   shl r8, 5\n   add r8, 16\n   cmp rax, r8\n   jbe 9f\n"
+"pxor xmm0, xmm0\n   movups xmmword ptr [rsi], xmm0\n   movups xmmword ptr [rsi+16], xmm0\n"
+"movups xmmword ptr [rsi+32], xmm0\n   movups xmmword ptr [rsi+48], xmm0\n"
+"mov dword ptr [rsi], 0x4d574c53\n   mov dword ptr [rsi+4], 1\n"
+"mov dword ptr [rsi+12], 1\n   mov dword ptr [rsi+20], ecx\n"
+"mov qword ptr [rdi], rsi\n   mov qword ptr [rdi+8], rdx\n   mov qword ptr [rdi+16], rax\n"
+"mov dword ptr [rdi+24], ecx\n   mov dword ptr [rdi+32], 1\n"
+"mov eax, 1\n   ret\n"
+"9: xor eax, eax\n   ret\n"
+END(ui_draw_list_init)
+
+/* ---- 13. ui_scene_begin(rdi=ui, rsi=list) -> eax ---- */
+FUNC(ui_scene_begin)
+"cmp dword ptr [rsi+32], 0\n   je 9f\n"
+"cmp qword ptr [rdi+640], 0\n   jne 9f\n"
+"mov rdx, qword ptr [rsi]\n   mov eax, dword ptr [rdx+12]\n   xor eax, 1\n   mov dword ptr [rsi+28], eax\n"
+"mov rcx, qword ptr [rsi+16]\n   mov r8d, dword ptr [rsi+24]\n"
+"imul rax, rcx\n   add rax, 64\n"
+"mov r9d, r8d\n   shl r9, 5\n"
+"add rdx, rax\n   mov qword ptr [rsi+40], rdx\n"
+"mov dword ptr [rsi+48], 0\n   mov dword ptr [rsi+52], r8d\n"
+"add rdx, r9\n   mov qword ptr [rsi+56], rdx\n"
+"mov qword ptr [rsi+64], 0\n"
+"sub rcx, r9\n   mov qword ptr [rsi+72], rcx\n"
+"add rax, r9\n   mov qword ptr [rsi+80], rax\n"
+"pxor xmm0, xmm0\n   mov dword ptr [rsi+88], 0\n"
+"movups xmmword ptr [rsi+92], xmm0\n   mov qword ptr [rsi+108], 0\n"
+"inc dword ptr [rsi+116]\n   jz 1f\n"
+"2: lea rax, [rsi+40]\n   mov qword ptr [rdi+640], rax\n   mov eax, 1\n   ret\n"
+"1: mov r10, rdi\n   lea rdi, [rsi+120]\n   xor eax, eax\n   mov ecx, 4096\n   rep stosq\n"
+"mov rdi, r10\n   mov dword ptr [rsi+116], 1\n   jmp 2b\n"
+"9: xor eax, eax\n   ret\n"
+END(ui_scene_begin)
+
+/* ---- 14. ui_draw_list_publish(rdi=ui, rsi=list) ---- */
+FUNC(ui_draw_list_publish)
+"mov rdx, qword ptr [rsi]\n   mov ecx, dword ptr [rdx+8]\n"
+"mov r8d, dword ptr [rsi+92]\n   mov r9d, dword ptr [rsi+96]\n"
+"mov r10d, dword ptr [rsi+100]\n   mov r11d, dword ptr [rsi+104]\n"
+"xor eax, eax\n   test r8d, r8d\n   cmovs r8d, eax\n"
+"test r9d, r9d\n   cmovs r9d, eax\n"
+"push rbx\n   mov ebx, dword ptr [rdi+16]\n   cmp r10d, ebx\n   cmovg r10d, ebx\n"
+"mov ebx, dword ptr [rdi+20]\n   cmp r11d, ebx\n   cmovg r11d, ebx\n"
+"cmp r10d, r8d\n   jle 1f\n   cmp r11d, r9d\n   jg 2f\n"
+"1: xor r8d, r8d\n   xor r9d, r9d\n   xor r10d, r10d\n   xor r11d, r11d\n"
+"2: mov dword ptr [rsi+92], r8d\n   mov dword ptr [rsi+96], r9d\n"
+"mov dword ptr [rsi+100], r10d\n   mov dword ptr [rsi+104], r11d\n"
+"lea eax, [rcx+1]\n   mov dword ptr [rdx+8], eax\n"
+"mov eax, dword ptr [rsi+48]\n   mov dword ptr [rdx+16], eax\n"
+"mov eax, dword ptr [rdi+16]\n   mov dword ptr [rdx+24], eax\n"
+"mov eax, dword ptr [rdi+20]\n   mov dword ptr [rdx+28], eax\n"
+"mov eax, dword ptr [rdi+8]\n   mov dword ptr [rdx+32], eax\n"
+"mov dword ptr [rdx+36], r8d\n   mov dword ptr [rdx+40], r9d\n"
+"mov dword ptr [rdx+44], r10d\n   mov dword ptr [rdx+48], r11d\n"
+"mov eax, dword ptr [rsi+80]\n   mov dword ptr [rdx+52], eax\n"
+"mov eax, dword ptr [rsi+64]\n   mov dword ptr [rdx+56], eax\n"
+"cmp dword ptr [rsi+88], 0\n   setne al\n   movzx eax, al\n   mov dword ptr [rdx+60], eax\n"
+"mov eax, dword ptr [rsi+28]\n   mov dword ptr [rdx+12], eax\n"
+"add ecx, 2\n   mov dword ptr [rdx+8], ecx\n   pop rbx\n   ret\n"
+END(ui_draw_list_publish)
+
+/* ---- 15. ui_scene_end(rdi=ui, rsi=list) -> eax ---- */
+FUNC(ui_scene_end)
+"cmp dword ptr [rsi+32], 0\n   je 9f\n"
+"lea rax, [rsi+40]\n   cmp qword ptr [rdi+640], rax\n   jne 9f\n"
+"mov qword ptr [rdi+640], 0\n"
+"sub rsp, 8\n   call " SYM(ui_draw_list_publish) "\n"
+"mov eax, 1\n   add rsp, 8\n   ret\n"
+"9: xor eax, eax\n   ret\n"
+END(ui_scene_end)
+
+/* ---- 16. ui_side_holds(rdi=ui, esi=x, edx=w) -> eax ---- */
+FUNC(ui_side_holds)
+"xor eax, eax\n   cmp dword ptr [rdi+648], 0\n   je 9f\n"
+"mov ecx, dword ptr [rdi+656]\n   test ecx, ecx\n   jle 9f\n"
+"mov r8d, dword ptr [rdi+652]\n   cmp esi, r8d\n   jl 9f\n"
+"add esi, edx\n   add r8d, ecx\n   cmp esi, r8d\n   setle al\n"
+"9: ret\n"
+END(ui_side_holds)
+
+/* ---- 17. ui_side_rows(rdi=ui, rsi=l) ---- */
+FUNC(ui_side_rows)
+"cmp dword ptr [rdi+648], 0\n   je 9f\n"
+"mov ecx, dword ptr [rdi+656]\n   test ecx, ecx\n   jle 9f\n"
+"mov eax, dword ptr [rdi+652]\n   add ecx, eax\n"         /* eax=a, ecx=b */
+"mov edx, dword ptr [rsi+140]\n   mov r8d, dword ptr [rsi+148]\n" /* lx, lw */
+"mov r9d, dword ptr [rsi+156]\n   mov r10d, dword ptr [rsi+160]\n" /* row_x, row_w */
+"test r10d, r10d\n   cmove r9d, edx\n   cmove r10d, r8d\n"
+"add r10d, r9d\n"                                         /* stop */
+"cmp r10d, eax\n   jle 9f\n   cmp r9d, ecx\n   jge 9f\n"
+"lea r11d, [rdx+r8]\n"                                    /* lx + lw */
+"cmp edx, eax\n   jl 1f\n   cmp r11d, ecx\n   jg 1f\n"
+"cmp r9d, eax\n   cmovl r9d, eax\n   cmp r10d, ecx\n   cmovg r10d, ecx\n   jmp 3f\n"
+"1: cmp edx, ecx\n   jl 2f\n"
+"cmp r9d, ecx\n   cmovl r9d, ecx\n   jmp 3f\n"
+"2: cmp r11d, eax\n   jg 3f\n"
+"cmp r10d, eax\n   cmovg r10d, eax\n"
+"3: sub r10d, r9d\n   xor eax, eax\n   test r10d, r10d\n   cmovle r10d, eax\n"
+"mov dword ptr [rsi+156], r9d\n   mov dword ptr [rsi+160], r10d\n"
+"9: ret\n"
+END(ui_side_rows)
+
+/* ---- 18. ui_box_of(rdi=out, rsi=ui, rdx=x, rcx=y, r8=w, r9=h, [rsp+8]=radius) -> rax=out ---- */
+FUNC(ui_box_of)
+"movsxd r10, dword ptr [rsi+32]\n"                        /* s */
+"movabs r11, 0x51eb851eb851eb86\n"
+"add r8, rdx\n   add r9, rcx\n"                           /* x+w, y+h */
+"mov rsi, rdx\n"                                          /* save x */
+"imul rsi, r10\n   mov rax, rsi\n   imul r11\n   sar rdx, 5\n   sar rsi, 63\n   sub rdx, rsi\n   sar rdx, 22\n   mov dword ptr [rdi], edx\n"
+"mov rsi, rcx\n"                                          /* y */
+"imul rsi, r10\n   mov rax, rsi\n   imul r11\n   sar rdx, 5\n   sar rsi, 63\n   sub rdx, rsi\n   sar rdx, 22\n   mov dword ptr [rdi+4], edx\n"
+"mov rsi, r8\n"                                           /* x+w */
+"imul rsi, r10\n   mov rax, rsi\n   imul r11\n   sar rdx, 5\n   sar rsi, 63\n   sub rdx, rsi\n   sar rdx, 22\n   mov dword ptr [rdi+8], edx\n"
+"mov rsi, r9\n"                                           /* y+h */
+"imul rsi, r10\n   mov rax, rsi\n   imul r11\n   sar rdx, 5\n   sar rsi, 63\n   sub rdx, rsi\n   sar rdx, 22\n   mov dword ptr [rdi+12], edx\n"
+"mov rsi, qword ptr [rsp+8]\n"                            /* radius */
+"imul rsi, r10\n   mov rax, rsi\n   imul r11\n   sar rdx, 5\n   sar rsi, 63\n   sub rdx, rsi\n   sar rdx, 22\n"
+"mov dword ptr [rdi+16], edx\n   mov dword ptr [rdi+20], edx\n"
+"mov rax, rdi\n   ret\n"
+END(ui_box_of)
+
+/* ---- 19. ui_box_transform(rdi=out, [rsp+8..31]=box, rsi=sx, rdx=sy, ecx=ox, r8d=oy, r9d=tx, [rsp+32]=ty) -> rax=out ---- */
+FUNC(ui_box_transform)
+"mov r10, rdx\n"                                          /* r10 = sy */
+"add r9d, ecx\n"                                          /* r9d = ox + tx */
+"mov r11d, dword ptr [rsp+32]\n   add r11d, r8d\n"        /* r11d = oy + ty */
+"movsxd rcx, ecx\n   movsxd r8, r8d\n"
+"movsxd rax, dword ptr [rsp+8]\n   sub rax, rcx\n   imul rsi\n   add rax, 0x20000000\n   adc rdx, 0\n   shrd rax, rdx, 30\n   add eax, r9d\n   mov dword ptr [rdi], eax\n"
+"movsxd rax, dword ptr [rsp+12]\n   sub rax, r8\n   imul r10\n   add rax, 0x20000000\n   adc rdx, 0\n   shrd rax, rdx, 30\n   add eax, r11d\n   mov dword ptr [rdi+4], eax\n"
+"movsxd rax, dword ptr [rsp+16]\n   sub rax, rcx\n   imul rsi\n   add rax, 0x20000000\n   adc rdx, 0\n   shrd rax, rdx, 30\n   add eax, r9d\n   mov dword ptr [rdi+8], eax\n"
+"movsxd rax, dword ptr [rsp+20]\n   sub rax, r8\n   imul r10\n   add rax, 0x20000000\n   adc rdx, 0\n   shrd rax, rdx, 30\n   add eax, r11d\n   mov dword ptr [rdi+12], eax\n"
+"movsxd rax, dword ptr [rsp+24]\n   imul rsi\n   add rax, 0x20000000\n   adc rdx, 0\n   shrd rax, rdx, 30\n   mov dword ptr [rdi+16], eax\n"
+"movsxd rax, dword ptr [rsp+28]\n   imul r10\n   add rax, 0x20000000\n   adc rdx, 0\n   shrd rax, rdx, 30\n   mov dword ptr [rdi+20], eax\n"
+"mov rax, rdi\n   ret\n"
+END(ui_box_transform)
+
+/* ========================================================================= */
+/*  GROUP 4: ui_graph_*, ui_strips_*, ui_columns_* (7 functions)             */
+/* ========================================================================= */
+
+/* ---- 20. ui_graph_wire_key(rdi=g, rsi=event) -> eax ---- */
+FUNC(ui_graph_wire_key)
+"mov edx, dword ptr [rsi+8]\n"                            /* ev->a */
+"cmp dword ptr [rdi+264], 0\n   je 10f\n"                 /* g->naming */
+"cmp edx, 1\n   jne 1f\n"                                 /* ESC */
+"mov dword ptr [rdi+264], 0\n   mov eax, 3\n   ret\n"
+"1: cmp edx, 28\n   je 2f\n   cmp edx, 96\n   jne 3f\n"   /* ENTER */
+"2: mov dword ptr [rdi+264], 0\n   mov eax, 3\n   mov ecx, 515\n"
+"cmp dword ptr [rdi+268], 0\n   cmovne eax, ecx\n   ret\n"
+"3: cmp edx, 14\n   jne 4f\n"                             /* BACKSPACE */
+"mov ecx, dword ptr [rdi+268]\n"
+"31: test ecx, ecx\n   jle 32f\n   movzx r8d, byte ptr [rdi+rcx+287]\n"
+"and r8d, 0xc0\n   cmp r8d, 0x80\n   jne 32f\n   dec ecx\n   jmp 31b\n"
+"32: test ecx, ecx\n   setg al\n   movzx eax, al\n   sub ecx, eax\n"
+"mov dword ptr [rdi+268], ecx\n   movsxd rcx, ecx\n   mov byte ptr [rdi+rcx+288], 0\n"
+"mov eax, 3\n   ret\n"
+"4: mov ecx, dword ptr [rsi+12]\n"                        /* ev->b */
+"cmp ecx, 0x20\n   jl 9f\n   cmp ecx, 0x7f\n   je 9f\n   cmp ecx, 0x110000\n   jge 9f\n"
+"test dword ptr [rsi+4], 12\n   jnz 9f\n"
+"mov r8d, dword ptr [rdi+268]\n   movsxd r9, r8d\n   lea r10, [rdi+r9+288]\n"
+"cmp ecx, 0x80\n   jae 41f\n"
+"lea r11d, [r8+1]\n   cmp r11d, 64\n   jge 9f\n"
+"mov byte ptr [r10], cl\n   mov byte ptr [r10+1], 0\n   mov dword ptr [rdi+268], r11d\n   jmp 9f\n"
+"41: cmp ecx, 0x800\n   jae 42f\n"
+"lea r11d, [r8+2]\n   cmp r11d, 64\n   jge 9f\n"
+"mov eax, ecx\n   shr eax, 6\n   or eax, 0xc0\n   mov byte ptr [r10], al\n"
+"and ecx, 0x3f\n   or ecx, 0x80\n   mov byte ptr [r10+1], cl\n   mov byte ptr [r10+2], 0\n"
+"mov dword ptr [rdi+268], r11d\n   jmp 9f\n"
+"42: cmp ecx, 0x10000\n   jae 43f\n"
+"lea r11d, [r8+3]\n   cmp r11d, 64\n   jge 9f\n"
+"mov eax, ecx\n   shr eax, 12\n   or eax, 0xe0\n   mov byte ptr [r10], al\n"
+"mov eax, ecx\n   shr eax, 6\n   and eax, 0x3f\n   or eax, 0x80\n   mov byte ptr [r10+1], al\n"
+"and ecx, 0x3f\n   or ecx, 0x80\n   mov byte ptr [r10+2], cl\n   mov byte ptr [r10+3], 0\n"
+"mov dword ptr [rdi+268], r11d\n   jmp 9f\n"
+"43: lea r11d, [r8+4]\n   cmp r11d, 64\n   jge 9f\n"
+"mov eax, ecx\n   shr eax, 18\n   or eax, 0xf0\n   mov byte ptr [r10], al\n"
+"mov eax, ecx\n   shr eax, 12\n   and eax, 0x3f\n   or eax, 0x80\n   mov byte ptr [r10+1], al\n"
+"mov eax, ecx\n   shr eax, 6\n   and eax, 0x3f\n   or eax, 0x80\n   mov byte ptr [r10+2], al\n"
+"and ecx, 0x3f\n   or ecx, 0x80\n   mov byte ptr [r10+3], cl\n   mov byte ptr [r10+4], 0\n"
+"mov dword ptr [rdi+268], r11d\n"
+"9: mov eax, 3\n   ret\n"
+
+"10: lea ecx, [rdx-103]\n   cmp ecx, 5\n   ja 20f\n"
+"xor ecx, ecx\n   cmp edx, 106\n   sete cl\n   xor r8d, r8d\n   cmp edx, 105\n   sete r8b\n   sub ecx, r8d\n"
+"xor r9d, r9d\n   cmp edx, 108\n   sete r9b\n   xor r10d, r10d\n   cmp edx, 103\n   sete r10b\n   sub r9d, r10d\n"
+"mov eax, ecx\n   or eax, r9d\n   jz 20f\n"
+"push rbx\n   mov rbx, rdi\n   mov esi, ecx\n   mov edx, r9d\n   call " SYM(ui_graph_toward) "\n"
+"test eax, eax\n   js 11f\n"
+"mov dword ptr [rbx+108], eax\n   mov dword ptr [rbx+256], -1\n   mov eax, 7\n   pop rbx\n   ret\n"
+"11: mov eax, 1\n   pop rbx\n   ret\n"
+
+"20: mov ecx, dword ptr [rdi+108]\n   test ecx, ecx\n   js 90f\n"
+"cmp ecx, dword ptr [rdi+16]\n   jge 90f\n"
+"cmp edx, 28\n   je 21f\n   cmp edx, 96\n   jne 30f\n"
+"21: cmp dword ptr [rdi+260], 0\n   je 22f\n"
+"mov eax, 3\n   mov r8d, dword ptr [rdi+192]\n   cmp ecx, r8d\n   je 23f\n"
+"mov r9, qword ptr [rdi]\n   imul r10, rcx, 72\n   cmp byte ptr [r9+r10+48], 0\n   je 23f\n"
+"mov dword ptr [rdi+228], r8d\n   mov r11d, dword ptr [rdi+196]\n   mov dword ptr [rdi+232], r11d\n"
+"mov dword ptr [rdi+236], ecx\n   mov dword ptr [rdi+240], 0\n   or eax, 64\n"
+"23: mov dword ptr [rdi+192], -1\n   mov dword ptr [rdi+260], 0\n   ret\n"
+"22: mov r9, qword ptr [rdi]\n   imul r10, rcx, 72\n   cmp byte ptr [r9+r10+49], 0\n   je 91f\n"
+"mov dword ptr [rdi+192], ecx\n   mov dword ptr [rdi+196], 0\n"
+"mov dword ptr [rdi+200], -1\n   mov dword ptr [rdi+260], 1\n   mov eax, 3\n   ret\n"
+
+"30: cmp edx, 1\n   jne 35f\n   cmp dword ptr [rdi+260], 0\n   je 35f\n"
+"mov dword ptr [rdi+192], -1\n   mov dword ptr [rdi+260], 0\n   mov eax, 3\n   ret\n"
+
+"35: cmp edx, 15\n   jne 40f\n"
+"mov r8d, dword ptr [rdi+20]\n   test r8d, r8d\n   jle 91f\n"
+"mov r9, qword ptr [rdi+8]\n   mov r10d, dword ptr [rdi+256]\n"
+"xor r11d, r11d\n   mov eax, -1\n   xor edx, edx\n"        /* count=0, at=-1, e=0 */
+"push rbx\n   mov rbx, r9\n"
+"36: cmp word ptr [rbx], cx\n   je 37f\n   cmp word ptr [rbx+2], cx\n   jne 38f\n"
+"37: cmp edx, r10d\n   cmove eax, r11d\n   inc r11d\n"
+"38: add rbx, 14\n   inc edx\n   cmp edx, r8d\n   jl 36b\n"
+"test r11d, r11d\n   jz 399f\n"
+"mov edx, 1\n   test byte ptr [rsi+4], 2\n   mov r10d, -1\n   cmovne edx, r10d\n" /* step */
+"test eax, eax\n   jns 39f\n"
+"lea r10d, [r11-1]\n   xor eax, eax\n   test edx, edx\n   cmovle eax, r10d\n   jmp 34f\n"
+"39: add eax, edx\n   lea r10d, [r11-1]\n   test eax, eax\n   cmovs eax, r10d\n"
+"xor r10d, r10d\n   cmp eax, r11d\n   cmovge eax, r10d\n"
+"34: xor edx, edx\n   xor r10d, r10d\n   mov rbx, r9\n"
+"33: cmp word ptr [rbx], cx\n   je 331f\n   cmp word ptr [rbx+2], cx\n   jne 332f\n"
+"331: cmp r10d, eax\n   jne 333f\n   mov dword ptr [rdi+256], edx\n"
+"333: inc r10d\n"
+"332: add rbx, 14\n   inc edx\n   cmp edx, r8d\n   jl 33b\n"
+"pop rbx\n   mov eax, 3\n   ret\n"
+"399: pop rbx\n   mov eax, 1\n   ret\n"
+
+"40: mov r8d, dword ptr [rsi+12]\n   mov r9d, dword ptr [rdi+256]\n"
+"test r9d, r9d\n   js 50f\n   cmp r9d, dword ptr [rdi+20]\n   jge 50f\n"
+"mov eax, r8d\n   or eax, 0x20\n   cmp eax, 109\n   jne 45f\n"
+"mov dword ptr [rdi+220], r9d\n   mov eax, 1027\n   ret\n"
+"45: cmp edx, 111\n   je 46f\n   cmp edx, 14\n   jne 47f\n"
+"46: mov dword ptr [rdi+244], r9d\n   mov dword ptr [rdi+256], -1\n   mov eax, 131\n   ret\n"
+"47: cmp edx, 104\n   je 48f\n   cmp edx, 109\n   je 48f\n"
+"cmp r8d, 93\n   je 48f\n   cmp r8d, 91\n   jne 50f\n"
+"48: mov r10, qword ptr [rdi+8]\n   imul r11, r9, 14\n   cmp byte ptr [r10+r11+7], 0\n   je 50f\n"
+"push rbx\n   push r12\n   push r13\n   push r14\n   sub rsp, 8\n"
+"mov rbx, rdi\n   mov r12d, r9d\n   movzx r13d, word ptr [r10+r11+10]\n"
+"xor r14d, r14d\n   cmp edx, 104\n   sete r14b\n   cmp r8d, 93\n   sete al\n   or r14b, al\n"
+"call " SYM(ui_graph_most_level) "\n"
+"cdq\n   mov ecx, 20\n   idiv ecx\n"
+"mov ecx, eax\n   neg ecx\n   test r14d, r14d\n   cmove eax, ecx\n"
+"lea edx, [r13+rax]\n   mov rdi, rbx\n   mov esi, r12d\n   call " SYM(ui_graph_turn) "\n"
+"or eax, 1\n   add rsp, 8\n   pop r14\n   pop r13\n   pop r12\n   pop rbx\n   ret\n"
+
+"50: cmp edx, 60\n   jne 90f\n"
+"mov r9, qword ptr [rdi]\n   imul r10, rcx, 72\n   test dword ptr [r9+r10+16], 32\n   jz 90f\n"
+"sub rsp, 8\n   mov esi, ecx\n   call " SYM(ui_graph_name_begin) "\n"
+"mov eax, 3\n   add rsp, 8\n   ret\n"
+"90: xor eax, eax\n   ret\n"
+"91: mov eax, 1\n   ret\n"
+END(ui_graph_wire_key)
+
+/* ---- 21. ui_graph_key(rdi=ui, rsi=g, rdx=event) -> eax ---- */
+FUNC(ui_graph_key)
+"cmp dword ptr [rdx], 1\n   jne 9f\n"
+"mov ecx, dword ptr [rdx+4]\n   and ecx, 1\n"             /* down */
+"mov r8d, dword ptr [rdx+8]\n"                            /* ev->a */
+"cmp r8d, 57\n   jne 1f\n   cmp dword ptr [rsi+264], 0\n   jne 1f\n"
+"mov r9d, dword ptr [rsi+72]\n   xor eax, eax\n"
+"test ecx, ecx\n   setne al\n   test r9d, r9d\n   setne r10b\n   and al, r10b\n"
+"mov dword ptr [rsi+172], eax\n"
+"test ecx, ecx\n   jnz 11f\n   cmp dword ptr [rsi+128], 3\n   jne 11f\n   mov dword ptr [rsi+128], 0\n"
+"11: xor eax, eax\n   test r9d, r9d\n   setne al\n   ret\n"
+"1: test ecx, ecx\n   jz 9f\n   cmp dword ptr [rsi+72], 0\n   je 9f\n"
+"push rbx\n   push r12\n   push r13\n"
+"mov rbx, rdi\n   mov r12, rsi\n   mov r13, rdx\n"
+"test dword ptr [r12+48], 16\n   jz 2f\n"
+"mov rdi, r12\n   mov rsi, r13\n   call " SYM(ui_graph_wire_key) "\n"
+"test eax, eax\n   jnz 8f\n"
+"2: mov ecx, dword ptr [r13+8]\n   mov edx, dword ptr [r13+12]\n"
+"cmp ecx, 102\n   je 3f\n   mov eax, edx\n   or eax, 0x20\n   cmp eax, 102\n   jne 4f\n"
+"3: mov rdi, rbx\n   mov rsi, r12\n   call " SYM(ui_graph_home) "\n"
+"mov eax, 35\n   jmp 8f\n"
+"4: cmp edx, 43\n   je 5f\n   cmp edx, 61\n   je 5f\n"
+"cmp edx, 45\n   je 6f\n   cmp edx, 95\n   je 6f\n"
+"xor eax, eax\n   jmp 8f\n"
+"5: mov rax, qword ptr [r12+80]\n   lea rax, [rax+rax*4]\n"
+"lea rcx, [rax+3]\n   test rax, rax\n   cmovs rax, rcx\n   sar rax, 2\n   inc rax\n   mov rsi, rax\n   jmp 7f\n"
+"6: mov rax, qword ptr [r12+80]\n   shl rax, 2\n   cqo\n   mov rcx, 5\n   idiv rcx\n   mov rsi, rax\n"
+"7: mov eax, dword ptr [r12+32]\n   cdq\n   sub eax, edx\n   sar eax, 1\n   add eax, dword ptr [r12+24]\n   mov edx, eax\n"
+"mov eax, dword ptr [r12+36]\n   cdq\n   sub eax, edx\n   sar eax, 1\n   add eax, dword ptr [r12+28]\n   mov ecx, eax\n"
+"mov rdi, r12\n   call " SYM(ui_graph_zoom_at) "\n"
+"mov ecx, 35\n   test eax, eax\n   mov eax, 1\n   cmovne eax, ecx\n"
+"8: pop r13\n   pop r12\n   pop rbx\n   ret\n"
+"9: xor eax, eax\n   ret\n"
+END(ui_graph_key)
+
+/* ---- 22. ui_graph_port_at(rdi=ui, rsi=g, edx=px, ecx=py, r8=out, r9=port) -> eax ---- */
+FUNC(ui_graph_port_at)
+"push rbx\n   push rbp\n   push r12\n   push r13\n   push r14\n   push r15\n   sub rsp, 56\n"
+/* [0]=x, [8]=y, [16]=out, [24]=port, [32]=reach, [40]=qx, [48]=qy */
+"mov rbx, rsi\n   mov qword ptr [rsp+16], r8\n   mov qword ptr [rsp+24], r9\n"
+"mov eax, dword ptr [rdi+32]\n   shl eax, 2\n   mov r10d, eax\n   movsxd rax, eax\n"
+"imul rax, rax, 0x51eb851f\n   sar rax, 37\n   sar r10d, 31\n   sub eax, r10d\n"
+"shl eax, 8\n   movsxd rax, eax\n   lea rax, [rax+rax*2]\n   mov qword ptr [rsp+32], rax\n"
+"movsxd rax, edx\n   shl rax, 8\n   add rax, 128\n   mov qword ptr [rsp+40], rax\n"
+"movsxd rax, ecx\n   shl rax, 8\n   add rax, 128\n   mov qword ptr [rsp+48], rax\n"
+"mov r12d, dword ptr [rbx+16]\n   dec r12d\n"
+"1: test r12d, r12d\n   js 8f\n"
+"mov r13d, 1\n"
+"2: mov rax, qword ptr [rbx]\n   imul rdx, r12, 72\n   movsxd rcx, r13d\n   add rdx, rcx\n"
+"movzx r15d, byte ptr [rax+rdx+48]\n   xor r14d, r14d\n"
+"3: cmp r14d, r15d\n   jge 4f\n"
+"mov rdi, rbx\n   mov esi, r12d\n   mov edx, r13d\n   mov ecx, r14d\n"
+"mov r8, rsp\n   lea r9, [rsp+8]\n   call " SYM(ui_graph_port) "\n"
+"mov rax, qword ptr [rsp]\n   sub rax, qword ptr [rsp+40]\n   mov rdx, rax\n   neg rdx\n   cmovs rdx, rax\n"
+"cmp rdx, qword ptr [rsp+32]\n   jg 31f\n"
+"mov rax, qword ptr [rsp+8]\n   sub rax, qword ptr [rsp+48]\n   mov rdx, rax\n   neg rdx\n   cmovs rdx, rax\n"
+"cmp rdx, qword ptr [rsp+32]\n   jg 31f\n"
+"mov rax, qword ptr [rsp+16]\n   mov dword ptr [rax], r13d\n"
+"mov rax, qword ptr [rsp+24]\n   mov dword ptr [rax], r14d\n"
+"mov eax, r12d\n   jmp 9f\n"
+"31: inc r14d\n   jmp 3b\n"
+"4: dec r13d\n   jns 2b\n"
+"dec r12d\n   jmp 1b\n"
+"8: mov eax, -1\n"
+"9: add rsp, 56\n   pop r15\n   pop r14\n   pop r13\n   pop r12\n   pop rbp\n   pop rbx\n   ret\n"
+END(ui_graph_port_at)
+
+/* ---- 23. ui_graph_rect(rdi=out, esi=x0, edx=y0, ecx=x1, r8d=y1, r9d=radius) -> rax=out ---- */
+FUNC(ui_graph_rect)
+"shl esi, 8\n   shl edx, 8\n   shl ecx, 8\n   shl r8d, 8\n   shl r9d, 8\n"
+"mov dword ptr [rdi], esi\n   mov dword ptr [rdi+4], edx\n"
+"mov dword ptr [rdi+8], ecx\n   mov dword ptr [rdi+12], r8d\n"
+"mov dword ptr [rdi+16], r9d\n   mov dword ptr [rdi+20], r9d\n"
+"mov rax, rdi\n   ret\n"
+END(ui_graph_rect)
+
+/* ---- 24. ui_strips_begin(rdi=s) ---- */
+FUNC(ui_strips_begin)
+"mov r8, rdi\n   cmp dword ptr [r8+180260], 0\n   jne 2f\n"
+"lea rax, [r8+179408]\n   mov ecx, 816\n   pxor xmm0, xmm0\n"
+"1: movups xmmword ptr [rax], xmm0\n   add rax, 16\n   sub ecx, 16\n   jnz 1b\n"
+"mov dword ptr [r8+13608], -1\n   mov dword ptr [r8+13612], 0\n"
+"mov dword ptr [r8+180260], 1\n"
+"2: mov edx, dword ptr [r8+13600]\n   test edx, edx\n   jle 4f\n"
+"imul rcx, rdx, 200\n   mov rsi, r8\n   lea rdi, [r8+6800]\n"
+"3: cmp rcx, 64\n   jb 31f\n"
+"movups xmm0, xmmword ptr [rsi]\n   movups xmm1, xmmword ptr [rsi+16]\n"
+"movups xmm2, xmmword ptr [rsi+32]\n   movups xmm3, xmmword ptr [rsi+48]\n"
+"movups xmmword ptr [rdi], xmm0\n   movups xmmword ptr [rdi+16], xmm1\n"
+"movups xmmword ptr [rdi+32], xmm2\n   movups xmmword ptr [rdi+48], xmm3\n"
+"add rsi, 64\n   add rdi, 64\n   sub rcx, 64\n   jmp 3b\n"
+"31: test rcx, rcx\n   jz 4f\n"
+"32: mov rax, qword ptr [rsi]\n   mov qword ptr [rdi], rax\n"
+"add rsi, 8\n   add rdi, 8\n   sub rcx, 8\n   jnz 32b\n"
+"4: mov dword ptr [r8+13604], edx\n   mov dword ptr [r8+13600], 0\n"
+"mov dword ptr [r8+180256], 1\n   ret\n"
+END(ui_strips_begin)
+
+/* ---- 25. ui_strip_part(rdi=out, rsi=s, edx=k, ecx=part) -> rax=out ---- */
+FUNC(ui_strip_part)
+"push rbx\n   push r12\n   push r13\n   push r14\n   sub rsp, 8\n"
+"mov rbx, rdi\n   mov r12, rsi\n   mov r13d, edx\n   mov r14d, ecx\n"
+"lea rdi, [r12+153984]\n   call " SYM(ui_tree_ready) "\n"
+"mov r8, qword ptr [r12+153984]\n"
+"mov eax, dword ptr [r12+178768]\n   sub eax, 8\n   movsxd rax, eax\n   imul rax, rax, 192\n"
+"lea r9, [r8+rax]\n"
+"movsxd rdx, r14d\n   imul rdx, rdx, 192\n   lea rsi, [r9+rdx]\n"
+"movups xmm0, xmmword ptr [rsi]\n   movups xmm1, xmmword ptr [rsi+16]\n"
+"movups xmm2, xmmword ptr [rsi+32]\n   movups xmm3, xmmword ptr [rsi+48]\n"
+"movups xmmword ptr [rbx], xmm0\n   movups xmmword ptr [rbx+16], xmm1\n"
+"movups xmmword ptr [rbx+32], xmm2\n   movups xmmword ptr [rbx+48], xmm3\n"
+"movups xmm0, xmmword ptr [rsi+64]\n   movups xmm1, xmmword ptr [rsi+80]\n"
+"movups xmm2, xmmword ptr [rsi+96]\n   movups xmm3, xmmword ptr [rsi+112]\n"
+"movups xmmword ptr [rbx+64], xmm0\n   movups xmmword ptr [rbx+80], xmm1\n"
+"movups xmmword ptr [rbx+96], xmm2\n   movups xmmword ptr [rbx+112], xmm3\n"
+"movups xmm0, xmmword ptr [rsi+128]\n   movups xmm1, xmmword ptr [rsi+144]\n"
+"movups xmm2, xmmword ptr [rsi+160]\n   movups xmm3, xmmword ptr [rsi+176]\n"
+"movups xmmword ptr [rbx+128], xmm0\n   movups xmmword ptr [rbx+144], xmm1\n"
+"movups xmmword ptr [rbx+160], xmm2\n   movups xmmword ptr [rbx+176], xmm3\n"
+"lea eax, [r13+1]\n   movsxd rax, eax\n   imul rax, rax, 192\n"
+"mov edx, dword ptr [r8+rax+168]\n   sub edx, dword ptr [r9+168]\n"
+"add dword ptr [rbx+168], edx\n"
+"mov rax, rbx\n   add rsp, 8\n   pop r14\n   pop r13\n   pop r12\n   pop rbx\n   ret\n"
+END(ui_strip_part)
+
+/* ---- 26. ui_columns_line(rdi=f, rsi=key, rdx=at) -> rax ---- */
+FUNC(ui_columns_line)
+"xor rcx, rcx\n"
+"1: cmp byte ptr [rsi+rcx], 0\n   je 2f\n   inc rcx\n   jmp 1b\n"
+"2: mov r8, qword ptr [rdi]\n   test r8, r8\n   jz 9f\n"
+"mov r9, qword ptr [rdi+8]\n   xor r10, r10\n"            /* from = 0 */
+"3: cmp r10, r9\n   jae 9f\n"
+"mov r11, r10\n"                                          /* stop = from */
+"4: cmp r11, r9\n   jae 5f\n   cmp byte ptr [r8+r11], 10\n   je 5f\n   inc r11\n   jmp 4b\n"
+"5: mov rax, r11\n   sub rax, r10\n   cmp rax, rcx\n   jbe 7f\n"
+"lea rdi, [r10+rcx]\n   cmp byte ptr [r8+rdi], 9\n   jne 7f\n"
+"push rsi\n   push rcx\n   lea rdi, [r8+r10]\n   repe cmpsb\n"
+"pop rcx\n   pop rsi\n   je 8f\n"
+"7: lea r10, [r11+1]\n   jmp 3b\n"
+"8: mov qword ptr [rdx], r10\n   ret\n"
+"9: xor eax, eax\n   ret\n"
+END(ui_columns_line)
+
+ATT
+);
+#endif /* COFF */
+#elif RISCV64
+__asm__(
+TEXT
+
+/* ========================================================================= */
+/*  GROUP 2: ui_select_* (9 functions)                                       */
+/* ========================================================================= */
+
+/* ---- 1. ui_select_drag_to(a0=ui, a1=s, a2=at, a3=reveal) ---- */
+FUNC(ui_select_drag_to)
+"addi sp, sp, -80\n"
+"sd ra, 72(sp)\n   sd s0, 64(sp)\n   sd s1, 56(sp)\n   sd s2, 48(sp)\n   sd s3, 40(sp)\n"
+"mv s0, a0\n   mv s1, a1\n   mv s2, a2\n   mv s3, a3\n"
+"sd a2, 0(sp)\n   sd a2, 8(sp)\n"
+"ld t0, 0(s1)\n   ld a0, 8(s1)\n   lw a1, 48(s1)\n"
+"mv a2, s2\n   mv a3, sp\n   addi a4, sp, 8\n   ld t0, 16(t0)\n   jalr t0\n"
+"lw a0, 48(s1)\n   ld a1, 176(s1)\n   ld a2, 184(s1)\n"
+"ld a3, 0(sp)\n   ld a4, 8(sp)\n   mv a5, s2\n   addi a6, sp, 16\n   addi a7, sp, 24\n"
+"call " SYM(ui_select_extend) "\n"
+"ld t0, 0(s1)\n   ld a0, 8(s1)\n   ld a1, 16(sp)\n   ld a2, 24(sp)\n   ld t0, 48(t0)\n   jalr t0\n"
+"ld t0, 0(s1)\n   mv a0, s0\n   ld a1, 8(s1)\n   mv a2, s3\n   ld t0, 96(t0)\n"
+"ld s3, 40(sp)\n   ld s2, 48(sp)\n   ld s1, 56(sp)\n   ld s0, 64(sp)\n   ld ra, 72(sp)\n"
+"addi sp, sp, 80\n   jr t0\n"
+END(ui_select_drag_to)
+
+/* ---- 2. ui_select_shift(a0=ui, a1=s, a2=at) ---- */
+FUNC(ui_select_shift)
+"addi sp, sp, -48\n"
+"sd ra, 40(sp)\n   sd s0, 32(sp)\n   sd s1, 24(sp)\n"
+"mv s0, a1\n   mv s1, a2\n"
+"ld t0, 0(s0)\n   ld a0, 8(s0)\n   mv a1, sp\n   addi a2, sp, 8\n   ld t0, 32(t0)\n   jalr t0\n"
+"ld t0, 0(s0)\n   ld a0, 8(s0)\n   ld a1, 0(sp)\n   mv a2, s1\n   ld t0, 48(t0)\n"
+"ld s1, 24(sp)\n   ld s0, 32(sp)\n   ld ra, 40(sp)\n   addi sp, sp, 48\n   jr t0\n"
+END(ui_select_shift)
+
+/* ---- 3. ui_select_start(a0=s, a1=at, a2=clicks, a3=set) ---- */
+FUNC(ui_select_start)
+"addi sp, sp, -64\n"
+"sd ra, 56(sp)\n   sd s0, 48(sp)\n   sd s1, 40(sp)\n   sd s2, 32(sp)\n   sd s3, 24(sp)\n   sd s4, 16(sp)\n"
+"mv s0, a0\n   mv s1, a1\n   mv s2, a2\n   mv s3, a3\n"
+"sd a1, 0(sp)\n   sd a1, 8(sp)\n"
+"mv a0, s2\n   call " SYM(ui_select_kind) "\n   mv s4, a0\n"
+"ld t0, 0(s0)\n   ld a0, 8(s0)\n   mv a1, s4\n   mv a2, s1\n"
+"mv a3, sp\n   addi a4, sp, 8\n   ld t0, 16(t0)\n   jalr t0\n"
+"sext.w s3, s3\n   beqz s3, 1f\n"
+"ld t0, 0(s0)\n   ld a0, 8(s0)\n   ld a1, 0(sp)\n   ld a2, 8(sp)\n   ld t0, 40(t0)\n   jalr t0\n"
+"1: sw s2, 76(s0)\n   sw s4, 48(s0)\n"
+"ld t1, 0(sp)\n   ld t2, 8(sp)\n   sd t1, 176(s0)\n   sd t2, 184(s0)\n"
+"ld s4, 16(sp)\n   ld s3, 24(sp)\n   ld s2, 32(sp)\n   ld s1, 40(sp)\n"
+"ld s0, 48(sp)\n   ld ra, 56(sp)\n   addi sp, sp, 64\n   ret\n"
+END(ui_select_start)
+
+/* ---- 4. ui_select_track(a0=ui, a1=s, a2=px, a3=py, a4=ex, a5=ey, a6=inset, a7=clamp) -> a0 ---- */
+FUNC(ui_select_track)
+"addi sp, sp, -112\n"
+"sd ra, 104(sp)\n   sd s0, 96(sp)\n   sd s1, 88(sp)\n   sd s2, 80(sp)\n"
+"sd s3, 72(sp)\n   sd s4, 64(sp)\n   sd s5, 56(sp)\n   sd s6, 48(sp)\n   sd s7, 40(sp)\n"
+"mv s0, a0\n   mv s1, a1\n   sext.w s2, a2\n   sext.w s3, a3\n"
+"sext.w s4, a4\n   sext.w s5, a5\n   sext.w s6, a6\n   sext.w s7, a7\n"
+"ld t0, 0(s1)\n   ld a0, 8(s1)\n   mv a1, sp\n   ld t0, 0(t0)\n   jalr t0\n"
+"sw s4, 52(s1)\n   sw s5, 56(s1)\n"
+"lw t0, 0(sp)\n   lw t1, 4(sp)\n   lw t2, 8(sp)\n   lw t3, 12(sp)\n   lw t4, 20(sp)\n"
+"beqz t4, 10f\n   mv t5, t0\n   mv t6, t2\n   mv a2, s2\n   j 11f\n"
+"10: mv t5, t1\n   mv t6, t3\n   mv a2, s3\n"
+"11: addw t5, t5, s6\n   subw t6, t6, s6\n"
+"blt a2, t5, 12f\n   bge a2, t6, 13f\n   li a3, 0\n   j 14f\n"
+"12: subw a3, a2, t5\n   j 14f\n"
+"13: subw a3, a2, t6\n   addiw a3, a3, 1\n"
+"14: sw a3, 200(s1)\n"
+"beqz s7, 1f\n"
+"bge s4, t0, 15f\n   mv s4, t0\n   j 1f\n"
+"15: blt s4, t2, 1f\n   addiw s4, t2, -1\n"
+"1: bge s5, t1, 16f\n   mv s5, t1\n   j 2f\n"
+"16: blt s5, t3, 2f\n   addiw s5, t3, -1\n"
+"2: ld t0, 0(s1)\n   mv a0, s0\n   ld a1, 8(s1)\n   mv a2, s4\n   mv a3, s5\n   ld t0, 8(t0)\n"
+"ld s7, 40(sp)\n   ld s6, 48(sp)\n   ld s5, 56(sp)\n   ld s4, 64(sp)\n"
+"ld s3, 72(sp)\n   ld s2, 80(sp)\n   ld s1, 88(sp)\n   ld s0, 96(sp)\n"
+"ld ra, 104(sp)\n   addi sp, sp, 112\n   jr t0\n"
+END(ui_select_track)
+
+/* ---- 5. ui_select_lines_moved(a0=s, a1=up) -> a0 ---- */
+FUNC(ui_select_lines_moved)
+"addi sp, sp, -64\n"
+"sd ra, 56(sp)\n   sd s0, 48(sp)\n   sd s1, 40(sp)\n"
+"mv s0, a0\n   sext.w s1, a1\n   lw t0, 72(s0)\n   add s1, s1, t0\n"
+"ld t0, 0(s0)\n   ld a0, 8(s0)\n   mv a1, sp\n   ld t0, 0(t0)\n   jalr t0\n"
+"lw t1, 16(sp)\n   blez t1, 1f\n"
+"div a0, s1, t1\n   mul t2, a0, t1\n   sub t2, s1, t2\n   sw t2, 72(s0)\n   j 2f\n"
+"1: sw zero, 72(s0)\n   li a0, 0\n"
+"2: ld s1, 40(sp)\n   ld s0, 48(sp)\n   ld ra, 56(sp)\n   addi sp, sp, 64\n   ret\n"
+END(ui_select_lines_moved)
+
+/* ---- 6. ui_select_bar_item(a0=s, a1=x, a2=y) -> a0 ---- */
+FUNC(ui_select_bar_item)
+"lw t0, 44(a0)\n   beqz t0, 9f\n"
+"lw t1, 104(a0)\n   lw t2, 108(a0)\n   lw t3, 112(a0)\n   lw t4, 116(a0)\n"
+"subw a1, a1, t1\n   bltz a1, 9f\n   bge a1, t3, 9f\n"
+"subw a2, a2, t2\n   bltz a2, 9f\n   bge a2, t4, 9f\n"
+"lw t0, 120(a0)\n   blez t0, 9f\n"
+"addi t1, a0, 140\n   li t2, 0\n"
+"1: lw t3, 0(t1)\n   blt a1, t3, 2f\n"
+"addi t1, t1, 4\n   addi t2, t2, 1\n   blt t2, t0, 1b\n"
+"9: li a0, -1\n   ret\n"
+"2: mv a0, t2\n   ret\n"
+END(ui_select_bar_item)
+
+/* ---- 7. ui_select_ordered(a0=s, a1=start, a2=finish) ---- */
+FUNC(ui_select_ordered)
+"addi sp, sp, -48\n"
+"sd ra, 40(sp)\n   sd s0, 32(sp)\n   sd s1, 24(sp)\n"
+"mv s0, a1\n   mv s1, a2\n"
+"ld t0, 0(a0)\n   ld a0, 8(a0)\n   mv a1, sp\n   addi a2, sp, 8\n   ld t0, 32(t0)\n   jalr t0\n"
+"ld t0, 0(sp)\n   ld t1, 8(sp)\n   bltu t0, t1, 1f\n"
+"sd t1, 0(s0)\n   sd t0, 0(s1)\n   j 2f\n"
+"1: sd t0, 0(s0)\n   sd t1, 0(s1)\n"
+"2: ld s1, 24(sp)\n   ld s0, 32(sp)\n   ld ra, 40(sp)\n   addi sp, sp, 48\n   ret\n"
+END(ui_select_ordered)
+
+/* ---- 8. ui_select_handle_hit(a0=ui, a1=s, a2=x, a3=y) -> a0 ---- */
+FUNC(ui_select_handle_hit)
+"lw t0, 32(a1)\n   bnez t0, 0f\n   li a0, 0\n   ret\n"
+"0: addi sp, sp, -144\n"
+"sd ra, 136(sp)\n   sd s0, 128(sp)\n   sd s1, 120(sp)\n   sd s2, 112(sp)\n   sd s3, 104(sp)\n"
+"sd s4, 96(sp)\n   sd s5, 88(sp)\n   sd s6, 80(sp)\n   sd s7, 72(sp)\n   sd s8, 64(sp)\n"
+"mv s0, a0\n   mv s1, a1\n   sext.w s2, a2\n   sext.w s3, a3\n"
+"ld t0, 0(s1)\n   ld a0, 8(s1)\n   ld t0, 64(t0)\n   jalr t0\n"
+"sext.w a0, a0\n   beqz a0, 8f\n"
+"lw t0, 32(s0)\n   li t1, 6\n   mulw t2, t0, t1\n   li t3, 0x51eb851f\n"
+"mul t4, t2, t3\n   srai t4, t4, 37\n   sraiw t5, t2, 31\n   subw s4, t4, t5\n" /* radius */
+"slliw t2, t2, 3\n   mul t4, t2, t3\n   srai t4, t4, 37\n   sraiw t5, t2, 31\n   subw s5, t4, t5\n" /* target */
+"ld t0, 0(s1)\n   ld a0, 8(s1)\n   mv a1, sp\n   ld t0, 0(t0)\n   jalr t0\n"
+"ld t0, 0(s1)\n   ld a0, 8(s1)\n   addi a1, sp, 24\n   addi a2, sp, 32\n   ld t0, 32(t0)\n   jalr t0\n"
+"ld t0, 24(sp)\n   ld t1, 32(sp)\n   bltu t0, t1, 10f\n   sd t1, 24(sp)\n   sd t0, 32(sp)\n"
+"10: li s6, 0\n   li s7, 0\n   li s8, 1\n"
+"1: li t0, 2\n   beq s8, t0, 11f\n   ld a2, 24(sp)\n   j 12f\n"
+"11: ld a2, 32(sp)\n"
+"12: ld t0, 0(s1)\n   mv a0, s0\n   ld a1, 8(s1)\n   addi a3, sp, 40\n   addi a4, sp, 44\n"
+"ld t0, 24(t0)\n   jalr t0\n   sext.w a0, a0\n   bnez a0, 2f\n"
+"lw t0, 40(sp)\n   lw t1, 44(sp)\n   lw t2, 16(sp)\n"
+"li a0, 1\n   mv a1, s5\n   mv a2, s2\n   mv a3, s3\n"
+"subw a4, t0, s4\n   addw a5, t1, t2\n   slliw a6, s4, 1\n   mv a7, a6\n"
+"call " SYM(ui_reach_hit) "\n   sext.w a0, a0\n   beqz a0, 2f\n"
+"lw t0, 40(sp)\n   lw t1, 44(sp)\n   lw t2, 16(sp)\n"
+"subw t0, s2, t0\n   addw t1, t1, t2\n   addw t1, t1, s4\n   subw t1, s3, t1\n"
+"mul t0, t0, t0\n   mul t1, t1, t1\n   add t0, t0, t1\n"
+"beqz s6, 3f\n   bge t0, s7, 2f\n"
+"3: mv s6, s8\n   mv s7, t0\n"
+"2: addi s8, s8, 1\n   li t0, 2\n   ble s8, t0, 1b\n"
+"mv a0, s6\n   j 9f\n"
+"8: li a0, 0\n"
+"9: ld s8, 64(sp)\n   ld s7, 72(sp)\n   ld s6, 80(sp)\n   ld s5, 88(sp)\n"
+"ld s4, 96(sp)\n   ld s3, 104(sp)\n   ld s2, 112(sp)\n   ld s1, 120(sp)\n"
+"ld s0, 128(sp)\n   ld ra, 136(sp)\n   addi sp, sp, 144\n   ret\n"
+END(ui_select_handle_hit)
+
+/* ---- 9. ui_select_reach(a0=ui, a1=s, a2=x, a3=y) -> a0 ---- */
+FUNC(ui_select_reach)
+"lw t0, 44(a1)\n   beqz t0, 1f\n"
+"lw t1, 104(a1)\n   lw t2, 108(a1)\n   lw t3, 112(a1)\n   lw t4, 116(a1)\n"
+"subw t5, a2, t1\n   bltz t5, 1f\n   bge t5, t3, 1f\n"
+"subw t5, a3, t2\n   bltz t5, 1f\n   bge t5, t4, 1f\n"
+"li a0, 1\n   ret\n"
+"1: addi sp, sp, -16\n   sd ra, 8(sp)\n   call " SYM(ui_select_handle_hit) "\n"
+"sext.w a0, a0\n   snez a0, a0\n   ld ra, 8(sp)\n   addi sp, sp, 16\n   ret\n"
+END(ui_select_reach)
+
+/* ========================================================================= */
+/*  GROUP 3: ui_draw_list_*, ui_scene_*, ui_side_*, ui_box_* (10 functions)  */
+/* ========================================================================= */
+
+/* ---- 10. ui_draw_list_open(a0=base, a1=bytes, a2=view) -> a0 ---- */
+FUNC(ui_draw_list_open)
+"beqz a0, 8f\n   li t0, 64\n   bltu a1, t0, 8f\n"
+"lwu t1, 8(a0)\n   fence r, rw\n"
+"andi t2, t1, 1\n   bnez t2, 7f\n"
+"lwu t2, 0(a0)\n   li t3, 0x4d574c53\n   bne t2, t3, 6f\n"
+"lwu t2, 4(a0)\n   li t3, 1\n   bne t2, t3, 6f\n"
+"lwu t2, 60(a0)\n   andi t2, t2, 1\n   bnez t2, 6f\n"
+"lwu t2, 12(a0)\n   lwu t3, 20(a0)\n   lwu t4, 16(a0)\n" /* half_idx, room, count */
+"addi t5, a1, -64\n   srli t5, t5, 1\n   andi t5, t5, -16\n" /* half */
+"slli t6, t3, 5\n"                                       /* ops */
+"li a3, 1\n   bgtu t2, a3, 6f\n   beqz t3, 6f\n"
+"addi a3, t6, 16\n   bleu t5, a3, 6f\n"
+"bgtu t4, t3, 6f\n"
+"mul a3, t2, t5\n   addi a3, a3, 64\n"                   /* at */
+"add a4, a3, t6\n   lwu a5, 52(a0)\n   bne a5, a4, 6f\n"
+"sub a6, t5, t6\n   lwu a7, 56(a0)\n   bgtu a7, a6, 6f\n"
+"add a3, a0, a3\n   sd a3, 0(a2)\n"
+"add a4, a0, a4\n   sd a4, 8(a2)\n"
+"sw t4, 16(a2)\n   sw t3, 20(a2)\n"
+"lwu t0, 24(a0)\n   sw t0, 24(a2)\n   lwu t0, 28(a0)\n   sw t0, 28(a2)\n"
+"sw t1, 32(a2)\n   sw t2, 36(a2)\n"
+"lwu t0, 32(a0)\n   sd t0, 40(a2)\n"
+"sd a5, 48(a2)\n   sd a7, 56(a2)\n"
+"lw t0, 36(a0)\n   sw t0, 64(a2)\n   lw t0, 40(a0)\n   sw t0, 68(a2)\n"
+"lw t0, 44(a0)\n   sw t0, 72(a2)\n   lw t0, 48(a0)\n   sw t0, 76(a2)\n"
+"li a0, 1\n   ret\n"
+"6: fence r, rw\n   lwu t2, 8(a0)\n   bne t2, t1, 7f\n"
+"8: li a0, -1\n   ret\n"
+"7: li a0, 0\n   ret\n"
+END(ui_draw_list_open)
+
+/* ---- 11. ui_draw_list_still(a0=base, a1=view) -> a0 ---- */
+FUNC(ui_draw_list_still)
+"fence r, rw\n   lwu t0, 8(a0)\n   lwu t1, 32(a1)\n"
+"sub t0, t0, t1\n   seqz a0, t0\n   ret\n"
+END(ui_draw_list_still)
+
+/* ---- 12. ui_draw_list_init(a0=list, a1=memory, a2=bytes, a3=room) -> a0 ---- */
+FUNC(ui_draw_list_init)
+"sw zero, 32(a0)\n   slli a3, a3, 32\n   srli a3, a3, 32\n"
+"beqz a1, 9f\n   beqz a3, 9f\n   li t0, 64\n   bltu a2, t0, 9f\n"
+"addi t1, a2, -64\n   srli t1, t1, 1\n   andi t1, t1, -16\n"
+"slli t2, a3, 5\n   addi t2, t2, 16\n   bleu t1, t2, 9f\n"
+"sd zero, 0(a1)\n   sd zero, 8(a1)\n   sd zero, 16(a1)\n   sd zero, 24(a1)\n"
+"sd zero, 32(a1)\n   sd zero, 40(a1)\n   sd zero, 48(a1)\n   sd zero, 56(a1)\n"
+"li t3, 0x4d574c53\n   li t4, 1\n"
+"sw t3, 0(a1)\n   sw t4, 4(a1)\n   sw t4, 12(a1)\n   sw a3, 20(a1)\n"
+"sd a1, 0(a0)\n   sd a2, 8(a0)\n   sd t1, 16(a0)\n   sw a3, 24(a0)\n   sw t4, 32(a0)\n"
+"li a0, 1\n   ret\n"
+"9: li a0, 0\n   ret\n"
+END(ui_draw_list_init)
+
+/* ---- 13. ui_scene_begin(a0=ui, a1=list) -> a0 ---- */
+FUNC(ui_scene_begin)
+"lw t0, 32(a1)\n   beqz t0, 9f\n"
+"ld t0, 640(a0)\n   bnez t0, 9f\n"
+"ld t1, 0(a1)\n   lwu t2, 12(t1)\n   xori t2, t2, 1\n   sw t2, 28(a1)\n"
+"ld t3, 16(a1)\n   lwu t4, 24(a1)\n"
+"mul t5, t2, t3\n   addi t5, t5, 64\n   slli t6, t4, 5\n"
+"add a2, t1, t5\n   sd a2, 40(a1)\n"
+"sw zero, 48(a1)\n   sw t4, 52(a1)\n"
+"add a3, a2, t6\n   sd a3, 56(a1)\n"
+"sd zero, 64(a1)\n   sub a4, t3, t6\n   sd a4, 72(a1)\n"
+"add a5, t5, t6\n   sd a5, 80(a1)\n"
+"sw zero, 88(a1)\n   sw zero, 92(a1)\n   sw zero, 96(a1)\n   sw zero, 100(a1)\n"
+"sw zero, 104(a1)\n   sw zero, 108(a1)\n   sw zero, 112(a1)\n"
+"lwu t0, 116(a1)\n   addiw t0, t0, 1\n   sw t0, 116(a1)\n   beqz t0, 1f\n"
+"2: addi a2, a1, 40\n   sd a2, 640(a0)\n   li a0, 1\n   ret\n"
+"1: addi a2, a1, 120\n   li a3, 32768\n"
+"3: sd zero, 0(a2)\n   sd zero, 8(a2)\n   sd zero, 16(a2)\n   sd zero, 24(a2)\n"
+"addi a2, a2, 32\n   addi a3, a3, -32\n   bnez a3, 3b\n"
+"li t0, 1\n   sw t0, 116(a1)\n   j 2b\n"
+"9: li a0, 0\n   ret\n"
+END(ui_scene_begin)
+
+/* ---- 14. ui_draw_list_publish(a0=ui, a1=list) ---- */
+FUNC(ui_draw_list_publish)
+"ld t0, 0(a1)\n   lwu t1, 8(t0)\n"
+"lw t2, 92(a1)\n   lw t3, 96(a1)\n   lw t4, 100(a1)\n   lw t5, 104(a1)\n"
+"lw a2, 16(a0)\n   lw a3, 20(a0)\n"
+"bgez t2, 10f\n   li t2, 0\n"
+"10: bgez t3, 11f\n   li t3, 0\n"
+"11: ble t4, a2, 12f\n   mv t4, a2\n"
+"12: ble t5, a3, 13f\n   mv t5, a3\n"
+"13: ble t4, t2, 1f\n   bgt t5, t3, 2f\n"
+"1: li t2, 0\n   li t3, 0\n   li t4, 0\n   li t5, 0\n"
+"2: sw t2, 92(a1)\n   sw t3, 96(a1)\n   sw t4, 100(a1)\n   sw t5, 104(a1)\n"
+"addiw t6, t1, 1\n   sw t6, 8(t0)\n   fence rw, w\n"
+"lw a4, 48(a1)\n   sw a4, 16(t0)\n"
+"sw a2, 24(t0)\n   sw a3, 28(t0)\n"
+"lw a4, 8(a0)\n   sw a4, 32(t0)\n"
+"sw t2, 36(t0)\n   sw t3, 40(t0)\n   sw t4, 44(t0)\n   sw t5, 48(t0)\n"
+"lw a4, 80(a1)\n   sw a4, 52(t0)\n   lw a4, 64(a1)\n   sw a4, 56(t0)\n"
+"lw a4, 88(a1)\n   snez a4, a4\n   sw a4, 60(t0)\n"
+"lw a4, 28(a1)\n   sw a4, 12(t0)\n"
+"fence rw, w\n   addiw t1, t1, 2\n   sw t1, 8(t0)\n   ret\n"
+END(ui_draw_list_publish)
+
+/* ---- 15. ui_scene_end(a0=ui, a1=list) -> a0 ---- */
+FUNC(ui_scene_end)
+"lw t0, 32(a1)\n   beqz t0, 9f\n"
+"addi t1, a1, 40\n   ld t2, 640(a0)\n   bne t2, t1, 9f\n"
+"sd zero, 640(a0)\n"
+"addi sp, sp, -16\n   sd ra, 8(sp)\n   call " SYM(ui_draw_list_publish) "\n"
+"li a0, 1\n   ld ra, 8(sp)\n   addi sp, sp, 16\n   ret\n"
+"9: li a0, 0\n   ret\n"
+END(ui_scene_end)
+
+/* ---- 16. ui_side_holds(a0=ui, a1=x, a2=w) -> a0 ---- */
+FUNC(ui_side_holds)
+"lw t0, 648(a0)\n   beqz t0, 9f\n"
+"lw t1, 656(a0)\n   blez t1, 9f\n"
+"lw t2, 652(a0)\n   sext.w a1, a1\n   blt a1, t2, 9f\n"
+"addw t3, a1, a2\n   addw t4, t2, t1\n   slt t5, t4, t3\n   xori a0, t5, 1\n   ret\n"
+"9: li a0, 0\n   ret\n"
+END(ui_side_holds)
+
+/* ---- 17. ui_side_rows(a0=ui, a1=l) ---- */
+FUNC(ui_side_rows)
+"lw t0, 648(a0)\n   beqz t0, 9f\n"
+"lw t1, 656(a0)\n   blez t1, 9f\n"
+"lw t2, 652(a0)\n   addw t1, t2, t1\n" /* t2=a, t1=b */
+"lw t3, 140(a1)\n   lw t4, 148(a1)\n"  /* lx, lw */
+"lw t5, 156(a1)\n   lw t6, 160(a1)\n"  /* row_x, row_w */
+"bnez t6, 10f\n   mv t5, t3\n   mv t6, t4\n"
+"10: addw t6, t5, t6\n"                /* stop */
+"ble t6, t2, 9f\n   bge t5, t1, 9f\n"
+"addw a2, t3, t4\n"                    /* lx + lw */
+"blt t3, t2, 1f\n   bgt a2, t1, 1f\n"
+"bge t5, t2, 11f\n   mv t5, t2\n"
+"11: ble t6, t1, 3f\n   mv t6, t1\n   j 3f\n"
+"1: blt t3, t1, 2f\n   bge t5, t1, 3f\n   mv t5, t1\n   j 3f\n"
+"2: bgt a2, t2, 3f\n   ble t6, t2, 3f\n   mv t6, t2\n"
+"3: subw t6, t6, t5\n   bgtz t6, 4f\n   li t6, 0\n"
+"4: sw t5, 156(a1)\n   sw t6, 160(a1)\n"
+"9: ret\n"
+END(ui_side_rows)
+
+/* ---- 18. ui_box_of(a0=out, a1=ui, a2=x, a3=y, a4=w, a5=h, a6=radius) ---- */
+FUNC(ui_box_of)
+"lw t0, 32(a1)\n"
+"li t1, 0x51eb851eb851eb86\n"
+"add a4, a2, a4\n   add a5, a3, a5\n"
+"mul t2, a2, t0\n   mulh t3, t2, t1\n   srai t3, t3, 5\n   srai t4, t2, 63\n   sub t3, t3, t4\n   srai t3, t3, 22\n   sw t3, 0(a0)\n"
+"mul t2, a3, t0\n   mulh t3, t2, t1\n   srai t3, t3, 5\n   srai t4, t2, 63\n   sub t3, t3, t4\n   srai t3, t3, 22\n   sw t3, 4(a0)\n"
+"mul t2, a4, t0\n   mulh t3, t2, t1\n   srai t3, t3, 5\n   srai t4, t2, 63\n   sub t3, t3, t4\n   srai t3, t3, 22\n   sw t3, 8(a0)\n"
+"mul t2, a5, t0\n   mulh t3, t2, t1\n   srai t3, t3, 5\n   srai t4, t2, 63\n   sub t3, t3, t4\n   srai t3, t3, 22\n   sw t3, 12(a0)\n"
+"mul t2, a6, t0\n   mulh t3, t2, t1\n   srai t3, t3, 5\n   srai t4, t2, 63\n   sub t3, t3, t4\n   srai t3, t3, 22\n   sw t3, 16(a0)\n   sw t3, 20(a0)\n"
+"ret\n"
+END(ui_box_of)
+
+/* ---- 19. ui_box_transform(a0=out, a1=&box, a2=sx, a3=sy, a4=ox, a5=oy, a6=tx, a7=ty) ---- */
+FUNC(ui_box_transform)
+"sext.w a4, a4\n   sext.w a5, a5\n   addw a6, a4, a6\n   addw a7, a5, a7\n"
+"li t0, 0x20000000\n"
+"lw t1, 0(a1)\n   sub t1, t1, a4\n   mul t2, t1, a2\n   mulh t3, t1, a2\n   add t4, t2, t0\n   sltu t5, t4, t2\n   add t3, t3, t5\n   srli t4, t4, 30\n   slli t3, t3, 34\n   or t4, t4, t3\n   addw t4, t4, a6\n   sw t4, 0(a0)\n"
+"lw t1, 4(a1)\n   sub t1, t1, a5\n   mul t2, t1, a3\n   mulh t3, t1, a3\n   add t4, t2, t0\n   sltu t5, t4, t2\n   add t3, t3, t5\n   srli t4, t4, 30\n   slli t3, t3, 34\n   or t4, t4, t3\n   addw t4, t4, a7\n   sw t4, 4(a0)\n"
+"lw t1, 8(a1)\n   sub t1, t1, a4\n   mul t2, t1, a2\n   mulh t3, t1, a2\n   add t4, t2, t0\n   sltu t5, t4, t2\n   add t3, t3, t5\n   srli t4, t4, 30\n   slli t3, t3, 34\n   or t4, t4, t3\n   addw t4, t4, a6\n   sw t4, 8(a0)\n"
+"lw t1, 12(a1)\n   sub t1, t1, a5\n   mul t2, t1, a3\n   mulh t3, t1, a3\n   add t4, t2, t0\n   sltu t5, t4, t2\n   add t3, t3, t5\n   srli t4, t4, 30\n   slli t3, t3, 34\n   or t4, t4, t3\n   addw t4, t4, a7\n   sw t4, 12(a0)\n"
+"lw t1, 16(a1)\n   mul t2, t1, a2\n   mulh t3, t1, a2\n   add t4, t2, t0\n   sltu t5, t4, t2\n   add t3, t3, t5\n   srli t4, t4, 30\n   slli t3, t3, 34\n   or t4, t4, t3\n   sw t4, 16(a0)\n"
+"lw t1, 20(a1)\n   mul t2, t1, a3\n   mulh t3, t1, a3\n   add t4, t2, t0\n   sltu t5, t4, t2\n   add t3, t3, t5\n   srli t4, t4, 30\n   slli t3, t3, 34\n   or t4, t4, t3\n   sw t4, 20(a0)\n"
+"ret\n"
+END(ui_box_transform)
+
+/* ========================================================================= */
+/*  GROUP 4: ui_graph_*, ui_strips_*, ui_columns_* (7 functions)             */
+/* ========================================================================= */
+
+/* ---- 20. ui_graph_wire_key(a0=g, a1=event) -> a0 ---- */
+FUNC(ui_graph_wire_key)
+"lw t0, 8(a1)\n"                                          /* ev->a */
+"lw t1, 264(a0)\n   beqz t1, 10f\n"
+"li t2, 1\n   bne t0, t2, 1f\n"
+"sw zero, 264(a0)\n   li a0, 3\n   ret\n"
+"1: li t2, 28\n   beq t0, t2, 2f\n   li t2, 96\n   bne t0, t2, 3f\n"
+"2: sw zero, 264(a0)\n   lw t3, 268(a0)\n   li a0, 3\n   beqz t3, 29f\n   li a0, 515\n"
+"29: ret\n"
+"3: li t2, 14\n   bne t0, t2, 4f\n"
+"lw t3, 268(a0)\n   addi t4, a0, 288\n"
+"31: blez t3, 32f\n   addi t5, t3, -1\n   add t6, t4, t5\n   lbu a2, 0(t6)\n"
+"andi a2, a2, 0xc0\n   li a3, 0x80\n   bne a2, a3, 32f\n   mv t3, t5\n   j 31b\n"
+"32: blez t3, 33f\n   addi t3, t3, -1\n"
+"33: sw t3, 268(a0)\n   add t6, t4, t3\n   sb zero, 0(t6)\n   li a0, 3\n   ret\n"
+"4: lw t3, 12(a1)\n   li t2, 0x20\n   blt t3, t2, 9f\n"
+"li t2, 0x7f\n   beq t3, t2, 9f\n   li t2, 0x110000\n   bge t3, t2, 9f\n"
+"lw t2, 4(a1)\n   andi t2, t2, 12\n   bnez t2, 9f\n"
+"lw t4, 268(a0)\n   addi t5, a0, 288\n   add t5, t5, t4\n   li a2, 64\n"
+"li t2, 0x80\n   bgeu t3, t2, 41f\n"
+"addi t6, t4, 1\n   bge t6, a2, 9f\n"
+"sb t3, 0(t5)\n   sb zero, 1(t5)\n   sw t6, 268(a0)\n   j 9f\n"
+"41: li t2, 0x800\n   bgeu t3, t2, 42f\n"
+"addi t6, t4, 2\n   bge t6, a2, 9f\n"
+"srli a3, t3, 6\n   ori a3, a3, 0xc0\n   sb a3, 0(t5)\n"
+"andi a3, t3, 0x3f\n   ori a3, a3, 0x80\n   sb a3, 1(t5)\n   sb zero, 2(t5)\n   sw t6, 268(a0)\n   j 9f\n"
+"42: li t2, 0x10000\n   bgeu t3, t2, 43f\n"
+"addi t6, t4, 3\n   bge t6, a2, 9f\n"
+"srli a3, t3, 12\n   ori a3, a3, 0xe0\n   sb a3, 0(t5)\n"
+"srli a3, t3, 6\n   andi a3, a3, 0x3f\n   ori a3, a3, 0x80\n   sb a3, 1(t5)\n"
+"andi a3, t3, 0x3f\n   ori a3, a3, 0x80\n   sb a3, 2(t5)\n   sb zero, 3(t5)\n   sw t6, 268(a0)\n   j 9f\n"
+"43: addi t6, t4, 4\n   bge t6, a2, 9f\n"
+"srli a3, t3, 18\n   ori a3, a3, 0xf0\n   sb a3, 0(t5)\n"
+"srli a3, t3, 12\n   andi a3, a3, 0x3f\n   ori a3, a3, 0x80\n   sb a3, 1(t5)\n"
+"srli a3, t3, 6\n   andi a3, a3, 0x3f\n   ori a3, a3, 0x80\n   sb a3, 2(t5)\n"
+"andi a3, t3, 0x3f\n   ori a3, a3, 0x80\n   sb a3, 3(t5)\n   sb zero, 4(t5)\n   sw t6, 268(a0)\n"
+"9: li a0, 3\n   ret\n"
+
+"10: addi t1, t0, -106\n   seqz t1, t1\n   addi t2, t0, -105\n   seqz t2, t2\n   sub t1, t1, t2\n"
+"addi t2, t0, -108\n   seqz t2, t2\n   addi t3, t0, -103\n   seqz t3, t3\n   sub t2, t2, t3\n"
+"or t3, t1, t2\n   beqz t3, 20f\n"
+"addi sp, sp, -16\n   sd ra, 8(sp)\n   sd s0, 0(sp)\n   mv s0, a0\n"
+"mv a1, t1\n   mv a2, t2\n   call " SYM(ui_graph_toward) "\n"
+"sext.w a0, a0\n   bltz a0, 11f\n"
+"sw a0, 108(s0)\n   li t0, -1\n   sw t0, 256(s0)\n   li a0, 7\n   j 12f\n"
+"11: li a0, 1\n"
+"12: ld s0, 0(sp)\n   ld ra, 8(sp)\n   addi sp, sp, 16\n   ret\n"
+
+"20: lw t1, 108(a0)\n   bltz t1, 90f\n   lw t2, 16(a0)\n   bge t1, t2, 90f\n"
+"li t2, 28\n   beq t0, t2, 21f\n   li t2, 96\n   bne t0, t2, 30f\n"
+"21: lw t2, 260(a0)\n   beqz t2, 22f\n"
+"li t3, 3\n   lw t4, 192(a0)\n   beq t1, t4, 23f\n"
+"ld t5, 0(a0)\n   li t6, 72\n   mul t6, t1, t6\n   add t5, t5, t6\n"
+"lbu t6, 48(t5)\n   beqz t6, 23f\n"
+"sw t4, 228(a0)\n   lw a2, 196(a0)\n   sw a2, 232(a0)\n"
+"sw t1, 236(a0)\n   sw zero, 240(a0)\n   ori t3, t3, 64\n"
+"23: li t4, -1\n   sw t4, 192(a0)\n   sw zero, 260(a0)\n   mv a0, t3\n   ret\n"
+"22: ld t5, 0(a0)\n   li t6, 72\n   mul t6, t1, t6\n   add t5, t5, t6\n"
+"lbu t6, 49(t5)\n   beqz t6, 91f\n"
+"sw t1, 192(a0)\n   sw zero, 196(a0)\n   li t4, -1\n   sw t4, 200(a0)\n"
+"li t4, 1\n   sw t4, 260(a0)\n   li a0, 3\n   ret\n"
+
+"30: li t2, 1\n   bne t0, t2, 35f\n   lw t2, 260(a0)\n   beqz t2, 35f\n"
+"li t4, -1\n   sw t4, 192(a0)\n   sw zero, 260(a0)\n   li a0, 3\n   ret\n"
+
+"35: li t2, 15\n   bne t0, t2, 40f\n"
+"lw t2, 20(a0)\n   blez t2, 91f\n"
+"ld t3, 8(a0)\n   lw t4, 256(a0)\n"
+"li t5, 0\n   li t6, -1\n   li a2, 0\n   mv a3, t3\n"
+"36: lhu a4, 0(a3)\n   lhu a5, 2(a3)\n"
+"beq a4, t1, 37f\n   bne a5, t1, 38f\n"
+"37: bne a2, t4, 371f\n   mv t6, t5\n"
+"371: addi t5, t5, 1\n"
+"38: addi a3, a3, 14\n   addi a2, a2, 1\n   blt a2, t2, 36b\n"
+"beqz t5, 91f\n"
+"lw a4, 4(a1)\n   andi a4, a4, 2\n   li a5, 1\n   beqz a4, 381f\n   li a5, -1\n"
+"381: bgez t6, 39f\n   li t6, 0\n   bgtz a5, 34f\n   addi t6, t5, -1\n   j 34f\n"
+"39: addw t6, t6, a5\n   addw t6, t6, t5\n   remw t6, t6, t5\n"
+"34: li a2, 0\n   li a4, 0\n   mv a3, t3\n"
+"33: lhu a5, 0(a3)\n   lhu a6, 2(a3)\n"
+"beq a5, t1, 331f\n   bne a6, t1, 332f\n"
+"331: bne a4, t6, 333f\n   sw a2, 256(a0)\n"
+"333: addi a4, a4, 1\n"
+"332: addi a3, a3, 14\n   addi a2, a2, 1\n   blt a2, t2, 33b\n"
+"li a0, 3\n   ret\n"
+
+"40: lw t2, 12(a1)\n   lw t3, 256(a0)\n   bltz t3, 50f\n   lw t4, 20(a0)\n   bge t3, t4, 50f\n"
+"ori t5, t2, 0x20\n   li t6, 109\n   bne t5, t6, 45f\n"
+"sw t3, 220(a0)\n   li a0, 1027\n   ret\n"
+"45: li t5, 111\n   beq t0, t5, 46f\n   li t5, 14\n   bne t0, t5, 47f\n"
+"46: sw t3, 244(a0)\n   li t5, -1\n   sw t5, 256(a0)\n   li a0, 131\n   ret\n"
+"47: li t5, 104\n   beq t0, t5, 48f\n   li t5, 109\n   beq t0, t5, 48f\n"
+"li t5, 93\n   beq t2, t5, 48f\n   li t5, 91\n   bne t2, t5, 50f\n"
+"48: ld t5, 8(a0)\n   li t6, 14\n   mul t6, t3, t6\n   add t5, t5, t6\n"
+"lbu t6, 7(t5)\n   beqz t6, 50f\n"
+"addi sp, sp, -48\n   sd ra, 40(sp)\n   sd s0, 32(sp)\n   sd s1, 24(sp)\n   sd s2, 16(sp)\n   sd s3, 8(sp)\n"
+"mv s0, a0\n   mv s1, t3\n   lhu s2, 10(t5)\n"
+"addi a2, t0, -104\n   seqz a2, a2\n   addi a3, t2, -93\n   seqz a3, a3\n   or s3, a2, a3\n"
+"call " SYM(ui_graph_most_level) "\n"
+"li t0, 20\n   divw t0, a0, t0\n   bnez s3, 481f\n   negw t0, t0\n"
+"481: addw a2, s2, t0\n   mv a0, s0\n   mv a1, s1\n   call " SYM(ui_graph_turn) "\n"
+"ori a0, a0, 1\n"
+"ld s3, 8(sp)\n   ld s2, 16(sp)\n   ld s1, 24(sp)\n   ld s0, 32(sp)\n   ld ra, 40(sp)\n   addi sp, sp, 48\n   ret\n"
+
+"50: li t2, 60\n   bne t0, t2, 90f\n"
+"ld t5, 0(a0)\n   li t6, 72\n   mul t6, t1, t6\n   add t5, t5, t6\n"
+"lw t6, 16(t5)\n   andi t6, t6, 32\n   beqz t6, 90f\n"
+"addi sp, sp, -16\n   sd ra, 8(sp)\n   mv a1, t1\n   call " SYM(ui_graph_name_begin) "\n"
+"li a0, 3\n   ld ra, 8(sp)\n   addi sp, sp, 16\n   ret\n"
+"90: li a0, 0\n   ret\n"
+"91: li a0, 1\n   ret\n"
+END(ui_graph_wire_key)
+
+/* ---- 21. ui_graph_key(a0=ui, a1=g, a2=event) -> a0 ---- */
+FUNC(ui_graph_key)
+"lw t0, 0(a2)\n   li t1, 1\n   bne t0, t1, 9f\n"
+"lw t2, 4(a2)\n   andi t2, t2, 1\n"
+"lw t3, 8(a2)\n   li t4, 57\n   bne t3, t4, 1f\n"
+"lw t5, 264(a1)\n   bnez t5, 1f\n"
+"lw t6, 72(a1)\n   snez a3, t6\n   and a4, t2, a3\n   sw a4, 172(a1)\n"
+"bnez t2, 11f\n   lw a5, 128(a1)\n   li a6, 3\n   bne a5, a6, 11f\n   sw zero, 128(a1)\n"
+"11: mv a0, a3\n   ret\n"
+"1: beqz t2, 9f\n   lw t6, 72(a1)\n   beqz t6, 9f\n"
+"addi sp, sp, -32\n   sd ra, 24(sp)\n   sd s0, 16(sp)\n   sd s1, 8(sp)\n   sd s2, 0(sp)\n"
+"mv s0, a0\n   mv s1, a1\n   mv s2, a2\n"
+"lw t0, 48(s1)\n   andi t0, t0, 16\n   beqz t0, 2f\n"
+"mv a0, s1\n   mv a1, s2\n   call " SYM(ui_graph_wire_key) "\n"
+"bnez a0, 8f\n"
+"2: lw t0, 8(s2)\n   lw t1, 12(s2)\n"
+"li t2, 102\n   beq t0, t2, 3f\n   ori t3, t1, 0x20\n   bne t3, t2, 4f\n"
+"3: mv a0, s0\n   mv a1, s1\n   call " SYM(ui_graph_home) "\n"
+"li a0, 35\n   j 8f\n"
+"4: li t2, 43\n   beq t1, t2, 5f\n   li t2, 61\n   beq t1, t2, 5f\n"
+"li t2, 45\n   beq t1, t2, 6f\n   li t2, 95\n   beq t1, t2, 6f\n"
+"li a0, 0\n   j 8f\n"
+"5: ld t0, 80(s1)\n   li t1, 5\n   mul t0, t0, t1\n   li t1, 4\n   div a1, t0, t1\n   addi a1, a1, 1\n   j 7f\n"
+"6: ld t0, 80(s1)\n   slli t0, t0, 2\n   li t1, 5\n   div a1, t0, t1\n"
+"7: lw t0, 32(s1)\n   li t1, 2\n   divw t0, t0, t1\n   lw t2, 24(s1)\n   addw a2, t2, t0\n"
+"lw t0, 36(s1)\n   divw t0, t0, t1\n   lw t2, 28(s1)\n   addw a3, t2, t0\n"
+"mv a0, s1\n   call " SYM(ui_graph_zoom_at) "\n"
+"sext.w a0, a0\n   beqz a0, 71f\n   li a0, 35\n   j 8f\n"
+"71: li a0, 1\n"
+"8: ld s2, 0(sp)\n   ld s1, 8(sp)\n   ld s0, 16(sp)\n   ld ra, 24(sp)\n   addi sp, sp, 32\n   ret\n"
+"9: li a0, 0\n   ret\n"
+END(ui_graph_key)
+
+/* ---- 22. ui_graph_port_at(a0=ui, a1=g, a2=px, a3=py, a4=out, a5=port) -> a0 ---- */
+FUNC(ui_graph_port_at)
+"addi sp, sp, -112\n"
+"sd ra, 104(sp)\n   sd s0, 96(sp)\n   sd s1, 88(sp)\n   sd s2, 80(sp)\n   sd s3, 72(sp)\n"
+"sd s4, 64(sp)\n   sd s5, 56(sp)\n   sd s6, 48(sp)\n   sd s7, 40(sp)\n   sd s8, 32(sp)\n   sd s9, 24(sp)\n"
+"mv s0, a1\n   mv s1, a4\n   mv s2, a5\n"
+"lw t0, 32(a0)\n   slliw t0, t0, 2\n   li t1, 0x51eb851f\n"
+"mul t2, t0, t1\n   srai t2, t2, 37\n   sraiw t3, t0, 31\n   subw t2, t2, t3\n"
+"slliw t2, t2, 8\n   li t3, 3\n   mul s3, t2, t3\n"
+"sext.w t0, a2\n   slli t0, t0, 8\n   addi s4, t0, 128\n"
+"sext.w t0, a3\n   slli t0, t0, 8\n   addi s5, t0, 128\n"
+"lw s6, 16(s0)\n   addiw s6, s6, -1\n"
+"1: bltz s6, 8f\n   li s7, 1\n"
+"2: ld t0, 0(s0)\n   li t1, 72\n   mul t1, s6, t1\n   add t0, t0, t1\n"
+"add t0, t0, s7\n   lbu s9, 48(t0)\n   li s8, 0\n"
+"3: bge s8, s9, 4f\n"
+"mv a0, s0\n   mv a1, s6\n   mv a2, s7\n   mv a3, s8\n   mv a4, sp\n   addi a5, sp, 8\n"
+"call " SYM(ui_graph_port) "\n"
+"ld t0, 0(sp)\n   sub t0, t0, s4\n   bgez t0, 31f\n   neg t0, t0\n"
+"31: bgt t0, s3, 33f\n"
+"ld t0, 8(sp)\n   sub t0, t0, s5\n   bgez t0, 32f\n   neg t0, t0\n"
+"32: bgt t0, s3, 33f\n"
+"sw s7, 0(s1)\n   sw s8, 0(s2)\n   mv a0, s6\n   j 9f\n"
+"33: addi s8, s8, 1\n   j 3b\n"
+"4: addi s7, s7, -1\n   bgez s7, 2b\n"
+"addi s6, s6, -1\n   j 1b\n"
+"8: li a0, -1\n"
+"9: ld s9, 24(sp)\n   ld s8, 32(sp)\n   ld s7, 40(sp)\n   ld s6, 48(sp)\n"
+"ld s5, 56(sp)\n   ld s4, 64(sp)\n   ld s3, 72(sp)\n   ld s2, 80(sp)\n"
+"ld s1, 88(sp)\n   ld s0, 96(sp)\n   ld ra, 104(sp)\n   addi sp, sp, 112\n   ret\n"
+END(ui_graph_port_at)
+
+/* ---- 23. ui_graph_rect(a0=out, a1=x0, a2=y0, a3=x1, a4=y1, a5=radius) ---- */
+FUNC(ui_graph_rect)
+"slliw a1, a1, 8\n   slliw a2, a2, 8\n   slliw a3, a3, 8\n   slliw a4, a4, 8\n   slliw a5, a5, 8\n"
+"sw a1, 0(a0)\n   sw a2, 4(a0)\n   sw a3, 8(a0)\n   sw a4, 12(a0)\n"
+"sw a5, 16(a0)\n   sw a5, 20(a0)\n   ret\n"
+END(ui_graph_rect)
+
+/* ---- 24. ui_strips_begin(a0=s) ---- */
+FUNC(ui_strips_begin)
+"li t0, 180224\n   add t0, a0, t0\n"
+"lw t1, 36(t0)\n   bnez t1, 2f\n"
+"addi t2, t0, -816\n   li t3, 816\n"
+"1: sd zero, 0(t2)\n   sd zero, 8(t2)\n   addi t2, t2, 16\n   addi t3, t3, -16\n   bnez t3, 1b\n"
+"li t4, 13600\n   add t4, a0, t4\n   li t5, -1\n   sw t5, 8(t4)\n   sw zero, 12(t4)\n"
+"li t5, 1\n   sw t5, 36(t0)\n"
+"2: li t4, 13600\n   add t4, a0, t4\n   lw t1, 0(t4)\n   blez t1, 4f\n"
+"li t2, 200\n   mul t2, t1, t2\n   mv t3, a0\n   li t5, 6800\n   add t5, a0, t5\n"
+"3: ld t6, 0(t3)\n   sd t6, 0(t5)\n   addi t3, t3, 8\n   addi t5, t5, 8\n"
+"addi t2, t2, -8\n   bnez t2, 3b\n"
+"4: sw zero, 0(t4)\n   sw t1, 4(t4)\n   li t5, 1\n   sw t5, 32(t0)\n   ret\n"
+END(ui_strips_begin)
+
+/* ---- 25. ui_strip_part(a0=out, a1=s, a2=k, a3=part) ---- */
+FUNC(ui_strip_part)
+"addi sp, sp, -48\n"
+"sd ra, 40(sp)\n   sd s0, 32(sp)\n   sd s1, 24(sp)\n   sd s2, 16(sp)\n   sd s3, 8(sp)\n"
+"mv s0, a0\n   mv s1, a1\n   sext.w s2, a2\n   sext.w s3, a3\n"
+"li t0, 153984\n   add a0, s1, t0\n   call " SYM(ui_tree_ready) "\n"
+"li t0, 153984\n   add t0, s1, t0\n   ld t1, 0(t0)\n"
+"li t2, 24784\n   add t2, t0, t2\n   lw t3, 0(t2)\n"
+"addi t3, t3, -8\n   li t4, 192\n   mul t3, t3, t4\n   add t3, t1, t3\n"
+"mul t5, s3, t4\n   add t5, t3, t5\n"
+"mv t6, s0\n   li a2, 192\n"
+"1: ld a3, 0(t5)\n   ld a4, 8(t5)\n   sd a3, 0(t6)\n   sd a4, 8(t6)\n"
+"addi t5, t5, 16\n   addi t6, t6, 16\n   addi a2, a2, -16\n   bnez a2, 1b\n"
+"addi a3, s2, 1\n   mul a3, a3, t4\n   add a3, t1, a3\n"
+"lw a4, 168(a3)\n   lw a5, 168(t3)\n   lw a6, 168(s0)\n"
+"subw a4, a4, a5\n   addw a6, a6, a4\n   sw a6, 168(s0)\n"
+"ld s3, 8(sp)\n   ld s2, 16(sp)\n   ld s1, 24(sp)\n   ld s0, 32(sp)\n   ld ra, 40(sp)\n   addi sp, sp, 48\n   ret\n"
+END(ui_strip_part)
+
+/* ---- 26. ui_columns_line(a0=f, a1=key, a2=at) -> a0 ---- */
+FUNC(ui_columns_line)
+"li t0, 0\n"
+"1: add t1, a1, t0\n   lbu t2, 0(t1)\n   beqz t2, 2f\n   addi t0, t0, 1\n   j 1b\n"
+"2: ld t1, 0(a0)\n   beqz t1, 9f\n   ld t2, 8(a0)\n   li t3, 0\n"
+"3: bgeu t3, t2, 9f\n   mv t4, t3\n"
+"4: bgeu t4, t2, 5f\n   add t5, t1, t4\n   lbu t6, 0(t5)\n   li a3, 10\n   beq t6, a3, 5f\n"
+"addi t4, t4, 1\n   j 4b\n"
+"5: sub a4, t4, t3\n   bleu a4, t0, 7f\n"
+"add t5, t3, t0\n   add t5, t1, t5\n   lbu t6, 0(t5)\n   li a3, 9\n   bne t6, a3, 7f\n"
+"li a5, 0\n   add a6, t1, t3\n"
+"6: bgeu a5, t0, 8f\n   add t5, a6, a5\n   lbu t6, 0(t5)\n"
+"add a7, a1, a5\n   lbu a3, 0(a7)\n   bne t6, a3, 7f\n   addi a5, a5, 1\n   j 6b\n"
+"7: addi t3, t4, 1\n   j 3b\n"
+"8: sd t3, 0(a2)\n   mv a0, a4\n   ret\n"
+"9: li a0, 0\n   ret\n"
+END(ui_columns_line)
+
+);
+#endif /* ARM64 / X64 / RISCV64 */
+
+#endif /* LIB_UI_WAVE6B_IMPLEMENTED */
+#endif /* LIB_UI_WAVE6B_IMPLEMENTATION */
+
+/* ==== Wave 6C (29 funcs) ==== */
+#ifdef LIB_UI_WAVE6C_IMPLEMENTATION
+#ifndef LIB_UI_WAVE6C_IMPLEMENTED
+#define LIB_UI_WAVE6C_IMPLEMENTED
+
+/* ---- Shared read-only constants ---- */
+__asm__(
+CONSTANTS
+".p2align 3\n"
+LABEL(PRIVATE(ui_w6c_ease))
+".quad 1717986916, -1288490184, 644245092, -2147483648, 3221225472, 0\n"
+".p2align 4\n"
+LABEL(PRIVATE(ui_w6c_ident))
+".byte   0,  1,  2,  3,  4,  5,  6,  7,  8,  9, 10, 11, 12, 13, 14, 15\n"
+".byte  16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31\n"
+".byte  32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47\n"
+".byte  48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63\n"
+".byte  64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79\n"
+".byte  80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95\n"
+".byte  96, 97, 98, 99,100,101,102,103,104,105,106,107,108,109,110,111\n"
+".byte 112,113,114,115,116,117,118,119,120,121,122,123,124,125,126,127\n"
+".byte 128,129,130,131,132,133,134,135,136,137,138,139,140,141,142,143\n"
+".byte 144,145,146,147,148,149,150,151,152,153,154,155,156,157,158,159\n"
+".byte 160,161,162,163,164,165,166,167,168,169,170,171,172,173,174,175\n"
+".byte 176,177,178,179,180,181,182,183,184,185,186,187,188,189,190,191\n"
+".byte 192,193,194,195,196,197,198,199,200,201,202,203,204,205,206,207\n"
+".byte 208,209,210,211,212,213,214,215,216,217,218,219,220,221,222,223\n"
+".byte 224,225,226,227,228,229,230,231,232,233,234,235,236,237,238,239\n"
+".byte 240,241,242,243,244,245,246,247,248,249,250,251,252,253,254,255\n"
+LABEL(PRIVATE(ui_w6c_pfx))
+".byte 0, 'K', 'M', 'G', 'T', 'P', 'E', 0\n"
+LABEL(PRIVATE(ui_w6c_s_de))
+".ascii \"[Desktop Entry]\"\n"
+LABEL(PRIVATE(ui_w6c_s_mw))
+".asciz \"Moonwater\"\n"
+LABEL(PRIVATE(ui_w6c_s_app))
+".ascii \"Application\"\n"
+LABEL(PRIVATE(ui_w6c_s_gn))
+".ascii \"GenericName\"\n"
+LABEL(PRIVATE(ui_w6c_s_kw))
+".ascii \"Keywords\"\n"
+LABEL(PRIVATE(ui_w6c_s_swm))
+".ascii \"StartupWMClass\"\n"
+LABEL(PRIVATE(ui_w6c_s_term))
+".ascii \"Terminal\"\n"
+LABEL(PRIVATE(ui_w6c_s_hid))
+".ascii \"Hidden\"\n"
+LABEL(PRIVATE(ui_w6c_s_nod))
+".ascii \"NoDisplay\"\n"
+LABEL(PRIVATE(ui_w6c_s_mime))
+".ascii \"MimeType\"\n"
+LABEL(PRIVATE(ui_w6c_s_osi))
+".ascii \"OnlyShowIn\"\n"
+LABEL(PRIVATE(ui_w6c_s_nsi))
+".ascii \"NotShowIn\"\n"
+LABEL(PRIVATE(ui_w6c_s_wioff))
+".ascii \"wifi off\"\n"
+LABEL(PRIVATE(ui_w6c_s_dbm))
+".ascii \" dBm \"\n"
+LABEL(PRIVATE(ui_w6c_s_more))
+".ascii \" more\"\n"
+LABEL(PRIVATE(ui_w6c_s_wisp))
+".ascii \"wifi \"\n"
+LABEL(PRIVATE(ui_w6c_s_join))
+".ascii \"* joined\"\n"
+TEXT
+);
+
+/* ============================================================================
+   ARM64
+   ============================================================================ */
+#if ARM64
+#if MACHO
+#define W6C_A64_S8  "0"
+#define W6C_A64_S9  "4"
+#define W6C_A64_S10 "8"
+#define W6C_A64_S11 "12"
+#else
+#define W6C_A64_S8  "0"
+#define W6C_A64_S9  "8"
+#define W6C_A64_S10 "16"
+#define W6C_A64_S11 "24"
+#endif
+
+__asm__(TEXT
+
+/* ---- 1. ui_scene_rect(x0=ui, w1=x0, w2=y0, w3=x1, w4=y1, w5=tone, w6=write) ---- */
+FUNC(ui_scene_rect)
+BTI_C
+"ldr x0, [x0, #640]\n   b " SYM(ui_scene_record) "\n"
+END(ui_scene_rect)
+
+/* ---- 2. ui_scene_op3(x0=scene, w1=wide, w2=rows, w3=x0, w4=y0, w5=x1, w6=y1, w7=cover_dx,
+                        stack: cover_dy, colour, alpha, stroke) -> x0 ---- */
+FUNC(ui_scene_op3)
+BTI_C
+"cmp w1, #0\n   ccmp w2, #0, #4, gt\n   b.le 9f\n"
+"ldr w8, [sp, #" W6C_A64_S8 "]\n"    /* cover_dy */
+"ldr w9, [sp, #" W6C_A64_S9 "]\n"    /* colour */
+"ldr w10, [sp, #" W6C_A64_S10 "]\n"  /* alpha */
+"ldr w11, [sp, #" W6C_A64_S11 "]\n"  /* stroke */
+"add w12, w1, #2\n"                  /* pitch = wide + 2 */
+"add w13, w2, #2\n"                  /* rows + 2 */
+"umull x14, w12, w13\n"              /* bytes = pitch * (rows + 2) */
+"add x15, x14, #15\n   and x15, x15, #-16\n" /* aligned */
+"ldp w16, w17, [x0, #8]\n"           /* count, room */
+"cmp w16, w17\n   b.hs 8f\n"
+"ldp x16, x17, [x0, #24]\n"          /* used, size */
+"cmp x14, x17\n   b.hi 7f\n"
+"cmp x15, x14\n   b.lo 7f\n"
+"cmp x15, x17\n   b.hi 7f\n"
+"sub x17, x17, x15\n   cmp x16, x17\n   b.hi 7f\n"
+/* bitmap = scene->cover + used */
+"stp x29, x30, [sp, #-32]!\n   str x19, [sp, #16]\n"
+"ldr x17, [x0, #16]\n   add x19, x17, x16\n" /* x19 = bitmap */
+/* zero top border row [x19, pitch) */
+"mov x1, x19\n   uxtw x13, w12\n"
+"1: cmp x13, #8\n   b.lo 2f\n   str xzr, [x1], #8\n   sub x13, x13, #8\n   b 1b\n"
+"2: cbz x13, 3f\n   strb wzr, [x1], #1\n   sub x13, x13, #1\n   b 2b\n"
+/* zero bottom border row [x19 + (rows+1)*pitch, pitch) */
+"3: add w2, w2, #1\n   umull x1, w2, w12\n   add x1, x19, x1\n   uxtw x13, w12\n"
+"4: cmp x13, #8\n   b.lo 5f\n   str xzr, [x1], #8\n   sub x13, x13, #8\n   b 4b\n"
+"5: cbz x13, 6f\n   strb wzr, [x1], #1\n   sub x13, x13, #1\n   b 5b\n"
+"6: ldr w1, [x0, #8]\n   add w2, w1, #1\n   str w2, [x0, #8]\n"
+"ldr x13, [x0]\n   add x13, x13, x1, lsl #5\n" /* op = ops + 32*count */
+"ldp w1, w2, [x0, #68]\n"            /* ox, oy */
+"add w3, w1, w3\n   add w4, w2, w4\n   add w5, w1, w5\n   add w6, w2, w6\n"
+"lsl w14, w12, #8\n   orr w14, w14, #3\n"
+"stp w14, w3, [x13]\n   stp w4, w5, [x13, #8]\n   stp w6, w9, [x13, #16]\n"
+"mov w14, #255\n   cmp w10, w14\n   csel w10, w14, w10, hi\n"
+"cmp w11, w14\n   csel w11, w14, w11, hi\n   orr w10, w10, w11, lsl #8\n"
+"ldr x14, [x0, #40]\n   add x14, x14, x16\n" /* at + used */
+"add w8, w8, #1\n   sxtw x8, w8\n   uxtw x12, w12\n   madd x14, x8, x12, x14\n"
+"add w7, w7, #1\n   add x14, x14, w7, sxtw\n"
+"stp w10, w14, [x13, #24]\n"
+"add x16, x16, x15\n   str x16, [x0, #24]\n"
+/* ui_scene_touch(scene, ox+x0, oy+y0, ox+x1, oy+y1) */
+"mov w1, w3\n   mov w2, w4\n   mov w3, w5\n   mov w4, w6\n"
+"bl " SYM(ui_scene_touch) "\n"
+"mov x0, x19\n   ldr x19, [sp, #16]\n   ldp x29, x30, [sp], #32\n   ret\n"
+"7: mov w1, #3\n   str w1, [x0, #48]\n   mov x0, #0\n   ret\n"
+"8: mov w1, #2\n   str w1, [x0, #48]\n"
+"9: mov x0, #0\n   ret\n"
+END(ui_scene_op3)
+
+/* ---- 3. ui_scene_text(x0=ui, w1=wide, w2=rows, w3=top, w4=pen_x, w5=first, w6=last, w7=colour,
+                         stack: alpha, light, stroke) ---- */
+FUNC(ui_scene_text)
+BTI_C
+"ldr w8, [sp, #" W6C_A64_S8 "]\n"    /* alpha */
+"ldr w9, [sp, #" W6C_A64_S9 "]\n"    /* light */
+"ldr w10, [sp, #" W6C_A64_S10 "]\n"  /* stroke */
+"ldp w11, w12, [x0, #24]\n"          /* ui->top, ui->bottom */
+"ldr w13, [x0, #20]\n"               /* ui->height */
+"cmp w3, w11\n   csel w14, w11, w3, lt\n" /* from = max(top, ui->top) */
+"cmp w14, #0\n   csel w14, wzr, w14, lt\n" /* from = max(from, 0) */
+"add w15, w3, w2\n"                  /* to = top + rows */
+"cmp w15, w12\n   csel w15, w12, w15, gt\n"
+"cmp w15, w13\n   csel w15, w13, w15, gt\n"
+"ldp w11, w12, [x0, #100]\n"         /* band_top, band_bottom */
+"cmp w12, w11\n   b.le 1f\n"
+"cmp w14, w11\n   csel w14, w11, w14, lt\n"
+"cmp w15, w12\n   csel w15, w12, w15, gt\n"
+"1: cmp w5, w6\n   b.ge 9f\n   cmp w14, w15\n   b.ge 9f\n"
+"stp x29, x30, [sp, #-112]!\n"
+"stp x19, x20, [sp, #32]\n   stp x21, x22, [sp, #48]\n"
+"stp x23, x24, [sp, #64]\n   stp x25, x26, [sp, #80]\n   stp x27, x28, [sp, #96]\n"
+"sub sp, sp, #32\n"
+"cmp w10, #0\n   cset w11, ne\n"     /* pad = stroke ? 1 : 0 */
+"sub w12, w5, w11\n   cmp w12, #0\n   csel w19, w12, wzr, gt\n"   /* w19 = c0 */
+"add w12, w6, w11\n   cmp w12, w1\n   csel w12, w12, w1, lt\n"    /* c1 */
+"sub w20, w12, w19\n"                /* w20 = cwide */
+"sub w13, w14, w3\n"                 /* from - top */
+"sub w12, w13, w11\n   cmp w12, #0\n   csel w21, w12, wzr, gt\n"  /* w21 = r0 */
+"sub w12, w15, w3\n   add w12, w12, w11\n   cmp w12, w2\n   csel w12, w12, w2, lt\n" /* r1 */
+"sub w22, w12, w21\n"                /* w22 = crows */
+"mov w23, w1\n"                      /* w23 = wide */
+"ldr x24, [x0, #88]\n"               /* x24 = ui->scratch */
+"cmp w9, #0\n   mov w12, #255\n   csel w25, wzr, w12, ne\n"       /* w25 = xor_v */
+"sub w12, w13, w21\n"
+"str w12, [sp, #" W6C_A64_S8 "]\n"
+"str w7,  [sp, #" W6C_A64_S9 "]\n"
+"str w8,  [sp, #" W6C_A64_S10 "]\n"
+"str w10, [sp, #" W6C_A64_S11 "]\n"
+"ldr x0, [x0, #640]\n"               /* ui->scene */
+"mov w1, w20\n   mov w2, w22\n"
+"add w3, w4, w5\n   sub w7, w5, w19\n   add w5, w4, w6\n   mov w4, w14\n   mov w6, w15\n"
+"bl " SYM(ui_scene_op3) "\n"
+"cbz x0, 8f\n"
+/* x26 = bitmap + (pitch + 1), x27 = s = scratch + (r0*wide + c0)*4, w28 = row */
+"add w11, w20, #2\n   uxtw x11, w11\n" /* pitch */
+"add x26, x0, x11\n   add x26, x26, #1\n"
+"sxtw x12, w21\n   sxtw x13, w23\n   mul x12, x12, x13\n   add x12, x12, w19, sxtw\n"
+"add x27, x24, x12, lsl #2\n"
+"mov w28, #0\n"
+"2: cmp w28, w22\n   b.ge 8f\n"
+"strb wzr, [x26, #-1]\n   strb wzr, [x26, w20, uxtw]\n"
+"mov x0, x27\n   mov x1, x26\n   uxtw x2, w20\n   mov w3, w25\n"
+"bl " SYM(ui_text_cover_row) "\n"
+"add w11, w20, #2\n   add x26, x26, w11, uxtw\n"
+"add x27, x27, w23, sxtw #2\n"
+"add w28, w28, #1\n   b 2b\n"
+"8: add sp, sp, #32\n"
+"ldp x27, x28, [sp, #96]\n   ldp x25, x26, [sp, #80]\n   ldp x23, x24, [sp, #64]\n"
+"ldp x21, x22, [sp, #48]\n   ldp x19, x20, [sp, #32]\n   ldp x29, x30, [sp], #112\n"
+"9: ret\n"
+END(ui_scene_text)
+
+/* ---- 4. ui_scene_copy_rect(x0=scene, x1=slots, x2=a, x3=b, w4=c, x5=bytes, x6=width, x7=rows,
+                              [sp+0]=stride, [sp+8]=at) -> w0 ---- */
+FUNC(ui_scene_copy_rect)
+BTI_C
+"ldp x8, x9, [sp]\n"                 /* x8=stride, x9=at */
+"stp x29, x30, [sp, #-112]!\n"
+"stp x19, x20, [sp, #16]\n   stp x21, x22, [sp, #32]\n"
+"stp x23, x24, [sp, #48]\n   stp x25, x26, [sp, #64]\n"
+"stp x27, x28, [sp, #80]\n"
+"mov x19, x0\n   mov x20, x1\n   mov x21, x2\n   mov x22, x3\n"
+"mov w23, w4\n   mov x24, x5\n   mov x25, x6\n   mov x26, x7\n"
+"mov x27, x8\n   mov x28, x9\n"
+"str wzr, [sp, #96]\n"               /* slot = 0 */
+/* ui_scene_probe(slots, scene->slot_gen, a, b, c, &slot, at) */
+"mov x0, x20\n   ldr w1, [x19, #76]\n   mov x2, x21\n   mov x3, x22\n"
+"mov w4, w23\n   add x5, sp, #96\n   mov x6, x28\n"
+"bl " SYM(ui_scene_probe) "\n"
+"cbz w0, 1f\n   cmp w0, #0\n   cset w0, gt\n   b 9f\n"
+/* overflow check: if rows && umulh(width, rows) != 0 -> return 0 */
+"1: cbz x26, 2f\n   umulh x10, x25, x26\n   cbnz x10, 8f\n"
+"2: mul x10, x25, x26\n"             /* count = width * rows */
+"ldp x11, x12, [x19, #24]\n"         /* used, size */
+"cmp x11, x12\n   b.hi 8f\n"
+"add x13, x11, #15\n   and x13, x13, #-16\n" /* start */
+"cmp x13, x11\n   b.lo 8f\n"
+"cmp x13, x12\n   b.hi 8f\n"
+"sub x12, x12, x13\n   cmp x10, x12\n   b.hi 8f\n"
+"ldr x14, [x19, #16]\n   add x14, x14, x13\n" /* dst = cover + start */
+"cmp x26, #1\n   b.eq 3f\n   cmp x27, x25\n   b.ne 5f\n"
+/* 1D copy count bytes (32B NEON): x14=dst, x24=src, x10=count */
+"3: mov x0, x14\n   mov x1, x24\n   mov x2, x10\n"
+"30: cmp x2, #32\n   b.lo 31f\n   ldp q0, q1, [x1], #32\n   stp q0, q1, [x0], #32\n   sub x2, x2, #32\n   b 30b\n"
+"31: cmp x2, #16\n   b.lo 32f\n   ldr q0, [x1], #16\n   str q0, [x0], #16\n   sub x2, x2, #16\n"
+"32: cmp x2, #8\n   b.lo 33f\n   ldr x3, [x1], #8\n   str x3, [x0], #8\n   sub x2, x2, #8\n"
+"33: cbz x2, 7f\n   ldrb w3, [x1], #1\n   strb w3, [x0], #1\n   sub x2, x2, #1\n   b 33b\n"
+/* 2D copy rows x width (stride=x27) */
+"5: mov x5, #0\n"
+"50: cmp x5, x26\n   b.hs 7f\n"
+"mov x0, x14\n   mov x1, x24\n   mov x2, x25\n"
+"51: cmp x2, #8\n   b.lo 52f\n   ldr x3, [x1], #8\n   str x3, [x0], #8\n   sub x2, x2, #8\n   b 51b\n"
+"52: cbz x2, 53f\n   ldrb w3, [x1], #1\n   strb w3, [x0], #1\n   sub x2, x2, #1\n   b 52b\n"
+"53: add x14, x14, x25\n   add x24, x24, x27\n   add x5, x5, #1\n   b 50b\n"
+"7: add x11, x13, x10\n   str x11, [x19, #24]\n" /* scene->used = start + count */
+"ldr x12, [x19, #40]\n   add x12, x12, x13\n"    /* scene->at + start */
+"ldr w14, [sp, #96]\n   add x14, x20, x14, lsl #5\n" /* &slots[slot] */
+"ldr w15, [x19, #76]\n"                          /* slot_gen */
+"stp x21, x22, [x14]\n   stp w23, w15, [x14, #16]\n   str x12, [x14, #24]\n"
+"str x12, [x28]\n   mov w0, #1\n   b 9f\n"
+"8: mov w0, #0\n"
+"9: ldp x27, x28, [sp, #80]\n   ldp x25, x26, [sp, #64]\n   ldp x23, x24, [sp, #48]\n"
+"ldp x21, x22, [sp, #32]\n   ldp x19, x20, [sp, #16]\n   ldp x29, x30, [sp], #112\n   ret\n"
+END(ui_scene_copy_rect)
+
+/* ---- 5. ui_scene_box(x0=ui, x1=box, w2=argb, w3=ring, w4=thickness, x5=clip) ---- */
+FUNC(ui_scene_box)
+BTI_C
+"tst w2, #0xff000000\n   b.eq 9f\n"
+"ldp w6, w7, [x0, #24]\n"            /* top, bottom */
+"ldp w8, w9, [x0, #16]\n"            /* width, height */
+"cmp w6, #0\n   csel w6, wzr, w6, lt\n"     /* from = max(top, 0) */
+"cmp w7, w9\n   csel w7, w9, w7, gt\n"      /* to = min(bottom, height) */
+"ldp w10, w11, [x0, #100]\n"         /* band_top, band_bottom */
+"cmp w11, w10\n   b.le 1f\n"
+"cmp w6, w10\n   csel w6, w10, w6, lt\n"
+"cmp w7, w11\n   csel w7, w11, w7, gt\n"
+"1: cmp w6, w7\n   b.ge 9f\n"
+"ldp w10, w11, [x1]\n   ldp w12, w13, [x1, #8]\n" /* bx0, by0, bx1, by1 */
+"cmp w12, w10\n   b.le 9f\n   cmp w13, w11\n   b.le 9f\n"
+"cbz x5, 2f\n"
+"ldp w14, w15, [x5]\n   ldp w16, w17, [x5, #8]\n"
+"cmp w14, w10\n   csel w10, w14, w10, gt\n"
+"cmp w15, w11\n   csel w11, w15, w11, gt\n"
+"cmp w16, w12\n   csel w12, w16, w12, lt\n"
+"cmp w17, w13\n   csel w13, w17, w13, lt\n"
+"2: cmp w12, #0\n   b.le 9f\n"
+"lsl w14, w8, #8\n   cmp w10, w14\n   b.ge 9f\n"
+"lsl w15, w6, #8\n   cmp w13, w15\n   b.le 9f\n"
+"lsl w16, w7, #8\n   cmp w11, w16\n   b.ge 9f\n"
+"cmp w12, w10\n   b.le 9f\n   cmp w13, w11\n   b.le 9f\n"
+/* cut = (from > 0 && by0 < (from<<8)) || (to < height && by1 > (to<<8)) */
+"cmp w6, #0\n   ccmp w11, w15, #0, gt\n   cset w10, lt\n"
+"cmp w7, w9\n   ccmp w13, w16, #0, lt\n   cset w11, gt\n"
+"orr w10, w10, w11\n"                /* w10 = cut (0 or 1) */
+"cmp w3, #0\n   cset w11, ne\n"
+"cmp x5, #0\n   cset w12, ne\n"
+"add w11, w11, w12\n   add w11, w11, w10\n" /* w11 = mods */
+"ldr x12, [x0, #640]\n"              /* x12 = scene */
+"ldp w13, w14, [x12, #8]\n"          /* count, room */
+"add w15, w13, #1\n   add w15, w15, w11\n"
+"cmp w15, w14\n   b.ls 3f\n"
+"mov w14, #2\n   str w14, [x12, #48]\n   ret\n"
+"3: str w15, [x12, #8]\n"
+"ldr x14, [x12]\n   add x14, x14, x13, lsl #5\n" /* op */
+"ldp w15, w16, [x12, #68]\n"         /* ox, oy */
+"lsl w9, w15, #8\n   lsl w17, w16, #8\n" /* ox8, oy8 */
+/* emit op 2 */
+"lsl w13, w11, #8\n   orr w13, w13, #2\n"
+"str w13, [x14]\n"
+"ldp w11, w13, [x1]\n"               /* box->x0, y0 */
+"add w0, w11, w9\n   add w11, w13, w17\n   stp w0, w11, [x14, #4]\n"
+"ldp w11, w13, [x1, #8]\n"           /* box->x1, y1 */
+"add w0, w11, w9\n   add w11, w13, w17\n   stp w0, w11, [x14, #12]\n"
+"str w2, [x14, #20]\n"
+"ldp w0, w11, [x1, #16]\n   stp w0, w11, [x14, #24]\n"
+/* ring (op 8) */
+"cbz w3, 4f\n   add x14, x14, #32\n   mov w0, #8\n   str w0, [x14]\n"
+"ldp w2, w3, [x1]\n   add w2, w2, w4\n   add w2, w2, w9\n   add w3, w3, w4\n   add w3, w3, w17\n   stp w2, w3, [x14, #4]\n"
+"ldp w2, w3, [x1, #8]\n   sub w2, w2, w4\n   add w2, w2, w9\n   sub w3, w3, w4\n   add w3, w3, w17\n   stp w2, w3, [x14, #12]\n"
+"str wzr, [x14, #20]\n"
+"ldp w2, w3, [x1, #16]\n   subs w2, w2, w4\n   csel w2, w2, wzr, gt\n"
+"subs w3, w3, w4\n   csel w3, w3, wzr, gt\n   stp w2, w3, [x14, #24]\n"
+/* clip (op 9) */
+"4: cbz x5, 5f\n   add x14, x14, #32\n   mov w0, #9\n   str w0, [x14]\n"
+"ldp w2, w3, [x5]\n   add w2, w2, w9\n   add w3, w3, w17\n   stp w2, w3, [x14, #4]\n"
+"ldp w2, w3, [x5, #8]\n   add w2, w2, w9\n   add w3, w3, w17\n   stp w2, w3, [x14, #12]\n"
+"str wzr, [x14, #20]\n   ldp w2, w3, [x5, #16]\n   stp w2, w3, [x14, #24]\n"
+/* cut (op 9) */
+"5: cbz w10, 6f\n   add x14, x14, #32\n   mov w0, #9\n   str w0, [x14]\n"
+"add w2, w17, w6, lsl #8\n   add w3, w9, w8, lsl #8\n   add w4, w17, w7, lsl #8\n"
+"stp w9, w2, [x14, #4]\n   stp w3, w4, [x14, #12]\n   str wzr, [x14, #20]\n   stp wzr, wzr, [x14, #24]\n"
+/* tail-call ui_scene_touch(scene, (box->x0>>8)+ox, max(box->y0>>8,from)+oy, ((box->x1+255)>>8)+ox, min((box->y1+255)>>8,to)+oy) */
+"6: ldp w2, w3, [x1]\n   ldp w4, w5, [x1, #8]\n"
+"mov x0, x12\n"
+"add w1, w15, w2, asr #8\n"
+"asr w2, w3, #8\n   cmp w2, w6\n   csel w2, w6, w2, lt\n   add w2, w2, w16\n"
+"add w3, w4, #255\n   add w3, w15, w3, asr #8\n"
+"add w4, w5, #255\n   asr w4, w4, #8\n   cmp w4, w7\n   csel w4, w7, w4, gt\n   add w4, w4, w16\n"
+"b " SYM(ui_scene_touch) "\n"
+"9: ret\n"
+END(ui_scene_box)
+
+/* ---- 6. ui_scene_begin(x0=ui, x1=list) -> w0 ---- */
+/* ui_scene_begin: provided by wave6b */
+
+/* ---- 7. ui_scene_pixels(x0=scene, w1=x, w2=y, x3=argb, w4=n, x5=reach) -> w0 ---- */
+FUNC(ui_scene_pixels)
+BTI_C
+"cmp w4, #0\n   b.le 9f\n   cmp w4, #256\n   b.gt 8f\n"
+"ldp w6, w7, [x0, #8]\n   cmp w6, w7\n   b.lo 1f\n"
+"mov w6, #2\n   str w6, [x0, #48]\n   mov w0, #0\n   ret\n"
+"1: sub sp, sp, #96\n   stp x29, x30, [sp, #16]\n"
+"stp x19, x20, [sp, #32]\n   stp x21, x22, [sp, #48]\n   stp x23, x24, [sp, #64]\n"
+"mov x19, x0\n   mov w20, w1\n   mov w21, w2\n   mov x22, x3\n   mov w23, w4\n   mov x24, x5\n"
+/* ui_scene_copy_rect(scene, scene->cover_slots, &ident, 256, 1, ident, 256, 1, 256, &cover_at) */
+"mov x8, #256\n   add x9, sp, #80\n   stp x8, x9, [sp]\n"
+"add x1, x19, #80\n"
+ADDRESS("x2", PRIVATE(ui_w6c_ident))
+"mov x3, #256\n   mov w4, #1\n   mov x5, x2\n   mov x6, #256\n   mov x7, #1\n"
+"bl " SYM(ui_scene_copy_rect) "\n"
+"cbz w0, 7f\n"
+"ldp x6, x7, [x19, #24]\n"           /* used, size */
+"add x8, x6, #15\n   and x8, x8, #-16\n" /* start */
+"uxtw x9, w23\n   lsl x9, x9, #2\n"  /* bytes = n * 4 */
+"cmp x8, x6\n   b.lo 7f\n   cmp x8, x7\n   b.hi 7f\n"
+"sub x7, x7, x8\n   cmp x9, x7\n   b.hi 7f\n"
+"ldr x10, [x19, #16]\n   add x10, x10, x8\n" /* cover + start */
+"mov x11, x22\n   mov x12, x9\n"
+/* ---- 7. ui_scene_pixels: 32B NEON copy ---- */
+"2: cmp x12, #32\n   b.lo 21f\n   ldp q0, q1, [x11], #32\n   stp q0, q1, [x10], #32\n   sub x12, x12, #32\n   b 2b\n"
+"21: cmp x12, #16\n   b.lo 3f\n   ldr q0, [x11], #16\n   str q0, [x10], #16\n   sub x12, x12, #16\n"
+"3: cbz x12, 4f\n   ldr w0, [x11], #4\n   str w0, [x10], #4\n   sub x12, x12, #4\n   b 3b\n"
+"4: add x6, x8, x9\n   str x6, [x19, #24]\n" /* used = start + bytes */
+"add x6, x8, #1024\n   ldr x7, [x24]\n   cmp x6, x7\n   csel x6, x6, x7, hi\n   str x6, [x24]\n"
+"ldr w6, [x19, #8]\n   add w7, w6, #1\n   str w7, [x19, #8]\n"
+"ldr x10, [x19]\n   add x10, x10, x6, lsl #5\n" /* op */
+"ldp w6, w7, [x19, #68]\n"           /* ox, oy */
+"add w1, w6, w20\n   add w2, w7, w21\n   add w3, w1, w23\n   add w4, w2, #1\n"
+"mov w11, #0x000a\n   movk w11, #0x0001, lsl #16\n" /* 10 | (256<<8) = 0x1000a */
+"stp w11, w1, [x10]\n   stp w2, w3, [x10, #8]\n"
+"ldr x12, [x19, #40]\n   add x12, x12, x8\n" /* scene->at + start */
+"stp w4, w12, [x10, #16]\n"
+"ldr x13, [sp, #80]\n   stp wzr, w13, [x10, #24]\n"
+"mov x0, x19\n   bl " SYM(ui_scene_touch) "\n"
+"mov w0, #1\n   b 6f\n"
+"7: mov w6, #3\n   str w6, [x19, #48]\n   mov w0, #0\n"
+"6: ldp x23, x24, [sp, #64]\n   ldp x21, x22, [sp, #48]\n   ldp x19, x20, [sp, #32]\n"
+"ldp x29, x30, [sp, #16]\n   add sp, sp, #96\n   ret\n"
+"8: mov w0, #0\n   ret\n"
+"9: mov w0, #1\n   ret\n"
+END(ui_scene_pixels)
+
+/* ---- 8. ui_scene_reach(x0=scene, x1=reach) -> w0 (64B NEON zero) ---- */
+FUNC(ui_scene_reach)
+BTI_C
+"ldp x2, x3, [x0, #24]\n"            /* used, size */
+"cmp x1, x2\n   b.ls 9f\n"
+"cmp x1, x3\n   b.hi 8f\n"
+"ldr x4, [x0, #16]\n   add x4, x4, x2\n"
+"sub x5, x1, x2\n   movi v0.16b, #0\n"
+"1: cmp x5, #64\n   b.lo 11f\n   stp q0, q0, [x4], #32\n   stp q0, q0, [x4], #32\n   sub x5, x5, #64\n   b 1b\n"
+"11: cmp x5, #16\n   b.lo 2f\n   str q0, [x4], #16\n   sub x5, x5, #16\n   b 11b\n"
+"2: cmp x5, #8\n   b.lo 3f\n   str xzr, [x4], #8\n   sub x5, x5, #8\n"
+"3: cbz x5, 4f\n   strb wzr, [x4], #1\n   sub x5, x5, #1\n   b 3b\n"
+"4: str x1, [x0, #24]\n"
+"9: mov w0, #1\n   ret\n"
+"8: mov w2, #3\n   str w2, [x0, #48]\n   mov w0, #0\n   ret\n"
+END(ui_scene_reach)
+
+/* ---- 9. ui_colour_part(x0=ui, x1=k, w2=x, w3=y, w4=touch) -> w0 ---- */
+FUNC(ui_colour_part)
+BTI_C
+"ldr w5, [x0, #32]\n"                /* scale */
+"movz w6, #0x851f\n   movk w6, #0x51eb, lsl #16\n"
+"add x1, x1, #3348\n"                /* &k->disc_x */
+"ldr w7, [x1, #8]\n"                 /* k->side */
+"cmp w7, #0\n   b.le 1f\n"
+/* slop = ((touch ? 8 : 2) * scale + 50) / 100 */
+"cmp w4, #0\n   mov w8, #8\n   mov w9, #2\n   csel w8, w8, w9, ne\n"
+"mul w8, w8, w5\n   add w8, w8, #50\n"
+"smull x9, w8, w6\n   asr x9, x9, #37\n   add w8, w9, w8, lsr #31\n" /* slop */
+"ldp w9, w10, [x1]\n"                /* disc_x, disc_y */
+/* dx2 = 2*x + 1 - 2*disc_x - side; dy2 = 2*y + 1 - 2*disc_y - side; rs2 = side + 2*slop */
+"sub w9, w2, w9\n   sxtw x9, w9\n   lsl x9, x9, #1\n   add x9, x9, #1\n   sub x9, x9, w7, sxtw\n"
+"sub w10, w3, w10\n   sxtw x10, w10\n   lsl x10, x10, #1\n   add x10, x10, #1\n   sub x10, x10, w7, sxtw\n"
+"sxtw x11, w7\n   add x11, x11, w8, sxtw #1\n"
+"mul x9, x9, x9\n   madd x9, x10, x10, x9\n   mul x11, x11, x11\n"
+"cmp x9, x11\n   b.gt 1f\n   mov w0, #1\n   ret\n"
+/* bar check: ui_hit(ui, touch, x, y, bar_x, bar_y - px(4), bar_w, bar_h + px(8)) */
+"1: lsl w8, w5, #2\n   add w8, w8, #50\n"
+"smull x9, w8, w6\n   asr x9, x9, #37\n   add w8, w9, w8, lsr #31\n" /* p4 */
+"lsl w9, w5, #3\n   add w9, w9, #50\n"
+"smull x10, w9, w6\n   asr x10, x10, #37\n   add w9, w10, w9, lsr #31\n" /* p8 */
+"mov w10, #48\n   mul w10, w5, w10\n"
+"smull x11, w10, w6\n   asr x11, x11, #37\n   add w10, w11, w10, lsr #31\n" /* reach */
+"ldp w11, w12, [x1, #12]\n   ldp w13, w14, [x1, #20]\n" /* bar_x, bar_y, bar_w, bar_h */
+"sub w12, w12, w8\n   add w14, w14, w9\n"
+"cbz w4, 3f\n"
+"cmp w13, w10\n   b.ge 2f\n   sub w8, w10, w13\n   sub w11, w11, w8, lsr #1\n   mov w13, w10\n"
+"2: cmp w14, w10\n   b.ge 3f\n   sub w8, w10, w14\n   sub w12, w12, w8, lsr #1\n   mov w14, w10\n"
+"3: add w13, w11, w13\n   add w14, w12, w14\n"
+"cmp w2, w11\n   ccmp w2, w13, #2, ge\n   ccmp w3, w12, #8, lt\n   ccmp w3, w14, #2, ge\n"
+"b.ge 4f\n   mov w0, #2\n   ret\n"
+/* well check */
+"4: ldp w11, w12, [x1, #28]\n   ldp w13, w14, [x1, #36]\n"
+"add w13, w11, w13\n   add w14, w12, w14\n"
+"cmp w2, w11\n   ccmp w2, w13, #2, ge\n   ccmp w3, w12, #8, lt\n   ccmp w3, w14, #2, ge\n"
+"mov w0, #3\n   csel w0, w0, wzr, lt\n   ret\n"
+END(ui_colour_part)
+
+/* ---- 10. ui_lines_height(x0=ui, w1=count) -> w0 ---- */
+FUNC(ui_lines_height)
+BTI_C
+"ldr w2, [x0, #32]\n   movz w3, #0x851f\n   movk w3, #0x51eb, lsl #16\n"
+"mov w4, #20\n   mul w4, w2, w4\n   smull x5, w4, w3\n   asr x5, x5, #37\n   add w4, w5, w4, lsr #31\n"
+"mov w5, #10\n   mul w5, w2, w5\n   smull x6, w5, w3\n   asr x6, x6, #37\n   add w5, w6, w5, lsr #31\n"
+"lsl w5, w5, #1\n   madd w0, w1, w4, w5\n   ret\n"
+END(ui_lines_height)
+
+/* ---- 11. ui_lines_set(x0=l, x1=text, x2=length, x3=at, x4=size, w5=max) ---- */
+FUNC(ui_lines_set)
+BTI_C
+"stp x1, x2, [x0]\n   stp x3, x4, [x0, #16]\n   str w5, [x0, #32]\n   str wzr, [x0, #52]\n   ret\n"
+END(ui_lines_set)
+
+/* ---- 12. ui_tokens_split(x0=s, x1=n, w2=sep, x3=k) -> w0 ---- */
+FUNC(ui_tokens_split)
+BTI_C
+"stp x29, x30, [sp, #-32]!\n   str x19, [sp, #16]\n   sub sp, sp, #1536\n"
+"mov x19, x3\n   mov x3, sp\n   mov x4, #64\n"
+"bl " SYM(ui_tokens_split_scan) "\n"
+"cmp w0, #0\n   b.le 2f\n"
+"mov x1, sp\n   add x2, x19, #2, lsl #12\n   add x2, x2, #3368\n   add x3, x2, #512\n   add x4, x3, #512\n"
+"uxtw x5, w0\n"
+"1: ldp x6, x7, [x1], #16\n   ldr x8, [x1], #8\n"
+"str x6, [x2], #8\n   str x7, [x3], #8\n   str x8, [x4], #8\n"
+"subs x5, x5, #1\n   b.ne 1b\n"
+"2: add sp, sp, #1536\n   ldr x19, [sp, #16]\n   ldp x29, x30, [sp], #32\n   ret\n"
+END(ui_tokens_split)
+
+/* ---- 13. ui_tokens_chip_at(x0=k, w1=x, w2=y) -> w0 ---- */
+FUNC(ui_tokens_chip_at)
+BTI_C
+"ldr w3, [x0, #11548]\n   ldr w4, [x0, #11556]\n"
+"cmp w2, w3\n   ccmp w2, w4, #2, ge\n   b.ge 9f\n"
+"ldr w5, [x0, #3316]\n   cmp w5, #0\n   b.le 9f\n"
+"add x6, x0, #3, lsl #12\n   add x6, x6, #808\n   add x7, x6, #256\n   mov w0, #0\n"
+"1: ldr w3, [x6, w0, uxtw #2]\n   ldr w4, [x7, w0, uxtw #2]\n"
+"cmp w3, #0\n   ccmp w1, w3, #0, ge\n   ccmp w1, w4, #2, ge\n   b.lt 8f\n"
+"add w0, w0, #1\n   cmp w0, w5\n   b.lt 1b\n"
+"9: mov w0, #-1\n"
+"8: ret\n"
+END(ui_tokens_chip_at)
+
+/* ---- 14. ui_desktop_value(x0=into, x1=room, x2=from, x3=size, w4=list) ---- */
+FUNC(ui_desktop_value)
+BTI_C
+"mov x5, x0\n   add x6, x2, x3\n   sub x7, x1, #1\n   add x7, x0, x7\n" /* x5=dst, x6=src_end, x7=dst_end */
+"cmp x1, #1\n   b.ls 5f\n"
+"0: sub x11, x6, x2\n   sub x12, x7, x5\n   cmp x11, x12\n   csel x11, x11, x12, lo\n" /* n = min(rem_src, rem_dst) */
+"cbz x11, 5f\n"
+"1: ldrb w8, [x2], #1\n   cmp w8, #'\\\\'\n   b.eq 2f\n"
+"strb w8, [x5], #1\n   subs x11, x11, #1\n   b.ne 1b\n   b 5f\n"
+"2: cmp x2, x6\n   b.hs 4f\n"
+"ldrb w9, [x2], #1\n"
+"cmp w9, #'s'\n   b.ne 10f\n   mov w8, #' '\n   b 4f\n"
+"10: cmp w9, #'n'\n   b.ne 11f\n   mov w8, #10\n   b 4f\n"
+"11: cmp w9, #'t'\n   b.ne 12f\n   mov w8, #9\n   b 4f\n"
+"12: cmp w9, #'r'\n   b.ne 13f\n   mov w8, #13\n   b 4f\n"
+"13: cmp w9, #'\\\\'\n   b.eq 4f\n"
+"mov w8, w9\n   cmp w9, #';'\n   b.ne 14f\n   cbz w4, 4f\n"
+"14: add x10, x5, #1\n   cmp x10, x7\n   b.hs 5f\n"
+"mov w10, #'\\\\'\n   strb w10, [x5], #1\n"
+"4: strb w8, [x5], #1\n   b 0b\n"
+"5: sub x5, x5, x0\n   add x7, x5, #1\n   cmp x7, x1\n   b.lo 8f\n"
+"mov x8, x5\n"
+"6: cbz x8, 7f\n   sub x9, x8, #1\n   ldrb w10, [x0, x9]\n   and w11, w10, #0xc0\n"
+"cmp w11, #0x80\n   b.ne 7f\n   mov x8, x9\n   b 6b\n"
+"7: cbz x8, 8f\n   sub x9, x8, #1\n   ldrb w10, [x0, x9]\n   cmp w10, #0xc0\n   b.lo 8f\n"
+"mov x11, #2\n   cmp w10, #0xe0\n   cinc x11, x11, hs\n   cmp w10, #0xf0\n   cinc x11, x11, hs\n"
+"sub x12, x5, x9\n   cmp x12, x11\n   csel x5, x9, x5, lo\n"
+"8: strb wzr, [x0, x5]\n   ret\n"
+END(ui_desktop_value)
+
+/* ---- 15. ui_desktop_lists(x0=value, x1=size, x2=word) -> w0 ---- */
+FUNC(ui_desktop_lists)
+BTI_C
+"mov x3, #0\n"                       /* length = strlen(word) */
+"1: ldrb w4, [x2, x3]\n   cbz w4, 2f\n   add x3, x3, #1\n   b 1b\n"
+"2: mov x4, #0\n"                    /* at = 0 */
+"3: cmp x4, x1\n   b.hs 9f\n"
+"mov x5, x4\n"                       /* stop = at */
+"4: cmp x5, x1\n   b.hs 5f\n   ldrb w6, [x0, x5]\n   cmp w6, #';'\n   b.eq 5f\n"
+"cmp w6, #'\\\\'\n   b.ne 41f\n   add x7, x5, #1\n   cmp x7, x1\n   b.hs 41f\n   add x5, x5, #2\n   b 4b\n"
+"41: add x5, x5, #1\n   b 4b\n"
+"5: sub x6, x5, x4\n   cmp x6, x3\n   b.ne 7f\n"
+"mov x7, #0\n"
+"6: cmp x7, x3\n   b.hs 8f\n   add x8, x4, x7\n   ldrb w9, [x0, x8]\n   ldrb w10, [x2, x7]\n"
+"cmp w9, w10\n   b.ne 7f\n   add x7, x7, #1\n   b 6b\n"
+"7: add x4, x5, #1\n   b 3b\n"
+"8: mov w0, #1\n   ret\n"
+"9: mov w0, #0\n   ret\n"
+END(ui_desktop_lists)
+
+/* ---- 16. ui_desktop_true(x0=value, x1=size) -> w0 ---- */
+FUNC(ui_desktop_true)
+BTI_C
+"cmp x1, #4\n   b.ne 1f\n"
+"ldr w2, [x0]\n   movz w3, #0x7274\n   movk w3, #0x6575, lsl #16\n"
+"cmp w2, w3\n   cset w0, eq\n   ret\n"
+"1: cmp x1, #1\n   b.ne 2f\n   ldrb w2, [x0]\n   cmp w2, #'1'\n   cset w0, eq\n   ret\n"
+"2: mov w0, #0\n   ret\n"
+END(ui_desktop_true)
+
+/* ---- 17. ui_desktop_parse(x0=text, x1=size, w2=code, x3=out) -> w0 ---- */
+FUNC(ui_desktop_parse)
+BTI_C
+"stp x29, x30, [sp, #-112]!\n"
+"stp x19, x20, [sp, #16]\n   stp x21, x22, [sp, #32]\n"
+"stp x23, x24, [sp, #48]\n   stp x25, x26, [sp, #64]\n"
+"stp x27, x28, [sp, #80]\n"
+"mov x19, x0\n   mov x20, x1\n   mov x21, x3\n" /* x19=text, x20=size, x21=out */
+/* zero out (1104 bytes) */
+"mov x4, x21\n   mov x5, #1104\n"
+"1: stp xzr, xzr, [x4], #16\n   subs x5, x5, #16\n   b.ne 1b\n"
+"mov w4, #1\n   str w4, [x21, #1072]\n" /* out->shown = 1 */
+/* build tongue[4] at [sp+96], x22 = tongue_length */
+"str wzr, [sp, #96]\n   mov x22, #0\n   mov w4, #0\n"
+"2: cmp w4, #3\n   b.ge 3f\n   lsl w5, w4, #3\n   lsr w5, w2, w5\n   and w5, w5, #255\n   cbz w5, 3f\n"
+"add x6, sp, #96\n   strb w5, [x6, x22]\n   add x22, x22, #1\n   add w4, w4, #1\n   b 2b\n"
+"3: mov w23, #0\n   mov w24, #0\n   mov x25, #0\n" /* w23=in, w24=seen, x25=at */
+"10: cmp x25, x20\n   b.hs 90f\n"
+"mov x4, x25\n   mov x5, x25\n"       /* line=at, stop=at */
+"11: cmp x5, x20\n   b.hs 12f\n   ldrb w6, [x19, x5]\n   cmp w6, #10\n   b.eq 12f\n   add x5, x5, #1\n   b 11b\n"
+"12: add x25, x5, #1\n"               /* at = stop + 1; x5 = value_end */
+"cmp x5, x4\n   b.ls 13f\n   sub x6, x5, #1\n   ldrb w7, [x19, x6]\n   cmp w7, #13\n   csel x5, x6, x5, eq\n"
+"13: cmp x4, x5\n   b.hs 10b\n   ldrb w6, [x19, x4]\n   cmp w6, #' '\n   b.eq 131f\n   cmp w6, #9\n   b.ne 14f\n"
+"131: add x4, x4, #1\n   b 13b\n"
+"14: cmp w6, #'#'\n   b.eq 10b\n"
+"cmp w6, #'['\n   b.ne 20f\n"
+/* section header */
+"sub x6, x5, x4\n   cmp x6, #15\n   b.lo 15f\n"
+ADDRESS("x7", PRIVATE(ui_w6c_s_de))
+"add x8, x19, x4\n   mov x9, #0\n"
+"141: ldrb w10, [x8, x9]\n   ldrb w11, [x7, x9]\n   cmp w10, w11\n   b.ne 15f\n"
+"add x9, x9, #1\n   cmp x9, #15\n   b.lo 141b\n"
+/* entry == true */
+"cmp w24, #0\n   cset w23, eq\n   mov w24, #1\n   b 10b\n"
+"15: cbz w24, 91f\n   mov w23, #0\n   mov w24, #1\n   b 10b\n"
+"20: cbz w23, 10b\n"
+/* key = x4, key_end = x6 */
+"mov x6, x4\n"
+"21: cmp x6, x5\n   b.hs 22f\n   ldrb w7, [x19, x6]\n"
+"cmp w7, #'='\n   b.eq 22f\n   cmp w7, #'['\n   b.eq 22f\n   cmp w7, #' '\n   b.eq 22f\n   cmp w7, #9\n   b.eq 22f\n"
+"add x6, x6, #1\n   b 21b\n"
+"22: mov x7, x6\n   mov x8, #0\n   mov x9, #0\n" /* value=x7, locale=x8, locale_end=x9 */
+"cmp x7, x5\n   b.hs 24f\n   ldrb w10, [x19, x7]\n   cmp w10, #'['\n   b.ne 24f\n"
+"add x7, x7, #1\n   mov x8, x7\n"
+"23: cmp x7, x5\n   b.hs 231f\n   ldrb w10, [x19, x7]\n   cmp w10, #']'\n   b.eq 231f\n   add x7, x7, #1\n   b 23b\n"
+"231: mov x9, x7\n   cmp x7, x5\n   cinc x7, x7, lo\n"
+"24: cmp x7, x5\n   b.hs 10b\n   ldrb w10, [x19, x7]\n   cmp w10, #' '\n   b.eq 241f\n   cmp w10, #9\n   b.ne 25f\n"
+"241: add x7, x7, #1\n   b 24b\n"
+"25: cmp w10, #'='\n   b.ne 10b\n   add x7, x7, #1\n"
+"26: cmp x7, x5\n   b.hs 27f\n   ldrb w10, [x19, x7]\n   cmp w10, #' '\n   b.eq 261f\n   cmp w10, #9\n   b.ne 27f\n"
+"261: add x7, x7, #1\n   b 26b\n"
+/* x4=key, x6=key_end, x7=value, x5=value_end, x8=locale, x9=locale_end */
+"27: cmp x8, #0\n   cset w26, ne\n"   /* w26 = tongued */
+"cbz w26, 29f\n"
+"cbz x22, 10b\n   sub x10, x9, x8\n   cmp x10, x22\n   b.ne 10b\n"
+"add x11, sp, #96\n   mov x12, #0\n"
+"28: cmp x12, x22\n   b.hs 29f\n   add x13, x8, x12\n   ldrb w14, [x19, x13]\n   ldrb w15, [x11, x12]\n"
+"cmp w14, w15\n   b.ne 10b\n   add x12, x12, #1\n   b 28b\n"
+"29: sub x27, x6, x4\n"              /* x27 = key length */
+"add x28, x19, x7\n   sub x5, x5, x7\n" /* x28 = v, x5 = said */
+"add x4, x19, x4\n"                  /* x4 = text + key */
+/* Check Name (4), GenericName (11), Keywords (8) first (can be tongued) */
+"cmp x27, #4\n   b.ne 31f\n"
+"ldr w6, [x4]\n   movz w7, #0x614e\n   movk w7, #0x656d, lsl #16\n   cmp w6, w7\n   b.ne 30f\n" /* "Name" */
+"ldr w7, [x21, #1076]\n   cbnz w26, 291f\n   cbnz w7, 10b\n"
+"291: orr w7, w7, w26\n   str w7, [x21, #1076]\n"
+"mov x0, x21\n   mov x1, #64\n   mov x2, x28\n   mov x3, x5\n   mov w4, #0\n   bl " SYM(ui_desktop_value) "\n   b 10b\n"
+"30: cbnz w26, 10b\n"
+/* len==4, !tongued: Type / Exec / Icon */
+"movz w7, #0x7954\n   movk w7, #0x6570, lsl #16\n   cmp w6, w7\n   b.ne 301f\n" /* "Type" */
+"mov w0, #0\n   cmp x5, #11\n   b.ne 300f\n"
+ADDRESS("x7", PRIVATE(ui_w6c_s_app))
+"mov x8, #0\n"
+"309: ldrb w9, [x28, x8]\n   ldrb w10, [x7, x8]\n   cmp w9, w10\n   b.ne 300f\n   add x8, x8, #1\n   cmp x8, #11\n   b.lo 309b\n"
+"mov w0, #1\n"
+"300: str w0, [x21, #1056]\n   b 10b\n"
+"301: movz w7, #0x7845\n   movk w7, #0x6365, lsl #16\n   cmp w6, w7\n   b.ne 302f\n" /* "Exec" */
+"add x0, x21, #128\n   mov x1, #512\n   mov x2, x28\n   mov x3, x5\n   mov w4, #0\n   bl " SYM(ui_desktop_value) "\n   b 10b\n"
+"302: movz w7, #0x6349\n   movk w7, #0x6e6f, lsl #16\n   cmp w6, w7\n   b.ne 10b\n" /* "Icon" */
+"add x0, x21, #640\n   mov x1, #160\n   mov x2, x28\n   mov x3, x5\n   mov w4, #0\n   bl " SYM(ui_desktop_value) "\n   b 10b\n"
+/* GenericName (11) */
+"31: cmp x27, #11\n   b.ne 32f\n"
+ADDRESS("x7", PRIVATE(ui_w6c_s_gn))
+"mov x8, #0\n"
+"311: ldrb w9, [x4, x8]\n   ldrb w10, [x7, x8]\n   cmp w9, w10\n   b.ne 10b\n   add x8, x8, #1\n   cmp x8, #11\n   b.lo 311b\n"
+"ldr w7, [x21, #1080]\n   cbnz w26, 312f\n   cbnz w7, 10b\n"
+"312: orr w7, w7, w26\n   str w7, [x21, #1080]\n"
+"add x0, x21, #64\n   mov x1, #64\n   mov x2, x28\n   mov x3, x5\n   mov w4, #0\n   bl " SYM(ui_desktop_value) "\n   b 10b\n"
+/* len==8: Keywords, Terminal, MimeType */
+"32: cmp x27, #8\n   b.ne 33f\n"
+"ldr x6, [x4]\n"
+ADDRESS("x7", PRIVATE(ui_w6c_s_kw))
+"ldr x8, [x7]\n   cmp x6, x8\n   b.ne 321f\n"
+"ldr w7, [x21, #1084]\n   cbnz w26, 320f\n   cbnz w7, 10b\n"
+"320: orr w7, w7, w26\n   str w7, [x21, #1084]\n"
+"add x0, x21, #864\n   mov x1, #192\n   mov x2, x28\n   mov x3, x5\n   mov w4, #1\n   bl " SYM(ui_desktop_value) "\n   b 10b\n"
+"321: cbnz w26, 10b\n"
+ADDRESS("x7", PRIVATE(ui_w6c_s_term))
+"ldr x8, [x7]\n   cmp x6, x8\n   b.ne 322f\n"
+"mov x0, x28\n   mov x1, x5\n   bl " SYM(ui_desktop_true) "\n   str w0, [x21, #1060]\n   b 10b\n"
+"322: " ADDRESS("x7", PRIVATE(ui_w6c_s_mime))
+"ldr x8, [x7]\n   cmp x6, x8\n   b.ne 10b\n"
+"str x28, [x21, #1088]\n   str x5, [x21, #1096]\n   b 10b\n"
+/* Remaining keys require !tongued */
+"33: cbnz w26, 10b\n"
+"cmp x27, #14\n   b.ne 34f\n"
+ADDRESS("x7", PRIVATE(ui_w6c_s_swm))
+"mov x8, #0\n"
+"331: ldrb w9, [x4, x8]\n   ldrb w10, [x7, x8]\n   cmp w9, w10\n   b.ne 10b\n   add x8, x8, #1\n   cmp x8, #14\n   b.lo 331b\n"
+"add x0, x21, #800\n   mov x1, #64\n   mov x2, x28\n   mov x3, x5\n   mov w4, #0\n   bl " SYM(ui_desktop_value) "\n   b 10b\n"
+"34: cmp x27, #6\n   b.ne 35f\n"
+ADDRESS("x7", PRIVATE(ui_w6c_s_hid))
+"mov x8, #0\n"
+"341: ldrb w9, [x4, x8]\n   ldrb w10, [x7, x8]\n   cmp w9, w10\n   b.ne 10b\n   add x8, x8, #1\n   cmp x8, #6\n   b.lo 341b\n"
+"mov x0, x28\n   mov x1, x5\n   bl " SYM(ui_desktop_true) "\n   str w0, [x21, #1064]\n   b 10b\n"
+"35: cmp x27, #9\n   b.ne 36f\n"
+ADDRESS("x7", PRIVATE(ui_w6c_s_nod))
+"mov x8, #0\n"
+"351: ldrb w9, [x4, x8]\n   ldrb w10, [x7, x8]\n   cmp w9, w10\n   b.ne 352f\n   add x8, x8, #1\n   cmp x8, #9\n   b.lo 351b\n"
+"mov x0, x28\n   mov x1, x5\n   bl " SYM(ui_desktop_true) "\n   str w0, [x21, #1068]\n   b 10b\n"
+"352: " ADDRESS("x7", PRIVATE(ui_w6c_s_nsi))
+"mov x8, #0\n"
+"353: ldrb w9, [x4, x8]\n   ldrb w10, [x7, x8]\n   cmp w9, w10\n   b.ne 10b\n   add x8, x8, #1\n   cmp x8, #9\n   b.lo 353b\n"
+"mov x0, x28\n   mov x1, x5\n"
+ADDRESS("x2", PRIVATE(ui_w6c_s_mw))
+"bl " SYM(ui_desktop_lists) "\n   cmp w0, #0\n   cset w0, eq\n"
+"ldr w7, [x21, #1072]\n   and w7, w7, w0\n   str w7, [x21, #1072]\n   b 10b\n"
+"36: cmp x27, #10\n   b.ne 10b\n"
+ADDRESS("x7", PRIVATE(ui_w6c_s_osi))
+"mov x8, #0\n"
+"361: ldrb w9, [x4, x8]\n   ldrb w10, [x7, x8]\n   cmp w9, w10\n   b.ne 10b\n   add x8, x8, #1\n   cmp x8, #10\n   b.lo 361b\n"
+"mov x0, x28\n   mov x1, x5\n"
+ADDRESS("x2", PRIVATE(ui_w6c_s_mw))
+"bl " SYM(ui_desktop_lists) "\n"
+"ldr w7, [x21, #1072]\n   and w7, w7, w0\n   str w7, [x21, #1072]\n   b 10b\n"
+"90: mov w0, w24\n   b 92f\n"
+"91: mov w0, #0\n"
+"92: ldp x27, x28, [sp, #80]\n   ldp x25, x26, [sp, #64]\n   ldp x23, x24, [sp, #48]\n"
+"ldp x21, x22, [sp, #32]\n   ldp x19, x20, [sp, #16]\n   ldp x29, x30, [sp], #112\n   ret\n"
+END(ui_desktop_parse)
+
+/* ---- 18. ui_desktop_exec(x0=exec, x1=words, w2=count) -> w0 ---- */
+FUNC(ui_desktop_exec)
+BTI_C
+"sub sp, sp, #160\n"
+"mov w3, #0\n   mov x4, #0\n"        /* w3=made, x4=at */
+"1: ldrb w5, [x0, x4]\n   cbz w5, 9f\n"
+"11: cmp w5, #' '\n   b.eq 12f\n   cmp w5, #9\n   b.ne 13f\n"
+"12: add x4, x4, #1\n   ldrb w5, [x0, x4]\n   b 11b\n"
+"13: cbz w5, 9f\n"
+"mov x6, #0\n   mov w7, #0\n   mov w8, #0\n" /* x6=used, w7=any, w8=coded */
+"2: ldrb w5, [x0, x4]\n   cbz w5, 6f\n   cmp w5, #' '\n   b.eq 6f\n   cmp w5, #9\n   b.eq 6f\n"
+"cmp w5, #'\"'\n   b.ne 3f\n"
+/* quoted string */
+"add x4, x4, #1\n"
+"21: ldrb w5, [x0, x4]\n   cbz w5, 8f\n   cmp w5, #'\"'\n   b.eq 23f\n"
+"cmp w5, #'\\\\'\n   b.ne 22f\n"
+"add x10, x4, #1\n   ldrb w9, [x0, x10]\n"
+"cmp w9, #'\"'\n   b.eq 211f\n   cmp w9, #'`'\n   b.eq 211f\n   cmp w9, #'$'\n   b.eq 211f\n   cmp w9, #'\\\\'\n   b.ne 22f\n"
+"211: mov w5, w9\n   mov x4, x10\n"
+"22: cmp x6, #159\n   b.hs 221f\n   strb w5, [sp, x6]\n   add x6, x6, #1\n"
+"221: add x4, x4, #1\n   b 21b\n"
+"23: add x4, x4, #1\n   mov w7, #1\n   b 2b\n"
+/* field code '%' */
+"3: cmp w5, #'%'\n   b.ne 4f\n"
+"add x10, x4, #1\n   ldrb w9, [x0, x10]\n   add x4, x4, #2\n"
+"cmp w9, #'%'\n   b.ne 31f\n"
+"cmp x6, #159\n   b.hs 30f\n   strb w9, [sp, x6]\n   add x6, x6, #1\n"
+"30: mov w7, #1\n   b 2b\n"
+/* check code in "fFuUdDnNvmick" */
+"31: cbz w9, 8f\n"
+"orr w10, w9, #0x20\n"               /* lowercase for f/u/d/n */
+"cmp w10, #'f'\n   b.eq 32f\n   cmp w10, #'u'\n   b.eq 32f\n   cmp w10, #'d'\n   b.eq 32f\n   cmp w10, #'n'\n   b.eq 32f\n"
+"cmp w9, #'v'\n   b.eq 32f\n   cmp w9, #'m'\n   b.eq 32f\n   cmp w9, #'i'\n   b.eq 32f\n   cmp w9, #'c'\n   b.eq 32f\n   cmp w9, #'k'\n   b.ne 8f\n"
+"32: mov w8, #1\n   b 2b\n"
+/* ordinary char */
+"4: cmp x6, #159\n   b.hs 41f\n   strb w5, [sp, x6]\n   add x6, x6, #1\n"
+"41: mov w7, #1\n   add x4, x4, #1\n   b 2b\n"
+/* end of word */
+"6: cbz w7, 1b\n   cbz w8, 61f\n   cbz x6, 1b\n"
+"61: strb wzr, [sp, x6]\n"
+"cmp w3, w2\n   b.ge 63f\n"
+"mov x9, #160\n   sxtw x10, w3\n   madd x10, x10, x9, x1\n" /* words[made] */
+"add x11, x6, #1\n   mov x12, #0\n"
+"62: ldrb w9, [sp, x12]\n   strb w9, [x10, x12]\n   add x12, x12, #1\n   cmp x12, x11\n   b.lo 62b\n"
+"63: add w3, w3, #1\n   b 1b\n"
+"8: add sp, sp, #160\n   mov w0, #-1\n   ret\n"
+"9: add sp, sp, #160\n   cmp w3, w2\n   csel w0, w3, w2, lt\n   ret\n"
+END(ui_desktop_exec)
+
+/* ---- 19. ui_wifi_parse(x0=text, x1=length, x2=nets, w3=most, x4=on, x5=note, x6=note_room) -> w0 ---- */
+FUNC(ui_wifi_parse)
+BTI_C
+"cbz x4, 1f\n   mov w7, #1\n   str w7, [x4]\n"
+"1: cbz x5, 2f\n   cbz x6, 2f\n   strb wzr, [x5]\n"
+"2: cbz x0, 99f\n   cbz x1, 99f\n   cbz x2, 99f\n   cmp w3, #0\n   b.le 99f\n"
+"stp x29, x30, [sp, #-112]!\n"
+"stp x19, x20, [sp, #16]\n   stp x21, x22, [sp, #32]\n"
+"stp x23, x24, [sp, #48]\n   stp x25, x26, [sp, #64]\n"
+"stp x27, x28, [sp, #80]\n"
+"mov x19, x0\n   add x20, x0, x1\n"  /* x19=text, x20=limit */
+"mov x21, x2\n   mov w22, w3\n"      /* x21=nets, w22=most */
+"mov x23, x4\n   mov x24, x5\n   mov x25, x6\n" /* x23=on, x24=note, x25=note_room */
+"mov w26, #0\n   mov w27, #0\n"      /* w26=count, w27=pass */
+"10: mov x28, x19\n"                 /* at = text */
+"11: cmp x28, x20\n   b.hs 80f\n"
+"mov x0, x28\n   mov x1, x28\n"      /* line=at, stop=at */
+"12: cmp x1, x20\n   b.hs 13f\n   ldrb w7, [x1]\n   cmp w7, #10\n   b.eq 13f\n   add x1, x1, #1\n   b 12b\n"
+"13: add x28, x1, #1\n   cmp x1, x20\n   csel x28, x28, x1, lo\n"
+"14: cmp x1, x0\n   b.ls 15f\n   ldrb w7, [x1, #-1]\n   cmp w7, #13\n   b.ne 15f\n   sub x1, x1, #1\n   b 14b\n"
+"15: sub x1, x1, x0\n   str x1, [sp, #96]\n"
+"add x1, sp, #96\n   bl " SYM(ui_strip_verb_prefix) "\n"
+"ldr x1, [sp, #96]\n"                /* x0=line, x1=size */
+/* if (!pass && on && size >= 8 && !memcmp(line, "wifi off", 8)) *on = 0 */
+"cbnz w27, 20f\n   cbz x23, 20f\n   cmp x1, #8\n   b.lo 20f\n"
+"ldr x7, [x0]\n"
+ADDRESS("x8", PRIVATE(ui_w6c_s_wioff))
+"ldr x8, [x8]\n   cmp x7, x8\n   b.ne 20f\n   str wzr, [x23]\n"
+/* find last " dBm " scanning backwards from size-5 -> x2 = dbm_at */
+"20: mov x2, #0\n   cmp x1, #5\n   b.lo 25f\n"
+"sub x7, x1, #5\n   add x8, x0, x7\n   movz w11, #0x4264\n   movk w11, #0x206d, lsl #16\n"
+"21: ldrb w9, [x8]\n   cmp w9, #' '\n   b.ne 22f\n"
+"ldr w9, [x8, #1]\n   cmp w9, w11\n   b.ne 22f\n   sub x2, x8, x0\n   b 25f\n"
+"22: cmp x8, x0\n   b.ls 25f\n   sub x8, x8, #1\n   b 21b\n"
+/* branch by pass */
+"25: cbnz w27, 50f\n"
+/* pass == 0 */
+"cmp x2, #2\n   b.ls 11b\n   cmp x1, #4\n   b.lo 11b\n"
+"ldrb w7, [x0]\n   ldrb w8, [x0, #1]\n   cmp w8, #' '\n   b.ne 11b\n"
+"cmp w7, #'*'\n   b.eq 26f\n   cmp w7, #'+'\n   b.eq 26f\n   cmp w7, #' '\n   b.ne 11b\n"
+"26: mov x8, x2\n"                   /* number = dbm_at */
+"27: cmp x8, #2\n   b.ls 28f\n   sub x9, x8, #1\n   ldrb w10, [x0, x9]\n"
+"cmp w10, #'-'\n   b.eq 271f\n   sub w11, w10, #'0'\n   cmp w11, #9\n   b.hi 28f\n"
+"271: mov x8, x9\n   b 27b\n"
+"28: mov x9, x8\n"                   /* name_end = number */
+"29: cmp x9, #2\n   b.ls 30f\n   sub x10, x9, #1\n   ldrb w11, [x0, x10]\n   cmp w11, #' '\n   b.ne 30f\n   mov x9, x10\n   b 29b\n"
+"30: cmp x9, #2\n   b.ls 11b\n   cmp w26, w22\n   b.ge 11b\n"
+/* n = &nets[count++] (92 bytes each) */
+"mov w10, #92\n   umull x10, w26, w10\n   add x10, x21, x10\n   add w26, w26, #1\n"
+/* zero 92 bytes */
+"stp xzr, xzr, [x10]\n   stp xzr, xzr, [x10, #16]\n   stp xzr, xzr, [x10, #32]\n"
+"stp xzr, xzr, [x10, #48]\n   stp xzr, xzr, [x10, #64]\n   str xzr, [x10, #80]\n   str wzr, [x10, #88]\n"
+/* save x0(line), x1(size), x2(dbm_at), x8(number), x10(n) across ui_copy_span */
+"stp x0, x1, [sp, #-48]!\n   stp x2, x8, [sp, #16]\n   str x10, [sp, #32]\n"
+"add x2, x0, #2\n   sub x3, x9, #2\n   mov x0, x10\n   mov x1, #64\n   bl " SYM(ui_copy_span) "\n"
+"ldr x10, [sp, #32]\n   ldp x2, x8, [sp, #16]\n   ldp x0, x1, [sp], #48\n"
+/* flags */
+"ldrb w7, [x0]\n   mov w11, #1\n"    /* UI_WIFI_HEARD */
+"cmp w7, #'*'\n   mov w12, #7\n   csel w11, w12, w11, eq\n"
+"cmp w7, #'+'\n   mov w12, #5\n   csel w11, w12, w11, eq\n"
+/* parse dbm [number .. dbm_at) */
+"mov w12, #0\n   mov w13, #0\n"      /* level=0, below=0 */
+"31: cmp x8, x2\n   b.hs 33f\n   ldrb w14, [x0, x8]\n   cmp w14, #'-'\n   b.ne 32f\n   mov w13, #1\n   b 321f\n"
+"32: sub w14, w14, #'0'\n   mov w15, #10\n   madd w12, w12, w15, w14\n"
+"321: add x8, x8, #1\n   b 31b\n"
+"33: cbnz w13, 331f\n   b 332f\n   331: neg w12, w12\n"
+"332: strh w12, [x10, #88]\n"
+/* bars: 4 chars from word = dbm_at + 5 */
+"add x8, x2, #5\n   mov w12, #0\n   mov w13, #0\n"
+"34: cmp w12, #4\n   b.ge 35f\n   cmp x8, x1\n   b.hs 35f\n"
+"ldrb w14, [x0, x8]\n   cmp w14, #'#'\n   cinc w13, w13, eq\n   add x8, x8, #1\n   add w12, w12, #1\n   b 34b\n"
+"35: strb w13, [x10, #90]\n"
+"36: cmp x8, x1\n   b.hs 37f\n   ldrb w14, [x0, x8]\n   cmp w14, #' '\n   b.ne 37f\n   add x8, x8, #1\n   b 36b\n"
+"37: mov x12, #0\n   add x13, x10, #64\n" /* security */
+"38: add x14, x8, x12\n   cmp x14, x1\n   b.hs 39f\n   cmp x12, #23\n   b.hs 39f\n"
+"ldrb w15, [x0, x14]\n   cmp w15, #' '\n   b.eq 39f\n   strb w15, [x13, x12]\n   add x12, x12, #1\n   b 38b\n"
+/* check security == "open" */
+"39: cmp x12, #4\n   b.ne 391f\n   ldr w14, [x13]\n   movz w15, #0x706f\n   movk w15, #0x6e65, lsl #16\n"
+"cmp w14, w15\n   b.ne 391f\n   orr w11, w11, #8\n"
+"391: strb w11, [x10, #91]\n   b 11b\n"
+/* pass == 1 */
+"50: cbnz x2, 11b\n"
+"cmp x1, #2\n   b.ls 60f\n   ldrb w7, [x0]\n   ldrb w8, [x0, #1]\n   ldrb w9, [x0, #2]\n"
+"cmp w7, #' '\n   b.ne 60f\n   cmp w8, #' '\n   b.ne 60f\n   cmp w9, #' '\n   b.eq 60f\n"
+"sub x7, x1, #2\n"                   /* nlen = size - 2 */
+"cmp x7, #9\n   b.ls 52f\n"
+"ldr w8, [x0, #2]\n   movz w9, #0x6e61\n   movk w9, #0x2064, lsl #16\n   cmp w8, w9\n   b.ne 52f\n" /* "and " */
+"sub x8, x1, #5\n   add x8, x0, x8\n   ldrb w9, [x8]\n   cmp w9, #' '\n   b.ne 52f\n"
+"ldr w9, [x8, #1]\n   movz w10, #0x6f6d\n   movk w10, #0x6572, lsl #16\n   cmp w9, w10\n   b.eq 11b\n" /* " more" */
+/* search nets[0..count-1] for name == line+2 (nlen bytes) */
+"52: mov w8, #0\n   mov x9, x21\n"
+"53: cmp w8, w26\n   b.ge 56f\n"
+"mov x10, #0\n"
+"54: ldrb w11, [x9, x10]\n   cbz w11, 55f\n   add x10, x10, #1\n   b 54b\n"
+"55: cmp x10, x7\n   b.ne 552f\n   mov x10, #0\n"
+"551: cmp x10, x7\n   b.hs 553f\n   ldrb w11, [x9, x10]\n   add x12, x10, #2\n   ldrb w13, [x0, x12]\n"
+"cmp w11, w13\n   b.ne 552f\n   add x10, x10, #1\n   b 551b\n"
+"553: ldrb w11, [x9, #91]\n   orr w11, w11, #4\n   strb w11, [x9, #91]\n   b 11b\n"
+"552: add x9, x9, #92\n   add w8, w8, #1\n   b 53b\n"
+"56: cmp w26, w22\n   b.ge 11b\n"
+"mov w10, #92\n   umull x10, w26, w10\n   add x10, x21, x10\n   add w26, w26, #1\n"
+"stp xzr, xzr, [x10]\n   stp xzr, xzr, [x10, #16]\n   stp xzr, xzr, [x10, #32]\n"
+"stp xzr, xzr, [x10, #48]\n   stp xzr, xzr, [x10, #64]\n   str xzr, [x10, #80]\n   str wzr, [x10, #88]\n"
+"mov w11, #4\n   strb w11, [x10, #91]\n"
+"add x2, x0, #2\n   mov x3, x7\n   mov x0, x10\n   mov x1, #64\n   bl " SYM(ui_copy_span) "\n   b 11b\n"
+/* status note line */
+"60: cbz x1, 11b\n   ldrb w7, [x0]\n   cmp w7, #' '\n   b.eq 11b\n"
+"cbz x24, 11b\n   cbz x25, 11b\n   ldrb w8, [x24]\n   cbnz w8, 11b\n"
+"cmp x1, #5\n   b.lo 61f\n   ldr w8, [x0]\n   movz w9, #0x6977\n   movk w9, #0x6966, lsl #16\n"
+"cmp w8, w9\n   b.ne 61f\n   ldrb w8, [x0, #4]\n   cmp w8, #' '\n   b.eq 11b\n" /* "wifi " */
+"61: cmp x1, #8\n   b.lo 62f\n   ldr x8, [x0]\n"
+ADDRESS("x9", PRIVATE(ui_w6c_s_join))
+"ldr x9, [x9]\n   cmp x8, x9\n   b.eq 11b\n" /* "* joined" */
+"62: mov x2, x0\n   mov x3, x1\n   mov x0, x24\n   mov x1, x25\n   bl " SYM(ui_copy_span) "\n   b 11b\n"
+"80: add w27, w27, #1\n   cmp w27, #2\n   b.lt 10b\n"
+"mov w0, w26\n"
+"ldp x27, x28, [sp, #80]\n   ldp x25, x26, [sp, #64]\n   ldp x23, x24, [sp, #48]\n"
+"ldp x21, x22, [sp, #32]\n   ldp x19, x20, [sp, #16]\n   ldp x29, x30, [sp], #112\n   ret\n"
+"99: mov w0, #0\n   ret\n"
+END(ui_wifi_parse)
+
+/* ---- 20. ui_size_text(x0=into, x1=room, x2=bytes) ---- */
+FUNC(ui_size_text)
+BTI_C
+"cbz x1, 9f\n   strb wzr, [x0]\n   sub sp, sp, #32\n"
+"mov w3, #0\n"                       /* unit = 0 */
+"cmp x2, #1024\n   b.hs 2f\n"
+/* bytes < 1024: format whole = bytes */
+"mov x4, x2\n   b 5f\n"
+/* CLZ-based unit selection: unit = min(6, (63 - clz(bytes)) / 10) */
+"2: clz x4, x2\n   mov w5, #63\n   sub w4, w5, w4\n" /* msb in 10..63 */
+"mov w5, #205\n   mul w3, w4, w5\n   lsr w3, w3, #11\n" /* exact /10 for 0..63! */
+"cmp w3, #6\n   mov w5, #6\n   csel w3, w5, w3, hi\n"
+"mov w5, #10\n   mul w6, w3, w5\n"   /* sh = 10 * unit (10..60) */
+"lsr x4, x2, x6\n"                   /* whole = bytes >> sh */
+"mov x7, #1\n   lsl x7, x7, x6\n   sub x8, x7, #1\n   and x8, x2, x8\n" /* rem = bytes & (scale-1) */
+"cmp w3, #5\n   b.lo 3f\n   lsr x8, x8, #10\n   sub w6, w6, #10\n"
+"3: cmp x4, #10\n   b.hs 4f\n"
+/* whole < 10: tenths = (r*10 + (1<<(sh-1))) >> sh */
+"add x9, x8, x8, lsl #2\n   lsl x9, x9, #1\n" /* r * 10 */
+"sub w10, w6, #1\n   mov x11, #1\n   lsl x11, x11, x10\n"
+"add x9, x9, x11\n   lsr x9, x9, x6\n" /* tenths */
+"cmp x9, #10\n   b.lo 31f\n   add x4, x4, #1\n   mov x9, #0\n"
+"31: cmp x4, #10\n   b.hs 5f\n"
+/* digits = "X.Y" (3 bytes) */
+"add w4, w4, #'0'\n   strb w4, [sp]\n   mov w10, #'.'\n   strb w10, [sp, #1]\n"
+"add w9, w9, #'0'\n   strb w9, [sp, #2]\n   mov x5, #3\n   b 7f\n"
+/* whole >= 10: round if (r >> (sh-1)) != 0 */
+"4: sub w10, w6, #1\n   lsr x9, x8, x10\n   add x4, x4, x9\n"
+"cmp x4, #1024\n   b.lo 5f\n   cmp w3, #6\n   b.hs 5f\n"
+"add w3, w3, #1\n   mov w10, #'1'\n   strb w10, [sp]\n   mov w10, #'.'\n   strb w10, [sp, #1]\n"
+"mov w10, #'0'\n   strb w10, [sp, #2]\n   mov x5, #3\n   b 7f\n"
+/* format unsigned x4 into [sp..], length -> x5 (magic /10) */
+"5: add x6, sp, #24\n   mov x7, x6\n"
+"movz x8, #0xcccd\n   movk x8, #0xcccc, lsl #16\n   movk x8, #0xcccc, lsl #32\n   movk x8, #0xcccc, lsl #48\n"
+"51: umulh x9, x4, x8\n   lsr x9, x9, #3\n" /* q = x4 / 10 */
+"add x10, x9, x9, lsl #2\n   sub x10, x4, x10, lsl #1\n" /* rem */
+"add w10, w10, #'0'\n   strb w10, [x7, #-1]!\n   mov x4, x9\n   cbnz x4, 51b\n"
+"sub x5, x6, x7\n   mov x8, #0\n"
+"52: ldrb w9, [x7, x8]\n   strb w9, [sp, x8]\n   add x8, x8, #1\n   cmp x8, x5\n   b.lo 52b\n"
+/* copy digits (x5 bytes) + " [pfx]B\0" into [x0, x1) */
+"7: add x6, x5, #4\n   cmp x6, x1\n   b.ls 71f\n   subs x5, x1, #4\n   csel x5, x5, xzr, hi\n"
+"71: mov x6, #0\n"
+"72: cmp x6, x5\n   b.hs 73f\n   ldrb w7, [sp, x6]\n   strb w7, [x0, x6]\n   add x6, x6, #1\n   b 72b\n"
+"73: add x6, x5, #1\n   cmp x6, x1\n   b.hs 74f\n   mov w7, #' '\n   strb w7, [x0, x5]\n   mov x5, x6\n"
+"74: " ADDRESS("x7", PRIVATE(ui_w6c_pfx))
+"ldrb w7, [x7, w3, uxtw]\n   cbz w7, 75f\n   add x6, x5, #1\n   cmp x6, x1\n   b.hs 75f\n"
+"strb w7, [x0, x5]\n   mov x5, x6\n"
+"75: add x6, x5, #1\n   cmp x6, x1\n   b.hs 76f\n   mov w7, #'B'\n   strb w7, [x0, x5]\n   mov x5, x6\n"
+"76: strb wzr, [x0, x5]\n   add sp, sp, #32\n"
+"9: ret\n"
+END(ui_size_text)
+
+/* ---- 21. ui_hit(x0=ui, w1=touch, w2=px, w3=py, w4=x, w5=y, w6=w, w7=h) -> w0 ---- */
+FUNC(ui_hit)
+BTI_C
+"ldr w8, [x0, #32]\n   mov w0, w1\n   mov w9, #48\n   mul w8, w8, w9\n"
+"movz w9, #0x851f\n   movk w9, #0x51eb, lsl #16\n"
+"smull x9, w8, w9\n   asr x9, x9, #37\n   add w1, w9, w8, lsr #31\n"
+"b " SYM(ui_reach_hit) "\n"
+END(ui_hit)
+
+/* ---- 22. ui_q(x0=whole) -> x0 ---- */
+FUNC(ui_q)
+BTI_C
+"lsl x0, x0, #30\n   ret\n"
+END(ui_q)
+
+/* ---- 23. ui_tween_set(x0=t, x1=value, x2=duration, x3=ease) ---- */
+FUNC(ui_tween_set)
+BTI_C
+"ldr w4, [x0, #72]\n   ldr x5, [x0, #8]\n   ldr x6, [x0, #48]\n"
+"cmp w4, #0\n   csel x5, x6, x5, ne\n   cmp x1, x5\n   b.eq 1f\n"
+"cbnz x3, 0f\n"
+ADDRESS("x3", PRIVATE(ui_w6c_ease))
+"0: stp x1, x2, [x0, #48]\n   mov w4, #1\n   str x3, [x0, #64]\n   str w4, [x0, #72]\n"
+"1: ret\n"
+END(ui_tween_set)
+
+/* ---- 24. ui_arc(x0=u) -> x0 ---- */
+FUNC(ui_arc)
+BTI_C
+"b " SYM(ui_box_aa_arc) "\n"
+END(ui_arc)
+
+/* ---- 25. ui_span_ends(...) -> w0 ---- */
+FUNC(ui_span_ends)
+BTI_C
+"b " SYM(ui_box_aa_span_ends) "\n"
+END(ui_span_ends)
+
+/* ---- 26. ui_signal_width(x0=ui) -> w0 ---- */
+FUNC(ui_signal_width)
+BTI_C
+"ldr w1, [x0, #32]\n   movz w2, #0x851f\n   movk w2, #0x51eb, lsl #16\n"
+"add w3, w1, w1, lsl #1\n   smull x4, w3, w2\n   asr x4, x4, #37\n   add w3, w4, w3, lsr #31\n"
+"lsl w1, w1, #1\n   smull x4, w1, w2\n   asr x4, x4, #37\n   add w1, w4, w1, lsr #31\n"
+"add w1, w1, w1, lsl #1\n   add w0, w1, w3, lsl #2\n   ret\n"
+END(ui_signal_width)
+
+/* ---- 27. ui_level_of(w0=peak) -> x0 ---- */
+FUNC(ui_level_of)
+BTI_C
+"cbz w0, 9f\n   mov w1, #32768\n   cmp w0, w1\n   csel w0, w1, w0, hi\n"
+"clz w2, w0\n   mov w3, #31\n   sub w2, w3, w2\n" /* octave */
+"mov w3, #1\n   lsl w3, w3, w2\n   sub w0, w0, w3\n"
+"uxtw x0, w0\n   lsl x0, x0, #16\n   lsr x0, x0, x2\n"
+"add x0, x0, x2, lsl #16\n"          /* log2 */
+"sub x0, x0, #240, lsl #12\n"         /* log2 - (15<<16) = log2 - 0xf0000 */
+"lsl x0, x0, #14\n   movz x1, #0x87f7\n   movk x1, #0x0001, lsl #16\n   mul x0, x0, x1\n" /* 100343 = 0x187f7 */
+"movz x2, #0x34db\n   movk x2, #0xd7b6, lsl #16\n   movk x2, #0xde82, lsl #32\n   movk x2, #0x431b, lsl #48\n"
+"smulh x3, x0, x2\n   asr x3, x3, #18\n   add x3, x3, x0, lsr #63\n"
+"mov x4, #0x40000000\n   add x0, x3, x4\n"
+"cmp x0, #0\n   csel x0, xzr, x0, lt\n"
+"cmp x0, x4\n   csel x0, x4, x0, gt\n   ret\n"
+"9: mov x0, #0\n   ret\n"
+END(ui_level_of)
+
+/* ---- 28. ui_key_is_menu(x0=event) -> w0 ---- */
+FUNC(ui_key_is_menu)
+BTI_C
+"ldp w1, w2, [x0, #4]\n"             /* w1=flags, w2=a */
+"cmp w2, #127\n   cset w0, eq\n"
+"and w1, w1, #2\n   cmp w2, #68\n   ccmp w1, #0, #4, eq\n   cset w3, ne\n"
+"orr w0, w0, w3\n   ret\n"
+END(ui_key_is_menu)
+
+/* ---- 29. ui_logical(x0=ui, w1=device) -> w0 ---- */
+FUNC(ui_logical)
+BTI_C
+"ldr w2, [x0, #32]\n   mov w3, #100\n   mul w1, w1, w3\n   sdiv w0, w1, w2\n   ret\n"
+END(ui_logical)
+
+/* ---- 30. ui_panel_side(w0=edge) -> w0 ---- */
+FUNC(ui_panel_side)
+BTI_C
+"mov w1, #3\n   cmp w0, w1\n   csel w0, w1, w0, hi\n   lsl w0, w0, #2\n"
+"mov w1, #0x4312\n   lsr w0, w1, w0\n   and w0, w0, #15\n   ret\n"
+END(ui_panel_side)
+);
+#endif /* ARM64 */
+
+
+/* ============================================================================
+   x86-64 (SysV AMD64)
+   ============================================================================ */
+#if X64
+__asm__(TEXT INTEL
+
+/* ---- 1. ui_scene_rect(rdi=ui, esi=x0, edx=y0, ecx=x1, r8d=y1, r9d=tone, [rsp+8]=write) ---- */
+FUNC(ui_scene_rect)
+"mov rdi, qword ptr [rdi + 640]\n   jmp " SYM(ui_scene_record) "\n"
+END(ui_scene_rect)
+
+/* ---- 2. ui_scene_op3(rdi=scene, esi=wide, edx=rows, ecx=x0, r8d=y0, r9d=x1,
+                        [rsp+8]=y1, [rsp+16]=cover_dx, [rsp+24]=cover_dy,
+                        [rsp+32]=colour, [rsp+40]=alpha, [rsp+48]=stroke) -> rax ---- */
+FUNC(ui_scene_op3)
+"test esi, esi\n   jle 9f\n   test edx, edx\n   jle 9f\n"
+"push rbp\n   push rbx\n   push r12\n   push r13\n   push r14\n   push r15\n   sub rsp, 24\n"
+/* stack args shifted by +72: y1=[rsp+80], cdx=[rsp+88], cdy=[rsp+96], col=[rsp+104], alpha=[rsp+112], stroke=[rsp+120] */
+"lea r10d, [rsi + 2]\n"              /* pitch */
+"lea eax, [rdx + 2]\n"
+"mov r11d, r10d\n   imul r11, rax\n" /* bytes = pitch * (rows+2) */
+"lea r12, [r11 + 15]\n   and r12, -16\n" /* aligned */
+"mov eax, dword ptr [rdi + 8]\n   cmp eax, dword ptr [rdi + 12]\n   jae 8f\n"
+"mov r13, qword ptr [rdi + 24]\n   mov r14, qword ptr [rdi + 32]\n" /* used, size */
+"cmp r11, r14\n   ja 7f\n   cmp r12, r11\n   jb 7f\n   cmp r12, r14\n   ja 7f\n"
+"mov rax, r14\n   sub rax, r12\n   cmp r13, rax\n   ja 7f\n"
+/* rbx = bitmap = scene->cover + used */
+"mov rbx, qword ptr [rdi + 16]\n   add rbx, r13\n"
+"mov qword ptr [rsp], rdi\n   mov dword ptr [rsp + 8], ecx\n   mov dword ptr [rsp + 12], r8d\n"
+"mov dword ptr [rsp + 16], r9d\n"
+/* zero top border [rbx, pitch) + bottom border [rbx + (rows+1)*pitch, pitch) using SSE2 + qword */
+"pxor xmm0, xmm0\n   mov rdi, rbx\n   mov ecx, r10d\n"
+"10: cmp ecx, 16\n   jb 11f\n   movdqu xmmword ptr [rdi], xmm0\n   add rdi, 16\n   sub ecx, 16\n   jmp 10b\n"
+"11: cmp ecx, 8\n   jb 12f\n   mov qword ptr [rdi], 0\n   add rdi, 8\n   sub ecx, 8\n"
+"12: test ecx, ecx\n   jz 13f\n   mov byte ptr [rdi], 0\n   inc rdi\n   dec ecx\n   jmp 12b\n"
+"13: lea eax, [rdx + 1]\n   mov edi, r10d\n   imul rax, rdi\n   lea rdi, [rbx + rax]\n   mov ecx, r10d\n"
+"14: cmp ecx, 16\n   jb 15f\n   movdqu xmmword ptr [rdi], xmm0\n   add rdi, 16\n   sub ecx, 16\n   jmp 14b\n"
+"15: cmp ecx, 8\n   jb 16f\n   mov qword ptr [rdi], 0\n   add rdi, 8\n   sub ecx, 8\n"
+"16: test ecx, ecx\n   jz 17f\n   mov byte ptr [rdi], 0\n   inc rdi\n   dec ecx\n   jmp 16b\n"
+"17: mov rdi, qword ptr [rsp]\n"
+"mov eax, dword ptr [rdi + 8]\n   lea ecx, [rax + 1]\n   mov dword ptr [rdi + 8], ecx\n"
+"shl rax, 5\n   add rax, qword ptr [rdi]\n" /* op */
+"mov r14d, dword ptr [rdi + 68]\n   mov r15d, dword ptr [rdi + 72]\n" /* ox, oy */
+"mov ecx, dword ptr [rsp + 8]\n   add ecx, r14d\n"   /* ox+x0 */
+"mov r8d, dword ptr [rsp + 12]\n   add r8d, r15d\n"  /* oy+y0 */
+"mov r9d, dword ptr [rsp + 16]\n   add r9d, r14d\n"  /* ox+x1 */
+"mov r11d, dword ptr [rsp + 80]\n   add r11d, r15d\n" /* oy+y1 */
+"mov edx, r10d\n   shl edx, 8\n   or edx, 3\n"
+"mov dword ptr [rax], edx\n   mov dword ptr [rax + 4], ecx\n   mov dword ptr [rax + 8], r8d\n"
+"mov dword ptr [rax + 12], r9d\n   mov dword ptr [rax + 16], r11d\n"
+"mov edx, dword ptr [rsp + 104]\n   mov dword ptr [rax + 20], edx\n"
+"mov edx, dword ptr [rsp + 112]\n   mov esi, 255\n   cmp edx, esi\n   cmova edx, esi\n"
+"mov ebp, dword ptr [rsp + 120]\n   cmp ebp, esi\n   cmova ebp, esi\n"
+"shl ebp, 8\n   or edx, ebp\n   mov dword ptr [rax + 24], edx\n"
+/* op[7] = at + used + (1+cover_dy)*pitch + (1+cover_dx) */
+"movsxd rdx, dword ptr [rsp + 96]\n   inc rdx\n   mov esi, r10d\n   imul rdx, rsi\n"
+"movsxd rsi, dword ptr [rsp + 88]\n   inc rsi\n   add rdx, rsi\n"
+"add rdx, r13\n   add rdx, qword ptr [rdi + 40]\n"
+"mov dword ptr [rax + 28], edx\n"
+"add r13, r12\n   mov qword ptr [rdi + 24], r13\n"
+/* ui_scene_touch(scene, ox+x0, oy+y0, ox+x1, oy+y1) */
+"mov esi, ecx\n   mov edx, r8d\n   mov ecx, r9d\n   mov r8d, r11d\n"
+"call " SYM(ui_scene_touch) "\n"
+"mov rax, rbx\n   add rsp, 24\n   pop r15\n   pop r14\n   pop r13\n   pop r12\n   pop rbx\n   pop rbp\n   ret\n"
+"7: mov dword ptr [rdi + 48], 3\n   xor eax, eax\n"
+"add rsp, 24\n   pop r15\n   pop r14\n   pop r13\n   pop r12\n   pop rbx\n   pop rbp\n   ret\n"
+"8: mov dword ptr [rdi + 48], 2\n   xor eax, eax\n"
+"add rsp, 24\n   pop r15\n   pop r14\n   pop r13\n   pop r12\n   pop rbx\n   pop rbp\n   ret\n"
+"9: xor eax, eax\n   ret\n"
+END(ui_scene_op3)
+
+/* ---- 3. ui_scene_text(rdi=ui, esi=wide, edx=rows, ecx=top, r8d=pen_x, r9d=first,
+                         [rsp+8]=last, [rsp+16]=colour, [rsp+24]=alpha, [rsp+32]=light, [rsp+40]=stroke) ---- */
+FUNC(ui_scene_text)
+"mov r10d, dword ptr [rsp + 8]\n"    /* last */
+"cmp r9d, r10d\n   jge 9f\n"
+"mov eax, ecx\n   cmp eax, dword ptr [rdi + 24]\n   cmovl eax, dword ptr [rdi + 24]\n"
+"xor r11d, r11d\n   test eax, eax\n   cmovs eax, r11d\n" /* from */
+"lea r11d, [rcx + rdx]\n"            /* to = top + rows */
+"cmp r11d, dword ptr [rdi + 28]\n   cmovg r11d, dword ptr [rdi + 28]\n"
+"cmp r11d, dword ptr [rdi + 20]\n   cmovg r11d, dword ptr [rdi + 20]\n"
+"push rbp\n   push rbx\n   push r12\n   push r13\n   push r14\n   push r15\n   sub rsp, 72\n"
+/* stack args shifted by +120: last=[rsp+128], col=[rsp+136], alpha=[rsp+144], light=[rsp+152], stroke=[rsp+160] */
+"mov ebx, dword ptr [rdi + 100]\n   mov ebp, dword ptr [rdi + 104]\n"
+"cmp ebp, ebx\n   jle 1f\n"
+"cmp eax, ebx\n   cmovl eax, ebx\n   cmp r11d, ebp\n   cmovg r11d, ebp\n"
+"1: cmp eax, r11d\n   jge 8f\n"
+"mov ebx, dword ptr [rsp + 160]\n   xor ebp, ebp\n   test ebx, ebx\n   setne bpl\n" /* pad */
+"mov r12d, r9d\n   sub r12d, ebp\n   xor r13d, r13d\n   test r12d, r12d\n   cmovs r12d, r13d\n" /* r12d = c0 */
+"lea r13d, [r10 + rbp]\n   cmp r13d, esi\n   cmovg r13d, esi\n   sub r13d, r12d\n" /* r13d = cwide */
+"mov r14d, eax\n   sub r14d, ecx\n"  /* from - top */
+"mov r15d, r14d\n   sub r15d, ebp\n   test r15d, r15d\n   jns 11f\n   xor r15d, r15d\n" /* r15d = r0 */
+"11: mov dword ptr [rsp + 48], esi\n" /* save wide */
+"mov qword ptr [rsp + 56], rdi\n"    /* save ui */
+"mov dword ptr [rsp + 68], r11d\n"   /* save to */
+"sub r11d, ecx\n   add r11d, ebp\n   cmp r11d, edx\n   cmovg r11d, edx\n   sub r11d, r15d\n" /* r11d = crows */
+"mov dword ptr [rsp + 64], r11d\n"   /* save crows */
+/* call ui_scene_op3(ui->scene, cwide, crows, pen_x+first, from, pen_x+last, to, first-c0, (from-top)-r0, col, alpha, stroke) */
+"mov ecx, dword ptr [rsp + 68]\n   mov dword ptr [rsp], ecx\n" /* y1 = to */
+"mov ecx, r9d\n   sub ecx, r12d\n   mov dword ptr [rsp + 8], ecx\n" /* cover_dx = first - c0 */
+"sub r14d, r15d\n   mov dword ptr [rsp + 16], r14d\n" /* cover_dy = (from-top) - r0 */
+"mov ecx, dword ptr [rsp + 136]\n   mov dword ptr [rsp + 24], ecx\n" /* colour */
+"mov ecx, dword ptr [rsp + 144]\n   mov dword ptr [rsp + 32], ecx\n" /* alpha */
+"mov dword ptr [rsp + 40], ebx\n"    /* stroke */
+"mov rdi, qword ptr [rdi + 640]\n"   /* ui->scene */
+"mov esi, r13d\n   mov edx, r11d\n"  /* cwide, crows */
+"lea ecx, [r8 + r9]\n"               /* pen_x + first */
+"lea r9d, [r8 + r10]\n"              /* pen_x + last */
+"mov r8d, eax\n"                     /* from */
+"call " SYM(ui_scene_op3) "\n"
+"test rax, rax\n   jz 8f\n"
+/* loop row = 0..crows-1 */
+"lea rbx, [r13 + 2]\n"               /* pitch = cwide + 2 */
+"lea r14, [rax + rbx + 1]\n"         /* d = bitmap + pitch + 1 */
+"movsxd rax, r15d\n   movsxd rcx, dword ptr [rsp + 48]\n   imul rax, rcx\n"
+"movsxd rdx, r12d\n   add rax, rdx\n   shl rax, 2\n"
+"mov rdx, qword ptr [rsp + 56]\n   add rax, qword ptr [rdx + 88]\n   mov r15, rax\n" /* s */
+"xor ebp, ebp\n   cmp dword ptr [rsp + 152], 0\n   mov eax, 255\n   cmove ebp, eax\n" /* xor_v */
+"xor r12d, r12d\n"                   /* row = 0 */
+"2: cmp r12d, dword ptr [rsp + 64]\n   jge 8f\n"
+"mov byte ptr [r14 - 1], 0\n   mov byte ptr [r14 + r13], 0\n"
+"mov rdi, r15\n   mov rsi, r14\n   mov rdx, r13\n   mov ecx, ebp\n"
+"call " SYM(ui_text_cover_row) "\n"
+"add r14, rbx\n   movsxd rax, dword ptr [rsp + 48]\n   lea r15, [r15 + rax*4]\n"
+"inc r12d\n   jmp 2b\n"
+"8: add rsp, 72\n   pop r15\n   pop r14\n   pop r13\n   pop r12\n   pop rbx\n   pop rbp\n"
+"9: ret\n"
+END(ui_scene_text)
+
+/* ---- 4. ui_scene_copy_rect(rdi=scene, rsi=slots, rdx=a, rcx=b, r8d=c, r9=bytes,
+                              [rsp+8]=width, [rsp+16]=rows, [rsp+24]=stride, [rsp+32]=at) -> eax ---- */
+FUNC(ui_scene_copy_rect)
+"push rbp\n   push rbx\n   push r12\n   push r13\n   push r14\n   push r15\n   sub rsp, 56\n"
+/* caller stack args shifted by +104: width=[rsp+112], rows=[rsp+120], stride=[rsp+128], at=[rsp+136] */
+"mov r12, rdi\n   mov r13, rsi\n   mov r14, rdx\n   mov r15, rcx\n"
+"mov dword ptr [rsp + 24], r8d\n   mov qword ptr [rsp + 32], r9\n"
+"mov dword ptr [rsp + 20], 0\n"      /* slot = 0 */
+/* ui_scene_probe(slots, scene->slot_gen, a, b, c, &slot, at) */
+"mov rdi, r13\n   mov esi, dword ptr [r12 + 76]\n   mov rdx, r14\n   mov rcx, r15\n"
+/* r8d = c already */
+"lea r9, [rsp + 20]\n   mov rax, qword ptr [rsp + 136]\n   mov qword ptr [rsp], rax\n"
+"call " SYM(ui_scene_probe) "\n"
+"test eax, eax\n   jz 1f\n   xor ecx, ecx\n   test eax, eax\n   setg cl\n   mov eax, ecx\n   jmp 9f\n"
+"1: mov rbx, qword ptr [rsp + 112]\n   mov rbp, qword ptr [rsp + 120]\n" /* rbx=width, rbp=rows */
+"mov rax, rbx\n   mul rbp\n   test rdx, rdx\n   jnz 8f\n" /* count=rax, overflow if rdx!=0 */
+"mov r8, rax\n"                      /* r8 = count */
+"mov r9, qword ptr [r12 + 24]\n   mov r10, qword ptr [r12 + 32]\n" /* used, size */
+"cmp r9, r10\n   ja 8f\n"
+"lea r11, [r9 + 15]\n   and r11, -16\n" /* start */
+"cmp r11, r9\n   jb 8f\n   cmp r11, r10\n   ja 8f\n"
+"sub r10, r11\n   cmp r8, r10\n   ja 8f\n"
+"mov rdi, qword ptr [r12 + 16]\n   add rdi, r11\n" /* dst = cover + start */
+"mov rsi, qword ptr [rsp + 32]\n"    /* src = bytes */
+"cmp rbp, 1\n   je 2f\n   mov r10, qword ptr [rsp + 128]\n   cmp r10, rbx\n   jne 3f\n"
+"2: mov rcx, r8\n"
+"20: cmp rcx, 16\n   jb 21f\n   movdqu xmm0, xmmword ptr [rsi]\n   movdqu xmmword ptr [rdi], xmm0\n   add rsi, 16\n   add rdi, 16\n   sub rcx, 16\n   jmp 20b\n"
+"21: cmp rcx, 8\n   jb 22f\n   mov rax, qword ptr [rsi]\n   mov qword ptr [rdi], rax\n   add rsi, 8\n   add rdi, 8\n   sub rcx, 8\n"
+"22: test rcx, rcx\n   jz 5f\n   mov al, byte ptr [rsi]\n   mov byte ptr [rdi], al\n   inc rsi\n   inc rdi\n   dec rcx\n   jmp 22b\n"
+"3: test rbp, rbp\n   jz 5f\n   mov qword ptr [rsp + 40], r8\n   mov r8, rbp\n"
+"4: mov rcx, rbx\n   mov rdx, rsi\n"
+"40: cmp rcx, 16\n   jb 41f\n   movdqu xmm0, xmmword ptr [rsi]\n   movdqu xmmword ptr [rdi], xmm0\n   add rsi, 16\n   add rdi, 16\n   sub rcx, 16\n   jmp 40b\n"
+"41: cmp rcx, 8\n   jb 42f\n   mov rax, qword ptr [rsi]\n   mov qword ptr [rdi], rax\n   add rsi, 8\n   add rdi, 8\n   sub rcx, 8\n"
+"42: test rcx, rcx\n   jz 43f\n   mov al, byte ptr [rsi]\n   mov byte ptr [rdi], al\n   inc rsi\n   inc rdi\n   dec rcx\n   jmp 42b\n"
+"43: lea rsi, [rdx + r10]\n   dec r8\n   jnz 4b\n"
+"mov r8, qword ptr [rsp + 40]\n"
+"5: lea rax, [r11 + r8]\n   mov qword ptr [r12 + 24], rax\n"
+"add r11, qword ptr [r12 + 40]\n"    /* scene->at + start */
+"mov eax, dword ptr [rsp + 20]\n   shl rax, 5\n   add rax, r13\n" /* &slots[slot] */
+"mov qword ptr [rax], r14\n   mov qword ptr [rax + 8], r15\n"
+"mov ecx, dword ptr [rsp + 24]\n   mov dword ptr [rax + 16], ecx\n"
+"mov ecx, dword ptr [r12 + 76]\n   mov dword ptr [rax + 20], ecx\n"
+"mov qword ptr [rax + 24], r11\n"
+"mov rax, qword ptr [rsp + 136]\n   mov qword ptr [rax], r11\n"
+"mov eax, 1\n   jmp 9f\n"
+"8: xor eax, eax\n"
+"9: add rsp, 56\n   pop r15\n   pop r14\n   pop r13\n   pop r12\n   pop rbx\n   pop rbp\n   ret\n"
+END(ui_scene_copy_rect)
+
+/* ---- 5. ui_scene_box(rdi=ui, rsi=box, edx=argb, ecx=ring, r8d=thickness, r9=clip) ---- */
+FUNC(ui_scene_box)
+"test edx, 0xff000000\n   jz 9f\n"
+"push rbp\n   push rbx\n   push r12\n   push r13\n   push r14\n   push r15\n"
+"mov r10d, dword ptr [rdi + 24]\n   xor eax, eax\n   test r10d, r10d\n   cmovs r10d, eax\n" /* from */
+"mov r11d, dword ptr [rdi + 28]\n   mov eax, dword ptr [rdi + 20]\n   cmp r11d, eax\n   cmovg r11d, eax\n" /* to */
+"mov ebx, dword ptr [rdi + 100]\n   mov ebp, dword ptr [rdi + 104]\n"
+"cmp ebp, ebx\n   jle 1f\n   cmp r10d, ebx\n   cmovl r10d, ebx\n   cmp r11d, ebp\n   cmovg r11d, ebp\n"
+"1: cmp r10d, r11d\n   jge 8f\n"
+"mov r12d, dword ptr [rsi]\n   mov r13d, dword ptr [rsi + 4]\n"
+"mov r14d, dword ptr [rsi + 8]\n   mov r15d, dword ptr [rsi + 12]\n"
+"cmp r14d, r12d\n   jle 8f\n   cmp r15d, r13d\n   jle 8f\n"
+"test r9, r9\n   jz 2f\n"
+"cmp dword ptr [r9], r12d\n   cmovg r12d, dword ptr [r9]\n"
+"cmp dword ptr [r9 + 4], r13d\n   cmovg r13d, dword ptr [r9 + 4]\n"
+"cmp dword ptr [r9 + 8], r14d\n   cmovl r14d, dword ptr [r9 + 8]\n"
+"cmp dword ptr [r9 + 12], r15d\n   cmovl r15d, dword ptr [r9 + 12]\n"
+"2: test r14d, r14d\n   jle 8f\n"
+"mov ebx, dword ptr [rdi + 16]\n   shl ebx, 8\n   cmp r12d, ebx\n   jge 8f\n"
+"mov ebp, r10d\n   shl ebp, 8\n   cmp r15d, ebp\n   jle 8f\n"
+"mov ebx, r11d\n   shl ebx, 8\n   cmp r13d, ebx\n   jge 8f\n"
+"cmp r14d, r12d\n   jle 8f\n   cmp r15d, r13d\n   jle 8f\n"
+/* cut: (from > 0 && by0 < (from<<8)) || (to < height && by1 > (to<<8)) */
+"xor r12d, r12d\n   test r10d, r10d\n   jle 21f\n   cmp r13d, ebp\n   setl r12b\n"
+"21: xor r14d, r14d\n   cmp r11d, eax\n   jge 22f\n   cmp r15d, ebx\n   setg r14b\n"
+"22: or r12d, r14d\n"                /* r12d = cut */
+"xor eax, eax\n   test ecx, ecx\n   setne al\n"
+"xor ebx, ebx\n   test r9, r9\n   setne bl\n"
+"lea ebx, [rax + rbx]\n   add ebx, r12d\n" /* ebx = mods */
+"mov r13, qword ptr [rdi + 640]\n"   /* scene */
+"mov eax, dword ptr [r13 + 8]\n   lea ebp, [rax + rbx + 1]\n"
+"cmp ebp, dword ptr [r13 + 12]\n   jbe 3f\n"
+"mov dword ptr [r13 + 48], 2\n   jmp 8f\n"
+"3: mov dword ptr [r13 + 8], ebp\n"
+"shl rax, 5\n   add rax, qword ptr [r13]\n" /* op */
+"mov r14d, dword ptr [r13 + 68]\n   mov r15d, dword ptr [r13 + 72]\n" /* ox, oy */
+"shl r14d, 8\n   shl r15d, 8\n"      /* ox8, oy8 */
+"shl ebx, 8\n   or ebx, 2\n   mov dword ptr [rax], ebx\n"
+"mov ebp, dword ptr [rsi]\n   add ebp, r14d\n   mov dword ptr [rax + 4], ebp\n"
+"mov ebp, dword ptr [rsi + 4]\n   add ebp, r15d\n   mov dword ptr [rax + 8], ebp\n"
+"mov ebp, dword ptr [rsi + 8]\n   add ebp, r14d\n   mov dword ptr [rax + 12], ebp\n"
+"mov ebp, dword ptr [rsi + 12]\n   add ebp, r15d\n   mov dword ptr [rax + 16], ebp\n"
+"mov dword ptr [rax + 20], edx\n"
+"mov ebp, dword ptr [rsi + 16]\n   mov dword ptr [rax + 24], ebp\n"
+"mov ebp, dword ptr [rsi + 20]\n   mov dword ptr [rax + 28], ebp\n"
+"test ecx, ecx\n   jz 4f\n   add rax, 32\n   mov dword ptr [rax], 8\n"
+"mov ebp, dword ptr [rsi]\n   add ebp, r8d\n   add ebp, r14d\n   mov dword ptr [rax + 4], ebp\n"
+"mov ebp, dword ptr [rsi + 4]\n   add ebp, r8d\n   add ebp, r15d\n   mov dword ptr [rax + 8], ebp\n"
+"mov ebp, dword ptr [rsi + 8]\n   sub ebp, r8d\n   add ebp, r14d\n   mov dword ptr [rax + 12], ebp\n"
+"mov ebp, dword ptr [rsi + 12]\n   sub ebp, r8d\n   add ebp, r15d\n   mov dword ptr [rax + 16], ebp\n"
+"mov dword ptr [rax + 20], 0\n"
+"xor ecx, ecx\n   mov ebp, dword ptr [rsi + 16]\n   sub ebp, r8d\n   cmovle ebp, ecx\n   mov dword ptr [rax + 24], ebp\n"
+"mov ebp, dword ptr [rsi + 20]\n   sub ebp, r8d\n   cmovle ebp, ecx\n   mov dword ptr [rax + 28], ebp\n"
+"4: test r9, r9\n   jz 5f\n   add rax, 32\n   mov dword ptr [rax], 9\n"
+"mov ebp, dword ptr [r9]\n   add ebp, r14d\n   mov dword ptr [rax + 4], ebp\n"
+"mov ebp, dword ptr [r9 + 4]\n   add ebp, r15d\n   mov dword ptr [rax + 8], ebp\n"
+"mov ebp, dword ptr [r9 + 8]\n   add ebp, r14d\n   mov dword ptr [rax + 12], ebp\n"
+"mov ebp, dword ptr [r9 + 12]\n   add ebp, r15d\n   mov dword ptr [rax + 16], ebp\n"
+"mov dword ptr [rax + 20], 0\n"
+"mov ebp, dword ptr [r9 + 16]\n   mov dword ptr [rax + 24], ebp\n"
+"mov ebp, dword ptr [r9 + 20]\n   mov dword ptr [rax + 28], ebp\n"
+"5: test r12d, r12d\n   jz 6f\n   add rax, 32\n   mov dword ptr [rax], 9\n"
+"mov dword ptr [rax + 4], r14d\n"
+"mov ebp, r10d\n   shl ebp, 8\n   add ebp, r15d\n   mov dword ptr [rax + 8], ebp\n"
+"mov ebp, dword ptr [rdi + 16]\n   shl ebp, 8\n   add ebp, r14d\n   mov dword ptr [rax + 12], ebp\n"
+"mov ebp, r11d\n   shl ebp, 8\n   add ebp, r15d\n   mov dword ptr [rax + 16], ebp\n"
+"mov dword ptr [rax + 20], 0\n   mov qword ptr [rax + 24], 0\n"
+/* tail-call ui_scene_touch */
+"6: mov edi, dword ptr [r13 + 68]\n   mov r9d, dword ptr [r13 + 72]\n"
+"mov eax, dword ptr [rsi]\n   sar eax, 8\n   add eax, edi\n"
+"mov edx, dword ptr [rsi + 4]\n   sar edx, 8\n   cmp edx, r10d\n   cmovl edx, r10d\n   add edx, r9d\n"
+"mov ecx, dword ptr [rsi + 8]\n   add ecx, 255\n   sar ecx, 8\n   add ecx, edi\n"
+"mov r8d, dword ptr [rsi + 12]\n   add r8d, 255\n   sar r8d, 8\n   cmp r8d, r11d\n   cmovg r8d, r11d\n   add r8d, r9d\n"
+"mov rdi, r13\n   mov esi, eax\n"
+"pop r15\n   pop r14\n   pop r13\n   pop r12\n   pop rbx\n   pop rbp\n"
+"jmp " SYM(ui_scene_touch) "\n"
+"8: pop r15\n   pop r14\n   pop r13\n   pop r12\n   pop rbx\n   pop rbp\n"
+"9: ret\n"
+END(ui_scene_box)
+
+/* ---- 6. ui_scene_begin(rdi=ui, rsi=list) -> eax ---- */
+/* ui_scene_begin: provided by wave6b */
+
+/* ---- 7. ui_scene_pixels(rdi=scene, esi=x, edx=y, rcx=argb, r8d=n, r9=reach) -> eax ---- */
+FUNC(ui_scene_pixels)
+"test r8d, r8d\n   jle 9f\n   cmp r8d, 256\n   jg 8f\n"
+"mov eax, dword ptr [rdi + 8]\n   cmp eax, dword ptr [rdi + 12]\n   jb 1f\n"
+"mov dword ptr [rdi + 48], 2\n   xor eax, eax\n   ret\n"
+"1: push rbp\n   push rbx\n   push r12\n   push r13\n   push r14\n   push r15\n   sub rsp, 56\n"
+"mov r12, rdi\n   mov r13d, esi\n   mov r14d, edx\n   mov r15, rcx\n   mov ebx, r8d\n   mov rbp, r9\n"
+/* ui_scene_copy_rect(scene, scene->cover_slots, &ident, 256, 1, ident, 256, 1, 256, &cover_at) */
+"lea rsi, [r12 + 80]\n"
+ADDRESS("rdx", PRIVATE(ui_w6c_ident))
+"mov ecx, 256\n   mov r8d, 1\n   mov r9, rdx\n"
+"mov qword ptr [rsp], 256\n   mov qword ptr [rsp + 8], 1\n   mov qword ptr [rsp + 16], 256\n"
+"lea rax, [rsp + 40]\n   mov qword ptr [rsp + 24], rax\n"
+"call " SYM(ui_scene_copy_rect) "\n"
+"test eax, eax\n   jz 7f\n"
+"mov r8, qword ptr [r12 + 24]\n   mov r9, qword ptr [r12 + 32]\n"
+"lea r10, [r8 + 15]\n   and r10, -16\n" /* start */
+"mov r11d, ebx\n   shl r11, 2\n"     /* bytes = n * 4 */
+"cmp r10, r8\n   jb 7f\n   cmp r10, r9\n   ja 7f\n"
+"sub r9, r10\n   cmp r11, r9\n   ja 7f\n"
+"mov rdi, qword ptr [r12 + 16]\n   add rdi, r10\n   mov rsi, r15\n   mov ecx, ebx\n"
+"10: cmp ecx, 4\n   jb 11f\n   movdqu xmm0, xmmword ptr [rsi]\n   movdqu xmmword ptr [rdi], xmm0\n   add rsi, 16\n   add rdi, 16\n   sub ecx, 4\n   jmp 10b\n"
+"11: test ecx, ecx\n   jz 12f\n   mov eax, dword ptr [rsi]\n   mov dword ptr [rdi], eax\n   add rsi, 4\n   add rdi, 4\n   dec ecx\n   jmp 11b\n"
+"12:\n"
+"lea rax, [r10 + r11]\n   mov qword ptr [r12 + 24], rax\n"
+"lea rax, [r10 + 1024]\n   cmp rax, qword ptr [rbp]\n   jbe 2f\n   mov qword ptr [rbp], rax\n"
+"2: mov eax, dword ptr [r12 + 8]\n   lea ecx, [rax + 1]\n   mov dword ptr [r12 + 8], ecx\n"
+"shl rax, 5\n   add rax, qword ptr [r12]\n"
+"mov esi, dword ptr [r12 + 68]\n   add esi, r13d\n"
+"mov edx, dword ptr [r12 + 72]\n   add edx, r14d\n"
+"lea ecx, [rsi + rbx]\n   lea r8d, [rdx + 1]\n"
+"mov dword ptr [rax], 0x1000a\n   mov dword ptr [rax + 4], esi\n   mov dword ptr [rax + 8], edx\n"
+"mov dword ptr [rax + 12], ecx\n   mov dword ptr [rax + 16], r8d\n"
+"add r10, qword ptr [r12 + 40]\n   mov dword ptr [rax + 20], r10d\n"
+"mov dword ptr [rax + 24], 0\n   mov r9d, dword ptr [rsp + 40]\n   mov dword ptr [rax + 28], r9d\n"
+"mov rdi, r12\n   call " SYM(ui_scene_touch) "\n"
+"mov eax, 1\n   jmp 6f\n"
+"7: mov dword ptr [r12 + 48], 3\n   xor eax, eax\n"
+"6: add rsp, 56\n   pop r15\n   pop r14\n   pop r13\n   pop r12\n   pop rbx\n   pop rbp\n   ret\n"
+"8: xor eax, eax\n   ret\n"
+"9: mov eax, 1\n   ret\n"
+END(ui_scene_pixels)
+
+/* ---- 8. ui_scene_reach(rdi=scene, rsi=reach) -> eax (32B SSE2 zero) ---- */
+FUNC(ui_scene_reach)
+"mov rdx, qword ptr [rdi + 24]\n   cmp rsi, rdx\n   jbe 9f\n"
+"cmp rsi, qword ptr [rdi + 32]\n   ja 8f\n"
+"mov rcx, rsi\n   sub rcx, rdx\n   mov r8, qword ptr [rdi + 16]\n   add r8, rdx\n"
+"pxor xmm0, xmm0\n"
+"1: cmp rcx, 32\n   jb 2f\n   movdqu xmmword ptr [r8], xmm0\n   movdqu xmmword ptr [r8 + 16], xmm0\n"
+"add r8, 32\n   sub rcx, 32\n   jmp 1b\n"
+"2: cmp rcx, 16\n   jb 3f\n   movdqu xmmword ptr [r8], xmm0\n   add r8, 16\n   sub rcx, 16\n"
+"3: cmp rcx, 8\n   jb 4f\n   mov qword ptr [r8], 0\n   add r8, 8\n   sub rcx, 8\n"
+"4: test rcx, rcx\n   jz 5f\n   mov byte ptr [r8], 0\n   inc r8\n   dec rcx\n   jmp 4b\n"
+"5: mov qword ptr [rdi + 24], rsi\n"
+"9: mov eax, 1\n   ret\n"
+"8: mov dword ptr [rdi + 48], 3\n   xor eax, eax\n   ret\n"
+END(ui_scene_reach)
+
+/* ---- 9. ui_colour_part(rdi=ui, rsi=k, edx=x, ecx=y, r8d=touch) -> eax ---- */
+FUNC(ui_colour_part)
+"mov r9d, dword ptr [rdi + 32]\n"    /* scale */
+"mov r10d, dword ptr [rsi + 3356]\n" /* side */
+"test r10d, r10d\n   jle 1f\n"
+"mov eax, 2\n   mov r11d, 8\n   test r8d, r8d\n   cmovne eax, r11d\n"
+"imul eax, r9d\n   add eax, 50\n"
+"movsxd r11, eax\n   imul r11, r11, 0x51eb851f\n   sar r11, 37\n   shr eax, 31\n   add r11d, eax\n" /* slop */
+"mov eax, edx\n   sub eax, dword ptr [rsi + 3348]\n   movsxd rax, eax\n   lea rax, [rax + rax + 1]\n"
+"movsxd rdi, r10d\n   sub rax, rdi\n   imul rax, rax\n"
+"push rdx\n"
+"mov edx, ecx\n   sub edx, dword ptr [rsi + 3352]\n   movsxd rdx, edx\n   lea rdx, [rdx + rdx + 1]\n"
+"sub rdx, rdi\n   imul rdx, rdx\n   add rax, rdx\n"
+"pop rdx\n"
+"movsxd r11, r11d\n   lea rdi, [rdi + r11*2]\n   imul rdi, rdi\n"
+"cmp rax, rdi\n   jg 1f\n   mov eax, 1\n   ret\n"
+/* bar check */
+"1: lea eax, [r9*4 + 50]\n   movsxd r10, eax\n   imul r10, r10, 0x51eb851f\n   sar r10, 37\n   shr eax, 31\n   add r10d, eax\n" /* p4 */
+"lea eax, [r9*8 + 50]\n   movsxd r11, eax\n   imul r11, r11, 0x51eb851f\n   sar r11, 37\n   shr eax, 31\n   add r11d, eax\n" /* p8 */
+"imul eax, r9d, 48\n   movsxd r9, eax\n   imul r9, r9, 0x51eb851f\n   sar r9, 37\n   shr eax, 31\n   add r9d, eax\n" /* reach */
+"push rbx\n"
+"mov eax, dword ptr [rsi + 3360]\n   mov edi, dword ptr [rsi + 3364]\n   sub edi, r10d\n"
+"mov r10d, dword ptr [rsi + 3368]\n   mov ebx, dword ptr [rsi + 3372]\n   add ebx, r11d\n"
+"test r8d, r8d\n   jz 3f\n"
+"cmp r10d, r9d\n   jge 2f\n   mov r11d, r9d\n   sub r11d, r10d\n   shr r11d, 1\n   sub eax, r11d\n   mov r10d, r9d\n"
+"2: cmp ebx, r9d\n   jge 3f\n   mov r11d, r9d\n   sub r11d, ebx\n   shr r11d, 1\n   sub edi, r11d\n   mov ebx, r9d\n"
+"3: add r10d, eax\n   add ebx, edi\n"
+"cmp edx, eax\n   jl 4f\n   cmp edx, r10d\n   jge 4f\n   cmp ecx, edi\n   jl 4f\n   cmp ecx, ebx\n   jge 4f\n"
+"pop rbx\n   mov eax, 2\n   ret\n"
+"4: pop rbx\n"
+"mov eax, dword ptr [rsi + 3376]\n   mov r8d, dword ptr [rsi + 3380]\n"
+"mov r9d, dword ptr [rsi + 3384]\n   add r9d, eax\n   mov r10d, dword ptr [rsi + 3388]\n   add r10d, r8d\n"
+"cmp edx, eax\n   jl 5f\n   cmp edx, r9d\n   jge 5f\n   cmp ecx, r8d\n   jl 5f\n   cmp ecx, r10d\n   jge 5f\n"
+"mov eax, 3\n   ret\n"
+"5: xor eax, eax\n   ret\n"
+END(ui_colour_part)
+
+/* ---- 10. ui_lines_height(rdi=ui, esi=count) -> eax ---- */
+FUNC(ui_lines_height)
+"mov ecx, dword ptr [rdi + 32]\n"
+"imul eax, ecx, 20\n   movsxd rdx, eax\n   imul rdx, rdx, 0x51eb851f\n   sar rdx, 37\n   shr eax, 31\n   add edx, eax\n"
+"imul edx, esi\n"
+"imul eax, ecx, 10\n   movsxd rcx, eax\n   imul rcx, rcx, 0x51eb851f\n   sar rcx, 37\n   shr eax, 31\n   add ecx, eax\n"
+"lea eax, [rdx + rcx*2]\n   ret\n"
+END(ui_lines_height)
+
+/* ---- 11. ui_lines_set(rdi=l, rsi=text, rdx=length, rcx=at, r8=size, r9d=max) ---- */
+FUNC(ui_lines_set)
+"mov qword ptr [rdi], rsi\n   mov qword ptr [rdi + 8], rdx\n   mov qword ptr [rdi + 16], rcx\n"
+"mov qword ptr [rdi + 24], r8\n   mov dword ptr [rdi + 32], r9d\n   mov dword ptr [rdi + 52], 0\n   ret\n"
+END(ui_lines_set)
+
+/* ---- 12. ui_tokens_split(rdi=s, rsi=n, edx=sep, rcx=k) -> eax ---- */
+FUNC(ui_tokens_split)
+"push rbx\n   sub rsp, 1536\n"
+"mov rbx, rcx\n   mov rcx, rsp\n   mov r8d, 64\n"
+"call " SYM(ui_tokens_split_scan) "\n"
+"test eax, eax\n   jle 2f\n"
+"mov rcx, rsp\n   lea rdx, [rbx + 11560]\n   lea r8, [rbx + 12072]\n   lea r9, [rbx + 12584]\n"
+"mov r10d, eax\n"
+"1: mov r11, qword ptr [rcx]\n   mov qword ptr [rdx], r11\n"
+"mov r11, qword ptr [rcx + 8]\n   mov qword ptr [r8], r11\n"
+"mov r11, qword ptr [rcx + 16]\n   mov qword ptr [r9], r11\n"
+"add rcx, 24\n   add rdx, 8\n   add r8, 8\n   add r9, 8\n   dec r10d\n   jnz 1b\n"
+"2: add rsp, 1536\n   pop rbx\n   ret\n"
+END(ui_tokens_split)
+
+/* ---- 13. ui_tokens_chip_at(rdi=k, esi=x, edx=y) -> eax ---- */
+FUNC(ui_tokens_chip_at)
+"cmp edx, dword ptr [rdi + 11548]\n   jl 9f\n   cmp edx, dword ptr [rdi + 11556]\n   jge 9f\n"
+"mov ecx, dword ptr [rdi + 3316]\n   test ecx, ecx\n   jle 9f\n"
+"xor eax, eax\n"
+"1: mov r8d, dword ptr [rdi + rax*4 + 13096]\n   test r8d, r8d\n   js 2f\n"
+"cmp esi, r8d\n   jl 2f\n   cmp esi, dword ptr [rdi + rax*4 + 13352]\n   jl 8f\n"
+"2: inc eax\n   cmp eax, ecx\n   jl 1b\n"
+"9: mov eax, -1\n"
+"8: ret\n"
+END(ui_tokens_chip_at)
+
+/* ---- 14. ui_desktop_value(rdi=into, rsi=room, rdx=from, rcx=size, r8d=list) ---- */
+FUNC(ui_desktop_value)
+"xor r9, r9\n   xor r10, r10\n"      /* r9=made, r10=at */
+"1: cmp r10, rcx\n   jae 5f\n   lea rax, [r9 + 1]\n   cmp rax, rsi\n   jae 5f\n"
+"movzx eax, byte ptr [rdx + r10]\n   cmp al, '\\\\'\n   jne 4f\n"
+"lea r11, [r10 + 1]\n   cmp r11, rcx\n   jae 4f\n"
+"mov r10, r11\n   movzx r11d, byte ptr [rdx + r10]\n"
+"cmp r11b, 's'\n   jne 10f\n   mov al, ' '\n   jmp 4f\n"
+"10: cmp r11b, 'n'\n   jne 11f\n   mov al, 10\n   jmp 4f\n"
+"11: cmp r11b, 't'\n   jne 12f\n   mov al, 9\n   jmp 4f\n"
+"12: cmp r11b, 'r'\n   jne 13f\n   mov al, 13\n   jmp 4f\n"
+"13: cmp r11b, '\\\\'\n   je 4f\n"
+"mov al, r11b\n   cmp r11b, ';'\n   jne 14f\n   test r8d, r8d\n   jz 4f\n"
+"14: lea r11, [r9 + 2]\n   cmp r11, rsi\n   jae 5f\n"
+"mov byte ptr [rdi + r9], '\\\\'\n   inc r9\n"
+"4: mov byte ptr [rdi + r9], al\n   inc r9\n   inc r10\n   jmp 1b\n"
+"5: lea rax, [r9 + 1]\n   cmp rax, rsi\n   jb 8f\n"
+"mov r10, r9\n"
+"6: test r10, r10\n   jz 7f\n   movzx eax, byte ptr [rdi + r10 - 1]\n   and eax, 0xc0\n   cmp eax, 0x80\n   jne 7f\n   dec r10\n   jmp 6b\n"
+"7: test r10, r10\n   jz 8f\n   movzx eax, byte ptr [rdi + r10 - 1]\n   cmp eax, 0xc0\n   jb 8f\n"
+"mov r11d, 2\n   mov ecx, 3\n   cmp eax, 0xe0\n   cmovae r11d, ecx\n   mov ecx, 4\n   cmp eax, 0xf0\n   cmovae r11d, ecx\n"
+"lea rax, [r10 - 1]\n   mov rdx, r9\n   sub rdx, rax\n   cmp rdx, r11\n   cmovb r9, rax\n"
+"8: mov byte ptr [rdi + r9], 0\n   ret\n"
+END(ui_desktop_value)
+
+/* ---- 15. ui_desktop_lists(rdi=value, rsi=size, rdx=word) -> eax ---- */
+FUNC(ui_desktop_lists)
+"xor rcx, rcx\n"
+"1: cmp byte ptr [rdx + rcx], 0\n   je 2f\n   inc rcx\n   jmp 1b\n"
+"2: xor r8, r8\n"
+"3: cmp r8, rsi\n   jae 9f\n   mov r9, r8\n"
+"4: cmp r9, rsi\n   jae 5f\n   movzx eax, byte ptr [rdi + r9]\n   cmp al, ';'\n   je 5f\n"
+"cmp al, '\\\\'\n   jne 41f\n   lea r10, [r9 + 1]\n   cmp r10, rsi\n   jae 41f\n   add r9, 2\n   jmp 4b\n"
+"41: inc r9\n   jmp 4b\n"
+"5: mov rax, r9\n   sub rax, r8\n   cmp rax, rcx\n   jne 7f\n   xor r10, r10\n"
+"6: cmp r10, rcx\n   jae 8f\n   movzx eax, byte ptr [rdi + r8]\n   add r8, 1\n   cmp al, byte ptr [rdx + r10]\n   jne 7f\n   inc r10\n   jmp 6b\n"
+"7: lea r8, [r9 + 1]\n   jmp 3b\n"
+"8: mov eax, 1\n   ret\n"
+"9: xor eax, eax\n   ret\n"
+END(ui_desktop_lists)
+
+/* ---- 16. ui_desktop_true(rdi=value, rsi=size) -> eax ---- */
+FUNC(ui_desktop_true)
+"cmp rsi, 4\n   jne 1f\n   xor eax, eax\n   cmp dword ptr [rdi], 0x65757274\n   sete al\n   ret\n"
+"1: cmp rsi, 1\n   jne 2f\n   xor eax, eax\n   cmp byte ptr [rdi], '1'\n   sete al\n   ret\n"
+"2: xor eax, eax\n   ret\n"
+END(ui_desktop_true)
+
+/* ---- 17. ui_desktop_parse(rdi=text, rsi=size, edx=code, rcx=out) -> eax ---- */
+FUNC(ui_desktop_parse)
+"push rbp\n   push rbx\n   push r12\n   push r13\n   push r14\n   push r15\n   sub rsp, 56\n"
+"mov r12, rdi\n   mov r13, rsi\n   mov r14, rcx\n"
+/* zero out (1104 bytes = 69 * 16 bytes) using SSE2 */
+"pxor xmm0, xmm0\n   mov rdi, r14\n   mov ecx, 1104\n"
+"100: movdqu xmmword ptr [rdi], xmm0\n   add rdi, 16\n   sub ecx, 16\n   jnz 100b\n"
+"mov dword ptr [r14 + 1072], 1\n"    /* shown = 1 */
+/* build tongue[4] at [rsp+8], tongue_length at [rsp+16] */
+"mov dword ptr [rsp + 8], 0\n   xor rcx, rcx\n"
+"1: cmp rcx, 3\n   jae 2f\n   mov eax, edx\n   shr edx, 8\n   and eax, 255\n   jz 2f\n"
+"mov byte ptr [rsp + rcx + 8], al\n   inc rcx\n   jmp 1b\n"
+"2: mov qword ptr [rsp + 16], rcx\n" /* tongue_length */
+"mov dword ptr [rsp + 24], 0\n   mov dword ptr [rsp + 28], 0\n" /* in=0, seen=0 */
+"xor r15, r15\n"                     /* r15 = at */
+"10: cmp r15, r13\n   jae 90f\n"
+"mov rbx, r15\n   mov rbp, r15\n"    /* line, stop */
+"11: cmp rbp, r13\n   jae 12f\n   cmp byte ptr [r12 + rbp], 10\n   je 12f\n   inc rbp\n   jmp 11b\n"
+"12: lea r15, [rbp + 1]\n"
+"cmp rbp, rbx\n   jbe 13f\n   cmp byte ptr [r12 + rbp - 1], 13\n   jne 13f\n   dec rbp\n"
+"13: cmp rbx, rbp\n   jae 10b\n   movzx eax, byte ptr [r12 + rbx]\n"
+"cmp al, ' '\n   je 131f\n   cmp al, 9\n   jne 14f\n"
+"131: inc rbx\n   jmp 13b\n"
+"14: cmp al, '#'\n   je 10b\n   cmp al, '['\n   jne 20f\n"
+"mov rax, rbp\n   sub rax, rbx\n   cmp rax, 15\n   jb 15f\n"
+ADDRESS("rdx", PRIVATE(ui_w6c_s_de))
+"xor ecx, ecx\n"
+"141: movzx eax, byte ptr [r12 + rbx]\n   add rbx, 1\n   cmp al, byte ptr [rdx + rcx]\n   jne 15f\n"
+"inc rcx\n   cmp rcx, 15\n   jb 141b\n"
+"xor eax, eax\n   cmp dword ptr [rsp + 28], 0\n   sete al\n   mov dword ptr [rsp + 24], eax\n"
+"mov dword ptr [rsp + 28], 1\n   jmp 10b\n"
+"15: cmp dword ptr [rsp + 28], 0\n   je 91f\n   mov dword ptr [rsp + 24], 0\n   mov dword ptr [rsp + 28], 1\n   jmp 10b\n"
+"20: cmp dword ptr [rsp + 24], 0\n   je 10b\n"
+"mov rcx, rbx\n"                     /* key_end */
+"21: cmp rcx, rbp\n   jae 22f\n   movzx eax, byte ptr [r12 + rcx]\n"
+"cmp al, '='\n   je 22f\n   cmp al, '['\n   je 22f\n   cmp al, ' '\n   je 22f\n   cmp al, 9\n   je 22f\n"
+"inc rcx\n   jmp 21b\n"
+"22: mov rdx, rcx\n   xor r8, r8\n   xor r9, r9\n" /* value, locale, locale_end */
+"cmp rdx, rbp\n   jae 24f\n   cmp byte ptr [r12 + rdx], '['\n   jne 24f\n"
+"inc rdx\n   mov r8, rdx\n"
+"23: cmp rdx, rbp\n   jae 231f\n   cmp byte ptr [r12 + rdx], ']'\n   je 231f\n   inc rdx\n   jmp 23b\n"
+"231: mov r9, rdx\n   cmp rdx, rbp\n   adc rdx, 0\n"
+"24: cmp rdx, rbp\n   jae 10b\n   movzx eax, byte ptr [r12 + rdx]\n"
+"cmp al, ' '\n   je 241f\n   cmp al, 9\n   jne 25f\n"
+"241: inc rdx\n   jmp 24b\n"
+"25: cmp al, '='\n   jne 10b\n   inc rdx\n"
+"26: cmp rdx, rbp\n   jae 27f\n   movzx eax, byte ptr [r12 + rdx]\n"
+"cmp al, ' '\n   je 261f\n   cmp al, 9\n   jne 27f\n"
+"261: inc rdx\n   jmp 26b\n"
+"27: xor r10d, r10d\n   test r8, r8\n   setne r10b\n" /* r10d = tongued */
+"test r10d, r10d\n   jz 29f\n"
+"mov rax, qword ptr [rsp + 16]\n   test rax, rax\n   jz 10b\n"
+"sub r9, r8\n   cmp r9, rax\n   jne 10b\n   xor r11, r11\n"
+"28: cmp r11, rax\n   jae 29f\n   movzx edi, byte ptr [r12 + r8]\n   inc r8\n"
+"cmp dil, byte ptr [rsp + r11 + 8]\n   jne 10b\n   inc r11\n   jmp 28b\n"
+"29: sub rcx, rbx\n"                 /* key length */
+"lea rsi, [r12 + rbx]\n"             /* key ptr */
+"lea r8, [r12 + rdx]\n   sub rbp, rdx\n" /* r8 = v, rbp = said */
+"mov dword ptr [rsp + 32], r10d\n"   /* save tongued */
+/* dispatch by key length rcx */
+"cmp rcx, 4\n   jne 31f\n"
+"mov eax, dword ptr [rsi]\n   cmp eax, 0x656d614e\n   jne 30f\n" /* "Name" */
+"test r10d, r10d\n   jnz 291f\n   cmp dword ptr [r14 + 1076], 0\n   jne 10b\n"
+"291: or dword ptr [r14 + 1076], r10d\n"
+"mov rdi, r14\n   mov esi, 64\n   mov rdx, r8\n   mov rcx, rbp\n   xor r8d, r8d\n   call " SYM(ui_desktop_value) "\n   jmp 10b\n"
+"30: test r10d, r10d\n   jnz 10b\n"
+"cmp eax, 0x65707954\n   jne 301f\n" /* "Type" */
+"xor ecx, ecx\n   cmp rbp, 11\n   jne 300f\n"
+ADDRESS("rdx", PRIVATE(ui_w6c_s_app))
+"xor r9, r9\n"
+"309: movzx eax, byte ptr [r8 + r9]\n   cmp al, byte ptr [rdx + r9]\n   jne 300f\n   inc r9\n   cmp r9, 11\n   jb 309b\n"
+"mov ecx, 1\n"
+"300: mov dword ptr [r14 + 1056], ecx\n   jmp 10b\n"
+"301: cmp eax, 0x63657845\n   jne 302f\n" /* "Exec" */
+"lea rdi, [r14 + 128]\n   mov esi, 512\n   mov rdx, r8\n   mov rcx, rbp\n   xor r8d, r8d\n   call " SYM(ui_desktop_value) "\n   jmp 10b\n"
+"302: cmp eax, 0x6e6f6349\n   jne 10b\n" /* "Icon" */
+"lea rdi, [r14 + 640]\n   mov esi, 160\n   mov rdx, r8\n   mov rcx, rbp\n   xor r8d, r8d\n   call " SYM(ui_desktop_value) "\n   jmp 10b\n"
+"31: cmp rcx, 11\n   jne 32f\n"
+ADDRESS("rdx", PRIVATE(ui_w6c_s_gn))
+"xor r9, r9\n"
+"311: movzx eax, byte ptr [rsi + r9]\n   cmp al, byte ptr [rdx + r9]\n   jne 10b\n   inc r9\n   cmp r9, 11\n   jb 311b\n"
+"test r10d, r10d\n   jnz 312f\n   cmp dword ptr [r14 + 1080], 0\n   jne 10b\n"
+"312: or dword ptr [r14 + 1080], r10d\n"
+"lea rdi, [r14 + 64]\n   mov esi, 64\n   mov rdx, r8\n   mov rcx, rbp\n   xor r8d, r8d\n   call " SYM(ui_desktop_value) "\n   jmp 10b\n"
+"32: cmp rcx, 8\n   jne 33f\n   mov rax, qword ptr [rsi]\n"
+ADDRESS("rdx", PRIVATE(ui_w6c_s_kw))
+"cmp rax, qword ptr [rdx]\n   jne 321f\n"
+"test r10d, r10d\n   jnz 320f\n   cmp dword ptr [r14 + 1084], 0\n   jne 10b\n"
+"320: or dword ptr [r14 + 1084], r10d\n"
+"lea rdi, [r14 + 864]\n   mov esi, 192\n   mov rdx, r8\n   mov rcx, rbp\n   mov r8d, 1\n   call " SYM(ui_desktop_value) "\n   jmp 10b\n"
+"321: test r10d, r10d\n   jnz 10b\n"
+ADDRESS("rdx", PRIVATE(ui_w6c_s_term))
+"cmp rax, qword ptr [rdx]\n   jne 322f\n"
+"mov rdi, r8\n   mov rsi, rbp\n   call " SYM(ui_desktop_true) "\n   mov dword ptr [r14 + 1060], eax\n   jmp 10b\n"
+"322: " ADDRESS("rdx", PRIVATE(ui_w6c_s_mime))
+"cmp rax, qword ptr [rdx]\n   jne 10b\n"
+"mov qword ptr [r14 + 1088], r8\n   mov qword ptr [r14 + 1096], rbp\n   jmp 10b\n"
+"33: test r10d, r10d\n   jnz 10b\n"
+"cmp rcx, 14\n   jne 34f\n"
+ADDRESS("rdx", PRIVATE(ui_w6c_s_swm))
+"xor r9, r9\n"
+"331: movzx eax, byte ptr [rsi + r9]\n   cmp al, byte ptr [rdx + r9]\n   jne 10b\n   inc r9\n   cmp r9, 14\n   jb 331b\n"
+"lea rdi, [r14 + 800]\n   mov esi, 64\n   mov rdx, r8\n   mov rcx, rbp\n   xor r8d, r8d\n   call " SYM(ui_desktop_value) "\n   jmp 10b\n"
+"34: cmp rcx, 6\n   jne 35f\n"
+ADDRESS("rdx", PRIVATE(ui_w6c_s_hid))
+"xor r9, r9\n"
+"341: movzx eax, byte ptr [rsi + r9]\n   cmp al, byte ptr [rdx + r9]\n   jne 10b\n   inc r9\n   cmp r9, 6\n   jb 341b\n"
+"mov rdi, r8\n   mov rsi, rbp\n   call " SYM(ui_desktop_true) "\n   mov dword ptr [r14 + 1064], eax\n   jmp 10b\n"
+"35: cmp rcx, 9\n   jne 36f\n"
+ADDRESS("rdx", PRIVATE(ui_w6c_s_nod))
+"xor r9, r9\n"
+"351: movzx eax, byte ptr [rsi + r9]\n   cmp al, byte ptr [rdx + r9]\n   jne 352f\n   inc r9\n   cmp r9, 9\n   jb 351b\n"
+"mov rdi, r8\n   mov rsi, rbp\n   call " SYM(ui_desktop_true) "\n   mov dword ptr [r14 + 1068], eax\n   jmp 10b\n"
+"352: " ADDRESS("rdx", PRIVATE(ui_w6c_s_nsi))
+"xor r9, r9\n"
+"353: movzx eax, byte ptr [rsi + r9]\n   cmp al, byte ptr [rdx + r9]\n   jne 10b\n   inc r9\n   cmp r9, 9\n   jb 353b\n"
+"mov rdi, r8\n   mov rsi, rbp\n"
+ADDRESS("rdx", PRIVATE(ui_w6c_s_mw))
+"call " SYM(ui_desktop_lists) "\n   xor ecx, ecx\n   test eax, eax\n   sete cl\n   and dword ptr [r14 + 1072], ecx\n   jmp 10b\n"
+"36: cmp rcx, 10\n   jne 10b\n"
+ADDRESS("rdx", PRIVATE(ui_w6c_s_osi))
+"xor r9, r9\n"
+"361: movzx eax, byte ptr [rsi + r9]\n   cmp al, byte ptr [rdx + r9]\n   jne 10b\n   inc r9\n   cmp r9, 10\n   jb 361b\n"
+"mov rdi, r8\n   mov rsi, rbp\n"
+ADDRESS("rdx", PRIVATE(ui_w6c_s_mw))
+"call " SYM(ui_desktop_lists) "\n   and dword ptr [r14 + 1072], eax\n   jmp 10b\n"
+"90: mov eax, dword ptr [rsp + 28]\n   jmp 92f\n"
+"91: xor eax, eax\n"
+"92: add rsp, 56\n   pop r15\n   pop r14\n   pop r13\n   pop r12\n   pop rbx\n   pop rbp\n   ret\n"
+END(ui_desktop_parse)
+
+/* ---- 18. ui_desktop_exec(rdi=exec, rsi=words, edx=count) -> eax ---- */
+FUNC(ui_desktop_exec)
+"sub rsp, 168\n"
+"xor ecx, ecx\n   xor r8, r8\n"      /* ecx=made, r8=at */
+"1: movzx eax, byte ptr [rdi + r8]\n   test al, al\n   jz 9f\n"
+"11: cmp al, ' '\n   je 12f\n   cmp al, 9\n   jne 13f\n"
+"12: inc r8\n   movzx eax, byte ptr [rdi + r8]\n   jmp 11b\n"
+"13: test al, al\n   jz 9f\n"
+"xor r9, r9\n   xor r10d, r10d\n   xor r11d, r11d\n" /* r9=used, r10d=any, r11d=coded */
+"2: movzx eax, byte ptr [rdi + r8]\n   test al, al\n   jz 6f\n   cmp al, ' '\n   je 6f\n   cmp al, 9\n   je 6f\n"
+"cmp al, '\"'\n   jne 3f\n   inc r8\n"
+"21: movzx eax, byte ptr [rdi + r8]\n   test al, al\n   jz 8f\n   cmp al, '\"'\n   je 23f\n"
+"cmp al, '\\\\'\n   jne 22f\n   movzx eax, byte ptr [rdi + r8 + 1]\n"
+"cmp al, '\"'\n   je 211f\n   cmp al, '`'\n   je 211f\n   cmp al, '$'\n   je 211f\n   cmp al, '\\\\'\n   je 211f\n"
+"mov al, '\\\\'\n   jmp 22f\n"
+"211: inc r8\n"
+"22: cmp r9, 159\n   jae 221f\n   mov byte ptr [rsp + r9], al\n   inc r9\n"
+"221: inc r8\n   jmp 21b\n"
+"23: inc r8\n   mov r10d, 1\n   jmp 2b\n"
+"3: cmp al, '%'\n   jne 4f\n   movzx eax, byte ptr [rdi + r8 + 1]\n   add r8, 2\n"
+"cmp al, '%'\n   jne 31f\n   cmp r9, 159\n   jae 30f\n   mov byte ptr [rsp + r9], al\n   inc r9\n"
+"30: mov r10d, 1\n   jmp 2b\n"
+"31: test al, al\n   jz 8f\n"
+"push rcx\n   mov ecx, eax\n   or cl, 0x20\n"
+"cmp cl, 'f'\n   je 32f\n   cmp cl, 'u'\n   je 32f\n   cmp cl, 'd'\n   je 32f\n   cmp cl, 'n'\n   je 32f\n"
+"cmp al, 'v'\n   je 32f\n   cmp al, 'm'\n   je 32f\n   cmp al, 'i'\n   je 32f\n   cmp al, 'c'\n   je 32f\n   cmp al, 'k'\n   je 32f\n"
+"pop rcx\n   jmp 8f\n"
+"32: pop rcx\n   mov r11d, 1\n   jmp 2b\n"
+"4: cmp r9, 159\n   jae 41f\n   mov byte ptr [rsp + r9], al\n   inc r9\n"
+"41: mov r10d, 1\n   inc r8\n   jmp 2b\n"
+"6: test r10d, r10d\n   jz 1b\n   test r11d, r11d\n   jz 61f\n   test r9, r9\n   jz 1b\n"
+"61: mov byte ptr [rsp + r9], 0\n   cmp ecx, edx\n   jge 63f\n"
+"movsxd rax, ecx\n   imul rax, rax, 160\n   add rax, rsi\n   xor r10, r10\n"
+"62: mov r11b, byte ptr [rsp + r10]\n   mov byte ptr [rax + r10], r11b\n   inc r10\n   cmp r10, r9\n   jbe 62b\n"
+"63: inc ecx\n   jmp 1b\n"
+"8: add rsp, 168\n   mov eax, -1\n   ret\n"
+"9: add rsp, 168\n   mov eax, ecx\n   cmp eax, edx\n   cmovg eax, edx\n   ret\n"
+END(ui_desktop_exec)
+
+/* ---- 19. ui_wifi_parse(rdi=text, rsi=length, rdx=nets, ecx=most, r8=on, r9=note, [rsp+8]=note_room) -> eax ---- */
+FUNC(ui_wifi_parse)
+"mov r10, qword ptr [rsp + 8]\n"     /* note_room */
+"test r8, r8\n   jz 1f\n   mov dword ptr [r8], 1\n"
+"1: test r9, r9\n   jz 2f\n   test r10, r10\n   jz 2f\n   mov byte ptr [r9], 0\n"
+"2: test rdi, rdi\n   jz 99f\n   test rsi, rsi\n   jz 99f\n   test rdx, rdx\n   jz 99f\n   test ecx, ecx\n   jle 99f\n"
+"push rbp\n   push rbx\n   push r12\n   push r13\n   push r14\n   push r15\n   sub rsp, 88\n"
+"mov qword ptr [rsp + 16], rdi\n   lea rax, [rdi + rsi]\n   mov qword ptr [rsp + 24], rax\n" /* text, limit */
+"mov r12, rdx\n   mov dword ptr [rsp + 32], ecx\n" /* r12=nets, most */
+"mov qword ptr [rsp + 40], r8\n   mov qword ptr [rsp + 48], r9\n   mov qword ptr [rsp + 56], r10\n" /* on, note, note_room */
+"xor r13d, r13d\n   xor r14d, r14d\n" /* r13d=count, r14d=pass */
+"10: mov r15, qword ptr [rsp + 16]\n" /* at = text */
+"11: cmp r15, qword ptr [rsp + 24]\n   jae 80f\n"
+"mov rdi, r15\n   mov rax, r15\n   mov rcx, qword ptr [rsp + 24]\n"
+"12: cmp rax, rcx\n   jae 13f\n   cmp byte ptr [rax], 10\n   je 13f\n   inc rax\n   jmp 12b\n"
+"13: lea r15, [rax + 1]\n   cmp rax, rcx\n   cmovae r15, rax\n"
+"14: cmp rax, rdi\n   jbe 15f\n   cmp byte ptr [rax - 1], 13\n   jne 15f\n   dec rax\n   jmp 14b\n"
+"15: sub rax, rdi\n   mov qword ptr [rsp + 8], rax\n"
+"lea rsi, [rsp + 8]\n   call " SYM(ui_strip_verb_prefix) "\n"
+"mov rbx, rax\n   mov rbp, qword ptr [rsp + 8]\n" /* rbx=line, rbp=size */
+"test r14d, r14d\n   jnz 20f\n   mov rax, qword ptr [rsp + 40]\n   test rax, rax\n   jz 20f\n   cmp rbp, 8\n   jb 20f\n"
+ADDRESS("rcx", PRIVATE(ui_w6c_s_wioff))
+"mov rdx, qword ptr [rbx]\n   cmp rdx, qword ptr [rcx]\n   jne 20f\n   mov dword ptr [rax], 0\n"
+/* find last " dBm " scanning backwards from size-5 -> r8 = dbm_at */
+"20: xor r8, r8\n   cmp rbp, 5\n   jb 25f\n   lea rcx, [rbx + rbp - 5]\n"
+"21: cmp byte ptr [rcx], ' '\n   jne 22f\n   cmp dword ptr [rcx + 1], 0x206d4264\n   jne 22f\n"
+"mov r8, rcx\n   sub r8, rbx\n   jmp 25f\n"
+"22: cmp rcx, rbx\n   jbe 25f\n   dec rcx\n   jmp 21b\n"
+"25: test r14d, r14d\n   jnz 50f\n"
+/* pass 0 */
+"cmp r8, 2\n   jbe 11b\n   cmp rbp, 4\n   jb 11b\n"
+"movzx eax, byte ptr [rbx]\n   cmp byte ptr [rbx + 1], ' '\n   jne 11b\n"
+"cmp al, '*'\n   je 26f\n   cmp al, '+'\n   je 26f\n   cmp al, ' '\n   jne 11b\n"
+"26: mov r9, r8\n"                   /* number */
+"27: cmp r9, 2\n   jbe 28f\n   movzx ecx, byte ptr [rbx + r9 - 1]\n"
+"cmp cl, '-'\n   je 271f\n   sub cl, '0'\n   cmp cl, 9\n   ja 28f\n"
+"271: dec r9\n   jmp 27b\n"
+"28: mov r10, r9\n"                  /* name_end */
+"29: cmp r10, 2\n   jbe 30f\n   cmp byte ptr [rbx + r10 - 1], ' '\n   jne 30f\n   dec r10\n   jmp 29b\n"
+"30: cmp r10, 2\n   jbe 11b\n   cmp r13d, dword ptr [rsp + 32]\n   jge 11b\n"
+"movsxd rdi, r13d\n   imul rdi, rdi, 92\n   add rdi, r12\n   inc r13d\n"
+"mov qword ptr [rsp + 64], rdi\n   mov qword ptr [rsp + 72], r8\n   mov qword ptr [rsp + 80], r9\n"
+"pxor xmm0, xmm0\n   movdqu xmmword ptr [rdi], xmm0\n   movdqu xmmword ptr [rdi + 16], xmm0\n"
+"movdqu xmmword ptr [rdi + 32], xmm0\n   movdqu xmmword ptr [rdi + 48], xmm0\n"
+"movdqu xmmword ptr [rdi + 64], xmm0\n   mov qword ptr [rdi + 80], 0\n   mov dword ptr [rdi + 88], 0\n"
+"mov rdi, qword ptr [rsp + 64]\n   mov esi, 64\n   lea rdx, [rbx + 2]\n   lea rcx, [r10 - 2]\n"
+"call " SYM(ui_copy_span) "\n"
+"mov rdi, qword ptr [rsp + 64]\n   mov r8, qword ptr [rsp + 72]\n   mov r9, qword ptr [rsp + 80]\n"
+"movzx eax, byte ptr [rbx]\n   mov r10d, 1\n   mov ecx, 7\n   cmp al, '*'\n   cmove r10d, ecx\n"
+"mov ecx, 5\n   cmp al, '+'\n   cmove r10d, ecx\n"
+/* parse dbm */
+"xor eax, eax\n   xor ecx, ecx\n"    /* level, below */
+"31: cmp r9, r8\n   jae 33f\n   movzx edx, byte ptr [rbx + r9]\n   cmp dl, '-'\n   jne 32f\n   mov ecx, 1\n   jmp 321f\n"
+"32: sub edx, '0'\n   imul eax, eax, 10\n   add eax, edx\n"
+"321: inc r9\n   jmp 31b\n"
+"33: test ecx, ecx\n   jz 331f\n   neg eax\n"
+"331: mov word ptr [rdi + 88], ax\n"
+"lea r9, [r8 + 5]\n   xor eax, eax\n   xor ecx, ecx\n"
+"34: cmp ecx, 4\n   jge 35f\n   cmp r9, rbp\n   jae 35f\n   xor edx, edx\n   cmp byte ptr [rbx + r9], '#'\n   sete dl\n"
+"add eax, edx\n   inc r9\n   inc ecx\n   jmp 34b\n"
+"35: mov byte ptr [rdi + 90], al\n"
+"36: cmp r9, rbp\n   jae 37f\n   cmp byte ptr [rbx + r9], ' '\n   jne 37f\n   inc r9\n   jmp 36b\n"
+"37: xor rcx, rcx\n"
+"38: lea rax, [r9 + rcx]\n   cmp rax, rbp\n   jae 39f\n   cmp rcx, 23\n   jae 39f\n"
+"movzx edx, byte ptr [rbx + rax]\n   cmp dl, ' '\n   je 39f\n   mov byte ptr [rdi + rcx + 64], dl\n   inc rcx\n   jmp 38b\n"
+"39: cmp rcx, 4\n   jne 391f\n   cmp dword ptr [rdi + 64], 0x6e65706f\n   jne 391f\n   or r10d, 8\n"
+"391: mov byte ptr [rdi + 91], r10b\n   jmp 11b\n"
+/* pass 1 */
+"50: test r8, r8\n   jnz 11b\n"
+"cmp rbp, 2\n   jbe 60f\n   cmp byte ptr [rbx], ' '\n   jne 60f\n   cmp byte ptr [rbx + 1], ' '\n   jne 60f\n"
+"cmp byte ptr [rbx + 2], ' '\n   je 60f\n"
+"lea r9, [rbp - 2]\n"                /* nlen */
+"cmp r9, 9\n   jbe 52f\n   cmp dword ptr [rbx + 2], 0x20646e61\n   jne 52f\n"
+"cmp byte ptr [rbx + rbp - 5], ' '\n   jne 52f\n   cmp dword ptr [rbx + rbp - 4], 0x65726f6d\n   je 11b\n"
+"52: xor ecx, ecx\n   mov rdi, r12\n"
+"53: cmp ecx, r13d\n   jge 56f\n   xor r10, r10\n"
+"54: cmp byte ptr [rdi + r10], 0\n   je 55f\n   inc r10\n   jmp 54b\n"
+"55: cmp r10, r9\n   jne 552f\n   xor r10, r10\n"
+"551: cmp r10, r9\n   jae 553f\n   mov al, byte ptr [rdi + r10]\n   cmp al, byte ptr [rbx + r10 + 2]\n   jne 552f\n   inc r10\n   jmp 551b\n"
+"553: or byte ptr [rdi + 91], 4\n   jmp 11b\n"
+"552: add rdi, 92\n   inc ecx\n   jmp 53b\n"
+"56: cmp r13d, dword ptr [rsp + 32]\n   jge 11b\n"
+"movsxd rdi, r13d\n   imul rdi, rdi, 92\n   add rdi, r12\n   inc r13d\n"
+"mov rdx, rdi\n   pxor xmm0, xmm0\n   movdqu xmmword ptr [rdi], xmm0\n   movdqu xmmword ptr [rdi + 16], xmm0\n"
+"movdqu xmmword ptr [rdi + 32], xmm0\n   movdqu xmmword ptr [rdi + 48], xmm0\n"
+"movdqu xmmword ptr [rdi + 64], xmm0\n   mov qword ptr [rdi + 80], 0\n   mov dword ptr [rdi + 88], 0\n"
+"mov byte ptr [rdx + 91], 4\n"
+"mov rdi, rdx\n   mov esi, 64\n   lea rdx, [rbx + 2]\n   mov rcx, r9\n   call " SYM(ui_copy_span) "\n   jmp 11b\n"
+/* status note */
+"60: test rbp, rbp\n   jz 11b\n   cmp byte ptr [rbx], ' '\n   je 11b\n"
+"mov rdi, qword ptr [rsp + 48]\n   mov rsi, qword ptr [rsp + 56]\n"
+"test rdi, rdi\n   jz 11b\n   test rsi, rsi\n   jz 11b\n   cmp byte ptr [rdi], 0\n   jne 11b\n"
+"cmp rbp, 5\n   jb 61f\n   cmp dword ptr [rbx], 0x69666977\n   jne 61f\n   cmp byte ptr [rbx + 4], ' '\n   je 11b\n"
+"61: cmp rbp, 8\n   jb 62f\n"
+ADDRESS("rax", PRIVATE(ui_w6c_s_join))
+"mov rcx, qword ptr [rbx]\n   cmp rcx, qword ptr [rax]\n   je 11b\n"
+"62: mov rdx, rbx\n   mov rcx, rbp\n   call " SYM(ui_copy_span) "\n   jmp 11b\n"
+"80: inc r14d\n   cmp r14d, 2\n   jl 10b\n"
+"mov eax, r13d\n   add rsp, 88\n   pop r15\n   pop r14\n   pop r13\n   pop r12\n   pop rbx\n   pop rbp\n   ret\n"
+"99: xor eax, eax\n   ret\n"
+END(ui_wifi_parse)
+
+/* ---- 20. ui_size_text(rdi=into, rsi=room, rdx=bytes) ---- */
+FUNC(ui_size_text)
+"test rsi, rsi\n   jz 9f\n   mov byte ptr [rdi], 0\n   sub rsp, 40\n"
+"xor r8d, r8d\n"                     /* unit = 0 */
+"cmp rdx, 1024\n   jae 2f\n   mov rax, rdx\n   jmp 5f\n"
+"2: bsr rax, rdx\n   imul eax, eax, 205\n   shr eax, 11\n"
+"mov r8d, 6\n   cmp eax, r8d\n   cmovb r8d, eax\n" /* unit */
+"imul ecx, r8d, 10\n"                /* sh */
+"mov rax, rdx\n   shr rax, cl\n"     /* whole */
+"mov r9, 1\n   shl r9, cl\n   dec r9\n   and r9, rdx\n" /* rem */
+"cmp r8d, 5\n   jb 3f\n   shr r9, 10\n   sub ecx, 10\n"
+"3: cmp rax, 10\n   jae 4f\n"
+"lea r10, [r9 + r9*4]\n   add r10, r10\n" /* r * 10 */
+"dec ecx\n   mov r11, 1\n   shl r11, cl\n   inc ecx\n"
+"add r10, r11\n   shr r10, cl\n"     /* tenths */
+"cmp r10, 10\n   jb 31f\n   inc rax\n   xor r10d, r10d\n"
+"31: cmp rax, 10\n   jae 5f\n"
+"add al, '0'\n   mov byte ptr [rsp], al\n   mov byte ptr [rsp + 1], '.'\n"
+"add r10b, '0'\n   mov byte ptr [rsp + 2], r10b\n   mov rcx, 3\n   jmp 7f\n"
+"4: dec ecx\n   shr r9, cl\n   add rax, r9\n"
+"cmp rax, 1024\n   jb 5f\n   cmp r8d, 6\n   jae 5f\n"
+"inc r8d\n   mov byte ptr [rsp], '1'\n   mov byte ptr [rsp + 1], '.'\n   mov byte ptr [rsp + 2], '0'\n   mov rcx, 3\n   jmp 7f\n"
+/* format unsigned rax into [rsp..], length -> rcx */
+"5: lea r9, [rsp + 32]\n   mov r10, r9\n   mov r11, 0xcccccccccccccccd\n"
+"51: mov rcx, rax\n   mul r11\n   shr rdx, 3\n"
+"lea rax, [rdx + rdx*4]\n   add rax, rax\n   sub rcx, rax\n   add cl, '0'\n"
+"dec r10\n   mov byte ptr [r10], cl\n   mov rax, rdx\n   test rax, rax\n   jnz 51b\n"
+"mov rcx, r9\n   sub rcx, r10\n   xor rdx, rdx\n"
+"52: mov al, byte ptr [r10 + rdx]\n   mov byte ptr [rsp + rdx], al\n   inc rdx\n   cmp rdx, rcx\n   jb 52b\n"
+"7: lea rax, [rcx + 4]\n   cmp rax, rsi\n   jbe 71f\n   xor eax, eax\n   lea rcx, [rsi - 4]\n   cmp rsi, 4\n   cmovbe rcx, rax\n"
+"71: xor rdx, rdx\n"
+"72: cmp rdx, rcx\n   jae 73f\n   mov al, byte ptr [rsp + rdx]\n   mov byte ptr [rdi + rdx], al\n   inc rdx\n   jmp 72b\n"
+"73: lea rax, [rcx + 1]\n   cmp rax, rsi\n   jae 74f\n   mov byte ptr [rdi + rcx], ' '\n   mov rcx, rax\n"
+"74: " ADDRESS("rdx", PRIVATE(ui_w6c_pfx))
+"movzx eax, byte ptr [rdx + r8]\n   test al, al\n   jz 75f\n"
+"lea rdx, [rcx + 1]\n   cmp rdx, rsi\n   jae 75f\n   mov byte ptr [rdi + rcx], al\n   mov rcx, rdx\n"
+"75: lea rax, [rcx + 1]\n   cmp rax, rsi\n   jae 76f\n   mov byte ptr [rdi + rcx], 'B'\n   mov rcx, rax\n"
+"76: mov byte ptr [rdi + rcx], 0\n   add rsp, 40\n"
+"9: ret\n"
+END(ui_size_text)
+
+/* ---- 21. ui_hit(rdi=ui, esi=touch, edx=px, ecx=py, r8d=x, r9d=y, [rsp+8]=w, [rsp+16]=h) -> eax ---- */
+FUNC(ui_hit)
+"imul eax, dword ptr [rdi + 32], 48\n   mov edi, esi\n"
+"movsxd rsi, eax\n   imul rsi, rsi, 0x51eb851f\n   sar rsi, 37\n   shr eax, 31\n   add esi, eax\n"
+"jmp " SYM(ui_reach_hit) "\n"
+END(ui_hit)
+
+/* ---- 22. ui_q(rdi=whole) -> rax ---- */
+FUNC(ui_q)
+"mov rax, rdi\n   shl rax, 30\n   ret\n"
+END(ui_q)
+
+/* ---- 23. ui_tween_set(rdi=t, rsi=value, rdx=duration, rcx=ease) ---- */
+FUNC(ui_tween_set)
+"mov rax, qword ptr [rdi + 8]\n   cmp dword ptr [rdi + 72], 0\n   cmovne rax, qword ptr [rdi + 48]\n"
+"cmp rsi, rax\n   je 1f\n   test rcx, rcx\n   jnz 0f\n"
+ADDRESS("rcx", PRIVATE(ui_w6c_ease))
+"0: mov qword ptr [rdi + 48], rsi\n   mov qword ptr [rdi + 56], rdx\n"
+"mov qword ptr [rdi + 64], rcx\n   mov dword ptr [rdi + 72], 1\n"
+"1: ret\n"
+END(ui_tween_set)
+
+/* ---- 24. ui_arc(rdi=u) -> rax ---- */
+FUNC(ui_arc)
+"jmp " SYM(ui_box_aa_arc) "\n"
+END(ui_arc)
+
+/* ---- 25. ui_span_ends(...) -> eax ---- */
+FUNC(ui_span_ends)
+"jmp " SYM(ui_box_aa_span_ends) "\n"
+END(ui_span_ends)
+
+/* ---- 26. ui_signal_width(rdi=ui) -> eax ---- */
+FUNC(ui_signal_width)
+"mov ecx, dword ptr [rdi + 32]\n"
+"lea eax, [rcx + rcx*2]\n   movsxd rdx, eax\n   imul rdx, rdx, 0x51eb851f\n   sar rdx, 37\n   shr eax, 31\n   add edx, eax\n"
+"lea eax, [rcx + rcx]\n   movsxd rcx, eax\n   imul rcx, rcx, 0x51eb851f\n   sar rcx, 37\n   shr eax, 31\n   add ecx, eax\n"
+"lea eax, [rcx + rcx*2]\n   lea eax, [rax + rdx*4]\n   ret\n"
+END(ui_signal_width)
+
+/* ---- 27. ui_level_of(edi=peak) -> rax ---- */
+FUNC(ui_level_of)
+"test edi, edi\n   jz 9f\n   mov eax, 32768\n   cmp edi, eax\n   cmova edi, eax\n"
+"bsr ecx, edi\n   mov eax, 1\n   shl eax, cl\n   sub edi, eax\n"
+"mov eax, edi\n   shl rax, 16\n   shr rax, cl\n   shl ecx, 16\n   add rax, rcx\n"
+"sub rax, 0xf0000\n   shl rax, 14\n   imul rax, rax, 100343\n"
+"mov rcx, rax\n   mov rdx, 0x431bde82d7b634db\n   imul rdx\n"
+"sar rdx, 18\n   shr rcx, 63\n   add rdx, rcx\n"
+"mov ecx, 0x40000000\n   lea rax, [rdx + rcx]\n"
+"xor edx, edx\n   test rax, rax\n   cmovs rax, rdx\n   cmp rax, rcx\n   cmovg rax, rcx\n   ret\n"
+"9: xor eax, eax\n   ret\n"
+END(ui_level_of)
+
+/* ---- 28. ui_key_is_menu(rdi=event) -> eax ---- */
+FUNC(ui_key_is_menu)
+"mov edx, dword ptr [rdi + 8]\n   xor eax, eax\n   cmp edx, 127\n   sete al\n"
+"cmp edx, 68\n   jne 1f\n   mov edx, dword ptr [rdi + 4]\n   shr edx, 1\n   and edx, 1\n   or eax, edx\n"
+"1: ret\n"
+END(ui_key_is_menu)
+
+/* ---- 29. ui_logical(rdi=ui, esi=device) -> eax ---- */
+FUNC(ui_logical)
+"imul eax, esi, 100\n   cdq\n   idiv dword ptr [rdi + 32]\n   ret\n"
+END(ui_logical)
+
+/* ---- 30. ui_panel_side(edi=edge) -> eax ---- */
+FUNC(ui_panel_side)
+"mov eax, 3\n   cmp edi, eax\n   cmova edi, eax\n   lea ecx, [rdi*4]\n"
+"mov eax, 0x4312\n   shr eax, cl\n   and eax, 15\n   ret\n"
+END(ui_panel_side)
+
+ATT);
+#endif /* X64 */
+
+/* ============================================================================
+   RISCV64 (LP64D, RV64IMAC)
+   ============================================================================ */
+#if RISCV64
+__asm__(TEXT
+
+/* ---- 1. ui_scene_rect(a0=ui, a1=x0, a2=y0, a3=x1, a4=y1, a5=tone, a6=write) ---- */
+FUNC(ui_scene_rect)
+"ld a0, 640(a0)\n   tail " SYM(ui_scene_record) "\n"
+END(ui_scene_rect)
+
+/* ---- 2. ui_scene_op3(a0=scene, a1=wide, a2=rows, a3=x0, a4=y0, a5=x1, a6=y1, a7=cover_dx,
+                        0(sp)=cover_dy, 8(sp)=colour, 16(sp)=alpha, 24(sp)=stroke) -> a0 ---- */
+FUNC(ui_scene_op3)
+"sext.w a1, a1\n   sext.w a2, a2\n   blez a1, 9f\n   blez a2, 9f\n"
+"lw t0, 0(sp)\n   lwu t1, 8(sp)\n   lwu t2, 16(sp)\n   lwu t3, 24(sp)\n"
+"addi t4, a1, 2\n   addi t5, a2, 2\n   mul t6, t4, t5\n" /* pitch=t4, bytes=t6 */
+"addi t5, t6, 15\n   andi t5, t5, -16\n"                 /* aligned=t5 */
+"lwu a1, 8(a0)\n   lwu t0, 12(a0)\n   bgeu a1, t0, 8f\n"
+"ld a1, 24(a0)\n   ld t0, 32(a0)\n"                      /* used=a1, size=t0 */
+"bgtu t6, t0, 7f\n   bltu t5, t6, 7f\n   bgtu t5, t0, 7f\n"
+"sub t0, t0, t5\n   bgtu a1, t0, 7f\n"
+"addi sp, sp, -48\n   sd ra, 40(sp)\n   sd s0, 32(sp)\n   sd s1, 24(sp)\n"
+"ld s0, 16(a0)\n   add s0, s0, a1\n"                     /* s0 = bitmap */
+"mv s1, a0\n"                                            /* s1 = scene */
+/* zero top border */
+"mv t0, s0\n   mv t6, t4\n"
+"1: beqz t6, 2f\n   sb zero, 0(t0)\n   addi t0, t0, 1\n   addi t6, t6, -1\n   j 1b\n"
+/* zero bottom border */
+"2: addi t0, a2, 1\n   mul t0, t0, t4\n   add t0, s0, t0\n   mv t6, t4\n"
+"3: beqz t6, 4f\n   sb zero, 0(t0)\n   addi t0, t0, 1\n   addi t6, t6, -1\n   j 3b\n"
+"4: lwu t0, 8(s1)\n   addi t6, t0, 1\n   sw t6, 8(s1)\n"
+"slli t0, t0, 5\n   ld t6, 0(s1)\n   add t0, t6, t0\n"   /* op */
+"lw a2, 68(s1)\n   lw t6, 72(s1)\n"                      /* ox, oy */
+"addw a3, a3, a2\n   addw a4, a4, t6\n   addw a5, a5, a2\n   addw a6, a6, t6\n"
+"slliw a2, t4, 8\n   ori a2, a2, 3\n"
+"sw a2, 0(t0)\n   sw a3, 4(t0)\n   sw a4, 8(t0)\n   sw a5, 12(t0)\n   sw a6, 16(t0)\n"
+"sw t1, 20(t0)\n"
+"li a2, 255\n   bleu t2, a2, 5f\n   mv t2, a2\n"
+"5: bleu t3, a2, 6f\n   mv t3, a2\n"
+"6: slliw t3, t3, 8\n   or t2, t2, t3\n   sw t2, 24(t0)\n"
+"lw t1, 48(sp)\n   addi t1, t1, 1\n   mul t1, t1, t4\n"
+"sext.w a7, a7\n   addi a7, a7, 1\n   add t1, t1, a7\n"
+"ld t2, 40(s1)\n   add t1, t1, t2\n   add t1, t1, a1\n   sw t1, 28(t0)\n"
+"add a1, a1, t5\n   sd a1, 24(s1)\n"
+"mv a0, s1\n   mv a1, a3\n   mv a2, a4\n   mv a3, a5\n   mv a4, a6\n"
+"call " SYM(ui_scene_touch) "\n"
+"mv a0, s0\n   ld s1, 24(sp)\n   ld s0, 32(sp)\n   ld ra, 40(sp)\n   addi sp, sp, 48\n   ret\n"
+"7: li t0, 3\n   sw t0, 48(a0)\n   li a0, 0\n   ret\n"
+"8: li t0, 2\n   sw t0, 48(a0)\n"
+"9: li a0, 0\n   ret\n"
+END(ui_scene_op3)
+
+/* ---- 3. ui_scene_text(a0=ui, a1=wide, a2=rows, a3=top, a4=pen_x, a5=first, a6=last, a7=colour,
+                         0(sp)=alpha, 8(sp)=light, 16(sp)=stroke) ---- */
+FUNC(ui_scene_text)
+"sext.w a1, a1\n   sext.w a2, a2\n   sext.w a3, a3\n   sext.w a4, a4\n"
+"sext.w a5, a5\n   sext.w a6, a6\n   bge a5, a6, 9f\n"
+"lw t0, 24(a0)\n   mv t1, a3\n   bge t1, t0, 10f\n   mv t1, t0\n"
+"10: bgez t1, 11f\n   li t1, 0\n"                        /* t1 = from */
+"11: addw t2, a3, a2\n   lw t0, 28(a0)\n   ble t2, t0, 12f\n   mv t2, t0\n"
+"12: lw t0, 20(a0)\n   ble t2, t0, 13f\n   mv t2, t0\n"  /* t2 = to */
+"13: lw t0, 100(a0)\n   lw t3, 104(a0)\n   ble t3, t0, 15f\n"
+"bge t1, t0, 14f\n   mv t1, t0\n"
+"14: ble t2, t3, 15f\n   mv t2, t3\n"
+"15: bge t1, t2, 9f\n"
+"lwu t4, 0(sp)\n   lw t5, 8(sp)\n   lwu t6, 16(sp)\n"    /* alpha, light, stroke */
+"addi sp, sp, -128\n   sd ra, 120(sp)\n   sd s0, 112(sp)\n   sd s1, 104(sp)\n"
+"sd s2, 96(sp)\n   sd s3, 88(sp)\n   sd s4, 80(sp)\n   sd s5, 72(sp)\n"
+"sd s6, 64(sp)\n   sd s7, 56(sp)\n   sd s8, 48(sp)\n   sd s9, 40(sp)\n"
+"snez t0, t6\n"                                          /* pad */
+"subw s0, a5, t0\n   bgez s0, 16f\n   li s0, 0\n"        /* s0 = c0 */
+"16: addw t3, a6, t0\n   ble t3, a1, 17f\n   mv t3, a1\n"
+"17: subw s1, t3, s0\n"                                  /* s1 = cwide */
+"subw t3, t1, a3\n   subw s2, t3, t0\n   bgez s2, 18f\n   li s2, 0\n" /* s2 = r0 */
+"18: subw s3, t2, a3\n   addw s3, s3, t0\n   ble s3, a2, 19f\n   mv s3, a2\n"
+"19: subw s3, s3, s2\n"                                  /* s3 = crows */
+"mv s4, a1\n   ld s5, 88(a0)\n"                          /* s4 = wide, s5 = scratch */
+"li s6, 255\n   beqz t5, 20f\n   li s6, 0\n"             /* s6 = xor_v */
+"20: subw t3, t3, s2\n"                                  /* cover_dy */
+"sw t3, 0(sp)\n   sw a7, 8(sp)\n   sw t4, 16(sp)\n   sw t6, 24(sp)\n"
+"ld a0, 640(a0)\n   mv a1, s1\n   mv a2, s3\n"
+"addw a3, a4, a5\n   subw a7, a5, s0\n   addw a5, a4, a6\n   mv a4, t1\n   mv a6, t2\n"
+"call " SYM(ui_scene_op3) "\n"
+"beqz a0, 8f\n"
+"addi s7, s1, 2\n   add s8, a0, s7\n   addi s8, s8, 1\n" /* s7=pitch, s8=d */
+"mul t0, s2, s4\n   add t0, t0, s0\n   slli t0, t0, 2\n   add s9, s5, t0\n" /* s9=s */
+"li s2, 0\n"                                             /* row = 0 */
+"2: bge s2, s3, 8f\n"
+"sb zero, -1(s8)\n   add t0, s8, s1\n   sb zero, 0(t0)\n"
+"mv a0, s9\n   mv a1, s8\n   mv a2, s1\n   mv a3, s6\n"
+"call " SYM(ui_text_cover_row) "\n"
+"add s8, s8, s7\n   slli t0, s4, 2\n   add s9, s9, t0\n"
+"addi s2, s2, 1\n   j 2b\n"
+"8: ld s9, 40(sp)\n   ld s8, 48(sp)\n   ld s7, 56(sp)\n   ld s6, 64(sp)\n"
+"ld s5, 72(sp)\n   ld s4, 80(sp)\n   ld s3, 88(sp)\n   ld s2, 96(sp)\n"
+"ld s1, 104(sp)\n   ld s0, 112(sp)\n   ld ra, 120(sp)\n   addi sp, sp, 128\n"
+"9: ret\n"
+END(ui_scene_text)
+
+/* ---- 4. ui_scene_copy_rect(a0=scene, a1=slots, a2=a, a3=b, a4=c, a5=bytes, a6=width, a7=rows,
+                              0(sp)=stride, 8(sp)=at) -> a0 ---- */
+FUNC(ui_scene_copy_rect)
+"ld t0, 0(sp)\n   ld t1, 8(sp)\n"
+"addi sp, sp, -112\n   sd ra, 104(sp)\n   sd s0, 96(sp)\n   sd s1, 88(sp)\n"
+"sd s2, 80(sp)\n   sd s3, 72(sp)\n   sd s4, 64(sp)\n   sd s5, 56(sp)\n"
+"sd s6, 48(sp)\n   sd s7, 40(sp)\n   sd s8, 32(sp)\n   sd s9, 24(sp)\n"
+"mv s0, a0\n   mv s1, a1\n   mv s2, a2\n   mv s3, a3\n   mv s4, a4\n"
+"mv s5, a5\n   mv s6, a6\n   mv s7, a7\n   mv s8, t0\n   mv s9, t1\n"
+"sw zero, 16(sp)\n"
+"mv a0, s1\n   lwu a1, 76(s0)\n   mv a2, s2\n   mv a3, s3\n   mv a4, s4\n"
+"addi a5, sp, 16\n   mv a6, s9\n"
+"call " SYM(ui_scene_probe) "\n"
+"beqz a0, 1f\n   sgtz a0, a0\n   j 9f\n"
+"1: beqz s7, 2f\n   mulhu t0, s6, s7\n   bnez t0, 8f\n"
+"2: mul t0, s6, s7\n"                                    /* count */
+"ld t1, 24(s0)\n   ld t2, 32(s0)\n   bgtu t1, t2, 8f\n"
+"addi t3, t1, 15\n   andi t3, t3, -16\n"                 /* start */
+"bltu t3, t1, 8f\n   bgtu t3, t2, 8f\n   sub t2, t2, t3\n   bgtu t0, t2, 8f\n"
+"ld t4, 16(s0)\n   add t4, t4, t3\n"                     /* dst */
+"li t5, 1\n   beq s7, t5, 3f\n   bne s8, s6, 5f\n"
+"3: mv a0, t4\n   mv a1, s5\n   mv a2, t0\n"
+"31: beqz a2, 7f\n   lbu t5, 0(a1)\n   sb t5, 0(a0)\n   addi a0, a0, 1\n   addi a1, a1, 1\n   addi a2, a2, -1\n   j 31b\n"
+"5: li t5, 0\n"
+"50: bgeu t5, s7, 7f\n   mv a0, t4\n   mv a1, s5\n   mv a2, s6\n"
+"51: beqz a2, 52f\n   lbu t6, 0(a1)\n   sb t6, 0(a0)\n   addi a0, a0, 1\n   addi a1, a1, 1\n   addi a2, a2, -1\n   j 51b\n"
+"52: add t4, t4, s6\n   add s5, s5, s8\n   addi t5, t5, 1\n   j 50b\n"
+"7: add t1, t3, t0\n   sd t1, 24(s0)\n"
+"ld t2, 40(s0)\n   add t2, t2, t3\n"
+"lwu t4, 16(sp)\n   slli t4, t4, 5\n   add t4, s1, t4\n"
+"lwu t5, 76(s0)\n   sd s2, 0(t4)\n   sd s3, 8(t4)\n   sw s4, 16(t4)\n   sw t5, 20(t4)\n   sd t2, 24(t4)\n"
+"sd t2, 0(s9)\n   li a0, 1\n   j 9f\n"
+"8: li a0, 0\n"
+"9: ld s9, 24(sp)\n   ld s8, 32(sp)\n   ld s7, 40(sp)\n   ld s6, 48(sp)\n"
+"ld s5, 56(sp)\n   ld s4, 64(sp)\n   ld s3, 72(sp)\n   ld s2, 80(sp)\n"
+"ld s1, 88(sp)\n   ld s0, 96(sp)\n   ld ra, 104(sp)\n   addi sp, sp, 112\n   ret\n"
+END(ui_scene_copy_rect)
+
+/* ---- 5. ui_scene_box(a0=ui, a1=box, a2=argb, a3=ring, a4=thickness, a5=clip) ---- */
+FUNC(ui_scene_box)
+"srliw t0, a2, 24\n   beqz t0, 9f\n"
+"lw t0, 24(a0)\n   bgez t0, 10f\n   li t0, 0\n"          /* from */
+"10: lw t1, 28(a0)\n   lw t2, 20(a0)\n   ble t1, t2, 11f\n   mv t1, t2\n" /* to */
+"11: lw t3, 100(a0)\n   lw t4, 104(a0)\n   ble t4, t3, 13f\n"
+"bge t0, t3, 12f\n   mv t0, t3\n"
+"12: ble t1, t4, 13f\n   mv t1, t4\n"
+"13: bge t0, t1, 9f\n"
+"lw t3, 0(a1)\n   lw t4, 4(a1)\n   lw t5, 8(a1)\n   lw t6, 12(a1)\n"
+"ble t5, t3, 9f\n   ble t6, t4, 9f\n"
+"beqz a5, 2f\n"
+"lw a6, 0(a5)\n   ble a6, t3, 14f\n   mv t3, a6\n"
+"14: lw a6, 4(a5)\n   ble a6, t4, 15f\n   mv t4, a6\n"
+"15: lw a6, 8(a5)\n   bge a6, t5, 16f\n   mv t5, a6\n"
+"16: lw a6, 12(a5)\n   bge a6, t6, 2f\n   mv t6, a6\n"
+"2: blez t5, 9f\n   lw a6, 16(a0)\n   slliw a7, a6, 8\n   bge t3, a7, 9f\n"
+"slliw a7, t0, 8\n   ble t6, a7, 9f\n   slliw a6, t1, 8\n   bge t4, a6, 9f\n"
+"ble t5, t3, 9f\n   ble t6, t4, 9f\n"
+/* cut */
+"li t3, 0\n   blez t0, 21f\n   slt t3, t4, a7\n"
+"21: li t5, 0\n   bge t1, t2, 22f\n   slt t5, a6, t6\n"
+"22: or t3, t3, t5\n"                                    /* t3 = cut */
+"snez t4, a3\n   snez t5, a5\n   add t4, t4, t5\n   add t4, t4, t3\n" /* t4 = mods */
+"ld t5, 640(a0)\n   lwu t6, 8(t5)\n   lwu a6, 12(t5)\n"
+"add a7, t6, t4\n   addi a7, a7, 1\n   bleu a7, a6, 3f\n"
+"li a6, 2\n   sw a6, 48(t5)\n   ret\n"
+"3: sw a7, 8(t5)\n   slli t6, t6, 5\n   ld a6, 0(t5)\n   add a6, a6, t6\n"
+"addi sp, sp, -48\n   sd s0, 0(sp)\n   sd s1, 8(sp)\n   sd s2, 16(sp)\n   sd s3, 24(sp)\n"
+"lw s0, 68(t5)\n   lw s1, 72(t5)\n   slliw s2, s0, 8\n   slliw s3, s1, 8\n"
+"slliw t4, t4, 8\n   ori t4, t4, 2\n   sw t4, 0(a6)\n"
+"lw t4, 0(a1)\n   addw t4, t4, s2\n   sw t4, 4(a6)\n"
+"lw t4, 4(a1)\n   addw t4, t4, s3\n   sw t4, 8(a6)\n"
+"lw t4, 8(a1)\n   addw t4, t4, s2\n   sw t4, 12(a6)\n"
+"lw t4, 12(a1)\n   addw t4, t4, s3\n   sw t4, 16(a6)\n"
+"sw a2, 20(a6)\n   lw t4, 16(a1)\n   sw t4, 24(a6)\n   lw t4, 20(a1)\n   sw t4, 28(a6)\n"
+"beqz a3, 4f\n   addi a6, a6, 32\n   li t4, 8\n   sw t4, 0(a6)\n"
+"lw t4, 0(a1)\n   addw t4, t4, a4\n   addw t4, t4, s2\n   sw t4, 4(a6)\n"
+"lw t4, 4(a1)\n   addw t4, t4, a4\n   addw t4, t4, s3\n   sw t4, 8(a6)\n"
+"lw t4, 8(a1)\n   subw t4, t4, a4\n   addw t4, t4, s2\n   sw t4, 12(a6)\n"
+"lw t4, 12(a1)\n   subw t4, t4, a4\n   addw t4, t4, s3\n   sw t4, 16(a6)\n"
+"sw zero, 20(a6)\n"
+"lw t4, 16(a1)\n   subw t4, t4, a4\n   bgtz t4, 31f\n   li t4, 0\n"
+"31: sw t4, 24(a6)\n   lw t4, 20(a1)\n   subw t4, t4, a4\n   bgtz t4, 32f\n   li t4, 0\n"
+"32: sw t4, 28(a6)\n"
+"4: beqz a5, 5f\n   addi a6, a6, 32\n   li t4, 9\n   sw t4, 0(a6)\n"
+"lw t4, 0(a5)\n   addw t4, t4, s2\n   sw t4, 4(a6)\n"
+"lw t4, 4(a5)\n   addw t4, t4, s3\n   sw t4, 8(a6)\n"
+"lw t4, 8(a5)\n   addw t4, t4, s2\n   sw t4, 12(a6)\n"
+"lw t4, 12(a5)\n   addw t4, t4, s3\n   sw t4, 16(a6)\n"
+"sw zero, 20(a6)\n   lw t4, 16(a5)\n   sw t4, 24(a6)\n   lw t4, 20(a5)\n   sw t4, 28(a6)\n"
+"5: beqz t3, 6f\n   addi a6, a6, 32\n   li t4, 9\n   sw t4, 0(a6)\n"
+"sw s2, 4(a6)\n   slliw t4, t0, 8\n   addw t4, t4, s3\n   sw t4, 8(a6)\n"
+"lw t4, 16(a0)\n   slliw t4, t4, 8\n   addw t4, t4, s2\n   sw t4, 12(a6)\n"
+"slliw t4, t1, 8\n   addw t4, t4, s3\n   sw t4, 16(a6)\n"
+"sw zero, 20(a6)\n   sw zero, 24(a6)\n   sw zero, 28(a6)\n"
+"6: lw a2, 0(a1)\n   sraiw a2, a2, 8\n   addw a2, a2, s0\n"
+"lw a3, 4(a1)\n   sraiw a3, a3, 8\n   bge a3, t0, 61f\n   mv a3, t0\n"
+"61: addw a3, a3, s1\n"
+"lw a4, 8(a1)\n   addiw a4, a4, 255\n   sraiw a4, a4, 8\n   addw a4, a4, s0\n"
+"lw a5, 12(a1)\n   addiw a5, a5, 255\n   sraiw a5, a5, 8\n   ble a5, t1, 62f\n   mv a5, t1\n"
+"62: addw a5, a5, s1\n"
+"mv a0, t5\n   mv a1, a2\n   mv a2, a3\n   mv a3, a4\n   mv a4, a5\n"
+"ld s3, 24(sp)\n   ld s2, 16(sp)\n   ld s1, 8(sp)\n   ld s0, 0(sp)\n   addi sp, sp, 48\n"
+"tail " SYM(ui_scene_touch) "\n"
+"9: ret\n"
+END(ui_scene_box)
+
+/* ---- 6. ui_scene_begin(a0=ui, a1=list) -> a0 ---- */
+/* ui_scene_begin: provided by wave6b */
+
+/* ---- 7. ui_scene_pixels(a0=scene, a1=x, a2=y, a3=argb, a4=n, a5=reach) -> a0 ---- */
+FUNC(ui_scene_pixels)
+"sext.w a4, a4\n   blez a4, 9f\n   li t0, 256\n   bgt a4, t0, 8f\n"
+"lwu t0, 8(a0)\n   lwu t1, 12(a0)\n   bltu t0, t1, 1f\n"
+"li t0, 2\n   sw t0, 48(a0)\n   li a0, 0\n   ret\n"
+"1: addi sp, sp, -80\n   sd ra, 72(sp)\n   sd s0, 64(sp)\n   sd s1, 56(sp)\n"
+"sd s2, 48(sp)\n   sd s3, 40(sp)\n   sd s4, 32(sp)\n   sd s5, 24(sp)\n"
+"mv s0, a0\n   mv s1, a1\n   mv s2, a2\n   mv s3, a3\n   mv s4, a4\n   mv s5, a5\n"
+"li t0, 256\n   sd t0, 0(sp)\n   addi t1, sp, 16\n   sd t1, 8(sp)\n"
+"addi a1, s0, 80\n   lla a2, " PRIVATE(ui_w6c_ident) "\n"
+"li a3, 256\n   li a4, 1\n   mv a5, a2\n   li a6, 256\n   li a7, 1\n"
+"call " SYM(ui_scene_copy_rect) "\n"
+"beqz a0, 7f\n"
+"ld t0, 24(s0)\n   ld t1, 32(s0)\n   addi t2, t0, 15\n   andi t2, t2, -16\n"
+"slli t3, s4, 2\n   bltu t2, t0, 7f\n   bgtu t2, t1, 7f\n"
+"sub t1, t1, t2\n   bgtu t3, t1, 7f\n"
+"ld t4, 16(s0)\n   add t4, t4, t2\n   mv t5, s3\n   mv t6, s4\n"
+"2: beqz t6, 3f\n   lw a0, 0(t5)\n   sw a0, 0(t4)\n   addi t4, t4, 4\n   addi t5, t5, 4\n   addi t6, t6, -1\n   j 2b\n"
+"3: add t0, t2, t3\n   sd t0, 24(s0)\n"
+"addi t0, t2, 1024\n   ld t1, 0(s5)\n   bleu t0, t1, 4f\n   sd t0, 0(s5)\n"
+"4: lwu t0, 8(s0)\n   addi t1, t0, 1\n   sw t1, 8(s0)\n"
+"slli t0, t0, 5\n   ld t1, 0(s0)\n   add t0, t1, t0\n"
+"lw a1, 68(s0)\n   addw a1, a1, s1\n   lw a2, 72(s0)\n   addw a2, a2, s2\n"
+"addw a3, a1, s4\n   addiw a4, a2, 1\n"
+"li t1, 0x1000a\n   sw t1, 0(t0)\n   sw a1, 4(t0)\n   sw a2, 8(t0)\n   sw a3, 12(t0)\n   sw a4, 16(t0)\n"
+"ld t1, 40(s0)\n   add t1, t1, t2\n   sw t1, 20(t0)\n   sw zero, 24(t0)\n"
+"ld t1, 16(sp)\n   sw t1, 28(t0)\n"
+"mv a0, s0\n   call " SYM(ui_scene_touch) "\n   li a0, 1\n   j 6f\n"
+"7: li t0, 3\n   sw t0, 48(s0)\n   li a0, 0\n"
+"6: ld s5, 24(sp)\n   ld s4, 32(sp)\n   ld s3, 40(sp)\n   ld s2, 48(sp)\n"
+"ld s1, 56(sp)\n   ld s0, 64(sp)\n   ld ra, 72(sp)\n   addi sp, sp, 80\n   ret\n"
+"8: li a0, 0\n   ret\n"
+"9: li a0, 1\n   ret\n"
+END(ui_scene_pixels)
+
+/* ---- 8. ui_scene_reach(a0=scene, a1=reach) -> a0 ---- */
+FUNC(ui_scene_reach)
+"ld t0, 24(a0)\n   bleu a1, t0, 9f\n   ld t1, 32(a0)\n   bgtu a1, t1, 8f\n"
+"ld t2, 16(a0)\n   add t2, t2, t0\n   sub t3, a1, t0\n"
+"1: beqz t3, 2f\n   sb zero, 0(t2)\n   addi t2, t2, 1\n   addi t3, t3, -1\n   j 1b\n"
+"2: sd a1, 24(a0)\n"
+"9: li a0, 1\n   ret\n"
+"8: li t0, 3\n   sw t0, 48(a0)\n   li a0, 0\n   ret\n"
+END(ui_scene_reach)
+
+/* ---- 9. ui_colour_part(a0=ui, a1=k, a2=x, a3=y, a4=touch) -> a0 ---- */
+FUNC(ui_colour_part)
+"lw t0, 32(a0)\n   sext.w a2, a2\n   sext.w a3, a3\n"
+"li t1, 3348\n   add a1, a1, t1\n"                       /* a1 = &k->disc_x */
+"lw t2, 8(a1)\n   blez t2, 1f\n"                         /* side */
+"li t3, 2\n   beqz a4, 10f\n   li t3, 8\n"
+"10: mulw t3, t3, t0\n   addiw t3, t3, 50\n   li t4, 100\n   divw t3, t3, t4\n" /* slop */
+"lw t4, 0(a1)\n   sub t4, a2, t4\n   slli t4, t4, 1\n   addi t4, t4, 1\n   sub t4, t4, t2\n   mul t4, t4, t4\n"
+"lw t5, 4(a1)\n   sub t5, a3, t5\n   slli t5, t5, 1\n   addi t5, t5, 1\n   sub t5, t5, t2\n   mul t5, t5, t5\n"
+"add t4, t4, t5\n   slli t3, t3, 1\n   add t3, t2, t3\n   mul t3, t3, t3\n"
+"bgt t4, t3, 1f\n   li a0, 1\n   ret\n"
+"1: li t6, 100\n"
+"slliw t1, t0, 2\n   addiw t1, t1, 50\n   divw t1, t1, t6\n" /* p4 */
+"slliw t2, t0, 3\n   addiw t2, t2, 50\n   divw t2, t2, t6\n" /* p8 */
+"li t3, 48\n   mulw t3, t0, t3\n   divw t3, t3, t6\n"        /* reach */
+"lw t4, 12(a1)\n   lw t5, 16(a1)\n   subw t5, t5, t1\n"
+"lw t6, 20(a1)\n   lw a5, 24(a1)\n   addw a5, a5, t2\n"
+"beqz a4, 3f\n"
+"bge t6, t3, 2f\n   subw t1, t3, t6\n   srliw t1, t1, 1\n   subw t4, t4, t1\n   mv t6, t3\n"
+"2: bge a5, t3, 3f\n   subw t1, t3, a5\n   srliw t1, t1, 1\n   subw t5, t5, t1\n   mv a5, t3\n"
+"3: addw t6, t4, t6\n   addw a5, t5, a5\n"
+"blt a2, t4, 4f\n   bge a2, t6, 4f\n   blt a3, t5, 4f\n   bge a3, a5, 4f\n   li a0, 2\n   ret\n"
+"4: lw t4, 28(a1)\n   lw t5, 32(a1)\n   lw t6, 36(a1)\n   addw t6, t4, t6\n   lw a5, 40(a1)\n   addw a5, t5, a5\n"
+"blt a2, t4, 5f\n   bge a2, t6, 5f\n   blt a3, t5, 5f\n   bge a3, a5, 5f\n   li a0, 3\n   ret\n"
+"5: li a0, 0\n   ret\n"
+END(ui_colour_part)
+
+/* ---- 10. ui_lines_height(a0=ui, a1=count) -> a0 ---- */
+FUNC(ui_lines_height)
+"lw t0, 32(a0)\n   li t1, 100\n   li t2, 20\n   mulw t2, t0, t2\n   divw t2, t2, t1\n"
+"li t3, 10\n   mulw t3, t0, t3\n   divw t3, t3, t1\n"
+"mulw t2, a1, t2\n   slliw t3, t3, 1\n   addw a0, t2, t3\n   ret\n"
+END(ui_lines_height)
+
+/* ---- 11. ui_lines_set(a0=l, a1=text, a2=length, a3=at, a4=size, a5=max) ---- */
+FUNC(ui_lines_set)
+"sd a1, 0(a0)\n   sd a2, 8(a0)\n   sd a3, 16(a0)\n   sd a4, 24(a0)\n   sw a5, 32(a0)\n   sw zero, 52(a0)\n   ret\n"
+END(ui_lines_set)
+
+/* ---- 12. ui_tokens_split(a0=s, a1=n, a2=sep, a3=k) -> a0 ---- */
+FUNC(ui_tokens_split)
+"addi sp, sp, -1568\n   sd ra, 1560(sp)\n   sd s0, 1552(sp)\n"
+"mv s0, a3\n   mv a3, sp\n   li a4, 64\n"
+"call " SYM(ui_tokens_split_scan) "\n"
+"blez a0, 2f\n"
+"mv t0, sp\n   li t4, 11560\n   add t1, s0, t4\n   li t4, 12072\n   add t2, s0, t4\n"
+"li t4, 12584\n   add t3, s0, t4\n   mv t5, a0\n"
+"1: ld t4, 0(t0)\n   sd t4, 0(t1)\n   ld t4, 8(t0)\n   sd t4, 0(t2)\n   ld t4, 16(t0)\n   sd t4, 0(t3)\n"
+"addi t0, t0, 24\n   addi t1, t1, 8\n   addi t2, t2, 8\n   addi t3, t3, 8\n   addi t5, t5, -1\n   bnez t5, 1b\n"
+"2: ld s0, 1552(sp)\n   ld ra, 1560(sp)\n   addi sp, sp, 1568\n   ret\n"
+END(ui_tokens_split)
+
+/* ---- 13. ui_tokens_chip_at(a0=k, a1=x, a2=y) -> a0 ---- */
+FUNC(ui_tokens_chip_at)
+"sext.w a1, a1\n   sext.w a2, a2\n"
+"li t0, 11548\n   add t1, a0, t0\n   lw t2, 0(t1)\n   lw t3, 8(t1)\n"
+"blt a2, t2, 9f\n   bge a2, t3, 9f\n"
+"li t0, 3316\n   add t1, a0, t0\n   lw t2, 0(t1)\n   blez t2, 9f\n"
+"li t0, 13096\n   add t3, a0, t0\n   li t0, 13352\n   add t4, a0, t0\n   li a0, 0\n"
+"1: lw t5, 0(t3)\n   lw t6, 0(t4)\n   bltz t5, 2f\n   blt a1, t5, 2f\n   blt a1, t6, 8f\n"
+"2: addi t3, t3, 4\n   addi t4, t4, 4\n   addiw a0, a0, 1\n   blt a0, t2, 1b\n"
+"9: li a0, -1\n"
+"8: ret\n"
+END(ui_tokens_chip_at)
+
+/* ---- 14. ui_desktop_value(a0=into, a1=room, a2=from, a3=size, a4=list) ---- */
+FUNC(ui_desktop_value)
+"li t0, 0\n   li t1, 0\n"                                /* t0=made, t1=at */
+"1: bgeu t1, a3, 5f\n   addi t2, t0, 1\n   bgeu t2, a1, 5f\n"
+"add t3, a2, t1\n   lbu t4, 0(t3)\n   li t5, '\\\\'\n   bne t4, t5, 4f\n"
+"addi t2, t1, 1\n   bgeu t2, a3, 4f\n   mv t1, t2\n   add t3, a2, t1\n   lbu t6, 0(t3)\n"
+"li t5, 's'\n   bne t6, t5, 10f\n   li t4, ' '\n   j 4f\n"
+"10: li t5, 'n'\n   bne t6, t5, 11f\n   li t4, 10\n   j 4f\n"
+"11: li t5, 't'\n   bne t6, t5, 12f\n   li t4, 9\n   j 4f\n"
+"12: li t5, 'r'\n   bne t6, t5, 13f\n   li t4, 13\n   j 4f\n"
+"13: li t5, '\\\\'\n   beq t6, t5, 4f\n"
+"mv t4, t6\n   li t5, ';'\n   bne t6, t5, 14f\n   beqz a4, 4f\n"
+"14: addi t2, t0, 2\n   bgeu t2, a1, 5f\n"
+"add t3, a0, t0\n   li t5, '\\\\'\n   sb t5, 0(t3)\n   addi t0, t0, 1\n"
+"4: add t3, a0, t0\n   sb t4, 0(t3)\n   addi t0, t0, 1\n   addi t1, t1, 1\n   j 1b\n"
+"5: addi t2, t0, 1\n   bltu t2, a1, 8f\n   mv t1, t0\n"
+"6: beqz t1, 7f\n   addi t2, t1, -1\n   add t3, a0, t2\n   lbu t4, 0(t3)\n"
+"andi t5, t4, 0xc0\n   li t6, 0x80\n   bne t5, t6, 7f\n   mv t1, t2\n   j 6b\n"
+"7: beqz t1, 8f\n   addi t2, t1, -1\n   add t3, a0, t2\n   lbu t4, 0(t3)\n"
+"li t5, 0xc0\n   bltu t4, t5, 8f\n"
+"li t6, 2\n   li t5, 0xe0\n   bltu t4, t5, 71f\n   li t6, 3\n"
+"li t5, 0xf0\n   bltu t4, t5, 71f\n   li t6, 4\n"
+"71: sub t5, t0, t2\n   bgeu t5, t6, 8f\n   mv t0, t2\n"
+"8: add t3, a0, t0\n   sb zero, 0(t3)\n   ret\n"
+END(ui_desktop_value)
+
+/* ---- 15. ui_desktop_lists(a0=value, a1=size, a2=word) -> a0 ---- */
+FUNC(ui_desktop_lists)
+"li t0, 0\n"
+"1: add t1, a2, t0\n   lbu t2, 0(t1)\n   beqz t2, 2f\n   addi t0, t0, 1\n   j 1b\n"
+"2: li t1, 0\n"
+"3: bgeu t1, a1, 9f\n   mv t2, t1\n"
+"4: bgeu t2, a1, 5f\n   add t3, a0, t2\n   lbu t4, 0(t3)\n   li t5, ';'\n   beq t4, t5, 5f\n"
+"li t5, '\\\\'\n   bne t4, t5, 41f\n   addi t6, t2, 1\n   bgeu t6, a1, 41f\n   addi t2, t2, 2\n   j 4b\n"
+"41: addi t2, t2, 1\n   j 4b\n"
+"5: sub t3, t2, t1\n   bne t3, t0, 7f\n   li t3, 0\n"
+"6: bgeu t3, t0, 8f\n   add t4, a0, t1\n   add t4, t4, t3\n   lbu t5, 0(t4)\n"
+"add t4, a2, t3\n   lbu t6, 0(t4)\n   bne t5, t6, 7f\n   addi t3, t3, 1\n   j 6b\n"
+"7: addi t1, t2, 1\n   j 3b\n"
+"8: li a0, 1\n   ret\n"
+"9: li a0, 0\n   ret\n"
+END(ui_desktop_lists)
+
+/* ---- 16. ui_desktop_true(a0=value, a1=size) -> a0 ---- */
+FUNC(ui_desktop_true)
+"li t0, 4\n   bne a1, t0, 1f\n"
+"lbu t0, 0(a0)\n   lbu t1, 1(a0)\n   lbu t2, 2(a0)\n   lbu t3, 3(a0)\n"
+"xori t0, t0, 't'\n   xori t1, t1, 'r'\n   xori t2, t2, 'u'\n   xori t3, t3, 'e'\n"
+"or t0, t0, t1\n   or t2, t2, t3\n   or t0, t0, t2\n   seqz a0, t0\n   ret\n"
+"1: li t0, 1\n   bne a1, t0, 2f\n   lbu t0, 0(a0)\n   addi t0, t0, -'1'\n   seqz a0, t0\n   ret\n"
+"2: li a0, 0\n   ret\n"
+END(ui_desktop_true)
+
+/* ---- 17. ui_desktop_parse(a0=text, a1=size, a2=code, a3=out) -> a0 ---- */
+FUNC(ui_desktop_parse)
+"addi sp, sp, -112\n   sd ra, 104(sp)\n   sd s0, 96(sp)\n   sd s1, 88(sp)\n"
+"sd s2, 80(sp)\n   sd s3, 72(sp)\n   sd s4, 64(sp)\n   sd s5, 56(sp)\n"
+"sd s6, 48(sp)\n   sd s7, 40(sp)\n   sd s8, 32(sp)\n   sd s9, 24(sp)\n"
+"mv s0, a0\n   mv s1, a1\n   mv s2, a3\n"
+"mv t0, s2\n   li t1, 1104\n"
+"1: sd zero, 0(t0)\n   sd zero, 8(t0)\n   addi t0, t0, 16\n   addi t1, t1, -16\n   bnez t1, 1b\n"
+"li t0, 1\n   sw t0, 1072(s2)\n"
+"sw zero, 8(sp)\n   li s3, 0\n   li t0, 0\n"
+"2: li t1, 3\n   bge t0, t1, 3f\n   slli t2, t0, 3\n   srlw t2, a2, t2\n   andi t2, t2, 255\n   beqz t2, 3f\n"
+"addi t3, sp, 8\n   add t3, t3, s3\n   sb t2, 0(t3)\n   addi s3, s3, 1\n   addi t0, t0, 1\n   j 2b\n"
+"3: li s4, 0\n   li s5, 0\n   li s6, 0\n"                /* s4=in, s5=seen, s6=at */
+"10: bgeu s6, s1, 90f\n   mv t0, s6\n   mv t1, s6\n"
+"11: bgeu t1, s1, 12f\n   add t2, s0, t1\n   lbu t3, 0(t2)\n   li t4, 10\n   beq t3, t4, 12f\n   addi t1, t1, 1\n   j 11b\n"
+"12: addi s6, t1, 1\n   bleu t1, t0, 13f\n   add t2, s0, t1\n   lbu t3, -1(t2)\n   li t4, 13\n   bne t3, t4, 13f\n   addi t1, t1, -1\n"
+"13: bgeu t0, t1, 10b\n   add t2, s0, t0\n   lbu t3, 0(t2)\n"
+"li t4, ' '\n   beq t3, t4, 131f\n   li t4, 9\n   bne t3, t4, 14f\n"
+"131: addi t0, t0, 1\n   j 13b\n"
+"14: li t4, '#'\n   beq t3, t4, 10b\n   li t4, '['\n   bne t3, t4, 20f\n"
+"sub t2, t1, t0\n   li t4, 15\n   bltu t2, t4, 15f\n"
+"lla t5, " PRIVATE(ui_w6c_s_de) "\n   li t6, 0\n"
+"141: add a0, s0, t0\n   add a0, a0, t6\n   lbu a1, 0(a0)\n   add a2, t5, t6\n   lbu a3, 0(a2)\n"
+"bne a1, a3, 15f\n   addi t6, t6, 1\n   bltu t6, t4, 141b\n"
+"seqz s4, s5\n   li s5, 1\n   j 10b\n"
+"15: beqz s5, 91f\n   li s4, 0\n   li s5, 1\n   j 10b\n"
+"20: beqz s4, 10b\n   mv t2, t0\n"                       /* key=t0, key_end=t2 */
+"21: bgeu t2, t1, 22f\n   add t3, s0, t2\n   lbu t4, 0(t3)\n"
+"li t5, '='\n   beq t4, t5, 22f\n   li t5, '['\n   beq t4, t5, 22f\n"
+"li t5, ' '\n   beq t4, t5, 22f\n   li t5, 9\n   beq t4, t5, 22f\n   addi t2, t2, 1\n   j 21b\n"
+"22: mv t3, t2\n   li t4, 0\n   li t5, 0\n"              /* value=t3, locale=t4, locale_end=t5 */
+"bgeu t3, t1, 24f\n   add a0, s0, t3\n   lbu a1, 0(a0)\n   li a2, '['\n   bne a1, a2, 24f\n"
+"addi t3, t3, 1\n   mv t4, t3\n"
+"23: bgeu t3, t1, 231f\n   add a0, s0, t3\n   lbu a1, 0(a0)\n   li a2, ']'\n   beq a1, a2, 231f\n   addi t3, t3, 1\n   j 23b\n"
+"231: mv t5, t3\n   bgeu t3, t1, 24f\n   addi t3, t3, 1\n"
+"24: bgeu t3, t1, 10b\n   add a0, s0, t3\n   lbu a1, 0(a0)\n"
+"li a2, ' '\n   beq a1, a2, 241f\n   li a2, 9\n   bne a1, a2, 25f\n"
+"241: addi t3, t3, 1\n   j 24b\n"
+"25: li a2, '='\n   bne a1, a2, 10b\n   addi t3, t3, 1\n"
+"26: bgeu t3, t1, 27f\n   add a0, s0, t3\n   lbu a1, 0(a0)\n"
+"li a2, ' '\n   beq a1, a2, 261f\n   li a2, 9\n   bne a1, a2, 27f\n"
+"261: addi t3, t3, 1\n   j 26b\n"
+"27: snez s7, t4\n   beqz s7, 29f\n"                     /* s7 = tongued */
+"beqz s3, 10b\n   sub t6, t5, t4\n   bne t6, s3, 10b\n   li t6, 0\n"
+"28: bgeu t6, s3, 29f\n   add a0, s0, t4\n   add a0, a0, t6\n   lbu a1, 0(a0)\n"
+"addi a2, sp, 8\n   add a2, a2, t6\n   lbu a3, 0(a2)\n   bne a1, a3, 10b\n   addi t6, t6, 1\n   j 28b\n"
+"29: sub s8, t2, t0\n   add t0, s0, t0\n   add s9, s0, t3\n   sub t1, t1, t3\n"
+/* t0=key_ptr, s8=key_len, s9=v, t1=said, s7=tongued */
+"li t4, 4\n   bne s8, t4, 31f\n"
+"lbu a0, 0(t0)\n   lbu a1, 1(t0)\n   lbu a2, 2(t0)\n   lbu a3, 3(t0)\n"
+"slli a1, a1, 8\n   or a0, a0, a1\n   slli a2, a2, 16\n   or a0, a0, a2\n   slli a3, a3, 24\n   or a0, a0, a3\n"
+"li t5, 0x656d614e\n   bne a0, t5, 30f\n"                /* "Name" */
+"lw t5, 1076(s2)\n   bnez s7, 291f\n   bnez t5, 10b\n"
+"291: or t5, t5, s7\n   sw t5, 1076(s2)\n"
+"mv a0, s2\n   li a1, 64\n   mv a2, s9\n   mv a3, t1\n   li a4, 0\n   call " SYM(ui_desktop_value) "\n   j 10b\n"
+"30: bnez s7, 10b\n"
+"li t5, 0x65707954\n   bne a0, t5, 301f\n"               /* "Type" */
+"li t4, 0\n   li t5, 11\n   bne t1, t5, 300f\n"
+"lla t6, " PRIVATE(ui_w6c_s_app) "\n   li a1, 0\n"
+"309: add a2, s9, a1\n   lbu a3, 0(a2)\n   add a2, t6, a1\n   lbu a4, 0(a2)\n   bne a3, a4, 300f\n"
+"addi a1, a1, 1\n   bltu a1, t5, 309b\n   li t4, 1\n"
+"300: sw t4, 1056(s2)\n   j 10b\n"
+"301: li t5, 0x63657845\n   bne a0, t5, 302f\n"          /* "Exec" */
+"addi a0, s2, 128\n   li a1, 512\n   mv a2, s9\n   mv a3, t1\n   li a4, 0\n   call " SYM(ui_desktop_value) "\n   j 10b\n"
+"302: li t5, 0x6e6f6349\n   bne a0, t5, 10b\n"           /* "Icon" */
+"addi a0, s2, 640\n   li a1, 160\n   mv a2, s9\n   mv a3, t1\n   li a4, 0\n   call " SYM(ui_desktop_value) "\n   j 10b\n"
+"31: li t4, 11\n   bne s8, t4, 32f\n"
+"lla t5, " PRIVATE(ui_w6c_s_gn) "\n   li t6, 0\n"
+"311: add a0, t0, t6\n   lbu a1, 0(a0)\n   add a0, t5, t6\n   lbu a2, 0(a0)\n   bne a1, a2, 10b\n"
+"addi t6, t6, 1\n   bltu t6, t4, 311b\n"
+"lw t5, 1080(s2)\n   bnez s7, 312f\n   bnez t5, 10b\n"
+"312: or t5, t5, s7\n   sw t5, 1080(s2)\n"
+"addi a0, s2, 64\n   li a1, 64\n   mv a2, s9\n   mv a3, t1\n   li a4, 0\n   call " SYM(ui_desktop_value) "\n   j 10b\n"
+"32: li t4, 8\n   bne s8, t4, 33f\n"
+"lla t5, " PRIVATE(ui_w6c_s_kw) "\n   li t6, 0\n"
+"320: add a0, t0, t6\n   lbu a1, 0(a0)\n   add a0, t5, t6\n   lbu a2, 0(a0)\n   bne a1, a2, 321f\n"
+"addi t6, t6, 1\n   bltu t6, t4, 320b\n"
+"lw t5, 1084(s2)\n   bnez s7, 3201f\n   bnez t5, 10b\n"
+"3201: or t5, t5, s7\n   sw t5, 1084(s2)\n"
+"addi a0, s2, 864\n   li a1, 192\n   mv a2, s9\n   mv a3, t1\n   li a4, 1\n   call " SYM(ui_desktop_value) "\n   j 10b\n"
+"321: bnez s7, 10b\n   lla t5, " PRIVATE(ui_w6c_s_term) "\n   li t6, 0\n"
+"3211: add a0, t0, t6\n   lbu a1, 0(a0)\n   add a0, t5, t6\n   lbu a2, 0(a0)\n   bne a1, a2, 322f\n"
+"addi t6, t6, 1\n   bltu t6, t4, 3211b\n"
+"mv a0, s9\n   mv a1, t1\n   call " SYM(ui_desktop_true) "\n   sw a0, 1060(s2)\n   j 10b\n"
+"322: lla t5, " PRIVATE(ui_w6c_s_mime) "\n   li t6, 0\n"
+"3221: add a0, t0, t6\n   lbu a1, 0(a0)\n   add a0, t5, t6\n   lbu a2, 0(a0)\n   bne a1, a2, 10b\n"
+"addi t6, t6, 1\n   bltu t6, t4, 3221b\n"
+"sd s9, 1088(s2)\n   sd t1, 1096(s2)\n   j 10b\n"
+"33: bnez s7, 10b\n   li t4, 14\n   bne s8, t4, 34f\n"
+"lla t5, " PRIVATE(ui_w6c_s_swm) "\n   li t6, 0\n"
+"331: add a0, t0, t6\n   lbu a1, 0(a0)\n   add a0, t5, t6\n   lbu a2, 0(a0)\n   bne a1, a2, 10b\n"
+"addi t6, t6, 1\n   bltu t6, t4, 331b\n"
+"addi a0, s2, 800\n   li a1, 64\n   mv a2, s9\n   mv a3, t1\n   li a4, 0\n   call " SYM(ui_desktop_value) "\n   j 10b\n"
+"34: li t4, 6\n   bne s8, t4, 35f\n"
+"lla t5, " PRIVATE(ui_w6c_s_hid) "\n   li t6, 0\n"
+"341: add a0, t0, t6\n   lbu a1, 0(a0)\n   add a0, t5, t6\n   lbu a2, 0(a0)\n   bne a1, a2, 10b\n"
+"addi t6, t6, 1\n   bltu t6, t4, 341b\n"
+"mv a0, s9\n   mv a1, t1\n   call " SYM(ui_desktop_true) "\n   sw a0, 1064(s2)\n   j 10b\n"
+"35: li t4, 9\n   bne s8, t4, 36f\n"
+"lla t5, " PRIVATE(ui_w6c_s_nod) "\n   li t6, 0\n"
+"351: add a0, t0, t6\n   lbu a1, 0(a0)\n   add a0, t5, t6\n   lbu a2, 0(a0)\n   bne a1, a2, 352f\n"
+"addi t6, t6, 1\n   bltu t6, t4, 351b\n"
+"mv a0, s9\n   mv a1, t1\n   call " SYM(ui_desktop_true) "\n   sw a0, 1068(s2)\n   j 10b\n"
+"352: lla t5, " PRIVATE(ui_w6c_s_nsi) "\n   li t6, 0\n"
+"353: add a0, t0, t6\n   lbu a1, 0(a0)\n   add a0, t5, t6\n   lbu a2, 0(a0)\n   bne a1, a2, 10b\n"
+"addi t6, t6, 1\n   bltu t6, t4, 353b\n"
+"mv a0, s9\n   mv a1, t1\n   lla a2, " PRIVATE(ui_w6c_s_mw) "\n   call " SYM(ui_desktop_lists) "\n"
+"seqz a0, a0\n   lw t5, 1072(s2)\n   and t5, t5, a0\n   sw t5, 1072(s2)\n   j 10b\n"
+"36: li t4, 10\n   bne s8, t4, 10b\n"
+"lla t5, " PRIVATE(ui_w6c_s_osi) "\n   li t6, 0\n"
+"361: add a0, t0, t6\n   lbu a1, 0(a0)\n   add a0, t5, t6\n   lbu a2, 0(a0)\n   bne a1, a2, 10b\n"
+"addi t6, t6, 1\n   bltu t6, t4, 361b\n"
+"mv a0, s9\n   mv a1, t1\n   lla a2, " PRIVATE(ui_w6c_s_mw) "\n   call " SYM(ui_desktop_lists) "\n"
+"lw t5, 1072(s2)\n   and t5, t5, a0\n   sw t5, 1072(s2)\n   j 10b\n"
+"90: mv a0, s5\n   j 92f\n"
+"91: li a0, 0\n"
+"92: ld s9, 24(sp)\n   ld s8, 32(sp)\n   ld s7, 40(sp)\n   ld s6, 48(sp)\n"
+"ld s5, 56(sp)\n   ld s4, 64(sp)\n   ld s3, 72(sp)\n   ld s2, 80(sp)\n"
+"ld s1, 88(sp)\n   ld s0, 96(sp)\n   ld ra, 104(sp)\n   addi sp, sp, 112\n   ret\n"
+END(ui_desktop_parse)
+
+/* ---- 18. ui_desktop_exec(a0=exec, a1=words, a2=count) -> a0 ---- */
+FUNC(ui_desktop_exec)
+"addi sp, sp, -160\n   sext.w a2, a2\n   li t0, 0\n   li t1, 0\n" /* t0=made, t1=at */
+"1: add t2, a0, t1\n   lbu t3, 0(t2)\n   beqz t3, 9f\n"
+"11: li t4, ' '\n   beq t3, t4, 12f\n   li t4, 9\n   bne t3, t4, 13f\n"
+"12: addi t1, t1, 1\n   add t2, a0, t1\n   lbu t3, 0(t2)\n   j 11b\n"
+"13: beqz t3, 9f\n   li t4, 0\n   li t5, 0\n   li t6, 0\n"       /* t4=used, t5=any, t6=coded */
+"2: add t2, a0, t1\n   lbu t3, 0(t2)\n   beqz t3, 6f\n"
+"li a3, ' '\n   beq t3, a3, 6f\n   li a3, 9\n   beq t3, a3, 6f\n"
+"li a3, '\"'\n   bne t3, a3, 3f\n   addi t1, t1, 1\n"
+"21: add t2, a0, t1\n   lbu t3, 0(t2)\n   beqz t3, 8f\n   li a3, '\"'\n   beq t3, a3, 23f\n"
+"li a3, '\\\\'\n   bne t3, a3, 22f\n   lbu a4, 1(t2)\n"
+"li a3, '\"'\n   beq a4, a3, 211f\n   li a3, '`'\n   beq a4, a3, 211f\n"
+"li a3, '$'\n   beq a4, a3, 211f\n   li a3, '\\\\'\n   bne a4, a3, 22f\n"
+"211: mv t3, a4\n   addi t1, t1, 1\n"
+"22: li a3, 159\n   bgeu t4, a3, 221f\n   add a3, sp, t4\n   sb t3, 0(a3)\n   addi t4, t4, 1\n"
+"221: addi t1, t1, 1\n   j 21b\n"
+"23: addi t1, t1, 1\n   li t5, 1\n   j 2b\n"
+"3: li a3, '%'\n   bne t3, a3, 4f\n   lbu a4, 1(t2)\n   addi t1, t1, 2\n"
+"beq a4, a3, 30f\n   beqz a4, 8f\n   ori a5, a4, 0x20\n"
+"li a3, 'f'\n   beq a5, a3, 32f\n   li a3, 'u'\n   beq a5, a3, 32f\n"
+"li a3, 'd'\n   beq a5, a3, 32f\n   li a3, 'n'\n   beq a5, a3, 32f\n"
+"li a3, 'v'\n   beq a4, a3, 32f\n   li a3, 'm'\n   beq a4, a3, 32f\n"
+"li a3, 'i'\n   beq a4, a3, 32f\n   li a3, 'c'\n   beq a4, a3, 32f\n"
+"li a3, 'k'\n   bne a4, a3, 8f\n"
+"32: li t6, 1\n   j 2b\n"
+"30: li a3, 159\n   bgeu t4, a3, 301f\n   add a3, sp, t4\n   sb a4, 0(a3)\n   addi t4, t4, 1\n"
+"301: li t5, 1\n   j 2b\n"
+"4: li a3, 159\n   bgeu t4, a3, 41f\n   add a3, sp, t4\n   sb t3, 0(a3)\n   addi t4, t4, 1\n"
+"41: li t5, 1\n   addi t1, t1, 1\n   j 2b\n"
+"6: beqz t5, 1b\n   beqz t6, 61f\n   beqz t4, 1b\n"
+"61: add a3, sp, t4\n   sb zero, 0(a3)\n   bge t0, a2, 63f\n"
+"li a3, 160\n   mul a3, t0, a3\n   add a3, a1, a3\n   li a4, 0\n"
+"62: add a5, sp, a4\n   lbu a6, 0(a5)\n   add a5, a3, a4\n   sb a6, 0(a5)\n"
+"addi a4, a4, 1\n   bleu a4, t4, 62b\n"
+"63: addiw t0, t0, 1\n   j 1b\n"
+"8: addi sp, sp, 160\n   li a0, -1\n   ret\n"
+"9: addi sp, sp, 160\n   mv a0, t0\n   ble a0, a2, 91f\n   mv a0, a2\n"
+"91: ret\n"
+END(ui_desktop_exec)
+
+/* ---- 19. ui_wifi_parse(a0=text, a1=length, a2=nets, a3=most, a4=on, a5=note, a6=note_room) -> a0 ---- */
+FUNC(ui_wifi_parse)
+"beqz a4, 1f\n   li t0, 1\n   sw t0, 0(a4)\n"
+"1: beqz a5, 2f\n   beqz a6, 2f\n   sb zero, 0(a5)\n"
+"2: beqz a0, 99f\n   beqz a1, 99f\n   beqz a2, 99f\n   sext.w a3, a3\n   blez a3, 99f\n"
+"addi sp, sp, -144\n   sd ra, 136(sp)\n   sd s0, 128(sp)\n   sd s1, 120(sp)\n"
+"sd s2, 112(sp)\n   sd s3, 104(sp)\n   sd s4, 96(sp)\n   sd s5, 88(sp)\n"
+"sd s6, 80(sp)\n   sd s7, 72(sp)\n   sd s8, 64(sp)\n   sd s9, 56(sp)\n"
+"sd s10, 48(sp)\n   sd s11, 40(sp)\n"
+"mv s0, a0\n   add s1, a0, a1\n   mv s2, a2\n   mv s3, a3\n"
+"mv s4, a4\n   mv s5, a5\n   mv s6, a6\n   li s7, 0\n   li s8, 0\n" /* s7=count, s8=pass */
+"10: mv s9, s0\n"                                        /* at = text */
+"11: bgeu s9, s1, 80f\n   mv a0, s9\n   mv t0, s9\n"
+"12: bgeu t0, s1, 13f\n   lbu t1, 0(t0)\n   li t2, 10\n   beq t1, t2, 13f\n   addi t0, t0, 1\n   j 12b\n"
+"13: addi s9, t0, 1\n   bltu t0, s1, 14f\n   mv s9, t0\n"
+"14: bleu t0, a0, 15f\n   lbu t1, -1(t0)\n   li t2, 13\n   bne t1, t2, 15f\n   addi t0, t0, -1\n   j 14b\n"
+"15: sub t0, t0, a0\n   sd t0, 0(sp)\n   mv a1, sp\n   call " SYM(ui_strip_verb_prefix) "\n"
+"mv s10, a0\n   ld s11, 0(sp)\n"                         /* s10=line, s11=size */
+"bnez s8, 20f\n   beqz s4, 20f\n   li t0, 8\n   bltu s11, t0, 20f\n"
+"lla t1, " PRIVATE(ui_w6c_s_wioff) "\n   li t2, 0\n"
+"16: add t3, s10, t2\n   lbu t4, 0(t3)\n   add t3, t1, t2\n   lbu t5, 0(t3)\n   bne t4, t5, 20f\n"
+"addi t2, t2, 1\n   bltu t2, t0, 16b\n   sw zero, 0(s4)\n"
+"20: li t0, 0\n   li t1, 0\n   lla t2, " PRIVATE(ui_w6c_s_dbm) "\n"
+"21: addi t3, t1, 5\n   bgtu t3, s11, 25f\n   li t4, 0\n"
+"211: add t5, s10, t1\n   add t5, t5, t4\n   lbu t6, 0(t5)\n   add t5, t2, t4\n   lbu a0, 0(t5)\n   bne t6, a0, 22f\n"
+"addi t4, t4, 1\n   li a1, 5\n   bltu t4, a1, 211b\n   mv t0, t1\n"
+"22: addi t1, t1, 1\n   j 21b\n"
+"25: bnez s8, 50f\n"
+"li t1, 2\n   bleu t0, t1, 11b\n   li t1, 4\n   bltu s11, t1, 11b\n"
+"lbu t1, 0(s10)\n   lbu t2, 1(s10)\n   li t3, ' '\n   bne t2, t3, 11b\n"
+"li t3, '*'\n   beq t1, t3, 26f\n   li t3, '+'\n   beq t1, t3, 26f\n   li t3, ' '\n   bne t1, t3, 11b\n"
+"26: mv t2, t0\n"                                        /* number */
+"27: li t3, 2\n   bleu t2, t3, 28f\n   add t4, s10, t2\n   lbu t5, -1(t4)\n"
+"li t6, '-'\n   beq t5, t6, 271f\n   addi t5, t5, -'0'\n   li t6, 9\n   bgtu t5, t6, 28f\n"
+"271: addi t2, t2, -1\n   j 27b\n"
+"28: mv t3, t2\n"                                        /* name_end */
+"29: li t4, 2\n   bleu t3, t4, 30f\n   add t5, s10, t3\n   lbu t6, -1(t5)\n   li a0, ' '\n   bne t6, a0, 30f\n   addi t3, t3, -1\n   j 29b\n"
+"30: li t4, 2\n   bleu t3, t4, 11b\n   bge s7, s3, 11b\n"
+"li t4, 92\n   mul t4, s7, t4\n   add t4, s2, t4\n   addiw s7, s7, 1\n"
+"mv t5, t4\n   li t6, 92\n"
+"301: sb zero, 0(t5)\n   addi t5, t5, 1\n   addi t6, t6, -1\n   bnez t6, 301b\n"
+"sd t4, 8(sp)\n   sd t0, 16(sp)\n   sd t2, 24(sp)\n"
+"mv a0, t4\n   li a1, 64\n   addi a2, s10, 2\n   addi a3, t3, -2\n   call " SYM(ui_copy_span) "\n"
+"ld t4, 8(sp)\n   ld t0, 16(sp)\n   ld t2, 24(sp)\n"
+"lbu t1, 0(s10)\n   li t5, 1\n   li t6, '*'\n   bne t1, t6, 302f\n   li t5, 7\n   j 303f\n"
+"302: li t6, '+'\n   bne t1, t6, 303f\n   li t5, 5\n"
+"303: li t1, 0\n   li t3, 0\n"                           /* level, below */
+"31: bgeu t2, t0, 33f\n   add t6, s10, t2\n   lbu a0, 0(t6)\n   li a1, '-'\n   bne a0, a1, 32f\n   li t3, 1\n   j 321f\n"
+"32: addi a0, a0, -'0'\n   li a1, 10\n   mulw t1, t1, a1\n   addw t1, t1, a0\n"
+"321: addi t2, t2, 1\n   j 31b\n"
+"33: beqz t3, 331f\n   negw t1, t1\n"
+"331: sh t1, 88(t4)\n   addi t2, t0, 5\n   li t1, 0\n   li t3, 0\n"
+"34: li t6, 4\n   bge t1, t6, 35f\n   bgeu t2, s11, 35f\n   add t6, s10, t2\n   lbu a0, 0(t6)\n"
+"li a1, '#'\n   bne a0, a1, 341f\n   addi t3, t3, 1\n"
+"341: addi t2, t2, 1\n   addi t1, t1, 1\n   j 34b\n"
+"35: sb t3, 90(t4)\n"
+"36: bgeu t2, s11, 37f\n   add t6, s10, t2\n   lbu a0, 0(t6)\n   li a1, ' '\n   bne a0, a1, 37f\n   addi t2, t2, 1\n   j 36b\n"
+"37: li t1, 0\n   addi t3, t4, 64\n"
+"38: add t6, t2, t1\n   bgeu t6, s11, 39f\n   li a0, 23\n   bgeu t1, a0, 39f\n"
+"add a0, s10, t6\n   lbu a1, 0(a0)\n   li a2, ' '\n   beq a1, a2, 39f\n   add a0, t3, t1\n   sb a1, 0(a0)\n   addi t1, t1, 1\n   j 38b\n"
+"39: li a0, 4\n   bne t1, a0, 391f\n"
+"lbu a0, 0(t3)\n   lbu a1, 1(t3)\n   lbu a2, 2(t3)\n   lbu a3, 3(t3)\n"
+"xori a0, a0, 'o'\n   xori a1, a1, 'p'\n   xori a2, a2, 'e'\n   xori a3, a3, 'n'\n"
+"or a0, a0, a1\n   or a2, a2, a3\n   or a0, a0, a2\n   bnez a0, 391f\n   ori t5, t5, 8\n"
+"391: sb t5, 91(t4)\n   j 11b\n"
+/* pass 1 */
+"50: bnez t0, 11b\n   li t1, 2\n   bleu s11, t1, 60f\n"
+"lbu t1, 0(s10)\n   lbu t2, 1(s10)\n   lbu t3, 2(s10)\n   li t4, ' '\n"
+"bne t1, t4, 60f\n   bne t2, t4, 60f\n   beq t3, t4, 60f\n"
+"addi t1, s11, -2\n   li t2, 9\n   bleu t1, t2, 52f\n"
+"lbu t3, 2(s10)\n   lbu t4, 3(s10)\n   lbu t5, 4(s10)\n   lbu t6, 5(s10)\n"
+"xori t3, t3, 'a'\n   xori t4, t4, 'n'\n   xori t5, t5, 'd'\n   xori t6, t6, ' '\n"
+"or t3, t3, t4\n   or t5, t5, t6\n   or t3, t3, t5\n   bnez t3, 52f\n"
+"add t3, s10, s11\n   addi t3, t3, -5\n   lla t4, " PRIVATE(ui_w6c_s_more) "\n   li t5, 0\n"
+"51: add t6, t3, t5\n   lbu a0, 0(t6)\n   add t6, t4, t5\n   lbu a1, 0(t6)\n   bne a0, a1, 52f\n"
+"addi t5, t5, 1\n   li a2, 5\n   bltu t5, a2, 51b\n   j 11b\n"
+"52: li t2, 0\n   mv t3, s2\n"
+"53: bge t2, s7, 56f\n   li t4, 0\n"
+"54: add t5, t3, t4\n   lbu t6, 0(t5)\n   beqz t6, 55f\n   addi t4, t4, 1\n   j 54b\n"
+"55: bne t4, t1, 552f\n   li t4, 0\n"
+"551: bgeu t4, t1, 553f\n   add t5, t3, t4\n   lbu t6, 0(t5)\n   add a0, s10, t4\n   lbu a1, 2(a0)\n"
+"bne t6, a1, 552f\n   addi t4, t4, 1\n   j 551b\n"
+"553: lbu t5, 91(t3)\n   ori t5, t5, 4\n   sb t5, 91(t3)\n   j 11b\n"
+"552: addi t3, t3, 92\n   addiw t2, t2, 1\n   j 53b\n"
+"56: bge s7, s3, 11b\n   li t4, 92\n   mul t4, s7, t4\n   add t4, s2, t4\n   addiw s7, s7, 1\n"
+"mv t5, t4\n   li t6, 92\n"
+"561: sb zero, 0(t5)\n   addi t5, t5, 1\n   addi t6, t6, -1\n   bnez t6, 561b\n"
+"li t5, 4\n   sb t5, 91(t4)\n   mv a0, t4\n   li a1, 64\n   addi a2, s10, 2\n   mv a3, t1\n"
+"call " SYM(ui_copy_span) "\n   j 11b\n"
+"60: beqz s11, 11b\n   lbu t1, 0(s10)\n   li t2, ' '\n   beq t1, t2, 11b\n"
+"beqz s5, 11b\n   beqz s6, 11b\n   lbu t1, 0(s5)\n   bnez t1, 11b\n"
+"li t1, 5\n   bltu s11, t1, 61f\n   lla t2, " PRIVATE(ui_w6c_s_wisp) "\n   li t3, 0\n"
+"601: add t4, s10, t3\n   lbu t5, 0(t4)\n   add t4, t2, t3\n   lbu t6, 0(t4)\n   bne t5, t6, 61f\n"
+"addi t3, t3, 1\n   bltu t3, t1, 601b\n   j 11b\n"
+"61: li t1, 8\n   bltu s11, t1, 62f\n   lla t2, " PRIVATE(ui_w6c_s_join) "\n   li t3, 0\n"
+"611: add t4, s10, t3\n   lbu t5, 0(t4)\n   add t4, t2, t3\n   lbu t6, 0(t4)\n   bne t5, t6, 62f\n"
+"addi t3, t3, 1\n   bltu t3, t1, 611b\n   j 11b\n"
+"62: mv a0, s5\n   mv a1, s6\n   mv a2, s10\n   mv a3, s11\n   call " SYM(ui_copy_span) "\n   j 11b\n"
+"80: addiw s8, s8, 1\n   li t0, 2\n   blt s8, t0, 10b\n"
+"mv a0, s7\n   ld s11, 40(sp)\n   ld s10, 48(sp)\n   ld s9, 56(sp)\n   ld s8, 64(sp)\n"
+"ld s7, 72(sp)\n   ld s6, 80(sp)\n   ld s5, 88(sp)\n   ld s4, 96(sp)\n"
+"ld s3, 104(sp)\n   ld s2, 112(sp)\n   ld s1, 120(sp)\n   ld s0, 128(sp)\n   ld ra, 136(sp)\n"
+"addi sp, sp, 144\n   ret\n"
+"99: li a0, 0\n   ret\n"
+END(ui_wifi_parse)
+
+/* ---- 20. ui_size_text(a0=into, a1=room, a2=bytes) ---- */
+FUNC(ui_size_text)
+"beqz a1, 9f\n   sb zero, 0(a0)\n   addi sp, sp, -32\n   li t0, 0\n" /* t0=unit */
+"li t1, 1024\n   bgeu a2, t1, 2f\n   mv t2, a2\n   j 5f\n"
+/* baseline RV64I msb(a2) */
+"2: mv t3, a2\n   li t4, 0\n"
+"srli t5, t3, 32\n   beqz t5, 21f\n   mv t3, t5\n   addi t4, t4, 32\n"
+"21: srli t5, t3, 16\n   beqz t5, 22f\n   mv t3, t5\n   addi t4, t4, 16\n"
+"22: srli t5, t3, 8\n   beqz t5, 23f\n   mv t3, t5\n   addi t4, t4, 8\n"
+"23: srli t5, t3, 4\n   beqz t5, 24f\n   mv t3, t5\n   addi t4, t4, 4\n"
+"24: srli t5, t3, 2\n   beqz t5, 25f\n   mv t3, t5\n   addi t4, t4, 2\n"
+"25: srli t5, t3, 1\n   add t4, t4, t5\n"
+"li t5, 205\n   mulw t0, t4, t5\n   srliw t0, t0, 11\n   li t5, 6\n   bleu t0, t5, 26f\n   mv t0, t5\n"
+"26: li t5, 10\n   mulw t1, t0, t5\n   srl t2, a2, t1\n" /* whole=t2, sh=t1 */
+"li t3, 1\n   sll t3, t3, t1\n   addi t3, t3, -1\n   and t3, a2, t3\n" /* rem=t3 */
+"li t5, 5\n   bltu t0, t5, 3f\n   srli t3, t3, 10\n   addiw t1, t1, -10\n"
+"3: li t5, 10\n   bgeu t2, t5, 4f\n"
+"slli t4, t3, 2\n   add t4, t4, t3\n   slli t4, t4, 1\n"
+"addi t6, t1, -1\n   li a3, 1\n   sll a3, a3, t6\n   add t4, t4, a3\n   srl t4, t4, t1\n"
+"bltu t4, t5, 31f\n   addi t2, t2, 1\n   li t4, 0\n"
+"31: bgeu t2, t5, 5f\n"
+"addi t2, t2, '0'\n   sb t2, 0(sp)\n   li t5, '.'\n   sb t5, 1(sp)\n"
+"addi t4, t4, '0'\n   sb t4, 2(sp)\n   li t3, 3\n   j 7f\n"
+"4: addi t6, t1, -1\n   srl t4, t3, t6\n   add t2, t2, t4\n"
+"li t5, 1024\n   bltu t2, t5, 5f\n   li t5, 6\n   bgeu t0, t5, 5f\n"
+"addiw t0, t0, 1\n   li t5, '1'\n   sb t5, 0(sp)\n   li t5, '.'\n   sb t5, 1(sp)\n   li t5, '0'\n   sb t5, 2(sp)\n   li t3, 3\n   j 7f\n"
+"5: addi t4, sp, 24\n   mv t5, t4\n   li t6, 10\n"
+"51: divu a3, t2, t6\n   remu a4, t2, t6\n   addi a4, a4, '0'\n   addi t5, t5, -1\n   sb a4, 0(t5)\n   mv t2, a3\n   bnez t2, 51b\n"
+"sub t3, t4, t5\n   li t6, 0\n"
+"52: add a3, t5, t6\n   lbu a4, 0(a3)\n   add a3, sp, t6\n   sb a4, 0(a3)\n   addi t6, t6, 1\n   bltu t6, t3, 52b\n"
+"7: addi t4, t3, 4\n   bleu t4, a1, 71f\n   li t4, 4\n   li t3, 0\n   bleu a1, t4, 71f\n   addi t3, a1, -4\n"
+"71: li t4, 0\n"
+"72: bgeu t4, t3, 73f\n   add t5, sp, t4\n   lbu t6, 0(t5)\n   add t5, a0, t4\n   sb t6, 0(t5)\n   addi t4, t4, 1\n   j 72b\n"
+"73: addi t4, t3, 1\n   bgeu t4, a1, 74f\n   add t5, a0, t3\n   li t6, ' '\n   sb t6, 0(t5)\n   mv t3, t4\n"
+"74: lla t5, " PRIVATE(ui_w6c_pfx) "\n   add t5, t5, t0\n   lbu t6, 0(t5)\n   beqz t6, 75f\n"
+"addi t4, t3, 1\n   bgeu t4, a1, 75f\n   add t5, a0, t3\n   sb t6, 0(t5)\n   mv t3, t4\n"
+"75: addi t4, t3, 1\n   bgeu t4, a1, 76f\n   add t5, a0, t3\n   li t6, 'B'\n   sb t6, 0(t5)\n   mv t3, t4\n"
+"76: add t5, a0, t3\n   sb zero, 0(t5)\n   addi sp, sp, 32\n"
+"9: ret\n"
+END(ui_size_text)
+
+/* ---- 21. ui_hit(a0=ui, a1=touch, a2=px, a3=py, a4=x, a5=y, a6=w, a7=h) -> a0 ---- */
+FUNC(ui_hit)
+"lw t0, 32(a0)\n   mv a0, a1\n   li t1, 48\n   mulw t0, t0, t1\n   li t1, 100\n   divw a1, t0, t1\n"
+"tail " SYM(ui_reach_hit) "\n"
+END(ui_hit)
+
+/* ---- 22. ui_q(a0=whole) -> a0 ---- */
+FUNC(ui_q)
+"slli a0, a0, 30\n   ret\n"
+END(ui_q)
+
+/* ---- 23. ui_tween_set(a0=t, a1=value, a2=duration, a3=ease) ---- */
+FUNC(ui_tween_set)
+"lw t0, 72(a0)\n   ld t1, 8(a0)\n   beqz t0, 0f\n   ld t1, 48(a0)\n"
+"0: beq a1, t1, 1f\n   bnez a3, 2f\n   lla a3, " PRIVATE(ui_w6c_ease) "\n"
+"2: sd a1, 48(a0)\n   sd a2, 56(a0)\n   sd a3, 64(a0)\n   li t0, 1\n   sw t0, 72(a0)\n"
+"1: ret\n"
+END(ui_tween_set)
+
+/* ---- 24. ui_arc(a0=u) -> a0 ---- */
+FUNC(ui_arc)
+"tail " SYM(ui_box_aa_arc) "\n"
+END(ui_arc)
+
+/* ---- 25. ui_span_ends(...) -> a0 ---- */
+FUNC(ui_span_ends)
+"tail " SYM(ui_box_aa_span_ends) "\n"
+END(ui_span_ends)
+
+/* ---- 26. ui_signal_width(a0=ui) -> a0 ---- */
+FUNC(ui_signal_width)
+"lw t0, 32(a0)\n   li t1, 100\n   slliw t2, t0, 1\n   addw t3, t2, t0\n"
+"divw t3, t3, t1\n   divw t2, t2, t1\n"
+"slliw t3, t3, 2\n   slliw t4, t2, 1\n   addw t2, t2, t4\n   addw a0, t3, t2\n   ret\n"
+END(ui_signal_width)
+
+/* ---- 27. ui_level_of(a0=peak) -> a0 ---- */
+FUNC(ui_level_of)
+"zext.w a0, a0\n   beqz a0, 9f\n   li t0, 32768\n   bleu a0, t0, 1f\n   mv a0, t0\n"
+"1: mv t1, a0\n   li t2, 0\n"
+"srli t3, t1, 8\n   beqz t3, 2f\n   mv t1, t3\n   addi t2, t2, 8\n"
+"2: srli t3, t1, 4\n   beqz t3, 3f\n   mv t1, t3\n   addi t2, t2, 4\n"
+"3: srli t3, t1, 2\n   beqz t3, 4f\n   mv t1, t3\n   addi t2, t2, 2\n"
+"4: srli t3, t1, 1\n   add t2, t2, t3\n"                 /* octave */
+"li t3, 1\n   sll t3, t3, t2\n   sub t3, a0, t3\n   slli t3, t3, 16\n   srl t3, t3, t2\n"
+"slli t2, t2, 16\n   add t2, t2, t3\n   li t3, 0xf0000\n   sub t2, t2, t3\n"
+"slli t2, t2, 14\n   li t3, 100343\n   mul t2, t2, t3\n   li t3, 1000000\n   div t2, t2, t3\n"
+"li t4, 0x40000000\n   add a0, t2, t4\n"
+"bgez a0, 5f\n   li a0, 0\n   ret\n"
+"5: ble a0, t4, 6f\n   mv a0, t4\n"
+"6: ret\n"
+"9: li a0, 0\n   ret\n"
+END(ui_level_of)
+
+/* ---- 28. ui_key_is_menu(a0=event) -> a0 ---- */
+FUNC(ui_key_is_menu)
+"lw t0, 8(a0)\n   lwu t1, 4(a0)\n   addi t2, t0, -127\n   seqz t2, t2\n"
+"addi t3, t0, -68\n   seqz t3, t3\n   srli t1, t1, 1\n   andi t1, t1, 1\n"
+"and t3, t3, t1\n   or a0, t2, t3\n   ret\n"
+END(ui_key_is_menu)
+
+/* ---- 29. ui_logical(a0=ui, a1=device) -> a0 ---- */
+FUNC(ui_logical)
+"lw t0, 32(a0)\n   li t1, 100\n   mulw a1, a1, t1\n   divw a0, a1, t0\n   ret\n"
+END(ui_logical)
+
+/* ---- 30. ui_panel_side(a0=edge) -> a0 ---- */
+FUNC(ui_panel_side)
+"zext.w a0, a0\n   sltiu t0, a0, 3\n   bnez t0, 1f\n   li a0, 3\n"
+"1: slli a0, a0, 2\n   li t1, 0x4312\n   srlw a0, t1, a0\n   andi a0, a0, 15\n   ret\n"
+END(ui_panel_side)
+
+);
+#endif /* RISCV64 */
+
+#endif /* LIB_UI_WAVE6C_IMPLEMENTED */
+#endif /* LIB_UI_WAVE6C_IMPLEMENTATION */
+
+/* ==== Wave 6D (6 SIMD funcs) ==== */
+/*
+ * Wave 6D: Decoders & Heavy Compute — Hardware-Floored 3-ISA SIMD Assembly
+ * (ARM64 NEON + x86-64 SSE2 + RISCV64 RV64IM, ZERO C function bodies)
+ *
+ * Functions (6):
+ *   1. ui_fill           : clipped rect fill (opaque SIMD splat / translucent NEON+SSE2 premul src-over / scene record)
+ *   2. ui_jpeg_put       : JPEG IDCT dispatch tail-call + inlined flat/DC-only 1/2/4/8x8 block fill
+ *   3. ui_jpeg_scan_data : division-free MCU/block scan loop + inlined spent check + SIMD 128B block zero
+ *   4. ui_jpeg_scan      : SOS parser + progressive validation + SIMD 128B quant table latch + scan_data
+ *   5. ui_jpeg_clean     : direct tail-call wrapper to ui_jpeg_clean_plane
+ *   6. ui_jpeg_row       : chroma upsampling dispatch + SIMD 2x box filter + division-free DDA fallback
+ */
+
+#ifdef LIB_UI_WAVE6D_IMPLEMENTATION
+#ifndef LIB_UI_WAVE6D_IMPLEMENTED
+#define LIB_UI_WAVE6D_IMPLEMENTED
+
+/* ============================================================================
+ * ARM64 (NEON) — Mach-O & ELF
+ * ============================================================================ */
+#if ARM64
+__asm__(
+TEXT
+
+/* ---- 1. ui_fill(x0=ui, w1=x, w2=y, w3=width, w4=height, w5=tone) ---- */
+FUNC(ui_fill)
+"cmp w3, #0\n   b.le 9f\n   cmp w4, #0\n   b.le 9f\n"
+"sxtw x6, w1\n   sxtw x7, w3\n   add x6, x6, x7\n"
+"sxtw x7, w2\n   sxtw x8, w4\n   add x7, x7, x8\n"
+"cmp w1, #0\n   csel w1, wzr, w1, lt\n"
+"ldp w8, w9, [x0, #16]\n"
+"ldp w10, w11, [x0, #24]\n"
+"cmp w2, w10\n   csel w2, w10, w2, lt\n"
+"sxtw x12, w8\n   cmp x6, x12\n   csel x6, x12, x6, gt\n"
+"cmp x6, #0\n   csel x6, xzr, x6, lt\n"
+"sxtw x12, w11\n   cmp x7, x12\n   csel x7, x12, x7, gt\n"
+"cmp x7, #0\n   csel x7, xzr, x7, lt\n"
+"cmp w7, w9\n   csel w7, w9, w7, gt\n"
+"ldp w10, w11, [x0, #100]\n"
+"cmp w11, w10\n   b.le 1f\n"
+"cmp w2, w10\n   csel w2, w10, w2, lt\n"
+"cmp w7, w11\n   csel w7, w11, w7, gt\n"
+"1: cmp w2, #0\n   csel w2, wzr, w2, lt\n"
+"subs w3, w6, w1\n   b.le 9f\n"
+"subs w4, w7, w2\n   b.le 9f\n"
+"ldr x8, [x0, #640]\n   cbz x8, 2f\n"
+"mov x0, x8\n   mov w3, w6\n   mov w4, w7\n   mov w6, #0\n"
+"b " SYM(ui_scene_record) "\n"
+"2: lsr w8, w5, #24\n   cbz w8, 9f\n"
+"ldp x9, x10, [x0]\n"
+"uxtw x11, w2\n   uxtw x12, w1\n   madd x11, x11, x10, x12\n"
+"add x9, x9, x11, lsl #2\n"
+"lsl x10, x10, #2\n"
+"cmp w8, #255\n   b.ne 20f\n"
+"dup v0.4s, w5\n   uxtw x3, w3\n"
+"10: mov x11, x9\n   mov x12, x3\n"
+"11: cmp x12, #16\n   b.lo 115f\n"
+"stp q0, q0, [x11]\n   stp q0, q0, [x11, #32]\n   add x11, x11, #64\n   sub x12, x12, #16\n   b 11b\n"
+"115: cmp x12, #8\n   b.lo 12f\n"
+"stp q0, q0, [x11], #32\n   sub x12, x12, #8\n"
+"12: cmp x12, #4\n   b.lo 13f\n"
+"str q0, [x11], #16\n   sub x12, x12, #4\n"
+"13: cmp x12, #2\n   b.lo 14f\n"
+"str d0, [x11], #8\n   sub x12, x12, #2\n"
+"14: cbz x12, 15f\n   str w5, [x11]\n"
+"15: add x9, x9, x10\n   subs w4, w4, #1\n   b.ne 10b\n   ret\n"
+"20: mov w11, #255\n   sub w11, w11, w8\n"
+"dup v4.16b, w11\n   dup v5.4s, w5\n"
+"movi v6.8h, #127\n   movi v7.8h, #1\n   uxtw x3, w3\n"
+"21: mov x11, x9\n   mov x12, x3\n"
+"22: cmp x12, #4\n   b.lo 23f\n"
+"ldr q0, [x11]\n"
+"umull v1.8h, v0.8b, v4.8b\n   umull2 v2.8h, v0.16b, v4.16b\n"
+"add v1.8h, v1.8h, v6.8h\n   add v2.8h, v2.8h, v6.8h\n"
+"usra v1.8h, v1.8h, #8\n   usra v2.8h, v2.8h, #8\n"
+"add v1.8h, v1.8h, v7.8h\n   add v2.8h, v2.8h, v7.8h\n"
+"shrn v1.8b, v1.8h, #8\n   shrn2 v1.16b, v2.8h, #8\n"
+"uqadd v1.16b, v1.16b, v5.16b\n"
+"str q1, [x11], #16\n   sub x12, x12, #4\n   b 22b\n"
+"23: cbz x12, 25f\n"
+"24: ldr s0, [x11]\n"
+"umull v1.8h, v0.8b, v4.8b\n   add v1.8h, v1.8h, v6.8h\n"
+"usra v1.8h, v1.8h, #8\n   add v1.8h, v1.8h, v7.8h\n"
+"shrn v1.8b, v1.8h, #8\n   uqadd v1.8b, v1.8b, v5.8b\n"
+"str s1, [x11], #4\n   subs x12, x12, #1\n   b.ne 24b\n"
+"25: add x9, x9, x10\n   subs w4, w4, #1\n   b.ne 21b\n"
+"9: ret\n"
+END(ui_fill)
+
+/* ---- 2. ui_jpeg_put(x0=c, x1=bx, x2=by, x3=block, w4=last) ---- */
+FUNC(ui_jpeg_put)
+"ldr w5, [x0, #16]\n"
+"ldp x6, x7, [x0, #216]\n"
+"mul x8, x2, x5\n   madd x6, x8, x7, x6\n   madd x6, x1, x5, x6\n"
+"cbz x3, 10f\n   cbz w4, 10f\n"
+"mov x1, x7\n   mov x2, x3\n   add x3, x0, #36\n   mov x0, x6\n"
+"cmp w5, #8\n   b.ne 1f\n   b " SYM(jpeg_idct_8x8) "\n"
+"1: cmp w5, #4\n   b.ne 2f\n   b " SYM(jpeg_idct_4x4) "\n"
+"2: cmp w5, #2\n   b.ne 3f\n   b " SYM(jpeg_idct_2x2) "\n"
+"3: b " SYM(ui_jpeg_idct_1x1) "\n"
+"10: mov w8, #128\n   cbz x3, 12f\n"
+"ldrsh w8, [x3]\n   ldrh w9, [x0, #36]\n"
+"mul w8, w8, w9\n   sxth w8, w8\n"
+"cmp w5, #1\n   b.ne 11f\n"
+"add w8, w8, #4\n   asr w8, w8, #3\n   b 115f\n"
+"11: lsl w8, w8, #2\n"
+"mov w9, #32767\n   cmp w8, w9\n   csel w8, w9, w8, gt\n"
+"mov w9, #-32768\n   cmp w8, w9\n   csel w8, w9, w8, lt\n"
+"add w8, w8, #16\n   asr w8, w8, #5\n"
+"115: add w8, w8, #128\n   bic w8, w8, w8, asr #31\n"
+"mov w9, #255\n   cmp w8, w9\n   csel w8, w9, w8, gt\n"
+"12: orr w8, w8, w8, lsl #8\n   orr w8, w8, w8, lsl #16\n   orr x8, x8, x8, lsl #32\n"
+"cmp w5, #8\n   b.ne 13f\n"
+"str x8, [x6]\n   add x6, x6, x7\n   str x8, [x6]\n   add x6, x6, x7\n"
+"str x8, [x6]\n   add x6, x6, x7\n   str x8, [x6]\n   add x6, x6, x7\n"
+"str x8, [x6]\n   add x6, x6, x7\n   str x8, [x6]\n   add x6, x6, x7\n"
+"str x8, [x6]\n   add x6, x6, x7\n   str x8, [x6]\n   ret\n"
+"13: cmp w5, #4\n   b.ne 14f\n"
+"str w8, [x6]\n   add x6, x6, x7\n   str w8, [x6]\n   add x6, x6, x7\n"
+"str w8, [x6]\n   add x6, x6, x7\n   str w8, [x6]\n   ret\n"
+"14: cmp w5, #2\n   b.ne 15f\n"
+"strh w8, [x6]\n   add x6, x6, x7\n   strh w8, [x6]\n   ret\n"
+"15: cmp w5, #1\n   b.ne 16f\n"
+"strb w8, [x6]\n   ret\n"
+"16: cbz w5, 19f\n   mov w9, w5\n"
+"17: mov x10, x6\n   mov w11, w5\n"
+"18: strb w8, [x10], #1\n   subs w11, w11, #1\n   b.ne 18b\n"
+"add x6, x6, x7\n   subs w9, w9, #1\n   b.ne 17b\n"
+"19: ret\n"
+END(ui_jpeg_put)
+
+/* ---- 3. ui_jpeg_scan_data(x0=j, w1=mode) ---- */
+FUNC(ui_jpeg_scan_data)
+"sub sp, sp, #304\n"
+"stp x19, x20, [sp, #208]\n   stp x21, x22, [sp, #224]\n"
+"stp x23, x24, [sp, #240]\n   stp x25, x26, [sp, #256]\n"
+"stp x27, x28, [sp, #272]\n   stp x29, x30, [sp, #288]\n"
+"mov x19, x0\n   mov w24, w1\n"
+"mov x9, #36520\n   add x21, x19, x9\n"
+"mov x9, #37376\n   add x20, x19, x9\n"
+"ldr w9, [x20, #-4]\n"
+"cmp w9, #1\n   b.ne 1f\n"
+"ldr w10, [x20]\n   add x10, x21, x10, lsl #8\n"
+"ldp x22, x11, [x10, #168]\n   b 2f\n"
+"1: ldp x22, x11, [x20, #-40]\n"
+"2: mul x23, x22, x11\n"
+"ldp x9, x10, [x20, #80]\n   ldp x11, x12, [x20, #96]\n   ldr x13, [x20, #112]\n"
+"stp x9, x10, [sp, #128]\n   stp x11, x12, [sp, #144]\n   str x13, [sp, #160]\n"
+"stp xzr, xzr, [sp, #168]\n"
+"stp xzr, xzr, [sp, #184]\n"
+"str xzr, [sp, #200]\n"
+"10: ldr x9, [sp, #168]\n   cmp x9, x23\n   b.hs 80f\n"
+"ldr x10, [sp, #192]\n   cbnz x10, 15f\n"
+"cbz x9, 11f\n"
+"ldr w11, [x20, #56]\n   cbnz w11, 11f\n"
+"mov w11, #1\n   str w11, [sp, #204]\n   b 12f\n"
+"11: mov x0, x19\n   bl " SYM(ui_jpeg_segment) "\n"
+"ldp x9, x10, [x20, #80]\n   ldp x11, x12, [x20, #96]\n   ldr x13, [x20, #112]\n"
+"stp x9, x10, [sp, #128]\n   stp x11, x12, [sp, #144]\n   str x13, [sp, #160]\n"
+"str wzr, [sp, #204]\n"
+"12: ldr w9, [x20, #-4]\n   mov w10, #0\n"
+"13: cmp w10, w9\n   b.hs 14f\n"
+"ldr w12, [x20, x10, lsl #2]\n"
+"add x12, x21, x12, lsl #8\n   strh wzr, [x12, #164]\n"
+"add w10, w10, #1\n   b 13b\n"
+"14: str xzr, [x20, #32]\n"
+"ldr w10, [x20, #-56]\n"
+"cmp w10, #0\n   csel x10, x10, x23, ne\n"
+"15: sub x10, x10, #1\n   str x10, [sp, #192]\n"
+"ldr w11, [sp, #204]\n   cbnz w11, 16f\n"
+"ldp x9, x10, [sp, #128]\n   ldr x12, [sp, #144]\n   ldp w13, w14, [sp, #160]\n"
+"sub x10, x10, x9\n   add x10, x10, x14\n   lsl x10, x10, #3\n   sub x10, x10, x13\n"
+"sub x12, x12, x9\n   lsl x12, x12, #3\n"
+"cmp x10, x12\n   cset w11, hs\n   str w11, [sp, #204]\n"
+"16: cbz w11, 17f\n"
+"cbz w24, 17f\n"
+"ldr w9, [x20, #-56]\n   cbz w9, 80f\n"
+"17: str wzr, [sp, #200]\n"
+"20: ldr w9, [sp, #200]\n   ldr w10, [x20, #-4]\n   cmp w9, w10\n   b.hs 70f\n"
+"ldr w12, [x20, x9, lsl #2]\n"
+"add x25, x21, x12, lsl #8\n"
+"cmp w10, #1\n   b.eq 21f\n"
+"ldp w26, w27, [x25, #4]\n   b 22f\n"
+"21: mov w26, #1\n   mov w27, #1\n"
+"22: orr w28, w26, w27, lsl #16\n"
+"mov w26, #0\n"
+"30: cmp w26, w28, lsr #16\n   b.hs 60f\n"
+"mov w27, #0\n"
+"31: and w9, w28, #0xffff\n   cmp w27, w9\n   b.hs 55f\n"
+"ldr w10, [x20, #-4]\n   ldp x11, x12, [sp, #176]\n"
+"cmp w10, #1\n   b.eq 32f\n"
+"ldp w13, w14, [x25, #4]\n"
+"madd x11, x11, x13, x27\n   madd x12, x12, x14, x26\n"
+"32: ldr w15, [sp, #204]\n"
+"cbnz w24, 40f\n"
+"cbz w15, 33f\n"
+"mov x0, x25\n   mov x1, x11\n   mov x2, x12\n   mov x3, #0\n   mov w4, #0\n"
+"bl " SYM(ui_jpeg_put) "\n   b 50f\n"
+"33: movi v0.16b, #0\n"
+"stp q0, q0, [sp]\n   stp q0, q0, [sp, #32]\n   stp q0, q0, [sp, #64]\n   stp q0, q0, [sp, #96]\n"
+"mov x0, x19\n   add x1, sp, #128\n   mov x2, x25\n   mov x3, sp\n   mov w4, #0\n"
+"bl " SYM(ui_jpeg_block) "\n"
+"mov w4, w0\n"
+"ldr w10, [x20, #-4]\n   ldp x11, x12, [sp, #176]\n"
+"cmp w10, #1\n   b.eq 34f\n"
+"ldp w13, w14, [x25, #4]\n"
+"madd x11, x11, x13, x27\n   madd x12, x12, x14, x26\n"
+"34: mov x0, x25\n   mov x1, x11\n   mov x2, x12\n   mov x3, sp\n"
+"bl " SYM(ui_jpeg_put) "\n   b 50f\n"
+"40: cbnz w15, 50f\n"
+"ldr x13, [x25, #184]\n   ldr x14, [x25, #240]\n"
+"madd x11, x12, x13, x11\n   add x3, x14, x11, lsl #7\n"
+"mov x0, x19\n   add x1, sp, #128\n   mov x2, x25\n   mov w4, w24\n"
+"bl " SYM(ui_jpeg_block) "\n"
+"50: add w27, w27, #1\n   b 31b\n"
+"55: add w26, w26, #1\n   b 30b\n"
+"60: ldr w9, [sp, #200]\n   add w9, w9, #1\n   str w9, [sp, #200]\n   b 20b\n"
+"70: mov w9, #1\n   str w9, [x20, #-16]\n"
+"ldr x9, [sp, #168]\n   add x9, x9, #1\n   str x9, [sp, #168]\n"
+"ldp x10, x11, [sp, #176]\n   add x10, x10, #1\n"
+"cmp x10, x22\n   b.ne 71f\n   mov x10, #0\n   add x11, x11, #1\n"
+"71: stp x10, x11, [sp, #176]\n   b 10b\n"
+"80: ldr w9, [x20, #56]\n   cbz w9, 90f\n"
+"mov x0, x19\n   bl " SYM(ui_jpeg_segment) "\n   b 80b\n"
+"90: ldp x29, x30, [sp, #288]\n   ldp x27, x28, [sp, #272]\n"
+"ldp x25, x26, [sp, #256]\n   ldp x23, x24, [sp, #240]\n"
+"ldp x21, x22, [sp, #224]\n   ldp x19, x20, [sp, #208]\n"
+"add sp, sp, #304\n   ret\n"
+END(ui_jpeg_scan_data)
+
+/* ---- 4. ui_jpeg_scan(x0=j, x1=at, x2=length) -> w0 ---- */
+FUNC(ui_jpeg_scan)
+"mov x9, #37352\n   add x9, x0, x9\n"
+"ldr w10, [x9]\n   cbz w10, 90f\n"
+"cbz x2, 90f\n"
+"ldrb w3, [x1]\n   cbz w3, 90f\n"
+"ldr w4, [x9, #-64]\n"
+"cmp w3, w4\n   b.hi 90f\n"
+"add x10, x3, x3\n   add x10, x10, #4\n   cmp x2, x10\n   b.lo 90f\n"
+"mov x10, #36520\n   add x10, x0, x10\n"
+"mov w5, #0\n"
+"1: cmp w5, w3\n   b.hs 10f\n"
+"add x11, x1, x5, lsl #1\n   ldrb w6, [x11, #1]\n"
+"mov w7, #0\n"
+"2: cmp w7, w4\n   b.hs 90f\n"
+"add x12, x10, x7, lsl #8\n   ldr w13, [x12]\n"
+"cmp w13, w6\n   b.eq 3f\n   add w7, w7, #1\n   b 2b\n"
+"3: mov w8, #0\n"
+"4: cmp w8, w5\n   b.hs 5f\n"
+"add x13, x9, #24\n   ldr w14, [x13, x8, lsl #2]\n"
+"cmp w14, w7\n   b.eq 90f\n   add w8, w8, #1\n   b 4b\n"
+"5: add x13, x9, #24\n   str w7, [x13, x5, lsl #2]\n"
+"ldrb w14, [x11, #2]\n"
+"lsr w15, w14, #4\n   and w14, w14, #15\n"
+"stp w15, w14, [x12, #20]\n"
+"cmp w15, #3\n   b.hi 90f\n   cmp w14, #3\n   b.hi 90f\n"
+"add w5, w5, #1\n   b 1b\n"
+"10: str w3, [x9, #20]\n"
+"add x11, x1, x3, lsl #1\n"
+"ldrb w5, [x11, #1]\n   ldrb w6, [x11, #2]\n   ldrb w7, [x11, #3]\n"
+"lsr w8, w7, #4\n   and w7, w7, #15\n"
+"ldr w11, [x9, #4]\n   cbnz w11, 11f\n"
+"mov w4, #0\n   mov w5, #0\n   mov w6, #63\n   mov w8, #0\n   mov w7, #0\n   b 15f\n"
+"11: cmp w6, #63\n   b.hi 90f\n   cmp w5, w6\n   b.hi 90f\n"
+"cbnz w5, 12f\n   cbnz w6, 90f\n   b 13f\n"
+"12: cmp w3, #1\n   b.ne 90f\n"
+"13: cmp w7, #13\n   b.hi 90f\n"
+"cbz w8, 14f\n   sub w11, w8, #1\n   cmp w7, w11\n   b.ne 90f\n"
+"14: cmp w8, #0\n   cset w11, ne\n"
+"cmp w5, #0\n   b.eq 145f\n   add w4, w11, #3\n   b 15f\n"
+"145: add w4, w11, #1\n"
+"15: stp w5, w6, [x9, #40]\n   stp w8, w7, [x9, #48]\n"
+"mov x11, #0\n   mov w5, #0\n   mov w16, #4496\n"
+"20: cmp w5, w3\n   b.hs 30f\n"
+"add x12, x9, #24\n   ldr w6, [x12, x5, lsl #2]\n"
+"add x12, x10, x6, lsl #8\n"
+"cmp w4, #1\n   b.hi 21f\n"
+"ldr w7, [x12, #20]\n   mul x7, x7, x16\n   add x7, x0, x7\n"
+"mov x8, #4516\n   ldr w8, [x7, x8]\n   cbz w8, 90f\n"
+"21: cbz w4, 22f\n   cmp w4, #3\n   b.lo 23f\n"
+"22: ldr w7, [x12, #24]\n   mul x7, x7, x16\n   add x7, x0, x7\n"
+"mov x8, #22500\n   ldr w8, [x7, x8]\n   cbz w8, 90f\n"
+"23: ldr w7, [x12, #28]\n   cbnz w7, 24f\n"
+"ldr w7, [x12, #12]\n"
+"mov x8, #36504\n   add x8, x0, x8\n   ldr w13, [x8, x7, lsl #2]\n   cbz w13, 90f\n"
+"mov x8, #35992\n   add x8, x0, x8\n   add x8, x8, x7, lsl #7\n"
+"add x13, x12, #36\n"
+"ldp q0, q1, [x8]\n   ldp q2, q3, [x8, #32]\n   stp q0, q1, [x13]\n   stp q2, q3, [x13, #32]\n"
+"ldp q0, q1, [x8, #64]\n   ldp q2, q3, [x8, #96]\n   stp q0, q1, [x13, #64]\n   stp q2, q3, [x13, #96]\n"
+"mov w13, #1\n   str w13, [x12, #28]\n"
+"24: mov w13, #1\n   str w13, [x12, #32]\n"
+"cmp w3, #1\n   b.ne 25f\n"
+"ldp x13, x14, [x12, #168]\n   madd x11, x13, x14, x11\n   b 26f\n"
+"25: ldp x13, x14, [x9, #-16]\n   mul x13, x13, x14\n"
+"ldp w14, w15, [x12, #4]\n   mul w14, w14, w15\n"
+"madd x11, x13, x14, x11\n"
+"26: add w5, w5, #1\n   b 20b\n"
+"30: ldp x12, x13, [x9, #64]\n"
+"add x12, x12, x11\n   str x12, [x9, #64]\n"
+"cmp x12, x13\n   b.hi 90f\n"
+"stp x29, x30, [sp, #-16]!\n"
+"mov w1, w4\n   bl " SYM(ui_jpeg_scan_data) "\n"
+"ldp x29, x30, [sp], #16\n   mov w0, #1\n   ret\n"
+"90: mov w0, #0\n   ret\n"
+END(ui_jpeg_scan)
+
+/* ---- 5. ui_jpeg_clean(x0=c) ---- */
+FUNC(ui_jpeg_clean)
+"add x5, x0, #36\n"
+"ldr w4, [x0, #16]\n"
+"ldp x2, x3, [x0, #200]\n"
+"ldp x0, x1, [x0, #216]\n"
+"b " SYM(ui_jpeg_clean_plane) "\n"
+END(ui_jpeg_clean)
+
+/* ---- 6. ui_jpeg_row(x0=j, x1=c, x2=y, x3=into) -> x0 ---- */
+FUNC(ui_jpeg_row)
+"mov x9, #37292\n   add x9, x0, x9\n"
+"ldp w4, w5, [x1, #4]\n"
+"ldr w6, [x1, #16]\n"
+"mul w4, w4, w6\n   mul w5, w5, w6\n"
+"ldp w6, w7, [x9]\n"
+"ldr w8, [x9, #16]\n"
+"mul w6, w6, w8\n   mul w7, w7, w8\n"
+"ldp x10, x11, [x1, #216]\n"
+"cmp w4, w6\n   b.ne 1f\n   cmp w5, w7\n   b.ne 1f\n"
+"madd x0, x2, x11, x10\n   ret\n"
+"1: cmp w8, #1\n   b.ls 10f\n"
+"lsl w12, w5, #1\n   cmp w12, w7\n   b.ne 10f\n"
+"ldr x13, [x1, #200]\n"
+"cmp w4, w6\n   b.eq 2f\n"
+"cmp x13, #2\n   b.ls 10f\n"
+"lsl w12, w4, #1\n   cmp w12, w6\n   b.ne 10f\n"
+"2: lsr x14, x2, #1\n"
+"ldr x15, [x1, #208]\n"
+"and w16, w2, #1\n   add w16, w16, #1\n"
+"tst x2, #1\n   b.eq 3f\n"
+"add x12, x14, #1\n   cmp x12, x15\n   csel x12, x12, x14, lo\n   b 4f\n"
+"3: subs x12, x14, #1\n   csel x12, x12, x14, hs\n"
+"4: stp x19, x30, [sp, #-16]!\n   mov x19, x3\n"
+"madd x1, x14, x11, x10\n"
+"madd x2, x12, x11, x10\n"
+"mov x0, x3\n   mov x3, x13\n"
+"cmp w4, w6\n   b.ne 5f\n"
+"mov w4, w16\n   bl " SYM(samples_blend_rows) "\n"
+"mov x0, x19\n   ldp x19, x30, [sp], #16\n   ret\n"
+"5: bl " SYM(samples_double_rows) "\n"
+"mov x0, x19\n   ldp x19, x30, [sp], #16\n   ret\n"
+"10: mul x14, x2, x5\n   udiv x14, x14, x7\n   madd x10, x14, x11, x10\n"
+"cmp w8, #1\n   b.ls 12f\n"
+"cmp w5, w7\n   b.ne 12f\n"
+"lsl w12, w4, #1\n   cmp w12, w6\n   b.ne 12f\n"
+"ldr x13, [x1, #200]\n   cmp x13, #2\n   b.ls 12f\n"
+"stp x19, x30, [sp, #-16]!\n   mov x19, x3\n"
+"mov x0, x3\n   mov x1, x10\n   mov x2, x13\n"
+"bl " SYM(samples_double) "\n"
+"mov x0, x19\n   ldp x19, x30, [sp], #16\n   ret\n"
+"12: cmp w4, w6\n   b.ne 13f\n   mov x0, x10\n   ret\n"
+"13: ldr w12, [x9, #20]\n   mov x0, x3\n   cbz x12, 19f\n"
+"lsl w13, w4, #1\n   cmp w13, w6\n   b.ne 16f\n"
+"14: cmp x12, #32\n   b.lo 15f\n"
+"ldr q0, [x10], #16\n   zip1 v1.16b, v0.16b, v0.16b\n   zip2 v2.16b, v0.16b, v0.16b\n"
+"stp q1, q2, [x3], #32\n   sub x12, x12, #32\n   b 14b\n"
+"15: cmp x12, #2\n   b.lo 155f\n"
+"ldrb w13, [x10], #1\n   orr w13, w13, w13, lsl #8\n   strh w13, [x3], #2\n"
+"sub x12, x12, #2\n   b 15b\n"
+"155: cbz x12, 19f\n   ldrb w13, [x10]\n   strb w13, [x3]\n   ret\n"
+"16: cmp x6, #65536\n   b.hi 175f\n   cmp x12, #65536\n   b.hi 175f\n"
+/* Bit-exact 32.32 fixed-point step = ceil((across << 32) / across_out) */
+"lsl x13, x4, #32\n   add x13, x13, x6\n   sub x13, x13, #1\n   udiv x13, x13, x6\n"
+"mov x14, #0\n   add x15, x13, x13\n"                      /* x14=acc, x15=2*step */
+"17: cmp x12, #4\n   b.lo 172f\n"
+"add x16, x14, x13\n   add x17, x14, x15\n   add x8, x17, x13\n"
+"lsr x4, x14, #32\n   ldrb w4, [x10, x4]\n"
+"lsr x5, x16, #32\n   ldrb w5, [x10, x5]\n"
+"lsr x6, x17, #32\n   ldrb w6, [x10, x6]\n"
+"lsr x7, x8, #32\n   ldrb w7, [x10, x7]\n"
+"orr w4, w4, w5, lsl #8\n   orr w6, w6, w7, lsl #8\n   orr w4, w4, w6, lsl #16\n"
+"str w4, [x3], #4\n   add x14, x8, x13\n   sub x12, x12, #4\n   b 17b\n"
+"172: cbz x12, 19f\n"
+"173: lsr x4, x14, #32\n   ldrb w4, [x10, x4]\n   strb w4, [x3], #1\n"
+"add x14, x14, x13\n   subs x12, x12, #1\n   b.ne 173b\n   ret\n"
+"175: mov x13, #0\n"
+"176: ldrb w14, [x10]\n   strb w14, [x3], #1\n   add x13, x13, x4\n"
+"18: cmp x13, x6\n   b.lo 185f\n   sub x13, x13, x6\n   add x10, x10, #1\n   b 18b\n"
+"185: subs x12, x12, #1\n   b.ne 176b\n"
+"19: ret\n"
+END(ui_jpeg_row)
+);
+
+/* ============================================================================
+ * x86-64 (SysV SSE2) — Mach-O & ELF
+ * ============================================================================ */
+#elif X64 && !COFF
+__asm__(
+INTEL
+TEXT
+
+/* ---- 1. ui_fill(rdi=ui, esi=x, edx=y, ecx=width, r8d=height, r9d=tone) ---- */
+FUNC(ui_fill)
+"test ecx, ecx\n   jle 9f\n   test r8d, r8d\n   jle 9f\n"
+"movsxd r10, esi\n   movsxd rax, ecx\n   add r10, rax\n"          /* r10 = x2_wide */
+"movsxd r11, edx\n   movsxd rax, r8d\n   add r11, rax\n"          /* r11 = y2_wide */
+"xor eax, eax\n   test esi, esi\n   cmovs esi, eax\n"             /* x = max(0, x) */
+"mov ecx, dword ptr [rdi+24]\n   cmp edx, ecx\n   cmovl edx, ecx\n" /* y = max(y, top) */
+"movsxd rcx, dword ptr [rdi+16]\n   cmp r10, rcx\n   cmovg r10, rcx\n"
+"test r10, r10\n   cmovs r10, rax\n"                              /* r10d = x2 */
+"movsxd rcx, dword ptr [rdi+28]\n   cmp r11, rcx\n   cmovg r11, rcx\n"
+"test r11, r11\n   cmovs r11, rax\n"                              /* r11d = y2 */
+"mov ecx, dword ptr [rdi+20]\n   cmp r11d, ecx\n   cmovg r11d, ecx\n"
+"mov ecx, dword ptr [rdi+100]\n   mov r8d, dword ptr [rdi+104]\n"
+"cmp r8d, ecx\n   jle 1f\n"
+"cmp edx, ecx\n   cmovl edx, ecx\n"
+"cmp r11d, r8d\n   cmovg r11d, r8d\n"
+"1: test edx, edx\n   cmovs edx, eax\n"
+"mov ecx, r10d\n   sub ecx, esi\n   jle 9f\n"                     /* ecx = w */
+"mov r8d, r11d\n   sub r8d, edx\n   jle 9f\n"                     /* r8d = h */
+"mov rax, qword ptr [rdi+640]\n   test rax, rax\n   jz 2f\n"      /* ui->scene */
+"sub rsp, 24\n"                                                   /* 16B aligned after call */
+"mov rdi, rax\n   mov ecx, r10d\n   mov r8d, r11d\n   mov dword ptr [rsp], 0\n"
+"call " SYM(ui_scene_record) "\n"
+"add rsp, 24\n   ret\n"
+"2: mov eax, r9d\n   shr eax, 24\n   jz 9f\n"                     /* alpha == 0 */
+"mov r10, qword ptr [rdi+8]\n"                                    /* pitch */
+"mov r11d, edx\n   imul r11, r10\n   mov edx, esi\n   add r11, rdx\n"
+"mov rdi, qword ptr [rdi]\n   lea rdi, [rdi+r11*4]\n"             /* row_ptr */
+"shl r10, 2\n"                                                    /* stride_bytes */
+"cmp eax, 255\n   jne 20f\n"
+/* Opaque fill: SSE2 8px / 4px / 2px / 1px */
+"movd xmm0, r9d\n   pshufd xmm0, xmm0, 0\n   mov ecx, ecx\n"
+"10: mov rsi, rdi\n   mov rdx, rcx\n"
+"11: cmp rdx, 16\n   jb 115f\n"
+"movdqu xmmword ptr [rsi], xmm0\n   movdqu xmmword ptr [rsi+16], xmm0\n"
+"movdqu xmmword ptr [rsi+32], xmm0\n   movdqu xmmword ptr [rsi+48], xmm0\n"
+"add rsi, 64\n   sub rdx, 16\n   jmp 11b\n"
+"115: cmp rdx, 8\n   jb 12f\n"
+"movdqu xmmword ptr [rsi], xmm0\n   movdqu xmmword ptr [rsi+16], xmm0\n"
+"add rsi, 32\n   sub rdx, 8\n"
+"12: cmp rdx, 4\n   jb 13f\n"
+"movdqu xmmword ptr [rsi], xmm0\n   add rsi, 16\n   sub rdx, 4\n"
+"13: cmp rdx, 2\n   jb 14f\n"
+"movq qword ptr [rsi], xmm0\n   add rsi, 8\n   sub rdx, 2\n"
+"14: test rdx, rdx\n   jz 15f\n   mov dword ptr [rsi], r9d\n"
+"15: add rdi, r10\n   dec r8d\n   jnz 10b\n   ret\n"
+/* Translucent premul src-over: hoisted SSE2 setup */
+"20: mov r11d, 255\n   sub r11d, eax\n"
+"movd xmm4, r11d\n   pshuflw xmm4, xmm4, 0\n   punpcklqdq xmm4, xmm4\n"
+"pxor xmm7, xmm7\n   movd xmm5, r9d\n   punpcklbw xmm5, xmm7\n   punpcklqdq xmm5, xmm5\n"
+"mov eax, 0x007f007f\n   movd xmm6, eax\n   pshufd xmm6, xmm6, 0\n"
+"mov eax, 0x00010001\n   movd xmm8, eax\n   pshufd xmm8, xmm8, 0\n"
+"mov ecx, ecx\n"
+"21: mov rsi, rdi\n   mov rdx, rcx\n"
+"22: cmp rdx, 4\n   jb 23f\n"
+"movdqu xmm0, xmmword ptr [rsi]\n   movdqa xmm1, xmm0\n"
+"punpcklbw xmm0, xmm7\n   punpckhbw xmm1, xmm7\n"
+"pmullw xmm0, xmm4\n   pmullw xmm1, xmm4\n"
+"paddw xmm0, xmm6\n   paddw xmm1, xmm6\n"
+"movdqa xmm2, xmm0\n   psrlw xmm2, 8\n   paddw xmm0, xmm2\n   paddw xmm0, xmm8\n   psrlw xmm0, 8\n"
+"movdqa xmm3, xmm1\n   psrlw xmm3, 8\n   paddw xmm1, xmm3\n   paddw xmm1, xmm8\n   psrlw xmm1, 8\n"
+"paddw xmm0, xmm5\n   paddw xmm1, xmm5\n   packuswb xmm0, xmm1\n"
+"movdqu xmmword ptr [rsi], xmm0\n   add rsi, 16\n   sub rdx, 4\n   jmp 22b\n"
+"23: test rdx, rdx\n   jz 25f\n"
+"24: movd xmm0, dword ptr [rsi]\n   punpcklbw xmm0, xmm7\n"
+"pmullw xmm0, xmm4\n   paddw xmm0, xmm6\n"
+"movdqa xmm2, xmm0\n   psrlw xmm2, 8\n   paddw xmm0, xmm2\n   paddw xmm0, xmm8\n   psrlw xmm0, 8\n"
+"paddw xmm0, xmm5\n   packuswb xmm0, xmm0\n   movd dword ptr [rsi], xmm0\n"
+"add rsi, 4\n   dec rdx\n   jnz 24b\n"
+"25: add rdi, r10\n   dec r8d\n   jnz 21b\n"
+"9: ret\n"
+END(ui_fill)
+
+/* ---- 2. ui_jpeg_put(rdi=c, rsi=bx, rdx=by, rcx=block, r8d=last) ---- */
+FUNC(ui_jpeg_put)
+"mov r9d, dword ptr [rdi+16]\n"                                   /* r9 = scale */
+"mov r10, qword ptr [rdi+224]\n"                                  /* r10 = pitch */
+"imul rdx, r9\n   imul rdx, r10\n   imul rsi, r9\n"
+"add rdx, rsi\n   add rdx, qword ptr [rdi+216]\n"                 /* rdx = into */
+"test rcx, rcx\n   jz 10f\n   test r8d, r8d\n   jz 10f\n"
+"lea rax, [rdi+36]\n   mov rdi, rdx\n   mov rsi, r10\n   mov rdx, rcx\n   mov rcx, rax\n"
+"cmp r9d, 8\n   je " SYM(jpeg_idct_8x8) "\n"
+"cmp r9d, 4\n   je " SYM(jpeg_idct_4x4) "\n"
+"cmp r9d, 2\n   je " SYM(jpeg_idct_2x2) "\n"
+"jmp " SYM(ui_jpeg_idct_1x1) "\n"
+"10: mov eax, 128\n   test rcx, rcx\n   jz 12f\n"
+"movsx eax, word ptr [rcx]\n   movzx r11d, word ptr [rdi+36]\n"
+"imul eax, r11d\n   movsx eax, ax\n"
+"cmp r9d, 1\n   jne 11f\n"
+"add eax, 4\n   sar eax, 3\n   jmp 115f\n"
+"11: shl eax, 2\n"
+"mov r11d, 32767\n   cmp eax, r11d\n   cmovg eax, r11d\n"
+"mov r11d, -32768\n   cmp eax, r11d\n   cmovl eax, r11d\n"
+"add eax, 16\n   sar eax, 5\n"
+"115: add eax, 128\n   xor r11d, r11d\n   test eax, eax\n   cmovs eax, r11d\n"
+"mov r11d, 255\n   cmp eax, r11d\n   cmovg eax, r11d\n"
+"12: mov r11, 0x0101010101010101\n   imul rax, r11\n"
+"cmp r9d, 8\n   jne 13f\n"
+"mov qword ptr [rdx], rax\n   add rdx, r10\n   mov qword ptr [rdx], rax\n   add rdx, r10\n"
+"mov qword ptr [rdx], rax\n   add rdx, r10\n   mov qword ptr [rdx], rax\n   add rdx, r10\n"
+"mov qword ptr [rdx], rax\n   add rdx, r10\n   mov qword ptr [rdx], rax\n   add rdx, r10\n"
+"mov qword ptr [rdx], rax\n   add rdx, r10\n   mov qword ptr [rdx], rax\n   ret\n"
+"13: cmp r9d, 4\n   jne 14f\n"
+"mov dword ptr [rdx], eax\n   add rdx, r10\n   mov dword ptr [rdx], eax\n   add rdx, r10\n"
+"mov dword ptr [rdx], eax\n   add rdx, r10\n   mov dword ptr [rdx], eax\n   ret\n"
+"14: cmp r9d, 2\n   jne 15f\n"
+"mov word ptr [rdx], ax\n   add rdx, r10\n   mov word ptr [rdx], ax\n   ret\n"
+"15: cmp r9d, 1\n   jne 16f\n"
+"mov byte ptr [rdx], al\n   ret\n"
+"16: test r9d, r9d\n   jz 19f\n   mov ecx, r9d\n"
+"17: mov rdi, rdx\n   mov r8d, r9d\n"
+"18: mov byte ptr [rdi], al\n   inc rdi\n   dec r8d\n   jnz 18b\n"
+"add rdx, r10\n   dec ecx\n   jnz 17b\n"
+"19: ret\n"
+END(ui_jpeg_put)
+
+/* ---- 3. ui_jpeg_scan_data(rdi=j, esi=mode) ---- */
+/* Stack after 6 pushes (48B) + sub rsp, 248 (total 296 + 8 ret = 304, 16B aligned):
+ *   [rsp+0..127]   : block[64] (128B)
+ *   [rsp+128..167] : bits (40B)
+ *   [rsp+168]      : m (u64)
+ *   [rsp+176]      : mx (u64)
+ *   [rsp+184]      : my (u64)
+ *   [rsp+192]      : left (u64)
+ *   [rsp+200]      : total (u64)
+ *   [rsp+208]      : across (u64)
+ *   [rsp+216]      : each (u32)
+ *   [rsp+220]      : dry (u32)
+ *   [rsp+224]      : mode (u32)
+ *   [rsp+228]      : kv (u32)
+ *   [rsp+232]      : kh (u32)
+ *   [rsp+236]      : across_mcu (u32)
+ *   [rsp+240]      : down_mcu (u32)
+ * Callee-saved: rbx=j, rbp=&j->scan_count (j+37372), r12=&j->component[0] (j+36520), r13=c
+ */
+FUNC(ui_jpeg_scan_data)
+"push rbx\n   push rbp\n   push r12\n   push r13\n   push r14\n   push r15\n"
+"sub rsp, 248\n"
+"mov rbx, rdi\n   mov dword ptr [rsp+224], esi\n"
+"lea r12, [rbx+36520]\n   lea rbp, [rbx+37372]\n"
+"mov eax, dword ptr [rbp]\n   cmp eax, 1\n   jne 1f\n"
+"mov ecx, dword ptr [rbp+4]\n   shl rcx, 8\n   add rcx, r12\n"
+"mov rax, qword ptr [rcx+168]\n   mov rdx, qword ptr [rcx+176]\n   jmp 2f\n"
+"1: mov rax, qword ptr [rbp-36]\n   mov rdx, qword ptr [rbp-28]\n"
+"2: mov qword ptr [rsp+208], rax\n   imul rax, rdx\n   mov qword ptr [rsp+200], rax\n"
+/* Copy j->bits (rbp+84) -> rsp+128 */
+"movdqu xmm0, xmmword ptr [rbp+84]\n   movdqu xmm1, xmmword ptr [rbp+100]\n   mov rax, qword ptr [rbp+116]\n"
+"movdqu xmmword ptr [rsp+128], xmm0\n   movdqu xmmword ptr [rsp+144], xmm1\n   mov qword ptr [rsp+160], rax\n"
+"xor eax, eax\n"
+"mov qword ptr [rsp+168], rax\n   mov qword ptr [rsp+176], rax\n"
+"mov qword ptr [rsp+184], rax\n   mov qword ptr [rsp+192], rax\n"
+"mov qword ptr [rsp+216], rax\n"                                  /* each=0, dry=0 */
+"10: mov rax, qword ptr [rsp+168]\n   cmp rax, qword ptr [rsp+200]\n   jae 80f\n"
+"mov rcx, qword ptr [rsp+192]\n   test rcx, rcx\n   jnz 15f\n"
+"test rax, rax\n   jz 11f\n"
+"cmp dword ptr [rbp+60], 0\n   jnz 11f\n"
+"mov dword ptr [rsp+220], 1\n   jmp 12f\n"
+"11: mov rdi, rbx\n   call " SYM(ui_jpeg_segment) "\n"
+"movdqu xmm0, xmmword ptr [rbp+84]\n   movdqu xmm1, xmmword ptr [rbp+100]\n   mov rax, qword ptr [rbp+116]\n"
+"movdqu xmmword ptr [rsp+128], xmm0\n   movdqu xmmword ptr [rsp+144], xmm1\n   mov qword ptr [rsp+160], rax\n"
+"mov dword ptr [rsp+220], 0\n"
+"12: mov ecx, dword ptr [rbp]\n   xor edx, edx\n"
+"13: cmp edx, ecx\n   jae 14f\n"
+"mov eax, dword ptr [rbp+4+rdx*4]\n   shl rax, 8\n   mov word ptr [r12+rax+164], 0\n"
+"inc edx\n   jmp 13b\n"
+"14: mov qword ptr [rbp+36], 0\n"
+"mov ecx, dword ptr [rbp-52]\n   test ecx, ecx\n   cmovz rcx, qword ptr [rsp+200]\n"
+"15: dec rcx\n   mov qword ptr [rsp+192], rcx\n"
+"cmp dword ptr [rsp+220], 0\n   jnz 16f\n"
+/* inline ui_jpeg_spent(&bits) */
+"mov rax, qword ptr [rsp+128]\n   mov rdx, qword ptr [rsp+136]\n   mov rcx, qword ptr [rsp+144]\n"
+"mov r8d, dword ptr [rsp+160]\n   mov r9d, dword ptr [rsp+164]\n"
+"sub rdx, rax\n   add rdx, r9\n   shl rdx, 3\n   sub rdx, r8\n"
+"sub rcx, rax\n   shl rcx, 3\n   cmp rdx, rcx\n   setae al\n   movzx eax, al\n   mov dword ptr [rsp+220], eax\n"
+"16: cmp dword ptr [rsp+220], 0\n   jz 17f\n"
+"cmp dword ptr [rsp+224], 0\n   jz 17f\n"
+"cmp dword ptr [rbp-52], 0\n   jz 80f\n"
+"17: mov dword ptr [rsp+216], 0\n"
+"20: mov eax, dword ptr [rsp+216]\n   mov ecx, dword ptr [rbp]\n   cmp eax, ecx\n   jae 70f\n"
+"mov edx, dword ptr [rbp+4+rax*4]\n   shl rdx, 8\n   lea r13, [r12+rdx]\n"
+"cmp ecx, 1\n   je 21f\n"
+"mov eax, dword ptr [r13+4]\n   mov edx, dword ptr [r13+8]\n   jmp 22f\n"
+"21: mov eax, 1\n   mov edx, 1\n"
+"22: mov dword ptr [rsp+236], eax\n   mov dword ptr [rsp+240], edx\n"
+"mov dword ptr [rsp+228], 0\n"                                    /* kv = 0 */
+"30: mov r14d, dword ptr [rsp+228]\n   cmp r14d, dword ptr [rsp+240]\n   jae 60f\n"
+"mov dword ptr [rsp+232], 0\n"                                    /* kh = 0 */
+"31: mov r15d, dword ptr [rsp+232]\n   cmp r15d, dword ptr [rsp+236]\n   jae 55f\n"
+"mov rsi, qword ptr [rsp+176]\n   mov rdx, qword ptr [rsp+184]\n" /* mx, my */
+"cmp dword ptr [rbp], 1\n   je 32f\n"
+"mov eax, dword ptr [r13+4]\n   imul rsi, rax\n   add rsi, r15\n"
+"mov eax, dword ptr [r13+8]\n   imul rdx, rax\n   add rdx, r14\n"
+"32: mov eax, dword ptr [rsp+220]\n"                              /* dry */
+"cmp dword ptr [rsp+224], 0\n   jne 40f\n"
+"test eax, eax\n   jz 33f\n"
+"mov rdi, r13\n   xor ecx, ecx\n   xor r8d, r8d\n   call " SYM(ui_jpeg_put) "\n   jmp 50f\n"
+/* SSE2 zero block[64] (128B) */
+"33: pxor xmm0, xmm0\n"
+"movdqu xmmword ptr [rsp], xmm0\n   movdqu xmmword ptr [rsp+16], xmm0\n"
+"movdqu xmmword ptr [rsp+32], xmm0\n   movdqu xmmword ptr [rsp+48], xmm0\n"
+"movdqu xmmword ptr [rsp+64], xmm0\n   movdqu xmmword ptr [rsp+80], xmm0\n"
+"movdqu xmmword ptr [rsp+96], xmm0\n   movdqu xmmword ptr [rsp+112], xmm0\n"
+"mov rdi, rbx\n   lea rsi, [rsp+128]\n   mov rdx, r13\n   mov rcx, rsp\n   xor r8d, r8d\n"
+"call " SYM(ui_jpeg_block) "\n"
+"mov r8d, eax\n"
+"mov rsi, qword ptr [rsp+176]\n   mov rdx, qword ptr [rsp+184]\n"
+"cmp dword ptr [rbp], 1\n   je 34f\n"
+"mov eax, dword ptr [r13+4]\n   imul rsi, rax\n   add rsi, r15\n"
+"mov eax, dword ptr [r13+8]\n   imul rdx, rax\n   add rdx, r14\n"
+"34: mov rdi, r13\n   mov rcx, rsp\n   call " SYM(ui_jpeg_put) "\n   jmp 50f\n"
+"40: test eax, eax\n   jnz 50f\n"
+"imul rdx, qword ptr [r13+184]\n   add rdx, rsi\n   shl rdx, 7\n"
+"mov rcx, qword ptr [r13+240]\n   add rcx, rdx\n"
+"mov rdi, rbx\n   lea rsi, [rsp+128]\n   mov rdx, r13\n   mov r8d, dword ptr [rsp+224]\n"
+"call " SYM(ui_jpeg_block) "\n"
+"50: inc dword ptr [rsp+232]\n   jmp 31b\n"
+"55: inc dword ptr [rsp+228]\n   jmp 30b\n"
+"60: inc dword ptr [rsp+216]\n   jmp 20b\n"
+"70: mov dword ptr [rbp-12], 1\n"
+"inc qword ptr [rsp+168]\n"
+"mov rax, qword ptr [rsp+176]\n   inc rax\n   cmp rax, qword ptr [rsp+208]\n   jne 71f\n"
+"xor eax, eax\n   inc qword ptr [rsp+184]\n"
+"71: mov qword ptr [rsp+176], rax\n   jmp 10b\n"
+"80: cmp dword ptr [rbp+60], 0\n   jz 90f\n"
+"mov rdi, rbx\n   call " SYM(ui_jpeg_segment) "\n   jmp 80b\n"
+"90: add rsp, 248\n"
+"pop r15\n   pop r14\n   pop r13\n   pop r12\n   pop rbp\n   pop rbx\n   ret\n"
+END(ui_jpeg_scan_data)
+
+/* ---- 4. ui_jpeg_scan(rdi=j, rsi=at, rdx=length) -> eax ---- */
+FUNC(ui_jpeg_scan)
+"lea r8, [rdi+37352]\n"                                           /* &j->frame */
+"cmp dword ptr [r8], 0\n   jz 90f\n"
+"test rdx, rdx\n   jz 90f\n"
+"movzx ecx, byte ptr [rsi]\n   test ecx, ecx\n   jz 90f\n"        /* count */
+"mov r9d, dword ptr [r8-64]\n   cmp ecx, r9d\n   ja 90f\n"        /* components */
+"lea rax, [rcx*2+4]\n   cmp rdx, rax\n   jb 90f\n"
+"lea r10, [rdi+36520]\n"                                          /* &j->component[0] */
+"push rbx\n   push r12\n   push r13\n"                            /* 3 pushes -> 16B aligned for call */
+"xor r11d, r11d\n"                                                /* each = 0 */
+"1: cmp r11d, ecx\n   jae 10f\n"
+"movzx eax, byte ptr [rsi+r11*2+1]\n"                             /* id */
+"xor ebx, ebx\n"                                                  /* which = 0 */
+"2: cmp ebx, r9d\n   jae 91f\n"
+"mov r12, rbx\n   shl r12, 8\n   add r12, r10\n"
+"cmp dword ptr [r12], eax\n   je 3f\n   inc ebx\n   jmp 2b\n"
+"3: xor r13d, r13d\n"
+"4: cmp r13d, r11d\n   jae 5f\n"
+"cmp dword ptr [r8+24+r13*4], ebx\n   je 91f\n   inc r13d\n   jmp 4b\n"
+"5: mov dword ptr [r8+24+r11*4], ebx\n"
+"movzx eax, byte ptr [rsi+r11*2+2]\n"
+"mov r13d, eax\n   shr r13d, 4\n   and eax, 15\n"
+"mov dword ptr [r12+20], r13d\n   mov dword ptr [r12+24], eax\n"
+"cmp r13d, 3\n   ja 91f\n   cmp eax, 3\n   ja 91f\n"
+"inc r11d\n   jmp 1b\n"
+"10: mov dword ptr [r8+20], ecx\n"
+"movzx r9d, byte ptr [rsi+rcx*2+1]\n"                             /* ss */
+"movzx r11d, byte ptr [rsi+rcx*2+2]\n"                            /* se */
+"movzx eax, byte ptr [rsi+rcx*2+3]\n"
+"mov ebx, eax\n   shr ebx, 4\n   and eax, 15\n"                   /* ah, al */
+"cmp dword ptr [r8+4], 0\n   jnz 11f\n"                           /* progressive */
+"xor r12d, r12d\n   xor r9d, r9d\n   mov r11d, 63\n   xor ebx, ebx\n   xor eax, eax\n   jmp 15f\n"
+"11: cmp r11d, 63\n   ja 91f\n   cmp r9d, r11d\n   ja 91f\n"
+"test r9d, r9d\n   jnz 12f\n   test r11d, r11d\n   jnz 91f\n   jmp 13f\n"
+"12: cmp ecx, 1\n   jne 91f\n"
+"13: cmp eax, 13\n   ja 91f\n"
+"test ebx, ebx\n   jz 14f\n   lea r13d, [rbx-1]\n   cmp eax, r13d\n   jne 91f\n"
+"14: xor r13d, r13d\n   test ebx, ebx\n   setne r13b\n"
+"test r9d, r9d\n   jz 145f\n   lea r12d, [r13+3]\n   jmp 15f\n"
+"145: lea r12d, [r13+1]\n"
+"15: mov dword ptr [r8+40], r9d\n   mov dword ptr [r8+44], r11d\n"
+"mov dword ptr [r8+48], ebx\n   mov dword ptr [r8+52], eax\n"
+/* r12d = mode; validate tables, latch quant (SSE2 128B copy), accumulate visits in rsi */
+"xor esi, esi\n   xor r11d, r11d\n"                               /* visits=0, each=0 */
+"20: cmp r11d, ecx\n   jae 30f\n"
+"mov eax, dword ptr [r8+24+r11*4]\n   shl rax, 8\n   lea r9, [r10+rax]\n" /* c */
+"cmp r12d, 1\n   ja 21f\n"
+"mov eax, dword ptr [r9+20]\n   imul rax, rax, 4496\n"
+"cmp dword ptr [rdi+rax+4516], 0\n   jz 91f\n"
+"21: test r12d, r12d\n   jz 22f\n   cmp r12d, 3\n   jb 23f\n"
+"22: mov eax, dword ptr [r9+24]\n   imul rax, rax, 4496\n"
+"cmp dword ptr [rdi+rax+22500], 0\n   jz 91f\n"
+"23: cmp dword ptr [r9+28], 0\n   jnz 24f\n"
+"mov eax, dword ptr [r9+12]\n"                                    /* c->table */
+"cmp dword ptr [rdi+36504+rax*4], 0\n   jz 91f\n"
+"shl rax, 7\n   lea rdx, [rdi+35992+rax]\n"
+"movdqu xmm0, xmmword ptr [rdx]\n      movdqu xmm1, xmmword ptr [rdx+16]\n"
+"movdqu xmm2, xmmword ptr [rdx+32]\n   movdqu xmm3, xmmword ptr [rdx+48]\n"
+"movdqu xmmword ptr [r9+36], xmm0\n    movdqu xmmword ptr [r9+52], xmm1\n"
+"movdqu xmmword ptr [r9+68], xmm2\n    movdqu xmmword ptr [r9+84], xmm3\n"
+"movdqu xmm0, xmmword ptr [rdx+64]\n   movdqu xmm1, xmmword ptr [rdx+80]\n"
+"movdqu xmm2, xmmword ptr [rdx+96]\n   movdqu xmm3, xmmword ptr [rdx+112]\n"
+"movdqu xmmword ptr [r9+100], xmm0\n   movdqu xmmword ptr [r9+116], xmm1\n"
+"movdqu xmmword ptr [r9+132], xmm2\n   movdqu xmmword ptr [r9+148], xmm3\n"
+"mov dword ptr [r9+28], 1\n"
+"24: mov dword ptr [r9+32], 1\n"
+"cmp ecx, 1\n   jne 25f\n"
+"mov rax, qword ptr [r9+168]\n   imul rax, qword ptr [r9+176]\n   add rsi, rax\n   jmp 26f\n"
+"25: mov rax, qword ptr [r8-16]\n   imul rax, qword ptr [r8-8]\n"
+"mov edx, dword ptr [r9+4]\n   imul edx, dword ptr [r9+8]\n   imul rax, rdx\n   add rsi, rax\n"
+"26: inc r11d\n   jmp 20b\n"
+"30: add rsi, qword ptr [r8+64]\n   mov qword ptr [r8+64], rsi\n"
+"cmp rsi, qword ptr [r8+72]\n   ja 91f\n"
+"mov esi, r12d\n   call " SYM(ui_jpeg_scan_data) "\n"
+"pop r13\n   pop r12\n   pop rbx\n   mov eax, 1\n   ret\n"
+"91: pop r13\n   pop r12\n   pop rbx\n"
+"90: xor eax, eax\n   ret\n"
+END(ui_jpeg_scan)
+
+/* ---- 5. ui_jpeg_clean(rdi=c) ---- */
+FUNC(ui_jpeg_clean)
+"lea r9, [rdi+36]\n"
+"mov r8d, dword ptr [rdi+16]\n"
+"mov rcx, qword ptr [rdi+208]\n"
+"mov rdx, qword ptr [rdi+200]\n"
+"mov rsi, qword ptr [rdi+224]\n"
+"mov rdi, qword ptr [rdi+216]\n"
+"jmp " SYM(ui_jpeg_clean_plane) "\n"
+END(ui_jpeg_clean)
+
+/* ---- 6. ui_jpeg_row(rdi=j, rsi=c, rdx=y, rcx=into) -> rax ---- */
+FUNC(ui_jpeg_row)
+"lea r8, [rdi+37292]\n"                                           /* &j->hmax */
+"mov r9d, dword ptr [rsi+16]\n"                                   /* c->scale */
+"mov eax, dword ptr [rsi+4]\n   imul eax, r9d\n"                  /* eax = across */
+"mov r10d, dword ptr [rsi+8]\n   imul r10d, r9d\n"                /* r10d = down */
+"mov r11d, dword ptr [r8+16]\n"                                   /* r11d = j->scale */
+"mov r9d, dword ptr [r8]\n   imul r9d, r11d\n"                    /* r9d = across_out */
+"mov edi, dword ptr [r8+4]\n   imul edi, r11d\n"                  /* edi = down_out */
+"cmp eax, r9d\n   jne 1f\n   cmp r10d, edi\n   jne 1f\n"
+"imul rdx, qword ptr [rsi+224]\n   add rdx, qword ptr [rsi+216]\n   mov rax, rdx\n   ret\n"
+"1: cmp r11d, 1\n   jbe 10f\n"
+"add r10d, r10d\n   cmp r10d, edi\n   jne 101f\n"                 /* down*2 == down_out? */
+"cmp eax, r9d\n   je 2f\n"
+"cmp qword ptr [rsi+200], 2\n   jbe 101f\n"                       /* wide? */
+"lea r10d, [rax*2]\n   cmp r10d, r9d\n   jne 102f\n"              /* across*2 == across_out? */
+/* Fancy v2 path (blend_rows or double_rows) */
+"2: push rbx\n   mov rbx, rcx\n"                                  /* save into (aligned for call!) */
+"mov r10, rdx\n   shr r10, 1\n"                                   /* row = y >> 1 */
+"mov r11, r10\n   test dl, 1\n   jz 3f\n"
+"lea r8, [r10+1]\n   cmp r8, qword ptr [rsi+208]\n   cmovb r11, r8\n   jmp 4f\n"
+"3: lea r8, [r10-1]\n   test r10, r10\n   cmovnz r11, r8\n"
+"4: mov r8, qword ptr [rsi+224]\n   mov rdi, qword ptr [rsi+216]\n"
+"imul r10, r8\n   add r10, rdi\n"                                 /* near */
+"imul r11, r8\n   add r11, rdi\n"                                 /* far */
+"mov r8d, edx\n   and r8d, 1\n   inc r8d\n"                       /* bias = (y&1)?2:1 */
+"mov rcx, qword ptr [rsi+200]\n"                                  /* width */
+"mov rdi, rbx\n   mov rsi, r10\n   mov rdx, r11\n"
+"cmp eax, r9d\n   jne 5f\n"
+"call " SYM(samples_blend_rows) "\n   mov rax, rbx\n   pop rbx\n   ret\n"
+"5: call " SYM(samples_double_rows) "\n   mov rax, rbx\n   pop rbx\n   ret\n"
+"102: mov r10d, dword ptr [rsi+8]\n   imul r10d, dword ptr [rsi+16]\n   jmp 10f\n"
+"101: shr r10d, 1\n"                                              /* restore down */
+/* near = plane + (y * down / down_out) * pitch */
+"10: push rdx\n   push rax\n"                                     /* save y? no, just save eax=across! */
+"mov rax, rdx\n   imul rax, r10\n   xor edx, edx\n   div rdi\n"   /* rax = y * down / down_out */
+"imul rax, qword ptr [rsi+224]\n   add rax, qword ptr [rsi+216]\n" /* rax = near */
+"mov rdx, rax\n   pop rax\n   add rsp, 8\n"                       /* rdx=near, eax=across */
+"cmp r11d, 1\n   jbe 12f\n"
+"cmp r10d, edi\n   jne 12f\n"
+"lea r10d, [rax*2]\n   cmp r10d, r9d\n   jne 12f\n"
+"mov r10, qword ptr [rsi+200]\n   cmp r10, 2\n   jbe 12f\n"
+"push rbx\n   mov rbx, rcx\n"
+"mov rdi, rcx\n   mov rsi, rdx\n   mov rdx, r10\n"
+"call " SYM(samples_double) "\n   mov rax, rbx\n   pop rbx\n   ret\n"
+"12: cmp eax, r9d\n   jne 13f\n   mov rax, rdx\n   ret\n"
+/* Box filter: rdx=near, rcx=into, eax=across, r9d=across_out, r8=&j->hmax */
+"13: mov r10d, dword ptr [r8+20]\n"                               /* j->out_w (37312 = 37292+20) */
+"mov rsi, rcx\n"                                                  /* save into for return */
+"test r10, r10\n   jz 19f\n"
+"lea r11d, [rax*2]\n   cmp r11d, r9d\n   jne 16f\n"
+/* SSE2 2x byte dup: 16 input -> 32 output bytes/iter */
+"14: cmp r10, 32\n   jb 15f\n"
+"movdqu xmm0, xmmword ptr [rdx]\n   movdqa xmm1, xmm0\n"
+"punpcklbw xmm0, xmm0\n   punpckhbw xmm1, xmm1\n"
+"movdqu xmmword ptr [rcx], xmm0\n   movdqu xmmword ptr [rcx+16], xmm1\n"
+"add rdx, 16\n   add rcx, 32\n   sub r10, 32\n   jmp 14b\n"
+"15: cmp r10, 2\n   jb 155f\n"
+"movzx eax, byte ptr [rdx]\n   mov ah, al\n   mov word ptr [rcx], ax\n"
+"inc rdx\n   add rcx, 2\n   sub r10, 2\n   jmp 15b\n"
+"155: test r10, r10\n   jz 19f\n   mov al, byte ptr [rdx]\n   mov byte ptr [rcx], al\n"
+"19: mov rax, rsi\n   ret\n"
+/* General bit-exact 32.32 fixed-point step = ceil((across << 32) / across_out) */
+"16: cmp r9, 65536\n   ja 175f\n   cmp r10, 65536\n   ja 175f\n"
+"push rdx\n"                                                      /* save near */
+"shl rax, 32\n   lea rax, [rax+r9-1]\n   xor edx, edx\n   div r9\n" /* rax = step */
+"pop rdx\n"                                                       /* restore near */
+"xor r11d, r11d\n"                                                /* r11 = acc */
+"17: cmp r10, 4\n   jb 172f\n"
+"mov r8, r11\n   shr r8, 32\n   movzx edi, byte ptr [rdx+r8]\n   mov byte ptr [rcx], dil\n"
+"add r11, rax\n   mov r8, r11\n   shr r8, 32\n   movzx edi, byte ptr [rdx+r8]\n   mov byte ptr [rcx+1], dil\n"
+"add r11, rax\n   mov r8, r11\n   shr r8, 32\n   movzx edi, byte ptr [rdx+r8]\n   mov byte ptr [rcx+2], dil\n"
+"add r11, rax\n   mov r8, r11\n   shr r8, 32\n   movzx edi, byte ptr [rdx+r8]\n   mov byte ptr [rcx+3], dil\n"
+"add r11, rax\n   add rcx, 4\n   sub r10, 4\n   jmp 17b\n"
+"172: test r10, r10\n   jz 19b\n"
+"173: mov r8, r11\n   shr r8, 32\n   mov dil, byte ptr [rdx+r8]\n   mov byte ptr [rcx], dil\n"
+"inc rcx\n   add r11, rax\n   dec r10\n   jnz 173b\n   mov rax, rsi\n   ret\n"
+"175: xor r11d, r11d\n"
+"176: mov dil, byte ptr [rdx]\n   mov byte ptr [rcx], dil\n   inc rcx\n"
+"add r11, rax\n"
+"18: cmp r11, r9\n   jb 185f\n   sub r11, r9\n   inc rdx\n   jmp 18b\n"
+"185: dec r10\n   jnz 176b\n   mov rax, rsi\n   ret\n"
+END(ui_jpeg_row)
+ATT
+);
+
+/* ============================================================================
+ * RISCV64 (RV64IM) — ELF
+ * ============================================================================ */
+#elif RISCV64
+__asm__(
+TEXT
+
+/* ---- 1. ui_fill(a0=ui, a1=x, a2=y, a3=width, a4=height, a5=tone) ---- */
+FUNC(ui_fill)
+"sext.w a3, a3\n   blez a3, 9f\n   sext.w a4, a4\n   blez a4, 9f\n"
+"sext.w a1, a1\n   sext.w a2, a2\n"
+"add t0, a1, a3\n   add t1, a2, a4\n"                             /* t0=x2_wide, t1=y2_wide */
+"bgez a1, 100f\n   li a1, 0\n"
+"100: lw t2, 24(a0)\n   bge a2, t2, 101f\n   mv a2, t2\n"         /* y = max(y, top) */
+"101: lw t2, 16(a0)\n   ble t0, t2, 102f\n   mv t0, t2\n"         /* x2 <= width */
+"102: bgez t0, 103f\n   li t0, 0\n"
+"103: lw t2, 28(a0)\n   ble t1, t2, 104f\n   mv t1, t2\n"         /* y2 <= bottom */
+"104: bgez t1, 105f\n   li t1, 0\n"
+"105: lw t2, 20(a0)\n   ble t1, t2, 106f\n   mv t1, t2\n"         /* y2 <= height */
+"106: lw t2, 100(a0)\n   lw t3, 104(a0)\n   ble t3, t2, 108f\n"
+"bge a2, t2, 107f\n   mv a2, t2\n"
+"107: ble t1, t3, 108f\n   mv t1, t3\n"
+"108: bgez a2, 109f\n   li a2, 0\n"
+"109: subw a3, t0, a1\n   blez a3, 9f\n"                          /* a3 = w */
+"subw a4, t1, a2\n   blez a4, 9f\n"                               /* a4 = h */
+"ld t2, 640(a0)\n   beqz t2, 2f\n"                                /* ui->scene */
+"mv a0, t2\n   mv a3, t0\n   mv a4, t1\n   li a6, 0\n"
+"tail " SYM(ui_scene_record) "\n"
+"2: srliw t2, a5, 24\n   beqz t2, 9f\n"                           /* alpha == 0 */
+"ld t3, 0(a0)\n   ld t4, 8(a0)\n"                                 /* pixels, pitch */
+"mul t5, a2, t4\n   add t5, t5, a1\n   slli t5, t5, 2\n   add t3, t3, t5\n" /* row_ptr */
+"slli t4, t4, 2\n"                                                /* stride_bytes */
+"li t5, 255\n   bne t2, t5, 20f\n"
+/* Opaque fill: 64-bit splat */
+"slli t0, a5, 32\n   srli t1, t0, 32\n   or t0, t0, t1\n"
+"10: mv t5, t3\n   mv t6, a3\n"
+"11: li t1, 2\n   bltu t6, t1, 12f\n"
+"sd t0, 0(t5)\n   addi t5, t5, 8\n   addi t6, t6, -2\n   j 11b\n"
+"12: beqz t6, 13f\n   sw a5, 0(t5)\n"
+"13: add t3, t3, t4\n   addiw a4, a4, -1\n   bnez a4, 10b\n   ret\n"
+/* Translucent premul src-over: scalar exact /255 per channel */
+"20: sub t2, t5, t2\n"                                            /* t2 = inv = 255 - alpha */
+"addi sp, sp, -48\n   sd s0, 0(sp)\n   sd s1, 8(sp)\n   sd s2, 16(sp)\n   sd s3, 24(sp)\n   sd s4, 32(sp)\n"
+"andi s0, a5, 255\n   srliw s1, a5, 8\n   andi s1, s1, 255\n"
+"srliw s2, a5, 16\n   andi s2, s2, 255\n   srliw s3, a5, 24\n"
+"21: mv t5, t3\n   mv t6, a3\n"
+"22: lwu t0, 0(t5)\n"
+/* ch0 */
+"andi t1, t0, 255\n   mul t1, t1, t2\n   addi t1, t1, 127\n   srli s4, t1, 8\n   add t1, t1, s4\n   addi t1, t1, 1\n   srli t1, t1, 8\n   add t1, t1, s0\n   li a6, 255\n   ble t1, a6, 23f\n   mv t1, a6\n"
+"23: mv a7, t1\n"
+/* ch1 */
+"srli t1, t0, 8\n   andi t1, t1, 255\n   mul t1, t1, t2\n   addi t1, t1, 127\n   srli s4, t1, 8\n   add t1, t1, s4\n   addi t1, t1, 1\n   srli t1, t1, 8\n   add t1, t1, s1\n   ble t1, a6, 24f\n   mv t1, a6\n"
+"24: slli t1, t1, 8\n   or a7, a7, t1\n"
+/* ch2 */
+"srli t1, t0, 16\n   andi t1, t1, 255\n   mul t1, t1, t2\n   addi t1, t1, 127\n   srli s4, t1, 8\n   add t1, t1, s4\n   addi t1, t1, 1\n   srli t1, t1, 8\n   add t1, t1, s2\n   ble t1, a6, 25f\n   mv t1, a6\n"
+"25: slli t1, t1, 16\n   or a7, a7, t1\n"
+/* ch3 */
+"srli t1, t0, 24\n   mul t1, t1, t2\n   addi t1, t1, 127\n   srli s4, t1, 8\n   add t1, t1, s4\n   addi t1, t1, 1\n   srli t1, t1, 8\n   add t1, t1, s3\n   ble t1, a6, 26f\n   mv t1, a6\n"
+"26: slli t1, t1, 24\n   or a7, a7, t1\n   sw a7, 0(t5)\n"
+"addi t5, t5, 4\n   addi t6, t6, -1\n   bnez t6, 22b\n"
+"add t3, t3, t4\n   addiw a4, a4, -1\n   bnez a4, 21b\n"
+"ld s4, 32(sp)\n   ld s3, 24(sp)\n   ld s2, 16(sp)\n   ld s1, 8(sp)\n   ld s0, 0(sp)\n   addi sp, sp, 48\n"
+"9: ret\n"
+END(ui_fill)
+
+/* ---- 2. ui_jpeg_put(a0=c, a1=bx, a2=by, a3=block, a4=last) ---- */
+FUNC(ui_jpeg_put)
+"lwu t0, 16(a0)\n   ld t1, 216(a0)\n   ld t2, 224(a0)\n"
+"mul t3, a2, t0\n   mul t3, t3, t2\n   add t1, t1, t3\n   mul t3, a1, t0\n   add t1, t1, t3\n"
+"beqz a3, 10f\n   sext.w a4, a4\n   beqz a4, 10f\n"
+"addi t3, a0, 36\n   mv a0, t1\n   mv a1, t2\n   mv a2, a3\n   mv a3, t3\n"
+"li t4, 8\n   beq t0, t4, 1f\n   li t4, 4\n   beq t0, t4, 2f\n   li t4, 2\n   beq t0, t4, 3f\n"
+"tail " SYM(ui_jpeg_idct_1x1) "\n"
+"1: tail " SYM(jpeg_idct_8x8) "\n"
+"2: tail " SYM(jpeg_idct_4x4) "\n"
+"3: tail " SYM(jpeg_idct_2x2) "\n"
+"10: li t3, 128\n   beqz a3, 12f\n"
+"lh t3, 0(a3)\n   lhu t4, 36(a0)\n   mulw t3, t3, t4\n"
+"slliw t3, t3, 16\n   sraiw t3, t3, 16\n"
+"li t4, 1\n   bne t0, t4, 11f\n   addiw t3, t3, 4\n   sraiw t3, t3, 3\n   j 115f\n"
+"11: slliw t3, t3, 2\n"
+"li t4, 32767\n   ble t3, t4, 111f\n   mv t3, t4\n"
+"111: li t4, -32768\n   bge t3, t4, 112f\n   mv t3, t4\n"
+"112: addiw t3, t3, 16\n   sraiw t3, t3, 5\n"
+"115: addiw t3, t3, 128\n   bgez t3, 116f\n   li t3, 0\n"
+"116: li t4, 255\n   ble t3, t4, 12f\n   mv t3, t4\n"
+"12: slli t4, t3, 8\n   or t3, t3, t4\n   slli t4, t3, 16\n   or t3, t3, t4\n   slli t4, t3, 32\n   or t3, t3, t4\n"
+"li t4, 8\n   bne t0, t4, 13f\n"
+"sd t3, 0(t1)\n   add t1, t1, t2\n   sd t3, 0(t1)\n   add t1, t1, t2\n"
+"sd t3, 0(t1)\n   add t1, t1, t2\n   sd t3, 0(t1)\n   add t1, t1, t2\n"
+"sd t3, 0(t1)\n   add t1, t1, t2\n   sd t3, 0(t1)\n   add t1, t1, t2\n"
+"sd t3, 0(t1)\n   add t1, t1, t2\n   sd t3, 0(t1)\n   ret\n"
+"13: li t4, 4\n   bne t0, t4, 14f\n"
+"sw t3, 0(t1)\n   add t1, t1, t2\n   sw t3, 0(t1)\n   add t1, t1, t2\n"
+"sw t3, 0(t1)\n   add t1, t1, t2\n   sw t3, 0(t1)\n   ret\n"
+"14: li t4, 2\n   bne t0, t4, 15f\n"
+"sh t3, 0(t1)\n   add t1, t1, t2\n   sh t3, 0(t1)\n   ret\n"
+"15: li t4, 1\n   bne t0, t4, 16f\n   sb t3, 0(t1)\n   ret\n"
+"16: beqz t0, 19f\n   mv t4, t0\n"
+"17: mv t5, t1\n   mv t6, t0\n"
+"18: sb t3, 0(t5)\n   addi t5, t5, 1\n   addi t6, t6, -1\n   bnez t6, 18b\n"
+"add t1, t1, t2\n   addi t4, t4, -1\n   bnez t4, 17b\n"
+"19: ret\n"
+END(ui_jpeg_put)
+
+/* ---- 3. ui_jpeg_scan_data(a0=j, a1=mode) ---- */
+/* Frame (336B, 16B aligned):
+ *   [sp+0..127]   : block[64]
+ *   [sp+128..167] : bits (40B)
+ *   [sp+168]      : m (u64)
+ *   [sp+176]      : mx (u64)
+ *   [sp+184]      : my (u64)
+ *   [sp+192]      : left (u64)
+ *   [sp+200]      : each (u32)
+ *   [sp+204]      : dry (u32)
+ *   [sp+208..311] : s0..s11, ra (13 regs = 104B)
+ */
+FUNC(ui_jpeg_scan_data)
+"addi sp, sp, -320\n"
+"sd s0, 208(sp)\n   sd s1, 216(sp)\n   sd s2, 224(sp)\n   sd s3, 232(sp)\n"
+"sd s4, 240(sp)\n   sd s5, 248(sp)\n   sd s6, 256(sp)\n   sd s7, 264(sp)\n"
+"sd s8, 272(sp)\n   sd s9, 280(sp)\n   sd s10, 288(sp)\n   sd s11, 296(sp)\n   sd ra, 304(sp)\n"
+"mv s0, a0\n   mv s4, a1\n"                                       /* s0=j, s4=mode */
+"li t0, 36520\n   add s2, s0, t0\n"                               /* s2 = &j->component[0] */
+"li t0, 37372\n   add s1, s0, t0\n"                               /* s1 = &j->scan_count */
+"lwu t0, 0(s1)\n   li t1, 1\n   bne t0, t1, 1f\n"
+"lwu t2, 4(s1)\n   slli t2, t2, 8\n   add t2, s2, t2\n"
+"ld s3, 168(t2)\n   ld t3, 176(t2)\n   j 2f\n"                    /* s3=across */
+"1: ld s3, -36(s1)\n   ld t3, -28(s1)\n"
+"2: mul s5, s3, t3\n"                                             /* s5 = total */
+"ld t0, 84(s1)\n   ld t1, 92(s1)\n   ld t2, 100(s1)\n   ld t3, 108(s1)\n   ld t4, 116(s1)\n"
+"sd t0, 128(sp)\n   sd t1, 136(sp)\n   sd t2, 144(sp)\n   sd t3, 152(sp)\n   sd t4, 160(sp)\n"
+"sd zero, 168(sp)\n   sd zero, 176(sp)\n   sd zero, 184(sp)\n   sd zero, 192(sp)\n   sd zero, 200(sp)\n"
+"10: ld t0, 168(sp)\n   bgeu t0, s5, 80f\n"
+"ld t1, 192(sp)\n   bnez t1, 15f\n"
+"beqz t0, 11f\n   lw t2, 60(s1)\n   bnez t2, 11f\n"
+"li t2, 1\n   sw t2, 204(sp)\n   j 12f\n"
+"11: mv a0, s0\n   call " SYM(ui_jpeg_segment) "\n"
+"ld t0, 84(s1)\n   ld t1, 92(s1)\n   ld t2, 100(s1)\n   ld t3, 108(s1)\n   ld t4, 116(s1)\n"
+"sd t0, 128(sp)\n   sd t1, 136(sp)\n   sd t2, 144(sp)\n   sd t3, 152(sp)\n   sd t4, 160(sp)\n"
+"sw zero, 204(sp)\n"
+"12: lwu t0, 0(s1)\n   li t1, 0\n"
+"13: bgeu t1, t0, 14f\n"
+"slli t2, t1, 2\n   add t2, s1, t2\n   lwu t3, 4(t2)\n"
+"slli t3, t3, 8\n   add t3, s2, t3\n   sh zero, 164(t3)\n"
+"addi t1, t1, 1\n   j 13b\n"
+"14: sd zero, 36(s1)\n   lwu t1, -52(s1)\n   bnez t1, 15f\n   mv t1, s5\n"
+"15: addi t1, t1, -1\n   sd t1, 192(sp)\n"
+"lw t0, 204(sp)\n   bnez t0, 16f\n"
+"ld t1, 128(sp)\n   ld t2, 136(sp)\n   ld t3, 144(sp)\n   lwu t4, 160(sp)\n   lwu t5, 164(sp)\n"
+"sub t2, t2, t1\n   add t2, t2, t5\n   slli t2, t2, 3\n   sub t2, t2, t4\n"
+"sub t3, t3, t1\n   slli t3, t3, 3\n   sltu t0, t2, t3\n   xori t0, t0, 1\n   sw t0, 204(sp)\n"
+"16: beqz t0, 17f\n   beqz s4, 17f\n   lwu t1, -52(s1)\n   beqz t1, 80f\n"
+"17: sw zero, 200(sp)\n"
+"20: lwu t0, 200(sp)\n   lwu t1, 0(s1)\n   bgeu t0, t1, 70f\n"
+"slli t2, t0, 2\n   add t2, s1, t2\n   lwu t3, 4(t2)\n"
+"slli t3, t3, 8\n   add s6, s2, t3\n"                             /* s6 = c */
+"li t2, 1\n   beq t1, t2, 21f\n"
+"lwu s7, 4(s6)\n   lwu s8, 8(s6)\n   j 22f\n"                     /* s7=across_mcu, s8=down_mcu */
+"21: li s7, 1\n   li s8, 1\n"
+"22: li s9, 0\n"                                                  /* s9 = kv */
+"30: bgeu s9, s8, 60f\n   li s10, 0\n"                            /* s10 = kh */
+"31: bgeu s10, s7, 55f\n"
+"ld t1, 176(sp)\n   ld t2, 184(sp)\n   lwu t0, 0(s1)\n   li t3, 1\n   beq t0, t3, 32f\n"
+"lwu t3, 4(s6)\n   mul t1, t1, t3\n   add t1, t1, s10\n"
+"lwu t3, 8(s6)\n   mul t2, t2, t3\n   add t2, t2, s9\n"
+"32: lw t4, 204(sp)\n   bnez s4, 40f\n"
+"beqz t4, 33f\n"
+"mv a0, s6\n   mv a1, t1\n   mv a2, t2\n   li a3, 0\n   li a4, 0\n"
+"call " SYM(ui_jpeg_put) "\n   j 50f\n"
+"33: sd zero, 0(sp)\n   sd zero, 8(sp)\n   sd zero, 16(sp)\n   sd zero, 24(sp)\n"
+"sd zero, 32(sp)\n   sd zero, 40(sp)\n   sd zero, 48(sp)\n   sd zero, 56(sp)\n"
+"sd zero, 64(sp)\n   sd zero, 72(sp)\n   sd zero, 80(sp)\n   sd zero, 88(sp)\n"
+"sd zero, 96(sp)\n   sd zero, 104(sp)\n   sd zero, 112(sp)\n   sd zero, 120(sp)\n"
+"mv a0, s0\n   addi a1, sp, 128\n   mv a2, s6\n   mv a3, sp\n   li a4, 0\n"
+"call " SYM(ui_jpeg_block) "\n   mv a4, a0\n"
+"ld t1, 176(sp)\n   ld t2, 184(sp)\n   lwu t0, 0(s1)\n   li t3, 1\n   beq t0, t3, 34f\n"
+"lwu t3, 4(s6)\n   mul t1, t1, t3\n   add t1, t1, s10\n"
+"lwu t3, 8(s6)\n   mul t2, t2, t3\n   add t2, t2, s9\n"
+"34: mv a0, s6\n   mv a1, t1\n   mv a2, t2\n   mv a3, sp\n"
+"call " SYM(ui_jpeg_put) "\n   j 50f\n"
+"40: bnez t4, 50f\n"
+"ld t3, 184(s6)\n   mul t2, t2, t3\n   add t2, t2, t1\n   slli t2, t2, 7\n"
+"ld t3, 240(s6)\n   add a3, t3, t2\n"
+"mv a0, s0\n   addi a1, sp, 128\n   mv a2, s6\n   mv a4, s4\n"
+"call " SYM(ui_jpeg_block) "\n"
+"50: addi s10, s10, 1\n   j 31b\n"
+"55: addi s9, s9, 1\n   j 30b\n"
+"60: lwu t0, 200(sp)\n   addi t0, t0, 1\n   sw t0, 200(sp)\n   j 20b\n"
+"70: li t0, 1\n   sw t0, -12(s1)\n"
+"ld t0, 168(sp)\n   addi t0, t0, 1\n   sd t0, 168(sp)\n"
+"ld t1, 176(sp)\n   ld t2, 184(sp)\n   addi t1, t1, 1\n   bne t1, s3, 71f\n"
+"li t1, 0\n   addi t2, t2, 1\n"
+"71: sd t1, 176(sp)\n   sd t2, 184(sp)\n   j 10b\n"
+"80: lw t0, 60(s1)\n   beqz t0, 90f\n"
+"mv a0, s0\n   call " SYM(ui_jpeg_segment) "\n   j 80b\n"
+"90: ld ra, 304(sp)\n   ld s11, 296(sp)\n   ld s10, 288(sp)\n   ld s9, 280(sp)\n"
+"ld s8, 272(sp)\n   ld s7, 264(sp)\n   ld s6, 256(sp)\n   ld s5, 248(sp)\n"
+"ld s4, 240(sp)\n   ld s3, 232(sp)\n   ld s2, 224(sp)\n   ld s1, 216(sp)\n   ld s0, 208(sp)\n"
+"addi sp, sp, 320\n   ret\n"
+END(ui_jpeg_scan_data)
+
+/* ---- 4. ui_jpeg_scan(a0=j, a1=at, a2=length) -> a0 ---- */
+FUNC(ui_jpeg_scan)
+"li t0, 37352\n   add t0, a0, t0\n"                               /* &j->frame */
+"lw t1, 0(t0)\n   beqz t1, 90f\n   beqz a2, 90f\n"
+"lbu a3, 0(a1)\n   beqz a3, 90f\n"                                /* a3 = count */
+"lwu a4, -64(t0)\n   bgtu a3, a4, 90f\n"                          /* a4 = components */
+"slli t1, a3, 1\n   addi t1, t1, 4\n   bltu a2, t1, 90f\n"
+"li t1, 36520\n   add t1, a0, t1\n"                               /* &j->component[0] */
+"li a5, 0\n"                                                      /* each = 0 */
+"1: bgeu a5, a3, 10f\n"
+"slli t2, a5, 1\n   add t2, a1, t2\n   lbu t3, 1(t2)\n"           /* id */
+"li a6, 0\n"                                                      /* which = 0 */
+"2: bgeu a6, a4, 90f\n"
+"slli t4, a6, 8\n   add t4, t1, t4\n   lwu t5, 0(t4)\n"
+"beq t5, t3, 3f\n   addi a6, a6, 1\n   j 2b\n"
+"3: li a7, 0\n"
+"4: bgeu a7, a5, 5f\n"
+"slli t5, a7, 2\n   add t5, t0, t5\n   lwu t6, 24(t5)\n"
+"beq t6, a6, 90f\n   addi a7, a7, 1\n   j 4b\n"
+"5: slli t5, a5, 2\n   add t5, t0, t5\n   sw a6, 24(t5)\n"
+"lbu t5, 2(t2)\n   srli t6, t5, 4\n   andi t5, t5, 15\n"
+"sw t6, 20(t4)\n   sw t5, 24(t4)\n"
+"li t3, 3\n   bgtu t6, t3, 90f\n   bgtu t5, t3, 90f\n"
+"addi a5, a5, 1\n   j 1b\n"
+"10: sw a3, 20(t0)\n"
+"slli t2, a3, 1\n   add t2, a1, t2\n"
+"lbu a4, 1(t2)\n   lbu a5, 2(t2)\n   lbu a6, 3(t2)\n"
+"srli a7, a6, 4\n   andi a6, a6, 15\n"                            /* a4=ss, a5=se, a7=ah, a6=al */
+"lw t2, 4(t0)\n   bnez t2, 11f\n"
+"li t6, 0\n   li a4, 0\n   li a5, 63\n   li a7, 0\n   li a6, 0\n   j 15f\n"
+"11: li t2, 63\n   bgtu a5, t2, 90f\n   bgtu a4, a5, 90f\n"
+"bnez a4, 12f\n   bnez a5, 90f\n   j 13f\n"
+"12: li t2, 1\n   bne a3, t2, 90f\n"
+"13: li t2, 13\n   bgtu a6, t2, 90f\n"
+"beqz a7, 14f\n   addi t2, a7, -1\n   bne a6, t2, 90f\n"
+"14: snez t2, a7\n   beqz a4, 145f\n   addi t6, t2, 3\n   j 15f\n"
+"145: addi t6, t2, 1\n"
+"15: sw a4, 40(t0)\n   sw a5, 44(t0)\n   sw a7, 48(t0)\n   sw a6, 52(t0)\n"
+/* t6 = mode; validate tables, latch quant (128B copy), accumulate visits in a2 */
+"li a2, 0\n   li a4, 0\n   li a7, 4496\n"
+"20: bgeu a4, a3, 30f\n"
+"slli t2, a4, 2\n   add t2, t0, t2\n   lwu t3, 24(t2)\n"
+"slli t3, t3, 8\n   add a5, t1, t3\n"                             /* a5 = c */
+"li t2, 1\n   bgtu t6, t2, 21f\n"
+"lwu t3, 20(a5)\n   mul t3, t3, a7\n   add t3, a0, t3\n   li t4, 4516\n   add t3, t3, t4\n"
+"lw t3, 0(t3)\n   beqz t3, 90f\n"
+"21: beqz t6, 22f\n   li t2, 3\n   bltu t6, t2, 23f\n"
+"22: lwu t3, 24(a5)\n   mul t3, t3, a7\n   add t3, a0, t3\n   li t4, 22500\n   add t3, t3, t4\n"
+"lw t3, 0(t3)\n   beqz t3, 90f\n"
+"23: lw t3, 28(a5)\n   bnez t3, 24f\n"
+"lwu t3, 12(a5)\n   li t4, 36504\n   add t4, a0, t4\n   slli t5, t3, 2\n   add t4, t4, t5\n"
+"lw t4, 0(t4)\n   beqz t4, 90f\n"
+"li t4, 35992\n   add t4, a0, t4\n   slli t5, t3, 7\n   add t4, t4, t5\n"
+"addi t5, a5, 36\n   li a6, 16\n"
+"235: ld t2, 0(t4)\n   sd t2, 0(t5)\n   addi t4, t4, 8\n   addi t5, t5, 8\n   addi a6, a6, -1\n   bnez a6, 235b\n"
+"li t2, 1\n   sw t2, 28(a5)\n"
+"24: li t2, 1\n   sw t2, 32(a5)\n"
+"bne a3, t2, 25f\n"
+"ld t3, 168(a5)\n   ld t4, 176(a5)\n   mul t3, t3, t4\n   add a2, a2, t3\n   j 26f\n"
+"25: ld t3, -16(t0)\n   ld t4, -8(t0)\n   mul t3, t3, t4\n"
+"lwu t4, 4(a5)\n   lwu t5, 8(a5)\n   mul t4, t4, t5\n   mul t3, t3, t4\n   add a2, a2, t3\n"
+"26: addi a4, a4, 1\n   j 20b\n"
+"30: ld t2, 64(t0)\n   ld t3, 72(t0)\n   add t2, t2, a2\n   sd t2, 64(t0)\n"
+"bgtu t2, t3, 90f\n"
+"addi sp, sp, -16\n   sd ra, 8(sp)\n"
+"mv a1, t6\n   call " SYM(ui_jpeg_scan_data) "\n"
+"ld ra, 8(sp)\n   addi sp, sp, 16\n   li a0, 1\n   ret\n"
+"90: li a0, 0\n   ret\n"
+END(ui_jpeg_scan)
+
+/* ---- 5. ui_jpeg_clean(a0=c) ---- */
+FUNC(ui_jpeg_clean)
+"addi a5, a0, 36\n"
+"lwu a4, 16(a0)\n"
+"ld a3, 208(a0)\n"
+"ld a2, 200(a0)\n"
+"ld a1, 224(a0)\n"
+"ld a0, 216(a0)\n"
+"tail " SYM(ui_jpeg_clean_plane) "\n"
+END(ui_jpeg_clean)
+
+/* ---- 6. ui_jpeg_row(a0=j, a1=c, a2=y, a3=into) -> a0 ---- */
+FUNC(ui_jpeg_row)
+"li t0, 37292\n   add t0, a0, t0\n"                               /* &j->hmax */
+"lwu t1, 16(a1)\n   lwu a4, 4(a1)\n   lwu a5, 8(a1)\n"
+"mulw a4, a4, t1\n   mulw a5, a5, t1\n"                           /* a4=across, a5=down */
+"lwu t2, 16(t0)\n   lwu a6, 0(t0)\n   lwu a7, 4(t0)\n"
+"mulw a6, a6, t2\n   mulw a7, a7, t2\n"                           /* a6=across_out, a7=down_out */
+"ld t3, 216(a1)\n   ld t4, 224(a1)\n"                             /* plane, pitch */
+"bne a4, a6, 1f\n   bne a5, a7, 1f\n"
+"mul t5, a2, t4\n   add a0, t3, t5\n   ret\n"
+"1: li t5, 1\n   bleu t2, t5, 10f\n"
+"slli t5, a5, 1\n   bne t5, a7, 10f\n"
+"ld t6, 200(a1)\n"                                                /* c->width */
+"beq a4, a6, 2f\n"
+"li t5, 2\n   bleu t6, t5, 10f\n"
+"slli t5, a4, 1\n   bne t5, a6, 10f\n"
+"2: srli t1, a2, 1\n   ld t5, 208(a1)\n"                          /* row, c->height */
+"andi t2, a2, 1\n   beqz t2, 3f\n"
+"addi t0, t1, 1\n   bltu t0, t5, 4f\n   mv t0, t1\n   j 4f\n"
+"3: mv t0, t1\n   beqz t1, 4f\n   addi t0, t1, -1\n"
+"4: addi sp, sp, -16\n   sd ra, 8(sp)\n   sd s0, 0(sp)\n   mv s0, a3\n"
+"mul t1, t1, t4\n   add a1, t3, t1\n"                             /* near */
+"mul t0, t0, t4\n   add a2, t3, t0\n"                             /* far */
+"mv a0, a3\n   mv a3, t6\n"
+"bne a4, a6, 5f\n"
+"addi a4, t2, 1\n   call " SYM(samples_blend_rows) "\n"
+"mv a0, s0\n   ld s0, 0(sp)\n   ld ra, 8(sp)\n   addi sp, sp, 16\n   ret\n"
+"5: call " SYM(samples_double_rows) "\n"
+"mv a0, s0\n   ld s0, 0(sp)\n   ld ra, 8(sp)\n   addi sp, sp, 16\n   ret\n"
+"10: mul t1, a2, a5\n   divu t1, t1, a7\n   mul t1, t1, t4\n   add t3, t3, t1\n" /* near */
+"li t5, 1\n   bleu t2, t5, 12f\n"
+"bne a5, a7, 12f\n   slli t5, a4, 1\n   bne t5, a6, 12f\n"
+"ld t6, 200(a1)\n   li t5, 2\n   bleu t6, t5, 12f\n"
+"addi sp, sp, -16\n   sd ra, 8(sp)\n   sd s0, 0(sp)\n   mv s0, a3\n"
+"mv a0, a3\n   mv a1, t3\n   mv a2, t6\n   call " SYM(samples_double) "\n"
+"mv a0, s0\n   ld s0, 0(sp)\n   ld ra, 8(sp)\n   addi sp, sp, 16\n   ret\n"
+"12: bne a4, a6, 13f\n   mv a0, t3\n   ret\n"
+"13: lwu t1, 20(t0)\n   mv a0, a3\n   beqz t1, 19f\n"
+"li t2, 0\n"                                                      /* num = 0 */
+"17: lbu t4, 0(t3)\n   sb t4, 0(a3)\n   addi a3, a3, 1\n   add t2, t2, a4\n"
+"18: bltu t2, a6, 185f\n   sub t2, t2, a6\n   addi t3, t3, 1\n   j 18b\n"
+"185: addi t1, t1, -1\n   bnez t1, 17b\n"
+"19: ret\n"
+END(ui_jpeg_row)
+);
+#endif /* ISA */
+
+#endif /* LIB_UI_WAVE6D_IMPLEMENTED */
+#endif /* LIB_UI_WAVE6D_IMPLEMENTATION */
+
 
 #ifdef UI_ASM_DEFINED_VOCAB
 #undef UI_ASM_DEFINED_VOCAB
