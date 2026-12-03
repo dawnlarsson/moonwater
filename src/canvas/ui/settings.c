@@ -1395,6 +1395,8 @@ static positive settings_keep_left(void) { positive now = (positive)ui_kit.now; 
 static fn settings_keep_label(char address_to into, positive room) { language_format(into, room, WORDS(settings_size_keep), (long)settings_resize.width, (long)settings_resize.height, (long)settings_keep_left()); }
 
 static fn settings_change(int row, const char address_to value);
+static fn settings_dialog_open(int kind, int row);
+static fn settings_dialog_close_keep(void);
 static fn settings_say_redraw(const char address_to line) { settings_say((string_address)line); ui_page_redraw(&settings.page); }
 
 static positive settings_mode_cmd(char address_to value, positive room, const char address_to name, const char address_to verb, unsigned int w, unsigned int h, char address_to back, positive back_room)
@@ -1412,6 +1414,7 @@ static fn settings_keep_back(b32 refused)
         char value[SETTINGS_TYPED], back[32], line[SETTINGS_STATUS];
         int row = settings_output_row(SETTINGS_OUT_SIZE);
         settings_resize.on = false;
+        settings_dialog_close_keep();
         if (row < 0)
                 return;
         settings_mode_cmd(value, sizeof(value), settings_resize.name, " mode ", settings_resize.old_w, settings_resize.old_h, back, sizeof(back));
@@ -1473,8 +1476,6 @@ static const char address_to settings_output_text(int row, int chosen)
         case SETTINGS_OUT_SCALE:     return settings_scale_label(t->output_asked_scale[chosen], t->output_asked_scale[chosen] == settings_scale_suggested(t, chosen), settings_shown_rate, sizeof(settings_shown_rate)), settings_shown_rate;
         case SETTINGS_OUT_PRIMARY:   return language_text(settings_out_specs[SETTINGS_OUT_PRIMARY].pair_text[chosen != 0]);
         case SETTINGS_OUT_SIZE:
-                if (settings_keep_here(chosen))
-                        return settings_keep_label(settings_shown_rate, sizeof(settings_shown_rate)), settings_shown_rate;
                 for (unsigned int at = 0; at < settings_sizes_of(chosen); at++)
                         if (t->output_size[chosen][at][0] == t->output_mode_w[chosen] && t->output_size[chosen][at][1] == t->output_mode_h[chosen])
                                 return settings_size_label(t, chosen, at, settings_shown_rate, sizeof(settings_shown_rate)), settings_shown_rate;
@@ -1497,7 +1498,7 @@ static const char address_to settings_row_text(int row, int chosen)
         const char address_to shown = settings_output_text(row, chosen), address_to fmt;
         unsigned char out = settings_rows[row].output;
         const struct settings_out_spec address_to spec = out < 10 ? &settings_out_specs[out] : null;
-        if (chosen < 0 || !spec || !spec->refused_bit || !(t->output_refused[chosen] & spec->refused_bit) || (out == SETTINGS_OUT_SIZE && settings_keep_here(chosen)))
+        if (chosen < 0 || !spec || !spec->refused_bit || !(t->output_refused[chosen] & spec->refused_bit))
                 return shown;
         fmt = language_text(spec->refused_text);
         if (out == SETTINGS_OUT_REFRESH)
@@ -3392,7 +3393,7 @@ static fn settings_feed_keys(void)
         char line[SETTINGS_PROBE], address_to text;
         positive at, size, count = 0;
         int area = SETTINGS_KEYS_WATERLINK;
-        b32 added = false;
+        b32 added[SETTINGS_KEYS_AREAS] = {0};
 
         for (at = 0; settings_feed_line(&at, line, sizeof(line), &text, &size);)
         {
@@ -3402,9 +3403,10 @@ static fn settings_feed_keys(void)
 
                 if (started >= 0)
                 {
-                        // The link's area ends: its add row, before the next area's keys.
-                        if (area == SETTINGS_KEYS_WATERLINK && started != SETTINGS_KEYS_WATERLINK && !added && (it = settings_item_slot(SETTINGS_KEYS_LIST, count)))
-                                it->kind = SETTINGS_ADD, it->where = SETTINGS_KEYS_WATERLINK, count++, added = true,
+                        // Waterlink, SSH, and Trust each end with an Add key row before the next area starts.
+                        if (area != started && area >= SETTINGS_KEYS_WATERLINK && area <= SETTINGS_KEYS_TRUST && !added[area] &&
+                            (it = settings_item_slot(SETTINGS_KEYS_LIST, count)))
+                                it->kind = SETTINGS_ADD, it->where = (unsigned char)area, count++, added[area] = true,
                                 settings_item_label(it, WORDS(settings_keys_add), string_length((string_address)WORDS(settings_keys_add)));
                         area = started;
                         continue;
@@ -3419,11 +3421,11 @@ static fn settings_feed_keys(void)
                 string_copy_bounded((string_address)it->detail, (string_address)key.fingerprint, sizeof(it->detail));
                 count++;
         }
-        if (!added && (area == SETTINGS_KEYS_WATERLINK || !count))
+        if (area >= SETTINGS_KEYS_WATERLINK && area <= SETTINGS_KEYS_TRUST && !added[area])
         {
                 struct settings_item address_to it = settings_item_slot(SETTINGS_KEYS_LIST, count);
                 if (it)
-                        it->kind = SETTINGS_ADD, it->where = SETTINGS_KEYS_WATERLINK, count++,
+                        it->kind = SETTINGS_ADD, it->where = (unsigned char)area, count++, added[area] = true,
                         settings_item_label(it, WORDS(settings_keys_add), string_length((string_address)WORDS(settings_keys_add)));
         }
         if (settings.runner.cut_lines)
@@ -3745,7 +3747,17 @@ static const char address_to settings_button_words(int row)
         code is used or runs out; every other ending stays until it is closed, and a refusal of the connect pop-up leaves its fields
         to be typed again.
 */
-enum { SETTINGS_DIALOG_NONE = 0, SETTINGS_DIALOG_PAIR = 1, SETTINGS_DIALOG_CONNECT = 2 };
+enum {
+        SETTINGS_DIALOG_NONE = 0,
+        SETTINGS_DIALOG_PAIR = 1,
+        SETTINGS_DIALOG_CONNECT = 2,
+        SETTINGS_DIALOG_KEEP_RES = 3,
+        SETTINGS_DIALOG_SSH_KEY = 4,
+        SETTINGS_DIALOG_TRUST_KEY = 5,
+        SETTINGS_DIALOG_BLOCK_KEY = 6,
+};
+static b32 settings_dialog_is_key(int kind) { return kind == SETTINGS_DIALOG_SSH_KEY || kind == SETTINGS_DIALOG_TRUST_KEY || kind == SETTINGS_DIALOG_BLOCK_KEY; }
+static fn settings_trust_browse(void);
 enum { SETTINGS_DIALOG_TYPING = 0, SETTINGS_DIALOG_WAITING = 1, SETTINGS_DIALOG_DONE = 2 };
 #define SETTINGS_DIALOG_W 440                  // the panel's width at most, logical
 #define SETTINGS_DIALOG_PAD 24                 // its padding
@@ -3973,6 +3985,46 @@ static fn settings_dialog_wipe(void)
 }
 
 static fn settings_dialog_close(void) { settings_dialog_wipe(), ui_page_redraw(&settings.page); }
+static fn settings_dialog_close_keep(void) { if (settings_dialog.kind == SETTINGS_DIALOG_KEEP_RES) settings_dialog_close(); }
+
+static fn settings_dialog_key_body(int kind)
+{
+        positive used = 0;
+        if (kind == SETTINGS_DIALOG_SSH_KEY)
+        {
+                const char address_to l1 = "Authorize an SSH public key to sign in to this machine.";
+                const char address_to l2 = "Paste a single key line (ed25519, rsa, or ecdsa):";
+                const char address_to l3 = "Example: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... user@host";
+                const char address_to l4 = "CLI / Docs: moonwater keys ssh add \"<public-key>\"";
+                used = settings_dialog_add(used, l1, string_length((string_address)l1));
+                used = settings_dialog_add(used, l2, string_length((string_address)l2));
+                used = settings_dialog_add(used, l3, string_length((string_address)l3));
+                used = settings_dialog_add(used, l4, string_length((string_address)l4));
+        }
+        else if (kind == SETTINGS_DIALOG_TRUST_KEY)
+        {
+                const char address_to l1 = "Add a trusted CA certificate system-wide for TLS connections.";
+                const char address_to l2 = "Choose a .pem or .crt file with Browse, or enter its full path:";
+                const char address_to l3 = "Example: /home/user/certs/internal-ca.pem";
+                const char address_to l4 = "CLI / Docs: moonwater keys trust add <path-to-cert.pem>";
+                used = settings_dialog_add(used, l1, string_length((string_address)l1));
+                used = settings_dialog_add(used, l2, string_length((string_address)l2));
+                used = settings_dialog_add(used, l3, string_length((string_address)l3));
+                used = settings_dialog_add(used, l4, string_length((string_address)l4));
+        }
+        else if (kind == SETTINGS_DIALOG_BLOCK_KEY)
+        {
+                const char address_to l1 = "Block a TLS certificate or public-key fingerprint so connections using it are rejected.";
+                const char address_to l2 = "Enter the SHA-256 fingerprint or certificate identifier:";
+                const char address_to l3 = "Example: sha256:9f86d081884c7d659a2feaa0c55ad015...";
+                const char address_to l4 = "CLI / Docs: moonwater keys trust block <fingerprint>";
+                used = settings_dialog_add(used, l1, string_length((string_address)l1));
+                used = settings_dialog_add(used, l2, string_length((string_address)l2));
+                used = settings_dialog_add(used, l3, string_length((string_address)l3));
+                used = settings_dialog_add(used, l4, string_length((string_address)l4));
+        }
+        settings_dialog_set(used);
+}
 
 static fn settings_dialog_open(int kind, int row)
 {
@@ -3996,6 +4048,35 @@ static fn settings_dialog_open(int kind, int row)
                 d->field[1].accept = settings_link_code_accepts, d->field[1].most = SETTINGS_DIALOG_CODE_MOST;
                 d->field[1].most_said = WORDS(settings_link_code_rule);
                 ui_field_focus(&d->field[1], false);
+        }
+        else if (kind == SETTINGS_DIALOG_KEEP_RES)
+        {
+                ui_buttons_set(&d->buttons, 0, "Revert", null);
+                ui_buttons_set(&d->buttons, 1, "Keep", null);
+                ui_control_start(&d->buttons.button[0]), ui_control_start(&d->buttons.button[1]);
+        }
+        else if (settings_dialog_is_key(kind))
+        {
+                d->well[0].kind = UI_INPUT;
+                ui_control_start(&d->well[0]);
+                d->fields = (unsigned int)ui_field_open(&d->field[0], &settings.own, "");
+                d->field[0].most = SETTINGS_TYPED - 1;
+                if (kind == SETTINGS_DIALOG_TRUST_KEY)
+                {
+                        ui_buttons_set(&d->buttons, 0, WORDS(settings_link_cancel), null);
+                        ui_buttons_set(&d->buttons, 1, "Browse...", null);
+                        ui_buttons_set(&d->buttons, 2, "Add", null);
+                        ui_control_start(&d->buttons.button[0]), ui_control_start(&d->buttons.button[1]), ui_control_start(&d->buttons.button[2]);
+                }
+                else
+                {
+                        ui_buttons_set(&d->buttons, 0, WORDS(settings_link_cancel), null);
+                        ui_buttons_set(&d->buttons, 1, kind == SETTINGS_DIALOG_BLOCK_KEY ? "Block" : "Add Key", null);
+                        ui_control_start(&d->buttons.button[0]), ui_control_start(&d->buttons.button[1]);
+                }
+                settings_dialog_key_body(kind);
+                ui_page_redraw(&settings.page);
+                return;
         }
         settings_dialog_set(0);
         ui_page_redraw(&settings.page);
@@ -4045,6 +4126,37 @@ static fn settings_dialog_submit(void)
         char name[SETTINGS_DIALOG_NAME_MOST + 2], typed[SETTINGS_DIALOG_CODE_MOST + 2], symbol[SETTINGS_DIALOG_SYMBOLS], value[SETTINGS_TYPED];
         positive length, symbols = 0, at;
         b32 good;
+        if (d->kind == SETTINGS_DIALOG_KEEP_RES)
+        {
+                char line[SETTINGS_STATUS];
+                settings_resize.on = false;
+                settings_dialog_close();
+                language_format(line, sizeof(line), WORDS(settings_size_kept), (long)settings_resize.width, (long)settings_resize.height);
+                return settings_say_redraw(line);
+        }
+        if (settings_dialog_is_key(d->kind))
+        {
+                positive start = 0;
+                int way_row = settings_way_row(d->kind == SETTINGS_DIALOG_SSH_KEY ? 6 : d->kind == SETTINGS_DIALOG_TRUST_KEY ? 7 : 8);
+                if (!(d->fields & 1u))
+                        return;
+                length = ui_text_string(&d->field[0], (p8 address_to)value, sizeof(value));
+                while (start < length && value[start] == ' ')
+                        start++;
+                while (length > start && value[length - 1] == ' ')
+                        length--;
+                value[length] = 0, length -= start;
+                if (!length)
+                {
+                        settings_wipe(value, sizeof(value));
+                        string_copy_bounded((string_address)d->tag, (string_address) "EMPTY", sizeof(d->tag));
+                        return ui_page_redraw(&settings.page);
+                }
+                if (way_row >= 0)
+                        settings_change(way_row, value + start);
+                settings_wipe(value, sizeof(value));
+                return settings_dialog_close();
+        }
         if (d->kind != SETTINGS_DIALOG_CONNECT || d->phase != SETTINGS_DIALOG_TYPING || d->fields != 3)
                 return;
         length = ui_text_string(&d->field[0], (p8 address_to)name, sizeof(name));
@@ -4102,6 +4214,11 @@ static fn settings_dialog_submit(void)
 static fn settings_dialog_escape(void)
 {
         struct settings_dialog address_to d = &settings_dialog;
+        if (d->kind == SETTINGS_DIALOG_KEEP_RES)
+        {
+                settings_keep_back(false);
+                return;
+        }
         if (d->phase == SETTINGS_DIALOG_WAITING && settings_dialog_running(d->row))
         {
                 string_address words[4] = {settings.moonwater, (string_address) "link", (string_address) "cancel", null};
@@ -4147,7 +4264,9 @@ static fn settings_dialog_focus(int field)
 static b32 settings_dialog_key(const struct window_event address_to event)
 {
         struct settings_dialog address_to d = &settings_dialog;
-        b32 typing = d->kind == SETTINGS_DIALOG_CONNECT && d->phase == SETTINGS_DIALOG_TYPING && d->fields == 3;
+        b32 typing_connect = d->kind == SETTINGS_DIALOG_CONNECT && d->phase == SETTINGS_DIALOG_TYPING && d->fields == 3;
+        b32 typing_key = settings_dialog_is_key(d->kind) && (d->fields & 1u);
+        b32 typing = typing_connect || typing_key;
         int key = (int)event->a;
         if (!(event->flags & WINDOW_KEY_DOWN) || ui_key_modifier(key))
                 return true;
@@ -4157,13 +4276,15 @@ static b32 settings_dialog_key(const struct window_event address_to event)
         if (key == UI_KEY_TAB)
         {
                 int step = (event->flags & WINDOW_KEY_SHIFT) ? -1 : 1;
-                if (typing)
+                if (typing_connect)
                         settings_dialog_focus((d->focus + step + 2) % 2);
                 return true;
         }
         if (key == UI_KEY_ENTER || key == UI_KEY_ENTER_PAD)
         {
-                if (typing && d->focus == 0 && !doc_length(&d->field[1].doc))
+                if (d->kind == SETTINGS_DIALOG_KEEP_RES)
+                        settings_dialog_submit();
+                else if (typing_connect && d->focus == 0 && !doc_length(&d->field[1].doc))
                         settings_dialog_focus(1);
                 else if (typing)
                         settings_dialog_submit();
@@ -4173,8 +4294,11 @@ static b32 settings_dialog_key(const struct window_event address_to event)
         }
         if (!typing)
                 return true;
-        ui_field_focus(&d->field[!d->focus], false), ui_field_focus(&d->field[d->focus], true);
-        settings_dialog_asked(&d->field[d->focus], ui_field_event(&settings.ui, &d->field[d->focus], &settings.popup, event, ui_kit.pointer_x, ui_kit.pointer_y));
+        if (typing_connect)
+                ui_field_focus(&d->field[!d->focus], false), ui_field_focus(&d->field[d->focus], true);
+        else
+                ui_field_focus(&d->field[0], true);
+        settings_dialog_asked(&d->field[typing_key ? 0 : d->focus], ui_field_event(&settings.ui, &d->field[typing_key ? 0 : d->focus], &settings.popup, event, ui_kit.pointer_x, ui_kit.pointer_y));
         return true;
 }
 
@@ -4182,7 +4306,9 @@ static b32 settings_dialog_key(const struct window_event address_to event)
 static b32 settings_dialog_event(const struct window_event address_to event)
 {
         struct settings_dialog address_to d = &settings_dialog;
-        b32 typing = d->kind == SETTINGS_DIALOG_CONNECT && d->phase == SETTINGS_DIALOG_TYPING && d->fields == 3;
+        b32 typing_connect = d->kind == SETTINGS_DIALOG_CONNECT && d->phase == SETTINGS_DIALOG_TYPING && d->fields == 3;
+        b32 typing_key = settings_dialog_is_key(d->kind) && (d->fields & 1u);
+        b32 typing = typing_connect || typing_key;
         int x = event->type == WINDOW_EVENT_MOTION ? (int)event->a : ui_kit.pointer_x, y = event->type == WINDOW_EVENT_MOTION ? (int)event->b : ui_kit.pointer_y;
         p32 asks;
         if (event->type == WINDOW_EVENT_KEY)
@@ -4195,6 +4321,8 @@ static b32 settings_dialog_event(const struct window_event address_to event)
                         struct ui_text address_to t = d->field[1].pasting ? &d->field[1] : d->field[0].pasting ? &d->field[0] : &d->field[d->focus];
                         settings_dialog_asked(t, ui_field_event(&settings.ui, t, &settings.popup, event, x, y));
                 }
+                else if (d->fields & 1u)
+                        settings_dialog_asked(&d->field[0], ui_field_event(&settings.ui, &d->field[0], &settings.popup, event, x, y));
                 return true;
         }
         if (event->type != WINDOW_EVENT_MOTION && event->type != WINDOW_EVENT_BUTTON)
@@ -4204,20 +4332,35 @@ static b32 settings_dialog_event(const struct window_event address_to event)
                 ui_page_redraw(&settings.page);
         if (asks & UI_BUTTONS_FIRED)
         {
-                if (d->buttons.fired == 1)
-                        settings_dialog_submit();
-                else if (d->buttons.fired == 0)
-                        settings_dialog_escape();
+                if (d->kind == SETTINGS_DIALOG_TRUST_KEY)
+                {
+                        if (d->buttons.fired == 2)
+                                settings_dialog_submit();
+                        else if (d->buttons.fired == 1)
+                                settings_dialog_close(), settings_trust_browse();
+                        else if (d->buttons.fired == 0)
+                                settings_dialog_escape();
+                }
+                else
+                {
+                        if (d->buttons.fired == 1)
+                                settings_dialog_submit();
+                        else if (d->buttons.fired == 0)
+                                settings_dialog_escape();
+                }
                 return true;
         }
         if ((asks & UI_BUTTONS_TAKEN) || !typing)
                 return true;
-        for (int k = 0; k < 2; k++)
-                if (event->type == WINDOW_EVENT_BUTTON && (event->flags & WINDOW_KEY_DOWN) && k != d->focus && ui_text_reach(&settings.ui, &d->field[k], x, y))
-                        settings_dialog_focus(k);
-        asks = ui_field_event(&settings.ui, &d->field[d->focus], &settings.popup, event, x, y);
+        if (typing_connect)
+        {
+                for (int k = 0; k < 2; k++)
+                        if (event->type == WINDOW_EVENT_BUTTON && (event->flags & WINDOW_KEY_DOWN) && k != d->focus && ui_text_reach(&settings.ui, &d->field[k], x, y))
+                                settings_dialog_focus(k);
+        }
+        asks = ui_field_event(&settings.ui, &d->field[typing_key ? 0 : d->focus], &settings.popup, event, x, y);
         // A press outside the field is no commit and no cancel here: the pop-up stays until it is ended.
-        settings_dialog_asked(&d->field[d->focus], asks & ~(p32)(UI_TEXT_COMMIT | UI_TEXT_CANCEL));
+        settings_dialog_asked(&d->field[typing_key ? 0 : d->focus], asks & ~(p32)(UI_TEXT_COMMIT | UI_TEXT_CANCEL));
         return true;
 }
 
@@ -4251,6 +4394,8 @@ static long settings_dialog_tick(long timeout)
         }
         if (d->kind == SETTINGS_DIALOG_CONNECT && d->phase == SETTINGS_DIALOG_TYPING && d->fields == 3)
                 timeout = ui_field_tick(&settings.ui, &settings.page, &d->field[d->focus], timeout, settings.focused);
+        else if (settings_dialog_is_key(d->kind) && (d->fields & 1u))
+                timeout = ui_field_tick(&settings.ui, &settings.page, &d->field[0], timeout, settings.focused);
         return timeout;
 }
 
@@ -4283,11 +4428,18 @@ static fn settings_dialog_paint(struct ui address_to ui)
         struct settings_dialog address_to d = &settings_dialog;
         int scale = ui->scale > 0 ? ui->scale : 100, wide = settings.width * 100 / scale, tall = settings.height * 100 / scale;
         int w = wide - 2 * UI_PAD < SETTINGS_DIALOG_W ? wide - 2 * UI_PAD : SETTINGS_DIALOG_W, inner = w - 2 * SETTINGS_DIALOG_PAD, x = (wide - w) / 2;
-        b32 pair = d->kind == SETTINGS_DIALOG_PAIR, waiting = d->phase == SETTINGS_DIALOG_WAITING && settings_dialog_running(d->row);
+        b32 pair = d->kind == SETTINGS_DIALOG_PAIR, keep_res = d->kind == SETTINGS_DIALOG_KEEP_RES, key_modal = settings_dialog_is_key(d->kind);
+        b32 waiting = d->phase == SETTINGS_DIALOG_WAITING && settings_dialog_running(d->row);
         b32 clock = waiting && (!pair || d->code[0]), chip = d->tag[0] && !waiting;
-        int lines, shown, h, y, top, left, right, start, buttons = d->phase == SETTINGS_DIALOG_DONE ? 1 : pair ? 1 : 2;
+        int lines, shown, h, y, top, left, right, start;
+        int buttons = d->kind == SETTINGS_DIALOG_TRUST_KEY ? 3 : keep_res || key_modal ? 2 : d->phase == SETTINGS_DIALOG_DONE ? 1 : pair ? 1 : 2;
         unsigned int ink = ui_role(UI_ON_SURFACE) | 0xff000000u, quiet = ui_text_colour(ui, UI_ON_SURFACE_VARIANT) | 0xff000000u;
-        const char address_to title = pair ? language_of(settings_rows[d->row].label) : WORDS(settings_link_type);
+        const char address_to title = pair ? language_of(settings_rows[d->row].label)
+                                      : keep_res ? "Keep display settings?"
+                                      : d->kind == SETTINGS_DIALOG_SSH_KEY ? "Add SSH Public Key"
+                                      : d->kind == SETTINGS_DIALOG_TRUST_KEY ? "Add Trusted TLS Certificate"
+                                      : d->kind == SETTINGS_DIALOG_BLOCK_KEY ? "Block TLS Key"
+                                      : WORDS(settings_link_type);
         char line[SETTINGS_DIALOG_LINE], left_text[16];
         struct ui_box panel;
         // The window is never this narrow (its least width is the widest group's): the panel is drawn at its least, cut at the edge.
@@ -4295,6 +4447,16 @@ static fn settings_dialog_paint(struct ui address_to ui)
                 return;
         if (inner < 160)
                 inner = 160, w = inner + 2 * SETTINGS_DIALOG_PAD, x = (wide - w) / 2;
+        if (keep_res)
+        {
+                char msg1[128], msg2[128];
+                positive used = 0;
+                language_format(msg1, sizeof(msg1), "Display resolution changed to %ldx%ld.", (long)settings_resize.width, (long)settings_resize.height);
+                language_format(msg2, sizeof(msg2), "Reverting to previous resolution in %ld seconds.", (long)settings_keep_left());
+                used = settings_dialog_add(used, msg1, string_length((string_address)msg1));
+                used = settings_dialog_add(used, msg2, string_length((string_address)msg2));
+                settings_dialog_set(used);
+        }
         // The countdown: the code's life less the time since the command started, m:ss.
         {
                 positive now = (positive)ui_kit.now, gone = now > settings.runner.began ? (now - settings.runner.began) / 1000000000ull : 0;
@@ -4308,8 +4470,10 @@ static fn settings_dialog_paint(struct ui address_to ui)
         ui_lines_wrap(ui, &d->lines, ui_dev(ui, inner) + 2 * ui_px(ui, UI_PAD) + 2 * ui_px(ui, UI_INSET));
         lines = d->lines.count;
         h = SETTINGS_DIALOG_PAD + ui_types[UI_TITLE_LARGE].line + UI_GAP4;
-        h += pair ? SETTINGS_DIALOG_CODE_ROW + (clock ? ui_types[UI_TITLE_MEDIUM].line : 0) + UI_GAP3
-                  : 2 * (SETTINGS_DIALOG_FIELD + UI_GAP2) + (chip || clock ? 28 + UI_GAP3 : 0);
+        h += keep_res ? 0
+             : key_modal ? (SETTINGS_DIALOG_FIELD + UI_GAP2) + (chip ? 28 + UI_GAP3 : 0)
+             : pair ? SETTINGS_DIALOG_CODE_ROW + (clock ? ui_types[UI_TITLE_MEDIUM].line : 0) + UI_GAP3
+             : 2 * (SETTINGS_DIALOG_FIELD + UI_GAP2) + (chip || clock ? 28 + UI_GAP3 : 0);
         h += lines * UI_LINE + UI_GAP3 + UI_ROW + SETTINGS_DIALOG_PAD - UI_GAP2;
         // Taller than the window: the lines that do not fit are cut from the end (the status line of the page has the last one too).
         shown = lines;
@@ -4330,7 +4494,46 @@ static fn settings_dialog_paint(struct ui address_to ui)
         top = y + SETTINGS_DIALOG_PAD;
         ui_kit_start(ui, start, ui_kit_baseline(ui, ui_dev(ui, top), UI_TITLE_LARGE), (string_address)title, UI_TITLE_LARGE, ink, 0, left, right);
         top += ui_types[UI_TITLE_LARGE].line + UI_GAP4;
-        if (pair)
+        if (keep_res)
+        {
+                for (int at = 0; at < shown; at++)
+                        ui_kit_start(ui, start, ui_kit_baseline(ui, ui_dev(ui, top + at * UI_LINE), UI_BODY_MEDIUM), (string_address)ui_lines_copy(&d->lines, at, line, sizeof(line)),
+                                     UI_BODY_MEDIUM, at == 0 ? ink : quiet, 0, left, right);
+                settings_wipe(line, sizeof(line));
+                top += lines * UI_LINE + UI_GAP3 - (lines - shown) * UI_LINE;
+        }
+        else if (key_modal)
+        {
+                for (int at = 0; at < shown; at++)
+                        ui_kit_start(ui, start, ui_kit_baseline(ui, ui_dev(ui, top + at * UI_LINE), UI_BODY_MEDIUM), (string_address)ui_lines_copy(&d->lines, at, line, sizeof(line)),
+                                     UI_BODY_MEDIUM, at >= 2 ? quiet : ink, 0, left, right);
+                settings_wipe(line, sizeof(line));
+                top += lines * UI_LINE + UI_GAP3 - (lines - shown) * UI_LINE;
+                {
+                        struct ui_control address_to c = &d->well[0];
+                        b32 lit = settings.focused;
+                        struct ui_box well = ui_box_of(ui, ui_q(x + SETTINGS_DIALOG_PAD), ui_q(top + SETTINGS_DIALOG_LABEL), ui_q(inner), ui_q(UI_FIELD_H), ui_q(8));
+                        c->kind = UI_INPUT, c->variant = 0, c->x = x + SETTINGS_DIALOG_PAD, c->y = top, c->w = inner, c->h = SETTINGS_DIALOG_FIELD;
+                        c->label = d->kind == SETTINGS_DIALOG_SSH_KEY ? "SSH public key"
+                                   : d->kind == SETTINGS_DIALOG_TRUST_KEY ? "Certificate file path (.pem / .crt)"
+                                   : "TLS key fingerprint";
+                        c->items[0] = d->kind == SETTINGS_DIALOG_SSH_KEY ? "ssh-ed25519 AAAA... user@host"
+                                      : d->kind == SETTINGS_DIALOG_TRUST_KEY ? "/path/to/ca-certificate.pem"
+                                      : "sha256:...";
+                        c->edit = &d->field[0], c->focused = lit;
+                        ui_kit_ring(ui, &well, ui_q8(ui, lit ? 2 : 1), (lit ? ui_role(UI_PRIMARY) : ui_role(UI_OUTLINE)) | 0xff000000u);
+                        if (d->fields & 1u)
+                                ui_control_draw(ui, c);
+                        top += SETTINGS_DIALOG_FIELD + UI_GAP2;
+                }
+                if (chip)
+                {
+                        int at_x = ui_rtl() ? right - settings_dialog_chip(ui, 0, 0, true) : left;
+                        settings_dialog_chip(ui, at_x, ui_dev(ui, top), false);
+                        top += 28 + UI_GAP3;
+                }
+        }
+        else if (pair)
         {
                 int middle = ui_dev(ui, x + w / 2);
                 if (chip)
@@ -4384,19 +4587,23 @@ static fn settings_dialog_paint(struct ui address_to ui)
                         top += 28 + UI_GAP3;
                 }
         }
-        for (int at = 0; at < shown; at++)
-                ui_kit_start(ui, start, ui_kit_baseline(ui, ui_dev(ui, top + at * UI_LINE), UI_BODY_MEDIUM), (string_address)ui_lines_copy(&d->lines, at, line, sizeof(line)),
-                             UI_BODY_MEDIUM, waiting ? quiet : ink, 0, left, right);
-        settings_wipe(line, sizeof(line));
-        // What the person could see of the command's lines while it waited: a line after these is said under its result.
-        if (d->phase == SETTINGS_DIALOG_WAITING)
-                d->seen = d->said;
-        top += lines * UI_LINE + UI_GAP3 - (lines - shown) * UI_LINE;
+        if (!keep_res && !key_modal)
+        {
+                for (int at = 0; at < shown; at++)
+                        ui_kit_start(ui, start, ui_kit_baseline(ui, ui_dev(ui, top + at * UI_LINE), UI_BODY_MEDIUM), (string_address)ui_lines_copy(&d->lines, at, line, sizeof(line)),
+                                     UI_BODY_MEDIUM, waiting ? quiet : ink, 0, left, right);
+                settings_wipe(line, sizeof(line));
+                // What the person could see of the command's lines while it waited: a line after these is said under its result.
+                if (d->phase == SETTINGS_DIALOG_WAITING)
+                        d->seen = d->said;
+                top += lines * UI_LINE + UI_GAP3 - (lines - shown) * UI_LINE;
+        }
         d->buttons.count = buttons;
-        d->buttons.button[0].label = d->phase == SETTINGS_DIALOG_DONE ? WORDS(settings_link_close) : WORDS(settings_link_cancel);
+        if (!keep_res && !key_modal)
+                d->buttons.button[0].label = d->phase == SETTINGS_DIALOG_DONE ? WORDS(settings_link_close) : WORDS(settings_link_cancel);
         ui_buttons_place(ui, &d->buttons, left, ui_dev(ui, top), right - left);
         if (buttons > 1)
-                d->buttons.button[1].variant = UI_BUTTON_PRIMARY, d->buttons.button[1].disabled = d->phase != SETTINGS_DIALOG_TYPING;
+                d->buttons.button[buttons - 1].variant = UI_BUTTON_PRIMARY, d->buttons.button[buttons - 1].disabled = !keep_res && !key_modal && d->phase != SETTINGS_DIALOG_TYPING;
         ui_buttons_draw(ui, &d->buttons, false);
 }
 
@@ -4735,7 +4942,7 @@ static fn settings_startup_typed(void)
         Files asks a second Save before a name that is there, so the replace is the person's). One picker at a time; its purpose says
         which line it says.
 */
-enum { SETTINGS_PICK_PROGRAM = 0, SETTINGS_PICK_KEY_FILE = 1, SETTINGS_PICK_KEY_SAVE = 2 };
+enum { SETTINGS_PICK_PROGRAM = 0, SETTINGS_PICK_KEY_FILE = 1, SETTINGS_PICK_KEY_SAVE = 2, SETTINGS_PICK_TRUST_FILE = 3 };
 
 static fn settings_picker_start(string_address address_to words, positive count, int purpose)
 {
@@ -4765,6 +4972,8 @@ static b32 settings_keys_picked(char address_to line, positive length)
         line[size] = 0;
         if (settings.pick_purpose == SETTINGS_PICK_KEY_FILE && settings_way_row(4) >= 0)
                 settings_change(settings_way_row(4), line);
+        else if (settings.pick_purpose == SETTINGS_PICK_TRUST_FILE && settings_way_row(7) >= 0)
+                settings_change(settings_way_row(7), line);
         else if (settings.pick_purpose == SETTINGS_PICK_KEY_SAVE)
         {
                 const char address_to words[5] = {settings.pick_area, "export", settings.pick_id, line, "replace"};
@@ -4850,8 +5059,24 @@ static fn settings_link_way(int row, int way)
         dropped on the window, settings_drop_event) and imported, 1 a group's name typed in the row and made a group of a new key. A
         key's own row is its menu of what its line offers (settings_keys_menu), each asked of the command (settings_keys_act).
 */
+static fn settings_trust_browse(void)
+{
+        string_address words[6] = {(string_address) "/files", (string_address) "-pick", (string_address) "open", (string_address) "-title",
+                                   (string_address)WORDS(settings_keys_pick_import), null};
+        settings_picker_start(words, 5, SETTINGS_PICK_TRUST_FILE);
+}
+
 static fn settings_keys_way(int row, int way)
 {
+        const struct settings_item address_to it = settings_item(row);
+        if (it && it->where == SETTINGS_KEYS_SSH)
+                return settings_dialog_open(SETTINGS_DIALOG_SSH_KEY, row);
+        if (it && it->where == SETTINGS_KEYS_TRUST)
+        {
+                if (way == 0)
+                        return settings_dialog_open(SETTINGS_DIALOG_TRUST_KEY, row);
+                return settings_dialog_open(SETTINGS_DIALOG_BLOCK_KEY, row);
+        }
         if (way == 0)
         {
                 string_address words[6] = {(string_address) "/files", (string_address) "-pick", (string_address) "open", (string_address) "-title",
@@ -5075,9 +5300,6 @@ static b32 settings_output_choice(const struct settings_row address_to which, po
         case SETTINGS_OUT_SIZE:
                 if (chosen < 0)
                         return false;
-                if (settings_keep_here(chosen) && index == 0)
-                        return settings_keep_label(into, room), true;
-                index -= settings_keep_here(chosen);
                 return index < settings_sizes_of(chosen) ? (settings_size_label(t, chosen, (unsigned int)index, into, room), true) : false;
         }
         return false;
@@ -5126,7 +5348,7 @@ static void settings_describe_output(int id, struct ui_row address_to row)
                   : out == SETTINGS_OUT_SCREEN || out == SETTINGS_OUT_PRIMARY ? settings_map_count() : 2;
         if (spec && spec->empty_text && !choices)
                 return (void)(row->kind = UI_ROW_PLAIN, row->dim = true, row->value = language_text(spec->empty_text));
-        if (spec && spec->plain_when_one && choices == 1 && !(out == SETTINGS_OUT_SIZE && settings_keep_here(chosen)))
+        if (spec && spec->plain_when_one && choices == 1)
                 row->kind = UI_ROW_PLAIN;
         row->value = settings_row_text(id, chosen);
 }
@@ -5151,16 +5373,15 @@ static fn settings_output_apply(int row, const char address_to label)
         if (chosen < 0) return settings_say((string_address)WORDS(settings_no_screen));
         if (out == SETTINGS_OUT_SIZE)
         {
-                b32 keep = settings_keep_here(chosen);
                 unsigned int w, h;
-                if (keep && at == 0) return settings_resize.on = false, language_format(line, sizeof(line), WORDS(settings_size_kept), (long)settings_resize.width, (long)settings_resize.height), settings_say_redraw(line);
-                if ((at -= keep) < 0 || at >= (int)settings_sizes_of(chosen)) return;
+                if (at < 0 || at >= (int)settings_sizes_of(chosen)) return;
                 w = t->output_size[chosen][at][0], h = t->output_size[chosen][at][1];
-                if (w == t->output_mode_w[chosen] && h == t->output_mode_h[chosen] && !keep) goto same;
-                if (!keep) settings_resize.old_w = t->output_asked_w[chosen], settings_resize.old_h = t->output_asked_h[chosen];
+                if (w == t->output_mode_w[chosen] && h == t->output_mode_h[chosen]) goto same;
+                settings_resize.old_w = t->output_asked_w[chosen], settings_resize.old_h = t->output_asked_h[chosen];
                 string_copy_bounded((string_address)settings_resize.name, (string_address)t->output_name[chosen], sizeof(settings_resize.name));
                 settings_resize.width = w, settings_resize.height = h, settings_resize.due = (positive)ui_kit.now + SETTINGS_KEEP_NS, settings_resize.seen = false, settings_resize.on = true;
                 settings_mode_cmd(value, sizeof(value), t->output_name[chosen], spec->verb, w, h, back, sizeof(back)), settings_change(row, value);
+                settings_dialog_open(SETTINGS_DIALOG_KEEP_RES, row);
                 return language_format(line, sizeof(line), WORDS(settings_size_ask), (long)w, (long)h, (long)(SETTINGS_KEEP_NS / 1000000000ull)), settings_say_redraw(line);
         }
         length = settings_cat(value, sizeof(value), 0, t->output_name[chosen]);
@@ -5502,7 +5723,12 @@ static fn settings_edit_commit(void)
                 if (!length) settings_say((string_address)WORDS(settings_nothing_typed));
                 else if (it && it->kind == SETTINGS_NETWORK) settings_act('j', it->label, typed + start);
                 else if (it && it->kind == SETTINGS_ADD && settings_item_in(it, 3) && settings_way_row(2) >= 0) settings_change(settings_way_row(2), typed + start);
-                else if (it && it->kind == SETTINGS_ADD && settings_item_in(it, SETTINGS_KEYS_LIST) && settings_way_row(5) >= 0) settings_change(settings_way_row(5), typed + start);
+                else if (it && it->kind == SETTINGS_ADD && settings_item_in(it, SETTINGS_KEYS_LIST))
+                {
+                        unsigned char w = it->where == SETTINGS_KEYS_SSH ? 6 : it->where == SETTINGS_KEYS_TRUST ? 8 : 5;
+                        if (settings_way_row(w) >= 0)
+                                settings_change(settings_way_row(w), typed + start);
+                }
                 else if (it && it->kind == SETTINGS_ADD) settings_act('a', typed + start, null);
                 break;
         }
@@ -5824,13 +6050,16 @@ static const char address_to settings_link_ways(void)
         return settings_ways_of(ways, sizeof(ways), WORDS(settings_link_show), WORDS(settings_link_type));
 }
 
-// The keys' add row's two ways, by the registry's rows of them (.way 4 and 5) in the language.
-static const char address_to settings_keys_ways(void)
+// The keys' add row's ways, by area: Waterlink (.way 4 and 5), Trust (.way 7 and 8), and SSH (one way: inline input).
+static const char address_to settings_keys_ways(unsigned char where)
 {
         static char ways[2 * UI_ROW_WAY_TEXT + 2];
-        int import = settings_way_row(4), group = settings_way_row(5);
-        return import < 0 || group < 0 ? null
-                                        : settings_ways_of(ways, sizeof(ways), language_of(settings_rows[import].label), language_of(settings_rows[group].label));
+        int first = settings_way_row(where == SETTINGS_KEYS_TRUST ? 7 : 4);
+        int second = settings_way_row(where == SETTINGS_KEYS_TRUST ? 8 : 5);
+        if (where == SETTINGS_KEYS_SSH)
+                return null;
+        return first < 0 || second < 0 ? null
+                                       : settings_ways_of(ways, sizeof(ways), language_of(settings_rows[first].label), language_of(settings_rows[second].label));
 }
 
 /*
@@ -5868,7 +6097,7 @@ static fn settings_describe_item(int id, const struct settings_item address_to i
         }
         // The keys' add row: its ways a key file imported and a group made (settings_keys_way).
         if (item->kind == SETTINGS_ADD && list == SETTINGS_KEYS_LIST)
-                return (void)(row->kind = UI_ROW_ADD, row->label = WORDS(settings_keys_add), row->words = settings_keys_ways());
+                return (void)(row->kind = UI_ROW_ADD, row->label = WORDS(settings_keys_add), row->words = settings_keys_ways(item->where));
         if (item->kind == SETTINGS_ADD && list == SETTINGS_STARTUP_LIST)
                 return (void)(row->kind = UI_ROW_ADD, row->words = settings_startup_ways());
         // A list's row of a registry row: drawn as the add row is, its mark the one of taking away.
@@ -6003,8 +6232,12 @@ static fn settings_describe(int id, struct ui_row address_to row)
                         row->label = WORDS(settings_startup_command), row->placeholder = WORDS(settings_startup_hint);
                 else if (item && settings_item_in(item, 3) && settings_way_row(2) >= 0)
                         row->label = language_of(settings_rows[settings_way_row(2)].label);
-                else if (item && settings_item_in(item, SETTINGS_KEYS_LIST) && settings_way_row(5) >= 0)
-                        row->label = language_of(settings_rows[settings_way_row(5)].label);
+                else if (item && settings_item_in(item, SETTINGS_KEYS_LIST))
+                {
+                        unsigned char w = item->where == SETTINGS_KEYS_SSH ? 6 : item->where == SETTINGS_KEYS_TRUST ? 8 : 5;
+                        if (settings_way_row(w) >= 0)
+                                row->label = language_of(settings_rows[settings_way_row(w)].label);
+                }
                 else if (item)
                         row->label = item->kind == SETTINGS_ADD ? WORDS(settings_device_name) : settings.joining;
                 else if (!w)
@@ -7062,6 +7295,8 @@ static fn settings_press_at(void)
                 if (settings_partitions_owner(row) >= 0) settings_toggle(settings_partitions_owner(row));
                 else if (offset < settings_sub_count && settings_sub[offset].action == SETTINGS_SUB_LINK_GRANT) settings_link_grant_toggle(offset);
                 else if (offset < settings_sub_count && settings_sub[offset].action == SETTINGS_SUB_DISMISS_ALL) windows_kernel_dismiss(settings.own.table, KERNEL_NOTICE_ALL);
+                else if (offset < settings_sub_count && settings_sub[offset].action == SETTINGS_SUB_ALARM && settings_sub[offset].code < settings_alarm_count)
+                        settings_alarm_list[settings_sub[offset].code].dismissed = 1, settings_rebuild();
                 else if (offset < settings_sub_count && settings_sub[offset].action != SETTINGS_SUB_PARTITION) settings_copy(offset);
                 return ui_page_redraw(&settings.page);
         }
@@ -7227,7 +7462,7 @@ static fn settings_chose(int id)
                 settings_filter_asked(ui_text_menu_do(&settings.ui, t, id)), ui_page_redraw(&settings.page);
         else if (t && (t == &gallery.field[0] || t == &gallery.field[1]))
                 ui_text_menu_do(&settings.ui, t, id), ui_page_redraw(&settings.page);
-        else if (t && settings_dialog.fields == 3 && (t == &settings_dialog.field[0] || t == &settings_dialog.field[1]))
+        else if (t && (((settings_dialog.fields & 1u) && t == &settings_dialog.field[0]) || ((settings_dialog.fields & 2u) && t == &settings_dialog.field[1])))
                 settings_dialog_asked(t, ui_text_menu_do(&settings.ui, t, id)), ui_page_redraw(&settings.page);
 }
 

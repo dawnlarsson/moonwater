@@ -837,7 +837,13 @@ static void terminal_row(struct terminal_painter address_to painter, unsigned in
                 {
                         unsigned int on_ink = ink, on_paper = paper;
                         ink = terminal_blend(on_paper, on_ink, caret_cover);
-                        paper = caret_cover >= UI_CARET_FULL && terminal.glassy ? on_paper : terminal_solid(terminal_blend(on_ink, on_paper, caret_cover));
+                        if (terminal.glassy && !(cell->flags & WINDOW_CELL_PAPER_SET))
+                        {
+                                unsigned int alpha = (caret_cover * 255u + UI_CARET_FULL / 2) / UI_CARET_FULL;
+                                paper = alpha ? ui_premultiplied(on_ink & 0xffffffu, alpha) : on_paper;
+                        }
+                        else
+                                paper = terminal_solid(terminal_blend(on_ink, on_paper, caret_cover));
                 }
                 pair = (cell->flags & WINDOW_CELL_WIDE) && at + 1 < COLUMNS && (cell[1].flags & WINDOW_CELL_WIDE_RIGHT);
                 cells = pair ? 2 : 1;
