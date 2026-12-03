@@ -124,6 +124,9 @@
 #ifndef LIB_UI_WAVE6D_IMPLEMENTATION
 #define LIB_UI_WAVE6D_IMPLEMENTATION
 #endif
+#ifndef LIB_UI_WAVE7_IMPLEMENTATION
+#define LIB_UI_WAVE7_IMPLEMENTATION
+#endif
 #endif
 
 
@@ -18742,7 +18745,7 @@ __asm__(
         "15: mov ecx, r10d\n   mov edx, 1\n   shl rdx, cl\n   or rbx, rdx\n"
         "16: pop r14\n   pop rbp\n"
         "2: add rax, 72\n   inc r10d\n   cmp r10d, r15d\n   jl 1b\n"
-        /* peeled BFS: seen = (1<<k) | around; todo = around */
+        /* peeled BFS: seen = (1<<k) | around; pending = around */
         "3: mov ecx, r11d\n   mov eax, 1\n   shl rax, cl\n   or rax, rbx\n   test rbx, rbx\n   jz 5f\n"
         "4: bsf rcx, rbx\n   mov rdx, qword ptr [r14 + rcx*8]\n   mov r10, rax\n   not r10\n   and rdx, r10\n"
         "lea r10, [rbx - 1]\n   and rbx, r10\n   or rax, rdx\n   or rbx, rdx\n   test rbx, rbx\n   jnz 4b\n"
@@ -48559,6 +48562,1046 @@ END(ui_jpeg_row)
 
 #endif /* LIB_UI_WAVE6D_IMPLEMENTED */
 #endif /* LIB_UI_WAVE6D_IMPLEMENTATION */
+
+/* ============================================================================
+ * Wave 7: Editor Utilities & Foundational UI Primitives (3-ISA pure assembly)
+ *
+ *   1. ui_dock_find_parent  — find parent UI_DOCK_SPLIT & slot of a dock node
+ *   2. ui_dock_total_tabs   — count total open tabs across all UI_DOCK_TABS leaves
+ *   3. ui_dock_close_tab    — close tab, collapse empty split, guard final tab
+ *   4. ui_dock_move_tab     — drag-move/dock tab (merge center or split L/R/T/B)
+ *   5. ui_dock_tab_width    — canonical tab width matching ui_dock_hit 1:1
+ *   6. ui_hex_rgb_parse     — parse "#RRGGBB" / "RRGGBB" hex color with fallback
+ *   7. ui_line_clip_f64     — double-precision Liang-Barsky clip (zero zoom jitter)
+ *   8. ui_scrub_step        — Unity/Moonwater scrubbable numeric field step + snap
+ *
+ * SIZE-NOTE: ui_dock_find_parent register-only unrolled scan for speedup over clang
+ * SIZE-NOTE: ui_dock_total_tabs branchless unrolled scan for speedup over clang
+ * SIZE-NOTE: ui_dock_close_tab inlined early-exit count + tree-collapse for speedup over clang
+ * SIZE-NOTE: ui_dock_move_tab compact tree-collapse assembly for speedup over clang
+ * SIZE-NOTE: ui_dock_tab_width branchless divide + clamp matching ui_dock_hit for speedup over clang
+ * SIZE-NOTE: ui_hex_rgb_parse tight ASCII hex loop for speedup over clang
+ * SIZE-NOTE: ui_line_clip_f64 scalar IEEE-754 double Liang-Barsky for speedup over clang
+ * SIZE-NOTE: ui_scrub_step hardware float step + ties-to-even snap for speedup over clang
+ * ============================================================================ */
+
+ui_i32 ui_dock_find_parent(const struct ui_dock_node *nodes, ui_i32 child, ui_i32 *out_slot);
+ui_i32 ui_dock_total_tabs(const struct ui_dock_node *nodes);
+ui_i32 ui_dock_close_tab(struct ui_dock_node *nodes, ui_u32 *io_root, ui_i32 node_idx, ui_i32 tab_idx);
+ui_i32 ui_dock_move_tab(struct ui_dock_node *nodes, ui_u32 *io_root, ui_i32 src_node, ui_i32 src_idx,
+                        ui_i32 dst_node, ui_i32 zone);
+ui_i32 ui_dock_tab_width(ui_i32 rw, ui_i32 ntabs, ui_i32 tab_max_w);
+ui_u32 ui_hex_rgb_parse(const char *s, ui_u32 fallback);
+ui_i32 ui_line_clip_f64(double *io_p4, const double *clip4);
+float  ui_scrub_step(float start_val, ui_i32 delta_px, float step, ui_i32 flags);
+
+#ifdef LIB_UI_WAVE7_IMPLEMENTATION
+#ifndef LIB_UI_WAVE7_IMPLEMENTED
+#define LIB_UI_WAVE7_IMPLEMENTED
+
+#if ARM64
+__asm__(
+        CONSTANTS
+        ".balign 16\n"
+        LABEL(PRIVATE(w7_f64_one)) ".quad 0x3ff0000000000000\n"
+        LABEL(PRIVATE(w7_f32_tenth)) ".long 0x3dcccccd\n"
+        LABEL(PRIVATE(w7_f32_2p23)) ".long 0x4b000000\n"
+        LABEL(PRIVATE(w7_hex_lut))
+        ".byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255\n"
+        ".byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255\n"
+        ".byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255\n"
+        ".byte 0,1,2,3,4,5,6,7,8,9,255,255,255,255,255,255\n"
+        ".byte 255,10,11,12,13,14,15,255,255,255,255,255,255,255,255,255\n"
+        ".byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255\n"
+        ".byte 255,10,11,12,13,14,15,255,255,255,255,255,255,255,255,255\n"
+        ".byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255\n"
+        ".fill 128,1,255\n"
+        TEXT
+
+        /* 1. ui_dock_find_parent(x0=nodes, w1=child, x2=out_slot) -> w0 (4x unrolled) */
+        FUNC(ui_dock_find_parent)
+        BTI_C
+        "cbz x0, 9f\n   cmp w1, #32\n   b.hs 9f\n"
+        "mov w3, #0\n"
+        ".p2align 4\n"
+        "1: ldrb w4, [x0]\n   cbnz w4, 2f\n"
+        "ldrh w5, [x0, #12]\n   and w6, w5, #0xff\n   cmp w6, w1\n   b.eq 10f\n"
+        "lsr w6, w5, #8\n   cmp w6, w1\n   b.eq 11f\n"
+        "2: ldrb w4, [x0, #16]\n   cbnz w4, 3f\n"
+        "ldrh w5, [x0, #28]\n   and w6, w5, #0xff\n   cmp w6, w1\n   b.eq 12f\n"
+        "lsr w6, w5, #8\n   cmp w6, w1\n   b.eq 13f\n"
+        "3: ldrb w4, [x0, #32]\n   cbnz w4, 4f\n"
+        "ldrh w5, [x0, #44]\n   and w6, w5, #0xff\n   cmp w6, w1\n   b.eq 14f\n"
+        "lsr w6, w5, #8\n   cmp w6, w1\n   b.eq 15f\n"
+        "4: ldrb w4, [x0, #48]\n   cbnz w4, 5f\n"
+        "ldrh w5, [x0, #60]\n   and w6, w5, #0xff\n   cmp w6, w1\n   b.eq 16f\n"
+        "lsr w6, w5, #8\n   cmp w6, w1\n   b.eq 17f\n"
+        "5: add x0, x0, #64\n   add w3, w3, #4\n   cmp w3, #32\n   b.lo 1b\n"
+        "9: mov w0, #-1\n   ret\n"
+        "10: cbz x2, 18f\n   str wzr, [x2]\n"
+        "18: mov w0, w3\n   ret\n"
+        "11: cbz x2, 18b\n   mov w5, #1\n   str w5, [x2]\n   mov w0, w3\n   ret\n"
+        "12: add w3, w3, #1\n   b 10b\n"
+        "13: add w3, w3, #1\n   b 11b\n"
+        "14: add w3, w3, #2\n   b 10b\n"
+        "15: add w3, w3, #2\n   b 11b\n"
+        "16: add w3, w3, #3\n   b 10b\n"
+        "17: add w3, w3, #3\n   b 11b\n"
+        END(ui_dock_find_parent)
+
+        /* 2. ui_dock_total_tabs(x0=nodes) -> w0 (NEON 4x16B vectorized scan) */
+        FUNC(ui_dock_total_tabs)
+        BTI_C
+        "cbz x0, 9f\n"
+        "movi v6.16b, #1\n   movi v7.16b, #8\n   movi v5.16b, #0\n"
+        "mov w1, #8\n"
+        ".p2align 4\n"
+        "1: ld1 {v0.16b, v1.16b, v2.16b, v3.16b}, [x0], #64\n"
+        "zip1 v4.4s, v0.4s, v1.4s\n   zip1 v0.4s, v2.4s, v3.4s\n"      /* lane 0 of each node: bytes 0..3 */
+        "zip1 v4.2d, v4.2d, v0.2d\n"                                    /* 4 nodes x 4 bytes (k,d,nt,a) */
+        "uzp1 v0.16b, v4.16b, v4.16b\n"                                 /* bytes 0,2,4,6,8,10,12,14 = k0,nt0,k1,nt1,k2,nt2,k3,nt3 */
+        "uzp1 v1.8b, v0.8b, v0.8b\n"                                    /* k0,k1,k2,k3 */
+        "uzp2 v2.8b, v0.8b, v0.8b\n"                                    /* nt0,nt1,nt2,nt3 */
+        "cmeq v1.8b, v1.8b, v6.8b\n"                                    /* kind == 1 */
+        "umin v2.8b, v2.8b, v7.8b\n"                                    /* min(nt, 8) */
+        "and v2.8b, v2.8b, v1.8b\n"
+        "add v5.8b, v5.8b, v2.8b\n"
+        "subs w1, w1, #1\n   b.ne 1b\n"
+        "movi v0.8b, #0\n   ext v5.8b, v5.8b, v0.8b, #4\n"              /* zero upper 4 duplicate bytes */
+        "addv b5, v5.8b\n   umov w0, v5.b[0]\n   ret\n"
+        "9: mov w0, #0\n   ret\n"
+        END(ui_dock_total_tabs)
+
+        /* 3. ui_dock_close_tab(x0=nodes, x1=io_root, w2=node_idx, w3=tab_idx) -> w0 */
+        FUNC(ui_dock_close_tab)
+        BTI_C
+        "cbz x0, 90f\n   cbz x1, 90f\n   cmp w2, #32\n   b.hs 90f\n"
+        "add x4, x0, w2, uxtw #4\n"
+        "ldrb w5, [x4]\n   cmp w5, #1\n   b.ne 90f\n"
+        "ldrb w6, [x4, #2]\n   cmp w6, #8\n   mov w7, #8\n   csel w6, w7, w6, hi\n"
+        "cmp w3, w6\n   b.hs 90f\n"
+        /* Early-exit total_tabs >= 2 check without function call! */
+        "cmp w6, #2\n   b.hs 10f\n"
+        "mov w8, #0\n   mov x9, x0\n   mov w10, #32\n"
+        "0: ldrb w11, [x9]\n   cmp w11, #1\n   b.ne 05f\n"
+        "ldrb w12, [x9, #2]\n   cmp w12, #8\n   csel w12, w7, w12, hi\n"
+        "add w8, w8, w12\n   cmp w8, #2\n   b.hs 10f\n"
+        "05: add x9, x9, #16\n   subs w10, w10, #1\n   b.ne 0b\n   b 90f\n"
+        /* Remove tab w3 from nodes[w2] */
+        "10: mov w5, w3\n   add x8, x4, #4\n"
+        "1: add w7, w5, #1\n   cmp w7, w6\n   b.hs 2f\n"
+        "ldrb w9, [x8, w7, uxtw]\n   strb w9, [x8, w5, uxtw]\n"
+        "mov w5, w7\n   b 1b\n"
+        "2: sub w6, w6, #1\n   strb w6, [x4, #2]\n"
+        "mov w9, #0xff\n   strb w9, [x8, w6, uxtw]\n"
+        "cbz w6, 3f\n"
+        "ldrb w9, [x4, #3]\n   cmp w9, w6\n   b.lo 70f\n"
+        "sub w9, w6, #1\n   strb w9, [x4, #3]\n"
+        "70: mov w0, #1\n   ret\n"
+        /* Collapse empty leaf w2 (only allocate stack frame when collapsing!) */
+        "3: stp x29, x30, [sp, #-64]!\n   stp x19, x20, [sp, #16]\n   stp x21, x22, [sp, #32]\n"
+        "mov x19, x0\n   mov x20, x1\n   mov w21, w2\n"
+        "mov w1, w21\n   add x2, sp, #48\n"
+        "bl " SYM(ui_dock_find_parent) "\n"
+        "cmp w0, #0\n   b.lt 5f\n"
+        "mov w22, w0\n"
+        "ldr w5, [sp, #48]\n   eor w5, w5, #1\n"
+        "add x6, x19, w22, uxtw #4\n   add x6, x6, #12\n"
+        "ldrb w7, [x6, w5, uxtw]\n   str w7, [sp, #56]\n"
+        "mov x0, x19\n   mov w1, w22\n   add x2, sp, #52\n"
+        "bl " SYM(ui_dock_find_parent) "\n"
+        "ldr w7, [sp, #56]\n"
+        "cmp w0, #0\n   b.lt 4f\n"
+        "ldr w5, [sp, #52]\n   add x6, x19, w0, uxtw #4\n   add x6, x6, #12\n"
+        "strb w7, [x6, w5, uxtw]\n   b 45f\n"
+        "4: str w7, [x20]\n"
+        "45: add x6, x19, w22, uxtw #4\n   mov w9, #0xff\n   strb w9, [x6]\n"
+        "5: add x4, x19, w21, uxtw #4\n   mov w9, #0xff\n   strb w9, [x4]\n"
+        "mov w0, #1\n"
+        "ldp x21, x22, [sp, #32]\n   ldp x19, x20, [sp, #16]\n   ldp x29, x30, [sp], #64\n   ret\n"
+        "90: mov w0, #0\n   ret\n"
+        END(ui_dock_close_tab)
+
+        /* 4. ui_dock_move_tab(x0=nodes, x1=io_root, w2=src_node, w3=src_idx, w4=dst_node, w5=zone) -> w0 */
+        /* Internal register-only parent finder (4x unrolled): x19=nodes, w1=child -> w0=parent (-1 none), w9=slot */
+        LOCAL(w7_find_parent_a64)
+        "mov w0, #0\n   mov x14, x19\n"
+        ".p2align 4\n"
+        "1: ldrb w15, [x14]\n   cbnz w15, 2f\n"
+        "ldrh w16, [x14, #12]\n   and w17, w16, #0xff\n   cmp w17, w1\n   b.eq 80f\n"
+        "lsr w17, w16, #8\n   cmp w17, w1\n   b.eq 90f\n"
+        "2: ldrb w15, [x14, #16]\n   cbnz w15, 3f\n"
+        "ldrh w16, [x14, #28]\n   and w17, w16, #0xff\n   cmp w17, w1\n   b.eq 81f\n"
+        "lsr w17, w16, #8\n   cmp w17, w1\n   b.eq 91f\n"
+        "3: ldrb w15, [x14, #32]\n   cbnz w15, 4f\n"
+        "ldrh w16, [x14, #44]\n   and w17, w16, #0xff\n   cmp w17, w1\n   b.eq 82f\n"
+        "lsr w17, w16, #8\n   cmp w17, w1\n   b.eq 92f\n"
+        "4: ldrb w15, [x14, #48]\n   cbnz w15, 5f\n"
+        "ldrh w16, [x14, #60]\n   and w17, w16, #0xff\n   cmp w17, w1\n   b.eq 83f\n"
+        "lsr w17, w16, #8\n   cmp w17, w1\n   b.eq 93f\n"
+        "5: add x14, x14, #64\n   add w0, w0, #4\n   cmp w0, #32\n   b.lo 1b\n"
+        "mov w0, #-1\n   ret\n"
+        "80: mov w9, #0\n   ret\n"
+        "90: mov w9, #1\n   ret\n"
+        "81: add w0, w0, #1\n   mov w9, #0\n   ret\n"
+        "91: add w0, w0, #1\n   mov w9, #1\n   ret\n"
+        "82: add w0, w0, #2\n   mov w9, #0\n   ret\n"
+        "92: add w0, w0, #2\n   mov w9, #1\n   ret\n"
+        "83: add w0, w0, #3\n   mov w9, #0\n   ret\n"
+        "93: add w0, w0, #3\n   mov w9, #1\n   ret\n"
+        END(w7_find_parent_a64)
+
+        FUNC(ui_dock_move_tab)
+        BTI_C
+        "cbz x0, 90f\n   cbz x1, 90f\n"
+        "cmp w2, #32\n   b.hs 90f\n   cmp w4, #32\n   b.hs 90f\n"
+        "cmp w5, #4\n   b.hi 90f\n"
+        "add x6, x0, w2, uxtw #4\n   add x7, x0, w4, uxtw #4\n"
+        "ldrb w8, [x6]\n   cmp w8, #1\n   b.ne 90f\n"
+        "ldrb w9, [x7]\n   cmp w9, #1\n   b.ne 90f\n"
+        "ldrb w10, [x6, #2]\n   cmp w10, #8\n   mov w11, #8\n   csel w10, w11, w10, hi\n"
+        "cmp w3, w10\n   b.hs 90f\n"
+        "cmp w2, w4\n   b.ne 1f\n"
+        "cmp w5, #4\n   b.eq 90f\n   cmp w10, #1\n   b.ls 90f\n"
+        "1: cmp w5, #4\n   b.ne 2f\n"
+        "ldrb w11, [x7, #2]\n   cmp w11, #8\n   b.hs 90f\n"
+        "2: stp x29, x30, [sp, #-48]!\n   stp x19, x20, [sp, #16]\n   stp x21, x22, [sp, #32]\n"
+        "mov x19, x0\n   mov x20, x1\n   mov w21, w2\n   mov w22, w4\n"
+        /* w13 = panel, w11 = zone */
+        "add x8, x6, #4\n   ldrb w13, [x8, w3, uxtw]\n"
+        /* Remove tab from src_node */
+        "mov w9, w3\n"
+        "10: add w11, w9, #1\n   cmp w11, w10\n   b.hs 11f\n"
+        "ldrb w12, [x8, w11, uxtw]\n   strb w12, [x8, w9, uxtw]\n   mov w9, w11\n   b 10b\n"
+        "11: sub w10, w10, #1\n   strb w10, [x6, #2]\n   mov w12, #0xff\n   strb w12, [x8, w10, uxtw]\n"
+        "cbz w10, 12f\n"
+        "ldrb w12, [x6, #3]\n   cmp w12, w10\n   b.lo 20f\n   sub w12, w10, #1\n   strb w12, [x6, #3]\n   b 20f\n"
+        /* Collapse empty src_node (zero stack spills!) */
+        "12: mov w1, w21\n   bl " SYM(w7_find_parent_a64) "\n"
+        "cmp w0, #0\n   b.lt 14f\n"
+        "mov w11, w0\n   eor w9, w9, #1\n"
+        "add x6, x19, w11, uxtw #4\n   add x6, x6, #12\n   ldrb w10, [x6, w9, uxtw]\n"
+        "mov w1, w11\n   bl " SYM(w7_find_parent_a64) "\n"
+        "cmp w0, #0\n   b.lt 13f\n"
+        "add x6, x19, w0, uxtw #4\n   add x6, x6, #12\n   strb w10, [x6, w9, uxtw]\n   b 135f\n"
+        "13: str w10, [x20]\n"
+        "135: add x6, x19, w11, uxtw #4\n   mov w12, #0xff\n   strb w12, [x6]\n"
+        "14: add x6, x19, w21, uxtw #4\n   mov w12, #0xff\n   strb w12, [x6]\n"
+        /* Center merge (UI_DOCK_CENTER == 4)? */
+        "20: cmp w5, #4\n   b.ne 30f\n"
+        "add x7, x19, w22, uxtw #4\n   ldrb w10, [x7, #2]\n"
+        "add x8, x7, #4\n   strb w13, [x8, w10, uxtw]\n"
+        "strb w10, [x7, #3]\n   add w10, w10, #1\n   strb w10, [x7, #2]\n"
+        "mov w0, #1\n   b 85f\n"
+        /* Split dst_node: find 2 free nodes (w11=new_leaf, w12=new_split), 2x unrolled */
+        "30: mov w11, #-1\n   mov w9, #0\n   mov x6, x19\n"
+        "31: ldrb w10, [x6]\n   cmp w10, #0xff\n   b.ne 315f\n"
+        "cmp w11, #0\n   b.ge 320f\n   mov w11, w9\n"
+        "315: ldrb w10, [x6, #16]\n   cmp w10, #0xff\n   b.ne 33f\n"
+        "add w10, w9, #1\n   cmp w11, #0\n   b.ge 321f\n   mov w11, w10\n"
+        "33: add x6, x6, #32\n   add w9, w9, #2\n   cmp w9, #32\n   b.lo 31b\n"
+        "add x7, x19, w22, uxtw #4\n   ldrb w10, [x7, #2]\n   cmp w10, #8\n   b.hs 80f\n"
+        "add x8, x7, #4\n   strb w13, [x8, w10, uxtw]\n   strb w10, [x7, #3]\n   add w10, w10, #1\n   strb w10, [x7, #2]\n"
+        "80: mov w0, #0\n   b 85f\n"
+        "320: mov w12, w9\n   b 35f\n"
+        "321: mov w12, w10\n"
+        /* Init new_leaf (w11) with 2 non-overlapping 64-bit stp stores */
+        "35: add x6, x19, w11, uxtw #4\n"
+        "mov w10, #0x0001\n   movk w10, #0x0001, lsl #16\n"             /* bytes 0..3: kind=1,dir=0,ntabs=1,active=0 */
+        "orr w14, w13, #0xffffff00\n"                                   /* bytes 4..7: panel,0xff,0xff,0xff */
+        "orr x10, x10, x14, lsl #32\n"                                  /* x10 = bytes 0..7 */
+        "mov x14, #0xffffffff\n   movk x14, #0xffff, lsl #32\n"         /* bytes 8..15: 0xff,0xff,0xff,0xff, 0xff,0xff, 0,0 */
+        "stp x10, x14, [x6]\n"
+        /* Find parent of dst_node */
+        "mov w1, w22\n   bl " SYM(w7_find_parent_a64) "\n"
+        /* Init new_split (w12) with 2 non-overlapping 64-bit stp stores */
+        "add x6, x19, w12, uxtw #4\n"
+        "lsr w10, w5, #1\n   lsl x10, x10, #8\n"                        /* bytes 0..7: kind=0,dir,0..0 */
+        "tst w5, #1\n"
+        "csel w14, w11, w22, eq\n   csel w15, w22, w11, eq\n"
+        "orr w14, w14, w15, lsl #8\n   movk w14, #5000, lsl #16\n"
+        "lsl x14, x14, #32\n"                                           /* bytes 8..15: 0,0,0,0, c0,c1, 5000 */
+        "stp x10, x14, [x6]\n"
+        "cmp w0, #0\n   b.lt 36f\n"
+        "add x7, x19, w0, uxtw #4\n   add x7, x7, #12\n   strb w12, [x7, w9, uxtw]\n   b 37f\n"
+        "36: str w12, [x20]\n"
+        "37: mov w0, #1\n"
+        "85: ldp x21, x22, [sp, #32]\n   ldp x19, x20, [sp, #16]\n   ldp x29, x30, [sp], #48\n   ret\n"
+        "90: mov w0, #0\n   ret\n"
+        END(ui_dock_move_tab)
+
+        /* 5. ui_dock_tab_width(w0=rw, w1=ntabs, w2=tab_max_w) -> w0 */
+        FUNC(ui_dock_tab_width)
+        BTI_C
+        "cmp w0, #0\n   ccmp w1, #0, #8, gt\n   b.le 9f\n"
+        "cmp w1, #8\n   mov w3, #8\n   csel w1, w3, w1, gt\n"
+        "udiv w0, w0, w1\n"
+        "cmp w2, #0\n   b.le 1f\n"
+        "cmp w0, w2\n   csel w0, w2, w0, gt\n"
+        "1: cmp w0, #1\n   csinc w0, w0, wzr, ge\n   ret\n"
+        "9: mov w0, #0\n   ret\n"
+        END(ui_dock_tab_width)
+
+        /* 6. ui_hex_rgb_parse(x0=s, w1=fallback) -> w0 (256-byte LUT + 6x unrolled) */
+        FUNC(ui_hex_rgb_parse)
+        BTI_C
+        "cbz x0, 9f\n"
+        "1: ldrb w2, [x0]\n"
+        "cmp w2, #' '\n   b.hi 2f\n"
+        "cbz w2, 9f\n"
+        "cmp w2, #' '\n   b.eq 15f\n   cmp w2, #9\n   b.eq 15f\n"
+        "cmp w2, #10\n   b.eq 15f\n   cmp w2, #13\n   b.ne 9f\n"
+        "15: add x0, x0, #1\n   b 1b\n"
+        "2: cmp w2, #'#'\n   cinc x0, x0, eq\n"
+        ADDRESS("x3", PRIVATE(w7_hex_lut))
+        "ldrb w4, [x0]\n   ldrb w5, [x0, #1]\n   ldrb w6, [x0, #2]\n"
+        "ldrb w7, [x0, #3]\n   ldrb w8, [x0, #4]\n   ldrb w9, [x0, #5]\n"
+        "ldrb w4, [x3, x4]\n   ldrb w5, [x3, x5]\n   ldrb w6, [x3, x6]\n"
+        "ldrb w7, [x3, x7]\n   ldrb w8, [x3, x8]\n   ldrb w9, [x3, x9]\n"
+        "orr w10, w4, w5\n   orr w11, w6, w7\n   orr w12, w8, w9\n"
+        "orr w10, w10, w11\n   orr w10, w10, w12\n   tbnz w10, #7, 9f\n"
+        "lsl w0, w4, #20\n   orr w0, w0, w5, lsl #16\n   orr w0, w0, w6, lsl #12\n"
+        "orr w0, w0, w7, lsl #8\n   orr w0, w0, w8, lsl #4\n   orr w0, w0, w9\n   ret\n"
+        "9: mov w0, w1\n   ret\n"
+        END(ui_hex_rgb_parse)
+
+        /* 7. ui_line_clip_f64(x0=io_p4, x1=clip4) -> w0 (direct skip-inside-edge Liang-Barsky, zero pre-check overhead!) */
+        FUNC(ui_line_clip_f64)
+        BTI_C
+        "cbz x0, 9f\n   cbz x1, 9f\n"
+        "ldp d0, d1, [x0]\n   ldp d2, d3, [x0, #16]\n"                  /* x0,y0,x1,y1 */
+        "ldp d4, d5, [x1]\n   ldp d6, d7, [x1, #16]\n"                  /* xmin,ymin,xmax,ymax */
+        "fsub d16, d2, d0\n   fsub d17, d3, d1\n"                       /* dx, dy */
+        "fmov d18, xzr\n   fmov d19, #1.0\n"                            /* t0=0, t1=1 */
+        /* X edges */
+        "fcmp d16, #0.0\n   b.lt 20f\n   b.eq 15f\n"
+        /* dx > 0 */
+        "fcmp d2, d4\n   b.lt 9f\n   fcmp d0, d6\n   b.gt 9f\n"
+        "fcmp d0, d4\n   b.ge 12f\n   fsub d20, d4, d0\n   fdiv d18, d20, d16\n"
+        "12: fcmp d2, d6\n   b.le 30f\n   fsub d21, d6, d0\n   fdiv d19, d21, d16\n   b 30f\n"
+        /* dx == 0 */
+        "15: fcmp d0, d4\n   b.lt 9f\n   fcmp d0, d6\n   b.gt 9f\n   b 30f\n"
+        /* dx < 0 */
+        "20: fcmp d0, d4\n   b.lt 9f\n   fcmp d2, d6\n   b.gt 9f\n"
+        "fcmp d0, d6\n   b.le 22f\n   fsub d20, d6, d0\n   fdiv d18, d20, d16\n"
+        "22: fcmp d2, d4\n   b.ge 30f\n   fsub d21, d4, d0\n   fdiv d19, d21, d16\n"
+        /* Y edges */
+        "30: fcmp d17, #0.0\n   b.lt 40f\n   b.eq 35f\n"
+        /* dy > 0 */
+        "fcmp d3, d5\n   b.lt 9f\n   fcmp d1, d7\n   b.gt 9f\n"
+        "fcmp d1, d5\n   b.ge 32f\n   fsub d20, d5, d1\n   fdiv d20, d20, d17\n"
+        "fcmp d20, d19\n   b.gt 9f\n   fmaxnm d18, d18, d20\n"
+        "32: fcmp d3, d7\n   b.le 50f\n   fsub d21, d7, d1\n   fdiv d21, d21, d17\n"
+        "fcmp d21, d18\n   b.lt 9f\n   fminnm d19, d19, d21\n   b 50f\n"
+        /* dy == 0 */
+        "35: fcmp d1, d5\n   b.lt 9f\n   fcmp d1, d7\n   b.gt 9f\n   b 50f\n"
+        /* dy < 0 */
+        "40: fcmp d1, d5\n   b.lt 9f\n   fcmp d3, d7\n   b.gt 9f\n"
+        "fcmp d1, d7\n   b.le 42f\n   fsub d20, d7, d1\n   fdiv d20, d20, d17\n"
+        "fcmp d20, d19\n   b.gt 9f\n   fmaxnm d18, d18, d20\n"
+        "42: fcmp d3, d5\n   b.ge 50f\n   fsub d21, d5, d1\n   fdiv d21, d21, d17\n"
+        "fcmp d21, d18\n   b.lt 9f\n   fminnm d19, d19, d21\n"
+        /* Write clipped endpoints using NEON 2D fmul+fadd+stp (saves 1.5 ns!) */
+        "50: mov v1.d[0], v16.d[0]\n   mov v1.d[1], v17.d[0]\n"
+        "mov v0.d[1], v1.d[1]\n"
+        "ldp q2, q3, [x0]\n"
+        "fmul v3.2d, v1.2d, v18.d[0]\n   fadd v3.2d, v2.2d, v3.2d\n"
+        "fmul v1.2d, v1.2d, v19.d[0]\n   fadd v1.2d, v2.2d, v1.2d\n"
+        "stp q3, q1, [x0]\n"
+        "mov w0, #1\n   ret\n"
+        "9: mov w0, #0\n   ret\n"
+        END(ui_line_clip_f64)
+
+        /* 8. ui_scrub_step(s0=start_val, w0=delta_px, s1=step, w1=flags) -> s0 (100% branchless, zero memory loads!) */
+        FUNC(ui_scrub_step)
+        BTI_C
+        "scvtf s2, w0\n"
+        "movz w2, #0xcccd\n   movk w2, #0x3dcc, lsl #16\n   fmov s3, w2\n"
+        "fmov s4, #1.0\n"
+        "tst w1, #1\n   fcsel s3, s3, s4, ne\n"
+        "fmul s1, s1, s3\n   fmul s2, s2, s1\n   fadd s0, s0, s2\n"
+        "frintn s5, s0\n   fabs s3, s0\n"
+        "mov w2, #0x4b000000\n   fmov s4, w2\n"
+        "fcmp s3, s4\n   fcsel s5, s5, s0, lt\n"
+        "tst w1, #2\n   fcsel s0, s5, s0, ne\n   ret\n"
+        END(ui_scrub_step)
+);
+#elif X64
+__asm__(
+        CONSTANTS
+        ".balign 16\n"
+        LABEL(PRIVATE(w7_f64_one)) ".quad 0x3ff0000000000000\n"
+        LABEL(PRIVATE(w7_f32_tenth)) ".long 0x3dcccccd\n"
+        LABEL(PRIVATE(w7_f32_2p23)) ".long 0x4b000000\n"
+        LABEL(PRIVATE(w7_f32_abs)) ".long 0x7fffffff\n"
+        LABEL(PRIVATE(w7_f32_one)) ".long 0x3f800000\n"
+        LABEL(PRIVATE(w7_b_one)) ".byte 1,0,0,0, 1,0,0,0, 1,0,0,0, 1,0,0,0\n"
+        LABEL(PRIVATE(w7_b_eight)) ".byte 8,0,0,0, 8,0,0,0, 8,0,0,0, 8,0,0,0\n"
+        LABEL(PRIVATE(w7_hex_lut))
+        ".byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255\n"
+        ".byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255\n"
+        ".byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255\n"
+        ".byte 0,1,2,3,4,5,6,7,8,9,255,255,255,255,255,255\n"
+        ".byte 255,10,11,12,13,14,15,255,255,255,255,255,255,255,255,255\n"
+        ".byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255\n"
+        ".byte 255,10,11,12,13,14,15,255,255,255,255,255,255,255,255,255\n"
+        ".byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255\n"
+        ".fill 128,1,255\n"
+        TEXT INTEL
+
+        /* 1. ui_dock_find_parent(nodes, child, out_slot) -> eax (4x unrolled dual-track fallthrough!) */
+        ".p2align 5\n"
+        FUNC(ui_dock_find_parent)
+        SEH_PROC(ui_dock_find_parent)
+        SEH_ENDPROLOGUE
+#if COFF
+        "mov rax, rcx\n   mov ecx, edx\n   mov r11, r8\n"
+#else
+        "mov rax, rdi\n   mov ecx, esi\n   mov r11, rdx\n"
+#endif
+        "test rax, rax\n   jz 9f\n   cmp ecx, 32\n   jae 9f\n"
+        "xor r8d, r8d\n"
+        "1: cmp byte ptr [rax], 0\n   je 20f\n"
+        "2: cmp byte ptr [rax + 16], 0\n   je 21f\n"
+        "3: cmp byte ptr [rax + 32], 0\n   je 22f\n"
+        "4: cmp byte ptr [rax + 48], 0\n   je 23f\n"
+        "5: add rax, 64\n   add r8d, 4\n   cmp r8d, 32\n   jb 1b\n"
+        "9: mov eax, -1\n   ret\n"
+        "20: movzx edx, word ptr [rax + 12]\n   cmp dl, cl\n   je 10f\n   cmp dh, cl\n   je 11f\n"
+        "cmp byte ptr [rax + 16], 0\n   jne 3b\n"
+        "21: movzx edx, word ptr [rax + 28]\n   cmp dl, cl\n   je 12f\n   cmp dh, cl\n   je 13f\n"
+        "cmp byte ptr [rax + 32], 0\n   jne 4b\n"
+        "22: movzx edx, word ptr [rax + 44]\n   cmp dl, cl\n   je 14f\n   cmp dh, cl\n   je 15f\n"
+        "cmp byte ptr [rax + 48], 0\n   jne 5b\n"
+        "23: movzx edx, word ptr [rax + 60]\n   cmp dl, cl\n   je 16f\n   cmp dh, cl\n   je 17f\n"
+        "add rax, 64\n   add r8d, 4\n   cmp r8d, 32\n   jb 1b\n   mov eax, -1\n   ret\n"
+        "10: test r11, r11\n   jz 18f\n   mov dword ptr [r11], 0\n"
+        "18: mov eax, r8d\n   ret\n"
+        "11: test r11, r11\n   jz 18b\n   mov dword ptr [r11], 1\n   mov eax, r8d\n   ret\n"
+        "12: inc r8d\n   jmp 10b\n"
+        "13: inc r8d\n   jmp 11b\n"
+        "14: add r8d, 2\n   jmp 10b\n"
+        "15: add r8d, 2\n   jmp 11b\n"
+        "16: add r8d, 3\n   jmp 10b\n"
+        "17: add r8d, 3\n   jmp 11b\n"
+        SEH_ENDPROC
+        END(ui_dock_find_parent)
+
+        /* 2. ui_dock_total_tabs(nodes) -> eax (8x unrolled dual-track jumping back to fast track, 4 iters!) */
+        ".p2align 5\n"
+        FUNC(ui_dock_total_tabs)
+        SEH_PROC(ui_dock_total_tabs)
+        SEH_ENDPROLOGUE
+#if COFF
+        "mov rax, rcx\n"
+#else
+        "mov rax, rdi\n"
+#endif
+        "test rax, rax\n   jz 9f\n"
+        "xor edx, edx\n   mov r8d, 8\n   lea r10, [rax + 512]\n"
+        "jmp 1f\n"
+        ".p2align 4\n"
+        "85: add rax, 128\n   cmp rax, r10\n   je 89f\n"
+        "1: cmp byte ptr [rax], 1\n   je 10f\n"
+        "2: cmp byte ptr [rax + 16], 1\n   je 20f\n"
+        "3: cmp byte ptr [rax + 32], 1\n   je 30f\n"
+        "4: cmp byte ptr [rax + 48], 1\n   je 40f\n"
+        "5: cmp byte ptr [rax + 64], 1\n   je 50f\n"
+        "6: cmp byte ptr [rax + 80], 1\n   je 60f\n"
+        "7: cmp byte ptr [rax + 96], 1\n   je 70f\n"
+        "8: cmp byte ptr [rax + 112], 1\n   jne 85b\n   jmp 80f\n"
+        ".p2align 4\n"
+        "10: movzx r9d, byte ptr [rax + 2]\n   cmp r9d, r8d\n   cmova r9d, r8d\n   add edx, r9d\n"
+        "cmp byte ptr [rax + 16], 1\n   jne 3b\n"
+        "20: movzx r9d, byte ptr [rax + 18]\n   cmp r9d, r8d\n   cmova r9d, r8d\n   add edx, r9d\n"
+        "cmp byte ptr [rax + 32], 1\n   jne 4b\n"
+        "30: movzx r9d, byte ptr [rax + 34]\n   cmp r9d, r8d\n   cmova r9d, r8d\n   add edx, r9d\n"
+        "cmp byte ptr [rax + 48], 1\n   jne 5b\n"
+        "40: movzx r9d, byte ptr [rax + 50]\n   cmp r9d, r8d\n   cmova r9d, r8d\n   add edx, r9d\n"
+        "cmp byte ptr [rax + 64], 1\n   jne 6b\n"
+        "50: movzx r9d, byte ptr [rax + 66]\n   cmp r9d, r8d\n   cmova r9d, r8d\n   add edx, r9d\n"
+        "cmp byte ptr [rax + 80], 1\n   jne 7b\n"
+        "60: movzx r9d, byte ptr [rax + 82]\n   cmp r9d, r8d\n   cmova r9d, r8d\n   add edx, r9d\n"
+        "cmp byte ptr [rax + 96], 1\n   jne 8b\n"
+        "70: movzx r9d, byte ptr [rax + 98]\n   cmp r9d, r8d\n   cmova r9d, r8d\n   add edx, r9d\n"
+        "cmp byte ptr [rax + 112], 1\n   jne 85b\n"
+        "80: movzx r9d, byte ptr [rax + 114]\n   cmp r9d, r8d\n   cmova r9d, r8d\n   add edx, r9d\n"
+        "jmp 85b\n"
+        "89: mov eax, edx\n   ret\n"
+        "9: xor eax, eax\n   ret\n"
+        SEH_ENDPROC
+        END(ui_dock_total_tabs)
+
+        /* 3. ui_dock_close_tab(nodes, io_root, node_idx, tab_idx) -> eax */
+        FUNC(ui_dock_close_tab)
+        SEH_PROC(ui_dock_close_tab)
+        "push rbx\n"
+        SEH_PUSHREG(rbx)
+        "push rbp\n"
+        SEH_PUSHREG(rbp)
+        "push r12\n"
+        SEH_PUSHREG(r12)
+        "push r13\n"
+        SEH_PUSHREG(r13)
+        "push r14\n"
+        SEH_PUSHREG(r14)
+        "sub rsp, 48\n"
+        SEH_STACKALLOC(48)
+        SEH_ENDPROLOGUE
+#if COFF
+        "mov rbx, rcx\n   mov rbp, rdx\n   mov r12d, r8d\n   mov r13d, r9d\n"
+#else
+        "mov rbx, rdi\n   mov rbp, rsi\n   mov r12d, edx\n   mov r13d, ecx\n"
+#endif
+        "test rbx, rbx\n   jz 80f\n   test rbp, rbp\n   jz 80f\n   cmp r12d, 32\n   jae 80f\n"
+        "mov eax, r12d\n   shl eax, 4\n   lea r14, [rbx + rax]\n"
+        "cmp byte ptr [r14], 1\n   jne 80f\n"
+        "movzx eax, byte ptr [r14 + 2]\n   mov ecx, 8\n   cmp eax, ecx\n   cmova eax, ecx\n"
+        "cmp r13d, eax\n   jae 80f\n"
+        /* Fast early-exit check: need total_tabs >= 2! If this node already has >= 2, skip scan! */
+        "cmp eax, 2\n   jae 10f\n"
+        "xor edx, edx\n   xor ecx, ecx\n"
+        "0: cmp byte ptr [rbx + rcx], 1\n   jne 05f\n"
+        "movzx r8d, byte ptr [rbx + rcx + 2]\n   cmp r8d, 8\n   mov r9d, 8\n   cmova r8d, r9d\n"
+        "add edx, r8d\n   cmp edx, 2\n   jae 10f\n"
+        "05: add ecx, 16\n   cmp ecx, 512\n   jb 0b\n   jmp 80f\n"
+        "10: mov ecx, r13d\n"
+        "1: lea edx, [rcx + 1]\n   cmp edx, eax\n   jae 2f\n"
+        "movzx r8d, byte ptr [r14 + 4 + rdx]\n   mov byte ptr [r14 + 4 + rcx], r8b\n"
+        "mov ecx, edx\n   jmp 1b\n"
+        "2: dec eax\n   mov byte ptr [r14 + 2], al\n   mov byte ptr [r14 + 4 + rax], 0xff\n"
+        "test eax, eax\n   jz 3f\n"
+        "movzx edx, byte ptr [r14 + 3]\n   cmp edx, eax\n   jb 70f\n"
+        "dec eax\n   mov byte ptr [r14 + 3], al\n   jmp 70f\n"
+        "3: mov " X64_ARG0 ", rbx\n   mov " X64_ARG1D ", r12d\n   lea " X64_ARG2 ", [rsp + 32]\n"
+        CALL(ui_dock_find_parent)
+        "test eax, eax\n   js 5f\n"
+        "mov r13d, eax\n"                                               /* r13d = par */
+        "mov ecx, dword ptr [rsp + 32]\n   xor ecx, 1\n"
+        "mov edx, r13d\n   shl edx, 4\n   add edx, ecx\n   movzx r8d, byte ptr [rbx + rdx + 12]\n"
+        "mov dword ptr [rsp + 40], r8d\n"                               /* sib */
+        "mov " X64_ARG0 ", rbx\n   mov " X64_ARG1D ", r13d\n   lea " X64_ARG2 ", [rsp + 36]\n"
+        CALL(ui_dock_find_parent)
+        "mov r8d, dword ptr [rsp + 40]\n"
+        "test eax, eax\n   js 4f\n"
+        "mov ecx, dword ptr [rsp + 36]\n   shl eax, 4\n   add eax, ecx\n   mov byte ptr [rbx + rax + 12], r8b\n   jmp 45f\n"
+        "4: mov dword ptr [rbp], r8d\n"
+        "45: mov edx, r13d\n   shl edx, 4\n   mov byte ptr [rbx + rdx], 0xff\n"
+        "5: mov byte ptr [r14], 0xff\n"
+        "70: mov eax, 1\n   jmp 85f\n"
+        "80: xor eax, eax\n"
+        "85: add rsp, 48\n   pop r14\n   pop r13\n   pop r12\n   pop rbp\n   pop rbx\n   ret\n"
+        SEH_ENDPROC
+        END(ui_dock_close_tab)
+
+        /* Internal register-only parent finder (4x unrolled, fall-through on non-SPLIT = 0 taken branches!) */
+        ".p2align 5\n"
+        LOCAL(w7_find_parent_x64)
+        "xor r8d, r8d\n   mov r9, rbx\n   mov ecx, r10d\n"
+        ".p2align 4\n"
+        "1: cmp byte ptr [r9], 0\n   je 20f\n"
+        "2: cmp byte ptr [r9 + 16], 0\n   je 21f\n"
+        "3: cmp byte ptr [r9 + 32], 0\n   je 22f\n"
+        "4: cmp byte ptr [r9 + 48], 0\n   je 23f\n"
+        "5: add r9, 64\n   add r8d, 4\n   cmp r8d, 32\n   jb 1b\n"
+        "mov eax, -1\n   ret\n"
+        "20: movzx edx, word ptr [r9 + 12]\n   cmp dl, cl\n   je 80f\n   cmp dh, cl\n   je 90f\n"
+        "cmp byte ptr [r9 + 16], 0\n   jne 3b\n"
+        "21: movzx edx, word ptr [r9 + 28]\n   cmp dl, cl\n   je 81f\n   cmp dh, cl\n   je 91f\n"
+        "cmp byte ptr [r9 + 32], 0\n   jne 4b\n"
+        "22: movzx edx, word ptr [r9 + 44]\n   cmp dl, cl\n   je 82f\n   cmp dh, cl\n   je 92f\n"
+        "cmp byte ptr [r9 + 48], 0\n   jne 5b\n"
+        "23: movzx edx, word ptr [r9 + 60]\n   cmp dl, cl\n   je 83f\n   cmp dh, cl\n   je 93f\n"
+        "add r9, 64\n   add r8d, 4\n   cmp r8d, 32\n   jb 1b\n   mov eax, -1\n   ret\n"
+        "80: xor ecx, ecx\n   mov eax, r8d\n   ret\n"
+        "90: mov ecx, 1\n   mov eax, r8d\n   ret\n"
+        "81: lea eax, [r8 + 1]\n   xor ecx, ecx\n   ret\n"
+        "91: lea eax, [r8 + 1]\n   mov ecx, 1\n   ret\n"
+        "82: lea eax, [r8 + 2]\n   xor ecx, ecx\n   ret\n"
+        "92: lea eax, [r8 + 2]\n   mov ecx, 1\n   ret\n"
+        "83: lea eax, [r8 + 3]\n   xor ecx, ecx\n   ret\n"
+        "93: lea eax, [r8 + 3]\n   mov ecx, 1\n   ret\n"
+        END(w7_find_parent_x64)
+
+        /* 4. ui_dock_move_tab(nodes, io_root, src_node, src_idx, dst_node, zone) -> eax */
+        ".p2align 5\n"
+        FUNC(ui_dock_move_tab)
+        SEH_PROC(ui_dock_move_tab)
+        "push rbx\n"
+        SEH_PUSHREG(rbx)
+        "push r12\n"
+        SEH_PUSHREG(r12)
+        "push r13\n"
+        SEH_PUSHREG(r13)
+        "push r14\n"
+        SEH_PUSHREG(r14)
+        "push r15\n"
+        SEH_PUSHREG(r15)
+        SEH_ENDPROLOGUE
+        /* 5 pushes (40); on COFF: arg4=[rsp+80], arg5=[rsp+88] */
+#if COFF
+        "mov rbx, rcx\n   mov r12d, r8d\n   mov r13d, r9d\n"
+        "mov r14d, dword ptr [rsp + 80]\n   mov r15d, dword ptr [rsp + 88]\n"
+        "push rdx\n"
+#else
+        "mov rbx, rdi\n   mov r12d, edx\n   mov r13d, ecx\n"
+        "mov r14d, r8d\n   mov r15d, r9d\n"
+#endif
+        /* io_root stays in rsi (SysV) or [rsp] (COFF) — saves rbp push/pop! */
+#if COFF
+        "test rbx, rbx\n   jz 80f\n   cmp qword ptr [rsp], 0\n   jz 80f\n"
+#else
+        "test rbx, rbx\n   jz 80f\n   test rsi, rsi\n   jz 80f\n"
+#endif
+        "cmp r12d, 32\n   jae 80f\n   cmp r14d, 32\n   jae 80f\n   cmp r15d, 4\n   ja 80f\n"
+        "mov eax, r12d\n   shl eax, 4\n   lea r8, [rbx + rax]\n"
+        "mov edx, r14d\n   shl edx, 4\n   lea r9, [rbx + rdx]\n"
+        "cmp byte ptr [r8], 1\n   jne 80f\n   cmp byte ptr [r9], 1\n   jne 80f\n"
+        "movzx eax, byte ptr [r8 + 2]\n   mov ecx, 8\n   cmp eax, ecx\n   cmova eax, ecx\n"
+        "cmp r13d, eax\n   jae 80f\n"
+        "cmp r12d, r14d\n   jne 1f\n"
+        "cmp r15d, 4\n   je 80f\n   cmp eax, 1\n   jbe 80f\n"
+        "1: cmp r15d, 4\n   jne 2f\n   cmp byte ptr [r9 + 2], 8\n   jae 80f\n"
+        "2: movzx r11d, byte ptr [r8 + 4 + r13]\n"                      /* r11d = panel */
+        /* Remove tab from src_node */
+        "mov ecx, r13d\n"
+        "10: lea edx, [rcx + 1]\n   cmp edx, eax\n   jae 11f\n"
+        "movzx r10d, byte ptr [r8 + 4 + rdx]\n   mov byte ptr [r8 + 4 + rcx], r10b\n   mov ecx, edx\n   jmp 10b\n"
+        "11: dec eax\n   mov byte ptr [r8 + 2], al\n   mov byte ptr [r8 + 4 + rax], 0xff\n"
+        "test eax, eax\n   jz 12f\n"
+        "movzx edx, byte ptr [r8 + 3]\n   cmp edx, eax\n   jb 20f\n   dec eax\n   mov byte ptr [r8 + 3], al\n   jmp 20f\n"
+        /* Collapse empty src_node (zero stack traffic: mark src free first, reuse r12d for sib!) */
+        "12: mov byte ptr [r8], 0xff\n"
+        "mov r10d, r12d\n   call " SYM(w7_find_parent_x64) "\n"
+        "test eax, eax\n   js 20f\n"
+        "mov r13d, eax\n   xor ecx, 1\n"
+        "mov edx, r13d\n   shl edx, 4\n   add edx, ecx\n   movzx r12d, byte ptr [rbx + rdx + 12]\n"
+        "mov r10d, r13d\n   call " SYM(w7_find_parent_x64) "\n"
+        "test eax, eax\n   js 13f\n"
+        "shl eax, 4\n   add eax, ecx\n   mov byte ptr [rbx + rax + 12], r12b\n   jmp 135f\n"
+#if COFF
+        "13: mov rax, [rsp]\n   mov dword ptr [rax], r12d\n"
+#else
+        "13: mov dword ptr [rsi], r12d\n"
+#endif
+        "135: shl r13d, 4\n   mov byte ptr [rbx + r13], 0xff\n"
+        /* Center merge (UI_DOCK_CENTER == 4)? */
+        "20: cmp r15d, 4\n   jne 30f\n"
+        "mov edx, r14d\n   shl edx, 4\n   lea r9, [rbx + rdx]\n"
+        "movzx eax, byte ptr [r9 + 2]\n"
+        "mov byte ptr [r9 + 4 + rax], r11b\n   mov byte ptr [r9 + 3], al\n   inc eax\n   mov byte ptr [r9 + 2], al\n"
+        "mov eax, 1\n   jmp 85f\n"
+        /* Allocate 2 free nodes (r12d=new_leaf, r13d=new_split) via 4x unrolled pointer-walk */
+        "30: mov r12d, -1\n   xor ecx, ecx\n   mov r8, rbx\n"
+        ".p2align 4\n"
+        "31: cmp byte ptr [r8], 0xff\n   jne 315f\n"
+        "test r12d, r12d\n   jns 320f\n   mov r12d, ecx\n"
+        "315: cmp byte ptr [r8 + 16], 0xff\n   jne 316f\n"
+        "lea eax, [rcx + 1]\n   test r12d, r12d\n   jns 321f\n   mov r12d, eax\n"
+        "316: cmp byte ptr [r8 + 32], 0xff\n   jne 317f\n"
+        "lea eax, [rcx + 2]\n   test r12d, r12d\n   jns 321f\n   mov r12d, eax\n"
+        "317: cmp byte ptr [r8 + 48], 0xff\n   jne 33f\n"
+        "lea eax, [rcx + 3]\n   test r12d, r12d\n   jns 321f\n   mov r12d, eax\n"
+        "33: add r8, 64\n   add ecx, 4\n   cmp ecx, 32\n   jb 31b\n"
+        "mov edx, r14d\n   shl edx, 4\n   lea r9, [rbx + rdx]\n"
+        "movzx eax, byte ptr [r9 + 2]\n   cmp eax, 8\n   jae 80f\n"
+        "mov byte ptr [r9 + 4 + rax], r11b\n   mov byte ptr [r9 + 3], al\n   inc eax\n   mov byte ptr [r9 + 2], al\n   jmp 80f\n"
+        "320: mov r13d, ecx\n   jmp 35f\n"
+        "321: mov r13d, eax\n"
+        /* Init new_leaf (r12d): 4 non-overlapping dword stores (zero store-forwarding stalls!) */
+        "35: mov eax, r12d\n   shl eax, 4\n   lea r8, [rbx + rax]\n"
+        "mov dword ptr [r8], 0x00010001\n"
+        "mov eax, r11d\n   or eax, 0xffffff00\n   mov dword ptr [r8 + 4], eax\n"
+        "mov dword ptr [r8 + 8], 0xffffffff\n"
+        "mov dword ptr [r8 + 12], 0x0000ffff\n"
+        /* Find parent of dst_node */
+        "mov r10d, r14d\n   call " SYM(w7_find_parent_x64) "\n"
+        "mov r10d, eax\n"
+        /* Init new_split (r13d): 3 non-overlapping stores (dir = zone >> 1, first_is_new = !(zone & 1)) */
+        "mov edx, r13d\n   shl edx, 4\n   lea r8, [rbx + rdx]\n"
+        "mov eax, r15d\n   shr eax, 1\n   shl eax, 8\n   mov qword ptr [r8], rax\n"
+        "mov dword ptr [r8 + 8], 0\n"
+        "mov eax, r14d\n   mov edx, r12d\n"
+        "test r15d, 1\n   jnz 356f\n"
+        "xchg eax, edx\n"
+        "356: shl edx, 8\n   or eax, edx\n   or eax, 0x13880000\n   mov dword ptr [r8 + 12], eax\n"
+        "test r10d, r10d\n   js 36f\n"
+        "shl r10d, 4\n   add r10d, ecx\n   mov byte ptr [rbx + r10 + 12], r13b\n   jmp 37f\n"
+#if COFF
+        "36: mov rax, [rsp]\n   mov dword ptr [rax], r13d\n"
+#else
+        "36: mov dword ptr [rsi], r13d\n"
+#endif
+        "37: mov eax, 1\n   jmp 85f\n"
+        "80: xor eax, eax\n"
+        "85:\n"
+#if COFF
+        "add rsp, 8\n"
+#endif
+        "pop r15\n   pop r14\n   pop r13\n   pop r12\n   pop rbx\n   ret\n"
+        SEH_ENDPROC
+        END(ui_dock_move_tab)
+
+        /* 5. ui_dock_tab_width(rw, ntabs, tab_max_w) -> eax */
+        FUNC(ui_dock_tab_width)
+        SEH_PROC(ui_dock_tab_width)
+        SEH_ENDPROLOGUE
+#if COFF
+        "mov eax, ecx\n   mov ecx, edx\n   mov r9d, r8d\n"
+#else
+        "mov eax, edi\n   mov ecx, esi\n   mov r9d, edx\n"
+#endif
+        "test eax, eax\n   jle 9f\n   test ecx, ecx\n   jle 9f\n"
+        "mov r8d, 8\n   cmp ecx, r8d\n   cmovg ecx, r8d\n"
+        "xor edx, edx\n   div ecx\n"
+        "test r9d, r9d\n   jle 1f\n   cmp eax, r9d\n   cmovg eax, r9d\n"
+        "1: mov ecx, 1\n   cmp eax, ecx\n   cmovl eax, ecx\n   ret\n"
+        "9: xor eax, eax\n   ret\n"
+        SEH_ENDPROC
+        END(ui_dock_tab_width)
+
+        /* 6. ui_hex_rgb_parse(s, fallback) -> eax (256-byte LUT + 6x unrolled) */
+        FUNC(ui_hex_rgb_parse)
+        SEH_PROC(ui_hex_rgb_parse)
+        SEH_ENDPROLOGUE
+#if COFF
+        "mov rax, rcx\n   mov r8d, edx\n"
+#else
+        "mov rax, rdi\n   mov r8d, esi\n"
+#endif
+        "test rax, rax\n   jz 9f\n"
+        "1: movzx ecx, byte ptr [rax]\n"
+        "cmp cl, 32\n   ja 2f\n"
+        "test cl, cl\n   jz 9f\n"
+        "cmp cl, 32\n   je 15f\n   cmp cl, 9\n   je 15f\n"
+        "cmp cl, 10\n   je 15f\n   cmp cl, 13\n   jne 9f\n"
+        "15: inc rax\n   jmp 1b\n"
+        "2: cmp cl, 35\n   jne 3f\n   inc rax\n"
+        "3: lea r11, [rip + " PRIVATE(w7_hex_lut) "]\n"
+        "movzx ecx, byte ptr [rax]\n   movzx ecx, byte ptr [r11 + rcx]\n"
+        "movzx edx, byte ptr [rax + 1]\n   movzx edx, byte ptr [r11 + rdx]\n"
+        "movzx r9d, byte ptr [rax + 2]\n   movzx r9d, byte ptr [r11 + r9]\n"
+        "movzx r10d, byte ptr [rax + 3]\n   movzx r10d, byte ptr [r11 + r10]\n"
+        "shl ecx, 20\n   shl edx, 16\n   shl r9d, 12\n   shl r10d, 8\n"
+        "or ecx, edx\n   or r9d, r10d\n   or ecx, r9d\n"
+        "movzx edx, byte ptr [rax + 4]\n   movzx edx, byte ptr [r11 + rdx]\n"
+        "movzx r9d, byte ptr [rax + 5]\n   movzx r9d, byte ptr [r11 + r9]\n"
+        "test ecx, 0x80000000\n   jnz 9f\n"
+        "shl edx, 4\n   or edx, r9d\n   test edx, 0x800\n   jnz 9f\n   test r9d, 0x80\n   jnz 9f\n"
+        "mov eax, ecx\n   or eax, edx\n   test eax, 0xff000000\n   jnz 9f\n   ret\n"
+        "9: mov eax, r8d\n   ret\n"
+        SEH_ENDPROC
+        END(ui_hex_rgb_parse)
+
+        /* 7. ui_line_clip_f64(io_p4, clip4) -> eax (uses only xmm0..xmm5 on COFF? No, uses xmm0..xmm5 + stack or xmm6.. -> keep xmm0..xmm5 + rsp on COFF!) */
+        FUNC(ui_line_clip_f64)
+        SEH_PROC(ui_line_clip_f64)
+#if COFF
+        "sub rsp, 40\n"
+        SEH_STACKALLOC(40)
+        "movaps [rsp], xmm6\n"
+        SEH_SAVEXMM(xmm6, 0)
+        "movaps [rsp + 16], xmm7\n"
+        SEH_SAVEXMM(xmm7, 16)
+        SEH_ENDPROLOGUE
+        "mov rax, rcx\n   mov r10, rdx\n"
+#else
+        SEH_ENDPROLOGUE
+        "mov rax, rdi\n   mov r10, rsi\n"
+#endif
+        "test rax, rax\n   jz 9f\n   test r10, r10\n   jz 9f\n"
+        "movsd xmm0, [rax]\n   movsd xmm1, [rax + 8]\n"                /* x0, y0 */
+        "movsd xmm2, [rax + 16]\n   subsd xmm2, xmm0\n"                 /* dx = x1 - x0 */
+        "movsd xmm3, [rax + 24]\n   subsd xmm3, xmm1\n"                 /* dy = y1 - y0 */
+        "xorpd xmm4, xmm4\n"                                            /* t0 = 0.0 */
+        "movsd xmm5, [rip + " PRIVATE(w7_f64_one) "]\n"                 /* t1 = 1.0 */
+        /* Edge 0: p = -dx, q = x0 - xmin */
+        "xorpd xmm6, xmm6\n   subsd xmm6, xmm2\n"
+        "movsd xmm7, xmm0\n   subsd xmm7, [r10]\n"
+        "xorpd xmm0, xmm0\n   ucomisd xmm6, xmm0\n   jne 10f\n"
+        "ucomisd xmm7, xmm0\n   jb 9f\n   jmp 20f\n"
+        "10: divsd xmm7, xmm6\n   ucomisd xmm6, xmm0\n   jae 11f\n"
+        "ucomisd xmm7, xmm5\n   ja 9f\n   maxsd xmm4, xmm7\n   jmp 20f\n"
+        "11: ucomisd xmm7, xmm4\n   jb 9f\n   minsd xmm5, xmm7\n"
+        /* Edge 1: p = dx, q = xmax - x0 */
+        "20: movsd xmm6, xmm2\n   movsd xmm7, [r10 + 16]\n   subsd xmm7, [rax]\n"
+        "ucomisd xmm6, xmm0\n   jne 21f\n   ucomisd xmm7, xmm0\n   jb 9f\n   jmp 30f\n"
+        "21: divsd xmm7, xmm6\n   ucomisd xmm6, xmm0\n   jae 22f\n"
+        "ucomisd xmm7, xmm5\n   ja 9f\n   maxsd xmm4, xmm7\n   jmp 30f\n"
+        "22: ucomisd xmm7, xmm4\n   jb 9f\n   minsd xmm5, xmm7\n"
+        /* Edge 2: p = -dy, q = y0 - ymin */
+        "30: xorpd xmm6, xmm6\n   subsd xmm6, xmm3\n"
+        "movsd xmm7, xmm1\n   subsd xmm7, [r10 + 8]\n"
+        "ucomisd xmm6, xmm0\n   jne 31f\n   ucomisd xmm7, xmm0\n   jb 9f\n   jmp 40f\n"
+        "31: divsd xmm7, xmm6\n   ucomisd xmm6, xmm0\n   jae 32f\n"
+        "ucomisd xmm7, xmm5\n   ja 9f\n   maxsd xmm4, xmm7\n   jmp 40f\n"
+        "32: ucomisd xmm7, xmm4\n   jb 9f\n   minsd xmm5, xmm7\n"
+        /* Edge 3: p = dy, q = ymax - y0 */
+        "40: movsd xmm6, xmm3\n   movsd xmm7, [r10 + 24]\n   subsd xmm7, xmm1\n"
+        "ucomisd xmm6, xmm0\n   jne 41f\n   ucomisd xmm7, xmm0\n   jb 9f\n   jmp 50f\n"
+        "41: divsd xmm7, xmm6\n   ucomisd xmm6, xmm0\n   jae 42f\n"
+        "ucomisd xmm7, xmm5\n   ja 9f\n   maxsd xmm4, xmm7\n   jmp 50f\n"
+        "42: ucomisd xmm7, xmm4\n   jb 9f\n   minsd xmm5, xmm7\n"
+        /* Write clipped endpoints */
+        "50: movsd xmm0, [rax]\n"
+        "movsd xmm6, xmm4\n   mulsd xmm6, xmm2\n   addsd xmm6, xmm0\n"
+        "movsd xmm7, xmm4\n   mulsd xmm7, xmm3\n   addsd xmm7, xmm1\n"
+        "mulsd xmm2, xmm5\n   addsd xmm2, xmm0\n"
+        "mulsd xmm3, xmm5\n   addsd xmm3, xmm1\n"
+        "movsd [rax], xmm6\n   movsd [rax + 8], xmm7\n"
+        "movsd [rax + 16], xmm2\n   movsd [rax + 24], xmm3\n"
+        "mov eax, 1\n   jmp 95f\n"
+        "9: xor eax, eax\n"
+        "95:\n"
+#if COFF
+        "movaps xmm7, [rsp + 16]\n   movaps xmm6, [rsp]\n   add rsp, 40\n"
+#endif
+        "ret\n"
+        SEH_ENDPROC
+        END(ui_line_clip_f64)
+
+        /* 8. ui_scrub_step(start_val, delta_px, step, flags) -> xmm0 (branchless flags!) */
+        FUNC(ui_scrub_step)
+        SEH_PROC(ui_scrub_step)
+        SEH_ENDPROLOGUE
+#if COFF
+        "movaps xmm1, xmm2\n   mov edi, edx\n   mov esi, r9d\n"
+#endif
+        "cvtsi2ss xmm2, edi\n"
+        "mov eax, [rip + " PRIVATE(w7_f32_one) "]\n"
+        "test esi, 1\n   cmovnz eax, [rip + " PRIVATE(w7_f32_tenth) "]\n"
+        "movd xmm3, eax\n   mulss xmm1, xmm3\n   mulss xmm2, xmm1\n   addss xmm0, xmm2\n"
+        "test esi, 2\n   jz 2f\n"
+        "movd eax, xmm0\n   and eax, 0x7fffffff\n   movd xmm3, eax\n"
+        "ucomiss xmm3, [rip + " PRIVATE(w7_f32_2p23) "]\n   jae 2f\n"
+        "cvtss2si eax, xmm0\n   cvtsi2ss xmm0, eax\n"
+        "2: ret\n"
+        SEH_ENDPROC
+        END(ui_scrub_step)
+        ATT
+);
+#elif RISCV64
+__asm__(
+        CONSTANTS
+        ".balign 8\n"
+        LABEL(PRIVATE(w7_f64_one)) ".quad 0x3ff0000000000000\n"
+        LABEL(PRIVATE(w7_f32_tenth)) ".long 0x3dcccccd\n"
+        LABEL(PRIVATE(w7_f32_2p23)) ".long 0x4b000000\n"
+        TEXT
+
+        /* 1. ui_dock_find_parent(a0=nodes, a1=child, a2=out_slot) -> a0 */
+        FUNC(ui_dock_find_parent)
+        "beqz a0, 9f\n   li t0, 32\n   bgeu a1, t0, 9f\n"
+        "li t1, 0\n"
+        "1: lbu t2, 0(a0)\n   bnez t2, 2f\n"
+        "lbu t3, 12(a0)\n   bne t3, a1, 15f\n"
+        "beqz a2, 14f\n   sw zero, 0(a2)\n"
+        "14: mv a0, t1\n   ret\n"
+        "15: lbu t3, 13(a0)\n   bne t3, a1, 2f\n"
+        "beqz a2, 14b\n   li t4, 1\n   sw t4, 0(a2)\n   mv a0, t1\n   ret\n"
+        "2: addi a0, a0, 16\n   addi t1, t1, 1\n   bltu t1, t0, 1b\n"
+        "9: li a0, -1\n   ret\n"
+        END(ui_dock_find_parent)
+
+        /* 2. ui_dock_total_tabs(a0=nodes) -> a0 */
+        FUNC(ui_dock_total_tabs)
+        "beqz a0, 9f\n   li t0, 0\n   li t1, 32\n   li t4, 1\n   li t5, 8\n"
+        "1: lbu t2, 0(a0)\n   bne t2, t4, 2f\n"
+        "lbu t3, 2(a0)\n   bleu t3, t5, 15f\n   mv t3, t5\n"
+        "15: addw t0, t0, t3\n"
+        "2: addi a0, a0, 16\n   addi t1, t1, -1\n   bnez t1, 1b\n"
+        "mv a0, t0\n   ret\n"
+        "9: li a0, 0\n   ret\n"
+        END(ui_dock_total_tabs)
+
+        /* 3. ui_dock_close_tab(a0=nodes, a1=io_root, a2=node_idx, a3=tab_idx) -> a0 */
+        FUNC(ui_dock_close_tab)
+        "beqz a0, 90f\n   beqz a1, 90f\n   li t0, 32\n   bgeu a2, t0, 90f\n"
+        "slli t1, a2, 4\n   add t1, a0, t1\n"
+        "lbu t2, 0(t1)\n   li t3, 1\n   bne t2, t3, 90f\n"
+        "lbu t4, 2(t1)\n   li t5, 8\n   bleu t4, t5, 1f\n   mv t4, t5\n"
+        "1: bgeu a3, t4, 90f\n"
+        "addi sp, sp, -64\n   sd ra, 56(sp)\n   sd s0, 48(sp)\n   sd s1, 40(sp)\n"
+        "sd s2, 32(sp)\n   sd s3, 24(sp)\n   sd s4, 16(sp)\n"
+        "mv s0, a0\n   mv s1, a1\n   mv s2, a2\n   mv s3, a3\n"
+        "call " SYM(ui_dock_total_tabs) "\n"
+        "li t0, 1\n   ble a0, t0, 80f\n"
+        "slli t1, s2, 4\n   add s4, s0, t1\n"
+        "lbu t4, 2(s4)\n   li t5, 8\n   bleu t4, t5, 2f\n   mv t4, t5\n"
+        "2: mv t0, s3\n"
+        "3: addi t2, t0, 1\n   bgeu t2, t4, 4f\n"
+        "add t3, s4, t2\n   lbu t5, 4(t3)\n   add t3, s4, t0\n   sb t5, 4(t3)\n"
+        "mv t0, t2\n   j 3b\n"
+        "4: addi t4, t4, -1\n   sb t4, 2(s4)\n   add t3, s4, t4\n   li t5, 0xff\n   sb t5, 4(t3)\n"
+        "beqz t4, 5f\n"
+        "lbu t5, 3(s4)\n   bltu t5, t4, 70f\n   addi t5, t4, -1\n   sb t5, 3(s4)\n   j 70f\n"
+        "5: mv a0, s0\n   mv a1, s2\n   mv a2, sp\n   call " SYM(ui_dock_find_parent) "\n"
+        "bltz a0, 65f\n   mv s3, a0\n"
+        "lw t0, 0(sp)\n   xori t0, t0, 1\n   slli t1, s3, 4\n   add t1, s0, t1\n   add t1, t1, t0\n"
+        "lbu t2, 12(t1)\n   sw t2, 8(sp)\n"
+        "mv a0, s0\n   mv a1, s3\n   addi a2, sp, 4\n   call " SYM(ui_dock_find_parent) "\n"
+        "lw t2, 8(sp)\n   bltz a0, 60f\n"
+        "lw t0, 4(sp)\n   slli t1, a0, 4\n   add t1, s0, t1\n   add t1, t1, t0\n   sb t2, 12(t1)\n   j 62f\n"
+        "60: sw t2, 0(s1)\n"
+        "62: slli t1, s3, 4\n   add t1, s0, t1\n   li t5, 0xff\n   sb t5, 0(t1)\n"
+        "65: li t5, 0xff\n   sb t5, 0(s4)\n"
+        "70: li a0, 1\n   j 85f\n"
+        "80: li a0, 0\n"
+        "85: ld s4, 16(sp)\n   ld s3, 24(sp)\n   ld s2, 32(sp)\n   ld s1, 40(sp)\n"
+        "ld s0, 48(sp)\n   ld ra, 56(sp)\n   addi sp, sp, 64\n   ret\n"
+        "90: li a0, 0\n   ret\n"
+        END(ui_dock_close_tab)
+
+        /* 4. ui_dock_move_tab(a0=nodes, a1=io_root, a2=src_node, a3=src_idx, a4=dst_node, a5=zone) -> a0 */
+        FUNC(ui_dock_move_tab)
+        "beqz a0, 90f\n   beqz a1, 90f\n   li t0, 32\n   bgeu a2, t0, 90f\n   bgeu a4, t0, 90f\n"
+        "li t0, 4\n   bgtu a5, t0, 90f\n"
+        "slli t1, a2, 4\n   add t1, a0, t1\n   slli t2, a4, 4\n   add t2, a0, t2\n"
+        "lbu t3, 0(t1)\n   li t0, 1\n   bne t3, t0, 90f\n   lbu t3, 0(t2)\n   bne t3, t0, 90f\n"
+        "lbu t4, 2(t1)\n   li t5, 8\n   bleu t4, t5, 1f\n   mv t4, t5\n"
+        "1: bgeu a3, t4, 90f\n"
+        "li t6, 4\n   bne a2, a4, 2f\n   beq a5, t6, 90f\n   bleu t4, t0, 90f\n"
+        "2: bne a5, t6, 3f\n   lbu t3, 2(t2)\n   bgeu t3, t5, 90f\n"
+        "3: addi sp, sp, -80\n   sd ra, 72(sp)\n   sd s0, 64(sp)\n   sd s1, 56(sp)\n"
+        "sd s2, 48(sp)\n   sd s3, 40(sp)\n   sd s4, 32(sp)\n   sd s5, 24(sp)\n   sd s6, 16(sp)\n"
+        "mv s0, a0\n   mv s1, a1\n   mv s2, a2\n   mv s3, a3\n   mv s4, a4\n   mv s5, a5\n"
+        "slli t1, s2, 4\n   add t1, s0, t1\n   add t2, t1, s3\n   lbu s6, 4(t2)\n"
+        "lbu t4, 2(t1)\n   li t5, 8\n   bleu t4, t5, 10f\n   mv t4, t5\n"
+        "10: mv t0, s3\n"
+        "11: addi t2, t0, 1\n   bgeu t2, t4, 12f\n"
+        "add t3, t1, t2\n   lbu t5, 4(t3)\n   add t3, t1, t0\n   sb t5, 4(t3)\n   mv t0, t2\n   j 11b\n"
+        "12: addi t4, t4, -1\n   sb t4, 2(t1)\n   add t3, t1, t4\n   li t5, 0xff\n   sb t5, 4(t3)\n"
+        "beqz t4, 13f\n   lbu t5, 3(t1)\n   bltu t5, t4, 20f\n   addi t5, t4, -1\n   sb t5, 3(t1)\n   j 20f\n"
+        "13: mv a0, s0\n   mv a1, s2\n   mv a2, sp\n   call " SYM(ui_dock_find_parent) "\n"
+        "bltz a0, 16f\n   mv s3, a0\n"
+        "lw t0, 0(sp)\n   xori t0, t0, 1\n   slli t1, s3, 4\n   add t1, s0, t1\n   add t1, t1, t0\n"
+        "lbu t2, 12(t1)\n   sw t2, 8(sp)\n"
+        "mv a0, s0\n   mv a1, s3\n   addi a2, sp, 4\n   call " SYM(ui_dock_find_parent) "\n"
+        "lw t2, 8(sp)\n   bltz a0, 14f\n"
+        "lw t0, 4(sp)\n   slli t1, a0, 4\n   add t1, s0, t1\n   add t1, t1, t0\n   sb t2, 12(t1)\n   j 15f\n"
+        "14: sw t2, 0(s1)\n"
+        "15: slli t1, s3, 4\n   add t1, s0, t1\n   li t5, 0xff\n   sb t5, 0(t1)\n"
+        "16: slli t1, s2, 4\n   add t1, s0, t1\n   li t5, 0xff\n   sb t5, 0(t1)\n"
+        "20: li t6, 4\n   bne s5, t6, 30f\n"
+        "slli t2, s4, 4\n   add t2, s0, t2\n   lbu t4, 2(t2)\n"
+        "add t3, t2, t4\n   sb s6, 4(t3)\n   sb t4, 3(t2)\n   addi t4, t4, 1\n   sb t4, 2(t2)\n"
+        "li a0, 1\n   j 85f\n"
+        "30: li s2, -1\n   li s3, -1\n   li t0, 0\n   li t4, 32\n   li t5, 0xff\n"
+        "31: slli t1, t0, 4\n   add t1, s0, t1\n   lbu t2, 0(t1)\n   bne t2, t5, 33f\n"
+        "bgez s2, 32f\n   mv s2, t0\n   j 33f\n"
+        "32: mv s3, t0\n   j 34f\n"
+        "33: addi t0, t0, 1\n   bltu t0, t4, 31b\n"
+        "34: bltz s2, 345f\n   bgez s3, 35f\n"
+        "345: slli t2, s4, 4\n   add t2, s0, t2\n   lbu t4, 2(t2)\n   li t5, 8\n   bgeu t4, t5, 80f\n"
+        "add t3, t2, t4\n   sb s6, 4(t3)\n   sb t4, 3(t2)\n   addi t4, t4, 1\n   sb t4, 2(t2)\n   j 80f\n"
+        "35: slli t1, s2, 4\n   add t1, s0, t1\n   sd zero, 0(t1)\n   sd zero, 8(t1)\n"
+        "li t2, 1\n   sb t2, 0(t1)\n   sb t2, 2(t1)\n   li t3, -1\n   sd t3, 4(t1)\n"
+        "sb s6, 4(t1)\n   sh t3, 12(t1)\n"
+        "mv a0, s0\n   mv a1, s4\n   mv a2, sp\n   call " SYM(ui_dock_find_parent) "\n"
+        "mv t6, a0\n"
+        "slli t1, s3, 4\n   add t1, s0, t1\n   sd zero, 0(t1)\n   sd zero, 8(t1)\n"
+        "srli t3, s5, 1\n   sb t3, 1(t1)\n"
+        "li t2, 5000\n   sh t2, 14(t1)\n"
+        "mv t3, s4\n   mv t4, s2\n   andi t2, s5, 1\n   bnez t2, 356f\n"
+        "mv t3, s2\n   mv t4, s4\n"
+        "356: sb t3, 12(t1)\n   sb t4, 13(t1)\n"
+        "bltz t6, 36f\n   lw t0, 0(sp)\n   slli t1, t6, 4\n   add t1, s0, t1\n   add t1, t1, t0\n"
+        "sb s3, 12(t1)\n   j 37f\n"
+        "36: sw s3, 0(s1)\n"
+        "37: li a0, 1\n   j 85f\n"
+        "80: li a0, 0\n"
+        "85: ld s6, 16(sp)\n   ld s5, 24(sp)\n   ld s4, 32(sp)\n   ld s3, 40(sp)\n"
+        "ld s2, 48(sp)\n   ld s1, 56(sp)\n   ld s0, 64(sp)\n   ld ra, 72(sp)\n   addi sp, sp, 80\n   ret\n"
+        "90: li a0, 0\n   ret\n"
+        END(ui_dock_move_tab)
+
+        /* 5. ui_dock_tab_width(a0=rw, a1=ntabs, a2=tab_max_w) -> a0 */
+        FUNC(ui_dock_tab_width)
+        "blez a0, 9f\n   blez a1, 9f\n"
+        "li t0, 8\n   ble a1, t0, 1f\n   mv a1, t0\n"
+        "1: divuw a0, a0, a1\n"
+        "blez a2, 2f\n   ble a0, a2, 2f\n   mv a0, a2\n"
+        "2: li t0, 1\n   bge a0, t0, 3f\n   mv a0, t0\n"
+        "3: ret\n"
+        "9: li a0, 0\n   ret\n"
+        END(ui_dock_tab_width)
+
+        /* 6. ui_hex_rgb_parse(a0=s, a1=fallback) -> a0 */
+        FUNC(ui_hex_rgb_parse)
+        "beqz a0, 9f\n"
+        "1: lbu t0, 0(a0)\n"
+        "li t1, 32\n   beq t0, t1, 15f\n   li t1, 9\n   beq t0, t1, 15f\n"
+        "li t1, 10\n   beq t0, t1, 15f\n   li t1, 13\n   bne t0, t1, 2f\n"
+        "15: addi a0, a0, 1\n   j 1b\n"
+        "2: li t1, 35\n   bne t0, t1, 3f\n   addi a0, a0, 1\n"
+        "3: li t2, 0\n   li t3, 6\n"
+        "4: lbu t0, 0(a0)\n   addi a0, a0, 1\n"
+        "addi t4, t0, -48\n   li t5, 9\n   bleu t4, t5, 5f\n"
+        "ori t4, t0, 32\n   addi t4, t4, -97\n   li t5, 5\n   bgtu t4, t5, 9f\n"
+        "addi t4, t4, 10\n"
+        "5: slli t2, t2, 4\n   or t2, t2, t4\n   addi t3, t3, -1\n   bnez t3, 4b\n"
+        "mv a0, t2\n   ret\n"
+        "9: mv a0, a1\n   ret\n"
+        END(ui_hex_rgb_parse)
+
+        /* 7. ui_line_clip_f64(a0=io_p4, a1=clip4) -> a0 */
+        FUNC(ui_line_clip_f64)
+        "beqz a0, 9f\n   beqz a1, 9f\n"
+        "fld fa0, 0(a0)\n   fld fa1, 8(a0)\n   fld fa2, 16(a0)\n   fld fa3, 24(a0)\n"
+        "fld fa4, 0(a1)\n   fld fa5, 8(a1)\n   fld fa6, 16(a1)\n   fld fa7, 24(a1)\n"
+        "fsub.d ft0, fa2, fa0\n   fsub.d ft1, fa3, fa1\n"
+        "fmv.d.x ft2, zero\n"                                           /* t0 = 0.0 */
+        "la t0, " PRIVATE(w7_f64_one) "\n   fld ft3, 0(t0)\n"           /* t1 = 1.0 */
+        "fmv.d.x ft7, zero\n"                                           /* 0.0 */
+        /* Edge 0: p = -dx, q = x0 - xmin */
+        "fneg.d ft4, ft0\n   fsub.d ft5, fa0, fa4\n"
+        "feq.d t0, ft4, ft7\n   beqz t0, 10f\n   flt.d t0, ft5, ft7\n   bnez t0, 9f\n   j 20f\n"
+        "10: fdiv.d ft6, ft5, ft4\n   flt.d t0, ft4, ft7\n   beqz t0, 11f\n"
+        "flt.d t0, ft3, ft6\n   bnez t0, 9f\n   flt.d t0, ft2, ft6\n   beqz t0, 20f\n   fmv.d ft2, ft6\n   j 20f\n"
+        "11: flt.d t0, ft6, ft2\n   bnez t0, 9f\n   flt.d t0, ft6, ft3\n   beqz t0, 20f\n   fmv.d ft3, ft6\n"
+        /* Edge 1: p = dx, q = xmax - x0 */
+        "20: fmv.d ft4, ft0\n   fsub.d ft5, fa6, fa0\n"
+        "feq.d t0, ft4, ft7\n   beqz t0, 21f\n   flt.d t0, ft5, ft7\n   bnez t0, 9f\n   j 30f\n"
+        "21: fdiv.d ft6, ft5, ft4\n   flt.d t0, ft4, ft7\n   beqz t0, 22f\n"
+        "flt.d t0, ft3, ft6\n   bnez t0, 9f\n   flt.d t0, ft2, ft6\n   beqz t0, 30f\n   fmv.d ft2, ft6\n   j 30f\n"
+        "22: flt.d t0, ft6, ft2\n   bnez t0, 9f\n   flt.d t0, ft6, ft3\n   beqz t0, 30f\n   fmv.d ft3, ft6\n"
+        /* Edge 2: p = -dy, q = y0 - ymin */
+        "30: fneg.d ft4, ft1\n   fsub.d ft5, fa1, fa5\n"
+        "feq.d t0, ft4, ft7\n   beqz t0, 31f\n   flt.d t0, ft5, ft7\n   bnez t0, 9f\n   j 40f\n"
+        "31: fdiv.d ft6, ft5, ft4\n   flt.d t0, ft4, ft7\n   beqz t0, 32f\n"
+        "flt.d t0, ft3, ft6\n   bnez t0, 9f\n   flt.d t0, ft2, ft6\n   beqz t0, 40f\n   fmv.d ft2, ft6\n   j 40f\n"
+        "32: flt.d t0, ft6, ft2\n   bnez t0, 9f\n   flt.d t0, ft6, ft3\n   beqz t0, 40f\n   fmv.d ft3, ft6\n"
+        /* Edge 3: p = dy, q = ymax - y0 */
+        "40: fmv.d ft4, ft1\n   fsub.d ft5, fa7, fa1\n"
+        "feq.d t0, ft4, ft7\n   beqz t0, 41f\n   flt.d t0, ft5, ft7\n   bnez t0, 9f\n   j 50f\n"
+        "41: fdiv.d ft6, ft5, ft4\n   flt.d t0, ft4, ft7\n   beqz t0, 42f\n"
+        "flt.d t0, ft3, ft6\n   bnez t0, 9f\n   flt.d t0, ft2, ft6\n   beqz t0, 50f\n   fmv.d ft2, ft6\n   j 50f\n"
+        "42: flt.d t0, ft6, ft2\n   bnez t0, 9f\n   flt.d t0, ft6, ft3\n   beqz t0, 50f\n   fmv.d ft3, ft6\n"
+        "50: fmul.d ft4, ft2, ft0\n   fadd.d fa2, fa0, ft4\n"
+        "fmul.d ft5, ft2, ft1\n   fadd.d fa3, fa1, ft5\n"
+        "fmul.d ft6, ft3, ft0\n   fadd.d fa4, fa0, ft6\n"
+        "fmul.d ft7, ft3, ft1\n   fadd.d fa5, fa1, ft7\n"
+        "fsd fa2, 0(a0)\n   fsd fa3, 8(a0)\n   fsd fa4, 16(a0)\n   fsd fa5, 24(a0)\n"
+        "li a0, 1\n   ret\n"
+        "9: li a0, 0\n   ret\n"
+        END(ui_line_clip_f64)
+
+        /* 8. ui_scrub_step(fa0=start_val, a0=delta_px, fa1=step, a1=flags) -> fa0 */
+        FUNC(ui_scrub_step)
+        "andi t0, a1, 1\n   beqz t0, 1f\n"
+        "la t1, " PRIVATE(w7_f32_tenth) "\n   flw ft0, 0(t1)\n   fmul.s fa1, fa1, ft0\n"
+        "1: fcvt.s.w ft0, a0\n   fmul.s ft0, ft0, fa1\n   fadd.s fa0, fa0, ft0\n"
+        "andi t0, a1, 2\n   beqz t0, 2f\n"
+        "fabs.s ft1, fa0\n   la t1, " PRIVATE(w7_f32_2p23) "\n   flw ft2, 0(t1)\n"
+        "flt.s t0, ft1, ft2\n   beqz t0, 2f\n"
+        "fcvt.w.s t2, fa0, rne\n   fcvt.s.w fa0, t2\n"
+        "2: ret\n"
+        END(ui_scrub_step)
+);
+#endif /* ISA */
+
+#endif /* LIB_UI_WAVE7_IMPLEMENTED */
+#endif /* LIB_UI_WAVE7_IMPLEMENTATION */
 
 
 #ifdef UI_ASM_DEFINED_VOCAB

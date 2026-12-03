@@ -32139,11 +32139,7 @@ static int ui_dock_ws_alloc(struct ui_dock_ws address_to ws)
 
 static int ui_dock_ws_parent(const struct ui_dock_ws address_to ws, int target)
 {
-        for (int i = 0; i < UI_DOCK_MAX_NODES; i++)
-                if (ws->nodes[i].kind == UI_DOCK_SPLIT &&
-                    ((int)ws->nodes[i].child[0] == target || (int)ws->nodes[i].child[1] == target))
-                        return i;
-        return -1;
+        return ui_dock_find_parent(ws->nodes, target, null);
 }
 
 static int ui_dock_ws_first_leaf(const struct ui_dock_ws address_to ws)
