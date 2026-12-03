@@ -3,7 +3,7 @@
         src/canvas/ui/ui_text_blit.asm.c across arm64, x86-64, and riscv64.
 */
 #define CANVAS_UI_TEXT_BLIT_ASM_IMPLEMENTATION
-#include "../src/canvas/ui/ui_text_blit.asm.c"
+#include "../src/canvas/ui/ui.asm.c"
 
 #include <stdint.h>
 #include <stdio.h>

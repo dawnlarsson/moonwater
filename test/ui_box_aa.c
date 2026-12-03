@@ -3,7 +3,7 @@
         src/canvas/ui/ui_box_aa.asm.c across arm64, x86-64, and riscv64.
 */
 #define CANVAS_UI_BOX_AA_ASM_IMPLEMENTATION
-#include "../src/canvas/ui/ui_box_aa.asm.c"
+#include "../src/canvas/ui/ui.asm.c"
 
 #include <limits.h>
 #include <math.h>

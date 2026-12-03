@@ -233,31 +233,16 @@ static inline b32 ui_draw_list_still(unsigned char address_to base, const struct
 // The long press as a person has set it (`moonwater canvas touch hold`, 300 to 1500 ms; UI_HOLD_NS unless set):
 #define UI_HOLD_LEAST 300
 #define UI_HOLD_MOST 1500
-static b64 ui_hold_ns = (b64)UI_HOLD_NS;
+#ifndef CANVAS_UI_ASM_NO_IMPL
+#define LIB_UI_ALL_IMPLEMENTATION
+#endif
+#include "ui.asm.c"
 
 /* Fixed density-independent logical unit (dp): 1 dp == 1 device pixel at 100% scale,
    so any DPI or % display scale produces identical physical UI size. */
-static inline int ui_dp(int scale, int dp)
-{
-        int s = scale >= 50 ? scale : 100;
-        return dp >= 0 ? (dp * s + 50) / 100 : -((-dp * s + 50) / 100);
-}
 
-static inline int ui_dp_min(int scale, int dp, int least)
-{
-        int px = ui_dp(scale, dp);
-        return px < least ? least : px;
-}
 
 // A finger's target, the one rule:
-static inline int ui_reach_hit(int touch, int least, int px, int py, int x, int y, int width, int height)
-{
-        if (touch && width < least)
-                x -= (least - width) / 2, width = least;
-        if (touch && height < least)
-                y -= (least - height) / 2, height = least;
-        return px >= x && px < x + width && py >= y && py < y + height;
-}
 
 struct ui_theme
 {
@@ -301,65 +286,16 @@ static const unsigned int ui_linear[256] = {
 };
 
 // WCAG's relative luminance of an opaque colour, 0 to 65536.
-static unsigned int ui_luminance(unsigned int rgb)
-{
-        return (2126u * ui_linear[rgb >> 16 & 255] + 7152u * ui_linear[rgb >> 8 & 255] + 722u * ui_linear[rgb & 255] + 5000) / 10000;
-}
 
 // The contrast ratio of two opaque colours, in hundredths (700 is 7:1).
-static unsigned int ui_contrast(unsigned int one, unsigned int two)
-{
-        unsigned int a = ui_luminance(one) + 3277, b = ui_luminance(two) + 3277; // + 0.05
-        return a > b ? a * 100 / b : b * 100 / a;
-}
 
 // color-mix(in srgb, one percent%, two):
-static unsigned int ui_mix(unsigned int one, unsigned int percent, unsigned int two)
-{
-        unsigned int a1 = one >> 24, a2 = two >> 24, rest = 100 - percent;
-        unsigned int alpha = a1 * percent + a2 * rest; // hundredths of an 8-bit alpha
-        unsigned int out;
-        if (!alpha)
-                return 0;
-        out = (alpha + 50) / 100 << 24;
-        for (int shift = 0; shift < 24; shift += 8)
-        {
-                unsigned int c = ((one >> shift & 255) * a1 * percent + (two >> shift & 255) * a2 * rest + alpha / 2) / alpha;
-                out |= (c > 255 ? 255 : c) << shift;
-        }
-        return out;
-}
 
 // The ink to write on a fill: the kit's ink or white, whichever stands out more; black or white where neither reaches 4.5:1.
-static unsigned int ui_ink_on(unsigned int fill)
-{
-        unsigned int ink = ui_contrast(UI_INK, fill), white = ui_contrast(0xffffffffu, fill);
-        if (ink >= 450 || white >= 450)
-                return ink >= white ? UI_INK : 0xffffffffu;
-        return ui_contrast(0xff000000u, fill) >= white ? 0xff000000u : 0xffffffffu;
-}
 
 // Mix `colour` toward `toward` by the least amount (0..100% binary search) that reaches `min_ratio` contrast against both grounds.
-static unsigned int ui_contrast_mix2(unsigned int colour, unsigned int one, unsigned int two, unsigned int toward, unsigned int min_ratio)
-{
-        unsigned int c = colour | 0xff000000u, t = toward | 0xff000000u, low = 0, high = 100;
-        if (ui_contrast(c, one) >= min_ratio && ui_contrast(c, two) >= min_ratio)
-                return c;
-        while (low < high)
-        {
-                unsigned int mid = (low + high + 1) / 2, mixed = ui_mix(c, mid, t);
-                if (ui_contrast(mixed, one) >= min_ratio && ui_contrast(mixed, two) >= min_ratio)
-                        low = mid;
-                else
-                        high = mid - 1;
-        }
-        return ui_mix(c, low, t);
-}
 
-static inline unsigned int ui_contrast_mix(unsigned int colour, unsigned int ground, unsigned int toward, unsigned int min_ratio)
-{
-        return ui_contrast_mix2(colour, ground, ground, toward, min_ratio);
-}
+// ui_contrast_mix: implemented in ui.asm.c
 
 // The roles for light or dark and an accent (0xrrggbb).
 static fn ui_theme_make(struct ui_theme address_to theme, unsigned int dark, unsigned int accent)
@@ -390,26 +326,7 @@ static fn ui_theme_make(struct ui_theme address_to theme, unsigned int dark, uns
 #define UI_FLIP_SIDE 1u
 #define UI_FLIP_CROSS 2u
 
-static inline void ui_anchor_place(unsigned int side, unsigned int flip, const int *rect, const int *screen, int width, int height,
-                                   int *x, int *y)
-{
-        int left = screen[0], top = screen[1], right = screen[0] + screen[2], bottom = screen[1] + screen[3];
-        int ax = rect[0], ay = rect[1], aw = rect[2], ah = rect[3], px = ax, py = ay;
-        if (side == UI_BELOW)
-                py = (flip & UI_FLIP_SIDE) && ay + ah + height > bottom ? ay - height : ay + ah;
-        else if (side == UI_ABOVE)
-                py = (flip & UI_FLIP_SIDE) && ay - height < top ? ay + ah : ay - height;
-        else if (side == UI_RIGHT)
-                px = (flip & UI_FLIP_SIDE) && ax + aw + width > right ? ax - width : ax + aw;
-        else if (side == UI_LEFT)
-                px = ax - width;
-        if ((side == UI_BELOW || side == UI_ABOVE) && (flip & UI_FLIP_CROSS) && px + width > right)
-                px = ax - width;
-        *x = px + width > right ? right - width : px;
-        *y = py + height > bottom ? bottom - height : py;
-        *x = *x < left ? left : *x;
-        *y = *y < top ? top : *y;
-}
+// ui_anchor_place: implemented in ui.asm.c
 
 // Shared Q30 motion arithmetic and --ease cubic-bezier (used by ui.c and compositor.c).
 
@@ -441,43 +358,10 @@ static inline b64 ui_paced_elapsed(b64 elapsed)
                                                                                                  : elapsed * (b64)ui_pace / UI_PACE_DESIGNED;
 }
 
-static inline b64 ui_qmul(b64 a, b64 b)
-{
-        return (b64)(((b128)a * b + UI_HALF) >> UI_Q);
-}
+// ui_qmul: implemented in ui.asm.c
 
-// a / b, both Q30, rounded to the nearest. A large a shifts less and b loses as many of its last places.
-static inline b64 ui_qdiv(b64 a, b64 b)
-{
-        p64 n = (p64)(a < 0 ? -a : a), d = (p64)(b < 0 ? -b : b);
-        int shift = UI_Q;
-        while (shift > 0 && n >> (62 - shift))
-                shift--;
-        d >>= UI_Q - shift;
-        if (!d)
-                return 0;
-        n = ((n << shift) + d / 2) / d;
-        return (a < 0) != (b < 0) ? -(b64)n : (b64)n;
-}
 
-// How far through a span of duration a time elapsed is, 0 to UI_ONE.
-static inline b64 ui_progress(b64 elapsed, b64 duration)
-{
-        if (elapsed <= 0 || duration <= 0)
-                return duration <= 0 ? UI_ONE : 0;
-        if (elapsed >= duration)
-                return UI_ONE;
-        // Both under 2^33 ns (8 s), so the shifted time stays in 64 bits; longer spans lose their last places.
-        while (duration >= 1ll << 33)
-                duration >>= 1, elapsed >>= 1;
-        return (elapsed << UI_Q) / duration;
-}
-
-// A cubic-bezier timing function:
-struct ui_bezier
-{
-        b64 ax, bx, cx, ay, by, cy;
-};
+// ui_qdiv, ui_progress, struct ui_bezier, and ui_bezier_at live directly in ui.asm.c:
 
 #define UI_BEZIER(x1, y1, x2, y2)                                                                                     \
         {(UI_ONE - 3 * (x1) - (3 * ((x2) - (x1)) - 3 * (x1))), (3 * ((x2) - (x1)) - 3 * (x1)), 3 * (x1),                \
@@ -485,74 +369,18 @@ struct ui_bezier
 #define UI_Q2(hundredths) ((b64)(hundredths) * UI_ONE / 100)
 
 static const struct ui_bezier ui_ease = UI_BEZIER(UI_Q2(20), 0, 0, UI_ONE);                  // --ease, --ease-emphasized
-static inline b64 ui_bezier_x(const struct ui_bezier address_to e, b64 t)
-{
-        return ui_qmul(ui_qmul(ui_qmul(e->ax, t) + e->bx, t) + e->cx, t);
-}
+// ui_bezier_x: implemented in ui.asm.c
 
-static inline b64 ui_bezier_y(const struct ui_bezier address_to e, b64 t)
-{
-        return ui_qmul(ui_qmul(ui_qmul(e->ay, t) + e->by, t) + e->cy, t);
-}
+// ui_bezier_y: implemented in ui.asm.c
 
-static inline b64 ui_bezier_dx(const struct ui_bezier address_to e, b64 t)
-{
-        return ui_qmul(ui_qmul(3 * e->ax, t) + 2 * e->bx, t) + e->cx;
-}
+// ui_bezier_dx: implemented in ui.asm.c
 
-static b64 ui_bezier_at(const struct ui_bezier address_to e, b64 x)
-{
-        b64 t = x, low = 0, high = UI_ONE;
-        if (x <= 0)
-                return 0;
-        if (x >= UI_ONE)
-                return UI_ONE;
-        for (int step = 0; step < 8; step++)
-        {
-                b64 off = ui_bezier_x(e, t) - x, slope = ui_bezier_dx(e, t);
-                if (off >= -1 && off <= 1)
-                        return ui_bezier_y(e, t);
-                if (slope < 108) // 1e-7
-                        break;
-                t -= ui_qdiv(off, slope);
-                t = t < 0 ? 0 : t > UI_ONE ? UI_ONE : t;
-        }
-        t = x;
-        for (int step = 0; step < 48 && low < high; step++)
-        {
-                b64 at = ui_bezier_x(e, t);
-                if (at - x >= -1 && at - x <= 1)
-                        break;
-                if (x > at)
-                        low = t;
-                else
-                        high = t;
-                t = (low + high) / 2;
-        }
-        return ui_bezier_y(e, t);
-}
+// ui_bezier_at is implemented in ui.asm.c
 
 // A click's count, the kit's one double-press rule for every text, the terminal, the panel's tray and the windows' tops:
-#define UI_CLICK_NS 450000000ull
-#define UI_CLICK_PX 4
+// ui_click_ns, struct ui_click, and ui_click_again live directly in ui.asm.c.
 #define UI_CLICK_LEAST 200
 #define UI_CLICK_MOST 900
-static b64 ui_click_ns = (b64)UI_CLICK_NS;
-
-struct ui_click
-{
-        b64 at;
-        int x, y, count;
-};
-
-static inline int ui_click_again(struct ui_click *k, b64 now, int x, int y, int scale)
-{
-        long dx = (long)x - k->x, dy = (long)y - k->y, reach = UI_CLICK_PX * (long)scale / 100;
-        b32 again = k->count && now - k->at < ui_click_ns && dx * dx + dy * dy <= reach * reach;
-        k->count = again ? k->count % 3 + 1 : 1;
-        k->at = now, k->x = x, k->y = y;
-        return k->count;
-}
 
 // Double-click by target id within ui_click_ns (used by list rows and splitter seams).
 static inline b32 ui_click_same(struct ui_click *k, b64 now, int id)
@@ -564,14 +392,7 @@ static inline b32 ui_click_same(struct ui_click *k, b64 now, int id)
 }
 
 // The whole notches a turn of a wheel makes, its 120ths added to the rest kept from the turns before (the rest is...
-static inline int ui_notch_take(int *rest, int v120)
-{
-        int turns;
-        *rest += v120;
-        turns = *rest / 120;
-        *rest %= 120;
-        return turns;
-}
+// ui_notch_take: implemented in ui.asm.c
 
 // Touch gesture recogniser (single-finger tap/drag/long-press, two-finger right-click/wheel/pinch).
 #define UI_TOUCH_SLOTS 10
@@ -585,261 +406,27 @@ static inline int ui_notch_take(int *rest, int v120)
 #define UI_TOUCH_PINCH_MAX 8192
 #define UI_TOUCH_PINCH_SLOP 2
 
-enum ui_touch_kind
-{
-        UI_TOUCH_START, UI_TOUCH_MOVE, UI_TOUCH_PRESS, UI_TOUCH_RELEASE, UI_TOUCH_CANCEL, UI_TOUCH_CLOSE, UI_TOUCH_RESUME,
-        UI_TOUCH_RIGHT, UI_TOUCH_WHEEL, UI_TOUCH_TURN_END, UI_TOUCH_HOLD, UI_TOUCH_HOLD_END, UI_TOUCH_PINCH_BEGIN,
-        UI_TOUCH_PINCH_UPDATE, UI_TOUCH_PINCH_END, UI_TOUCH_IDLE
-};
 
-struct ui_touch_event { enum ui_touch_kind kind; int x, y, v120, horizontal, scale; };
-struct ui_touch_out { unsigned int count; struct ui_touch_event event[UI_TOUCH_EVENTS]; };
 
-struct ui_touch
-{
-        int mode, first, count, tcount, moved, two_moved, pending, turned;
-        int start_x, start_y, mid_x, mid_y, left_x, left_y, span_ref, span_now, pinching, pinch_scale;
-        b64 start, two_at;
-};
 
-struct ui_touch_frame
-{
-        int id[UI_TOUCH_SLOTS], was[UI_TOUCH_SLOTS], x[UI_TOUCH_SLOTS], y[UI_TOUCH_SLOTS];
-        int pointer_x, pointer_y, busy, scale;
-        b64 now;
-};
 
-static inline int ui_touch_past(int x0, int y0, int x, int y, int slop)
-{
-        long long dx = (long long)x - x0, dy = (long long)y - y0;
-        return dx * dx + dy * dy >= (long long)slop * slop;
-}
+// ui_touch_past lives directly in ui.asm.c
 
-static inline int ui_touch_slop(int scale) { return UI_SLOP * scale / 100; }
 
-static inline void ui_touch_emit(struct ui_touch_out *out, enum ui_touch_kind kind, int x, int y, int v120, int horizontal, int scale)
-{
-        if (out->count < UI_TOUCH_EVENTS)
-                out->event[out->count++] = (struct ui_touch_event){kind, x, y, v120, horizontal, scale};
-}
 
-static inline void ui_touch_put(struct ui_touch_out *out, enum ui_touch_kind kind, int x, int y) { ui_touch_emit(out, kind, x, y, 0, 0, 0); }
-static inline void ui_touch_put_pinch(struct ui_touch_out *out, enum ui_touch_kind kind, int x, int y, int scale) { ui_touch_emit(out, kind, x, y, 0, 0, scale); }
 
-static inline void ui_touch_end_pinch(struct ui_touch *t, struct ui_touch_out *out)
-{
-        if (t->pinching)
-                ui_touch_put_pinch(out, UI_TOUCH_PINCH_END, t->mid_x, t->mid_y, t->pinch_scale), t->pinching = 0;
-}
 
-static inline INLINE CONST unsigned long long ui_touch_isqrt(unsigned long long n)
-{
-#if defined(__x86_64__)
-        if (likely(n < (1ull << 52)))
-        {
-                unsigned long long r;
-                __asm__("cvtsi2sdq %1, %%xmm0\n\tsqrtsd %%xmm0, %%xmm0\n\tcvttsd2siq %%xmm0, %0" : "=r"(r) : "r"(n) : "xmm0");
-                return r;
-        }
-#elif defined(__aarch64__)
-        if (likely(n < (1ull << 52)))
-        {
-                unsigned long long r;
-                __asm__("ucvtf d0, %1\n\tfsqrt d0, d0\n\tfcvtzu %0, d0" : "=r"(r) : "r"(n) : "d0");
-                return r;
-        }
-#endif
-        unsigned long long root = 0, bit = 1ull << 62;
-        while (bit > n)
-                bit >>= 2;
-        for (; bit; bit >>= 2)
-                if (n >= root + bit)
-                        n -= root + bit, root = (root >> 1) + bit;
-                else
-                        root >>= 1;
-        return root;
-}
 
-static inline int ui_touch_span(const struct ui_touch_frame *f, int a, int b)
-{
-        long long dx = (long long)f->x[a] - f->x[b], dy = (long long)f->y[a] - f->y[b];
-        return (int)ui_touch_isqrt((unsigned long long)(dx * dx + dy * dy));
-}
 
-static inline int ui_touch_ratio(int span, int ref, int floor)
-{
-        long long scale;
-        floor = floor < 1 ? 1 : floor;
-        ref = ref < floor ? floor : ref;
-        span = span < floor ? floor : span;
-        scale = (long long)span * UI_TOUCH_PINCH_ONE / ref;
-        return scale > UI_TOUCH_PINCH_MAX ? UI_TOUCH_PINCH_MAX : (int)scale;
-}
 
-static inline int ui_touch_span_past(int ref, int span, int slop) { return span - ref >= slop || ref - span >= slop; }
 
-static inline int ui_touch_fingers(const struct ui_touch_frame *f, int skip, int *other)
-{
-        int count = 0;
-        *other = -1;
-        for (int slot = 0; slot < UI_TOUCH_SLOTS; slot++)
-                if (f->id[slot] >= 0)
-                {
-                        count++;
-                        if (slot != skip && *other < 0)
-                                *other = slot;
-                }
-        return count;
-}
 
-static inline void ui_touch_begin(struct ui_touch *t, const struct ui_touch_frame *f, struct ui_touch_out *out)
-{
-        int other;
-        out->count = 0;
-        if (t->mode != UI_TOUCH_NONE || !ui_touch_fingers(f, -1, &other))
-                return;
-        t->mode = UI_TOUCH_ONE, t->first = other;
-        t->moved = t->two_moved = t->pending = t->pinching = 0;
-        t->start = f->now, t->start_x = f->x[other], t->start_y = f->y[other];
-        ui_touch_put(out, UI_TOUCH_START, t->start_x, t->start_y);
-        ui_touch_put(out, UI_TOUCH_PRESS, t->start_x, t->start_y);
-}
 
-static inline void ui_touch_follow(struct ui_touch *t, const struct ui_touch_frame *f, int slop, int resume_pending, struct ui_touch_out *out)
-{
-        int x = f->x[t->first], y = f->y[t->first];
-        if (!t->moved && ui_touch_past(t->start_x, t->start_y, x, y, slop))
-        {
-                int was_pending = t->pending;
-                t->moved = 1;
-                if (resume_pending)
-                {
-                        t->pending = 0;
-                        if (was_pending)
-                                ui_touch_put(out, UI_TOUCH_RESUME, x, y);
-                }
-        }
-        if (t->moved && (x != f->pointer_x || y != f->pointer_y))
-                ui_touch_put(out, UI_TOUCH_MOVE, x, y);
-}
 
-static inline void ui_touch_report(struct ui_touch *t, const struct ui_touch_frame *f, struct ui_touch_out *out)
-{
-        int other, count, slop = ui_touch_slop(f->scale);
-        out->count = 0;
-        count = ui_touch_fingers(f, -1, &other);
-        if (!count)
-                ui_touch_put(out, UI_TOUCH_IDLE, 0, 0);
-        if (t->mode == UI_TOUCH_ONE)
-        {
-                int first = t->first;
-                if (f->id[first] < 0 || (f->was[first] >= 0 && f->id[first] != f->was[first]))
-                {
-                        ui_touch_put(out, t->pending && !t->moved ? UI_TOUCH_CLOSE : UI_TOUCH_RELEASE, 0, 0);
-                        t->pending = 0, t->mode = count ? UI_TOUCH_HELD : UI_TOUCH_NONE;
-                }
-                else if (count >= 2 && !t->moved && !f->busy && !t->pending)
-                {
-                        ui_touch_put(out, UI_TOUCH_CANCEL, 0, 0);
-                        ui_touch_fingers(f, first, &other);
-                        t->mode = UI_TOUCH_TWO, t->two_at = f->now, t->tcount = count;
-                        t->mid_x = (f->x[other] + f->x[first]) / 2, t->mid_y = (f->y[other] + f->y[first]) / 2;
-                        t->left_x = t->left_y = t->turned = 0;
-                        t->span_ref = t->span_now = ui_touch_span(f, first, other);
-                        t->pinching = 0, t->pinch_scale = UI_TOUCH_PINCH_ONE;
-                }
-                else
-                        ui_touch_follow(t, f, slop, 1, out);
-        }
-        else if (t->mode == UI_TOUCH_TWO)
-        {
-                if (!count)
-                {
-                        ui_touch_end_pinch(t, out);
-                        if (t->turned)
-                                ui_touch_put(out, UI_TOUCH_TURN_END, 0, 0);
-                        if (!t->two_moved && f->now - t->two_at <= UI_TOUCH_TAP_NS)
-                                ui_touch_put(out, UI_TOUCH_RIGHT, 0, 0);
-                        t->mode = UI_TOUCH_NONE;
-                }
-                else if (count >= 2)
-                {
-                        int one = f->id[t->first] >= 0 ? t->first : other, per = UI_NOTCH * f->scale / 100;
-                        per = per < 1 ? 1 : per; // a scale under 3 percent would make the turn's notch 0 (a division by it)
-                        int mid_x, mid_y, span, slop2 = UI_TOUCH_PINCH_SLOP * slop;
-                        ui_touch_fingers(f, one, &other);
-                        mid_x = (f->x[other] + f->x[one]) / 2, mid_y = (f->y[other] + f->y[one]) / 2;
-                        span = ui_touch_span(f, one, other);
-                        if (count != t->tcount)
-                        {
-                                ui_touch_end_pinch(t, out);
-                                t->tcount = count, t->mid_x = mid_x, t->mid_y = mid_y;
-                                t->span_ref = t->span_now = span, t->pinch_scale = UI_TOUCH_PINCH_ONE;
-                        }
-                        else if (t->pinching || ui_touch_span_past(t->span_ref, span, slop2))
-                        {
-                                int scale = ui_touch_ratio(span, t->span_ref, slop2);
-                                if (!t->pinching)
-                                        t->pinching = 1, t->two_moved = 1, t->pinch_scale = UI_TOUCH_PINCH_ONE,
-                                        ui_touch_put_pinch(out, UI_TOUCH_PINCH_BEGIN, mid_x, mid_y, UI_TOUCH_PINCH_ONE);
-                                t->span_now = span, t->mid_x = mid_x, t->mid_y = mid_y, t->left_x = t->left_y = 0;
-                                if (scale != t->pinch_scale)
-                                        t->pinch_scale = scale, ui_touch_put_pinch(out, UI_TOUCH_PINCH_UPDATE, mid_x, mid_y, scale);
-                        }
-                        else if (t->two_moved || ui_touch_past(t->mid_x, t->mid_y, mid_x, mid_y, slop))
-                        {
-                                long down = (long)t->left_y + (long)(mid_y - t->mid_y) * 120;
-                                long right = (long)t->left_x - (long)(mid_x - t->mid_x) * 120;
-                                int turn_y = (int)(down / per), turn_x = (int)(right / per);
-                                t->two_moved = t->turned = 1;
-                                t->left_y = (int)(down - (long)turn_y * per), t->left_x = (int)(right - (long)turn_x * per);
-                                t->mid_x = mid_x, t->mid_y = mid_y;
-                                if (turn_y)
-                                        ui_touch_emit(out, UI_TOUCH_WHEEL, 0, 0, turn_y, 0, 0);
-                                if (turn_x)
-                                        ui_touch_emit(out, UI_TOUCH_WHEEL, 0, 0, turn_x, 1, 0);
-                        }
-                }
-                else
-                        ui_touch_end_pinch(t, out), t->tcount = count;
-        }
-        else if (t->mode == UI_TOUCH_HELD && !count)
-                ui_touch_put(out, UI_TOUCH_HOLD_END, 0, 0), t->mode = UI_TOUCH_NONE;
-        else if (t->mode == UI_TOUCH_HELD && count == 1 && f->id[t->first] >= 0)
-                ui_touch_follow(t, f, slop, 0, out);
-}
 
-static inline b64 ui_touch_due(const struct ui_touch *t, int pressed)
-{
-        return t->mode == UI_TOUCH_ONE && !t->moved && !t->pending && pressed ? t->start + ui_hold_ns : 0;
-}
 
-static inline void ui_touch_tick(struct ui_touch *t, b64 now, int pressed, struct ui_touch_out *out)
-{
-        b64 due = ui_touch_due(t, pressed);
-        out->count = 0;
-        if (due && now >= due)
-                ui_touch_put(out, UI_TOUCH_HOLD, 0, 0), t->mode = UI_TOUCH_HELD;
-}
 
-static inline void ui_touch_pend(struct ui_touch *t, int on) { t->pending = on != 0; }
-static inline void ui_touch_reset(struct ui_touch *t) { t->mode = UI_TOUCH_NONE, t->pending = t->pinching = 0; }
 
-static inline void ui_touch_drop(struct ui_touch *t, struct ui_touch_out *out)
-{
-        out->count = 0;
-        if (t->mode == UI_TOUCH_ONE)
-                ui_touch_put(out, UI_TOUCH_CANCEL, 0, 0);
-        else if (t->mode == UI_TOUCH_TWO)
-        {
-                ui_touch_end_pinch(t, out);
-                if (t->turned)
-                        ui_touch_put(out, UI_TOUCH_TURN_END, 0, 0);
-        }
-        else if (t->mode == UI_TOUCH_HELD)
-                ui_touch_put(out, UI_TOUCH_HOLD_END, 0, 0);
-        ui_touch_reset(t);
-}
 
 // The screen edges. A finger that lands in a band at an edge of its screen (UI_EDGE_BAND, the nearest edge) is the...
 #define UI_EDGE_BAND 12                  // dp: the band at each edge of a screen where a swipe begins
@@ -848,73 +435,13 @@ static inline void ui_touch_drop(struct ui_touch *t, struct ui_touch_out *out)
 #define UI_EDGE_CONTROL_SLOP 8           // dp: a finger's slop about the window's controls, above and below their row
 #define UI_EDGE_CONTROL_CELL 40          // dp: a window control's cell, wide (three to a strip)
 
-enum ui_edge_side
-{
-        UI_EDGE_NONE,
-        UI_EDGE_BOTTOM,  // the bottom band: a swipe up
-        UI_EDGE_TOP,     // the top band: a swipe down
-        UI_EDGE_LEFT,    // the left band: a swipe right (the window switcher, when the side edges are on)
-        UI_EDGE_RIGHT,   // the right band: a swipe left (the mixer, when the side edges are on)
-        UI_EDGE_CONTROL  // a finger on one of a window's controls, which were shown by a swipe down
-};
 
-enum ui_edge_verdict
-{
-        UI_EDGE_UNDECIDED,
-        UI_EDGE_SWIPED,
-        UI_EDGE_FAILED
-};
 
 // The side of the rectangle (x, y, width, height) a point is within band of, the nearest where two are; UI_EDGE_NONE...
-static inline int ui_edge_band_side(int x, int y, const int *rect, int band)
-{
-        int left = x - rect[0], right = rect[0] + rect[2] - 1 - x, top = y - rect[1], bottom = rect[1] + rect[3] - 1 - y;
-        int side = UI_EDGE_NONE, least = band;
-        if (left < 0 || right < 0 || top < 0 || bottom < 0)
-                return UI_EDGE_NONE;
-        if (top < least)
-                least = top, side = UI_EDGE_TOP;
-        if (bottom < least)
-                least = bottom, side = UI_EDGE_BOTTOM;
-        if (left < least)
-                least = left, side = UI_EDGE_LEFT;
-        if (right < least)
-                least = right, side = UI_EDGE_RIGHT;
-        return side;
-}
 
 // The travel of a finger from where it landed: inward toward the screen from the side (positive is inward), and sideways along it.
-static inline void ui_edge_travel(int side, int x0, int y0, int x, int y, int *inward, int *lateral)
-{
-        switch (side)
-        {
-        case UI_EDGE_BOTTOM: *inward = y0 - y, *lateral = x - x0; break;
-        case UI_EDGE_TOP: *inward = y - y0, *lateral = x - x0; break;
-        case UI_EDGE_LEFT: *inward = x - x0, *lateral = y - y0; break;
-        default: *inward = x0 - x, *lateral = y - y0; break;
-        }
-        if (*lateral < 0)
-                *lateral = -*lateral;
-}
 
 // The verdict for a finger that landed at x0, y0 on side and is now at x, y: slop and swipe are in the desktop's pixels (the scale's).
-static inline int ui_edge_judge(int side, int x0, int y0, int x, int y, int slop, int swipe)
-{
-        int inward, lateral;
-        long long past, out;
-        if (side == UI_EDGE_CONTROL)
-                return ui_touch_past(x0, y0, x, y, slop) ? UI_EDGE_FAILED : UI_EDGE_UNDECIDED;
-        ui_edge_travel(side, x0, y0, x, y, &inward, &lateral);
-        if (inward <= -slop)
-                return UI_EDGE_FAILED;
-        past = inward > 0 ? inward : 0;
-        if (lateral >= slop && (long long)lateral * 100 > past * UI_EDGE_CONE)
-                return UI_EDGE_FAILED;
-        out = (long long)inward;
-        if (out >= swipe && (long long)lateral * 100 <= out * UI_EDGE_CONE)
-                return UI_EDGE_SWIPED;
-        return UI_EDGE_UNDECIDED;
-}
 
 // The taskbar: the strip along one edge of the output with a tab for each window, and the tray at the far end of it...
 
@@ -1077,8 +604,10 @@ static int taskbar_moon_glow_was(int band, int shown);
 static int taskbar_menu_open(const struct taskbar_view *view);
 static int taskbar_tab_menu_open(const struct taskbar_view *view, int tab);
 static int taskbar_desk_menu_open(const struct taskbar_view *view, int x, int y, const int screen[4], int touch);
+static int taskbar_icon_menu_open(const struct taskbar_view *view, int x, int y, const int screen[4], int touch, int is_drive, int can_open);
 static void taskbar_tab_chose(int id);
 static unsigned int taskbar_pins_tabs(struct taskbar_view *view, unsigned int room, unsigned char *marks, unsigned char *lengths, unsigned int *rows);
+static void taskbar_starting_clear_app(const char *app_id, const char *name, const char *title);
 static void taskbar_pin_start(int tab, positive now);
 static void taskbar_menu_draw(const struct taskbar_view *view, unsigned int *pixels, unsigned long pitch);
 static int taskbar_menu_hand(unsigned int type, unsigned int flags, int a, int b, int x, int y);
@@ -1094,7 +623,10 @@ static int taskbar_edit_drop(const struct taskbar_view *view, int which, int px,
 #define TASKBAR_MENU_UNPIN 7    // Unpin from taskbar
 #define TASKBAR_MENU_UNINSTALL 8 // Uninstall: remove the app's profile or desktop shortcut
 #define TASKBAR_MENU_WALLPAPER 9 // the desktop's menu: Change wallpaper, the editor on the Scene of the screen it was opened on
-#define TASKBAR_MENU_SHORTCUT 10 // the desktop's menu: New shortcut, Files' picker of what a shortcut on the desktop opens
+#define TASKBAR_MENU_SHORTCUT 10 // the desktop's menu: Add desktop shortcut, Files' picker of what a shortcut on the desktop opens
+#define TASKBAR_MENU_ICON_OPEN 11   // a desktop icon's menu: Open
+#define TASKBAR_MENU_ICON_REMOVE 12 // a desktop icon's menu: Remove from desktop
+#define TASKBAR_MENU_ICON_EJECT 13  // a desktop drive/disc icon's menu: Eject
 #define TASKBAR_GHOST 0xffffffffu // the row a view gives the task of a pinned program that has no window (taskbar_pins_tabs)
 #define TASKBAR_EDIT_ROWS 8     // the rows the arrangement keeps
 static int taskbar_menu_rect(int rect[4]);
@@ -1108,7 +640,7 @@ static void taskbar_spin_set(int seconds);
 static void taskbar_bar_set(int separate, int edge);
 #define TASKBAR_EDGE_LEAST -16 // `taskbar edge`: logical pixels out past the screen's edge at the most (held further by TASKBAR_EDGE_KEEP)
 #define TASKBAR_EDGE_MOST 32   // and in from it
-static void taskbar_wall_draw(unsigned int *pixels, int pitch, int width, int height, int dark, int dimmed, int maria, int glow, unsigned int accent,
+void taskbar_wall_draw(unsigned int *pixels, int pitch, int width, int height, int dark, int dimmed, int maria, int glow, unsigned int accent,
                               b64 turn, int moon_alone, int rect[4]);
 static int taskbar_motion_about(positive now);
 static unsigned int taskbar_wall_accent(void);
@@ -1461,93 +993,24 @@ static const struct ui_icon_part ui_file_page[7] = {
 #define UI_AROUND 5
 #define UI_STRETCH 6
 
-struct ui_size
-{
-        int kind;   // UI_FIT, UI_FIXED, UI_GROW or UI_PERCENT
-        int value;  // FIXED: pixels; GROW: the weight; PERCENT: percent; FIT: unused
-        int min;    // the smallest, pixels
-        int max;    // the largest, pixels (UI_TREE_MOST: none)
-        int shrink; // the weight of what it gives up when its parent is too small (0: none)
-};
 
-struct ui_node
-{
-        int dir, justify, align, scroll, gap;
-        int pad[4], margin[4];             // left, right, top, bottom
-        struct ui_size size[2];            // [0] the width, [1] the height
-        int content[2];                    // a leaf's own size per axis (what FIT takes when it has no children)
-        int offset, extent;                // a scroll element's offset (in, then clamped) and the length of its children (out)
-        int parent, first, last, next, children;
-        int pref[2], base, frozen;         // the scratch of the passes
-        b64 sum[2];
-        int widest[2];
-        int x, y, w, h;                    // the answer: the rectangle, from where the root is put (its x and y, read by the run)
-        int id;                            // the caller's name for the element (0: none)
-        short wrap, spare;                 // a leaf whose height is the tree's measure of it at its width; and a spare the layout never reads
-};
 
 // Memory that grows and never moves (a tree's elements past its own, a view's items past its own):
-struct ui_grown
-{
-        unsigned char *at;                 // the reservation, 0 before the first growth
-        long room;                         // elements committed
-};
 
-struct ui_tree
-{
-        struct ui_node address_to node;    // the elements: first while they fit, then the grown ones (ui_tree_room)
-        int room;                          // the elements node has room for
-        struct ui_node first[UI_TREE_NODES];
-        struct ui_node discard;            // what a refused open answers, to be written and not read
-        int count, depth, over, dropped;
-        int open[UI_TREE_DEPTH];           // the open stack: each open's element, or -1 for a refused one
-        int (*measure)(address_any by, int node, int width); // a leaf that wraps: its height at a width (null: none; ui_tree_begin clears it)
-        address_any by;                    // what the measure is given
-        int first_scratch[UI_TREE_NODES];  // an int an element for the passes that keep one (ui_tree_scratch)
-        struct ui_grown grown, grown_scratch;
-};
 
 _Static_assert(sizeof(struct ui_size) == 20, "ui_size: five ints");
 _Static_assert(sizeof(struct ui_node) == 192, "ui_node: three cache lines");
 _Static_assert(offset_of(struct ui_node, x) == 168 && offset_of(struct ui_node, sum) == 144, "ui_node offsets");
 
-static inline int ui_tree_pixels(int v)
-{
-        return v < 0 ? 0 : v > UI_TREE_MOST ? UI_TREE_MOST : v;
-}
 
-static inline int ui_tree_weight(int v)
-{
-        return v < 0 ? 0 : v > UI_TREE_WEIGHT ? UI_TREE_WEIGHT : v;
-}
 
-static inline int ui_tree_place(b64 v)
-{
-        return v < -UI_TREE_FAR ? -UI_TREE_FAR : v > UI_TREE_FAR ? UI_TREE_FAR : (int)v;
-}
 
 // v within [low, high], low <= high.
-static inline b64 ui_tree_clamp(b64 v, b64 low, b64 high)
-{
-        return v < low ? low : v > high ? high : v;
-}
 
 // The position and the length of an element on an axis (0 across, 1 down).
-static inline int address_to ui_tree_at(struct ui_node address_to n, int axis)
-{
-        return axis ? &n->y : &n->x;
-}
 
-static inline int address_to ui_tree_len(struct ui_node address_to n, int axis)
-{
-        return axis ? &n->h : &n->w;
-}
 
 // The gaps of an element's children: one fewer than they are.
-static inline b64 ui_tree_gaps(const struct ui_node address_to n)
-{
-        return n->children > 1 ? (b64)(n->children - 1) * n->gap : 0;
-}
 
 // Room for `want` elements of `unit` bytes in g, of `most` at the most:
 static int ui_grown_room(struct ui_grown address_to g, long unit, long most, long want)
@@ -1573,27 +1036,8 @@ static int ui_grown_room(struct ui_grown address_to g, long unit, long most, lon
 }
 
 // The tree's elements pointed at where they are: its own, or the grown ones once it has grown.
-static inline fn ui_tree_point(struct ui_tree address_to t)
-{
-        long room = t->grown.room < t->grown_scratch.room ? t->grown.room : t->grown_scratch.room;
-        if (t->grown.at && t->grown_scratch.at && room > UI_TREE_NODES)
-        {
-                t->node = (struct ui_node address_to)t->grown.at;
-                t->room = (int)room;
-        }
-        else
-        {
-                t->node = t->first;
-                t->room = UI_TREE_NODES;
-        }
-}
 
 // A tree that was never begun (zero, as a container is made) pointed at its own elements, so a read of it before its...
-static inline fn ui_tree_ready(const struct ui_tree address_to t)
-{
-        if (!t->node)
-                ui_tree_point((struct ui_tree address_to)t);
-}
 
 // Room for one more element: the tree grown past its own (its elements copied to the reservation once), 0 when it cannot be.
 static int ui_tree_room(struct ui_tree address_to t)
@@ -1612,18 +1056,8 @@ static int ui_tree_room(struct ui_tree address_to t)
 }
 
 // An int an element, for a pass that keeps one (the offsets a run asked, a hit's depths).
-static inline int address_to ui_tree_scratch(const struct ui_tree address_to t)
-{
-        return t->node && t->node != t->first && t->grown_scratch.at ? (int address_to)t->grown_scratch.at : (int address_to)t->first_scratch;
-}
 
 // An empty tree with no measure; the array is left as it is.
-static fn ui_tree_begin(struct ui_tree address_to t)
-{
-        t->count = t->depth = t->over = t->dropped = 0;
-        t->measure = null, t->by = null;
-        ui_tree_point(t);
-}
 
 // An element opened as the last child of the innermost open one (or as the root), zeroed but for the limits:
 static struct ui_node address_to ui_tree_open(struct ui_tree address_to t)
@@ -1668,279 +1102,22 @@ static struct ui_node address_to ui_tree_open(struct ui_tree address_to t)
 }
 
 // The innermost open element is closed (a refused one past the depth first).
-static fn ui_tree_close(struct ui_tree address_to t)
-{
-        if (t->over)
-                t->over--;
-        else if (t->depth)
-                t->depth--;
-}
 
 // Flex distribution on axis m: grow=1 shares leftover space over min (capped at max), grow=0 shrinks excess from base (floored at min).
-static fn ui_tree_flex(struct ui_tree address_to t, const struct ui_node address_to e, int m, b64 budget, b32 grow)
-{
-        for (;;)
-        {
-                b64 total = 0, shares = 0, freed = 0, rest;
-                b32 violated = false;
-                for (int ch = e->first; ch >= 0; ch = t->node[ch].next)
-                {
-                        struct ui_node address_to k = &t->node[ch];
-                        if ((k->size[m].kind == UI_GROW) == grow && !k->frozen)
-                                total += grow ? (b64)k->size[m].value : (b64)k->size[m].shrink * k->base;
-                }
-                if (!total)
-                {
-                        for (int ch = e->first; grow && ch >= 0; ch = t->node[ch].next)
-                                if (t->node[ch].size[m].kind == UI_GROW && !t->node[ch].frozen)
-                                        *ui_tree_len(&t->node[ch], m) = t->node[ch].size[m].min;
-                        return;
-                }
-                for (int ch = e->first; ch >= 0; ch = t->node[ch].next)
-                {
-                        struct ui_node address_to k = &t->node[ch];
-                        if ((k->size[m].kind == UI_GROW) == grow && !k->frozen)
-                                shares += budget * (grow ? (b64)k->size[m].value : (b64)k->size[m].shrink * k->base) / total;
-                }
-                rest = budget - shares;
-                for (int ch = e->first; ch >= 0; ch = t->node[ch].next)
-                {
-                        struct ui_node address_to k = &t->node[ch];
-                        b64 weight = grow ? (b64)k->size[m].value : (b64)k->size[m].shrink * k->base, amt;
-                        if ((k->size[m].kind == UI_GROW) != grow || k->frozen)
-                                continue;
-                        amt = budget * weight / total + (weight > 0 && rest > 0 ? (rest--, 1) : 0);
-                        if (grow ? k->size[m].min + amt > k->size[m].max : k->base - amt < k->size[m].min)
-                        {
-                                int lim = grow ? k->size[m].max : k->size[m].min;
-                                *ui_tree_len(k, m) = lim, k->frozen = 1, violated = true;
-                                freed += grow ? lim - k->size[m].min : k->base - lim;
-                        }
-                        else
-                                *ui_tree_len(k, m) = (int)(grow ? k->size[m].min + amt : k->base - amt);
-                }
-                if (!violated)
-                        return;
-                budget -= freed;
-        }
-}
 
 // One run of the two passes for a viewport of width by height, every leaf at the content it has.
-static fn ui_tree_lay(struct ui_tree address_to t, int width, int height)
-{
-        b64 view[2] = {ui_tree_pixels(width), ui_tree_pixels(height)};
-        int count = t->count;
-        if (!count)
-                return;
-        // Every value read within its range, and the scratch cleared.
-        for (int i = 0; i < count; i++)
-        {
-                struct ui_node address_to e = &t->node[i];
-                e->dir = e->dir == 1;
-                e->scroll = e->scroll != 0;
-                e->gap = ui_tree_pixels(e->gap);
-                e->offset = ui_tree_pixels(e->offset);
-                e->extent = 0;
-                for (int k = 0; k < 4; k++)
-                        e->pad[k] = ui_tree_pixels(e->pad[k]), e->margin[k] = ui_tree_pixels(e->margin[k]);
-                for (int a = 0; a < 2; a++)
-                {
-                        struct ui_size address_to s = &e->size[a];
-                        s->kind = (unsigned int)s->kind > UI_PERCENT ? UI_FIT : s->kind;
-                        s->value = s->kind == UI_GROW ? ui_tree_weight(s->value) : ui_tree_pixels(s->value);
-                        s->min = ui_tree_pixels(s->min), s->max = ui_tree_pixels(s->max);
-                        s->max = s->max < s->min ? s->min : s->max;
-                        s->shrink = ui_tree_weight(s->shrink);
-                        e->content[a] = ui_tree_pixels(e->content[a]);
-                        e->sum[a] = 0, e->widest[a] = 0;
-                }
-        }
-        // Pass 1, bottom-up: each element's preferred size, and its part in its parent's.
-        for (int i = count - 1; i >= 0; i--)
-        {
-                struct ui_node address_to e = &t->node[i];
-                for (int a = 0; a < 2; a++)
-                {
-                        const struct ui_size address_to s = &e->size[a];
-                        b64 v = 0;
-                        if (s->kind == UI_FIXED)
-                                v = s->value;
-                        else if (s->kind == UI_FIT)
-                                v = (!e->children ? e->content[a] : a == e->dir ? e->sum[a] + ui_tree_gaps(e) : e->widest[a]) + e->pad[2 * a] +
-                                    e->pad[2 * a + 1];
-                        e->pref[a] = (int)ui_tree_clamp(v, s->min, s->max);
-                }
-                if (e->parent >= 0)
-                {
-                        struct ui_node address_to p = &t->node[e->parent];
-                        for (int a = 0; a < 2; a++)
-                        {
-                                int outer = e->pref[a] + e->margin[2 * a] + e->margin[2 * a + 1];
-                                if (a == p->dir)
-                                        p->sum[a] += outer;
-                                else if (outer > p->widest[a])
-                                        p->widest[a] = outer;
-                        }
-                }
-        }
-        // The root: from the viewport, where the caller put it.
-        for (int a = 0; a < 2; a++)
-        {
-                const struct ui_size address_to s = &t->node[0].size[a];
-                b64 v = s->kind == UI_GROW ? view[a] : s->kind == UI_PERCENT ? view[a] * s->value / 100 : t->node[0].pref[a];
-                *ui_tree_at(&t->node[0], a) = ui_tree_place(*ui_tree_at(&t->node[0], a));
-                *ui_tree_len(&t->node[0], a) = (int)ui_tree_clamp(v, s->min, s->max);
-        }
-        // Pass 2, top-down: each parent places its children, in open order.
-        for (int p = 0; p < count; p++)
-        {
-                struct ui_node address_to e = &t->node[p];
-                int m = e->dir, c = 1 - m;
-                b64 inner[2], origin[2], gaps = ui_tree_gaps(e), used = 0, total, slack, lead = 0, extra = 0, rest = 0, cursor;
-                int stretch = e->align < UI_START || e->align > UI_END;
-                if (e->first < 0)
-                        continue;
-                for (int a = 0; a < 2; a++)
-                {
-                        origin[a] = *ui_tree_at(e, a) + e->pad[2 * a];
-                        inner[a] = *ui_tree_len(e, a) - e->pad[2 * a] - e->pad[2 * a + 1];
-                        inner[a] = inner[a] < 0 ? 0 : inner[a];
-                }
-                // The main axis: every child at the size it asks for (a grow child at its min), and what is left.
-                for (int ch = e->first; ch >= 0; ch = t->node[ch].next)
-                {
-                        struct ui_node address_to k = &t->node[ch];
-                        const struct ui_size address_to s = &k->size[m];
-                        k->frozen = 0;
-                        k->base = s->kind == UI_GROW ? s->min
-                                  : s->kind == UI_PERCENT ? (int)ui_tree_clamp(inner[m] * s->value / 100, s->min, s->max)
-                                                          : k->pref[m];
-                        *ui_tree_len(k, m) = k->base;
-                        used += k->base + k->margin[2 * m] + k->margin[2 * m + 1];
-                }
-                if (inner[m] - used - gaps > 0)
-                        ui_tree_flex(t, e, m, inner[m] - used - gaps, true);
-                else if (inner[m] - used - gaps < 0 && !e->scroll)
-                        ui_tree_flex(t, e, m, used + gaps - inner[m], false);
-                // Where they go: the room the sizes, margins and gaps leave, by the justify (a scroll element has none).
-                total = gaps;
-                for (int ch = e->first; ch >= 0; ch = t->node[ch].next)
-                        total += *ui_tree_len(&t->node[ch], m) + t->node[ch].margin[2 * m] + t->node[ch].margin[2 * m + 1];
-                slack = inner[m] - total < 0 ? 0 : inner[m] - total;
-                if (e->scroll)
-                {
-                        e->extent = (int)ui_tree_clamp(total, 0, UI_TREE_FAR);
-                        e->offset = (int)ui_tree_clamp(e->offset, 0, total > inner[m] ? total - inner[m] : 0);
-                }
-                else if (e->justify == UI_CENTER)
-                        lead = slack / 2;
-                else if (e->justify == UI_END)
-                        lead = slack;
-                else if (e->justify == UI_BETWEEN && e->children > 1)
-                        extra = slack / (e->children - 1), rest = slack - extra * (e->children - 1);
-                else if (e->justify == UI_AROUND)
-                        extra = slack / e->children, lead = extra / 2;
-                cursor = origin[m] + lead - (e->scroll ? e->offset : 0);
-                for (int ch = e->first; ch >= 0; ch = t->node[ch].next)
-                {
-                        struct ui_node address_to k = &t->node[ch];
-                        *ui_tree_at(k, m) = ui_tree_place(cursor + k->margin[2 * m]);
-                        cursor += *ui_tree_len(k, m) + k->margin[2 * m] + k->margin[2 * m + 1] + e->gap + extra + (rest > 0 ? 1 : 0);
-                        rest -= rest > 0;
-                }
-                // The cross axis: grow fills the room, percent is of it, a fit child fills it too when the align is stretch, and the...
-                for (int ch = e->first; ch >= 0; ch = t->node[ch].next)
-                {
-                        struct ui_node address_to k = &t->node[ch];
-                        const struct ui_size address_to s = &k->size[c];
-                        b64 room = inner[c] - k->margin[2 * c] - k->margin[2 * c + 1], v, left;
-                        room = room < 0 ? 0 : room;
-                        v = s->kind == UI_GROW || (s->kind == UI_FIT && stretch) ? room : s->kind == UI_PERCENT ? room * s->value / 100 : k->pref[c];
-                        // A leaf that wraps, of fit width across a column, is no wider than the room: its words go onto more lines.
-                        if (k->wrap && !k->children && !c && s->kind == UI_FIT && v > room)
-                                v = room;
-                        v = ui_tree_clamp(v, s->min, s->max);
-                        *ui_tree_len(k, c) = (int)v;
-                        left = room - v < 0 ? 0 : room - v;
-                        *ui_tree_at(k, c) = ui_tree_place(origin[c] + k->margin[2 * c] + (e->align == UI_CENTER ? left / 2 : e->align == UI_END ? left : 0));
-                }
-        }
-}
 
 // The rectangles of the tree for a viewport of width by height:
-static fn ui_tree_run(struct ui_tree address_to t, int width, int height)
-{
-        int address_to asked = ui_tree_scratch(t);
-        b32 again = false;
-        for (int at = 0; t->measure && at < t->count; at++)
-                asked[at] = t->node[at].offset;
-        ui_tree_lay(t, width, height);
-        for (int at = 0; t->measure && at < t->count; at++)
-        {
-                struct ui_node address_to n = &t->node[at];
-                int tall;
-                if (!n->wrap || n->children)
-                        continue;
-                tall = ui_tree_pixels(t->measure(t->by, at, n->w));
-                again |= tall != n->content[1];
-                n->content[1] = tall;
-        }
-        if (!again)
-                return;
-        for (int at = 0; at < t->count; at++)
-                t->node[at].offset = asked[at];
-        ui_tree_lay(t, width, height);
-}
 
 // The first element named id, or null: 0 names none.
-static struct ui_node address_to ui_tree_find(struct ui_tree address_to t, int id)
-{
-        ui_tree_ready(t);
-        for (int i = 0; id && i < t->count; i++)
-                if (t->node[i].id == id)
-                        return &t->node[i];
-        return null;
-}
 
 // The element at a point:
-static int ui_tree_hit(const struct ui_tree address_to t, int x, int y, const int address_to reach)
-{
-        ui_tree_ready(t);
-        int address_to depth = ui_tree_scratch(t), best = -1;
-        for (int i = 0; i < t->count; i++)
-        {
-                const struct ui_node address_to n = &t->node[i];
-                int rx = i && reach ? reach[0] : 0, ry = i && reach ? reach[1] : 0, above = i ? depth[n->parent] : 0;
-                depth[i] = above >= 0 && n->w > 0 && n->h > 0 && x >= n->x - rx && x < n->x + n->w + rx && y >= n->y - ry && y < n->y + n->h + ry ? above + 1 : -1;
-                if (n->id && depth[i] > (best < 0 ? 0 : depth[best]))
-                        best = i;
-        }
-        return best;
-}
 
 // The whole tree turned over the root's width: every element as far from the root's right edge as it was from its left.
-static fn ui_tree_mirror(struct ui_tree address_to t)
-{
-        ui_tree_ready(t);
-        for (int i = 1; i < t->count; i++)
-                t->node[i].x = 2 * t->node[0].x + t->node[0].w - t->node[i].x - t->node[i].w;
-}
 
 // Whether a point is in an element's rectangle, as the run left it.
-static inline b32 ui_tree_in(const struct ui_node address_to n, int x, int y)
-{
-        return x >= n->x && x < n->x + n->w && y >= n->y && y < n->y + n->h;
-}
 
 // The child of element at that a point is in, where the element holds the point too, or -1: what a pointer is over, one level down.
-static int ui_tree_under(const struct ui_tree address_to t, int at, int x, int y)
-{
-        ui_tree_ready(t);
-        for (int ch = at >= 0 && at < t->count && ui_tree_in(&t->node[at], x, y) ? t->node[at].first : -1; ch >= 0; ch = t->node[ch].next)
-                if (ui_tree_in(&t->node[ch], x, y))
-                        return ch;
-        return -1;
-}
 
 // Text: what a field, a text area and a code editor are made of, below any pixel. A document is bytes, a history of...
 
@@ -1970,20 +1147,7 @@ static int ui_tree_under(const struct ui_tree address_to t, int at, int x, int y
 #define DOC_FIRST_LF 1u
 #define DOC_LAST_CR 2u
 
-struct doc_sums
-{
-        p64 bytes, lf, cr, pairs;
-        p8 edge;
-};
 
-struct doc_node
-{
-        p32 left, right, priority, length;
-        p64 start;
-        p32 lf, cr, pairs;
-        p8 buffer, edge;
-        struct doc_sums sum;
-};
 
 // A piece as the history keeps it.
 struct doc_piece
@@ -1999,11 +1163,6 @@ struct doc_change
         p32 removed_first, removed_count, inserted_first, inserted_count;
 };
 
-struct doc_selection
-{
-        p64 anchor, active;
-        b64 goal; // the column or the x the caret keeps going up and down, -1 for none
-};
 
 struct doc_group
 {
@@ -2020,6 +1179,78 @@ struct doc_range
 {
         p64 start, finish;
         p32 kind, data;
+};
+
+
+
+/* ---- UTF-8, one code point at a time ---- */
+
+// One code point from bytes, available of them:
+
+// The code point that ends at bytes + count (count bytes before it readable):
+
+/* ---- break properties ---- */
+
+// Grapheme_Cluster_Break, in the properties' low four bits.
+enum
+{
+        GCB_OTHER, GCB_CR, GCB_LF, GCB_CONTROL, GCB_EXTEND, GCB_ZWJ, GCB_RI, GCB_PREPEND, GCB_SPACING,
+        GCB_L, GCB_V, GCB_T, GCB_LV, GCB_LVT
+};
+// Word_Break, in bits 4 to 8.
+enum
+{
+        WB_OTHER, WB_CR, WB_LF, WB_NEWLINE, WB_EXTEND, WB_ZWJ, WB_RI, WB_FORMAT, WB_KATAKANA, WB_HEBREW, WB_ALETTER,
+        WB_SINGLE_QUOTE, WB_DOUBLE_QUOTE, WB_MIDNUMLET, WB_MIDLETTER, WB_MIDNUM, WB_NUMERIC, WB_EXTENDNUMLET, WB_WSEGSPACE
+};
+// Indic_Conjunct_Break in bits 9 and 10, Extended_Pictographic in bit 11.
+#define INCB_LINKER 1
+#define INCB_CONSONANT 2
+#define INCB_EXTEND 3
+#define DOC_GCB(props) ((p32)(props) & 15u)
+#define DOC_WB(props) ((p32)(props) >> 4 & 31u)
+#define DOC_INCB(props) ((p32)(props) >> 9 & 3u)
+#define DOC_PICTOGRAPHIC(props) ((p32)(props) >> 11 & 1u)
+
+static const p32 doc_break_range_count;
+static const p16 doc_break_combos[];
+static const p32 doc_break_ranges[];
+
+// The break properties of a code point. A byte that is not UTF-8 is a control: a cluster and a word of its own.
+// doc_props: implemented in ui.asm.c
+
+// UAX #29 grapheme & word break state machines.
+#define DOC_BM(x) (1u << (x))
+#define DOC_GCB_CTRL (DOC_BM(GCB_CR) | DOC_BM(GCB_LF) | DOC_BM(GCB_CONTROL))
+#define DOC_WB_IGN (DOC_BM(WB_EXTEND) | DOC_BM(WB_FORMAT) | DOC_BM(WB_ZWJ))
+#define DOC_WB_NL (DOC_BM(WB_CR) | DOC_BM(WB_LF) | DOC_BM(WB_NEWLINE))
+#define DOC_WB_LET (DOC_BM(WB_ALETTER) | DOC_BM(WB_HEBREW))
+#define DOC_WB_MIDL (DOC_BM(WB_MIDLETTER) | DOC_BM(WB_MIDNUMLET) | DOC_BM(WB_SINGLE_QUOTE))
+#define DOC_WB_MIDN (DOC_BM(WB_MIDNUM) | DOC_BM(WB_MIDNUMLET) | DOC_BM(WB_SINGLE_QUOTE))
+#define DOC_WB_ALNUMK (DOC_WB_LET | DOC_BM(WB_NUMERIC) | DOC_BM(WB_KATAKANA))
+
+
+
+
+
+/* ---- the piece tree ---- */
+
+
+
+
+struct doc_sums
+{
+        p64 bytes, lf, cr, pairs;
+        p8 edge;
+};
+
+struct doc_node
+{
+        p32 left, right, priority, length;
+        p64 start;
+        p32 lf, cr, pairs;
+        p8 buffer, edge;
+        struct doc_sums sum;
 };
 
 struct doc
@@ -2077,220 +1308,10 @@ struct doc
         p32 language;
 };
 
-static p64 doc_breaks(const struct doc_sums address_to sums)
-{
-        return sums->lf + sums->cr - sums->pairs;
-}
 
-/* ---- UTF-8, one code point at a time ---- */
-
-// One code point from bytes, available of them:
-static p32 doc_decode(const p8 address_to bytes, positive available, p32 address_to code)
-{
-        return memory_utf8_decode(bytes, available, code);
-}
-
-// The code point that ends at bytes + count (count bytes before it readable):
-static p32 doc_decode_back(const p8 address_to bytes, positive count, p32 address_to code)
-{
-        for (p32 back = 1; back <= 4 && back <= count; back++)
-        {
-                if ((bytes[count - back] & 0xc0) == 0x80 && back < 4)
-                        continue;
-                if (doc_decode(bytes + count - back, back, code) == back)
-                        return back;
-                break;
-        }
-        return doc_decode(bytes + count - 1, 1, code);
-}
-
-/* ---- break properties ---- */
-
-// Grapheme_Cluster_Break, in the properties' low four bits.
-enum
-{
-        GCB_OTHER, GCB_CR, GCB_LF, GCB_CONTROL, GCB_EXTEND, GCB_ZWJ, GCB_RI, GCB_PREPEND, GCB_SPACING,
-        GCB_L, GCB_V, GCB_T, GCB_LV, GCB_LVT
-};
-// Word_Break, in bits 4 to 8.
-enum
-{
-        WB_OTHER, WB_CR, WB_LF, WB_NEWLINE, WB_EXTEND, WB_ZWJ, WB_RI, WB_FORMAT, WB_KATAKANA, WB_HEBREW, WB_ALETTER,
-        WB_SINGLE_QUOTE, WB_DOUBLE_QUOTE, WB_MIDNUMLET, WB_MIDLETTER, WB_MIDNUM, WB_NUMERIC, WB_EXTENDNUMLET, WB_WSEGSPACE
-};
-// Indic_Conjunct_Break in bits 9 and 10, Extended_Pictographic in bit 11.
-#define INCB_LINKER 1
-#define INCB_CONSONANT 2
-#define INCB_EXTEND 3
-#define DOC_GCB(props) ((p32)(props) & 15u)
-#define DOC_WB(props) ((p32)(props) >> 4 & 31u)
-#define DOC_INCB(props) ((p32)(props) >> 9 & 3u)
-#define DOC_PICTOGRAPHIC(props) ((p32)(props) >> 11 & 1u)
-
-static const p32 doc_break_range_count;
-static const p16 doc_break_combos[];
-static const p32 doc_break_ranges[];
-
-// The break properties of a code point. A byte that is not UTF-8 is a control: a cluster and a word of its own.
-static p16 doc_props(p32 code)
-{
-        p32 low = 0, high;
-        if (code & DOC_INVALID)
-                return GCB_CONTROL;
-        high = doc_break_range_count;
-        while (high - low > 1)
-        {
-                p32 middle = (low + high) / 2;
-                if (doc_break_ranges[middle] >> 8 <= code)
-                        low = middle;
-                else
-                        high = middle;
-        }
-        return doc_break_combos[doc_break_ranges[low] & 255];
-}
-
-// UAX #29 grapheme & word break state machines.
-#define DOC_BM(x) (1u << (x))
-#define DOC_GCB_CTRL (DOC_BM(GCB_CR) | DOC_BM(GCB_LF) | DOC_BM(GCB_CONTROL))
-#define DOC_WB_IGN (DOC_BM(WB_EXTEND) | DOC_BM(WB_FORMAT) | DOC_BM(WB_ZWJ))
-#define DOC_WB_NL (DOC_BM(WB_CR) | DOC_BM(WB_LF) | DOC_BM(WB_NEWLINE))
-#define DOC_WB_LET (DOC_BM(WB_ALETTER) | DOC_BM(WB_HEBREW))
-#define DOC_WB_MIDL (DOC_BM(WB_MIDLETTER) | DOC_BM(WB_MIDNUMLET) | DOC_BM(WB_SINGLE_QUOTE))
-#define DOC_WB_MIDN (DOC_BM(WB_MIDNUM) | DOC_BM(WB_MIDNUMLET) | DOC_BM(WB_SINGLE_QUOTE))
-#define DOC_WB_ALNUMK (DOC_WB_LET | DOC_BM(WB_NUMERIC) | DOC_BM(WB_KATAKANA))
-
-struct doc_gstate { p8 previous, ri, pictograph, conjunct; b32 started; };
-
-static b32 doc_grapheme_step(struct doc_gstate address_to state, p16 props)
-{
-        p32 now = DOC_GCB(props), before = state->previous, incb = DOC_INCB(props);
-        b32 cut = true;
-        if (!state->started || ((DOC_BM(before) | DOC_BM(now)) & DOC_GCB_CTRL))
-                cut = !(state->started && before == GCB_CR && now == GCB_LF);
-        else if ((before == GCB_L && (DOC_BM(now) & (DOC_BM(GCB_L) | DOC_BM(GCB_V) | DOC_BM(GCB_LV) | DOC_BM(GCB_LVT)))) ||
-                 ((before == GCB_LV || before == GCB_V) && (now == GCB_V || now == GCB_T)) ||
-                 ((before == GCB_LVT || before == GCB_T) && now == GCB_T) ||
-                 (DOC_BM(now) & (DOC_BM(GCB_EXTEND) | DOC_BM(GCB_ZWJ) | DOC_BM(GCB_SPACING))) || before == GCB_PREPEND ||
-                 (incb == INCB_CONSONANT && state->conjunct == 2) ||
-                 (DOC_PICTOGRAPHIC(props) && state->pictograph == 2) ||
-                 (before == GCB_RI && now == GCB_RI && (state->ri & 1)))
-                cut = false;
-        state->started = true;
-        state->ri = (p8)(now == GCB_RI ? (before == GCB_RI && !cut ? state->ri + 1 : 1) : 0);
-        state->pictograph = DOC_PICTOGRAPHIC(props) ? 1 : (state->pictograph == 1 && now == GCB_ZWJ) ? 2 : (state->pictograph == 1 && now == GCB_EXTEND) ? 1 : 0;
-        state->conjunct = incb == INCB_CONSONANT ? 1 : (state->conjunct && (incb == INCB_EXTEND || incb == INCB_LINKER)) ? (incb == INCB_LINKER ? 2 : state->conjunct) : 0;
-        state->previous = (p8)now;
-        return cut;
-}
-
-static positive doc_wb_before(const p16 address_to props, positive i)
-{
-        positive b = i - 1;
-        while (b > 0 && (DOC_BM(DOC_WB(props[b])) & DOC_WB_IGN) && !(DOC_BM(DOC_WB(props[b - 1])) & DOC_WB_NL))
-                b--;
-        return b;
-}
-
-static fn doc_word_breaks(const p16 address_to props, positive count, p8 address_to breaks)
-{
-        // How many regional indicators end the run before the point (ignorables transparent, any other break resets it):
-        // WB15 and WB16 need its parity, and it is kept as the walk goes, so a long run costs one step a code point.
-        positive ri_run = 0;
-        breaks[0] = 1;
-        if (count)
-                breaks[count] = 1;
-        if (count && DOC_WB(props[0]) == WB_RI)
-                ri_run = 1;
-        for (positive i = 1; i < count; i++)
-        {
-                p32 now = DOC_WB(props[i]), raw = DOC_WB(props[i - 1]), before, bb = WB_OTHER, after = WB_OTHER;
-                positive b;
-                b32 cut = true;
-                if ((raw == WB_CR && now == WB_LF) || (raw == WB_ZWJ && DOC_PICTOGRAPHIC(props[i])) ||
-                    (raw == WB_WSEGSPACE && now == WB_WSEGSPACE))
-                        cut = false;
-                else if ((DOC_BM(raw) | DOC_BM(now)) & DOC_WB_NL)
-                        cut = true;
-                else if (DOC_BM(now) & DOC_WB_IGN)
-                        cut = false;
-                else
-                {
-                        b = doc_wb_before(props, i);
-                        before = DOC_WB(props[b]);
-                        if (b > 0)
-                                bb = DOC_WB(props[doc_wb_before(props, b)]);
-                        for (positive a = i + 1; a < count; a++)
-                                if (!(DOC_BM(DOC_WB(props[a])) & DOC_WB_IGN))
-                                {
-                                        after = DOC_WB(props[a]);
-                                        break;
-                                }
-                        if (((DOC_BM(before) & DOC_WB_LET) && (DOC_BM(now) & DOC_WB_LET)) ||
-                            ((DOC_BM(before) & DOC_WB_LET) && (DOC_BM(now) & DOC_WB_MIDL) && (DOC_BM(after) & DOC_WB_LET)) ||
-                            (b > 0 && (DOC_BM(bb) & DOC_WB_LET) && (DOC_BM(before) & DOC_WB_MIDL) && (DOC_BM(now) & DOC_WB_LET)) ||
-                            (before == WB_HEBREW && now == WB_SINGLE_QUOTE) ||
-                            (before == WB_HEBREW && now == WB_DOUBLE_QUOTE && after == WB_HEBREW) ||
-                            (b > 0 && bb == WB_HEBREW && before == WB_DOUBLE_QUOTE && now == WB_HEBREW) ||
-                            (before == WB_NUMERIC && now == WB_NUMERIC) ||
-                            ((DOC_BM(before) & DOC_WB_LET) && now == WB_NUMERIC) ||
-                            (before == WB_NUMERIC && (DOC_BM(now) & DOC_WB_LET)) ||
-                            (b > 0 && bb == WB_NUMERIC && (DOC_BM(before) & DOC_WB_MIDN) && now == WB_NUMERIC) ||
-                            (before == WB_NUMERIC && (DOC_BM(now) & DOC_WB_MIDN) && after == WB_NUMERIC) ||
-                            (before == WB_KATAKANA && now == WB_KATAKANA) ||
-                            (((DOC_BM(before) & (DOC_WB_ALNUMK | DOC_BM(WB_EXTENDNUMLET))) && now == WB_EXTENDNUMLET)) ||
-                            (before == WB_EXTENDNUMLET && (DOC_BM(now) & DOC_WB_ALNUMK)))
-                                cut = false;
-                        else if (before == WB_RI && now == WB_RI)
-                                cut = !(ri_run & 1);
-                }
-                breaks[i] = (p8)cut;
-                if (!(DOC_BM(now) & DOC_WB_IGN))
-                        ri_run = now == WB_RI ? ri_run + 1 : 0;
-        }
-}
-
-/* ---- the piece tree ---- */
-
-static const p8 address_to doc_buffer(const struct doc address_to doc, p8 buffer)
-{
-        return buffer == DOC_ORIGINAL ? doc->original : doc->added;
-}
-
-static const p8 address_to doc_piece_bytes(const struct doc address_to doc, const struct doc_node address_to node)
-{
-        return doc_buffer(doc, node->buffer) + node->start;
-}
 
 // The line ends of bytes, as a piece counts them.
-static fn doc_count(const p8 address_to bytes, p32 length, p32 address_to lf, p32 address_to cr, p32 address_to pairs,
-                    p8 address_to edge)
-{
-        p32 found = 0;
-        *lf = length ? (p32)memory_count((address_any)bytes, length, '\n') : 0;
-        *cr = length ? (p32)memory_count((address_any)bytes, length, '\r') : 0;
-        if (*cr && *lf)
-        {
-                const p8 address_to at = bytes, address_to stop = bytes + length - 1;
-                while (at < stop)
-                {
-                        const p8 address_to next = memory_first_of((address_any)at, '\r', (positive)(stop - at));
-                        if (!next)
-                                break;
-                        found += next[1] == '\n';
-                        at = next + 1;
-                }
-        }
-        *pairs = found;
-        *edge = (p8)((length && bytes[0] == '\n' ? DOC_FIRST_LF : 0) | (length && bytes[length - 1] == '\r' ? DOC_LAST_CR : 0));
-}
 
-static p64 doc_rand(struct doc address_to doc)
-{
-        doc->random ^= doc->random << 13;
-        doc->random ^= doc->random >> 7;
-        doc->random ^= doc->random << 17;
-        return doc->random;
-}
 
 // A node for a piece, its counts made, or 0 when there is no memory for one.
 static p32 doc_node_new(struct doc address_to doc, p8 buffer, p64 start, p32 length)
@@ -2323,38 +1344,10 @@ static p32 doc_node_new(struct doc address_to doc, p8 buffer, p64 start, p32 len
         return index;
 }
 
-static fn doc_node_free(struct doc address_to doc, p32 index)
-{
-        doc->nodes[index].left = doc->free_list;
-        doc->free_list = index;
-}
+// doc_node_free: implemented in ui.asm.c
 
 // A node's sums from its children's and its own.
-static fn doc_update(struct doc address_to doc, p32 index)
-{
-        struct doc_node address_to node = &doc->nodes[index];
-        struct doc_sums sum = {node->length, node->lf, node->cr, node->pairs, node->edge};
-        if (node->left)
-        {
-                const struct doc_sums address_to left = &doc->nodes[node->left].sum;
-                sum.pairs += left->pairs + ((left->edge & DOC_LAST_CR) && (node->edge & DOC_FIRST_LF));
-                sum.bytes += left->bytes, sum.lf += left->lf, sum.cr += left->cr;
-                sum.edge = (p8)((left->edge & DOC_FIRST_LF) | (sum.edge & DOC_LAST_CR));
-        }
-        if (node->right)
-        {
-                const struct doc_sums address_to right = &doc->nodes[node->right].sum;
-                sum.pairs += right->pairs + ((node->edge & DOC_LAST_CR) && (right->edge & DOC_FIRST_LF));
-                sum.bytes += right->bytes, sum.lf += right->lf, sum.cr += right->cr;
-                sum.edge = (p8)((sum.edge & DOC_FIRST_LF) | (right->edge & DOC_LAST_CR));
-        }
-        node->sum = sum;
-}
 
-static p64 doc_bytes_of(const struct doc address_to doc, p32 index)
-{
-        return index ? doc->nodes[index].sum.bytes : 0;
-}
 
 // A tree cut in two: its first at bytes in left, the rest in right. A cut inside a piece makes the piece two, the...
 static b32 doc_split(struct doc address_to doc, p32 tree, p64 at, p32 address_to left, p32 address_to right)
@@ -2413,24 +1406,6 @@ static b32 doc_split(struct doc address_to doc, p32 tree, p64 at, p32 address_to
         }
 }
 
-static p32 doc_join(struct doc address_to doc, p32 left, p32 right)
-{
-        if (!left || !right)
-                return left ? left : right;
-        if (doc->nodes[left].priority >= doc->nodes[right].priority)
-        {
-                p32 joined = doc_join(doc, doc->nodes[left].right, right);
-                doc->nodes[left].right = joined;
-                doc_update(doc, left);
-                return left;
-        }
-        {
-                p32 joined = doc_join(doc, left, doc->nodes[right].left);
-                doc->nodes[right].left = joined;
-                doc_update(doc, right);
-                return right;
-        }
-}
 
 // A tree's pieces in order onto the history's pieces (when keep), its nodes freed. False when there was no room.
 static b32 doc_collect(struct doc address_to doc, p32 tree, b32 keep)
@@ -2479,206 +1454,28 @@ static p32 doc_build(struct doc address_to doc, const struct doc_piece address_t
 
 /* ---- reading ---- */
 
-static p64 doc_length(const struct doc address_to doc)
-{
-        return doc_bytes_of(doc, doc->root);
-}
 
-static p64 doc_line_count(const struct doc address_to doc)
-{
-        return doc->root ? doc_breaks(&doc->nodes[doc->root].sum) + 1 : 1;
-}
 
 // count bytes from at into into:
 struct doc_cursor { p32 stack[DOC_STACK], depth, tree; p64 offset; };
 
-static b32 doc_cursor_seek(const struct doc address_to doc, struct doc_cursor address_to cur, p64 at)
-{
-        cur->depth = 0, cur->tree = doc->root, cur->offset = at;
-        while (cur->tree)
-        {
-                const struct doc_node address_to node = &doc->nodes[cur->tree];
-                p64 before = doc_bytes_of(doc, node->left);
-                if (cur->offset < before)
-                {
-                        if (cur->depth == DOC_STACK)
-                                return cur->tree = 0, false;
-                        cur->stack[cur->depth++] = cur->tree, cur->tree = node->left;
-                }
-                else if (cur->offset < before + node->length)
-                {
-                        cur->offset -= before;
-                        return true;
-                }
-                else
-                        cur->offset -= before + node->length, cur->tree = node->right;
-        }
-        return true;
-}
 
-static fn doc_cursor_next(const struct doc address_to doc, struct doc_cursor address_to cur)
-{
-        p32 right = doc->nodes[cur->tree].right;
-        cur->offset = 0;
-        if (right)
-        {
-                cur->tree = right;
-                while (doc->nodes[cur->tree].left && cur->depth < DOC_STACK)
-                        cur->stack[cur->depth++] = cur->tree, cur->tree = doc->nodes[cur->tree].left;
-        }
-        else
-                cur->tree = cur->depth ? cur->stack[--cur->depth] : 0;
-}
 
-#if X64
-p64 doc_read(const struct doc address_to doc, p64 at, p8 address_to into, positive count);
-_Static_assert(offset_of(struct doc, original) == 0 && offset_of(struct doc, added) == 16 &&
-                       offset_of(struct doc, nodes) == 40 && offset_of(struct doc, root) == 64 &&
-                       offset_of(struct doc_node, length) == 12 && offset_of(struct doc_node, start) == 16 &&
-                       offset_of(struct doc_node, buffer) == 36 && offset_of(struct doc_node, sum.bytes) == 40 &&
-                       sizeof(struct doc_node) == 80,
-               "doc and doc_node layout the read walks");
-#include "ui.asm.c"
-KEEP positive doc_read_span(const struct doc address_to doc, p64 at, p8 address_to into, positive count)
-#else
-static positive doc_read(const struct doc address_to doc, p64 at, p8 address_to into, positive count)
-#endif
-{
-        struct doc_cursor cur;
-        positive done = 0;
-        if (!doc_cursor_seek(doc, &cur, at))
-                return 0;
-        while (cur.tree && done < count)
-        {
-                const struct doc_node address_to node = &doc->nodes[cur.tree];
-                positive take = node->length - cur.offset;
-                take = take < count - done ? take : count - done;
-                memory_copy(into + done, doc_piece_bytes(doc, node) + cur.offset, take);
-                done += take;
-                doc_cursor_next(doc, &cur);
-        }
-        return done;
-}
 
 // The byte at at, or 0x100 past the end.
-static p32 doc_byte(const struct doc address_to doc, p64 at)
-{
-        p8 byte = 0;
-        return doc_read(doc, at, &byte, 1) ? byte : 0x100;
-}
 
 // The k-th line end inside a piece (k from 1), the byte after the piece a LF when next_lf: the offset just past it.
 // The one line-end rule of a piece:
-static b32 doc_piece_line_end(const p8 address_to bytes, p32 length, p32 at, b32 next_lf)
-{
-        return bytes[at] == '\n' || (bytes[at] == '\r' && !(at + 1 < length ? bytes[at + 1] == '\n' : next_lf));
-}
 
-static p64 doc_piece_break(const struct doc address_to doc, const struct doc_node address_to node, p64 k, b32 next_lf)
-{
-        const p8 address_to bytes = doc_piece_bytes(doc, node);
-        // Every CR paired with its LF: the line ends are the LFs.
-        if (node->cr == node->pairs)
-                return memory_nth_of((address_any)bytes, '\n', node->length, k).x;
-        for (p32 at = 0; at < node->length; at++)
-                if (doc_piece_line_end(bytes, node->length, at, next_lf) && !--k)
-                        return at + 1;
-        return node->length;
-}
+// doc_piece_break: implemented in ui.asm.c
 
 // Just past the k-th line end of the document (k from 1).
-static p64 doc_find_break(const struct doc address_to doc, p64 k)
-{
-        p32 tree = doc->root;
-        p64 offset = 0;
-        b32 next_lf = false;
-        while (tree)
-        {
-                const struct doc_node address_to node = &doc->nodes[tree];
-                const struct doc_node address_to left = node->left ? &doc->nodes[node->left] : null;
-                b32 after_node = node->right ? (doc->nodes[node->right].sum.edge & DOC_FIRST_LF) != 0 : next_lf;
-                p64 in_left = left ? doc_breaks(&left->sum) - ((left->sum.edge & DOC_LAST_CR) && (node->edge & DOC_FIRST_LF)) : 0;
-                p64 in_node = (p64)node->lf + node->cr - node->pairs - ((node->edge & DOC_LAST_CR) && after_node);
-                if (k <= in_left)
-                {
-                        next_lf = (node->edge & DOC_FIRST_LF) != 0;
-                        tree = node->left;
-                        continue;
-                }
-                k -= in_left;
-                offset += left ? left->sum.bytes : 0;
-                if (k <= in_node)
-                        return offset + doc_piece_break(doc, node, k, after_node);
-                k -= in_node;
-                offset += node->length;
-                tree = node->right;
-        }
-        return offset;
-}
 
 // Where line starts (from 0); the end of the document for a line past the last.
-static p64 doc_line_start(const struct doc address_to doc, p64 line)
-{
-        if (!line)
-                return 0;
-        if (line >= doc_line_count(doc))
-                return doc_length(doc);
-        return doc_find_break(doc, line);
-}
 
 // The line ends before at: which line at is on. A place between a CR and its LF is on the CR's line.
-static p64 doc_line_of(const struct doc address_to doc, p64 at)
-{
-        p32 tree = doc->root;
-        p64 lines = 0;
-        b32 next_lf = false;
-        while (tree)
-        {
-                const struct doc_node address_to node = &doc->nodes[tree];
-                const struct doc_node address_to left = node->left ? &doc->nodes[node->left] : null;
-                p64 before = left ? left->sum.bytes : 0;
-                b32 after_node = node->right ? (doc->nodes[node->right].sum.edge & DOC_FIRST_LF) != 0 : next_lf;
-                if (at < before)
-                {
-                        next_lf = (node->edge & DOC_FIRST_LF) != 0;
-                        tree = node->left;
-                        continue;
-                }
-                if (left)
-                        lines += doc_breaks(&left->sum) - ((left->sum.edge & DOC_LAST_CR) && (node->edge & DOC_FIRST_LF));
-                at -= before;
-                if (at < node->length)
-                {
-                        const p8 address_to bytes = doc_piece_bytes(doc, node);
-                        if (!at)
-                                return lines;
-                        lines += memory_count((address_any)bytes, at, '\n');
-                        // Every CR paired: none of them ends a line (the one at at - 1 included, whose LF is at).
-                        if (node->cr != node->pairs)
-                                for (p64 i = 0; i < at; i++)
-                                        lines += bytes[i] == '\r' && doc_piece_line_end(bytes, node->length, (p32)i, false);
-                        return lines;
-                }
-                lines += (p64)node->lf + node->cr - node->pairs - ((node->edge & DOC_LAST_CR) && after_node);
-                at -= node->length;
-                tree = node->right;
-        }
-        return lines;
-}
 
 // Where line ends, before its line end.
-static p64 doc_line_end(const struct doc address_to doc, p64 line)
-{
-        p64 start = doc_line_start(doc, line), next;
-        if (line + 1 >= doc_line_count(doc))
-                return doc_length(doc);
-        next = doc_line_start(doc, line + 1);
-        if (next > start && doc_byte(doc, next - 1) == '\n')
-                next--;
-        if (next > start && doc_byte(doc, next - 1) == '\r')
-                next--;
-        return next;
-}
 
 // A window over the text for walking code points:
 #define DOC_WINDOW 512
@@ -2691,41 +1488,13 @@ struct doc_reader
         p8 bytes[DOC_WINDOW];
 };
 
-static fn doc_reader_start(struct doc_reader address_to reader, const struct doc address_to doc)
-{
-        reader->doc = doc;
-        reader->from = 0;
-        reader->count = 0;
-}
+// doc_reader_start: implemented in ui.asm.c
 
 // The code point at at: its length, and 0 at the end.
-static p32 doc_code_at(struct doc_reader address_to reader, p64 at, p32 address_to code)
-{
-        if (at < reader->from || at + 4 > reader->from + reader->count)
-        {
-                reader->from = at;
-                reader->count = (p32)doc_read(reader->doc, at, reader->bytes, DOC_WINDOW);
-        }
-        if (at >= reader->from + reader->count)
-                return 0;
-        return doc_decode(reader->bytes + (at - reader->from), reader->from + reader->count - at, code);
-}
+// doc_code_at: implemented in ui.asm.c
 
 // The code point that ends at at: its length, and 0 at the start.
-static p32 doc_code_before(struct doc_reader address_to reader, p64 at, p32 address_to code)
-{
-        if (!at)
-                return 0;
-        if (at > reader->from + reader->count || at < reader->from + (reader->from ? 4 : 1))
-        {
-                p64 from = at > DOC_WINDOW ? at - DOC_WINDOW : 0;
-                reader->from = from;
-                reader->count = (p32)doc_read(reader->doc, from, reader->bytes, (positive)(at - from));
-        }
-        if (at - reader->from > reader->count)
-                return 0;
-        return doc_decode_back(reader->bytes, at - reader->from, code);
-}
+// doc_code_before: implemented in ui.asm.c
 
 /* ---- the document ---- */
 
@@ -2788,15 +1557,7 @@ static fn doc_close(struct doc address_to doc)
 }
 
 // The line end Enter types: the file's.
-static const char address_to doc_eol_text(const struct doc address_to doc)
-{
-        return doc->eol == DOC_EOL_CRLF ? "\r\n" : doc->eol == DOC_EOL_CR ? "\r" : "\n";
-}
 
-static positive doc_eol_length(const struct doc address_to doc)
-{
-        return doc->eol == DOC_EOL_CRLF ? 2 : 1;
-}
 
 /* ---- ranges that move with the text ---- */
 
@@ -2809,35 +1570,7 @@ static positive doc_eol_length(const struct doc address_to doc)
 #define DOC_RANGE_LINE 8u // a line's ground, data its role
 
 // An offset through a replace at at of removed bytes by inserted:
-static p64 doc_shift(p64 offset, p64 at, p64 removed, p64 inserted, b32 stick)
-{
-        if (offset < at || (offset == at && !stick))
-                return offset;
-        if (offset >= at + removed && (offset > at || stick))
-                return offset - removed + inserted;
-        return stick ? at + inserted : at;
-}
 
-static fn doc_ranges_shift(struct doc address_to doc, p64 at, p64 removed, p64 inserted)
-{
-        positive kept = 0;
-        for (positive i = 0; i < doc->range_count; i++)
-        {
-                struct doc_range range = doc->ranges[i];
-                b32 had = range.finish > range.start;
-                // A fold an edit reaches into is opened: what it hid is being changed.
-                if (range.kind == DOC_RANGE_FOLD && at < range.finish && at + removed > range.start - (range.start > 0))
-                        continue;
-                range.start = doc_shift(range.start, at, removed, inserted, false);
-                range.finish = doc_shift(range.finish, at, removed, inserted, false);
-                if (had && range.finish <= range.start)
-                        continue;
-                doc->ranges[kept++] = range;
-        }
-        doc->range_count = kept;
-        for (p32 i = 0; i < doc->closer_count; i++)
-                doc->closers[i] = doc_shift(doc->closers[i], at, removed, inserted, true);
-}
 
 static b32 doc_range_add(struct doc address_to doc, p64 start, p64 finish, p32 kind, p32 data)
 {
@@ -2850,18 +1583,7 @@ static b32 doc_range_add(struct doc address_to doc, p64 start, p64 finish, p32 k
 /* ---- the tokenizer's line states, which move with the lines ---- */
 
 // The state kept for line, from the gap buffer.
-static p32 doc_state_get(const struct doc address_to doc, p64 line)
-{
-        positive at = line < doc->gap_start ? line : line + (doc->gap_end - doc->gap_start);
-        return at < doc->state_room ? doc->states[at] : 0;
-}
 
-static fn doc_state_set(struct doc address_to doc, p64 line, p32 state)
-{
-        positive at = line < doc->gap_start ? line : line + (doc->gap_end - doc->gap_start);
-        if (at < doc->state_room)
-                doc->states[at] = state;
-}
 
 // The gap moved to line and removed lines taken out there and inserted put in, so the states after keep their lines.
 static fn doc_states_splice(struct doc address_to doc, p64 line, p64 removed, p64 inserted)
@@ -2936,28 +1658,7 @@ static p32 doc_add(struct doc address_to doc, const p8 address_to text, p64 leng
 }
 
 // The rightmost piece of a tree grown by the length bytes that follow it in the added buffer:
-static b32 doc_extend(struct doc address_to doc, p32 tree, p64 length)
-{
-        p32 path[DOC_STACK], depth = 0, at = tree;
-        struct doc_node address_to node;
-        while (at && doc->nodes[at].right && depth < DOC_STACK)
-        {
-                path[depth++] = at;
-                at = doc->nodes[at].right;
-        }
-        if (!at || depth == DOC_STACK)
-                return false;
-        node = &doc->nodes[at];
-        if (node->buffer != DOC_ADDED || node->start + node->length != doc->added_used - length ||
-            node->length + length > DOC_PIECE_MOST)
-                return false;
-        node->length += (p32)length;
-        doc_count(doc->added + node->start, node->length, &node->lf, &node->cr, &node->pairs, &node->edge);
-        doc_update(doc, at);
-        while (depth)
-                doc_update(doc, path[--depth]);
-        return true;
-}
+// doc_extend: implemented in ui.asm.c
 
 // The pieces of the document from at, length bytes, onto the history's pieces. False when there was no room.
 static b32 doc_keep(struct doc address_to doc, p64 at, p64 length)
@@ -3127,56 +1828,10 @@ static b32 doc_snapshot(struct doc address_to doc, p32 address_to first, p32 add
 }
 
 // The oldest quarter of the history forgotten:
-static fn doc_forget(struct doc address_to doc)
-{
-        p32 drop = (p32)(doc->group_count / 4 ? doc->group_count / 4 : doc->group_count);
-        p32 changes, pieces, snapshots;
-        drop = drop > doc->done ? doc->done : drop;
-        if (!drop)
-                return;
-        changes = drop < doc->group_count ? doc->groups[drop].change_first : (p32)doc->change_count;
-        snapshots = drop < doc->group_count ? doc->groups[drop].before_first : (p32)doc->snapshot_count;
-        pieces = changes < doc->change_count ? doc->changes[changes].removed_first : (p32)doc->piece_count;
-        memory_copy(doc->groups, doc->groups + drop, (doc->group_count - drop) * sizeof(struct doc_group));
-        doc->group_count -= drop;
-        memory_copy(doc->changes, doc->changes + changes, (doc->change_count - changes) * sizeof(struct doc_change));
-        doc->change_count -= changes;
-        memory_copy(doc->pieces, doc->pieces + pieces, (doc->piece_count - pieces) * sizeof(struct doc_piece));
-        doc->piece_count -= pieces;
-        memory_copy(doc->snapshots, doc->snapshots + snapshots, (doc->snapshot_count - snapshots) * sizeof(struct doc_selection));
-        doc->snapshot_count -= snapshots;
-        for (positive g = 0; g < doc->group_count; g++)
-        {
-                doc->groups[g].change_first -= changes;
-                doc->groups[g].before_first -= snapshots;
-                doc->groups[g].after_first -= snapshots;
-        }
-        for (positive c = 0; c < doc->change_count; c++)
-        {
-                doc->changes[c].removed_first -= pieces;
-                doc->changes[c].inserted_first -= pieces;
-        }
-        doc->done -= drop;
-        doc->saved = doc->saved >= (b64)drop ? doc->saved - drop : -1;
-}
+// doc_forget: implemented in ui.asm.c
 
 // The redo past done dropped: a change made after an undo starts a new line of history.
-static fn doc_drop_redo(struct doc address_to doc)
-{
-        const struct doc_group address_to first;
-        if (doc->done >= doc->group_count)
-                return;
-        first = &doc->groups[doc->done];
-        doc->change_count = first->change_first;
-        doc->snapshot_count = first->before_first;
-        // A change keeps the pieces it took out and then those it put in, so the last change's last piece ends them.
-        doc->piece_count = first->change_first ? doc->changes[first->change_first - 1].inserted_first +
-                                                     doc->changes[first->change_first - 1].inserted_count
-                                               : 0;
-        if (doc->saved > (b64)doc->done)
-                doc->saved = -1;
-        doc->group_count = doc->done;
-}
+// doc_drop_redo: implemented in ui.asm.c
 
 // A group begun for a change of kind:
 static b32 doc_group_begin(struct doc address_to doc, p8 kind, p32 typed)
@@ -3250,10 +1905,7 @@ static fn doc_group_end(struct doc address_to doc, p32 typed)
 }
 
 // The next change is a group of its own: the carets moved, the file was saved, a command ran.
-static fn doc_seal(struct doc address_to doc)
-{
-        doc->open = false;
-}
+// doc_seal: implemented in ui.asm.c
 
 // A replace that is an undo of its own when no group is open, so a change outside one still drops the redo.
 static b32 doc_replace(struct doc address_to doc, p64 at, p64 removed, const p8 address_to text, p64 length)
@@ -3317,103 +1969,16 @@ static b32 doc_replay(struct doc address_to doc, b32 redo)
 static b32 doc_undo(struct doc address_to doc) { return doc_replay(doc, false); }
 static b32 doc_redo(struct doc address_to doc) { return doc_replay(doc, true); }
 
-static b32 doc_dirty(const struct doc address_to doc)
-{
-        return doc->saved != (b64)doc->done;
-}
 
-static fn doc_mark_saved(struct doc address_to doc)
-{
-        doc->saved = doc->done;
-        doc->open = false;
-}
 
 /* ---- selections ---- */
 
-static p64 doc_sel_start(const struct doc_selection address_to s)
-{
-        return s->anchor < s->active ? s->anchor : s->active;
-}
 
-static p64 doc_sel_end(const struct doc_selection address_to s)
-{
-        return s->anchor < s->active ? s->active : s->anchor;
-}
 
 // The selections sorted by where they start and those that overlap joined:
-static fn doc_normalize(struct doc address_to doc)
-{
-        p64 length = doc_length(doc);
-        positive count = doc->selection_count, kept = 0;
-        p32 primary = doc->primary < count ? doc->primary : 0, kept_primary = 0;
-        if (!count)
-        {
-                doc->selections[0] = (struct doc_selection){0, 0, -1};
-                doc->selection_count = 1;
-                doc->primary = 0;
-                return;
-        }
-        for (positive i = 0; i < count; i++)
-        {
-                doc->selections[i].anchor = doc->selections[i].anchor > length ? length : doc->selections[i].anchor;
-                doc->selections[i].active = doc->selections[i].active > length ? length : doc->selections[i].active;
-        }
-        // An insertion sort, carrying the primary: the list is nearly sorted after any edit, and short.
-        for (positive i = 1; i < count; i++)
-        {
-                struct doc_selection moving = doc->selections[i];
-                positive j = i;
-                while (j && doc_sel_start(&doc->selections[j - 1]) > doc_sel_start(&moving))
-                {
-                        doc->selections[j] = doc->selections[j - 1];
-                        if (primary == j - 1)
-                                primary = (p32)j;
-                        j--;
-                }
-                doc->selections[j] = moving;
-                if (primary == i)
-                        primary = (p32)j;
-        }
-        for (positive i = 0; i < count; i++)
-        {
-                struct doc_selection now = doc->selections[i];
-                if (kept)
-                {
-                        struct doc_selection address_to last = &doc->selections[kept - 1];
-                        p64 last_start = doc_sel_start(last), last_end = doc_sel_end(last);
-                        p64 now_start = doc_sel_start(&now), now_end = doc_sel_end(&now);
-                        b32 now_caret = now.anchor == now.active, last_caret = last->anchor == last->active;
-                        if (now_start < last_end || (now_start == last_end && (now_caret ? (last_caret || now_start < last_end) : last_caret && last_start == now_start)))
-                        {
-                                p64 finish = now_end > last_end ? now_end : last_end;
-                                b32 is_primary = primary == i, forward = is_primary ? now.anchor <= now.active : last->anchor <= last->active;
-                                last->anchor = forward ? last_start : finish;
-                                last->active = forward ? finish : last_start;
-                                if (is_primary)
-                                        last->goal = now.goal;
-                                // The primary is tracked by its sorted index (primary); where it lands is kept_primary.
-                                if (is_primary)
-                                        kept_primary = (p32)(kept - 1);
-                                continue;
-                        }
-                }
-                if (primary == i)
-                        kept_primary = (p32)kept;
-                doc->selections[kept++] = now;
-        }
-        doc->selection_count = kept;
-        doc->primary = kept_primary < kept ? kept_primary : 0;
-}
+// doc_normalize: implemented in ui.asm.c
 
-static fn doc_select_set(struct doc address_to doc, p64 anchor, p64 active)
-{
-        doc->selections[0] = (struct doc_selection){anchor, active, -1};
-        doc->selection_count = 1;
-        doc->primary = 0;
-        doc->closer_count = 0;
-        doc_normalize(doc);
-        doc_seal(doc);
-}
+// doc_select_set: implemented in ui.asm.c
 
 // One more selection, the primary now.
 static b32 doc_select_add(struct doc address_to doc, p64 anchor, p64 active)
@@ -3430,135 +1995,19 @@ static b32 doc_select_add(struct doc address_to doc, p64 anchor, p64 active)
 /* ---- characters, words and columns over the document ---- */
 
 // The end of the cluster that starts at at (which is the start of one).
-static p64 doc_cluster_end(const struct doc address_to doc, p64 at)
-{
-        struct doc_reader reader;
-        struct doc_gstate state = {0};
-        p64 length = doc_length(doc);
-        p32 code, size;
-        p8 two[2];
-        positive got = doc_read(doc, at, two, 2);
-        // An ASCII character with ASCII (or nothing) after it is a cluster of one:
-        if (got && two[0] < 0x80 && two[0] != '\r' && (got == 1 || two[1] < 0x80))
-                return at + 1;
-        doc_reader_start(&reader, doc);
-        if (at >= length || !(size = doc_code_at(&reader, at, &code)))
-                return at;
-        doc_grapheme_step(&state, doc_props(code));
-        at += size;
-        while (at < length && (size = doc_code_at(&reader, at, &code)))
-        {
-                struct doc_gstate next = state;
-                if (doc_grapheme_step(&next, doc_props(code)))
-                        break;
-                state = next;
-                at += size;
-        }
-        return at;
-}
+// doc_cluster_end: implemented in ui.asm.c
 
 // Whether a cluster surely begins at the boundary between before and now (the code point before it and the one at it):
-static b32 doc_cluster_cut(p32 before, p32 now)
-{
-        p32 b = DOC_GCB(doc_props(before)), n = DOC_GCB(doc_props(now));
-        if (b == GCB_CR && n == GCB_LF)
-                return false;
-        if (b == GCB_CR || b == GCB_LF || b == GCB_CONTROL || n == GCB_CR || n == GCB_LF || n == GCB_CONTROL)
-                return true;
-        if (n == GCB_EXTEND || n == GCB_ZWJ || n == GCB_SPACING || b == GCB_PREPEND)
-                return false;
-        if (b == GCB_L && (n == GCB_L || n == GCB_V || n == GCB_LV || n == GCB_LVT))
-                return false;
-        if ((b == GCB_LV || b == GCB_V) && (n == GCB_V || n == GCB_T))
-                return false;
-        if ((b == GCB_LVT || b == GCB_T) && n == GCB_T)
-                return false;
-        if (b == GCB_ZWJ || (b == GCB_RI && n == GCB_RI))
-                return false;
-        if (DOC_INCB(doc_props(now)) == INCB_CONSONANT &&
-            (DOC_INCB(doc_props(before)) == INCB_LINKER || DOC_INCB(doc_props(before)) == INCB_EXTEND))
-                return false;
-        return true;
-}
+// doc_cluster_cut: implemented in ui.asm.c
 
 // Where the cluster that ends at at begins.
-static p64 doc_cluster_start(const struct doc address_to doc, p64 at)
-{
-        struct doc_reader reader;
-        p64 from = at, last;
-        p32 code, size;
-        if (at > doc_length(doc))
-                at = from = doc_length(doc);
-        if (!at)
-                return 0;
-        {
-                // The same rule backwards: an ASCII character with ASCII before it (or nothing) begins its cluster.
-                p8 two[2];
-                positive back = at >= 2 ? 2 : 1;
-                p8 last, before;
-                doc_read(doc, at - back, two, back);
-                last = two[back - 1], before = back == 2 ? two[0] : 0;
-                if (last < 0x80 && !(last == '\n' && before == '\r') && before < 0x80)
-                        return at - 1;
-        }
-        doc_reader_start(&reader, doc);
-        while (from && (size = doc_code_before(&reader, from, &code)))
-        {
-                p32 gcb = DOC_GCB(doc_props(code)), now;
-                // A cluster starts after a control or a line end; a CR is one only when no LF follows it.
-                if (from < at && (gcb == GCB_LF || gcb == GCB_CONTROL || (gcb == GCB_CR && doc_byte(doc, from) != '\n')))
-                        break;
-                // Past a kilobyte the walk stops at the first boundary that surely starts a cluster, the code point at from being...
-                if (at - from >= 1024 && doc_code_at(&reader, from, &now) && doc_cluster_cut(code, now))
-                        break;
-                if (at - from >= 65536)
-                        break;
-                from -= size;
-        }
-        // Forward from there with one reader: the last cut before at is the cluster's start.
-        last = from;
-        {
-                struct doc_gstate state = {0};
-                p64 position = from;
-                doc_reader_start(&reader, doc);
-                while (position < at && (size = doc_code_at(&reader, position, &code)))
-                {
-                        if (doc_grapheme_step(&state, doc_props(code)))
-                                last = position;
-                        position += size;
-                }
-        }
-        return last;
-}
+// doc_cluster_start: implemented in ui.asm.c
 
 // Whether a cluster is one Backspace takes whole: an emoji sequence, a flag, a keycap, Hangul jamo, a CR LF.
-static b32 doc_cluster_whole(const struct doc address_to doc, p64 start, p64 finish)
-{
-        struct doc_reader reader;
-        p32 code, size;
-        doc_reader_start(&reader, doc);
-        for (p64 at = start; at < finish && (size = doc_code_at(&reader, at, &code)); at += size)
-        {
-                p16 props = doc_props(code);
-                if (DOC_PICTOGRAPHIC(props) || DOC_GCB(props) == GCB_RI || DOC_GCB(props) == GCB_CR || code == 0x20e3 ||
-                    code == 0xfe0f || (DOC_GCB(props) >= GCB_L && DOC_GCB(props) <= GCB_LVT))
-                        return true;
-        }
-        return false;
-}
+// doc_cluster_whole: implemented in ui.asm.c
 
 // Where Backspace at at goes back to.
-static p64 doc_backspace_start(const struct doc address_to doc, p64 at)
-{
-        p64 start = doc_cluster_start(doc, at);
-        struct doc_reader reader;
-        p32 code, size;
-        if (start == at || doc_cluster_whole(doc, start, at))
-                return start;
-        doc_reader_start(&reader, doc);
-        size = doc_code_before(&reader, at, &code);
-        return size ? at - size : start;
-}
+// doc_backspace_start: implemented in ui.asm.c
 
 // A character's kind for word jumps.
 #define DOC_CLASS_BLANK 0
@@ -3566,222 +2015,41 @@ static p64 doc_backspace_start(const struct doc address_to doc, p64 at)
 #define DOC_CLASS_WORD 2
 #define DOC_CLASS_BREAK 3
 
-static p32 doc_class(const struct doc address_to doc, p32 code)
-{
-        if (code == '\n' || code == '\r')
-                return DOC_CLASS_BREAK;
-        if (code == ' ' || code == '\t' || code == 0xa0 || code == 0x3000 || code == 0x1680 || (code >= 0x2000 && code <= 0x200a))
-                return DOC_CLASS_BLANK;
-        if (code < 128 && doc->separators)
-                for (const char address_to at = doc->separators; *at; at++)
-                        if ((p32)(p8)*at == code)
-                                return DOC_CLASS_SEPARATOR;
-        return DOC_CLASS_WORD;
-}
 
 // Word jump left or right from at: skip blanks, then a run of one class; line ends stop on their own.
-static p64 doc_word_step(const struct doc address_to doc, p64 at, b32 right)
-{
-        struct doc_reader reader;
-        p64 length = doc_length(doc);
-        p32 code = 0, size, kind;
-        doc_reader_start(&reader, doc);
-        if (right ? at >= length : !at)
-                return right ? length : 0;
-        if (right)
-                doc_code_at(&reader, at, &code);
-        else
-                doc_code_before(&reader, at, &code);
-        if (doc_class(doc, code) == DOC_CLASS_BREAK)
-                return right ? doc_cluster_end(doc, at) : doc_cluster_start(doc, at);
-        while ((right ? at < length : at > 0) &&
-               (size = right ? doc_code_at(&reader, at, &code) : doc_code_before(&reader, at, &code)) &&
-               doc_class(doc, code) == DOC_CLASS_BLANK)
-                at = right ? at + size : at - size;
-        if ((right ? at >= length : !at) || doc_class(doc, code) == DOC_CLASS_BREAK)
-                return at;
-        kind = doc_class(doc, code);
-        while ((right ? at < length : at > 0) &&
-               (right ? doc_code_at(&reader, at, &code) : doc_code_before(&reader, at, &code)) &&
-               doc_class(doc, code) == kind)
-                at = right ? doc_cluster_end(doc, at) : doc_cluster_start(doc, at);
-        return at;
-}
+// doc_word_step: implemented in ui.asm.c
 
-static p64 doc_word_right(const struct doc address_to doc, p64 at) { return doc_word_step(doc, at, true); }
-static p64 doc_word_left(const struct doc address_to doc, p64 at) { return doc_word_step(doc, at, false); }
+// doc_word_right: implemented in ui.asm.c
+// doc_word_left: implemented in ui.asm.c
 
 #define DOC_WORD_WINDOW 2048 // the window of text a word is read from, in bytes
 
 // The word rule over bytes, the one rule every selection takes (the text widget's and the terminal's):
-static fn doc_word_in(const struct doc address_to doc, const p8 address_to bytes, positive length, positive at, positive address_to start,
-                      positive address_to finish)
-{
-        p16 props[DOC_WORD_WINDOW];
-        p32 offsets[DOC_WORD_WINDOW + 1];
-        p8 breaks[DOC_WORD_WINDOW + 1];
-        positive count = 0, here = 0;
-        for (positive i = 0; i < length;)
-        {
-                p32 code, size = doc_decode(bytes + i, length - i, &code);
-                offsets[count] = (p32)i;
-                props[count] = doc_props(code);
-                if (i <= at)
-                        here = count;
-                count++;
-                i += size;
-        }
-        offsets[count] = (p32)length;
-        if (!count)
-        {
-                *start = *finish = at;
-                return;
-        }
-        doc_word_breaks(props, count, breaks);
-        // A separator is a word of its own, whatever UAX #29 joins it to.
-        for (positive i = 0; i < count; i++)
-        {
-                p32 code;
-                doc_decode(bytes + offsets[i], length - offsets[i], &code);
-                if (doc_class(doc, code) == DOC_CLASS_SEPARATOR)
-                        breaks[i] = breaks[i + 1] = 1;
-        }
-        {
-                positive first = here, last = here + 1;
-                while (first && !breaks[first])
-                        first--;
-                while (last < count && !breaks[last])
-                        last++;
-                *start = offsets[first];
-                *finish = offsets[last];
-        }
-}
+// doc_word_in: implemented in ui.asm.c
 
 // The word at at, for a double click: doc_word_in over a window of the line round it.
-static fn doc_word_at(const struct doc address_to doc, p64 at, p64 address_to start, p64 address_to finish)
-{
-        p64 line = doc_line_of(doc, at), line_start = doc_line_start(doc, line), line_end = doc_line_end(doc, line);
-        p64 from = at > line_start + DOC_WORD_WINDOW / 2 ? doc_cluster_start(doc, at - DOC_WORD_WINDOW / 2) : line_start;
-        p64 to = line_end - from > DOC_WORD_WINDOW ? from + DOC_WORD_WINDOW : line_end;
-        p8 bytes[DOC_WORD_WINDOW];
-        positive length = doc_read(doc, from, bytes, (positive)(to - from)), first, last;
-        if (at == line_end && at > line_start)
-                at--;
-        if (!length)
-        {
-                *start = *finish = at;
-                return;
-        }
-        doc_word_in(doc, bytes, length, (positive)(at - from), &first, &last);
-        *start = from + first;
-        *finish = from + last;
-}
+// doc_word_at: implemented in ui.asm.c
 
 // How many columns a cluster takes at column: a tab to the next stop, a flag or an emoji asked for (VS16) two.
-static p32 doc_cluster_width(const struct doc address_to doc, const p8 address_to bytes, positive length, p64 column)
-{
-        p32 code, size, width;
-        if (!length)
-                return 0;
-        size = doc_decode(bytes, length, &code);
-        if (code == '\t')
-                return doc->tab_size - (p32)(column % doc->tab_size);
-        if ((code & DOC_INVALID) || code < 0x20 || code == 0x7f || (code >= 0x80 && code < 0xa0))
-                return 1;
-        if (DOC_GCB(doc_props(code)) == GCB_RI)
-                return 2;
-        width = (p32)unicode_width(code, UNICODE_WIDTH_TERMINAL);
-        for (positive at = size; at < length;)
-        {
-                p32 next;
-                at += doc_decode(bytes + at, length - at, &next);
-                if (next == 0xfe0f && DOC_PICTOGRAPHIC(doc_props(code)))
-                        width = 2;
-        }
-        return width ? width : 1;
-}
+// doc_cluster_width: implemented in ui.asm.c
 
 // The cluster that starts at at, on a line walked from its start at column:
-static p32 doc_cluster_measure(const struct doc address_to doc, p64 at, p64 column, p64 address_to next)
-{
-        p8 cluster[64];
-        p64 finish = doc_cluster_end(doc, at);
-        positive size = doc_read(doc, at, cluster, finish - at < sizeof(cluster) ? (positive)(finish - at) : sizeof(cluster));
-        *next = finish;
-        return doc_cluster_width(doc, cluster, size, column);
-}
+// doc_cluster_measure: implemented in ui.asm.c
 
 // The display column of at on its line.
-static p64 doc_column(const struct doc address_to doc, p64 at)
-{
-        p64 start = doc_line_start(doc, doc_line_of(doc, at)), column = 0, next;
-        while (start < at)
-        {
-                column += doc_cluster_measure(doc, start, column, &next);
-                start = next;
-        }
-        return column;
-}
+// doc_column: implemented in ui.asm.c
 
 // Where column want falls on line: the boundary before it, or the one after when want is past a wide one's middle.
-static p64 doc_at_column(const struct doc address_to doc, p64 line, p64 want)
-{
-        p64 at = doc_line_start(doc, line), finish = doc_line_end(doc, line), column = 0, next;
-        while (at < finish)
-        {
-                p32 width = doc_cluster_measure(doc, at, column, &next);
-                if (column + width > want)
-                        return want - column >= (width + 1) / 2 && width > 1 ? next : at;
-                column += width;
-                at = next;
-        }
-        return finish;
-}
+// doc_at_column: implemented in ui.asm.c
 
 // The first character on line that is not a blank: the line's end when it is all blanks.
-static p64 doc_first_text(const struct doc address_to doc, p64 line)
-{
-        p64 at = doc_line_start(doc, line), finish = doc_line_end(doc, line);
-        while (at < finish)
-        {
-                p32 byte = doc_byte(doc, at);
-                if (byte != ' ' && byte != '\t')
-                        break;
-                at++;
-        }
-        return at;
-}
+// doc_first_text: implemented in ui.asm.c
 
 /* ---- edits of every selection at once ---- */
 
 // One replace of an edit list:
-struct doc_edit
-{
-        p64 at, removed;
-        const p8 address_to text;
-        p64 length;
-        p64 anchor, active;
-};
 
 // An offset through an edit list (sorted, not overlapping):
-static p64 doc_map(p64 offset, const struct doc_edit address_to edits, positive count, b32 stick)
-{
-        p64 moved = offset;
-        for (positive i = 0; i < count; i++)
-        {
-                const struct doc_edit address_to edit = &edits[i];
-                if (offset < edit->at || (offset == edit->at && !stick && edit->removed == 0))
-                        break;
-                if (offset >= edit->at + edit->removed && !(offset == edit->at && edit->removed == 0 && !stick))
-                        moved += edit->length - edit->removed;
-                else
-                {
-                        p64 before = moved - offset;
-                        return edit->at + before + (stick ? edit->length : 0);
-                }
-        }
-        return moved;
-}
 
 // An edit list applied as one group of kind:
 static b32 doc_apply(struct doc address_to doc, struct doc_edit address_to edits, positive count, p8 kind, p32 typed)
@@ -3844,13 +2112,6 @@ static b32 doc_seal_apply(struct doc address_to doc, struct doc_edit address_to 
         return doc_apply(doc, edits, count, DOC_KIND_OTHER, 0);
 }
 
-static b32 doc_any_selected(const struct doc address_to doc)
-{
-        for (positive s = 0; s < doc->selection_count; s++)
-                if (doc->selections[s].anchor != doc->selections[s].active)
-                        return true;
-        return false;
-}
 
 static const char doc_opens[] = "([{\"'`", doc_closes[] = ")]}\"'`";
 
@@ -4048,18 +2309,7 @@ static b32 doc_paste(struct doc address_to doc, const p8 address_to text, p64 le
 #define KIT_COPY_MOST (64ul << 20) // the most a copy or a drag of text offers: a larger selection is refused, never put in memory whole
 
 // Whether the selections' text with their line ends between them is more than KIT_COPY_MOST: summed before any of it is read.
-static b32 doc_copy_too_large(const struct doc address_to doc)
-{
-        p64 total = 0, eol_length = doc_eol_length(doc);
-        for (positive s = 0; s < doc->selection_count; s++)
-        {
-                p64 start = doc_sel_start(&doc->selections[s]), finish = doc_sel_end(&doc->selections[s]);
-                total += (finish - start) + (total ? eol_length : 0);
-                if (total > KIT_COPY_MOST)
-                        return true;
-        }
-        return false;
-}
+// doc_copy_too_large: implemented in ui.asm.c
 
 static positive doc_copy_text(const struct doc address_to doc, p8 address_to address_to into, positive address_to room)
 {
@@ -4163,11 +2413,7 @@ static b32 doc_delete(struct doc address_to doc, b32 forward, p32 reach)
 }
 
 // The leading blanks of line, at most room bytes of them: how many.
-static positive doc_indent_of(const struct doc address_to doc, p64 line, p8 address_to into, positive room)
-{
-        p64 start = doc_line_start(doc, line), finish = doc_first_text(doc, line);
-        return doc_read(doc, start, into, finish - start < room ? (positive)(finish - start) : room);
-}
+// doc_indent_of: implemented in ui.asm.c
 
 // Enter at every caret:
 static b32 doc_newline(struct doc address_to doc)
@@ -4214,29 +2460,7 @@ static b32 doc_newline(struct doc address_to doc)
 }
 
 // The lines the selections touch, as runs of whole lines:
-static positive doc_line_runs(const struct doc address_to doc, p64 (address_to runs)[2], positive room)
-{
-        positive count = 0;
-        for (positive s = 0; s < doc->selection_count; s++)
-        {
-                const struct doc_selection address_to sel = &doc->selections[s];
-                p64 first = doc_line_of(doc, doc_sel_start(sel)), last = doc_line_of(doc, doc_sel_end(sel));
-                if (last > first && doc_line_start(doc, last) == doc_sel_end(sel))
-                        last--;
-                if (count && first <= runs[count - 1][1] + 1)
-                {
-                        if (last > runs[count - 1][1])
-                                runs[count - 1][1] = last;
-                        continue;
-                }
-                if (count == room)
-                        break;
-                runs[count][0] = first;
-                runs[count][1] = last;
-                count++;
-        }
-        return count;
-}
+// doc_line_runs: implemented in ui.asm.c
 
 static p64 (address_to doc_runs_room(positive count))[2]
 {
@@ -4292,26 +2516,9 @@ static b32 doc_indent(struct doc address_to doc, b32 outdent)
 }
 
 // The text of lines first to last as a block that ends in a line end:
-static positive doc_block(const struct doc address_to doc, p64 first, p64 last, p8 address_to into, b32 address_to had_end)
-{
-        p64 start = doc_line_start(doc, first), finish = doc_line_start(doc, last + 1);
-        positive length = doc_read(doc, start, into, (positive)(finish - start));
-        *had_end = last + 1 < doc_line_count(doc);
-        if (!*had_end)
-        {
-                memory_copy(into + length, doc_eol_text(doc), doc_eol_length(doc));
-                length += doc_eol_length(doc);
-        }
-        return length;
-}
+// doc_block: implemented in ui.asm.c
 
 // The length of a block's last line end.
-static positive doc_block_eol(const p8 address_to block, positive length)
-{
-        if (length >= 2 && block[length - 2] == '\r' && block[length - 1] == '\n')
-                return 2;
-        return length && (block[length - 1] == '\n' || block[length - 1] == '\r') ? 1 : 0;
-}
 
 // The lines the selections touch moved up (down false) or down past the line beside them:
 // Shared run-edit commit for doc_move_lines and doc_duplicate_lines: seals, groups, applies edits, remaps selections by run, and normalizes.
@@ -4632,13 +2839,6 @@ static b32 doc_case(struct doc address_to doc, p32 mode)
 }
 
 // The lines a selection holds sorted, by their bytes (descending when asked), each selection's lines on their own; a...
-static positive doc_block_line_len(const p8 address_to block, positive length, p64 at)
-{
-        positive n = 0;
-        while (at + n < length && block[at + n] != '\n' && block[at + n] != '\r')
-                n++;
-        return n;
-}
 
 static b32 doc_sort_lines(struct doc address_to doc, b32 descending)
 {
@@ -4720,258 +2920,45 @@ static b32 doc_sort_lines(struct doc address_to doc, b32 descending)
 /* ---- moving and selecting ---- */
 
 // Every selection moved by a step: its active end to where step says, the anchor with it unless extend.
-static fn doc_move(struct doc address_to doc, p64 (address_to step)(const struct doc address_to, p64), b32 extend)
-{
-        for (positive s = 0; s < doc->selection_count; s++)
-        {
-                struct doc_selection address_to sel = &doc->selections[s];
-                sel->active = step(doc, sel->active);
-                if (!extend)
-                        sel->anchor = sel->active;
-                sel->goal = -1;
-        }
-        doc_normalize(doc);
-        doc_seal(doc);
-        doc->closer_count = 0;
-}
+// doc_move: implemented in ui.asm.c
 
 // Every selection collapsed to its end (to_end) or its start, the caret there; a horizontal key also forgets its...
-static fn doc_collapse(struct doc address_to doc, b32 to_end, b32 reset_goal)
-{
-        for (positive s = 0; s < doc->selection_count; s++)
-        {
-                struct doc_selection address_to sel = &doc->selections[s];
-                sel->anchor = sel->active = to_end ? doc_sel_end(sel) : doc_sel_start(sel);
-                if (reset_goal)
-                        sel->goal = -1;
-        }
-}
+// doc_collapse: implemented in ui.asm.c
 
 // Left and Right: a caret steps a cluster; without Shift a selection collapses to the end the key points at rather...
-static fn doc_move_horizontal(struct doc address_to doc, b32 right, b32 word, b32 extend)
-{
-        if (!extend && !word && doc_any_selected(doc))
-        {
-                doc_collapse(doc, right, true);
-                doc_normalize(doc);
-                doc_seal(doc);
-                return;
-        }
-        doc_move(doc, word ? (right ? doc_word_right : doc_word_left) : (right ? doc_cluster_end : doc_cluster_start), extend);
-}
+// doc_move_horizontal: implemented in ui.asm.c
 
 // Home: to the line's first text, and from there (or from before it) to the line's start. End: to the line's end.
-static p64 doc_step_home(const struct doc address_to doc, p64 at)
-{
-        p64 line = doc_line_of(doc, at), text = doc_first_text(doc, line);
-        return at == text ? doc_line_start(doc, line) : text;
-}
+// doc_step_home: implemented in ui.asm.c
 
-static p64 doc_step_end(const struct doc address_to doc, p64 at)
-{
-        return doc_line_end(doc, doc_line_of(doc, at));
-}
+// doc_step_end: implemented in ui.asm.c
 
-static p64 doc_step_top(const struct doc address_to doc, p64 at)
-{
-        (void)doc, (void)at;
-        return 0;
-}
+// doc_step_top: implemented in ui.asm.c
 
-static p64 doc_step_bottom(const struct doc address_to doc, p64 at)
-{
-        (void)at;
-        return doc_length(doc);
-}
+// doc_step_bottom: implemented in ui.asm.c
 
 // Up and Down by lines, in display columns:
-static fn doc_move_vertical(struct doc address_to doc, b64 lines, b32 extend)
-{
-        p64 count = doc_line_count(doc);
-        if (!extend && doc_any_selected(doc) && (lines == 1 || lines == -1))
-                doc_collapse(doc, lines > 0, false);
-        for (positive s = 0; s < doc->selection_count; s++)
-        {
-                struct doc_selection address_to sel = &doc->selections[s];
-                p64 line = doc_line_of(doc, sel->active);
-                b64 goal = sel->goal >= 0 ? sel->goal : (b64)doc_column(doc, sel->active);
-                b64 target = (b64)line + lines;
-                if (target < 0)
-                        sel->active = 0;
-                else if ((p64)target >= count)
-                        sel->active = doc_length(doc);
-                else
-                        sel->active = doc_at_column(doc, (p64)target, (p64)goal);
-                if (!extend)
-                        sel->anchor = sel->active;
-                sel->goal = goal;
-        }
-        doc_normalize(doc);
-        doc_seal(doc);
-        doc->closer_count = 0;
-}
+// doc_move_vertical: implemented in ui.asm.c
 
 // Every selection made whole lines, line ends included; a second press takes the next line too.
-static fn doc_select_lines(struct doc address_to doc)
-{
-        for (positive s = 0; s < doc->selection_count; s++)
-        {
-                struct doc_selection address_to sel = &doc->selections[s];
-                p64 first = doc_line_of(doc, doc_sel_start(sel)), last = doc_line_of(doc, doc_sel_end(sel));
-                p64 start = doc_line_start(doc, first);
-                if (doc_sel_end(sel) == doc_line_start(doc, last) && last > first)
-                        last--;
-                if (sel->anchor == start && sel->active == doc_line_start(doc, last + 1) && sel->active > start)
-                        last++;
-                sel->anchor = start;
-                sel->active = doc_line_start(doc, last + 1);
-                if (sel->active == doc_length(doc) && last + 1 >= doc_line_count(doc))
-                        sel->active = doc_length(doc);
-        }
-        doc_normalize(doc);
-        doc_seal(doc);
-}
+// doc_select_lines: implemented in ui.asm.c
 
 // Esc: the selections back to the primary alone.
-static fn doc_single(struct doc address_to doc)
-{
-        struct doc_selection primary = doc->selections[doc->primary];
-        if (doc->selection_count == 1)
-                primary.anchor = primary.active;
-        doc->selections[0] = primary;
-        doc->selection_count = 1;
-        doc->primary = 0;
-        doc_seal(doc);
-}
+// doc_single: implemented in ui.asm.c
 
 // Brackets: the one that matches the bracket at at (or just before it), counting nesting of its own kind, at most a...
 #define DOC_BRACKET_REACH 1048576u
 
-static p64 doc_match_bracket(const struct doc address_to doc, p64 at)
-{
-        static const char brackets[] = "()[]{}";
-        p64 length = doc_length(doc);
-        for (p32 side = 0; side < 2; side++)
-        {
-                p64 here = side ? at - 1 : at;
-                p32 byte = side && !at ? 0x100 : doc_byte(doc, here);
-                const char address_to found = byte < 0x100 ? memory_first_of((address_any)brackets, (b8)byte, 6) : null;
-                p32 depth = 0;
-                b32 forward;
-                p8 open, close;
-                if (!found)
-                        continue;
-                forward = !((found - brackets) & 1);
-                open = (p8)brackets[(found - brackets) & ~1];
-                close = (p8)brackets[((found - brackets) & ~1) + 1];
-                for (p64 step = 0; step < DOC_BRACKET_REACH; step++)
-                {
-                        p64 at_now;
-                        p32 now;
-                        if (forward ? here + step >= length : step > here)
-                                break;
-                        at_now = forward ? here + step : here - step;
-                        now = doc_byte(doc, at_now);
-                        if (now == open)
-                                depth += forward ? 1 : (p32)-1;
-                        else if (now == close)
-                                depth += forward ? (p32)-1 : 1;
-                        if (!depth)
-                                return at_now;
-                }
-        }
-        return DOC_NONE;
-}
+// doc_match_bracket: implemented in ui.asm.c
 
 // Every caret to the bracket that matches the one it is at.
-static fn doc_jump_bracket(struct doc address_to doc)
-{
-        for (positive s = 0; s < doc->selection_count; s++)
-        {
-                p64 match = doc_match_bracket(doc, doc->selections[s].active);
-                if (match != DOC_NONE)
-                        doc->selections[s].anchor = doc->selections[s].active = match;
-        }
-        doc_normalize(doc);
-        doc_seal(doc);
-}
+// doc_jump_bracket: implemented in ui.asm.c
 
 // Expand: a caret to its word, a word to what the brackets round it hold, that to the brackets too, then the line...
-static fn doc_expand(struct doc address_to doc)
-{
-        struct doc_selection address_to sel = &doc->selections[doc->primary];
-        p64 start = doc_sel_start(sel), finish = doc_sel_end(sel), length = doc_length(doc);
-        p64 new_start = 0, new_end = length;
-        if (doc->expand_version != doc->version || doc->expand_now.anchor != sel->anchor || doc->expand_now.active != sel->active)
-                doc->expand_count = 0;
-        if (start == finish)
-                doc_word_at(doc, start, &new_start, &new_end);
-        if (new_start == start && new_end == finish)
-        {
-                // The innermost brackets round the selection: a walk back for an opener whose closer is past the end.
-                p32 depth[3] = {0, 0, 0};
-                new_start = 0, new_end = length;
-                for (p64 at = start; at-- > 0 && start - at < DOC_BRACKET_REACH;)
-                {
-                        p32 byte = doc_byte(doc, at);
-                        const char address_to which = memory_first_of((address_any) "([{)]}", (b8)byte, 6);
-                        p32 kind;
-                        if (!which)
-                                continue;
-                        kind = (p32)(which - "([{)]}") % 3;
-                        if (which - "([{)]}" >= 3)
-                                depth[kind]++;
-                        else if (depth[kind])
-                                depth[kind]--;
-                        else
-                        {
-                                p64 match = doc_match_bracket(doc, at);
-                                if (match != DOC_NONE && match >= finish)
-                                {
-                                        // The inside first; when that is what is selected already, the brackets too.
-                                        if (at + 1 == start && match == finish)
-                                                new_start = at, new_end = match + 1;
-                                        else
-                                                new_start = at + 1, new_end = match;
-                                        break;
-                                }
-                        }
-                }
-                if (new_start == 0 && new_end == length)
-                {
-                        p64 first = doc_line_of(doc, start), last = doc_line_of(doc, finish);
-                        if (start != doc_line_start(doc, first) || finish != doc_line_end(doc, last))
-                                new_start = doc_line_start(doc, first), new_end = doc_line_end(doc, last);
-                }
-        }
-        if (doc->expand_count == DOC_EXPAND)
-        {
-                memory_copy(doc->expanded, doc->expanded + 1, (DOC_EXPAND - 1) * sizeof(doc->expanded[0]));
-                doc->expand_count--;
-        }
-        doc->expanded[doc->expand_count++] = *sel;
-        doc->selections[0] = (struct doc_selection){new_start, new_end, -1};
-        doc->selection_count = 1;
-        doc->primary = 0;
-        doc->expand_now = doc->selections[0];
-        doc->expand_version = doc->version;
-        doc_seal(doc);
-}
+// doc_expand: implemented in ui.asm.c
 
 // Shrink: back to the selection before the last expand, while nothing else has moved it.
-static fn doc_shrink(struct doc address_to doc)
-{
-        const struct doc_selection address_to sel = &doc->selections[doc->primary];
-        if (!doc->expand_count || doc->expand_version != doc->version || sel->anchor != doc->expand_now.anchor ||
-            sel->active != doc->expand_now.active)
-                return;
-        doc->selections[0] = doc->expanded[--doc->expand_count];
-        doc->selections[0].goal = -1;
-        doc->selection_count = 1;
-        doc->primary = 0;
-        doc->expand_now = doc->selections[0];
-        doc_seal(doc);
-}
+// doc_shrink: implemented in ui.asm.c
 
 // A caret added on the line above (or below) each caret at the end of the list in that direction, at its column.
 static fn doc_add_cursor(struct doc address_to doc, b32 below)
@@ -5023,12 +3010,7 @@ static fn doc_select_box(struct doc address_to doc, p64 anchor_line, p64 anchor_
 }
 
 // The caret to the start of line (from 0), the view's to show it.
-static fn doc_goto_line(struct doc address_to doc, p64 line)
-{
-        p64 count = doc_line_count(doc);
-        line = line >= count ? count - 1 : line;
-        doc_select_set(doc, doc_line_start(doc, line), doc_line_start(doc, line));
-}
+// doc_goto_line: implemented in ui.asm.c
 
 /* ---- find and replace ---- */
 
@@ -5113,23 +3095,6 @@ static fn doc_find_drop(struct doc_find address_to find)
 }
 
 // Whether a match from start to end of a line's bytes is a whole word: no word character either side of it.
-static b32 doc_find_whole(const struct doc address_to doc, const p8 address_to bytes, positive length, positive start, positive finish)
-{
-        p32 code;
-        if (start)
-        {
-                doc_decode_back(bytes, start, &code);
-                if (doc_class(doc, code) == DOC_CLASS_WORD)
-                        return false;
-        }
-        if (finish < length)
-        {
-                doc_decode(bytes + finish, length - finish, &code);
-                if (doc_class(doc, code) == DOC_CLASS_WORD)
-                        return false;
-        }
-        return true;
-}
 
 // The first match in a line's bytes at or after from:
 static b32 doc_find_in(const struct doc address_to doc, struct doc_find address_to find, const p8 address_to bytes, positive length,
@@ -5260,12 +3225,6 @@ static b32 doc_find_next(const struct doc address_to doc, struct doc_find addres
 
 // A replacement for the match just found, with $1 to $9 the captures, $& and $0 the match, $$ a dollar, \n a line...
 // One byte of a replacement at *out: kept when it fits in room, counted either way.
-static void doc_put_byte(p8 address_to into, positive room, positive address_to out, p8 byte)
-{
-        if (*out < room)
-                into[*out] = byte;
-        (*out)++;
-}
 
 // A replacement for the match just found: its length, and its bytes up to room. The length is never capped, so the
 // caller sizes the buffer with a call of room 0 and then makes the replacement in it.
@@ -5587,175 +3546,20 @@ static const struct
 #define DOC_MOD_SUPER 8u
 #define DOC_KEYS_MOST 256
 
-struct doc_binding
-{
-        p16 code;      // a key by its number, or 0
-        p32 character; // a key by what it types, or 0
-        p8 modifiers;
-        p8 command;
-};
 
-struct doc_keymap
-{
-        struct doc_binding bindings[DOC_KEYS_MOST];
-        p32 count;
-};
 
 // One line of a keymap, KEYS COMMAND, onto it:
-static b32 doc_keymap_line(struct doc_keymap address_to map, const char address_to line, positive length)
-{
-        struct doc_binding binding = {0, 0, 0, 0};
-        positive at = 0, word;
-        b32 known = false;
-        while (at < length && (line[at] == ' ' || line[at] == '\t'))
-                at++;
-        if (at == length || line[at] == '#')
-                return true;
-        // The keys: words joined by +, a + of its own being the key itself (ctrl++).
-        for (;;)
-        {
-                positive start = at;
-                b32 last;
-                while (at < length && line[at] != ' ' && line[at] != '\t' && (line[at] != '+' || at == start))
-                        at++;
-                word = at - start;
-                last = at >= length || line[at] != '+';
-                if (!word)
-                        return false;
-                if (!last)
-                {
-                        static const struct { const char address_to name; p8 len, bit; } mods[] = {
-                            {"ctrl", 4, DOC_MOD_CONTROL}, {"shift", 5, DOC_MOD_SHIFT}, {"alt", 3, DOC_MOD_ALT}, {"super", 5, DOC_MOD_SUPER},
-                        };
-                        p8 bit = 0;
-                        for (p32 m = 0; m < 4; m++)
-                                if (word == mods[m].len && !memory_compare(line + start, mods[m].name, word))
-                                        bit = mods[m].bit;
-                        if (!bit)
-                                return false;
-                        binding.modifiers |= bit, at++;
-                        continue;
-                }
-                for (p32 k = 0; k < sizeof(doc_key_names) / sizeof(doc_key_names[0]); k++)
-                        if (string_length((string_address)doc_key_names[k].name) == word &&
-                            !memory_compare(line + start, doc_key_names[k].name, word))
-                                binding.code = doc_key_names[k].code, known = true;
-                if (!known)
-                {
-                        p32 code;
-                        if (doc_decode((const p8 address_to)line + start, word, &code) != word || (code & DOC_INVALID))
-                                return false;
-                        binding.character = code < 128 ? (p32)byte_to_lower((b8)code) : code;
-                }
-                break;
-        }
-        while (at < length && (line[at] == ' ' || line[at] == '\t'))
-                at++;
-        word = 0;
-        while (at + word < length && line[at + word] != ' ' && line[at + word] != '\t' && line[at + word] != '\r')
-                word++;
-        for (p32 c = 0; c < DOC_CMDS; c++)
-                if (string_length((string_address)doc_command_names[c]) == word && !memory_compare(line + at, doc_command_names[c], word))
-                {
-                        binding.command = (p8)c;
-                        for (p32 b = 0; b < map->count; b++)
-                                if (map->bindings[b].code == binding.code && map->bindings[b].character == binding.character &&
-                                    map->bindings[b].modifiers == binding.modifiers)
-                                {
-                                        map->bindings[b] = binding;
-                                        return true;
-                                }
-                        if (map->count == DOC_KEYS_MOST || !c)
-                                return !c;
-                        map->bindings[map->count++] = binding;
-                        return true;
-                }
-        return false;
-}
+// doc_keymap_line: implemented in ui.asm.c
 
-static fn doc_keymap_defaults(struct doc_keymap address_to map)
-{
-        map->count = 0;
-        for (p32 i = 0; i < sizeof(doc_default_keys) / sizeof(doc_default_keys[0]); i++)
-                doc_keymap_line(map, doc_default_keys[i], string_length((string_address)doc_default_keys[i]));
-}
+// doc_keymap_defaults: implemented in ui.asm.c
 
 // A keymap file's text over the defaults, a line at a time: how many lines were not bindings (and were skipped).
-static positive doc_keymap_read(struct doc_keymap address_to map, const char address_to text, positive length)
-{
-        positive bad = 0;
-        for (positive at = 0; at < length;)
-        {
-                positive finish = at;
-                while (finish < length && text[finish] != '\n')
-                        finish++;
-                bad += !doc_keymap_line(map, text + at, finish - at);
-                at = finish + 1;
-        }
-        return bad;
-}
+// doc_keymap_read: implemented in ui.asm.c
 
 // The command a key names:
-static p32 doc_keymap_find(const struct doc_keymap address_to map, p32 code, p32 character, p32 modifiers)
-{
-        p32 typed = character && character < 32 && (modifiers & DOC_MOD_CONTROL) && code != 1 && code != 14 && code != 15 && code != 28
-                        ? character | 0x60
-                        : character;
-        typed = typed < 128 ? (p32)byte_to_lower((b8)typed) : typed;
-        for (p32 b = 0; b < map->count; b++)
-        {
-                const struct doc_binding address_to binding = &map->bindings[b];
-                if (binding->code ? binding->code != code : !typed || binding->character != typed)
-                        continue;
-                if (binding->code || (binding->character >= 'a' && binding->character <= 'z')
-                        ? binding->modifiers != modifiers
-                        : (binding->modifiers & ~DOC_MOD_SHIFT) != (modifiers & ~DOC_MOD_SHIFT))
-                        continue;
-                return binding->command;
-        }
-        return DOC_CMD_NONE;
-}
 
 // The first key the keymap binds a command to, written as a menu shows it:
-static positive doc_keymap_name(const struct doc_keymap address_to map, p32 command, char address_to out, positive room)
-{
-        static const struct
-        {
-                p32 bit;
-                const char address_to word;
-        } modifiers[] = {{DOC_MOD_CONTROL, "Ctrl"}, {DOC_MOD_SHIFT, "Shift"}, {DOC_MOD_ALT, "Alt"}, {DOC_MOD_SUPER, "Super"}};
-        for (p32 b = 0; room && command && b < map->count; b++)
-        {
-                const struct doc_binding address_to binding = &map->bindings[b];
-                positive at = 0;
-                b32 named = false;
-                if (binding->command != command || (!binding->code && (binding->character < 32 || binding->character >= 128)))
-                        continue;
-                for (p32 k = 0; k < sizeof(modifiers) / sizeof(modifiers[0]); k++)
-                        if (binding->modifiers & modifiers[k].bit)
-                        {
-                                for (positive w = 0; modifiers[k].word[w] && at + 1 < room; w++)
-                                        out[at++] = modifiers[k].word[w];
-                                if (at + 1 < room)
-                                        out[at++] = '+';
-                        }
-                for (p32 k = 0; binding->code && k < sizeof(doc_key_names) / sizeof(doc_key_names[0]); k++)
-                        if (doc_key_names[k].code == binding->code)
-                        {
-                                for (positive w = 0; doc_key_names[k].name[w] && at + 1 < room; w++)
-                                        out[at++] = (char)(w ? doc_key_names[k].name[w]
-                                                             : byte_to_upper((b8)doc_key_names[k].name[w]));
-                                named = true;
-                        }
-                if (!binding->code && !named && at + 1 < room)
-                        out[at++] = (char)byte_to_upper((b8)binding->character);
-                out[at] = 0;
-                return at;
-        }
-        if (room)
-                out[0] = 0;
-        return 0;
-}
+// doc_keymap_name: implemented in ui.asm.c
 
 // A command that needs only the document, done:
 static b32 doc_command(struct doc address_to doc, p32 command, const char address_to comment)
@@ -5846,200 +3650,20 @@ enum
         DOC_ROLE_OPERATOR, DOC_ROLE_PREPROCESSOR, DOC_ROLE_FUNCTION, DOC_ROLE_VARIABLE, DOC_ROLE_INVALID, DOC_ROLES
 };
 
-struct doc_token
-{
-        p32 start, length;
-        p8 role;
-};
 
 typedef p32 (address_to doc_tokenizer)(const p8 address_to line, positive length, p32 state, struct doc_token address_to tokens,
                                        positive address_to count, positive room);
 
-static fn doc_token_put(struct doc_token address_to tokens, positive address_to count, positive room, positive start,
-                        positive length, p8 role)
-{
-        if (!length)
-                return;
-        if (*count && tokens[*count - 1].role == role && tokens[*count - 1].start + tokens[*count - 1].length == start)
-        {
-                tokens[*count - 1].length += (p32)length;
-                return;
-        }
-        if (*count < room)
-                tokens[(*count)++] = (struct doc_token){(p32)start, (p32)length, role};
-}
 
-static b32 doc_word_byte(p8 byte)
-{
-        return byte_is_alpha((b8)byte) || byte_is_digit((b8)byte) || byte == '_' || byte >= 0x80;
-}
 
-static b32 doc_in_list(const char address_to const address_to list, const p8 address_to word, positive length)
-{
-        for (; *list; list++)
-                if (string_length((string_address)*list) == length && !memory_compare(*list, word, length))
-                        return true;
-        return false;
-}
 
 // Plain text: one role, no state.
-static p32 doc_tokenize_plain(const p8 address_to line, positive length, p32 state, struct doc_token address_to tokens,
-                              positive address_to count, positive room)
-{
-        (void)line, (void)state;
-        doc_token_put(tokens, count, room, 0, length, DOC_ROLE_TEXT);
-        return 0;
-}
 
 // Shared quoted-string scanner for C and shell tokenizers; returns end offset (past closing quote if found).
-static positive doc_scan_quoted(const p8 address_to line, positive length, positive at, p8 quote, b32 escapes)
-{
-        while (at < length && line[at] != quote)
-                at += escapes && line[at] == '\\' ? 2 : 1;
-        return at < length ? at + 1 : length;
-}
 
 // C-family tokenizer (state: 1 = block comment, 2 = line-continued string).
-static p32 doc_tokenize_c(const p8 address_to line, positive length, p32 state, struct doc_token address_to tokens,
-                          positive address_to count, positive room)
-{
-        static const char address_to const keywords[] = {
-            "if", "else", "for", "while", "do", "switch", "case", "default", "break", "continue", "return", "goto",
-            "struct", "union", "enum", "typedef", "static", "extern", "const", "volatile", "inline", "sizeof", "class",
-            "public", "private", "protected", "virtual", "template", "typename", "namespace", "using", "new", "delete",
-            "try", "catch", "throw", "function", "var", "let", "import", "export", "from", "async", "await", "yield",
-            "fn", "pub", "mod", "impl", "trait", "match", "loop", "mut", "use", "where", "go", "func", "package",
-            "interface", "type", "defer", "range", "this", "self", "true", "false", "null", "nullptr", "None", "in",
-            "of", "as", "extends", "implements", "super", "static_assert", "_Static_assert", "constexpr", "auto",
-            "register", "restrict", null};
-        static const char address_to const types[] = {
-            "void", "char", "short", "int", "long", "float", "double", "signed", "unsigned", "bool", "_Bool", "size_t",
-            "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64", "usize", "isize", "str", "String",
-            "p8", "p16", "p32", "p64", "b8", "b16", "b32", "b64", "positive", "bipolar", "string", "boolean", "number",
-            "byte", "rune", null};
-        positive at = 0, first;
-        if (state == 1)
-        {
-                const p8 address_to close = length >= 2 ? memory_search((address_any)line, length, "*/", 2) : null;
-                at = close ? (positive)(close - line) + 2 : length;
-                doc_token_put(tokens, count, room, 0, at, DOC_ROLE_COMMENT);
-                if (!close)
-                        return 1;
-        }
-        else if (state == 2)
-        {
-                at = doc_scan_quoted(line, length, 0, '"', true);
-                doc_token_put(tokens, count, room, 0, at, DOC_ROLE_STRING);
-                if (at >= length && length && line[length - 1] == '\\')
-                        return 2;
-        }
-        for (first = at; first < length && (line[first] == ' ' || line[first] == '\t'); first++) {}
-        if (!at && first < length && line[first] == '#')
-                return doc_token_put(tokens, count, room, 0, length, DOC_ROLE_PREPROCESSOR), 0;
-        while (at < length)
-        {
-                p8 c = line[at];
-                positive start = at;
-                if (c == '/' && at + 1 < length && line[at + 1] == '/')
-                        return doc_token_put(tokens, count, room, at, length - at, DOC_ROLE_COMMENT), 0;
-                if (c == '/' && at + 1 < length && line[at + 1] == '*')
-                {
-                        const p8 address_to close = length - at >= 4 ? memory_search((address_any)(line + at + 2), length - at - 2, "*/", 2) : null;
-                        at = close ? (positive)(close - line) + 2 : length;
-                        doc_token_put(tokens, count, room, start, at - start, DOC_ROLE_COMMENT);
-                        if (!close)
-                                return 1;
-                }
-                else if (c == '"' || c == '\'' || c == '`')
-                {
-                        at = doc_scan_quoted(line, length, at + 1, c, true);
-                        doc_token_put(tokens, count, room, start, at - start, DOC_ROLE_STRING);
-                        if (at >= length && c == '"' && line[length - 1] == '\\')
-                                return 2;
-                }
-                else if (byte_is_digit((b8)c) || (c == '.' && at + 1 < length && byte_is_digit((b8)line[at + 1])))
-                {
-                        while (at < length && (doc_word_byte(line[at]) || line[at] == '.'))
-                                at++;
-                        doc_token_put(tokens, count, room, start, at - start, DOC_ROLE_NUMBER);
-                }
-                else if (doc_word_byte(c))
-                {
-                        while (at < length && doc_word_byte(line[at]))
-                                at++;
-                        doc_token_put(tokens, count, room, start, at - start,
-                                      doc_in_list(keywords, line + start, at - start) ? DOC_ROLE_KEYWORD
-                                      : doc_in_list(types, line + start, at - start) ? DOC_ROLE_TYPE
-                                      : at < length && line[at] == '(' ? DOC_ROLE_FUNCTION : DOC_ROLE_TEXT);
-                }
-                else
-                        at++, doc_token_put(tokens, count, room, start, 1,
-                                            memory_first_of((address_any) "+-*/%=<>!&|^~?:", (b8)c, 15) ? DOC_ROLE_OPERATOR : DOC_ROLE_TEXT);
-        }
-        return 0;
-}
 
 // Shell tokenizer (state: 1 = single-quoted string, 2 = double-quoted string).
-static p32 doc_tokenize_shell(const p8 address_to line, positive length, p32 state, struct doc_token address_to tokens,
-                              positive address_to count, positive room)
-{
-        static const char address_to const keywords[] = {
-            "if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac", "in", "function",
-            "return", "local", "export", "readonly", "set", "unset", "shift", "exit", "break", "continue", "trap",
-            "eval", "exec", "source", "alias", "declare", "typeset", "select", "time", null};
-        positive at = 0;
-        if (state == 1 || state == 2)
-        {
-                p8 quote = state == 1 ? '\'' : '"';
-                at = doc_scan_quoted(line, length, 0, quote, quote == '"');
-                doc_token_put(tokens, count, room, 0, at, DOC_ROLE_STRING);
-                if (at >= length && (!length || line[length - 1] != quote))
-                        return state;
-        }
-        while (at < length)
-        {
-                p8 c = line[at];
-                positive start = at;
-                if (c == '#' && (at == 0 || line[at - 1] == ' ' || line[at - 1] == '\t' || line[at - 1] == ';'))
-                        return doc_token_put(tokens, count, room, at, length - at, DOC_ROLE_COMMENT), 0;
-                if (c == '\'' || c == '"')
-                {
-                        positive scan = at + 1;
-                        while (scan < length && line[scan] != c)
-                                scan += c == '"' && line[scan] == '\\' ? 2 : 1;
-                        at = scan < length ? scan + 1 : length;
-                        doc_token_put(tokens, count, room, start, at - start, DOC_ROLE_STRING);
-                        if (scan >= length)
-                                return c == '\'' ? 1 : 2;
-                }
-                else if (c == '$')
-                {
-                        at++;
-                        if (at < length && line[at] == '{')
-                        {
-                                while (at < length && line[at] != '}')
-                                        at++;
-                                at += at < length;
-                        }
-                        else
-                                while (at < length && (doc_word_byte(line[at]) || (at == start + 1 && memory_first_of((address_any) "?@#*$!-0", (b8)line[at], 8))))
-                                        at++;
-                        doc_token_put(tokens, count, room, start, at - start, DOC_ROLE_VARIABLE);
-                }
-                else if (doc_word_byte(c) || c == '-')
-                {
-                        while (at < length && (doc_word_byte(line[at]) || line[at] == '-' || line[at] == '.'))
-                                at++;
-                        doc_token_put(tokens, count, room, start, at - start,
-                                      doc_in_list(keywords, line + start, at - start) ? DOC_ROLE_KEYWORD
-                                      : byte_is_digit((b8)c) ? DOC_ROLE_NUMBER : DOC_ROLE_TEXT);
-                }
-                else
-                        at++, doc_token_put(tokens, count, room, start, 1,
-                                            memory_first_of((address_any) "|&;<>()=!", (b8)c, 9) ? DOC_ROLE_OPERATOR : DOC_ROLE_TEXT);
-        }
-        return 0;
-}
 
 #define DOC_LANGUAGE_PLAIN 0
 #define DOC_LANGUAGE_C 1
@@ -6057,32 +3681,6 @@ static const struct
 };
 
 // A file's language from its name and its first bytes: a C family extension, a shell one or a #! naming a shell.
-static p32 doc_language_of(const char address_to name, const p8 address_to head, positive length)
-{
-        static const char address_to const c_like[] = {"c", "h", "cc", "cpp", "cxx", "hpp", "hh", "js", "mjs", "ts",
-                                                       "tsx", "jsx", "rs", "go", "java", "cs", "swift", "kt", "zig", "json",
-                                                       "css", "scss", null};
-        static const char address_to const shells[] = {"sh", "bash", "zsh", "ksh", "profile", "bashrc", "zshrc", null};
-        positive size = name ? string_length((string_address)name) : 0, dot = size;
-        while (dot && name[dot - 1] != '.' && name[dot - 1] != '/')
-                dot--;
-        if (dot && name[dot - 1] == '.')
-        {
-                if (doc_in_list(c_like, (const p8 address_to)name + dot, size - dot))
-                        return DOC_LANGUAGE_C;
-                if (doc_in_list(shells, (const p8 address_to)name + dot, size - dot))
-                        return DOC_LANGUAGE_SHELL;
-        }
-        if (length > 2 && head[0] == '#' && head[1] == '!')
-        {
-                positive finish = 2;
-                while (finish < length && finish < 128 && head[finish] != '\n')
-                        finish++;
-                if (memory_search((address_any)head, finish, "sh", 2))
-                        return DOC_LANGUAGE_SHELL;
-        }
-        return DOC_LANGUAGE_PLAIN;
-}
 
 // The tokens of line:
 static positive doc_tokens(struct doc address_to doc, p64 line, struct doc_token address_to tokens, positive room)
@@ -6138,60 +3736,17 @@ static positive doc_tokens(struct doc address_to doc, p64 line, struct doc_token
 /* ---- folding ---- */
 
 // A line's indent in columns, and whether it is all blanks.
-static p64 doc_indent_columns(const struct doc address_to doc, p64 line, b32 address_to blank)
-{
-        p64 text = doc_first_text(doc, line);
-        *blank = text == doc_line_end(doc, line);
-        return doc_column(doc, text);
-}
+// doc_indent_columns: implemented in ui.asm.c
 
 // The range that folds at line, by indent:
-static p64 doc_fold_end(const struct doc address_to doc, p64 line)
-{
-        p64 lines = doc_line_count(doc), last = DOC_NONE;
-        b32 blank;
-        p64 indent = doc_indent_columns(doc, line, &blank);
-        if (blank)
-                return DOC_NONE;
-        for (p64 next = line + 1; next < lines && next - line < 100000; next++)
-        {
-                p64 now = doc_indent_columns(doc, next, &blank);
-                if (blank)
-                        continue;
-                if (now <= indent)
-                        break;
-                last = next;
-        }
-        return last;
-}
+// doc_fold_end: implemented in ui.asm.c
 
 // Shared fold lookup by line's end offset; returns range index or -1.
-static bipolar doc_fold_find(const struct doc address_to doc, p64 line)
-{
-        p64 finish = doc_line_end(doc, line);
-        for (positive i = 0; i < doc->range_count; i++)
-                if (doc->ranges[i].kind == DOC_RANGE_FOLD && doc->ranges[i].start == finish)
-                        return (bipolar)i;
-        return -1;
-}
+// doc_fold_find: implemented in ui.asm.c
 
-static b32 doc_folded_at(const struct doc address_to doc, p64 line, p64 address_to end_line)
-{
-        bipolar i = doc_fold_find(doc, line);
-        if (i < 0)
-                return false;
-        *end_line = doc_line_of(doc, doc->ranges[i].finish);
-        return true;
-}
+// doc_folded_at: implemented in ui.asm.c
 
-static b32 doc_hidden(const struct doc address_to doc, p64 line)
-{
-        p64 start = doc_line_start(doc, line);
-        for (positive i = 0; i < doc->range_count; i++)
-                if (doc->ranges[i].kind == DOC_RANGE_FOLD && start > doc->ranges[i].start && start <= doc->ranges[i].finish)
-                        return true;
-        return false;
-}
+// doc_hidden: implemented in ui.asm.c
 
 static b32 doc_fold(struct doc address_to doc, p64 line, b32 close)
 {
@@ -6678,8 +4233,17 @@ LANGUAGE_ID(files_undone, "%d undone") \
 LANGUAGE_ID(files_unreadable, "This folder may not be read") \
 LANGUAGE_ID(files_up, "Up") \
 LANGUAGE_ID(files_view, "View") \
+LANGUAGE_ID(drag_copy, "Copy") \
+LANGUAGE_ID(drag_drop, "Drop") \
+LANGUAGE_ID(drag_items, "%u items") \
+LANGUAGE_ID(drag_link_desktop, "Link to Desktop") \
+LANGUAGE_ID(drag_move, "Move") \
+LANGUAGE_ID(drag_not_allowed, "Not allowed") \
+LANGUAGE_ID(icons_eject, "Eject") \
 LANGUAGE_ID(icons_missing, "missing") \
-LANGUAGE_ID(icons_new_shortcut, "New shortcut") \
+LANGUAGE_ID(icons_new_shortcut, "Add desktop shortcut") \
+LANGUAGE_ID(icons_open, "Open") \
+LANGUAGE_ID(icons_remove, "Remove from desktop") \
 LANGUAGE_ID(installer_apps_about, "They are installed on the new system once it is written.") \
 LANGUAGE_ID(installer_apps_head, "Add apps") \
 LANGUAGE_ID(installer_apps_offline, "Connect to the internet to add apps.") \
@@ -7661,18 +5225,7 @@ struct ui_scene
 };
 
 // The damage of a recorded op: its rectangle (pixels, already cut to what may be drawn) joined to the damage so far.
-static void ui_scene_touch(struct ui_scene address_to scene, int x0, int y0, int x1, int y1)
-{
-        if (x1 <= x0 || y1 <= y0)
-                return;
-        if (scene->dx1 <= scene->dx0 || scene->dy1 <= scene->dy0)
-                scene->dx0 = x0, scene->dy0 = y0, scene->dx1 = x1, scene->dy1 = y1;
-        else
-        {
-                scene->dx0 = x0 < scene->dx0 ? x0 : scene->dx0, scene->dy0 = y0 < scene->dy0 ? y0 : scene->dy0;
-                scene->dx1 = x1 > scene->dx1 ? x1 : scene->dx1, scene->dy1 = y1 > scene->dy1 ? y1 : scene->dy1;
-        }
-}
+// ui_scene_touch: implemented in ui.asm.c
 
 struct ui
 {
@@ -7709,23 +5262,10 @@ static inline p32 ui_em(const struct ui address_to ui, int size)
 }
 
 // x / 255 for x below 65535, exact:
-static inline unsigned int ui_div255(unsigned int x)
-{
-        return (x + 1 + (x >> 8)) >> 8;
-}
 
 // Whether row y may be written: a repaint's band, or every row when there is none.
-static inline b32 ui_in_band(const struct ui address_to ui, int y)
-{
-        return ui->band_bottom <= ui->band_top || (y >= ui->band_top && y < ui->band_bottom);
-}
 
 // A colour at alpha (0 to 255), premultiplied: what every piece is drawn in.
-static unsigned int ui_tone(unsigned int colour, unsigned int alpha)
-{
-        alpha = alpha > 255 ? 255 : alpha;
-        return alpha << 24 | window_mix(0, colour & 0xffffffu, alpha + (alpha >> 7));
-}
 
 // A text run's cover ramps for one ink, alpha and ground:
 #define UI_RAMPS 4
@@ -7752,10 +5292,7 @@ static struct ui_ramp address_to ui_ramp_for(unsigned int colour, unsigned int a
         return ramp;
 }
 
-#ifndef CANVAS_UI_TEXT_BLIT_ASM_NO_IMPL
-#define CANVAS_UI_TEXT_BLIT_ASM_IMPLEMENTATION
-#endif
-#include "ui_text_blit.asm.c"
+// ui_text_blit kernels live in ui.asm.c (included at top of ui.c)
 
 _Static_assert(sizeof(struct ui_ramp) == sizeof(struct ui_text_ramp) &&
                offset_of(struct ui_ramp, colour) == offset_of(struct ui_text_ramp, colour) &&
@@ -7775,22 +5312,7 @@ static inline INLINE CONST unsigned int ui_over(unsigned int pixel, unsigned int
 }
 
 // A rectangle (pixels, already cut to what may be drawn) recorded for the GPU:
-static void ui_scene_record(struct ui_scene address_to scene, int x0, int y0, int x1, int y1, unsigned int tone, b32 write)
-{
-        unsigned int address_to op;
-        if (!write && !(tone >> 24))
-                return;
-        if (scene->count >= scene->room)
-        {
-                scene->lost = UI_LOST_ROOM;
-                return;
-        }
-        x0 += scene->ox, x1 += scene->ox, y0 += scene->oy, y1 += scene->oy;
-        op = scene->ops + 8 * scene->count++;
-        op[0] = write || tone >> 24 == 255 ? 0 : 1, op[1] = (unsigned int)x0, op[2] = (unsigned int)y0, op[3] = (unsigned int)x1, op[4] = (unsigned int)y1;
-        op[5] = tone, op[6] = op[7] = 0;
-        ui_scene_touch(scene, x0, y0, x1, y1);
-}
+// ui_scene_record: implemented in ui.asm.c
 
 static void ui_scene_rect(struct ui address_to ui, int x0, int y0, int x1, int y1, unsigned int tone, b32 write)
 {
@@ -7908,16 +5430,6 @@ static inline p32 ui_font_flags(const struct ui address_to ui, const font_face a
 #define UI_BIDI_SHUT 16   // inside an explicit isolate: P2 does not look at it
 #define UI_BIDI_INSIDE 32 // an explicit mark, or inside an isolate or an embedding one opened
 
-static struct
-{
-        p32 code[UI_BIDI_MOST];
-        p16 at[UI_BIDI_MOST + 1]; // the byte each code point starts at in the paragraph, and the paragraph's length after the last
-        p16 pair[UI_BIDI_MOST];   // the other bracket of its pair, UI_BIDI_MOST for none
-        p16 breaks[UI_BIDI_MOST + 1]; // how many code points before each end an island
-        p8 type[UI_BIDI_MOST], kind[UI_BIDI_MOST];
-        p32 n;                    // the code points read, 0 for a paragraph longer than UI_BIDI_MOST
-        char shown[UI_BIDI_ROOM]; // a run with its islands' marks
-} ui_bidi;
 
 // Reads the paragraph of length bytes at text into ui_bidi: each code point, its class and its kind (font_bidi_classify,
 // which the islands are found from). Answers whether the paragraph reads from the right (or has no strong character).
@@ -7959,83 +5471,8 @@ static b32 ui_bidi_islands(void)
 }
 
 // Writes a code point's bytes (or a mark's) into into at *used when they fit with the NUL and keep more bytes after them: false when not.
-static b32 ui_bidi_put(char address_to into, positive room, positive address_to used, const char address_to bytes, positive count, positive keep)
-{
-        if (*used + count + keep >= room)
-                return false;
-        memory_copy(into + *used, bytes, count);
-        *used += count;
-        return true;
-}
 
 // The code points from to stop of the paragraph in ui_bidi (at text) written into into (room bytes, NUL-terminated)...
-static positive ui_bidi_write(const char address_to text, p32 from, p32 stop, b32 rlm, b32 round, char address_to into, positive room,
-                              b32 address_to whole)
-{
-        p16 stack[UI_BIDI_DEEP];
-        p32 depth = 0, isolates = 0;
-        positive used = 0, closing = round ? 3 : 0; // the bytes the round's PDI keeps at the end
-        b32 fits = (!rlm || ui_bidi_put(into, room, &used, "\xe2\x80\x8f", 3, 0)) && (!round || ui_bidi_put(into, room, &used, "\xe2\x81\xa6", 3, 3));
-        // The isolates and embeddings open at from, as X1 to X8 nest them; an FSI as the LRI or RLI it resolved to (P2, P3 over its own text).
-        for (p32 i = 0; i < from; i++)
-        {
-                p32 type = ui_bidi.type[i];
-                if (type == FONT_BIDI_PDI && isolates)
-                {
-                        while (depth && !font_bidi_initiator(ui_bidi.type[stack[depth - 1]]))
-                                depth--;
-                        depth -= depth > 0, isolates--;
-                }
-                else if (type == FONT_BIDI_PDF && depth && !font_bidi_initiator(ui_bidi.type[stack[depth - 1]]))
-                        depth--;
-                else if (type >= FONT_BIDI_LRE && type != FONT_BIDI_PDI && type != FONT_BIDI_PDF && depth < UI_BIDI_DEEP)
-                        stack[depth++] = (p16)i, isolates += font_bidi_initiator(type);
-        }
-        for (p32 k = 0; k < depth && fits; k++)
-        {
-                p32 at = stack[k], code = ui_bidi.code[at];
-                if (ui_bidi.type[at] == FONT_BIDI_FSI)
-                {
-                        p32 nested = 0;
-                        code = 0x2066;
-                        for (p32 i = at + 1; i < ui_bidi.n; i++)
-                        {
-                                p32 type = ui_bidi.type[i];
-                                if (type == FONT_BIDI_PDI && !nested)
-                                        break;
-                                nested += font_bidi_initiator(type), nested -= type == FONT_BIDI_PDI && nested;
-                                if (!nested && (type == FONT_BIDI_L || type == FONT_BIDI_R || type == FONT_BIDI_AL))
-                                {
-                                        code = type == FONT_BIDI_L ? 0x2066 : 0x2067;
-                                        break;
-                                }
-                        }
-                }
-                fits = ui_bidi_put(into, room, &used, (const char[]){(char)0xe2, (char)(0x80 | (code >> 6 & 63)), (char)(0x80 | (code & 63))}, 3,
-                                   closing);
-        }
-        for (p32 i = from; i < stop && fits; i++)
-        {
-                b32 island = (ui_bidi.kind[i] & UI_BIDI_ISLAND) != 0, opens = island && (i == from || !(ui_bidi.kind[i - 1] & UI_BIDI_ISLAND));
-                positive keep = (island ? 3 : 0) + closing, mark = used;
-                fits = (!opens || ui_bidi_put(into, room, &used, "\xe2\x81\xa6", 3, keep)) &&
-                       ui_bidi_put(into, room, &used, text + ui_bidi.at[i], (positive)(ui_bidi.at[i + 1] - ui_bidi.at[i]), keep);
-                if (!fits)
-                {
-                        // Cut before this code point: an island it would have opened is not opened, one it is in is closed.
-                        used = mark;
-                        if (island && !opens)
-                                ui_bidi_put(into, room, &used, "\xe2\x81\xa9", 3, closing);
-                }
-                else if (island && (i + 1 == stop || !(ui_bidi.kind[i + 1] & UI_BIDI_ISLAND)))
-                        ui_bidi_put(into, room, &used, "\xe2\x81\xa9", 3, closing);
-        }
-        if (round)
-                ui_bidi_put(into, room, &used, "\xe2\x81\xa9", 3, 0);
-        into[used] = 0;
-        *whole = fits;
-        return used;
-}
 
 // A kit run as the engine is to lay it out:
 static string_address ui_bidi_run(string_address text, positive address_to length, p32 address_to flags)
@@ -8294,23 +5731,7 @@ static fn ui_kit_covers(struct ui address_to ui, int x, int y, int w, int h, con
 }
 
 // Look up or reserve a slot for key (a, b, c) in a scene table:
-static int ui_scene_probe(struct ui_scene_slot address_to slots, p32 gen, p64 a, p64 b, p32 c, p32 address_to slot_out, unsigned long address_to at)
-{
-        p32 slot = (p32)((((a * 0x9e3779b97f4a7c15ull) ^ (b * 0xc2b2ae3d27d4eb4full)) ^ c) >> 55), probe;
-        for (probe = 0; probe < UI_SCENE_SLOTS && slots[slot].used == gen; probe++)
-        {
-                if (slots[slot].a == a && slots[slot].b == b && slots[slot].c == c)
-                {
-                        *at = slots[slot].at;
-                        return 1;
-                }
-                slot = (slot + 1) & (UI_SCENE_SLOTS - 1);
-        }
-        if (probe == UI_SCENE_SLOTS)
-                return -1;
-        *slot_out = slot;
-        return 0;
-}
+// ui_scene_probe: implemented in ui.asm.c
 
 // Copy a 2D (rows x width, stride) or 1D (rows==1) block into the scene pool once per frame per key (a, b, c).
 static b32 ui_scene_copy_rect(struct ui_scene address_to scene, struct ui_scene_slot address_to slots, p64 a, p64 b, p32 c,
@@ -8505,7 +5926,6 @@ HOT static fn ui_run_lay(struct ui address_to restrict ui, int wide, int rows, i
         }
 }
 
-static b32 ui_rows_seen(const struct ui address_to ui, int top, int bottom);
 static int ui_run_flagged(struct ui address_to ui, const font_face address_to const address_to faces, int x, int baseline,
                           string_address text, int size, unsigned int colour, unsigned int alpha, int low, int high,
                           unsigned int stroke, p32 flags)
@@ -8607,10 +6027,6 @@ static b32 ui_confirm_ask(struct ui_confirm address_to c, int what, const char a
 }
 
 // A press or a key that is not the confirm's own: the confirm is no longer armed.
-static void ui_confirm_drop(struct ui_confirm address_to c)
-{
-        c->armed = 0;
-}
 
 // The line an armed confirm shows: the hint, then what the next press does.
 static void ui_confirm_line(char address_to into, positive room, const char address_to what)
@@ -8643,8 +6059,7 @@ static b32 ui_hit(const struct ui address_to ui, b32 touch, int px, int py, int 
 }
 
 // A hand's reports are kept in its press (struct ui_press, the one tracker):
-static inline b64 ui_qmul(b64 a, b64 b);
-static b64 ui_exp_neg(b64 x);
+// ui_exp_neg is declared and implemented in ui.asm.c
 #define UI_PRESS_SAMPLES 16
 #define UI_FLING_NS 40000000ul // the horizon a flick's velocity is fitted over: the reports of its last 40 ms (at least three)
 #define UI_FLING_STALE_NS 60000000ul // a lift this long after the last report is late: what the finger was doing at that report has begun to fall
@@ -8671,10 +6086,6 @@ struct ui_press
 };
 
 // The hand took the region at at (a y, or an x): its reports start again.
-static fn ui_press_track_start(struct ui_press address_to press, int at)
-{
-        press->last = at, press->samples = 0, press->batch = 0, press->batch_at = 0;
-}
 
 // The hand moved to at:
 static int ui_press_track(struct ui_press address_to press, int at)
@@ -8711,116 +6122,24 @@ static int ui_press_track(struct ui_press address_to press, int at)
         return moved;
 }
 
-static long ui_press_slope(long address_to num, long address_to den)
-{
-        long whole, rest, unit;
-        if (*den <= 0)
-                return 0;
-        whole = *num / *den;
-        rest = *num % *den;
-        unit = *den / 1000;
-        return whole * 1000 + (unit ? rest / unit : rest * 1000 / *den);
-}
-
-// The release's velocity, pixels a second, signed:
+// The release's velocity, pixels a second, signed (OLS + Cramer quadratic fit in ui.asm.c):
 static long ui_press_velocity(const struct ui_press address_to press, positive now)
 {
-        long t[UI_PRESS_SAMPLES], y[UI_PRESS_SAMPLES], n = 0, st = 0, sy = 0, stt = 0, sty = 0, fastest = 0, line_num, line_den, line, speed;
-        positive last;
-        if (press->samples < 2)
-                return 0;
-        last = press->when[press->samples - 1];
-        if (now > last && now - last > UI_FLING_GONE_NS)
-                return 0;
-        // The newest first: those within the horizon, and at least the last three while they are within 100 ms.
-        for (int k = press->samples - 1; k >= 0; k--)
-        {
-                positive age = last - press->when[k];
-                if (press->when[k] > last || age > 100000000ul || (age > UI_FLING_NS && n >= 3))
-                        break;
-                t[n] = -(long)((age + 500000ul) / 1000000ul);
-                y[n] = (long)press->where[k] - (long)press->where[press->samples - 1];
-                n++;
-        }
-        if (n < 2)
-                return 0;
-        for (int k = 0; k < n; k++)
-        {
-                st += t[k], sy += y[k], stt += t[k] * t[k], sty += t[k] * y[k];
-                if (k && t[k - 1] > t[k])
-                {
-                        long step = (y[k - 1] - y[k]) * 1000 / (t[k - 1] - t[k]);
-                        fastest = (step < 0 ? -step : step) > fastest ? (step < 0 ? -step : step) : fastest;
-                }
-        }
-        line_num = n * sty - st * sy, line_den = n * stt - st * st;
-        line = ui_press_slope(&line_num, &line_den);
-        speed = line;
-        if (n >= 3)
-        {
-                long s3 = 0, s4 = 0, s2y = 0, det, det_b;
-                for (int k = 0; k < n; k++)
-                        s3 += t[k] * t[k] * t[k], s4 += t[k] * t[k] * t[k] * t[k], s2y += t[k] * t[k] * y[k];
-                // The normal equations of y = a + b t + c t^2: b by Cramer's rule, the slope at t = 0 (the last report).
-                det = n * (stt * s4 - s3 * s3) - st * (st * s4 - s3 * stt) + stt * (st * s3 - stt * stt);
-                det_b = n * (sty * s4 - s3 * s2y) - sy * (st * s4 - s3 * stt) + stt * (st * s2y - sty * stt);
-                if (det > 0)
-                        speed = ui_press_slope(&det_b, &det);
-        }
-        if (speed == 0 || (speed > 0) != (line > 0))
-                return 0;
-        fastest += fastest / 4;
-        speed = speed > fastest ? fastest : speed < -fastest ? -fastest : speed;
-        if (now > last && now - last > UI_FLING_STALE_NS)
-                speed = (long)ui_qmul((b64)speed, ui_exp_neg((b64)(now - last - UI_FLING_STALE_NS) * UI_ONE / (b64)UI_FLING_LATE_NS));
-        return speed;
+        return (long)ui_press_velocity_samples(press->when, press->where, press->samples, now);
 }
 
 // A press: a button or a finger that went down, and what it is on. A finger on a touch screen (WINDOW_KEY_TOUCH on...
 #define UI_FIELD_H UI_TARGET // every text field's height: a field is a touch target, the same in every window
 
-static fn ui_press_begin(struct ui_press address_to press, int x, int y, int target, b32 touch)
-{
-        press->x = x, press->y = y, press->target = target;
-        press->down = true, press->touch = touch, press->dragged = false;
-        press->drags = false;
-        press->region = null;
-        // A new press has no reports: the last gesture's ring must not reach the velocity of this one.
-        press->samples = press->batch = 0, press->batch_at = 0;
-}
 
 // Whether x, y is past the slop from x0, y0: the one slop of every press (UI_SLOP logical pixels at the scale).
-static b32 ui_press_past(const struct ui address_to ui, int x0, int y0, int x, int y)
-{
-        return ui_touch_past(x0, y0, x, y, ui_touch_slop(ui->scale));
-}
+// ui_press_past: implemented in ui.asm.c
 
-static b32 ui_press_move(const struct ui address_to ui, struct ui_press address_to press, int x, int y)
-{
-        if (press->down && !press->dragged && ui_press_past(ui, press->x, press->y, x, y))
-                press->dragged = true;
-        return press->down && press->dragged;
-}
+// ui_press_move: implemented in ui.asm.c
 
-static int ui_press_end(struct ui_press address_to press, b32 cancelled)
-{
-        int clicked = press->down && !press->dragged && !cancelled ? press->target : -1;
-        press->down = false;
-        press->target = -1;
-        return clicked;
-}
 
 // The release of a press where it is at (a list's row under the pointer, a page's target, a menu's choice):
-static int ui_press_release(struct ui_press address_to press, b32 cancelled, int at)
-{
-        int clicked = ui_press_end(press, cancelled);
-        return clicked >= 0 && clicked == at ? clicked : -1;
-}
 
-static b32 ui_pressed(const struct ui_press address_to press, int target)
-{
-        return press->down && !press->dragged && target >= 0 && press->target == target;
-}
 
 // The taskbar globe's press (C8): the kit's one press. A press that goes past the kit slop away from the band is a drag (the scenes
 // drag); a press released without a drag is a tap (the launcher); one that goes past the slop back toward the band is an ordinary press,
@@ -8892,89 +6211,20 @@ static inline b64 ui_q(b64 whole)
 }
 
 // A span of nanoseconds as milliseconds in Q30; past a minute it is a minute.
-static inline b64 ui_ms(b64 ns)
-{
-        ns = ns < 0 ? 0 : ns > 60000 * UI_MS ? 60000 * UI_MS : ns;
-        return (ns << 24) / 15625; // 2^30 / 10^6 is 2^24 / 15625
-}
 
 // e to the -x, x 0 or more: x taken down by ln 2 till under it, the rest's series, and the halvings.
-static b64 ui_exp_neg(b64 x)
-{
-        b64 n, r, sum = UI_ONE;
-        if (x <= 0)
-                return UI_ONE;
-        if (x >= 22 * UI_ONE)
-                return 0; // under half the last place
-        n = (b64)(((b128)x * UI_INV_LN2) >> (2 * UI_Q));
-        r = x - n * UI_LN2;
-        while (r >= UI_LN2)
-                r -= UI_LN2, n++;
-        while (r < 0)
-                r += UI_LN2, n--;
-        for (int k = 14; k >= 1; k--)
-                sum = UI_ONE - ui_qmul(r, sum) / k;
-        return n ? (sum + (1ll << (n - 1))) >> n : sum;
-}
+// ui_exp_neg is implemented in ui.asm.c
 
 // The sine and cosine of x radians, x 0 or more: x less the nearest quarter turn, and the two series.
-static void ui_sincos(b64 x, b64 address_to sine, b64 address_to cosine)
-{
-        b64 k = (b64)(((b128)x * UI_TWO_OVER_PI + ((b128)1 << (2 * UI_Q - 1))) >> (2 * UI_Q));
-        b64 r = (b64)((((b128)x << UI_Q) - (b128)k * UI_PI_2_Q60 + ((b128)1 << (UI_Q - 1))) >> UI_Q);
-        b64 r2 = ui_qmul(r, r), s = UI_ONE, c = UI_ONE;
-        for (int n = 16; n >= 2; n -= 2)
-        {
-                s = UI_ONE - ui_qmul(r2, s) / ((n + 1) * n);
-                c = UI_ONE - ui_qmul(r2, c) / (n * (n - 1));
-        }
-        s = ui_qmul(r, s);
-        switch (k & 3)
-        {
-        case 0: *sine = s, *cosine = c; break;
-        case 1: *sine = c, *cosine = -s; break;
-        case 2: *sine = -s, *cosine = -c; break;
-        default: *sine = -c, *cosine = s; break;
-        }
-}
 
 // The whole square root of n.
-static p64 ui_isqrt(p64 n)
-{
-        return (p64)ui_touch_isqrt(n);
-}
+// ui_isqrt: implemented in ui.asm.c
 
 // The square root of a Q30 value 0 or more, Q30: of x shifted by as much of 30 as it holds, and the rest after.
-static inline b64 ui_qsqrt(b64 x)
-{
-        int shift = UI_Q;
-        if (x <= 0)
-                return 0;
-        while (shift > 0 && (p64)x >> (63 - shift))
-                shift -= 2;
-        return (b64)(ui_isqrt((p64)x << shift) << ((UI_Q - shift) / 2));
-}
 
 static const struct ui_bezier ui_ease_ripple = UI_BEZIER(UI_Q2(40), 0, UI_Q2(20), UI_ONE);   // ui.js i()
 
 // ui.js's i(): the ripple's cubic-bezier(.4,0,.2,1) by five of Newton's steps from t = x, no bracket.
-static b64 ui_ripple_ease(b64 x)
-{
-        const struct ui_bezier address_to e = &ui_ease_ripple;
-        b64 t = x;
-        if (x <= 0)
-                return 0;
-        if (x >= UI_ONE)
-                return UI_ONE;
-        for (int step = 0; step < 5; step++)
-        {
-                b64 off = ui_bezier_x(e, t) - x, slope = ui_bezier_dx(e, t);
-                if (slope > -11 && slope < 11) // 1e-8
-                        break;
-                t -= ui_qdiv(off, slope);
-        }
-        return ui_bezier_y(e, t);
-}
 
 // ui.js's C(): how far a pull of k units squashes, 0.064 of it and 0.064 more that comes on fast.
 static b64 ui_squash_curve(b64 k)
@@ -9018,21 +6268,7 @@ struct ui_spring
         b64 pace;     // how much faster than ui.js's clock it runs (Q30; 0 is 1): the same curve in less time, its carried speed with it
 };
 
-static fn ui_spring_go(struct ui_spring address_to s, b64 scale, b64 nudge)
-{
-        s->amplitude[0] = s->value[0] = scale;
-        s->amplitude[1] = s->value[1] = nudge;
-        s->speed[0] = s->speed[1] = 0;
-        s->pace = 0; // ui.js's clock; a caller that wants another sets it after this call (the scroll's back spring does)
-        s->start = 0;
-        s->live = 1; // the first frame says whether any of it is past rest
-}
 
-static fn ui_spring_stop(struct ui_spring address_to s)
-{
-        s->live = 0;
-        s->value[0] = s->value[1] = 0;
-}
 
 static b32 ui_spring_at(struct ui_spring address_to s)
 {
@@ -9068,43 +6304,21 @@ struct ui_stretch
         b64 most; // the peak scale, Q30
 };
 
-static fn ui_stretch_go(struct ui_stretch address_to s, b64 at, b64 most)
-{
-        s->at = at ? at : 1;
-        s->most = most;
-}
+// ui_stretch_go: implemented in ui.asm.c
 
 static b64 ui_stretch_at(struct ui_stretch address_to s, b32 address_to live)
 {
         b64 now = (b64)ui_kit_time();
-        b64 e, p, u;
+        b32 on = 0;
+        b64 out;
         if (!s->at)
                 return UI_ONE;
-        if (now < s->at)
-        {
+        out = ui_stretch_curve(now < s->at ? -1 : ui_paced_elapsed(now - s->at), s->most, &on);
+        if (on)
                 *live = 1;
-                return UI_ONE;
-        }
-        e = ui_ms(ui_paced_elapsed(now - s->at));
-        if (e < ui_q(80))
-        {
-                u = UI_ONE - e / 80;
-                p = UI_ONE - ui_qmul(u, u);
-        }
-        else if (e < ui_q(95))
-                p = UI_ONE;
-        else if (e < ui_q(305))
-        {
-                u = UI_ONE - (e - ui_q(95)) / 210;
-                p = ui_qmul(u, u);
-        }
         else
-        {
                 s->at = 0;
-                return UI_ONE;
-        }
-        *live = 1;
-        return UI_ONE + ui_qmul(s->most - UI_ONE, p);
+        return out;
 }
 
 // A CSS transition of one value.
@@ -9124,52 +6338,12 @@ struct ui_tween
 };
 
 // A colour 0xaarrggbb as a tween's value: alpha and each channel premultiplied by it, 8.8 each, a 16-bit lane apiece.
-static b64 ui_tween_colour(unsigned int argb)
-{
-        p64 a = argb >> 24, out = a << 56;
-        for (int shift = 0; shift < 24; shift += 8)
-                out |= (((p64)(argb >> shift & 255) * a * 256 + 127) / 255) << (shift * 2);
-        return (b64)out;
-}
 
 // And back: 0xaarrggbb, the alpha divided out again, rounded.
-static unsigned int ui_tween_argb(b64 value)
-{
-        p64 v = (p64)value, a = v >> 48 & 0xffff, alpha = (a + 128) >> 8;
-        unsigned int out;
-        if (!a)
-                return 0;
-        out = (unsigned int)(alpha > 255 ? 255 : alpha) << 24;
-        for (int shift = 0; shift < 24; shift += 8)
-        {
-                p64 c = ((v >> (shift * 2) & 0xffff) * 255 + a / 2) / a;
-                out |= (unsigned int)(c > 255 ? 255 : c) << shift;
-        }
-        return out;
-}
 
-static b64 ui_tween_mix(b32 kind, b64 from, b64 to, b64 eased)
-{
-        p64 out = 0;
-        if (kind == UI_TWEEN_NUMBER)
-                return from + ui_qmul(to - from, eased);
-        for (int shift = 0; shift < 64; shift += 16)
-        {
-                b64 a = (b64)((p64)from >> shift & 0xffff), b = (b64)((p64)to >> shift & 0xffff);
-                out |= (p64)(a + ui_qmul(b - a, eased)) << shift;
-        }
-        return (b64)out;
-}
+// ui_tween_mix is implemented in ui.asm.c
 
 // Start where it is: a value with no transition running.
-static fn ui_tween_put(struct ui_tween address_to t, b64 value, b32 kind)
-{
-        memory_zero(t, sizeof(*t));
-        t->from = t->to = t->adjusted = t->want = value;
-        t->kind = kind;
-        t->factor = UI_ONE;
-        t->placed = 1;
-}
 
 // The value wanted from now on, over duration ns on ease (0: at once); its caller paces the duration (ui_paced).
 static fn ui_tween_set(struct ui_tween address_to t, b64 value, b64 duration, const struct ui_bezier address_to ease)
@@ -9238,10 +6412,6 @@ static b64 ui_tween_at(struct ui_tween address_to t, b32 address_to live)
 }
 
 // A tween that is done or never ran: its end, at once.
-static inline b32 ui_tween_still(const struct ui_tween address_to t)
-{
-        return !t->start && !t->pending;
-}
 
 // A CSS animation over stops (offset and value, Q30), its timing function within each interval as CSS applies it...
 struct ui_stop
@@ -9249,23 +6419,7 @@ struct ui_stop
         b64 at, value;
 };
 
-static b64 ui_keyframes_at(const struct ui_stop address_to stops, int count, const struct ui_bezier address_to ease, b64 start,
-                           b64 duration, b64 now, b32 address_to live)
-{
-        b64 p = ui_progress(now - start, duration);
-        if (!start)
-                return stops[count - 1].value;
-        if (p < UI_ONE)
-                *live = 1;
-        for (int at = 1; at < count; at++)
-                if (p <= stops[at].at)
-                {
-                        b64 within = ui_qdiv(p - stops[at - 1].at, stops[at].at - stops[at - 1].at);
-                        return stops[at - 1].value + ui_qmul(stops[at].value - stops[at - 1].value,
-                                                             ease ? ui_bezier_at(ease, within) : within);
-                }
-        return stops[count - 1].value;
-}
+// ui_keyframes_at: implemented in ui.asm.c
 
 // NB()'s ripple, for a press at x, y (Q30 logical pixels) in a box of w by h whose clip reaches margin past it on...
 #define UI_RIPPLE_OVER 2 // logical pixels past the corner: its pixel is wholly inside the circle, not on its edge
@@ -9280,29 +6434,6 @@ struct ui_ripple
         b32 rides;                // a tab's ripple from a press on the tab the indicator was on: it moves with the indicator
 };
 
-static fn ui_ripple_go(struct ui_ripple address_to r, b64 x, b64 y, b64 w, b64 h, b64 margin)
-{
-        b64 f = margin + w / 2, v = margin + h / 2, across = w + 2 * margin, down = h + 2 * margin;
-        b64 rx = f > across - f ? f : across - f, ry = v > down - v ? v : down - v;
-        b64 px = x + margin, py = y + margin; // the press in the clip, held inside it
-        px = px < 0 ? 0 : px > across ? across : px;
-        py = py < 0 ? 0 : py > down ? down : py;
-        r->x = x, r->y = y, r->w = w, r->h = h, r->margin = margin;
-        r->mid = ui_qsqrt(ui_qmul(rx, rx) + ui_qmul(ry, ry));
-        {
-                b64 fx = px > across - px ? px : across - px, fy = py > down - py ? py : down - py;
-                r->reach = ui_qsqrt(ui_qmul(fx, fx) + ui_qmul(fy, fy)) + ui_q(UI_RIPPLE_OVER);
-        }
-        // Slower than ui.js's by a touch on a small control and by more on a wide row, where the same 225 ms flew past:
-        {
-                b64 over = r->mid - ui_q(80), span = ui_q(220);
-                over = over < 0 ? 0 : over > span ? span : over;
-                r->pace = UI_Q2(120) + ui_qmul(UI_Q2(40), ui_qdiv(over, span));
-        }
-        r->start = r->exit = r->hold = 0;
-        r->live = 1;
-        r->rides = 0;
-}
 
 // A time of ui.js's ripple, ms, at this ripple's pace and the kit's (ui_paced): ns.
 static inline b64 ui_ripple_ns(const struct ui_ripple address_to r, b64 ms)
@@ -9786,11 +6917,6 @@ static fn ui_kit_turn(void)
 #define UI_FULL (256 * UI_SUB)    // the cover of a pixel wholly inside
 #define UI_KIT_LINE 8192          // the widest a shape is drawn, in device pixels
 
-struct ui_box
-{
-        b32 x0, y0, x1, y1; // the edges, 256ths of a device pixel
-        b32 rx, ry;         // each corner's radii
-};
 
 // A box (device 256ths) turned over the vertical middle of a container whose left and right edges (256ths) add to sum, when the window reads from the right.
 static inline void ui_flip(struct ui_box address_to box, b32 sum)
@@ -9834,10 +6960,7 @@ static struct ui_box ui_box_transform(struct ui_box box, b64 sx, b64 sy, b32 ox,
         return out;
 }
 
-#ifndef CANVAS_UI_BOX_AA_ASM_NO_IMPL
-#define CANVAS_UI_BOX_AA_ASM_IMPLEMENTATION
-#endif
-#include "ui_box_aa.asm.c"
+// ui_box_aa kernels live in ui.asm.c (included at top of ui.c)
 
 _Static_assert(sizeof(struct ui_box) == sizeof(struct ui_aa_box) &&
                offset_of(struct ui_box, x0) == offset_of(struct ui_aa_box, x0) &&
@@ -9849,16 +6972,8 @@ _Static_assert(sizeof(struct ui_box) == sizeof(struct ui_aa_box) &&
                "ui_box ABI parity with ui_box_aa.asm.c");
 
 // A box's radii as CSS draws them:
-static fn ui_box_radii(const struct ui_box address_to box, b32 address_to rx, b32 address_to ry)
-{
-        ui_box_aa_radii((const struct ui_aa_box address_to)box, rx, ry);
-}
+// ui_box_radii: implemented in ui.asm.c
 
-static inline b32 ui_box_straight(const struct ui_box address_to box, b32 ry, b32 y)
-{
-        b32 top = y * 256, bottom = top + 256;
-        return top >= box->y0 + ry && bottom <= box->y1 - ry && top >= box->y0 && bottom <= box->y1;
-}
 
 // A corner's half-width at a line, as the unit circle's:
 static p64 ui_arc(p64 u)
@@ -9867,28 +6982,7 @@ static p64 ui_arc(p64 u)
 }
 
 // One line's span of a box, at y (256ths): false when the line misses it.
-static b32 ui_box_span(const struct ui_box address_to box, b32 y, b32 address_to left, b32 address_to right)
-{
-        b32 dy = 0, rx = box->rx, ry = box->ry;
-        if (y < box->y0 || y >= box->y1 || box->x1 <= box->x0)
-                return 0;
-        ui_box_radii(box, &rx, &ry);
-        if (y < box->y0 + ry)
-                dy = box->y0 + ry - y;
-        else if (y >= box->y1 - ry)
-                dy = y - (box->y1 - ry) + 1;
-        if (dy > 0 && ry > 0 && rx > 0)
-        {
-                p64 u = ((p64)dy << 16) / (p64)ry;
-                b32 dx = u >= 65536 ? 0 : (b32)(((p64)rx * ui_arc(u)) >> 16);
-                *left = box->x0 + rx - dx;
-                *right = box->x1 - rx + dx;
-                return *right > *left;
-        }
-        *left = box->x0;
-        *right = box->x1;
-        return 1;
-}
+// ui_box_span: implemented in ui.asm.c
 
 // A box over one row of pixels as its lines' spans, the cover a line would make worked out pixel by pixel only at...
 struct ui_spans
@@ -9910,18 +7004,10 @@ _Static_assert(sizeof(struct ui_spans) == sizeof(struct ui_aa_spans) &&
                offset_of(struct ui_spans, right)  == offset_of(struct ui_aa_spans, right),
                "ui_spans ABI parity with ui_box_aa.asm.c");
 
-HOT static b32 ui_box_spans_radii(const struct ui_box address_to restrict box, b32 rx, b32 ry, b32 y, b32 first, b32 width, struct ui_spans address_to restrict s)
-{
-        return ui_box_aa_spans_radii((const struct ui_aa_box address_to)box, rx, ry, y, first, width, (struct ui_aa_spans address_to)s);
-}
+// ui_box_spans_radii: implemented in ui.asm.c
 
 // ui_box_spans_radii with the box's radii as drawn (ui_box_radii), for a caller that has not resolved them.
-static b32 ui_box_spans(const struct ui_box address_to box, b32 y, b32 first, b32 width, struct ui_spans address_to s)
-{
-        b32 rx = box->rx, ry = box->ry;
-        ui_box_radii(box, &rx, &ry);
-        return ui_box_spans_radii(box, rx, ry, y, first, width, s);
-}
+// ui_box_spans: implemented in ui.asm.c
 
 // The cover of pixel x of a row's spans: what each line covers of it, summed.
 HOT static inline INLINE PURE unsigned int ui_spans_cover(const struct ui_spans address_to restrict s, b32 x)
@@ -9930,19 +7016,9 @@ HOT static inline INLINE PURE unsigned int ui_spans_cover(const struct ui_spans 
 }
 
 // A straight colour (0xaarrggbb) at a cover of UI_FULL, as the premultiplied pixel ui_over takes.
-static inline unsigned int ui_premultiplied(unsigned int argb, unsigned int cover)
-{
-        unsigned int a = (argb >> 24) * cover / UI_FULL;
-        return a << 24 | window_mix(0, argb & 0xffffffu, a + (a >> 7));
-}
 
 // Whether the row y is in the straight middle of a box (its radii as drawn, ry): every line of it is the one span.
-static inline b32 ui_box_ry(const struct ui_box address_to box)
-{
-        b32 rx = box->rx, ry = box->ry;
-        ui_box_radii(box, &rx, &ry);
-        return ry;
-}
+// ui_box_ry: implemented in ui.asm.c
 
 // A span of a straight row, left to right (256ths, from pixel first), clamped to width pixels, as the line its cover...
 static inline b32 ui_span_ends(b32 first, b32 width, b32 left, b32 right, b32 address_to p0, b32 address_to p1, unsigned int address_to c0,
@@ -9985,12 +7061,6 @@ static fn ui_kit_run(unsigned int address_to row, b32 count, unsigned int tone)
 }
 
 // The tone of a colour at a cover, as ui_kit_put lays it:
-static inline unsigned int ui_kit_cover(unsigned int argb, unsigned int cover)
-{
-        if (cover >= UI_FULL && argb >> 24 == 255)
-                return argb | 0xff000000u;
-        return ui_premultiplied(argb, cover > UI_FULL ? UI_FULL : cover);
-}
 
 // A box, or a ring of it (the box less the box inset by thickness), cut to clip when there is one and to the rows...
 static void ui_scene_box(struct ui address_to ui, const struct ui_box address_to box, unsigned int argb, b32 ring, b32 thickness, const struct ui_box address_to clip)
@@ -10147,19 +7217,6 @@ static b32 ui_scene_end(struct ui address_to ui, struct ui_draw_list address_to 
 }
 
 // The columns a painter covers:
-static b32 ui_kit_columns(const struct ui address_to ui, const struct ui_box address_to box, const struct ui_box address_to clip, b32 address_to first,
-                       b32 address_to last)
-{
-        *first = box->x0 >> 8, *last = (box->x1 + 255) >> 8;
-        *first = *first < 0 ? 0 : *first;
-        *last = *last > ui->width ? ui->width : *last;
-        if (clip)
-        {
-                *first = *first < clip->x0 >> 8 ? clip->x0 >> 8 : *first;
-                *last = *last > (clip->x1 + 255) >> 8 ? (clip->x1 + 255) >> 8 : *last;
-        }
-        return *last > *first;
-}
 
 static fn ui_kit_straight_span(unsigned int address_to row, b32 first, b32 width, b32 left, b32 right, unsigned int argb, unsigned int whole)
 {
@@ -10280,18 +7337,6 @@ static fn ui_kit_fill(struct ui address_to ui, const struct ui_box address_to bo
 }
 
 // Convert a premultiplied tone (ui_tone) to straight ARGB for ui_kit_fill.
-static unsigned int ui_unpremultiply(unsigned int tone)
-{
-        unsigned int a = tone >> 24, out = a << 24;
-        if (a == 0 || a == 255)
-                return tone;
-        for (unsigned int shift = 0; shift < 24; shift += 8)
-        {
-                unsigned int c = ((tone >> shift & 255) * 255 + a / 2) / a;
-                out |= (c > 255 ? 255 : c) << shift;
-        }
-        return out;
-}
 
 // A rounded rectangle, filled (premultiplied tone, device pixels), forwarded to the box layer (single GPU box op).
 static fn ui_round(struct ui address_to ui, int x, int y, int width, int height, int radius, unsigned int tone)
@@ -10469,11 +7514,6 @@ static int ui_kit_text_between(struct ui address_to ui, int x, int baseline, str
 }
 
 // Whether any of the rows top to bottom (device pixels) may be written: in the picture, the region and a repaint's band.
-static b32 ui_rows_seen(const struct ui address_to ui, int top, int bottom)
-{
-        return bottom > ui->top && top < ui->bottom && top < ui->height &&
-               (ui->band_bottom <= ui->band_top || (bottom > ui->band_top && top < ui->band_bottom));
-}
 
 // The same, its width not asked:
 // The same, cut between low and high (device pixels): a control's text is cut at its own box, not at the window's edges.
@@ -10767,6 +7807,9 @@ struct ui_control
                                         b32 closable, addable, add_clicked;
                                         int close_item, close_hover, tab_right_click;
                                         unsigned char hit_kind;
+                                        // Tab drag reorder & tear-off (default enabled; set UI_TAB_NO_REORDER / UI_TAB_NO_TEAR_OFF to disable).
+                                        unsigned char tab_flags;
+                                        signed char drag_from, drag_to, torn_item;
                                 };
                                 struct // UI_RADIOS
                                 {
@@ -10793,10 +7836,7 @@ static fn ui_control_row(const struct ui_control address_to c, int address_to x,
 }
 
 // The pieces a control needs in device pixels.
-static inline b32 ui_dev(const struct ui address_to ui, int logical) { return logical * ui->scale / 100; }
-static inline b32 ui_q8(const struct ui address_to ui, int logical) { return logical * ui->scale / 100 * 256; }
 // A stroke of one logical pixel in Q8, never less than a device pixel: at 75 percent it is 0.75 of one, which the whole-pixel rule takes to 0.
-static inline b32 ui_stroke(const struct ui address_to ui) { return ui_q8(ui, 1) > 256 ? ui_q8(ui, 1) : 256; }
 
 // The focus ring: the one outline the kit draws whatever UI_KIT_OUTLINES says, and only where nothing else says...
 #define UI_FOCUS_WIDTH 2
@@ -10840,7 +7880,6 @@ static struct ui_box ui_kit_focus_outset(const struct ui address_to ui, struct u
 }
 
 // A determinate progress's fill as a whole: at most the track's end, UI_ONE (a value past its whole fills the track, no more).
-static inline b64 ui_progress_whole(b64 value) { return value > UI_ONE ? UI_ONE : value; }
 
 // Per-item ink, scale, and domino-stretch animations live in a small ID-keyed pool instead of bloating every ui_control.
 #define UI_ITEMS_POOL 16
@@ -11194,42 +8233,13 @@ static unsigned int ui_glass_button(struct ui address_to ui, const struct ui_box
 
 /* ---- the moon's inks: what its pixels are laid over the picture with (ui_moon, below) ---- */
 // A colour as its premultiplied channels, 0 to 255 each: alpha first.
-struct ui_moon_ink
-{
-        int a, r, g, b;
-};
 
-static inline INLINE CONST struct ui_moon_ink ui_moon_ink_of(unsigned int argb)
-{
-        int a = (int)(argb >> 24);
-        return (struct ui_moon_ink){a, (int)(argb >> 16 & 255) * a / 255, (int)(argb >> 8 & 255) * a / 255, (int)(argb & 255) * a / 255};
-}
 
 // one moved share (0 to 65536) of the way to two.
-static inline INLINE CONST struct ui_moon_ink ui_moon_toward(struct ui_moon_ink one, struct ui_moon_ink two, int share)
-{
-        return (struct ui_moon_ink){one.a + (int)(((long)(two.a - one.a) * share) >> 16), one.r + (int)(((long)(two.r - one.r) * share) >> 16),
-                                    one.g + (int)(((long)(two.g - one.g) * share) >> 16), one.b + (int)(((long)(two.b - one.b) * share) >> 16)};
-}
 
 // A premultiplied ink laid over a pixel at cover (0 to 65536).
-static inline INLINE CONST unsigned int ui_moon_over(unsigned int pixel, struct ui_moon_ink ink, int cover)
-{
-        int a = (int)(((long)ink.a * cover) >> 16), keep = 255 - a;
-        int tr = (int)(pixel >> 16 & 255) * keep + 1, tg = (int)(pixel >> 8 & 255) * keep + 1, tb = (int)(pixel & 255) * keep + 1;
-        int r = (int)(((long)ink.r * cover) >> 16) + ((tr + (tr >> 8)) >> 8);
-        int g = (int)(((long)ink.g * cover) >> 16) + ((tg + (tg >> 8)) >> 8);
-        int b = (int)(((long)ink.b * cover) >> 16) + ((tb + (tb >> 8)) >> 8);
-        r = r > 255 ? 255 : r, g = g > 255 ? 255 : g, b = b > 255 ? 255 : b;
-        return (pixel & 0xff000000u) | (unsigned int)(r << 16 | g << 8 | b);
-}
 
 // A share of 65536 from a signed distance in 65536ths of a pixel: none a half pixel out, all a half pixel in.
-static inline INLINE CONST int ui_moon_cover(long inside)
-{
-        inside += 32768;
-        return inside <= 0 ? 0 : inside >= 65536 ? 65536 : (int)inside;
-}
 
 #define UI_SWITCH_W 52 // a switch's pill across, logical pixels: what a row of a list keeps for it at its end
 
@@ -11351,10 +8361,6 @@ static fn ui_domino_cascade(struct ui_control address_to c, int item, const b64 
         c->at = item;
 }
 
-static b32 ui_radio_row_y(const struct ui_control address_to c, int item)
-{
-        return c->y + item * UI_RADIO_PITCH;
-}
 
 static fn ui_radios_draw(struct ui address_to ui, struct ui_control address_to c)
 {
@@ -11468,27 +8474,13 @@ static b64 ui_slider_ratio(const struct ui_control address_to c, b64 value)
 // A value as the range input keeps it: snapped to its step from its low end, inside its ends.
 static b64 ui_slider_snap(const struct ui_control address_to c, b64 value)
 {
-        b64 step = c->step > 0 ? c->step : UI_ONE, n = ui_qdiv(value - c->low, step);
-        b64 last = c->high > c->low ? ui_qdiv(c->high - c->low, step) >> UI_Q : 0; // the last step the range holds
-        // The nearest step, and past the range's end the last step under it, never the end itself when no step is there.
-        n = (n + UI_HALF) >> UI_Q;
-        n = n < 0 ? 0 : n > last ? last : n;
-        value = c->low + ui_qmul(n << UI_Q, step);
-        return value < c->low ? c->low : value > c->high ? c->high : value;
+        return ui_range_snap(c->low, c->high, c->step, value);
 }
 
 // The thumb's size in logical pixels now: its state's (a line slider's is 20 always).
-static int ui_slider_thumb(const struct ui_control address_to c)
-{
-        return c->variant & UI_SLIDER_LINE ? 20 : c->down ? 12 : c->hover ? 20 : 16;
-}
 
 // A slider stood on its end (UI_SLIDER_VERTICAL, the mixer's strips) is the same slider turned:
 // The length of a slider's track, device pixels: its height stood on its end, else its width.
-static int ui_slider_span(const struct ui address_to ui, const struct ui_control address_to c)
-{
-        return ui_dev(ui, c->variant & UI_SLIDER_VERTICAL ? c->h : c->w);
-}
 
 // How far a device point is along a slider from its low end (the left, or the bottom of a stood one), device pixels.
 static int ui_slider_along(const struct ui address_to ui, const struct ui_control address_to c, int x, int y)
@@ -11499,10 +8491,6 @@ static int ui_slider_along(const struct ui address_to ui, const struct ui_contro
 }
 
 // A coordinate along the track, zero being the low end and p (256ths) the distance from it: an x across a flat slider, a y up a stood one.
-static b32 ui_slider_point(b32 vertical, b32 zero, b32 p)
-{
-        return vertical ? zero - p : zero + p;
-}
 
 // A box from the along coordinates a0 to a1 and the across ones b0 to b1 (either order), its corner radii ra along the track and rb across it.
 static struct ui_box ui_slider_box(b32 vertical, b32 a0, b32 a1, b32 b0, b32 b1, b32 ra, b32 rb)
@@ -11531,13 +8519,6 @@ static fn ui_slider_fill(struct ui address_to ui, const struct ui_control addres
 }
 
 // A box's across edges taken from a bar's, so a ghost runs along the bar it is in.
-static void ui_slider_bar_across(b32 vertical, struct ui_box address_to box, const struct ui_box address_to bar)
-{
-        if (vertical)
-                box->x0 = bar->x0, box->x1 = bar->x1;
-        else
-                box->y0 = bar->y0, box->y1 = bar->y1;
-}
 
 // The value a device point lands on along a slider, lx from its low end (ui_slider_along):
 static b64 ui_slider_of(const struct ui address_to ui, const struct ui_control address_to c, int lx)
@@ -11549,17 +8530,6 @@ static b64 ui_slider_of(const struct ui address_to ui, const struct ui_control a
 }
 
 // A slider's value said as a whole number into out (a sign, then the digits): its length.
-static positive ui_slider_say(b64 value, char address_to out)
-{
-        b64 whole = (value + UI_HALF) >> UI_Q;
-        positive length = 0;
-        // A negative value is its sign and then its digits (the digits are unsigned, so the sign is put here).
-        if (whole < 0)
-                out[length++] = '-', whole = -whole;
-        length += positive_into_string((p8 address_to)out + length, (positive)whole);
-        out[length] = 0;
-        return length;
-}
 
 static fn ui_slider_draw(struct ui address_to ui, struct ui_control address_to c)
 {
@@ -11717,9 +8687,7 @@ static fn ui_kit_dot(struct ui address_to ui, int x, int y, unsigned int argb);
 
 // A segmented strip's tabs, whichever of the two segmented variants it is (the compact one is the same strip, smaller).
 #define UI_TAB_COMPACT_PAD 16 // logical px across a compact tab's label: 8 a side
-static inline b32 ui_tabs_segmented(const struct ui_control address_to c) { return c->variant == UI_TABS_SEGMENTED || c->variant == UI_TABS_COMPACT; }
 // The label size a tab's text is measured and drawn in: the compact variant is always medium; the default is the large one, measured.
-static inline int ui_tab_label(const struct ui_control address_to c) { return c->variant == UI_TABS_COMPACT ? UI_LABEL_MEDIUM : UI_LABEL_LARGE; }
 
 static int ui_tab_natural_width(struct ui address_to ui, const struct ui_control address_to c, int item)
 {
@@ -11795,11 +8763,6 @@ static int ui_tabs_add_left(struct ui address_to ui, const struct ui_control add
 #define UI_TAB_HIT_CLOSE 2
 #define UI_TAB_HIT_ADD 3
 
-struct ui_tab_hit
-{
-        int kind; // UI_TAB_HIT_*
-        int item; // tab index for ITEM/CLOSE, -1 otherwise
-};
 
 static fn ui_vtabs_row(const struct ui_control address_to c, int address_to x, int address_to w)
 {
@@ -12503,10 +9466,6 @@ static fn ui_list_row_press(const struct ui address_to ui, struct ui_control add
 #define UI_SWATCH 20
 #define UI_SWATCH_GAP 8
 
-static int ui_swatches_left(const struct ui address_to ui, const struct ui_control address_to c)
-{
-        return ui_dev(ui, c->x + c->w) - c->count * ui_dev(ui, UI_SWATCH + UI_SWATCH_GAP) + ui_dev(ui, UI_SWATCH_GAP);
-}
 
 // The swatch under a device point, or -1: each owns its colour and half the gap either side.
 static int ui_swatch_at(const struct ui address_to ui, const struct ui_control address_to c, int x, int y)
@@ -12559,14 +9518,6 @@ static fn ui_rule_draw(struct ui address_to ui, struct ui_control address_to c)
 }
 
 // Control hit/press/drag/release/place vtable handlers unified in ui_control_table[24].
-static int ui_radios_hit(struct ui address_to ui, const struct ui_control address_to c, int x, int y)
-{
-        int lx = x * 100 / ui->scale, ly = y * 100 / ui->scale;
-        for (int k = 0; k < c->count; k++)
-                if (lx >= c->x && lx < c->x + c->w && ly >= ui_radio_row_y(c, k) && ly < ui_radio_row_y(c, k) + c->h)
-                        return k;
-        return -1;
-}
 
 static int ui_tabs_hit(struct ui address_to ui, const struct ui_control address_to c, int x, int y)
 {
@@ -12588,7 +9539,6 @@ static int ui_swatches_hit(struct ui address_to ui, const struct ui_control addr
 
 static int ui_control_hit(struct ui address_to ui, const struct ui_control address_to c, int x, int y);
 static b64 ui_slider_at(struct ui address_to ui, const struct ui_control address_to c, int x, int y);
-static inline int ui_tab_close_hover(struct ui_tab_hit th);
 
 static struct ui_control address_to ui_button_press(struct ui address_to ui, struct ui_control address_to c, int x, int y, int hit, int hit_kind)
 {
@@ -12600,6 +9550,7 @@ static struct ui_control address_to ui_button_press(struct ui address_to ui, str
 static struct ui_control address_to ui_tabs_press(struct ui address_to ui, struct ui_control address_to c, int x, int y, int hit, int hit_kind)
 {
         c->hit_kind = (unsigned char)hit_kind;
+        c->drag_from = c->drag_to = c->torn_item = -1;
         if (hit_kind == UI_TAB_HIT_ITEM)
         {
                 int rx, rw, h = c->variant ? 32 : 40;
@@ -12704,13 +9655,65 @@ static struct ui_control address_to ui_button_release(struct ui address_to ui, s
         return !c->moved && ui_control_hit(ui, c, x, y) >= 0 ? c : null;
 }
 
+#define UI_TAB_NO_REORDER 1u
+#define UI_TAB_NO_TEAR_OFF 2u
+#define UI_TAB_NO_DOCK 4u
+
+static struct ui_control address_to ui_tabs_drag(struct ui address_to ui, struct ui_control address_to c, int x, int y, int dx, int dy, b64 ldx, b64 ldy)
+{
+        (void)dx, (void)dy, (void)ldx, (void)ldy;
+        if (c->hit_kind != UI_TAB_HIT_ITEM || c->variant == UI_TABS_VERTICAL)
+                return null;
+        if ((c->tab_flags & (UI_TAB_NO_REORDER | UI_TAB_NO_TEAR_OFF)) == (UI_TAB_NO_REORDER | UI_TAB_NO_TEAR_OFF))
+                return null;
+        if (!c->moved && !ui_press_past(ui, c->press_x, c->press_y, x, y))
+                return null;
+        c->moved = 1, c->drag_from = (signed char)c->item;
+        if (!(c->tab_flags & UI_TAB_NO_TEAR_OFF) && (x < 0 || y < 0 || x >= ui->width || y >= ui->height))
+        {
+                c->torn_item = (signed char)c->item, c->drag_to = -1;
+                return null;
+        }
+        c->torn_item = -1;
+        if (!(c->tab_flags & UI_TAB_NO_REORDER) && c->count > 1)
+        {
+                int lx = x * 100 / (ui->scale > 0 ? ui->scale : 100);
+                int to = 0;
+                for (int k = 0; k < c->count; k++)
+                {
+                        int left = ui_tab_left(ui, c, k), mid = left + ui_tab_width(ui, c, k) / 2;
+                        if (lx >= mid)
+                                to = k;
+                }
+                c->drag_to = (signed char)to;
+        }
+        return null;
+}
+
 static struct ui_control address_to ui_tabs_release(struct ui address_to ui, struct ui_control address_to c, int x, int y)
 {
         struct ui_tab_hit th = ui_tab_hit_at(ui, c, x, y);
         struct ui_control address_to changed = null;
         ui_squish_release(&c->squish);
         c->close_item = -1, c->add_clicked = false, c->tab_right_click = -1;
-        if (!c->moved && th.kind == (int)c->hit_kind && th.item == c->item)
+        if (c->moved && c->drag_from >= 0)
+        {
+                if (c->torn_item >= 0)
+                        changed = c;
+                else if (c->drag_to >= 0 && c->drag_to != c->drag_from && c->drag_from < c->count && c->drag_to < c->count)
+                {
+                        const char address_to moved_lbl = c->items[c->drag_from];
+                        int from = c->drag_from, to = c->drag_to;
+                        if (from < to)
+                                for (int k = from; k < to; k++) c->items[k] = c->items[k + 1];
+                        else
+                                for (int k = from; k > to; k--) c->items[k] = c->items[k - 1];
+                        c->items[to] = moved_lbl;
+                        ui_tabs_choose(ui, c, to);
+                        changed = c;
+                }
+        }
+        else if (!c->moved && th.kind == (int)c->hit_kind && th.item == c->item)
         {
                 if (th.kind == UI_TAB_HIT_ADD)
                         c->add_clicked = true, changed = c;
@@ -12804,7 +9807,7 @@ static const struct ui_control_desc ui_control_table[24] = {
     [UI_CHECKBOX]  = {ui_toggle_draw,   null,            ui_toggle_press, ui_toggle_drag, ui_toggle_release, UI_CF_LIVE | UI_CF_H_AXIS | UI_CF_TOGGLE},
     [UI_RADIOS]    = {ui_radios_draw,   ui_radios_hit,   ui_radios_press, ui_toggle_drag, ui_toggle_release, UI_CF_LIVE | UI_CF_H_AXIS | UI_CF_TOGGLE},
     [UI_SLIDER]    = {ui_slider_draw,   null,            ui_slider_press, ui_slider_drag, ui_slider_release, UI_CF_LIVE | UI_CF_H_AXIS},
-    [UI_TABS]      = {ui_tabs_draw,     ui_tabs_hit,     ui_tabs_press,   null,           ui_tabs_release,   UI_CF_LIVE | UI_CF_OWN_HOVER},
+    [UI_TABS]      = {ui_tabs_draw,     ui_tabs_hit,     ui_tabs_press,   ui_tabs_drag,   ui_tabs_release,   UI_CF_LIVE | UI_CF_OWN_HOVER},
     [UI_INPUT]     = {ui_input_draw,    ui_input_hit,    ui_input_press,  null,           null,              UI_CF_LIVE | UI_CF_TEXT},
     [UI_PROGRESS]  = {ui_progress_draw, null,            null,            null,           null,              0},
     [UI_BADGE]     = {ui_badge_draw,    null,            null,            null,           null,              0},
@@ -12827,10 +9830,6 @@ static inline const struct ui_control_desc address_to ui_control_desc_of(const s
         return c->kind < 24 ? &ui_control_table[c->kind] : null;
 }
 
-static inline unsigned int ui_control_flags(const struct ui_control address_to c)
-{
-        return c->kind < 24 ? ui_control_table[c->kind].flags : 0;
-}
 
 static fn ui_control_draw_one(struct ui address_to ui, struct ui_control address_to c)
 {
@@ -12851,10 +9850,6 @@ static int ui_control_hit(struct ui address_to ui, const struct ui_control addre
         return ui_hit(ui, ui_kit_touch, x, y, ui_dev(ui, c->x), ui_dev(ui, c->y), ui_dev(ui, c->w), ui_dev(ui, c->h)) ? 0 : -1;
 }
 
-static b32 ui_control_live(const struct ui_control address_to c)
-{
-        return !c->disabled && (ui_control_flags(c) & UI_CF_LIVE) != 0;
-}
 
 // The slider's value under a device point (the hand's, as the window reads it): the thumb's travel and its step are ui_slider_of's.
 static b64 ui_slider_at(struct ui address_to ui, const struct ui_control address_to c, int x, int y)
@@ -13007,10 +10002,6 @@ static struct ui_control address_to ui_kit_pointer_press(struct ui address_to ui
         return d && d->press ? d->press(ui, c, x, y, hit, hit_kind) : null;
 }
 
-static inline int ui_tab_close_hover(struct ui_tab_hit th)
-{
-        return th.kind == UI_TAB_HIT_ADD ? -2 : th.kind == UI_TAB_HIT_CLOSE ? th.item : -1;
-}
 
 static inline struct ui_tab_hit ui_control_hit_tab(struct ui address_to ui, const struct ui_control address_to c, int x, int y)
 {
@@ -13155,10 +10146,6 @@ struct ui_body
         b64 tracked;         // when the hand last moved it while BODY_TRACK, ns (ui_body_track)
 };
 
-static b64 ui_body_far(const struct ui_body address_to b)
-{
-        return b->content > b->view ? b->content - b->view : 0;
-}
 
 // The body that moved last in this window, copied each time it is moved or stepped (ui_body_note):
 static struct ui_body ui_body_last;
@@ -13168,34 +10155,17 @@ static void ui_body_note(const struct ui_body address_to b)
 }
 
 // a time in ns as Q30 seconds: a step (a millisecond) or a time constant (under a second) is far inside 64 bits
-static b64 ui_body_seconds(b64 ns)
-{
-        return ns * UI_ONE / 1000000000;
-}
 
 // e to the minus q, Q30, to the fourth power: a step is a few milliseconds over a time constant of ten
-static b64 ui_body_decay(b64 q)
-{
-        b64 q2 = ui_qmul(q, q), q3 = ui_qmul(q2, q), q4 = ui_qmul(q3, q);
-        return UI_ONE - q + q2 / 2 - q3 / 6 + q4 / 24;
-}
+// ui_body_decay is implemented in ui.asm.c
 
 // the drawn share of a distance x past an end, the rubber band: (1 - 1/(x c / d + 1)) d
 static b64 ui_body_rubber(const struct ui_body address_to b, b64 x)
 {
-        b64 r;
-        if (x <= 0)
-                return 0;
-        r = ui_qdiv(ui_qmul(x, BODY_RUBBER_C), b->view);
-        return ui_qmul(UI_ONE - ui_qdiv(UI_ONE, r + UI_ONE), b->view);
+        return ui_rubber_pull(x, b->view);
 }
 
 // a position held inside the ends, for a body with the rubber band off: a body with no far end stops at the top
-static b64 ui_body_clamp(const struct ui_body address_to b, b64 x)
-{
-        b64 far = ui_body_far(b);
-        return x < 0 ? 0 : x > far ? far : x;
-}
 
 // where the body is drawn: its position, or the rubber band past an end, or the spring's position while it springs
 static b64 ui_body_drawn(const struct ui_body address_to b)
@@ -13226,11 +10196,6 @@ static b32 ui_body_pulled(const struct ui_body address_to b)
 }
 
 // how far a position is past an end: below the top, or beyond the far end when the content has one
-static b64 ui_body_past(const struct ui_body address_to b, b64 x)
-{
-        b64 far = ui_body_far(b);
-        return x < 0 ? -x : far && x > far ? x - far : 0;
-}
 
 // whether the position is past an end, where the rubber band draws it and a spring takes it home (never, with the rubber band off)
 static b32 ui_body_outside(const struct ui_body address_to b)
@@ -13279,25 +10244,6 @@ static void ui_body_hold(struct ui_body address_to b, b64 at)
 }
 
 // A notch into an end gives the band a push:
-static void ui_body_bump(struct ui_body address_to b, b64 out, b64 at, b32 stream)
-{
-        b64 cap = b->view / BODY_BUMP_CAP, same, room, fastest = cap * 66;
-        out = out > b->view ? b->view : out < -b->view ? -b->view : out; // a notch is no more than a view past an end
-        if (stream)
-        {
-                if (!b->burst_last || at - b->burst_last > BODY_BURST_NS)
-                        b->burst_at = at;
-                b->burst_last = at;
-                if (at - b->burst_at > BODY_BURST_TAKE_NS)
-                        return;
-        }
-        else
-                b->burst_at = b->burst_last = 0;
-        same = (out < 0) == (b->bounce < 0) ? (b->bounce < 0 ? -b->bounce : b->bounce) : 0;
-        room = cap <= 0 || same >= cap ? 0 : UI_ONE - ui_qdiv(same, cap);
-        b->bounce_v += ui_qmul(ui_qmul(out, (b64)BODY_BUMP_K * UI_ONE), ui_qmul(room, room));
-        b->bounce_v = b->bounce_v > fastest ? fastest : b->bounce_v < -fastest ? -fastest : b->bounce_v; // the speed that rises to the cap (the spring's peak is a 66th of its speed)
-}
 
 // A notch's delta moves the target (the position runs to it), held inside the ends: what it carries past an end is the band's push.
 static void ui_body_push(struct ui_body address_to b, b64 delta, b64 at, b32 stream)
@@ -13354,16 +10300,6 @@ static void ui_body_stream(struct ui_body address_to b, b64 delta, b64 drive, b6
 }
 
 // A notch taken back:
-static void ui_body_retract(struct ui_body address_to b, b64 amount)
-{
-        b64 aim;
-        if (b->state != BODY_NOTCH || !amount)
-                return;
-        aim = b->target - amount;
-        if (amount > 0 ? aim < b->raw : aim > b->raw)
-                aim = b->raw;
-        b->target = aim;
-}
 
 // A key or a band brought into view (pixels):
 static b32 ui_body_reveal(struct ui_body address_to b, int top, int height, b64 at)
@@ -13382,33 +10318,11 @@ static b32 ui_body_reveal(struct ui_body address_to b, int top, int height, b64 
 }
 
 // the body's extent: a view and a content, units (Q30), with the position left where it is
-static void ui_body_fit(struct ui_body address_to b, b64 view, b64 content)
-{
-        b->view = view > 0 ? view : UI_ONE;
-        b->content = content;
-}
 
 // whether the body is held, carried, springing or following a notch: the caller steps it a frame at a time while it is
-static b32 ui_body_going(const struct ui_body address_to b);
 
 // The body's extent where content is added at the far end while it is looked at (a terminal printing):
-static void ui_body_fit_end(struct ui_body address_to b, b64 view, b64 content, b32 pinned)
-{
-        b64 was = ui_body_far(b), grown;
-        b32 there = b->state == BODY_NOTCH ? b->target >= was : b->raw >= was;
-        ui_body_fit(b, view, content);
-        grown = ui_body_far(b) - was;
-        if (was <= 0 || grown <= 0 || !there || !ui_body_going(b))
-                return;
-        b->target += grown;
-        if (pinned)
-                b->raw += grown, b->shown += grown, b->rest += grown;
-}
 
-static b32 ui_body_going(const struct ui_body address_to b)
-{
-        return b->state == BODY_TRACK || b->state == BODY_COAST || b->state == BODY_SPRING || b->state == BODY_NOTCH || b->bounce || b->bounce_v;
-}
 
 // the body is no longer held or carried: a position outside an end springs home, one inside stops where it is
 static void ui_body_settle(struct ui_body address_to b)
@@ -13432,35 +10346,12 @@ static const struct { int speed, ms; } ui_body_finger_rows[] = {
     {300, 80}, {500, 116}, {1000, 193}, {2000, 322}, {3000, 433}, {4000, 536}, {6000, 722}, {8000, 892}};
 
 // the time constant (ns) of a finger's throw at speed (units a second, Q30; the sign does not matter) on a screen at the scale
-static b64 ui_body_finger_tau(b64 speed, int scale)
-{
-        const int rows = (int)(sizeof(ui_body_finger_rows) / sizeof(ui_body_finger_rows[0]));
-        b64 dp = (speed < 0 ? -speed : speed) / UI_ONE * 100 / (scale > 0 ? scale : 100);
-        int at = 1;
-        if (dp <= ui_body_finger_rows[0].speed)
-                return (b64)ui_body_finger_rows[0].ms * 1000000;
-        while (at < rows - 1 && dp > ui_body_finger_rows[at].speed)
-                at++;
-        if (dp >= ui_body_finger_rows[rows - 1].speed)
-                return (b64)ui_body_finger_rows[rows - 1].ms * 1000000;
-        return ((b64)ui_body_finger_rows[at - 1].ms + ((b64)ui_body_finger_rows[at].ms - ui_body_finger_rows[at - 1].ms) *
-                                                         (dp - ui_body_finger_rows[at - 1].speed) / (ui_body_finger_rows[at].speed - ui_body_finger_rows[at - 1].speed)) * 1000000;
-}
 
 // The throw's floor and cap, in dp a second at the scale (a dp is a logical pixel):
 #define UI_THROW_LEAST 300  // the least speed a release throws at, in dp a second (300 at 100%, as it was in px; Android's minimum is 50 dp/s, held up until a trackpad's stop-and-hold residual is judged by a pause rule: see the memory note)
 #define UI_THROW_MAX 8000   // the fastest a throw may be, in dp a second (Android's maximum fling velocity, 8000 dp/s)
 
-static long ui_throw_most(int scale)
-{
-        return UI_THROW_MAX * (long)(scale > 0 ? scale : 100) / 100;
-}
 
-static b32 ui_throws(long speed, int scale)
-{
-        long least = UI_THROW_LEAST * (long)(scale > 0 ? scale : 100) / 100;
-        return speed >= least || speed <= -least;
-}
 
 // a finger lets go at a speed (units a second, positive toward the far end) on a screen at the scale:
 static void ui_body_let_go(struct ui_body address_to b, b64 speed, b64 at, int scale, b32 finger)
@@ -13487,15 +10378,7 @@ static void ui_body_let_go(struct ui_body address_to b, b64 speed, b64 at, int s
 }
 
 // Critically damped BODY_SPRING_OMEGA step; returns true if still moving.
-static inline b32 ui_body_spring_step(b64 address_to pos, b64 address_to vel, b64 rest, b64 dt)
-{
-        b64 a = -(b64)(BODY_SPRING_OMEGA * BODY_SPRING_OMEGA) * (*pos - rest) - 2 * (b64)BODY_SPRING_OMEGA * *vel;
-        *vel += ui_qmul(a, dt);
-        *pos += ui_qmul(*vel, dt);
-        if (*pos - rest < BODY_REST && rest - *pos < BODY_REST && *vel < BODY_REST && *vel > -BODY_REST)
-                return *pos = rest, *vel = 0, false;
-        return true;
-}
+// ui_body_spring_step lives directly in ui.asm.c
 
 static b32 ui_body_step(struct ui_body address_to b, b64 at)
 {
@@ -13510,12 +10393,8 @@ static b32 ui_body_step(struct ui_body address_to b, b64 at)
                 left -= ns;
                 if (b->state == BODY_COAST)
                 {
-                        b64 tau = ui_body_outside(b) ? BODY_TAU_EDGE_NS : b->tau > 0 ? b->tau : BODY_TAU_NS;
-                        b->raw += ui_qmul(b->vel, dt);
-                        if (ui_body_pin(b))
-                                b->vel = 0;
-                        b->vel = ui_qmul(b->vel, ui_body_decay(ui_qdiv(dt, ui_body_seconds(tau))));
-                        if (b->vel < BODY_STILL && b->vel > -BODY_STILL)
+                        if (!ui_body_coast_step(&b->raw, &b->vel, ui_body_far(b), ns, b->tau,
+                                                ui_kit.scroll_off & WINDOW_SCROLL_STILL ? UI_SCROLL_STILL : 0))
                                 ui_body_settle(b);
                 }
                 else if (b->state == BODY_NOTCH)
@@ -13616,22 +10495,6 @@ struct ui_bar_rect
         p64 max_pos;
 };
 
-static b32 ui_bar_geom(int track_start, int track_len, int min_thumb, b64 content, b64 view, b64 pos,
-                       int address_to thumb_pos, int address_to thumb_len, p64 address_to max_pos)
-{
-        b64 rest = content - view;
-        int least, len;
-        if (content <= view || view <= 0 || track_len <= 0)
-                return false;
-        least = min_thumb > track_len ? track_len : min_thumb;
-        len = (int)((b64)track_len * view / content);
-        len = len < least ? least : len > track_len ? track_len : len;
-        *thumb_len = len;
-        *thumb_pos = track_start + (int)((b64)(track_len - len) * pos / rest);
-        if (max_pos)
-                *max_pos = (p64)rest;
-        return true;
-}
 
 static b32 ui_bar_place(const struct ui address_to ui, int left, int top, int right, int bottom,
                         p64 total, p64 view, p64 cur, struct ui_bar_rect address_to r)
@@ -13648,10 +10511,6 @@ static b32 ui_bar_place(const struct ui address_to ui, int left, int top, int ri
 }
 
 // The share of a position's max that a thumb's travel rel (device pixels) reaches along a track span long: 0 when there is no track.
-static b64 ui_thumb_share(int rel, int span, b64 max)
-{
-        return span > 0 ? (b64)rel * max / span : 0;
-}
 
 static b32 ui_bar_event(const struct ui address_to ui, struct ui_bar address_to b, const struct ui_bar_rect address_to r,
                         b32 valid, const struct window_event address_to event, int x, int y, p64 address_to pos)
@@ -13748,19 +10607,17 @@ struct ui_scroll
 
 // The track's top and height (device pixels):
 #define UI_SCROLL_INSET 1
-static void ui_scroll_track(const struct ui address_to ui, const struct ui_scroll address_to s, int address_to top, int address_to height)
-{
-        int inset = s->inset * ui->scale / 100, bottom = s->y + s->height;
-        *top = s->across ? s->x : s->y > inset ? s->y : inset;
-        *height = s->across ? (s->view > 0 ? s->view : 0) : bottom > *top ? bottom - *top : 0;
-}
+// ui_scroll_track: implemented in ui.asm.c
 
 // The thumb's top and length (device pixels); false when everything shows and there is no bar.
 static b32 ui_scroll_thumb(const struct ui address_to ui, const struct ui_scroll address_to s, int address_to top, int address_to length)
 {
         int track, at;
+        struct ui_scroll_geom g;
         ui_scroll_track(ui, s, &at, &track);
-        return ui_bar_geom(at, track, UI_SCROLL_LEAST * ui->scale / 100, (b64)s->content, (b64)s->view, (b64)s->scroll, top, length, null);
+        g.track_top = at, g.track_len = track, g.min_len = UI_SCROLL_LEAST * ui->scale / 100;
+        g.content = s->content, g.view = s->view;
+        return ui_thumb_geom(&g, s->scroll, top, length);
 }
 
 // The thumb is lit while the pointer is on it or it is held:
@@ -13768,17 +10625,10 @@ static b32 ui_scroll_thumb(const struct ui address_to ui, const struct ui_scroll
 #define UI_SCROLL_MS 120
 
 // The thumb's ink or its growth is between its states: the bar is drawn again while it is, and its rows marked to be.
-static b32 ui_scroll_moving(const struct ui_scroll address_to s)
-{
-        return !ui_tween_still(&s->ink) || !ui_tween_still(&s->grow);
-}
 
 // The thumb's box for a top and length (device pixels):
 // A scroll bar's width in device pixels, the one rule for where it is placed, drawn and hit:
-static inline int ui_scroll_width(const struct ui address_to ui)
-{
-        return UI_SCROLL_WIDTH * ui->scale / 100;
-}
+// ui_scroll_width: implemented in ui.asm.c
 
 static void ui_scroll_box(const struct ui address_to ui, struct ui_scroll address_to s, int top, int length, struct ui_box address_to thumb)
 {
@@ -13831,17 +10681,8 @@ static b32 ui_scroll_reach(const struct ui address_to ui, const struct ui_scroll
                          : ui_hit(ui, ui_kit_touch, x, y, s->x, top, width, height);
 }
 
-static int ui_scroll_most(const struct ui_scroll address_to s)
-{
-        int most = s->content - s->view;
-        return most > 0 ? most : 0;
-}
 
 // The body's extent is the region's:
-static void ui_scroll_extent(struct ui_scroll address_to s)
-{
-        ui_body_fit(&s->body, (b64)(s->view > 0 ? s->view : 0) << UI_Q, (b64)(s->content > 0 ? s->content : 0) << UI_Q);
-}
 
 // A finger or a thumb goes down on the region: the body stops where it is drawn, and no trackpad's hand is in it any more.
 static void ui_scroll_hold(struct ui_scroll address_to s)
@@ -14009,12 +10850,8 @@ static b64 ui_wheel_notch(const struct ui address_to ui, const struct ui_scroll 
 // A wheel event as pixels toward the far end (down, right), for a view that moves by its own units rather than by a...
 static long ui_wheel_pixels(const struct ui address_to ui, const struct window_event address_to event, long step, int address_to rest)
 {
-        b64 per = event->flags & WINDOW_WHEEL_PRECISE ? (b64)UI_NOTCH * ui->scale / 100 : step * ui_wheel_percent() / 100, delta = -(b64)event->a * per, total;
-        long pixels;
-        total = *rest + delta;
-        pixels = (long)(total / 120);
-        *rest = (int)(total - (b64)pixels * 120);
-        return pixels;
+        b32 precise = (event->flags & WINDOW_WHEEL_PRECISE) != 0;
+        return (long)ui_wheel_delta(event->a, precise ? ui->scale : ui_wheel_percent(), precise ? (b64)UI_NOTCH : (b64)step, rest);
 }
 
 // Convert a wheel event into whole units of `unit` device pixels (a stepped notch moves `units_per_notch` units)...
@@ -14031,23 +10868,6 @@ static long ui_wheel_step(const struct ui address_to ui, const struct window_eve
 }
 
 // The first notch of a stream is read as a stepped one (nothing said yet that a stream had begun):
-static void ui_wheel_join(struct ui_scroll address_to s, b64 q, b64 now)
-{
-        b64 lone = s->lone_q;
-        if (!s->lone_at || s->stream_count)
-                return;
-        if (now - s->lone_at > UI_STREAM_JOIN_NS || (lone < 0) != (q < 0) || (lone > 0 ? lone <= q : lone >= q))
-        {
-                s->lone_at = 0;
-                return;
-        }
-        ui_body_retract(&s->body, lone - q);
-        s->stream_count = 1;
-        s->stream_when[0] = s->lone_stamp;
-        s->stream_moved[0] = q;
-        s->stream_skew = s->lone_at - s->lone_stamp;
-        s->lone_at = 0;
-}
 
 // A stream's notch (a trackpad reported as a notch to every report:
 static void ui_wheel_stream(struct ui_scroll address_to s, b64 q, b64 stamp, b64 now)
@@ -14189,20 +11009,8 @@ struct ui_moon_map
 static struct ui_moon_map ui_moon_maps[3]; // 512, 1024 and 2048 wide, each made when first wanted
 
 // A level's first texel in a map's arrays.
-static long ui_moon_level_at(int width, int level)
-{
-        long at = 0;
-        for (int l = 0; l < level; l++)
-                at += (long)(width >> l) * (long)(width >> (l + 1));
-        return at;
-}
 
 // A number from a number: the same everywhere, spread over all of its bits.
-static inline unsigned int ui_moon_hash(unsigned int n)
-{
-        n ^= n >> 16, n *= 0x7feb352du, n ^= n >> 15, n *= 0x846ca68bu, n ^= n >> 16;
-        return n;
-}
 
 static inline decimal ui_moon_unit(unsigned int n) { return (decimal)(ui_moon_hash(n) >> 8) / 16777216.0; }
 
@@ -14269,7 +11077,6 @@ static const struct
 } ui_moon_rays[] = {{-11, -43, 45}, {-20, 10, 25}, {-38, 8, 15}, {-47, 24, 14}, {110, 30, 25}, {-160, -20, 20}};
 
 // Shared 3D vector, tangent frame, and limb-projection helpers for ui_moon_*.
-static inline decimal ui_moon_dot(const decimal a[3], const decimal b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 
 static inline void ui_moon_vector(decimal longitude, decimal latitude, decimal out[3])
 {
@@ -14763,21 +11570,8 @@ HOT static fn ui_moon(struct ui address_to restrict ui, int left, int top, int s
 }
 
 // A pen's helper for the moon in ink (ui_moon_paper): an ink laid over a pixel at a cover.
-static inline unsigned int ui_moon_line_over(unsigned int pixel, unsigned int ink, decimal cover)
-{
-        unsigned int amount = cover <= 0 ? 0 : cover >= 1 ? 256 : (unsigned int)(cover * 256);
-        return amount ? (pixel & 0xff000000u) | window_mix(pixel, ink, amount) : pixel;
-}
 
 // A point of the sphere, in the body's frame, onto the picture: false when it is on the far side.
-static b32 ui_moon_project(const decimal p[3], decimal ct, decimal st, decimal cx, decimal cy, decimal r, decimal address_to x, decimal address_to y,
-                           decimal address_to z)
-{
-        // The body's frame to the eye's: the inverse of ui_moon_light's turn.
-        decimal vx = p[0] * ct - p[2] * st, vz = p[0] * st + p[2] * ct;
-        *x = cx + vx * r, *y = cy - p[1] * r, *z = vz;
-        return vz > 0;
-}
 
 // The moon in ink (ui_moon_paper):
 #define UI_MOON_PAPER_DARK 1u  // the dark tones: a light ink on near black
@@ -14788,11 +11582,6 @@ static b32 ui_moon_project(const decimal p[3], decimal ct, decimal st, decimal c
 #define UI_MOON_SEAS 0.45
 
 // The ground's tone and the ink's: light (a soft dark ink on the kit's light neutral) and dark (a soft light ink on near black).
-static void ui_moon_paper_tones(unsigned int options, unsigned int address_to paper, unsigned int address_to ink)
-{
-        *paper = options & UI_MOON_PAPER_DARK ? 0x0b0c0eu : 0xf2f2f1u;
-        *ink = options & UI_MOON_PAPER_DARK ? 0xc8c5bdu : 0x2a2a28u;
-}
 
 // A colour turned round the wheel by turn (a share of a whole turn) and kept at its lightness: the glow's second hue from the accent.
 static CONST unsigned int ui_moon_hue_turn(unsigned int colour, decimal turn)
@@ -15012,15 +11801,6 @@ static const struct
 };
 
 // The point of the sphere (body frame) under a pixel's middle, false off the disc.
-static inline b32 ui_moon_under(decimal px, decimal py, decimal cx, decimal cy, decimal r, decimal ct, decimal st, decimal p[3])
-{
-        decimal x = (px - cx) / r, y = -(py - cy) / r, zz = 1 - x * x - y * y, z;
-        if (zz <= 0)
-                return false;
-        z = square_root(zz);
-        p[0] = x * ct + z * st, p[1] = y, p[2] = -x * st + z * ct;
-        return true;
-}
 
 // The angle (radians) from a point of the sphere to c.
 static inline decimal ui_moon_apart(const decimal p[3], const decimal c[3])
@@ -15112,17 +11892,6 @@ static unsigned int ui_moon_fresnel_target(unsigned int accent, decimal side, un
 }
 
 // The lift's share at a pixel of mu and its mass, by the mode (0 to 1).
-static inline decimal ui_moon_fresnel_lift(decimal mu, decimal mass, unsigned int options)
-{
-        decimal band = (1 - mu) * (1 - mu);
-        if (band < 0.002)
-                return 0;
-        if (!(options & UI_MOON_PAPER_DARK))
-                return 0.8 * band;
-        if (options & UI_MOON_PAPER_DIM)
-                return 0.5 * band;
-        return (mass > 0.5 ? 0.25 : 0.85) * band;
-}
 
 // The surface's fields on a grid of step pixels (one for a small moon), from the point of the sphere under each:
 #define UI_MOON_FIELDS 7
@@ -15843,38 +12612,16 @@ static unsigned int address_to ui_stretch_rows; // the region's picture as it wa
 static positive ui_stretch_room;                // its room, pixels
 
 // two pixels (premultiplied ARGB) blended by f in 256ths, a and b held two channels to a lane
-static inline unsigned int ui_stretch_blend(unsigned int a, unsigned int b, unsigned int f)
-{
-        unsigned int green = ((((a >> 8) & 0x00ff00ffu) * (256 - f) + ((b >> 8) & 0x00ff00ffu) * f) >> 8) & 0x00ff00ffu;
-        unsigned int blue = (((a & 0x00ff00ffu) * (256 - f) + (b & 0x00ff00ffu) * f) >> 8) & 0x00ff00ffu;
-        return green << 8 | blue;
-}
+// ui_stretch_blend: implemented in ui.asm.c
 
 // A region's picture, x by y and width by height in device pixels, stretched from the end it was pulled past:
 static b32 ui_stretch(struct ui address_to ui, int x, int y, int width, int height, int pull);
 
 // The stretch's growth factor (Q30) for a view pulled band pixels past an end.
-static b64 ui_stretch_grow(int view, int band)
-{
-        b64 raw;
-        band = band > view / 2 ? view / 2 : band;
-        raw = (b64)band * UI_STRETCH_K_Q4 * UI_ONE / 16 / view;
-        return ui_qdiv(ui_qmul(raw, (b64)UI_STRETCH_MAX_Q4 * UI_ONE / 16), raw + (b64)UI_STRETCH_MAX_Q4 * UI_ONE / 16);
-}
 
 // Where picture row i is shown (256ths of a row from the pinned end): u + grow * (u - u^2 + u^3/3), of the view.
-static inline int ui_stretch_row(int view, b64 grow, int i)
-{
-        b64 u = (b64)i * UI_ONE / view, u2 = ui_qmul(u, u), u3 = ui_qmul(u2, u), shown = u + ui_qmul(grow, u - u2 + u3 / 3);
-        return (int)((shown * view) >> (UI_Q - 8));
-}
 
 // Interpolate the source row (256ths) inside [at, at + 1] whose shown endpoints are [m0, m1].
-static inline int ui_stretch_interp(int view, int at, int m0, int m1, int target)
-{
-        int from = at * 256 + (m1 > m0 ? (target - m0) * 256 / (m1 - m0) : 0);
-        return from > (view - 1) * 256 ? (view - 1) * 256 : from < 0 ? 0 : from;
-}
 
 static b32 ui_stretch(struct ui address_to ui, int x, int y, int width, int height, int pull)
 {
@@ -15942,13 +12689,6 @@ static b32 ui_stretch(struct ui address_to ui, int x, int y, int width, int heig
 }
 
 // The rest a region's content is drawn at (device pixels), for a region of view pixels whose body is at drawn:
-static int ui_scroll_rest(const struct ui_scroll address_to s, int drawn, int view)
-{
-        int most = ui_scroll_most(s);
-        if (view > UI_STRETCH_VIEW)
-                return drawn;
-        return drawn < 0 ? 0 : drawn > most ? most : drawn;
-}
 
 // The overscroll stretch of a region:
 static b32 ui_scroll_pull(struct ui address_to ui, const struct ui_scroll address_to s, int drawn, int x, int y, int width, int height)
@@ -15958,29 +12698,7 @@ static b32 ui_scroll_pull(struct ui address_to ui, const struct ui_scroll addres
 }
 
 // Where a point of the window is on the picture a pull stretched:
-static int ui_scroll_unpull(const struct ui address_to ui, const struct ui_scroll address_to s, int drawn, int top, int height, int y)
-{
-        int pull = drawn - ui_scroll_rest(s, drawn, height), y0 = top < 0 ? 0 : top, y1 = top + height > ui->height ? ui->height : top + height;
-        int view = y1 - y0, target, lo = 0, hi, from;
-        b64 grow;
-        if (!pull || view < 8 || view > UI_STRETCH_VIEW || y < y0 || y >= y1)
-                return y;
-        grow = ui_stretch_grow(view, pull < 0 ? -pull : pull);
-        target = (pull < 0 ? y - y0 : y1 - 1 - y) * 256;
-        hi = view - 1;
-        while (lo < hi)
-        {
-                int mid = lo + (hi - lo + 1) / 2;
-                if (ui_stretch_row(view, grow, mid) <= target)
-                        lo = mid;
-                else
-                        hi = mid - 1;
-        }
-        from = ui_stretch_interp(view, lo, ui_stretch_row(view, grow, lo), ui_stretch_row(view, grow, lo + 1), target);
-        if (pull > 0)
-                from = (view - 1) * 256 - from;
-        return y0 + (from >> 8);
-}
+// ui_scroll_unpull: implemented in ui.asm.c
 
 // A font engine and its atlas, atlas pixels a side, as one mapping.
 static b32 ui_engine_open_sized(struct ui address_to ui, positive atlas)
@@ -16088,11 +12806,6 @@ struct ui_popmenu
 };
 _Static_assert(1 + 3 * UI_MENU_ITEMS <= UI_TREE_NODES, "a menu's tree: its root, and a row, a label and its keys for each item");
 
-static fn ui_popmenu_add(struct ui_popmenu address_to m, const char address_to label, const char address_to keys, p32 flags, int id)
-{
-        if (m->count < UI_MENU_ITEMS)
-                m->items[m->count++] = (struct ui_menu_item){label, keys, flags, id};
-}
 
 // Declarative menu item specification for ui_popmenu_build (skips hidden items and collapses leading/consecutive/trailing separators).
 struct ui_menu_spec
@@ -16104,56 +12817,9 @@ struct ui_menu_spec
         int icon; // the symbol drawn at its start with UI_MENU_ICON (UI_ICON_*)
 };
 
-static fn ui_popmenu_build(struct ui_popmenu address_to m, const struct ui_menu_spec address_to specs, int count)
-{
-        b32 sep_pending = false;
-        for (int i = 0; i < count; i++)
-        {
-                const struct ui_menu_spec address_to s = &specs[i];
-                if (s->hide)
-                        continue;
-                if (s->flags & UI_MENU_SEPARATOR)
-                {
-                        if (m->count > 0)
-                                sep_pending = true;
-                        continue;
-                }
-                if (sep_pending)
-                {
-                        ui_popmenu_add(m, null, null, UI_MENU_SEPARATOR, 0);
-                        sep_pending = false;
-                }
-                int at = m->count;
-                ui_popmenu_add(m, s->label, s->keys, s->flags, s->id);
-                if (m->count > at)
-                        m->items[at].icon = s->icon;
-        }
-}
 
 // Doubles '&' to '&&' so a literal string can be mixed into a formatted menu label without UI_MENU_LITERAL.
-static positive ui_menu_escape(char address_to dst, positive room, const char address_to src)
-{
-        positive out = 0;
-        if (!dst || !room)
-                return 0;
-        for (; src && *src && out + 1 < room; src++)
-        {
-                if (*src == '&')
-                {
-                        if (out + 2 >= room)
-                                break;
-                        dst[out++] = '&';
-                }
-                dst[out++] = *src;
-        }
-        dst[out] = 0;
-        return out;
-}
 
-static b32 ui_popmenu_choosable(const struct ui_popmenu address_to m, int at)
-{
-        return at >= 0 && at < m->count && !(m->items[at].flags & (UI_MENU_SEPARATOR | UI_MENU_DISABLED | UI_MENU_HEADER));
-}
 
 // Where an item starts in what scrolls, from the first item's start (device pixels):
 static int ui_popmenu_start(const struct ui_popmenu address_to m, int at)
@@ -16183,33 +12849,6 @@ static fn ui_popmenu_to(struct ui_popmenu address_to m, int at)
 }
 
 // A label as drawn: when UI_MENU_LITERAL is set, copied verbatim; otherwise '&' marks mnemonic and '&&' is one '&'.
-static positive ui_popmenu_shown_flags(const char address_to label, p32 flags, p8 address_to into, positive room, p32 address_to mnemonic)
-{
-        positive out = 0;
-        *mnemonic = 0;
-        if (flags & UI_MENU_LITERAL)
-        {
-                for (positive at = 0; label && label[at] && out + 1 < room; at++)
-                        into[out++] = (p8)label[at];
-                into[out] = 0;
-                return out;
-        }
-        for (positive at = 0; label && label[at] && out + 1 < room; at++)
-        {
-                if (label[at] == '&' && label[at + 1] && label[at + 1] != '&')
-                {
-                        *mnemonic = (p32)byte_to_lower((b8)label[at + 1]);
-                        continue;
-                }
-                if (label[at] == '&' && !label[at + 1])
-                        break; // a trailing & is nothing: stepping past it would read past the label's NUL
-                if (label[at] == '&')
-                        at++;
-                into[out++] = (p8)label[at];
-        }
-        into[out] = 0;
-        return out;
-}
 
 // The menu laid out in at most limit pixels of height (0:
 static fn ui_popmenu_size(struct ui address_to ui, struct ui_popmenu address_to m, int limit)
@@ -16420,10 +13059,6 @@ static b32 ui_popmenu_bar(const struct ui address_to ui, struct ui_popmenu addre
 #define UI_MENU_GONE (-2)
 #define UI_MENU_OPEN (-3)
 
-static inline int ui_popmenu_pick(const struct ui_popmenu address_to m, int at)
-{
-        return m->items[at].flags & UI_MENU_SUBMENU ? UI_MENU_OPEN : m->items[at].id;
-}
 
 static int ui_popmenu_event(struct ui address_to ui, struct ui_popmenu address_to m, const struct window_event address_to event, int x, int y)
 {
@@ -16758,48 +13393,15 @@ static int ui_popmenu_pump(struct ui_popup address_to p)
 #define UI_KEY_DELETE 111
 
 // Whether a key is a modifier alone (Control, Shift, Alt, AltGr, Super, Caps Lock), which no widget takes as a key of its own.
-static b32 ui_key_modifier(int code)
-{
-        return code == 29 || code == 97 || code == 42 || code == 54 || code == 56 || code == 100 || code == 125 || code == 126 || code == 58;
-}
 
 // Ctrl with the character a layout gives one of the zoom keys:
-static int ui_zoom_key(const struct window_event address_to event)
-{
-        if (event->type != WINDOW_EVENT_KEY || !(event->flags & WINDOW_KEY_DOWN) || !(event->flags & WINDOW_KEY_CONTROL))
-                return 0;
-        unsigned int ch = (unsigned int)event->b;
-        return ch == '=' || ch == '+' ? 1 : ch == '-' || ch == '_' ? -1 : ch == '0' ? 2 : 0;
-}
 
 // A pinch (WINDOW_EVENT_PINCH, its scale in 1024ths of the span it began from) as a zoom.
-static int ui_pinch_size(int base, int scale)
-{
-        long long size = ((long long)base * scale + WINDOW_PINCH_ONE / 2) / WINDOW_PINCH_ONE;
-        return size < 1 ? 1 : size > 4096 ? 4096 : (int)size;
-}
 
 // The edge between two steps is their middle; the gap kept either side of it is a quarter of their distance, and at least a pixel.
-static int ui_pinch_edge(unsigned int lo, unsigned int hi)
-{
-        return ((int)lo + (int)hi) / 2;
-}
 
-static int ui_pinch_gap(unsigned int lo, unsigned int hi)
-{
-        int gap = ((int)hi - (int)lo) / 4;
-        return gap < 1 ? 1 : gap;
-}
 
 // The step (index into steps, count long) a size is at:
-static unsigned int ui_pinch_steps(const unsigned int *steps, unsigned int count, unsigned int at, int size)
-{
-        while (at + 1 < count && size >= ui_pinch_edge(steps[at], steps[at + 1]) + ui_pinch_gap(steps[at], steps[at + 1]))
-                at++;
-        while (at > 0 && size < ui_pinch_edge(steps[at - 1], steps[at]) - ui_pinch_gap(steps[at - 1], steps[at]))
-                at--;
-        return at;
-}
 
 // A row of buttons that are one thing:
 #define UI_BUTTONS_MOST 4
@@ -16970,41 +13572,6 @@ static p32 ui_buttons_event(struct ui address_to ui, struct ui_buttons address_t
 typedef int (*ui_wrap_width)(address_any by, positive from, positive to);
 
 // The end of the line that starts at start in text, whose own line ends at over (its newline, or its end), in room device pixels.
-static positive ui_wrap_fit(ui_wrap_width width, address_any by, const char address_to text, positive start, positive over, int room)
-{
-        positive fit = start, next = start;
-        // As many whole words as fit.
-        while (next < over)
-        {
-                positive word = next;
-                while (word < over && text[word] == ' ')
-                        word++;
-                while (word < over && text[word] != ' ')
-                        word++;
-                if (width(by, start, word) > room)
-                        break;
-                fit = next = word;
-        }
-        // One word wider than the room:
-        if (fit == start && start < over)
-        {
-                positive low = start + 1, high = over;
-                while (low < high)
-                {
-                        positive mid = low + (high - low + 1) / 2;
-                        if (width(by, start, mid) <= room)
-                                low = mid;
-                        else
-                                high = mid - 1;
-                }
-                fit = low;
-                while (fit > start + 1 && fit < over && ((unsigned char)text[fit] & 0xc0) == 0x80)
-                        fit--;
-                while (fit < over && ((unsigned char)text[fit] & 0xc0) == 0x80)
-                        fit++;
-        }
-        return fit;
-}
 
 // A run of a text (length bytes) of a role at a size, as it is drawn:
 static int ui_wrap_span_of(struct ui address_to ui, const char address_to text, positive length, positive from, positive to, int type, int size)
@@ -17072,12 +13639,6 @@ static int ui_wrap_lines(struct ui address_to ui, const char address_to text, in
 }
 
 // Whether a text has more than one line wherever it is: a newline in it.
-static b32 ui_wrap_broken(const char address_to text)
-{
-        while (*text && *text != '\n')
-                text++;
-        return *text == '\n';
-}
 
 // How far apart two lines of a role's text at a size are (device pixels):
 static int ui_wrap_pitch(const struct ui address_to ui, int type, int size)
@@ -17170,197 +13731,32 @@ static positive ui_label_foreign(char address_to into, positive room, const p8 a
 #define UI_GRAPH_NAME 64      // bytes of a name typed in place, its end with it
 #define UI_GRAPH_KEY_F2 60
 
-struct ui_graph_node
-{
-        int x, y, w, h;                // its rectangle, in the plane's units
-        unsigned int flags;            // UI_GRAPH_FIXED, _MARKED, _PICKED
-        const char address_to label;   // the words in its middle, the app's and safe to draw; null for none
-        const char address_to line[2]; // a smaller line under them each (a name, a size), null for none
-        unsigned char ins, outs;       // its ports, down its left side and down its right
-        const unsigned int address_to picture; // opaque 0xffrrggbb, picture_w by picture_h, drawn over its face (a screen's wallpaper); null none
-        int picture_w, picture_h;
-};
 
-struct ui_graph_edge
-{
-        unsigned short from, to; // the nodes it joins
-        signed char out, in;     // from's out port and to's in port; -1 for the node's middle
-        unsigned char curved;    // a blueprint's curve, level out of the port and into the other; 0 a straight line
-        unsigned char knob;      // a knob on its middle, at level (of ui_graph.knob_most) that the hand turns (UI_GRAPH_TURNED)
-        unsigned char quiet;     // drawn quiet: a wire that carries nothing now
-        unsigned short level;
-        unsigned char muted;     // muted at its level (a tap on its knob, or M with the keys, asks the app to turn it: UI_GRAPH_MUTED): drawn faded
-};
 
-struct ui_graph
-{
-        // The app's.
-        struct ui_graph_node address_to node;
-        const struct ui_graph_edge address_to edge;
-        int nodes, edges;
-        int x, y, w, h;   // the panel, device pixels
-        int top;          // device pixels across the panel's top the app's controls cover: a frame keeps the nodes under them
-        int grid;         // the plane's unit of the grid, 0 for 1, -1 for none drawn (a plane with nothing on it yet)
-        unsigned int rules; // UI_GRAPH_SIDES, _GRID, _APART, _TOUCH
-        b64 least, most;  // the zoom's range (UI_GRAPH_ONE ths), 0 for the kit's: a 64th to 8
-        b32 keys;         // the keys are in the graph: the chosen node has the ring
-        int knob_most;    // a knob's level at its top (0: 100)
-        // The kit's.
-        b64 zoom, pan_x, pan_y;      // the camera
-        b32 homed;                   // the camera was set: the first picture frames the nodes (ui_graph_home)
-        int chosen, hover, held;     // the node chosen, the one under the pointer and the one in hand; -1 none
-        int dropped;                 // the node the last UI_GRAPH_DROP let go
-        b32 moving;                  // the node in hand is past the slop: it is being dragged
-        int panning;                 // the hand pans: 1 a press on the ground, 2 the middle button, 3 Space with a press
-        int press_x, press_y;        // device pixels: where the press went down,
-        int last_x, last_y;          // and the pointer's last place while it pans
-        int grab_x, grab_y;          // the plane's: where on the node in hand the press took it
-        int want_x, want_y;          // where the hand has the node,
-        int at_x, at_y;              // and where it would be let go: pulled and kept apart
-        b32 space;                   // Space is down
-        b64 pinch_from;              // the zoom a pinch began at
-        int rest_x, rest_y;          // a trackpad's 120ths of a pixel not yet panned
-        // A wire in hand and a knob turned (UI_GRAPH_WIRING): the out port a wire is drawn from (-1 none), the edge taken up by its in
-        // end to be drawn again (-1 none), the edge whose knob the hand turns (-1 none) with its level and the pointer at the press,
-        // the knob under the pointer, and the edge whose mute a tap on its knob (or M) asks to turn (UI_GRAPH_MUTED).
-        int drag_from, drag_out, lifted, turning, turn_from, turn_y, knob_hover, muted_edge;
-        b32 knob_moved;              // the knob in hand has been turned (past the slop): its release is no tap
-        // What an event did (UI_GRAPH_WIRED, _UNWIRED, _TURNED).
-        int wired_from, wired_out, wired_to, wired_in, unwired, turned, turned_level;
-        // The keys' wiring (UI_GRAPH_WIRING with keys): the edge chosen among the chosen node's (-1 none), a wire in hand from the keys (its
-        // far end the chosen node's in port), and a name being typed in place on the chosen node (UI_GRAPH_NAMABLE).
-        int edge_chosen;
-        b32 key_wire, naming;
-        int naming_length, named_press;
-        b64 named_at;
-        char naming_text[UI_GRAPH_NAME];
-};
 
 // A graph with nothing chosen, in hand or under the pointer, its camera to be set by the first picture.
-static fn ui_graph_start(struct ui_graph address_to g)
-{
-        g->chosen = g->hover = g->held = g->dropped = -1;
-        g->moving = 0, g->panning = 0, g->homed = 0, g->zoom = UI_GRAPH_ONE, g->pan_x = g->pan_y = 0;
-        g->drag_from = g->lifted = g->turning = g->knob_hover = g->unwired = g->turned = -1;
-        g->edge_chosen = g->named_press = g->muted_edge = -1, g->key_wire = g->naming = g->knob_moved = 0, g->naming_length = 0;
-}
 
 // a / b rounded down, b above 0.
-static inline b64 ui_graph_floor(b64 a, b64 b)
-{
-        b64 q = a / b;
-        return q * b > a ? q - 1 : q;
-}
 
-static inline b64 ui_graph_mid(const struct ui_graph address_to g, b32 y)
-{
-        return (b64)(y ? g->y : g->x) * 256 + (b64)(y ? g->h : g->w) * 128;
-}
 
-static inline b64 ui_graph_mid_x(const struct ui_graph address_to g) { return ui_graph_mid(g, 0); }
-static inline b64 ui_graph_mid_y(const struct ui_graph address_to g) { return ui_graph_mid(g, 1); }
 
-static b64 ui_graph_q(const struct ui_graph address_to g, b64 v, b32 y)
-{
-        return ui_graph_mid(g, y) + (y ? g->pan_y : g->pan_x) + ui_graph_floor(v * g->zoom, 256);
-}
 
-static b64 ui_graph_qx(const struct ui_graph address_to g, b64 x) { return ui_graph_q(g, x, 0); }
-static b64 ui_graph_qy(const struct ui_graph address_to g, b64 y) { return ui_graph_q(g, y, 1); }
 
-static int ui_graph_px(b64 q)
-{
-        q = q < -(1ll << 30) ? -(1ll << 30) : q > (1ll << 30) ? 1ll << 30 : q;
-        return (int)ui_graph_floor(q, 256);
-}
 
-static int ui_graph_w(const struct ui_graph address_to g, int p, b32 y)
-{
-        b64 w = ui_graph_floor(((b64)p * 256 + 128 - ui_graph_mid(g, y) - (y ? g->pan_y : g->pan_x)) * 256, g->zoom);
-        return w < -(1ll << 30) ? -(1 << 30) : w > (1ll << 30) ? 1 << 30 : (int)w;
-}
 
-static int ui_graph_wx(const struct ui_graph address_to g, int px) { return ui_graph_w(g, px, 0); }
-static int ui_graph_wy(const struct ui_graph address_to g, int py) { return ui_graph_w(g, py, 1); }
 
-static b64 ui_graph_least(const struct ui_graph address_to g)
-{
-        return g->least > 0 ? g->least : UI_GRAPH_ONE / 64;
-}
 
-static b64 ui_graph_most(const struct ui_graph address_to g)
-{
-        return g->most > 0 ? g->most : (b64)UI_GRAPH_ONE * 8;
-}
 
 // The zoom set (held to its range), the plane's point under the device pixel px, py kept where it is. Answers whether it changed.
-static b32 ui_graph_zoom_at(struct ui_graph address_to g, b64 zoom, int px, int py)
-{
-        b64 ax = (b64)px * 256 + 128 - ui_graph_mid_x(g) - g->pan_x, ay = (b64)py * 256 + 128 - ui_graph_mid_y(g) - g->pan_y;
-        zoom = zoom < ui_graph_least(g) ? ui_graph_least(g) : zoom > ui_graph_most(g) ? ui_graph_most(g) : zoom;
-        if (zoom == g->zoom)
-                return false;
-        // The point's distance from the plane's 0, 0 grows by the zoom's ratio (split so the product stays inside 64 bits).
-        g->pan_x += ax - (ax / g->zoom * zoom + ax % g->zoom * zoom / g->zoom);
-        g->pan_y += ay - (ay / g->zoom * zoom + ay % g->zoom * zoom / g->zoom);
-        g->zoom = zoom;
-        return true;
-}
 
 // The whole plane moved by dx, dy units (the app's nodes all did): the camera moves with it, so nothing on the screen moves.
-static fn ui_graph_shift(struct ui_graph address_to g, int dx, int dy)
-{
-        g->pan_x -= ui_graph_floor((b64)dx * g->zoom, 256);
-        g->pan_y -= ui_graph_floor((b64)dy * g->zoom, 256);
-        g->want_x += dx, g->want_y += dy, g->at_x += dx, g->at_y += dy;
-}
 
 // The camera on every node: the largest zoom (in its range) that holds them with UI_GRAPH_PAD round them, below the top, centred.
-static fn ui_graph_home(const struct ui address_to ui, struct ui_graph address_to g)
-{
-        b64 x0 = 0, y0 = 0, x1 = 0, y1 = 0, pad = ui_dev(ui, UI_GRAPH_PAD), room_w, room_h, zoom;
-        g->homed = g->nodes > 0; // with nothing to frame the camera waits for the first node
-        for (int k = 0; k < g->nodes; k++)
-        {
-                const struct ui_graph_node address_to n = &g->node[k];
-                x0 = !k || n->x < x0 ? n->x : x0, y0 = !k || n->y < y0 ? n->y : y0;
-                x1 = !k || n->x + n->w > x1 ? n->x + n->w : x1, y1 = !k || n->y + n->h > y1 ? n->y + n->h : y1;
-        }
-        room_w = g->w - 2 * pad, room_h = g->h - g->top - 2 * pad;
-        room_w = room_w < 1 ? 1 : room_w, room_h = room_h < 1 ? 1 : room_h;
-        zoom = UI_GRAPH_ONE;
-        if (g->nodes && x1 > x0 && y1 > y0)
-        {
-                b64 across = room_w * UI_GRAPH_ONE / (x1 - x0), down = room_h * UI_GRAPH_ONE / (y1 - y0);
-                zoom = across < down ? across : down;
-        }
-        g->zoom = zoom < ui_graph_least(g) ? ui_graph_least(g) : zoom > ui_graph_most(g) ? ui_graph_most(g) : zoom;
-        g->pan_x = -ui_graph_floor((x0 + x1) * g->zoom, 512);
-        g->pan_y = (b64)g->top * 128 - ui_graph_floor((y0 + y1) * g->zoom, 512);
-}
+// ui_graph_home: implemented in ui.asm.c
 
 // A node's rectangle on the screen, device pixels, never less than one each way.
-static fn ui_graph_box(const struct ui_graph address_to g, int k, int x, int y, int address_to x0, int address_to y0, int address_to x1,
-                       int address_to y1)
-{
-        const struct ui_graph_node address_to n = &g->node[k];
-        *x0 = ui_graph_px(ui_graph_qx(g, x)), *y0 = ui_graph_px(ui_graph_qy(g, y));
-        *x1 = ui_graph_px(ui_graph_qx(g, (b64)x + n->w)), *y1 = ui_graph_px(ui_graph_qy(g, (b64)y + n->h));
-        *x1 = *x1 <= *x0 ? *x0 + 1 : *x1, *y1 = *y1 <= *y0 ? *y0 + 1 : *y1;
-}
 
 // Where a node is drawn: where it is, or where it would be let go while it is in hand (and a picked one by as much).
-static fn ui_graph_shown(const struct ui_graph address_to g, int k, int address_to x, int address_to y)
-{
-        const struct ui_graph_node address_to n = &g->node[k];
-        *x = n->x, *y = n->y;
-        if (g->held < 0 || g->held >= g->nodes || !g->moving)
-                return;
-        if (k == g->held)
-                *x = g->at_x, *y = g->at_y;
-        else if ((n->flags & UI_GRAPH_PICKED) && (g->node[g->held].flags & UI_GRAPH_PICKED))
-                *x += g->at_x - g->node[g->held].x, *y += g->at_y - g->node[g->held].y;
-}
 
 // The node under a device pixel of the panel (the last one drawn over it), or -1; a finger's reach is the kit's target round a small node.
 static int ui_graph_at(const struct ui address_to ui, const struct ui_graph address_to g, int px, int py)
@@ -17378,211 +13774,37 @@ static int ui_graph_at(const struct ui address_to ui, const struct ui_graph addr
         return -1;
 }
 
-static inline b64 ui_graph_far(b64 a, b64 b)
-{
-        return a > b ? a - b : b - a;
-}
 
 // Snap node k at (x, y) to nearby node edges/centers (UI_GRAPH_SIDES) or grid (UI_GRAPH_GRID).
-static fn ui_graph_snap(const struct ui address_to ui, const struct ui_graph address_to g, int k, int address_to x, int address_to y)
-{
-        const struct ui_graph_node address_to n = &g->node[k];
-        b64 margin = (b64)ui_dev(ui, UI_GRAPH_SNAP) * UI_GRAPH_ONE / g->zoom, near[2] = {margin + 1, margin + 1};
-        int pos[2] = {*x, *y}, to[2] = {*x, *y}, sz[2] = {n->w, n->h}, unit = g->grid > 0 ? g->grid : 1;
-        b32 group = (n->flags & UI_GRAPH_PICKED) != 0;
-        for (int j = 0; (g->rules & UI_GRAPH_SIDES) && j < g->nodes; j++)
-        {
-                const struct ui_graph_node address_to o = &g->node[j];
-                int op[2] = {o->x, o->y}, os[2] = {o->w, o->h};
-                if (j == k || (group && (o->flags & UI_GRAPH_PICKED)))
-                        continue;
-                for (int ax = 0; ax < 2; ax++)
-                {
-                        int off[3] = {0, sz[ax], sz[ax] / 2}, their[3] = {op[ax], op[ax] + os[ax], op[ax] + os[ax] / 2};
-                        for (int a = 0; a < 3; a++)
-                                for (int b = 0; b < 3; b++)
-                                        if ((a == 2) == (b == 2) && ui_graph_far(their[b], pos[ax] + off[a]) < near[ax])
-                                                near[ax] = ui_graph_far(their[b], pos[ax] + off[a]), to[ax] = their[b] - off[a];
-                }
-        }
-        for (int ax = 0; ax < 2; ax++)
-                if ((g->rules & UI_GRAPH_GRID) && near[ax] > margin)
-                        to[ax] = (int)(ui_graph_floor((b64)pos[ax] * 2 + unit, (b64)unit * 2) * unit);
-        *x = to[0], *y = to[1];
-}
+// ui_graph_snap: implemented in ui.asm.c
 
 // Whether node k's rectangle at x, y lies over node j's (shares any area with it).
-static b32 ui_graph_over(const struct ui_graph address_to g, int k, int x, int y, int j)
-{
-        const struct ui_graph_node address_to n = &g->node[k], address_to o = &g->node[j];
-        return x < o->x + o->w && o->x < x + n->w && y < o->y + o->h && o->y < y + n->h;
-}
 
 // Whether two rectangles meet along a side: an edge of one on an edge of the other, sharing a length (a corner is not a side).
-static b32 ui_graph_meet(int ax, int ay, int aw, int ah, int bx, int by, int bw, int bh)
-{
-        return ((ax + aw == bx || bx + bw == ax) && ay < by + bh && by < ay + ah) || ((ay + ah == by || by + bh == ay) && ax < bx + bw && bx < ax + aw);
-}
 
 // Whether every node is held to node k at x, y across sides that meet: the desk is in one piece.
 // The nodes that meet each node, as a bit per node (for n up to UI_GRAPH_KEEP), each node's own bit aside; node k's place is its stored one here.
-static void ui_graph_adjacency(const struct ui_graph address_to g, unsigned long long address_to adj)
-{
-        for (int i = 0; i < g->nodes; i++)
-        {
-                adj[i] = 0;
-                for (int j = 0; j < g->nodes; j++)
-                        if (j != i && ui_graph_meet(g->node[i].x, g->node[i].y, g->node[i].w, g->node[i].h, g->node[j].x, g->node[j].y, g->node[j].w, g->node[j].h))
-                                adj[i] |= 1ull << j;
-        }
-}
 
 // ui_graph_held with node k at x, y, and the others' meetings from adj (ui_graph_adjacency): the same answer, a bit walk instead of pairs.
-static b32 ui_graph_held_bits(const struct ui_graph address_to g, int k, int x, int y, const unsigned long long address_to adj)
-{
-        unsigned long long seen = 1ull << k, todo = seen, around = 0, all = g->nodes >= 64 ? ~0ull : (1ull << g->nodes) - 1;
-        if (g->nodes > UI_GRAPH_KEEP)
-                return true;
-        for (int j = 0; j < g->nodes; j++)
-                if (j != k && ui_graph_meet(x, y, g->node[k].w, g->node[k].h, g->node[j].x, g->node[j].y, g->node[j].w, g->node[j].h))
-                        around |= 1ull << j;
-        while (todo)
-        {
-                int at = (int)bits_trailing_zeros(todo);
-                unsigned long long next = (at == k ? around : adj[at]) & ~seen;
-                todo &= todo - 1;
-                seen |= next, todo |= next;
-        }
-        return seen == all;
-}
 
 // Whether every node is held to node k at x, y across sides that meet (ui_graph_held_bits; the tests' form, which builds its own adjacency).
-static b32 ui_graph_held(const struct ui_graph address_to g, int k, int x, int y)
-{
-        unsigned long long adj[UI_GRAPH_KEEP];
-        if (g->nodes > UI_GRAPH_KEEP)
-                return true;
-        ui_graph_adjacency(g, adj);
-        return ui_graph_held_bits(g, k, x, y, adj);
-}
 
 // Whether node k at x, y is clear of every other node.
-static b32 ui_graph_clear(const struct ui_graph address_to g, int k, int x, int y)
-{
-        for (int j = 0; j < g->nodes; j++)
-                if (j != k && ui_graph_over(g, k, x, y, j))
-                        return false;
-        return true;
-}
 
 // The place for node k nearest x, y that is clear of every other node (UI_GRAPH_APART) and, with UI_GRAPH_TOUCH...
-static b32 ui_graph_apart(const struct ui_graph address_to g, int k, int address_to x, int address_to y)
-{
-        const struct ui_graph_node address_to n = &g->node[k];
-        b32 touch = (g->rules & UI_GRAPH_TOUCH) != 0, found = false, found_held = false;
-        b64 best = 0;
-        int best_x = *x, best_y = *y;
-        unsigned long long adj[UI_GRAPH_KEEP];
-        if (g->nodes < 2 || (!touch && ui_graph_clear(g, k, *x, *y)))
-                return true;
-        if (touch && g->nodes <= UI_GRAPH_KEEP)
-                ui_graph_adjacency(g, adj);
-        for (int j = 0; j < g->nodes; j++)
-                for (int side = 0; j != k && side < 4; side++)
-                {
-                        const struct ui_graph_node address_to o = &g->node[j];
-                        b32 across = side < 2; // flush to its right or left: the node slides up and down it
-                        int fixed = side == 0 ? o->x + o->w : side == 1 ? o->x - n->w : side == 2 ? o->y + o->h : o->y - n->h;
-                        int size = across ? n->h : n->w, want = across ? *y : *x, length = across ? o->h : o->w;
-                        int share = (size < length ? size : length) / UI_GRAPH_SHARE > 1 ? (size < length ? size : length) / UI_GRAPH_SHARE : 1;
-                        b64 low = touch ? (across ? (b64)o->y : (b64)o->x) - size + share : -(1ll << 30);
-                        b64 high = touch ? (across ? (b64)o->y : (b64)o->x) + length - share : 1ll << 30;
-                        for (int t = -1; t < 2 * g->nodes; t++)
-                        {
-                                const struct ui_graph_node address_to m = t < 0 ? n : &g->node[t / 2];
-                                b64 slide = t < 0 ? want : t % 2 ? (across ? (b64)m->y + m->h : (b64)m->x + m->w) : (across ? (b64)m->y - size : (b64)m->x - size);
-                                int cx, cy;
-                                b64 far;
-                                b32 held;
-                                if (t >= 0 && t / 2 == k)
-                                        continue;
-                                slide = slide < low ? low : slide > high ? high : slide;
-                                cx = across ? fixed : (int)slide, cy = across ? (int)slide : fixed;
-                                far = ((b64)cx - *x) * ((b64)cx - *x) + ((b64)cy - *y) * ((b64)cy - *y);
-                                if ((found && found_held && far >= best) || !ui_graph_clear(g, k, cx, cy))
-                                        continue;
-                                held = !touch || ui_graph_held_bits(g, k, cx, cy, adj);
-                                if (!found || (held && !found_held) || (held == found_held && far < best))
-                                        found = true, found_held = held, best = far, best_x = cx, best_y = cy;
-                        }
-                }
-        if (found)
-                *x = best_x, *y = best_y;
-        return found;
-}
 
 // Where node k goes for a hand that has it at x, y: pulled (when snap), then kept apart by the rules; where it is when no place is.
-static fn ui_graph_settle(const struct ui address_to ui, const struct ui_graph address_to g, int k, int address_to x, int address_to y, b32 snap)
-{
-        if (snap)
-                ui_graph_snap(ui, g, k, x, y);
-        if ((g->rules & (UI_GRAPH_APART | UI_GRAPH_TOUCH)) && !ui_graph_apart(g, k, x, y))
-                *x = g->node[k].x, *y = g->node[k].y;
-}
+// ui_graph_settle: implemented in ui.asm.c
 
 // The hand lets go of whatever it held, nothing kept (the panel went, or the press was taken back).
-static fn ui_graph_let_go(struct ui_graph address_to g)
-{
-        g->held = -1, g->moving = 0, g->panning = 0, g->drag_from = g->lifted = g->turning = -1;
-}
 
-static fn ui_graph_check_active(struct ui_graph address_to g)
-{
-        if ((g->held >= 0 && g->held >= g->nodes) || (g->drag_from >= 0 && g->drag_from >= g->nodes) ||
-            (g->lifted >= 0 && g->lifted >= g->edges) || (g->turning >= 0 && g->turning >= g->edges))
-                ui_graph_let_go(g);
-}
 
 // The graph's keys while they are in it: Home and F frame the nodes, + and = zoom in about the middle, - out; Space held makes a press pan.
-static int ui_graph_most_level(const struct ui_graph address_to g);
-static unsigned int ui_graph_turn(struct ui_graph address_to g, int e, int level);
 
 // A name typed in place begun on node k (UI_GRAPH_NAMABLE): its label as it is, the caret at its end.
-static fn ui_graph_name_begin(struct ui_graph address_to g, int k)
-{
-        const char address_to label = k >= 0 && k < g->nodes && g->node[k].label ? g->node[k].label : "";
-        positive n = string_length((string_address)label);
-        n = n < UI_GRAPH_NAME - 1 ? n : UI_GRAPH_NAME - 1;
-        while (n > 0 && ((p8)label[n] & 0xc0) == 0x80)
-                n--;
-        memory_copy(g->naming_text, label, n);
-        g->naming_text[n] = 0, g->naming_length = (int)n, g->naming = 1, g->chosen = k;
-}
 
 // The node nearest the chosen one in a direction (dx, dy of -1, 0, 1) on the plane: the least distance with the off-axis part weighed
 // twice, among the nodes whose middles lie that way; -1 none. With nothing chosen, the first node.
-static int ui_graph_toward(const struct ui_graph address_to g, int dx, int dy)
-{
-        int best = -1;
-        b64 least = 0;
-        const struct ui_graph_node address_to c;
-        b64 cx, cy;
-        if (g->chosen < 0 || g->chosen >= g->nodes)
-                return g->nodes ? 0 : -1;
-        c = &g->node[g->chosen], cx = (b64)c->x * 2 + c->w, cy = (b64)c->y * 2 + c->h;
-        for (int k = 0; k < g->nodes; k++)
-        {
-                const struct ui_graph_node address_to n = &g->node[k];
-                b64 ax = (b64)n->x * 2 + n->w - cx, ay = (b64)n->y * 2 + n->h - cy, along = ax * dx + ay * dy, across = dx ? ay : ax, far;
-                if (k == g->chosen || along <= 0)
-                        continue;
-                across = across < 0 ? -across : across;
-                far = along + 2 * across;
-                if (best < 0 || far < least)
-                        best = k, least = far;
-        }
-        return best;
-}
 
 /*
         The keys in a graph whose wiring is the hand's (UI_GRAPH_WIRING), as the pointer's are, so a keyboard, a pad (the access engine's arrows,
@@ -17704,18 +13926,7 @@ static unsigned int ui_graph_key(const struct ui address_to ui, struct ui_graph 
 }
 
 // The zoom a wheel's turn asks: a fifth more for each notch up (120ths of one), a fifth less down, and a part of a notch its part of that.
-static b64 ui_graph_turned(b64 zoom, int turn)
-{
-        for (; turn >= 120; turn -= 120)
-                zoom = zoom * 5 / 4 + 1;
-        for (; turn <= -120; turn += 120)
-                zoom = zoom * 4 / 5;
-        return zoom + zoom * turn / 480;
-}
 
-static fn ui_graph_port(const struct ui_graph address_to g, int k, b32 out, int port, b64 address_to qx, b64 address_to qy);
-static fn ui_graph_knob_centre(const struct ui address_to ui, const struct ui_graph address_to g, const struct ui_graph_edge address_to e, b64 address_to qx,
-                               b64 address_to qy);
 
 // The port of a node under the pointer (device pixels): its node (the last drawn first), whether it is an out, and its number; -1 none.
 static int ui_graph_port_at(const struct ui address_to ui, const struct ui_graph address_to g, int px, int py, b32 address_to out, int address_to port)
@@ -17734,34 +13945,10 @@ static int ui_graph_port_at(const struct ui address_to ui, const struct ui_graph
 }
 
 // The edge whose knob is under the pointer, -1 none.
-static int ui_graph_knob_at(const struct ui address_to ui, const struct ui_graph address_to g, int px, int py)
-{
-        b64 r = ui_q8(ui, UI_GRAPH_KNOB), qx = (b64)px * 256 + 128, qy = (b64)py * 256 + 128;
-        for (int e = g->edges - 1; e >= 0; e--)
-                if (g->edge[e].knob && g->edge[e].from < g->nodes && g->edge[e].to < g->nodes && e != g->lifted)
-                {
-                        b64 cx, cy;
-                        ui_graph_knob_centre(ui, g, &g->edge[e], &cx, &cy);
-                        if ((cx - qx) * (cx - qx) + (cy - qy) * (cy - qy) <= r * r)
-                                return e;
-                }
-        return -1;
-}
+// ui_graph_knob_at: implemented in ui.asm.c
 
-static int ui_graph_most_level(const struct ui_graph address_to g)
-{
-        return g->knob_most > 0 ? g->knob_most : 100;
-}
 
 // A knob turned to level, held in its range: UI_GRAPH_TURNED when it moved.
-static unsigned int ui_graph_turn(struct ui_graph address_to g, int e, int level)
-{
-        level = level < 0 ? 0 : level > ui_graph_most_level(g) ? ui_graph_most_level(g) : level;
-        if (e < 0 || e >= g->edges || (level == (int)g->edge[e].level && g->turned == e))
-                return 0;
-        g->turned = e, g->turned_level = level;
-        return UI_GRAPH_TURNED | UI_GRAPH_DRAW;
-}
 
 // The wiring's part of an event (UI_GRAPH_WIRING): a knob pressed, turned and let go; a wire drawn out of an out port, or taken up by its in
 // end, and let go on an in port or away. 0 for an event that is none of these (the graph's own then).
@@ -17992,54 +14179,14 @@ static fn ui_graph_grid(struct ui address_to ui, const struct ui_graph address_t
 }
 
 // Where a port of node k is on the screen (256ths): an in down its left side, an out down its right, -1 (or one it has not) its middle.
-static fn ui_graph_port(const struct ui_graph address_to g, int k, b32 out, int port, b64 address_to qx, b64 address_to qy)
-{
-        const struct ui_graph_node address_to n = &g->node[k];
-        int x, y, count = out ? n->outs : n->ins;
-        b64 left, top, right, bottom;
-        ui_graph_shown(g, k, &x, &y);
-        left = ui_graph_qx(g, x), top = ui_graph_qy(g, y), right = ui_graph_qx(g, (b64)x + n->w), bottom = ui_graph_qy(g, (b64)y + n->h);
-        if (port < 0 || port >= count)
-        {
-                *qx = (left + right) / 2, *qy = (top + bottom) / 2;
-                return;
-        }
-        *qx = out ? right : left;
-        *qy = top + (bottom - top) * (port + 1) / (count + 1);
-}
 
-static inline b64 ui_graph_lerp(b64 a, b64 b, b64 t)
-{
-        return a + ((b - a) * t >> 16);
-}
 
 // An edge: from its out port to its in port, a straight line or a cubic curve whose ends leave and come in level...
-static inline b64 ui_graph_cubic(const b64 p[4], b64 t)
-{
-        b64 a = ui_graph_lerp(p[0], p[1], t), b = ui_graph_lerp(p[1], p[2], t), c = ui_graph_lerp(p[2], p[3], t);
-        return ui_graph_lerp(ui_graph_lerp(a, b, t), ui_graph_lerp(b, c, t), t);
-}
 
 // An edge's curve on the screen (256ths): its out port, its two handles and its in end (an in port, or the hand's place while it is drawn).
-static fn ui_graph_curve(const struct ui address_to ui, b64 address_to x, b64 address_to y, b32 curved)
-{
-        b64 reach, limit = 1ll << 28;
-        for (int k = 0; k < 4; k += 3)
-                x[k] = x[k] < -limit ? -limit : x[k] > limit ? limit : x[k], y[k] = y[k] < -limit ? -limit : y[k] > limit ? limit : y[k];
-        reach = ui_graph_far(x[3], x[0]) / 2;
-        reach = curved ? (reach < ui_q8(ui, UI_GRAPH_BEND) ? ui_q8(ui, UI_GRAPH_BEND) : reach) : 0;
-        x[1] = x[0] + reach, y[1] = y[0], x[2] = x[3] - reach, y[2] = y[3];
-}
+// ui_graph_curve: implemented in ui.asm.c
 
-static fn ui_graph_knob_centre(const struct ui address_to ui, const struct ui_graph address_to g, const struct ui_graph_edge address_to e, b64 address_to qx,
-                               b64 address_to qy)
-{
-        b64 x[4], y[4];
-        ui_graph_port(g, e->from, 1, e->out, &x[0], &y[0]);
-        ui_graph_port(g, e->to, 0, e->in, &x[3], &y[3]);
-        ui_graph_curve(ui, x, y, e->curved);
-        *qx = ui_graph_cubic(x, 32768), *qy = ui_graph_cubic(y, 32768);
-}
+// ui_graph_knob_centre: implemented in ui.asm.c
 
 // A wire drawn along a curve (ui_graph_curve) in ink: dots a wire's width apart.
 static fn ui_graph_stroke(struct ui address_to ui, const struct ui_box address_to panel, const b64 address_to x, const b64 address_to y, unsigned int ink)
@@ -18410,25 +14557,6 @@ struct ui_rect
 // box from to the box nearest that way. A box is that way when it reaches past from's far side and begins past its near one; its score is
 // the gap along the way, and twice the gap across it (none where they overlap across), and then how far apart their middles are across:
 // the least wins. -1: not that way.
-static b64 ui_spot_way(struct ui_rect from, struct ui_rect to, int key)
-{
-        b32 down = key == UI_KEY_UP || key == UI_KEY_DOWN, back = key == UI_KEY_LEFT || key == UI_KEY_UP;
-        int near = down ? from.y : from.x, far = near + (down ? from.h : from.w), begin = down ? to.y : to.x, past = begin + (down ? to.h : to.w);
-        int low = down ? from.x : from.y, high = low + (down ? from.w : from.h), start = down ? to.x : to.y, stop = start + (down ? to.w : to.h);
-        int along, across, middle;
-        if (back)
-        {
-                int was = near;
-                near = -far, far = -was, was = begin, begin = -past, past = -was;
-        }
-        if (!((far <= begin || near < begin) && far < past))
-                return -1;
-        along = begin > far ? begin - far : 0;
-        across = start >= high ? start - high : low >= stop ? low - stop : 0;
-        middle = (start + stop) - (low + high);
-        middle = middle < 0 ? -middle : middle;
-        return ((b64)along + 2 * (b64)across) << 32 | (p32)middle;
-}
 
 // What an app writes for an element (the element macros set the kind): its class and the few sizes a class cannot say, and what it is for.
 struct ui_props
@@ -18726,23 +14854,8 @@ static fn ui_class_resolve(struct ui_view address_to v, const char address_to na
 }
 
 // A variable of the app's as a number (a whole number of one to eight bytes; a four-byte one is signed).
-static b64 ui_view_read(const void address_to at, unsigned int size)
-{
-        if (size == 1)
-                return *(const unsigned char address_to)at;
-        if (size == 2)
-                return *(const unsigned short address_to)at;
-        if (size == 4)
-                return *(const int address_to)at;
-        return *(const long long address_to)at;
-}
 
 // Rows put due again (device pixels), joined to the rows that already are.
-static fn ui_view_due(struct ui_view address_to v, int top, int bottom)
-{
-        v->moved_top = v->moved_bottom > v->moved_top && v->moved_top < top ? v->moved_top : top;
-        v->moved_bottom = v->moved_bottom > bottom ? v->moved_bottom : bottom;
-}
 
 // The variables the build read that are not what they were:
 static b32 ui_view_poll(struct ui_view address_to v)
@@ -19027,18 +15140,7 @@ static fn ui_view_begin(struct ui_view address_to v, struct ui address_to ui, in
 }
 
 // A control's box from its element's rectangle:
-static fn ui_view_box(const struct ui address_to ui, const struct ui_node address_to n, struct ui_control address_to c)
-{
-        b64 scale = ui->scale > 0 ? ui->scale : 100, x0 = ((b64)n->x * 100 + scale - 1) / scale, y0 = ((b64)n->y * 100 + scale - 1) / scale;
-        b64 x1 = ((b64)n->x + n->w) * 100 / scale, y1 = ((b64)n->y + n->h) * 100 / scale;
-        if (n->x < 0)
-                x0 = -((-(b64)n->x * 100) / scale);
-        if (n->y < 0)
-                y0 = -((-(b64)n->y * 100) / scale);
-        c->x = (int)x0, c->y = (int)y0, c->w = (int)(x1 > x0 ? x1 - x0 : 0), c->h = (int)(y1 > y0 ? y1 - y0 : 0);
-        if (c->kind == UI_RADIOS && c->count > 1)
-                c->h -= (c->count - 1) * UI_RADIO_PITCH;
-}
+// ui_view_box: implemented in ui.asm.c
 
 // The screen laid out:
 static int ui_view_end(struct ui_view address_to v)
@@ -19126,27 +15228,8 @@ static int ui_view_end(struct ui_view address_to v)
 }
 
 // The rows the scroll containers from element at upward show (device pixels):
-static fn ui_view_rows(const struct ui_view address_to v, int at, int address_to top, int address_to bottom)
-{
-        ui_view_ready(v);
-        *top = -UI_TREE_FAR, *bottom = UI_TREE_FAR;
-        for (; at >= 0; at = v->tree.node[at].parent)
-                if (v->item[at].scroll >= 0)
-                {
-                        const struct ui_node address_to box = &v->tree.node[at];
-                        *top = box->y > *top ? box->y : *top;
-                        *bottom = box->y + box->h < *bottom ? box->y + box->h : *bottom;
-                }
-}
 
 // The first element after element at and all that is in it, in the order of declaration:
-static int ui_view_after(const struct ui_view address_to v, int at)
-{
-        ui_view_ready(v);
-        while (at >= 0 && v->tree.node[at].next < 0)
-                at = v->tree.node[at].parent;
-        return at < 0 ? v->tree.count : v->tree.node[at].next;
-}
 
 // The scroller of the scroll container a point is in where it shows, the deepest of them (one inside another is declared after it), or none.
 static struct ui_scroll address_to ui_view_scroll_at(struct ui_view address_to v, int x, int y)
@@ -19314,11 +15397,6 @@ static p32 ui_view_side_event(const struct ui address_to ui, struct ui_view addr
         return out;
 }
 
-static inline int ui_view_ctl_look(const struct ui_control address_to c)
-{
-        int ch = c->kind == UI_TABS ? c->close_hover : -1;
-        return c->hover << 16 | c->focused << 15 | ((ch + 4) & 63) << 8 | (c->item & 255);
-}
 
 static p32 ui_view_event(struct ui address_to ui, struct ui_view address_to v, const struct window_event address_to event)
 {
@@ -20006,17 +16084,8 @@ static const char *ui_brush_name(void) { return WORDS(wallpaper_change); }
 static const char *ui_wallpaper_pick_words(void) { return WORDS(files_pick); }
 
 // A place of a symbol's grid (halves of a 24th) on the picture, in 256ths of a device pixel: a whole pixel, the nearest.
-static inline b32 ui_icon_at(int origin, int size, int halves)
-{
-        return (b32)((origin + (halves * size + 24) / 48) * 256);
-}
 
 // How thick a symbol's strokes are at a size, in 256ths: a pixel at 16, two at 24 and at 32, never under one.
-static inline b32 ui_icon_stroke(int size)
-{
-        int thick = (size * 3 + 24) / 48;
-        return (b32)((thick < 1 ? 1 : thick) * 256);
-}
 
 // The symbol which, size to a side with its top left at left, top (device pixels), in argb.
 static fn ui_icon_draw_parts_styled(struct ui address_to ui, const struct ui_icon_part address_to parts, int count, int left, int top, int size, unsigned int argb, b32 square);
@@ -20294,14 +16363,10 @@ static fn ui_file_icon(struct ui address_to ui, unsigned int kind_flags, const c
                 ui_kit_text_between_at(ui, x0 + ui_dev(ui, 1), y1 - (y1 - y0 - ui_dev(ui, points) * 7 / 10) / 2, (string_address)shown, UI_LABEL_LARGE, points,
                                        0xff000000u | window_contrast(tone & 0xffffffu), 0, x0, x1 > x0 + width + ui_dev(ui, 1) ? x0 + width + ui_dev(ui, 1) : x1);
         }
-        // A link: a square at the foot of the symbol, the ground's colour with an outline, and an arrow out of it.
+        // A link: a small, transparent line arrow at the foot of the symbol (no opaque box).
         if (kind_flags & UI_FILE_LINKED)
         {
-                unsigned int ground = ui->glass ? 0xff000000u | ui->ground : ui_role(UI_SURFACE) | 0xff000000u;
-                struct ui_box box = {ui_icon_at(left, size, 0), ui_icon_at(top, size, 28), ui_icon_at(left, size, 20), ui_icon_at(top, size, 48), 0, 0};
-                static const struct ui_icon_part arrow[3] = {{UI_ICON_LINE, 5, 43, 15, 33, 0}, {UI_ICON_LINE, 9, 33, 15, 33, 0}, {UI_ICON_LINE, 15, 33, 15, 39, 0}};
-                ui_kit_fill(ui, &box, ground, null);
-                ui_kit_ring(ui, &box, ui_icon_stroke(size), ink);
+                static const struct ui_icon_part arrow[3] = {{UI_ICON_LINE, 4, 44, 13, 35, 0}, {UI_ICON_LINE, 8, 35, 13, 35, 0}, {UI_ICON_LINE, 13, 35, 13, 40, 0}};
                 ui_icon_draw_parts(ui, arrow, 3, left, top, size, ink);
         }
 }
@@ -20466,16 +16531,6 @@ static int ui_icon_of(const char *app_id)
 }
 
 // Deterministic dark tile colour per app name (chroma 100 around lightness 90, >=3:1 contrast for white).
-static unsigned int ui_icon_tone(const char *name)
-{
-        static const unsigned char sector[6][3] = {{2, 1, 0}, {1, 2, 0}, {0, 2, 1}, {0, 1, 2}, {1, 0, 2}, {2, 0, 1}};
-        unsigned int hash = name ? hash_fnv1a(2166136261u, name, string_length((string_address)name)) : 2166136261u;
-        unsigned int hue = hash % 360u, x = 100u * (60u - (hue % 120u > 60u ? hue % 120u - 60u : 60u - hue % 120u)) / 60u;
-        unsigned int v[3] = {40u, 40u + x, 140u}, s = hue / 60u;
-        if (s > 5u)
-                s = 5u;
-        return v[sector[s][0]] << 16 | v[sector[s][1]] << 8 | v[sector[s][2]];
-}
 
 // The tile's letter for a name, written into into (5 bytes: a UTF-8 character and its null).
 static fn ui_icon_letter(const char *name, char *into)
@@ -20543,7 +16598,6 @@ static fn ui_icon_tile(struct ui address_to ui, int left, int top, int size, con
 #define UI_ICON_MOST 64     // the largest a window's picture is drawn, each way
 #define UI_PICTURE_MOST 128 // the largest any picture is laid over the window (ui_icon_picture), each way: an app's (ui_apps_picture) too
 
-static fn ui_picture_scale(unsigned int address_to into, int size, const unsigned int address_to from, int side);
 
 static fn ui_icon_scale(unsigned int address_to into, int size, const unsigned int address_to from)
 {
@@ -20596,90 +16650,8 @@ static fn ui_icon_picture(struct ui address_to ui, int left, int top, int size, 
 }
 
 // A square picture of any side made (premultiplied 0xaarrggbb both):
-static inline INLINE void ui_px_axis(int i, int side, int size, int address_to restrict i0, int address_to restrict i1, int address_to restrict w1)
-{
-        b64 c = ((2 * (b64)i + 1) * (b64)side * 256) / (2 * (b64)size) - 128;
-        b64 limit = (b64)(side - 1) * 256;
-        c = c < 0 ? 0 : c > limit ? limit : c;
-        *i0 = (int)(c >> 8), *i1 = *i0 + 1 < side ? *i0 + 1 : *i0, *w1 = (int)(c & 255);
-}
 
-static inline INLINE CONST unsigned int ui_px_lerp(unsigned int a, unsigned int b, unsigned int w0, unsigned int w1)
-{
-        unsigned int rb = ((a & 0x00ff00ffu) * w0 + (b & 0x00ff00ffu) * w1 + 0x00800080u) >> 8;
-        unsigned int ag = (((a >> 8) & 0x00ff00ffu) * w0 + ((b >> 8) & 0x00ff00ffu) * w1 + 0x00800080u);
-        return (rb & 0x00ff00ffu) | (ag & 0xff00ff00u);
-}
 
-HOT static fn ui_picture_scale(unsigned int address_to restrict into, int size, const unsigned int address_to restrict from, int side)
-{
-        if (size <= 0 || side <= 0)
-                return;
-        if (size == side)
-        {
-                memory_copy(into, from, (positive)size * (positive)size * 4);
-                return;
-        }
-        if (size > side)
-        {
-                unsigned int row0[UI_PICTURE_MOST], row1[UI_PICTURE_MOST];
-                int cx0[UI_PICTURE_MOST], cx1[UI_PICTURE_MOST], cwx[UI_PICTURE_MOST];
-                for (int x0_b = 0; x0_b < size; x0_b += UI_PICTURE_MOST)
-                {
-                        int chunk = size - x0_b < UI_PICTURE_MOST ? size - x0_b : UI_PICTURE_MOST;
-                        for (int k = 0; k < chunk; k++)
-                                ui_px_axis(x0_b + k, side, size, &cx0[k], &cx1[k], &cwx[k]);
-                        for (int y = 0; y < size; y++)
-                        {
-                                int y0, y1, wy1;
-                                ui_px_axis(y, side, size, &y0, &y1, &wy1);
-                                const unsigned int address_to restrict f0 = from + (positive)y0 * (positive)side, address_to restrict f1 = from + (positive)y1 * (positive)side;
-                                for (int k = 0; k < chunk; k++)
-                                {
-                                        unsigned int wx1 = (unsigned int)cwx[k], wx0 = 256u - wx1;
-                                        int ix0 = cx0[k], ix1 = cx1[k];
-                                        row0[k] = ui_px_lerp(f0[ix0], f0[ix1], wx0, wx1);
-                                        row1[k] = ui_px_lerp(f1[ix0], f1[ix1], wx0, wx1);
-                                }
-                                memory_lerp_u32_row(into + (positive)y * (positive)size + (positive)x0_b, row0, row1, (positive)chunk, (positive)wy1);
-                        }
-                }
-                return;
-        }
-        for (int y = 0; y < size; y++)
-        {
-                b64 sy0 = (b64)y * (b64)side * 256 / size, sy1 = (b64)(y + 1) * (b64)side * 256 / size;
-                int y0 = (int)(sy0 >> 8), y1 = (int)((sy1 - 1) >> 8) >= side ? side - 1 : (int)((sy1 - 1) >> 8);
-                for (int x = 0; x < size; x++)
-                {
-                        b64 sx0 = (b64)x * (b64)side * 256 / size, sx1 = (b64)(x + 1) * (b64)side * 256 / size;
-                        int x0 = (int)(sx0 >> 8), x1 = (int)((sx1 - 1) >> 8) >= side ? side - 1 : (int)((sx1 - 1) >> 8);
-                        p64 sum[4] = {0, 0, 0, 0}, total = 0;
-                        unsigned int out = 0;
-                        for (int sy = y0; sy <= y1; sy++)
-                        {
-                                b64 sy_lo = (b64)sy * 256 > sy0 ? (b64)sy * 256 : sy0;
-                                b64 sy_hi = (b64)(sy + 1) * 256 < sy1 ? (b64)(sy + 1) * 256 : sy1;
-                                p64 wy = (p64)(sy_hi - sy_lo);
-                                for (int sx = x0; sx <= x1; sx++)
-                                {
-                                        b64 sx_lo = (b64)sx * 256 > sx0 ? (b64)sx * 256 : sx0;
-                                        b64 sx_hi = (b64)(sx + 1) * 256 < sx1 ? (b64)(sx + 1) * 256 : sx1;
-                                        p64 w = wy * (p64)(sx_hi - sx_lo);
-                                        unsigned int pixel = from[(positive)sy * (positive)side + (positive)sx];
-                                        for (int ch = 0; ch < 4; ch++)
-                                                sum[ch] += ((pixel >> (24 - 8 * ch)) & 255u) * w;
-                                        total += w;
-                                }
-                        }
-                        if (!total)
-                                total = 1;
-                        for (int ch = 0; ch < 4; ch++)
-                                out |= (unsigned int)((sum[ch] + total / 2) / total) << (24 - 8 * ch);
-                        into[(positive)y * (positive)size + (positive)x] = out;
-                }
-        }
-}
 
 /* ---- the top bar's buttons: icon buttons, a menu button, and the tooltip of a button ---- */
 // An icon button (ui_iconbutton): a symbol in a square, its accessible name and the tip the hover shows. The app owns its box and its focus.
@@ -21851,6 +17823,9 @@ static int ui_apps_match(const char address_to window)
 
 // A PNG file (the W3C's Portable Network Graphics), decoded to premultiplied 0xaarrggbb:
 
+#ifdef SHELL_MULTI_TU
+extern positive ui_png_inflate(const p8 address_to from, positive size, p8 address_to into, positive room);
+#else
 static positive ui_png_inflate(const p8 address_to from, positive size, p8 address_to into, positive room)
 {
         gzip_inflater address_to z;
@@ -21879,16 +17854,8 @@ static positive ui_png_inflate(const p8 address_to from, positive size, p8 addre
         gzip_inflater_free(z);
         return done > 0 ? made : 0;
 }
+#endif
 
-static inline INLINE CONST unsigned int ui_png_premultiply(unsigned int r, unsigned int g, unsigned int b, unsigned int a)
-{
-        if (a == 255u)
-                return 0xff000000u | r << 16 | g << 8 | b;
-        if (!a)
-                return 0;
-        unsigned int tr = r * a + 128u, tg = g * a + 128u, tb = b * a + 128u;
-        return a << 24 | ((tr + (tr >> 8)) >> 8) << 16 | ((tg + (tg >> 8)) >> 8) << 8 | ((tb + (tb >> 8)) >> 8);
-}
 
 HOT static unsigned int address_to ui_png_decode_most(const p8 address_to restrict file, positive size, int address_to restrict width_out, int address_to restrict height_out,
                                                    unsigned int most)
@@ -22159,55 +18126,22 @@ static const p8 ui_jpeg_natural[64 + 16] = {
 /* ---- the kernels: lib.c's jpeg_idct_8x8, jpeg_idct_4x4 and jpeg_idct_2x2 make the blocks, its pixels_* and samples_* the colour and
    the upsampling; what is left here is an eighth's DC and the holds the driver's own shortcuts take ---- */
 
-static inline INLINE CONST b16 ui_jpeg_held16(b32 value)
-{
-        return (b16)(value > 32767 ? 32767 : value < -32768 ? -32768 : value);
-}
+// ui_jpeg_held16: implemented in ui.asm.c
 
-static inline INLINE CONST p8 ui_jpeg_held8(b32 value)
-{
-        return (p8)(value < 0 ? 0 : value > 255 ? 255 : value);
-}
+// ui_jpeg_held8: implemented in ui.asm.c
 
-static inline INLINE CONST p8 ui_jpeg_sample(b32 value)
-{
-        return (p8)((value > 127 ? 127 : value < -128 ? -128 : value) + 128);
-}
+// ui_jpeg_sample: implemented in ui.asm.c
 
 // A coefficient times its quantizer, kept to 16 bits as a 16-bit multiply keeps it (pmullw): an honest file's never needs more.
-static inline INLINE CONST b16 ui_jpeg_dequantized(b16 coefficient, p16 quantizer)
-{
-        return (b16)(p16)((p32)(p16)coefficient * quantizer);
-}
+// ui_jpeg_dequantized: implemented in ui.asm.c
 
 // jpeg_idct_1x1: the DC alone, for an eighth: (DC times its quantizer + 4) >> 3, held and lifted.
-static fn ui_jpeg_idct_1x1(p8 address_to into, positive pitch, const b16 address_to coefficients, const p16 address_to quantization)
-{
-        (void)pitch;
-        into[0] = ui_jpeg_sample(((b32)ui_jpeg_dequantized(coefficients[0], quantization[0]) + 4) >> 3);
-}
 
 // A block with only its DC set, as each IDCT makes it (every one of them makes it flat): the one sample it is.
-static inline INLINE CONST p8 ui_jpeg_flat(b16 coefficient, p16 quantizer, unsigned int scale)
-{
-        b32 dc = ui_jpeg_dequantized(coefficient, quantizer);
-
-        if (scale == 1)
-                return ui_jpeg_sample((dc + 4) >> 3);
-        return ui_jpeg_sample((ui_jpeg_held16(dc * 4) + 16) >> 5);
-}
+// ui_jpeg_flat: implemented in ui.asm.c
 
 /* ---- the entropy-coded data ---- */
 
-struct ui_jpeg_huffman
-{
-        p16 fast[1 << UI_JPEG_LOOKAHEAD];    // a code of at most UI_JPEG_LOOKAHEAD bits: its length << 8 | its symbol; 0 a longer one
-        b16 fast_ac[1 << UI_JPEG_LOOKAHEAD]; // an AC code and its value together where both fit: value << 8 | run << 4 | bits; 0 none
-        p32 limit[18];                       // one past the last code of each length, left aligned to 16 bits; limit[17] past all
-        b32 delta[17];                       // a code c of length l is symbols[(c >> (16 - l)) + delta[l]]
-        p8 symbols[256];
-        b32 defined;
-};
 
 // What is read of a segment of a scan's data, its stuffing taken out: the bits above count in window are the next ones.
 struct ui_jpeg_bits
@@ -22219,141 +18153,31 @@ struct ui_jpeg_bits
 
 // The bits topped up to at least 57 (Fabian Giesen's refill: the bytes loaded below count are the right ones, so they may be
 // loaded again); within 8 bytes of the end a byte at a time, and zeros after it, counted.
-static inline INLINE fn ui_jpeg_fill(struct ui_jpeg_bits address_to b)
-{
-        if (likely(b->stop - b->at >= 8))
-        {
-                b->window |= network_load_64(b->at) >> b->count;
-                b->at += (63 - b->count) >> 3;
-                b->count |= 56;
-                return;
-        }
-        while (b->count <= 56)
-        {
-                p64 byte = 0;
-
-                if (b->at < b->stop)
-                        byte = *b->at++;
-                else
-                        b->past++;
-                b->window |= byte << (56 - b->count);
-                b->count += 8;
-        }
-}
+// ui_jpeg_fill: implemented in ui.asm.c
 
 // Whether every bit of the segment has been taken: its end, and more.
-static inline INLINE b32 ui_jpeg_spent(const struct ui_jpeg_bits address_to b)
-{
-        return (positive)(b->at - b->start + b->past) * 8 - b->count >= (positive)(b->stop - b->start) * 8;
-}
+// ui_jpeg_spent: implemented in ui.asm.c
 
-static inline INLINE fn ui_jpeg_take(struct ui_jpeg_bits address_to b, unsigned int bits)
-{
-        b->window <<= bits, b->count -= bits;
-}
+// ui_jpeg_take: implemented in ui.asm.c
 
 // The next bits bits (1 to 16) as a number; at least that many are there (a symbol's read leaves 40).
-static inline INLINE unsigned int ui_jpeg_bits_of(struct ui_jpeg_bits address_to b, unsigned int bits)
-{
-        unsigned int value = (unsigned int)(b->window >> (64 - bits));
-
-        ui_jpeg_take(b, bits);
-        return value;
-}
+// ui_jpeg_bits_of: implemented in ui.asm.c
 
 // Those bits as the signed value of a coefficient of that size (T.81's EXTEND).
-static inline INLINE b32 ui_jpeg_value(struct ui_jpeg_bits address_to b, unsigned int bits)
-{
-        b32 value = (b32)ui_jpeg_bits_of(b, bits);
-
-        return value - ((((value >> (bits - 1)) & 1) - 1) & ((1 << bits) - 1));
-}
+// ui_jpeg_value: implemented in ui.asm.c
 
 // One bit, topped up first.
-static inline INLINE unsigned int ui_jpeg_bit(struct ui_jpeg_bits address_to b)
-{
-        if (b->count < 1)
-                ui_jpeg_fill(b);
-        return ui_jpeg_bits_of(b, 1);
-}
+// ui_jpeg_bit: implemented in ui.asm.c
 
 // The next symbol of a table, with at least 40 bits left after it for its value; a code that is none of the table's is 16 bits
 // taken and the symbol 0 (libjpeg's "fake a zero").
-static inline INLINE unsigned int ui_jpeg_symbol(struct ui_jpeg_bits address_to b, const struct ui_jpeg_huffman address_to h)
-{
-        unsigned int fast, code, length;
-
-        if (b->count < 32)
-                ui_jpeg_fill(b);
-        fast = h->fast[b->window >> (64 - UI_JPEG_LOOKAHEAD)];
-        if (likely(fast))
-        {
-                ui_jpeg_take(b, fast >> 8);
-                return fast & 255;
-        }
-        code = (unsigned int)(b->window >> 48);
-        for (length = UI_JPEG_LOOKAHEAD + 1; code >= h->limit[length]; length++)
-                ;
-        if (length > 16)
-        {
-                ui_jpeg_take(b, 16);
-                return 0;
-        }
-        ui_jpeg_take(b, length);
-        return h->symbols[(code >> (16 - length)) + (unsigned int)h->delta[length]];
-}
+// ui_jpeg_symbol: implemented in ui.asm.c
 
 /*
         A DHT's table (16 counts, then the symbols) made a decoding table. Refused: more than 256 symbols, a count that claims more codes
         than its length has room for, or a DC symbol over 15. The codes are T.81's canonical ones (Annex C), assigned length by length;
         libjpeg's check that no code is all ones is kept, as no encoder makes one.
 */
-static b32 ui_jpeg_huffman_make(struct ui_jpeg_huffman address_to h, const p8 address_to counts, const p8 address_to symbols, positive total, b32 ac)
-{
-        unsigned int code = 0, at = 0;
-
-        memory_zero(h, sizeof(*h));
-        if (total > 256)
-                return false;
-        memory_copy(h->symbols, symbols, total);
-        for (unsigned int each = 0; !ac && each < total; each++)
-                if (symbols[each] > 15)
-                        return false;
-        for (unsigned int length = 1; length <= 16; length++)
-        {
-                unsigned int many = counts[length - 1];
-
-                // Refused before a code of the length is placed: more of them than its codes have room for, or one of all ones.
-                if (many && code + many >= 1u << length)
-                        return false;
-                h->delta[length] = (b32)at - (b32)code;
-                for (unsigned int each = 0; each < many; each++, code++, at++)
-                {
-                        if (length <= UI_JPEG_LOOKAHEAD)
-                        {
-                                unsigned int first = code << (UI_JPEG_LOOKAHEAD - length), span = 1u << (UI_JPEG_LOOKAHEAD - length);
-                                unsigned int symbol = symbols[at], size = symbol & 15;
-
-                                for (unsigned int fill = 0; fill < span; fill++)
-                                {
-                                        h->fast[first + fill] = (p16)(length << 8 | symbol);
-                                        if (ac && size && size <= 7 && length + size <= UI_JPEG_LOOKAHEAD)
-                                        {
-                                                b32 bits = (b32)((first + fill) >> (UI_JPEG_LOOKAHEAD - length - size)) & ((1 << size) - 1);
-                                                b32 value = bits - ((((bits >> (size - 1)) & 1) - 1) & ((1 << size) - 1));
-
-                                                h->fast_ac[first + fill] = (b16)(p16)((p32)value << 8 | (symbol >> 4) << 4 | (length + size));
-                                        }
-                                }
-                        }
-                }
-                h->limit[length] = code << (16 - length);
-                code <<= 1;
-        }
-        h->limit[17] = 0xffffffffu;
-        h->defined = true;
-        return true;
-}
 
 /* ---- the decoder ---- */
 
@@ -22394,51 +18218,14 @@ struct ui_jpeg
         struct ui_jpeg_bits bits;
 };
 
-static inline INLINE unsigned int ui_jpeg_be16(const p8 address_to at)
-{
-        return (unsigned int)at[0] << 8 | at[1];
-}
+// ui_jpeg_be16: implemented in ui.asm.c
 
 /*
         The next segment of a scan's data from j->at into j->data, its stuffing (FF 00) made FF and its fill (FF FF) dropped, ended by
         the next marker: a restart marker is passed (j->more), any other is left for the markers' loop (j->at on its FF), and the file's
         end ends it too. Each FF is found by memory_first_of and each stretch between them copied whole.
 */
-static fn ui_jpeg_segment(struct ui_jpeg address_to j)
-{
-        positive used = 0;
-
-        j->more = false;
-        while (j->at < j->size)
-        {
-                const p8 address_to from = j->file + j->at;
-                positive left = j->size - j->at;
-                const p8 address_to mark = (const p8 address_to)memory_first_of(from, (b8)0xff, left);
-                positive run = mark ? (positive)(mark - from) : left;
-
-                memory_copy(j->data + used, from, run);
-                used += run, j->at += run;
-                if (!mark)
-                        break;
-                while (j->at + 1 < j->size && j->file[j->at + 1] == 0xff)
-                        j->at++;
-                if (j->at + 1 >= j->size)
-                {
-                        j->at = j->size;
-                        break;
-                }
-                if (!j->file[j->at + 1])
-                {
-                        j->data[used++] = 0xff, j->at += 2;
-                        continue;
-                }
-                if ((j->file[j->at + 1] & 0xf8) == 0xd0)
-                        j->more = true, j->at += 2;
-                break;
-        }
-        j->bits.start = j->bits.at = j->data, j->bits.stop = j->data + used;
-        j->bits.window = 0, j->bits.count = 0, j->bits.past = 0;
-}
+// ui_jpeg_segment: implemented in ui.asm.c
 
 // The modes a scan decodes in.
 #define UI_JPEG_SEQUENTIAL 0
@@ -22476,132 +18263,7 @@ static fn ui_jpeg_put(struct ui_jpeg_component address_to c, positive bx, positi
         (a progressive one's): the index of the last coefficient it set (0 for a DC alone) for a sequential scan, else 0. Each mode is T.81's (G.1.2 for
         the progressive ones) as libjpeg's jdhuff.c and jdphuff.c decode it, its loops bounded by the band whatever the data says.
 */
-static inline INLINE unsigned int ui_jpeg_block(struct ui_jpeg address_to j, struct ui_jpeg_bits address_to b, struct ui_jpeg_component address_to c,
-                                               b16 address_to block, unsigned int mode)
-{
-        unsigned int last = 0, s, r;
-
-        if (mode == UI_JPEG_SEQUENTIAL || mode == UI_JPEG_DC_FIRST)
-        {
-                s = ui_jpeg_symbol(b, &j->dc[c->dc]);
-                c->predictor = (p16)(c->predictor + (p32)(s ? ui_jpeg_value(b, s) : 0));
-                if (mode == UI_JPEG_DC_FIRST)
-                {
-                        block[0] = (b16)(p16)(c->predictor << j->al);
-                        return 0;
-                }
-                block[0] = (b16)c->predictor;
-                const struct ui_jpeg_huffman address_to ac = &j->ac[c->ac];
-                for (unsigned int k = 1; k < 64; k++)
-                {
-                        if (b->count < 32)
-                                ui_jpeg_fill(b);
-                        b32 fast = ac->fast_ac[b->window >> (64 - UI_JPEG_LOOKAHEAD)];
-                        if (fast)
-                        {
-                                k += (unsigned int)(fast >> 4) & 15;
-                                ui_jpeg_take(b, (unsigned int)fast & 15);
-                                block[ui_jpeg_natural[k]] = (b16)(fast >> 8);
-                                last = k;
-                                continue;
-                        }
-                        s = ui_jpeg_symbol(b, ac), r = s >> 4, s &= 15;
-                        if (s)
-                        {
-                                k += r;
-                                block[ui_jpeg_natural[k]] = (b16)ui_jpeg_value(b, s);
-                                last = k;
-                        }
-                        else if (r != 15)
-                                break;
-                        else
-                                k += 15;
-                }
-                return last;
-        }
-        if (mode == UI_JPEG_DC_REFINE)
-        {
-                if (ui_jpeg_bit(b))
-                        block[0] = (b16)(p16)((p16)block[0] | 1u << j->al);
-                return 0;
-        }
-        if (mode == UI_JPEG_AC_FIRST)
-        {
-                if (j->eobrun)
-                {
-                        j->eobrun--;
-                        return 0;
-                }
-                for (unsigned int k = j->ss; k <= j->se; k++)
-                {
-                        s = ui_jpeg_symbol(b, &j->ac[c->ac]), r = s >> 4, s &= 15;
-                        if (s)
-                        {
-                                k += r;
-                                block[ui_jpeg_natural[k]] = (b16)(p16)((p32)ui_jpeg_value(b, s) << j->al);
-                        }
-                        else if (r == 15)
-                                k += 15;
-                        else
-                        {
-                                j->eobrun = (positive)1 << r;
-                                if (r)
-                                        j->eobrun += ui_jpeg_bits_of(b, r);
-                                j->eobrun--;
-                                break;
-                        }
-                }
-                return 0;
-        }
-        // A refinement of AC: each coefficient already set takes a correction bit as the band is walked; a new one is +-1 << al.
-        p16 plus = (p16)(1u << j->al), minus = (p16)(0xffffu << j->al);
-        unsigned int k = j->ss;
-        if (!j->eobrun)
-        {
-                for (; k <= j->se; k++)
-                {
-                        p16 value = 0;
-
-                        s = ui_jpeg_symbol(b, &j->ac[c->ac]), r = s >> 4, s &= 15;
-                        if (s)
-                                value = ui_jpeg_bits_of(b, 1) ? plus : minus;
-                        else if (r != 15)
-                        {
-                                j->eobrun = (positive)1 << r;
-                                if (r)
-                                        j->eobrun += ui_jpeg_bits_of(b, r);
-                                break;
-                        }
-                        do
-                        {
-                                b16 address_to at = block + ui_jpeg_natural[k];
-
-                                if (*at)
-                                {
-                                        if (ui_jpeg_bit(b) && !((p16)*at & plus))
-                                                *at = (b16)(p16)((p16)*at + (*at >= 0 ? plus : minus));
-                                }
-                                else if (!r--)
-                                        break;
-                                k++;
-                        } while (k <= j->se);
-                        if (value)
-                                block[ui_jpeg_natural[k]] = (b16)value;
-                }
-        }
-        if (j->eobrun)
-        {
-                for (; k <= j->se; k++)
-                {
-                        b16 address_to at = block + ui_jpeg_natural[k];
-
-                        if (*at && ui_jpeg_bit(b) && !((p16)*at & plus))
-                                *at = (b16)(p16)((p16)*at + (*at >= 0 ? plus : minus));
-                }
-                j->eobrun--;
-        }
-        return 0;
-}
+// ui_jpeg_block: implemented in ui.asm.c
 
 /*
         A scan's data, from j->at: its MCUs in order, an interval of j->restart of them a segment (a new one after each restart marker,
@@ -22808,34 +18470,6 @@ static b32 ui_jpeg_scan(struct ui_jpeg address_to j, const p8 address_to at, pos
         An EXIF block's orientation (TIFF tag 274 in IFD0, 1 to 8), 1 when it says none or says it wrong: the TIFF header, IFD0's offset
         and each entry read inside the block.
 */
-static unsigned int ui_jpeg_orientation(const p8 address_to tiff, positive size)
-{
-        b32 little;
-        positive ifd, count;
-
-        if (size < 8 || !((tiff[0] == 'I' && tiff[1] == 'I') || (tiff[0] == 'M' && tiff[1] == 'M')))
-                return 1;
-        little = tiff[0] == 'I';
-#define UI_JPEG_TIFF16(p) (little ? (unsigned int)(p)[0] | (unsigned int)(p)[1] << 8 : (unsigned int)(p)[0] << 8 | (p)[1])
-#define UI_JPEG_TIFF32(p) (little ? (positive)(p)[0] | (positive)(p)[1] << 8 | (positive)(p)[2] << 16 | (positive)(p)[3] << 24 \
-                                  : (positive)(p)[0] << 24 | (positive)(p)[1] << 16 | (positive)(p)[2] << 8 | (p)[3])
-        if (UI_JPEG_TIFF16(tiff + 2) != 42 || (ifd = UI_JPEG_TIFF32(tiff + 4)) > size - 2)
-                return 1;
-        count = UI_JPEG_TIFF16(tiff + ifd);
-        // Each entry whole inside the block: added up, never size less 12 (a block of 8 to 11 bytes had that wrap, and the entries
-        // were read past its end: the fuzz campaign's second finding).
-        for (positive each = 0; each < count && ifd + 2 + each * 12 + 12 <= size; each++)
-        {
-                const p8 address_to entry = tiff + ifd + 2 + each * 12;
-                unsigned int value = UI_JPEG_TIFF16(entry + 8);
-
-                if (UI_JPEG_TIFF16(entry) == 274)
-                        return UI_JPEG_TIFF16(entry + 2) == 3 && UI_JPEG_TIFF32(entry + 4) >= 1 && value >= 1 && value <= 8 ? value : 1;
-        }
-#undef UI_JPEG_TIFF16
-#undef UI_JPEG_TIFF32
-        return 1;
-}
 
 /*
         The markers from after SOI: the tables as they come, the frame, each scan and its data, EXIF's orientation and Adobe's
@@ -23098,13 +18732,6 @@ static const p8 address_to ui_jpeg_row(struct ui_jpeg address_to j, struct ui_jp
 
 // Which scale a decode is at: the eighths of the whole (1, 2, 4 or 8) the fewest of which still give at least want_w by want_h
 // (both 0: the whole picture).
-static unsigned int ui_jpeg_scale(unsigned int width, unsigned int height, unsigned int want_w, unsigned int want_h)
-{
-        for (unsigned int scale = 1; (want_w || want_h) && scale < 8; scale *= 2)
-                if ((width * scale + 7) / 8 >= want_w && (height * scale + 7) / 8 >= want_h)
-                        return scale;
-        return 8;
-}
 
 /*
         The picture turned to stand as its EXIF orientation says (1 to 8: as it is; mirrored; a half turn; flipped; turned about its
@@ -23257,16 +18884,7 @@ static unsigned int address_to ui_jpeg_decode_at(const p8 address_to file, posit
 #define UI_IMAGE_MOST 1024                  // an app's icon each way, at the most
 #define UI_IMAGE_FILE_MOST (4 * 1024 * 1024) // and the bytes of its file
 
-static unsigned int ui_image_kind(const p8 address_to file, positive size)
-{
-        static const p8 png[8] = {137, 'P', 'N', 'G', 13, 10, 26, 10};
-
-        if (file && size >= 8 + 25 && !memory_compare(file, png, 8) && !memory_compare(file + 12, "IHDR", 4))
-                return UI_IMAGE_PNG;
-        if (file && size >= 4 && file[0] == 0xff && file[1] == 0xd8 && file[2] == 0xff)
-                return UI_IMAGE_JPEG;
-        return 0;
-}
+// ui_image_kind: implemented in ui.asm.c
 
 /*
         A picture's size as it will be decoded for want_w by want_h (0 by 0: whole) and stand, from its header alone: a PNG's IHDR, a
@@ -23375,28 +18993,11 @@ static b32 ui_picture_srgb_made;
 
 static fn ui_picture_srgb_make(void)
 {
-        positive byte = 0;
-
-        for (positive value = 0; value < 65536; value++)
-        {
-                while (byte < 255 && (positive)ui_picture_linear[byte] + ui_picture_linear[byte + 1] < 2 * value)
-                        byte++;
-                ui_picture_srgb[value] = (p8)byte;
-        }
-        ui_picture_srgb_made = true;
+        if (!ui_picture_srgb_made)
+                ui_picture_srgb_fill(ui_picture_srgb, ui_picture_linear), ui_picture_srgb_made = 1;
 }
 
 // Lanczos-3 at t (in the source's samples, scaled to the filter's width).
-static f32 ui_picture_lanczos(f32 t)
-{
-        f32 a = t < 0 ? -t : t, pi = 3.14159265358979f;
-
-        if (a < 1e-6f)
-                return 1;
-        if (a >= 3)
-                return 0;
-        return 3 * fast_sin(pi * a) * fast_sin(pi * a / 3) / (pi * pi * a * a);
-}
 
 /*
         The taps of an output's samples from in of the source's (a row's columns or a column's rows): count of them each, from first
@@ -24697,26 +20298,7 @@ static fn ui_strips_add(struct ui_strips address_to s, unsigned long id, const c
 }
 
 // Of the strip added last: whether it is dim. It is said again at each listing.
-static fn ui_strips_dim(struct ui_strips address_to s, b32 dim)
-{
-        if (s->listing && s->count > 0)
-                s->item[s->count - 1].dim = dim != 0;
-}
 
-static fn ui_strips_end(struct ui_strips address_to s)
-{
-        s->listing = 0;
-        // The keys stay on the strip they were on, by its number, and else on the one in its place.
-        for (int k = 0; k < s->count; k++)
-                if (s->item[k].id == s->focus_id)
-                {
-                        s->focus = k;
-                        return;
-                }
-        s->focus = s->focus >= s->count ? s->count - 1 : s->focus;
-        s->focus = s->focus < 0 ? 0 : s->focus;
-        s->focus_id = s->count ? s->item[s->focus].id : 0;
-}
 
 // An element of the strips' tree opened, w by h device pixels (0: what its content or its parent gives it).
 static struct ui_node address_to ui_strip_open(struct ui_tree address_to t, int w, int h)
@@ -25098,36 +20680,8 @@ _Static_assert(UI_COLUMNS_MOST <= 32, "a row's cell checks are bits of an unsign
 #define UI_COLUMNS_TAKEN 4u  // the event was the header's
 #define UI_COLUMNS_MENU 8u   // the right button went down on the header: its menu of the columns is asked for (ui_columns_menu_open)
 
-struct ui_columns
-{
-        int count;
-        const char address_to title[UI_COLUMNS_MOST];
-        int width[UI_COLUMNS_MOST];       // each column's width, logical pixels; the first's 0 until an edge is held: what the others leave
-        b32 at_end[UI_COLUMNS_MOST];      // its words at its end (a number)
-        int sorted;                       // the column the rows are in the order of, -1 none
-        b32 descending;
-        // The kit's: the header's box, each column's start and width (device pixels, as if read from the left), the title...
-        int x, y, w, h;
-        int at[UI_COLUMNS_MOST], wide[UI_COLUMNS_MOST];
-        int hover, held, held_edge; // held -1 when no edge is (an app sets it so at the start)
-        int trailing_min;           // logical pixels reserved in the last column for trailing controls (switches/tabs/buttons)
-        int ref_w;                  // logical list width when columns were manually adjusted (for proportional resize)
-        int need[UI_COLUMNS_MOST];  // logical pixels each column needs not to cut its widest words, padding included (ui_columns_need), 0 none known
-        unsigned int square;        // the kit's (ui_list_columns_fit): columns whose every cell is a check or one glyph no wider than one, and which
-                                    // so are as wide as their row is high, their check, their glyph and their title in the middle (ui_columns_pad)
-        unsigned int hidden;        // the columns the person hid (bit k, column k; never the first, the label's), from the menu of the header or of a
-                                    // row's first cell (ui_columns_menu_add): laid out none wide, and kept under key (ui_columns_keep)
-        const char address_to key;  // the app's name for the table, which the columns hidden are kept by (UI_COLUMNS_PATH), or none: not kept
-        b32 kept;                   // the kit's: what was kept for key has been read
-        struct ui_splitter split;
-};
 
 // How much of column k is in the header's width (device pixels from its start, as read from the left): none past the end.
-static inline int ui_columns_end(const struct ui_columns address_to c, int k)
-{
-        int room = c->x + c->w - c->at[k];
-        return room <= 0 ? 0 : c->wide[k] < room ? c->wide[k] : room;
-}
 
 struct ui_row
 {
@@ -25352,10 +20906,6 @@ struct ui_list
 #define UI_LIST_STRIPE_ACCENT 0x1a    // the alpha of the accent, where the stripes are the accent's (about 10 percent)
 
 // Whether the row at this place of the list (its number from 0 down the list) is a striped one: every stripe-th, counted from 1.
-static inline b32 ui_list_striped(const struct ui_list address_to l, int place)
-{
-        return l->stripe > 1 && place >= 0 && place % l->stripe == l->stripe - 1;
-}
 
 static fn ui_list_describe(const struct ui_list address_to l, int id, struct ui_row address_to row)
 {
@@ -25399,21 +20949,8 @@ static inline int ui_list_unit(const struct ui address_to ui, const struct ui_li
         return unit < 1 ? 1 : unit;
 }
 
-static inline int ui_list_per(const struct ui address_to ui, const struct ui_list address_to l)
-{
-        int wide = l->tiles ? ui_dev(ui, l->tiles) : 0, per = wide > 0 ? l->w / wide : 1;
-        return per < 1 ? 1 : per;
-}
 
 // How far in from the list's start a line of tiles begins:
-static inline int ui_list_line_in(const struct ui address_to ui, const struct ui_list address_to l, int line)
-{
-        int per = ui_list_per(ui, l), count = l->total - line * per, wide = ui_dev(ui, l->tiles);
-        if (!l->centre || !l->tiles)
-                return 0;
-        count = count > per ? per : count < 1 ? 1 : count;
-        return (l->w - count * wide) / 2 > 0 ? (l->w - count * wide) / 2 : 0;
-}
 
 // A tile's left edge in the window, mirrored where it reads from the right.
 static inline int ui_list_tile_x(const struct ui address_to ui, const struct ui_list address_to l, int id)
@@ -25423,29 +20960,10 @@ static inline int ui_list_tile_x(const struct ui address_to ui, const struct ui_
 }
 
 // The tile of line `line` nearest across to x (logical, from the list's start), or -1 for a line with none.
-static int ui_list_tile_near(const struct ui address_to ui, const struct ui_list address_to l, int line, int x)
-{
-        int per = ui_list_per(ui, l), wide = ui_dev(ui, l->tiles), first = line * per, count = l->total - first, column;
-        if (line < 0 || count <= 0 || wide <= 0)
-                return -1;
-        count = count > per ? per : count;
-        column = (x - ui_list_line_in(ui, l, line) + (x >= ui_list_line_in(ui, l, line) ? 0 : -wide + 1)) / wide;
-        column = column < 0 ? 0 : column >= count ? count - 1 : column;
-        return first + column;
-}
 
 // The middle across of a tile, logical (from the list's start, as if it read from the left).
-static inline int ui_list_tile_middle(const struct ui address_to ui, const struct ui_list address_to l, int id)
-{
-        int per = ui_list_per(ui, l), wide = ui_dev(ui, l->tiles);
-        return ui_list_line_in(ui, l, id / per) + id % per * wide + wide / 2;
-}
 
 // The row a place shows, in either kind of list.
-static inline int ui_list_id(const struct ui_list address_to l, int at)
-{
-        return l->virtual ? l->first + at : l->id[at];
-}
 
 // The rows' controls, served from a compact LRU pool (UI_LIST_POOL pairs, allocated lazily) so large lists never map megabytes.
 static struct ui_control address_to ui_list_control(struct ui_list address_to l, int id, int which)
@@ -25536,10 +21054,7 @@ static b32 ui_list_reserve(struct ui_list address_to l, int want)
 }
 
 // A list's rows are given again: ui_list_begin, then ui_list_add for each row in its order, then ui_list_end. The keys stay on their row by id.
-static void ui_list_begin(struct ui_list address_to l)
-{
-        l->count = 0;
-}
+// ui_list_begin: implemented in ui.asm.c
 
 static b32 ui_list_add(struct ui_list address_to l, int id)
 {
@@ -25550,41 +21065,12 @@ static b32 ui_list_add(struct ui_list address_to l, int id)
 }
 
 // The rows are given: a focus that is no longer in the list moves to its first row; no focus (-1) stays none.
-static void ui_list_end(struct ui_list address_to l)
-{
-        int at = 0;
-        if (l->focus < 0)
-                return;
-        while (at < l->count && l->id[at] != l->focus)
-                at++;
-        if (at >= l->count && l->count)
-                l->focus = l->id[0];
-}
 
 // The rows of a list in the order a comparator says of their ids (less than 0: a before b; descending reverses it). The ids move, the app's
 // data stays where it is; the caller lays the list out again. Insertion sort: stable, and a list is a few hundred rows.
 // The places [from, to) of a list ordered the same way; the places outside them stay where they are (a list of several segments).
-static void ui_list_order_range(struct ui_list address_to l, int from, int to, int (*compare)(int a, int b), b32 descending)
-{
-        if (l->virtual || !compare)
-                return;
-        from = from < 0 ? 0 : from, to = to > l->count ? l->count : to;
-        for (int at = from + 1; at < to; at++)
-                for (int back = at; back > from; back--)
-                {
-                        int cmp = compare(l->id[back - 1], l->id[back]), held = l->id[back];
-                        if (descending)
-                                cmp = -cmp;
-                        if (cmp <= 0)
-                                break;
-                        l->id[back] = l->id[back - 1], l->id[back - 1] = held;
-                }
-}
 
-static void ui_list_order(struct ui_list address_to l, int (*compare)(int a, int b), b32 descending)
-{
-        ui_list_order_range(l, 0, l->count, compare, descending);
-}
+// ui_list_order: implemented in ui.asm.c
 
 // A virtual list's places for where it is scrolled to now:
 static fn ui_list_window(const struct ui address_to ui, struct ui_list address_to l)
@@ -25726,53 +21212,14 @@ static b32 ui_view_list_bar_cancel(struct ui_list address_to l)
 }
 
 // How far across the list's rows run (device pixels): what the page gave them, else the list's own box.
-static void ui_list_across(const struct ui_list address_to l, int address_to x, int address_to w)
-{
-        *x = l->row_w > 0 ? l->row_x : l->x;
-        *w = l->row_w > 0 ? l->row_w : l->w;
-}
 
 // The same in logical pixels, for the rows' controls.
-static void ui_list_across_logical(const struct ui address_to ui, const struct ui_list address_to l, int address_to x, int address_to w)
-{
-        int across, wide;
-        ui_list_across(l, &across, &wide);
-        if (l->row_w <= 0)
-        {
-                *x = across * 100 / ui->scale, *w = wide * 100 / ui->scale;
-                return;
-        }
-        *x = (across * 100 + ui->scale - 1) / ui->scale;
-        *w = ((across + wide) * 100 + ui->scale - 1) / ui->scale - *x;
-}
 
 // The place a row is at in the list, or -1.
-static int ui_list_at(const struct ui_list address_to l, int id)
-{
-        if (l->virtual)
-                return id >= l->first && id < l->first + l->count ? id - l->first : -1;
-        for (int at = 0; at < l->count; at++)
-                if (l->id[at] == id)
-                        return at;
-        return -1;
-}
 
 // A row's top in the window (device pixels).
-static int ui_list_row_y(const struct ui_list address_to l, int at)
-{
-        return l->y + l->top[at] - l->scroll.scroll;
-}
 
 // A row's box in the window, device pixels: its span across the list and its place's top and height. False when the row is not in the list.
-static b32 ui_list_row_rect(const struct ui_list address_to l, int id, int address_to x, int address_to y, int address_to w, int address_to h)
-{
-        int at = id >= 0 ? ui_list_at(l, id) : -1, across, wide;
-        if (at < 0)
-                return false;
-        ui_list_across(l, &across, &wide);
-        *x = across, *y = ui_list_row_y(l, at), *w = wide, *h = l->tall[at];
-        return true;
-}
 
 static fn ui_list_damage(const struct ui address_to ui, const struct ui_list address_to l, int id)
 {
@@ -25808,10 +21255,7 @@ static fn ui_list_row_changed(struct ui address_to ui, struct ui_list address_to
 }
 
 // The row under a point of the window, or -1.
-static int ui_list_unpull(const struct ui address_to ui, const struct ui_list address_to l, int y)
-{
-        return ui_scroll_unpull(ui, &l->scroll, l->scroll.scroll, l->y, l->h, y);
-}
+// ui_list_unpull: implemented in ui.asm.c
 
 static int ui_list_hit(const struct ui address_to ui, const struct ui_list address_to l, int x, int y)
 {
@@ -26035,7 +21479,7 @@ static b32 ui_list_key_box(const struct ui address_to ui, const struct ui_list a
         return true;
 }
 
-static inline b32 ui_list_choosable(const struct ui_list address_to l, int id) { return !l->choosable || l->choosable(id); }
+// ui_list_choosable: implemented in ui.asm.c
 
 // The keys come into a list from box from by an arrow: of its rows in sight, the one nearest that way has them. With none that way (or by
 // Tab, key 0) the row they were on keeps them, or the first the keys may stand on.
@@ -26373,10 +21817,6 @@ static struct ui_control address_to ui_list_trailing(struct ui address_to ui, st
 static const int ui_strip_colours[] = {[UI_STRIP_EFI] = UI_ON_SURFACE, [UI_STRIP_LINUX] = UI_INFO, [UI_STRIP_SWAP] = UI_SUCCESS,
                                        [UI_STRIP_OTHER] = UI_WARNING, [UI_STRIP_FREE] = UI_SURFACE_HIGHEST, [UI_STRIP_UNPARTITIONED] = UI_ON_SURFACE_VARIANT};
 
-static int ui_strip_colour(unsigned int role)
-{
-        return ui_strip_colours[role <= UI_STRIP_UNPARTITIONED ? role : UI_STRIP_UNPARTITIONED];
-}
 
 // A height of a drive's row that holds text, logical pixels at 100 percent of the text's size, in device pixels:
 static int ui_drive_part(const struct ui address_to ui, int logical)
@@ -26385,54 +21825,6 @@ static int ui_drive_part(const struct ui address_to ui, int logical)
 }
 
 // The widths of a strip's count segments, room device pixels in all once the gaps are taken out:
-static fn ui_strip_widths(const unsigned long long address_to bytes, int count, int room, int least, int address_to widths)
-{
-        unsigned long long scaled[UI_STRIP_MOST], most = 0, total;
-        b32 small[UI_STRIP_MOST];
-        int shift = 0, sharing = 0;
-        b64 left, given = 0;
-        count = count < 0 ? 0 : count > UI_STRIP_MOST ? UI_STRIP_MOST : count;
-        room = room < 0 ? 0 : room;
-        if (!count)
-                return;
-        if ((b64)count * least >= room)
-                goto even;
-        for (int at = 0; at < count; at++)
-                most = bytes[at] > most ? bytes[at] : most;
-        while (most >> shift >= 1ull << 40)
-                shift++;
-        for (int at = 0; at < count; at++)
-                scaled[at] = bytes[at] >> shift, small[at] = false;
-        for (;;)
-        {
-                b32 more = false;
-                left = room, total = 0;
-                for (int at = 0; at < count; at++)
-                        if (small[at])
-                                left -= least;
-                        else
-                                total += scaled[at];
-                for (int at = 0; at < count; at++)
-                        if (!small[at] && (!total || left * (b64)scaled[at] / (b64)total < least))
-                                small[at] = true, more = true;
-                if (!more)
-                        break;
-        }
-        for (int at = 0; at < count; at++)
-                sharing += !small[at];
-        if (!sharing)
-        {
-even:
-                for (int at = 0; at < count; at++)
-                        widths[at] = room / count + (at < room % count);
-                return;
-        }
-        for (int at = 0; at < count; at++)
-                widths[at] = small[at] ? least : (int)(left * (b64)scaled[at] / (b64)total), given += small[at] ? 0 : widths[at];
-        for (int at = 0; at < count && given < left; at++)
-                if (!small[at])
-                        widths[at]++, given++;
-}
 
 // How tall a drive's row is (device pixels):
 static int ui_row_drive_height(const struct ui address_to ui, const struct ui_row address_to row)
@@ -26881,11 +22273,7 @@ static struct ui_control address_to ui_list_row_place(struct ui address_to ui, s
 }
 
 // Whether px (device pixels) is over a part of the row just laid out at its place (its grip, its remove button), with a little to spare each side.
-static b32 ui_list_part_x(const struct ui address_to ui, const struct ui_list address_to l, const struct ui_node address_to n, int px)
-{
-        (void)l;
-        return n && px >= n->x - ui_dev(ui, 4) && px < n->x + n->w + ui_dev(ui, 4);
-}
+// ui_list_part_x: implemented in ui.asm.c
 
 // The baseline of a role's line centred down a part.
 static int ui_row_baseline(struct ui address_to ui, const struct ui_node address_to n, int type)
@@ -27028,6 +22416,30 @@ static fn ui_row_label_about(struct ui address_to ui, struct ui_row_parts addres
 #define UI_INDENT 16 // logical pixels a tree's row is set in by for each level
 
 // A row as cells: under a list's columns its label under the first title and each of its cells under its own, cut...
+struct ui_columns
+{
+        int count;
+        const char address_to title[UI_COLUMNS_MOST];
+        int width[UI_COLUMNS_MOST];       // each column's width, logical pixels; the first's 0 until an edge is held: what the others leave
+        b32 at_end[UI_COLUMNS_MOST];      // its words at its end (a number)
+        int sorted;                       // the column the rows are in the order of, -1 none
+        b32 descending;
+        // The kit's: the header's box, each column's start and width (device pixels, as if read from the left), the title...
+        int x, y, w, h;
+        int at[UI_COLUMNS_MOST], wide[UI_COLUMNS_MOST];
+        int hover, held, held_edge; // held -1 when no edge is (an app sets it so at the start)
+        int trailing_min;           // logical pixels reserved in the last column for trailing controls (switches/tabs/buttons)
+        int ref_w;                  // logical list width when columns were manually adjusted (for proportional resize)
+        int need[UI_COLUMNS_MOST];  // logical pixels each column needs not to cut its widest words, padding included (ui_columns_need), 0 none known
+        unsigned int square;        // the kit's (ui_list_columns_fit): columns whose every cell is a check or one glyph no wider than one, and which
+                                    // so are as wide as their row is high, their check, their glyph and their title in the middle (ui_columns_pad)
+        unsigned int hidden;        // the columns the person hid (bit k, column k; never the first, the label's), from the menu of the header or of a
+                                    // row's first cell (ui_columns_menu_add): laid out none wide, and kept under key (ui_columns_keep)
+        const char address_to key;  // the app's name for the table, which the columns hidden are kept by (UI_COLUMNS_PATH), or none: not kept
+        b32 kept;                   // the kit's: what was kept for key has been read
+        struct ui_splitter split;
+};
+
 static b32 ui_row_columned(const struct ui_row address_to row) { return row->columns && row->columns->count > 1; }
 
 // A row's status dot, 6 a side, in the middle of an inset that starts at x (read as drawn) and is UI_INSET wide, and the row's height.
@@ -27061,16 +22473,8 @@ static int ui_list_cell_at(const struct ui_list address_to l, int id, int x)
 #define UI_CELL_CHECK_REACH 8
 
 // Whether column k is hidden (ui_columns.hidden): never the first.
-static inline b32 ui_columns_hidden(const struct ui_columns address_to c, int k) { return c && k > 0 && k < UI_COLUMNS_MOST && (c->hidden >> k & 1u); }
 
 // The last column shown, the one whose end is the header's.
-static inline int ui_columns_last(const struct ui_columns address_to c)
-{
-        int k = c->count - 1;
-        while (k > 0 && ui_columns_hidden(c, k))
-                k--;
-        return k > 0 ? k : 0;
-}
 
 /*
         What a column keeps between its edge and its words, its check or its title (device pixels; after, at its end as read): the inset at the
@@ -27237,6 +22641,7 @@ static b32 ui_list_tree_chevron_at(const struct ui address_to ui, const struct u
         return l->tree ? x >= -ui_dev(ui, 2) && x < ui_dev(ui, UI_INSET) : x >= -ui_dev(ui, 4) && x < ui_dev(ui, UI_INDENT);
 }
 
+
 #define UI_COLUMNS_MIN_L(c, k) ((k) == ui_columns_last(c) && (c)->trailing_min > UI_COLUMNS_LEAST ? (c)->trailing_min : UI_COLUMNS_LEAST)
 // What a columned row keeps at its last column's end: its control's room, and its remove button's after it.
 #define UI_ROW_TRAILING_NEED(row, tr) UI_ROW_TRAILING_CONTROL(row, tr)
@@ -27250,7 +22655,6 @@ static b32 ui_list_tree_chevron_at(const struct ui address_to ui, const struct u
                    : 0)
 
 static fn ui_columns_need_px(const struct ui address_to ui, struct ui_columns address_to c, int k, int px); // below
-static inline fn ui_columns_forget(struct ui_columns address_to c);
 
 // Whether words are one character: one UTF-8 sequence, its lead byte and its continuations.
 static b32 ui_one_glyph(const char address_to words)
@@ -27335,24 +22739,8 @@ static fn ui_list_columns_fit(struct ui address_to ui, struct ui_list address_to
 }
 
 // Proportionally shrink wide[from..to) above mins[from..to) to fit budget; returns total assigned.
-static int ui_columns_shrink(int address_to wide, const int address_to mins, int from, int to, int budget, int sum, int min_sum)
-{
-        int extra = budget - min_sum, surplus = sum - min_sum, used = 0;
-        for (int k = from; k < to; k++)
-                wide[k] = budget >= min_sum ? mins[k] + (surplus > 0 ? (int)((b64)extra * (wide[k] - mins[k]) / surplus) : 0) : mins[k],
-                used += wide[k];
-        return used;
-}
 
 // Proportionally scale wide[0..last) into rem (with remainder into wide[0]) while keeping wide[last] = min(mins[last], w).
-static fn ui_columns_squeeze_pre(int address_to wide, const int address_to mins, int last, int w, int sum_pre)
-{
-        int keep = mins[last] < w ? mins[last] : w, rem = w - keep, used = 0;
-        wide[last] = keep;
-        for (int k = 0; k < last; k++)
-                wide[k] = sum_pre > 0 ? (int)((b64)rem * wide[k] / sum_pre) : rem / last, used += wide[k];
-        wide[0] += rem - used;
-}
 
 /*
         What a column needs not to cut its words (ui_columns.need, logical pixels): its widest cell noted, with the padding the cells are drawn
@@ -27378,11 +22766,6 @@ static fn ui_columns_need(const struct ui address_to ui, struct ui_columns addre
         ui_columns_need_px(ui, c, k, (words[0] ? ui_kit_measure(ui, (string_address)words, UI_BODY_MEDIUM) : 0) + extra);
 }
 
-static inline fn ui_columns_forget(struct ui_columns address_to c)
-{
-        for (int k = 0; k < UI_COLUMNS_MOST; k++)
-                c->need[k] = 0;
-}
 
 /*
         The columns a person hid, kept across runs: UI_COLUMNS_PATH has a line a table, its key (ui_columns.key), a tab, how many columns it
@@ -28193,24 +23576,9 @@ static b32 ui_list_fold_map(struct ui_list address_to l)
 }
 
 // Whether a row is folded open (the app's ui_list_fold said so last).
-static b32 ui_list_folded(const struct ui_list address_to l, int id)
-{
-        return l->fold_at && id >= 0 && id < UI_LIST_FOLD_MOST && l->fold_open[id];
-}
+// ui_list_folded: implemented in ui.asm.c
 
 // Whether a row's fold has a spring running in the pool, and the pool's slot for it or a free one (-1 none).
-static int ui_list_fold_slot(const struct ui_list address_to l, int id, b32 want)
-{
-        int free_at = -1;
-        for (int k = 0; k < UI_LIST_FOLDS; k++)
-        {
-                if (l->fold_pool[k].id == id + 1)
-                        return k;
-                if (!l->fold_pool[k].id && free_at < 0)
-                        free_at = k;
-        }
-        return want ? free_at : -1;
-}
 
 // The app's word that a row folds open or shut. Its share moves from where it is to the new one, on a spring where motion is on (the list's
 // rows are laid out again as it moves); with no free spring the fold snaps to its share.
@@ -28236,10 +23604,7 @@ static void ui_list_fold(struct ui_list address_to l, int id, b32 open)
 }
 
 // A row's fold share (Q30, UI_ONE open), or -1 when the kit does not fold it. The chevron and the reveal follow it (ui_list_describe).
-static b64 ui_list_fold_share(const struct ui_list address_to l, int id)
-{
-        return l->fold_at && id >= 0 && id < UI_LIST_FOLD_MOST ? l->fold_at[id] : -1;
-}
+// ui_list_fold_share: implemented in ui.asm.c
 
 // The folds' springs are stepped, once per frame, by the app before it draws the list: each share, the layout again where one moved, and
 // the shut hook where a fold closed. The hook runs here, between frames, so the app may rebuild its rows (never inside ui_list_draw).
@@ -28268,7 +23633,10 @@ static void ui_list_fold_step(struct ui address_to ui, struct ui_list address_to
                 moved |= now != was;
         }
         if (moved)
+        {
                 ui_list_layout(ui, l);
+                ui_list_damage_all(ui, l);
+        }
         if (shut && l->shut)
                 l->shut();
 }
@@ -28441,34 +23809,12 @@ static fn ui_list_let_go(const struct ui address_to ui, struct ui_list address_t
 }
 
 // A rubber band over a list's rows:
-static inline fn ui_list_grab_set(struct ui_list address_to l, unsigned char g)
-{
-        l->grab = g;
-        l->band = g == UI_LIST_GRAB_BAND;
-        l->chord = g == UI_LIST_GRAB_BAND || g == UI_LIST_GRAB_CHORD;
-}
+// ui_list_grab_set: implemented in ui.asm.c
 
-static fn ui_list_band_begin(struct ui_list address_to l, int x, int y)
-{
-        ui_list_grab_set(l, UI_LIST_GRAB_BAND);
-        l->band_x0 = l->band_x1 = x, l->band_y1 = y;
-        l->band_at = y - l->y + l->scroll.scroll;
-}
+// ui_list_band_begin: implemented in ui.asm.c
 
-static b32 ui_list_band_follow(struct ui_list address_to l, int x, int y)
-{
-        b32 moved = x != l->band_x1 || y != l->band_y1;
-        if (!l->band)
-                return false;
-        l->band_x1 = x, l->band_y1 = y;
-        return moved;
-}
+// ui_list_band_follow: implemented in ui.asm.c
 
-static fn ui_list_band_span(const struct ui_list address_to l, int address_to from, int address_to to)
-{
-        int a = l->band_at, b = l->band_y1 - l->y + l->scroll.scroll;
-        *from = a < b ? a : b, *to = a < b ? b : a;
-}
 
 static b32 ui_list_band_rows(const struct ui address_to ui, const struct ui_list address_to l, int address_to first, int address_to last)
 {
@@ -28484,10 +23830,7 @@ static b32 ui_list_band_rows(const struct ui address_to ui, const struct ui_list
         return true;
 }
 
-static fn ui_list_band_end(struct ui_list address_to l)
-{
-        ui_list_grab_set(l, l->grab == UI_LIST_GRAB_BAND ? UI_LIST_GRAB_NONE : l->grab);
-}
+// ui_list_band_end: implemented in ui.asm.c
 
 static b32 ui_list_band_has(const struct ui address_to ui, const struct ui_list address_to l, int id)
 {
@@ -28853,7 +24196,7 @@ static int ui_list_click(struct ui address_to ui, struct ui_list address_to l, c
                         if (row >= 0 && (part = ui_list_check_at(ui, l, row, x)) >= 0)
                                 return ui_list_grab_set(l, UI_LIST_GRAB_CELL), l->cell_down = row + 1, l->cell_down_k = part, ui_list_damage(ui, l, row), -1;
                 }
-                if (l->selected && !touch && !(event->flags & (WINDOW_KEY_CONTROL | WINDOW_KEY_SHIFT)) && row >= 0 && l->selected(row))
+                if (l->selected && !touch && !(event->flags & (WINDOW_KEY_CONTROL | WINDOW_KEY_SHIFT)) && row >= 0)
                 {
                         ui_list_grab_set(l, UI_LIST_GRAB_DRAG);
                         l->drag_row = row, l->drag_x = x, l->drag_y = y;
@@ -28925,18 +24268,8 @@ static int ui_list_click(struct ui address_to ui, struct ui_list address_to l, c
 }
 
 // Whether a list currently owns an active pointer interaction (press, item drag, rubber band, chord, or right-hold).
-static inline b32 ui_list_active(const struct ui_list address_to l)
-{
-        return l->grab != UI_LIST_GRAB_NONE || l->press.down;
-}
 
 // Whether (x, y) in device pixels lies within the list's row span.
-static inline b32 ui_list_in(const struct ui_list address_to l, int x, int y)
-{
-        int across, wide;
-        ui_list_across(l, &across, &wide);
-        return x >= across && x < across + wide && y >= l->y && y < l->y + l->h;
-}
 
 // Routes a pointer motion or button event across every list in a view (v->item[at].list):
 static int ui_view_list_click(struct ui address_to ui, struct ui_view address_to v, const struct window_event address_to event,
@@ -28993,11 +24326,6 @@ static b32 ui_list_edge_scroll(const struct ui address_to ui, struct ui_list add
         is its cells a tab apart, as a table pasted wants it (an empty cell keeps its place); any other row is its label, and its
         value or its note after a colon.
 */
-static const char address_to ui_row_said(const struct ui_row address_to row, int k)
-{
-        const char address_to words = k == 0 ? row->label : k > 0 && k < UI_COLUMNS_MOST ? row->cells[k] : row->value && row->value[0] ? row->value : k == -2 ? row->note : null;
-        return words && words[0] ? words : null;
-}
 
 
 static fn ui_list_row_text(const struct ui_list address_to l, int id, char address_to into, positive room)
@@ -29435,8 +24763,6 @@ static inline b32 ui_page_in_column(const struct ui_page address_to p, int x)
         return ui_rtl() ? x >= p->seam && x < p->width : x >= 0 && x < p->seam;
 }
 
-static inline int ui_page_column_top(const struct ui_page address_to p) { return p->column_bottom > p->column_top ? p->column_top : p->top; }
-static inline int ui_page_column_bottom(const struct ui_page address_to p) { return p->column_bottom > p->column_top ? p->column_bottom : p->bottom; }
 
 static int ui_page_column_unpull(const struct ui address_to ui, const struct ui_page address_to p, int y)
 {
@@ -29518,21 +24844,6 @@ static fn ui_page_column_show(const struct ui address_to ui, struct ui_page addr
                 ui_page_changed(p);
 }
 
-static int ui_page_column_key(const struct ui_page address_to p, int key, int group)
-{
-        int last = p->column.count - 1;
-        switch (key)
-        {
-        case UI_KEY_UP: group--; break;
-        case UI_KEY_DOWN: group++; break;
-        case UI_KEY_HOME: group = 0; break;
-        case UI_KEY_END: group = last; break;
-        case UI_KEY_PAGE_UP: group -= UI_COLUMN_PAGE; break;
-        case UI_KEY_PAGE_DOWN: group += UI_COLUMN_PAGE; break;
-        default: return -1;
-        }
-        return group < 0 ? 0 : group > last ? last : group;
-}
 
 static fn ui_page_column_place(const struct ui address_to ui, struct ui_page address_to p)
 {
@@ -29807,7 +25118,8 @@ static fn ui_page_damage(struct ui_page address_to p, int top, int bottom)
 // The page's body changed in its band (the kit's own change: a press, a finger, a key, a menu).
 static fn ui_page_changed(struct ui_page address_to p)
 {
-        ui_page_damage(p, p->top, p->bottom);
+        int top = ui_page_column_top(p), bottom = ui_page_column_bottom(p);
+        ui_page_damage(p, top < p->top ? top : p->top, bottom > p->bottom ? bottom : p->bottom);
 }
 
 // The page changed everywhere (the app's own data changed, or the theme turned): its whole picture is drawn again.
@@ -30307,19 +25619,6 @@ static b32 ui_lines_key(const struct ui address_to ui, struct ui_scroll address_
 
 // The two buffers of an app's window:
 // Rows [from, to) added to the rows [top, bottom) (empty when bottom <= top): the union, the empty one none.
-static void ui_rows_add(int address_to top, int address_to bottom, int from, int to)
-{
-        if (to <= from)
-                return;
-        if (*bottom <= *top)
-        {
-                *top = from;
-                *bottom = to;
-                return;
-        }
-        *top = from < *top ? from : *top;
-        *bottom = to > *bottom ? to : *bottom;
-}
 
 // Both buffers lack the whole picture: the next one is drawn whole.
 static fn ui_buffers_all(struct ui_buffers address_to b)
@@ -30521,59 +25820,15 @@ static inline b32 ui_event_hand(const struct window_event address_to event)
 }
 
 // Minimum of two nanosecond wait timeouts, where < 0 means wait indefinitely.
-static inline long ui_timeout_min(long current, long want)
-{
-        if (want < 0)
-                return current;
-        return current < 0 || want < current ? want : current;
-}
+// ui_timeout_min: implemented in ui.asm.c
 
 // Narrows current wait timeout so the loop wakes no later than deadline (in nanoseconds on the same clock as now).
-static inline long ui_deadline_wait(long current, b64 now, b64 deadline)
-{
-        long left = now >= deadline ? 0 : (long)(deadline - now);
-        return ui_timeout_min(current, left);
-}
+// ui_deadline_wait: implemented in ui.asm.c
 
 // Strips a leading "[Moonwater] " verb prefix from a line slice, updating *length when stripped.
-static const char address_to ui_strip_verb_prefix(const char address_to line, positive address_to length)
-{
-        if (line && length && *length >= 12 && !memory_compare(line, "[Moonwater] ", 12))
-        {
-                *length -= 12;
-                return line + 12;
-        }
-        return line;
-}
 
 // Formats a byte count in decimal SI units (B, KB, MB, GB, or TB with one decimal digit from 1000 GB up).
-static fn ui_size_decimal(unsigned long long bytes, char address_to into, positive room)
-{
-        static const struct { unsigned long long scale; const char address_to unit; } units[] = {
-            {1000000000ull, " GB"}, {1000000ull, " MB"}, {1000ull, " KB"}, {1ull, " B"}};
-        char digits[24];
-        if (!into || !room)
-                return;
-        if (bytes >= 1000000000000ull)
-        {
-                unsigned long long gb = (bytes + 500000000ull) / 1000000000ull;
-                digits[positive_into_string((p8 address_to)digits, (positive)(gb / 1000))] = 0;
-                string_copy_bounded((string_address)into, (string_address)digits, room);
-                string_append_bounded((string_address)into, (string_address) ".", room);
-                digits[positive_into_string((p8 address_to)digits, (positive)(gb % 1000 / 100))] = 0;
-                string_append_bounded((string_address)into, (string_address)digits, room);
-                string_append_bounded((string_address)into, (string_address) " TB", room);
-                return;
-        }
-        for (int k = 0; k < 4; k++)
-                if (bytes >= units[k].scale || k == 3)
-                {
-                        digits[positive_into_string((p8 address_to)digits, (positive)(bytes / units[k].scale))] = 0;
-                        string_copy_bounded((string_address)into, (string_address)digits, room);
-                        string_append_bounded((string_address)into, (string_address)units[k].unit, room);
-                        return;
-                }
-}
+// ui_size_decimal: implemented in ui.asm.c
 
 #define UI_WIFI_HEARD 1u
 #define UI_WIFI_JOINED 2u
@@ -30589,12 +25844,7 @@ struct ui_wifi_net
         p8 flags;
 };
 
-static fn ui_copy_span(char address_to dst, positive room, const char address_to src, positive len)
-{
-        positive n = len < room - 1 ? len : room - 1;
-        memory_copy(dst, src, n);
-        dst[n] = 0;
-}
+// ui_copy_span: implemented in ui.asm.c
 
 // Parses `moonwater wifi` output into heard and saved networks, radio-on state (*on), and optional first status note line.
 static int ui_wifi_parse(const char address_to text, positive length, struct ui_wifi_net address_to nets, int most, b32 address_to on,
@@ -33414,28 +28664,10 @@ static int ui_text_origin(const struct ui_text address_to t, const struct ui_tex
 }
 
 // A distance along a line from its start edge: x reading from the left, and from its right end reading from the right.
-static int ui_text_along(const struct ui_text_layout address_to l, int x)
-{
-        return l->base ? l->width - x : x;
-}
 
 // The x of an offset on its laid line (its cluster's left edge).
-static int ui_text_x_of(const struct ui_text_layout address_to l, p64 offset)
-{
-        for (p32 k = 0; k <= l->count; k++)
-                if (l->offset[k] >= offset)
-                        return l->x[k];
-        return l->x[l->count];
-}
 
 // The offset nearest an x on a laid line: the boundary whose edge is closest.
-static p64 ui_text_at_x(const struct ui_text_layout address_to l, int x)
-{
-        for (p32 k = 0; k < l->count; k++)
-                if (x < (l->x[k] + l->x[k + 1]) / 2)
-                        return l->offset[k];
-        return l->offset[l->count];
-}
 
 // The metrics the widget draws with, worked out again for the face, the size and the zoom.
 static fn ui_text_metrics(struct ui address_to ui, struct ui_text address_to t)
@@ -33455,34 +28687,8 @@ static int ui_text_rows(const struct ui_text address_to t)
 }
 
 // A wrapped line's rows.
-static int ui_text_wrap_indent(const struct ui_text_layout address_to l, int room)
-{
-        int indent = 0;
-        if (l->bidi)
-                return 0;
-        while (indent < (int)l->count && l->shown[l->shown_at[indent]] == ' ')
-                indent++;
-        return l->x[indent] < room / 2 ? l->x[indent] : 0;
-}
 
 // The cluster after the last of the row that starts at from: at most room wide, cut after the last blank in it when it is cut.
-static p32 ui_text_wrap_to(const struct ui_text_layout address_to l, p32 from, int room, int indent)
-{
-        p32 to = from, blank = 0;
-        int offset_x = l->x[from] - (from ? indent : 0);
-        if (l->bidi)
-                return l->count; // a line of reordered text is one row: its rows would each be reordered again
-        while (to < l->count && l->x[to + 1] - offset_x <= room)
-        {
-                if (l->shown[l->shown_at[to]] == ' ')
-                        blank = to + 1;
-                to++;
-        }
-        if (to < l->count && blank > from)
-                to = blank;
-        to = to > from ? to : from + 1;
-        return to > l->count ? l->count : to;
-}
 
 // Whether the widget has a fold closed: the rows are then not the lines from the top one on, a closed fold's lines being none.
 static b32 ui_text_folds(const struct ui_text address_to t)
@@ -33497,13 +28703,6 @@ static b32 ui_text_folds(const struct ui_text address_to t)
 static struct ui_text_layout ui_text_lay;
 
 // The x of an offset within cluster slice [from, to] of a laid line.
-static int ui_text_slice_x(const struct ui_text_layout address_to l, p32 from, p32 to, p64 offset)
-{
-        for (p32 k = from; k <= to; k++)
-                if (l->offset[k] >= offset)
-                        return l->x[k];
-        return l->x[to];
-}
 
 // How many rows a line takes: none hidden in a fold, one unless the widget wraps.
 // The rows of a laid line, one at a time from the top: each row is the clusters from..to (to is past its last). A line of no clusters has one row.
@@ -33514,16 +28713,6 @@ struct ui_text_walk
         b32 begun, last;
 };
 
-static b32 ui_text_walk_next(const struct ui_text_layout address_to l, struct ui_text_walk address_to w)
-{
-        if (w->last)
-                return false;
-        w->from = w->begun ? w->to : 0;
-        w->begun = true;
-        w->to = ui_text_wrap_to(l, w->from, w->room, w->indent);
-        w->last = w->to >= l->count;
-        return true;
-}
 
 static int ui_text_line_rows(struct ui address_to ui, struct ui_text address_to t, p64 line)
 {
@@ -33805,47 +28994,12 @@ static int ui_caret_px(const struct ui address_to ui)
 }
 
 // A fade's cover, 0 to UI_CARET_FULL, at `at` ns into a fade of `edge` ns: smoothstep, rising or falling.
-static unsigned int ui_caret_ramp(b64 at, b64 edge, int rising)
-{
-        b64 x = at * 65536 / edge, s = (3 * x * x * 65536 - 2 * x * x * x) >> 32; // 0 to 65536, exact in 64 bits
-        unsigned int cover = (unsigned int)(s * UI_CARET_FULL / 65536);
-        return rising ? cover : UI_CARET_FULL - cover;
-}
 
 // The caret's cover at q ns into a cycle of `cycle` ns (q below cycle):
-static unsigned int ui_caret_wave(b64 q, b64 cycle)
-{
-        b64 half = cycle / 2, edge = half * UI_CARET_EDGE_PERCENT / 100, reach = edge / 2;
-        if (q < reach)
-                return ui_caret_ramp(q + reach, edge, 1);
-        if (q < half - reach)
-                return UI_CARET_FULL;
-        if (q < half + reach)
-                return ui_caret_ramp(q - (half - reach), edge, 0);
-        if (q < cycle - reach)
-                return 0;
-        return ui_caret_ramp(q - (cycle - reach), edge, 1);
-}
 
 // Whether the cover is flat at q:
-static b32 ui_caret_flat(b64 q, b64 cycle)
-{
-        b64 half = cycle / 2, reach = half * UI_CARET_EDGE_PERCENT / 100 / 2;
-        return (q >= reach && q < half - reach) || (q >= half + reach && q < cycle - reach);
-}
 
 // The ns from q until the cover can next change:
-static b64 ui_caret_until(b64 q, b64 cycle)
-{
-        b64 half = cycle / 2, reach = half * UI_CARET_EDGE_PERCENT / 100 / 2, stops[4] = {reach, half - reach, half + reach, cycle - reach};
-        b64 next = cycle - q, step = UI_CARET_STEP_NS - q % UI_CARET_STEP_NS;
-        for (positive k = 0; k < 4; k++)
-                if (stops[k] > q && stops[k] - q < next)
-                        next = stops[k] - q;
-        if (ui_caret_flat(q, cycle) || next < step)
-                return next;
-        return step;
-}
 
 // The caret is solid for the next half cycle whatever the blink says:
 static fn ui_text_wake(struct ui_text address_to t)
@@ -34094,52 +29248,9 @@ static fn ui_drop_done(const struct window_row address_to own, struct ui_drop ad
 }
 
 // A list of URIs (text/uri-list:
-static int ui_hex_digit(p8 c)
-{
-        return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
-}
+// ui_hex_digit: implemented in ui.asm.c
 
-static positive ui_uri_next(const p8 address_to bytes, positive length, positive address_to at, p8 address_to into, positive room)
-{
-        while (*at < length && room > 1)
-        {
-                positive start = *at, stop = start, put = 0, from;
-                b32 good = true;
-                while (stop < length && bytes[stop] != '\n' && bytes[stop] != '\r')
-                        stop++;
-                *at = stop;
-                while (*at < length && (bytes[*at] == '\n' || bytes[*at] == '\r'))
-                        (*at)++;
-                if (stop - start < 8 || memory_compare(bytes + start, "file://", 7))
-                        continue;
-                from = start + 7;
-                if (bytes[from] != '/')
-                {
-                        // file://host/path: only this machine's.
-                        if (stop - from < 10 || memory_compare(bytes + from, "localhost/", 10))
-                                continue;
-                        from += 9;
-                }
-                for (positive k = from; k < stop && good; k++)
-                {
-                        p8 c = bytes[k];
-                        if (c == '%')
-                        {
-                                int hi = k + 2 < stop ? ui_hex_digit(bytes[k + 1]) : -1, lo = k + 2 < stop ? ui_hex_digit(bytes[k + 2]) : -1;
-                                good = hi >= 0 && lo >= 0;
-                                c = (p8)(hi << 4 | lo), k += 2;
-                        }
-                        good = good && c && put + 1 < room;
-                        if (good)
-                                into[put++] = c;
-                }
-                if (!good || !put || into[0] != '/')
-                        continue;
-                into[put] = end;
-                return put;
-        }
-        return 0;
-}
+// ui_uri_next: implemented in ui.asm.c
 
 // A drop of files as a command line takes it:
 static positive ui_uris_quoted(const p8 address_to bytes, positive length, p8 address_to address_to text, positive address_to room)
@@ -34274,39 +29385,8 @@ static p32 ui_text_clip(struct ui_text address_to t, const struct window_event a
 }
 
 // Whether a command is a field's:
-static b32 ui_text_field_command(p32 command)
-{
-        switch (command)
-        {
-        case DOC_CMD_LEFT: case DOC_CMD_RIGHT: case DOC_CMD_WORD_LEFT: case DOC_CMD_WORD_RIGHT: case DOC_CMD_HOME: case DOC_CMD_END:
-        case DOC_CMD_TOP: case DOC_CMD_BOTTOM: case DOC_CMD_SELECT_LEFT: case DOC_CMD_SELECT_RIGHT: case DOC_CMD_SELECT_WORD_LEFT:
-        case DOC_CMD_SELECT_WORD_RIGHT: case DOC_CMD_SELECT_HOME: case DOC_CMD_SELECT_END: case DOC_CMD_SELECT_TOP:
-        case DOC_CMD_SELECT_BOTTOM: case DOC_CMD_BACKSPACE: case DOC_CMD_DELETE: case DOC_CMD_DELETE_WORD_LEFT:
-        case DOC_CMD_DELETE_WORD_RIGHT: case DOC_CMD_DELETE_LINE_LEFT: case DOC_CMD_DELETE_LINE_RIGHT: case DOC_CMD_NEWLINE:
-        case DOC_CMD_TRANSPOSE: case DOC_CMD_UNDO: case DOC_CMD_REDO: case DOC_CMD_CUT: case DOC_CMD_COPY: case DOC_CMD_PASTE:
-        case DOC_CMD_SELECT_ALL: case DOC_CMD_SELECT_LINE: case DOC_CMD_EXPAND: case DOC_CMD_SHRINK: case DOC_CMD_SINGLE:
-        case DOC_CMD_MENU:
-                return true;
-        }
-        return false;
-}
 
 // A masked field has no words to tell apart: a word's move, delete or selection is the whole line's.
-static p32 ui_text_masked_command(p32 command)
-{
-        switch (command)
-        {
-        case DOC_CMD_WORD_LEFT: return DOC_CMD_HOME;
-        case DOC_CMD_WORD_RIGHT: return DOC_CMD_END;
-        case DOC_CMD_SELECT_WORD_LEFT: return DOC_CMD_SELECT_HOME;
-        case DOC_CMD_SELECT_WORD_RIGHT: return DOC_CMD_SELECT_END;
-        case DOC_CMD_DELETE_WORD_LEFT: return DOC_CMD_DELETE_LINE_LEFT;
-        case DOC_CMD_DELETE_WORD_RIGHT: return DOC_CMD_DELETE_LINE_RIGHT;
-        case DOC_CMD_EXPAND: return DOC_CMD_SELECT_ALL;
-        case DOC_CMD_TRANSPOSE: return DOC_CMD_NONE;
-        }
-        return command;
-}
 
 // A command of the keymap that needs the view or the clipboard; the rest go to text.c's doc_command.
 // Left and Right go where the screen says:
@@ -34511,19 +29591,6 @@ static p32 ui_text_zoom(struct ui address_to ui, struct ui_text address_to t, p3
         return UI_TEXT_MOVED;
 }
 
-static b32 ui_text_is_app_command(p32 command)
-{
-        switch (command)
-        {
-        case DOC_CMD_SAVE: case DOC_CMD_SAVE_AS: case DOC_CMD_OPEN: case DOC_CMD_NEW:
-        case DOC_CMD_NEW_WINDOW: case DOC_CMD_CLOSE: case DOC_CMD_NEXT_TAB: case DOC_CMD_PREVIOUS_TAB:
-        case DOC_CMD_FIND: case DOC_CMD_REPLACE: case DOC_CMD_FIND_NEXT: case DOC_CMD_FIND_PREVIOUS:
-        case DOC_CMD_GOTO_LINE:
-                return true;
-        default:
-                return false;
-        }
-}
 
 static p32 ui_text_hex_command(struct ui address_to ui, struct ui_text address_to t, p32 command)
 {
@@ -34729,15 +29796,6 @@ static p32 ui_text_command(struct ui address_to ui, struct ui_text address_to t,
 }
 
 // A field whose app does not take Up and Down:
-static p32 ui_text_as_line(p32 command)
-{
-        static const p32 map[][2] = {{DOC_CMD_UP, DOC_CMD_HOME}, {DOC_CMD_DOWN, DOC_CMD_END},
-                                     {DOC_CMD_SELECT_UP, DOC_CMD_SELECT_HOME}, {DOC_CMD_SELECT_DOWN, DOC_CMD_SELECT_END}};
-        for (int k = 0; k < 4; k++)
-                if (map[k][0] == command)
-                        return map[k][1];
-        return command;
-}
 
 // A key: the keymap's command, or the character typed. AltGr always types; a key with Control or Alt that is no...
 static p32 ui_text_key(struct ui address_to ui, struct ui_text address_to t, const struct window_event address_to event)
@@ -34795,21 +29853,7 @@ static struct ui_select address_to ui_text_sel(struct ui_text address_to t);
 #define UI_SELECT_WORDS 2
 #define UI_SELECT_LINES 3
 
-static int ui_select_kind(int clicks)
-{
-        return clicks == 3 ? UI_SELECT_LINES : clicks == 2 ? UI_SELECT_WORDS : UI_SELECT_CHARS;
-}
 
-static void ui_select_extend(int kind, p64 press_start, p64 press_finish, p64 start, p64 finish, p64 at, p64 address_to anchor,
-                             p64 address_to active)
-{
-        if (start < press_start)
-                *anchor = press_finish, *active = start;
-        else
-                *anchor = press_start, *active = finish > press_finish ? finish : press_finish;
-        if (kind == UI_SELECT_CHARS)
-                *active = at;
-}
 
 // A selection drag past an edge of a text widget scrolls it, smoothly, as the time passes:
 #define UI_TEXT_SCROLL_SPEED 120
@@ -34817,12 +29861,6 @@ static void ui_select_extend(int kind, p64 press_start, p64 press_finish, p64 st
 #define UI_TEXT_SCROLL_MOST 2400
 
 // The speed a drag past an edge scrolls at, in device pixels a second, for past device pixels past it at scale (the terminal's too).
-static long ui_edge_speed(long past, int scale)
-{
-        long distance = (past < 0 ? -past : past) * 100 / scale, speed = UI_TEXT_SCROLL_SPEED + distance * UI_TEXT_SCROLL_FAR;
-        speed = speed > UI_TEXT_SCROLL_MOST ? UI_TEXT_SCROLL_MOST : speed;
-        return speed * scale / 100;
-}
 
 // The steps an edge scroll owes at now (ui_edge_speed for the drag's edge), each unit thousandths of a device pixel:
 static long ui_edge_steps(struct ui_edge address_to e, int scale, long unit)
@@ -35511,8 +30549,6 @@ static b32 ui_text_op_any(void address_to self) { return doc_any_selected(&((str
 static b32 ui_text_op_within(void address_to self, p64 at) { return ui_text_selected((struct ui_text address_to)self, at); }
 static b32 ui_text_op_inside(void address_to self, int x, int y) { return ui_text_inside((struct ui_text address_to)self, x, y); }
 static void ui_text_op_copy(void address_to self, unsigned int which) { ui_text_copy((struct ui_text address_to)self, which); }
-static int ui_text_menu_of(int id) { return id == UI_SELECT_CUT ? UI_TEXT_MENU_CUT : id == UI_SELECT_COPY ? UI_TEXT_MENU_COPY : id == UI_SELECT_PASTE ? UI_TEXT_MENU_PASTE : UI_TEXT_MENU_ALL; }
-static int ui_text_select_of(int id) { return id == UI_TEXT_MENU_CUT ? UI_SELECT_CUT : id == UI_TEXT_MENU_COPY ? UI_SELECT_COPY : id == UI_TEXT_MENU_PASTE ? UI_SELECT_PASTE : UI_SELECT_ALL; }
 static p32 ui_text_op_item(struct ui address_to ui, void address_to self, int id) { return ui_text_menu_do(ui, self, ui_text_menu_of(id)); }
 
 static void ui_text_op_span(void address_to self, int kind, p64 at, p64 address_to start, p64 address_to finish)
@@ -36048,12 +31084,15 @@ struct ui_findbar_said
 // The keys go to the view when the window has them and the bar does not (ui_field_focus).
 static fn ui_findbar_keys(struct ui_findbar address_to bar, struct ui_text address_to view, b32 window)
 {
-        ui_field_focus(view, ((b32)(window)) && !(((const struct ui_text *)(&bar->field)) && ((const struct ui_text *)(&bar->field))->focused));
+        if (view)
+                ui_field_focus(view, ((b32)(window)) && !(((const struct ui_text *)(&bar->field)) && ((const struct ui_text *)(&bar->field))->focused));
 }
 
 // Updates live search highlights on view when the find bar is open in Find/Replace mode.
 static fn ui_findbar_sync(struct ui_findbar address_to bar, struct ui_text address_to view)
 {
+        if (!view)
+                return;
         if (bar->mode != UI_FINDBAR_FIND && bar->mode != UI_FINDBAR_REPLACE)
         {
                 view->live_find = null;
@@ -36078,7 +31117,7 @@ static fn ui_findbar_sync(struct ui_findbar address_to bar, struct ui_text addre
 static fn ui_findbar_close(struct ui_findbar address_to bar, struct ui_text address_to view, b32 window, b32 clear_live)
 {
         bar->mode = UI_FINDBAR_CLOSED;
-        if (clear_live)
+        if (clear_live && view)
                 view->live_find = null;
         ui_field_focus(&bar->field, false);
         ui_findbar_keys(bar, view, window);
@@ -36103,7 +31142,8 @@ static fn ui_findbar_open_path(const struct window_row address_to own, struct ui
         ui_findbar_begin(own, bar, view, mode, null, UI_FINDBAR_QUERY - 1, window);
         ui_text_set(&bar->field, (const p8 address_to)(seed ? seed : ""), length);
         doc_select_set(&bar->field.doc, length, length);
-        view->live_find = null;
+        if (view)
+                view->live_find = null;
 }
 
 static fn ui_findbar_open(const struct window_row address_to own, struct ui_findbar address_to bar, struct ui_text address_to view, int mode,
@@ -36201,11 +31241,6 @@ static int ui_findbar_enter(struct ui address_to ui, struct ui_findbar address_t
         return ui_findbar_step(ui, bar, view, back);
 }
 
-static b32 ui_findbar_is_command(p32 command)
-{
-        return command == DOC_CMD_FIND || command == DOC_CMD_REPLACE || command == DOC_CMD_GOTO_LINE || command == DOC_CMD_FIND_NEXT ||
-               command == DOC_CMD_FIND_PREVIOUS;
-}
 
 static int ui_findbar_command(struct ui address_to ui, const struct window_row address_to own, struct ui_findbar address_to bar, struct ui_text address_to view,
                               p32 command, b32 window, positive address_to count)
@@ -36245,7 +31280,7 @@ static struct ui_findbar_said ui_findbar_event(struct ui address_to ui, struct u
                 if ((event->flags & WINDOW_KEY_ALT) && (bar->mode == UI_FINDBAR_FIND || bar->mode == UI_FINDBAR_REPLACE) &&
                     memory_first_of((address_any) "cwr", (b8)c, 3))
                         bar->flags ^= c == 'c' ? DOC_FIND_CASE : c == 'w' ? DOC_FIND_WORD : DOC_FIND_REGEX, ui_findbar_sync(bar, view);
-                else if (ui_findbar_is_command(command))
+                else if (view && ui_findbar_is_command(command))
                         said.said = ui_findbar_command(ui, own, bar, view, command, window, &said.count);
                 else if (command >= DOC_CMD_FIND && command < DOC_CMDS && command != DOC_CMD_ZOOM_IN &&
                          command != DOC_CMD_ZOOM_OUT && command != DOC_CMD_ZOOM_RESET && command != DOC_CMD_WRAP &&
@@ -36259,7 +31294,8 @@ static struct ui_findbar_said ui_findbar_event(struct ui address_to ui, struct u
 
 static long ui_findbar_timeout(struct ui address_to ui, struct ui_findbar address_to bar, struct ui_text address_to view, long timeout, b32 address_to redraw)
 {
-        timeout = ui_text_timeout(ui, view, timeout, redraw);
+        if (view)
+                timeout = ui_text_timeout(ui, view, timeout, redraw);
         if (bar->mode != UI_FINDBAR_CLOSED || bar->field.focused)
                 timeout = ui_text_timeout(ui, &bar->field, timeout, redraw);
         return timeout;
@@ -37092,24 +32128,13 @@ struct ui_tokens
 #define UI_TOKENS_ITEM 1000 // a menu item's id: the hidden token it names, added to this
 
 // The end of the token that starts at at: past its separator, or the text's end.
-static positive ui_tokens_end(const p8 address_to s, positive n, p8 sep, positive at)
-{
-        while (at < n && s[at] != sep)
-                at++;
-        return at < n ? at + 1 : n;
-}
-
 // Splits the text (bytes s, length n) into tokens in k. A leading separator is the root's token, its label the separator alone.
 static int ui_tokens_split(const p8 address_to s, positive n, p8 sep, struct ui_tokens address_to k)
 {
-        int count = 0;
-        for (positive at = 0; at < n && count < UI_TOKENS_MOST; count++)
-        {
-                positive stop = ui_tokens_end(s, n, sep, at);
-                k->start[count] = at, k->finish[count] = stop;
-                k->label[count] = stop > at + 1 && s[stop - 1] == sep ? stop - 1 : stop;
-                at = stop;
-        }
+        struct ui_token_span spans[UI_TOKENS_MOST];
+        int count = (int)ui_tokens_split_scan(s, n, sep, spans, UI_TOKENS_MOST);
+        for (int i = 0; i < count; i++)
+                k->start[i] = spans[i].start, k->label[i] = spans[i].label, k->finish[i] = spans[i].finish;
         return count;
 }
 
@@ -37384,44 +32409,8 @@ struct ui_colour
 };
 
 // A colour of the wheel: hue (Q30, a turn), saturation and value (Q30, 0 to UI_ONE), as 0xrrggbb, each channel the nearest of 255.
-static unsigned int ui_colour_rgb(b64 hue, b64 saturation, b64 value)
-{
-        b64 h6, f, p, q, t, v, c[3];
-        int sector;
-        hue %= UI_ONE, hue += hue < 0 ? UI_ONE : 0;
-        saturation = saturation < 0 ? 0 : saturation > UI_ONE ? UI_ONE : saturation;
-        v = value < 0 ? 0 : value > UI_ONE ? UI_ONE : value;
-        h6 = hue * 6, sector = (int)(h6 >> UI_Q), f = h6 - ((b64)sector << UI_Q);
-        p = ui_qmul(v, UI_ONE - saturation), q = ui_qmul(v, UI_ONE - ui_qmul(saturation, f)), t = ui_qmul(v, UI_ONE - ui_qmul(saturation, UI_ONE - f));
-        switch (sector)
-        {
-        case 0: c[0] = v, c[1] = t, c[2] = p; break;
-        case 1: c[0] = q, c[1] = v, c[2] = p; break;
-        case 2: c[0] = p, c[1] = v, c[2] = t; break;
-        case 3: c[0] = p, c[1] = q, c[2] = v; break;
-        case 4: c[0] = t, c[1] = p, c[2] = v; break;
-        default: c[0] = v, c[1] = p, c[2] = q; break;
-        }
-        return (unsigned int)((c[0] * 255 + UI_HALF) >> UI_Q) << 16 | (unsigned int)((c[1] * 255 + UI_HALF) >> UI_Q) << 8 |
-               (unsigned int)((c[2] * 255 + UI_HALF) >> UI_Q);
-}
 
 // An rrggbb's hue, saturation and value (Q30): a grey keeps the hue it is given, and black the saturation too.
-static fn ui_colour_hsv(unsigned int rgb, b64 address_to hue, b64 address_to saturation, b64 address_to value)
-{
-        b64 r = rgb >> 16 & 255, g = rgb >> 8 & 255, b = rgb & 255, most = r > g ? (r > b ? r : b) : (g > b ? g : b);
-        b64 least = r < g ? (r < b ? r : b) : (g < b ? g : b), span = most - least, turn;
-        *value = ((most << UI_Q) + 127) / 255;
-        if (!most)
-                return;
-        *saturation = ((span << UI_Q) + most / 2) / most;
-        if (!span)
-                return;
-        turn = most == r ? g - b : most == g ? 2 * span + b - r : 4 * span + r - g;
-        turn += turn < 0 ? 6 * span : 0;
-        *hue = ((turn << UI_Q) + 3 * span) / (6 * span);
-        *hue -= *hue >= UI_ONE ? UI_ONE : 0;
-}
 
 // The field said again as the colour: its six digits, lower case, the caret at their end.
 static fn ui_colour_say(struct ui_colour address_to k)

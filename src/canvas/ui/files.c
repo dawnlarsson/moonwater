@@ -196,7 +196,7 @@ static string_address files_pick_title, files_pick_suggested;
 static fn files_pick(struct files_model address_to m, const struct files_entry address_to e);
 static b32 files_pick_act(int which);
 // A shortcut on the desktop (ui/icons.c, which comes after Files in the program; icons.h's ICONS_LINK_* say what came of it).
-static int icons_shortcut(const char *target, const char *name, int replace, char *made, positive room);
+int icons_shortcut(const char *target, const char *name, int replace, char *made, positive room);
 static inline fn files_reload(void)
 {
         if (files_model_is_remote(&files.big->model))
