@@ -12,10 +12,47 @@
 #define EDITOR_READ_MOST (64u << 20)
 #define EDITOR_PATH 512
 
+#define EDITOR_TERM_MAX_COLS 240
+#define EDITOR_TERM_HIST 256
+#define EDITOR_TERM_ALT_ROWS 64
+#define EDITOR_EXP_MAX 512
+
+struct editor_term_cell
+{
+        p32 ch;
+        unsigned int fg, bg; // 0 = default, else 0xffRRGGBB
+        unsigned char flags; // bit0=bold, bit1=dim, bit2=underline, bit3=reverse, bit4=strike
+};
+
+struct editor_term_state
+{
+        struct editor_term_cell cells[EDITOR_TERM_HIST * EDITOR_TERM_MAX_COLS];
+        struct editor_term_cell alt[EDITOR_TERM_ALT_ROWS * EDITOR_TERM_MAX_COLS];
+        int cols, rows;
+        int cx, cy, saved_cx, saved_cy;
+        int ring_head, hist_used; // ring_head = oldest row in cells[], hist_used = total valid rows (<= EDITOR_TERM_HIST)
+        int scroll_top, scroll_bot;
+        b32 alt_on, cursor_vis, pinned_bottom;
+        int alt_cx, alt_cy;
+        unsigned int fg, bg;
+        unsigned char flags;
+        int esc; // 0=normal, 1=ESC, 2=CSI, 3=OSC, 4=OSC_ESC, 5=CHARSET
+        b32 csi_priv, csi_has;
+        int csi_p[16], csi_n, csi_cur;
+        p32 utf8_cp;
+        int utf8_left;
+        char title[96];
+        int osc_len;
+        b32 osc_semi;
+        struct ui_scroll scroll;
+        int rx, ry, rw, rh;
+};
+
 struct editor_exp_item
 {
         char name[128];
         b32 is_dir;
+        p64 size;
 };
 
 struct editor_tab
@@ -34,14 +71,15 @@ struct editor_tab
         int pty_fd;
         bipolar pty_pid;
         b32 pty_exited;
-        int pty_esc;
-        char term_buf[16384];
-        positive term_len;
+        struct editor_term_state address_to term;
+        positive term_mapped;
         // Docked File Explorer tab (UI_DOCK_TAB_FILES)
         char exp_dir[EDITOR_PATH];
-        struct editor_exp_item exp_items[128];
-        int exp_count, exp_sel, exp_scroll;
+        struct editor_exp_item exp_items[EDITOR_EXP_MAX];
+        int exp_count, exp_sel, exp_hover;
+        struct ui_scroll exp_scroll;
         int exp_rx, exp_ry, exp_rw, exp_rh;
+        int exp_btn_up[4], exp_btn_ref[4];
         p64 exp_click_at;
         int exp_click_row;
 };
@@ -58,8 +96,12 @@ static struct
         struct ui_findbar find;
         struct ui_control strip;
         struct ui_view view;
-        struct ui_rect find_box, text_box;
+        struct ui_rect find_box, text_box, status_box;
         int pill_box[4];
+        bipolar picker;
+        int picker_out;
+        char picked[EDITOR_PATH];
+        positive picked_used;
         struct ui_control chips[2]; // the kit controls the pill places: [0] the Text | Hex switch, [1] the Wrap chip, one array so one kit call routes a press
         b32 wrap_shown, mode_shown;
         b32 pill_down;
@@ -225,6 +267,9 @@ static fn editor_tab_release(struct editor_tab address_to tab, b32 close_view)
                         system_close(tab->pty_fd), tab->pty_fd = -1;
                 if (tab->pty_pid > 0)
                         (void)system_call_2(syscall(kill), (positive)tab->pty_pid, 1), tab->pty_pid = 0;
+                if (tab->term && tab->term_mapped)
+                        (void)system_call_2(syscall(munmap), (positive)tab->term, tab->term_mapped);
+                tab->term = null, tab->term_mapped = 0;
                 return;
         }
         if (tab->kind == UI_DOCK_TAB_FILES)
@@ -902,7 +947,7 @@ static const char address_to editor_tab_name(int at)
         if (at < 0 || at >= editor.count)
                 return "";
         if (editor.tabs[at].kind == UI_DOCK_TAB_TERMINAL)
-                return "Terminal";
+                return editor.tabs[at].term && editor.tabs[at].term->title[0] ? editor.tabs[at].term->title : "Terminal";
         if (editor.tabs[at].kind == UI_DOCK_TAB_FILES)
         {
                 const char address_to base = editor_basename(editor.tabs[at].exp_dir);
@@ -1014,6 +1059,54 @@ static positive editor_status_text(char address_to text, positive room, struct d
         return at;
 }
 
+static fn editor_file_picker_open(void)
+{
+        if (editor.picker > 0)
+                return;
+        string_address words[6] = {(string_address) "/files", (string_address) "-pick", (string_address) "open", (string_address) "-title",
+                                   (string_address)WORDS(editor_open_hint), null};
+        editor.picked_used = 0, editor.picked[0] = 0;
+        if (!ui_start_piped(words, 5, null, &editor.picker, &editor.picker_out))
+                editor.picker = 0, editor.picker_out = -1;
+}
+
+static b32 editor_file_picker_poll(void)
+{
+        if (editor.picker <= 0 || editor.picker_out < 0)
+                return false;
+        p8 chunk[256];
+        b32 done = false;
+        for (int iter = 0; iter < 8; iter++)
+        {
+                bipolar n = system_call_3(syscall(read), (positive)editor.picker_out, (positive)chunk, sizeof(chunk));
+                if (n > 0)
+                {
+                        for (bipolar i = 0; i < n; i++)
+                                if (editor.picked_used + 1 < sizeof(editor.picked))
+                                        editor.picked[editor.picked_used++] = (char)chunk[i];
+                        editor.picked[editor.picked_used] = 0;
+                }
+                else
+                {
+                        if (n == 0 || (n < 0 && n != -11 && n != -4))
+                                done = true;
+                        break;
+                }
+        }
+        if (!done)
+                return false;
+        system_close(editor.picker_out), editor.picker_out = -1;
+        (void)system_call_4(syscall(wait4), (positive)editor.picker, 0, 1, 0);
+        editor.picker = 0;
+        positive len = 0;
+        while (len < editor.picked_used && editor.picked[len] && editor.picked[len] != '\n')
+                len++;
+        editor.picked[len] = 0;
+        if (len > 0 && editor.picked[0] == '/')
+                return editor_open_or_switch((string_address)editor.picked), true;
+        return false;
+}
+
 static fn editor_layout(void)
 {
         struct editor_tab address_to tab = editor_now();
@@ -1030,6 +1123,7 @@ static fn editor_layout(void)
         ui_view_begin(&editor.view, &editor.ui, editor.width, -editor.height);
         ui_host(&editor.find_box, .h = UI_FINDBAR_H, .hidden = editor.find.mode == UI_FINDBAR_CLOSED);
         ui_host(&editor.text_box, .grow = 1);
+        ui_host(&editor.status_box, .h = 28, .hidden = editor.count <= 0);
         ui_view_end(&editor.view);
 }
 
@@ -1049,87 +1143,78 @@ static b32 editor_pill_in(const int r[4], int x, int y)
         return r[2] > 0 && r[3] > 0 && x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3];
 }
 
-// Compact floating bottom-right status overlay pill (fully rounded, with Wrap toggle and fixed-width Text | Hex tab switcher).
+// Dedicated full-width bottom status bar when tabs are active (never overlaps or renders under tabs).
 static fn editor_pill_draw(struct ui address_to ui, struct editor_tab address_to tab)
 {
-        int pad_x = ui_dev(ui, 10), gap = ui_dev(ui, 6), chip_px = ui_dev(ui, 8), chip_h = ui_dev(ui, 20), ph = ui_dev(ui, 28);
+        int bx = editor.status_box.x, by = editor.status_box.y, bw = editor.status_box.w, bh = editor.status_box.h;
+        int pad_x = ui_dev(ui, 10), gap = ui_dev(ui, 8), chip_px = ui_dev(ui, 8), chip_h = ui_dev(ui, 20);
         int seg_pad = ui_dev(ui, 2), seg_h = chip_h + 2 * seg_pad;
-        // The switch is the pill's last item: the pill's pad at that end is the switch's inset above it, so its outer item's rounded end
-        // is concentric with the pill's own end, not a pad's width short of it.
-        int end_pad = (ph - seg_h) / 2;
-        int margin_r = ui_dev(ui, UI_PAD), margin_b = ui_dev(ui, 10);
-        int max_w = editor.text_box.w - 2 * margin_r;
+        unsigned int bar_bg = ui_role(UI_SURFACE_CONTAINER) | 0xff000000u;
+        unsigned int rim = ui_tone(ui_role(UI_OUTLINE_VARIANT) & 0xffffffu, 110);
         const char address_to wrap_lbl = WORDS(editor_wrap_on);
-        const char address_to extra = tab->changed_on_disk ? WORDS(editor_changed_on_disk) : editor.status[0] ? editor.status : null;
+        const char address_to extra = tab && tab->kind == UI_DOCK_TAB_EDITOR && tab->changed_on_disk ? WORDS(editor_changed_on_disk)
+                                      : editor.status[0] ? editor.status : null;
         struct ui_control address_to s = &editor.chips[0];
-        int seg_w;
-
-        // The switch is the kit's: its items are measured by the kit (its label size and its padding), so the pill is as wide as the
-        // kit draws the switch. The editor's own measure disagreed with the kit's, and the Hex item fell outside the pill.
-        if (s->kind != UI_TABS)
-                s->kind = UI_TABS, s->variant = UI_TABS_COMPACT, ui_control_start(s);
-        ui_tabs_fill(s, 2, tab->view.hex, editor_mode_name, editor_mode_marked);
-        seg_w = ui_dev(ui, ui_tabs_length(ui, s));
-        int wrap_w = tab->view.hex ? 0 : ui_kit_measure(ui, (string_address)wrap_lbl, UI_LABEL_MEDIUM) + 2 * chip_px;
-        int btns_w = seg_w + (wrap_w ? wrap_w + gap : 0);
-        int extra_w = extra ? ui_kit_measure(ui, (string_address)extra, UI_LABEL_MEDIUM) : 0;
-        char cut[256];
-        string_address info = (string_address)editor.bar_text;
-        int info_room, info_w, pw, px, py, cx, cy, sy, baseline;
-        struct ui_box box;
 
         memory_zero(editor.pill_box, sizeof(editor.pill_box));
         editor.wrap_shown = editor.mode_shown = false;
-        if (max_w < btns_w + pad_x + end_pad || editor.text_box.h < ph + 2 * margin_b)
+        if (bw <= 0 || bh <= 0)
                 return;
-        info_room = max_w - pad_x - end_pad - btns_w - gap - (extra_w ? extra_w + gap : 0);
-        if (info_room < 0)
-                extra = null, extra_w = 0, info_room = max_w - pad_x - end_pad - btns_w - gap;
-        if (info_room > 0 && editor.bar_text[0])
-                info = ui_fit(ui, info, UI_LABEL_MEDIUM, info_room, cut, sizeof(cut)), info_w = ui_kit_measure(ui, info, UI_LABEL_MEDIUM);
-        else
-                info = (string_address) "", info_w = 0;
-        pw = pad_x + end_pad + btns_w + (info_w ? info_w + gap : 0) + (extra_w ? extra_w + gap : 0);
-        if (pw > max_w)
-                pw = max_w;
-        px = ui_rtl() ? editor.text_box.x + margin_r : editor.text_box.x + editor.text_box.w - margin_r - pw;
-        py = editor.text_box.y + editor.text_box.h - margin_b - ph;
-        editor.pill_box[0] = px, editor.pill_box[1] = py, editor.pill_box[2] = pw, editor.pill_box[3] = ph;
-        box = ui_box_px(px, py, pw, ph, ph * 128);
-        ui_kit_fill(ui, &box, ui_tone(ui_role(UI_SURFACE_CONTAINER) & 0xffffffu, 236), null);
-        ui_kit_ring(ui, &box, ui_q8(ui, 1), ui_tone(ui_role(UI_OUTLINE_VARIANT) & 0xffffffu, 110));
-        baseline = ui_kit_baseline(ui, py + (ph - ui_dev(ui, ui_types[UI_LABEL_MEDIUM].line)) / 2, UI_LABEL_MEDIUM);
-        cx = px + pad_x;
-        if (extra && extra_w > 0)
-        {
-                unsigned int eink = ui_text_colour(ui, tab->changed_on_disk ? UI_WARNING : UI_ON_SURFACE_VARIANT);
-                ui_kit_text(ui, cx, baseline, (string_address)extra, UI_LABEL_MEDIUM, eink, 0);
-                cx += extra_w + gap;
-        }
-        if (info_w > 0)
-        {
-                ui_kit_text(ui, cx, baseline, info, UI_LABEL_MEDIUM, ui_text_colour(ui, UI_ON_SURFACE_VARIANT), 0);
-                cx += info_w + gap;
-        }
-        cy = py + (ph - chip_h) / 2;
-        if (wrap_w > 0)
-        {
-                // The Wrap chip is the kit's UI_BUTTON_CHIP, placed by hand as osk.c places its keys: logical units, drawn on top.
-                struct ui_control address_to c = &editor.chips[1];
+        editor.pill_box[0] = bx, editor.pill_box[1] = by, editor.pill_box[2] = bw, editor.pill_box[3] = bh;
+        ui_fill(ui, bx, by, bw, bh, bar_bg);
+        ui_fill(ui, bx, by, bw, 1, rim);
 
-                if (c->kind != UI_BUTTON)
-                        c->kind = UI_BUTTON, c->variant = UI_BUTTON_CHIP, ui_control_start(c);
-                c->label = wrap_lbl, c->on = tab->view.wrap;
-                c->x = cx * 100 / ui->scale, c->y = cy * 100 / ui->scale, c->w = wrap_w * 100 / ui->scale, c->h = 20;
-                editor.wrap_shown = true;
-                ui_control_draw(ui, c);
-                cx += wrap_w + gap;
+        int baseline = ui_kit_baseline(ui, by + (bh - ui_dev(ui, ui_types[UI_LABEL_MEDIUM].line)) / 2, UI_LABEL_MEDIUM);
+        int right_x = bx + bw - pad_x;
+        if (tab && tab->kind == UI_DOCK_TAB_EDITOR)
+        {
+                if (s->kind != UI_TABS)
+                        s->kind = UI_TABS, s->variant = UI_TABS_COMPACT, ui_control_start(s);
+                ui_tabs_fill(s, 2, tab->view.hex, editor_mode_name, editor_mode_marked);
+                int seg_w = ui_dev(ui, ui_tabs_length(ui, s));
+                int wrap_w = tab->view.hex ? 0 : ui_kit_measure(ui, (string_address)wrap_lbl, UI_LABEL_MEDIUM) + 2 * chip_px;
+                if (right_x - seg_w > bx + pad_x)
+                {
+                        right_x -= seg_w;
+                        int sy = by + (bh - seg_h) / 2;
+                        s->x = right_x * 100 / ui->scale, s->y = sy * 100 / ui->scale;
+                        s->w = ui_tabs_length(ui, s), s->h = seg_h * 100 / ui->scale;
+                        editor.mode_shown = true;
+                        ui_control_draw(ui, s);
+                        right_x -= gap;
+                }
+                if (wrap_w > 0 && right_x - wrap_w > bx + pad_x)
+                {
+                        struct ui_control address_to c = &editor.chips[1];
+                        right_x -= wrap_w;
+                        if (c->kind != UI_BUTTON)
+                                c->kind = UI_BUTTON, c->variant = UI_BUTTON_CHIP, ui_control_start(c);
+                        int cy = by + (bh - chip_h) / 2;
+                        c->label = wrap_lbl, c->on = tab->view.wrap;
+                        c->x = right_x * 100 / ui->scale, c->y = cy * 100 / ui->scale;
+                        c->w = wrap_w * 100 / ui->scale, c->h = 20;
+                        editor.wrap_shown = true;
+                        ui_control_draw(ui, c);
+                        right_x -= gap;
+                }
         }
-        // The Text | Hex switch is the kit's segmented tabs, placed by hand as the Wrap chip is.
-        sy = py + (ph - seg_h) / 2;
-        s->x = cx * 100 / ui->scale, s->y = sy * 100 / ui->scale, s->w = ui_tabs_length(ui, s), s->h = seg_h * 100 / ui->scale;
-        editor.mode_shown = true;
-        ui_control_draw(ui, s);
+        int cx = bx + pad_x, max_left = right_x - cx;
+        if (extra && max_left > 16)
+        {
+                int ew = ui_kit_measure(ui, (string_address)extra, UI_LABEL_MEDIUM);
+                if (ew <= max_left)
+                {
+                        unsigned int eink = ui_text_colour(ui, tab && tab->changed_on_disk ? UI_WARNING : UI_ON_SURFACE_VARIANT);
+                        ui_kit_text(ui, cx, baseline, (string_address)extra, UI_LABEL_MEDIUM, eink, 0);
+                        cx += ew + gap, max_left -= ew + gap;
+                }
+        }
+        if (max_left > 16 && editor.bar_text[0])
+        {
+                char cut[256];
+                string_address info = ui_fit(ui, (string_address)editor.bar_text, UI_LABEL_MEDIUM, max_left, cut, sizeof(cut));
+                ui_kit_text(ui, cx, baseline, info, UI_LABEL_MEDIUM, ui_text_colour(ui, UI_ON_SURFACE_VARIANT), 0);
+        }
 }
 
 static b32 editor_pill_event(struct editor_tab address_to tab, const struct window_event address_to event)
@@ -1321,53 +1406,337 @@ static b32 editor_pty_spawn(int address_to master_out, bipolar address_to pid_ou
         return true;
 }
 
+static struct editor_term_cell address_to editor_term_row_ptr(struct editor_term_state address_to t, int screen_y)
+{
+        if (t->alt_on)
+        {
+                int y = screen_y < 0 ? 0 : screen_y >= EDITOR_TERM_ALT_ROWS ? EDITOR_TERM_ALT_ROWS - 1 : screen_y;
+                return t->alt + (positive)y * EDITOR_TERM_MAX_COLS;
+        }
+        int base = t->hist_used > t->rows ? t->hist_used - t->rows : 0;
+        int idx = (t->ring_head + base + screen_y) % EDITOR_TERM_HIST;
+        if (idx < 0) idx += EDITOR_TERM_HIST;
+        return t->cells + (positive)idx * EDITOR_TERM_MAX_COLS;
+}
+
+static fn editor_term_clear_row(struct editor_term_cell address_to r, int from, int to, unsigned int bg)
+{
+        if (from < 0) from = 0;
+        if (to > EDITOR_TERM_MAX_COLS) to = EDITOR_TERM_MAX_COLS;
+        for (int c = from; c < to; c++)
+                r[c].ch = ' ', r[c].fg = 0, r[c].bg = bg, r[c].flags = 0;
+}
+
+static fn editor_term_scroll_up(struct editor_term_state address_to t, int top, int bot, int n)
+{
+        if (n <= 0 || top >= bot) return;
+        if (!t->alt_on && top == 0 && bot >= t->rows - 1)
+        {
+                for (int k = 0; k < n; k++)
+                {
+                        if (t->hist_used < EDITOR_TERM_HIST)
+                                t->hist_used++;
+                        else
+                                t->ring_head = (t->ring_head + 1) % EDITOR_TERM_HIST;
+                        editor_term_clear_row(editor_term_row_ptr(t, t->rows - 1), 0, EDITOR_TERM_MAX_COLS, t->bg);
+                }
+                return;
+        }
+        for (int y = top; y <= bot - n; y++)
+                memory_copy(editor_term_row_ptr(t, y), editor_term_row_ptr(t, y + n), (positive)EDITOR_TERM_MAX_COLS * sizeof(struct editor_term_cell));
+        for (int y = bot - n + 1; y <= bot; y++)
+                if (y >= top)
+                        editor_term_clear_row(editor_term_row_ptr(t, y), 0, EDITOR_TERM_MAX_COLS, t->bg);
+}
+
+static fn editor_term_scroll_down(struct editor_term_state address_to t, int top, int bot, int n)
+{
+        if (n <= 0 || top >= bot) return;
+        for (int y = bot; y >= top + n; y--)
+                memory_copy(editor_term_row_ptr(t, y), editor_term_row_ptr(t, y - n), (positive)EDITOR_TERM_MAX_COLS * sizeof(struct editor_term_cell));
+        for (int y = top; y < top + n && y <= bot; y++)
+                editor_term_clear_row(editor_term_row_ptr(t, y), 0, EDITOR_TERM_MAX_COLS, t->bg);
+}
+
+static fn editor_term_sgr(struct editor_term_state address_to t)
+{
+        int n = t->csi_n ? t->csi_n : 1;
+        for (int i = 0; i < n; i++)
+        {
+                int p = t->csi_n ? t->csi_p[i] : 0;
+                if (p == 0) t->fg = 0, t->bg = 0, t->flags = 0;
+                else if (p == 1) t->flags |= 1;
+                else if (p == 2) t->flags |= 2;
+                else if (p == 4) t->flags |= 4;
+                else if (p == 7) t->flags |= 8;
+                else if (p == 9) t->flags |= 16;
+                else if (p == 22) t->flags &= (unsigned char)~3;
+                else if (p == 24) t->flags &= (unsigned char)~4;
+                else if (p == 27) t->flags &= (unsigned char)~8;
+                else if (p == 29) t->flags &= (unsigned char)~16;
+                else if (p >= 30 && p <= 37) t->fg = 0xff000000u | (window_cell_colour((unsigned int)(p - 30)) & 0xffffffu);
+                else if (p == 39) t->fg = 0;
+                else if (p >= 40 && p <= 47) t->bg = 0xff000000u | (window_cell_colour((unsigned int)(p - 40)) & 0xffffffu);
+                else if (p == 49) t->bg = 0;
+                else if (p >= 90 && p <= 97) t->fg = 0xff000000u | (window_cell_colour((unsigned int)(p - 90 + 8)) & 0xffffffu);
+                else if (p >= 100 && p <= 107) t->bg = 0xff000000u | (window_cell_colour((unsigned int)(p - 100 + 8)) & 0xffffffu);
+                else if ((p == 38 || p == 48) && i + 1 < n)
+                {
+                        b32 is_fg = (p == 38);
+                        int mode = t->csi_p[++i];
+                        if (mode == 5 && i + 1 < n)
+                        {
+                                unsigned int ci = (unsigned int)t->csi_p[++i] & 255u;
+                                unsigned int col = 0xff000000u | (window_cell_colour(ci) & 0xffffffu);
+                                if (is_fg) t->fg = col; else t->bg = col;
+                        }
+                        else if (mode == 2 && i + 3 < n)
+                        {
+                                unsigned int r = (unsigned int)t->csi_p[++i] & 255u;
+                                unsigned int g = (unsigned int)t->csi_p[++i] & 255u;
+                                unsigned int b = (unsigned int)t->csi_p[++i] & 255u;
+                                unsigned int col = 0xff000000u | (r << 16) | (g << 8) | b;
+                                if (is_fg) t->fg = col; else t->bg = col;
+                        }
+                }
+        }
+}
+
+static fn editor_term_csi(struct editor_tab address_to tab, p8 cmd)
+{
+        struct editor_term_state address_to t = tab->term;
+        if (t->csi_has && t->csi_n < 16)
+                t->csi_p[t->csi_n++] = t->csi_cur;
+        int p0 = t->csi_n > 0 ? t->csi_p[0] : 0;
+        int p1 = t->csi_n > 1 ? t->csi_p[1] : 0;
+        int n1 = p0 > 0 ? p0 : 1;
+        if (t->csi_priv)
+        {
+                if (cmd == 'h' || cmd == 'l')
+                {
+                        b32 set = (cmd == 'h');
+                        for (int i = 0; i < (t->csi_n ? t->csi_n : 1); i++)
+                        {
+                                int m = t->csi_n ? t->csi_p[i] : 0;
+                                if (m == 25) t->cursor_vis = set;
+                                else if (m == 1049 || m == 1047 || m == 47)
+                                {
+                                        if (set && !t->alt_on)
+                                        {
+                                                t->alt_on = true, t->alt_cx = t->cx, t->alt_cy = t->cy;
+                                                for (int y = 0; y < EDITOR_TERM_ALT_ROWS; y++)
+                                                        editor_term_clear_row(t->alt + (positive)y * EDITOR_TERM_MAX_COLS, 0, EDITOR_TERM_MAX_COLS, 0);
+                                                t->cx = t->cy = 0;
+                                        }
+                                        else if (!set && t->alt_on)
+                                                t->alt_on = false, t->cx = t->alt_cx, t->cy = t->alt_cy;
+                                }
+                        }
+                }
+                return;
+        }
+        switch (cmd)
+        {
+        case 'm': editor_term_sgr(t); break;
+        case 'H': case 'f':
+                t->cy = (p0 > 0 ? p0 - 1 : 0), t->cx = (p1 > 0 ? p1 - 1 : 0);
+                if (t->cy >= t->rows) t->cy = t->rows - 1;
+                if (t->cx >= t->cols) t->cx = t->cols - 1;
+                break;
+        case 'A': t->cy -= n1; if (t->cy < t->scroll_top) t->cy = t->scroll_top; break;
+        case 'B': t->cy += n1; if (t->cy > t->scroll_bot) t->cy = t->scroll_bot; break;
+        case 'C': t->cx += n1; if (t->cx >= t->cols) t->cx = t->cols - 1; break;
+        case 'D': t->cx -= n1; if (t->cx < 0) t->cx = 0; break;
+        case 'E': t->cy += n1; if (t->cy >= t->rows) t->cy = t->rows - 1; t->cx = 0; break;
+        case 'F': t->cy -= n1; if (t->cy < 0) t->cy = 0; t->cx = 0; break;
+        case 'G': case '`': t->cx = (p0 > 0 ? p0 - 1 : 0); if (t->cx >= t->cols) t->cx = t->cols - 1; break;
+        case 'd': t->cy = (p0 > 0 ? p0 - 1 : 0); if (t->cy >= t->rows) t->cy = t->rows - 1; break;
+        case 'J':
+                if (p0 == 0)
+                {
+                        editor_term_clear_row(editor_term_row_ptr(t, t->cy), t->cx, t->cols, t->bg);
+                        for (int y = t->cy + 1; y < t->rows; y++)
+                                editor_term_clear_row(editor_term_row_ptr(t, y), 0, t->cols, t->bg);
+                }
+                else if (p0 == 1)
+                {
+                        for (int y = 0; y < t->cy; y++)
+                                editor_term_clear_row(editor_term_row_ptr(t, y), 0, t->cols, t->bg);
+                        editor_term_clear_row(editor_term_row_ptr(t, t->cy), 0, t->cx + 1, t->bg);
+                }
+                else if (p0 == 2 || p0 == 3)
+                {
+                        if (p0 == 3 && !t->alt_on)
+                                t->ring_head = 0, t->hist_used = t->rows;
+                        for (int y = 0; y < t->rows; y++)
+                                editor_term_clear_row(editor_term_row_ptr(t, y), 0, EDITOR_TERM_MAX_COLS, t->bg);
+                }
+                break;
+        case 'K':
+                if (p0 == 0) editor_term_clear_row(editor_term_row_ptr(t, t->cy), t->cx, t->cols, t->bg);
+                else if (p0 == 1) editor_term_clear_row(editor_term_row_ptr(t, t->cy), 0, t->cx + 1, t->bg);
+                else if (p0 == 2) editor_term_clear_row(editor_term_row_ptr(t, t->cy), 0, t->cols, t->bg);
+                break;
+        case 'L': editor_term_scroll_down(t, t->cy, t->scroll_bot, n1); break;
+        case 'M': editor_term_scroll_up(t, t->cy, t->scroll_bot, n1); break;
+        case 'S': editor_term_scroll_up(t, t->scroll_top, t->scroll_bot, n1); break;
+        case 'T': editor_term_scroll_down(t, t->scroll_top, t->scroll_bot, n1); break;
+        case 'P':
+        {
+                struct editor_term_cell address_to r = editor_term_row_ptr(t, t->cy);
+                for (int c = t->cx; c < t->cols - n1; c++) r[c] = r[c + n1];
+                editor_term_clear_row(r, t->cols - n1 > t->cx ? t->cols - n1 : t->cx, t->cols, t->bg);
+                break;
+        }
+        case '@':
+        {
+                struct editor_term_cell address_to r = editor_term_row_ptr(t, t->cy);
+                for (int c = t->cols - 1; c >= t->cx + n1; c--) r[c] = r[c - n1];
+                editor_term_clear_row(r, t->cx, t->cx + n1 < t->cols ? t->cx + n1 : t->cols, t->bg);
+                break;
+        }
+        case 'X': editor_term_clear_row(editor_term_row_ptr(t, t->cy), t->cx, t->cx + n1 < t->cols ? t->cx + n1 : t->cols, t->bg); break;
+        case 'r':
+                t->scroll_top = p0 > 0 ? p0 - 1 : 0;
+                t->scroll_bot = p1 > 0 && p1 <= t->rows ? p1 - 1 : t->rows - 1;
+                if (t->scroll_top >= t->scroll_bot) t->scroll_top = 0, t->scroll_bot = t->rows - 1;
+                t->cx = t->cy = 0;
+                break;
+        case 's': t->saved_cx = t->cx, t->saved_cy = t->cy; break;
+        case 'u': t->cx = t->saved_cx, t->cy = t->saved_cy; break;
+        case 'n':
+                if (p0 == 6 && tab->pty_fd >= 0)
+                {
+                        char rep[32];
+                        positive at = 0;
+                        rep[at++] = 0x1b, rep[at++] = '[';
+                        at += positive_into_string((p8 address_to)(rep + at), (positive)(t->cy + 1));
+                        rep[at++] = ';';
+                        at += positive_into_string((p8 address_to)(rep + at), (positive)(t->cx + 1));
+                        rep[at++] = 'R';
+                        (void)system_call_3(syscall(write), (positive)tab->pty_fd, (positive)rep, at);
+                }
+                break;
+        }
+}
+
+static fn editor_term_put(struct editor_term_state address_to t, p32 cp)
+{
+        if (t->cx >= t->cols)
+        {
+                t->cx = 0;
+                if (t->cy >= t->scroll_bot) editor_term_scroll_up(t, t->scroll_top, t->scroll_bot, 1);
+                else t->cy++;
+        }
+        struct editor_term_cell address_to cell = editor_term_row_ptr(t, t->cy) + t->cx;
+        cell->ch = cp, cell->fg = t->fg, cell->bg = t->bg, cell->flags = t->flags;
+        t->cx++;
+}
+
 static fn editor_term_append(struct editor_tab address_to tab, const p8 address_to data, positive n)
 {
+        struct editor_term_state address_to t = tab->term;
+        if (!t) return;
         for (positive i = 0; i < n; i++)
         {
                 p8 c = data[i];
-                if (tab->pty_esc == 1)
+                if (t->esc == 5) { t->esc = 0; continue; }
+                if (t->esc == 4) { t->esc = 0; continue; }
+                if (t->esc == 3)
                 {
-                        if (c == '[') { tab->pty_esc = 2; continue; }
-                        if (c == ']') { tab->pty_esc = 3; continue; }
-                        tab->pty_esc = 0;
+                        if (c == 7) { t->esc = 0; continue; }
+                        if (c == 0x1b) { t->esc = 4; continue; }
+                        if (!t->osc_semi) { if (c == ';') t->osc_semi = true, t->osc_len = 0; }
+                        else if (t->osc_len + 1 < (int)sizeof(t->title))
+                                t->title[t->osc_len++] = (char)c, t->title[t->osc_len] = 0;
                         continue;
                 }
-                if (tab->pty_esc == 2)
+                if (t->esc == 2)
                 {
-                        if (c >= 0x40 && c <= 0x7e) tab->pty_esc = 0;
+                        if (c == '?' || c == '>' || c == '=') { t->csi_priv = true; continue; }
+                        if (c >= '0' && c <= '9') { t->csi_cur = t->csi_cur * 10 + (c - '0'), t->csi_has = true; continue; }
+                        if (c == ';')
+                        {
+                                if (t->csi_n < 16) t->csi_p[t->csi_n++] = t->csi_has ? t->csi_cur : 0;
+                                t->csi_cur = 0, t->csi_has = false;
+                                continue;
+                        }
+                        if (c >= 0x40 && c <= 0x7e) { t->esc = 0; editor_term_csi(tab, c); continue; }
+                        if (c < 0x20) continue;
                         continue;
                 }
-                if (tab->pty_esc == 3)
+                if (t->esc == 1)
                 {
-                        if (c == 7 || c == '\\') tab->pty_esc = 0;
+                        if (c == '[') { t->esc = 2, t->csi_priv = false, t->csi_has = false, t->csi_n = 0, t->csi_cur = 0; continue; }
+                        if (c == ']') { t->esc = 3, t->osc_semi = false, t->osc_len = 0; continue; }
+                        if (c == '(' || c == ')' || c == '*' || c == '+') { t->esc = 5; continue; }
+                        if (c == 'M') { if (t->cy <= t->scroll_top) editor_term_scroll_down(t, t->scroll_top, t->scroll_bot, 1); else t->cy--; }
+                        else if (c == '7') t->saved_cx = t->cx, t->saved_cy = t->cy;
+                        else if (c == '8') t->cx = t->saved_cx, t->cy = t->saved_cy;
+                        else if (c == 'c')
+                        {
+                                t->fg = t->bg = 0, t->flags = 0, t->cx = t->cy = 0, t->alt_on = false, t->cursor_vis = true;
+                                for (int y = 0; y < t->rows; y++) editor_term_clear_row(editor_term_row_ptr(t, y), 0, EDITOR_TERM_MAX_COLS, 0);
+                        }
+                        t->esc = 0;
                         continue;
                 }
-                if (c == 0x1b) { tab->pty_esc = 1; continue; }
-                if (c == '\r') continue;
-                if (c == '\b' || c == 0x7f)
+                if (t->utf8_left > 0)
                 {
-                        if (tab->term_len > 0 && tab->term_buf[tab->term_len - 1] != '\n')
-                                tab->term_len--;
+                        if ((c & 0xc0u) == 0x80u)
+                        {
+                                t->utf8_cp = (t->utf8_cp << 6) | (p32)(c & 0x3fu);
+                                if (--t->utf8_left == 0)
+                                        editor_term_put(t, t->utf8_cp);
+                                continue;
+                        }
+                        t->utf8_left = 0;
+                }
+                if (c == 0x1b) { t->esc = 1; continue; }
+                if (c == '\r') { t->cx = 0; continue; }
+                if (c == '\n' || c == 0x0b || c == 0x0c)
+                {
+                        if (t->cy >= t->scroll_bot) editor_term_scroll_up(t, t->scroll_top, t->scroll_bot, 1);
+                        else t->cy++;
                         continue;
                 }
-                if (c < 0x20 && c != '\n' && c != '\t') continue;
-                if (tab->term_len + 2 >= sizeof(tab->term_buf))
-                {
-                        positive cut = sizeof(tab->term_buf) / 2;
-                        while (cut < tab->term_len && tab->term_buf[cut] != '\n') cut++;
-                        if (cut < tab->term_len) cut++;
-                        tab->term_len -= cut;
-                        memory_copy(tab->term_buf, tab->term_buf + cut, tab->term_len);
-                }
-                tab->term_buf[tab->term_len++] = (char)c;
+                if (c == '\b') { if (t->cx > 0) t->cx--; continue; }
+                if (c == '\t') { int next = (t->cx + 8) & ~7; t->cx = next < t->cols ? next : t->cols - 1; continue; }
+                if (c < 0x20 || c == 0x7f) continue;
+                if (c < 0x80) { editor_term_put(t, (p32)c); continue; }
+                if ((c & 0xe0u) == 0xc0u) { t->utf8_cp = c & 0x1fu, t->utf8_left = 1; continue; }
+                if ((c & 0xf0u) == 0xe0u) { t->utf8_cp = c & 0x0fu, t->utf8_left = 2; continue; }
+                if ((c & 0xf8u) == 0xf0u) { t->utf8_cp = c & 0x07u, t->utf8_left = 3; continue; }
         }
-        tab->term_buf[tab->term_len] = 0;
+        if (t->pinned_bottom)
+                ui_scroll_set(&t->scroll, t->scroll.content > t->scroll.view ? t->scroll.content - t->scroll.view : 0);
+}
+
+static fn editor_term_resize(struct editor_tab address_to tab, int cols, int rows)
+{
+        struct editor_term_state address_to t = tab->term;
+        if (!t) return;
+        if (cols < 10) cols = 10;
+        if (cols > EDITOR_TERM_MAX_COLS) cols = EDITOR_TERM_MAX_COLS;
+        if (rows < 4) rows = 4;
+        if (rows > EDITOR_TERM_ALT_ROWS) rows = EDITOR_TERM_ALT_ROWS;
+        if (cols == t->cols && rows == t->rows)
+                return;
+        t->cols = cols, t->rows = rows;
+        if (t->hist_used < rows) t->hist_used = rows;
+        t->scroll_top = 0, t->scroll_bot = rows - 1;
+        if (t->cx >= cols) t->cx = cols - 1;
+        if (t->cy >= rows) t->cy = rows - 1;
+        if (tab->pty_fd >= 0)
+        {
+                unsigned short ws[4] = {(unsigned short)rows, (unsigned short)cols, 0, 0};
+                (void)system_call_3(syscall(ioctl), (positive)tab->pty_fd, 0x5414u, (positive)ws);
+        }
 }
 
 static b32 editor_term_poll(struct editor_tab address_to tab)
 {
-        p8 chunk[1024];
+        p8 chunk[4096];
         b32 got_any = false;
         if (tab->kind != UI_DOCK_TAB_TERMINAL || tab->pty_fd < 0)
                 return false;
@@ -1393,9 +1762,23 @@ static b32 editor_open_terminal(void)
         struct editor_tab address_to tab = &editor.tabs[editor.count];
         memory_zero(tab, sizeof(*tab));
         tab->kind = UI_DOCK_TAB_TERMINAL, tab->folder = -1, tab->pty_fd = -1;
+        positive bytes = (sizeof(struct editor_term_state) + 4095) & ~4095ul;
+        long mapped = (long)system_call_6(syscall(mmap), 0, bytes, 3, 0x22, -1, 0);
+        if (mapped < 0 && mapped > -4096)
+                return false;
+        tab->term = (struct editor_term_state address_to)mapped, tab->term_mapped = bytes;
+        tab->term->cols = 80, tab->term->rows = 24, tab->term->hist_used = 24;
+        tab->term->scroll_top = 0, tab->term->scroll_bot = 23;
+        tab->term->cursor_vis = true, tab->term->pinned_bottom = true;
+        for (int y = 0; y < EDITOR_TERM_HIST; y++)
+                editor_term_clear_row(tab->term->cells + (positive)y * EDITOR_TERM_MAX_COLS, 0, EDITOR_TERM_MAX_COLS, 0);
         const char address_to cwd = (const char address_to)getenv((string_address) "HOME");
         if (!editor_pty_spawn(&tab->pty_fd, &tab->pty_pid, cwd ? cwd : "/root"))
+        {
+                (void)system_call_2(syscall(munmap), (positive)tab->term, tab->term_mapped);
+                tab->term = null, tab->term_mapped = 0;
                 return false;
+        }
         editor.tab = editor.count++;
         editor_dock_add_tab(editor.tab);
         editor_keys(), editor_title_sync(), editor.dirty = true;
@@ -1404,45 +1787,119 @@ static b32 editor_open_terminal(void)
 
 static fn editor_term_draw(struct ui address_to ui, struct editor_tab address_to tab, int x, int y, int w, int h)
 {
-        unsigned int bg = ui_role(UI_SURFACE) | 0xff000000u;
-        unsigned int ink = ui_role(UI_ON_SURFACE) | 0xff000000u;
+        struct editor_term_state address_to t = tab->term;
+        unsigned int def_bg = ui_role(UI_SURFACE) | 0xff000000u;
+        unsigned int def_fg = ui_role(UI_ON_SURFACE) | 0xff000000u;
         unsigned int accent = ui_role(UI_ACCENT_BRIGHT) | 0xff000000u;
-        int pad = ui_dev(ui, 10), lh = ui_dev(ui, ui_types[UI_CODE].line + 2);
-        if (lh < 12) lh = 16;
-        ui_fill(ui, x, y, w, h, bg);
-        int max_vis = (h - 2 * pad) / lh;
-        if (max_vis < 1) max_vis = 1;
-        // Count lines and find first visible line from bottom
-        int total_lines = 1;
-        for (positive i = 0; i < tab->term_len; i++)
-                if (tab->term_buf[i] == '\n') total_lines++;
-        int skip = total_lines > max_vis ? total_lines - max_vis : 0, cur_line = 0;
-        positive start = 0;
-        while (start < tab->term_len && cur_line < skip)
-                if (tab->term_buf[start++] == '\n') cur_line++;
-        int dy = y + pad, last_x = x + pad, last_y = dy;
-        while (start <= tab->term_len && dy + lh <= y + h)
+        ui_fill(ui, x, y, w, h, def_bg);
+        if (!t || w < 24 || h < 24)
+                return;
+        t->rx = x, t->ry = y, t->rw = w, t->rh = h;
+        const font_face address_to faces[2] = {ui->mono ? ui->mono : ui->regular, ui->regular};
+        int fcount = (ui->mono && ui->regular && ui->mono != ui->regular) ? 2 : 1;
+        p32 em = ui_em(ui, ui_types[UI_CODE].size);
+        font_metrics grid = font_metrics_at(faces[0], em);
+        int cw = grid.cell_width > 4 ? grid.cell_width : ui_dev(ui, 8);
+        int ch = grid.cell_height > 8 ? grid.cell_height : ui_dev(ui, 16);
+        int pad = ui_dev(ui, 8), sbw = ui_scroll_width(ui);
+        int inner_w = w - 2 * pad - sbw, inner_h = h - 2 * pad;
+        int cols = inner_w > cw ? inner_w / cw : 10;
+        int rows = inner_h > ch ? inner_h / ch : 4;
+        editor_term_resize(tab, cols, rows);
+
+        int total_rows = t->alt_on ? t->rows : t->hist_used;
+        t->scroll.x = x + w - sbw, t->scroll.y = y, t->scroll.height = t->scroll.view = inner_h > 0 ? inner_h : ch;
+        t->scroll.content = total_rows * ch, t->scroll.scale = ui->scale > 0 ? ui->scale : 100;
+        if (t->pinned_bottom)
+                ui_scroll_set(&t->scroll, t->scroll.content > t->scroll.view ? t->scroll.content - t->scroll.view : 0);
+        else
+                ui_scroll_frame(ui, &t->scroll), ui_scroll_clamp(&t->scroll);
+
+        int scroll_px = t->scroll.scroll;
+        int first_row = scroll_px / ch;
+        int off_y = -(scroll_px % ch);
+        int max_vis = (inner_h + ch - 1) / ch + 1;
+        int base_screen = total_rows > t->rows ? total_rows - t->rows : 0;
+        font_target target = {ui->pixels, ui->pitch, ui->width, ui->height};
+        p32 flags = ui_font_flags(ui, faces[0]);
+        int prev_top = ui->top, prev_bot = ui->bottom;
+        ui->top = y > prev_top ? y : prev_top;
+        ui->bottom = y + h < prev_bot ? y + h : prev_bot;
+
+        for (int vi = 0; vi < max_vis; vi++)
         {
-                positive stop = start;
-                while (stop < tab->term_len && tab->term_buf[stop] != '\n') stop++;
-                char line[512];
-                positive len = stop - start;
-                if (len >= sizeof(line)) len = sizeof(line) - 1;
-                memory_copy(line, tab->term_buf + start, len);
-                line[len] = 0;
-                ui_kit_text(ui, x + pad, ui_kit_baseline(ui, dy, UI_CODE), (string_address)line, UI_CODE, ink, 0);
-                last_x = x + pad + ui_kit_measure(ui, (string_address)line, UI_CODE);
-                last_y = dy;
-                dy += lh;
-                if (stop >= tab->term_len) break;
-                start = stop + 1;
+                int logical_y = first_row + vi;
+                if (logical_y < 0 || logical_y >= total_rows) continue;
+                int dy = y + pad + vi * ch + off_y;
+                if (dy + ch <= y || dy >= y + h) continue;
+                struct editor_term_cell address_to r;
+                if (t->alt_on)
+                        r = t->alt + (positive)logical_y * EDITOR_TERM_MAX_COLS;
+                else
+                        r = t->cells + (positive)((t->ring_head + logical_y) % EDITOR_TERM_HIST) * EDITOR_TERM_MAX_COLS;
+                b32 is_cur_row = t->cursor_vis && (logical_y - base_screen == t->cy) && tab->pty_fd >= 0;
+                for (int c = 0; c < t->cols; )
+                {
+                        int dx = x + pad + c * cw;
+                        if (dx >= x + w - sbw) break;
+                        unsigned int fg = r[c].fg ? r[c].fg : def_fg;
+                        unsigned int bg = r[c].bg ? r[c].bg : def_bg;
+                        unsigned char fl = r[c].flags;
+                        b32 caret_here = is_cur_row && c == t->cx;
+                        if (fl & 8) { unsigned int tmp = fg; fg = bg; bg = tmp; }
+                        if (fl & 2) fg = ui_mix(fg, 55, bg);
+                        if (caret_here && tab == editor_now() && editor.focused)
+                                bg = accent, fg = ui_ink_on(accent);
+                        if (bg != def_bg)
+                                ui_fill(ui, dx, dy, cw, ch, bg);
+                        if (r[c].ch > ' ')
+                        {
+                                p32 code = r[c].ch;
+                                font_cells(ui->engine, faces, fcount, &code, 1, &grid, em, flags, &target, dx, dy, fg & 0xffffffu, FONT_SOLID | (bg & 0xffffffu));
+                        }
+                        if (fl & 4) ui_fill(ui, dx, dy + ch - 2, cw, 1, fg);
+                        if (fl & 16) ui_fill(ui, dx, dy + ch / 2, cw, 1, fg);
+                        if (caret_here && !(tab == editor_now() && editor.focused))
+                        {
+                                ui_fill(ui, dx, dy, cw, 1, accent);
+                                ui_fill(ui, dx, dy + ch - 1, cw, 1, accent);
+                                ui_fill(ui, dx, dy, 1, ch, accent);
+                                ui_fill(ui, dx + cw - 1, dy, 1, ch, accent);
+                        }
+                        c++;
+                }
         }
-        if (tab->pty_fd >= 0 && tab == editor_now() && editor.focused)
-                ui_fill(ui, last_x + 1, last_y, ui_dev(ui, 8), lh - 2, accent);
+        ui_scroll_pull(ui, &t->scroll, ui_body_px(&t->scroll.body), x, y, w - sbw, h);
+        ui_scroll_draw(ui, &t->scroll);
+        ui->top = prev_top, ui->bottom = prev_bot;
 }
 
 static fn editor_term_event(struct editor_tab address_to tab, const struct window_event address_to event)
 {
+        struct editor_term_state address_to t = tab->term;
+        if (t && event->type == WINDOW_EVENT_WHEEL)
+        {
+                if (ui_wheel_turn(&editor.ui, &t->scroll, event))
+                {
+                        int max_s = t->scroll.content > t->scroll.view ? t->scroll.content - t->scroll.view : 0;
+                        t->pinned_bottom = (t->scroll.scroll >= max_s - 4);
+                        editor.dirty = true;
+                }
+                return;
+        }
+        if (t && (event->type == WINDOW_EVENT_MOTION || event->type == WINDOW_EVENT_BUTTON))
+        {
+                int px = event->type == WINDOW_EVENT_MOTION ? (int)event->a : ui_kit.pointer_x;
+                int py = event->type == WINDOW_EVENT_MOTION ? (int)event->b : ui_kit.pointer_y;
+                b32 down = (event->flags & WINDOW_KEY_DOWN) != 0;
+                if (ui_scroll_bar(&editor.ui, &t->scroll, event->type, px, py, down))
+                {
+                        int max_s = t->scroll.content > t->scroll.view ? t->scroll.content - t->scroll.view : 0;
+                        t->pinned_bottom = (t->scroll.scroll >= max_s - 4);
+                        editor.dirty = true;
+                        return;
+                }
+        }
         if (tab->pty_fd < 0 || event->type != WINDOW_EVENT_KEY || !(event->flags & WINDOW_KEY_DOWN))
                 return;
         p8 out[8];
@@ -1452,6 +1909,11 @@ static fn editor_term_event(struct editor_tab address_to tab, const struct windo
                 p32 ch = (p32)event->b | 0x20;
                 if (ch >= 'a' && ch <= 'z')
                         out[len++] = (p8)(ch - 'a' + 1);
+                else if (event->b == '[' || event->b == '3') out[len++] = 0x1b;
+                else if (event->b == '\\' || event->b == '4') out[len++] = 0x1c;
+                else if (event->b == ']' || event->b == '5') out[len++] = 0x1d;
+                else if (event->b == '^' || event->b == '6') out[len++] = 0x1e;
+                else if (event->b == '_' || event->b == '7') out[len++] = 0x1f;
         }
         else if (event->a == 28 || event->a == 96) out[len++] = '\r';
         else if (event->a == 14) out[len++] = 0x7f;
@@ -1461,19 +1923,37 @@ static fn editor_term_event(struct editor_tab address_to tab, const struct windo
         else if (event->a == 108) out[0] = 0x1b, out[1] = '[', out[2] = 'B', len = 3;
         else if (event->a == 106) out[0] = 0x1b, out[1] = '[', out[2] = 'C', len = 3;
         else if (event->a == 105) out[0] = 0x1b, out[1] = '[', out[2] = 'D', len = 3;
-        else if (event->b >= 0x20 && event->b < 0x7f) out[len++] = (p8)event->b;
+        else if (event->a == 102) out[0] = 0x1b, out[1] = '[', out[2] = 'H', len = 3;
+        else if (event->a == 107) out[0] = 0x1b, out[1] = '[', out[2] = 'F', len = 3;
+        else if (event->a == 111) out[0] = 0x1b, out[1] = '[', out[2] = '3', out[3] = '~', len = 4;
+        else if (event->a == 110) out[0] = 0x1b, out[1] = '[', out[2] = '2', out[3] = '~', len = 4;
+        else if (event->a == 104) out[0] = 0x1b, out[1] = '[', out[2] = '5', out[3] = '~', len = 4;
+        else if (event->a == 109) out[0] = 0x1b, out[1] = '[', out[2] = '6', out[3] = '~', len = 4;
+        else if (event->b >= 0x20 && event->b < 0x110000)
+        {
+                p32 cp = (p32)event->b;
+                if (cp < 0x80) out[len++] = (p8)cp;
+                else if (cp < 0x800) out[len++] = (p8)(0xc0 | (cp >> 6)), out[len++] = (p8)(0x80 | (cp & 0x3f));
+                else if (cp < 0x10000) out[len++] = (p8)(0xe0 | (cp >> 12)), out[len++] = (p8)(0x80 | ((cp >> 6) & 0x3f)), out[len++] = (p8)(0x80 | (cp & 0x3f));
+                else out[len++] = (p8)(0xf0 | (cp >> 18)), out[len++] = (p8)(0x80 | ((cp >> 12) & 0x3f)), out[len++] = (p8)(0x80 | ((cp >> 6) & 0x3f)), out[len++] = (p8)(0x80 | (cp & 0x3f));
+        }
         if (len > 0)
+        {
+                if (t) t->pinned_bottom = true;
                 (void)system_call_3(syscall(write), (positive)tab->pty_fd, (positive)out, len);
+        }
 }
 
 static fn editor_exp_load(struct editor_tab address_to tab, const char address_to dir)
 {
         string_copy_bounded((p8 *)tab->exp_dir, (string_address)(dir && dir[0] ? dir : "/root"), sizeof(tab->exp_dir));
-        tab->exp_count = 0, tab->exp_sel = 0, tab->exp_scroll = 0;
+        tab->exp_count = 0, tab->exp_sel = 0, tab->exp_hover = -1;
+        ui_scroll_set(&tab->exp_scroll, 0);
         if (!string_equals((string_address)tab->exp_dir, (string_address) "/"))
         {
                 string_copy_bounded((p8 *)tab->exp_items[tab->exp_count].name, (string_address) "..", 128);
-                tab->exp_items[tab->exp_count++].is_dir = true;
+                tab->exp_items[tab->exp_count].is_dir = true, tab->exp_items[tab->exp_count].size = 0;
+                tab->exp_count++;
         }
         bipolar fd = system_open_at(AT_FDCWD, (string_address)tab->exp_dir, FILE_READ | O_DIRECTORY | O_CLOEXEC);
         if (fd < 0)
@@ -1482,7 +1962,7 @@ static fn editor_exp_load(struct editor_tab address_to tab, const char address_t
         bipolar got;
         while ((got = system_call_3(syscall(getdents64), (positive)fd, (positive)block, sizeof(block))) > 0)
         {
-                for (bipolar at = 0; at < got && tab->exp_count < 128;)
+                for (bipolar at = 0; at < got && tab->exp_count < EDITOR_EXP_MAX;)
                 {
                         const struct linux_dirent64 *rec = (const struct linux_dirent64 *)(block + at);
                         const char *nm = (const char *)rec->d_name;
@@ -1490,14 +1970,17 @@ static fn editor_exp_load(struct editor_tab address_to tab, const char address_t
                         if (nm[0] == '.')
                                 continue;
                         b32 is_dir = rec->d_type == 4;
-                        if (rec->d_type == 0)
+                        p64 fsz = 0;
+                        error_stat st;
+                        if (fstatat((b32)fd, (string_address)nm, address_of st, 0) == 0)
                         {
-                                error_stat st;
-                                if (fstatat((b32)fd, (string_address)nm, address_of st, 0) == 0)
+                                if (rec->d_type == 0)
                                         is_dir = (st.st_mode & 0170000u) == 0040000u;
+                                fsz = (p64)st.st_size;
                         }
                         string_copy_bounded((p8 *)tab->exp_items[tab->exp_count].name, (string_address)nm, 128);
-                        tab->exp_items[tab->exp_count++].is_dir = is_dir;
+                        tab->exp_items[tab->exp_count].is_dir = is_dir, tab->exp_items[tab->exp_count].size = fsz;
+                        tab->exp_count++;
                 }
         }
         system_close(fd);
@@ -1523,7 +2006,7 @@ static b32 editor_open_explorer(const char address_to dir)
                 return false;
         struct editor_tab address_to tab = &editor.tabs[editor.count];
         memory_zero(tab, sizeof(*tab));
-        tab->kind = UI_DOCK_TAB_FILES, tab->folder = -1, tab->pty_fd = -1, tab->exp_click_row = -1;
+        tab->kind = UI_DOCK_TAB_FILES, tab->folder = -1, tab->pty_fd = -1, tab->exp_click_row = -1, tab->exp_hover = -1;
         const char address_to home = (const char address_to)getenv((string_address) "HOME");
         editor_exp_load(tab, dir && dir[0] ? dir : (home && home[0] ? home : "/root"));
         editor.tab = editor.count++;
@@ -1559,46 +2042,119 @@ static fn editor_exp_activate(struct editor_tab address_to tab, int row)
                 editor_open_or_switch((string_address)next), editor.dirty = true;
 }
 
+static fn editor_exp_scroll_into_view(struct editor_tab address_to tab, int row_h)
+{
+        int top = tab->exp_sel * row_h, bot = top + row_h;
+        if (top < tab->exp_scroll.scroll)
+                ui_scroll_set(&tab->exp_scroll, top);
+        else if (bot > tab->exp_scroll.scroll + tab->exp_scroll.view)
+                ui_scroll_set(&tab->exp_scroll, bot - tab->exp_scroll.view);
+}
+
 static fn editor_exp_draw(struct ui address_to ui, struct editor_tab address_to tab, int x, int y, int w, int h)
 {
         unsigned int bg = ui_role(UI_SURFACE) | 0xff000000u;
+        unsigned int bar = ui_role(UI_SURFACE_CONTAINER) | 0xff000000u;
         unsigned int ink = ui_role(UI_ON_SURFACE) | 0xff000000u;
         unsigned int sub = ui_role(UI_ON_SURFACE_VARIANT) | 0xff000000u;
         unsigned int accent = ui_role(UI_ACCENT_BRIGHT) | 0xff000000u;
         unsigned int rim = ui_tone(ui_role(UI_OUTLINE_VARIANT) & 0xffffffu, 110);
-        int pad = ui_dev(ui, 10), hdr_h = ui_dev(ui, 28), row_h = ui_dev(ui, 26), icon_sz = ui_dev(ui, 15);
+        int pad = ui_dev(ui, 10), hdr_h = ui_dev(ui, 34), row_h = ui_dev(ui, 30), icon_sz = ui_dev(ui, 16);
+        int btn_sz = ui_dev(ui, 24), sbw = ui_scroll_width(ui);
         tab->exp_rx = x, tab->exp_ry = y, tab->exp_rw = w, tab->exp_rh = h;
         ui_fill(ui, x, y, w, h, bg);
+        ui_fill(ui, x, y, w, hdr_h, bar);
+
+        // Header: Up button, Refresh button, path label
+        int bx = x + ui_dev(ui, 6), by = y + (hdr_h - btn_sz) / 2;
+        tab->exp_btn_up[0] = bx, tab->exp_btn_up[1] = by, tab->exp_btn_up[2] = btn_sz, tab->exp_btn_up[3] = btn_sz;
+        ui_icon(ui, UI_ICON_UP, bx + (btn_sz - ui_dev(ui, 14)) / 2, by + (btn_sz - ui_dev(ui, 14)) / 2, ui_dev(ui, 14), 0, sub);
+        bx += btn_sz + ui_dev(ui, 2);
+        tab->exp_btn_ref[0] = bx, tab->exp_btn_ref[1] = by, tab->exp_btn_ref[2] = btn_sz, tab->exp_btn_ref[3] = btn_sz;
+        ui_icon(ui, UI_ICON_REFRESH, bx + (btn_sz - ui_dev(ui, 14)) / 2, by + (btn_sz - ui_dev(ui, 14)) / 2, ui_dev(ui, 14), 0, sub);
+        bx += btn_sz + ui_dev(ui, 6);
+
         char fitted[256];
-        string_address dpath = ui_fit(ui, (string_address)tab->exp_dir, UI_LABEL_MEDIUM, w - 2 * pad, fitted, sizeof(fitted));
-        ui_kit_text(ui, x + pad, ui_kit_baseline(ui, y + (hdr_h - ui_dev(ui, ui_types[UI_LABEL_MEDIUM].line)) / 2, UI_LABEL_MEDIUM), dpath, UI_LABEL_MEDIUM, sub, 0);
-        ui_fill(ui, x, y + hdr_h - 1, w, 1, rim);
-        int dy = y + hdr_h + ui_dev(ui, 4);
-        for (int i = tab->exp_scroll; i < tab->exp_count && dy + row_h <= y + h; i++)
+        int path_w = x + w - pad - bx;
+        if (path_w > 16)
         {
+                string_address dpath = ui_fit(ui, (string_address)tab->exp_dir, UI_LABEL_MEDIUM, path_w, fitted, sizeof(fitted));
+                ui_kit_text(ui, bx, ui_kit_baseline(ui, y + (hdr_h - ui_dev(ui, ui_types[UI_LABEL_MEDIUM].line)) / 2, UI_LABEL_MEDIUM), dpath, UI_LABEL_MEDIUM, ink, 0);
+        }
+        ui_fill(ui, x, y + hdr_h - 1, w, 1, rim);
+
+        // Real ui_scroll + overscroll stretch
+        int list_y = y + hdr_h, list_h = h - hdr_h, list_w = w - sbw;
+        if (list_h <= 0 || list_w <= 0)
+                return;
+        tab->exp_scroll.x = x + list_w, tab->exp_scroll.y = list_y, tab->exp_scroll.height = tab->exp_scroll.view = list_h;
+        tab->exp_scroll.content = tab->exp_count * row_h + ui_dev(ui, 8);
+        tab->exp_scroll.scale = ui->scale > 0 ? ui->scale : 100;
+        ui_scroll_frame(ui, &tab->exp_scroll);
+        ui_scroll_clamp(&tab->exp_scroll);
+
+        int prev_top = ui->top, prev_bot = ui->bottom;
+        ui->top = list_y > prev_top ? list_y : prev_top;
+        ui->bottom = y + h < prev_bot ? y + h : prev_bot;
+
+        int pad_top = ui_dev(ui, 4);
+        int scroll_px = tab->exp_scroll.scroll;
+        int first = (scroll_px - pad_top) / row_h;
+        if (first < 0) first = 0;
+        b32 show_size = list_w >= ui_dev(ui, 220);
+        int size_col = show_size ? ui_dev(ui, 68) : 0;
+
+        for (int i = first; i < tab->exp_count; i++)
+        {
+                int dy = list_y + pad_top + i * row_h - scroll_px;
+                if (dy >= y + h) break;
+                if (dy + row_h <= list_y) continue;
                 if (i == tab->exp_sel)
                 {
-                        struct ui_box sel = ui_box_px(x + ui_dev(ui, 4), dy, w - ui_dev(ui, 8), row_h, ui_dev(ui, 6) * 256);
-                        ui_kit_layer_fill(ui, &sel, accent & 0xffffffu, 38);
+                        struct ui_box sel = ui_box_px(x + ui_dev(ui, 4), dy + ui_dev(ui, 1), list_w - ui_dev(ui, 8), row_h - ui_dev(ui, 2), ui_dev(ui, 6) * 256);
+                        ui_kit_layer_fill(ui, &sel, accent & 0xffffffu, 42);
+                }
+                else if (i == tab->exp_hover)
+                {
+                        struct ui_box hov = ui_box_px(x + ui_dev(ui, 4), dy + ui_dev(ui, 1), list_w - ui_dev(ui, 8), row_h - ui_dev(ui, 2), ui_dev(ui, 6) * 256);
+                        ui_kit_layer_fill(ui, &hov, ink & 0xffffffu, 18);
                 }
                 char ext[8];
                 int fkind = tab->exp_items[i].is_dir ? UI_FILE_FOLDER : ui_file_kind(tab->exp_items[i].name, 0100644u);
                 const char address_to fext = tab->exp_items[i].is_dir ? null : ui_file_extension(tab->exp_items[i].name, ext, sizeof(ext));
                 ui_file_icon(ui, fkind, fext, x + pad, dy + (row_h - icon_sz) / 2, icon_sz, ink);
-                string_address lbl = ui_fit(ui, (string_address)tab->exp_items[i].name, UI_LABEL_MEDIUM, w - 2 * pad - icon_sz - ui_dev(ui, 8), fitted, sizeof(fitted));
-                ui_kit_text(ui, x + pad + icon_sz + ui_dev(ui, 8), ui_kit_baseline(ui, dy + (row_h - ui_dev(ui, ui_types[UI_LABEL_MEDIUM].line)) / 2, UI_LABEL_MEDIUM),
-                            lbl, UI_LABEL_MEDIUM, ink, 0);
-                dy += row_h;
+                int name_w = list_w - 2 * pad - icon_sz - ui_dev(ui, 8) - size_col;
+                if (name_w > 8)
+                {
+                        string_address lbl = ui_fit(ui, (string_address)tab->exp_items[i].name, UI_LABEL_MEDIUM, name_w, fitted, sizeof(fitted));
+                        ui_kit_text(ui, x + pad + icon_sz + ui_dev(ui, 8), ui_kit_baseline(ui, dy + (row_h - ui_dev(ui, ui_types[UI_LABEL_MEDIUM].line)) / 2, UI_LABEL_MEDIUM),
+                                    lbl, UI_LABEL_MEDIUM, ink, 0);
+                }
+                if (show_size && !tab->exp_items[i].is_dir)
+                {
+                        char sbuf[24];
+                        ui_size_decimal(tab->exp_items[i].size, sbuf, sizeof(sbuf));
+                        int sw = ui_kit_measure(ui, (string_address)sbuf, UI_LABEL_MEDIUM);
+                        ui_kit_text(ui, x + list_w - pad - sw, ui_kit_baseline(ui, dy + (row_h - ui_dev(ui, ui_types[UI_LABEL_MEDIUM].line)) / 2, UI_LABEL_MEDIUM),
+                                    (string_address)sbuf, UI_LABEL_MEDIUM, sub, 0);
+                }
         }
+        ui_scroll_pull(ui, &tab->exp_scroll, ui_body_px(&tab->exp_scroll.body), x, list_y, list_w, list_h);
+        ui_scroll_draw(ui, &tab->exp_scroll);
+        ui->top = prev_top, ui->bottom = prev_bot;
 }
 
 static fn editor_exp_event(struct editor_tab address_to tab, const struct window_event address_to event)
 {
-        int hdr_h = ui_dev(&editor.ui, 28), row_h = ui_dev(&editor.ui, 26);
+        int hdr_h = ui_dev(&editor.ui, 34), row_h = ui_dev(&editor.ui, 30), sbw = ui_scroll_width(&editor.ui);
         if (event->type == WINDOW_EVENT_KEY && (event->flags & WINDOW_KEY_DOWN))
         {
-                if (event->a == 103 && tab->exp_sel > 0) tab->exp_sel--, editor.dirty = true;
-                else if (event->a == 108 && tab->exp_sel + 1 < tab->exp_count) tab->exp_sel++, editor.dirty = true;
+                if (event->a == 103 && tab->exp_sel > 0) tab->exp_sel--, editor_exp_scroll_into_view(tab, row_h), editor.dirty = true;
+                else if (event->a == 108 && tab->exp_sel + 1 < tab->exp_count) tab->exp_sel++, editor_exp_scroll_into_view(tab, row_h), editor.dirty = true;
+                else if (event->a == 102) tab->exp_sel = 0, editor_exp_scroll_into_view(tab, row_h), editor.dirty = true;
+                else if (event->a == 107 && tab->exp_count > 0) tab->exp_sel = tab->exp_count - 1, editor_exp_scroll_into_view(tab, row_h), editor.dirty = true;
+                else if (event->a == 104) { tab->exp_sel = tab->exp_sel > 10 ? tab->exp_sel - 10 : 0; editor_exp_scroll_into_view(tab, row_h); editor.dirty = true; }
+                else if (event->a == 109 && tab->exp_count > 0) { tab->exp_sel = tab->exp_sel + 10 < tab->exp_count ? tab->exp_sel + 10 : tab->exp_count - 1; editor_exp_scroll_into_view(tab, row_h); editor.dirty = true; }
                 else if (event->a == 28 || event->a == 96) editor_exp_activate(tab, tab->exp_sel);
                 else if (event->a == 14 && tab->exp_count > 0 && string_equals((string_address)tab->exp_items[0].name, (string_address) ".."))
                         editor_exp_activate(tab, 0);
@@ -1606,25 +2162,57 @@ static fn editor_exp_event(struct editor_tab address_to tab, const struct window
         }
         if (event->type == WINDOW_EVENT_WHEEL)
         {
-                tab->exp_scroll += event->b > 0 ? -2 : 2;
-                if (tab->exp_scroll < 0) tab->exp_scroll = 0;
-                if (tab->exp_scroll >= tab->exp_count) tab->exp_scroll = tab->exp_count > 0 ? tab->exp_count - 1 : 0;
-                editor.dirty = true;
+                if (ui_wheel_turn(&editor.ui, &tab->exp_scroll, event))
+                        editor.dirty = true;
                 return;
         }
-        if (event->type == WINDOW_EVENT_BUTTON && (p32)event->a == UI_POINTER_LEFT && (event->flags & WINDOW_KEY_DOWN))
+        if (event->type == WINDOW_EVENT_MOTION || event->type == WINDOW_EVENT_BUTTON)
         {
-                int px = ui_kit.pointer_x, py = ui_kit.pointer_y;
-                if (px >= tab->exp_rx && px < tab->exp_rx + tab->exp_rw && py >= tab->exp_ry + hdr_h && py < tab->exp_ry + tab->exp_rh)
+                int px = event->type == WINDOW_EVENT_MOTION ? (int)event->a : ui_kit.pointer_x;
+                int py = event->type == WINDOW_EVENT_MOTION ? (int)event->b : ui_kit.pointer_y;
+                b32 down = (event->flags & WINDOW_KEY_DOWN) != 0;
+                if (ui_scroll_bar(&editor.ui, &tab->exp_scroll, event->type, px, py, down))
+                        return (void)(editor.dirty = true);
+                if (event->type == WINDOW_EVENT_MOTION)
                 {
-                        int row = tab->exp_scroll + (py - (tab->exp_ry + hdr_h + ui_dev(&editor.ui, 4))) / row_h;
-                        if (row >= 0 && row < tab->exp_count)
+                        int hov = -1;
+                        if (px >= tab->exp_rx && px < tab->exp_rx + tab->exp_rw - sbw && py >= tab->exp_ry + hdr_h && py < tab->exp_ry + tab->exp_rh)
                         {
-                                p64 now = (p64)ui_kit.now;
-                                b32 dbl = (row == tab->exp_click_row && now - tab->exp_click_at < 450000000ull);
-                                tab->exp_sel = row, tab->exp_click_row = row, tab->exp_click_at = now;
-                                if (dbl) editor_exp_activate(tab, row);
-                                editor.dirty = true;
+                                int r = (py - (tab->exp_ry + hdr_h + ui_dev(&editor.ui, 4)) + tab->exp_scroll.scroll) / row_h;
+                                if (r >= 0 && r < tab->exp_count) hov = r;
+                        }
+                        if (editor_pill_in(tab->exp_btn_up, px, py) || editor_pill_in(tab->exp_btn_ref, px, py))
+                                ui_kit_shape = WINDOW_POINTER_HAND;
+                        if (hov != tab->exp_hover)
+                                tab->exp_hover = hov, editor.dirty = true;
+                        return;
+                }
+                if ((p32)event->a == UI_POINTER_LEFT && down)
+                {
+                        if (editor_pill_in(tab->exp_btn_up, px, py))
+                        {
+                                if (tab->exp_count > 0 && string_equals((string_address)tab->exp_items[0].name, (string_address) ".."))
+                                        editor_exp_activate(tab, 0);
+                                return;
+                        }
+                        if (editor_pill_in(tab->exp_btn_ref, px, py))
+                        {
+                                char cur[EDITOR_PATH];
+                                string_copy_bounded((p8 *)cur, (string_address)tab->exp_dir, sizeof(cur));
+                                editor_exp_load(tab, cur), editor.dirty = true;
+                                return;
+                        }
+                        if (px >= tab->exp_rx && px < tab->exp_rx + tab->exp_rw - sbw && py >= tab->exp_ry + hdr_h && py < tab->exp_ry + tab->exp_rh)
+                        {
+                                int row = (py - (tab->exp_ry + hdr_h + ui_dev(&editor.ui, 4)) + tab->exp_scroll.scroll) / row_h;
+                                if (row >= 0 && row < tab->exp_count)
+                                {
+                                        p64 now = (p64)ui_kit.now;
+                                        b32 dbl = (row == tab->exp_click_row && now - tab->exp_click_at < (p64)ui_click_ns);
+                                        tab->exp_sel = row, tab->exp_click_row = row, tab->exp_click_at = now;
+                                        if (dbl) editor_exp_activate(tab, row);
+                                        editor.dirty = true;
+                                }
                         }
                 }
         }
@@ -1763,11 +2351,9 @@ static fn editor_draw(unsigned int address_to pixels)
         else
         {
                 editor_dock_draw(ui);
+                editor_pill_draw(ui, tab);
                 if (tab && tab->kind == UI_DOCK_TAB_EDITOR)
-                {
-                        editor_pill_draw(ui, tab);
                         ui_text_overlay(ui, &tab->view);
-                }
         }
         ui_findbar_overlay(ui, &editor.find);
         editor_close_dlg_draw(ui);
@@ -1779,8 +2365,10 @@ static fn editor_command(p32 command)
 {
         if (command == DOC_CMD_SAVE)
                 editor_save_asked();
-        else if (command == DOC_CMD_SAVE_AS || command == DOC_CMD_OPEN)
-                editor_open_path_bar(command == DOC_CMD_SAVE_AS ? UI_FINDBAR_SAVE_AS : UI_FINDBAR_OPEN, command == DOC_CMD_SAVE_AS);
+        else if (command == DOC_CMD_OPEN)
+                editor_file_picker_open();
+        else if (command == DOC_CMD_SAVE_AS)
+                editor_open_path_bar(UI_FINDBAR_SAVE_AS, true);
         else if (editor.count > 0 && ui_findbar_is_command(command))
                 editor_bar(command);
         else if (command == DOC_CMD_NEW)
@@ -1930,7 +2518,7 @@ static b32 editor_event(const struct window_event address_to event)
                         if (editor_pill_in(editor.blank_btn[0], ui_kit.pointer_x, ui_kit.pointer_y))
                                 return editor_open(null), editor_keys(), editor.dirty = true, true;
                         if (editor_pill_in(editor.blank_btn[1], ui_kit.pointer_x, ui_kit.pointer_y))
-                                return editor_open_path_bar(UI_FINDBAR_OPEN, false), editor.dirty = true, true;
+                                return editor_file_picker_open(), editor.dirty = true, true;
                         if (editor_pill_in(editor.blank_btn[2], ui_kit.pointer_x, ui_kit.pointer_y))
                                 return editor_open_terminal(), true;
                         if (editor_pill_in(editor.blank_btn[3], ui_kit.pointer_x, ui_kit.pointer_y))
@@ -2034,19 +2622,34 @@ static long editor_tick(long timeout, long address_to other)
         b32 redraw = false;
 
         (void)other;
-        b32 has_term = false;
+        b32 has_term = false, anim = false;
+        if (editor_file_picker_poll())
+                redraw = true;
+        if (editor.picker > 0)
+                has_term = true;
         for (int at = 0; at < editor.count; at++)
-                if (editor.tabs[at].kind == UI_DOCK_TAB_TERMINAL && editor.tabs[at].pty_fd >= 0)
+        {
+                if (editor.tabs[at].kind == UI_DOCK_TAB_TERMINAL)
                 {
-                        has_term = true;
-                        if (editor_term_poll(&editor.tabs[at]))
-                                redraw = true;
+                        if (editor.tabs[at].pty_fd >= 0)
+                        {
+                                has_term = true;
+                                if (editor_term_poll(&editor.tabs[at]))
+                                        redraw = true;
+                        }
+                        if (editor.tabs[at].term && ui_body_going(&editor.tabs[at].term->scroll.body))
+                                anim = true, redraw = true;
                 }
+                else if (editor.tabs[at].kind == UI_DOCK_TAB_FILES && ui_body_going(&editor.tabs[at].exp_scroll.body))
+                        anim = true, redraw = true;
+        }
         if (editor.count > 0 && editor_now()->kind == UI_DOCK_TAB_EDITOR)
                 timeout = ui_findbar_timeout(&editor.ui, &editor.find, &editor_now()->view, timeout, &redraw);
         else if (editor.find.mode != UI_FINDBAR_CLOSED)
                 timeout = ui_findbar_timeout(&editor.ui, &editor.find, null, timeout, &redraw);
-        if (has_term && (timeout < 0 || timeout > 33000000l))
+        if (anim && (timeout < 0 || timeout > 8000000l))
+                timeout = 8000000l;
+        else if (has_term && (timeout < 0 || timeout > 33000000l))
                 timeout = 33000000l;
         if (redraw)
                 editor.dirty = true;
@@ -2069,6 +2672,7 @@ static int editor_start(void)
         ui_free(table, editor.own.row, editor.width, editor.height, 0);
         ui_scratch_fit(&editor.ui, (unsigned int)screen_w);
         editor_dock_init();
+        editor.picker_out = -1;
         editor.always_discard = editor_discard_pref_load();
         for (int at = 0; at < editor.start_count; at++)
                 if (!editor_open(editor.start_files[at]) && !editor.count)
