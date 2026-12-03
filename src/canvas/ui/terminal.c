@@ -101,6 +101,182 @@ static struct
         unsigned int list_lost_frames;
 } terminal = {.shown = -1, .view = TERMINAL_LIVE, .hold_timeout = -1, .caret_at = {~0u, ~0u}};
 
+#define TERMINAL_TABS 8
+struct terminal_tab_slot
+{
+        struct window address_to win;
+        b32 master;
+        bipolar child;
+        b32 gone;
+        unsigned int row, col, columns, rows, view;
+        unsigned char ink, paper;
+        unsigned short style;
+        b32 reverse, alternate, cursor_visible;
+        char named[WINDOW_TITLE_MAX];
+};
+static struct
+{
+        struct terminal_tab_slot slot[TERMINAL_TABS];
+        int count, active;
+        unsigned int max_cols, history;
+        struct ui_dock_ws dock;
+} terminal_tabs;
+
+static unsigned int terminal_tab_bar_h(void)
+{
+        return terminal_tabs.count > 1 ? (unsigned int)ui_dev(&terminal.ui, 32) : 0u;
+}
+
+static void terminal_tab_save(int idx)
+{
+        if (idx < 0 || idx >= terminal_tabs.count)
+                return;
+        struct terminal_tab_slot address_to t = &terminal_tabs.slot[idx];
+        t->win = window, t->master = terminal.master, t->child = terminal.child, t->gone = terminal.gone;
+        t->row = row, t->col = column, t->columns = COLUMNS, t->rows = ROWS, t->view = terminal.view;
+        t->ink = ink, t->paper = paper, t->style = style, t->reverse = reverse;
+        t->alternate = alternate, t->cursor_visible = cursor_visible;
+        string_copy_bounded((p8 *)t->named, (string_address)terminal.named, sizeof(t->named));
+}
+
+static void terminal_configure(b32 master, unsigned int width, unsigned int height);
+
+static void terminal_tab_switch(int idx)
+{
+        if (idx < 0 || idx >= terminal_tabs.count || idx == terminal_tabs.active)
+                return;
+        terminal_tab_save(terminal_tabs.active);
+        terminal_tabs.active = idx;
+        struct terminal_tab_slot address_to t = &terminal_tabs.slot[idx];
+        window = t->win, terminal.master = t->master, terminal.child = t->child, terminal.gone = t->gone;
+        row = t->row, column = t->col, COLUMNS = t->columns, ROWS = t->rows, terminal.view = t->view;
+        ink = t->ink, paper = t->paper, style = t->style, reverse = t->reverse;
+        alternate = t->alternate, cursor_visible = t->cursor_visible;
+        string_copy_bounded((p8 *)terminal.named, (string_address)t->named, sizeof(terminal.named));
+        ui_dock_ws_focus_tab(&terminal_tabs.dock, idx);
+        terminal.valid[0] = terminal.valid[1] = 0, terminal.forced = true, terminal.dirty = true;
+        terminal_configure(terminal.master, terminal.width, terminal.height);
+}
+
+static b32 terminal_tab_new(void)
+{
+        if (terminal.reading || terminal_tabs.count >= TERMINAL_TABS || !terminal_tabs.max_cols)
+                return false;
+        b32 mfd = -1;
+        bipolar cpid = -1;
+        b32 m_raw = (b32)system_open_at(AT_FDCWD, (string_address) "/dev/ptmx", FILE_READ_WRITE | 0400 | 04000 | O_CLOEXEC);
+        int unlock = 0;
+        unsigned int pts = 0;
+        char slave_path[32] = "/dev/pts/";
+        if ((bipolar)m_raw < 0)
+                return false;
+        if (system_call_3(syscall(ioctl), (positive)m_raw, 0x40045431u, (positive)&unlock) < 0 ||
+            system_call_3(syscall(ioctl), (positive)m_raw, 0x80045430u, (positive)&pts) < 0)
+                return system_close((bipolar)m_raw), false;
+        positive at = 9;
+        at += positive_into_string((p8 address_to)(slave_path + at), (positive)pts);
+        slave_path[at] = 0;
+        struct window address_to nwin = window_open(terminal_tabs.max_cols, terminal_tabs.history);
+        if (!nwin)
+                return system_close((bipolar)m_raw), false;
+        cpid = system_fork();
+        if (cpid < 0)
+                return window_close(nwin), system_close((bipolar)m_raw), false;
+        if (cpid == 0)
+        {
+                (void)system_call_0(syscall(setsid));
+                bipolar sfd = system_open_at(AT_FDCWD, (string_address)slave_path, FILE_READ_WRITE);
+                if (sfd < 0) system_call_1(syscall(exit), 126);
+                (void)system_call_3(syscall(ioctl), (positive)sfd, 0x540eu, 0);
+                (void)system_call_3(syscall(dup3), (positive)sfd, 0, 0);
+                (void)system_call_3(syscall(dup3), (positive)sfd, 1, 0);
+                (void)system_call_3(syscall(dup3), (positive)sfd, 2, 0);
+                if (sfd > 2) system_close(sfd);
+                system_close((bipolar)m_raw);
+                string_address argv[2] = {(string_address) "/shell", null};
+                string_address envp[6] = {(string_address) "TERM=xterm-256color", (string_address) "HOME=/root",
+                                          (string_address) "PATH=/bin:/usr/bin:/bowls/bin:/", (string_address) "LANG=C.UTF-8",
+                                          (string_address) "MOONWATER_ASKED=1", null};
+                (void)system_call_3(syscall(execve), (positive) "/shell", (positive)argv, (positive)envp);
+                system_call_1(syscall(exit), 127);
+        }
+        mfd = m_raw;
+        terminal_tab_save(terminal_tabs.active);
+        int idx = terminal_tabs.count++;
+        struct terminal_tab_slot address_to t = &terminal_tabs.slot[idx];
+        memory_zero(t, sizeof(*t));
+        t->win = nwin, t->master = mfd, t->child = cpid, t->gone = false;
+        t->columns = COLUMNS, t->rows = ROWS, t->view = TERMINAL_LIVE;
+        t->ink = 7, t->paper = 0, t->cursor_visible = true;
+        string_copy_bounded((p8 *)t->named, (string_address) "Terminal", sizeof(t->named));
+        ui_dock_ws_add_tab(&terminal_tabs.dock, idx);
+        terminal_tab_switch(idx);
+        return true;
+}
+
+static void terminal_tab_close(int idx)
+{
+        if (idx < 0 || idx >= terminal_tabs.count)
+                return;
+        if (terminal_tabs.count <= 1)
+                return (void)(terminal.gone = true);
+        terminal_tab_save(terminal_tabs.active);
+        struct terminal_tab_slot address_to victim = &terminal_tabs.slot[idx];
+        if ((bipolar)victim->master >= 0) system_close((bipolar)victim->master);
+        if (victim->child > 0) (void)system_call_2(syscall(kill), (positive)victim->child, 1);
+        if (victim->win) window_close(victim->win);
+        ui_dock_ws_remove_tab(&terminal_tabs.dock, idx, true);
+        terminal_tabs.count--;
+        for (int k = idx; k < terminal_tabs.count; k++)
+                terminal_tabs.slot[k] = terminal_tabs.slot[k + 1];
+        int next = idx < terminal_tabs.count ? idx : terminal_tabs.count - 1;
+        terminal_tabs.active = -1;
+        terminal_tab_switch(next);
+}
+
+static const char address_to terminal_tab_title_cb(int tid)
+{
+        if (tid < 0 || tid >= terminal_tabs.count) return "Terminal";
+        if (tid == terminal_tabs.active && terminal.named[0]) return terminal.named;
+        return terminal_tabs.slot[tid].named[0] ? terminal_tabs.slot[tid].named : "Terminal";
+}
+static unsigned int terminal_tab_status_cb(int tid)
+{
+        if (tid < 0 || tid >= terminal_tabs.count) return UI_TAB_STATUS_NONE;
+        b32 gone = tid == terminal_tabs.active ? terminal.gone : terminal_tabs.slot[tid].gone;
+        return gone ? UI_TAB_STATUS_ERROR : UI_TAB_STATUS_NONE;
+}
+static void terminal_tab_icon_cb(struct ui address_to ui, int tid, int x, int y, int sz, unsigned int ink)
+{
+        (void)tid;
+        ui_icon(ui, UI_ICON_TERMINAL, x, y, sz, 0, ink);
+}
+static void terminal_tab_focus_cb(int tid, int leaf) { (void)leaf; terminal_tab_switch(tid); }
+static void terminal_tab_close_cb(int tid) { terminal_tab_close(tid); }
+static void terminal_tab_add_cb(int leaf, b32 menu_req, int px, int py) { (void)leaf, (void)menu_req, (void)px, (void)py; terminal_tab_new(); }
+static void terminal_tab_tear_off_cb(int tid)
+{
+        string_address argv[2] = {(string_address) "/terminal", null};
+        ui_start_apart(argv, 1);
+        if (terminal_tabs.count > 1) terminal_tab_close(tid);
+}
+static void terminal_tab_dirty_cb(void) { terminal.dirty = true; }
+
+static struct ui_dock_ws_ops terminal_dock_ops(void)
+{
+        return (struct ui_dock_ws_ops){
+            .tab_count = terminal_tabs.count,
+            .tab_title = terminal_tab_title_cb,
+            .tab_status = terminal_tab_status_cb,
+            .tab_icon = terminal_tab_icon_cb,
+            .on_focus = terminal_tab_focus_cb,
+            .on_close = terminal_tab_close_cb,
+            .on_add = terminal_tab_add_cb,
+            .on_tear_off = terminal_tab_tear_off_cb,
+            .on_dirty = terminal_tab_dirty_cb,
+        };
+}
+
 static unsigned int terminal_caret_index = ~0u, terminal_caret_cover = UI_CARET_FULL, terminal_caret_marks;
 static b32 terminal_caret_block;
 static unsigned int terminal_colour[256];
@@ -1305,6 +1481,14 @@ static b32 terminal_frame(void)
                 terminal.bar_first[slot] = first, terminal.bar_shown[slot] = shown,
                 terminal.bar_total[slot] = total, terminal.bar_drawn[slot] = TERMINAL_BAR_KEY();
         terminal_overlay(whole, slot);
+        if (terminal_tabs.count > 1)
+        {
+                struct ui kit = terminal_kit(whole);
+                struct ui_dock_ws_ops ops = terminal_dock_ops();
+                unsigned int tbh = terminal_tab_bar_h();
+                ui_dock_ws_draw(&kit, &terminal_tabs.dock, 0, 0, (int)terminal.width, (int)tbh, &ops);
+                terminal_damage_add(&x1, &y1, &x2, &y2, 0, 0, (int)terminal.width, (int)tbh);
+        }
         if (full)
                 table->damage_x[own] = table->damage_y[own] = 0, table->damage_width[own] = terminal.width, table->damage_height[own] = terminal.height;
         else if (screen && ROWS <= TERMINAL_SPAN_ROWS)
@@ -1391,7 +1575,11 @@ static unsigned int terminal_pixels(unsigned int columns, unsigned int rows, uns
 }
 
 static unsigned int terminal_columns(unsigned int width) { return width > terminal.pad ? (width - terminal.pad) / terminal.cell_w : 1; }
-static unsigned int terminal_rows(unsigned int height) { return height > 2 * terminal.margin ? (height - 2 * terminal.margin) / terminal.cell_h : 1; }
+static unsigned int terminal_rows(unsigned int height)
+{
+        unsigned int tbh = terminal_tab_bar_h();
+        return height > 2 * terminal.margin + tbh ? (height - 2 * terminal.margin - tbh) / terminal.cell_h : 1;
+}
 
 static void terminal_open(unsigned int wide, unsigned int high, unsigned int left, unsigned int top,
                           unsigned int address_to columns, unsigned int address_to rows, const unsigned int address_to cells)
@@ -1427,8 +1615,9 @@ static void terminal_configure(b32 master, unsigned int width, unsigned int heig
         unsigned int pixels_h, pixels_w = terminal_pixels(columns, rows, &pixels_h);
 
         pixels_w = min(max(width, pixels_w), table->output_width), pixels_h = min(max(height, pixels_h), table->output_height);
-        terminal.pad_y = terminal.margin + (pixels_h > rows * terminal.cell_h + 2 * terminal.margin
-                                                ? (pixels_h - rows * terminal.cell_h - 2 * terminal.margin) / 2 : 0);
+        unsigned int tbh = terminal_tab_bar_h();
+        terminal.pad_y = tbh + terminal.margin + (pixels_h > rows * terminal.cell_h + 2 * terminal.margin + tbh
+                                                ? (pixels_h - rows * terminal.cell_h - 2 * terminal.margin - tbh) / 2 : 0);
         if (pixels_w == terminal.width && pixels_h == terminal.height && columns == window->columns && rows == window->rows)
                 return;
         window->columns = columns, window->rows = rows;
@@ -2376,6 +2565,30 @@ static b32 terminal_on_event(const struct window_event address_to event)
 {
         int zoom = ui_zoom_key(event);
 
+        if (event->type == WINDOW_EVENT_KEY && (event->flags & WINDOW_KEY_DOWN) && !terminal.reading)
+        {
+                if ((event->flags & (WINDOW_KEY_CONTROL | WINDOW_KEY_SHIFT)) == (WINDOW_KEY_CONTROL | WINDOW_KEY_SHIFT))
+                {
+                        p32 ch = (p32)event->b | 0x20;
+                        if (ch == 't')
+                                return terminal_tab_new(), true;
+                        if (ch == 'w' && terminal_tabs.count > 1)
+                                return terminal_tab_close(terminal_tabs.active), true;
+                }
+                if ((event->flags & WINDOW_KEY_CONTROL) && event->a == 15 && terminal_tabs.count > 1) // Ctrl+Tab
+                {
+                        int step = (event->flags & WINDOW_KEY_SHIFT) ? terminal_tabs.count - 1 : 1;
+                        return terminal_tab_switch((terminal_tabs.active + step) % terminal_tabs.count), true;
+                }
+        }
+        if (terminal_tabs.count > 1)
+        {
+                struct ui_dock_ws_ops ops = terminal_dock_ops();
+                unsigned int tbh = terminal_tab_bar_h();
+                if (ui_dock_ws_event(&terminal.ui, &terminal_tabs.dock, 0, 0, (int)terminal.width, (int)tbh,
+                                     (int)terminal.width, (int)terminal.height, event, &ops))
+                        return true;
+        }
         if (event->type == WINDOW_EVENT_PINCH)
                 return terminal_pinch(event), terminal.dirty = true;
         if (zoom)
@@ -2676,6 +2889,12 @@ static int terminal_start(void)
         terminal_text_said(terminal.reading);
         if (terminal_ready_path)
                 system_close(system_open_at_mode(AT_FDCWD, terminal_ready_path, FILE_WRITE | O_CLOEXEC | O_NOFOLLOW, 0644));
+        terminal_tabs.count = 1, terminal_tabs.active = 0;
+        terminal_tabs.max_cols = max_columns, terminal_tabs.history = history;
+        ui_dock_ws_init(&terminal_tabs.dock);
+        terminal_tabs.dock.flags = UI_TAB_NO_DOCK;
+        ui_dock_ws_add_tab(&terminal_tabs.dock, 0);
+        terminal_tab_save(0);
         terminal.dirty = true, terminal.phase = TERMINAL_RUNNING;
         return -1;
 }
