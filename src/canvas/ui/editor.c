@@ -58,6 +58,7 @@ static struct
         int dock_drag_node, dock_drag_tab, dock_drag_x0, dock_drag_y0;
         b32 dock_dragging, dock_tear_off;
         int dock_drop_node, dock_drop_zone, dock_drop_idx;
+        int dock_hover_node, dock_hover_tab, dock_hover_close, dock_hover_add;
         unsigned char dock_tab_flags; // optional opt-out (UI_TAB_NO_REORDER / UI_TAB_NO_TEAR_OFF / UI_TAB_NO_DOCK); 0 = all enabled by default
         // Blank welcome screen buttons ([0] = New File, [1] = Open File)
         int blank_btn[2][4];
@@ -129,6 +130,7 @@ static fn editor_dock_init(void)
         editor.dock_root = -1, editor.dock_active_leaf = -1;
         editor.dock_split_drag = -1, editor.dock_drag_node = -1, editor.dock_drag_tab = -1;
         editor.dock_dragging = false, editor.dock_tear_off = false, editor.dock_drop_node = -1, editor.dock_drop_zone = -1, editor.dock_drop_idx = -1;
+        editor.dock_hover_node = -1, editor.dock_hover_tab = -1, editor.dock_hover_close = 0, editor.dock_hover_add = -1;
 }
 
 static int editor_dock_alloc(void)
@@ -1415,10 +1417,23 @@ static fn editor_close_dlg_draw(struct ui address_to ui)
         }
 }
 
+static unsigned int editor_tab_status(int tid)
+{
+        if (tid < 0 || tid >= editor.count)
+                return UI_TAB_STATUS_NONE;
+        if (editor.tabs[tid].changed_on_disk)
+                return UI_TAB_STATUS_WARNING;
+        if (editor_tab_dirty(tid))
+                return UI_TAB_STATUS_DIRTY;
+        if (editor.tabs[tid].view.hex)
+                return UI_TAB_STATUS_INFO;
+        return UI_TAB_STATUS_NONE;
+}
+
 static fn editor_dock_draw(struct ui address_to ui)
 {
         int ax = editor.text_box.x, ay = editor.text_box.y, aw = editor.text_box.w, ah = editor.text_box.h;
-        int tab_h = ui_dev(ui, 30), tab_w = ui_dev(ui, 148), gutter = ui_dev(ui, 4);
+        int tab_h = ui_dev(ui, 32), tab_w = ui_dev(ui, 168), gutter = ui_dev(ui, 4);
         unsigned int bar_bg = ui_role(UI_SURFACE_CONTAINER) | 0xff000000u;
         unsigned int surf = ui_role(UI_SURFACE) | 0xff000000u;
         unsigned int ink = ui_role(UI_ON_SURFACE) | 0xff000000u;
@@ -1453,32 +1468,66 @@ static fn editor_dock_draw(struct ui address_to ui)
                                 continue;
                         b32 act = (k == (int)n->active);
                         b32 focused_tab = act && (i == editor.dock_active_leaf);
+                        b32 hovered = (editor.dock_hover_node == i && editor.dock_hover_tab == k);
+                        b32 close_hot = hovered && editor.dock_hover_close;
+                        unsigned int status = editor_tab_status(tid);
                         int tw = tab_w;
                         if (cur_x + tw > bar_right)
                                 break;
+                        struct ui_box tbox = ui_box_px(cur_x, ry, tw, tab_h, 0);
                         if (act)
                                 ui_fill(ui, cur_x, ry, tw, tab_h, surf);
+                        else if (hovered)
+                                ui_kit_layer_fill(ui, &tbox, ink & 0xffffffu, 18);
+                        if (status != UI_TAB_STATUS_NONE)
+                                ui_tab_status_tint(ui, &tbox, status, act);
                         if (focused_tab)
-                                ui_fill(ui, cur_x, ry, tw, ui_dev(ui, 2), accent);
-                        char fitted[128], raw[128];
+                                ui_fill(ui, cur_x, ry, tw, ui_dev(ui, 2), status != UI_TAB_STATUS_NONE ? (ui_tab_status_colour(status) | 0xff000000u) : accent);
+                        if (!act && k + 1 < (int)n->ntabs && k + 1 != (int)n->active)
+                                ui_fill(ui, cur_x + tw - 1, ry + ui_dev(ui, 7), 1, tab_h - ui_dev(ui, 14), rim);
+
+                        // File-type icon on the left
+                        int pad = ui_dev(ui, 8), icon_sz = ui_dev(ui, 14), close_pill = ui_dev(ui, 18), close_sz = ui_dev(ui, 10);
+                        char ext[8], fitted[128];
                         const char address_to nm = editor_tab_name(tid);
-                        if (editor_tab_dirty(tid))
-                                string_join((p8 *)raw, sizeof(raw), (string_address) "\xe2\x97\x8f ", (string_address)nm, "");
-                        else
-                                string_copy_bounded((p8 *)raw, (string_address)nm, sizeof(raw));
-                        int close_sz = ui_dev(ui, 12), pad = ui_dev(ui, 8);
-                        int max_lbl = tw - 2 * pad - close_sz - ui_dev(ui, 4);
-                        string_address lbl = ui_fit(ui, (string_address)raw, UI_LABEL_MEDIUM, max_lbl > 8 ? max_lbl : 8, fitted, sizeof(fitted));
+                        int fkind = editor.tabs[tid].path[0] ? ui_file_kind(nm, 0100644u) : UI_FILE_TEXT;
+                        const char address_to fext = editor.tabs[tid].path[0] ? ui_file_extension(nm, ext, sizeof(ext)) : null;
+                        ui_file_icon(ui, fkind, fext, cur_x + pad, ry + (tab_h - icon_sz) / 2, icon_sz, act ? ink : sub);
+
+                        // Tab label
+                        int lbl_x = cur_x + pad + icon_sz + ui_dev(ui, 6);
+                        int close_x = cur_x + tw - pad - close_pill;
+                        int max_lbl = close_x - lbl_x - ui_dev(ui, 4);
+                        string_address lbl = ui_fit(ui, (string_address)nm, UI_LABEL_MEDIUM, max_lbl > 8 ? max_lbl : 8, fitted, sizeof(fitted));
                         int ty = ry + (tab_h - ui_dev(ui, ui_types[UI_LABEL_MEDIUM].line)) / 2;
-                        ui_kit_text(ui, cur_x + pad, ui_kit_baseline(ui, ty, UI_LABEL_MEDIUM), lbl, UI_LABEL_MEDIUM, act ? ink : sub, 0);
-                        ui_icon(ui, UI_ICON_REMOVE, cur_x + tw - pad - close_sz, ry + (tab_h - close_sz) / 2, close_sz, 0, sub);
+                        ui_kit_text(ui, lbl_x, ui_kit_baseline(ui, ty, UI_LABEL_MEDIUM), lbl, UI_LABEL_MEDIUM, act ? ink : sub, 0);
+
+                        // Right slot: generic status dot (unsaved/warning/info) when not hovering close, or close 'X' with hover pill
+                        int close_y = ry + (tab_h - close_pill) / 2;
+                        if (close_hot)
+                        {
+                                struct ui_box cp = ui_box_px(close_x, close_y, close_pill, close_pill, (close_pill / 2) * 256);
+                                ui_kit_layer_fill(ui, &cp, ink & 0xffffffu, 36);
+                        }
+                        if (status != UI_TAB_STATUS_NONE && !close_hot)
+                        {
+                                int dot = ui_px(ui, UI_DOT);
+                                ui_kit_dot(ui, close_x + (close_pill - dot) / 2, ry + (tab_h - dot) / 2, ui_tab_status_colour(status) | 0xff000000u);
+                        }
+                        else if (close_hot || hovered || act)
+                                ui_icon(ui, UI_ICON_REMOVE, close_x + (close_pill - close_sz) / 2, ry + (tab_h - close_sz) / 2, close_sz, 0, close_hot ? ink : sub);
                         cur_x += tw;
                 }
-                // '+' add tab button
+                // '+' add tab button with hover pill
                 if (cur_x + tab_h <= bar_right)
                 {
-                        int plus_sz = ui_dev(ui, 12);
-                        ui_icon(ui, UI_ICON_PLUS, cur_x + (tab_h - plus_sz) / 2, ry + (tab_h - plus_sz) / 2, plus_sz, 0, sub);
+                        int plus_sz = ui_dev(ui, 12), pill = ui_dev(ui, 22);
+                        if (editor.dock_hover_add == i)
+                        {
+                                struct ui_box ap = ui_box_px(cur_x + (tab_h - pill) / 2, ry + (tab_h - pill) / 2, pill, pill, (pill / 2) * 256);
+                                ui_kit_layer_fill(ui, &ap, ink & 0xffffffu, 28);
+                        }
+                        ui_icon(ui, UI_ICON_PLUS, cur_x + (tab_h - plus_sz) / 2, ry + (tab_h - plus_sz) / 2, plus_sz, 0, editor.dock_hover_add == i ? ink : sub);
                 }
                 ui_fill(ui, rx, ry + tab_h - 1, rw, 1, rim);
 
@@ -1660,7 +1709,7 @@ static b32 editor_dock_event(const struct window_event address_to event)
         if (editor.count <= 0 || editor.dock_root < 0)
                 return false;
         int ax = editor.text_box.x, ay = editor.text_box.y, aw = editor.text_box.w, ah = editor.text_box.h;
-        int tab_h = ui_dev(&editor.ui, 30), tab_w = ui_dev(&editor.ui, 148), gutter = ui_dev(&editor.ui, 4);
+        int tab_h = ui_dev(&editor.ui, 32), tab_w = ui_dev(&editor.ui, 168), gutter = ui_dev(&editor.ui, 4);
         ui_dock_layout(editor.dock, (ui_u32)editor.dock_root, aw, ah, gutter, editor.dock_rects);
 
         if (event->type == WINDOW_EVENT_MOTION)
@@ -1721,20 +1770,27 @@ static b32 editor_dock_event(const struct window_event address_to event)
                         }
                         return true;
                 }
-                // Set cursor shape over tabs, '+' button, and splitters so the compositor's top grab band never steals clicks/drags.
+                // Set cursor shape & hover state over tabs, close button, '+' button, and splitters so the compositor's top grab band never steals clicks/drags.
                 {
                         struct ui_dock_hit_out ho;
                         ui_u32 hk = ui_dock_hit(editor.dock, editor.dock_rects, UI_DOCK_MAX_NODES, tab_h, tab_w, gutter, lx, ly, &ho);
+                        int hn = -1, ht = -1, hc = 0, ha = -1;
                         if (hk == UI_DOCK_HIT_SPLITTER && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES)
                                 ui_kit_shape = WINDOW_POINTER_RESIZE + (editor.dock[ho.node].dir == UI_DOCK_V ? 1u : 0u);
-                        else if (hk == UI_DOCK_HIT_TAB)
+                        else if (hk == UI_DOCK_HIT_TAB && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES)
+                        {
+                                int tab_right = editor.dock_rects[ho.node * 4 + 0] + (ho.index + 1) * tab_w;
                                 ui_kit_shape = WINDOW_POINTER_HAND;
+                                hn = ho.node, ht = ho.index, hc = (lx >= tab_right - ui_dev(&editor.ui, 26)) ? 1 : 0;
+                        }
                         else if (hk == UI_DOCK_HIT_BAR_FREE && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES)
                         {
                                 int plus_x = editor.dock_rects[ho.node * 4 + 0] + (int)editor.dock[ho.node].ntabs * tab_w;
                                 if (lx >= plus_x && lx < plus_x + tab_h)
-                                        ui_kit_shape = WINDOW_POINTER_HAND;
+                                        ui_kit_shape = WINDOW_POINTER_HAND, ha = ho.node;
                         }
+                        if (hn != editor.dock_hover_node || ht != editor.dock_hover_tab || hc != editor.dock_hover_close || ha != editor.dock_hover_add)
+                                editor.dock_hover_node = hn, editor.dock_hover_tab = ht, editor.dock_hover_close = hc, editor.dock_hover_add = ha, editor.dirty = true;
                 }
                 return false;
         }

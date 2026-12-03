@@ -8843,6 +8843,36 @@ static inline struct ui_box ui_tab_axis_stretch(struct ui_box box, b32 vertical,
 
 #define UI_TABS_H 32 // a segmented tab's height, the pill (a strip of tabs)
 #define UI_ROW_DENSE 28 // compact row & file-tab height (matches file explorer left sidebar rows)
+enum ui_tab_status
+{
+        UI_TAB_STATUS_NONE = 0,    // normal
+        UI_TAB_STATUS_DIRTY = 1,   // unsaved / modified (accent)
+        UI_TAB_STATUS_INFO = 2,    // info / mode / activity (primary)
+        UI_TAB_STATUS_WARNING = 3, // warning / changed on disk (warning)
+        UI_TAB_STATUS_ERROR = 4,   // error / failed (error)
+        UI_TAB_STATUS_SUCCESS = 5, // ready / done (success)
+};
+
+static unsigned int ui_tab_status_colour(unsigned int status)
+{
+        switch (status)
+        {
+        case UI_TAB_STATUS_DIRTY:   return ui_role(UI_ACCENT_BRIGHT) & 0xffffffu;
+        case UI_TAB_STATUS_INFO:    return ui_role(UI_PRIMARY) & 0xffffffu;
+        case UI_TAB_STATUS_WARNING: return ui_role(UI_WARNING) & 0xffffffu;
+        case UI_TAB_STATUS_ERROR:   return ui_role(UI_ERROR) & 0xffffffu;
+        case UI_TAB_STATUS_SUCCESS: return ui_role(UI_SUCCESS) & 0xffffffu;
+        default:                    return ui_role(UI_ON_SURFACE_VARIANT) & 0xffffffu;
+        }
+}
+
+static fn ui_tab_status_tint(struct ui address_to ui, const struct ui_box address_to box, unsigned int status, b32 active)
+{
+        if (status == UI_TAB_STATUS_NONE)
+                return;
+        ui_kit_layer_fill(ui, box, ui_tab_status_colour(status), active ? 22 : 16);
+}
+
 static fn ui_tabs_draw(struct ui address_to ui, struct ui_control address_to c)
 {
         UI_CALL();
@@ -8998,7 +9028,7 @@ static fn ui_tabs_draw(struct ui address_to ui, struct ui_control address_to c)
                                         {
                                                 int dot = ui_px(ui, UI_DOT);
                                                 ui_kit_dot(ui, ui_dev(ui, cx) + (ui_dev(ui, UI_TAB_CLOSE_W) - dot) / 2,
-                                                           ui_dev(ui, iy) + (ui_dev(ui, ih) - dot) / 2, ink | 0xff000000u);
+                                                           ui_dev(ui, iy) + (ui_dev(ui, ih) - dot) / 2, ui_tab_status_colour(UI_TAB_STATUS_DIRTY) | 0xff000000u);
                                         }
                                         else if (hot || item == chosen || c->item == item)
                                         {
