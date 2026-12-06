@@ -6203,7 +6203,7 @@ __asm__(
         "fdiv v5.4s, v5.4s, v7.4s\n   sub w4, w4, #4\n   fmaxnm v5.4s, v5.4s, v18.4s\n   fminnm v5.4s, v5.4s, v19.4s\n"
         "and v5.16b, v5.16b, v6.16b\n   fmls v0.4s, v5.4s, v2.4s\n   fmls v1.4s, v5.4s, v3.4s\n"
         "fmul v0.4s, v0.4s, v0.4s\n   fmla v0.4s, v1.4s, v1.4s\n"
-        "fcmlt v6.4s, v0.4s, v24.4s\n   mov v7.16b, v6.16b\n   bsl v6.16b, v0.16b, v24.16b\n"
+        "fcmgt v6.4s, v24.4s, v0.4s\n   mov v7.16b, v6.16b\n   bsl v6.16b, v0.16b, v24.16b\n"
         "mov v24.16b, v6.16b\n   bsl v7.16b, v26.16b, v25.16b\n   mov v25.16b, v7.16b\n"
         "add v26.4s, v26.4s, v27.4s\n   cmp w4, #4\n   b.hs 2b\n"
         /* Horizontal argmin of v24 (d2) / v25 (idx) with deterministic lowest-index tie-break */
