@@ -4049,6 +4049,7 @@ static fn sync_far_run(struct link_session address_to s)
 extern void *dlopen(const char *path, int mode);
 extern void *dlsym(void *handle, const char *name);
 extern void *dispatch_queue_create(const char *label, void *attributes);
+extern void dispatch_release(void *object);
 
 typedef void (*sync_fsevents_seen)(const void *stream, void *info, unsigned long count, void *paths,
                                    const unsigned int *flags, const unsigned long long *ids);

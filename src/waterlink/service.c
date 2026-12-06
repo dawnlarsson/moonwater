@@ -5852,6 +5852,11 @@ static p8 link_carried(p8 address_to datagram, positive length,
         }
         else if (!waterlink_open(address_of keys->receive, datagram, length))
                 return false;
+        //      The body is plaintext from here, and it is forgotten however this
+        //      datagram ends. link_inbound is the receive buffer the next datagram
+        //      overwrites, and it is wiped only at teardown, so a refused or a
+        //      heard datagram would otherwise keep its frames there until then.
+        scope_exit(crypto_forget(datagram + 16, length - 32));
 
         //      A tag says who sent a datagram, not that it is one: its kind
         //      and its whole body are judged before its counter is spent or
@@ -7213,6 +7218,10 @@ static p8 link_relay_heard(p8 address_to datagram, positive length, p8 address_t
         keys = link_keys_for(head.receiver, address_of s);
         if (!keys || !waterlink_open_box(address_of keys->receive, datagram, length - 32))
                 return false;
+        //      The box is plaintext from here, and it is forgotten however this
+        //      datagram ends: a refusal below leaves it in link_inbound as much as a
+        //      heard one does.
+        scope_exit(crypto_forget(box, length - 32));
         if (waterlink_session_spent(link_age(now, keys->made), head.counter) ||
             !waterlink_replay_new(address_of keys->replay, head.counter))
                 return false;
@@ -7242,7 +7251,6 @@ static p8 link_relay_heard(p8 address_to datagram, positive length, p8 address_t
                         (void)link_datagram(box + LINK_RELAY_HEAD, inner_length, stand_in, stand_in_port, now);
                 }
         }
-        crypto_forget(box, length - 32);
         return true;
 }
 

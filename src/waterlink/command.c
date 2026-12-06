@@ -3735,7 +3735,9 @@ static p32 link_pair_look(string_address namespace, p8 address_to closed,
         address_to closed = false;
         address_to live = false;
         address_to taken = 0;
-        if (!link_groups_for_change(address_of groups))
+        //      A look polls every quarter second with no lock held, so it reads the
+        //      groups and never scrubs them (link_groups_for_show).
+        if (!link_groups_for_show(address_of groups))
                 address_to live = true;
         else
                 for (positive at = 0; at < groups.count; at++)
