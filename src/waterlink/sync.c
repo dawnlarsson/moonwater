@@ -904,9 +904,11 @@ struct link_sync {
         bipolar reading;              // the file being sent
         positive reading_need;
         bipolar watch_fd;             // readable when DIR changed (FSEvents, inotify)
+        bipolar watch_write_fd;       // write end of FSEvents wakeup pipe on macOS
         p8 watch_quiet;               // read to its end, and no wait has heard it since
         p64 changed_at;               // the first change not yet synced, 0 for none
         address_any watcher;
+        address_any watch_queue;
 
         //      The far side's.
         bipolar root_fd, state_fd, lock_fd, stage_fd, pack_fd;
@@ -3801,7 +3803,7 @@ static p8 link_sync_open(struct link_app address_to app)
         if (!y)
                 return false;
         y->root_fd = y->state_fd = y->lock_fd = y->stage_fd = y->pack_fd = -1;
-        y->reading = y->watch_fd = -1;
+        y->reading = y->watch_fd = y->watch_write_fd = -1;
         y->lanes = 1;
         app->sync = y;
         return true;
@@ -3814,6 +3816,7 @@ static fn link_sync_close(struct link_app address_to app)
         if (!y)
                 return;
         sync_far_end(y);
+        sync_watch_close(y);
         sync_close(address_of y->reading);
         sync_close(address_of y->watch_fd);
         sync_list_free(address_of y->now);
@@ -4080,9 +4083,13 @@ static p8 sync_watch_open(struct link_sync address_to y)
                      : null;
         void (*stream_queue)(void *, void *) = core ? (void (*)(void *, void *))dlsym(core, "FSEventStreamSetDispatchQueue") : null;
         unsigned char (*stream_start)(void *) = core ? (unsigned char (*)(void *))dlsym(core, "FSEventStreamStart") : null;
+        void (*cf_release)(const void *) = found ? (void (*)(const void *))dlsym(found, "CFRelease") : null;
+        void (*stream_stop)(void *) = core ? (void (*)(void *))dlsym(core, "FSEventStreamStop") : null;
+        void (*stream_inval)(void *) = core ? (void (*)(void *))dlsym(core, "FSEventStreamInvalidate") : null;
+        void (*stream_release)(void *) = core ? (void (*)(void *))dlsym(core, "FSEventStreamRelease") : null;
         struct sync_fsevents_context context = {0, null, null, null, null};
         int ends[2];
-        void *folder, *paths, *stream;
+        void *folder, *paths, *stream, *queue;
 
         if (!string_make || !array_make || !callbacks || !stream_make || !stream_queue || !stream_start ||
             pipe(ends) != 0)
@@ -4098,25 +4105,69 @@ static p8 sync_watch_open(struct link_sync address_to y)
         stream = paths ? stream_make(null, sync_fsevents_changed, &context, paths, ~0ull,
                                      (double)SYNC_COALESCE / 1000000.0, 0x10u)
                        : null;
+        if (paths && cf_release)
+                cf_release(paths);
+        if (folder && cf_release)
+                cf_release(folder);
         if (!stream)
         {
                 (void)close(ends[0]);
                 (void)close(ends[1]);
                 return false;
         }
-        stream_queue(stream, dispatch_queue_create("waterlink.sync", null));
+        queue = dispatch_queue_create("waterlink.sync", null);
+        stream_queue(stream, queue);
         if (!stream_start(stream))
         {
+                if (stream_stop)
+                        stream_stop(stream);
+                if (stream_inval)
+                        stream_inval(stream);
+                if (stream_release)
+                        stream_release(stream);
+                if (queue)
+                        dispatch_release(queue);
                 (void)close(ends[0]);
                 (void)close(ends[1]);
                 return false;
         }
         y->watch_fd = ends[0];
+        y->watch_write_fd = ends[1];
         y->watcher = stream;
+        y->watch_queue = queue;
         return true;
+}
+
+static fn sync_watch_close(struct link_sync address_to y)
+{
+        if (y->watcher)
+        {
+                void *core = dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", 1);
+                void (*stream_stop)(void *) = core ? (void (*)(void *))dlsym(core, "FSEventStreamStop") : null;
+                void (*stream_inval)(void *) = core ? (void (*)(void *))dlsym(core, "FSEventStreamInvalidate") : null;
+                void (*stream_release)(void *) = core ? (void (*)(void *))dlsym(core, "FSEventStreamRelease") : null;
+                if (stream_stop)
+                        stream_stop(y->watcher);
+                if (stream_inval)
+                        stream_inval(y->watcher);
+                if (stream_release)
+                        stream_release(y->watcher);
+                y->watcher = null;
+        }
+        if (y->watch_queue)
+        {
+                dispatch_release(y->watch_queue);
+                y->watch_queue = null;
+        }
+        sync_close(address_of y->watch_write_fd);
 }
 #else
 #define SYNC_IN_CHANGES (0x002u | 0x004u | 0x008u | 0x040u | 0x080u | 0x100u | 0x200u) // modify attrib close_write moved create delete
+
+static fn sync_watch_close(struct link_sync address_to y)
+{
+        (void)y;
+}
 
 static p8 sync_watch_open(struct link_sync address_to y)
 {
