@@ -1,5 +1,6 @@
 .vscode/
 .DS_Store
+.lime/
 
 # Build output and everything downloaded to produce it. The kernel source
 # unpacks to linux/, which is what that directory is: the upstream tree, not

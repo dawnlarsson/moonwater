@@ -1657,12 +1657,10 @@ static void compositor_controls_want(int row, int want)
         compositor_damage_row(row);
 }
 
-// Whether the buttons are laid over the row: a bar was found, and the picture is not a fullscreen one shown at another size than it was
-// drawn at (compositor_fullscreen_fit), whose bar was read in its own pixels.
+// Whether the buttons are laid over the row: a bar was found, and the window is not fullscreen.
 static int compositor_controls_shown(int row)
 {
-        return compositor_controls_wanted(row) && compositor_controls[row].band &&
-               !(compositor.fullscreen[row] && (compositor.picture_w[row] != compositor.w[row] || compositor.picture_h[row] != compositor.h[row]));
+        return compositor_controls_wanted(row) && compositor_controls[row].band && !compositor.fullscreen[row];
 }
 
 // The buttons on the bar found, where every window of the system has them: the kit's size and its inset from the top and the side
@@ -1858,7 +1856,7 @@ static void compositor_controls_read(struct compositor_frame *frame)
         unsigned int ink;
 
         if (row < 0 || row >= COMPOSITOR_ROWS || !compositor_controls || !compositor_controls[row].want || frame->builtin || frame->layer ||
-            !frame->pixels || compositor_scaled(frame))
+            !frame->pixels || compositor.fullscreen[row] || compositor_scaled(frame))
                 return;
         least = COMPOSITOR_CONTROLS_LEAST * scale / 100, most = COMPOSITOR_CONTROLS_MOST * scale / 100;
         skip = COMPOSITOR_CONTROLS_SKIP * scale / 100 > 0 ? COMPOSITOR_CONTROLS_SKIP * scale / 100 : 1;
