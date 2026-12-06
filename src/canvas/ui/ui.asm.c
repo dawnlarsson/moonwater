@@ -49025,10 +49025,10 @@ __asm__(
         /* Early-exit total_tabs >= 2 check without function call! */
         "cmp w6, #2\n   b.hs 10f\n"
         "mov w8, #0\n   mov x9, x0\n   mov w10, #32\n"
-        "0: ldrb w11, [x9]\n   cmp w11, #1\n   b.ne 05f\n"
+        "0: ldrb w11, [x9]\n   cmp w11, #1\n   b.ne 55f\n"
         "ldrb w12, [x9, #2]\n   cmp w12, #8\n   csel w12, w7, w12, hi\n"
         "add w8, w8, w12\n   cmp w8, #2\n   b.hs 10f\n"
-        "05: add x9, x9, #16\n   subs w10, w10, #1\n   b.ne 0b\n   b 90f\n"
+        "55: add x9, x9, #16\n   subs w10, w10, #1\n   b.ne 0b\n   b 90f\n"
         /* Remove tab w3 from nodes[w2] */
         "10: mov w5, w3\n   add x8, x4, #4\n"
         "1: add w7, w5, #1\n   cmp w7, w6\n   b.hs 2f\n"
@@ -49402,10 +49402,10 @@ __asm__(
         /* Fast early-exit check: need total_tabs >= 2! If this node already has >= 2, skip scan! */
         "cmp eax, 2\n   jae 10f\n"
         "xor edx, edx\n   xor ecx, ecx\n"
-        "0: cmp byte ptr [rbx + rcx], 1\n   jne 05f\n"
+        "0: cmp byte ptr [rbx + rcx], 1\n   jne 55f\n"
         "movzx r8d, byte ptr [rbx + rcx + 2]\n   cmp r8d, 8\n   mov r9d, 8\n   cmova r8d, r9d\n"
         "add edx, r8d\n   cmp edx, 2\n   jae 10f\n"
-        "05: add ecx, 16\n   cmp ecx, 512\n   jb 0b\n   jmp 80f\n"
+        "55: add ecx, 16\n   cmp ecx, 512\n   jb 0b\n   jmp 80f\n"
         "10: mov ecx, r13d\n"
         "1: lea edx, [rcx + 1]\n   cmp edx, eax\n   jae 2f\n"
         "movzx r8d, byte ptr [r14 + 4 + rdx]\n   mov byte ptr [r14 + 4 + rcx], r8b\n"
