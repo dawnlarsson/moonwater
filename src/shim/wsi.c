@@ -1097,7 +1097,13 @@ static VkResult wsi_create_instance(const struct VkInstanceCreateInfo *info, con
         if (result != VK_SUCCESS)
                 return result;
         if (!(row = (struct wsi_instance *)calloc(1, sizeof *row)))
-                return result;
+        {
+                PFN_vkDestroyInstance destroy = (PFN_vkDestroyInstance)next(*made, "vkDestroyInstance");
+                if (destroy)
+                        destroy(*made, allocator);
+                *made = 0;
+                return VK_ERROR_OUT_OF_HOST_MEMORY;
+        }
         row->key = wsi_key(*made), row->instance = *made, row->next = next, row->active = !wsi.off && wayland && (x11 || wayland);
 #define WSI_GET(field, type, symbol) row->field = (type)next(*made, symbol)
         WSI_GET(destroy, PFN_vkDestroyInstance, "vkDestroyInstance");
@@ -1115,7 +1121,15 @@ static VkResult wsi_create_instance(const struct VkInstanceCreateInfo *info, con
         row->active &= row->create_wayland && row->destroy_surface && row->caps && row->modes && row->formats;
         wsi_lock();
         if (!wsi_append((void ***)&wsi.instances, &wsi.instance_count, &wsi.instance_room, row))
+        {
+                PFN_vkDestroyInstance destroy = row->destroy;
+                wsi_unlock();
                 free(row);
+                if (destroy)
+                        destroy(*made, allocator);
+                *made = 0;
+                return VK_ERROR_OUT_OF_HOST_MEMORY;
+        }
         wsi_unlock();
         return result;
 }
