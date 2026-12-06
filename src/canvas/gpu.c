@@ -2069,6 +2069,10 @@ static b32 gpu_start(positive bytes)
                         picked = system_open_at(AT_FDCWD, (string_address)path, 2 | O_CLOEXEC | O_NOFOLLOW);
                         if (picked >= 0)
                         {
+                                // A candidate its set refuses keeps no place as the card's driver: a row that omits calls (nouveau's has no
+                                // window, user or submit) is never left to be called through.
+                                const struct gpu_backend *prior = gpu_backend;
+
                                 gpu.fd = (int)picked, gpu_backend = candidate_backend[ci];
                                 if (gpu_backend->identify(gpu.fd, &family, &device) == 0 && gpu_backend->set(family))
                                 {
@@ -2076,7 +2080,7 @@ static b32 gpu_start(positive bytes)
                                         gpu_req_record(path, gpu_backend->driver, gpu.family, gpu.device, candidate_bus[ci]);
                                 }
                                 else
-                                        system_close(gpu.fd), gpu.fd = -1;
+                                        system_close(gpu.fd), gpu.fd = -1, gpu_backend = prior;
                         }
                         else if (step == 0)
                                 open_error = (unsigned int)-picked & 255;

@@ -214,8 +214,11 @@ static void editor_bus(int number, void address_to info, void address_to context
                 if (tab->mapped && where - (positive)tab->bytes < tab->mapped)
                 {
                         positive page = where & ~(positive)4095, past = ((positive)tab->bytes + tab->mapped + 4095) & ~(positive)4095;
+                        long zeroed = (long)system_call_6(syscall(mmap), page, past - page, 1, 0x32, (positive)-1, 0);
 
-                        system_call_6(syscall(mmap), page, past - page, 1, 0x32, (positive)-1, 0);
+                        // A refused remap leaves the access to fault again: the previous disposition goes back below, so that fault ends the process.
+                        if (zeroed < 0 && zeroed > -4096)
+                                break;
                         tab->changed_on_disk = true;
                         return;
                 }
