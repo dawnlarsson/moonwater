@@ -70,6 +70,7 @@ static fn link_watch(system_poll_descriptor address_to watch, p8 address_to addr
                      positive address_to count, bipolar handle, p16 events, p8 address_to flag);
 struct link_sync;
 static p8 sync_watch_open(struct link_sync address_to y);
+static fn sync_watch_close(struct link_sync address_to y);
 
 static address_any link_app_map(positive bytes)
 {
