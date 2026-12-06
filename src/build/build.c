@@ -5420,7 +5420,7 @@ static b32 build_gpu_i915(string_address input, string_address output)
                         p8 address_to name = start + 7;
                         name += string_span_max(name, (positive)(p - name), string_set_blanks);
                         if (name >= p)
-                                return string_report(log_error, 1, "gpu-i915: a kernel with no name in %s, line %lu\n", input, (unsigned long)lines);
+                                return string_report(log_error, 1, "gpu-i915: a kernel with no name in %s, line %p\n", input, (positive)lines);
                         if (at + 256 >= build_gpu_i915_room)
                                 return string_report(log_error, 1, "gpu-i915: the arrays for %s are larger than the build's buffer\n", input);
                         if (in_kernel)
@@ -5431,7 +5431,7 @@ static b32 build_gpu_i915(string_address input, string_address output)
                         continue;
                 }
                 if (!in_kernel)
-                        return string_report(log_error, 1, "gpu-i915: words before a kernel name in %s, line %lu\n", input, (unsigned long)lines);
+                        return string_report(log_error, 1, "gpu-i915: words before a kernel name in %s, line %p\n", input, (positive)lines);
                 //      the words of this line: each 0x... token
                 while (start < p)
                 {
@@ -5444,7 +5444,7 @@ static b32 build_gpu_i915(string_address input, string_address output)
                                     (string_address)(start + 2), avail < 8 ? avail : 8, address_of used);
                                 p8 address_to q = start + 2 + used;
                                 if (!used || v > 0xffffffffUL || (q < p && *q != ',' && *q != ' ' && *q != '\t' && *q != '\r'))
-                                        return string_report(log_error, 1, "gpu-i915: not a word in %s, line %lu\n", input, (unsigned long)lines);
+                                        return string_report(log_error, 1, "gpu-i915: not a word in %s, line %p\n", input, (positive)lines);
                                 //      the output has a line's room of its own: a larger input is refused, never cut short
                                 if (at + 64 >= build_gpu_i915_room)
                                         return string_report(log_error, 1, "gpu-i915: the arrays for %s are larger than the build's buffer\n", input);
@@ -5469,7 +5469,7 @@ static b32 build_gpu_i915(string_address input, string_address output)
                                 start++;
                                 continue;
                         }
-                        return string_report(log_error, 1, "gpu-i915: not a word in %s, line %lu\n", input, (unsigned long)lines);
+                        return string_report(log_error, 1, "gpu-i915: not a word in %s, line %p\n", input, (positive)lines);
                 }
         }
         if (!in_kernel)

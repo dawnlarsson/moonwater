@@ -97,13 +97,12 @@ static b32 print_list(void)
                                   : (i == 0);
 
                 print_caps_text(printers[i].caps, caps, sizeof(caps));
-                host_say(log, "%s %s  %s  %s%s%s\n", is_def ? "*" : " ",
+                host_say(log, "%s %s  %s  %s%s%s%s\n", is_def ? "*" : " ",
                          printers[i].name, printers[i].uri,
                          printers[i].make_model[0] ? printers[i].make_model
                                                    : (string_address)"IPP",
-                         caps[0] ? " [" : "", caps[0] ? caps : (string_address)"");
-                if (caps[0])
-                        host_say(log, "]");
+                         caps[0] ? " [" : "", caps[0] ? caps : (string_address)"",
+                         caps[0] ? "]" : "");
         }
         log_flush();
         return 0;
@@ -205,7 +204,8 @@ static b32 print_add(string_address uri_text, string_address custom_name)
                 return host_refuse("invalid IPP URI (expected ipp://HOST[:PORT][/PATH])\n");
 
         memory_zero(address_of added, sizeof(added));
-        (void)ipp_format_uri(address_of u, added.uri, sizeof(added.uri));
+        if (!ipp_format_uri(address_of u, added.uri, sizeof(added.uri)))
+                return host_refuse("IPP URI is too long\n");
         added.tls = u.tls;
         added.port = u.port;
         added.state = IPP_PRINTER_IDLE;
@@ -333,7 +333,7 @@ static b32 print_jobs(string_address printer_name)
                 return 0;
         }
         for (positive i = 0; i < n; i++)
-                host_say(log, "  #%d  %s  %s  (%s)\n", (b32)jobs[i].job_id,
+                host_say(log, "  #%b  %s  %s  (%s)\n", (b32)jobs[i].job_id,
                          ipp_job_state_name(jobs[i].state),
                          jobs[i].name[0] ? jobs[i].name
                                          : (string_address)"Untitled",
@@ -371,7 +371,7 @@ static b32 print_cancel(string_address id_text, string_address printer_name)
         if (ipp_cancel_job(address_of u, printers[idx].ip, false, (b32)job_id,
                            null) != IPP_OK)
                 return host_refuse("could not cancel job\n");
-        host_say(log, host_label "canceled job #%d on %s\n", (b32)job_id,
+        host_say(log, host_label "canceled job #%b on %s\n", (b32)job_id,
                  printers[idx].name);
         log_flush();
         return 0;
@@ -428,7 +428,7 @@ static b32 print_file(string_address path, string_address printer_name)
         if (rc != IPP_OK)
                 return host_refuse("printer rejected or could not receive job\n");
 
-        host_say(log, host_label "sent %s (%s) to %s -> job #%d (%s)\n", path,
+        host_say(log, host_label "sent %s (%s) to %s -> job #%b (%s)\n", path,
                  jr.mime_type, printers[idx].name, (b32)res.job_id,
                  ipp_job_state_name(res.job_state));
         log_flush();

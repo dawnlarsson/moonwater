@@ -23,7 +23,7 @@ B=$1
 N=${2:-1000}
 LIMIT=$3
 W=$S
-rm -rf $W
+rm -rf "$W"
 mkdir -p $W/bin $W/log
 mount --make-rprivate / 2> /dev/null
 mount -t tmpfs tmpfs /run || exit 1

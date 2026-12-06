@@ -1588,7 +1588,7 @@ static b32 host_workarounds(string_address address_to arguments, positive count)
                 {
                         bool on = workarounds_state(text, (positive)got, host_workaround_rows + i);
 
-                        host_say(log, "%-20s %-3s  %s [%s]\n", host_workaround_rows[i].name,
+                        host_say(log, "%s  %s  %s [%s]\n", host_workaround_rows[i].name,
                                  on ? (string_address) "on" : (string_address) "off",
                                  host_workaround_rows[i].about,
                                  host_workaround_rows[i].default_on ? (string_address) "default on" : (string_address) "default off");

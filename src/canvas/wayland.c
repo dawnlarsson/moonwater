@@ -3029,7 +3029,7 @@ static int wayland_show(struct wayland_client *c, struct wayland_object *self, s
                                  ? wayland_layers_make(c, s, 0, 0, &window, &box, !picture.transparent, list) : -1;
                 if (count >= 0)
                         picture.last = wayland.host->row_layers(wayland.host->context, s->row, list, count, 1) == WAYLAND_LAYERS_KEPT;
-                else if (s->layered)
+                else if (s->layered && wayland.host->row_layers)
                         wayland.host->row_layers(wayland.host->context, s->row, 0, -1, 0);
                 wayland_layers_lent(c, s, picture.last ? list : 0, count), s->laying = !picture.last;
         }
