@@ -4106,7 +4106,11 @@ static p8 sync_watch_open(struct link_sync address_to y)
         }
         stream_queue(stream, dispatch_queue_create("waterlink.sync", null));
         if (!stream_start(stream))
+        {
+                (void)close(ends[0]);
+                (void)close(ends[1]);
                 return false;
+        }
         y->watch_fd = ends[0];
         y->watcher = stream;
         return true;

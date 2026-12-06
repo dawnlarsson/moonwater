@@ -23225,7 +23225,7 @@ __asm__(
         FUNC(ui_row_said)
         BTI_C
         "cbz w1, 1f\n   cmp w1, #0\n   b.le 2f\n   cmp w1, #16\n   b.ge 2f\n"
-        "add x2, x0, #8\n   ldr x0, [x2, x1, lsl #3]\n   b 4f\n"
+        "add x2, x0, #8\n   ldr x0, [x2, w1, uxtw #3]\n   b 4f\n"
         "1:\n   ldr x0, [x0, #168]\n   b 4f\n"
         "2:\n   ldr x2, [x0, #184]\n   cbz x2, 3f\n   ldrb w3, [x2]\n   cbz w3, 3f\n   mov x0, x2\n   ret\n"
         "3:\n   cmp w1, #-2\n   b.ne 5f\n   ldr x0, [x0, #192]\n"

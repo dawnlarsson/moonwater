@@ -241,7 +241,7 @@ __asm__(
         "4:  cmn w2, #1\n   b.eq 7f\n   cmp w2, w1\n   b.lo 7f\n   add x4, x0, w2, uxtw #3\n"
         "ldar x5, [x4]\n   cbz x5, 7f\n"
         "5:  ldaxr x5, [x4]\n   cbz x5, 6f\n   sub x6, x5, #1\n   and x6, x5, x6\n"
-        "stlxr w7, x6, [x4]\n   cbnz w7, 5b\n   rbit x5, x5\n   clz x5, x5\n   add x0, x5, x2, lsl #6\n" PROWS_ASM_RET
+        "stlxr w7, x6, [x4]\n   cbnz w7, 5b\n   rbit x5, x5\n   clz x5, x5\n   mov w2, w2\n   add x0, x5, x2, lsl #6\n" PROWS_ASM_RET
         "6:  clrex\n"
         "7:  mov x0, #-1\n" PROWS_ASM_RET
         PROWS_ASM_END(prows_door_next)

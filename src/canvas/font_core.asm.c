@@ -195,7 +195,7 @@ __asm__(
         "mov w11, #0\n   cmp x3, #4\n   b.lo 6f\n   cmp x10, x16\n   b.hi 6f\n   ldr w11, [x2, x10]\n   rev w11, w11\n"
         "6:  cmp w11, w1\n   b.hi 18f\n   add x17, x10, #8\n   mov w15, #0\n"
         "cmp x3, #4\n   b.lo 61f\n   cmp x17, x16\n   b.hi 61f\n   ldr w15, [x2, x17]\n   rev w15, w15\n"
-        "61: add x9, x15, x1\n   sub x9, x9, x11\n   b 18f\n"
+        "61: mov w1, w1\n   add x9, x15, x1\n   sub x9, x9, x11\n   b 18f\n"
         "7:  cmp w6, #4\n   b.ne 18f\n   tst w1, #0xffff0000\n   b.ne 18f\n   sub x16, x3, #2\n"
         "add x10, x4, #6\n   mov w12, #0\n   cmp x3, #2\n   b.lo 8f\n   cmp x10, x16\n   b.hi 8f\n"
         "ldrh w12, [x2, x10]\n   rev16 w12, w12\n"
