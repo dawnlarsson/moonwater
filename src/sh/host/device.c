@@ -888,8 +888,9 @@ static fn usb_log_line(string_address what)
         bipolar got;
         p8 address_to tail;
 
-        gmtime_r(address_of stamp, address_of broken);
-        strftime(when, sizeof(when), "%Y-%m-%dT%H:%M:%SZ ", address_of broken);
+        if (!gmtime_r(address_of stamp, address_of broken) ||
+            !strftime(when, sizeof(when), "%Y-%m-%dT%H:%M:%SZ ", address_of broken))
+                when[0] = end;
         (void)string_join(line, sizeof(line) - 1, (string_address)when, what);
         string_append_bounded(line, "\n", sizeof(line));
 

@@ -985,8 +985,9 @@ static fn ssh_log_line(string_address what, bool loud)
         bipolar size;
         positive used;
 
-        gmtime_r(address_of stamp, address_of broken);
-        strftime(when, sizeof(when), "%Y-%m-%dT%H:%M:%SZ ", address_of broken);
+        if (!gmtime_r(address_of stamp, address_of broken) ||
+            !strftime(when, sizeof(when), "%Y-%m-%dT%H:%M:%SZ ", address_of broken))
+                when[0] = end;
         string_copy_bounded(line, (string_address)when, sizeof(line));
         used = string_length(line);
         for (positive at = 0; what[at] && used < SSH_LOG_LINE + 20; at++)
@@ -2098,8 +2099,9 @@ static positive ssh_sessions(positive listener, ssh_list address_to list, bool e
                         for (positive at = 0; at < held; at++)
                                 if (ssh_peer_of(inodes[at], session->from, sizeof(session->from)))
                                         break;
-                        localtime_r(address_of stamp, address_of broken);
-                        strftime(session->since, sizeof(session->since), "%H:%M:%S", address_of broken);
+                        if (!localtime_r(address_of stamp, address_of broken) ||
+                            !strftime(session->since, sizeof(session->since), "%H:%M:%S", address_of broken))
+                                session->since[0] = end;
                         (void)ssh_list_add(list, session);
                 }
                 count++;
@@ -2917,9 +2919,9 @@ static fn ssh_say_state(const ssh_settings address_to settings)
                 tm broken;
                 p8 when[16];
 
-                localtime_r(address_of stamp, address_of broken);
-                strftime(when, sizeof(when), "%H:%M", address_of broken);
-                host_say(log, "  until %s\n", (string_address)when);
+                if (localtime_r(address_of stamp, address_of broken) &&
+                    strftime(when, sizeof(when), "%H:%M", address_of broken))
+                        host_say(log, "  until %s\n", (string_address)when);
         }
         if (ssh_host_fingerprint(fingerprint))
                 host_say(log, "  host key ed25519 %s\n", (string_address)fingerprint);

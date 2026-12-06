@@ -23939,7 +23939,7 @@ static fn ui_page_enter_rows(const struct ui address_to ui, struct ui_page addre
 static fn ui_page_key_arrow(const struct ui address_to ui, struct ui_page address_to p, struct ui_list address_to l, int way,
                             const struct ui_page_keys address_to k)
 {
-        if (p->pane && k->steps(l->focus))
+        if (p->pane && k->steps && k->steps(l->focus))
                 k->act(l->focus, way);
         else if (way < 0 && p->pane)
                 p->pane = 0, ui_page_changed(p);

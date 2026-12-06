@@ -2393,8 +2393,9 @@ static b32 locale_time_status(void)
 
         locale_zone_status();
         stamp = time(null);
-        gmtime_r(address_of stamp, address_of broken);
-        strftime(when, sizeof(when), "%Y-%m-%d %H:%M:%S", address_of broken);
+        if (!gmtime_r(address_of stamp, address_of broken) ||
+            !strftime(when, sizeof(when), "%Y-%m-%d %H:%M:%S", address_of broken))
+                string_copy_bounded(when, "unknown", sizeof(when));
         string_format(log, "  utc   %s\n", when);
         if (stamp < 0 || (p64)stamp < clock_trust_floor())
                 host_say(log, "  clock unset: it reads earlier than this "

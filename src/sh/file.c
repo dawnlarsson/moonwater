@@ -38954,8 +38954,10 @@ static bool file_copy_one(bipolar source_directory, string_address source,
         if (staged)
         {
                 if (!complete || attributed < 0 || published < 0 || closed < 0)
+                {
                         memory_give(walk_frame);
                         return false;
+                }
                 if (moving && remove_source)
                         complete = file_move_remove(
                             source_directory, source, source_shown,
