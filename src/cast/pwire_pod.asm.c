@@ -260,7 +260,7 @@ __asm__(
         "add x11, x11, #8\n   cmp x11, x7\n   add x6, x6, x11\n   csel x6, x5, x6, hs\n   str x6, [x0, #16]\n"
         "cmp w10, #1\n   b.eq 7f\n   cmp w10, #8\n   b.ne 8f\n   cbz w9, 8f\n"
         "add x8, x8, #8\n   sub x11, x9, #1\n   ldrb w12, [x8, x11]\n   cbnz w12, 8f\n   mov x11, #0\n"
-        "3:  ldrb w12, [x8, x11]\n   cbz w12, 4f\n   add x11, x11, #1\n   b 3b\n"
+        ".p2align 4\n3:  ldrb w12, [x8, x11]\n   cbz w12, 4f\n   add x11, x11, #1\n   b 3b\n"
         "4:  cbz x1, 5f\n   str x8, [x1]\n"
         "5:  cbz x2, 6f\n   str x11, [x2]\n"
         "6:  mov w0, #1\n" PW_ASM_RET
@@ -298,7 +298,7 @@ __asm__(
         "7:  cmp w6, w1\n   cset w0, eq\n" PW_ASM_RET
         "2:  cbz w4, 9f\n   cmp w3, #4\n   b.lo 8f\n   cbz x5, 8f\n   cmp w4, #1\n   cset w6, hi\n"
         "madd x7, x6, x3, x5\n"
-        "3:  cmp w6, w4\n   b.hs 9f\n   ldr w8, [x7]\n   cmp w8, w1\n   b.eq 4f\n   add x7, x7, x3\n   add w6, w6, #1\n   b 3b\n"
+        ".p2align 4\n3:  cmp w6, w4\n   b.hs 9f\n   ldr w8, [x7]\n   cmp w8, w1\n   b.eq 4f\n   add x7, x7, x3\n   add w6, w6, #1\n   b 3b\n"
         "4:  mov w0, #1\n" PW_ASM_RET
         "5:  cmp w4, #3\n   b.lo 9f\n   cmp w3, #4\n   b.lo 8f\n   cbz x5, 8f\n"
         "add x5, x5, x3\n   ldr w6, [x5]\n   cmp w6, w1\n   b.hi 9f\n   ldr w7, [x5, x3]\n   cmp w1, w7\n   cset w0, ls\n" PW_ASM_RET
@@ -605,7 +605,7 @@ __asm__(
         "3:  sd t2, 16(a0)\n"
         "4:  li a4, 1\n   beq a3, a4, 7f\n   li a4, 8\n   bne a3, a4, 8f\n   beqz t6, 8f\n"
         "addi t5, t5, 8\n   add a4, t5, t6\n   lbu a5, -1(a4)\n   bnez a5, 8f\n   mv a4, t5\n"
-        "5:  lbu a5, 0(a4)\n   beqz a5, 6f\n   addi a4, a4, 1\n   j 5b\n"
+        ".p2align 4\n5:  lbu a5, 0(a4)\n   beqz a5, 6f\n   addi a4, a4, 1\n   j 5b\n"
         "6:  sub a4, a4, t5\n   beqz a1, 10f\n   sd t5, 0(a1)\n"
         "10: beqz a2, 11f\n   sd a4, 0(a2)\n"
         "11: li a0, 1\n" PW_ASM_RET
@@ -645,7 +645,7 @@ __asm__(
         "7:  xor t5, t5, a1\n   seqz a0, t5\n" PW_ASM_RET
         "2:  beqz t2, 9f\n   li t4, 4\n   bltu t1, t4, 8f\n   beqz t3, 8f\n   li t4, 1\n   sltu t5, t4, t2\n"
         "mul t6, t5, t1\n   add t3, t3, t6\n"
-        "3:  bgeu t5, t2, 9f\n   lwu t6, 0(t3)\n   beq t6, a1, 4f\n   add t3, t3, t1\n   addi t5, t5, 1\n   j 3b\n"
+        ".p2align 4\n3:  bgeu t5, t2, 9f\n   lwu t6, 0(t3)\n   beq t6, a1, 4f\n   add t3, t3, t1\n   addi t5, t5, 1\n   j 3b\n"
         "4:  li a0, 1\n" PW_ASM_RET
         "5:  li t4, 3\n   bltu t2, t4, 9f\n   li t4, 4\n   bltu t1, t4, 8f\n   beqz t3, 8f\n"
         "add t5, t3, t1\n   lwu t6, 0(t5)\n   bgtu t6, a1, 9f\n   add t5, t5, t1\n   lwu t6, 0(t5)\n"

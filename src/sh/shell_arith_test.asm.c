@@ -126,19 +126,19 @@ __asm__(
         SH_AT_FUNC(sh_test_digits_compare)
         "cbz x0, 9f\n   cbz x1, 9f\n   cbz x2, 9f\n   ldrb w3, [x0]\n   ldrb w4, [x1]\n"
         "sub w5, w3, #48\n   cmp w5, #9\n   b.hi 9f\n   sub w6, w4, #48\n   cmp w6, #9\n   b.hi 9f\n"
-        "1:  cmp w3, #48\n   b.ne 2f\n   ldrb w5, [x0, #1]\n   sub w6, w5, #48\n   cmp w6, #9\n   b.hi 2f\n"
+        ".p2align 4\n1:  cmp w3, #48\n   b.ne 2f\n   ldrb w5, [x0, #1]\n   sub w6, w5, #48\n   cmp w6, #9\n   b.hi 2f\n"
         "add x0, x0, #1\n   mov w3, w5\n   b 1b\n"
-        "2:  cmp w4, #48\n   b.ne 3f\n   ldrb w5, [x1, #1]\n   sub w6, w5, #48\n   cmp w6, #9\n   b.hi 3f\n"
+        ".p2align 4\n2:  cmp w4, #48\n   b.ne 3f\n   ldrb w5, [x1, #1]\n   sub w6, w5, #48\n   cmp w6, #9\n   b.hi 3f\n"
         "add x1, x1, #1\n   mov w4, w5\n   b 2b\n"
         "3:  sub w7, w3, w4\n   mov x5, #1\n"
-        "4:  ldrb w3, [x0, x5]\n   ldrb w4, [x1, x5]\n   sub w6, w3, #48\n   sub w8, w4, #48\n"
+        ".p2align 4\n4:  ldrb w3, [x0, x5]\n   ldrb w4, [x1, x5]\n   sub w6, w3, #48\n   sub w8, w4, #48\n"
         "cmp w6, #9\n   b.hi 5f\n   cmp w8, #9\n   b.hi 6f\n"
         "sub w9, w3, w4\n   cmp w7, #0\n   csel w7, w9, w7, eq\n   add x5, x5, #1\n   cmp x5, #18\n   b.ls 4b\n   b 9f\n"
         "5:  cbnz w3, 9f\n   cmp w8, #9\n   b.ls 7f\n   cbnz w4, 9f\n"
         "cmp w7, #0\n   cset x8, gt\n   csinv x8, x8, xzr, ge\n   str x8, [x2]\n   mov w0, #1\n" SH_AT_RET
         "6:  cbnz w4, 9f\n   mov x8, #1\n   b 8f\n"
         "7:  mov x0, x1\n   mov x8, #-1\n"
-        "8:  add x5, x5, #1\n   cmp x5, #18\n   b.hi 9f\n   ldrb w3, [x0, x5]\n   sub w6, w3, #48\n   cmp w6, #9\n   b.ls 8b\n"
+        ".p2align 4\n8:  add x5, x5, #1\n   cmp x5, #18\n   b.hi 9f\n   ldrb w3, [x0, x5]\n   sub w6, w3, #48\n   cmp w6, #9\n   b.ls 8b\n"
         "cbnz w3, 9f\n   str x8, [x2]\n   mov w0, #1\n" SH_AT_RET
         "9:  mov w0, #0\n" SH_AT_RET
         SH_AT_END(sh_test_digits_compare)
@@ -165,7 +165,7 @@ __asm__(
         /* sh_arith_power_of(x0=base, x1=exponent) -> x0 */
         SH_AT_FUNC(sh_arith_power_of)
         "tbnz x1, #63, 3f\n   mov x2, #1\n   cbz x1, 2f\n"
-        "1:  mul x3, x2, x0\n   tst x1, #1\n   csel x2, x3, x2, ne\n   lsr x1, x1, #1\n   mul x0, x0, x0\n   cbnz x1, 1b\n"
+        ".p2align 4\n1:  mul x3, x2, x0\n   tst x1, #1\n   csel x2, x3, x2, ne\n   lsr x1, x1, #1\n   mul x0, x0, x0\n   cbnz x1, 1b\n"
         "2:  mov x0, x2\n" SH_AT_RET
         "3:  mov x0, #0\n" SH_AT_RET
         SH_AT_END(sh_arith_power_of)
@@ -177,7 +177,7 @@ __asm__(
         "cbz w3, 9f\n   movk x5, #0x1400, lsl #16\n   movk x5, #0x4400, lsl #48\n   b 10f\n"
         "9:  sub w7, w1, #34\n   cmp w7, #62\n   b.hi 10f\n   mov x8, #1\n   lsl x8, x8, x7\n   orr x5, x5, x8\n"
         "10: mov x6, #1\n"
-        "1:  ldrb w7, [x0], #1\n   cbz w7, 8f\n   cmp w7, w2\n   b.eq 4f\n"
+        ".p2align 4\n1:  ldrb w7, [x0], #1\n   cbz w7, 8f\n   cmp w7, w2\n   b.eq 4f\n"
         "sub w8, w7, #34\n   cmp w8, #62\n   b.hi 2f\n   lsr x9, x5, x8\n   tbz x9, #0, 1b\n   b 5f\n"
         "2:  cbnz w3, 1b\n   cmp w7, w1\n   b.ne 1b\n   add x6, x6, #1\n   b 1b\n"
         "4:  subs x6, x6, #1\n   b.ne 1b\n   sub x8, x0, #1\n   mov w0, #1\n   b 11f\n"
@@ -215,12 +215,12 @@ __asm__(
         "test r8, r8\n   jz 9f\n   test r9, r9\n   jz 9f\n   test r10, r10\n   jz 9f\n"
         "movzx eax, byte ptr [r8]\n   movzx edx, byte ptr [r9]\n"
         "lea ecx, [rax - 48]\n   cmp ecx, 9\n   ja 9f\n   lea r11d, [rdx - 48]\n   cmp r11d, 9\n   ja 9f\n"
-        "1:  cmp eax, 48\n   jne 2f\n   movzx ecx, byte ptr [r8 + 1]\n   lea r11d, [rcx - 48]\n   cmp r11d, 9\n   ja 2f\n"
+        ".p2align 4\n1:  cmp eax, 48\n   jne 2f\n   movzx ecx, byte ptr [r8 + 1]\n   lea r11d, [rcx - 48]\n   cmp r11d, 9\n   ja 2f\n"
         "inc r8\n   mov eax, ecx\n   jmp 1b\n"
-        "2:  cmp edx, 48\n   jne 3f\n   movzx ecx, byte ptr [r9 + 1]\n   lea r11d, [rcx - 48]\n   cmp r11d, 9\n   ja 3f\n"
+        ".p2align 4\n2:  cmp edx, 48\n   jne 3f\n   movzx ecx, byte ptr [r9 + 1]\n   lea r11d, [rcx - 48]\n   cmp r11d, 9\n   ja 3f\n"
         "inc r9\n   mov edx, ecx\n   jmp 2b\n"
         "3:  sub eax, edx\n   mov r11d, eax\n   mov ecx, 1\n"
-        "4:  movzx eax, byte ptr [r8 + rcx]\n   movzx edx, byte ptr [r9 + rcx]\n"
+        ".p2align 4\n4:  movzx eax, byte ptr [r8 + rcx]\n   movzx edx, byte ptr [r9 + rcx]\n"
         "sub eax, 48\n   cmp eax, 9\n   ja 5f\n   sub edx, 48\n   cmp edx, 9\n   ja 6f\n"
         "sub eax, edx\n   test r11d, r11d\n   cmove r11d, eax\n   inc rcx\n   cmp rcx, 18\n   jbe 4b\n   jmp 9f\n"
         "5:  cmp eax, -48\n   jne 9f\n   sub edx, 48\n   cmp edx, 9\n   jbe 7f\n   cmp edx, -48\n   jne 9f\n"
@@ -228,7 +228,7 @@ __asm__(
         "10: mov [r10], rax\n   mov eax, 1\n" SH_AT_RET
         "6:  cmp edx, -48\n   jne 9f\n   mov edx, 1\n   jmp 8f\n"
         "7:  mov r8, r9\n   mov rdx, -1\n"
-        "8:  inc rcx\n   cmp rcx, 18\n   ja 9f\n   movzx eax, byte ptr [r8 + rcx]\n   sub eax, 48\n   cmp eax, 9\n   jbe 8b\n"
+        ".p2align 4\n8:  inc rcx\n   cmp rcx, 18\n   ja 9f\n   movzx eax, byte ptr [r8 + rcx]\n   sub eax, 48\n   cmp eax, 9\n   jbe 8b\n"
         "cmp eax, -48\n   jne 9f\n   mov [r10], rdx\n   mov eax, 1\n" SH_AT_RET
         "9:  xor eax, eax\n" SH_AT_RET
         SH_AT_END(sh_test_digits_compare)
@@ -258,7 +258,7 @@ __asm__(
         SH_AT_FUNC(sh_arith_power_of)
         SH_AT_LOAD2P
         "test rcx, rcx\n   js 3f\n   mov eax, 1\n   jz 2f\n"
-        "1:  mov rdx, rax\n   imul rdx, r8\n   test cl, 1\n   cmovne rax, rdx\n   imul r8, r8\n   shr rcx, 1\n   jnz 1b\n"
+        ".p2align 4\n1:  mov rdx, rax\n   imul rdx, r8\n   test cl, 1\n   cmovne rax, rdx\n   imul r8, r8\n   shr rcx, 1\n   jnz 1b\n"
         "2:\n" SH_AT_RET
         "3:  xor eax, eax\n" SH_AT_RET
         SH_AT_END(sh_arith_power_of)
@@ -270,7 +270,7 @@ __asm__(
         "mov rbx, 0x0400000000000025\n   test r10d, r10d\n   jz 9f\n   mov rbx, 0x4400000014000025\n   jmp 10f\n"
         "9:  lea ecx, [r8 - 34]\n   cmp ecx, 62\n   ja 10f\n   bts rbx, rcx\n"
         "10: mov ecx, 1\n"
-        "1:  movzx eax, byte ptr [rdx]\n   inc rdx\n   test eax, eax\n   jz 8f\n   cmp eax, r9d\n   je 4f\n"
+        ".p2align 4\n1:  movzx eax, byte ptr [rdx]\n   inc rdx\n   test eax, eax\n   jz 8f\n   cmp eax, r9d\n   je 4f\n"
         "lea eax, [rax - 34]\n   cmp eax, 62\n   ja 2f\n   bt rbx, rax\n   jnc 1b\n   add eax, 34\n   jmp 5f\n"
         "2:  test r10d, r10d\n   jnz 1b\n   add eax, 34\n   cmp eax, r8d\n   jne 1b\n   inc rcx\n   jmp 1b\n"
         "4:  dec rcx\n   jnz 1b\n   dec rdx\n   mov eax, 1\n   jmp 11f\n"
@@ -296,9 +296,9 @@ __asm__(
         "beqz a0, 9f\n   beqz a1, 9f\n   beqz a2, 9f\n   lbu t0, 0(a0)\n   lbu t1, 0(a1)\n"
         "addi t2, t0, -48\n   sltiu t3, t2, 10\n   beqz t3, 9f\n"
         "addi t2, t1, -48\n   sltiu t3, t2, 10\n   beqz t3, 9f\n   li t6, 48\n"
-        "1:  bne t0, t6, 2f\n   lbu t2, 1(a0)\n   addi t3, t2, -48\n   sltiu t4, t3, 10\n   beqz t4, 2f\n"
+        ".p2align 4\n1:  bne t0, t6, 2f\n   lbu t2, 1(a0)\n   addi t3, t2, -48\n   sltiu t4, t3, 10\n   beqz t4, 2f\n"
         "addi a0, a0, 1\n   mv t0, t2\n   j 1b\n"
-        "2:  bne t1, t6, 3f\n   lbu t2, 1(a1)\n   addi t3, t2, -48\n   sltiu t4, t3, 10\n   beqz t4, 3f\n"
+        ".p2align 4\n2:  bne t1, t6, 3f\n   lbu t2, 1(a1)\n   addi t3, t2, -48\n   sltiu t4, t3, 10\n   beqz t4, 3f\n"
         "addi a1, a1, 1\n   mv t1, t2\n   j 2b\n"
         "3:  sub a5, t0, t1\n   li t5, 1\n   li a4, 18\n"
         "4:  add t2, a0, t5\n   lbu t0, 0(t2)\n   add t3, a1, t5\n   lbu t1, 0(t3)\n"
@@ -351,7 +351,7 @@ __asm__(
         "beqz a3, 9f\n   li t4, 5\n   slli t4, t4, 26\n   or t0, t0, t4\n   li t4, 1\n   slli t4, t4, 62\n   or t0, t0, t4\n   j 10f\n"
         "9:  addi t4, a1, -34\n   li t5, 62\n   bgtu t4, t5, 10f\n   li t5, 1\n   sll t4, t5, t4\n   or t0, t0, t4\n"
         "10: li t2, 1\n   li t6, 62\n"
-        "1:  lbu t3, 0(a0)\n   addi a0, a0, 1\n   beqz t3, 8f\n   beq t3, a2, 4f\n"
+        ".p2align 4\n1:  lbu t3, 0(a0)\n   addi a0, a0, 1\n   beqz t3, 8f\n   beq t3, a2, 4f\n"
         "addi t4, t3, -34\n   bgtu t4, t6, 2f\n   srl t5, t0, t4\n   andi t5, t5, 1\n   beqz t5, 1b\n   j 5f\n"
         "2:  bnez a3, 1b\n   bne t3, a1, 1b\n   addi t2, t2, 1\n   j 1b\n"
         "4:  addi t2, t2, -1\n   bnez t2, 1b\n   addi t4, a0, -1\n   li a0, 1\n   j 11f\n"

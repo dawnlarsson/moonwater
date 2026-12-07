@@ -130,8 +130,8 @@ __asm__(
         XWM_ASM_FUNC(xwm_asm_request_start)
         "cbz x0, 4f\n   cmp x2, #4\n   b.lo 4f\n   lsr x4, x2, #2\n   mov x5, #65535\n   cmp x4, x5\n   b.hi 5f\n"
         "cmp x2, x1\n   b.hi 6f\n   mov x5, x0\n   mov x6, x2\n"
-        "1:  cmp x6, #8\n   b.lo 2f\n   str xzr, [x5], #8\n   sub x6, x6, #8\n   b 1b\n"
-        "2:  cbz x6, 3f\n   strb wzr, [x5], #1\n   sub x6, x6, #1\n   b 2b\n"
+        ".p2align 4\n1:  cmp x6, #8\n   b.lo 2f\n   str xzr, [x5], #8\n   sub x6, x6, #8\n   b 1b\n"
+        ".p2align 4\n2:  cbz x6, 3f\n   strb wzr, [x5], #1\n   sub x6, x6, #1\n   b 2b\n"
         "3:  strb w3, [x0]\n   strh w4, [x0, #2]\n   mov x0, x2\n" XWM_ASM_RET
         "4:  mov x0, #-2\n" XWM_ASM_RET
         "5:  mov x0, #-5\n" XWM_ASM_RET
@@ -143,7 +143,7 @@ __asm__(
         "cbz x0, 4f\n   mov x5, #65534\n   cmp x4, x5\n   b.hi 5f\n   lsl x5, x4, #2\n   add x5, x5, #4\n"
         "cmp x5, x1\n   b.hi 6f\n   cbz x4, 2f\n   cbz x3, 4f\n"
         "2:  strh w2, [x0]\n   add w6, w4, #1\n   strh w6, [x0, #2]\n   add x7, x0, #4\n   mov x6, #0\n"
-        "1:  cmp x6, x4\n   b.hs 3f\n   ldr w8, [x3, x6, lsl #2]\n   str w8, [x7, x6, lsl #2]\n   add x6, x6, #1\n   b 1b\n"
+        ".p2align 4\n1:  cmp x6, x4\n   b.hs 3f\n   ldr w8, [x3, x6, lsl #2]\n   str w8, [x7, x6, lsl #2]\n   add x6, x6, #1\n   b 1b\n"
         "3:  mov x0, x5\n" XWM_ASM_RET
         "4:  mov x0, #-2\n" XWM_ASM_RET
         "5:  mov x0, #-5\n" XWM_ASM_RET
@@ -156,8 +156,8 @@ __asm__(
         "add x6, x4, #3\n   and x6, x6, #-4\n   add x7, x6, #8\n   lsr x8, x7, #2\n   mov x9, #65535\n"
         "cmp x8, x9\n   b.hi 5f\n   cmp x7, x1\n   b.hi 6f\n"
         "strh w2, [x0]\n   strh w8, [x0, #2]\n   str w4, [x0, #4]\n   add x9, x0, #8\n   mov x10, #0\n"
-        "1:  cmp x10, x4\n   b.hs 2f\n   ldrb w11, [x3, x10]\n   strb w11, [x9, x10]\n   add x10, x10, #1\n   b 1b\n"
-        "2:  cmp x10, x6\n   b.hs 3f\n   strb wzr, [x9, x10]\n   add x10, x10, #1\n   b 2b\n"
+        ".p2align 4\n1:  cmp x10, x4\n   b.hs 2f\n   ldrb w11, [x3, x10]\n   strb w11, [x9, x10]\n   add x10, x10, #1\n   b 1b\n"
+        ".p2align 4\n2:  cmp x10, x6\n   b.hs 3f\n   strb wzr, [x9, x10]\n   add x10, x10, #1\n   b 2b\n"
         "3:  mov x0, x7\n" XWM_ASM_RET
         "4:  mov x0, #-2\n" XWM_ASM_RET
         "5:  mov x0, #-5\n" XWM_ASM_RET
@@ -169,7 +169,7 @@ __asm__(
         "cbz x0, 4f\n   cmp x4, #7\n   b.hi 4f\n   cmp x1, #32\n   b.lo 6f\n"
         "cbz x4, 2f\n   cbz x3, 4f\n"
         "2:  stp xzr, xzr, [x0]\n   stp xzr, xzr, [x0, #16]\n   strh w2, [x0]\n   add x5, x0, #4\n   mov x6, #0\n"
-        "1:  cmp x6, x4\n   b.hs 3f\n   ldr w7, [x3, x6, lsl #2]\n   str w7, [x5, x6, lsl #2]\n   add x6, x6, #1\n   b 1b\n"
+        ".p2align 4\n1:  cmp x6, x4\n   b.hs 3f\n   ldr w7, [x3, x6, lsl #2]\n   str w7, [x5, x6, lsl #2]\n   add x6, x6, #1\n   b 1b\n"
         "3:  mov x0, #32\n" XWM_ASM_RET
         "4:  mov x0, #-2\n" XWM_ASM_RET
         "6:  mov x0, #-1\n" XWM_ASM_RET
@@ -188,8 +188,8 @@ __asm__(
         "7:  cbz w5, 8f\n   and w7, w5, #1\n   add x6, x6, x7\n   lsr w5, w5, #1\n   b 7b\n"
         "8:  cbz x0, 9f\n   lsl x7, x6, #2\n   add x7, x7, #12\n   cmp x7, x1\n   b.hi 10f\n"
         "mov w8, #12\n   strh w8, [x0]\n   add w9, w6, #3\n   strh w9, [x0, #2]\n"
-        "str w2, [x0, #4]\n   str w4, [x0, #8]\n   add x8, x0, #12\n   mov x9, #0\n"
-        "11: cmp x9, #7\n   b.hs 13f\n   lsr w10, w4, w9\n   tbz w10, #0, 12f\n"
+        "stp w2, w4, [x0, #4]\n   add x8, x0, #12\n   mov x9, #0\n"
+        ".p2align 4\n11: cmp x9, #7\n   b.hs 13f\n   lsr w10, w4, w9\n   tbz w10, #0, 12f\n"
         "add x11, x3, #4\n   ldr w10, [x11, x9, lsl #2]\n   str w10, [x8], #4\n"
         "12: add x9, x9, #1\n   b 11b\n"
         "13: mov x0, x7\n" XWM_ASM_RET
@@ -204,8 +204,8 @@ __asm__(
         "1:  cbz w6, 2f\n   and w8, w6, #1\n   add x7, x7, x8\n   lsr w6, w6, #1\n   b 1b\n"
         "2:  cmp x7, x5\n   b.ne 4f\n   cbz x0, 4f\n   lsl x8, x5, #2\n   add x8, x8, #12\n   cmp x8, x1\n   b.hi 6f\n"
         "mov w9, #2\n   strh w9, [x0]\n   add w9, w5, #3\n   strh w9, [x0, #2]\n"
-        "str w2, [x0, #4]\n   str w3, [x0, #8]\n   add x9, x0, #12\n   mov x10, #0\n"
-        "3:  cmp x10, x5\n   b.hs 5f\n   ldr w11, [x4, x10, lsl #2]\n   str w11, [x9, x10, lsl #2]\n   add x10, x10, #1\n   b 3b\n"
+        "stp w2, w3, [x0, #4]\n   add x9, x0, #12\n   mov x10, #0\n"
+        ".p2align 4\n3:  cmp x10, x5\n   b.hs 5f\n   ldr w11, [x4, x10, lsl #2]\n   str w11, [x9, x10, lsl #2]\n   add x10, x10, #1\n   b 3b\n"
         "5:  mov x0, x8\n" XWM_ASM_RET
         "4:  mov x0, #-2\n" XWM_ASM_RET
         "6:  mov x0, #-1\n" XWM_ASM_RET
@@ -240,7 +240,7 @@ __asm__(
         "str w5, [x2, #4]\n   stp w6, w7, [x2, #8]\n   add x5, x5, #8\n   cmp x5, x3\n   b.hi 16f\n   mov w0, #0\n" XWM_ASM_RET
         "1:  cmp w4, #2\n   b.eq 12f\n   cmp w4, #1\n   b.ne 17f\n   cmp x3, #40\n   b.lo 16f\n"
         "ldrh w5, [x0, #2]\n   ldrh w6, [x0, #4]\n   stp w5, w6, [x2, #8]\n"
-        "ldr w7, [x0, #8]\n   ldr w8, [x0, #12]\n   ldr w9, [x0, #16]\n   ldr w10, [x0, #20]\n"
+        "ldp w7, w8, [x0, #8]\n   ldp w9, w10, [x0, #16]\n"
         "stp w7, w8, [x2, #16]\n   stp w9, w10, [x2, #24]\n"
         "ldrh w11, [x0, #24]\n   ldrh w12, [x0, #26]\n   stp w11, w12, [x2, #32]\n"
         "ldrb w13, [x0, #29]\n   ldrb w14, [x0, #28]\n   stp w13, w14, [x2, #40]\n"
@@ -251,16 +251,16 @@ __asm__(
         "cmp w11, #256\n   b.hi 15f\n   cmp w13, #32\n   b.hi 15f\n   cmp w14, #4\n   b.hi 15f\n"
         "add x4, x11, #3\n   and x4, x4, #-4\n   add x4, x4, #40\n   cmp x4, x3\n   b.hi 16f\n"
         "sub x5, x3, x4\n   lsl x6, x13, #3\n   cmp x5, x6\n   b.lo 16f\n   add x4, x4, x6\n   mov w5, #0\n"
-        "2:  cmp w5, w14\n   b.hs 6f\n   sub x6, x3, x4\n   cmp x6, #40\n   b.lo 16f\n   add x7, x0, x4\n"
+        ".p2align 4\n2:  cmp w5, w14\n   b.hs 6f\n   sub x6, x3, x4\n   cmp x6, #40\n   b.lo 16f\n   add x7, x0, x4\n"
         "ldrb w8, [x7, #39]\n   cbz w8, 14f\n   cmp w8, #32\n   b.hi 15f\n   cbnz w5, 3f\n"
         "ldr w9, [x7]\n   ldr w10, [x7, #32]\n   stp w9, w10, [x2, #72]\n"
         "ldrb w9, [x7, #38]\n   ldr w10, [x7, #16]\n   stp w9, w10, [x2, #80]\n"
-        "ldr w9, [x7, #4]\n   ldr w10, [x7, #8]\n   stp w9, w10, [x2, #88]\n"
+        "ldp w9, w10, [x7, #4]\n   stp w9, w10, [x2, #88]\n"
         "ldr w9, [x7, #12]\n   ldrh w10, [x7, #20]\n   stp w9, w10, [x2, #96]\n"
         "ldrh w9, [x7, #22]\n   ldrh w10, [x7, #24]\n   stp w9, w10, [x2, #104]\n"
         "ldrh w9, [x7, #26]\n   str w9, [x2, #112]\n"
         "3:  add x4, x4, #40\n   mov x9, #0\n   mov x10, #0\n"
-        "4:  cmp x10, x8\n   b.hs 5f\n   sub x6, x3, x4\n   cmp x6, #8\n   b.lo 16f\n"
+        ".p2align 4\n4:  cmp x10, x8\n   b.hs 5f\n   sub x6, x3, x4\n   cmp x6, #8\n   b.lo 16f\n"
         "add x7, x0, x4\n   ldrh w11, [x7, #2]\n   add x9, x9, x11\n   add x4, x4, #8\n"
         "cmp x9, #4096\n   b.hi 15f\n   add x12, x11, x11, lsl #1\n   lsl x12, x12, #3\n"
         "sub x6, x3, x4\n   cmp x6, x12\n   b.lo 16f\n   add x4, x4, x12\n   add x10, x10, #1\n   b 4b\n"
@@ -317,7 +317,7 @@ __asm__(
         "9:  cmp w4, #32\n   b.ne 4f\n   mov x7, #16384\n   cmp x5, x7\n   b.hi 7f\n   lsl x6, x5, #2\n"
         "2:  add x7, x6, #3\n   lsr x7, x7, #2\n   ldr w8, [x0, #4]\n   cmp x8, x7\n   b.ne 5f\n"
         "sub x8, x1, #32\n   lsr x8, x8, #2\n   cmp x8, x7\n   b.lo 5f\n"
-        "ldrh w8, [x0, #2]\n   ldr w9, [x0, #8]\n   ldr w10, [x0, #12]\n   add x11, x0, #32\n"
+        "ldrh w8, [x0, #2]\n   ldp w9, w10, [x0, #8]\n   add x11, x0, #32\n"
         "stp w8, w4, [x2]\n   stp w9, w10, [x2, #8]\n   str w5, [x2, #16]\n   stp x11, x6, [x2, #24]\n   mov w0, #0\n" XWM_ASM_RET
         "3:  mov w0, #-3\n" XWM_ASM_RET
         "4:  mov w0, #-2\n" XWM_ASM_RET
@@ -345,7 +345,7 @@ __asm__(
         "ldrh w5, [x0, #2]\n   ldr w6, [x0, #8]\n   ldrh w7, [x0, #12]\n   ldrb w8, [x0, #14]\n"
         "ldrb w9, [x0, #15]\n   ldrb w10, [x0, #24]\n   ldrb w11, [x0, #25]\n   ldrb w12, [x0, #26]\n"
         "stp w5, w6, [x2]\n   stp w7, w8, [x2, #8]\n   stp w9, w10, [x2, #16]\n   stp w11, w12, [x2, #24]\n"
-        "ldrb w5, [x0, #27]\n   ldr w6, [x0, #28]\n   ldr w7, [x0, #32]\n   ldr w8, [x0, #36]\n   ldrh w9, [x0, #40]\n"
+        "ldrb w5, [x0, #27]\n   ldp w6, w7, [x0, #28]\n   ldr w8, [x0, #36]\n   ldrh w9, [x0, #40]\n"
         "stp w5, w6, [x2, #32]\n   stp w7, w8, [x2, #40]\n   str w9, [x2, #48]\n   mov w0, #0\n" XWM_ASM_RET
         "3:  mov w0, #-3\n" XWM_ASM_RET
         "4:  mov w0, #-2\n" XWM_ASM_RET
@@ -370,7 +370,7 @@ __asm__(
         "cbz x0, 4f\n   cbz x2, 4f\n   cmp x1, #32\n   b.lo 3f\n   ldrb w3, [x0]\n   cmp w3, #1\n   b.ne 6f\n"
         "ldr w4, [x0, #4]\n   sub x5, x1, #32\n   lsr x5, x5, #2\n   cmp x5, x4\n   b.lo 5f\n"
         "lsl x5, x4, #2\n   add x5, x5, #32\n   str wzr, [x2]\n   mov x6, #32\n   ldr w7, [x0, #8]\n   mov w8, #0\n"
-        "1:  cmp w8, w7\n   b.hs 2f\n   sub x9, x5, x6\n   cmp x9, #12\n   b.lo 5f\n   add x10, x0, x6\n"
+        ".p2align 4\n1:  cmp w8, w7\n   b.hs 2f\n   sub x9, x5, x6\n   cmp x9, #12\n   b.lo 5f\n   add x10, x0, x6\n"
         "ldr w11, [x10, #8]\n   sub x9, x9, #12\n   cmp x11, x9\n   b.hi 5f\n   add x12, x11, #3\n   and x12, x12, #-4\n"
         "cmp x12, x9\n   b.hi 5f\n   cmp x11, #4\n   b.ne 7f\n   ldr w13, [x10, #4]\n   tbz w13, #1, 7f\n"
         "ldr w13, [x10, #12]\n   str w13, [x2]\n"
@@ -397,33 +397,33 @@ __asm__(
         "0:  mov w0, #0\n" XWM_ASM_RET
         "10: mov w5, #6\n   str w5, [x2]\n   ldr w5, [x0, #4]\n   str w5, [x2, #20]\n   ldrb w6, [x0, #26]\n   str w6, [x2, #60]\n   b 25f\n"
         "11: mov w5, #3\n   str w5, [x2]\n   ldr w5, [x0, #4]\n   str w5, [x2, #28]\n   ldrh w6, [x0, #26]\n   str w6, [x2, #56]\n"
-        "25: ldr w5, [x0, #8]\n   ldr w6, [x0, #12]\n   str w5, [x2, #24]\n   str w6, [x2, #32]\n"
+        "25: ldp w5, w6, [x0, #8]\n   str w5, [x2, #24]\n   str w6, [x2, #32]\n"
         "ldrsh w5, [x0, #16]\n   ldrsh w6, [x0, #18]\n   stp w5, w6, [x2, #92]\n"
         "ldrh w5, [x0, #20]\n   ldrh w6, [x0, #22]\n   ldrh w7, [x0, #24]\n   stp w5, w6, [x2, #100]\n   str w7, [x2, #108]\n   b 0b\n"
-        "12: mov w5, #7\n   str w5, [x2]\n   ldr w5, [x0, #4]\n   ldr w6, [x0, #8]\n   ldr w7, [x0, #12]\n   ldrb w8, [x0, #16]\n"
+        "12: mov w5, #7\n   str w5, [x2]\n   ldp w5, w6, [x0, #4]\n   ldr w7, [x0, #12]\n   ldrb w8, [x0, #16]\n"
         "str w5, [x2, #24]\n   stp w6, w7, [x2, #36]\n   str w8, [x2, #44]\n   b 0b\n"
         "13: mov w5, #8\n   str w5, [x2]\n   str w7, [x2, #48]\n   cmp w7, #8\n   b.eq 26f\n   cmp w7, #16\n   b.eq 26f\n"
-        "cmp w7, #32\n   b.ne 28f\n   ldr w5, [x0, #12]\n   ldr w6, [x0, #16]\n   ldr w7, [x0, #20]\n   ldr w8, [x0, #24]\n   ldr w9, [x0, #28]\n"
+        "cmp w7, #32\n   b.ne 28f\n   ldp w5, w6, [x0, #12]\n   ldp w7, w8, [x0, #20]\n   ldr w9, [x0, #28]\n"
         "stp w5, w6, [x2, #112]\n   stp w7, w8, [x2, #120]\n   str w9, [x2, #128]\n"
-        "26: ldr w5, [x0, #4]\n   ldr w6, [x0, #8]\n   str w5, [x2, #24]\n   str w6, [x2, #36]\n   b 0b\n"
-        "14: mov w5, #9\n   str w5, [x2]\n   ldr w5, [x0, #4]\n   ldr w6, [x0, #8]\n   str w5, [x2, #28]\n   str w6, [x2, #24]\n"
+        "26: ldp w5, w6, [x0, #4]\n   str w5, [x2, #24]\n   str w6, [x2, #36]\n   b 0b\n"
+        "14: mov w5, #9\n   str w5, [x2]\n   ldp w5, w6, [x0, #4]\n   str w5, [x2, #28]\n   str w6, [x2, #24]\n"
         "ldrsh w5, [x0, #12]\n   ldrsh w6, [x0, #14]\n   stp w5, w6, [x2, #92]\n"
         "ldrh w5, [x0, #16]\n   ldrh w6, [x0, #18]\n   ldrh w7, [x0, #20]\n   ldrb w8, [x0, #22]\n"
         "stp w5, w6, [x2, #100]\n   str w7, [x2, #108]\n   str w8, [x2, #60]\n   b 0b\n"
         "15: mov w5, #5\n   b 30f\n"
         "16: mov w5, #4\n   ldrb w6, [x0, #12]\n   str w6, [x2, #64]\n   b 30f\n"
         "17: mov w5, #14\n   ldrb w6, [x0, #12]\n   str w6, [x2, #60]\n"
-        "30: str w5, [x2]\n   ldr w5, [x0, #4]\n   ldr w6, [x0, #8]\n   stp w5, w6, [x2, #20]\n   b 0b\n"
-        "18: mov w5, #2\n   str w5, [x2]\n   ldr w5, [x0, #4]\n   ldr w6, [x0, #8]\n   str w5, [x2, #28]\n   str w6, [x2, #24]\n   b 0b\n"
+        "30: str w5, [x2]\n   ldp w5, w6, [x0, #4]\n   stp w5, w6, [x2, #20]\n   b 0b\n"
+        "18: mov w5, #2\n   str w5, [x2]\n   ldp w5, w6, [x0, #4]\n   str w5, [x2, #28]\n   str w6, [x2, #24]\n   b 0b\n"
         "19: add w5, w4, #1\n   str w5, [x2]\n   ldr w5, [x0, #4]\n   ldrb w6, [x0, #8]\n   str w5, [x2, #20]\n   str w6, [x2, #52]\n   b 0b\n"
         "20: add w5, w4, #5\n   str w5, [x2]\n   ldr w5, [x0, #12]\n   ldrb w6, [x0, #30]\n   str w5, [x2, #20]\n   str w6, [x2, #52]\n   b 0b\n"
-        "21: mov w5, #15\n   str w5, [x2]\n   ldr w5, [x0, #4]\n   ldr w6, [x0, #8]\n   ldr w7, [x0, #12]\n"
+        "21: mov w5, #15\n   str w5, [x2]\n   ldp w5, w6, [x0, #4]\n   ldr w7, [x0, #12]\n"
         "str w5, [x2, #40]\n   str w6, [x2, #68]\n   str w7, [x2, #76]\n   b 0b\n"
-        "22: mov w5, #16\n   str w5, [x2]\n   ldr w5, [x0, #4]\n   ldr w6, [x0, #8]\n   ldr w7, [x0, #12]\n"
-        "ldr w8, [x0, #16]\n   ldr w9, [x0, #20]\n   ldr w10, [x0, #24]\n   str w5, [x2, #40]\n"
+        "22: mov w5, #16\n   str w5, [x2]\n   ldp w5, w6, [x0, #4]\n   ldp w7, w8, [x0, #12]\n"
+        "ldp w9, w10, [x0, #20]\n   str w5, [x2, #40]\n"
         "stp w6, w7, [x2, #68]\n   stp w8, w9, [x2, #76]\n   str w10, [x2, #84]\n   b 0b\n"
-        "23: mov w5, #17\n   str w5, [x2]\n   ldr w5, [x0, #4]\n   ldr w6, [x0, #8]\n   ldr w7, [x0, #12]\n"
-        "ldr w8, [x0, #16]\n   ldr w9, [x0, #20]\n   str w5, [x2, #40]\n   stp w6, w7, [x2, #72]\n   stp w8, w9, [x2, #80]\n   b 0b\n"
+        "23: mov w5, #17\n   str w5, [x2]\n   ldp w5, w6, [x0, #4]\n   ldp w7, w8, [x0, #12]\n"
+        "ldr w9, [x0, #20]\n   str w5, [x2, #40]\n   stp w6, w7, [x2, #72]\n   stp w8, w9, [x2, #80]\n   b 0b\n"
         "24: mov w5, #1\n   str w5, [x2]\n   b 0b\n"
         "27: mov w0, #-3\n" XWM_ASM_RET
         "28: mov w0, #-2\n" XWM_ASM_RET
@@ -438,7 +438,7 @@ __asm__(
         "1:  stp xzr, xzr, [x5], #16\n   subs w6, w6, #1\n   b.ne 1b\n   str wzr, [x5]\n"
         "mov w5, #18\n   lsr w6, w4, #7\n   ldrh w7, [x0, #2]\n   ldrb w8, [x0, #1]\n"
         "stp w5, w2, [x3]\n   stp w6, w7, [x3, #8]\n   str w8, [x3, #16]\n"
-        "ldr w5, [x0, #4]\n   ldr w6, [x0, #8]\n   ldr w7, [x0, #12]\n   ldr w8, [x0, #16]\n   ldr w9, [x0, #20]\n"
+        "ldp w5, w6, [x0, #4]\n   ldp w7, w8, [x0, #12]\n   ldr w9, [x0, #20]\n"
         "str w5, [x3, #24]\n   str w6, [x3, #68]\n   str w7, [x3, #76]\n   str w8, [x3, #40]\n   str w9, [x3, #88]\n   mov w0, #0\n" XWM_ASM_RET
         "3:  mov w0, #-3\n" XWM_ASM_RET
         "4:  mov w0, #-2\n" XWM_ASM_RET
@@ -459,13 +459,13 @@ __asm__(
         XWM_ASM_FUNC(xwm_asm_utf8_latin1)
         "cbz x2, 9f\n   cbz x0, 9f\n   cbz x1, 9f\n   cbz x3, 9f\n"
         "ldp w4, w5, [x0]\n   mov x6, x3\n   add x2, x1, x2\n   mov w9, #63\n   cbz w4, 10f\n"
-        "1:  ldrb w7, [x1], #1\n   and w8, w7, #0xc0\n   cmp w8, #0x80\n   b.ne 2f\n"
+        ".p2align 4\n1:  ldrb w7, [x1], #1\n   and w8, w7, #0xc0\n   cmp w8, #0x80\n   b.ne 2f\n"
         "and w8, w7, #0x3f\n   orr w5, w8, w5, lsl #6\n   subs w4, w4, #1\n   b.ne 7f\n"
-        "13: cmp w5, #255\n   csel w7, w5, w9, ls\n"
-        "3:  strb w7, [x3], #1\n"
+        ".p2align 4\n13: cmp w5, #255\n   csel w7, w5, w9, ls\n"
+        ".p2align 4\n3:  strb w7, [x3], #1\n"
         "14: cmp x1, x2\n   b.hs 11f\n"
         "10: ldrb w7, [x1], #1\n   tbz w7, #7, 3b\n"
-        "4:  and w8, w7, #0xe0\n   cmp w8, #0xc0\n   b.ne 5f\n   and w5, w7, #0x1f\n"
+        ".p2align 4\n4:  and w8, w7, #0xe0\n   cmp w8, #0xc0\n   b.ne 5f\n   and w5, w7, #0x1f\n"
         "cmp x1, x2\n   b.hs 12f\n   ldrb w8, [x1]\n   and w10, w8, #0xc0\n   cmp w10, #0x80\n   b.ne 12f\n"
         "add x1, x1, #1\n   and w8, w8, #0x3f\n   orr w5, w8, w5, lsl #6\n   b 13b\n"
         "12: mov w4, #1\n   b 7f\n"
@@ -508,8 +508,8 @@ __asm__(
         XWM_L4
         "test r8, r8\n   jz 4f\n   cmp r10, 4\n   jb 4f\n   mov rax, r10\n   shr rax, 2\n   cmp rax, 65535\n   ja 5f\n"
         "cmp r10, r9\n   ja 6f\n   mov rdx, r8\n   mov rcx, r10\n"
-        "1:  cmp rcx, 8\n   jb 2f\n   mov qword ptr [rdx], 0\n   add rdx, 8\n   sub rcx, 8\n   jmp 1b\n"
-        "2:  test rcx, rcx\n   jz 3f\n   mov byte ptr [rdx], 0\n   inc rdx\n   dec rcx\n   jmp 2b\n"
+        ".p2align 4\n1:  cmp rcx, 8\n   jb 2f\n   mov qword ptr [rdx], 0\n   add rdx, 8\n   sub rcx, 8\n   jmp 1b\n"
+        ".p2align 4\n2:  test rcx, rcx\n   jz 3f\n   mov byte ptr [rdx], 0\n   inc rdx\n   dec rcx\n   jmp 2b\n"
         "3:  mov byte ptr [r8], r11b\n   mov word ptr [r8 + 2], ax\n   mov rax, r10\n" XWM_ASM_RET
         "4:  mov rax, -2\n" XWM_ASM_RET
         "5:  mov rax, -5\n" XWM_ASM_RET
@@ -521,8 +521,8 @@ __asm__(
         XWM_L5_P0
         "test r8, r8\n   jz 4f\n   cmp rcx, 65534\n   ja 5f\n   lea rax, [rcx * 4 + 4]\n   cmp rax, r9\n   ja 6f\n"
         "test rcx, rcx\n   jz 2f\n   test r11, r11\n   jz 4f\n"
-        "2:  mov word ptr [r8], r10w\n   lea edx, [ecx + 1]\n   mov word ptr [r8 + 2], dx\n   xor rdx, rdx\n"
-        "1:  cmp rdx, rcx\n   jae 3f\n   mov r9d, dword ptr [r11 + rdx * 4]\n   mov dword ptr [r8 + rdx * 4 + 4], r9d\n   inc rdx\n   jmp 1b\n"
+        "2:  mov word ptr [r8], r10w\n   lea edx, [ecx + 1]\n   mov word ptr [r8 + 2], dx\n   xor edx, edx\n"
+        ".p2align 4\n1:  cmp rdx, rcx\n   jae 3f\n   mov r9d, dword ptr [r11 + rdx * 4]\n   mov dword ptr [r8 + rdx * 4 + 4], r9d\n   inc rdx\n   jmp 1b\n"
         "3:  " XWM_ASM_RET
         "4:  mov rax, -2\n" XWM_ASM_RET
         "5:  mov rax, -5\n" XWM_ASM_RET
@@ -536,9 +536,9 @@ __asm__(
         "test r11, r11\n   jz 4f\n   test rcx, rcx\n   jz 4f\n   cmp rcx, rdx\n   ja 5f\n   test r8, r8\n   jz 4f\n"
         "lea rbx, [rcx + 3]\n   and rbx, -4\n   lea rax, [rbx + 8]\n   mov rdx, rax\n   shr rdx, 2\n"
         "cmp rdx, 65535\n   ja 5f\n   cmp rax, r9\n   ja 6f\n"
-        "mov word ptr [r8], r10w\n   mov word ptr [r8 + 2], dx\n   mov dword ptr [r8 + 4], ecx\n   xor r9, r9\n"
-        "1:  cmp r9, rcx\n   jae 2f\n   movzx edx, byte ptr [r11 + r9]\n   mov byte ptr [r8 + r9 + 8], dl\n   inc r9\n   jmp 1b\n"
-        "2:  cmp r9, rbx\n   jae 3f\n   mov byte ptr [r8 + r9 + 8], 0\n   inc r9\n   jmp 2b\n"
+        "mov word ptr [r8], r10w\n   mov word ptr [r8 + 2], dx\n   mov dword ptr [r8 + 4], ecx\n   xor r9d, r9d\n"
+        ".p2align 4\n1:  cmp r9, rcx\n   jae 2f\n   movzx edx, byte ptr [r11 + r9]\n   mov byte ptr [r8 + r9 + 8], dl\n   inc r9\n   jmp 1b\n"
+        ".p2align 4\n2:  cmp r9, rbx\n   jae 3f\n   mov byte ptr [r8 + r9 + 8], 0\n   inc r9\n   jmp 2b\n"
         "3:  pop rbx\n" XWM_ASM_RET
         "4:  mov rax, -2\n   pop rbx\n" XWM_ASM_RET
         "5:  mov rax, -5\n   pop rbx\n" XWM_ASM_RET
@@ -551,8 +551,8 @@ __asm__(
         "test r8, r8\n   jz 4f\n   cmp rcx, 7\n   ja 4f\n   cmp r9, 32\n   jb 6f\n"
         "test rcx, rcx\n   jz 2f\n   test r11, r11\n   jz 4f\n"
         "2:  xor eax, eax\n   mov [r8], rax\n   mov [r8 + 8], rax\n   mov [r8 + 16], rax\n   mov [r8 + 24], rax\n"
-        "mov word ptr [r8], r10w\n   xor rdx, rdx\n"
-        "1:  cmp rdx, rcx\n   jae 3f\n   mov eax, dword ptr [r11 + rdx * 4]\n   mov dword ptr [r8 + rdx * 4 + 4], eax\n   inc rdx\n   jmp 1b\n"
+        "mov word ptr [r8], r10w\n   xor edx, edx\n"
+        ".p2align 4\n1:  cmp rdx, rcx\n   jae 3f\n   mov eax, dword ptr [r11 + rdx * 4]\n   mov dword ptr [r8 + rdx * 4 + 4], eax\n   inc rdx\n   jmp 1b\n"
         "3:  mov rax, 32\n" XWM_ASM_RET
         "4:  mov rax, -2\n" XWM_ASM_RET
         "6:  mov rax, -1\n" XWM_ASM_RET
@@ -573,7 +573,7 @@ __asm__(
         "8:  test r8, r8\n   jz 9f\n   lea rax, [rcx * 4 + 12]\n   cmp rax, r9\n   ja 10f\n"
         "mov word ptr [r8], 12\n   add ecx, 3\n   mov word ptr [r8 + 2], cx\n"
         "mov dword ptr [r8 + 4], r10d\n   mov dword ptr [r8 + 8], edx\n   lea r9, [r8 + 12]\n   xor ecx, ecx\n"
-        "11: cmp ecx, 7\n   jae 13f\n   bt edx, ecx\n   jnc 12f\n"
+        ".p2align 4\n11: cmp ecx, 7\n   jae 13f\n   bt edx, ecx\n   jnc 12f\n"
         "mov r10d, dword ptr [r11 + rcx * 4 + 4]\n   mov dword ptr [r9], r10d\n   add r9, 4\n"
         "12: inc ecx\n   jmp 11b\n"
         "13: " XWM_ASM_RET
@@ -586,12 +586,12 @@ __asm__(
         "push rbx\n"
         XWM_L6_P1
         "test r10d, r10d\n   jz 4f\n   test r11d, r11d\n   jz 4f\n   test r11d, -32768\n   jnz 4f\n   test rcx, rcx\n   jz 4f\n"
-        "mov eax, r11d\n   xor rbx, rbx\n"
+        "mov eax, r11d\n   xor ebx, ebx\n"
         "1:  test eax, eax\n   jz 2f\n   shr eax, 1\n   adc rbx, 0\n   jmp 1b\n"
         "2:  cmp rbx, rdx\n   jne 4f\n   test r8, r8\n   jz 4f\n   lea rax, [rdx * 4 + 12]\n   cmp rax, r9\n   ja 6f\n"
         "mov word ptr [r8], 2\n   lea ebx, [edx + 3]\n   mov word ptr [r8 + 2], bx\n"
-        "mov dword ptr [r8 + 4], r10d\n   mov dword ptr [r8 + 8], r11d\n   xor r9, r9\n"
-        "3:  cmp r9, rdx\n   jae 5f\n   mov ebx, dword ptr [rcx + r9 * 4]\n   mov dword ptr [r8 + r9 * 4 + 12], ebx\n   inc r9\n   jmp 3b\n"
+        "mov dword ptr [r8 + 4], r10d\n   mov dword ptr [r8 + 8], r11d\n   xor r9d, r9d\n"
+        ".p2align 4\n3:  cmp r9, rdx\n   jae 5f\n   mov ebx, dword ptr [rcx + r9 * 4]\n   mov dword ptr [r8 + r9 * 4 + 12], ebx\n   inc r9\n   jmp 3b\n"
         "5:  pop rbx\n" XWM_ASM_RET
         "4:  mov rax, -2\n   pop rbx\n" XWM_ASM_RET
         "6:  mov rax, -1\n   pop rbx\n" XWM_ASM_RET
@@ -641,7 +641,7 @@ __asm__(
         "cmp ebx, 256\n   ja 15f\n   cmp r12d, 32\n   ja 15f\n   cmp r13d, 4\n   ja 15f\n"
         "lea rcx, [rbx + 3]\n   and rcx, -4\n   add rcx, 40\n   cmp rcx, r11\n   ja 16f\n"
         "mov rax, r11\n   sub rax, rcx\n   shl r12, 3\n   cmp rax, r12\n   jb 16f\n   add rcx, r12\n   xor r12d, r12d\n"
-        "2:  cmp r12d, r13d\n   jae 6f\n   mov rax, r11\n   sub rax, rcx\n   cmp rax, 40\n   jb 16f\n   lea rsi, [rdi + rcx]\n"
+        ".p2align 4\n2:  cmp r12d, r13d\n   jae 6f\n   mov rax, r11\n   sub rax, rcx\n   cmp rax, 40\n   jb 16f\n   lea rsi, [rdi + rcx]\n"
         "movzx ebx, byte ptr [rsi + 39]\n   test ebx, ebx\n   jz 14f\n   cmp ebx, 32\n   ja 15f\n   test r12d, r12d\n   jnz 3f\n"
         "mov eax, [rsi]\n   mov [rdx + 72], eax\n   mov eax, [rsi + 32]\n   mov [rdx + 76], eax\n"
         "movzx eax, byte ptr [rsi + 38]\n   mov [rdx + 80], eax\n   mov eax, [rsi + 16]\n   mov [rdx + 84], eax\n"
@@ -649,8 +649,8 @@ __asm__(
         "mov eax, [rsi + 12]\n   mov [rdx + 96], eax\n   movzx eax, word ptr [rsi + 20]\n   mov [rdx + 100], eax\n"
         "movzx eax, word ptr [rsi + 22]\n   mov [rdx + 104], eax\n   movzx eax, word ptr [rsi + 24]\n   mov [rdx + 108], eax\n"
         "movzx eax, word ptr [rsi + 26]\n   mov [rdx + 112], eax\n"
-        "3:  add rcx, 40\n   xor r8, r8\n   xor esi, esi\n"
-        "4:  cmp rsi, rbx\n   jae 5f\n   mov rax, r11\n   sub rax, rcx\n   cmp rax, 8\n   jb 16f\n"
+        "3:  add rcx, 40\n   xor r8d, r8d\n   xor esi, esi\n"
+        ".p2align 4\n4:  cmp rsi, rbx\n   jae 5f\n   mov rax, r11\n   sub rax, rcx\n   cmp rax, 8\n   jb 16f\n"
         "movzx eax, word ptr [rdi + rcx + 2]\n   add r8, rax\n   add rcx, 8\n   cmp r8, 4096\n   ja 15f\n"
         "lea rax, [rax + rax * 2]\n   shl rax, 3\n   mov r9, r11\n   sub r9, rcx\n   cmp r9, rax\n   jb 16f\n"
         "add rcx, rax\n   inc rsi\n   jmp 4b\n"
@@ -779,8 +779,8 @@ __asm__(
         "push rbx\n"
         "test rdi, rdi\n   jz 4f\n   test rdx, rdx\n   jz 4f\n   cmp rsi, 32\n   jb 3f\n   cmp byte ptr [rdi], 1\n   jne 6f\n"
         "mov eax, [rdi + 4]\n   sub rsi, 32\n   shr rsi, 2\n   cmp rsi, rax\n   jb 5f\n"
-        "lea rsi, [rax * 4 + 32]\n   mov dword ptr [rdx], 0\n   mov rcx, 32\n   mov r8d, [rdi + 8]\n   xor ebx, ebx\n"
-        "1:  cmp ebx, r8d\n   jae 2f\n   mov rax, rsi\n   sub rax, rcx\n   cmp rax, 12\n   jb 5f\n"
+        "lea rsi, [rax * 4 + 32]\n   mov dword ptr [rdx], 0\n   mov ecx, 32\n   mov r8d, [rdi + 8]\n   xor ebx, ebx\n"
+        ".p2align 4\n1:  cmp ebx, r8d\n   jae 2f\n   mov rax, rsi\n   sub rax, rcx\n   cmp rax, 12\n   jb 5f\n"
         "mov r9d, [rdi + rcx + 8]\n   sub rax, 12\n   cmp r9, rax\n   ja 5f\n"
         "lea r9, [r9 + 3]\n   and r9, -4\n   cmp r9, rax\n   ja 5f\n"
         "cmp dword ptr [rdi + rcx + 8], 4\n   jne 7f\n   test dword ptr [rdi + rcx + 4], 2\n   jz 7f\n"
@@ -855,7 +855,7 @@ __asm__(
         XWM_L4
         "test r8, r8\n   jz 4f\n   test r11, r11\n   jz 4f\n   cmp r9, 32\n   jb 3f\n"
         "cmp r10d, 36\n   jb 6f\n   cmp r10d, 127\n   ja 6f\n   movzx edx, byte ptr [r8]\n   mov ecx, edx\n   and ecx, 0x7f\n   cmp ecx, r10d\n   jne 6f\n"
-        "xor eax, eax\n   mov rcx, 16\n"
+        "xor eax, eax\n   mov ecx, 16\n"
         "1:  mov qword ptr [r11 + rcx * 8 - 8], rax\n   dec rcx\n   jnz 1b\n   mov dword ptr [r11 + 128], eax\n"
         "mov dword ptr [r11], 18\n   mov dword ptr [r11 + 4], r10d\n   shr edx, 7\n   mov dword ptr [r11 + 8], edx\n"
         "movzx eax, word ptr [r8 + 2]\n   mov dword ptr [r11 + 12], eax\n   movzx eax, byte ptr [r8 + 1]\n   mov dword ptr [r11 + 16], eax\n"
@@ -885,7 +885,7 @@ __asm__(
         XWM_L4
         "test r10, r10\n   jz 9f\n   test r8, r8\n   jz 9f\n   test r9, r9\n   jz 9f\n   test r11, r11\n   jz 9f\n"
         "mov r12, r8\n   mov ecx, dword ptr [r12]\n   mov edx, dword ptr [r12 + 4]\n   mov rbx, r11\n   add r10, r9\n"
-        "1:  movzx eax, byte ptr [r9]\n   inc r9\n   test ecx, ecx\n   jz 3f\n"
+        ".p2align 4\n1:  movzx eax, byte ptr [r9]\n   inc r9\n   test ecx, ecx\n   jz 3f\n"
         "mov r8d, eax\n   and r8d, 0xc0\n   cmp r8d, 0x80\n   jne 2f\n"
         "and eax, 0x3f\n   shl edx, 6\n   or edx, eax\n   dec ecx\n   jnz 7f\n"
         "mov eax, 63\n   cmp edx, 255\n   cmovbe eax, edx\n   mov byte ptr [r11], al\n   inc r11\n   jmp 7f\n"
@@ -912,8 +912,8 @@ __asm__(
         XWM_ASM_FUNC(xwm_asm_request_start)
         "beqz a0, 4f\n   li t0, 4\n   bltu a2, t0, 4f\n   srli t1, a2, 2\n   li t0, 65535\n   bgtu t1, t0, 5f\n"
         "bgtu a2, a1, 6f\n   mv t2, a0\n   mv t3, a2\n   li t4, 8\n"
-        "1:  bltu t3, t4, 2f\n   sd zero, 0(t2)\n   addi t2, t2, 8\n   addi t3, t3, -8\n   j 1b\n"
-        "2:  beqz t3, 3f\n   sb zero, 0(t2)\n   addi t2, t2, 1\n   addi t3, t3, -1\n   j 2b\n"
+        ".p2align 4\n1:  bltu t3, t4, 2f\n   sd zero, 0(t2)\n   addi t2, t2, 8\n   addi t3, t3, -8\n   j 1b\n"
+        ".p2align 4\n2:  beqz t3, 3f\n   sb zero, 0(t2)\n   addi t2, t2, 1\n   addi t3, t3, -1\n   j 2b\n"
         "3:  sb a3, 0(a0)\n   sh t1, 2(a0)\n   mv a0, a2\n" XWM_ASM_RET
         "4:  li a0, -2\n" XWM_ASM_RET
         "5:  li a0, -5\n" XWM_ASM_RET
@@ -925,7 +925,7 @@ __asm__(
         "beqz a0, 4f\n   li t0, 65534\n   bgtu a4, t0, 5f\n   slli t1, a4, 2\n   addi t1, t1, 4\n"
         "bgtu t1, a1, 6f\n   beqz a4, 2f\n   beqz a3, 4f\n"
         "2:  sh a2, 0(a0)\n   addi t2, a4, 1\n   sh t2, 2(a0)\n   addi t3, a0, 4\n   li t4, 0\n"
-        "1:  bgeu t4, a4, 3f\n   slli t5, t4, 2\n   add t6, a3, t5\n   lw t0, 0(t6)\n"
+        ".p2align 4\n1:  bgeu t4, a4, 3f\n   slli t5, t4, 2\n   add t6, a3, t5\n   lw t0, 0(t6)\n"
         "add t6, t3, t5\n   sw t0, 0(t6)\n   addi t4, t4, 1\n   j 1b\n"
         "3:  mv a0, t1\n" XWM_ASM_RET
         "4:  li a0, -2\n" XWM_ASM_RET
@@ -939,8 +939,8 @@ __asm__(
         "addi t0, a4, 3\n   andi t0, t0, -4\n   addi t1, t0, 8\n   srli t2, t1, 2\n   li t3, 65535\n"
         "bgtu t2, t3, 5f\n   bgtu t1, a1, 6f\n"
         "sh a2, 0(a0)\n   sh t2, 2(a0)\n   sw a4, 4(a0)\n   addi t3, a0, 8\n   li t4, 0\n"
-        "1:  bgeu t4, a4, 2f\n   add t5, a3, t4\n   lbu t6, 0(t5)\n   add t5, t3, t4\n   sb t6, 0(t5)\n   addi t4, t4, 1\n   j 1b\n"
-        "2:  bgeu t4, t0, 3f\n   add t5, t3, t4\n   sb zero, 0(t5)\n   addi t4, t4, 1\n   j 2b\n"
+        ".p2align 4\n1:  bgeu t4, a4, 2f\n   add t5, a3, t4\n   lbu t6, 0(t5)\n   add t5, t3, t4\n   sb t6, 0(t5)\n   addi t4, t4, 1\n   j 1b\n"
+        ".p2align 4\n2:  bgeu t4, t0, 3f\n   add t5, t3, t4\n   sb zero, 0(t5)\n   addi t4, t4, 1\n   j 2b\n"
         "3:  mv a0, t1\n" XWM_ASM_RET
         "4:  li a0, -2\n" XWM_ASM_RET
         "5:  li a0, -5\n" XWM_ASM_RET
@@ -953,7 +953,7 @@ __asm__(
         "beqz a4, 2f\n   beqz a3, 4f\n"
         "2:  sd zero, 0(a0)\n   sd zero, 8(a0)\n   sd zero, 16(a0)\n   sd zero, 24(a0)\n"
         "sh a2, 0(a0)\n   addi t1, a0, 4\n   li t2, 0\n"
-        "1:  bgeu t2, a4, 3f\n   slli t3, t2, 2\n   add t4, a3, t3\n   lw t5, 0(t4)\n"
+        ".p2align 4\n1:  bgeu t2, a4, 3f\n   slli t3, t2, 2\n   add t4, a3, t3\n   lw t5, 0(t4)\n"
         "add t4, t1, t3\n   sw t5, 0(t4)\n   addi t2, t2, 1\n   j 1b\n"
         "3:  li a0, 32\n" XWM_ASM_RET
         "4:  li a0, -2\n" XWM_ASM_RET
@@ -974,7 +974,7 @@ __asm__(
         "8:  beqz a0, 9f\n   slli t3, t2, 2\n   addi t3, t3, 12\n   bgtu t3, a1, 10f\n"
         "li t4, 12\n   sh t4, 0(a0)\n   addi t4, t2, 3\n   sh t4, 2(a0)\n   sw a2, 4(a0)\n   sw t0, 8(a0)\n"
         "addi t4, a0, 12\n   li t5, 0\n   li t6, 7\n"
-        "11: bgeu t5, t6, 13f\n   srl t1, t0, t5\n   andi t1, t1, 1\n   beqz t1, 12f\n"
+        ".p2align 4\n11: bgeu t5, t6, 13f\n   srl t1, t0, t5\n   andi t1, t1, 1\n   beqz t1, 12f\n"
         "slli t1, t5, 2\n   add t1, a3, t1\n   lw t1, 4(t1)\n   sw t1, 0(t4)\n   addi t4, t4, 4\n"
         "12: addi t5, t5, 1\n   j 11b\n"
         "13: mv a0, t3\n" XWM_ASM_RET
@@ -991,7 +991,7 @@ __asm__(
         "2:  bne t1, a5, 4f\n   beqz a0, 4f\n   slli t2, a5, 2\n   addi t2, t2, 12\n   bgtu t2, a1, 6f\n"
         "li t3, 2\n   sh t3, 0(a0)\n   addi t3, a5, 3\n   sh t3, 2(a0)\n   sw a2, 4(a0)\n   sw a3, 8(a0)\n"
         "addi t3, a0, 12\n   li t4, 0\n"
-        "3:  bgeu t4, a5, 5f\n   slli t5, t4, 2\n   add t6, a4, t5\n   lw t0, 0(t6)\n"
+        ".p2align 4\n3:  bgeu t4, a5, 5f\n   slli t5, t4, 2\n   add t6, a4, t5\n   lw t0, 0(t6)\n"
         "add t6, t3, t5\n   sw t0, 0(t6)\n   addi t4, t4, 1\n   j 3b\n"
         "5:  mv a0, t2\n" XWM_ASM_RET
         "4:  li a0, -2\n" XWM_ASM_RET
@@ -1037,14 +1037,14 @@ __asm__(
         "li t0, 256\n   bgtu t1, t0, 15f\n   li t0, 32\n   bgtu t2, t0, 15f\n   li t0, 4\n   bgtu a7, t0, 15f\n"
         "addi a4, t1, 3\n   andi a4, a4, -4\n   addi a4, a4, 40\n   bgtu a4, a3, 16f\n"
         "sub t0, a3, a4\n   slli t2, t2, 3\n   bltu t0, t2, 16f\n   add a4, a4, t2\n   li a5, 0\n"
-        "2:  bgeu a5, a7, 6f\n   sub t0, a3, a4\n   li t1, 40\n   bltu t0, t1, 16f\n   add t2, a0, a4\n"
+        ".p2align 4\n2:  bgeu a5, a7, 6f\n   sub t0, a3, a4\n   li t1, 40\n   bltu t0, t1, 16f\n   add t2, a0, a4\n"
         "lbu a6, 39(t2)\n   beqz a6, 14f\n   li t0, 32\n   bgtu a6, t0, 15f\n   bnez a5, 3f\n"
         "lwu t0, 0(t2)\n   sw t0, 72(a2)\n   lwu t0, 32(t2)\n   sw t0, 76(a2)\n   lbu t0, 38(t2)\n   sw t0, 80(a2)\n"
         "lwu t0, 16(t2)\n   sw t0, 84(a2)\n   lwu t0, 4(t2)\n   sw t0, 88(a2)\n   lwu t0, 8(t2)\n   sw t0, 92(a2)\n"
         "lwu t0, 12(t2)\n   sw t0, 96(a2)\n   lhu t0, 20(t2)\n   sw t0, 100(a2)\n   lhu t0, 22(t2)\n   sw t0, 104(a2)\n"
         "lhu t0, 24(t2)\n   sw t0, 108(a2)\n   lhu t0, 26(t2)\n   sw t0, 112(a2)\n"
         "3:  addi a4, a4, 40\n   li t3, 0\n   li t4, 0\n"
-        "4:  bgeu t4, a6, 5f\n   sub t0, a3, a4\n   li t1, 8\n   bltu t0, t1, 16f\n"
+        ".p2align 4\n4:  bgeu t4, a6, 5f\n   sub t0, a3, a4\n   li t1, 8\n   bltu t0, t1, 16f\n"
         "add t2, a0, a4\n   lhu t5, 2(t2)\n   add t3, t3, t5\n   addi a4, a4, 8\n"
         "li t0, 4096\n   bgtu t3, t0, 15f\n   slli t6, t5, 1\n   add t6, t6, t5\n   slli t6, t6, 3\n"
         "sub t0, a3, a4\n   bltu t0, t6, 16f\n   add a4, a4, t6\n   addi t4, t4, 1\n   j 4b\n"
@@ -1154,7 +1154,7 @@ __asm__(
         "beqz a0, 4f\n   beqz a2, 4f\n   li t0, 32\n   bltu a1, t0, 3f\n   lbu t1, 0(a0)\n   li t0, 1\n   bne t1, t0, 6f\n"
         "lwu t1, 4(a0)\n   addi t2, a1, -32\n   srli t2, t2, 2\n   bltu t2, t1, 5f\n"
         "slli a3, t1, 2\n   addi a3, a3, 32\n   sw zero, 0(a2)\n   li a4, 32\n   lwu a5, 8(a0)\n   li a6, 0\n   li t6, 12\n"
-        "1:  bgeu a6, a5, 2f\n   sub t0, a3, a4\n   bltu t0, t6, 5f\n   add t1, a0, a4\n"
+        ".p2align 4\n1:  bgeu a6, a5, 2f\n   sub t0, a3, a4\n   bltu t0, t6, 5f\n   add t1, a0, a4\n"
         "lwu t2, 8(t1)\n   addi t0, t0, -12\n   bgtu t2, t0, 5f\n   addi t3, t2, 3\n   andi t3, t3, -4\n   bgtu t3, t0, 5f\n"
         "li t4, 4\n   bne t2, t4, 7f\n   lwu t4, 4(t1)\n   andi t4, t4, 2\n   beqz t4, 7f\n   lwu t4, 12(t1)\n   sw t4, 0(a2)\n"
         "7:  addi a4, a4, 12\n   add a4, a4, t3\n   addi a6, a6, 1\n   j 1b\n"

@@ -116,7 +116,7 @@ __asm__(
         /* _ac_mat8: w0 = 8x8 GF(2) matrix-vector product (w0=x, x1=M_u64); clobbers x1..x4 */
         AC_LOC_DEF(ac_mat8)
         "mov w2, #0\n   mov w3, #8\n"
-        "1:  and w4, w0, #1\n   neg w4, w4\n   and w4, w4, w1\n   eor w2, w2, w4\n"
+        ".p2align 4\n1:  and w4, w0, #1\n   neg w4, w4\n   and w4, w4, w1\n   eor w2, w2, w4\n"
         "lsr w0, w0, #1\n   lsr x1, x1, #8\n   subs w3, w3, #1\n   b.ne 1b\n"
         "and w0, w2, #0xff\n" AC_ASM_RET
 
@@ -224,9 +224,9 @@ __asm__(
         /* aes_core_ct_equal(x0=a, x1=b, x2=len) -> w0 (1 if equal, 0 else) */
         AC_ASM_FUNC(aes_core_ct_equal)
         "cbz x2, 4f\n   cbz x0, 5f\n   cbz x1, 5f\n   mov x3, #0\n"
-        "1:  cmp x2, #8\n   b.lo 2f\n   ldr x4, [x0], #8\n   ldr x5, [x1], #8\n"
+        ".p2align 4\n1:  cmp x2, #8\n   b.lo 2f\n   ldr x4, [x0], #8\n   ldr x5, [x1], #8\n"
         "eor x4, x4, x5\n   orr x3, x3, x4\n   sub x2, x2, #8\n   b 1b\n"
-        "2:  cbz x2, 3f\n   ldrb w4, [x0], #1\n   ldrb w5, [x1], #1\n"
+        ".p2align 4\n2:  cbz x2, 3f\n   ldrb w4, [x0], #1\n   ldrb w5, [x1], #1\n"
         "eor w4, w4, w5\n   orr x3, x3, x4\n   sub x2, x2, #1\n   b 2b\n"
         "3:  cmp x3, #0\n   cset w0, eq\n" AC_ASM_RET
         "4:  mov w0, #1\n" AC_ASM_RET
@@ -385,15 +385,15 @@ __asm__(
         AC_ASM_FUNC(aes_core_ct_equal)
 #if defined(_WIN32)
         "test r8, r8\n   jz 4f\n   test rcx, rcx\n   jz 5f\n   test rdx, rdx\n   jz 5f\n   xor eax, eax\n"
-        "1:  cmp r8, 8\n   jb 2f\n   mov r9, [rcx]\n   xor r9, [rdx]\n   or rax, r9\n"
+        ".p2align 4\n1:  cmp r8, 8\n   jb 2f\n   mov r9, [rcx]\n   xor r9, [rdx]\n   or rax, r9\n"
         "add rcx, 8\n   add rdx, 8\n   sub r8, 8\n   jmp 1b\n"
-        "2:  test r8, r8\n   jz 3f\n   movzx r9d, byte ptr [rcx]\n   movzx r10d, byte ptr [rdx]\n"
+        ".p2align 4\n2:  test r8, r8\n   jz 3f\n   movzx r9d, byte ptr [rcx]\n   movzx r10d, byte ptr [rdx]\n"
         "xor r9d, r10d\n   or rax, r9\n   inc rcx\n   inc rdx\n   dec r8\n   jmp 2b\n"
 #else
         "test rdx, rdx\n   jz 4f\n   test rdi, rdi\n   jz 5f\n   test rsi, rsi\n   jz 5f\n   xor eax, eax\n"
-        "1:  cmp rdx, 8\n   jb 2f\n   mov rcx, [rdi]\n   xor rcx, [rsi]\n   or rax, rcx\n"
+        ".p2align 4\n1:  cmp rdx, 8\n   jb 2f\n   mov rcx, [rdi]\n   xor rcx, [rsi]\n   or rax, rcx\n"
         "add rdi, 8\n   add rsi, 8\n   sub rdx, 8\n   jmp 1b\n"
-        "2:  test rdx, rdx\n   jz 3f\n   movzx ecx, byte ptr [rdi]\n   movzx r8d, byte ptr [rsi]\n"
+        ".p2align 4\n2:  test rdx, rdx\n   jz 3f\n   movzx ecx, byte ptr [rdi]\n   movzx r8d, byte ptr [rsi]\n"
         "xor ecx, r8d\n   or rax, rcx\n   inc rdi\n   inc rsi\n   dec rdx\n   jmp 2b\n"
 #endif
         "3:  test rax, rax\n   sete al\n   movzx eax, al\n" AC_ASM_RET
@@ -524,9 +524,9 @@ __asm__(
         AC_ASM_FUNC(aes_core_ct_equal)
         "beqz a2, 4f\n   beqz a0, 5f\n   beqz a1, 5f\n   li t0, 0\n"
         "or t1, a0, a1\n   andi t1, t1, 7\n   bnez t1, 2f\n   li t2, 8\n"
-        "1:  bltu a2, t2, 2f\n   ld t3, 0(a0)\n   ld t4, 0(a1)\n   xor t3, t3, t4\n   or t0, t0, t3\n"
+        ".p2align 4\n1:  bltu a2, t2, 2f\n   ld t3, 0(a0)\n   ld t4, 0(a1)\n   xor t3, t3, t4\n   or t0, t0, t3\n"
         "addi a0, a0, 8\n   addi a1, a1, 8\n   addi a2, a2, -8\n   j 1b\n"
-        "2:  beqz a2, 3f\n   lbu t3, 0(a0)\n   lbu t4, 0(a1)\n   xor t3, t3, t4\n   or t0, t0, t3\n"
+        ".p2align 4\n2:  beqz a2, 3f\n   lbu t3, 0(a0)\n   lbu t4, 0(a1)\n   xor t3, t3, t4\n   or t0, t0, t3\n"
         "addi a0, a0, 1\n   addi a1, a1, 1\n   addi a2, a2, -1\n   j 2b\n"
         "3:  seqz a0, t0\n" AC_ASM_RET
         "4:  li a0, 1\n" AC_ASM_RET

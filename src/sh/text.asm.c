@@ -46,6 +46,7 @@ __asm__(
     ASM_RET
     // The word runs past the sixteen: on to its first blank.
     ".Ltext_blank_x64_word:\n   lea 16(%rax), %rdx\n"
+    ".p2align 4\n"
     ".Ltext_blank_x64_word_loop:\n"
     "cmp %rsi, %rdx\n   jae .Ltext_blank_x64_clamp\n"
     "lea (%rdi,%rdx), %rcx\n   and $4095, %ecx\n   cmp $4080, %ecx\n   ja .Ltext_blank_x64_word_byte\n"
@@ -97,6 +98,7 @@ __asm__(
     ".Ltext_blank_arm64_none:\n   mov x0, x1\n"
     ASM_RET
     ".Ltext_blank_arm64_word:\n   add x11, x3, #16\n"
+    ".p2align 4\n"
     ".Ltext_blank_arm64_word_loop:\n"
     "cmp x11, x1\n   b.hs .Ltext_blank_arm64_clamp\n"
     "add x5, x0, x11\n   and x4, x5, #4095\n   cmp x4, #4080\n   b.hi .Ltext_blank_arm64_word_byte\n"
@@ -120,11 +122,11 @@ __asm__(
 __asm__(
     ASM_FUNC(text_blank_field)
     "mv t0, a2\n   li t3, 32\n   li t4, 9\n   andi t5, a3, 255\n"
-    "1:  bgeu t0, a1, 4f\n   add t1, a0, t0\n   lbu t2, 0(t1)\n"
+    ".p2align 4\n1:  bgeu t0, a1, 4f\n   add t1, a0, t0\n   lbu t2, 0(t1)\n"
     "beq t2, t3, 2f\n   beq t2, t4, 2f\n   beq t2, t5, 2f\n   j 3f\n"
     "2:  addi t0, t0, 1\n   j 1b\n"
     "3:  addi t6, t0, 1\n"
-    "5:  bgeu t6, a1, 6f\n   add t1, a0, t6\n   lbu t2, 0(t1)\n"
+    ".p2align 4\n5:  bgeu t6, a1, 6f\n   add t1, a0, t6\n   lbu t2, 0(t1)\n"
     "beq t2, t3, 7f\n   beq t2, t4, 7f\n   beq t2, t5, 7f\n   addi t6, t6, 1\n   j 5b\n"
     "6:  mv t6, a1\n"
     "7:  mv a0, t0\n   mv a1, t6\n"

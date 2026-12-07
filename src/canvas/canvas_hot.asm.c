@@ -293,6 +293,7 @@ __asm__(
         "dup v5.4s, w14\n"              /* step8_r */
         "dup v6.4s, w6\n"               /* den */
         "dup v7.4s, w4\n"               /* max_idx */
+        ".p2align 4\n"
         "20:\n"
         "umin v16.4s, v0.4s, v7.4s\n"
         "umin v17.4s, v2.4s, v7.4s\n"
@@ -315,6 +316,7 @@ __asm__(
         "umov w9, v0.s[0]\n"
         "umov w10, v1.s[0]\n"
         /* Scalar DDA loop (tail or >30-bit den/q) */
+        ".p2align 4\n"
         "10:\n"
         "cmp x9, x4\n"
         "csel x13, x4, x9, gt\n"        /* v = min(q, max_idx) (q >= 0) */
@@ -327,6 +329,7 @@ __asm__(
         "subs x5, x5, #1\n b.ne 10b\n"
         "ret\n"
         /* Slow path: exact signed truncating division per step */
+        ".p2align 4\n"
         "90:\n"
         "sdiv x9, x7, x6\n"
         "cmp x9, #0\n"
@@ -344,6 +347,7 @@ __asm__(
         BTI_C
         "cmp x3, #0\n b.le 99f\n"
         "cmp x3, #4\n b.lt 20f\n"
+        ".p2align 4\n"
         "10:\n"
         "ldp w4, w5, [x2]\n"
         "ldp w6, w7, [x2, #8]\n"
@@ -359,6 +363,7 @@ __asm__(
         "cmp x3, #4\n b.ge 10b\n"
         "20:\n"
         "cbz x3, 99f\n"
+        ".p2align 4\n"
         "21:\n"
         "ldr w4, [x2], #4\n"
         "ldr w8, [x1, x4, lsl #2]\n"
@@ -384,6 +389,7 @@ __asm__(
         "fmov d1, x7\n ins v1.d[1], x8\n"
         "dup v2.2d, x9\n"
         "dup v3.4s, w4\n"
+        ".p2align 4\n"
         "10:\n"
         "ushr v4.2d, v0.2d, #24\n"
         "ushr v5.2d, v1.2d, #24\n"
@@ -398,6 +404,7 @@ __asm__(
         "umov x1, v0.d[0]\n"
         "20:\n"
         "cbz x3, 99f\n"
+        ".p2align 4\n"
         "21:\n"
         "lsr x6, x1, #24\n"
         "cmp x6, x4\n"
@@ -513,6 +520,7 @@ __asm__(
         "fmov d20, x8\n ins v20.d[1], x9\n"
         "movi v21.16b, #0xff\n"
         "movi v22.8h, #128\n"
+        ".p2align 4\n"
         "10:\n"
         "ldr q0, [x1], #16\n"
         "ldr q1, [x0]\n"
@@ -566,6 +574,7 @@ __asm__(
         "movz x9, #0x090a\n movk x9, #0x0b08, lsl #16\n movk x9, #0x0d0e, lsl #32\n movk x9, #0x0f0c, lsl #48\n"
         "fmov d19, x8\n ins v19.d[1], x9\n"
         "cmp x2, #8\n b.lo 15f\n"
+        ".p2align 4\n"
         "10:\n"
         "ldp q0, q1, [x1], #32\n"
         "tbl v0.16b, {v0.16b}, v19.16b\n"
@@ -582,6 +591,7 @@ __asm__(
         "sub x2, x2, #4\n"
         "20:\n"
         "cbz x2, 99f\n"
+        ".p2align 4\n"
         "21:\n"
         "ldr w4, [x1], #4\n"
         "and w5, w4, #0xff00ff00\n"
@@ -658,6 +668,7 @@ __asm__(
         FUNC(wl_surface_hits_rects)
         BTI_C
         "cmp x1, #0\n b.le 90f\n"
+        ".p2align 4\n"
         "10:\n"
         "ldp x4, x5, [x0]\n"            /* x, y */
         "ldp x6, x7, [x0, #16]\n"       /* w, h */
@@ -679,6 +690,7 @@ __asm__(
         BTI_C
         "cbz x2, 90f\n"
         "mov x4, #0\n"
+        ".p2align 4\n"
         "10:\n"
         "ldr x5, [x0, x4, lsl #3]\n"
         "cbz x5, 11f\n"
@@ -709,6 +721,7 @@ __asm__(
         /* Active negative ramp */
         "cmp x2, #4\n b.lt 25f\n"
         "dup v4.4s, v3.s[0]\n"          /* v4 = v_pk */
+        ".p2align 4\n"
         "20:\n"
         "fadd s2, s2, s1\n fcmp s2, s0\n fcsel s2, s0, s2, lt\n ins v5.s[0], v2.s[0]\n"
         "fadd s2, s2, s1\n fcmp s2, s0\n fcsel s2, s0, s2, lt\n ins v5.s[1], v2.s[0]\n"
@@ -729,6 +742,7 @@ __asm__(
         "fmaxv s3, v4.4s\n"
         "25:\n"
         "cbz x2, 95f\n"
+        ".p2align 4\n"
         "26:\n"
         "fadd s2, s2, s1\n"
         "fcmp s2, s0\n fcsel s2, s0, s2, lt\n"
@@ -749,6 +763,7 @@ __asm__(
         "b.ge 39f\n"                    /* already >= target -> g = target, steady state */
         "cmp x2, #4\n b.lt 15f\n"
         "dup v4.4s, v3.s[0]\n"          /* v4 = v_pk */
+        ".p2align 4\n"
         "11:\n"
         "fadd s2, s2, s1\n fcmp s2, s0\n fcsel s2, s0, s2, gt\n ins v5.s[0], v2.s[0]\n"
         "fadd s2, s2, s1\n fcmp s2, s0\n fcsel s2, s0, s2, gt\n ins v5.s[1], v2.s[0]\n"
@@ -769,6 +784,7 @@ __asm__(
         "fmaxv s3, v4.4s\n"
         "15:\n"
         "cbz x2, 95f\n"
+        ".p2align 4\n"
         "16:\n"
         "fadd s2, s2, s1\n"
         "fcmp s2, s0\n fcsel s2, s0, s2, gt\n"
@@ -794,6 +810,7 @@ __asm__(
         "dup v5.4s, v2.s[0]\n"
         "dup v4.4s, v3.s[0]\n"
         "cbz w5, 42f\n"
+        ".p2align 4\n"
         "41:\n"
         "ldr q6, [x1], #16\n"
         "ldr q7, [x0]\n"
@@ -805,6 +822,7 @@ __asm__(
         "sub x2, x2, #4\n"
         "cmp x2, #4\n b.ge 41b\n"
         "b 44f\n"
+        ".p2align 4\n"
         "42:\n"
         "ldr q6, [x1], #16\n"
         "fmul v6.4s, v6.4s, v5.4s\n"
@@ -817,6 +835,7 @@ __asm__(
         "fmaxv s3, v4.4s\n"
         "45:\n"
         "cbz x2, 95f\n"
+        ".p2align 4\n"
         "46:\n"
         "ldr s6, [x1], #4\n"
         "fmul s6, s6, s2\n"
@@ -841,6 +860,7 @@ __asm__(
         "fmov v6.4s, #-1.0\n"
         "fmov v7.4s, #1.0\n"
         "cmp x3, #8\n b.lo 15f\n"
+        ".p2align 4\n"
         "10:\n"
         "ldp q0, q1, [x1], #32\n"
         "ldp q2, q3, [x2], #32\n"
@@ -867,6 +887,7 @@ __asm__(
         "sub x3, x3, #4\n"
         "20:\n"
         "cbz x3, 99f\n"
+        ".p2align 4\n"
         "21:\n"
         "ldr s0, [x1], #4\n"
         "ldr s2, [x2], #4\n"
@@ -979,6 +1000,7 @@ __asm__(
         "vmovd xmm4, r11d\n vpbroadcastd ymm4, xmm4\n"      /* den */
         "lea eax, [r11 - 1]\n vmovd xmm5, eax\n vpbroadcastd ymm5, xmm5\n" /* den - 1 */
         "vmovd xmm6, r8d\n vpbroadcastd ymm6, xmm6\n"       /* max_idx */
+        ".p2align 4\n"
         "22:\n"
         "vpminsd ymm7, ymm0, ymm6\n"
         "vmovdqu [rdi], ymm7\n"
@@ -1008,6 +1030,7 @@ __asm__(
         "movd xmm6, r11d\n pshufd xmm6, xmm6, 0\n"          /* den */
         "lea eax, [r11 - 1]\n movd xmm7, eax\n pshufd xmm7, xmm7, 0\n" /* den - 1 */
         "movd xmm8, r8d\n pshufd xmm8, xmm8, 0\n"           /* max_idx */
+        ".p2align 4\n"
         "25:\n"
         "movdqa xmm9, xmm0\n pcmpgtd xmm9, xmm8\n"
         "movdqa xmm10, xmm9\n pand xmm10, xmm8\n pandn xmm9, xmm0\n por xmm10, xmm9\n"
@@ -1029,6 +1052,7 @@ __asm__(
         "movd esi, xmm1\n"
         "test r9, r9\n jz 99f\n"
         /* Scalar DDA loop (tail or >30-bit den/q) */
+        ".p2align 4\n"
         "10:\n"
         "mov rax, rbx\n"
         "cmp rax, r8\n cmovg rax, r8\n"
@@ -1048,6 +1072,7 @@ __asm__(
         "mov rbx, rax\n"                /* num */
         "lea r12, [r10 + r10]\n"        /* 2 * sw */
         "xor r13d, r13d\n"
+        ".p2align 4\n"
         "91:\n"
         "mov rax, rbx\n"
         "cqo\n"
@@ -1086,6 +1111,7 @@ __asm__(
         "11:\n"
         "cmp eax, 2\n jb 20f\n"
         /* AVX2 vpgatherdd: 8 pixels/iter */
+        ".p2align 4\n"
         "12:\n"
         "vmovdqu ymm1, [rdx]\n"
         "vpcmpeqd ymm2, ymm2, ymm2\n"
@@ -1099,6 +1125,7 @@ __asm__(
         /* 4x unrolled scalar fallback / tail */
         "20:\n"
         "cmp rcx, 4\n jl 30f\n"
+        ".p2align 4\n"
         "21:\n"
         "mov eax, [rdx]\n"
         "mov r8d, [rdx + 4]\n"
@@ -1118,6 +1145,7 @@ __asm__(
         "cmp rcx, 4\n jge 21b\n"
         "30:\n"
         "test rcx, rcx\n jz 99f\n"
+        ".p2align 4\n"
         "31:\n"
         "mov eax, [rdx]\n"
         "mov eax, [rsi + rax * 4]\n"
@@ -1173,6 +1201,7 @@ __asm__(
         "vpaddq ymm1, ymm0, ymm2\n"     /* ymm1 = [acc4, acc5, acc6, acc7] */
         "vpaddq ymm2, ymm2, ymm2\n"     /* ymm2 = 8 * step */
         "vmovq xmm3, r8\n vpbroadcastq ymm3, xmm3\n" /* ymm3 = (u64)max_idx */
+        ".p2align 4\n"
         "12:\n"
         "vpsrlq ymm4, ymm0, 24\n"
         "vpsrlq ymm5, ymm1, 24\n"
@@ -1195,6 +1224,7 @@ __asm__(
         /* SSE2 4-wide burst-store fallback / tail */
         "20:\n"
         "cmp rcx, 4\n jb 30f\n"
+        ".p2align 4\n"
         "21:\n"
         "mov rax, rsi\n shr rax, 24\n cmp rax, r8\n cmova rax, r8\n add rsi, rdx\n"
         "mov r9, rsi\n shr r9, 24\n cmp r9, r8\n cmova r9, r8\n add rsi, rdx\n"
@@ -1209,6 +1239,7 @@ __asm__(
         "cmp rcx, 4\n jae 21b\n"
         "30:\n"
         "test rcx, rcx\n jz 99f\n"
+        ".p2align 4\n"
         "31:\n"
         "mov rax, rsi\n shr rax, 24\n cmp rax, r8\n cmova rax, r8\n"
         "mov dword ptr [rdi], eax\n"
@@ -1304,6 +1335,7 @@ __asm__(
         "pxor xmm8, xmm8\n"
         "mov eax, 0x00800080\n movd xmm9, eax\n pshufd xmm9, xmm9, 0\n"
         "mov eax, 0x00ff00ff\n movd xmm10, eax\n pshufd xmm10, xmm10, 0\n"
+        ".p2align 4\n"
         "21:\n"
         "mov eax, [rdx]\n"
         "test eax, eax\n jz 22f\n"
@@ -1345,6 +1377,7 @@ __asm__(
         "pxor xmm8, xmm8\n"
         "mov eax, 0x00800080\n movd xmm9, eax\n pshufd xmm9, xmm9, 0\n"
         "mov eax, 0x00ff00ff\n movd xmm10, eax\n pshufd xmm10, xmm10, 0\n"
+        ".p2align 4\n"
         "31:\n"
         "movzx eax, byte ptr [rdx]\n"
         "test eax, eax\n jz 32f\n"
@@ -1395,6 +1428,7 @@ __asm__(
         "vmovdqu ymm8, [rip + " PRIVATE(chot_aidx32) "]\n"
         "mov eax, 0x00800080\n vmovd xmm9, eax\n vpbroadcastd ymm9, xmm9\n"
         "vpxor ymm6, ymm6, ymm6\n"
+        ".p2align 4\n"
         "12:\n"
         "vmovdqu ymm0, [rsi]\n"
         "vpshufb ymm0, ymm0, ymm7\n"    /* swizzled src */
@@ -1465,6 +1499,7 @@ __asm__(
         "pxor xmm6, xmm6\n"
         "mov eax, 0x00800080\n movd xmm7, eax\n pshufd xmm7, xmm7, 0\n"
         "mov eax, 0x00ff00ff\n movd xmm8, eax\n pshufd xmm8, xmm8, 0\n"
+        ".p2align 4\n"
         "31:\n"
         "mov eax, [rsi]\n"
         "mov ecx, eax\n and ecx, 0xff00ff00\n"
@@ -1510,6 +1545,7 @@ __asm__(
         "vmovdqu ymm1, [rip + " PRIVATE(chot_swiz32) "]\n"
         "test rdi, 3\n jnz 15f\n"       /* misaligned < 4B -> unaligned vmovdqu */
         /* Align dst to 32 bytes for vmovntdq */
+        ".p2align 4\n"
         "12:\n"
         "test rdi, 31\n jz 13f\n"
         "test rdx, rdx\n jz 18f\n"
@@ -1520,6 +1556,7 @@ __asm__(
         "add rdi, 4\n add rsi, 4\n dec rdx\n jmp 12b\n"
         "13:\n"
         "cmp rdx, 8\n jb 18f\n"
+        ".p2align 4\n"
         "14:\n"
         "vmovdqu ymm0, [rsi]\n"
         "vpshufb ymm0, ymm0, ymm1\n"
@@ -1529,6 +1566,7 @@ __asm__(
         "sfence\n"
         "jmp 18f\n"
         /* Unaligned AVX2 fallback (only if dst not 4-byte aligned) */
+        ".p2align 4\n"
         "15:\n"
         "vmovdqu ymm0, [rsi]\n"
         "vpshufb ymm0, ymm0, ymm1\n"
@@ -1544,6 +1582,7 @@ __asm__(
         "mov eax, 0xff00ff00\n movd xmm4, eax\n pshufd xmm4, xmm4, 0\n"
         "mov eax, 0x00ff00ff\n movd xmm5, eax\n pshufd xmm5, xmm5, 0\n"
         "test rdi, 3\n jnz 25f\n"
+        ".p2align 4\n"
         "22:\n"
         "test rdi, 15\n jz 23f\n"
         "test rdx, rdx\n jz 99f\n"
@@ -1554,6 +1593,7 @@ __asm__(
         "add rdi, 4\n add rsi, 4\n dec rdx\n jmp 22b\n"
         "23:\n"
         "cmp rdx, 4\n jb 30f\n"
+        ".p2align 4\n"
         "24:\n"
         "movdqu xmm0, [rsi]\n"
         "movdqa xmm1, xmm0\n pand xmm1, xmm4\n"
@@ -1565,6 +1605,7 @@ __asm__(
         "sub rdx, 4\n cmp rdx, 4\n jae 24b\n"
         "sfence\n"
         "jmp 30f\n"
+        ".p2align 4\n"
         "25:\n"
         "movdqu xmm0, [rsi]\n"
         "movdqa xmm1, xmm0\n pand xmm1, xmm4\n"
@@ -1577,6 +1618,7 @@ __asm__(
         /* Scalar tail */
         "30:\n"
         "test rdx, rdx\n jz 99f\n"
+        ".p2align 4\n"
         "31:\n"
         "mov eax, [rsi]\n"
         "mov ecx, eax\n and ecx, 0xff00ff00\n"
@@ -1727,6 +1769,7 @@ __asm__(
         "jbe 39f\n"
         "cmp rdx, 4\n jl 25f\n"
         "shufps xmm3, xmm3, 0\n"
+        ".p2align 4\n"
         "20:\n"
         "addss xmm2, xmm1\n maxss xmm2, xmm0\n movss dword ptr [rsp], xmm2\n"
         "addss xmm2, xmm1\n maxss xmm2, xmm0\n movss dword ptr [rsp + 4], xmm2\n"
@@ -1749,6 +1792,7 @@ __asm__(
         "movaps xmm4, xmm3\n shufps xmm4, xmm4, 0xB1\n maxss xmm3, xmm4\n"
         "25:\n"
         "test rdx, rdx\n jz 95f\n"
+        ".p2align 4\n"
         "26:\n"
         "addss xmm2, xmm1\n maxss xmm2, xmm0\n"
         "movss xmm4, dword ptr [rsi]\n mulss xmm4, xmm2\n"
@@ -1767,6 +1811,7 @@ __asm__(
         "jae 39f\n"
         "cmp rdx, 4\n jl 15f\n"
         "shufps xmm3, xmm3, 0\n"
+        ".p2align 4\n"
         "11:\n"
         "addss xmm2, xmm1\n minss xmm2, xmm0\n movss dword ptr [rsp], xmm2\n"
         "addss xmm2, xmm1\n minss xmm2, xmm0\n movss dword ptr [rsp + 4], xmm2\n"
@@ -1789,6 +1834,7 @@ __asm__(
         "movaps xmm4, xmm3\n shufps xmm4, xmm4, 0xB1\n maxss xmm3, xmm4\n"
         "15:\n"
         "test rdx, rdx\n jz 95f\n"
+        ".p2align 4\n"
         "16:\n"
         "addss xmm2, xmm1\n minss xmm2, xmm0\n"
         "movss xmm4, dword ptr [rsi]\n mulss xmm4, xmm2\n"
@@ -1812,6 +1858,7 @@ __asm__(
         "shufps xmm2, xmm2, 0\n"
         "shufps xmm3, xmm3, 0\n"
         "test r9d, r9d\n jz 42f\n"
+        ".p2align 4\n"
         "41:\n"
         "movups xmm4, [rsi]\n mulps xmm4, xmm2\n"
         "movups [rsp], xmm4\n"
@@ -1819,6 +1866,7 @@ __asm__(
         "movups xmm4, [rdi]\n addps xmm4, [rsp]\n movups [rdi], xmm4\n"
         "add rsi, 16\n add rdi, 16\n sub rdx, 4\n cmp rdx, 4\n jge 41b\n"
         "jmp 44f\n"
+        ".p2align 4\n"
         "42:\n"
         "movups xmm4, [rsi]\n mulps xmm4, xmm2\n"
         "movups [rdi], xmm4\n"
@@ -1829,6 +1877,7 @@ __asm__(
         "movaps xmm4, xmm3\n shufps xmm4, xmm4, 0xB1\n maxss xmm3, xmm4\n"
         "45:\n"
         "test rdx, rdx\n jz 95f\n"
+        ".p2align 4\n"
         "46:\n"
         "movss xmm4, dword ptr [rsi]\n mulss xmm4, xmm2\n"
         "movss dword ptr [rsp], xmm4\n"
@@ -1870,6 +1919,7 @@ __asm__(
         "mov eax, 0x3f000000\n vmovd xmm2, eax\n vbroadcastss ymm2, xmm2\n" /* 0.5f */
         "mov eax, 0xbf800000\n vmovd xmm3, eax\n vbroadcastss ymm3, xmm3\n" /* -1.0f */
         "mov eax, 0x3f800000\n vmovd xmm4, eax\n vbroadcastss ymm4, xmm4\n" /* 1.0f */
+        ".p2align 4\n"
         "12:\n"
         "vmovups ymm0, [rsi]\n"
         "vaddps ymm0, ymm0, [rdx]\n"
@@ -1886,6 +1936,7 @@ __asm__(
         "mov eax, 0xbf800000\n movd xmm3, eax\n shufps xmm3, xmm3, 0\n"
         "mov eax, 0x3f800000\n movd xmm4, eax\n shufps xmm4, xmm4, 0\n"
         "cmp rcx, 4\n jb 30f\n"
+        ".p2align 4\n"
         "21:\n"
         "movups xmm0, [rsi]\n"
         "movups xmm1, [rdx]\n"
@@ -1899,6 +1950,7 @@ __asm__(
         /* Scalar tail */
         "30:\n"
         "test rcx, rcx\n jz 99f\n"
+        ".p2align 4\n"
         "31:\n"
         "movss xmm0, dword ptr [rsi]\n"
         "addss xmm0, dword ptr [rdx]\n"

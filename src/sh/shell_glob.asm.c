@@ -106,7 +106,7 @@ __asm__(
         SH_GLOB_ASM_FUNC(sh_glob_magic)
         "cbz x0, 5f\n   movz x5, #0x0200\n   movk x5, #0x4000, lsl #16\n   movk x5, #0x0c00, lsl #48\n"
         "cbz w1, 1f\n   movk x5, #0x0601\n   movk x5, #0xc000, lsl #16\n"
-        "1:  ldrb w2, [x0], #1\n   cbz w2, 5f\n   sub w3, w2, #33\n   cmp w3, #59\n   b.hi 1b\n"
+        ".p2align 4\n1:  ldrb w2, [x0], #1\n   cbz w2, 5f\n   sub w3, w2, #33\n   cmp w3, #59\n   b.hi 1b\n"
         "lsr x4, x5, x3\n   tbz x4, #0, 1b\n   cmp w2, #92\n   b.eq 2f\n"
         "cmp w2, #43\n   b.eq 3f\n   cmp w2, #64\n   b.eq 3f\n   cmp w2, #33\n   b.ne 4f\n"
         "3:  ldrb w3, [x0]\n   cmp w3, #40\n   b.ne 1b\n"
@@ -121,10 +121,10 @@ __asm__(
         "cmp w1, #33\n   b.eq 1f\n   cmp w1, #94\n   b.ne 2f\n"
         "1:  add x0, x0, #1\n   ldrb w1, [x0]\n"
         "2:  cmp w1, #93\n   b.ne 3f\n   add x0, x0, #1\n"
-        "3:  ldrb w1, [x0]\n   cbz w1, 7f\n   cmp w1, #93\n   b.eq 8f\n"
+        ".p2align 4\n3:  ldrb w1, [x0]\n   cbz w1, 7f\n   cmp w1, #93\n   b.eq 8f\n"
         "cmp w1, #91\n   b.eq 4f\n   cmp w1, #92\n   b.eq 6f\n   add x0, x0, #1\n   b 3b\n"
         "4:  ldrb w2, [x0, #1]\n   cmp w2, #58\n   b.ne 9f\n   add x3, x0, #2\n"
-        "5:  ldrb w2, [x3]\n   cbz w2, 9f\n   cmp w2, #58\n   b.ne 10f\n"
+        ".p2align 4\n5:  ldrb w2, [x3]\n   cbz w2, 9f\n   cmp w2, #58\n   b.ne 10f\n"
         "ldrb w4, [x3, #1]\n   cmp w4, #93\n   b.ne 10f\n   add x0, x3, #2\n   b 3b\n"
         "10: add x3, x3, #1\n   b 5b\n"
         "9:  add x0, x0, #1\n   b 3b\n"
@@ -149,7 +149,7 @@ __asm__(
         /* sh_glob_group_end(x0=at) -> one past matching ')', skipping \x and [...] */
         SH_GLOB_ASM_FUNC(sh_glob_group_end)
         "cbz x0, 7f\n   mov x6, x0\n   mov x7, #0\n"
-        "1:  ldrb w1, [x6]\n   cbz w1, 7f\n   cmp w1, #92\n   b.eq 2f\n"
+        ".p2align 4\n1:  ldrb w1, [x6]\n   cbz w1, 7f\n   cmp w1, #92\n   b.eq 2f\n"
         "cmp w1, #91\n   b.eq 3f\n   cmp w1, #40\n   b.eq 4f\n   cmp w1, #41\n   b.eq 5f\n"
         "6:  add x6, x6, #1\n   b 1b\n"
         "2:  ldrb w2, [x6, #1]\n   cbz w2, 7f\n   add x6, x6, #2\n   b 1b\n"
@@ -164,12 +164,12 @@ __asm__(
         SH_GLOB_ASM_FUNC(sh_glob_extended_anywhere)
         "cbz x0, 3f\n   mov x1, x0\n   movz w4, #0x0601\n   movk w4, #0xc000, lsl #16\n"
         "mov x6, #0x0101010101010101\n   mov x7, #0x8080808080808080\n   lsl x8, x6, #5\n   orr x8, x8, x6, lsl #3\n"
-        "0:  tst x0, #7\n   b.eq 2f\n"
+        ".p2align 4\n0:  tst x0, #7\n   b.eq 2f\n"
         "1:  ldrb w2, [x0], #1\n   cbz w2, 3f\n   cmp w2, #40\n   b.ne 0b\n"
         "sub x5, x0, x1\n   cmp x5, #2\n   b.lo 0b\n   ldrb w3, [x0, #-2]\n"
         "sub w3, w3, #33\n   cmp w3, #31\n   b.hi 0b\n   lsr w5, w4, w3\n   tbz w5, #0, 0b\n"
         "mov w0, #1\n" SH_GLOB_ASM_RET
-        "2:  ldr x9, [x0]\n   sub x10, x9, x6\n   bic x10, x10, x9\n   eor x11, x9, x8\n"
+        ".p2align 4\n2:  ldr x9, [x0]\n   sub x10, x9, x6\n   bic x10, x10, x9\n   eor x11, x9, x8\n"
         "sub x12, x11, x6\n   bic x12, x12, x11\n   orr x10, x10, x12\n   tst x10, x7\n   b.ne 1b\n"
         "add x0, x0, #8\n   b 2b\n"
         "3:  mov w0, #0\n" SH_GLOB_ASM_RET
@@ -184,7 +184,7 @@ __asm__(
         "cmp w12, #92\n   b.hi 18f\n   cmp w12, #42\n   b.eq 2f\n   cmp w12, #91\n   b.eq 4f\n"
         "cmp w12, #92\n   b.eq 15f\n   b 18f\n"
         "3:  cmp w12, #92\n   b.hi 17f\n   cmp w12, #42\n   b.ne 4f\n"
-        "2:  add x5, x5, #1\n   ldrb w12, [x5]\n   cmp w12, #42\n   b.eq 2b\n   cbz w12, 31f\n"
+        ".p2align 4\n2:  add x5, x5, #1\n   ldrb w12, [x5]\n   cmp w12, #42\n   b.eq 2b\n   cbz w12, 31f\n"
         "mov x8, x5\n   mov x9, x6\n   mov w10, #0\n   tbnz w7, #0, 4f\n"
         "cmp w12, #63\n   b.eq 4f\n   cmp w12, #91\n   b.eq 4f\n   cmp w12, #92\n   csel w10, w12, w10, ne\n"
         "4:  cmp w12, #91\n   b.ne 15f\n   mov x0, x5\n   str x30, [sp, #-16]!\n"
@@ -197,7 +197,7 @@ __asm__(
         "8:  cmp x1, x0\n   b.hs 14f\n   ldrb w4, [x1]\n   cmp w4, #91\n   b.ne 10f\n"
         "add x14, x1, #1\n   cmp x14, x0\n   b.hs 10f\n   ldrb w15, [x14]\n   cmp w15, #58\n   b.ne 10f\n"
         "add x14, x1, #2\n"
-        "9:  add x15, x14, #1\n   cmp x15, x0\n   b.hs 10f\n   ldrb w12, [x14]\n   cmp w12, #58\n   b.ne 33f\n"
+        ".p2align 4\n9:  add x15, x14, #1\n   cmp x15, x0\n   b.hs 10f\n   ldrb w12, [x14]\n   cmp w12, #58\n   b.ne 33f\n"
         "ldrb w12, [x15]\n   cmp w12, #93\n   b.eq 32f\n"
         "33: add x14, x14, #1\n   b 9b\n"
         "10: cmp w4, #92\n   b.ne 11f\n   add x14, x1, #1\n   cmp x14, x0\n   b.hs 11f\n   mov x1, x14\n   ldrb w4, [x1]\n"
@@ -218,9 +218,9 @@ __asm__(
         "18: add x5, x5, #1\n   add x6, x6, #1\n   b 1b\n"
         "20: cbz x8, 30f\n   tbz w7, #1, 21f\n   ldrb w11, [x9]\n   cmp w11, #128\n   b.hs 32f\n"
         "21: mov x5, x8\n   add x9, x9, #1\n   mov x6, x9\n   cbz w10, 1b\n"
-        "22: ldrb w11, [x6], #1\n   cmp w11, w10\n   b.eq 23f\n   cbnz w11, 22b\n   b 30f\n"
+        ".p2align 4\n22: ldrb w11, [x6], #1\n   cmp w11, w10\n   b.eq 23f\n   cbnz w11, 22b\n   b 30f\n"
         "23: sub x6, x6, #1\n   mov x9, x6\n   b 1b\n"
-        "25: ldrb w12, [x5]\n   cmp w12, #42\n   b.ne 26f\n   add x5, x5, #1\n   b 25b\n"
+        ".p2align 4\n25: ldrb w12, [x5]\n   cmp w12, #42\n   b.ne 26f\n   add x5, x5, #1\n   b 25b\n"
         "26: cmp w12, #0\n   cset w0, eq\n" SH_GLOB_ASM_RET
         "30: mov w0, #0\n" SH_GLOB_ASM_RET
         "31: mov w0, #1\n" SH_GLOB_ASM_RET
@@ -253,7 +253,7 @@ __asm__(
         SH_G_LD2
         "test r8, r8\n   jz 5f\n   mov r10, 0x0c00000040000200\n   test r9d, r9d\n   jz 1f\n"
         "mov r10, 0x0c000000c0000601\n"
-        "1:  movzx eax, byte ptr [r8]\n   test eax, eax\n   jz 5f\n   inc r8\n"
+        ".p2align 4\n1:  movzx eax, byte ptr [r8]\n   test eax, eax\n   jz 5f\n   inc r8\n"
         "lea ecx, [rax - 33]\n   cmp ecx, 59\n   ja 1b\n   bt r10, rcx\n   jnc 1b\n"
         "cmp eax, 92\n   je 2f\n   cmp eax, 43\n   je 3f\n   cmp eax, 64\n   je 3f\n   cmp eax, 33\n   jne 4f\n"
         "3:  cmp byte ptr [r8], 40\n   jne 1b\n"
@@ -268,10 +268,10 @@ __asm__(
         "inc rax\n   movzx ecx, byte ptr [rax]\n   cmp ecx, 33\n   je 1f\n   cmp ecx, 94\n   jne 2f\n"
         "1:  inc rax\n   movzx ecx, byte ptr [rax]\n"
         "2:  cmp ecx, 93\n   jne 3f\n   inc rax\n"
-        "3:  movzx ecx, byte ptr [rax]\n   test ecx, ecx\n   jz 7f\n   cmp ecx, 93\n   je 8f\n"
+        ".p2align 4\n3:  movzx ecx, byte ptr [rax]\n   test ecx, ecx\n   jz 7f\n   cmp ecx, 93\n   je 8f\n"
         "cmp ecx, 91\n   je 4f\n   cmp ecx, 92\n   je 6f\n   inc rax\n   jmp 3b\n"
         "4:  cmp byte ptr [rax + 1], 58\n   jne 9f\n   lea rdx, [rax + 2]\n"
-        "5:  movzx ecx, byte ptr [rdx]\n   test ecx, ecx\n   jz 9f\n   cmp ecx, 58\n   jne 10f\n"
+        ".p2align 4\n5:  movzx ecx, byte ptr [rdx]\n   test ecx, ecx\n   jz 9f\n   cmp ecx, 58\n   jne 10f\n"
         "cmp byte ptr [rdx + 1], 93\n   jne 10f\n   lea rax, [rdx + 2]\n   jmp 3b\n"
         "10: inc rdx\n   jmp 5b\n"
         "9:  inc rax\n   jmp 3b\n"
@@ -297,7 +297,7 @@ __asm__(
         SH_GLOB_ASM_FUNC(sh_glob_group_end)
         SH_G_LD1
         "test r8, r8\n   jz 7f\n   xor r9d, r9d\n"
-        "1:  movzx eax, byte ptr [r8]\n   test eax, eax\n   jz 7f\n   cmp eax, 92\n   je 2f\n"
+        ".p2align 4\n1:  movzx eax, byte ptr [r8]\n   test eax, eax\n   jz 7f\n   cmp eax, 92\n   je 2f\n"
         "cmp eax, 91\n   je 3f\n   cmp eax, 40\n   je 4f\n   cmp eax, 41\n   je 5f\n"
         "6:  inc r8\n   jmp 1b\n"
         "2:  cmp byte ptr [r8 + 1], 0\n   je 7f\n   add r8, 2\n   jmp 1b\n"
@@ -312,7 +312,7 @@ __asm__(
         SH_GLOB_ASM_FUNC(sh_glob_extended_anywhere)
         SH_G_LD1
         "test r8, r8\n   jz 3f\n   mov r9, r8\n   mov r10d, 0xc0000601\n"
-        "1:  movzx eax, byte ptr [r8]\n   test eax, eax\n   jz 3f\n   inc r8\n   cmp eax, 40\n   jne 1b\n"
+        ".p2align 4\n1:  movzx eax, byte ptr [r8]\n   test eax, eax\n   jz 3f\n   inc r8\n   cmp eax, 40\n   jne 1b\n"
         "mov rcx, r8\n   sub rcx, r9\n   cmp rcx, 2\n   jb 1b\n   movzx eax, byte ptr [r8 - 2]\n"
         "sub eax, 33\n   cmp eax, 31\n   ja 1b\n   bt r10d, eax\n   jnc 1b\n"
         "mov eax, 1\n" SH_GLOB_ASM_RET
@@ -327,7 +327,7 @@ __asm__(
         "xor r8d, r8d\n   xor r9d, r9d\n   xor r10d, r10d\n"
         "1:  movzx r11d, byte ptr [r13]\n   test r11d, r11d\n   jz 25f\n"
         "movzx eax, byte ptr [r12]\n   cmp eax, 92\n   ja 17f\n   cmp eax, 42\n   jne 4f\n"
-        "2:  inc r12\n   movzx eax, byte ptr [r12]\n   cmp eax, 42\n   je 2b\n   test eax, eax\n   jz 31f\n"
+        ".p2align 4\n2:  inc r12\n   movzx eax, byte ptr [r12]\n   cmp eax, 42\n   je 2b\n   test eax, eax\n   jz 31f\n"
         "mov r8, r12\n   mov r9, r13\n   xor r10d, r10d\n   test ebx, 1\n   jnz 4f\n"
         "cmp eax, 63\n   je 4f\n   cmp eax, 91\n   je 4f\n   cmp eax, 92\n   je 4f\n   mov r10d, eax\n"
         "4:  cmp eax, 91\n   jne 15f\n   " SH_G_SET1(r12) "call " SH_GLOB_SYM(sh_glob_set_end) "\n"
@@ -339,7 +339,7 @@ __asm__(
         "8:  test ebx, 1\n   jz 9f\n   lea r14d, [r11 - 65]\n   cmp r14d, 25\n   ja 9f\n   or r11d, 32\n"
         "9:  cmp rcx, rax\n   jae 14f\n   movzx r14d, byte ptr [rcx]\n   cmp r14d, 91\n   jne 11f\n"
         "lea r15, [rcx + 1]\n   cmp r15, rax\n   jae 11f\n   cmp byte ptr [r15], 58\n   jne 11f\n   lea r15, [rcx + 2]\n"
-        "10: lea r14, [r15 + 1]\n   cmp r14, rax\n   jae 38f\n   cmp byte ptr [r15], 58\n   jne 33f\n"
+        ".p2align 4\n10: lea r14, [r15 + 1]\n   cmp r14, rax\n   jae 38f\n   cmp byte ptr [r15], 58\n   jne 33f\n"
         "cmp byte ptr [r14], 93\n   je 32f\n"
         "33: inc r15\n   jmp 10b\n"
         "38: mov r14d, 91\n"
@@ -363,9 +363,9 @@ __asm__(
         "18: inc r12\n   inc r13\n   jmp 1b\n"
         "20: test r8, r8\n   jz 30f\n   test ebx, 2\n   jz 21f\n   cmp byte ptr [r9], 128\n   jae 32f\n"
         "21: mov r12, r8\n   inc r9\n   mov r13, r9\n   test r10d, r10d\n   jz 1b\n"
-        "22: movzx eax, byte ptr [r13]\n   test eax, eax\n   jz 30f\n   cmp eax, r10d\n   je 23f\n   inc r13\n   jmp 22b\n"
+        ".p2align 4\n22: movzx eax, byte ptr [r13]\n   test eax, eax\n   jz 30f\n   cmp eax, r10d\n   je 23f\n   inc r13\n   jmp 22b\n"
         "23: mov r9, r13\n   jmp 1b\n"
-        "25: movzx eax, byte ptr [r12]\n   cmp eax, 42\n   jne 26f\n   inc r12\n   jmp 25b\n"
+        ".p2align 4\n25: movzx eax, byte ptr [r12]\n   cmp eax, 42\n   jne 26f\n   inc r12\n   jmp 25b\n"
         "26: test eax, eax\n   sete al\n   movzx eax, al\n   jmp 29f\n"
         "30: xor eax, eax\n   jmp 29f\n"
         "31: mov eax, 1\n   jmp 29f\n"
@@ -386,7 +386,7 @@ __asm__(
         "beqz a0, 5f\n   slli a1, a1, 32\n   srli a1, a1, 32\n"
         "li t4, 0x0c00000040000200\n   beqz a1, 0f\n   li t4, 0x0c000000c0000601\n"
         "0:  li t5, 59\n   li t2, 92\n"
-        "1:  lbu t0, 0(a0)\n   beqz t0, 5f\n   addi a0, a0, 1\n   addi t1, t0, -33\n   bgtu t1, t5, 1b\n"
+        ".p2align 4\n1:  lbu t0, 0(a0)\n   beqz t0, 5f\n   addi a0, a0, 1\n   addi t1, t0, -33\n   bgtu t1, t5, 1b\n"
         "srl t3, t4, t1\n   andi t3, t3, 1\n   beqz t3, 1b\n   beq t0, t2, 2f\n"
         "li t1, 43\n   beq t0, t1, 3f\n   li t1, 64\n   beq t0, t1, 3f\n   li t1, 33\n   bne t0, t1, 4f\n"
         "3:  lbu t1, 0(a0)\n   li t6, 40\n   bne t1, t6, 1b\n"
@@ -401,10 +401,10 @@ __asm__(
         "li t1, 33\n   beq t0, t1, 1f\n   li t1, 94\n   bne t0, t1, 2f\n"
         "1:  addi a0, a0, 1\n   lbu t0, 0(a0)\n"
         "2:  li t1, 93\n   bne t0, t1, 3f\n   addi a0, a0, 1\n"
-        "3:  lbu t0, 0(a0)\n   beqz t0, 7f\n   li t1, 93\n   beq t0, t1, 8f\n"
+        ".p2align 4\n3:  lbu t0, 0(a0)\n   beqz t0, 7f\n   li t1, 93\n   beq t0, t1, 8f\n"
         "li t1, 91\n   beq t0, t1, 4f\n   li t1, 92\n   beq t0, t1, 6f\n   addi a0, a0, 1\n   j 3b\n"
         "4:  lbu t1, 1(a0)\n   li t2, 58\n   bne t1, t2, 9f\n   addi t3, a0, 2\n"
-        "5:  lbu t1, 0(t3)\n   beqz t1, 9f\n   bne t1, t2, 10f\n"
+        ".p2align 4\n5:  lbu t1, 0(t3)\n   beqz t1, 9f\n   bne t1, t2, 10f\n"
         "lbu t1, 1(t3)\n   li t0, 93\n   bne t1, t0, 10f\n   addi a0, t3, 2\n   j 3b\n"
         "10: addi t3, t3, 1\n   j 5b\n"
         "9:  addi a0, a0, 1\n   j 3b\n"
@@ -429,7 +429,7 @@ __asm__(
         /* sh_glob_group_end(a0=at) */
         SH_GLOB_ASM_FUNC(sh_glob_group_end)
         "beqz a0, 7f\n   mv a1, a0\n   li a2, 0\n"
-        "1:  lbu t0, 0(a1)\n   beqz t0, 7f\n   li t1, 92\n   beq t0, t1, 2f\n"
+        ".p2align 4\n1:  lbu t0, 0(a1)\n   beqz t0, 7f\n   li t1, 92\n   beq t0, t1, 2f\n"
         "li t1, 91\n   beq t0, t1, 3f\n   li t1, 40\n   beq t0, t1, 4f\n   li t1, 41\n   beq t0, t1, 5f\n"
         "6:  addi a1, a1, 1\n   j 1b\n"
         "2:  lbu t0, 1(a1)\n   beqz t0, 7f\n   addi a1, a1, 2\n   j 1b\n"
@@ -443,7 +443,7 @@ __asm__(
         /* sh_glob_extended_anywhere(a0=pattern) */
         SH_GLOB_ASM_FUNC(sh_glob_extended_anywhere)
         "beqz a0, 3f\n   mv a1, a0\n   li t4, 0xc0000601\n   li t5, 40\n   li t6, 31\n"
-        "1:  lbu t0, 0(a0)\n   beqz t0, 3f\n   addi a0, a0, 1\n   bne t0, t5, 1b\n"
+        ".p2align 4\n1:  lbu t0, 0(a0)\n   beqz t0, 3f\n   addi a0, a0, 1\n   bne t0, t5, 1b\n"
         "sub t1, a0, a1\n   li t2, 2\n   bltu t1, t2, 1b\n   lbu t1, -2(a0)\n"
         "addi t1, t1, -33\n   bgtu t1, t6, 1b\n   srl t2, t4, t1\n   andi t2, t2, 1\n   beqz t2, 1b\n"
         "li a0, 1\n" SH_GLOB_ASM_RET
@@ -466,9 +466,9 @@ __asm__(
         "5:  addi a1, a3, 1\n   li a2, 0\n   lbu t0, 0(a1)\n   li t1, 33\n   beq t0, t1, 6f\n   li t1, 94\n   bne t0, t1, 7f\n"
         "6:  li a2, 1\n   addi a1, a1, 1\n"
         "7:  andi t0, a5, 1\n   beqz t0, 8f\n   addi t1, t4, -65\n   li t2, 25\n   bgtu t1, t2, 8f\n   ori t4, t4, 32\n"
-        "8:  bgeu a1, a0, 14f\n   lbu t0, 0(a1)\n   li t1, 91\n   bne t0, t1, 10f\n"
+        ".p2align 4\n8:  bgeu a1, a0, 14f\n   lbu t0, 0(a1)\n   li t1, 91\n   bne t0, t1, 10f\n"
         "addi t2, a1, 1\n   bgeu t2, a0, 10f\n   lbu t3, 0(t2)\n   li t1, 58\n   bne t3, t1, 10f\n   addi t2, a1, 2\n"
-        "9:  addi t3, t2, 1\n   bgeu t3, a0, 10f\n   lbu t0, 0(t2)\n   bne t0, t1, 33f\n"
+        ".p2align 4\n9:  addi t3, t2, 1\n   bgeu t3, a0, 10f\n   lbu t0, 0(t2)\n   bne t0, t1, 33f\n"
         "lbu t0, 0(t3)\n   li t5, 93\n   beq t0, t5, 32f\n"
         "33: addi t2, t2, 1\n   j 9b\n"
         "10: lbu t0, 0(a1)\n   li t1, 92\n   bne t0, t1, 11f\n   addi t2, a1, 1\n   bgeu t2, a0, 11f\n   mv a1, t2\n   lbu t0, 0(a1)\n"
@@ -487,9 +487,9 @@ __asm__(
         "18: addi a3, a3, 1\n   addi a4, a4, 1\n   j 1b\n"
         "20: beqz a6, 30f\n   andi t0, a5, 2\n   beqz t0, 21f\n   lbu t1, 0(a7)\n   li t2, 128\n   bgeu t1, t2, 32f\n"
         "21: mv a3, a6\n   addi a7, a7, 1\n   mv a4, a7\n   beqz t6, 1b\n"
-        "22: lbu t0, 0(a4)\n   beqz t0, 30f\n   beq t0, t6, 23f\n   addi a4, a4, 1\n   j 22b\n"
+        ".p2align 4\n22: lbu t0, 0(a4)\n   beqz t0, 30f\n   beq t0, t6, 23f\n   addi a4, a4, 1\n   j 22b\n"
         "23: mv a7, a4\n   j 1b\n"
-        "25: lbu t5, 0(a3)\n   li t0, 42\n   bne t5, t0, 26f\n   addi a3, a3, 1\n   j 25b\n"
+        ".p2align 4\n25: lbu t5, 0(a3)\n   li t0, 42\n   bne t5, t0, 26f\n   addi a3, a3, 1\n   j 25b\n"
         "26: seqz a0, t5\n" SH_GLOB_ASM_RET
         "30: li a0, 0\n" SH_GLOB_ASM_RET
         "31: li a0, 1\n" SH_GLOB_ASM_RET

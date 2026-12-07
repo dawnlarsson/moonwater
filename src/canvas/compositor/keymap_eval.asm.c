@@ -209,7 +209,7 @@ __asm__(
         "cbz x0, 2f\n   cbz x1, 2f\n   cbz w2, 2f\n   ldrb w3, [x0]\n   cbz w3, 2f\n"
         "ldrb w4, [x0, #1]\n   cbz w4, 2f\n   ldrb w5, [x0, #2]\n   cbnz w5, 2f\n"
         "orr w3, w3, w4, lsl #8\n   mov w4, #0\n"
-        "1:  ldrh w5, [x1]\n   cmp w5, w3\n   b.eq 3f\n   add x1, x1, #24\n"
+        ".p2align 4\n1:  ldrh w5, [x1]\n   cmp w5, w3\n   b.eq 3f\n   add x1, x1, #24\n"
         "add w4, w4, #1\n   cmp w4, w2\n   b.lo 1b\n"
         "2:  mov w0, #-1\n" KM_ASM_RET
         "3:  mov w0, w4\n" KM_ASM_RET
@@ -227,8 +227,8 @@ __asm__(
         KM_ASM_FUNC(km_compose)
         "cmp w1, #32\n   b.eq 5f\n   cmp w1, w0\n   b.eq 5f\n   cbz x2, 4f\n   cbz w3, 4f\n"
         "cbz w1, 4f\n   cmp w1, #128\n   b.hs 4f\n"
-        "1:  ldrh w4, [x2]\n   cmp w4, w0\n   b.ne 3f\n   add x5, x2, #2\n   add x7, x2, #14\n"
-        "2:  ldrb w6, [x5], #1\n   cbz w6, 3f\n   cmp w6, w1\n   b.eq 6f\n   cmp x5, x7\n   b.lo 2b\n"
+        ".p2align 4\n1:  ldrh w4, [x2]\n   cmp w4, w0\n   b.ne 3f\n   add x5, x2, #2\n   add x7, x2, #14\n"
+        ".p2align 4\n2:  ldrb w6, [x5], #1\n   cbz w6, 3f\n   cmp w6, w1\n   b.eq 6f\n   cmp x5, x7\n   b.lo 2b\n"
         "3:  add x2, x2, #28\n   subs w3, w3, #1\n   b.ne 1b\n"
         "4:  mov w0, #0\n" KM_ASM_RET
         "5:  " KM_ASM_RET
@@ -242,7 +242,7 @@ __asm__(
         "ldrb w10, [x1]\n   ldr w11, [x0, #24]\n   ldr x12, [x0, #8]\n   cbz x12, 2f\n   cmp w10, w11\n   b.hs 2f\n"
         "add x10, x10, x10, lsl #1\n   add x12, x12, x10, lsl #3\n   ldr x13, [x12, #8]\n   ldrb w14, [x12, #16]\n"
         "cbz x13, 2f\n   cbz w14, 2f\n"
-        "1:  ldrb w15, [x13], #20\n   cmp w15, w2\n   b.eq 10f\n"
+        ".p2align 4\n1:  ldrb w15, [x13], #20\n   cmp w15, w2\n   b.eq 10f\n"
         "13: subs w14, w14, #1\n   b.ne 1b\n   b 2f\n"
         "10: ldp w6, w7, [x13, #-16]\n   ldp w8, w9, [x13, #-8]\n   b 13b\n"
         "2:  mov w0, w6\n   tbz w3, #1, 3f\n   cbz w7, 3f\n   mov w0, w7\n"
@@ -342,7 +342,7 @@ __asm__(
         "test r10, r10\n   jz 2f\n   test r11, r11\n   jz 2f\n   test r9d, r9d\n   jz 2f\n"
         "movzx r8d, byte ptr [r10]\n   test r8d, r8d\n   jz 2f\n   movzx eax, byte ptr [r10 + 1]\n   test eax, eax\n   jz 2f\n"
         "cmp byte ptr [r10 + 2], 0\n   jne 2f\n   shl eax, 8\n   or r8d, eax\n   xor eax, eax\n"
-        "1:  cmp word ptr [r11], r8w\n   je 3f\n   add r11, 24\n   inc eax\n   cmp eax, r9d\n   jb 1b\n"
+        ".p2align 4\n1:  cmp word ptr [r11], r8w\n   je 3f\n   add r11, 24\n   inc eax\n   cmp eax, r9d\n   jb 1b\n"
         "2:  mov eax, -1\n"
         "3:  " KM_ASM_RET
         KM_ASM_END(km_layout_index)
@@ -360,8 +360,8 @@ __asm__(
         "mov eax, " KM_STR(KM_X64_A1D) "\n   mov r10d, " KM_STR(KM_X64_A2D) "\n   mov r11, " KM_STR(KM_X64_A3Q) "\n   mov r9d, " KM_STR(KM_X64_A4D) "\n"
         "cmp r10d, 32\n   je 5f\n   cmp r10d, eax\n   je 5f\n   test r11, r11\n   jz 4f\n   test r9d, r9d\n   jz 4f\n"
         "test r10d, r10d\n   jz 4f\n   cmp r10d, 128\n   jae 4f\n"
-        "1:  movzx r8d, word ptr [r11]\n   cmp r8d, eax\n   jne 3f\n   xor r8d, r8d\n"
-        "2:  movzx ecx, byte ptr [r11 + r8 + 2]\n   test ecx, ecx\n   jz 3f\n   cmp ecx, r10d\n   je 6f\n"
+        ".p2align 4\n1:  movzx r8d, word ptr [r11]\n   cmp r8d, eax\n   jne 3f\n   xor r8d, r8d\n"
+        ".p2align 4\n2:  movzx ecx, byte ptr [r11 + r8 + 2]\n   test ecx, ecx\n   jz 3f\n   cmp ecx, r10d\n   je 6f\n"
         "inc r8\n   cmp r8, 12\n   jb 2b\n"
         "3:  add r11, 28\n   dec r9d\n   jnz 1b\n"
         "4:  xor eax, eax\n"
@@ -382,7 +382,7 @@ __asm__(
         "movzx r9d, byte ptr [r11]\n   cmp r9d, dword ptr [r10 + 24]\n   jae 2f\n   mov r10, [r10 + 8]\n   test r10, r10\n   jz 2f\n"
         "lea r9, [r9 + r9 * 2]\n   lea r10, [r10 + r9 * 8]\n   movzx r9d, byte ptr [r10 + 16]\n   mov r10, [r10 + 8]\n"
         "test r10, r10\n   jz 2f\n   test r9d, r9d\n   jz 2f\n"
-        "1:  movzx edi, byte ptr [r10]\n   cmp edi, r12d\n   jne 10f\n"
+        ".p2align 4\n1:  movzx edi, byte ptr [r10]\n   cmp edi, r12d\n   jne 10f\n"
         "mov eax, dword ptr [r10 + 4]\n   mov ecx, dword ptr [r10 + 8]\n   mov edx, dword ptr [r10 + 12]\n   mov r8d, dword ptr [r10 + 16]\n"
         "10: add r10, 20\n   dec r9d\n   jnz 1b\n"
         "2:  test ebp, 2\n   jz 3f\n   test ecx, ecx\n   cmovnz eax, ecx\n"

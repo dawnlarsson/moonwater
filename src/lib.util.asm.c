@@ -34,7 +34,7 @@ __asm__(
     "mov %rsi, %r12\n   mov %rcx, %r13\n   mov %edx, %r14d\n"
     "xorps %xmm0, %xmm0\n   movups %xmm0, (%r13)\n"
     // The next letter of a cluster, or the next word.
-    "1:  mov 24(%rdi), %rax\n   test %rax, %rax\n   jz 2f\n   movzbl (%rax), %ebx\n   test %ebx, %ebx\n   jz 2f\n"
+    ".p2align 4\n1:  mov 24(%rdi), %rax\n   test %rax, %rax\n   jz 2f\n   movzbl (%rax), %ebx\n   test %ebx, %ebx\n   jz 2f\n"
     "inc %rax\n   mov %rax, 24(%rdi)\n   jmp 40f\n"
     "2:  xor %eax, %eax\n   mov %rax, 24(%rdi)\n   mov %rax, 48(%rdi)\n   movb $0, 41(%rdi)\n"
     "mov 16(%rdi), %rax\n   cmp (%rdi), %rax\n   jae 90f\n"
@@ -44,16 +44,16 @@ __asm__(
     "3:  cmpb $0, 2(%rdx)\n   jne 4f\n   movb $1, 40(%rdi)\n   jmp 1b\n"
     // A long name, up to an = or its end.
     "4:  lea 2(%rdx), %r8\n   mov %r8, %r9\n"
-    "5:  movzbl (%r9), %eax\n   test %eax, %eax\n   jz 7f\n   cmp $61, %eax\n   je 6f\n   inc %r9\n   jmp 5b\n"
+    ".p2align 4\n5:  movzbl (%r9), %eax\n   test %eax, %eax\n   jz 7f\n   cmp $61, %eax\n   je 6f\n   inc %r9\n   jmp 5b\n"
     "6:  lea 1(%r9), %rax\n   mov %rax, 48(%rdi)\n"
     "7:  movb $1, 41(%rdi)\n   mov %r9, %r10\n   sub %r8, %r10\n   mov %r10, 56(%rdi)\n"
     // Its row: the one it spells whole, or with prefix the only one it begins.
     // A row costs one branch back unless its first byte agrees.
     "xor %ebx, %ebx\n   test %r10, %r10\n   jz 20f\n   mov %r12, %rdx\n   movzbl (%r8), %r9d\n"
-    "10: mov (%rdx), %r11\n   test %r11, %r11\n   jz 20f\n   cmpb %r9b, (%r11)\n   je 15f\n"
+    ".p2align 4\n10: mov (%rdx), %r11\n   test %r11, %r11\n   jz 20f\n   cmpb %r9b, (%r11)\n   je 15f\n"
     "13: add $16, %rdx\n   jmp 10b\n"
     "15: cmpb $0, 8(%rdx)\n   je 13b\n   mov $1, %ecx\n   cmp %r10, %rcx\n   jae 16f\n"
-    "11: movzbl (%r11,%rcx), %eax\n   cmpb %al, (%r8,%rcx)\n   jne 13b\n   inc %rcx\n   cmp %r10, %rcx\n   jb 11b\n"
+    ".p2align 4\n11: movzbl (%r11,%rcx), %eax\n   cmpb %al, (%r8,%rcx)\n   jne 13b\n   inc %rcx\n   cmp %r10, %rcx\n   jb 11b\n"
     "16: cmpb $0, (%r11,%r10)\n   je 12f\n   test %r14b, %r14b\n   jz 13b\n   test %rbx, %rbx\n   jnz 14f\n"
     "mov %rdx, %rbx\n   jmp 13b\n"
     "12: mov %rdx, %rbx\n   jmp 20f\n"
@@ -63,10 +63,10 @@ __asm__(
     // A lettered row that is not it costs one branch back; a grouping row
     // is searched out of the way.
     "40: mov %bl, 10(%r13)\n   mov %r12, %rdx\n"
-    "41: mov (%rdx), %r11\n   test %r11, %r11\n   jz 92f\n   movzbl 8(%rdx), %eax\n   cmp %ebx, %eax\n   je 44f\n"
+    ".p2align 4\n41: mov (%rdx), %r11\n   test %r11, %r11\n   jz 92f\n   movzbl 8(%rdx), %eax\n   cmp %ebx, %eax\n   je 44f\n"
     "test %eax, %eax\n   jz 42f\n"
     "43: add $16, %rdx\n   jmp 41b\n"
-    "42: movzbl (%r11), %eax\n   test %eax, %eax\n   jz 43b\n   cmp %ebx, %eax\n   je 44f\n   inc %r11\n   jmp 42b\n"
+    ".p2align 4\n42: movzbl (%r11), %eax\n   test %eax, %eax\n   jz 43b\n   cmp %ebx, %eax\n   je 44f\n   inc %r11\n   jmp 42b\n"
     "44: mov %rdx, %rbx\n   testb $4, 9(%rbx)\n   jnz 92f\n"
     // Its mode, whether its value is optional or required, and the value.
     "50: movzbl 9(%rbx), %eax\n   mov %al, 11(%r13)\n   movzwl 10(%rbx), %edx\n   mov %dx, 8(%r13)\n"
@@ -94,7 +94,7 @@ __asm__(
     ASM_FUNC(argument_option_take)
     "stp xzr, xzr, [x3]\n"
     // The next letter of a cluster, or the next word.
-    "1:  ldr x4, [x0, #24]\n   cbz x4, 2f\n   ldrb w5, [x4]\n   cbz w5, 2f\n   add x4, x4, #1\n   str x4, [x0, #24]\n   b 40f\n"
+    ".p2align 4\n1:  ldr x4, [x0, #24]\n   cbz x4, 2f\n   ldrb w5, [x4]\n   cbz w5, 2f\n   add x4, x4, #1\n   str x4, [x0, #24]\n   b 40f\n"
     "2:  str xzr, [x0, #24]\n   str xzr, [x0, #48]\n   strb wzr, [x0, #41]\n"
     "ldp x6, x7, [x0]\n   ldr x4, [x0, #16]\n   cmp x4, x6\n   b.hs 90f\n"
     "ldr x6, [x7, x4, lsl #3]\n   add x4, x4, #1\n   str x4, [x0, #16]\n   str x6, [x0, #32]\n"
@@ -103,25 +103,25 @@ __asm__(
     "3:  ldrb w5, [x6, #2]\n   cbnz w5, 4f\n   mov w5, #1\n   strb w5, [x0, #40]\n   b 1b\n"
     // A long name, up to an = or its end.
     "4:  add x8, x6, #2\n   mov x9, x8\n"
-    "5:  ldrb w5, [x9]\n   cbz w5, 7f\n   cmp w5, #61\n   b.eq 6f\n   add x9, x9, #1\n   b 5b\n"
+    ".p2align 4\n5:  ldrb w5, [x9]\n   cbz w5, 7f\n   cmp w5, #61\n   b.eq 6f\n   add x9, x9, #1\n   b 5b\n"
     "6:  add x5, x9, #1\n   str x5, [x0, #48]\n"
     "7:  mov w5, #1\n   strb w5, [x0, #41]\n   sub x10, x9, x8\n   str x10, [x0, #56]\n"
     // Its row: the one it spells whole, or with prefix the only one it begins.
     // A row costs one branch back unless its first byte agrees.
     "mov x12, #0\n   cbz x10, 20f\n   mov x13, x1\n   ldrb w15, [x8]\n"
-    "10: ldr x11, [x13]\n   cbz x11, 20f\n   ldrb w5, [x11]\n   cmp w5, w15\n   b.eq 15f\n"
+    ".p2align 4\n10: ldr x11, [x13]\n   cbz x11, 20f\n   ldrb w5, [x11]\n   cmp w5, w15\n   b.eq 15f\n"
     "13: add x13, x13, #16\n   b 10b\n"
     "15: ldrb w5, [x13, #8]\n   cbz w5, 13b\n   mov x14, #1\n   cmp x14, x10\n   b.hs 16f\n"
-    "11: ldrb w5, [x11, x14]\n   ldrb w6, [x8, x14]\n   cmp w5, w6\n   b.ne 13b\n   add x14, x14, #1\n   cmp x14, x10\n   b.lo 11b\n"
+    ".p2align 4\n11: ldrb w5, [x11, x14]\n   ldrb w6, [x8, x14]\n   cmp w5, w6\n   b.ne 13b\n   add x14, x14, #1\n   cmp x14, x10\n   b.lo 11b\n"
     "16: ldrb w5, [x11, x10]\n   cbz w5, 12f\n   cbz w2, 13b\n   cbnz x12, 14f\n   mov x12, x13\n   b 13b\n"
     "12: mov x12, x13\n   b 20f\n"
     "14: mov x12, #1\n   b 13b\n"
     "20: cmp x12, #1\n   b.ls 92f\n   ldrb w5, [x12, #8]\n   strb w5, [x3, #10]\n   b 50f\n"
     // A short letter: its own row, or a row that groups it.
     "40: strb w5, [x3, #10]\n   mov x13, x1\n"
-    "41: ldr x11, [x13]\n   cbz x11, 92f\n   ldrb w6, [x13, #8]\n   cmp w6, w5\n   b.eq 44f\n   cbz w6, 42f\n"
+    ".p2align 4\n41: ldr x11, [x13]\n   cbz x11, 92f\n   ldrb w6, [x13, #8]\n   cmp w6, w5\n   b.eq 44f\n   cbz w6, 42f\n"
     "43: add x13, x13, #16\n   b 41b\n"
-    "42: ldrb w6, [x11]\n   cbz w6, 43b\n   cmp w6, w5\n   b.eq 44f\n   add x11, x11, #1\n   b 42b\n"
+    ".p2align 4\n42: ldrb w6, [x11]\n   cbz w6, 43b\n   cmp w6, w5\n   b.eq 44f\n   add x11, x11, #1\n   b 42b\n"
     "44: mov x12, x13\n   ldrb w6, [x12, #9]\n   tbnz w6, #2, 92f\n"
     // Its mode, whether its value is optional or required, and the value.
     "50: ldrb w5, [x12, #9]\n   strb w5, [x3, #11]\n   ldrh w6, [x12, #10]\n   strh w6, [x3, #8]\n"
@@ -152,7 +152,7 @@ __asm__(
     ASM_FUNC(argument_option_take)
     "sd zero, 0(a3)\n   sd zero, 8(a3)\n"
     // The next letter of a cluster, or the next word.
-    "1:  ld a4, 24(a0)\n   beqz a4, 2f\n   lbu a5, 0(a4)\n   beqz a5, 2f\n   addi a4, a4, 1\n   sd a4, 24(a0)\n   j 40f\n"
+    ".p2align 4\n1:  ld a4, 24(a0)\n   beqz a4, 2f\n   lbu a5, 0(a4)\n   beqz a5, 2f\n   addi a4, a4, 1\n   sd a4, 24(a0)\n   j 40f\n"
     "2:  sd zero, 24(a0)\n   sd zero, 48(a0)\n   sb zero, 41(a0)\n"
     "ld t0, 0(a0)\n   ld a4, 16(a0)\n   bgeu a4, t0, 90f\n"
     "ld t1, 8(a0)\n   slli t2, a4, 3\n   add t1, t1, t2\n   ld a6, 0(t1)\n   addi a4, a4, 1\n   sd a4, 16(a0)\n   sd a6, 32(a0)\n"
@@ -161,22 +161,22 @@ __asm__(
     "3:  lbu a5, 2(a6)\n   bnez a5, 4f\n   li a5, 1\n   sb a5, 40(a0)\n   j 1b\n"
     // A long name, up to an = or its end.
     "4:  addi t3, a6, 2\n   mv t4, t3\n   li t0, 61\n"
-    "5:  lbu a5, 0(t4)\n   beqz a5, 7f\n   beq a5, t0, 6f\n   addi t4, t4, 1\n   j 5b\n"
+    ".p2align 4\n5:  lbu a5, 0(t4)\n   beqz a5, 7f\n   beq a5, t0, 6f\n   addi t4, t4, 1\n   j 5b\n"
     "6:  addi a5, t4, 1\n   sd a5, 48(a0)\n"
     "7:  li a5, 1\n   sb a5, 41(a0)\n   sub t5, t4, t3\n   sd t5, 56(a0)\n"
     // Its row: the one it spells whole, or with prefix the only one it begins.
     "li a7, 0\n   beqz t5, 20f\n   mv t6, a1\n"
-    "10: ld t1, 0(t6)\n   beqz t1, 20f\n   lbu a5, 8(t6)\n   beqz a5, 13f\n   li t2, 0\n"
+    ".p2align 4\n10: ld t1, 0(t6)\n   beqz t1, 20f\n   lbu a5, 8(t6)\n   beqz a5, 13f\n   li t2, 0\n"
     "11: add a5, t1, t2\n   lbu a5, 0(a5)\n   add a6, t3, t2\n   lbu a6, 0(a6)\n   bne a5, a6, 13f\n   addi t2, t2, 1\n   bltu t2, t5, 11b\n"
     "add a5, t1, t5\n   lbu a5, 0(a5)\n   beqz a5, 12f\n   beqz a2, 13f\n   bnez a7, 14f\n   mv a7, t6\n"
-    "13: addi t6, t6, 16\n   j 10b\n"
+    ".p2align 4\n13: addi t6, t6, 16\n   j 10b\n"
     "12: mv a7, t6\n   j 20f\n"
     "14: li a7, 1\n   j 13b\n"
     "20: sltiu t0, a7, 2\n   bnez t0, 92f\n   lbu a5, 8(a7)\n   sb a5, 10(a3)\n   j 50f\n"
     // A short letter: its own row, or a row that groups it.
     "40: sb a5, 10(a3)\n   mv t6, a1\n"
-    "41: ld t1, 0(t6)\n   beqz t1, 92f\n   lbu a6, 8(t6)\n   beq a6, a5, 44f\n   bnez a6, 43f\n"
-    "42: lbu a6, 0(t1)\n   beqz a6, 43f\n   beq a6, a5, 44f\n   addi t1, t1, 1\n   j 42b\n"
+    ".p2align 4\n41: ld t1, 0(t6)\n   beqz t1, 92f\n   lbu a6, 8(t6)\n   beq a6, a5, 44f\n   bnez a6, 43f\n"
+    ".p2align 4\n42: lbu a6, 0(t1)\n   beqz a6, 43f\n   beq a6, a5, 44f\n   addi t1, t1, 1\n   j 42b\n"
     "43: addi t6, t6, 16\n   j 41b\n"
     "44: mv a7, t6\n   lbu a6, 9(a7)\n   andi a6, a6, 4\n   bnez a6, 92f\n"
     // Its mode, whether its value is optional or required, and the value.

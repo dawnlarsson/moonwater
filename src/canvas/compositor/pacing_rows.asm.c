@@ -174,7 +174,7 @@ __asm__(
         "cbz x0, 3f\n   cmp w3, #0\n   csel w3, wzr, w3, lt\n   cmp w3, w2\n   b.hs 3f\n"
         "lsr w4, w3, #6\n   cmp w4, w1\n   b.hs 3f\n   mov x6, #-1\n   lsl x6, x6, x3\n"
         "ldr x5, [x0, w4, uxtw #3]\n   ands x5, x5, x6\n   b.ne 2f\n"
-        "1:  add w4, w4, #1\n   cmp w4, w1\n   b.hs 3f\n   ldr x5, [x0, w4, uxtw #3]\n   cbz x5, 1b\n"
+        ".p2align 4\n1:  add w4, w4, #1\n   cmp w4, w1\n   b.hs 3f\n   ldr x5, [x0, w4, uxtw #3]\n   cbz x5, 1b\n"
         "2:  rbit x5, x5\n   clz x5, x5\n   add w0, w5, w4, lsl #6\n   cmp w0, w2\n   b.lo 4f\n"
         "3:  mov w0, #-1\n"
         "4:  " PROWS_ASM_RET
@@ -183,7 +183,7 @@ __asm__(
         /* prows_any(x0=words, w1=nwords, w2=last_word) -> w0 */
         PROWS_ASM_FUNC(prows_any)
         "cbz x0, 3f\n   mov w3, #0\n"
-        "1:  cmp w3, w1\n   b.hs 2f\n   ldr x4, [x0, w3, uxtw #3]\n   cbnz x4, 4f\n   add w3, w3, #1\n   b 1b\n"
+        ".p2align 4\n1:  cmp w3, w1\n   b.hs 2f\n   ldr x4, [x0, w3, uxtw #3]\n   cbnz x4, 4f\n   add w3, w3, #1\n   b 1b\n"
         "2:  cmn w2, #1\n   b.eq 3f\n   cmp w2, w1\n   b.lo 3f\n   ldr x4, [x0, w2, uxtw #3]\n   cbnz x4, 4f\n"
         "3:  mov w0, #0\n" PROWS_ASM_RET
         "4:  mov w0, #1\n" PROWS_ASM_RET
@@ -192,7 +192,7 @@ __asm__(
         /* prows_none(x0=words, w1=nwords, w2=last_word) */
         PROWS_ASM_FUNC(prows_none)
         "cbz x0, 3f\n   mov w3, #0\n"
-        "1:  cmp w3, w1\n   b.hs 2f\n   str xzr, [x0, w3, uxtw #3]\n   add w3, w3, #1\n   b 1b\n"
+        ".p2align 4\n1:  cmp w3, w1\n   b.hs 2f\n   str xzr, [x0, w3, uxtw #3]\n   add w3, w3, #1\n   b 1b\n"
         "2:  cmn w2, #1\n   b.eq 3f\n   cmp w2, w1\n   b.lo 3f\n   str xzr, [x0, w2, uxtw #3]\n"
         "3:  " PROWS_ASM_RET
         PROWS_ASM_END(prows_none)
@@ -200,7 +200,7 @@ __asm__(
         /* prows_or(x0=into, x1=with, w2=nwords, w3=last_word) */
         PROWS_ASM_FUNC(prows_or)
         "cbz x0, 3f\n   cbz x1, 3f\n   mov w4, #0\n"
-        "1:  cmp w4, w2\n   b.hs 2f\n   ldr x5, [x0, w4, uxtw #3]\n   ldr x6, [x1, w4, uxtw #3]\n"
+        ".p2align 4\n1:  cmp w4, w2\n   b.hs 2f\n   ldr x5, [x0, w4, uxtw #3]\n   ldr x6, [x1, w4, uxtw #3]\n"
         "orr x5, x5, x6\n   str x5, [x0, w4, uxtw #3]\n   add w4, w4, #1\n   b 1b\n"
         "2:  cmn w3, #1\n   b.eq 3f\n   cmp w3, w2\n   b.lo 3f\n   ldr x5, [x0, w3, uxtw #3]\n"
         "ldr x6, [x1, w3, uxtw #3]\n   orr x5, x5, x6\n   str x5, [x0, w3, uxtw #3]\n"
@@ -210,7 +210,7 @@ __asm__(
         /* prows_and_not(x0=into, x1=without, w2=nwords, w3=last_word) */
         PROWS_ASM_FUNC(prows_and_not)
         "cbz x0, 3f\n   cbz x1, 3f\n   mov w4, #0\n"
-        "1:  cmp w4, w2\n   b.hs 2f\n   ldr x5, [x0, w4, uxtw #3]\n   ldr x6, [x1, w4, uxtw #3]\n"
+        ".p2align 4\n1:  cmp w4, w2\n   b.hs 2f\n   ldr x5, [x0, w4, uxtw #3]\n   ldr x6, [x1, w4, uxtw #3]\n"
         "bic x5, x5, x6\n   str x5, [x0, w4, uxtw #3]\n   add w4, w4, #1\n   b 1b\n"
         "2:  cmn w3, #1\n   b.eq 3f\n   cmp w3, w2\n   b.lo 3f\n   ldr x5, [x0, w3, uxtw #3]\n"
         "ldr x6, [x1, w3, uxtw #3]\n   bic x5, x5, x6\n   str x5, [x0, w3, uxtw #3]\n"
@@ -220,7 +220,7 @@ __asm__(
         /* prows_take(x0=into, x1=from, w2=nwords, w3=last_word) */
         PROWS_ASM_FUNC(prows_take)
         "cbz x0, 7f\n   cbz x1, 7f\n   mov w4, #0\n"
-        "1:  cmp w4, w2\n   b.hs 4f\n   add x5, x1, w4, uxtw #3\n   ldr x6, [x5]\n   cbz x6, 3f\n"
+        ".p2align 4\n1:  cmp w4, w2\n   b.hs 4f\n   add x5, x1, w4, uxtw #3\n   ldr x6, [x5]\n   cbz x6, 3f\n"
         "2:  ldaxr x6, [x5]\n   stlxr w7, xzr, [x5]\n   cbnz w7, 2b\n"
         "3:  str x6, [x0, w4, uxtw #3]\n   add w4, w4, #1\n   b 1b\n"
         "4:  cmn w3, #1\n   b.eq 7f\n   cmp w3, w2\n   b.lo 7f\n   add x5, x1, w3, uxtw #3\n"
@@ -253,7 +253,7 @@ __asm__(
         "udiv w5, w2, w1\n   msub w2, w5, w1, w2\n"
         "0:  mov x5, #0\n   cmp w4, w2\n   csel w6, w4, w2, lo\n   sub w4, w4, w6\n"
         "add x7, x0, w2, uxtw #3\n   cbz w6, 3f\n"
-        "1:  cmp w6, #2\n   b.lo 2f\n   ldp x8, x9, [x7, #-16]!\n   cmp x8, x5\n   csel x5, x8, x5, hi\n"
+        ".p2align 4\n1:  cmp w6, #2\n   b.lo 2f\n   ldp x8, x9, [x7, #-16]!\n   cmp x8, x5\n   csel x5, x8, x5, hi\n"
         "cmp x9, x5\n   csel x5, x9, x5, hi\n   subs w6, w6, #2\n   b.ne 1b\n   b 3f\n"
         "2:  ldr x8, [x7, #-8]!\n   cmp x8, x5\n   csel x5, x8, x5, hi\n"
         "3:  cbz w4, 5f\n   mov w6, w4\n   mov w4, #0\n   add x7, x0, w1, uxtw #3\n   b 1b\n"
@@ -354,7 +354,7 @@ __asm__(
         "test r8, r8\n   jz 3f\n   xor eax, eax\n   test ecx, ecx\n   cmovs ecx, eax\n"
         "cmp ecx, r10d\n   jae 3f\n   mov edx, ecx\n   shr edx, 6\n   cmp edx, r9d\n   jae 3f\n"
         "mov r11, -1\n   shl r11, cl\n   mov rax, qword ptr [r8 + rdx*8]\n   and rax, r11\n   jnz 2f\n"
-        "1:  inc edx\n   cmp edx, r9d\n   jae 3f\n   mov rax, qword ptr [r8 + rdx*8]\n   test rax, rax\n   jz 1b\n"
+        ".p2align 4\n1:  inc edx\n   cmp edx, r9d\n   jae 3f\n   mov rax, qword ptr [r8 + rdx*8]\n   test rax, rax\n   jz 1b\n"
         "2:  bsf rax, rax\n   shl edx, 6\n   add eax, edx\n   cmp eax, r10d\n   jb 4f\n"
         "3:  mov eax, -1\n"
         "4:  " PROWS_ASM_RET
@@ -364,7 +364,7 @@ __asm__(
         PROWS_ASM_FUNC(prows_any)
         PROWS_X64_LD3
         "test r8, r8\n   jz 3f\n   xor ecx, ecx\n   mov r9d, r9d\n"
-        "1:  cmp ecx, r9d\n   jae 2f\n   cmp qword ptr [r8 + rcx*8], 0\n   jne 4f\n   inc ecx\n   jmp 1b\n"
+        ".p2align 4\n1:  cmp ecx, r9d\n   jae 2f\n   cmp qword ptr [r8 + rcx*8], 0\n   jne 4f\n   inc ecx\n   jmp 1b\n"
         "2:  mov r10d, r10d\n   cmp r10d, -1\n   je 3f\n   cmp r10d, r9d\n   jb 3f\n"
         "cmp qword ptr [r8 + r10*8], 0\n   jne 4f\n"
         "3:  xor eax, eax\n" PROWS_ASM_RET
@@ -375,7 +375,7 @@ __asm__(
         PROWS_ASM_FUNC(prows_none)
         PROWS_X64_LD3
         "test r8, r8\n   jz 3f\n   xor ecx, ecx\n   mov r9d, r9d\n"
-        "1:  cmp ecx, r9d\n   jae 2f\n   mov qword ptr [r8 + rcx*8], 0\n   inc ecx\n   jmp 1b\n"
+        ".p2align 4\n1:  cmp ecx, r9d\n   jae 2f\n   mov qword ptr [r8 + rcx*8], 0\n   inc ecx\n   jmp 1b\n"
         "2:  mov r10d, r10d\n   cmp r10d, -1\n   je 3f\n   cmp r10d, r9d\n   jb 3f\n"
         "mov qword ptr [r8 + r10*8], 0\n"
         "3:  " PROWS_ASM_RET
@@ -385,7 +385,7 @@ __asm__(
         PROWS_ASM_FUNC(prows_or)
         PROWS_X64_LD4
         "test r8, r8\n   jz 3f\n   test r9, r9\n   jz 3f\n   xor ecx, ecx\n   mov r10d, r10d\n"
-        "1:  cmp ecx, r10d\n   jae 2f\n   mov rax, qword ptr [r9 + rcx*8]\n   or qword ptr [r8 + rcx*8], rax\n   inc ecx\n   jmp 1b\n"
+        ".p2align 4\n1:  cmp ecx, r10d\n   jae 2f\n   mov rax, qword ptr [r9 + rcx*8]\n   or qword ptr [r8 + rcx*8], rax\n   inc ecx\n   jmp 1b\n"
         "2:  mov r11d, r11d\n   cmp r11d, -1\n   je 3f\n   cmp r11d, r10d\n   jb 3f\n"
         "mov rax, qword ptr [r9 + r11*8]\n   or qword ptr [r8 + r11*8], rax\n"
         "3:  " PROWS_ASM_RET
@@ -395,7 +395,7 @@ __asm__(
         PROWS_ASM_FUNC(prows_and_not)
         PROWS_X64_LD4
         "test r8, r8\n   jz 3f\n   test r9, r9\n   jz 3f\n   xor ecx, ecx\n   mov r10d, r10d\n"
-        "1:  cmp ecx, r10d\n   jae 2f\n   mov rax, qword ptr [r9 + rcx*8]\n   not rax\n   and qword ptr [r8 + rcx*8], rax\n   inc ecx\n   jmp 1b\n"
+        ".p2align 4\n1:  cmp ecx, r10d\n   jae 2f\n   mov rax, qword ptr [r9 + rcx*8]\n   not rax\n   and qword ptr [r8 + rcx*8], rax\n   inc ecx\n   jmp 1b\n"
         "2:  mov r11d, r11d\n   cmp r11d, -1\n   je 3f\n   cmp r11d, r10d\n   jb 3f\n"
         "mov rax, qword ptr [r9 + r11*8]\n   not rax\n   and qword ptr [r8 + r11*8], rax\n"
         "3:  " PROWS_ASM_RET
@@ -405,7 +405,7 @@ __asm__(
         PROWS_ASM_FUNC(prows_take)
         PROWS_X64_LD4
         "test r8, r8\n   jz 5f\n   test r9, r9\n   jz 5f\n   xor ecx, ecx\n   mov r10d, r10d\n"
-        "1:  cmp ecx, r10d\n   jae 3f\n   mov rax, qword ptr [r9 + rcx*8]\n   test rax, rax\n   jz 2f\n"
+        ".p2align 4\n1:  cmp ecx, r10d\n   jae 3f\n   mov rax, qword ptr [r9 + rcx*8]\n   test rax, rax\n   jz 2f\n"
         "xor eax, eax\n   xchg qword ptr [r9 + rcx*8], rax\n"
         "2:  mov qword ptr [r8 + rcx*8], rax\n   inc ecx\n   jmp 1b\n"
         "3:  mov r11d, r11d\n   cmp r11d, -1\n   je 5f\n   cmp r11d, r10d\n   jb 5f\n"
@@ -418,13 +418,13 @@ __asm__(
         PROWS_ASM_FUNC(prows_door_next)
         PROWS_X64_LD3
         "test r8, r8\n   jz 6f\n   xor edx, edx\n   mov r9d, r9d\n"
-        "1:  cmp edx, r9d\n   jae 3f\n   mov rax, qword ptr [r8 + rdx*8]\n   test rax, rax\n   jz 2f\n"
-        "7:  bsf rcx, rax\n   lock btr qword ptr [r8 + rdx*8], rcx\n   jc 5f\n"
+        ".p2align 4\n1:  cmp edx, r9d\n   jae 3f\n   mov rax, qword ptr [r8 + rdx*8]\n   test rax, rax\n   jz 2f\n"
+        ".p2align 4\n7:  bsf rcx, rax\n   lock btr qword ptr [r8 + rdx*8], rcx\n   jc 5f\n"
         "mov rax, qword ptr [r8 + rdx*8]\n   test rax, rax\n   jnz 7b\n"
         "2:  inc edx\n   jmp 1b\n"
         "3:  mov r10d, r10d\n   cmp r10d, -1\n   je 6f\n   cmp r10d, r9d\n   jb 6f\n   mov edx, r10d\n"
         "mov rax, qword ptr [r8 + rdx*8]\n   test rax, rax\n   jz 6f\n"
-        "4:  bsf rcx, rax\n   lock btr qword ptr [r8 + rdx*8], rcx\n   jc 5f\n"
+        ".p2align 4\n4:  bsf rcx, rax\n   lock btr qword ptr [r8 + rdx*8], rcx\n   jc 5f\n"
         "mov rax, qword ptr [r8 + rdx*8]\n   test rax, rax\n   jnz 4b\n   jmp 6f\n"
         "5:  shl rdx, 6\n   lea rax, [rdx + rcx]\n" PROWS_ASM_RET
         "6:  mov rax, -1\n" PROWS_ASM_RET
@@ -541,7 +541,7 @@ __asm__(
         /* prows_any(a0=words, a1=nwords, a2=last_word) -> a0 */
         PROWS_ASM_FUNC(prows_any)
         "beqz a0, 3f\n   slli a1, a1, 32\n   srli a1, a1, 32\n   li t0, 0\n"
-        "1:  bgeu t0, a1, 2f\n   slli t1, t0, 3\n   add t1, a0, t1\n   ld t2, 0(t1)\n   bnez t2, 4f\n   addi t0, t0, 1\n   j 1b\n"
+        ".p2align 4\n1:  bgeu t0, a1, 2f\n   slli t1, t0, 3\n   add t1, a0, t1\n   ld t2, 0(t1)\n   bnez t2, 4f\n   addi t0, t0, 1\n   j 1b\n"
         "2:  sext.w t3, a2\n   addi t3, t3, 1\n   beqz t3, 3f\n   slli a2, a2, 32\n   srli a2, a2, 32\n"
         "bltu a2, a1, 3f\n   slli t1, a2, 3\n   add t1, a0, t1\n   ld t2, 0(t1)\n   bnez t2, 4f\n"
         "3:  li a0, 0\n" PROWS_ASM_RET
@@ -551,7 +551,7 @@ __asm__(
         /* prows_none(a0=words, a1=nwords, a2=last_word) */
         PROWS_ASM_FUNC(prows_none)
         "beqz a0, 3f\n   slli a1, a1, 32\n   srli a1, a1, 32\n   li t0, 0\n"
-        "1:  bgeu t0, a1, 2f\n   slli t1, t0, 3\n   add t1, a0, t1\n   sd zero, 0(t1)\n   addi t0, t0, 1\n   j 1b\n"
+        ".p2align 4\n1:  bgeu t0, a1, 2f\n   slli t1, t0, 3\n   add t1, a0, t1\n   sd zero, 0(t1)\n   addi t0, t0, 1\n   j 1b\n"
         "2:  sext.w t3, a2\n   addi t3, t3, 1\n   beqz t3, 3f\n   slli a2, a2, 32\n   srli a2, a2, 32\n"
         "bltu a2, a1, 3f\n   slli t1, a2, 3\n   add t1, a0, t1\n   sd zero, 0(t1)\n"
         "3:  " PROWS_ASM_RET
@@ -560,7 +560,7 @@ __asm__(
         /* prows_or(a0=into, a1=with, a2=nwords, a3=last_word) */
         PROWS_ASM_FUNC(prows_or)
         "beqz a0, 3f\n   beqz a1, 3f\n   slli a2, a2, 32\n   srli a2, a2, 32\n   li t0, 0\n"
-        "1:  bgeu t0, a2, 2f\n   slli t1, t0, 3\n   add t2, a0, t1\n   add t3, a1, t1\n"
+        ".p2align 4\n1:  bgeu t0, a2, 2f\n   slli t1, t0, 3\n   add t2, a0, t1\n   add t3, a1, t1\n"
         "ld t4, 0(t2)\n   ld t5, 0(t3)\n   or t4, t4, t5\n   sd t4, 0(t2)\n   addi t0, t0, 1\n   j 1b\n"
         "2:  sext.w t6, a3\n   addi t6, t6, 1\n   beqz t6, 3f\n   slli a3, a3, 32\n   srli a3, a3, 32\n"
         "bltu a3, a2, 3f\n   slli t1, a3, 3\n   add t2, a0, t1\n   add t3, a1, t1\n"
@@ -571,7 +571,7 @@ __asm__(
         /* prows_and_not(a0=into, a1=without, a2=nwords, a3=last_word) */
         PROWS_ASM_FUNC(prows_and_not)
         "beqz a0, 3f\n   beqz a1, 3f\n   slli a2, a2, 32\n   srli a2, a2, 32\n   li t0, 0\n"
-        "1:  bgeu t0, a2, 2f\n   slli t1, t0, 3\n   add t2, a0, t1\n   add t3, a1, t1\n"
+        ".p2align 4\n1:  bgeu t0, a2, 2f\n   slli t1, t0, 3\n   add t2, a0, t1\n   add t3, a1, t1\n"
         "ld t4, 0(t2)\n   ld t5, 0(t3)\n   not t5, t5\n   and t4, t4, t5\n   sd t4, 0(t2)\n   addi t0, t0, 1\n   j 1b\n"
         "2:  sext.w t6, a3\n   addi t6, t6, 1\n   beqz t6, 3f\n   slli a3, a3, 32\n   srli a3, a3, 32\n"
         "bltu a3, a2, 3f\n   slli t1, a3, 3\n   add t2, a0, t1\n   add t3, a1, t1\n"
@@ -582,7 +582,7 @@ __asm__(
         /* prows_take(a0=into, a1=from, a2=nwords, a3=last_word) */
         PROWS_ASM_FUNC(prows_take)
         "beqz a0, 5f\n   beqz a1, 5f\n   slli a2, a2, 32\n   srli a2, a2, 32\n   li t0, 0\n"
-        "1:  bgeu t0, a2, 3f\n   slli t1, t0, 3\n   add t2, a1, t1\n   ld t3, 0(t2)\n   beqz t3, 2f\n"
+        ".p2align 4\n1:  bgeu t0, a2, 3f\n   slli t1, t0, 3\n   add t2, a1, t1\n   ld t3, 0(t2)\n   beqz t3, 2f\n"
         "amoswap.d.aqrl t3, zero, (t2)\n"
         "2:  add t4, a0, t1\n   sd t3, 0(t4)\n   addi t0, t0, 1\n   j 1b\n"
         "3:  sext.w t6, a3\n   addi t6, t6, 1\n   beqz t6, 5f\n   slli a3, a3, 32\n   srli a3, a3, 32\n"
@@ -595,7 +595,7 @@ __asm__(
         /* prows_door_next(a0=words, a1=nwords, a2=last_word) -> a0 */
         PROWS_ASM_FUNC(prows_door_next)
         "beqz a0, 11f\n   slli a1, a1, 32\n   srli a1, a1, 32\n   li t0, 0\n"
-        "1:  bgeu t0, a1, 3f\n   slli t1, t0, 3\n   add t1, a0, t1\n   ld t2, 0(t1)\n   fence r, rw\n   beqz t2, 2f\n"
+        ".p2align 4\n1:  bgeu t0, a1, 3f\n   slli t1, t0, 3\n   add t1, a0, t1\n   ld t2, 0(t1)\n   fence r, rw\n   beqz t2, 2f\n"
         "12: neg t3, t2\n   and t3, t2, t3\n   not t4, t3\n   amoand.d.aqrl t5, t4, (t1)\n"
         "and t5, t5, t3\n   bnez t5, 5f\n   ld t2, 0(t1)\n   fence r, rw\n   bnez t2, 12b\n"
         "2:  addi t0, t0, 1\n   j 1b\n"

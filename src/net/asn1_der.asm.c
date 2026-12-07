@@ -128,7 +128,7 @@ __asm__(
         "str x5, [x3]\n   str x4, [x2]\n   mov w0, #0\n" DER_ASM_RET
         "1:  and w6, w5, #0x7f\n   cbz w6, 9f\n   cmp w6, #3\n   b.hi 9f\n"
         "sub x7, x1, x4\n   cmp x7, x6\n   b.lo 9f\n   ldrb w5, [x0, x4]\n   cbz w5, 9f\n   mov x7, #0\n"
-        "2:  ldrb w5, [x0, x4]\n   add x4, x4, #1\n   orr x7, x5, x7, lsl #8\n   subs w6, w6, #1\n   b.ne 2b\n"
+        ".p2align 4\n2:  ldrb w5, [x0, x4]\n   add x4, x4, #1\n   orr x7, x5, x7, lsl #8\n   subs w6, w6, #1\n   b.ne 2b\n"
         "cmp x7, #0x80\n   b.lo 9f\n   str x7, [x3]\n   str x4, [x2]\n   mov w0, #0\n" DER_ASM_RET
         "9:  mov w0, #-1\n" DER_ASM_RET
         DER_ASM_END(asn1_der_length)
@@ -140,7 +140,7 @@ __asm__(
         "add x5, x5, #1\n   cmp x5, x1\n   b.hs 9f\n   ldrb w6, [x0, x5]\n   add x5, x5, #1\n"
         "cmp w6, #0x80\n   b.lo 3f\n   and w7, w6, #0x7f\n   cbz w7, 9f\n   cmp w7, #3\n   b.hi 9f\n"
         "sub x8, x1, x5\n   cmp x8, x7\n   b.lo 9f\n   ldrb w6, [x0, x5]\n   cbz w6, 9f\n   mov x6, #0\n"
-        "2:  ldrb w8, [x0, x5]\n   add x5, x5, #1\n   orr x6, x8, x6, lsl #8\n   subs w7, w7, #1\n   b.ne 2b\n"
+        ".p2align 4\n2:  ldrb w8, [x0, x5]\n   add x5, x5, #1\n   orr x6, x8, x6, lsl #8\n   subs w7, w7, #1\n   b.ne 2b\n"
         "cmp x6, #0x80\n   b.lo 9f\n"
         "3:  sub x8, x1, x5\n   cmp x6, x8\n   b.hi 9f\n   add x6, x5, x6\n"
         "str x5, [x3]\n   str x6, [x4]\n   mov w0, #0\n" DER_ASM_RET
@@ -153,7 +153,7 @@ __asm__(
         "add x4, x4, #1\n   cmp x4, x1\n   b.hs 9f\n   ldrb w5, [x0, x4]\n   add x4, x4, #1\n"
         "cmp w5, #0x80\n   b.lo 3f\n   and w6, w5, #0x7f\n   cbz w6, 9f\n   cmp w6, #3\n   b.hi 9f\n"
         "sub x7, x1, x4\n   cmp x7, x6\n   b.lo 9f\n   ldrb w5, [x0, x4]\n   cbz w5, 9f\n   mov x5, #0\n"
-        "2:  ldrb w7, [x0, x4]\n   add x4, x4, #1\n   orr x5, x7, x5, lsl #8\n   subs w6, w6, #1\n   b.ne 2b\n"
+        ".p2align 4\n2:  ldrb w7, [x0, x4]\n   add x4, x4, #1\n   orr x5, x7, x5, lsl #8\n   subs w6, w6, #1\n   b.ne 2b\n"
         "cmp x5, #0x80\n   b.lo 9f\n"
         "3:  sub x7, x1, x4\n   cmp x5, x7\n   b.hi 9f\n   add x4, x4, x5\n"
         "str x4, [x2]\n   mov w0, #0\n" DER_ASM_RET
@@ -167,7 +167,7 @@ __asm__(
         "add x10, x9, #1\n   cmp x10, x1\n   b.hs 9f\n   ldrb w6, [x0, x10]\n   add x10, x10, #1\n"
         "cmp w6, #0x80\n   b.lo 3f\n   and w7, w6, #0x7f\n   cbz w7, 9f\n   cmp w7, #3\n   b.hi 9f\n"
         "sub x8, x1, x10\n   cmp x8, x7\n   b.lo 9f\n   ldrb w6, [x0, x10]\n   cbz w6, 9f\n   mov x6, #0\n"
-        "2:  ldrb w8, [x0, x10]\n   add x10, x10, #1\n   orr x6, x8, x6, lsl #8\n   subs w7, w7, #1\n   b.ne 2b\n"
+        ".p2align 4\n2:  ldrb w8, [x0, x10]\n   add x10, x10, #1\n   orr x6, x8, x6, lsl #8\n   subs w7, w7, #1\n   b.ne 2b\n"
         "cmp x6, #0x80\n   b.lo 9f\n"
         "3:  sub x8, x1, x10\n   cmp x6, x8\n   b.hi 9f\n   add x10, x10, x6\n"
         "add x7, x0, x9\n   sub x8, x10, x9\n   str x7, [x4]\n   str x8, [x5]\n   str x10, [x3]\n   mov w0, #0\n" DER_ASM_RET
@@ -196,8 +196,8 @@ __asm__(
         /* asn1_der_oid_content(x0=bytes, x1=length) -> 0 / 1 */
         DER_ASM_FUNC(asn1_der_oid_content)
         "cbz x0, 0f\n   cbz x1, 0f\n   add x1, x0, x1\n"
-        "1:  cmp x0, x1\n   b.hs 3f\n   ldrb w2, [x0], #1\n   cmp w2, #0x80\n   b.eq 0f\n"
-        "2:  tbz w2, #7, 1b\n   cmp x0, x1\n   b.hs 0f\n   ldrb w2, [x0], #1\n   b 2b\n"
+        ".p2align 4\n1:  cmp x0, x1\n   b.hs 3f\n   ldrb w2, [x0], #1\n   cmp w2, #0x80\n   b.eq 0f\n"
+        ".p2align 4\n2:  tbz w2, #7, 1b\n   cmp x0, x1\n   b.hs 0f\n   ldrb w2, [x0], #1\n   b 2b\n"
         "3:  mov w0, #1\n" DER_ASM_RET
         "0:  mov w0, #0\n" DER_ASM_RET
         DER_ASM_END(asn1_der_oid_content)
@@ -209,12 +209,12 @@ __asm__(
         "ldrb w5, [x0, x4]\n   add x4, x4, #1\n   cmp w5, #0x80\n   b.lo 3f\n"
         "and w6, w5, #0x7f\n   cbz w6, 9f\n   cmp w6, #3\n   b.hi 9f\n"
         "sub x7, x1, x4\n   cmp x7, x6\n   b.lo 9f\n   ldrb w5, [x0, x4]\n   cbz w5, 9f\n   mov x5, #0\n"
-        "2:  ldrb w7, [x0, x4]\n   add x4, x4, #1\n   orr x5, x7, x5, lsl #8\n   subs w6, w6, #1\n   b.ne 2b\n"
+        ".p2align 4\n2:  ldrb w7, [x0, x4]\n   add x4, x4, #1\n   orr x5, x7, x5, lsl #8\n   subs w6, w6, #1\n   b.ne 2b\n"
         "cmp x5, #0x80\n   b.lo 9f\n"
         "3:  cbz x5, 9f\n   sub x7, x1, x4\n   cmp x5, x7\n   b.hi 9f\n"
         "add x6, x4, x5\n   add x7, x0, x4\n   add x8, x0, x6\n"
-        "4:  cmp x7, x8\n   b.hs 6f\n   ldrb w9, [x7], #1\n   cmp w9, #0x80\n   b.eq 9f\n"
-        "5:  tbz w9, #7, 4b\n   cmp x7, x8\n   b.hs 9f\n   ldrb w9, [x7], #1\n   b 5b\n"
+        ".p2align 4\n4:  cmp x7, x8\n   b.hs 6f\n   ldrb w9, [x7], #1\n   cmp w9, #0x80\n   b.eq 9f\n"
+        ".p2align 4\n5:  tbz w9, #7, 4b\n   cmp x7, x8\n   b.hs 9f\n   ldrb w9, [x7], #1\n   b 5b\n"
         "6:  str x4, [x2]\n   str x6, [x3]\n   mov w0, #0\n" DER_ASM_RET
         "9:  mov w0, #-1\n" DER_ASM_RET
         DER_ASM_END(asn1_der_enter_oid)
@@ -252,7 +252,7 @@ __asm__(
         "mov x4, #4\n   cmp x2, #15\n   b.ne 0f\n   b 2f\n"
         "1:  mov x4, #2\n   cmp x2, #13\n   b.ne 0f\n"
         "2:  sub x5, x2, #1\n   ldrb w6, [x1, x5]\n   cmp w6, #90\n   b.ne 0f\n   mov x6, #0\n"
-        "3:  ldrb w7, [x1, x6]\n   sub w7, w7, #48\n   cmp w7, #9\n   b.hi 0f\n"
+        ".p2align 4\n3:  ldrb w7, [x1, x6]\n   sub w7, w7, #48\n   cmp w7, #9\n   b.hi 0f\n"
         "add x6, x6, #1\n   cmp x6, x5\n   b.lo 3b\n"
         "ldrb w7, [x1]\n   sub w7, w7, #48\n   ldrb w8, [x1, #1]\n   sub w8, w8, #48\n"
         "mov w9, #10\n   madd w7, w7, w9, w8\n   cmp x4, #2\n   b.ne 4f\n"
@@ -281,7 +281,7 @@ __asm__(
         DER_ASM_FUNC(asn1_der_date_general)
         "cbz x0, 0f\n   cbz x2, 0f\n   cmp x1, #15\n   b.ne 0f\n   ldrb w6, [x0, #14]\n   cmp w6, #90\n   b.ne 0f\n"
         "mov x6, #0\n"
-        "3:  ldrb w7, [x0, x6]\n   sub w7, w7, #48\n   cmp w7, #9\n   b.hi 0f\n"
+        ".p2align 4\n3:  ldrb w7, [x0, x6]\n   sub w7, w7, #48\n   cmp w7, #9\n   b.hi 0f\n"
         "add x6, x6, #1\n   cmp x6, #14\n   b.lo 3b\n"
         "mov w9, #10\n   ldrb w7, [x0]\n   sub w7, w7, #48\n   ldrb w8, [x0, #1]\n   sub w8, w8, #48\n   madd w7, w7, w9, w8\n"
         "ldrb w8, [x0, #2]\n   sub w8, w8, #48\n   madd w7, w7, w9, w8\n"
@@ -353,7 +353,7 @@ __asm__(
         "cmp eax, 0x80\n   jae 1f\n   mov [r11], rax\n   mov [r10], rdx\n   xor eax, eax\n" DER_ASM_RET
         "1:  and eax, 0x7f\n   jz 9f\n   cmp eax, 3\n   ja 9f\n   mov rcx, r9\n   sub rcx, rdx\n"
         "cmp rcx, rax\n   jb 9f\n   cmp byte ptr [r8 + rdx], 0\n   je 9f\n   mov ecx, eax\n   xor eax, eax\n"
-        "2:  shl rax, 8\n   or al, byte ptr [r8 + rdx]\n   inc rdx\n   dec ecx\n   jnz 2b\n"
+        ".p2align 4\n2:  shl rax, 8\n   or al, byte ptr [r8 + rdx]\n   inc rdx\n   dec ecx\n   jnz 2b\n"
         "cmp rax, 0x80\n   jb 9f\n   mov [r11], rax\n   mov [r10], rdx\n   xor eax, eax\n" DER_ASM_RET
         "9:  mov eax, -1\n" DER_ASM_RET
         DER_ASM_END(asn1_der_length)
@@ -367,7 +367,7 @@ __asm__(
         "cmp eax, 0x80\n   jb 3f\n   and eax, 0x7f\n   jz 9f\n   cmp eax, 3\n   ja 9f\n"
         "mov r11, r10\n   sub r11, rdx\n   cmp r11, rax\n   jb 9f\n   cmp byte ptr [r9 + rdx], 0\n   je 9f\n"
         "mov r11d, eax\n   xor eax, eax\n"
-        "2:  shl rax, 8\n   or al, byte ptr [r9 + rdx]\n   inc rdx\n   dec r11d\n   jnz 2b\n"
+        ".p2align 4\n2:  shl rax, 8\n   or al, byte ptr [r9 + rdx]\n   inc rdx\n   dec r11d\n   jnz 2b\n"
         "cmp rax, 0x80\n   jb 9f\n"
         "3:  mov r11, r10\n   sub r11, rdx\n   cmp rax, r11\n   ja 9f\n"
         "add rax, rdx\n   mov [rcx], rdx\n   mov [r8], rax\n   xor eax, eax\n" DER_ASM_RET
@@ -382,7 +382,7 @@ __asm__(
         "cmp eax, 0x80\n   jb 3f\n   and eax, 0x7f\n   jz 9f\n   cmp eax, 3\n   ja 9f\n"
         "mov rcx, r9\n   sub rcx, rdx\n   cmp rcx, rax\n   jb 9f\n   cmp byte ptr [r8 + rdx], 0\n   je 9f\n"
         "mov ecx, eax\n   xor eax, eax\n"
-        "2:  shl rax, 8\n   or al, byte ptr [r8 + rdx]\n   inc rdx\n   dec ecx\n   jnz 2b\n"
+        ".p2align 4\n2:  shl rax, 8\n   or al, byte ptr [r8 + rdx]\n   inc rdx\n   dec ecx\n   jnz 2b\n"
         "cmp rax, 0x80\n   jb 9f\n"
         "3:  mov rcx, r9\n   sub rcx, rdx\n   cmp rax, rcx\n   ja 9f\n"
         "add rdx, rax\n   mov [r10], rdx\n   xor eax, eax\n" DER_ASM_RET
@@ -399,7 +399,7 @@ __asm__(
         "cmp eax, 0x80\n   jb 3f\n   and eax, 0x7f\n   jz 9f\n   cmp eax, 3\n   ja 9f\n"
         "push r11\n   mov r11, r10\n   sub r11, rdx\n   cmp r11, rax\n   jb 8f\n"
         "cmp byte ptr [r9 + rdx], 0\n   je 8f\n   mov r11d, eax\n   xor eax, eax\n"
-        "2:  shl rax, 8\n   or al, byte ptr [r9 + rdx]\n   inc rdx\n   dec r11d\n   jnz 2b\n"
+        ".p2align 4\n2:  shl rax, 8\n   or al, byte ptr [r9 + rdx]\n   inc rdx\n   dec r11d\n   jnz 2b\n"
         "pop r11\n   cmp rax, 0x80\n   jb 9f\n"
         "3:  sub r10, rdx\n   cmp rax, r10\n   ja 9f\n   add rdx, rax\n"
         "lea rax, [r9 + r11]\n   mov [r8], rax\n   mov rax, rdx\n   sub rax, r11\n"
@@ -433,8 +433,8 @@ __asm__(
         DER_ASM_FUNC(asn1_der_oid_content)
         DER_LOAD2
         "test r8, r8\n   jz 0f\n   test r9, r9\n   jz 0f\n   add r9, r8\n"
-        "1:  cmp r8, r9\n   jae 3f\n   movzx eax, byte ptr [r8]\n   inc r8\n   cmp eax, 0x80\n   je 0f\n"
-        "2:  test eax, 0x80\n   jz 1b\n   cmp r8, r9\n   jae 0f\n   movzx eax, byte ptr [r8]\n   inc r8\n   jmp 2b\n"
+        ".p2align 4\n1:  cmp r8, r9\n   jae 3f\n   movzx eax, byte ptr [r8]\n   inc r8\n   cmp eax, 0x80\n   je 0f\n"
+        ".p2align 4\n2:  test eax, 0x80\n   jz 1b\n   cmp r8, r9\n   jae 0f\n   movzx eax, byte ptr [r8]\n   inc r8\n   jmp 2b\n"
         "3:  mov eax, 1\n" DER_ASM_RET
         "0:  xor eax, eax\n" DER_ASM_RET
         DER_ASM_END(asn1_der_oid_content)
@@ -448,12 +448,12 @@ __asm__(
         "cmp eax, 0x80\n   jb 3f\n   and eax, 0x7f\n   jz 9f\n   cmp eax, 3\n   ja 9f\n"
         "mov rcx, r9\n   sub rcx, rdx\n   cmp rcx, rax\n   jb 9f\n   cmp byte ptr [r8 + rdx], 0\n   je 9f\n"
         "mov ecx, eax\n   xor eax, eax\n"
-        "2:  shl rax, 8\n   or al, byte ptr [r8 + rdx]\n   inc rdx\n   dec ecx\n   jnz 2b\n"
+        ".p2align 4\n2:  shl rax, 8\n   or al, byte ptr [r8 + rdx]\n   inc rdx\n   dec ecx\n   jnz 2b\n"
         "cmp rax, 0x80\n   jb 9f\n"
         "3:  test rax, rax\n   jz 9f\n   sub r9, rdx\n   cmp rax, r9\n   ja 9f\n"
         "lea r9, [rdx + rax]\n   lea rcx, [r8 + rdx]\n   add r8, r9\n"
-        "4:  cmp rcx, r8\n   jae 6f\n   movzx eax, byte ptr [rcx]\n   inc rcx\n   cmp eax, 0x80\n   je 9f\n"
-        "5:  test eax, 0x80\n   jz 4b\n   cmp rcx, r8\n   jae 9f\n   movzx eax, byte ptr [rcx]\n   inc rcx\n   jmp 5b\n"
+        ".p2align 4\n4:  cmp rcx, r8\n   jae 6f\n   movzx eax, byte ptr [rcx]\n   inc rcx\n   cmp eax, 0x80\n   je 9f\n"
+        ".p2align 4\n5:  test eax, 0x80\n   jz 4b\n   cmp rcx, r8\n   jae 9f\n   movzx eax, byte ptr [rcx]\n   inc rcx\n   jmp 5b\n"
         "6:  mov [r10], rdx\n   mov [r11], r9\n   xor eax, eax\n" DER_ASM_RET
         "9:  mov eax, -1\n" DER_ASM_RET
         DER_ASM_END(asn1_der_enter_oid)
@@ -494,10 +494,10 @@ __asm__(
         "push rbx\n   push r12\n"
         DER_LOAD4
         "test r9, r9\n   jz 0f\n   test r11, r11\n   jz 0f\n   cmp r8d, 0x17\n   je 1f\n   cmp r8d, 0x18\n   jne 0f\n"
-        "mov rcx, 4\n   cmp r10, 15\n   jne 0f\n   jmp 2f\n"
-        "1:  mov rcx, 2\n   cmp r10, 13\n   jne 0f\n"
+        "mov ecx, 4\n   cmp r10, 15\n   jne 0f\n   jmp 2f\n"
+        "1:  mov ecx, 2\n   cmp r10, 13\n   jne 0f\n"
         "2:  dec r10\n   cmp byte ptr [r9 + r10], 90\n   jne 0f\n   xor edx, edx\n"
-        "3:  movzx eax, byte ptr [r9 + rdx]\n   sub eax, 48\n   cmp eax, 9\n   ja 0f\n"
+        ".p2align 4\n3:  movzx eax, byte ptr [r9 + rdx]\n   sub eax, 48\n   cmp eax, 9\n   ja 0f\n"
         "inc rdx\n   cmp rdx, r10\n   jb 3b\n"
         "movzx eax, byte ptr [r9]\n   sub eax, 48\n   imul eax, eax, 10\n   movzx edx, byte ptr [r9 + 1]\n   lea eax, [rax + rdx - 48]\n"
         "cmp rcx, 2\n   jne 4f\n   mov edx, 1900\n   mov ebx, 2000\n   cmp eax, 50\n   cmovb edx, ebx\n   add eax, edx\n   jmp 5f\n"
@@ -528,7 +528,7 @@ __asm__(
         DER_LOAD3
         "test r8, r8\n   jz 0f\n   test r10, r10\n   jz 0f\n   cmp r9, 15\n   jne 0f\n"
         "cmp byte ptr [r8 + 14], 90\n   jne 0f\n   xor edx, edx\n"
-        "3:  movzx eax, byte ptr [r8 + rdx]\n   sub eax, 48\n   cmp eax, 9\n   ja 0f\n"
+        ".p2align 4\n3:  movzx eax, byte ptr [r8 + rdx]\n   sub eax, 48\n   cmp eax, 9\n   ja 0f\n"
         "inc rdx\n   cmp rdx, 14\n   jb 3b\n"
         "mov r9, r8\n   mov r11, r10\n"
         "movzx eax, byte ptr [r9]\n   sub eax, 48\n   imul eax, eax, 10\n   movzx edx, byte ptr [r9 + 1]\n   lea eax, [rax + rdx - 48]\n"
@@ -658,7 +658,7 @@ __asm__(
         DER_ASM_FUNC(asn1_der_oid_content)
         "beqz a0, 0f\n   beqz a1, 0f\n   add a1, a0, a1\n   li t1, 0x80\n"
         "1:  bgeu a0, a1, 3f\n   lbu t0, 0(a0)\n   addi a0, a0, 1\n   beq t0, t1, 0f\n"
-        "2:  andi t2, t0, 0x80\n   beqz t2, 1b\n   bgeu a0, a1, 0f\n   lbu t0, 0(a0)\n   addi a0, a0, 1\n   j 2b\n"
+        ".p2align 4\n2:  andi t2, t0, 0x80\n   beqz t2, 1b\n   bgeu a0, a1, 0f\n   lbu t0, 0(a0)\n   addi a0, a0, 1\n   j 2b\n"
         "3:  li a0, 1\n" DER_ASM_RET
         "0:  li a0, 0\n" DER_ASM_RET
         DER_ASM_END(asn1_der_oid_content)
@@ -675,7 +675,7 @@ __asm__(
         "3:  beqz t2, 9f\n   sub t5, a1, t0\n   bgtu t2, t5, 9f\n"
         "add t4, t0, t2\n   add t5, a0, t0\n   add t6, a0, t4\n"
         "4:  bgeu t5, t6, 6f\n   lbu t1, 0(t5)\n   addi t5, t5, 1\n   beq t1, t3, 9f\n"
-        "5:  andi t2, t1, 0x80\n   beqz t2, 4b\n   bgeu t5, t6, 9f\n   lbu t1, 0(t5)\n   addi t5, t5, 1\n   j 5b\n"
+        ".p2align 4\n5:  andi t2, t1, 0x80\n   beqz t2, 4b\n   bgeu t5, t6, 9f\n   lbu t1, 0(t5)\n   addi t5, t5, 1\n   j 5b\n"
         "6:  sd t0, 0(a2)\n   sd t4, 0(a3)\n   li a0, 0\n" DER_ASM_RET
         "9:  li a0, -1\n" DER_ASM_RET
         DER_ASM_END(asn1_der_enter_oid)

@@ -195,7 +195,7 @@ __asm__(
         DBUS_ASM_FUNC(dbus_wire_utf8_valid)
         "cmp x1, #0\n   b.eq 9f\n   b.lt 8f\n   cbz x0, 8f\n   add x1, x0, x1\n"
         "mov x4, #0x0101010101010101\n   mov x5, #0x8080808080808080\n"
-        "1:  sub x2, x1, x0\n   cmp x2, #8\n   b.lo 2f\n   ldr x3, [x0]\n"
+        ".p2align 4\n1:  sub x2, x1, x0\n   cmp x2, #8\n   b.lo 2f\n   ldr x3, [x0]\n"
         "sub x6, x3, x4\n   orr x6, x6, x3\n   tst x6, x5\n   b.ne 2f\n   add x0, x0, #8\n   b 1b\n"
         "2:  cmp x0, x1\n   b.hs 9f\n   ldrb w2, [x0]\n   cbz w2, 8f\n   cmp w2, #0x80\n   b.hs 3f\n"
         "add x0, x0, #1\n   b 1b\n"
@@ -224,7 +224,7 @@ __asm__(
         "cbz x0, 5f\n   sub x2, x1, #1\n   cmp x2, #254\n   b.hi 5f\n"
         "ldrb w2, [x0]\n   cmp w2, #47\n   b.ne 5f\n   cmp x1, #1\n   b.eq 6f\n"
         "add x1, x0, x1\n   add x0, x0, #1\n   mov w3, #1\n"
-        "1:  cmp x0, x1\n   b.hs 4f\n   ldrb w4, [x0], #1\n"
+        ".p2align 4\n1:  cmp x0, x1\n   b.hs 4f\n   ldrb w4, [x0], #1\n"
         "orr w5, w4, #32\n   sub w5, w5, #97\n   cmp w5, #25\n   b.ls 2f\n"
         "sub w5, w4, #48\n   cmp w5, #9\n   b.ls 2f\n   cmp w4, #95\n   b.eq 2f\n"
         "cmp w4, #47\n   b.ne 5f\n   cbnz w3, 5f\n   mov w3, #1\n   b 1b\n"
@@ -240,13 +240,13 @@ __asm__(
         "cmp w2, #2\n   b.ne 2f\n   ldrb w4, [x0]\n   orr w5, w4, #32\n   sub w5, w5, #97\n"
         "cmp w5, #25\n   b.ls 10f\n   cmp w4, #95\n   b.ne 8f\n"
         "10: mov x3, #1\n"
-        "1:  cmp x3, x1\n   b.hs 9f\n   ldrb w4, [x0, x3]\n   add x3, x3, #1\n"
+        ".p2align 4\n1:  cmp x3, x1\n   b.hs 9f\n   ldrb w4, [x0, x3]\n   add x3, x3, #1\n"
         "orr w5, w4, #32\n   sub w5, w5, #97\n   cmp w5, #25\n   b.ls 1b\n"
         "sub w5, w4, #48\n   cmp w5, #9\n   b.ls 1b\n   cmp w4, #95\n   b.eq 1b\n   b 8f\n"
         "2:  mov x3, #0\n   mov x4, #0\n   mov w6, #0\n   cmp w2, #1\n   b.ne 3f\n"
         "ldrb w5, [x0]\n   cmp w5, #58\n   b.ne 3f\n   mov w6, #1\n   mov x3, #1\n   mov x4, #1\n"
         "3:  mov x7, #0\n"
-        "4:  cmp x3, x1\n   b.eq 5f\n   ldrb w5, [x0, x3]\n   cmp w5, #46\n   b.ne 6f\n"
+        ".p2align 4\n4:  cmp x3, x1\n   b.eq 5f\n   ldrb w5, [x0, x3]\n   cmp w5, #46\n   b.ne 6f\n"
         "5:  cmp x3, x4\n   b.eq 8f\n   add x4, x3, #1\n   cmp x3, x1\n   b.eq 7f\n"
         "add x7, x7, #1\n   add x3, x3, #1\n   b 4b\n"
         "6:  orr w8, w5, #32\n   sub w8, w8, #97\n   cmp w8, #25\n   b.ls 11f\n"
@@ -333,7 +333,7 @@ __asm__(
         DBUS_ASM_FUNC(dbus_wire_pad_zero)
         "cbz x0, 3f\n   cbz x1, 3f\n   ldr x4, [x1]\n   cmp x4, #0\n   b.lt 3f\n"
         "sub x5, x3, #1\n   add x6, x4, x5\n   bic x6, x6, x5\n   cmp x6, x2\n   b.gt 3f\n"
-        "1:  cmp x4, x6\n   b.hs 2f\n   ldrb w7, [x0, x4]\n   cbnz w7, 3f\n   add x4, x4, #1\n   b 1b\n"
+        ".p2align 4\n1:  cmp x4, x6\n   b.hs 2f\n   ldrb w7, [x0, x4]\n   cbnz w7, 3f\n   add x4, x4, #1\n   b 1b\n"
         "2:  str x6, [x1]\n   mov w0, #1\n" DBUS_ASM_RET
         "3:  mov w0, #0\n" DBUS_ASM_RET
         DBUS_ASM_END(dbus_wire_pad_zero)
@@ -349,14 +349,14 @@ __asm__(
         "cbz x0, 99f\n   stp x29, x30, [sp, #-80]!\n   stp x19, x20, [sp, #16]\n"
         "stp x21, x22, [sp, #32]\n   stp x23, x24, [sp, #48]\n   stp x25, x26, [sp, #64]\n"
         "mov x19, x0\n   ldr x1, [x19]\n   cbz x1, 98f\n   ldr x2, [x19, #24]\n   cbz x2, 98f\n"
-        "ldr x3, [x19, #8]\n   ldr x4, [x19, #16]\n   cmp x3, #0\n   b.lt 98f\n   cmp x3, x4\n   b.gt 98f\n"
+        "ldp x3, x4, [x19, #8]\n   cmp x3, #0\n   b.lt 98f\n   cmp x3, x4\n   b.gt 98f\n"
         "ldr x5, [x19, #40]\n   ldr x6, [x19, #32]\n   cmp x5, #0\n   b.lt 98f\n   cmp x5, x6\n   b.ge 98f\n"
         "ldr w7, [x19, #56]\n   cmp w7, #64\n   b.gt 98f\n"
         "ldrb w20, [x2, x5]\n   add x5, x5, #1\n   str x5, [x19, #40]\n"
         "mov w0, w20\n   bl " DBUS_ASM_SYM(dbus_wire_fixed_size) "\n   cbz x0, 10f\n"
         "mov x21, x0\n   ldr x0, [x19]\n   add x1, x19, #8\n   ldr x2, [x19, #16]\n   mov x3, x21\n"
         "bl " DBUS_ASM_SYM(dbus_wire_pad_zero) "\n   cbz w0, 98f\n"
-        "ldr x3, [x19, #8]\n   ldr x4, [x19, #16]\n   sub x4, x4, x3\n   cmp x4, x21\n   b.lt 98f\n"
+        "ldp x3, x4, [x19, #8]\n   sub x4, x4, x3\n   cmp x4, x21\n   b.lt 98f\n"
         "cmp w20, #98\n   b.eq 2f\n   cmp w20, #104\n   b.ne 3f\n"
         "ldr x0, [x19]\n   add x0, x0, x3\n   ldr w1, [x19, #60]\n   bl " DBUS_ASM_SYM(dbus_wire_get32) "\n"
         "ldr x4, [x19, #48]\n   cmp x0, x4\n   b.hs 98f\n   b 3f\n"
@@ -367,7 +367,7 @@ __asm__(
         "10: cmp w20, #115\n   b.eq 11f\n   cmp w20, #111\n   b.ne 20f\n"
         "11: ldr x0, [x19]\n   add x1, x19, #8\n   ldr x2, [x19, #16]\n   mov x3, #4\n"
         "bl " DBUS_ASM_SYM(dbus_wire_pad_zero) "\n   cbz w0, 98f\n"
-        "ldr x3, [x19, #8]\n   ldr x4, [x19, #16]\n   sub x4, x4, x3\n   cmp x4, #4\n   b.lt 98f\n"
+        "ldp x3, x4, [x19, #8]\n   sub x4, x4, x3\n   cmp x4, #4\n   b.lt 98f\n"
         "ldr x0, [x19]\n   add x0, x0, x3\n   ldr w1, [x19, #60]\n   bl " DBUS_ASM_SYM(dbus_wire_get32) "\n"
         "mov x21, x0\n   ldr x3, [x19, #8]\n   add x3, x3, #4\n   str x3, [x19, #8]\n"
         "ldr x4, [x19, #16]\n   sub x4, x4, x3\n   cmp x4, x21\n   b.le 98f\n"
@@ -376,7 +376,7 @@ __asm__(
         "cmp w20, #111\n   b.ne 12f\n   mov x0, x22\n   mov x1, x21\n   bl " DBUS_ASM_SYM(dbus_wire_valid_path) "\n   cbz w0, 98f\n"
         "12: ldr x3, [x19, #8]\n   add x3, x3, x21\n   add x3, x3, #1\n   str x3, [x19, #8]\n   b 97f\n"
         /* g */
-        "20: cmp w20, #103\n   b.ne 30f\n   ldr x3, [x19, #8]\n   ldr x4, [x19, #16]\n   sub x4, x4, x3\n   cmp x4, #1\n   b.lt 98f\n"
+        "20: cmp w20, #103\n   b.ne 30f\n   ldp x3, x4, [x19, #8]\n   sub x4, x4, x3\n   cmp x4, #1\n   b.lt 98f\n"
         "ldr x0, [x19]\n   ldrb w21, [x0, x3]\n   add x3, x3, #1\n   str x3, [x19, #8]\n"
         "ldr x4, [x19, #16]\n   sub x4, x4, x3\n   cmp x4, x21\n   b.le 98f\n"
         "add x22, x0, x3\n   ldrb w5, [x22, x21]\n   cbnz w5, 98f\n"
@@ -385,15 +385,15 @@ __asm__(
         /* v */
         "30: cmp w20, #118\n   b.ne 40f\n   ldr x21, [x19, #8]\n   add x21, x21, #1\n"
         "ldr x0, [x19]\n   add x1, x19, #8\n   ldr x2, [x19, #16]\n   bl " DBUS_ASM_SYM(dbus_wire_variant_sig) "\n"
-        "cmp x0, #0\n   b.lt 98f\n   ldr x22, [x19, #24]\n   ldr x23, [x19, #32]\n   ldr x24, [x19, #40]\n   ldr w25, [x19, #56]\n"
-        "ldr x1, [x19]\n   add x1, x1, x21\n   str x1, [x19, #24]\n   str x0, [x19, #32]\n   str xzr, [x19, #40]\n"
+        "cmp x0, #0\n   b.lt 98f\n   ldp x22, x23, [x19, #24]\n   ldr x24, [x19, #40]\n   ldr w25, [x19, #56]\n"
+        "ldr x1, [x19]\n   add x1, x1, x21\n   stp x1, x0, [x19, #24]\n   str xzr, [x19, #40]\n"
         "add w2, w25, #1\n   str w2, [x19, #56]\n   mov x0, x19\n   bl " DBUS_ASM_SYM(dbus_wire_value) "\n"
-        "str x22, [x19, #24]\n   str x23, [x19, #32]\n   str x24, [x19, #40]\n   str w25, [x19, #56]\n   b 96f\n"
+        "stp x22, x23, [x19, #24]\n   str x24, [x19, #40]\n   str w25, [x19, #56]\n   b 96f\n"
         /* a */
         "40: cmp w20, #97\n   b.ne 60f\n   ldr x21, [x19, #40]\n   ldr x4, [x19, #32]\n   cmp x21, x4\n   b.ge 98f\n"
         "ldr x0, [x19]\n   add x1, x19, #8\n   ldr x2, [x19, #16]\n   mov x3, #4\n"
         "bl " DBUS_ASM_SYM(dbus_wire_pad_zero) "\n   cbz w0, 98f\n"
-        "ldr x3, [x19, #8]\n   ldr x4, [x19, #16]\n   sub x4, x4, x3\n   cmp x4, #4\n   b.lt 98f\n"
+        "ldp x3, x4, [x19, #8]\n   sub x4, x4, x3\n   cmp x4, #4\n   b.lt 98f\n"
         "ldr x0, [x19]\n   add x0, x0, x3\n   ldr w1, [x19, #60]\n   bl " DBUS_ASM_SYM(dbus_wire_get32) "\n"
         "mov x22, x0\n   ldr x3, [x19, #8]\n   add x3, x3, #4\n   str x3, [x19, #8]\n   mov x23, x3\n"
         "ldr x2, [x19, #24]\n   ldrb w24, [x2, x21]\n"
@@ -404,12 +404,12 @@ __asm__(
         "43: mov x0, #4\n"
         "42: mov x3, x0\n   ldr x0, [x19]\n   add x1, x19, #8\n   ldr x2, [x19, #16]\n"
         "bl " DBUS_ASM_SYM(dbus_wire_pad_zero) "\n   cbz w0, 98f\n"
-        "mov x1, #0x04000000\n   cmp x22, x1\n   b.hi 98f\n   ldr x3, [x19, #8]\n   ldr x4, [x19, #16]\n"
+        "mov x1, #0x04000000\n   cmp x22, x1\n   b.hi 98f\n   ldp x3, x4, [x19, #8]\n"
         "sub x4, x4, x3\n   cmp x22, x4\n   b.hi 98f\n   add x25, x3, x22\n"
-        "sub sp, sp, #48\n   sub x5, x21, #1\n   str x5, [sp]\n   ldr x0, [x19, #24]\n   ldr x1, [x19, #32]\n"
+        "sub sp, sp, #48\n   sub x5, x21, #1\n   str x5, [sp]\n   ldp x0, x1, [x19, #24]\n"
         "mov x2, sp\n   mov w3, #0\n   mov w4, #0\n   mov w5, #0\n   bl " DBUS_ASM_SYM(dbus_wire_sig_one) "\n"
         "cbz w0, 49f\n   ldr x4, [x19, #16]\n   ldr w5, [x19, #56]\n   str x4, [sp, #8]\n   str w5, [sp, #16]\n"
-        "str xzr, [sp, #24]\n   str xzr, [sp, #32]\n   str x25, [x19, #16]\n"
+        "stp xzr, xzr, [sp, #24]\n   str x25, [x19, #16]\n"
         "44: ldr x3, [x19, #8]\n   cmp x3, x25\n   b.ge 47f\n   str x3, [sp, #24]\n"
         "ldr x6, [sp, #32]\n   add x6, x6, #1\n   str x6, [sp, #32]\n   cmp w24, #123\n   b.ne 45f\n"
         "ldr x0, [x19]\n   add x1, x19, #8\n   mov x2, x25\n   mov x3, #8\n"
@@ -448,12 +448,12 @@ __asm__(
         "cmp x1, #0\n   b.lt 3f\n   cmp x3, #0\n   b.lt 3f\n   cbz x2, 3f\n"
         "cbnz x3, 10f\n   cmp x1, #0\n   cset w0, eq\n" DBUS_ASM_RET
         "10: cbz x0, 3f\n   stp x29, x30, [sp, #-80]!\n"
-        "str x0, [sp, #16]\n   str xzr, [sp, #24]\n   str x1, [sp, #32]\n   str x2, [sp, #40]\n"
-        "str x3, [sp, #48]\n   str xzr, [sp, #56]\n   str x4, [sp, #64]\n   str wzr, [sp, #72]\n   str w5, [sp, #76]\n"
+        "stp x0, xzr, [sp, #16]\n   stp x1, x2, [sp, #32]\n"
+        "stp x3, xzr, [sp, #48]\n   str x4, [sp, #64]\n   stp wzr, w5, [sp, #72]\n"
         "1:  ldr x6, [sp, #56]\n   ldr x7, [sp, #48]\n   cmp x6, x7\n   b.ge 2f\n"
         "add x0, sp, #16\n   bl " DBUS_ASM_SYM(dbus_wire_value) "\n   cbnz w0, 1b\n"
         "ldp x29, x30, [sp], #80\n" DBUS_ASM_RET
-        "2:  ldr x6, [sp, #24]\n   ldr x7, [sp, #32]\n   cmp x6, x7\n   cset w0, eq\n"
+        "2:  ldp x6, x7, [sp, #24]\n   cmp x6, x7\n   cset w0, eq\n"
         "ldp x29, x30, [sp], #80\n" DBUS_ASM_RET
         "3:  mov w0, #0\n" DBUS_ASM_RET
         DBUS_ASM_END(dbus_wire_body_valid)
@@ -463,13 +463,13 @@ __asm__(
         "cbz x0, 5f\n   cbz x3, 5f\n   cmp x1, #16\n   b.lt 5f\n   cmp x1, x2\n   b.gt 5f\n"
         "ldrb w4, [x0]\n   mov w5, #0\n   cmp w4, #108\n   b.eq 1f\n   cmp w4, #66\n   b.ne 5f\n   mov w5, #1\n"
         "1:  ldrb w6, [x0, #3]\n   cmp w6, #1\n   b.ne 5f\n   ldrb w7, [x0, #1]\n   sub w8, w7, #1\n   cmp w8, #3\n   b.hi 5f\n"
-        "ldrb w8, [x0, #2]\n   ldr w9, [x0, #4]\n   ldr w10, [x0, #8]\n   ldr w11, [x0, #12]\n"
+        "ldrb w8, [x0, #2]\n   ldp w9, w10, [x0, #4]\n   ldr w11, [x0, #12]\n"
         "cbz w5, 2f\n   rev w9, w9\n   rev w10, w10\n   rev w11, w11\n"
         "2:  cbz w10, 5f\n   sub x12, x1, #16\n   cmp x11, x12\n   b.hi 5f\n   cmp x9, x1\n   b.hi 5f\n"
         "add x12, x11, #16\n   add x13, x12, #7\n   bic x13, x13, #7\n   add x14, x13, x9\n   cmp x14, x1\n   b.ne 5f\n"
         "mov x14, x12\n"
-        "3:  cmp x14, x13\n   b.hs 4f\n   ldrb w15, [x0, x14]\n   cbnz w15, 5f\n   add x14, x14, #1\n   b 3b\n"
-        "4:  str w10, [x3]\n   str w9, [x3, #4]\n   str w11, [x3, #8]\n   strb w7, [x3, #12]\n"
+        ".p2align 4\n3:  cmp x14, x13\n   b.hs 4f\n   ldrb w15, [x0, x14]\n   cbnz w15, 5f\n   add x14, x14, #1\n   b 3b\n"
+        "4:  stp w10, w9, [x3]\n   str w11, [x3, #8]\n   strb w7, [x3, #12]\n"
         "strb w8, [x3, #13]\n   strb w5, [x3, #14]\n   strb wzr, [x3, #15]\n   stp x12, x13, [x3, #16]\n"
         "mov w0, #1\n" DBUS_ASM_RET
         "5:  mov w0, #0\n" DBUS_ASM_RET
@@ -477,9 +477,9 @@ __asm__(
 
         /* dbus_wire_o_pad(x0=w, x1=align) */
         DBUS_ASM_FUNC(dbus_wire_o_pad)
-        "cbz x0, 3f\n   ldr w2, [x0, #24]\n   cbnz w2, 3f\n   ldr x2, [x0, #8]\n   ldr x3, [x0, #16]\n"
+        "cbz x0, 3f\n   ldr w2, [x0, #24]\n   cbnz w2, 3f\n   ldp x2, x3, [x0, #8]\n"
         "sub x4, x1, #1\n   add x5, x2, x4\n   bic x5, x5, x4\n   cmp x5, x3\n   b.gt 2f\n   ldr x6, [x0]\n"
-        "1:  cmp x2, x5\n   b.hs 4f\n   strb wzr, [x6, x2]\n   add x2, x2, #1\n   b 1b\n"
+        ".p2align 4\n1:  cmp x2, x5\n   b.hs 4f\n   strb wzr, [x6, x2]\n   add x2, x2, #1\n   b 1b\n"
         "4:  str x5, [x0, #8]\n" DBUS_ASM_RET
         "2:  mov w2, #1\n   str w2, [x0, #24]\n"
         "3:  " DBUS_ASM_RET
@@ -487,10 +487,10 @@ __asm__(
 
         /* dbus_wire_o_u32(x0=w, w1=v) */
         DBUS_ASM_FUNC(dbus_wire_o_u32)
-        "cbz x0, 3f\n   ldr w2, [x0, #24]\n   cbnz w2, 3f\n   ldr x2, [x0, #8]\n   ldr x3, [x0, #16]\n"
+        "cbz x0, 3f\n   ldr w2, [x0, #24]\n   cbnz w2, 3f\n   ldp x2, x3, [x0, #8]\n"
         "add x4, x2, #3\n   bic x4, x4, #3\n   cmp x4, x3\n   b.gt 2f\n   sub x5, x3, x4\n   cmp x5, #4\n   b.lt 2f\n"
         "ldr x6, [x0]\n"
-        "1:  cmp x2, x4\n   b.hs 4f\n   strb wzr, [x6, x2]\n   add x2, x2, #1\n   b 1b\n"
+        ".p2align 4\n1:  cmp x2, x4\n   b.hs 4f\n   strb wzr, [x6, x2]\n   add x2, x2, #1\n   b 1b\n"
         "4:  str w1, [x6, x4]\n   add x4, x4, #4\n   str x4, [x0, #8]\n" DBUS_ASM_RET
         "2:  mov w2, #1\n   str w2, [x0, #24]\n"
         "3:  " DBUS_ASM_RET
@@ -499,14 +499,14 @@ __asm__(
         /* dbus_wire_o_string(x0=w, x1=s) */
         DBUS_ASM_FUNC(dbus_wire_o_string)
         "cbz x0, 5f\n   ldr w2, [x0, #24]\n   cbnz w2, 5f\n   cbz x1, 4f\n   mov x2, #0\n"
-        "1:  ldrb w3, [x1, x2]\n   cbz w3, 2f\n   add x2, x2, #1\n   b 1b\n"
-        "2:  ldr x3, [x0, #8]\n   ldr x4, [x0, #16]\n   add x5, x3, #3\n   bic x5, x5, #3\n"
+        ".p2align 4\n1:  ldrb w3, [x1, x2]\n   cbz w3, 2f\n   add x2, x2, #1\n   b 1b\n"
+        "2:  ldp x3, x4, [x0, #8]\n   add x5, x3, #3\n   bic x5, x5, #3\n"
         "cmp x5, x4\n   b.gt 4f\n   sub x6, x4, x5\n   add x7, x2, #5\n   cmp x6, x7\n   b.lt 4f\n"
         "ldr x8, [x0]\n"
-        "3:  cmp x3, x5\n   b.hs 6f\n   strb wzr, [x8, x3]\n   add x3, x3, #1\n   b 3b\n"
+        ".p2align 4\n3:  cmp x3, x5\n   b.hs 6f\n   strb wzr, [x8, x3]\n   add x3, x3, #1\n   b 3b\n"
         "6:  str w2, [x8, x5]\n   add x5, x5, #4\n   add x9, x8, x5\n   add x6, x2, #1\n   mov x7, #0\n"
-        "8:  sub x11, x6, x7\n   cmp x11, #8\n   b.lo 7f\n   ldr x10, [x1, x7]\n   str x10, [x9, x7]\n   add x7, x7, #8\n   b 8b\n"
-        "7:  cmp x7, x6\n   b.hs 9f\n   ldrb w10, [x1, x7]\n   strb w10, [x9, x7]\n   add x7, x7, #1\n   b 7b\n"
+        ".p2align 4\n8:  sub x11, x6, x7\n   cmp x11, #8\n   b.lo 7f\n   ldr x10, [x1, x7]\n   str x10, [x9, x7]\n   add x7, x7, #8\n   b 8b\n"
+        ".p2align 4\n7:  cmp x7, x6\n   b.hs 9f\n   ldrb w10, [x1, x7]\n   strb w10, [x9, x7]\n   add x7, x7, #1\n   b 7b\n"
         "9:  add x5, x5, x6\n   str x5, [x0, #8]\n" DBUS_ASM_RET
         "4:  mov w2, #1\n   str w2, [x0, #24]\n"
         "5:  " DBUS_ASM_RET
@@ -550,7 +550,7 @@ __asm__(
         DW_LOAD2
         "test r9, r9\n   jz 9f\n   js 8f\n   test r8, r8\n   jz 8f\n   add r9, r8\n"
         "mov r10, 0x0101010101010101\n   mov r11, 0x8080808080808080\n"
-        "1:  mov rax, r9\n   sub rax, r8\n   cmp rax, 8\n   jb 2f\n   mov rcx, [r8]\n"
+        ".p2align 4\n1:  mov rax, r9\n   sub rax, r8\n   cmp rax, 8\n   jb 2f\n   mov rcx, [r8]\n"
         "mov rdx, rcx\n   sub rdx, r10\n   or rdx, rcx\n   test rdx, r11\n   jnz 2f\n   add r8, 8\n   jmp 1b\n"
         "2:  cmp r8, r9\n   jae 9f\n   movzx eax, byte ptr [r8]\n   test eax, eax\n   jz 8f\n   cmp eax, 0x80\n   jae 3f\n"
         "inc r8\n   jmp 1b\n"
@@ -578,8 +578,8 @@ __asm__(
         DBUS_ASM_FUNC(dbus_wire_valid_path)
         DW_LOAD2
         "test r8, r8\n   jz 5f\n   lea rax, [r9 - 1]\n   cmp rax, 254\n   ja 5f\n"
-        "cmp byte ptr [r8], 47\n   jne 5f\n   cmp r9, 1\n   je 6f\n   mov rcx, 1\n   mov rdx, 1\n"
-        "1:  cmp rcx, r9\n   je 2f\n   movzx eax, byte ptr [r8 + rcx]\n   cmp eax, 47\n   jne 3f\n"
+        "cmp byte ptr [r8], 47\n   jne 5f\n   cmp r9, 1\n   je 6f\n   mov ecx, 1\n   mov edx, 1\n"
+        ".p2align 4\n1:  cmp rcx, r9\n   je 2f\n   movzx eax, byte ptr [r8 + rcx]\n   cmp eax, 47\n   jne 3f\n"
         "2:  cmp rcx, rdx\n   je 5f\n   lea rdx, [rcx + 1]\n   cmp rcx, r9\n   je 4f\n   inc rcx\n   jmp 1b\n"
         "3:  mov r10d, eax\n   or r10d, 32\n   sub r10d, 97\n   cmp r10d, 25\n   jbe 7f\n"
         "lea r10d, [rax - 48]\n   cmp r10d, 9\n   jbe 7f\n   cmp eax, 95\n   jne 5f\n"
@@ -595,14 +595,14 @@ __asm__(
         "test r8, r8\n   jz 8f\n   lea rax, [r9 - 1]\n   cmp rax, 254\n   ja 8f\n"
         "cmp r10d, 2\n   jne 2f\n   movzx eax, byte ptr [r8]\n   mov ecx, eax\n   or ecx, 32\n   sub ecx, 97\n"
         "cmp ecx, 25\n   jbe 10f\n   cmp eax, 95\n   jne 8f\n"
-        "10: mov rcx, 1\n"
-        "1:  cmp rcx, r9\n   jae 9f\n   movzx eax, byte ptr [r8 + rcx]\n   inc rcx\n"
+        "10: mov ecx, 1\n"
+        ".p2align 4\n1:  cmp rcx, r9\n   jae 9f\n   movzx eax, byte ptr [r8 + rcx]\n   inc rcx\n"
         "mov edx, eax\n   or edx, 32\n   sub edx, 97\n   cmp edx, 25\n   jbe 1b\n"
         "lea edx, [rax - 48]\n   cmp edx, 9\n   jbe 1b\n   cmp eax, 95\n   je 1b\n   jmp 8f\n"
-        "2:  push rbx\n   xor rcx, rcx\n   xor rdx, rdx\n   xor r11d, r11d\n   cmp r10d, 1\n   jne 3f\n"
-        "cmp byte ptr [r8], 58\n   jne 3f\n   mov r11d, 1\n   mov rcx, 1\n   mov rdx, 1\n"
+        "2:  push rbx\n   xor ecx, ecx\n   xor edx, edx\n   xor r11d, r11d\n   cmp r10d, 1\n   jne 3f\n"
+        "cmp byte ptr [r8], 58\n   jne 3f\n   mov r11d, 1\n   mov ecx, 1\n   mov edx, 1\n"
         "3:  xor ebx, ebx\n"
-        "4:  cmp rcx, r9\n   je 5f\n   movzx eax, byte ptr [r8 + rcx]\n   cmp eax, 46\n   jne 6f\n"
+        ".p2align 4\n4:  cmp rcx, r9\n   je 5f\n   movzx eax, byte ptr [r8 + rcx]\n   cmp eax, 46\n   jne 6f\n"
         "5:  cmp rcx, rdx\n   je 13f\n   lea rdx, [rcx + 1]\n   cmp rcx, r9\n   je 7f\n"
         "inc ebx\n   inc rcx\n   jmp 4b\n"
         "6:  push r11\n   mov r11d, eax\n   or r11d, 32\n   sub r11d, 97\n   cmp r11d, 25\n   pop r11\n   jbe 11f\n"
@@ -735,7 +735,7 @@ __asm__(
         DW_LOAD4
         "test r8, r8\n   jz 3f\n   test r9, r9\n   jz 3f\n   mov rax, [r9]\n   test rax, rax\n   js 3f\n"
         "lea rcx, [r11 - 1]\n   lea rdx, [rax + rcx]\n   not rcx\n   and rdx, rcx\n   cmp rdx, r10\n   jg 3f\n"
-        "1:  cmp rax, rdx\n   jae 2f\n   cmp byte ptr [r8 + rax], 0\n   jne 3f\n   inc rax\n   jmp 1b\n"
+        ".p2align 4\n1:  cmp rax, rdx\n   jae 2f\n   cmp byte ptr [r8 + rax], 0\n   jne 3f\n   inc rax\n   jmp 1b\n"
         "2:  mov [r9], rdx\n   mov eax, 1\n" DBUS_ASM_RET
         "3:  xor eax, eax\n" DBUS_ASM_RET
         DBUS_ASM_END(dbus_wire_pad_zero)
@@ -880,7 +880,7 @@ __asm__(
         "2:  test r13d, r13d\n   jz 6f\n   lea rax, [r9 - 16]\n   cmp rbx, rax\n   ja 6f\n   cmp r12, r9\n   ja 6f\n"
         "lea rax, [rbx + 16]\n   lea r10, [rax + 7]\n   and r10, -8\n   lea rdx, [r10 + r12]\n   cmp rdx, r9\n   jne 6f\n"
         "mov rdx, rax\n"
-        "3:  cmp rdx, r10\n   jae 4f\n   cmp byte ptr [r8 + rdx], 0\n   jne 6f\n   inc rdx\n   jmp 3b\n"
+        ".p2align 4\n3:  cmp rdx, r10\n   jae 4f\n   cmp byte ptr [r8 + rdx], 0\n   jne 6f\n   inc rdx\n   jmp 3b\n"
         "4:  mov [r11], r13d\n   mov [r11 + 4], r12d\n   mov [r11 + 8], ebx\n"
         "movzx edx, byte ptr [r8 + 1]\n   mov [r11 + 12], dl\n   movzx edx, byte ptr [r8 + 2]\n   mov [r11 + 13], dl\n"
         "mov [r11 + 14], cl\n   mov byte ptr [r11 + 15], 0\n   mov [r11 + 16], rax\n   mov [r11 + 24], r10\n"
@@ -894,7 +894,7 @@ __asm__(
         DW_LOAD2
         "test r8, r8\n   jz 3f\n   cmp dword ptr [r8 + 24], 0\n   jne 3f\n   mov rax, [r8 + 8]\n   mov rcx, [r8 + 16]\n"
         "lea r10, [r9 - 1]\n   lea rdx, [rax + r10]\n   not r10\n   and rdx, r10\n   cmp rdx, rcx\n   jg 2f\n   mov r11, [r8]\n"
-        "1:  cmp rax, rdx\n   jae 4f\n   mov byte ptr [r11 + rax], 0\n   inc rax\n   jmp 1b\n"
+        ".p2align 4\n1:  cmp rax, rdx\n   jae 4f\n   mov byte ptr [r11 + rax], 0\n   inc rax\n   jmp 1b\n"
         "4:  mov [r8 + 8], rdx\n" DBUS_ASM_RET
         "2:  mov dword ptr [r8 + 24], 1\n"
         "3:  " DBUS_ASM_RET
@@ -906,7 +906,7 @@ __asm__(
         "test r8, r8\n   jz 3f\n   cmp dword ptr [r8 + 24], 0\n   jne 3f\n   mov rax, [r8 + 8]\n   mov rcx, [r8 + 16]\n"
         "lea rdx, [rax + 3]\n   and rdx, -4\n   cmp rdx, rcx\n   jg 2f\n   sub rcx, rdx\n   cmp rcx, 4\n   jl 2f\n"
         "mov r10, [r8]\n"
-        "1:  cmp rax, rdx\n   jae 4f\n   mov byte ptr [r10 + rax], 0\n   inc rax\n   jmp 1b\n"
+        ".p2align 4\n1:  cmp rax, rdx\n   jae 4f\n   mov byte ptr [r10 + rax], 0\n   inc rax\n   jmp 1b\n"
         "4:  mov [r10 + rdx], r9d\n   add rdx, 4\n   mov [r8 + 8], rdx\n" DBUS_ASM_RET
         "2:  mov dword ptr [r8 + 24], 1\n"
         "3:  " DBUS_ASM_RET
@@ -915,14 +915,14 @@ __asm__(
         /* dbus_wire_o_string(w, s) */
         DBUS_ASM_FUNC(dbus_wire_o_string)
         DW_LOAD2
-        "test r8, r8\n   jz 5f\n   cmp dword ptr [r8 + 24], 0\n   jne 5f\n   test r9, r9\n   jz 4f\n   xor rcx, rcx\n"
-        "1:  cmp byte ptr [r9 + rcx], 0\n   je 2f\n   inc rcx\n   jmp 1b\n"
+        "test r8, r8\n   jz 5f\n   cmp dword ptr [r8 + 24], 0\n   jne 5f\n   test r9, r9\n   jz 4f\n   xor ecx, ecx\n"
+        ".p2align 4\n1:  cmp byte ptr [r9 + rcx], 0\n   je 2f\n   inc rcx\n   jmp 1b\n"
         "2:  mov rax, [r8 + 8]\n   mov rdx, [r8 + 16]\n   lea r10, [rax + 3]\n   and r10, -4\n"
         "cmp r10, rdx\n   jg 4f\n   sub rdx, r10\n   lea r11, [rcx + 5]\n   cmp rdx, r11\n   jl 4f\n"
         "mov r11, [r8]\n"
-        "3:  cmp rax, r10\n   jae 6f\n   mov byte ptr [r11 + rax], 0\n   inc rax\n   jmp 3b\n"
+        ".p2align 4\n3:  cmp rax, r10\n   jae 6f\n   mov byte ptr [r11 + rax], 0\n   inc rax\n   jmp 3b\n"
         "6:  mov [r11 + r10], ecx\n   add r10, 4\n   lea rdx, [r11 + r10]\n   inc rcx\n   xor eax, eax\n"
-        "7:  mov r11b, [r9 + rax]\n   mov [rdx + rax], r11b\n   inc rax\n   cmp rax, rcx\n   jb 7b\n"
+        ".p2align 4\n7:  mov r11b, [r9 + rax]\n   mov [rdx + rax], r11b\n   inc rax\n   cmp rax, rcx\n   jb 7b\n"
         "add r10, rcx\n   mov [r8 + 8], r10\n" DBUS_ASM_RET
         "4:  mov dword ptr [r8 + 24], 1\n"
         "5:  " DBUS_ASM_RET
@@ -940,7 +940,7 @@ __asm__(
         DBUS_ASM_FUNC(dbus_wire_utf8_valid)
         "beqz a1, 9f\n   bltz a1, 8f\n   beqz a0, 8f\n   add a1, a0, a1\n"
         "li t4, 0x0101010101010101\n   li t5, 0x8080808080808080\n   li a4, 0x80\n   li a5, 0xc0\n"
-        "1:  sub t0, a1, a0\n   li t1, 8\n   bltu t0, t1, 2f\n   andi t1, a0, 7\n   bnez t1, 2f\n"
+        ".p2align 4\n1:  sub t0, a1, a0\n   li t1, 8\n   bltu t0, t1, 2f\n   andi t1, a0, 7\n   bnez t1, 2f\n"
         "ld t2, 0(a0)\n   sub t3, t2, t4\n   or t3, t3, t2\n   and t3, t3, t5\n   bnez t3, 2f\n   addi a0, a0, 8\n   j 1b\n"
         "2:  bgeu a0, a1, 9f\n   lbu a2, 0(a0)\n   beqz a2, 8f\n   bgeu a2, a4, 3f\n   addi a0, a0, 1\n   j 1b\n"
         "3:  li t0, 0xc2\n   bltu a2, t0, 8f\n   li t0, 0xe0\n   bgeu a2, t0, 4f\n"
@@ -966,7 +966,7 @@ __asm__(
         "beqz a0, 5f\n   addi t0, a1, -1\n   li t1, 254\n   bgtu t0, t1, 5f\n"
         "lbu t0, 0(a0)\n   li t1, 47\n   bne t0, t1, 5f\n   li t2, 1\n   beq a1, t2, 6f\n"
         "li a2, 1\n   li a3, 1\n   li t3, 25\n   li t4, 9\n   li t5, 95\n"
-        "1:  beq a2, a1, 2f\n   add t6, a0, a2\n   lbu t0, 0(t6)\n   bne t0, t1, 3f\n"
+        ".p2align 4\n1:  beq a2, a1, 2f\n   add t6, a0, a2\n   lbu t0, 0(t6)\n   bne t0, t1, 3f\n"
         "2:  beq a2, a3, 5f\n   addi a3, a2, 1\n   beq a2, a1, 4f\n   addi a2, a2, 1\n   j 1b\n"
         "3:  ori t2, t0, 32\n   addi t2, t2, -97\n   bleu t2, t3, 7f\n"
         "addi t2, t0, -48\n   bleu t2, t4, 7f\n   bne t0, t5, 5f\n"
@@ -982,13 +982,13 @@ __asm__(
         "li t3, 25\n   li t4, 9\n   li t5, 95\n   li t0, 2\n   bne a2, t0, 2f\n"
         "lbu t0, 0(a0)\n   ori t1, t0, 32\n   addi t1, t1, -97\n   bleu t1, t3, 10f\n   bne t0, t5, 8f\n"
         "10: li a3, 1\n"
-        "1:  bgeu a3, a1, 9f\n   add t6, a0, a3\n   lbu t0, 0(t6)\n   addi a3, a3, 1\n"
+        ".p2align 4\n1:  bgeu a3, a1, 9f\n   add t6, a0, a3\n   lbu t0, 0(t6)\n   addi a3, a3, 1\n"
         "ori t1, t0, 32\n   addi t1, t1, -97\n   bleu t1, t3, 1b\n"
         "addi t1, t0, -48\n   bleu t1, t4, 1b\n   beq t0, t5, 1b\n   j 8f\n"
         "2:  li a3, 0\n   li a4, 0\n   li a5, 0\n   li t0, 1\n   bne a2, t0, 3f\n"
         "lbu t0, 0(a0)\n   li t1, 58\n   bne t0, t1, 3f\n   li a5, 1\n   li a3, 1\n   li a4, 1\n"
         "3:  li a6, 0\n"
-        "4:  beq a3, a1, 5f\n   add t6, a0, a3\n   lbu t0, 0(t6)\n   li t1, 46\n   bne t0, t1, 6f\n"
+        ".p2align 4\n4:  beq a3, a1, 5f\n   add t6, a0, a3\n   lbu t0, 0(t6)\n   li t1, 46\n   bne t0, t1, 6f\n"
         "5:  beq a3, a4, 8f\n   addi a4, a3, 1\n   beq a3, a1, 7f\n   addi a6, a6, 1\n   addi a3, a3, 1\n   j 4b\n"
         "6:  ori t1, t0, 32\n   addi t1, t1, -97\n   bleu t1, t3, 11f\n   beq t0, t5, 11f\n"
         "li t1, 1\n   bne a2, t1, 12f\n   li t1, 45\n   beq t0, t1, 11f\n"
@@ -1075,7 +1075,7 @@ __asm__(
         DBUS_ASM_FUNC(dbus_wire_pad_zero)
         "beqz a0, 3f\n   beqz a1, 3f\n   ld t0, 0(a1)\n   bltz t0, 3f\n   addi t1, a3, -1\n"
         "add t2, t0, t1\n   not t1, t1\n   and t2, t2, t1\n   bgt t2, a2, 3f\n"
-        "1:  bgeu t0, t2, 2f\n   add t3, a0, t0\n   lbu t4, 0(t3)\n   bnez t4, 3f\n   addi t0, t0, 1\n   j 1b\n"
+        ".p2align 4\n1:  bgeu t0, t2, 2f\n   add t3, a0, t0\n   lbu t4, 0(t3)\n   bnez t4, 3f\n   addi t0, t0, 1\n   j 1b\n"
         "2:  sd t2, 0(a1)\n   li a0, 1\n" DBUS_ASM_RET
         "3:  li a0, 0\n" DBUS_ASM_RET
         DBUS_ASM_END(dbus_wire_pad_zero)
@@ -1203,7 +1203,7 @@ __asm__(
         "lbu t2, 12(a0)\n   lbu t3, 13(a0)\n   lbu t4, 14(a0)\n   lbu t5, 15(a0)\n   slli t2, t2, 24\n   slli t3, t3, 16\n   slli t4, t4, 8\n   or t0, t2, t3\n   or t4, t4, t5\n   or t0, t0, t4\n"
         "2:  beqz a7, 5f\n   addi t2, a1, -16\n   bgtu t0, t2, 5f\n   bgtu a6, a1, 5f\n"
         "addi t2, t0, 16\n   addi t3, t2, 7\n   andi t3, t3, -8\n   add t4, t3, a6\n   bne t4, a1, 5f\n   mv t4, t2\n"
-        "3:  bgeu t4, t3, 4f\n   add t5, a0, t4\n   lbu t6, 0(t5)\n   bnez t6, 5f\n   addi t4, t4, 1\n   j 3b\n"
+        ".p2align 4\n3:  bgeu t4, t3, 4f\n   add t5, a0, t4\n   lbu t6, 0(t5)\n   bnez t6, 5f\n   addi t4, t4, 1\n   j 3b\n"
         "4:  sw a7, 0(a3)\n   sw a6, 4(a3)\n   sw t0, 8(a3)\n   sb a4, 12(a3)\n   sb a5, 13(a3)\n"
         "sb t1, 14(a3)\n   sb zero, 15(a3)\n   sd t2, 16(a3)\n   sd t3, 24(a3)\n   li a0, 1\n" DBUS_ASM_RET
         "5:  li a0, 0\n" DBUS_ASM_RET
@@ -1213,7 +1213,7 @@ __asm__(
         DBUS_ASM_FUNC(dbus_wire_o_pad)
         "beqz a0, 3f\n   lw t0, 24(a0)\n   bnez t0, 3f\n   ld t0, 8(a0)\n   ld t1, 16(a0)\n"
         "addi t2, a1, -1\n   add t3, t0, t2\n   not t2, t2\n   and t3, t3, t2\n   bgt t3, t1, 2f\n   ld t4, 0(a0)\n"
-        "1:  bgeu t0, t3, 4f\n   add t5, t4, t0\n   sb zero, 0(t5)\n   addi t0, t0, 1\n   j 1b\n"
+        ".p2align 4\n1:  bgeu t0, t3, 4f\n   add t5, t4, t0\n   sb zero, 0(t5)\n   addi t0, t0, 1\n   j 1b\n"
         "4:  sd t3, 8(a0)\n" DBUS_ASM_RET
         "2:  li t0, 1\n   sw t0, 24(a0)\n"
         "3:  " DBUS_ASM_RET
@@ -1224,7 +1224,7 @@ __asm__(
         "beqz a0, 3f\n   lw t0, 24(a0)\n   bnez t0, 3f\n   ld t0, 8(a0)\n   ld t1, 16(a0)\n"
         "addi t2, t0, 3\n   andi t2, t2, -4\n   bgt t2, t1, 2f\n   sub t3, t1, t2\n   li t4, 4\n   blt t3, t4, 2f\n"
         "ld t4, 0(a0)\n"
-        "1:  bgeu t0, t2, 4f\n   add t5, t4, t0\n   sb zero, 0(t5)\n   addi t0, t0, 1\n   j 1b\n"
+        ".p2align 4\n1:  bgeu t0, t2, 4f\n   add t5, t4, t0\n   sb zero, 0(t5)\n   addi t0, t0, 1\n   j 1b\n"
         "4:  add t5, t4, t2\n   sb a1, 0(t5)\n   srli t6, a1, 8\n   sb t6, 1(t5)\n   srli t6, a1, 16\n   sb t6, 2(t5)\n"
         "srli t6, a1, 24\n   sb t6, 3(t5)\n   addi t2, t2, 4\n   sd t2, 8(a0)\n" DBUS_ASM_RET
         "2:  li t0, 1\n   sw t0, 24(a0)\n"
@@ -1234,10 +1234,10 @@ __asm__(
         /* dbus_wire_o_string(a0=w, a1=s) */
         DBUS_ASM_FUNC(dbus_wire_o_string)
         "beqz a0, 5f\n   lw t0, 24(a0)\n   bnez t0, 5f\n   beqz a1, 4f\n   li t0, 0\n"
-        "1:  add t1, a1, t0\n   lbu t2, 0(t1)\n   beqz t2, 2f\n   addi t0, t0, 1\n   j 1b\n"
+        ".p2align 4\n1:  add t1, a1, t0\n   lbu t2, 0(t1)\n   beqz t2, 2f\n   addi t0, t0, 1\n   j 1b\n"
         "2:  ld t1, 8(a0)\n   ld t2, 16(a0)\n   addi t3, t1, 3\n   andi t3, t3, -4\n"
         "bgt t3, t2, 4f\n   sub t4, t2, t3\n   addi t5, t0, 5\n   blt t4, t5, 4f\n   ld t6, 0(a0)\n"
-        "3:  bgeu t1, t3, 6f\n   add t4, t6, t1\n   sb zero, 0(t4)\n   addi t1, t1, 1\n   j 3b\n"
+        ".p2align 4\n3:  bgeu t1, t3, 6f\n   add t4, t6, t1\n   sb zero, 0(t4)\n   addi t1, t1, 1\n   j 3b\n"
         "6:  add t4, t6, t3\n   sb t0, 0(t4)\n   srli t5, t0, 8\n   sb t5, 1(t4)\n   srli t5, t0, 16\n   sb t5, 2(t4)\n"
         "srli t5, t0, 24\n   sb t5, 3(t4)\n   addi t3, t3, 4\n   add a2, t6, t3\n   addi a3, t0, 1\n   li t1, 0\n"
         "7:  add t4, a1, t1\n   lbu t5, 0(t4)\n   add t4, a2, t1\n   sb t5, 0(t4)\n   addi t1, t1, 1\n   bltu t1, a3, 7b\n"

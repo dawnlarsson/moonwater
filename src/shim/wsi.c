@@ -939,7 +939,7 @@ static int wsi_x_geometry(void *connection, unsigned int window, int *x, int *y,
         void *error = 0;
         struct wsi_xcb_geometry *reply = xcb.get_geometry_reply(connection, xcb.get_geometry(connection, window), &error);
 
-        free(error);
+        free(error); error = 0;
         if (!reply)
                 return 0;
         *x = reply->x, *y = reply->y, *width = reply->width, *height = reply->height;
@@ -962,11 +962,11 @@ static unsigned int wsi_x_top(void *connection, unsigned int window)
                 struct wsi_xcb_tree *reply = xcb.query_tree_reply(connection, xcb.query_tree(connection, at), &error);
                 unsigned int parent, root;
 
-                free(error);
+                free(error); error = 0;
                 if (!reply)
                         return 0;
                 parent = reply->parent, root = reply->root;
-                free(reply);
+                free(reply); reply = 0;
                 if (!parent || parent == root)
                         break;
                 at = parent;
@@ -1093,7 +1093,7 @@ static VkResult wsi_create_instance(const struct VkInstanceCreateInfo *info, con
         result = create(&asked, allocator, made);
         if (result == VK_ERROR_EXTENSION_NOT_PRESENT && names)
                 result = create(info, allocator, made), wayland = 0;
-        free(names);
+        free(names); names = 0;
         if (result != VK_SUCCESS)
                 return result;
         if (!(row = (struct wsi_instance *)calloc(1, sizeof *row)))
@@ -1124,7 +1124,7 @@ static VkResult wsi_create_instance(const struct VkInstanceCreateInfo *info, con
         {
                 PFN_vkDestroyInstance destroy = row->destroy;
                 wsi_unlock();
-                free(row);
+                free(row); row = 0;
                 if (destroy)
                         destroy(*made, allocator);
                 *made = 0;
@@ -1152,7 +1152,7 @@ static void wsi_destroy_instance(VkInstance instance, const void *allocator)
                 }
         wsi_remove((void **)wsi.instances, &wsi.instance_count, row);
         wsi_unlock();
-        free(row);
+        free(row); row = 0;
         if (destroy)
                 destroy(instance, allocator);
 }
@@ -1323,7 +1323,7 @@ static void wsi_destroy_device(VkDevice device, const void *allocator)
                         wsi_swapchain_drop(wsi.swapchains[at]);
         wsi_remove((void **)wsi.devices, &wsi.device_count, row);
         wsi_unlock();
-        free(row);
+        free(row); row = 0;
         if (destroy)
                 destroy(device, allocator);
 }

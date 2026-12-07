@@ -170,7 +170,7 @@ __asm__(
     "31: cmp $-1, %r11d\n   je 32f\n"
     "imul $1200, %r11, %rax\n   mov 20(%rbx,%rax), %eax\n   jmp 33f\n"
     "32: mov 0x7021c(%rbx), %eax\n"
-    "33: cmp $-1, %eax\n   je 40f\n"
+    ".p2align 4\n33: cmp $-1, %eax\n   je 40f\n"
     "imul $1200, %rax, %rsi\n   add %rbx, %rsi\n"
     "movzbl 34(%rsi), %ecx\n   shl $4, %ecx\n   mov 0x6fa04(%rbx,%rcx), %ecx\n"
     "cmp $-1, %ecx\n   je 34f\n"
@@ -179,7 +179,7 @@ __asm__(
     "testb $2, 35(%rsi)\n   jz 36f\n"
     "movzbl 34(%rsi), %ecx\n   mov 32(%rsp), %rdx\n   btr %rcx, %rdx\n"
     "mov %rdx, 32(%rsp)\n   and 0x70320(%rbx), %rdx\n   jz 40f\n"
-    "35: bsf %rdx, %rcx\n   cmpw $0, 0x70328(%rbx,%rcx,2)\n   jne 36f\n"
+    ".p2align 4\n35: bsf %rdx, %rcx\n   cmpw $0, 0x70328(%rbx,%rcx,2)\n   jne 36f\n"
     "btr %rcx, %rdx\n   mov 0x70320(%rbx), %r8\n   btr %rcx, %r8\n"
     "mov %r8, 0x70320(%rbx)\n   test %rdx, %rdx\n   jnz 35b\n   jmp 40f\n"
     "36: mov %eax, %r11d\n   mov 20(%rsi), %eax\n   jmp 33b\n"
@@ -213,11 +213,11 @@ __asm__(
     "cmpb $0, 0x702ac(%rdi)\n   jne 101f\n   cmpl $2, 0x702a8(%rdi)\n   jae 101f\n"
     "cmp 0x702a0(%rdi), %rdx\n   jb 119f\n"
     "sub 0x702a0(%rdi), %rdx\n   cmp $1000, %rdx\n   jb 119f\n"
-    "101: bsf %rax, %rcx\n   lea (%rcx,%rcx,2), %r8\n   lea 0x6fe00(%rdi,%r8,4), %r8\n"
+    ".p2align 4\n101: bsf %rax, %rcx\n   lea (%rcx,%rcx,2), %r8\n   lea 0x6fe00(%rdi,%r8,4), %r8\n"
     "mov 4(%r8), %r9d\n   mov (%r8), %r8d\n   xor %r10d, %r10d\n"
     "mov %ecx, %edx\n   shl $8, %edx\n   or $8, %edx\n"
     "cmp $-1, %r9d\n   je 103f\n"
-    "102: imul $1172, %r9, %rcx\n   add %rdi, %rcx\n"
+    ".p2align 4\n102: imul $1172, %r9, %rcx\n   add %rdi, %rcx\n"
     "mov 0x4b000(%rcx), %eax\n   sub %r8d, %eax\n   dec %eax\n"
     "mov 0x4b008(%rcx), %r9d\n   cmp $63, %eax\n   ja 104f\n   bts %rax, %r10\n"
     "104: cmp $-1, %r9d\n   jne 102b\n"
@@ -240,8 +240,8 @@ __asm__(
     "107: bsr %r10, %rcx\n   lea (%rcx,%rcx,8), %ecx\n   add $73, %ecx\n   shr $6, %ecx\n"
     "lea 2(%r9,%rcx), %rcx\n   lea (%r11,%rcx), %rax\n   cmp $1168, %rax\n   ja 119b\n"
     "lea (%rsi,%r11), %r8\n   mov %rax, %r11\n   lea 2(%r9), %ecx\n"
-    "110: mov %dl, (%r8)\n   inc %r8\n   shr $8, %rdx\n   dec %ecx\n   jnz 110b\n"
-    "111: cmp $127, %r10\n   jbe 112f\n   mov %r10d, %eax\n   or $0x80, %eax\n"
+    ".p2align 4\n110: mov %dl, (%r8)\n   inc %r8\n   shr $8, %rdx\n   dec %ecx\n   jnz 110b\n"
+    ".p2align 4\n111: cmp $127, %r10\n   jbe 112f\n   mov %r10d, %eax\n   or $0x80, %eax\n"
     "mov %al, (%r8)\n   inc %r8\n   shr $7, %r10\n   jmp 111b\n"
     "112: mov %r10b, (%r8)\n   jmp 109b\n"
     ASM_END(waterlink_fill)
@@ -394,7 +394,7 @@ __asm__(
     "31: mov w9, #1200\n   cmn w8, #1\n   b.eq 32f\n"
     "madd x10, x8, x9, x0\n   ldr w10, [x10, #20]\n   b 33f\n"
     "32: ldr w10, [x4, #0xa1c]\n"
-    "33: cmn w10, #1\n   b.eq 40f\n   madd x11, x10, x9, x0\n"
+    ".p2align 4\n33: cmn w10, #1\n   b.eq 40f\n   madd x11, x10, x9, x0\n"
     "ldrb w12, [x11, #34]\n   add x12, x4, x12, lsl #4\n   ldr w12, [x12, #0x204]\n"
     "cmn w12, #1\n   b.eq 34f\n"
     "madd x12, x12, x9, x0\n   ldr w13, [x11, #16]\n   ldr w12, [x12, #16]\n"
@@ -402,7 +402,7 @@ __asm__(
     "ldrb w13, [x11, #35]\n   tbz w13, #1, 36f\n"
     "ldrb w12, [x11, #34]\n   mov x13, #1\n   lsl x13, x13, x12\n   bic x3, x3, x13\n"
     "ldr x12, [x4, #0xb20]\n   and x12, x12, x3\n   cbz x12, 40f\n"
-    "35: rbit x13, x12\n   clz x13, x13\n   add x14, x4, x13, lsl #1\n"
+    ".p2align 4\n35: rbit x13, x12\n   clz x13, x13\n   add x14, x4, x13, lsl #1\n"
     "ldrh w14, [x14, #0xb28]\n   cbnz w14, 36f\n"
     "mov x14, #1\n   lsl x14, x14, x13\n   bic x12, x12, x14\n"
     "ldr x15, [x4, #0xb20]\n   bic x15, x15, x14\n   str x15, [x4, #0xb20]\n"
@@ -433,11 +433,11 @@ __asm__(
     "ldr x11, [x4, #0xaa0]\n   cmp x2, x11\n   b.lo 119f\n"
     "sub x11, x2, x11\n   cmp x11, #1000\n   b.lo 119f\n"
     "101: add x16, x0, #0x4b, lsl #12\n   mov w17, #1172\n"
-    "102: rbit x11, x10\n   clz x11, x11\n   add x12, x11, x11, lsl #1\n"
+    ".p2align 4\n102: rbit x11, x10\n   clz x11, x11\n   add x12, x11, x11, lsl #1\n"
     "add x12, x4, x12, lsl #2\n   ldr w13, [x12, #0x604]\n   ldr w12, [x12, #0x600]\n"
     "mov x14, #0\n   lsl w15, w11, #8\n   orr w15, w15, #8\n"
     "cmn w13, #1\n   b.eq 103f\n"
-    "104: madd x6, x13, x17, x16\n   ldr w7, [x6]\n   ldr w13, [x6, #8]\n"
+    ".p2align 4\n104: madd x6, x13, x17, x16\n   ldr w7, [x6]\n   ldr w13, [x6, #8]\n"
     "sub w7, w7, w12\n   sub w7, w7, #1\n   cmp w7, #63\n   b.hi 105f\n"
     "mov x8, #1\n   lsl x8, x8, x7\n   orr x14, x14, x8\n"
     "105: cmn w13, #1\n   b.ne 104b\n"
@@ -462,8 +462,8 @@ __asm__(
     "add x7, x5, x6\n   cmp x7, #1168\n   b.hi 119b\n"
     "add x8, x1, x5\n   mov x5, x7\n   sub x7, x10, #1\n   and x10, x10, x7\n"
     "str x10, [x4, #0xa10]\n   add w6, w9, #2\n"
-    "111: strb w15, [x8], #1\n   lsr x15, x15, #8\n   subs w6, w6, #1\n   b.ne 111b\n"
-    "112: cmp x14, #127\n   b.ls 113f\n   orr w6, w14, #0x80\n   strb w6, [x8], #1\n"
+    ".p2align 4\n111: strb w15, [x8], #1\n   lsr x15, x15, #8\n   subs w6, w6, #1\n   b.ne 111b\n"
+    ".p2align 4\n112: cmp x14, #127\n   b.ls 113f\n   orr w6, w14, #0x80\n   strb w6, [x8], #1\n"
     "lsr x14, x14, #7\n   b 112b\n"
     "113: strb w14, [x8]\n   b 110b\n"
     ASM_END(waterlink_fill)
@@ -509,7 +509,7 @@ __asm__(
     "add a3, a1, a5\n   add a5, a5, t5\n" carried                              \
     "sb t4, 0(a3)\n   srli s0, t4, 8\n   sb s0, 1(a3)\n   addi a3, a3, 2\n"     \
     "li s1, 128\n"                                                             \
-    "70: bltu t2, s1, 71f\n   ori s0, t2, 128\n   sb s0, 0(a3)\n"              \
+    ".p2align 4\n70: bltu t2, s1, 71f\n   ori s0, t2, 128\n   sb s0, 0(a3)\n"              \
     "addi a3, a3, 1\n   srli t2, t2, 7\n   j 70b\n"                            \
     "71: sb t2, 0(a3)\n   addi a3, a3, 1\n   bltu t3, s1, 72f\n"                \
     "ori s0, t3, 128\n   sb s0, 0(a3)\n   srli s0, t3, 7\n   sb s0, 1(a3)\n"   \
@@ -517,7 +517,7 @@ __asm__(
     "72: sb t3, 0(a3)\n   addi a3, a3, 1\n"                                    \
     "73: beqz t3, 67f\n   addi t1, t1, 38\n   li s0, 16\n   bltu s0, t3, 75f\n" \
     "add s0, t1, t3\n"                                                         \
-    "74: lbu s1, 0(t1)\n   sb s1, 0(a3)\n   addi t1, t1, 1\n   addi a3, a3, 1\n" \
+    ".p2align 4\n74: lbu s1, 0(t1)\n   sb s1, 0(a3)\n   addi t1, t1, 1\n   addi a3, a3, 1\n" \
     "bne t1, s0, 74b\n"                                                        \
     "67: j " again "\n"                                                        \
     "75: addi sp, sp, -64\n   sd a0, 0(sp)\n   sd a1, 8(sp)\n   sd a2, 16(sp)\n" \
@@ -585,7 +585,7 @@ __asm__(
     "31: li s0, 1200\n   bltz t6, 32f\n"
     "mul t0, t6, s0\n   add t0, a0, t0\n   lw t0, 20(t0)\n   j 33f\n"
     "32: lw t0, 796(a4)\n"
-    "33: bltz t0, 40f\n   mul t1, t0, s0\n   add t1, a0, t1\n"
+    ".p2align 4\n33: bltz t0, 40f\n   mul t1, t0, s0\n   add t1, a0, t1\n"
     "lbu t2, 34(t1)\n   slli t2, t2, 4\n   add t2, a4, t2\n   lw t2, -1276(t2)\n"
     "bltz t2, 34f\n"
     "mul t2, t2, s0\n   add t2, a0, t2\n   lwu t3, 16(t1)\n   lwu t2, 16(t2)\n"
@@ -640,10 +640,10 @@ __asm__(
     "108: add a6, a5, a6\n   li a3, 1168\n   bltu a3, a6, 119f\n"
     "add a3, a1, a5\n   mv a5, a6\n   addi a6, t0, -1\n   and t0, t0, a6\n"
     "sd t0, 784(a4)\n   li a6, 8\n   sb a6, 0(a3)\n   sb t1, 1(a3)\n   addi a3, a3, 2\n"
-    "110: bltu t3, a7, 111f\n   ori a6, t3, 128\n   sb a6, 0(a3)\n   addi a3, a3, 1\n"
+    ".p2align 4\n110: bltu t3, a7, 111f\n   ori a6, t3, 128\n   sb a6, 0(a3)\n   addi a3, a3, 1\n"
     "srli t3, t3, 7\n   j 110b\n"
     "111: sb t3, 0(a3)\n   addi a3, a3, 1\n"
-    "112: bltu t4, a7, 113f\n   ori a6, t4, 128\n   sb a6, 0(a3)\n   addi a3, a3, 1\n"
+    ".p2align 4\n112: bltu t4, a7, 113f\n   ori a6, t4, 128\n   sb a6, 0(a3)\n   addi a3, a3, 1\n"
     "srli t4, t4, 7\n   j 112b\n"
     "113: sb t4, 0(a3)\n   bnez t0, 102b\n"
     "sw zero, 936(a4)\n   sb zero, 940(a4)\n"
@@ -667,7 +667,7 @@ __asm__(
     "cmp $1168, %rsi\n   ja 8f\n"
     "push %rbx\n   push %r12\n   xor %r8d, %r8d\n   xor %r9d, %r9d\n   xor %r12d, %r12d\n"
     //  A part starts at a flags byte that is not zero, with its key after.
-    "1:  lea 1(%r8), %rax\n   cmp %rsi, %rax\n   jae 6f\n"
+    ".p2align 4\n1:  lea 1(%r8), %rax\n   cmp %rsi, %rax\n   jae 6f\n"
     "movzwl (%rdi,%r8), %ebx\n   test %bl, %bl\n   jz 6f\n"
     "cmp $0x3fff, %ebx\n   ja 9f\n"
     "add $2, %r8\n"
@@ -707,7 +707,7 @@ __asm__(
     //  last byte of zero is a longer spelling of a shorter number, and the
     //  tenth byte holds bit 63 alone.
     "20: and $0x7f, %r10d\n   mov $7, %ecx\n"
-    "21: cmp %rsi, %r8\n   jae 9b\n"
+    ".p2align 4\n21: cmp %rsi, %r8\n   jae 9b\n"
     "movzbl (%rdi,%r8), %eax\n   inc %r8\n"
     "cmp $63, %ecx\n   je 24f\n"
     "test %al, %al\n   js 23f\n"
@@ -716,7 +716,7 @@ __asm__(
     "23: and $0x7f, %eax\n   shl %cl, %rax\n   or %rax, %r10\n   add $7, %ecx\n   jmp 21b\n"
     "24: cmp $1, %eax\n   jne 9b\n   bts $63, %r10\n   jmp 2b\n"
     "30: and $0x7f, %r11d\n   mov $7, %ecx\n"
-    "31: cmp %rsi, %r8\n   jae 9b\n"
+    ".p2align 4\n31: cmp %rsi, %r8\n   jae 9b\n"
     "movzbl (%rdi,%r8), %eax\n   inc %r8\n"
     "cmp $63, %ecx\n   je 34f\n"
     "test %al, %al\n   js 33f\n"
@@ -736,7 +736,7 @@ __asm__(
     ASM_FUNC(waterlink_judge)
     "cmp x1, #1168\n   b.hi 8f\n"
     "mov x8, #0\n   mov x9, #0\n   mov x3, #0\n"
-    "1:  add x10, x8, #1\n   cmp x10, x1\n   b.hs 6f\n"
+    ".p2align 4\n1:  add x10, x8, #1\n   cmp x10, x1\n   b.hs 6f\n"
     "ldrb w11, [x0, x8]\n   cbz w11, 6f\n"
     "ldrb w12, [x0, x10]\n   cmp w12, #63\n   b.hi 8f\n"
     "add x8, x8, #2\n"
@@ -766,7 +766,7 @@ __asm__(
     "8:  mov x0, #-1\n"
     ASM_RET
     "20: and w13, w13, #0x7f\n   mov w17, #7\n"
-    "21: cmp x8, x1\n   b.hs 8b\n"
+    ".p2align 4\n21: cmp x8, x1\n   b.hs 8b\n"
     "ldrb w16, [x0, x8]\n   add x8, x8, #1\n"
     "cmp w17, #63\n   b.eq 24f\n"
     "tbnz w16, #7, 23f\n"
@@ -776,7 +776,7 @@ __asm__(
     "add w17, w17, #7\n   b 21b\n"
     "24: cmp w16, #1\n   b.ne 8b\n   orr x13, x13, #0x8000000000000000\n   b 2b\n"
     "30: and w14, w14, #0x7f\n   mov w17, #7\n"
-    "31: cmp x8, x1\n   b.hs 8b\n"
+    ".p2align 4\n31: cmp x8, x1\n   b.hs 8b\n"
     "ldrb w16, [x0, x8]\n   add x8, x8, #1\n"
     "cmp w17, #63\n   b.eq 34f\n"
     "tbnz w16, #7, 33f\n"
@@ -797,7 +797,7 @@ __asm__(
     ASM_FUNC(waterlink_judge)
     "li t0, 1168\n   bgtu a1, t0, 8f\n"
     "li t1, 0\n   li t2, 0\n   li a6, 0\n"
-    "1:  addi t0, t1, 1\n   bgeu t0, a1, 6f\n"
+    ".p2align 4\n1:  addi t0, t1, 1\n   bgeu t0, a1, 6f\n"
     "add t3, a0, t1\n   lbu t4, 0(t3)\n   beqz t4, 6f\n"
     "lbu t5, 1(t3)\n   li t0, 63\n   bgtu t5, t0, 8f\n"
     "addi t1, t1, 2\n"
@@ -831,7 +831,7 @@ __asm__(
     "8:  li a0, -1\n"
     ASM_RET
     "20: andi a3, a3, 0x7f\n   li a5, 7\n"
-    "21: bgeu t1, a1, 8b\n"
+    ".p2align 4\n21: bgeu t1, a1, 8b\n"
     "add t3, a0, t1\n   lbu t0, 0(t3)\n   addi t1, t1, 1\n"
     "li t3, 63\n   beq a5, t3, 24f\n"
     "andi t3, t0, 0x80\n   bnez t3, 23f\n"
@@ -841,7 +841,7 @@ __asm__(
     "addi a5, a5, 7\n   j 21b\n"
     "24: li t3, 1\n   bne t0, t3, 8b\n   slli t0, t0, 63\n   or a3, a3, t0\n   j 2b\n"
     "30: andi a4, a4, 0x7f\n   li a5, 7\n"
-    "31: bgeu t1, a1, 8b\n"
+    ".p2align 4\n31: bgeu t1, a1, 8b\n"
     "add t3, a0, t1\n   lbu t0, 0(t3)\n   addi t1, t1, 1\n"
     "li t3, 63\n   beq a5, t3, 34f\n"
     "andi t3, t0, 0x80\n   bnez t3, 33f\n"
@@ -877,7 +877,7 @@ __asm__(
     "xor %r13d, %r13d\n   xor %r14d, %r14d\n   xor %r15d, %r15d\n"
     "cmp %r12, %rbp\n   jae 90f\n"
     //  A part: eax its flags, ecx its key, edx its first number.
-    "10: movzbl (%rbp), %eax\n   movzbl 1(%rbp), %ecx\n   mov 4(%rbp), %edx\n"
+    ".p2align 4\n10: movzbl (%rbp), %eax\n   movzbl 1(%rbp), %ecx\n   mov 4(%rbp), %edx\n"
     "cmp $8, %eax\n   je 40f\n"
     //  A frame is owed an acknowledgement whatever becomes of it.
     "lea (%rcx,%rcx,2), %rsi\n   lea 0x6fe00(%rbx,%rsi,4), %rsi\n"
@@ -893,7 +893,7 @@ __asm__(
     "17: mov %edx, (%rsi)\n   incq 0x702d0(%rbx)\n   test $4, %al\n   jz 18f\n"
     "movb $1, 8(%rsi)\n"
     "18: cmpl $-1, 4(%rsi)\n   jne 19f\n   movb $0, 9(%rsi)\n"
-    "20: add $16, %rbp\n   cmp %r12, %rbp\n   jb 10b\n   jmp 90f\n"
+    ".p2align 4\n20: add $16, %rbp\n   cmp %r12, %rbp\n   jb 10b\n   jmp 90f\n"
     "19: mov %rbx, %rdi\n   mov %ecx, %esi\n   mov 16(%rsp), %rdx\n   mov 24(%rsp), %rcx\n"
     "call waterlink_release\n   jmp 20b\n"
     //  At or behind what was taken, or after its last: a copy, answered.
@@ -946,7 +946,7 @@ __asm__(
     "51: movzbl 34(%rsi), %ecx\n   shl $4, %ecx\n   decw 0x6fa0c(%rbx,%rcx)\n"
     "movq $-1, 20(%rsi)\n"
     //  Taken is freed; past what was taken, held.
-    "52: cmp %edx, 16(%rsi)\n   ja 53f\n   incq 0x70300(%rbx)\n"
+    ".p2align 4\n52: cmp %edx, 16(%rsi)\n   ja 53f\n   incq 0x70300(%rbx)\n"
     "cmp %eax, 4(%r9)\n   jne 54f\n   mov %r10d, 4(%r9)\n   cmp %eax, 8(%r9)\n   jne 55f\n"
     "movl $-1, 8(%r9)\n"
     "55: movb $0, 36(%rsi)\n   movl $-1, 28(%rsi)\n   mov 0x70230(%rbx), %ecx\n"
@@ -1015,7 +1015,7 @@ __asm__(
     "ldr x9, [x25, #0xa48]\n   cmp x4, x9\n   b.ls 1f\n   str x4, [x25, #0xa48]\n"
     "1:  ldr x9, [x25, #0xa48]\n   str x9, [sp, #104]\n"
     "mov x22, #0\n   mov x23, #0\n   mov x24, #0\n   cmp x20, x21\n   b.hs 90f\n"
-    "10: ldrb w9, [x20]\n   ldrb w10, [x20, #1]\n   ldr w11, [x20, #4]\n"
+    ".p2align 4\n10: ldrb w9, [x20]\n   ldrb w10, [x20, #1]\n   ldr w11, [x20, #4]\n"
     "cmp w9, #8\n   b.eq 40f\n"
     //  A frame is owed an acknowledgement whatever becomes of it.
     "add x12, x10, x10, lsl #1\n   add x12, x25, x12, lsl #2\n"
@@ -1032,7 +1032,7 @@ __asm__(
     "17: str w11, [x12, #0x600]\n   ldr x14, [x25, #0xad0]\n   add x14, x14, #1\n"
     "str x14, [x25, #0xad0]\n   tbz w9, #2, 18f\n   mov w14, #1\n   strb w14, [x12, #0x608]\n"
     "18: ldr w14, [x12, #0x604]\n   cmn w14, #1\n   b.ne 19f\n   strb wzr, [x12, #0x609]\n"
-    "20: add x20, x20, #16\n   cmp x20, x21\n   b.lo 10b\n   b 90f\n"
+    ".p2align 4\n20: add x20, x20, #16\n   cmp x20, x21\n   b.lo 10b\n   b 90f\n"
     "19: mov x0, x19\n   mov w1, w10\n   mov x2, x27\n   mov x3, x28\n"
     "bl waterlink_release\n   b 20b\n"
     //  At or behind what was taken, or after its last: a copy, answered.
@@ -1087,7 +1087,7 @@ __asm__(
     "51: ldrb w16, [x12, #34]\n   add x16, x25, x16, lsl #4\n   ldrh w17, [x16, #0x20c]\n"
     "sub w17, w17, #1\n   strh w17, [x16, #0x20c]\n   mov w16, #-1\n   stp w16, w16, [x12, #20]\n"
     //  Taken is freed; past what was taken, held.
-    "52: ldr w16, [x12, #16]\n   cmp w16, w11\n   b.hi 53f\n"
+    ".p2align 4\n52: ldr w16, [x12, #16]\n   cmp w16, w11\n   b.hi 53f\n"
     "ldr x16, [x25, #0xb00]\n   add x16, x16, #1\n   str x16, [x25, #0xb00]\n"
     "ldr w16, [x15, #0x204]\n   cmp w16, w9\n   b.ne 54f\n   str w10, [x15, #0x204]\n"
     "ldr w16, [x15, #0x208]\n   cmp w16, w9\n   b.ne 55f\n   mov w16, #-1\n   str w16, [x15, #0x208]\n"
@@ -1098,14 +1098,14 @@ __asm__(
     "49: mov w9, w10\n   b 41b\n"
     //  Queued, lost and not sent again yet: off its band. A slot freed from
     //  the middle of its chain: the C walks to it.
-    "43: cmp w16, #1\n   b.ne 52b\n   stp w9, w10, [sp, #120]\n   str x11, [sp, #128]\n"
-    "str x13, [sp, #136]\n   mov x0, x19\n   mov w1, w9\n   bl waterlink_band_remove\n"
-    "ldp w9, w10, [sp, #120]\n   ldr x11, [sp, #128]\n   ldr x13, [sp, #136]\n"
+    "43: cmp w16, #1\n   b.ne 52b\n   stp w9, w10, [sp, #120]\n   stp x11, x13, [sp, #128]\n"
+    "mov x0, x19\n   mov w1, w9\n   bl waterlink_band_remove\n"
+    "ldp w9, w10, [sp, #120]\n   ldp x11, x13, [sp, #128]\n"
     "mov w16, #1200\n   madd x12, x9, x16, x19\n"
     "ldrb w16, [x20, #1]\n   add x15, x25, x16, lsl #4\n   b 52b\n"
-    "54: stp w9, w10, [sp, #120]\n   str x11, [sp, #128]\n   str x13, [sp, #136]\n"
+    "54: stp w9, w10, [sp, #120]\n   stp x11, x13, [sp, #128]\n"
     "mov x0, x19\n   mov w1, w9\n   bl waterlink_slot_free\n"
-    "ldp w9, w10, [sp, #120]\n   ldr x11, [sp, #128]\n   ldr x13, [sp, #136]\n"
+    "ldp w9, w10, [sp, #120]\n   ldp x11, x13, [sp, #128]\n"
     "ldrb w16, [x20, #1]\n   add x15, x25, x16, lsl #4\n   b 49b\n"
     //  Once for the body: the latest arrival, its round trip into the
     //  estimate, the window grown by what was delivered after the last
@@ -1171,7 +1171,7 @@ __asm__(
     "17: sw t2, -256(t3)\n   ld t5, 976(s6)\n   addi t5, t5, 1\n   sd t5, 976(s6)\n"
     "andi t5, t0, 4\n   beqz t5, 18f\n   li t5, 1\n   sb t5, -248(t3)\n"
     "18: lw t5, -252(t3)\n   bgez t5, 19f\n   sb zero, -247(t3)\n"
-    "20: addi s1, s1, 16\n   bltu s1, s2, 10b\n   j 90f\n"
+    ".p2align 4\n20: addi s1, s1, 16\n   bltu s1, s2, 10b\n   j 90f\n"
     "19: mv a0, s0\n   mv a1, t1\n   mv a2, s8\n   mv a3, s9\n   call waterlink_release\n"
     "j 20b\n"
     //  At or behind what was taken, or after its last: a copy, answered.
@@ -1224,14 +1224,14 @@ __asm__(
     "51: lbu a1, 34(a0)\n   slli a1, a1, 4\n   add a1, s6, a1\n   lhu a2, -1268(a1)\n"
     "addi a2, a2, -1\n   sh a2, -1268(a1)\n   li a1, -1\n   sw a1, 20(a0)\n   sw a1, 24(a0)\n"
     //  Taken is freed; past what was taken, held.
-    "52: lwu a1, 16(a0)\n   bltu t2, a1, 53f\n"
+    ".p2align 4\n52: lwu a1, 16(a0)\n   bltu t2, a1, 53f\n"
     "ld a1, 1024(s6)\n   addi a1, a1, 1\n   sd a1, 1024(s6)\n"
     "lw a1, -1276(t4)\n   bne a1, t0, 54f\n   sw t1, -1276(t4)\n"
     "lw a1, -1272(t4)\n   bne a1, t0, 55f\n   li a1, -1\n   sw a1, -1272(t4)\n"
     "55: sb zero, 36(a0)\n   li a1, -1\n   sw a1, 28(a0)\n   lw a1, 816(s6)\n   sw a1, 20(a0)\n"
     "sw t0, 816(s6)\n   lw a1, 820(s6)\n   addi a1, a1, 1\n   sw a1, 820(s6)\n   j 49f\n"
     "53: li a1, 3\n   sb a1, 36(a0)\n"
-    "49: mv t0, t1\n   j 41b\n"
+    ".p2align 4\n49: mv t0, t1\n   j 41b\n"
     //  Queued, lost and not sent again yet: off its band. A slot freed from
     //  the middle of its chain: the C walks to it.
     "43: li a1, 1\n   bne t6, a1, 52b\n"

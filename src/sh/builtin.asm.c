@@ -196,13 +196,13 @@ __asm__(
     "10: push %rbx\n   push %r12\n"
     "mov -8(%r10), %rbx\n   sub %rsi, %rbx\n   dec %rbx\n"
     "lea 16(%r8), %r12\n   and $-16, %r12\n   pxor %xmm2, %xmm2\n"
-    "11: mov %r12, %r11\n   sub %r8, %r11\n   cmp %rbx, %r11\n   jae 19f\n"
+    ".p2align 4\n11: mov %r12, %r11\n   sub %r8, %r11\n   cmp %rbx, %r11\n   jae 19f\n"
     "movdqa (%r12), %xmm1\n   pcmpeqb %xmm2, %xmm1\n   pmovmskb %xmm1, %r11d\n"
     "add $16, %r12\n   test %r11d, %r11d\n   jz 11b\n"
     "bsf %r11d, %r11d\n   lea -16(%r12,%r11), %r11\n   sub %r8, %r11\n"
     "cmp %rbx, %r11\n   jae 19f\n"
     "lea 1(%r10,%rsi), %r12\n   lea 1(%r11), %rbx\n   xor %ecx, %ecx\n"
-    "12: movdqu (%r8,%rcx), %xmm1\n   movdqu %xmm1, (%r12,%rcx)\n   add $16, %rcx\n"
+    ".p2align 4\n12: movdqu (%r8,%rcx), %xmm1\n   movdqu %xmm1, (%r12,%rcx)\n   add $16, %rcx\n"
     "lea 16(%rcx), %rdx\n   cmp %rbx, %rdx\n   jb 12b\n"
     "movdqu -16(%r8,%rbx), %xmm1\n   movdqu %xmm1, -16(%r12,%rbx)\n"
     "pop %r12\n   pop %rbx\n   jmp 5b\n"
@@ -248,13 +248,13 @@ __asm__(
     // ending on the terminator so nothing past it is read.
     "10: sub x15, x11, x1\n   sub x15, x15, #1\n"
     "add x13, x4, #16\n   and x13, x13, #-16\n"
-    "11: sub x14, x13, x4\n   cmp x14, x15\n   b.hs 9b\n"
+    ".p2align 4\n11: sub x14, x13, x4\n   cmp x14, x15\n   b.hs 9b\n"
     "ldr q1, [x13], #16\n   cmeq v1.16b, v1.16b, #0\n   shrn v1.8b, v1.8h, #4\n   fmov x14, d1\n"
     "cbz x14, 11b\n"
     "rbit x14, x14\n   clz x14, x14\n   sub x13, x13, #16\n   add x13, x13, x14, lsr #2\n   sub x12, x13, x4\n"
     "cmp x12, x15\n   b.hs 9b\n"
     "add x13, x10, x1\n   add x13, x13, #1\n   add x14, x12, #1\n   mov x16, #0\n"
-    "12: ldr q1, [x4, x16]\n   str q1, [x13, x16]\n   add x16, x16, #16\n"
+    ".p2align 4\n12: ldr q1, [x4, x16]\n   str q1, [x13, x16]\n   add x16, x16, #16\n"
     "add x17, x16, #16\n   cmp x17, x14\n   b.lo 12b\n"
     "sub x16, x14, #16\n   ldr q1, [x4, x16]\n   str q1, [x13, x16]\n"
     "b 5b\n"
@@ -280,7 +280,7 @@ __asm__(
     "addi t3, a1, 17\n   bgtu t3, t2, 9f\n"
     // The terminator within sixteen bytes, a byte at a time.
     "mv t3, a4\n   addi t5, a4, 16\n"
-    "5: lbu t4, 0(t3)\n   beqz t4, 6f\n   addi t3, t3, 1\n   bne t3, t5, 5b\n"
+    ".p2align 4\n5: lbu t4, 0(t3)\n   beqz t4, 6f\n   addi t3, t3, 1\n   bne t3, t5, 5b\n"
     "j 10f\n"
     // The = and the value with its terminator, four bytes a turn.
     "6: sub t3, t3, a4\n   add t4, t1, a1\n   li t5, 0x3d\n   sb t5, 0(t4)\n"
@@ -289,7 +289,7 @@ __asm__(
     "7: lbu a0, 0(t5)\n   lbu a1, 1(t5)\n   lbu a2, 2(t5)\n   lbu a7, 3(t5)\n"
     "sb a0, 0(t4)\n   sb a1, 1(t4)\n   sb a2, 2(t4)\n   sb a7, 3(t4)\n"
     "addi t5, t5, 4\n   addi t4, t4, 4\n   bleu t5, a3, 7b\n"
-    "8: bgtu t5, t6, 20f\n   lbu a0, 0(t5)\n   sb a0, 0(t4)\n   addi t5, t5, 1\n   addi t4, t4, 1\n   j 8b\n"
+    ".p2align 4\n8: bgtu t5, t6, 20f\n   lbu a0, 0(t5)\n   sb a0, 0(t4)\n   addi t5, t5, 1\n   addi t4, t4, 1\n   j 8b\n"
     "20: sd t3, 24(t0)\n   li t4, 1\n   sb t4, 34(t0)\n"
     "andi a5, a5, 0xff\n   beqz a5, 3f\n"
     "lla t5, shell_options\n   ld t5, 0(t5)\n   andi t5, t5, 1\n   beqz t5, 3f\n"
@@ -298,7 +298,7 @@ __asm__(
     "lla t5, shell_envp_dirty\n   sb t4, 0(t5)\n"
     "4: li a0, 1\n"
     ASM_RET
-    "9: tail env_write_whole\n"
+    ".p2align 4\n9: tail env_write_whole\n"
     // Longer: aligned words after the first sixteen bytes, as far as the
     // cell could hold, a zero byte found by the borrow of a subtraction and
     // then placed a byte at a time within its word.
@@ -310,7 +310,7 @@ __asm__(
     "ld t4, 0(t3)\n   sub t5, t4, s1\n   not t6, t4\n   and t5, t5, t6\n   and t5, t5, s2\n"
     "addi t3, t3, 8\n   beqz t5, 11b\n"
     "addi t3, t3, -8\n"
-    "13: lbu t4, 0(t3)\n   beqz t4, 14f\n   addi t3, t3, 1\n   j 13b\n"
+    ".p2align 4\n13: lbu t4, 0(t3)\n   beqz t4, 14f\n   addi t3, t3, 1\n   j 13b\n"
     "14: bgeu t3, s3, 19f\n"
     "ld s1, 0(sp)\n   ld s2, 8(sp)\n   ld s3, 16(sp)\n   addi sp, sp, 32\n   j 6b\n"
     "19: ld s1, 0(sp)\n   ld s2, 8(sp)\n   ld s3, 16(sp)\n   addi sp, sp, 32\n   j 9b\n"
@@ -524,7 +524,7 @@ __asm__(
     "mov %rdx, %rax\n   and %r8, %rax\n"
     "mov %edx, %edx\n   mov %rsi, %r11\n   shl $32, %r11\n   or %r11, %rdx\n   shl $16, %rdx\n"
     "jmp 1f\n"
-    "5: inc %rax\n   and %r8, %rax\n"
+    ".p2align 4\n5: inc %rax\n   and %r8, %rax\n"
     "1: mov (%rcx,%rax,8), %r10\n   test %r10, %r10\n   jz 8f\n"
     "mov %r10, %r11\n   shl $16, %r11\n   cmp %rdx, %r11\n   jne 5b\n"
     // The candidate's name, from its row.
@@ -547,7 +547,7 @@ __asm__(
     "mov x9, x3\n   mov x10, x4\n   mov x11, x5\n   and x12, x2, x10\n"
     "mov w13, w2\n   orr x13, x13, x1, lsl #32\n"
     "b 1f\n"
-    "5: add x12, x12, #1\n   and x12, x12, x10\n"
+    ".p2align 4\n5: add x12, x12, #1\n   and x12, x12, x10\n"
     "1: ldr x14, [x9, x12, lsl #3]\n   cbz x14, 8f\n"
     "and x15, x14, #0xffffffffffff\n   cmp x15, x13\n   b.ne 5b\n"
     // The candidate's name, from its row.
@@ -566,7 +566,7 @@ __asm__(
     "and t0, a2, a4\n"
     "slli t2, a2, 32\n   srli t2, t2, 32\n   slli t1, a1, 32\n   or t2, t2, t1\n   slli t2, t2, 16\n"
     "j 1f\n"
-    "5: addi t0, t0, 1\n   and t0, t0, a4\n"
+    ".p2align 4\n5: addi t0, t0, 1\n   and t0, t0, a4\n"
     "1: slli t1, t0, 3\n   add t1, t1, a3\n   ld t6, 0(t1)\n   beqz t6, 8f\n"
     "slli t3, t6, 16\n   bne t3, t2, 5b\n"
     // The candidate's name, from its row.
@@ -590,14 +590,14 @@ __asm__(
     ASM_FUNC(shell_key_next)
     "movd %ecx, %xmm0\n   pshuflw $0, %xmm0, %xmm0\n   pshufd $0, %xmm0, %xmm0\n"
     "mov %rdx, %rax\n"
-    "1: lea 16(%rax), %r8\n   cmp %rsi, %r8\n   ja 3f\n"
+    ".p2align 4\n1: lea 16(%rax), %r8\n   cmp %rsi, %r8\n   ja 3f\n"
     "movdqu (%rdi,%rax,2), %xmm1\n   movdqu 16(%rdi,%rax,2), %xmm2\n"
     "pcmpeqw %xmm0, %xmm1\n   pcmpeqw %xmm0, %xmm2\n   packsswb %xmm2, %xmm1\n"
     "pmovmskb %xmm1, %r9d\n   test %r9d, %r9d\n   jnz 2f\n"
     "mov %r8, %rax\n   jmp 1b\n"
     "2: bsf %r9d, %r9d\n   add %r9, %rax\n"
     ASM_RET
-    "3: cmp %rsi, %rax\n   jae 4f\n   cmpw %cx, (%rdi,%rax,2)\n   je 4f\n"
+    ".p2align 4\n3: cmp %rsi, %rax\n   jae 4f\n   cmpw %cx, (%rdi,%rax,2)\n   je 4f\n"
     "inc %rax\n   jmp 3b\n"
     "4:\n"
     ASM_RET
@@ -607,14 +607,14 @@ __asm__(
 __asm__(
     ASM_FUNC(shell_key_next)
     "dup v0.8h, w3\n   mov x4, x2\n"
-    "1: add x5, x4, #16\n   cmp x5, x1\n   b.hi 3f\n"
+    ".p2align 4\n1: add x5, x4, #16\n   cmp x5, x1\n   b.hi 3f\n"
     "add x6, x0, x4, lsl #1\n   ld1 {v1.8h, v2.8h}, [x6]\n"
     "cmeq v1.8h, v1.8h, v0.8h\n   cmeq v2.8h, v2.8h, v0.8h\n"
     "uzp1 v1.16b, v1.16b, v2.16b\n   shrn v1.8b, v1.8h, #4\n   fmov x7, d1\n"
     "cbnz x7, 2f\n   mov x4, x5\n   b 1b\n"
     "2: rbit x7, x7\n   clz x7, x7\n   add x0, x4, x7, lsr #2\n"
     ASM_RET
-    "3: cmp x4, x1\n   b.hs 4f\n   ldrh w5, [x0, x4, lsl #1]\n   cmp w5, w3, uxth\n   b.eq 4f\n"
+    ".p2align 4\n3: cmp x4, x1\n   b.hs 4f\n   ldrh w5, [x0, x4, lsl #1]\n   cmp w5, w3, uxth\n   b.eq 4f\n"
     "add x4, x4, #1\n   b 3b\n"
     "4: mov x0, x4\n"
     ASM_RET
@@ -628,15 +628,15 @@ __asm__(
     "li a5, 0x0001000100010001\n   li a6, 0x8000800080008000\n"
     "mv t0, a2\n"
     // Halfwords until the index is a multiple of four, so the words are aligned.
-    "1: bgeu t0, a1, 9f\n   andi t1, t0, 3\n   beqz t1, 2f\n"
+    ".p2align 4\n1: bgeu t0, a1, 9f\n   andi t1, t0, 3\n   beqz t1, 2f\n"
     "slli t2, t0, 1\n   add t2, t2, a0\n   lhu t3, 0(t2)\n   beq t3, a3, 9f\n   addi t0, t0, 1\n   j 1b\n"
-    "2: addi t1, t0, 4\n   bltu a1, t1, 5f\n"
+    ".p2align 4\n2: addi t1, t0, 4\n   bltu a1, t1, 5f\n"
     "slli t2, t0, 1\n   add t2, t2, a0\n   ld t3, 0(t2)\n   xor t3, t3, a4\n"
     "sub t4, t3, a5\n   not t3, t3\n   and t4, t4, t3\n   and t4, t4, a6\n   bnez t4, 6f\n"
     "mv t0, t1\n   j 2b\n"
     "6: slli t1, t4, 48\n   bnez t1, 9f\n   addi t0, t0, 1\n   slli t1, t4, 32\n   bnez t1, 9f\n"
     "addi t0, t0, 1\n   slli t1, t4, 16\n   bnez t1, 9f\n   addi t0, t0, 1\n   j 9f\n"
-    "5: bgeu t0, a1, 9f\n   slli t2, t0, 1\n   add t2, t2, a0\n   lhu t3, 0(t2)\n   beq t3, a3, 9f\n"
+    ".p2align 4\n5: bgeu t0, a1, 9f\n   slli t2, t0, 1\n   add t2, t2, a0\n   lhu t3, 0(t2)\n   beq t3, a3, 9f\n"
     "addi t0, t0, 1\n   j 5b\n"
     "9: mv a0, t0\n"
     ASM_RET
@@ -660,7 +660,7 @@ __asm__(
     "xor %r8d, %r8d\n"
     "mov $0x0a0a0a0a, %eax\n   movd %eax, %xmm6\n   pshufd $0, %xmm6, %xmm6\n"
     "mov $0x53535353, %eax\n   movd %eax, %xmm7\n   pshufd $0, %xmm7, %xmm7\n"
-    "1:  movdqa (%r9), %xmm0\n   movdqa 16(%r9), %xmm1\n"
+    ".p2align 4\n1:  movdqa (%r9), %xmm0\n   movdqa 16(%r9), %xmm1\n"
     "movdqa %xmm0, %xmm2\n   movdqa %xmm1, %xmm3\n"
     "pcmpeqb %xmm6, %xmm0\n   pcmpeqb %xmm6, %xmm1\n   pcmpeqb %xmm7, %xmm2\n   pcmpeqb %xmm7, %xmm3\n"
     "pmovmskb %xmm0, %eax\n   pmovmskb %xmm1, %ecx\n   shl $16, %ecx\n   or %ecx, %eax\n"
@@ -674,7 +674,7 @@ __asm__(
     "xor %eax, %eax\n   cmp $3, %r8d\n   sete %al\n"
     ASM_RET
     // A line that starts with S: a name only if eight bytes say so.
-    "3:  bsf %ecx, %eax\n   lea -1(%rcx), %esi\n   and %esi, %ecx\n   lea (%r9,%rax), %rdi\n"
+    ".p2align 4\n3:  bsf %ecx, %eax\n   lea -1(%rcx), %esi\n   and %esi, %ecx\n   lea (%r9,%rax), %rdi\n"
     "lea 8(%rdi), %rsi\n   cmp %r10, %rsi\n   ja 7f\n   mov (%rdi), %rax\n"
     "movabs $0x3a706d6f63636553, %rsi\n   cmp %rsi, %rax\n   je 4f\n"
     "movabs $0x5f706d6f63636553, %rsi\n   cmp %rsi, %rax\n   jne 7f\n"
@@ -683,7 +683,7 @@ __asm__(
     "bts $1, %r8d\n   jc 8f\n   lea 16(%rdi), %rsi\n   jmp 5f\n"
     "4:  bts $0, %r8d\n   jc 8f\n   lea 8(%rdi), %rsi\n"
     // Blanks, one 0 and the newline, the newline no more than 32 bytes in.
-    "5:  cmp %r10, %rsi\n   jae 8f\n   movzbl (%rsi), %eax\n"
+    ".p2align 4\n5:  cmp %r10, %rsi\n   jae 8f\n   movzbl (%rsi), %eax\n"
     "cmp $32, %eax\n   je 6f\n   cmp $9, %eax\n   je 6f\n   cmp $48, %eax\n   jne 8f\n"
     "lea 1(%rsi), %rax\n   cmp %r10, %rax\n   jae 8f\n   cmpb $10, (%rax)\n   jne 8f\n"
     "sub %rdi, %rax\n   cmp $32, %rax\n   ja 8f\n"
@@ -702,7 +702,7 @@ __asm__(
     // byte starts a line.
     "mov x11, #-1\n   lsl x11, x11, x2\n   mov x12, #15\n   lsl x12, x12, x2\n"
     "mov w8, #0\n   movi v6.16b, #10\n   movi v7.16b, #83\n"
-    "1:  ldr q0, [x9]\n   cmeq v1.16b, v0.16b, v6.16b\n   cmeq v2.16b, v0.16b, v7.16b\n"
+    ".p2align 4\n1:  ldr q0, [x9]\n   cmeq v1.16b, v0.16b, v6.16b\n   cmeq v2.16b, v0.16b, v7.16b\n"
     "shrn v1.8b, v1.8h, #4\n   shrn v2.8b, v2.8h, #4\n   fmov x3, d1\n   fmov x4, d2\n"
     "and x4, x4, x11\n   orr x5, x12, x3, lsl #4\n   lsr x12, x3, #60\n"
     "ands x4, x4, x5\n   b.ne 3f\n"
@@ -711,7 +711,7 @@ __asm__(
     ASM_RET
     // A line that starts with S: a name only if eight bytes say so.
     "3:  and x4, x4, #0x1111111111111111\n"
-    "4:  rbit x5, x4\n   clz x5, x5\n   sub x6, x4, #1\n   and x4, x4, x6\n   add x7, x9, x5, lsr #2\n"
+    ".p2align 4\n4:  rbit x5, x4\n   clz x5, x5\n   sub x6, x4, #1\n   and x4, x4, x6\n   add x7, x9, x5, lsr #2\n"
     "add x5, x7, #8\n   cmp x5, x10\n   b.hi 7f\n   ldr x5, [x7]\n"
     "mov x6, #0x6553\n   movk x6, #0x6363, lsl #16\n   movk x6, #0x6d6f, lsl #32\n   movk x6, #0x3a70, lsl #48\n"
     "cmp x5, x6\n   b.eq 5f\n   movk x6, #0x5f70, lsl #48\n   cmp x5, x6\n   b.ne 7f\n"
@@ -721,7 +721,7 @@ __asm__(
     "tbnz w8, #1, 8f\n   orr w8, w8, #2\n   add x5, x7, #16\n   b 6f\n"
     "5:  tbnz w8, #0, 8f\n   orr w8, w8, #1\n   add x5, x7, #8\n"
     // Blanks, one 0 and the newline, the newline no more than 32 bytes in.
-    "6:  cmp x5, x10\n   b.hs 8f\n   ldrb w6, [x5]\n   cmp w6, #32\n   ccmp w6, #9, #4, ne\n"
+    ".p2align 4\n6:  cmp x5, x10\n   b.hs 8f\n   ldrb w6, [x5]\n   cmp w6, #32\n   ccmp w6, #9, #4, ne\n"
     "b.ne 9f\n   add x5, x5, #1\n   b 6b\n"
     "9:  cmp w6, #48\n   b.ne 8f\n   add x5, x5, #1\n   cmp x5, x10\n   b.hs 8f\n"
     "ldrb w6, [x5]\n   cmp w6, #10\n   b.ne 8f\n   sub x5, x5, x7\n   cmp x5, #32\n   b.hi 8f\n"
@@ -759,7 +759,7 @@ __asm__(
     "andi t1, a3, 2\n   bnez t1, 8f\n   ori a3, a3, 2\n   j 11f\n"
     "9:  andi t1, a3, 1\n   bnez t1, 8f\n   ori a3, a3, 1\n   addi a1, a0, 8\n"
     // Blanks, one 0 and the newline, the newline no more than 32 bytes in.
-    "11: bgeu a1, a4, 8f\n   lbu t1, 0(a1)\n   li t0, 32\n   beq t1, t0, 12f\n   li t0, 9\n   beq t1, t0, 12f\n"
+    ".p2align 4\n11: bgeu a1, a4, 8f\n   lbu t1, 0(a1)\n   li t0, 32\n   beq t1, t0, 12f\n   li t0, 9\n   beq t1, t0, 12f\n"
     "li t0, 48\n   bne t1, t0, 8f\n   addi a1, a1, 1\n   bgeu a1, a4, 8f\n"
     "lbu t1, 0(a1)\n   li t0, 10\n   bne t1, t0, 8f\n   sub a1, a1, a0\n   li t0, 32\n   bgtu a1, t0, 8f\n"
     "7:  addi a0, a0, 1\n   bnez t2, 4b\n   j 2b\n"

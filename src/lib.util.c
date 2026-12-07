@@ -37783,7 +37783,7 @@ process_scandir_failed:
         for (at = 0; at < count; at++)
                 free(found[at]);
 
-        free(found);
+        free(found); found = 0;
         closedir(folder);
         errno = saved;
 

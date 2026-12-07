@@ -122,7 +122,7 @@ __asm__(
     ASM_RET
     // Every slot in turn, the hash asked first.
     "10: li a7, 0\n   mv t0, a4\n"
-    "11: bgeu a7, a3, 19f\n   ld t1, 16(t0)\n   beq t1, a1, 14f\n"
+    ".p2align 4\n11: bgeu a7, a3, 19f\n   ld t1, 16(t0)\n   beq t1, a1, 14f\n"
     "13: addi a7, a7, 1\n   addi t0, t0, 80\n   j 11b\n"
     "19: li a0, -1\n"
     ASM_RET

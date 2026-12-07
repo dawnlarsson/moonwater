@@ -112,7 +112,7 @@ __asm__(
         SH_TAR_ASM_FUNC(sh_tar_header_sum)
         "cbz x0, 2f\n   mov x1, #0x00ff00ff00ff00ff\n   mov x2, #0\n   mov x3, #0\n"
         "mov x4, x0\n   add x5, x0, #512\n"
-        "1:  ldp x6, x7, [x4], #16\n   and x8, x6, x1\n   add x2, x2, x8\n   and x8, x1, x6, lsr #8\n   add x3, x3, x8\n"
+        ".p2align 4\n1:  ldp x6, x7, [x4], #16\n   and x8, x6, x1\n   add x2, x2, x8\n   and x8, x1, x6, lsr #8\n   add x3, x3, x8\n"
         "and x8, x7, x1\n   add x2, x2, x8\n   and x8, x1, x7, lsr #8\n   add x3, x3, x8\n   cmp x4, x5\n   b.lo 1b\n"
         "add x2, x2, x3\n   add x2, x2, x2, lsr #32\n   and x3, x2, #0xffff\n   ubfx x2, x2, #16, #16\n   add x2, x2, x3\n"
         "ldr x6, [x0, #148]\n   and x8, x6, x1\n   and x7, x1, x6, lsr #8\n   add x8, x8, x7\n"
@@ -125,7 +125,7 @@ __asm__(
         SH_TAR_ASM_FUNC(sh_tar_header_sum_match)
         "cbz x0, 3f\n   cmp x1, x2\n   b.eq 2f\n   mov x3, #0x0101010101010101\n"
         "mov x4, #0\n   mov x5, x0\n   add x6, x0, #512\n"
-        "1:  ldp x7, x8, [x5], #16\n   and x9, x3, x7, lsr #7\n   add x4, x4, x9\n"
+        ".p2align 4\n1:  ldp x7, x8, [x5], #16\n   and x9, x3, x7, lsr #7\n   add x4, x4, x9\n"
         "and x9, x3, x8, lsr #7\n   add x4, x4, x9\n   cmp x5, x6\n   b.lo 1b\n"
         "mov x9, #0x00ff00ff00ff00ff\n   and x7, x4, x9\n   and x8, x9, x4, lsr #8\n   add x4, x7, x8\n"
         "add x4, x4, x4, lsr #32\n   and x7, x4, #0xffff\n   ubfx x4, x4, #16, #16\n   add x4, x4, x7\n"
@@ -139,7 +139,7 @@ __asm__(
         SH_TAR_ASM_FUNC(sh_tar_base256)
         "cbz x0, 3f\n   cbz x1, 3f\n   cbz x2, 3f\n   ldrb w3, [x0]\n   tbnz w3, #6, 3f\n"
         "and x3, x3, #0x7f\n   mov x4, #1\n"
-        "1:  cmp x4, x1\n   b.hs 2f\n   tst x3, #0xff00000000000000\n   b.ne 3f\n"
+        ".p2align 4\n1:  cmp x4, x1\n   b.hs 2f\n   tst x3, #0xff00000000000000\n   b.ne 3f\n"
         "ldrb w5, [x0, x4]\n   orr x3, x5, x3, lsl #8\n   add x4, x4, #1\n   b 1b\n"
         "2:  str x3, [x2]\n   mov w0, #1\n" SH_TAR_ASM_RET
         "3:  mov w0, #0\n" SH_TAR_ASM_RET
@@ -172,12 +172,12 @@ __asm__(
         "lsr x8, x7, #32\n   add x7, x8, x7, lsl #12\n   and x7, x7, #0xffffff\n"
         "orr x7, x7, x4, lsl #24\n   str x7, [x2]\n   mov w0, #1\n" SH_TAR_ASM_RET
         "4:  cmp x1, #32\n   b.hs 11f\n   cbz w3, 10f\n   mov x4, #0\n"
-        "5:  cmp x4, x1\n   b.hs 10f\n   ldrb w3, [x0, x4]\n   cmp w3, #32\n   b.ne 6f\n   add x4, x4, #1\n   b 5b\n"
+        ".p2align 4\n5:  cmp x4, x1\n   b.hs 10f\n   ldrb w3, [x0, x4]\n   cmp w3, #32\n   b.ne 6f\n   add x4, x4, #1\n   b 5b\n"
         "6:  cbz w3, 10f\n   mov x5, #0\n   mov w6, #0\n"
-        "7:  sub w7, w3, #48\n   cmp w7, #7\n   b.hi 8f\n   tst x5, #0xe000000000000000\n   b.ne 11f\n"
+        ".p2align 4\n7:  sub w7, w3, #48\n   cmp w7, #7\n   b.hi 8f\n   tst x5, #0xe000000000000000\n   b.ne 11f\n"
         "orr x5, x7, x5, lsl #3\n   mov w6, #1\n   add x4, x4, #1\n   cmp x4, x1\n   b.hs 9f\n   ldrb w3, [x0, x4]\n   b 7b\n"
         "8:  cbz w6, 11f\n"
-        "13: cmp x4, x1\n   b.hs 9f\n   ldrb w3, [x0, x4]\n   cbz w3, 14f\n   cmp w3, #32\n   b.ne 11f\n"
+        ".p2align 4\n13: cmp x4, x1\n   b.hs 9f\n   ldrb w3, [x0, x4]\n   cbz w3, 14f\n   cmp w3, #32\n   b.ne 11f\n"
         "14: add x4, x4, #1\n   b 13b\n"
         "9:  str x5, [x2]\n   mov w0, #1\n" SH_TAR_ASM_RET
         "10: str xzr, [x2]\n   mov w0, #1\n" SH_TAR_ASM_RET
@@ -188,7 +188,7 @@ __asm__(
         SH_TAR_ASM_FUNC(sh_tar_field_moment)
         "cbz x0, 5f\n   cbz x2, 5f\n   cbz x1, 1f\n   ldrb w3, [x0]\n   tbz w3, #7, 1f\n"
         "sbfx x3, x3, #0, #7\n   mov x4, #1\n"
-        "2:  cmp x4, x1\n   b.hs 3f\n   lsl x5, x3, #8\n   cmp x3, x5, asr #8\n   b.ne 5f\n"
+        ".p2align 4\n2:  cmp x4, x1\n   b.hs 3f\n   lsl x5, x3, #8\n   cmp x3, x5, asr #8\n   b.ne 5f\n"
         "ldrb w6, [x0, x4]\n   orr x3, x5, x6\n   add x4, x4, #1\n   b 2b\n"
         "3:  str x3, [x2]\n   mov w0, #1\n" SH_TAR_ASM_RET
         "1:  stp x29, x30, [sp, #-32]!\n   str x2, [sp, #16]\n   add x2, sp, #24\n"
@@ -217,7 +217,7 @@ __asm__(
         "5:  sub x1, x1, #1\n   strb wzr, [x0, x1]\n   cbz x1, 9f\n   mov x3, x2\n   mov x4, #1\n"
         "6:  lsr x3, x3, #3\n   cbz x3, 7f\n   add x4, x4, #1\n   b 6b\n"
         "7:  cmp x4, x1\n   b.ls 8f\n   sub x4, x4, x1\n   add x4, x4, x4, lsl #1\n   lsr x2, x2, x4\n"
-        "8:  sub x1, x1, #1\n   and w3, w2, #7\n   add w3, w3, #48\n   strb w3, [x0, x1]\n   lsr x2, x2, #3\n   cbnz x1, 8b\n"
+        ".p2align 4\n8:  sub x1, x1, #1\n   and w3, w2, #7\n   add w3, w3, #48\n   strb w3, [x0, x1]\n   lsr x2, x2, #3\n   cbnz x1, 8b\n"
         "9:  " SH_TAR_ASM_RET
         SH_TAR_ASM_END(sh_tar_field_put_octal)
 );
@@ -248,7 +248,7 @@ __asm__(
         SH_TAR_ASM_FUNC(sh_tar_header_sum)
         SH_T_LD1
         "test r8, r8\n   jz 2f\n   mov r9, 0x00ff00ff00ff00ff\n   xor eax, eax\n   xor edx, edx\n   xor ecx, ecx\n"
-        "1:  mov r10, [r8 + rcx]\n   mov r11, r10\n   and r10, r9\n   add rax, r10\n"
+        ".p2align 4\n1:  mov r10, [r8 + rcx]\n   mov r11, r10\n   and r10, r9\n   add rax, r10\n"
         "shr r11, 8\n   and r11, r9\n   add rdx, r11\n   add rcx, 8\n   cmp rcx, 512\n   jb 1b\n"
         "add rax, rdx\n   mov rdx, rax\n   shr rdx, 32\n   add rax, rdx\n"
         "movzx edx, ax\n   shr rax, 16\n   movzx eax, ax\n   add eax, edx\n"
@@ -263,7 +263,7 @@ __asm__(
         SH_T_LD3
         "test r10, r10\n   jz 3f\n   cmp r11, r9\n   je 2f\n"
         "mov r8, 0x0101010101010101\n   xor eax, eax\n   xor ecx, ecx\n"
-        "1:  mov rdx, [r10 + rcx]\n   shr rdx, 7\n   and rdx, r8\n   add rax, rdx\n   add rcx, 8\n   cmp rcx, 512\n   jb 1b\n"
+        ".p2align 4\n1:  mov rdx, [r10 + rcx]\n   shr rdx, 7\n   and rdx, r8\n   add rax, rdx\n   add rcx, 8\n   cmp rcx, 512\n   jb 1b\n"
         "mov rcx, 0x00ff00ff00ff00ff\n   mov rdx, rax\n   and rax, rcx\n   shr rdx, 8\n   and rdx, rcx\n   add rax, rdx\n"
         "mov rdx, rax\n   shr rdx, 32\n   add rax, rdx\n   movzx edx, ax\n   shr rax, 16\n   movzx eax, ax\n   add rax, rdx\n"
         "mov rdx, [r10 + 148]\n   shr rdx, 7\n   and rdx, r8\n   imul rdx, r8\n   shr rdx, 56\n   sub rax, rdx\n"
@@ -277,7 +277,7 @@ __asm__(
         SH_T_LD3
         "test r10, r10\n   jz 3f\n   test r11, r11\n   jz 3f\n   test r9, r9\n   jz 3f\n"
         "movzx eax, byte ptr [r10]\n   test eax, 0x40\n   jnz 3f\n   and eax, 0x7f\n   mov ecx, 1\n"
-        "1:  cmp rcx, r11\n   jae 2f\n   mov rdx, rax\n   shr rdx, 56\n   jnz 3f\n"
+        ".p2align 4\n1:  cmp rcx, r11\n   jae 2f\n   mov rdx, rax\n   shr rdx, 56\n   jnz 3f\n"
         "shl rax, 8\n   movzx edx, byte ptr [r10 + rcx]\n   or rax, rdx\n   inc rcx\n   jmp 1b\n"
         "2:  mov [r9], rax\n   mov eax, 1\n" SH_TAR_ASM_RET
         "3:  xor eax, eax\n" SH_TAR_ASM_RET
@@ -319,12 +319,12 @@ __asm__(
         "mov rdx, 0x0000ffff0000ffff\n   and r8, rdx\n   mov rdx, r8\n   shr rdx, 32\n   shl r8, 12\n   add r8, rdx\n"
         "and r8d, 0xffffff\n   shr r8, 3\n   mov [r9], r8\n   mov eax, 1\n" SH_TAR_ASM_RET
         "4:  cmp r11, 32\n   jae 11f\n   test eax, eax\n   jz 15f\n   xor ecx, ecx\n"
-        "5:  cmp rcx, r11\n   jae 15f\n   movzx eax, byte ptr [r10 + rcx]\n   cmp eax, 32\n   jne 6f\n   inc rcx\n   jmp 5b\n"
+        ".p2align 4\n5:  cmp rcx, r11\n   jae 15f\n   movzx eax, byte ptr [r10 + rcx]\n   cmp eax, 32\n   jne 6f\n   inc rcx\n   jmp 5b\n"
         "6:  test eax, eax\n   jz 15f\n   xor r8d, r8d\n   xor edx, edx\n"
-        "7:  sub eax, 48\n   cmp eax, 7\n   ja 8f\n   mov rdx, r8\n   shr rdx, 61\n   jnz 11f\n"
+        ".p2align 4\n7:  sub eax, 48\n   cmp eax, 7\n   ja 8f\n   mov rdx, r8\n   shr rdx, 61\n   jnz 11f\n"
         "shl r8, 3\n   or r8, rax\n   mov edx, 1\n   inc rcx\n   cmp rcx, r11\n   jae 9f\n   movzx eax, byte ptr [r10 + rcx]\n   jmp 7b\n"
         "8:  test edx, edx\n   jz 11f\n"
-        "13: cmp rcx, r11\n   jae 9f\n   movzx eax, byte ptr [r10 + rcx]\n   test eax, eax\n   jz 14f\n   cmp eax, 32\n   jne 11f\n"
+        ".p2align 4\n13: cmp rcx, r11\n   jae 9f\n   movzx eax, byte ptr [r10 + rcx]\n   test eax, eax\n   jz 14f\n   cmp eax, 32\n   jne 11f\n"
         "14: inc rcx\n   jmp 13b\n"
         "9:  mov [r9], r8\n   mov eax, 1\n" SH_TAR_ASM_RET
         "15: mov qword ptr [r9], 0\n   mov eax, 1\n" SH_TAR_ASM_RET
@@ -338,7 +338,7 @@ __asm__(
         "test " SH_T_A2 ", " SH_T_A2 "\n   jz 1f\n   movzx eax, byte ptr [" SH_T_A1 "]\n   test eax, 0x80\n   jz 1f\n"
         SH_T_LD3
         "shl rax, 57\n   sar rax, 57\n   mov ecx, 1\n"
-        "2:  cmp rcx, r11\n   jae 3f\n   mov rdx, rax\n   shl rdx, 8\n   mov r8, rdx\n   sar r8, 8\n   cmp r8, rax\n   jne 5f\n"
+        ".p2align 4\n2:  cmp rcx, r11\n   jae 3f\n   mov rdx, rax\n   shl rdx, 8\n   mov r8, rdx\n   sar r8, 8\n   cmp r8, rax\n   jne 5f\n"
         "movzx eax, byte ptr [r10 + rcx]\n   or rax, rdx\n   inc rcx\n   jmp 2b\n"
         "3:  mov [r9], rax\n   mov eax, 1\n" SH_TAR_ASM_RET
         "1:  push rbx\n   sub rsp, 48\n   mov rbx, " SH_T_A3 "\n   lea " SH_T_A3 ", [rsp + 32]\n"
@@ -376,7 +376,7 @@ __asm__(
         "5:  dec r11\n   mov byte ptr [r10 + r11], 0\n   test r11, r11\n   jz 9f\n   mov rax, r9\n   mov ecx, 1\n"
         "6:  shr rax, 3\n   jz 7f\n   inc rcx\n   jmp 6b\n"
         "7:  cmp rcx, r11\n   jbe 8f\n   sub rcx, r11\n   lea rcx, [rcx + rcx*2]\n   shr r9, cl\n"
-        "8:  dec r11\n   mov eax, r9d\n   and eax, 7\n   add eax, 48\n   mov [r10 + r11], al\n   shr r9, 3\n   test r11, r11\n   jnz 8b\n"
+        ".p2align 4\n8:  dec r11\n   mov eax, r9d\n   and eax, 7\n   add eax, 48\n   mov [r10 + r11], al\n   shr r9, 3\n   test r11, r11\n   jnz 8b\n"
         "9:  " SH_TAR_ASM_RET
         SH_TAR_ASM_END(sh_tar_field_put_octal)
 
@@ -417,7 +417,7 @@ __asm__(
         SH_TAR_ASM_FUNC(sh_tar_base256)
         "beqz a0, 3f\n   beqz a1, 3f\n   beqz a2, 3f\n   lbu t0, 0(a0)\n   andi t1, t0, 0x40\n   bnez t1, 3f\n"
         "andi t0, t0, 0x7f\n   li t2, 1\n"
-        "1:  bgeu t2, a1, 2f\n   srli t3, t0, 56\n   bnez t3, 3f\n"
+        ".p2align 4\n1:  bgeu t2, a1, 2f\n   srli t3, t0, 56\n   bnez t3, 3f\n"
         "add t4, a0, t2\n   lbu t4, 0(t4)\n   slli t0, t0, 8\n   or t0, t0, t4\n   addi t2, t2, 1\n   j 1b\n"
         "2:  sd t0, 0(a2)\n   li a0, 1\n" SH_TAR_ASM_RET
         "3:  li a0, 0\n" SH_TAR_ASM_RET
@@ -455,12 +455,12 @@ __asm__(
         "li t1, 0x0000ffff0000ffff\n   and t5, t5, t1\n   srli t4, t5, 32\n   slli t5, t5, 12\n   add t5, t5, t4\n"
         "li t1, 0xffffff\n   and t5, t5, t1\n   srli t5, t5, 3\n   sd t5, 0(a2)\n   li a0, 1\n" SH_TAR_ASM_RET
         "4:  li t1, 32\n   bgeu a1, t1, 11f\n   beqz t0, 10f\n   li t2, 0\n"
-        "5:  bgeu t2, a1, 10f\n   add t3, a0, t2\n   lbu t0, 0(t3)\n   bne t0, t1, 6f\n   addi t2, t2, 1\n   j 5b\n"
+        ".p2align 4\n5:  bgeu t2, a1, 10f\n   add t3, a0, t2\n   lbu t0, 0(t3)\n   bne t0, t1, 6f\n   addi t2, t2, 1\n   j 5b\n"
         "6:  beqz t0, 10f\n   li t4, 0\n   li t5, 0\n   li t6, 7\n"
-        "7:  addi t3, t0, -48\n   bgtu t3, t6, 8f\n   srli a3, t4, 61\n   bnez a3, 11f\n"
+        ".p2align 4\n7:  addi t3, t0, -48\n   bgtu t3, t6, 8f\n   srli a3, t4, 61\n   bnez a3, 11f\n"
         "slli t4, t4, 3\n   or t4, t4, t3\n   li t5, 1\n   addi t2, t2, 1\n   bgeu t2, a1, 9f\n   add t3, a0, t2\n   lbu t0, 0(t3)\n   j 7b\n"
         "8:  beqz t5, 11f\n"
-        "13: bgeu t2, a1, 9f\n   add t3, a0, t2\n   lbu t0, 0(t3)\n   beqz t0, 14f\n   bne t0, t1, 11f\n"
+        ".p2align 4\n13: bgeu t2, a1, 9f\n   add t3, a0, t2\n   lbu t0, 0(t3)\n   beqz t0, 14f\n   bne t0, t1, 11f\n"
         "14: addi t2, t2, 1\n   j 13b\n"
         "9:  sd t4, 0(a2)\n   li a0, 1\n" SH_TAR_ASM_RET
         "10: sd zero, 0(a2)\n   li a0, 1\n" SH_TAR_ASM_RET
@@ -471,7 +471,7 @@ __asm__(
         SH_TAR_ASM_FUNC(sh_tar_field_moment)
         "beqz a0, 5f\n   beqz a2, 5f\n   beqz a1, 1f\n   lbu t0, 0(a0)\n   andi t1, t0, 0x80\n   beqz t1, 1f\n"
         "slli t0, t0, 57\n   srai t0, t0, 57\n   li t2, 1\n"
-        "2:  bgeu t2, a1, 3f\n   slli t3, t0, 8\n   srai t4, t3, 8\n   bne t4, t0, 5f\n"
+        ".p2align 4\n2:  bgeu t2, a1, 3f\n   slli t3, t0, 8\n   srai t4, t3, 8\n   bne t4, t0, 5f\n"
         "add t5, a0, t2\n   lbu t5, 0(t5)\n   or t0, t3, t5\n   addi t2, t2, 1\n   j 2b\n"
         "3:  sd t0, 0(a2)\n   li a0, 1\n" SH_TAR_ASM_RET
         "1:  addi sp, sp, -32\n   sd ra, 24(sp)\n   sd a2, 16(sp)\n   addi a2, sp, 8\n"

@@ -24,7 +24,7 @@ __asm__(
     "movzbl (%rdi), %eax\n   sub $48, %eax\n   cmp $9, %eax\n   ja 8f\n"
     "lea string_set_name(%rip), %r10\n   test %eax, %eax\n   jz 5f\n"
     "lea 1(%rdi), %rdx\n   movzbl (%rdx), %ecx\n   lea -48(%rcx), %r9d\n   cmp $9, %r9d\n   ja 4f\n"
-    "1:  lea (%rax,%rax,4), %rax\n   lea (%r9,%rax,2), %rax\n   inc %rdx\n"
+    ".p2align 4\n1:  lea (%rax,%rax,4), %rax\n   lea (%r9,%rax,2), %rax\n   inc %rdx\n"
     "movzbl (%rdx), %ecx\n   lea -48(%rcx), %r9d\n   cmp $9, %r9d\n   jbe 1b\n"
     // %ecx is the byte after the digits, %rdx where it stands.
     "cmpb $0, (%r10,%rcx)\n   jne 8f\n   mov %rdx, %rcx\n   sub %rdi, %rcx\n   cmp $18, %rcx\n   ja 6f\n"
@@ -48,7 +48,7 @@ __asm__(
     "ldrb w2, [x0]\n   sub w2, w2, #48\n   cmp w2, #9\n   b.hi 8f\n"
     "adrp x10, string_set_name\n   add x10, x10, :lo12:string_set_name\n   cbz w2, 5f\n"
     "add x1, x0, #1\n   ldrb w4, [x1]\n   sub w5, w4, #48\n   cmp w5, #9\n   b.hi 4f\n"
-    "1:  add x2, x2, x2, lsl #2\n   add x2, x5, x2, lsl #1\n"
+    ".p2align 4\n1:  add x2, x2, x2, lsl #2\n   add x2, x5, x2, lsl #1\n"
     "ldrb w4, [x1, #1]!\n   sub w5, w4, #48\n   cmp w5, #9\n   b.ls 1b\n"
     // w4 is the byte after the digits, x1 where it stands.
     "ldrb w6, [x10, x4]\n   cbnz w6, 8f\n   sub x6, x1, x0\n   cmp x6, #18\n   b.hi 6f\n"
@@ -105,7 +105,7 @@ __asm__(
     // The digits, the first one's value in %eax at %rdi.
     "2:  lea 1(%rdi), %rdx\n   movzbl (%rdx), %ecx\n   test %eax, %eax\n   jz 4f\n"
     "lea -48(%rcx), %r9d\n   cmp $9, %r9d\n   ja 4f\n"
-    "3:  lea (%rax,%rax,4), %rax\n   lea (%r9,%rax,2), %rax\n   inc %rdx\n"
+    ".p2align 4\n3:  lea (%rax,%rax,4), %rax\n   lea (%r9,%rax,2), %rax\n   inc %rdx\n"
     "movzbl (%rdx), %ecx\n   lea -48(%rcx), %r9d\n   cmp $9, %r9d\n   jbe 3b\n"
     // Nineteen digits are exact in 64 bits and fit when the sign is clear.
     "mov %rdx, %r8\n   sub %rdi, %r8\n   cmp $18, %r8\n   jbe 4f\n"
@@ -117,11 +117,11 @@ __asm__(
     "14: neg %rax\n   mov $1, %edx\n"
     ASM_RET
     // Blanks after the number, then the end.
-    "12: cmp $32, %ecx\n   je 13f\n   cmp $9, %ecx\n   jne 9f\n"
+    ".p2align 4\n12: cmp $32, %ecx\n   je 13f\n   cmp $9, %ecx\n   jne 9f\n"
     "13: inc %rdx\n   movzbl (%rdx), %ecx\n   test %ecx, %ecx\n   jz 8b\n   jmp 12b\n"
     // Not a digit in front: blanks, then the end, a sign or a digit.
     "30: add $48, %eax\n"
-    "31: cmp $32, %eax\n   je 32f\n   cmp $9, %eax\n   jne 33f\n"
+    ".p2align 4\n31: cmp $32, %eax\n   je 32f\n   cmp $9, %eax\n   jne 33f\n"
     "32: inc %rdi\n   movzbl (%rdi), %eax\n   jmp 31b\n"
     "33: test %eax, %eax\n   jz 7f\n   cmp $45, %eax\n   je 34f\n   cmp $43, %eax\n   je 35f\n"
     "sub $48, %eax\n   cmp $9, %eax\n   jbe 2b\n   jmp 9f\n"
@@ -141,7 +141,7 @@ __asm__(
     // The digits, the first one's value in w2 at x0.
     "2:  add x1, x0, #1\n   ldrb w4, [x1]\n   cbz w2, 4f\n"
     "sub w5, w4, #48\n   cmp w5, #9\n   b.hi 4f\n"
-    "3:  add x2, x2, x2, lsl #2\n   add x2, x5, x2, lsl #1\n"
+    ".p2align 4\n3:  add x2, x2, x2, lsl #2\n   add x2, x5, x2, lsl #1\n"
     "ldrb w4, [x1, #1]!\n   sub w5, w4, #48\n   cmp w5, #9\n   b.ls 3b\n"
     // Nineteen digits are exact in 64 bits and fit when the sign is clear.
     "sub x6, x1, x0\n   cmp x6, #18\n   b.ls 4f\n   cmp x6, #19\n   b.hi 9f\n   tbnz x2, #63, 9f\n"
@@ -152,11 +152,11 @@ __asm__(
     "14: neg x0, x2\n   mov x1, #1\n"
     ASM_RET
     // Blanks after the number, then the end.
-    "12: cmp w4, #32\n   ccmp w4, #9, #4, ne\n   b.ne 9f\n"
+    ".p2align 4\n12: cmp w4, #32\n   ccmp w4, #9, #4, ne\n   b.ne 9f\n"
     "ldrb w4, [x1, #1]!\n   cbz w4, 8b\n   b 12b\n"
     // Not a digit in front: blanks, then the end, a sign or a digit.
     "30: add w2, w2, #48\n"
-    "31: cmp w2, #32\n   ccmp w2, #9, #4, ne\n   b.ne 33f\n   ldrb w2, [x0, #1]!\n   b 31b\n"
+    ".p2align 4\n31: cmp w2, #32\n   ccmp w2, #9, #4, ne\n   b.ne 33f\n   ldrb w2, [x0, #1]!\n   b 31b\n"
     "33: cbz w2, 7f\n   cmp w2, #45\n   b.eq 34f\n   cmp w2, #43\n   b.eq 35f\n"
     "sub w2, w2, #48\n   cmp w2, #9\n   b.ls 2b\n   b 9f\n"
     "34: mov w11, #1\n"
@@ -186,11 +186,11 @@ __asm__(
     "14: neg a0, t0\n   li a1, 1\n"
     ASM_RET
     // Blanks after the number, then the end.
-    "12: li t1, 32\n   beq t3, t1, 13f\n   li t1, 9\n   bne t3, t1, 9f\n"
+    ".p2align 4\n12: li t1, 32\n   beq t3, t1, 13f\n   li t1, 9\n   bne t3, t1, 9f\n"
     "13: addi a1, a1, 1\n   lbu t3, 0(a1)\n   beqz t3, 8b\n   j 12b\n"
     // Not a digit in front: blanks, then the end, a sign or a digit.
     "30: addi t0, t0, 48\n"
-    "31: li t1, 32\n   beq t0, t1, 32f\n   li t1, 9\n   bne t0, t1, 33f\n"
+    ".p2align 4\n31: li t1, 32\n   beq t0, t1, 32f\n   li t1, 9\n   bne t0, t1, 33f\n"
     "32: addi a0, a0, 1\n   lbu t0, 0(a0)\n   j 31b\n"
     "33: beqz t0, 7f\n   li t1, 45\n   beq t0, t1, 34f\n   li t1, 43\n   beq t0, t1, 35f\n"
     "addi t0, t0, -48\n   bltu t0, t6, 2b\n   j 9f\n"

@@ -305,8 +305,7 @@ __asm__(
         "b.ne 98f\n"
         "ldp w8, w9, [x0, #24]\n"      /* w8 = r[6] (rx), w9 = r[7] (ry) */
         "tbnz w8, #31, 98f\n"
-        "tst w9, #0x80000000\n"
-        "b.ne 98f\n"
+        "tbnz w9, #31, 98f\n"
         "sxtw x9, w9\n"                /* x9 = ry (>= 0) */
         "ldp w10, w11, [x0, #4]\n"     /* r[1], r[2] */
         "ldp w12, w13, [x0, #12]\n"    /* r[3], r[4] */

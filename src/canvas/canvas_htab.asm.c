@@ -155,7 +155,7 @@ __asm__(
         "cbz w3, 1f\n   lsr x8, x1, #12\n   mul x8, x8, x7\n   lsr x8, x8, #20\n   b 2f\n"
         "1:  mov w8, w1\n   mul x8, x8, x7\n   lsr x8, x8, #24\n"
         "2:  and x8, x8, x6\n   add w9, w2, #1\n"
-        "3:  ldr w10, [x4, x8, lsl #2]\n   cbz w10, 5f\n   add x8, x8, #1\n   and x8, x8, x6\n   subs x5, x5, #1\n   b.ne 3b\n"
+        ".p2align 4\n3:  ldr w10, [x4, x8, lsl #2]\n   cbz w10, 5f\n   add x8, x8, #1\n   and x8, x8, x6\n   subs x5, x5, #1\n   b.ne 3b\n"
         "4:  " CHTAB_ASM_RET
         "5:  str w9, [x4, x8, lsl #2]\n" CHTAB_ASM_RET
         CHTAB_ASM_END(chtab_put)
@@ -189,7 +189,7 @@ __asm__(
         "str wzr, [x4, x2, lsl #2]\n   subs x5, x5, #1\n   b.eq 8f\n"
         "movz x10, #0x7c15\n   movk x10, #0x7f4a, lsl #16\n   movk x10, #0x79b9, lsl #32\n   movk x10, #0x9e37, lsl #48\n"
         "add x11, x2, #1\n   and x11, x11, x6\n"
-        "1:  ldr w12, [x4, x11, lsl #2]\n   cbz w12, 8f\n   sub x13, x12, #1\n   cmp x13, x9\n   b.hs 4f\n"
+        ".p2align 4\n1:  ldr w12, [x4, x11, lsl #2]\n   cbz w12, 8f\n   sub x13, x12, #1\n   cmp x13, x9\n   b.hs 4f\n"
         "madd x14, x13, x8, x7\n   cbz w3, 2f\n   ldr x14, [x14]\n   lsr x14, x14, #12\n   mul x14, x14, x10\n   lsr x14, x14, #20\n   b 3f\n"
         "2:  ldr w14, [x14]\n   mul x14, x14, x10\n   lsr x14, x14, #24\n"
         "3:  and x14, x14, x6\n   sub x15, x2, x14\n   and x15, x15, x6\n   sub x16, x11, x14\n   and x16, x16, x6\n"
@@ -245,7 +245,7 @@ __asm__(
         "shr r9, 12\n   imul rax, r9\n   shr rax, 20\n   jmp 2f\n"
         "1:  mov r9d, r9d\n   imul rax, r9\n   shr rax, 24\n"
         "2:  and rax, r8\n   inc r10d\n"
-        "3:  cmp dword ptr [rdx + rax * 4], 0\n   je 5f\n   inc rax\n   and rax, r8\n   dec rcx\n   jnz 3b\n"
+        ".p2align 4\n3:  cmp dword ptr [rdx + rax * 4], 0\n   je 5f\n   inc rax\n   and rax, r8\n   dec rcx\n   jnz 3b\n"
         "4:  " CHTAB_ASM_RET
         "5:  mov [rdx + rax * 4], r10d\n" CHTAB_ASM_RET
         CHTAB_ASM_END(chtab_put)
@@ -263,7 +263,7 @@ __asm__(
         "mov rax, r10\n   shr rax, 12\n   imul rdx, rax\n   shr rdx, 20\n   jmp 2f\n"
         "1:  mov eax, r10d\n   imul rdx, rax\n   shr rdx, 24\n"
         "2:  and rdx, r8\n"
-        "3:  mov esi, [rbx + rdx * 4]\n   test esi, esi\n   jz 8f\n   dec rsi\n   cmp rsi, r9\n   jae 6f\n"
+        ".p2align 4\n3:  mov esi, [rbx + rdx * 4]\n   test esi, esi\n   jz 8f\n   dec rsi\n   cmp rsi, r9\n   jae 6f\n"
         "mov rax, rsi\n   imul rax, r15\n   add rax, r14\n   test r13d, r13d\n   jz 4f\n   mov rax, [rax]\n   jmp 5f\n"
         "4:  mov eax, [rax]\n"
         "5:  cmp rax, r10\n   jne 6f\n   test r11d, r11d\n   jnz 7f\n   test r12, r12\n   jz 10f\n   mov [r12], rdx\n"
@@ -284,7 +284,7 @@ __asm__(
         "test r12, r12\n   jz 8f\n   test r13, r13\n   jle 8f\n   test r14, r14\n   jle 8f\n"
         "mov dword ptr [rbx + r10 * 4], 0\n   dec rcx\n   jz 8f\n"
         "mov r15, 0x9e3779b97f4a7c15\n   lea rbp, [r10 + 1]\n   and rbp, r8\n"
-        "1:  mov r9d, [rbx + rbp * 4]\n   test r9d, r9d\n   jz 8f\n   lea rax, [r9 - 1]\n   cmp rax, r14\n   jae 4f\n"
+        ".p2align 4\n1:  mov r9d, [rbx + rbp * 4]\n   test r9d, r9d\n   jz 8f\n   lea rax, [r9 - 1]\n   cmp rax, r14\n   jae 4f\n"
         "imul rax, r13\n   add rax, r12\n   test r11d, r11d\n   jz 2f\n   mov rax, [rax]\n   shr rax, 12\n   imul rax, r15\n   shr rax, 20\n   jmp 3f\n"
         "2:  mov eax, [rax]\n   imul rax, r15\n   shr rax, 24\n"
         "3:  and rax, r8\n   mov rdx, r10\n   sub rdx, rax\n   and rdx, r8\n   sub rax, rbp\n   neg rax\n   and rax, r8\n"

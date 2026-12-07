@@ -400,7 +400,7 @@ __asm__(
     WATERLINK_SMALL_WIPE
     ASM_RET
     "3:  pxor %xmm6, %xmm6\n   xor %eax, %eax\n"
-    "4:  movdqu %xmm6, 16(%rsi,%rax)\n   add $16, %rax\n   cmp %rdx, %rax\n   jb 4b\n"
+    ".p2align 4\n4:  movdqu %xmm6, 16(%rsi,%rax)\n   add $16, %rax\n   cmp %rdx, %rax\n   jb 4b\n"
     "xor %eax, %eax\n"
     WATERLINK_SMALL_WIPE
     ASM_RET

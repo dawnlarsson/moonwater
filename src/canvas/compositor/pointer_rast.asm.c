@@ -260,7 +260,7 @@ __asm__(
         PRAST_HELPER(prast_isqrt)
         "cbz x0, 2f\n   clz x1, x0\n   mov x2, #63\n   sub x1, x2, x1\n   lsr x1, x1, #1\n"
         "add x1, x1, #1\n   mov x2, #1\n   lsl x1, x2, x1\n"
-        "1:  udiv x2, x0, x1\n   add x2, x2, x1\n   lsr x2, x2, #1\n   cmp x2, x1\n   b.hs 3f\n   mov x1, x2\n   b 1b\n"
+        ".p2align 4\n1:  udiv x2, x0, x1\n   add x2, x2, x1\n   lsr x2, x2, #1\n   cmp x2, x1\n   b.hs 3f\n   mov x1, x2\n   b 1b\n"
         "3:  mov x0, x1\n"
         "2:  " PRAST_ASM_RET
         PRAST_HELPER_END(prast_isqrt)
@@ -408,7 +408,7 @@ __asm__(
         "3:  cmp w22, w23\n   b.ge 90f\n   sxtw x4, w22\n   lsl x4, x4, #8\n   add x4, x4, #128\n   sub x4, x4, x16\n"
         "mul x5, x4, x4\n   cmp x5, x15\n   b.gt 8f\n"
         "mov x6, #128\n   sub x6, x6, x28\n   mov x7, #0\n"
-        "4:  cmp w7, w21\n   b.ge 8f\n   mul x0, x6, x6\n   add x0, x0, x5\n   cmp x0, x15\n   b.gt 7f\n   cmp x0, x17\n   b.lt 7f\n"
+        "4:  cmp w7, w21\n   b.ge 8f\n   madd x0, x6, x6, x5\n   cmp x0, x15\n   b.gt 7f\n   cmp x0, x17\n   b.lt 7f\n"
         "neg x8, x4\n   cmp x6, #0\n   b.lt 5f\n   cmp x8, #0\n   b.le 5f\n   mov x9, #0\n   mov x10, x6\n   mov x11, x8\n   b 6f\n"
         "5:  cmp x6, #0\n   b.le 10f\n   mov x9, #1024\n   neg x10, x8\n   mov x11, x6\n   b 6f\n"
         "10: cmp x8, #0\n   b.ge 11f\n   mov x9, #2048\n   neg x10, x6\n   neg x11, x8\n   b 6f\n"
@@ -461,19 +461,19 @@ __asm__(
         "mov x8, #0x80000000\n   sdiv x23, x8, x6\n"
         "ldrsw x8, [x19, #44]\n   lsl x8, x8, #16\n   sdiv x8, x8, x6\n   add x24, x8, #128\n"
         "ldrsw x8, [x19, #48]\n   lsl x8, x8, #16\n   sdiv x8, x8, x6\n   add x25, x8, #128\n"
-        "ldr w26, [x19, #52]\n   ldr w8, [x19, #56]\n   add w27, w26, w8\n   ldr x28, [sp, #40]\n" /* row, end_row, bound */
+        "ldp w26, w8, [x19, #52]\n   add w27, w26, w8\n   ldr x28, [sp, #40]\n" /* row, end_row, bound */
         "2:  cmp w26, w27\n   b.ge 80f\n   sxtw x8, w26\n   lsl x8, x8, #1\n   add x8, x8, #1\n"
         "mul x8, x8, x23\n   asr x8, x8, #16\n   sub x8, x8, x25\n" /* v */
         "cmp x8, x28\n   b.gt 3f\n   neg x9, x28\n   cmp x8, x9\n   b.ge 5f\n"
         /* fast zero row */
         "3:  ldr w9, [x19, #40]\n   mov x10, #0\n"
-        "4:  strb wzr, [x21, x10]\n   strb wzr, [x22, x10]\n   add x10, x10, #1\n   cmp w10, w9\n   b.lt 4b\n   b 9f\n"
+        ".p2align 4\n4:  strb wzr, [x21, x10]\n   strb wzr, [x22, x10]\n   add x10, x10, #1\n   cmp w10, w9\n   b.lt 4b\n   b 9f\n"
         "5:  str x8, [sp, #64]\n   mov x9, x23\n   lsl x10, x23, #1\n   str x10, [sp, #72]\n   mov x11, #0\n   ldr w12, [x19, #40]\n"
         "6:  cmp w11, w12\n   b.ge 9f\n   asr x2, x9, #16\n   sub x2, x2, x24\n   ldr x10, [sp, #72]\n   add x9, x9, x10\n"
         "cmp x2, x28\n   b.gt 7f\n   neg x13, x28\n   cmp x2, x13\n   b.lt 7f\n"
-        "str x9, [sp, #80]\n   str x11, [sp, #88]\n   mov x0, x20\n   mov x1, sp\n   ldr x3, [sp, #64]\n"
+        "stp x9, x11, [sp, #80]\n   mov x0, x20\n   mov x1, sp\n   ldr x3, [sp, #64]\n"
         "add x4, x21, x11\n   add x5, x22, x11\n   bl " PRAST_SYM(prast_dyn_cover) "\n"
-        "ldr x9, [sp, #80]\n   ldr x11, [sp, #88]\n   ldr w12, [x19, #40]\n   add x11, x11, #1\n   b 6b\n"
+        "ldp x9, x11, [sp, #80]\n   ldr w12, [x19, #40]\n   add x11, x11, #1\n   b 6b\n"
         "7:  strb wzr, [x21, x11]\n   strb wzr, [x22, x11]\n   add x11, x11, #1\n   b 6b\n"
         "9:  ldrsw x8, [x19, #60]\n   add x21, x21, x8\n   add x22, x22, x8\n   add w26, w26, #1\n   b 2b\n"
 
@@ -482,22 +482,22 @@ __asm__(
         "ldr w9, [x20, #4]\n   cmp w9, #11\n   b.lo 33f\n"
         /* invalid art/hot/shape: zero output safely */
         "31: ldr w4, [x19, #40]\n   ldr w5, [x19, #56]\n   ldrsw x6, [x19, #60]\n"
-        "32: mov x10, #0\n"
-        "321: strb wzr, [x21, x10]\n   strb wzr, [x22, x10]\n   add x10, x10, #1\n   cmp w10, w4\n   b.lt 321b\n"
+        ".p2align 4\n32: mov x10, #0\n"
+        ".p2align 4\n321: strb wzr, [x21, x10]\n   strb wzr, [x22, x10]\n   add x10, x10, #1\n   cmp w10, w4\n   b.lt 321b\n"
         "add x21, x21, x6\n   add x22, x22, x6\n   subs w5, w5, #1\n   b.gt 32b\n   b 80f\n"
         /* valid bitmap: n in w23, all in w24, scale in x6 */
         "33: mov w23, #4\n   mov w10, #2\n   cmp x6, #1024\n   csel w23, w23, w10, lt\n   mul w24, w23, w23\n"
         /* build share[e*(all+1)+f][2] at [sp+192] */
         "add x10, sp, #192\n   add w11, w24, #1\n   mul x12, x24, x6\n   mov w13, #0\n" /* e=0 */
-        "34: cmp w13, w24\n   b.gt 39f\n   mov w14, #0\n" /* f=0 */
-        "35: add w15, w13, w14\n   cmp w15, w24\n   b.gt 38f\n"
+        ".p2align 4\n34: cmp w13, w24\n   b.gt 39f\n   mov w14, #0\n" /* f=0 */
+        ".p2align 4\n35: add w15, w13, w14\n   cmp w15, w24\n   b.gt 38f\n"
         "cmp x6, #256\n   b.lt 36f\n"
         "mov w15, #255\n   mul w16, w13, w15\n   udiv w16, w16, w24\n" /* lined */
         "mov w17, #0\n   cbz w14, 37f\n   mul w17, w14, w15\n   sub w15, w24, w13\n   udiv w17, w17, w15\n   b 37f\n"
         "36: mov x15, #65280\n   mul x16, x13, x15\n   udiv x16, x16, x12\n   cmp x16, #255\n   mov x0, #255\n   csel x16, x0, x16, gt\n"
         "mul x17, x14, x15\n   udiv x17, x17, x12\n   sub x15, x0, x16\n   cmp x17, x15\n   csel x17, x15, x17, gt\n"
         "cbz x17, 37f\n   mul x17, x17, x0\n   udiv x17, x17, x15\n"
-        "37: mul w15, w13, w11\n   add w15, w15, w14\n   lsl w15, w15, #1\n"
+        "37: madd w15, w13, w11, w14\n   lsl w15, w15, #1\n"
         "strb w17, [x10, x15]\n   add w15, w15, #1\n   strb w16, [x10, x15]\n   add w14, w14, #1\n   b 35b\n"
         "38: add w13, w13, #1\n   b 34b\n"
         /* step = (32768<<16)/(all*scale) -> [sp+24]; ox -> x25; oy -> x26; shape_art -> x27 */
@@ -506,39 +506,39 @@ __asm__(
         "lsl x9, x9, #1\n   ldrsb x12, [x8, x9]\n   add x9, x9, #1\n   ldrsb x13, [x8, x9]\n"
         "ldrsw x14, [x19, #44]\n   lsl x14, x14, #16\n   sdiv x14, x14, x6\n   sub x25, x14, x12, lsl #8\n" /* ox */
         "ldrsw x14, [x19, #48]\n   lsl x14, x14, #16\n   sdiv x14, x14, x6\n   sub x26, x14, x13, lsl #8\n" /* oy */
-        "ldr w28, [x19, #52]\n   ldr w14, [x19, #56]\n   add w14, w28, w14\n   str w14, [sp, #40]\n" /* end_row */
+        "ldp w28, w14, [x19, #52]\n   add w14, w28, w14\n   str w14, [sp, #40]\n" /* end_row */
         "40: ldr w14, [sp, #40]\n   cmp w28, w14\n   b.ge 80f\n"
         /* build down_ptr[0..all-1] at [sp+64] */
         "sxtw x0, w28\n   mul x0, x0, x24\n   lsl x0, x0, #1\n   add x0, x0, #1\n"
-        "ldr x1, [sp, #24]\n   ldr x2, [sp, #32]\n   mul x0, x0, x1\n" /* vq */
+        "ldp x1, x2, [sp, #24]\n   mul x0, x0, x1\n" /* vq */
         "add x3, sp, #64\n   mov w4, #0\n   mov w5, #0\n   mov x6, #6144\n   mov x7, #25\n"
-        "41: cmp w4, w24\n   b.ge 43f\n   asr x8, x0, #16\n   sub x8, x8, x26\n   add x0, x0, x2\n"
-        "cmp x8, x6\n   b.hs 42f\n   lsr x8, x8, #8\n   mul x8, x8, x7\n   add x8, x27, x8\n   str x8, [x3, x4, lsl #3]\n   mov w5, #1\n   add w4, w4, #1\n   b 41b\n"
+        ".p2align 4\n41: cmp w4, w24\n   b.ge 43f\n   asr x8, x0, #16\n   sub x8, x8, x26\n   add x0, x0, x2\n"
+        "cmp x8, x6\n   b.hs 42f\n   lsr x8, x8, #8\n   madd x8, x8, x7, x27\n   str x8, [x3, x4, lsl #3]\n   mov w5, #1\n   add w4, w4, #1\n   b 41b\n"
         "42: str xzr, [x3, x4, lsl #3]\n   add w4, w4, #1\n   b 41b\n"
         "43: cbnz w5, 45f\n"
         /* empty row: fast zero */
         "ldr w4, [x19, #40]\n   mov x5, #0\n"
-        "44: strb wzr, [x21, x5]\n   strb wzr, [x22, x5]\n   add x5, x5, #1\n   cmp w5, w4\n   b.lt 44b\n   b 55f\n"
+        ".p2align 4\n44: strb wzr, [x21, x5]\n   strb wzr, [x22, x5]\n   add x5, x5, #1\n   cmp w5, w4\n   b.lt 44b\n   b 55f\n"
         /* non-empty row: loop col = 0..span-1 */
-        "45: ldr x0, [sp, #24]\n   ldr x2, [sp, #32]\n   sub w8, w24, #1\n   mul x8, x8, x2\n   mul x9, x24, x2\n" /* uq=step, span_step=(all-1)*step2, col_step=all*step2 */
+        "45: ldp x0, x2, [sp, #24]\n   sub w8, w24, #1\n   mul x8, x8, x2\n   mul x9, x24, x2\n" /* uq=step, span_step=(all-1)*step2, col_step=all*step2 */
         "ldr w10, [x19, #40]\n   mov x11, #0\n" /* col=0 */
-        "46: cmp w11, w10\n   b.ge 55f\n"
+        ".p2align 4\n46: cmp w11, w10\n   b.ge 55f\n"
         "asr x12, x0, #16\n   sub x12, x12, x25\n   add x13, x0, x8\n   asr x13, x13, #16\n   sub x13, x13, x25\n"
         "cmp x13, #0\n   b.lt 47f\n   cmp x12, x6\n   b.lt 48f\n"
         "47: strb wzr, [x21, x11]\n   strb wzr, [x22, x11]\n   add x0, x0, x9\n   add x11, x11, #1\n   b 46b\n"
         /* fill col_u[0..all-1] at [sp] */
         "48: mov w4, #0\n"
-        "49: cmp w4, w24\n   b.ge 50f\n   asr x12, x0, #16\n   sub x12, x12, x25\n   add x0, x0, x2\n"
+        ".p2align 4\n49: cmp w4, w24\n   b.ge 50f\n   asr x12, x0, #16\n   sub x12, x12, x25\n   add x0, x0, x2\n"
         "cmp x12, x6\n   lsr x13, x12, #8\n   mov w14, #-1\n   csel w13, w13, w14, lo\n   strb w13, [sp, x4]\n   add w4, w4, #1\n   b 49b\n"
         /* count e_cnt(w14), f_cnt(w15) across j=0..n-1, i=0..n-1 */
         "50: mov w14, #0\n   mov w15, #0\n   mov w4, #0\n   add x16, sp, #64\n" /* j=0, dp=&down_ptr[0] */
-        "51: cmp w4, w23\n   b.ge 54f\n   mov w5, #0\n   add x17, sp, x4\n" /* i=0, up=&col_u[j] */
-        "52: cmp w5, w23\n   b.ge 53f\n   ldr x12, [x16], #8\n   ldrsb w13, [x17]\n   add x17, x17, x23\n"
+        ".p2align 4\n51: cmp w4, w23\n   b.ge 54f\n   mov w5, #0\n   add x17, sp, x4\n" /* i=0, up=&col_u[j] */
+        ".p2align 4\n52: cmp w5, w23\n   b.ge 53f\n   ldr x12, [x16], #8\n   ldrsb w13, [x17]\n   add x17, x17, x23\n"
         "cbz x12, 521f\n   tbnz w13, #31, 521f\n   ldrb w12, [x12, x13]\n"
         "cmp w12, #35\n   cinc w14, w14, eq\n   cmp w12, #111\n   cinc w15, w15, eq\n"
         "521: add w5, w5, #1\n   b 52b\n"
         "53: add w4, w4, #1\n   b 51b\n"
-        "54: add w12, w24, #1\n   mul w12, w14, w12\n   add w12, w12, w15\n   lsl w12, w12, #1\n"
+        "54: add w12, w24, #1\n   madd w12, w14, w12, w15\n   lsl w12, w12, #1\n"
         "add x13, sp, #192\n   ldrb w14, [x13, x12]\n   add w12, w12, #1\n   ldrb w15, [x13, x12]\n"
         "strb w14, [x21, x11]\n   strb w15, [x22, x11]\n   add x11, x11, #1\n   b 46b\n"
         "55: ldrsw x12, [x19, #60]\n   add x21, x21, x12\n   add x22, x22, x12\n   add w28, w28, #1\n   b 40b\n"
@@ -586,7 +586,7 @@ __asm__(
         /* internal isqrt(rax=n) -> rax=floor(sqrt(n)); clobbers rax, rcx, rdx, r11 */
         PRAST_HELPER(prast_isqrt)
         "test rax, rax\n   jz 2f\n   mov r11, rax\n   bsr rcx, rax\n   shr rcx, 1\n   inc rcx\n   mov eax, 1\n   shl rax, cl\n   mov rcx, rax\n"
-        "1:  mov rax, r11\n   xor edx, edx\n   div rcx\n   add rax, rcx\n   shr rax, 1\n   cmp rax, rcx\n   jae 3f\n   mov rcx, rax\n   jmp 1b\n"
+        ".p2align 4\n1:  mov rax, r11\n   xor edx, edx\n   div rcx\n   add rax, rcx\n   shr rax, 1\n   cmp rax, rcx\n   jae 3f\n   mov rcx, rax\n   jmp 1b\n"
         "3:  mov rax, rcx\n"
         "2:  " PRAST_ASM_RET
         PRAST_HELPER_END(prast_isqrt)
@@ -730,7 +730,7 @@ __asm__(
         "mov r8d, 128\n   sub r8, rax\n   xor ecx, ecx\n   mov edx, 256\n   test r8, r8\n   cmovs r8, rcx\n   cmp r8, rdx\n   cmovg r8, rdx\n"
         "mov r9d, 128\n   sub r9, rax\n   sub r9, [r13 + 24]\n   test r9, r9\n   cmovs r9, rcx\n   cmp r9, rdx\n   cmovg r9, rdx\n"
         "mov r10, r8\n   sub r10, r9\n   mov rax, r10\n   imul rax, 255\n   shr rax, 8\n   mov [rbp], al\n"
-        "test r9, r9\n   jz 98f\n   mov rcx, 256\n   sub rcx, r10\n   mov rax, r9\n   imul rax, 255\n   xor edx, edx\n   div rcx\n   mov [rbx], al\n"
+        "test r9, r9\n   jz 98f\n   mov ecx, 256\n   sub rcx, r10\n   mov rax, r9\n   imul rax, 255\n   xor edx, edx\n   div rcx\n   mov [rbx], al\n"
         "98: " PRAST_X64_REST PRAST_ASM_RET
         PRAST_ASM_END(prast_dyn_cover)
 
@@ -760,7 +760,7 @@ __asm__(
         "mov eax, r14d\n   add eax, [rbp + 56]\n   mov [rsp + 56], eax\n   movsxd rax, dword ptr [rbp + 60]\n   mov [rsp + 64], rax\n"
         "3:  cmp r14d, [rsp + 56]\n   jge 90f\n   movsxd rax, r14d\n   shl rax, 8\n   add rax, 128\n   sub rax, [rsp + 8]\n"
         "mov [rsp + 72], rax\n   imul rax, rax\n   mov [rsp + 80], rax\n   cmp rax, [rsp + 48]\n   jg 8f\n"
-        "mov r15, 128\n   sub r15, [rsp]\n   xor r8d, r8d\n" /* dx, col */
+        "mov r15d, 128\n   sub r15, [rsp]\n   xor r8d, r8d\n" /* dx, col */
         "4:  cmp r8d, [rbp + 40]\n   jge 8f\n   mov rax, r15\n   imul rax, rax\n   add rax, [rsp + 80]\n"
         "cmp rax, [rsp + 48]\n   jg 7f\n   cmp rax, [rsp + 40]\n   jl 7f\n   mov r9, [rsp + 72]\n   neg r9\n" /* y = -dy */
         "test r15, r15\n   js 5f\n   test r9, r9\n   jle 5f\n   xor r10d, r10d\n   mov rcx, r15\n   mov rdx, r9\n   jmp 6f\n"
@@ -818,7 +818,7 @@ __asm__(
         "2:  cmp r15d, [rsp + 912]\n   jge 80f\n   movsxd rax, r15d\n   lea rax, [rax + rax + 1]\n   imul rax, [rsp + 824]\n"
         "sar rax, 16\n   sub rax, [rsp + 848]\n   mov rcx, [rsp + 88]\n   cmp rax, rcx\n   jg 3f\n   neg rcx\n   cmp rax, rcx\n   jge 5f\n"
         "3:  mov ecx, [rbp + 40]\n   xor edx, edx\n"
-        "4:  mov byte ptr [r12 + rdx], 0\n   mov byte ptr [r13 + rdx], 0\n   inc rdx\n   cmp edx, ecx\n   jl 4b\n   jmp 9f\n"
+        ".p2align 4\n4:  mov byte ptr [r12 + rdx], 0\n   mov byte ptr [r13 + rdx], 0\n   inc rdx\n   cmp edx, ecx\n   jl 4b\n   jmp 9f\n"
         "5:  mov [rsp + 856], rax\n   mov rax, [rsp + 824]\n   mov [rsp + 864], rax\n   xor r14d, r14d\n" /* v, uq, col */
         "6:  cmp r14d, [rbp + 40]\n   jge 9f\n   mov rax, [rsp + 864]\n   mov rcx, rax\n   add rcx, [rsp + 832]\n   mov [rsp + 864], rcx\n"
         "sar rax, 16\n   sub rax, [rsp + 840]\n   mov rcx, [rsp + 88]\n   cmp rax, rcx\n   jg 7f\n   neg rcx\n   cmp rax, rcx\n   jl 7f\n"
@@ -837,15 +837,15 @@ __asm__(
         "30: cmp qword ptr [rbp + 8], 0\n   je 31f\n   cmp qword ptr [rbp + 16], 0\n   je 31f\n"
         "cmp dword ptr [rbx + 4], 11\n   jb 33f\n"
         "31: mov ecx, [rbp + 40]\n   mov r8d, [rbp + 56]\n   movsxd r9, dword ptr [rbp + 60]\n"
-        "32: xor edx, edx\n"
-        "321: mov byte ptr [r12 + rdx], 0\n   mov byte ptr [r13 + rdx], 0\n   inc rdx\n   cmp edx, ecx\n   jl 321b\n"
+        ".p2align 4\n32: xor edx, edx\n"
+        ".p2align 4\n321: mov byte ptr [r12 + rdx], 0\n   mov byte ptr [r13 + rdx], 0\n   inc rdx\n   cmp edx, ecx\n   jl 321b\n"
         "add r12, r9\n   add r13, r9\n   dec r8d\n   jg 32b\n   jmp 80f\n"
         "33: mov eax, 4\n   mov ecx, 2\n   cmp r14, 1024\n   cmovge eax, ecx\n   mov [rsp + 904], eax\n" /* n */
         "imul eax, eax\n   mov [rsp + 908], eax\n   mov r15d, eax\n" /* all */
         /* build share[e*(all+1)+f][2] at [rsp+240] */
         "mov r8, r15\n   imul r8, r14\n   lea r9d, [r15d + 1]\n   xor r10d, r10d\n" /* denom=all*scale, stride=all+1, e=0 */
-        "34: cmp r10d, r15d\n   jg 39f\n   xor r11d, r11d\n" /* f=0 */
-        "35: lea eax, [r10d + r11d]\n   cmp eax, r15d\n   jg 38f\n   cmp r14, 256\n   jl 36f\n"
+        ".p2align 4\n34: cmp r10d, r15d\n   jg 39f\n   xor r11d, r11d\n" /* f=0 */
+        ".p2align 4\n35: lea eax, [r10d + r11d]\n   cmp eax, r15d\n   jg 38f\n   cmp r14, 256\n   jl 36f\n"
         "mov eax, r10d\n   imul eax, 255\n   xor edx, edx\n   div r15d\n   mov ecx, eax\n" /* lined */
         "xor eax, eax\n   test r11d, r11d\n   jz 37f\n   mov eax, r11d\n   imul eax, 255\n   mov esi, r15d\n   sub esi, r10d\n   xor edx, edx\n   div esi\n   jmp 37f\n"
         "36: mov rax, r10\n   imul rax, 65280\n   xor edx, edx\n   div r8\n   mov esi, 255\n   cmp rax, rsi\n   cmovg rax, rsi\n   mov rcx, rax\n"
@@ -866,24 +866,24 @@ __asm__(
         /* build down_ptr[0..all-1] at [rsp+112] */
         "movsxd rax, r14d\n   imul rax, r15\n   lea rax, [rax + rax + 1]\n   imul rax, [rsp + 824]\n"
         "mov rcx, [rsp + 832]\n   mov rdx, [rsp + 848]\n   mov r8, [rsp + 888]\n   xor r9d, r9d\n   xor r10d, r10d\n"
-        "41: cmp r9d, r15d\n   jge 43f\n   mov r11, rax\n   sar r11, 16\n   sub r11, rdx\n   add rax, rcx\n"
+        ".p2align 4\n41: cmp r9d, r15d\n   jge 43f\n   mov r11, rax\n   sar r11, 16\n   sub r11, rdx\n   add rax, rcx\n"
         "cmp r11, 6144\n   jae 42f\n   shr r11, 8\n   imul r11, 25\n   add r11, r8\n   mov [rsp + 112 + r9 * 8], r11\n   mov r10d, 1\n   inc r9\n   jmp 41b\n"
         "42: mov qword ptr [rsp + 112 + r9 * 8], 0\n   inc r9\n   jmp 41b\n"
         "43: test r10d, r10d\n   jnz 45f\n   mov ecx, [rbp + 40]\n   xor edx, edx\n"
-        "44: mov byte ptr [r12 + rdx], 0\n   mov byte ptr [r13 + rdx], 0\n   inc rdx\n   cmp edx, ecx\n   jl 44b\n   jmp 55f\n"
+        ".p2align 4\n44: mov byte ptr [r12 + rdx], 0\n   mov byte ptr [r13 + rdx], 0\n   inc rdx\n   cmp edx, ecx\n   jl 44b\n   jmp 55f\n"
         /* non-empty row: col=0..span-1 */
         "45: mov rax, [rsp + 824]\n   xor r8d, r8d\n" /* uq, col */
-        "46: cmp r8d, [rbp + 40]\n   jge 55f\n   mov rcx, rax\n   sar rcx, 16\n   sub rcx, [rsp + 840]\n"
+        ".p2align 4\n46: cmp r8d, [rbp + 40]\n   jge 55f\n   mov rcx, rax\n   sar rcx, 16\n   sub rcx, [rsp + 840]\n"
         "mov rdx, rax\n   add rdx, [rsp + 872]\n   sar rdx, 16\n   sub rdx, [rsp + 840]\n"
         "test rdx, rdx\n   js 47f\n   cmp rcx, 6144\n   jl 48f\n"
         "47: mov byte ptr [r12 + r8], 0\n   mov byte ptr [r13 + r8], 0\n   add rax, [rsp + 880]\n   inc r8\n   jmp 46b\n"
         "48: mov rdx, [rsp + 832]\n   mov r9, [rsp + 840]\n   xor r10d, r10d\n"
-        "49: cmp r10d, r15d\n   jge 50f\n   mov rcx, rax\n   sar rcx, 16\n   sub rcx, r9\n   add rax, rdx\n"
+        ".p2align 4\n49: cmp r10d, r15d\n   jge 50f\n   mov rcx, rax\n   sar rcx, 16\n   sub rcx, r9\n   add rax, rdx\n"
         "mov r11d, -1\n   cmp rcx, 6144\n   jae 491f\n   shr rcx, 8\n   mov r11d, ecx\n"
         "491: mov [rsp + 48 + r10], r11b\n   inc r10\n   jmp 49b\n"
         "50: mov [rsp + 864], rax\n   xor r9d, r9d\n   xor r10d, r10d\n   xor ecx, ecx\n   lea rdx, [rsp + 112]\n   mov eax, [rsp + 904]\n" /* e, f, j, dp, n */
-        "51: cmp ecx, eax\n   jge 54f\n   xor r11d, r11d\n   lea rdi, [rsp + 48 + rcx]\n"
-        "52: cmp r11d, eax\n   jge 53f\n   mov rsi, [rdx]\n   add rdx, 8\n   movsx rbx, byte ptr [rdi]\n   add rdi, rax\n"
+        ".p2align 4\n51: cmp ecx, eax\n   jge 54f\n   xor r11d, r11d\n   lea rdi, [rsp + 48 + rcx]\n"
+        ".p2align 4\n52: cmp r11d, eax\n   jge 53f\n   mov rsi, [rdx]\n   add rdx, 8\n   movsx rbx, byte ptr [rdi]\n   add rdi, rax\n"
         "test rsi, rsi\n   jz 521f\n   test rbx, rbx\n   js 521f\n   movzx esi, byte ptr [rsi + rbx]\n"
         "cmp esi, 35\n   sete bl\n   movzx ebx, bl\n   add r9d, ebx\n   cmp esi, 111\n   sete bl\n   movzx ebx, bl\n   add r10d, ebx\n"
         "521: inc r11d\n   jmp 52b\n"
@@ -914,7 +914,7 @@ __asm__(
         "beqz a0, 2f\n   li t0, 1\n   slli t0, t0, 62\n"
         "1:  bleu t0, a0, 3f\n   srli t0, t0, 2\n   bnez t0, 1b\n"
         "3:  li t1, 0\n"
-        "4:  beqz t0, 5f\n   add t2, t1, t0\n   srli t1, t1, 1\n   bltu a0, t2, 6f\n   sub a0, a0, t2\n   add t1, t1, t0\n"
+        ".p2align 4\n4:  beqz t0, 5f\n   add t2, t1, t0\n   srli t1, t1, 1\n   bltu a0, t2, 6f\n   sub a0, a0, t2\n   add t1, t1, t0\n"
         "6:  srli t0, t0, 2\n   j 4b\n"
         "5:  mv a0, t1\n"
         "2:  " PRAST_ASM_RET
@@ -1136,8 +1136,8 @@ __asm__(
         "add s2, s2, t2\n   add s3, s3, t2\n   addi t1, t1, -1\n   bgtz t1, 32b\n   j 80f\n"
         "33: li s5, 4\n   li t3, 1024\n   blt s4, t3, 331f\n   li s5, 2\n"
         "331: mul s6, s5, s5\n   addi t3, s6, 1\n   mul t4, s6, s4\n   addi a0, sp, 192\n   li t5, 0\n" /* s5=n, s6=all, t3=all+1, t4=all*scale */
-        "34: bgt t5, s6, 39f\n   li t6, 0\n"
-        "35: add a1, t5, t6\n   bgt a1, s6, 38f\n   li a2, 256\n   blt s4, a2, 36f\n"
+        ".p2align 4\n34: bgt t5, s6, 39f\n   li t6, 0\n"
+        ".p2align 4\n35: add a1, t5, t6\n   bgt a1, s6, 38f\n   li a2, 256\n   blt s4, a2, 36f\n"
         "li a2, 255\n   mul a3, t5, a2\n   divu a3, a3, s6\n   li a4, 0\n   beqz t6, 37f\n"
         "mul a4, t6, a2\n   sub a5, s6, t5\n   divu a4, a4, a5\n   j 37f\n"
         "36: li a2, 65280\n   li a5, 255\n   mul a3, t5, a2\n   divu a3, a3, t4\n   ble a3, a5, 361f\n   mv a3, a5\n"
@@ -1154,22 +1154,22 @@ __asm__(
         "lw s10, 52(s0)\n   lw a4, 56(s0)\n   add s11, s10, a4\n" /* row, end_row */
         "40: bge s10, s11, 80f\n   mul a0, s10, s6\n   slli a0, a0, 1\n   addi a0, a0, 1\n"
         "ld a1, 784(sp)\n   ld a2, 792(sp)\n   mul a0, a0, a1\n   addi a3, sp, 64\n   li a4, 0\n   li a5, 0\n   li a6, 6144\n   li a7, 25\n"
-        "41: bge a4, s6, 43f\n   srai t0, a0, 16\n   sub t0, t0, s9\n   add a0, a0, a2\n"
+        ".p2align 4\n41: bge a4, s6, 43f\n   srai t0, a0, 16\n   sub t0, t0, s9\n   add a0, a0, a2\n"
         "bgeu t0, a6, 42f\n   srli t0, t0, 8\n   mul t0, t0, a7\n   add t0, s7, t0\n   slli t1, a4, 3\n   add t1, a3, t1\n   sd t0, 0(t1)\n   li a5, 1\n   addi a4, a4, 1\n   j 41b\n"
         "42: slli t1, a4, 3\n   add t1, a3, t1\n   sd zero, 0(t1)\n   addi a4, a4, 1\n   j 41b\n"
         "43: bnez a5, 45f\n   lw t0, 40(s0)\n   li t1, 0\n"
         "44: add t2, s2, t1\n   sb zero, 0(t2)\n   add t2, s3, t1\n   sb zero, 0(t2)\n   addi t1, t1, 1\n   blt t1, t0, 44b\n   j 55f\n"
         "45: ld a0, 784(sp)\n   ld a1, 816(sp)\n   ld a2, 824(sp)\n   lw a3, 40(s0)\n   li a4, 0\n" /* uq, span_step, col_step, span, col */
-        "46: bge a4, a3, 55f\n   srai t0, a0, 16\n   sub t0, t0, s8\n   add t1, a0, a1\n   srai t1, t1, 16\n   sub t1, t1, s8\n"
+        ".p2align 4\n46: bge a4, a3, 55f\n   srai t0, a0, 16\n   sub t0, t0, s8\n   add t1, a0, a1\n   srai t1, t1, 16\n   sub t1, t1, s8\n"
         "bltz t1, 47f\n   blt t0, a6, 48f\n"
         "47: add t2, s2, a4\n   sb zero, 0(t2)\n   add t2, s3, a4\n   sb zero, 0(t2)\n   add a0, a0, a2\n   addi a4, a4, 1\n   j 46b\n"
         "48: ld a7, 792(sp)\n   li t0, 0\n"
-        "49: bge t0, s6, 50f\n   srai t1, a0, 16\n   sub t1, t1, s8\n   add a0, a0, a7\n"
+        ".p2align 4\n49: bge t0, s6, 50f\n   srai t1, a0, 16\n   sub t1, t1, s8\n   add a0, a0, a7\n"
         "li t2, -1\n   bgeu t1, a6, 491f\n   srli t2, t1, 8\n"
         "491: add t3, sp, t0\n   sb t2, 0(t3)\n   addi t0, t0, 1\n   j 49b\n"
         "50: li t0, 0\n   li t1, 0\n   li t2, 0\n   addi t3, sp, 64\n" /* e, f, j, dp */
-        "51: bge t2, s5, 54f\n   li t4, 0\n   add t5, sp, t2\n" /* i, up */
-        "52: bge t4, s5, 53f\n   ld t6, 0(t3)\n   addi t3, t3, 8\n   lb a5, 0(t5)\n   add t5, t5, s5\n"
+        ".p2align 4\n51: bge t2, s5, 54f\n   li t4, 0\n   add t5, sp, t2\n" /* i, up */
+        ".p2align 4\n52: bge t4, s5, 53f\n   ld t6, 0(t3)\n   addi t3, t3, 8\n   lb a5, 0(t5)\n   add t5, t5, s5\n"
         "beqz t6, 521f\n   bltz a5, 521f\n   add t6, t6, a5\n   lbu t6, 0(t6)\n"
         "li a5, 35\n   bne t6, a5, 520f\n   addi t0, t0, 1\n   j 521f\n"
         "520: li a5, 111\n   bne t6, a5, 521f\n   addi t1, t1, 1\n"

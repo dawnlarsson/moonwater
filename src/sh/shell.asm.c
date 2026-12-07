@@ -18,7 +18,7 @@
 __asm__(
     ASM_FUNC(shell_assignment_kind)
     "lea string_set_name(%rip), %r8\n   xor %eax, %eax\n"
-    "1:  movzbl (%rdi,%rax), %ecx\n   cmpb $0, (%r8,%rcx)\n   je 2f\n"
+    ".p2align 4\n1:  movzbl (%rdi,%rax), %ecx\n   cmpb $0, (%r8,%rcx)\n   je 2f\n"
     "movzbl 1(%rdi,%rax), %ecx\n   cmpb $0, (%r8,%rcx)\n   je 3f\n   add $2, %rax\n   jmp 1b\n"
     "3:  inc %rax\n"
     // The name is %rax bytes and %ecx the byte after it.
@@ -39,7 +39,7 @@ __asm__(
 __asm__(
     ASM_FUNC(shell_assignment_kind)
     "adrp x8, string_set_name\n   add x8, x8, :lo12:string_set_name\n   mov x2, #0\n"
-    "1:  ldrb w3, [x0, x2]\n   ldrb w4, [x8, x3]\n   cbz w4, 2f\n   add x2, x2, #1\n"
+    ".p2align 4\n1:  ldrb w3, [x0, x2]\n   ldrb w4, [x8, x3]\n   cbz w4, 2f\n   add x2, x2, #1\n"
     "ldrb w3, [x0, x2]\n   ldrb w4, [x8, x3]\n   cbz w4, 2f\n   add x2, x2, #1\n   b 1b\n"
     // The name is x2 bytes and w3 the byte after it.
     "2:  cbz x2, 6f\n   ldrb w5, [x0]\n   sub w5, w5, #48\n   cmp w5, #9\n   b.ls 6f\n"
@@ -59,7 +59,7 @@ __asm__(
 __asm__(
     ASM_FUNC(shell_assignment_kind)
     "lla t0, string_set_name\n   li t1, 0\n"
-    "1:  add t2, a0, t1\n   lbu t3, 0(t2)\n   add t4, t0, t3\n   lbu t4, 0(t4)\n   beqz t4, 2f\n"
+    ".p2align 4\n1:  add t2, a0, t1\n   lbu t3, 0(t2)\n   add t4, t0, t3\n   lbu t4, 0(t4)\n   beqz t4, 2f\n"
     "addi t1, t1, 1\n   j 1b\n"
     // The name is t1 bytes and t3 the byte after it, at t2.
     "2:  beqz t1, 6f\n   lbu t5, 0(a0)\n   addi t5, t5, -48\n   li t6, 9\n   bleu t5, t6, 6f\n"

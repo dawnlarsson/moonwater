@@ -190,7 +190,7 @@ __asm__(
         "cbz x0, 4f\n   cbz x1, 4f\n   cbz x2, 4f\n   cbz x3, 4f\n"
         "ldr x5, [x2, #0]\n   ldr x6, [x2, #32]\n   ldr x7, [x2, #64]\n   ldr x8, [x2, #96]\n"
         "ldrsw x9, [x2, #24]\n   ldrsw x10, [x2, #56]\n   ldrsw x11, [x2, #88]\n   ldrsw x12, [x2, #120]\n"
-        "1:  ldrb w13, [x5], #1\n   ldrb w14, [x6], #1\n   ldrb w15, [x7], #1\n   ldrb w16, [x8], #1\n"
+        ".p2align 4\n1:  ldrb w13, [x5], #1\n   ldrb w14, [x6], #1\n   ldrb w15, [x7], #1\n   ldrb w16, [x8], #1\n"
         "ldrb w13, [x0, x13]\n   ldrb w14, [x0, x14]\n   ldrb w15, [x0, x15]\n   ldrb w16, [x0, x16]\n"
         "add x13, x9, x13\n   add x14, x10, x14\n   add x15, x11, x15\n   add x16, x12, x16\n"
         "ldr w13, [x1, x13, lsl #2]\n   ldr w14, [x1, x14, lsl #2]\n   ldr w15, [x1, x15, lsl #2]\n   ldr w16, [x1, x16, lsl #2]\n"
@@ -210,7 +210,7 @@ __asm__(
         SH_RX_ASM_FUNC(rx_dfa_step1)
         "cbz x0, 4f\n   cbz x1, 4f\n   cbz x2, 4f\n   cbz x4, 4f\n"
         "ldr x5, [x2]\n   ldrsw x6, [x4]\n   mov w7, #0\n   cmp x5, x3\n   b.hs 3f\n"
-        "1:  ldrb w8, [x5], #1\n   ldrb w8, [x0, x8]\n   add x8, x6, x8\n   ldr w7, [x1, x8, lsl #2]\n"
+        ".p2align 4\n1:  ldrb w8, [x5], #1\n   ldrb w8, [x0, x8]\n   add x8, x6, x8\n   ldr w7, [x1, x8, lsl #2]\n"
         "tbnz w7, #31, 2f\n   mov x6, x7\n   cmp x5, x3\n   b.lo 1b\n   b 3f\n"
         "2:  sub x5, x5, #1\n"
         "3:  str x5, [x2]\n   str w6, [x4]\n   mov x0, x7\n" SH_RX_ASM_RET
@@ -221,7 +221,7 @@ __asm__(
         SH_RX_ASM_FUNC(rx_dfa_first_fast)
         "cbz x0, 3f\n   cbz x1, 3f\n   cbz x3, 3f\n   cbz x5, 3f\n"
         "ldr x6, [x3]\n   ldrsw x7, [x5]\n   mov w8, #0\n   cmp x6, x4\n   b.hs 2f\n   cbz x2, 3f\n"
-        "1:  ldrb w9, [x2, x6]\n   ldrb w9, [x0, x9]\n   add x9, x7, x9\n   ldr w8, [x1, x9, lsl #2]\n"
+        ".p2align 4\n1:  ldrb w9, [x2, x6]\n   ldrb w9, [x0, x9]\n   add x9, x7, x9\n   ldr w8, [x1, x9, lsl #2]\n"
         "tbnz w8, #31, 2f\n   mov x7, x8\n   add x6, x6, #1\n   cmp x6, x4\n   b.lo 1b\n   mov w8, #0\n"
         "2:  str x6, [x3]\n   str w7, [x5]\n   mov x0, x8\n" SH_RX_ASM_RET
         "3:  mov w0, #0\n" SH_RX_ASM_RET
@@ -233,7 +233,7 @@ __asm__(
         "ldp x2, x3, [x0, #0]\n   ldp x4, x5, [x0, #16]\n   ldp x6, x7, [x0, #32]\n   ldr x8, [x0, #48]\n"
         "ldp x9, x10, [x1, #0]\n   ldrsw x11, [x1, #16]\n   mov w12, #0\n   cmp x9, x8\n   b.hs 2f\n   cbz x7, 3f\n"
         "mov w15, #1\n"
-        "1:  mul x13, x11, x6\n   ldrb w14, [x7, x9]\n   lsr x13, x13, #32\n   ldrb w14, [x2, x14]\n"
+        ".p2align 4\n1:  mul x13, x11, x6\n   ldrb w14, [x7, x9]\n   lsr x13, x13, #32\n   ldrb w14, [x2, x14]\n"
         "ldrb w13, [x4, x13]\n   ldrb w17, [x3, x14]\n   cmp w17, #0\n   cinc w17, w15, eq\n"
         "tst w13, w17\n   csel x10, x9, x10, ne\n   add x14, x11, x14\n   ldr w12, [x5, x14, lsl #2]\n"
         "tbnz w12, #31, 2f\n   mov x11, x12\n   add x9, x9, #1\n   cmp x9, x8\n   b.lo 1b\n   mov w12, #0\n"
@@ -305,7 +305,7 @@ __asm__(
         "mov r8, [rdx]\n   mov r9, [rdx + 32]\n   mov r10, [rdx + 64]\n   mov r11, [rdx + 96]\n"
         "movsxd r12, dword ptr [rdx + 24]\n   movsxd r13, dword ptr [rdx + 56]\n"
         "movsxd r14, dword ptr [rdx + 88]\n   movsxd r15, dword ptr [rdx + 120]\n"
-        "1:  movzx eax, byte ptr [r8]\n   movzx ebx, byte ptr [r9]\n   movzx edx, byte ptr [r10]\n   movzx ebp, byte ptr [r11]\n"
+        ".p2align 4\n1:  movzx eax, byte ptr [r8]\n   movzx ebx, byte ptr [r9]\n   movzx edx, byte ptr [r10]\n   movzx ebp, byte ptr [r11]\n"
         "movzx eax, byte ptr [rdi + rax]\n   movzx ebx, byte ptr [rdi + rbx]\n   movzx edx, byte ptr [rdi + rdx]\n   movzx ebp, byte ptr [rdi + rbp]\n"
         "add rax, r12\n   add rbx, r13\n   add rdx, r14\n   add rbp, r15\n"
         "mov eax, dword ptr [rsi + rax*4]\n   mov ebx, dword ptr [rsi + rbx*4]\n   mov edx, dword ptr [rsi + rdx*4]\n   mov ebp, dword ptr [rsi + rbp*4]\n"
@@ -328,7 +328,7 @@ __asm__(
         SH_RX_STEP1_PROLOG
         "xor eax, eax\n   test rdi, rdi\n   jz 3f\n   test rsi, rsi\n   jz 3f\n   test rdx, rdx\n   jz 3f\n   test r8, r8\n   jz 3f\n"
         "mov r9, [rdx]\n   movsxd r10, dword ptr [r8]\n"
-        "1:  cmp r9, rcx\n   jae 2f\n   movzx eax, byte ptr [r9]\n   movzx eax, byte ptr [rdi + rax]\n"
+        ".p2align 4\n1:  cmp r9, rcx\n   jae 2f\n   movzx eax, byte ptr [r9]\n   movzx eax, byte ptr [rdi + rax]\n"
         "add rax, r10\n   mov eax, dword ptr [rsi + rax*4]\n   test eax, eax\n   js 2f\n"
         "mov r10d, eax\n   inc r9\n   jmp 1b\n"
         "2:  mov [rdx], r9\n   mov [r8], r10d\n"
@@ -340,7 +340,7 @@ __asm__(
         SH_RX_FIRST_PROLOG
         "xor eax, eax\n   test rdi, rdi\n   jz 3f\n   test rsi, rsi\n   jz 3f\n   test rcx, rcx\n   jz 3f\n   test r9, r9\n   jz 3f\n"
         "mov r10, [rcx]\n   movsxd r11, dword ptr [r9]\n   cmp r10, r8\n   jae 2f\n   test rdx, rdx\n   jz 3f\n"
-        "1:  movzx eax, byte ptr [rdx + r10]\n   movzx eax, byte ptr [rdi + rax]\n   add rax, r11\n"
+        ".p2align 4\n1:  movzx eax, byte ptr [rdx + r10]\n   movzx eax, byte ptr [rdi + rax]\n   add rax, r11\n"
         "mov eax, dword ptr [rsi + rax*4]\n   test eax, eax\n   js 2f\n"
         "mov r11d, eax\n   inc r10\n   cmp r10, r8\n   jb 1b\n   xor eax, eax\n"
         "2:  mov [rcx], r10\n   mov [r9], r11d\n"
@@ -355,7 +355,7 @@ __asm__(
         "mov r12, [rdi + 32]\n   mov r13, [rdi + 40]\n   mov r14, [rdi + 48]\n"
         "mov rcx, [rsi]\n   mov r15, [rsi + 8]\n   movsxd rbx, dword ptr [rsi + 16]\n"
         "cmp rcx, r14\n   jae 2f\n   test r13, r13\n   jz 3f\n   mov edi, 1\n"
-        "1:  mov rax, rbx\n   imul rax, r12\n   shr rax, 32\n   movzx ebp, byte ptr [r10 + rax]\n"
+        ".p2align 4\n1:  mov rax, rbx\n   imul rax, r12\n   shr rax, 32\n   movzx ebp, byte ptr [r10 + rax]\n"
         "movzx eax, byte ptr [r13 + rcx]\n   movzx eax, byte ptr [r8 + rax]\n"
         "cmp byte ptr [r9 + rax], 0\n   mov edx, 2\n   cmovne edx, edi\n"
         "test ebp, edx\n   cmovne r15, rcx\n   add rax, rbx\n"
@@ -416,7 +416,7 @@ __asm__(
         SH_RX_ASM_FUNC(rx_dfa_step1)
         "beqz a0, 3f\n   beqz a1, 3f\n   beqz a2, 3f\n   beqz a4, 3f\n"
         "ld a5, 0(a2)\n   lw a6, 0(a4)\n   li t0, 0\n"
-        "1:  bgeu a5, a3, 2f\n   lbu t1, 0(a5)\n   add t1, a0, t1\n   lbu t1, 0(t1)\n"
+        ".p2align 4\n1:  bgeu a5, a3, 2f\n   lbu t1, 0(a5)\n   add t1, a0, t1\n   lbu t1, 0(t1)\n"
         "add t1, a6, t1\n   slli t1, t1, 2\n   add t1, a1, t1\n   lw t0, 0(t1)\n"
         "bltz t0, 2f\n   mv a6, t0\n   addi a5, a5, 1\n   j 1b\n"
         "2:  sd a5, 0(a2)\n   sw a6, 0(a4)\n   mv a0, t0\n" SH_RX_ASM_RET
