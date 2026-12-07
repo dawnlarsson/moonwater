@@ -1083,7 +1083,7 @@ static VkResult wsi_create_instance(const struct VkInstanceCreateInfo *info, con
                 wayland |= wsi_same(info->ppEnabledExtensionNames[at], "VK_KHR_wayland_surface");
         }
         // An X surface's stand-in is a Wayland surface of the same instance: the extension is asked for beside the game's.
-        if (!wsi.off && x11 && !wayland && (names = (const char **)malloc((info->enabledExtensionCount + 1) * sizeof(char *))))
+        if (!wsi.off && x11 && !wayland && (names = (const char **)malloc(((unsigned long)info->enabledExtensionCount + 1) * sizeof(char *))))
         {
                 for (unsigned int at = 0; at < info->enabledExtensionCount; at++)
                         names[at] = info->ppEnabledExtensionNames[at];
