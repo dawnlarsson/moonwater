@@ -8706,8 +8706,8 @@ __asm__(
     "mov 64(%rsp), %rcx\n   mov (%rcx), %eax\n   cmp (%r15), %eax\n   jne 32f\n   cmp $5, %r12\n   jb 70f\n"                  \
     "mov 56(%rsp), %rax\n   test %rax, %rax\n   jz 34f\n   mov (%rcx,%rax), %rcx\n   cmp (%r15,%rax), %rcx\n   jne 32f\n"     \
     "34:  lea 4(%r15), %rdi\n   mov 64(%rsp), %rsi\n   add $4, %rsi\n   lea -4(%r12), %rdx\n   call memory_compare\n"         \
-    "test %eax, %eax\n   jz 70f\n   cmp $16, %r12\n   jb 32f\n   mov 56(%rsp), %rax\n   cmp $8, %rax\n   jae 35f\n"            \
-    "mov %r12, %rax\n"                                                                                                   \
+    "test %eax, %eax\n   jz 70f\n   cmp $16, %r12\n   jb 32f\n   mov 56(%rsp), %rax\n   cmp $8, %rax\n   cmovb %r12, %rax\n"            \
+    ""                                                                                                   \
     "35:  sub $8, %rax\n   mov %rax, 56(%rsp)\n   jmp 32f\n"                                                             \
     "33:  cmp $2, %r12\n   jbe 70f\n   mov 48(%rsp), %rax\n   mov 64(%rsp), %rcx\n   movzbl (%rcx,%rax), %ecx\n"            \
     "cmp %cl, (%r15,%rax)\n   je 70f\n"                                                                              \
@@ -8929,7 +8929,7 @@ __asm__(
     //
     "mov 56(%rsp), %rdx\n   test %rdx, %rdx\n   jz 63f\n   mov 64(%rsp), %rcx\n   mov (%rcx,%rdx), %rcx\n   cmp (%rax,%rdx), %rcx\n   jne 62f\n"
     "63:  mov %r15, %rdi\n   mov 64(%rsp), %rsi\n   mov %r12, %rdx\n   call memory_compare\n   test %eax, %eax\n   jz 7f\n   cmp $16, %r12\n   jb 62f\n"
-    "mov 56(%rsp), %rax\n   cmp $8, %rax\n   jae 64f\n   mov %r12, %rax\n"
+    "mov 56(%rsp), %rax\n   cmp $8, %rax\n   cmovb %r12, %rax\n"
     "64:  sub $8, %rax\n   mov %rax, 56(%rsp)\n"
     "62:  inc %r15\n   cmp %r14, %r15\n   jbe 61b\n"
     "8:  xor %eax, %eax\n   jmp 9f\n"
@@ -15989,15 +15989,27 @@ __asm__(
     "mov $0x0000ff00, %eax\n   movd %eax, %xmm6\n   pshufd $0, %xmm6, %xmm6\n"
     "mov $0x000000ff, %eax\n   movd %eax, %xmm7\n   pshufd $0, %xmm7, %xmm7\n"
     "mov $0xff000000, %eax\n   movd %eax, %xmm4\n   pshufd $0, %xmm4, %xmm4\n"
+    "test $1, %cl\n   jnz 2f\n   test $2, %cl\n   jz 1f\n"
+    "3:  movdqu (%rsi), %xmm0\n   movdqa %xmm0, %xmm1\n   movdqa %xmm0, %xmm2\n   movdqa %xmm0, %xmm3\n"
+    "psrld $6, %xmm1\n   pand %xmm5, %xmm1\n   psrld $4, %xmm2\n   pand %xmm6, %xmm2\n   psrld $2, %xmm3\n   pand %xmm7, %xmm3\n"
+    "por %xmm2, %xmm1\n   por %xmm3, %xmm1\n   por %xmm4, %xmm1\n"
+    "movdqu %xmm1, (%rdi)\n   add $16, %rsi\n   add $16, %rdi\n   sub $4, %rdx\n   cmp $4, %rdx\n   jae 3b\n   jmp 11f\n"
     "1:  movdqu (%rsi), %xmm0\n   movdqa %xmm0, %xmm1\n   movdqa %xmm0, %xmm2\n   movdqa %xmm0, %xmm3\n"
-    "test $1, %cl\n   jnz 2f\n"
-    "psrld $6, %xmm1\n   pand %xmm5, %xmm1\n   psrld $4, %xmm2\n   pand %xmm6, %xmm2\n   psrld $2, %xmm3\n   pand %xmm7, %xmm3\n   jmp 3f\n"
-    "2:  pslld $14, %xmm1\n   pand %xmm5, %xmm1\n   psrld $4, %xmm2\n   pand %xmm6, %xmm2\n   psrld $22, %xmm3\n   pand %xmm7, %xmm3\n"
-    "3:  por %xmm2, %xmm1\n   por %xmm3, %xmm1\n"
-    "test $2, %cl\n   jz 4f\n   por %xmm4, %xmm1\n   jmp 11f\n"
-    "4:  psrld $30, %xmm0\n   movdqa %xmm0, %xmm2\n   pslld $2, %xmm2\n   por %xmm2, %xmm0\n   movdqa %xmm0, %xmm2\n   pslld $4, %xmm2\n   por %xmm2, %xmm0\n   pslld $24, %xmm0\n   por %xmm0, %xmm1\n"
-    "11: movdqu %xmm1, (%rdi)\n   add $16, %rsi\n   add $16, %rdi\n   sub $4, %rdx\n   cmp $4, %rdx\n   jae 1b\n"
-    "test %rdx, %rdx\n   jnz 5b\n   " ASM_RET
+    "psrld $6, %xmm1\n   pand %xmm5, %xmm1\n   psrld $4, %xmm2\n   pand %xmm6, %xmm2\n   psrld $2, %xmm3\n   pand %xmm7, %xmm3\n"
+    "por %xmm2, %xmm1\n   por %xmm3, %xmm1\n"
+    "psrld $30, %xmm0\n   movdqa %xmm0, %xmm2\n   pslld $2, %xmm2\n   por %xmm2, %xmm0\n   movdqa %xmm0, %xmm2\n   pslld $4, %xmm2\n   por %xmm2, %xmm0\n   pslld $24, %xmm0\n   por %xmm0, %xmm1\n"
+    "movdqu %xmm1, (%rdi)\n   add $16, %rsi\n   add $16, %rdi\n   sub $4, %rdx\n   cmp $4, %rdx\n   jae 1b\n   jmp 11f\n"
+    "2:  test $2, %cl\n   jz 4f\n"
+    "12: movdqu (%rsi), %xmm0\n   movdqa %xmm0, %xmm1\n   movdqa %xmm0, %xmm2\n   movdqa %xmm0, %xmm3\n"
+    "pslld $14, %xmm1\n   pand %xmm5, %xmm1\n   psrld $4, %xmm2\n   pand %xmm6, %xmm2\n   psrld $22, %xmm3\n   pand %xmm7, %xmm3\n"
+    "por %xmm2, %xmm1\n   por %xmm3, %xmm1\n   por %xmm4, %xmm1\n"
+    "movdqu %xmm1, (%rdi)\n   add $16, %rsi\n   add $16, %rdi\n   sub $4, %rdx\n   cmp $4, %rdx\n   jae 12b\n   jmp 11f\n"
+    "4:  movdqu (%rsi), %xmm0\n   movdqa %xmm0, %xmm1\n   movdqa %xmm0, %xmm2\n   movdqa %xmm0, %xmm3\n"
+    "pslld $14, %xmm1\n   pand %xmm5, %xmm1\n   psrld $4, %xmm2\n   pand %xmm6, %xmm2\n   psrld $22, %xmm3\n   pand %xmm7, %xmm3\n"
+    "por %xmm2, %xmm1\n   por %xmm3, %xmm1\n"
+    "psrld $30, %xmm0\n   movdqa %xmm0, %xmm2\n   pslld $2, %xmm2\n   por %xmm2, %xmm0\n   movdqa %xmm0, %xmm2\n   pslld $4, %xmm2\n   por %xmm2, %xmm0\n   pslld $24, %xmm0\n   por %xmm0, %xmm1\n"
+    "movdqu %xmm1, (%rdi)\n   add $16, %rsi\n   add $16, %rdi\n   sub $4, %rdx\n   cmp $4, %rdx\n   jae 4b\n"
+    "11: test %rdx, %rdx\n   jnz 5b\n   " ASM_RET
     ASM_END(memory_pack_2101010_u32)
 
     //
@@ -24502,7 +24514,7 @@ __asm__(
     "34:  cmp x21, #17\n   b.hs 35f\n   ldr x5, [x28]\n   ldr x6, [x20]\n   cmp x5, x6\n   b.ne 32f\n   sub x6, x21, #8\n   ldr x5, [x28, x6]\n   ldr x7, [x20, x6]\n"
     "cmp x5, x7\n   b.eq 7f\n   b 32f\n"
     "35:  ldr x6, [sp, #96]\n   cbz x6, 36f\n   ldr x5, [x28, x6]\n   ldr x7, [x20, x6]\n   cmp x5, x7\n   b.ne 32f\n"
-    "36:  add x0, x28, #4\n   add x1, x20, #4\n   sub x2, x21, #4\n   bl memory_compare\n   cbz w0, 7f\n   ldr x6, [sp, #96]\n   cmp x6, #8\n   b.hs 37f\n   mov x6, x21\n"
+    "36:  add x0, x28, #4\n   add x1, x20, #4\n   sub x2, x21, #4\n   bl memory_compare\n   cbz w0, 7f\n   ldr x6, [sp, #96]\n   cmp x6, #8\n   csel x6, x21, x6, lo\n"
     "37:  sub x6, x6, #8\n   str x6, [sp, #96]\n   b 32f\n"
     //
     //      Two and three bytes: both probes are ends of the needle, so a
@@ -24565,7 +24577,7 @@ __asm__(
     "61:  sub x2, x27, x26\n   add x2, x2, #1  // positions still to try\n"
     "add x0, x26, x23\n   ldrb w1, [x20, x23]\n   bl memory_first_of\n   cbz x0, 8f\n   sub x0, x0, x23\n   mov x28, x0\n   mov x26, x0\n   cbz x25, 63f\n"
     "ldr x4, [x0, x25]\n   ldr x5, [x20, x25]\n   cmp x4, x5\n   b.ne 62f\n"
-    "63:  mov x1, x20\n   mov x2, x21\n   bl memory_compare\n   cbz w0, 7f\n   cmp x21, #16\n   b.lo 62f\n   cmp x25, #8\n   b.hs 64f\n   mov x25, x21\n"
+    "63:  mov x1, x20\n   mov x2, x21\n   bl memory_compare\n   cbz w0, 7f\n   cmp x21, #16\n   b.lo 62f\n   cmp x25, #8\n   csel x25, x21, x25, lo\n"
     "64:  sub x25, x25, #8\n"
     "62:  add x26, x26, #1\n   cmp x26, x27\n   b.ls 61b\n"
 #endif
@@ -28549,16 +28561,29 @@ __asm__(
     "9:  " ASM_RET
     "10: mov w4, #0x00ff0000\n   dup v16.4s, w4\n   mov w4, #0x0000ff00\n   dup v17.4s, w4\n"
     "mov w4, #0x000000ff\n   dup v18.4s, w4\n   mov w4, #0xff000000\n   dup v19.4s, w4\n"
-    "1:  ld1 {v0.4s}, [x1], #16\n   tbz x3, #0, 2f\n"
-    "shl v1.4s, v0.4s, #14\n   ushr v2.4s, v0.4s, #4\n   ushr v3.4s, v0.4s, #22\n   b 3f\n"
-    "2:  ushr v1.4s, v0.4s, #6\n   ushr v2.4s, v0.4s, #4\n   ushr v3.4s, v0.4s, #2\n"
-    "3:  and v1.16b, v1.16b, v16.16b\n   and v2.16b, v2.16b, v17.16b\n   and v3.16b, v3.16b, v18.16b\n"
+    "tbnz x3, #0, 2f\n   tbz x3, #1, 1f\n"
+    "3:  ld1 {v0.4s}, [x1], #16\n   ushr v1.4s, v0.4s, #6\n   ushr v2.4s, v0.4s, #4\n   ushr v3.4s, v0.4s, #2\n"
+    "and v1.16b, v1.16b, v16.16b\n   and v2.16b, v2.16b, v17.16b\n   and v3.16b, v3.16b, v18.16b\n"
+    "orr v1.16b, v1.16b, v2.16b\n   orr v1.16b, v1.16b, v3.16b\n   orr v1.16b, v1.16b, v19.16b\n"
+    "st1 {v1.4s}, [x0], #16\n   sub x2, x2, #4\n   cmp x2, #4\n   b.hs 3b\n   b 11f\n"
+    "1:  ld1 {v0.4s}, [x1], #16\n   ushr v1.4s, v0.4s, #6\n   ushr v2.4s, v0.4s, #4\n   ushr v3.4s, v0.4s, #2\n"
+    "and v1.16b, v1.16b, v16.16b\n   and v2.16b, v2.16b, v17.16b\n   and v3.16b, v3.16b, v18.16b\n"
     "orr v1.16b, v1.16b, v2.16b\n   orr v1.16b, v1.16b, v3.16b\n"
-    "tbz x3, #1, 4f\n   orr v1.16b, v1.16b, v19.16b\n   b 11f\n"
-    "4:  ushr v0.4s, v0.4s, #30\n   shl v2.4s, v0.4s, #2\n   orr v0.16b, v0.16b, v2.16b\n"
+    "ushr v0.4s, v0.4s, #30\n   shl v2.4s, v0.4s, #2\n   orr v0.16b, v0.16b, v2.16b\n"
     "shl v2.4s, v0.4s, #4\n   orr v0.16b, v0.16b, v2.16b\n   shl v0.4s, v0.4s, #24\n   orr v1.16b, v1.16b, v0.16b\n"
-    "11: st1 {v1.4s}, [x0], #16\n   sub x2, x2, #4\n   cmp x2, #4\n   b.hs 1b\n"
-    "cbnz x2, 5b\n   " ASM_RET
+    "st1 {v1.4s}, [x0], #16\n   sub x2, x2, #4\n   cmp x2, #4\n   b.hs 1b\n   b 11f\n"
+    "2:  tbz x3, #1, 4f\n"
+    "12: ld1 {v0.4s}, [x1], #16\n   shl v1.4s, v0.4s, #14\n   ushr v2.4s, v0.4s, #4\n   ushr v3.4s, v0.4s, #22\n"
+    "and v1.16b, v1.16b, v16.16b\n   and v2.16b, v2.16b, v17.16b\n   and v3.16b, v3.16b, v18.16b\n"
+    "orr v1.16b, v1.16b, v2.16b\n   orr v1.16b, v1.16b, v3.16b\n   orr v1.16b, v1.16b, v19.16b\n"
+    "st1 {v1.4s}, [x0], #16\n   sub x2, x2, #4\n   cmp x2, #4\n   b.hs 12b\n   b 11f\n"
+    "4:  ld1 {v0.4s}, [x1], #16\n   shl v1.4s, v0.4s, #14\n   ushr v2.4s, v0.4s, #4\n   ushr v3.4s, v0.4s, #22\n"
+    "and v1.16b, v1.16b, v16.16b\n   and v2.16b, v2.16b, v17.16b\n   and v3.16b, v3.16b, v18.16b\n"
+    "orr v1.16b, v1.16b, v2.16b\n   orr v1.16b, v1.16b, v3.16b\n"
+    "ushr v0.4s, v0.4s, #30\n   shl v2.4s, v0.4s, #2\n   orr v0.16b, v0.16b, v2.16b\n"
+    "shl v2.4s, v0.4s, #4\n   orr v0.16b, v0.16b, v2.16b\n   shl v0.4s, v0.4s, #24\n   orr v1.16b, v1.16b, v0.16b\n"
+    "st1 {v1.4s}, [x0], #16\n   sub x2, x2, #4\n   cmp x2, #4\n   b.hs 4b\n"
+    "11: cbnz x2, 5b\n   " ASM_RET
     ASM_END(memory_pack_2101010_u32)
 
     //
@@ -32218,7 +32243,7 @@ ASM_FUNC(positive_to_string)
     "3:  stp x29, x30, [sp,  #-64]!\n   mov x29, sp\n   stp x19, x20, [sp, #16]\n   stp x21, x22, [sp, #32]\n   stp x23, x24, [sp, #48]\n   mov x19, x0  // where to look next\n"
     "mov x20, x1  // the needle\n"
     "mov x0, x1\n   bl string_length\n   mov x21, x0\n   mov x22, #256\n   lsl x4, x21, #2\n"
-    "cmp x22, x4\n   b.hs 4f\n   mov x22, x4  // never a chunk a needle would not fit four times in\n"
+    "cmp x22, x4\n   csel x22, x4, x22, lo\n"
     "4:  mov x23, #0\n   mov x24, #0\n"
     "41:  add x0, x19, x23\n   and x4, x0, #4095\n   mov x5, #4096\n   sub x2, x5, x4  // to the end of this page\n"
     "mov x1, #0\n   bl memory_first_of\n   cbz x0, 42f\n   sub x23, x0, x19\n   mov x24, #1  // the string ends in here\n"
@@ -45054,10 +45079,10 @@ __asm__(
     ASM_FUNC(canvas_glyph2_wide)
     "        beqz    a4, 9f\n   slli    a1, a1, 2\n   vsetivli zero, 16, e32, m4, ta, ma\n   vid.v   v4\n   vsrl.vi v4, v4, 1               # the bit a column shows: lane over two\n"
     "        li      t0, 0x80\n   vmv.v.x v8, t0\n   vsrl.vv v8, v8, v4              # 0x80 >> (lane / 2)\n"
-    "        vmv.v.x v12, a5                 # the colour\n"
+    "        vmv.v.x v12, a5                 # the colour\n   slli    t0, a1, 1\n"
     "1:      lbu     t1, 0(a2)\n   add     a2, a2, a3\n   beqz    t1, 2f                  # a blank row, and most rows are\n"
     "        vand.vx v16, v8, t1\n   vmsne.vi v0, v16, 0\n   vse32.v v12, (a0), v0.t\n   add     t2, a0, a1\n   vse32.v v12, (t2), v0.t\n"
-    "2:      slli    t0, a1, 1\n   add     a0, a0, t0\n   addi    a4, a4, -1\n   bnez    a4, 1b\n"
+    "2:      add     a0, a0, t0\n   addi    a4, a4, -1\n   bnez    a4, 1b\n"
     "9:      " ASM_RET
     ASM_END(canvas_glyph2_wide)
     ".option pop\n"
@@ -49462,8 +49487,7 @@ __asm__(
     "   mov %rax, 280(%rsp)\n"
     "   add $128, %rax\n"
     "   cmp 296(%rsp), %rax\n"
-    "   jne 111f\n"
-    "   mov %rdi, %rax\n"
+    "   cmove %rdi, %rax\n"
     "   111: mov %rax, 288(%rsp)\n"
     "   mov 264(%rsp), %rax\n"
     "   mov 272(%rsp), %rdx\n"
@@ -49604,8 +49628,7 @@ __asm__(
     "   mov %rax, 280(%rsp)\n"
     "   add $256, %rax\n"
     "   cmp 296(%rsp), %rax\n"
-    "   jne 122f\n"
-    "   mov %rdi, %rax\n"
+    "   cmove %rdi, %rax\n"
     "   122: mov %rax, 288(%rsp)\n"
     "   mov 264(%rsp), %rax\n"
     "   mov 272(%rsp), %rdx\n"
