@@ -5556,8 +5556,8 @@ static fn font_conic(font_engine address_to e, b32 cx, b32 cy, b32 x, b32 y)
 
         p64 reciprocal = ~(p64)0 / (p64)(n * n);
         b64 shx = font_scaled(-ax, reciprocal) / 6, shy = font_scaled(-ay, reciprocal) / 6;
-        b64 ux = ((b64)1 << 31) + shx, sx = font_scaled(2 * ((b64)cx - x0) * n + ax, reciprocal), bx = font_scaled(2 * ax, reciprocal);
-        b64 uy = ((b64)1 << 31) + shy, sy = font_scaled(2 * ((b64)cy - y0) * n + ay, reciprocal), by = font_scaled(2 * ay, reciprocal);
+        b64 ux = ((b64)1u << 31) + shx, sx = font_scaled(2 * ((b64)cx - x0) * n + ax, reciprocal), bx = font_scaled(2 * ax, reciprocal);
+        b64 uy = ((b64)1u << 31) + shy, sy = font_scaled(2 * ((b64)cy - y0) * n + ay, reciprocal), by = font_scaled(2 * ay, reciprocal);
 
         b32 near = 8;
         p8 inside = e->direct &&

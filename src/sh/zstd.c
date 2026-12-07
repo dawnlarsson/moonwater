@@ -7800,7 +7800,7 @@ static bool zstd_train_load(string_address address_to paths, positive count,
                         total += facts.size < ZSTD_TRAIN_SAMPLE ? (positive)facts.size : ZSTD_TRAIN_SAMPLE;
                 system_close(handle);
         }
-        if (!total || total > ((positive)1 << 31))
+        if (!total || total > ((positive)1u << 31))
         {
                 string_format(log_error, "zstd: error 14 : nothing to train on \n");
                 return false;
@@ -8229,7 +8229,7 @@ static b32 zstd_cli_train(void)
                         hash_xxh64_begin(address_of zstd_enc_hash, 0);
                         hash_xxh64_add(address_of zstd_enc_hash, content, content_size);
                         hash_id = hash_xxh64_finish(address_of zstd_enc_hash);
-                        id = forced_id ? forced_id : (p32)(hash_id % (((p64)1 << 31) - 32768)) + 32768;
+                        id = forced_id ? forced_id : (p32)(hash_id % (((p64)1u << 31) - 32768)) + 32768;
                 }
                 header = zstd_train_header(stats, content_size, id, dict);
                 if (!header || header > maxdict)

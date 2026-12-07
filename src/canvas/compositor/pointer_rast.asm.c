@@ -367,7 +367,7 @@ __asm__(
         "mul x1, x17, x12\n   msub x1, x16, x13, x1\n   asr x2, x1, #63\n   add x1, x1, x2, lsr #58\n   asr x1, x1, #6\n"
         "mul x1, x1, x3\n   asr x2, x1, #63\n   add x1, x1, x2, lsr #56\n   asr x5, x1, #8\n"
         "mul x0, x4, x4\n   madd x0, x5, x5, x0\n   bl " PRAST_HREF(prast_isqrt) "\n"
-        "cmp x0, #0\n   b.ne 23f\n   mov x0, #1\n"
+        "cbnz x0, 23f\n   mov x0, #1\n"
         "23: lsl x14, x14, #6\n   sdiv x14, x14, x0\n"
         /* lined: away in x14 */
         "30: ldrsw x12, [x6, #8]\n   mul x14, x14, x12\n   asr x15, x14, #63\n   add x14, x14, x15, lsr #56\n   asr x14, x14, #8\n"
@@ -413,7 +413,7 @@ __asm__(
         "5:  cmp x6, #0\n   b.le 10f\n   mov x9, #1024\n   neg x10, x8\n   mov x11, x6\n   b 6f\n"
         "10: cmp x8, #0\n   b.ge 11f\n   mov x9, #2048\n   neg x10, x6\n   neg x11, x8\n   b 6f\n"
         "11: mov x9, #3072\n   mov x10, x8\n   neg x11, x6\n"
-        "6:  add x12, x10, x11\n   cmp x12, #0\n   b.ne 12f\n   mov x12, #1\n"
+        "6:  add x12, x10, x11\n   cbnz x12, 12f\n   mov x12, #1\n"
         "12: lsl x10, x10, #10\n   sdiv x10, x10, x12\n   add x9, x9, x10\n   cmp x9, x26\n   b.ge 7f\n"
         "bl " PRAST_HREF(prast_isqrt) "\n   sub x8, x0, x27\n   cmp x8, #0\n   cneg x8, x8, lt\n"
         "add x9, x25, #128\n   sub x9, x9, x8\n   mov x10, #256\n   cmp x9, #0\n   csel x9, xzr, x9, lt\n"

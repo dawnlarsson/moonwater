@@ -30911,7 +30911,7 @@ __asm__(
     ZSTD_HUF4_ARM64_TAIL("168", "mov x14, #1\n")
     ZSTD_HUF4_ARM64_TAIL("224", "mov x14, #1\n")
     ZSTD_HUF4_ARM64_TAIL("280", "ldr x14, [sp, #232]\n   ldr x15, [sp, #288]\n   sub x14, x15, x14\n")
-    "mov x0, xzr\n"
+    "mov x0, #0\n"
     "" ASM_LABEL(zstd_huff4_arm64_done) ":  ldp x19, x20, [sp, #16]\n   ldp x21, x22, [sp, #32]\n   ldp x23, x24, [sp, #48]\n   ldp x25, x26, [sp, #64]\n   ldp x27, x28, [sp, #80]\n"
     "ldp x29, x30, [sp], #352\n" ASM_RET
     "" ASM_LABEL(zstd_huff4_arm64_fail) ":\n   mov x0, #-1\n   b " ASM_LABEL(zstd_huff4_arm64_done) "\n"
@@ -32105,7 +32105,7 @@ ASM_FUNC(positive_to_string)
     "" ASM_LABEL(positive_human_nearest_arm_round_set) ":\n   add x6, x6, #1\n   cmp x6, #10\n   b.hs " ASM_LABEL(positive_human_nearest_arm_reduced) "\n   cmp x1, x3\n   b.hs " ASM_LABEL(positive_human_nearest_arm_reduce) "\n"
     "" ASM_LABEL(positive_human_nearest_arm_reduced) ":\n   cmp x1, #10\n   b.hs " ASM_LABEL(positive_human_nearest_arm_integer_round) "\n   and x8, x4, #1\n   add x8, x8, x5\n   cmp x8, #2\n"
     "b.ls " ASM_LABEL(positive_human_nearest_arm_fraction_ready) "\n   add x4, x4, #1\n   mov x5, xzr\n   cmp x4, #10\n   b.ne " ASM_LABEL(positive_human_nearest_arm_fraction_ready) "\n   add x1, x1, #1\n"
-    "mov x4, xzr\n"
+    "mov x4, #0\n"
     "" ASM_LABEL(positive_human_nearest_arm_fraction_ready) ":\n   cmp x1, #10\n   b.hs " ASM_LABEL(positive_human_nearest_arm_integer_round) "\n   mov x7, x4\n   mov x4, xzr\n   mov x5, xzr\n"
     "" ASM_LABEL(positive_human_nearest_arm_scaled) ":\n"
     "" ASM_LABEL(positive_human_nearest_arm_integer_round) ":\n   and x8, x1, #1\n   add x8, x8, x5\n   cmp x8, #0\n   cset x8, ne\n   add x8, x8, x4\n   cmp x8, #5\n"
@@ -32192,7 +32192,7 @@ ASM_FUNC(positive_to_string)
     ASM_FUNC(string_to_positive)
     "mov x8, x0  // keep the start\n"
     "1:  ldrb w9, [x0], #1\n   cbnz w9, 1b\n   sub x0, x0, #1  // the terminator\n"
-    "mov x2, xzr  // the number so far\n"
+    "mov x2, #0\n"
     "mov x3, #1  // what the next digit is worth\n"
     "mov x4, #10\n   sub x11, x0, #8\n   cmp x11, x8\n   b.lo 7f  // fewer than eight bytes of string\n"
     "orr x14, xzr, #0x0101010101010101\n   add x14, x14, x14, lsl #1\n   add x14, x14, x14  // 0x0606060606060606\n"
@@ -32258,7 +32258,7 @@ ASM_FUNC(positive_to_string)
     ASM_SECTION
     //       string_search: the x86_64 block carries the reasoning.
     ASM_FUNC(string_search)
-    "mov x2, xzr\n"
+    "mov x2, #0\n"
     "1:  ldrb w3, [x1, x2]\n   cbz w3, 2f\n   ldrb w4, [x0, x2]\n   cmp w3, w4\n   b.ne 3f\n   add x2, x2, #1\n   b 1b\n"
     "3:  b string_find\n"
     "2:  // the needle ran out, and x0 is already the answer\n" ASM_RET
@@ -32571,7 +32571,7 @@ ASM_FUNC(positive_to_string)
     // instructions a byte against six and a half, which is a run of 1024 in
     // 7183 executed instructions against 6671.
     ASM_FUNC(string_span_max)
-    "mov x3, xzr\n"
+    "mov x3, #0\n"
     "1:  cmp x3, x1\n   b.hs 9f\n   ldrb w4, [x0, x3]\n   ldrb w5, [x2, x4]\n   cbz w5, 9f\n   add x3, x3, #1\n   cmp x3, x1\n   b.hs 9f\n   ldrb w4, [x0, x3]\n   ldrb w5, [x2, x4]\n"
     "cbz w5, 9f\n   add x3, x3, #1\n   b 1b\n"
     "9:  mov x0, x3\n" ASM_RET
@@ -32587,8 +32587,8 @@ ASM_FUNC(positive_to_string)
     //       That also means x5 is exactly the digit wherever it is used.
     //
     ASM_FUNC(string_digits_max)
-    "mov x3, xzr  // the number so far\n"
-    "mov x4, xzr  // how many bytes it took\n"
+    "mov x3, #0\n"
+    "mov x4, #0\n"
     "mov w7, #10\n"
     "1:  cmp x4, x1\n   b.hs 2f\n   ldrb w5, [x0, x4]\n   sub w5, w5, #48\n   cmp w5, #9\n   b.hi 2f\n   madd x3, x3, x7, x5  // ten times it, plus the digit\n"
     "add x4, x4, #1\n   b 1b\n"
@@ -32681,7 +32681,7 @@ ASM_FUNC(positive_to_string)
     //
     ASM_FUNC(string_digits_exact)
     "cbz x0, 3f\n   mov x2, xzr  // the number so far\n"
-    "mov x3, xzr  // how many digits\n"
+    "mov x3, #0\n"
     "mov w7, #10\n"
     "1:  ldrb w4, [x0, x3]\n   sub w5, w4, #48\n   cmp w5, #9\n   b.hi 2f\n   madd x2, x2, x7, x5\n   add x3, x3, #1\n   b 1b\n"
     "2:  cbz x3, 3f\n   cbnz w4, 3f\n   cbz x1, 4f\n   str x2, [x1]\n"
@@ -65439,7 +65439,7 @@ __asm__(
     "mov w9, 1\n   b " ASM_LABEL(stderr_arm64_enter) "\n"
     ASM_END(writer_stderr_once)
     ASM_FUNC(writer_stderr)
-    "mov w9, wzr\n"
+    "mov w9, #0\n"
     "" ASM_LABEL(stderr_arm64_enter) ":\n   stp x0, x30, [sp, -32]!\n   str w9, [sp, 16]\n   cbnz x1, " ASM_LABEL(stderr_arm64_length) "\n   bl string_length\n   mov x1, x0\n"
     "" ASM_LABEL(stderr_arm64_length) ":\n   mov x2, x1\n   ldr w9, [sp, 16]\n   ldr x1, [sp]\n   mov x0, 2\n   cbz w9, " ASM_LABEL(stderr_arm64_all) "\n   ldr x30, [sp, 8]\n   add sp, sp, 32\n"
     "mov x8, " MOONWATER_NUMBER(syscall(write)) "\n   svc 0\n" ASM_RET
@@ -65562,6 +65562,7 @@ __asm__(
     "        movq    %rdi, 0(%rsp)\n"
     "        movq    %rsi, 8(%rsp)\n"
     "        movq    %rdx, 16(%rsp)\n"
+    ".p2align 4\n"
     "1:\n"
     "        movq    0(%rsp), %rdi\n"
     "        movq    8(%rsp), %rsi\n"
@@ -65628,10 +65629,10 @@ __asm__(
     "        lsr     x8, x8, #4\n"
     "        str     w8, [sp, #8]\n"
     "        mov     x4, sp\n"
-    "        mov     x0, xzr\n"
-    "        mov     x1, xzr\n"
-    "        mov     x2, xzr\n"
-    "        mov     x3, xzr\n"
+    "        mov x0, #0\n"
+    "        mov x1, #0\n"
+    "        mov x2, #0\n"
+    "        mov x3, #0\n"
     "        mov     w16, #0x5d\n"
     "        movk    w16, #0x200, lsl #16\n"
     "        svc     #0x80\n"
@@ -65645,6 +65646,7 @@ __asm__(
     "        sub     sp, sp, #32\n"
     "        stp     x0, x1, [sp]\n"
     "        str     x2, [sp, #16]\n"
+    ".p2align 4\n"
     "1:\n"
     "        ldp     x0, x1, [sp]\n"
     "        ldr     x2, [sp, #16]\n"
@@ -65676,8 +65678,8 @@ __asm__(
     "_start:\n"
     "__start:\n"
     MACOS_ARM64_BTI
-    "        mov     x29, xzr\n"
-    "        mov     x30, xzr\n"
+    "        mov x29, #0\n"
+    "        mov x30, #0\n"
     "        sub     x9, x1, #8\n"
     "        adrp    x8, _program_stack_base@PAGE\n"
     "        str     x9, [x8, _program_stack_base@PAGEOFF]\n"
@@ -70178,7 +70180,7 @@ __asm__(
     ASM_END(thread_join)
 
     ASM_FUNC(thread_exit)
-    "mov x0, xzr\n"
+    "mov x0, #0\n"
     "mov " SYSCALL_NUMBER_REGISTER ", #" THREAD_TEXT(syscall(exit)) "\n"
     SYSCALL_INSTRUCTION "\n   brk #0\n"
     ASM_END(thread_exit)
@@ -71653,7 +71655,7 @@ __asm__(
     "" ASM_LABEL(nthl_arm64_loop) ":  cmp x5, #64\n   b.lo " ASM_LABEL(nthl_arm64_part) "\n   sub x5, x5, #64\n   add x11, x0, x5\n   bl " ASM_LABEL(nthl_arm64_window) "\n   b 2f\n"
     "" ASM_LABEL(nthl_arm64_part) ":\n   cbz x5, " ASM_LABEL(nthl_arm64_none) "\n   mov x10, x5\n   mov x12, x0\n"
     RECORD_A64_PART("" ASM_LABEL(nthl_arm64_window) "", "x12", "x10")
-    "mov x5, xzr\n"
+    "mov x5, #0\n"
     "2:  fmov d1, x11\n   cnt v1.8b, v1.8b\n   addv b1, v1.8b\n   umov w12, v1.b[0]\n   add x12, x12, x4\n   cmp x12, x3\n   b.hs " ASM_LABEL(nthl_arm64_found) "\n"
     "mov x4, x12\n   cbnz x5, " ASM_LABEL(nthl_arm64_loop) "\n"
     "" ASM_LABEL(nthl_arm64_none) ":\n   mov x0, xzr\n   mov x1, x4\n   mov x30, x16\n" ASM_RET

@@ -304,8 +304,7 @@ __asm__(
         "cmp w7, #255\n"
         "b.ne 98f\n"
         "ldp w8, w9, [x0, #24]\n"      /* w8 = r[6] (rx), w9 = r[7] (ry) */
-        "tst w8, #0x80000000\n"
-        "b.ne 98f\n"
+        "tbnz w8, #31, 98f\n"
         "tst w9, #0x80000000\n"
         "b.ne 98f\n"
         "sxtw x9, w9\n"                /* x9 = ry (>= 0) */
@@ -424,9 +423,11 @@ __asm__(
         "91:\n"
         "ldr w11, [x5]\n"
         "str w11, [x10]\n"
+        ".p2align 4\n"
         "97:\n"
         "mov w0, #1\n"
         "ret\n"
+        ".p2align 4\n"
         "95:\n"                        /* general loop: count > 4 */
         "ldr q0, [x5], #16\n"
         "str q0, [x10], #16\n"
@@ -434,6 +435,7 @@ __asm__(
         "cmp x6, #4\n"
         "b.hs 95b\n"
         "cbz x6, 97b\n"
+        ".p2align 4\n"
         "96:\n"
         "ldr w11, [x5], #4\n"
         "str w11, [x10], #4\n"
@@ -461,6 +463,7 @@ __asm__(
         "mov x8, x5\n"                 /* by0 = height */
         "mov x9, #0\n"                 /* bx1 = 0 */
         "mov x10, #0\n"                /* by1 = 0 */
+        ".p2align 4\n"
         "91:\n"
         "ldp x11, x12, [x0]\n"         /* rx, ry */
         "ldp x13, x14, [x0, #16]\n"    /* rw, rh */
@@ -511,6 +514,7 @@ __asm__(
         BTI_C
         "cmp x2, #16\n"
         "b.lo 92f\n"
+        ".p2align 4\n"
         "91:\n"
         "ldr q0, [x1], #16\n"
         "zip1 v1.16b, v0.16b, v0.16b\n"
@@ -527,6 +531,7 @@ __asm__(
         "92:\n"
         "cmp x2, #4\n"
         "b.lo 94f\n"
+        ".p2align 4\n"
         "93:\n"
         "ldr s0, [x1], #4\n"
         "zip1 v0.8b, v0.8b, v0.8b\n"
@@ -539,6 +544,7 @@ __asm__(
         "cbz x2, 99f\n"
         "mov w4, #0x0101\n"
         "movk w4, #0x0101, lsl #16\n"
+        ".p2align 4\n"
         "95:\n"
         "ldrb w3, [x1], #1\n"
         "mul w3, w3, w4\n"
@@ -561,6 +567,7 @@ __asm__(
         "dup v0.4s, w3\n"
         "uxtl v0.8h, v0.8b\n"          /* v0 = [cb,cg,cr,ca, cb,cg,cr,ca] */
         "movi v1.8h, #128\n"           /* v1 = 128 x 8 */
+        ".p2align 4\n"
         "91:\n"
         "ldr d2, [x1], #8\n"
         "uxtl v2.8h, v2.8b\n"          /* [a0..a7] */
@@ -599,6 +606,7 @@ __asm__(
         "movk w6, #0x0080, lsl #16\n"
         "mov w7, #0x00ff\n"
         "movk w7, #0x00ff, lsl #16\n"
+        ".p2align 4\n"
         "95:\n"
         "ldrb w8, [x1], #1\n"
         "madd w9, w4, w8, w6\n"        /* trb = rb * a + 0x00800080 */
@@ -631,6 +639,7 @@ __asm__(
         "movi v18.4s, #0xff\n"          /* 0x000000ff */
         "movi v19.8h, #128\n"           /* 0x0080 x 8 */
         "movi v20.8h, #255\n"           /* 0x00ff x 8 */
+        ".p2align 4\n"
         "91:\n"
         "ldr q0, [x1], #16\n"
         "shl v1.4s, v0.4s, #14\n"
@@ -671,6 +680,7 @@ __asm__(
         "cbz x2, 99f\n"
         "94:\n"
         "movi v19.8h, #128\n"
+        ".p2align 4\n"
         "95:\n"
         "ldr w3, [x1], #4\n"
         "ubfx w4, w3, #2, #8\n"         /* r */
@@ -957,6 +967,7 @@ __asm__(
         "mov eax, dword ptr [r9]\n"
         "mov dword ptr [rdi], eax\n"
         "jmp 97f\n"
+        ".p2align 4\n"
         "95:\n"
         "movdqu xmm0, xmmword ptr [r9]\n"
         "movdqu xmmword ptr [rdi], xmm0\n"
@@ -967,6 +978,7 @@ __asm__(
         "jae 95b\n"
         "test r10, r10\n"
         "jz 97f\n"
+        ".p2align 4\n"
         "96:\n"
         "mov eax, dword ptr [r9]\n"
         "mov dword ptr [rdi], eax\n"
@@ -1034,6 +1046,7 @@ __asm__(
         "mov r12, r9\n"                        /* by0 = height */
         "xor r13d, r13d\n"                     /* bx1 = 0 */
         "xor r14d, r14d\n"                     /* by1 = 0 */
+        ".p2align 4\n"
         "91:\n"
         "mov rax, qword ptr [rdi]\n"           /* rx */
         "add rax, rdx\n"                       /* x0 = rx + ox */

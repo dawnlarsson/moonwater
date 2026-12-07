@@ -46578,8 +46578,8 @@ static b32 env_signals_apply(void)
 
         //      glibc's full set leaves out the two it keeps for itself, and
         //      the kernel quietly drops KILL and STOP from any mask.
-        p64 mask = env_signal_blocked & ~(((p64)1 << 31) | ((p64)1 << 32));
-        p64 unmask = env_signal_unblocked & ~(((p64)1 << 31) | ((p64)1 << 32));
+        p64 mask = env_signal_blocked & ~(((p64)1u << 31) | ((p64)1 << 32));
+        p64 unmask = env_signal_unblocked & ~(((p64)1u << 31) | ((p64)1 << 32));
 
         if (mask)
                 system_signal_mask(0, address_of mask, null, 8);
