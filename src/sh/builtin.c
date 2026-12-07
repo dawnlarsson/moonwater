@@ -8505,9 +8505,7 @@ static PURE bool env_optlist_name(const_string name, positive length)
                 return false;
         if (memory_is_word((address_any)name, length, "SHELLOPTS"))
                 return true;
-        if (memory_is_word((address_any)name, length, "BASHOPTS"))
-                return true;
-        return false;
+        return memory_is_word((address_any)name, length, "BASHOPTS");
 }
 
 /*

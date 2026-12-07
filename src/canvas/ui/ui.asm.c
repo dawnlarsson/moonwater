@@ -15413,7 +15413,7 @@ __asm__(
         FUNC(ui_moon_project)
 #if COFF
         "movsd xmm0, [rcx]\n   movsd xmm4, [rcx + 16]\n   movapd xmm5, xmm0\n   mulsd xmm5, xmm1\n"
-        "movapd xmm4, xmm4\n   mulsd xmm4, xmm2\n   subsd xmm5, xmm4\n"
+        "mulsd xmm4, xmm2\n   subsd xmm5, xmm4\n"
         "mulsd xmm0, xmm2\n   movsd xmm4, [rcx + 16]\n   mulsd xmm4, xmm1\n   addsd xmm0, xmm4\n"
         "movsd xmm1, [rsp + 48]\n   mulsd xmm5, xmm1\n   addsd xmm5, xmm3\n   mov rdx, [rsp + 56]\n   movsd [rdx], xmm5\n"
         "movsd xmm2, [rcx + 8]\n   mulsd xmm2, xmm1\n   movsd xmm3, [rsp + 40]\n   subsd xmm3, xmm2\n   mov rdx, [rsp + 64]\n   movsd [rdx], xmm3\n"
