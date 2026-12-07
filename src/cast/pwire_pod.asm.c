@@ -310,7 +310,7 @@ __asm__(
         PW_ASM_FUNC(pwire_pod_object)
         "cbz x0, 9f\n   cbz x1, 9f\n   ldp w2, w3, [x0]\n   ldr x4, [x0, #8]\n"
         "cbz x4, 9f\n   cmp w2, #15\n   b.ne 9f\n   cmp w3, #8\n   b.lo 9f\n"
-        "ldp w5, w6, [x4]\n   add x4, x4, #8\n   sub w3, w3, #8\n"
+        "ldp w5, w6, [x4], #8\n   sub w3, w3, #8\n"
         "stp w5, w6, [x1]\n   stp x4, x3, [x1, #8]\n   str xzr, [x1, #24]\n   mov w0, #0\n" PW_ASM_RET
         "9:  mov w0, #-1\n" PW_ASM_RET
         PW_ASM_END(pwire_pod_object)

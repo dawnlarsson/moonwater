@@ -117,9 +117,9 @@ __asm__(
 
         /* sh_glob_set_end(x0=at) -> ptr to closing ']' or NULL (clobbers ONLY x0-x4) */
         SH_GLOB_ASM_FUNC(sh_glob_set_end)
-        "cbz x0, 7f\n   ldrb w1, [x0]\n   cbz w1, 7f\n   add x0, x0, #1\n   ldrb w1, [x0]\n"
+        "cbz x0, 7f\n   ldrb w1, [x0]\n   cbz w1, 7f\n   ldrb w1, [x0, #1]!\n"
         "cmp w1, #33\n   b.eq 1f\n   cmp w1, #94\n   b.ne 2f\n"
-        "1:  add x0, x0, #1\n   ldrb w1, [x0]\n"
+        "1:  ldrb w1, [x0, #1]!\n"
         "2:  cmp w1, #93\n   b.ne 3f\n   add x0, x0, #1\n"
         ".p2align 4\n3:  ldrb w1, [x0]\n   cbz w1, 7f\n   cmp w1, #93\n   b.eq 8f\n"
         "cmp w1, #91\n   b.eq 4f\n   cmp w1, #92\n   b.eq 6f\n   add x0, x0, #1\n   b 3b\n"
@@ -184,7 +184,7 @@ __asm__(
         "cmp w12, #92\n   b.hi 18f\n   cmp w12, #42\n   b.eq 2f\n   cmp w12, #91\n   b.eq 4f\n"
         "cmp w12, #92\n   b.eq 15f\n   b 18f\n"
         "3:  cmp w12, #92\n   b.hi 17f\n   cmp w12, #42\n   b.ne 4f\n"
-        ".p2align 4\n2:  add x5, x5, #1\n   ldrb w12, [x5]\n   cmp w12, #42\n   b.eq 2b\n   cbz w12, 31f\n"
+        ".p2align 4\n2:  ldrb w12, [x5, #1]!\n   cmp w12, #42\n   b.eq 2b\n   cbz w12, 31f\n"
         "mov x8, x5\n   mov x9, x6\n   mov w10, #0\n   tbnz w7, #0, 4f\n"
         "cmp w12, #63\n   b.eq 4f\n   cmp w12, #91\n   b.eq 4f\n   cmp w12, #92\n   csel w10, w12, w10, ne\n"
         "4:  cmp w12, #91\n   b.ne 15f\n   mov x0, x5\n   str x30, [sp, #-16]!\n"
@@ -203,7 +203,7 @@ __asm__(
         "10: cmp w4, #92\n   b.ne 11f\n   add x14, x1, #1\n   cmp x14, x0\n   b.hs 11f\n   mov x1, x14\n   ldrb w4, [x1]\n"
         "11: add x1, x1, #1\n   tbz w7, #0, 12f\n   sub w12, w4, #65\n   cmp w12, #25\n   b.hi 12f\n   orr w4, w4, #32\n"
         "12: add x14, x1, #1\n   cmp x14, x0\n   b.hs 13f\n   ldrb w12, [x1]\n   cmp w12, #45\n   b.ne 13f\n"
-        "add x1, x1, #1\n   ldrb w12, [x1]\n   cmp w12, #92\n   b.ne 34f\n   add x14, x1, #1\n   cmp x14, x0\n   b.hs 34f\n"
+        "ldrb w12, [x1, #1]!\n   cmp w12, #92\n   b.ne 34f\n   add x14, x1, #1\n   cmp x14, x0\n   b.hs 34f\n"
         "mov x1, x14\n   ldrb w12, [x1]\n"
         "34: add x1, x1, #1\n   tbz w7, #0, 35f\n   sub w15, w12, #65\n   cmp w15, #25\n   b.hi 35f\n   orr w12, w12, #32\n"
         "35: cmp w13, w4\n   b.lo 8b\n   cmp w13, w12\n   b.hi 8b\n   mov w3, #1\n   b 8b\n"

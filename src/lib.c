@@ -23570,7 +23570,7 @@ __asm__(
     "mul x3, x1, x10\n   and x4, x0, #7\n   bic x5, x0, #7\n   ldr x6, [x5]\n   lsl x4, x4, #3\n   mov x7,  #-1\n   lsl x7, x7, x4\n   cmp w1, #0xff\n   mov w14, #0xff\n   mov w15, #1\n"
     "csel w14, w15, w14, eq\n   mul x14, x14, x10\n   bic x14, x14, x7\n   and x6, x6, x7\n   orr x6, x6, x14\n"
     ".p2align 4\n1:  eor x8, x6, x3\n   sub x9, x8, x10\n   bic x9, x9, x8\n   and x9, x9, x11\n   sub x12, x6, x10\n   bic x12, x12, x6\n   and x12, x12, x11\n   orr x9, x9, x12\n"
-    "cbnz x9, 2f\n   add x5, x5, #8\n   ldr x6, [x5]\n   b 1b\n"
+    "cbnz x9, 2f\n   ldr x6, [x5, #8]!\n   b 1b\n"
     "2:  rbit x9, x9\n   clz x9, x9\n   lsr x9, x9, #3\n   add x0, x5, x9\n" ASM_RET
 #endif
 #else
@@ -23597,7 +23597,7 @@ __asm__(
     ".p2align 4\n1:  eor x8, x6, x3\n   sub x9, x8, x10\n   bic x9, x9, x8\n   and x9, x9, x11\n"
     "eor x8, x6, x13\n   sub x12, x8, x10\n   bic x12, x12, x8\n   and x12, x12, x11\n   orr x9, x9, x12\n"
     "sub x12, x6, x10\n   bic x12, x12, x6\n   and x12, x12, x11\n   orr x9, x9, x12\n"
-    "cbnz x9, 2f\n   add x5, x5, #8\n   ldr x6, [x5]\n   b 1b\n"
+    "cbnz x9, 2f\n   ldr x6, [x5, #8]!\n   b 1b\n"
     "2:  rbit x9, x9\n   clz x9, x9\n   lsr x9, x9, #3\n   add x0, x5, x9\n" ASM_RET
 #endif
 #else
@@ -24908,7 +24908,7 @@ __asm__(
     "str q1, [x7]\n   str q0, [x4, #-16]\n" ASM_RET
 #endif
     "5:  cmp x1, #16\n   b.lo 6f\n   .balign 16\n"
-    "1:  ldr x5, [x7]\n   sub x4, x4, #8\n   ldr x6, [x4]\n   rev x5, x5\n   rev x6, x6\n   str x6, [x7]\n   str x5, [x4]\n   add x7, x7, #8\n   sub x1, x1, #16\n   cmp x1, #16\n"
+    "1:  ldr x5, [x7]\n   ldr x6, [x4, #-8]!\n   rev x5, x5\n   rev x6, x6\n   str x6, [x7]\n   str x5, [x4]\n   add x7, x7, #8\n   sub x1, x1, #16\n   cmp x1, #16\n"
     "b.hs 1b\n"
     "6:  cbz x1, " ASM_LABEL(memory_reverse_arm64_ret) "\n"
     "7:  cmp x1, #8\n   b.lo 13f\n   ldr x5, [x7]\n   ldr x6, [x4, #-8]\n   rev x5, x5\n   rev x6, x6\n   str x6, [x7]\n   str x5, [x4, #-8]\n" ASM_RET
@@ -29741,7 +29741,7 @@ __asm__(
     "b 3b\n"
     "6:  cmn x9, #1\n   b.eq 7f\n"
     RUNS_CLOSE_ARM64
-    "7:  stp w8, wzr, [x0]\n   add x0, x0, #128\n   add x1, x1, x2\n   subs x4, x4, #1\n   b.ne 1b\n"
+    "7:  stp w8, wzr, [x0], #128\n   add x1, x1, x2\n   subs x4, x4, #1\n   b.ne 1b\n"
     "9:  " ASM_RET
     ASM_END(memory_runs_u32)
 
@@ -30188,7 +30188,7 @@ __asm__(
     "sub w11, w11, w10\n   mov w10, w16\n   mov w6, #0\n   mov w7, #0\n   cbz x17, " ASM_LABEL(lzt_arm64_skip) "\n"
     LZ_TREE_A64("f",
                   "sub w17, w15, w3\n   stp w24, w17, [x9]\n   cmp w24, w8\n   add x17, x9, #8\n   csel x9, x17, x9, hi\n   csel w8, w24, w8, hi\n",
-                  "sub w17, w15, w3\n   stp w24, w17, [x9]\n   add x9, x9, #8\n")
+                  "sub w17, w15, w3\n   stp w24, w17, [x9], #8\n")
     "mov x0, x9\n   b " ASM_LABEL(lzt_arm64_out) "\n"
     "" ASM_LABEL(lzt_arm64_skip) ":\n"
     LZ_TREE_A64("s", "", "")
@@ -31658,7 +31658,7 @@ __asm__(
     // Preserve the signed b8 contract and the null result when the delimiter
     // is absent or is the last byte.
     "sxtb w1, w1\n   cmp w1, #0\n   b.le 4f\n   ldrb w3, [x0]\n   cbz w3, 4f\n"
-    ".p2align 4\n1:  cmp w3, w1\n   b.eq 2f\n   add x0, x0, #1\n   ldrb w3, [x0]\n   cbnz w3, 1b\n"
+    ".p2align 4\n1:  cmp w3, w1\n   b.eq 2f\n   ldrb w3, [x0, #1]!\n   cbnz w3, 1b\n"
     "4:  mov x0, #0\n" ASM_RET
     "2:  strb wzr, [x0]\n   add x0, x0, #1\n   ldrb w3, [x0]\n   cbz w3, 4b\n" ASM_RET
 #else
@@ -31668,7 +31668,7 @@ __asm__(
     "fmov x9, d2\n   cbz x9, 1b\n   rbit x9, x9\n   clz x9, x9\n   lsr x9, x9, #2\n   add x0, x5, x9\n   b 3f\n"
     "2:  rbit x9, x9\n   clz x9, x9\n   lsr x9, x9, #2\n   add x0, x0, x9\n"
     "3:  ldrb w3, [x0]\n   cbz w3, 8f  // the terminator came first: no cut\n"
-    "strb wzr, [x0]\n   add x0, x0, #1\n   ldrb w3, [x0]\n   cbz w3, 8f\n   ret\n"
+    "strb wzr, [x0], #1\n   ldrb w3, [x0]\n   cbz w3, 8f\n   ret\n"
     "8:  mov x0, #0\n" ASM_RET
 #endif
     ASM_END(string_cut)
@@ -31752,19 +31752,19 @@ __asm__(
     "stp x29, x30, [sp,  #-80]!\n   str x19, [sp, #16]\n   mov x19, x0\n   mov x3, x1  // x\n"
     "mov x4, x2  // y\n"
     "add x9, sp, #80  // one past the end of the buffer\n"
-    "mov w10, #72\n   sub x9, x9, #1\n   strb w10, [x9]  // H\n"
+    "mov w10, #72\n   strb w10, [x9, #-1]!  // H\n"
     "mov x11, #10\n   mov x5, x3\n"
     ".p2align 4\n1:  udiv x6, x5, x11\n   msub x7, x6, x11, x5  // n - 10 * (n / 10)\n"
-    "add w7, w7, #48\n   sub x9, x9, #1\n   strb w7, [x9]\n   mov x5, x6\n   cbnz x5, 1b\n   mov w10, #59\n   sub x9, x9, #1\n   strb w10, [x9]  // ;\n"
+    "add w7, w7, #48\n   strb w7, [x9, #-1]!\n   mov x5, x6\n   cbnz x5, 1b\n   mov w10, #59\n   strb w10, [x9, #-1]!  // ;\n"
     "mov x5, x4\n"
-    ".p2align 4\n2:  udiv x6, x5, x11\n   msub x7, x6, x11, x5\n   add w7, w7, #48\n   sub x9, x9, #1\n   strb w7, [x9]\n   mov x5, x6\n   cbnz x5, 2b\n"
+    ".p2align 4\n2:  udiv x6, x5, x11\n   msub x7, x6, x11, x5\n   add w7, w7, #48\n   strb w7, [x9, #-1]!\n   mov x5, x6\n   cbnz x5, 2b\n"
     //
     //       The bracket and then the escape, one byte at a time: a half word
     //       store here would need the buffer to be even and nothing else in the
     //       routine cares about alignment.
     //
-    "mov w10, #91\n   sub x9, x9, #1\n   strb w10, [x9]  // [\n"
-    "mov w10, #27\n   sub x9, x9, #1\n   strb w10, [x9]  // the escape\n"
+    "mov w10, #91\n   strb w10, [x9, #-1]!  // [\n"
+    "mov w10, #27\n   strb w10, [x9, #-1]!  // the escape\n"
     "mov x0, x9\n   add x1, sp, #80\n   sub x1, x1, x9  // how many characters\n"
     "mov x16, x19\n"
     ASM_CALL("x16")
@@ -71113,9 +71113,9 @@ __asm__(
     //   x5 is the largest exponent worth reading and the sign both, as
     //   x86_64 says.
     "add x4, x9, #1\n   mov x5, #999\n   ldrb w13, [x4]\n   cmp w13, #43\n   b.eq 7f\n   cmp w13, #45\n   b.ne 71f\n   mov x5, #22\n"
-    "7:  add x4, x4, #1\n   ldrb w13, [x4]\n"
+    "7:  ldrb w13, [x4, #1]!\n"
     "71: sub w13, w13, #48\n   cmp w13, #9\n   b.hi 8f\n   mov x6, #0\n"
-    ".p2align 4\n72: madd x6, x6, x14, x13\n   cmp x6, x5\n   b.hi 9f\n   add x4, x4, #1\n   ldrb w13, [x4]\n   sub w13, w13, #48\n   cmp w13, #9\n   b.ls 72b\n   mov x9, x4\n"
+    ".p2align 4\n72: madd x6, x6, x14, x13\n   cmp x6, x5\n   b.hi 9f\n   ldrb w13, [x4, #1]!\n   sub w13, w13, #48\n   cmp w13, #9\n   b.ls 72b\n   mov x9, x4\n"
     "cmp x5, #22\n   b.ne 73f\n   neg x6, x6\n"
     "73: add x3, x3, x6\n"
     //   One multiply or one divide of two exact operands, as x86_64 says.
@@ -76216,7 +76216,7 @@ __asm__(
 
     ASM_FUNC(string_split_next)
     "stp x29, x30, [sp, #-48]!\n   mov x29, sp\n   stp x19, x20, [sp, #16]\n   str x21, [sp, #32]\n   mov x19, x0\n   ldr x20, [x19]\n   cbz x20, 3f\n"
-    "mov x0, x20\n   bl string_span_without_set\n   add x21, x20, x0\n   ldrb w1, [x21]\n   cbz w1, 1f\n   strb wzr, [x21]\n   add x21, x21, #1\n   b 2f\n"
+    "mov x0, x20\n   bl string_span_without_set\n   add x21, x20, x0\n   ldrb w1, [x21]\n   cbz w1, 1f\n   strb wzr, [x21], #1\n   b 2f\n"
     "1:  mov x21, #0\n"
     "2:  str x21, [x19]\n   mov x0, x20\n   b 4f\n"
     "3:  mov x0, #0\n"
@@ -76226,7 +76226,7 @@ __asm__(
     ASM_FUNC(string_token_next)
     "stp x29, x30, [sp, #-48]!\n   mov x29, sp\n   stp x19, x20, [sp, #16]\n   str x21, [sp, #32]\n   mov x20, x1\n   mov x21, x2\n   cbnz x0, 1f\n   ldr x0, [x21]\n"
     "1:  cbz x0, 5f\n   mov x19, x0\n   mov x1, x20\n   bl string_span_of_set\n   add x19, x19, x0\n   ldrb w1, [x19]\n   cbnz w1, 2f\n   str x19, [x21]\n   mov x0, #0\n   b 6f\n"
-    "2:  mov x0, x19\n   mov x1, x20\n   bl string_span_without_set\n   add x2, x19, x0\n   ldrb w1, [x2]\n   cbz w1, 3f\n   strb wzr, [x2]\n   add x2, x2, #1\n"
+    "2:  mov x0, x19\n   mov x1, x20\n   bl string_span_without_set\n   add x2, x19, x0\n   ldrb w1, [x2]\n   cbz w1, 3f\n   strb wzr, [x2], #1\n"
     "3:  str x2, [x21]\n   mov x0, x19\n   b 6f\n"
     "5:  mov x0, #0\n"
     "6:  ldr x21, [sp, #32]\n   ldp x19, x20, [sp, #16]\n   ldp x29, x30, [sp], #48\n" ASM_RET

@@ -3546,7 +3546,7 @@ __asm__(
         /* Row loop: w13=line, w14=col, w5=y0, w2=rem_total */
         "2: sub w17, w12, w14\n   cmp w17, w2\n   csel w17, w2, w17, hi\n" /* run = min(per - col, rem) */
         "mov w10, #0\n   tbz w11, #0, 3f\n"         /* centre? */
-        "mul w0, w13, w12\n   sub w0, w9, w0\n   cmp w0, w12\n   csel w0, w12, w0, gt\n"
+        "msub w0, w13, w12, w9\n   cmp w0, w12\n   csel w0, w12, w0, gt\n"
         "msub w0, w0, w7, w6\n   asr w0, w0, #1\n   cmp w0, #0\n   csel w10, w0, wzr, gt\n"
         "3: madd w0, w14, w7, w10\n"                /* lx = line_in + col * tw */
         "add x1, x4, x0\n   add w10, w4, w6\n   sub w10, w10, w0\n   sub w10, w10, w7\n"
@@ -16575,8 +16575,8 @@ TEXT
         "str w5, [x1]\n str w7, [x1, #192]\n str w9, [x1, #384]\n str w11, [x1, #576]\n"
         "add x1, x1, #768\n sub w3, w3, #4\n cmp w3, #4\n b.ge 11b\n"
         "cbz w3, 3f\n"
-        ".p2align 4\n2: ldr w5, [x1]\n ldr w6, [x1, #8]\n sub w5, w4, w5\n sub w5, w5, w6\n str w5, [x1]\n"
-        "add x1, x1, #192\n subs w3, w3, #1\n b.ne 2b\n"
+        ".p2align 4\n2: ldr w5, [x1]\n ldr w6, [x1, #8]\n sub w5, w4, w5\n sub w5, w5, w6\n str w5, [x1], #192\n"
+        "subs w3, w3, #1\n b.ne 2b\n"
         "3: ret\n"
         END(ui_tree_mirror)
 
@@ -18813,7 +18813,7 @@ __asm__(
         /* ax */
         "1: shl r8, 8\n   add r8, 128\n   movsxd rax, dword ptr [r10 + 24]\n   shl rax, 8\n   sub r8, rax\n"
         "movsxd rax, dword ptr [r10 + 32]\n   shl rax, 7\n   sub r8, rax\n   sub r8, qword ptr [r10 + 88]\n"
-        "mov rax, r8\n   cqo\n   idiv rcx\n   imul rax, r11\n   imul rdx, r11\n   xchg rax, rdx\n   mov r11, r11\n"
+        "mov rax, r8\n   cqo\n   idiv rcx\n   imul rax, r11\n   imul rdx, r11\n   xchg rax, rdx\n"
         "push rdx\n   cqo\n   idiv rcx\n   pop rdx\n   add rdx, rax\n   sub r8, rdx\n   add qword ptr [r10 + 88], r8\n"
         /* ay */
         "shl r9, 8\n   add r9, 128\n   movsxd rax, dword ptr [r10 + 28]\n   shl rax, 8\n   sub r9, rax\n"
@@ -19023,7 +19023,7 @@ __asm__(
         /* peeled BFS: seen = (1<<k) | around; pending = around */
         "3: mov ecx, r11d\n   mov eax, 1\n   shl rax, cl\n   or rax, rbx\n   test rbx, rbx\n   jz 5f\n"
         ".p2align 4\n4: bsf rcx, rbx\n   mov rdx, qword ptr [r14 + rcx*8]\n   mov r10, rax\n   not r10\n   and rdx, r10\n"
-        "lea r10, [rbx - 1]\n   and rbx, r10\n   or rax, rdx\n   or rbx, rdx\n   test rbx, rbx\n   jnz 4b\n"
+        "lea r10, [rbx - 1]\n   and rbx, r10\n   or rax, rdx\n   or rbx, rdx\n   jnz 4b\n"
         "5: cmp rax, rbp\n   sete al\n   movzx eax, al\n"
         "9: pop r15\n   pop r14\n   pop r13\n   pop r12\n   pop rbp\n   pop rbx\n   ret\n"
         SEH_ENDPROC
@@ -19132,7 +19132,7 @@ __asm__(
         /* fixed_dist2 pruning */
         "mov ecx, r14d\n   cmp ebp, 2\n   cmovge ecx, r15d\n   movsxd rdx, dword ptr [rsp + 88]\n   movsxd rcx, ecx\n"
         "sub rdx, rcx\n   imul rdx, rdx\n"
-        "mov eax, dword ptr [rsp + 56]\n   and eax, dword ptr [rsp + 60]\n   test eax, eax\n   jz 33f\n"
+        "mov eax, dword ptr [rsp + 56]\n   and eax, dword ptr [rsp + 60]\n   jz 33f\n"
         "cmp rdx, qword ptr [rsp + 64]\n   jge 60f\n"
         "33: mov dword ptr [rsp + 100], -1\n"
         "4: mov eax, dword ptr [rsp + 100]\n   mov ecx, dword ptr [r12 + 16]\n   shl ecx, 1\n   cmp eax, ecx\n   jge 60f\n"
@@ -20694,7 +20694,7 @@ __asm__(
         "mov rax, [r10]\n test rax, rax\n jz 1f\n "
         "lea r8, [rax - 1]\n lea r8, [r8 + r8*2]\n lea r8, [r9 + r8*4]\n "
         "cmp byte ptr [r8 + 8], 0\n jne 1f\n mov ecx, dword ptr [r8]\n add ecx, dword ptr [r8 + 4]\n "
-        "test ecx, ecx\n jnz 1f\n add dword ptr [r8 + 4], edx\n xor eax, eax\n ret\n"
+        "jnz 1f\n add dword ptr [r8 + 4], edx\n xor eax, eax\n ret\n"
         "1:\n cmp rax, r11\n jae 2f\n lea r8, [rax + rax*2]\n lea r8, [r9 + r8*4]\n "
         "mov dword ptr [r8], 0\n mov dword ptr [r8 + 4], edx\n mov byte ptr [r8 + 8], 0\n "
         "inc rax\n mov [r10], rax\n"
@@ -20703,7 +20703,7 @@ __asm__(
         "test rsi, rsi\n jz 2f\n mov rax, [r8]\n test rax, rax\n jz 1f\n "
         "lea r10, [rax - 1]\n lea r10, [r10 + r10*2]\n lea r10, [rcx + r10*4]\n "
         "cmp byte ptr [r10 + 8], 0\n jne 1f\n mov r11d, dword ptr [r10]\n add r11d, dword ptr [r10 + 4]\n "
-        "test r11d, r11d\n jnz 1f\n add dword ptr [r10 + 4], esi\n xor eax, eax\n ret\n"
+        "jnz 1f\n add dword ptr [r10 + 4], esi\n xor eax, eax\n ret\n"
         "1:\n cmp rax, r9\n jae 2f\n lea r10, [rax + rax*2]\n lea r10, [rcx + r10*4]\n "
         "mov dword ptr [r10], 0\n mov dword ptr [r10 + 4], esi\n mov byte ptr [r10 + 8], 0\n "
         "inc rax\n mov [r8], rax\n"
@@ -27020,7 +27020,7 @@ __asm__(
         "2: mov rdx, rcx\n"
         ".p2align 4\n3: test rdx, rdx\n   jz 5f\n   movzx eax, byte ptr [r10 + rdx - 1]\n   cmp al, 46\n   je 4f\n   cmp al, 47\n   je 5f\n"
         "dec rdx\n   jmp 3b\n"
-        "4: sub rcx, rdx\n   test rcx, rcx\n   jz 5f\n   cmp rcx, 7\n   ja 5f\n   lea r9, [r10 + rdx]\n"
+        "4: sub rcx, rdx\n   jz 5f\n   cmp rcx, 7\n   ja 5f\n   lea r9, [r10 + rdx]\n"
         "movzx eax, byte ptr [r9]\n   movzx edx, byte ptr [r9 + rcx - 1]\n   shl edx, 8\n   or eax, edx\n"
         "mov r8, rcx\n   shr r8, 1\n   movzx edx, byte ptr [r9 + r8]\n   shl edx, 16\n   or eax, edx\n"
         "mov edx, ecx\n   shl edx, 24\n   or eax, edx\n   imul eax, eax, 0x097a1e11\n   shr eax, 26\n"
@@ -33017,8 +33017,7 @@ __asm__(
         "csel x6, x0, x6, hi\n"
         "cmp x7, x0\n"
         "csel x7, x0, x7, hi\n"
-        "stp x6, x7, [x5]\n"
-        "add x5, x5, #24\n"
+        "stp x6, x7, [x5], #24\n"
         "add x4, x4, #1\n"
         "cmp x4, x2\n"
         "b.lo 2b\n"
@@ -33373,8 +33372,7 @@ __asm__(
         "mov x0, x19\n"
         CALL(doc_line_start)
         "mov x26, x0\n"
-        "3: stp x25, x26, [x20]\n"
-        "add x20, x20, #24\n"
+        "3: stp x25, x26, [x20], #24\n"
         "sub x21, x21, #1\n"
         "b 1b\n"
         "9: mov x0, x19\n"
@@ -46249,7 +46247,7 @@ FUNC(ui_scene_text)
 "mov r12d, r9d\n   sub r12d, ebp\n   xor r13d, r13d\n   test r12d, r12d\n   cmovs r12d, r13d\n" /* r12d = c0 */
 "lea r13d, [r10 + rbp]\n   cmp r13d, esi\n   cmovg r13d, esi\n   sub r13d, r12d\n" /* r13d = cwide */
 "mov r14d, eax\n   sub r14d, ecx\n"  /* from - top */
-"mov r15d, r14d\n   sub r15d, ebp\n   test r15d, r15d\n   jns 11f\n   xor r15d, r15d\n" /* r15d = r0 */
+"mov r15d, r14d\n   sub r15d, ebp\n   jns 11f\n   xor r15d, r15d\n" /* r15d = r0 */
 "11: mov dword ptr [rsp + 48], esi\n" /* save wide */
 "mov qword ptr [rsp + 56], rdi\n"    /* save ui */
 "mov dword ptr [rsp + 68], r11d\n"   /* save to */

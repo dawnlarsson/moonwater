@@ -206,13 +206,13 @@ __asm__(
 
         /* sh_param_pattern(x0=at) -> ${[!][#](name|digits|c)[nested]} followed by # or % */
         SH_ASM_FUNC(sh_param_pattern)
-        "cbz x0, 9f\n   ldrb w1, [x0]\n   cmp w1, #33\n   b.ne 1f\n   add x0, x0, #1\n   ldrb w1, [x0]\n"
-        "1:  cmp w1, #35\n   b.ne 2f\n   add x0, x0, #1\n   ldrb w1, [x0]\n"
+        "cbz x0, 9f\n   ldrb w1, [x0]\n   cmp w1, #33\n   b.ne 1f\n   ldrb w1, [x0, #1]!\n"
+        "1:  cmp w1, #35\n   b.ne 2f\n   ldrb w1, [x0, #1]!\n"
         "2:  orr w2, w1, #32\n   sub w2, w2, #97\n   cmp w2, #25\n   b.ls 3f\n   cmp w1, #95\n   b.eq 3f\n"
         "sub w2, w1, #48\n   cmp w2, #9\n   b.ls 4f\n   cbz w1, 5f\n   add x0, x0, #1\n   b 5f\n"
-        ".p2align 4\n3:  add x0, x0, #1\n   ldrb w1, [x0]\n   orr w2, w1, #32\n   sub w2, w2, #97\n   cmp w2, #25\n   b.ls 3b\n"
+        ".p2align 4\n3:  ldrb w1, [x0, #1]!\n   orr w2, w1, #32\n   sub w2, w2, #97\n   cmp w2, #25\n   b.ls 3b\n"
         "sub w2, w1, #48\n   cmp w2, #9\n   b.ls 3b\n   cmp w1, #95\n   b.eq 3b\n   b 5f\n"
-        ".p2align 4\n4:  add x0, x0, #1\n   ldrb w1, [x0]\n   sub w2, w1, #48\n   cmp w2, #9\n   b.ls 4b\n"
+        ".p2align 4\n4:  ldrb w1, [x0, #1]!\n   sub w2, w1, #48\n   cmp w2, #9\n   b.ls 4b\n"
         "5:  ldrb w1, [x0]\n   cmp w1, #91\n   b.ne 8f\n   add x0, x0, #1\n   mov x3, #1\n"
         ".p2align 4\n6:  cbz x3, 8f\n   ldrb w1, [x0]\n   cbz w1, 9f\n   add x0, x0, #1\n"
         "cmp w1, #92\n   b.ne 7f\n   ldrb w1, [x0]\n   cbz w1, 9f\n   add x0, x0, #1\n   b 6b\n"

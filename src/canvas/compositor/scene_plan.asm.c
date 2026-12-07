@@ -262,7 +262,7 @@ __asm__(
         "cmp w11, w13\n   b.ge 4f\n   cmp w14, w12\n   b.ge 3f\n"
         "str w13, [x10, #4]\n   cmp w3, w4\n   b.hs 7f\n   stp w14, w12, [x16], #8\n   add w3, w3, #1\n   add x10, x10, #8\n   b 1b\n"
         "3:  str w13, [x10, #4]\n   add x10, x10, #8\n   b 1b\n"
-        "4:  cmp w14, w12\n   b.ge 5f\n   str w14, [x10]\n   add x10, x10, #8\n   b 1b\n"
+        "4:  cmp w14, w12\n   b.ge 5f\n   str w14, [x10], #8\n   b 1b\n"
         "5:  sub w3, w3, #1\n   ldr x15, [x16, #-8]!\n   str x15, [x10]\n   b 1b\n"
         "7:  add x10, x10, #8\n   b 1b\n"
         "8:  sub x10, x10, x1\n   lsr x10, x10, #3\n   str w3, [x0, #8]\n   str w10, [x0, #36]\n   mov w0, w9\n" SP_ASM_RET
