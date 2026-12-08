@@ -1692,8 +1692,8 @@ static fn list_interaction_check(struct ui address_to wui)
         struct window_event rdown = {WINDOW_EVENT_BUTTON, WINDOW_KEY_DOWN, UI_POINTER_RIGHT, 0};
         struct window_event rup = {WINDOW_EVENT_BUTTON, 0, UI_POINTER_RIGHT, 0};
         struct window_event move = {WINDOW_EVENT_MOTION, 0, 0, 0};
-        int row;
-        b32 lr_chord, rl_chord, right_menu, sel_drag, unsel_scroll, unstuck_right, unstuck_out, side_ok, size_ok, type_ok;
+        int row, scroll_before;
+        b32 lr_chord, rl_chord, right_menu, sel_drag, sel_scroll, unsel_scroll, unstuck_right, unstuck_out, side_ok, size_ok, type_ok;
 
         wui->scale = 100;
         row = ui_dev(wui, UI_ROW);
@@ -1745,16 +1745,35 @@ static fn list_interaction_check(struct ui address_to wui)
         right_menu = right_menu && l.menu_asked && l.menu_x == 40;
         check("list: a clean right click asks for the context menu on release", right_menu);
 
-        // 4. Selected row drags past slop without scrolling; unselected row UI-scrolls like normal.
+        // 4. A selected row's item drag waits for the hold (UI_DRAG_HOLD_NS still): moved before it, the list scrolls and no drag
+        //    begins; held still that long, the move past the slop begins the drag without UI-scrolling. An unselected row UI-scrolls.
+        //    A mouse drags a list by the standard (canvas scroll drag on): the switch is the one a person's setting sets.
+        ui_kit.scroll_off = WINDOW_SCROLL_DRAG;
         ui_kit.buttons = 0;
+        ui_kit.test_clock = 1000000000ull;
         ui_event_context(&ldown);
         ui_list_click(wui, &l, &ldown, 20, 100 + row + 5); // row 1 is selected
         move.a = 20, move.b = (p32)(100 + row + 5 + UI_SLOP + 8);
+        ui_kit.test_clock += UI_DRAG_HOLD_NS / 2;
+        ui_event_context(&move);
         ui_list_click(wui, &l, &move, 20, (int)move.b);
-        sel_drag = l.drag_began && l.drag_row == 1 && l.scroll.scroll == 0 && !l.press.down;
+        sel_scroll = !l.drag_began && l.press.dragged && l.grab == UI_LIST_GRAB_PRESS;
         ui_event_context(&lup);
         ui_list_click(wui, &l, &lup, 20, (int)move.b);
-        check("list: dragging a selected item begins item drag without UI-scrolling", sel_drag);
+        check("list: a selected item moved before the hold scrolls the list and begins no item drag", sel_scroll);
+
+        ui_kit.buttons = 0;
+        ui_event_context(&ldown);
+        ui_list_click(wui, &l, &ldown, 20, 100 + row + 5); // row 1 is selected
+        ui_kit.test_clock += UI_DRAG_HOLD_NS;
+        ui_event_context(&move);
+        scroll_before = l.scroll.scroll;
+        ui_list_click(wui, &l, &move, 20, (int)move.b);
+        sel_drag = l.drag_began && l.drag_row == 1 && l.scroll.scroll == scroll_before && !l.press.down;
+        ui_event_context(&lup);
+        ui_list_click(wui, &l, &lup, 20, (int)move.b);
+        check("list: a selected item held still for the hold, then moved, begins item drag without UI-scrolling", sel_drag);
+        ui_kit.test_clock = 0;
 
         ui_kit.buttons = 0;
         ui_event_context(&ldown);

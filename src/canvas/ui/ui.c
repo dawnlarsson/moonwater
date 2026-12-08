@@ -177,6 +177,7 @@ extern b32 ui_draw_list_still(unsigned char address_to base, const struct ui_dra
 #define UI_NOTCH 40 // a wheel's notch in device pixels at 100 percent: the one notch a precise turn's 120ths are read in (the body, the stream and its gain)
 #define UI_HAND_GAP_NS 60000000ull // the one gate of a device's gesture: no report for this long ends it (a stream's notches, a trackpad's hand, and its still before its lift throws nothing; Android's 40 ms, widened so 50 ms notches stay one stream)
 #define UI_HOLD_NS 500000000ull // the one hold of a finger: still this long it is a long press (the touch recogniser), its edge's swipe is decided or failed (UI_EDGE_NS), and the processor stays out of its deep idle (compositor_hold_touch); Android's and iOS's 500 ms
+#define UI_DRAG_HOLD_NS 1500000000ull // a mouse's press on a selected list row drags it (drag and drop) only once the button has been held still this long; a move before that scrolls the list instead
 // The long press as a person has set it (`moonwater canvas touch hold`, 300 to 1500 ms; UI_HOLD_NS unless set):
 #define UI_HOLD_LEAST 300
 #define UI_HOLD_MOST 1500
@@ -19826,6 +19827,7 @@ struct ui_list
         const struct ui_list_menu address_to menu;            // declarative row context menu (base Copy / Copy row / Remove + extra)
         void (*sorted)(struct ui_columns address_to columns); // called when a sectioned details header changes sort order
         int drag_row, drag_x, drag_y;
+        positive drag_at;                  // when the press went down on the selected row: the drag waits for UI_DRAG_HOLD_NS of stillness
         int menu_x, menu_y;
         int last_clicked;                  // id + 1 of the row last clicked (0 none; apps clear to reset double-click)
         struct ui_click click;             // double-click tracking (ui_click_same)
@@ -23048,10 +23050,22 @@ static int ui_list_click(struct ui address_to ui, struct ui_list address_to l, c
                 }
                 if (l->grab == UI_LIST_GRAB_DRAG && ui_press_past(ui, l->drag_x, l->drag_y, x, y))
                 {
+                        // Held still for the hold, the row is dragged. Moved before it, the press is the list's as a press on an unselected row is:
+                        // it scrolls the list as a finger's drags it (or nothing, when the mouse does not drag lists), and it is no drag.
+                        b32 held = ui_press_now() - l->drag_at >= (positive)UI_DRAG_HOLD_NS;
                         ui_list_grab_set(l, UI_LIST_GRAB_NONE);
-                        l->drag_began = true;
-                        ui_list_let_go(ui, l);
-                        return -1;
+                        if (held)
+                        {
+                                l->drag_began = true;
+                                ui_list_let_go(ui, l);
+                                return -1;
+                        }
+                        if (!ui_press_drags(event->flags))
+                                return -1;
+                        ui_press_down(&l->press, l->drag_x, l->drag_y, l->drag_row, &l->scroll);
+                        if (l->press.target < 0)
+                                l->press.target = l->drag_row;
+                        ui_list_grab_set(l, UI_LIST_GRAB_PRESS);
                 }
                 row = ui_list_hit(ui, l, x, y);
                 ui_list_pointer(ui, l, WINDOW_EVENT_MOTION, x, y, false);
@@ -23118,7 +23132,7 @@ static int ui_list_click(struct ui address_to ui, struct ui_list address_to l, c
                 if (l->selected && !touch && !(event->flags & (WINDOW_KEY_CONTROL | WINDOW_KEY_SHIFT)) && row >= 0)
                 {
                         ui_list_grab_set(l, UI_LIST_GRAB_DRAG);
-                        l->drag_row = row, l->drag_x = x, l->drag_y = y;
+                        l->drag_row = row, l->drag_x = x, l->drag_y = y, l->drag_at = ui_press_now();
                         ui_list_pointer(ui, l, WINDOW_EVENT_BUTTON, x, y, true);
                         return -1;
                 }
