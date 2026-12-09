@@ -18785,6 +18785,362 @@ fn check_paths()
 }
 
 /*
+        path_clean had no C before it, so its reference is the walk of Go's
+        filepath.Clean written out in C: a read index, a write index, whether
+        the path is rooted, and how far back a ".." may cut. The answer and
+        its terminator are held to it, and so is every byte the contract does
+        not let the routine write: those in front of the destination, and
+        those from destination[length + 1] on (destination[2] for an empty
+        source), which keep the poison they were handed; a refusal writes
+        nothing at all. The bytes between the terminator and
+        destination[length] are the routine's to leave as it likes.
+*/
+static positive reference_path_clean(p8 address_to into, positive capacity,
+                                     string_address source, positive length)
+{
+        if (capacity <= length || capacity < 2)
+                return 0;
+
+        positive rooted = length && source[0] == '/';
+        positive read = rooted, write = rooted, dotdot = rooted;
+
+        if (rooted)
+                into[0] = '/';
+
+        while (read < length)
+        {
+                if (source[read] == '/')
+                        read++;
+                else if (source[read] == '.' &&
+                         (read + 1 == length || source[read + 1] == '/'))
+                        read++;
+                else if (source[read] == '.' && source[read + 1] == '.' &&
+                         (read + 2 == length || source[read + 2] == '/'))
+                {
+                        read += 2;
+                        if (write > dotdot)
+                        {
+                                write--;
+                                while (write > dotdot && into[write] != '/')
+                                        write--;
+                        }
+                        else if (!rooted)
+                        {
+                                if (write)
+                                        into[write++] = '/';
+                                into[write++] = '.';
+                                into[write++] = '.';
+                                dotdot = write;
+                        }
+                }
+                else
+                {
+                        if (write != rooted)
+                                into[write++] = '/';
+                        for (; read < length && source[read] != '/'; read++)
+                                into[write++] = source[read];
+                }
+        }
+
+        if (!write)
+                into[write++] = '.';
+
+        into[write] = 0;
+        return write;
+}
+
+//      Its own spread, so the checks after it draw what they drew before.
+static positive path_clean_seed = 0x9E3779B97F4A7C15ull;
+
+static positive path_clean_next(positive below)
+{
+        XORSHIFT64(path_clean_seed);
+        return path_clean_seed % below;
+}
+
+//      The answer, then the guard around what it may write: room is
+//      destination[0 .. length], or [0 .. 1] for an empty source.
+static fn path_clean_same(p8 address_to mine, p8 address_to want, positive span,
+                          positive front, positive length, positive got_length,
+                          positive want_length, string_address detail)
+{
+        positive room = length ? length + 1 : 2;
+
+        same("path_clean", detail, got_length, want_length);
+        if (!want_length)
+        {
+                same_bytes("path_clean", "a refusal writes nothing", mine, want, span);
+                return;
+        }
+        same_bytes("path_clean", detail, mine + front, want + front, want_length + 1);
+        same_bytes("path_clean", "in front of the destination", mine, want, front);
+        same_bytes("path_clean", "past destination[length]", mine + front + room,
+                   want + front + room, span - front - room);
+}
+
+static fn path_clean_case(string_address source, positive length,
+                          positive capacity, positive offset,
+                          string_address detail)
+{
+        positive front = PATH_GUARD + offset;
+        positive span = front + length + 2 + PATH_GUARD;
+
+        reference_fill(path_mine, (b8)0xa5, span);
+        reference_fill(path_want, (b8)0xa5, span);
+        positive got_length = path_clean(path_mine + front, capacity, source, length);
+        positive want_length =
+            reference_path_clean(path_want + front, capacity, source, length);
+        path_clean_same(path_mine, path_want, span, front, length, got_length,
+                        want_length, detail);
+}
+
+//      destination is source: the copy is cleaned where it lies.
+static fn path_clean_in_place(string_address source, positive length,
+                              positive offset, string_address detail)
+{
+        positive front = PATH_GUARD + offset;
+        positive span = front + length + 2 + PATH_GUARD;
+        positive capacity = length + 1 < 2 ? 2 : length + 1;
+        p8 address_to place = path_source_b + front;
+
+        reference_fill(path_source_b, (b8)0xa5, span);
+        reference_fill(path_want, (b8)0xa5, span);
+        for (positive i = 0; i < length; i++)
+                place[i] = source[i];
+        positive want_length =
+            reference_path_clean(path_want + front, capacity, source, length);
+        positive got_length = path_clean(place, capacity, place, length);
+        path_clean_same(path_source_b, path_want, span, front, length, got_length,
+                        want_length, detail);
+}
+
+//      length bytes drawn from a few, most of them the ones the rules turn on.
+static fn path_clean_draw(p8 address_to into, positive length)
+{
+        static const p8 bytes[] = "///...ab\0\xff/.c";
+
+        for (positive i = 0; i < length; i++)
+                into[i] = bytes[path_clean_next(sizeof(bytes) - 1)];
+}
+
+fn check_path_clean()
+{
+        static const struct
+        {
+                string_address in, out;
+        } table[] = {
+            // The contract's examples.
+            {"a//b/./c/..", "a/b"}, {"/../x", "/x"}, {"", "."}, {"/", "/"}, {"//", "/"},
+            {"a/..", "."}, {"./", "."}, {"../a/../..", "../.."}, {"/a/b/../../..", "/"},
+            {"../../x/", "../../x"}, {"/..", "/"},
+            // One rule at a time.
+            {"a///b", "a/b"}, {"///a///b///", "/a/b"}, {"x/./././y", "x/y"}, {".", "."},
+            {"/.", "/"}, {"/./", "/"}, {"a/b/../c", "a/c"}, {"a/b/../../c", "c"},
+            {"a/b/../../../c", "../c"}, {"..", ".."}, {"../", ".."}, {"/../../a", "/a"},
+            {"a/", "a"}, {"a//", "a"}, {"a/b/", "a/b"},
+            // Dots inside a name are ordinary.
+            {".a", ".a"}, {"..a", "..a"}, {"a.", "a."}, {"a..", "a.."}, {"a/..b", "a/..b"},
+            {"a/.b/", "a/.b"}, {"...", "..."}, {"/.../", "/..."}, {"a/b./c", "a/b./c"},
+            // Go's own table for Clean.
+            {"abc", "abc"}, {"abc/def", "abc/def"}, {"a/b/c", "a/b/c"}, {"../..", "../.."},
+            {"../../abc", "../../abc"}, {"/abc", "/abc"}, {"abc/", "abc"},
+            {"abc/def/", "abc/def"}, {"a/b/c/", "a/b/c"}, {"../../", "../.."},
+            {"/abc/", "/abc"}, {"abc//def//ghi", "abc/def/ghi"}, {"//abc", "/abc"},
+            {"///abc", "/abc"}, {"//abc//", "/abc"}, {"abc//", "abc"},
+            {"abc/./def", "abc/def"}, {"/./abc/def", "/abc/def"}, {"abc/.", "abc"},
+            {"abc/def/ghi/../jkl", "abc/def/jkl"}, {"abc/def/../ghi/../jkl", "abc/jkl"},
+            {"abc/def/..", "abc"}, {"abc/def/../..", "."}, {"/abc/def/../..", "/"},
+            {"abc/def/../../..", ".."}, {"/abc/def/../../..", "/"},
+            {"abc/def/../../../ghi/jkl/../../../mno", "../../mno"}, {"/../abc", "/abc"},
+            {"abc/./../def", "def"}, {"abc//./../def", "def"},
+            {"abc/../../././../def", "../../def"},
+            // The edges of the pieces a body takes: 9, 16, 17, 32 and 33
+            // bytes, with the shape to find at either end of one.
+            {"abcdefg/h", "abcdefg/h"}, {"abcdefgh/", "abcdefgh"}, {"/bcdefgh/", "/bcdefgh"},
+            {"abcdefghijklmno/", "abcdefghijklmno"}, {"abcdefghijklmn//", "abcdefghijklmn"},
+            {"abcdefghijklmnop/", "abcdefghijklmnop"}, {"abcdefghijklmno//", "abcdefghijklmno"},
+            {"abcdefghijklmno/.", "abcdefghijklmno"}, {"abcdefghijklmnop/q", "abcdefghijklmnop/q"},
+            {"/.cdefghijklmnopq", "/.cdefghijklmnopq"}, {"//cdefghijklmnopq", "/cdefghijklmnopq"},
+            {"abcdefghijklmnopqrstuvwxyz01234/", "abcdefghijklmnopqrstuvwxyz01234"},
+            {"abcdefghijklmnopqrstuvwxyz012345/", "abcdefghijklmnopqrstuvwxyz012345"},
+            {"abcdefghijklmnop/..", "."},
+            {"env/forest/rock/../tree_rock_07.mesh", "env/forest/tree_rock_07.mesh"},
+            // Long plain runs after the walk has started, which a body may
+            // copy in pieces while it writes behind where it reads.
+            {"./abcdefghijklmnopqrstuvwxyz/0123456789/abcdef",
+             "abcdefghijklmnopqrstuvwxyz/0123456789/abcdef"},
+            {"a//bcdefghijklmnopqrstuvwxyz/0123456789/.x/y",
+             "a/bcdefghijklmnopqrstuvwxyz/0123456789/.x/y"},
+            {"x/../abcdefghijklmnopq/rstuvwxyz0123456789/..", "abcdefghijklmnopq"},
+        };
+        // A zero byte is a byte like any other: nothing looks for a terminator.
+        static const struct
+        {
+                string_address in;
+                positive length;
+        } zeros[] = {
+            {"a\0b", 3}, {"\0/..", 4}, {"/\0/../x", 7}, {"\0", 1}, {"a/\0/", 4},
+            {"\0\0//\0", 5}, {"..\0/../.", 8},
+        };
+
+        // Capacity zero touches neither pointer.
+        same("path_clean", "zero capacity null pointers", path_clean(null, 0, null, 5), 0);
+        same("path_clean", "zero capacity null pointers, empty source",
+             path_clean(null, 0, null, 0), 0);
+
+        for (positive k = 0; k < array_count(table); k++)
+        {
+                string_address in = table[k].in;
+                positive length = reference_length(in);
+                positive capacity = length + 1 < 2 ? 2 : length + 1;
+
+                // The table's answer, so the reference is held to it too.
+                reference_fill(path_want, (b8)0xa5, length + 2);
+                same("path_clean", "the reference against the table",
+                     reference_path_clean(path_want, capacity, in, length),
+                     reference_length(table[k].out));
+                same_bytes("path_clean", "the reference against the table", path_want,
+                           (b8 address_to)table[k].out, reference_length(table[k].out) + 1);
+
+                for (positive offset = 0; offset < 16; offset++)
+                        path_clean_case(in, length, capacity, offset,
+                                        "rules, Go's table and piece edges");
+                path_clean_case(in, length, capacity + 1, 3, "a byte more room");
+                path_clean_case(in, length, 4096, 5, "room to spare");
+                path_clean_case(in, length, length, 7, "one byte short");
+                path_clean_case(in, length, 1, 9, "room for the terminator alone");
+                path_clean_in_place(in, length, k & 15, "in place");
+        }
+
+        for (positive k = 0; k < array_count(zeros); k++)
+                for (positive offset = 0; offset < 4; offset++)
+                {
+                        path_clean_case(zeros[k].in, zeros[k].length, zeros[k].length + 1,
+                                        offset, "zero bytes");
+                        path_clean_in_place(zeros[k].in, zeros[k].length, offset,
+                                            "zero bytes in place");
+                }
+
+        // Every residue of both pointers, the source's on an odd stride, and
+        // '/' after the source's end, which a body that read past it would
+        // take for part of the path.
+        static const string_address residues[] = {
+            "/alpha//beta/./gamma/../delta/",
+            "alpha/beta/gamma/delta/epsilon/zeta",
+            "../alpha/./beta/..//gamma",
+        };
+        for (positive r = 0; r < array_count(residues); r++)
+                for (positive residue = 0; residue < 32; residue++)
+                {
+                        positive length = reference_length(residues[r]);
+                        p8 address_to at = path_source_a + 64 + residue * 7 % 32;
+
+                        for (positive i = 0; i < length; i++)
+                                at[i] = residues[r][i];
+                        for (positive i = 0; i < 17; i++)
+                                at[length + i] = '/';
+                        path_clean_case((string_address)at, length, length + 1, residue,
+                                        "every pointer residue");
+                        path_clean_in_place((string_address)at, length, residue,
+                                            "every pointer residue in place");
+                }
+
+        // Drawn paths at every length to 80, at every residue, apart and in
+        // place, and at every capacity edge, with '/' behind each source.
+        for (positive length = 0; length <= 80; length++)
+                for (positive draw = 0; draw < 300; draw++)
+                {
+                        p8 address_to at = path_source_a + 64 + path_clean_next(32);
+                        positive capacity = length + 1 < 2 ? 2 : length + 1;
+                        positive offset = path_clean_next(32);
+
+                        path_clean_draw(at, length);
+                        for (positive i = 0; i < 17; i++)
+                                at[length + i] = '/';
+                        switch (draw & 7)
+                        {
+                        case 0:
+                                capacity = length;
+                                break;
+                        case 1:
+                                capacity += 1 + path_clean_next(64);
+                                break;
+                        }
+                        path_clean_case((string_address)at, length, capacity, offset,
+                                        "drawn paths");
+                        if (draw % 3 == 0)
+                                path_clean_in_place((string_address)at, length, offset,
+                                                    "drawn paths in place");
+                }
+
+        // A long path: plain names of every length to 40 with every kind of
+        // segment between them, and the walk's long runs after a cut.
+        {
+                static const string_address between[] = {"/", "//", "/./", "/../", "/x/../", "///.//"};
+                positive length = 0;
+
+                for (positive n = 0; length < 5000; n++)
+                {
+                        string_address cut = between[n % array_count(between)];
+
+                        for (positive i = 0; i < n % 41; i++)
+                                path_source_a[64 + length++] = (p8)('a' + (n + i) % 26);
+                        for (positive i = 0; cut[i]; i++)
+                                path_source_a[64 + length++] = cut[i];
+                }
+                for (positive residue = 0; residue < 32; residue += 5)
+                {
+                        path_clean_case((string_address)(path_source_a + 64), length,
+                                        length + 1, residue, "a long path");
+                        path_clean_in_place((string_address)(path_source_a + 64), length,
+                                            residue, "a long path in place");
+                }
+        }
+
+        // The source ending at a page with no access, and starting just past
+        // one, and the destination's room ending at another: a read outside
+        // source[0 .. length) or a write past destination[length] faults.
+        p8 address_to source_pages = guard_pages("path_clean");
+        p8 address_to answer_pages = guard_pages("path_clean");
+
+        if (source_pages && answer_pages)
+                for (positive length = 0; length <= 300; length++)
+                {
+                        positive room = length ? length + 1 : 2;
+                        p8 address_to tail = source_pages + 8192 - length;
+                        p8 address_to head = source_pages + 4096;
+                        p8 address_to into = answer_pages + 8192 - room;
+
+                        path_clean_draw(tail, length);
+                        positive want_length =
+                            reference_path_clean(path_want, room, (string_address)tail, length);
+
+                        same("path_clean", "a source ending at a page with no access",
+                             path_clean(into, room, (string_address)tail, length), want_length);
+                        same_bytes("path_clean", "a source ending at a page with no access",
+                                   into, path_want, want_length + 1);
+
+                        for (positive i = 0; i < length; i++)
+                                head[i] = tail[i];
+                        same("path_clean", "a source starting at a page with no access before it",
+                             path_clean(into, room, (string_address)head, length), want_length);
+                        same_bytes("path_clean", "a source starting at a page with no access before it",
+                                   into, path_want, want_length + 1);
+
+                        for (positive i = 0; i < length; i++)
+                                into[i] = tail[i];
+                        same("path_clean", "in place at a page with no access",
+                             path_clean(into, room, (string_address)into, length), want_length);
+                        same_bytes("path_clean", "in place at a page with no access",
+                                   into, path_want, want_length + 1);
+                }
+        if (source_pages)
+                memory_free(source_pages, 3 * 4096);
+        if (answer_pages)
+                memory_free(answer_pages, 3 * 4096);
+}
+
+/*
         unicode_width against the two functions it replaced, at every code
         point in both variants, then past U+10FFFF at every power of two and
         either side of it. The code goes in with the register's high half
@@ -19518,6 +19874,7 @@ b32 main()
         check_environment();
         check_bulk_strings();
         check_paths();
+        check_path_clean();
         check_bulk_numbers();
         check_numbers_exhaustive();
         check_numbers_edges();

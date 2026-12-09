@@ -64,7 +64,7 @@
         A .set is a second label on the same address, so there is no wrapper
         and no jump, and which names get one depends on who is linking.
 
-        540 routines (513 public, 27 local), 528 of them on all three and 12 local to one.
+        541 routines (514 public, 27 local), 529 of them on all three and 12 local to one.
         Raw C purity: 0 function bodies, 0 object definitions, 0 body macros, and 0 object macros (all forbidden).
 
           routine                        scope   x86_64  arm64   riscv64
@@ -414,6 +414,7 @@
           p384_square                    public  yes     yes     yes
           p384_subtract                  public  yes     yes     yes
           path_basename                  public  yes     yes     yes
+          path_clean                     public  yes     yes     yes
           path_head_copy                 public  yes     yes     yes
           path_join                      public  yes     yes     yes
           path_join_0_14                 public  yes     yes     yes
@@ -21637,6 +21638,75 @@ __asm__(
     ASM_END(path_join_0_14)
 
     //
+    //       path_clean -- the lexical clean of Go's filepath.Clean and Plan 9's
+    //       cleanname, '/' the only separator; the contract is with the
+    //       declaration. Most paths a program hands it are clean already, so
+    //       the first pass copies sixteen bytes a turn and looks for the one
+    //       shape that can need work: a '/' before another '/', before a '.',
+    //       or at the end, with a leading '.' checked once at entry. '/' and
+    //       '.' differ in bit 0 alone, so the byte after each one is or-ed
+    //       with 1 and both are one compare against '/'. A clean path is done
+    //       when the pass is. Otherwise everything before the first such '/'
+    //       is the root and plain segments, its own answer and already copied,
+    //       and Go's walk takes over at that separator: the write index where
+    //       the read index is, and ".." free to cut back as far as the root.
+    //       The loads stay inside source[0 .. length): pieces of sixteen while
+    //       seventeen bytes remain, one last piece flush with the end, and two
+    //       halves of eight for nine to sixteen bytes. The walk writes at or
+    //       behind where it reads, which is what lets destination be source.
+    //       Kernel builds take the byte scan, below the vector one.
+    //
+    ASM_FUNC(path_clean)
+    "cmp %rcx, %rsi\n   jbe 9f\n   cmp $2, %rsi\n   jb 9f\n   mov %rcx, %rsi\n   test %rcx, %rcx\n   jz 8f\n   xor %r8d, %r8d\n"
+    ASM_USERSPACE_WIDE(
+    "mov $0x2f2f2f2f, %eax\n   movd %eax, %xmm2\n   pshufd $0, %xmm2, %xmm2\n   mov $0x01010101, %eax\n   movd %eax, %xmm3\n   pshufd $0, %xmm3, %xmm3\n"
+    )
+    "cmpb $46, (%rdx)\n   je 7f  # a leading dot: the walk from the start\n"
+    ASM_USERSPACE_WIDE(
+    "cmp $9, %rsi\n   jb 4f\n   cmp $17, %rsi\n   jb 3f\n   lea -17(%rsi), %r9\n"
+    ".p2align 4\n1:  movdqu (%rdx,%r8), %xmm0\n   movdqu 1(%rdx,%r8), %xmm1\n   movdqu %xmm0, (%rdi,%r8)\n   pcmpeqb %xmm2, %xmm0\n   por %xmm3, %xmm1\n   pcmpeqb %xmm2, %xmm1\n"
+    "pand %xmm1, %xmm0\n   pmovmskb %xmm0, %eax\n   test %eax, %eax\n   jnz 2f\n   add $16, %r8\n   cmp %r9, %r8\n   jbe 1b\n"
+    "mov %r9, %r8\n   movdqu (%rdx,%r8), %xmm0\n   movdqu 1(%rdx,%r8), %xmm1\n   movdqu %xmm1, 1(%rdi,%r8)  # the last piece, flush with the end\n"
+    "pcmpeqb %xmm2, %xmm0\n   por %xmm3, %xmm1\n   pcmpeqb %xmm2, %xmm1\n   pand %xmm1, %xmm0\n   pmovmskb %xmm0, %eax\n   test %eax, %eax\n   jz 5f\n"
+    "2:  bsf %eax, %eax\n   add %rax, %r8\n   jmp 7f\n"
+    "3:  movq (%rdx), %xmm0\n   movq 1(%rdx), %xmm1\n   movq -9(%rdx,%rsi), %xmm4\n   movq -8(%rdx,%rsi), %xmm5\n   movq %xmm0, (%rdi)\n   movq %xmm5, -8(%rdi,%rsi)\n"
+    "pcmpeqb %xmm2, %xmm0\n   por %xmm3, %xmm1\n   pcmpeqb %xmm2, %xmm1\n   pand %xmm1, %xmm0\n   pcmpeqb %xmm2, %xmm4\n   por %xmm3, %xmm5\n   pcmpeqb %xmm2, %xmm5\n   pand %xmm5, %xmm4\n"
+    "pmovmskb %xmm0, %eax\n   pmovmskb %xmm4, %r9d\n   lea -9(%rsi), %ecx\n   shl %cl, %r9d  # the second half's pairs start length - 9 in\n   or %r9d, %eax\n   jz 5f\n   bsf %eax, %r8d\n   jmp 7f\n"
+    )
+    ".p2align 4\n4:  movzbl (%rdx,%r8), %eax\n   mov %al, (%rdi,%r8)\n   inc %r8\n   cmp $47, %eax\n   je 6f\n   cmp %rsi, %r8\n   jb 4b\n   jmp 50f\n"
+    "6:  cmp %rsi, %r8\n   jae 61f\n   movzbl (%rdx,%r8), %eax\n   or $1, %eax\n   cmp $47, %eax\n   jne 4b\n"
+    "61: dec %r8\n   jmp 7f\n"
+    "5:  cmpb $47, -1(%rdx,%rsi)\n   jne 50f\n   lea -1(%rsi), %r8\n   jmp 7f\n"
+    "50: movb $0, (%rdi,%rsi)\n   mov %rsi, %rax\n" ASM_RET
+    //       The walk: r8 reads, r9 writes, r10 is 1 for a rooted path and r11
+    //       is how far back a ".." may cut.
+    "7:  xor %r10d, %r10d\n   cmpb $47, (%rdx)\n   sete %r10b\n   mov %r10, %r11\n   mov %r8, %r9\n   cmp %r10, %r9\n   cmovb %r10, %r9\n"
+    "10: cmp %rsi, %r8\n   jae 20f\n   movzbl (%rdx,%r8), %eax\n   cmp $47, %eax\n   jne 12f\n"
+    "11: inc %r8\n   jmp 10b\n"
+    "12: cmp $46, %eax\n   jne 13f\n   lea 1(%r8), %rcx\n   cmp %rsi, %rcx\n   jae 11b\n   movzbl (%rdx,%rcx), %ecx\n   cmp $47, %ecx\n   je 11b  # a dot segment goes\n   cmp $46, %ecx\n   jne 13f\n"
+    "lea 2(%r8), %rcx\n   cmp %rsi, %rcx\n   jae 14f\n   cmpb $47, (%rdx,%rcx)\n   jne 13f\n"
+    "14: mov %rcx, %r8\n   cmp %r11, %r9\n   jbe 16f\n   dec %r9\n"
+    "15: cmp %r11, %r9\n   jbe 10b\n   cmpb $47, (%rdi,%r9)\n   je 10b\n   dec %r9\n   jmp 15b\n"
+    "16: test %r10, %r10\n   jnz 10b\n   test %r9, %r9\n   jz 17f\n   movb $47, (%rdi,%r9)\n   inc %r9\n"
+    "17: movw $0x2e2e, (%rdi,%r9)\n   add $2, %r9\n   mov %r9, %r11\n   jmp 10b\n"
+    "13: cmp %r10, %r9\n   jbe 18f\n   movb $47, (%rdi,%r9)\n   inc %r9\n"
+    "18: mov %al, (%rdi,%r9)\n   inc %r8\n   inc %r9\n"
+    //       The rest of a plain run goes sixteen bytes a turn while seventeen
+    //       remain, each piece tested before it is stored: the write index can
+    //       be behind the read index here, and a store past the run would land
+    //       on source bytes not read yet.
+    ASM_USERSPACE_WIDE(
+    "19: lea 17(%r8), %rcx\n   cmp %rsi, %rcx\n   ja 23f\n   movdqu (%rdx,%r8), %xmm0\n   movdqu 1(%rdx,%r8), %xmm1\n   movdqa %xmm0, %xmm4\n   pcmpeqb %xmm2, %xmm4\n"
+    "por %xmm3, %xmm1\n   pcmpeqb %xmm2, %xmm1\n   pand %xmm1, %xmm4\n   pmovmskb %xmm4, %ecx\n   test %ecx, %ecx\n   jnz 23f\n   movdqu %xmm0, (%rdi,%r9)\n   add $16, %r8\n   add $16, %r9\n   jmp 19b\n"
+    )
+    "23: cmp %rsi, %r8\n   jae 20f\n   movzbl (%rdx,%r8), %eax\n   cmp $47, %eax\n   je 11b\n   mov %al, (%rdi,%r9)\n   inc %r8\n   inc %r9\n   jmp 23b\n"
+    "20: test %r9, %r9\n   jnz 21f\n   movb $46, (%rdi)\n   inc %r9\n"
+    "21: movb $0, (%rdi,%r9)\n   mov %r9, %rax\n" ASM_RET
+    "8:  movw $46, (%rdi)\n   mov $1, %eax\n" ASM_RET
+    "9:  xor %eax, %eax\n" ASM_RET
+    ASM_END(path_clean)
+
+    //
     //       shell_set_cursor -- the cursor positioning escape sequence.
     //
     //       The C handed the whole thing to string_format, which walked the
@@ -32093,6 +32163,59 @@ __asm__(
     "6:  add x8, x4, x7\n   strb wzr, [x0, x8]\n   mov x0, x8\n" ASM_RET
     "9:  mov x0, #0\n" ASM_RET
     ASM_END(path_join_0_14)
+
+    //
+    //       path_clean -- the x86-64 body has the reasoning: a copying scan,
+    //       sixteen bytes a turn, for a '/' before '/', '.' or the end, and Go's
+    //       walk from the first one. Kernel builds take the byte scan.
+    //
+    ASM_FUNC(path_clean)
+    "cmp x1, x3\n   b.ls 9f\n   cmp x1, #2\n   b.lo 9f\n   cbz x3, 8f\n   mov x4, #0\n"
+#ifndef KERNEL_MODE
+    "movi v2.16b, #47\n   movi v3.16b, #1\n"
+#endif
+    "ldrb w8, [x2]\n   cmp w8, #46\n   b.eq 7f  // a leading dot: the walk from the start\n"
+#ifndef KERNEL_MODE
+    "cmp x3, #9\n   b.lo 4f\n   cmp x3, #17\n   b.lo 3f\n   sub x9, x3, #17\n"
+    ".p2align 4\n1:  add x10, x2, x4\n   ldr q0, [x10]\n   ldr q1, [x10, #1]\n   str q0, [x0, x4]\n   cmeq v0.16b, v0.16b, v2.16b\n   orr v1.16b, v1.16b, v3.16b\n   cmeq v1.16b, v1.16b, v2.16b\n"
+    "and v0.16b, v0.16b, v1.16b\n   shrn v0.8b, v0.8h, #4\n   fmov x10, d0\n   cbnz x10, 2f\n   add x4, x4, #16\n   cmp x4, x9\n   b.ls 1b\n"
+    "mov x4, x9\n   add x10, x2, x9\n   ldr q0, [x10]\n   ldr q1, [x10, #1]\n   add x11, x0, x9\n   str q1, [x11, #1]  // the last piece, flush with the end\n"
+    "cmeq v0.16b, v0.16b, v2.16b\n   orr v1.16b, v1.16b, v3.16b\n   cmeq v1.16b, v1.16b, v2.16b\n   and v0.16b, v0.16b, v1.16b\n   shrn v0.8b, v0.8h, #4\n   fmov x10, d0\n   cbz x10, 5f\n"
+    "2:  rbit x10, x10\n   clz x10, x10\n   add x4, x4, x10, lsr #2\n   b 7f\n"
+    "3:  sub x9, x3, #9\n   add x10, x2, x9\n   ldr d0, [x2]\n   ldr d1, [x2, #1]\n   ldr d4, [x10]\n   ldr d5, [x10, #1]\n   str d0, [x0]\n   add x11, x0, x9\n   str d5, [x11, #1]\n"
+    "cmeq v0.8b, v0.8b, v2.8b\n   orr v1.8b, v1.8b, v3.8b\n   cmeq v1.8b, v1.8b, v2.8b\n   and v0.8b, v0.8b, v1.8b\n   cmeq v4.8b, v4.8b, v2.8b\n   orr v5.8b, v5.8b, v3.8b\n   cmeq v5.8b, v5.8b, v2.8b\n   and v4.8b, v4.8b, v5.8b\n"
+    "fmov x10, d0\n   cbnz x10, 22f\n   fmov x10, d4\n   cbz x10, 5f\n   mov x4, x9  // the second half's pairs start length - 9 in\n"
+    "22: rbit x10, x10\n   clz x10, x10\n   add x4, x4, x10, lsr #3\n   b 7f\n"
+#endif
+    ".p2align 4\n4:  ldrb w8, [x2, x4]\n   strb w8, [x0, x4]\n   add x4, x4, #1\n   cmp w8, #47\n   b.eq 6f\n   cmp x4, x3\n   b.lo 4b\n   b 50f\n"
+    "6:  cmp x4, x3\n   b.hs 61f\n   ldrb w8, [x2, x4]\n   orr w8, w8, #1\n   cmp w8, #47\n   b.ne 4b\n"
+    "61: sub x4, x4, #1\n   b 7f\n"
+    "5:  add x10, x2, x3\n   ldurb w8, [x10, #-1]\n   cmp w8, #47\n   b.ne 50f\n   sub x4, x3, #1\n   b 7f\n"
+    "50: strb wzr, [x0, x3]\n   mov x0, x3\n" ASM_RET
+    //       The walk: x4 reads, x5 writes, x6 is 1 for a rooted path and x7 is
+    //       how far back a ".." may cut.
+    "7:  ldrb w6, [x2]\n   cmp w6, #47\n   cset x6, eq\n   mov x7, x6\n   cmp x4, x6\n   csel x5, x4, x6, hs\n"
+    "10: cmp x4, x3\n   b.hs 20f\n   ldrb w8, [x2, x4]\n   cmp w8, #47\n   b.ne 12f\n"
+    "11: add x4, x4, #1\n   b 10b\n"
+    "12: cmp w8, #46\n   b.ne 13f\n   add x9, x4, #1\n   cmp x9, x3\n   b.hs 11b\n   ldrb w10, [x2, x9]\n   cmp w10, #47\n   b.eq 11b  // a dot segment goes\n   cmp w10, #46\n   b.ne 13f\n"
+    "add x9, x4, #2\n   cmp x9, x3\n   b.hs 14f\n   ldrb w10, [x2, x9]\n   cmp w10, #47\n   b.ne 13f\n"
+    "14: mov x4, x9\n   cmp x5, x7\n   b.ls 16f\n   sub x5, x5, #1\n"
+    "15: cmp x5, x7\n   b.ls 10b\n   ldrb w10, [x0, x5]\n   cmp w10, #47\n   b.eq 10b\n   sub x5, x5, #1\n   b 15b\n"
+    "16: cbnz x6, 10b\n   mov w10, #47\n   cbz x5, 17f\n   strb w10, [x0, x5]\n   add x5, x5, #1\n"
+    "17: mov w10, #0x2e2e\n   strh w10, [x0, x5]\n   add x5, x5, #2\n   mov x7, x5\n   b 10b\n"
+    "13: cmp x5, x6\n   b.ls 18f\n   mov w10, #47\n   strb w10, [x0, x5]\n   add x5, x5, #1\n"
+    "18: strb w8, [x0, x5]\n   add x4, x4, #1\n   add x5, x5, #1\n"
+#ifndef KERNEL_MODE
+    "19: add x9, x4, #17\n   cmp x9, x3\n   b.hi 23f\n   add x10, x2, x4\n   ldr q0, [x10]\n   ldr q1, [x10, #1]\n   cmeq v4.16b, v0.16b, v2.16b\n   orr v1.16b, v1.16b, v3.16b\n"
+    "cmeq v1.16b, v1.16b, v2.16b\n   and v4.16b, v4.16b, v1.16b\n   shrn v4.8b, v4.8h, #4\n   fmov x10, d4\n   cbnz x10, 23f  // tested before it is stored, as in the x86-64 walk\n"
+    "str q0, [x0, x5]\n   add x4, x4, #16\n   add x5, x5, #16\n   b 19b\n"
+#endif
+    "23: cmp x4, x3\n   b.hs 20f\n   ldrb w8, [x2, x4]\n   cmp w8, #47\n   b.eq 11b\n   strb w8, [x0, x5]\n   add x4, x4, #1\n   add x5, x5, #1\n   b 23b\n"
+    "20: cbnz x5, 21f\n   mov w10, #46\n   strb w10, [x0]\n   mov x5, #1\n"
+    "21: strb wzr, [x0, x5]\n   mov x0, x5\n" ASM_RET
+    "8:  mov w10, #46\n   strh w10, [x0]\n   mov x0, #1\n" ASM_RET
+    "9:  mov x0, #0\n" ASM_RET
+    ASM_END(path_clean)
 
     //
     //       shell_set_cursor -- the cursor positioning escape sequence.
@@ -43124,6 +43247,49 @@ __asm__(
     ASM_FUNC(path_join_0_14)
     "j path_join\n"
     ASM_END(path_join_0_14)
+
+    //
+    //       path_clean -- the x86-64 body has the reasoning. riscv64 copies a
+    //       byte at a time until the source is word aligned, then a word a turn
+    //       while sixteen bytes remain: the aligned word and the next give the
+    //       byte after each byte, and a zero-byte test of
+    //       (word ^ '/') | ((after | 1) ^ '/') finds a separator before '/' or
+    //       '.' exactly. A word with one goes back to the bytes, which find
+    //       it. The words go out as words when destination and source share an
+    //       alignment, else a byte at a time.
+    //
+    ASM_FUNC(path_clean)
+    "bleu a1, a3, 9f\n   li t0, 2\n   bltu a1, t0, 9f\n   beqz a3, 8f\n   li a4, 0\n   li a7, 47\n   lbu t0, 0(a2)\n   li t1, 46\n   beq t0, t1, 7f  # a leading dot: the walk from the start\n"
+    "li t0, 16\n   bltu a3, t0, 4f\n   li t4, 0x0101010101010101\n   mul t3, t4, a7\n   slli t5, t4, 7\n   sub t5, t5, t4\n   xor a1, a0, a2\n   andi a1, a1, 7\n"
+    "4:  add t0, a2, a4\n   lbu t1, 0(t0)\n   add t0, a0, a4\n   sb t1, 0(t0)\n   addi a4, a4, 1\n   beq t1, a7, 6f\n"
+    "3:  bgeu a4, a3, 50f\n   add t0, a2, a4\n   andi t0, t0, 7\n   bnez t0, 4b\n   addi t0, a4, 16\n   bgtu t0, a3, 4b\n"
+    "1:  add t0, a2, a4\n   ld t1, 0(t0)\n   ld a5, 8(t0)\n   srli t6, t1, 8\n   slli a5, a5, 56\n   or t6, t6, a5\n   or t6, t6, t4\n   xor t6, t6, t3\n   xor a5, t1, t3\n   or t6, t6, a5\n"
+    "and t2, t6, t5\n   add t2, t2, t5\n   or t2, t2, t6\n   or t2, t2, t5\n   not t2, t2\n   bnez t2, 4b  # a zero byte: the bytes find which pair it is\n"
+    "add t0, a0, a4\n   bnez a1, 2f\n   sd t1, 0(t0)\n   j 22f\n"
+    "2:  sb t1, 0(t0)\n   srli t1, t1, 8\n   sb t1, 1(t0)\n   srli t1, t1, 8\n   sb t1, 2(t0)\n   srli t1, t1, 8\n   sb t1, 3(t0)\n   srli t1, t1, 8\n"
+    "sb t1, 4(t0)\n   srli t1, t1, 8\n   sb t1, 5(t0)\n   srli t1, t1, 8\n   sb t1, 6(t0)\n   srli t1, t1, 8\n   sb t1, 7(t0)\n"
+    "22: addi a4, a4, 8\n   addi t0, a4, 16\n   bleu t0, a3, 1b\n   j 4b\n"
+    "6:  bgeu a4, a3, 61f\n   add t0, a2, a4\n   lbu t1, 0(t0)\n   ori t1, t1, 1\n   bne t1, a7, 3b\n"
+    "61: addi a4, a4, -1\n   j 7f\n"
+    "50: add t0, a0, a3\n   sb zero, 0(t0)\n   mv a0, a3\n" ASM_RET
+    //       The walk: a4 reads, a5 writes, a6 is 1 for a rooted path and a7 is
+    //       how far back a ".." may cut.
+    "7:  lbu a6, 0(a2)\n   addi a6, a6, -47\n   seqz a6, a6\n   mv a7, a6\n   mv a5, a4\n   bgeu a4, a6, 10f\n   mv a5, a6\n"
+    "10: bgeu a4, a3, 20f\n   add t0, a2, a4\n   lbu t1, 0(t0)\n   li t2, 47\n   bne t1, t2, 12f\n"
+    "11: addi a4, a4, 1\n   j 10b\n"
+    "12: li t3, 46\n   bne t1, t3, 13f\n   addi t4, a4, 1\n   bgeu t4, a3, 11b\n   add t0, a2, t4\n   lbu t5, 0(t0)\n   beq t5, t2, 11b  # a dot segment goes\n   bne t5, t3, 13f\n"
+    "addi t4, a4, 2\n   bgeu t4, a3, 14f\n   add t0, a2, t4\n   lbu t5, 0(t0)\n   bne t5, t2, 13f\n"
+    "14: mv a4, t4\n   bleu a5, a7, 16f\n   addi a5, a5, -1\n"
+    "15: bleu a5, a7, 10b\n   add t0, a0, a5\n   lbu t5, 0(t0)\n   beq t5, t2, 10b\n   addi a5, a5, -1\n   j 15b\n"
+    "16: bnez a6, 10b\n   beqz a5, 17f\n   add t0, a0, a5\n   sb t2, 0(t0)\n   addi a5, a5, 1\n"
+    "17: add t0, a0, a5\n   sb t3, 0(t0)\n   sb t3, 1(t0)\n   addi a5, a5, 2\n   mv a7, a5\n   j 10b\n"
+    "13: bleu a5, a6, 18f\n   add t0, a0, a5\n   sb t2, 0(t0)\n   addi a5, a5, 1\n"
+    "18: add t0, a0, a5\n   sb t1, 0(t0)\n   addi a4, a4, 1\n   addi a5, a5, 1\n   bgeu a4, a3, 20f\n   add t0, a2, a4\n   lbu t1, 0(t0)\n   bne t1, t2, 18b\n   j 11b\n"
+    "20: bnez a5, 21f\n   li t1, 46\n   sb t1, 0(a0)\n   li a5, 1\n"
+    "21: add t0, a0, a5\n   sb zero, 0(t0)\n   mv a0, a5\n" ASM_RET
+    "8:  li t0, 46\n   sb t0, 0(a0)\n   sb zero, 1(a0)\n   li a0, 1\n" ASM_RET
+    "9:  li a0, 0\n" ASM_RET
+    ASM_END(path_clean)
 
     //
     //       shell_set_cursor -- the cursor positioning escape sequence.
@@ -56529,6 +56695,28 @@ WRITES(1, 2)
 positive path_head_copy(p8 address_to destination, positive capacity,
                         string_address path);
 fn path_basename(writer write, string_address input);
+/*
+        path_clean -- the lexical clean of Go's filepath.Clean and Plan 9's
+        cleanname, '/' the only separator. The source is source[0 .. length)
+        and every byte of it is ordinary, zero included: nothing looks for a
+        terminator. Runs of '/' become one; "." segments go; ".." takes the
+        segment before it when that is not itself ".."; ".." right after the
+        root of a rooted path goes ("/.." is "/"); ".." at the start of a
+        relative path stays ("../../x/" is "../../x"); no '/' ends the answer
+        unless it is "/"; an empty answer is ".". So "a//b/./c/.." is "a/b",
+        "/../x" is "/x", "../a/../.." is "../.." and "/a/b/../../.." is "/".
+
+        The answer is never longer than the source, except "" which is ".".
+        The return is its length n, at least one, with destination[n] zero.
+        It writes destination[0 .. length] and no further (destination[0 .. 1]
+        for an empty source); what is left past the terminator is not
+        specified. A capacity below length + 1, or below two, writes nothing
+        and returns zero, and capacity zero touches neither pointer.
+        destination may be source itself, to clean in place; no other overlap.
+*/
+READS_WRITES(1, 2) READS(3, 4)
+positive path_clean(p8 address_to destination, positive capacity,
+                    string_address source, positive length);
 fn shell_set_cursor(writer write, positive x, positive y);
 p64 get_cpu_time();
 PURE string_address string_get_environment(string_address address_to list,

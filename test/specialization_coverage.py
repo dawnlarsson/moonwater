@@ -881,6 +881,11 @@ cover('folds_already', 'value', 'decimal_to_string',
 cover('folds_already', 'input', 'path_basename',
       'a literal path folds the answer to a constant string, and no caller '
       'has one; the routine exists for a path read at run time')
+cover('folds_already', 'source', 'path_clean',
+      'a literal source folds the whole answer to a constant string, and no '
+      'caller in this tree has one or calls it at all; the capacity a caller '
+      'hands over is a literal, but it only decides whether the call refuses, '
+      'and the work is the walk over bytes that arrive at run time')
 cover('folds_already', 'format', 'string_format string_report',
       'the format is a literal at nearly every call site and this is the '
       'largest thing here that cannot be built: expanding it means turning '
