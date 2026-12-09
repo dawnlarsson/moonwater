@@ -1749,6 +1749,94 @@ riscv_alignment_gate_audit()
                                li_is(wide2, "t0", "2") &&
                                branch_is(bytes, "beqz", "a2")
                 }
+                #       memory_differs reads the first span by its own words
+                #       once a byte peel has put it on one, and the second by
+                #       the words of the first where the two residues agree, or by
+                #       its own, rounded down into a3, where they do not. Its
+                #       walk under eight bytes is laid out last and reads no
+                #       word. So: (1) the peel between two a0 gates, falling
+                #       into the aligned entry; (2) the a1 residue gate just
+                #       after it, branching to the merge path; (3) a1 rounded
+                #       down into a3 by the third instruction of the merge path;
+                #       (4) every word read between the entry and the byte
+                #       walk, through a1 only before the merge path and
+                #       through a3 only after its round-down; (5) a0, a1 and
+                #       a3 moved there only by multiples of eight, but for
+                #       the answer written into a0 just before a ret.
+                function differs_alignment_is(   i, pieces, first, second, gates,
+                                                  peel, entry, merge, bytes, base, op) {
+                        for (i = 1; i <= instructions; i++) {
+                                split(operand[i], pieces, ",")
+                                if (mnemonic[i] == "andi" && pieces[1] == "t1" &&
+                                    pieces[2] == "a0" && immediate_is(pieces[3], "7")) {
+                                        gates++
+                                        if (gates == 1)
+                                                first = i
+                                        else
+                                                second = i
+                                }
+                        }
+                        if (gates != 2 || !branch_is(first + 1, "beqz", "t1"))
+                                return 0
+                        entry = branch_target_slot(first + 1, 2)
+                        peel = first + 2
+                        if (!zero_memory_is(peel, "lbu", "t2", "a0") ||
+                            !zero_memory_is(peel + 1, "lbu", "t3", "a1") ||
+                            !addi_is(peel + 3, "a0", "a0", "1") ||
+                            !addi_is(peel + 4, "a1", "a1", "1") ||
+                            second != peel + 5 ||
+                            !branch_is(second + 1, "bnez", "t1") ||
+                            branch_target_slot(second + 1, 2) != peel ||
+                            entry != second + 2)
+                                return 0
+
+                        split(operand[entry + 1], pieces, ",")
+                        if (mnemonic[entry + 1] != "andi" || pieces[1] != "t1" ||
+                            pieces[2] != "a1" || !immediate_is(pieces[3], "7") ||
+                            !branch_is(entry + 2, "bnez", "t1"))
+                                return 0
+                        merge = branch_target_slot(entry + 2, 2)
+                        split(operand[merge + 2], pieces, ",")
+                        if (!merge || mnemonic[merge + 2] != "andi" ||
+                            pieces[1] != "a3" || pieces[2] != "a1" ||
+                            !immediate_is(pieces[3], "-8"))
+                                return 0
+
+                        split(operand[2], pieces, ",")
+                        if (mnemonic[2] != "bltu" || pieces[1] != "a2")
+                                return 0
+                        bytes = branch_target_slot(2, 3)
+                        if (!bytes || bytes <= merge)
+                                return 0
+
+                        for (i = 1; i <= instructions; i++) {
+                                op = mnemonic[i]
+                                split(operand[i], pieces, ",")
+                                if (op == "ld" || op == "lw" || op == "lhu") {
+                                        base = pieces[2]
+                                        sub(/^.*\(/, "", base)
+                                        sub(/\).*$/, "", base)
+                                        if (i <= entry || i >= bytes ||
+                                            (base == "a1" && i >= merge) ||
+                                            (base == "a3" && i <= merge + 2))
+                                                return 0
+                                        continue
+                                }
+                                if (i <= entry || i >= bytes || control_is(i) ||
+                                    op ~ /^s[bhwd]$/ || i == merge + 2)
+                                        continue
+                                if (pieces[1] != "a0" && pieces[1] != "a1" &&
+                                    pieces[1] != "a3")
+                                        continue
+                                if (op == "addi" && pieces[2] == pieces[1] &&
+                                    word_multiple(pieces[3]))
+                                        continue
+                                if (pieces[1] == "a0" && mnemonic[i + 1] == "ret")
+                                        continue
+                                return 0
+                        }
+                        return 1
+                }
                 function residue_fallback_is(slot) {
                         if (routine == "string_compare")
                                 return addi_is(slot, "a0", "a0", "1") &&
@@ -1952,6 +2040,14 @@ riscv_alignment_gate_audit()
                         instruction_at[address] = instructions
                 }
                 END {
+                        if (routine == "memory_differs") {
+                                if (!differs_alignment_is()) {
+                                        print routine ": the word paths are no longer entered only through their gates"
+                                        exit 1
+                                }
+                                exit 0
+                        }
+
                         if (routine == "memory_exchange_apart") {
                                 if (!exchange_alignment_is()) {
                                         print routine ": shared-residue alignment control changed"
@@ -2194,6 +2290,7 @@ riscv_alignment_audit()
                 'string_compare_max:3:a0 a1' \
                 'memory_count:1:a0' \
                 'memory_compare:3:a0 a1' \
+                'memory_differs:3:a0 a1 a3' \
                 'memory_fill:2:a0' \
                 'memory_frob:2:a0' \
                 'memory_exchange_apart:1:a0 a1' \
@@ -2215,6 +2312,7 @@ riscv_alignment_audit()
                 string_compare)     alignment_labels="strcmp string_compare" ;;
                 string_compare_max) alignment_labels="strncmp string_compare_max" ;;
                 memory_compare)     alignment_labels="memcmp memory_compare" ;;
+                memory_differs)     alignment_labels="bcmp memory_differs" ;;
                 memory_fill)        alignment_labels="__memset memset memory_fill" ;;
                 memory_frob)        alignment_labels="memfrob memory_frob" ;;
                 #       Each routine hunts the label its own alias put on it.
@@ -2320,6 +2418,10 @@ riscv_alignment_audit()
                         alignment_natural_base=a0
                         ;;
                 memory_exchange_apart)
+                        alignment_natural_register=-
+                        alignment_natural_base=-
+                        ;;
+                memory_differs)
                         alignment_natural_register=-
                         alignment_natural_base=-
                         ;;

@@ -61,7 +61,7 @@ cover('direct_benchmark', 'test/checks.c#BENCH_routine',
       'routine driver rows: class against the generic and the C reference, per size')
 
 cover('direct_benchmark', 'test/checks.c#BENCH_floor', '''
-memory_compare memory_copy memory_copy_apart memory_count memory_fill
+memory_compare memory_copy memory_copy_apart memory_count memory_differs memory_fill
 memory_first_of string_compare string_first_of
 string_last_of_or_end string_length
 ''', 'floor-relative rows over multiple sizes')

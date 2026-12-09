@@ -314,6 +314,13 @@ cover('specialized', 'size', 'memory_count',
       'not permit unaligned word loads. The cutoff is the byte before one '
       'complete AArch64 vector block and two x86-64 vector blocks',
       expansion='count_known', evidence='test/checks.c#CHECK_verify')
+# bcmp's body. Every call that reaches it is clang's: a memcmp compared with
+# zero and not expanded at the call, which clang does itself for a literal size
+# it thinks small enough, so what arrives here is a size clang already chose not
+# to fold or one known only at run time.
+cover('folds_already', 'size', 'memory_differs',
+      'reached only as bcmp, which clang calls for a memcmp compared with zero after it has expanded the literal '
+      'sizes it will expand; a size that arrives is one clang left as a call or one known only at run time')
 cover('folds_already', 'size', 'memory_delete_bytes',
       'tr hands it the length of the read it just made; no reachable call site '
       'passes a literal size, and the table is built from the command line')

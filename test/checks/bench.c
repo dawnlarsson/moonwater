@@ -446,6 +446,9 @@ b32 main(void)
                 PAIRED_ROW("memory_compare", n, rounds,
                            sink += floor_two(one, two, n),
                            sink += (positive)memory_compare(one, two, n));
+                PAIRED_ROW("memory_differs", n, rounds,
+                           sink += floor_two(one, two, n),
+                           sink += (positive)memory_differs(one, two, n));
 
                 one[n - 1] = 0;
                 PAIRED_ROW("string_length", n, rounds,

@@ -15389,6 +15389,97 @@ fn check_memory_compare()
                 }
 }
 
+/*
+        memory_differs, bcmp's body, against the byte loop memory_compare is
+        held to: 1 where the spans differ anywhere and 0 where they agree,
+        never a byte difference. Every pair of offsets mod eight, because
+        riscv64 reads the second span by its own words when the two residues
+        differ and by the first's when they agree; every size through 140 with
+        the difference at every byte, and on to 600, through every round count
+        of the 64 and 128 byte loops, with it at the ends and either side of
+        each sixteen; sixteen differing bytes on both sides of both spans,
+        which must not change the answer; and both spans against an unmapped
+        page at either end of them. On x86_64 main runs it again with
+        cpu_has_avx2 off, which is the SSE2 body.
+*/
+static p8 differs_left[1024];
+static p8 differs_right[1024];
+
+static fn differs_same(p8 address_to left, p8 address_to right, positive size, string_address detail)
+{
+        same("memory_differs", detail, (positive)memory_differs(left, right, size),
+             reference_memory_compare(left, right, size) != 0);
+}
+
+fn check_memory_differs()
+{
+        for (positive left_offset = 0; left_offset < 8; left_offset++)
+                for (positive right_offset = 0; right_offset < 8; right_offset++)
+                        for (positive size = 0; size <= 600; size++)
+                        {
+                                p8 address_to left = aligned_at(differs_left) + 64 + left_offset;
+                                p8 address_to right = aligned_at(differs_right) + 64 + right_offset;
+
+                                if (size > 140 && size % 8 != left_offset && (size + 3) % 64 > 6)
+                                        continue;
+                                for (positive i = 0; i < size; i++)
+                                        left[i] = right[i] = (p8)(i * 7 + size);
+                                for (positive i = 1; i <= 16; i++)
+                                {
+                                        left[-(bipolar)i] = 0x11;
+                                        right[-(bipolar)i] = 0x22;
+                                        left[size - 1 + i] = 0x33;
+                                        right[size - 1 + i] = 0x44;
+                                }
+                                differs_same(left, right, size, "equal, every pair of residues");
+                                for (positive where = 0; where < size; where++)
+                                {
+                                        if (size > 48 && where > 2 && where + 3 < size &&
+                                            (where + 1) % 16 > 2)
+                                                continue;
+                                        right[where] ^= 0x80;
+                                        differs_same(left, right, size, "the top bit, every pair of residues");
+                                        right[where] ^= 0x81;
+                                        differs_same(left, right, size, "the low bit, every pair of residues");
+                                        right[where] ^= 0x01;
+                                }
+                        }
+
+        p8 address_to one = guard_pages("memory_differs");
+        p8 address_to two = guard_pages("memory_differs' second span");
+
+        if (one && two)
+                for (positive size = 0; size <= 300; size++)
+                        for (positive residue = 0; residue < 8; residue++)
+                        {
+                                //      Ending where the unmapped page starts, and
+                                //      starting where one ends.
+                                p8 address_to a = one + 8192 - size;
+                                p8 address_to b = two + 8192 - size - residue;
+                                p8 address_to c = one + 4096;
+                                p8 address_to d = two + 4096 + residue;
+
+                                for (positive i = 0; i < size; i++)
+                                        a[i] = b[i] = c[i] = d[i] = (p8)(i * 3 + residue);
+                                differs_same(a, b, size, "ending at an unmapped page");
+                                differs_same(b, a, size, "ending at an unmapped page");
+                                differs_same(c, d, size, "starting after an unmapped page");
+                                differs_same(d, c, size, "starting after an unmapped page");
+                                if (!size)
+                                        continue;
+                                b[size - 1] ^= 4;
+                                d[0] ^= 4;
+                                differs_same(a, b, size, "ending at an unmapped page, the last byte");
+                                differs_same(c, d, size, "starting after an unmapped page, the first byte");
+                                b[size - 1] ^= 4;
+                                d[0] ^= 4;
+                        }
+        if (one)
+                memory_free(one, 3 * 4096);
+        if (two)
+                memory_free(two, 3 * 4096);
+}
+
 #if RISCV64
 /*
         The RV64 base ISA does not require naturally misaligned integer loads
@@ -19340,6 +19431,7 @@ b32 main()
         check_count_bodies();
         check_count_words();
         check_memory_compare();
+        check_memory_differs();
 #if RISCV64
         check_riscv_alignment_floor();
 #endif
@@ -19363,6 +19455,7 @@ b32 main()
                 cpu_has_avx2 = 0;
                 cpu_has_avx512 = 0;
                 check_memory_compare();
+                check_memory_differs();
                 check_memory_search();
                 check_memory_search_ascii_case();
                 check_frob();

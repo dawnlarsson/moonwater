@@ -27,7 +27,7 @@ __asm__(
     //
     ASM_ALIAS(index,          string_first_of)
     ASM_ALIAS(rindex,         string_last_of_or_end)
-    ASM_ALIAS(__memcmpeq,     memory_compare)       // GCC's call for a memcmp only compared with zero
+    ASM_ALIAS(__memcmpeq,     memory_differs)       // GCC's call for a memcmp only compared with zero, clang's bcmp
     ASM_ALIAS(explicit_bzero, memory_zero)          // a call cannot be optimised away, and this is a call
     ASM_ALIAS(__bzero,        memory_zero)
     ASM_ALIAS(memset_explicit, memory_fill)

@@ -64,7 +64,7 @@
         A .set is a second label on the same address, so there is no wrapper
         and no jump, and which names get one depends on who is linking.
 
-        537 routines (510 public, 27 local), 525 of them on all three and 12 local to one.
+        538 routines (511 public, 27 local), 526 of them on all three and 12 local to one.
         Raw C purity: 0 function bodies, 0 object definitions, 0 body macros, and 0 object macros (all forbidden).
 
           routine                        scope   x86_64  arm64   riscv64
@@ -278,6 +278,7 @@
           memory_decimal_series          public  yes     yes     yes
           memory_decode_power2           public  yes     yes     yes
           memory_delete_bytes            public  yes     yes     yes
+          memory_differs                 public  yes     yes     yes
           memory_digits_checked_16_40    public  yes     yes     yes
           memory_digits_whole_16_40      public  yes     yes     yes
           memory_double_u32              public  yes     yes     yes
@@ -3861,6 +3862,15 @@ __asm__(
     "orr v16.16b, v4.16b, v5.16b\n   orr v17.16b, v6.16b, v7.16b\n   orr v16.16b, v16.16b, v17.16b\n" \
     "umaxp v16.4s, v16.4s, v16.4s\n   fmov x3, d16\n"
 
+//      memory_differs's sixty four bytes, loaded by the caller into v0, v1, v4 and v5 from the
+//      first span and v2, v3, v6 and v7 from the second: the four exclusive-ors or-ed into one, and
+//      x3 nought only when every byte agreed (umaxp halves it without losing a set bit, as an
+//      addp could by carrying out of the top).
+#define NEON_DIFFERS_FOUR                                                     \
+    "eor v0.16b, v0.16b, v2.16b\n   eor v1.16b, v1.16b, v3.16b\n   eor v4.16b, v4.16b, v6.16b\n" \
+    "eor v5.16b, v5.16b, v7.16b\n   orr v0.16b, v0.16b, v1.16b\n   orr v4.16b, v4.16b, v5.16b\n" \
+    "orr v0.16b, v0.16b, v4.16b\n   umaxp v0.4s, v0.4s, v0.4s\n   fmov x3, d0\n"
+
 //      Which of the four answered, and x5 moved to the front of it.
 #define NEON_WHICH                                                            \
     "shrn v4.8b, v4.8h, #4\n   fmov x3, d4\n   cbnz x3, 8f\n   add x5, x5, #16\n   shrn v5.8b, v5.8h, #4\n   fmov x3, d5\n   cbnz x3, 8f\n" \
@@ -4623,6 +4633,24 @@ __asm__(
     "vpxorq (%rdi,%rsi), %zmm16, %zmm16\n   vpxorq 64(%rdi,%rsi), %zmm17, %zmm17\n   vpxorq 128(%rdi,%rsi), %zmm18, %zmm18\n"   \
     "vpternlogd $0xde, 192(%rdi,%rsi), %zmm16, %zmm19\n"                                                               \
     "vpternlogd $0xfe, %zmm17, %zmm18, %zmm19\n   vptestmb %zmm19, %zmm19, %k0\n   kortestq %k0, %k0\n"
+
+//
+//      memory_differs's rounds: a hundred and twenty eight bytes at %rdi and %rsi in four 256-bit
+//      vectors, or sixty four in four 128-bit ones, compared byte for byte and the four masks and-ed
+//      into one. The flags say whether every byte agreed: %ecx plus one is nought (AVX2), %ecx is
+//      0xffff (SSE2). The SSE2 one loads both sides itself, since a legacy pcmpeqb with a memory
+//      operand wants it aligned.
+//
+#define DIFFERS_Y4                                                                                                     \
+    "vmovdqu (%rdi), %ymm0\n   vmovdqu 32(%rdi), %ymm1\n   vmovdqu 64(%rdi), %ymm2\n   vmovdqu 96(%rdi), %ymm3\n"         \
+    "vpcmpeqb (%rsi), %ymm0, %ymm0\n   vpcmpeqb 32(%rsi), %ymm1, %ymm1\n   vpcmpeqb 64(%rsi), %ymm2, %ymm2\n"               \
+    "vpcmpeqb 96(%rsi), %ymm3, %ymm3\n   vpand %ymm1, %ymm0, %ymm0\n   vpand %ymm3, %ymm2, %ymm2\n"                         \
+    "vpand %ymm2, %ymm0, %ymm0\n   vpmovmskb %ymm0, %ecx\n   inc %ecx\n"
+#define DIFFERS_X4                                                                                                     \
+    "movdqu (%rdi), %xmm0\n   movdqu (%rsi), %xmm4\n   movdqu 16(%rdi), %xmm1\n   movdqu 16(%rsi), %xmm5\n"                \
+    "pcmpeqb %xmm4, %xmm0\n   pcmpeqb %xmm5, %xmm1\n   movdqu 32(%rdi), %xmm2\n   movdqu 32(%rsi), %xmm4\n"                \
+    "movdqu 48(%rdi), %xmm3\n   movdqu 48(%rsi), %xmm5\n   pcmpeqb %xmm4, %xmm2\n   pcmpeqb %xmm5, %xmm3\n"                \
+    "pand %xmm1, %xmm0\n   pand %xmm3, %xmm2\n   pand %xmm2, %xmm0\n   pmovmskb %xmm0, %ecx\n   cmp $0xffff, %ecx\n"
 
 //
 //      string_compare's and string_compare_max's vectors, in zmm16 to zmm31 as memory_compare's are.
@@ -7915,8 +7943,8 @@ __asm__(
     //       reached only when every earlier one matched, so the lowest
     //       differing byte a window reports is the lowest differing byte
     //       there is. That is the whole of what memcmp promises about its
-    //       sign, and bcmp shares this body, so the ordered answer has to
-    //       survive here rather than in the caller.
+    //       sign, so the ordered answer has to survive here rather than in
+    //       the caller. bcmp, which wants no order, is memory_differs below.
     //
     //       Both buffers are n bytes long by the caller's word, so every read
     //       here is unaligned and bounded and there is no page argument to
@@ -8164,6 +8192,76 @@ __asm__(
     "85: movzbl (%rdi,%rcx), %eax\n   movzbl (%rsi,%rcx), %r9d\n   sub %r9d, %eax\n   jnz 86f\n   movzbl 1(%rdi,%rcx), %eax\n   movzbl 1(%rsi,%rcx), %ecx\n   sub %ecx, %eax\n"
     "86:\n" ASM_RET
     ASM_END(memory_compare)
+    ASM_FUNC(memory_differs)
+    //
+    //      Whether two spans differ, and nothing about where or which way:
+    //      bcmp's question. memory_compare answers it too, but has to know
+    //      the lowest byte that differs, so it asks every window on its own
+    //      and goes back to place the byte. This asks a whole span at once
+    //      where the span fits in a few windows -- they are or-ed or and-ed
+    //      into one answer and nothing is ordered -- and a round at a time
+    //      above that, leaving at the first round that differs.
+    //
+    //      Up to sixteen bytes, two overlapping words of the width that fits,
+    //      exclusive-or-ed and or-ed: the first eight and the last eight, and
+    //      so on down to two and three, which are two overlapping halfwords,
+    //      and one, which is a byte. Above sixteen, overlapping
+    //      sixteen byte vectors to sixty four, and past it AVX2 rounds of a
+    //      hundred and twenty eight bytes, or SSE2 rounds of sixty four, the
+    //      last round read back from the end. Every read is inside the two
+    //      spans, so neither page edges nor alignment come into it.
+    //
+    //      The answer is 1 or 0, not a byte difference.
+    //
+    "xor %eax, %eax\n   cmp $16, %rdx\n   ja 3f\n   cmp $8, %rdx\n   jb 1f\n"
+    "mov (%rdi), %rcx\n   mov -8(%rdi,%rdx), %r8\n   xor (%rsi), %rcx\n   xor -8(%rsi,%rdx), %r8\n   or %r8, %rcx\n   setnz %al\n" ASM_RET
+    "1:  cmp $4, %rdx\n   jb 2f\n"
+    "mov (%rdi), %ecx\n   mov -4(%rdi,%rdx), %r8d\n   xor (%rsi), %ecx\n   xor -4(%rsi,%rdx), %r8d\n   or %r8d, %ecx\n   setnz %al\n" ASM_RET
+    "2:  cmp $1, %rdx\n   ja 4f\n   jb 9f\n   movzbl (%rdi), %ecx\n   cmp (%rsi), %cl\n   setne %al\n"
+    "9:\n" ASM_RET
+    "4:  movzwl (%rdi), %ecx\n   movzwl -2(%rdi,%rdx), %r8d\n   shl $16, %r8d\n   or %r8d, %ecx\n"
+    "movzwl (%rsi), %r9d\n   movzwl -2(%rsi,%rdx), %r8d\n   shl $16, %r8d\n   or %r8d, %r9d\n   cmp %r9d, %ecx\n   setne %al\n" ASM_RET
+    "3:\n"
+    ASM_USERSPACE_WIDE(
+    "cmp $32, %rdx\n   ja 5f\n"
+    "movdqu (%rdi), %xmm0\n   movdqu (%rsi), %xmm1\n   movdqu -16(%rdi,%rdx), %xmm2\n   movdqu -16(%rsi,%rdx), %xmm3\n"
+    "pcmpeqb %xmm1, %xmm0\n   pcmpeqb %xmm3, %xmm2\n   pand %xmm2, %xmm0\n   pmovmskb %xmm0, %ecx\n   cmp $0xffff, %ecx\n   setne %al\n" ASM_RET
+    "5:  cmp $64, %rdx\n   ja 6f\n"
+    "movdqu (%rdi), %xmm0\n   movdqu (%rsi), %xmm4\n   movdqu 16(%rdi), %xmm1\n   movdqu 16(%rsi), %xmm5\n   pcmpeqb %xmm4, %xmm0\n   pcmpeqb %xmm5, %xmm1\n"
+    "movdqu -32(%rdi,%rdx), %xmm2\n   movdqu -32(%rsi,%rdx), %xmm4\n   movdqu -16(%rdi,%rdx), %xmm3\n   movdqu -16(%rsi,%rdx), %xmm5\n"
+    "pcmpeqb %xmm4, %xmm2\n   pcmpeqb %xmm5, %xmm3\n   pand %xmm1, %xmm0\n   pand %xmm3, %xmm2\n   pand %xmm2, %xmm0\n"
+    "pmovmskb %xmm0, %ecx\n   cmp $0xffff, %ecx\n   setne %al\n" ASM_RET
+    //      Past sixty four. %r8 and %rdx become where the last round starts
+    //      in each span, and the rounds before it run while the first span's
+    //      cursor is short of it.
+    "6:\n" ASM_NARROW("cpu_has_avx2", "7f")
+    "cmp $128, %rdx\n   ja 10f\n"
+    "vmovdqu (%rdi), %ymm0\n   vmovdqu 32(%rdi), %ymm1\n   vpcmpeqb (%rsi), %ymm0, %ymm0\n   vpcmpeqb 32(%rsi), %ymm1, %ymm1\n"
+    "vmovdqu -64(%rdi,%rdx), %ymm2\n   vmovdqu -32(%rdi,%rdx), %ymm3\n   vpcmpeqb -64(%rsi,%rdx), %ymm2, %ymm2\n   vpcmpeqb -32(%rsi,%rdx), %ymm3, %ymm3\n"
+    "vpand %ymm1, %ymm0, %ymm0\n   vpand %ymm3, %ymm2, %ymm2\n   vpand %ymm2, %ymm0, %ymm0\n   vpmovmskb %ymm0, %ecx\n   inc %ecx\n   setnz %al\n   vzeroupper\n" ASM_RET
+    "10: lea -128(%rsi,%rdx), %r8\n   lea -128(%rdi,%rdx), %rdx\n"
+    ".p2align 4\n"
+    "11: " DIFFERS_Y4 "jnz 18f\n   sub $-128, %rdi\n   sub $-128, %rsi\n   cmp %rdx, %rdi\n   jb 11b\n"
+    "mov %rdx, %rdi\n   mov %r8, %rsi\n" DIFFERS_Y4 "setnz %al\n   vzeroupper\n" ASM_RET
+    "18: mov $1, %eax\n   vzeroupper\n" ASM_RET
+    "7:  lea -64(%rsi,%rdx), %r8\n   lea -64(%rdi,%rdx), %rdx\n"
+    ".p2align 4\n"
+    "12: " DIFFERS_X4 "jne 19f\n   add $64, %rdi\n   add $64, %rsi\n   cmp %rdx, %rdi\n   jb 12b\n"
+    "mov %rdx, %rdi\n   mov %r8, %rsi\n" DIFFERS_X4 "setne %al\n" ASM_RET
+    "19: mov $1, %eax\n" ASM_RET
+    )
+    //
+    //      A kernel owns no vector registers: sixteen bytes a round in two
+    //      words, and the last sixteen read back from the end.
+    //
+    ASM_KERNEL_SCALAR(
+    "lea -16(%rsi,%rdx), %r9\n   lea -16(%rdi,%rdx), %rdx\n"
+    "31: mov (%rdi), %rcx\n   mov 8(%rdi), %r8\n   xor (%rsi), %rcx\n   xor 8(%rsi), %r8\n   or %r8, %rcx\n   jnz 39f\n"
+    "add $16, %rdi\n   add $16, %rsi\n   cmp %rdx, %rdi\n   jb 31b\n"
+    "mov (%rdx), %rcx\n   mov 8(%rdx), %r8\n   xor (%r9), %rcx\n   xor 8(%r9), %r8\n   or %r8, %rcx\n   setnz %al\n" ASM_RET
+    "39: mov $1, %eax\n" ASM_RET
+    )
+    ASM_END(memory_differs)
     //
     //      The digit run at the front of a span of 16 to 40 bytes, and the whole-span
     //      form (memory_digits_whole: true only when the run is the whole span).
@@ -24108,7 +24206,7 @@ __asm__(
     //
     //      Windows overlap and are examined in ascending order, so the lowest
     //      differing byte a window reports is the lowest there is -- which is
-    //      what memcmp's sign means, and bcmp shares this body.
+    //      what memcmp's sign means. bcmp is memory_differs below.
     //
     //      ldp is what makes this cheaper here than the folded compare makes
     //      it on x86_64: sixteen bytes arrive in one instruction, and ccmp
@@ -24162,6 +24260,60 @@ __asm__(
     "83: mov x10, #0\n   mov x11, x5\n   cmp w3, w6\n   b.ne 84f\n   mov w3, w4\n   mov w6, w7\n   mov x10, x11\n"
     "84: eor w3, w3, w6\n   rbit w3, w3\n   clz w3, w3\n   lsr w3, w3, #3\n   add x10, x10, x3\n   ldrb w6, [x0, x10]\n   ldrb w7, [x1, x10]\n   sub w0, w6, w7\n" ASM_RET
     ASM_END(memory_compare)
+    ASM_FUNC(memory_differs)
+    //
+    //      The x86_64 body's shape (see it for why bcmp has a routine of its
+    //      own). Up to sixteen bytes the span is two overlapping windows of
+    //      the width that fits, compared by one cmp and a ccmp chain: a ccmp
+    //      tests its pair only where every pair before it agreed and otherwise
+    //      leaves "not equal", so one cset at the end is the answer. One to
+    //      three bytes are the first, the middle and the last; seventeen to
+    //      thirty two, the first and the last sixteen as four words. Longer
+    //      spans ask their first sixteen in two words before any vector load,
+    //      so a front that differs costs what it costs memory_compare; then,
+    //      to sixty four, the first and last thirty two in vectors, and past
+    //      it sixty four bytes a round, the last read back from the end, each
+    //      folded by NEON_DIFFERS_FOUR into one register a cbnz can ask.
+    //
+    //      On an M2 Pro, ns a call for equal spans, with memory_compare and
+    //      libSystem's bcmp after it: 8 bytes 0.96 (1.53, 1.84), 16 0.96
+    //      (1.84, 1.23), 64 1.84 (2.99, 2.45), 1024 14.41 (16.78, 22.53),
+    //      4096 55.75 (60.93, 116.25); glibc's bcmp, in a Linux VM on the same
+    //      machine, is 13.92 and 55.51 at the last two. A span longer than
+    //      thirty two that differs in its first byte answers in 1.84, as
+    //      memory_compare does, where libSystem takes 1.23. Asking thirty two
+    //      bytes before sixteen cost every size to sixteen 0.27 ns; a round
+    //      of a hundred and twenty eight bytes was tried and not kept.
+    //
+    "cmp x2, #16\n   b.hi 3f\n   cmp x2, #8\n   b.lo 1f\n"
+    "sub x9, x2, #8\n   ldr x3, [x0]\n   ldr x4, [x1]\n   ldr x5, [x0, x9]\n   ldr x6, [x1, x9]\n   cmp x3, x4\n   ccmp x5, x6, #0, eq\n   cset w0, ne\n" ASM_RET
+    "1:  cmp x2, #4\n   b.lo 2f\n"
+    "sub x9, x2, #4\n   ldr w3, [x0]\n   ldr w4, [x1]\n   ldr w5, [x0, x9]\n   ldr w6, [x1, x9]\n   cmp w3, w4\n   ccmp w5, w6, #0, eq\n   cset w0, ne\n" ASM_RET
+    "2:  cbz x2, 9f\n   lsr x9, x2, #1\n   sub x10, x2, #1\n   ldrb w3, [x0]\n   ldrb w4, [x1]\n   ldrb w5, [x0, x9]\n   ldrb w6, [x1, x9]\n"
+    "ldrb w7, [x0, x10]\n   ldrb w8, [x1, x10]\n   cmp w3, w4\n   ccmp w5, w6, #0, eq\n   ccmp w7, w8, #0, eq\n   cset w0, ne\n" ASM_RET
+    "9:  mov w0, #0\n" ASM_RET
+    "3:  add x10, x0, x2\n   add x11, x1, x2\n   cmp x2, #32\n   b.hi 4f\n   ldp x3, x4, [x0]\n   ldp x5, x6, [x1]\n   ldp x7, x8, [x10, #-16]\n   ldp x12, x13, [x11, #-16]\n"
+    "cmp x3, x5\n   ccmp x4, x6, #0, eq\n   ccmp x7, x12, #0, eq\n   ccmp x8, x13, #0, eq\n   cset w0, ne\n" ASM_RET
+    "4:  ldp x3, x4, [x0]\n   ldp x5, x6, [x1]\n   cmp x3, x5\n   ccmp x4, x6, #0, eq\n   b.ne 8f\n"
+#ifndef KERNEL_MODE
+    "cmp x2, #64\n   b.hi 5f\n"
+    "ldp q0, q1, [x0]\n   ldp q2, q3, [x1]\n   ldp q4, q5, [x10, #-32]\n   ldp q6, q7, [x11, #-32]\n"
+    NEON_DIFFERS_FOUR "cmp x3, #0\n   cset w0, ne\n" ASM_RET
+    "5:  sub x10, x10, #64\n   sub x11, x11, #64\n"
+    ".p2align 4\n"
+    "6:  ldp q0, q1, [x0]\n   ldp q2, q3, [x1]\n   ldp q4, q5, [x0, #32]\n   ldp q6, q7, [x1, #32]\n" NEON_DIFFERS_FOUR "cbnz x3, 8f\n"
+    "add x0, x0, #64\n   add x1, x1, #64\n   cmp x0, x10\n   b.lo 6b\n"
+    "ldp q0, q1, [x10]\n   ldp q2, q3, [x11]\n   ldp q4, q5, [x10, #32]\n   ldp q6, q7, [x11, #32]\n"
+    NEON_DIFFERS_FOUR "cmp x3, #0\n   cset w0, ne\n" ASM_RET
+#else
+    //      No vector registers in a kernel: sixteen bytes a round in two
+    //      words, and the last sixteen read back from the end.
+    "sub x10, x10, #16\n   sub x11, x11, #16\n"
+    "6:  ldp x3, x4, [x0], #16\n   ldp x5, x6, [x1], #16\n   cmp x3, x5\n   ccmp x4, x6, #0, eq\n   b.ne 8f\n   cmp x0, x10\n   b.lo 6b\n"
+    "ldp x3, x4, [x10]\n   ldp x5, x6, [x11]\n   cmp x3, x5\n   ccmp x4, x6, #0, eq\n   cset w0, ne\n" ASM_RET
+#endif
+    "8:  mov w0, #1\n" ASM_RET
+    ASM_END(memory_differs)
     //
     //      The same body as the x86_64 block above, in AArch64 registers: the word
     //      loop from the first byte, with the same bad-byte test, eight-digit fold,
@@ -33708,6 +33860,49 @@ __asm__(
     "72:  sub a0, t1, t2\n" ASM_RET
     "8:  mv a0, a3\n" ASM_RET
     ASM_END(memory_compare)
+    ASM_FUNC(memory_differs)
+    //
+    //      The x86_64 body's question (see it for why bcmp has a routine of
+    //      its own) under RV64's rule that a word is read on its own
+    //      boundary. Under eight bytes, a byte at a time. From eight, the
+    //      first span is walked a byte at a time to its next word, which
+    //      takes at most seven and leaves at least one; if the second is then
+    //      on a word as well, two words of each a round, exclusive-or-ed and
+    //      or-ed, and one more word if eight bytes are left.
+    //
+    //      If it is not -- the two residues mod eight differ, which is where
+    //      memory_compare has to walk bytes to the end -- its words are read
+    //      on their own boundaries and each eight bytes it needs are put
+    //      together from two of them by a shift each way (t5 is eight times
+    //      its residue, t4 its negation: srl and sll take six bits of the
+    //      count, so that is sixty four less t5). Every word read this way
+    //      holds a byte of the span, so none of them can be in a page the
+    //      span is not in.
+    //
+    //      The last one to seven bytes are the words that hold them, from both
+    //      spans, the difference shifted up until only those bytes are left
+    //      in it: the same words-that-hold-a-byte rule.
+    //
+    "li t0, 8\n   bltu a2, t0, 7f\n   add t6, a0, a2\n   andi t1, a0, 7\n   beqz t1, 2f\n"
+    "1:  lbu t2, 0(a0)\n   lbu t3, 0(a1)\n   bne t2, t3, 8f\n   addi a0, a0, 1\n   addi a1, a1, 1\n   andi t1, a0, 7\n   bnez t1, 1b\n"
+    "2:  sub a2, t6, a0\n   andi t1, a1, 7\n   bnez t1, 5f\n   li t0, 16\n   bltu a2, t0, 4f\n"
+    "3:  ld t2, 0(a0)\n   ld t3, 0(a1)\n   ld t4, 8(a0)\n   ld t5, 8(a1)\n   xor t2, t2, t3\n   xor t4, t4, t5\n   or t2, t2, t4\n   bnez t2, 8f\n"
+    "addi a0, a0, 16\n   addi a1, a1, 16\n   addi a2, a2, -16\n   bgeu a2, t0, 3b\n"
+    "4:  li t0, 8\n   bltu a2, t0, 41f\n   ld t2, 0(a0)\n   ld t3, 0(a1)\n   bne t2, t3, 8f\n   addi a0, a0, 8\n   addi a1, a1, 8\n   addi a2, a2, -8\n"
+    "41: beqz a2, 9f\n   ld t2, 0(a0)\n   ld t3, 0(a1)\n   xor t2, t2, t3\n   j 6f\n"
+    "5:  slli t5, t1, 3\n   neg t4, t5\n   andi a3, a1, -8\n   ld t2, 0(a3)\n   srl t2, t2, t5\n   li t0, 8\n   bltu a2, t0, 52f\n"
+    "51: ld t3, 8(a3)\n   sll a4, t3, t4\n   or a4, a4, t2\n   ld a5, 0(a0)\n   bne a4, a5, 8f\n   srl t2, t3, t5\n"
+    "addi a0, a0, 8\n   addi a3, a3, 8\n   addi a2, a2, -8\n   bgeu a2, t0, 51b\n"
+    //      What is left of the second span starts t1 bytes into the word at
+    //      a3, so it runs into the next word when t1 and the count pass eight.
+    "52: beqz a2, 9f\n   add t3, t1, a2\n   li t0, 9\n   bltu t3, t0, 53f\n   ld t3, 8(a3)\n   sll t3, t3, t4\n   or t2, t2, t3\n"
+    "53: ld a5, 0(a0)\n   xor t2, t2, a5\n"
+    "6:  slli t1, a2, 3\n   neg t1, t1\n   sll t2, t2, t1\n   snez a0, t2\n" ASM_RET
+    "7:  beqz a2, 9f\n   add t6, a0, a2\n"
+    "71: lbu t2, 0(a0)\n   lbu t3, 0(a1)\n   bne t2, t3, 8f\n   addi a0, a0, 1\n   addi a1, a1, 1\n   bne a0, t6, 71b\n"
+    "9:  li a0, 0\n" ASM_RET
+    "8:  li a0, 1\n" ASM_RET
+    ASM_END(memory_differs)
     //
     //      The same body as the x86_64 block above, in RV64 registers: the word
     //      loop from the first byte, with the same bad-byte test, eight-digit fold,
@@ -61166,6 +61361,15 @@ PURE string_address string_last_of_or_end(string_address source, p8 character);
 PURE b32 memory_compare(const address_any first, const address_any second, positive size);
 
 //
+//      memory_differs: 1 when the two spans of size bytes differ anywhere, 0
+//      when they agree (and for a size of 0, whatever the pointers are). It is
+//      bcmp, the call clang makes for a memcmp that is only compared with
+//      zero, and it does not look for where the spans differ, so its rounds
+//      are not ordered and its windows are asked together.
+//
+PURE b32 memory_differs(const address_any first, const address_any second, positive size);
+
+//
 //      memory_digits_checked_16_40 and memory_digits_whole_16_40: the variants
 //      of memory_digits_checked and memory_digits_whole for spans of 16 to 40
 //      bytes. Same answer as the generic for every length (checked against it,
@@ -61499,6 +61703,17 @@ __asm__(
             all. Closing it is a different routine, not a faster one.
     */
     ASM_ALIAS(memcmp,    memory_compare)
+    /*
+            bcmp beside memcmp, because a program that leaves out the
+            platform half below still has clang's calls to it: clang writes
+            a memcmp that is only compared with zero as bcmp. Without it a
+            static link against a C library pulls that library's memcmp object
+            for its bcmp and gets memcmp twice. Out of a kernel, which writes
+            its own in lib/string.c.
+    */
+#ifndef KERNEL_MODE
+    ASM_ALIAS(bcmp,      memory_differs)
+#endif
     ASM_ALIAS(strlen,    string_length)
     ASM_ALIAS(strnlen,   string_length_max)
     ASM_ALIAS(strcmp,    string_compare)
@@ -67082,9 +67297,9 @@ PURE b32 string_compare_folded_max(string_address source, string_address input,
         bcopy are not renames. bzero takes the size where memset takes the
         fill byte, and bcopy takes the source first and is specified to
         survive overlap, so it routes to memory_copy -- the memmove-shaped
-        one -- and not to memory_copy_apart. bcmp is a rename: it is memcmp
-        with only the zero/non-zero part of the answer promised, and memcmp
-        promises more, so the alias is safe in the direction it is used.
+        one -- and not to memory_copy_apart. bcmp promises only the
+        zero/non-zero part of memcmp's answer, so it is memory_differs, which
+        answers that part alone, and its alias sits beside memcmp's.
 */
 WRITES(1, 4)
 address_any memory_copy_until(address_any destination, address_any source,
@@ -69952,7 +70167,6 @@ __asm__(
     ASM_ALIAS(stpcpy,   string_copy_end)
     ASM_ALIAS(stpncpy,  string_copy_max_endptr)
     ASM_ALIAS(strncat,  string_append_max)
-    ASM_ALIAS(bcmp,     memory_compare)
     ASM_ALIAS(bzero,    memory_zero)
     ASM_ALIAS(bcopy,    memory_copy_source_first)
 

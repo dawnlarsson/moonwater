@@ -1033,7 +1033,7 @@ static void declare_cases(void)
         declare_same("memmove is memory_copy", memmove, memory_copy);
         declare_same("memset is memory_fill", memset, memory_fill);
         declare_same("memcmp is memory_compare", memcmp, memory_compare);
-        declare_same("bcmp is memory_compare", bcmp, memory_compare);
+        declare_same("bcmp is memory_differs", bcmp, memory_differs);
         declare_same("strlen is string_length", strlen, string_length);
         declare_same("strcmp is string_compare", strcmp, string_compare);
         declare_same("strchr is string_first_of", strchr, string_first_of);
