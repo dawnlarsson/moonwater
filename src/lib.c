@@ -64,7 +64,7 @@
         A .set is a second label on the same address, so there is no wrapper
         and no jump, and which names get one depends on who is linking.
 
-        535 routines (508 public, 27 local), 523 of them on all three and 12 local to one.
+        537 routines (510 public, 27 local), 525 of them on all three and 12 local to one.
         Raw C purity: 0 function bodies, 0 object definitions, 0 body macros, and 0 object macros (all forbidden).
 
           routine                        scope   x86_64  arm64   riscv64
@@ -159,6 +159,7 @@
           deflate_tokens_encode_bmi2     local   yes     --      --
           evdev_decode                   public  yes     yes     yes
           exit                           public  yes     yes     yes
+          f16_to_f32                     public  yes     yes     yes
           f32_pair_clip                  public  yes     yes     yes
           f32_pair_to_f32                public  yes     yes     yes
           f32_pair_to_s16                public  yes     yes     yes
@@ -175,6 +176,7 @@
           f32_scale_add_peak             public  yes     yes     yes
           f32_scale_peak                 public  yes     yes     yes
           f32_to_bf16                    public  yes     yes     yes
+          f32_to_f16                     public  yes     yes     yes
           fast_argmax_f32                public  yes     yes     yes
           fast_sin                       public  yes     yes     yes
           file_close                     public  yes     yes     yes
@@ -48544,6 +48546,17 @@ __asm__(
         infinity. bf16_to_f32(dst, src, count) widens exactly, the halfword
         becoming the high half of the float. Neither may overlap its arrays.
 
+        f32_to_f16(dst, src, count) narrows each float to IEEE binary16,
+        rounded to nearest with ties to even at every magnitude: a float
+        under the smallest normal half becomes the subnormal half it rounds
+        to (or the zero of its sign), and one from 65520 up the infinity of
+        its sign. A NaN stays a NaN of its sign with the quiet bit set and
+        bits 13 to 21 of the float as the rest of its payload.
+        f16_to_f32(dst, src, count) widens exactly, a subnormal half
+        normalized and a NaN quieted with its payload kept. Both answer the
+        same bits on every machine, whatever rounding mode or flush setting
+        the caller left; neither may overlap its arrays.
+
         fast_argmax_f32(logits, length) is the index greedy decoding takes:
         the first NaN when there is one, otherwise the first index of the
         maximum, +0 and -0 equal; 0 for a length of 0 or 1.
@@ -48555,6 +48568,10 @@ WRITES(1, 3) READS(2, 3)
 fn f32_to_bf16(p16 address_to dst_bf16, const f32 address_to src_f32, positive count);
 WRITES(1, 3) READS(2, 3)
 fn bf16_to_f32(f32 address_to dst_f32, const p16 address_to src_bf16, positive count);
+WRITES(1, 3) READS(2, 3)
+fn f32_to_f16(p16 address_to dst_f16, const f32 address_to src_f32, positive count);
+WRITES(1, 3) READS(2, 3)
+fn f16_to_f32(f32 address_to dst_f32, const p16 address_to src_f16, positive count);
 PURE READS(1, 2) positive fast_argmax_f32(const f32 address_to logits, positive length);
 /* BF16 conversion in hardware: x86_64's AVX512_BF16 (cpuid leaf 7, subleaf
    1, eax bit 5) with AVX-512's state saved, or arm64's FEAT_BF16 (the BF16
@@ -48913,6 +48930,141 @@ __asm__(
     "" ASM_LABEL(train_f32b_x_none) ":\n" ASM_RET
     ASM_END(bf16_to_f32)
 
+    //      f32_to_f16: rdi destination, rsi source, rdx count. The definition
+    //      in integer lanes at SSE2, eight a turn and then the eight ending at
+    //      the end; four to seven are the four at each end, and under four
+    //      one at a time. A float of a normal half is its bits less 112 in the
+    //      exponent, rounded at bit 13 by adding 0xfff and bit 13 itself; a
+    //      block whose eight are all of that kind takes this alone, tested in
+    //      integers: a + 0x47800000 is below 0x8f000000, signed, exactly for
+    //      them. Otherwise every lane by the whole definition: from 0x47800000
+    //      up the infinity, and a NaN's bits 13 to 21 under the quiet bit;
+    //      under 0x38800000 the subnormal half, which is the float times 2^24
+    //      rounded to an integer: the product is exact, cvttps2dq truncates
+    //      whatever MXCSR says, the remainder is exact, and compares with 0.5
+    //      round it to even. The lanes of other kinds enter that as +0 and
+    //      add nothing. So no rounding mode and no flush setting reaches the
+    //      answer. xmm8 0x7fffffff, xmm9 one, xmm10 0xc8000fff, xmm11
+    //      0x477fffff, xmm12 0x7f800000, xmm13 0x7c00, xmm14 0x38800000, xmm15
+    //      2^24; xmm4 to xmm7 spent. Each lane leaves as its half sign
+    //      extended, which packssdw keeps exactly.
+#define TRAIN_F16_XMM(V, T)                                                                              \
+    "movdqa %xmm" V ", %xmm4\n   pand %xmm8, %xmm4\n   movdqa %xmm4, %xmm" T "\n   psrld $13, %xmm" T "\n   pand %xmm9, %xmm" T "\n" \
+    "paddd %xmm4, %xmm" T "\n   paddd %xmm10, %xmm" T "\n   psrld $13, %xmm" T "\n   movdqa %xmm4, %xmm5\n   pcmpgtd %xmm11, %xmm5\n" \
+    "movdqa %xmm5, %xmm6\n   pand %xmm13, %xmm6\n   pandn %xmm" T ", %xmm5\n   por %xmm6, %xmm5\n   movdqa %xmm4, %xmm6\n" \
+    "pcmpgtd %xmm12, %xmm6\n   movdqa %xmm4, %xmm7\n   psrld $13, %xmm7\n   pand " ASM_LABEL(train_f16_x_k) "+128(%rip), %xmm7\n" \
+    "por " ASM_LABEL(train_f16_x_k) "+144(%rip), %xmm7\n   pand %xmm6, %xmm7\n   por %xmm7, %xmm5\n   movdqa %xmm14, %xmm6\n" \
+    "pcmpgtd %xmm4, %xmm6\n   pand %xmm6, %xmm4\n   pandn %xmm5, %xmm6\n   mulps %xmm15, %xmm4\n   cvttps2dq %xmm4, %xmm5\n" \
+    "cvtdq2ps %xmm5, %xmm7\n   subps %xmm7, %xmm4\n   movaps " ASM_LABEL(train_f16_x_k) "+160(%rip), %xmm7\n   cmpltps %xmm4, %xmm7\n" \
+    "cmpeqps " ASM_LABEL(train_f16_x_k) "+160(%rip), %xmm4\n   pand %xmm5, %xmm4\n   por %xmm7, %xmm4\n   pand %xmm9, %xmm4\n" \
+    "paddd %xmm4, %xmm5\n   por %xmm5, %xmm6\n   movdqa %xmm" V ", %xmm" T "\n   psrad $31, %xmm" T "\n   pslld $15, %xmm" T "\n" \
+    "por %xmm6, %xmm" T "\n"
+#define TRAIN_F16_XFAST(V, T)                                                                            \
+    "movdqa %xmm" V ", %xmm4\n   pand %xmm8, %xmm4\n   movdqa %xmm4, %xmm" T "\n   psrld $13, %xmm" T "\n   pand %xmm9, %xmm" T "\n" \
+    "paddd %xmm4, %xmm" T "\n   paddd %xmm10, %xmm" T "\n   psrld $13, %xmm" T "\n   movdqa %xmm" V ", %xmm4\n   psrad $31, %xmm4\n" \
+    "pslld $15, %xmm4\n   por %xmm4, %xmm" T "\n"
+    ASM_FUNC(f32_to_f16)
+    "test %rdx, %rdx\n   jz " ASM_LABEL(train_f16_x_none) "\n   cmp $4, %rdx\n   jb " ASM_LABEL(train_f16_x_scalar) "\n"
+    "movdqa " ASM_LABEL(train_f16_x_k) "(%rip), %xmm8\n   movdqa " ASM_LABEL(train_f16_x_k) "+16(%rip), %xmm9\n   movdqa " ASM_LABEL(train_f16_x_k) "+32(%rip), %xmm10\n"
+    "movdqa " ASM_LABEL(train_f16_x_k) "+48(%rip), %xmm11\n   movdqa " ASM_LABEL(train_f16_x_k) "+64(%rip), %xmm12\n   movdqa " ASM_LABEL(train_f16_x_k) "+80(%rip), %xmm13\n"
+    "movdqa " ASM_LABEL(train_f16_x_k) "+96(%rip), %xmm14\n   movdqa " ASM_LABEL(train_f16_x_k) "+112(%rip), %xmm15\n   cmp $8, %rdx\n   jb " ASM_LABEL(train_f16_x_pair) "\n"
+    "xor %ecx, %ecx\n   lea -8(%rdx), %r8\n"
+    ".balign 64\n" ASM_LABEL(train_f16_x_s8) ":\n   movdqu (%rsi,%rcx,4), %xmm0\n   movdqu 16(%rsi,%rcx,4), %xmm1\n"
+    "movdqa %xmm0, %xmm4\n   pand %xmm8, %xmm4\n   paddd " ASM_LABEL(train_f16_x_k) "+176(%rip), %xmm4\n   movdqa " ASM_LABEL(train_f16_x_k) "+192(%rip), %xmm6\n   pcmpgtd %xmm4, %xmm6\n"
+    "movdqa %xmm1, %xmm5\n   pand %xmm8, %xmm5\n   paddd " ASM_LABEL(train_f16_x_k) "+176(%rip), %xmm5\n   movdqa " ASM_LABEL(train_f16_x_k) "+192(%rip), %xmm7\n   pcmpgtd %xmm5, %xmm7\n"
+    "pand %xmm7, %xmm6\n   pmovmskb %xmm6, %eax\n   cmp $0xffff, %eax\n   jne " ASM_LABEL(train_f16_x_sslow) "\n"
+    TRAIN_F16_XFAST("0", "2") TRAIN_F16_XFAST("1", "3")
+    "" ASM_LABEL(train_f16_x_spack) ":\n   packssdw %xmm3, %xmm2\n   movdqu %xmm2, (%rdi,%rcx,2)\n"
+    "add $8, %rcx\n   cmp %rdx, %rcx\n   jae " ASM_LABEL(train_f16_x_none) "\n   cmp %r8, %rcx\n   jbe " ASM_LABEL(train_f16_x_s8) "\n   mov %r8, %rcx\n   jmp " ASM_LABEL(train_f16_x_s8) "\n"
+    "" ASM_LABEL(train_f16_x_sslow) ":\n"
+    TRAIN_F16_XMM("0", "2") TRAIN_F16_XMM("1", "3")
+    "jmp " ASM_LABEL(train_f16_x_spack) "\n"
+    "" ASM_LABEL(train_f16_x_pair) ":\n   movdqu (%rsi), %xmm0\n   movdqu -16(%rsi,%rdx,4), %xmm1\n"
+    TRAIN_F16_XMM("0", "2") TRAIN_F16_XMM("1", "3")
+    "packssdw %xmm3, %xmm2\n   movq %xmm2, (%rdi)\n   movhps %xmm2, -8(%rdi,%rdx,2)\n" ASM_RET
+#undef TRAIN_F16_XMM
+#undef TRAIN_F16_XFAST
+    //      One at a time, in general registers, by the definition: the
+    //      subnormal half is the significand shifted right by 126 less the
+    //      exponent, rounded to even.
+    "" ASM_LABEL(train_f16_x_scalar) ":\n   mov (%rsi), %eax\n   mov %eax, %r8d\n   and $0x7fffffff, %r8d\n   shr $16, %eax\n   and $0x8000, %eax\n"
+    "cmp $0x38800000, %r8d\n   jb 3f\n   cmp $0x47800000, %r8d\n   jae 4f\n"
+    "mov %r8d, %ecx\n   shr $13, %ecx\n   and $1, %ecx\n   lea -0x37fff001(%r8,%rcx), %ecx\n   shr $13, %ecx\n   or %ecx, %eax\n   jmp 6f\n"
+    "4:  mov $0x7c00, %ecx\n   cmp $0x7f800000, %r8d\n   jbe 5f\n   shr $13, %r8d\n   and $0x1ff, %r8d\n   lea 0x7e00(%r8), %ecx\n"
+    "5:  or %ecx, %eax\n   jmp 6f\n"
+    "3:  cmp $0x33000000, %r8d\n   jbe 6f\n   mov %r8d, %ecx\n   shr $23, %ecx\n   neg %ecx\n   add $126, %ecx\n"
+    "and $0x7fffff, %r8d\n   or $0x800000, %r8d\n   mov %r8d, %r9d\n   shr %cl, %r9d\n   and $1, %r9d\n"
+    "mov $1, %r10d\n   shl %cl, %r10d\n   shr $1, %r10d\n   dec %r10d\n   add %r9d, %r8d\n   add %r10d, %r8d\n   shr %cl, %r8d\n   or %r8d, %eax\n"
+    "6:  mov %ax, (%rdi)\n   add $4, %rsi\n   add $2, %rdi\n   dec %rdx\n   jnz " ASM_LABEL(train_f16_x_scalar) "\n"
+    "" ASM_LABEL(train_f16_x_none) ":\n" ASM_RET
+    "" ASM_RODATA_PUSH "\n   .balign 16\n"
+    "" ASM_LABEL(train_f16_x_k) ":\n   .rept 4\n   .long 0x7fffffff\n   .endr\n   .rept 4\n   .long 1\n   .endr\n   .rept 4\n   .long 0xc8000fff\n   .endr\n"
+    "   .rept 4\n   .long 0x477fffff\n   .endr\n   .rept 4\n   .long 0x7f800000\n   .endr\n   .rept 4\n   .long 0x7c00\n   .endr\n"
+    "   .rept 4\n   .long 0x38800000\n   .endr\n   .rept 4\n   .long 0x4b800000\n   .endr\n   .rept 4\n   .long 0x1ff\n   .endr\n"
+    "   .rept 4\n   .long 0x200\n   .endr\n   .rept 4\n   .long 0x3f000000\n   .endr\n   .rept 4\n   .long 0x47800000\n   .endr\n"
+    "   .rept 4\n   .long 0x8f000000\n   .endr\n"
+    ".popsection\n"
+    ASM_END(f32_to_f16)
+
+    //      f16_to_f32: rdi destination, rsi source, rdx count. Each half
+    //      unpacked into the high half of a word against zero, as bf16_to_f32
+    //      does, then its exponent and significand moved down three bits and
+    //      112 added to the exponent; eight a turn as above, and a block with
+    //      no zero, subnormal, infinite or NaN half (pcmpeqw of the exponent
+    //      against 0 and 0x7c00) takes that alone. Otherwise an exponent of
+    //      31 gains 112 more and a NaN the quiet bit, and an exponent of 0 is
+    //      the significand with 2^-14 put under it as a float, less 2^-14:
+    //      exact, so in any rounding mode, and the other lanes subtract 2^-14
+    //      from itself. xmm8 0x7fff0000, xmm9 0x38000000, xmm10 0x0f800000,
+    //      xmm11 0x007fe000, xmm12 the quiet bit, xmm13 2^-14, xmm14 the sign,
+    //      xmm15 zero; xmm1 and xmm4 to xmm7 spent.
+#define TRAIN_F32H_XMM(T)                                                                                \
+    "movdqa %xmm" T ", %xmm4\n   pand %xmm8, %xmm4\n   psrld $3, %xmm4\n   movdqa %xmm4, %xmm5\n   pand %xmm10, %xmm5\n" \
+    "movdqa %xmm4, %xmm6\n   paddd %xmm9, %xmm6\n   movdqa %xmm5, %xmm7\n   pcmpeqd %xmm10, %xmm7\n   movdqa %xmm7, %xmm1\n" \
+    "pand %xmm9, %xmm1\n   paddd %xmm1, %xmm6\n   movdqa %xmm4, %xmm1\n   pand %xmm11, %xmm1\n   pcmpeqd %xmm15, %xmm1\n" \
+    "pandn %xmm7, %xmm1\n   pand %xmm12, %xmm1\n   por %xmm1, %xmm6\n   pcmpeqd %xmm15, %xmm5\n   por %xmm13, %xmm4\n" \
+    "pand %xmm5, %xmm4\n   movdqa %xmm5, %xmm1\n   pandn %xmm13, %xmm1\n   por %xmm1, %xmm4\n   subps %xmm13, %xmm4\n" \
+    "pandn %xmm6, %xmm5\n   por %xmm4, %xmm5\n   pand %xmm14, %xmm" T "\n   por %xmm5, %xmm" T "\n"
+#define TRAIN_F32H_XFAST(T)                                                                              \
+    "movdqa %xmm" T ", %xmm4\n   pand %xmm8, %xmm4\n   psrld $3, %xmm4\n   paddd %xmm9, %xmm4\n   pand %xmm14, %xmm" T "\n" \
+    "por %xmm4, %xmm" T "\n"
+    ASM_FUNC(f16_to_f32)
+    "test %rdx, %rdx\n   jz " ASM_LABEL(train_f32h_x_none) "\n   cmp $4, %rdx\n   jb " ASM_LABEL(train_f32h_x_scalar) "\n"
+    "movdqa " ASM_LABEL(train_f32h_x_k) "(%rip), %xmm8\n   movdqa " ASM_LABEL(train_f32h_x_k) "+16(%rip), %xmm9\n   movdqa " ASM_LABEL(train_f32h_x_k) "+32(%rip), %xmm10\n"
+    "movdqa " ASM_LABEL(train_f32h_x_k) "+48(%rip), %xmm11\n   movdqa " ASM_LABEL(train_f32h_x_k) "+64(%rip), %xmm12\n   movdqa " ASM_LABEL(train_f32h_x_k) "+80(%rip), %xmm13\n"
+    "movdqa " ASM_LABEL(train_f32h_x_k) "+96(%rip), %xmm14\n   pxor %xmm15, %xmm15\n   cmp $8, %rdx\n   jb " ASM_LABEL(train_f32h_x_pair) "\n"
+    "xor %ecx, %ecx\n   lea -8(%rdx), %r8\n"
+    ".balign 64\n" ASM_LABEL(train_f32h_x_s8) ":\n   movdqu (%rsi,%rcx,2), %xmm0\n   movdqa %xmm0, %xmm4\n   pand " ASM_LABEL(train_f32h_x_k) "+112(%rip), %xmm4\n"
+    "movdqa %xmm4, %xmm5\n   pcmpeqw %xmm15, %xmm4\n   pcmpeqw " ASM_LABEL(train_f32h_x_k) "+112(%rip), %xmm5\n   por %xmm5, %xmm4\n   pmovmskb %xmm4, %eax\n"
+    "movdqa %xmm15, %xmm2\n   punpcklwd %xmm0, %xmm2\n   movdqa %xmm15, %xmm3\n   punpckhwd %xmm0, %xmm3\n   test %eax, %eax\n   jnz " ASM_LABEL(train_f32h_x_sslow) "\n"
+    TRAIN_F32H_XFAST("2") TRAIN_F32H_XFAST("3")
+    "" ASM_LABEL(train_f32h_x_sstore) ":\n   movdqu %xmm2, (%rdi,%rcx,4)\n   movdqu %xmm3, 16(%rdi,%rcx,4)\n"
+    "add $8, %rcx\n   cmp %rdx, %rcx\n   jae " ASM_LABEL(train_f32h_x_none) "\n   cmp %r8, %rcx\n   jbe " ASM_LABEL(train_f32h_x_s8) "\n   mov %r8, %rcx\n   jmp " ASM_LABEL(train_f32h_x_s8) "\n"
+    "" ASM_LABEL(train_f32h_x_sslow) ":\n"
+    TRAIN_F32H_XMM("2") TRAIN_F32H_XMM("3")
+    "jmp " ASM_LABEL(train_f32h_x_sstore) "\n"
+    "" ASM_LABEL(train_f32h_x_pair) ":\n   movq (%rsi), %xmm0\n   movq -8(%rsi,%rdx,2), %xmm1\n   punpcklqdq %xmm1, %xmm0\n"
+    "movdqa %xmm15, %xmm2\n   punpcklwd %xmm0, %xmm2\n   movdqa %xmm15, %xmm3\n   punpckhwd %xmm0, %xmm3\n"
+    TRAIN_F32H_XMM("2") TRAIN_F32H_XMM("3")
+    "movdqu %xmm2, (%rdi)\n   movdqu %xmm3, -16(%rdi,%rdx,4)\n" ASM_RET
+#undef TRAIN_F32H_XMM
+#undef TRAIN_F32H_XFAST
+    //      One at a time: a subnormal half normalized by bsr, its exponent
+    //      126 less the shift that brings its leading one to bit 23.
+    "" ASM_LABEL(train_f32h_x_scalar) ":\n   movzwl (%rsi), %eax\n   mov %eax, %r9d\n   and $0x8000, %r9d\n   shl $16, %r9d\n   and $0x7fff, %eax\n   jz 5f\n"
+    "cmp $0x7c00, %eax\n   jae 3f\n   cmp $0x400, %eax\n   jb 4f\n   shl $13, %eax\n   add $0x38000000, %eax\n   jmp 5f\n"
+    "3:  shl $13, %eax\n   add $0x70000000, %eax\n   test $0x7fe000, %eax\n   jz 5f\n   or $0x400000, %eax\n   jmp 5f\n"
+    "4:  bsr %eax, %ecx\n   neg %ecx\n   add $23, %ecx\n   shl %cl, %eax\n   and $0x7fffff, %eax\n   mov $126, %r8d\n   sub %ecx, %r8d\n"
+    "shl $23, %r8d\n   or %r8d, %eax\n"
+    "5:  or %r9d, %eax\n   mov %eax, (%rdi)\n   add $2, %rsi\n   add $4, %rdi\n   dec %rdx\n   jnz " ASM_LABEL(train_f32h_x_scalar) "\n"
+    "" ASM_LABEL(train_f32h_x_none) ":\n" ASM_RET
+    "" ASM_RODATA_PUSH "\n   .balign 16\n"
+    "" ASM_LABEL(train_f32h_x_k) ":\n   .rept 4\n   .long 0x7fff0000\n   .endr\n   .rept 4\n   .long 0x38000000\n   .endr\n   .rept 4\n   .long 0x0f800000\n   .endr\n"
+    "   .rept 4\n   .long 0x007fe000\n   .endr\n   .rept 4\n   .long 0x00400000\n   .endr\n   .rept 4\n   .long 0x38800000\n   .endr\n"
+    "   .rept 4\n   .long 0x80000000\n   .endr\n   .rept 4\n   .long 0x7c007c00\n   .endr\n"
+    ".popsection\n"
+    ASM_END(f16_to_f32)
+
     //      fast_argmax_f32: rdi logits, rsi length; rax the index. One pass
     //      in blocks (256 floats with AVX-512, 64 with AVX2): a max tree of
     //      the block, then one compare per lane against the running maximum
@@ -49199,6 +49351,58 @@ __asm__(
     "9:  " ASM_RET
     ASM_END(bf16_to_f32)
 
+    //      f32_to_f16: x0 destination, x1 source, x2 count. fcvtn is the
+    //      definition at FPCR's defaults -- round to nearest, no flush, no
+    //      default NaN, no alternate handling and the IEEE half format (AHP
+    //      clear), no trap enabled -- quieting a NaN and keeping bits 13 to 21
+    //      of it, so it is used only there: sixteen a turn and then the
+    //      sixteen ending at the end, fours the same way, and under four
+    //      fcvt one at a time. Any other FPCR takes the definition in general
+    //      registers, as on x86_64. The x86_64 block carries the contract.
+    ASM_FUNC(f32_to_f16)
+    "cbz x2, 9f\n   mrs x9, fpcr\n   mov w10, #0x9f03\n   movk w10, #0x7c8, lsl #16\n   tst x9, x10\n   b.ne 40f\n   cmp x2, #16\n   b.lo 20f\n"
+    "11: ld1 {v0.4s, v1.4s, v2.4s, v3.4s}, [x1], #64\n   fcvtn v4.4h, v0.4s\n   fcvtn2 v4.8h, v1.4s\n   fcvtn v5.4h, v2.4s\n   fcvtn2 v5.8h, v3.4s\n"
+    "st1 {v4.8h, v5.8h}, [x0], #32\n   sub x2, x2, #16\n   cmp x2, #16\n   b.hs 11b\n   cbz x2, 9f\n"
+    "add x1, x1, x2, lsl #2\n   sub x1, x1, #64\n   add x0, x0, x2, lsl #1\n   sub x0, x0, #32\n   mov x2, #16\n   b 11b\n"
+    "20: cmp x2, #4\n   b.lo 30f\n"
+    "21: ld1 {v0.4s}, [x1], #16\n   fcvtn v4.4h, v0.4s\n   st1 {v4.4h}, [x0], #8\n   sub x2, x2, #4\n   cmp x2, #4\n   b.hs 21b\n   cbz x2, 9f\n"
+    "add x1, x1, x2, lsl #2\n   sub x1, x1, #16\n   add x0, x0, x2, lsl #1\n   sub x0, x0, #8\n   mov x2, #4\n   b 21b\n"
+    "30: ldr s0, [x1], #4\n   fcvt h0, s0\n   str h0, [x0], #2\n   subs x2, x2, #1\n   b.ne 30b\n"
+    "9:  " ASM_RET
+    "40: movz w13, #0x3880, lsl #16\n   movz w14, #0x4780, lsl #16\n   movz w15, #0x7f80, lsl #16\n   movz w16, #0x3300, lsl #16\n"
+    "mov w17, #0x0fff\n   movk w17, #0xc800, lsl #16\n"
+    "41: ldr w9, [x1], #4\n   and w10, w9, #0x7fffffff\n   lsr w9, w9, #16\n   and w9, w9, #0x8000\n   cmp w10, w13\n   b.lo 43f\n   cmp w10, w14\n   b.hs 44f\n"
+    "ubfx w11, w10, #13, #1\n   add w10, w10, w11\n   add w10, w10, w17\n   orr w9, w9, w10, lsr #13\n   b 46f\n"
+    "44: mov w11, #0x7c00\n   cmp w10, w15\n   b.ls 45f\n   ubfx w11, w10, #13, #9\n   orr w11, w11, #0x7e00\n"
+    "45: orr w9, w9, w11\n   b 46f\n"
+    "43: cmp w10, w16\n   b.ls 46f\n   lsr w11, w10, #23\n   mov w12, #126\n   sub w11, w12, w11\n   and w10, w10, #0x7fffff\n   orr w10, w10, #0x800000\n"
+    "lsr w12, w10, w11\n   and w12, w12, #1\n   add w10, w10, w12\n   mov w12, #1\n   lsl w12, w12, w11\n   lsr w12, w12, #1\n   sub w12, w12, #1\n"
+    "add w10, w10, w12\n   lsr w10, w10, w11\n   orr w9, w9, w10\n"
+    "46: strh w9, [x0], #2\n   subs x2, x2, #1\n   b.ne 41b\n" ASM_RET
+    ASM_END(f32_to_f16)
+
+    //      f16_to_f32: x0 destination, x1 source, x2 count. fcvtl widens
+    //      exactly at the FPCR f32_to_f16 asks for, sixteen and four a turn
+    //      as there; otherwise one at a time in general registers, a
+    //      subnormal half normalized by clz.
+    ASM_FUNC(f16_to_f32)
+    "cbz x2, 9f\n   mrs x9, fpcr\n   mov w10, #0x9f03\n   movk w10, #0x7c8, lsl #16\n   tst x9, x10\n   b.ne 40f\n   cmp x2, #16\n   b.lo 20f\n"
+    "11: ld1 {v0.8h, v1.8h}, [x1], #32\n   fcvtl v2.4s, v0.4h\n   fcvtl2 v3.4s, v0.8h\n   fcvtl v4.4s, v1.4h\n   fcvtl2 v5.4s, v1.8h\n"
+    "st1 {v2.4s, v3.4s, v4.4s, v5.4s}, [x0], #64\n   sub x2, x2, #16\n   cmp x2, #16\n   b.hs 11b\n   cbz x2, 9f\n"
+    "add x1, x1, x2, lsl #1\n   sub x1, x1, #32\n   add x0, x0, x2, lsl #2\n   sub x0, x0, #64\n   mov x2, #16\n   b 11b\n"
+    "20: cmp x2, #4\n   b.lo 30f\n"
+    "21: ld1 {v0.4h}, [x1], #8\n   fcvtl v2.4s, v0.4h\n   st1 {v2.4s}, [x0], #16\n   sub x2, x2, #4\n   cmp x2, #4\n   b.hs 21b\n   cbz x2, 9f\n"
+    "add x1, x1, x2, lsl #1\n   sub x1, x1, #8\n   add x0, x0, x2, lsl #2\n   sub x0, x0, #16\n   mov x2, #4\n   b 21b\n"
+    "30: ldr h0, [x1], #2\n   fcvt s0, h0\n   str s0, [x0], #4\n   subs x2, x2, #1\n   b.ne 30b\n"
+    "9:  " ASM_RET
+    "40: movz w13, #0x3800, lsl #16\n   movz w14, #0x7000, lsl #16\n   mov w15, #0x7c00\n"
+    "41: ldrh w9, [x1], #2\n   and w10, w9, #0x8000\n   lsl w10, w10, #16\n   and w9, w9, #0x7fff\n   cbz w9, 46f\n"
+    "cmp w9, w15\n   b.hs 44f\n   cmp w9, #0x400\n   b.lo 43f\n   lsl w9, w9, #13\n   add w9, w9, w13\n   b 46f\n"
+    "44: lsl w9, w9, #13\n   add w9, w9, w14\n   tst w9, #0x7fe000\n   b.eq 46f\n   orr w9, w9, #0x400000\n   b 46f\n"
+    "43: clz w11, w9\n   sub w12, w11, #8\n   lsl w9, w9, w12\n   and w9, w9, #0x7fffff\n   mov w12, #134\n   sub w12, w12, w11\n   orr w9, w9, w12, lsl #23\n"
+    "46: orr w9, w9, w10\n   str w9, [x0], #4\n   subs x2, x2, #1\n   b.ne 41b\n" ASM_RET
+    ASM_END(f16_to_f32)
+
     //      fast_argmax_f32: x0 logits, x1 length; x0 the index. As on x86_64,
     //      in blocks of 64 with v16 the lanes' maxima, v17 their blocks and v18
     //      this block's number; fmax keeps a NaN, so the running maximum says
@@ -49323,6 +49527,39 @@ __asm__(
     "slli t1, t0, 1\n   add a1, a1, t1\n   slli t1, t0, 2\n   add a0, a0, t1\n   sub a2, a2, t0\n   bnez a2, 6b\n" ASM_RET
 #endif
     ASM_END(bf16_to_f32)
+
+    //      f32_to_f16: a0 destination, a1 source, a2 count. The definition in
+    //      general registers, one at a time, as the x86_64 block's last body
+    //      does; a subnormal half is the significand shifted right by 126
+    //      less the exponent, rounded to even. The x86_64 block carries the
+    //      contract.
+    ASM_FUNC(f32_to_f16)
+    "beqz a2, 9f\n   lui t3, 0x38800\n   lui t4, 0x47800\n   lui t5, 0x7f800\n   lui t6, 0x33000\n   lui a6, 0xc8001\n   addiw a6, a6, -1\n"
+    "li a7, 0x7c00\n   li a5, 0x7e00\n"
+    "1:  lwu t0, 0(a1)\n   srliw t1, t0, 31\n   slli t1, t1, 15\n   slli t0, t0, 33\n   srli t0, t0, 33\n   bltu t0, t3, 3f\n   bgeu t0, t4, 4f\n"
+    "srli t2, t0, 13\n   andi t2, t2, 1\n   add t0, t0, t2\n   add t0, t0, a6\n   srli t0, t0, 13\n   or t1, t1, t0\n   j 6f\n"
+    "4:  bgeu t5, t0, 5f\n   srli t0, t0, 13\n   andi t0, t0, 0x1ff\n   or t0, t0, a5\n   or t1, t1, t0\n   j 6f\n"
+    "5:  or t1, t1, a7\n   j 6f\n"
+    "3:  bgeu t6, t0, 6f\n   srli t2, t0, 23\n   li a3, 126\n   sub t2, a3, t2\n   slli t0, t0, 41\n   srli t0, t0, 41\n   lui a3, 0x800\n   or t0, t0, a3\n"
+    "srl a3, t0, t2\n   andi a3, a3, 1\n   add t0, t0, a3\n   li a3, 1\n   sll a3, a3, t2\n   srli a3, a3, 1\n   addi a3, a3, -1\n   add t0, t0, a3\n"
+    "srl t0, t0, t2\n   or t1, t1, t0\n"
+    "6:  sh t1, 0(a0)\n   addi a1, a1, 4\n   addi a0, a0, 2\n   addi a2, a2, -1\n   bnez a2, 1b\n"
+    "9:  " ASM_RET
+    ASM_END(f32_to_f16)
+
+    //      f16_to_f32: a0 destination, a1 source, a2 count. One at a time; a
+    //      subnormal half normalized by shifting until bit 10 is set, there
+    //      being no count of leading zeros below Zbb.
+    ASM_FUNC(f16_to_f32)
+    "beqz a2, 9f\n   lui t3, 0x38000\n   lui t4, 0x70000\n   lui t5, 0x400\n   li t6, 0x7c00\n"
+    "1:  lhu t0, 0(a1)\n   srli t1, t0, 15\n   slli t1, t1, 31\n   slli t0, t0, 49\n   srli t0, t0, 49\n   beqz t0, 6f\n   bgeu t0, t6, 4f\n"
+    "li t2, 0x400\n   bltu t0, t2, 3f\n   slli t0, t0, 13\n   add t0, t0, t3\n   j 6f\n"
+    "4:  slli t0, t0, 13\n   add t0, t0, t4\n   slli t2, t0, 41\n   beqz t2, 6f\n   or t0, t0, t5\n   j 6f\n"
+    "3:  li t2, 113\n"
+    "5:  slli t0, t0, 1\n   addi t2, t2, -1\n   andi a3, t0, 0x400\n   beqz a3, 5b\n   andi t0, t0, 0x3ff\n   slli t0, t0, 13\n   slli t2, t2, 23\n   or t0, t0, t2\n"
+    "6:  or t0, t0, t1\n   sw t0, 0(a0)\n   addi a1, a1, 2\n   addi a0, a0, 4\n   addi a2, a2, -1\n   bnez a2, 1b\n"
+    "9:  " ASM_RET
+    ASM_END(f16_to_f32)
 
     //      fast_argmax_f32: a0 logits, a1 length; a0 the index. With V, two
     //      passes as many floats as eight registers hold: the lanes' maxima

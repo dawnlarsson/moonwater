@@ -11412,8 +11412,8 @@ static void train_residual_cases(train_residual_call *routine, float *x_end, flo
                 }
 }
 
-typedef void train_to_bf16_call(unsigned short *, const float *, unsigned long long);
-typedef void train_from_bf16_call(float *, const unsigned short *, unsigned long long);
+typedef void train_to_half_call(unsigned short *, const float *, unsigned long long);
+typedef void train_from_half_call(float *, const unsigned short *, unsigned long long);
 
 //      f32_to_bf16's definition, which is VCVTNEPS2BF16's.
 static unsigned short train_bf16(unsigned x)
@@ -11426,19 +11426,86 @@ static unsigned short train_bf16(unsigned x)
 }
 
 /*
-        A float's bits to convert: one of every sign and exponent with a low
-        23 bits at and around the rounding edges (the low half at 0x7fff,
-        0x8000, 0x8001 with the bit above it 0 and 1), the carries into the
-        exponent and the NaN payloads above and below the half, or any bits.
+        f32_to_f16's definition: IEEE binary16, rounded to nearest with ties
+        to even at every magnitude, the subnormal halves too, and from 65520
+        up the infinity of the float's sign; a NaN stays a NaN of its sign
+        with the quiet bit set and bits 13 to 21 of the float kept. Integers
+        only, so no rounding mode or flush setting of the machine reaches it.
 */
-static const unsigned train_bf16_lows[] = {0x000000, 0x000001, 0x007fff, 0x008000, 0x008001, 0x00ffff, 0x010000, 0x017fff,
-                                           0x018000, 0x018001, 0x7fffff, 0x7f8000, 0x7f7fff, 0x400000, 0x3fffff, 0x408000};
+static unsigned short train_f16(unsigned x)
+{
+        unsigned sign = x >> 16 & 0x8000u, magnitude = x & 0x7fffffffu;
 
-static unsigned train_bf16_input(unsigned long long draw)
+        if (magnitude > 0x7f800000u)
+                return (unsigned short)(sign | 0x7e00u | (magnitude >> 13 & 0x1ffu));
+        if (magnitude >= 0x47800000u)
+                return (unsigned short)(sign | 0x7c00u);
+        //      A normal half, the largest of them rounding on into infinity.
+        if (magnitude >= 0x38800000u)
+                return (unsigned short)(sign | ((magnitude - 0x38000000u + 0xfffu + (magnitude >> 13 & 1u)) >> 13));
+        //      Half the smallest subnormal or less: the zero of its sign, a tie going to the even one.
+        if (magnitude <= 0x33000000u)
+                return (unsigned short)sign;
+        unsigned shift = 126 - (magnitude >> 23), significand = (magnitude & 0x7fffffu) | 0x800000u;
+        unsigned kept = significand >> shift, dropped = significand & ((1u << shift) - 1), half = 1u << (shift - 1);
+
+        return (unsigned short)(sign | (kept + (dropped > half || (dropped == half && (kept & 1u)))));
+}
+
+//      f16_to_f32's definition: exact, a subnormal half normalized and a NaN
+//      quieted with its payload kept.
+static unsigned train_f32_of_f16(unsigned short h)
+{
+        unsigned sign = (unsigned)(h & 0x8000u) << 16, exponent = (unsigned)h >> 10 & 31u, fraction = h & 0x3ffu;
+
+        if (exponent == 31)
+                return sign | 0x7f800000u | fraction << 13 | (fraction ? 0x400000u : 0);
+        if (exponent)
+                return sign | (exponent + 112) << 23 | fraction << 13;
+        if (!fraction)
+                return sign;
+        for (exponent = 113; !(fraction & 0x400u); exponent--)
+                fraction <<= 1;
+        return sign | exponent << 23 | (fraction & 0x3ffu) << 13;
+}
+
+//      Each format by its definition: f16 when f16 holds, bf16 otherwise.
+static unsigned short train_narrowed(int f16, unsigned x)
+{
+        return f16 ? train_f16(x) : train_bf16(x);
+}
+
+static unsigned train_widened(int f16, unsigned short h)
+{
+        return f16 ? train_f32_of_f16(h) : (unsigned)h << 16;
+}
+
+/*
+        A float's bits to convert: the sign and exponent of pair, and as its
+        low 23 bits the which'th of sixteen at and around the bit the format
+        rounds at (what is dropped one short of the half, at it and one over,
+        with the bit above it 0 and 1), the carries into the exponent and the
+        NaN payloads above and below the half. bf16 drops sixteen bits of
+        every float; f16 thirteen of a normal half and up to 24 of a
+        subnormal one.
+*/
+static unsigned train_stratum(int f16, unsigned pair, unsigned which)
+{
+        unsigned exponent = pair & 255u;
+        unsigned dropped = !f16 ? 16 : exponent >= 102 && exponent < 113 ? 126 - exponent : 13, half = 1u << (dropped - 1);
+        unsigned lows[16] = {0, 1, half - 1, half, half + 1, 2 * half - 1, 2 * half, 3 * half - 1,
+                             3 * half, 3 * half + 1, 0x7fffffu, 0x800000u - half, 0x7fffffu - half, 0x400000u, 0x3fffffu,
+                             0x400000u | half};
+
+        return pair % 512 << 23 | (lows[which % 16] & 0x7fffffu);
+}
+
+//      A drawn stratum, or one time in eight any bits at all.
+static unsigned train_half_input(int f16, unsigned long long draw)
 {
         if (draw % 8 == 7)
                 return (unsigned)(draw >> 32);
-        return (unsigned)(draw >> 8) % 512 << 23 | train_bf16_lows[(draw >> 20) % 16];
+        return train_stratum(f16, (unsigned)(draw >> 8) % 512, (unsigned)(draw >> 20) % 16);
 }
 
 static void train_fence16(unsigned short *start, unsigned long long count, unsigned gap, unsigned short mark)
@@ -11460,20 +11527,21 @@ static int train_fenced16(const unsigned short *start, unsigned long long count,
         return 1;
 }
 
-//      The faults the bf16 walks found, by kind.
+//      The faults the bf16 and f16 walks found, by kind.
 typedef struct
 {
         unsigned long long narrowed, widened, kept, outside, strata, every;
-} train_bf16_faults;
+} train_half_faults;
 
 /*
-        f32_to_bf16 and bf16_to_f32 through one body, each answer the
-        definition to the bit: every count and placement over drawn inputs,
-        then every stratum of train_bf16_input in order and all 65536 bf16
-        values in one call each.
+        f32_to_bf16 and bf16_to_f32, or f32_to_f16 and f16_to_f32, through
+        one body, each answer the definition to the bit: every count and
+        placement over drawn inputs, then every stratum in order, every
+        4093rd float of all 2^32 and all 65536 halfwords widened, 8192 and
+        65536 a call.
 */
-static void train_bf16_cases(train_to_bf16_call *to, train_from_bf16_call *from, float *f_end, unsigned short *h_end,
-                             train_bf16_faults *faults)
+static void train_half_cases(train_to_half_call *to, train_from_half_call *from, int f16, float *f_end,
+                             unsigned short *h_end, train_half_faults *faults)
 {
         static unsigned kept[TRAIN_MOST];
         static unsigned short half[TRAIN_MOST];
@@ -11489,24 +11557,24 @@ static void train_bf16_cases(train_to_bf16_call *to, train_from_bf16_call *from,
                         train_fence((unsigned *)f, count, f_gap, TRAIN_SENTINEL);
                         train_fence16(h, count, h_gap, 0xa55a);
                         for (unsigned long long i = 0; i < count; i++)
-                                ((unsigned *)f)[i] = kept[i] = train_bf16_input(train_next());
+                                ((unsigned *)f)[i] = kept[i] = train_half_input(f16, train_next());
                         to(h, f, count);
                         for (unsigned long long i = 0; i < count; i++)
                         {
-                                faults->narrowed += h[i] != train_bf16(kept[i]);
+                                faults->narrowed += h[i] != train_narrowed(f16, kept[i]);
                                 faults->kept += ((unsigned *)f)[i] != kept[i];
                         }
                         faults->outside += !train_fenced((unsigned *)f, count, f_gap, TRAIN_SENTINEL) +
                                            !train_fenced16(h, count, h_gap, 0xa55a);
 
-                        //      And back: any halfword at all, each the high half of its float.
+                        //      And back: any halfword at all, each widened by the definition.
                         train_fence((unsigned *)f, count, f_gap, TRAIN_SENTINEL);
                         for (unsigned long long i = 0; i < count; i++)
                                 h[i] = half[i] = (unsigned short)train_next();
                         from(f, h, count);
                         for (unsigned long long i = 0; i < count; i++)
                         {
-                                faults->widened += ((unsigned *)f)[i] != (unsigned)half[i] << 16;
+                                faults->widened += ((unsigned *)f)[i] != train_widened(f16, half[i]);
                                 faults->kept += h[i] != half[i];
                         }
                         faults->outside += !train_fenced((unsigned *)f, count, f_gap, TRAIN_SENTINEL) +
@@ -11518,18 +11586,71 @@ static void train_bf16_cases(train_to_bf16_call *to, train_from_bf16_call *from,
         unsigned short *h = h_end - 8192;
 
         for (unsigned long long i = 0; i < 8192; i++)
-                ((unsigned *)f)[i] = kept[i] = (unsigned)i / 16 % 512 << 23 | train_bf16_lows[i % 16];
+                ((unsigned *)f)[i] = kept[i] = train_stratum(f16, (unsigned)i / 16, (unsigned)i % 16);
         to(h, f, 8192);
         for (unsigned long long i = 0; i < 8192; i++)
-                faults->strata += h[i] != train_bf16(kept[i]);
+                faults->strata += h[i] != train_narrowed(f16, kept[i]);
 
-        //      Every bf16 value, widened in one call.
+        //      Every 4093rd float of all 2^32, 65536 a call.
         f = f_end - 65536, h = h_end - 65536;
+        for (unsigned long long x = 0; x < 0x100000000ull;)
+        {
+                unsigned long long n = 0;
+
+                for (; n < 65536 && x < 0x100000000ull; n++, x += 4093)
+                        ((unsigned *)f)[n] = kept[n] = (unsigned)x;
+                to(h, f, n);
+                for (unsigned long long i = 0; i < n; i++)
+                        faults->strata += h[i] != train_narrowed(f16, kept[i]);
+        }
+
+        //      Every halfword, widened in one call.
         for (unsigned long long i = 0; i < 65536; i++)
                 h[i] = (unsigned short)i;
         from(f, h, 65536);
         for (unsigned long long i = 0; i < 65536; i++)
-                faults->every += ((unsigned *)f)[i] != (unsigned)i << 16;
+                faults->every += ((unsigned *)f)[i] != train_widened(f16, (unsigned short)i);
+}
+
+/*
+        The machine's rounding and flush controls: FPCR on arm64, MXCSR on
+        x86_64, the rounding mode in fcsr on riscv64. The first state is the
+        one a program starts in; the second rounds toward zero with every
+        flush, default-NaN and alternative-half control the machine has
+        turned on, and the third rounds upward. f32_to_f16 and f16_to_f32
+        answer the same bits in each, so their walk runs once in each.
+        train_control sets a state and answers the one it replaced.
+*/
+#if defined(__x86_64__)
+static const unsigned train_controls[] = {0x1f80u, 0x1f80u | 0x6000u | 0x8000u | 0x40u, 0x1f80u | 0x4000u};
+static const char *const train_control_names[] = {"MXCSR to nearest", "MXCSR toward zero, FTZ, DAZ", "MXCSR upward"};
+#elif defined(__aarch64__)
+static const unsigned train_controls[] = {0, 3u << 22 | 1u << 19 | 1u << 24 | 1u << 25 | 1u << 26, 1u << 22};
+static const char *const train_control_names[] = {"FPCR to nearest", "FPCR toward zero, FZ, FZ16, DN, AHP", "FPCR upward"};
+#else
+static const unsigned train_controls[] = {0, 1, 3};
+static const char *const train_control_names[] = {"frm to nearest", "frm toward zero", "frm upward"};
+#endif
+#define TRAIN_CONTROLS (sizeof(train_controls) / sizeof(train_controls[0]))
+
+static unsigned train_control(unsigned state)
+{
+#if defined(__x86_64__)
+        unsigned before;
+
+        __asm__ volatile("stmxcsr %0\n   ldmxcsr %1" : "=m"(before) : "m"(state) : "memory");
+        return before;
+#elif defined(__aarch64__)
+        unsigned long long before;
+
+        __asm__ volatile("mrs %0, fpcr\n   msr fpcr, %1" : "=&r"(before) : "r"((unsigned long long)state) : "memory");
+        return (unsigned)before;
+#else
+        unsigned long long before;
+
+        __asm__ volatile("fsrm %0, %1" : "=r"(before) : "r"((unsigned long long)state) : "memory");
+        return (unsigned)before;
+#endif
 }
 
 typedef unsigned long long train_argmax_call(const float *, unsigned long long);
@@ -11747,7 +11868,7 @@ static unsigned short train_bf16_instruction(unsigned x)
 static fn train_tier(string_address tier, p8 fused, p32 walks)
 {
         train_faults faults = {0, 0, 0, 0, 0, 0};
-        train_bf16_faults bf16 = {0, 0, 0, 0, 0, 0};
+        train_half_faults bf16 = {0, 0, 0, 0, 0, 0};
         train_argmax_faults argmax = {0, 0, 0, 0, 0, 0};
 
         string_format(log, "  %s\n", tier);
@@ -11763,12 +11884,12 @@ static fn train_tier(string_address tier, p8 fused, p32 walks)
         }
         if (walks & TRAIN_BF16)
         {
-                train_bf16_cases(train_call_to_bf16, train_call_from_bf16, train_x_end, (unsigned short *)train_h_end, &bf16);
+                train_half_cases(train_call_to_bf16, train_call_from_bf16, 0, train_x_end, (unsigned short *)train_h_end, &bf16);
                 check("f32_to_bf16: every count and placement, each the definition to the bit", bf16.narrowed == 0);
                 check("bf16_to_f32: every count and placement, each the high half of its float", bf16.widened == 0);
                 check("f32_to_bf16, bf16_to_f32: sources unchanged", bf16.kept == 0);
                 check("f32_to_bf16, bf16_to_f32: sentinels and gaps beside every array untouched", bf16.outside == 0);
-                check("f32_to_bf16: every sign and exponent at every rounding and NaN edge", bf16.strata == 0);
+                check("f32_to_bf16: every sign and exponent at every rounding and NaN edge, every 4093rd float", bf16.strata == 0);
                 check("bf16_to_f32: all 65536 halfwords", bf16.every == 0);
         }
         if (walks & TRAIN_ARGMAX)
@@ -11780,6 +11901,30 @@ static fn train_tier(string_address tier, p8 fused, p32 walks)
                 check("fast_argmax_f32: zeros of both signs, the first of either", argmax.zeros == 0);
                 check("fast_argmax_f32: a NaN wins, after a larger value too, and the first of two", argmax.nans == 0);
                 check("fast_argmax_f32: infinities and all NaN", argmax.infinities == 0);
+        }
+}
+
+/*
+        f32_to_f16 and f16_to_f32 ask no feature byte, so a walk in each
+        control state reaches every body: the vector ones in the first, and
+        on arm64 the integer one the others send them to.
+*/
+static fn train_f16_states(void)
+{
+        for (positive state = 0; state < TRAIN_CONTROLS; state++)
+        {
+                train_half_faults f16 = {0, 0, 0, 0, 0, 0};
+                unsigned before = train_control(train_controls[state]);
+
+                train_half_cases(f32_to_f16, f16_to_f32, 1, train_x_end, (unsigned short *)train_h_end, &f16);
+                train_control(before);
+                string_format(log, "  f16, %s\n", train_control_names[state]);
+                check("f32_to_f16: every count and placement, each the definition to the bit", f16.narrowed == 0);
+                check("f16_to_f32: every count and placement, each the definition to the bit", f16.widened == 0);
+                check("f32_to_f16, f16_to_f32: sources unchanged", f16.kept == 0);
+                check("f32_to_f16, f16_to_f32: sentinels and gaps beside every array untouched", f16.outside == 0);
+                check("f32_to_f16: every sign and exponent at every rounding and NaN edge, every 4093rd float", f16.strata == 0);
+                check("f16_to_f32: all 65536 halfwords", f16.every == 0);
         }
 }
 
@@ -11811,7 +11956,7 @@ b32 main(void)
 
                 for (unsigned long long i = 0; i < 8192; i++)
                 {
-                        unsigned x = (unsigned)i / 16 % 512 << 23 | train_bf16_lows[i % 16];
+                        unsigned x = train_stratum(0, (unsigned)i / 16, (unsigned)i % 16);
 
                         differ += train_bf16_instruction(x) != train_bf16(x);
                 }
@@ -11882,6 +12027,7 @@ b32 main(void)
         }
         cpu_has_bf16 = had16;
 #endif
+        train_f16_states();
         return test_report(null);
 }
 #endif /* CHECK_train */

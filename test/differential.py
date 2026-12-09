@@ -34028,6 +34028,27 @@ def harness_native_extract(argv):
         line = re.sub(r':lo12:(L[A-Za-z0-9_]+)\b', r'\1@PAGEOFF', line)
         line = re.sub(r':lo12:([a-z_][a-z0-9_]*)\b', r'_\1@PAGEOFF', line)
 
+        # The operand macros lib.c writes its bodies through (ASM_PAGE, ASM_LABEL,
+        # ASM_RODATA_PUSH and the rest) do not come along with the lifted lines:
+        # f32_to_bf16 reads cpu_has_bf16 through ASM_PAGE, memory_search names its
+        # tiny case with ASM_LABEL. Each is spelled as Darwin spells it, a C symbol
+        # with its underscore -- inside the string around it where there is one,
+        # so the line reads as the assembly it is, and as a string of its own
+        # elsewhere.
+        name = r'([A-Za-z_][A-Za-z0-9_]*)'
+        darwin_spelled = ((r'ASM_PAGE\(' + name + r'\)', r'_\1@PAGE'),
+                          (r'ASM_LO12\(' + name + r'\)', r'_\1@PAGEOFF'),
+                          (r'ASM_LABEL\(' + name + r'\)', r'L\1'),
+                          (r'ASM_PAGE_LABEL\(' + name + r'\)', r'L\1@PAGE'),
+                          (r'ASM_LO12_LABEL\(' + name + r'\)', r'L\1@PAGEOFF'),
+                          (r'ASM_PAGE_LABEL_OFF\(' + name + r',\s*(\w+)\)', r'L\1+\2@PAGE'),
+                          (r'ASM_LO12_LABEL_OFF\(' + name + r',\s*(\w+)\)', r'L\1+\2@PAGEOFF'),
+                          (r'ASM_RODATA_PUSH\b', '.pushsection __TEXT,__const'),
+                          (r'ASM_RODATA_SECTION\b', '.section __TEXT,__const'))
+        for macro, spelled in darwin_spelled:
+            line = re.sub(r'"\s*' + macro + r'\s*"', spelled, line)
+            line = re.sub(r'\b' + macro, '"' + spelled + '"', line)
+
         # Labels defined by the extracted inline assembly need the same Mach-O
         # spelling as the references above. Numeric and .L labels are local and
         # deliberately do not match this form.

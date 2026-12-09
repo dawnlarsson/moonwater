@@ -452,6 +452,10 @@ cover('folds_already', 'count', 'f32_to_bf16 bf16_to_f32',
       'a trainer converts whole tensors, weights or activations, sized by the '
       'model at run time; a literal count would remove one compare from a '
       'stream of thousands of elements')
+cover('folds_already', 'count', 'f32_to_f16 f16_to_f32',
+      'nothing in this tree calls them; they narrow and widen arrays sized at run time (baked fields, vertex attributes, '
+      'tensors), and a literal count of one or two, which packs one vertex while a mesh is built, would remove the '
+      'entry\'s few compares on the count and not the control-register read every call makes')
 cover('folds_already', 'length', 'fast_argmax_f32',
       'greedy decoding hands it the logits of one step, a vocabulary wide; the '
       'length is the model\'s and a literal would remove one compare from a '
@@ -544,6 +548,13 @@ cover('folds_already', 'mask', 'memory_or_u32',
 cover('folds_already', 'or_mask', 'memory_swizzle_rb_u32',
       'the Wayland host hands it 0 or 0xff000000 as a literal (ABGR8888 or XBGR8888), and a known mask removes at '
       'most one or a vector; the count is a row of a client\'s damage, set at run time')
+cover('folds_already', 'flags', 'memory_pack_2101010_u32',
+      'the compositor hands it 0, 1, 2 or 3 as a literal by the client\'s format, or the format\'s bits at run time when '
+      'it scales; a known flag removes the two tests a call that pick one of the four loops, and two a pixel of a tail '
+      'under four; the count is a row of a client\'s buffer, set at run time')
+cover('folds_already', 'count', 'memory_nv12_to_xrgb_row',
+      'the compositor and the Wayland host hand it a row of a client\'s NV12 buffer, or the clipped part of one, whose '
+      'width the client and the clip set at run time; no reachable call site passes a literal')
 cover('folds_already', 'second', 'string_first_of_either_or_end',
       'the lexer hands it the backslash as a literal and the quote at run time; a known byte is one broadcast a '
       'call, and the string is foldable only as a literal, which no caller scans')

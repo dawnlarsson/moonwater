@@ -6303,7 +6303,7 @@ while read -r lifted_header lifted_source lifted_routines; do
                 $lifted_routines > "$work/$lifted_header.h" || exit 1
 done <<'LIFTED'
 lifted lib string_first_of string_first_of_or_end string_first_of_max string_find string_last_of_or_end string_compare_max string_length_max memory_first_of string_length memory_search memory_search_prepare memory_search_prepared_core memory_compare
-bulk lib memory_fill memory_exchange_apart memory_frob memory_copy_apart memory_copy string_copy string_copy_max string_cut string_replace_all
+bulk lib memory_fill memory_exchange_apart memory_frob memory_frob_8_8 memory_copy_apart memory_copy string_copy string_copy_max string_cut string_replace_all
 reverse lib memory_reverse
 words lib memory_count_words
 series lib memory_decimal_series
@@ -6327,7 +6327,7 @@ base_field lib positive_into_base writer_fill positive_to_base_field
 human lib positive_into_human_1024_string positive_to_human_1024
 human_nearest lib positive_into_human_nearest_string wait_status_code_base wait_status_code
 fields lib positive_into_padded positive_into_pair
-train lib fused_residual_add_f32 f32_to_bf16 bf16_to_f32 fast_argmax_f32
+train lib fused_residual_add_f32 f32_to_bf16 bf16_to_f32 fast_argmax_f32 f32_to_f16 f16_to_f32
 ranged lib memory_copy_apart__room_64 memory_copy_apart string_length memory_encode_power2 memory_encode_power2_lines memory_cut_fields__room_64 memory_reverse_lines__room_64 memory_fold_lines__room_64 memory_unique_lines__room_64 memory_paste_lines__room_64 memory_utf8_valid_span
 input_bases lib string_digits_max string_digits_octal_escape_max string_digits_octal_max string_digits_hexadecimal_escape_max string_digits_hexadecimal_max string_digits_base_max
 network lib network_load_16 network_load_32 network_store_16 network_store_32

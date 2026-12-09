@@ -3774,11 +3774,15 @@ int main(void)
         so the hardware here judges what the qemu run on the box judges.
         Darwin does not answer an ID register read at EL0, so the feature byte
         the bf16 body asks is set here: 2 for the BFCVTN body this machine
-        has, then 1 for the integer one.
+        has, then 1 for the integer one. The f16 pair asks FPCR instead, and
+        is walked in each state of train_controls: FCVTN's body in the first,
+        the integer one in the other two.
 */
 void fused_residual_add_f32(float *, const float *, unsigned long long, float);
 void f32_to_bf16(unsigned short *, const float *, unsigned long long);
 void bf16_to_f32(float *, const unsigned short *, unsigned long long);
+void f32_to_f16(unsigned short *, const float *, unsigned long long);
+void f16_to_f32(float *, const unsigned short *, unsigned long long);
 unsigned long long fast_argmax_f32(const float *, unsigned long long);
 unsigned char cpu_has_bf16 = 2;
 
@@ -3914,7 +3918,8 @@ int main(void)
 {
         float *x_end = train_native_guard(TRAIN_MOST), *h_end = train_native_guard(TRAIN_MOST);
         train_faults faults = {0, 0, 0, 0, 0, 0};
-        train_bf16_faults bfcvtn = {0, 0, 0, 0, 0, 0}, integer = {0, 0, 0, 0, 0, 0};
+        train_half_faults bfcvtn = {0, 0, 0, 0, 0, 0}, integer = {0, 0, 0, 0, 0, 0};
+        train_half_faults f16[TRAIN_CONTROLS] = {{0, 0, 0, 0, 0, 0}};
         train_argmax_faults argmax = {0, 0, 0, 0, 0, 0};
         float *front = train_native_front(TRAIN_MOST);
 
@@ -3925,9 +3930,9 @@ int main(void)
         }
         train_residual_cases(fused_residual_add_f32, x_end, h_end, 1, &faults);
         cpu_has_bf16 = 2;
-        train_bf16_cases(f32_to_bf16, bf16_to_f32, x_end, (unsigned short *)h_end, &bfcvtn);
+        train_half_cases(f32_to_bf16, bf16_to_f32, 0, x_end, (unsigned short *)h_end, &bfcvtn);
         cpu_has_bf16 = 1;
-        train_bf16_cases(f32_to_bf16, bf16_to_f32, x_end, (unsigned short *)h_end, &integer);
+        train_half_cases(f32_to_bf16, bf16_to_f32, 0, x_end, (unsigned short *)h_end, &integer);
         cpu_has_bf16 = 2;
         if (front)
                 train_argmax_cases(fast_argmax_f32, x_end, front, &argmax);
@@ -3936,6 +3941,19 @@ int main(void)
         bad += bfcvtn.narrowed + bfcvtn.widened + bfcvtn.kept + bfcvtn.outside + bfcvtn.strata + bfcvtn.every;
         bad += integer.narrowed + integer.widened + integer.kept + integer.outside + integer.strata + integer.every;
         bad += !front + argmax.random + argmax.planted + argmax.ties + argmax.zeros + argmax.nans + argmax.infinities;
+        for (unsigned long long state = 0; state < TRAIN_CONTROLS; state++)
+        {
+                unsigned before = train_control(train_controls[state]);
+
+                train_half_cases(f32_to_f16, f16_to_f32, 1, x_end, (unsigned short *)h_end, &f16[state]);
+                train_control(before);
+                bad += f16[state].narrowed + f16[state].widened + f16[state].kept + f16[state].outside + f16[state].strata +
+                       f16[state].every;
+                printf("arm64 train f16 %s: 6 checks | narrowed %llu | widened %llu | kept %llu | outside %llu | strata %llu | "
+                       "every %llu\n",
+                       train_control_names[state], f16[state].narrowed, f16[state].widened, f16[state].kept,
+                       f16[state].outside, f16[state].strata, f16[state].every);
+        }
         for (unsigned long long i = 0; i < TRAIN_MOST; i++)
                 x_end[(long long)i - TRAIN_MOST - 64] = 1.0f / (float)(1 + (i & 1023)),
                 h_end[(long long)i - TRAIN_MOST - 64] = 1e-3f * (float)(i & 255);

@@ -330,6 +330,14 @@ cover('direct_benchmark', 'test/checks.c#BENCH_train', 'fused_residual_add_f32',
 cover('direct_benchmark', 'test/checks.c#BENCH_train', 'f32_to_bf16 bf16_to_f32',
       'paired timing against the definition in C at -O3 for the same instruction '
       'set, in L1, L2 and L3, every x86-64 body including AVX512_BF16')
+# CHECK_train's f16 walk is in a later block of the section than the first, which is all a section anchor reads, so
+# the row names the function that runs it.
+cover('correctness_only', 'test/checks.c', 'f32_to_f16 f16_to_f32',
+      'train_f16_states, which CHECK_train runs on all three machines, and the same walk in the arm64 native case: every '
+      'count to 100 and the training sizes against pages that fault, sentinels and gaps beside every array, sources '
+      'unchanged, every sign and exponent at each rounding and NaN edge, every 4093rd float of all 2^32 and all 65536 '
+      'halfwords, against the definition in C, in the default rounding and flush state and two others; no timing claim',
+      anchors={'f32_to_f16': 'train_f16_states', 'f16_to_f32': 'train_f16_states'})
 cover('direct_benchmark', 'test/checks.c#BENCH_audiolib', 'f32_scale_peak f32_scale_add_peak',
       'paired timing against the gain loop of the mixing core as the service builds it (-O2, the baseline) and at -O3 for the tier '
       'and at 512 bits, over 256 floats added, 256 stored, 512, 64 and 16 added and 256 added four bytes off a line, with AVX-512, '
@@ -944,6 +952,12 @@ cover('direct_benchmark', 'test/checks.c#BENCH_routine', 'f32_pair_to_s16_1_2 f3
 # One and two cells of the terminal's cell painter, compared with the painter by the differential harness.
 cover('correctness_only', 'test/differential.py', 'canvas_cell_1_1 canvas_cell2_1_1',
       'the one-cell classes of canvas_cell and canvas_cell2, named in the differential harness; no timing claim')
+# The compositor's 2101010 and NV12 row converters, against references in the session regressions' C harness.
+cover('correctness_only', 'test/session_regressions.py', 'memory_pack_2101010_u32 memory_nv12_to_xrgb_row',
+      'the session regressions\' C harness against a reference: lengths 0 to 1920 at four alignments with every flag, corner '
+      'words and random ones (2101010), odd widths, clamp corners and random rows (NV12), with a sentinel past the end, on '
+      'the body of the machine it runs on (the lifted arm64 or x86-64 assembly on a Mac, lib.c built whole elsewhere); '
+      'no timing claim')
 # The five byte class lookup, against the generic: the eleven five byte names, every empty slot of its table and an occupied one.
 cover('correctness_only', 'test/checks.c#CHECK_verify', 'byte_class_index_5_5',
       'the five byte names of the classes, the empty slots and an occupied slot of its table, against the generic; no timing claim')
