@@ -64,7 +64,7 @@
         A .set is a second label on the same address, so there is no wrapper
         and no jump, and which names get one depends on who is linking.
 
-        538 routines (511 public, 27 local), 526 of them on all three and 12 local to one.
+        540 routines (513 public, 27 local), 528 of them on all three and 12 local to one.
         Raw C purity: 0 function bodies, 0 object definitions, 0 body macros, and 0 object macros (all forbidden).
 
           routine                        scope   x86_64  arm64   riscv64
@@ -278,6 +278,8 @@
           memory_decimal_series          public  yes     yes     yes
           memory_decode_power2           public  yes     yes     yes
           memory_delete_bytes            public  yes     yes     yes
+          memory_delta_decode            public  yes     yes     yes
+          memory_delta_encode            public  yes     yes     yes
           memory_differs                 public  yes     yes     yes
           memory_digits_checked_16_40    public  yes     yes     yes
           memory_digits_whole_16_40      public  yes     yes     yes
@@ -10153,6 +10155,106 @@ __asm__(
     ASM_FUNC(memory_frob_8_8)
     "mov %rdi, %rax\n   movabs $0x2a2a2a2a2a2a2a2a, %r8\n   xor %r8, (%rdi)\n" ASM_RET
     ASM_END(memory_frob_8_8)
+
+    // memory_delta_encode: rdi dst, rsi cap, rdx base, rcx record, r8 size.
+    // Sixteen bytes a step as two XORed qwords; an equal block costs four
+    // loads, an or and a branch. A changed block's byte mask is each qword's
+    // nonzero bytes as their top bits, ((w & 0x7f..) + 0x7f..) | w with the
+    // low seven bits of each byte cleared, gathered into eight bits by one
+    // multiply. A block of sixteen changed bytes is stored as the two qwords;
+    // otherwise bsf walks the mask and each byte is XORed again from base and
+    // record. The block mask is built in r11 a byte at a time, bl the bit of
+    // the current block, rotated, so dst is never cleared first. Integer
+    // registers only, so the kernel may call it; rbx, rbp and r12 to r14 are
+    // saved and restored.
+    ASM_FUNC(memory_delta_encode)
+    "test %r8, %r8\n   jz " ASM_LABEL(memory_delta_enc_x64_zero) "\n"
+    "lea 15(%r8), %rax\n   shr $4, %rax\n   add $7, %rax\n   shr $3, %rax\n"
+    "cmp %rax, %rsi\n   jb " ASM_LABEL(memory_delta_enc_x64_zero) "\n"
+    "push %rbx\n   push %rbp\n   push %r12\n   push %r13\n   push %r14\n"
+    "add %rdi, %rsi\n   lea (%rdi,%rax), %r9\n   mov %rdi, %r10\n   xor %r11d, %r11d\n   mov $1, %ebx\n"
+    "movabs $0x7f7f7f7f7f7f7f7f, %r13\n   movabs $0x0002040810204081, %r14\n"
+    "" ASM_LABEL(memory_delta_enc_x64_block) ":\n   cmp $16, %r8\n   jb " ASM_LABEL(memory_delta_enc_x64_tail) "\n"
+    "mov (%rdx), %rax\n   xor (%rcx), %rax\n   mov 8(%rdx), %rbp\n   xor 8(%rcx), %rbp\n"
+    "mov %rax, %r12\n   or %rbp, %r12\n   jz " ASM_LABEL(memory_delta_enc_x64_next) "\n"
+    "mov %rax, %r12\n   and %r13, %r12\n   add %r13, %r12\n   or %rax, %r12\n   or %r13, %r12\n   xor %r13, %r12\n   imul %r14, %r12\n   shr $56, %r12\n"
+    "mov %rbp, %rax\n   and %r13, %rax\n   add %r13, %rax\n   or %rbp, %rax\n   or %r13, %rax\n   xor %r13, %rax\n   imul %r14, %rax\n   shr $56, %rax\n"
+    "shl $8, %rax\n   or %rax, %r12\n"
+    "" ASM_LABEL(memory_delta_enc_x64_changed) ":\n   or %rbx, %r11\n   mov %rsi, %rax\n   sub %r9, %rax\n   cmp $2, %rax\n   jb " ASM_LABEL(memory_delta_enc_x64_fail) "\n"
+    "mov %r12w, (%r9)\n   add $2, %r9\n   cmp $0xffff, %r12\n   jne " ASM_LABEL(memory_delta_enc_x64_sparse) "\n   cmp $18, %rax\n   jb " ASM_LABEL(memory_delta_enc_x64_sparse) "\n"
+    "mov (%rdx), %rax\n   xor (%rcx), %rax\n   mov %rax, (%r9)\n   mov 8(%rdx), %rax\n   xor 8(%rcx), %rax\n   mov %rax, 8(%r9)\n   add $16, %r9\n   jmp " ASM_LABEL(memory_delta_enc_x64_next) "\n"
+    "" ASM_LABEL(memory_delta_enc_x64_sparse) ":\n   bsf %r12, %rax\n   cmp %rsi, %r9\n   jae " ASM_LABEL(memory_delta_enc_x64_fail) "\n"
+    "movzbl (%rdx,%rax), %ebp\n   xor (%rcx,%rax), %bpl\n   mov %bpl, (%r9)\n   inc %r9\n"
+    "lea -1(%r12), %rax\n   and %rax, %r12\n   jnz " ASM_LABEL(memory_delta_enc_x64_sparse) "\n"
+    "" ASM_LABEL(memory_delta_enc_x64_next) ":\n   rol $1, %bl\n   jnc " ASM_LABEL(memory_delta_enc_x64_kept) "\n   mov %r11b, (%r10)\n   inc %r10\n   xor %r11d, %r11d\n"
+    "" ASM_LABEL(memory_delta_enc_x64_kept) ":\n   add $16, %rdx\n   add $16, %rcx\n   sub $16, %r8\n   ja " ASM_LABEL(memory_delta_enc_x64_block) "\n"
+    "cmp $1, %ebx\n   je " ASM_LABEL(memory_delta_enc_x64_done) "\n   mov %r11b, (%r10)\n"
+    "" ASM_LABEL(memory_delta_enc_x64_done) ":\n   mov %r9, %rax\n   sub %rdi, %rax\n   pop %r14\n   pop %r13\n   pop %r12\n   pop %rbp\n   pop %rbx\n" ASM_RET
+    "" ASM_LABEL(memory_delta_enc_x64_fail) ":\n   pop %r14\n   pop %r13\n   pop %r12\n   pop %rbp\n   pop %rbx\n"
+    "" ASM_LABEL(memory_delta_enc_x64_zero) ":\n   xor %eax, %eax\n" ASM_RET
+    // The short last block, r8 bytes: its mask a byte at a time, so nothing
+    // past the record or the base is read.
+    "" ASM_LABEL(memory_delta_enc_x64_tail) ":\n   xor %r12d, %r12d\n   xor %ebp, %ebp\n"
+    "" ASM_LABEL(memory_delta_enc_x64_tail_byte) ":\n   movzbl (%rdx,%rbp), %eax\n   xor (%rcx,%rbp), %al\n   jz " ASM_LABEL(memory_delta_enc_x64_tail_next) "\n   bts %rbp, %r12\n"
+    "" ASM_LABEL(memory_delta_enc_x64_tail_next) ":\n   inc %rbp\n   cmp %r8, %rbp\n   jb " ASM_LABEL(memory_delta_enc_x64_tail_byte) "\n"
+    "test %r12, %r12\n   jz " ASM_LABEL(memory_delta_enc_x64_next) "\n   jmp " ASM_LABEL(memory_delta_enc_x64_changed) "\n"
+    ASM_END(memory_delta_encode)
+
+    // memory_delta_decode: rdi src, rsi len, rdx base, rcx record, r8 size.
+    // Two passes over the encoding. The first only reads it and answers 0 at
+    // the first thing an encoder would not have written; the second copies
+    // base to record (unless they are one) and XORs the changed bytes in.
+    // Both walk the block mask a byte at a time, eight zero bytes skipped as
+    // one qword, and take a block of sixteen changed bytes as two qwords.
+    // bts makes the bound 1 << n without cl, which holds record.
+    // rbx, rbp and r12 to r15 are saved and restored.
+    ASM_FUNC(memory_delta_decode)
+    "test %r8, %r8\n   jz " ASM_LABEL(memory_delta_dec_x64_zero) "\n"
+    "lea 15(%r8), %r9\n   shr $4, %r9\n   lea 7(%r9), %rax\n   shr $3, %rax\n"
+    "cmp %rax, %rsi\n   jb " ASM_LABEL(memory_delta_dec_x64_zero) "\n"
+    "push %rbx\n   push %rbp\n   push %r12\n   push %r13\n   push %r14\n   push %r15\n"
+    "add %rdi, %rsi\n   lea (%rdi,%rax), %r15\n"
+    "mov %r9d, %r13d\n   and $7, %r13d\n   jz " ASM_LABEL(memory_delta_dec_x64_top) "\n"
+    "movzbl -1(%r15), %eax\n   xor %r14d, %r14d\n   bts %r13, %r14\n   cmp %r14, %rax\n   jae " ASM_LABEL(memory_delta_dec_x64_fail) "\n"
+    "" ASM_LABEL(memory_delta_dec_x64_top) ":\n   dec %r9\n   mov %r8, %r10\n   and $15, %r10\n   mov %rdi, %r11\n   mov %r15, %rbx\n"
+    "" ASM_LABEL(memory_delta_dec_x64_check_mask) ":\n   cmp %r15, %r11\n   jae " ASM_LABEL(memory_delta_dec_x64_checked) "\n"
+    "lea 8(%r11), %rax\n   cmp %r15, %rax\n   ja " ASM_LABEL(memory_delta_dec_x64_check_byte) "\n   cmpq $0, (%r11)\n   jne " ASM_LABEL(memory_delta_dec_x64_check_byte) "\n   mov %rax, %r11\n   jmp " ASM_LABEL(memory_delta_dec_x64_check_mask) "\n"
+    "" ASM_LABEL(memory_delta_dec_x64_check_byte) ":\n   movzbl (%r11), %eax\n   mov %r11, %rbp\n   sub %rdi, %rbp\n   shl $3, %rbp\n   inc %r11\n   test %eax, %eax\n   jz " ASM_LABEL(memory_delta_dec_x64_check_mask) "\n"
+    "" ASM_LABEL(memory_delta_dec_x64_check_block) ":\n   bsf %eax, %r13d\n   add %rbp, %r13\n   lea -1(%rax), %r14\n   and %r14, %rax\n"
+    "mov %rsi, %r14\n   sub %rbx, %r14\n   cmp $2, %r14\n   jb " ASM_LABEL(memory_delta_dec_x64_fail) "\n"
+    "movzwl (%rbx), %r12d\n   add $2, %rbx\n   test %r12d, %r12d\n   jz " ASM_LABEL(memory_delta_dec_x64_fail) "\n"
+    "cmp %r9, %r13\n   jne " ASM_LABEL(memory_delta_dec_x64_check_dense) "\n   test %r10, %r10\n   jz " ASM_LABEL(memory_delta_dec_x64_check_dense) "\n"
+    "xor %r14d, %r14d\n   bts %r10, %r14\n   cmp %r14, %r12\n   jae " ASM_LABEL(memory_delta_dec_x64_fail) "\n"
+    // Sixteen bytes changed: no zero among them is ((v - 0x01..) | v) ^ v,
+    // which is (v - 0x01..) & ~v, clear of 0x80.. for both qwords.
+    "" ASM_LABEL(memory_delta_dec_x64_check_dense) ":\n   cmp $0xffff, %r12d\n   jne " ASM_LABEL(memory_delta_dec_x64_check_bytes) "\n"
+    "mov %rsi, %r14\n   sub %rbx, %r14\n   cmp $16, %r14\n   jb " ASM_LABEL(memory_delta_dec_x64_check_bytes) "\n   movabs $0x0101010101010101, %r14\n"
+    "mov (%rbx), %r13\n   sub %r14, %r13\n   or (%rbx), %r13\n   xor (%rbx), %r13\n   mov 8(%rbx), %r12\n   sub %r14, %r12\n   or 8(%rbx), %r12\n   xor 8(%rbx), %r12\n"
+    "or %r12, %r13\n   shl $7, %r14\n   test %r14, %r13\n   jnz " ASM_LABEL(memory_delta_dec_x64_fail) "\n   add $16, %rbx\n"
+    "test %eax, %eax\n   jnz " ASM_LABEL(memory_delta_dec_x64_check_block) "\n   jmp " ASM_LABEL(memory_delta_dec_x64_check_mask) "\n"
+    "" ASM_LABEL(memory_delta_dec_x64_check_bytes) ":\n   cmp %rsi, %rbx\n   jae " ASM_LABEL(memory_delta_dec_x64_fail) "\n   cmpb $0, (%rbx)\n   je " ASM_LABEL(memory_delta_dec_x64_fail) "\n   inc %rbx\n"
+    "lea -1(%r12), %r14\n   and %r14, %r12\n   jnz " ASM_LABEL(memory_delta_dec_x64_check_bytes) "\n"
+    "test %eax, %eax\n   jnz " ASM_LABEL(memory_delta_dec_x64_check_block) "\n   jmp " ASM_LABEL(memory_delta_dec_x64_check_mask) "\n"
+    "" ASM_LABEL(memory_delta_dec_x64_checked) ":\n   mov %rbx, %r9\n   cmp %rdx, %rcx\n   je " ASM_LABEL(memory_delta_dec_x64_apply) "\n"
+    "xor %r13d, %r13d\n   mov %r8, %r14\n   and $-16, %r14\n   jz " ASM_LABEL(memory_delta_dec_x64_copy_rest) "\n"
+    "" ASM_LABEL(memory_delta_dec_x64_copy16) ":\n   mov (%rdx,%r13), %rax\n   mov 8(%rdx,%r13), %r12\n   mov %rax, (%rcx,%r13)\n   mov %r12, 8(%rcx,%r13)\n   add $16, %r13\n   cmp %r14, %r13\n   jb " ASM_LABEL(memory_delta_dec_x64_copy16) "\n"
+    "" ASM_LABEL(memory_delta_dec_x64_copy_rest) ":\n   cmp %r8, %r13\n   jae " ASM_LABEL(memory_delta_dec_x64_apply) "\n"
+    "" ASM_LABEL(memory_delta_dec_x64_copy1) ":\n   movzbl (%rdx,%r13), %eax\n   mov %al, (%rcx,%r13)\n   inc %r13\n   cmp %r8, %r13\n   jb " ASM_LABEL(memory_delta_dec_x64_copy1) "\n"
+    "" ASM_LABEL(memory_delta_dec_x64_apply) ":\n   mov %rdi, %r11\n   mov %r15, %rbx\n"
+    "" ASM_LABEL(memory_delta_dec_x64_apply_mask) ":\n   cmp %r15, %r11\n   jae " ASM_LABEL(memory_delta_dec_x64_done) "\n"
+    "lea 8(%r11), %rax\n   cmp %r15, %rax\n   ja " ASM_LABEL(memory_delta_dec_x64_apply_byte) "\n   cmpq $0, (%r11)\n   jne " ASM_LABEL(memory_delta_dec_x64_apply_byte) "\n   mov %rax, %r11\n   jmp " ASM_LABEL(memory_delta_dec_x64_apply_mask) "\n"
+    "" ASM_LABEL(memory_delta_dec_x64_apply_byte) ":\n   movzbl (%r11), %eax\n   mov %r11, %rbp\n   sub %rdi, %rbp\n   shl $7, %rbp\n   add %rcx, %rbp\n   inc %r11\n   test %eax, %eax\n   jz " ASM_LABEL(memory_delta_dec_x64_apply_mask) "\n"
+    "" ASM_LABEL(memory_delta_dec_x64_apply_block) ":\n   bsf %eax, %r13d\n   shl $4, %r13\n   add %rbp, %r13\n   lea -1(%rax), %r14\n   and %r14, %rax\n   movzwl (%rbx), %r12d\n   add $2, %rbx\n"
+    "cmp $0xffff, %r12d\n   jne " ASM_LABEL(memory_delta_dec_x64_apply_bytes) "\n"
+    "mov (%rbx), %r14\n   xor %r14, (%r13)\n   mov 8(%rbx), %r14\n   xor %r14, 8(%r13)\n   add $16, %rbx\n"
+    "test %eax, %eax\n   jnz " ASM_LABEL(memory_delta_dec_x64_apply_block) "\n   jmp " ASM_LABEL(memory_delta_dec_x64_apply_mask) "\n"
+    "" ASM_LABEL(memory_delta_dec_x64_apply_bytes) ":\n   bsf %r12d, %r14d\n   movzbl (%rbx), %r10d\n   inc %rbx\n   xor %r10b, (%r13,%r14)\n"
+    "lea -1(%r12), %r14\n   and %r14, %r12\n   jnz " ASM_LABEL(memory_delta_dec_x64_apply_bytes) "\n"
+    "test %eax, %eax\n   jnz " ASM_LABEL(memory_delta_dec_x64_apply_block) "\n   jmp " ASM_LABEL(memory_delta_dec_x64_apply_mask) "\n"
+    "" ASM_LABEL(memory_delta_dec_x64_done) ":\n   mov %r9, %rax\n   sub %rdi, %rax\n   pop %r15\n   pop %r14\n   pop %r13\n   pop %r12\n   pop %rbp\n   pop %rbx\n" ASM_RET
+    "" ASM_LABEL(memory_delta_dec_x64_fail) ":\n   pop %r15\n   pop %r14\n   pop %r13\n   pop %r12\n   pop %rbp\n   pop %rbx\n"
+    "" ASM_LABEL(memory_delta_dec_x64_zero) ":\n   xor %eax, %eax\n" ASM_RET
+    ASM_END(memory_delta_decode)
 
     // Adding 63 maps 'A'..'Z' to the signed interval -128..-103. Nothing
     // else lands below -102, so one signed comparison makes the conversion
@@ -25117,6 +25219,80 @@ __asm__(
     "mov x3, #0x2a2a\n   movk x3, #0x2a2a, lsl #16\n   orr x3, x3, x3, lsl #32\n   ldr x4, [x0]\n   eor x4, x4, x3\n   str x4, [x0]\n" ASM_RET
     ASM_END(memory_frob_8_8)
 
+    // The x86_64 delta codec in integer registers, x0 to x17 only, so the
+    // kernel build takes the same body: ldp loads a block of each record,
+    // the byte mask is the same multiply gather, rbit and clz walk it, and a
+    // block of sixteen changed bytes is stored with one stp.
+    ASM_FUNC(memory_delta_encode)
+    "cbz x4, " ASM_LABEL(memory_delta_enc_arm64_zero) "\n"
+    "add x5, x4, #15\n   lsr x5, x5, #4\n   add x5, x5, #7\n   lsr x5, x5, #3\n   cmp x1, x5\n   b.lo " ASM_LABEL(memory_delta_enc_arm64_zero) "\n"
+    "add x1, x0, x1\n   mov x7, x0\n   add x8, x0, x5\n   mov x9, #0\n   mov x10, #1\n   mov x11, #0x7f7f7f7f7f7f7f7f\n"
+    "movz x12, #0x4081\n   movk x12, #0x1020, lsl #16\n   movk x12, #0x0408, lsl #32\n   movk x12, #0x0002, lsl #48\n"
+    "" ASM_LABEL(memory_delta_enc_arm64_block) ":\n   cmp x4, #16\n   b.lo " ASM_LABEL(memory_delta_enc_arm64_tail) "\n"
+    "ldp x13, x14, [x2]\n   ldp x15, x16, [x3]\n   eor x13, x13, x15\n   eor x14, x14, x16\n   orr x15, x13, x14\n   cbz x15, " ASM_LABEL(memory_delta_enc_arm64_next) "\n"
+    "and x15, x13, x11\n   add x15, x15, x11\n   orr x15, x15, x13\n   and x15, x15, #0x8080808080808080\n   mul x15, x15, x12\n   lsr x15, x15, #56\n"
+    "and x16, x14, x11\n   add x16, x16, x11\n   orr x16, x16, x14\n   and x16, x16, #0x8080808080808080\n   mul x16, x16, x12\n   lsr x16, x16, #56\n   orr x15, x15, x16, lsl #8\n"
+    "" ASM_LABEL(memory_delta_enc_arm64_changed) ":\n   orr x9, x9, x10\n   sub x16, x1, x8\n   cmp x16, #2\n   b.lo " ASM_LABEL(memory_delta_enc_arm64_zero) "\n"
+    "strh w15, [x8], #2\n   add w17, w15, #1\n   tbz w17, #16, " ASM_LABEL(memory_delta_enc_arm64_sparse) "\n"
+    "cmp x16, #18\n   b.lo " ASM_LABEL(memory_delta_enc_arm64_sparse) "\n   stp x13, x14, [x8], #16\n   b " ASM_LABEL(memory_delta_enc_arm64_next) "\n"
+    "" ASM_LABEL(memory_delta_enc_arm64_sparse) ":\n   rbit w16, w15\n   clz w16, w16\n   cmp x8, x1\n   b.hs " ASM_LABEL(memory_delta_enc_arm64_zero) "\n"
+    "ldrb w17, [x2, x16]\n   ldrb w6, [x3, x16]\n   eor w17, w17, w6\n   strb w17, [x8], #1\n"
+    "sub w16, w15, #1\n   ands w15, w15, w16\n   b.ne " ASM_LABEL(memory_delta_enc_arm64_sparse) "\n"
+    "" ASM_LABEL(memory_delta_enc_arm64_next) ":\n   lsl x10, x10, #1\n   tbz x10, #8, " ASM_LABEL(memory_delta_enc_arm64_kept) "\n   strb w9, [x7], #1\n   mov x9, #0\n   mov x10, #1\n"
+    "" ASM_LABEL(memory_delta_enc_arm64_kept) ":\n   add x2, x2, #16\n   add x3, x3, #16\n   subs x4, x4, #16\n   b.hi " ASM_LABEL(memory_delta_enc_arm64_block) "\n"
+    "cmp x10, #1\n   b.eq " ASM_LABEL(memory_delta_enc_arm64_done) "\n   strb w9, [x7]\n"
+    "" ASM_LABEL(memory_delta_enc_arm64_done) ":\n   sub x0, x8, x0\n" ASM_RET
+    "" ASM_LABEL(memory_delta_enc_arm64_zero) ":\n   mov x0, #0\n" ASM_RET
+    "" ASM_LABEL(memory_delta_enc_arm64_tail) ":\n   mov x15, #0\n   mov x16, #0\n"
+    "" ASM_LABEL(memory_delta_enc_arm64_tail_byte) ":\n   ldrb w13, [x2, x16]\n   ldrb w14, [x3, x16]\n   cmp w13, w14\n   b.eq " ASM_LABEL(memory_delta_enc_arm64_tail_next) "\n"
+    "mov x17, #1\n   lsl x17, x17, x16\n   orr x15, x15, x17\n"
+    "" ASM_LABEL(memory_delta_enc_arm64_tail_next) ":\n   add x16, x16, #1\n   cmp x16, x4\n   b.lo " ASM_LABEL(memory_delta_enc_arm64_tail_byte) "\n"
+    "cbz x15, " ASM_LABEL(memory_delta_enc_arm64_next) "\n   b " ASM_LABEL(memory_delta_enc_arm64_changed) "\n"
+    ASM_END(memory_delta_encode)
+
+    // The x86_64 decoder's two passes, sixteen changed bytes as one ldp; the
+    // block mask is walked a qword at a time while eight of its bytes
+    // remain, then a byte at a time.
+    ASM_FUNC(memory_delta_decode)
+    "cbz x4, " ASM_LABEL(memory_delta_dec_arm64_zero) "\n"
+    "add x5, x4, #15\n   lsr x5, x5, #4\n   add x6, x5, #7\n   lsr x6, x6, #3\n   cmp x1, x6\n   b.lo " ASM_LABEL(memory_delta_dec_arm64_zero) "\n"
+    "add x1, x0, x1\n   add x7, x0, x6\n   ands x8, x5, #7\n   b.eq " ASM_LABEL(memory_delta_dec_arm64_top) "\n"
+    "ldurb w9, [x7, #-1]\n   lsr w9, w9, w8\n   cbnz w9, " ASM_LABEL(memory_delta_dec_arm64_zero) "\n"
+    "" ASM_LABEL(memory_delta_dec_arm64_top) ":\n   sub x16, x5, #1\n   and x15, x4, #15\n   mov x10, x0\n   mov x11, x7\n"
+    "" ASM_LABEL(memory_delta_dec_arm64_check_mask) ":\n   cmp x10, x7\n   b.hs " ASM_LABEL(memory_delta_dec_arm64_checked) "\n"
+    "sub x13, x10, x0\n   lsl x13, x13, #3\n   sub x12, x7, x10\n   cmp x12, #8\n   b.lo " ASM_LABEL(memory_delta_dec_arm64_check_one) "\n"
+    "ldr x12, [x10], #8\n   b " ASM_LABEL(memory_delta_dec_arm64_check_word) "\n"
+    "" ASM_LABEL(memory_delta_dec_arm64_check_one) ":\n   ldrb w12, [x10], #1\n"
+    "" ASM_LABEL(memory_delta_dec_arm64_check_word) ":\n   cbz x12, " ASM_LABEL(memory_delta_dec_arm64_check_mask) "\n"
+    "rbit x14, x12\n   clz x14, x14\n   add x14, x14, x13\n   sub x17, x12, #1\n   and x12, x12, x17\n"
+    "sub x9, x1, x11\n   cmp x9, #2\n   b.lo " ASM_LABEL(memory_delta_dec_arm64_zero) "\n   ldrh w9, [x11], #2\n   cbz w9, " ASM_LABEL(memory_delta_dec_arm64_zero) "\n"
+    "cmp x14, x16\n   b.ne " ASM_LABEL(memory_delta_dec_arm64_check_dense) "\n   cbz x15, " ASM_LABEL(memory_delta_dec_arm64_check_dense) "\n"
+    "lsr w17, w9, w15\n   cbnz w17, " ASM_LABEL(memory_delta_dec_arm64_zero) "\n"
+    "" ASM_LABEL(memory_delta_dec_arm64_check_dense) ":\n   add w17, w9, #1\n   tbz w17, #16, " ASM_LABEL(memory_delta_dec_arm64_check_bytes) "\n"
+    "sub x17, x1, x11\n   cmp x17, #16\n   b.lo " ASM_LABEL(memory_delta_dec_arm64_check_bytes) "\n"
+    "ldp x5, x6, [x11], #16\n   mov x8, #0x0101010101010101\n   sub x14, x5, x8\n   bic x14, x14, x5\n   sub x17, x6, x8\n   bic x17, x17, x6\n   orr x14, x14, x17\n"
+    "tst x14, #0x8080808080808080\n   b.ne " ASM_LABEL(memory_delta_dec_arm64_zero) "\n   b " ASM_LABEL(memory_delta_dec_arm64_check_word) "\n"
+    "" ASM_LABEL(memory_delta_dec_arm64_check_bytes) ":\n   cmp x11, x1\n   b.hs " ASM_LABEL(memory_delta_dec_arm64_zero) "\n   ldrb w17, [x11], #1\n   cbz w17, " ASM_LABEL(memory_delta_dec_arm64_zero) "\n"
+    "sub w17, w9, #1\n   ands w9, w9, w17\n   b.ne " ASM_LABEL(memory_delta_dec_arm64_check_bytes) "\n   b " ASM_LABEL(memory_delta_dec_arm64_check_word) "\n"
+    "" ASM_LABEL(memory_delta_dec_arm64_checked) ":\n   cmp x2, x3\n   b.eq " ASM_LABEL(memory_delta_dec_arm64_apply) "\n"
+    "mov x5, x2\n   mov x6, x3\n   add x8, x2, x4\n   and x12, x4, #-16\n   add x12, x2, x12\n"
+    "" ASM_LABEL(memory_delta_dec_arm64_copy16) ":\n   cmp x5, x12\n   b.hs " ASM_LABEL(memory_delta_dec_arm64_copy1) "\n   ldp x13, x14, [x5], #16\n   stp x13, x14, [x6], #16\n   b " ASM_LABEL(memory_delta_dec_arm64_copy16) "\n"
+    "" ASM_LABEL(memory_delta_dec_arm64_copy1) ":\n   cmp x5, x8\n   b.hs " ASM_LABEL(memory_delta_dec_arm64_apply) "\n   ldrb w13, [x5], #1\n   strb w13, [x6], #1\n   b " ASM_LABEL(memory_delta_dec_arm64_copy1) "\n"
+    "" ASM_LABEL(memory_delta_dec_arm64_apply) ":\n   mov x10, x0\n   mov x5, x7\n"
+    "" ASM_LABEL(memory_delta_dec_arm64_apply_mask) ":\n   cmp x10, x7\n   b.hs " ASM_LABEL(memory_delta_dec_arm64_done) "\n"
+    "sub x13, x10, x0\n   add x13, x3, x13, lsl #7\n   sub x12, x7, x10\n   cmp x12, #8\n   b.lo " ASM_LABEL(memory_delta_dec_arm64_apply_one) "\n"
+    "ldr x12, [x10], #8\n   b " ASM_LABEL(memory_delta_dec_arm64_apply_word) "\n"
+    "" ASM_LABEL(memory_delta_dec_arm64_apply_one) ":\n   ldrb w12, [x10], #1\n"
+    "" ASM_LABEL(memory_delta_dec_arm64_apply_word) ":\n   cbz x12, " ASM_LABEL(memory_delta_dec_arm64_apply_mask) "\n"
+    "rbit x14, x12\n   clz x14, x14\n   add x14, x13, x14, lsl #4\n   sub x17, x12, #1\n   and x12, x12, x17\n   ldrh w9, [x5], #2\n"
+    "add w17, w9, #1\n   tbz w17, #16, " ASM_LABEL(memory_delta_dec_arm64_apply_bytes) "\n"
+    "ldp x15, x16, [x5], #16\n   ldp x6, x8, [x14]\n   eor x6, x6, x15\n   eor x8, x8, x16\n   stp x6, x8, [x14]\n   b " ASM_LABEL(memory_delta_dec_arm64_apply_word) "\n"
+    "" ASM_LABEL(memory_delta_dec_arm64_apply_bytes) ":\n   rbit w16, w9\n   clz w16, w16\n   ldrb w17, [x5], #1\n   ldrb w15, [x14, x16]\n   eor w15, w15, w17\n   strb w15, [x14, x16]\n"
+    "sub w16, w9, #1\n   ands w9, w9, w16\n   b.ne " ASM_LABEL(memory_delta_dec_arm64_apply_bytes) "\n   b " ASM_LABEL(memory_delta_dec_arm64_apply_word) "\n"
+    "" ASM_LABEL(memory_delta_dec_arm64_done) ":\n   sub x0, x11, x0\n" ASM_RET
+    "" ASM_LABEL(memory_delta_dec_arm64_zero) ":\n   mov x0, #0\n" ASM_RET
+    ASM_END(memory_delta_decode)
+
     // NEON uses the same wrapped signed interval as x86: add 63 or 31,
     // compare against -102, then apply the resulting 0x20 mask.
     // The 64-byte path stays in v16-v23: v8-v15 are AAPCS64 callee-saved
@@ -34377,6 +34553,76 @@ __asm__(
     ASM_FUNC(memory_frob_8_8)
     "j memory_frob\n"
     ASM_END(memory_frob_8_8)
+
+    // The delta codec in RV64I, no Zbb: when base and record are both eight
+    // byte aligned an equal block is four ld and a branch; a changed block,
+    // or any block of unaligned records, is compared and masked a byte at a
+    // time, and masks are walked a bit at a time. Temporaries and a5 to a7
+    // only; no saved register is touched.
+    ASM_FUNC(memory_delta_encode)
+    "beqz a4, " ASM_LABEL(memory_delta_enc_rv_zero) "\n"
+    "addi a5, a4, 15\n   srli a5, a5, 4\n   addi a5, a5, 7\n   srli a5, a5, 3\n   bltu a1, a5, " ASM_LABEL(memory_delta_enc_rv_zero) "\n"
+    "add a1, a0, a1\n   add a7, a0, a5\n   mv t6, a0\n   li t5, 0\n   li t4, 1\n   or t3, a2, a3\n   andi t3, t3, 7\n"
+    "" ASM_LABEL(memory_delta_enc_rv_block) ":\n   li a5, 16\n   bltu a4, a5, " ASM_LABEL(memory_delta_enc_rv_short) "\n   bnez t3, " ASM_LABEL(memory_delta_enc_rv_bytes) "\n"
+    "ld t0, 0(a2)\n   ld t1, 0(a3)\n   xor t0, t0, t1\n   ld t1, 8(a2)\n   ld t2, 8(a3)\n   xor t1, t1, t2\n   or t0, t0, t1\n"
+    "beqz t0, " ASM_LABEL(memory_delta_enc_rv_next) "\n   j " ASM_LABEL(memory_delta_enc_rv_bytes) "\n"
+    "" ASM_LABEL(memory_delta_enc_rv_short) ":\n   mv a5, a4\n"
+    "" ASM_LABEL(memory_delta_enc_rv_bytes) ":\n   li a6, 0\n   li t0, 0\n"
+    "" ASM_LABEL(memory_delta_enc_rv_byte) ":\n   add t1, a2, t0\n   lbu t1, 0(t1)\n   add t2, a3, t0\n   lbu t2, 0(t2)\n   beq t1, t2, " ASM_LABEL(memory_delta_enc_rv_byte_next) "\n"
+    "li t1, 1\n   sll t1, t1, t0\n   or a6, a6, t1\n"
+    "" ASM_LABEL(memory_delta_enc_rv_byte_next) ":\n   addi t0, t0, 1\n   bltu t0, a5, " ASM_LABEL(memory_delta_enc_rv_byte) "\n   beqz a6, " ASM_LABEL(memory_delta_enc_rv_next) "\n"
+    "or t5, t5, t4\n   sub t0, a1, a7\n   li t1, 2\n   bltu t0, t1, " ASM_LABEL(memory_delta_enc_rv_zero) "\n"
+    "sb a6, 0(a7)\n   srli t1, a6, 8\n   sb t1, 1(a7)\n   addi a7, a7, 2\n   li t0, 0\n"
+    "" ASM_LABEL(memory_delta_enc_rv_emit) ":\n   andi t1, a6, 1\n   beqz t1, " ASM_LABEL(memory_delta_enc_rv_emit_next) "\n   bgeu a7, a1, " ASM_LABEL(memory_delta_enc_rv_zero) "\n"
+    "add t1, a2, t0\n   lbu t1, 0(t1)\n   add t2, a3, t0\n   lbu t2, 0(t2)\n   xor t1, t1, t2\n   sb t1, 0(a7)\n   addi a7, a7, 1\n"
+    "" ASM_LABEL(memory_delta_enc_rv_emit_next) ":\n   srli a6, a6, 1\n   addi t0, t0, 1\n   bnez a6, " ASM_LABEL(memory_delta_enc_rv_emit) "\n"
+    "" ASM_LABEL(memory_delta_enc_rv_next) ":\n   slli t4, t4, 1\n   li t0, 256\n   bne t4, t0, " ASM_LABEL(memory_delta_enc_rv_kept) "\n"
+    "sb t5, 0(t6)\n   addi t6, t6, 1\n   li t5, 0\n   li t4, 1\n"
+    "" ASM_LABEL(memory_delta_enc_rv_kept) ":\n   addi a2, a2, 16\n   addi a3, a3, 16\n   li t0, 16\n   bgeu t0, a4, " ASM_LABEL(memory_delta_enc_rv_end) "\n"
+    "addi a4, a4, -16\n   j " ASM_LABEL(memory_delta_enc_rv_block) "\n"
+    "" ASM_LABEL(memory_delta_enc_rv_end) ":\n   li t0, 1\n   beq t4, t0, " ASM_LABEL(memory_delta_enc_rv_done) "\n   sb t5, 0(t6)\n"
+    "" ASM_LABEL(memory_delta_enc_rv_done) ":\n   sub a0, a7, a0\n" ASM_RET
+    "" ASM_LABEL(memory_delta_enc_rv_zero) ":\n   li a0, 0\n" ASM_RET
+    ASM_END(memory_delta_encode)
+
+    // The x86_64 decoder's two passes, the block mask a byte at a time; the
+    // copy goes a doubleword at a time when base and record are both
+    // aligned to eight.
+    ASM_FUNC(memory_delta_decode)
+    "beqz a4, " ASM_LABEL(memory_delta_dec_rv_zero) "\n"
+    "addi a5, a4, 15\n   srli a5, a5, 4\n   addi a6, a5, 7\n   srli a6, a6, 3\n   bltu a1, a6, " ASM_LABEL(memory_delta_dec_rv_zero) "\n"
+    "add a1, a0, a1\n   add a7, a0, a6\n   andi t0, a5, 7\n   beqz t0, " ASM_LABEL(memory_delta_dec_rv_top) "\n"
+    "lbu t1, -1(a7)\n   srl t1, t1, t0\n   bnez t1, " ASM_LABEL(memory_delta_dec_rv_zero) "\n"
+    "" ASM_LABEL(memory_delta_dec_rv_top) ":\n   addi t6, a5, -1\n   andi t5, a4, 15\n   mv t4, a0\n   mv t3, a7\n"
+    "" ASM_LABEL(memory_delta_dec_rv_check_mask) ":\n   bgeu t4, a7, " ASM_LABEL(memory_delta_dec_rv_checked) "\n"
+    "lbu t0, 0(t4)\n   sub a6, t4, a0\n   slli a6, a6, 3\n   addi t4, t4, 1\n"
+    "" ASM_LABEL(memory_delta_dec_rv_check_bit) ":\n   beqz t0, " ASM_LABEL(memory_delta_dec_rv_check_mask) "\n   andi t1, t0, 1\n   beqz t1, " ASM_LABEL(memory_delta_dec_rv_check_skip) "\n"
+    "sub t1, a1, t3\n   li t2, 2\n   bltu t1, t2, " ASM_LABEL(memory_delta_dec_rv_zero) "\n"
+    "lbu t1, 0(t3)\n   lbu t2, 1(t3)\n   slli t2, t2, 8\n   or t1, t1, t2\n   addi t3, t3, 2\n   beqz t1, " ASM_LABEL(memory_delta_dec_rv_zero) "\n"
+    "bne a6, t6, " ASM_LABEL(memory_delta_dec_rv_check_byte) "\n   beqz t5, " ASM_LABEL(memory_delta_dec_rv_check_byte) "\n"
+    "srl t2, t1, t5\n   bnez t2, " ASM_LABEL(memory_delta_dec_rv_zero) "\n"
+    "" ASM_LABEL(memory_delta_dec_rv_check_byte) ":\n   andi t2, t1, 1\n   beqz t2, " ASM_LABEL(memory_delta_dec_rv_check_byte_next) "\n"
+    "bgeu t3, a1, " ASM_LABEL(memory_delta_dec_rv_zero) "\n   lbu t2, 0(t3)\n   beqz t2, " ASM_LABEL(memory_delta_dec_rv_zero) "\n   addi t3, t3, 1\n"
+    "" ASM_LABEL(memory_delta_dec_rv_check_byte_next) ":\n   srli t1, t1, 1\n   bnez t1, " ASM_LABEL(memory_delta_dec_rv_check_byte) "\n"
+    "" ASM_LABEL(memory_delta_dec_rv_check_skip) ":\n   srli t0, t0, 1\n   addi a6, a6, 1\n   j " ASM_LABEL(memory_delta_dec_rv_check_bit) "\n"
+    "" ASM_LABEL(memory_delta_dec_rv_checked) ":\n   mv t6, t3\n   beq a2, a3, " ASM_LABEL(memory_delta_dec_rv_apply) "\n   li t0, 0\n"
+    "or t1, a2, a3\n   andi t1, t1, 7\n   bnez t1, " ASM_LABEL(memory_delta_dec_rv_copy1) "\n   andi t2, a4, -8\n"
+    "" ASM_LABEL(memory_delta_dec_rv_copy8) ":\n   bgeu t0, t2, " ASM_LABEL(memory_delta_dec_rv_copy1) "\n   add t1, a2, t0\n   ld t1, 0(t1)\n   add t3, a3, t0\n   sd t1, 0(t3)\n"
+    "addi t0, t0, 8\n   j " ASM_LABEL(memory_delta_dec_rv_copy8) "\n"
+    "" ASM_LABEL(memory_delta_dec_rv_copy1) ":\n   bgeu t0, a4, " ASM_LABEL(memory_delta_dec_rv_apply) "\n   add t1, a2, t0\n   lbu t1, 0(t1)\n   add t3, a3, t0\n   sb t1, 0(t3)\n"
+    "addi t0, t0, 1\n   j " ASM_LABEL(memory_delta_dec_rv_copy1) "\n"
+    "" ASM_LABEL(memory_delta_dec_rv_apply) ":\n   mv t4, a0\n   mv t3, a7\n"
+    "" ASM_LABEL(memory_delta_dec_rv_apply_mask) ":\n   bgeu t4, a7, " ASM_LABEL(memory_delta_dec_rv_done) "\n"
+    "lbu t0, 0(t4)\n   sub a6, t4, a0\n   slli a6, a6, 7\n   add a6, a3, a6\n   addi t4, t4, 1\n"
+    "" ASM_LABEL(memory_delta_dec_rv_apply_bit) ":\n   beqz t0, " ASM_LABEL(memory_delta_dec_rv_apply_mask) "\n   andi t1, t0, 1\n   beqz t1, " ASM_LABEL(memory_delta_dec_rv_apply_skip) "\n"
+    "lbu t1, 0(t3)\n   lbu t2, 1(t3)\n   slli t2, t2, 8\n   or t1, t1, t2\n   addi t3, t3, 2\n   mv t5, a6\n"
+    "" ASM_LABEL(memory_delta_dec_rv_apply_byte) ":\n   andi t2, t1, 1\n   beqz t2, " ASM_LABEL(memory_delta_dec_rv_apply_byte_next) "\n"
+    "lbu t2, 0(t3)\n   addi t3, t3, 1\n   lbu a5, 0(t5)\n   xor a5, a5, t2\n   sb a5, 0(t5)\n"
+    "" ASM_LABEL(memory_delta_dec_rv_apply_byte_next) ":\n   srli t1, t1, 1\n   addi t5, t5, 1\n   bnez t1, " ASM_LABEL(memory_delta_dec_rv_apply_byte) "\n"
+    "" ASM_LABEL(memory_delta_dec_rv_apply_skip) ":\n   srli t0, t0, 1\n   addi a6, a6, 16\n   j " ASM_LABEL(memory_delta_dec_rv_apply_bit) "\n"
+    "" ASM_LABEL(memory_delta_dec_rv_done) ":\n   sub a0, t6, a0\n" ASM_RET
+    "" ASM_LABEL(memory_delta_dec_rv_zero) ":\n   li a0, 0\n" ASM_RET
+    ASM_END(memory_delta_decode)
 
     // Baseline RV64 does not promise misaligned word access. Peel once, run
     // aligned doublewords, and finish bytewise at the exact exclusive end.
@@ -56784,6 +57030,43 @@ READS_WRITES(1, 2) address_any memory_to_upper_ascii(address_any block, positive
 READS_WRITES(1, 2)
 address_any memory_translate(address_any block, positive size,
                              address_any table);
+/*
+        The delta codec: a record written as the bytes where it differs from
+        a base record of the same size, for a snapshot sent or kept against
+        an earlier one.
+
+        The record is cut into B = ceil(size / 16) blocks of sixteen bytes,
+        the last one short when size is not a multiple of sixteen. An
+        encoding is a block mask of ceil(B / 8) bytes, bit i (bit i % 8 of
+        byte i / 8) set when block i has a byte that differs, then for each
+        set block in ascending order a sixteen-bit little-endian byte mask,
+        bit j set when byte 16i + j differs, followed by base XOR record at
+        each of those bytes in ascending order. Equal records encode as the
+        block mask alone, all zero, and no encoding is longer than
+        ceil(B / 8) + 2B + size bytes, so a cap of that always suffices. A
+        pair has exactly one encoding, and decoding accepts nothing else.
+
+        memory_delta_encode(dst, cap, base, record, size) writes the encoding
+        of record against base to dst and answers its length, or 0 when size
+        is 0 or the encoding is longer than cap; it may then have written in
+        dst[0..cap), never past it.
+
+        memory_delta_decode(src, len, base, record, size) makes record the
+        base with the differences at the start of src[0..len) applied, and
+        answers how many bytes of src that encoding took. It answers 0 and
+        leaves record as it was when size is 0 or src does not start with an
+        encoding: one cut short, a block bit at or past B, a byte mask of
+        zero, a byte bit at or past size in a short last block, or a XOR
+        byte of zero. It reads nothing at or past src + len. record may be
+        base itself, changed in place; otherwise the two do not overlap, and
+        neither overlaps src.
+*/
+WRITES(1, 2) READS(3, 5) READS(4, 5)
+positive memory_delta_encode(address_any dst, positive cap, const address_any base,
+                             const address_any record, positive size);
+READS(1, 2) READS(3, 5) READS_WRITES(4, 5)
+positive memory_delta_decode(const address_any src, positive len, const address_any base,
+                             address_any record, positive size);
 /*
         State machines, as a table and the two routines that run one
         (an automaton, since the machine is this tree's word for the

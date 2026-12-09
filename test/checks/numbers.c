@@ -1422,12 +1422,459 @@ static fn control_checks(void)
               array_any(at, 4, (calls += at, table[at] == 7)) && calls == 1);
 }
 
+/*
+        The delta codec against a model written from lib.c's prose for it, a
+        byte at a time: every size from 1 to 300, and 4096 and 65537, under
+        seven kinds of change (none, one byte, one byte in 64, runs, half the
+        bytes, every byte, the bytes at block edges), decoded into another
+        record and in place, with nothing written past the answer or past the
+        record; the encoding, the base and the record each at every alignment
+        from 0 to 15, at sizes either side of a block; every cut of a valid
+        encoding refused and every cap short of it refused, the record left
+        as it was and nothing written at or past the cap; encodings built from
+        random blocks decoded and encoded back to the same bytes, and their
+        four other spellings (a block bit at or past the last block, a byte
+        mask of zero, a byte bit past the end of a short last block, a XOR
+        byte of zero) refused at every cut; random and bit-flipped input
+        answered as the model answers; and the base, the record, the encoding
+        written and the encoding read each ending at a page with no access.
+*/
+#define DELTA_BIG 65537
+#define DELTA_ROOM (DELTA_BIG + DELTA_BIG / 4 + 64)
+#define DELTA_UNTOUCHED 0xa5
+
+static p8 delta_base[DELTA_ROOM], delta_record[DELTA_ROOM], delta_encoded[DELTA_ROOM];
+static p8 delta_model[DELTA_ROOM], delta_built[DELTA_ROOM];
+static p8 delta_decoded[DELTA_ROOM], delta_model_decoded[DELTA_ROOM];
+
+struct delta_block
+{
+        positive index, bits;
+        p8 bytes[16];
+};
+
+static struct delta_block delta_blocks[DELTA_BIG / 16 + 1];
+
+static positive delta_bound(positive size)
+{
+        positive blocks = (size + 15) / 16;
+
+        return (blocks + 7) / 8 + 2 * blocks + size;
+}
+
+static positive delta_model_encode(p8 address_to out, positive cap, const p8 address_to base,
+                                   const p8 address_to record, positive size)
+{
+        positive blocks = (size + 15) / 16, mask = (blocks + 7) / 8, at = mask;
+
+        if (!size || cap < mask)
+                return 0;
+        for (positive byte = 0; byte < mask; byte++)
+                out[byte] = 0;
+        for (positive block = 0; block < blocks; block++)
+        {
+                positive count = size - 16 * block < 16 ? size - 16 * block : 16, bits = 0;
+
+                for (positive byte = 0; byte < count; byte++)
+                        bits |= (positive)(base[16 * block + byte] != record[16 * block + byte]) << byte;
+                if (!bits)
+                        continue;
+                out[block / 8] |= (p8)(1 << (block % 8));
+                if (cap - at < 2)
+                        return 0;
+                out[at++] = (p8)bits;
+                out[at++] = (p8)(bits >> 8);
+                for (positive byte = 0; byte < count; byte++)
+                        if (bits >> byte & 1)
+                        {
+                                if (at == cap)
+                                        return 0;
+                                out[at++] = base[16 * block + byte] ^ record[16 * block + byte];
+                        }
+        }
+        return at;
+}
+
+static positive delta_model_decode(const p8 address_to in, positive length, const p8 address_to base,
+                                   p8 address_to record, positive size)
+{
+        positive blocks = (size + 15) / 16, mask = (blocks + 7) / 8, at = mask;
+
+        if (!size || length < mask || (blocks % 8 && in[mask - 1] >> (blocks % 8)))
+                return 0;
+        for (positive block = 0; block < blocks; block++)
+        {
+                if (!(in[block / 8] >> (block % 8) & 1))
+                        continue;
+                if (length - at < 2)
+                        return 0;
+                positive bits = in[at] | (positive)in[at + 1] << 8;
+                at += 2;
+                if (!bits || (block == blocks - 1 && size % 16 && bits >> (size % 16)))
+                        return 0;
+                for (positive byte = 0; byte < 16; byte++)
+                        if (bits >> byte & 1)
+                        {
+                                if (at == length || !in[at])
+                                        return 0;
+                                at++;
+                        }
+        }
+        if (record != base)
+                for (positive byte = 0; byte < size; byte++)
+                        record[byte] = base[byte];
+        for (positive block = 0, from = mask; block < blocks; block++)
+        {
+                if (!(in[block / 8] >> (block % 8) & 1))
+                        continue;
+                positive bits = in[from] | (positive)in[from + 1] << 8;
+                from += 2;
+                for (positive byte = 0; byte < 16; byte++)
+                        if (bits >> byte & 1)
+                                record[16 * block + byte] ^= in[from++];
+        }
+        return at;
+}
+
+static p8 delta_nonzero(void)
+{
+        return (p8)(vli_random() % 255 + 1);
+}
+
+static p8 delta_untouched(const p8 address_to bytes, positive count)
+{
+        p8 untouched = true;
+
+        for (positive at = 0; at < count; at++)
+                untouched &= bytes[at] == DELTA_UNTOUCHED;
+        return untouched;
+}
+
+//      A base of random bytes and a record that differs from it by one of
+//      the seven kinds.
+static fn delta_pair(p8 address_to base, p8 address_to record, positive size, positive kind)
+{
+        for (positive at = 0; at < size; at++)
+                record[at] = base[at] = (p8)vli_random();
+        if (kind == 1)
+                record[vli_random() % size] ^= delta_nonzero();
+        if (kind == 3)
+                for (positive at = vli_random() % 64; at < size; at += vli_random() % 64)
+                        for (positive run = vli_random() % 24; run && at < size; run--, at++)
+                                record[at] ^= delta_nonzero();
+        for (positive at = 0; at < size; at++)
+        {
+                positive edge = at % 16;
+                p8 change = kind == 2   ? vli_random() % 64 == 0
+                            : kind == 4 ? (p8)(vli_random() & 1)
+                            : kind == 5 ? true
+                            : kind == 6 ? edge == 0 || edge == 7 || edge == 8 || edge == 15 || at + 1 == size
+                                        : false;
+                if (change)
+                        record[at] ^= delta_nonzero();
+        }
+}
+
+//      One pair through the encoder and both decodes, each buffer where it
+//      is given: the model's bytes and lengths, and nothing written past the
+//      answer or past the record.
+static p8 delta_pair_agrees(p8 address_to out, const p8 address_to base, const p8 address_to record,
+                            p8 address_to back, positive size)
+{
+        positive bound = delta_bound(size);
+        positive want = delta_model_encode(delta_model, bound, base, record, size);
+
+        memory_fill(out, DELTA_UNTOUCHED, bound + 64);
+        positive length = memory_delta_encode(out, bound, base, record, size);
+        p8 agree = length == want && !memory_compare(out, delta_model, want) &&
+                   delta_untouched(out + length, bound + 64 - length);
+        memory_fill(back, DELTA_UNTOUCHED, size + 64);
+        agree &= memory_delta_decode(out, length + 64, base, back, size) == length &&
+                 !memory_compare(back, record, size) && delta_untouched(back + size, 64);
+        memory_copy(back, base, size);
+        agree &= memory_delta_decode(out, length, back, back, size) == length &&
+                 !memory_compare(back, record, size);
+        return agree;
+}
+
+//      Every cut of the encoding of a pair is refused, the record left as it
+//      was whether apart or in place; every cap short of it is refused, with
+//      nothing written at or past the cap; the cap of exactly its length
+//      takes it.
+static p8 delta_short_refused(const p8 address_to base, const p8 address_to record, positive size)
+{
+        positive need = delta_model_encode(delta_model, delta_bound(size), base, record, size);
+        p8 refused = true;
+
+        for (positive cut = 0; cut < need; cut++)
+        {
+                memory_fill(delta_decoded, DELTA_UNTOUCHED, size);
+                refused &= memory_delta_decode(delta_model, cut, base, delta_decoded, size) == 0 &&
+                           delta_untouched(delta_decoded, size);
+                memory_copy(delta_decoded, base, size);
+                refused &= memory_delta_decode(delta_model, cut, delta_decoded, delta_decoded, size) == 0 &&
+                           !memory_compare(delta_decoded, base, size);
+                memory_fill(delta_encoded, DELTA_UNTOUCHED, need + 64);
+                refused &= memory_delta_encode(delta_encoded, cut, base, record, size) == 0 &&
+                           delta_untouched(delta_encoded + cut, need + 64 - cut);
+        }
+        return refused && memory_delta_encode(delta_encoded, need, base, record, size) == need;
+}
+
+//      The encoding of blocks (ascending) into delta_built, extra or'd into
+//      the block mask's last byte.
+static positive delta_build(positive size, positive count, positive extra)
+{
+        positive blocks = (size + 15) / 16, mask = (blocks + 7) / 8, at = mask;
+
+        for (positive byte = 0; byte < mask; byte++)
+                delta_built[byte] = 0;
+        delta_built[mask - 1] |= (p8)extra;
+        for (positive k = 0; k < count; k++)
+        {
+                delta_built[delta_blocks[k].index / 8] |= (p8)(1 << (delta_blocks[k].index % 8));
+                delta_built[at++] = (p8)delta_blocks[k].bits;
+                delta_built[at++] = (p8)(delta_blocks[k].bits >> 8);
+                for (positive byte = 0, taken = 0; byte < 16; byte++)
+                        if (delta_blocks[k].bits >> byte & 1)
+                                delta_built[at++] = delta_blocks[k].bytes[taken++];
+        }
+        return at;
+}
+
+//      delta_built[0..length) refused at its length and every shorter one
+//      (past 128 bytes: the first and last 64 cuts and 64 between), by
+//      lib.c and the model, the record left as it was.
+static p8 delta_built_refused(positive length, positive size)
+{
+        p8 refused = true;
+
+        for (positive step = 0, cut = 0; cut <= length; step++)
+        {
+                memory_fill(delta_decoded, DELTA_UNTOUCHED, size);
+                refused &= memory_delta_decode(delta_built, cut, delta_base, delta_decoded, size) == 0 &&
+                           delta_untouched(delta_decoded, size) &&
+                           delta_model_decode(delta_built, cut, delta_base, delta_model_decoded, size) == 0;
+                if (length <= 128 || step < 64 || cut + 64 >= length)
+                        cut++;
+                else if (step < 128)
+                        cut += 1 + vli_random() % ((length - 64 - cut) / (128 - step) + 1);
+                else
+                        cut = length - 64;
+        }
+        return refused;
+}
+
+//      Random blocks over a random base: the encoding built from them is
+//      taken and is what the record it makes encodes to; each other
+//      spelling of them is refused.
+static p8 delta_canonical(positive size)
+{
+        positive blocks = (size + 15) / 16, count = 0, every = vli_random() % 4 + 1;
+
+        for (positive at = 0; at < size; at++)
+                delta_base[at] = (p8)vli_random();
+        for (positive block = 0; block < blocks; block++)
+        {
+                if (vli_random() % every)
+                        continue;
+                positive bytes = size - 16 * block < 16 ? size - 16 * block : 16;
+                positive bits = vli_random() % 4 ? vli_random() & ((1u << bytes) - 1) : (1u << bytes) - 1;
+                delta_blocks[count].index = block;
+                delta_blocks[count].bits = bits ? bits : (positive)1 << (vli_random() % bytes);
+                for (positive byte = 0; byte < 16; byte++)
+                        delta_blocks[count].bytes[byte] = delta_nonzero();
+                count++;
+        }
+        positive length = delta_build(size, count, 0);
+        p8 good = memory_delta_decode(delta_built, length, delta_base, delta_decoded, size) == length &&
+                  delta_model_decode(delta_built, length, delta_base, delta_model_decoded, size) == length &&
+                  !memory_compare(delta_decoded, delta_model_decoded, size) &&
+                  memory_delta_encode(delta_encoded, delta_bound(size), delta_base, delta_decoded, size) == length &&
+                  !memory_compare(delta_encoded, delta_built, length);
+        if (size <= 300)
+        {
+                positive need = length;
+                p8 cuts = true;
+
+                for (positive cut = 0; cut < need; cut++)
+                {
+                        memory_fill(delta_decoded, DELTA_UNTOUCHED, size);
+                        cuts &= memory_delta_decode(delta_built, cut, delta_base, delta_decoded, size) == 0 &&
+                                delta_untouched(delta_decoded, size);
+                }
+                good &= cuts;
+        }
+        for (positive bit = blocks % 8; blocks % 8 && bit < 8; bit++)
+                good &= delta_built_refused(delta_build(size, count, (positive)1 << bit), size);
+        if (!count)
+                return good;
+        positive pick = vli_random() % count, ones = 0;
+        struct delta_block keep = delta_blocks[pick];
+        for (positive bits = keep.bits; bits; bits &= bits - 1)
+                ones++;
+        delta_blocks[pick].bytes[vli_random() % ones] = 0;
+        good &= delta_built_refused(delta_build(size, count, 0), size);
+        delta_blocks[pick] = keep;
+        delta_blocks[pick].bits = 0;
+        good &= delta_built_refused(delta_build(size, count, 0), size);
+        delta_blocks[pick] = keep;
+        if (size % 16 && delta_blocks[count - 1].index == blocks - 1)
+        {
+                struct delta_block last = delta_blocks[count - 1];
+
+                for (positive bit = size % 16; bit < 16; bit++)
+                {
+                        delta_blocks[count - 1].bits = last.bits | (positive)1 << bit;
+                        good &= delta_built_refused(delta_build(size, count, 0), size);
+                }
+                delta_blocks[count - 1] = last;
+        }
+        return good;
+}
+
+static fn delta_checks(void)
+{
+        memory_fill(delta_encoded, DELTA_UNTOUCHED, 16);
+        check("delta size 0: no encoding, nothing touched",
+              memory_delta_encode(address_bad, 0, address_bad, address_bad, 0) == 0 &&
+              memory_delta_decode(address_bad, 0, address_bad, address_bad, 0) == 0 &&
+              memory_delta_encode(delta_encoded, 16, delta_base, delta_record, 0) == 0 &&
+              memory_delta_decode(delta_encoded, 16, delta_base, delta_decoded, 0) == 0 &&
+              delta_untouched(delta_encoded, 16));
+
+        p8 agree = true;
+        for (positive size = 1; size <= 300; size++)
+                for (positive kind = 0; kind < 7; kind++)
+                {
+                        delta_pair(delta_base, delta_record, size, kind);
+                        agree &= delta_pair_agrees(delta_encoded, delta_base, delta_record, delta_decoded, size);
+                }
+        check("delta round trips, every size 1 to 300 and seven kinds of change, apart and in place", agree);
+        agree = true;
+        for (positive kind = 0; kind < 7; kind++)
+                for (positive size = 4096; size <= DELTA_BIG; size += DELTA_BIG - 4096)
+                {
+                        delta_pair(delta_base, delta_record, size, kind);
+                        agree &= delta_pair_agrees(delta_encoded, delta_base, delta_record, delta_decoded, size);
+                }
+        check("delta round trips at 4096 and 65537 bytes", agree);
+
+        static const positive sizes[] = {1, 15, 16, 17, 33, 100, 300};
+        agree = true;
+        for (positive which = 0; which < array_count(sizes); which++)
+                for (positive out = 0; out < 16; out++)
+                        for (positive base = 0; base < 16; base++)
+                                for (positive record = 0; record < 16; record++)
+                                {
+                                        positive size = sizes[which];
+                                        p8 address_to b = delta_base + 16 - ((positive)delta_base & 15) + base;
+                                        p8 address_to r = delta_record + 16 - ((positive)delta_record & 15) + record;
+                                        delta_pair(b, r, size, (out + base + record) % 7);
+                                        agree &= delta_pair_agrees(delta_encoded + 16 -
+                                                                   ((positive)delta_encoded & 15) + out, b, r,
+                                                                   delta_decoded + 16 -
+                                                                   ((positive)delta_decoded & 15) + record, size);
+                                }
+        check("delta every alignment 0 to 15 of the encoding, the base and the record", agree);
+
+        p8 refused = true;
+        for (positive size = 1; size <= 300; size++)
+        {
+                delta_pair(delta_base, delta_record, size, size % 7);
+                refused &= delta_short_refused(delta_base, delta_record, size);
+        }
+        check("delta every cut and every cap short of an encoding refused, nothing touched", refused);
+
+        p8 canonical = true;
+        for (positive size = 1; size <= 300; size++)
+                canonical &= delta_canonical(size);
+        canonical &= delta_canonical(4096);
+        canonical &= delta_canonical(DELTA_BIG);
+        check("delta one encoding a pair: built ones taken and given back, the four other spellings refused",
+              canonical);
+
+        p8 fuzz = true;
+        for (positive size = 1; size <= 200; size++)
+                for (positive turn = 0; turn < 100; turn++)
+                {
+                        positive length;
+
+                        if (turn & 1)
+                        {
+                                delta_pair(delta_base, delta_record, size, vli_random() % 7);
+                                length = delta_model_encode(delta_built, 4096, delta_base, delta_record, size);
+                                delta_built[vli_random() % length] ^= (p8)(1 << (vli_random() % 8));
+                                if (vli_random() % 4 == 0)
+                                        length = vli_random() % length;
+                        }
+                        else
+                        {
+                                for (positive at = 0; at < size; at++)
+                                        delta_base[at] = (p8)vli_random();
+                                length = vli_random() % 64;
+                                for (positive at = 0; at < length; at++)
+                                        delta_built[at] = vli_random() % 3 ? 0 : (p8)vli_random();
+                        }
+                        memory_fill(delta_decoded, DELTA_UNTOUCHED, size);
+                        memory_fill(delta_model_decoded, DELTA_UNTOUCHED, size);
+                        fuzz &= memory_delta_decode(delta_built, length, delta_base, delta_decoded, size) ==
+                                    delta_model_decode(delta_built, length, delta_base, delta_model_decoded, size) &&
+                                !memory_compare(delta_decoded, delta_model_decoded, size);
+                }
+        check("delta random and bit-flipped input answered as the model answers", fuzz);
+
+        const positive quantum = 65536;
+        p8 address_to guarded[3] = {memory(quantum * 2), memory(quantum * 2), memory(quantum * 2)};
+        p8 mapped = true;
+        for (positive at = 0; at < 3; at++)
+                mapped &= guarded[at] && (positive)guarded[at] < positive_max - 4095;
+        check("delta guard mappings", mapped);
+        if (mapped)
+        {
+                for (positive at = 0; at < 3; at++)
+                        check("delta guard", system_call_3(syscall(mprotect),
+                              (positive)(guarded[at] + quantum), quantum, 0) == 0);
+                p8 edge = true;
+                for (positive size = 1; size <= 80; size++)
+                        for (positive kind = 0; kind < 7; kind++)
+                        {
+                                p8 address_to base = guarded[0] + quantum - size;
+                                p8 address_to record = guarded[1] + quantum - size;
+                                p8 address_to edge_end = guarded[2] + quantum;
+                                delta_pair(base, record, size, kind);
+                                positive need = delta_model_encode(delta_model, delta_bound(size), base, record, size);
+                                edge &= memory_delta_encode(delta_encoded, delta_bound(size), base, record, size) ==
+                                            need &&
+                                        !memory_compare(delta_encoded, delta_model, need);
+                                memory_copy(delta_record, record, size);
+                                memory_copy(record, base, size);
+                                edge &= memory_delta_decode(delta_model, need, base, record, size) == need &&
+                                        !memory_compare(record, delta_record, size);
+                                for (positive cap = 0; cap <= need; cap++)
+                                        edge &= memory_delta_encode(edge_end - cap, cap, base, delta_record, size) ==
+                                                (cap == need ? need : 0);
+                                for (positive cut = 0; cut <= need; cut++)
+                                {
+                                        memory_copy(edge_end - cut, delta_model, cut);
+                                        edge &= memory_delta_decode(edge_end - cut, cut, base, delta_decoded, size) ==
+                                                (cut == need ? need : 0);
+                                }
+                        }
+                check("delta ends at a guard page: base and record read to their edge, the encoding written "
+                      "and read to it", edge);
+                for (positive at = 0; at < 3; at++)
+                        memory_free(guarded[at], quantum * 2);
+        }
+}
+
 b32 main(void)
 {
         p8 source[700], output[1100], decoded[700];
         vli_checks();
         span_checks();
         control_checks();
+        delta_checks();
         for (positive at = 0; at < sizeof(high_alphabet); at++)
                 high_alphabet[at] = (char)(192 + at);
 #if X64

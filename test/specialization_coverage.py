@@ -321,6 +321,10 @@ cover('specialized', 'size', 'memory_count',
 cover('folds_already', 'size', 'memory_differs',
       'reached only as bcmp, which clang calls for a memcmp compared with zero after it has expanded the literal '
       'sizes it will expand; a size that arrives is one clang left as a call or one known only at run time')
+cover('folds_already', 'size', 'memory_delta_encode memory_delta_decode',
+      'nothing in this tree calls them; a caller hands them a record of its own type, so the size is often a literal, '
+      'and a known size removes the block count and the mask length a call works out once, not the per-block work over '
+      'the record')
 cover('folds_already', 'size', 'memory_delete_bytes',
       'tr hands it the length of the read it just made; no reachable call site '
       'passes a literal size, and the table is built from the command line')

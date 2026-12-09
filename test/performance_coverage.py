@@ -926,6 +926,14 @@ cover('unmeasured', None, 'file_initialize strncpy',
       'assembly entries retained by the source inventory; no focused timing claim')
 
 
+# The delta pair is checked in numbers.c's part of CHECK_codec, which is not the section's first block, so the row
+# names the function that runs it.
+cover('correctness_only', 'test/checks.c', 'memory_delta_encode memory_delta_decode',
+      'delta_checks, which CHECK_codec runs on all three machines: round trips at every size to 300 in seven kinds of '
+      'pair, 4096 and 65537 bytes, every alignment of the three spans at sizes about a block, every capacity and every '
+      'cut of every encoding to 300 bytes refused, the encoding byte for byte against a model in C, random pairs, and '
+      'base, record and encoding each ending at an unmapped page; no timing claim',
+      anchors={'memory_delta_encode': 'delta_checks', 'memory_delta_decode': 'delta_checks'})
 cover('correctness_only', 'test/checks.c#CHECK_codec',
       'memory_digits_checked_16_40 memory_digits_whole_16_40',
       'agreement with the generic over every span of the test text, both limits; '
