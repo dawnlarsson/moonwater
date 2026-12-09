@@ -50040,8 +50040,8 @@ __asm__(
     "9:  " ASM_RET
     "40: movz w13, #0x3800, lsl #16\n   movz w14, #0x7000, lsl #16\n   mov w15, #0x7c00\n"
     "41: ldrh w9, [x1], #2\n   and w10, w9, #0x8000\n   lsl w10, w10, #16\n   and w9, w9, #0x7fff\n   cbz w9, 46f\n"
-    "cmp w9, w15\n   b.hs 44f\n   cmp w9, #0x400\n   b.lo 43f\n   lsl w9, w9, #13\n   add w9, w9, w13\n   b 46f\n"
-    "44: lsl w9, w9, #13\n   add w9, w9, w14\n   tst w9, #0x7fe000\n   b.eq 46f\n   orr w9, w9, #0x400000\n   b 46f\n"
+    "cmp w9, w15\n   b.hs 44f\n   cmp w9, #0x400\n   b.lo 43f\n   add w9, w13, w9, lsl #13\n   b 46f\n"
+    "44: add w9, w14, w9, lsl #13\n   tst w9, #0x7fe000\n   b.eq 46f\n   orr w9, w9, #0x400000\n   b 46f\n"
     "43: clz w11, w9\n   sub w12, w11, #8\n   lsl w9, w9, w12\n   and w9, w9, #0x7fffff\n   mov w12, #134\n   sub w12, w12, w11\n   orr w9, w9, w12, lsl #23\n"
     "46: orr w9, w9, w10\n   str w9, [x0], #4\n   subs x2, x2, #1\n   b.ne 41b\n" ASM_RET
     ASM_END(f16_to_f32)
