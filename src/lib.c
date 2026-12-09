@@ -2680,6 +2680,13 @@ typedef union matrix4
     "_" #name ":\n"                             \
     #name ":\n"
 
+#define ASM_DATA_OBJECT_BEGIN(name, alignment)   \
+    ".pushsection __DATA,__data\n"                                             \
+    ".balign " #alignment "\n"                  \
+    ".globl _" #name "\n"                       \
+    "_" #name ":\n"                             \
+    #name ":\n"
+
 #define ASM_HIDDEN_BSS_OBJECT_BEGIN(name, alignment) \
     ".pushsection __DATA,__bss\n"                                              \
     ".balign " #alignment "\n"                       \
@@ -2701,6 +2708,13 @@ typedef union matrix4
 
 #define ASM_BSS_OBJECT_BEGIN(name, alignment)                       \
     ".pushsection .bss." #name ", \"aw\", %nobits\n"          \
+    ".balign " #alignment "\n"                                    \
+    ".globl " #name "\n"                                         \
+    ".type " #name ", %object\n"                                  \
+    #name ":\n"
+
+#define ASM_DATA_OBJECT_BEGIN(name, alignment)                      \
+    ".pushsection .data." #name ", \"aw\", %progbits\n"       \
     ".balign " #alignment "\n"                                    \
     ".globl " #name "\n"                                         \
     ".type " #name ", %object\n"                                  \
@@ -24852,12 +24866,19 @@ __asm__(
     //       3, HWCAP_PMULL bit 4. A Spark loader hands _start the same two
     //       answers in x20 instead and this is not called.
     //
+    //       A program built with STANDARD_NO_ENTRY has its own entry, and when
+    //       that leaves program_stack_base at 0 there is no auxiliary vector to
+    //       walk: the AES field of ID_AA64ISAR0_EL1 answers instead (1 is AES,
+    //       2 is AES and PMULL), read through the trap Linux has answered for
+    //       EL0 since 4.11, as cpu_hash_detect reads the same register.
+    //
     //       Darwin hands over no auxiliary vector and traps an EL0 read of the
     //       ID registers, so both stayed at zero there and every Mac sealed
     //       with the bitsliced floor: 4.76 us a 1200-byte datagram on an M2
     //       Pro, where the instructions take a tenth of it. Every arm64 Mac is
     //       an Apple M1 or later, and has both (sysctl hw.optional.arm.FEAT_AES
-    //       and FEAT_PMULL say 1 on each), so on macOS the answer is that fact.
+    //       and FEAT_PMULL say 1 on each), so on macOS the answer is that fact,
+    //       and the two bytes are 1 in the image before this runs.
     //
     ASM_FUNC(moonwater_cpu_detect)
 #if defined(MACOS)
@@ -24865,11 +24886,17 @@ __asm__(
     "strb w12, [x13, " ASM_LO12(cpu_has_aes) "]\n"
 #endif
 #if !defined(KERNEL_MODE) && !defined(MACOS)
-    "adrp x9, " ASM_PAGE(program_stack_base) "\n   ldr x9, [x9, " ASM_LO12(program_stack_base) "]\n   cbz x9, " ASM_LABEL(cpu_detect_arm64_done) "\n   ldr x10, [x9], #8\n   add x9, x9, x10, lsl #3\n   add x9, x9, #8\n"
+    "adrp x9, " ASM_PAGE(program_stack_base) "\n   ldr x9, [x9, " ASM_LO12(program_stack_base) "]\n   cbz x9, " ASM_LABEL(cpu_detect_arm64_register) "\n   ldr x10, [x9], #8\n   add x9, x9, x10, lsl #3\n   add x9, x9, #8\n"
     "" ASM_LABEL(cpu_detect_arm64_environment) ":  ldr x10, [x9], #8\n   cbnz x10, " ASM_LABEL(cpu_detect_arm64_environment) "\n"
     "" ASM_LABEL(cpu_detect_arm64_auxv) ":  ldp x10, x11, [x9], #16\n   cbz x10, " ASM_LABEL(cpu_detect_arm64_done) "\n   cmp x10, #16\n   b.ne " ASM_LABEL(cpu_detect_arm64_auxv) "\n"
     "ubfx x12, x11, #4, #1\n   adrp x13, " ASM_PAGE(cpu_has_pclmul) "\n   strb w12, [x13, " ASM_LO12(cpu_has_pclmul) "]\n   ubfx x12, x11, #3, #1\n   adrp x13, " ASM_PAGE(cpu_has_aes) "\n"
+    "strb w12, [x13, " ASM_LO12(cpu_has_aes) "]\n" ASM_RET
+    "" ASM_LABEL(cpu_detect_arm64_register) ":\n"
+#if !defined(IOS)
+    "mrs x11, id_aa64isar0_el1\n   ubfx x11, x11, #4, #4\n   cmp x11, #2\n   cset w12, hs\n   adrp x13, " ASM_PAGE(cpu_has_pclmul) "\n"
+    "strb w12, [x13, " ASM_LO12(cpu_has_pclmul) "]\n   cmp x11, #1\n   cset w12, hs\n   adrp x13, " ASM_PAGE(cpu_has_aes) "\n"
     "strb w12, [x13, " ASM_LO12(cpu_has_aes) "]\n"
+#endif
     "" ASM_LABEL(cpu_detect_arm64_done) ":\n"
 #endif
     ASM_RET
@@ -61179,9 +61206,13 @@ __asm__(
         What this processor turned out to have.
 
         Written once at startup by moonwater_cpu_detect and read by the routines that
-        have two bodies. A byte rather than a bit field: the routines test it
-        with one compare against memory and the branch predicts perfectly
-        after the first call, so there is nothing to win by packing it.
+        have two bodies. Under STANDARD_NO_ENTRY the program's own entry makes
+        that call; until something does, every byte is 0 and every routine
+        takes the body every machine runs, except cpu_has_pclmul and
+        cpu_has_aes on macOS arm64, which are 1 in the image. A byte rather
+        than a bit field: the routines test it with one compare against memory
+        and the branch predicts perfectly after the first call, so there is
+        nothing to win by packing it.
 
         cpu_has_pclmul and cpu_has_aes name the instruction, not the vendor:
         PCLMULQDQ and AES-NI on x86_64, PMULL and the AES extension on arm64,
@@ -61252,12 +61283,24 @@ extern p8 cpu_has_zbb;
 extern p8 cpu_has_vector;
 
 __asm__(
+#if defined(MACOS) && ARM64
+    //      Every arm64 Mac has PMULL and AES (moonwater_cpu_detect says why
+    //      it answers 1 there without asking), so the two bytes are 1 before
+    //      any code runs: a program whose entry is not this file's has them.
+    ASM_DATA_OBJECT_BEGIN(cpu_has_pclmul, 1)
+    ".byte 1\n"
+    ASM_OBJECT_END(cpu_has_pclmul)
+    ASM_DATA_OBJECT_BEGIN(cpu_has_aes, 1)
+    ".byte 1\n"
+    ASM_OBJECT_END(cpu_has_aes)
+#else
     ASM_BSS_OBJECT_BEGIN(cpu_has_pclmul, 1)
     ".zero 1\n"
     ASM_OBJECT_END(cpu_has_pclmul)
     ASM_BSS_OBJECT_BEGIN(cpu_has_aes, 1)
     ".zero 1\n"
     ASM_OBJECT_END(cpu_has_aes)
+#endif
     ASM_BSS_OBJECT_BEGIN(cpu_has_vpclmul, 1)
     ".zero 1\n"
     ASM_OBJECT_END(cpu_has_vpclmul)
