@@ -13697,7 +13697,7 @@ __asm__(
 #if X64
     "mov (%rsi), %rax\n mov %rax, -16(%rsp)\n"
 #elif ARM64
-    "sub sp, sp, #16\n ldr x9, [x1]\n str x9, [sp]\n add sp, sp, #16\n"
+    "sub sp, sp, #16\n ldr x9, [x1]\n str x9, [sp], #16\n"
 #elif RISCV64
     "addi sp, sp, -16\n ld t0, 0(a1)\n sd t0, 0(sp)\n addi sp, sp, 16\n"
 #endif

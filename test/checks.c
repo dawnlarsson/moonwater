@@ -2533,7 +2533,7 @@ __asm__(
     "   cbnz w0, 2f\n"
     "   mov w0, #9\n"
     "   bl text_case_jump_level_one   // three frames, then back to here\n"
-    "2: mov x0, xzr\n"
+    "2: mov x0, #0\n"
     "   mov x1, #0x1901\n   eor x1, x19, x1\n   orr x0, x0, x1\n"
     "   mov x1, #0x2002\n   eor x1, x20, x1\n   orr x0, x0, x1\n"
     "   mov x1, #0x2103\n   eor x1, x21, x1\n   orr x0, x0, x1\n"

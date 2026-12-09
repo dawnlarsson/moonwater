@@ -597,7 +597,7 @@ __asm__(
     "lea spark_entry_words(%rip), %rcx\n   mov (%rcx,%rax,8), %r13\n"
     "lea spark_entry_magics(%rip), %rcx\n   mov (%rcx,%rax,8), %r12\n"
     "lea spark_entry_facts_in(%rip), %rcx\n   mov (%rcx,%rax,8), %r15\n"
-    "mov $123456789, %r14\n   jmp _start\n"
+    "mov $123456789, %r14d\n   jmp _start\n"
     "1: xor %r12d, %r12d\n   jmp _start\n"
     ASM_END(spark_entry_probe)
     ASM_RODATA_OBJECT_BEGIN(spark_entry_words, 8)
