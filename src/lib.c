@@ -46524,7 +46524,16 @@ __asm__(
     /* Eight quanta become 32 independent alphabet indices. Four 16-byte
        shuffles cover ANY 64-byte alphabet, including base64url, without
        retaining an ASCII-only duplicate engine. Both input loads are exact
-       within the 24-byte span, including the final vector group. */
+       within the 24-byte span, including the final vector group. The upper
+       half is a vbroadcasti128 blended over the lower, not a vinserti128
+       from memory: both read the same sixteen bytes, but qemu-x86_64 before
+       10.1 (9.0.2 here; 10.0.4 and 7.2.20 took the fix) reads 32 for
+       vinserti128's memory operand, as the Intel manual's operand table
+       lists it, and faulted on the last turn of a source ending at a page
+       with no access. The broadcast is a load alone and vpblendd runs on
+       any vector port, so the pair adds an instruction to decode and
+       nothing on port 5, where the shuffles queue. The base32 turn below
+       and memory_encode_power2_lines load the same way. */
     "" ASM_LABEL(codec_encode_x64_6_start) ":\n"
     ASM_NARROW("cpu_has_avx2", "" ASM_LABEL(codec_encode_x64_6) "")
 #ifndef KERNEL_MODE
@@ -46533,7 +46542,7 @@ __asm__(
     "vpbroadcastd " ASM_LABEL(codec_encode_x64_mul_b) "(%rip), %ymm11\n   vpbroadcastb " ASM_LABEL(codec_encode_x64_limits) "(%rip), %ymm12\n   vpbroadcastb " ASM_LABEL(codec_encode_x64_limits) "+1(%rip), %ymm13\n"
     "vpbroadcastb " ASM_LABEL(codec_encode_x64_limits) "+2(%rip), %ymm14\n   vmovdqu " ASM_LABEL(codec_encode_x64_shuffle) "(%rip), %ymm15\n"
     ".balign 16\n" ASM_LABEL(codec_encode_x64_24) ":\n"
-    "vmovdqu (%rsi), %xmm0\n   vinserti128 $1, 8(%rsi), %ymm0, %ymm0\n   vpshufb %ymm15, %ymm0, %ymm0\n   vpand %ymm8, %ymm0, %ymm1\n   vpmulhuw %ymm10, %ymm1, %ymm1\n"
+    "vmovdqu (%rsi), %xmm0\n   vbroadcasti128 8(%rsi), %ymm1\n   vpblendd $0xf0, %ymm1, %ymm0, %ymm0\n   vpshufb %ymm15, %ymm0, %ymm0\n   vpand %ymm8, %ymm0, %ymm1\n   vpmulhuw %ymm10, %ymm1, %ymm1\n"
     "vpand %ymm9, %ymm0, %ymm0\n   vpmullw %ymm11, %ymm0, %ymm0\n   vpor %ymm1, %ymm0, %ymm0\n   vpshufb %ymm0, %ymm4, %ymm1\n"
     "vpshufb %ymm0, %ymm5, %ymm2\n   vpcmpgtb %ymm12, %ymm0, %ymm3\n   vpblendvb %ymm3, %ymm2, %ymm1, %ymm1\n   vpshufb %ymm0, %ymm6, %ymm2\n   vpcmpgtb %ymm13, %ymm0, %ymm3\n"
     "vpblendvb %ymm3, %ymm2, %ymm1, %ymm1\n   vpshufb %ymm0, %ymm7, %ymm2\n   vpcmpgtb %ymm14, %ymm0, %ymm3\n   vpblendvb %ymm3, %ymm2, %ymm1, %ymm1\n   vmovdqu %ymm1, (%rdi)\n"
@@ -46556,7 +46565,7 @@ __asm__(
     "vpbroadcastq " ASM_LABEL(codec_encode_x64_spread5hi) "(%rip), %ymm14\n   vbroadcasti128 " ASM_LABEL(codec_encode_x64_reverse) "(%rip), %ymm11\n   vpbroadcastb " ASM_LABEL(codec_encode_x64_limits) "(%rip), %ymm12\n"
     "vmovdqu " ASM_LABEL(codec_encode_x64_shuffle5) "(%rip), %ymm15\n"
     ".balign 16\n" ASM_LABEL(codec_encode_x64_20) ":\n"
-    "vmovdqu (%rsi), %xmm0\n   vinserti128 $1, 4(%rsi), %ymm0, %ymm0\n   vpshufb %ymm15, %ymm0, %ymm0\n   vpsrlq $20, %ymm0, %ymm1\n   vpsllq $32, %ymm1, %ymm1\n"
+    "vmovdqu (%rsi), %xmm0\n   vbroadcasti128 4(%rsi), %ymm1\n   vpblendd $0xf0, %ymm1, %ymm0, %ymm0\n   vpshufb %ymm15, %ymm0, %ymm0\n   vpsrlq $20, %ymm0, %ymm1\n   vpsllq $32, %ymm1, %ymm1\n"
     "vpand %ymm8, %ymm0, %ymm0\n   vpor %ymm1, %ymm0, %ymm0\n   vpsllq $6, %ymm0, %ymm1\n   vpand %ymm13, %ymm1, %ymm1\n   vpand %ymm9, %ymm0, %ymm0\n   vpor %ymm1, %ymm0, %ymm0\n"
     "vpsllq $3, %ymm0, %ymm1\n   vpand %ymm14, %ymm1, %ymm1\n   vpand %ymm10, %ymm0, %ymm0\n   vpor %ymm1, %ymm0, %ymm0\n   vpshufb %ymm11, %ymm0, %ymm0\n"
     "vpshufb %ymm0, %ymm4, %ymm1\n   vpshufb %ymm0, %ymm5, %ymm2\n   vpcmpgtb %ymm12, %ymm0, %ymm3\n   vpblendvb %ymm3, %ymm2, %ymm1, %ymm1\n"
@@ -54315,9 +54324,10 @@ positive memory_encode_power2_lines(address_any destination, address_any source,
                                     positive bits, positive line);
 #if X64
 //      Eight base64 quanta, twenty four bytes from rsi, thirty two symbols to
-//      rdi, with memory_encode_power2's constants in ymm4 to ymm15.
+//      rdi, with memory_encode_power2's constants in ymm4 to ymm15; the upper
+//      half loaded as memory_encode_power2 says why.
 #define CODEC_X64_ENCODE24                                                    \
-    "vmovdqu (%rsi), %xmm0\n   vinserti128 $1, 8(%rsi), %ymm0, %ymm0\n   vpshufb %ymm15, %ymm0, %ymm0\n   vpand %ymm8, %ymm0, %ymm1\n   vpmulhuw %ymm10, %ymm1, %ymm1\n" \
+    "vmovdqu (%rsi), %xmm0\n   vbroadcasti128 8(%rsi), %ymm1\n   vpblendd $0xf0, %ymm1, %ymm0, %ymm0\n   vpshufb %ymm15, %ymm0, %ymm0\n   vpand %ymm8, %ymm0, %ymm1\n   vpmulhuw %ymm10, %ymm1, %ymm1\n" \
     "vpand %ymm9, %ymm0, %ymm0\n   vpmullw %ymm11, %ymm0, %ymm0\n   vpor %ymm1, %ymm0, %ymm0\n   vpshufb %ymm0, %ymm4, %ymm1\n" \
     "vpshufb %ymm0, %ymm5, %ymm2\n   vpcmpgtb %ymm12, %ymm0, %ymm3\n   vpblendvb %ymm3, %ymm2, %ymm1, %ymm1\n   vpshufb %ymm0, %ymm6, %ymm2\n   vpcmpgtb %ymm13, %ymm0, %ymm3\n" \
     "vpblendvb %ymm3, %ymm2, %ymm1, %ymm1\n   vpshufb %ymm0, %ymm7, %ymm2\n   vpcmpgtb %ymm14, %ymm0, %ymm3\n   vpblendvb %ymm3, %ymm2, %ymm1, %ymm1\n   vmovdqu %ymm1, (%rdi)\n"

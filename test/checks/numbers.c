@@ -870,19 +870,12 @@ static const p8 widths[] = {6, 6, 5, 5, 4, 1, 9, 4, 9, 6};
 // Every decode the first in a process, on riscv64's first tier.
 static p8 codec_first;
 
-static fn codec_check(p8 address_to source, p8 address_to output,
-                      p8 address_to decoded, positive groups, positive kind)
+// The symbols for groups quanta of source, worked out a bit at a time from the alphabet.
+static fn codec_symbols(p8 address_to source, p8 address_to into, positive groups, positive kind)
 {
         positive bits = widths[kind] == 9 ? 1 : widths[kind];
         positive bytes = bits == 6 ? 3 : bits == 5 ? 5 : 1;
         positive symbols = bytes * 8 / bits;
-        p8 values[256];
-        memory_fill(values, 255, sizeof(values));
-        for (positive at = 0; at < ((positive)1 << bits); at++)
-                values[(p8)alphabets[kind][at]] = (p8)at;
-        check("codec encoded groups", memory_encode_power2(output, source,
-              groups, (string_address)alphabets[kind], widths[kind]) == groups);
-        p8 valid = true;
         for (positive group = 0; group < groups; group++)
                 for (positive at = 0; at < symbols; at++)
                 {
@@ -895,11 +888,25 @@ static fn codec_check(p8 address_to source, p8 address_to output,
                                     : 7 - (position & 7);
                                 value = (value << 1) | ((byte >> shift) & 1);
                         }
-                        if (output[group * symbols + at] !=
-                            (p8)alphabets[kind][value])
-                                valid = false;
+                        into[group * symbols + at] = (p8)alphabets[kind][value];
                 }
-        check("codec independent bit oracle", valid);
+}
+
+static fn codec_check(p8 address_to source, p8 address_to output,
+                      p8 address_to decoded, positive groups, positive kind)
+{
+        positive bits = widths[kind] == 9 ? 1 : widths[kind];
+        positive bytes = bits == 6 ? 3 : bits == 5 ? 5 : 1;
+        positive symbols = bytes * 8 / bits;
+        p8 values[256];
+        memory_fill(values, 255, sizeof(values));
+        for (positive at = 0; at < ((positive)1 << bits); at++)
+                values[(p8)alphabets[kind][at]] = (p8)at;
+        check("codec encoded groups", memory_encode_power2(output, source,
+              groups, (string_address)alphabets[kind], widths[kind]) == groups);
+        p8 expected[1100];
+        codec_symbols(source, expected, groups, kind);
+        check("codec independent bit oracle", !memory_compare(output, expected, groups * symbols));
         VECTOR_FIRST_CALL(codec_first);
         check("codec decoded groups", memory_decode_power2(decoded, output,
               groups, values, widths[kind]) == groups);
@@ -922,6 +929,182 @@ static fn codec_check(p8 address_to source, p8 address_to output,
                         check("hex case arithmetic oracle", correct);
                 }
         }
+}
+
+/*
+        The codec's spans against pages with no access: a vector turn that
+        reads a byte past its last quantum or before its first faults here,
+        where one that lands in mapped memory shows nothing.
+
+        For every count of quanta to CODEC_GUARD_GROUPS, on whatever tier
+        main has forced: the bytes, the symbols, the bytes decoded back, the
+        alphabet and the decode table each start where one guard ends or end
+        where the next begins, in all 32 combinations. Then the symbols and
+        the bytes back at every offset 0 to 63 past their page's start, made
+        from bytes that end at their guard, and the bytes and the bytes back
+        at every offset, against symbols that end at theirs: with the counts,
+        every alignment of each span and of each against the one it is made
+        from. The last quantum then holds a symbol outside the alphabet, at
+        the guard, and the decode stops before it and leaves its bytes alone.
+        memory_encode_power2_lines writes eight line lengths from bytes and
+        into lines at either edge, and memory_from_hex_exact reads digits and
+        table and writes bytes at either edge, its last digit good and bad.
+        The symbols are codec_symbols', worked out once a count.
+*/
+#define CODEC_GUARD_GROUPS 140
+static p8 codec_plain[CODEC_GUARD_GROUPS * 5], codec_expect[CODEC_GUARD_GROUPS * 8],
+    codec_lined[CODEC_GUARD_GROUPS * 9];
+
+static fn codec_guard_checks(void)
+{
+        const positive quantum = 65536;
+        p8 address_to guarded[5];
+        p8 mapped = true;
+        for (positive at = 0; at < 5; at++)
+        {
+                guarded[at] = memory(quantum * 3);
+                mapped &= guarded[at] && (positive)guarded[at] < positive_max - 4095;
+        }
+        check("codec guard mappings", mapped);
+        p8 guards = mapped;
+        for (positive at = 0; mapped && at < 5; at++)
+                guards &= system_call_3(syscall(mprotect), (positive)guarded[at], quantum, 0) == 0 &&
+                          system_call_3(syscall(mprotect), (positive)(guarded[at] + quantum * 2), quantum, 0) == 0;
+        check("codec guards", guards);
+        if (guards)
+        {
+                //      0 the bytes, 1 the symbols, 2 the bytes back, 3 the alphabet, 4 the table: the first byte
+                //      each may use and the one past its last.
+                p8 address_to low[5], address_to high[5];
+                for (positive at = 0; at < 5; at++)
+                {
+                        low[at] = guarded[at] + quantum;
+                        high[at] = guarded[at] + quantum * 2;
+                }
+                static const positive line_lengths[] = {1, 7, 8, 9, 16, 17, 19, 33};
+                p8 edges = true, aligned = true, malformed = true, lines = true, hex = true;
+                for (positive kind = 0; kind < sizeof(widths); kind++)
+                {
+                        positive bits = widths[kind] == 9 ? 1 : widths[kind];
+                        positive bytes = bits == 6 ? 3 : bits == 5 ? 5 : 1;
+                        positive symbols = bytes * 8 / bits;
+                        positive letters = (positive)1 << bits;
+                        p8 values[256];
+                        memory_fill(values, 255, sizeof(values));
+                        for (positive at = 0; at < letters; at++)
+                                values[(p8)alphabets[kind][at]] = (p8)at;
+                        positive outside = 0;
+                        while (values[outside] != 255)
+                                outside++;
+                        for (positive groups = 0; groups <= CODEC_GUARD_GROUPS; groups++)
+                        {
+                                positive length = groups * bytes, count = groups * symbols;
+                                for (positive at = 0; at < length; at++)
+                                        codec_plain[at] = (p8)(at * 37 + groups * 11 + kind);
+                                codec_symbols(codec_plain, codec_expect, groups, kind);
+                                for (positive edge = 0; edge < 32; edge++)
+                                {
+                                        p8 address_to input = edge & 1 ? high[0] - length : low[0];
+                                        p8 address_to out = edge & 2 ? high[1] - count : low[1];
+                                        p8 address_to back = edge & 4 ? high[2] - length : low[2];
+                                        p8 address_to alphabet = edge & 8 ? high[3] - letters : low[3];
+                                        p8 address_to map = edge & 16 ? high[4] - 256 : low[4];
+                                        memory_copy(input, codec_plain, length);
+                                        memory_copy(alphabet, alphabets[kind], letters);
+                                        memory_copy(map, values, 256);
+                                        edges &= memory_encode_power2(out, input, groups, (string_address)alphabet,
+                                                                      widths[kind]) == groups &&
+                                                 !memory_compare(out, codec_expect, count);
+                                        VECTOR_FIRST_CALL(codec_first);
+                                        edges &= memory_decode_power2(back, out, groups, map, widths[kind]) == groups &&
+                                                 !memory_compare(back, codec_plain, length);
+                                }
+                                string_address alphabet = (string_address)(high[3] - letters);
+                                p8 address_to map = high[4] - 256;
+                                memory_copy(high[3] - letters, alphabets[kind], letters);
+                                memory_copy(map, values, 256);
+                                memory_copy(high[0] - length, codec_plain, length);
+                                for (positive offset = 0; offset < 64; offset++)
+                                {
+                                        aligned &= memory_encode_power2(low[1] + offset, high[0] - length, groups, alphabet,
+                                                                        widths[kind]) == groups &&
+                                                   !memory_compare(low[1] + offset, codec_expect, count);
+                                        VECTOR_FIRST_CALL(codec_first);
+                                        aligned &= memory_decode_power2(low[2] + offset, low[1] + offset, groups, map,
+                                                                        widths[kind]) == groups &&
+                                                   !memory_compare(low[2] + offset, codec_plain, length);
+                                        memory_copy(low[0] + offset, codec_plain, length);
+                                        aligned &= memory_encode_power2(high[1] - count, low[0] + offset, groups, alphabet,
+                                                                        widths[kind]) == groups &&
+                                                   !memory_compare(high[1] - count, codec_expect, count);
+                                        VECTOR_FIRST_CALL(codec_first);
+                                        aligned &= memory_decode_power2(low[2] + offset, high[1] - count, groups, map,
+                                                                        widths[kind]) == groups &&
+                                                   !memory_compare(low[2] + offset, codec_plain, length);
+                                }
+                                if (groups)
+                                {
+                                        p8 address_to out = high[1] - count, address_to back = high[2] - length;
+                                        memory_copy(out, codec_expect, count);
+                                        out[count - 1] = (p8)outside;
+                                        memory_fill(back, 0xa5, length);
+                                        VECTOR_FIRST_CALL(codec_first);
+                                        malformed &= memory_decode_power2(back, out, groups, map, widths[kind]) == groups - 1 &&
+                                                     !memory_compare(back, codec_plain, length - bytes);
+                                        for (positive at = length - bytes; at < length; at++)
+                                                malformed &= back[at] == 0xa5;
+                                }
+                                for (positive which = 0; which < array_count(line_lengths); which++)
+                                {
+                                        positive line = line_lengths[which], total = 0;
+                                        for (positive group = 0; group < groups; group++)
+                                        {
+                                                memory_copy(codec_lined + total, codec_expect + group * symbols, symbols);
+                                                total += symbols;
+                                                if ((group + 1) % line == 0)
+                                                        codec_lined[total++] = '\n';
+                                        }
+                                        for (positive edge = 0; edge < 4; edge++)
+                                        {
+                                                p8 address_to input = edge & 1 ? high[0] - length : low[0];
+                                                p8 address_to out = edge & 2 ? high[1] - total : low[1];
+                                                memory_copy(input, codec_plain, length);
+                                                lines &= memory_encode_power2_lines(out, input, groups, alphabet, widths[kind],
+                                                                                    line) == total &&
+                                                         !memory_compare(out, codec_lined, total);
+                                        }
+                                }
+                                if (kind == 4)
+                                        for (positive edge = 0; edge < 8; edge++)
+                                        {
+                                                p8 address_to text = edge & 1 ? high[1] - count : low[1];
+                                                p8 address_to into = edge & 2 ? high[2] - length : low[2];
+                                                p8 address_to table = edge & 4 ? high[4] - 256 : low[4];
+                                                memory_copy(text, codec_expect, count);
+                                                memory_copy(table, values, 256);
+                                                VECTOR_FIRST_CALL(codec_first);
+                                                hex &= memory_from_hex_exact(into, (string_address)text, groups, table) &&
+                                                       !memory_compare(into, codec_plain, length);
+                                                if (!groups)
+                                                        continue;
+                                                text[count - 1] = (p8)outside;
+                                                memory_fill(into, 0xa5, length);
+                                                VECTOR_FIRST_CALL(codec_first);
+                                                hex &= !memory_from_hex_exact(into, (string_address)text, groups, table) &&
+                                                       !memory_compare(into, codec_plain, length - 1) && into[length - 1] == 0xa5;
+                                        }
+                        }
+                }
+                check("codec at guard pages: bytes, symbols, bytes back, alphabet and table at either edge, every count",
+                      edges);
+                check("codec at every offset to 64 against a span ending at its guard", aligned);
+                check("codec stops before a malformed last quantum at the guard and leaves its bytes", malformed);
+                check("codec lines at guard pages, eight line lengths", lines);
+                check("hex exact at guard pages, the last digit good and bad", hex);
+        }
+        for (positive at = 0; at < 5; at++)
+                if (guarded[at] && (positive)guarded[at] < positive_max - 4095)
+                        memory_free(guarded[at], quantum * 3);
 }
 
 /*
@@ -1962,53 +2145,7 @@ b32 main(void)
                               address_bad, address_bad, 1, address_bad, kind) == 0);
                 }
 
-        const positive quantum = 65536;
-        p8 address_to guarded[4] = {memory(quantum * 3), memory(quantum * 3),
-                                   memory(quantum * 3), memory(quantum * 3)};
-        p8 mapped = true;
-        for (positive at = 0; at < 4; at++)
-                mapped &= guarded[at] && (positive)guarded[at] < positive_max - 4095;
-        check("codec guard mappings", mapped);
-        if (mapped)
-        {
-                for (positive at = 0; at < 4; at++)
-                {
-                        check("codec left guard", system_call_3(syscall(mprotect),
-                              (positive)guarded[at], quantum, 0) == 0);
-                        check("codec right guard", system_call_3(syscall(mprotect),
-                              (positive)(guarded[at] + quantum * 2), quantum, 0) == 0);
-                }
-                for (positive kind = 0; kind < sizeof(widths); kind++)
-                        for (positive groups = 0; groups <= 64; groups++)
-                                for (positive edges = 0; edges < 8; edges++)
-                                {
-                                        positive bits = widths[kind] == 9 ? 1 : widths[kind];
-                                        positive bytes = bits == 6 ? 3 : bits == 5 ? 5 : 1;
-                                        positive symbols = bytes * 8 / bits;
-                                        p8 address_to input = guarded[0] + ((edges & 1) ?
-                                            quantum * 2 - groups * bytes : quantum);
-                                        p8 address_to out = guarded[1] + ((edges & 2) ?
-                                            quantum * 2 - groups * symbols : quantum);
-                                        p8 address_to back = guarded[2] + ((edges & 4) ?
-                                            quantum * 2 - groups * bytes : quantum);
-                                        for (positive at = 0; at < groups * bytes; at++)
-                                                input[at] = (p8)(at * 37 + groups);
-                                        codec_check(input, out, back, groups, kind);
-                                        p8 address_to map = guarded[3] + ((edges & 1) ?
-                                            quantum * 2 - 256 : quantum);
-                                        memory_fill(map, 255, 256);
-                                        for (positive at = 0; at < ((positive)1 << bits); at++)
-                                                map[(p8)alphabets[kind][at]] = (p8)at;
-                                        VECTOR_FIRST_CALL(codec_first);
-                                        check("codec exact table guard", memory_decode_power2(
-                                              back, out, groups, map, widths[kind]) == groups);
-                                        check("codec table guard decoded bytes",
-                                              !memory_compare(back, input, groups * bytes));
-                                }
-        }
-        for (positive at = 0; at < 4; at++)
-                if (guarded[at] && (positive)guarded[at] < positive_max - 4095)
-                        memory_free(guarded[at], quantum * 3);
+        codec_guard_checks();
 #if X64
         }
         cpu_has_avx2 = vector;
