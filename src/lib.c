@@ -72801,6 +72801,15 @@ __asm__(
 #endif // !KERNEL_MODE && !STANDARD_NO_PLATFORM
 
 /*
+        The STANDARD_NO_PLATFORM block pauses here, for the digest cores and
+        the limb family below, and resumes at the text family: neither asks
+        anything of the OS. x86_64's sha512_blocks, above the block, tail-calls
+        sha512_blocks_avx2 here, so a build without the OS layer has to
+        assemble the digest cores or name a routine it never defines.
+*/
+#endif // STANDARD_NO_PLATFORM, paused
+
+/*
         The digest cores: CRC-32C, Keccak-f[1600], SM3 and the SHA-512 vector body.
 
         hash_crc32c keeps hash_crc32's convention with Castagnoli's polynomial:
@@ -76247,6 +76256,8 @@ __asm__(
 
 #endif
 #endif // !KERNEL_MODE
+
+#ifndef STANDARD_NO_PLATFORM // resumed after the digest cores and the limb family
 
 /*
         THE TEXT FAMILY, FROM src/standard/text.c
