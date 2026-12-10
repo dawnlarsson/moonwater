@@ -5312,6 +5312,9 @@ static fn steam_shaders_rows(void)
         check("steam shaders: background processing is the ShaderCacheManager block's first line, in its indentation", set);
         check("steam shaders: steam_dev.cfg gets the thread count on a line of its own after the person's lines", threads);
         check("steam shaders: a second run changes nothing, and a person's own setting (0) is kept", again && person);
+}
+
+/*
         bowl_bus_kill signals the pid a pidfile names. The pid is read as a
         64-bit number and handed to kill(2), which takes a pid_t, so a pidfile
         naming 2^32 plus a child's pid signals that child. Forks a child that
