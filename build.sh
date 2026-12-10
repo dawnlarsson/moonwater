@@ -514,6 +514,18 @@ for argument do
         esac
 done
 
+#       A first word that names no profile is one of build.c's sub-commands
+#       (config-header, gpu-kernels, ...): the test build.c's main makes, and
+#       it reads one only as the first word. So the --arch the builds below
+#       put in front of a line goes in front of profiles only. In front of a
+#       sub-command it made the sub-command a profile, and the line an image
+#       build.
+line_command=""
+case "${1:-}" in
+"" | -*) ;;
+*) [ -f "$here/kernel/profile/$1" ] || line_command=$1 ;;
+esac
+
 if [ -n "$profile_arch" ]; then
         target=$(arch_of_profile "$profile_arch")
         [ -z "$arch_asked" ] || [ "$arch_asked" = "$target" ] ||
@@ -728,8 +740,9 @@ build_remote() {
                 die "the checkout changed while it was copied to $host: build again once it is still"
 
         # The architecture travels as --arch rather than as a profile, which
-        # would replace the default set rather than swap its arch/ member.
-        if [ -z "$profile_arch" ]; then
+        # would replace the default set rather than swap its arch/ member,
+        # and goes with a profile line only (line_command above).
+        if [ -z "$profile_arch" ] && [ -z "$line_command" ]; then
                 set -- --arch "$target" "$@"
         fi
 
@@ -756,6 +769,9 @@ build_remote() {
         # shellcheck disable=SC2029
         ssh -n "$host" "$(remote_command flock /tmp/moonwater-build.lock sudo env $carry sh build.sh "$@")" ||
                 die "the build failed on $host"
+        #       A sub-command builds no image: what it wrote stays on $host, and
+        #       the image there is an earlier build's, not one to fetch.
+        [ -z "$line_command" ] || return 0
 
         # The host which built the configured profile is authoritative about
         # its export.  A stale local artifacts/.config may describe another
@@ -1159,7 +1175,7 @@ build_link() {
         link_quiet "$(link_step unpack "$bowl_root" "$handoff/tree.tgz" "$tree_sum")" ||
                 die "could not make $link_host:$remote the tree sent"
 
-        if [ -z "$profile_arch" ]; then
+        if [ -z "$profile_arch" ] && [ -z "$line_command" ]; then
                 set -- --arch "$target" "$@"
         fi
         say "Building on $link_host: $*"
@@ -1169,6 +1185,7 @@ build_link() {
         # shellcheck disable=SC2086
         link_quiet "env $carry $(link_step build "$bowl_root" "$@")" ||
                 die "the build failed on $link_host"
+        [ -z "$line_command" ] || return 0
 
         image=$(link_say "$(link_step image "$bowl_root")") ||
                 die "could not identify the built image"

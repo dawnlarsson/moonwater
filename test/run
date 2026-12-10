@@ -1124,7 +1124,7 @@ freestanding()
         if [ "$#" -gt 3 ]; then shift 3; else set --; fi
 
         if gpu_kernels_wanted "$@"; then
-                gpu_kernels_ready || return 1
+                gpu_kernels_ready || return $?
         fi
 
         #       GCC can lower the AArch64 atomic builtins to libgcc's outline
@@ -1272,8 +1272,23 @@ freestanding()
 #       The build tool, bootstrapped if this is the first thing to want it.
 #
 #       Lanes bootstrap src/build/build.c the same way build.sh does.
+#
+#       A sub-command (config-header, gpu-kernels, surface, ...: a first word that names no profile) reads and
+#       writes files of the machine it runs on. A Mac cannot build the tool, since src/lib.c does not assemble as
+#       Mach-O, and its build.sh hands the line to the Linux stage, which sees neither the files named here nor
+#       writes back to them. So on a Mac a sub-command does not run and says so, status 2, like the other
+#       Linux-only parts, and the row that asked for it is not run rather than failed.
+build_tool_here()
+{
+        [ "$host_system" != Darwin ]
+}
+
 build_tool()
 {
+        if ! build_tool_here && [ ! -f "$root/kernel/profile/${1:-}" ]; then
+                echo "build $1: NOT RUN -- build's sub-commands run on Linux, and a Mac's build.sh only drives a build there"
+                return 2
+        fi
         sh "$root/build.sh" "$@"
 }
 
@@ -1290,15 +1305,23 @@ gpu_kernels_ready()
         if ! mkdir "$work/gpu-kernels.building" 2> /dev/null; then
                 gpu_kernels_waited=0
                 while [ ! -e "$work/gpu-kernels.ready" ] && [ ! -e "$work/gpu-kernels.failed" ] &&
-                      [ "$gpu_kernels_waited" -lt 3000 ]; do
+                      [ ! -e "$work/gpu-kernels.notrun" ] && [ "$gpu_kernels_waited" -lt 3000 ]; do
                         sleep 0.2
                         gpu_kernels_waited=$((gpu_kernels_waited + 1))
                 done
                 [ -e "$work/gpu-kernels.ready" ] && return 0
+                [ -e "$work/gpu-kernels.notrun" ] && return 2
                 note "gpu kernels: the build of them another row began did not finish"
                 return 1
         fi
-        build_tool gpu-kernels > "$work/gpu-kernels.log" 2>&1 || {
+        build_tool gpu-kernels > "$work/gpu-kernels.log" 2>&1
+        gpu_kernels_status=$?
+        if [ "$gpu_kernels_status" = 2 ] && ! build_tool_here; then
+                note "gpu kernels: $(sed -n 1p "$work/gpu-kernels.log")"
+                : > "$work/gpu-kernels.notrun"
+                return 2
+        fi
+        [ "$gpu_kernels_status" = 0 ] || {
                 note "gpu kernels: build gpu-kernels failed:"
                 sed 's/^/    /' "$work/gpu-kernels.log" | head -20
                 : > "$work/gpu-kernels.failed"
@@ -1388,7 +1411,7 @@ need_shell()
         #       to the lanes after it, so the build is skipped when the
         #       binary is already there rather than when the variable is.
         if [ ! -x "$work/shell" ]; then
-                freestanding programs/shell.c "$work/shell" || return 1
+                freestanding programs/shell.c "$work/shell" || return $?
 
                 mkdir -p "$work/bin" || return 1
 
@@ -3344,7 +3367,8 @@ hardening_entries()
 
 lane_standard()
 {
-        freestanding_check standard "$work/standard" || return 1
+        #       2 is not run: the build tool's gpu kernels, which a Mac does not make (build_tool).
+        freestanding_check standard "$work/standard" || return $?
 
         $run_limit "$work/standard" > "$work/standard.out" 2>&1
         standard_limited=0
@@ -14985,6 +15009,11 @@ switch_own()
 
 lane_switches()
 (
+#       Every row here is one of build's sub-commands, which a Mac does not run (build_tool).
+if ! build_tool_here; then
+        echo "  switches     NOT RUN -- build's sub-commands run on Linux, and every row here is one"
+        exit 2
+fi
 counting switches 12 28
 switch_empty=$work/switch-empty
 mkdir -p "$switch_empty" || exit 1
@@ -30391,7 +30420,10 @@ if [ "$jobs" -gt 1 ]; then
         (
                 shared_parent=1
                 {
-                        need_shell > "$work/shared.shell.log" 2>&1 ||
+                        #       2 is a shell this machine does not build (build_tool): the lanes that need it say so.
+                        need_shell > "$work/shared.shell.log" 2>&1
+                        shared_shell_status=$?
+                        [ "$shared_shell_status" = 0 ] || [ "$shared_shell_status" = 2 ] ||
                                 : > "$work/shared.failed"
                         : > "$work/shared.shell.done"
                 } &
