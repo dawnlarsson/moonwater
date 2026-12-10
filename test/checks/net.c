@@ -13020,7 +13020,7 @@ static fn crypto_floor_ghash(void)
         aes128_ctr_blocks against a byte-oriented AES.
 
         The reference is FIPS-197 read literally, with an S-box table built
-        from crypto_aes_substitute, ShiftRows by index and MixColumns by
+        from aes_core_sbox_byte, ShiftRows by index and MixColumns by
         xtime: it indexes on the data, which only a test may do. Each round
         runs every body this machine has -- the VAES turn, the AES-NI turn and
         the bitsliced floor on x86_64 -- by writing the feature bytes down and
@@ -13807,7 +13807,7 @@ static fn crypto_floor_aes_ctr(void)
         positive vector_wrong = 0;
 
         for (positive v = 0; v < 256; v++)
-                aes_reference_sbox[v] = crypto_aes_substitute((p8)v);
+                aes_reference_sbox[v] = aes_core_sbox_byte((p8)v);
 
         for (positive round_at = 0; round_at < 246; round_at++)
         {
