@@ -2643,6 +2643,33 @@ static void terminal_leave(b32 show);
 static string_address terminal_paths[TERMINAL_FACES], terminal_bold_path, terminal_ready_path;
 static unsigned int terminal_face_count, terminal_size_asked, terminal_cells[2];
 
+static void terminal_drain_background(void)
+{
+        if (terminal.reading || terminal_tabs.count <= 1)
+                return;
+        int cur = terminal_tabs.active;
+        if (cur < 0 || cur >= terminal_tabs.count)
+                return;
+        b32 swapped = false;
+        for (int i = 0; i < terminal_tabs.count; i++)
+        {
+                if (i == cur)
+                        continue;
+                struct terminal_tab_slot address_to t = &terminal_tabs.slot[i];
+                if (t->gone || (bipolar)t->master < 0)
+                        continue;
+                if (!swapped)
+                        terminal_tab_save(cur), swapped = true;
+                term_state_load(&t->state);
+                (void)term_drain(t->master, &t->gone, TERMINAL_BUDGET);
+                if (!t->gone && !term_send(t->master))
+                        t->gone = true;
+                term_state_save(&t->state);
+        }
+        if (swapped)
+                term_state_load(&terminal_tabs.slot[cur].state);
+}
+
 static void terminal_on_ready(void)
 {
         b32 drew = terminal.reading ? klog_drain(terminal.master, &terminal.gone, TERMINAL_BUDGET)
@@ -2874,6 +2901,7 @@ static long terminal_tick(long timeout, long address_to other)
         if (terminal.phase != TERMINAL_RUNNING)
                 return *other = -1, terminal.phase == TERMINAL_STAYING && terminal.dirty ? TERMINAL_STALL_NANOSECONDS : -1;
         *other = terminal.master;
+        terminal_drain_background();
         if (!terminal.reading && (mouse_mode != 0) != terminal.hovering)
                 terminal.hovering = mouse_mode != 0,
                 __atomic_store_n(&terminal.own.table->hover_off[terminal.own.row], terminal.hovering ? 0u : 1u, __ATOMIC_RELEASE);
@@ -2953,6 +2981,8 @@ static long terminal_tick(long timeout, long address_to other)
         }
         if (!terminal.dirty)
                 terminal.stalled_since = terminal.settle_since = 0;
+        if (!terminal.reading && terminal_tabs.count > 1)
+                timeout = ui_timeout_min(timeout, 50000000L);
         again = !was && terminal.dirty && hold < 0 && !synchronized_output;
         if (!again)
                 terminal.changed = false;
