@@ -7383,6 +7383,7 @@ struct ui_control
         int at;
         int x, y, w, h;                    // logical pixels
         const char address_to label;
+        int icon; // optional symbol in place of label (UI_ICON_* + 1, 0 none)
         int count;
         int role;                          // a badge's, a callout's, a text's colour role; a text's type in variant
         // The pointer.
@@ -7797,6 +7798,7 @@ static fn ui_kit_press_transform(const struct ui address_to ui, struct ui_contro
 }
 
 static fn ui_spinner_draw(struct ui address_to ui, struct ui_control address_to c); // below
+static fn ui_icon(struct ui address_to ui, int which, int left, int top, int size, int value, unsigned int argb); // below
 static fn ui_button_draw(struct ui address_to ui, struct ui_control address_to c)
 {
         UI_CALL();
@@ -7823,6 +7825,12 @@ static fn ui_button_draw(struct ui address_to ui, struct ui_control address_to c
         {
                 struct ui_place place = {sx, sy, ox, oy, tx, ty};
                 ui_kit_ripples(ui, c, ui_q8(ui, c->x - 8), ui_q8(ui, c->y - 8), &place, &face, ink);
+        }
+        if (c->icon > 0 && (!c->label || !c->label[0]) && !(c->working && !c->disabled))
+        {
+                int side = (int)(ui_em(ui, 18) >> 6);
+                ui_icon(ui, c->icon - 1, (ox + tx) / 256 - side / 2, (oy + ty) / 256 - side / 2, side, 0, ink);
+                return;
         }
         width = ui_kit_measure(ui, (string_address)c->label, type);
         // The label at whole pixels where the transform takes its middle: never scaled, never resampled.
@@ -20718,9 +20726,15 @@ static struct ui_control address_to ui_list_trailing(struct ui address_to ui, st
                 c->role = row->badge == UI_ROW_BADGE_ERROR ? UI_ERROR : UI_WARNING, c->label = row->badge_words, ui_control_size(ui, c);
         else if (kind == UI_BUTTON)
         {
-                int wide = (row->words ? ui_kit_measure(ui, (string_address)row->words, UI_LABEL_LARGE) * 100 / ui->scale : 0) + 28;
-                c->variant = UI_BUTTON_PRIMARY, c->label = row->words ? row->words : "", c->disabled = row->dim;
-                c->w = wide > UI_ROW_BUTTON_LEAST ? wide : UI_ROW_BUTTON_LEAST;
+                c->icon = (!row->words || !row->words[0]) ? row->icon : 0;
+                if (c->icon > 0)
+                        c->variant = UI_BUTTON_TEXT, c->label = "", c->disabled = row->dim, c->w = 32;
+                else
+                {
+                        int wide = (row->words ? ui_kit_measure(ui, (string_address)row->words, UI_LABEL_LARGE) * 100 / ui->scale : 0) + 28;
+                        c->variant = UI_BUTTON_PRIMARY, c->label = row->words ? row->words : "", c->disabled = row->dim;
+                        c->w = wide > UI_ROW_BUTTON_LEAST ? wide : UI_ROW_BUTTON_LEAST;
+                }
         }
         else
         {

@@ -448,7 +448,10 @@ static fn software_describe(int id, struct ui_row address_to row)
                 if (unavail)
                         return (void)(row->cells[3] = "Unavailable", row->dim = true);
                 row->kind = UI_ROW_BUTTON, row->dim = software_busy();
-                row->words = ready ? WORDS(software_update) : other ? WORDS(software_take_away) : WORDS(software_set_up);
+                if (ready)
+                        row->icon = UI_ICON_REFRESH + 1, row->words = null;
+                else
+                        row->words = other ? WORDS(software_take_away) : WORDS(software_set_up);
                 // The bowl's removal: in the row's menu and on Delete, for a source whose bowl is there.
                 row->remove = !software_is(group, src, 1, "not-set-up");
         }
