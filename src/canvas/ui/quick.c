@@ -492,7 +492,7 @@ static int quick_lay(int width, int limit)
                 big->brightness.value = ui_q(quick.bright);
         big->volume.disabled = !quick.have;
         ui_view_begin(&big->view, &quick.ui, width, limit);
-        ui_col(.class = "flyout", .grow = 1)
+        ui_col(.class = "flyout")
         {
                 ui_col(.class = "well")
                         for (int first = 0; first < count; first += QUICK_TILE_ROW)
@@ -654,7 +654,7 @@ static struct ui_app quick_app = {
         .missing = (string_address) "quick: no window: the compositor's desktop is not up\n",
         .title = (string_address) "Quick settings",
         .name = (string_address) "quick",
-        .glass = WINDOW_GLASS | WINDOW_DISMISS | WINDOW_NO_TAB, // glass over what is under it, put away by a press anywhere but on it, no tab
+        .glass = WINDOW_GLASS | WINDOW_NO_CLOSE | WINDOW_DISMISS | WINDOW_NO_TAB, // glass over what is under it, no close button (a press anywhere but on it puts it away), no tab
         .nofont = (string_address) "quick: no font to draw with (-f FONT.ttf), pid ",
         .dirty = &quick.dirty,
         .focused = &quick.focused,

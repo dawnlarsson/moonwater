@@ -230,7 +230,7 @@ static int notices_calendar_lay(int width, int limit)
         ui_date_line(c->date, sizeof(c->date), year, month, day);
         ui_month_title(&c->month, c->heading, sizeof(c->heading));
         ui_view_begin(&c->view, ui, width, limit);
-        ui_col(.class = "flyout", .grow = 1)
+        ui_col(.class = "flyout")
         {
                 ui_col(.class = "well", .shrink = 1)
                 {
@@ -407,6 +407,7 @@ static int notices_open(void)
                 ui_today(&c->year, &c->month_shown, &day);
                 c->back.kind = c->ahead.kind = UI_BUTTON, c->back.variant = c->ahead.variant = UI_BUTTON_TEXT;
                 c->back.role = UI_ICON_BACK + 1, c->ahead.role = UI_ICON_FORWARD + 1;
+                c->back.label = c->ahead.label = ""; // icon buttons: no words, but words the kit measures (ui_control_size)
                 ui_control_start(&c->back), ui_control_start(&c->ahead);
                 notices_calendar_read();
         }
@@ -487,7 +488,7 @@ static b32 notices_main()
         {
                 // the calendar the clock opens: its own window, so the notices dot's popup and it are two, and it takes the keys (Escape)
                 notices_app.name = (string_address) "calendar";
-                notices_app.glass = WINDOW_GLASS | WINDOW_DISMISS | WINDOW_NO_TAB;
+                notices_app.glass = WINDOW_GLASS | WINDOW_NO_CLOSE | WINDOW_DISMISS | WINDOW_NO_TAB;
         }
         else
                 notices.calendar = false;
