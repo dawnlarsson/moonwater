@@ -533,7 +533,7 @@ static void pulse_copy(char *to, long room, const char *from)
 
 static int pulse_props_set(struct pulse_props *props, const char *key, const unsigned char *value, long length)
 {
-        long k = wire_len(key);
+        long k = (long)aw_strlen(key);
 
         props->version++;
 
@@ -1137,10 +1137,10 @@ static void pulse_monitor_set(struct pulse *p, long slot)
         m->sink = slot;
         m->rate = s->rate;
         pulse_copy(m->name, (long)sizeof(m->name), s->name);
-        n = wire_len(m->name);
+        n = (long)aw_strlen(m->name);
         pulse_copy(m->name + n, (long)sizeof(m->name) - n, ".monitor");
         pulse_copy(m->description, (long)sizeof(m->description), "Monitor of ");
-        n = wire_len(m->description);
+        n = (long)aw_strlen(m->description);
         pulse_copy(m->description + n, (long)sizeof(m->description) - n, s->description);
 }
 
@@ -1633,8 +1633,8 @@ static void pulse_fill_device(struct wire_w *w, struct pulse_client *c, unsigned
         wire_w_u32(w, flags);
         if (c->version >= 13)
         {
-                pulse_props_set(&props, "device.description", (const unsigned char *)description, wire_len(description) + 1);
-                pulse_props_set(&props, "device.class", (const unsigned char *)device_class, wire_len(device_class) + 1);
+                pulse_props_set(&props, "device.description", (const unsigned char *)description, (long)aw_strlen(description) + 1);
+                pulse_props_set(&props, "device.class", (const unsigned char *)device_class, (long)aw_strlen(device_class) + 1);
                 pulse_w_proplist(w, &props);
                 pulse_w_64(w, 'U', 0);
         }
@@ -2026,7 +2026,7 @@ static int pulse_app_key(const struct pulse_client *c, char *key, long room)
         while (count)
                 key[n++] = digits[--count];
         key[n++] = '/';
-        if (n + wire_len(app) + 1 > room)
+        if (n + (long)aw_strlen(app) + 1 > room)
                 return 0;
         pulse_copy(key + n, room - n, app);
         return 1;
@@ -2127,7 +2127,7 @@ static int pulse_command_create_playback(struct pulse *p, long slot, struct wire
                 return pulse_error(p, c, tag, (unsigned long)error);
         s->props = props;
         if (stream_name && stream_name[0])
-                pulse_props_set(&s->props, "media.name", (const unsigned char *)stream_name, wire_len(stream_name) + 1);
+                pulse_props_set(&s->props, "media.name", (const unsigned char *)stream_name, (long)aw_strlen(stream_name) + 1);
         s->corked = corked;
         s->muted = muted;
         s->variable_rate = variable;
@@ -2156,7 +2156,7 @@ static int pulse_command_create_playback(struct pulse *p, long slot, struct wire
                 char value[PULSE_VALUE + 1];
 
                 if (!pulse_props_text(&s->props, "application.name", value, sizeof(value)) && pulse_props_text(&c->props, "application.name", value, sizeof(value)))
-                        pulse_props_set(&s->props, "application.name", (const unsigned char *)value, wire_len(value) + 1);
+                        pulse_props_set(&s->props, "application.name", (const unsigned char *)value, (long)aw_strlen(value) + 1);
         }
         pulse_stream_apply(s);
         // The program is asked for its first data before the answer, as the answer's "missing" says.
@@ -2500,7 +2500,7 @@ static int pulse_command_create_record(struct pulse *p, long slot, struct wire_r
                 char value[PULSE_VALUE + 1];
 
                 if (!pulse_props_text(&rec->props, "application.name", value, sizeof(value)) && pulse_props_text(&c->props, "application.name", value, sizeof(value)))
-                        pulse_props_set(&rec->props, "application.name", (const unsigned char *)value, wire_len(value) + 1);
+                        pulse_props_set(&rec->props, "application.name", (const unsigned char *)value, (long)aw_strlen(value) + 1);
         }
         p->records_made++;
         pulse_reply_begin(p, &w, tag);
@@ -2626,7 +2626,7 @@ static int pulse_command_record(struct pulse *p, long slot, unsigned long comman
                         return PULSE_DEAD;
                 if (!rec)
                         return pulse_error(p, c, tag, PULSE_ERR_NOENTITY);
-                pulse_props_set(&rec->props, "media.name", (const unsigned char *)name, wire_len(name) + 1);
+                pulse_props_set(&rec->props, "media.name", (const unsigned char *)name, (long)aw_strlen(name) + 1);
                 pulse_event_to(p, PULSE_FACILITY_SOURCE_OUTPUT, PULSE_EVENT_CHANGE, rec->index, rec->uid);
                 return pulse_ack(p, c, tag);
         }
@@ -2726,7 +2726,7 @@ static int pulse_sample_name_ok(const char *name)
 
         if (!name)
                 return 0;
-        n = wire_len(name);
+        n = (long)aw_strlen(name);
         if (n < 1 || n >= PULSE_NAME)
                 return 0;
         for (long i = 0; i < n; i++)
@@ -3054,10 +3054,10 @@ static int pulse_command_play_sample(struct pulse *p, long slot, struct wire_r *
         s->props = props;
         pulse_props_update(&s->props, &sample->props, 1);
         if (!pulse_props_text(&s->props, "application.name", value, sizeof(value)) && pulse_props_text(&c->props, "application.name", value, sizeof(value)))
-                pulse_props_set(&s->props, "application.name", (const unsigned char *)value, wire_len(value) + 1);
+                pulse_props_set(&s->props, "application.name", (const unsigned char *)value, (long)aw_strlen(value) + 1);
         if (!pulse_props_text(&s->props, "media.name", value, sizeof(value)))
         {
-                pulse_props_set(&extra, "media.name", (const unsigned char *)sample->name, wire_len(sample->name) + 1);
+                pulse_props_set(&extra, "media.name", (const unsigned char *)sample->name, (long)aw_strlen(sample->name) + 1);
                 pulse_props_update(&s->props, &extra, 1);
         }
         pulse_stream_apply(s);
@@ -3221,7 +3221,7 @@ static int pulse_command_stream(struct pulse *p, long slot, unsigned long comman
                         return PULSE_DEAD;
                 if (!s)
                         return pulse_error(p, c, tag, PULSE_ERR_NOENTITY);
-                pulse_props_set(&s->props, "media.name", (const unsigned char *)name, wire_len(name) + 1);
+                pulse_props_set(&s->props, "media.name", (const unsigned char *)name, (long)aw_strlen(name) + 1);
                 pulse_event_to(p, PULSE_FACILITY_SINK_INPUT, PULSE_EVENT_CHANGE, s->index, s->uid);
                 return pulse_ack(p, c, tag);
         }
@@ -3495,7 +3495,7 @@ static int pulse_command(struct pulse *p, long slot, const unsigned char *payloa
                         const char *name = pulse_r_string(&r, &isnull);
 
                         if (name)
-                                pulse_props_set(&props, "application.name", (const unsigned char *)name, wire_len(name) + 1);
+                                pulse_props_set(&props, "application.name", (const unsigned char *)name, (long)aw_strlen(name) + 1);
                 }
                 if (!pulse_r_eof(&r))
                         return PULSE_DEAD;
@@ -3543,7 +3543,7 @@ static int pulse_command(struct pulse *p, long slot, const unsigned char *payloa
                         pulse_props_update(&c->props, &props, mode);
                         if (id[0])
                         {
-                                pulse_props_set(&pid, "application.process.id", (const unsigned char *)id, wire_len(id) + 1);
+                                pulse_props_set(&pid, "application.process.id", (const unsigned char *)id, (long)aw_strlen(id) + 1);
                                 pulse_props_update(&c->props, &pid, 2);
                         }
                 }
@@ -4055,10 +4055,10 @@ AUDIO_API int pulse_client_feed(struct pulse *p, long slot, const unsigned char 
 
                         if (c->in_have - at < 20)
                                 break;
-                        length = wire_be32(frame);
-                        channel = wire_be32(frame + 4);
-                        offset = (long long)((unsigned long long)wire_be32(frame + 8) << 32 | wire_be32(frame + 12));
-                        flags = wire_be32(frame + 16);
+                        length = (unsigned long)aw_be32(frame);
+                        channel = (unsigned long)aw_be32(frame + 4);
+                        offset = (long long)((unsigned long long)aw_be32(frame + 8) << 32 | (unsigned long)aw_be32(frame + 12));
+                        flags = (unsigned long)aw_be32(frame + 16);
                         if (channel == PULSE_INVALID ? length > PULSE_FRAME_COMMAND : length > PULSE_FRAME_DATA)
                         {
                                 p->protocol_errors++;

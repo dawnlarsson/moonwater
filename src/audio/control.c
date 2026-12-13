@@ -115,7 +115,7 @@ static long ctl_r_cvolume(struct wire_r *r, unsigned long *first)
                 r->bad = 1;
                 return 0;
         }
-        *first = n ? wire_be32(r->p + r->at) : 0;
+        *first = n ? (unsigned long)aw_be32(r->p + r->at) : 0;
         r->at += 4 * n;
         return n;
 }
@@ -209,9 +209,9 @@ static long ctl_exchange(struct ctl *c, long length)
                 c->open = 0;
                 return CTL_FAILED;
         }
-        wire_put_be(frame, (unsigned long)length);
-        wire_put_be(frame + 4, CTL_NONE); // a command is on the channel -1
-        wire_put_be(frame + 8, 0), wire_put_be(frame + 12, 0), wire_put_be(frame + 16, 0);
+        aw_put_be32(frame, (aw_u32)length);
+        aw_put_be32(frame + 4, (aw_u32)CTL_NONE); // a command is on the channel -1
+        aw_put_be32(frame + 8, 0), aw_put_be32(frame + 12, 0), aw_put_be32(frame + 16, 0);
         if (c->transport.send(c->transport.context, frame, 20 + length, ctl_left(c)) < 0)
         {
                 c->open = 0;
@@ -224,21 +224,21 @@ static long ctl_exchange(struct ctl *c, long length)
 
                 if (c->transport.receive(c->transport.context, frame, 20, ctl_left(c)) < 0)
                         break;
-                size = wire_be32(frame), channel = wire_be32(frame + 4);
+                size = (unsigned long)aw_be32(frame), channel = (unsigned long)aw_be32(frame + 4);
                 if (size > CTL_FRAME)
                         break;
                 if (size && c->transport.receive(c->transport.context, frame + 20, (long)size, ctl_left(c)) < 0)
                         break;
                 if (channel != CTL_NONE || size < 10)
                         continue;
-                command = wire_be32(frame + 21), answered = wire_be32(frame + 26);
+                command = (unsigned long)aw_be32(frame + 21), answered = (unsigned long)aw_be32(frame + 26);
                 if (frame[20] != 'L' || frame[25] != 'L' || answered != tag)
                         continue;
                 if (command == CTL_COMMAND_REPLY)
                         return (long)size;
                 if (command == CTL_COMMAND_ERROR && size >= 15 && frame[30] == 'L')
                 {
-                        unsigned long code = wire_be32(frame + 31);
+                        unsigned long code = (unsigned long)aw_be32(frame + 31);
 
                         return code == CTL_ERR_ACCESS ? CTL_ACCESS : code == CTL_ERR_NOENTITY ? CTL_NOENTITY
                                : code == CTL_ERR_INVALID ? CTL_INVALID : CTL_FAILED;
@@ -576,11 +576,11 @@ static long ctl_upload_sample(struct ctl *c, const char *name, long format, long
 
                 if (chunk > CTL_FRAME)
                         chunk = CTL_FRAME;
-                wire_put_be(c->frame, chunk);
-                wire_put_be(c->frame + 4, channel);
-                wire_put_be(c->frame + 8, 0);
-                wire_put_be(c->frame + 12, 0);
-                wire_put_be(c->frame + 16, 0);
+                aw_put_be32(c->frame, (aw_u32)chunk);
+                aw_put_be32(c->frame + 4, (aw_u32)channel);
+                aw_put_be32(c->frame + 8, 0);
+                aw_put_be32(c->frame + 12, 0);
+                aw_put_be32(c->frame + 16, 0);
                 memory_copy_apart(c->frame + 20, p + sent, chunk);
                 if (c->transport.send(c->transport.context, c->frame, (long)(20 + chunk), ctl_left(c)) < 0)
                 {
@@ -730,7 +730,7 @@ static long ctl_connect(struct ctl *c, const char *path)
 
         if (!path)
                 return CTL_FAILED;
-        length = wire_len(path);
+        length = (long)aw_strlen(path);
 
         if (length > 107) // a path that does not fit is refused, not cut to the length that does
                 return CTL_FAILED;
@@ -813,7 +813,7 @@ static long ctl_graph_change(const char *path, const struct ctl_graph_edit *edit
         unsigned char st[144];
         char temporary[192];
         char *text = 0;
-        long size = 0, room, got = 0, fd, result = 0, length, put = 0, n = (long)wire_len(path);
+        long size = 0, room, got = 0, fd, result = 0, length, put = 0, n = (long)aw_strlen(path);
 
         if (n + 5 > (long)sizeof(temporary))
                 return CTL_FAILED;

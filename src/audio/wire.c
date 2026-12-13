@@ -40,16 +40,6 @@ _Static_assert(sizeof(struct wire_r) == sizeof(struct aw_r) &&
                AW_OFFSET(struct wire_r, bad)    == AW_OFFSET(struct aw_r, bad),
                "wire_r / aw_r ABI mismatch");
 
-static unsigned long wire_be32(const unsigned char *p)
-{
-        return (unsigned long)aw_be32(p);
-}
-
-static void wire_put_be(unsigned char *to, unsigned long v)
-{
-        aw_put_be32(to, (aw_u32)v);
-}
-
 static int wire_r_tag(struct wire_r *r, unsigned char tag)
 {
         return (int)aw_r_tag((struct aw_r *)r, tag);
@@ -68,11 +58,6 @@ static int wire_r_bool(struct wire_r *r)
 static const char *wire_r_string(struct wire_r *r, long limit, int *isnull)
 {
         return aw_r_string((struct aw_r *)r, (aw_i64)limit, (aw_i32 *)isnull);
-}
-
-static long wire_len(const char *s)
-{
-        return (long)aw_strlen(s);
 }
 
 static void wire_w_raw(struct wire_w *w, const void *data, long n)

@@ -3532,15 +3532,15 @@ b32 audio_stream_open(struct ctl *c, const char *name, const char *role, long ra
         wire_w_bool(&w, 0);
         wire_w_byte(&w, 'P');
         wire_w_string(&w, "media.name");
-        wire_w_u32(&w, (unsigned long)wire_len(name));
+        wire_w_u32(&w, (unsigned long)aw_strlen(name));
         wire_w_byte(&w, 'x');
-        wire_w_be32(&w, (unsigned long)wire_len(name));
-        wire_w_raw(&w, name, wire_len(name));
+        wire_w_be32(&w, (unsigned long)aw_strlen(name));
+        wire_w_raw(&w, name, (long)aw_strlen(name));
         wire_w_string(&w, "media.role");
-        wire_w_u32(&w, (unsigned long)wire_len(role));
+        wire_w_u32(&w, (unsigned long)aw_strlen(role));
         wire_w_byte(&w, 'x');
-        wire_w_be32(&w, (unsigned long)wire_len(role));
-        wire_w_raw(&w, role, wire_len(role));
+        wire_w_be32(&w, (unsigned long)aw_strlen(role));
+        wire_w_raw(&w, role, (long)aw_strlen(role));
         wire_w_byte(&w, 'N');
         wire_w_bool(&w, 1);
         wire_w_bool(&w, 0);
@@ -3605,9 +3605,9 @@ static b32 audio_test(void)
         {
                 long n = total - sent < 65536 ? total - sent : 65536;
 
-                wire_put_be(frame, (unsigned long)n);
-                wire_put_be(frame + 4, channel);
-                wire_put_be(frame + 8, 0), wire_put_be(frame + 12, 0), wire_put_be(frame + 16, 0);
+                aw_put_be32(frame, (aw_u32)n);
+                aw_put_be32(frame + 4, (aw_u32)channel);
+                aw_put_be32(frame + 8, 0), aw_put_be32(frame + 12, 0), aw_put_be32(frame + 16, 0);
                 memory_copy(tone, (unsigned char *)samples + sent, (unsigned long)n);
                 if (c.transport.send(c.transport.context, frame, 20 + n, ctl_left(&c)) < 0)
                 {
@@ -3696,16 +3696,16 @@ static long audio_stream_frame(struct ctl *c, long wait_ms, unsigned long *comma
         *command = *tag = *first = *second = CTL_NONE;
         if (c->transport.receive(c->transport.context, frame, 20, wait_ms) < 0)
                 return -1;
-        size = wire_be32(frame), channel = wire_be32(frame + 4);
+        size = (unsigned long)aw_be32(frame), channel = (unsigned long)aw_be32(frame + 4);
         if (size > CTL_FRAME || (size && c->transport.receive(c->transport.context, frame + 20, (long)size, wait_ms) < 0))
                 return -1;
         if (channel == CTL_NONE && size >= 10 && frame[20] == 'L' && frame[25] == 'L')
         {
-                *command = wire_be32(frame + 21), *tag = wire_be32(frame + 26);
+                *command = (unsigned long)aw_be32(frame + 21), *tag = (unsigned long)aw_be32(frame + 26);
                 if (size >= 15 && frame[30] == 'L')
-                        *first = wire_be32(frame + 31);
+                        *first = (unsigned long)aw_be32(frame + 31);
                 if (size >= 20 && frame[35] == 'L')
-                        *second = wire_be32(frame + 36);
+                        *second = (unsigned long)aw_be32(frame + 36);
         }
         return (long)size;
 }
@@ -3718,9 +3718,9 @@ static b32 audio_stream_command(struct ctl *c, unsigned long command, unsigned l
         ctl_begin(c, &w, command);
         wire_w_u32(&w, channel);
         mine = c->tag;
-        wire_put_be(c->frame, (unsigned long)w.len);
-        wire_put_be(c->frame + 4, CTL_NONE);
-        wire_put_be(c->frame + 8, 0), wire_put_be(c->frame + 12, 0), wire_put_be(c->frame + 16, 0);
+        aw_put_be32(c->frame, (aw_u32)w.len);
+        aw_put_be32(c->frame + 4, (aw_u32)CTL_NONE);
+        aw_put_be32(c->frame + 8, 0), aw_put_be32(c->frame + 12, 0), aw_put_be32(c->frame + 16, 0);
         if (c->transport.send(c->transport.context, c->frame, 20 + w.len, AUDIO_STREAM_WAIT_MS) < 0)
                 return 0;
         for (;;)
@@ -3774,9 +3774,9 @@ b32 audio_play_stream(const char *name, long rate, long (*fill)(void *context, s
                 got = fill(context, (short *)(frame + 20), frames);
                 if (got <= 0)
                         break;
-                wire_put_be(frame, (unsigned long)(got * 4));
-                wire_put_be(frame + 4, channel);
-                wire_put_be(frame + 8, 0), wire_put_be(frame + 12, 0), wire_put_be(frame + 16, 0);
+                aw_put_be32(frame, (aw_u32)(got * 4));
+                aw_put_be32(frame + 4, (aw_u32)channel);
+                aw_put_be32(frame + 8, 0), aw_put_be32(frame + 12, 0), aw_put_be32(frame + 16, 0);
                 if (c.transport.send(c.transport.context, frame, 20 + got * 4, AUDIO_STREAM_WAIT_MS) < 0)
                 {
                         string_format(log, "audio: the connection to the sound server broke while %s played.\n", name);

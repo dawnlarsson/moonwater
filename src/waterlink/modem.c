@@ -991,9 +991,9 @@ static bipolar modem_play_samples(struct ctl *c, unsigned long channel, const b1
                         tone[2 * i + 1] = right ? right[at + i] : 0;
                 }
                 ctl_budget(c);
-                wire_put_be(modem_frame, (unsigned long)(frames * 4));
-                wire_put_be(modem_frame + 4, channel);
-                wire_put_be(modem_frame + 8, 0), wire_put_be(modem_frame + 12, 0), wire_put_be(modem_frame + 16, 0);
+                aw_put_be32(modem_frame, (aw_u32)(frames * 4));
+                aw_put_be32(modem_frame + 4, (aw_u32)channel);
+                aw_put_be32(modem_frame + 8, 0), aw_put_be32(modem_frame + 12, 0), aw_put_be32(modem_frame + 16, 0);
                 if (c->transport.send(c->transport.context, modem_frame, 20 + frames * 4, ctl_left(c)) < 0)
                         return -1;
                 at += frames;
@@ -1564,8 +1564,8 @@ static p8 modem_read_frames(struct ctl *c, unsigned long channel, p8 capture)
                         return 1;
                 if (c->transport.receive(c->transport.context, head, 20, MODEM_IO_MS) < 0)
                         return 0;
-                size = wire_be32(head);
-                got = wire_be32(head + 4);
+                size = (unsigned long)aw_be32(head);
+                got = (unsigned long)aw_be32(head + 4);
                 if (size > MODEM_FRAME_IN)
                         return 0;
                 if (size && c->transport.receive(c->transport.context, modem_frame_in, (long)size, MODEM_IO_MS) < 0)
@@ -1610,10 +1610,10 @@ static p8 modem_record_create(struct ctl *c, unsigned long *channel)
         wire_w_bool(&w, 0);         // latency adjustment
         wire_w_byte(&w, 'P');
         wire_w_string(&w, "media.name");
-        wire_w_u32(&w, (unsigned long)wire_len(name));
+        wire_w_u32(&w, (unsigned long)aw_strlen(name));
         wire_w_byte(&w, 'x');
-        wire_w_be32(&w, (unsigned long)wire_len(name));
-        wire_w_raw(&w, name, wire_len(name));
+        wire_w_be32(&w, (unsigned long)aw_strlen(name));
+        wire_w_raw(&w, name, (long)aw_strlen(name));
         wire_w_byte(&w, 'N');
         wire_w_u32(&w, CTL_NONE); // direct: no meter of another's
         wire_w_bool(&w, 0);       // early requests
