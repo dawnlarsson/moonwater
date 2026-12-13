@@ -22261,7 +22261,7 @@ static int ui_list_paint_icon(struct ui address_to ui, const struct ui_row addre
                 ui_file_icon(ui, row->file - 1, ext, fx, file_y, file_size, file_ink);
                 return file_size;
         }
-        else if (row->icon)
+        else if (row->icon && !(row->kind == UI_ROW_BUTTON && (!row->words || !row->words[0])))
                 ui_icon(ui, row->icon - 1, dx, y, size, 0, icon_ink);
         return size;
 }

@@ -41,7 +41,6 @@ enum
         SOFTWARE_INSTALLED,
         SOFTWARE_SOURCES,
         SOFTWARE_DEFAULTS,
-        SOFTWARE_TERMINAL,
         SOFTWARE_GROUPS,
         SOFTWARE_CHOICES = SOFTWARE_GROUPS // the apps that open the kind whose menu is open (moonwater defaults KIND): no group of the page
 };
@@ -119,11 +118,13 @@ static struct
         struct ui_text custom_field;
         struct ui_control custom_well;
         struct ui_control custom_btn[2]; // 0: Cancel, 1: Save
+        b32 term_open;
         b32 term_running;
         b32 term_failed;
         char term_title[SOFTWARE_STATUS];
         char term_lines[SOFTWARE_TERM_LINES][SOFTWARE_STATUS];
         int term_count;
+        struct ui_control term_btn;
 } software;
 
 static struct ui_app software_app;
@@ -476,24 +477,6 @@ static fn software_describe(int id, struct ui_row address_to row)
                 row->kind = UI_ROW_CHOICE, row->dim = software_busy();
                 return;
         }
-        if (group == SOFTWARE_TERMINAL)
-        {
-                if (id == 0)
-                {
-                        row->section = 1, row->header = "Terminal";
-                        row->label = software.term_title[0] ? software.term_title : "No active task";
-                        row->value = software.term_running ? "Running..." : software.term_failed ? "Failed" : software.term_count > 0 ? "Done" : "";
-                        if (software.term_running)
-                                row->kind = UI_ROW_BUTTON, row->words = "Cancel";
-                        return;
-                }
-                if (id - 1 < software.term_count)
-                {
-                        row->section = 2, row->header = "Output";
-                        row->label = software.term_lines[id - 1];
-                }
-                return;
-        }
         // Sources page: row 0 is Auto-update, row 1 is Last update, rows 2.. are the package managers.
         if (id == 0)
         {
@@ -529,11 +512,11 @@ static fn software_describe(int id, struct ui_row address_to row)
                 row->cells[2] = (ready || other) ? "Installed" : unavail ? "Unavailable" : "Not installed";
                 if (unavail)
                         return (void)(row->cells[3] = "Unavailable", row->dim = true);
-                if (!ready)
-                {
-                        row->kind = UI_ROW_BUTTON, row->dim = software_busy();
+                row->kind = UI_ROW_BUTTON, row->dim = software_busy();
+                if (ready)
+                        row->icon = UI_ICON_REFRESH + 1, row->words = null;
+                else
                         row->words = other ? WORDS(software_take_away) : WORDS(software_set_up);
-                }
                 // The bowl's removal: in the row's menu and on Delete, for a source whose bowl is there.
                 row->remove = !software_is(group, src, 1, "not-set-up");
         }
@@ -542,8 +525,7 @@ static fn software_describe(int id, struct ui_row address_to row)
 static fn software_rebuild(void)
 {
         const struct software_rows address_to r = &software.rows[software.page.chosen];
-        int total = software.page.chosen == SOFTWARE_TERMINAL ? 1 + software.term_count
-                    : r->count + (software.page.chosen == SOFTWARE_SOURCES ? 2 : 0);
+        int total = r->count + (software.page.chosen == SOFTWARE_SOURCES ? 2 : 0);
 
         software.list.ids = total;
         ui_list_begin(&software.list);
@@ -572,16 +554,13 @@ static fn software_term_push(const char address_to text)
                 software.term_count = SOFTWARE_TERM_LINES - 1;
         }
         string_copy_bounded((string_address)software.term_lines[software.term_count++], (string_address)text, sizeof(software.term_lines[0]));
-        if (software.page.chosen == SOFTWARE_TERMINAL)
-                software_rebuild();
+        ui_page_redraw(&software.page);
 }
 
 static fn software_term_open(const char address_to title)
 {
-        software.term_running = true, software.term_failed = false, software.term_count = 0;
+        software.term_open = true, software.term_running = true, software.term_failed = false, software.term_count = 0;
         string_copy_bounded((string_address)software.term_title, (string_address)title, sizeof(software.term_title));
-        software.page.chosen = SOFTWARE_TERMINAL, software.list.focus = -1;
-        ui_scroll_set(&software.list.scroll, 0);
         ui_page_redraw(&software.page);
 }
 
@@ -825,12 +804,6 @@ static fn software_act(int id, int way)
         int group = software.page.chosen;
 
         (void)way;
-        if (group == SOFTWARE_TERMINAL)
-        {
-                if (id == 0 && software.term_running)
-                        ui_job_kill(&software.job);
-                return;
-        }
         if (group == SOFTWARE_SOURCES && id == 0)
         {
                 if (!software_autoupdate_save(!software.autoupdate))
@@ -1057,20 +1030,17 @@ static const char address_to software_group_name(int group)
         return group == SOFTWARE_SEARCH      ? WORDS(software_search)
                : group == SOFTWARE_INSTALLED ? WORDS(software_installed)
                : group == SOFTWARE_SOURCES   ? WORDS(software_sources)
-                                             : group == SOFTWARE_DEFAULTS  ? WORDS(software_defaults)
-                                                                           : "Terminal";
+                                             : WORDS(software_defaults);
 }
 
 static fn software_group_choose(int group)
 {
-        if (group < 0 || group >= SOFTWARE_GROUPS)
-                return;
-        if (software.term_running && group != SOFTWARE_TERMINAL)
+        if (group < 0 || group >= SOFTWARE_GROUPS || software.term_running)
                 return;
         ui_confirm_drop(&software.confirm);
         software.page.chosen = group, software.list.focus = -1;
         ui_scroll_set(&software.list.scroll, 0);
-        if (group != SOFTWARE_TERMINAL && !software.rows[group].read && !(software_busy() && software.job_group == group && software.job_kind == SOFTWARE_JOB_LIST))
+        if (!software.rows[group].read && !(software_busy() && software.job_group == group && software.job_kind == SOFTWARE_JOB_LIST))
                 software_list(group);
         software_rebuild();
 }
@@ -1235,8 +1205,63 @@ static b32 software_custom_event(const struct window_event address_to event)
         return true;
 }
 
+static int software_term_pane_h(void)
+{
+        if (!software.term_open || software.height < 240)
+                return 0;
+        int h = (software.height * 42) / 100;
+        return h < 160 ? 160 : h > 360 ? 360 : h;
+}
+
+static fn software_term_paint(struct ui address_to ui)
+{
+        int pane_h = software_term_pane_h();
+        if (pane_h <= 0)
+                return;
+        int scale = ui->scale > 0 ? ui->scale : 100;
+        int y0 = software.height - pane_h, hdr_h = ui_dev(ui, 36), pad = ui_dev(ui, 12);
+        unsigned int bg = 0xff14161au, hdr_bg = 0xff1c1f26u, fg = 0xffe6e9efu, dim = 0xff9aa3b2u, err = ui_role(UI_ERROR) | 0xff000000u;
+        ui_fill(ui, 0, y0, software.width, pane_h, bg);
+        ui_fill(ui, 0, y0, software.width, hdr_h, hdr_bg);
+        ui_fill(ui, 0, y0, software.width, ui_dev(ui, 1), ui_role(UI_OUTLINE_VARIANT) | 0xff000000u);
+        ui_kit_text(ui, pad, ui_kit_baseline(ui, y0 + (hdr_h - ui_dev(ui, ui_types[UI_LABEL_LARGE].line)) / 2, UI_LABEL_LARGE),
+                    (string_address)(software.term_title[0] ? software.term_title : "Terminal"), UI_LABEL_LARGE, fg, 0);
+        int bw = 88, bh = 26;
+        software.term_btn.kind = UI_BUTTON;
+        software.term_btn.variant = software.term_running ? UI_BUTTON_OUTLINED : UI_BUTTON_PRIMARY;
+        software.term_btn.label = software.term_running ? "Cancel" : "Close";
+        software.term_btn.x = software.width * 100 / scale - bw - 12;
+        software.term_btn.y = (y0 + (hdr_h - ui_dev(ui, bh)) / 2) * 100 / scale;
+        software.term_btn.w = bw, software.term_btn.h = bh;
+        ui_control_draw(ui, &software.term_btn);
+        int line_h = ui_dev(ui, ui_types[UI_CODE].line) + ui_dev(ui, 2);
+        int body_top = y0 + hdr_h + ui_dev(ui, 6), body_h = pane_h - hdr_h - ui_dev(ui, 12);
+        int vis = line_h > 0 ? body_h / line_h : 1;
+        int first = software.term_count > vis ? software.term_count - vis : 0;
+        int ty = body_top;
+        if (software.term_count == 0)
+                ui_kit_text(ui, pad, ui_kit_baseline(ui, ty, UI_CODE), (string_address) "Working...", UI_CODE, dim, 0);
+        else
+                for (int at = first; at < software.term_count && ty + line_h <= y0 + pane_h; at++, ty += line_h)
+                {
+                        unsigned int col = (at + 1 == software.term_count && software.term_failed) ? err : fg;
+                        ui_kit_text(ui, pad, ui_kit_baseline(ui, ty, UI_CODE), (string_address)software.term_lines[at], UI_CODE, col, 0);
+                }
+}
+
 static b32 software_event(const struct window_event address_to event)
 {
+        if (software.term_open && event->type == WINDOW_EVENT_BUTTON && event->a == UI_POINTER_LEFT && (event->flags & WINDOW_KEY_DOWN) &&
+            software_control_hit(&software.term_btn, ui_kit.pointer_x, ui_kit.pointer_y))
+        {
+                if (software.term_running)
+                        ui_job_kill(&software.job);
+                else
+                        software.term_open = false, ui_page_redraw(&software.page);
+                return true;
+        }
+        if (software.term_running)
+                return true;
         if (software_custom_event(event))
                 return true;
         if ((event->type == WINDOW_EVENT_MOTION || event->type == WINDOW_EVENT_BUTTON) && (event->type != WINDOW_EVENT_BUTTON || event->a == UI_POINTER_LEFT) &&
@@ -1276,6 +1301,7 @@ static fn software_paint(unsigned int address_to pixels, int band_top, int band_
         parts.list = &software.list;
         software.page.column.disabled = software.term_running;
         ui_page_paint(ui, &software.page, &parts);
+        software_term_paint(ui);
         software_custom_paint(ui);
 }
 
