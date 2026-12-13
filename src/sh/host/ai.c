@@ -1022,6 +1022,316 @@ static b32 ai_route_pick(const struct ai_inventory address_to inv, const char ad
         return out->ready;
 }
 
+static b32 ai_key_load(const char address_to provider, char address_to out, positive cap)
+{
+        p8 buf[8192];
+        bipolar got;
+        positive plen;
+        b32 found = false;
+        if (!provider || !provider[0] || !out || !cap)
+                return false;
+        out[0] = 0;
+        plen = string_length((string_address)provider);
+        got = file_slurp_regular_at(AT_FDCWD, (string_address)AI_KEYS_FILE, buf, sizeof(buf), O_NOFOLLOW);
+        if (got > 0)
+        {
+                for (positive at = 0; at < (positive)got;)
+                {
+                        positive start = at, end_at, tab;
+                        while (at < (positive)got && buf[at] != '\n')
+                                at++;
+                        end_at = at;
+                        if (at < (positive)got)
+                                at++;
+                        while (end_at > start && buf[end_at - 1] == '\r')
+                                end_at--;
+                        tab = start;
+                        while (tab < end_at && buf[tab] != '\t')
+                                tab++;
+                        if (tab - start == plen && tab + 1 < end_at &&
+                            memory_compare_ascii_case(buf + start, provider, plen) == 0)
+                        {
+                                positive klen = end_at - (tab + 1);
+                                if (klen + 1 > cap)
+                                        klen = cap - 1;
+                                memory_copy(out, buf + tab + 1, klen);
+                                out[klen] = 0;
+                                found = true;
+                                break;
+                        }
+                }
+        }
+        memory_wipe(buf, sizeof(buf));
+        return found;
+}
+
+static b32 ai_parse_ipv4(const char address_to host, p32 address_to out_ip)
+{
+        p32 ip = 0;
+        positive parts = 0;
+        if (!host || !host[0] || !out_ip)
+                return false;
+        if (string_length((string_address)host) == 9 && memory_compare_ascii_case(host, "localhost", 9) == 0)
+                return *out_ip = 0x7f000001u, true;
+        for (positive i = 0; host[i];)
+        {
+                positive val = 0, digits = 0;
+                while (host[i] >= '0' && host[i] <= '9' && digits < 3)
+                        val = val * 10 + (positive)(host[i++] - '0'), digits++;
+                if (digits == 0 || val > 255 || parts >= 4)
+                        return false;
+                ip = (ip << 8) | (p32)val;
+                parts++;
+                if (host[i] == '.')
+                        i++;
+                else if (host[i] != 0)
+                        return false;
+        }
+        if (parts != 4)
+                return false;
+        *out_ip = ip;
+        return true;
+}
+
+static b32 ai_parse_url(const char address_to url, char address_to host, positive hcap, unsigned short address_to port)
+{
+        positive at = 0, h = 0;
+        unsigned short def_port = 80;
+        if (!url || !host || !hcap || !port)
+                return false;
+        if (memory_compare_ascii_case(url, "http://", 7) == 0)
+                at = 7, def_port = 80;
+        else if (memory_compare_ascii_case(url, "https://", 8) == 0)
+                at = 8, def_port = 443;
+        else
+                return false;
+        while (url[at] && url[at] != ':' && url[at] != '/' && h + 1 < hcap)
+                host[h++] = url[at++];
+        host[h] = 0;
+        if (h == 0)
+                return false;
+        *port = def_port;
+        if (url[at] == ':')
+        {
+                positive p = 0;
+                at++;
+                while (url[at] >= '0' && url[at] <= '9' && p < 65536)
+                        p = p * 10 + (positive)(url[at++] - '0');
+                if (p == 0 || p > 65535)
+                        return false;
+                *port = (unsigned short)p;
+        }
+        return true;
+}
+
+static fn ai_send_http(b32 fd, const char address_to status, const char address_to body)
+{
+        char hdr[256];
+        char len_str[24];
+        positive blen = string_length((string_address)body);
+        positive n = blen, r = 0, li = 0;
+        char rev[24];
+        if (n == 0)
+                len_str[li++] = '0';
+        else
+        {
+                while (n > 0 && r < sizeof(rev))
+                        rev[r++] = (char)('0' + (n % 10)), n /= 10;
+                while (r > 0 && li + 1 < sizeof(len_str))
+                        len_str[li++] = rev[--r];
+        }
+        len_str[li] = 0;
+        hdr[0] = 0;
+        string_append_bounded((string_address)hdr, (string_address) "HTTP/1.1 ", sizeof(hdr));
+        string_append_bounded((string_address)hdr, (string_address)status, sizeof(hdr));
+        string_append_bounded((string_address)hdr, (string_address) "\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: ", sizeof(hdr));
+        string_append_bounded((string_address)hdr, (string_address)len_str, sizeof(hdr));
+        string_append_bounded((string_address)hdr, (string_address) "\r\n\r\n", sizeof(hdr));
+        (void)system_write_all((positive)fd, hdr, string_length((string_address)hdr));
+        if (blen)
+                (void)system_write_all((positive)fd, body, blen);
+}
+
+static fn ai_json_extract_model(const char address_to body, positive body_len, char address_to out, positive cap)
+{
+        const char address_to hit;
+        positive at, w = 0;
+        if (!out || !cap)
+                return;
+        out[0] = 0;
+        if (!body || body_len < 10)
+                return;
+        hit = (const char address_to)memory_search_ascii_case(body, body_len, "\"model\"", 7);
+        if (!hit)
+                return;
+        at = (positive)(hit - body) + 7;
+        while (at < body_len && (body[at] == ' ' || body[at] == '\t' || body[at] == ':'))
+                at++;
+        if (at >= body_len || body[at] != '"')
+                return;
+        at++;
+        while (at < body_len && body[at] != '"' && w + 1 < cap)
+                out[w++] = body[at++];
+        out[w] = 0;
+}
+
+static b32 ai_proxy_upstream(b32 client_fd, const struct ai_route address_to rt, const char address_to body, positive body_len)
+{
+        char host[128];
+        unsigned short port = 0;
+        p32 ip = 0;
+        bipolar up;
+        char key[256];
+        char hdr[1024];
+        char len_str[24];
+        char chunk[4096];
+        const char address_to target_path = rt->dialect == AI_DIALECT_ANTHROPIC ? "/v1/messages" : "/v1/chat/completions";
+        positive n = body_len, r = 0, li = 0;
+        char rev[24];
+
+        if (!ai_parse_url(rt->endpoint, host, sizeof(host), &port) || !ai_parse_ipv4(host, &ip))
+                return false;
+        up = http_stream_open(ip, port, 30);
+        if (up < 0)
+                return false;
+
+        if (n == 0)
+                len_str[li++] = '0';
+        else
+        {
+                while (n > 0 && r < sizeof(rev))
+                        rev[r++] = (char)('0' + (n % 10)), n /= 10;
+                while (r > 0 && li + 1 < sizeof(len_str))
+                        len_str[li++] = rev[--r];
+        }
+        len_str[li] = 0;
+
+        hdr[0] = 0;
+        string_append_bounded((string_address)hdr, (string_address) "POST ", sizeof(hdr));
+        string_append_bounded((string_address)hdr, (string_address)target_path, sizeof(hdr));
+        string_append_bounded((string_address)hdr, (string_address) " HTTP/1.1\r\nHost: ", sizeof(hdr));
+        string_append_bounded((string_address)hdr, (string_address)host, sizeof(hdr));
+        string_append_bounded((string_address)hdr, (string_address) "\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: ", sizeof(hdr));
+        string_append_bounded((string_address)hdr, (string_address)len_str, sizeof(hdr));
+        string_append_bounded((string_address)hdr, (string_address) "\r\n", sizeof(hdr));
+        if (ai_key_load(rt->server_name, key, sizeof(key)))
+        {
+                if (rt->dialect == AI_DIALECT_ANTHROPIC)
+                {
+                        string_append_bounded((string_address)hdr, (string_address) "x-api-key: ", sizeof(hdr));
+                        string_append_bounded((string_address)hdr, (string_address)key, sizeof(hdr));
+                        string_append_bounded((string_address)hdr, (string_address) "\r\nanthropic-version: 2023-06-01\r\n", sizeof(hdr));
+                }
+                else
+                {
+                        string_append_bounded((string_address)hdr, (string_address) "Authorization: Bearer ", sizeof(hdr));
+                        string_append_bounded((string_address)hdr, (string_address)key, sizeof(hdr));
+                        string_append_bounded((string_address)hdr, (string_address) "\r\n", sizeof(hdr));
+                }
+                memory_wipe(key, sizeof(key));
+        }
+        string_append_bounded((string_address)hdr, (string_address) "\r\n", sizeof(hdr));
+        (void)system_write_all((positive)up, hdr, string_length((string_address)hdr));
+        memory_wipe(hdr, sizeof(hdr));
+        if (body_len)
+                (void)system_write_all((positive)up, body, body_len);
+
+        for (;;)
+        {
+                bipolar got = socket_receive((b32)up, chunk, sizeof(chunk), 0, null, null);
+                if (got <= 0)
+                        break;
+                if (system_write_all((positive)client_fd, chunk, (positive)got) != got)
+                        break;
+        }
+        socket_close((b32)up);
+        return true;
+}
+
+static fn ai_serve_client(b32 client_fd)
+{
+        static struct ai_inventory inv;
+        char req[16384];
+        bipolar got;
+        positive hdr_end;
+
+        (void)network_stream_timeout(client_fd, 15, 0);
+        got = socket_receive(client_fd, req, sizeof(req) - 1, 0, null, null);
+        if (got <= 0)
+                return;
+        req[got] = 0;
+        hdr_end = (positive)http_parse_header_end(req, (positive)got);
+        if (hdr_end == 0 || hdr_end > (positive)got)
+                return ai_send_http(client_fd, "400 Bad Request", "{\"error\":\"malformed request\"}\n");
+
+        if (memory_compare_ascii_case(req, "GET /health ", 12) == 0)
+                return ai_send_http(client_fd, "200 OK", "{\"status\":\"ok\"}\n");
+
+        if (memory_compare_ascii_case(req, "GET /v1/models ", 15) == 0)
+        {
+                char json[8192];
+                ai_discover(&inv);
+                json[0] = 0;
+                string_append_bounded((string_address)json, (string_address) "{\"object\":\"list\",\"data\":[", sizeof(json));
+                for (positive m = 0; m < inv.model_count; m++)
+                {
+                        if (m > 0)
+                                string_append_bounded((string_address)json, (string_address) ",", sizeof(json));
+                        string_append_bounded((string_address)json, (string_address) "{\"id\":\"", sizeof(json));
+                        string_append_bounded((string_address)json, (string_address)inv.models[m].name, sizeof(json));
+                        string_append_bounded((string_address)json, (string_address) "\",\"object\":\"model\",\"owned_by\":\"", sizeof(json));
+                        string_append_bounded((string_address)json, (string_address)inv.models[m].source, sizeof(json));
+                        string_append_bounded((string_address)json, (string_address) "\"}", sizeof(json));
+                }
+                string_append_bounded((string_address)json, (string_address) "]}\n", sizeof(json));
+                return ai_send_http(client_fd, "200 OK", json);
+        }
+
+        if (memory_compare_ascii_case(req, "POST /v1/chat/completions ", 26) == 0)
+        {
+                struct ai_route rt;
+                char want_model[AI_NAME_MAX];
+                const char address_to body = req + hdr_end;
+                positive body_len = (positive)got - hdr_end;
+                ai_json_extract_model(body, body_len, want_model, sizeof(want_model));
+                ai_discover(&inv);
+                if (!ai_route_pick(&inv, want_model[0] ? want_model : null, AI_TIER_EXTERNAL, &rt))
+                        return ai_send_http(client_fd, "503 Service Unavailable", "{\"error\":\"no ai route available\"}\n");
+                if (!ai_proxy_upstream(client_fd, &rt, body, body_len))
+                        return ai_send_http(client_fd, "502 Bad Gateway", "{\"error\":\"upstream unreachable\"}\n");
+                return;
+        }
+        ai_send_http(client_fd, "404 Not Found", "{\"error\":\"not found\"}\n");
+}
+
+static b32 ai_serve(unsigned short port)
+{
+        bipolar srv = socket_new(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        b32 one = 1;
+        socket_address_internet here = {
+            .family = AF_INET,
+            .port = network_order_16(port),
+            .host = network_order_32(0x7f000001u),
+        };
+        if (srv < 0)
+                return host_refuse("ai: cannot create gateway socket\n");
+        (void)socket_option_set((b32)srv, SOL_SOCKET, SO_REUSEADDR, address_of one, sizeof(one));
+        if (socket_bind((b32)srv, address_of here, sizeof(here)) < 0 || socket_listen((b32)srv, 16) < 0)
+        {
+                socket_close((b32)srv);
+                return host_refuse("ai: cannot bind 127.0.0.1:%u\n", (unsigned int)port);
+        }
+        host_say(log, "ai: listening on http://127.0.0.1:%u\n", (unsigned int)port);
+        for (;;)
+        {
+                bipolar cfd = socket_accept((b32)srv, null, null, SOCK_CLOEXEC);
+                if (cfd < 0)
+                        continue;
+                ai_serve_client((b32)cfd);
+                socket_close((b32)cfd);
+        }
+}
+
 static b32 host_ai(string_address address_to arguments, positive count)
 {
         static struct ai_inventory inv;
@@ -1180,7 +1490,34 @@ static b32 host_ai(string_address address_to arguments, positive count)
                 (void)ai_key_set(name, "");
                 return 0;
         }
-        return host_refuse("usage: moonwater ai [status|list|route|add|remove|default|policy]\n");
+        if (string_equals((string_address)sub, (string_address) "serve"))
+        {
+                struct ai_policy p;
+                unsigned short port;
+                ai_policy_load(&p);
+                port = p.gateway_port ? p.gateway_port : AI_DEFAULT_GATEWAY_PORT;
+                for (positive i = 3; i + 1 < count; i += 2)
+                {
+                        if (string_equals(arguments[i], (string_address) "--listen"))
+                        {
+                                const char address_to s = (const char address_to)arguments[i + 1];
+                                const char address_to colon = s;
+                                positive v = 0;
+                                while (*colon && *colon != ':')
+                                        colon++;
+                                if (*colon == ':')
+                                        colon++;
+                                else
+                                        colon = s;
+                                while (*colon >= '0' && *colon <= '9' && v < 65536)
+                                        v = v * 10 + (positive)(*colon++ - '0');
+                                if (v >= 1024 && v <= 65535)
+                                        port = (unsigned short)v;
+                        }
+                }
+                return ai_serve(port);
+        }
+        return host_refuse("usage: moonwater ai [status|list|route|add|remove|default|policy|serve]\n");
 }
 
 #endif // MOONWATER_AI_INCLUDED
