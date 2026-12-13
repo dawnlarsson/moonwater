@@ -58,6 +58,7 @@ static struct
         unsigned long watched_ino;
         unsigned int watched_major, watched_minor;
         long last_rewatch;
+        long accept_after;      // while the clock is before it the listener is not polled: accept ran out of descriptors or memory
 } sessionbus = {-1, -1, -1, {0}, "/root", SESSIONBUS_PATH, 1, 0, 0, 0, 0, 0, 0};
 
 static long sessionbus_call(positive number, positive a, positive b, positive c, positive d, positive e, positive f)
@@ -665,7 +666,13 @@ static void sessionbus_accept(void)
                 long fd = sessionbus_call(syscall(accept4), (positive)sessionbus.listen, 0, 0, 0x800 | 0x80000, 0, 0), slot;
 
                 if (fd < 0)
+                {
+                        // EMFILE, ENFILE, ENOMEM, ENOBUFS: the connection stays queued and the listener stays readable, so polling it
+                        // again at once would spin; it is let be for a moment while clients go and free descriptors
+                        if (fd == -24 || fd == -23 || fd == -12 || fd == -105)
+                                sessionbus.accept_after = sessionbus_now(0) + 100;
                         return;
+                }
                 // SOL_SOCKET, SO_PEERCRED: the kernel's word for who is on the other end.
                 if (sessionbus_call(syscall(getsockopt), (positive)fd, 1, 17, (positive)credentials, (positive)&size, 0) < 0 ||
                     size != sizeof credentials || credentials[1] == -1)
@@ -973,8 +980,11 @@ b32 sessionbus_main()
                 positive timeout[2] = {(positive)(wait / 1000), (positive)(wait % 1000) * 1000000};
                 long now;
 
-                watch[count] = (struct sessionbus_poll){sessionbus.listen, SESSIONBUS_POLLIN, 0};
-                owner[count++] = -1;
+                if (sessionbus_now(0) >= sessionbus.accept_after)
+                {
+                        watch[count] = (struct sessionbus_poll){sessionbus.listen, SESSIONBUS_POLLIN, 0};
+                        owner[count++] = -1;
+                }
                 if (sessionbus.signals >= 0)
                 {
                         watch[count] = (struct sessionbus_poll){sessionbus.signals, SESSIONBUS_POLLIN, 0};
