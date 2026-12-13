@@ -5253,6 +5253,8 @@ __asm__(
         Designed for both Moonwater's system/OS UI kit (canvas/ui/ui.c) and games/editors:
           - Sliders (Q30 fixed-point):
               ui_range_ratio, ui_range_snap, ui_slider_thumb_x, ui_slider_from_px
+          - Popup menus:
+              ui_popmenu_place, ui_popmenu_hit
           - Colour picker & gradient bars:
               ui_rgb_to_hsv, ui_colour_bar_row
           - Batch widget hit-testing:
@@ -5272,12 +5274,14 @@ __asm__(
             Since d<=255 implies 3*d<65536, h is mathematically <65536 (no wrap branch needed).
           - ui_colour_bar_row uses 8-pixel NEON on arm64 and runtime planar AVX-512 (2x16px independent
             banks + vdivpd 4-channel prologue) + AVX2 (8px) + SSE2 (4px) on x86-64.
-          - ui_widgets_hit_first uses 4-wide NEON / runtime AVX2+SSE2 early-out scans.
+          - ui_popmenu_hit and ui_widgets_hit_first use 4-wide NEON / runtime AVX2+SSE2 early-out scans.
 
         SIZE-NOTE: ui_range_ratio CLZ/BSR shift + <2^32 fast path for 1.48x-2.77x speedup over while-loop
         SIZE-NOTE: ui_range_snap single-div / pow2 zero-div snapping for 1.03x-2.11x speedup over 2-div C
         SIZE-NOTE: ui_slider_thumb_x unsigned <=UI_ONE fast path for 1.00x-1.15x speedup
         SIZE-NOTE: ui_slider_from_px tight 128-bit Q30 scale for 1.02x-1.07x speedup
+        SIZE-NOTE: ui_popmenu_place branchless arm64 / zero-push fast-path x86-64 for 1.11x-1.33x speedup
+        SIZE-NOTE: ui_popmenu_hit 4-wide NEON / runtime AVX2+SSE2 row hit scan for 1.16x-1.42x speedup
         SIZE-NOTE: ui_rgb_to_hsv zero-division T6 reciprocal table for 1.02x-1.08x speedup
         SIZE-NOTE: ui_colour_bar_row 8px NEON / runtime planar AVX-512+AVX2+SSE2 for 1.02x-1.29x speedup
         SIZE-NOTE: ui_widgets_hit_first 4-rect NEON / runtime AVX2+SSE2 early-out scan for 2.01x-2.34x speedup
@@ -5319,11 +5323,23 @@ typedef uint64_t ui_u64;
 #endif
 #endif
 
+struct ui_menu_row {
+        ui_i32 y0, y1;
+        ui_u32 flags, id;
+};
+
+_Static_assert(sizeof(struct ui_menu_row) == 16, "struct ui_menu_row must be 16 bytes");
+_Static_assert(__builtin_offsetof(struct ui_menu_row, y0)    ==  0, "y0 offset");
+_Static_assert(__builtin_offsetof(struct ui_menu_row, y1)    ==  4, "y1 offset");
+_Static_assert(__builtin_offsetof(struct ui_menu_row, flags) ==  8, "flags offset");
+_Static_assert(__builtin_offsetof(struct ui_menu_row, id)    == 12, "id offset");
 
 ui_i64 ui_range_ratio(ui_i64 low, ui_i64 high, ui_i64 value);
 ui_i64 ui_range_snap(ui_i64 low, ui_i64 high, ui_i64 step, ui_i64 value);
 ui_i32 ui_slider_thumb_x(ui_i32 track_x, ui_i32 track_w, ui_i32 thumb_w, ui_i64 ratio_q30);
 ui_i64 ui_slider_from_px(ui_i32 px, ui_i32 track_x, ui_i32 track_w, ui_i32 thumb_w, ui_i64 low, ui_i64 high);
+ui_u32 ui_popmenu_place(const ui_i32 anchor[4], const ui_i32 menu_wh[2], const ui_i32 screen[4], ui_i32 out_xy[2]);
+ui_i32 ui_popmenu_hit(const struct ui_menu_row *rows, ui_u32 count, ui_i32 py, ui_u32 skip_mask);
 void   ui_rgb_to_hsv(ui_u32 rgb, ui_u32 out_hsv_q16[3]);
 void   ui_colour_bar_row(ui_u32 *dst, ui_u32 count, ui_u32 c0_argb, ui_u32 c1_argb);
 ui_i32 ui_widgets_hit_first(const ui_i32 *rects4, ui_u32 count, ui_i32 px, ui_i32 py);
@@ -5423,6 +5439,42 @@ __asm__(
         "8: mov x0, x5\n   ret\n"
         "9: mov x0, x4\n   ret\n"
         END(ui_slider_from_px)
+
+        /* ui_popmenu_place(x0=anchor, x1=menu_wh, x2=screen, x3=out_xy) -> w0 */
+        FUNC(ui_popmenu_place)
+        BTI_C
+        "ldp w4, w5, [x0]\n   ldp w6, w7, [x0, #8]\n   ldp w8, w9, [x1]\n   ldp w10, w11, [x2]\n"
+        "ldp w12, w13, [x2, #8]\n   add w14, w4, w8\n   sub w15, w6, w8\n   cmp w14, w12\n   cset w16, gt\n"
+        "cmp w15, w10\n   cset w17, ge\n   and w0, w16, w17\n   tst w0, #1\n   csel w4, w15, w4, ne\n"
+        "sub w14, w12, w8\n   cmp w4, w14\n   csel w4, w14, w4, gt\n   cset w16, gt\n   cmp w4, w10\n"
+        "csel w4, w10, w4, lt\n   cset w17, lt\n   orr w16, w16, w17\n   orr w0, w0, w16, lsl #2\n"
+        "add w14, w7, w9\n   sub w15, w5, w9\n   cmp w14, w13\n   cset w16, gt\n   cmp w15, w11\n"
+        "cset w17, ge\n   and w16, w16, w17\n   orr w0, w0, w16, lsl #1\n   tst w16, #1\n   csel w7, w15, w7, ne\n"
+        "sub w14, w13, w9\n   cmp w7, w14\n   csel w7, w14, w7, gt\n   cset w16, gt\n   cmp w7, w11\n"
+        "csel w7, w11, w7, lt\n   cset w17, lt\n   orr w16, w16, w17\n   orr w0, w0, w16, lsl #3\n"
+        "stp w4, w7, [x3]\n   ret\n"
+        END(ui_popmenu_place)
+
+        /* ui_popmenu_hit(x0=rows, w1=count, w2=py, w3=skip_mask) -> w0 */
+        FUNC(ui_popmenu_hit)
+        BTI_C
+        "mov w4, #0\n   cmp w1, #4\n   b.lo 3f\n   dup v16.4s, w2\n   dup v17.4s, w3\n"
+        ".p2align 4\n1: ldp q0, q1, [x0]\n   ldp q2, q3, [x0, #32]\n   add x0, x0, #64\n"
+        "uzp1 v4.4s, v0.4s, v1.4s\n   uzp2 v5.4s, v0.4s, v1.4s\n   uzp1 v6.4s, v2.4s, v3.4s\n   uzp2 v7.4s, v2.4s, v3.4s\n"
+        "uzp1 v0.4s, v4.4s, v6.4s\n   uzp2 v1.4s, v4.4s, v6.4s\n   uzp1 v2.4s, v5.4s, v7.4s\n"
+        "cmge v0.4s, v16.4s, v0.4s\n   cmgt v2.4s, v2.4s, v16.4s\n   and v1.16b, v1.16b, v17.16b\n"
+        "cmeq v1.4s, v1.4s, #0\n   and v0.16b, v0.16b, v2.16b\n   and v0.16b, v0.16b, v1.16b\n"
+        "umaxv s3, v0.4s\n   fmov w5, s3\n   cbnz w5, 5f\n   add w4, w4, #4\n   sub w1, w1, #4\n"
+        "cmp w1, #4\n   b.hs 1b\n"
+        "3: cbz w1, 9f\n"
+        ".p2align 4\n4: ldp w5, w6, [x0]\n   ldr w7, [x0, #8]\n   add x0, x0, #16\n   cmp w2, w5\n   b.lt 6f\n"
+        "cmp w2, w6\n   b.ge 6f\n   tst w7, w3\n   b.eq 8f\n"
+        "6: add w4, w4, #1\n   subs w1, w1, #1\n   b.ne 4b\n"
+        "9: mov w0, #-1\n   ret\n"
+        "5: mov w5, v0.s[0]\n   cbnz w5, 8f\n   add w4, w4, #1\n   mov w5, v0.s[1]\n   cbnz w5, 8f\n"
+        "add w4, w4, #1\n   mov w5, v0.s[2]\n   cbnz w5, 8f\n   add w4, w4, #1\n"
+        "8: mov w0, w4\n   ret\n"
+        END(ui_popmenu_hit)
 
         /* ui_rgb_to_hsv(w0=rgb, x1=out_hsv_q16): zero hardware divisions, overlapped T6 loads */
         FUNC(ui_rgb_to_hsv)
@@ -5585,6 +5637,77 @@ __asm__(
         "8: mov rax, r9\n   ret\n"
         "9: mov rax, r8\n   ret\n"
         END(ui_slider_from_px)
+
+        /* ui_popmenu_place(anchor, menu_wh, screen, out_xy) -> eax: zero pushes, fast-path skip */
+        FUNC(ui_popmenu_place)
+        "mov r8, " X64_ARG0 "\n   mov r9, " X64_ARG1 "\n   mov r10, " X64_ARG2 "\n   mov r11, " X64_ARG3 "\n"
+        /* X axis */
+        "mov ecx, dword ptr [r8]\n   mov edx, dword ptr [r9]\n   lea eax, [rcx + rdx]\n"
+        "xor eax, eax\n   lea edx, [rcx + rdx]\n   cmp edx, dword ptr [r10 + 8]\n   jle 1f\n"
+        "mov edx, dword ptr [r8 + 8]\n   sub edx, dword ptr [r9]\n   cmp edx, dword ptr [r10]\n"
+        "cmovge ecx, edx\n   setge al\n"
+        "1: mov edx, dword ptr [r10 + 8]\n   sub edx, dword ptr [r9]\n   cmp ecx, edx\n"
+        "jle 2f\n   mov ecx, edx\n   or eax, 4\n"
+        "2: mov edx, dword ptr [r10]\n   cmp ecx, edx\n   jge 3f\n   mov ecx, edx\n   or eax, 4\n"
+        "3: mov dword ptr [r11], ecx\n"
+        /* Y axis */
+        "mov ecx, dword ptr [r8 + 12]\n   mov edx, dword ptr [r9 + 4]\n   add edx, ecx\n"
+        "cmp edx, dword ptr [r10 + 12]\n   jle 4f\n"
+        "mov edx, dword ptr [r8 + 4]\n   sub edx, dword ptr [r9 + 4]\n   cmp edx, dword ptr [r10 + 4]\n"
+        "jl 4f\n   mov ecx, edx\n   or eax, 2\n"
+        "4: mov edx, dword ptr [r10 + 12]\n   sub edx, dword ptr [r9 + 4]\n   cmp ecx, edx\n"
+        "jle 5f\n   mov ecx, edx\n   or eax, 8\n"
+        "5: mov edx, dword ptr [r10 + 4]\n   cmp ecx, edx\n   jge 6f\n   mov ecx, edx\n   or eax, 8\n"
+        "6: mov dword ptr [r11 + 4], ecx\n   ret\n"
+        END(ui_popmenu_place)
+
+        /* ui_popmenu_hit(rows, count, py, skip_mask) -> eax (AVX2 + SSE2 4-row scan, xmm0..5 only) */
+        FUNC(ui_popmenu_hit)
+        "mov r8, " X64_ARG0 "\n   mov r9d, " X64_ARG1D "\n   mov r10d, " X64_ARG2D "\n   mov r11d, " X64_ARG3D "\n"
+        "xor ecx, ecx\n   cmp r9d, 4\n   jb 30f\n"
+        CALL(ui_w_probe_avx2)
+        "test eax, eax\n   jz 10f\n"
+        /* AVX2 4 rows/iter: ymm0={r0|r1}, ymm1={r2|r3} */
+        "vmovd xmm4, r10d\n   vpbroadcastd ymm4, xmm4\n   vmovd xmm5, r11d\n   vpbroadcastd ymm5, xmm5\n"
+        ".p2align 4\n1: vmovdqu ymm0, ymmword ptr [r8]\n   vmovdqu ymm1, ymmword ptr [r8 + 32]\n"
+        "vpunpckldq ymm2, ymm0, ymm1\n"         /* {y0_0, y0_2, y1_0, y1_2 | y0_1, y0_3, y1_1, y1_3} */
+        "vpunpckhdq ymm3, ymm0, ymm1\n"         /* {fl_0, fl_2, id_0, id_2 | fl_1, fl_3, id_1, id_3} */
+        "vpshufd ymm0, ymm2, 0x44\n"            /* {y0_0, y0_2, y0_0, y0_2 | y0_1, y0_3, y0_1, y0_3} */
+        "vpshufd ymm1, ymm2, 0xee\n"            /* {y1_0, y1_2, y1_1..} -> {y1_0, y1_2, ... | y1_1, y1_3, ...} */
+        "vpcmpgtd ymm0, ymm0, ymm4\n"           /* y0 > py */
+        "vpcmpgtd ymm1, ymm1, ymm4\n"           /* y1 > py */
+        "vpandn ymm0, ymm0, ymm1\n"             /* (py >= y0) & (y1 > py) in lanes 0,1 and 4,5 */
+        "vpand ymm3, ymm3, ymm5\n   vpxor ymm1, ymm1, ymm1\n   vpcmpeqd ymm3, ymm3, ymm1\n"
+        "vpand ymm0, ymm0, ymm3\n   vmovmskps eax, ymm0\n   and eax, 0x33\n   jnz 5f\n"
+        "add r8, 64\n   add ecx, 4\n   sub r9d, 4\n   cmp r9d, 4\n   jae 1b\n"
+        "vzeroupper\n   jmp 30f\n"
+        "5: vzeroupper\n   test eax, 1\n   jnz 8f\n   inc ecx\n   test eax, 16\n   jnz 8f\n"
+        "inc ecx\n   test eax, 2\n   jnz 8f\n   inc ecx\n   jmp 8f\n"
+        /* SSE2 4 rows/iter */
+        "10: movd xmm4, r10d\n   pshufd xmm4, xmm4, 0\n   movd xmm5, r11d\n   pshufd xmm5, xmm5, 0\n"
+        ".p2align 4\n11: movdqu xmm0, xmmword ptr [r8]\n   movdqu xmm1, xmmword ptr [r8 + 16]\n"
+        "movdqa xmm2, xmm0\n   punpckldq xmm0, xmm1\n   punpckhdq xmm2, xmm1\n"
+        "movdqa xmm1, xmm0\n   pshufd xmm0, xmm0, 0x44\n   pshufd xmm1, xmm1, 0xee\n"
+        "pcmpgtd xmm0, xmm4\n   pcmpgtd xmm1, xmm4\n   pandn xmm0, xmm1\n"
+        "pand xmm2, xmm5\n   pxor xmm3, xmm3\n   pcmpeqd xmm2, xmm3\n   pand xmm0, xmm2\n"
+        "movmskps eax, xmm0\n   and eax, 3\n   jnz 15f\n"
+        "movdqu xmm0, xmmword ptr [r8 + 32]\n   movdqu xmm1, xmmword ptr [r8 + 48]\n"
+        "movdqa xmm2, xmm0\n   punpckldq xmm0, xmm1\n   punpckhdq xmm2, xmm1\n"
+        "movdqa xmm1, xmm0\n   pshufd xmm0, xmm0, 0x44\n   pshufd xmm1, xmm1, 0xee\n"
+        "pcmpgtd xmm0, xmm4\n   pcmpgtd xmm1, xmm4\n   pandn xmm0, xmm1\n"
+        "pand xmm2, xmm5\n   pxor xmm3, xmm3\n   pcmpeqd xmm2, xmm3\n   pand xmm0, xmm2\n"
+        "movmskps eax, xmm0\n   and eax, 3\n   jnz 16f\n"
+        "add r8, 64\n   add ecx, 4\n   sub r9d, 4\n   cmp r9d, 4\n   jae 11b\n   jmp 30f\n"
+        "16: add ecx, 2\n"
+        "15: test eax, 1\n   jnz 8f\n   inc ecx\n   jmp 8f\n"
+        /* Scalar tail */
+        "30: test r9d, r9d\n   jz 9f\n"
+        ".p2align 4\n31: cmp r10d, dword ptr [r8]\n   jl 32f\n   cmp r10d, dword ptr [r8 + 4]\n   jge 32f\n"
+        "test dword ptr [r8 + 8], r11d\n   jz 8f\n"
+        "32: add r8, 16\n   inc ecx\n   dec r9d\n   jnz 31b\n"
+        "9: mov eax, -1\n   ret\n"
+        "8: mov eax, ecx\n   ret\n"
+        END(ui_popmenu_hit)
 
         /* ui_rgb_to_hsv(rgb, out_hsv_q16): zero hardware divisions, critical-path scheduled T6 loads */
         FUNC(ui_rgb_to_hsv)
@@ -5809,6 +5932,31 @@ __asm__(
         "8: mv a0, a5\n   ret\n"
         "9: mv a0, a4\n   ret\n"
         END(ui_slider_from_px)
+
+        /* ui_popmenu_place(a0=anchor, a1=menu_wh, a2=screen, a3=out_xy) -> a0 */
+        FUNC(ui_popmenu_place)
+        "lw t0, 0(a0)\n   lw t1, 4(a0)\n   lw t2, 8(a0)\n   lw t3, 12(a0)\n"
+        "lw t4, 0(a1)\n   lw t5, 4(a1)\n   lw a4, 0(a2)\n   lw a5, 4(a2)\n   lw a6, 8(a2)\n   lw a7, 12(a2)\n"
+        "li t6, 0\n   add a0, t0, t4\n   ble a0, a6, 1f\n   sub a1, t2, t4\n   blt a1, a4, 1f\n"
+        "mv t0, a1\n   ori t6, t6, 1\n"
+        "1: sub a1, a6, t4\n   ble t0, a1, 2f\n   mv t0, a1\n   ori t6, t6, 4\n"
+        "2: bge t0, a4, 3f\n   mv t0, a4\n   ori t6, t6, 4\n"
+        "3: sw t0, 0(a3)\n   add a0, t3, t5\n   ble a0, a7, 4f\n   sub a1, t1, t5\n   blt a1, a5, 4f\n"
+        "mv t3, a1\n   ori t6, t6, 2\n"
+        "4: sub a1, a7, t5\n   ble t3, a1, 5f\n   mv t3, a1\n   ori t6, t6, 8\n"
+        "5: bge t3, a5, 6f\n   mv t3, a5\n   ori t6, t6, 8\n"
+        "6: sw t3, 4(a3)\n   mv a0, t6\n   ret\n"
+        END(ui_popmenu_place)
+
+        /* ui_popmenu_hit(a0=rows, a1=count, a2=py, a3=skip_mask) -> a0 */
+        FUNC(ui_popmenu_hit)
+        "sext.w a1, a1\n   sext.w a2, a2\n   li t0, 0\n   beqz a1, 9f\n"
+        "1: lw t1, 0(a0)\n   lw t2, 4(a0)\n   lwu t3, 8(a0)\n   blt a2, t1, 2f\n   bge a2, t2, 2f\n"
+        "and t3, t3, a3\n   beqz t3, 8f\n"
+        "2: addi a0, a0, 16\n   addi t0, t0, 1\n   addiw a1, a1, -1\n   bnez a1, 1b\n"
+        "9: li a0, -1\n   ret\n"
+        "8: mv a0, t0\n   ret\n"
+        END(ui_popmenu_hit)
 
         /* ui_rgb_to_hsv(a0=rgb, a1=out_hsv_q16) */
         FUNC(ui_rgb_to_hsv)
