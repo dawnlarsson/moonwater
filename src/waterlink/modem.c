@@ -433,12 +433,6 @@ sized modem_encode(const p8 *key, sized klen, p32 seq, const p8 *payload, sized 
 #endif
 #include "modem_sync.asm.c"
 
-/* Reads count bytes, least significant bit first, from the bit array at bit position p. */
-static int modem_read_bytes(const p8 *bits, sized nb, sized p, p8 *dst, sized count)
-{
-        return (int)modem_sync_read_bytes(bits, nb, p, dst, count);
-}
-
 /* Notes that the bits before bit are a frame the search refused, so a consumer of the capture may move past it. */
 static void modem_cut(sized *cut_bit, sized bit)
 {
@@ -495,10 +489,10 @@ static int modem_find_frame(const p8 *bits, sized nb, const modem_mac *mac,
                         return -1;
                 i = (sized)hit;
                 p = i + 32;
-                if (modem_read_bytes(bits, nb, p, buf, MODEM_HDR))
+                if (modem_sync_read_bytes(bits, nb, p, buf, MODEM_HDR))
                 {
                         len = buf[0];
-                        if (len <= MODEM_PAYLOAD_MAX && modem_read_bytes(bits, nb, p, buf, MODEM_HDR + len + MODEM_TAG))
+                        if (len <= MODEM_PAYLOAD_MAX && modem_sync_read_bytes(bits, nb, p, buf, MODEM_HDR + len + MODEM_TAG))
                         {
                                 if (modem_memo_has(memo, buf, MODEM_HDR + len + MODEM_TAG))
                                         diff = 0;
