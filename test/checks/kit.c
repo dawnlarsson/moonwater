@@ -12664,10 +12664,11 @@ static fn check_logo_tap(void)
         unsigned char alone = 0;
         b32 standard, tap, right, chord, between, held_down, held_up, repeat, once, modifier;
 
-        standard = compositor_switch_on(SETTING_TASKBAR_LAUNCHER_PATH, "") && compositor_switch_on(SETTING_TASKBAR_LAUNCHER_PATH, "default") &&
-                   compositor_switch_on(SETTING_TASKBAR_LAUNCHER_PATH, "on") && compositor_switch_on(SETTING_TASKBAR_LAUNCHER_PATH, "sideways") &&
-                   !compositor_switch_on(SETTING_TASKBAR_LAUNCHER_PATH, "off");
-        check("launcher tab: the taskbar has the launcher's tab unless its file says off: nothing kept, default and a word that is none of the row's are on", standard);
+        standard = !compositor_switch_on(SETTING_TASKBAR_LAUNCHER_PATH, "") && !compositor_switch_on(SETTING_TASKBAR_LAUNCHER_PATH, "default") &&
+                   compositor_switch_on(SETTING_TASKBAR_LAUNCHER_PATH, "on") && !compositor_switch_on(SETTING_TASKBAR_LAUNCHER_PATH, "sideways") &&
+                   !compositor_switch_on(SETTING_TASKBAR_LAUNCHER_PATH, "off") && !compositor_switch_on(SETTING_TASKBAR_SCENES_PATH, "") &&
+                   compositor_switch_on(SETTING_TASKBAR_SCENES_PATH, "on");
+        check("launcher tab: the taskbar has the launcher's tab only when its file says on: nothing kept, default and a word that is none of the row's are off; the Scenes' cells the same", standard);
 
         tap = !compositor_logo_tap(&alone, CK_HELD_LSUPER, 1, 0) && alone && compositor_logo_tap(&alone, CK_HELD_LSUPER, 0, 0) && !alone;
         right = !compositor_logo_tap(&alone, CK_HELD_RSUPER, 1, 0) && compositor_logo_tap(&alone, CK_HELD_RSUPER, 0, 0);

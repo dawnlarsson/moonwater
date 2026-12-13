@@ -201,7 +201,8 @@ M = [
     (U, "the edge is not turned for a window read from the right", "x = ui_rtl() ? across + across_w - wide : across;", "x = across;"),
     (L, "a name of PATH is drawn as its bytes are", "                ui_label_foreign(into, room, (const p8 address_to)name, string_length((string_address)name));", "                string_copy_bounded((string_address)into, (string_address)name, room);"),
     # ---- the launcher's tab and the logo key ----
-    (R, "the launcher's tab is off unless set", '.path = SETTING_TASKBAR_LAUNCHER_PATH, .standard = "on",', '.path = SETTING_TASKBAR_LAUNCHER_PATH, .standard = "off",'),
+    (R, "the launcher's tab is on unless set", '.path = SETTING_TASKBAR_LAUNCHER_PATH, .standard = "off",', '.path = SETTING_TASKBAR_LAUNCHER_PATH, .standard = "on",'),
+    (R, "the taskbar's Scenes are on unless set", '.path = SETTING_TASKBAR_SCENES_PATH, .standard = "off",', '.path = SETTING_TASKBAR_SCENES_PATH, .standard = "on",'),
     (C_INPUT, "a chord with the logo key is a tap too", "                if (value == 1)\n                        *alone = 0;\n                return 0;", "                return 0;"),
     (C_INPUT, "the logo key with Shift held is a tap", "        if (value == 1)\n                *alone = !others;", "        if (value == 1)\n                *alone = 1;"),
     (C_INPUT, "one press of the logo key taps twice", "        else if (value == 0 && *alone)\n        {\n                *alone = 0;\n                return !others;", "        else if (value == 0 && *alone)\n        {\n                return !others;"),

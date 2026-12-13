@@ -124,6 +124,7 @@
 #define SETTING_TASKBAR_TEXT_PATH "/root/taskbar.text"
 #define SETTING_TASKBAR_LAUNCHER_PATH "/root/taskbar.launcher"
 #define SETTING_TASKBAR_FULLSCREEN_PATH "/root/taskbar.fullscreen"
+#define SETTING_TASKBAR_SCENES_PATH "/root/taskbar.scenes"
 // The panel's layout and its values, each auto (its layout's) or the person's own, in the order of ui.c's TASKBAR_SPEC_*
 // (compositor_taskbar_settings_read reads them in that order).
 #define SETTING_TASKBAR_LAYOUT_PATH "/root/taskbar.layout"
@@ -811,12 +812,13 @@ static const struct settings_row settings_rows[] = {
                       .help = "short chimes for desktop startup, notices, popups and volume changes; off silences them [on]"),
     //  The panel's layout: a set of the values below, each the layout's while its row says auto and the person's own once it says
     //  a value. band is a bar as long as the screen with the tasks and their titles after the launcher; centered the same bar with
-    //  the launcher and the tasks' icons in the middle of the screen; dock a bar as long as what it holds, floating in from the edge.
+    //  the launcher and the tasks' icons in the middle of the screen; dock, the standard, a round bar floating in from the edge, the
+    //  programs pinned at its start and the others in the middle of the screen.
     SETTING_PLAIN_ROW("Taskbar", "Taskbar layout", SETTINGS_CHOICE, 0, ("taskbar", "layout"), "layout ", "band centered dock",
-                      .path = SETTING_TASKBAR_LAYOUT_PATH, .standard = "band", .reset = "band",
+                      .path = SETTING_TASKBAR_LAYOUT_PATH, .standard = "dock", .reset = "dock",
                       .refusal = "taskbar layout is band, centered or dock, not %s\n",
                       .usage = "taskbar layout [band|centered|dock]",
-                      .help = "the taskbar as a bar along the screen with the tasks and their titles at its start, the same bar with the tasks' icons in the middle, or a dock as long as what it holds; every other taskbar value that is auto follows it [band]"),
+                      .help = "the taskbar as a bar along the screen with the tasks and their titles at its start, the same bar with the tasks' icons in the middle, or a round dock floating in from the edge with the pinned programs at its start and the others in the middle; every other taskbar value that is auto follows it [dock]"),
     SETTING_PLAIN_ROW(null, "Taskbar position", SETTINGS_CHOICE, 0, ("taskbar", "position"), "position ", "bottom top left right",
                       .path = SETTING_TASKBAR_POSITION_PATH, .standard = "bottom", .reset = "bottom",
                       .refusal = "taskbar position is bottom, top, left or right, not %s\n",
@@ -839,13 +841,19 @@ static const struct settings_row settings_rows[] = {
                       .unit = "px", .low = 0, .high = 24,
                       .usage = "taskbar padding [PX|default]",
                       .help = "the room inside each taskbar button before what it shows and after it (the icon and title of a task, a tray item, the clock), 0 to 24 pixels at the taskbar scale [12]"),
-    //  On by default: the band has a tab with the launcher's mark at its leading end (the left of a bottom or top band, the top of a
-    //  side one) that opens and closes the launcher beside it, and the logo key pressed and let go alone is a press on it. Off, the
-    //  band has no such tab and the launcher opens from its chord alone, in the middle of the screen.
+    //  Off by default: the band has no tab of the launcher and the launcher opens from its chord alone, in the middle of the screen. On,
+    //  the band has a tab with the launcher's mark at its leading end (the left of a bottom or top band, the top of a side one) that
+    //  opens and closes the launcher beside it, and the logo key pressed and let go alone is a press on it.
     SETTING_PLAIN_ROW(null, "Taskbar launcher button", SETTINGS_SWITCH, 0, ("taskbar", "launcher"), "launcher ", null,
-                      .path = SETTING_TASKBAR_LAUNCHER_PATH, .standard = "on",
+                      .path = SETTING_TASKBAR_LAUNCHER_PATH, .standard = "off",
                       .usage = "taskbar launcher [on|off]",
-                      .help = "a tab with the launcher mark at the start of the taskbar that opens the launcher beside it and puts it away again, as the logo key alone does [on]"),
+                      .help = "a tab with the launcher mark at the start of the taskbar that opens the launcher beside it and puts it away again, as the logo key alone does [off]"),
+    //  Off by default: the band has no cells of the Scenes (a number a Scene, and the add), and a window dragged by its title to the
+    //  band does not open the overview. The Scenes are still there by their keys and the overview's.
+    SETTING_PLAIN_ROW(null, "Taskbar Scenes", SETTINGS_SWITCH, 0, ("taskbar", "scenes"), "scenes ", null,
+                      .path = SETTING_TASKBAR_SCENES_PATH, .standard = "off",
+                      .usage = "taskbar scenes [on|off]",
+                      .help = "the Scenes on the taskbar: a button for each Scene and one to add a Scene, and the overview opened by a window dragged by its title to the taskbar [off]"),
     //  On, which is the default, the band slides off its edge while a window is fullscreen (compositor.c takes it from its file,
     //  and a missing file or a file that says default is on) and comes back when none is. Off, the band stays where it is.
     SETTING_PLAIN_ROW(null, "Taskbar hides for fullscreen", SETTINGS_SWITCH, 0, ("taskbar", "fullscreen"), "fullscreen ", null,
@@ -863,23 +871,23 @@ static const struct settings_row settings_rows[] = {
     //  The layout's values (taskbar.c's taskbar_layouts, ui.c's TASKBAR_SPEC_*), in that order: each auto, the layout's, or the
     //  person's own. A number is in logical pixels at the taskbar scale; a choice's first word is auto and its others the values.
     SETTING_PLAIN_ROW(null, "Taskbar size (pixels)", SETTINGS_SLIDER, 0, ("taskbar", "size"), "size ", null,
-                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_SIZE_PATH, .standard = "48", .reset = "auto", .unit = "px", .low = 24, .high = 128,
+                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_SIZE_PATH, .standard = "34", .reset = "auto", .unit = "px", .low = 24, .high = 128,
                       .usage = "taskbar size [PX|auto]",
                       .help = "how thick the taskbar is, 24 to 128 pixels at the taskbar scale; auto is the layout's [auto]"),
     SETTING_PLAIN_ROW(null, "Taskbar inset (pixels)", SETTINGS_SLIDER, 0, ("taskbar", "inset"), "inset ", null,
-                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_INSET_PATH, .standard = "4", .reset = "auto", .unit = "px", .low = 0, .high = 24,
+                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_INSET_PATH, .standard = "5", .reset = "auto", .unit = "px", .low = 0, .high = 24,
                       .usage = "taskbar inset [PX|auto]",
                       .help = "the room between the taskbar's long edges and its buttons, 0 to 24 pixels at the taskbar scale; auto is the layout's [auto]"),
     SETTING_PLAIN_ROW(null, "Taskbar icon size (pixels)", SETTINGS_SLIDER, 0, ("taskbar", "icon"), "icon ", null,
-                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_ICON_PATH, .standard = "20", .reset = "auto", .unit = "px", .low = 12, .high = 64,
+                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_ICON_PATH, .standard = "22", .reset = "auto", .unit = "px", .low = 12, .high = 64,
                       .usage = "taskbar icon [PX|auto]",
                       .help = "how large a task's icon is, 12 to 64 pixels at the taskbar scale; auto is the layout's [auto]"),
     SETTING_PLAIN_ROW(null, "Taskbar icon button length (pixels)", SETTINGS_SLIDER, 0, ("taskbar", "tile"), "tile ", null,
-                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_TILE_PATH, .standard = "44", .reset = "auto", .unit = "px", .low = 16, .high = 128,
+                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_TILE_PATH, .standard = "36", .reset = "auto", .unit = "px", .low = 16, .high = 128,
                       .usage = "taskbar tile [PX|auto]",
                       .help = "how long a button that shows its icon alone is, 16 to 128 pixels at the taskbar scale; auto is the layout's [auto]"),
     SETTING_PLAIN_ROW(null, "Taskbar text size (pixels)", SETTINGS_SLIDER, 0, ("taskbar", "font"), "font ", null,
-                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_FONT_PATH, .standard = "13", .reset = "auto", .unit = "px", .low = 8, .high = 32,
+                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_FONT_PATH, .standard = "14", .reset = "auto", .unit = "px", .low = 8, .high = 32,
                       .usage = "taskbar font [PX|auto]",
                       .help = "how large the letters of the tasks' titles and the clock are, 8 to 32 pixels at the taskbar scale; auto is the layout's [auto]"),
     SETTING_PLAIN_ROW(null, "Taskbar task titles", SETTINGS_CHOICE, 0, ("taskbar", "titles"), "titles ", "auto off on",
@@ -895,23 +903,23 @@ static const struct settings_row settings_rows[] = {
                       .usage = "taskbar gap [PX|auto]",
                       .help = "the room between two tasks and at the taskbar's ends, 0 to 32 pixels at the taskbar scale; auto is the layout's [auto]"),
     SETTING_PLAIN_ROW(null, "Taskbar button corners (pixels)", SETTINGS_SLIDER, 0, ("taskbar", "radius"), "radius ", null,
-                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_RADIUS_PATH, .standard = "6", .reset = "auto", .unit = "px", .low = 0, .high = 32,
+                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_RADIUS_PATH, .standard = "32", .reset = "auto", .unit = "px", .low = 0, .high = 32,
                       .usage = "taskbar radius [PX|auto]",
                       .help = "how round the corners of the taskbar's buttons are, 0 to 32 pixels at the taskbar scale; auto is the layout's [auto]"),
     SETTING_PLAIN_ROW(null, "Taskbar corners (pixels)", SETTINGS_SLIDER, 0, ("taskbar", "corners"), "corners ", null,
-                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_CORNERS_PATH, .standard = "0", .reset = "auto", .unit = "px", .low = 0, .high = 48,
+                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_CORNERS_PATH, .standard = "48", .reset = "auto", .unit = "px", .low = 0, .high = 48,
                       .usage = "taskbar corners [PX|auto]",
                       .help = "how round the taskbar's own corners are, 0 to 48 pixels at the taskbar scale; auto is the layout's [auto]"),
-    SETTING_PLAIN_ROW(null, "Taskbar tasks place", SETTINGS_CHOICE, 0, ("taskbar", "tasks"), "tasks ", "auto start center",
+    SETTING_PLAIN_ROW(null, "Taskbar tasks place", SETTINGS_CHOICE, 0, ("taskbar", "tasks"), "tasks ", "auto start center split",
                       .path = SETTING_TASKBAR_TASKS_PATH, .standard = "auto", .reset = "auto",
-                      .usage = "taskbar tasks [auto|start|center]",
-                      .help = "the launcher and the tasks at the start of the taskbar, or in the middle of the screen; auto is the layout's [auto]"),
+                      .usage = "taskbar tasks [auto|start|center|split]",
+                      .help = "the launcher and the tasks at the start of the taskbar, in the middle of the screen, or split: the pinned programs at the start and the others in the middle; the pinned come first in each; auto is the layout's [auto]"),
     SETTING_PLAIN_ROW(null, "Taskbar fills the screen", SETTINGS_CHOICE, 0, ("taskbar", "fill"), "fill ", "auto off on",
                       .path = SETTING_TASKBAR_FILL_PATH, .standard = "auto", .reset = "auto",
                       .usage = "taskbar fill [auto|off|on]",
-                      .help = "the taskbar as long as the screen; off, as long as what it holds, in the middle; auto is the layout's [auto]"),
+                      .help = "the taskbar as long as the screen less its distance from the edge; off, as long as what it holds, in the middle; auto is the layout's [auto]"),
     SETTING_PLAIN_ROW(null, "Taskbar distance from the edge (pixels)", SETTINGS_SLIDER, 0, ("taskbar", "edge"), "edge ", null,
-                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_EDGE_PATH, .standard = "0", .reset = "auto", .unit = "px", .low = 0, .high = 48,
+                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_EDGE_PATH, .standard = "10", .reset = "auto", .unit = "px", .low = 0, .high = 48,
                       .usage = "taskbar edge [PX|auto]",
                       .help = "how far the taskbar floats in from the edge of the screen, 0 to 48 pixels at the taskbar scale; auto is the layout's [auto]"),
     SETTING_PLAIN_ROW(null, "Taskbar running mark", SETTINGS_CHOICE, 0, ("taskbar", "mark"), "mark ", "auto line dot none",

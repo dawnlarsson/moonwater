@@ -1461,8 +1461,12 @@ static void check_compositor_scenes_more(void)
         compositor_space_add_id(0, 0);
         target = compositor_scenes_sid(1);
         compositor.drag = 1;
+        taskbar_scenes_set(0);
         compositor_scenes_drag_motion(1, 250, 510);
-        check("scenes more: a window dragged to the band's edge opens the overview, and the window is drawn where the hand has it",
+        check("scenes more: with the taskbar's Scenes off (as it comes), a window dragged to the band's edge opens nothing", !compositor.scenes.open);
+        taskbar_scenes_set(1);
+        compositor_scenes_drag_motion(1, 250, 510);
+        check("scenes more: with them on, a window dragged to the band's edge opens the overview, and the window is drawn where the hand has it",
               compositor.scenes.open && !compositor_scenes_hides(1) && !compositor_scenes_member(1));
         target = compositor_scenes_sid(1);
         memory_copy(c, compositor.scenes.card[1], sizeof(c));
@@ -1470,6 +1474,7 @@ static void check_compositor_scenes_more(void)
         check("scenes more: let go over a Scene card it goes to that Scene, and the overview the drag opened shuts",
               compositor_scenes_drag_drop(1, c[0] + c[2] / 2, c[1] + c[3] / 2) && compositor.row_space[1] == target && !compositor.scenes.open);
         compositor.drag = COMPOSITOR_NONE;
+        taskbar_scenes_set(0);
     }
 }
 

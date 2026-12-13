@@ -435,7 +435,7 @@ static inline b32 ui_click_same(struct ui_click *k, b64 now, int id)
 #define TASKBAR_SPEC_GAP 7      // between two tasks, and at the plate's ends
 #define TASKBAR_SPEC_RADIUS 8   // a button's corners
 #define TASKBAR_SPEC_ROUND 9    // the plate's corners
-#define TASKBAR_SPEC_ALIGN 10   // the launcher and the tasks: 0 at the plate's start, 1 in the middle of the screen
+#define TASKBAR_SPEC_ALIGN 10   // the launcher and the tasks: 0 at the plate's start, 1 in the middle of the screen, 2 the pinned at the start and the others in the middle
 #define TASKBAR_SPEC_FILL 11    // 1: the plate is as long as the screen; 0: as long as what it holds, in the middle
 #define TASKBAR_SPEC_EDGE 12    // how far the plate floats in from the screen's edge
 #define TASKBAR_SPEC_MARK 13    // what shows a task runs: 0 a line along its edge, 1 a dot past it, 2 none
@@ -545,6 +545,8 @@ static int taskbar_display_all(void);
 static void taskbar_text_set(int edge);
 static void taskbar_launcher_set(int on);
 static int taskbar_launcher_on(void);
+static void taskbar_scenes_set(int on);
+static int taskbar_scenes_on(void);
 static void taskbar_hide_set(int on);
 static void taskbar_scale_set(int percent);
 static void taskbar_padding_set(int pixels);
@@ -692,7 +694,7 @@ enum taskbar_cell_act
 {
         TASKBAR_ACT_NONE,
         TASKBAR_ACT_LAUNCHER,    // the launcher's button: put the launcher away when it is up, else start one beside the button
-        TASKBAR_ACT_VOLUME_OPEN, // the volume cell: the mixer beside it
+        TASKBAR_ACT_VOLUME_OPEN, // the speaker: the mixer beside it
         TASKBAR_ACT_VOLUME_MUTE, // the volume cell's middle press: the master mute thrown
         TASKBAR_ACT_VOLUME_STEP, // the wheel over the volume cell: a notch is five percent
         TASKBAR_ACT_MIC_OPEN,    // the microphone cell: the recording strips beside it
@@ -701,7 +703,7 @@ enum taskbar_cell_act
         TASKBAR_ACT_NOTICES_OPEN, // the notices dot: the notices popup beside it
         TASKBAR_ACT_KEYBOARD,    // the keyboard cell: the keyboard on the screen asked for, or put away
         TASKBAR_ACT_SHARE_OPEN,  // the share cell: what is shared, and its Stop, beside it
-        TASKBAR_ACT_QUICK_OPEN,  // the status cell: the quick settings beside it
+        TASKBAR_ACT_QUICK_OPEN,  // the status cell (the battery, or the sliders' mark): the quick settings beside it
         TASKBAR_ACT_CALENDAR_OPEN, // the clock: the calendar and the notifications beside it
         TASKBAR_ACT_OVERFLOW_OPEN, // the arrow: the hidden tray icons beside it
         TASKBAR_ACT_DESKTOP      // the strip at the end: every window put away, or back as it was

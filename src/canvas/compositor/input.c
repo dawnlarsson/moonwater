@@ -1398,7 +1398,7 @@ static void compositor_popup_trigger(const char *named, const char *say, int x, 
         compositor_script_say(say);
 }
 
-static void compositor_volume_open(int x, int y) { compositor_popup_trigger("mixer-quick", "volume_button", x, y, TASKBAR_STATUS); }
+static void compositor_volume_open(int x, int y) { compositor_popup_trigger("mixer-quick", "volume_button", x, y, TASKBAR_VOLUME); }
 static void compositor_mic_open(int x, int y) { compositor_popup_trigger("mixer-quick", "mic_button", x, y, TASKBAR_MIC); }
 static void compositor_notices_open(int x, int y) { compositor_popup_trigger("notices", "notices_button", x, y, TASKBAR_NOTICES); }
 static void compositor_share_open(int x, int y) { compositor_popup_trigger("share", "share_button", x, y, TASKBAR_SHARE); }

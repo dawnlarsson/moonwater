@@ -55,6 +55,7 @@
 # machine-made 2026-12-13 (the calendar the clock opens), not yet read by a person: calendar_clear calendar_date_apr calendar_date_aug calendar_date_dec calendar_date_feb calendar_date_jan calendar_date_jul calendar_date_jun calendar_date_mar calendar_date_may calendar_date_nov calendar_date_oct calendar_date_sep calendar_day_fri calendar_day_mon calendar_day_sat calendar_day_sun calendar_day_thu calendar_day_tue calendar_day_wed calendar_empty calendar_hours calendar_initial_fri calendar_initial_mon calendar_initial_sat calendar_initial_sun calendar_initial_thu calendar_initial_tue calendar_initial_wed calendar_minutes calendar_month_apr calendar_month_aug calendar_month_dec calendar_month_feb calendar_month_jan calendar_month_jul calendar_month_jun calendar_month_mar calendar_month_may calendar_month_nov calendar_month_oct calendar_month_sep calendar_month_year calendar_notifications calendar_now
 # machine-made 2026-12-13 (the panel's values), not yet read by a person: =Taskbar layout =Taskbar size (pixels) =Taskbar inset (pixels) =Taskbar icon size (pixels) =Taskbar icon button length (pixels) =Taskbar text size (pixels) =Taskbar task titles =Taskbar title length (pixels) =Taskbar gap (pixels) =Taskbar button corners (pixels) =Taskbar corners (pixels) =Taskbar fills the screen =Taskbar running mark =Taskbar date =Taskbar show desktop strip =band =centered =dock =line =dot
 # machine-made 2026-12-13 (quick settings, the status cell opens), not yet read by a person: quick_battery_charging quick_battery_full quick_battery_hours quick_battery_minutes quick_dark quick_output =Quick settings
+# machine-made 2026-12-13 (the taskbar's Scenes switch), not yet read by a person: =Taskbar Scenes
 @language pt
 @name Português
 @translated machine
@@ -967,6 +968,7 @@ wallpaper_unsynced	da83	Não foi possível obter os papéis de parede selecionad
 =System	84bc	Sistema
 =System notices	fa89	Avisos do sistema
 =Taskbar	d759	Barra de tarefas
+=Taskbar Scenes	9dbe	Cenas na barra de tarefas
 =Taskbar button corners (pixels)	82c7	Cantos dos botões da barra de tarefas (pixels)
 =Taskbar corners (pixels)	0f15	Cantos da barra de tarefas (pixels)
 =Taskbar date	f82f	Data na barra de tarefas

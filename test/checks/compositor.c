@@ -2748,7 +2748,7 @@ static void taskbar_classic(void)
    the clock), which touch, as one rectangle; false when none is laid. */
 static int tray_span(const struct taskbar_view *view, int *x, int *y, int *w, int *h)
 {
-    static const int ids[] = {TASKBAR_OVERFLOW, TASKBAR_SHARE, TASKBAR_KEYBOARD, TASKBAR_NOTICES, TASKBAR_MIC, TASKBAR_STATUS, TASKBAR_CLOCK};
+    static const int ids[] = {TASKBAR_OVERFLOW, TASKBAR_SHARE, TASKBAR_KEYBOARD, TASKBAR_NOTICES, TASKBAR_MIC, TASKBAR_VOLUME, TASKBAR_STATUS, TASKBAR_CLOCK};
     const int named = (int)(sizeof(ids) / sizeof(ids[0]));
     int r[4] = {0, 0, 0, 0}, any = 0, cx, cy, cw, ch;
 
@@ -3099,13 +3099,16 @@ static void check_taskbar_tray(void)
     taskbar_mic_set(1, 0);
     taskbar_notices_set(1, WINDOWS_ISSUE_WARNING);
     view = compositor_taskbar_view();
-    check("taskbar clock: the clock, the notices, the mic and the status are cells a press finds as themselves",
+    check("taskbar clock: the clock, the notices, the mic, the speaker and the status are cells a press finds as themselves",
           taskbar_slot(&view, TASKBAR_CLOCK, &cx, &cy, &cw, &ch) && taskbar_slot(&view, TASKBAR_NOTICES, &nx, &ny, &nw, &nh) &&
           taskbar_slot(&view, TASKBAR_MIC, &mx, &my, &mw, &mh) && taskbar_slot(&view, TASKBAR_STATUS, &vx, &vy, &vw, &vh) &&
           taskbar_hit_reach(&view, cx + cw / 2, cy + ch / 2, 0) == TASKBAR_CLOCK &&
           taskbar_hit_reach(&view, nx + nw / 2, ny + nh / 2, 0) == TASKBAR_NOTICES &&
           taskbar_hit_reach(&view, mx + mw / 2, my + mh / 2, 0) == TASKBAR_MIC &&
-          taskbar_hit_reach(&view, vx + vw / 2, vy + vh / 2, 0) == TASKBAR_STATUS);
+          taskbar_hit_reach(&view, vx + vw / 2, vy + vh / 2, 0) == TASKBAR_STATUS &&
+          taskbar_slot(&view, TASKBAR_VOLUME, &vx, &vy, &vw, &vh) && taskbar_hit_reach(&view, vx + vw / 2, vy + vh / 2, 0) == TASKBAR_VOLUME &&
+          taskbar_cell_of(TASKBAR_VOLUME, TASKBAR_BUTTON_LEFT) == TASKBAR_ACT_VOLUME_OPEN &&
+          taskbar_cell_of(TASKBAR_STATUS, TASKBAR_BUTTON_LEFT) == TASKBAR_ACT_QUICK_OPEN);
     taskbar_volume_set(0, 0, 0, 0);
     taskbar_mic_set(0, 0);
     taskbar_notices_set(0, 0);
@@ -3134,7 +3137,8 @@ static void check_taskbar_geometry(void)
 
         taskbar_settings_set(positions[at], "primary", "battery none\n");
         view = compositor_taskbar_view();
-        check("taskbar: with the battery none and no sound, no status cell is drawn", !taskbar_slot(&view, TASKBAR_STATUS, &bx, &by, &bw, &bh));
+        check("taskbar: with the battery none and no sound, the status cell is the quick settings' alone, and there is no speaker",
+              taskbar_slot(&view, TASKBAR_STATUS, &bx, &by, &bw, &bh) && !taskbar.battery_item && !taskbar_slot(&view, TASKBAR_VOLUME, &bx, &by, &bw, &bh));
         taskbar.battery_item = 1, taskbar.battery_percent = 50;
         taskbar_changed();
         view = compositor_taskbar_view();
@@ -3166,8 +3170,8 @@ static void check_taskbar_geometry(void)
             struct taskbar_view view = compositor_taskbar_view();
             int ax, ay, aw, ah, clx, cly, clw, clh;
 
-            check("taskbar: auto draws the status cell exactly when the machine has a battery to read",
-                  taskbar_slot(&view, TASKBAR_STATUS, &ax, &ay, &aw, &ah) == present);
+            check("taskbar: auto draws the battery in the status cell exactly when the machine has a battery to read",
+                  taskbar_slot(&view, TASKBAR_STATUS, &ax, &ay, &aw, &ah) && (taskbar.battery_item != 0) == present);
             if (present)
                 check("taskbar: an auto battery's status cell is just left of the clock",
                       taskbar_slot(&view, TASKBAR_CLOCK, &clx, &cly, &clw, &clh) && ax + aw == clx && ay == cly && ah == clh);
@@ -3178,14 +3182,14 @@ static void check_taskbar_geometry(void)
         struct taskbar_view view = compositor_taskbar_view();
         int bx, by, bw, bh;
 
-        check("taskbar: a battery the machine does not have is not drawn", !taskbar_slot(&view, TASKBAR_STATUS, &bx, &by, &bw, &bh));
+        check("taskbar: a battery the machine does not have is not drawn", taskbar_slot(&view, TASKBAR_STATUS, &bx, &by, &bw, &bh) && !taskbar.battery_item);
     }
     taskbar_settings_set("bottom", "primary", "battery none\n");
     {
         struct taskbar_view view = compositor_taskbar_view();
         int bx, by, bw, bh;
 
-        check("taskbar: the battery set to none is not drawn", !taskbar_slot(&view, TASKBAR_STATUS, &bx, &by, &bw, &bh));
+        check("taskbar: the battery set to none is not drawn", taskbar_slot(&view, TASKBAR_STATUS, &bx, &by, &bw, &bh) && !taskbar.battery_item);
     }
 }
 
@@ -3793,16 +3797,18 @@ static void check_taskbar_centre(void)
         taskbar_layout_set(TASKBAR_LAYOUT_DOCK, 0, (const int[TASKBAR_SPECS]){0});
         taskbar_changed();
         taskbar_band(&view, &band[0], &band[1], &band[2], &band[3]);
-        dock = taskbar_plate(&view, 0, &which, &plate[0], &plate[1], &plate[2], &plate[3], &radius) && plate[2] < band[2] / 2 &&
-               centre_off(plate[0] + plate[2] / 2, 960) <= 4 && plate[1] + plate[3] == 1080 - taskbar_px(TASKBAR_SPEC_EDGE, 100) &&
-               plate[3] == taskbar_px(TASKBAR_SPEC_SIZE, 100) && radius == taskbar_px(TASKBAR_SPEC_ROUND, 100);
+        dock = taskbar_plate(&view, 0, &which, &plate[0], &plate[1], &plate[2], &plate[3], &radius) &&
+               plate[0] == taskbar_px(TASKBAR_SPEC_EDGE, 100) && plate[2] == band[2] - 2 * taskbar_px(TASKBAR_SPEC_EDGE, 100) &&
+               plate[1] + plate[3] == 1080 - taskbar_px(TASKBAR_SPEC_EDGE, 100) && plate[3] == taskbar_px(TASKBAR_SPEC_SIZE, 100) &&
+               radius == plate[3] / 2 && centre_slots(&view, first, 0) && centre_slots(&view, last, 2) &&
+               centre_off((first[0] + last[0] + last[2]) / 2, 960) <= 4;
         taskbar_standard();
         language_take('a' | 'r' << 8);
         turned = centre_slots(&view, moon, TASKBAR_LAUNCHER) && centre_slots(&view, first, 0) && first[0] + first[2] <= moon[0] &&
                  moon[0] + moon[2] > 1920 - 2 * taskbar_px(TASKBAR_SPEC_TILE, 100);
         language_take(0);
-        check("taskbar layouts: centered is the launcher and the tasks in the middle of the screen; dock a short plate in the middle, in from "
-              "the edge, as thick and as round as the layout says; read from the right the band is turned over",
+        check("taskbar layouts: centered is the launcher and the tasks in the middle of the screen; dock a round plate across the screen, in "
+              "from the edge, as thick as the layout says, the open tasks in the middle; read from the right the band is turned over",
               centred && dock && turned);
     }
     taskbar_volume_set(0, 0, 0, 0);

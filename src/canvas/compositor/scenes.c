@@ -749,7 +749,8 @@ static int compositor_scenes_point(int x, int y)
 }
 
 /*
-        A window dragged by its title to the band's edge opens the overview on the screen there (auto_opened): a Scene card under the hand
+        A window dragged by its title to the band's edge opens the overview on the screen there (auto_opened), while the taskbar's Scenes
+        are on (taskbar scenes, off as it comes): a Scene card under the hand
         is lit as the drop's, and the window let go over it goes to that Scene ("+" makes it a Scene of its own); let go anywhere else, the
         drag ends as it would have and the overview shuts. True while the hand is over the overview, so the snap's preview is not shown.
 */
@@ -759,7 +760,7 @@ static int compositor_scenes_drag_motion(int row, int x, int y)
         const int (*screens)[4] = compositor_screens(&count);
         int screen, scale, zone, near, drop;
 
-        if (row < 0 || row >= COMPOSITOR_ROWS || compositor.fullscreen[row] || compositor_row_space_exempt(row) || !count)
+        if (!taskbar_scenes_on() || row < 0 || row >= COMPOSITOR_ROWS || compositor.fullscreen[row] || compositor_row_space_exempt(row) || !count)
                 return 0;
         screen = compositor_screen_at(screens, count, x, y);
         screen = screen < 0 ? compositor_screen_of(row) : screen;

@@ -910,6 +910,7 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =System	84bc	System
 =System notices	fa89	System notices
 =Taskbar	d759	Taskbar
+=Taskbar Scenes	9dbe	Taskbar Scenes
 =Taskbar button corners (pixels)	82c7	Taskbar button corners (pixels)
 =Taskbar corners (pixels)	0f15	Taskbar corners (pixels)
 =Taskbar date	f82f	Taskbar date

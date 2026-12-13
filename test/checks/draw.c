@@ -1384,7 +1384,7 @@ static void dl_probes(void)
         view.width = DL_W, view.height = DL_H, view.scale = 100, view.pixels = dl_probe_pixels, view.scene = &dl_probe_scene;
         taskbar_volume_set(1, 60, 0, 0);
         taskbar_mic_set(1, 0);
-        taskbar_volume_cell(&view, taskbar_tree(&view), taskbar_node(&view, TASKBAR_VOLUME), 0xffffffffu, 0xff000000u);
+        taskbar_volume_cell(&view, taskbar_tree(&view), taskbar_node(&view, TASKBAR_VOLUME), 0xffffffffu);
         check("draw list: the speaker cell records, painting nothing", dl_probe_writes() == 0 && !dl_probe_scene.lost && dl_probe_scene.count > 0);
         dl_probe_reset();
         taskbar_mic_cell(&view, taskbar_tree(&view), taskbar_node(&view, TASKBAR_MIC));
