@@ -998,6 +998,7 @@ SHELL_OPTIMIZE_OS_PUSH
 #include "../canvas/ui/ui.c"
 SHELL_OPTIMIZE_OS_POP
 #endif
+#include "host/ai.c"
 SHELL_OPTIMIZE_OS_PUSH
 #include "../canvas/ui/terminal.c"
 SHELL_OPTIMIZE_OS_POP

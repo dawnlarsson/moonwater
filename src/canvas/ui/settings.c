@@ -63,9 +63,6 @@ enum { SETTINGS_FEED_ROWS = 1u, SETTINGS_FEED_WIFI, SETTINGS_FEED_DEVICES, SETTI
 #define SETTINGS_AI_COLUMNS 4    // name, type, status, location
 enum { SETTINGS_AI_SERVERS = 0, SETTINGS_AI_MODELS = 1, SETTINGS_AI_APPS = 2 };
 #define SETTINGS_AI_MAX_ITEMS 128
-#define SETTINGS_AI_MAX_DIR 64
-#define SETTINGS_AI_MAX_MODELS 48
-#define SETTINGS_AI_MAX_PROCS 512
 #define SETTINGS_KEYS_COLUMNS 5  // a key's name, its kind, its id, its state and its fingerprint
 #define SETTINGS_STARTUP_ORDER 1 // and its entries are one ordered group of the kit's (ui_row.order)
 #define SETTINGS_STARTUP_COLUMNS 3   // a table as Waterlink's is: the program (or the command), its command, and a check that starts it
@@ -3460,59 +3457,6 @@ static fn settings_feed_keys(void)
         settings.item_count[SETTINGS_KEYS_LIST] = (int)count;
 }
 
-static b32 settings_ai_try_bin(const char address_to dir, const char address_to name, char address_to out, positive room)
-{
-        char path[256];
-        bipolar fd;
-        string_copy_bounded((string_address)path, (string_address)dir, sizeof(path));
-        string_append_bounded((string_address)path, (string_address) "/", sizeof(path));
-        string_append_bounded((string_address)path, (string_address)name, sizeof(path));
-        fd = system_open_at(AT_FDCWD, (string_address)path, FILE_READ | O_CLOEXEC);
-        if (fd < 0)
-                return false;
-        system_close(fd);
-        string_copy_bounded((string_address)out, (string_address)path, room);
-        return true;
-}
-
-static b32 settings_ai_bin_find(const char address_to name, const char address_to home, char address_to out, positive room)
-{
-        static const char address_to const fixed_dirs[] = {"/usr/local/bin", "/usr/bin", "/bin", "/opt/bin", "/bowls/bin"};
-        char dir[256];
-        for (positive d = 0; d < sizeof(fixed_dirs) / sizeof(fixed_dirs[0]); d++)
-                if (settings_ai_try_bin(fixed_dirs[d], name, out, room))
-                        return true;
-        if (home && home[0])
-        {
-                string_copy_bounded((string_address)dir, (string_address)home, sizeof(dir));
-                string_append_bounded((string_address)dir, (string_address) "/.local/bin", sizeof(dir));
-                if (settings_ai_try_bin(dir, name, out, room))
-                        return true;
-        }
-        {
-                const char address_to env_path = (const char address_to)getenv((string_address) "PATH");
-                positive seg = 0, start = 0;
-                for (positive at = 0; env_path && seg < 16; at++)
-                {
-                        if (env_path[at] != ':' && env_path[at] != 0)
-                                continue;
-                        if (at > start && at - start < sizeof(dir) - 64)
-                        {
-                                positive len = at - start;
-                                memory_copy(dir, env_path + start, len);
-                                dir[len] = 0;
-                                if (settings_ai_try_bin(dir, name, out, room))
-                                        return true;
-                        }
-                        seg++;
-                        if (!env_path[at])
-                                break;
-                        start = at + 1;
-                }
-        }
-        return false;
-}
-
 static fn settings_ai_add(positive address_to count, unsigned char where, const char address_to label,
                           const char address_to kind, const char address_to state, const char address_to detail)
 {
@@ -3527,273 +3471,34 @@ static fn settings_ai_add(positive address_to count, unsigned char where, const 
         (*count)++;
 }
 
-static unsigned int settings_ai_running_servers(const char address_to const comms[], positive server_count)
-{
-        unsigned int mask = 0;
-        bipolar dir = system_open_at(AT_FDCWD, (string_address) "/proc", FILE_READ | O_DIRECTORY | O_CLOEXEC);
-        char buf[4096];
-        positive scanned = 0;
-        if (dir < 0)
-                return 0;
-        for (; scanned < SETTINGS_AI_MAX_PROCS;)
-        {
-                bipolar got = system_read_directory(dir, buf, sizeof(buf));
-                if (got <= 0)
-                        break;
-                for (positive at = 0; at < (positive)got && scanned < SETTINGS_AI_MAX_PROCS;)
-                {
-                        const struct linux_dirent64 address_to rec = (const struct linux_dirent64 address_to)(buf + at);
-                        char comm_path[64], comm[64];
-                        bipolar cfd, n;
-                        if (rec->d_reclen < 20 || at + rec->d_reclen > (positive)got)
-                                break;
-                        at += rec->d_reclen;
-                        if (rec->d_name[0] < '0' || rec->d_name[0] > '9')
-                                continue;
-                        scanned++;
-                        string_copy_bounded((string_address)comm_path, (string_address) "/proc/", sizeof(comm_path));
-                        string_append_bounded((string_address)comm_path, (string_address)rec->d_name, sizeof(comm_path));
-                        string_append_bounded((string_address)comm_path, (string_address) "/comm", sizeof(comm_path));
-                        cfd = system_open_at(AT_FDCWD, (string_address)comm_path, FILE_READ | O_CLOEXEC);
-                        if (cfd < 0)
-                                continue;
-                        n = system_call_3(syscall(read), (positive)cfd, (positive)comm, sizeof(comm) - 1);
-                        system_close(cfd);
-                        if (n <= 0)
-                                continue;
-                        while (n > 0 && (comm[n - 1] == '\n' || comm[n - 1] == '\r'))
-                                n--;
-                        comm[n] = 0;
-                        for (positive s = 0; s < server_count; s++)
-                                if (string_equals((string_address)comm, (string_address)comms[s]))
-                                        mask |= 1u << s;
-                }
-        }
-        system_close(dir);
-        return mask;
-}
-
-static fn settings_ai_scan_ollama(const char address_to base, positive address_to count, positive address_to models)
-{
-        bipolar dir = system_open_at(AT_FDCWD, (string_address)base, FILE_READ | O_DIRECTORY | O_CLOEXEC);
-        char buf[4096];
-        positive seen = 0;
-        if (dir < 0)
-                return;
-        for (; seen < SETTINGS_AI_MAX_DIR && *models < SETTINGS_AI_MAX_MODELS;)
-        {
-                bipolar got = system_read_directory(dir, buf, sizeof(buf));
-                if (got <= 0)
-                        break;
-                for (positive at = 0; at < (positive)got && seen < SETTINGS_AI_MAX_DIR && *models < SETTINGS_AI_MAX_MODELS;)
-                {
-                        const struct linux_dirent64 address_to rec = (const struct linux_dirent64 address_to)(buf + at);
-                        char sub[256], tbuf[2048];
-                        bipolar sdir;
-                        if (rec->d_reclen < 20 || at + rec->d_reclen > (positive)got)
-                                break;
-                        at += rec->d_reclen;
-                        if (rec->d_name[0] == '.')
-                                continue;
-                        seen++;
-                        string_copy_bounded((string_address)sub, (string_address)base, sizeof(sub));
-                        string_append_bounded((string_address)sub, (string_address) "/", sizeof(sub));
-                        string_append_bounded((string_address)sub, (string_address)rec->d_name, sizeof(sub));
-                        sdir = system_open_at(AT_FDCWD, (string_address)sub, FILE_READ | O_DIRECTORY | O_CLOEXEC);
-                        if (sdir < 0)
-                                continue;
-                        for (positive tseen = 0; tseen < 16 && *models < SETTINGS_AI_MAX_MODELS;)
-                        {
-                                bipolar tgot = system_read_directory(sdir, tbuf, sizeof(tbuf));
-                                if (tgot <= 0)
-                                        break;
-                                for (positive tat = 0; tat < (positive)tgot && tseen < 16 && *models < SETTINGS_AI_MAX_MODELS;)
-                                {
-                                        const struct linux_dirent64 address_to trec = (const struct linux_dirent64 address_to)(tbuf + tat);
-                                        char label[SETTINGS_ITEM_LABEL];
-                                        if (trec->d_reclen < 20 || tat + trec->d_reclen > (positive)tgot)
-                                                break;
-                                        tat += trec->d_reclen;
-                                        if (trec->d_name[0] == '.')
-                                                continue;
-                                        tseen++;
-                                        string_copy_bounded((string_address)label, (string_address)rec->d_name, sizeof(label));
-                                        string_append_bounded((string_address)label, (string_address) ":", sizeof(label));
-                                        string_append_bounded((string_address)label, (string_address)trec->d_name, sizeof(label));
-                                        settings_ai_add(count, SETTINGS_AI_MODELS, label, "Ollama", "installed", sub);
-                                        (*models)++;
-                                }
-                        }
-                        system_close(sdir);
-                }
-        }
-        system_close(dir);
-}
-
-static fn settings_ai_scan_hf(const char address_to base, positive address_to count, positive address_to models)
-{
-        bipolar dir = system_open_at(AT_FDCWD, (string_address)base, FILE_READ | O_DIRECTORY | O_CLOEXEC);
-        char buf[4096];
-        positive seen = 0;
-        if (dir < 0)
-                return;
-        for (; seen < SETTINGS_AI_MAX_DIR && *models < SETTINGS_AI_MAX_MODELS;)
-        {
-                bipolar got = system_read_directory(dir, buf, sizeof(buf));
-                if (got <= 0)
-                        break;
-                for (positive at = 0; at < (positive)got && seen < SETTINGS_AI_MAX_DIR && *models < SETTINGS_AI_MAX_MODELS;)
-                {
-                        const struct linux_dirent64 address_to rec = (const struct linux_dirent64 address_to)(buf + at);
-                        char label[SETTINGS_ITEM_LABEL];
-                        positive w = 0;
-                        if (rec->d_reclen < 20 || at + rec->d_reclen > (positive)got)
-                                break;
-                        at += rec->d_reclen;
-                        if (rec->d_name[0] == '.')
-                                continue;
-                        seen++;
-                        if (rec->d_name[0] != 'm' || rec->d_name[1] != 'o' || rec->d_name[2] != 'd' || rec->d_name[3] != 'e' ||
-                            rec->d_name[4] != 'l' || rec->d_name[5] != 's' || rec->d_name[6] != '-' || rec->d_name[7] != '-')
-                                continue;
-                        for (positive k = 8; rec->d_name[k] && w + 1 < sizeof(label); k++)
-                        {
-                                if (rec->d_name[k] == '-' && rec->d_name[k + 1] == '-')
-                                        label[w++] = '/', k++;
-                                else
-                                        label[w++] = rec->d_name[k];
-                        }
-                        label[w] = 0;
-                        if (w)
-                                settings_ai_add(count, SETTINGS_AI_MODELS, label, "HuggingFace", "cached", base), (*models)++;
-                }
-        }
-        system_close(dir);
-}
-
-static fn settings_ai_scan_files(const char address_to base, positive address_to count, positive address_to models)
-{
-        bipolar dir = system_open_at(AT_FDCWD, (string_address)base, FILE_READ | O_DIRECTORY | O_CLOEXEC);
-        char buf[4096];
-        positive seen = 0;
-        if (dir < 0)
-                return;
-        for (; seen < SETTINGS_AI_MAX_DIR && *models < SETTINGS_AI_MAX_MODELS;)
-        {
-                bipolar got = system_read_directory(dir, buf, sizeof(buf));
-                if (got <= 0)
-                        break;
-                for (positive at = 0; at < (positive)got && seen < SETTINGS_AI_MAX_DIR && *models < SETTINGS_AI_MAX_MODELS;)
-                {
-                        const struct linux_dirent64 address_to rec = (const struct linux_dirent64 address_to)(buf + at);
-                        b32 gguf;
-                        if (rec->d_reclen < 20 || at + rec->d_reclen > (positive)got)
-                                break;
-                        at += rec->d_reclen;
-                        if (rec->d_name[0] == '.')
-                                continue;
-                        seen++;
-                        {
-                                positive nlen = string_length((string_address)rec->d_name);
-                                gguf = nlen >= 5 && memory_compare_ascii_case(rec->d_name + nlen - 5, ".gguf", 5) == 0;
-                                if (!gguf && !(nlen >= 12 && memory_compare_ascii_case(rec->d_name + nlen - 12, ".safetensors", 12) == 0))
-                                        continue;
-                        }
-                        settings_ai_add(count, SETTINGS_AI_MODELS, rec->d_name, gguf ? "GGUF" : "Model", "installed", base);
-                        (*models)++;
-                }
-        }
-        system_close(dir);
-}
-
 static fn settings_feed_ai(void)
 {
-        static const struct { const char address_to label, address_to bin, address_to comm; } servers[] = {
-            {"Ollama", "ollama", "ollama"},
-            {"llama.cpp server", "llama-server", "llama-server"},
-            {"vLLM", "vllm", "vllm"},
-            {"LocalAI", "local-ai", "local-ai"},
-            {"LM Studio", "lms", "lmstudio"},
-        };
-        static const char address_to const app_terms[] = {
-            "lmstudio", "lm studio", "jan", "gpt4all", "ollama", "open-webui", "anythingllm",
-            "msty", "kobold", "comfyui", "automatic1111", "aider", "claude", "chatgpt", "cursor", "windsurf",
-        };
-        static const struct { const char address_to label, address_to bin; } cli_apps[] = {
-            {"Aider", "aider"}, {"Claude Code", "claude"}, {"Codex", "codex"}, {"Goose", "goose"}, {"Mods", "mods"},
-        };
-        const char address_to comms[sizeof(servers) / sizeof(servers[0])];
-        const char address_to home = (const char address_to)getenv((string_address) "HOME");
-        positive count = 0, servers_found = 0, models_found = 0, apps_found = 0;
-        unsigned int running;
-        char path[256];
+        static struct ai_inventory inv;
+        positive count = 0;
 
-        for (positive s = 0; s < sizeof(servers) / sizeof(servers[0]); s++)
-                comms[s] = servers[s].comm;
-        running = settings_ai_running_servers(comms, sizeof(servers) / sizeof(servers[0]));
-        for (positive s = 0; s < sizeof(servers) / sizeof(servers[0]); s++)
-        {
-                b32 up = (running & (1u << s)) != 0;
-                b32 found = settings_ai_bin_find(servers[s].bin, home, path, sizeof(path));
-                if (!up && !found)
-                        continue;
-                settings_ai_add(&count, SETTINGS_AI_SERVERS, servers[s].label, "Server", up ? "running" : "installed", found ? path : "/proc");
-                servers_found++;
-        }
-        if (!servers_found)
+        ai_discover(&inv);
+        for (positive s = 0; s < inv.server_count; s++)
+                settings_ai_add(&count, SETTINGS_AI_SERVERS, inv.servers[s].name, "Server",
+                                inv.servers[s].running ? "running" : "installed", inv.servers[s].bin);
+        if (!inv.server_count)
         {
                 const char address_to note = "No local AI servers found";
                 settings_note_add(SETTINGS_AI_LIST, &count, SETTINGS_AI_SERVERS, note, string_length((string_address)note));
         }
 
-        if (home && home[0])
-        {
-                string_copy_bounded((string_address)path, (string_address)home, sizeof(path));
-                string_append_bounded((string_address)path, (string_address) "/.ollama/models/manifests/registry.ollama.ai/library", sizeof(path));
-                settings_ai_scan_ollama(path, &count, &models_found);
-                string_copy_bounded((string_address)path, (string_address)home, sizeof(path));
-                string_append_bounded((string_address)path, (string_address) "/.cache/huggingface/hub", sizeof(path));
-                settings_ai_scan_hf(path, &count, &models_found);
-                string_copy_bounded((string_address)path, (string_address)home, sizeof(path));
-                string_append_bounded((string_address)path, (string_address) "/models", sizeof(path));
-                settings_ai_scan_files(path, &count, &models_found);
-        }
-        settings_ai_scan_ollama("/var/lib/ollama/.ollama/models/manifests/registry.ollama.ai/library", &count, &models_found);
-        settings_ai_scan_files("/var/lib/ollama/models", &count, &models_found);
-        if (!models_found)
+        for (positive m = 0; m < inv.model_count; m++)
+                settings_ai_add(&count, SETTINGS_AI_MODELS, inv.models[m].name, inv.models[m].source,
+                                inv.models[m].state, inv.models[m].path);
+        if (!inv.model_count)
         {
                 const char address_to note = "No local AI models found";
                 settings_note_add(SETTINGS_AI_LIST, &count, SETTINGS_AI_MODELS, note, string_length((string_address)note));
         }
 
-        if (!ui_apps.read)
-                ui_apps_read();
-        for (int a = 0; a < ui_apps.count && apps_found < 32; a++)
-        {
-                const struct ui_app_entry address_to app = &ui_apps.app[a];
-                b32 match = false;
-                if (app->kit)
-                        continue;
-                for (positive t = 0; t < sizeof(app_terms) / sizeof(app_terms[0]); t++)
-                {
-                        positive tlen = string_length((string_address)app_terms[t]);
-                        if (memory_search_ascii_case(app->id, string_length((string_address)app->id), app_terms[t], tlen) ||
-                            memory_search_ascii_case(app->name, string_length((string_address)app->name), app_terms[t], tlen) ||
-                            memory_search_ascii_case(app->words, string_length((string_address)app->words), app_terms[t], tlen))
-                        {
-                                match = true;
-                                break;
-                        }
-                }
-                if (!match)
-                        continue;
-                settings_ai_add(&count, SETTINGS_AI_APPS, app->name[0] ? app->name : app->id, "App", "installed", app->launch[0] ? app->launch : app->source);
-                apps_found++;
-        }
-        for (positive c = 0; c < sizeof(cli_apps) / sizeof(cli_apps[0]) && apps_found < 32; c++)
-                if (settings_ai_bin_find(cli_apps[c].bin, home, path, sizeof(path)))
-                        settings_ai_add(&count, SETTINGS_AI_APPS, cli_apps[c].label, "CLI", "installed", path), apps_found++;
-        if (!apps_found)
+        for (positive a = 0; a < inv.app_count; a++)
+                settings_ai_add(&count, SETTINGS_AI_APPS, inv.apps[a].name, inv.apps[a].kind,
+                                "installed", inv.apps[a].launch);
+        if (!inv.app_count)
         {
                 const char address_to note = "No AI apps found";
                 settings_note_add(SETTINGS_AI_LIST, &count, SETTINGS_AI_APPS, note, string_length((string_address)note));
