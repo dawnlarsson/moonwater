@@ -1568,45 +1568,6 @@ static COLD bipolar netlink_leases_on(b32 handle,
 _Static_assert(sizeof(positive) == sizeof(dw_u64), "positive must be 8 bytes for dns_wire");
 _Static_assert(sizeof(bipolar) == sizeof(dw_i64), "bipolar must be 8 bytes for dns_wire");
 
-static COLD bipolar dns_write_name(p8 address_to into, positive room, string_address name)
-{
-        return (bipolar)dns_wire_write_name(into, room, (const char *)name);
-}
-
-/*
-        A name expanded, following pointers but never in a circle.
-
-        The labels are copied uncompressed into the caller's bytes, and ended
-        says where the name ENDS in the message, which for a compressed name
-        is two bytes on from where it began however far away the pointer led.
-        Each jump lowers the ceiling to its own offset: merely moving
-        backwards is insufficient because labels can step forwards to that
-        same pointer again. The ceiling alone still let a chain of pointers,
-        each one two bytes before the last, cost two thousand jumps a name,
-        and a reply of names at the end of such a chain four milliseconds, so
-        the jumps are counted too. A name longer than 255 bytes is refused
-        whatever the room (RFC 1035 3.1). The spelling is kept as sent; DNS
-        names compare without regard to ASCII case. A caller that reads many
-        names out of one message may pass pointers, the compression jumps they
-        may take between them. A successfully expanded name subtracts its
-        jumps together; a name that would take one more is refused. Ordinary
-        uncompressed labels do no shared-budget work.
-*/
-static COLD bipolar dns_copy_name(p8 address_to message, positive size,
-                             positive at, p8 address_to into, positive room,
-                             positive address_to ended,
-                             positive address_to pointers)
-{
-        return (bipolar)dns_wire_copy_name(message, size, at, into, room,
-                                           ended, pointers);
-}
-
-//      Where a name ends, for a caller with no use for its spelling.
-static COLD bipolar dns_skip_name(p8 address_to message, positive size, positive at)
-{
-        return (bipolar)dns_wire_skip_name(message, size, at);
-}
-
 //      A reader on the message, at a name or a record that a name's end
 //      pointed to: failed and empty when that is past the message.
 static COLD byte_reader dns_message_at(const p8 address_to message,
@@ -1632,9 +1593,9 @@ static COLD bipolar dns_answer_address(p8 address_to message, positive size,
         p8 alias[256];
         positive ended;
         positive pointers = DNS_WORK_POINTERS;
-        bipolar wanted_length = dns_copy_name(message, size, question_at,
-                                              wanted, sizeof wanted,
-                                              address_of ended, address_of pointers);
+        bipolar wanted_length = (bipolar)dns_wire_copy_name(
+            message, size, question_at, wanted, sizeof wanted,
+            address_of ended, address_of pointers);
 
         if (wanted_length < 0)
                 return DNS_MALFORMED;
@@ -1657,7 +1618,7 @@ static COLD bipolar dns_answer_address(p8 address_to message, positive size,
                 {
                         p8 owner[256];
                         //      at moves on to where the owner name ended.
-                        bipolar owner_length = dns_copy_name(
+                        bipolar owner_length = (bipolar)dns_wire_copy_name(
                             message, size, at, owner, sizeof owner, address_of at,
                             address_of pointers);
                         byte_reader tail = dns_message_at(message, size, at);
@@ -1701,7 +1662,7 @@ static COLD bipolar dns_answer_address(p8 address_to message, positive size,
                                 if (has_alias)
                                         return DNS_MALFORMED;
 
-                                alias_length = dns_copy_name(
+                                alias_length = (bipolar)dns_wire_copy_name(
                                     message, size, at, alias, sizeof alias,
                                     address_of target_end, address_of pointers);
 
@@ -2082,8 +2043,9 @@ static COLD bipolar dns_build_request(p8 address_to request, positive room,
 
         if (room < DNS_HEADER + 4 + DNS_EDNS_LENGTH)
                 return DNS_MALFORMED;
-        written = dns_write_name(request + DNS_HEADER,
-                                 room - DNS_HEADER - 4 - DNS_EDNS_LENGTH, name);
+        written = (bipolar)dns_wire_write_name(
+            request + DNS_HEADER, room - DNS_HEADER - 4 - DNS_EDNS_LENGTH,
+            (const char *)name);
         if (written < 0)
                 return written;
         if (address_to mixed)
