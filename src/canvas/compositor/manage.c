@@ -3251,11 +3251,6 @@ static unsigned int compositor_space_add_id(int screen, int activate)
         return sp->id;
 }
 
-static void compositor_space_add(int screen, int activate)
-{
-        (void)compositor_space_add_id(screen, activate);
-}
-
 static void compositor_space_remove_index(int screen, int idx)
 {
         struct compositor_space *sp;

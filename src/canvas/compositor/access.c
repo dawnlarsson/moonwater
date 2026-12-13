@@ -1254,7 +1254,7 @@ static void compositor_access_sticky_publish(void)
 }
 
 // A modifier's kind (WINDOW_KEY_SHIFT, _CONTROL, _ALT, _ALTGR or _SUPER), 0 for a key that is none.
-static unsigned int compositor_access_kind(unsigned int code) { return compositor_held_flags(compositor_held_bit(code)); }
+static unsigned int compositor_access_kind(unsigned int code) { return km_held_flags(km_held_bit(code)); }
 
 // The kinds pressed (down) or let go as the left key of each, the right Alt for AltGr, said from slot at.
 static void compositor_access_kinds(unsigned int at, unsigned int kinds, int down, positive now)

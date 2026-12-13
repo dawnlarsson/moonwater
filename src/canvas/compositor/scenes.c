@@ -574,7 +574,7 @@ static void compositor_scenes_click(int x, int y)
         }
         if (card >= 0)
         {
-                compositor_space_add(compositor.scenes.screen, 1);
+                (void)compositor_space_add_id(compositor.scenes.screen, 1);
                 compositor_scenes_relayout();
                 compositor_scenes_damage();
                 return;

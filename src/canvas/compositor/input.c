@@ -1688,7 +1688,7 @@ static unsigned int compositor_modifiers(void)
 
         for (unsigned int at = 0; at < compositor.input_count; at++)
                 held |= compositor.held[at];
-        return compositor_held_flags(held);
+        return km_held_flags(held);
 }
 
 // Built-in tiling & multi-screen chords (Super+Arrow, Super+Shift+Left/Right).
@@ -1907,7 +1907,7 @@ static int compositor_space_chord(unsigned int code, int value, unsigned int mod
         if (mods4 != WINDOW_KEY_SUPER && nav && code >= 2 && code <= 10)
                 return value == 1 ? compositor_space_switch_index(compositor_space_current_screen(), (int)(code - 2)) : (void)0, 1;
         if (mods4 != WINDOW_KEY_SUPER && nav && code == 49) // N: new desktop Space
-                return value == 1 ? compositor_space_add(compositor_space_current_screen(), 1) : (void)0, 1;
+                return value == 1 ? (void)compositor_space_add_id(compositor_space_current_screen(), 1) : (void)0, 1;
         if (mods4 != WINDOW_KEY_SUPER && nav && code == 17) // W: close current desktop Space
                 return value == 1 ? compositor_space_remove_active(compositor_space_current_screen()) : (void)0, 1;
         if (move && (code == CK_KEY_LEFT || code == CK_KEY_RIGHT))
@@ -1980,7 +1980,7 @@ static int icons_drag_preview_paint(int action, unsigned int items, unsigned int
 
 static void compositor_key(unsigned int at, unsigned int code, int value, positive reported)
 {
-        unsigned int bit = compositor_held_bit(code), characters[2] = {0, 0}, flags, modifiers, chord, mods4;
+        unsigned int bit = km_held_bit(code), characters[2] = {0, 0}, flags, modifiers, chord, mods4;
         int count, target;
 
         taskbar_moon_seen(clock_monotonic_nanoseconds());
@@ -2664,7 +2664,6 @@ static int compositor_grab_begin_client(int row, unsigned int edges, int is_move
 }
 
 #ifdef CONFIG_MOONWATER_WAYLAND
-static void compositor_drag_begin_client(int under) { compositor_drag_start_client(under); }
 static void compositor_drag_stop(int row) { (void)compositor_grab_end(COMPOSITOR_GRAB_STOP, row); }
 #endif
 
@@ -2841,7 +2840,7 @@ static int compositor_button_band(int tab, unsigned int code, int up)
         if (tab == TASKBAR_SPACE_ADD)
         {
                 if (code == COMPOSITOR_BTN_LEFT)
-                        compositor_space_add(compositor.band_hit, 1);
+                        (void)compositor_space_add_id(compositor.band_hit, 1);
                 return 1;
         }
         if (tab <= TASKBAR_SPACE_BASE && tab > TASKBAR_SPACE_BASE - TASKBAR_SPACE_MAX)
@@ -3095,11 +3094,6 @@ static void compositor_pad_key(struct compositor_pad *pad, unsigned int code, in
 
 static int compositor_speed(void) { return compositor.trackpad_speed < 25 || compositor.trackpad_speed > 400 ? 100 : (int)compositor.trackpad_speed; }
 
-static inline long long compositor_scale_rem(long long delta, long long num, long long den, long long *rem)
-{
-        return (long long)inscan_scale_rem((inscan_i64)delta, (inscan_i64)num, (inscan_i64)den, (inscan_i64 *)(void *)rem);
-}
-
 static inline int compositor_scale_rem_i(long long delta, long long num, long long den, int *rem)
 {
         inscan_i64 r = *rem, out = inscan_scale_rem((inscan_i64)delta, (inscan_i64)num, (inscan_i64)den, &r);
@@ -3294,11 +3288,6 @@ static int compositor_wheel_streams(unsigned int at, positive now)
         return (compositor.input_kinds[at] & WINDOWS_INPUT_MOUSE) ? 0 : compositor_wheel_stream(at, now);
 }
 
-static long long compositor_stream_gain(unsigned long long rate)
-{
-        return (long long)inscan_stream_gain((inscan_u64)rate);
-}
-
 static unsigned long long compositor_stream_rate(unsigned int at)
 {
         return (unsigned long long)inscan_stream_rate((const inscan_u64 *)(const void *)compositor.stream_hist[at],
@@ -3308,7 +3297,7 @@ static unsigned long long compositor_stream_rate(unsigned int at)
 static long long compositor_stream_gain_at(unsigned int at, positive now)
 {
         compositor.stream_hist[at][compositor.stream_hist_n[at]++ % COMPOSITOR_STREAM_HIST] = now;
-        return compositor_stream_gain(compositor_stream_rate(at));
+        return (long long)inscan_stream_gain((inscan_u64)compositor_stream_rate(at));
 }
 
 static long long compositor_stream_turn(unsigned int at, long long value120, long long gain, int horizontal)
@@ -4478,13 +4467,13 @@ static void compositor_input_dropped(unsigned int at, positive now)
                         any[k] |= one[k];
                 for (unsigned int code = 0; code < 256 && compositor.held[device]; code++)
                 {
-                        unsigned int bit = compositor_held_bit(code);
+                        unsigned int bit = km_held_bit(code);
                         if (bit && (compositor.held[device] & bit) && !compositor_input_down(one, code))
                                 compositor_key(device, code, 0, now);
                 }
                 for (unsigned int code = 0; code < 256; code++)
-                        if (compositor_held_bit(code) && compositor_input_down(one, code))
-                                compositor.held[device] |= (unsigned char)compositor_held_bit(code);
+                        if (km_held_bit(code) && compositor_input_down(one, code))
+                                compositor.held[device] |= (unsigned char)km_held_bit(code);
         }
         for (unsigned int code = 0; code < 256; code++)
                 if ((compositor.keys_down[code >> 3] >> (code & 7) & 1) && !compositor_input_down(any, code))

@@ -300,17 +300,6 @@ static const struct km_tables compositor_km_tables = {
     (km_u32)(sizeof(compositor_composed) / sizeof(compositor_composed[0])),
 };
 
-static unsigned int compositor_held_bit(unsigned int code)
-{
-        return km_held_bit(code);
-}
-
-// What is held, as the flags a key event carries.
-static unsigned int compositor_held_flags(unsigned int held)
-{
-        return km_held_flags(held);
-}
-
 // A layout by name, or -1; the name it is kept under is what asked for it.
 static int compositor_layout_index(const char *name)
 {

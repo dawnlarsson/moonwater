@@ -505,11 +505,6 @@ static long dbus_variant_sig(const unsigned char *p, long *at, long limit)
 
 /* ---- a body, valid down to its padding ---- */
 
-static long dbus_fixed_size(char c)
-{
-        return (long)dbus_wire_fixed_size((unsigned char)c);
-}
-
 static int dbus_pad_zero(const unsigned char *p, long *at, long limit, long align)
 {
         dbus_i64 pos = *at;
@@ -1044,7 +1039,7 @@ static long dbus_arg_string(const struct dbus_message *m, long index, char *into
         for (long k = 0; sig[k] && k <= index; k++)
         {
                 char c = sig[k];
-                long size = dbus_fixed_size(c), length;
+                long size = (long)dbus_wire_fixed_size((unsigned char)c), length;
 
                 if (size)
                 {
@@ -2449,7 +2444,7 @@ static long dbus_option_at(const struct dbus_message *m, long index, const char 
                         return -1;
                 if (p[sig_at] != 1 || p[sig_at + 1] != (unsigned char)type || !dbus_equal((const char *)p + key_at + 4, key))
                         continue;
-                size = dbus_fixed_size(type);
+                size = (long)dbus_wire_fixed_size((unsigned char)type);
                 return DBUS_ALIGN(sig_at + 3, size ? size : type == 's' || type == 'o' ? 4 : 1);
         }
         return -1;
@@ -2971,7 +2966,7 @@ static long dbus_option_typed(const struct dbus_message *m, long index, const ch
                                 length = -1;
                 if (length < 0)
                         return -1;
-                first = dbus_fixed_size(sig[0]);
+                first = (long)dbus_wire_fixed_size((unsigned char)sig[0]);
                 return DBUS_ALIGN(sig_at + 2 + length, sig[0] == 'a' || sig[0] == 's' || sig[0] == 'o' ? 4 : first ? first : 1);
         }
         return -1;

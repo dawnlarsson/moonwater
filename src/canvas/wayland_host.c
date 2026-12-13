@@ -5230,7 +5230,7 @@ static void compositor_wl_direct_keys_make(void)
 
                 if (!made)
                         for (unsigned int code = 0; code < 256; code++, made = 1)
-                                if (compositor_held_bit(code) || code == CK_CAPSLOCK || code == 69 || code == 70 || code == CK_KEY_MUTE ||
+                                if (km_held_bit(code) || code == CK_CAPSLOCK || code == 69 || code == 70 || code == CK_KEY_MUTE ||
                                     code == CK_KEY_VOLUME_DOWN || code == CK_KEY_VOLUME_UP || code == CK_KEY_MICMUTE)
                                         always[code >> 3] |= (unsigned char)(1u << (code & 7));
                 memory_copy(compositor_wl_direct.keys_refused, always, sizeof always);
