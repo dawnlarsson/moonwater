@@ -334,18 +334,11 @@ static int compositor_scenes_card_close(int card, int *x, int *y, int *side)
         return compositor_close_box(&f, x, y, side);
 }
 
-static int compositor_peek_inside(const int r[4], int x, int y)
-{
-        return r[2] > 0 && r[3] > 0 && x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3];
-}
-
 static int compositor_scenes_on_close(int card, int px, int py)
 {
         int x, y, side;
 
-        if (!compositor_scenes_card_close(card, &x, &y, &side))
-                return 0;
-        return compositor_peek_inside((const int[4]){x, y, side, side}, px, py);
+        return compositor_scenes_card_close(card, &x, &y, &side) && px >= x && px < x + side && py >= y && py < y + side;
 }
 
 // The Space id of Scene card i (the "+" card has none).
@@ -751,8 +744,8 @@ static int compositor_scenes_point(int x, int y)
         const int (*screens)[4] = compositor_screens(&count);
         int screen = compositor.scenes.screen;
 
-        return compositor_scenes_shown() && screen >= 0 && (unsigned int)screen < count && compositor_peek_inside(screens[screen], x, y) &&
-               compositor_band_hit(x, y) == TASKBAR_HIT_NONE;
+        return compositor_scenes_shown() && screen >= 0 && (unsigned int)screen < count && x >= screens[screen][0] && y >= screens[screen][1] &&
+               x < screens[screen][0] + screens[screen][2] && y < screens[screen][1] + screens[screen][3] && compositor_band_hit(x, y) == TASKBAR_HIT_NONE;
 }
 
 /*
@@ -1526,6 +1519,11 @@ static void compositor_peek_shut(void)
         compositor_peek_damage();
         compositor_peek.open = 0, compositor_peek.count = 0, compositor_peek.tab = compositor_peek.band = -1;
         compositor_peek.due = compositor_peek.leave = 0, compositor_peek.hover = -1, compositor_peek.hover_close = 0;
+}
+
+static int compositor_peek_inside(const int r[4], int x, int y)
+{
+        return r[2] > 0 && r[3] > 0 && x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3];
 }
 
 // A point of the popup or of the way to it from the task's button (the bar's own pixels come first: compositor_under).

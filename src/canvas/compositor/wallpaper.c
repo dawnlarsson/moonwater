@@ -1127,9 +1127,7 @@ static int compositor_wall_editor_on_close(int card, int px, int py)
 {
         int x, y, side;
 
-        if (!compositor_wall_editor_close(card, &x, &y, &side))
-                return 0;
-        return compositor_peek_inside((const int[4]){x, y, side, side}, px, py);
+        return compositor_wall_editor_close(card, &x, &y, &side) && px >= x && px < x + side && py >= y && py < y + side;
 }
 
 // The credit of card i, a curated wallpaper's, or none.
@@ -1771,7 +1769,8 @@ static int compositor_wall_editor_point(int x, int y)
         const int (*screens)[4] = compositor_screens(&count);
         int screen = compositor_wall_editor.screen;
 
-        return compositor_wall_editor_shown() && screen >= 0 && (unsigned int)screen < count && compositor_peek_inside(screens[screen], x, y) &&
+        return compositor_wall_editor_shown() && screen >= 0 && (unsigned int)screen < count && x >= screens[screen][0] && y >= screens[screen][1] &&
+               x < screens[screen][0] + screens[screen][2] && y < screens[screen][1] + screens[screen][3] &&
                compositor_band_hit(x, y) == TASKBAR_HIT_NONE;
 }
 
