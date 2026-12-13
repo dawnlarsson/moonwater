@@ -55,7 +55,9 @@ enum
         SOFTWARE_JOB_UPDATE,
         SOFTWARE_JOB_TAKE_AWAY,
         SOFTWARE_JOB_CHOICES, // the apps that open a kind read, for its row's menu
-        SOFTWARE_JOB_DEFAULT  // a kind's app chosen
+        SOFTWARE_JOB_DEFAULT, // a kind's app chosen
+        SOFTWARE_JOB_PICK_APP,  // /launcher -p app picker for a default kind
+        SOFTWARE_JOB_PICK_FILE  // /files -pick open file picker for a default kind
 };
 
 // A row: its line's fields, each an offset into its group's text (a tab of the line made its end).
@@ -109,6 +111,7 @@ static struct
         b32 custom_open;
         int custom_row;
         char custom_kind[64];
+        char pick_result[SOFTWARE_TEXT];
         char custom_error[128];
         struct ui_text custom_field;
         struct ui_control custom_well;
@@ -526,10 +529,15 @@ static fn software_job_data(struct ui_job address_to j)
         b32 added = false;
 
         for (positive at = 0; at < j->length; at++)
-                if (j->buf[at] == '\n')
+                if (j->buf[at] == '\n' || ((software.job_kind == SOFTWARE_JOB_PICK_APP || software.job_kind == SOFTWARE_JOB_PICK_FILE) && j->buf[at] == 0))
                 {
                         j->buf[at] = 0;
-                        if ((software.job_kind == SOFTWARE_JOB_LIST || software.job_kind == SOFTWARE_JOB_CHOICES) &&
+                        if (software.job_kind == SOFTWARE_JOB_PICK_APP || software.job_kind == SOFTWARE_JOB_PICK_FILE)
+                        {
+                                if (!software.pick_result[0] && at > start)
+                                        string_copy_bounded((string_address)software.pick_result, (string_address)(j->buf + start), sizeof(software.pick_result));
+                        }
+                        else if ((software.job_kind == SOFTWARE_JOB_LIST || software.job_kind == SOFTWARE_JOB_CHOICES) &&
                             software_line(software.job_group, j->buf + start, at - start))
                                 added = true;
                         else if (at > start)
@@ -544,6 +552,7 @@ static fn software_job_data(struct ui_job address_to j)
 
 static fn software_list(int group);
 static fn software_choices_open(void);
+static b32 software_start(string_address address_to words, positive count, int kind, int group);
 
 static fn software_job_done(struct ui_job address_to j, b32 killed, positive status)
 {
@@ -560,6 +569,29 @@ static fn software_job_done(struct ui_job address_to j, b32 killed, positive sta
                         software_choices_open();
                 else
                         software.choosing = -1;
+        }
+        else if (kind == SOFTWARE_JOB_PICK_APP || kind == SOFTWARE_JOB_PICK_FILE)
+        {
+                if (!failed && software.pick_result[0] && software.custom_kind[0])
+                {
+                        char picked[SOFTWARE_TEXT];
+                        string_copy_bounded((string_address)picked, (string_address)software.pick_result, sizeof(picked));
+                        if (kind == SOFTWARE_JOB_PICK_APP)
+                        {
+                                for (positive p = 0; picked[p]; p++)
+                                        if (picked[p] == '\t')
+                                        {
+                                                picked[p] = 0;
+                                                break;
+                                        }
+                        }
+                        if (picked[0] && (kind == SOFTWARE_JOB_PICK_APP || picked[0] == '/'))
+                        {
+                                string_address words[5] = {software.moonwater, (string_address) "defaults", (string_address)software.custom_kind, (string_address)picked, null};
+                                software_start(words, 4, SOFTWARE_JOB_DEFAULT, SOFTWARE_DEFAULTS);
+                        }
+                }
+                software.pick_result[0] = 0;
         }
         else if (kind == SOFTWARE_JOB_DEFAULT)
         {
@@ -758,6 +790,10 @@ static const char address_to software_choice_label(int row, int k)
         if (k == r->count)
                 return WORDS(software_automatic);
         if (k == r->count + 1)
+                return "Choose app...";
+        if (k == r->count + 2)
+                return "Choose file...";
+        if (k == r->count + 3)
                 return "Custom command...";
         return null;
 }
@@ -834,9 +870,25 @@ static fn software_choice_take(int k)
 
         software.choosing = -1;
         ui_page_menu_close(&software.page, &software.popup);
-        if (id < 0 || k < 0 || k > r->count + 1)
+        if (id < 0 || k < 0 || k > r->count + 3)
                 return;
         if (k == r->count + 1)
+        {
+                string_address pick[3] = {(string_address) "/launcher", (string_address) "-p", null};
+                string_copy_bounded((string_address)software.custom_kind, software_field(SOFTWARE_DEFAULTS, id, 0), sizeof(software.custom_kind));
+                software.pick_result[0] = 0;
+                software_start(pick, 2, SOFTWARE_JOB_PICK_APP, SOFTWARE_DEFAULTS);
+                return;
+        }
+        if (k == r->count + 2)
+        {
+                string_address pick[6] = {(string_address) "/files", (string_address) "-pick", (string_address) "open", (string_address) "-title", (string_address) "Choose program", null};
+                string_copy_bounded((string_address)software.custom_kind, software_field(SOFTWARE_DEFAULTS, id, 0), sizeof(software.custom_kind));
+                software.pick_result[0] = 0;
+                software_start(pick, 5, SOFTWARE_JOB_PICK_FILE, SOFTWARE_DEFAULTS);
+                return;
+        }
+        if (k == r->count + 3)
                 return software_custom_open(id);
         words[3] = k == r->count ? (string_address) "auto" : software_field(SOFTWARE_CHOICES, k, 0);
         software_start(words, 4, SOFTWARE_JOB_DEFAULT, SOFTWARE_DEFAULTS);
