@@ -203,8 +203,7 @@ static int compositor_wl_commit(void *context, void *at, long bytes)
 
 static void compositor_wl_unreserve(void *context, void *at, long bytes)
 {
-        (void)context;
-        compositor_call(syscall(munmap), (positive)at, (positive)bytes, 0, 0, 0, 0);
+        compositor_wl_release(context, at, bytes);
 }
 
 /*
