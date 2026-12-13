@@ -1909,10 +1909,21 @@ static fn settings_rebuild(void)
         string_copy_bounded((string_address)settings_metric_shown, (string_address)settings_metric_line, sizeof(settings_metric_shown));
         settings_sub_count = 0, settings_sub_cut = 0;
         ui_list_begin(&settings.list);
-        // The banner first, whatever group is shown or typed for: each thing that stands and was not dismissed (settings_state.h).
-        for (positive at = 0; at < settings_alarm_count; at++)
-                if (!settings_alarm_list[at].dismissed)
-                        settings_sub_owner = -1, count = settings_sub_add(SETTINGS_ALARM_SECTION, false, null, settings_alarm_list[at].text, (unsigned int)at, SETTINGS_SUB_ALARM, 0, count);
+        // The banner first, sorted by severity (blocking, error, warning): only critical (blocking) or unowned alarms
+        // appear globally; warnings and errors stay on the tab of the row they concern.
+        for (int sev = SETTINGS_ALARM_BLOCKING; sev >= SETTINGS_ALARM_WARNING; sev--)
+                for (positive at = 0; at < settings_alarm_count; at++)
+                {
+                        const struct settings_alarm address_to a = &settings_alarm_list[at];
+                        int concerned = a->row >= 0 ? a->row : a->owner;
+
+                        if (a->dismissed || a->kind != (unsigned char)sev)
+                                continue;
+                        if (a->kind != SETTINGS_ALARM_BLOCKING && concerned >= 0 &&
+                            (filtered ? !settings_matches(concerned) : settings_group_of(concerned) != settings.page.chosen))
+                                continue;
+                        settings_sub_owner = -1, count = settings_sub_add(SETTINGS_ALARM_SECTION, false, null, a->text, (unsigned int)at, SETTINGS_SUB_ALARM, 0, count);
+                }
         for (positive row = 0; row < settings_rows_count(); row++)
                 // A row that is a way of a list's add row (.way) is no row of its own, and an unlisted one is the command's alone.
                 if ((row >= SETTINGS_ROWS || (!settings_rows[row].way && !settings_rows[row].unlisted)) &&
