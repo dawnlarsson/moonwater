@@ -878,7 +878,7 @@ static void audio_file_write_sync(const char *name, const char *text, long lengt
 
         audio_path(path, sizeof(path), name);
         pulse_copy(temporary, sizeof(temporary), path);
-        pulse_copy(temporary + audio_text_length(temporary), (long)sizeof(temporary) - audio_text_length(temporary), ".new");
+        pulse_copy(temporary + (long)string_length((string_address)temporary), (long)sizeof(temporary) - (long)string_length((string_address)temporary), ".new");
 
         fd = audio_call(syscall(openat), (positive)AT_FDCWD, (positive)temporary, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0644, 0, 0);
         if (fd < 0)
@@ -951,11 +951,6 @@ static void audio_file_write(const char *name, const char *text, long length)
         audio_file_write_sync(name, text, length);
 }
 
-static long audio_text_length(const char *s)
-{
-        return (long)string_length((string_address)s);
-}
-
 // "65" and "100%" and " 40\n": a percent from 0 to 200, or -1.
 static long audio_percent(const char *text)
 {
@@ -966,11 +961,6 @@ static long audio_percent(const char *text)
         for (; *text >= '0' && *text <= '9' && digits < 4; text++, digits++)
                 value = value * 10 + (*text - '0');
         return digits && value <= 200 ? value : -1;
-}
-
-static long audio_number_text(char *to, unsigned long value)
-{
-        return (long)positive_into_string((p8 *)to, (positive)value);
 }
 
 static void audio_inputs_choose(void);
@@ -1154,7 +1144,7 @@ static void audio_settings_write(void)
         // The file keeps whole percents and the read takes them back as percent * NORM / 100: that is what the server last said, so the read is not a change.
         audio_service.applied_volume = percent * AUDIO_VOLUME_NORM / 100;
         audio_service.applied_mute = sink->muted;
-        length = audio_number_text(text, percent);
+        length = (long)positive_into_string((p8 *)text, (positive)percent);
         text[length++] = '\n';
         audio_file_write("audio.volume", text, length);
         audio_file_write("audio.mute", sink->muted ? "on\n" : "off\n", sink->muted ? 3 : 4);
@@ -1175,7 +1165,7 @@ static void audio_inputs_save(int bits)
 
                 audio_service.applied_in_volume = percent * AUDIO_VOLUME_NORM / 100; // what the file says, read back (as audio_settings_write)
                 audio_service.applied_in_mute = p->source[p->default_source].muted;
-                length = audio_number_text(text, percent);
+                length = (long)positive_into_string((p8 *)text, (positive)percent);
                 text[length++] = '\n';
                 audio_file_write("audio.source.volume", text, length);
                 audio_file_write("audio.source.mute", p->source[p->default_source].muted ? "on\n" : "off\n", p->source[p->default_source].muted ? 3 : 4);
@@ -1188,7 +1178,7 @@ static void audio_inputs_save(int bits)
                 pulse_copy(audio_service.applied_source, sizeof(audio_service.applied_source), p->source[p->default_source].name);
                 pulse_copy(audio_service.wanted_source, sizeof(audio_service.wanted_source), p->source[p->default_source].name);
                 pulse_copy(line, (long)sizeof(line) - 1, p->source[p->default_source].name);
-                n = audio_text_length(line);
+                n = (long)string_length((string_address)line);
                 line[n] = '\n';
                 line[n + 1] = 0;
                 audio_file_write("audio.source", line, n + 1);
@@ -1244,14 +1234,14 @@ static void audio_apps_save(void)
 
         for (int i = 0; i < audio_service.app_count; i++)
         {
-                long n = audio_text_length(audio_service.apps[i].name);
+                long n = (long)string_length((string_address)audio_service.apps[i].name);
 
                 if (length + n + 24 > (long)sizeof(text))
                         break;
                 memory_copy(text + length, audio_service.apps[i].name, (positive)n);
                 length += n;
                 text[length++] = '\t';
-                length += audio_number_text(text + length, audio_service.apps[i].volume);
+                length += (long)positive_into_string((p8 *)(text + length), (positive)audio_service.apps[i].volume);
                 text[length++] = '\t';
                 text[length++] = audio_service.apps[i].mute ? '1' : '0';
                 text[length++] = '\n';
@@ -1277,7 +1267,7 @@ static void audio_host_remember(void *context, const char *name, unsigned long v
         int at = -1;
 
         (void)context;
-        if (audio_text_length(name) > PULSE_VALUE)
+        if ((long)string_length((string_address)name) > PULSE_VALUE)
                 return;
         for (int i = 0; i < audio_service.app_count; i++)
                 if (audio_text_equal(audio_service.apps[i].name, name))
@@ -2926,7 +2916,7 @@ static int audio_stream_program(const struct pulse_stream *s, char *key, long ke
                 long n = 7;
 
                 memory_copy(key, "client:", 7);
-                n += audio_number_text(key + n, c->index);
+                n += (long)positive_into_string((p8 *)(key + n), (positive)c->index);
                 key[n] = 0;
         }
         if (!pulse_props_text(&c->props, "application.name", shown, shown_room) || !shown[0])
@@ -2948,7 +2938,7 @@ static long audio_graph_key_node(const char *key)
 // A combiner's microphone's name as programs see it: the prefix and its name, a byte a source name may not have an underscore.
 static void audio_mic_name(char *to, long room, const char *name)
 {
-        long n = (long)audio_text_length(AUDIO_MIC_PREFIX);
+        long n = (long)string_length((string_address)AUDIO_MIC_PREFIX);
 
         pulse_copy(to, room, AUDIO_MIC_PREFIX);
         for (; *name && n < room - 1; name++)
