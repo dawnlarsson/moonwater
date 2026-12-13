@@ -10053,6 +10053,22 @@ static fn editor_tabs_check(struct ui address_to wui)
         editor_close_tab();
         check("editor tabs: the tab a close shows has the caret", editor.count == 2 && editor.tab == 1 && editor_now()->view.focused);
 
+        // A closed terminal tab leaves no zombie: its shell is waited for by editor_tick once it has gone.
+        {
+                positive before = editor.count;
+                int shown = editor.tab, spin = 0;
+                bipolar pid;
+
+                check("editor tabs: a terminal tab opens after the others", editor_open_terminal() && editor.count == before + 1);
+                pid = editor.tabs[before].pty_pid;
+                editor_close_tab_at((int)before);
+                while (editor_reap_count > 0 && spin++ < 2000)
+                        editor_tick(33000000l, null), process_nap_ns(1000000);
+                check("editor tabs: a closed terminal's shell is reaped, so no zombie is left under its pid",
+                      pid > 0 && editor.count == before && editor_reap_count == 0 && (long)system_call_2(syscall(kill), (positive)pid, 0) < 0);
+                editor.tab = shown;
+        }
+
         // Stable 4-digit line-number gutter: growing from 1 line to 120 lines never shifts the content left edge.
         {
                 unsigned int pixels[600 * 300];

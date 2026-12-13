@@ -258,6 +258,30 @@ static int editor_folder(const char address_to path, const error_stat address_to
         return (int)folder;
 }
 
+/* Shell children of closed or ended terminal tabs, until they have exited and been waited for. */
+static bipolar address_to editor_reap;
+static positive editor_reap_room, editor_reap_count;
+
+static fn editor_reap_add(bipolar pid)
+{
+        if (pid > 0 && array_store_reserve(editor_reap, editor_reap_room, editor_reap_count, editor_reap_count + 1, 8))
+                editor_reap[editor_reap_count++] = pid;
+}
+
+static fn editor_reap_children(void)
+{
+        positive kept = 0;
+
+        for (positive at = 0; at < editor_reap_count; at++)
+        {
+                int status = 0;
+
+                if (system_call_4(syscall(wait4), (positive)editor_reap[at], (positive)address_of status, 1, 0) == 0)
+                        editor_reap[kept++] = editor_reap[at];
+        }
+        editor_reap_count = kept;
+}
+
 static fn editor_tab_release(struct editor_tab address_to tab, b32 close_view)
 {
         if (tab->kind == UI_DOCK_TAB_TERMINAL)
@@ -265,7 +289,7 @@ static fn editor_tab_release(struct editor_tab address_to tab, b32 close_view)
                 if (tab->pty_fd >= 0)
                         system_close(tab->pty_fd), tab->pty_fd = -1;
                 if (tab->pty_pid > 0)
-                        (void)system_call_2(syscall(kill), (positive)tab->pty_pid, 1), tab->pty_pid = 0;
+                        (void)system_call_2(syscall(kill), (positive)tab->pty_pid, 1), editor_reap_add(tab->pty_pid), tab->pty_pid = 0;
                 if (tab->term && tab->term_mapped)
                         (void)system_call_2(syscall(munmap), (positive)tab->term, tab->term_mapped);
                 tab->term = null, tab->term_mapped = 0;
@@ -1736,7 +1760,8 @@ static b32 editor_term_poll(struct editor_tab address_to tab)
                 else
                 {
                         if (n == 0 || (n < 0 && n != -11 && n != -4))
-                                system_close(tab->pty_fd), tab->pty_fd = -1, tab->pty_exited = true, got_any = true;
+                                system_close(tab->pty_fd), tab->pty_fd = -1, tab->pty_exited = true, got_any = true,
+                                editor_reap_add(tab->pty_pid), tab->pty_pid = 0;
                         break;
                 }
         }
@@ -2614,6 +2639,9 @@ static long editor_tick(long timeout, long address_to other)
         if (editor_file_picker_poll())
                 redraw = true;
         if (editor.picker > 0)
+                has_term = true;
+        editor_reap_children();
+        if (editor_reap_count > 0)
                 has_term = true;
         for (int at = 0; at < editor.count; at++)
         {
