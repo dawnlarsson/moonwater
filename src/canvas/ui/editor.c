@@ -177,10 +177,6 @@ static fn editor_discard_pref_save(void)
 }
 
 /* ---- dock workspace thin wrappers over shared ui_dock_ws ---- */
-static fn editor_dock_init(void) { ui_dock_ws_init(&editor.dock); }
-static fn editor_dock_add_tab(int tab_idx) { ui_dock_ws_add_tab(&editor.dock, tab_idx); }
-static fn editor_dock_remove_tab(int tab_idx, b32 shift_indices) { ui_dock_ws_remove_tab(&editor.dock, tab_idx, shift_indices); }
-static fn editor_dock_focus_tab(int tab_idx) { ui_dock_ws_focus_tab(&editor.dock, tab_idx); }
 
 static fn editor_status_set(const char address_to text)
 {
@@ -506,7 +502,7 @@ static b32 editor_open(string_address path)
         if (editor_is_binary((const char address_to)path, tab->bytes, tab->length))
                 tab->view.hex = true;
         editor.tab = editor.count++;
-        editor_dock_add_tab(editor.tab);
+        ui_dock_ws_add_tab(&editor.dock, editor.tab);
         editor_title_sync();
         return true;
 }
@@ -525,10 +521,10 @@ static b32 editor_open_or_switch(string_address path)
                 return false;
         if (replace_blank && editor.count == 2)
         {
-                editor_dock_remove_tab(0, true);
+                ui_dock_ws_remove_tab(&editor.dock, 0, true);
                 editor_tab_release(&editor.tabs[0], true);
                 editor.tabs[0] = editor.tabs[1], editor.count = 1, editor.tab = 0;
-                editor_dock_focus_tab(0);
+                ui_dock_ws_focus_tab(&editor.dock, 0);
                 editor_keys(), editor_title_sync();
         }
         return true;
@@ -706,7 +702,7 @@ static fn editor_close_tab_at(int at)
 {
         if (at < 0 || at >= editor.count)
                 return;
-        editor_dock_remove_tab(at, true);
+        ui_dock_ws_remove_tab(&editor.dock, at, true);
         editor_tab_release(&editor.tabs[at], true);
         editor.count--;
         memory_copy(&editor.tabs[at], &editor.tabs[at + 1], (positive)(editor.count - at) * sizeof(editor.tabs[0]));
@@ -715,7 +711,7 @@ static fn editor_close_tab_at(int at)
         if (editor.tab >= editor.count)
                 editor.tab = editor.count - 1;
         if (editor.tab >= 0)
-                editor_dock_focus_tab(editor.tab);
+                ui_dock_ws_focus_tab(&editor.dock, editor.tab);
         editor_keys(), editor_title_sync();
 }
 
@@ -741,7 +737,7 @@ static fn editor_close_tab_asked_at(int at)
                 return;
         }
         if (at != editor.tab)
-                editor.tab = at, editor_dock_focus_tab(at), editor_keys(), editor_title_sync();
+                editor.tab = at, ui_dock_ws_focus_tab(&editor.dock, at), editor_keys(), editor_title_sync();
         editor.close_dlg.open = 1, editor.close_dlg.target_tab = at, editor.close_dlg.check_always = false;
         editor.dirty = true;
 }
@@ -972,7 +968,7 @@ static fn editor_show_tab(int at)
 {
         if (at < 0 || at >= editor.count)
                 return;
-        editor.tab = at, editor_dock_focus_tab(at), editor_keys(), editor_title_sync(), editor.dirty = true;
+        editor.tab = at, ui_dock_ws_focus_tab(&editor.dock, at), editor_keys(), editor_title_sync(), editor.dirty = true;
 }
 
 static b32 editor_tabbed(int which)
@@ -1783,7 +1779,7 @@ static b32 editor_open_terminal(void)
                 return false;
         }
         editor.tab = editor.count++;
-        editor_dock_add_tab(editor.tab);
+        ui_dock_ws_add_tab(&editor.dock, editor.tab);
         editor_keys(), editor_title_sync(), editor.dirty = true;
         return true;
 }
@@ -2013,7 +2009,7 @@ static b32 editor_open_explorer(const char address_to dir)
         const char address_to home = (const char address_to)getenv((string_address) "HOME");
         editor_exp_load(tab, dir && dir[0] ? dir : (home && home[0] ? home : "/root"));
         editor.tab = editor.count++;
-        editor_dock_add_tab(editor.tab);
+        ui_dock_ws_add_tab(&editor.dock, editor.tab);
         editor_keys(), editor_title_sync(), editor.dirty = true;
         return true;
 }
@@ -2424,7 +2420,7 @@ static fn editor_close_dlg_confirm_save(void)
                         {
                                 if (!editor.tabs[at].path[0])
                                 {
-                                        editor.tab = at, editor_dock_focus_tab(at), editor_open_path_bar(UI_FINDBAR_SAVE_AS, false);
+                                        editor.tab = at, ui_dock_ws_focus_tab(&editor.dock, at), editor_open_path_bar(UI_FINDBAR_SAVE_AS, false);
                                         all_ok = false;
                                         break;
                                 }
@@ -2674,7 +2670,7 @@ static int editor_start(void)
         editor.width = screen_w * 3 / 5, editor.height = screen_h * 3 / 4;
         ui_free(table, editor.own.row, editor.width, editor.height, 0);
         ui_scratch_fit(&editor.ui, (unsigned int)screen_w);
-        editor_dock_init();
+        ui_dock_ws_init(&editor.dock);
         editor.picker_out = -1;
         editor.always_discard = editor_discard_pref_load();
         for (int at = 0; at < editor.start_count; at++)
