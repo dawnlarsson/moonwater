@@ -83,6 +83,7 @@ static struct
         struct ui ui;
         struct ui_page page;
         struct ui_list list;
+        struct ui_columns source_columns;
         struct ui_popup popup;
         struct ui_view view;
         struct ui_job job;
@@ -349,6 +350,20 @@ static const char address_to software_kind_words(string_address kind)
         return (const char address_to)kind;
 }
 
+static struct ui_columns address_to software_sources_columns(void)
+{
+        struct ui_columns address_to c = &software.source_columns;
+
+        if (!c->count)
+        {
+                c->sorted = c->hover = c->held = -1, c->count = 4, c->key = "software.sources";
+                c->width[1] = 140, c->width[2] = 110, c->width[3] = 120;
+                c->at_end[3] = true;
+        }
+        c->title[0] = "Name", c->title[1] = "Source", c->title[2] = "Status", c->title[3] = "Action";
+        return c;
+}
+
 static fn software_describe(int id, struct ui_row address_to row)
 {
         int group = software.page.chosen;
@@ -399,16 +414,26 @@ static fn software_describe(int id, struct ui_row address_to row)
         }
         {
                 int src = id - 1;
+                b32 ready = software_is(group, src, 1, "ready");
+                b32 other = software_is(group, src, 1, "other");
+                b32 unavail = software_is(group, src, 1, "unavailable");
+                const char address_to sz = software_size_words(src, size[0], sizeof(size[0]));
+                static char source_cell[96];
+
                 row->section = 2, row->header = WORDS(software_sources);
-                // A source: its label, its state and its bowl's size; Set up where it is not, Update where it is ready.
+                row->columns = software_sources_columns();
                 row->label = (const char address_to)software_field(group, src, 4);
-                row->about = software_size_words(src, size[0], sizeof(size[0]));
-                row->note = software_state_words(src);
-                if (software_is(group, src, 1, "unavailable"))
-                        return (void)(row->dim = true);
+                if (sz)
+                        language_format(source_cell, sizeof(source_cell), "%s (%s)", (long)software_field(group, src, 0), (long)sz);
+                else
+                        string_copy_bounded((string_address)source_cell, software_field(group, src, 0), sizeof(source_cell));
+                row->cells[1] = source_cell;
+                row->cells[2] = (ready || other) ? "Installed" : unavail ? "Unavailable" : "Not installed";
+                row->mark = ready || other;
+                if (unavail)
+                        return (void)(row->cells[3] = "Unavailable", row->dim = true);
                 row->kind = UI_ROW_BUTTON, row->dim = software_busy();
-                row->words = software_is(group, src, 1, "ready") ? WORDS(software_update) : software_is(group, src, 1, "other") ? WORDS(software_take_away)
-                                                                                                                          : WORDS(software_set_up);
+                row->words = ready ? WORDS(software_update) : other ? WORDS(software_take_away) : WORDS(software_set_up);
                 // The bowl's removal: in the row's menu and on Delete, for a source whose bowl is there.
                 row->remove = !software_is(group, src, 1, "not-set-up");
         }
