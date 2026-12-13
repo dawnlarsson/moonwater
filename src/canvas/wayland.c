@@ -93,7 +93,8 @@ enum
         WAYLAND_DO_MINIMIZE = 1, WAYLAND_DO_MAXIMIZE, WAYLAND_DO_UNMAXIMIZE, WAYLAND_DO_FULLSCREEN, WAYLAND_DO_UNFULLSCREEN,
         WAYLAND_DO_MOVE, WAYLAND_DO_RESIZE, WAYLAND_DO_CLOSE, WAYLAND_DO_FOCUS, WAYLAND_DO_CURSOR, WAYLAND_DO_PINCH_WANT,
         WAYLAND_DO_TEXT, WAYLAND_DO_CARET, WAYLAND_DO_PLACE, WAYLAND_DO_LAYER, WAYLAND_DO_MIN_SIZE, WAYLAND_DO_MAX_SIZE,
-        WAYLAND_DO_HINT // a locked pointer's cursor hint from the client in a (the row holding the pointer locked): its answer to a motion
+        WAYLAND_DO_HINT, // a locked pointer's cursor hint from the client in a (the row holding the pointer locked): its answer to a motion
+        WAYLAND_DO_ATTENTION // an activation not granted the keys (no token of the compositor's, or one that would take them from another): look here
 };
 
 enum
@@ -4340,6 +4341,7 @@ WAYLAND_API void wayland_keyboard_to(long row)
         if (is)
         {
                 unsigned long serial = wayland_input_serial_kind(now, 0);
+                is->attention = 0; // looked at: the keys are its (the compositor's mark goes with them, compositor_focus)
                 wayland.mods[0] = wayland_depressed();
                 wayland.mods[1] = wayland.mods[3] = 0;
                 wayland.mods[2] = (unsigned long)wayland.host->locks(wayland.host->context);
@@ -5884,6 +5886,10 @@ static int wayland_activation_request(struct wayland_client *c, struct wayland_o
                 }
                 if (op != WLQ_xdg_activation_v1_activate) return WAYLAND_OK;
                 if (!(s = wayland_surface_of(c, a[1].slot))) return wayland_fail(c, self->id, WAYLAND_INVALID_OBJECT, "a surface is gone");
+                // The window is the surface's root (a subsurface has no row of its own). A token of the compositor's, fresh and vouched for
+                // by the person's input, gives it the keys; any other activation (no such token, an old one, one that would take the keys
+                // from another program) marks it as asking to be looked at, and never gives it the keys.
+                s = wayland_root_of(c, s);
                 for (at = 0; at < wayland.tokens; at++)
                         if (wayland.token[at].live && wayland.token[at].committed && wayland_name_is(a[0].text, a[0].length, wayland.token[at].text))
                                 break;
@@ -5894,10 +5900,13 @@ static int wayland_activation_request(struct wayland_client *c, struct wayland_o
                         g->live = 0;
                         if (wayland_now() - g->when < WAYLAND_TOKEN_MS && issuer && s->row >= 0 &&
                             wayland_activation_serial_take(issuer, g->serial, g->focused))
+                        {
                                 s->attention = 0, wayland_row_do(s->row, WAYLAND_DO_FOCUS, 0, 0);
-                        else
-                                s->attention = 1;
+                                return WAYLAND_OK;
+                        }
                 }
+                s->attention = (unsigned char)(s->row < 0 || s->row != wayland.keyboard_row);
+                if (s->row >= 0) wayland_row_do(s->row, WAYLAND_DO_ATTENTION, 1, 0);
                 return WAYLAND_OK;
         }
         if (!t || t->committed) return WAYLAND_OK;

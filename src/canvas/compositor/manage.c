@@ -162,6 +162,34 @@ static void compositor_keys_release(void)
         memory_zero(compositor.keys_down, sizeof(compositor.keys_down));
 }
 
+// The row whose tab stands for a row: a popup's root's, and a part's (no tab of its own, WINDOW_NO_TAB) its owner's.
+static int compositor_tab_row(int row)
+{
+        row = row >= 0 && row < COMPOSITOR_ROWS ? compositor_popup_root(row) : COMPOSITOR_NONE;
+        if (row >= 0 && (compositor.asks[row] & WINDOW_NO_TAB) && compositor_owner[row] > 0 && compositor_owner[row] - 1 < COMPOSITOR_ROWS)
+                row = compositor_owner[row] - 1;
+        return row;
+}
+
+/*
+        A window asks to be looked at (an X window's urgency hint or _NET_WM_STATE_DEMANDS_ATTENTION, an activation or an ask to be shown it
+        was not granted) or takes the ask back: its tab is marked (COMPOSITOR_TAB_ATTENTION) until it has the keys (compositor_focus). The
+        ask never gives it the keys; a window that has them now is being looked at, and a popup's or a part's ask is its tab's window's.
+*/
+static void compositor_attention(int row, int on)
+{
+        unsigned char want;
+
+        if ((row = compositor_tab_row(row)) < 0)
+                return;
+        want = (unsigned char)(on && row != compositor.focus);
+        if (compositor.attention[row] == want)
+                return;
+        compositor.attention[row] = want;
+        if (compositor.showing[row])
+                compositor_tabs_changed();
+}
+
 static void compositor_focus(int row)
 {
         int was = compositor.focus;
@@ -172,6 +200,9 @@ static void compositor_focus(int row)
                 compositor_popups_close(was, -1);
         compositor.focus = row;
         compositor.table->focus = row < 0 ? WINDOWS : (unsigned int)row;
+        // Looked at: the window that has the keys asks for nothing more (compositor_attention), nor does its tab's.
+        if (row >= 0)
+                compositor.attention[row] = 0, compositor.attention[compositor_tab_row(row)] = 0;
         COMPOSITOR_ROW_HOOK_CALL(focus, was, row);
         if (compositor.keys_to != row)
                 compositor_keys_release();
@@ -2518,7 +2549,7 @@ static void compositor_leave(int row)
         compositor.osk_pan[row] = compositor.osk_height[row] = compositor.osk_edges[row] = 0;
         if (compositor.osk_turn_focus == row)
                 compositor.osk_turn_focus = COMPOSITOR_NONE, compositor.osk_turned = compositor.osk_turn_blur = 0;
-        compositor.caret[row] = 0, compositor.text_purpose[row] = 0;
+        compositor.caret[row] = 0, compositor.text_purpose[row] = 0, compositor.attention[row] = 0;
         if (compositor.focus == row)
                 compositor_refocus();
         rows_del(&compositor.woken, row);

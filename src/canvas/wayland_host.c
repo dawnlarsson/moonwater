@@ -3430,7 +3430,12 @@ static void compositor_wl_row_do(void *context, int row, long what, long a, long
         case WAYLAND_DO_UNFULLSCREEN: compositor_window_event(row, WR_EV_FULLSCREEN_OFF, WR_BY_WAYLAND, -1, 0); break;
         case WAYLAND_DO_UNMAXIMIZE: compositor_maximize_asked(row, 0); break;
         case WAYLAND_DO_CLOSE: compositor_close(row); break;
-        case WAYLAND_DO_FOCUS: compositor_window_event(row, WR_EV_REVEAL, WR_BY_WAYLAND, 0, 0); break;
+        // An activation the rules refuse (its Space is not shown) asks to be looked at instead, as one the shim refused does.
+        case WAYLAND_DO_FOCUS:
+                if (compositor_window_event(row, WR_EV_REVEAL, WR_BY_WAYLAND, 0, 0) == WR_REFUSE)
+                        compositor_attention(row, 1);
+                break;
+        case WAYLAND_DO_ATTENTION: compositor_attention(row, a != 0); break;
         case WAYLAND_DO_LAYER: compositor_layer_set(row, (signed char)a, (int)b); break;
         case WAYLAND_DO_PINCH_WANT: compositor.table->pinch_wanted[row] = a ? 1u : 0u; break;
         case WAYLAND_DO_MOVE: (void)compositor_grab_begin_client(row, 0, 1, 0); break;

@@ -670,6 +670,7 @@ static struct
 
         unsigned int *listed;
         unsigned char *marks, *lengths;
+        unsigned char *attention; // a window that asks to be looked at, until it has the keys (compositor_attention): its tab's COMPOSITOR_TAB_ATTENTION
         unsigned int listing, *band;
         struct
         {
@@ -1689,6 +1690,7 @@ _Static_assert(COMPOSITOR_POLLS_OWN + COMPOSITOR_INPUTS_KEPT + COMPOSITOR_CLIP_H
         X(compositor.app_id, COMPOSITOR_ROWS_ROW) X(compositor.icon_seq, COMPOSITOR_ROWS_ROW) X(compositor.icon, COMPOSITOR_ROWS_ROW) \
         X(compositor.name, COMPOSITOR_ROWS_ROW) X(compositor.moved, COMPOSITOR_ROWS_ROW) X(compositor.stack, COMPOSITOR_ROWS_ROW) \
         X(compositor.listed, COMPOSITOR_ROWS_ROW) X(compositor.marks, COMPOSITOR_ROWS_ROW) X(compositor.lengths, COMPOSITOR_ROWS_ROW) \
+        X(compositor.attention, COMPOSITOR_ROWS_ROW) \
         X(compositor.banded, COMPOSITOR_ROWS_ROW) X(compositor.glassy, COMPOSITOR_ROWS_ROW) X(compositor.asks, COMPOSITOR_ROWS_ROW) \
         X(compositor.composed_fd, COMPOSITOR_ROWS_ROW) X(compositor.composed_bytes, COMPOSITOR_ROWS_ROW) \
         X(compositor.backdrop, COMPOSITOR_ROWS_ROW) X(compositor.tinted, COMPOSITOR_ROWS_ROW) X(compositor.composed, COMPOSITOR_ROWS_ROW) \

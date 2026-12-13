@@ -2093,7 +2093,8 @@ static unsigned int compositor_windows_for(int band)
                 int row = compositor.listed[at];
 
                 compositor.marks[at] = (unsigned char)((row == compositor.focus ? COMPOSITOR_TAB_LIT : 0) |
-                                                       (compositor.state[row] & WINDOW_MINIMIZED ? COMPOSITOR_TAB_AWAY : 0));
+                                                       (compositor.state[row] & WINDOW_MINIMIZED ? COMPOSITOR_TAB_AWAY : 0) |
+                                                       (compositor.attention[row] ? COMPOSITOR_TAB_ATTENTION : 0));
                 compositor.lengths[at] = compositor_title_length(compositor.title[row], WINDOWS_TITLE);
         }
 

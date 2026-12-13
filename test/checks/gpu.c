@@ -7637,21 +7637,25 @@ static void grab_protocol_rows(void)
                 be fullscreen again is refused, and put back by the person it is fullscreen again.
         */
         {
-                b32 kept, pager, normal, fs_kept, fs_back;
+                b32 kept, pager, normal, fs_kept, fs_back, marked, unmarked;
                 int was_showing = compositor.showing[1];
 
                 compositor.showing[1] = 1, compositor_focus(1);
                 ev.atom = compositor_xwm.atoms[COMPOSITOR_XWM_A_NET_ACTIVE], ev.data[0] = 1;
                 compositor_xwm_event(&ev);
                 kept = compositor.focus == 1;
+                marked = compositor.attention[0] != 0;
                 ev.atom = compositor_xwm.atoms[COMPOSITOR_XWM_A_CHANGE_STATE], ev.data[0] = COMPOSITOR_XWM_STATE_NORMAL;
                 compositor_xwm_event(&ev);
                 normal = compositor.focus == 1;
                 ev.atom = compositor_xwm.atoms[COMPOSITOR_XWM_A_NET_ACTIVE], ev.data[0] = 2;
                 compositor_xwm_event(&ev);
                 pager = compositor.focus == 0;
+                unmarked = !compositor.attention[0];
                 check("xwm ewmh: a program's own _NET_ACTIVE_WINDOW and WM_CHANGE_STATE normal are refused while another program has the keys, and a pager's is taken",
                       kept && normal && pager);
+                check("xwm ewmh: a refused _NET_ACTIVE_WINDOW marks the window's tab as asking to be looked at, and the keys given take the mark away",
+                      marked && unmarked);
 
                 compositor_fullscreen_on(0, -1), compositor_xwm_sync(&compositor_xwm, xw);
                 fs_back = xw && (xw->state & COMPOSITOR_XWM_FULLSCREEN) && !xw->left_fullscreen;
@@ -7765,6 +7769,46 @@ static void grab_protocol_rows(void)
                 compositor_xwm_property(reply, 32 + 36, &pend);
                 compositor_xwm_clamp_size(xw, &cw, &ch);
                 check("xwm icccm: WM_NORMAL_HINTS clamps configure size to min/max", cw == 320u && ch == 600u);
+
+                /*
+                        A window that asks to be looked at while another program's has the keys (row 1): WM_HINTS' UrgencyHint set marks its
+                        tab (compositor_attention) and cleared takes the mark away; _NET_WM_STATE_DEMANDS_ATTENTION added by its ClientMessage
+                        marks it and is its state; neither gives it the keys, and the keys given to it take the mark and the state away.
+                */
+                {
+                        int was_showing = compositor.showing[1];
+                        b32 urgent, calm, demanded, looked;
+
+                        compositor.showing[1] = 1, compositor_focus(1);
+                        if (xw)
+                                xw->state |= COMPOSITOR_XWM_ADOPTED;
+                        memory_zero(reply, sizeof(reply));
+                        reply[0] = 1, reply[1] = XWM_FORMAT_32;
+                        xwm_put32(reply + 4, 9);
+                        xwm_put32(reply + 16, 9);
+                        xwm_put32(reply + 32, COMPOSITOR_XWM_HINT_URGENCY);
+                        pend.what = COMPOSITOR_XWM_PROP_WM_HINTS;
+                        compositor_xwm_property(reply, 32 + 36, &pend);
+                        urgent = xw && (xw->state & COMPOSITOR_XWM_URGENT) && compositor.attention[0] && compositor.focus == 1;
+                        xwm_put32(reply + 32, 0u);
+                        compositor_xwm_property(reply, 32 + 36, &pend);
+                        calm = xw && !(xw->state & COMPOSITOR_XWM_URGENT) && !compositor.attention[0];
+                        xwm_event_clear(&ev);
+                        ev.kind = XWM_EV_CLIENT_MESSAGE, ev.window = 0x880001u, ev.format = XWM_FORMAT_32;
+                        ev.atom = compositor_xwm.atoms[COMPOSITOR_XWM_A_NET_STATE], ev.data[0] = COMPOSITOR_XWM_NET_ADD;
+                        ev.data[1] = compositor_xwm.atoms[COMPOSITOR_XWM_A_DEMANDS], ev.data[2] = 0;
+                        compositor_xwm_event(&ev);
+                        demanded = xw && compositor.attention[0] && (xw->state & COMPOSITOR_XWM_DEMANDS) && compositor.focus == 1;
+                        compositor_focus(0), compositor_xwm_sync(&compositor_xwm, xw);
+                        looked = xw && !compositor.attention[0] && !(xw->state & COMPOSITOR_XWM_DEMANDS);
+                        compositor.showing[1] = was_showing;
+                        if (xw)
+                                xw->state &= ~COMPOSITOR_XWM_ADOPTED;
+                        check("xwm icccm: WM_HINTS UrgencyHint set marks the window's tab and gives it no keys, and cleared takes the mark away",
+                              urgent && calm);
+                        check("xwm ewmh: _NET_WM_STATE_DEMANDS_ATTENTION added marks the window's tab and is its state, and the keys take both away",
+                              demanded && looked);
+                }
         }
 
         compositor_xwm_forget(0x880001u);

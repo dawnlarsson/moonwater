@@ -11787,6 +11787,7 @@ b32 main()
         GROUP("check_kit_clip_chord", check_kit_clip_chord());
         GROUP("check_kit_select_rule", check_kit_select_rule());
         GROUP("check_take", check_take());
+        GROUP("check_attention", check_attention());
         GROUP("check_land", check_land());
         GROUP("check_glass", check_glass());
         GROUP("check_glass_lift", check_glass_lift());

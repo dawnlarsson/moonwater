@@ -70,6 +70,7 @@ struct fake_row
         unsigned pixels[FAKE_W * FAKE_H];
         long did[16];
         long did_count;
+        long attention_asks; // WAYLAND_DO_ATTENTION, kept apart from did: an ask to be looked at gives nothing (no focus)
 };
 
 static struct fake_host_state
@@ -335,6 +336,11 @@ static void fake_row_do(void *context, int row, long what, long a, long b)
         (void)b;
         if (what == WAYLAND_DO_CURSOR)
                 fake_cursor[row] = a;
+        if (what == WAYLAND_DO_ATTENTION)
+        {
+                r->attention_asks++;
+                return;
+        }
         if (r->did_count < 16)
                 r->did[r->did_count++] = what;
         if (what == WAYLAND_DO_MAXIMIZE)
@@ -2583,7 +2589,7 @@ static void test_activation(void)
         struct session s;
         struct wlc *c;
         unsigned long seat, pointer, activation, token, plain;
-        long a, serial, before;
+        long a, serial, before, asks;
         char given[64], unvouched[64];
 
         wl_reset();
@@ -2637,9 +2643,11 @@ static void test_activation(void)
         else
                 unvouched[0] = 0;
         before = fake.row[0].did_count;
+        asks = fake.row[0].attention_asks;
         wlc_send(c, activation, WLQ_xdg_activation_v1_activate, unvouched, s.surface);
         WLCHECK(fake.row[0].did_count == before, "a token with no serial does not focus the window");
         WLCHECK(wayland_row_hint(0, WAYLAND_HINT_ATTENTION) == 1, "it marks the window as wanting attention");
+        WLCHECK(fake.row[0].attention_asks == asks + 1, "and asks the compositor to mark its tab (WAYLAND_DO_ATTENTION), once");
 
         /* a token gone old is no focus, even with a serial */
         wlc_forget(c);
@@ -2661,8 +2669,14 @@ static void test_activation(void)
 
         /* a text that is no token of the compositor's is nothing */
         before = fake.row[0].did_count;
+        asks = fake.row[0].attention_asks;
         wlc_send(c, activation, WLQ_xdg_activation_v1_activate, "0123456789abcdef0123456789abcdef", s.surface);
-        WLCHECK(fake.row[0].did_count == before && c->errors == 0, "an unknown token is nothing, and no error");
+        WLCHECK(fake.row[0].did_count == before && c->errors == 0, "an unknown token gives no focus, and no error");
+        WLCHECK(fake.row[0].attention_asks == asks + 1 && wayland_row_hint(0, WAYLAND_HINT_ATTENTION) == 1,
+                "and it marks the window as asking to be looked at (an activation refused is not ignored)");
+        wayland_keyboard_to(0);
+        WLCHECK(wayland_row_hint(0, WAYLAND_HINT_ATTENTION) == 0, "the keys given to the window take its ask away");
+        wayland_keyboard_to(-1);
 
         /* tokens taken past the sixteen there were, and the four one client could hold, uncommitted: each is had, and the last given out */
         {
@@ -10598,7 +10612,7 @@ static void test_wl05_activation_focus_steal(void)
 {
         struct session a, b;
         unsigned long seat_a, ptr_a, act_a, tok;
-        long ev, serial, before;
+        long ev, serial, before, asks;
         char given[64];
 
         wl_reset();
@@ -10631,9 +10645,11 @@ static void test_wl05_activation_focus_steal(void)
         ev = event_at(a.c, WLI_xdg_activation_token_v1, WLE_xdg_activation_token_v1_done, 0);
         if (ev >= 0) memcpy(given, a.c->ev[ev].text[0], sizeof given); else given[0] = 0;
         before = fake.row[0].did_count;
+        asks = fake.row[0].attention_asks;
         wlc_send(a.c, act_a, WLQ_xdg_activation_v1_activate, given, a.surface);
         WLCHECK(fake.row[0].did_count == before && wayland_row_hint(0, WAYLAND_HINT_ATTENTION) == 1,
                 "WL-05: unfocused background client cannot steal focus with a stale wl_pointer.enter serial");
+        WLCHECK(fake.row[0].attention_asks == asks + 1, "WL-05: the refused activation marks its window for the person instead");
 
         /* Even a real button serial cannot be replayed after focus loss or consumed twice. */
         wayland_pointer_to(0, 10, 10);

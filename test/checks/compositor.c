@@ -519,6 +519,57 @@ static fn check_take(void)
 }
 
 /*
+        A window that asks to be looked at (compositor_attention: an X window's urgency hint or DEMANDS_ATTENTION, an activation it was
+        not granted) while another has the keys: COMPOSITOR_TAB_ATTENTION in its tab's marks, as the band's view has them, until it has
+        the keys. The ask never gives them, and the window that has them asks for nothing.
+*/
+static fn check_attention(void)
+{
+        static struct windows *table_scratch;
+        struct windows *const table_at = windows_scratch_table(&table_scratch);
+        struct taskbar_view view;
+        unsigned int mark2 = 0, mark3 = 0, after = 0;
+        b32 own = true, refused, taken, back;
+
+        compositor_zero();
+        windows_scratch_zero(table_at);
+        compositor.table = table_at;
+        compositor.width = compositor.height = 256;
+        compositor.scale = 100;
+        compositor.focus = compositor.hover = compositor.grab = compositor.drag = COMPOSITOR_NONE;
+        compositor.resize = compositor.press = compositor.keys_to = COMPOSITOR_NONE;
+        for (int row = 2; row <= 3; row++)
+        {
+                table_at->width[row] = table_at->height[row] = 16;
+                table_at->x[row] = table_at->y[row] = 40 * row;
+                table_at->frame[row] = 1, table_at->asked[row] = 1, table_at->pid[row] = 70u + (unsigned int)row;
+                string_copy((string_address)table_at->title[row], (string_address)(row == 2 ? "two" : "three"));
+                compositor_take(row);
+        }
+        own = compositor.focus == 3;
+        compositor_attention(3, 1);
+        own = own && !compositor.attention[3];
+        compositor_attention(2, 1);
+        view = compositor_band_view();
+        for (unsigned int at = 0; at < view.count && view.marks; at++)
+                mark2 |= view.rows[at] == 2 ? view.marks[at] : 0, mark3 |= view.rows[at] == 3 ? view.marks[at] : 0;
+        refused = compositor.focus == 3 && (mark2 & COMPOSITOR_TAB_ATTENTION) && !(mark2 & COMPOSITOR_TAB_LIT) && !(mark3 & COMPOSITOR_TAB_ATTENTION);
+        compositor_focus(2);
+        view = compositor_band_view();
+        for (unsigned int at = 0; at < view.count && view.marks; at++)
+                after |= view.rows[at] == 2 ? view.marks[at] : 0;
+        taken = !compositor.attention[2] && (after & COMPOSITOR_TAB_LIT) && !(after & COMPOSITOR_TAB_ATTENTION);
+        compositor_focus(3), compositor_attention(2, 1), compositor_attention(2, 0);
+        back = !compositor.attention[2];
+        compositor_attention(2, 1), compositor_leave(2);
+        check("compositor: an ask to be looked at by the window with the keys marks nothing", own);
+        check("compositor: a window that asks to be looked at while another has the keys has COMPOSITOR_TAB_ATTENTION in its tab's marks, and not the keys",
+              refused);
+        check("compositor: the keys given to it take the mark away", taken);
+        check("compositor: an ask taken back takes the mark away, and a row let go keeps none", back && !compositor.attention[2]);
+}
+
+/*
         A window's first show lands: 96 percent of its size at its first present, eased up to all of it once its
         time is past, and then nothing is damaged, so the loop goes idle. A window shown again does not land, and
         reduced motion lands nothing.

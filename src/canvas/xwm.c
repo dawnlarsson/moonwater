@@ -64,7 +64,8 @@
         X(XEMBED, "_XEMBED", 0) X(XEMBED_INFO, "_XEMBED_INFO", 0) X(NET_ICON, "_NET_WM_ICON", 0) X(X_MANAGER, "MANAGER", 0) \
         X(FRAME_EXTENTS, "_NET_FRAME_EXTENTS", COMPOSITOR_XWM_AF_SUP) X(REQ_FRAME_EXTENTS, "_NET_REQUEST_FRAME_EXTENTS", COMPOSITOR_XWM_AF_SUP) \
         X(WORKAREA, "_NET_WORKAREA", COMPOSITOR_XWM_AF_SUP) X(ABOVE, "_NET_WM_STATE_ABOVE", COMPOSITOR_XWM_AF_SUP) \
-        X(MOTIF_HINTS, "_MOTIF_WM_HINTS", 0) X(EMU_RECTS, "_XWAYLAND_RANDR_EMU_MONITOR_RECTS", 0)
+        X(MOTIF_HINTS, "_MOTIF_WM_HINTS", 0) X(EMU_RECTS, "_XWAYLAND_RANDR_EMU_MONITOR_RECTS", 0) \
+        X(DEMANDS, "_NET_WM_STATE_DEMANDS_ATTENTION", COMPOSITOR_XWM_AF_SUP)
 
 enum {
 #define X(id, name, flags) COMPOSITOR_XWM_A_##id,
@@ -153,6 +154,11 @@ static const struct { const char *name; unsigned char len; } xwm_ext_spec[] = {
 // The window has been told what the compositor has of its row (compositor_xwm_sync): till then its FULLSCREEN is its own ask, which the
 // first pass with a picture asks of the rules as the state it maps with (WR_BY_MAP); from then on its state word is what it was told.
 #define COMPOSITOR_XWM_TOLD 2097152u
+// It asks to be looked at: _NET_WM_STATE_DEMANDS_ATTENTION as it is told (the compositor's mark of its row, compositor_attention), and
+// WM_HINTS' UrgencyHint as its client last set it (a rise marks the row, a fall takes the mark away).
+#define COMPOSITOR_XWM_DEMANDS 4194304u
+#define COMPOSITOR_XWM_URGENT 8388608u
+#define COMPOSITOR_XWM_HINT_URGENCY 256u // WM_HINTS flags: UrgencyHint
 #define COMPOSITOR_XWM_POPUPISH (COMPOSITOR_XWM_OVERRIDE | COMPOSITOR_XWM_POPUPTYPE)
 // Where a window's place came from (compositor_xwm_window.placed): its WM_NORMAL_HINTS (USPosition or PPosition), or before they
 // are read a place it asked before its map; and a place it asked after its map, before Canvas has the window, which the hints
@@ -465,19 +471,21 @@ static void compositor_xwm_allow_commits(struct compositor_xwm *x, unsigned int 
         compositor_xwm_put32(x, window, x->atoms[COMPOSITOR_XWM_A_ALLOW_COMMITS], COMPOSITOR_XWM_ALLOW_TYPE, &one, 1);
 }
 
-static const struct { unsigned short atom_idx; unsigned int bit; } xwm_net_state_map[6] = {
+static const struct { unsigned short atom_idx; unsigned int bit; } xwm_net_state_map[] = {
         {COMPOSITOR_XWM_A_FULLSCREEN, COMPOSITOR_XWM_FULLSCREEN},
         {COMPOSITOR_XWM_A_MAX_VERT, COMPOSITOR_XWM_MAX_VERT},
         {COMPOSITOR_XWM_A_MAX_HORZ, COMPOSITOR_XWM_MAX_HORZ},
         {COMPOSITOR_XWM_A_ABOVE, COMPOSITOR_XWM_ABOVE},
         {COMPOSITOR_XWM_A_HIDDEN, COMPOSITOR_XWM_HIDDEN},
         {COMPOSITOR_XWM_A_FOCUSED, COMPOSITOR_XWM_FOCUSED},
+        {COMPOSITOR_XWM_A_DEMANDS, COMPOSITOR_XWM_DEMANDS},
 };
+#define XWM_NET_STATES (sizeof xwm_net_state_map / sizeof xwm_net_state_map[0])
 
 static unsigned int xwm_net_state_bits(const struct compositor_xwm *x, unsigned int a, unsigned int b)
 {
         unsigned int bits = 0;
-        for (unsigned int i = 0; i < 6; i++)
+        for (unsigned int i = 0; i < XWM_NET_STATES; i++)
                 if (x->atoms[xwm_net_state_map[i].atom_idx] &&
                     (a == x->atoms[xwm_net_state_map[i].atom_idx] || b == x->atoms[xwm_net_state_map[i].atom_idx]))
                         bits |= xwm_net_state_map[i].bit;
@@ -491,8 +499,8 @@ static unsigned int xwm_net_state_apply(unsigned int action, unsigned int cur, u
 
 static void compositor_xwm_net_state(struct compositor_xwm *x, unsigned int window, int state)
 {
-        unsigned int vals[6], count = 0;
-        for (unsigned int i = 0; i < 6; i++)
+        unsigned int vals[XWM_NET_STATES], count = 0;
+        for (unsigned int i = 0; i < XWM_NET_STATES; i++)
                 if (((unsigned int)state & xwm_net_state_map[i].bit) && x->atoms[xwm_net_state_map[i].atom_idx])
                         vals[count++] = x->atoms[xwm_net_state_map[i].atom_idx];
         compositor_xwm_put32(x, window, x->atoms[COMPOSITOR_XWM_A_NET_STATE], COMPOSITOR_XWM_ATOM_TYPE, vals, count);
@@ -982,6 +990,24 @@ static void xwm_fullscreen_place(const struct compositor_xwm_window *w, struct x
 
 static int compositor_xwm_framed(const struct compositor_xwm_window *w);
 static void xwm_tab_class(struct compositor_xwm *x, struct compositor_xwm_window *w);
+
+// A window Canvas has a row for: the compositor's side of it (its mark, its keys) may be asked of.
+static int xwm_row_bound(const struct compositor_xwm_window *w)
+{
+        return w->row >= 0 && w->row < COMPOSITOR_ROWS && (w->state & COMPOSITOR_XWM_ADOPTED);
+}
+
+// WM_HINTS' UrgencyHint as its client sets it: a rise marks the window as asking to be looked at (compositor_attention) and a fall takes
+// the mark away; one set before the window has a row marks it as it is bound (compositor_xwm_resolve).
+static void xwm_urgency(struct compositor_xwm_window *w, int urgent)
+{
+        if (urgent == !!(w->state & COMPOSITOR_XWM_URGENT))
+                return;
+        w->state = urgent ? (w->state | COMPOSITOR_XWM_URGENT) : (w->state & ~COMPOSITOR_XWM_URGENT);
+        if (xwm_row_bound(w))
+                compositor_attention(w->row, urgent);
+}
+
 static void xwm_property(struct compositor_xwm *x, const unsigned char *in, long size, const struct compositor_xwm_pending *p)
 {
         struct compositor_xwm_window *w;
@@ -1157,6 +1183,7 @@ static void xwm_property(struct compositor_xwm *x, const unsigned char *in, long
                 break;
         case COMPOSITOR_XWM_PROP_WM_HINTS:
                 w->no_input = r.format == XWM_FORMAT_32 && r.value_len >= 8 && (xwm_get32(r.value) & 1u) && xwm_get32(r.value + 4) == 0;
+                xwm_urgency(w, r.format == XWM_FORMAT_32 && r.value_len >= 4 && (xwm_get32(r.value) & COMPOSITOR_XWM_HINT_URGENCY));
                 if (w->row >= 0 && w->row == (int)compositor.focus)
                         x->focus_row = -3;
                 break;
@@ -1590,6 +1617,9 @@ static void compositor_xwm_resolve(struct compositor_xwm *x, struct compositor_x
                 else if (w->state & COMPOSITOR_XWM_MAXIMIZED)
                         compositor_arrange((int)row, COMPOSITOR_ROOM);
         }
+        // An ask to be looked at made before the window had its row (its urgency hint, DEMANDS_ATTENTION in the state it mapped with).
+        if (w->state & (COMPOSITOR_XWM_DEMANDS | COMPOSITOR_XWM_URGENT))
+                compositor_attention((int)row, 1);
         if (fresh)
                 compositor_xwm_takes_keys(w, (int)row);
 }
@@ -1626,10 +1656,16 @@ static unsigned int compositor_xwm_kin(struct compositor_xwm *x, const struct co
 }
 
 // A window's own ask to be shown (_NET_ACTIVE_WINDOW, WM_CHANGE_STATE Normal, _NET_WM_STATE_HIDDEN removed), asked of the rules.
+// One refused asks to be looked at instead (compositor_attention): its tab is marked, the keys stay where the person put them. A pager's
+// ask is the person's own, and marks nothing.
 static void compositor_xwm_show_asked(struct compositor_xwm *x, const struct compositor_xwm_window *w, unsigned int source)
 {
         if (compositor_window_event(w->row, WR_EV_REVEAL, source == 2 ? WR_BY_PAGER : WR_BY_X11, 0, compositor_xwm_kin(x, w)) == WR_REFUSE)
+        {
                 compositor_xwm_counted_refusal();
+                if (source != 2)
+                        compositor_attention(w->row, 1);
+        }
 }
 
 /*
@@ -1746,6 +1782,8 @@ static void compositor_xwm_sync(struct compositor_xwm *x, struct compositor_xwm_
 
                 w->state = hidden ? (w->state | COMPOSITOR_XWM_HIDDEN) : (w->state & ~COMPOSITOR_XWM_HIDDEN);
                 w->state = f.focused ? (w->state | COMPOSITOR_XWM_FOCUSED) : (w->state & ~COMPOSITOR_XWM_FOCUSED);
+                // Its DEMANDS_ATTENTION is the compositor's mark of its row: gone when it has had the keys.
+                w->state = compositor.attention[w->row] ? (w->state | COMPOSITOR_XWM_DEMANDS) : (w->state & ~COMPOSITOR_XWM_DEMANDS);
                 if (w->state != prev_state)
                 {
                         compositor_xwm_net_state(x, w->id, (int)w->state);
@@ -3631,6 +3669,16 @@ static void xwm_event(struct compositor_xwm *x, const struct xwm_event *e)
                                         compositor_window_event(w->row, WR_EV_MINIMIZE, WR_BY_X11, 0, 0);
                                 else
                                         compositor_xwm_show_asked(x, w, 1);
+                        }
+                        // Its ask to be looked at (DEMANDS_ATTENTION added, removed or toggled): the compositor's mark of its row, refused while it
+                        // has the keys; one made before it has a row is kept for its binding.
+                        if (bits & COMPOSITOR_XWM_DEMANDS)
+                        {
+                                unsigned int on = xwm_net_state_apply(e->data[0], w->state, COMPOSITOR_XWM_DEMANDS) & COMPOSITOR_XWM_DEMANDS;
+
+                                if (xwm_row_bound(w))
+                                        compositor_attention(w->row, on != 0), on = compositor.attention[w->row] ? COMPOSITOR_XWM_DEMANDS : 0;
+                                w->state = (w->state & ~COMPOSITOR_XWM_DEMANDS) | on;
                         }
                         if ((bits & COMPOSITOR_XWM_ABOVE) && !(w->state & COMPOSITOR_XWM_DESKTOP))
                         {
