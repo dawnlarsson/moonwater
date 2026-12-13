@@ -51,6 +51,7 @@ typedef struct tm
 extern positive clock_monotonic_nanoseconds();
 extern b32 clock_gettime(b32 clock_id, struct timespec address_to out);
 extern tm address_to localtime_r(const time_t address_to clock, tm address_to result);
+extern bipolar clock_days_from_civil(bipolar year, bipolar month, bipolar day);
 extern thread address_to thread_start(fn (address_to entry)(address_any), address_any arg);
 extern fn thread_join(thread address_to t);
 extern fn claim_standard_descriptors();

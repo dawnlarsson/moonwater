@@ -19945,7 +19945,7 @@ static bipolar clock_days_from_civil_far(bipolar year, bipolar month,
         return era * 146097 + day_of_era - 719468;
 }
 
-static bipolar clock_days_from_civil(bipolar year, bipolar month, bipolar day)
+bipolar clock_days_from_civil(bipolar year, bipolar month, bipolar day)
 {
         //      The year window is a bound on the arithmetic below, the month
         //      window the one the original's table lookup is defined for.
