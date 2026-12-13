@@ -22933,7 +22933,7 @@ struct ui_list {
         ui_i32  tiles, tile_h;
         ui_i32  centre;
         ui_i32  stripe;
-        ui_u8   _pad9[116];
+        ui_u8   _pad9[132];
         ui_i64 *fold_at;
         ui_u8  *fold_open;
         struct ui_list_fold_slot fold_pool[UI_LIST_FOLDS];
@@ -23048,7 +23048,7 @@ _Static_assert(__builtin_offsetof(struct ui, band_top) == 100, "ui.band_top");
 _Static_assert(__builtin_offsetof(struct ui, band_bottom) == 104, "ui.band_bottom");
 
 _Static_assert(sizeof(struct ui_list_fold_slot) == 80, "ui_list_fold_slot size");
-_Static_assert(sizeof(struct ui_list) == 2848, "ui_list size");
+_Static_assert(sizeof(struct ui_list) == 2864, "ui_list size");
 _Static_assert(__builtin_offsetof(struct ui_list, id) == 0, "ui_list.id");
 _Static_assert(__builtin_offsetof(struct ui_list, count) == 8, "ui_list.count");
 _Static_assert(__builtin_offsetof(struct ui_list, focus) == 48, "ui_list.focus");
@@ -23071,7 +23071,7 @@ _Static_assert(__builtin_offsetof(struct ui_list, band_at) == 1344, "ui_list.ban
 _Static_assert(__builtin_offsetof(struct ui_list, tiles) == 1348, "ui_list.tiles");
 _Static_assert(__builtin_offsetof(struct ui_list, centre) == 1356, "ui_list.centre");
 _Static_assert(__builtin_offsetof(struct ui_list, stripe) == 1360, "ui_list.stripe");
-_Static_assert(__builtin_offsetof(struct ui_list, fold_pool) == 1496, "ui_list.fold_pool");
+_Static_assert(__builtin_offsetof(struct ui_list, fold_pool) == 1512, "ui_list.fold_pool");
 
 _Static_assert(sizeof(struct ui_row) == 456, "ui_row size");
 _Static_assert(__builtin_offsetof(struct ui_row, cells) == 8, "ui_row.cells");
@@ -39230,13 +39230,13 @@ _Static_assert(__builtin_offsetof(struct ui_list, band_y1)       == 1340, "ui_li
 _Static_assert(__builtin_offsetof(struct ui_list, band_at)       == 1344, "ui_list.band_at");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_list, fold_at)       == 1480, "ui_list.fold_at");
+_Static_assert(__builtin_offsetof(struct ui_list, fold_at)       == 1496, "ui_list.fold_at");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_list, fold_open)     == 1488, "ui_list.fold_open");
+_Static_assert(__builtin_offsetof(struct ui_list, fold_open)     == 1504, "ui_list.fold_open");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_list, choosable)     == 2784, "ui_list.choosable");
+_Static_assert(__builtin_offsetof(struct ui_list, choosable)     == 2800, "ui_list.choosable");
 #endif
 #ifndef STANDARD_MODERN_C
 _Static_assert(__builtin_offsetof(struct ui_node, x) == 168, "ui_node.x");
@@ -39692,7 +39692,7 @@ END(ui_list_unpull)
 
 /* ---- 20. ui_list_choosable(x0=l, w1=id) -> w0 ---- */
 FUNC(ui_list_choosable)
-"ldr x2, [x0, #2784]\n   cbz x2, 1f\n   mov w0, w1\n   br x2\n"
+"ldr x2, [x0, #2800]\n   cbz x2, 1f\n   mov w0, w1\n   br x2\n"
 "1: mov w0, #1\n   ret\n"
 END(ui_list_choosable)
 
@@ -39711,15 +39711,15 @@ END(ui_list_part_x)
 /* ---- 22. ui_list_folded(x0=l, w1=id) -> w0 ---- */
 FUNC(ui_list_folded)
 "cmp w1, #1024\n   b.hs 8f\n"
-"ldr x2, [x0, #1480]\n   cbz x2, 8f\n"
-"ldr x3, [x0, #1488]\n   ldrb w0, [x3, w1, uxtw]\n   cmp w0, #0\n   cset w0, ne\n   ret\n"
+"ldr x2, [x0, #1496]\n   cbz x2, 8f\n"
+"ldr x3, [x0, #1504]\n   ldrb w0, [x3, w1, uxtw]\n   cmp w0, #0\n   cset w0, ne\n   ret\n"
 "8: mov w0, #0\n   ret\n"
 END(ui_list_folded)
 
 /* ---- 23. ui_list_fold_share(x0=l, w1=id) -> x0 ---- */
 FUNC(ui_list_fold_share)
 "cmp w1, #1024\n   b.hs 8f\n"
-"ldr x2, [x0, #1480]\n   cbz x2, 8f\n"
+"ldr x2, [x0, #1496]\n   cbz x2, 8f\n"
 "ldr x0, [x2, w1, uxtw #3]\n   ret\n"
 "8: mov x0, #-1\n   ret\n"
 END(ui_list_fold_share)
@@ -40178,7 +40178,7 @@ END(ui_list_unpull)
 
 /* ---- 20. ui_list_choosable(rcx=l, edx=id) -> eax ---- */
 FUNC(ui_list_choosable)
-"mov rax, qword ptr [rcx+2784]\n   test rax, rax\n   jz 1f\n   mov ecx, edx\n   jmp rax\n"
+"mov rax, qword ptr [rcx+2800]\n   test rax, rax\n   jz 1f\n   mov ecx, edx\n   jmp rax\n"
 "1: mov eax, 1\n   ret\n"
 END(ui_list_choosable)
 
@@ -40196,8 +40196,8 @@ END(ui_list_part_x)
 /* ---- 22. ui_list_folded(rcx=l, edx=id) -> eax ---- */
 FUNC(ui_list_folded)
 "cmp edx, 1024\n   jae 8f\n"
-"cmp qword ptr [rcx+1480], 0\n   je 8f\n"
-"mov rax, qword ptr [rcx+1488]\n   mov edx, edx\n   cmp byte ptr [rax+rdx], 0\n"
+"cmp qword ptr [rcx+1496], 0\n   je 8f\n"
+"mov rax, qword ptr [rcx+1504]\n   mov edx, edx\n   cmp byte ptr [rax+rdx], 0\n"
 "setne al\n   movzx eax, al\n   ret\n"
 "8: xor eax, eax\n   ret\n"
 END(ui_list_folded)
@@ -40205,7 +40205,7 @@ END(ui_list_folded)
 /* ---- 23. ui_list_fold_share(rcx=l, edx=id) -> rax ---- */
 FUNC(ui_list_fold_share)
 "cmp edx, 1024\n   jae 8f\n"
-"mov rax, qword ptr [rcx+1480]\n   test rax, rax\n   jz 8f\n"
+"mov rax, qword ptr [rcx+1496]\n   test rax, rax\n   jz 8f\n"
 "mov edx, edx\n   mov rax, qword ptr [rax+rdx*8]\n   ret\n"
 "8: mov rax, -1\n   ret\n"
 END(ui_list_fold_share)
@@ -40641,7 +40641,7 @@ END(ui_list_unpull)
 
 /* ---- 20. ui_list_choosable(rdi=l, esi=id) -> eax ---- */
 FUNC(ui_list_choosable)
-"mov rax, qword ptr [rdi+2784]\n   test rax, rax\n   jz 1f\n   mov edi, esi\n   jmp rax\n"
+"mov rax, qword ptr [rdi+2800]\n   test rax, rax\n   jz 1f\n   mov edi, esi\n   jmp rax\n"
 "1: mov eax, 1\n   ret\n"
 END(ui_list_choosable)
 
@@ -40659,8 +40659,8 @@ END(ui_list_part_x)
 /* ---- 22. ui_list_folded(rdi=l, esi=id) -> eax ---- */
 FUNC(ui_list_folded)
 "cmp esi, 1024\n   jae 8f\n"
-"cmp qword ptr [rdi+1480], 0\n   je 8f\n"
-"mov rax, qword ptr [rdi+1488]\n   mov esi, esi\n   cmp byte ptr [rax+rsi], 0\n"
+"cmp qword ptr [rdi+1496], 0\n   je 8f\n"
+"mov rax, qword ptr [rdi+1504]\n   mov esi, esi\n   cmp byte ptr [rax+rsi], 0\n"
 "setne al\n   movzx eax, al\n   ret\n"
 "8: xor eax, eax\n   ret\n"
 END(ui_list_folded)
@@ -40668,7 +40668,7 @@ END(ui_list_folded)
 /* ---- 23. ui_list_fold_share(rdi=l, esi=id) -> rax ---- */
 FUNC(ui_list_fold_share)
 "cmp esi, 1024\n   jae 8f\n"
-"mov rax, qword ptr [rdi+1480]\n   test rax, rax\n   jz 8f\n"
+"mov rax, qword ptr [rdi+1496]\n   test rax, rax\n   jz 8f\n"
 "mov esi, esi\n   mov rax, qword ptr [rax+rsi*8]\n   ret\n"
 "8: mov rax, -1\n   ret\n"
 END(ui_list_fold_share)
@@ -41078,7 +41078,7 @@ END(ui_list_unpull)
 
 /* ---- 20. ui_list_choosable(a0=l, a1=id) -> a0 ---- */
 FUNC(ui_list_choosable)
-"li t0, 2784\n   add t0, a0, t0\n   ld t0, 0(t0)\n   beqz t0, 1f\n"
+"li t0, 2800\n   add t0, a0, t0\n   ld t0, 0(t0)\n   beqz t0, 1f\n"
 "mv a0, a1\n   jr t0\n"
 "1: li a0, 1\n   ret\n"
 END(ui_list_choosable)
@@ -41097,15 +41097,15 @@ END(ui_list_part_x)
 /* ---- 22. ui_list_folded(a0=l, a1=id) -> a0 ---- */
 FUNC(ui_list_folded)
 "slli t0, a1, 32\n   srli t0, t0, 32\n   li t1, 1024\n   bgeu t0, t1, 8f\n"
-"ld t2, 1480(a0)\n   beqz t2, 8f\n"
-"ld t3, 1488(a0)\n   add t3, t3, t0\n   lbu a0, 0(t3)\n   snez a0, a0\n   ret\n"
+"ld t2, 1496(a0)\n   beqz t2, 8f\n"
+"ld t3, 1504(a0)\n   add t3, t3, t0\n   lbu a0, 0(t3)\n   snez a0, a0\n   ret\n"
 "8: li a0, 0\n   ret\n"
 END(ui_list_folded)
 
 /* ---- 23. ui_list_fold_share(a0=l, a1=id) -> a0 ---- */
 FUNC(ui_list_fold_share)
 "slli t0, a1, 32\n   srli t0, t0, 32\n   li t1, 1024\n   bgeu t0, t1, 8f\n"
-"ld t2, 1480(a0)\n   beqz t2, 8f\n"
+"ld t2, 1496(a0)\n   beqz t2, 8f\n"
 "slli t0, t0, 3\n   add t2, t2, t0\n   ld a0, 0(t2)\n   ret\n"
 "8: li a0, -1\n   ret\n"
 END(ui_list_fold_share)
