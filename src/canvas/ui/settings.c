@@ -54,10 +54,18 @@ enum { SETTINGS_UNREAD = 0u, SETTINGS_READ = 1u, SETTINGS_ABSENT = 2u, SETTINGS_
 #define SETTINGS_EXTERNAL_HEADER "External devices"
 
 enum { SETTINGS_FEED_ROWS = 1u, SETTINGS_FEED_WIFI, SETTINGS_FEED_DEVICES, SETTINGS_FEED_HARDWARE, SETTINGS_FEED_LINKS, SETTINGS_FEED_STARTUP,
-       SETTINGS_FEED_KEYS };
-#define SETTINGS_LISTS 6
+       SETTINGS_FEED_KEYS, SETTINGS_FEED_AI };
+#define SETTINGS_LISTS 7
 #define SETTINGS_STARTUP_LIST 4  // the Boot group's: what the desktop starts with it (desktop startup), the person's to order
 #define SETTINGS_KEYS_LIST 5     // the Security group's: every key the machine keeps, an area a section (moonwater keys)
+#define SETTINGS_AI_LIST 6       // the AI group's: local AI servers, installed models, and AI apps discovered on this machine
+#define SETTINGS_AI 18u          // an entry discovered for the AI group's list: name, kind, status and location
+#define SETTINGS_AI_COLUMNS 4    // name, type, status, location
+enum { SETTINGS_AI_SERVERS = 0, SETTINGS_AI_MODELS = 1, SETTINGS_AI_APPS = 2 };
+#define SETTINGS_AI_MAX_ITEMS 128
+#define SETTINGS_AI_MAX_DIR 64
+#define SETTINGS_AI_MAX_MODELS 48
+#define SETTINGS_AI_MAX_PROCS 512
 #define SETTINGS_KEYS_COLUMNS 5  // a key's name, its kind, its id, its state and its fingerprint
 #define SETTINGS_STARTUP_ORDER 1 // and its entries are one ordered group of the kit's (ui_row.order)
 #define SETTINGS_STARTUP_COLUMNS 3   // a table as Waterlink's is: the program (or the command), its command, and a check that starts it
@@ -99,6 +107,7 @@ static const struct settings_feed settings_feeds[] = {
     {"Waterlink", "Waterlink", {"link"}, "Linked machines", 500, SETTINGS_FEED_LINKS},
     {"Boot", null, {"desktop", "startup"}, "Programs started with the desktop", 3000, SETTINGS_FEED_STARTUP},
     {"Security", "Keys", {"keys"}, "Keys", 3000, SETTINGS_FEED_KEYS},
+    {"AI", null, {null}, "Local AI servers", 5000, SETTINGS_FEED_AI},
     {"Power", null, {null}, null, 2000, SETTINGS_FEED_ROWS},
     {"Time", null, {null}, null, 1000, SETTINGS_FEED_ROWS},
     {"Network", null, {null}, null, 2000, SETTINGS_FEED_ROWS},
@@ -850,6 +859,13 @@ static int settings_list_of(int row) { int at; return settings_domain_of(row, &a
 static int settings_device_section(const struct settings_item address_to item) { return item->where == SETTINGS_WHERE_INTERNAL ? 0 : item->where == SETTINGS_WHERE_NONE ? 2 : 1; }
 static int settings_link_section(const struct settings_item address_to item) { return item->kind != SETTINGS_LIST_ACTION && item->where == 0 ? 0 : 1; }
 // A keys' area as its section is headed: the link's and ssh's by their groups' names, which the language says, the others' in its words.
+static const char address_to settings_ai_section_name(unsigned char where)
+{
+        return where == SETTINGS_AI_SERVERS ? "Local AI servers"
+               : where == SETTINGS_AI_MODELS ? "Locally installed models"
+                                             : "Installed AI apps";
+}
+
 static const char address_to settings_keys_area_name(unsigned char where)
 {
         return where == SETTINGS_KEYS_WATERLINK ? "Waterlink" : where == SETTINGS_KEYS_SSH ? "SSH"
@@ -944,6 +960,8 @@ static int settings_way_row(unsigned char way);
 
 static const char address_to settings_item_text(const struct settings_item address_to item)
 {
+        if (item->kind == SETTINGS_AI)
+                return item->detail;
         if (item->kind == SETTINGS_KEY)
                 return WORDS(settings_keys_keys);
         if (item->kind == SETTINGS_ADD && settings_item_in(item, SETTINGS_KEYS_LIST))
@@ -1009,7 +1027,7 @@ static int settings_section_start(int row)
                         return SETTINGS_LIST_ID(3, at);
                 }
                 // The keys' areas, a section each (where): the link's, with its add row last, then ssh's, trust's and the others'.
-                if (list == SETTINGS_KEYS_LIST && item)
+                if ((list == SETTINGS_KEYS_LIST || list == SETTINGS_AI_LIST) && item)
                 {
                         while (at > 0 && settings.item[list][at - 1].where == item->where)
                                 at--;
@@ -1041,6 +1059,8 @@ static const char address_to settings_section(int row)
                         return "This machine";
                 if (list == SETTINGS_KEYS_LIST && it)
                         return settings_keys_area_name(it->where);
+                if (list == SETTINGS_AI_LIST && it)
+                        return settings_ai_section_name(it->where);
                 return settings_feeds[list].heading;
         }
         default: return "";
@@ -1051,7 +1071,7 @@ static const char address_to settings_header(int row) { int s = settings_section
 
 static int settings_groups(void)
 {
-        int count = 1;
+        int count = 2;
         for (positive at = 0; at < SETTINGS_ROWS; at++)
                 count += settings_rows[at].section != null;
         return count;
@@ -1059,10 +1079,11 @@ static int settings_groups(void)
 
 static const char address_to settings_group_name(int group)
 {
-        for (positive at = 0, seen = 0; at < SETTINGS_ROWS; at++)
+        positive seen = 0;
+        for (positive at = 0; at < SETTINGS_ROWS; at++)
                 if (settings_rows[at].section && (int)seen++ == group)
                         return settings_rows[at].section;
-        return SETTINGS_ALL_HEADER;
+        return (int)seen == group ? "AI" : SETTINGS_ALL_HEADER;
 }
 
 static const char address_to settings_group_text(int group) { return language_of(settings_group_name(group)); }
@@ -3444,6 +3465,380 @@ static fn settings_feed_keys(void)
         settings.item_count[SETTINGS_KEYS_LIST] = (int)count;
 }
 
+static b32 settings_ai_ascii_contains(const char address_to hay, const char address_to needle)
+{
+        positive nlen = string_length((string_address)needle);
+        if (!hay || !needle || !nlen)
+                return false;
+        for (positive at = 0; hay[at]; at++)
+        {
+                positive k = 0;
+                while (k < nlen && hay[at + k])
+                {
+                        char a = hay[at + k], b = needle[k];
+                        if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+                        if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+                        if (a != b)
+                                break;
+                        k++;
+                }
+                if (k == nlen)
+                        return true;
+        }
+        return false;
+}
+
+static b32 settings_ai_ends_with_ci(const char address_to text, const char address_to suffix)
+{
+        positive tlen = string_length((string_address)text), slen = string_length((string_address)suffix);
+        if (tlen < slen)
+                return false;
+        for (positive k = 0; k < slen; k++)
+        {
+                char a = text[tlen - slen + k], b = suffix[k];
+                if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+                if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+                if (a != b)
+                        return false;
+        }
+        return true;
+}
+
+static b32 settings_ai_try_bin(const char address_to dir, const char address_to name, char address_to out, positive room)
+{
+        char path[256];
+        bipolar fd;
+        string_copy_bounded((string_address)path, (string_address)dir, sizeof(path));
+        string_append_bounded((string_address)path, (string_address) "/", sizeof(path));
+        string_append_bounded((string_address)path, (string_address)name, sizeof(path));
+        fd = system_open_at(AT_FDCWD, (string_address)path, FILE_READ | O_CLOEXEC);
+        if (fd < 0)
+                return false;
+        system_close(fd);
+        string_copy_bounded((string_address)out, (string_address)path, room);
+        return true;
+}
+
+static b32 settings_ai_bin_find(const char address_to name, const char address_to home, char address_to out, positive room)
+{
+        static const char address_to const fixed_dirs[] = {"/usr/local/bin", "/usr/bin", "/bin", "/opt/bin", "/bowls/bin"};
+        char dir[256];
+        for (positive d = 0; d < sizeof(fixed_dirs) / sizeof(fixed_dirs[0]); d++)
+                if (settings_ai_try_bin(fixed_dirs[d], name, out, room))
+                        return true;
+        if (home && home[0])
+        {
+                string_copy_bounded((string_address)dir, (string_address)home, sizeof(dir));
+                string_append_bounded((string_address)dir, (string_address) "/.local/bin", sizeof(dir));
+                if (settings_ai_try_bin(dir, name, out, room))
+                        return true;
+        }
+        {
+                const char address_to env_path = (const char address_to)getenv((string_address) "PATH");
+                positive seg = 0, start = 0;
+                for (positive at = 0; env_path && seg < 16; at++)
+                {
+                        if (env_path[at] != ':' && env_path[at] != 0)
+                                continue;
+                        if (at > start && at - start < sizeof(dir) - 64)
+                        {
+                                positive len = at - start;
+                                memory_copy(dir, env_path + start, len);
+                                dir[len] = 0;
+                                if (settings_ai_try_bin(dir, name, out, room))
+                                        return true;
+                        }
+                        seg++;
+                        if (!env_path[at])
+                                break;
+                        start = at + 1;
+                }
+        }
+        return false;
+}
+
+static fn settings_ai_add(positive address_to count, unsigned char where, const char address_to label,
+                          const char address_to kind, const char address_to state, const char address_to detail)
+{
+        struct settings_item address_to it;
+        if (*count >= SETTINGS_AI_MAX_ITEMS || !(it = settings_item_slot(SETTINGS_AI_LIST, *count)))
+                return;
+        it->kind = SETTINGS_AI, it->where = where;
+        settings_item_label(it, label, string_length((string_address)label));
+        string_copy_bounded((string_address)it->access, (string_address)kind, sizeof(it->access));
+        string_copy_bounded((string_address)it->state, (string_address)state, sizeof(it->state));
+        string_copy_bounded((string_address)it->detail, (string_address)detail, sizeof(it->detail));
+        (*count)++;
+}
+
+static unsigned int settings_ai_running_servers(const char address_to const comms[], positive server_count)
+{
+        unsigned int mask = 0;
+        bipolar dir = system_open_at(AT_FDCWD, (string_address) "/proc", FILE_READ | O_DIRECTORY | O_CLOEXEC);
+        char buf[4096];
+        positive scanned = 0;
+        if (dir < 0)
+                return 0;
+        for (; scanned < SETTINGS_AI_MAX_PROCS;)
+        {
+                bipolar got = system_read_directory(dir, buf, sizeof(buf));
+                if (got <= 0)
+                        break;
+                for (positive at = 0; at < (positive)got && scanned < SETTINGS_AI_MAX_PROCS;)
+                {
+                        const struct linux_dirent64 address_to rec = (const struct linux_dirent64 address_to)(buf + at);
+                        char comm_path[64], comm[64];
+                        bipolar cfd, n;
+                        if (rec->d_reclen < 20 || at + rec->d_reclen > (positive)got)
+                                break;
+                        at += rec->d_reclen;
+                        if (rec->d_name[0] < '0' || rec->d_name[0] > '9')
+                                continue;
+                        scanned++;
+                        string_copy_bounded((string_address)comm_path, (string_address) "/proc/", sizeof(comm_path));
+                        string_append_bounded((string_address)comm_path, (string_address)rec->d_name, sizeof(comm_path));
+                        string_append_bounded((string_address)comm_path, (string_address) "/comm", sizeof(comm_path));
+                        cfd = system_open_at(AT_FDCWD, (string_address)comm_path, FILE_READ | O_CLOEXEC);
+                        if (cfd < 0)
+                                continue;
+                        n = system_call_3(syscall(read), (positive)cfd, (positive)comm, sizeof(comm) - 1);
+                        system_close(cfd);
+                        if (n <= 0)
+                                continue;
+                        while (n > 0 && (comm[n - 1] == '\n' || comm[n - 1] == '\r'))
+                                n--;
+                        comm[n] = 0;
+                        for (positive s = 0; s < server_count; s++)
+                                if (string_equals((string_address)comm, (string_address)comms[s]))
+                                        mask |= 1u << s;
+                }
+        }
+        system_close(dir);
+        return mask;
+}
+
+static fn settings_ai_scan_ollama(const char address_to base, positive address_to count, positive address_to models)
+{
+        bipolar dir = system_open_at(AT_FDCWD, (string_address)base, FILE_READ | O_DIRECTORY | O_CLOEXEC);
+        char buf[4096];
+        positive seen = 0;
+        if (dir < 0)
+                return;
+        for (; seen < SETTINGS_AI_MAX_DIR && *models < SETTINGS_AI_MAX_MODELS;)
+        {
+                bipolar got = system_read_directory(dir, buf, sizeof(buf));
+                if (got <= 0)
+                        break;
+                for (positive at = 0; at < (positive)got && seen < SETTINGS_AI_MAX_DIR && *models < SETTINGS_AI_MAX_MODELS;)
+                {
+                        const struct linux_dirent64 address_to rec = (const struct linux_dirent64 address_to)(buf + at);
+                        char sub[256], tbuf[2048];
+                        bipolar sdir;
+                        if (rec->d_reclen < 20 || at + rec->d_reclen > (positive)got)
+                                break;
+                        at += rec->d_reclen;
+                        if (rec->d_name[0] == '.')
+                                continue;
+                        seen++;
+                        string_copy_bounded((string_address)sub, (string_address)base, sizeof(sub));
+                        string_append_bounded((string_address)sub, (string_address) "/", sizeof(sub));
+                        string_append_bounded((string_address)sub, (string_address)rec->d_name, sizeof(sub));
+                        sdir = system_open_at(AT_FDCWD, (string_address)sub, FILE_READ | O_DIRECTORY | O_CLOEXEC);
+                        if (sdir < 0)
+                                continue;
+                        for (positive tseen = 0; tseen < 16 && *models < SETTINGS_AI_MAX_MODELS;)
+                        {
+                                bipolar tgot = system_read_directory(sdir, tbuf, sizeof(tbuf));
+                                if (tgot <= 0)
+                                        break;
+                                for (positive tat = 0; tat < (positive)tgot && tseen < 16 && *models < SETTINGS_AI_MAX_MODELS;)
+                                {
+                                        const struct linux_dirent64 address_to trec = (const struct linux_dirent64 address_to)(tbuf + tat);
+                                        char label[SETTINGS_ITEM_LABEL];
+                                        if (trec->d_reclen < 20 || tat + trec->d_reclen > (positive)tgot)
+                                                break;
+                                        tat += trec->d_reclen;
+                                        if (trec->d_name[0] == '.')
+                                                continue;
+                                        tseen++;
+                                        string_copy_bounded((string_address)label, (string_address)rec->d_name, sizeof(label));
+                                        string_append_bounded((string_address)label, (string_address) ":", sizeof(label));
+                                        string_append_bounded((string_address)label, (string_address)trec->d_name, sizeof(label));
+                                        settings_ai_add(count, SETTINGS_AI_MODELS, label, "Ollama", "installed", sub);
+                                        (*models)++;
+                                }
+                        }
+                        system_close(sdir);
+                }
+        }
+        system_close(dir);
+}
+
+static fn settings_ai_scan_hf(const char address_to base, positive address_to count, positive address_to models)
+{
+        bipolar dir = system_open_at(AT_FDCWD, (string_address)base, FILE_READ | O_DIRECTORY | O_CLOEXEC);
+        char buf[4096];
+        positive seen = 0;
+        if (dir < 0)
+                return;
+        for (; seen < SETTINGS_AI_MAX_DIR && *models < SETTINGS_AI_MAX_MODELS;)
+        {
+                bipolar got = system_read_directory(dir, buf, sizeof(buf));
+                if (got <= 0)
+                        break;
+                for (positive at = 0; at < (positive)got && seen < SETTINGS_AI_MAX_DIR && *models < SETTINGS_AI_MAX_MODELS;)
+                {
+                        const struct linux_dirent64 address_to rec = (const struct linux_dirent64 address_to)(buf + at);
+                        char label[SETTINGS_ITEM_LABEL];
+                        positive w = 0;
+                        if (rec->d_reclen < 20 || at + rec->d_reclen > (positive)got)
+                                break;
+                        at += rec->d_reclen;
+                        if (rec->d_name[0] == '.')
+                                continue;
+                        seen++;
+                        if (rec->d_name[0] != 'm' || rec->d_name[1] != 'o' || rec->d_name[2] != 'd' || rec->d_name[3] != 'e' ||
+                            rec->d_name[4] != 'l' || rec->d_name[5] != 's' || rec->d_name[6] != '-' || rec->d_name[7] != '-')
+                                continue;
+                        for (positive k = 8; rec->d_name[k] && w + 1 < sizeof(label); k++)
+                        {
+                                if (rec->d_name[k] == '-' && rec->d_name[k + 1] == '-')
+                                        label[w++] = '/', k++;
+                                else
+                                        label[w++] = rec->d_name[k];
+                        }
+                        label[w] = 0;
+                        if (w)
+                                settings_ai_add(count, SETTINGS_AI_MODELS, label, "HuggingFace", "cached", base), (*models)++;
+                }
+        }
+        system_close(dir);
+}
+
+static fn settings_ai_scan_files(const char address_to base, positive address_to count, positive address_to models)
+{
+        bipolar dir = system_open_at(AT_FDCWD, (string_address)base, FILE_READ | O_DIRECTORY | O_CLOEXEC);
+        char buf[4096];
+        positive seen = 0;
+        if (dir < 0)
+                return;
+        for (; seen < SETTINGS_AI_MAX_DIR && *models < SETTINGS_AI_MAX_MODELS;)
+        {
+                bipolar got = system_read_directory(dir, buf, sizeof(buf));
+                if (got <= 0)
+                        break;
+                for (positive at = 0; at < (positive)got && seen < SETTINGS_AI_MAX_DIR && *models < SETTINGS_AI_MAX_MODELS;)
+                {
+                        const struct linux_dirent64 address_to rec = (const struct linux_dirent64 address_to)(buf + at);
+                        b32 gguf;
+                        if (rec->d_reclen < 20 || at + rec->d_reclen > (positive)got)
+                                break;
+                        at += rec->d_reclen;
+                        if (rec->d_name[0] == '.')
+                                continue;
+                        seen++;
+                        gguf = settings_ai_ends_with_ci(rec->d_name, ".gguf");
+                        if (!gguf && !settings_ai_ends_with_ci(rec->d_name, ".safetensors"))
+                                continue;
+                        settings_ai_add(count, SETTINGS_AI_MODELS, rec->d_name, gguf ? "GGUF" : "Model", "installed", base);
+                        (*models)++;
+                }
+        }
+        system_close(dir);
+}
+
+static fn settings_feed_ai(void)
+{
+        static const struct { const char address_to label, address_to bin, address_to comm; } servers[] = {
+            {"Ollama", "ollama", "ollama"},
+            {"llama.cpp server", "llama-server", "llama-server"},
+            {"vLLM", "vllm", "vllm"},
+            {"LocalAI", "local-ai", "local-ai"},
+            {"LM Studio", "lms", "lmstudio"},
+        };
+        static const char address_to const app_terms[] = {
+            "lmstudio", "lm studio", "jan", "gpt4all", "ollama", "open-webui", "anythingllm",
+            "msty", "kobold", "comfyui", "automatic1111", "aider", "claude", "chatgpt", "cursor", "windsurf",
+        };
+        static const struct { const char address_to label, address_to bin; } cli_apps[] = {
+            {"Aider", "aider"}, {"Claude Code", "claude"}, {"Codex", "codex"}, {"Goose", "goose"}, {"Mods", "mods"},
+        };
+        const char address_to comms[sizeof(servers) / sizeof(servers[0])];
+        const char address_to home = (const char address_to)getenv((string_address) "HOME");
+        positive count = 0, servers_found = 0, models_found = 0, apps_found = 0;
+        unsigned int running;
+        char path[256];
+
+        for (positive s = 0; s < sizeof(servers) / sizeof(servers[0]); s++)
+                comms[s] = servers[s].comm;
+        running = settings_ai_running_servers(comms, sizeof(servers) / sizeof(servers[0]));
+        for (positive s = 0; s < sizeof(servers) / sizeof(servers[0]); s++)
+        {
+                b32 up = (running & (1u << s)) != 0;
+                b32 found = settings_ai_bin_find(servers[s].bin, home, path, sizeof(path));
+                if (!up && !found)
+                        continue;
+                settings_ai_add(&count, SETTINGS_AI_SERVERS, servers[s].label, "Server", up ? "running" : "installed", found ? path : "/proc");
+                servers_found++;
+        }
+        if (!servers_found)
+        {
+                const char address_to note = "No local AI servers found";
+                settings_note_add(SETTINGS_AI_LIST, &count, SETTINGS_AI_SERVERS, note, string_length((string_address)note));
+        }
+
+        if (home && home[0])
+        {
+                string_copy_bounded((string_address)path, (string_address)home, sizeof(path));
+                string_append_bounded((string_address)path, (string_address) "/.ollama/models/manifests/registry.ollama.ai/library", sizeof(path));
+                settings_ai_scan_ollama(path, &count, &models_found);
+                string_copy_bounded((string_address)path, (string_address)home, sizeof(path));
+                string_append_bounded((string_address)path, (string_address) "/.cache/huggingface/hub", sizeof(path));
+                settings_ai_scan_hf(path, &count, &models_found);
+                string_copy_bounded((string_address)path, (string_address)home, sizeof(path));
+                string_append_bounded((string_address)path, (string_address) "/models", sizeof(path));
+                settings_ai_scan_files(path, &count, &models_found);
+        }
+        settings_ai_scan_ollama("/var/lib/ollama/.ollama/models/manifests/registry.ollama.ai/library", &count, &models_found);
+        settings_ai_scan_files("/var/lib/ollama/models", &count, &models_found);
+        if (!models_found)
+        {
+                const char address_to note = "No local AI models found";
+                settings_note_add(SETTINGS_AI_LIST, &count, SETTINGS_AI_MODELS, note, string_length((string_address)note));
+        }
+
+        if (!ui_apps.read)
+                ui_apps_read();
+        for (int a = 0; a < ui_apps.count && apps_found < 32; a++)
+        {
+                const struct ui_app_entry address_to app = &ui_apps.app[a];
+                b32 match = false;
+                if (app->kit)
+                        continue;
+                for (positive t = 0; t < sizeof(app_terms) / sizeof(app_terms[0]); t++)
+                        if (settings_ai_ascii_contains(app->id, app_terms[t]) ||
+                            settings_ai_ascii_contains(app->name, app_terms[t]) ||
+                            settings_ai_ascii_contains(app->words, app_terms[t]))
+                        {
+                                match = true;
+                                break;
+                        }
+                if (!match)
+                        continue;
+                settings_ai_add(&count, SETTINGS_AI_APPS, app->name[0] ? app->name : app->id, "App", "installed", app->launch[0] ? app->launch : app->source);
+                apps_found++;
+        }
+        for (positive c = 0; c < sizeof(cli_apps) / sizeof(cli_apps[0]) && apps_found < 32; c++)
+                if (settings_ai_bin_find(cli_apps[c].bin, home, path, sizeof(path)))
+                        settings_ai_add(&count, SETTINGS_AI_APPS, cli_apps[c].label, "CLI", "installed", path), apps_found++;
+        if (!apps_found)
+        {
+                const char address_to note = "No AI apps found";
+                settings_note_add(SETTINGS_AI_LIST, &count, SETTINGS_AI_APPS, note, string_length((string_address)note));
+        }
+        settings.item_count[SETTINGS_AI_LIST] = (int)count;
+}
+
 static struct ui_columns address_to settings_columns_for(int list)
 {
         // Waterlink's: a machine's name, its address, latency, packets and group, its switch, and from SETTINGS_LINK_GRANT_COLUMN a check
@@ -3462,13 +3857,16 @@ static struct ui_columns address_to settings_columns_for(int list)
             {SETTINGS_KEYS_COLUMNS, 0, {0, 96, 96, 64, 150},
              {LANGUAGE_files_column_name, LANGUAGE_files_column_type, LANGUAGE_settings_keys_id, LANGUAGE_settings_column_status,
               LANGUAGE_settings_keys_fingerprint}},
+            // The AI group's: name, kind, status and location; sectioned into servers, models and apps.
+            {SETTINGS_AI_COLUMNS, 0, {0, 96, 84, 180},
+             {LANGUAGE_files_column_name, LANGUAGE_files_column_type, LANGUAGE_settings_column_status, 0}},
         };
         struct ui_columns address_to c;
         if (!settings_large || list < 0 || list >= SETTINGS_LISTS)
                 return null;
         // Each table's name, which the columns a person hid in it are kept by (ui_columns.key).
         static const char address_to const keys[SETTINGS_LISTS] = {"settings.wifi", "settings.bluetooth", "settings.devices", "settings.waterlink", "settings.startup",
-                                                                   "settings.keys"};
+                                                                   "settings.keys", "settings.ai"};
         c = &settings_large->columns[list];
         if (!c->count)
         {
@@ -3481,7 +3879,7 @@ static struct ui_columns address_to settings_columns_for(int list)
         for (int k = 0; k < specs[list].count; k++)
         {
                 unsigned int id = list == 3 && k >= SETTINGS_LINK_GRANT_COLUMN ? settings_link_grants[k - SETTINGS_LINK_GRANT_COLUMN].column : specs[list].title_id[k];
-                c->title[k] = id ? language_text(id) : language_of("Port");
+                c->title[k] = list == SETTINGS_AI_LIST && k == 3 ? language_of("Location") : id ? language_text(id) : language_of("Port");
         }
         return c;
 }
@@ -3523,7 +3921,7 @@ static int settings_list_compare(int list, int col, const struct settings_item a
         return cmp ? cmp : (int)string_compare_folded((string_address)a->label, (string_address)b->label);
 }
 
-static b32 settings_item_sortable(int list, const struct settings_item address_to it) { return it->kind != SETTINGS_NOTE && it->kind != SETTINGS_ADD && it->kind != SETTINGS_LIST_ACTION && list != SETTINGS_STARTUP_LIST && list != SETTINGS_KEYS_LIST && (list != 2 || settings_device_section(it) == 1) && (list != 3 || it->where == 1); }
+static b32 settings_item_sortable(int list, const struct settings_item address_to it) { return it->kind != SETTINGS_NOTE && it->kind != SETTINGS_ADD && it->kind != SETTINGS_LIST_ACTION && list != SETTINGS_STARTUP_LIST && list != SETTINGS_KEYS_LIST && list != SETTINGS_AI_LIST && (list != 2 || settings_device_section(it) == 1) && (list != 3 || it->where == 1); }
 
 /* The sort of a list's column: the kit orders the ids of each run of sortable items of one list (ui_list_order_range); the items
    themselves do not move, so the rows keep their ids and the section adjacency the items keep. */
@@ -3672,6 +4070,22 @@ static long settings_feed_tick(void)
         settings.feed_due = now + (positive)settings_feeds[feed].every * 1000000ull;
         if (settings_feeds[feed].kind == SETTINGS_FEED_ROWS)
                 return settings_feed_rows(), settings_next_job(), -1;
+        if (settings_feeds[feed].kind == SETTINGS_FEED_AI)
+        {
+                char keep[SETTINGS_ITEM_LABEL];
+                positive before = settings_list_sum(SETTINGS_AI_LIST);
+                int at = settings.list.focus - SETTINGS_LIST_ID(SETTINGS_AI_LIST, 0);
+                settings_focus_keep(SETTINGS_AI_LIST, keep, sizeof(keep));
+                settings_feed_ai();
+                settings_layout_check();
+                if (settings_list_sum(SETTINGS_AI_LIST) != before)
+                {
+                        at = at < settings.item_count[SETTINGS_AI_LIST] ? at : settings.item_count[SETTINGS_AI_LIST] - 1;
+                        settings_focus_restore(SETTINGS_AI_LIST, keep, at < 0 ? 0 : at);
+                        settings_rebuild();
+                }
+                return -1;
+        }
         words[0] = settings.moonwater;
         for (positive at = 0; at < 3 && settings_feeds[feed].read[at]; at++)
                 words[count++] = (string_address)settings_feeds[feed].read[at];
@@ -6094,6 +6508,14 @@ static fn settings_describe_item(int id, const struct settings_item address_to i
         if (item->kind == SETTINGS_STARTUP)
                 return settings_startup_describe(item, row);
         // A key: one row of columns, its name, kind, id, state and fingerprint, dim while it is off or blocked; Enter is its menu.
+        if (item->kind == SETTINGS_AI)
+        {
+                row->columns = settings_columns_for(SETTINGS_AI_LIST);
+                row->cells[1] = item->access, row->cells[2] = language_of(item->state), row->cells[3] = item->detail;
+                row->value = row->cells[2];
+                row->dim = string_equals((string_address)item->state, (string_address) "not running");
+                return;
+        }
         if (item->kind == SETTINGS_KEY)
         {
                 row->columns = settings_columns_for(SETTINGS_KEYS_LIST);
