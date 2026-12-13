@@ -349,6 +349,7 @@ static const link_grant link_grants[] = {
     {"screen", WATERLINK_MAY_SCREEN, 0, 0, 0},
     {"mic", WATERLINK_MAY_MIC, 0, 0, 0},
     {"speakers", WATERLINK_MAY_SPEAKERS, 0, 0, 0},
+    {"ai", WATERLINK_MAY_AI, 0, 0, 0},
 };
 
 // The grant a word names, or 0. pad is input's old word, still taken.

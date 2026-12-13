@@ -299,6 +299,7 @@ struct waterlink_frame {
 #define WATERLINK_MAY_MIC 0x0200u
 #define WATERLINK_MAY_SPEAKERS 0x0400u
 #define WATERLINK_MAY_CAST (WATERLINK_MAY_SCREEN | WATERLINK_MAY_MIC | WATERLINK_MAY_SPEAKERS)
+#define WATERLINK_MAY_AI 0x0800u // local AI inference routing over Waterlink (opt-in)
 
 /*      AES-128-GCM, and not 256: it is the key size lib.c carries in assembly
         on all three machines, with a bitsliced floor that a kernel build

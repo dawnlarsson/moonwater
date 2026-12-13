@@ -13,6 +13,7 @@
 #define AI_PROVIDERS_FILE "/etc/moonwater/ai/providers.conf"
 #define AI_POLICY_FILE "/etc/moonwater/ai/policy.conf"
 #define AI_KEYS_FILE "/etc/moonwater/ai/keys.conf"
+#define AI_PEERS_CACHE "/run/moonwater/ai-peers.cache"
 
 #define AI_MAX_SERVERS 16
 #define AI_MAX_PROVIDERS 16
@@ -96,6 +97,8 @@ struct ai_inventory
 {
         struct ai_server servers[AI_MAX_SERVERS];
         positive server_count;
+        struct ai_provider peers[AI_MAX_PROVIDERS];
+        positive peer_count;
         struct ai_provider externals[AI_MAX_PROVIDERS];
         positive external_count;
         struct ai_model models[AI_MAX_MODELS];
@@ -709,14 +712,14 @@ static b32 ai_key_set(const char address_to provider, const char address_to secr
         return ok;
 }
 
-static positive ai_providers_load(struct ai_provider address_to out, positive cap)
+static positive ai_providers_load_file(const char address_to path, unsigned char tier, struct ai_provider address_to out, positive cap)
 {
         p8 buf[8192];
         bipolar got;
         positive count = 0;
         if (!out || !cap)
                 return 0;
-        got = file_slurp_regular_at(AT_FDCWD, (string_address)AI_PROVIDERS_FILE, buf, sizeof(buf), O_NOFOLLOW);
+        got = file_slurp_regular_at(AT_FDCWD, (string_address)path, buf, sizeof(buf), O_NOFOLLOW);
         if (got <= 0)
                 return 0;
         for (positive at = 0; at < (positive)got && count < cap;)
@@ -748,7 +751,7 @@ static positive ai_providers_load(struct ai_provider address_to out, positive ca
                 {
                         struct ai_provider address_to p = &out[count];
                         memory_zero(p, sizeof(*p));
-                        p->tier = AI_TIER_EXTERNAL;
+                        p->tier = tier;
                         if (!ai_dialect_parse(fields[1], &p->dialect))
                                 p->dialect = AI_DIALECT_OPENAI;
                         ai_sanitize_copy(p->name, sizeof(p->name), fields[0]);
@@ -760,7 +763,8 @@ static positive ai_providers_load(struct ai_provider address_to out, positive ca
                         count++;
                 }
         }
-        ai_keys_mark(out, count);
+        if (tier == AI_TIER_EXTERNAL)
+                ai_keys_mark(out, count);
         return count;
 }
 
@@ -889,7 +893,13 @@ static fn ai_discover(struct ai_inventory address_to out)
         }
 
         ai_policy_load(&out->policy);
-        out->external_count = ai_providers_load(out->externals, AI_MAX_PROVIDERS);
+        out->peer_count = ai_providers_load_file(AI_PEERS_CACHE, AI_TIER_PEER, out->peers, AI_MAX_PROVIDERS);
+        for (positive p = 0; p < out->peer_count && out->model_count < AI_MAX_MODELS; p++)
+        {
+                if (out->peers[p].default_model[0])
+                        ai_add_model(out, out->peers[p].default_model, out->peers[p].name, "peer", out->peers[p].endpoint);
+        }
+        out->external_count = ai_providers_load_file(AI_PROVIDERS_FILE, AI_TIER_EXTERNAL, out->externals, AI_MAX_PROVIDERS);
         for (positive e = 0; e < out->external_count && out->model_count < AI_MAX_MODELS; e++)
         {
                 if (out->externals[e].default_model[0])
@@ -905,7 +915,7 @@ static b32 ai_route_pick(const struct ai_inventory address_to inv, const char ad
         const struct ai_model address_to mdl = null;
         const char address_to eff_model = want_model;
         unsigned char eff_tier;
-        positive scount, ecount, mcount;
+        positive scount, pcount, ecount, mcount;
 
         if (!out)
                 return false;
@@ -915,6 +925,7 @@ static b32 ai_route_pick(const struct ai_inventory address_to inv, const char ad
 
         eff_tier = max_tier < inv->policy.max_tier ? max_tier : inv->policy.max_tier;
         scount = inv->server_count > AI_MAX_SERVERS ? AI_MAX_SERVERS : inv->server_count;
+        pcount = inv->peer_count > AI_MAX_PROVIDERS ? AI_MAX_PROVIDERS : inv->peer_count;
         ecount = inv->external_count > AI_MAX_PROVIDERS ? AI_MAX_PROVIDERS : inv->external_count;
         mcount = inv->model_count > AI_MAX_MODELS ? AI_MAX_MODELS : inv->model_count;
 
@@ -941,7 +952,12 @@ static b32 ai_route_pick(const struct ai_inventory address_to inv, const char ad
                         if (string_length((string_address)inv->servers[s].name) == dlen &&
                             memory_compare_ascii_case(inv->servers[s].name, inv->policy.default_provider, dlen) == 0)
                                 srv = &inv->servers[s];
-                if (!srv && eff_tier >= AI_TIER_EXTERNAL)
+                if (!srv && eff_tier >= AI_TIER_PEER)
+                        for (positive p = 0; p < pcount; p++)
+                                if (string_length((string_address)inv->peers[p].name) == dlen &&
+                                    memory_compare_ascii_case(inv->peers[p].name, inv->policy.default_provider, dlen) == 0)
+                                        ext = &inv->peers[p];
+                if (!srv && !ext && eff_tier >= AI_TIER_EXTERNAL)
                         for (positive e = 0; e < ecount; e++)
                                 if (string_length((string_address)inv->externals[e].name) == dlen &&
                                     memory_compare_ascii_case(inv->externals[e].name, inv->policy.default_provider, dlen) == 0)
@@ -958,7 +974,9 @@ static b32 ai_route_pick(const struct ai_inventory address_to inv, const char ad
                         }
                 if (!srv && scount > 0)
                         srv = &inv->servers[0];
-                if (!srv && eff_tier >= AI_TIER_EXTERNAL && ecount > 0)
+                if (!srv && eff_tier >= AI_TIER_PEER && pcount > 0)
+                        ext = &inv->peers[0];
+                if (!srv && !ext && eff_tier >= AI_TIER_EXTERNAL && ecount > 0)
                         ext = &inv->externals[0];
         }
 
@@ -1349,6 +1367,10 @@ static b32 host_ai(string_address address_to arguments, positive count)
                 for (positive s = 0; s < inv.server_count; s++)
                         host_say(log, "server\t%s\t%s\t%s\t%s\n", inv.servers[s].name,
                                  inv.servers[s].running ? "running" : "installed", inv.servers[s].endpoint, inv.servers[s].bin);
+                for (positive p = 0; p < inv.peer_count; p++)
+                        host_say(log, "peer\t%s\t%s\t%s\t%s\n", inv.peers[p].name,
+                                 ai_dialect_name(inv.peers[p].dialect), inv.peers[p].endpoint,
+                                 inv.peers[p].default_model[0] ? inv.peers[p].default_model : "-");
                 for (positive e = 0; e < inv.external_count; e++)
                         host_say(log, "external\t%s\t%s\t%s\t%s\t%s\n", inv.externals[e].name,
                                  ai_dialect_name(inv.externals[e].dialect), inv.externals[e].endpoint,
@@ -1442,7 +1464,7 @@ static b32 host_ai(string_address address_to arguments, positive count)
                         else if (string_equals(arguments[i], (string_address) "--model"))
                                 model = (const char address_to)arguments[i + 1];
                 }
-                n = ai_providers_load(list, AI_MAX_PROVIDERS);
+                n = ai_providers_load_file(AI_PROVIDERS_FILE, AI_TIER_EXTERNAL, list, AI_MAX_PROVIDERS);
                 idx = n;
                 for (positive i = 0; i < n; i++)
                         if (string_length((string_address)list[i].name) == string_length((string_address)name) &&
@@ -1473,7 +1495,7 @@ static b32 host_ai(string_address address_to arguments, positive count)
                 if (count < 4)
                         return host_refuse("usage: moonwater ai remove NAME\n");
                 name = (const char address_to)arguments[3];
-                n = ai_providers_load(list, AI_MAX_PROVIDERS);
+                n = ai_providers_load_file(AI_PROVIDERS_FILE, AI_TIER_EXTERNAL, list, AI_MAX_PROVIDERS);
                 for (positive i = 0; i < n; i++)
                 {
                         if (string_length((string_address)list[i].name) == string_length((string_address)name) &&
