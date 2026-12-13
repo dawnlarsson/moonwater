@@ -2880,16 +2880,6 @@ static positive gpu_va_written(const void *pointer, positive bytes)
         return gpu_va_lookup(pointer, bytes, true);
 }
 
-// The reverse of gpu_va_bytes: the processor's pointer to the card address va, for bytes, through a map that holds them (its from is the processor's address of
-// its va). 0 for none: an import has no processor address, and a map let go of (gpu_forget: from and to are 0) is none. It does not mark the map used.
-__attribute__((unused)) static const void *gpu_pointer_of_va(positive va, positive bytes)
-{
-        for (unsigned int i = 0; i < gpu_map_count; i++)
-                if ((gpu_maps[i].from || gpu_maps[i].to) && va >= gpu_maps[i].va && va - gpu_maps[i].va < gpu_maps[i].bytes &&
-                    bytes <= gpu_maps[i].bytes - (va - gpu_maps[i].va))
-                        return (const void *)(gpu_maps[i].from + (va - gpu_maps[i].va));
-        return 0;
-}
 
 static void gpu_unimport(positive at, enum gpu_gone_why why);
 static void gpu_unimport_gen(positive at, unsigned int gen, enum gpu_gone_why why);
@@ -5050,16 +5040,6 @@ static b32 gpu_image_scaled(const unsigned int desc[8], unsigned int kind, posit
         gpu_slot_take();
         gpu_image_scaled_args(desc, kind | GPU_IMAGE_SCALED, tab, x0, y0, dst, dp, w, h);
         return gpu_run();
-}
-
-__attribute__((unused)) static positive gpu_image_scaled_go(const unsigned int desc[8], unsigned int kind, positive tab, unsigned int x0, unsigned int y0,
-                                                              positive dst, unsigned int dp, unsigned int w, unsigned int h)
-{
-        gpu_last_error = 0, gpu_end = GPU_END_NONE;
-        if (!w || !h || !gpu_image_ok || (gpu_set != &gpu_amd_rdna2 && gpu_set != &gpu_amd_rdna3) || gpu_lost || gpu_slot_take() < 0)
-                return 0;
-        gpu_image_scaled_args(desc, kind | GPU_IMAGE_SCALED, tab, x0, y0, dst, dp, w, h);
-        return gpu_go();
 }
 
 // AMD gfx10.3 (RDNA2) & gfx11 (RDNA3/3.5) SQ_IMG_RSRC_WORD0..7 texture descriptor for linear, 64K/256K tiled, and DCC buffers.
