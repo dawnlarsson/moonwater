@@ -859,17 +859,36 @@ static fn ai_discover(struct ai_inventory address_to out)
                         const struct ui_app_entry address_to app = &ui_apps.app[a];
                         b32 match = false;
                         struct ai_app address_to dst;
-                        if (app->kit)
+                        if (app->kit || memory_search_ascii_case(app->id, string_length((string_address)app->id), "steam_app_", 10))
                                 continue;
-                        for (positive t = 0; t < sizeof(app_terms) / sizeof(app_terms[0]); t++)
+                        for (positive t = 0; t < sizeof(app_terms) / sizeof(app_terms[0]) && !match; t++)
                         {
                                 positive tlen = string_length((string_address)app_terms[t]);
-                                if (memory_search_ascii_case(app->id, string_length((string_address)app->id), app_terms[t], tlen) ||
-                                    memory_search_ascii_case(app->name, string_length((string_address)app->name), app_terms[t], tlen) ||
-                                    memory_search_ascii_case(app->words, string_length((string_address)app->words), app_terms[t], tlen))
+                                const char address_to fields[3] = {app->id, app->name, app->words};
+                                for (positive f = 0; f < 3 && !match; f++)
                                 {
-                                        match = true;
-                                        break;
+                                        positive flen = string_length((string_address)fields[f]);
+                                        const char address_to base = fields[f];
+                                        const char address_to cur = base;
+                                        while (cur < base + flen)
+                                        {
+                                                const char address_to hit = (const char address_to)memory_search_ascii_case(
+                                                    (const address_any)cur, (positive)(base + flen - cur), app_terms[t], tlen);
+                                                if (!hit)
+                                                        break;
+                                                {
+                                                        unsigned char before = hit > base ? (unsigned char)hit[-1] : 0;
+                                                        unsigned char after = (hit + tlen < base + flen) ? (unsigned char)hit[tlen] : 0;
+                                                        b32 b_alnum = (before >= 'a' && before <= 'z') || (before >= 'A' && before <= 'Z') || (before >= '0' && before <= '9');
+                                                        b32 a_alnum = (after >= 'a' && after <= 'z') || (after >= 'A' && after <= 'Z') || (after >= '0' && after <= '9');
+                                                        if (!b_alnum && !a_alnum)
+                                                        {
+                                                                match = true;
+                                                                break;
+                                                        }
+                                                }
+                                                cur = hit + 1;
+                                        }
                                 }
                         }
                         if (!match)
