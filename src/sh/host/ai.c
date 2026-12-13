@@ -62,22 +62,6 @@ struct ai_route
         char model_source[32];
 };
 
-static b32 ai_path_join(char address_to dst, positive cap, const char address_to a, const char address_to b)
-{
-        positive alen, blen;
-        if (!dst || !cap || !a || !a[0] || !b || !b[0])
-                return false;
-        alen = string_length((string_address)a);
-        blen = string_length((string_address)b);
-        if (alen >= cap || blen >= cap || alen + 1 + blen >= cap)
-                return false;
-        memory_copy(dst, a, alen);
-        dst[alen] = '/';
-        memory_copy(dst + alen + 1, b, blen);
-        dst[alen + 1 + blen] = 0;
-        return true;
-}
-
 static b32 ai_dirent_name(const struct linux_dirent64 address_to rec, positive avail, positive address_to out_len)
 {
         positive max_name, len = 0;
@@ -116,7 +100,7 @@ static b32 ai_try_bin(const char address_to dir, const char address_to name, cha
 {
         char path[AI_PATH_MAX];
         bipolar fd;
-        if (!ai_path_join(path, sizeof(path), dir, name))
+        if (path_join((p8 address_to)path, sizeof(path), (string_address)dir, (string_address)name) >= sizeof(path) - 1)
                 return false;
         fd = system_open_at(AT_FDCWD, (string_address)path, FILE_READ | O_CLOEXEC | O_NONBLOCK);
         if (fd < 0)
@@ -133,7 +117,7 @@ static b32 ai_bin_find(const char address_to name, const char address_to home, c
         for (positive d = 0; d < sizeof(fixed_dirs) / sizeof(fixed_dirs[0]); d++)
                 if (ai_try_bin(fixed_dirs[d], name, out, room))
                         return true;
-        if (home && home[0] == '/' && ai_path_join(dir, sizeof(dir), home, ".local/bin"))
+        if (home && home[0] == '/' && path_join((p8 address_to)dir, sizeof(dir), (string_address)home, (string_address) ".local/bin") < sizeof(dir) - 1)
         {
                 if (ai_try_bin(dir, name, out, room))
                         return true;
@@ -270,7 +254,7 @@ static fn ai_scan_ollama(const char address_to base, struct ai_inventory address
                         if (rec->d_name[0] == '.')
                                 continue;
                         seen++;
-                        if (!ai_path_join(sub, sizeof(sub), base, (const char address_to)rec->d_name))
+                        if (path_join((p8 address_to)sub, sizeof(sub), (string_address)base, (string_address)rec->d_name) >= sizeof(sub) - 1)
                                 continue;
                         sdir = system_open_at(dir, (string_address)rec->d_name, FILE_READ | O_DIRECTORY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
                         if (sdir < 0)
@@ -441,11 +425,11 @@ static fn ai_discover(struct ai_inventory address_to out)
 
         if (home && home[0] == '/' && string_length((string_address)home) < AI_PATH_MAX)
         {
-                if (ai_path_join(path, sizeof(path), home, ".ollama/models/manifests/registry.ollama.ai/library"))
+                if (path_join((p8 address_to)path, sizeof(path), (string_address)home, (string_address) ".ollama/models/manifests/registry.ollama.ai/library") < sizeof(path) - 1)
                         ai_scan_ollama(path, out);
-                if (ai_path_join(path, sizeof(path), home, ".cache/huggingface/hub"))
+                if (path_join((p8 address_to)path, sizeof(path), (string_address)home, (string_address) ".cache/huggingface/hub") < sizeof(path) - 1)
                         ai_scan_hf(path, out);
-                if (ai_path_join(path, sizeof(path), home, "models"))
+                if (path_join((p8 address_to)path, sizeof(path), (string_address)home, (string_address) "models") < sizeof(path) - 1)
                         ai_scan_files(path, out);
         }
         ai_scan_ollama("/var/lib/ollama/.ollama/models/manifests/registry.ollama.ai/library", out);
