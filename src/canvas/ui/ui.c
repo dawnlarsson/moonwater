@@ -22358,11 +22358,11 @@ static fn ui_list_row(struct ui address_to ui, struct ui_list address_to l, int 
         // the ink where the hand is over it or holds it.
         if (row.order && seen)
         {
-                int inset = ui_dev(ui, UI_INSET), dot = ui_dev(ui, 3) > 2 ? ui_dev(ui, 3) : 2, step = dot + (ui_dev(ui, 2) > 1 ? ui_dev(ui, 2) : 1);
-                int cx = ui_mirror(across, inset, l->x, l->w) + inset / 2, cy = y + height / 2, x0 = cx - (step + dot) / 2, y0 = cy - step - dot / 2;
-                int px = ui_point(l->pointer_x, l->x, l->w) - l->x;
-                b32 held = l->lift == id + 1 || (l->hover == id && px >= 0 && px < inset + ui_dev(ui, 4));
-                unsigned int ink_dot = (held ? strong : quiet) | 0xff000000u;
+                int inset = ui_dev(ui, UI_INSET), pad_l = ui_dev(ui, 3), dot = ui_dev(ui, 3) > 2 ? ui_dev(ui, 3) : 2, step = dot + (ui_dev(ui, 2) > 1 ? ui_dev(ui, 2) : 1);
+                int cx = ui_mirror(across + pad_l, inset, across, across_w) + inset / 2, cy = y + height / 2, x0 = cx - (step + dot) / 2, y0 = cy - step - dot / 2;
+                int gx = ui_point(l->pointer_x, across, across_w) - across;
+                b32 held = l->lift == id + 1 || (l->hover == id && gx >= 0 && gx < inset + pad_l + ui_dev(ui, 4));
+                unsigned int ink_dot = held ? (strong | 0xff000000u) : ui_tone(quiet & 0xffffffu, 128);
                 for (int k = 0; k < 6; k++)
                 {
                         int dx = x0 + (k & 1) * step, dy = y0 + (k >> 1) * step;
@@ -22895,13 +22895,15 @@ static int ui_list_part_at(struct ui address_to ui, struct ui_list address_to l,
 {
         struct ui_row row;
         const struct ui_row_parts address_to p = &ui_row_parts;
-        int x = ui_point(px, l->x, l->w) - l->x, spare = ui_dev(ui, 4);
+        int across, wide, x = ui_point(px, l->x, l->w) - l->x, gx, spare = ui_dev(ui, 4);
         ui_list_describe(l, id, &row);
         if (!row.order && !row.remove)
                 return 0;
+        ui_list_across(l, &across, &wide);
+        gx = ui_point(px, across, wide) - across;
         ui_row_tree(ui, l, id, &row, ui_list_pitch(ui, l), false);
         // The grip is in the row's own inset at its start, the room no words take: a press there lifts the row.
-        if (row.order && x >= 0 && x < ui_dev(ui, UI_INSET) + spare)
+        if (row.order && gx >= 0 && gx < ui_dev(ui, UI_INSET) + ui_dev(ui, 3) + spare)
                 return 1;
         if (p->remove && x >= p->remove->x - spare && x < p->remove->x + p->remove->w + spare)
                 return 2;
