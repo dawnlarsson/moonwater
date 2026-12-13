@@ -216,11 +216,6 @@ static int pwire_equal(const char *a, long n, const char *b)
 #define CAST_PWIRE_POD_ASM_IMPLEMENTATION
 #include "pwire_pod.asm.c"
 
-static unsigned pwire_get32(const unsigned char *p)
-{
-        return (unsigned)pwire_pod_get32(p);
-}
-
 static void pwire_put32(unsigned char *p, unsigned v)
 {
         pwire_pod_put32(p, (pw_u32)v);
@@ -440,7 +435,7 @@ static void pwire_o_send(struct pwire_out *o, long body)
                 c->dead = 1, c->why = "no room for a message to it";
                 return;
         }
-        pwire_put32(c->out + header + 4, pwire_get32(c->out + header + 4) | (unsigned)size);
+        pwire_put32(c->out + header + 4, (unsigned)pwire_pod_get32(c->out + header + 4) | (unsigned)size);
         pwire_put32(c->out + header + 12, (unsigned)o->fds);
 }
 
@@ -1222,7 +1217,7 @@ PWIRE_API int pwire_read(long slot, const unsigned char *bytes, long n, const in
                 long want = PWIRE_HEADER, take;
 
                 if (c->in_length >= PWIRE_HEADER)
-                        want += (long)(pwire_get32(c->in + 4) & 0xffffff);
+                        want += (long)((unsigned)pwire_pod_get32(c->in + 4) & 0xffffff);
                 take = want - c->in_length < n ? want - c->in_length : n;
                 if (pwire_grow(&c->in, &c->in_room, want, PWIRE_MESSAGE_MOST + PWIRE_HEADER) < 0)
                 {
@@ -1231,16 +1226,16 @@ PWIRE_API int pwire_read(long slot, const unsigned char *bytes, long n, const in
                 }
                 pwire_copy(c->in + c->in_length, bytes, take);
                 c->in_length += take, bytes += take, n -= take;
-                if (c->in_length == PWIRE_HEADER && (pwire_get32(c->in + 4) & 0xffffff) == 0)
+                if (c->in_length == PWIRE_HEADER && ((unsigned)pwire_pod_get32(c->in + 4) & 0xffffff) == 0)
                         want = PWIRE_HEADER;
-                if (c->in_length >= PWIRE_HEADER && c->in_length == PWIRE_HEADER + (long)(pwire_get32(c->in + 4) & 0xffffff))
+                if (c->in_length >= PWIRE_HEADER && c->in_length == PWIRE_HEADER + (long)((unsigned)pwire_pod_get32(c->in + 4) & 0xffffff))
                 {
-                        if (pwire_get32(c->in + 12))
+                        if ((unsigned)pwire_pod_get32(c->in + 12))
                         {
                                 c->dead = 1, c->why = "a message with descriptors";
                                 break;
                         }
-                        pwire_message(c, pwire_get32(c->in), pwire_get32(c->in + 4) >> 24, c->in + PWIRE_HEADER, c->in_length - PWIRE_HEADER);
+                        pwire_message(c, (unsigned)pwire_pod_get32(c->in), (unsigned)pwire_pod_get32(c->in + 4) >> 24, c->in + PWIRE_HEADER, c->in_length - PWIRE_HEADER);
                         c->in_length = 0;
                 }
         }
@@ -1423,9 +1418,9 @@ PWIRE_API void pwire_state(long slot, unsigned *activation, unsigned *status, un
 {
         struct pwire_connection *c = pwire_of(slot);
 
-        *activation = c && c->mem ? pwire_get32(c->mem + c->act_at) : ~0u;
-        *status = c && c->mem ? pwire_get32(c->mem + c->io_at) : ~0u;
-        *buffer = c && c->mem ? pwire_get32(c->mem + c->io_at + 4) : ~0u;
+        *activation = c && c->mem ? (unsigned)pwire_pod_get32(c->mem + c->act_at) : ~0u;
+        *status = c && c->mem ? (unsigned)pwire_pod_get32(c->mem + c->io_at) : ~0u;
+        *buffer = c && c->mem ? (unsigned)pwire_pod_get32(c->mem + c->io_at + 4) : ~0u;
 }
 
 // The frames told and let go.
