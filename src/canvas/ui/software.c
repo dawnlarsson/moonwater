@@ -105,6 +105,13 @@ static struct
         int icon_side; // the side a row's symbol was last drawn at, device pixels: a search's icons are made at it
         positive pictures_seen; // the registry's count of pictures made, as the rows were last drawn with them
         b32 autoupdate; // persisted in SOFTWARE_AUTOUPDATE_PATH ("on\n" / "off\n")
+        b32 custom_open;
+        int custom_row;
+        char custom_kind[64];
+        char custom_error[128];
+        struct ui_text custom_field;
+        struct ui_control custom_well;
+        struct ui_control custom_btn[2]; // 0: Cancel, 1: Save
 } software;
 
 static struct ui_app software_app;
@@ -400,7 +407,7 @@ static fn software_describe(int id, struct ui_row address_to row)
                 row->label = software_kind_words(software_field(group, id, 0));
                 row->value = none ? WORDS(software_no_app) : (const char address_to)software_field(group, id, 2);
                 row->note = !none && software_is(group, id, 3, "found") ? WORDS(software_automatic) : null;
-                row->kind = UI_ROW_CHOICE, row->dim = software_busy() || none;
+                row->kind = UI_ROW_CHOICE, row->dim = software_busy();
                 return;
         }
         // Sources page: row 0 is the Auto-update switch; rows 1..N are the package managers.
@@ -712,7 +719,66 @@ static const char address_to software_choice_label(int row, int k)
         const struct software_rows address_to r = &software.rows[SOFTWARE_CHOICES];
 
         (void)row;
-        return k < r->count ? (const char address_to)software_field(SOFTWARE_CHOICES, k, 1) : k == r->count ? WORDS(software_automatic) : null;
+        if (k < r->count)
+                return (const char address_to)software_field(SOFTWARE_CHOICES, k, 1);
+        if (k == r->count)
+                return WORDS(software_automatic);
+        if (k == r->count + 1)
+                return "Custom command...";
+        return null;
+}
+
+static fn software_custom_close(void)
+{
+        if (!software.custom_open)
+                return;
+        ui_field_close(&software.custom_field);
+        software.custom_open = false, software.custom_error[0] = 0;
+        ui_page_redraw(&software.page);
+}
+
+static fn software_custom_open(int id)
+{
+        string_address kind = software_field(SOFTWARE_DEFAULTS, id, 0);
+        string_address cur = software_is(SOFTWARE_DEFAULTS, id, 1, "-") ? (string_address) "" : software_field(SOFTWARE_DEFAULTS, id, 1);
+
+        if (software.custom_open)
+                ui_field_close(&software.custom_field);
+        software.custom_row = id;
+        string_copy_bounded((string_address)software.custom_kind, kind, sizeof(software.custom_kind));
+        software.custom_error[0] = 0;
+        ui_field_open(&software.custom_field, &software.own, (const char address_to)cur);
+        software.custom_field.most = SOFTWARE_TEXT - 1;
+        ui_field_focus(&software.custom_field, true);
+        software.custom_open = true;
+        ui_page_redraw(&software.page);
+}
+
+static fn software_custom_submit(void)
+{
+        p8 typed[SOFTWARE_TEXT];
+        positive length = ui_text_search(&software.custom_field, typed, sizeof(typed)), start = 0;
+        string_address words[5] = {software.moonwater, (string_address) "defaults", (string_address)software.custom_kind, null, null};
+
+        while (start < length && typed[start] == ' ')
+                start++;
+        while (length > start && typed[length - 1] == ' ')
+                typed[--length] = 0;
+        if (start >= length)
+        {
+                string_copy_bounded((string_address)software.custom_error, (string_address) "Enter a command or app handler", sizeof(software.custom_error));
+                return ui_page_redraw(&software.page);
+        }
+        for (positive at = start; at < length; at++)
+                if (typed[at] < 0x20 || typed[at] == 0x7f)
+                {
+                        string_copy_bounded((string_address)software.custom_error, (string_address) "Command cannot contain control characters", sizeof(software.custom_error));
+                        return ui_page_redraw(&software.page);
+                }
+        words[3] = (string_address)(typed + start);
+        software_custom_close();
+        software_start(words, 4, SOFTWARE_JOB_DEFAULT, SOFTWARE_DEFAULTS);
+        software_rebuild();
 }
 
 static fn software_choices_open(void)
@@ -734,8 +800,10 @@ static fn software_choice_take(int k)
 
         software.choosing = -1;
         ui_page_menu_close(&software.page, &software.popup);
-        if (id < 0 || k < 0 || k > r->count)
+        if (id < 0 || k < 0 || k > r->count + 1)
                 return;
+        if (k == r->count + 1)
+                return software_custom_open(id);
         words[3] = k == r->count ? (string_address) "auto" : software_field(SOFTWARE_CHOICES, k, 0);
         software_start(words, 4, SOFTWARE_JOB_DEFAULT, SOFTWARE_DEFAULTS);
         software_rebuild();
@@ -894,8 +962,99 @@ static fn software_press_at(void)
         ui_page_redraw(&software.page);
 }
 
+static b32 software_control_hit(const struct ui_control address_to c, int x, int y)
+{
+        int cx = ui_dev(&software.ui, c->x), cy = ui_dev(&software.ui, c->y), cw = ui_dev(&software.ui, c->w), ch = ui_dev(&software.ui, c->h);
+
+        return x >= cx && x < cx + cw && y >= cy && y < cy + ch;
+}
+
+static fn software_custom_paint(struct ui address_to ui)
+{
+        int scale = ui->scale > 0 ? ui->scale : 100, wide = software.width * 100 / scale, tall = software.height * 100 / scale;
+        int w = wide - 2 * UI_PAD < 440 ? wide - 2 * UI_PAD : 440, pad = 24, inner = w - 2 * pad;
+        int h = pad + ui_types[UI_TITLE_LARGE].line + UI_GAP3 + UI_LINE + UI_GAP3 + 78 + (software.custom_error[0] ? UI_LINE + UI_GAP2 : 0) + UI_GAP3 + UI_ROW + pad;
+        int x, y, top, left, right, start, bw = 96;
+        unsigned int ink = ui_role(UI_ON_SURFACE) | 0xff000000u, quiet = ui_text_colour(ui, UI_ON_SURFACE_VARIANT) | 0xff000000u;
+        struct ui_box scrim = {0, 0, software.width * 256, software.height * 256, 0, 0}, panel, well;
+        char sub[128];
+
+        if (!software.custom_open)
+                return;
+        if (inner < 180)
+                inner = 180, w = inner + 2 * pad;
+        x = (wide - w) / 2, y = (tall - h) / 2;
+        if (y < UI_PAD)
+                y = UI_PAD;
+        ui_kit_fill(ui, &scrim, 0x66000000u, null);
+        panel = ui_box_of(ui, ui_q(x), ui_q(y), ui_q(w), ui_q(h), ui_q(12));
+        ui_kit_fill(ui, &panel, ui_role(UI_SURFACE) | 0xff000000u, null);
+        ui_kit_ring(ui, &panel, ui_q8(ui, 1), ui_role(UI_OUTLINE_VARIANT) | 0xff000000u);
+        left = ui_dev(ui, x + pad), right = ui_dev(ui, x + w - pad), start = ui_rtl() ? right : left;
+        top = y + pad;
+        ui_kit_start(ui, start, ui_kit_baseline(ui, ui_dev(ui, top), UI_TITLE_LARGE), (string_address) "Custom Default App", UI_TITLE_LARGE, ink, 0, left, right);
+        top += ui_types[UI_TITLE_LARGE].line + UI_GAP3;
+        language_format(sub, sizeof(sub), "Enter a handler or command for %s:", (long)software_kind_words((string_address)software.custom_kind));
+        ui_kit_start(ui, start, ui_kit_baseline(ui, ui_dev(ui, top), UI_BODY_MEDIUM), (string_address)sub, UI_BODY_MEDIUM, quiet, 0, left, right);
+        top += UI_LINE + UI_GAP3;
+        well = ui_box_of(ui, ui_q(x + pad), ui_q(top + 30), ui_q(inner), ui_q(UI_FIELD_H), ui_q(8));
+        software.custom_well.kind = UI_INPUT, software.custom_well.variant = 0;
+        software.custom_well.x = x + pad, software.custom_well.y = top, software.custom_well.w = inner, software.custom_well.h = 78;
+        software.custom_well.label = "Command or handler", software.custom_well.items[0] = "e.g. firefox, alpine:chromium";
+        software.custom_well.edit = &software.custom_field, software.custom_well.focused = software.focused;
+        ui_kit_ring(ui, &well, ui_q8(ui, software.focused ? 2 : 1), (software.focused ? ui_role(UI_PRIMARY) : ui_role(UI_OUTLINE)) | 0xff000000u);
+        ui_control_draw(ui, &software.custom_well);
+        top += 78 + UI_GAP2;
+        if (software.custom_error[0])
+        {
+                ui_kit_start(ui, start, ui_kit_baseline(ui, ui_dev(ui, top), UI_BODY_MEDIUM), (string_address)software.custom_error, UI_BODY_MEDIUM,
+                             ui_role(UI_ERROR) | 0xff000000u, 0, left, right);
+                top += UI_LINE + UI_GAP2;
+        }
+        top += UI_GAP2;
+        software.custom_btn[1].kind = UI_BUTTON, software.custom_btn[1].variant = UI_BUTTON_PRIMARY, software.custom_btn[1].label = "Save";
+        software.custom_btn[1].x = x + w - pad - bw, software.custom_btn[1].y = top, software.custom_btn[1].w = bw, software.custom_btn[1].h = UI_ROW;
+        software.custom_btn[0].kind = UI_BUTTON, software.custom_btn[0].variant = UI_BUTTON_OUTLINED, software.custom_btn[0].label = "Cancel";
+        software.custom_btn[0].x = x + w - pad - 2 * bw - UI_GAP2, software.custom_btn[0].y = top, software.custom_btn[0].w = bw, software.custom_btn[0].h = UI_ROW;
+        ui_control_draw(ui, &software.custom_btn[0]);
+        ui_control_draw(ui, &software.custom_btn[1]);
+}
+
+static b32 software_custom_event(const struct window_event address_to event)
+{
+        if (!software.custom_open)
+                return false;
+        if (event->type == WINDOW_EVENT_KEY)
+        {
+                if (!(event->flags & WINDOW_KEY_DOWN))
+                        return true;
+                if (event->a == UI_KEY_ESCAPE)
+                        return software_custom_close(), true;
+                p32 asks = ui_field_event(&software.ui, &software.custom_field, &software.popup, event, 0, 0);
+                if (asks & UI_TEXT_SUBMIT)
+                        software_custom_submit();
+                else if (asks & UI_TEXT_CANCEL)
+                        software_custom_close();
+                else
+                        ui_page_redraw(&software.page);
+                return true;
+        }
+        if (event->type == WINDOW_EVENT_BUTTON && event->a == UI_POINTER_LEFT && (event->flags & WINDOW_KEY_DOWN))
+        {
+                if (software_control_hit(&software.custom_btn[0], ui_kit.pointer_x, ui_kit.pointer_y))
+                        return software_custom_close(), true;
+                if (software_control_hit(&software.custom_btn[1], ui_kit.pointer_x, ui_kit.pointer_y))
+                        return software_custom_submit(), true;
+        }
+        if (event->type != WINDOW_EVENT_WHEEL)
+                ui_field_event(&software.ui, &software.custom_field, &software.popup, event, ui_kit.pointer_x, ui_kit.pointer_y), ui_page_redraw(&software.page);
+        return true;
+}
+
 static b32 software_event(const struct window_event address_to event)
 {
+        if (software_custom_event(event))
+                return true;
         if ((event->type == WINDOW_EVENT_MOTION || event->type == WINDOW_EVENT_BUTTON) && (event->type != WINDOW_EVENT_BUTTON || event->a == UI_POINTER_LEFT) &&
             ui_page_bars(&software.ui, &software.page, (int)event->type, (event->flags & WINDOW_KEY_DOWN) != 0))
                 return true;
@@ -932,6 +1091,7 @@ static fn software_paint(unsigned int address_to pixels, int band_top, int band_
         parts.list_lit = software.page.pane != 0, parts.list_keys = software.focused && software.page.pane && !software.search.focused;
         parts.list = &software.list;
         ui_page_paint(ui, &software.page, &parts);
+        software_custom_paint(ui);
 }
 
 static b32 software_frame(void)
@@ -958,6 +1118,8 @@ static long software_tick(long timeout, long address_to other)
         (void)other;
         if (software.search_open)
                 timeout = ui_field_tick(&software.ui, &software.page, &software.search, timeout, software.focused);
+        if (software.custom_open)
+                timeout = ui_field_tick(&software.ui, &software.page, &software.custom_field, timeout, software.focused);
         // The installed apps' pictures as the worker makes them: whoever takes one in (this tick, or the registry's own read), the
         // count of pictures made moves, and the rows are drawn again.
         timeout = ui_apps_pictures_tick(timeout, false, &taken);
@@ -998,6 +1160,8 @@ static fn software_close(void)
 {
         if (software.search_open)
                 ui_field_close(&software.search);
+        if (software.custom_open)
+                ui_field_close(&software.custom_field);
 }
 
 static p32 software_menu_flags(int id) { (void)id; return UI_LIST_MENU_HAS_COPY | UI_LIST_MENU_HAS_COPY_ROW; }
