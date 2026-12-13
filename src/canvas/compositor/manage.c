@@ -70,13 +70,6 @@ static int compositor_row_hooks_register(const struct compositor_row_hooks *hook
 
 static void compositor_row_notify_stack(int row) { COMPOSITOR_ROW_HOOK_CALL(stack, row); }
 
-static signed char compositor_layer_clamp(int layer)
-{
-        return layer < WINDOW_LAYER_BACKGROUND ? WINDOW_LAYER_BACKGROUND
-               : layer > WINDOW_LAYER_OVERLAY  ? WINDOW_LAYER_OVERLAY
-                                               : (signed char)layer;
-}
-
 static int compositor_popup_root(int row);
 
 static signed char compositor_layer_of(int row)
@@ -1670,7 +1663,7 @@ static void compositor_maximize_asked(int row, int on)
 
 static void compositor_layer_set(int row, signed char layer, int screen)
 {
-        layer = compositor_layer_clamp(layer);
+        layer = clamp(layer, WINDOW_LAYER_BACKGROUND, WINDOW_LAYER_OVERLAY);
         if (row < 0 || row >= COMPOSITOR_ROWS || !compositor.showing[row])
                 return;
         compositor.layer[row] = layer;
@@ -2234,7 +2227,7 @@ static void compositor_take_first(int row, unsigned int width, unsigned int heig
         compositor.asks[row] = table->glass[row] & (WINDOW_NO_CLOSE | WINDOW_DISMISS | WINDOW_NO_TAB | WINDOW_NO_GRAB | WINDOW_NO_KEYS | WINDOW_KEYBOARD | WINDOW_RESIDENT);
         if ((compositor.asks[row] & (WINDOW_NO_KEYS | WINDOW_KEYBOARD)) && !compositor_osk_is(row))
                 compositor.asks[row] &= ~(WINDOW_NO_KEYS | WINDOW_KEYBOARD | WINDOW_NO_CLOSE);
-        compositor.layer[row] = compositor_layer_clamp(table->layer[row]);
+        compositor.layer[row] = (signed char)clamp(table->layer[row], WINDOW_LAYER_BACKGROUND, WINDOW_LAYER_OVERLAY);
         if (compositor.layer[row] == WINDOW_LAYER_BACKGROUND)
                 compositor.asks[row] |= WINDOW_NO_TAB;
         compositor.glass_side[row] = COMPOSITOR_GLASS_UNSIDED;
