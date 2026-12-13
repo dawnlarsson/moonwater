@@ -6086,13 +6086,6 @@ static int taskbar_globe_held(void)
         return taskbar_globe_press.down;
 }
 
-// Escape, or any press that takes the globe's press away: the press is dropped and nothing opens.
-static void taskbar_globe_cancel(void)
-{
-        ui_press_end(&taskbar_globe_press, 1);
-        taskbar_globe_drag = 0;
-}
-
 /* ---- kit: motion ---- */
 // The motion, in Q30 (see the motion above).
 
