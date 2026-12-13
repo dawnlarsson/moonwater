@@ -1067,12 +1067,7 @@ static inline long wayland_max(long a, long b) { return a > b ? a : b; }
 static inline long wayland_clamp(long v, long lo, long hi) { return v < lo ? lo : v > hi ? hi : v; }
 static inline long wayland_percent120(long percent) { return (wayland_clamp(percent, 25, 800) * WAYLAND_UNIT + 50) / 100; }
 static inline long wayland_whole_scale(long percent) { return wayland_max(1, (wayland_min(percent, 800) + 99) / 100); }
-static inline long wayland_div120(long v, long pb, long nb) { return (long)wl_direct_div120(v, pb, nb); }
-static inline long wayland_pixels(long u, long s) { return (long)wl_direct_pixels(u, s); }
-static inline long wayland_pixels_floor(long u, long s) { return (long)wl_direct_pixels_floor(u, s); }
-static inline long wayland_pixels_ceil(long u, long s) { return (long)wl_direct_pixels_ceil(u, s); }
 static inline unsigned long wayland_units_fixed(long p, long s) { return (unsigned long)wl_direct_units_fixed(p, s); }
-static inline long wayland_units(long p, long s) { return (long)wl_direct_units(p, s); }
 
 static inline struct wayland_rect wayland_cover(struct wayland_rect r, long s)
 {
@@ -1262,10 +1257,10 @@ static long wayland_logical_axis(long screen, int vertical, int depth)
                         best = at, best_end = stop;
         }
         if (best < 0)
-                return wayland_units(start, scale120);
+                return (long)wl_direct_units(start, scale120);
         return wayland_logical_axis(best, vertical, depth + 1) +
-               wayland_units(vertical ? wayland.screen[best].height : wayland.screen[best].width, wayland_percent120(wayland.screen[best].scale)) +
-               wayland_units(start - best_end, scale120);
+               (long)wl_direct_units(vertical ? wayland.screen[best].height : wayland.screen[best].width, wayland_percent120(wayland.screen[best].scale)) +
+               (long)wl_direct_units(start - best_end, scale120);
 }
 
 static void wayland_xdg_output_send(struct wayland_client *c, long slot, long output)
@@ -1281,7 +1276,7 @@ static void wayland_xdg_output_send(struct wayland_client *c, long slot, long ou
         if (c->xspace) wayland_x_screen(output, &x, &y);
         else x = wayland_logical_axis(output, 0, 0), y = wayland_logical_axis(output, 1, 0);
         wayland_ev(c, id, WLE_zxdg_output_v1_logical_position, (unsigned int)x, (unsigned int)y);
-        wayland_ev(c, id, WLE_zxdg_output_v1_logical_size, (unsigned int)wayland_units(sc->width, scale120), (unsigned int)wayland_units(sc->height, scale120));
+        wayland_ev(c, id, WLE_zxdg_output_v1_logical_size, (unsigned int)(long)wl_direct_units(sc->width, scale120), (unsigned int)(long)wl_direct_units(sc->height, scale120));
         if (c->objects[slot].version >= 2)
                 wayland_ev_names(c, id, WLE_zxdg_output_v1_name, sc->name);
         if (c->objects[slot].version < 3)
@@ -1376,12 +1371,12 @@ static void wayland_configure(struct wayland_client *c, struct wayland_surface *
                 if (initial && version >= 4 && wayland.screens)
                 {
                         const struct wayland_screen *own = &wayland.screen[wayland_screen_at(ask.x, ask.y)];
-                        long bw = wayland_units(own->width, unit), bh = wayland_units(own->height, unit);
+                        long bw = (long)wl_direct_units(own->width, unit), bh = (long)wl_direct_units(own->height, unit);
                         if (bw > 0)
                                 wayland_ev(c, s->role_id, WLE_xdg_toplevel_configure_bounds, (unsigned int)bw, (unsigned int)bh);
                 }
-                cw = ask.width > 0 ? wayland_max(1, wayland_units(ask.width, unit)) : 0;
-                ch = ask.height > 0 ? wayland_max(1, wayland_units(ask.height, unit)) : 0;
+                cw = ask.width > 0 ? wayland_max(1, (long)wl_direct_units(ask.width, unit)) : 0;
+                ch = ask.height > 0 ? wayland_max(1, (long)wl_direct_units(ask.height, unit)) : 0;
                 if (cw > 0 && ch > 0 && !(ask.states & WAYLAND_STATE_FULLSCREEN))
                 {
                         if (s->u.top.max_width > 0) cw = wayland_min(cw, s->u.top.max_width);
@@ -1552,7 +1547,7 @@ static void wayland_sub_offset(struct wayland_client *c, struct wayland_surface 
         for (long hops = 0; s->role == WAYLAND_ROLE_SUBSURFACE && s->sub_parent && hops < c->tbl[WLT_SURFACE].count; hops++)
                 dx += s->u.sub.x, dy += s->u.sub.y, s = &c->surfaces[s->sub_parent - 1];
         scale = scale > 0 ? scale : WAYLAND_UNIT;
-        *x = wayland_pixels(dx, scale), *y = wayland_pixels(dy, scale);
+        *x = (long)wl_direct_pixels(dx, scale), *y = (long)wl_direct_pixels(dy, scale);
 }
 
 static int wayland_sub_synced(struct wayland_client *c, struct wayland_surface *s)
@@ -1651,10 +1646,10 @@ static void wayland_window_rect(struct wayland_client *c, struct wayland_surface
         }
         if (root->geometry_set && scale120 >= WAYLAND_SCALE_LEAST)
         {
-                long gx1 = wayland_max(wayland_pixels(root->geometry_x, scale120), box.x);
-                long gy1 = wayland_max(wayland_pixels(root->geometry_y, scale120), box.y);
-                long gx2 = wayland_min(wayland_pixels(root->geometry_x + root->geometry_width, scale120), box.x + box.width);
-                long gy2 = wayland_min(wayland_pixels(root->geometry_y + root->geometry_height, scale120), box.y + box.height);
+                long gx1 = wayland_max((long)wl_direct_pixels(root->geometry_x, scale120), box.x);
+                long gy1 = wayland_max((long)wl_direct_pixels(root->geometry_y, scale120), box.y);
+                long gx2 = wayland_min((long)wl_direct_pixels(root->geometry_x + root->geometry_width, scale120), box.x + box.width);
+                long gy2 = wayland_min((long)wl_direct_pixels(root->geometry_y + root->geometry_height, scale120), box.y + box.height);
                 if (gx2 > gx1 && gy2 > gy1)
                         box = (struct wayland_rect){gx1, gy1, gx2 - gx1, gy2 - gy1};
         }
@@ -1707,11 +1702,11 @@ static void wayland_surface_target_pixels(const struct wayland_surface *s, const
         long scale = st->scale > 0 ? st->scale : 1;
 
         wayland_transformed_size(b->width, b->height, st->transform, &bw_t, &bh_t);
-        *ow = wayland_min(st->dst_w > 0 ? wayland_pixels(st->dst_w, disp)
+        *ow = wayland_min(st->dst_w > 0 ? (long)wl_direct_pixels(st->dst_w, disp)
                           : st->src_w > 0 ? (st->src_w * disp + 256 * WAYLAND_UNIT / 2) / (256 * WAYLAND_UNIT)
                           : disp == scale * WAYLAND_UNIT ? bw_t
                           : wayland_max(1, (bw_t * disp + scale * WAYLAND_UNIT / 2) / (scale * WAYLAND_UNIT)), WAYLAND_DIMENSION);
-        *oh = wayland_min(st->dst_w > 0 ? wayland_pixels(st->dst_h, disp)
+        *oh = wayland_min(st->dst_w > 0 ? (long)wl_direct_pixels(st->dst_h, disp)
                           : st->src_w > 0 ? (st->src_h * disp + 256 * WAYLAND_UNIT / 2) / (256 * WAYLAND_UNIT)
                           : disp == scale * WAYLAND_UNIT ? bh_t
                           : wayland_max(1, (bh_t * disp + scale * WAYLAND_UNIT / 2) / (scale * WAYLAND_UNIT)), WAYLAND_DIMENSION);
@@ -1739,10 +1734,10 @@ static void wayland_picture_opaque(struct wayland_picture *p, const struct wayla
         p->opaque_x = p->opaque_y = p->opaque_w = p->opaque_h = 0;
         if (!p->transparent || s->cur.opaque.width <= 0 || s->cur.opaque.height <= 0 || st->transform || st->src_w > 0 || st->dst_w > 0)
                 return;
-        x1 = wayland_max(wayland_pixels_ceil(s->cur.opaque.x, scale120) - wx, 0);
-        y1 = wayland_max(wayland_pixels_ceil(s->cur.opaque.y, scale120) - wy, 0);
-        x2 = wayland_min(wayland_pixels_floor(s->cur.opaque.x + s->cur.opaque.width, scale120) - wx, ww);
-        y2 = wayland_min(wayland_pixels_floor(s->cur.opaque.y + s->cur.opaque.height, scale120) - wy, wh);
+        x1 = wayland_max((long)wl_direct_pixels_ceil(s->cur.opaque.x, scale120) - wx, 0);
+        y1 = wayland_max((long)wl_direct_pixels_ceil(s->cur.opaque.y, scale120) - wy, 0);
+        x2 = wayland_min((long)wl_direct_pixels_floor(s->cur.opaque.x + s->cur.opaque.width, scale120) - wx, ww);
+        y2 = wayland_min((long)wl_direct_pixels_floor(s->cur.opaque.y + s->cur.opaque.height, scale120) - wy, wh);
         if (x2 > x1 && y2 > y1)
                 p->opaque_x = x1, p->opaque_y = y1, p->opaque_w = x2 - x1, p->opaque_h = y2 - y1;
 }
@@ -2913,8 +2908,8 @@ static long wayland_stand_target(struct wayland_client *c, struct wayland_surfac
         window = wayland_window_of(c, root), *width = window.width, *height = window.height;
         wayland_sub_offset(c, t, &ox, &oy);
         scale = root->scale120 > 0 ? root->scale120 : WAYLAND_UNIT;
-        tw = t->width > 0 ? t->width : t->cur.dst_w > 0 ? wayland_pixels(t->cur.dst_w, scale) : 0;
-        th = t->height > 0 ? t->height : t->cur.dst_h > 0 ? wayland_pixels(t->cur.dst_h, scale) : 0;
+        tw = t->width > 0 ? t->width : t->cur.dst_w > 0 ? (long)wl_direct_pixels(t->cur.dst_w, scale) : 0;
+        th = t->height > 0 ? t->height : t->cur.dst_h > 0 ? (long)wl_direct_pixels(t->cur.dst_h, scale) : 0;
         if (ox > window.x || oy > window.y || ox + tw < window.x + window.width || oy + th < window.y + window.height)
                 return -WAYLAND_STAND_PARTIAL;
         return root->row;
@@ -3626,18 +3621,18 @@ static void wayland_popup_configure(struct wayland_client *c, struct wayland_sur
         long ox = 0, oy = 0, x, y, w, h, unit = parent ? wayland_surface_unit(parent) : WAYLAND_UNIT;
 
         if (parent && parent->row >= 0 && wayland_row_facts(parent->row, &facts) >= 0)
-                ox = wayland_units(facts.x, unit), oy = wayland_units(facts.y, unit);
+                ox = (long)wl_direct_units(facts.x, unit), oy = (long)wl_direct_units(facts.y, unit);
         for (long at = 0; at < wayland.screens; at++)
         {
-                struct wayland_rect each = {wayland_units(wayland.screen[at].x, unit), wayland_units(wayland.screen[at].y, unit),
-                                            wayland_units(wayland.screen[at].width, unit), wayland_units(wayland.screen[at].height, unit)};
+                struct wayland_rect each = {(long)wl_direct_units(wayland.screen[at].x, unit), (long)wl_direct_units(wayland.screen[at].y, unit),
+                                            (long)wl_direct_units(wayland.screen[at].width, unit), (long)wl_direct_units(wayland.screen[at].height, unit)};
                 if (ox + p->anchor_x >= each.x && ox + p->anchor_x < each.x + each.width &&
                     oy + p->anchor_y >= each.y && oy + p->anchor_y < each.y + each.height)
                         screen = each;
         }
         wayland_popup_place(p, ox, oy, &screen, &x, &y, &w, &h);
-        s->u.popup.x = wayland_pixels(x, unit), s->u.popup.y = wayland_pixels(y, unit);
-        s->u.popup.width = wayland_pixels(w, unit), s->u.popup.height = wayland_pixels(h, unit);
+        s->u.popup.x = (long)wl_direct_pixels(x, unit), s->u.popup.y = (long)wl_direct_pixels(y, unit);
+        s->u.popup.width = (long)wl_direct_pixels(w, unit), s->u.popup.height = (long)wl_direct_pixels(h, unit);
         if (wayland_find(c, s->role_id, WLI_xdg_popup) >= 0 && s->serials < WAYLAND_SERIALS)
                 wayland_ev(c, s->role_id, WLE_xdg_popup_configure, (unsigned int)x, (unsigned int)y, (unsigned int)w, (unsigned int)h),
                 wayland_xdg_send_serial(c, s);
@@ -3956,7 +3951,7 @@ static int wayland_surface_hits(const struct wayland_surface *s, int is_root, lo
                 return 0;
         if (!s->input_bounded)
                 return 1;
-        long scale = s->scale120 > 0 ? s->scale120 : WAYLAND_UNIT, lx = wayland_units(px, scale), ly = wayland_units(py, scale);
+        long scale = s->scale120 > 0 ? s->scale120 : WAYLAND_UNIT, lx = (long)wl_direct_units(px, scale), ly = (long)wl_direct_units(py, scale);
         return wl_surface_hits_rects(&s->input_rects[0].x, s->input_count, lx, ly);
 }
 
@@ -3975,7 +3970,7 @@ static struct wayland_surface *wayland_pick_node(struct wayland_client *c, struc
                 }
                 if (layer == 1)
                 {
-                        long lx = x - wayland_pixels(ax, root_scale), ly = y - wayland_pixels(ay, root_scale);
+                        long lx = x - (long)wl_direct_pixels(ax, root_scale), ly = y - (long)wl_direct_pixels(ay, root_scale);
                         if (wayland_surface_hits(node, node == root, lx, ly))
                                 return *sx = lx, *sy = ly, node;
                 }
@@ -4208,7 +4203,7 @@ static void wayland_text_sync(struct wayland_client *c, struct wayland_text *t)
         if (t->counted >= 0 && t->counted != want) wayland_row_do(t->counted, WAYLAND_DO_TEXT, -1, 0), t->counted = -1;
         if (want >= 0 && t->counted < 0) wayland_row_do(want, WAYLAND_DO_TEXT, 1, (long)t->purpose), t->counted = want;
         if (t->counted < 0) return;
-        if ((s = wayland_row_surface(t->counted, &owner)) && owner == c && t->caret >= 0) caret = wayland_pixels(t->caret, s->scale120);
+        if ((s = wayland_row_surface(t->counted, &owner)) && owner == c && t->caret >= 0) caret = (long)wl_direct_pixels(t->caret, s->scale120);
         wayland_row_do(t->counted, WAYLAND_DO_TEXT, 0, (long)t->purpose), wayland_row_do(t->counted, WAYLAND_DO_CARET, caret, 0);
 }
 
@@ -5727,8 +5722,8 @@ static void wayland_constraint_release(struct wayland_client *c, struct wayland_
         {
                 struct wayland_rect w = wayland_window_of(c, s);
                 wayland.hint_row = s->row;
-                wayland.hint_x = wayland_pixels_floor(con->hint_x / 256, s->scale120) - w.x;
-                wayland.hint_y = wayland_pixels_floor(con->hint_y / 256, s->scale120) - w.y;
+                wayland.hint_x = (long)wl_direct_pixels_floor(con->hint_x / 256, s->scale120) - w.x;
+                wayland.hint_y = (long)wl_direct_pixels_floor(con->hint_y / 256, s->scale120) - w.y;
         }
         if (con->active && say) wayland_constraint_event(c, con, 0);
         con->active = 0;
