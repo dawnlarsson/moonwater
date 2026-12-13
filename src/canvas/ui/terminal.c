@@ -2576,12 +2576,16 @@ static void terminal_title(b32 master, bipolar shell)
         if (compositor_call(syscall(ioctl), (positive)master, 0x540f, (positive)&group, 0, 0, 0) == 0 && group > 0)
         {
                 p8 path[40] = "/proc/", name[WINDOWS_TITLE] = {0};
+                b32 is_shell = false;
 
                 path[6 + positive_into_string(path + 6, (positive)group)] = 0;
-                if (group != (int)shell)
                 {
-                        string_append_bounded(path, (string_address) "/comm", sizeof(path));
-                        bipolar fd = system_open_at(AT_FDCWD, (string_address)path, FILE_READ | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+                        p8 comm_path[48];
+                        bipolar fd;
+
+                        string_copy_bounded(comm_path, path, sizeof(comm_path));
+                        string_append_bounded(comm_path, (string_address) "/comm", sizeof(comm_path));
+                        fd = system_open_at(AT_FDCWD, (string_address)comm_path, FILE_READ | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
                         if (fd >= 0)
                         {
                                 bipolar got = system_read_retry((positive)fd, name, sizeof(name) - 1);
@@ -2594,7 +2598,13 @@ static void terminal_title(b32 master, bipolar shell)
                                 }
                         }
                 }
-                else
+                if (group == (int)shell && (!name[0] || string_equals(name, (string_address) "sh") ||
+                                            string_equals(name, (string_address) "shell") || string_equals(name, (string_address) "bash") ||
+                                            string_equals(name, (string_address) "zsh") || string_equals(name, (string_address) "fish") ||
+                                            string_equals(name, (string_address) "ash") || string_equals(name, (string_address) "dash") ||
+                                            string_equals(name, (string_address) "moonwater")))
+                        is_shell = true;
+                if (is_shell)
                 {
                         p8 cwd[256];
                         string_append_bounded(path, (string_address) "/cwd", sizeof(path));
