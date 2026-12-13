@@ -32522,12 +32522,10 @@ static fn ui_dock_ws_draw(struct ui address_to ui, struct ui_dock_ws address_to 
                         if (cur_x + tw > bar_right)
                                 break;
                         struct ui_box tbox = ui_box_px(cur_x, ry, tw, tab_h, 0);
-                        if (clear)
-                                ;
-                        else if (act)
+                        if (act && !clear)
                                 ui_fill(ui, cur_x, ry, tw, tab_h, surf);
                         else if (hovered)
-                                ui_kit_layer_fill(ui, &tbox, ink & 0xffffffu, 18);
+                                ui_kit_layer_fill(ui, &tbox, ink & 0xffffffu, clear ? 28 : 18);
                         if (status != UI_TAB_STATUS_NONE && !clear)
                                 ui_tab_status_tint(ui, &tbox, status, act);
                         if (focused_tab)
@@ -32568,7 +32566,7 @@ static fn ui_dock_ws_draw(struct ui address_to ui, struct ui_dock_ws address_to 
                         if (ws->hover_add == i)
                         {
                                 struct ui_box ap = ui_box_px(cur_x + (tab_h - pill) / 2, ry + (tab_h - pill) / 2, pill, pill, (pill / 2) * 256);
-                                ui_kit_layer_fill(ui, &ap, ink & 0xffffffu, 28);
+                                ui_kit_layer_fill(ui, &ap, ink & 0xffffffu, clear ? 36 : 28);
                         }
                         ui_icon(ui, UI_ICON_PLUS, cur_x + (tab_h - plus_sz) / 2, ry + (tab_h - plus_sz) / 2, plus_sz, 0, ws->hover_add == i ? ink : sub);
                 }
