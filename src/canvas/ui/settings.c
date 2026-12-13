@@ -3879,8 +3879,11 @@ enum {
         SETTINGS_DIALOG_SSH_KEY = 4,
         SETTINGS_DIALOG_TRUST_KEY = 5,
         SETTINGS_DIALOG_BLOCK_KEY = 6,
+        SETTINGS_DIALOG_AI_PROVIDER = 7,
+        SETTINGS_DIALOG_AI_SERVER = 8,
 };
 static b32 settings_dialog_is_key(int kind) { return kind == SETTINGS_DIALOG_SSH_KEY || kind == SETTINGS_DIALOG_TRUST_KEY || kind == SETTINGS_DIALOG_BLOCK_KEY; }
+static b32 settings_dialog_is_ai(int kind) { return kind == SETTINGS_DIALOG_AI_PROVIDER || kind == SETTINGS_DIALOG_AI_SERVER; }
 static fn settings_trust_browse(void);
 enum { SETTINGS_DIALOG_TYPING = 0, SETTINGS_DIALOG_WAITING = 1, SETTINGS_DIALOG_DONE = 2 };
 #define SETTINGS_DIALOG_W 440                  // the panel's width at most, logical
@@ -4179,6 +4182,18 @@ static fn settings_dialog_open(int kind, int row)
                 ui_buttons_set(&d->buttons, 1, "Keep", null);
                 ui_control_start(&d->buttons.button[0]), ui_control_start(&d->buttons.button[1]);
         }
+        else if (settings_dialog_is_ai(kind))
+        {
+                d->well[0].kind = d->well[1].kind = UI_INPUT;
+                ui_control_start(&d->well[0]), ui_control_start(&d->well[1]);
+                d->fields = (unsigned int)ui_field_open(&d->field[0], &settings.own, "") | (unsigned int)ui_field_open(&d->field[1], &settings.own, "") << 1;
+                d->field[0].most = AI_ENDPOINT_MAX - 1;
+                d->field[1].most = 255;
+                ui_field_focus(&d->field[1], false);
+                ui_buttons_set(&d->buttons, 0, WORDS(settings_link_cancel), null);
+                ui_buttons_set(&d->buttons, 1, "Add", null);
+                ui_control_start(&d->buttons.button[0]), ui_control_start(&d->buttons.button[1]);
+        }
         else if (settings_dialog_is_key(kind))
         {
                 d->well[0].kind = UI_INPUT;
@@ -4279,6 +4294,73 @@ static fn settings_dialog_submit(void)
                 if (way_row >= 0)
                         settings_change(way_row, value + start);
                 memory_wipe(value, sizeof(value));
+                return settings_dialog_close();
+        }
+        if (settings_dialog_is_ai(d->kind))
+        {
+                char f0[AI_ENDPOINT_MAX], f1[256], name[AI_NAME_MAX], url[AI_ENDPOINT_MAX];
+                positive l0 = ui_text_string(&d->field[0], (p8 address_to)f0, sizeof(f0)), s0 = 0;
+                positive l1 = ui_text_string(&d->field[1], (p8 address_to)f1, sizeof(f1)), s1 = 0;
+                while (s0 < l0 && f0[s0] == ' ') s0++;
+                while (l0 > s0 && f0[l0 - 1] == ' ') l0--;
+                f0[l0] = 0;
+                while (s1 < l1 && f1[s1] == ' ') s1++;
+                while (l1 > s1 && f1[l1 - 1] == ' ') l1--;
+                f1[l1] = 0;
+                if (d->kind == SETTINGS_DIALOG_AI_SERVER)
+                {
+                        string_copy_bounded((string_address)name, (string_address)(f0 + s0), sizeof(name));
+                        string_copy_bounded((string_address)url, (string_address)(f1 + s1), sizeof(url));
+                }
+                else
+                {
+                        const char address_to u = f0 + s0;
+                        const char address_to host = u;
+                        positive ni = 0;
+                        string_copy_bounded((string_address)url, (string_address)u, sizeof(url));
+                        if (memory_compare_ascii_case(u, "https://", 8) == 0) host = u + 8;
+                        else if (memory_compare_ascii_case(u, "http://", 7) == 0) host = u + 7;
+                        if (memory_compare_ascii_case(host, "api.", 4) == 0) host += 4;
+                        while (host[ni] && host[ni] != '/' && host[ni] != ':' && host[ni] != '.' && ni + 1 < sizeof(name))
+                                name[ni] = host[ni], ni++;
+                        name[ni] = 0;
+                        if (!name[0]) string_copy_bounded((string_address)name, (string_address) "custom", sizeof(name));
+                }
+                positive ulen = string_length((string_address)url);
+                if (!name[0] || !ai_field_clean(name) || ulen < 8 || !ai_field_clean(url) ||
+                    (memory_compare_ascii_case(url, "http://", 7) != 0 && memory_compare_ascii_case(url, "https://", 8) != 0))
+                {
+                        memory_wipe(f1, sizeof(f1));
+                        return settings_dialog_result("INVALID", "Enter a valid http:// or https:// endpoint URL", 0);
+                }
+                {
+                        struct ai_provider list[AI_MAX_PROVIDERS];
+                        positive n = ai_providers_load_file(AI_PROVIDERS_FILE, AI_TIER_EXTERNAL, list, AI_MAX_PROVIDERS), idx = n;
+                        positive nlen = string_length((string_address)name);
+                        for (positive i = 0; i < n; i++)
+                                if (string_length((string_address)list[i].name) == nlen && memory_compare_ascii_case(list[i].name, name, nlen) == 0)
+                                        idx = i;
+                        if (idx >= AI_MAX_PROVIDERS)
+                        {
+                                memory_wipe(f1, sizeof(f1));
+                                return settings_dialog_result("FULL", "Too many providers configured", 0);
+                        }
+                        if (idx == n) n++;
+                        memory_zero(&list[idx], sizeof(list[idx]));
+                        list[idx].tier = AI_TIER_EXTERNAL;
+                        list[idx].dialect = memory_search_ascii_case(url, ulen, "anthropic", 9) ? AI_DIALECT_ANTHROPIC
+                                            : memory_search_ascii_case(url, ulen, ":11434", 6) ? AI_DIALECT_OLLAMA : AI_DIALECT_OPENAI;
+                        ai_sanitize_copy(list[idx].name, sizeof(list[idx].name), name);
+                        ai_sanitize_copy(list[idx].endpoint, sizeof(list[idx].endpoint), url);
+                        if (ai_providers_save(list, n))
+                        {
+                                if (d->kind == SETTINGS_DIALOG_AI_PROVIDER && f1[s1] && ai_field_clean(f1 + s1))
+                                        (void)ai_key_set(name, f1 + s1);
+                                settings_feed_ai(), settings_rebuild();
+                                settings_say((string_address)name);
+                        }
+                }
+                memory_wipe(f1, sizeof(f1));
                 return settings_dialog_close();
         }
         if (d->kind != SETTINGS_DIALOG_CONNECT || d->phase != SETTINGS_DIALOG_TYPING || d->fields != 3)
@@ -4388,7 +4470,7 @@ static fn settings_dialog_focus(int field)
 static b32 settings_dialog_key(const struct window_event address_to event)
 {
         struct settings_dialog address_to d = &settings_dialog;
-        b32 typing_connect = d->kind == SETTINGS_DIALOG_CONNECT && d->phase == SETTINGS_DIALOG_TYPING && d->fields == 3;
+        b32 typing_connect = (d->kind == SETTINGS_DIALOG_CONNECT || settings_dialog_is_ai(d->kind)) && d->phase == SETTINGS_DIALOG_TYPING && d->fields == 3;
         b32 typing_key = settings_dialog_is_key(d->kind) && (d->fields & 1u);
         b32 typing = typing_connect || typing_key;
         int key = (int)event->a;
@@ -4430,7 +4512,7 @@ static b32 settings_dialog_key(const struct window_event address_to event)
 static b32 settings_dialog_event(const struct window_event address_to event)
 {
         struct settings_dialog address_to d = &settings_dialog;
-        b32 typing_connect = d->kind == SETTINGS_DIALOG_CONNECT && d->phase == SETTINGS_DIALOG_TYPING && d->fields == 3;
+        b32 typing_connect = (d->kind == SETTINGS_DIALOG_CONNECT || settings_dialog_is_ai(d->kind)) && d->phase == SETTINGS_DIALOG_TYPING && d->fields == 3;
         b32 typing_key = settings_dialog_is_key(d->kind) && (d->fields & 1u);
         b32 typing = typing_connect || typing_key;
         int x = event->type == WINDOW_EVENT_MOTION ? (int)event->a : ui_kit.pointer_x, y = event->type == WINDOW_EVENT_MOTION ? (int)event->b : ui_kit.pointer_y;
@@ -4516,7 +4598,7 @@ static long settings_dialog_tick(long timeout)
                         d->due = now + (positive)SETTINGS_PAIR_TICK_NS, ui_page_redraw(&settings.page);
                 timeout = ui_deadline_wait(timeout, (b64)now, (b64)d->due);
         }
-        if (d->kind == SETTINGS_DIALOG_CONNECT && d->phase == SETTINGS_DIALOG_TYPING && d->fields == 3)
+        if ((d->kind == SETTINGS_DIALOG_CONNECT || settings_dialog_is_ai(d->kind)) && d->phase == SETTINGS_DIALOG_TYPING && d->fields == 3)
                 timeout = ui_field_tick(&settings.ui, &settings.page, &d->field[d->focus], timeout, settings.focused);
         else if (settings_dialog_is_key(d->kind) && (d->fields & 1u))
                 timeout = ui_field_tick(&settings.ui, &settings.page, &d->field[0], timeout, settings.focused);
@@ -4563,6 +4645,8 @@ static fn settings_dialog_paint(struct ui address_to ui)
                                       : d->kind == SETTINGS_DIALOG_SSH_KEY ? "Add SSH Public Key"
                                       : d->kind == SETTINGS_DIALOG_TRUST_KEY ? "Add Trusted TLS Certificate"
                                       : d->kind == SETTINGS_DIALOG_BLOCK_KEY ? "Block TLS Key"
+                                      : d->kind == SETTINGS_DIALOG_AI_PROVIDER ? "Add External AI Provider"
+                                      : d->kind == SETTINGS_DIALOG_AI_SERVER ? "Add Local AI Server"
                                       : WORDS(settings_link_type);
         char line[SETTINGS_DIALOG_LINE], left_text[16];
         struct ui_box panel;
@@ -4690,8 +4774,13 @@ static fn settings_dialog_paint(struct ui address_to ui)
                         b32 lit = d->focus == k && d->phase == SETTINGS_DIALOG_TYPING && settings.focused;
                         struct ui_box well = ui_box_of(ui, ui_q(x + SETTINGS_DIALOG_PAD), ui_q(top + SETTINGS_DIALOG_LABEL), ui_q(inner), ui_q(UI_FIELD_H), ui_q(8));
                         c->kind = UI_INPUT, c->variant = 0, c->x = x + SETTINGS_DIALOG_PAD, c->y = top, c->w = inner, c->h = SETTINGS_DIALOG_FIELD;
-                        c->label = k ? WORDS(settings_link_code_field) : WORDS(settings_link_name_field);
-                        c->items[0] = k ? "abc-def" : null, c->edit = &d->field[k], c->focused = lit;
+                        c->label = d->kind == SETTINGS_DIALOG_AI_PROVIDER ? (k ? "API key (optional)" : "Endpoint URL")
+                                   : d->kind == SETTINGS_DIALOG_AI_SERVER ? (k ? "Endpoint URL" : "Server name")
+                                   : k ? WORDS(settings_link_code_field) : WORDS(settings_link_name_field);
+                        c->items[0] = d->kind == SETTINGS_DIALOG_AI_PROVIDER ? (k ? "sk-... (leave blank if none)" : "https://api.openai.com/v1")
+                                      : d->kind == SETTINGS_DIALOG_AI_SERVER ? (k ? "http://127.0.0.1:8080" : "e.g. Local llama.cpp")
+                                      : k ? "abc-def" : null;
+                        c->edit = &d->field[k], c->focused = lit;
                         ui_kit_ring(ui, &well, ui_q8(ui, lit ? 2 : 1), (lit ? ui_role(UI_PRIMARY) : ui_role(UI_OUTLINE)) | 0xff000000u);
                         if (d->fields == 3)
                                 ui_control_draw(ui, c);
@@ -5693,8 +5782,7 @@ static fn settings_item_activate(int row, const struct settings_item address_to 
                 settings_say((string_address)item->label);
         }
         else if (item->kind == SETTINGS_ADD && settings_item_in(item, SETTINGS_AI_LIST))
-                settings_edit_begin(row, "", false),
-                    settings_say((string_address)(item->where == SETTINGS_AI_SERVERS ? "Type: name http://host:port" : "Type: name https://endpoint [api-key]"));
+                settings_dialog_open(item->where == SETTINGS_AI_SERVERS ? SETTINGS_DIALOG_AI_SERVER : SETTINGS_DIALOG_AI_PROVIDER, row);
         else if (item->kind == SETTINGS_ADD)
                 settings_edit_begin(row, "", false), settings_say((string_address)WORDS(settings_type_device));
         else if (item->kind == SETTINGS_LINK)
