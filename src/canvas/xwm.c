@@ -922,11 +922,6 @@ static void compositor_xwm_tray_dock(struct compositor_xwm *x, unsigned int icon
 
 static void compositor_xwm_tray_undock(struct compositor_xwm *x, unsigned int icon_win) { compositor_tray_x11_undock(x, icon_win); }
 
-// _NET_WM_ICON of a docked window: its words as the property holds them (this connection's order is the little end first).
-static void compositor_xwm_tray_icon_set(struct compositor_xwm *x, unsigned int icon_win, const unsigned char *val, unsigned long len)
-{
-        compositor_tray_x11_icon(x, icon_win, val, len);
-}
 
 /*
         Where a fullscreen window goes, in X's coordinates: the monitor its own client sees when it set a mode under Xwayland's resolution
@@ -982,8 +977,9 @@ static void xwm_property(struct compositor_xwm *x, const unsigned char *in, long
         }
         if (p->what == COMPOSITOR_XWM_PROP_ICON)
         {
+                // _NET_WM_ICON of a docked window: its words as the property holds them (this connection's order is the little end first).
                 if (r.format == XWM_FORMAT_32 && r.value_len >= 12)
-                        compositor_xwm_tray_icon_set(x, p->window, r.value, r.value_len);
+                        compositor_tray_x11_icon(x, p->window, r.value, r.value_len);
                 return;
         }
         if (!(w = xwm_find(x, p->window, 0)))
@@ -2512,12 +2508,12 @@ static void compositor_xwm_out_property(struct compositor_xwm *x, const struct x
                         x->outs[at].stage = COMPOSITOR_XWM_OUT_NEXT, compositor_xwm_out_step(x, at);
 }
 
-static long compositor_xwm_drag_types(const char **types);
 static int compositor_xwm_drag_hand(int *hx, int *hy);
 
 static long compositor_xwm_side_types(int which, const char **types, int *text)
 {
-        long bytes = which == 2 ? compositor_xwm_drag_types(types) : 0;
+        unsigned int actions = 0;
+        long bytes = which == 2 ? wayland_drag_x_types(types, &actions) : 0;
         const char *entry;
         unsigned long n;
         *text = 0;
@@ -2890,7 +2886,6 @@ static unsigned int xwm_dnd_to_x(const struct compositor_xwm *x, unsigned int ac
         return xwm_dnd_action_atom(action, x->atoms[COMPOSITOR_XWM_A_XDND_COPY], x->atoms[COMPOSITOR_XWM_A_XDND_MOVE], x->atoms[COMPOSITOR_XWM_A_XDND_ASK]);
 }
 
-static struct compositor_xwm_window *compositor_xwm_of_row(struct compositor_xwm *x, long row) { return xwm_row_lookup(x, (int)row, 0); }
 
 static unsigned int compositor_xwm_dnd_atoms(struct compositor_xwm *x, unsigned int *atoms, unsigned int room, int intern)
 {
@@ -2977,7 +2972,7 @@ static long xwm_xdrag_slot(struct compositor_xwm *x, long what, long row, long p
         }
         if (what == WAYLAND_XDRAG_OVER)
         {
-                struct compositor_xwm_window *w = compositor_xwm_of_row(x, row);
+                struct compositor_xwm_window *w = xwm_row_lookup(x, (int)row, 0);
                 unsigned int atoms[64], actions = 0;
                 const char *types = 0;
                 if (!w)
@@ -3347,7 +3342,6 @@ static unsigned int compositor_xwm_drag_target(struct compositor_xwm *x, const c
         return 0;
 }
 
-static long compositor_xwm_drag_types(const char **types) { unsigned int actions = 0; return wayland_drag_x_types(types, &actions); }
 
 static int compositor_xwm_drag_send(const char *mime, long fd)
 {
@@ -4435,11 +4429,6 @@ static void compositor_xwm_steam_send(struct compositor_xwm *x, struct composito
                 compositor_xwm_send_event(x, w->id, 0, 0, event, XWM_EVENT_SIZE);
 }
 
-static int compositor_xwm_steam_wants(unsigned int pid)
-{
-        return compositor_xwm_steam_window(pid, 0) ? (compositor_xwm_steam.open ? 2 : 1) : 0;
-}
-
 static int compositor_xwm_steam_key(unsigned int pid, unsigned int code, int value, unsigned int modifiers)
 {
         struct compositor_xwm *x = 0;
@@ -4533,7 +4522,7 @@ static int xwm_steam_input_override(void *ctx, const struct compositor_input_ove
         if (!ev || !ev->pid)
                 return 0;
         if (ev->kind == COMPOSITOR_OVERRIDE_QUERY)
-                return compositor_xwm_steam_wants(ev->pid);
+                return compositor_xwm_steam_window(ev->pid, 0) ? (compositor_xwm_steam.open ? 2 : 1) : 0;
         if (ev->kind == COMPOSITOR_OVERRIDE_KEY)
                 return compositor_xwm_steam_key(ev->pid, (unsigned int)ev->a, ev->b, ev->flags);
         if (ev->kind == COMPOSITOR_OVERRIDE_POINTER)
