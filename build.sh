@@ -1071,8 +1071,8 @@ self-update)
         trap cleanup_mnt 0 INT HUP TERM
         mount -t vfat "/dev/$part" "$mnt" || { say "build: could not mount /dev/$part"; exit 1; }
         [ -d "$mnt/EFI/BOOT" ] || mkdir -p "$mnt/EFI/BOOT"
-        [ ! -f "$mnt/EFI/BOOT/$efi" ] || cp -f "$mnt/EFI/BOOT/$efi" "$mnt/EFI/BOOT/$prev"
-        cp -f "$img" "$mnt/EFI/BOOT/$efi.new" || { say "build: failed writing $img to /dev/$part"; exit 1; }
+        [ ! -f "$mnt/EFI/BOOT/$efi" ] || cat "$mnt/EFI/BOOT/$efi" > "$mnt/EFI/BOOT/$prev" || { say "build: failed saving $prev on /dev/$part"; exit 1; }
+        cat "$img" > "$mnt/EFI/BOOT/$efi.new" || { say "build: failed writing $img to /dev/$part"; exit 1; }
         sync
         mv -f "$mnt/EFI/BOOT/$efi.new" "$mnt/EFI/BOOT/$efi" || { say "build: failed replacing $efi on /dev/$part"; exit 1; }
         sync
