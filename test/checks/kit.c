@@ -4449,7 +4449,7 @@ static fn check_kit_arc(void)
         positive wrong = 0;
 
         for (p64 u = 0; u < 65536; u++)
-                wrong += ui_arc(u) != ui_isqrt((1ull << 32) - u * u);
+                wrong += ui_arc(u) != ui_touch_isqrt((1ull << 32) - u * u);
         check("kit: a corner's root is the integer root at every place in the corner", !wrong);
 }
 

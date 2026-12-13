@@ -27565,7 +27565,7 @@ struct ui_view;
  *                     ui_keyframes_at, ui_stretch_go, ui_stretch_blend,
  *                     ui_contrast_mix
  *   Geometry & box  : ui_anchor_place, ui_notch_take, ui_box_span,
- *                     ui_box_ry, ui_graph_curve, ui_isqrt
+ *                     ui_box_ry, ui_graph_curve
  *   Time & strings  : ui_timeout_min, ui_deadline_wait, ui_copy_span,
  *                     ui_hex_digit, ui_uri_next, ui_size_decimal
  *   Document/editor : doc_seal, doc_collapse, doc_step_end,
@@ -27630,7 +27630,6 @@ ui_i32 ui_notch_take(ui_i32 *rest, ui_i32 v120);
 ui_i32 ui_box_span(const struct ui_box *box, ui_i32 y, ui_i32 *left, ui_i32 *right);
 ui_i32 ui_box_ry(const struct ui_box *box);
 void   ui_graph_curve(const struct ui *ui, ui_i64 *x, ui_i64 *y, ui_i32 curved);
-ui_u64 ui_isqrt(ui_u64 n);
 
 ui_i64 ui_timeout_min(ui_i64 current, ui_i64 want);
 ui_i64 ui_deadline_wait(ui_i64 current, ui_i64 now, ui_i64 deadline);
@@ -27828,10 +27827,6 @@ __asm__(
         "ldp x21, x22, [sp, #32]\n   ldp x19, x20, [sp, #16]\n   ldp x29, x30, [sp], #48\n   ret\n"
         END(ui_graph_curve)
 
-        /* ui_isqrt(x0=n) -> x0 */
-        FUNC(ui_isqrt)
-        "b " SYM(ui_touch_isqrt) "\n"
-        END(ui_isqrt)
 
         /* ui_timeout_min(x0=current, x1=want) -> x0 */
         FUNC(ui_timeout_min)
@@ -28268,11 +28263,6 @@ __asm__(
         "pop r13\n   pop r12\n   pop rbx\n   ret\n"
         END(ui_graph_curve)
 
-        /* ui_isqrt(n) -> rax */
-        FUNC(ui_isqrt)
-        "jmp " SYM(ui_touch_isqrt) "\n"
-        END(ui_isqrt)
-
         /* ui_timeout_min(current, want) -> rax */
         FUNC(ui_timeout_min)
         "mov rax, " X64_ARG0 "\n   test " X64_ARG1 ", " X64_ARG1 "\n   js 1f\n"
@@ -28670,11 +28660,6 @@ __asm__(
         "sd t3, 8(s1)\n   sd t5, 16(s1)\n"
         "ld s2, 16(sp)\n   ld s1, 8(sp)\n   ld s0, 0(sp)\n   ld ra, 24(sp)\n   addi sp, sp, 32\n   ret\n"
         END(ui_graph_curve)
-
-        /* ui_isqrt(a0=n) -> a0 */
-        FUNC(ui_isqrt)
-        "tail " SYM(ui_touch_isqrt) "\n"
-        END(ui_isqrt)
 
         /* ui_timeout_min(a0=current, a1=want) -> a0 */
         FUNC(ui_timeout_min)
