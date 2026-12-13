@@ -2829,7 +2829,11 @@ static int dbus_portal_open(struct dbus_client *from, const struct dbus_message 
                 length = dbus_arg_text(m, 1, &text);
                 while (k < length && text[k] >= 0x20 && text[k] != 0x7f)
                         k++;
-                if (length > 0 && k == length && !text[length])
+                // A URI starts with a scheme (a letter, then letters, digits, + - .) and a colon: no bare word that the opener could read as an option.
+                long scheme = 0;
+                while (scheme < length && (dbus_letter((char)text[scheme]) || scheme && (dbus_digit((char)text[scheme]) || text[scheme] == '+' || text[scheme] == '-' || text[scheme] == '.')))
+                        scheme++;
+                if (length > 0 && k == length && !text[length] && scheme > 0 && text[scheme] == ':')
                         code = dbus.host->open(dbus.host->context, (const char *)text, length, -1, 0) < 0 ? 2 : 0;
         }
         else
