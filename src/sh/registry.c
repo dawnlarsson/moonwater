@@ -1315,16 +1315,12 @@ static bool setting_whole(string_address word, long address_to into)
         return !*stop && !range;
 }
 
-// Whether word is unit, without the case of its letters: the one a row's number is written with.
-static bool setting_unit_same(string_address word, const char address_to unit)
-{
-        return string_compare_folded(word, (string_address)unit) == 0;
-}
-
 // Whether a number row's unit is a percent, which is written % (`100%`) where it is shown.
 static bool setting_percent(const struct settings_row address_to row)
 {
-        return row->unit && setting_unit_same((string_address)row->unit, "percent");
+        return row->unit &&
+               string_compare_folded((string_address)row->unit,
+                                     (string_address) "percent") == 0;
 }
 
 /*
@@ -1360,9 +1356,10 @@ static bool setting_typed_number(const struct settings_row address_to row, strin
         if (!row->unit)
                 return false;
         rest = word + digits + (word[digits] == ' ');
-        if (setting_percent(row) && setting_unit_same(rest, "%"))
+        if (setting_percent(row) &&
+            string_compare_folded(rest, (string_address) "%") == 0)
                 return true;
-        return setting_unit_same(rest, row->unit);
+        return string_compare_folded(rest, (string_address)row->unit) == 0;
 }
 
 /*
