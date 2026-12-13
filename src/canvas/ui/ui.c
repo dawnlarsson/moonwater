@@ -14102,7 +14102,7 @@ static const struct ui_class ui_classes[] = {
         {"level", .align = UI_CENTER},                                                   // a row's children on its middle line
         {"spread", .justify = UI_BETWEEN, .align = UI_CENTER},                           // a row's children at its two ends, on its middle line
         {"map", .pad = {UI_GAP2, UI_GAP2, 0, UI_GAP2}},                                  // a panel with a strip of actions across its top: what is in it is in from its sides and its foot
-        {"search", .w = UI_SEARCH_W, .margin = {0, UI_SEARCH_RIGHT + UI_PAD, 0, 0}},     // a page's search field at the end of its title's band: clear of the window's buttons
+        {"search", .w = 320, .h = 32, .margin = {0, UI_SEARCH_RIGHT + UI_PAD, 24, 4}},     // a page's search field below the 24px window drag band, clear of the window's buttons
         {"pathbar", .h = UI_PAD + UI_TARGET, .pad = {UI_PAD, UI_SEARCH_RIGHT, 0, 0}, .gap = UI_GAP2, .align = UI_CENTER}, // a band across a window's top: where it is, and the ways from there; clear of the window's buttons
         {"rows", .pad = {UI_PAD, UI_PAD, 0, 0}, .shrink = 1},                            // a list's own box in from the window's margin at either side: its rows run to the edges (the list's row_x, row_w), its words keep to the box
         // Text.
@@ -22358,7 +22358,7 @@ static fn ui_list_row(struct ui address_to ui, struct ui_list address_to l, int 
         // the ink where the hand is over it or holds it.
         if (row.order && seen)
         {
-                int inset = ui_dev(ui, UI_INSET), pad_l = ui_dev(ui, 3), dot = ui_dev(ui, 3) > 2 ? ui_dev(ui, 3) : 2, step = dot + (ui_dev(ui, 2) > 1 ? ui_dev(ui, 2) : 1);
+                int inset = ui_dev(ui, UI_INSET), pad_l = ui_dev(ui, 6), dot = ui_dev(ui, 2) > 1 ? ui_dev(ui, 2) : 2, step = dot + (ui_dev(ui, 2) > 1 ? ui_dev(ui, 2) : 1);
                 int cx = ui_mirror(across + pad_l, inset, across, across_w) + inset / 2, cy = y + height / 2, x0 = cx - (step + dot) / 2, y0 = cy - step - dot / 2;
                 int gx = ui_point(l->pointer_x, across, across_w) - across;
                 b32 held = l->lift == id + 1 || (l->hover == id && gx >= 0 && gx < inset + pad_l + ui_dev(ui, 4));
@@ -22903,7 +22903,7 @@ static int ui_list_part_at(struct ui address_to ui, struct ui_list address_to l,
         gx = ui_point(px, across, wide) - across;
         ui_row_tree(ui, l, id, &row, ui_list_pitch(ui, l), false);
         // The grip is in the row's own inset at its start, the room no words take: a press there lifts the row.
-        if (row.order && gx >= 0 && gx < ui_dev(ui, UI_INSET) + ui_dev(ui, 3) + spare)
+        if (row.order && gx >= 0 && gx < ui_dev(ui, UI_INSET) + ui_dev(ui, 6) + spare)
                 return 1;
         if (p->remove && x >= p->remove->x - spare && x < p->remove->x + p->remove->w + spare)
                 return 2;
@@ -22936,8 +22936,11 @@ static fn ui_list_lift_follow(const struct ui address_to ui, struct ui_list addr
         l->lift_y = l->lift_y < top ? top : l->lift_y > bottom ? bottom : l->lift_y;
         middle = l->lift_y + l->tall[at] / 2;
         for (int k = first; k <= last; k++)
-                if (k != at && ui_list_row_y(l, k) + l->tall[k] / 2 <= middle)
+        {
+                int km = ui_list_row_y(l, k) + l->tall[k] / 2;
+                if ((k < at && km < middle) || (k > at && km <= middle))
                         to++;
+        }
         l->lift_to = to;
         ui_list_damage_all(ui, l);
 }
