@@ -895,9 +895,18 @@ static fn files_undo(b32 again)
                         files_deed_add(&again_d, pair[k][0], pair[k][1]);
                 again_d.binned = d->kind == FILES_DEED_COPY ? (d->binned ? !done && d->binned : done > 0) : false;
                 files_unmap((address_any)pair, sizeof(*pair) * FILES_MOVE_MOST);
-                files_deed_free(&turned), files_deed_free(d), *d = again_d;
-                files.deed_done += again ? 1 : -1;
-                language_format(files.big->note, sizeof(files.big->note), again ? WORDS(files_redone) : WORDS(files_undone), done);
+                files_deed_free(&turned);
+                if (done > 0)
+                {
+                        files_deed_free(d), *d = again_d;
+                        files.deed_done += again ? 1 : -1;
+                        language_format(files.big->note, sizeof(files.big->note), again ? WORDS(files_redone) : WORDS(files_undone), done);
+                }
+                else
+                {
+                        files_deed_free(&again_d);
+                        files.said = LANGUAGE_files_failed;
+                }
         }
         else
                 files.said = LANGUAGE_files_failed;
