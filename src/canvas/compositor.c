@@ -959,7 +959,8 @@ static void *compositor_map_pixels(unsigned long bytes)
 /*
         The tray as the panel reads it (compositor/tray.c). index counts the items shown on the panel, in their order; the hidden ones (the
         arrow's) are counted apart. An item's picture is made at want pixels a side, its side answered. A press is the item's: button 1 its
-        main action, 2 its second, 3 its menu; x and y are the middle of its cell on the desktop, where a menu of its own opens.
+        main action, 2 its second, 3 its menu; x and y are the middle of its cell on the desktop, where a menu of its own opens. A wheel's
+        turn is told to it in notches (up is more).
 */
 static int compositor_tray_count(void);
 static int compositor_tray_gen(void);
@@ -968,6 +969,7 @@ static unsigned int compositor_tray_flags(int index);
 static int compositor_tray_hidden_count(void);
 static unsigned int compositor_tray_hidden_flags(void);
 static void compositor_tray_press(int index, int button, int x, int y);
+static void compositor_tray_wheel(int index, int notches);
 // And the rest of the compositor's calls into it: the hidden icons' arrow pressed on a band, a wheel over the panel (1 when it was the
 // tray's), a row of a tray menu chosen, the band's menu put away, and the bus's file read again (always: the once-a-second look).
 static void compositor_tray_overflow(int band);

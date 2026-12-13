@@ -876,6 +876,14 @@ static void compositor_tray_item_wheel(int at, int notches, int across)
                 it->click(it->owner, it->number, across ? (notches > 0 ? 6 : 7) : notches > 0 ? 4 : 5); // up 4, down 5, left 6, right 7
 }
 
+static void compositor_tray_wheel(int index, int notches)
+{
+        int at = compositor_tray_nth(index, 0);
+
+        if (at >= 0)
+                compositor_tray_item_wheel(at, notches, 0);
+}
+
 // The hidden icons, a grid beside rect (the arrow's) on band: 1 shown, 0 not (none hidden, or no face to lay them in).
 static int compositor_tray_grid_show(int band, const int rect[4])
 {
@@ -930,16 +938,20 @@ static void compositor_tray_grid_again(void)
 static int compositor_tray_wheel_over(int over, int x, int y, int v120, int horizontal)
 {
         static int notch;
-        int rect[4], cell = -1, at = -1, turns;
+        int rect[4], cell = -1, at = -1, index = -1, turns;
 
         if (compositor_tray.menu && compositor_tray.grid && taskbar_menu_rect(rect) && x >= rect[0] && y >= rect[1] && x < rect[0] + rect[2] &&
             y < rect[1] + rect[3])
                 cell = taskbar_tray_grid_at(x, y), at = cell >= 0 ? compositor_tray_nth(cell, 1) : -2;
         else if (over <= TASKBAR_TRAY_ITEM_BASE && over > TASKBAR_TRAY_ITEM_BASE - TASKBAR_TRAY_ITEM_MAX)
-                at = compositor_tray_nth(TASKBAR_TRAY_ITEM_BASE - over, 0);
+                index = TASKBAR_TRAY_ITEM_BASE - over, at = compositor_tray_nth(index, 0);
         else
                 return 0;
-        if ((turns = ui_notch_take(&notch, v120)) && at >= 0)
+        if (!(turns = ui_notch_take(&notch, v120)) || at < 0)
+                return 1;
+        if (index >= 0 && !horizontal)
+                compositor_tray_wheel(index, turns); // the panel's call for an item's wheel
+        else
                 compositor_tray_item_wheel(at, turns, horizontal);
         return 1;
 }
