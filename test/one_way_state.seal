@@ -122,6 +122,7 @@ field src/canvas/ui/launcher.c:asked_beside	an option of the command line (-a), 
 field src/canvas/ui/launcher.c:dirty	cleared by the kit through the app's pointer (ui.c), not in this file
 field src/canvas/ui/mixer.c:dirty	cleared by the kit through the app's pointer (ui.c), not in this file
 field src/canvas/ui/notices.c:dirty	cleared by the kit through the app's pointer (ui.c), not in this file
+field src/canvas/ui/quick.c:dirty	cleared by the kit through the app's pointer (ui.c), not in this file
 field src/canvas/ui/osk.c:dirty	cleared by the kit through the app's pointer (ui.c), not in this file
 field src/canvas/ui/settings.c:filter_open	the filter's field has been made: made once and kept, emptied and not unmade (settings_filter_clear)
 field src/canvas/ui/settings.c:told	the first reading's one line in the log, said once for the process

@@ -24,11 +24,11 @@
         page, with recording turned off (/root/audio.capture, `moonwater audio capture`), it says so and has a button, Allow,
         that turns it on; with no microphone it says that.
 
-            mixer [-q [-a]] [-i] [-f FONT.ttf] [-b BOLD.ttf] [-p PAGE] [-s SOCKET]
+            mixer [-q [-a]] [-i | -o] [-f FONT.ttf] [-b BOLD.ttf] [-p PAGE] [-s SOCKET]
 
         One window: a second start finds the first and lifts it. Escape closes it.
 
-        -i starts it on the Recording page.
+        -i starts it on the Recording page, -o on the Outputs page (quick settings' Output row).
 
         -q is the tray's popup (a press on the tray's volume cell, the machine script starts it): the device's strip alone, in a window
         that is put away by a press anywhere but on it, by losing the keys and by Escape, with a row under it, Mixer, that starts the
@@ -682,7 +682,8 @@ static int mixer_open(void)
 
         // The popup is not lifted by a second start: pressed again, the cell puts it away.
         // The same, and the other window is asked to show page (0 up) as well: the window's page hook (ui_app) is told.
-        if (!mixer.quick && (mixer.recording ? ui_lift_row(&mixer.own, (string_address) "mixer", false, 1 + 1) : ui_lift_other(&mixer.own, (string_address) "mixer", false)))
+        if (!mixer.quick && (mixer.recording || mixer.outputs ? ui_lift_row(&mixer.own, (string_address) "mixer", false, (unsigned int)mixer_page_now() + 1)
+                                                              : ui_lift_other(&mixer.own, (string_address) "mixer", false)))
                 return 0;
         if (!(mixer.big = ui_app_map(&mixer_app, sizeof(struct mixer_big))))
                 return 1;
@@ -696,11 +697,11 @@ static int mixer_open(void)
         return -1;
 }
 
-// A second start of the mixer with -i asked this one for the Recording page: the page a press on its tab shows.
+// A second start of the mixer with -i or -o asked this one for the Recording or the Outputs page: the page a press on its tab shows.
 static fn mixer_asked(unsigned int page)
 {
         if (!mixer.quick)
-                mixer_show(page == 1 ? 1 : 0);
+                mixer_show(page == 1 || page == MIXER_PAGE_OUTPUTS ? (int)page : 0);
 }
 
 static fn mixer_close(void)
@@ -746,6 +747,8 @@ static b32 mixer_main()
                 took = 1;
                 if (string_equals(program_argument(at), (string_address) "-i"))
                         mixer.recording = true;
+                else if (string_equals(program_argument(at), (string_address) "-o"))
+                        mixer.outputs = true; // its first look at the page lists them (mixer_poll)
                 else if (string_equals(program_argument(at), (string_address) "-q"))
                 {
                         mixer.quick = true;

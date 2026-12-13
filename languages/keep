@@ -128,3 +128,7 @@ src/canvas/ui/terminal.c	 px
 src/canvas/ui/terminal.c	klog pid 
 src/canvas/ui/terminal.c	terminal pid 
 src/canvas/ui/settings.c	Find devices nearby
+src/canvas/ui/quick.c	moonwater sleep
+src/canvas/ui/quick.c	Wi-Fi
+src/canvas/ui/quick.c	Bluetooth
+src/canvas/ui/quick.c	Airplane mode

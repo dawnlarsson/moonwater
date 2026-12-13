@@ -1161,6 +1161,7 @@ static int popmenu_row(const struct ui_popmenu address_to m)
 #endif
 #if MOONWATER_UI_NOTICES
 #include "../../src/canvas/ui/notices.c"
+#include "../../src/canvas/ui/quick.c"
 #endif
 
 #define SHARED_counted

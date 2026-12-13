@@ -4414,6 +4414,12 @@ LANGUAGE_ID(notices_open, "Open System notices") \
 LANGUAGE_ID(open_copied, "It is copied: paste it into a browser. %s") \
 LANGUAGE_ID(open_failed, "The link could not be opened") \
 LANGUAGE_ID(open_nothing, "No app here opens %s") \
+LANGUAGE_ID(quick_battery_charging, "%d%% · charging") \
+LANGUAGE_ID(quick_battery_full, "%d%% · full") \
+LANGUAGE_ID(quick_battery_hours, "%1$d%% · %2$d h %3$d min left") \
+LANGUAGE_ID(quick_battery_minutes, "%1$d%% · %2$d min left") \
+LANGUAGE_ID(quick_dark, "Dark mode") \
+LANGUAGE_ID(quick_output, "Output: %s") \
 LANGUAGE_ID(settings_about_discord, "Join the community: %s") \
 LANGUAGE_ID(settings_about_github, "Report bugs and issues: %s") \
 LANGUAGE_ID(settings_about_header, "About") \
@@ -4982,11 +4988,10 @@ static fn language_parse(char address_to at, char address_to stop)
                 *at++ = 0;
                 if (line[0] == '@')
                 {
-                        static const char address_to const days[7] = {"@week sunday", "@week monday", "@week tuesday", "@week wednesday",
-                                                                     "@week thursday", "@week friday", "@week saturday"};
+                        static const char address_to const days[7] = {"sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"};
                         language.rtl |= string_equals((string_address)line, (string_address) "@direction rtl");
-                        for (unsigned int day = 0; day < 7; day++)
-                                language.week = string_equals((string_address)line, (string_address)days[day]) ? day + 1 : language.week;
+                        for (unsigned int day = 0; day < 7 && string_has_prefix((string_address)line, "@week "); day++)
+                                language.week = string_equals((string_address)line + 6, (string_address)days[day]) ? day + 1 : language.week;
                         continue;
                 }
                 if (!line[0] || line[0] == '#')
@@ -7449,6 +7454,10 @@ static fn ui_chase_at(struct ui_chase address_to c, const b64 address_to want, b
 #define UI_BUTTON_KEY 4
 #define UI_BUTTON_KEY_RADIUS 8
 #define UI_BUTTON_CHIP 5 // a chip (the editor's Wrap chip): the app's height, label-medium, its pill primary-filled and on-primary inked when on, no fill when off
+// A tile (quick settings'): the kit's 8 px corners, its symbol (role) over its label (label-medium, cut to it), the accent's fill and
+// on-primary ink when on, a well of the ground when off.
+#define UI_BUTTON_TILE 6
+#define UI_CUT_TEXT 128 // a text cut to room (ui_fit): its bytes
 #define UI_KEY_GAP 6 // between the keys, and the rows, of the on-screen keyboard (osk.c), logical
 #define UI_SLIDER_STEPS 1
 #define UI_SLIDER_LINE 2
@@ -7850,6 +7859,10 @@ static fn ui_button_targets(struct ui_control address_to c)
                 fill = c->on ? ui_role(UI_PRIMARY) : 0;
                 ink = c->on ? ui_role(UI_ON_PRIMARY) : ui_role(UI_ON_SURFACE_VARIANT);
                 break;
+        case UI_BUTTON_TILE: // off, the well under it (ui_button_draw) is all there is
+                fill = c->on ? ui_role(UI_PRIMARY) : ui_role(UI_PRIMARY) & 0xffffffu;
+                ink = c->on ? ui_role(UI_ON_PRIMARY) : ui_role(UI_ON_SURFACE);
+                break;
         case UI_BUTTON_TEXT: ink = ui_ink_readable(ui_role(UI_PRIMARY)); break; // its words are the accent, as words: 4.5:1 on its ground
         default:
                 fill = ui_role(UI_SECONDARY_CONTAINER);
@@ -7891,21 +7904,26 @@ static fn ui_kit_press_transform(const struct ui address_to ui, struct ui_contro
 static fn ui_spinner_draw(struct ui address_to ui, struct ui_control address_to c); // below
 static fn ui_icon(struct ui address_to ui, int which, int left, int top, int size, int value, unsigned int argb); // below
 static inline int ui_iconbutton_glyph(int glyph); // below: back and forward swap reading from the right
+static string_address ui_fit(struct ui address_to ui, string_address text, int type, int room, char address_to fitted, positive capacity); // below
 static fn ui_button_draw(struct ui address_to ui, struct ui_control address_to c)
 {
         UI_CALL();
         b64 sx, sy;
         b32 tx, ty, ox = ui_q8(ui, c->x) + ui_q8(ui, c->w) / 2, oy = ui_q8(ui, c->y) + ui_q8(ui, c->h) / 2;
+        b32 tile = c->variant == UI_BUTTON_TILE;
         struct ui_box face = ui_box_of(ui, ui_q(c->x), ui_q(c->y), ui_q(c->w), ui_q(c->h),
-                                       c->variant == UI_BUTTON_KEY ? ui_q(UI_BUTTON_KEY_RADIUS) : ui_q(c->h) / 2);
+                                       c->variant == UI_BUTTON_KEY || tile ? ui_q(UI_BUTTON_KEY_RADIUS) : ui_q(c->h) / 2);
         unsigned int fill, ink, layer;
-        int width, baseline, x, type = c->variant == UI_BUTTON_CHIP ? UI_LABEL_MEDIUM : UI_LABEL_LARGE;
+        int width, baseline, x, type = c->variant == UI_BUTTON_CHIP || tile ? UI_LABEL_MEDIUM : UI_LABEL_LARGE;
         ui_button_targets(c);
         fill = ui_kit_colour(&c->fill);
         ink = ui_kit_colour(&c->ink);
         layer = ui_kit_layer(c);
         ui_kit_press_transform(ui, c, 1, &sx, &sy, &tx, &ty);
         face = ui_box_transform(face, sx, sy, ox, oy, tx, ty);
+        // A tile is a well of its ground (the glass's ink on glass) whatever it is, the accent coming over it as it turns on.
+        if (tile)
+                ui_kit_fill(ui, &face, ui->glass ? ui_well(ui, UI_SURFACE_HIGHEST, 16) : ui_role(UI_SURFACE_HIGHEST) | 0xff000000u, null);
         ui_kit_fill(ui, &face, fill, null);
         ui_kit_layer_fill(ui, &face, ink, layer);
         // The keys on it: the focus ring, a gap out from the pill, whatever its variant, while the hand is on the keys (a click leaves none).
@@ -7917,6 +7935,18 @@ static fn ui_button_draw(struct ui address_to ui, struct ui_control address_to c
         {
                 struct ui_place place = {sx, sy, ox, oy, tx, ty};
                 ui_kit_ripples(ui, c, ui_q8(ui, c->x - 8), ui_q8(ui, c->y - 8), &place, &face, ink);
+        }
+        if (tile && !(c->working && !c->disabled))
+        {
+                // The symbol over the label, the two in the middle of the tile together.
+                int side = (int)(ui_em(ui, 20) >> 6), line = ui_px(ui, ui_types[type].line), gap = ui_px(ui, 6), top = (oy + ty) / 256 - (side + gap + line) / 2;
+                char cut[UI_CUT_TEXT];
+                string_address shown = ui_fit(ui, (string_address)(c->label ? c->label : ""), type, ui_px(ui, c->w) - ui_px(ui, 12), cut, sizeof(cut));
+                if (c->role > 0)
+                        ui_icon(ui, c->role - 1, (ox + tx) / 256 - side / 2, top, side, (int)c->value, ink); // value: the symbol's (a radio's bars)
+                width = ui_kit_measure(ui, shown, type);
+                ui_kit_text(ui, (ox + tx) / 256 - width / 2, ui_kit_baseline(ui, top + side + gap, type), shown, type, ink, 0);
+                return;
         }
         if (c->role > 0 && (!c->label || !c->label[0]) && !(c->working && !c->disabled))
         {
@@ -15128,9 +15158,8 @@ static p32 ui_view_event(struct ui address_to ui, struct ui_view address_to v, c
         return asks;
 }
 
-// A text cut to room at a role:
+// A text cut to room at a role (UI_CUT_TEXT is with the buttons, whose tiles cut their labels):
 #define UI_CUTS 128
-#define UI_CUT_TEXT 128
 
 struct ui_cut
 {
@@ -15624,6 +15653,12 @@ enum
         UI_ICON_STOP,       // a square filled: stop what plays (a file browser's CD)
         UI_ICON_EJECT,      // a triangle over a bar: take a medium out (a file browser's stick or disc, ui_row.remove_icon)
         UI_ICON_BRUSH,      // a paintbrush, its handle down to a round tuft and its point: change the wallpaper (the desktop's menu, a Scene's card)
+        UI_ICON_BLUETOOTH,  // the rune: Bluetooth (quick settings' tile)
+        UI_ICON_AIRPLANE,   // an airplane from above: every radio off
+        UI_ICON_MOON,       // a crescent: the dark theme
+        UI_ICON_SUN,        // a disc and its rays: the screen's brightness
+        UI_ICON_POWER,      // a ring open at the top with a stroke down into it: power off, restart, sleep
+        UI_ICON_SPEAKER,    // the mixer's speaker: value its volume in percent (no waves at 0, a wave to 50, two above), struck below 0 (muted)
         UI_ICON_COUNT
 };
 
@@ -15670,6 +15705,15 @@ static const struct ui_icon_part ui_icon_parts[UI_ICON_COUNT][UI_ICON_PARTS] = {
         [UI_ICON_NEW_FOLDER] = {{UI_ICON_RING, 6, 12, 42, 38, 4}, {UI_ICON_LINE, 24, 20, 24, 30, 0}, {UI_ICON_LINE, 19, 25, 29, 25, 0}},
         // Drawn analytically in ui_icon_brush (tapered diagonal handle, clean ferrule gap, teardrop bristle tuft).
         [UI_ICON_BRUSH] = {{0}},
+        [UI_ICON_BLUETOOTH] = {{UI_ICON_LINE, 24, 6, 24, 42, 0}, {UI_ICON_LINE, 24, 6, 33, 15, 0}, {UI_ICON_LINE, 33, 15, 15, 33, 0},
+                               {UI_ICON_LINE, 24, 42, 33, 33, 0}, {UI_ICON_LINE, 33, 33, 15, 15, 0}},
+        [UI_ICON_AIRPLANE] = {{UI_ICON_BOX, 21, 4, 27, 42, 3}, {UI_ICON_LINE, 6, 30, 24, 18, 0}, {UI_ICON_LINE, 24, 18, 42, 30, 0},
+                              {UI_ICON_LINE, 15, 43, 24, 37, 0}, {UI_ICON_LINE, 24, 37, 33, 43, 0}},
+        // Drawn analytically in ui_icon_round (a disc less a bite, a disc and rays, a ring open at the top) and the mixer's speaker.
+        [UI_ICON_MOON] = {{0}},
+        [UI_ICON_SUN] = {{0}},
+        [UI_ICON_POWER] = {{0}},
+        [UI_ICON_SPEAKER] = {{0}},
 };
 
 static void ui_brush_mark_card_draw(unsigned int *pixels, unsigned long pitch, int side, int scale, unsigned int theme, unsigned int accent, int lifted,
@@ -15848,11 +15892,85 @@ static fn ui_icon_brush(struct ui address_to ui, int left, int top, int size, un
         }
 }
 
+// A span of a row of a round symbol, from and to on the grid (48 to a side), in the symbol's square.
+static fn ui_icon_span(struct ui address_to ui, int left, int size, b32 y, f64 from, f64 to, unsigned int argb)
+{
+        f64 k = (f64)size / 48.0;
+        from = from < 0.0 ? 0.0 : from, to = to > 48.0 ? 48.0 : to;
+        if (to > from)
+                ui_kit_fill(ui, &(struct ui_box){(b32)(((f64)left + from * k) * 256.0), y, (b32)(((f64)left + to * k) * 256.0), y + 256, 0, 0}, argb, null);
+}
+
+/*
+        The round symbols, row by row on the grid: a disc of radius r at x, y less what is within cut of a second middle at cx, cy (a
+        crescent's bite; none at cut 0), less what is within hole of its own middle (a ring), less a wedge up from its middle half as
+        wide as it is high above it (the power ring's opening; none at wedge 0).
+*/
+static fn ui_icon_round(struct ui address_to ui, int left, int top, int size, f64 x, f64 y, f64 r, f64 cx, f64 cy, f64 cut, f64 hole, f64 wedge,
+                        unsigned int argb)
+{
+        f64 k = (f64)size / 48.0;
+        for (int row = 0; row < size; row++)
+        {
+                f64 v = ((f64)row + 0.5) / k, dy = v - y, ey = v - cy, a, gap = 0.0;
+                b32 at = (b32)((top + row) * 256);
+                if (dy * dy >= r * r)
+                        continue;
+                a = square_root(r * r - dy * dy);
+                if (hole > 0.0 && dy * dy < hole * hole)
+                        gap = square_root(hole * hole - dy * dy);
+                if (wedge > 0.0 && dy < 0.0 && -dy * wedge > gap)
+                        gap = -dy * wedge;
+                gap = gap > a ? a : gap;
+                if (cut > 0.0 && ey * ey < cut * cut)
+                {
+                        f64 c = square_root(cut * cut - ey * ey), b0 = cx - c, b1 = cx + c;
+                        ui_icon_span(ui, left, size, at, x - a, b0 < x - gap ? b0 : x - gap, argb);
+                        ui_icon_span(ui, left, size, at, b1 > x + gap ? b1 : x + gap, x + a, argb);
+                }
+                else
+                {
+                        ui_icon_span(ui, left, size, at, x - a, x - gap, argb);
+                        ui_icon_span(ui, left, size, at, x + gap, x + a, argb);
+                }
+        }
+}
+
 static fn ui_icon(struct ui address_to ui, int which, int left, int top, int size, int value, unsigned int argb)
 {
         b32 thick = ui_icon_stroke(size);
         if (which < 0 || which >= UI_ICON_COUNT || size <= 0)
                 return;
+        if (which == UI_ICON_SPEAKER)
+        {
+                ui_speaker(ui, left, top, size, value <= 0 ? 0 : value <= 50 ? 1 : 2, value < 0, argb);
+                return;
+        }
+        if (which == UI_ICON_MOON)
+        {
+                ui_icon_round(ui, left, top, size, 24.0, 25.0, 17.0, 33.0, 16.0, 14.0, 0.0, 0.0, argb);
+                return;
+        }
+        if (which == UI_ICON_POWER)
+        {
+                // The ring, a stroke wide about a radius of 15, open at the top, and the stroke down into its opening.
+                f64 t = (f64)thick / 256.0 * 48.0 / (f64)size;
+                ui_icon_round(ui, left, top, size, 24.0, 26.0, 15.0 + t / 2.0, 0.0, 0.0, 0.0, 15.0 - t / 2.0, 0.75, argb);
+                ui_kit_fill(ui, &(struct ui_box){ui_icon_at(left, size, 24) - thick / 2, ui_icon_at(top, size, 5), ui_icon_at(left, size, 24) - thick / 2 + thick,
+                                                ui_icon_at(top, size, 25), 0, 0}, argb, null);
+                return;
+        }
+        if (which == UI_ICON_SUN)
+        {
+                // A disc, and eight rays round it from 12 out to 19 of the grid.
+                static const signed char rays[8][4] = {{24, 5, 24, 12}, {24, 36, 24, 43}, {5, 24, 12, 24}, {36, 24, 43, 24},
+                                                       {11, 11, 16, 16}, {32, 32, 37, 37}, {37, 11, 32, 16}, {11, 37, 16, 32}};
+                ui_icon_round(ui, left, top, size, 24.0, 24.0, 8.0, 0.0, 0.0, 0.0, 0.0, 0.0, argb);
+                for (int ray = 0; ray < 8; ray++)
+                        ui_icon_line(ui, left, top, size, ui_icon_at(left, size, rays[ray][0]), ui_icon_at(top, size, rays[ray][1]),
+                                     ui_icon_at(left, size, rays[ray][2]), ui_icon_at(top, size, rays[ray][3]), thick, argb);
+                return;
+        }
         if (which == UI_ICON_REFRESH)
         {
                 ui_icon_refresh(ui, left, top, size, thick, argb);
@@ -32384,6 +32502,17 @@ static b32 battery_read(string_address name, struct battery_state address_to sta
                         }
         battery_fill((string_address)names[chosen].text, state);
         return true;
+}
+
+// The minutes a battery that is discharging has left at the rate it goes: its energy and power (µWh, µW), or its charge and current
+// (µAh, µA), as the kernel's power supply class has them; -1 when it says neither, or no rate.
+static int battery_minutes(string_address name)
+{
+        positive now = 0, rate = 0;
+        if (!(battery_number(name, "/energy_now", &now) && battery_number(name, "/power_now", &rate)) &&
+            !(battery_number(name, "/charge_now", &now) && battery_number(name, "/current_now", &rate)))
+                return -1;
+        return !rate || now / rate > 1000 ? -1 : (int)(now * 60 / rate);
 }
 
 /* ---- a month: a calendar's page, its days in weeks under the days' initials, the week from the language's first day (@week) ---- */

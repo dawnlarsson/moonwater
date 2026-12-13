@@ -332,6 +332,12 @@ notices_open	c9cf	Open System notices
 open_copied	40e5	It is copied: paste it into a browser. %s
 open_failed	521a	The link could not be opened
 open_nothing	eb70	No app here opens %s
+quick_battery_charging	089c	%d%% · charging
+quick_battery_full	2566	%d%% · full
+quick_battery_hours	eb5e	%1$d%% · %2$d h %3$d min left
+quick_battery_minutes	5300	%1$d%% · %2$d min left
+quick_dark	6ed8	Dark mode
+quick_output	30c6	Output: %s
 settings_about_discord	0061	Join the community: %s
 settings_about_github	b59f	Report bugs and issues: %s
 settings_about_header	96de	About
@@ -860,6 +866,7 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =Public address discovery (HTTPS)	937e	Public address discovery (HTTPS)
 =Public address discovery (STUN)	7691	Public address discovery (STUN)
 =Purge unconnected links	5c67	Purge unconnected links
+=Quick settings	d0f9	Quick settings
 =Refresh rate	bf6e	Refresh rate
 =Remembered devices	abbc	Remembered devices
 =Resize border width (pixels, or default)	7fdf	Resize border width (pixels, or default)

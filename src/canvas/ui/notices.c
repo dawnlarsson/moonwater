@@ -486,7 +486,6 @@ static b32 notices_main()
         if (notices.calendar && !notices.alert_kind)
         {
                 // the calendar the clock opens: its own window, so the notices dot's popup and it are two, and it takes the keys (Escape)
-                notices_app.title = (string_address) "Calendar";
                 notices_app.name = (string_address) "calendar";
                 notices_app.glass = WINDOW_GLASS | WINDOW_DISMISS | WINDOW_NO_TAB;
         }
