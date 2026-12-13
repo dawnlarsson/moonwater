@@ -2324,11 +2324,6 @@ static unsigned long long windows_starting_read_state(const struct windows *tabl
         return stamp & ~WINDOWS_STARTING_FAILED;
 }
 
-static unsigned long long windows_starting_read(const struct windows *table, unsigned int slot, char *into)
-{
-        return windows_starting_read_state(table, slot, into, 0);
-}
-
 static void windows_starting_put(struct windows *table, const char *id, unsigned long long value)
 {
         unsigned int length = table && value ? windows_valid_word_len(id) : 0, slot = 0;
@@ -2339,7 +2334,7 @@ static void windows_starting_put(struct windows *table, const char *id, unsigned
                 return;
         for (unsigned int at = 0; at < WINDOWS_STARTING; at++)
         {
-                unsigned long long stamp = windows_starting_read(table, at, held);
+                unsigned long long stamp = windows_starting_read_state(table, at, held, 0);
 
                 if (stamp && string_equals((string_address)held, (string_address)id))
                 {
