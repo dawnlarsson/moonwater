@@ -396,7 +396,8 @@ static b32 mixer_poll(b64 now)
 
 static fn mixer_disconnect(void)
 {
-        ctl_disconnect(&mixer.big->ctl);
+        if (mixer.big)
+                ctl_disconnect(&mixer.big->ctl);
         mixer.connected = false;
 }
 
@@ -516,11 +517,6 @@ static b32 mixer_act(int which)
         return !ui_start_apart(words, mixer.recording ? 4 : 3);
 }
 
-static fn mixer_page(b32 recording)
-{
-        mixer_show(recording ? 1 : 0);
-}
-
 static int mixer_page_now(void)
 {
         return mixer.outputs ? MIXER_PAGE_OUTPUTS : mixer.recording ? 1 : 0;
@@ -548,7 +544,7 @@ static fn mixer_layout(void)
         c->at = mixer_page_now(), c->disabled = !mixer.have;
         ui_view_begin(&mixer.big->view, ui, mixer.width, -mixer.height);
         ui_control(c, .class = "tabs", .hidden = mixer.quick, .on = mixer_tabbed);
-        if (mixer.outputs)
+        if (mixer.outputs && mixer.have)
                 ui_rows(&mixer.big->outputs, .class = "list", .grow = 1);
         else ui_col(.class = "middle", .grow = 1)
         {
@@ -564,7 +560,7 @@ static fn mixer_layout(void)
                 ui_row(.class = "foot.middle")
                         ui_button(language_of("Mixer"), .class = "outlined", .w = UI_STRIP_W, .h = UI_BUTTONS_H, .on = mixer_act, .arg = 1);
         ui_view_end(&mixer.big->view);
-        if (mixer.outputs)
+        if (mixer.outputs && mixer.have)
                 mixer.strips_box.w = mixer.strips_box.h = 0;
         ui_strips_place(ui, &mixer.big->strips, mixer.strips_box.x, mixer.strips_box.y, mixer.strips_box.w, mixer.strips_box.h);
 }
@@ -704,7 +700,7 @@ static int mixer_open(void)
 static fn mixer_asked(unsigned int page)
 {
         if (!mixer.quick)
-                mixer_page(page == 1);
+                mixer_show(page == 1 ? 1 : 0);
 }
 
 static fn mixer_close(void)
