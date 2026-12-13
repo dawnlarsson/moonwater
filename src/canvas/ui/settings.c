@@ -3496,6 +3496,13 @@ static fn settings_feed_ai(void)
                 const char address_to note = "No local AI servers found";
                 settings_note_add(SETTINGS_AI_LIST, &count, SETTINGS_AI_SERVERS, note, string_length((string_address)note));
         }
+        if (count < SETTINGS_AI_MAX_ITEMS)
+        {
+                struct settings_item address_to add = settings_item_slot(SETTINGS_AI_LIST, count);
+                if (add)
+                        add->kind = SETTINGS_ADD, add->where = SETTINGS_AI_SERVERS,
+                        settings_item_label(add, "Add server", 10), count++;
+        }
 
         for (positive e = 0; e < inv.external_count; e++)
                 settings_ai_add(&count, SETTINGS_AI_EXTERNALS, inv.externals[e].name, ai_dialect_name(inv.externals[e].dialect),
@@ -3504,6 +3511,13 @@ static fn settings_feed_ai(void)
         {
                 const char address_to note = "No external AI providers configured";
                 settings_note_add(SETTINGS_AI_LIST, &count, SETTINGS_AI_EXTERNALS, note, string_length((string_address)note));
+        }
+        if (count < SETTINGS_AI_MAX_ITEMS)
+        {
+                struct settings_item address_to add = settings_item_slot(SETTINGS_AI_LIST, count);
+                if (add)
+                        add->kind = SETTINGS_ADD, add->where = SETTINGS_AI_EXTERNALS,
+                        settings_item_label(add, "Add external provider", 21), count++;
         }
 
         for (positive m = 0; m < inv.model_count; m++)
@@ -5660,6 +5674,27 @@ static fn settings_item_activate(int row, const struct settings_item address_to 
                 settings_act('s', "10", null), settings_say((string_address)WORDS(settings_bt_listening));
         else if (item->kind == SETTINGS_DEVICE && item->port[0] && !(item->flags & SETTINGS_ITEM_SAVED))
                 settings_act('p', item->port, null), settings_say((string_address)WORDS(settings_bt_pairing));
+        else if (item->kind == SETTINGS_AI && item->where == SETTINGS_AI_ROUTE)
+        {
+                struct ai_policy p;
+                ai_policy_load(&p);
+                p.max_tier = p.max_tier == AI_TIER_LOCAL ? AI_TIER_PEER : p.max_tier == AI_TIER_PEER ? AI_TIER_EXTERNAL : AI_TIER_LOCAL;
+                ai_policy_save(&p);
+                settings_feed_ai(), settings_rebuild();
+                settings_say((string_address)ai_tier_name(p.max_tier));
+        }
+        else if (item->kind == SETTINGS_AI && item->where == SETTINGS_AI_MODELS)
+        {
+                struct ai_policy p;
+                ai_policy_load(&p);
+                ai_sanitize_copy(p.default_model, sizeof(p.default_model), item->label);
+                ai_policy_save(&p);
+                settings_feed_ai(), settings_rebuild();
+                settings_say((string_address)item->label);
+        }
+        else if (item->kind == SETTINGS_ADD && settings_item_in(item, SETTINGS_AI_LIST))
+                settings_edit_begin(row, "", false),
+                    settings_say((string_address)(item->where == SETTINGS_AI_SERVERS ? "Type: name http://host:port" : "Type: name https://endpoint [api-key]"));
         else if (item->kind == SETTINGS_ADD)
                 settings_edit_begin(row, "", false), settings_say((string_address)WORDS(settings_type_device));
         else if (item->kind == SETTINGS_LINK)
@@ -5674,6 +5709,23 @@ static fn settings_item_activate(int row, const struct settings_item address_to 
 // A saved item forgotten (a network, a device kept, a machine linked): the first ask says what goes, and the second, the same, does it.
 static fn settings_forget_item(const struct settings_item address_to item)
 {
+        if (item && item->kind == SETTINGS_AI && item->where == SETTINGS_AI_EXTERNALS)
+        {
+                struct ai_provider list[AI_MAX_PROVIDERS];
+                positive n = ai_providers_load_file(AI_PROVIDERS_FILE, AI_TIER_EXTERNAL, list, AI_MAX_PROVIDERS), out_n = 0;
+                for (positive i = 0; i < n; i++)
+                {
+                        if (string_length((string_address)list[i].name) == string_length((string_address)item->label) &&
+                            memory_compare_ascii_case(list[i].name, item->label, string_length((string_address)item->label)) == 0)
+                                continue;
+                        if (out_n != i)
+                                list[out_n] = list[i];
+                        out_n++;
+                }
+                if (out_n != n && ai_providers_save(list, out_n))
+                        (void)ai_key_set(item->label, ""), settings_feed_ai(), settings_rebuild();
+                return;
+        }
         char code = item && (item->flags & SETTINGS_ITEM_SAVED) ? settings_forget_code(item->kind) : 0, text[SETTINGS_STATUS];
         if (!code)
                 return;
@@ -5837,6 +5889,50 @@ static fn settings_edit_commit(void)
                         unsigned char w = it->where == SETTINGS_KEYS_SSH ? 6 : it->where == SETTINGS_KEYS_TRUST ? 8 : 5;
                         if (settings_way_row(w) >= 0)
                                 settings_change(settings_way_row(w), typed + start);
+                }
+                else if (it && it->kind == SETTINGS_ADD && settings_item_in(it, SETTINGS_AI_LIST))
+                {
+                        char name[AI_NAME_MAX], url[AI_ENDPOINT_MAX], key[256];
+                        const char address_to s = typed + start;
+                        positive ni = 0, ui = 0, ki = 0;
+                        while (*s == ' ') s++;
+                        while (*s && *s != ' ' && ni + 1 < sizeof(name)) name[ni++] = *s++;
+                        name[ni] = 0;
+                        while (*s == ' ') s++;
+                        while (*s && *s != ' ' && ui + 1 < sizeof(url)) url[ui++] = *s++;
+                        url[ui] = 0;
+                        while (*s == ' ') s++;
+                        while (*s && *s != ' ' && ki + 1 < sizeof(key)) key[ki++] = *s++;
+                        key[ki] = 0;
+                        if (!name[0] || !url[0] || !ai_field_clean(name) || !ai_field_clean(url) ||
+                            (ui < 8 || (memory_compare_ascii_case(url, "http://", 7) != 0 && memory_compare_ascii_case(url, "https://", 8) != 0)))
+                                settings_say((string_address) "Expected: name http(s)://endpoint [api-key]");
+                        else
+                        {
+                                struct ai_provider list[AI_MAX_PROVIDERS];
+                                positive n = ai_providers_load_file(AI_PROVIDERS_FILE, AI_TIER_EXTERNAL, list, AI_MAX_PROVIDERS), idx = n;
+                                for (positive i = 0; i < n; i++)
+                                        if (string_length((string_address)list[i].name) == ni && memory_compare_ascii_case(list[i].name, name, ni) == 0)
+                                                idx = i;
+                                if (idx < AI_MAX_PROVIDERS)
+                                {
+                                        if (idx == n) n++;
+                                        memory_zero(&list[idx], sizeof(list[idx]));
+                                        list[idx].tier = AI_TIER_EXTERNAL;
+                                        list[idx].dialect = memory_search_ascii_case(url, ui, "anthropic", 9) ? AI_DIALECT_ANTHROPIC
+                                                            : memory_search_ascii_case(url, ui, ":11434", 6) ? AI_DIALECT_OLLAMA : AI_DIALECT_OPENAI;
+                                        ai_sanitize_copy(list[idx].name, sizeof(list[idx].name), name);
+                                        ai_sanitize_copy(list[idx].endpoint, sizeof(list[idx].endpoint), url);
+                                        if (ai_providers_save(list, n))
+                                        {
+                                                if (key[0] && ai_field_clean(key))
+                                                        (void)ai_key_set(name, key);
+                                                settings_feed_ai(), settings_rebuild();
+                                                settings_say((string_address)name);
+                                        }
+                                }
+                        }
+                        memory_wipe(key, sizeof(key));
                 }
                 else if (it && it->kind == SETTINGS_ADD) settings_act('a', typed + start, null);
                 break;
@@ -6202,6 +6298,7 @@ static fn settings_describe_item(int id, const struct settings_item address_to i
                 row->cells[1] = item->access, row->cells[2] = language_of(item->state), row->cells[3] = item->detail;
                 row->value = row->cells[2];
                 row->dim = string_equals((string_address)item->state, (string_address) "not running");
+                row->remove = item->where == SETTINGS_AI_EXTERNALS;
                 return;
         }
         if (item->kind == SETTINGS_KEY)

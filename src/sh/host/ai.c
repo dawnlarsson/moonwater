@@ -819,6 +819,7 @@ static fn ai_discover(struct ai_inventory address_to out)
             {"vLLM", "vllm", "vllm", "http://127.0.0.1:8000", 8000},
             {"LocalAI", "local-ai", "local-ai", "http://127.0.0.1:8080", 8080},
             {"LM Studio", "lms", "lmstudio", "http://127.0.0.1:1234", 1234},
+            {"Bionic", "bionic", "bionic", "http://127.0.0.1:1235", 1235},
         };
         static const struct { const char address_to label, address_to bin; } cli_apps[] = {
             {"Aider", "aider"}, {"Claude Code", "claude"}, {"Codex", "codex"}, {"Goose", "goose"}, {"Mods", "mods"},
