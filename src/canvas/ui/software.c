@@ -41,9 +41,37 @@ enum
         SOFTWARE_INSTALLED,
         SOFTWARE_SOURCES,
         SOFTWARE_DEFAULTS,
+        SOFTWARE_AI,
         SOFTWARE_GROUPS,
         SOFTWARE_CHOICES = SOFTWARE_GROUPS // the apps that open the kind whose menu is open (moonwater defaults KIND): no group of the page
 };
+
+struct software_ai_profile
+{
+        const char address_to name;
+        const char address_to kind;
+        const char address_to about;
+        const char address_to match;
+        const char address_to cmd;
+};
+
+static const struct software_ai_profile software_ai_profiles[] = {
+    {"Ollama", "Local Server", "Run local LLMs (Llama, Qwen, DeepSeek, Mistral)", "ollama", "curl -fsSL https://ollama.com/install.sh | sh"},
+    {"OpenCode", "CLI Agent", "Open-source terminal AI coding agent", "opencode", "curl -fsSL https://opencode.ai/install | bash"},
+    {"Claude Code", "CLI Agent", "Anthropic's agentic coding CLI", "claude", "npm install -g @anthropic-ai/claude-code"},
+    {"Gemini CLI", "CLI Agent", "Google's open-source Gemini terminal agent", "gemini", "npm install -g @google/gemini-cli"},
+    {"Codex CLI", "CLI Agent", "OpenAI's terminal coding agent", "codex", "npm install -g @openai/codex"},
+    {"Aider", "CLI Agent", "AI pair programming in your terminal", "aider", "pip install --user aider-chat"},
+    {"Strata", "Desktop App", "Unified AI workspace and agent client", "strata", "bowl debian sh -c 'curl -fsSL https://strata.ai/install.sh | sh'"},
+    {"Open WebUI", "Desktop App", "Feature-rich web UI for local and external AI models", "open-webui", "flatpak install -y flathub com.openwebui.open-webui"},
+    {"Cherry Studio", "Desktop App", "Multi-provider AI desktop client (OpenAI, Claude, Gemini, Grok, local)", "cherrystudio", "flatpak install -y flathub com.cherry_ai.CherryStudio"},
+    {"Alpaca", "Desktop App", "Native GTK4 client for Ollama and local models", "alpaca", "flatpak install -y flathub com.jeffser.Alpaca"},
+    {"LM Studio", "Local Server", "Desktop runner & OpenAI-compatible server for GGUF models", "lmstudio", "flatpak install -y flathub ai.lmstudio.lm-studio"},
+    {"Jan", "Desktop App", "Open-source offline-first ChatGPT alternative", "jan", "flatpak install -y flathub ai.jan.Jan"},
+    {"GPT4All", "Desktop App", "Privacy-first local LLM desktop chat", "gpt4all", "flatpak install -y flathub io.gpt4all.gpt4all"},
+    {"Cursor", "IDE", "AI-first code editor", "cursor", "bowl debian sh -c 'curl -fsSL https://cursor.com/install | bash'"},
+};
+#define SOFTWARE_AI_COUNT ((int)(sizeof(software_ai_profiles) / sizeof(software_ai_profiles[0])))
 
 // What a job is: a group's rows read, or a change (and which, for the words its end is said in).
 enum
@@ -477,6 +505,19 @@ static fn software_describe(int id, struct ui_row address_to row)
                 row->kind = UI_ROW_CHOICE, row->dim = software_busy();
                 return;
         }
+        if (group == SOFTWARE_AI)
+        {
+                if (id < 0 || id >= SOFTWARE_AI_COUNT)
+                        return;
+                const struct software_ai_profile address_to p = &software_ai_profiles[id];
+                row->section = 1, row->header = "AI Apps & Providers";
+                row->label = p->name;
+                row->about = p->about;
+                row->note = p->kind;
+                row->kind = UI_ROW_BUTTON, row->dim = software_busy();
+                row->words = WORDS(software_install);
+                return;
+        }
         // Sources page: row 0 is Auto-update, row 1 is Last update, rows 2.. are the package managers.
         if (id == 0)
         {
@@ -525,7 +566,8 @@ static fn software_describe(int id, struct ui_row address_to row)
 static fn software_rebuild(void)
 {
         const struct software_rows address_to r = &software.rows[software.page.chosen];
-        int total = r->count + (software.page.chosen == SOFTWARE_SOURCES ? 2 : 0);
+        int total = software.page.chosen == SOFTWARE_AI ? SOFTWARE_AI_COUNT
+                    : r->count + (software.page.chosen == SOFTWARE_SOURCES ? 2 : 0);
 
         software.list.ids = total;
         ui_list_begin(&software.list);
@@ -804,6 +846,19 @@ static fn software_act(int id, int way)
         int group = software.page.chosen;
 
         (void)way;
+        if (group == SOFTWARE_AI)
+        {
+                if (id < 0 || id >= SOFTWARE_AI_COUNT || software_busy())
+                        return;
+                const struct software_ai_profile address_to p = &software_ai_profiles[id];
+                string_address words[4] = {(string_address) "/bin/sh", (string_address) "-c", (string_address)p->cmd, null};
+                if (!software_start(words, 3, SOFTWARE_JOB_INSTALL, SOFTWARE_AI))
+                        return;
+                string_copy_bounded((string_address)software.job_name, (string_address)p->name, sizeof(software.job_name));
+                software_term_open(p->name);
+                software_rebuild();
+                return;
+        }
         if (group == SOFTWARE_SOURCES && id == 0)
         {
                 if (!software_autoupdate_save(!software.autoupdate))
@@ -1030,7 +1085,8 @@ static const char address_to software_group_name(int group)
         return group == SOFTWARE_SEARCH      ? WORDS(software_search)
                : group == SOFTWARE_INSTALLED ? WORDS(software_installed)
                : group == SOFTWARE_SOURCES   ? WORDS(software_sources)
-                                             : WORDS(software_defaults);
+                                             : group == SOFTWARE_DEFAULTS  ? WORDS(software_defaults)
+                                                                           : "AI";
 }
 
 static fn software_group_choose(int group)
@@ -1040,7 +1096,7 @@ static fn software_group_choose(int group)
         ui_confirm_drop(&software.confirm);
         software.page.chosen = group, software.list.focus = -1;
         ui_scroll_set(&software.list.scroll, 0);
-        if (!software.rows[group].read && !(software_busy() && software.job_group == group && software.job_kind == SOFTWARE_JOB_LIST))
+        if (group != SOFTWARE_AI && !software.rows[group].read && !(software_busy() && software.job_group == group && software.job_kind == SOFTWARE_JOB_LIST))
                 software_list(group);
         software_rebuild();
 }
