@@ -250,16 +250,6 @@ static int compositor_space_all_fullscreen(void);
 static int compositor_roll_active(void);
 static int compositor_cast_desktop_ground;
 
-// The ground at a point of the space: solid black on Fullscreen Spaces (and behind rolling 2.5D wallpaper planes), else the wallpaper's pixel or colour.
-static inline unsigned int compositor_ground_at(int x, int y)
-{
-        if (!compositor_cast_desktop_ground && (compositor_space_all_fullscreen() || compositor_roll_active()))
-                return 0xff000000u;
-        return compositor_wall && x >= 0 && y >= 0 && x < compositor_wall_w && y < compositor_wall_h
-                       ? compositor_wall[(long)y * compositor_wall_pitch + x]
-                       : compositor_ground;
-}
-
 // The ground over a rectangle of the target: solid black on Fullscreen Spaces (and behind rolling 2.5D wallpaper planes), else the wallpaper or colour.
 static void compositor_ground_fill(const struct compositor_target *t, int x, int y, int width, int height)
 {
@@ -2223,12 +2213,6 @@ static unsigned int compositor_panel_tabs_with(const struct taskbar_view *view, 
         return count;
 }
 
-static unsigned int compositor_panel_tabs(const struct compositor_frame *band, struct compositor_frame *tabs)
-{
-        struct taskbar_view view = compositor_taskbar_view();
-
-        return compositor_panel_tabs_with(&view, band, tabs);
-}
 
 // What a window fills: nothing, the output, half of it, or a quarter; or the room of its screen, the taskbar left out,
 // which only a placement asks for (WINDOW_PLACE_MAXIMIZED) and which follows the taskbar where it is moved.
