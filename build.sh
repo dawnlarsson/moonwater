@@ -532,7 +532,7 @@ if [ -n "$profile_arch" ]; then
                 say "$profile_arch on the line wins over --arch $arch_asked"
 elif [ -n "$arch_asked" ]; then
         target=$arch_asked
-elif [ "$do_run" -eq 1 ]; then
+elif [ "$do_run" -eq 1 ] && [ "$do_usb" -eq 0 ] && [ "$do_usb_update" -eq 0 ]; then
         target=$(arch_name "$(uname -m)") ||
                 die "this machine is $(uname -m), which nothing here builds for -- name one with --arch"
 else
@@ -1413,6 +1413,16 @@ fi
 #
 if [ -z "$image" ] && [ -n "$target" ] && [ -z "$profile_arch" ]; then
         image=$(arch_image "$target")
+fi
+if [ -z "$image" ] && [ "$do_build" -eq 0 ] && { [ "$do_usb" -eq 1 ] || [ "$do_usb_update" -eq 1 ]; }; then
+        newest=""
+        for cand in "$here"/dist/bootx64.efi "$here"/dist/bootaa64.efi "$here"/dist/bootriscv64.efi; do
+                [ -f "$cand" ] || continue
+                if [ -z "$newest" ] || [ "$cand" -nt "$newest" ]; then
+                        newest=$cand
+                fi
+        done
+        [ -z "$newest" ] || image="dist/${newest##*/}"
 fi
 if [ -z "$image" ]; then
         image=$(key_one kernel_export 2>/dev/null || true)
