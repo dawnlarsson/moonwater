@@ -4329,7 +4329,7 @@ static void compositor_wl_transfer_cancel(long at)
         __atomic_store_n(&compositor_wl.transfer[at].cancel, 1, __ATOMIC_RELEASE);
 }
 
-static void compositor_wl_pull_end(long at, int ok);
+static void compositor_wl_drag_pulled(long at, int ok);
 
 static void compositor_wl_transfers_done(void)
 {
@@ -4343,7 +4343,7 @@ static void compositor_wl_transfers_done(void)
                 thread_join(compositor_wl.transfer[at].worker);
                 compositor_wl.transfer[at].worker = 0;
                 if (compositor_wl.transfer[at].state == COMPOSITOR_WL_PULL && !compositor_wl.transfer[at].cancel)
-                        compositor_wl_pull_end(at, finished == 2);
+                        compositor_wl_drag_pulled(at, finished == 2);
                 else
                         compositor_wl_transfer_free(at);
         }
@@ -4635,12 +4635,6 @@ static void compositor_wl_clip_abort(void *context, long client, long which)
                         else
                                 compositor_wl_transfer_free(at);
                 }
-}
-
-// A drop's end (the worker's): the clipboard pulls do not come here, the loop reads them (compositor_wl_pull_step).
-static void compositor_wl_pull_end(long at, int ok)
-{
-        compositor_wl_drag_pulled(at, ok);
 }
 
 static void compositor_wl_clip_push(void *context, long row, long which, const char *mime, long fd)

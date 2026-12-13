@@ -317,12 +317,6 @@ static int compositor_layout_index(const char *name)
         return km_layout_index(name, compositor_km_tables.layouts, compositor_km_tables.layout_count);
 }
 
-// The case of a letter turned over, which is what Caps Lock does to one.
-static unsigned int compositor_letter_flip(unsigned int c)
-{
-        return km_letter_flip(c);
-}
-
 // What a key says at the levels the modifiers pick, with CK_DEAD on an accent.
 static unsigned int compositor_keymap_character(const struct compositor_keymap *map, unsigned int code,
                                                 unsigned int modifiers)
@@ -339,7 +333,7 @@ static unsigned int compositor_keymap_compose(unsigned int accent, unsigned int 
 // Whether a key's two lowest levels are the two cases of one letter, which is what makes Caps Lock mean something on it (XKB's ALPHABETIC).
 static int compositor_keymap_cased(unsigned int plain, unsigned int shifted)
 {
-        return plain && shifted && !(plain & CK_DEAD) && !(shifted & CK_DEAD) && compositor_letter_flip(plain) == shifted && plain != shifted;
+        return plain && shifted && !(plain & CK_DEAD) && !(shifted & CK_DEAD) && km_letter_flip(plain) == shifted && plain != shifted;
 }
 
 // Whether a key is one the layouts type text on: the number row, the three letter rows and the key beside Left Shift. Not the keypad (a

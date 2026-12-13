@@ -567,12 +567,6 @@ static unsigned int compositor_vivid(unsigned int pixel)
         return (unsigned int)(r << 16 | g << 8 | b);
 }
 
-// The output's band over x, width, from y down its height: what the tabs redone wrote, for the composition to show.
-static void compositor_band_damage(int x, int y, int width, int height)
-{
-        compositor_damage_over(x, y, width, height);
-}
-
 // The damage of the band's move: where it was (before) and where it is now, on every band. A slide damages nothing else.
 static void compositor_taskbar_damage(b64 before)
 {
@@ -582,7 +576,7 @@ static void compositor_taskbar_damage(b64 before)
                 int x, y, width, height;
 
                 taskbar_slide_rect(&view, before, &x, &y, &width, &height);
-                compositor_band_damage(x, y, width, height);
+                compositor_damage_over(x, y, width, height);
         }
 }
 
@@ -694,7 +688,7 @@ static void compositor_moon_keep(positive now)
                         // While the glow is shown, or was in the last frame, its square is the moon's damage: past the band, and nothing else.
                         if (taskbar_moon_glow_was(band, shown) | shown && taskbar_moon_glow_square(&view, glow))
                                 memory_copy(square, glow, sizeof(square));
-                        compositor_band_damage(square[0], square[1], square[2], square[3]);
+                        compositor_damage_over(square[0], square[1], square[2], square[3]);
                         rect[0] = square[0] < 0 ? 0 : square[0], rect[1] = square[1] < 0 ? 0 : square[1];
                         rect[2] = square[0] + square[2] > compositor.width ? compositor.width : square[0] + square[2];
                         rect[3] = square[1] + square[3] > compositor.height ? compositor.height : square[1] + square[3];
@@ -823,7 +817,7 @@ static void compositor_band_draw_for(int band, const struct compositor_frame *wi
         int rect[4];
 
         if (taskbar_draw(&view, redo, compositor_glass_scene_make, &scene, rect))
-                compositor_band_damage(rect[0], rect[1], rect[2], rect[3]);
+                compositor_damage_over(rect[0], rect[1], rect[2], rect[3]);
 }
 
 static void compositor_band_draw(const struct compositor_frame *windows, unsigned int count, unsigned long redo)

@@ -1786,11 +1786,6 @@ static void compositor_gpu_late_tick(positive now)
 #define COMPOSITOR_GPU_LIST_ASM_IMPLEMENTATION
 #include "gpu_list.asm.c"
 
-static inline INLINE CONST int compositor_gpu_list_cut(unsigned int word, int low, int high)
-{
-        return gpu_list_cut(word, low, high);
-}
-
 HOT static unsigned int compositor_gpu_list_ops(const unsigned int *restrict from, unsigned int count, positive cover_at, positive cover_used, positive list_bytes, int width,
                                                 int height, unsigned int slot, unsigned int *restrict to, unsigned int room)
 {

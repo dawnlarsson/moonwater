@@ -1607,9 +1607,6 @@ static _Bool canvas_has_native(void)
         return native;
 }
 
-// Synchronous last fput so the card's master is released before drm_client_register / retries.
-static void canvas_node_close(struct file *filp) { __fput_sync(filp); }
-
 static int canvas_claim(const char *path, unsigned int minor,
                         struct canvas_control *on, _Bool firmware_ok)
 {
@@ -1626,7 +1623,7 @@ static int canvas_claim(const char *path, unsigned int minor,
         file_priv = filp->private_data;
         if (!file_priv || !file_priv->minor || !file_priv->minor->dev)
         {
-                canvas_node_close(filp);
+                __fput_sync(filp);
                 return -ENODEV;
         }
 
@@ -1637,7 +1634,7 @@ static int canvas_claim(const char *path, unsigned int minor,
                            : (!on && canvas_attempts < CANVAS_SETTLE) ? -EAGAIN : 0;
                 if (skip)
                 {
-                        canvas_node_close(filp);
+                        __fput_sync(filp);
                         return skip;
                 }
         }
@@ -1648,7 +1645,7 @@ static int canvas_claim(const char *path, unsigned int minor,
                         if (!on->master_pid && !on->master_command[0])
                                 on->master_pid = canvas_master_find(
                                     dev, on->master_command, sizeof(on->master_command), true, null, null);
-                        canvas_node_close(filp);
+                        __fput_sync(filp);
                         return -EACCES;
                 }
                 canvas_clients_drop(dev, false);
@@ -1657,7 +1654,7 @@ static int canvas_claim(const char *path, unsigned int minor,
         canvas = canvas_take_over(dev);
         if (canvas)
                 set_bit(minor, &canvas_claimed);
-        canvas_node_close(filp);
+        __fput_sync(filp);
         if (!canvas)
                 return -EBUSY;
 
