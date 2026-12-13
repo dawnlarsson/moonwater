@@ -601,7 +601,6 @@ static fn settings_name_keep(char (address_to address_to set)[SETTINGS_ITEM_LABE
 
 static b32 settings_drive_is_open(const char address_to name) { return settings_name_open(settings_drives_open, settings_drives_open_room, name); }
 static fn settings_drive_keep(const char address_to name, b32 open) { settings_name_keep(&settings_drives_open, &settings_drives_open_room, name, open); }
-static b32 settings_link_is_open(const char address_to name) { return settings_name_open(settings_links_open, settings_links_open_room, name); }
 static fn settings_link_keep(const char address_to name, b32 open) { settings_name_keep(&settings_links_open, &settings_links_open_room, name, open); }
 
 static fn settings_toggle(int row)
@@ -1402,10 +1401,8 @@ static positive settings_scale_label(unsigned int percent, b32 recommended, char
 static positive settings_rate_label(unsigned int hz, b32 recommended, char address_to into, positive room) { return language_format(into, room, recommended ? WORDS(settings_rate_best) : WORDS(settings_rate_plain), (long)hz); }
 static unsigned int settings_rates_of(int chosen) { unsigned int r = settings.own.table->output_rates[chosen]; return r > WINDOWS_OUTPUT_HZ ? WINDOWS_OUTPUT_HZ : r; }
 static unsigned int settings_sizes_of(int chosen) { unsigned int s = settings.own.table->output_sizes[chosen]; s = s > WINDOWS_OUTPUT_SIZES ? WINDOWS_OUTPUT_SIZES : s; return s > SETTINGS_SIZES_SHOWN ? SETTINGS_SIZES_SHOWN : s; }
-static b32 settings_keep_here(int chosen) { return settings_resize.on && chosen >= 0 && string_equals((string_address)settings_resize.name, (string_address)settings.own.table->output_name[chosen]); }
 static positive settings_size_label(const struct windows address_to t, int c, unsigned int i, char address_to into, positive room) { return language_format(into, room, i == t->output_size_preferred[c] ? WORDS(settings_size_best) : WORDS(settings_size_plain), (long)t->output_size[c][i][0], (long)t->output_size[c][i][1]); }
 static positive settings_keep_left(void) { positive now = (positive)ui_kit.now; return settings_resize.due > now ? (settings_resize.due - now + 999999999ull) / 1000000000ull : 0; }
-static fn settings_keep_label(char address_to into, positive room) { language_format(into, room, WORDS(settings_size_keep), (long)settings_resize.width, (long)settings_resize.height, (long)settings_keep_left()); }
 
 static fn settings_change(int row, const char address_to value);
 static fn settings_dialog_open(int kind, int row);
@@ -6866,11 +6863,6 @@ static b32 settings_router_fit(void address_to address_to table, long address_to
         return true;
 }
 
-static int settings_router_percent(unsigned int volume)
-{
-        unsigned long percent = ((unsigned long)volume * 100 + SETTINGS_ROUTER_WHOLE / 2) / SETTINGS_ROUTER_WHOLE;
-        return percent > 200 ? 200 : (int)percent;
-}
 
 // A page row's key, as the graph's file names it (graph.c's audio_node_key).
 static fn settings_router_key(long k, char address_to key, positive room)
