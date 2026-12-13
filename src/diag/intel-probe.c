@@ -700,6 +700,21 @@ static u32 popcnt8(u8 v)
 /* DRM_I915_QUERY_TOPOLOGY_INFO: 16-byte header (flags, max_slices, max_subslices,
  * max_eus_per_subslice, subslice_offset, subslice_stride, eu_offset, eu_stride);
  * subslice_offset and eu_offset are relative to data[], which starts at 16. */
+static u16 rd16(const u8 *p)
+{
+	return (u16)p[0] | ((u16)p[1] << 8);
+}
+
+static u32 rd32(const u8 *p)
+{
+	return (u32)rd16(p) | ((u32)rd16(p + 2) << 16);
+}
+
+static u64 rd64(const u8 *p)
+{
+	return (u64)rd32(p) | ((u64)rd32(p + 4) << 32);
+}
+
 static void topology(void)
 {
 	static u8 tb[4096] __attribute__((aligned(16)));
@@ -738,12 +753,12 @@ static void topology(void)
 		NL();
 		return;
 	}
-	max_slices = *(u16 *)(tb + 2);
-	max_subs = *(u16 *)(tb + 4);
-	subo = *(u16 *)(tb + 8);
-	subs_stride = *(u16 *)(tb + 10);
-	eu_off = *(u16 *)(tb + 12);
-	eu_stride = *(u16 *)(tb + 14);
+	max_slices = rd16(tb + 2);
+	max_subs = rd16(tb + 4);
+	subo = rd16(tb + 8);
+	subs_stride = rd16(tb + 10);
+	eu_off = rd16(tb + 12);
+	eu_stride = rd16(tb + 14);
 	{
 		/* every byte the loops read must lie inside the reply */
 		u64 L = (u64)(u32)it.length;
@@ -890,14 +905,14 @@ static int facts(void)
 	NL();
 	if (r < 0 || it.length < 16 || (u64)it.length > sizeof qbuf)
 		return 1;
-	n = *(u32 *)qbuf;
+	n = rd32(qbuf);
 	S("   engines ");
 	D(n);
 	NL();
 	for (u32 i = 0; i < n && 16ull + (u64)(i + 1) * 56ull <= (u64)(u32)it.length; i++) {
 		u8 *e = qbuf + 16 + i * 56;
-		u16 cls = *(u16 *)(e + 0), inst = *(u16 *)(e + 2), logical = *(u16 *)(e + 24);
-		u64 flags = *(u64 *)(e + 8), caps = *(u64 *)(e + 16);
+		u16 cls = rd16(e + 0), inst = rd16(e + 2), logical = rd16(e + 24);
+		u64 flags = rd64(e + 8), caps = rd64(e + 16);
 
 		S("     class ");
 		D(cls);
