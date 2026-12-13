@@ -22940,6 +22940,7 @@ struct ui_list {
         ui_u8   _pad10[8];
         ui_i32 (*choosable)(ui_i32 id);
         ui_u8   _pad11[56];
+        ui_u8  *dirty;
 };
 
 struct ui_row {
@@ -23048,7 +23049,7 @@ _Static_assert(__builtin_offsetof(struct ui, band_top) == 100, "ui.band_top");
 _Static_assert(__builtin_offsetof(struct ui, band_bottom) == 104, "ui.band_bottom");
 
 _Static_assert(sizeof(struct ui_list_fold_slot) == 80, "ui_list_fold_slot size");
-_Static_assert(sizeof(struct ui_list) == 2864, "ui_list size");
+_Static_assert(sizeof(struct ui_list) == 2872, "ui_list size");
 _Static_assert(__builtin_offsetof(struct ui_list, id) == 0, "ui_list.id");
 _Static_assert(__builtin_offsetof(struct ui_list, count) == 8, "ui_list.count");
 _Static_assert(__builtin_offsetof(struct ui_list, focus) == 48, "ui_list.focus");
