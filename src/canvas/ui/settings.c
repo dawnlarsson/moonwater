@@ -1276,7 +1276,7 @@ static fn settings_wall_free(void)
                         settings_wall_pixels[at] = null, settings.map.wall_key[at] = 0, settings.map.wall_w[at] = settings.map.wall_h[at] = 0;
 }
 
-static unsigned int settings_fnv32_str(unsigned int h, const char address_to s) { for (; *s; s++) h = (h ^ (p8)*s) * 16777619u; return h; }
+static unsigned int settings_fnv32_str(unsigned int h, const char address_to s) { return hash_fnv1a(h, s, string_length((string_address)s)); }
 
 static fn settings_map_wall(struct windows address_to table, unsigned int at, struct ui_graph_node address_to n, int width, int height)
 {
