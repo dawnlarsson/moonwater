@@ -37308,14 +37308,11 @@ static inline INLINE p64 sort_window_fold(p64 word)
         windows are equal numbers only when both are exact -- every digit
         held and a width that did not saturate -- which the caller is told.
 */
-static p64 sort_number_window_text(p8 address_to text, positive length,
-                                  bool address_to exact);
-
 static p64 sort_number_window(p8 address_to text, positive length,
                               bool address_to exact)
 {
         if (!sort_numeric_local)
-                return sort_number_window_text(text, length, exact);
+                return sh_sort_number_window(text, length, (sh_sort_u8 address_to)exact);
 
         p8 plain[SORT_LOCALIZED];
         p8 address_to room = sort_localize_room(plain, length);
@@ -37330,18 +37327,12 @@ static p64 sort_number_window(p8 address_to text, positive length,
         }
 
         length = sort_number_localize(room, text, length, false);
-        answer = sort_number_window_text(room, length, exact);
+        answer = sh_sort_number_window(room, length, (sh_sort_u8 address_to)exact);
 
         if (room != plain)
                 memory_give(room);
 
         return answer;
-}
-
-static p64 sort_number_window_text(p8 address_to text, positive length,
-                                   bool address_to exact)
-{
-        return sh_sort_number_window(text, length, (sh_sort_u8 address_to)exact);
 }
 
 /*
