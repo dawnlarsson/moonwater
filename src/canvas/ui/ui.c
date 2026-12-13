@@ -11284,13 +11284,13 @@ static decimal ui_moon_sky_at(const struct ui_moon_sky address_to sky, decimal x
 {
         decimal dx = x - sky->cx, dy = y - sky->cy, d = square_root(dx * dx + dy * dy), share[3] = {0, 0, 0};
         // The bloom: the accent from the limb out, falling off as the square of the way across a tenth of the picture.
-        if (sky->glow > 0 && d > sky->r)
+        if (sky->glow > 0 && sky->reach > 0 && d > sky->r)
         {
                 decimal out = (d - sky->r) / sky->reach, fall = out < 1 ? (1 - out) * (1 - out) : 0;
                 share[0] = sky->glow * (sky->dark ? 0.16 : 0.12) * fall;
         }
         // The edges: a cool colour from the upper left and a warm one from the upper right, each wide and very low.
-        if (sky->edges > 0)
+        if (sky->edges > 0 && sky->width > 0 && sky->height > 0)
         {
                 decimal u = (x - 0.5) / sky->width, w = (y - 0.5 - sky->top) / sky->height;
                 decimal left = (1 - u) * (1 - w), right = u * (1 - w);

@@ -165,11 +165,7 @@ static const char address_to const settings_asks[][3] = {
 
 static inline fn settings_wipe(address_any secret, positive length)
 {
-        if (secret && length)
-        {
-                memory_fill(secret, 0, length);
-                __asm__ __volatile__("" : : "r"(secret) : "memory");
-        }
+        memory_wipe(secret, length);
 }
 
 static fn settings_slice(char address_to into, positive room, const char address_to text, positive size) { positive t = size >= room ? room - 1 : size; memory_copy(into, text, t); into[t] = 0; }

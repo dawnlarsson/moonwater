@@ -3161,8 +3161,7 @@ static bool crypto_same(const p8 address_to left, const p8 address_to right,
    of a whole connection in wiping the connection itself. */
 static fn crypto_forget(address_any secret, positive length)
 {
-        memory_fill(secret, 0, length);
-        __asm__ __volatile__("" : : "r"(secret) : "memory");
+        memory_wipe(secret, length);
 }
 
 static fn crypto_aes128_expand(p8 address_to key, p8 address_to round)

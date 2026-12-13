@@ -240,6 +240,16 @@
                 array_where(at, array_any_count, test) < array_any_count; \
         })
 
+/* Zero a buffer and prevent the compiler from eliding the wipe. */
+static inline fn memory_wipe(address_any p, positive n)
+{
+        if (p && n)
+        {
+                memory_fill(p, 0, n);
+                __asm__ __volatile__("" : : "r"(p) : "memory");
+        }
+}
+
 /*      A statement that runs when the scope it is written in is left: by a
         return, a break or a continue, or by falling off the end. They run in
         the reverse of the order they were written, so what a later one needs
