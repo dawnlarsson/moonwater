@@ -1111,12 +1111,6 @@ static void canvas_ext_row_clear(int row)
                 memory_zero(&canvas_ext_rows[row], sizeof(canvas_ext_rows[row]));
 }
 
-static int canvas_ext_row_has(int row, unsigned int flag)
-{
-        const struct canvas_ext_row_state *s = canvas_ext_row_peek(row);
-
-        return s && (s->flags & flag) != 0;
-}
 
 // Protocol-neutral external-surface dispatchers backed by canvas_ext_row_state and canvas_ext_host.
 static inline unsigned int canvas_ext_flags_of(int row, unsigned int mask)
@@ -2100,11 +2094,6 @@ static unsigned int compositor_windows_for(int band)
 
         compositor.listing = count;
         return count;
-}
-
-static unsigned int compositor_windows(void)
-{
-        return compositor_windows_for(compositor.band_at);
 }
 
 // Each tab's title, app_id, icon and its sequence, in the order the tabs are listed: the rows' (compositor_rows_make), one a row.
