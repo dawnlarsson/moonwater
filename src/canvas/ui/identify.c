@@ -172,9 +172,7 @@ static int identify_open(void)
 // A press (any button) or a key going down puts the window away; the keys are its only while it has them.
 static b32 identify_event(const struct window_event address_to event)
 {
-        if ((event->type == WINDOW_EVENT_BUTTON || event->type == WINDOW_EVENT_KEY) && (event->flags & WINDOW_KEY_DOWN))
-                return false;
-        return true;
+        return !((event->type == WINDOW_EVENT_BUTTON || event->type == WINDOW_EVENT_KEY) && (event->flags & WINDOW_KEY_DOWN));
 }
 
 // The time left shortens the wait to it, so the window is gone when it is due.

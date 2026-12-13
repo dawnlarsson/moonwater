@@ -5253,12 +5253,6 @@ _Static_assert(sizeof(struct ui_ramp) == sizeof(struct ui_text_ramp) &&
                offset_of(struct ui_ramp, made)   == offset_of(struct ui_text_ramp, made),
                "ui_ramp ABI parity with ui_text_blit.asm.c");
 
-// One premultiplied pixel over another, the blend every piece of the kit lays on the picture.
-static inline INLINE CONST unsigned int ui_over(unsigned int pixel, unsigned int under)
-{
-        return ui_text_over(pixel, under);
-}
-
 // A rectangle (pixels, already cut to what may be drawn) recorded for the GPU:
 // ui_scene_record: implemented in ui.asm.c
 
@@ -5275,7 +5269,7 @@ static fn ui_dot(struct ui address_to ui, int x, int y, unsigned int tone)
                 return;
         }
         at = ui->pixels + (unsigned long)y * ui->pitch + (unsigned long)x;
-        address_to at = ui_over(tone, address_to at);
+        address_to at = ui_text_over(tone, address_to at);
 }
 
 static unsigned int ui_role_surface(void);
@@ -6812,14 +6806,14 @@ static inline fn ui_kit_put(unsigned int address_to row, b32 x, unsigned int cov
         under = row[x];
         if ((under >> 24) == 255)
         {
-                unsigned int full = argb >> 24 == 255 ? (argb | 0xff000000u) : ui_over(ui_premultiplied(argb, UI_FULL), under);
+                unsigned int full = argb >> 24 == 255 ? (argb | 0xff000000u) : ui_text_over(ui_premultiplied(argb, UI_FULL), under);
                 row[x] = canvas_mix_linear12(under, full, c);
                 return;
         }
         if (c >= UI_FULL && argb >> 24 == 255)
                 row[x] = argb | 0xff000000u;
         else
-                row[x] = ui_over(ui_premultiplied(argb, c), under);
+                row[x] = ui_text_over(ui_premultiplied(argb, c), under);
 }
 
 // A run of pixels laid over with one premultiplied tone, which is what ui_over gives each of them:
@@ -16257,10 +16251,8 @@ static b32 ui_menubutton_event(struct ui address_to ui, struct ui_menubutton add
                         return acted;
                 }
         }
-        if (event->type == WINDOW_EVENT_KEY && (event->flags & WINDOW_KEY_DOWN) && m->focus &&
-            (event->a == UI_KEY_ENTER || event->a == UI_KEY_SPACE || event->a == UI_KEY_DOWN))
-                return 1;
-        return 0;
+        return event->type == WINDOW_EVENT_KEY && (event->flags & WINDOW_KEY_DOWN) && m->focus &&
+               (event->a == UI_KEY_ENTER || event->a == UI_KEY_SPACE || event->a == UI_KEY_DOWN);
 }
 
 /* ---- apps: the registry ---- */
@@ -17605,10 +17597,8 @@ static b32 ui_jpeg_markers(struct ui_jpeg address_to j, unsigned int most, b32 m
                         j->progressive = marker == 0xc2;
                         if (measure)
                         {
-                                if (length < 6 || at[0] != 8 || !(j->height = ui_jpeg_be16(at + 1)) || !(j->width = ui_jpeg_be16(at + 3)) ||
-                                    j->width > most || j->height > most || (at[5] != 1 && at[5] != 3))
-                                        return false;
-                                return true;
+                                return !(length < 6 || at[0] != 8 || !(j->height = ui_jpeg_be16(at + 1)) || !(j->width = ui_jpeg_be16(at + 3)) ||
+                                         j->width > most || j->height > most || (at[5] != 1 && at[5] != 3));
                         }
                         if (!ui_jpeg_frame(j, at, length, most))
                                 return false;

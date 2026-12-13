@@ -2811,8 +2811,6 @@ static const char address_to settings_role_word(unsigned int role)
         return language_text(ids[role < 5 ? role : 5]);
 }
 
-static fn settings_size_text(unsigned long long bytes, char address_to into, positive room) { ui_size_decimal(bytes, into, room); }
-
 static b32 settings_name_says(const char address_to name, const char address_to word)
 {
         positive len = string_length((string_address)word), nlen = string_length((string_address)name);
@@ -2848,7 +2846,7 @@ static fn settings_drive_strip(const struct settings_item address_to item, struc
                 return;
         row->tall = true, row->strip_bytes = item->segment_bytes, row->strip_roles = item->segment_role, row->strip_count = item->segment_count;
         free = settings_drive_free(item), used = item->total > free ? item->total - free : 0;
-        settings_size_text(item->total, total_text, sizeof(total_text)), settings_size_text(used, used_text, sizeof(used_text));
+        ui_size_decimal(item->total, total_text, sizeof(total_text)), ui_size_decimal(used, used_text, sizeof(used_text));
         if (item->segment_count == 1 && item->segment_role[0] == UI_STRIP_UNPARTITIONED)
                 string_copy_bounded((string_address)settings_drive_share, (string_address)WORDS(settings_role_unpartitioned), sizeof(settings_drive_share)),
                 string_copy_bounded((string_address)settings_drive_amount, (string_address)total_text, sizeof(settings_drive_amount));
@@ -2926,7 +2924,7 @@ static fn settings_part_describe(const struct settings_sub address_to sub, struc
                 if (bytes <= SETTINGS_ALIGNMENT)
                         return;
         }
-        settings_size_text(bytes, settings_part_size, sizeof(settings_part_size));
+        ui_size_decimal(bytes, settings_part_size, sizeof(settings_part_size));
         tenths = settings_share_of(bytes, item->total, 1000);
         language_format(settings_part_share, sizeof(settings_part_share), WORDS(settings_share), tenths / 10, tenths % 10);
         row->amount = settings_part_size, row->share = settings_part_share;
@@ -3030,7 +3028,7 @@ static fn settings_item_drive(struct settings_item address_to item, const char a
         settings_item_label(item, name, name_len);
         sc_spaces(&c), sc_eat(&c, "MB"), sc_spaces(&c);
         item->total = mb * 1000000ull;
-        settings_size_text(item->total, item->size, sizeof(item->size));
+        ui_size_decimal(item->total, item->size, sizeof(item->size));
         settings_slice(item->state, sizeof(item->state), c.s, c.n);
 }
 
@@ -3086,7 +3084,7 @@ static fn settings_feed_hardware(void)
                                 open = port && port->kind == SETTINGS_PORT && !(port->flags & SETTINGS_ITEM_DISK);
                                 sc_word(&c, null), sc_spaces(&c), mb = sc_u64(&c, 1000000000000ull), spanned = 0;
                                 if (open)
-                                        port->flags |= SETTINGS_ITEM_DISK, port->total = mb * 1000000ull, settings_size_text(port->total, port->size, sizeof(port->size)),
+                                        port->flags |= SETTINGS_ITEM_DISK, port->total = mb * 1000000ull, ui_size_decimal(port->total, port->size, sizeof(port->size)),
                                         open = settings_drive_bind(port, &drives);
                         }
                         else

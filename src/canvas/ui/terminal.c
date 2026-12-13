@@ -1018,7 +1018,7 @@ static void terminal_row(struct terminal_painter address_to painter, unsigned in
 
                 // A selection, and a block caret while it shows, are solid on glass: mixed over the ground told.
                 if (cell->flags & WINDOW_CELL_SELECTED)
-                        paper = terminal_solid(ui_over(ui_premultiplied(ui_role(UI_SELECTION), UI_FULL), paper) & 0xffffffu);
+                        paper = terminal_solid(ui_text_over(ui_premultiplied(ui_role(UI_SELECTION), UI_FULL), paper) & 0xffffffu);
                 if (here && terminal_caret_block)
                 {
                         unsigned int on_ink = ink, on_paper = paper;

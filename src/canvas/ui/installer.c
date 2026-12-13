@@ -1108,16 +1108,11 @@ static b32 installer_event_take(const struct window_event address_to event)
         return true;
 }
 
-static b32 installer_hand_of(const struct window_event address_to event)
-{
-        return ui_event_hand(event);
-}
-
 static b32 installer_event(const struct window_event address_to event)
 {
         b32 taken;
 
-        installer.hand = installer_hand_of(event);
+        installer.hand = ui_event_hand(event);
         taken = installer_event_take(event);
         installer.hand = false;
         return taken;
