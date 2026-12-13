@@ -305,7 +305,7 @@ static fn link_bench_close_side(struct link_session address_to s,
         into->open_ns = last.open_ns - b->start.open_ns;
         into->opened = last.opened - b->start.opened;
         into->bytes = b->sending ? b->posted : b->taken;
-        into->elapsed = link_age(now, b->started);
+        into->elapsed = difference_or_zero(now, b->started);
         into->sampled = b->start.sampled;
         into->slots_time = b->start.slots_time;
         into->slots_most = b->start.slots_most;
@@ -341,7 +341,7 @@ static fn link_bench_sample(struct link_session address_to s,
                             struct link_bench address_to b, p8 first_key, p64 now)
 {
         struct waterlink_link address_to link = s->link;
-        p64 span = b->sampled_at ? link_age(now, b->sampled_at) : 0;
+        p64 span = b->sampled_at ? difference_or_zero(now, b->sampled_at) : 0;
 
         if (!b->sending || b->stage != LINK_BENCH_RUNNING)
         {
@@ -503,7 +503,7 @@ static p8 link_bench_hear(struct link_session address_to s, p8 key,
                 p64 now = link_now();
 
                 if (b->rtts < LINK_BENCH_RTTS)
-                        b->rtt[b->rtts++] = (p32)link_age(now, b->ping_sent);
+                        b->rtt[b->rtts++] = (p32)difference_or_zero(now, b->ping_sent);
                 b->ping_sent = 0;
                 //      Idle, the next at once; under load, one every so often.
                 b->ping_next = b->stage == LINK_BENCH_RUNNING ? now + LINK_BENCH_PING_EVERY : now;
@@ -1940,7 +1940,7 @@ static fn sync_far_open(struct link_session address_to s, p64 now)
                             string_equals((string_address)t->app->sync->path, (string_address)y->path))
                                 holder = t;
                 }
-                if (holder && crypto_same(holder->peer, s->peer, 32) && link_age(now, holder->heard) > 1000000)
+                if (holder && crypto_same(holder->peer, s->peer, 32) && difference_or_zero(now, holder->heard) > 1000000)
                 {
                         sync_far_end(holder->app->sync);
                         holder->finished = true;
@@ -3145,7 +3145,7 @@ static fn sync_say_line(struct link_sync address_to y, p64 now)
 
         (void)link_app_size(sent, y->sent);
         (void)link_app_size(total, y->total);
-        (void)link_app_fixed(seconds, link_age(now, y->began) / 10000, 2);
+        (void)link_app_fixed(seconds, difference_or_zero(now, y->began) / 10000, 2);
         host_say(log, "sync: %p file%s changed, %s sent of %s, %p removed, %s s\n", (positive)y->changed,
                  y->changed == 1 ? "" : "s", (string_address)sent, (string_address)total,
                  (positive)y->removed, (string_address)seconds);
@@ -4231,7 +4231,7 @@ static p8 sync_watch_changed(struct link_session address_to s)
         }
         return false;
 #else
-        if (y->changed_at && link_age(now, y->changed_at) >= SYNC_COALESCE)
+        if (y->changed_at && difference_or_zero(now, y->changed_at) >= SYNC_COALESCE)
         {
                 y->changed_at = 0;
                 return true;

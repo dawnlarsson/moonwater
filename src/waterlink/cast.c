@@ -893,7 +893,7 @@ static fn link_cast_hear(struct link_session address_to s, p8 key, p8 address_to
                         if (asked > here || here - asked > 4 * LINK_CAST_PING * 1000)
                                 return;
                         rtt = here - asked;
-                        if (c->offset_at && rtt > c->offset_rtt && link_age(now, c->offset_at) < 30000000ull)
+                        if (c->offset_at && rtt > c->offset_rtt && difference_or_zero(now, c->offset_at) < 30000000ull)
                                 return;
                         c->offset = (b64)told - (b64)(asked + rtt / 2);
                         c->offset_rtt = rtt, c->offset_at = now;
@@ -1224,7 +1224,7 @@ static fn link_cast_turn(p64 now)
 
         if (!cleaned)
                 link_cast_shares_clean(), cleaned = true;
-        if (link_cast_server.fd < 0 && link_age(now, link_cast_server.tried) >= LINK_CAST_RETRY)
+        if (link_cast_server.fd < 0 && difference_or_zero(now, link_cast_server.tried) >= LINK_CAST_RETRY)
         {
                 struct { p16 family; p8 path[108]; } where;
                 bipolar fd = system_call_3(syscall(socket), 1, 5 | 0x80000 | 0x800, 0); // AF_UNIX, SOCK_SEQPACKET, CLOEXEC, NONBLOCK
@@ -1243,13 +1243,13 @@ static fn link_cast_turn(p64 now)
         }
         if (link_cast_server.fd >= 0 && !link_cast_server.quiet)
                 link_cast_read();
-        if (link_cast_server.fd >= 0 && (!link_cast_server.looked || link_age(now, link_cast_server.looked) >= LINK_CAST_LOOK))
+        if (link_cast_server.fd >= 0 && (!link_cast_server.looked || difference_or_zero(now, link_cast_server.looked) >= LINK_CAST_LOOK))
         {
                 link_cast_server.looked = now ? now : 1;
                 link_cast_rows();
         }
         // The routes: at once when the server said the graph moved, else a look at the file's facts now and then.
-        if (link_cast_routes.look || !link_cast_routes.looked || link_age(now, link_cast_routes.looked) >= LINK_CAST_LOOK)
+        if (link_cast_routes.look || !link_cast_routes.looked || difference_or_zero(now, link_cast_routes.looked) >= LINK_CAST_LOOK)
         {
                 link_cast_routes.looked = now ? now : 1;
                 link_cast_routes_look(false);
@@ -1272,7 +1272,7 @@ static fn link_cast_session_turn(struct link_session address_to s, p64 now)
 
         if (!link_cast_session_ok(s) || (!s->cast && !s->dialed) || !(c = link_cast_state(s)))
                 return;
-        if (!c->looked || link_age(now, c->looked) >= LINK_CAST_LOOK)
+        if (!c->looked || difference_or_zero(now, c->looked) >= LINK_CAST_LOOK)
         {
                 p32 grants;
                 p8 said[4 + WATERLINK_NAME_MAX];
@@ -1320,7 +1320,7 @@ static fn link_cast_session_turn(struct link_session address_to s, p64 now)
                 link_cast_stream address_to ask = c->ask + kind, address_to give = c->give + kind;
 
                 live |= ask->state != LINK_CAST_IDLE || give->state != LINK_CAST_IDLE;
-                if (ask->wanted && ask->state == LINK_CAST_IDLE && link_age(now, ask->asked_at) >= LINK_CAST_ASK_AGAIN &&
+                if (ask->wanted && ask->state == LINK_CAST_IDLE && difference_or_zero(now, ask->asked_at) >= LINK_CAST_ASK_AGAIN &&
                     !(c->heard && !(c->grants & link_cast_bits[kind])))
                 {
                         ask->state = LINK_CAST_ASKED, ask->asked_at = now;
@@ -1331,7 +1331,7 @@ static fn link_cast_session_turn(struct link_session address_to s, p64 now)
                 if (link_cast_sends(true, kind) && give->state == LINK_CAST_LIVE && !give->paused && give->out && give->wake >= 0)
                         link_cast_send(s, give, link_cast_keys[kind]);
         }
-        if (live && link_age(now, c->pinged) >= LINK_CAST_PING)
+        if (live && difference_or_zero(now, c->pinged) >= LINK_CAST_PING)
         {
                 p8 asked[8];
 

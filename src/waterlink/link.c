@@ -242,11 +242,6 @@ struct waterlink_link {
         snapshot.  The receive loop can install keys while draining one batch;
         a later datagram in that batch must not turn the small ordering gap
         into nearly 2^64 microseconds through unsigned subtraction. */
-static p64 link_age(p64 now, p64 then)
-{
-        return difference_or_zero(now, then);
-}
-
 fn waterlink_link_reset(struct waterlink_link address_to link)
 {
         memory_zero(link, sizeof(address_to link));
@@ -739,7 +734,7 @@ static KEEP fn waterlink_losses(struct waterlink_link address_to link, p64 now)
                 if (slot->sent >= link->queued_from)
                         break;
                 if (slot->serial + WATERLINK_REORDER <= link->largest ||
-                    link_age(now, slot->sent) >= threshold)
+                    difference_or_zero(now, slot->sent) >= threshold)
                 {
                         if (slot->serial > link->recovery)
                                 waterlink_congested(link);
@@ -750,7 +745,7 @@ static KEEP fn waterlink_losses(struct waterlink_link address_to link, p64 now)
 
         at = link->flight_head;
         if (at == WATERLINK_NONE ||
-            link_age(now, link->slot[at].sent) < waterlink_timeout(link))
+            difference_or_zero(now, link->slot[at].sent) < waterlink_timeout(link))
                 return;
         //      Still in the transport's queue: its timer waits for the queue.
         if (link->slot[at].sent >= link->queued_from)
@@ -815,7 +810,7 @@ static p8 waterlink_ack_due(struct waterlink_link address_to link, p64 now)
 {
         return link->acking &&
                (link->owed_now || link->owed_count >= WATERLINK_ACK_EVERY ||
-                link_age(now, link->owed) >= WATERLINK_ACK_DELAY);
+                difference_or_zero(now, link->owed) >= WATERLINK_ACK_DELAY);
 }
 
 /*
@@ -943,7 +938,7 @@ static p64 waterlink_held_probes(struct waterlink_link address_to link,
                        << (slot->probed < 15 ? slot->probed : 15);
                 if (wait > WATERLINK_HELD_MOST)
                         wait = WATERLINK_HELD_MOST;
-                if (link_age(now, slot->sent) >= wait)
+                if (difference_or_zero(now, slot->sent) >= wait)
                 {
                         slot->probed += slot->probed < 255;
                         waterlink_band_requeue(link, at);

@@ -2907,7 +2907,7 @@ static fn link_session_flush(struct link_session address_to s, p64 now)
                                       address_of alone);
                 if (!used)
                         break;
-                if (waterlink_session_spent(link_age(now, s->now.made),
+                if (waterlink_session_spent(difference_or_zero(now, s->now.made),
                                             s->now.counter))
                 {
                         s->finished = true;
@@ -2975,7 +2975,7 @@ static fn link_session_say(struct link_session address_to s, p32 kind)
         positive length;
 
         if (!s->now.live ||
-            waterlink_session_spent(link_age(now, s->now.made), s->now.counter))
+            waterlink_session_spent(difference_or_zero(now, s->now.made), s->now.counter))
         {
                 s->finished = true;
                 return;
@@ -5340,7 +5340,7 @@ static fn link_session_streams(struct link_session address_to s, p64 now)
         //      said "not now" since the end is let go: what the link has not
         //      yet taken from a pipe is the command's output still, however
         //      long a slow path or a stopped reader keeps it waiting.
-        if (s->exited && link_age(now, s->exited_at) > 300000)
+        if (s->exited && difference_or_zero(now, s->exited_at) > 300000)
                 for (positive at = 0; at < 2; at++)
                         s->reads[at].done |= s->reads[at].quiet;
 
@@ -5791,7 +5791,7 @@ static fn link_note_seen(struct link_session address_to s, p64 wall);
         datagram, which it was, a system call each. */
 static p64 link_wall(p64 now)
 {
-        if (!link_self.wall_read || link_age(now, link_self.wall_read) >= 1000000)
+        if (!link_self.wall_read || difference_or_zero(now, link_self.wall_read) >= 1000000)
         {
                 link_self.wall = system_clock_ns(0) / 1000000000ull;
                 link_self.wall_read = now;
@@ -5851,9 +5851,9 @@ static p8 link_carried(p8 address_to datagram, positive length,
                 Our sending counter can remain small while a one-way peer
                 exhausts the AEAD message limit, so it cannot enforce the
                 receiving half's nonce budget. */
-        if (waterlink_session_spent(link_age(now, keys->made), head.counter) ||
+        if (waterlink_session_spent(difference_or_zero(now, keys->made), head.counter) ||
             (keys == address_of s->before &&
-             link_age(now, s->now.made) > LINK_GRACE) ||
+             difference_or_zero(now, s->now.made) > LINK_GRACE) ||
             !waterlink_replay_new(address_of keys->replay, head.counter))
                 return false;
 
@@ -6044,7 +6044,7 @@ static fn link_state_write(p64 now)
         link_peers peers;
 
         if (!link_self.state_dirty ||
-            link_age(now, link_self.state_written) < 200000)
+            difference_or_zero(now, link_self.state_written) < 200000)
                 return;
         link_self.state_dirty = false;
         link_self.state_written = now;
@@ -6072,7 +6072,7 @@ static fn link_state_write(p64 now)
                 open->kind = s->kind;
                 memory_copy(open->address, s->address, 16);
                 open->port = s->port;
-                open->seconds = link_age(now, s->opened) / 1000000;
+                open->seconds = difference_or_zero(now, s->opened) / 1000000;
                 open->rtt = s->link->smoothed;
                 open->tx_packets = s->tx_packets;
                 open->rx_packets = s->rx_packets;
@@ -6392,7 +6392,7 @@ static fn link_sessions_granted(p64 now)
         positive first = 0;
         p32 policy;
 
-        if (link_age(now, link_self.granted) < 1000000)
+        if (difference_or_zero(now, link_self.granted) < 1000000)
                 return;
         /* An idle listener has no grants to revoke. Keep the old refresh
            time so its first active session need not wait for an idle tick. */
@@ -6513,14 +6513,14 @@ static p64 link_sessions_turn(p64 now)
                    authority over their descriptors. In particular, a held
                    upload end must not publish its file after revocation. */
                 if (s->now.live &&
-                    waterlink_session_spent(link_age(now, s->now.made),
+                    waterlink_session_spent(difference_or_zero(now, s->now.made),
                                             s->now.counter))
                         s->finished = true;
                 if (link_self.server)
                 {
                         if (s->exit_sent && waterlink_idle(s->link))
                                 s->finished = true;
-                        if (link_age(now, s->heard) > LINK_DEAD)
+                        if (difference_or_zero(now, s->heard) > LINK_DEAD)
                                 s->finished = true;
                         if (s->finished)
                         {
@@ -6542,7 +6542,7 @@ static p64 link_sessions_turn(p64 now)
                 if (s->now.live)
                 {
                         link_session_flush(s, now);
-                        if (link_age(now, s->spoke) > link_keepalive)
+                        if (difference_or_zero(now, s->spoke) > link_keepalive)
                                 link_session_say(s, WATERLINK_KIND_CARRY);
                         if (s->app)
                                 link_app_flushed(s, now);
@@ -6821,7 +6821,7 @@ static positive link_relay_seal(struct link_session address_to s, p8 op, p8 slot
         positive boxed = (used + 15) & ~(positive)15;
 
         if (inner_length > WATERLINK_DATAGRAM || !s->now.live ||
-            waterlink_session_spent(link_age(link_now(), s->now.made), s->now.counter))
+            waterlink_session_spent(difference_or_zero(link_now(), s->now.made), s->now.counter))
                 return 0;
         head = (struct waterlink_datagram){LINK_KIND_RELAY, s->now.theirs, s->now.counter++};
         memory_copy(out, address_of head, 16);
@@ -7140,7 +7140,7 @@ static fn link_relays_turn(p64 now)
                         continue;
                 if (!relay->asker->used || relay->asker->finished || !relay->asker->now.live ||
                     !crypto_same(relay->asker->peer, relay->asker_key, 32) ||
-                    link_age(now, relay->used_at) > LINK_RELAY_IDLE)
+                    difference_or_zero(now, relay->used_at) > LINK_RELAY_IDLE)
                 {
                         link_relay_let_go(relay);
                         continue;
@@ -7200,7 +7200,7 @@ static p8 link_relay_heard(p8 address_to datagram, positive length, p8 address_t
         //      datagram ends: a refusal below leaves it in link_inbound as much as a
         //      heard one does.
         scope_exit(crypto_forget(box, length - 32));
-        if (waterlink_session_spent(link_age(now, keys->made), head.counter) ||
+        if (waterlink_session_spent(difference_or_zero(now, keys->made), head.counter) ||
             !waterlink_replay_new(address_of keys->replay, head.counter))
                 return false;
         inner_length = network_load_16(box + 2);
@@ -7592,7 +7592,7 @@ static p8 link_client_initiate(struct link_session address_to s, p64 now)
         //      place is dialled over TCP, and this initiation goes there.
         if (!link_client.unanswered_since)
                 link_client.unanswered_since = now ? now : 1;
-        if (link_tcp_wanted(link_age(now, link_client.unanswered_since), now))
+        if (link_tcp_wanted(difference_or_zero(now, link_client.unanswered_since), now))
         {
                 (void)link_tcp_dial(target, port, now);
                 //      Every place of the route over TCP as well, each at its
@@ -7625,7 +7625,7 @@ static p8 link_client_initiate(struct link_session address_to s, p64 now)
         //      Under a cookie the machine handed out, while it is good.
         link_client.cookied =
                 link_client.cookie_at &&
-                link_age(now, link_client.cookie_at) <
+                difference_or_zero(now, link_client.cookie_at) <
                         (p64)(WATERLINK_COOKIE_SECONDS - 5) * 1000000;
         if (sent)
         {
@@ -8084,7 +8084,7 @@ static fn link_keep_dial_new(p64 now)
 */
 static p64 link_keep_turn(p64 now)
 {
-        if (!link_keep_looked || link_age(now, link_keep_looked) >= LINK_KEEP_LOOK)
+        if (!link_keep_looked || difference_or_zero(now, link_keep_looked) >= LINK_KEEP_LOOK)
         {
                 link_keep_looked = now ? now : 1;
                 link_keep_look();
@@ -8102,7 +8102,7 @@ static p64 link_keep_turn(p64 now)
                 }
                 else if (!link_client.ours)
                         link_keep_made(now);
-                else if (link_age(now, link_client.initiated) < LINK_ATTEMPT)
+                else if (difference_or_zero(now, link_client.initiated) < LINK_ATTEMPT)
                         return link_client.initiated + LINK_ATTEMPT;
                 else
                 {
@@ -8125,7 +8125,7 @@ static p64 link_keep_turn(p64 now)
                 struct link_session address_to s = link_self.session + at;
 
                 if (s->used && s->dialed && s->now.live &&
-                    link_age(now, s->now.made) >= link_rekey_after())
+                    difference_or_zero(now, s->now.made) >= link_rekey_after())
                 {
                         if (!link_keep_begin(s, now, true))
                                 link_keep_fail(now);
@@ -8227,7 +8227,7 @@ static p8 link_client_relay_turn(struct link_session address_to s, struct link_s
                                 state->phase = 0;
                                 continue;
                         }
-                        if (link_client.ours && link_age(now, link_client.initiated) < LINK_ATTEMPT)
+                        if (link_client.ours && difference_or_zero(now, link_client.initiated) < LINK_ATTEMPT)
                                 return true;
                         if (link_client.attempts < LINK_PLACE_ATTEMPTS)
                         {
@@ -8251,7 +8251,7 @@ static p8 link_client_relay_turn(struct link_session address_to s, struct link_s
                                 state->phase = 0;
                                 continue;
                         }
-                        if (link_client.ours && link_age(now, link_client.initiated) < LINK_ATTEMPT)
+                        if (link_client.ours && difference_or_zero(now, link_client.initiated) < LINK_ATTEMPT)
                                 return true;
                         if (link_client.attempts < LINK_PLACE_ATTEMPTS)
                         {
@@ -8542,7 +8542,7 @@ static b32 link_client_run(string_address name, p8 kind,
                 if (!s->now.live)
                 {
                         if (route_on == LINK_ROUTE_RELAY || !link_client.ours ||
-                            link_age(now, link_client.initiated) >= LINK_ATTEMPT)
+                            difference_or_zero(now, link_client.initiated) >= LINK_ATTEMPT)
                         {
                                 p8 place[64];
                                 positive budget = route_on == LINK_ROUTE_DIRECT
@@ -8742,9 +8742,9 @@ static b32 link_client_run(string_address name, p8 kind,
                                 link_terminal_raw = edit_terminal_raw();
                         asked = true;
                 }
-                else if (link_age(now, s->now.made) >= rekey_after &&
+                else if (difference_or_zero(now, s->now.made) >= rekey_after &&
                          (!link_client.ours ||
-                          link_age(now, link_client.initiated) > LINK_ATTEMPT) &&
+                          difference_or_zero(now, link_client.initiated) > LINK_ATTEMPT) &&
                          !link_client_initiate(s, now))
                         break;
 
@@ -8752,12 +8752,12 @@ static b32 link_client_run(string_address name, p8 kind,
                 //      again, from both known addresses, a wait longer each
                 //      time, until LINK_RETRIES or LINK_DEAD ends it. A heard
                 //      datagram starts the count again.
-                if (s->now.live && asked && link_age(now, s->heard) <= LINK_QUIET)
+                if (s->now.live && asked && difference_or_zero(now, s->heard) <= LINK_QUIET)
                         link_client.retries = 0;
                 else if (s->now.live && asked && link_client.retries < LINK_RETRIES &&
-                         link_age(now, s->heard) > LINK_QUIET &&
+                         difference_or_zero(now, s->heard) > LINK_QUIET &&
                          (!link_client.ours ||
-                          link_age(now, link_client.initiated) >= link_client.gap))
+                          difference_or_zero(now, link_client.initiated) >= link_client.gap))
                 {
                         link_client.gap = LINK_ATTEMPT << link_client.retries;
                         link_client.retries++;
@@ -8881,7 +8881,7 @@ static b32 link_client_run(string_address name, p8 kind,
                         break;
                 }
                 if (s->now.live &&
-                    (link_age(now, s->heard) > LINK_DEAD || s->finished))
+                    (difference_or_zero(now, s->heard) > LINK_DEAD || s->finished))
                 {
                         edit_terminal_restore();
                         link_terminal_raw = false;
@@ -9191,7 +9191,7 @@ static int link_fs_step(struct link_fs_client address_to c,
                                 link_client_fresh_place();
                         }
                         if (!link_client.ours ||
-                            link_age(now, link_client.initiated) >= LINK_ATTEMPT)
+                            difference_or_zero(now, link_client.initiated) >= LINK_ATTEMPT)
                         {
                                 positive budget = c->tried ? LINK_PLACE_ATTEMPTS
                                                            : LINK_ATTEMPTS;
@@ -9235,13 +9235,13 @@ static int link_fs_step(struct link_fs_client address_to c,
         else if (s->answered && c->state == LINK_FS_CONNECTING)
                 c->state = LINK_FS_READY;
         else if (c->state == LINK_FS_READY &&
-                 link_age(now, s->now.made) >= link_rekey_after() &&
+                 difference_or_zero(now, s->now.made) >= link_rekey_after() &&
                  (!link_client.ours ||
                   (link_client.session == s &&
-                   link_age(now, link_client.initiated) > LINK_ATTEMPT)))
+                   difference_or_zero(now, link_client.initiated) > LINK_ATTEMPT)))
                 (void)link_client_initiate(s, now);
 
-        if (s->now.live && (link_age(now, s->heard) > LINK_DEAD || s->finished))
+        if (s->now.live && (difference_or_zero(now, s->heard) > LINK_DEAD || s->finished))
         {
                 c->state = LINK_FS_FAILED;
                 return -1;

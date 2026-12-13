@@ -722,7 +722,7 @@ static fn link_pad_clock_heard(struct link_pad address_to pad, const p8 address_
         if (asked > now || now - asked > 4 * LINK_PAD_PING)
                 return;
         rtt = now - asked;
-        if (pad->offset_at && rtt > pad->offset_rtt && link_age(now, pad->offset_at) < 30000000ull)
+        if (pad->offset_at && rtt > pad->offset_rtt && difference_or_zero(now, pad->offset_at) < 30000000ull)
                 return;
         pad->offset = (b64)told - (b64)(asked + rtt / 2);
         pad->offset_rtt = rtt;
@@ -866,7 +866,7 @@ static fn link_pad_forces_read(struct link_session address_to s)
 // The sender's note, written where it stands (its lock is on this file), at most once a second.
 static fn link_pad_note_out(struct link_pad address_to pad, p64 now, p8 now_too)
 {
-        if (pad->handle < 0 || (!now_too && link_age(now, pad->noted) < 1000000))
+        if (pad->handle < 0 || (!now_too && difference_or_zero(now, pad->noted) < 1000000))
                 return;
         pad->noted = now;
         (void)system_call_4(syscall(pwrite64), (positive)pad->handle, (positive)address_of pad->note,
@@ -957,17 +957,17 @@ static fn link_pad_turn(struct link_session address_to s, p64 now)
         if (pad->sender)
         {
                 link_pad_read(s, now);
-                if (!pad->changed && link_age(now, pad->posted) >= LINK_PAD_KEEPALIVE)
+                if (!pad->changed && difference_or_zero(now, pad->posted) >= LINK_PAD_KEEPALIVE)
                         link_pad_post(s, now, false);
-                if (link_age(now, pad->heard) > LINK_PAD_DEAF)
+                if (difference_or_zero(now, pad->heard) > LINK_PAD_DEAF)
                         pad->deaf = true;
                 link_pad_note_out(pad, now, false);
                 return;
         }
         link_pad_forces_read(s);
-        if (!pad->released && link_age(now, pad->heard) > LINK_PAD_SILENCE)
+        if (!pad->released && difference_or_zero(now, pad->heard) > LINK_PAD_SILENCE)
                 link_pad_release(pad);
-        if (link_age(now, pad->pinged) >= LINK_PAD_PING)
+        if (difference_or_zero(now, pad->pinged) >= LINK_PAD_PING)
         {
                 p8 asked[8];
 
@@ -1394,13 +1394,13 @@ static fn link_pad_say(link_pad_note address_to note, p64 now)
                               (string_address)note->name, (string_address)vendor, (string_address)product,
                               (string_address)note->node, (string_address)note->machine,
                               states[note->state < array_count(sent) ? note->state : 0],
-                              (positive)(link_age(now, note->since) / 1000000), (positive)note->reports);
+                              (positive)(difference_or_zero(now, note->since) / 1000000), (positive)note->reports);
         else
                 string_format(log, "  made  %s (%s:%s) from %s as %s, %s for %p s: %p reports",
                               (string_address)note->name, (string_address)vendor, (string_address)product,
                               (string_address)note->machine, (string_address)note->node,
                               states[note->state < array_count(made) ? note->state : 0],
-                              (positive)(link_age(now, note->since) / 1000000), (positive)note->reports);
+                              (positive)(difference_or_zero(now, note->since) / 1000000), (positive)note->reports);
         link_pad_delays(note, note->sender ? (string_address) "kernel stamp to sent"
                                            : (string_address) "sender's kernel stamp to uinput write");
         if (!note->sender && note->rtt)

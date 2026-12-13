@@ -1223,7 +1223,7 @@ static fn link_name_look(p64 now)
         p8 fresh[WATERLINK_NAME_MAX];
 
         if (link_nearby.name_looked &&
-            link_age(now, link_nearby.name_looked) < 1000000)
+            difference_or_zero(now, link_nearby.name_looked) < 1000000)
                 return;
         link_nearby.name_looked = now ? now : 1;
         link_machine_name(fresh);
@@ -1615,7 +1615,7 @@ static p64 link_hint_turn(p64 now)
         //      The command hands the place once its code is in the file, so a
         //      code typed here that waits with none is looked at again once a
         //      second: the place may come a moment after the code.
-        if (!link_nearby.hint_on && link_age(now, link_nearby.hint_looked) >= 1000000)
+        if (!link_nearby.hint_on && difference_or_zero(now, link_nearby.hint_looked) >= 1000000)
         {
                 link_nearby.hint_looked = now ? now : 1;
                 for (positive at = 0; at < link_nearby.groups.count; at++)
@@ -1651,7 +1651,7 @@ static p64 link_hint_turn(p64 now)
                 p8 carrier = link_carrier(now);
                 p8 tcp = carrier == LINK_CARRIER_TCP ||
                          (carrier == LINK_CARRIER_AUTO &&
-                          link_age(now, link_nearby.hint_since) >= LINK_TCP_AUTO);
+                          difference_or_zero(now, link_nearby.hint_since) >= LINK_TCP_AUTO);
 
                 if (tcp)
                 {
@@ -1674,7 +1674,7 @@ static fn link_silent_save(p64 now)
         positive count = 0;
 
         if (!link_nearby.silent_dirty ||
-            (link_nearby.silent_written && link_age(now, link_nearby.silent_written) < 2000000))
+            (link_nearby.silent_written && difference_or_zero(now, link_nearby.silent_written) < 2000000))
                 return;
         link_nearby.silent_dirty = false;
         link_nearby.silent_written = now ? now : 1;
@@ -1702,7 +1702,7 @@ static fn link_nearby_reload(p64 now)
         bipolar read;
         p64 mark[6] = {0};
 
-        if (link_age(now, link_nearby.expiry_look) >= 2000000)
+        if (difference_or_zero(now, link_nearby.expiry_look) >= 2000000)
         {
                 link_nearby.expiry_look = now;
                 link_groups_expire();
@@ -1713,7 +1713,7 @@ static fn link_nearby_reload(p64 now)
         //      inode is one the save before freed and the same records make
         //      it the same size, which the times it was changed and written,
         //      to the nanosecond, tell apart.
-        if (link_nearby.looked && link_age(now, link_nearby.looked) < 500000)
+        if (link_nearby.looked && difference_or_zero(now, link_nearby.looked) < 500000)
                 return;
         link_nearby.looked = now;
         if (file_look_at(LINK_GROUPS_PATH, address_of facts))
@@ -1822,7 +1822,7 @@ static fn link_nearby_switches(p64 now)
         discovery_settings settings;
         positive was = link_nearby.lan.ask;
 
-        if (link_nearby.switches_looked && link_age(now, link_nearby.switches_looked) < 2000000)
+        if (link_nearby.switches_looked && difference_or_zero(now, link_nearby.switches_looked) < 2000000)
                 return;
         link_nearby.switches_looked = now;
         discovery_settings_read(address_of settings);
@@ -1916,7 +1916,7 @@ static positive link_greeted_recent(p8 address_to address, p32 group, p16 port,
                 struct link_greeted address_to greeted = link_nearby.greeted + at;
 
                 recent += greeted->at &&
-                          link_age(now, greeted->at) < LINK_GREET_AGAIN &&
+                          difference_or_zero(now, greeted->at) < LINK_GREET_AGAIN &&
                           (!exact || (greeted->group == group &&
                                       greeted->port == port)) &&
                           !memory_compare(greeted->address, address, 16);
@@ -1934,7 +1934,7 @@ static p8 link_greet_allowed(p8 address_to address, p64 now)
 {
         p64 oldest = link_nearby.greeted[link_nearby.greeted_next].at;
 
-        return (!oldest || link_age(now, oldest) >= LINK_GREET_AGAIN) &&
+        return (!oldest || difference_or_zero(now, oldest) >= LINK_GREET_AGAIN) &&
                link_greeted_recent(address, 0, 0, false, now) <
                    LINK_GREET_SOURCE;
 }
@@ -2080,8 +2080,8 @@ static p8 link_greeting_fresh(positive group, p8 address_to hello)
 
         return (link_nearby.groups.record[group].flags & LINK_GROUP_ONCE) ||
                wall < LINK_CLOCK_FLOOR ||
-               (link_age(wall, sent) <= LINK_GREET_FRESH &&
-                link_age(sent, wall) <= LINK_GREET_FRESH);
+               (difference_or_zero(wall, sent) <= LINK_GREET_FRESH &&
+                difference_or_zero(sent, wall) <= LINK_GREET_FRESH);
 }
 
 //      A greeting that opened: the member is kept, and greeted back if new.
@@ -2150,7 +2150,7 @@ static fn link_nearby_heard(p8 address_to packet, positive length,
                 //      at somebody else.
                 if (source_port && source_port != DISCOVERY_MDNS_PORT &&
                     found.question_length &&
-                    link_age(now, link_nearby.last_reply) >= LINK_ANSWER_AGAIN)
+                    difference_or_zero(now, link_nearby.last_reply) >= LINK_ANSWER_AGAIN)
                 {
                         //      A one-shot asker gets the answer back to
                         //      itself, its ID and question with it.
@@ -2188,7 +2188,7 @@ static fn link_nearby_heard(p8 address_to packet, positive length,
                         }
                 }
                 else if (source_port == DISCOVERY_MDNS_PORT &&
-                         link_age(now, link_nearby.last_answer) > 1000000)
+                         difference_or_zero(now, link_nearby.last_answer) > 1000000)
                 {
                         /* As with legacy-unicast replies above, a refused
                            send has emitted no amplification and owns no part
@@ -2358,7 +2358,7 @@ static p64 link_nearby_tick(p64 now)
         //      on a machine that boots straight into it. Every five seconds
         //      the memberships are asked for again, and an address that is
         //      new starts the quick announcements over.
-        if (link_age(now, link_nearby.interfaces_looked) >= 5000000)
+        if (difference_or_zero(now, link_nearby.interfaces_looked) >= 5000000)
         {
                 p32 before[DISCOVERY_LAN_INTERFACES];
                 positive had = link_nearby.lan.interfaces;

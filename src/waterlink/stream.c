@@ -325,7 +325,7 @@ static p8 link_carrier(p64 now)
 {
         p8 word[16];
 
-        if (link_tcp_self.carrier_read && link_age(now, link_tcp_self.carrier_read) < 1000000)
+        if (link_tcp_self.carrier_read && difference_or_zero(now, link_tcp_self.carrier_read) < 1000000)
                 return link_tcp_self.carrier;
         link_tcp_self.carrier_read = now ? now : 1;
         host_read_word(LINK_TRANSPORT_PATH, word, sizeof word);
@@ -817,9 +817,9 @@ static fn link_tcp_turn(p64 now)
                         continue;
                 if (!keep || c->broken ||
                     ((c->state != LINK_TCP_OPEN || !c->frames) &&
-                     link_age(now, c->opened) > LINK_TCP_FIRST) ||
-                    link_age(now, c->heard) > LINK_TCP_IDLE ||
-                    (c->out_used && link_age(now, c->moved) > LINK_TCP_IDLE))
+                     difference_or_zero(now, c->opened) > LINK_TCP_FIRST) ||
+                    difference_or_zero(now, c->heard) > LINK_TCP_IDLE ||
+                    (c->out_used && difference_or_zero(now, c->moved) > LINK_TCP_IDLE))
                 {
                         link_tcp_self.closed_idle += keep && !c->broken;
                         link_tcp_close(c);

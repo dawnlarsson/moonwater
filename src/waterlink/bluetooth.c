@@ -191,7 +191,7 @@ static p8 link_bluetooth_carrier(p64 now)
         p8 word[16];
 
         if (now && link_bluetooth_self.carrier_read &&
-            link_age(now, link_bluetooth_self.carrier_read) < 1000000)
+            difference_or_zero(now, link_bluetooth_self.carrier_read) < 1000000)
                 return link_bluetooth_self.carrier;
         link_bluetooth_self.carrier_read = now;
         host_read_word(LINK_TRANSPORT_PATH, word, sizeof word);
@@ -592,7 +592,7 @@ static fn link_bluetooth_turn(p64 now)
 
         //      Under auto the records say whether to listen: read again every LINK_BLUETOOTH_RETRY.
         if (carrier == LINK_BLUETOOTH_LAST &&
-            (!link_bluetooth_self.looked || link_age(now, link_bluetooth_self.looked) >= LINK_BLUETOOTH_RETRY))
+            (!link_bluetooth_self.looked || difference_or_zero(now, link_bluetooth_self.looked) >= LINK_BLUETOOTH_RETRY))
         {
                 link_bluetooth_records records;
 
@@ -608,7 +608,7 @@ static fn link_bluetooth_turn(p64 now)
                 return;
         }
         if (!link_bluetooth_self.listener &&
-            (!link_bluetooth_self.tried || link_age(now, link_bluetooth_self.tried) >= LINK_BLUETOOTH_RETRY))
+            (!link_bluetooth_self.tried || difference_or_zero(now, link_bluetooth_self.tried) >= LINK_BLUETOOTH_RETRY))
         {
                 link_bluetooth_self.tried = now ? now : 1;
                 link_bluetooth_self.why = link_bluetooth_listen();
