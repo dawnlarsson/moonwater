@@ -1212,9 +1212,13 @@ static fn bowl_grant_devices(bool include_unrestricted)
             {"video", 5, 44},
             {"media", 5, 44},
             {"nvidia", 6, 105},
+            {"hidraw", 6, 105},
         };
         static const bowl_dir_grant_rule heap_rules[] = {
             {null, 0, 105},
+        };
+        static const bowl_dir_grant_rule snd_rules[] = {
+            {null, 0, 29},
         };
         static const struct
         {
@@ -1226,6 +1230,8 @@ static fn bowl_grant_devices(bool include_unrestricted)
             {"/dev/kfd", 105, 0660, false},
             {"/dev/udmabuf", 105, 0660, false},
             {"/dev/ntsync", 0, 0666, false},
+            {"/dev/uinput", 105, 0660, false},
+            {"/dev/net/tun", 0, 0666, false},
             {"/dev/fuse", 0, 0666, true},
             {"/dev/kvm", 105, 0660, true},
         };
@@ -1233,6 +1239,7 @@ static fn bowl_grant_devices(bool include_unrestricted)
         bowl_dir_grant_rules("/dev/dri", dri_rules, array_count(dri_rules));
         bowl_dir_grant_rules("/dev", dev_rules, array_count(dev_rules));
         bowl_dir_grant_rules("/dev/dma_heap", heap_rules, array_count(heap_rules));
+        bowl_dir_grant_rules("/dev/snd", snd_rules, array_count(snd_rules));
         for (positive at = 0; at < array_count(nodes); at++)
         {
                 if (nodes[at].unrestricted && !include_unrestricted)
@@ -3696,12 +3703,19 @@ static fn bowl_ensure_tmp_x11(void)
                 bowl_chmod_directory("/tmp", 01777);
         }
         /* Where Xwayland, and every X client of any bowl, puts its socket. */
-        if (system_access_at(AT_FDCWD, "/tmp/.X11-unix", 0) < 0)
+        if (system_stat_at(AT_FDCWD, "/tmp/.X11-unix", AT_SYMLINK_NOFOLLOW, 0x7ff, held) >= 0)
         {
+                unsigned mode = (unsigned)(held[28] | held[29] << 8);
+
+                sockets = (mode & 0170000) == 0040000 && (mode & 07777) == 01777;
+        }
+        if (!sockets)
+        {
+                bool made = false;
+
                 bowl_mkdir_parents_made("/tmp/.X11-unix", BOWL_MAKE_LEAF,
-                                        address_of sockets);
-                if (sockets)
-                        bowl_chmod_directory("/tmp/.X11-unix", 01777);
+                                        address_of made);
+                bowl_chmod_directory("/tmp/.X11-unix", 01777);
         }
 }
 
@@ -3857,9 +3871,20 @@ static fn bowl_session_prepare_from(string_address address_to environment)
 #define BOWL_SESSION_BUS_VARIABLE "DBUS_SESSION_BUS_ADDRESS"
 #define BOWL_SESSION_BUS_SOCKET "/run/moonwater/bus"
 
+static bool bowl_socket_offered(string_address path)
+{
+        p8 held[256];
+
+        if (system_stat_at(AT_FDCWD, path, 0, 0x001, held) < 0)
+                return false;
+        return (held[0] & 0x01) != 0 &&
+               (((unsigned)held[28] | ((unsigned)held[29] << 8)) & 0170000) ==
+                   0140000;
+}
+
 static bool bowl_session_bus_offered(void)
 {
-        return system_access_at(AT_FDCWD, (string_address)BOWL_SESSION_BUS_SOCKET, 0) >= 0;
+        return bowl_socket_offered((string_address)BOWL_SESSION_BUS_SOCKET);
 }
 
 /*
@@ -3874,7 +3899,7 @@ static bool bowl_session_bus_offered(void)
 
 static bool bowl_sound_offered(void)
 {
-        return system_access_at(AT_FDCWD, (string_address)BOWL_SOUND_SOCKET, 0) >= 0;
+        return bowl_socket_offered((string_address)BOWL_SOUND_SOCKET);
 }
 
 /*
@@ -3888,7 +3913,7 @@ static bool bowl_sound_offered(void)
 
 static bool bowl_cups_offered(void)
 {
-        return system_access_at(AT_FDCWD, (string_address)BOWL_CUPS_SOCKET, 0) >= 0;
+        return bowl_socket_offered((string_address)BOWL_CUPS_SOCKET);
 }
 
 #define BOWL_WAYLAND_VARIABLE "WAYLAND_DISPLAY"
@@ -3908,14 +3933,7 @@ static bool bowl_cups_offered(void)
 
 static bool bowl_wayland_offered(void)
 {
-        p8 held[256];
-
-        if (system_stat_at(AT_FDCWD, (string_address)BOWL_WAYLAND_SOCKET, 0,
-                           0x001, held) < 0)
-                return false;
-        return (held[0] & 0x01) != 0 &&
-               (((unsigned)held[28] | ((unsigned)held[29] << 8)) & 0170000) ==
-                   0140000;
+        return bowl_socket_offered((string_address)BOWL_WAYLAND_SOCKET);
 }
 
 /*
@@ -5819,20 +5837,65 @@ static bool bowl_options_keyword(string_address text, string_address word)
 
 static bool bowl_nameserver_ok(string_address line, positive length)
 {
-        /* Blanks stop at the line's newline or terminator, so they stay
-           inside length. */
         positive at = string_span(line, string_set_blanks);
+        positive rem;
 
-        if (length - at < 11 || string_compare_max(line + at, "nameserver ", 11))
+        if (at > length)
+                at = length;
+
+        if (length - at < 11 || string_compare_max(line + at, "nameserver", 10) ||
+            (line[at + 10] != ' ' && line[at + 10] != '\t'))
                 return false;
 
         at += 11;
         at += string_span(line + at, string_set_blanks);
 
-        if (at >= length || line[at] == '\n' || line[at] == '#')
+        if (at >= length || line[at] == '\n' || line[at] == '\r' || line[at] == '#')
                 return false;
 
-        return string_compare_max(line + at, "127.", 4) != 0;
+        rem = length - at;
+        if (rem >= 4 && !string_compare_max(line + at, "127.", 4))
+                return false;
+        if (rem >= 3 && !string_compare_max(line + at, "::1", 3) &&
+            (rem == 3 || line[at + 3] == ' ' || line[at + 3] == '\t' ||
+             line[at + 3] == '\r' || line[at + 3] == '\n' ||
+             line[at + 3] == '#'))
+                return false;
+
+        return true;
+}
+
+static bool bowl_resolv_directive_ok(string_address line, positive length)
+{
+        static const struct
+        {
+                string_address word;
+                positive len;
+        } keep[] = {
+            {"search", 6},
+            {"domain", 6},
+            {"options", 7},
+        };
+        positive at = string_span(line, string_set_blanks);
+
+        if (at > length)
+                at = length;
+
+        for (positive i = 0; i < array_count(keep); i++)
+        {
+                positive len = keep[i].len;
+
+                if (length - at <= len ||
+                    string_compare_max(line + at, keep[i].word, len) ||
+                    (line[at + len] != ' ' && line[at + len] != '\t'))
+                        continue;
+
+                at += len + 1;
+                at += string_span(line + at, string_set_blanks);
+                return at < length && line[at] != '\n' && line[at] != '\r' &&
+                       line[at] != '#';
+        }
+        return false;
 }
 
 static b32 bowl_wait_applet(bipolar child, string_address what)
@@ -5982,13 +6045,16 @@ static bool bowl_resolv_compose(byte_store address_to out, p8 address_to host,
                 positive stop = start + memory_span_without_byte(
                                             host + start, '\n', (positive)got - start);
 
-                if (bowl_nameserver_ok(host + start, stop - start))
+                bool is_ns = bowl_nameserver_ok(host + start, stop - start);
+
+                if (is_ns || bowl_resolv_directive_ok(host + start, stop - start))
                 {
                         if (!byte_store_append_exact(out, host + start,
                                                      stop - start) ||
                             !byte_store_append_exact(out, "\n", 1))
                                 return false;
-                        named++;
+                        if (is_ns)
+                                named++;
                 }
 
                 at = stop + (stop < (positive)got);
