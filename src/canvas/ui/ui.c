@@ -9279,6 +9279,7 @@ static struct ui_control address_to ui_button_release(struct ui address_to ui, s
 #define UI_TAB_NO_REORDER 1u
 #define UI_TAB_NO_TEAR_OFF 2u
 #define UI_TAB_NO_DOCK 4u
+#define UI_TAB_TRANSPARENT 8u // the dock draws no ground of its own (no bar, tab or hover fill, no rules): the window shows through, in the ops' ink
 
 static struct ui_control address_to ui_tabs_drag(struct ui address_to ui, struct ui_control address_to c, int x, int y, int dx, int dy, b64 ldx, b64 ldy)
 {
@@ -32127,6 +32128,7 @@ struct ui_dock_ws_ops
         void (*on_menu)(int tid, int px, int py);
         void (*on_tear_off)(int tid);
         void (*on_dirty)(void);
+        unsigned int ink, sub, accent; // 0xrrggbb inks for a UI_TAB_TRANSPARENT dock (0: the theme's)
 };
 
 static fn ui_dock_ws_init(struct ui_dock_ws address_to ws)
@@ -32342,11 +32344,16 @@ static fn ui_dock_ws_draw(struct ui address_to ui, struct ui_dock_ws address_to 
         unsigned int sub = ui_role(UI_ON_SURFACE_VARIANT) | 0xff000000u;
         unsigned int accent = ui_role(UI_ACCENT_BRIGHT) | 0xff000000u;
         unsigned int rim = ui_tone(ui_role(UI_OUTLINE_VARIANT) & 0xffffffu, 120);
+        b32 clear = (ws->flags & UI_TAB_TRANSPARENT) != 0;
 
+        if (clear && ops->ink)
+                ink = ops->ink | 0xff000000u, sub = (ops->sub ? ops->sub : ops->ink) | 0xff000000u,
+                accent = (ops->accent ? ops->accent : ops->ink) | 0xff000000u;
         if (ws->root < 0 || ws->root >= UI_DOCK_MAX_NODES)
                 return;
         ui_dock_layout(ws->nodes, (ui_u32)ws->root, aw, ah, gutter, ws->rects);
-        ui_fill(ui, ax, ay, aw, ah, bar_bg);
+        if (!clear)
+                ui_fill(ui, ax, ay, aw, ah, bar_bg);
 
         for (int i = 0; i < UI_DOCK_MAX_NODES; i++)
         {
@@ -32359,7 +32366,8 @@ static fn ui_dock_ws_draw(struct ui address_to ui, struct ui_dock_ws address_to 
                         continue;
                 int chrome_r = (ry == ay && rx + rw >= ax + aw - ui_dev(ui, 8)) ? ui_dev(ui, 108) : 0;
                 int bar_right = rx + rw - chrome_r;
-                ui_fill(ui, rx, ry, rw, tab_h, bar_bg);
+                if (!clear)
+                        ui_fill(ui, rx, ry, rw, tab_h, bar_bg);
                 int cur_x = rx;
                 for (int k = 0; k < (int)n->ntabs; k++)
                 {
@@ -32375,15 +32383,17 @@ static fn ui_dock_ws_draw(struct ui address_to ui, struct ui_dock_ws address_to 
                         if (cur_x + tw > bar_right)
                                 break;
                         struct ui_box tbox = ui_box_px(cur_x, ry, tw, tab_h, 0);
-                        if (act)
+                        if (clear)
+                                ;
+                        else if (act)
                                 ui_fill(ui, cur_x, ry, tw, tab_h, surf);
                         else if (hovered)
                                 ui_kit_layer_fill(ui, &tbox, ink & 0xffffffu, 18);
-                        if (status != UI_TAB_STATUS_NONE)
+                        if (status != UI_TAB_STATUS_NONE && !clear)
                                 ui_tab_status_tint(ui, &tbox, status, act);
                         if (focused_tab)
                                 ui_fill(ui, cur_x, ry, tw, ui_dev(ui, 2), status != UI_TAB_STATUS_NONE ? (ui_tab_status_colour(status) | 0xff000000u) : accent);
-                        if (!act && k + 1 < (int)n->ntabs && k + 1 != (int)n->active)
+                        if (!clear && !act && k + 1 < (int)n->ntabs && k + 1 != (int)n->active)
                                 ui_fill(ui, cur_x + tw - 1, ry + ui_dev(ui, 7), 1, tab_h - ui_dev(ui, 14), rim);
 
                         int pad = ui_dev(ui, 8), icon_sz = ui_dev(ui, 14), close_pill = ui_dev(ui, 18), close_sz = ui_dev(ui, 10);
@@ -32423,7 +32433,8 @@ static fn ui_dock_ws_draw(struct ui address_to ui, struct ui_dock_ws address_to 
                         }
                         ui_icon(ui, UI_ICON_PLUS, cur_x + (tab_h - plus_sz) / 2, ry + (tab_h - plus_sz) / 2, plus_sz, 0, ws->hover_add == i ? ink : sub);
                 }
-                ui_fill(ui, rx, ry + tab_h - 1, rw, 1, rim);
+                if (!clear)
+                        ui_fill(ui, rx, ry + tab_h - 1, rw, 1, rim);
 
                 int act_tid = (int)n->tabs[n->active < n->ntabs ? n->active : 0];
                 if (ops->tab_draw && act_tid >= 0 && act_tid < ops->tab_count && rh > tab_h)

@@ -63,6 +63,7 @@ static struct
         int shown;
         b32 forced;
         unsigned int bar_first[2], bar_shown[2], bar_total[2], bar_drawn[2];
+        unsigned long tabs_drawn[2];
         struct ui_scroll bar;
         unsigned int view, view_skip;
 
@@ -634,7 +635,7 @@ static int terminal_cell_y(void)
         if (terminal_grid_pull())
         {
                 struct ui kit = terminal_kit(null);
-                y = ui_scroll_unpull(&kit, &terminal.bar, ui_body_px(&terminal.bar.body), (int)terminal.pad_y, terminal_grid_height(), y);
+                y = ui_scroll_unpull(&kit, &terminal.bar, ui_body_px(&terminal.bar.body), 0, (int)terminal.height, y);
         }
         return y - (int)terminal.pad_y - terminal_grid_shift();
 }
@@ -773,12 +774,21 @@ static unsigned int terminal_blend(unsigned int from, unsigned int to, unsigned 
         return out;
 }
 
-static void terminal_span_take(unsigned int address_to first, unsigned int address_to last, unsigned int column)
+/* The caret's column joins the span, with its other half when it is on a wide cell: half a wide cell drawn leaves the caret's old
+   block behind at the window's edges, where the other half is the margin's. */
+static void terminal_span_take(unsigned int address_to first, unsigned int address_to last, unsigned int column,
+                               const struct window_cell address_to line)
 {
+        unsigned int from = column, to = column + 1;
+
+        if (column && (line[column].flags & WINDOW_CELL_WIDE_RIGHT))
+                from = column - 1;
+        if ((line[column].flags & WINDOW_CELL_WIDE) && to < COLUMNS)
+                to = column + 2 < COLUMNS ? column + 2 : COLUMNS;
         if (*last > *first)
-                *first = min(*first, column), *last = max(*last, column + 1);
+                *first = min(*first, from), *last = max(*last, to);
         else
-                *first = column, *last = column + 1;
+                *first = from, *last = to;
 }
 
 static void terminal_span(const struct window_cell address_to now, const struct window_cell address_to old,
@@ -1139,26 +1149,24 @@ static unsigned int terminal_ground(const struct window_cell address_to frame, u
 
 static void terminal_band(unsigned int row, unsigned int address_to top, unsigned int address_to height)
 {
-        unsigned int tbh = terminal_tab_bar_h();
         unsigned int bottom = row + 1 < ROWS ? terminal.pad_y + (row + 1) * terminal.cell_h : terminal.height;
 
-        address_to top = row ? terminal.pad_y + row * terminal.cell_h : tbh;
+        address_to top = row ? terminal.pad_y + row * terminal.cell_h : 0; // the tab bar is clear: row 0's ground runs under it
         address_to height = bottom > address_to top ? bottom - address_to top : 0;
 }
 
 static void terminal_margin(unsigned int address_to whole, const struct window_cell address_to frame,
                             unsigned int row, unsigned int first, unsigned int last)
 {
-        unsigned int tbh = terminal_tab_bar_h();
         unsigned int top, height, below = terminal.pad_y + ROWS * terminal.cell_h;
 
         terminal_band(row, &top, &height);
         if (!first)
                 terminal_fill(whole, 0, (int)top, terminal.pad, height, terminal_ground(frame, row, 0), false);
-        if (!row && terminal.pad_y > tbh)
+        if (!row && terminal.pad_y)
                 for (unsigned int column = first; column < last; column++)
-                        terminal_fill(whole, (int)(terminal.pad + column * terminal.cell_w), (int)tbh, terminal.cell_w,
-                                      terminal.pad_y - tbh, terminal_ground(frame, 0, column), false);
+                        terminal_fill(whole, (int)(terminal.pad + column * terminal.cell_w), 0, terminal.cell_w,
+                                      terminal.pad_y, terminal_ground(frame, 0, column), false);
         if (row + 1 == ROWS && terminal.height > below)
                 for (unsigned int column = first; column < last; column++)
                         terminal_fill(whole, (int)(terminal.pad + column * terminal.cell_w), (int)below, terminal.cell_w,
@@ -1189,6 +1197,69 @@ static void terminal_bar(unsigned int address_to whole, const struct window_cell
         kit = terminal_kit(whole);
         terminal_bar_place(first, shown, total);
         ui_scroll_draw(&kit, &terminal.bar);
+}
+
+/* What the tab bar shows, as one word: any change of it is a reason to draw it again, cells changed or not. */
+static unsigned long terminal_tabs_key(void)
+{
+        const struct ui_dock_ws address_to ws = &terminal_tabs.dock;
+        p32 key = 2166136261u;
+        unsigned long part[12] = {(unsigned long)terminal_tabs.count, (unsigned long)terminal_tabs.active, terminal.width, terminal_tab_bar_h(),
+                                  (unsigned long)(ws->hover_node + 2), (unsigned long)(ws->hover_tab + 2), (unsigned long)ws->hover_close,
+                                  (unsigned long)(ws->hover_add + 2), (unsigned long)ws->dragging | (unsigned long)ws->tear_off << 1,
+                                  (unsigned long)(ws->drop_idx + 2), terminal_default_ink() | (unsigned long)terminal_default_paper() << 24,
+                                  terminal_ground(terminal.frame[2], 0, 0)};
+
+        key = hash_fnv1a(key, part, sizeof(part));
+        for (int t = 0; t < terminal_tabs.count; t++)
+        {
+                const char address_to name = terminal_tab_title_cb(t);
+
+                unsigned int status = terminal_tab_status_cb(t);
+
+                key = hash_fnv1a(key, name, string_length((string_address)name));
+                key = hash_fnv1a(key, &status, sizeof(status));
+        }
+        return key;
+}
+
+/* The tab bar: no ground of its own. Row 0's ground is put down under it again (it may hold the last draw's tabs, or the stretch's
+   picture), and the tabs go over it in the ink the cells there would be read in. */
+static void terminal_tabs_paint(unsigned int address_to whole, const struct window_cell address_to frame)
+{
+        /* the tabs and the add button are the window's: the compositor's grab band at the top leaves them to it (grab_skip) */
+        if (terminal.own.table)
+        {
+                struct ui measure = terminal_kit(null);
+                unsigned int room = terminal.width > (unsigned int)ui_dev(&measure, 108) ? terminal.width - (unsigned int)ui_dev(&measure, 108) : 0;
+                unsigned int reach = (unsigned int)terminal_tabs.count * (unsigned int)ui_dev(&measure, 168) + (unsigned int)ui_dev(&measure, 32);
+
+                __atomic_store_n(&terminal.own.table->grab_skip[terminal.own.row], reach < room ? reach : room, __ATOMIC_RELEASE);
+        }
+
+        unsigned int tbh = terminal_tab_bar_h(), grid_end = terminal.pad + COLUMNS * terminal.cell_w;
+        unsigned int paper, ink, sub;
+        struct ui kit = terminal_kit(whole);
+        struct ui_dock_ws_ops ops = terminal_dock_ops();
+
+        if (!tbh)
+                return;
+        terminal_fill(whole, 0, 0, terminal.pad, tbh, terminal_ground(frame, 0, 0), false);
+        for (unsigned int column = 0; column < COLUMNS; column++)
+                terminal_fill(whole, (int)(terminal.pad + column * terminal.cell_w), 0, terminal.cell_w, tbh, terminal_ground(frame, 0, column), false);
+        if (terminal.width > grid_end)
+                terminal_fill(whole, (int)grid_end, 0, terminal.width - grid_end, tbh, terminal_ground(frame, 0, COLUMNS - 1), false);
+        paper = terminal_ground(frame, 0, 0) & 0xffffffu, ink = terminal_default_ink();
+        {
+                unsigned int lp = ui_luminance(paper), li = ui_luminance(ink);
+
+                if ((lp > li ? lp - li : li - lp) < 96)
+                        ink = lp < 128 ? 0xffffffu : 0x000000u;
+        }
+        sub = terminal_blend(paper, ink, UI_CARET_FULL * 70 / 100) & 0xffffffu;
+        ops.ink = ink ? ink : 0x010101u, ops.sub = sub ? sub : 0x010101u, ops.accent = ops.ink;
+        terminal_tabs.dock.flags |= UI_TAB_TRANSPARENT;
+        ui_dock_ws_draw(&kit, &terminal_tabs.dock, 0, 0, (int)terminal.width, (int)tbh, &ops);
 }
 
 static unsigned int address_to terminal_grid(unsigned int address_to whole)
@@ -1328,6 +1399,8 @@ static void terminal_list_draw(const struct window_cell address_to now, unsigned
                 terminal_row(&terminal_painters[0], terminal.rec_grid, row, now + (unsigned long)row * COLUMNS, null, 0, COLUMNS),
                 terminal_margin(whole, now, row, 0, COLUMNS);
         terminal_bar(whole, now, first, shown, total);
+        if (!terminal.reading && terminal_tabs.count > 0)
+                terminal_tabs_paint(whole, now);
         if (terminal_overlay_wanted() && terminal.ui.scene)
         {
                 terminal.ui.scene->ox = (int)terminal.pad, terminal.ui.scene->oy = (int)terminal.pad_y;
@@ -1386,7 +1459,8 @@ static b32 terminal_frame(void)
         struct windows address_to table = terminal.own.table;
         unsigned int own = terminal.own.row, ink = terminal_default_ink(), paper = terminal_default_paper();
         struct window_cell address_to now, address_to drawn, address_to screen;
-        b32 bar, bar_told, any, right = false, turning, full, stretched = false, margin, visible;
+        b32 bar, bar_told, any, right = false, turning, full, stretched = false, margin, visible, tabs;
+        unsigned long tabs_key = 0;
         positive changed = 0;
 
         if (ink != terminal.painted_ink || paper != terminal.painted_paper)
@@ -1424,7 +1498,8 @@ static b32 terminal_frame(void)
         bar = !terminal.valid[slot] || terminal_bar_diff(slot, first, shown, total, turning) || full;
         bar_told = !screen || terminal_bar_diff(front, first, shown, total, turning) || full;
         margin = terminal.margin_spoiled[slot];
-        any = bar || bar_told || margin || terminal_overlay_wanted() || terminal.overlay_bottom[slot] > terminal.overlay_top[slot];
+        tabs = !terminal.reading && terminal_tabs.count > 0 && (!terminal.valid[slot] || terminal.tabs_drawn[slot] != (tabs_key = terminal_tabs_key()));
+        any = bar || bar_told || margin || tabs || terminal_overlay_wanted() || terminal.overlay_bottom[slot] > terminal.overlay_top[slot];
         rows = min(ROWS, (unsigned int)TERMINAL_SPAN_ROWS), from = terminal_bar_from(), visible = total > shown;
         for (unsigned int row = 0; row < rows; row++)
         {
@@ -1439,9 +1514,9 @@ static b32 terminal_frame(void)
                 {
                         unsigned int col = terminal_caret_index % COLUMNS;
                         if (drawn && !terminal_caret_held(slot))
-                                terminal_span_take(&a0, &a1, col);
+                                terminal_span_take(&a0, &a1, col, line);
                         if (screen && !terminal_caret_held(front))
-                                terminal_span_take(&b0, &b1, col);
+                                terminal_span_take(&b0, &b1, col, line);
                 }
                 if (full)
                         a0 = 0, a1 = COLUMNS;
@@ -1474,8 +1549,10 @@ static b32 terminal_frame(void)
         if (pull)
         {
                 struct ui kit = terminal_kit(whole);
-                stretched = ui_scroll_pull(&kit, &terminal.bar, ui_body_px(&terminal.bar.body), (int)terminal.pad, (int)terminal.pad_y,
-                                           (int)(COLUMNS * terminal.cell_w), terminal_grid_height());
+                int drawn_at = ui_body_px(&terminal.bar.body), rest_at = ui_scroll_rest(&terminal.bar, drawn_at, terminal_grid_height());
+
+                /* the whole window is the picture pulled: the margins and the clear tab bar's ground stretch with the cells */
+                stretched = drawn_at != rest_at && ui_stretch(&kit, 0, 0, (int)terminal.width, (int)terminal.height, drawn_at - rest_at);
         }
         if (!any)
                 return terminal.forced = false, true;
@@ -1486,10 +1563,9 @@ static b32 terminal_frame(void)
         terminal_overlay(whole, slot);
         if (!terminal.reading && terminal_tabs.count > 0)
         {
-                struct ui kit = terminal_kit(whole);
-                struct ui_dock_ws_ops ops = terminal_dock_ops();
                 unsigned int tbh = terminal_tab_bar_h();
-                ui_dock_ws_draw(&kit, &terminal_tabs.dock, 0, 0, (int)terminal.width, (int)tbh, &ops);
+                terminal_tabs_paint(whole, now);
+                terminal.tabs_drawn[slot] = tabs_key ? tabs_key : terminal_tabs_key();
                 terminal_damage_add(&x1, &y1, &x2, &y2, 0, 0, (int)terminal.width, (int)tbh);
         }
         if (full)

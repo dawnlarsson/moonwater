@@ -2964,7 +2964,9 @@ static int compositor_button_window(int under, unsigned int code, int alt)
         band = !alt && code == COMPOSITOR_BTN_LEFT && !compositor.fullscreen[under] &&
                ((!(compositor.asks[under] & WINDOW_NO_GRAB) &&
                  px >= compositor.x[under] && px < compositor.x[under] + (int)compositor.w[under] &&
-                 py >= compositor.y[under] && py < compositor.y[under] + COMPOSITOR_GRAB * compositor.scale / 100) ||
+                 py >= compositor.y[under] && py < compositor.y[under] + COMPOSITOR_GRAB * compositor.scale / 100 &&
+                 // the window's own controls at its top left (a tab bar's tabs): theirs, not the grab's, whatever shape it last asked
+                 (unsigned int)(px - compositor.x[under]) >= (compositor.table ? __atomic_load_n(&compositor.table->grab_skip[under], __ATOMIC_ACQUIRE) : 0u)) ||
                 compositor_controls_grabs(under, px, py));
         // The close button drawn over a fullscreen window closes it as the minimise beside it puts it away (compositor_minimize_press):
         // only the grab is none there.

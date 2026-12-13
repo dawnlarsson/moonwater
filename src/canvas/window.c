@@ -414,7 +414,7 @@ struct windows
         unsigned int buffer_index[WINDOWS], frame[WINDOWS], shown[WINDOWS];
         int damage_x[WINDOWS], damage_y[WINDOWS], damage_width[WINDOWS], damage_height[WINDOWS];
         char title[WINDOWS][WINDOWS_TITLE];
-        unsigned int glass[WINDOWS], pointer_shape[WINDOWS], asked[WINDOWS], ground[WINDOWS], window_scale[WINDOWS];
+        unsigned int glass[WINDOWS], pointer_shape[WINDOWS], grab_skip[WINDOWS], asked[WINDOWS], ground[WINDOWS], window_scale[WINDOWS];
         unsigned int lift[WINDOWS], field[WINDOWS], body_state[WINDOWS];
         int body_raw[WINDOWS], body_drawn[WINDOWS], body_speed[WINDOWS];
         unsigned int osk_setting, osk_shown, osk_input, osk_physical, osk_start, osk_layout, osk_purpose, osk_caret, osk_pin;
@@ -2398,7 +2398,7 @@ static void windows_reset_row_with_list(struct windows *table, unsigned int row,
         windows_identity_clear(table, row);
         table->event_tail[row] = __atomic_load_n(&table->event_head[row], __ATOMIC_ACQUIRE);
         __atomic_store_n(&table->osk_tail[row], __atomic_load_n(&table->osk_head[row], __ATOMIC_ACQUIRE), __ATOMIC_RELEASE);
-        Z(close_asks[row]); Z(close_target[row]); Z(close_target_serial[row]); Z(window_scale[row]); Z(field[row]); Z(pointer_shape[row]);
+        Z(close_asks[row]); Z(close_target[row]); Z(close_target_serial[row]); Z(window_scale[row]); Z(field[row]); Z(pointer_shape[row]); Z(grab_skip[row]);
         Z(lift[row]); Z(page[row]); Z(hover_off[row]); Z(pinch_wanted[row]);
         Z(spoiled_height[row][0]); Z(spoiled_height[row][1]); Z(moved[row]); Z(clip_watch[row]);
         Z(drop_ok[row]); Z(shown[row]); Z(frame[row]);
