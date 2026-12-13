@@ -41,7 +41,7 @@ static struct
         const char address_to alert_msg;
         struct windows_issues board;
         char text[NOTICES_SHOWN][NOTICES_TEXT], keys[NOTICES_SHOWN][32];
-        int width, height, shown, x, y;
+        int width, height, shown;
         unsigned int ground;
         b32 focused, dirty;
 } notices;
@@ -149,10 +149,8 @@ static b32 notices_event(const struct window_event address_to event)
         }
         if (event->type == WINDOW_EVENT_KEY && (event->flags & WINDOW_KEY_DOWN) && event->a == UI_KEY_ESCAPE)
                 return false;
-        if (event->type == WINDOW_EVENT_MOTION)
-                notices.x = event->a, notices.y = event->b;
         ui_kit.now = (b64)ui_kit_clock();
-        answer = ui_popmenu_event(&notices.ui, &notices.menu, event, notices.x, notices.y);
+        answer = ui_popmenu_event(&notices.ui, &notices.menu, event, ui_kit.pointer_x, ui_kit.pointer_y);
         notices.dirty = true;
         if (answer == UI_MENU_NOTHING || answer == UI_MENU_OPEN)
                 return true;
@@ -173,6 +171,7 @@ static fn notices_language(void)
         if (notices.alert_kind)
                 return;
         notices_board();
+        ui_popmenu_size(&notices.ui, &notices.menu, ui_app_room(&notices_app));
         notices.dirty = true;
 }
 
