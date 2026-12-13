@@ -39,7 +39,7 @@ static bool tar_header_ok(p8 address_to block)
 {
         p64 stored;
 
-        if (!sh_sh_tar_field_value(block + TAR_CHKSUM, TAR_CHKSUM_WIDTH,
+        if (!sh_tar_field_value(block + TAR_CHKSUM, TAR_CHKSUM_WIDTH,
                                 address_of stored))
                 return false;
 
@@ -58,7 +58,7 @@ static bool tar_header_ok_from(p8 address_to block, p32 total)
             sh_tar_octal_eight((word & 0x0000ffffffffffffull) | 0x3030000000000000ull,
                                address_of stored))
                 stored >>= 6;
-        else if (!sh_sh_tar_field_value(block + TAR_CHKSUM, TAR_CHKSUM_WIDTH,
+        else if (!sh_tar_field_value(block + TAR_CHKSUM, TAR_CHKSUM_WIDTH,
                                      address_of stored))
                 return false;
 
