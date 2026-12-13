@@ -8347,6 +8347,8 @@ struct bowl_distro
 
 static string_address bowl_sudo_places[] = {
     "/usr/bin/sudo", "/bin/sudo", "/usr/local/bin/sudo", null};
+static string_address bowl_doas_places[] = {
+    "/usr/bin/doas", "/bin/doas", "/usr/local/bin/doas", null};
 static string_address bowl_ln_places[] = {
     "/usr/bin/ln", "/bin/ln", null};
 
@@ -8560,23 +8562,44 @@ static b32 bowl_setup_self(p8 address_to into, positive room)
         return 0;
 }
 
+/*
+        The way to root for setup: sudo, else doas. With a terminal to ask on it may ask for the person's password (the install a person
+        typed asks, as any install does); without one (the software window, a script) it must not wait for an answer nobody can give,
+        so it is told not to ask (-n) and says so when that was the refusal. Returns the tool, null when the machine has neither;
+        *flag is the one option to put after it, or null for none.
+*/
+static string_address bowl_elevation(string_address address_to flag)
+{
+        string_address tool = bowl_find_executable(bowl_sudo_places);
+
+        if (!tool)
+                tool = bowl_find_executable(bowl_doas_places);
+        address_to flag = stream_is_terminal(0) ? null : "-n";
+        return tool;
+}
+
 static b32 bowl_setup_bind_via_sudo(string_address self)
 {
-        string_address sudo = bowl_find_executable(bowl_sudo_places);
+        string_address flag;
+        string_address sudo = bowl_elevation(address_of flag);
         string_address ln = bowl_find_executable(bowl_ln_places);
         string_address argv[8];
+        positive at = 0;
 
-        return_if(!sudo || !ln, bowl_refuse("setup needs to write /bowls\n"));
+        return_if(!sudo || !ln, bowl_refuse("setup needs to write /bowls, and the machine has no sudo or doas to ask for root\n"));
 
-        argv[0] = sudo;
-        argv[1] = "-n";
-        argv[2] = ln;
-        argv[3] = "-sfn";
-        argv[4] = self;
-        argv[5] = BOWL_INTERPRETER;
-        argv[6] = null;
+        argv[at++] = sudo;
+        if (flag)
+                argv[at++] = flag;
+        argv[at++] = ln;
+        argv[at++] = "-sfn";
+        argv[at++] = self;
+        argv[at++] = BOWL_INTERPRETER;
+        argv[at] = null;
 
-        return bowl_setup_run(sudo, argv, "cannot install /bowl\n");
+        return bowl_setup_run(sudo, argv,
+                              flag ? "cannot install /bowl: root was asked for without a terminal to ask on; run `sudo -v` in a terminal, or `sudo bowl setup`\n"
+                                   : "cannot install /bowl\n");
 }
 
 static b32 bowl_setup_bind_interpreter(void)
@@ -8618,12 +8641,14 @@ static DEAD_END fn bowl_setup_reexec_root(string_address verb,
                                           string_address name,
                                           string_address action)
 {
-        string_address sudo = bowl_find_executable(bowl_sudo_places);
-        string_address argv[7];
+        string_address flag;
+        string_address sudo = bowl_elevation(address_of flag);
+        string_address argv[8];
+        positive at = 0;
 
         if (!sudo)
         {
-                bowl_refuse("setup needs to write /bowls\n");
+                bowl_refuse("setup needs to write /bowls, and the machine has no sudo or doas to ask for root\n");
                 exit(1);
         }
 
