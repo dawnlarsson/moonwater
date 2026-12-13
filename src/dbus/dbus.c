@@ -65,6 +65,7 @@
 #define DBUS_OUT (2 * DBUS_MESSAGE + 16384)  // a client's output queue: what it asked for, and what others sent it
 #define DBUS_UNASKED (DBUS_STAMPED + 4096)   // the part of it others may fill unasked (their calls, signals): the largest message, stamped
 #define DBUS_STALL_MS 15000      // how long a client whose queue refused a message may go without reading
+#define DBUS_QUEUE 8             // clients that wait in the queue of one name
 #define DBUS_NAMES_PER 8         // well-known names one client owns
 #define DBUS_NAMES (DBUS_CLIENTS * DBUS_NAMES_PER + 1) // all together, the portal's too: room for every client's, so no uid's clients fill it for another's
 #define DBUS_NAME_BUCKETS 1024   // the names' hash table (a power of two)
@@ -217,6 +218,10 @@ struct dbus_name
         short owner;                    // a client's slot, DBUS_SERVICE for the service, -1 for none
         short next;                     // the next name of its bucket, -1 for none
         unsigned char used, replaceable;
+        unsigned char wait;             // the owner did not ask for DO_NOT_QUEUE: replaced, it goes back to the queue
+        unsigned char queued;           // of queue[], those that wait for the name, the first of them next
+        short queue[DBUS_QUEUE];        // their slots
+        unsigned char allow[DBUS_QUEUE]; // whether each allows replacement once it has the name
 };
 
 struct dbus_pending
@@ -874,6 +879,8 @@ static struct dbus_name *dbus_name_add(const char *name, long owner, int replace
         n->used = 1;
         n->owner = (short)owner;
         n->replaceable = (unsigned char)(replaceable != 0);
+        n->wait = 0;
+        n->queued = 0;
         n->next = dbus.bucket[hash & (DBUS_NAME_BUCKETS - 1)];
         dbus.bucket[hash & (DBUS_NAME_BUCKETS - 1)] = (short)(n - dbus.name);
         return n;
@@ -1410,22 +1417,64 @@ static int dbus_name_kept(const char *name)
         return 0;
 }
 
+// A client taken out of a name's queue: 1 when it was in it.
+static int dbus_name_unqueue(struct dbus_name *n, long slot)
+{
+        for (long k = 0; k < n->queued; k++)
+                if (n->queue[k] == slot)
+                {
+                        for (long j = k; j + 1 < n->queued; j++)
+                        {
+                                n->queue[j] = n->queue[j + 1];
+                                n->allow[j] = n->allow[j + 1];
+                        }
+                        n->queued--;
+                        return 1;
+                }
+        return 0;
+}
+
+// A name its owner has let go (released, or gone): the first that waits for it and may own one more name has it, else it is freed.
+static void dbus_name_vacate(struct dbus_name *n, const char *old_owner)
+{
+        while (n->queued)
+        {
+                long slot = n->queue[0];
+                unsigned char allow = n->allow[0];
+                struct dbus_client *next = dbus_client_of(slot);
+
+                dbus_name_unqueue(n, slot);
+                if (!next || next->dead || !next->hello || next->names >= DBUS_NAMES_PER)
+                        continue;
+                n->owner = (short)slot;
+                n->replaceable = allow;
+                n->wait = 1;
+                next->names++;
+                dbus_name_changed(n->text, old_owner, next->unique);
+                dbus_bus_signal(slot, "NameAcquired", n->text, 0, 0, DBUS_ASKED_FOR);
+                return;
+        }
+        dbus_name_remove(n);
+        dbus_name_changed(n->text, old_owner, "");
+}
+
 static void dbus_name_release(long slot, struct dbus_name *n)
 {
         struct dbus_client *c = dbus_client_of(slot);
 
         if (!n || !n->used || n->owner != slot)
                 return;
-        dbus_name_remove(n);
         if (c && c->names > 0)
                 c->names--;
-        dbus_name_changed(n->text, c ? c->unique : "", "");
+        if (c)
+                dbus_bus_signal(slot, "NameLost", n->text, 0, 0, DBUS_ASKED_FOR);
+        dbus_name_vacate(n, c ? c->unique : "");
 }
 
 /*
-        RequestName: 1 primary owner, 3 exists, 4 already owner, or 0 when the client may own no more names (or the table
-        has no room), which its caller answers as LimitsExceeded. The flags: 1 allow replacement, 2 replace existing, 4 do
-        not queue; there is no queue, so a name that is taken is 3 whatever the flags. An owner that asks again has its
+        RequestName: 1 primary owner, 2 in the queue, 3 exists, 4 already owner, or 0 when the client may own no more names (or the table
+        has no room, or the name's queue is full), which its caller answers as LimitsExceeded. The flags: 1 allow replacement, 2 replace
+        existing, 4 do not queue (a name that is taken is then 3). An owner that asks again has its
         allow-replacement set as it asks now, as dbus-daemon does.
 */
 static unsigned long dbus_request_name(struct dbus_client *c, const char *name, unsigned long flags)
@@ -1442,22 +1491,51 @@ static unsigned long dbus_request_name(struct dbus_client *c, const char *name, 
                         return 4;
                 }
                 if (n->owner == DBUS_SERVICE || !(flags & 2) || !n->replaceable)
-                        return 3;
+                {
+                        long k;
+
+                        if (n->owner == DBUS_SERVICE || (flags & 4))
+                                return 3;
+                        for (k = 0; k < n->queued && n->queue[k] != c->slot; k++)
+                                ;
+                        if (k == n->queued && n->queued >= DBUS_QUEUE)
+                                return 0;
+                        if (k == n->queued)
+                                n->queued++;
+                        n->queue[k] = (short)c->slot;
+                        n->allow[k] = (flags & 1) != 0;
+                        return 2;
+                }
                 if (c->names >= DBUS_NAMES_PER)
                         return 0;
                 old = dbus_client_of(n->owner);
+                dbus_name_unqueue(n, c->slot);
                 dbus_bus_signal(n->owner, "NameLost", name, 0, 0, DBUS_UNASKED_FOR);
                 if (old && old->names > 0)
                         old->names--;
+                // the owner it replaced waits for the name again, first, unless it asked not to be queued
+                if (old && n->wait && n->queued < DBUS_QUEUE)
+                {
+                        for (long k = n->queued; k > 0; k--)
+                        {
+                                n->queue[k] = n->queue[k - 1];
+                                n->allow[k] = n->allow[k - 1];
+                        }
+                        n->queue[0] = n->owner;
+                        n->allow[0] = n->replaceable;
+                        n->queued++;
+                }
                 n->owner = (short)c->slot;
                 n->replaceable = (flags & 1) != 0;
+                n->wait = !(flags & 4);
                 c->names++;
                 dbus_name_changed(name, old ? old->unique : "", c->unique);
                 dbus_bus_signal(c->slot, "NameAcquired", name, 0, 0, DBUS_ASKED_FOR);
                 return 1;
         }
-        if (c->names >= DBUS_NAMES_PER || !dbus_name_add(name, c->slot, (flags & 1) != 0))
+        if (c->names >= DBUS_NAMES_PER || !(n = dbus_name_add(name, c->slot, (flags & 1) != 0)))
                 return 0;
+        n->wait = !(flags & 4);
         c->names++;
         dbus_name_changed(name, "", c->unique);
         dbus_bus_signal(c->slot, "NameAcquired", name, 0, 0, DBUS_ASKED_FOR);
@@ -1483,6 +1561,24 @@ static void dbus_reply_credentials(struct dbus_client *to, const struct dbus_mes
         dbus_o_string(&w, "ProcessID");
         dbus_o_sig(&w, "u");
         dbus_o_u32(&w, (unsigned long)of->pid);
+        dbus_o_patch32(&w, length_at, (unsigned long)(w.length - first));
+        dbus_reply_end(&w, to, m, body);
+}
+
+// The unique names that own a name and wait for it, the owner first.
+static void dbus_reply_queued(struct dbus_client *to, const struct dbus_message *m, const struct dbus_name *n)
+{
+        struct dbus_out w;
+        long body, length_at, first;
+
+        dbus_reply_begin(&w, to, m, "as", DBUS_NAME_BUS, &body);
+        dbus_o_u32(&w, 0);
+        length_at = w.length - 4;
+        first = w.length;
+        dbus_o_string(&w, dbus_client_of(n->owner)->unique);
+        for (long k = 0; k < n->queued; k++)
+                if (dbus_client_of(n->queue[k]))
+                        dbus_o_string(&w, dbus_client_of(n->queue[k])->unique);
         dbus_o_patch32(&w, length_at, (unsigned long)(w.length - first));
         dbus_reply_end(&w, to, m, body);
 }
@@ -1522,6 +1618,7 @@ static const char dbus_introspect_bus[] =
     "<method name=\"RequestName\"><arg type=\"s\" direction=\"in\"/><arg type=\"u\" direction=\"in\"/><arg type=\"u\" direction=\"out\"/></method>\n"
     "<method name=\"ReleaseName\"><arg type=\"s\" direction=\"in\"/><arg type=\"u\" direction=\"out\"/></method>\n"
     "<method name=\"ListNames\"><arg type=\"as\" direction=\"out\"/></method>\n"
+    "<method name=\"ListQueuedOwners\"><arg type=\"s\" direction=\"in\"/><arg type=\"as\" direction=\"out\"/></method>\n"
     "<method name=\"ListActivatableNames\"><arg type=\"as\" direction=\"out\"/></method>\n"
     "<method name=\"NameHasOwner\"><arg type=\"s\" direction=\"in\"/><arg type=\"b\" direction=\"out\"/></method>\n"
     "<method name=\"GetNameOwner\"><arg type=\"s\" direction=\"in\"/><arg type=\"s\" direction=\"out\"/></method>\n"
@@ -1564,7 +1661,7 @@ static void dbus_bus_call(struct dbus_client *from, const struct dbus_message *m
         {
                 DBUS_M_HELLO, DBUS_M_REQUEST_NAME, DBUS_M_RELEASE_NAME, DBUS_M_LIST_NAMES, DBUS_M_LIST_ACTIVATABLE,
                 DBUS_M_NAME_HAS_OWNER, DBUS_M_GET_NAME_OWNER, DBUS_M_GET_UID, DBUS_M_GET_PID, DBUS_M_GET_CREDS,
-                DBUS_M_START_SERVICE, DBUS_M_ADD_MATCH, DBUS_M_REMOVE_MATCH, DBUS_M_GET_ID, DBUS_M_NOOP,
+                DBUS_M_START_SERVICE, DBUS_M_LIST_QUEUED, DBUS_M_ADD_MATCH, DBUS_M_REMOVE_MATCH, DBUS_M_GET_ID, DBUS_M_NOOP,
         };
         static const struct
         {
@@ -1582,6 +1679,7 @@ static void dbus_bus_call(struct dbus_client *from, const struct dbus_message *m
             {"GetConnectionUnixProcessID", DBUS_M_GET_PID},
             {"GetConnectionCredentials", DBUS_M_GET_CREDS},
             {"StartServiceByName", DBUS_M_START_SERVICE},
+            {"ListQueuedOwners", DBUS_M_LIST_QUEUED},
             {"AddMatch", DBUS_M_ADD_MATCH},
             {"RemoveMatch", DBUS_M_REMOVE_MATCH},
             {"GetId", DBUS_M_GET_ID},
@@ -1651,7 +1749,7 @@ static void dbus_bus_call(struct dbus_client *from, const struct dbus_message *m
                 if (!n)
                         dbus_reply_u32(from, m, 2, DBUS_NAME_BUS);
                 else if (n->owner != from->slot)
-                        dbus_reply_u32(from, m, 3, DBUS_NAME_BUS);
+                        dbus_reply_u32(from, m, dbus_name_unqueue(n, from->slot) ? 1 : 3, DBUS_NAME_BUS);
                 else
                 {
                         dbus_reply_u32(from, m, 1, DBUS_NAME_BUS);
@@ -1710,6 +1808,22 @@ static void dbus_bus_call(struct dbus_client *from, const struct dbus_message *m
                         dbus_reply_u32(from, m, (unsigned long)of->pid, DBUS_NAME_BUS);
                 else
                         dbus_reply_credentials(from, m, of);
+                return;
+        }
+        case DBUS_M_LIST_QUEUED:
+        {
+                struct dbus_name *n;
+
+                if (!dbus_equal(m->signature, "s") || (length = dbus_call_string(m, text, sizeof text)) < 0 || !dbus_name_ok(text))
+                {
+                        dbus_error_reply(from, m, "org.freedesktop.DBus.Error.InvalidArgs", "That is not a name", DBUS_NAME_BUS);
+                        return;
+                }
+                n = text[0] == ':' ? 0 : dbus_name_find(text);
+                if (!n || !dbus_client_of(n->owner))
+                        dbus_error_reply(from, m, "org.freedesktop.DBus.Error.NameHasNoOwner", "The name does not have an owner", DBUS_NAME_BUS);
+                else
+                        dbus_reply_queued(from, m, n);
                 return;
         }
         case DBUS_M_START_SERVICE:
@@ -3462,11 +3576,11 @@ DBUS_API void dbus_drop(long slot)
         if (c->hello)
         {
                 for (long at = 0; at < DBUS_NAMES; at++)
+                        if (dbus.name[at].used)
+                                dbus_name_unqueue(&dbus.name[at], slot);
+                for (long at = 0; at < DBUS_NAMES; at++)
                         if (dbus.name[at].used && dbus.name[at].owner == slot)
-                        {
-                                dbus_name_remove(&dbus.name[at]);
-                                dbus_name_changed(dbus.name[at].text, c->unique, "");
-                        }
+                                dbus_name_vacate(&dbus.name[at], c->unique);
                 for (long at = 0; at < DBUS_PENDING; at++)
                 {
                         struct dbus_pending *p = &dbus.pending[at];
