@@ -820,9 +820,15 @@ static fn ai_discover(struct ai_inventory address_to out)
             {"LocalAI", "local-ai", "local-ai", "http://127.0.0.1:8080", 8080},
             {"LM Studio", "lms", "lmstudio", "http://127.0.0.1:1234", 1234},
             {"Bionic", "bionic", "bionic", "http://127.0.0.1:1235", 1235},
+            {"KoboldCpp", "koboldcpp", "koboldcpp", "http://127.0.0.1:5001", 5001},
+            {"TabbyAPI", "tabbyapi", "tabbyapi", "http://127.0.0.1:5000", 5000},
+            {"Jan", "jan", "jan", "http://127.0.0.1:1337", 1337},
+            {"Ramalama", "ramalama", "ramalama", "http://127.0.0.1:8080", 8080},
+            {"ComfyUI", "comfyui", "comfyui", "http://127.0.0.1:8188", 8188},
         };
         static const struct { const char address_to label, address_to bin; } cli_apps[] = {
             {"Aider", "aider"}, {"Claude Code", "claude"}, {"Codex", "codex"}, {"Goose", "goose"}, {"Mods", "mods"},
+            {"OpenCode", "opencode"}, {"Strata", "strata"}, {"Gemini CLI", "gemini"}, {"Fabric", "fabric"}, {"LLM", "llm"}, {"Qwen Code", "qwen"},
         };
         const char address_to comms[sizeof(servers) / sizeof(servers[0])];
         const char address_to home = (const char address_to)getenv((string_address) "HOME");
@@ -870,8 +876,10 @@ static fn ai_discover(struct ai_inventory address_to out)
 #if MOONWATER_UI_ANY
         {
                 static const char address_to const app_terms[] = {
-                    "lmstudio", "lm studio", "jan", "gpt4all", "ollama", "open-webui", "anythingllm",
-                    "msty", "kobold", "comfyui", "automatic1111", "aider", "claude", "chatgpt", "cursor", "windsurf", "cherrystudio", "cherry-studio",
+                    "lmstudio", "lm studio", "lm-studio", "bionic", "strata", "opencode", "jan", "gpt4all", "ollama",
+                    "open-webui", "open webui", "anythingllm", "anything-llm", "msty", "kobold", "comfyui", "automatic1111",
+                    "sillytavern", "alpaca", "chatbox", "pinokio", "aider", "claude", "chatgpt", "cursor", "windsurf",
+                    "cherrystudio", "cherry-studio", "zed", "cline",
                 };
                 if (!ui_apps.read)
                         ui_apps_read();
