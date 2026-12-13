@@ -20059,9 +20059,11 @@ struct ui_list
         int toggled, toggled_cell;         // the row (plus one) one of whose cells' checks was pressed, and its column (ui_row.cell_check)
         // The kit's: the row (plus one) lifted by its grip, where the hand holds it (its top, device pixels from the list's) and the place it would land.
         int lift, lift_y, lift_grab, lift_to, remove_down, cell_down, cell_down_k;
+        // The app's dirty flag: set when a row changes (ui_list_damage, ui_list_damage_all), so the app paints its frame again.
+        b32 address_to dirty;
 };
 _Static_assert(sizeof(struct ui_list_fold_slot) == 80, "ui_list_fold_slot ABI must match ui.asm.c");
-_Static_assert(sizeof(struct ui_list) == 2864, "ui_list ABI must match ui.asm.c");
+_Static_assert(sizeof(struct ui_list) == 2872, "ui_list ABI must match ui.asm.c");
 _Static_assert(__builtin_offsetof(struct ui_list, id) == 0, "ui_list.id ABI must match ui.asm.c");
 _Static_assert(__builtin_offsetof(struct ui_list, count) == 8, "ui_list.count ABI must match ui.asm.c");
 _Static_assert(__builtin_offsetof(struct ui_list, focus) == 48, "ui_list.focus ABI must match ui.asm.c");
@@ -20410,12 +20412,16 @@ static fn ui_list_damage(const struct ui address_to ui, const struct ui_list add
 {
         int at = id >= 0 ? ui_list_at(l, id) : -1;
         (void)ui;
+        if (at >= 0 && l->dirty)
+                *l->dirty = true;
         if (at >= 0 && l->damaged)
                 l->damaged(ui_list_row_y(l, at), ui_list_row_y(l, at) + l->tall[at]);
 }
 
 static fn ui_list_damage_all(const struct ui address_to ui, const struct ui_list address_to l)
 {
+        if (l->dirty)
+                *l->dirty = true;
         if (l->damaged)
                 l->damaged(l->y - ui_list_pitch(ui, l), l->y + l->h + ui_list_pitch(ui, l));
 }
