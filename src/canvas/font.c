@@ -5340,12 +5340,6 @@ static inline struct font_raster_band font_band_of(font_engine address_to e)
                                          e->width, e->grain, e->cross, e->mark, e->track, {0}};
 }
 
-static inline fn font_span(font_engine address_to e, b32 row, b32 xa, b32 xb, b32 cover)
-{
-        struct font_raster_band b = font_band_of(e);
-        font_asm_span(&b, row, xa, xb, cover);
-}
-
 static fn font_flush(font_engine address_to e)
 {
         if (e->cover | e->area)
