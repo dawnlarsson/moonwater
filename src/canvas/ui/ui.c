@@ -13373,11 +13373,6 @@ static int ui_wrap_pitch(const struct ui address_to ui, int type, int size)
         return ui_dev(ui, ui_text_percent > 100 ? line * (int)ui_text_percent / 100 : line);
 }
 
-// The height of a role's text of lines lines at a size:
-static int ui_wrap_tall(const struct ui address_to ui, int type, int size, int lines)
-{
-        return ui_dev(ui, ui_types[type].line) + (lines > 1 ? (lines - 1) * ui_wrap_pitch(ui, type, size) : 0);
-}
 
 /* ---- words from outside ---- */
 // A name that is not the system's own (a file's, off a disk; anything a stranger chose) written as the words of a...
@@ -14726,7 +14721,7 @@ static int ui_view_measure(address_any by, int node, int width)
                 return v->tree.node[node].content[1];
         if (ui_wrap_broken(item->text) || (one ? one : ui_kit_measure_at(v->ui, (string_address)item->text, type, size)) > width)
                 lines = ui_wrap_lines(v->ui, item->text, type, size, width, null, null, 0);
-        return ui_wrap_tall(v->ui, type, size, lines);
+        return ui_dev(v->ui, ui_types[type].line) + (lines > 1 ? (lines - 1) * ui_wrap_pitch(v->ui, type, size) : 0);
 }
 
 // A screen begun: a window width wide (device pixels) and at most limit tall (0: as tall as it comes to; below 0...
@@ -16067,7 +16062,7 @@ static fn ui_file_icon(struct ui address_to ui, unsigned int kind_flags, const c
                 int y0 = (int)(ui_icon_at(top, size, 28) >> 8), y1 = (int)(ui_icon_at(top, size, 40) >> 8), width;
                 string_copy_bounded((string_address)shown, (string_address)label, 6);
                 for (int at = 0; shown[at]; at++)
-                        shown[at] = shown[at] >= 'a' && shown[at] <= 'z' ? (char)(shown[at] - 32) : shown[at];
+                        shown[at] = (char)byte_to_upper((b8)shown[at]);
                 ui_kit_fill(ui, &(struct ui_box){(b32)x0 << 8, (b32)y0 << 8, (b32)x1 << 8, (b32)y1 << 8, 0, 0}, tone, null);
                 width = ui_kit_measure_at(ui, (string_address)shown, UI_LABEL_LARGE, points);
                 ui_kit_text_between_at(ui, x0 + ui_dev(ui, 1), y1 - (y1 - y0 - ui_dev(ui, points) * 7 / 10) / 2, (string_address)shown, UI_LABEL_LARGE, points,
@@ -16092,7 +16087,7 @@ static const char address_to ui_file_extension(const char address_to name, char 
         if (!dot)
                 return into[0] = 0, into;
         for (const char address_to c = dot + 1; *c && at < room - 1; c++)
-                into[at++] = *c >= 'A' && *c <= 'Z' ? (char)(*c + 32) : *c;
+                into[at++] = (char)byte_to_lower((b8)*c);
         into[at] = 0;
         return into;
 }
@@ -16162,7 +16157,7 @@ static fn ui_file_type(char address_to into, positive room, const p8 address_to 
                                 k = 0;
                                 break;
                         }
-                        extension[k++] = (char)(c >= 'a' && c <= 'z' ? c - 32 : c);
+                        extension[k++] = (char)byte_to_upper((b8)c);
                 }
                 extension[k] = 0;
                 if (k)
@@ -16203,7 +16198,7 @@ static fn ui_icon_letter(const char *name, char *into)
                 unsigned char byte = (unsigned char)name[at];
                 if ((byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') || (byte >= '0' && byte <= '9'))
                 {
-                        into[0] = (char)(byte >= 'a' && byte <= 'z' ? byte - 32 : byte);
+                        into[0] = (char)byte_to_upper((b8)byte);
                         return;
                 }
                 if (byte >= 0xc2 && byte <= 0xf4)
