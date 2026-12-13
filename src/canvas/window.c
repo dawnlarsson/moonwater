@@ -2866,7 +2866,7 @@ static unsigned long places_say(const struct places *places, char *into, unsigne
                 for (unsigned int i = 0; i < 6; i++)
                         windows_buf_kv(line, sizeof(line), &pos, " ", nums[i]);
                 windows_buf_put(line, sizeof(line), &pos, "\n", 1);
-                if (length + pos > room)
+                if (pos > room - length)
                         break;
                 memory_copy(into + length, line, pos), length += pos;
         }
