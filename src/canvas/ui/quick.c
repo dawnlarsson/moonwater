@@ -29,9 +29,10 @@
 #include "../jingle.c"
 
 #define QUICK_W 360                   // logical px: the window's width
-#define QUICK_TILE_W 101              // logical px: a tile, three to a row inside the flyout's and the well's pads and two gaps
-#define QUICK_TILE_H 64
-#define QUICK_TILE_ROW 3
+#define QUICK_TILE_H 56               // logical px: a tile three to a row (its symbol over its label)
+#define QUICK_TILE_WIDE_H 48          // logical px: one two to a row (its symbol beside its label)
+#define QUICK_TILE_ROW 3              // the most tiles to a row; the rows share the tiles evenly, each row's filling its width
+#define QUICK_INSET (UI_GAP1 + UI_GAP2) // logical px: the flyout's pad and a well's, each side
 #define QUICK_GLYPH 20                // logical px: a row's symbol
 #define QUICK_VALUE_W 40              // logical px: the slider's number
 #define QUICK_BUTTON 32               // logical px: the foot's buttons and the slider's height
@@ -374,7 +375,7 @@ static int quick_lay(int width, int limit)
         struct quick_big address_to big = quick.big;
         const char address_to labels[QUICK_TILES] = {language_of("Wi-Fi"), language_of("Bluetooth"), language_of("Airplane mode"), WORDS(quick_dark)};
         static const int icons[QUICK_TILES] = {UI_ICON_NETWORK, UI_ICON_BLUETOOTH, UI_ICON_AIRPLANE, UI_ICON_MOON};
-        int shown[QUICK_TILES], count = 0;
+        int shown[QUICK_TILES], count = 0, rows, columns, tile_w;
 
         quick_words();
         for (int k = 0; k < QUICK_TILES; k++)
@@ -384,17 +385,20 @@ static int quick_lay(int width, int limit)
                 if (quick.shows[k])
                         shown[count++] = k;
         }
+        rows = (count + QUICK_TILE_ROW - 1) / QUICK_TILE_ROW, columns = rows ? (count + rows - 1) / rows : 1;
+        tile_w = (QUICK_W - 2 * QUICK_INSET - (columns - 1) * UI_GAP1) / columns;
         // The app's value is the slider's while no hand has it.
         if (!big->brightness.down && !big->brightness.sliding && quick.bright >= 0)
                 big->brightness.value = ui_q(quick.bright);
         ui_view_begin(&big->view, &quick.ui, width, limit);
         ui_col(.class = "flyout")
         {
-                ui_col(.class = "well")
-                        for (int first = 0; first < count; first += QUICK_TILE_ROW)
-                                ui_row(.class = "gap2")
-                                        for (int k = first; k < count && k < first + QUICK_TILE_ROW; k++)
-                                                ui_control(&big->tile[shown[k]], .w = QUICK_TILE_W, .h = QUICK_TILE_H, .on = quick_tile, .arg = shown[k]);
+                ui_col(.class = "well.gap1")
+                        for (int first = 0; first < count; first += columns)
+                                ui_row(.class = "gap1")
+                                        for (int k = first; k < count && k < first + columns; k++)
+                                                ui_control(&big->tile[shown[k]], .w = tile_w, .h = columns < QUICK_TILE_ROW ? QUICK_TILE_WIDE_H : QUICK_TILE_H, .grow = 1,
+                                                           .on = quick_tile, .arg = shown[k]);
                 if (quick.bright >= 0)
                         ui_col(.class = "well")
                                 ui_row(.class = "gap3.level")
@@ -403,19 +407,22 @@ static int quick_lay(int width, int limit)
                                         ui_control(&big->brightness, .grow = 1, .h = QUICK_BUTTON, .on = quick_brightness_moved);
                                         ui_text(big->bright_said, .class = "status", .w = QUICK_VALUE_W);
                                 }
-                ui_row(.class = "gap2.level")
+                ui_col(.class = "well")
                 {
-                        ui_glyph(UI_ICON_BATTERY, .w = QUICK_GLYPH, .h = QUICK_GLYPH, .size = quick.battery, .hidden = quick.battery < 0);
-                        ui_text(big->battery_line, .class = "status", .grow = 1);
-                        ui_control(&big->power, .w = QUICK_BUTTON, .h = QUICK_BUTTON, .on = quick_power_row);
-                        ui_control(&big->settings, .w = QUICK_BUTTON, .h = QUICK_BUTTON, .on = quick_settings_open);
+                        ui_row(.class = "gap2.level")
+                        {
+                                ui_glyph(UI_ICON_BATTERY, .w = QUICK_GLYPH, .h = QUICK_GLYPH, .size = quick.battery, .hidden = quick.battery < 0);
+                                ui_text(big->battery_line, .class = "status", .grow = 1);
+                                ui_control(&big->power, .w = QUICK_BUTTON, .h = QUICK_BUTTON, .on = quick_power_row);
+                                ui_control(&big->settings, .w = QUICK_BUTTON, .h = QUICK_BUTTON, .on = quick_settings_open);
+                        }
+                        if (quick.powers)
+                                ui_row(.class = "gap2", .h = QUICK_BUTTON)
+                                        for (int k = 0; k < QUICK_POWERS; k++)
+                                                if (k < QUICK_POWERS - 1 || quick.sleeps)
+                                                        ui_button(language_text(quick_powers[k].label), .class = "outlined", .grow = 1,
+                                                                  .says = language_text(quick_powers[k].says), .on = quick_power_act, .arg = k);
                 }
-                if (quick.powers)
-                        ui_row(.class = "gap2", .h = QUICK_BUTTON)
-                                for (int k = 0; k < QUICK_POWERS; k++)
-                                        if (k < QUICK_POWERS - 1 || quick.sleeps)
-                                                ui_button(language_text(quick_powers[k].label), .class = "outlined", .grow = 1,
-                                                          .says = language_text(quick_powers[k].says), .on = quick_power_act, .arg = k);
         }
         return ui_view_end(&big->view);
 }

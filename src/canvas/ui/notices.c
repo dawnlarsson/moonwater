@@ -36,7 +36,7 @@
 #define NOTICES_ID_ITEM 1            // a listed item is id NOTICES_ID_ITEM + its index: chosen, it opens Settings
 #define NOTICES_ID_OPEN (NOTICES_ID_ITEM + NOTICES_SHOWN)
 #define NOTICES_ID_DISMISS (NOTICES_ID_OPEN + 1)
-#define NOTICES_CALENDAR_W 340       // logical px: the calendar's width
+#define NOTICES_CALENDAR_W 320       // logical px: the calendar's width
 #define NOTICES_GLYPH 20             // logical px: an item's symbol
 #define NOTICES_TURN 32              // logical px: the month buttons' side
 
@@ -241,9 +241,9 @@ static int notices_calendar_lay(int width, int limit)
                         }
                         if (!c->listed)
                                 ui_text(WORDS(calendar_empty), .class = "quiet");
-                        ui_col(.class = "scroll.gap3")
+                        ui_col(.class = "scroll.gap2")
                                 for (int k = 0; k < c->listed; k++)
-                                        ui_row(.class = "gap3")
+                                        ui_row(.class = "gap2")
                                         {
                                                 ui_glyph(c->glyph[k], .w = NOTICES_GLYPH, .h = NOTICES_GLYPH, .ink = c->ink[k]);
                                                 ui_col(.grow = 1)

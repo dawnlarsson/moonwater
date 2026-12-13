@@ -7932,14 +7932,26 @@ static fn ui_button_draw(struct ui address_to ui, struct ui_control address_to c
         }
         if (tile && !(c->working && !c->disabled))
         {
-                // The symbol over the label, the two in the middle of the tile together.
-                int side = (int)(ui_em(ui, 20) >> 6), line = ui_px(ui, ui_types[type].line), gap = ui_px(ui, 6), top = (oy + ty) / 256 - (side + gap + line) / 2;
+                // A tile twice as wide as it is tall has the symbol at its leading edge and the label after it, on its middle line
+                // (mirrored reading from the right); a narrower one the symbol over the label, the two in its middle together.
+                int side = (int)(ui_em(ui, 20) >> 6), line = ui_px(ui, ui_types[type].line), gap = ui_px(ui, 6), pad = ui_px(ui, 12);
+                int middle = (oy + ty) / 256, centre = (ox + tx) / 256, half = ui_px(ui, c->w) / 2, top = middle - (side + gap + line) / 2, symbol;
+                b32 beside = c->w >= 2 * c->h;
                 char cut[UI_CUT_TEXT];
-                string_address shown = ui_fit(ui, (string_address)(c->label ? c->label : ""), type, ui_px(ui, c->w) - ui_px(ui, 12), cut, sizeof(cut));
-                if (c->role > 0)
-                        ui_icon(ui, c->role - 1, (ox + tx) / 256 - side / 2, top, side, (int)c->value, ink); // value: the symbol's (a radio's bars)
+                string_address shown = ui_fit(ui, (string_address)(c->label ? c->label : ""), type,
+                                              2 * half - (beside ? 2 * pad + (c->role > 0 ? side + gap : 0) : pad), cut, sizeof(cut));
                 width = ui_kit_measure(ui, shown, type);
-                ui_kit_text(ui, (ox + tx) / 256 - width / 2, ui_kit_baseline(ui, top + side + gap, type), shown, type, ink, 0);
+                symbol = !beside ? centre - side / 2 : ui_rtl() ? centre + half - pad - side : centre - half + pad;
+                if (c->role > 0)
+                        ui_icon(ui, c->role - 1, symbol, beside ? middle - side / 2 : top, side, (int)c->value, ink); // value: the symbol's (a radio's bars)
+                if (!beside)
+                        ui_kit_text(ui, centre - width / 2, ui_kit_baseline(ui, top + side + gap, type), shown, type, ink, 0);
+                else
+                {
+                        int after = c->role > 0 ? side + gap : 0;
+                        ui_kit_text(ui, ui_rtl() ? centre + half - pad - after - width : centre - half + pad + after, ui_kit_baseline(ui, middle - line / 2, type),
+                                    shown, type, ink, 0);
+                }
                 return;
         }
         if (c->role > 0 && (!c->label || !c->label[0]) && !(c->working && !c->disabled))
@@ -14217,14 +14229,17 @@ static const struct ui_class ui_classes[] = {
         {"tabs", .margin = {UI_GAP2, UI_GAP2, UI_GAP2, UI_GAP2}, .h = UI_TABS_H},        // a band of segmented tabs: a gap round them
         {"filetabs", .margin = {UI_PAD, UI_PAD, UI_GAP2, 4}, .h = UI_ROW_DENSE},         // a window's strip of files along its top: same height as file explorer sidebar rows
         {"card", .pad = {UI_GAP4, UI_GAP4, UI_GAP4, UI_GAP4}, .gap = UI_GAP3, .fill = UI_ROLE(UI_SURFACE_LOW), .radius = UI_RADIUS + 4},
-        {"flyout", .pad = {UI_GAP2, UI_GAP2, UI_GAP2, UI_GAP2}, .gap = UI_GAP2},          // a panel cell's popup (quick settings, the calendar): its wells in from its edge
-        {"well", .pad = {UI_GAP3, UI_GAP3, UI_GAP3, UI_GAP3}, .gap = UI_GAP2, .fill = UI_ROLE(UI_SURFACE_CONTAINER), .radius = UI_RADIUS}, // a group of a flyout on its own ground
+        // A panel cell's popup (quick settings, the calendar): its wells a hair in from its edge and a hair apart, and a well's pad with
+        // the flyout's the one inset round what it holds (12).
+        {"flyout", .pad = {UI_GAP1, UI_GAP1, UI_GAP1, UI_GAP1}, .gap = UI_GAP1},
+        {"well", .pad = {UI_GAP2, UI_GAP2, UI_GAP2, UI_GAP2}, .gap = UI_GAP2, .fill = UI_ROLE(UI_SURFACE_CONTAINER), .radius = UI_RADIUS}, // a group of a flyout on its own ground
         {"page", .pad = {24, 24, 24, 24}, .gap = 24, .fill = UI_ROLE(UI_SURFACE)},        // a page of the kit's surfaces on the theme's paper: its margin, and the room between its rows
         {"cards", .gap = 24},                                                            // a row of them
         {"window", .pad = {24, 24, 93, 24}, .gap = UI_GAP4},                             // what is on the kit's window (UI_WINDOW): in from its edge, under its title's band
         {"panel", .pad = {25, 25, 25, 25}, .gap = UI_GAP4},                              // what is on the kit's card (UI_CARD): in from its hairline
         {"rule", .h = 1, .margin = {0, 0, UI_GAP4, UI_GAP4}},                            // a hairline between two groups (UI_RULE): a group's gap more on each side of it
         {"meter", .h = 6, .margin = {0, 0, UI_GAP2, 0}},                                 // a progress bar (UI_PROGRESS) under the line that says what it measures
+        {"gap1", .gap = UI_GAP1},                                                        // pieces of one grid (a flyout's tiles)
         {"gap2", .gap = UI_GAP2},                                                        // pieces that go together
         {"gap3", .gap = UI_GAP3},                                                        // actions side by side
         {"level", .align = UI_CENTER},                                                   // a row's children on its middle line
@@ -32512,8 +32527,8 @@ static int battery_minutes(string_address name)
 /* ---- a month: a calendar's page, its days in weeks under the days' initials, the week from the language's first day (@week) ---- */
 
 #define UI_MONTH_WEEKS 6  // the weeks a page shows: every month's days fit in six
-#define UI_MONTH_HEAD 32  // logical px: the band of the days' initials
-#define UI_MONTH_ROW 40   // logical px: a week's band
+#define UI_MONTH_HEAD 24  // logical px: the band of the days' initials
+#define UI_MONTH_ROW 32   // logical px: a week's band
 #define UI_MONTH_H (UI_MONTH_HEAD + UI_MONTH_WEEKS * UI_MONTH_ROW)
 
 struct ui_month
