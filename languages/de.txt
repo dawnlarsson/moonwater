@@ -56,6 +56,7 @@
 # machine-made 2026-12-13 (the panel's values), not yet read by a person: =Taskbar layout =Taskbar size (pixels) =Taskbar inset (pixels) =Taskbar icon size (pixels) =Taskbar icon button length (pixels) =Taskbar text size (pixels) =Taskbar task titles =Taskbar title length (pixels) =Taskbar gap (pixels) =Taskbar button corners (pixels) =Taskbar corners (pixels) =Taskbar fills the screen =Taskbar running mark =Taskbar date =Taskbar show desktop strip =band =centered =dock =line =dot
 # machine-made 2026-12-13 (quick settings, the status cell opens), not yet read by a person: quick_battery_charging quick_battery_full quick_battery_hours quick_battery_minutes quick_dark =Quick settings
 # machine-made 2026-12-13 (the taskbar's Scenes switch), not yet read by a person: =Taskbar Scenes
+# machine-made 2026-12-13 (the taskbar's end padding), not yet read by a person: =Taskbar end padding (pixels)
 @language de
 @name Deutsch
 @translated machine
@@ -973,6 +974,7 @@ wallpaper_unsynced	da83	Die ausgewählten Hintergründe konnten nicht geladen we
 =Taskbar date	f82f	Datum in der Taskleiste
 =Taskbar display	042b	Bildschirm der Taskleiste
 =Taskbar distance from the edge (pixels)	845c	Abstand der Taskleiste vom Rand (Pixel)
+=Taskbar end padding (pixels)	3b97	Abstand an den Enden der Taskleiste (Pixel)
 =Taskbar fills the screen	0434	Taskleiste füllt den Bildschirm
 =Taskbar gap (pixels)	20d7	Lücke in der Taskleiste (Pixel)
 =Taskbar hides for fullscreen	f2f8	Taskleiste blendet sich bei Vollbild aus

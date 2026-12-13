@@ -2011,7 +2011,6 @@ static positive compositor_timers_arm(positive now, unsigned int fence_at, int h
         if (compositor.band)
         {
                 compositor_soon(&until, compositor_volume.look_at ? compositor_volume.look_at : 1);
-                compositor_soon(&until, taskbar_moon_due(now));
                 compositor_soon(&until, taskbar_starting_due());
         }
         compositor_soon(&until, compositor_predict_due());
@@ -2487,7 +2486,7 @@ b32 compositor_main()
                         compositor_wl_frame_at = 0, compositor_wl_jit_sent(now), compositor_wl_frame();
                 compositor_wl_wake();
 #endif
-                compositor_taskbar_slide(now), compositor_moon_keep(now), compositor_starting_keep(now);
+                compositor_taskbar_slide(now), compositor_starting_keep(now);
                 if (!compositor_card_holds()) compositor_wall_keep();
                 compositor_walls_keep(now);
                 compositor_present_pass();

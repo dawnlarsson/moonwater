@@ -668,75 +668,7 @@ static void compositor_starting_keep(positive now)
 }
 
 /*
-        The moon's motion, asked on every pass of the loop before a frame: a step of its turn, or its growth toward the pointer over it and
-        the launcher, damages the moon's square on each band as far as it grows, and that alone; the band's other plates are not made
-        again for it (taskbar_moon_damaged, which taskbar_meets tells apart from a change under them). At rest, nothing.
-*/
-static void compositor_moon_keep(positive now)
-{
-        if (!compositor.band || !compositor.table || !taskbar_moon_tick(now, compositor_launcher_row() >= 0))
-                return;
-        for (int band = 0; band < compositor_bands(); band++)
-        {
-                struct taskbar_view view = compositor_taskbar_view_for(band);
-                int x, y, w, h, most, rect[4];
-
-                if (!taskbar_slot(&view, TASKBAR_LAUNCHER, &x, &y, &w, &h) || w <= 0 || h <= 0)
-                        continue;
-                most = taskbar_moon_most(w < h ? w : h);
-                {
-                        int square[4] = {x - most, y - most, w + 2 * most, h + 2 * most}, glow[4], shown = taskbar_moon_glow_level() > 0;
-
-                        // While the glow is shown, or was in the last frame, its square is the moon's damage: past the band, and nothing else.
-                        if (taskbar_moon_glow_was(band, shown) | shown && taskbar_moon_glow_square(&view, glow))
-                                memory_copy(square, glow, sizeof(square));
-                        compositor_damage_over(square[0], square[1], square[2], square[3]);
-                        rect[0] = square[0] < 0 ? 0 : square[0], rect[1] = square[1] < 0 ? 0 : square[1];
-                        rect[2] = square[0] + square[2] > compositor.width ? compositor.width : square[0] + square[2];
-                        rect[3] = square[1] + square[3] > compositor.height ? compositor.height : square[1] + square[3];
-                }
-                taskbar_moon_damaged(band, rect);
-        }
-}
-
-/*
-        The moon's glow of the band being drawn as a frame of its own (taskbar_moon_glow): its square, premultiplied and blended over what is
-        under it, put under the band's plates so the moon is over it. Its pixels are a buffer a band, made as large as the square when it
-        is first wanted larger (the card forgets the one before). Answers how many frames: 1, or 0 with the moon at rest.
-*/
-static struct
-{
-        unsigned int *pixels;
-        unsigned long bytes;
-} compositor_glow[WINDOWS_OUTPUTS];
-
-static unsigned int compositor_moon_glow_frame_for(int band, struct compositor_frame *frame)
-{
-        struct taskbar_view view = compositor_taskbar_view_for(band);
-        unsigned int at = (unsigned int)band < WINDOWS_OUTPUTS ? (unsigned int)band : 0;
-        int square[4];
-        unsigned long bytes, pitch;
-        void *p;
-
-        if (taskbar_moon_glow_level() <= 0 || !taskbar_moon_glow_square(&view, square))
-                return 0;
-        // (its rows on whole 64-byte lines, as a card that finds a picture's row only on a line reads it where it is: no copy of it)
-        pitch = ((unsigned long)square[2] + 15) & ~15ul;
-        bytes = pitch * (unsigned long)square[3] * 4;
-        p = compositor_glow[at].pixels;
-        if (!mem_buf_grow(&p, &compositor_glow[at].bytes, bytes, MEM_BUF_GPU_FORGET))
-                return compositor_glow[at].pixels = 0, 0;
-        compositor_glow[at].pixels = (unsigned int *)p;
-        if (!taskbar_moon_glow(&view, compositor_glow[at].pixels, pitch, square))
-                return 0;
-        memory_zero(frame, sizeof(*frame));
-        frame->x = square[0], frame->y = square[1], frame->width = square[2], frame->height = square[3], frame->scale = view.scale;
-        frame->pixels = compositor_glow[at].pixels, frame->pitch = pitch, frame->blend = 1, frame->slot = -5, frame->square = 15;
-        return 1;
-}
-
-/*
-        The moon's menu (taskbar_menu) as a frame of its own over everything, while it is up: its picture drawn again only when the menu
+        The launcher's menu (taskbar_menu) as a frame of its own over everything, while it is up: its picture drawn again only when the menu
         says it changed (a hover, a press's ripple), into a buffer made as large as it when it is first wanted larger. Answers how many.
 */
 static struct

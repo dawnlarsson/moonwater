@@ -144,6 +144,7 @@
 #define SETTING_TASKBAR_MARK_PATH "/root/taskbar.mark"
 #define SETTING_TASKBAR_DATE_PATH "/root/taskbar.date"
 #define SETTING_TASKBAR_DESKTOP_PATH "/root/taskbar.desktop"
+#define SETTING_TASKBAR_ENDS_PATH "/root/taskbar.ends"
 // Each Scene's wallpaper (the compositor's wallpaper.c). The Scenes' words, a line a Scene (the screen's name, the Scene's number among its
 // desktop Scenes from 1, and its word), written by the compositor alone: the command asks it to with a file of its own whose name starts
 // SETTING_WALLPAPER_ASK (wallpaper.c's compositor_walls_asks). The pictures remembered, a name a line, the most recent first, written by the
@@ -818,7 +819,7 @@ static const struct settings_row settings_rows[] = {
                       .path = SETTING_TASKBAR_LAYOUT_PATH, .standard = "dock", .reset = "dock",
                       .refusal = "taskbar layout is band, centered or dock, not %s\n",
                       .usage = "taskbar layout [band|centered|dock]",
-                      .help = "the taskbar as a bar along the screen with the tasks and their titles at its start, the same bar with the tasks' icons in the middle, or a round dock floating in from the edge with the pinned programs at its start and the others in the middle; every other taskbar value that is auto follows it [dock]"),
+                      .help = "the taskbar as a bar along the screen with the tasks and their titles at its start, the same bar with the tasks' icons in the middle, or a round dock floating in from the edge, as long as what it holds, in the middle; every other taskbar value that is auto follows it [dock]"),
     SETTING_PLAIN_ROW(null, "Taskbar position", SETTINGS_CHOICE, 0, ("taskbar", "position"), "position ", "bottom top left right",
                       .path = SETTING_TASKBAR_POSITION_PATH, .standard = "bottom", .reset = "bottom",
                       .refusal = "taskbar position is bottom, top, left or right, not %s\n",
@@ -901,7 +902,7 @@ static const struct settings_row settings_rows[] = {
     SETTING_PLAIN_ROW(null, "Taskbar gap (pixels)", SETTINGS_SLIDER, 0, ("taskbar", "gap"), "gap ", null,
                       .type = SETTING_NUMBER, .path = SETTING_TASKBAR_GAP_PATH, .standard = "4", .reset = "auto", .unit = "px", .low = 0, .high = 32,
                       .usage = "taskbar gap [PX|auto]",
-                      .help = "the room between two tasks and at the taskbar's ends, 0 to 32 pixels at the taskbar scale; auto is the layout's [auto]"),
+                      .help = "the room between two tasks, 0 to 32 pixels at the taskbar scale; auto is the layout's [auto]"),
     SETTING_PLAIN_ROW(null, "Taskbar button corners (pixels)", SETTINGS_SLIDER, 0, ("taskbar", "radius"), "radius ", null,
                       .type = SETTING_NUMBER, .path = SETTING_TASKBAR_RADIUS_PATH, .standard = "32", .reset = "auto", .unit = "px", .low = 0, .high = 32,
                       .usage = "taskbar radius [PX|auto]",
@@ -913,13 +914,13 @@ static const struct settings_row settings_rows[] = {
     SETTING_PLAIN_ROW(null, "Taskbar tasks place", SETTINGS_CHOICE, 0, ("taskbar", "tasks"), "tasks ", "auto start center split",
                       .path = SETTING_TASKBAR_TASKS_PATH, .standard = "auto", .reset = "auto",
                       .usage = "taskbar tasks [auto|start|center|split]",
-                      .help = "the launcher and the tasks at the start of the taskbar, in the middle of the screen, or split: the pinned programs at the start and the others in the middle; the pinned come first in each; auto is the layout's [auto]"),
+                      .help = "the launcher and the tasks at the start of the taskbar, in the middle of the screen, or split: the pinned programs at the start and the running ones in the middle; the pinned programs not running come first, beside the launcher; auto is the layout's [auto]"),
     SETTING_PLAIN_ROW(null, "Taskbar fills the screen", SETTINGS_CHOICE, 0, ("taskbar", "fill"), "fill ", "auto off on",
                       .path = SETTING_TASKBAR_FILL_PATH, .standard = "auto", .reset = "auto",
                       .usage = "taskbar fill [auto|off|on]",
                       .help = "the taskbar as long as the screen less its distance from the edge; off, as long as what it holds, in the middle; auto is the layout's [auto]"),
     SETTING_PLAIN_ROW(null, "Taskbar distance from the edge (pixels)", SETTINGS_SLIDER, 0, ("taskbar", "edge"), "edge ", null,
-                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_EDGE_PATH, .standard = "10", .reset = "auto", .unit = "px", .low = 0, .high = 48,
+                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_EDGE_PATH, .standard = "8", .reset = "auto", .unit = "px", .low = 0, .high = 48,
                       .usage = "taskbar edge [PX|auto]",
                       .help = "how far the taskbar floats in from the edge of the screen, 0 to 48 pixels at the taskbar scale; auto is the layout's [auto]"),
     SETTING_PLAIN_ROW(null, "Taskbar running mark", SETTINGS_CHOICE, 0, ("taskbar", "mark"), "mark ", "auto line dot none",
@@ -934,6 +935,10 @@ static const struct settings_row settings_rows[] = {
                       .path = SETTING_TASKBAR_DESKTOP_PATH, .standard = "auto", .reset = "auto",
                       .usage = "taskbar desktop [auto|off|on]",
                       .help = "a strip at the end of the taskbar that puts every window away, and a press again brings them back; auto is the layout's [auto]"),
+    SETTING_PLAIN_ROW(null, "Taskbar end padding (pixels)", SETTINGS_SLIDER, 0, ("taskbar", "ends"), "ends ", null,
+                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_ENDS_PATH, .standard = "10", .reset = "auto", .unit = "px", .low = 0, .high = 32,
+                      .usage = "taskbar ends [PX|auto]",
+                      .help = "the room at the taskbar's two ends, before the launcher or the first task and after the clock, 0 to 32 pixels at the taskbar scale; auto is the layout's [auto]"),
     //  A special row (host.c locale_taskbar_pinned) whose file the compositor watches: the whole line is the programs pinned.
     {null, "Taskbar pinned programs (or none)", SETTINGS_FIELD, 0, SETTINGS_LINE, {"taskbar", "pinned"}, "pinned ", null, {"taskbar", "pinned"}, null, 0,
      .usage = "taskbar pinned [LINE|none]",

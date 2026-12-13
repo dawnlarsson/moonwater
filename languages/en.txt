@@ -915,6 +915,7 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =Taskbar date	f82f	Taskbar date
 =Taskbar display	042b	Taskbar display
 =Taskbar distance from the edge (pixels)	845c	Taskbar distance from the edge (pixels)
+=Taskbar end padding (pixels)	3b97	Taskbar end padding (pixels)
 =Taskbar fills the screen	0434	Taskbar fills the screen
 =Taskbar gap (pixels)	20d7	Taskbar gap (pixels)
 =Taskbar hides for fullscreen	f2f8	Taskbar hides for fullscreen

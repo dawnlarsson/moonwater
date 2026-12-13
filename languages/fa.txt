@@ -57,6 +57,7 @@
 # machine-made 2026-12-13 (the panel's values), not yet read by a person: =Taskbar layout =Taskbar size (pixels) =Taskbar inset (pixels) =Taskbar icon size (pixels) =Taskbar icon button length (pixels) =Taskbar text size (pixels) =Taskbar task titles =Taskbar title length (pixels) =Taskbar gap (pixels) =Taskbar button corners (pixels) =Taskbar corners (pixels) =Taskbar fills the screen =Taskbar running mark =Taskbar date =Taskbar show desktop strip =band =centered =dock =line =dot
 # machine-made 2026-12-13 (quick settings, the status cell opens), not yet read by a person: quick_battery_charging quick_battery_full quick_battery_hours quick_battery_minutes quick_dark =Quick settings
 # machine-made 2026-12-13 (the taskbar's Scenes switch), not yet read by a person: =Taskbar Scenes
+# machine-made 2026-12-13 (the taskbar's end padding), not yet read by a person: =Taskbar end padding (pixels)
 @language fa
 @name فارسی
 @translated machine
@@ -975,6 +976,7 @@ wallpaper_unsynced	da83	تصاویر زمینه برگزیده دریافت نش
 =Taskbar date	f82f	تاریخ در نوار وظیفه
 =Taskbar display	042b	نمایشگر نوار وظیفه
 =Taskbar distance from the edge (pixels)	845c	فاصلهٔ نوار وظیفه از لبه (پیکسل)
+=Taskbar end padding (pixels)	3b97	فاصله در دو سر نوار وظیفه (پیکسل)
 =Taskbar fills the screen	0434	نوار وظیفه صفحه را پر می‌کند
 =Taskbar gap (pixels)	20d7	فاصلهٔ میان دکمه‌ها در نوار وظیفه (پیکسل)
 =Taskbar hides for fullscreen	f2f8	نوار وظیفه در حالت تمام‌صفحه پنهان می‌شود

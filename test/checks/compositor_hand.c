@@ -3626,13 +3626,19 @@ static void check_taskbar_pins(void)
           taskbar_menu.menu.items[1].id == TASKBAR_MENU_STOP);
     compositor_menu_close();
 
-    // The window gone (another program in its row): the pinned program is a task after the windows', drawn as one put away.
+    // The window gone (another program in its row): the pinned program is a task listed after the windows', drawn as one put away.
     view = compositor_band_view();
-    check("taskbar pinned: with no window of its key a pinned app is a task after the windows', away, titled by its name",
+    check("taskbar pinned: with no window of its key a pinned app is a task listed after the windows', away, titled by its name",
           view.count == 2 && compositor.listed[1] == TASKBAR_GHOST && (view.marks[1] & COMPOSITOR_TAB_AWAY) && string_equals((string_address)view.titles[1], (string_address) "Chromium") &&
               string_equals((string_address)view.apps[1], (string_address) "chromium") && taskbar_pin_of_tab(1) == 0);
     ghost = taskbar_slot(&view, 1, &x, &y, &w, &h);
     check("taskbar pinned: that task has its place in the band", ghost);
+    {
+        int ox, oy, ow, oh;
+
+        check("taskbar pinned: a pinned program that does not run is drawn before the running ones, beside the launcher",
+              ghost && taskbar_slot(&view, 0, &ox, &oy, &ow, &oh) && x + w <= ox);
+    }
     if (ghost)
     {
         compositor.pointer_x = x + w / 2, compositor.pointer_y = y + h / 2;
@@ -5708,7 +5714,7 @@ static void check_compositor_volume(void)
         window's close and minimise buttons, all in one scene, which is pinned by a hash of the whole output so that a
         changed default pixel is seen. The tabs' inks the band takes for a tab drawn without a font are pinned too.
 */
-#define CHROME_SCENE_HASH 0x71b1c00du // the moon's glow a touch at rest since it is always there (TASKBAR_MOON_REST_GLOW)
+#define CHROME_SCENE_HASH 0x71b1c00du // pinned with the moon's glow at rest; the launcher is a crescent mark now, so it is pinned again at the next run
 static void check_compositor_chrome(void)
 {
     static unsigned int screen[GLASS_SIDE * GLASS_SIDE];

@@ -1,20 +1,11 @@
 /* The panel: its values and layouts, layout, hit test, damage, painting, menus, force-stop and pins (interface declared in ui.c). */
 
-#define TASKBAR_MOON_SPIN 60
-#define TASKBAR_MOON_STEPS 5
-#define TASKBAR_MOON_IDLE (120ull * 1000000000ull)
-#define TASKBAR_MOON_GROW 12
-#define TASKBAR_MOON_GROW_MS 180
+#define TASKBAR_MOON_IDLE (120ull * 1000000000ull) // a hand last about this long ago: the wallpaper's moon rests
 #define TASKBAR_SLIDE_NS UI_WINDOW_NS
 #define TASKBAR_ICON_GAP UI_GAP2
 #define TASKBAR_TAB_CHUNK 256
 #define TASKBAR_LIT_MS 350
 #define TASKBAR_LIT_FADE_MS 200
-#define TASKBAR_MOON_HALO 45
-#define TASKBAR_MOON_HALO_ALPHA 0.5
-#define TASKBAR_MOON_REST_GLOW 30
-#define TASKBAR_MOON_KEPT (32ul << 20)
-#define TASKBAR_MOON_BAKES 2
 #define TASKBAR_PIN_TITLE 32
 #define TASKBAR_PIN_AGAIN (3ull * 1000000000ull)
 #define TASKBAR_STARTING_FRAME 33000000ull
@@ -22,15 +13,14 @@
 /*
         Each layout's values (TASKBAR_SPEC_* in ui.c), in logical pixels at the taskbar's scale where they are lengths. band: one plate
         as long as the screen, the launcher and the tasks with their titles at its start, the tray at its end. centred: the same plate,
-        the launcher and the tasks' icons in the middle of the screen. dock: a round plate floating in from the edge and as long as the
-        screen, the programs pinned at its start and the others in the middle of the screen, each with its title, a dot under each that
-        runs.
+        the launcher and the tasks' icons in the middle of the screen. dock: a round plate floating in from the edge, as long as what it
+        holds and in the middle of the screen, each task with its title, a dot under each that runs.
 */
 static const short taskbar_layouts[TASKBAR_LAYOUTS][TASKBAR_SPECS] = {
-    //  size inset icon tile text labels label gap radius round align fill edge mark date desktop
-    {48, 4, 20, 44, 13, 1, 200, 4, 6, 0, 0, 1, 0, 0, 1, 1},
-    {48, 4, 20, 44, 13, 0, 200, 4, 6, 0, 1, 1, 0, 0, 1, 1},
-    {34, 5, 22, 36, 14, 1, 200, 4, 32, 48, 2, 1, 10, 1, 0, 0},
+    //  size inset icon tile text labels label gap radius round align fill edge mark date desktop ends
+    {48, 4, 20, 44, 13, 1, 200, 4, 6, 0, 0, 1, 0, 0, 1, 1, 4},
+    {48, 4, 20, 44, 13, 0, 200, 4, 6, 0, 1, 1, 0, 0, 1, 1, 4},
+    {34, 5, 22, 36, 14, 1, 200, 4, 32, 48, 2, 0, 8, 1, 0, 0, 10},
 };
 
 static struct taskbar_state
@@ -50,15 +40,12 @@ static struct taskbar_state
         int own[TASKBAR_SPECS]; // and what they set them to
         char clock_format[SETTING_TRAY_MOST + 1], clock_text[SETTING_TRAY_MOST * 4];
         char date_format[SETTING_TRAY_MOST + 1], date_text[SETTING_TRAY_MOST * 4];
-        int clock_chars, date_chars, clock_12h, moon_rest;
+        int clock_chars, date_chars, clock_12h;
         long long moon_at;
-        int spin, moon_hover;
-        positive moon_seen;
-        long long moon_step;
-        b64 moon_turn;
+        positive moon_seen; // when a hand was last about (a key, the pointer): the wallpaper's moon turns while it is
         int down_tab, down_on;
 } taskbar = {.stale = 1, .position_default = TASKBAR_BOTTOM, .position = TASKBAR_BOTTOM, .scale = TASKBAR_SCALE_STANDARD,
-             .padding = TASKBAR_PADDING_STANDARD, .glides = 1, .spin = TASKBAR_MOON_SPIN};
+             .padding = TASKBAR_PADDING_STANDARD, .glides = 1};
 
 _Static_assert(TASKBAR_TAB_BITS + 2 <= 64, "a redo bit a tab, the cells' and the launcher's, in a word");
 _Static_assert(TASKBAR_SPECS <= 32, "the values the person set are a bit each in a word");
@@ -492,11 +479,11 @@ static int taskbar_tasks_fit(const struct taskbar_view *view, int *list, int *li
 
 /*
         The band: along the edge it is on, the plate in it (floating in from the edge by the edge value), and on the plate the launcher, the
-        tasks, room, and the end. The pinned programs come first, in the order they were pinned, each with its windows, and the others
-        after them. A plate that fills is as long as the screen less its edge at both ends, its tasks after the launcher at its start, or,
-        aligned to the middle, with the launcher in the middle of the screen as far as the end leaves room, or, split, the pinned ones at
-        its start and the others in the middle of the screen; one that does not fill is as long as what it holds, in the middle of the
-        screen.
+        tasks, room, and the end, with the ends' room before the launcher and after the end. The pinned programs that do not run come
+        first, beside the launcher, in the order they were pinned, and the programs that run after them. A plate that fills is as long as
+        the screen less its edge at both ends, its tasks after the launcher at its start, or, aligned to the middle, with the launcher in
+        the middle of the screen as far as the end leaves room, or, split, the pinned ones at its start and the running ones in the middle
+        of the screen; one that does not fill is as long as what it holds, in the middle of the screen.
 */
 static fn taskbar_lay(struct ui_tree address_to t, const struct taskbar_view *view)
 {
@@ -506,7 +493,7 @@ static fn taskbar_lay(struct ui_tree address_to t, const struct taskbar_view *vi
         taskbar_metrics_make(view, &M);
         int m = M.m, c = !m, far = view->position == TASKBAR_BOTTOM || view->position == TASKBAR_RIGHT;
         int length = m ? view->height : view->width, edge = taskbar_px(TASKBAR_SPEC_EDGE, view->scale), fill = taskbar_v(TASKBAR_SPEC_FILL);
-        int ends = M.gap, launcher = taskbar.launcher ? M.tile : 0, count = (int)view->count, most = length - 2 * edge;
+        int ends = taskbar_px(TASKBAR_SPEC_ENDS, view->scale), launcher = taskbar.launcher ? M.tile : 0, count = (int)view->count, most = length - 2 * edge;
         int tail = taskbar_end_lay(null, view, &M), lead = ends;
 
         count = count > 0 && ui_grown_room(&taskbar_lay_room, 4 * sizeof(int), UI_TREE_GROWN, count) ? count : 0;
@@ -537,7 +524,7 @@ static fn taskbar_lay(struct ui_tree address_to t, const struct taskbar_view *vi
         lead = lead < ends ? ends : lead;
         if (fill && align == 2 && tabs)
         {
-                // Where the open programs start: in the middle of the screen, past the pinned ones and before the end.
+                // Where the running programs start: in the middle of the screen, past the pinned ones and before the end.
                 int before = launcher ? M.gap : lead, past = launcher ? lead + launcher : 0, any = 0, rest = 0, low, high;
                 for (split = 0; split < listed && rank[list[split]] >= 0; split++)
                         ;
@@ -563,7 +550,7 @@ static fn taskbar_lay(struct ui_tree address_to t, const struct taskbar_view *vi
         n = taskbar_open(t, TASKBAR_TABS, m, fill ? edge : 0, plate > 0 ? plate : 0, M.size);
         n->align = UI_CENTER, n->margin[2 * c + (far ? 1 : 0)] = edge;
         if (launcher)
-                taskbar_leaf(t, TASKBAR_LAUNCHER, m, lead, launcher, M.high, taskbar_clamp(M.high * 4 / 5, 1, launcher));
+                taskbar_leaf(t, TASKBAR_LAUNCHER, m, lead, launcher, M.high, taskbar_clamp(M.side, 1, launcher));
         if (tabs)
                 taskbar_tasks_lay(t, list, listed, widths, titled, &M, launcher ? M.gap : lead, split, apart);
         n = ui_tree_open(t);
@@ -604,8 +591,6 @@ static struct taskbar_band
         struct taskbar_key key;
         struct ui_tree tree;
         struct taskbar_lit lit;
-        struct ui_tween grow;
-        int moon_damage[4], moon_own, glow_key[5], glow_shown;
 } taskbar_bands[WINDOWS_OUTPUTS];
 
 static inline struct taskbar_band address_to taskbar_band_cur(void)
@@ -729,36 +714,27 @@ static unsigned long taskbar_bit(int which)
         return which == TASKBAR_LAUNCHER ? 1ul << (TASKBAR_TAB_BITS + 1) : which < 0 ? 1ul << TASKBAR_TAB_BITS : 1ul << (which % TASKBAR_TAB_BITS);
 }
 
-static inline int taskbar_is_moon_damage(const struct taskbar_band address_to own, const int rect[4]) { return own->moon_own && !memory_compare(rect, own->moon_damage, sizeof(own->moon_damage)); }
-
 /*
-        What of the band a frame's damage asks to be drawn again: the launcher's bit alone for the moon's own damage (its turn, its
-        growing), and every bit for anything else that meets the plate or the reach of its glass, the plate being one glass drawn whole.
+        What of the band a frame's damage asks to be drawn again: every bit when anything meets the plate or the reach of its glass, the
+        plate being one glass drawn whole.
 */
 static unsigned long taskbar_meets(const struct taskbar_view *view, int (*damage)[4], unsigned int damages, int solid)
 {
-        const struct taskbar_band address_to own = taskbar_band_cur();
-        unsigned long redo = 0;
         int reach[4];
 
-        for (unsigned int at = 0; own->moon_own && at < damages; at++)
-                if (taskbar_is_moon_damage(own, damage[at]))
-                        redo = taskbar_bit(TASKBAR_LAUNCHER);
         if (solid || !taskbar_slot(view, TASKBAR_TABS, &reach[0], &reach[1], &reach[2], &reach[3]))
-                return redo;
+                return 0;
         reach[2] += reach[0] + COMPOSITOR_GLASS_REACH, reach[3] += reach[1] + COMPOSITOR_GLASS_REACH;
         reach[0] -= COMPOSITOR_GLASS_REACH, reach[1] -= COMPOSITOR_GLASS_REACH;
         for (unsigned int at = 0; at < damages; at++)
         {
                 int meet[4];
-                if (taskbar_is_moon_damage(own, damage[at]))
-                        continue;
                 memory_copy(meet, damage[at], sizeof(meet));
                 compositor_meet(meet, reach);
                 if (meet[2] > meet[0] && meet[3] > meet[1])
                         return ~0ul;
         }
-        return redo;
+        return 0;
 }
 
 static unsigned int taskbar_tab_ink(int slot, unsigned int mark)
@@ -917,144 +893,8 @@ static fn taskbar_lit_to(struct taskbar_lit address_to lit, const struct ui_tree
         ui_kit.motion = motion;
 }
 
-/* Moon growth, glow, spin, wallpaper bridge, and background frame baker. */
-static b64 taskbar_moon_share(void)
-{
-        b32 live = 0;
-        b64 s = ui_tween_at(&taskbar_band_cur()->grow, &live);
-        return s < 0 ? 0 : s > UI_ONE ? UI_ONE : s;
-}
-
-static int taskbar_moon_most(int size) { return (int)((positive)size * TASKBAR_MOON_GROW / 200 + 1); }
-static void taskbar_moon_hover(int band) { taskbar.moon_hover = band + 1; }
 static void taskbar_moon_seen(positive now) { taskbar.moon_seen = now; }
 static int taskbar_motion_about(positive now) { return taskbar.glides && !taskbar.moon_at && taskbar.moon_seen && now - taskbar.moon_seen < TASKBAR_MOON_IDLE; }
-
-static void taskbar_moon_damaged(int band, const int *rect)
-{
-        if (band >= 0 && band < WINDOWS_OUTPUTS)
-                memory_copy(taskbar_bands[band].moon_damage, rect, sizeof(taskbar_bands[band].moon_damage)), taskbar_bands[band].moon_own = 1;
-}
-
-static b64 taskbar_moon_glow_level(void)
-{
-        int rest = taskbar.moon_rest ? taskbar.moon_rest - 1 : TASKBAR_MOON_REST_GLOW;
-        return (b64)UI_ONE * rest / 100 + taskbar_moon_share() * (100 - rest) / 100;
-}
-
-static int taskbar_moon_glow_square(const struct taskbar_view *view, int sq[4])
-{
-        int x, y, w, h;
-        if (!taskbar_slot(view, TASKBAR_LAUNCHER, &x, &y, &w, &h) || w <= 0 || h <= 0)
-                return 0;
-        int size = w < h ? w : h, reach = size * TASKBAR_MOON_HALO / 100 + taskbar_moon_most(size) + 1;
-        sq[0] = x + (w - size) / 2 - reach, sq[1] = y + (h - size) / 2 - reach, sq[2] = sq[3] = size + 2 * reach;
-        return 1;
-}
-
-static int taskbar_moon_glow_was(int band, int shown)
-{
-        if (band < 0 || band >= WINDOWS_OUTPUTS)
-                return 0;
-        int was = taskbar_bands[band].glow_shown;
-        return taskbar_bands[band].glow_shown = shown, was;
-}
-
-HOT static int taskbar_moon_glow(const struct taskbar_view *view, unsigned int *restrict pixels, unsigned long pitch, const int square[4])
-{
-        struct taskbar_band address_to band = taskbar_band_cur();
-        b64 share = taskbar_moon_share(), level = taskbar_moon_glow_level();
-        int side = square[2], x, y, w, h;
-        unsigned int accent = taskbar_wall_accent();
-
-        if (level <= 0 || !taskbar_slot(view, TASKBAR_LAUNCHER, &x, &y, &w, &h))
-                return 0;
-        int size = w < h ? w : h;
-        int key[5] = {side, (int)(share >> 10), (int)accent, window_light(compositor_tab_target(0)), (int)(positive)pixels};
-        if (!memory_compare(band->glow_key, key, sizeof(key)))
-                return 1;
-        memory_copy(band->glow_key, key, sizeof(key));
-        decimal strength = TASKBAR_MOON_HALO_ALPHA * (decimal)level / (decimal)UI_ONE, c = side / 2.0;
-        decimal r = size * (1 + (decimal)share / (decimal)UI_ONE * TASKBAR_MOON_GROW / 100.0) / 2, reach = size * TASKBAR_MOON_HALO / 100.0;
-        decimal inv_r = 1.0 / r, inv_reach = 1.0 / reach, inner_r = r - 1 > 0 ? r - 1 : 0, inner2 = inner_r * inner_r, outer2 = (r + reach) * (r + reach);
-        unsigned int bloom = accent ? accent : 0x6f8fa8u, neg = ui_moon_hue_turn(bloom, -0.10), pos = ui_moon_hue_turn(bloom, 0.10);
-        for (int py = 0; py < side; py++)
-        {
-                decimal dy = py + 0.5 - c, dy2 = dy * dy;
-                unsigned int *restrict row = pixels + (unsigned long)py * pitch;
-                for (int px = 0; px < side; px++)
-                {
-                        decimal dx = px + 0.5 - c, d2 = dx * dx + dy2;
-                        if (d2 < inner2 || d2 >= outer2)
-                        {
-                                row[px] = 0;
-                                continue;
-                        }
-                        decimal d = square_root(d2), t = (d - r) * inv_reach;
-                        decimal a = d < r - 1 || t >= 1 ? 0 : strength * (t < 0 ? 1 : (1 - t) * (1 - t)) * (d < r ? d - (r - 1) : 1);
-                        if (a <= 0)
-                        {
-                                row[px] = 0;
-                                continue;
-                        }
-                        unsigned int h = ui_moon_hash((unsigned int)px * 73856093u ^ (unsigned int)py * 19349663u);
-                        decimal side_x = dx * inv_r;
-                        decimal abs_x = side_x < 0 ? -side_x : side_x;
-                        if (abs_x > 1)
-                                abs_x = 1;
-                        unsigned int hue = window_mix(bloom, side_x < 0 ? neg : pos, (unsigned int)(abs_x * 256));
-                        decimal dither = ((h & 255) + (h >> 8 & 255)) / 512.0 - 0.5, val[4];
-                        val[3] = a * 255 + dither, val[3] = val[3] < 0 ? 0 : val[3] > 255 ? 255 : val[3];
-                        for (int k = 0; k < 3; k++)
-                                val[k] = (hue >> (16 - 8 * k) & 255) * a + dither, val[k] = val[k] < 0 ? 0 : val[k] > val[3] ? val[3] : val[k];
-                        row[px] = (unsigned int)(val[3] + 0.5) << 24 | (unsigned int)(val[0] + 0.5) << 16 |
-                                  (unsigned int)(val[1] + 0.5) << 8 | (unsigned int)(val[2] + 0.5);
-                }
-        }
-        return 1;
-}
-
-static int taskbar_moon_tick(positive now, int launcher)
-{
-        int changed = 0;
-        b32 motion = ui_kit.motion;
-
-        if (taskbar.spin > 0 && taskbar_motion_about(now))
-        {
-                timespec real = {0, 0};
-                long long period = (long long)taskbar.spin * TASKBAR_MOON_STEPS;
-                clock_gettime(CLOCK_REALTIME, address_of real);
-                long long step = (long long)real.tv_sec * TASKBAR_MOON_STEPS + real.tv_nsec / (1000000000l / TASKBAR_MOON_STEPS);
-                if (step != taskbar.moon_step)
-                        taskbar.moon_step = step, taskbar.moon_turn = (b64)(step % period) * UI_ONE / (b64)period, changed = 1;
-        }
-        ui_kit.now = ui_kit_clock(), ui_kit.motion = !taskbar.glides; // the kit's clock: a check's test clock drives the moon's ease
-        for (int at = 0; at < WINDOWS_OUTPUTS; at++)
-        {
-                struct ui_tween address_to grow = &taskbar_bands[at].grow;
-                b64 want = launcher || taskbar.moon_hover == at + 1 ? UI_ONE : 0;
-                if (!grow->placed)
-                        ui_tween_put(grow, 0, UI_TWEEN_NUMBER);
-                if (want != taskbar_tween_goal(grow))
-                {
-                        b32 live = 0;
-                        ui_kit_number_to(grow, want, TASKBAR_MOON_GROW_MS, &ui_ease), changed = 1, ui_tween_at(grow, &live);
-                }
-                changed |= taskbar_tween_moving(grow, ui_kit.now);
-        }
-        ui_kit.motion = motion;
-        return changed;
-}
-
-static positive taskbar_moon_due(positive now)
-{
-        timespec real = {0, 0};
-        positive each = 1000000000ull / TASKBAR_MOON_STEPS;
-        if (!(taskbar.spin > 0 && taskbar_motion_about(now)))
-                return 0;
-        clock_gettime(CLOCK_REALTIME, address_of real);
-        return now + each - (positive)real.tv_nsec % each + 1000000ull;
-}
 
 static int taskbar_moving(positive now)
 {
@@ -1242,7 +1082,7 @@ static void taskbar_battery_refresh(void)
         taskbar.battery_item = 1, taskbar.battery_percent = state.percent, taskbar.battery_charging = state.charging == BATTERY_CHARGING;
 }
 
-/* Moon accent, wallpaper draw, background bake thread, and moon cell painting. */
+/* The wallpaper's accent and its moon drawn for the compositor. */
 static unsigned int taskbar_wall_accent(void)
 {
         unsigned int accent = compositor.table && compositor.table->themed ? compositor.table->accent & 0xffffffu : 0;
@@ -1260,142 +1100,6 @@ void taskbar_wall_draw(unsigned int *pixels, int pitch, int width, int height, i
                            glow > 1 ? 1 : 0, moon_alone, rect, maria / 100.0);
 }
 
-static struct taskbar_moon_bake
-{
-        unsigned int address_to frames;
-        unsigned char address_to have;
-        positive bytes;
-        int size, period, from;
-        unsigned int rim, accent;
-        unsigned long used;
-} taskbar_bakes[TASKBAR_MOON_BAKES];
-static int taskbar_bake_running, taskbar_bake_at, taskbar_bake_stop;
-static thread address_to taskbar_bake_worker;
-static unsigned long taskbar_bake_uses;
-
-static void taskbar_moon_render(struct ui address_to ui, int left, int top, int grown, b64 turn, decimal grow,
-                                unsigned int rim, unsigned int accent)
-{
-        unsigned int opts = UI_MOON_RIM;
-        struct ui_moon_look look = {0xff0c0d10u, 0xfff7f5efu, 0, rim, opts, 0};
-        // Draw sphere and Fresnel rim with the exact same (left, top, grown) bounds so center/radius never drift on hover.
-        ui_moon(ui, left, top, grown, UI_ONE / 2, turn, &look);
-        ui_moon_rim(ui, left, top, grown, accent, 0.85);
-}
-
-/*
-        A frame of the turn, drawn on nothing and laid over the plate's glass premultiplied (taskbar_over_square): the painters keep the alpha
-        they find, which is none here, so each pixel is given the disc's cover of it as its alpha and its colour no more than that. Without
-        it the frame was added to the glass and the moon was a white disc.
-*/
-static void taskbar_moon_bake_frame(struct taskbar_moon_bake address_to b, int step)
-{
-        struct ui ui = {0};
-        int size = b->size;
-        unsigned int address_to px = b->frames + (positive)size * (positive)size * (positive)step;
-        decimal r = size / 2.0;
-
-        ui.pixels = px;
-        ui.pitch = (unsigned long)size, ui.width = ui.height = ui.bottom = size;
-        taskbar_moon_render(&ui, 0, 0, size, (b64)step * UI_ONE / (b64)b->period, 0, b->rim, b->accent);
-        for (int y = 0; y < size; y++)
-                for (int x = 0; x < size; x++)
-                {
-                        decimal dx = x + 0.5 - r, dy = y + 0.5 - r, edge = r - square_root(dx * dx + dy * dy) + 0.5;
-                        unsigned int alpha = edge <= 0 ? 0u : edge >= 1 ? 255u : (unsigned int)(edge * 255 + 0.5), p = px[(long)y * size + x], out = alpha << 24;
-                        for (int shift = 0; shift < 24; shift += 8)
-                                out |= ((p >> shift & 255u) < alpha ? (p >> shift & 255u) : alpha) << shift;
-                        px[(long)y * size + x] = out;
-                }
-        __atomic_store_n(&b->have[step], 1, __ATOMIC_RELEASE);
-}
-
-static fn taskbar_moon_bake_run(address_any context)
-{
-        struct taskbar_moon_bake address_to b = &taskbar_bakes[(long)context];
-        compositor_ordinary(10);
-        for (int k = 0; k < b->period && !__atomic_load_n(&taskbar_bake_stop, __ATOMIC_ACQUIRE); k++)
-        {
-                int step = (b->from + k) % b->period;
-                if (!__atomic_load_n(&b->have[step], __ATOMIC_ACQUIRE))
-                        taskbar_moon_bake_frame(b, step);
-        }
-        __atomic_store_n(&taskbar_bake_running, 0, __ATOMIC_RELEASE);
-}
-
-static void taskbar_moon_bake_halt(void)
-{
-        if (!taskbar_bake_worker)
-                return;
-        __atomic_store_n(&taskbar_bake_stop, 1, __ATOMIC_RELEASE);
-        while (__atomic_load_n(&taskbar_bake_running, __ATOMIC_ACQUIRE))
-                compositor_call(syscall(nanosleep), (positive)(positive[2]){0, 50000}, 0, 0, 0, 0, 0);
-        thread_join(taskbar_bake_worker);
-        taskbar_bake_worker = null;
-        __atomic_store_n(&taskbar_bake_stop, 0, __ATOMIC_RELEASE);
-}
-
-static int taskbar_bake_any(const struct taskbar_moon_bake address_to b, int want)
-{
-        for (int k = 0; k < b->period; k++)
-                if ((__atomic_load_n(&b->have[k], __ATOMIC_ACQUIRE) != 0) == want)
-                        return 1;
-        return 0;
-}
-
-static const unsigned int address_to taskbar_moon_baked(int size, unsigned int rim, unsigned int accent)
-{
-        int period = taskbar.spin * TASKBAR_MOON_STEPS, at = -1, running = __atomic_load_n(&taskbar_bake_running, __ATOMIC_ACQUIRE);
-        positive frame = (positive)size * (positive)size, bytes = frame * 4 * (positive)period + (positive)period;
-        int step = (int)(taskbar.moon_step % (period > 0 ? period : 1));
-        struct taskbar_moon_bake address_to b;
-
-        if (period <= 0 || size <= 0 || bytes > TASKBAR_MOON_KEPT || taskbar.moon_at)
-                return null;
-        for (int k = 0; k < TASKBAR_MOON_BAKES && at < 0; k++)
-                if (taskbar_bakes[k].frames && taskbar_bakes[k].size == size && taskbar_bakes[k].period == period &&
-                    taskbar_bakes[k].rim == rim && taskbar_bakes[k].accent == accent)
-                        at = k;
-        if (at < 0)
-        {
-                for (int k = 0; k < TASKBAR_MOON_BAKES; k++)
-                        if (!(running && k == taskbar_bake_at) && (at < 0 || taskbar_bakes[k].used < taskbar_bakes[at].used))
-                                at = k;
-                if (at < 0)
-                        return null;
-                b = &taskbar_bakes[at];
-                if (!(b->frames = taskbar_remap(b->frames, b->bytes, bytes)))
-                        return null;
-                b->have = (unsigned char address_to)((unsigned char address_to)b->frames + frame * 4 * (positive)period);
-                b->bytes = bytes, b->size = size, b->period = period, b->rim = rim, b->accent = accent;
-        }
-        b = &taskbar_bakes[at], b->used = ++taskbar_bake_uses;
-        if (!__atomic_load_n(&b->have[step], __ATOMIC_ACQUIRE) && !taskbar_bake_any(b, 1))
-        {
-                if (running)
-                        taskbar_moon_bake_halt(), running = 0;
-                taskbar_moon_bake_frame(b, step);
-        }
-        if (!running && taskbar_bake_any(b, 0))
-        {
-                if (taskbar_bake_worker)
-                        thread_join(taskbar_bake_worker);
-                b->from = (step + 1) % period, taskbar_bake_at = at;
-                __atomic_store_n(&taskbar_bake_running, 1, __ATOMIC_RELEASE);
-                if (!(taskbar_bake_worker = thread_start(taskbar_moon_bake_run, (address_any)(long)at)))
-                        __atomic_store_n(&taskbar_bake_running, 0, __ATOMIC_RELEASE);
-        }
-        for (int k = 0; k < period; k++)
-        {
-                int back = ((step - k) % period + period) % period;
-                if (__atomic_load_n(&b->have[back], __ATOMIC_ACQUIRE))
-                        return b->frames + frame * (positive)back;
-        }
-        taskbar_moon_bake_halt();
-        taskbar_moon_bake_frame(b, step);
-        return b->frames + frame * (positive)step;
-}
-
 // A ring round a button, in its ink at that alpha: a cell whose program failed to start.
 static void taskbar_ring(const struct taskbar_view *view, const struct ui_tree address_to t, const struct ui_node address_to n,
                          unsigned int ground, unsigned int ink, unsigned int alpha)
@@ -1411,31 +1115,16 @@ static void taskbar_ring(const struct taskbar_view *view, const struct ui_tree a
         ui_kit_ring(&grip, &ring, (b32)(s * 256 / 100 > 256 ? s * 256 / 100 : 256), (ink & 0xffffffu) | alpha);
 }
 
-// A premultiplied square laid over the plate's pixels, a row at a time.
-static void taskbar_over_square(unsigned int *restrict dst, long dst_pitch, const unsigned int *restrict src, long src_pitch, int size)
+// The launcher's mark: a crescent in the band's ink, as large as a task's icon.
+static void taskbar_launcher_cell(const struct taskbar_view *view, const struct ui_tree address_to t, const struct ui_node address_to n, unsigned int ink)
 {
-        if (size > 0)
-                memory_over_u32_rect(dst, (positive)dst_pitch, src, (positive)src_pitch, (positive)size, (positive)size);
-}
-
-// The launcher's mark: the moon at its phase, turning, grown while a hand is on it or the launcher is up, laid over the plate's glass.
-static void taskbar_moon(const struct taskbar_view *view, const struct ui_tree address_to t, const struct ui_node address_to n, int lit)
-{
+        const struct ui_node address_to band = &t->node[1], address_to mark = n->first >= 0 ? &t->node[n->first] : null;
         struct ui ui;
-        int x, y;
-        const struct ui_node address_to mark = taskbar_ui(&ui, view, t, n, &x, &y);
-        int size = mark->w < mark->h ? mark->w : mark->h, light = window_light(compositor_tab_target(0));
-        b64 turn = taskbar.moon_at ? (taskbar.glides ? (b64)(taskbar_now_sec(taskbar.moon_at) / 60 % 60) * UI_ONE / 60 : 0) : taskbar.moon_turn;
-        decimal grow = (decimal)taskbar_moon_share() / (decimal)UI_ONE * TASKBAR_MOON_GROW / 100;
-        int grown = size + (int)(size * grow + 0.5), left = x + (size - grown) / 2, top = y + (size - grown) / 2;
-        unsigned int rim = lit ? 0xffffffffu : light ? 0xb0d8d8d8u : 0xb4e8e8e8u, accent = taskbar_wall_accent();
-        const unsigned int address_to frame = grow > 0 || x < 0 || y < 0 || x + size > ui.width || y + size > ui.height
-                                                  ? null : taskbar_moon_baked(size, rim, accent);
 
-        if (frame)
-                taskbar_over_square(ui.pixels + (long)y * (long)ui.pitch + x, (long)ui.pitch, frame, size, size);
-        else
-                taskbar_moon_bake_halt(), taskbar_moon_render(&ui, left, top, grown, turn, grow, rim, accent);
+        if (!mark)
+                return;
+        taskbar_band_ui(&ui, view, t);
+        ui_icon(&ui, UI_ICON_MOON, mark->x - band->x, mark->y - band->y, mark->w < mark->h ? mark->w : mark->h, 0, ink | 0xff000000u);
 }
 
 /* Tab icons, the end's cells, and the plate drawn whole. */
@@ -1794,8 +1483,7 @@ static const struct ui_node address_to taskbar_plate_node(const struct ui_tree a
 }
 
 /*
-        Draws the plate: the launcher alone when its bit is all redo asks for (the moon turned or grew), its square of the glass and its
-        moon; else the whole plate, the glass over all of it, the lit face where the tab with the keys is (sliding from the one that had
+        Draws the plate: the launcher alone when its bit is all redo asks for, its square of the glass and its mark; else the whole plate, the glass over all of it, the lit face where the tab with the keys is (sliding from the one that had
         them), and every button on it. rect is what was drawn, on the output. Answers 0 when nothing was, the glass refused.
 */
 static int taskbar_draw(const struct taskbar_view *view, unsigned long redo, taskbar_glass_fn glass, void *context, int *rect)
@@ -1807,7 +1495,6 @@ static int taskbar_draw(const struct taskbar_view *view, unsigned long redo, tas
         b32 live = 0;
         int gw;
 
-        cur->moon_own = 0;
         if (!view->pixels || !plate || !redo || (unsigned long)band->w * (unsigned long)band->h * 4 > view->band_bytes)
                 return 0;
         const struct ui_node address_to only = redo == taskbar_bit(TASKBAR_LAUNCHER) ? taskbar_node(view, TASKBAR_LAUNCHER) : null;
@@ -1855,7 +1542,7 @@ static int taskbar_draw(const struct taskbar_view *view, unsigned long redo, tas
                         continue;
                 }
                 taskbar_glass_ui(&ui, view, t, ground);
-                if (taskbar.down_on && which == taskbar.down_tab)
+                if ((taskbar.down_on && which == taskbar.down_tab) || (which == TASKBAR_LAUNCHER && view->launcher_lit))
                 {
                         struct ui_box face = taskbar_button(view, t, n);
                         under = ui_glass_button(&ui, &face, UI_ONE, null);
@@ -1866,7 +1553,7 @@ static int taskbar_draw(const struct taskbar_view *view, unsigned long redo, tas
                 case TASKBAR_LAUNCHER:
                 {
                         int cstate = taskbar_cell_state(TASKBAR_LAUNCHER);
-                        taskbar_moon(view, t, n, view->launcher_lit || (taskbar.down_on && taskbar.down_tab == TASKBAR_LAUNCHER));
+                        taskbar_launcher_cell(view, t, n, ink);
                         if (cstate == 1)
                                 taskbar_tab_turning(view, t, n);
                         else if (cstate == 2)
@@ -2039,7 +1726,7 @@ static int taskbar_notices_set(int present, unsigned int severity)
         return taskbar.stale |= changed, changed;
 }
 
-/* Pins, moon/tab context menus, and popup menu plumbing. */
+/* Pins, the launcher's and the tabs' context menus, and popup menu plumbing. */
 struct taskbar_pin
 {
         char app[WINDOWS_APP_ID], key[WINDOWS_APP_ID], title[TASKBAR_PIN_TITLE];
@@ -3091,18 +2778,8 @@ static int taskbar_pin_of_tab(int tab)
         return -1;
 }
 
-// The place among the pins of a task: its pin's, whether it is the pin waiting (a ghost) or a window of the pinned program; -1 for none.
-static int taskbar_pin_rank(const struct taskbar_view *view, int at)
-{
-        const char *app = view->apps ? view->apps[at] : null;
-
-        if (view->rows && view->rows[at] == TASKBAR_GHOST)
-                return taskbar_pin_of_tab(at);
-        for (int i = 0; i < taskbar_pins.count && app; i++)
-                if (taskbar_pin_runs(&taskbar_pins.pin[i], app))
-                        return i;
-        return -1;
-}
+// The place among the pins of a pinned program that does not run (a ghost): its pin's; -1 for a task that runs.
+static int taskbar_pin_rank(const struct taskbar_view *view, int at) { return view->rows && view->rows[at] == TASKBAR_GHOST ? taskbar_pin_of_tab(at) : -1; }
 
 static void taskbar_pin_start(int tab, positive now)
 {

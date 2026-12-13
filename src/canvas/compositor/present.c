@@ -1680,7 +1680,6 @@ static unsigned int present_bands_pass(struct compositor_frame *frames, unsigned
                         band = band_kept[band_idx], view = view_kept[band_idx];
                 else
                         compositor_band_frame_for(band_idx, &band), view = compositor_taskbar_view_for(band_idx);
-                added += compositor_moon_glow_frame_for(band_idx, &frames[windows + added]);
                 added += compositor_panel_tabs_with(&view, &band, &frames[windows + added]);
         }
         compositor.band_at = 0;

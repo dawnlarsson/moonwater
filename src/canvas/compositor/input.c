@@ -2228,8 +2228,6 @@ static int compositor_slot_band(int x, int y, int tabs, int *slot)
         return found;
 }
 
-static int compositor_moon_band(int x, int y) { int slot; return compositor_slot_band(x, y, 0, &slot); }
-
 const char *compositor_settings_root = "";
 
 int compositor_row_write(const char *path, const char *word)
@@ -2467,7 +2465,6 @@ static void compositor_motion(void)
                 compositor_access_dwell_moved();
         under = compositor_under(compositor.pointer_x, compositor.pointer_y, &tab);
         taskbar_moon_seen(now);
-        taskbar_moon_hover(tab == TASKBAR_LAUNCHER ? compositor_moon_band(compositor.pointer_x, compositor.pointer_y) : -1);
         compositor_peek_motion(tab, now);
         if (taskbar_globe_held())
                 compositor_globe_move();

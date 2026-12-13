@@ -432,7 +432,7 @@ static inline b32 ui_click_same(struct ui_click *k, b64 now, int id)
 #define TASKBAR_SPEC_TEXT 4     // the size of a title's letters and the clock's
 #define TASKBAR_SPEC_LABELS 5   // 1: a task that runs shows its title after its icon
 #define TASKBAR_SPEC_LABEL 6    // the longest a task with its title is
-#define TASKBAR_SPEC_GAP 7      // between two tasks, and at the plate's ends
+#define TASKBAR_SPEC_GAP 7      // between two tasks
 #define TASKBAR_SPEC_RADIUS 8   // a button's corners
 #define TASKBAR_SPEC_ROUND 9    // the plate's corners
 #define TASKBAR_SPEC_ALIGN 10   // the launcher and the tasks: 0 at the plate's start, 1 in the middle of the screen, 2 the pinned at the start and the others in the middle
@@ -441,7 +441,8 @@ static inline b32 ui_click_same(struct ui_click *k, b64 now, int id)
 #define TASKBAR_SPEC_MARK 13    // what shows a task runs: 0 a line along its edge, 1 a dot past it, 2 none
 #define TASKBAR_SPEC_DATE 14    // 1: the date under the time
 #define TASKBAR_SPEC_DESKTOP 15 // 1: the strip at the plate's end that shows the desktop
-#define TASKBAR_SPECS 16
+#define TASKBAR_SPEC_ENDS 16    // the room at the plate's two ends, before the launcher and after the clock
+#define TASKBAR_SPECS 17
 
 // The kept settings the battery is named in (the battery verb keeps "battery NAME" there), and the name of that file...
 #define TASKBAR_TUNE_PATH "/root/tune"
@@ -556,19 +557,8 @@ static int taskbar_thick(int scale);
 static int taskbar_slide_now(int fullscreen, positive now, int animate, b64 *before);
 static int taskbar_sliding(positive now);
 static int taskbar_moving(positive now);
-static int taskbar_moon_tick(positive now, int launcher);
-static positive taskbar_moon_due(positive now);
 static bool taskbar_starting_keep(positive now);
 static positive taskbar_starting_due(void);
-static void taskbar_moon_hover(int band);
-static void taskbar_moon_seen(positive now);
-static void taskbar_moon_damaged(int band, const int *rect);
-static int taskbar_moon_most(int size);
-static b64 taskbar_moon_share(void);
-static b64 taskbar_moon_glow_level(void);
-static int taskbar_moon_glow_square(const struct taskbar_view *view, int square[4]);
-static int taskbar_moon_glow(const struct taskbar_view *view, unsigned int *pixels, unsigned long pitch, const int square[4]);
-static int taskbar_moon_glow_was(int band, int shown);
 static int taskbar_menu_open(const struct taskbar_view *view);
 static int taskbar_tab_menu_open(const struct taskbar_view *view, int tab);
 static int taskbar_desk_menu_open(const struct taskbar_view *view, int x, int y, const int screen[4], int touch);
@@ -600,6 +590,7 @@ static void taskbar_clock_turn(void);
 void taskbar_wall_draw(unsigned int *pixels, int pitch, int width, int height, int dark, int dimmed, int maria, int glow, unsigned int accent,
                               b64 turn, int moon_alone, int rect[4]);
 static int taskbar_motion_about(positive now);
+static void taskbar_moon_seen(positive now);
 static unsigned int taskbar_wall_accent(void);
 static b64 taskbar_shift(void);
 static void taskbar_slide_rect(const struct taskbar_view *view, b64 before, int *x, int *y, int *width, int *height);

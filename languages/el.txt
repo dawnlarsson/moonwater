@@ -56,6 +56,7 @@
 # machine-made 2026-12-13 (the panel's values), not yet read by a person: =Taskbar layout =Taskbar size (pixels) =Taskbar inset (pixels) =Taskbar icon size (pixels) =Taskbar icon button length (pixels) =Taskbar text size (pixels) =Taskbar task titles =Taskbar title length (pixels) =Taskbar gap (pixels) =Taskbar button corners (pixels) =Taskbar corners (pixels) =Taskbar fills the screen =Taskbar running mark =Taskbar date =Taskbar show desktop strip =band =centered =dock =line =dot
 # machine-made 2026-12-13 (quick settings, the status cell opens), not yet read by a person: quick_battery_charging quick_battery_full quick_battery_hours quick_battery_minutes quick_dark =Quick settings
 # machine-made 2026-12-13 (the taskbar's Scenes switch), not yet read by a person: =Taskbar Scenes
+# machine-made 2026-12-13 (the taskbar's end padding), not yet read by a person: =Taskbar end padding (pixels)
 @language el
 @name Ελληνικά
 @translated machine
@@ -973,6 +974,7 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =Taskbar date	f82f	Ημερομηνία στη γραμμή εργασιών
 =Taskbar display	042b	Οθόνη της γραμμής εργασιών
 =Taskbar distance from the edge (pixels)	845c	Απόσταση της γραμμής εργασιών από την άκρη (εικονοστοιχεία)
+=Taskbar end padding (pixels)	3b97	Περιθώριο στα άκρα της γραμμής εργασιών (εικονοστοιχεία)
 =Taskbar fills the screen	0434	Η γραμμή εργασιών γεμίζει την οθόνη
 =Taskbar gap (pixels)	20d7	Κενό στη γραμμή εργασιών (εικονοστοιχεία)
 =Taskbar hides for fullscreen	f2f8	Η γραμμή εργασιών κρύβεται σε πλήρη οθόνη
