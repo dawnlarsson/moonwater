@@ -652,6 +652,9 @@ static void sessionbus_settings(void)
         dbus_setting_set("org.freedesktop.appearance", "contrast", 'u', 0, 0, 0);
         dbus_setting_set("org.gnome.desktop.interface", "color-scheme", 's', 0, 0, dark ? "prefer-dark" : "prefer-light");
         dbus_setting_set("org.gnome.desktop.interface", "gtk-theme", 's', 0, 0, dark ? "Adwaita-dark" : "Adwaita");
+        dbus_setting_set("org.gnome.desktop.interface", "font-name", 's', 0, 0, "Sans 10");
+        dbus_setting_set("org.gnome.desktop.interface", "document-font-name", 's', 0, 0, "Sans 10");
+        dbus_setting_set("org.gnome.desktop.interface", "monospace-font-name", 's', 0, 0, "Monospace 10");
         // The buttons a program that draws its own title bar puts at its end (GTK's gtk-decoration-layout, which libadwaita and
         // Qt's Adwaita decorations read too): GTK 3's own full set. Unsaid, GTK 4 took its fallback, "menu:close", and drew a close
         // button alone, and Canvas lays none of its own over a bar that holds the program's (compositor_controls, damage.c).
