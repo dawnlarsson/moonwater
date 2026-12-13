@@ -266,7 +266,7 @@ static void terminal_tab_icon_cb(struct ui address_to ui, int tid, int x, int y,
 }
 static void terminal_tab_focus_cb(int tid, int leaf) { (void)leaf; terminal_tab_switch(tid); }
 static void terminal_tab_close_cb(int tid) { terminal_tab_close(tid); }
-static void terminal_tab_add_cb(int leaf, b32 menu_req, int px, int py) { (void)leaf, (void)menu_req, (void)px, (void)py; terminal_tab_new(); }
+static void terminal_tab_add_cb(int leaf, b32 menu_req, int px, int py) { (void)leaf, (void)px, (void)py; if (!menu_req) terminal_tab_new(); }
 static void terminal_tab_tear_off_cb(int tid)
 {
         string_address argv[2] = {(string_address) "/terminal", null};
@@ -647,7 +647,7 @@ static int terminal_cell_y(void)
         if (terminal_grid_pull())
         {
                 struct ui kit = terminal_kit(null);
-                y = ui_scroll_unpull(&kit, &terminal.bar, ui_body_px(&terminal.bar.body), 0, (int)terminal.height, y);
+                y = ui_scroll_unpull(&kit, &terminal.bar, ui_body_px(&terminal.bar.body), (int)terminal.pad_y, terminal_grid_height(), y);
         }
         return y - (int)terminal.pad_y - terminal_grid_shift();
 }
@@ -1607,7 +1607,8 @@ static void terminal_margins(void)
 {
         unsigned int margin = terminal.cell_h / 3 ? terminal.cell_h / 3 : 1;
 
-        terminal.margin = terminal.pad = terminal.pad_y = margin;
+        terminal.margin = terminal.pad = margin;
+        terminal.pad_y = terminal_tab_bar_h() + margin;
 }
 
 static void terminal_said(b32 reading, string_address what);
@@ -1660,7 +1661,7 @@ static b32 terminal_fonts(string_address address_to paths, unsigned int count, s
 
 static unsigned int terminal_pixels(unsigned int columns, unsigned int rows, unsigned int address_to height)
 {
-        address_to height = rows * terminal.cell_h + 2 * terminal.margin;
+        address_to height = rows * terminal.cell_h + 2 * terminal.margin + terminal_tab_bar_h();
         return columns * terminal.cell_w + terminal.pad;
 }
 
