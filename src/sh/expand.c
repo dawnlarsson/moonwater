@@ -818,11 +818,6 @@ static inline INLINE bool expand_set_inverts(string_address at)
         return string_is(at, '!') || string_is(at, '^');
 }
 
-static PURE string_address expand_set_end(string_address at)
-{
-        return (string_address)sh_glob_set_end((const char *)at);
-}
-
 /* Decode only after the shared bounded scanner has validated the width.
    Invalid bytes occupy a disjoint range, not the code point of a valid UTF-8
    character. A null bound means a terminated subject, never a pattern span. */
@@ -972,28 +967,6 @@ PURE bool shell_extglob_asked()
         of patterns have no parenthesis in them at all and stop on the first
         answer.
 */
-static PURE bool glob_extended_anywhere(string_address pattern)
-{
-        return sh_glob_extended_anywhere((const char *)pattern) != 0;
-}
-
-// An escaped byte or a bracket set closed before bound (or the terminator,
-// with no bound), which a group scan steps over whole: one byte past it, or
-// nothing when at begins neither.
-static PURE string_address glob_unit_end(string_address at,
-                                         string_address bound)
-{
-        return (string_address)sh_glob_unit_end((const char *)at,
-                                                (const char *)bound);
-}
-
-// Where the group whose head is at ends, one byte past its parenthesis, or
-// nothing when it never closes.
-static PURE string_address glob_group_end(string_address at)
-{
-        return (string_address)sh_glob_group_end((const char *)at);
-}
-
 /*
         How much recursion an extended pattern gets before it is matched a
         different way.
@@ -1035,7 +1008,7 @@ static bool glob_alternatives(string_address body, string_address body_end,
 
         while (at < body_end)
         {
-                if ((past = glob_unit_end(at, body_end)))
+                if ((past = (string_address)sh_glob_unit_end((const char *)at, (const char *)body_end)))
                 {
                         at = past;
                         continue;
@@ -1150,7 +1123,7 @@ static bool glob_bounded_run(string_address pattern, string_address pattern_end,
 
                 if (lex_extended_head(want) && string_is(pattern + 1, '('))
                 {
-                        string_address close = glob_group_end(pattern + 1);
+                        string_address close = (string_address)sh_glob_group_end((const char *)(pattern + 1));
 
                         if (close && close <= pattern_end)
                                 return glob_extended(want, pattern + 2,
@@ -1183,7 +1156,7 @@ static bool glob_bounded_run(string_address pattern, string_address pattern_end,
                         }
                 }
 
-                stop = want == '[' ? expand_set_end(pattern) : null;
+                stop = want == '[' ? (string_address)sh_glob_set_end((const char *)pattern) : null;
 
                 if (stop && stop < pattern_end)
                 {
@@ -1343,7 +1316,7 @@ static bool glob_reach_alternatives(glob_reach address_to walk,
 
                 if (!ends)
                 {
-                        if ((past = glob_unit_end(at, body_end)))
+                        if ((past = (string_address)sh_glob_unit_end((const char *)at, (const char *)body_end)))
                         {
                                 at = past;
                                 continue;
@@ -1479,7 +1452,7 @@ static bool glob_reach_sequence(glob_reach address_to walk, string_address patte
 
                 if (lex_extended_head(want) && string_is(pattern + 1, '('))
                 {
-                        string_address close = glob_group_end(pattern + 1);
+                        string_address close = (string_address)sh_glob_group_end((const char *)(pattern + 1));
 
                         if (close && close <= pattern_end)
                         {
@@ -1515,7 +1488,7 @@ static bool glob_reach_sequence(glob_reach address_to walk, string_address patte
                         break;
 
                 memory_zero(moved, walk->words * sizeof(p64));
-                stop = want == '[' ? expand_set_end(pattern) : null;
+                stop = want == '[' ? (string_address)sh_glob_set_end((const char *)pattern) : null;
 
                 if (stop && stop < pattern_end)
                 {
@@ -1639,7 +1612,7 @@ static inline INLINE bool shell_match_core(string_address pattern,
         //      One bool, and a hardware scan for a parenthesis only when
         //      it says the groups are being read at all. Every match in the
         //      shell comes through here.
-        if (shell_extglob_on && glob_extended_anywhere(pattern))
+        if (shell_extglob_on && sh_glob_extended_anywhere((const char *)pattern))
                 return glob_extended_match(pattern, text, fold);
 
         {
@@ -1678,7 +1651,7 @@ static inline INLINE bool shell_match_core(string_address pattern,
                 }
 
                 if (want == '[')
-                        stop = expand_set_end(pattern);
+                        stop = (string_address)sh_glob_set_end((const char *)pattern);
 
                 if (stop)
                 {
@@ -1771,7 +1744,7 @@ PURE bool shell_match_folded(string_address pattern, string_address text,
 PURE bool shell_match_extended(string_address pattern, string_address text,
                                 bool fold)
 {
-        if (!shell_extglob_on && glob_extended_anywhere(pattern))
+        if (!shell_extglob_on && sh_glob_extended_anywhere((const char *)pattern))
                 return glob_extended_match(pattern, text, fold);
 
         return shell_match_folded(pattern, text, fold);
@@ -6227,7 +6200,7 @@ static PURE positive expand_pattern_width(string_address pattern)
 
                 if (string_is(at, '*') || string_is(at, '('))
                         return 0;
-                if (string_is(at, '[') && (close = expand_set_end(at)))
+                if (string_is(at, '[') && (close = (string_address)sh_glob_set_end((const char *)at)))
                         at = close + 1;
                 else if (string_is(at, '\\') && string_get(at + 1))
                         at += 2;

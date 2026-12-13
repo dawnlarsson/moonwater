@@ -15184,7 +15184,7 @@ static bool shell_match_case(string_address pattern, string_address subject)
 {
         bool fold = shell_shopt_on(NOCASEMATCH);
 
-        return glob_extended_anywhere(pattern)
+        return sh_glob_extended_anywhere((const char *)pattern)
                    ? shell_match_extended(pattern, subject, fold)
                    : shell_match_folded(pattern, subject, fold);
 }
