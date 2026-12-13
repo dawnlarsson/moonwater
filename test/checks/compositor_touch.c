@@ -276,6 +276,27 @@ static void check_compositor_pad_pool(void)
         compositor_pad_free(at), compositor_touch_free(at);
 }
 
+/* The owed-release queue (session.c): 64 distinct releases fill it, and a 65th is not kept but counted, not dropped silently. A release
+   already owed is replaced in place, and that is not a drop. */
+static void check_compositor_owed_full(void)
+{
+    int kept = 1, counted = 1, replaced = 1;
+
+    compositor_owed_reset();
+    compositor_owed_dropped = 0;
+    for (int code = 0; code < 64; code++)
+        compositor_owed_add(0, WINDOW_EVENT_BUTTON, 0, code, 0);
+    kept = compositor_owed_n == 64 && compositor_owed_dropped == 0;
+    compositor_owed_add(0, WINDOW_EVENT_BUTTON, 0, 64, 0);
+    counted = compositor_owed_n == 64 && compositor_owed_dropped == 1;
+    compositor_owed_add(0, WINDOW_EVENT_BUTTON, WINDOW_KEY_DOWN, 3, 0);
+    replaced = compositor_owed_n == 64 && compositor_owed_dropped == 1;
+    check("owed releases: sixty-four fill the queue and none is counted as dropped", kept);
+    check("owed releases: a sixty-fifth is counted as dropped, not kept", counted);
+    check("owed releases: one already owed is replaced in place, not counted", replaced);
+    compositor_owed_reset();
+}
+
 static void check_compositor_touch_hold(void)
 {
     int lost = 0, changes = 0, sampled = 0, seen = 0, last[4] = {0, 0, 0, 0};

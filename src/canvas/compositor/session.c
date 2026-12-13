@@ -1580,6 +1580,7 @@ struct compositor_owed_item
 };
 static struct compositor_owed_item compositor_owed_q[COMPOSITOR_OWED_CAP];
 static unsigned int compositor_owed_n;
+static unsigned int compositor_owed_dropped; // releases the full queue did not keep (each one is also said to the kernel log)
 
 static void compositor_owed_reset(void)
 {
@@ -1599,6 +1600,13 @@ static void compositor_owed_add(int row, unsigned int type, unsigned int flags, 
                 compositor_owed_q[compositor_owed_n++] = (struct compositor_owed_item){
                         .row = row, .type = type, .flags = flags, .code = code, .physical = (unsigned char)(physical != 0)
                 };
+        else
+        {
+                // The queue is full: this release is not kept, so its window keeps the press until its next key or button. Said, and counted.
+                compositor_owed_dropped++;
+                compositor_kmsg((string_address) "compositor: a button or key release is not kept, the owed queue is full, row ", (positive)row,
+                                (string_address) "");
+        }
 }
 
 static void compositor_owed_flush(int row)
