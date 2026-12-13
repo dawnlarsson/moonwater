@@ -3724,7 +3724,7 @@ static int canvas_ext_xform_blit(const struct canvas_ext_blit *b, int out_box[4]
         runs them. Kind 0 (fill), 4 (copy) and 11 (over), with the red-blue swap 0x80 on 4 and 11. Any other kind, and any flag but 0x80
         (0x20 tiled, 0x40 DCC: the processor has no detiler), is refused: -1, with the records before it run and the rest not. A
         copy's or an over's picture is at the card address in words 5 and 6, and its pitch in pixels in word 7; resolve gives the
-        processor's pointer to a card address (gpu_pointer_of_va in production), 0 for none. Each record is clipped to the target,
+        processor's pointer to a card address, 0 for none. Each record is clipped to the target,
         as the painters are: the same pixels as compositor_fill and compositor_contents on the frame the record stands for.
 */
 static int __attribute__((unused)) compositor_records_run(const unsigned int *ops, unsigned int count, const struct compositor_target *t,
