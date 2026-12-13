@@ -61,7 +61,7 @@ enum { SETTINGS_FEED_ROWS = 1u, SETTINGS_FEED_WIFI, SETTINGS_FEED_DEVICES, SETTI
 #define SETTINGS_AI_LIST 6       // the AI group's: local AI servers, installed models, and AI apps discovered on this machine
 #define SETTINGS_AI 18u          // an entry discovered for the AI group's list: name, kind, status and location
 #define SETTINGS_AI_COLUMNS 4    // name, type, status, location
-enum { SETTINGS_AI_SERVERS = 0, SETTINGS_AI_MODELS = 1, SETTINGS_AI_APPS = 2 };
+enum { SETTINGS_AI_ROUTE = 0, SETTINGS_AI_SERVERS = 1, SETTINGS_AI_PEERS = 2, SETTINGS_AI_EXTERNALS = 3, SETTINGS_AI_MODELS = 4, SETTINGS_AI_APPS = 5 };
 #define SETTINGS_AI_MAX_ITEMS 128
 #define SETTINGS_KEYS_COLUMNS 5  // a key's name, its kind, its id, its state and its fingerprint
 #define SETTINGS_STARTUP_ORDER 1 // and its entries are one ordered group of the kit's (ui_row.order)
@@ -853,8 +853,11 @@ static int settings_link_section(const struct settings_item address_to item) { r
 // A keys' area as its section is headed: the link's and ssh's by their groups' names, which the language says, the others' in its words.
 static const char address_to settings_ai_section_name(unsigned char where)
 {
-        return where == SETTINGS_AI_SERVERS ? "Local AI servers"
-               : where == SETTINGS_AI_MODELS ? "Locally installed models"
+        return where == SETTINGS_AI_ROUTE ? "Active AI route & policy"
+               : where == SETTINGS_AI_SERVERS ? "Local AI servers"
+               : where == SETTINGS_AI_PEERS ? "Waterlink peers"
+               : where == SETTINGS_AI_EXTERNALS ? "External providers"
+               : where == SETTINGS_AI_MODELS ? "Models"
                                              : "Installed AI apps";
 }
 
@@ -3472,9 +3475,18 @@ static fn settings_ai_add(positive address_to count, unsigned char where, const 
 static fn settings_feed_ai(void)
 {
         static struct ai_inventory inv;
+        struct ai_route rt;
         positive count = 0;
 
         ai_discover(&inv);
+        if (ai_route_pick(&inv, null, AI_TIER_EXTERNAL, &rt))
+                settings_ai_add(&count, SETTINGS_AI_ROUTE, rt.server_name[0] ? rt.server_name : "Default",
+                                ai_tier_name(rt.tier), ai_tier_name(inv.policy.max_tier),
+                                rt.model[0] ? rt.model : rt.endpoint);
+        else
+                settings_ai_add(&count, SETTINGS_AI_ROUTE, "No active route", "Policy",
+                                ai_tier_name(inv.policy.max_tier), "Configure a local, peer, or external provider");
+
         for (positive s = 0; s < inv.server_count; s++)
                 settings_ai_add(&count, SETTINGS_AI_SERVERS, inv.servers[s].name, "Server",
                                 inv.servers[s].running ? "running" : "installed", inv.servers[s].bin);
@@ -3482,6 +3494,24 @@ static fn settings_feed_ai(void)
         {
                 const char address_to note = "No local AI servers found";
                 settings_note_add(SETTINGS_AI_LIST, &count, SETTINGS_AI_SERVERS, note, string_length((string_address)note));
+        }
+
+        for (positive p = 0; p < inv.peer_count; p++)
+                settings_ai_add(&count, SETTINGS_AI_PEERS, inv.peers[p].name, ai_dialect_name(inv.peers[p].dialect),
+                                "peer", inv.peers[p].endpoint);
+        if (!inv.peer_count)
+        {
+                const char address_to note = "No Waterlink AI peers found";
+                settings_note_add(SETTINGS_AI_LIST, &count, SETTINGS_AI_PEERS, note, string_length((string_address)note));
+        }
+
+        for (positive e = 0; e < inv.external_count; e++)
+                settings_ai_add(&count, SETTINGS_AI_EXTERNALS, inv.externals[e].name, ai_dialect_name(inv.externals[e].dialect),
+                                inv.externals[e].has_key ? "key" : "nokey", inv.externals[e].endpoint);
+        if (!inv.external_count)
+        {
+                const char address_to note = "No external AI providers configured";
+                settings_note_add(SETTINGS_AI_LIST, &count, SETTINGS_AI_EXTERNALS, note, string_length((string_address)note));
         }
 
         for (positive m = 0; m < inv.model_count; m++)
