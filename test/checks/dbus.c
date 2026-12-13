@@ -2584,7 +2584,7 @@ static void dbz_value(struct dbus_out *w, const char *sig, long *s, int budget)
         {
                 long element = *s, after = *s - 1, length_at, first, count, previous = 0, made = 0;
                 char e = sig[element];
-                long align = e == '{' || e == '(' ? 8 : dbus_fixed_size(e) ? dbus_fixed_size(e) : e == 's' || e == 'o' || e == 'a' ? 4 : 1;
+                long align = e == '{' || e == '(' ? 8 : dbus_wire_fixed_size(e) ? dbus_wire_fixed_size(e) : e == 's' || e == 'o' || e == 'a' ? 4 : 1;
 
                 dbus_sig_one(sig, (long)strlen(sig), &after, 0, 0, 0);
                 dbus_o_u32(w, 0);
@@ -2936,7 +2936,7 @@ static void dbz_invariants(void)
 
                         DBCHECK(owner == DBUS_SERVICE || (owner >= 0 && owner < DBUS_CLIENTS && dbus.client[owner] && dbus.client[owner]->hello),
                                 "fuzz: a name is owned by a client that is there and said Hello (%s, %d)", dbus.name[at].text, owner);
-                        DBCHECK(dbus.name[at].text[0] && dbus_valid_name(dbus.name[at].text, dbus_length(dbus.name[at].text), 1), "fuzz: a name owned is a name");
+                        DBCHECK(dbus.name[at].text[0] && dbus_wire_valid_name(dbus.name[at].text, dbus_length(dbus.name[at].text), 1), "fuzz: a name owned is a name");
                         if (owner >= 0 && owner < DBUS_CLIENTS)
                                 names[owner]++;
                 }
@@ -3267,7 +3267,7 @@ static void db_gen_value(struct db_gen *g, const char *sig, long *s, int left)
                 db_mark(g, g->w.length);
                 dbus_o_u32(&g->w, 0);
                 length_at = g->w.length - 4;
-                db_gpad(g, e == '{' || e == '(' ? 8 : dbus_fixed_size(e) ? dbus_fixed_size(e) : e == 's' || e == 'o' || e == 'a' ? 4 : 1);
+                db_gpad(g, e == '{' || e == '(' ? 8 : dbus_wire_fixed_size(e) ? dbus_wire_fixed_size(e) : e == 's' || e == 'o' || e == 'a' ? 4 : 1);
                 first = g->w.length;
                 dbus_sig_one(sig, (long)strlen(sig), &after, 0, 0, 0);
                 for (long k = 0; k < count && g->w.length < 3000; k++)
@@ -3808,7 +3808,7 @@ static void db_test_requests(void)
                 "a handle_token with a dash or a slash is not put in a path: %s", s.ok ? text : "nothing");
         db_portal_call(a, "org.freedesktop.portal.FileChooser", "OpenFile", 0, 0);
         db_next(a, &s);
-        DBCHECK(s.ok && db_string_arg(&s, 0, path, sizeof path) && dbus_valid_path(path, (long)strlen(path)) && strcmp(path, text),
+        DBCHECK(s.ok && db_string_arg(&s, 0, path, sizeof path) && dbus_wire_valid_path(path, (long)strlen(path)) && strcmp(path, text),
                 "and a call with none has a path of its own: %s", s.ok ? path : "nothing");
         {
                 char token[80];
@@ -4391,8 +4391,8 @@ static void db_test_notifications(void)
                 big[0] = 'x';
                 id = db_notify(c, big + 2000, 0, big + 300, big + 300, -1, -1);
                 n = db_notice_of(id);
-                DBCHECK(n && strlen(n->text) <= DBUS_NOTICE_TEXT - 1 && strlen(n->text) >= DBUS_NOTICE_TEXT - 2 && dbus_utf8_walk((const unsigned char *)n->text, (long)strlen(n->text)) &&
-                            strlen(n->app) <= DBUS_NOTICE_APP - 1 && dbus_utf8_walk((const unsigned char *)n->app, (long)strlen(n->app)),
+                DBCHECK(n && strlen(n->text) <= DBUS_NOTICE_TEXT - 1 && strlen(n->text) >= DBUS_NOTICE_TEXT - 2 && dbus_wire_utf8_valid((const unsigned char *)n->text, (long)strlen(n->text)) &&
+                            strlen(n->app) <= DBUS_NOTICE_APP - 1 && dbus_wire_utf8_valid((const unsigned char *)n->app, (long)strlen(n->app)),
                         "a summary and a body of 1400 two-byte letters each are cut to %d bytes and a program's name to %d, each at a letter's end (%zu, %zu)",
                         DBUS_NOTICE_TEXT - 1, DBUS_NOTICE_APP - 1, n ? strlen(n->text) : 0, n ? strlen(n->app) : 0);
                 id = db_notify(c, "", 0, "", "", -1, -1);
@@ -4909,6 +4909,413 @@ static void db_test_fds(void)
         dbus_set_fd_ops(0, 0);
 }
 
+/*
+        The tray's host (tray.c): the bus asks an item's program what it shows and what its menu holds, as a host on another bus
+        does, and hands its host the tray's file. A fake program answers its calls here; every size it sends is held to tray.c's
+        bounds, and one that never answers costs the bus nothing but the time its call waits.
+*/
+static unsigned char *db_tray_file;
+static long db_tray_length, db_tray_told;
+
+static void db_tray_seen(void *context, const unsigned char *bytes, long length)
+{
+        (void)context;
+        free(db_tray_file);
+        db_tray_file = malloc((size_t)length);
+        memcpy(db_tray_file, bytes, (size_t)length);
+        db_tray_length = length;
+        db_tray_told++;
+}
+
+static long db_tray_program(void *context, long pid, char *into, long room)
+{
+        (void)context;
+        return snprintf(into, (size_t)room, "program%ld", pid);
+}
+
+static const struct dbus_host db_tray_host = {.alloc = db_alloc, .release = db_release, .now = db_now, .random = db_random, .tray = db_tray_seen,
+                                              .program = db_tray_program};
+
+static unsigned char db_tray_bytes[65536];
+
+// An answer of the fake program to the bus's call `serial`, its body to be written after: db_tray_send sends it.
+static long db_tray_reply(struct dbus_out *w, unsigned type, unsigned long serial, const char *sig)
+{
+        struct dbus_fields f = {"", "", "", type == DBUS_ERROR ? "org.freedesktop.DBus.Error.Failed" : "", ":1.1", "", sig, serial, 1};
+
+        *w = (struct dbus_out){db_tray_bytes, 0, sizeof db_tray_bytes, 0};
+        dbus_o_header(w, type, DBUS_FLAG_NO_REPLY, ++db_serial, &f);
+        return w->length;
+}
+
+static void db_tray_send(long slot, struct dbus_out *w, long body)
+{
+        dbus_o_end(w, body);
+        db_feed(slot, w->at, w->length);
+}
+
+// An a{sv} begun: where its length is, for db_tray_shut, and where its first entry goes.
+static long db_tray_open(struct dbus_out *w, long *first)
+{
+        long length_at;
+
+        dbus_o_u32(w, 0);
+        length_at = w->length - 4;
+        dbus_o_pad(w, 8);
+        *first = w->length;
+        return length_at;
+}
+
+static void db_tray_shut(struct dbus_out *w, long length_at, long first)
+{
+        dbus_o_patch32(w, length_at, (unsigned long)(w->length - first));
+}
+
+// An entry of an a{sv}: its key and its value's type (the value written after).
+static void db_tray_key(struct dbus_out *w, const char *key, const char *sig)
+{
+        dbus_o_pad(w, 8);
+        dbus_o_string(w, key);
+        dbus_o_sig(w, sig);
+}
+
+static void db_tray_text(struct dbus_out *w, const char *key, const char *sig, const char *value)
+{
+        db_tray_key(w, key, sig);
+        dbus_o_string(w, value);
+}
+
+// An a(iiay) of one pixmap, width by height, its n bytes the ARGB word argb (network order) again and again.
+static void db_tray_pixmap(struct dbus_out *w, const char *key, unsigned width, unsigned height, long n, unsigned argb)
+{
+        long length_at, first;
+
+        db_tray_key(w, key, "a(iiay)");
+        dbus_o_u32(w, 0);
+        length_at = w->length - 4;
+        dbus_o_pad(w, 8);
+        first = w->length;
+        dbus_o_u32(w, width);
+        dbus_o_u32(w, height);
+        dbus_o_u32(w, (unsigned long)n);
+        for (long k = 0; k < n; k++)
+                dbus_o_u8(w, (argb >> (24 - 8 * (k % 4))) & 0xff);
+        dbus_o_patch32(w, length_at, (unsigned long)(w->length - first));
+}
+
+/*
+        A node of a layout, (ia{sv}av): its id and what it says (a label, "-" a separator; a toggle and its state; not enabled; not
+        visible), then its children (each db_tray_child and a node), then db_tray_node_end with what this gave.
+*/
+static long db_tray_node(struct dbus_out *w, int id, const char *label, const char *toggle, int state, int enabled, int visible)
+{
+        long length_at, first;
+
+        dbus_o_pad(w, 8);
+        dbus_o_u32(w, (unsigned)id);
+        dbus_o_u32(w, 0);
+        length_at = w->length - 4;
+        dbus_o_pad(w, 8);
+        first = w->length;
+        if (label)
+                db_tray_text(w, label[0] == '-' ? "type" : "label", "s", label[0] == '-' ? "separator" : label);
+        if (toggle)
+        {
+                db_tray_text(w, "toggle-type", "s", toggle);
+                db_tray_key(w, "toggle-state", "i");
+                dbus_o_u32(w, (unsigned long)state);
+        }
+        if (!enabled)
+                db_tray_key(w, "enabled", "b"), dbus_o_u32(w, 0);
+        if (!visible)
+                db_tray_key(w, "visible", "b"), dbus_o_u32(w, 0);
+        dbus_o_patch32(w, length_at, (unsigned long)(w->length - first));
+        dbus_o_u32(w, 0);
+        return w->length;
+}
+
+static void db_tray_child(struct dbus_out *w)
+{
+        dbus_o_sig(w, "(ia{sv}av)");
+}
+
+static void db_tray_node_end(struct dbus_out *w, long children)
+{
+        dbus_o_patch32(w, children - 4, (unsigned long)(w->length - children));
+}
+
+// The host's file read: its records into v (up to room), their count, or -1 when it is not one.
+static long db_tray_read(struct tray_view *v, long room, unsigned int *gen)
+{
+        long count = db_tray_file ? tray_head_read(db_tray_file, (unsigned long)db_tray_length, gen) : -1, k = 0;
+        unsigned long at = sizeof(struct tray_head);
+
+        if (count < 0)
+                return -1;
+        for (int got; k < room && (got = tray_record_read(db_tray_file, (unsigned long)db_tray_length, &at, &v[k])) != 0; k++)
+                if (got < 0)
+                        return -1;
+        return k == count && at == (unsigned long)db_tray_length ? count : -1;
+}
+
+// The next call the bus made of a client, of member: its serial, 0 for none.
+static unsigned long db_tray_asked(long slot, const char *member, struct db_seen *s)
+{
+        return db_find(slot, s, DBUS_CALL, member) && !strcmp(s->m.sender, ":1.1") ? s->m.serial : 0;
+}
+
+static void db_test_tray(void)
+{
+        long a, b, body, dict, first, children, sub, deep[TRAY_DEPTH + 4];
+        struct db_seen s;
+        struct dbus_out w;
+        struct tray_view v[4];
+        struct tray_row row;
+        const char *label;
+        const unsigned char *walk;
+        unsigned int gen = 0, old, width, height;
+        const unsigned int *words;
+        unsigned long serial, layout;
+        char text[300], big[2000];
+        int found;
+
+        db_reset();
+        dbus_stop();
+        dbus_start(&db_tray_host);
+        db_tray_told = 0;
+        a = db_connect(1000);
+        b = db_connect(1000);
+        db_hello(a);
+        db_hello(b);
+        db_drain(a);
+        db_drain(b);
+
+        db_call(a, DBUS_NAME_WATCHER, DBUS_PATH_WATCHER, "org.freedesktop.DBus.Properties", "Get", "ss", DBUS_NAME_WATCHER, "IsStatusNotifierHostRegistered");
+        db_next(a, &s);
+        DBCHECK(s.ok && s.m.type == DBUS_RETURN && !strcmp(s.m.signature, "v") && dbus_get32(s.bytes + s.m.body_at + 4) == 1,
+                "a bus whose host takes the tray says a host is registered, with no program's host on it");
+
+        db_call(a, DBUS_NAME_WATCHER, DBUS_PATH_WATCHER, DBUS_NAME_WATCHER, "RegisterStatusNotifierItem", "s", "/StatusNotifierItem", 0);
+        DBCHECK(db_find(a, &s, DBUS_RETURN, 0), "an item registers");
+        serial = db_tray_asked(a, "GetAll", &s);
+        DBCHECK(serial && !strcmp(s.m.path, "/StatusNotifierItem") && !strcmp(s.m.interface, "org.freedesktop.DBus.Properties") &&
+                    db_string_arg(&s, 0, text, sizeof text) && !strcmp(text, "org.kde.StatusNotifierItem") && !strcmp(s.m.destination, db_unique(a)),
+                "and the bus asks its program GetAll of org.kde.StatusNotifierItem at its path, from :1.1");
+        dbus_tick();
+        DBCHECK(db_tray_told == 1 && db_tray_read(v, 4, &gen) == 1 && v[0].id && !v[0].key[0] && !v[0].pictures && !v[0].rows,
+                "the item is in the host's file at once, with nothing it said yet (%ld files)", db_tray_told);
+
+        // its answer: an Id, a title, a picture of two pixels at half alpha, a menu
+        body = db_tray_reply(&w, DBUS_RETURN, serial, "a{sv}");
+        dict = db_tray_open(&w, &first);
+        db_tray_text(&w, "Category", "s", "ApplicationStatus");
+        db_tray_text(&w, "Id", "s", "steam");
+        db_tray_text(&w, "Status", "s", "Active");
+        db_tray_text(&w, "Title", "s", "Steam\x01" "Client");
+        db_tray_text(&w, "Menu", "o", "/MenuBar");
+        db_tray_key(&w, "ItemIsMenu", "b"), dbus_o_u32(&w, 0);
+        db_tray_pixmap(&w, "IconPixmap", 2, 1, 8, 0x80ff4000u);
+        db_tray_key(&w, "Unknown", "(ii)"), dbus_o_pad(&w, 8), dbus_o_u32(&w, 1), dbus_o_u32(&w, 2);
+        db_tray_shut(&w, dict, first);
+        db_tray_send(a, &w, body);
+        layout = db_tray_asked(a, "GetLayout", &s);
+        DBCHECK(layout && !strcmp(s.m.path, "/MenuBar") && !strcmp(s.m.interface, "com.canonical.dbusmenu") && !strcmp(s.m.signature, "iias") &&
+                    dbus_get32(s.bytes + s.m.body_at) == 0 && (int)dbus_get32(s.bytes + s.m.body_at + 4) == -1,
+                "an item that names its menu is asked its whole layout (GetLayout 0, -1)");
+        old = gen;
+        dbus_tick();
+        found = db_tray_read(v, 4, &gen) == 1;
+        walk = found ? v[0].picture : 0;
+        DBCHECK(found && gen > old && !strcmp(v[0].key, "steam") && !strcmp(v[0].title, "Steam Client") && v[0].flags == 0 && v[0].pictures == 1 &&
+                    tray_picture_read(&walk, v[0].stop, &width, &height, &words) && width == 2 && height == 1 && words[0] == 0x80802000u &&
+                    words[1] == 0x80802000u,
+                "its answer is in the next file: its Id the key, its Title with its control byte a space, its pixmap premultiplied (%08x)",
+                found && v[0].pictures ? ((const unsigned int *)(v[0].picture + 8))[0] : 0);
+
+        // its menu: Open (with its mnemonic), a separator, Settings > (a check mark on, a radio off), one not visible, Quit not enabled
+        body = db_tray_reply(&w, DBUS_RETURN, layout, "u(ia{sv}av)");
+        dbus_o_u32(&w, 7);
+        children = db_tray_node(&w, 0, 0, 0, 0, 1, 1);
+        db_tray_child(&w), db_tray_node_end(&w, db_tray_node(&w, 1, "_Open S__team", 0, 0, 1, 1));
+        db_tray_child(&w), db_tray_node_end(&w, db_tray_node(&w, 2, "-", 0, 0, 1, 1));
+        db_tray_child(&w), sub = db_tray_node(&w, 3, "Settings", 0, 0, 1, 1);
+        db_tray_child(&w), db_tray_node_end(&w, db_tray_node(&w, 4, "Big Picture", "checkmark", 1, 1, 1));
+        db_tray_child(&w), db_tray_node_end(&w, db_tray_node(&w, 5, "Small", "radio", 0, 1, 1));
+        db_tray_node_end(&w, sub);
+        db_tray_child(&w), sub = db_tray_node(&w, 6, "Hidden", 0, 0, 1, 0);
+        db_tray_child(&w), db_tray_node_end(&w, db_tray_node(&w, 7, "Under hidden", 0, 0, 1, 1));
+        db_tray_node_end(&w, sub);
+        db_tray_child(&w), db_tray_node_end(&w, db_tray_node(&w, 8, "Quit", 0, 0, 0, 1));
+        db_tray_node_end(&w, children);
+        db_tray_send(a, &w, body);
+        dbus_tick();
+        found = db_tray_read(v, 4, &gen) == 1 && v[0].rows == 6 && (v[0].flags & TRAY_MENU);
+        walk = found ? v[0].row : 0;
+        {
+                static const struct
+                {
+                        int id, depth;
+                        unsigned flags;
+                        const char *label;
+                } want[] = {{1, 0, 0, "Open S_team"},
+                            {2, 0, TRAY_ROW_SEPARATOR, ""},
+                            {3, 0, TRAY_ROW_SUBMENU, "Settings"},
+                            {4, 1, TRAY_ROW_CHECK | TRAY_ROW_ON, "Big Picture"},
+                            {5, 1, TRAY_ROW_RADIO, "Small"},
+                            {8, 0, TRAY_ROW_DISABLED, "Quit"}};
+
+                for (int k = 0; found && k < 6; k++)
+                        found = tray_row_read(&walk, v[0].stop, &row, &label) && row.id == want[k].id && row.depth == want[k].depth &&
+                                row.flags == want[k].flags && !strcmp(label, want[k].label);
+        }
+        DBCHECK(found, "its layout is its rows, depth first: the mnemonic's mark out, a submenu's rows one deeper, toggles, a row not "
+                       "visible gone with its children, one not enabled kept as such");
+
+        // the compositor's presses: Activate at a point; the menu's events and AboutToShow
+        dbus_tray_ask(v[0].id, TRAY_ASK_PRESS, 1, 30, 1060);
+        serial = db_tray_asked(a, "Activate", &s);
+        DBCHECK(serial && !strcmp(s.m.path, "/StatusNotifierItem") && !strcmp(s.m.signature, "ii") && dbus_get32(s.bytes + s.m.body_at) == 30 &&
+                    dbus_get32(s.bytes + s.m.body_at + 4) == 1060,
+                "a main press is Activate(x, y) of the item");
+        body = db_tray_reply(&w, DBUS_ERROR, serial, "s");
+        dbus_o_string(&w, "no");
+        db_tray_send(a, &w, body);
+        dbus_tick();
+        DBCHECK(db_tray_read(v, 4, &gen) == 1 && v[0].open == 1, "an Activate refused by an item with a menu asks for its menu to be shown");
+        dbus_tray_ask(v[0].id, TRAY_ASK_PRESS, 2, 1, 2);
+        DBCHECK(db_find(a, &s, DBUS_CALL, "SecondaryActivate") && (s.m.flags & DBUS_FLAG_NO_REPLY), "the middle press is SecondaryActivate");
+        dbus_tray_ask(v[0].id, TRAY_ASK_WHEEL, -2, 0, 0);
+        DBCHECK(db_find(a, &s, DBUS_CALL, "Scroll") && !strcmp(s.m.signature, "is") && (int)dbus_get32(s.bytes + s.m.body_at) == -240 &&
+                    db_string_arg(&s, 1, text, sizeof text) && !strcmp(text, "vertical"),
+                "two notches of the wheel are Scroll(-240, vertical)");
+        dbus_tray_ask(v[0].id, TRAY_ASK_SHOWN, 3, 0, 0);
+        DBCHECK(db_find(a, &s, DBUS_CALL, "Event") && !strcmp(s.m.path, "/MenuBar") && !strcmp(s.m.signature, "isvu") && dbus_get32(s.bytes + s.m.body_at) == 3 &&
+                    db_string_arg(&s, 1, text, sizeof text) && !strcmp(text, "opened"),
+                "a submenu opened is the opened event of its row");
+        serial = db_tray_asked(a, "AboutToShow", &s);
+        DBCHECK(serial && dbus_get32(s.bytes + s.m.body_at) == 3, "and AboutToShow of it");
+        body = db_tray_reply(&w, DBUS_RETURN, serial, "b");
+        dbus_o_u32(&w, 1);
+        db_tray_send(a, &w, body);
+        DBCHECK(db_tray_asked(a, "GetLayout", &s), "an AboutToShow answered true has the layout asked again");
+        dbus_tray_ask(v[0].id, TRAY_ASK_CLICKED, 4, 0, 0);
+        DBCHECK(db_find(a, &s, DBUS_CALL, "Event") && dbus_get32(s.bytes + s.m.body_at) == 4 && db_string_arg(&s, 1, text, sizeof text) && !strcmp(text, "clicked"),
+                "a row chosen is its clicked event");
+        dbus_tray_ask(v[0].id + 100, TRAY_ASK_PRESS, 1, 0, 0);
+        dbus_tray_ask(v[0].id, TRAY_ASK_PRESS, 7, 0, 0);
+        DBCHECK(!db_queued(a), "a press of an item that is not there, or of no button, asks nothing");
+
+        // a signal of the item has it asked again, once at a time; another client's answer is not taken for it
+        db_drain(a);
+        {
+                struct db_call c;
+                struct dbus_fields f = {"/StatusNotifierItem", "org.kde.StatusNotifierItem", "NewIcon", "", "", "", "", 0, 0};
+
+                for (int k = 0; k < 3; k++)
+                        db_begin(&c, DBUS_SIGNAL, 0, &f), db_send(a, &c);
+        }
+        serial = db_tray_asked(a, "GetAll", &s);
+        DBCHECK(serial && !db_tray_asked(a, "GetAll", &s), "NewIcon three times asks GetAll once while it waits (%lu)", serial);
+        body = db_tray_reply(&w, DBUS_RETURN, serial, "a{sv}");
+        dict = db_tray_open(&w, &first);
+        db_tray_text(&w, "Id", "s", "intruder");
+        db_tray_shut(&w, dict, first);
+        db_tray_send(b, &w, body);
+        dbus_tick();
+        DBCHECK(db_tray_read(v, 4, &gen) == 1 && !strcmp(v[0].key, "steam"), "an answer from another client is not the item's");
+
+        // hostile: a pixmap past TRAY_SIDE, one whose bytes are not its size, a title past TRAY_TEXT, an Id of chrome_ is the program's
+        body = db_tray_reply(&w, DBUS_RETURN, serial, "a{sv}");
+        dict = db_tray_open(&w, &first);
+        memset(big, 'x', sizeof big - 1);
+        big[sizeof big - 1] = 0;
+        memcpy(big + TRAY_TEXT - 2, "\xc3\xa9\xc3\xa9", 4);
+        db_tray_text(&w, "Id", "s", "chrome_status_icon_1");
+        db_tray_text(&w, "Title", "s", big);
+        db_tray_text(&w, "Status", "s", "NeedsAttention");
+        db_tray_pixmap(&w, "IconPixmap", TRAY_SIDE + 1, 1, (TRAY_SIDE + 1) * 4, 0xff000000u);
+        db_tray_pixmap(&w, "AttentionIconPixmap", 2, 2, 12, 0xff000000u);
+        db_tray_text(&w, "Menu", "o", "/NO_DBUSMENU");
+        db_tray_shut(&w, dict, first);
+        db_tray_send(a, &w, body);
+        dbus_tick();
+        DBCHECK(db_tray_read(v, 4, &gen) == 1 && !strcmp(v[0].key, "program2000") && strlen(v[0].title) == TRAY_TEXT - 2 && v[0].pictures == 0 &&
+                    v[0].rows == 0 && (v[0].flags & TRAY_ATTENTION) && !(v[0].flags & TRAY_MENU),
+                "a pixmap past %d pixels and one whose bytes are not its size are not kept, a title is cut where a letter begins (%zu), "
+                "an Id of Chromium's is the program's name, /NO_DBUSMENU is no menu",
+                TRAY_SIDE, db_tray_read(v, 4, &gen) == 1 ? strlen(v[0].title) : 0);
+
+        // the signals that came while it waited ask once more after it; a menu deeper than TRAY_DEPTH is cut there
+        serial = db_tray_asked(a, "GetAll", &s);
+        DBCHECK(serial && !db_queued(a), "the signals that came while GetAll waited ask it once more after its answer, and nothing else is asked");
+        dbus_tray_ask(v[0].id, TRAY_ASK_SHOWN, 0, 0, 0);
+        DBCHECK(!db_queued(a), "an item with no menu is sent no menu event");
+        body = db_tray_reply(&w, DBUS_RETURN, serial, "a{sv}");
+        dict = db_tray_open(&w, &first);
+        db_tray_text(&w, "Id", "s", "deep");
+        db_tray_text(&w, "Menu", "o", "/Deep");
+        db_tray_shut(&w, dict, first);
+        db_tray_send(a, &w, body);
+        layout = db_tray_asked(a, "GetLayout", &s);
+        body = db_tray_reply(&w, DBUS_RETURN, layout, "u(ia{sv}av)");
+        dbus_o_u32(&w, 1);
+        deep[0] = db_tray_node(&w, 0, 0, 0, 0, 1, 1);
+        for (int k = 1; k < TRAY_DEPTH + 3; k++)
+                db_tray_child(&w), deep[k] = db_tray_node(&w, k, "level", 0, 0, 1, 1);
+        for (int k = TRAY_DEPTH + 2; k >= 0; k--)
+                db_tray_node_end(&w, deep[k]);
+        db_tray_send(a, &w, body);
+        dbus_tick();
+        found = db_tray_read(v, 4, &gen) == 1 && v[0].rows == TRAY_DEPTH;
+        walk = found ? v[0].row : 0;
+        for (int k = 0; found && k < TRAY_DEPTH; k++)
+                found = tray_row_read(&walk, v[0].stop, &row, &label) && row.depth == k && (k == TRAY_DEPTH - 1 ? !(row.flags & TRAY_ROW_SUBMENU) : row.flags == TRAY_ROW_SUBMENU);
+        DBCHECK(found, "a menu %d deep is cut at %d, its last row no submenu (%u rows)", TRAY_DEPTH + 2, TRAY_DEPTH, db_tray_read(v, 4, &gen) == 1 ? v[0].rows : 0);
+
+        // one that never answers: its call waits DBUS_ASK_MS, the bus goes on, and it is asked again after a signal
+        db_call(b, DBUS_NAME_WATCHER, DBUS_PATH_WATCHER, DBUS_NAME_WATCHER, "RegisterStatusNotifierItem", "s", "/Mute", 0);
+        DBCHECK(db_find(b, &s, DBUS_RETURN, 0) && db_tray_asked(b, "GetAll", &s), "a second item is asked");
+        db_time += DBUS_ASK_MS + 1;
+        dbus_tick();
+        db_call(a, DBUS_NAME_BUS, "/org/freedesktop/DBus", DBUS_NAME_BUS, "GetId", "", 0, 0);
+        DBCHECK(db_find(a, &s, DBUS_RETURN, 0) && db_tray_read(v, 4, &gen) == 2, "the bus answers on while it waits and after");
+        {
+                int waiting = 0;
+
+                for (int k = 0; k < DBUS_ASKS; k++)
+                        waiting += dbus.ask[k].used;
+                DBCHECK(!waiting, "and a call that was not answered in %d ms is let go (%d wait)", DBUS_ASK_MS, waiting);
+        }
+        {
+                struct db_call c;
+                struct dbus_fields f = {"/Mute", "org.kde.StatusNotifierItem", "NewTitle", "", "", "", "", 0, 0};
+
+                db_begin(&c, DBUS_SIGNAL, 0, &f), db_send(b, &c);
+        }
+        serial = db_tray_asked(b, "GetAll", &s);
+        DBCHECK(serial, "and the item is asked again at its next signal");
+        body = db_tray_reply(&w, DBUS_ERROR, serial, "s");
+        dbus_o_string(&w, "busy");
+        db_tray_send(b, &w, body);
+        DBCHECK(!db_tray_asked(b, "GetAll", &s), "an error is not asked again at once");
+        db_time += 1001;
+        dbus_tick();
+        DBCHECK(db_tray_asked(b, "GetAll", &s), "but a second later");
+
+        // a program that goes takes its items with it
+        dbus_drop(b);
+        dbus_tick();
+        DBCHECK(db_tray_read(v, 4, &gen) == 1 && !strcmp(v[0].key, "deep"), "an item's program gone, the item is gone from the file");
+        dbus_drop(a);
+        dbus_tick();
+        DBCHECK(db_tray_read(v, 4, &gen) == 0, "and the last");
+        dbus_stop();
+        DBCHECK(db_allocs == db_releases, "every block is returned (%ld %ld)", db_allocs, db_releases);
+        free(db_tray_file);
+        db_tray_file = 0;
+        dbus_start(&db_host);
+}
+
 int main(int argc, char **argv)
 {
         long rounds = argc > 1 ? atol(argv[1]) : 20000, grammar = argc > 2 ? atol(argv[2]) : 20000;
@@ -4939,6 +5346,7 @@ int main(int argc, char **argv)
         db_test_read_all();
         db_test_trace();
         db_test_trace_room();
+        db_test_tray();
         db_test_fuzz(rounds);
         db_test_structured(grammar);
         db_test_grammar_fuzz(grammar);

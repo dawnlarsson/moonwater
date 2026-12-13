@@ -22,6 +22,12 @@
 
         The notifications programs post (org.freedesktop.Notifications, the portal's Notification) go on the desktop's
         board, where the notices popup and the tray's dot read them (sessionbus_notices).
+
+        It is the host of the panel's tray: the items programs register with the watcher are asked what they show and what
+        their menus hold, and the answer is kept whole in /run/moonwater/tray (tray.c says its shape), with the compositor's
+        clip door rung after each change. The compositor sends presses, wheels and menu choices back through the door
+        /run/moonwater/tray.door, which only root can open. A name an item gives for its icon is looked up inside the
+        item's own root (/proc/PID/root), never outside it.
 */
 #ifndef SESSIONBUS_INCLUDED
 #define SESSIONBUS_INCLUDED
@@ -592,9 +598,221 @@ static long sessionbus_start(void *context, const char *name)
         return child < 0 ? -1 : 0;
 }
 
+/*
+        The tray (dbus.c's host of StatusNotifierItem, tray.c's file and door). The bus that serves /run/moonwater/bus is the
+        desktop's tray host: its file is written whole under a name of its own (made new, never one that was there) and renamed
+        over TRAY_FILE, and the compositor's door is rung, a byte it reads as "look again" (a door with no compositor behind it
+        takes none, and the compositor reads the file when it starts). The compositor's presses come through TRAY_DOOR, a FIFO
+        the bus keeps open both ways, so it is never at an end.
+*/
+static struct
+{
+        int on;   // this bus is the desktop's (its socket is the one bowls find)
+        int door; // TRAY_DOOR, read; -1 none
+} sessionbus_tray_state = {0, -1};
+
+static void sessionbus_tray_ring(void)
+{
+        long door = sessionbus_call(syscall(openat), (positive)AT_FDCWD, (positive)WINDOWS_CLIP_DOOR, 01 | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW, 0, 0, 0);
+
+        if (door < 0)
+                return;
+        sessionbus_call(syscall(write), (positive)door, (positive) "t", 1, 0, 0, 0);
+        system_close((int)door);
+}
+
+static void sessionbus_tray(void *context, const unsigned char *bytes, long length)
+{
+        static const char temporary[] = TRAY_FILE ".new";
+        long handle;
+
+        (void)context;
+        sessionbus_call(syscall(unlinkat), (positive)AT_FDCWD, (positive)temporary, 0, 0, 0, 0);
+        handle = sessionbus_call(syscall(openat), (positive)AT_FDCWD, (positive)temporary, 01 | 0100 | 0200 | O_CLOEXEC | O_NOFOLLOW, 0600, 0, 0); // O_WRONLY O_CREAT O_EXCL
+        if (handle < 0)
+                return;
+        // A short write is not renamed over the file: the compositor keeps the one it has.
+        if ((long)system_write_all((positive)handle, bytes, (positive)length) != length ||
+            sessionbus_call(syscall(renameat2), (positive)AT_FDCWD, (positive)temporary, (positive)AT_FDCWD, (positive)TRAY_FILE, 0, 0) < 0)
+                sessionbus_call(syscall(unlinkat), (positive)AT_FDCWD, (positive)temporary, 0, 0, 0, 0);
+        system_close((int)handle);
+        sessionbus_tray_ring();
+}
+
+#define SESSIONBUS_ICON_MOST (1l << 20) // a tray icon's file read at most: a 256-pixel PNG is a fifth of it
+
+// The text of /proc/PID/NAME into into (room bytes, NUL ended), or 0 for none.
+static long sessionbus_proc_path(char *into, long room, long pid, const char *name)
+{
+        long n = 6;
+
+        if (pid <= 0 || room < 48)
+                return 0;
+        memory_copy_apart(into, "/proc/", 6);
+        n += (long)positive_into_string((p8 *)(into + n), (positive)pid);
+        into[n++] = '/';
+        string_copy_bounded((p8 *)(into + n), (string_address)name, (positive)(room - n));
+        return 1;
+}
+
+/*
+        A file found inside a program's root, its picture's bytes read when it is a PNG of a regular file: a block of alloc's, or
+        null. It is found with O_PATH and opened for reading only once it is known to be a regular file (through its descriptor,
+        the same file): the bus is root, and a name that leads to a device of the bowl's /dev (a watchdog, a tape) must not open it.
+*/
+static unsigned char *sessionbus_icon_read(long root, const char *path, long *length)
+{
+        unsigned char *bytes = null;
+        p8 facts[256];
+        char again[64];
+        unsigned long size = 0;
+        long found = system_open_resolved((bipolar)root, (string_address)path, O_PATH | O_CLOEXEC, SYSTEM_RESOLVE_IN_ROOT | SYSTEM_RESOLVE_NO_MAGICLINKS),
+             handle = -1;
+
+        if (found < 0)
+                return null;
+        memory_zero(facts, sizeof facts);
+        // statx's mode at 28 and size at 40 of its fixed record
+        if (system_stat_at(found, (string_address) "", AT_EMPTY_PATH, 0x203, facts) >= 0 && (*(unsigned short *)(facts + 28) & 0170000u) == 0100000u)
+                memory_copy(&size, facts + 40, sizeof size);
+        if (size >= 8 && size <= SESSIONBUS_ICON_MOST)
+        {
+                positive n = 14;
+
+                memory_copy_apart(again, "/proc/self/fd/", n);
+                n += positive_into_string((p8 *)(again + n), (positive)found);
+                again[n] = 0;
+                handle = sessionbus_call(syscall(openat), (positive)AT_FDCWD, (positive)again, FILE_READ | O_NONBLOCK | O_CLOEXEC | O_NOCTTY, 0, 0, 0);
+        }
+        system_close((int)found);
+        if (handle < 0)
+                return null;
+        if ((bytes = (unsigned char *)memory_checked((positive)size)))
+        {
+                if (system_read_retry((positive)handle, bytes, (positive)size) != (bipolar)size || memory_compare(bytes, "\x89PNG\r\n\x1a\n", 8))
+                        memory_free(bytes, (positive)size), bytes = null;
+                else
+                        *length = (long)size;
+        }
+        system_close((int)handle);
+        return bytes;
+}
+
+/*
+        An item's picture by its icon's name (dbus_host.icon), looked for in the file system of the program that registered it: its
+        root (/proc/PID/root, a bowl's), each path resolved inside it (a link, or .., cannot climb out; no magic link is followed),
+        so a name or a theme path a program gives reaches its own files and nothing else. The first of: a name that is a path, that
+        file; NAME.png in its IconThemePath (where Chromium's programs write theirs), then that path's own icon tree; the root's
+        hicolor theme; the root's pixmaps. Sizes from the one the panel draws at 200 percent up, then down. PNGs only (the kit
+        decodes PNG and JPEG, and a theme's status icons are PNG or SVG): an icon a theme has as SVG alone is not found, and the
+        panel draws its stand-in.
+*/
+static unsigned char *sessionbus_icon(void *context, long pid, const char *theme, const char *name, long *length)
+{
+        static const char *const sizes[] = {"48x48", "64x64", "96x96", "128x128", "256x256", "32x32", "24x24", "22x22", "16x16"};
+        static const char *const kinds[] = {"/apps/", "/status/"};
+        char where[64], path[2 * DBUS_ITEM_TEXT + 64];
+        unsigned char *bytes = null;
+        long root;
+
+        (void)context;
+        *length = 0;
+        if (!sessionbus_proc_path(where, sizeof where, pid, "root") || !name[0] || (name[0] != '/' && string_first_of((string_address)name, '/')))
+                return null;
+        if ((root = sessionbus_call(syscall(openat), (positive)AT_FDCWD, (positive)where, O_DIRECTORY | O_CLOEXEC, 0, 0, 0)) < 0)
+                return null;
+        if (name[0] == '/')
+                bytes = sessionbus_icon_read(root, name, length);
+        for (int tree = 0; !bytes && name[0] != '/' && tree < 4; tree++)
+        {
+                // 0 the theme path, flat; 1 its hicolor tree; 2 its own SIZE tree; 3 the root's hicolor
+                const char *base = tree < 3 ? theme : "/usr/share/icons";
+
+                if (tree < 3 && base[0] != '/')
+                        continue;
+                for (unsigned at = 0; !bytes && at < (tree ? array_count(sizes) * array_count(kinds) : 1); at++)
+                {
+                        string_copy_bounded((p8 *)path, (string_address)base, sizeof path);
+                        if (tree)
+                        {
+                                string_append_bounded((p8 *)path, (string_address)(tree == 2 ? "/" : "/hicolor/"), sizeof path);
+                                string_append_bounded((p8 *)path, (string_address)sizes[at / array_count(kinds)], sizeof path);
+                                string_append_bounded((p8 *)path, (string_address)kinds[at % array_count(kinds)], sizeof path);
+                        }
+                        else
+                                string_append_bounded((p8 *)path, (string_address) "/", sizeof path);
+                        string_append_bounded((p8 *)path, (string_address)name, sizeof path);
+                        string_append_bounded((p8 *)path, (string_address) ".png", sizeof path);
+                        bytes = sessionbus_icon_read(root, path, length);
+                }
+        }
+        if (!bytes && name[0] != '/')
+        {
+                string_copy_bounded((p8 *)path, (string_address) "/usr/share/pixmaps/", sizeof path);
+                string_append_bounded((p8 *)path, (string_address)name, sizeof path);
+                string_append_bounded((p8 *)path, (string_address) ".png", sizeof path);
+                bytes = sessionbus_icon_read(root, path, length);
+        }
+        system_close((int)root);
+        return bytes;
+}
+
+// The name of program pid (its comm): what an item whose Id many programs share is kept by.
+static long sessionbus_program(void *context, long pid, char *into, long room)
+{
+        char where[64];
+        long handle, got;
+
+        (void)context;
+        if (room < 2 || !sessionbus_proc_path(where, sizeof where, pid, "comm") ||
+            (handle = sessionbus_call(syscall(openat), (positive)AT_FDCWD, (positive)where, FILE_READ | O_NONBLOCK | O_CLOEXEC, 0, 0, 0)) < 0)
+                return -1;
+        got = (long)system_read_once((int)handle, into, (positive)(room - 1));
+        system_close((int)handle);
+        while (got > 0 && (into[got - 1] == '\n' || into[got - 1] == 0))
+                got--;
+        if (got <= 0)
+                return -1;
+        into[got] = 0;
+        return got;
+}
+
+// The compositor's presses read from TRAY_DOOR: every whole ask, each acted on (a write of another size is dropped with what follows it in the read).
+static void sessionbus_tray_door(void)
+{
+        struct tray_ask asks[32];
+        long got;
+
+        while ((got = sessionbus_call(syscall(read), (positive)sessionbus_tray_state.door, (positive)asks, sizeof asks, 0, 0, 0)) > 0)
+                for (long at = 0; at + 1 <= got / (long)sizeof asks[0] && asks[at].magic == TRAY_ASK_MAGIC; at++)
+                        dbus_tray_ask(asks[at].id, asks[at].kind, asks[at].a, asks[at].b, asks[at].c);
+}
+
 static struct dbus_host sessionbus_host = {0, sessionbus_alloc, sessionbus_release, sessionbus_now, sessionbus_random, 0, sessionbus_notices,
                                            sessionbus_choose, sessionbus_unchoose, sessionbus_open, sessionbus_owner, sessionbus_environment,
-                                           sessionbus_start, sessionbus_launchers};
+                                           sessionbus_start, sessionbus_launchers, 0, 0, 0};
+
+static void sessionbus_tray_start(void)
+{
+        sessionbus_tray_state.on = 1;
+        sessionbus_host.tray = sessionbus_tray, sessionbus_host.icon = sessionbus_icon, sessionbus_host.program = sessionbus_program;
+        sessionbus_call(syscall(unlinkat), (positive)AT_FDCWD, (positive)TRAY_DOOR, 0, 0, 0, 0);
+        if (sessionbus_call(syscall(mknodat), (positive)AT_FDCWD, (positive)TRAY_DOOR, 0010000 | 0600, 0, 0, 0) >= 0)
+                sessionbus_tray_state.door = (int)sessionbus_call(syscall(openat), (positive)AT_FDCWD, (positive)TRAY_DOOR,
+                                                                  02 | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW, 0, 0, 0);
+}
+
+// The bus going: its tray's file and door taken away, and the compositor told (it then has no item of this bus's).
+static void sessionbus_tray_stop(void)
+{
+        if (!sessionbus_tray_state.on)
+                return;
+        if (sessionbus_tray_state.door >= 0)
+                system_close(sessionbus_tray_state.door);
+        sessionbus_call(syscall(unlinkat), (positive)AT_FDCWD, (positive)TRAY_DOOR, 0, 0, 0, 0);
+        sessionbus_call(syscall(unlinkat), (positive)AT_FDCWD, (positive)TRAY_FILE, 0, 0, 0, 0);
+        sessionbus_tray_ring();
+}
 
 /* ---- the settings ---- */
 
@@ -1089,6 +1307,9 @@ b32 sessionbus_main()
         for (int at = 0; at < DBUS_CLIENTS; at++)
                 sessionbus.fd[at] = -1, sessionbus_chooser[at].out = -1;
         dbus_set_fd_ops(sessionbus_dup_fd, sessionbus_close_fd);
+        // the tray is hosted by the bus the bowls find, not by one started on a socket of its own (a check's, a bench's)
+        if (string_equals((string_address)sessionbus.path, (string_address)SESSIONBUS_PATH))
+                sessionbus_tray_start();
         if (dbus_start(&sessionbus_host) < 0 || sessionbus_listen() < 0)
         {
                 string_format(log, (string_address) "sessionbus: cannot listen on %s\n", (string_address)sessionbus.path);
@@ -1136,8 +1357,8 @@ b32 sessionbus_main()
 #endif
         for (;;)
         {
-                struct sessionbus_poll watch[4 + 2 * DBUS_CLIENTS + CASTBUS_POLLS];
-                long owner[4 + 2 * DBUS_CLIENTS + CASTBUS_POLLS], count = 0;
+                struct sessionbus_poll watch[5 + 2 * DBUS_CLIENTS + CASTBUS_POLLS];
+                long owner[5 + 2 * DBUS_CLIENTS + CASTBUS_POLLS], count = 0;
                 long wait = castbus_wait(dbus_wait(1000)); // a second, or less when the bus has a deadline sooner (a portal Response it holds)
                 positive timeout[2] = {(positive)(wait / 1000), (positive)(wait % 1000) * 1000000};
                 long now;
@@ -1156,6 +1377,11 @@ b32 sessionbus_main()
                 {
                         watch[count] = (struct sessionbus_poll){sessionbus.inotify, SESSIONBUS_POLLIN, 0};
                         owner[count++] = -3;
+                }
+                if (sessionbus_tray_state.door >= 0)
+                {
+                        watch[count] = (struct sessionbus_poll){sessionbus_tray_state.door, SESSIONBUS_POLLIN, 0};
+                        owner[count++] = -998;
                 }
 #ifdef STANDARD_MODERN_C_NET_CUPS_SHIM
                 if (cups_listen >= 0)
@@ -1191,6 +1417,8 @@ b32 sessionbus_main()
                                 goto stop;
                         else if (owner[at] == -3)
                                 sessionbus_drain_watch();
+                        else if (owner[at] == -998)
+                                sessionbus_tray_door();
 #ifdef STANDARD_MODERN_C_NET_CUPS_SHIM
                         else if (owner[at] == -999)
                         {
@@ -1241,6 +1469,7 @@ stop:
 #endif
         for (long slot = 0; slot < DBUS_CLIENTS; slot++)
                 sessionbus_drop(slot);
+        sessionbus_tray_stop();
         if (sessionbus.signals >= 0)
                 system_close(sessionbus.signals);
         if (sessionbus.inotify >= 0)

@@ -3960,7 +3960,7 @@ static p64 bd_run_utf8(p8 library, positive n, positive rounds)
                 if (library)
                         bd_sink += memory_utf8_valid_span(bd_bytes, n).x == n && string_length((const_string)bd_bytes) == n;
                 else
-                        bd_sink += (positive)dbus_utf8_walk(bd_bytes, (long)n);
+                        bd_sink += (positive)dbus_wire_utf8_valid(bd_bytes, (long)n);
         }
         return get_cpu_time() - start;
 }
@@ -4037,7 +4037,7 @@ static positive bd_agree(void)
                 }
                 text[n] = 0;
                 cases++;
-                wrong += dbus_utf8(text, (long)n) != dbus_utf8_walk(text, (long)n);
+                wrong += dbus_utf8(text, (long)n) != dbus_wire_utf8_valid(text, (long)n);
         }
         for (positive n = 0; n < 4096; n += 1 + n / 3)
         {

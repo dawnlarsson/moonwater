@@ -118,11 +118,35 @@
 #define DBUS_LAUNCHER_APP 64             // a desktop id kept, its NUL with it (the window table's app id is as long)
 #define DBUS_LAUNCHER_INTERFACE "com.canonical.Unity.LauncherEntry"
 
-// A tray item a program registered with the watcher: its service and path, told as one text, until its owner leaves the bus.
+#include "tray.c" // the tray as the bus hands it to the compositor: the file and the door
+
+// What the tray's host keeps of an item, a block of the host's memory sized to what it holds (0: none).
+struct dbus_blob
+{
+        unsigned char *bytes;
+        long length;
+};
+
+/*
+        A tray item a program registered with the watcher: its service and path, told as one text, until its owner leaves the bus;
+        and what the bus, its host, read of it (dbus_tray_*): what it says of itself, its pictures, its menu's rows.
+*/
 struct dbus_item
 {
         long owner;                      // the id (:1.N) of the client that registered it (0: the row is free)
         char text[DBUS_ITEM_TEXT];
+        unsigned int number;             // its number in the tray's file (dbus.tray_next's)
+        unsigned int flags, open;        // TRAY_*; the times the bus asked for its menu to be shown now
+        unsigned char asking, again;     // a GetAll waits for its answer; another was asked for meanwhile (its New* signals)
+        unsigned char laying, relay;     // the same for its menu's GetLayout
+        unsigned char tries;             // GetAlls refused in a row (it registered before it made its object): asked again a second on
+        long retry;                      // when that is (0: not)
+        char key[TRAY_TEXT], title[TRAY_TEXT];
+        char menu[DBUS_ITEM_TEXT];       // its menu's object path, or "" for none
+        unsigned int pictures[2], rows;  // pixmaps in picture[0] (its icon) and [1] (its attention icon); rows in its menu
+        struct dbus_blob picture[2];     // the pixmaps as the file holds them: width, height, premultiplied words
+        struct dbus_blob file[2];        // a picture file found by its IconName (AttentionIconName), when it has no pixmap
+        struct dbus_blob menu_rows;      // its menu, as the file holds it (tray_row and label each)
 };
 
 // A notification the bus keeps, as its host is given it (dbus_host.notices): id 0 is none.
@@ -194,6 +218,14 @@ struct dbus_host
         // optional: the programs' words for the panel the bus keeps, every time what the panel shows of them changes (DBUS_LAUNCHERS of
         // them, owner 0 where there is none)
         void (*launchers)(void *context, const struct dbus_launcher *launcher, long count);
+        // optional: the tray as the bus hosts it, the file's bytes (tray.c), every time an item changes; with it the bus is the tray's
+        // host (IsStatusNotifierHostRegistered), and asks the items' programs what they show
+        void (*tray)(void *context, const unsigned char *bytes, long length);
+        // optional: the picture file an item names by its icon (IconName, a name of its theme path or its icon themes, or a path), looked
+        // for in the file system of its program `pid`: its bytes in a block of alloc's (*length of them), or null
+        unsigned char *(*icon)(void *context, long pid, const char *theme, const char *name, long *length);
+        // optional: the name of program `pid` (what an item is kept by when its Id is one many programs share): its length, or -1
+        long (*program)(void *context, long pid, char *into, long room);
 };
 
 /* A match rule, as AddMatch gave it. */
@@ -294,6 +326,19 @@ struct dbus_wait
         unsigned char bytes[DBUS_WAIT_BYTES];
 };
 
+#define DBUS_ASKS (DBUS_ITEMS * 4) // calls of the bus's own to the tray items' programs that wait for an answer: a few for each item
+#define DBUS_ASK_MS 5000           // how long one waits: an item that never answers keeps what it said before, and the bus goes on
+#define DBUS_ASK_TRIES 3           // GetAlls refused in a row before an item is let be (a second apart)
+
+// A call of the bus's own (the tray's host) waiting for its answer: whose program it went to (its slot), for which item, of what kind.
+struct dbus_ask
+{
+        unsigned long serial;
+        long due;
+        short slot, item;
+        unsigned char kind, used;
+};
+
 struct dbus_message;
 static int dbus_start_wait(struct dbus_client *from, const struct dbus_message *m, const char *name, int hold);
 static void dbus_start_done(const char *name);
@@ -320,6 +365,10 @@ static struct
         unsigned long launcher_order;    // the last word said, for which is the oldest
         struct dbus_item item[DBUS_ITEMS];
         long tray_host;                  // the id of the client that is a tray host (0: none)
+        struct dbus_ask ask[DBUS_ASKS];
+        unsigned int tray_next;          // the last item number given
+        unsigned int tray_gen;           // the last tray file made
+        int tray_dirty;                  // an item changed since the file was made
         unsigned long notice_ids;        // the last notification id given
         unsigned long notice_order;      // the last notification posted, for which is the oldest
         long notice_span, notice_count;  // when the bus's span of DBUS_NOTICE_SPAN_MS began, and the notifications posted in it
@@ -3209,6 +3258,770 @@ DBUS_API void dbus_choice_done(long slot, long id, const char *paths, long lengt
                 dbus_deliver(c, dbus.scratch, n, DBUS_ASKED_FOR);
 }
 
+/*
+        ---- the tray's host ----
+
+        The bus is the tray's host (StatusNotifierHost) when its host takes the tray (dbus_host.tray): it asks each item's program
+        what the item shows, as a host on another bus would, and hands what it read to its host as the tray's file (tray.c), which
+        the compositor draws. An item registered is asked GetAll of org.kde.StatusNotifierItem at once, and again at each New*
+        signal of its own; its menu (com.canonical.dbusmenu) is asked GetLayout of all of it when the item names one, and again at
+        its LayoutUpdated and ItemsPropertiesUpdated. The compositor's presses come back through dbus_tray_ask.
+
+        The bus is a client of those programs here: a call of its own goes to the item's owner from the service's name (:1.1),
+        and its answer, addressed to :1.1, comes back to dbus_tray_answer by its serial and the slot it went to (dbus.ask). A
+        program that never answers costs nothing but its row for DBUS_ASK_MS; one GetAll and one GetLayout of an item wait at
+        a time, and the signals that come meanwhile ask for one more after them, so a program that signals a thousand times a
+        second is asked as often as it answers. Everything read is bounded as tray.c says, and a value of another type than the
+        property's is not taken.
+*/
+enum
+{
+        DBUS_ASK_ALL = 1,  // GetAll of the item's properties
+        DBUS_ASK_LAYOUT,   // GetLayout of its menu
+        DBUS_ASK_ABOUT,    // AboutToShow of a row of its menu: true is its layout to be asked again
+        DBUS_ASK_ACTIVATE  // Activate: an error is a program that has none, whose menu is shown instead
+};
+
+#define DBUS_NAME_ITEM "org.kde.StatusNotifierItem"
+#define DBUS_NAME_MENU "com.canonical.dbusmenu"
+
+static void dbus_blob_free(struct dbus_blob *b)
+{
+        if (b->bytes)
+                dbus.host->release(dbus.host->context, b->bytes, b->length);
+        b->bytes = 0, b->length = 0;
+}
+
+// A block of length bytes for a blob (the old one let go): 1, or 0 when there is no memory (the blob is then empty).
+static int dbus_blob_make(struct dbus_blob *b, long length)
+{
+        dbus_blob_free(b);
+        if (length <= 0)
+                return 1;
+        b->bytes = (unsigned char *)dbus.host->alloc(dbus.host->context, length);
+        b->length = b->bytes ? length : 0;
+        return b->bytes != 0;
+}
+
+// The slot of the client an item is of, or -1.
+static long dbus_tray_slot(const struct dbus_item *it)
+{
+        for (long slot = 0; slot < DBUS_CLIENTS; slot++)
+                if (dbus.client[slot] && dbus.client[slot]->hello && !dbus.client[slot]->dead && dbus.client[slot]->id == it->owner)
+                        return slot;
+        return -1;
+}
+
+// An item's object path: the part of its text from its first slash.
+static const char *dbus_tray_path(const struct dbus_item *it)
+{
+        const char *at = it->text;
+
+        while (*at && *at != '/')
+                at++;
+        return at;
+}
+
+/*
+        A call of the bus's to an item's program, its header made in dbus.scratch: dbus_tray_begin, then its body written, then
+        dbus_tray_send, which queues it and, for a kind that waits for its answer, takes a row of dbus.ask. 0 when it was not sent
+        (the program is gone, its queue is full of what it has not read, every row waits).
+*/
+static void dbus_tray_begin(struct dbus_out *w, long slot, const char *path, const char *iface, const char *member, const char *sig, int answered, long *body)
+{
+        struct dbus_fields f = {path, iface, member, "", dbus.client[slot]->unique, dbus.service.unique, sig, 0, 0};
+
+        w->at = dbus.scratch, w->length = 0, w->room = DBUS_MESSAGE, w->bad = 0;
+        dbus_o_header(w, DBUS_CALL, answered ? 0 : DBUS_FLAG_NO_REPLY, dbus_next_serial(), &f);
+        *body = w->length;
+}
+
+static int dbus_tray_send(struct dbus_out *w, long body, long slot, long item, unsigned kind)
+{
+        struct dbus_ask *row = 0;
+
+        dbus_o_end(w, body);
+        if (w->bad)
+                return 0;
+        if (kind)
+        {
+                for (long at = 0; at < DBUS_ASKS && !row; at++)
+                        if (!dbus.ask[at].used)
+                                row = &dbus.ask[at];
+                if (!row)
+                        return 0;
+        }
+        if (!dbus_deliver(dbus.client[slot], w->at, w->length, DBUS_UNASKED_FOR))
+                return 0;
+        if (row)
+        {
+                row->used = 1, row->kind = (unsigned char)kind, row->slot = (short)slot, row->item = (short)item;
+                row->serial = dbus_get32(w->at + 8);
+                row->due = dbus.host->now(dbus.host->context) + DBUS_ASK_MS;
+                row->due += !row->due;
+                dbus_due_at(row->due);
+        }
+        return 1;
+}
+
+// Item k's properties asked of its program (one GetAll at a time: one asked while one waits is asked after it).
+static void dbus_tray_fetch(long k)
+{
+        struct dbus_item *it = &dbus.item[k];
+        struct dbus_out w;
+        long slot = dbus_tray_slot(it), body;
+
+        if (!dbus.host->tray || slot < 0)
+                return;
+        if (it->asking)
+        {
+                it->again = 1;
+                return;
+        }
+        it->again = 0;
+        dbus_tray_begin(&w, slot, dbus_tray_path(it), "org.freedesktop.DBus.Properties", "GetAll", "s", 1, &body);
+        dbus_o_string(&w, DBUS_NAME_ITEM);
+        it->asking = (unsigned char)dbus_tray_send(&w, body, slot, k, DBUS_ASK_ALL);
+}
+
+// Item k's whole menu asked of its program (one GetLayout at a time, as GetAll).
+static void dbus_tray_lay(long k)
+{
+        struct dbus_item *it = &dbus.item[k];
+        struct dbus_out w;
+        long slot = dbus_tray_slot(it), body;
+
+        if (!dbus.host->tray || slot < 0 || !it->menu[0])
+                return;
+        if (it->laying)
+        {
+                it->relay = 1;
+                return;
+        }
+        it->relay = 0;
+        // GetLayout(parent 0, every depth, every property)
+        dbus_tray_begin(&w, slot, it->menu, DBUS_NAME_MENU, "GetLayout", "iias", 1, &body);
+        dbus_o_u32(&w, 0);
+        dbus_o_u32(&w, 0xffffffffu);
+        dbus_o_u32(&w, 0);
+        it->laying = (unsigned char)dbus_tray_send(&w, body, slot, k, DBUS_ASK_LAYOUT);
+}
+
+// A text an item gave (length bytes, valid UTF-8 as the parser held it) kept in room: cut where a character begins, a control byte a space.
+static void dbus_tray_text(char *into, long room, const char *from, long length)
+{
+        long n = length < room - 1 ? length : room - 1;
+
+        if (n < length)
+                while (n > 0 && ((unsigned char)from[n] & 0xc0) == 0x80)
+                        n--;
+        for (long k = 0; k < n; k++)
+                into[k] = (unsigned char)from[k] < 32 || from[k] == 127 ? ' ' : from[k];
+        into[n] = 0;
+}
+
+// A string or object path at `at` of a body (aligned there): its bytes in place and its length, or -1.
+static long dbus_tray_string(const unsigned char *p, long at, long limit, const char **text)
+{
+        long n;
+
+        at = DBUS_ALIGN(at, 4);
+        if (at + 4 > limit)
+                return -1;
+        n = (long)dbus_get32(p + at);
+        if (n < 0 || n > limit - at - 5)
+                return -1;
+        *text = (const char *)p + at + 4;
+        return n;
+}
+
+// A 32-bit value at `at` of a body (aligned there), or `otherwise`.
+static unsigned long dbus_tray_u32(const unsigned char *p, long at, long limit, unsigned long otherwise)
+{
+        at = DBUS_ALIGN(at, 4);
+        return at + 4 <= limit ? dbus_get32(p + at) : otherwise;
+}
+
+// An a{sv} of a body, walked: dbus_tray_dict opens the one at `at`, dbus_tray_entry gives each key, its value's type and where it begins.
+struct dbus_tray_dict
+{
+        const unsigned char *p;
+        long at, stop;
+};
+
+static int dbus_tray_dict(struct dbus_tray_dict *d, const unsigned char *p, long at, long limit)
+{
+        at = DBUS_ALIGN(at, 4);
+        if (at + 4 > limit)
+                return 0;
+        d->p = p;
+        d->at = DBUS_ALIGN(at + 4, 8);
+        d->stop = d->at + (long)dbus_get32(p + at);
+        return d->stop <= limit;
+}
+
+static int dbus_tray_entry(struct dbus_tray_dict *d, const char **key, const char **type, long *value)
+{
+        long key_at, sig_at, ks = 0, vs = 0;
+
+        if (d->at >= d->stop)
+                return 0;
+        key_at = d->at = DBUS_ALIGN(d->at, 8);
+        if (!dbus_value(d->p, &d->at, d->stop, "s", 1, &ks, 0, 0))
+                return 0;
+        sig_at = d->at;
+        if (!dbus_value(d->p, &d->at, d->stop, "v", 1, &vs, 0, 0))
+                return 0;
+        *key = (const char *)d->p + key_at + 4;
+        *type = (const char *)d->p + sig_at + 1;
+        *value = sig_at + 2 + d->p[sig_at];
+        return 1;
+}
+
+static unsigned dbus_tray_times(unsigned value, unsigned alpha) { return (value * alpha + 127) / 255; }
+
+/*
+        The pixmaps of an a(iiay) at `at` of a body, as the file holds them (width, height, then premultiplied ARGB words; the
+        protocol's are ARGB in network byte order, not premultiplied), written into `into` (null: only measured): their bytes, and
+        their count in *count. One whose bytes are not width * height * 4, or that is larger than TRAY_SIDE, is passed over.
+*/
+static long dbus_tray_pixmaps(const unsigned char *p, long at, long limit, unsigned char *into, unsigned int *count)
+{
+        long stop, bytes = 0;
+
+        *count = 0;
+        at = DBUS_ALIGN(at, 4);
+        if (at + 4 > limit)
+                return 0;
+        stop = DBUS_ALIGN(at + 4, 8) + (long)dbus_get32(p + at);
+        at = DBUS_ALIGN(at + 4, 8);
+        if (stop > limit)
+                return 0;
+        while (at < stop)
+        {
+                long w, h, n;
+
+                at = DBUS_ALIGN(at, 8);
+                if (at + 12 > stop)
+                        break;
+                w = (long)(int)dbus_get32(p + at), h = (long)(int)dbus_get32(p + at + 4), n = (long)dbus_get32(p + at + 8);
+                at += 12;
+                if (n > stop - at)
+                        break;
+                if (w > 0 && h > 0 && w <= TRAY_SIDE && h <= TRAY_SIDE && n == w * h * 4)
+                {
+                        if (into)
+                        {
+                                unsigned int *words = (unsigned int *)(into + bytes);
+
+                                words[0] = (unsigned int)w, words[1] = (unsigned int)h;
+                                for (long k = 0; k < w * h; k++)
+                                {
+                                        const unsigned char *b = p + at + 4 * k;
+                                        unsigned a = b[0];
+
+                                        words[2 + k] = a << 24 | dbus_tray_times(b[1], a) << 16 | dbus_tray_times(b[2], a) << 8 | dbus_tray_times(b[3], a);
+                                }
+                        }
+                        bytes += 8 + w * h * 4;
+                        (*count)++;
+                }
+                at += n;
+        }
+        return bytes;
+}
+
+// The pixmaps of property value `at` kept in blob, `which` of the item's two; nothing kept when it holds none.
+static void dbus_tray_keep_pixmaps(struct dbus_item *it, int which, const unsigned char *p, long at, long limit)
+{
+        unsigned int count;
+        long bytes = dbus_tray_pixmaps(p, at, limit, 0, &count);
+
+        it->pictures[which] = 0;
+        if (dbus_blob_make(&it->picture[which], bytes) && bytes)
+        {
+                dbus_tray_pixmaps(p, at, limit, it->picture[which].bytes, &count);
+                it->pictures[which] = count;
+        }
+}
+
+// The picture file of an icon's name, looked for by the host in the item's program's file system, kept in its blob.
+static void dbus_tray_keep_file(struct dbus_item *it, int which, long slot, const char *theme, const char *name)
+{
+        long length = 0;
+        unsigned char *bytes;
+
+        dbus_blob_free(&it->file[which]);
+        if (!name[0] || !dbus.host->icon || it->pictures[which])
+                return;
+        bytes = dbus.host->icon(dbus.host->context, dbus.client[slot]->pid, theme, name, &length);
+        if (bytes && length > 0)
+                it->file[which].bytes = bytes, it->file[which].length = length;
+        else if (bytes)
+                dbus.host->release(dbus.host->context, bytes, length);
+}
+
+/*
+        Item k's GetAll answered (an a{sv}): what it says of itself taken, its pictures kept (its pixmaps, else the file its icon's name
+        finds), and its menu asked for when it names one it did not before.
+*/
+static void dbus_tray_took(long k, const struct dbus_message *m)
+{
+        struct dbus_item *it = &dbus.item[k];
+        const unsigned char *p = m->bytes + m->body_at;
+        long limit = m->body_length, value, slot = dbus_tray_slot(it), n;
+        struct dbus_tray_dict d;
+        const char *key, *type, *text;
+        char id[TRAY_TEXT] = "", title[TRAY_TEXT] = "", tip[TRAY_TEXT] = "", menu[DBUS_ITEM_TEXT] = "";
+        char theme[DBUS_ITEM_TEXT] = "", name[2][DBUS_ITEM_TEXT] = {"", ""};
+        unsigned flags = 0;
+        int pixmaps[2] = {0, 0};
+
+        if (slot < 0 || !dbus_tray_dict(&d, p, 0, limit))
+                return;
+        while (dbus_tray_entry(&d, &key, &type, &value))
+        {
+                int string = dbus_equal(type, "s"), object = dbus_equal(type, "o");
+
+                if ((string || object) && (n = dbus_tray_string(p, value, d.stop, &text)) >= 0)
+                {
+                        if (string && dbus_equal(key, "Id"))
+                                dbus_tray_text(id, sizeof id, text, n);
+                        else if (string && dbus_equal(key, "Title"))
+                                dbus_tray_text(title, sizeof title, text, n);
+                        else if (string && dbus_equal(key, "Status"))
+                                flags |= dbus_equal(text, "Passive") ? TRAY_PASSIVE : dbus_equal(text, "NeedsAttention") ? TRAY_ATTENTION : 0;
+                        else if (string && (dbus_equal(key, "IconName") || dbus_equal(key, "AttentionIconName")) && n < DBUS_ITEM_TEXT)
+                                dbus_tray_text(name[key[0] == 'A'], DBUS_ITEM_TEXT, text, n);
+                        else if (string && dbus_equal(key, "IconThemePath") && n < DBUS_ITEM_TEXT)
+                                dbus_tray_text(theme, sizeof theme, text, n);
+                        // a program that has no menu names /NO_DBUSMENU (the libraries' word for none)
+                        else if (object && dbus_equal(key, "Menu") && n < DBUS_ITEM_TEXT && !dbus_equal(text, "/NO_DBUSMENU"))
+                                dbus_tray_text(menu, sizeof menu, text, n);
+                }
+                else if (dbus_equal(type, "b") && dbus_equal(key, "ItemIsMenu"))
+                        flags |= dbus_tray_u32(p, value, d.stop, 0) ? TRAY_ITEM_IS_MENU : 0;
+                else if (dbus_equal(type, "a(iiay)") && (dbus_equal(key, "IconPixmap") || dbus_equal(key, "AttentionIconPixmap")))
+                {
+                        dbus_tray_keep_pixmaps(it, key[0] == 'A', p, value, d.stop);
+                        pixmaps[key[0] == 'A'] = 1;
+                }
+                else if (dbus_equal(type, "(sa(iiay)ss)") && dbus_equal(key, "ToolTip"))
+                {
+                        // (icon name, icon pixmaps, title, text): its title names an item that gives no Title
+                        long at = DBUS_ALIGN(value, 8), s = 0;
+
+                        if (dbus_value(p, &at, d.stop, "s", 1, &s, 0, 0))
+                        {
+                                s = 0;
+                                if (dbus_value(p, &at, d.stop, "a(iiay)", 7, &s, 0, 0) && (n = dbus_tray_string(p, at, d.stop, &text)) >= 0)
+                                        dbus_tray_text(tip, sizeof tip, text, n);
+                        }
+                }
+        }
+        for (int which = 0; which < 2; which++)
+        {
+                if (!pixmaps[which])
+                        dbus_blob_free(&it->picture[which]), it->pictures[which] = 0;
+                dbus_tray_keep_file(it, which, slot, theme, name[which]);
+        }
+        // An Id many programs give alike (every program on Chromium's toolkit calls its item chrome_...) keeps it by its program's name.
+        if (id[0] && !dbus_starts(id, "chrome_"))
+                dbus_text(it->key, sizeof it->key, id);
+        else if (!dbus.host->program || dbus.host->program(dbus.host->context, dbus.client[slot]->pid, it->key, sizeof it->key) <= 0)
+                dbus_text(it->key, sizeof it->key, id[0] ? id : "item");
+        // the key is a word of the person's placement file (one line an item): no space or control byte in it
+        for (long at = 0; it->key[at]; at++)
+                if ((unsigned char)it->key[at] <= ' ' || it->key[at] == 127)
+                        it->key[at] = '_';
+        dbus_text(it->title, sizeof it->title, title[0] ? title : tip[0] ? tip : id);
+        it->flags = flags;
+        if (!dbus_equal(menu, it->menu))
+        {
+                // a layout or an AboutToShow asked of the menu it named before is let go: its answer is not this menu's
+                for (long at = 0; at < DBUS_ASKS; at++)
+                        if (dbus.ask[at].used && dbus.ask[at].item == k && (dbus.ask[at].kind == DBUS_ASK_LAYOUT || dbus.ask[at].kind == DBUS_ASK_ABOUT))
+                                dbus.ask[at].used = 0;
+                it->laying = 0, it->relay = 0;
+                dbus_text(it->menu, sizeof it->menu, menu);
+                dbus_blob_free(&it->menu_rows), it->rows = 0;
+                dbus_tray_lay(k);
+        }
+        dbus.tray_dirty = 1;
+}
+
+// A layout being read into rows: into is null while it is measured.
+struct dbus_tray_build
+{
+        unsigned char *into;
+        long bytes;
+        unsigned int rows;
+};
+
+// A menu row put: its label without its _ mnemonic (__ is one _), cut to TRAY_LABEL where a character begins.
+static void dbus_tray_row(struct dbus_tray_build *b, long id, int depth, unsigned flags, const char *label, long n)
+{
+        char text[TRAY_LABEL + 4];
+        long length = 0, k = 0;
+
+        for (; k < n && length < TRAY_LABEL; k++)
+        {
+                if (label[k] == '_')
+                {
+                        if (k + 1 < n && label[k + 1] == '_')
+                                k++; // __ is one _
+                        else
+                                continue; // the mnemonic's mark
+                }
+                text[length++] = (unsigned char)label[k] < 32 || label[k] == 127 ? ' ' : label[k];
+        }
+        if (k < n)
+        {
+                long first = length - 1;
+                unsigned lead;
+
+                while (first > 0 && ((unsigned char)text[first] & 0xc0) == 0x80)
+                        first--;
+                lead = first >= 0 ? (unsigned char)text[first] : 0;
+                if (first >= 0 && first + (lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1) > length)
+                        length = first;
+        }
+        text[length] = 0;
+        if (b->into)
+        {
+                struct tray_row row = {(int)id, (unsigned short)depth, (unsigned short)flags, (unsigned short)length, 0};
+
+                dbus_copy(b->into + b->bytes, &row, sizeof row);
+                dbus_zero(b->into + b->bytes + sizeof row, tray_round((unsigned long)length + 1, 4));
+                dbus_copy(b->into + b->bytes + sizeof row, text, length);
+        }
+        b->bytes += (long)(sizeof(struct tray_row) + tray_round((unsigned long)length + 1, 4));
+        b->rows++;
+}
+
+/*
+        The node (ia{sv}av) at `at` of a layout: its row put (not the root's, at depth -1), then its children's, depth first, each
+        one deeper; a node that is not visible is put with none of its children, and nothing past TRAY_DEPTH is. Its end (the end of
+        its children), or -1 when it is not one. The parser held the body valid, so its depth is the protocol's bound already.
+*/
+static long dbus_tray_node(struct dbus_tray_build *b, const unsigned char *p, long at, long limit, int depth)
+{
+        struct dbus_tray_dict d;
+        const char *key, *type, *label = "", *text;
+        long value, label_n = 0, stop, id, n;
+        unsigned flags = 0;
+        int visible = 1, deeper;
+
+        at = DBUS_ALIGN(at, 8);
+        if (at + 4 > limit)
+                return -1;
+        id = (long)(int)dbus_get32(p + at);
+        if (!dbus_tray_dict(&d, p, at + 4, limit))
+                return -1;
+        while (dbus_tray_entry(&d, &key, &type, &value))
+                if (dbus_equal(type, "s") && (n = dbus_tray_string(p, value, d.stop, &text)) >= 0)
+                {
+                        if (dbus_equal(key, "label"))
+                                label = text, label_n = n;
+                        else if (dbus_equal(key, "type") && dbus_equal(text, "separator"))
+                                flags |= TRAY_ROW_SEPARATOR;
+                        else if (dbus_equal(key, "toggle-type"))
+                                flags |= dbus_equal(text, "checkmark") ? TRAY_ROW_CHECK : dbus_equal(text, "radio") ? TRAY_ROW_RADIO : 0;
+                        else if (dbus_equal(key, "children-display") && dbus_equal(text, "submenu"))
+                                flags |= TRAY_ROW_SUBMENU;
+                }
+                else if (dbus_equal(type, "b") && (dbus_equal(key, "enabled") || dbus_equal(key, "visible")) && !dbus_tray_u32(p, value, d.stop, 1))
+                {
+                        if (key[0] == 'e')
+                                flags |= TRAY_ROW_DISABLED;
+                        else
+                                visible = 0;
+                }
+                else if (dbus_equal(type, "i") && dbus_equal(key, "toggle-state") && dbus_tray_u32(p, value, d.stop, 0) == 1)
+                        flags |= TRAY_ROW_ON;
+        // its children: an av, whose elements are 1-aligned (no padding after the length)
+        at = DBUS_ALIGN(d.stop, 4);
+        if (at + 4 > limit)
+                return -1;
+        stop = at + 4 + (long)dbus_get32(p + at);
+        at += 4;
+        if (stop > limit)
+                return -1;
+        deeper = visible && depth + 1 < TRAY_DEPTH;
+        if (at < stop && deeper)
+                flags |= TRAY_ROW_SUBMENU;
+        if (!deeper)
+                flags &= ~TRAY_ROW_SUBMENU;
+        if (depth >= 0 && visible)
+                dbus_tray_row(b, id, depth, flags, label, label_n);
+        while (at < stop)
+        {
+                long s = 0, next = at;
+
+                if (!dbus_value(p, &next, stop, "v", 1, &s, 0, 0))
+                        return -1;
+                // a child is a variant that holds a node; one of another type is passed over
+                if (deeper && p[at] == 10 && dbus_equal((const char *)p + at + 1, "(ia{sv}av)") && dbus_tray_node(b, p, at + 12, next, depth + 1) < 0)
+                        return -1;
+                at = next;
+        }
+        return stop;
+}
+
+// Item k's GetLayout answered, (u(ia{sv}av)): its rows kept, measured first and then written into a block of their size.
+static void dbus_tray_laid(long k, const struct dbus_message *m)
+{
+        struct dbus_item *it = &dbus.item[k];
+        const unsigned char *p = m->bytes + m->body_at;
+        struct dbus_tray_build b = {0, 0, 0};
+
+        if (!dbus_equal(m->signature, "u(ia{sv}av)") || dbus_tray_node(&b, p, 8, m->body_length, -1) < 0)
+                return;
+        it->rows = 0;
+        if (dbus_blob_make(&it->menu_rows, b.bytes) && b.bytes)
+        {
+                b.into = it->menu_rows.bytes, b.bytes = 0, b.rows = 0;
+                dbus_tray_node(&b, p, 8, m->body_length, -1);
+                it->rows = b.rows;
+        }
+        dbus.tray_dirty = 1;
+}
+
+// An item's rows dropped from the waiting calls, its blocks let go, and its row made free.
+static void dbus_tray_forget(long k)
+{
+        struct dbus_item *it = &dbus.item[k];
+
+        for (long at = 0; at < DBUS_ASKS; at++)
+                if (dbus.ask[at].used && dbus.ask[at].item == k)
+                        dbus.ask[at].used = 0;
+        for (int which = 0; which < 2; which++)
+                dbus_blob_free(&it->picture[which]), dbus_blob_free(&it->file[which]);
+        dbus_blob_free(&it->menu_rows);
+        dbus_zero(it, sizeof *it);
+        dbus.tray_dirty = 1;
+}
+
+// An item registered: its number given, and its properties asked for.
+static void dbus_tray_added(long k)
+{
+        struct dbus_item *it = &dbus.item[k];
+
+        it->number = ++dbus.tray_next ? dbus.tray_next : ++dbus.tray_next;
+        dbus_text(it->title, sizeof it->title, it->text);
+        dbus.tray_dirty = 1;
+        dbus_tray_fetch(k);
+}
+
+/*
+        An answer to a call of the bus's own (a reply or an error addressed to :1.1): matched to its row by its serial and the slot it
+        came from, which is where the call went (another client cannot answer for it), and acted on.
+*/
+static void dbus_tray_answer(struct dbus_client *from, const struct dbus_message *m)
+{
+        struct dbus_ask *row = 0;
+        struct dbus_item *it;
+        long k;
+
+        for (long at = 0; at < DBUS_ASKS && !row; at++)
+                if (dbus.ask[at].used && dbus.ask[at].serial == m->reply && dbus.ask[at].slot == from->slot)
+                        row = &dbus.ask[at];
+        if (!row)
+                return;
+        row->used = 0;
+        k = row->item;
+        it = &dbus.item[k];
+        if (!it->owner || it->owner != from->id)
+                return;
+        switch (row->kind)
+        {
+        case DBUS_ASK_ALL:
+                it->asking = 0;
+                if (m->type == DBUS_RETURN && dbus_equal(m->signature, "a{sv}"))
+                        it->tries = 0, it->retry = 0, dbus_tray_took(k, m);
+                else if (++it->tries < DBUS_ASK_TRIES)
+                {
+                        it->retry = dbus.host->now(dbus.host->context) + 1000;
+                        it->retry += !it->retry;
+                        dbus_due_at(it->retry);
+                }
+                if (it->again)
+                        dbus_tray_fetch(k);
+                break;
+        case DBUS_ASK_LAYOUT:
+                it->laying = 0;
+                if (m->type == DBUS_RETURN)
+                        dbus_tray_laid(k, m);
+                if (it->relay)
+                        dbus_tray_lay(k);
+                break;
+        case DBUS_ASK_ABOUT:
+                if (m->type == DBUS_RETURN && dbus_equal(m->signature, "b") && dbus_tray_u32(m->bytes + m->body_at, 0, m->body_length, 0))
+                        dbus_tray_lay(k);
+                break;
+        case DBUS_ASK_ACTIVATE:
+                if (m->type == DBUS_ERROR && it->rows)
+                        it->open++, dbus.tray_dirty = 1;
+                break;
+        }
+}
+
+// A signal a client sent: an item of its own that says it changed is asked again (its properties, or its menu's layout).
+static void dbus_tray_signal(struct dbus_client *from, const struct dbus_message *m)
+{
+        int item = dbus_equal(m->interface, DBUS_NAME_ITEM), menu = !item && dbus_equal(m->interface, DBUS_NAME_MENU);
+
+        if (!dbus.host->tray || (!item && !menu))
+                return;
+        for (long k = 0; k < DBUS_ITEMS; k++)
+        {
+                struct dbus_item *it = &dbus.item[k];
+
+                if (it->owner != from->id)
+                        continue;
+                if (item && dbus_starts(m->member, "New") && dbus_equal(m->path, dbus_tray_path(it)))
+                        dbus_tray_fetch(k);
+                else if (menu && it->menu[0] && dbus_equal(m->path, it->menu) &&
+                         (dbus_equal(m->member, "LayoutUpdated") || dbus_equal(m->member, "ItemsPropertiesUpdated")))
+                        dbus_tray_lay(k);
+        }
+}
+
+// The calls whose answers did not come in time let go (the item keeps what it had), and the GetAlls due again asked.
+static void dbus_tray_due(long now)
+{
+        for (long at = 0; at < DBUS_ASKS; at++)
+        {
+                struct dbus_ask *row = &dbus.ask[at];
+
+                if (!row->used)
+                        continue;
+                if (now < row->due)
+                {
+                        dbus_due_at(row->due);
+                        continue;
+                }
+                row->used = 0;
+                if (row->kind == DBUS_ASK_ALL)
+                        dbus.item[row->item].asking = 0;
+                else if (row->kind == DBUS_ASK_LAYOUT)
+                        dbus.item[row->item].laying = 0;
+        }
+        for (long k = 0; k < DBUS_ITEMS; k++)
+        {
+                struct dbus_item *it = &dbus.item[k];
+
+                if (!it->owner || !it->retry)
+                        continue;
+                if (now < it->retry)
+                        dbus_due_at(it->retry);
+                else
+                        it->retry = 0, dbus_tray_fetch(k);
+        }
+}
+
+// An item's record of the file: its bytes (into null: only measured).
+static long dbus_tray_record(const struct dbus_item *it, unsigned char *into)
+{
+        int which = (it->flags & TRAY_ATTENTION) && (it->pictures[1] || it->file[1].length) ? 1 : 0;
+        unsigned long key = (unsigned long)dbus_length(it->key), title = (unsigned long)dbus_length(it->title), at = sizeof(struct tray_record);
+        unsigned long size = at + tray_round(key + 1, 4) + tray_round(title + 1, 4) + (unsigned long)it->picture[which].length +
+                             tray_round((unsigned long)it->file[which].length, 4) + (unsigned long)it->menu_rows.length;
+
+        size = tray_round(size, 8);
+        if (!into)
+                return (long)size;
+        {
+                struct tray_record r = {(unsigned int)size, it->number, it->flags | (it->rows ? TRAY_MENU : 0), it->open, it->pictures[which], (unsigned int)it->file[which].length,
+                                        it->rows, (unsigned short)key, (unsigned short)title};
+
+                dbus_zero(into, size);
+                dbus_copy(into, &r, sizeof r);
+        }
+        dbus_copy(into + at, it->key, (long)key), at += tray_round(key + 1, 4);
+        dbus_copy(into + at, it->title, (long)title), at += tray_round(title + 1, 4);
+        dbus_copy(into + at, it->picture[which].bytes, it->picture[which].length), at += (unsigned long)it->picture[which].length;
+        dbus_copy(into + at, it->file[which].bytes, it->file[which].length), at += tray_round((unsigned long)it->file[which].length, 4);
+        dbus_copy(into + at, it->menu_rows.bytes, it->menu_rows.length);
+        return (long)size;
+}
+
+// The tray's file made, when an item changed, and given to the host: a block of its size, let go after.
+static void dbus_tray_flush(void)
+{
+        struct tray_head head = {TRAY_MAGIC, TRAY_VERSION, 0, 0, 0};
+        unsigned char *bytes;
+        long total = (long)sizeof head, at;
+
+        if (!dbus.tray_dirty || !dbus.host->tray)
+                return;
+        for (long k = 0; k < DBUS_ITEMS; k++)
+                if (dbus.item[k].owner)
+                        total += dbus_tray_record(&dbus.item[k], 0), head.count++;
+        if (!(bytes = (unsigned char *)dbus.host->alloc(dbus.host->context, total)))
+                return;
+        dbus.tray_dirty = 0;
+        head.gen = ++dbus.tray_gen, head.bytes = (unsigned long long)total;
+        dbus_copy(bytes, &head, sizeof head);
+        at = (long)sizeof head;
+        for (long k = 0; k < DBUS_ITEMS; k++)
+                if (dbus.item[k].owner)
+                        at += dbus_tray_record(&dbus.item[k], bytes + at);
+        dbus.host->tray(dbus.host->context, bytes, total);
+        dbus.host->release(dbus.host->context, bytes, total);
+}
+
+/*
+        A press the compositor tells of an item (tray.c's TRAY_ASK_*), passed to its program when the item is still registered:
+        Activate, SecondaryActivate or ContextMenu at the point x, y; Scroll by 120 a notch; and its menu's events (AboutToShow
+        and "opened" for a row opened, "clicked" for one chosen, "closed").
+*/
+DBUS_API void dbus_tray_ask(unsigned int id, unsigned int kind, long a, long b, long c)
+{
+        struct dbus_item *it;
+        struct dbus_out w;
+        long k = 0, slot, body;
+
+        if (!dbus.host || !id)
+                return;
+        while (k < DBUS_ITEMS && !(dbus.item[k].owner && dbus.item[k].number == id))
+                k++;
+        if (k == DBUS_ITEMS || (slot = dbus_tray_slot(it = &dbus.item[k])) < 0)
+                return;
+        if (kind == TRAY_ASK_PRESS && a >= 1 && a <= 3)
+        {
+                static const char *const members[] = {"Activate", "SecondaryActivate", "ContextMenu"};
+
+                dbus_tray_begin(&w, slot, dbus_tray_path(it), DBUS_NAME_ITEM, members[a - 1], "ii", a == 1, &body);
+                dbus_o_u32(&w, (unsigned long)b);
+                dbus_o_u32(&w, (unsigned long)c);
+                dbus_tray_send(&w, body, slot, k, a == 1 ? DBUS_ASK_ACTIVATE : 0);
+        }
+        else if (kind == TRAY_ASK_WHEEL && a && a > -1000 && a < 1000)
+        {
+                dbus_tray_begin(&w, slot, dbus_tray_path(it), DBUS_NAME_ITEM, "Scroll", "is", 0, &body);
+                dbus_o_u32(&w, (unsigned long)(a * 120));
+                dbus_o_string(&w, b ? "horizontal" : "vertical");
+                dbus_tray_send(&w, body, slot, k, 0);
+        }
+        else if ((kind == TRAY_ASK_SHOWN || kind == TRAY_ASK_CLICKED || kind == TRAY_ASK_CLOSED) && it->menu[0])
+        {
+                dbus_tray_begin(&w, slot, it->menu, DBUS_NAME_MENU, "Event", "isvu", 0, &body);
+                dbus_o_u32(&w, (unsigned long)a);
+                dbus_o_string(&w, kind == TRAY_ASK_SHOWN ? "opened" : kind == TRAY_ASK_CLICKED ? "clicked" : "closed");
+                dbus_o_sig(&w, "i");
+                dbus_o_u32(&w, 0);
+                dbus_o_u32(&w, (unsigned long)dbus.host->now(dbus.host->context));
+                dbus_tray_send(&w, body, slot, k, 0);
+                if (kind == TRAY_ASK_SHOWN)
+                {
+                        dbus_tray_begin(&w, slot, it->menu, DBUS_NAME_MENU, "AboutToShow", "i", 1, &body);
+                        dbus_o_u32(&w, (unsigned long)a);
+                        dbus_tray_send(&w, body, slot, k, DBUS_ASK_ABOUT);
+                }
+        }
+}
+
 static const char dbus_introspect_watcher[] =
     "<!DOCTYPE node PUBLIC \"-//freedesktop//DTD D-BUS Object Introspection 1.0//EN\" "
     "\"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd\">\n<node>\n"
@@ -3249,7 +4062,7 @@ static void dbus_watcher_gone(long owner)
                         char text[DBUS_ITEM_TEXT];
 
                         dbus_text(text, sizeof text, dbus.item[k].text);
-                        dbus_zero(&dbus.item[k], sizeof dbus.item[k]);
+                        dbus_tray_forget(k);
                         dbus_watcher_signal("StatusNotifierItemUnregistered", text);
                 }
         if (dbus.tray_host == owner)
@@ -3268,7 +4081,7 @@ static int dbus_watcher_value(struct dbus_out *w, const char *name)
         if (dbus_equal(name, "IsStatusNotifierHostRegistered"))
         {
                 dbus_o_sig(w, "b");
-                dbus_o_u32(w, dbus.tray_host != 0);
+                dbus_o_u32(w, dbus.tray_host != 0 || dbus.host->tray != 0);
                 return 1;
         }
         if (dbus_equal(name, "RegisteredStatusNotifierItems"))
@@ -3430,6 +4243,7 @@ static void dbus_watcher_call(struct dbus_client *from, const struct dbus_messag
                 dbus_text(dbus.item[free_at].text, sizeof dbus.item[free_at].text, text);
                 dbus_reply_empty(from, m, dbus.service.unique);
                 dbus_watcher_signal("StatusNotifierItemRegistered", text);
+                dbus_tray_added(free_at);
                 return;
         }
         dbus_error_reply(from, m, "org.freedesktop.DBus.Error.UnknownMethod", "No such method", dbus.service.unique);
@@ -3901,16 +4715,26 @@ static void dbus_route(struct dbus_client *from, const struct dbus_message *m, c
                         target = to >= 0 && to != DBUS_SERVICE ? dbus_client_of(to) : 0;
                         if (!target || !dbus_deliver_fds(target, dbus.stamped, n, DBUS_UNASKED_FOR, fds, nfds))
                                 dbus_close_fds(fds, nfds);
-                        return;
                 }
-                // the rules are matched against the message as it came (the sender a rule names is `from`, never what it wrote),
-                // which is the stamped one but for the sender: it is not parsed again
-                dbus_broadcast_fds(dbus.stamped, n, from->slot, m, fds, nfds);
-                dbus_close_fds(fds, nfds);
+                else
+                {
+                        // the rules are matched against the message as it came (the sender a rule names is `from`, never what it
+                        // wrote), which is the stamped one but for the sender: it is not parsed again
+                        dbus_broadcast_fds(dbus.stamped, n, from->slot, m, fds, nfds);
+                        dbus_close_fds(fds, nfds);
+                }
+                // and the tray's host hears what an item says of itself, sent to whom it may be
+                dbus_tray_signal(from, m);
                 return;
         }
-        // a reply or an error: to the caller that asked it of this client, once
+        // a reply or an error: to the caller that asked it of this client, once; one to the service answers a call of the tray's host
         to = m->destination[0] ? dbus_resolve(m->destination) : -1;
+        if (to == DBUS_SERVICE && (m->has & DBUS_HAS_REPLY))
+        {
+                dbus_close_fds(fds, nfds);
+                dbus_tray_answer(from, m);
+                return;
+        }
         if (to < 0 || to == DBUS_SERVICE || !(m->has & DBUS_HAS_REPLY))
         {
                 dbus_close_fds(fds, nfds);
@@ -4123,6 +4947,7 @@ DBUS_API int dbus_start(const struct dbus_host *host)
         dbus_name_add(DBUS_NAME_NOTIFY, DBUS_SERVICE, 0);
         dbus_name_add(DBUS_NAME_WATCHER, DBUS_SERVICE, 0);
         dbus.service.names = 3;
+        dbus.tray_dirty = host->tray != 0; // the first file says there is nothing, which a compositor that knew another bus's items reads
         return 0;
 }
 
@@ -4538,35 +5363,9 @@ DBUS_API long dbus_dead(long slot)
         return c ? c->dead : 1;
 }
 
-/*
-        Connections that have not said Hello in DBUS_HELLO_MS are ended, and those whose queue refused a message and that have read
-        nothing for DBUS_STALL_MS since; a call that has waited DBUS_REPLY_MS for its callee is answered NoReply and its row let go
-        (a late answer then goes nowhere), and a portal Response held DBUS_RESPONSE_MS is sent. Called now and then, and by
-        dbus_wait's time at the latest.
-*/
-DBUS_API void dbus_tick(void)
+// The calls routed to a client that did not answer them in DBUS_REPLY_MS answered NoReply, and the Responses held that are due sent.
+static void dbus_calls_due(long now)
 {
-        long now;
-
-        if (!dbus.host)
-                return;
-        now = dbus.host->now(dbus.host->context);
-        for (long at = 0; at < DBUS_CLIENTS; at++)
-        {
-                struct dbus_client *c = dbus.client[at];
-
-                if (!c || c->dead)
-                        continue;
-                if (!c->hello && now - c->born > DBUS_HELLO_MS)
-                        c->dead = 1, c->why = "it did not say Hello in time";
-                else if (c->full_since && now - c->full_since > DBUS_STALL_MS)
-                        c->dead = 2, c->why = "it did not read what it was sent";
-        }
-        if (!dbus.due || now < dbus.due)
-                return;
-        dbus.due = 0;
-        dbus_notices_due(now);
-        dbus_start_due(now);
         for (long at = 0; at < DBUS_CLIENTS; at++)
         {
                 struct dbus_client *c = dbus.client[at];
@@ -4594,6 +5393,42 @@ DBUS_API void dbus_tick(void)
                 if (c->responses)
                         dbus_responses_send(c, now, 0);
         }
+}
+
+/*
+        Connections that have not said Hello in DBUS_HELLO_MS are ended, and those whose queue refused a message and that have read
+        nothing for DBUS_STALL_MS since; a call that has waited DBUS_REPLY_MS for its callee is answered NoReply and its row let go
+        (a late answer then goes nowhere), and a portal Response held DBUS_RESPONSE_MS is sent; a call of the tray's host waits
+        DBUS_ASK_MS. Last, the tray's file is made when an item changed since the last one, so what a pass of the host's loop
+        read is one file. Called now and then (every pass of the host's loop), and by dbus_wait's time at the latest.
+*/
+DBUS_API void dbus_tick(void)
+{
+        long now;
+
+        if (!dbus.host)
+                return;
+        now = dbus.host->now(dbus.host->context);
+        for (long at = 0; at < DBUS_CLIENTS; at++)
+        {
+                struct dbus_client *c = dbus.client[at];
+
+                if (!c || c->dead)
+                        continue;
+                if (!c->hello && now - c->born > DBUS_HELLO_MS)
+                        c->dead = 1, c->why = "it did not say Hello in time";
+                else if (c->full_since && now - c->full_since > DBUS_STALL_MS)
+                        c->dead = 2, c->why = "it did not read what it was sent";
+        }
+        if (dbus.due && now >= dbus.due)
+        {
+                dbus.due = 0;
+                dbus_notices_due(now);
+                dbus_start_due(now);
+                dbus_tray_due(now);
+                dbus_calls_due(now);
+        }
+        dbus_tray_flush();
 }
 
 // Milliseconds until dbus_tick has a deadline to act on (a held Response, a call's answer), at most `most`: a host's longest sleep.
