@@ -11784,26 +11784,6 @@ typedef byte_store http_buffer;
 _Static_assert(sizeof(bool) == sizeof(hp_u8), "bool must be 1 byte for http_parse_header");
 _Static_assert(sizeof(positive) == sizeof(hp_u64), "positive must be 8 bytes for http_parse");
 
-/* HTTP Host and DNS have narrower syntax than an arbitrary URI reg-name:
-   letters, digits and the unreserved '-', '.' and '_' (DNS carries the
-   underscore, and wget and curl reach such hosts).  The URL parser and the
-   request serializer hold a host to this one rule. */
-static bool http_host_byte(p8 byte)
-{
-        return http_parse_host_byte(byte) != 0;
-}
-
-/* The length of the scheme and its ':' in front of a URL or a reference --
-   a letter, then letters, digits, '+', '-' and '.' (RFC 3986 3.1) -- or 0
-   when there is none.  http_web_scheme says whether it is http or https, in
-   any case: the parser and the redirect resolver read "HTTP://" alike, where
-   one taking it for a scheme and the other for a relative path sent a
-   redirect somewhere neither the server nor a policy meant. */
-static positive http_scheme_length(string_address url)
-{
-        return http_parse_scheme_length((const char *)url);
-}
-
 static bool http_web_scheme(string_address url, positive scheme)
 {
         return (scheme == 5 || scheme == 6) &&
@@ -11830,7 +11810,7 @@ static bipolar http_url_escape(string_address url, positive length, bool bare_ho
         byte_reader reader = byte_reader_open((const p8 address_to)url, length);
         byte_reader slashes = reader;
         byte_store out = {into, room ? room - 1 : 0, 0};
-        positive scheme = http_scheme_length(url);
+        positive scheme = http_parse_scheme_length((const char *)url);
         positive verbatim = 0;
 
         if (scheme > length)
@@ -11876,20 +11856,6 @@ static bipolar http_url_escape(string_address url, positive length, bool bare_ho
         return HTTP_OK;
 }
 
-/* inet_aton's spellings of an IPv4 address, which GNU wget (through the C
-   library) and curl (its own URL parser) both connect to: one to four parts
-   joined by '.', each decimal, 0x hex or 0 octal, every part but the last one
-   byte and the last filling the bytes left ("127.1", "0x7f.1", "0177.0.0.1",
-   "2130706433").  A trailing '.', an empty part, an 8 or 9 in an octal part,
-   a bare "0x" (which glibc reads as 0) or a part past its share is no such
-   spelling, and the host stays a name for the resolver.  The address is in
-   host order, as http_address_public reads one. */
-static bool http_ipv4_spelling(const p8 address_to host, positive length,
-                               p32 address_to ip)
-{
-        return http_parse_ipv4_spelling(host, length, ip) != 0;
-}
-
 /*
         http://host[:port][/path] taken apart.
 
@@ -11914,7 +11880,7 @@ static bipolar http_split_into(string_address url, p8 address_to host, positive 
 {
         string_address at = url;
         positive length;
-        positive scheme = http_scheme_length(url);
+        positive scheme = http_parse_scheme_length((const char *)url);
         bool selected_tls = false;
         string_address scan = url;
 
@@ -11963,7 +11929,7 @@ static bipolar http_split_into(string_address url, p8 address_to host, positive 
         /* Validate before touching the caller's output so a rejected URL
            cannot leave a plausible partial destination there. */
         for (positive byte = 0; byte < length; byte++)
-                if (!http_host_byte(at[byte]))
+                if (!http_parse_host_byte(at[byte]))
                         return HTTP_BAD_URL;
 
         if (!length)
@@ -11974,7 +11940,7 @@ static bipolar http_split_into(string_address url, p8 address_to host, positive 
         p8 quad[16];
         p32 numeric;
 
-        if (http_ipv4_spelling(host_at, length, address_of numeric))
+        if (http_parse_ipv4_spelling(host_at, length, address_of numeric))
         {
                 positive quad_length = host_into(quad, numeric);
 
@@ -12072,10 +12038,6 @@ static bipolar http_origin_form(string_address path, p8 address_to into,
    fold after Content-Length, Transfer-Encoding or a redirect's Location, and
    a control in any field.  STRICT_TIGHT refuses every repeat, list, fold and
    status-line control. */
-static bool http_token_byte(p8 byte)
-{
-        return http_parse_token_byte(byte) != 0;
-}
 
 /* One line of a head or of a trailer, its line end gone.  A field is a
    token, a colon, and a value that is text with no control but tab.  The
@@ -12102,22 +12064,6 @@ static string_address http_header(p8 address_to bytes, positive size,
 {
         return (string_address)http_parse_header(bytes, size, (const char *)name,
                                                  (hp_u64 *)length, (hp_u8 *)repeated);
-}
-
-static bool http_chunk_extensions_valid(string_address at,
-                                        string_address stop)
-{
-        return http_parse_chunk_extensions_valid((const char *)at,
-                                                 (const char *)stop) != 0;
-}
-
-/* Parse one complete chunk-size line for both buffered fetch and streaming
-   wget.  Keeping the extension grammar here prevents the two paths from
-   disagreeing about controls or ambiguous separators. */
-static bipolar http_chunk_line(p8 address_to line, positive line_length,
-                               positive address_to chunk_length)
-{
-        return http_parse_chunk_line(line, line_length, (hp_u64 *)chunk_length);
 }
 
 /* Return one for the terminating blank line, zero for a valid trailer field,
@@ -13022,7 +12968,7 @@ static bipolar http_copy_chunked(http_body address_to body, bipolar dest)
         {
                 if (http_line(body, 127, address_of line,
                               address_of line_length) ||
-                    http_chunk_line(line, line_length, address_of size))
+                    http_parse_chunk_line(line, line_length, (hp_u64 *)address_of size))
                         return HTTP_MALFORMED;
                 if (!size)
                         return http_copy_trailers(body);
@@ -13103,12 +13049,6 @@ enum
         HTTP_REQUEST_HOST,
 };
 
-static bool http_request_component_valid(string_address text, p8 kind)
-{
-        return http_parse_request_component_valid((const char *)text, kind) != 0;
-}
-
-
 /* ":port" into into[7] when the port is not the scheme's own; its length,
    and zero when there is nothing to name. */
 static positive http_port_suffix(p8 address_to into, bool tls, p16 port)
@@ -13131,9 +13071,9 @@ static bipolar http_request(p8 address_to request, positive room, bool head,
         byte_store out = {request, room, 0};
         bool ok;
 
-        if (!http_request_component_valid(host, HTTP_REQUEST_HOST) ||
-            !http_request_component_valid(path, HTTP_REQUEST_TARGET) ||
-            !http_request_component_valid(agent, HTTP_REQUEST_FIELD) ||
+        if (!http_parse_request_component_valid((const char *)host, HTTP_REQUEST_HOST) ||
+            !http_parse_request_component_valid((const char *)path, HTTP_REQUEST_TARGET) ||
+            !http_parse_request_component_valid((const char *)agent, HTTP_REQUEST_FIELD) ||
             http_origin_form(path, target, sizeof target) ||
             version_minor < '0' || version_minor > '9')
                 return HTTP_BAD_URL;
@@ -13220,7 +13160,7 @@ static bipolar http_absolutize(bool tls, string_address host, p16 port,
            javascript:, a bare "http:path" -- is an unsupported scheme, as
            GNU wget names it, never a relative path on the current host.  A
            network-path "//host" keeps the current scheme. */
-        scheme = http_scheme_length(kept);
+        scheme = http_parse_scheme_length((const char *)kept);
         if (scheme)
         {
                 if (!http_web_scheme(kept, scheme) || kept[scheme] != '/' ||
@@ -13263,14 +13203,6 @@ static bipolar http_absolutize(bool tls, string_address host, p16 port,
         memory_copy_apart(merged, base, used);
         memory_copy_apart_end(merged + used, kept, length);
         return http_put_url(into, room, tls, host, port, merged);
-}
-
-/* 1 for a "." segment, 2 for "..", either spelled with %2e as well, as
-   curl and a browser read them (GNU wget 1.25 sends a %2e spelling on
-   as written, but resolves the plain dots); 0 for any other. */
-static positive http_dot_segment(string_address segment, positive length)
-{
-        return http_parse_dot_segment((const char *)segment, length);
 }
 
 /* RFC 3986 5.2.4's remove_dot_segments over the path in front of a query,
@@ -15297,7 +15229,8 @@ static fn http_url_leaf(string_address path, p8 address_to into, positive room)
            name this client does not want for a path it would resolve). */
         slash = string_last_of(target, '/');
         path = slash ? slash + 1 : target;
-        if (!string_get(path) || http_dot_segment(path, string_length(path)))
+        if (!string_get(path) ||
+            http_parse_dot_segment((const char *)path, string_length(path)))
                 path = (string_address) "index.html";
         string_copy_max_end(into, path, room - 1);
 }

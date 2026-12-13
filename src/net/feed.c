@@ -295,7 +295,7 @@ static bool mwfd_verify(const p8 address_to raw, positive length,
 
         p8 pub_hash[32];
         crypto_sha256_of((p8 address_to)pubkey, 65, pub_hash);
-        if (!crypto_same(pub_hash, h.key_fp, 8))
+        if (!aes_core_ct_equal(pub_hash, h.key_fp, 8))
                 return false;
 
         const p8 address_to sig = raw + length - MWFD_SIG_LEN;
@@ -416,7 +416,7 @@ static bool mwfd_verify_asset(const p8 address_to data, positive length,
                 return false;
         p8 digest[32];
         crypto_sha256_of((p8 address_to)data, length, digest);
-        return crypto_same(digest, (p8 address_to)expected_sha256, 32);
+        return aes_core_ct_equal(digest, (p8 address_to)expected_sha256, 32) != 0;
 }
 
 /*

@@ -982,7 +982,7 @@ static bipolar ipp_resolve_host(string_address host, p32 address_to ip_out)
 {
         positive hlen = string_length(host);
 
-        if (http_ipv4_spelling((const p8 address_to)host, hlen, ip_out))
+        if (http_parse_ipv4_spelling((const p8 address_to)host, hlen, ip_out))
                 return IPP_OK;
         if (string_equals(host, (string_address)"localhost"))
         {
@@ -1018,8 +1018,8 @@ static bipolar ipp_exchange_link(http_link address_to link,
         http_response resp;
         bipolar status;
 
-        if (!http_request_component_valid(uri->host, HTTP_REQUEST_HOST) ||
-            !http_request_component_valid(uri->path, HTTP_REQUEST_TARGET))
+        if (!http_parse_request_component_valid((const char *)uri->host, HTTP_REQUEST_HOST) ||
+            !http_parse_request_component_valid((const char *)uri->path, HTTP_REQUEST_TARGET))
                 return IPP_ERR_URI;
 
         port_len = positive_into(port_buf, uri->port);
