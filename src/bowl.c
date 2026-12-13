@@ -6487,7 +6487,9 @@ static b32 bowl_write_apt(string_address root)
         bipolar failed;
         string_address text =
             "APT::Sandbox::User \"root\";\n"
-            "DPkg::Use-Pty \"false\";\n";
+            "DPkg::Use-Pty \"false\";\n"
+            "Dpkg::Options:: \"--force-confdef\";\n"
+            "Dpkg::Options:: \"--force-confold\";\n";
 
         if (!bowl_root_path(dir, sizeof(dir), root, "/etc/apt/apt.conf.d") ||
             !bowl_root_path(path, sizeof(path), root,
@@ -8767,6 +8769,12 @@ static b32 bowl_publish_bin(string_address name)
                 return 0;
 
         failed = system_symbolic_link_at(from, AT_FDCWD, to);
+        if (failed == -EEXIST)
+        {
+                // Dangling symlink at /bin/<name>: remove and recreate it.
+                system_call_3(syscall(unlinkat), (positive)AT_FDCWD, (positive)to, 0);
+                failed = system_symbolic_link_at(from, AT_FDCWD, to);
+        }
         return_if(failed < 0 && failed != -EEXIST, bowl_fail(to, failed));
 
         return 0;
@@ -24728,7 +24736,7 @@ static const char bowl_appimage_script[] =
     "    os.makedirs(UNPACKED, exist_ok=True)\n"
     "    fresh = where + \".new\"\n"
     "    shutil.rmtree(fresh, ignore_errors=True)\n"
-    "    done = subprocess.run([\"unsquashfs\", \"-q\", \"-n\", \"-o\", str(at), \"-d\", fresh, path], stdout=subprocess.DEVNULL)\n"
+    "    done = subprocess.run([\"unsquashfs\", \"-q\", \"-n\", \"-no-xattrs\", \"-o\", str(at), \"-d\", fresh, path], stdout=subprocess.DEVNULL)\n"
     "    if done.returncode != 0:\n"
     "        shutil.rmtree(fresh, ignore_errors=True)\n"
     "        raise SystemExit(\"appimage: unsquashfs could not unpack %s\" % path)\n"
