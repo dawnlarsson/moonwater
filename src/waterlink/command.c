@@ -1629,6 +1629,8 @@ static b32 link_grant_locked(string_address name, p8 allow,
         else
                 found->may &= ~change;
         found->flags |= WATERLINK_PEER_INPUT_SET;
+        if (change & WATERLINK_MAY_AI)
+                found->flags |= WATERLINK_PEER_AI_SET;
         if (!allow && !found->may)
                 found->flags |= WATERLINK_PEER_BLOCKED;
         //      A block by its key stays: an allow is a grant, not an unblock.

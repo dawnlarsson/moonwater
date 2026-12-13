@@ -755,11 +755,15 @@ static bipolar link_peers_read(link_peers address_to peers)
                            sizeof(struct waterlink_peer),
                            offset_of(struct waterlink_peer, name),
                            WATERLINK_NAME_MAX);
-        //      Upgrade legacy default-all peers (all 4 pre-input grants, without explicit input choice) so input is default on.
+        //      Upgrade legacy default-all peers so input and AI are default on when not explicitly set.
         for (positive at = 0; at < peers->count; at++)
+        {
                 if (!(peers->peer[at].flags & WATERLINK_PEER_INPUT_SET) &&
-                    (peers->peer[at].may & WATERLINK_MAY_ALL) == WATERLINK_MAY_LEGACY_ALL)
+                    (peers->peer[at].may & (WATERLINK_MAY_LEGACY_ALL | WATERLINK_MAY_PAD)) == WATERLINK_MAY_LEGACY_ALL)
                         peers->peer[at].may |= WATERLINK_MAY_PAD;
+                if (!(peers->peer[at].flags & WATERLINK_PEER_AI_SET))
+                        peers->peer[at].may |= WATERLINK_MAY_AI;
+        }
         return 0;
 }
 
@@ -794,6 +798,7 @@ static bipolar link_peers_save(link_peers address_to peers)
 #define LINK_POLICY_ALL (WATERLINK_MAY_ALL | WATERLINK_MAY_CAST)
 #define LINK_POLICY_V2  0x40000000u
 #define LINK_POLICY_V3  0x20000000u
+#define LINK_POLICY_V4  0x10000000u
 
 static p32 link_policy_load(void)
 {
@@ -808,10 +813,12 @@ static p32 link_policy_load(void)
                 return LINK_POLICY_ALL;
         if (read == 0 && got == sizeof mask)
         {
-                if (!(mask & LINK_POLICY_V2) && (mask & WATERLINK_MAY_ALL) == WATERLINK_MAY_LEGACY_ALL)
+                if (!(mask & LINK_POLICY_V2) && (mask & (WATERLINK_MAY_LEGACY_ALL | WATERLINK_MAY_PAD)) == WATERLINK_MAY_LEGACY_ALL)
                         mask |= WATERLINK_MAY_PAD;
                 if (!(mask & LINK_POLICY_V3))
                         mask |= WATERLINK_MAY_CAST;
+                if (!(mask & LINK_POLICY_V4))
+                        mask |= WATERLINK_MAY_AI;
                 return mask & LINK_POLICY_ALL;
         }
         // Fail closed if the policy file exists but is unreadable, tampered, or malformed.
@@ -820,7 +827,7 @@ static p32 link_policy_load(void)
 
 static p8 link_policy_save(p32 mask)
 {
-        p32 clean = (mask & LINK_POLICY_ALL) | LINK_POLICY_V2 | LINK_POLICY_V3;
+        p32 clean = (mask & LINK_POLICY_ALL) | LINK_POLICY_V2 | LINK_POLICY_V3 | LINK_POLICY_V4;
 
         return link_file_replace(LINK_POLICY_PATH, address_of clean, sizeof clean, true) >= 0;
 }

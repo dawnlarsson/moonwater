@@ -351,6 +351,7 @@ struct waterlink_peer {
 #define WATERLINK_PEER_OFF      0x0004u
 //      The input grant has been explicitly set or denied on this peer (distinguishes legacy 4-grant records from an explicit deny input).
 #define WATERLINK_PEER_INPUT_SET 0x0008u
+#define WATERLINK_PEER_AI_SET 0x0010u
 //      No link to or from the machine: blocked, or switched off.
 #define WATERLINK_PEER_SHUT     (WATERLINK_PEER_BLOCKED | WATERLINK_PEER_OFF)
 
