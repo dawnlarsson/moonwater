@@ -7475,6 +7475,11 @@ struct ui_control
         };
 };
 _Static_assert(sizeof(struct ui_control) == 2064, "ui_control ABI must match ui.asm.c");
+_Static_assert(__builtin_offsetof(struct ui_control, count) == 48, "ui_control.count ABI must match ui.asm.c");
+_Static_assert(__builtin_offsetof(struct ui_control, hover) == 56, "ui_control.hover ABI must match ui.asm.c");
+_Static_assert(__builtin_offsetof(struct ui_control, focused) == 68, "ui_control.focused ABI must match ui.asm.c");
+_Static_assert(__builtin_offsetof(struct ui_control, item) == 72, "ui_control.item ABI must match ui.asm.c");
+_Static_assert(__builtin_offsetof(struct ui_control, close_hover) == 2052, "ui_control.close_hover ABI must match ui.asm.c");
 
 // The row a control's ripple and hover cover, in logical pixels.
 static fn ui_control_row(const struct ui_control address_to c, int address_to x, int address_to y, int address_to w, int address_to h)
@@ -19872,6 +19877,31 @@ struct ui_list
         // The kit's: the row (plus one) lifted by its grip, where the hand holds it (its top, device pixels from the list's) and the place it would land.
         int lift, lift_y, lift_grab, lift_to, remove_down, cell_down, cell_down_k;
 };
+_Static_assert(sizeof(struct ui_list_fold_slot) == 80, "ui_list_fold_slot ABI must match ui.asm.c");
+_Static_assert(sizeof(struct ui_list) == 2864, "ui_list ABI must match ui.asm.c");
+_Static_assert(__builtin_offsetof(struct ui_list, id) == 0, "ui_list.id ABI must match ui.asm.c");
+_Static_assert(__builtin_offsetof(struct ui_list, count) == 8, "ui_list.count ABI must match ui.asm.c");
+_Static_assert(__builtin_offsetof(struct ui_list, focus) == 48, "ui_list.focus ABI must match ui.asm.c");
+_Static_assert(__builtin_offsetof(struct ui_list, virtual) == 64, "ui_list.virtual ABI must match ui.asm.c");
+_Static_assert(__builtin_offsetof(struct ui_list, total) == 68, "ui_list.total ABI must match ui.asm.c");
+_Static_assert(__builtin_offsetof(struct ui_list, first) == 72, "ui_list.first ABI must match ui.asm.c");
+_Static_assert(__builtin_offsetof(struct ui_list, top) == 80, "ui_list.top ABI must match ui.asm.c");
+_Static_assert(__builtin_offsetof(struct ui_list, tall) == 88, "ui_list.tall ABI must match ui.asm.c");
+_Static_assert(__builtin_offsetof(struct ui_list, x) == 140, "ui_list.x ABI must match ui.asm.c");
+_Static_assert(__builtin_offsetof(struct ui_list, y) == 144, "ui_list.y ABI must match ui.asm.c");
+_Static_assert(__builtin_offsetof(struct ui_list, w) == 148, "ui_list.w ABI must match ui.asm.c");
+_Static_assert(__builtin_offsetof(struct ui_list, h) == 152, "ui_list.h ABI must match ui.asm.c");
+_Static_assert(__builtin_offsetof(struct ui_list, row_x) == 156, "ui_list.row_x ABI must match ui.asm.c");
+_Static_assert(__builtin_offsetof(struct ui_list, row_w) == 160, "ui_list.row_w ABI must match ui.asm.c");
+_Static_assert(__builtin_offsetof(struct ui_list, scroll.scroll) == 188, "ui_list.scroll.scroll ABI must match ui.asm.c");
+_Static_assert(__builtin_offsetof(struct ui_list, press.down) == 1028, "ui_list.press.down ABI must match ui.asm.c");
+_Static_assert(__builtin_offsetof(struct ui_list, grab) == 1320, "ui_list.grab ABI must match ui.asm.c");
+_Static_assert(__builtin_offsetof(struct ui_list, band_y1) == 1340, "ui_list.band_y1 ABI must match ui.asm.c");
+_Static_assert(__builtin_offsetof(struct ui_list, band_at) == 1344, "ui_list.band_at ABI must match ui.asm.c");
+_Static_assert(__builtin_offsetof(struct ui_list, tiles) == 1348, "ui_list.tiles ABI must match ui.asm.c");
+_Static_assert(__builtin_offsetof(struct ui_list, centre) == 1356, "ui_list.centre ABI must match ui.asm.c");
+_Static_assert(__builtin_offsetof(struct ui_list, stripe) == 1360, "ui_list.stripe ABI must match ui.asm.c");
+_Static_assert(__builtin_offsetof(struct ui_list, fold_pool) == 1512, "ui_list.fold_pool ABI must match ui.asm.c");
 
 #define UI_LIST_STRIPE_INK 0x0d       // the alpha of the ink a striped row is tinted with in dark mode (about 5 percent)
 #define UI_LIST_STRIPE_INK_LIGHT 0x06 // softer ink alpha in light mode (about 2.5 percent) so alternating rows stay subtle
