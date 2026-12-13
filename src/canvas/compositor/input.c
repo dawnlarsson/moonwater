@@ -1870,13 +1870,6 @@ static int compositor_input_override_register(compositor_input_override_fn fn, v
         return 0;
 }
 
-static void compositor_input_override_unregister(compositor_input_override_fn fn, void *ctx)
-{
-        for (unsigned int i = 0; i < compositor_input_overrides; i++)
-                if (compositor_input_override_list[i].fn == fn && compositor_input_override_list[i].ctx == ctx)
-                        { compositor_input_override_list[i] = compositor_input_override_list[--compositor_input_overrides]; return; }
-}
-
 static int compositor_input_override_run(int row, struct compositor_input_override_event *ev, int max_mode)
 {
         int best = 0;
@@ -3665,46 +3658,6 @@ static void compositor_chip_hint(const int *rect, int x, int y, int side, positi
                 rx = (int)compositor_clamp64(x - w / 2, rect[0] + m, rect[0] + rect[2] - w - m),
                 ry = side == UI_EDGE_BOTTOM ? rect[1] + rect[3] - h - m : rect[1] + m;
         compositor_chip_show(COMPOSITOR_CHIP_HINT, COMPOSITOR_NONE, 0, rx, ry, w, h, 0, now, COMPOSITOR_CHIP_HINT_NS, 0);
-}
-
-static void compositor_chip_part(unsigned char *glyph, int w, int h, long x, long y, long size, const struct ui_icon_part *part, long radius)
-{
-        long x0 = x + part->x0 * size / 48, y0 = y + part->y0 * size / 48, x1 = x + part->x1 * size / 48, y1 = y + part->y1 * size / 48;
-
-        if (part->kind == UI_ICON_LINE)
-                compositor_chip_stroke_into(glyph, w, h, x0, y0, x1, y1, radius);
-        else if (part->kind == UI_ICON_RING)
-                compositor_chip_rect_strokes(glyph, w, h, x0, y0, x1, y1, radius);
-        else if (part->kind == UI_ICON_BOX || part->kind == UI_ICON_SHADE)
-                for (long py = y0 < 0 ? 0 : y0; py < y1 && py < h; py++)
-                        for (long px = x0 < 0 ? 0 : x0; px < x1 && px < w; px++)
-                        {
-                                unsigned char want = part->kind == UI_ICON_BOX ? 255 : 85;
-                                if (want > glyph[py * w + px])
-                                        glyph[py * w + px] = want;
-                        }
-}
-
-static void compositor_chip_icon(unsigned char *glyph, int w, int h, long x, long y, long size, int kind, long radius)
-{
-        if (kind < 0 || kind >= UI_FILE_KINDS)
-                return;
-        if (kind >= UI_FILE_PLAIN && kind <= UI_FILE_DOCUMENT)
-                for (int k = 0; k < 7; k++)
-                        compositor_chip_part(glyph, w, h, x, y, size, &ui_file_page[k], radius);
-        for (int k = 0; k < UI_FILE_PARTS && ui_file_parts[kind][k].kind; k++)
-                compositor_chip_part(glyph, w, h, x, y, size, &ui_file_parts[kind][k], radius);
-}
-
-static void compositor_chip_figure(unsigned char *glyph, int w, int h, long x, long y, long fw, long fh, int figure, long radius)
-{
-        static const unsigned char lit[10] = {0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f};
-        long x1 = x + fw, ym = y + fh / 2, y1 = y + fh;
-        long ends[7][4] = {{x, y, x1, y}, {x1, y, x1, ym}, {x1, ym, x1, y1}, {x, y1, x1, y1}, {x, ym, x, y1}, {x, y, x, ym}, {x, ym, x1, ym}};
-
-        for (int k = 0; k < 7; k++)
-                if (lit[figure] >> k & 1)
-                        compositor_chip_stroke_into(glyph, w, h, ends[k][0], ends[k][1], ends[k][2], ends[k][3], radius);
 }
 
 static void compositor_chip_drag(int action)

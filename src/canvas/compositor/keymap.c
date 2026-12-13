@@ -313,12 +313,6 @@ static unsigned int compositor_keymap_character(const struct compositor_keymap *
         return km_character(&compositor_km_tables, (const struct km_state *)(const void *)map, code, modifiers);
 }
 
-// What a dead accent and a character make together, or 0 when they make nothing.
-static unsigned int compositor_keymap_compose(unsigned int accent, unsigned int c)
-{
-        return km_compose(accent, c, compositor_km_tables.composed, compositor_km_tables.composed_count);
-}
-
 // Whether a key's two lowest levels are the two cases of one letter, which is what makes Caps Lock mean something on it (XKB's ALPHABETIC).
 static int compositor_keymap_cased(unsigned int plain, unsigned int shifted)
 {
