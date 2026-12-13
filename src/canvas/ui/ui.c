@@ -31994,18 +31994,29 @@ struct ui_card_theme
         b32 made, busy;
 };
 
-static fn ui_card_theme_take(struct ui_card_theme address_to t, unsigned int theme, unsigned int accent)
+/* The kit's theme as it is kept while another theme is drawn: its state but busy, which the caller keeps as it wants. */
+static fn ui_kit_theme_keep(struct ui_card_theme address_to t)
 {
         t->shown = ui_kit.shown, t->from = ui_kit.from, t->to = ui_kit.to, t->turn = ui_kit.turn;
-        t->mode = ui_kit.mode, t->accent = ui_kit.accent, t->motion = ui_kit.motion, t->made = ui_kit.made, t->busy = ui_kit.busy;
+        t->mode = ui_kit.mode, t->accent = ui_kit.accent, t->motion = ui_kit.motion, t->made = ui_kit.made;
+}
+
+static fn ui_kit_theme_give(const struct ui_card_theme address_to t)
+{
+        ui_kit.shown = t->shown, ui_kit.from = t->from, ui_kit.to = t->to, ui_kit.turn = t->turn;
+        ui_kit.mode = t->mode, ui_kit.accent = t->accent, ui_kit.motion = t->motion, ui_kit.made = t->made;
+}
+
+static fn ui_card_theme_take(struct ui_card_theme address_to t, unsigned int theme, unsigned int accent)
+{
+        ui_kit_theme_keep(t), t->busy = ui_kit.busy;
         ui_kit_theme(theme, accent, 1);
         ui_kit.now = (b64)ui_kit_clock(), ui_kit.busy = 0;
 }
 
 static fn ui_card_theme_give(const struct ui_card_theme address_to t)
 {
-        ui_kit.shown = t->shown, ui_kit.from = t->from, ui_kit.to = t->to, ui_kit.turn = t->turn;
-        ui_kit.mode = t->mode, ui_kit.accent = t->accent, ui_kit.motion = t->motion, ui_kit.made = t->made, ui_kit.busy = t->busy;
+        ui_kit_theme_give(t), ui_kit.busy = t->busy;
 }
 
 // A ui over a picture of the compositor's, its scratch the one it kept.
