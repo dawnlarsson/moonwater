@@ -520,12 +520,6 @@ static fn installer_describe(int id, struct ui_row address_to row)
         }
 }
 
-static fn installer_damaged(int top, int bottom)
-{
-        (void)top, (void)bottom;
-        installer.dirty = true;
-}
-
 static b32 installer_act(int which);
 
 static b32 installer_card_shown(int k)
@@ -579,7 +573,7 @@ static fn installer_layout(void)
         const char address_to head, address_to about;
 
         if (!l->describe)
-                l->describe = installer_describe, l->damaged = installer_damaged, l->hover = l->down = -1;
+                l->describe = installer_describe, l->dirty = &installer.dirty, l->hover = l->down = -1;
         int count = installer.step == INSTALLER_STEP_LANGUAGE ? (int)INSTALLER_LANGUAGES
                     : installer.step == INSTALLER_STEP_KEYBOARD ? (int)INSTALLER_LAYOUTS
                     : installer.step == INSTALLER_STEP_NETWORK  ? (big->wifi_on ? big->net_count : 0)
