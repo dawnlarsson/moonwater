@@ -4771,6 +4771,8 @@ LANGUAGE_ID(tray_day_thu, "Thu") \
 LANGUAGE_ID(tray_day_tue, "Tue") \
 LANGUAGE_ID(tray_day_wed, "Wed") \
 LANGUAGE_ID(tray_discharging, "discharging") \
+LANGUAGE_ID(tray_icon_hide, "Hide icon") \
+LANGUAGE_ID(tray_icon_show, "Show on taskbar") \
 LANGUAGE_ID(tray_month_apr, "Apr") \
 LANGUAGE_ID(tray_month_aug, "Aug") \
 LANGUAGE_ID(tray_month_dec, "Dec") \

@@ -6312,12 +6312,10 @@ static void xwm_tray_rows(void)
         *x = compositor_xwm_fresh;
         compositor_xwm_at = x;
         x->claimed = 1;
-        for (int i = 0; i < TASKBAR_TRAY_ITEM_MAX; i++)
-                before += compositor.tray[i].used != 0;
+        before = (int)compositor_tray.count;
         compositor_xwm_tray_dock(x, compositor_xwm_id(x, COMPOSITOR_XWM_SEL_WINDOW));
         compositor_xwm_tray_dock(x, compositor_xwm_id(x, COMPOSITOR_XWM_PROXY_WINDOW));
-        for (int i = 0; i < TASKBAR_TRAY_ITEM_MAX; i++)
-                after += compositor.tray[i].used != 0;
+        after = (int)compositor_tray.count;
         check("xwm tray: a dock naming one of the window manager's own windows (selection, proxy) takes no tray slot", before == after);
         compositor_xwm_tray_undock(x, 0);
         wayland_table_drop(&x->window_table), wayland_table_drop(&x->window_index), x->windows = 0, x->window = 0;

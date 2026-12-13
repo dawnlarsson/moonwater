@@ -246,6 +246,7 @@ static void compositor_loop_tick(unsigned long long now, b32 idle)
                 compositor_loop_since = now, compositor_loop_then = compositor_loop_turns, compositor_loop_idle_then = compositor_loop_idle;
                 compositor_cast_look(1); // a share's window gone, or a doorbell missed: once a second
                 compositor_launchers_look(1); // and the programs' words for the panel, their doorbell missed
+                compositor_tray_look(1);      // and the bus's tray and the person's placement of it
 
         }
 }

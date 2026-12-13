@@ -735,6 +735,8 @@ tray_day_thu	308c	jue
 tray_day_tue	f425	mar
 tray_day_wed	5757	mié
 tray_discharging	41a0	descargando
+tray_icon_hide	7a96	Ocultar icono
+tray_icon_show	59d7	Mostrar en la barra de tareas
 tray_month_apr	1df2	abr
 tray_month_aug	8fd4	ago
 tray_month_dec	7a73	dic

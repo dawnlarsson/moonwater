@@ -735,6 +735,8 @@ tray_day_thu	308c	Πέμ
 tray_day_tue	f425	Τρί
 tray_day_wed	5757	Τετ
 tray_discharging	41a0	αποφορτίζεται
+tray_icon_hide	7a96	Απόκρυψη εικονιδίου
+tray_icon_show	59d7	Εμφάνιση στη γραμμή εργασιών
 tray_month_apr	1df2	Απρ
 tray_month_aug	8fd4	Αυγ
 tray_month_dec	7a73	Δεκ

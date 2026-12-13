@@ -1407,7 +1407,7 @@ static void compositor_share_open(int x, int y) { compositor_popup_trigger("shar
 // so the notices dot's popup and it are two flyouts, one at a time as every popup is (a press elsewhere puts the other away).
 static void compositor_quick_open(int x, int y) { compositor_popup_trigger("quick", "quick_button", x, y, TASKBAR_STATUS); }
 static void compositor_calendar_open(int x, int y) { compositor_popup_trigger("calendar", "calendar_button", x, y, TASKBAR_CLOCK); }
-static void compositor_overflow_open(int x, int y) { (void)x, (void)y; }
+static void compositor_overflow_open(int x, int y) { (void)x, (void)y, compositor_tray_overflow(compositor.band_hit); }
 
 /*
         The desktop's strip: every window with a tab that shows is put away, and a press again, while all it put away are still away,
@@ -2255,6 +2255,7 @@ static void compositor_menu_close(void)
 
         if (!taskbar_menu_rect(rect))
                 return;
+        compositor_tray_menu_gone();
         compositor_moon_menu_damage(), taskbar_menu_shut();
 }
 
@@ -2297,6 +2298,8 @@ static void compositor_desk_menu_open(int x, int y)
 
 static void compositor_menu_chose(int id)
 {
+        if (id >= TASKBAR_MENU_TRAY_PLACE) // a tray menu's row: the tray puts its menu away itself, or opens a level in its place
+                return compositor_tray_chose(id);
         compositor_menu_close();
         if (id == TASKBAR_MENU_SETTINGS)
                 compositor_settings_open();
@@ -3332,6 +3335,8 @@ static void compositor_wheel(int v120, int horizontal, unsigned int flags)
                                 compositor_volume_step(COMPOSITOR_VOLUME_STEP * turns, 0);
                         return;
                 }
+                if (compositor_tray_wheel_over(over, compositor.pointer_x, compositor.pointer_y, v120, horizontal))
+                        return;
                 row = compositor.hover = compositor_picture_under(compositor.pointer_x, compositor.pointer_y);
         }
         if (row >= 0)

@@ -4971,6 +4971,7 @@ static void compositor_clip_cli(void)
         compositor_clip_cli_read();
         compositor_cast_look(0); // the clipboard's door rings for the shares too
         compositor_launchers_look(0); // and for the programs' words for the panel
+        compositor_tray_look(0);      // and for the bus's tray
 }
 
 static int compositor_clip_start(void)
@@ -5234,5 +5235,5 @@ HOT static void compositor_doors_done(void)
                         compositor_door_gone(row);
         }
         if (rows_has(&drained, COMPOSITOR_DOOR_MISC))
-                compositor_clip_cli_read(), compositor_cast_look(0), compositor_launchers_look(0);
+                compositor_clip_cli_read(), compositor_cast_look(0), compositor_launchers_look(0), compositor_tray_look(0);
 }

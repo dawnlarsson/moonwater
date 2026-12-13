@@ -2014,6 +2014,18 @@ static struct
         struct taskbar_pin pin;
 } taskbar_menu;
 
+#ifdef COMPOSITOR_ROWS
+// A tray item's menu or the hidden icons (below, taskbar_tray_menu_open and taskbar_tray_grid_open), while this menu is one of them.
+static struct
+{
+        char label[UI_MENU_ITEMS][TRAY_LABEL];
+        int row[UI_MENU_ITEMS];             // the dbusmenu id of the item's row a spec is
+        unsigned int flags[UI_MENU_ITEMS];  // and its TRAY_ROW_*
+        int from, rows;                     // the item's rows are the specs from to rows (their ids TASKBAR_MENU_TRAY + k); 0 the row back's label
+        int grid, cells, across, side, cell, pad, hot, held, button;
+} taskbar_tray_menu;
+#endif
+
 /* The kit's theme is one state for the whole process: the menu takes the table's theme for its own draw, and the theme it
    found is put back after, so the windows drawn after it in the pass keep theirs. */
 struct taskbar_theme_saved { struct ui_theme shown, from, to; struct ui_tween turn; unsigned int mode, accent, motion; b32 made; };
@@ -2065,6 +2077,9 @@ static int taskbar_menu_size(const struct taskbar_view *view, const struct ui_me
 {
         struct taskbar_theme_saved theme;
 
+#ifdef COMPOSITOR_ROWS
+        taskbar_tray_menu.grid = 0; // a menu of rows, whoever's it is
+#endif
         ui_popmenu_build(&taskbar_menu.menu, specs, count);
         taskbar_menu.width = taskbar_menu.height = 1;
         taskbar_theme_take(&theme);
@@ -2154,8 +2169,206 @@ static int taskbar_icon_menu_open(const struct taskbar_view *view, int x, int y,
         return taskbar_desk_menu_place(view, specs, count, x, y, screen, touch);
 }
 
+#ifdef COMPOSITOR_ROWS
+/*
+        The tray's menus (compositor/tray.c opens them; this one menu of the band's shows them). An item's menu is a level of its rows at
+        a time, as the bus wrote them (src/dbus/tray.c, depth first): the rows under the row parent (0: its own), in a submenu a row back
+        to the level above first, at the top the person's row last, Hide icon for an item on the panel or Show on taskbar for a hidden
+        one. Its labels and each row's dbusmenu id are kept here while it is up; a level longer than the kit's menu holds is cut there.
+
+        The hidden icons are the same menu as a grid: a cell an item, its picture at the panel's side, in lines of as many cells as make
+        it square, wider while it would be taller than half the screen. A press of a cell is its item's, with its button.
+*/
+static int taskbar_tray_menu_open(const struct taskbar_view *view, const int rect[4], const unsigned char *rows, unsigned long bytes, int parent, int hidden)
+{
+        struct ui_menu_spec specs[UI_MENU_ITEMS];
+        const unsigned char *walk = rows, *limit = rows + bytes, *first = rows;
+        struct tray_row row;
+        const char *label;
+        int count = 0, room = UI_MENU_ITEMS - 2, level = 0, answer = 1, k = 0;
+
+        if (!view->engine || !view->face)
+                return 0;
+        memory_zero(&taskbar_tray_menu, sizeof taskbar_tray_menu);
+        while (parent && rows && tray_row_read(&walk, limit, &row, &label))
+                if (row.id == parent && (row.flags & TRAY_ROW_SUBMENU))
+                {
+                        string_copy_bounded((p8 *)taskbar_tray_menu.label[0], (string_address)label, TRAY_LABEL);
+                        specs[count++] = (struct ui_menu_spec){taskbar_tray_menu.label[0], null, UI_MENU_ICON | UI_MENU_LITERAL, TASKBAR_MENU_TRAY_BACK, false, UI_ICON_BACK};
+                        specs[count++] = (struct ui_menu_spec){null, null, UI_MENU_SEPARATOR, 0, false};
+                        level = row.depth + 1, first = walk, k = 1;
+                        break;
+                }
+        if (parent && !level) // the row is gone from its menu: its own rows instead
+                parent = 0, answer = 2;
+        walk = first;
+        while (rows && count < room && tray_row_read(&walk, limit, &row, &label))
+        {
+                p32 flags = UI_MENU_LITERAL;
+
+                if (row.depth < level)
+                        break;
+                if (row.depth != level)
+                        continue;
+                flags |= (row.flags & TRAY_ROW_SEPARATOR ? UI_MENU_SEPARATOR : 0) | (row.flags & TRAY_ROW_DISABLED ? UI_MENU_DISABLED : 0) |
+                         (row.flags & TRAY_ROW_CHECK ? UI_MENU_CHECK : 0) | (row.flags & TRAY_ROW_RADIO ? UI_MENU_RADIO : 0) |
+                         (row.flags & TRAY_ROW_ON ? UI_MENU_ON : 0) | (row.flags & TRAY_ROW_SUBMENU ? UI_MENU_SUBMENU : 0);
+                string_copy_bounded((p8 *)taskbar_tray_menu.label[k], (string_address)label, TRAY_LABEL);
+                taskbar_tray_menu.row[k] = row.id, taskbar_tray_menu.flags[k] = row.flags;
+                specs[count++] = (struct ui_menu_spec){taskbar_tray_menu.label[k], null, flags, TASKBAR_MENU_TRAY + k, false};
+                k++;
+        }
+        taskbar_tray_menu.from = parent ? 1 : 0, taskbar_tray_menu.rows = k;
+        if (!parent)
+        {
+                specs[count++] = (struct ui_menu_spec){null, null, UI_MENU_SEPARATOR, 0, false};
+                specs[count++] = (struct ui_menu_spec){hidden ? WORDS(tray_icon_show) : WORDS(tray_icon_hide), null, 0, TASKBAR_MENU_TRAY_PLACE, false};
+        }
+        taskbar_menu.row = -1, taskbar_menu.pid = 0;
+        memory_zero(&taskbar_menu.menu, sizeof(taskbar_menu.menu));
+        taskbar_menu.menu.hot = -1;
+        return taskbar_menu_build(view, rect, specs, count) ? answer : 0;
+}
+
+// The row of the item's a chosen id is (TASKBAR_MENU_TRAY + k): its dbusmenu id and its TRAY_ROW_*; 0 for an id that is none.
+static int taskbar_tray_menu_row(int id, int *row, unsigned int *flags)
+{
+        int k = id - TASKBAR_MENU_TRAY;
+
+        if (!taskbar_menu.open || taskbar_tray_menu.grid || k < taskbar_tray_menu.from || k >= taskbar_tray_menu.rows)
+                return 0;
+        *row = taskbar_tray_menu.row[k], *flags = taskbar_tray_menu.flags[k];
+        return 1;
+}
+
+// A cell of the hidden icons in the menu's own pixels (in the order a line is read).
+static void taskbar_tray_grid_box(int cell, int box[4])
+{
+        int size = taskbar_tray_menu.cell, across = taskbar_tray_menu.across > 0 ? taskbar_tray_menu.across : 1;
+
+        box[0] = taskbar_tray_menu.pad + cell % across * size, box[1] = taskbar_tray_menu.pad + cell / across * size, box[2] = box[3] = size;
+        if (ui_rtl())
+                box[0] = taskbar_menu.width - box[0] - size;
+}
+
+static int taskbar_tray_grid_open(const struct taskbar_view *view, const int rect[4], int count)
+{
+        int scale = taskbar_scaled(view->scale), across = 1, gap = scale * 6 / 100;
+
+        if (!view->engine || !view->face || count <= 0)
+                return 0;
+        memory_zero(&taskbar_tray_menu, sizeof taskbar_tray_menu);
+        taskbar_tray_menu.side = TASKBAR_TRAY_ITEM_PX * scale / 100 > 0 ? TASKBAR_TRAY_ITEM_PX * scale / 100 : 1;
+        taskbar_tray_menu.pad = 8 * scale / 100 > 0 ? 8 * scale / 100 : 1;
+        taskbar_tray_menu.cell = taskbar_tray_menu.side + 2 * taskbar_tray_menu.pad;
+        while (across < count && (long)across * across < count)
+                across++;
+        while (across < count && (long)((count + across - 1) / across) * taskbar_tray_menu.cell > view->height / 2 && (long)across * taskbar_tray_menu.cell < view->width)
+                across++;
+        taskbar_tray_menu.grid = 1, taskbar_tray_menu.cells = count, taskbar_tray_menu.across = across, taskbar_tray_menu.hot = taskbar_tray_menu.held = -1;
+        taskbar_menu.row = -1, taskbar_menu.pid = 0;
+        memory_zero(&taskbar_menu.menu, sizeof(taskbar_menu.menu));
+        taskbar_menu.menu.hot = -1;
+        taskbar_menu.width = across * taskbar_tray_menu.cell + 2 * taskbar_tray_menu.pad;
+        taskbar_menu.height = (count + across - 1) / across * taskbar_tray_menu.cell + 2 * taskbar_tray_menu.pad;
+        struct ui_anchor anchor = {.anchored = true, .button = {rect[0] - gap, rect[1] - gap, rect[2] + 2 * gap, rect[3] + 2 * gap},
+                                   .screen = {view->x, view->y, view->width, view->height}, .edge = (unsigned int)view->position};
+        ui_anchor_beside(&anchor, taskbar_menu.width, taskbar_menu.height, &taskbar_menu.x, &taskbar_menu.y);
+        return taskbar_menu.open = 1, taskbar_menu.dirty = 1, 1;
+}
+
+// The hidden icons' cell under a point of the desktop, or -1.
+static int taskbar_tray_grid_at(int x, int y)
+{
+        int box[4];
+
+        for (int cell = 0; taskbar_menu.open && taskbar_tray_menu.grid && cell < taskbar_tray_menu.cells; cell++)
+        {
+                taskbar_tray_grid_box(cell, box);
+                if (x - taskbar_menu.x >= box[0] && x - taskbar_menu.x < box[0] + box[2] && y - taskbar_menu.y >= box[1] && y - taskbar_menu.y < box[1] + box[3])
+                        return cell;
+        }
+        return -1;
+}
+
+// A cell's rectangle on the desktop: 1, or 0 when the hidden icons are not up or have no such cell.
+static int taskbar_tray_grid_cell(int cell, int rect[4])
+{
+        if (!taskbar_menu.open || !taskbar_tray_menu.grid || cell < 0 || cell >= taskbar_tray_menu.cells)
+                return 0;
+        taskbar_tray_grid_box(cell, rect);
+        rect[0] += taskbar_menu.x, rect[1] += taskbar_menu.y;
+        return 1;
+}
+
+// The hidden icons drawn: the ground, the cell under the hand lit, each item's picture, and its dot while it asks to be looked at.
+static void taskbar_tray_grid_draw(const struct taskbar_view *view, unsigned int address_to pixels, unsigned long pitch)
+{
+        struct taskbar_theme_saved theme;
+        struct ui address_to ui = &taskbar_menu.ui;
+        int box[4], side = taskbar_tray_menu.side, pad = taskbar_tray_menu.pad, dot = UI_DOT * taskbar_scaled(view->scale) / 100;
+
+        taskbar_theme_take(&theme);
+        taskbar_menu_ui(view, pixels, pitch);
+        ui_clear(ui);
+        for (int cell = 0; cell < taskbar_tray_menu.cells; cell++)
+        {
+                int got = 0;
+                const unsigned int *picture = compositor_tray_hidden_icon(cell, side, &got);
+
+                taskbar_tray_grid_box(cell, box);
+                if (cell == taskbar_tray_menu.hot)
+                        ui_fill(ui, box[0], box[1], box[2], box[3], ui_premultiplied(ui_kit_lit(ui), UI_FULL));
+                if (picture && got == side && box[0] + pad + side <= taskbar_menu.width && box[1] + pad + side <= taskbar_menu.height)
+                        memory_over_u32_rect(pixels + (positive)(box[1] + pad) * pitch + (positive)(box[0] + pad), (positive)pitch, picture, (positive)side,
+                                             (positive)side, (positive)side);
+                if (compositor_tray_hidden_flag(cell) & COMPOSITOR_TRAY_ATTENTION)
+                        ui_kit_dot(ui, box[0] + box[2] - pad - dot / 2, box[1] + pad / 2, compositor_ink_role(UI_WARNING) | 0xff000000u);
+        }
+        taskbar_theme_give(&theme);
+        taskbar_menu.dirty = 0;
+}
+
+// The hand and the keys on the hidden icons: a press let go on the cell it went down on is that cell's (its id), Escape puts them away.
+static int taskbar_tray_grid_hand(unsigned int type, unsigned int flags, int a, int x, int y)
+{
+        int cell = taskbar_tray_grid_at(x, y), was = taskbar_tray_menu.hot, held = taskbar_tray_menu.held, across = taskbar_tray_menu.across;
+
+        taskbar_menu.dirty = 1;
+        if (type == WINDOW_EVENT_MOTION)
+                return taskbar_tray_menu.hot = cell, 0;
+        if (type == WINDOW_EVENT_BUTTON && a >= UI_POINTER_LEFT && a <= UI_POINTER_MIDDLE)
+        {
+                if (flags & WINDOW_KEY_DOWN)
+                        return taskbar_tray_menu.held = cell, taskbar_tray_menu.button = a, taskbar_tray_menu.hot = cell, 0;
+                taskbar_tray_menu.held = -1;
+                if (cell < 0 || cell != held || a != taskbar_tray_menu.button || (flags & WINDOW_KEY_CANCEL))
+                        return 0;
+                return TASKBAR_MENU_TRAY_CELL + 4 * cell + (a == UI_POINTER_LEFT ? 1 : a == UI_POINTER_MIDDLE ? 2 : 3);
+        }
+        if (type != WINDOW_EVENT_KEY || !(flags & WINDOW_KEY_DOWN))
+                return 0;
+        if (a == 1)
+                return -1;
+        if ((a == 28 || a == 96 || a == 57) && was >= 0)
+                return TASKBAR_MENU_TRAY_CELL + 4 * was + 1;
+        if (a == 105 || a == 106 || a == 103 || a == 108 || a == 102 || a == 107)
+        {
+                int step = a == 103 ? -across : a == 108 ? across : (a == 105) != (ui_rtl() != 0) ? -1 : 1;
+
+                was = was < 0 ? 0 : a == 102 ? 0 : a == 107 ? taskbar_tray_menu.cells - 1 : was + step;
+                taskbar_tray_menu.hot = was < 0 ? 0 : was >= taskbar_tray_menu.cells ? taskbar_tray_menu.cells - 1 : was;
+        }
+        return 0;
+}
+#endif
+
 static fn taskbar_menu_draw(const struct taskbar_view *view, unsigned int address_to pixels, unsigned long pitch)
 {
+#ifdef COMPOSITOR_ROWS
+        if (taskbar_tray_menu.grid)
+                return taskbar_tray_grid_draw(view, pixels, pitch);
+#endif
         struct taskbar_theme_saved theme;
 
         taskbar_theme_take(&theme);
@@ -2171,10 +2384,17 @@ static int taskbar_menu_hand(unsigned int type, unsigned int flags, int a, int b
 {
         if (!taskbar_menu.open)
                 return -1;
+#ifdef COMPOSITOR_ROWS
+        if (taskbar_tray_menu.grid)
+                return taskbar_tray_grid_hand(type, flags, a, x, y);
+#endif
         struct window_event event = {type, flags, a, b, 0};
         ui_kit.now = (b64)ui_kit_clock();
         int answer = ui_popmenu_event(&taskbar_menu.ui, &taskbar_menu.menu, &event, x - taskbar_menu.x, y - taskbar_menu.y);
         taskbar_menu.dirty = 1;
+        // A submenu's row chosen (the kit says it is to open): its own id, for its owner to open it (a tray item's menu, a level at a time).
+        if (answer == UI_MENU_OPEN && taskbar_menu.menu.hot >= 0 && taskbar_menu.menu.hot < taskbar_menu.menu.count)
+                answer = taskbar_menu.menu.items[taskbar_menu.menu.hot].id;
         return answer == UI_MENU_GONE ? -1 : answer > 0 ? answer : 0;
 }
 

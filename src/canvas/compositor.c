@@ -673,14 +673,7 @@ static struct
         unsigned char *attention; // a window that asks to be looked at, until it has the keys (compositor_attention): its tab's COMPOSITOR_TAB_ATTENTION
         unsigned char *launcher;  // its program's word for the panel (compositor_launcher_find): its place in compositor_launchers.said, 1 the first, 0 none
         unsigned int listing, *band;
-        struct
-        {
-                int used, has_icon;
-                void *owner;
-                unsigned int id, pixels[TASKBAR_TRAY_ITEM_PX * TASKBAR_TRAY_ITEM_PX];
-                void (*click)(void *owner, unsigned int id, int button);
-        } tray[TASKBAR_TRAY_ITEM_MAX];
-        int tray_gen, band_at, band_hit;
+        int tray_gen, band_at, band_hit; // tray_gen: the tray's items changed (compositor/tray.c)
         struct
         {
                 struct compositor_space list[COMPOSITOR_SPACES_MAX];
@@ -963,34 +956,39 @@ static void *compositor_map_pixels(unsigned long bytes)
         return got;
 }
 
-static int compositor_tray_nth(int index)
-{
-        int n = 0;
-        for (int i = 0; i < TASKBAR_TRAY_ITEM_MAX; i++)
-                if (compositor.tray[i].used && compositor.tray[i].has_icon && n++ == index) return i;
-        return index < 0 ? n : -1;
-}
-static int compositor_tray_count(void) { return compositor_tray_nth(-1); }
-static int compositor_tray_gen(void) { return compositor.tray_gen; }
-static const unsigned int *compositor_tray_pixels(int index) { int s = compositor_tray_nth(index); return s >= 0 && compositor.tray[s].has_icon ? compositor.tray[s].pixels : 0; }
-static void compositor_tray_click(int index, int button) { int s = compositor_tray_nth(index); if (s >= 0 && compositor.tray[s].click) compositor.tray[s].click(compositor.tray[s].owner, compositor.tray[s].id, button); }
 /*
-        The tray as the panel reads it. index counts the items shown on the panel, in their order; the hidden ones (the arrow's) are
-        counted apart. An item's picture is the one nearest want pixels a side that it has, its side answered (the panel scales it to
-        its cell). A press is the item's: button 1 its main action, 2 its second, 3 its menu; x and y are the middle of its cell on the
-        desktop, where a menu of its own opens. A wheel's turn is told to it in notches.
+        The tray as the panel reads it (compositor/tray.c). index counts the items shown on the panel, in their order; the hidden ones (the
+        arrow's) are counted apart. An item's picture is made at want pixels a side, its side answered. A press is the item's: button 1 its
+        main action, 2 its second, 3 its menu; x and y are the middle of its cell on the desktop, where a menu of its own opens.
 */
-static inline const unsigned int *compositor_tray_icon(int index, int want, int *side)
-{
-        (void)want;
-        *side = TASKBAR_TRAY_ITEM_PX;
-        return compositor_tray_pixels(index);
-}
-static inline unsigned int compositor_tray_flags(int index) { (void)index; return 0; }
-static inline int compositor_tray_hidden_count(void) { return 0; }
-static inline unsigned int compositor_tray_hidden_flags(void) { return 0; }
-static inline void compositor_tray_press(int index, int button, int x, int y) { (void)x, (void)y; compositor_tray_click(index, button); }
-static inline void compositor_tray_wheel(int index, int notches) { (void)index, (void)notches; }
+static int compositor_tray_count(void);
+static int compositor_tray_gen(void);
+static const unsigned int *compositor_tray_icon(int index, int want, int *side);
+static unsigned int compositor_tray_flags(int index);
+static int compositor_tray_hidden_count(void);
+static unsigned int compositor_tray_hidden_flags(void);
+static void compositor_tray_press(int index, int button, int x, int y);
+// And the rest of the compositor's calls into it: the hidden icons' arrow pressed on a band, a wheel over the panel (1 when it was the
+// tray's), a row of a tray menu chosen, the band's menu put away, and the bus's file read again (always: the once-a-second look).
+static void compositor_tray_overflow(int band);
+static int compositor_tray_wheel_over(int over, int x, int y, int v120, int horizontal);
+static void compositor_tray_chose(int id);
+static void compositor_tray_menu_gone(void);
+static void compositor_tray_look(int always);
+// A tray menu's ids (taskbar_menu_hand's answers): its rows from TASKBAR_MENU_TRAY up, the row back to the level above, the person's
+// row (Hide icon, Show on taskbar), and in the hidden icons a cell's press, TASKBAR_MENU_TRAY_CELL + 4 * the cell + its button (1 to 3).
+#define TASKBAR_MENU_TRAY 0x10000
+#define TASKBAR_MENU_TRAY_BACK (TASKBAR_MENU_TRAY - 1)
+#define TASKBAR_MENU_TRAY_PLACE (TASKBAR_MENU_TRAY - 2)
+#define TASKBAR_MENU_TRAY_CELL 0x20000
+// The tray's menus as the kit lays them (taskbar.c's menu, which compositor/tray.c opens): an item's level of rows beside rect (1 shown,
+// 2 shown at its top for a parent no longer there, 0 none), a row of it by its id, and the hidden icons' grid, a cell under a point and
+// a cell's rectangle on the desktop.
+static int taskbar_tray_menu_open(const struct taskbar_view *view, const int rect[4], const unsigned char *rows, unsigned long bytes, int parent, int hidden);
+static int taskbar_tray_menu_row(int id, int *row, unsigned int *flags);
+static int taskbar_tray_grid_open(const struct taskbar_view *view, const int rect[4], int count);
+static int taskbar_tray_grid_at(int x, int y);
+static int taskbar_tray_grid_cell(int cell, int rect[4]);
 
 static unsigned int compositor_chip_drag_items, compositor_chip_drag_kind;
 static void compositor_chip_drag(int action);
@@ -1057,6 +1055,7 @@ static struct windows_owner windows_owner_held[WINDOWS];
 #include "compositor/wallpaper.c" // each Scene's wallpaper: its word kept and asked for, the miniatures of the words, the editor over a Scene
 #include "compositor/input.c" // what a person does: the keys and the chords, the volume, the hand's motion and buttons, the prediction, the wheel and the pad, the marks and touch
 #include "compositor/access.c" // the desktop with no mouse to hand: a controller (and next a switch, the keys as a pointer, dwell) as the pointer and the actions
+#include "compositor/tray.c" // the tray: the bus's StatusNotifierItems and the X11 icons, their pictures, places, presses and menus
 #include "../cast/cast.h"
 #include "compositor/cast.c" // the capture engine's video: the shares' rings, made when the person picks and composed into at the presents
 

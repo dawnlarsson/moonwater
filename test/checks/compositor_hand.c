@@ -2528,6 +2528,371 @@ static void tab_remove_tree(const char *path)
 }
 
 /*
+        The tray (compositor/tray.c, and taskbar.c's tray menus), its file and its door in a folder of the check's own (never the system's
+        /run/moonwater), its placement file under a settings root there too. The bus's file, made here as the bus writes it: two items, alpha
+        with a picture and a menu (a submenu, a check), beta passive with neither. Alpha is on the panel and beta among the hidden icons;
+        the panel asks for alpha's picture at its side; a file that is not one (a picture past TRAY_SIDE, a label without its NUL, a row
+        too deep, a record past the file, a count past the records) is not taken. A right press on alpha opens its menu beside it (the bus
+        told the menu opened), a submenu opens in its place with a row back first, a row is told to the bus and the menu put away (told
+        closed); Hide icon puts alpha among the hidden icons and says so in the placement file. The arrow opens the hidden icons as a grid,
+        a press of a cell is its item's, and Show on taskbar puts alpha back. A wheel over an item is told in notches; a refused Activate
+        shows the menu where it was pressed; an item the file no longer holds is let go. An X11 icon is listed once it has a picture (the
+        largest that fits, else the smallest made smaller), keyed by its class, its presses and wheel sent to its window, gone with it.
+*/
+struct tray_made { unsigned char *bytes; unsigned long at, room; };
+struct tray_made_row { int id, depth, flags; const char *label; };
+
+static void tray_made_put(struct tray_made *m, const void *from, unsigned long n)
+{
+    if (m->at + n <= m->room)
+        memory_copy(m->bytes + m->at, from, n);
+    m->at += n;
+}
+
+static void tray_made_pad(struct tray_made *m, unsigned long to)
+{
+    static const unsigned char zero[8];
+
+    tray_made_put(m, zero, tray_round(m->at, to) - m->at);
+}
+
+static void tray_made_text(struct tray_made *m, const char *text)
+{
+    tray_made_put(m, text, string_length((string_address)text) + 1), tray_made_pad(m, 4);
+}
+
+// A record as the bus writes it: side 0 for no picture, else a side by side picture of one colour.
+static void tray_made_item(struct tray_made *m, unsigned int id, unsigned int flags, unsigned int open, const char *key, int side, unsigned int colour,
+                           const struct tray_made_row *rows, int count)
+{
+    unsigned long start = m->at;
+    struct tray_record r = {0, id, flags, open, side ? 1u : 0u, 0, (unsigned int)count, (unsigned short)string_length((string_address)key),
+                            (unsigned short)string_length((string_address)key)};
+
+    tray_made_put(m, &r, sizeof r);
+    tray_made_text(m, key), tray_made_text(m, key);
+    if (side)
+    {
+        unsigned int wh[2] = {(unsigned int)side, (unsigned int)side};
+
+        tray_made_put(m, wh, 8);
+        for (int k = 0; k < side * side; k++)
+            tray_made_put(m, &colour, 4);
+    }
+    for (int k = 0; k < count; k++)
+    {
+        struct tray_row row = {rows[k].id, (unsigned short)rows[k].depth, (unsigned short)rows[k].flags, (unsigned short)string_length((string_address)rows[k].label), 0};
+
+        tray_made_put(m, &row, sizeof row), tray_made_text(m, rows[k].label);
+    }
+    tray_made_pad(m, 8);
+    r.size = (unsigned int)(m->at - start);
+    if (m->at <= m->room)
+        memory_copy(m->bytes + start, &r, sizeof r);
+}
+
+static void tray_made_head(struct tray_made *m, unsigned int count)
+{
+    struct tray_head h = {TRAY_MAGIC, TRAY_VERSION, 1, count, m->at};
+
+    if (m->room >= sizeof h)
+        memory_copy(m->bytes, &h, sizeof h);
+}
+
+static const struct tray_made_row tray_alpha_rows[] = {{1, 0, 0, "Open"}, {2, 0, TRAY_ROW_SEPARATOR, ""}, {3, 0, TRAY_ROW_SUBMENU, "More"},
+                                                      {4, 1, 0, "Deep"}, {5, 0, TRAY_ROW_CHECK | TRAY_ROW_ON, "Check"}};
+
+// The file of alpha (id 7) and beta (id 9): what each says of itself, and alpha's count of asks to show its menu.
+static unsigned long tray_made_file(unsigned char *into, unsigned long room, unsigned int alpha_flags, unsigned int alpha_open, int with_beta)
+{
+    struct tray_made m = {into, sizeof(struct tray_head), room};
+
+    tray_made_item(&m, 7, alpha_flags | TRAY_MENU, alpha_open, "alpha", 32, 0xff336699u, tray_alpha_rows, 5);
+    if (with_beta)
+        tray_made_item(&m, 9, TRAY_PASSIVE, 0, "beta", 0, 0, null, 0);
+    tray_made_head(&m, with_beta ? 2 : 1);
+    return m.at;
+}
+
+static void tray_file_put(const char *path, const unsigned char *bytes, unsigned long length)
+{
+    (void)file_write_atomic_at(AT_FDCWD, (string_address)path, bytes, length, 0600);
+}
+
+// The asks the compositor wrote to the door since the last take, in their order.
+static struct tray_ask tray_asks[64];
+static int tray_asks_taken;
+
+static void tray_door_take(long door)
+{
+    tray_asks_taken = 0;
+    while (tray_asks_taken < 64 && (long)system_call_3(syscall(read), (positive)door, (positive)&tray_asks[tray_asks_taken], sizeof tray_asks[0]) == (long)sizeof tray_asks[0])
+        tray_asks_taken += tray_asks[tray_asks_taken].magic == TRAY_ASK_MAGIC;
+}
+
+// Of the asks taken, how many were of kind, the last of them, and its place among them (-1 none).
+static int tray_asked(unsigned int kind, struct tray_ask *last, int *place)
+{
+    int many = 0;
+
+    memory_zero(last, sizeof *last), *place = -1;
+    for (int k = 0; k < tray_asks_taken; k++)
+        if (tray_asks[k].kind == kind)
+            *last = tray_asks[k], *place = k, many++;
+    return many;
+}
+
+// The middle of a cell of the band (its slot), or 0.
+static int tray_cell_middle(int slot, int *x, int *y)
+{
+    struct taskbar_view view;
+    int cx, cy, cw, ch, got;
+
+    compositor.band_at = 0, view = compositor_band_view();
+    got = taskbar_slot(&view, slot, &cx, &cy, &cw, &ch);
+    *x = cx + cw / 2, *y = cy + ch / 2;
+    return got && cw > 0 && ch > 0;
+}
+
+static void tray_press(int x, int y, unsigned int code)
+{
+    compositor.pointer_x = x, compositor.pointer_y = y;
+    compositor_button(code, 1), compositor_button(code, 0);
+}
+
+// A row of the menu that is up pressed (its place among the kit's items).
+static int tray_menu_press(int item)
+{
+    int rect[4];
+    const struct ui_node *n;
+
+    if (!taskbar_menu_rect(rect) || item < 0 || item >= taskbar_menu.menu.count)
+        return 0;
+    n = &taskbar_menu.menu.tree.node[taskbar_menu.menu.items[item].node];
+    tray_press(rect[0] + n->x + n->w / 2, rect[1] + n->y + n->h / 2, COMPOSITOR_BTN_LEFT);
+    return 1;
+}
+
+static int tray_x11_clicks[8];
+static unsigned int tray_x11_window;
+static void tray_x11_click(void *owner, unsigned int window, int button)
+{
+    (void)owner;
+    tray_x11_clicks[button & 7]++, tray_x11_window = window;
+}
+
+static void check_tray(void)
+{
+    static unsigned int screen[4 * GLASS_SIDE * GLASS_SIDE];
+    static unsigned char file[1 << 16], places[256];
+    static int owner_x11;
+    char root[96], path[160], door_path[160], places_path[160];
+    unsigned long length;
+    long door;
+    int x = 0, y = 0, side = 0, rect[4], cell[4];
+    const unsigned int *picture;
+    struct tray_ask ask, also;
+    int place = -1, after = -1;
+    b32 listed, pictured, refused = 1, opened, deeper, clicked, hid, grid, celled, shown, wheeled, refusal, dropped, x11 = 0;
+
+    compositor_zero();
+    taskbar_classic();
+    compositor.focus = compositor.hover = compositor.grab = compositor.drag = COMPOSITOR_NONE;
+    compositor.resize = compositor.press = compositor.keys_to = COMPOSITOR_NONE;
+    compositor.width = 4 * GLASS_SIDE, compositor.height = GLASS_SIDE, compositor.scale = 100, compositor.card = -1;
+    compositor.scanout = screen, compositor.scanout_pitch = 4 * GLASS_SIDE * 4;
+    compositor.face = band_face, compositor.engine = &band_engine;
+    if (!glass_table_map())
+    {
+        check("tray: the table is mapped", false);
+        return;
+    }
+    memory_zero(&ui_kit.shown, sizeof(ui_kit.shown)), memory_zero(&ui_kit.to, sizeof(ui_kit.to)), ui_kit.made = 0;
+    string_copy((string_address)root, (string_address) "/tmp/moonwater-check-tray-");
+    positive_into_string((p8 *)root + string_length((string_address)root), (positive)system_call(syscall(getpid)));
+    tab_remove_tree(root);
+    tab_make_dir(root);
+    string_copy((string_address)path, (string_address)root), string_append_bounded((string_address)path, (string_address) "/root", sizeof(path));
+    tab_make_dir(path);
+    string_copy((string_address)places_path, (string_address)path), string_append_bounded((string_address)places_path, (string_address) "/taskbar.tray", sizeof(places_path));
+    string_copy((string_address)door_path, (string_address)root), string_append_bounded((string_address)door_path, (string_address) "/tray.door", sizeof(door_path));
+    string_copy((string_address)path, (string_address)root), string_append_bounded((string_address)path, (string_address) "/tray", sizeof(path));
+    system_call_4(syscall(mknodat), (positive)AT_FDCWD, (positive)door_path, 0010600, 0);
+    door = system_open_at(AT_FDCWD, (string_address)door_path, FILE_READ | O_NONBLOCK | O_CLOEXEC);
+    compositor_tray_file = path, compositor_tray_door = door_path, compositor_settings_root = root;
+
+    // The bus's file: alpha on the panel, beta (passive) among the hidden icons; alpha's picture at the panel's sides.
+    length = tray_made_file(file, sizeof file, 0, 0, 1);
+    tray_file_put(path, file, length);
+    compositor_tray_look(1);
+    listed = compositor_tray_count() == 1 && compositor_tray_hidden_count() == 1 && (compositor_tray_flags(0) & COMPOSITOR_TRAY_MENU) &&
+             compositor_tray_hidden_flags() == COMPOSITOR_TRAY_PASSIVE && tray_cell_middle(TASKBAR_TRAY_ITEM_BASE, &x, &y) &&
+             tray_cell_middle(TASKBAR_OVERFLOW, &rect[0], &rect[1]);
+    picture = compositor_tray_icon(0, 24, &side);
+    pictured = picture && side == 24 && picture[12 * 24 + 12] == 0xff336699u;
+    picture = compositor_tray_icon(0, 48, &side);
+    pictured &= picture && side == 48 && picture[24 * 48 + 24] == 0xff336699u && compositor_tray_hidden_icon(0, 24, &side) && side == 24;
+    string_format(log, "  tray: %b on the panel, %b hidden, the cell at %b,%b, picture %b\n", (bipolar)compositor_tray_count(), (bipolar)compositor_tray_hidden_count(),
+                  (bipolar)x, (bipolar)y, (bipolar)pictured);
+
+    // Files that are not ones: none of each is taken, and the items stay as they were.
+    {
+        unsigned char *bad = file;
+        unsigned long at;
+
+        length = tray_made_file(file, sizeof file, 0, 0, 1);
+        at = sizeof(struct tray_head) + sizeof(struct tray_record) + 8 + 8; // alpha's picture: its width
+        *(unsigned int *)(bad + at) = TRAY_SIDE + 1;
+        refused &= !compositor_tray_take(bad, length);
+        length = tray_made_file(file, sizeof file, 0, 0, 1);
+        bad[sizeof(struct tray_head) + sizeof(struct tray_record) + 5] = 'x'; // alpha's key's NUL
+        refused &= !compositor_tray_take(bad, length);
+        length = tray_made_file(file, sizeof file, 0, 0, 1);
+        at = sizeof(struct tray_head) + sizeof(struct tray_record) + 16 + 8 + 32 * 32 * 4; // alpha's first row
+        *(unsigned short *)(bad + at + 4) = TRAY_DEPTH;
+        refused &= !compositor_tray_take(bad, length);
+        length = tray_made_file(file, sizeof file, 0, 0, 1);
+        ((struct tray_record *)(bad + sizeof(struct tray_head)))->size += 8;
+        refused &= !compositor_tray_take(bad, length);
+        length = tray_made_file(file, sizeof file, 0, 0, 1);
+        ((struct tray_head *)bad)->count = 3;
+        refused &= !compositor_tray_take(bad, length);
+        length = tray_made_file(file, sizeof file, 0, 0, 1);
+        refused &= !compositor_tray_take(bad, length - 8);
+        refused &= compositor_tray_count() == 1 && compositor_tray_hidden_count() == 1;
+    }
+
+    // A right press on alpha: its menu beside it, its rows at the top level with the person's row last; the bus is told it opened.
+    tray_door_take(door);
+    tray_press(x, y, COMPOSITOR_BTN_RIGHT);
+    tray_door_take(door);
+    opened = taskbar_menu.open && taskbar_menu.menu.count == 6 && string_equals((string_address)taskbar_menu.menu.items[0].label, "Open") &&
+             (taskbar_menu.menu.items[1].flags & UI_MENU_SEPARATOR) && (taskbar_menu.menu.items[2].flags & UI_MENU_SUBMENU) &&
+             (taskbar_menu.menu.items[3].flags & (UI_MENU_CHECK | UI_MENU_ON)) == (UI_MENU_CHECK | UI_MENU_ON) &&
+             taskbar_menu.menu.items[5].id == TASKBAR_MENU_TRAY_PLACE && string_equals((string_address)taskbar_menu.menu.items[5].label, "Hide icon") &&
+             tray_asked(TRAY_ASK_SHOWN, &ask, &place) == 1 && ask.id == 7 && ask.a == 0;
+    // More opens its level in its place, a row back first; Deep is told to the bus, and the menu goes (told closed, once).
+    deeper = tray_menu_press(2) && taskbar_menu.open && taskbar_menu.menu.count == 3 && taskbar_menu.menu.items[0].id == TASKBAR_MENU_TRAY_BACK &&
+             string_equals((string_address)taskbar_menu.menu.items[0].label, "More") && string_equals((string_address)taskbar_menu.menu.items[2].label, "Deep");
+    tray_door_take(door);
+    deeper = deeper && tray_asked(TRAY_ASK_SHOWN, &ask, &place) == 1 && ask.a == 3 && tray_asked(TRAY_ASK_CLOSED, &also, &after) == 0;
+    clicked = tray_menu_press(2) && !taskbar_menu.open;
+    tray_door_take(door);
+    clicked = clicked && tray_asked(TRAY_ASK_CLICKED, &ask, &place) == 1 && ask.id == 7 && ask.a == 4 && tray_asked(TRAY_ASK_CLOSED, &also, &after) == 1 &&
+              also.a == 0 && after > place;
+    // Hide icon: alpha among the hidden icons, the placement file says so, and the arrow's grid holds both.
+    tray_press(x, y, COMPOSITOR_BTN_RIGHT);
+    desk_menu_key(107), desk_menu_key(28);
+    compositor_tray_look(1);
+    length = 0;
+    {
+        bipolar handle = system_open_at(AT_FDCWD, (string_address)places_path, FILE_READ | O_CLOEXEC);
+
+        if (handle >= 0)
+            length = (unsigned long)(long)system_call_3(syscall(read), (positive)handle, (positive)places, sizeof places - 1), system_close(handle);
+        places[length < sizeof places ? length : 0] = 0;
+    }
+    hid = !taskbar_menu.open && compositor_tray_count() == 0 && compositor_tray_hidden_count() == 2 && string_equals((string_address)places, "alpha hidden\n");
+    grid = tray_cell_middle(TASKBAR_OVERFLOW, &rect[0], &rect[1]);
+    if (grid)
+        tray_press(rect[0], rect[1], COMPOSITOR_BTN_LEFT);
+    grid = grid && taskbar_menu.open && taskbar_tray_menu.grid && taskbar_tray_menu.cells == 2 && taskbar_tray_grid_cell(0, cell) &&
+           taskbar_tray_grid_at(cell[0] + 1, cell[1] + 1) == 0 && taskbar_tray_grid_at(cell[0] - 100000, cell[1]) == -1;
+    // A press of the first cell is alpha's: the bus is asked to activate it where the cell was.
+    tray_door_take(door);
+    if (grid)
+        tray_press(cell[0] + cell[2] / 2, cell[1] + cell[3] / 2, COMPOSITOR_BTN_LEFT);
+    tray_door_take(door);
+    celled = grid && !taskbar_menu.open && tray_asked(TRAY_ASK_PRESS, &ask, &place) == 1 && ask.id == 7 && ask.a == 1 && ask.b == cell[0] + cell[2] / 2;
+    // Its menu from the grid ends with Show on taskbar, which puts it back.
+    shown = tray_cell_middle(TASKBAR_OVERFLOW, &rect[0], &rect[1]);
+    if (shown)
+        tray_press(rect[0], rect[1], COMPOSITOR_BTN_LEFT);
+    shown = shown && taskbar_tray_grid_cell(0, cell);
+    if (shown)
+        tray_press(cell[0] + cell[2] / 2, cell[1] + cell[3] / 2, COMPOSITOR_BTN_RIGHT);
+    shown = shown && taskbar_menu.open && !taskbar_tray_menu.grid && taskbar_menu.menu.count == 6 &&
+            string_equals((string_address)taskbar_menu.menu.items[5].label, "Show on taskbar") && tray_menu_press(5);
+    compositor_tray_look(1);
+    shown = shown && compositor_tray_count() == 1 && compositor_tray_hidden_count() == 1 && tray_cell_middle(TASKBAR_TRAY_ITEM_BASE, &x, &y);
+    // Two notches of the wheel over alpha.
+    tray_door_take(door);
+    compositor.pointer_x = x, compositor.pointer_y = y;
+    compositor_wheel(240, 0, 0);
+    tray_door_take(door);
+    wheeled = tray_asked(TRAY_ASK_WHEEL, &ask, &place) == 1 && ask.id == 7 && ask.a == 2 && ask.b == 0;
+    // A left press asks the bus to activate it; the bus says its Activate was refused (its open count moved): its menu where it was pressed.
+    tray_press(x, y, COMPOSITOR_BTN_LEFT);
+    tray_door_take(door);
+    refusal = tray_asked(TRAY_ASK_PRESS, &ask, &place) == 1 && ask.a == 1 && !taskbar_menu.open;
+    length = tray_made_file(file, sizeof file, 0, 1, 1);
+    tray_file_put(path, file, length);
+    compositor_tray_look(0);
+    refusal = refusal && taskbar_menu.open && taskbar_menu.menu.count == 6;
+    compositor_menu_close();
+    // The file without beta: beta is let go; with no file, alpha too.
+    length = tray_made_file(file, sizeof file, TRAY_ATTENTION, 1, 0);
+    tray_file_put(path, file, length);
+    compositor_tray_look(0);
+    dropped = compositor_tray_count() == 1 && compositor_tray_hidden_count() == 0 && (compositor_tray_flags(0) & COMPOSITOR_TRAY_ATTENTION);
+    system_call_3(syscall(unlinkat), (positive)AT_FDCWD, (positive)path, 0);
+    compositor_tray_look(0);
+    dropped &= compositor_tray_count() == 0 && compositor.tray_gen > 0;
+
+    // An X11 icon: listed once it has a picture, the largest that fits (16 of 16 and 300), keyed by its class.
+    {
+        static unsigned char value[8 + 16 * 16 * 4 + 8 + 300 * 300 * 4];
+        unsigned int *words = (unsigned int *)value;
+        int at;
+
+        words[0] = 16, words[1] = 16;
+        for (int k = 0; k < 16 * 16; k++)
+            words[2 + k] = 0xff00ff00u;
+        words[2 + 256] = 300, words[3 + 256] = 300;
+        for (int k = 0; k < 300 * 300; k++)
+            words[4 + 256 + k] = 0x80ff0000u;
+        x11 = compositor_tray_x11_dock(&owner_x11, 0x51, tray_x11_click) && compositor_tray_count() == 0 && compositor_tray_x11_docked(&owner_x11, 0x51);
+        compositor_tray_x11_icon(&owner_x11, 0x51, value, sizeof value);
+        at = compositor_tray_find(COMPOSITOR_TRAY_X11, &owner_x11, 0x51);
+        x11 &= at >= 0 && compositor_tray_count() == 1 && compositor_tray.item[at].side == 16 && compositor_tray.item[at].picture[0] == 0xff00ff00u;
+        // Only the large one: taken, made TRAY_SIDE a side, its colour premultiplied.
+        compositor_tray_x11_icon(&owner_x11, 0x51, value + 8 + 16 * 16 * 4, sizeof value - 8 - 16 * 16 * 4);
+        x11 &= compositor_tray.item[at].side == TRAY_SIDE && compositor_tray.item[at].picture[0] == 0x80800000u;
+        // A picture past what the property holds is none: the item keeps its picture.
+        compositor_tray_x11_icon(&owner_x11, 0x51, value, 100);
+        x11 &= compositor_tray.item[at].side == TRAY_SIDE;
+        compositor_tray_x11_class(&owner_x11, 0x51, "wine tray");
+        x11 &= string_equals((string_address)compositor_tray.item[at].key, "wine_tray");
+        // A press and the wheel go to its window as buttons: 3 a right press, 4 a notch up (twice).
+        compositor_tray_press(0, 3, 10, 10);
+        compositor_tray_item_wheel(at, 2, 0);
+        x11 &= tray_x11_clicks[3] == 1 && tray_x11_clicks[4] == 2 && tray_x11_window == 0x51;
+        compositor_tray_x11_undock(&owner_x11, 0);
+        x11 &= compositor_tray_count() == 0 && !compositor_tray_x11_docked(&owner_x11, 0x51);
+    }
+
+    compositor_menu_close();
+    compositor_tray_file = TRAY_FILE, compositor_tray_door = TRAY_DOOR, compositor_settings_root = "";
+    if (door >= 0)
+        system_close(door);
+    tab_remove_tree(root);
+    check("tray: the bus's items, one on the panel with its menu and one passive among the hidden icons, the arrow laid for it", listed);
+    check("tray: an item's picture is made at the side the panel asks for, 24 and 48 pixels", pictured);
+    check("tray: a file that is not one (a picture past the side, a key without its NUL, a row too deep, a record or a count past the file) is not taken", refused);
+    check("tray: a right press opens the item's menu beside it, its rows and the person's row, and the bus is told it opened", opened);
+    check("tray: a submenu opens in its place with a row back first, told to the bus, the menu not told closed", deeper);
+    check("tray: a row chosen is told to the bus, and the menu goes", clicked);
+    check("tray: Hide icon puts the item among the hidden icons and writes the placement file", hid);
+    check("tray: the arrow opens the hidden icons, a cell each", grid);
+    check("tray: a press of a hidden icon's cell is that item's, at the cell", celled);
+    check("tray: Show on taskbar, in a hidden icon's menu, puts it back on the panel", shown);
+    check("tray: two notches of the wheel over an item are told to the bus", wheeled);
+    check("tray: an Activate refused shows the menu where the item was pressed", refusal);
+    check("tray: an item the file no longer holds is let go, and all of them with no file", dropped);
+    check("tray: an X11 icon is listed with its picture, keyed by its class, pressed and turned through its window, and gone when undocked", x11);
+}
+
+/*
         The desktop's icons as ui/icons.c reads and writes them, in a folder of /tmp standing for /root/Desktop and for its home (never a
         home's): a link is an icon of its own name, told from its target; one to a folder is a folder, opened as that folder; one to
         nothing is missing and never opened, and a pipe is never opened. The layout file a move writes is the desktop's alone and is read

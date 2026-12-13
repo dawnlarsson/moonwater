@@ -885,7 +885,6 @@ static void compositor_xwm_tray_click_cb(void *owner, unsigned int icon_win, int
 static void compositor_xwm_tray_dock(struct compositor_xwm *x, unsigned int icon_win)
 {
         struct compositor_xwm_window *w;
-        int slot = -1;
         unsigned char req[32], ev[XWM_EVENT_SIZE];
         unsigned int tray = compositor_xwm_id(x, COMPOSITOR_XWM_TRAY_WINDOW), info[2] = {0, 1};
         struct xwm_configure c = {.mask = XWM_CONFIGURE_X | XWM_CONFIGURE_Y | XWM_CONFIGURE_WIDTH | XWM_CONFIGURE_HEIGHT,
@@ -898,17 +897,9 @@ static void compositor_xwm_tray_dock(struct compositor_xwm *x, unsigned int icon
         if (icon_win == compositor_xwm_id(x, COMPOSITOR_XWM_SEL_WINDOW) || icon_win == compositor_xwm_id(x, COMPOSITOR_XWM_PROXY_WINDOW) ||
             icon_win == compositor_xwm_id(x, COMPOSITOR_XWM_TRAY_WINDOW))
                 return;
-        for (int i = 0; i < TASKBAR_TRAY_ITEM_MAX; i++)
-                if (compositor.tray[i].used && compositor.tray[i].owner == x && compositor.tray[i].id == icon_win)
-                        return;
-                else if (!compositor.tray[i].used && slot < 0)
-                        slot = i;
-        if (slot < 0)
+        // The tray's item for it (compositor/tray.c): listed once its picture comes, kept by its class (WM_CLASS) in the person's places.
+        if (compositor_tray_x11_docked(x, icon_win) || !compositor_tray_x11_dock(x, icon_win, compositor_xwm_tray_click_cb))
                 return;
-        memory_zero(&compositor.tray[slot], sizeof compositor.tray[slot]);
-        compositor.tray[slot].used = 1, compositor.tray[slot].owner = x, compositor.tray[slot].id = icon_win;
-        compositor.tray[slot].click = compositor_xwm_tray_click_cb;
-        compositor.tray_gen++, compositor_tabs_changed();
         if ((w = xwm_find(x, icon_win, 1)))
                 w->state |= COMPOSITOR_XWM_TRAY_ICON;
         compositor_xwm_select(x, icon_win, XWM_MASK_PROPERTY_CHANGE | XWM_MASK_STRUCTURE_NOTIFY);
@@ -926,44 +917,15 @@ static void compositor_xwm_tray_dock(struct compositor_xwm *x, unsigned int icon
         compositor_xwm_window_op(x, XWM_OP_MAP_WINDOW, icon_win);
         if (x->atoms[COMPOSITOR_XWM_A_NET_ICON])
                 compositor_xwm_ask(x, icon_win, COMPOSITOR_XWM_PROP_ICON, x->atoms[COMPOSITOR_XWM_A_NET_ICON], COMPOSITOR_XWM_ALLOW_TYPE);
+        compositor_xwm_ask(x, icon_win, COMPOSITOR_XWM_PROP_CLASS, COMPOSITOR_XWM_XA_WM_CLASS, COMPOSITOR_XWM_XA_STRING);
 }
 
-static void compositor_xwm_tray_undock(struct compositor_xwm *x, unsigned int icon_win)
-{
-        for (int i = 0; i < TASKBAR_TRAY_ITEM_MAX; i++)
-                if (compositor.tray[i].used && compositor.tray[i].owner == x && (!icon_win || compositor.tray[i].id == icon_win))
-                        compositor.tray[i].used = 0, compositor.tray_gen++, compositor_tabs_changed();
-}
+static void compositor_xwm_tray_undock(struct compositor_xwm *x, unsigned int icon_win) { compositor_tray_x11_undock(x, icon_win); }
 
+// _NET_WM_ICON of a docked window: its words as the property holds them (this connection's order is the little end first).
 static void compositor_xwm_tray_icon_set(struct compositor_xwm *x, unsigned int icon_win, const unsigned char *val, unsigned long len)
 {
-        unsigned long best_w = 0, best_h = 0, best_off = 0, at = 0;
-
-        while (at + 8 <= len)
-        {
-                unsigned long w = xwm_get32(val + at), h = xwm_get32(val + at + 4), need;
-
-                at += 8;
-                if (!w || !h || w > 512 || h > 512)
-                        break;
-                need = w * h * 4;
-                if (need > len - at)
-                        break;
-                if (!best_w || (w >= TASKBAR_TRAY_ITEM_PX && w < best_w) || (best_w < TASKBAR_TRAY_ITEM_PX && w > best_w))
-                        best_w = w, best_h = h, best_off = at;
-                at += need;
-        }
-        for (int i = 0; best_w && i < TASKBAR_TRAY_ITEM_MAX; i++)
-                if (compositor.tray[i].used && compositor.tray[i].owner == x && compositor.tray[i].id == icon_win)
-                {
-                        for (int py = 0; py < TASKBAR_TRAY_ITEM_PX; py++)
-                                for (int px = 0; px < TASKBAR_TRAY_ITEM_PX; px++)
-                                        compositor.tray[i].pixels[py * TASKBAR_TRAY_ITEM_PX + px] =
-                                            xwm_get32(val + best_off + (((unsigned long)py * best_h / TASKBAR_TRAY_ITEM_PX) * best_w +
-                                                                        (unsigned long)px * best_w / TASKBAR_TRAY_ITEM_PX) * 4);
-                        compositor.tray[i].has_icon = 1, compositor.tray_gen++, compositor_tabs_changed();
-                        break;
-                }
+        compositor_tray_x11_icon(x, icon_win, val, len);
 }
 
 /*
@@ -1108,6 +1070,8 @@ static void xwm_property(struct compositor_xwm *x, const unsigned char *in, long
                 memory_copy(w->app, r.value + start, length);
                 w->app[length] = 0;
                 compositor_xwm_app(w);
+                if (w->state & COMPOSITOR_XWM_TRAY_ICON)
+                        compositor_tray_x11_class(x, w->id, w->app);
                 break;
         }
         case COMPOSITOR_XWM_PROP_TRANSIENT:
