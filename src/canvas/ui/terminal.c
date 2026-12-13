@@ -105,14 +105,12 @@ static struct
 #define TERMINAL_TABS 8
 struct terminal_tab_slot
 {
-        struct window address_to win;
+        struct term_state state;
         b32 master;
         bipolar child;
-        b32 gone;
-        unsigned int row, col, columns, rows, view;
-        unsigned char ink, paper;
-        unsigned short style;
-        b32 reverse, alternate, cursor_visible;
+        b32 gone, sync_held;
+        unsigned int view;
+        positive drain_until;
         char named[WINDOW_TITLE_MAX];
         char live[WINDOW_TITLE_MAX];
 };
@@ -134,10 +132,9 @@ static void terminal_tab_save(int idx)
         if (idx < 0 || idx >= terminal_tabs.count)
                 return;
         struct terminal_tab_slot address_to t = &terminal_tabs.slot[idx];
-        t->win = window, t->master = terminal.master, t->child = terminal.child, t->gone = terminal.gone;
-        t->row = row, t->col = column, t->columns = COLUMNS, t->rows = ROWS, t->view = terminal.view;
-        t->ink = ink, t->paper = paper, t->style = style, t->reverse = reverse;
-        t->alternate = alternate, t->cursor_visible = cursor_visible;
+        term_state_save(&t->state);
+        t->master = terminal.master, t->child = terminal.child, t->gone = terminal.gone;
+        t->view = terminal.view, t->sync_held = terminal.sync_held, t->drain_until = terminal.drain_until;
         string_copy_bounded((p8 *)t->named, (string_address)terminal.named, sizeof(t->named));
 }
 
@@ -150,11 +147,17 @@ static void terminal_tab_switch(int idx)
         terminal_tab_save(terminal_tabs.active);
         terminal_tabs.active = idx;
         struct terminal_tab_slot address_to t = &terminal_tabs.slot[idx];
-        window = t->win, terminal.master = t->master, terminal.child = t->child, terminal.gone = t->gone;
-        row = t->row, column = t->col, COLUMNS = t->columns, ROWS = t->rows, terminal.view = t->view;
-        ink = t->ink, paper = t->paper, style = t->style, reverse = t->reverse;
-        alternate = t->alternate, cursor_visible = t->cursor_visible;
+        term_state_load(&t->state);
+        terminal.master = t->master, terminal.child = t->child, terminal.gone = t->gone;
+        terminal.view = t->view, terminal.sync_held = t->sync_held, terminal.drain_until = t->drain_until;
         string_copy_bounded((p8 *)terminal.named, (string_address)t->named, sizeof(terminal.named));
+        terminal.pressed = false;
+        terminal.sel.dragging = false;
+        terminal.sel.handles = terminal.sel.bar = false;
+        terminal.sel_anchor = terminal.sel_active = 0;
+        terminal.hovering = mouse_mode != 0;
+        if (!terminal.reading && terminal.own.table)
+                __atomic_store_n(&terminal.own.table->hover_off[terminal.own.row], terminal.hovering ? 0u : 1u, __ATOMIC_RELEASE);
         terminal.group = -1;
         ui_dock_ws_focus_tab(&terminal_tabs.dock, idx);
         terminal.valid[0] = terminal.valid[1] = 0, terminal.forced = true, terminal.dirty = true;
@@ -208,9 +211,8 @@ static b32 terminal_tab_new(void)
         int idx = terminal_tabs.count++;
         struct terminal_tab_slot address_to t = &terminal_tabs.slot[idx];
         memory_zero(t, sizeof(*t));
-        t->win = nwin, t->master = mfd, t->child = cpid, t->gone = false;
-        t->columns = COLUMNS, t->rows = ROWS, t->view = TERMINAL_LIVE;
-        t->ink = 7, t->paper = 0, t->cursor_visible = true;
+        term_state_init(&t->state, nwin, COLUMNS, ROWS);
+        t->master = mfd, t->child = cpid, t->gone = false, t->view = TERMINAL_LIVE;
         ui_dock_ws_add_tab(&terminal_tabs.dock, idx);
         terminal_tab_switch(idx);
         return true;
@@ -226,11 +228,19 @@ static void terminal_tab_close(int idx)
         struct terminal_tab_slot address_to victim = &terminal_tabs.slot[idx];
         if ((bipolar)victim->master >= 0) system_close((bipolar)victim->master);
         if (victim->child > 0) (void)system_call_2(syscall(kill), (positive)victim->child, 1);
-        if (victim->win) (void)system_call_2(syscall(munmap), (positive)victim->win, (positive)victim->win->mapping);
+        if (victim->state.window) (void)system_call_2(syscall(munmap), (positive)victim->state.window, (positive)victim->state.window->mapping);
+        term_state_free(&victim->state);
         ui_dock_ws_remove_tab(&terminal_tabs.dock, idx, true);
         terminal_tabs.count--;
         for (int k = idx; k < terminal_tabs.count; k++)
+        {
                 terminal_tabs.slot[k] = terminal_tabs.slot[k + 1];
+                terminal_parameters *csi = &terminal_tabs.slot[k].state.terminal_csi;
+                if (!csi->room)
+                        csi->value = csi->inline_value;
+                if (!csi->flag_room)
+                        csi->joined = csi->inline_joined;
+        }
         int next = idx < terminal_tabs.count ? idx : terminal_tabs.count - 1;
         terminal_tabs.active = -1;
         terminal_tab_switch(next);

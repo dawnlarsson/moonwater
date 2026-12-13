@@ -2502,3 +2502,179 @@ fn regrid(b32 master)
                 grid_tell(master);
         }
 }
+
+struct term_state
+{
+        struct window *window;
+        unsigned int COLUMNS, ROWS, row, column;
+        unsigned char ink, paper;
+        unsigned short style;
+        b32 reverse;
+        unsigned int last_character, touched_top, touched_bottom;
+        unsigned int region_top, region_bottom;
+        b32 autowrap, insert_mode, cursor_visible;
+        b32 application_keys, application_keypad, synchronized_output;
+        unsigned int mouse_mode, mouse_bits;
+        b32 mouse_sgr, focus_events, bracketed_paste, origin_mode;
+        b32 alternate, alternate_conceded;
+        unsigned int alternate_head, alternate_rows, history_lines;
+        unsigned char charset_g0, charset_g1, charset_gl;
+        p8 escape_kind, csi_intermediate;
+        unsigned int shown_row, shown_column, cursor_shape;
+        b32 shown, shown_block;
+        unsigned short shown_marks;
+        struct cursor_state cursor_saved, cursor_primary;
+        unsigned long tab_stop[TAB_COLUMNS / TAB_WORD] __attribute__((aligned(8)));
+        positive term_repeated;
+#ifdef TO_SHELL_FIXED
+        p8 to_shell[TO_SHELL_MAX];
+#else
+        p8 address_to to_shell;
+        positive to_shell_room;
+#endif
+        positive to_shell_length;
+        terminal_parameters terminal_csi;
+        b32 in_escape, in_csi, in_string, escape_intermediate, string_escape;
+        p8 string_kind, osc_bytes[WINDOW_TITLE_MAX];
+        unsigned int osc_length, title_said;
+        memory_utf8_state terminal_utf8;
+        positive line_drawn, line_view;
+        b32 line_anchored, line_editing, line_wide;
+        unsigned int line_anchor, line_screen_anchor, line_screen_column, line_anchor_column;
+        p8 address_to line;
+        positive line_room, line_length, line_point;
+        p8 address_to history[LINE_HISTORY];
+        positive history_room[LINE_HISTORY], history_length[LINE_HISTORY], history_count, history_at;
+        p8 address_to history_held;
+        positive history_held_room, history_held_length;
+        struct window_cell address_to line_prompt;
+        positive line_prompt_room, line_prompt_length;
+};
+
+static fn term_state_init(struct term_state *s, struct window *win, unsigned int cols, unsigned int rows)
+{
+        memory_zero(s, sizeof(*s));
+        s->window = win;
+        s->COLUMNS = cols, s->ROWS = rows;
+        s->ink = 7, s->paper = 0;
+        s->region_top = 0, s->region_bottom = rows;
+        s->touched_top = 0, s->touched_bottom = rows;
+        s->autowrap = true, s->cursor_visible = true;
+        s->cursor_saved = (struct cursor_state){0, 0, 7, 0, 0, false};
+        s->cursor_primary = (struct cursor_state){0, 0, 7, 0, 0, false};
+        memory_fill_u64_aligned(s->tab_stop, sizeof(s->tab_stop) / 8, 0x0101010101010101ul);
+        s->terminal_csi.value = s->terminal_csi.inline_value;
+        s->terminal_csi.joined = s->terminal_csi.inline_joined;
+}
+
+static fn term_state_save(struct term_state *s)
+{
+        s->window = window;
+        s->COLUMNS = COLUMNS, s->ROWS = ROWS, s->row = row, s->column = column;
+        s->ink = ink, s->paper = paper, s->style = style, s->reverse = reverse;
+        s->last_character = last_character, s->touched_top = touched_top, s->touched_bottom = touched_bottom;
+        s->region_top = region_top, s->region_bottom = region_bottom;
+        s->autowrap = autowrap, s->insert_mode = insert_mode, s->cursor_visible = cursor_visible;
+        s->application_keys = application_keys, s->application_keypad = application_keypad, s->synchronized_output = synchronized_output;
+        s->mouse_mode = mouse_mode, s->mouse_bits = mouse_bits;
+        s->mouse_sgr = mouse_sgr, s->focus_events = focus_events, s->bracketed_paste = bracketed_paste, s->origin_mode = origin_mode;
+        s->alternate = alternate, s->alternate_conceded = alternate_conceded;
+        s->alternate_head = alternate_head, s->alternate_rows = alternate_rows, s->history_lines = history_lines;
+        s->charset_g0 = charset_g0, s->charset_g1 = charset_g1, s->charset_gl = charset_gl;
+        s->escape_kind = escape_kind, s->csi_intermediate = csi_intermediate;
+        s->shown_row = shown_row, s->shown_column = shown_column, s->cursor_shape = cursor_shape;
+        s->shown = shown, s->shown_block = shown_block, s->shown_marks = shown_marks;
+        s->cursor_saved = cursor_saved, s->cursor_primary = cursor_primary;
+        memory_copy(s->tab_stop, tab_stop, sizeof(tab_stop));
+        s->term_repeated = term_repeated;
+#ifdef TO_SHELL_FIXED
+        memory_copy(s->to_shell, to_shell, sizeof(to_shell));
+#else
+        s->to_shell = to_shell, s->to_shell_room = to_shell_room;
+#endif
+        s->to_shell_length = to_shell_length;
+        s->terminal_csi = terminal_csi;
+        s->terminal_csi.value = s->terminal_csi.room ? terminal_csi.value : s->terminal_csi.inline_value;
+        s->terminal_csi.joined = s->terminal_csi.flag_room ? terminal_csi.joined : s->terminal_csi.inline_joined;
+        s->in_escape = in_escape, s->in_csi = in_csi, s->in_string = in_string;
+        s->escape_intermediate = escape_intermediate, s->string_escape = string_escape;
+        s->string_kind = string_kind, s->osc_length = osc_length, s->title_said = title_said;
+        memory_copy(s->osc_bytes, osc_bytes, sizeof(osc_bytes));
+        s->terminal_utf8 = terminal_utf8;
+        s->line_drawn = line_drawn, s->line_view = line_view;
+        s->line_anchored = line_anchored, s->line_editing = line_editing, s->line_wide = line_wide;
+        s->line_anchor = line_anchor, s->line_screen_anchor = line_screen_anchor;
+        s->line_screen_column = line_screen_column, s->line_anchor_column = line_anchor_column;
+        s->line = line, s->line_room = line_room, s->line_length = line_length, s->line_point = line_point;
+        memory_copy(s->history, history, sizeof(history));
+        memory_copy(s->history_room, history_room, sizeof(history_room));
+        memory_copy(s->history_length, history_length, sizeof(history_length));
+        s->history_count = history_count, s->history_at = history_at;
+        s->history_held = history_held, s->history_held_room = history_held_room, s->history_held_length = history_held_length;
+        s->line_prompt = line_prompt, s->line_prompt_room = line_prompt_room, s->line_prompt_length = line_prompt_length;
+}
+
+static fn term_state_load(const struct term_state *s)
+{
+        window = s->window;
+        COLUMNS = s->COLUMNS, ROWS = s->ROWS, row = s->row, column = s->column;
+        ink = s->ink, paper = s->paper, style = s->style, reverse = s->reverse;
+        last_character = s->last_character, touched_top = s->touched_top, touched_bottom = s->touched_bottom;
+        region_top = s->region_top, region_bottom = s->region_bottom;
+        autowrap = s->autowrap, insert_mode = s->insert_mode, cursor_visible = s->cursor_visible;
+        application_keys = s->application_keys, application_keypad = s->application_keypad, synchronized_output = s->synchronized_output;
+        mouse_mode = s->mouse_mode, mouse_bits = s->mouse_bits;
+        mouse_sgr = s->mouse_sgr, focus_events = s->focus_events, bracketed_paste = s->bracketed_paste, origin_mode = s->origin_mode;
+        alternate = s->alternate, alternate_conceded = s->alternate_conceded;
+        alternate_head = s->alternate_head, alternate_rows = s->alternate_rows, history_lines = s->history_lines;
+        charset_g0 = s->charset_g0, charset_g1 = s->charset_g1, charset_gl = s->charset_gl;
+        escape_kind = s->escape_kind, csi_intermediate = s->csi_intermediate;
+        shown_row = s->shown_row, shown_column = s->shown_column, cursor_shape = s->cursor_shape;
+        shown = s->shown, shown_block = s->shown_block, shown_marks = s->shown_marks;
+        cursor_saved = s->cursor_saved, cursor_primary = s->cursor_primary;
+        memory_copy(tab_stop, s->tab_stop, sizeof(tab_stop));
+        term_repeated = s->term_repeated;
+#ifdef TO_SHELL_FIXED
+        memory_copy(to_shell, s->to_shell, sizeof(to_shell));
+#else
+        to_shell = s->to_shell, to_shell_room = s->to_shell_room;
+#endif
+        to_shell_length = s->to_shell_length;
+        terminal_csi = s->terminal_csi;
+        terminal_csi.value = terminal_csi.room ? s->terminal_csi.value : terminal_csi.inline_value;
+        terminal_csi.joined = terminal_csi.flag_room ? s->terminal_csi.joined : terminal_csi.inline_joined;
+        in_escape = s->in_escape, in_csi = s->in_csi, in_string = s->in_string;
+        escape_intermediate = s->escape_intermediate, string_escape = s->string_escape;
+        string_kind = s->string_kind, osc_length = s->osc_length, title_said = s->title_said;
+        memory_copy(osc_bytes, s->osc_bytes, sizeof(osc_bytes));
+        terminal_utf8 = s->terminal_utf8;
+        line_drawn = s->line_drawn, line_view = s->line_view;
+        line_anchored = s->line_anchored, line_editing = s->line_editing, line_wide = s->line_wide;
+        line_anchor = s->line_anchor, line_screen_anchor = s->line_screen_anchor;
+        line_screen_column = s->line_screen_column, line_anchor_column = s->line_anchor_column;
+        line = s->line, line_room = s->line_room, line_length = s->line_length, line_point = s->line_point;
+        memory_copy(history, s->history, sizeof(history));
+        memory_copy(history_room, s->history_room, sizeof(history_room));
+        memory_copy(history_length, s->history_length, sizeof(history_length));
+        history_count = s->history_count, history_at = s->history_at;
+        history_held = s->history_held, history_held_room = s->history_held_room, history_held_length = s->history_held_length;
+        line_prompt = s->line_prompt, line_prompt_room = s->line_prompt_room, line_prompt_length = s->line_prompt_length;
+}
+
+static fn term_state_free(struct term_state *s)
+{
+#ifndef TO_SHELL_FIXED
+        if (s->to_shell_room)
+                array_store_release(s->to_shell, s->to_shell_room, s->to_shell_length);
+#endif
+        terminal_parameters_free(&s->terminal_csi);
+        if (s->line_room)
+                array_store_release(s->line, s->line_room, s->line_length);
+        for (unsigned int i = 0; i < LINE_HISTORY; i++)
+                if (s->history_room[i])
+                        array_store_release(s->history[i], s->history_room[i], s->history_length[i]);
+        if (s->history_held_room)
+                array_store_release(s->history_held, s->history_held_room, s->history_held_length);
+        if (s->line_prompt_room)
+                array_store_release(s->line_prompt, s->line_prompt_room, s->line_prompt_length);
+}
