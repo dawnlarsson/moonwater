@@ -207,7 +207,6 @@ static inline fn files_reload(void)
 }
 static inline b32 files_tree_trash(const p8 address_to name, positive len) { return (len == 6 && !memory_compare(name, ".Trash", 6)) || (len == 5 && !memory_compare(name, "Trash", 5)); }
 static b32 files_row_selected(int id) { return id >= 0 && files_model_chosen(&files.big->model, (p32)id); }
-static fn files_damaged(int top, int bottom) { (void)top, (void)bottom, files.dirty = true; }
 static positive files_name_text(char address_to into, positive room, const struct files_model address_to m, const struct files_entry address_to e) { return room > 2 ? ui_label_foreign(into, room - 1, files_model_name(m, e), e->length) : 0; }
 
 static b32 files_name_in_list(const p8 address_to list, positive used, const p8 address_to name, positive length, b32 base_only)
@@ -4166,7 +4165,7 @@ static b32 files_parts_open(void)
 {
         struct ui_list address_to lists[2] = {&files.big->list, &files.big->tree_list};
         for (int k = 0; k < 2; k++)
-                lists[k]->virtual = lists[k]->beside = true, lists[k]->row_h = FILES_ROW, lists[k]->damaged = files_damaged, lists[k]->hover = lists[k]->down = -1;
+                lists[k]->virtual = lists[k]->beside = true, lists[k]->row_h = FILES_ROW, lists[k]->dirty = &files.dirty, lists[k]->hover = lists[k]->down = -1;
         files.big->list.describe = files_describe, files.big->list.selected = files_row_selected;
         files.big->tree_list.tree = true, files.big->tree_list.describe = files_tree_describe, files.big->tree_list.choosable = files_tree_choosable;
         files.path.kind = files.finder_field.kind = files.pick_field.kind = UI_INPUT;
