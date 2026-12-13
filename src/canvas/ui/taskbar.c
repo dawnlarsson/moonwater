@@ -598,13 +598,6 @@ static inline struct taskbar_band address_to taskbar_band_cur(void)
         return &taskbar_bands[(unsigned int)compositor.band_at < WINDOWS_OUTPUTS ? compositor.band_at : 0];
 }
 
-static unsigned int taskbar_hash(unsigned int hash, const void *bytes, positive size)
-{
-        for (positive at = 0; at < size; at++)
-                hash = (hash ^ ((const unsigned char *)bytes)[at]) * 16777619u;
-        return hash;
-}
-
 static struct ui_tree address_to taskbar_tree(const struct taskbar_view *view)
 {
         struct taskbar_band address_to band = taskbar_band_cur();
@@ -612,11 +605,11 @@ static struct ui_tree address_to taskbar_tree(const struct taskbar_view *view)
                                   view->lengths != null, taskbar.padding, taskbar.launcher != 0, language_rtl(),
                                   (taskbar.share_item != 0) | (taskbar.keyboard_item != 0) << 1 | (taskbar.notices_item != 0) << 2 |
                                       (taskbar.mic_item != 0) << 3 | (taskbar.volume_item != 0) << 4 | (taskbar.battery_item != 0) << 5,
-                                  taskbar.layout, taskbar.scale, taskbar.owned, taskbar_hash(2166136261u, taskbar.own, sizeof(taskbar.own)),
+                                  taskbar.layout, taskbar.scale, taskbar.owned, hash_fnv1a(2166136261u, taskbar.own, sizeof(taskbar.own)),
                                   2166136261u, 2166136261u, 0, taskbar_strip_from[0], taskbar_strip_follow, taskbar_tray_items_gen(),
                                   taskbar_tray_hidden(), taskbar_spaces_gen(), ui_apps.generation, ui_apps_pictures_made};
 
-        key.clock = taskbar_hash(taskbar_hash(2166136261u, taskbar.clock_text, string_length((string_address)taskbar.clock_text)), taskbar.date_text,
+        key.clock = hash_fnv1a(hash_fnv1a(2166136261u, taskbar.clock_text, string_length((string_address)taskbar.clock_text)), taskbar.date_text,
                                  string_length((string_address)taskbar.date_text));
         for (unsigned int at = 0; at < view->count; at++)
         {
