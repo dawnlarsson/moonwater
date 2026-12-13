@@ -4113,22 +4113,12 @@ static void gpu_kmsg_drain(void)
 static b32 gpu_key_hex(const char *text, const char *key, positive *value)
 {
         const char *at = (const char *)string_find((string_address)text, (string_address)key);
-        positive v = 0;
-        unsigned int digits = 0;
+        positive used = 0;
 
         if (!at)
                 return false;
-        for (at += string_length((string_address)key);; at++, digits++)
-        {
-                unsigned int d = *at >= '0' && *at <= '9' ? (unsigned int)(*at - '0') : *at >= 'a' && *at <= 'f' ? (unsigned int)(*at - 'a' + 10) :
-                                 *at >= 'A' && *at <= 'F' ? (unsigned int)(*at - 'A' + 10) : 99;
-
-                if (d == 99)
-                        break;
-                v = v * 16 + d;
-        }
-        *value = v;
-        return digits > 0;
+        *value = string_digits_base_max((string_address)(at + string_length((string_address)key)), ~(positive)0, 16, &used);
+        return used > 0;
 }
 
 // The words after a key in a log line, up to the end of the line and less the number the kernel puts after a name ("TCP (0x8)" is TCP, "SQC (data) (0x9)" is
