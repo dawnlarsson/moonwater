@@ -1280,9 +1280,9 @@ static void terminal_tabs_paint(unsigned int address_to whole, const struct wind
                 terminal_fill(whole, (int)grid_end, 0, terminal.width - grid_end, tbh, terminal_ground(frame, 0, COLUMNS - 1), false);
         paper = terminal_ground(frame, 0, 0) & 0xffffffu;
         {
-                unsigned int peak = window_contrast(paper);
+                unsigned int peak = ui_contrast(0xffffffu, paper) >= ui_contrast(0x000000u, paper) ? 0xffffffu : 0x000000u;
 
-                ink = ui_contrast_mix(terminal_default_ink(), paper, peak, 900) & 0xffffffu;
+                ink = ui_contrast_mix(terminal_default_ink(), paper, peak, 1200) & 0xffffffu;
                 sub = ui_contrast_mix(window_mix(paper, ink, 224), paper, peak, 700) & 0xffffffu;
         }
         ops.ink = ink ? ink : 0x010101u, ops.sub = sub ? sub : 0x010101u, ops.accent = ops.ink;
