@@ -414,21 +414,34 @@ static inline b32 ui_click_same(struct ui_click *k, b64 now, int id)
 #define TASKBAR_KEYBOARD (-14)
 // The share cell, before every other in the tray while the screen or a window is shared or a program asks to (taskbar_share_set):
 #define TASKBAR_SHARE (-15)
-// The plate the windows' tabs float on:
+// The plate the band's buttons are on (a frame of its own: taskbar_plate):
 #define TASKBAR_TABS (-10)
-// The tray's items that are set before the tasks (`taskbar tray ITEM before`), a pill of their own on that side:
-#define TASKBAR_TRAY_BEFORE (-12)
-#define TASKBAR_ZONE (-13)
-#define TASKBAR_DONE (-16)
-#define TASKBAR_ZONE_START 0
-#define TASKBAR_ZONE_CENTRE 1
-#define TASKBAR_ZONE_END 2
-#define TASKBAR_ZONE_SPLIT 3 // the tasks only: split round the moon, which is then in the middle
-// The tasks on the moon's left when they are split round it, a pill of their own.
-#define TASKBAR_TABS_LEFT (-17)
-#define TASKBAR_PILL_MOON 0
-#define TASKBAR_PILL_TASKS 1
-#define TASKBAR_PILL_TRAY 2
+
+// The panel's layouts, each a set of the values below (taskbar.c's taskbar_layouts): a plate as long as the screen with the tasks and
+// their titles at its start; the same with the tasks' icons in the middle of the screen; a dock, as long as what it holds, floating.
+#define TASKBAR_LAYOUT_BAND 0
+#define TASKBAR_LAYOUT_CENTRED 1
+#define TASKBAR_LAYOUT_DOCK 2
+#define TASKBAR_LAYOUTS 3
+// The panel's values (`taskbar size`, `taskbar gap`, ...: each a row whose auto is its layout's), in logical pixels at the taskbar's
+// scale where they are lengths:
+#define TASKBAR_SPEC_SIZE 0     // the plate's thickness
+#define TASKBAR_SPEC_INSET 1    // the room between the plate's long edges and its buttons
+#define TASKBAR_SPEC_ICON 2     // a task's icon, each way
+#define TASKBAR_SPEC_TILE 3     // the length of a button that shows its icon alone
+#define TASKBAR_SPEC_TEXT 4     // the size of a title's letters and the clock's
+#define TASKBAR_SPEC_LABELS 5   // 1: a task that runs shows its title after its icon
+#define TASKBAR_SPEC_LABEL 6    // the longest a task with its title is
+#define TASKBAR_SPEC_GAP 7      // between two tasks, and at the plate's ends
+#define TASKBAR_SPEC_RADIUS 8   // a button's corners
+#define TASKBAR_SPEC_ROUND 9    // the plate's corners
+#define TASKBAR_SPEC_ALIGN 10   // the launcher and the tasks: 0 at the plate's start, 1 in the middle of the screen
+#define TASKBAR_SPEC_FILL 11    // 1: the plate is as long as the screen; 0: as long as what it holds, in the middle
+#define TASKBAR_SPEC_EDGE 12    // how far the plate floats in from the screen's edge
+#define TASKBAR_SPEC_MARK 13    // what shows a task runs: 0 a line along its edge, 1 a dot past it, 2 none
+#define TASKBAR_SPEC_DATE 14    // 1: the date under the time
+#define TASKBAR_SPEC_DESKTOP 15 // 1: the strip at the plate's end that shows the desktop
+#define TASKBAR_SPECS 16
 
 // The kept settings the battery is named in (the battery verb keeps "battery NAME" there), and the name of that file...
 #define TASKBAR_TUNE_PATH "/root/tune"
@@ -514,7 +527,7 @@ typedef int (*taskbar_glass_fn)(void *context, int x, int y, int width, int heig
 
 static void taskbar_band(const struct taskbar_view *view, int *x, int *y, int *width, int *height);
 static int taskbar_slot(const struct taskbar_view *view, int which, int *x, int *y, int *width, int *height);
-static int taskbar_plate(const struct taskbar_view *view, int at, int *which, int *x, int *y, int *width, int *height);
+static int taskbar_plate(const struct taskbar_view *view, int at, int *which, int *x, int *y, int *width, int *height, int *radius);
 static int taskbar_hit_reach(const struct taskbar_view *view, int px, int py, int reach);
 static unsigned long taskbar_meets(const struct taskbar_view *view, int (*damage)[4], unsigned int damages, int solid);
 static int taskbar_draw(const struct taskbar_view *view, unsigned long redo, taskbar_glass_fn glass, void *context,
@@ -530,14 +543,13 @@ static void taskbar_position_default(unsigned int position);
 static void taskbar_settings_set(const char *position, const char *display, const char *tune);
 static int taskbar_display_all(void);
 static void taskbar_text_set(int edge);
-static void taskbar_tray_set(const char *text);
 static void taskbar_launcher_set(int on);
 static int taskbar_launcher_on(void);
 static void taskbar_hide_set(int on);
 static void taskbar_scale_set(int percent);
 static void taskbar_padding_set(int pixels);
-static void taskbar_clock_set(const char *format);
-static void taskbar_arrange_set(int moon, int tasks, int newest, int order, unsigned int before, int look, int clock, int bulge, int twelve);
+static void taskbar_clock_set(const char *time, const char *date, int twelve);
+static void taskbar_layout_set(int layout, unsigned int owned, const int own[TASKBAR_SPECS]);
 static int taskbar_thick(int scale);
 static int taskbar_slide_now(int fullscreen, positive now, int animate, b64 *before);
 static int taskbar_sliding(positive now);
@@ -549,7 +561,6 @@ static positive taskbar_starting_due(void);
 static void taskbar_moon_hover(int band);
 static void taskbar_moon_seen(positive now);
 static void taskbar_moon_damaged(int band, const int *rect);
-static int taskbar_moon_more(const struct taskbar_view *view);
 static int taskbar_moon_most(int size);
 static b64 taskbar_moon_share(void);
 static b64 taskbar_moon_glow_level(void);
@@ -566,10 +577,6 @@ static void taskbar_starting_clear_app(const char *app_id, const char *name, con
 static void taskbar_pin_start(int tab, positive now);
 static void taskbar_menu_draw(const struct taskbar_view *view, unsigned int *pixels, unsigned long pitch);
 static int taskbar_menu_hand(unsigned int type, unsigned int flags, int a, int b, int x, int y);
-static void taskbar_edit_set(int on);
-static int taskbar_edit_item(const struct taskbar_view *view, int px, int py);
-static int taskbar_edit_drop(const struct taskbar_view *view, int which, int px, int py);
-#define TASKBAR_MENU_EDIT 1     // the moon's menu: Edit taskbar
 #define TASKBAR_MENU_SETTINGS 2 // Settings
 #define TASKBAR_MENU_CLOCK 3    // the other clock format
 #define TASKBAR_MENU_EXIT 4     // a tab's menu: Exit, the window asked to close as its close button does
@@ -583,18 +590,11 @@ static int taskbar_edit_drop(const struct taskbar_view *view, int which, int px,
 #define TASKBAR_MENU_ICON_REMOVE 12 // a desktop icon's menu: Remove from desktop
 #define TASKBAR_MENU_ICON_EJECT 13  // a desktop drive/disc icon's menu: Eject
 #define TASKBAR_GHOST 0xffffffffu // the row a view gives the task of a pinned program that has no window (taskbar_pins_tabs)
-#define TASKBAR_EDIT_ROWS 8     // the rows the arrangement keeps
 static int taskbar_menu_rect(int rect[4]);
 static int taskbar_menu_redraw(void);
 static void taskbar_menu_shut(void);
-static int taskbar_edit_words(const char *paths[TASKBAR_EDIT_ROWS], const char *words[TASKBAR_EDIT_ROWS]);
 static const char *taskbar_clock_other(void);
 static void taskbar_clock_turn(void);
-static int taskbar_editing(void);
-static void taskbar_spin_set(int seconds);
-static void taskbar_bar_set(int separate, int edge);
-#define TASKBAR_EDGE_LEAST -16 // `taskbar edge`: logical pixels out past the screen's edge at the most (held further by TASKBAR_EDGE_KEEP)
-#define TASKBAR_EDGE_MOST 32   // and in from it
 void taskbar_wall_draw(unsigned int *pixels, int pitch, int width, int height, int dark, int dimmed, int maria, int glow, unsigned int accent,
                               b64 turn, int moon_alone, int rect[4]);
 static int taskbar_motion_about(positive now);
@@ -4765,8 +4765,6 @@ LANGUAGE_ID(tray_day_thu, "Thu") \
 LANGUAGE_ID(tray_day_tue, "Tue") \
 LANGUAGE_ID(tray_day_wed, "Wed") \
 LANGUAGE_ID(tray_discharging, "discharging") \
-LANGUAGE_ID(tray_done, "Done") \
-LANGUAGE_ID(tray_edit, "Edit taskbar") \
 LANGUAGE_ID(tray_month_apr, "Apr") \
 LANGUAGE_ID(tray_month_aug, "Aug") \
 LANGUAGE_ID(tray_month_dec, "Dec") \

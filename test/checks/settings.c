@@ -1369,7 +1369,7 @@ static fn check_registry(void)
                       !setting_kept(&settings_rows[hz], (string_address) "off", &value) && value == 30 &&
                       !setting_kept(&settings_rows[hz], (string_address) "0", &value) && value == 30 &&
                       setting_kept(&settings_rows[rate], (string_address) "off", &value) && value == 1);
-                // The three timed aids, the repeat rate and the moon's turn are each a switch and, the row after it, a time: the switch is off unless
+                // The three timed aids and the repeat rate are each a switch and, the row after it, a time: the switch is off unless
                 // its standard says on, and the time has a number for a standard of its own (an aid turned on is at once a time).
                 {
                         static const struct
@@ -1379,8 +1379,7 @@ static fn check_registry(void)
                             {SETTING_ACCESS_SLOW_PATH, SETTING_ACCESS_SLOW_MS_PATH, "off", "300", "ms"},
                             {SETTING_ACCESS_BOUNCE_PATH, SETTING_ACCESS_BOUNCE_MS_PATH, "off", "300", "ms"},
                             {SETTING_ACCESS_DWELL_PATH, SETTING_ACCESS_DWELL_MS_PATH, "off", "1000", "ms"},
-                            {SETTING_REPEAT_RATE_PATH, SETTING_REPEAT_HZ_PATH, "on", "30", "hz"},
-                            {SETTING_TASKBAR_MOON_SPIN_PATH, SETTING_TASKBAR_MOON_SECONDS_PATH, "on", "60", "seconds"}};
+                            {SETTING_REPEAT_RATE_PATH, SETTING_REPEAT_HZ_PATH, "on", "30", "hz"}};
                         b32 pair_ok = true;
 
                         for (positive at = 0; at < sizeof(pairs) / sizeof(pairs[0]); at++)

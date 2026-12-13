@@ -1509,8 +1509,6 @@ static string_address host_wipe_keep[96 + SETTINGS_ROWS + array_count(discovery_
     HOST_WIPE_KEEP(LOCALE_CANVAS_MODES_PATH),
     HOST_WIPE_KEEP(SETTING_CANVAS_ARRANGE_PATH),
     HOST_WIPE_KEEP(SETTING_CANVAS_DISPLAYS_PATH),
-    //  The tray's format, whose row is a special one (locale_taskbar_tray), so the table's plain rows do not name it.
-    HOST_WIPE_KEEP(SETTING_TASKBAR_TRAY_PATH),
     //  The programs pinned to the taskbar, whose row is a special one too (locale_taskbar_pinned).
     HOST_WIPE_KEEP(SETTING_TASKBAR_PINNED_PATH),
     //  The sound card and the microphone, whose rows are special ones (locale_audio_pick); the rest of the Sound rows are plain.

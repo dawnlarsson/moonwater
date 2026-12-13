@@ -124,24 +124,25 @@
 #define SETTING_TASKBAR_TEXT_PATH "/root/taskbar.text"
 #define SETTING_TASKBAR_LAUNCHER_PATH "/root/taskbar.launcher"
 #define SETTING_TASKBAR_FULLSCREEN_PATH "/root/taskbar.fullscreen"
-#define SETTING_TASKBAR_MOON_PATH "/root/taskbar.moon"
-#define SETTING_TASKBAR_MOON_LOOK_PATH "/root/taskbar.moon.look"
-#define SETTING_TASKBAR_MOON_SPIN_PATH "/root/taskbar.moon.spin"
-#define SETTING_TASKBAR_MOON_SECONDS_PATH "/root/taskbar.moon.spin.seconds"
-#define SETTING_TASKBAR_GROUPED_PATH "/root/taskbar.tasks.grouped"
-#define SETTING_TASKBAR_EDGE_PATH "/root/taskbar.edge"
+// The panel's layout and its values, each auto (its layout's) or the person's own, in the order of ui.c's TASKBAR_SPEC_*
+// (compositor_taskbar_settings_read reads them in that order).
+#define SETTING_TASKBAR_LAYOUT_PATH "/root/taskbar.layout"
+#define SETTING_TASKBAR_SIZE_PATH "/root/taskbar.size"
+#define SETTING_TASKBAR_INSET_PATH "/root/taskbar.inset"
+#define SETTING_TASKBAR_ICON_PATH "/root/taskbar.icon"
+#define SETTING_TASKBAR_TILE_PATH "/root/taskbar.tile"
+#define SETTING_TASKBAR_FONT_PATH "/root/taskbar.font"
+#define SETTING_TASKBAR_TITLES_PATH "/root/taskbar.titles"
+#define SETTING_TASKBAR_TITLE_WIDTH_PATH "/root/taskbar.title.width"
+#define SETTING_TASKBAR_GAP_PATH "/root/taskbar.gap"
+#define SETTING_TASKBAR_RADIUS_PATH "/root/taskbar.radius"
+#define SETTING_TASKBAR_CORNERS_PATH "/root/taskbar.corners"
 #define SETTING_TASKBAR_TASKS_PATH "/root/taskbar.tasks"
-#define SETTING_TASKBAR_NEWEST_PATH "/root/taskbar.newest"
-#define SETTING_TASKBAR_ORDER_PATH "/root/taskbar.order"
-#define SETTING_TASKBAR_CLOCK_PATH "/root/taskbar.clock"
-#define SETTING_TASKBAR_CLOCK_BULGE_PATH "/root/taskbar.clock.bulge"
-// A tray item's side of the tasks, one file each, in the order of taskbar.c's taskbar_item_of (its bit in taskbar.tray_before).
-#define SETTING_TASKBAR_ITEM_NOTICES_PATH "/root/taskbar.item.notices"
-#define SETTING_TASKBAR_ITEM_MIC_PATH "/root/taskbar.item.mic"
-#define SETTING_TASKBAR_ITEM_SOUND_PATH "/root/taskbar.item.sound"
-#define SETTING_TASKBAR_ITEM_BATTERY_PATH "/root/taskbar.item.battery"
-#define SETTING_TASKBAR_ITEM_TEXT_PATH "/root/taskbar.item.text"
-#define SETTING_TASKBAR_ITEM_CLOCK_PATH "/root/taskbar.item.clock"
+#define SETTING_TASKBAR_FILL_PATH "/root/taskbar.fill"
+#define SETTING_TASKBAR_EDGE_PATH "/root/taskbar.edge"
+#define SETTING_TASKBAR_MARK_PATH "/root/taskbar.mark"
+#define SETTING_TASKBAR_DATE_PATH "/root/taskbar.date"
+#define SETTING_TASKBAR_DESKTOP_PATH "/root/taskbar.desktop"
 // Each Scene's wallpaper (the compositor's wallpaper.c). The Scenes' words, a line a Scene (the screen's name, the Scene's number among its
 // desktop Scenes from 1, and its word), written by the compositor alone: the command asks it to with a file of its own whose name starts
 // SETTING_WALLPAPER_ASK (wallpaper.c's compositor_walls_asks). The pictures remembered, a name a line, the most recent first, written by the
@@ -203,20 +204,14 @@
 // Each screen's rotation, refresh and place, one line a screen (window.c's windows_displays_read); the compositor reads it
 // and watches it, and a wipe keeps it with the arrangement.
 #define SETTING_CANVAS_DISPLAYS_PATH "/root/canvas.displays"
-// The tray's format (`taskbar tray`): text with {names} in it, and what it is when nothing is kept. The tray with the
-// standard format is drawn as the tray always was: the battery's cell, then the clock's.
-#define SETTING_TASKBAR_TRAY_PATH "/root/taskbar.tray"
-#define SETTING_TASKBAR_TRAY_STANDARD "{battery}  {time.24h.hour}:{time.24h.min}"
-// What the standard tray says when the clock is read in 12 hours (`time format 12h`): the hour as a 12 hour clock shows it, the minute, and am or pm.
-#define SETTING_TASKBAR_TRAY_STANDARD_12H "{battery}  {time.12h.hour}:{time.24h.min} {time.ampm}"
 #define SETTING_CLOCK_FORMAT_PATH "/root/time.format"
-// The date beside the standard tray's clock (`time date ymd|dmy|mdy`; off, the standard, shows none): what each order adds to the format.
+// The order of the date under the taskbar's clock (`time date ymd|dmy|mdy`; off, the standard, is year first there): its format.
 #define SETTING_DATE_FORMAT_PATH "/root/time.date"
-#define SETTING_TASKBAR_CLOCK_24H "{time.24h.hour}:{time.24h.min}"             // the clock outside the moon, in 24 hours
+#define SETTING_TASKBAR_CLOCK_24H "{time.24h.hour}:{time.24h.min}"             // the taskbar's clock in 24 hours
 #define SETTING_TASKBAR_CLOCK_12H "{time.12h.hour}:{time.24h.min} {time.ampm}" // and in 12
-#define SETTING_TASKBAR_TRAY_DATE_YMD "  {date.year}-{date.month}-{date.day}"
-#define SETTING_TASKBAR_TRAY_DATE_DMY "  {date.day}.{date.month}.{date.year}"
-#define SETTING_TASKBAR_TRAY_DATE_MDY "  {date.month}/{date.day}/{date.year}"
+#define SETTING_TASKBAR_DATE_YMD "{date.year}-{date.month}-{date.day}"
+#define SETTING_TASKBAR_DATE_DMY "{date.day}.{date.month}.{date.year}"
+#define SETTING_TASKBAR_DATE_MDY "{date.month}/{date.day}/{date.year}"
 #define SETTING_TRAY_MOST 96 // bytes of a format
 // The programs pinned to the taskbar (`taskbar pinned`): one line, which setting_pins_valid says what is in it.
 #define SETTING_TASKBAR_PINNED_PATH "/root/taskbar.pinned"
@@ -814,7 +809,15 @@ static const struct settings_row settings_rows[] = {
     SETTING_PLAIN_ROW(null, "Desktop jingles", SETTINGS_SWITCH, 0, ("canvas", "jingles"), "jingles ", null,
                       .live = SETTING_LIVE_NONE, .need = "", .path = SETTING_JINGLES_PATH, .standard = "on", .usage = "canvas jingles [on|off]",
                       .help = "short chimes for desktop startup, notices, popups and volume changes; off silences them [on]"),
-    SETTING_PLAIN_ROW("Taskbar", "Taskbar position", SETTINGS_CHOICE, 0, ("taskbar", "position"), "position ", "bottom top left right",
+    //  The panel's layout: a set of the values below, each the layout's while its row says auto and the person's own once it says
+    //  a value. band is a bar as long as the screen with the tasks and their titles after the launcher; centered the same bar with
+    //  the launcher and the tasks' icons in the middle of the screen; dock a bar as long as what it holds, floating in from the edge.
+    SETTING_PLAIN_ROW("Taskbar", "Taskbar layout", SETTINGS_CHOICE, 0, ("taskbar", "layout"), "layout ", "band centered dock",
+                      .path = SETTING_TASKBAR_LAYOUT_PATH, .standard = "band", .reset = "band",
+                      .refusal = "taskbar layout is band, centered or dock, not %s\n",
+                      .usage = "taskbar layout [band|centered|dock]",
+                      .help = "the taskbar as a bar along the screen with the tasks and their titles at its start, the same bar with the tasks' icons in the middle, or a dock as long as what it holds; every other taskbar value that is auto follows it [band]"),
+    SETTING_PLAIN_ROW(null, "Taskbar position", SETTINGS_CHOICE, 0, ("taskbar", "position"), "position ", "bottom top left right",
                       .path = SETTING_TASKBAR_POSITION_PATH, .standard = "bottom", .reset = "bottom",
                       .refusal = "taskbar position is bottom, top, left or right, not %s\n",
                       .usage = "taskbar position [bottom|top|left|right]", .help = "the edge of the screen the taskbar sits on [bottom]"),
@@ -835,7 +838,7 @@ static const struct settings_row settings_rows[] = {
                       .type = SETTING_NUMBER, .path = SETTING_TASKBAR_PADDING_PATH, .standard = "12",
                       .unit = "px", .low = 0, .high = 24,
                       .usage = "taskbar padding [PX|default]",
-                      .help = "the room inside each taskbar button before what it shows and after it (the icon and title of a task, the moon, a tray item), 0 to 24 pixels at the taskbar scale [12]"),
+                      .help = "the room inside each taskbar button before what it shows and after it (the icon and title of a task, a tray item, the clock), 0 to 24 pixels at the taskbar scale [12]"),
     //  On by default: the band has a tab with the launcher's mark at its leading end (the left of a bottom or top band, the top of a
     //  side one) that opens and closes the launcher beside it, and the logo key pressed and let go alone is a press on it. Off, the
     //  band has no such tab and the launcher opens from its chord alone, in the middle of the screen.
@@ -857,92 +860,72 @@ static const struct settings_row settings_rows[] = {
                       .refusal = "taskbar text is center or edge, not %s\n",
                       .usage = "taskbar text [center|edge]",
                       .help = "on a left or right taskbar, which way the tops of the letters face: the middle of its screen or its edge [center]"),
-    //  The arrangement (taskbar.c's taskbar_lay): where the moon and the tasks are along the band, the end the newest task is at, which
-    //  side of the tasks each tray item is on and the order of the pills that share a place; the moon's look, and the clock on the moon
-    //  or in the tray and how far its digits swell onto the sphere. The band's edit mode writes the same files when Done is pressed.
-    SETTING_PLAIN_ROW(null, "Taskbar moon place", SETTINGS_CHOICE, 0, ("taskbar", "moon"), "moon ", "start center end",
-                      .path = SETTING_TASKBAR_MOON_PATH, .standard = "center",
-                      .usage = "taskbar moon [start|center|end]",
-                      .help = "where the moon is along the taskbar while the tasks are not split about it: its start, its center or its end [center]"),
-    SETTING_PLAIN_ROW(null, "Taskbar moon look", SETTINGS_CHOICE, 0, ("taskbar", "moon", "look"), "look ", "realistic ink",
-                      .path = SETTING_TASKBAR_MOON_LOOK_PATH, .standard = "realistic",
-                      .usage = "taskbar moon look [realistic|ink]",
-                      .help = "the moon on the taskbar as it is, lit and turning, or drawn in ink as the wallpaper can be [realistic]"),
-    //  The moon's turn: once in this many seconds, five small steps a second, each the moon's square drawn again and nothing else; none
-    //  with reduced motion, with off, or two minutes after the last thing a hand did.
-    //  The switch keeps the file the turn was kept in (a turn of off kept before is still off; a number kept there is none of the
-    //  switch's words, which is its standard, on), and the time of a turn is its own row.
-    SETTING_PLAIN_ROW(null, "Taskbar moon spin", SETTINGS_SWITCH, 0, ("taskbar", "moon", "spin"), "spin ", null,
-                      .path = SETTING_TASKBAR_MOON_SPIN_PATH, .standard = "on",
-                      .usage = "taskbar moon spin [on|off]",
-                      .help = "the moon on the taskbar turns, once in taskbar moon spin seconds; it rests with reduced motion and two minutes after the last key or move [on]"),
-    SETTING_PLAIN_ROW(null, "Taskbar moon turn time (seconds a turn, or default)", SETTINGS_SLIDER, 0, ("taskbar", "moon", "spin", "seconds"), "seconds ", null,
-                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_MOON_SECONDS_PATH, .standard = "60", .unit = "seconds", .low = 10, .high = 3600,
-                      .usage = "taskbar moon spin seconds [SECONDS|default]",
-                      .help = "how long the moon on the taskbar takes to turn once, 10 to 3600 seconds [60]"),
-    SETTING_PLAIN_ROW(null, "Taskbar tasks place", SETTINGS_CHOICE, 0, ("taskbar", "tasks"), "tasks ", "split start center end",
-                      .path = SETTING_TASKBAR_TASKS_PATH, .standard = "split",
-                      .usage = "taskbar tasks [split|start|center|end]",
-                      .help = "where the tasks are: split either side of the moon by turns, or together at the start, the center or the end of the taskbar [split]"),
-    SETTING_PLAIN_ROW(null, "Taskbar tasks", SETTINGS_CHOICE, 0, ("taskbar", "tasks", "grouped"), "grouped ", "grouped separate",
-                      .path = SETTING_TASKBAR_GROUPED_PATH, .standard = "grouped",
-                      .usage = "taskbar tasks grouped [grouped|separate]",
-                      .help = "the tasks of a side in one glass pill, or each in a pill of its own with the gap between them; the tray stays one pill [grouped]"),
-    //  How far the pills float from the screen's edge: in by a number above 0, out past it below 0, so less of the screen is the bar's.
-    //  Out, the compositor keeps 60 percent of a pill's thickness on the screen whatever the number, so the clock and the controls stay
-    //  usable; the room the windows fill follows what is on the screen.
+    //  The layout's values (taskbar.c's taskbar_layouts, ui.c's TASKBAR_SPEC_*), in that order: each auto, the layout's, or the
+    //  person's own. A number is in logical pixels at the taskbar scale; a choice's first word is auto and its others the values.
+    SETTING_PLAIN_ROW(null, "Taskbar size (pixels)", SETTINGS_SLIDER, 0, ("taskbar", "size"), "size ", null,
+                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_SIZE_PATH, .standard = "48", .reset = "auto", .unit = "px", .low = 24, .high = 128,
+                      .usage = "taskbar size [PX|auto]",
+                      .help = "how thick the taskbar is, 24 to 128 pixels at the taskbar scale; auto is the layout's [auto]"),
+    SETTING_PLAIN_ROW(null, "Taskbar inset (pixels)", SETTINGS_SLIDER, 0, ("taskbar", "inset"), "inset ", null,
+                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_INSET_PATH, .standard = "4", .reset = "auto", .unit = "px", .low = 0, .high = 24,
+                      .usage = "taskbar inset [PX|auto]",
+                      .help = "the room between the taskbar's long edges and its buttons, 0 to 24 pixels at the taskbar scale; auto is the layout's [auto]"),
+    SETTING_PLAIN_ROW(null, "Taskbar icon size (pixels)", SETTINGS_SLIDER, 0, ("taskbar", "icon"), "icon ", null,
+                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_ICON_PATH, .standard = "20", .reset = "auto", .unit = "px", .low = 12, .high = 64,
+                      .usage = "taskbar icon [PX|auto]",
+                      .help = "how large a task's icon is, 12 to 64 pixels at the taskbar scale; auto is the layout's [auto]"),
+    SETTING_PLAIN_ROW(null, "Taskbar icon button length (pixels)", SETTINGS_SLIDER, 0, ("taskbar", "tile"), "tile ", null,
+                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_TILE_PATH, .standard = "44", .reset = "auto", .unit = "px", .low = 16, .high = 128,
+                      .usage = "taskbar tile [PX|auto]",
+                      .help = "how long a button that shows its icon alone is, 16 to 128 pixels at the taskbar scale; auto is the layout's [auto]"),
+    SETTING_PLAIN_ROW(null, "Taskbar text size (pixels)", SETTINGS_SLIDER, 0, ("taskbar", "font"), "font ", null,
+                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_FONT_PATH, .standard = "13", .reset = "auto", .unit = "px", .low = 8, .high = 32,
+                      .usage = "taskbar font [PX|auto]",
+                      .help = "how large the letters of the tasks' titles and the clock are, 8 to 32 pixels at the taskbar scale; auto is the layout's [auto]"),
+    SETTING_PLAIN_ROW(null, "Taskbar task titles", SETTINGS_CHOICE, 0, ("taskbar", "titles"), "titles ", "auto off on",
+                      .path = SETTING_TASKBAR_TITLES_PATH, .standard = "auto", .reset = "auto",
+                      .usage = "taskbar titles [auto|off|on]",
+                      .help = "a task that runs shows its title after its icon; off shows the icons alone; auto is the layout's [auto]"),
+    SETTING_PLAIN_ROW(null, "Taskbar title length (pixels)", SETTINGS_SLIDER, 0, ("taskbar", "title", "width"), "width ", null,
+                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_TITLE_WIDTH_PATH, .standard = "200", .reset = "auto", .unit = "px", .low = 48, .high = 480,
+                      .usage = "taskbar title width [PX|auto]",
+                      .help = "the longest a task with its title is, 48 to 480 pixels at the taskbar scale; auto is the layout's [auto]"),
+    SETTING_PLAIN_ROW(null, "Taskbar gap (pixels)", SETTINGS_SLIDER, 0, ("taskbar", "gap"), "gap ", null,
+                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_GAP_PATH, .standard = "4", .reset = "auto", .unit = "px", .low = 0, .high = 32,
+                      .usage = "taskbar gap [PX|auto]",
+                      .help = "the room between two tasks and at the taskbar's ends, 0 to 32 pixels at the taskbar scale; auto is the layout's [auto]"),
+    SETTING_PLAIN_ROW(null, "Taskbar button corners (pixels)", SETTINGS_SLIDER, 0, ("taskbar", "radius"), "radius ", null,
+                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_RADIUS_PATH, .standard = "6", .reset = "auto", .unit = "px", .low = 0, .high = 32,
+                      .usage = "taskbar radius [PX|auto]",
+                      .help = "how round the corners of the taskbar's buttons are, 0 to 32 pixels at the taskbar scale; auto is the layout's [auto]"),
+    SETTING_PLAIN_ROW(null, "Taskbar corners (pixels)", SETTINGS_SLIDER, 0, ("taskbar", "corners"), "corners ", null,
+                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_CORNERS_PATH, .standard = "0", .reset = "auto", .unit = "px", .low = 0, .high = 48,
+                      .usage = "taskbar corners [PX|auto]",
+                      .help = "how round the taskbar's own corners are, 0 to 48 pixels at the taskbar scale; auto is the layout's [auto]"),
+    SETTING_PLAIN_ROW(null, "Taskbar tasks place", SETTINGS_CHOICE, 0, ("taskbar", "tasks"), "tasks ", "auto start center",
+                      .path = SETTING_TASKBAR_TASKS_PATH, .standard = "auto", .reset = "auto",
+                      .usage = "taskbar tasks [auto|start|center]",
+                      .help = "the launcher and the tasks at the start of the taskbar, or in the middle of the screen; auto is the layout's [auto]"),
+    SETTING_PLAIN_ROW(null, "Taskbar fills the screen", SETTINGS_CHOICE, 0, ("taskbar", "fill"), "fill ", "auto off on",
+                      .path = SETTING_TASKBAR_FILL_PATH, .standard = "auto", .reset = "auto",
+                      .usage = "taskbar fill [auto|off|on]",
+                      .help = "the taskbar as long as the screen; off, as long as what it holds, in the middle; auto is the layout's [auto]"),
     SETTING_PLAIN_ROW(null, "Taskbar distance from the edge (pixels)", SETTINGS_SLIDER, 0, ("taskbar", "edge"), "edge ", null,
-                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_EDGE_PATH, .standard = "0", .unit = "px", .low = -16, .high = 32,
-                      .usage = "taskbar edge [PX|default]",
-                      .help = "how far the pills float in from the edge of the screen, -16 to 32 pixels at the taskbar scale; below 0 they reach past it, held to show 60 percent of their thickness [0]"),
-    SETTING_PLAIN_ROW(null, "Taskbar newest task side", SETTINGS_CHOICE, 0, ("taskbar", "newest"), "newest ", "left right",
-                      .path = SETTING_TASKBAR_NEWEST_PATH, .standard = "left",
-                      .usage = "taskbar newest [left|right]",
-                      .help = "the end of the tasks the newest one is at, left or right [left]"),
-    SETTING_PLAIN_ROW(null, "Taskbar notices place", SETTINGS_CHOICE, 0, ("taskbar", "item", "notices"), "notices ", "before after",
-                      .path = SETTING_TASKBAR_ITEM_NOTICES_PATH, .standard = "after",
-                      .usage = "taskbar item notices [before|after]",
-                      .help = "which side of the tasks the dot of notices and issues is on: in the pill before them or in the one after them [after]"),
-    SETTING_PLAIN_ROW(null, "Taskbar microphone place", SETTINGS_CHOICE, 0, ("taskbar", "item", "mic"), "mic ", "before after",
-                      .path = SETTING_TASKBAR_ITEM_MIC_PATH, .standard = "before",
-                      .usage = "taskbar item mic [before|after]",
-                      .help = "which side of the tasks the microphone is on: in the pill before them or in the one after them [before]"),
-    SETTING_PLAIN_ROW(null, "Taskbar sound place", SETTINGS_CHOICE, 0, ("taskbar", "item", "sound"), "sound ", "before after",
-                      .path = SETTING_TASKBAR_ITEM_SOUND_PATH, .standard = "before",
-                      .usage = "taskbar item sound [before|after]",
-                      .help = "which side of the tasks the volume is on: in the pill before them or in the one after them [before]"),
-    SETTING_PLAIN_ROW(null, "Taskbar battery place", SETTINGS_CHOICE, 0, ("taskbar", "item", "battery"), "battery ", "before after",
-                      .path = SETTING_TASKBAR_ITEM_BATTERY_PATH, .standard = "after",
-                      .usage = "taskbar item battery [before|after]",
-                      .help = "which side of the tasks the battery is on: in the pill before them or in the one after them [after]"),
-    SETTING_PLAIN_ROW(null, "Taskbar tray text place", SETTINGS_CHOICE, 0, ("taskbar", "item", "text"), "text ", "before after",
-                      .path = SETTING_TASKBAR_ITEM_TEXT_PATH, .standard = "after",
-                      .usage = "taskbar item text [before|after]",
-                      .help = "which side of the tasks the tray text of a format of your own is on: in the pill before them or in the one after them [after]"),
-    SETTING_PLAIN_ROW(null, "Taskbar tray clock place", SETTINGS_CHOICE, 0, ("taskbar", "item", "clock"), "clock ", "before after",
-                      .path = SETTING_TASKBAR_ITEM_CLOCK_PATH, .standard = "after",
-                      .usage = "taskbar item clock [before|after]",
-                      .help = "which side of the tasks the clock while it is in the tray is on: in the pill before them or in the one after them [after]"),
-    SETTING_PLAIN_ROW(null, "Taskbar order", SETTINGS_CHOICE, 0, ("taskbar", "order"), "order ",
-                      "moon-tasks-tray moon-tray-tasks tasks-moon-tray tasks-tray-moon tray-moon-tasks tray-tasks-moon",
-                      .path = SETTING_TASKBAR_ORDER_PATH, .standard = "moon-tasks-tray",
-                      .usage = "taskbar order [moon-tasks-tray|...]",
-                      .help = "the order of the moon, the tasks and the tray where they share a place on the taskbar, any of the six [moon-tasks-tray]"),
-    SETTING_PLAIN_ROW(null, "Taskbar clock place", SETTINGS_CHOICE, 0, ("taskbar", "clock"), "clock ", "moon none tray tab",
-                      .path = SETTING_TASKBAR_CLOCK_PATH, .standard = "moon",
-                      .usage = "taskbar clock [moon|none|tray|tab]",
-                      .help = "where the clock is: in the moon, hours over minutes; none, the moon alone; in the tray as text in the time format with the date; or a pill of its own after the tray [moon]"),
-    SETTING_PLAIN_ROW(null, "Taskbar clock bulge (percent)", SETTINGS_SLIDER, 0, ("taskbar", "clock", "bulge"), "bulge ", null,
-                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_CLOCK_BULGE_PATH, .standard = "60",
-                      .unit = "percent", .low = 0, .high = 100,
-                      .usage = "taskbar clock bulge [PERCENT|default]",
-                      .help = "how far the digits of the clock in the moon swell onto its sphere, 0 flat to 100 percent [60]"),
-    //  A special row (host.c locale_taskbar_tray) whose file the compositor watches: the whole line is the format.
-    {null, "Taskbar tray (text with {names}: {battery} {time.24h.hour}:{time.24h.min} {date.day} {cpu.load} ...)", SETTINGS_FIELD, 0,
-     SETTINGS_LINE, {"taskbar", "tray"}, "tray ", null, {"taskbar", "tray"}, null, 0,
-     .usage = "taskbar tray [FORMAT|default]",
-     .help = "what the tray shows: text with {battery} {battery.percent} {battery.state} {time.24h.hour} {time.24h.min} {time.12h.hour} {time.ampm} {date.year} {date.month} {date.day} {date.weekday} {date.monthname} {cpu.load} {mem.used} {temp} {host} in it; {{ and }} are the braces [the battery, then the clock]",
-     .path = SETTING_TASKBAR_TRAY_PATH},
+                      .type = SETTING_NUMBER, .path = SETTING_TASKBAR_EDGE_PATH, .standard = "0", .reset = "auto", .unit = "px", .low = 0, .high = 48,
+                      .usage = "taskbar edge [PX|auto]",
+                      .help = "how far the taskbar floats in from the edge of the screen, 0 to 48 pixels at the taskbar scale; auto is the layout's [auto]"),
+    SETTING_PLAIN_ROW(null, "Taskbar running mark", SETTINGS_CHOICE, 0, ("taskbar", "mark"), "mark ", "auto line dot none",
+                      .path = SETTING_TASKBAR_MARK_PATH, .standard = "auto", .reset = "auto",
+                      .usage = "taskbar mark [auto|line|dot|none]",
+                      .help = "what shows a task runs: a line along its button, a dot past it, or nothing; auto is the layout's [auto]"),
+    SETTING_PLAIN_ROW(null, "Taskbar date", SETTINGS_CHOICE, 0, ("taskbar", "date"), "date ", "auto off on",
+                      .path = SETTING_TASKBAR_DATE_PATH, .standard = "auto", .reset = "auto",
+                      .usage = "taskbar date [auto|off|on]",
+                      .help = "the date under the time of the taskbar's clock, in the order of time date; auto is the layout's [auto]"),
+    SETTING_PLAIN_ROW(null, "Taskbar show desktop strip", SETTINGS_CHOICE, 0, ("taskbar", "desktop"), "desktop ", "auto off on",
+                      .path = SETTING_TASKBAR_DESKTOP_PATH, .standard = "auto", .reset = "auto",
+                      .usage = "taskbar desktop [auto|off|on]",
+                      .help = "a strip at the end of the taskbar that puts every window away, and a press again brings them back; auto is the layout's [auto]"),
     //  A special row (host.c locale_taskbar_pinned) whose file the compositor watches: the whole line is the programs pinned.
     {null, "Taskbar pinned programs (or none)", SETTINGS_FIELD, 0, SETTINGS_LINE, {"taskbar", "pinned"}, "pinned ", null, {"taskbar", "pinned"}, null, 0,
      .usage = "taskbar pinned [LINE|none]",
@@ -957,13 +940,13 @@ static const struct settings_row settings_rows[] = {
     SETTING_PLAIN_ROW(null, "Clock format", SETTINGS_CHOICE, 0, ("time", "format"), "format ", "24h 12h",
                       .path = SETTING_CLOCK_FORMAT_PATH, .standard = "24h",
                       .refusal = "clock format is 24h or 12h, not %s\n", .usage = "time format [24h|12h]",
-                      .help = "the hours the clock is read in, on the tray and in GNOME programs [24h]"),
+                      .help = "the hours the clock is read in, on the taskbar and in GNOME programs [24h]"),
     //  The date the standard tray says beside the clock, in the order a person reads it: year first (2026-11-04), day first
     //  (04.11.2026) or month first (11/04/2026). A tray format of the person's own says its date itself with {date.*}.
     SETTING_PLAIN_ROW(null, "Date format", SETTINGS_CHOICE, 0, ("time", "date"), "date ", "off ymd dmy mdy",
                       .path = SETTING_DATE_FORMAT_PATH, .standard = "off",
                       .refusal = "date format is off, ymd, dmy or mdy, not %s\n", .usage = "time date [off|ymd|dmy|mdy]",
-                      .help = "the date beside the clock on the tray, year first, day first or month first, and in GNOME programs [off]"),
+                      .help = "the order of the date under the taskbar's clock, year first, day first or month first, and the date in GNOME programs, which off leaves out [off]"),
     {null, "Clock", SETTINGS_ACTION, 0, SETTINGS_LINE | SETTINGS_TICK, {"time"}, "local ", null, {"time", "sync"}, null, 0,
      .usage = "time [sync]", .help = "the clock; sync sets it and the zone now"},
     {null, "Time server (auto for the pool)", SETTINGS_FIELD, 0, 0, {"ntp", "server"}, "ntp server ", null, {"ntp", "server"}, null, 0,
@@ -1525,6 +1508,9 @@ static string_address setting_shown(const struct settings_row address_to row, st
 
         if (setting_cursor_size_was(row, word, &value))
                 positive_into_string(into, (positive)value);
+        // A number row put back to a word (auto, the taskbar's layout's own value) is that word while nothing is kept.
+        else if (!word[0] && row->type == SETTING_NUMBER && row->reset && !byte_is_digit((p8)row->reset[0]))
+                string_copy_bounded(into, (string_address)row->reset, room);
         else if (!word[0] || string_equals(word, (string_address) "default") || !setting_parse(row, word, kept, sizeof(kept), &value))
                 string_copy_bounded(into, (string_address)row->standard, room);
         else
@@ -1540,10 +1526,8 @@ static string_address setting_shown(const struct settings_row address_to row, st
 
 
 /*
-        The tray's format: what it may say. A name between braces is one of these (the tray fills it in each minute),
-        {{ and }} are the braces themselves, and everything else is shown as it is. A format is text of printable
-        characters, whole UTF-8 sequences, at most SETTING_TRAY_MOST bytes; one that is none of that, or names what is
-        not here, is refused where it is set.
+        The names the taskbar's clock is made of (SETTING_TASKBAR_CLOCK_* and SETTING_TASKBAR_DATE_*): a name between braces is one
+        of these, filled in each minute, {{ and }} are the braces themselves, and everything else is shown as it is.
 */
 static const char *const setting_tray_names[] = {
     "battery", "battery.percent", "battery.state", "time.24h.hour", "time.24h.min", "time.12h.hour", "time.ampm",
@@ -1559,72 +1543,6 @@ static int setting_tray_name(const char *name, positive length)
                         return at;
         }
         return -1;
-}
-
-// Whether text is a format the tray takes. When it is not and bad is given, bad is where the fault starts.
-static bool setting_tray_valid(const char *text, positive *bad)
-{
-        positive at = 0, length = string_length((string_address)text);
-
-        if (bad)
-                *bad = 0;
-        if (length > SETTING_TRAY_MOST)
-                return bad ? (*bad = SETTING_TRAY_MOST, false) : false;
-        while (text[at])
-        {
-                unsigned char byte = (unsigned char)text[at];
-                positive follow = 0;
-
-                if (byte < 0x20 || byte == 0x7f)
-                        goto wrong;
-                if (byte >= 0xc2 && byte < 0xe0)
-                        follow = 1;
-                else if (byte >= 0xe0 && byte < 0xf0)
-                        follow = 2;
-                else if (byte >= 0xf0 && byte < 0xf5)
-                        follow = 3;
-                else if (byte >= 0x80)
-                        goto wrong;
-                if (follow)
-                {
-                        /*
-                                The whole sequence, judged as memory_utf8_span
-                                judges it: an overlong form (E0 needs A0 or more
-                                after it, F0 needs 90), a surrogate (ED needs 9F or
-                                less) and anything past U+10FFFF (F4 needs 8F or
-                                less) are not sequences, however well the bytes
-                                after the lead continue. A sequence the end of the
-                                text cuts off is not one either.
-                        */
-                        if (at + follow >= length ||
-                            memory_utf8_valid_span((address_any)(text + at), follow + 1).x != follow + 1)
-                                goto wrong;
-                        at += follow + 1;
-                        continue;
-                }
-                if (byte == '{' && text[at + 1] == '{')
-                        at += 2;
-                else if (byte == '}' && text[at + 1] == '}')
-                        at += 2;
-                else if (byte == '{')
-                {
-                        string_address end_brace = string_first_of_or_end((string_address)(text + at + 1), '}');
-                        positive close = (positive)(end_brace - (string_address)text);
-
-                        if (!text[close] || setting_tray_name(text + at + 1, close - at - 1) < 0)
-                                goto wrong;
-                        at = close + 1;
-                }
-                else if (byte == '}')
-                        goto wrong;
-                else
-                        at++;
-        }
-        return true;
-wrong:
-        if (bad)
-                *bad = at;
-        return false;
 }
 
 /*

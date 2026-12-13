@@ -6253,7 +6253,6 @@ static fn taskbar_words_check(void)
         compositor.table = table_at;
         table_at->language = 0;
         memory_zero(&broken, sizeof(broken));
-        taskbar.tray_custom = 1;
         taskbar.battery_item = 1;
         for (int day = 0; day < 7; day++)
         {
@@ -6292,14 +6291,13 @@ static fn taskbar_words_check(void)
         taskbar_tray_one(word, &at, sizeof(word), 2, &broken);
         wrong += !!string_compare_max((string_address)word, (string_address) "l\xc3\xa4" "dt", 8);
         check("taskbar words: in German the same tokens say the German weekday, month and state", !wrong);
-        // A tray rendered takes the language the table says, as the compositor publishes it.
-        taskbar.tray_custom = 1;
-        string_copy_bounded((string_address)taskbar.tray_format, (string_address) "{date.weekday} {date.monthname}", sizeof(taskbar.tray_format));
+        // A clock rendered takes the language the table says, as the compositor publishes it.
+        string_copy_bounded((string_address)taskbar.date_format, (string_address) "{date.weekday} {date.monthname}", sizeof(taskbar.date_format));
         table_at->language = 'f' | 'r' << 8;
-        taskbar_tray_render();
-        check("taskbar words: a tray drawn takes the language of the table, not the one it drew in before", language.code == ('f' | 'r' << 8) && taskbar.tray_chars > 0);
+        taskbar_clock_render();
+        check("taskbar words: a clock drawn takes the language of the table, not the one it drew in before", language.code == ('f' | 'r' << 8) && taskbar.date_chars > 0);
         table_at->language = 0;
-        taskbar_tray_render();
+        taskbar_clock_render();
         check("taskbar words: and English again when the table says none", !language.code);
         // The tray is drawn at once when the language changes, and not for a tick that changes neither the minute nor the language.
         taskbar.minute = taskbar_minute_now();
@@ -6309,8 +6307,8 @@ static fn taskbar_words_check(void)
         check("taskbar words: a language taken is drawn at that tick, and not at the minute's end", taskbar_tick() == 1 && language.code == ('d' | 'e' << 8));
         table_at->language = 0;
         taskbar_tick();
-        taskbar.tray_custom = 0, taskbar.battery_item = 0, taskbar.battery_charging = 0;
-        taskbar.tray_format[0] = 0;
+        taskbar.battery_item = 0, taskbar.battery_charging = 0;
+        string_copy_bounded((string_address)taskbar.date_format, (string_address)SETTING_TASKBAR_DATE_YMD, sizeof(taskbar.date_format));
         compositor.table = saved;
 }
 #endif
@@ -7662,7 +7660,12 @@ static fn check_taskbar_glass_offset(void)
         compositor.width = BAND_W, compositor.height = BAND_H, compositor.scale = 100;
         taskbar_settings_set("bottom", "primary", "battery none\n");
         taskbar_scale_set(100);
-        taskbar.edge_in = 10; /* shifts bottom bar up: taskbar_off(view, 0) == -10 < 0 */
+        {
+                int own[TASKBAR_SPECS] = {0};
+
+                own[TASKBAR_SPEC_EDGE] = 10; /* the plate floats 10 in from the bottom: the band is thicker and its glass rect with it */
+                taskbar_layout_set(TASKBAR_LAYOUT_BAND, 1u << TASKBAR_SPEC_EDGE, own);
+        }
 
         memory_zero(&view, sizeof(view));
         view.width = BAND_W, view.height = BAND_H, view.scale = 100, view.position = TASKBAR_BOTTOM;
@@ -7672,10 +7675,10 @@ static fn check_taskbar_glass_offset(void)
         taskbar_band(&view, &bx, &by, &bw, &bh);
 
         int drew = taskbar_draw(&view, ~0ul, tf_tb_glass_cb, got, rect);
-        check("TASKBAR-001: taskbar_draw with negative offset (edge_in=10) succeeds without OOB read", drew == 1);
+        check("TASKBAR-001: taskbar_draw with the plate 10 in from the edge succeeds without OOB read", drew == 1);
         check("TASKBAR-001: glass rect matches shifted band y", got[1] == by && rect[1] == by);
 
-        taskbar.edge_in = 0;
+        taskbar_layout_set(TASKBAR_LAYOUT_BAND, 0, (const int[TASKBAR_SPECS]){0});
         system_call_2(syscall(munmap), (positive)guard_map, (glass_pages + 2) * pagesz);
 }
 
@@ -11927,7 +11930,6 @@ b32 main()
         GROUP("check_compositor_popup_grip", check_compositor_popup_grip(1));
         GROUP("check_compositor_popup_holds", check_compositor_popup_holds());
         GROUP("check_compositor_glass_popup", check_compositor_glass_popup());
-        GROUP("check_compositor_tray", check_compositor_tray());
         GROUP("check_compositor_tab_reach", check_compositor_tab_reach());
         GROUP("check_compositor_launcher", check_compositor_launcher());
         GROUP("check_compositor_place", check_compositor_place());
@@ -12050,7 +12052,6 @@ b32 main()
 #if 1 // the taskbar is always built
         GROUP("check_taskbar_text", check_taskbar_text(program_argument_count() > 3 ? program_argument(3) : null));
         GROUP("check_moon_bench", check_moon_bench());
-        GROUP("check_taskbar_edit", check_taskbar_edit());
         GROUP("check_taskbar_tab_menu", check_taskbar_tab_menu());
         GROUP("check_desk_menu", check_desk_menu());
         GROUP("check_desktop_icons", check_desktop_icons()); // not run here: the box is down (written 2026-12-01)

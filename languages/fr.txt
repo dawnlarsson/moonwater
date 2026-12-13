@@ -53,6 +53,7 @@
 # machine-made 2026-12-01 (desktop shortcuts: the desktop menu's New shortcut, Files' Make a desktop shortcut and its shortcut picker), not yet read by a person: files_pick_shortcut files_pick_shortcut_title icons_new_shortcut menu_desktop_shortcut shortcut_again shortcut_failed shortcut_gone shortcut_made shortcut_taken
 # machine-made 2026-12-01 (the titles of Waterlink's three cast grants as columns), not yet read by a person: settings_column_mic settings_column_screen settings_column_speakers
 # machine-made 2026-12-13 (the calendar the clock opens), not yet read by a person: calendar_clear calendar_date_apr calendar_date_aug calendar_date_dec calendar_date_feb calendar_date_jan calendar_date_jul calendar_date_jun calendar_date_mar calendar_date_may calendar_date_nov calendar_date_oct calendar_date_sep calendar_day_fri calendar_day_mon calendar_day_sat calendar_day_sun calendar_day_thu calendar_day_tue calendar_day_wed calendar_empty calendar_hours calendar_initial_fri calendar_initial_mon calendar_initial_sat calendar_initial_sun calendar_initial_thu calendar_initial_tue calendar_initial_wed calendar_minutes calendar_month_apr calendar_month_aug calendar_month_dec calendar_month_feb calendar_month_jan calendar_month_jul calendar_month_jun calendar_month_mar calendar_month_may calendar_month_nov calendar_month_oct calendar_month_sep calendar_month_year calendar_notifications calendar_now
+# machine-made 2026-12-13 (the panel's values), not yet read by a person: =Taskbar layout =Taskbar size (pixels) =Taskbar inset (pixels) =Taskbar icon size (pixels) =Taskbar icon button length (pixels) =Taskbar text size (pixels) =Taskbar task titles =Taskbar title length (pixels) =Taskbar gap (pixels) =Taskbar button corners (pixels) =Taskbar corners (pixels) =Taskbar fills the screen =Taskbar running mark =Taskbar date =Taskbar show desktop strip =band =centered =dock =line =dot
 @language fr
 @name Français
 @translated machine
@@ -727,8 +728,6 @@ tray_day_thu	308c	jeu
 tray_day_tue	f425	mar
 tray_day_wed	5757	mer
 tray_discharging	41a0	en décharge
-tray_done	1791	Terminé
-tray_edit	b953	Modifier la barre
 tray_month_apr	1df2	avr.
 tray_month_aug	8fd4	août
 tray_month_dec	7a73	déc.
@@ -958,31 +957,30 @@ wallpaper_unsynced	da83	Impossible de récupérer les fonds d'écran choisis
 =System	84bc	Système
 =System notices	fa89	Avis du système
 =Taskbar	d759	Barre des tâches
-=Taskbar battery place	3413	Place de la batterie dans la barre des tâches
-=Taskbar clock bulge (percent)	fa6c	Bombement de l'horloge dans la barre des tâches (pourcentage)
-=Taskbar clock place	c144	Place de l'horloge dans la barre des tâches
+=Taskbar button corners (pixels)	82c7	Coins des boutons de la barre des tâches (pixels)
+=Taskbar corners (pixels)	0f15	Coins de la barre des tâches (pixels)
+=Taskbar date	f82f	Date dans la barre des tâches
 =Taskbar display	042b	Écran de la barre des tâches
 =Taskbar distance from the edge (pixels)	845c	Distance de la barre des tâches au bord (pixels)
+=Taskbar fills the screen	0434	La barre des tâches occupe tout l'écran
+=Taskbar gap (pixels)	20d7	Écart dans la barre des tâches (pixels)
 =Taskbar hides for fullscreen	f2f8	La barre des tâches se cache en plein écran
+=Taskbar icon button length (pixels)	64be	Longueur des boutons à icône de la barre des tâches (pixels)
+=Taskbar icon size (pixels)	4871	Taille des icônes de la barre des tâches (pixels)
+=Taskbar inset (pixels)	d368	Retrait de la barre des tâches (pixels)
 =Taskbar launcher button	dd4d	Bouton du lanceur dans la barre des tâches
-=Taskbar microphone place	76d8	Place du micro dans la barre des tâches
-=Taskbar moon look	a24d	Aspect de la lune dans la barre des tâches
-=Taskbar moon place	6f19	Place de la lune dans la barre des tâches
-=Taskbar moon spin	d616	Rotation de la lune dans la barre des tâches
-=Taskbar moon turn time (seconds a turn, or default)	373e	Durée d'un tour de la lune dans la barre des tâches (secondes par tour ou par défaut)
-=Taskbar newest task side	b5a9	Côté de la tâche la plus récente dans la barre des tâches
-=Taskbar notices place	a793	Place des notifications dans la barre des tâches
-=Taskbar order	ccfd	Ordre de la barre des tâches
+=Taskbar layout	0891	Disposition de la barre des tâches
 =Taskbar padding (pixels)	a3a0	Espacement de la barre des tâches (pixels)
 =Taskbar pinned programs (or none)	3732	Programmes épinglés à la barre des tâches (ou aucun)
 =Taskbar position	81b8	Position de la barre des tâches
+=Taskbar running mark	c3ff	Marque des tâches en cours dans la barre des tâches
 =Taskbar scale (percent)	810b	Échelle de la barre des tâches (pourcentage)
-=Taskbar sound place	e2a1	Place du son dans la barre des tâches
-=Taskbar tasks	445b	Tâches dans la barre des tâches
+=Taskbar show desktop strip	0268	Bande pour afficher le bureau dans la barre des tâches
+=Taskbar size (pixels)	83f2	Taille de la barre des tâches (pixels)
+=Taskbar task titles	01f1	Titres des tâches dans la barre des tâches
 =Taskbar tasks place	bfd0	Place des tâches dans la barre des tâches
-=Taskbar tray (text with {names}: {battery} {time.24h.hour}:{time.24h.min} {date.day} {cpu.load} ...)	92d2	Zone d'état de la barre des tâches (texte avec {names} : {battery} {time.24h.hour}:{time.24h.min} {date.day} {cpu.load} ...)
-=Taskbar tray clock place	c2e6	Place de l'horloge de la zone système
-=Taskbar tray text place	c235	Place du texte de la zone système dans la barre des tâches
+=Taskbar text size (pixels)	57c7	Taille du texte de la barre des tâches (pixels)
+=Taskbar title length (pixels)	41fb	Longueur des titres dans la barre des tâches (pixels)
 =Tearing in fullscreen games	2c2c	Déchirement d'image dans les jeux en plein écran
 =Terminal	62d1	Terminal
 =Terminal lines per wheel notch	3800	Lignes du terminal par cran de molette
@@ -1032,11 +1030,13 @@ wallpaper_unsynced	da83	Impossible de récupérer les fonds d'écran choisis
 =any	f04d	toutes
 =auto	a396	automatique
 =balanced	b71d	équilibré
+=band	1d46	bande
 =before	ff3e	avant
 =black	4ba4	noir
 =blue	f5cd	bleu
 =bottom	6b2a	en bas
 =center	4484	centre
+=centered	b2f5	centrée
 =classic	6d53	classique
 =copies	3e10	copies
 =dark	6945	sombre
@@ -1045,6 +1045,8 @@ wallpaper_unsynced	da83	Impossible de récupérer les fonds d'écran choisis
 =deny	6367	refuser
 =desktop	87b3	bureau
 =dmy	2a79	dmy
+=dock	5a9a	dock
+=dot	9f20	point
 =dynamic	96ae	dynamique
 =edge	d83c	bord
 =end	75aa	fin
@@ -1065,6 +1067,7 @@ wallpaper_unsynced	da83	Impossible de récupérer les fonds d'écran choisis
 =left	ec70	à gauche
 =light	1e2f	clair
 =light-grey	ed41	gris clair
+=line	1627	ligne
 =lines	263c	lignes
 =lock	7842	verrouiller
 =low	6a81	faible

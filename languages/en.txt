@@ -672,8 +672,6 @@ tray_day_thu	308c	Thu
 tray_day_tue	f425	Tue
 tray_day_wed	5757	Wed
 tray_discharging	41a0	discharging
-tray_done	1791	Done
-tray_edit	b953	Edit taskbar
 tray_month_apr	1df2	Apr
 tray_month_aug	8fd4	Aug
 tray_month_dec	7a73	Dec
@@ -903,31 +901,30 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =System	84bc	System
 =System notices	fa89	System notices
 =Taskbar	d759	Taskbar
-=Taskbar battery place	3413	Taskbar battery place
-=Taskbar clock bulge (percent)	fa6c	Taskbar clock bulge (percent)
-=Taskbar clock place	c144	Taskbar clock place
+=Taskbar button corners (pixels)	82c7	Taskbar button corners (pixels)
+=Taskbar corners (pixels)	0f15	Taskbar corners (pixels)
+=Taskbar date	f82f	Taskbar date
 =Taskbar display	042b	Taskbar display
 =Taskbar distance from the edge (pixels)	845c	Taskbar distance from the edge (pixels)
+=Taskbar fills the screen	0434	Taskbar fills the screen
+=Taskbar gap (pixels)	20d7	Taskbar gap (pixels)
 =Taskbar hides for fullscreen	f2f8	Taskbar hides for fullscreen
+=Taskbar icon button length (pixels)	64be	Taskbar icon button length (pixels)
+=Taskbar icon size (pixels)	4871	Taskbar icon size (pixels)
+=Taskbar inset (pixels)	d368	Taskbar inset (pixels)
 =Taskbar launcher button	dd4d	Taskbar launcher button
-=Taskbar microphone place	76d8	Taskbar microphone place
-=Taskbar moon look	a24d	Taskbar moon look
-=Taskbar moon place	6f19	Taskbar moon place
-=Taskbar moon spin	d616	Taskbar moon spin
-=Taskbar moon turn time (seconds a turn, or default)	373e	Taskbar moon turn time (seconds a turn, or default)
-=Taskbar newest task side	b5a9	Taskbar newest task side
-=Taskbar notices place	a793	Taskbar notices place
-=Taskbar order	ccfd	Taskbar order
+=Taskbar layout	0891	Taskbar layout
 =Taskbar padding (pixels)	a3a0	Taskbar padding (pixels)
 =Taskbar pinned programs (or none)	3732	Taskbar pinned programs (or none)
 =Taskbar position	81b8	Taskbar position
+=Taskbar running mark	c3ff	Taskbar running mark
 =Taskbar scale (percent)	810b	Taskbar scale (percent)
-=Taskbar sound place	e2a1	Taskbar sound place
-=Taskbar tasks	445b	Taskbar tasks
+=Taskbar show desktop strip	0268	Taskbar show desktop strip
+=Taskbar size (pixels)	83f2	Taskbar size (pixels)
+=Taskbar task titles	01f1	Taskbar task titles
 =Taskbar tasks place	bfd0	Taskbar tasks place
-=Taskbar tray (text with {names}: {battery} {time.24h.hour}:{time.24h.min} {date.day} {cpu.load} ...)	92d2	Taskbar tray (text with {names}: {battery} {time.24h.hour}:{time.24h.min} {date.day} {cpu.load} ...)
-=Taskbar tray clock place	c2e6	Taskbar tray clock place
-=Taskbar tray text place	c235	Taskbar tray text place
+=Taskbar text size (pixels)	57c7	Taskbar text size (pixels)
+=Taskbar title length (pixels)	41fb	Taskbar title length (pixels)
 =Tearing in fullscreen games	2c2c	Tearing in fullscreen games
 =Terminal	62d1	Terminal
 =Terminal lines per wheel notch	3800	Terminal lines per wheel notch
@@ -977,11 +974,13 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =any	f04d	any
 =auto	a396	auto
 =balanced	b71d	balanced
+=band	1d46	band
 =before	ff3e	before
 =black	4ba4	black
 =blue	f5cd	blue
 =bottom	6b2a	bottom
 =center	4484	center
+=centered	b2f5	centered
 =classic	6d53	classic
 =copies	3e10	copies
 =dark	6945	dark
@@ -990,6 +989,8 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =deny	6367	deny
 =desktop	87b3	desktop
 =dmy	2a79	dmy
+=dock	5a9a	dock
+=dot	9f20	dot
 =dynamic	96ae	dynamic
 =edge	d83c	edge
 =end	75aa	end
@@ -1010,6 +1011,7 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =left	ec70	left
 =light	1e2f	light
 =light-grey	ed41	light-grey
+=line	1627	line
 =lines	263c	lines
 =lock	7842	lock
 =low	6a81	low

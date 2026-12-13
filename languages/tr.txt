@@ -53,6 +53,7 @@
 # machine-made 2026-12-01 (desktop shortcuts: the desktop menu's New shortcut, Files' Make a desktop shortcut and its shortcut picker), not yet read by a person: files_pick_shortcut files_pick_shortcut_title icons_new_shortcut menu_desktop_shortcut shortcut_again shortcut_failed shortcut_gone shortcut_made shortcut_taken
 # machine-made 2026-12-01 (the titles of Waterlink's three cast grants as columns), not yet read by a person: settings_column_mic settings_column_screen settings_column_speakers
 # machine-made 2026-12-13 (the calendar the clock opens), not yet read by a person: calendar_clear calendar_date_apr calendar_date_aug calendar_date_dec calendar_date_feb calendar_date_jan calendar_date_jul calendar_date_jun calendar_date_mar calendar_date_may calendar_date_nov calendar_date_oct calendar_date_sep calendar_day_fri calendar_day_mon calendar_day_sat calendar_day_sun calendar_day_thu calendar_day_tue calendar_day_wed calendar_empty calendar_hours calendar_initial_fri calendar_initial_mon calendar_initial_sat calendar_initial_sun calendar_initial_thu calendar_initial_tue calendar_initial_wed calendar_minutes calendar_month_apr calendar_month_aug calendar_month_dec calendar_month_feb calendar_month_jan calendar_month_jul calendar_month_jun calendar_month_mar calendar_month_may calendar_month_nov calendar_month_oct calendar_month_sep calendar_month_year calendar_notifications calendar_now
+# machine-made 2026-12-13 (the panel's values), not yet read by a person: =Taskbar layout =Taskbar size (pixels) =Taskbar inset (pixels) =Taskbar icon size (pixels) =Taskbar icon button length (pixels) =Taskbar text size (pixels) =Taskbar task titles =Taskbar title length (pixels) =Taskbar gap (pixels) =Taskbar button corners (pixels) =Taskbar corners (pixels) =Taskbar fills the screen =Taskbar running mark =Taskbar date =Taskbar show desktop strip =band =centered =dock =line =dot
 @language tr
 @name Türkçe
 @translated machine
@@ -727,8 +728,6 @@ tray_day_thu	308c	Per
 tray_day_tue	f425	Sal
 tray_day_wed	5757	Çar
 tray_discharging	41a0	boşalıyor
-tray_done	1791	Bitti
-tray_edit	b953	Görev çubuğunu düzenle
 tray_month_apr	1df2	Nis
 tray_month_aug	8fd4	Ağu
 tray_month_dec	7a73	Ara
@@ -958,31 +957,30 @@ wallpaper_unsynced	da83	Seçilmiş duvar kağıtları indirilemedi
 =System	84bc	Sistem
 =System notices	fa89	Sistem bildirimleri
 =Taskbar	d759	Görev çubuğu
-=Taskbar battery place	3413	Görev çubuğunda pilin yeri
-=Taskbar clock bulge (percent)	fa6c	Görev çubuğunda saatin şişkinliği (yüzde)
-=Taskbar clock place	c144	Görev çubuğunda saatin yeri
+=Taskbar button corners (pixels)	82c7	Görev çubuğu düğme köşeleri (piksel)
+=Taskbar corners (pixels)	0f15	Görev çubuğu köşeleri (piksel)
+=Taskbar date	f82f	Görev çubuğunda tarih
 =Taskbar display	042b	Görev çubuğu ekranı
 =Taskbar distance from the edge (pixels)	845c	Görev çubuğunun kenara uzaklığı (piksel)
+=Taskbar fills the screen	0434	Görev çubuğu ekranı doldurur
+=Taskbar gap (pixels)	20d7	Görev çubuğu aralığı (piksel)
 =Taskbar hides for fullscreen	f2f8	Tam ekranda görev çubuğu gizlenir
+=Taskbar icon button length (pixels)	64be	Görev çubuğu simge düğmesi uzunluğu (piksel)
+=Taskbar icon size (pixels)	4871	Görev çubuğu simge boyutu (piksel)
+=Taskbar inset (pixels)	d368	Görev çubuğu iç kenar payı (piksel)
 =Taskbar launcher button	dd4d	Görev çubuğunda başlatıcı düğmesi
-=Taskbar microphone place	76d8	Görev çubuğunda mikrofonun yeri
-=Taskbar moon look	a24d	Görev çubuğunda ayın görünümü
-=Taskbar moon place	6f19	Görev çubuğunda ayın yeri
-=Taskbar moon spin	d616	Görev çubuğunda ayın dönüşü
-=Taskbar moon turn time (seconds a turn, or default)	373e	Görev çubuğunda ayın bir tur süresi (tur başına saniye veya varsayılan)
-=Taskbar newest task side	b5a9	Görev çubuğunda en yeni görevin tarafı
-=Taskbar notices place	a793	Görev çubuğunda bildirimlerin yeri
-=Taskbar order	ccfd	Görev çubuğu sırası
+=Taskbar layout	0891	Görev çubuğu düzeni
 =Taskbar padding (pixels)	a3a0	Görev çubuğu boşluğu (piksel)
 =Taskbar pinned programs (or none)	3732	Görev çubuğuna sabitlenen programlar (veya yok)
 =Taskbar position	81b8	Görev çubuğu konumu
+=Taskbar running mark	c3ff	Görev çubuğunda çalışma işareti
 =Taskbar scale (percent)	810b	Görev çubuğu ölçeği (yüzde)
-=Taskbar sound place	e2a1	Görev çubuğunda sesin yeri
-=Taskbar tasks	445b	Görev çubuğundaki görevler
+=Taskbar show desktop strip	0268	Görev çubuğunda masaüstünü gösterme şeridi
+=Taskbar size (pixels)	83f2	Görev çubuğu boyutu (piksel)
+=Taskbar task titles	01f1	Görev çubuğunda görev başlıkları
 =Taskbar tasks place	bfd0	Görev çubuğunda görevlerin yeri
-=Taskbar tray (text with {names}: {battery} {time.24h.hour}:{time.24h.min} {date.day} {cpu.load} ...)	92d2	Görev çubuğu bildirim alanı ({names} içeren metin: {battery} {time.24h.hour}:{time.24h.min} {date.day} {cpu.load} ...)
-=Taskbar tray clock place	c2e6	Görev çubuğunda tepsi saatinin yeri
-=Taskbar tray text place	c235	Görev çubuğunda tepsi metninin yeri
+=Taskbar text size (pixels)	57c7	Görev çubuğu yazı boyutu (piksel)
+=Taskbar title length (pixels)	41fb	Görev çubuğu başlık uzunluğu (piksel)
 =Tearing in fullscreen games	2c2c	Tam ekran oyunlarda görüntü yırtılması
 =Terminal	62d1	Terminal
 =Terminal lines per wheel notch	3800	Tekerlek adımı başına terminal satırı
@@ -1032,11 +1030,13 @@ wallpaper_unsynced	da83	Seçilmiş duvar kağıtları indirilemedi
 =any	f04d	tümü
 =auto	a396	otomatik
 =balanced	b71d	dengeli
+=band	1d46	çubuk
 =before	ff3e	önce
 =black	4ba4	siyah
 =blue	f5cd	mavi
 =bottom	6b2a	altta
 =center	4484	orta
+=centered	b2f5	ortalanmış
 =classic	6d53	klasik
 =copies	3e10	kopya
 =dark	6945	koyu
@@ -1045,6 +1045,8 @@ wallpaper_unsynced	da83	Seçilmiş duvar kağıtları indirilemedi
 =deny	6367	reddet
 =desktop	87b3	masaüstü
 =dmy	2a79	dmy
+=dock	5a9a	dock
+=dot	9f20	nokta
 =dynamic	96ae	dinamik
 =edge	d83c	kenar
 =end	75aa	son
@@ -1065,6 +1067,7 @@ wallpaper_unsynced	da83	Seçilmiş duvar kağıtları indirilemedi
 =left	ec70	solda
 =light	1e2f	açık
 =light-grey	ed41	açık gri
+=line	1627	çizgi
 =lines	263c	satır
 =lock	7842	kilitle
 =low	6a81	düşük

@@ -1398,7 +1398,7 @@ static void compositor_popup_trigger(const char *named, const char *say, int x, 
         compositor_script_say(say);
 }
 
-static void compositor_volume_open(int x, int y) { compositor_popup_trigger("mixer-quick", "volume_button", x, y, TASKBAR_VOLUME); }
+static void compositor_volume_open(int x, int y) { compositor_popup_trigger("mixer-quick", "volume_button", x, y, TASKBAR_STATUS); }
 static void compositor_mic_open(int x, int y) { compositor_popup_trigger("mixer-quick", "mic_button", x, y, TASKBAR_MIC); }
 static void compositor_notices_open(int x, int y) { compositor_popup_trigger("notices", "notices_button", x, y, TASKBAR_NOTICES); }
 static void compositor_share_open(int x, int y) { compositor_popup_trigger("share", "share_button", x, y, TASKBAR_SHARE); }
@@ -1408,7 +1408,46 @@ static void compositor_share_open(int x, int y) { compositor_popup_trigger("shar
 static void compositor_quick_open(int x, int y) { compositor_popup_trigger("quick", "quick_button", x, y, TASKBAR_STATUS); }
 static void compositor_calendar_open(int x, int y) { compositor_popup_trigger("calendar", "calendar_button", x, y, TASKBAR_CLOCK); }
 static void compositor_overflow_open(int x, int y) { (void)x, (void)y; }
-static void compositor_desktop_show(void) {}
+
+/*
+        The desktop's strip: every window with a tab that shows is put away, and a press again, while all it put away are still away,
+        brings them back in the order they were stacked and gives the keys to the window that had them. A window shown since, or one
+        closed, ends that: the next press puts away what shows then.
+*/
+static struct { int *rows; unsigned long bytes; unsigned int count; int focus; } compositor_desktop;
+
+static void compositor_desktop_show(void)
+{
+        unsigned int away = 0;
+
+        for (unsigned int at = 0; at < compositor_desktop.count; at++)
+        {
+                int row = compositor_desktop.rows[at];
+                away += row >= 0 && row < COMPOSITOR_ROWS && compositor.showing[row] && (compositor.state[row] & WINDOW_MINIMIZED);
+        }
+        if (compositor_desktop.count && away == compositor_desktop.count)
+        {
+                for (unsigned int at = 0; at < compositor_desktop.count; at++)
+                        if (compositor_desktop.rows[at] != compositor_desktop.focus)
+                                compositor_reveal(compositor_desktop.rows[at]);
+                if (compositor_desktop.focus >= 0 && compositor_desktop.focus < COMPOSITOR_ROWS && compositor.showing[compositor_desktop.focus])
+                        compositor_reveal(compositor_desktop.focus);
+                compositor_desktop.count = 0;
+                return;
+        }
+        compositor_desktop.count = 0, compositor_desktop.focus = compositor.focus;
+        void *room = compositor_desktop.rows;
+        if (!(compositor_desktop.rows = mem_buf_grow(&room, &compositor_desktop.bytes, (unsigned long)compositor.stacked * sizeof(int) + sizeof(int), 0)))
+                return;
+        for (unsigned int at = 0; at < compositor.stacked; at++)
+        {
+                int row = (int)compositor.stack[at];
+                if (compositor_visible(row) && !(compositor.asks[row] & WINDOW_NO_TAB) && !(compositor.state[row] & WINDOW_MINIMIZED))
+                        compositor_desktop.rows[compositor_desktop.count++] = row;
+        }
+        for (unsigned int at = 0; at < compositor_desktop.count; at++)
+                compositor_minimize_row(compositor_desktop.rows[at]);
+}
 
 static struct windows_issues compositor_notices_copy;
 static unsigned int compositor_notices_seq;
@@ -2210,19 +2249,6 @@ int compositor_row_write(const char *path, const char *word)
         return file_write_atomic_at(AT_FDCWD, (string_address)where, line, length, 0644) ? 1 : 0;
 }
 
-static struct { int which, band, held; } compositor_edit_drag;
-
-static int compositor_edit_done(void)
-{
-        const char *paths[TASKBAR_EDIT_ROWS], *words[TASKBAR_EDIT_ROWS];
-        int count = taskbar_edit_words(paths, words), kept = 0;
-
-        for (int at = 0; at < count; at++)
-                kept += compositor_row_write(paths[at], words[at]);
-        compositor_edit_drag.held = 0, taskbar_edit_set(0), compositor_tabs_changed();
-        return kept == count;
-}
-
 static void compositor_menu_close(void)
 {
         int rect[4];
@@ -2272,9 +2298,7 @@ static void compositor_desk_menu_open(int x, int y)
 static void compositor_menu_chose(int id)
 {
         compositor_menu_close();
-        if (id == TASKBAR_MENU_EDIT)
-                taskbar_edit_set(1), compositor_tabs_changed();
-        else if (id == TASKBAR_MENU_SETTINGS)
+        if (id == TASKBAR_MENU_SETTINGS)
                 compositor_settings_open();
         else if (id == TASKBAR_MENU_CLOCK && compositor_row_write(SETTING_CLOCK_FORMAT_PATH, taskbar_clock_other()))
                 taskbar_clock_turn(), compositor_tabs_changed();
@@ -2323,31 +2347,6 @@ static int compositor_menu_key(unsigned int code, int value, unsigned int mods4)
                 compositor_menu_close();
         else if (answer > 0)
                 compositor_menu_chose(answer);
-        return 1;
-}
-
-static int compositor_edit_press(const struct taskbar_view *view, int band, int x, int y, int physical)
-{
-        int which = taskbar_edit_item(view, x, y);
-
-        if (which == TASKBAR_HIT_NONE)
-                return 0;
-        if (!physical)
-                return 1;
-        if (which == TASKBAR_DONE)
-                compositor_edit_done();
-        else
-                compositor_edit_drag.which = which, compositor_edit_drag.band = band, compositor_edit_drag.held = 1;
-        return 1;
-}
-
-static int compositor_edit_release(const struct taskbar_view *view, int x, int y, int physical)
-{
-        if (!compositor_edit_drag.held)
-                return 0;
-        compositor_edit_drag.held = 0;
-        if (physical && taskbar_edit_drop(view, compositor_edit_drag.which, x, y))
-                compositor_tabs_changed();
         return 1;
 }
 
@@ -2431,7 +2430,7 @@ static void compositor_globe_cancel(void)
 
 static int compositor_band_hand(unsigned int code, int down)
 {
-        int x = compositor.pointer_x, y = compositor.pointer_y, rect[4], taken = 0;
+        int x = compositor.pointer_x, y = compositor.pointer_y, rect[4];
 
         if (taskbar_menu_rect(rect))
         {
@@ -2451,28 +2450,7 @@ static int compositor_band_hand(unsigned int code, int down)
         }
         if (!down && code == COMPOSITOR_BTN_LEFT && taskbar_globe_held())
                 return compositor_globe_release(x, y), 1;
-        if (!down && code == COMPOSITOR_BTN_LEFT && !taskbar_editing())
-                compositor_edit_drag.held = 0;
-        if (!taskbar_editing() || code != COMPOSITOR_BTN_LEFT)
-                return 0;
-        if (!down)
-        {
-                if (!compositor_edit_drag.held)
-                        return 0;
-                compositor.band_at = compositor_edit_drag.band;
-                struct taskbar_view view = compositor_band_view();
-                taken = compositor_edit_release(&view, x, y, compositor_post_physical);
-                compositor.band_at = 0;
-                return taken;
-        }
-        for (int band = 0; band < compositor_bands() && !taken; band++)
-        {
-                compositor.band_at = band;
-                struct taskbar_view view = compositor_band_view();
-                taken = compositor_edit_press(&view, band, x, y, compositor_post_physical);
-                compositor.band_at = 0;
-        }
-        return taken;
+        return 0;
 }
 
 static void compositor_motion(void)
@@ -5177,8 +5155,6 @@ static void compositor_input_gone(unsigned int at)
                 compositor_scenes_let_go(COMPOSITOR_NONE);
                 if (taskbar_globe_held())
                         compositor_globe_cancel();
-                if (compositor_edit_drag.held)
-                        compositor_edit_drag.held = 0, taskbar_edit_set(0), compositor_tabs_changed();
                 if (compositor.edge_right)
                         compositor.edge_right = 0, compositor_lit(COMPOSITOR_NONE, 0, 0);
                 if (compositor.active_grab.kind == COMPOSITOR_GRAB_EDGE_CHORD ||

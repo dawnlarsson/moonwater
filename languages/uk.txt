@@ -53,6 +53,7 @@
 # machine-made 2026-12-01 (desktop shortcuts: the desktop menu's New shortcut, Files' Make a desktop shortcut and its shortcut picker), not yet read by a person: files_pick_shortcut files_pick_shortcut_title icons_new_shortcut menu_desktop_shortcut shortcut_again shortcut_failed shortcut_gone shortcut_made shortcut_taken
 # machine-made 2026-12-01 (the titles of Waterlink's three cast grants as columns), not yet read by a person: settings_column_mic settings_column_screen settings_column_speakers
 # machine-made 2026-12-13 (the calendar the clock opens), not yet read by a person: calendar_clear calendar_date_apr calendar_date_aug calendar_date_dec calendar_date_feb calendar_date_jan calendar_date_jul calendar_date_jun calendar_date_mar calendar_date_may calendar_date_nov calendar_date_oct calendar_date_sep calendar_day_fri calendar_day_mon calendar_day_sat calendar_day_sun calendar_day_thu calendar_day_tue calendar_day_wed calendar_empty calendar_hours calendar_initial_fri calendar_initial_mon calendar_initial_sat calendar_initial_sun calendar_initial_thu calendar_initial_tue calendar_initial_wed calendar_minutes calendar_month_apr calendar_month_aug calendar_month_dec calendar_month_feb calendar_month_jan calendar_month_jul calendar_month_jun calendar_month_mar calendar_month_may calendar_month_nov calendar_month_oct calendar_month_sep calendar_month_year calendar_notifications calendar_now
+# machine-made 2026-12-13 (the panel's values), not yet read by a person: =Taskbar layout =Taskbar size (pixels) =Taskbar inset (pixels) =Taskbar icon size (pixels) =Taskbar icon button length (pixels) =Taskbar text size (pixels) =Taskbar task titles =Taskbar title length (pixels) =Taskbar gap (pixels) =Taskbar button corners (pixels) =Taskbar corners (pixels) =Taskbar fills the screen =Taskbar running mark =Taskbar date =Taskbar show desktop strip =band =centered =dock =line =dot
 @language uk
 @name Українська
 @translated machine
@@ -727,8 +728,6 @@ tray_day_thu	308c	чт
 tray_day_tue	f425	вт
 tray_day_wed	5757	ср
 tray_discharging	41a0	розряджається
-tray_done	1791	Готово
-tray_edit	b953	Змінити панель завдань
 tray_month_apr	1df2	кві
 tray_month_aug	8fd4	сер
 tray_month_dec	7a73	гру
@@ -958,31 +957,30 @@ wallpaper_unsynced	da83	Не вдалося завантажити добірк�
 =System	84bc	Система
 =System notices	fa89	Сповіщення системи
 =Taskbar	d759	Панель завдань
-=Taskbar battery place	3413	Місце батареї на панелі завдань
-=Taskbar clock bulge (percent)	fa6c	Опуклість годинника на панелі завдань (відсотки)
-=Taskbar clock place	c144	Місце годинника на панелі завдань
+=Taskbar button corners (pixels)	82c7	Кути кнопок на панелі завдань (пікселі)
+=Taskbar corners (pixels)	0f15	Кути панелі завдань (пікселі)
+=Taskbar date	f82f	Дата на панелі завдань
 =Taskbar display	042b	Екран панелі завдань
 =Taskbar distance from the edge (pixels)	845c	Відступ панелі завдань від краю (пікселі)
+=Taskbar fills the screen	0434	Панель завдань на весь екран
+=Taskbar gap (pixels)	20d7	Проміжок на панелі завдань (пікселі)
 =Taskbar hides for fullscreen	f2f8	Панель завдань приховується в повноекранному режимі
+=Taskbar icon button length (pixels)	64be	Довжина кнопок зі значком на панелі завдань (пікселі)
+=Taskbar icon size (pixels)	4871	Розмір значків на панелі завдань (пікселі)
+=Taskbar inset (pixels)	d368	Внутрішній відступ панелі завдань (пікселі)
 =Taskbar launcher button	dd4d	Кнопка запуску на панелі завдань
-=Taskbar microphone place	76d8	Місце мікрофона на панелі завдань
-=Taskbar moon look	a24d	Вигляд місяця на панелі завдань
-=Taskbar moon place	6f19	Місце місяця на панелі завдань
-=Taskbar moon spin	d616	Обертання місяця на панелі завдань
-=Taskbar moon turn time (seconds a turn, or default)	373e	Час одного оберту місяця на панелі завдань (секунд на оберт або типово)
-=Taskbar newest task side	b5a9	Бік найновішого завдання на панелі завдань
-=Taskbar notices place	a793	Місце сповіщень на панелі завдань
-=Taskbar order	ccfd	Порядок на панелі завдань
+=Taskbar layout	0891	Компонування панелі завдань
 =Taskbar padding (pixels)	a3a0	Відступи панелі завдань (пікселі)
 =Taskbar pinned programs (or none)	3732	Програми, закріплені на панелі завдань (або немає)
 =Taskbar position	81b8	Розташування панелі завдань
+=Taskbar running mark	c3ff	Позначка запущених на панелі завдань
 =Taskbar scale (percent)	810b	Масштаб панелі завдань (відсотки)
-=Taskbar sound place	e2a1	Місце звуку на панелі завдань
-=Taskbar tasks	445b	Завдання на панелі завдань
+=Taskbar show desktop strip	0268	Смуга для показу стільниці на панелі завдань
+=Taskbar size (pixels)	83f2	Розмір панелі завдань (пікселі)
+=Taskbar task titles	01f1	Назви завдань на панелі завдань
 =Taskbar tasks place	bfd0	Місце завдань на панелі завдань
-=Taskbar tray (text with {names}: {battery} {time.24h.hour}:{time.24h.min} {date.day} {cpu.load} ...)	92d2	Область сповіщень панелі завдань (текст із {names}: {battery} {time.24h.hour}:{time.24h.min} {date.day} {cpu.load} ...)
-=Taskbar tray clock place	c2e6	Місце годинника трею на панелі завдань
-=Taskbar tray text place	c235	Місце тексту трею на панелі завдань
+=Taskbar text size (pixels)	57c7	Розмір тексту на панелі завдань (пікселі)
+=Taskbar title length (pixels)	41fb	Довжина назви на панелі завдань (пікселі)
 =Tearing in fullscreen games	2c2c	Розриви кадру в повноекранних іграх
 =Terminal	62d1	Термінал
 =Terminal lines per wheel notch	3800	Рядків термінала на крок коліщатка
@@ -1032,11 +1030,13 @@ wallpaper_unsynced	da83	Не вдалося завантажити добірк�
 =any	f04d	усі
 =auto	a396	авто
 =balanced	b71d	збалансований
+=band	1d46	смуга
 =before	ff3e	перед
 =black	4ba4	чорний
 =blue	f5cd	синій
 =bottom	6b2a	внизу
 =center	4484	центр
+=centered	b2f5	по центру
 =classic	6d53	класичний
 =copies	3e10	копій
 =dark	6945	темна
@@ -1045,6 +1045,8 @@ wallpaper_unsynced	da83	Не вдалося завантажити добірк�
 =deny	6367	заборонити
 =desktop	87b3	робочий стіл
 =dmy	2a79	dmy
+=dock	5a9a	док
+=dot	9f20	крапка
 =dynamic	96ae	динамічний
 =edge	d83c	край
 =end	75aa	кінець
@@ -1065,6 +1067,7 @@ wallpaper_unsynced	da83	Не вдалося завантажити добірк�
 =left	ec70	ліворуч
 =light	1e2f	світла
 =light-grey	ed41	світло-сірий
+=line	1627	лінія
 =lines	263c	рядків
 =lock	7842	заблокувати
 =low	6a81	низько

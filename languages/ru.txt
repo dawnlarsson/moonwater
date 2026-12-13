@@ -53,6 +53,7 @@
 # machine-made 2026-12-01 (desktop shortcuts: the desktop menu's New shortcut, Files' Make a desktop shortcut and its shortcut picker), not yet read by a person: files_pick_shortcut files_pick_shortcut_title icons_new_shortcut menu_desktop_shortcut shortcut_again shortcut_failed shortcut_gone shortcut_made shortcut_taken
 # machine-made 2026-12-01 (the titles of Waterlink's three cast grants as columns), not yet read by a person: settings_column_mic settings_column_screen settings_column_speakers
 # machine-made 2026-12-13 (the calendar the clock opens), not yet read by a person: calendar_clear calendar_date_apr calendar_date_aug calendar_date_dec calendar_date_feb calendar_date_jan calendar_date_jul calendar_date_jun calendar_date_mar calendar_date_may calendar_date_nov calendar_date_oct calendar_date_sep calendar_day_fri calendar_day_mon calendar_day_sat calendar_day_sun calendar_day_thu calendar_day_tue calendar_day_wed calendar_empty calendar_hours calendar_initial_fri calendar_initial_mon calendar_initial_sat calendar_initial_sun calendar_initial_thu calendar_initial_tue calendar_initial_wed calendar_minutes calendar_month_apr calendar_month_aug calendar_month_dec calendar_month_feb calendar_month_jan calendar_month_jul calendar_month_jun calendar_month_mar calendar_month_may calendar_month_nov calendar_month_oct calendar_month_sep calendar_month_year calendar_notifications calendar_now
+# machine-made 2026-12-13 (the panel's values), not yet read by a person: =Taskbar layout =Taskbar size (pixels) =Taskbar inset (pixels) =Taskbar icon size (pixels) =Taskbar icon button length (pixels) =Taskbar text size (pixels) =Taskbar task titles =Taskbar title length (pixels) =Taskbar gap (pixels) =Taskbar button corners (pixels) =Taskbar corners (pixels) =Taskbar fills the screen =Taskbar running mark =Taskbar date =Taskbar show desktop strip =band =centered =dock =line =dot
 @language ru
 @name Русский
 @translated machine
@@ -727,8 +728,6 @@ tray_day_thu	308c	чт
 tray_day_tue	f425	вт
 tray_day_wed	5757	ср
 tray_discharging	41a0	разряжается
-tray_done	1791	Готово
-tray_edit	b953	Изменить панель задач
 tray_month_apr	1df2	апр
 tray_month_aug	8fd4	авг
 tray_month_dec	7a73	дек
@@ -958,31 +957,30 @@ wallpaper_unsynced	da83	Не удалось загрузить подборку 
 =System	84bc	Система
 =System notices	fa89	Уведомления системы
 =Taskbar	d759	Панель задач
-=Taskbar battery place	3413	Место батареи на панели задач
-=Taskbar clock bulge (percent)	fa6c	Выпуклость часов на панели задач (проценты)
-=Taskbar clock place	c144	Место часов на панели задач
+=Taskbar button corners (pixels)	82c7	Углы кнопок на панели задач (пиксели)
+=Taskbar corners (pixels)	0f15	Углы панели задач (пиксели)
+=Taskbar date	f82f	Дата на панели задач
 =Taskbar display	042b	Экран панели задач
 =Taskbar distance from the edge (pixels)	845c	Отступ панели задач от края (пиксели)
+=Taskbar fills the screen	0434	Панель задач на весь экран
+=Taskbar gap (pixels)	20d7	Промежуток на панели задач (пиксели)
 =Taskbar hides for fullscreen	f2f8	Панель задач скрывается в полноэкранном режиме
+=Taskbar icon button length (pixels)	64be	Длина кнопок со значком на панели задач (пиксели)
+=Taskbar icon size (pixels)	4871	Размер значков на панели задач (пиксели)
+=Taskbar inset (pixels)	d368	Внутренний отступ панели задач (пиксели)
 =Taskbar launcher button	dd4d	Кнопка запуска на панели задач
-=Taskbar microphone place	76d8	Место микрофона на панели задач
-=Taskbar moon look	a24d	Вид луны на панели задач
-=Taskbar moon place	6f19	Место луны на панели задач
-=Taskbar moon spin	d616	Вращение луны на панели задач
-=Taskbar moon turn time (seconds a turn, or default)	373e	Время одного оборота луны на панели задач (секунд на оборот или по умолчанию)
-=Taskbar newest task side	b5a9	Сторона новейшей задачи на панели задач
-=Taskbar notices place	a793	Место уведомлений на панели задач
-=Taskbar order	ccfd	Порядок на панели задач
+=Taskbar layout	0891	Компоновка панели задач
 =Taskbar padding (pixels)	a3a0	Отступы панели задач (пиксели)
 =Taskbar pinned programs (or none)	3732	Программы, закреплённые на панели задач (или нет)
 =Taskbar position	81b8	Положение панели задач
+=Taskbar running mark	c3ff	Отметка запущенных на панели задач
 =Taskbar scale (percent)	810b	Масштаб панели задач (проценты)
-=Taskbar sound place	e2a1	Место звука на панели задач
-=Taskbar tasks	445b	Задачи на панели задач
+=Taskbar show desktop strip	0268	Полоса для показа рабочего стола на панели задач
+=Taskbar size (pixels)	83f2	Размер панели задач (пиксели)
+=Taskbar task titles	01f1	Названия задач на панели задач
 =Taskbar tasks place	bfd0	Место задач на панели задач
-=Taskbar tray (text with {names}: {battery} {time.24h.hour}:{time.24h.min} {date.day} {cpu.load} ...)	92d2	Область уведомлений панели задач (текст с {names}: {battery} {time.24h.hour}:{time.24h.min} {date.day} {cpu.load} ...)
-=Taskbar tray clock place	c2e6	Место часов трея на панели задач
-=Taskbar tray text place	c235	Место текста трея на панели задач
+=Taskbar text size (pixels)	57c7	Размер текста на панели задач (пиксели)
+=Taskbar title length (pixels)	41fb	Длина названия на панели задач (пиксели)
 =Tearing in fullscreen games	2c2c	Разрывы кадра в полноэкранных играх
 =Terminal	62d1	Терминал
 =Terminal lines per wheel notch	3800	Строк терминала на щелчок колеса
@@ -1032,11 +1030,13 @@ wallpaper_unsynced	da83	Не удалось загрузить подборку 
 =any	f04d	все
 =auto	a396	авто
 =balanced	b71d	сбалансированный
+=band	1d46	полоса
 =before	ff3e	перед
 =black	4ba4	чёрный
 =blue	f5cd	синий
 =bottom	6b2a	внизу
 =center	4484	центр
+=centered	b2f5	по центру
 =classic	6d53	классический
 =copies	3e10	копий
 =dark	6945	тёмная
@@ -1045,6 +1045,8 @@ wallpaper_unsynced	da83	Не удалось загрузить подборку 
 =deny	6367	запретить
 =desktop	87b3	рабочий стол
 =dmy	2a79	dmy
+=dock	5a9a	док
+=dot	9f20	точка
 =dynamic	96ae	динамический
 =edge	d83c	край
 =end	75aa	конец
@@ -1065,6 +1067,7 @@ wallpaper_unsynced	da83	Не удалось загрузить подборку 
 =left	ec70	слева
 =light	1e2f	светлая
 =light-grey	ed41	светло-серый
+=line	1627	линия
 =lines	263c	строк
 =lock	7842	заблокировать
 =low	6a81	низко

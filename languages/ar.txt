@@ -54,6 +54,7 @@
 # machine-made 2026-12-01 (desktop shortcuts: the desktop menu's New shortcut, Files' Make a desktop shortcut and its shortcut picker), not yet read by a person: files_pick_shortcut files_pick_shortcut_title icons_new_shortcut menu_desktop_shortcut shortcut_again shortcut_failed shortcut_gone shortcut_made shortcut_taken
 # machine-made 2026-12-01 (the titles of Waterlink's three cast grants as columns), not yet read by a person: settings_column_mic settings_column_screen settings_column_speakers
 # machine-made 2026-12-13 (the calendar the clock opens), not yet read by a person: calendar_clear calendar_date_apr calendar_date_aug calendar_date_dec calendar_date_feb calendar_date_jan calendar_date_jul calendar_date_jun calendar_date_mar calendar_date_may calendar_date_nov calendar_date_oct calendar_date_sep calendar_day_fri calendar_day_mon calendar_day_sat calendar_day_sun calendar_day_thu calendar_day_tue calendar_day_wed calendar_empty calendar_hours calendar_initial_fri calendar_initial_mon calendar_initial_sat calendar_initial_sun calendar_initial_thu calendar_initial_tue calendar_initial_wed calendar_minutes calendar_month_apr calendar_month_aug calendar_month_dec calendar_month_feb calendar_month_jan calendar_month_jul calendar_month_jun calendar_month_mar calendar_month_may calendar_month_nov calendar_month_oct calendar_month_sep calendar_month_year calendar_notifications calendar_now
+# machine-made 2026-12-13 (the panel's values), not yet read by a person: =Taskbar layout =Taskbar size (pixels) =Taskbar inset (pixels) =Taskbar icon size (pixels) =Taskbar icon button length (pixels) =Taskbar text size (pixels) =Taskbar task titles =Taskbar title length (pixels) =Taskbar gap (pixels) =Taskbar button corners (pixels) =Taskbar corners (pixels) =Taskbar fills the screen =Taskbar running mark =Taskbar date =Taskbar show desktop strip =band =centered =dock =line =dot
 @language ar
 @name العربية
 @translated machine
@@ -729,8 +730,6 @@ tray_day_thu	308c	الخميس
 tray_day_tue	f425	الثلاثاء
 tray_day_wed	5757	الأربعاء
 tray_discharging	41a0	قيد التفريغ
-tray_done	1791	تم
-tray_edit	b953	تعديل شريط المهام
 tray_month_apr	1df2	أبريل
 tray_month_aug	8fd4	أغسطس
 tray_month_dec	7a73	ديسمبر
@@ -960,31 +959,30 @@ wallpaper_unsynced	da83	تعذّر جلب الخلفيات المختارة
 =System	84bc	النظام
 =System notices	fa89	إشعارات النظام
 =Taskbar	d759	شريط المهام
-=Taskbar battery place	3413	موضع البطارية في شريط المهام
-=Taskbar clock bulge (percent)	fa6c	انتفاخ الساعة في شريط المهام (نسبة مئوية)
-=Taskbar clock place	c144	موضع الساعة في شريط المهام
+=Taskbar button corners (pixels)	82c7	زوايا الأزرار في شريط المهام (بكسل)
+=Taskbar corners (pixels)	0f15	زوايا شريط المهام (بكسل)
+=Taskbar date	f82f	التاريخ في شريط المهام
 =Taskbar display	042b	شاشة شريط المهام
 =Taskbar distance from the edge (pixels)	845c	بعد شريط المهام عن الحافة (بكسل)
+=Taskbar fills the screen	0434	شريط المهام يملأ الشاشة
+=Taskbar gap (pixels)	20d7	الفجوة في شريط المهام (بكسل)
 =Taskbar hides for fullscreen	f2f8	يختفي شريط المهام في ملء الشاشة
+=Taskbar icon button length (pixels)	64be	طول أزرار الأيقونات في شريط المهام (بكسل)
+=Taskbar icon size (pixels)	4871	حجم الأيقونات في شريط المهام (بكسل)
+=Taskbar inset (pixels)	d368	الهامش الداخلي لشريط المهام (بكسل)
 =Taskbar launcher button	dd4d	زر المشغل في شريط المهام
-=Taskbar microphone place	76d8	موضع الميكروفون في شريط المهام
-=Taskbar moon look	a24d	مظهر القمر في شريط المهام
-=Taskbar moon place	6f19	موضع القمر في شريط المهام
-=Taskbar moon spin	d616	دوران القمر في شريط المهام
-=Taskbar moon turn time (seconds a turn, or default)	373e	مدة دورة القمر في شريط المهام (ثوانٍ لكل دورة أو الافتراضي)
-=Taskbar newest task side	b5a9	جانب أحدث مهمة في شريط المهام
-=Taskbar notices place	a793	موضع الإشعارات في شريط المهام
-=Taskbar order	ccfd	ترتيب شريط المهام
+=Taskbar layout	0891	تخطيط شريط المهام
 =Taskbar padding (pixels)	a3a0	المسافات في شريط المهام (بكسل)
 =Taskbar pinned programs (or none)	3732	البرامج المثبتة في شريط المهام (أو لا شيء)
 =Taskbar position	81b8	موضع شريط المهام
+=Taskbar running mark	c3ff	علامة التشغيل في شريط المهام
 =Taskbar scale (percent)	810b	مقياس شريط المهام (نسبة مئوية)
-=Taskbar sound place	e2a1	موضع الصوت في شريط المهام
-=Taskbar tasks	445b	المهام في شريط المهام
+=Taskbar show desktop strip	0268	شريحة إظهار سطح المكتب في شريط المهام
+=Taskbar size (pixels)	83f2	حجم شريط المهام (بكسل)
+=Taskbar task titles	01f1	عناوين المهام في شريط المهام
 =Taskbar tasks place	bfd0	موضع المهام في شريط المهام
-=Taskbar tray (text with {names}: {battery} {time.24h.hour}:{time.24h.min} {date.day} {cpu.load} ...)	92d2	منطقة الإعلام في شريط المهام (نص مع {names}: {battery} {time.24h.hour}:{time.24h.min} {date.day} {cpu.load} ...)
-=Taskbar tray clock place	c2e6	موضع ساعة منطقة الإعلام في شريط المهام
-=Taskbar tray text place	c235	موضع نص منطقة الإعلام في شريط المهام
+=Taskbar text size (pixels)	57c7	حجم النص في شريط المهام (بكسل)
+=Taskbar title length (pixels)	41fb	طول العنوان في شريط المهام (بكسل)
 =Tearing in fullscreen games	2c2c	تمزق الصورة في الألعاب بملء الشاشة
 =Terminal	62d1	الطرفية
 =Terminal lines per wheel notch	3800	أسطر الطرفية لكل خطوة من العجلة
@@ -1034,11 +1032,13 @@ wallpaper_unsynced	da83	تعذّر جلب الخلفيات المختارة
 =any	f04d	الكل
 =auto	a396	تلقائي
 =balanced	b71d	متوازن
+=band	1d46	شريط
 =before	ff3e	قبل
 =black	4ba4	أسود
 =blue	f5cd	أزرق
 =bottom	6b2a	أسفل
 =center	4484	الوسط
+=centered	b2f5	في الوسط
 =classic	6d53	كلاسيكي
 =copies	3e10	نسخ
 =dark	6945	داكن
@@ -1047,6 +1047,8 @@ wallpaper_unsynced	da83	تعذّر جلب الخلفيات المختارة
 =deny	6367	منع
 =desktop	87b3	سطح المكتب
 =dmy	2a79	dmy
+=dock	5a9a	منصة
+=dot	9f20	نقطة
 =dynamic	96ae	ديناميكي
 =edge	d83c	الحافة
 =end	75aa	النهاية
@@ -1067,6 +1069,7 @@ wallpaper_unsynced	da83	تعذّر جلب الخلفيات المختارة
 =left	ec70	يسار
 =light	1e2f	فاتح
 =light-grey	ed41	رمادي فاتح
+=line	1627	خط
 =lines	263c	أسطر
 =lock	7842	قفل
 =low	6a81	منخفض

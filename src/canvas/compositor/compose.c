@@ -2176,9 +2176,8 @@ refused:
 #endif
 
 /*
-        The plates of a panel as frames of their own, each a plate's rectangle and nothing of the band round them, every corner
-        round at half its height, so each is a pill floating in the band: the launcher's button, the tabs' plate (TASKBAR_TABS) and
-        the tray, each the part of the band's pixels it is. With no font they are shapes the scene draws in one ink each, and then
+        The plates of a panel as frames of their own, each a plate's rectangle and nothing of the band round them, its corners as round
+        as the panel's values make them (taskbar_plate), each the part of the band's pixels it is. With no font they are shapes the scene draws in one ink each, and then
         each tab is a pill of its own, so the tab with the keys keeps its ink (taskbar_tab_ink). Answers how many.
 */
 static unsigned int compositor_panel_tabs_with(const struct taskbar_view *view, const struct compositor_frame *band, struct compositor_frame *tabs)
@@ -2189,11 +2188,11 @@ static unsigned int compositor_panel_tabs_with(const struct taskbar_view *view, 
         for (int slot = 0; slot <= (int)own + (band->builtin ? 2 : 9 + (int)view->count); slot++)
         {
                 int which = slot < (int)own ? slot : slot == (int)own ? TASKBAR_LAUNCHER : slot == (int)own + 1 ? TASKBAR_TABS : -2;
-                int x, y, width, height;
+                int x, y, width, height, radius = -1;
 
-                // With a font each plate is a frame (taskbar_plate: the band's plates in order); with none each slot is.
+                // With a font each plate is a frame (taskbar_plate: the band's plates in order, each with its corners); with none each slot is.
                 if (band->builtin ? which == TASKBAR_TABS || !taskbar_slot(view, which, &x, &y, &width, &height)
-                                  : !taskbar_plate(view, slot, &which, &x, &y, &width, &height))
+                                  : !taskbar_plate(view, slot, &which, &x, &y, &width, &height, &radius))
                         continue;
                 // A plate is the band's pixels, so it is no larger than the band: the moon's, grown, reached past the band's edge and
                 // read rows the band never drew (black) from before or after its buffer.
@@ -2214,7 +2213,7 @@ static unsigned int compositor_panel_tabs_with(const struct taskbar_view *view, 
                 tabs[count].height = height;
                 tabs[count].slot = which;
                 tabs[count].launcher_lit = band->launcher_lit;
-                tabs[count].radius = (width < height ? width : height) / 2;
+                tabs[count].radius = radius >= 0 ? radius : (width < height ? width : height) / 2;
                 tabs[count].line = 0;
                 tabs[count].square = 0;
                 if (!band->builtin)

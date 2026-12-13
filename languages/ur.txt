@@ -54,6 +54,7 @@
 # machine-made 2026-12-01 (desktop shortcuts: the desktop menu's New shortcut, Files' Make a desktop shortcut and its shortcut picker), not yet read by a person: files_pick_shortcut files_pick_shortcut_title icons_new_shortcut menu_desktop_shortcut shortcut_again shortcut_failed shortcut_gone shortcut_made shortcut_taken
 # machine-made 2026-12-01 (the titles of Waterlink's three cast grants as columns), not yet read by a person: settings_column_mic settings_column_screen settings_column_speakers
 # machine-made 2026-12-13 (the calendar the clock opens), not yet read by a person: calendar_clear calendar_date_apr calendar_date_aug calendar_date_dec calendar_date_feb calendar_date_jan calendar_date_jul calendar_date_jun calendar_date_mar calendar_date_may calendar_date_nov calendar_date_oct calendar_date_sep calendar_day_fri calendar_day_mon calendar_day_sat calendar_day_sun calendar_day_thu calendar_day_tue calendar_day_wed calendar_empty calendar_hours calendar_initial_fri calendar_initial_mon calendar_initial_sat calendar_initial_sun calendar_initial_thu calendar_initial_tue calendar_initial_wed calendar_minutes calendar_month_apr calendar_month_aug calendar_month_dec calendar_month_feb calendar_month_jan calendar_month_jul calendar_month_jun calendar_month_mar calendar_month_may calendar_month_nov calendar_month_oct calendar_month_sep calendar_month_year calendar_notifications calendar_now
+# machine-made 2026-12-13 (the panel's values), not yet read by a person: =Taskbar layout =Taskbar size (pixels) =Taskbar inset (pixels) =Taskbar icon size (pixels) =Taskbar icon button length (pixels) =Taskbar text size (pixels) =Taskbar task titles =Taskbar title length (pixels) =Taskbar gap (pixels) =Taskbar button corners (pixels) =Taskbar corners (pixels) =Taskbar fills the screen =Taskbar running mark =Taskbar date =Taskbar show desktop strip =band =centered =dock =line =dot
 @language ur
 @name اردو
 @translated machine
@@ -728,8 +729,6 @@ tray_day_thu	308c	جمعرات
 tray_day_tue	f425	منگل
 tray_day_wed	5757	بدھ
 tray_discharging	41a0	ڈسچارج ہو رہی ہے
-tray_done	1791	ہو گیا
-tray_edit	b953	ٹاسک بار میں ترمیم
 tray_month_apr	1df2	اپریل
 tray_month_aug	8fd4	اگست
 tray_month_dec	7a73	دسمبر
@@ -959,31 +958,30 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =System	84bc	سسٹم
 =System notices	fa89	سسٹم اطلاعات
 =Taskbar	d759	ٹاسک بار
-=Taskbar battery place	3413	ٹاسک بار میں بیٹری کی جگہ
-=Taskbar clock bulge (percent)	fa6c	ٹاسک بار میں گھڑی کا ابھار (فیصد)
-=Taskbar clock place	c144	ٹاسک بار میں گھڑی کی جگہ
+=Taskbar button corners (pixels)	82c7	ٹاسک بار کے بٹنوں کے کونے (پکسل)
+=Taskbar corners (pixels)	0f15	ٹاسک بار کے کونے (پکسل)
+=Taskbar date	f82f	ٹاسک بار میں تاریخ
 =Taskbar display	042b	ٹاسک بار کی اسکرین
 =Taskbar distance from the edge (pixels)	845c	ٹاسک بار کا کنارے سے فاصلہ (پکسل)
+=Taskbar fills the screen	0434	ٹاسک بار پوری اسکرین پر
+=Taskbar gap (pixels)	20d7	ٹاسک بار میں وقفہ (پکسل)
 =Taskbar hides for fullscreen	f2f8	فل اسکرین میں ٹاسک بار چھپ جاتا ہے
+=Taskbar icon button length (pixels)	64be	ٹاسک بار میں آئیکن بٹن کی لمبائی (پکسل)
+=Taskbar icon size (pixels)	4871	ٹاسک بار میں آئیکن کا سائز (پکسل)
+=Taskbar inset (pixels)	d368	ٹاسک بار کا اندرونی حاشیہ (پکسل)
 =Taskbar launcher button	dd4d	ٹاسک بار میں لانچر کا بٹن
-=Taskbar microphone place	76d8	ٹاسک بار میں مائیکروفون کی جگہ
-=Taskbar moon look	a24d	ٹاسک بار میں چاند کی شکل
-=Taskbar moon place	6f19	ٹاسک بار میں چاند کی جگہ
-=Taskbar moon spin	d616	ٹاسک بار میں چاند کی گردش
-=Taskbar moon turn time (seconds a turn, or default)	373e	ٹاسک بار میں چاند کے ایک چکر کا وقت (فی چکر سیکنڈ یا طے شدہ)
-=Taskbar newest task side	b5a9	ٹاسک بار میں سب سے نئے کام کی طرف
-=Taskbar notices place	a793	ٹاسک بار میں اطلاعات کی جگہ
-=Taskbar order	ccfd	ٹاسک بار کی ترتیب
+=Taskbar layout	0891	ٹاسک بار کی ترتیب
 =Taskbar padding (pixels)	a3a0	ٹاسک بار کا فاصلہ (پکسل)
 =Taskbar pinned programs (or none)	3732	ٹاسک بار پر پن کیے گئے پروگرام (یا کوئی نہیں)
 =Taskbar position	81b8	ٹاسک بار کی جگہ
+=Taskbar running mark	c3ff	ٹاسک بار میں چلنے کا نشان
 =Taskbar scale (percent)	810b	ٹاسک بار کا اسکیل (فیصد)
-=Taskbar sound place	e2a1	ٹاسک بار میں آواز کی جگہ
-=Taskbar tasks	445b	ٹاسک بار میں کام
+=Taskbar show desktop strip	0268	ٹاسک بار میں ڈیسک ٹاپ دکھانے کی پٹی
+=Taskbar size (pixels)	83f2	ٹاسک بار کا سائز (پکسل)
+=Taskbar task titles	01f1	ٹاسک بار میں کاموں کے عنوان
 =Taskbar tasks place	bfd0	ٹاسک بار میں کاموں کی جگہ
-=Taskbar tray (text with {names}: {battery} {time.24h.hour}:{time.24h.min} {date.day} {cpu.load} ...)	92d2	ٹاسک بار کی ٹرے ({names} والا متن: {battery} {time.24h.hour}:{time.24h.min} {date.day} {cpu.load} ...)
-=Taskbar tray clock place	c2e6	ٹاسک بار میں ٹرے کی گھڑی کی جگہ
-=Taskbar tray text place	c235	ٹاسک بار میں ٹرے کے متن کی جگہ
+=Taskbar text size (pixels)	57c7	ٹاسک بار میں متن کا سائز (پکسل)
+=Taskbar title length (pixels)	41fb	ٹاسک بار میں عنوان کی لمبائی (پکسل)
 =Tearing in fullscreen games	2c2c	فل اسکرین گیمز میں تصویر کا پھٹنا
 =Terminal	62d1	ٹرمینل
 =Terminal lines per wheel notch	3800	ہر وہیل نوچ پر ٹرمینل کی لائنیں
@@ -1033,11 +1031,13 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =any	f04d	سب
 =auto	a396	خودکار
 =balanced	b71d	متوازن
+=band	1d46	پٹی
 =before	ff3e	پہلے
 =black	4ba4	کالا
 =blue	f5cd	نیلا
 =bottom	6b2a	نیچے
 =center	4484	درمیان
+=centered	b2f5	درمیان میں
 =classic	6d53	کلاسک
 =copies	3e10	کاپیاں
 =dark	6945	تاریک
@@ -1046,6 +1046,8 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =deny	6367	انکار
 =desktop	87b3	ڈیسک ٹاپ
 =dmy	2a79	dmy
+=dock	5a9a	ڈاک
+=dot	9f20	نقطہ
 =dynamic	96ae	ڈائنامک
 =edge	d83c	کنارہ
 =end	75aa	آخر
@@ -1066,6 +1068,7 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =left	ec70	بائیں
 =light	1e2f	روشن
 =light-grey	ed41	ہلکا خاکستری
+=line	1627	لکیر
 =lines	263c	لائنیں
 =lock	7842	لاک
 =low	6a81	کم

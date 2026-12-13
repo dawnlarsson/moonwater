@@ -2652,19 +2652,42 @@ static void check_compositor_chip_clip(void)
 }
 
 
-/* The arrangement rows written before the split ask for: every tray item after the tasks and the clock a cell of the tray, as `taskbar item ...
-   after` and `taskbar clock tray` set; and the standard one back. */
-static void taskbar_classic(void)
+/* The standard layout, band, with none of its values the person's own: the launcher and the tasks at the band's start, the tray at its end. */
+static void taskbar_standard(void)
 {
-    taskbar.tray_before = 0, taskbar.clock_tray = 1;
+    taskbar_layout_set(TASKBAR_LAYOUT_BAND, 0, (const int[TASKBAR_SPECS]){0});
     taskbar_changed();
 }
 
-static void taskbar_standard(void)
+static void taskbar_classic(void)
 {
-    taskbar.tray_before = 1u << 1 | 1u << 2, taskbar.clock_tray = 0;
-    taskbar.moon_zone = TASKBAR_ZONE_CENTRE, taskbar.tasks_zone = TASKBAR_ZONE_SPLIT, taskbar.tasks_right = 0;
-    taskbar_changed();
+    taskbar_standard();
+}
+
+/* The tray: the cells at the plate's end (the overflow, the tray's items, share, keyboard, notices, the microphone, the status cell and
+   the clock), which touch, as one rectangle; false when none is laid. */
+static int tray_span(const struct taskbar_view *view, int *x, int *y, int *w, int *h)
+{
+    static const int ids[] = {TASKBAR_OVERFLOW, TASKBAR_SHARE, TASKBAR_KEYBOARD, TASKBAR_NOTICES, TASKBAR_MIC, TASKBAR_STATUS, TASKBAR_CLOCK};
+    const int named = (int)(sizeof(ids) / sizeof(ids[0]));
+    int r[4] = {0, 0, 0, 0}, any = 0, cx, cy, cw, ch;
+
+    for (int k = 0; k < named + TASKBAR_TRAY_ITEM_MAX; k++)
+    {
+        if (!taskbar_slot(view, k < named ? ids[k] : TASKBAR_TRAY_ITEM_BASE - (k - named), &cx, &cy, &cw, &ch))
+            continue;
+        if (!any || cx < r[0])
+            r[0] = cx;
+        if (!any || cy < r[1])
+            r[1] = cy;
+        if (!any || cx + cw > r[2])
+            r[2] = cx + cw;
+        if (!any || cy + ch > r[3])
+            r[3] = cy + ch;
+        any = 1;
+    }
+    *x = r[0], *y = r[1], *w = r[2] - r[0], *h = r[3] - r[1];
+    return any;
 }
 
 /*
@@ -2715,9 +2738,8 @@ static void check_compositor_shared(void)
     struct compositor_target t;
     int mark[4], differs = 0, outside = 0;
 
-    // The moon and the tasks at the band's start, so the shared edge in the middle of the screen is no pill's down to its last row.
-    taskbar.moon_zone = TASKBAR_ZONE_START, taskbar.tasks_zone = TASKBAR_ZONE_START;
-    taskbar_changed();
+    // The launcher and the tasks at the band's start, so the shared edge in the middle of the screen is no button's down to its last row.
+    taskbar_standard();
     if (mapped < 0 && mapped > -4096)
     {
         check("shared: the table is mapped", false);
@@ -2971,111 +2993,43 @@ static int look_luma(unsigned int colour)
         return (int)((299 * (colour >> 16 & 255) + 587 * (colour >> 8 & 255) + 114 * (colour & 255)) / 1000);
 }
 
-/* The tray's format (`taskbar tray`): what setting_tray_valid takes and refuses, what the tray says for a format (a {name}
-   filled in, the braces doubled, UTF-8 whole), that a format of the person's is one text over the whole tray (no clock
-   or battery cell of its own), that the standard and default are the tray as it always was, and that a long one leaves
-   the tabs half of the band. */
+/* The taskbar's clock (`time format`, `time date`): the time in two-digit hours and minutes, the date in the order asked for, and the
+   notices, the microphone and the status cell (the volume, then the battery) cells of their own that a press finds as themselves. */
 static void check_taskbar_tray(void)
 {
-    static const char *const good[] = {SETTING_TASKBAR_TRAY_STANDARD, "{time.24h.hour}:{time.24h.min}", "{{x}} {host}",
-                                       "{date.weekday} {date.day} {date.monthname}  {cpu.load}  {mem.used}%  {temp}C", "no names at all",
-                                       "\xe6\x97\xa5\xe6\x9c\xac {battery.percent}", "\xed\x9f\xbf \xf4\x8f\xbf\xbf", "", null};
-    static const char *const bad[] = {"{nope}", "{battery", "}", "a}b", "{}", "{ battery}", "tab\there", "\xff", "\xe6\x97",
-                                      "{time.24h.hour}{", "\xe0\x80\x80", "\xe0\x90\x80", "\xed\xa0\x80", "\xf0\x80\x80\x80",
-                                      "\xf4\x90\x80\x80", null};
-    char long_format[SETTING_TRAY_MOST + 8];
     struct taskbar_view view;
-    int x, y, w, h, bx, by, bw, bh, cx, cy, cw, ch;
-    positive where = 99;
-
-    for (int at = 0; good[at]; at++)
-        check("tray format: a format that names what there is and is whole text is taken", setting_tray_valid(good[at], null));
-    for (int at = 0; bad[at]; at++)
-        check("tray format: one that names what is not there, is not paired, or is not printable text is refused", !setting_tray_valid(bad[at], &where));
-    setting_tray_valid("ab{nope}", &where);
-    check("tray format: a refusal says where it goes wrong", where == 2);
-    for (unsigned int at = 0; at < sizeof(long_format) - 1; at++)
-        long_format[at] = 'a';
-    long_format[SETTING_TRAY_MOST] = 0;
-    check("tray format: the most bytes is taken", setting_tray_valid(long_format, null));
-    long_format[SETTING_TRAY_MOST] = 'a';
-    long_format[SETTING_TRAY_MOST + 1] = 0;
-    check("tray format: and one more is not", !setting_tray_valid(long_format, null));
+    int vx, vy, vw, vh, mx, my, mw, mh, nx, ny, nw, nh, cx, cy, cw, ch;
 
     compositor_zero();
     compositor.width = 2560;
     compositor.height = 1440;
     compositor.scale = 100;
     taskbar_settings_set("bottom", "primary", "battery none\n");
-    taskbar_tray_set(SETTING_TASKBAR_TRAY_STANDARD);
-    check("tray format: the standard is the tray as it always was", !taskbar.tray_custom);
-    taskbar_tray_set("default");
-    check("tray format: and so is default", !taskbar.tray_custom);
-    taskbar_tray_set("T{{{time.24h.hour}:{time.24h.min}}}!\n");
-    check("tray format: a format of the person's is drawn as a text of its own", taskbar.tray_custom &&
-          taskbar.tray_text[0] == 'T' && taskbar.tray_text[1] == '{' && taskbar.tray_text[4] == ':' && taskbar.tray_text[7] == '}' &&
-          taskbar.tray_text[8] == '!' && !taskbar.tray_text[9] && taskbar.tray_chars == 9);
-    check("tray format: the hour and the minute are two digits", taskbar.tray_text[2] >= '0' && taskbar.tray_text[2] <= '2' &&
-          taskbar.tray_text[3] >= '0' && taskbar.tray_text[3] <= '9' && taskbar.tray_text[5] >= '0' && taskbar.tray_text[5] <= '5' &&
-          taskbar.tray_text[6] >= '0' && taskbar.tray_text[6] <= '9');
+    taskbar_layout_set(TASKBAR_LAYOUT_BAND, 0, (const int[TASKBAR_SPECS]){0});
+    taskbar_clock_set(SETTING_TASKBAR_CLOCK_24H, SETTING_TASKBAR_DATE_YMD, 0);
+    check("taskbar clock: the time is the hour and the minute, two digits each", taskbar.clock_chars == 5 && taskbar.clock_text[2] == ':' &&
+          taskbar.clock_text[0] >= '0' && taskbar.clock_text[0] <= '2' && taskbar.clock_text[3] >= '0' && taskbar.clock_text[3] <= '5');
+    check("taskbar clock: the date is year first", taskbar.date_chars == 10 && taskbar.date_text[4] == '-' && taskbar.date_text[7] == '-');
+    taskbar_clock_set(SETTING_TASKBAR_CLOCK_24H, SETTING_TASKBAR_DATE_DMY, 0);
+    check("taskbar clock: day first", taskbar.date_text[2] == '.' && taskbar.date_text[5] == '.');
+    taskbar_clock_set(SETTING_TASKBAR_CLOCK_12H, SETTING_TASKBAR_DATE_MDY, 1);
+    check("taskbar clock: month first, and 12 hours says which half of the day", taskbar.date_text[2] == '/' && taskbar.clock_12h &&
+          taskbar.clock_chars > 5);
+    taskbar_volume_set(1, 50, 0, 0);
+    taskbar_mic_set(1, 0);
+    taskbar_notices_set(1, WINDOWS_ISSUE_WARNING);
     view = compositor_taskbar_view();
-    check("tray format: the tray is one slot, with no clock or battery cell inside it", taskbar_slot(&view, -2, &x, &y, &w, &h) &&
-          !taskbar_slot(&view, -3, &cx, &cy, &cw, &ch) && !taskbar_slot(&view, -4, &bx, &by, &bw, &bh));
-    {
-        int vx, vy, vw, vh, mx, my, mw, mh, nx, ny, nw, nh;
-
-        taskbar_tray_set(SETTING_TASKBAR_TRAY_STANDARD_12H);
-        taskbar_volume_set(1, 50, 0, 0);
-        taskbar_mic_set(1, 0);
-        taskbar_notices_set(1, WINDOWS_ISSUE_WARNING);
-        view = compositor_taskbar_view();
-        check("tray format: 12h clock keeps notices, mic, and volume cells",
-              taskbar_slot(&view, TASKBAR_NOTICES, &nx, &ny, &nw, &nh) &&
-              taskbar_slot(&view, TASKBAR_MIC, &mx, &my, &mw, &mh) &&
-              taskbar_slot(&view, TASKBAR_VOLUME, &vx, &vy, &vw, &vh) &&
-              taskbar_hit_reach(&view, nx + nw / 2, ny + nh / 2, 0) == TASKBAR_NOTICES &&
-              taskbar_hit_reach(&view, mx + mw / 2, my + mh / 2, 0) == TASKBAR_MIC &&
-              taskbar_hit_reach(&view, vx + vw / 2, vy + vh / 2, 0) == TASKBAR_VOLUME);
-        taskbar_volume_set(0, 0, 0, 0);
-        taskbar_mic_set(0, 0);
-        taskbar_notices_set(0, 0);
-    }
-    taskbar_tray_set("\xe6\x97\xa5\xe6\x9c\xac {host}");
-    check("tray format: a character is counted once, not by its bytes", taskbar.tray_custom && taskbar.tray_chars >= 3);
-    {
-        // Fifteen host names of 31 bytes fill the tray's text to its end, and the three {{ after them have no room: the
-        // text ends inside its buffer and what follows it is untouched (it took one byte and its end past it for each).
-        // /proc/version's first line stands for a host name that long; the format is 96 bytes, which the setting takes.
-        char wide[SETTING_TRAY_MOST + 1];
-        int length = 0, ended = 0;
-
-        for (int each = 0; each < 15; each++)
-            for (const char *name = "{host}"; *name; name++)
-                wide[length++] = *name;
-        for (int each = 0; each < 6; each++)
-            wide[length++] = '{';
-        wide[length] = 0;
-        taskbar_host_file = "/proc/version";
-        taskbar.launcher = 0x5a5a5a5a;
-        taskbar_tray_set(wide);
-        for (unsigned int at = 0; at < sizeof(taskbar.tray_text); at++)
-            ended |= !taskbar.tray_text[at];
-        check("tray format: fifteen long host names and three braces end inside the tray's text, and nothing after it is written",
-              setting_tray_valid(wide, null) && taskbar.tray_custom && ended && taskbar.launcher == 0x5a5a5a5a &&
-                  taskbar.tray_chars < (int)sizeof(taskbar.tray_text));
-        taskbar.launcher = 0;
-        taskbar_host_file = "/proc/sys/kernel/hostname";
-    }
-    taskbar_tray_set("{nope} is refused where it is kept, and if the file is edited by hand it is the standard");
-    check("tray format: a file that holds what is refused is the standard", !taskbar.tray_custom);
-    for (unsigned int at = 0; at < sizeof(long_format) - 1; at++)
-        long_format[at] = 'W';
-    long_format[SETTING_TRAY_MOST] = 0;
-    taskbar_tray_set(long_format);
-    view = compositor_taskbar_view();
-    taskbar_band(&view, &bx, &by, &bw, &bh);
-    check("tray format: a long one leaves the tabs half of the band", taskbar_slot(&view, -2, &x, &y, &w, &h) && w <= bw / 2);
-    taskbar_tray_set("");
+    check("taskbar clock: the clock, the notices, the mic and the status are cells a press finds as themselves",
+          taskbar_slot(&view, TASKBAR_CLOCK, &cx, &cy, &cw, &ch) && taskbar_slot(&view, TASKBAR_NOTICES, &nx, &ny, &nw, &nh) &&
+          taskbar_slot(&view, TASKBAR_MIC, &mx, &my, &mw, &mh) && taskbar_slot(&view, TASKBAR_STATUS, &vx, &vy, &vw, &vh) &&
+          taskbar_hit_reach(&view, cx + cw / 2, cy + ch / 2, 0) == TASKBAR_CLOCK &&
+          taskbar_hit_reach(&view, nx + nw / 2, ny + nh / 2, 0) == TASKBAR_NOTICES &&
+          taskbar_hit_reach(&view, mx + mw / 2, my + mh / 2, 0) == TASKBAR_MIC &&
+          taskbar_hit_reach(&view, vx + vw / 2, vy + vh / 2, 0) == TASKBAR_STATUS);
+    taskbar_volume_set(0, 0, 0, 0);
+    taskbar_mic_set(0, 0);
+    taskbar_notices_set(0, 0);
+    taskbar_clock_set(SETTING_TASKBAR_CLOCK_24H, SETTING_TASKBAR_DATE_YMD, 0);
 }
 
 /* The taskbar's geometry with no card and no font: where the band sits for each position, that the tray (here the battery, the clock
@@ -3100,22 +3054,23 @@ static void check_taskbar_geometry(void)
 
         taskbar_settings_set(positions[at], "primary", "battery none\n");
         view = compositor_taskbar_view();
-        check("taskbar: with the battery none, no battery cell is drawn", !taskbar_slot(&view, -4, &bx, &by, &bw, &bh));
+        check("taskbar: with the battery none and no sound, no status cell is drawn", !taskbar_slot(&view, TASKBAR_STATUS, &bx, &by, &bw, &bh));
         taskbar.battery_item = 1, taskbar.battery_percent = 50;
         taskbar_changed();
         view = compositor_taskbar_view();
         taskbar_band(&view, &x, &y, &w, &h);
         check("taskbar: the band is on its own edge of a 2560 by 1440 output, as thick as the panel", x == band[at][0] && y == band[at][1] && w == band[at][2] && h == band[at][3]);
-        check("taskbar: the tray is inside the band, after the moon along it", taskbar_slot(&view, -2, &tx, &ty, &tw, &th) && taskbar_slot(&view, TASKBAR_LAUNCHER, &mx, &my, &mw, &mh) &&
+        check("taskbar: the tray is inside the band, after the launcher along it", tray_span(&view, &tx, &ty, &tw, &th) && taskbar_slot(&view, TASKBAR_LAUNCHER, &mx, &my, &mw, &mh) &&
               tx >= x && ty >= y && tx + tw <= x + w && ty + th <= y + h && (at < 2 ? tx >= mx + mw : ty >= my + mh));
-        check("taskbar: a point in the tray is the tray, a point off the band is none", taskbar_hit_reach(&view, tx + tw / 2, ty + th / 2, 0) == -2 &&
+        check("taskbar: a point in the status cell is it, a point off the band is none",
+              taskbar_slot(&view, TASKBAR_STATUS, &bx, &by, &bw, &bh) && taskbar_hit_reach(&view, bx + bw / 2, by + bh / 2, 0) == TASKBAR_STATUS &&
               taskbar_hit_reach(&view, 1280, 700, 0) == TASKBAR_HIT_NONE);
         taskbar.battery_item = 0;
     }
 
     /* The battery follows the "battery" line of the kept settings (/root/tune, as the battery verb writes it): none
        shows nothing, a name that is not a battery shows nothing, and auto (no line) shows the first battery there is.
-       A battery is drawn just before the clock, so its cell ends where the clock's begins. */
+       A battery is drawn in the status cell just before the clock, so its cell ends where the clock's begins. */
     compositor_zero();
     compositor.width = 2560;
     compositor.height = 1440;
@@ -3131,11 +3086,11 @@ static void check_taskbar_geometry(void)
             struct taskbar_view view = compositor_taskbar_view();
             int ax, ay, aw, ah, clx, cly, clw, clh;
 
-            check("taskbar: auto draws a battery cell exactly when the machine has a battery to read",
-                  taskbar_slot(&view, -4, &ax, &ay, &aw, &ah) == present);
+            check("taskbar: auto draws the status cell exactly when the machine has a battery to read",
+                  taskbar_slot(&view, TASKBAR_STATUS, &ax, &ay, &aw, &ah) == present);
             if (present)
-                check("taskbar: an auto battery's cell is just left of the clock",
-                      taskbar_slot(&view, -3, &clx, &cly, &clw, &clh) && ax + aw == clx && ay == cly && ah == clh);
+                check("taskbar: an auto battery's status cell is just left of the clock",
+                      taskbar_slot(&view, TASKBAR_CLOCK, &clx, &cly, &clw, &clh) && ax + aw == clx && ay == cly && ah == clh);
         }
     }
     taskbar_settings_set("bottom", "primary", "battery nosuchbattery\n");
@@ -3143,14 +3098,14 @@ static void check_taskbar_geometry(void)
         struct taskbar_view view = compositor_taskbar_view();
         int bx, by, bw, bh;
 
-        check("taskbar: a battery the machine does not have is not drawn", !taskbar_slot(&view, -4, &bx, &by, &bw, &bh));
+        check("taskbar: a battery the machine does not have is not drawn", !taskbar_slot(&view, TASKBAR_STATUS, &bx, &by, &bw, &bh));
     }
     taskbar_settings_set("bottom", "primary", "battery none\n");
     {
         struct taskbar_view view = compositor_taskbar_view();
         int bx, by, bw, bh;
 
-        check("taskbar: the battery set to none is not drawn", !taskbar_slot(&view, -4, &bx, &by, &bw, &bh));
+        check("taskbar: the battery set to none is not drawn", !taskbar_slot(&view, TASKBAR_STATUS, &bx, &by, &bw, &bh));
     }
 }
 
@@ -3426,7 +3381,6 @@ static void check_taskbar_fullscreen(void)
         compositor.height = BAND_H;
         compositor.scale = 100;
         taskbar_settings_set(words[at], "primary", "battery none\n");
-        taskbar_tray_set("");
         compositor.showing[1] = 1;
         compositor_spaces_ensure();
         band_fullscreen_set(1);
@@ -3530,7 +3484,6 @@ static void check_taskbar_launcher(void)
 
     compositor_zero();
     compositor.width = BAND_W, compositor.height = BAND_H, compositor.scale = 100;
-    taskbar_tray_set("");
     {
         int own = taskbar_bit(TASKBAR_LAUNCHER) != taskbar_bit(-2) && taskbar_bit(-2) != taskbar_bit(TASKBAR_TAB_BITS - 1);
 
@@ -3608,99 +3561,84 @@ static void check_taskbar_launcher(void)
 }
 
 /*
-        The band's arrangement. In the standard one the tasks are split round the moon, a task to its right and the next to its left, each
-        further out than the last; the sound and the microphone are a pill at the far left and the notices and the battery one at the far
-        right; every pill is inside the band, none meets another, and between two of them is the kit's gap twice. The same holds at three
-        output widths with 3 and 8 tasks, and with 30 the tasks are each their icon alone and still clear of the moon and the trays. A point
-        in the middle of anything drawn is that thing, and a point between two pills is nothing. The other arrangements: all in the middle
-        (the moon, then the tasks, then the tray), the moon at the start and the tasks at the end; and reading from the right, the split
-        turned over (the first task to the moon's left).
+        The band's arrangement. In the standard layout (band) the launcher is at the plate's start, the tasks after it in their order, and
+        the tray's cells and the clock after them; every task is inside the plate and the plate inside the band. The same holds at three
+        output widths with 3, 8 and 30 tasks, and with 30 the tasks are each their icon alone. A point in the middle of anything drawn is
+        that thing. The other layouts: centered, the launcher and the tasks in the middle of the screen; dock, a plate as long as what it
+        holds, in the middle and floating in from the edge; and reading from the right, the band turned over (the launcher at the right).
 */
 static int centre_slots(const struct taskbar_view *view, int *rect, int which)
 {
     return taskbar_slot(view, which, &rect[0], &rect[1], &rect[2], &rect[3]);
 }
 
+static int centre_off(int a, int b)
+{
+    return a > b ? a - b : b - a;
+}
+
 static void check_taskbar_centre(void)
 {
     static const unsigned char lengths[30] = {5, 15, 30, 8, 12, 20, 6, 10, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30};
     static const int widths[3] = {1280, 1920, 3840}, counts[3] = {3, 8, 30};
-    b32 alternate = true, trays = true, apart = true, inside = true, bare = true, hits = true, gaps_none = true;
+    b32 order = true, inside = true, bare = true, hits = true;
 
     language_directory = "languages/";
     compositor_zero();
     compositor.width = BAND_W, compositor.height = BAND_H, compositor.scale = 100;
-    taskbar_tray_set("");
     taskbar_volume_set(1, 50, 0, 0);
     taskbar_mic_set(1, 0);
     taskbar_notices_set(1, WINDOWS_ISSUE_WARNING);
+    taskbar_standard();
     for (int wi = 0; wi < 3; wi++)
         for (int ci = 0; ci < 3; ci++)
         {
             struct taskbar_view view;
-            int moon[4], band[4], slot[TASKBAR_TAB_BITS][4], before[4], after[4], count = counts[ci], gap = TASKBAR_GAP * 2, pills[64][4], listed = 0, which;
+            int moon[4], band[4], plate[4], clock[4], slot[4], last = -1, count = counts[ci], which, radius, shown = 0;
 
             memory_zero(&view, sizeof(view));
             view.width = widths[wi], view.height = 1080, view.scale = 100, view.position = TASKBAR_BOTTOM, view.count = (unsigned int)count, view.lengths = lengths;
             taskbar_settings_set("bottom", "primary", "battery none\n");
             taskbar_band(&view, &band[0], &band[1], &band[2], &band[3]);
-            if (!centre_slots(&view, moon, TASKBAR_LAUNCHER) || !centre_slots(&view, before, TASKBAR_TRAY_BEFORE) || !centre_slots(&view, after, TASKBAR_TRAY))
+            if (!centre_slots(&view, moon, TASKBAR_LAUNCHER) || !centre_slots(&view, clock, TASKBAR_CLOCK) ||
+                !taskbar_plate(&view, 0, &which, &plate[0], &plate[1], &plate[2], &plate[3], &radius))
             {
-                alternate = trays = false;
+                order = false;
                 continue;
             }
+            inside &= which == TASKBAR_TABS && plate[0] >= band[0] && plate[0] + plate[2] <= band[0] + band[2] && plate[1] >= band[1] &&
+                      plate[1] + plate[3] <= band[1] + band[3];
+            last = moon[0] + moon[2];
             for (int at = 0; at < count; at++)
-                if (!centre_slots(&view, slot[at], at))
-                    alternate = false;
-            // A task to the moon's right, the next to its left, each further out than the last on its side.
-            for (int at = 0; at < count && alternate; at++)
             {
-                int right = at % 2 == 0;
-
-                alternate &= right ? slot[at][0] >= moon[0] + moon[2] : slot[at][0] + slot[at][2] <= moon[0];
-                if (at >= 2)
-                    alternate &= right ? slot[at][0] >= slot[at - 2][0] + slot[at - 2][2] : slot[at][0] + slot[at][2] <= slot[at - 2][0];
+                if (!centre_slots(&view, slot, at))
+                    continue;
+                shown++;
+                // After the launcher and the task before it, before the clock, inside the plate, and a press in its middle is it.
+                order &= slot[0] >= last && slot[0] + slot[2] <= clock[0];
+                inside &= slot[0] >= plate[0] && slot[0] + slot[2] <= plate[0] + plate[2];
+                hits &= taskbar_hit_reach(&view, slot[0] + slot[2] / 2, slot[1] + slot[3] / 2, 0) == at;
+                if (count == 30 && widths[wi] <= 1920)
+                    bare &= slot[2] <= taskbar_px(TASKBAR_SPEC_TILE, 100);
+                last = slot[0] + slot[2];
             }
-            // The sound and the microphone outermost at the left, the notices and the battery at the right.
-            for (int at = 0; at < count; at++)
-                trays &= before[0] + before[2] <= slot[at][0] && after[0] >= slot[at][0] + slot[at][2];
-            // The pills, in order along the band: inside it, and the kit's gap twice between each and the next.
-            while (listed < 64 && taskbar_plate(&view, listed, &which, &pills[listed][0], &pills[listed][1], &pills[listed][2], &pills[listed][3]))
-                listed++;
-            for (int k = 0; k < listed; k++)
-            {
-                inside &= pills[k][0] >= band[0] && pills[k][0] + pills[k][2] <= band[0] + band[2] && pills[k][1] >= band[1] && pills[k][1] + pills[k][3] <= band[1] + band[3];
-                if (k)
-                {
-                    apart &= pills[k][0] - (pills[k - 1][0] + pills[k - 1][2]) >= gap;
-                    // A point in the middle of the space between two pills is nothing.
-                    gaps_none &= taskbar_hit_reach(&view, (pills[k - 1][0] + pills[k - 1][2] + pills[k][0]) / 2, pills[k][1] + pills[k][3] / 2, 0) == TASKBAR_HIT_NONE;
-                }
-            }
-            // A point in the middle of anything drawn is it.
+            order &= count == 30 ? shown > 0 : shown == count;
             hits &= taskbar_hit_reach(&view, moon[0] + moon[2] / 2, moon[1] + moon[3] / 2, 0) == TASKBAR_LAUNCHER;
-            for (int at = 0; at < count; at++)
-                hits &= taskbar_hit_reach(&view, slot[at][0] + slot[at][2] / 2, slot[at][1] + slot[at][3] / 2, 0) == at;
             {
-                static const int cells[3] = {TASKBAR_MIC, TASKBAR_VOLUME, TASKBAR_NOTICES};
+                static const int cells[4] = {TASKBAR_MIC, TASKBAR_STATUS, TASKBAR_NOTICES, TASKBAR_CLOCK};
 
-                for (int k = 0; k < 3; k++)
+                for (int k = 0; k < 4; k++)
                 {
                     int cell[4];
 
                     hits &= centre_slots(&view, cell, cells[k]) && taskbar_hit_reach(&view, cell[0] + cell[2] / 2, cell[1] + cell[3] / 2, 0) == cells[k];
                 }
             }
-            // Thirty: each task its icon alone, its padding either side of it.
-            if (count == 30 && widths[wi] <= 1920)
-                for (int at = 0; at < count; at++)
-                    bare &= slot[at][2] <= 16 + 2 * TASKBAR_PADDING_STANDARD;
         }
-    check("taskbar arrangement: split round the moon, the first task to its right and the next to its left, each further out than the last, at three widths and 3, 8 and 30 tasks", alternate);
-    check("taskbar arrangement: the sound and the microphone are the outermost pill at the left, the notices and the battery at the right", trays);
-    check("taskbar arrangement: every pill is inside the band, the kit's gap twice from the next, and none meets another", inside && apart);
-    check("taskbar arrangement: a point in the middle of the moon, a task or a tray cell is it, and a point between two pills is nothing", hits && gaps_none);
-    check("taskbar arrangement: thirty tasks are each their icon alone, still clear of the moon and the trays", bare);
+    check("taskbar arrangement: the launcher at the start, then the tasks in their order, then the clock, at three widths and 3, 8 and 30 tasks", order);
+    check("taskbar arrangement: every task is inside the plate, and the plate inside the band", inside);
+    check("taskbar arrangement: a point in the middle of the launcher, a task or a tray cell is it", hits);
+    check("taskbar arrangement: thirty tasks are each their icon alone", bare);
     // Two hundred windows on a band of 1920: every one has a tab, the icons that fit a strip with a chevron at each end that has more,
     // the window with the keys always in it, a press on a chevron a page on, the wheel a tab, and none past the band.
     {
@@ -3710,7 +3648,7 @@ static void check_taskbar_centre(void)
         static __typeof__(taskbar) kept_taskbar;
 
         kept_taskbar = taskbar;
-        taskbar_arrange_set(TASKBAR_ZONE_CENTRE, TASKBAR_ZONE_START, 0, 0, 1u << 1 | 1u << 2, 0, 0, 60, 0);
+        taskbar_standard();
         memory_zero(&view, sizeof(view));
         check_view_tabs(&view);
         view.width = 1920, view.height = 1080, view.scale = 100, view.position = TASKBAR_BOTTOM, view.count = 200, view.lengths = strip_lengths;
@@ -3760,25 +3698,32 @@ static void check_taskbar_centre(void)
         taskbar_changed();
     }
 
-    // The earlier arrangements, and the split read from the right.
+    // The other layouts, and the band read from the right.
     {
         struct taskbar_view view;
-        int moon[4], first[4], second[4], tray[4];
-        b32 together, ends, turned;
+        int moon[4], first[4], last[4], plate[4], band[4], which, radius;
+        b32 centred, dock, turned;
 
         memory_zero(&view, sizeof(view));
         view.width = 1920, view.height = 1080, view.scale = 100, view.position = TASKBAR_BOTTOM, view.count = 3, view.lengths = lengths;
-        taskbar.tasks_zone = TASKBAR_ZONE_CENTRE, taskbar.tray_before = 0;
-        together = centre_slots(&view, moon, TASKBAR_LAUNCHER) && centre_slots(&view, first, 0) && centre_slots(&view, second, 2) && centre_slots(&view, tray, TASKBAR_TRAY) &&
-                   moon[0] + moon[2] <= first[0] && first[0] < second[0] && second[0] + second[2] <= tray[0];
-        taskbar.moon_zone = TASKBAR_ZONE_START, taskbar.tasks_zone = TASKBAR_ZONE_END;
-        ends = centre_slots(&view, moon, TASKBAR_LAUNCHER) && centre_slots(&view, tray, TASKBAR_TRAY) && moon[0] < 40 && tray[0] + tray[2] > 1920 - 40;
-        taskbar.moon_zone = TASKBAR_ZONE_CENTRE, taskbar.tasks_zone = TASKBAR_ZONE_SPLIT, taskbar.tray_before = 1u << 1 | 1u << 2;
+        taskbar_layout_set(TASKBAR_LAYOUT_CENTRED, 0, (const int[TASKBAR_SPECS]){0});
+        taskbar_changed();
+        centred = centre_slots(&view, moon, TASKBAR_LAUNCHER) && centre_slots(&view, first, 0) && centre_slots(&view, last, 2) &&
+                  moon[0] + moon[2] <= first[0] && first[0] < last[0] && centre_off((moon[0] + last[0] + last[2]) / 2, 960) <= 4;
+        taskbar_layout_set(TASKBAR_LAYOUT_DOCK, 0, (const int[TASKBAR_SPECS]){0});
+        taskbar_changed();
+        taskbar_band(&view, &band[0], &band[1], &band[2], &band[3]);
+        dock = taskbar_plate(&view, 0, &which, &plate[0], &plate[1], &plate[2], &plate[3], &radius) && plate[2] < band[2] / 2 &&
+               centre_off(plate[0] + plate[2] / 2, 960) <= 4 && plate[1] + plate[3] == 1080 - taskbar_px(TASKBAR_SPEC_EDGE, 100) &&
+               plate[3] == taskbar_px(TASKBAR_SPEC_SIZE, 100) && radius == taskbar_px(TASKBAR_SPEC_ROUND, 100);
+        taskbar_standard();
         language_take('a' | 'r' << 8);
-        turned = centre_slots(&view, moon, TASKBAR_LAUNCHER) && centre_slots(&view, first, 0) && first[0] + first[2] <= moon[0];
+        turned = centre_slots(&view, moon, TASKBAR_LAUNCHER) && centre_slots(&view, first, 0) && first[0] + first[2] <= moon[0] &&
+                 moon[0] + moon[2] > 1920 - 2 * taskbar_px(TASKBAR_SPEC_TILE, 100);
         language_take(0);
-        check("taskbar arrangement: all in the middle is the moon, then the tasks, then the tray; the moon at the start and the tasks at the end are at the band's ends; read from the right the split is turned over",
-              together && ends && turned);
+        check("taskbar layouts: centered is the launcher and the tasks in the middle of the screen; dock a short plate in the middle, in from "
+              "the edge, as thick and as round as the layout says; read from the right the band is turned over",
+              centred && dock && turned);
     }
     taskbar_volume_set(0, 0, 0, 0);
     taskbar_mic_set(0, 0);
@@ -3787,17 +3732,16 @@ static void check_taskbar_centre(void)
 }
 
 /*
-        `taskbar tasks grouped separate`: each task a plate of its own, the kit's gap twice between them, split about the moon by turns as
-        grouped ones are, a press on each its own and the highlight still moving from one to the next. `taskbar edge`: the band in from the
-        screen's edge by as many pixels at its scale, out past it by fewer than 0 but no further than shows TASKBAR_EDGE_KEEP of a pill,
-        and what a press finds and what the launcher opens beside it go with it.
+        The layout's values of the person's own (`taskbar size`, `taskbar edge`, `taskbar gap`, `taskbar titles`, `taskbar corners`): the band
+        as thick as asked, in from the screen's edge by as many pixels at its scale, the tasks the gap asked apart, each its icon alone with
+        titles off, and the plate's corners the radius asked; what a press finds and the launcher's anchor go with the band.
 */
 static void check_bar_options(void)
 {
     static unsigned char lengths[4] = {5, 15, 30, 8};
     struct taskbar_view view;
-    int bx, by, bw, bh, x[4][4], which, px, py, pw, ph, plates = 0, gap = TASKBAR_GAP;
-    b32 apart = 1, split, pressed = 1, edges = 1, held, followed = 1;
+    int own[TASKBAR_SPECS] = {0}, bx, by, bw, bh, ex, ey, ew, eh, x[4][4], which, px, py, pw, ph, radius;
+    b32 thick, edges = 1, followed = 1, gaps = 1, icons = 1, round;
 
     compositor_zero();
     memory_zero(&taskbar_bands, sizeof(taskbar_bands));
@@ -3805,46 +3749,48 @@ static void check_bar_options(void)
     view.width = BAND_W, view.height = BAND_H, view.scale = 100, view.position = TASKBAR_BOTTOM, view.count = 4, view.lengths = lengths;
     taskbar_settings_set("bottom", "primary", "battery none\n");
     taskbar_standard();
-    taskbar_bar_set(1, 0);
-    for (int at = 0; at < 4; at++)
-        taskbar_slot(&view, at, &x[at][0], &x[at][1], &x[at][2], &x[at][3]);
-    for (int at = 0; taskbar_plate(&view, at, &which, &px, &py, &pw, &ph); at++)
-        plates += which >= 0;
-    // Task 0 right of the moon, 1 left, 2 right of 0, 3 left of 1: each pair on a side the gap twice apart.
-    apart = plates == 4 && x[2][0] - (x[0][0] + x[0][2]) == 2 * gap && x[1][0] - (x[3][0] + x[3][2]) == 2 * gap;
-    split = x[0][0] > BAND_W / 2 && x[1][0] < BAND_W / 2;
-    for (int at = 0; at < 4; at++)
-        pressed &= taskbar_hit_reach(&view, x[at][0] + x[at][2] / 2, x[at][1] + x[at][3] / 2, 0) == at &&
-                   taskbar_hit_reach(&view, x[at][0] + x[at][2] + gap, x[at][1] + x[at][3] / 2, 0) != at;
-    taskbar_bar_set(0, 0);
     taskbar_band(&view, &bx, &by, &bw, &bh);
+    own[TASKBAR_SPEC_SIZE] = 64;
+    taskbar_layout_set(TASKBAR_LAYOUT_BAND, 1u << TASKBAR_SPEC_SIZE, own);
+    taskbar_changed();
+    taskbar_band(&view, &ex, &ey, &ew, &eh);
+    thick = bh == taskbar_layouts[TASKBAR_LAYOUT_BAND][TASKBAR_SPEC_SIZE] && eh == 64 && ey + eh == by + bh;
+    own[TASKBAR_SPEC_SIZE] = 0;
     for (int each = 0; each < 4; each++)
     {
-        static const int asked[4] = {16, 32, -12, 8};
-        int ex, ey, ew, eh, mx, my, mw, mh;
+        static const int asked[4] = {16, 32, 8, 0};
+        int mx, my, mw, mh;
 
-        taskbar_bar_set(0, asked[each]);
+        own[TASKBAR_SPEC_EDGE] = asked[each];
+        taskbar_layout_set(TASKBAR_LAYOUT_BAND, 1u << TASKBAR_SPEC_EDGE, own);
+        taskbar_changed();
         taskbar_band(&view, &ex, &ey, &ew, &eh);
-        edges &= ey == by - asked[each] && eh == bh;
-        followed &= taskbar_anchor(&view, TASKBAR_LAUNCHER, &mx, &my, &mw, &mh) && my == ey &&
-                    taskbar_hit_reach(&view, mx + mw / 2, ey + eh / 2, 0) == TASKBAR_LAUNCHER;
+        edges &= eh == bh + asked[each] && taskbar_plate(&view, 0, &which, &px, &py, &pw, &ph, &radius) && py + ph == BAND_H - asked[each];
+        followed &= taskbar_anchor(&view, TASKBAR_LAUNCHER, &mx, &my, &mw, &mh) && taskbar_hit_reach(&view, mx + mw / 2, my + mh / 2, 0) == TASKBAR_LAUNCHER;
     }
-    // Past the edge, no further than shows TASKBAR_EDGE_KEEP of a pill.
-    taskbar_bar_set(0, TASKBAR_EDGE_LEAST);
-    {
-        int ex, ey, ew, eh, inset = taskbar_inset(100), high = bh - 2 * inset;
-
-        taskbar_band(&view, &ex, &ey, &ew, &eh);
-        held = ey > by && ey - by <= high * (100 - TASKBAR_EDGE_KEEP) / 100 + inset && BAND_H - (ey + inset) >= high * TASKBAR_EDGE_KEEP / 100;
-    }
-    taskbar_bar_set(0, 0);
+    own[TASKBAR_SPEC_EDGE] = 0;
+    own[TASKBAR_SPEC_GAP] = 12;
+    taskbar_layout_set(TASKBAR_LAYOUT_BAND, 1u << TASKBAR_SPEC_GAP, own);
+    taskbar_changed();
+    for (int at = 0; at < 4; at++)
+        gaps &= taskbar_slot(&view, at, &x[at][0], &x[at][1], &x[at][2], &x[at][3]) && (!at || x[at][0] - (x[at - 1][0] + x[at - 1][2]) == 12);
+    own[TASKBAR_SPEC_LABELS] = 0;
+    taskbar_layout_set(TASKBAR_LAYOUT_BAND, 1u << TASKBAR_SPEC_LABELS, own);
+    taskbar_changed();
+    for (int at = 0; at < 4; at++)
+        icons &= taskbar_slot(&view, at, &x[at][0], &x[at][1], &x[at][2], &x[at][3]) && x[at][2] == taskbar_px(TASKBAR_SPEC_TILE, 100);
+    own[TASKBAR_SPEC_ROUND] = 20;
+    taskbar_layout_set(TASKBAR_LAYOUT_BAND, 1u << TASKBAR_SPEC_ROUND, own);
+    taskbar_changed();
+    round = taskbar_plate(&view, 0, &which, &px, &py, &pw, &ph, &radius) && radius == 20;
+    taskbar_standard();
     taskbar_settings_set("bottom", "primary", "battery none\n");
-    check("taskbar tasks separate: each task a plate of its own, the kit's gap twice between them", apart);
-    check("taskbar tasks separate: still split about the moon by turns", split);
-    check("taskbar tasks separate: a press finds each task, and none in the gap after it", pressed);
-    check("taskbar edge: the band in from the screen's edge by the pixels asked, or out past it", edges);
-    check("taskbar edge: out, held to show the share of a pill that keeps it usable", held);
-    check("taskbar edge: the moon's press and the launcher's anchor go with it", followed);
+    check("taskbar size: the band as thick as asked, on the same edge", thick);
+    check("taskbar edge: the band in from the screen's edge by the pixels asked", edges);
+    check("taskbar edge: the launcher's press and its anchor go with it", followed);
+    check("taskbar gap: the tasks the gap asked apart", gaps);
+    check("taskbar titles: off, each task its icon alone", icons);
+    check("taskbar corners: the plate as round as asked", round);
 }
 
 /*
@@ -4618,7 +4564,7 @@ static void check_moon_motion(void)
 {
     static unsigned char lengths[3] = {5, 15, 30};
     struct taskbar_view view;
-    int sx, sy, sw, sh, which, px, py, pw, ph, damage[1][4];
+    int sx, sy, sw, sh, damage[1][4];
     positive now = 5000000000000ull;
     b32 rest, half, full, hit, back, reduced, turns, due, idle, own, glow_rest, inside = 1;
 
@@ -4629,12 +4575,11 @@ static void check_moon_motion(void)
     taskbar_settings_set("bottom", "primary", "battery none\n");
     taskbar_standard();
     taskbar.glides = 1, taskbar.moon_seen = 0, taskbar.moon_step = 0;
-    taskbar_spin_set(0); // the growth alone first, no turn
     ui_kit.test_clock = 1000000000ll;
     taskbar_slot(&view, TASKBAR_LAUNCHER, &sx, &sy, &sw, &sh);
     taskbar_moon_hover(-1);
     taskbar_moon_tick(now, 0);
-    rest = taskbar_moon_share() == 0 && taskbar_moon_more(&view) == 0;
+    rest = taskbar_moon_share() == 0;
     glow_rest = taskbar_moon_glow_level() == (b64)UI_ONE * TASKBAR_MOON_REST_GLOW / 100;
     // The pointer over it: half way through, between; after, grown by the whole share and its plate with it.
     taskbar_moon_hover(0);
@@ -4643,15 +4588,7 @@ static void check_moon_motion(void)
     half = taskbar_moon_tick(now, 0) && taskbar_moon_share() > 0 && taskbar_moon_share() < UI_ONE;
     ui_kit.test_clock += 1000000000ll;
     taskbar_moon_tick(now, 0);
-    full = taskbar_moon_share() == UI_ONE && taskbar_moon_more(&view) == (sw * TASKBAR_MOON_GROW + 199) / 200;
-    {
-        int found = 0;
-
-        for (int at = 0; taskbar_plate(&view, at, &which, &px, &py, &pw, &ph); at++)
-            if (which == TASKBAR_LAUNCHER)
-                found = pw == sw + 2 * taskbar_moon_more(&view) && px == sx - taskbar_moon_more(&view);
-        full &= found;
-    }
+    full = taskbar_moon_share() == UI_ONE;
     // Grown whole, at three scales, no plate of the band is past the band: its pixels are the band's, and past it there are none.
     {
         static unsigned int band_pixels[4096 * 400];
@@ -4693,16 +4630,15 @@ static void check_moon_motion(void)
     taskbar_moon_tick(now, 0);
     reduced &= taskbar_moon_share() == 0;
     taskbar.glides = 1;
-    taskbar_spin_set(TASKBAR_MOON_SPIN);
     // The turn: a hand seen, a step taken, the next due within a step; two minutes on, at rest and not due.
     taskbar_moon_seen(now);
     taskbar.moon_step = 0;
     turns = taskbar_moon_tick(now, 0) && taskbar.moon_step != 0 && taskbar.moon_turn >= 0 && taskbar.moon_turn < UI_ONE;
     due = taskbar_moon_due(now) > now && taskbar_moon_due(now) <= now + 1000000000ull / TASKBAR_MOON_STEPS + 1000000ull;
     idle = !taskbar_moon_due(now + TASKBAR_MOON_IDLE + 1) && taskbar_moon_due(now + TASKBAR_MOON_IDLE - 1000000000ull);
-    taskbar_spin_set(0);
+    taskbar.spin = 0;
     idle &= !taskbar_moon_due(now);
-    taskbar_spin_set(TASKBAR_MOON_SPIN);
+    taskbar.spin = TASKBAR_MOON_SPIN;
     // Its own damage meets the moon and nothing else; the same rectangle from under the band meets the tasks beside it too.
     damage[0][0] = sx - 2, damage[0][1] = sy - 2, damage[0][2] = sx + sw + 2, damage[0][3] = sy + sh + 2;
     taskbar_moon_damaged(0, damage[0]);
@@ -4716,17 +4652,17 @@ static void check_moon_motion(void)
     ui_kit.test_clock = 0;
     memory_zero(&taskbar_bands, sizeof(taskbar_bands));
     taskbar_moon_hover(-1);
-    check("moon: at rest it is its square, its plate the same", rest);
+    check("moon: at rest its glow's share is none", rest);
     check("moon: at rest a touch of its glow is there, TASKBAR_MOON_REST_GLOW percent of the hover's", glow_rest);
     check("moon: grown whole at 100, 150 and 300 percent, every plate of the band is inside the band (its pixels are the band's)", inside);
     check("moon: the pointer over it grows it over the kit's ease, half way between", half);
-    check("moon: grown by its share, its plate as far round it as the disc", full);
+    check("moon: after the ease its glow's share is whole", full);
     check("moon: a press finds the disc at rest, not the grown one", hit);
     check("moon: it settles back when the pointer leaves, and asks for nothing then", back);
     check("moon: the launcher up grows it too, with reduced motion at once", reduced);
     check("moon: it turns a step at a time on the real clock while a hand is about", turns);
     check("moon: the loop is woken for the next step and no sooner", due);
-    check("moon: two minutes after the last hand, or with no spin, it rests and wakes nothing", idle);
+    check("moon: two minutes after the last hand, or with no turn, it rests and wakes nothing", idle);
     check("moon: what it damages of itself meets the moon alone, not the tasks beside it", own);
 }
 
@@ -4780,172 +4716,56 @@ static void check_wallpaper_turn(void)
 }
 
 /*
-        The band's arrangement, opened from the moon's menu: the moon ringed with the rest; an item pressed and let go elsewhere moves
-        there from the machine's own device and not from a virtual one (WINDOW_EVENT_VIRTUAL: uinput, uhid, the on-screen keyboard, the
-        headless pipe), which is counted and moves nothing; and Done keeps the arrangement through the `taskbar` rows' files and words (in
-        a directory of the check's own), which the rows read back as the arrangement it was, and the band leaves its arrangement.
-*/
-static void check_taskbar_edit(void)
-{
-    static unsigned char lengths[3] = {5, 15, 30};
-    static char root[64], path[160], word[32];
-    struct taskbar_view view;
-    int sx, sy, sw, sh, zx, zy, zw, zh, moon_before, tasks_before;
-    b32 menu = 1, virtual_refused, moved, kept, read_back, left, dropped_after_done;
-
-    compositor_zero();
-    memory_zero(&taskbar_bands, sizeof(taskbar_bands));
-    memory_zero(&view, sizeof(view));
-    view.width = BAND_W, view.height = BAND_H, view.scale = 100, view.position = TASKBAR_BOTTOM, view.count = 3, view.lengths = lengths;
-    taskbar_settings_set("bottom", "primary", "battery none\n");
-    taskbar_standard();
-    // The menu's words: the clock's other format, as `time format` takes it.
-    menu &= string_equals((string_address)taskbar_clock_other(), (string_address)(taskbar.clock_12h ? "24h" : "12h"));
-    taskbar_edit_set(1);
-    taskbar_slot(&view, TASKBAR_LAUNCHER, &sx, &sy, &sw, &sh);
-    {
-        const struct ui_node address_to start = taskbar_node(&view, TASKBAR_ZONE - TASKBAR_ZONE_START);
-
-        zx = start ? start->x : 0, zy = start ? start->y : 0, zw = start ? start->w : 0, zh = start ? start->h : 0;
-    }
-    menu &= taskbar_edit_item(&view, sx + sw / 2, sy + sh / 2) == TASKBAR_LAUNCHER && zw > 0;
-    // A virtual device: the press and its release are refused and counted, and the moon stays in the middle.
-    compositor_edit_press(&view, 0, sx + sw / 2, sy + sh / 2, 0);
-    compositor_edit_release(&view, zx + 2, zy + zh / 2, 0);
-    virtual_refused = taskbar.moon_zone == TASKBAR_ZONE_CENTRE && !compositor_edit_drag.held;
-    // The machine's own: the moon pressed and let go at the band's start is there, the tasks no longer split round it.
-    compositor_edit_press(&view, 0, sx + sw / 2, sy + sh / 2, 1);
-    compositor_edit_release(&view, zx + 2, zy + zh / 2, 1);
-    moved = taskbar.moon_zone == TASKBAR_ZONE_START && taskbar.tasks_zone != TASKBAR_ZONE_SPLIT;
-    // Done, into the check's own directory of rows: each row's file holds its word, and the row reads it as the place it is.
-    string_copy((string_address)root, (string_address) "/tmp/moonwater-check-edit-");
-    positive_into_string((p8 *)root + string_length((string_address)root), (positive)system_call(syscall(getpid)));
-    system_call_3(syscall(mkdirat), (positive)AT_FDCWD, (positive)root, 0700);
-    string_copy((string_address)path, (string_address)root), string_copy((string_address)path + string_length((string_address)path), (string_address) "/root");
-    system_call_3(syscall(mkdirat), (positive)AT_FDCWD, (positive)path, 0700);
-    compositor_settings_root = root;
-    kept = compositor_edit_done();
-    left = !taskbar.editing;
-    // A press that Done ends holds nothing after it: the arrangement reopened, its release (the press's own device) drops nothing.
-    taskbar_edit_set(1);
-    compositor_edit_press(&view, 0, sx + sw / 2, sy + sh / 2, 1);
-    compositor_edit_done();
-    taskbar_edit_set(1);
-    moon_before = taskbar.moon_zone, tasks_before = taskbar.tasks_zone;
-    compositor_edit_release(&view, zx + 2, zy + zh / 2, 1);
-    dropped_after_done = !compositor_edit_drag.held && taskbar.moon_zone == moon_before && taskbar.tasks_zone == tasks_before;
-    taskbar_edit_set(0);
-    read_back = 1;
-    {
-        static const char *const paths[2] = {SETTING_TASKBAR_MOON_PATH, SETTING_TASKBAR_TASKS_PATH};
-        static const char *const want[2] = {"start", "center"};
-
-        for (int at = 0; at < 2; at++)
-        {
-            bipolar got;
-            long value = -1;
-
-            string_copy((string_address)path, (string_address)root), string_copy((string_address)path + string_length((string_address)path), (string_address)paths[at]);
-            got = file_slurp_regular_at(AT_FDCWD, (string_address)path, (p8 *)word, sizeof(word) - 1, 0);
-            word[got > 0 ? got : 0] = 0;
-            if (got > 0 && word[got - 1] == '\n')
-                word[got - 1] = 0;
-            read_back &= got > 0 && string_equals((string_address)word, (string_address)want[at]) && compositor_setting_kept(paths[at], word, &value);
-            if (at == 0)
-                read_back &= value == TASKBAR_ZONE_START;
-            system_call_3(syscall(unlinkat), (positive)AT_FDCWD, (positive)path, 0);
-        }
-        // The tray items' rows too, each its side.
-        for (int at = 0; at < 6; at++)
-        {
-            static const char *const items[6] = {SETTING_TASKBAR_ITEM_NOTICES_PATH, SETTING_TASKBAR_ITEM_MIC_PATH, SETTING_TASKBAR_ITEM_SOUND_PATH,
-                                                 SETTING_TASKBAR_ITEM_BATTERY_PATH, SETTING_TASKBAR_ITEM_TEXT_PATH, SETTING_TASKBAR_ITEM_CLOCK_PATH};
-            bipolar got;
-
-            string_copy((string_address)path, (string_address)root), string_copy((string_address)path + string_length((string_address)path), (string_address)items[at]);
-            got = file_slurp_regular_at(AT_FDCWD, (string_address)path, (p8 *)word, sizeof(word) - 1, 0);
-            read_back &= got > 0;
-            system_call_3(syscall(unlinkat), (positive)AT_FDCWD, (positive)path, 0);
-        }
-    }
-    string_copy((string_address)path, (string_address)root), string_copy((string_address)path + string_length((string_address)path), (string_address) "/root");
-    system_call_3(syscall(unlinkat), (positive)AT_FDCWD, (positive)path, 0x200); // AT_REMOVEDIR
-    system_call_3(syscall(unlinkat), (positive)AT_FDCWD, (positive)root, 0x200);
-    compositor_settings_root = "";
-    taskbar_standard();
-    taskbar_edit_set(0);
-    memory_zero(&taskbar_bands, sizeof(taskbar_bands));
-    check("taskbar edit: the moon is an item of the arrangement, and the menu's clock item is the other format", menu);
-    check("taskbar edit: a press of a virtual device (WINDOW_EVENT_VIRTUAL) is refused and moves nothing", virtual_refused);
-    check("taskbar edit: a press that Done ends, then a release after Edit reopens, drops nothing", dropped_after_done);
-    check("taskbar edit: the moon pressed and let go at the band's start by the machine's own device is there", moved);
-    check("taskbar edit: Done keeps every row of the arrangement and the band leaves it", kept && left);
-    check("taskbar edit: the rows read back what Done kept (the moon start, the tasks center, each tray item's side)", read_back);
-}
-
-/*
-        Where the clock is (`taskbar clock`), in twelve hours as in twenty-four (`time format`): in the moon, with no cell of its own in the
-        tray and the tray the standard one (no format of its own, which a twelve-hour clock used to make, and drew the clock as a cell of
-        text beside the moon); none, the moon alone; a cell of the tray, inside its pill after the tasks, as long as its text in the hours
-        it is read in; or a pill of its own after the tray's, outside it. Each place in both formats.
+        The clock (`time format`, `taskbar date`): in twenty-four hours and in twelve a cell of its own after the tasks, inside the plate,
+        its text the time in the hours it is read in; the date under the time makes the cell no narrower, and with the date off it is the
+        time alone.
 */
 static void check_clock_places(void)
 {
     static unsigned char lengths[3] = {5, 15, 30};
-    b32 moon = 1, none = 1, tray = 1, tab = 1, standard = 1, longer = 1;
+    int own[TASKBAR_SPECS] = {0};
+    b32 after = 1, standard = 1, dated = 1;
 
     for (int twelve = 0; twelve < 2; twelve++)
     {
-        int widths[2] = {0, 0};
+        struct taskbar_view view;
+        int cx, cy, cw, ch, tx, ty, tw, th, px, py, pw, ph, which, radius, with_date = 0;
 
-        taskbar_tray_set("");
-        taskbar_clock_set(twelve ? "{time.12h.hour}:{time.24h.min} {time.ampm}" : "{time.24h.hour}:{time.24h.min}");
-        standard &= !taskbar.tray_custom && taskbar.clock_chars == (twelve ? (taskbar.clock_text[1] == ':' ? 7 : 8) : 5);
-        for (int place = 0; place < 4; place++)
+        memory_zero(&view, sizeof(view));
+        view.width = BAND_W, view.height = BAND_H, view.scale = 100, view.position = TASKBAR_BOTTOM, view.count = 3, view.lengths = lengths;
+        taskbar_settings_set("bottom", "primary", "battery none\n");
+        taskbar_clock_set(twelve ? SETTING_TASKBAR_CLOCK_12H : SETTING_TASKBAR_CLOCK_24H, SETTING_TASKBAR_DATE_YMD, twelve);
+        standard &= taskbar.clock_12h == twelve && taskbar.clock_chars == (twelve ? (taskbar.clock_text[1] == ':' ? 7 : 8) : 5);
+        for (int date = 1; date >= 0; date--)
         {
-            struct taskbar_view view;
-            int cx, cy, cw, ch, px, py, pw, ph, mx, my, mw, mh;
-            b32 clock, pill, moon_at;
-
-            memory_zero(&view, sizeof(view));
-            view.width = BAND_W, view.height = BAND_H, view.scale = 100, view.position = TASKBAR_BOTTOM, view.count = 3, view.lengths = lengths;
-            taskbar_settings_set("bottom", "primary", "battery none\n");
-            taskbar_arrange_set(0, 0, 0, 0, 1u << 1 | 1u << 2, 0, place, 60, twelve);
-            clock = taskbar_slot(&view, -3, &cx, &cy, &cw, &ch) && cw > 0;
-            pill = taskbar_slot(&view, TASKBAR_TRAY, &px, &py, &pw, &ph) && pw > 0;
-            moon_at = taskbar_slot(&view, TASKBAR_LAUNCHER, &mx, &my, &mw, &mh) && mw > 0;
-            standard &= taskbar.clock_12h == twelve;
-            if (place == 0)
-                moon &= moon_at && !clock && !taskbar.clock_tray && !taskbar.clock_tab && !taskbar.clock_none;
-            else if (place == 1)
-                none &= moon_at && !clock && taskbar.clock_none;
-            else if (place == 2)
-                tray &= clock && pill && cx >= px && cx + cw <= px + pw, widths[0] = cw;
+            own[TASKBAR_SPEC_DATE] = date;
+            taskbar_layout_set(TASKBAR_LAYOUT_BAND, 1u << TASKBAR_SPEC_DATE, own);
+            taskbar_changed();
+            after &= taskbar_slot(&view, TASKBAR_CLOCK, &cx, &cy, &cw, &ch) && taskbar_slot(&view, 2, &tx, &ty, &tw, &th) &&
+                     taskbar_plate(&view, 0, &which, &px, &py, &pw, &ph, &radius) && cx >= tx + tw && cx + cw <= px + pw;
+            if (date)
+                with_date = cw;
             else
-                tab &= clock && (!pill || cx >= px + pw || cx + cw <= px), widths[1] = cw;
+                dated &= with_date >= cw && cw > 0;
         }
-        longer &= widths[0] == widths[1] && widths[0] > 0;
     }
-    taskbar_clock_set("");
-    taskbar_arrange_set(0, 0, 0, 0, 1u << 1 | 1u << 2, 0, 0, 60, 0);
+    taskbar_clock_set(SETTING_TASKBAR_CLOCK_24H, SETTING_TASKBAR_DATE_YMD, 0);
+    taskbar_standard();
     taskbar_settings_set("bottom", "primary", "battery none\n");
-    check("clock: in the moon by default, in twelve hours as in twenty-four, and no cell of the tray says it", moon);
-    check("clock: the tray stays the standard in both formats, the clock's own text the time in the hours it is read in", standard);
-    check("clock: none is the moon alone, no clock anywhere", none);
-    check("clock: in the tray it is a cell inside the pill after the tasks", tray);
-    check("clock: as a tab it is a pill of its own, outside the tray's", tab);
-    check("clock: as long as its text in the tray and as a tab alike", longer);
+    check("clock: a cell of its own after the tasks, inside the plate, in twenty-four hours and in twelve", after);
+    check("clock: its text the time in the hours it is read in", standard);
+    check("clock: the date under the time makes it no narrower, and off it is the time alone", dated);
 }
 
 /*
-        The launcher opens over the moon: centred on the moon along the band wherever the arrangement puts it (the band's start, its
-        middle or its end), off the band on the screen's side, and held inside the screen, so at the start it is at the screen's left
+        The launcher opens over the moon: centred on the moon along the band wherever the layout puts it (the band's start, or the
+        middle of the screen in centered and dock), off the band on the screen's side, and held inside the screen, so at the start it is at the screen's left
         edge, not past it. A side band's is centred on the moon down the band.
 */
 static void check_launcher_centred(void)
 {
     static unsigned char lengths[3] = {5, 15, 30};
-    static const int zones[3] = {TASKBAR_ZONE_START, TASKBAR_ZONE_CENTRE, TASKBAR_ZONE_END};
+    static const int layouts[3] = {TASKBAR_LAYOUT_BAND, TASKBAR_LAYOUT_CENTRED, TASKBAR_LAYOUT_DOCK};
     b32 centred = 1, held = 1, beside = 1, side = 1;
 
     for (int each = 0; each < 3; each++)
@@ -4960,7 +4780,7 @@ static void check_launcher_centred(void)
             memory_zero(&anchor, sizeof(anchor));
             view.width = BAND_W, view.height = BAND_W * 9 / 16, view.scale = 100, view.position = position, view.count = 3, view.lengths = lengths;
             taskbar_settings_set(words[position], "primary", "battery none\n");
-            taskbar.moon_zone = zones[each], taskbar.tasks_zone = zones[each];
+            taskbar_layout_set(layouts[each], 0, (const int[TASKBAR_SPECS]){0});
             taskbar_changed();
             if (!taskbar_anchor(&view, TASKBAR_LAUNCHER, &anchor.button[0], &anchor.button[1], &anchor.button[2], &anchor.button[3]))
             {
@@ -4988,7 +4808,7 @@ static void check_launcher_centred(void)
         }
     taskbar_settings_set("bottom", "primary", "battery none\n");
     taskbar_standard();
-    check("launcher: it opens centred on the moon along a bottom or top band, the moon at the start, the middle or the end", centred);
+    check("launcher: it opens centred on the moon along a bottom or top band, in the band, centered and dock layouts", centred);
     check("launcher: off the band on the screen's side, its edge on the band's", beside);
     check("launcher: and inside the screen, at its edge where the moon is too near it to centre on", held);
     check("launcher: on a side band it is centred on the moon down the band, beside it", side);
@@ -5110,7 +4930,6 @@ static void check_taskbar_scale(void)
 
     compositor_zero();
     compositor.width = BAND_W, compositor.height = BAND_H, compositor.scale = 100;
-    taskbar_tray_set("");
     taskbar_launcher_set(1);
     for (int at = 0; at < 4; at++)
         for (int screen = 0; screen < 3; screen++)
@@ -5884,9 +5703,9 @@ static void check_taskbar_guard(void)
     taskbar_volume_set(1, 50, 0, 0);
     taskbar_mic_set(1, 0);
     taskbar_notices_set(1, WINDOWS_ISSUE_WARNING);
-    for (int custom = 0; custom < 2; custom++)
+    for (int custom = 0; custom < TASKBAR_LAYOUTS; custom++)
     {
-        taskbar_tray_set(custom ? "{time.24h.hour}:{time.24h.min} and more words of the person's own" : SETTING_TASKBAR_TRAY_STANDARD);
+        taskbar_layout_set(custom, 0, (const int[TASKBAR_SPECS]){0});
         for (unsigned int position = TASKBAR_BOTTOM; position <= TASKBAR_RIGHT; position++)
             for (int each = 0; each < 4; each++)
                 for (int at = 0; at < 8; at++)
@@ -5973,7 +5792,7 @@ static void check_taskbar_guard(void)
         check("taskbar guard: a cell's text, a letter under twelve stacked marks, is inked inside its rectangle and nowhere below or beside it",
               inside > 0 && spilled == 0);
     }
-    taskbar_tray_set(SETTING_TASKBAR_TRAY_STANDARD);
+    taskbar_standard();
     taskbar_volume_set(0, 0, 0, 0);
     taskbar_mic_set(0, 0);
     taskbar_notices_set(0, 0);
@@ -6252,10 +6071,9 @@ static void check_taskbar_text(string_address face_path)
        the band without them there), and nothing is written outside the tabs; the text of a tab is taller than it is
        wide, and as long and as thick as the bottom band's of the same title is wide and high, to a pixel; and in a tab
        of capital Ts the column with the most ink, their bars, is on the side the tops face: the right for a left band
-       with center and a right band with edge. The moon and the tasks are at the band's start, so a side band's tasks have
+       with center and a right band with edge. The launcher and the tasks are at the band's start, so a side band's tasks have
        its length as a bottom band's have, and no title the bottom band writes whole is cut there. */
-    taskbar.moon_zone = TASKBAR_ZONE_START, taskbar.tasks_zone = TASKBAR_ZONE_START;
-    taskbar_changed();
+    taskbar_standard();
     for (unsigned int position = TASKBAR_BOTTOM; position <= TASKBAR_RIGHT; position += position == TASKBAR_BOTTOM ? 2 : 1)
         for (int edge = 0; edge < 2; edge++)
         {
@@ -6356,7 +6174,7 @@ static void check_taskbar_text(string_address face_path)
             taskbar_band(&view, &bx, &by, &bw, &bh);
             laid &= taskbar_draw(&view, 1ul << TASKBAR_TAB_BITS, band_glass, null, rect) == 1;
             memory_copy(lit, band_pixels, sizeof(band_pixels));
-            laid &= taskbar_slot(&view, -2, &tray[0], &tray[1], &tray[2], &tray[3]);
+            laid &= tray_span(&view, &tray[0], &tray[1], &tray[2], &tray[3]);
             band_glass(null, rect[0], rect[1], rect[2], rect[3]);
             taskbar_glass_tab(&view, rect[0], rect[1], rect[2], bx, by, bw, tray[0], tray[1], tray[2], tray[3]);
             for (int at = 0; at < 2; at++)
@@ -7016,10 +6834,10 @@ static void check_compositor_look(void)
         wallpaper blurred is. Then the program ends.
 */
 #define PICTURES_W 3840
-#define PICTURES_THICK 64
+#define PICTURES_THICK 360 // the thickest band the rows ask for (taskbar size 128 and edge 48) at 200 percent, and room
 #define PICTURES_FRAMES 5
 static unsigned int pictures_band[PICTURES_W * PICTURES_THICK], pictures_glass_pixels[(PICTURES_W + 64) * (PICTURES_THICK + 64)];
-static unsigned char pictures_out[PICTURES_W * 120 * 3 * PICTURES_FRAMES];
+static unsigned char pictures_out[PICTURES_W * (PICTURES_THICK + 40) * 3 * PICTURES_FRAMES];
 static unsigned int pictures_wall[3840 * 2160];
 static int pictures_dark, pictures_height, pictures_width;
 
@@ -7088,7 +6906,7 @@ static int pictures_shot(const struct taskbar_view *view, positive *at)
     int bx, by, bw, bh, top, picture_h, plates[40][5], count = 0, which;
 
     taskbar_band(view, &bx, &by, &bw, &bh);
-    while (count < 40 && taskbar_plate(view, count, &which, &plates[count][0], &plates[count][1], &plates[count][2], &plates[count][3]))
+    while (count < 40 && taskbar_plate(view, count, &which, &plates[count][0], &plates[count][1], &plates[count][2], &plates[count][3], &plates[count][4]))
         count++;
     picture_h = bh + 16 * view->scale / 100;
     top = view->height - picture_h;
@@ -7111,12 +6929,12 @@ static int pictures_shot(const struct taskbar_view *view, positive *at)
     return picture_h;
 }
 
-// The band arranged one way: the moon's place, the tasks' place, whether the newest task is at their right, which items are before them.
+// The band laid out one way: its layout and the values of the person's own over it.
 struct pictures_arrange
 {
-    int moon, tasks, right;
-    unsigned int before;
-    int editing, clock_tray;
+    int layout;
+    unsigned int owned;
+    int own[TASKBAR_SPECS];
 };
 
 static font_face *pictures_bold; // the bold face the moon's clock is in, when it loaded
@@ -7141,8 +6959,7 @@ static void pictures_one(string_address directory, const char *name, const struc
     compositor.table = table_at;
     compositor.band_at = 0;
     pictures_dark = dark;
-    taskbar.moon_zone = arrange->moon, taskbar.tasks_zone = arrange->tasks, taskbar.tasks_right = arrange->right;
-    taskbar.tray_before = arrange->before, taskbar.editing = arrange->editing, taskbar.clock_tray = arrange->clock_tray;
+    taskbar_layout_set(arrange->layout, arrange->owned, arrange->own);
     taskbar_settings_set("bottom", "primary", "battery none\n");
     taskbar_launcher_set(1);
     taskbar_volume_set(1, 60, 0, 0);
@@ -7186,8 +7003,8 @@ static void pictures_one(string_address directory, const char *name, const struc
     string_copy(string_copy((string_address)path, directory) + string_length(directory), (string_address)name);
     pictures_write(path, pictures_out, view.width, high);
     ui_kit.test_clock = 0;
-    taskbar.moon_at = 0, taskbar.editing = 0, taskbar.tray_before = 0, taskbar.tasks_right = 0;
-    taskbar.moon_zone = TASKBAR_ZONE_CENTRE, taskbar.tasks_zone = TASKBAR_ZONE_SPLIT, taskbar.tray_before = 1u << 1 | 1u << 2, taskbar.clock_tray = 0;
+    taskbar.moon_at = 0;
+    taskbar_layout_set(TASKBAR_LAYOUT_BAND, 0, (const int[TASKBAR_SPECS]){0});
 }
 
 // A star's place and brightness from its number: the same sky every time.
@@ -7255,12 +7072,9 @@ static void pictures_say(char *text, positive *at, const char *name, unsigned in
 static void band_pictures(string_address face_path)
 {
     static p8 bytes[1 << 19], bold_bytes[1 << 19];
-    static const struct pictures_arrange standard = {TASKBAR_ZONE_CENTRE, TASKBAR_ZONE_SPLIT, 0, 1u << 1 | 1u << 2, 0, 0};
-    static char readings[4096];
-    positive said = 0;
+    static const struct pictures_arrange standard = {TASKBAR_LAYOUT_BAND, 0, {0}};
     bipolar got = face_path ? file_slurp_regular_at(AT_FDCWD, face_path, bytes, sizeof(bytes), 0) : -1;
     bipolar bold = program_argument_count() > 4 ? file_slurp_regular_at(AT_FDCWD, program_argument(4), bold_bytes, sizeof(bold_bytes), 0) : -1;
-    char into[512], path[600];
 
     if (got <= 0 || font_load(&band_face, bytes, (positive)got, 0) != 0)
         return;
@@ -7271,170 +7085,40 @@ static void band_pictures(string_address face_path)
     pictures_one((string_address)TASKBAR_PICTURES, "overflow-40-dark.ppm", &standard, 100, 1, 40, 0);
     pictures_one((string_address)TASKBAR_PICTURES, "overflow-200-dark.ppm", &standard, 100, 1, 200, 0);
     pictures_one((string_address)TASKBAR_PICTURES, "overflow-200-light.ppm", &standard, 100, 0, 200, 0);
-    // The tasks grouped and separate, and the bar at -12, 0 and +16 from the screen's edge: dark at 200 percent.
-    {
-        static const char *const names[5] = {"options-grouped.ppm", "options-separate.ppm", "options-edge-minus-12.ppm", "options-edge-0.ppm",
-                                             "options-edge-plus-16.ppm"};
-        static const int separate[5] = {0, 1, 0, 0, 0}, edges[5] = {0, 0, -12, 0, 16};
-
-        for (int each = 0; each < 5; each++)
-        {
-            taskbar_bar_set(separate[each], edges[each]);
-            pictures_one((string_address)TASKBAR_PICTURES, names[each], &standard, 200, 1, 5, 0);
-        }
-        taskbar_bar_set(0, 0);
-    }
-    // The clock's four places, dark at 200 percent in twelve hours: in the moon, none, in the tray and a pill of its own.
-    {
-        static const char *const names[4] = {"clock-moon.ppm", "clock-none.ppm", "clock-tray.ppm", "clock-tab.ppm"};
-        struct pictures_arrange each = standard;
-
-        taskbar_clock_set("{time.12h.hour}:{time.24h.min} {time.ampm}");
-        for (int place = 0; place < 4; place++)
-        {
-            taskbar_arrange_set(TASKBAR_ZONE_CENTRE, 0, 0, 0, 1u << 1 | 1u << 2, 0, place, 60, 1);
-            each.clock_tray = taskbar.clock_tray;
-            pictures_one((string_address)TASKBAR_PICTURES, names[place], &each, 200, 1, 4, 0);
-        }
-        taskbar_arrange_set(TASKBAR_ZONE_CENTRE, 0, 0, 0, 1u << 1 | 1u << 2, 0, 0, 60, 0);
-        taskbar_clock_set("");
-        return;
-    }
-    string_copy(string_copy((string_address)into, (string_address)TASKBAR_PICTURES) + string_length((string_address)TASKBAR_PICTURES), (string_address) "round9/");
-    system_call_3(syscall(mkdirat), (positive)AT_FDCWD, (positive)into, 0755);
-    // The bar, light and dark, at 100 and 200 percent, with 8 tasks, its moon as it is and in ink; the clock's reading of each.
-    for (int ink = 0; ink < 2; ink++)
+    // Each layout, dark and light, at 100 and 200 percent, with 8 tasks; and a few values of the person's own over the band.
+    taskbar_clock_set(SETTING_TASKBAR_CLOCK_24H, SETTING_TASKBAR_DATE_YMD, 0);
+    for (int layout = 0; layout < TASKBAR_LAYOUTS; layout++)
         for (int dark = 0; dark < 2; dark++)
             for (int scale = 100; scale <= 200; scale += 100)
             {
+                static const char *const words[TASKBAR_LAYOUTS] = {"band", "centered", "dock"};
+                struct pictures_arrange each = {layout, 0, {0}};
                 char name[64];
                 positive length;
 
-                string_copy((string_address)name, (string_address)(dark ? "bar-dark-" : "bar-light-"));
+                string_copy((string_address)name, (string_address) "layout-");
+                length = string_length((string_address)name);
+                string_copy((string_address)name + length, (string_address)words[layout]);
+                length = string_length((string_address)name);
+                string_copy((string_address)name + length, (string_address)(dark ? "-dark-" : "-light-"));
                 length = string_length((string_address)name);
                 length += positive_into_string((string_address)name + length, (positive)scale);
-                string_copy((string_address)name + length, (string_address)(ink ? "-ink-moon.ppm" : "-realistic-moon.ppm"));
-                taskbar.moon_ink = ink;
-                pictures_one((string_address)into, name, &standard, scale, dark, 8, 0);
-                pictures_say(readings, &said, name, (unsigned int)taskbar.clock_read);
+                string_copy((string_address)name + length, (string_address) ".ppm");
+                pictures_one((string_address)TASKBAR_PICTURES, name, &each, scale, dark, 8, 0);
             }
-    taskbar.moon_ink = 0;
-    // The clock on the moon close up, eight times larger (a pixel a block of eight): at 32 and 64 pixels, on a light glass and a dark
-    // one, the moon as it is and in ink, the digits at the standard bulge.
     {
-        static const unsigned int grounds[2] = {0xdcdedcu, 0x1d1a2eu};
-        static const int sizes[2] = {32, 64};
-        int width = 4 * 80, height = 2 * 80;
-        struct ui ui;
+        static const char *const names[4] = {"options-edge-16.ppm", "options-titles-off.ppm", "options-corners-16.ppm", "options-mark-dot.ppm"};
+        static const int specs[4] = {TASKBAR_SPEC_EDGE, TASKBAR_SPEC_LABELS, TASKBAR_SPEC_ROUND, TASKBAR_SPEC_MARK}, values[4] = {16, 0, 16, 1};
 
-        memory_zero(&ui, sizeof(ui));
-        ui.pixels = pictures_wall, ui.pitch = (unsigned long)width, ui.width = width, ui.height = height, ui.top = 0, ui.bottom = height, ui.scale = 100;
-        for (int z = 0; z < 2; z++)
-            for (int k = 0; k < 4; k++)
-                for (int y = 0; y < 80; y++)
-                    for (int x = 0; x < 80; x++)
-                        pictures_wall[(long)(z * 80 + y) * width + k * 80 + x] = grounds[k & 1];
-        for (int z = 0; z < 2; z++)
-            for (int k = 0; k < 4; k++)
-            {
-                int size = sizes[z], left = k * 80 + (80 - size) / 2, top = z * 80 + (80 - size) / 2, dark = k & 1, ink = k >> 1;
-                unsigned int paper, outline, read;
-                char name[64];
-                positive length;
-
-                if (ink)
-                {
-                    ui_moon_paper_tones(dark ? UI_MOON_PAPER_DARK : 0, &paper, &outline);
-                    for (int y = 0; y < size; y++)
-                        for (int x = 0; x < size; x++)
-                            pictures_wall[(long)(top + y) * width + left + x] = outline;
-                    ui_moon_paper(&ui, left, top, size, UI_ONE * 7 / 60, dark ? UI_MOON_PAPER_DARK : 0, 0);
-                }
-                else
-                {
-                    static const struct ui_moon_look bar = {0xff0c0d10u, 0xfff7f5efu, 0, 0xb4e8e8e8u, UI_MOON_RIM | UI_MOON_FULL_SQUARE, 0};
-
-                    taskbar_moon_bake_halt(); // the moon drawn here and not by the taskbar: the bake's thread ended first (the sphere's tables are one for all)
-                    ui_moon(&ui, left, top, size, UI_ONE / 2, UI_ONE * 7 / 60, &bar);
-                }
-                // The round frame the compositor cuts the disc out with: what is outside the circle is the ground again.
-                for (int y = 0; y < size; y++)
-                    for (int x = 0; x < size; x++)
-                    {
-                        decimal dx = x + 0.5 - size / 2.0, dy = y + 0.5 - size / 2.0, d = square_root(dx * dx + dy * dy), cover = size / 2.0 + 0.5 - d;
-                        unsigned int address_to at = pictures_wall + (long)(top + y) * width + left + x;
-
-                        if (cover < 1)
-                            *at = window_mix(grounds[dark], *at, (unsigned int)((cover < 0 ? 0 : cover) * 256));
-                    }
-                ui_moon_rim(&ui, left, top, size, 0x5b7fa6u, 0.9);
-                read = ui_moon_label(&ui, &band_engine, pictures_bold ? pictures_bold : &band_face, left, top, size, "17", "24", 0.6, 0x5b7fa6u);
-                string_copy((string_address)name, (string_address)(ink ? "clock-ink-" : "clock-realistic-"));
-                length = string_length((string_address)name);
-                string_copy((string_address)name + length, (string_address)(dark ? "dark-" : "light-"));
-                length = string_length((string_address)name);
-                length += positive_into_string((string_address)name + length, (positive)size);
-                name[length] = 0;
-                pictures_say(readings, &said, name, read);
-            }
-        pictures_save((string_address)into, "clock-closeups.ppm", pictures_wall, width, height);
+        for (int k = 0; k < 4; k++)
         {
-            static unsigned int big[4 * 80 * 8 * 2 * 80 * 8];
-            int bw = width * 8, bh = height * 8;
+            struct pictures_arrange each = {TASKBAR_LAYOUT_BAND, 1u << specs[k], {0}};
 
-            for (int y = 0; y < bh; y++)
-                for (int x = 0; x < bw; x++)
-                    big[(long)y * bw + x] = pictures_wall[(long)(y / 8) * width + x / 8];
-            pictures_save((string_address)into, "clock-closeups-8x.ppm", big, bw, bh);
+            each.own[specs[k]] = values[k];
+            pictures_one((string_address)TASKBAR_PICTURES, names[k], &each, 200, 1, 5, 0);
         }
     }
-    // The wallpaper in ink: light and dark, 1080p and 4K, with no fumes, subtle ones and stronger ones; and an ultrawide.
-    // Light, dark (the ink light on the dark) and dark dimmed (the real arrangement, dim), at 1080p and 4K, with the glow; an ultrawide.
-    for (int mode = 0; mode < 3; mode++)
-        for (int big = 0; big < 2; big++)
-        {
-            char name[96];
-            static const char *const modes[3] = {"wallpaper-light-", "wallpaper-dark-inverted-", "wallpaper-dark-"};
-            if (mode == 1)
-                continue;
-            struct ui ui;
-            int width = big ? 3840 : 1920, height = big ? 2160 : 1080;
-
-            string_copy((string_address)name, (string_address)modes[mode]);
-            string_copy((string_address)name + string_length((string_address)name), (string_address)(big ? "4k-glow.ppm" : "1080p-glow.ppm"));
-            memory_zero(&ui, sizeof(ui));
-            ui.pixels = pictures_wall, ui.pitch = (unsigned long)width, ui.width = width, ui.height = height, ui.top = 0, ui.bottom = height, ui.scale = 100;
-            ui_moon_night(&ui, 0, mode == 0 ? 0 : UI_MOON_PAPER_DARK | UI_MOON_PAPER_STARS | (mode == 2 ? UI_MOON_PAPER_DIM : 0), 0x5b7fa6u, 1, 0);
-            pictures_save((string_address)into, name, pictures_wall, width, height);
-        }
-    // The dimmed moon's maria at three shares of the highlands' tone, side by side to choose from.
-    {
-        static const decimal seas[3] = {0.35, 0.45, 0.55};
-        static const char *const names[3] = {"wallpaper-dark-maria-35-percent-1080p.ppm", "wallpaper-dark-maria-45-percent-1080p.ppm",
-                                             "wallpaper-dark-maria-55-percent-1080p.ppm"};
-
-        for (int k = 0; k < 3; k++)
-        {
-            struct ui ui;
-
-            int rect[4];
-            memory_zero(&ui, sizeof(ui));
-            ui.pixels = pictures_wall, ui.pitch = 1920, ui.width = 1920, ui.height = 1080, ui.top = 0, ui.bottom = 1080, ui.scale = 100;
-            ui_moon_night_part(&ui, 0, UI_MOON_PAPER_DARK | UI_MOON_PAPER_STARS | UI_MOON_PAPER_DIM, 0x5b7fa6u, 1, 0, false, rect, seas[k]);
-            pictures_save((string_address)into, names[k], pictures_wall, 1920, 1080);
-        }
-    }
-    {
-        bipolar handle;
-
-        string_copy(string_copy((string_address)path, (string_address)into) + string_length((string_address)into), (string_address) "clock-contrast.txt");
-        handle = system_open_at_mode(AT_FDCWD, (string_address)path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-        if (handle >= 0)
-        {
-            system_write_all((b32)handle, readings, said);
-            system_close(handle);
-        }
-    }
+    taskbar_layout_set(TASKBAR_LAYOUT_BAND, 0, (const int[TASKBAR_SPECS]){0});
 }
 #endif
 

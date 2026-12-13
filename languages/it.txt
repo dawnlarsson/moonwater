@@ -53,6 +53,7 @@
 # machine-made 2026-12-01 (desktop shortcuts: the desktop menu's New shortcut, Files' Make a desktop shortcut and its shortcut picker), not yet read by a person: files_pick_shortcut files_pick_shortcut_title icons_new_shortcut menu_desktop_shortcut shortcut_again shortcut_failed shortcut_gone shortcut_made shortcut_taken
 # machine-made 2026-12-01 (the titles of Waterlink's three cast grants as columns), not yet read by a person: settings_column_mic settings_column_screen settings_column_speakers
 # machine-made 2026-12-13 (the calendar the clock opens), not yet read by a person: calendar_clear calendar_date_apr calendar_date_aug calendar_date_dec calendar_date_feb calendar_date_jan calendar_date_jul calendar_date_jun calendar_date_mar calendar_date_may calendar_date_nov calendar_date_oct calendar_date_sep calendar_day_fri calendar_day_mon calendar_day_sat calendar_day_sun calendar_day_thu calendar_day_tue calendar_day_wed calendar_empty calendar_hours calendar_initial_fri calendar_initial_mon calendar_initial_sat calendar_initial_sun calendar_initial_thu calendar_initial_tue calendar_initial_wed calendar_minutes calendar_month_apr calendar_month_aug calendar_month_dec calendar_month_feb calendar_month_jan calendar_month_jul calendar_month_jun calendar_month_mar calendar_month_may calendar_month_nov calendar_month_oct calendar_month_sep calendar_month_year calendar_notifications calendar_now
+# machine-made 2026-12-13 (the panel's values), not yet read by a person: =Taskbar layout =Taskbar size (pixels) =Taskbar inset (pixels) =Taskbar icon size (pixels) =Taskbar icon button length (pixels) =Taskbar text size (pixels) =Taskbar task titles =Taskbar title length (pixels) =Taskbar gap (pixels) =Taskbar button corners (pixels) =Taskbar corners (pixels) =Taskbar fills the screen =Taskbar running mark =Taskbar date =Taskbar show desktop strip =band =centered =dock =line =dot
 @language it
 @name Italiano
 @translated machine
@@ -727,8 +728,6 @@ tray_day_thu	308c	gio
 tray_day_tue	f425	mar
 tray_day_wed	5757	mer
 tray_discharging	41a0	in scarica
-tray_done	1791	Fatto
-tray_edit	b953	Modifica la barra
 tray_month_apr	1df2	apr
 tray_month_aug	8fd4	ago
 tray_month_dec	7a73	dic
@@ -958,31 +957,30 @@ wallpaper_unsynced	da83	Impossibile scaricare gli sfondi selezionati
 =System	84bc	Sistema
 =System notices	fa89	Avvisi di sistema
 =Taskbar	d759	Barra delle applicazioni
-=Taskbar battery place	3413	Posto della batteria nella barra delle applicazioni
-=Taskbar clock bulge (percent)	fa6c	Curvatura dell'orologio nella barra delle applicazioni (percentuale)
-=Taskbar clock place	c144	Posto dell'orologio nella barra delle applicazioni
+=Taskbar button corners (pixels)	82c7	Angoli dei pulsanti della barra delle applicazioni (pixel)
+=Taskbar corners (pixels)	0f15	Angoli della barra delle applicazioni (pixel)
+=Taskbar date	f82f	Data nella barra delle applicazioni
 =Taskbar display	042b	Schermo della barra delle applicazioni
 =Taskbar distance from the edge (pixels)	845c	Distanza della barra delle applicazioni dal bordo (pixel)
+=Taskbar fills the screen	0434	La barra delle applicazioni occupa tutto lo schermo
+=Taskbar gap (pixels)	20d7	Spazio nella barra delle applicazioni (pixel)
 =Taskbar hides for fullscreen	f2f8	La barra delle applicazioni si nasconde a schermo intero
+=Taskbar icon button length (pixels)	64be	Lunghezza dei pulsanti a icona della barra delle applicazioni (pixel)
+=Taskbar icon size (pixels)	4871	Dimensione delle icone della barra delle applicazioni (pixel)
+=Taskbar inset (pixels)	d368	Margine interno della barra delle applicazioni (pixel)
 =Taskbar launcher button	dd4d	Pulsante dell'avviatore nella barra delle applicazioni
-=Taskbar microphone place	76d8	Posto del microfono nella barra delle applicazioni
-=Taskbar moon look	a24d	Aspetto della luna sulla barra
-=Taskbar moon place	6f19	Posto della luna nella barra delle applicazioni
-=Taskbar moon spin	d616	Rotazione della luna nella barra
-=Taskbar moon turn time (seconds a turn, or default)	373e	Durata di un giro della luna nella barra delle applicazioni (secondi per giro o predefinita)
-=Taskbar newest task side	b5a9	Lato dell'attività più recente sulla barra
-=Taskbar notices place	a793	Posto degli avvisi nella barra delle applicazioni
-=Taskbar order	ccfd	Ordine della barra delle applicazioni
+=Taskbar layout	0891	Disposizione della barra delle applicazioni
 =Taskbar padding (pixels)	a3a0	Spaziatura della barra delle applicazioni (pixel)
 =Taskbar pinned programs (or none)	3732	Programmi bloccati sulla barra delle applicazioni (o nessuno)
 =Taskbar position	81b8	Posizione della barra delle applicazioni
+=Taskbar running mark	c3ff	Segno di esecuzione nella barra delle applicazioni
 =Taskbar scale (percent)	810b	Scala della barra delle applicazioni (percentuale)
-=Taskbar sound place	e2a1	Posto dell'audio nella barra delle applicazioni
-=Taskbar tasks	445b	Attività sulla barra
+=Taskbar show desktop strip	0268	Striscia per mostrare il desktop nella barra delle applicazioni
+=Taskbar size (pixels)	83f2	Dimensione della barra delle applicazioni (pixel)
+=Taskbar task titles	01f1	Titoli delle attività nella barra delle applicazioni
 =Taskbar tasks place	bfd0	Posto delle attività sulla barra
-=Taskbar tray (text with {names}: {battery} {time.24h.hour}:{time.24h.min} {date.day} {cpu.load} ...)	92d2	Area di notifica della barra (testo con {names}: {battery} {time.24h.hour}:{time.24h.min} {date.day} {cpu.load} ...)
-=Taskbar tray clock place	c2e6	Posto dell'orologio dell'area di notifica
-=Taskbar tray text place	c235	Posto del testo dell'area di notifica
+=Taskbar text size (pixels)	57c7	Dimensione del testo della barra delle applicazioni (pixel)
+=Taskbar title length (pixels)	41fb	Lunghezza dei titoli nella barra delle applicazioni (pixel)
 =Tearing in fullscreen games	2c2c	Strappo dell'immagine nei giochi a schermo intero
 =Terminal	62d1	Terminale
 =Terminal lines per wheel notch	3800	Righe del terminale per scatto della rotellina
@@ -1032,11 +1030,13 @@ wallpaper_unsynced	da83	Impossibile scaricare gli sfondi selezionati
 =any	f04d	tutti
 =auto	a396	automatico
 =balanced	b71d	bilanciato
+=band	1d46	barra
 =before	ff3e	prima
 =black	4ba4	nero
 =blue	f5cd	blu
 =bottom	6b2a	in basso
 =center	4484	centro
+=centered	b2f5	centrata
 =classic	6d53	classico
 =copies	3e10	copie
 =dark	6945	scuro
@@ -1045,6 +1045,8 @@ wallpaper_unsynced	da83	Impossibile scaricare gli sfondi selezionati
 =deny	6367	nega
 =desktop	87b3	desktop
 =dmy	2a79	dmy
+=dock	5a9a	dock
+=dot	9f20	punto
 =dynamic	96ae	dinamico
 =edge	d83c	bordo
 =end	75aa	fine
@@ -1065,6 +1067,7 @@ wallpaper_unsynced	da83	Impossibile scaricare gli sfondi selezionati
 =left	ec70	a sinistra
 =light	1e2f	chiaro
 =light-grey	ed41	grigio chiaro
+=line	1627	linea
 =lines	263c	righe
 =lock	7842	blocca
 =low	6a81	basso

@@ -54,6 +54,7 @@
 # machine-made 2026-12-01 (desktop shortcuts: the desktop menu's New shortcut, Files' Make a desktop shortcut and its shortcut picker), not yet read by a person: files_pick_shortcut files_pick_shortcut_title icons_new_shortcut menu_desktop_shortcut shortcut_again shortcut_failed shortcut_gone shortcut_made shortcut_taken
 # machine-made 2026-12-01 (the titles of Waterlink's three cast grants as columns), not yet read by a person: settings_column_mic settings_column_screen settings_column_speakers
 # machine-made 2026-12-13 (the calendar the clock opens), not yet read by a person: calendar_clear calendar_date_apr calendar_date_aug calendar_date_dec calendar_date_feb calendar_date_jan calendar_date_jul calendar_date_jun calendar_date_mar calendar_date_may calendar_date_nov calendar_date_oct calendar_date_sep calendar_day_fri calendar_day_mon calendar_day_sat calendar_day_sun calendar_day_thu calendar_day_tue calendar_day_wed calendar_empty calendar_hours calendar_initial_fri calendar_initial_mon calendar_initial_sat calendar_initial_sun calendar_initial_thu calendar_initial_tue calendar_initial_wed calendar_minutes calendar_month_apr calendar_month_aug calendar_month_dec calendar_month_feb calendar_month_jan calendar_month_jul calendar_month_jun calendar_month_mar calendar_month_may calendar_month_nov calendar_month_oct calendar_month_sep calendar_month_year calendar_notifications calendar_now
+# machine-made 2026-12-13 (the panel's values), not yet read by a person: =Taskbar layout =Taskbar size (pixels) =Taskbar inset (pixels) =Taskbar icon size (pixels) =Taskbar icon button length (pixels) =Taskbar text size (pixels) =Taskbar task titles =Taskbar title length (pixels) =Taskbar gap (pixels) =Taskbar button corners (pixels) =Taskbar corners (pixels) =Taskbar fills the screen =Taskbar running mark =Taskbar date =Taskbar show desktop strip =band =centered =dock =line =dot
 @language fa
 @name فارسی
 @translated machine
@@ -729,8 +730,6 @@ tray_day_thu	308c	پنجشنبه
 tray_day_tue	f425	سه‌شنبه
 tray_day_wed	5757	چهارشنبه
 tray_discharging	41a0	در حال تخلیه
-tray_done	1791	انجام شد
-tray_edit	b953	ویرایش نوار وظیفه
 tray_month_apr	1df2	آوریل
 tray_month_aug	8fd4	اوت
 tray_month_dec	7a73	دسامبر
@@ -960,31 +959,30 @@ wallpaper_unsynced	da83	تصاویر زمینه برگزیده دریافت نش
 =System	84bc	سیستم
 =System notices	fa89	اعلان‌های سیستم
 =Taskbar	d759	نوار وظیفه
-=Taskbar battery place	3413	جای باتری در نوار وظیفه
-=Taskbar clock bulge (percent)	fa6c	برآمدگی ساعت در نوار وظیفه (درصد)
-=Taskbar clock place	c144	جای ساعت در نوار وظیفه
+=Taskbar button corners (pixels)	82c7	گوشه‌های دکمه‌ها در نوار وظیفه (پیکسل)
+=Taskbar corners (pixels)	0f15	گوشه‌های نوار وظیفه (پیکسل)
+=Taskbar date	f82f	تاریخ در نوار وظیفه
 =Taskbar display	042b	نمایشگر نوار وظیفه
 =Taskbar distance from the edge (pixels)	845c	فاصلهٔ نوار وظیفه از لبه (پیکسل)
+=Taskbar fills the screen	0434	نوار وظیفه صفحه را پر می‌کند
+=Taskbar gap (pixels)	20d7	فاصلهٔ میان دکمه‌ها در نوار وظیفه (پیکسل)
 =Taskbar hides for fullscreen	f2f8	نوار وظیفه در حالت تمام‌صفحه پنهان می‌شود
+=Taskbar icon button length (pixels)	64be	طول دکمه‌های نماد در نوار وظیفه (پیکسل)
+=Taskbar icon size (pixels)	4871	اندازهٔ نمادها در نوار وظیفه (پیکسل)
+=Taskbar inset (pixels)	d368	فاصلهٔ درونی نوار وظیفه (پیکسل)
 =Taskbar launcher button	dd4d	دکمه راه‌انداز در نوار وظیفه
-=Taskbar microphone place	76d8	جای میکروفون در نوار وظیفه
-=Taskbar moon look	a24d	نمای ماه در نوار وظیفه
-=Taskbar moon place	6f19	جای ماه در نوار وظیفه
-=Taskbar moon spin	d616	چرخش ماه در نوار وظیفه
-=Taskbar moon turn time (seconds a turn, or default)	373e	مدت هر دور چرخش ماه در نوار وظیفه (ثانیه برای هر دور یا پیش‌فرض)
-=Taskbar newest task side	b5a9	سوی جدیدترین وظیفه در نوار وظیفه
-=Taskbar notices place	a793	جای اعلان‌ها در نوار وظیفه
-=Taskbar order	ccfd	ترتیب نوار وظیفه
+=Taskbar layout	0891	چیدمان نوار وظیفه
 =Taskbar padding (pixels)	a3a0	فاصله‌گذاری نوار وظیفه (پیکسل)
 =Taskbar pinned programs (or none)	3732	برنامه‌های سنجاق‌شده به نوار وظیفه (یا هیچ)
 =Taskbar position	81b8	موقعیت نوار وظیفه
+=Taskbar running mark	c3ff	نشانهٔ اجرا در نوار وظیفه
 =Taskbar scale (percent)	810b	مقیاس نوار وظیفه (درصد)
-=Taskbar sound place	e2a1	جای صدا در نوار وظیفه
-=Taskbar tasks	445b	وظیفه‌ها در نوار وظیفه
+=Taskbar show desktop strip	0268	باریکهٔ نمایش میزکار در نوار وظیفه
+=Taskbar size (pixels)	83f2	اندازهٔ نوار وظیفه (پیکسل)
+=Taskbar task titles	01f1	عنوان وظیفه‌ها در نوار وظیفه
 =Taskbar tasks place	bfd0	جای وظیفه‌ها در نوار وظیفه
-=Taskbar tray (text with {names}: {battery} {time.24h.hour}:{time.24h.min} {date.day} {cpu.load} ...)	92d2	ناحیه اعلان نوار وظیفه (متن با {names}: {battery} {time.24h.hour}:{time.24h.min} {date.day} {cpu.load} ...)
-=Taskbar tray clock place	c2e6	جای ساعت سینی در نوار وظیفه
-=Taskbar tray text place	c235	جای متن سینی در نوار وظیفه
+=Taskbar text size (pixels)	57c7	اندازهٔ متن در نوار وظیفه (پیکسل)
+=Taskbar title length (pixels)	41fb	طول عنوان در نوار وظیفه (پیکسل)
 =Tearing in fullscreen games	2c2c	پارگی تصویر در بازی‌های تمام‌صفحه
 =Terminal	62d1	پایانه
 =Terminal lines per wheel notch	3800	خطوط پایانه در هر گام چرخ
@@ -1034,11 +1032,13 @@ wallpaper_unsynced	da83	تصاویر زمینه برگزیده دریافت نش
 =any	f04d	همه
 =auto	a396	خودکار
 =balanced	b71d	متعادل
+=band	1d46	نوار
 =before	ff3e	پیش
 =black	4ba4	مشکی
 =blue	f5cd	آبی
 =bottom	6b2a	پایین
 =center	4484	مرکز
+=centered	b2f5	وسط‌چین
 =classic	6d53	کلاسیک
 =copies	3e10	کپی‌ها
 =dark	6945	تیره
@@ -1047,6 +1047,8 @@ wallpaper_unsynced	da83	تصاویر زمینه برگزیده دریافت نش
 =deny	6367	رد
 =desktop	87b3	رومیزی
 =dmy	2a79	dmy
+=dock	5a9a	داک
+=dot	9f20	نقطه
 =dynamic	96ae	پویا
 =edge	d83c	لبه
 =end	75aa	پایان
@@ -1067,6 +1069,7 @@ wallpaper_unsynced	da83	تصاویر زمینه برگزیده دریافت نش
 =left	ec70	چپ
 =light	1e2f	روشن
 =light-grey	ed41	خاکستری روشن
+=line	1627	خط
 =lines	263c	خط
 =lock	7842	قفل
 =low	6a81	کم

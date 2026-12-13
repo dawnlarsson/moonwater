@@ -726,7 +726,7 @@ def test_compositor_and_xwm_invariants():
     check("Taskbar globe Fresnel is symmetric/luminous without 0x7a7a7a cliff and hover skips UI_MOON_FULL_SQUARE white fringe",
           "if ((look->options & UI_MOON_FULL_SQUARE) && look->grow <= 0)" in ui_src and
           "0x7a7a7au" not in ui_src[ui_src.find("static fn ui_moon_rim("):ui_src.find("struct ui_moon_sky")] and
-          "UI_MOON_RIM | (grow <= 0 ? UI_MOON_FULL_SQUARE : 0u)" in tb_src and
+          "unsigned int opts = UI_MOON_RIM;" in tb_src and
           "ui_moon(ui, left, top, grown, UI_ONE / 2, turn, &look);" in tb_src)
     check("Start menu has consistent 1x-taskbar-height offset and never cascades or uses stale/MC-pushed anchor",
           "anchor->gap" in ui_src and
@@ -772,7 +772,6 @@ def test_compositor_and_xwm_invariants():
           "if (x2 <= t->x1 || fx >= t->x2 || y2 <= t->y1 || fy >= t->y2)" in comp_c and
           "if (place && edge[place - 1] == ey)" in comp_c and
           "memory_saturate_u32(taskbar_tint, from + at, (positive)count);" in tb_src and
-          "if (d2 >= outer_r)" in tb_src and
           "memory_over_u32_rect(ui->pixels + (long)y0 * (long)ui->pitch + left," in ui_src)
     check("GPU/Loop Batch E: cached RAM ops staging in gpu_scene_build, minute-gated clock/theme ticks & signaled DMA-BUF skips setitimer",
           "gpu_ops_stage" in gpu_c and

@@ -1825,90 +1825,6 @@ static void check_compositor_tab_reach(void)
     }
 }
 
-static void check_compositor_tray(void)
-{
-    static unsigned int screen[GLASS_SIDE * GLASS_SIDE];
-    struct windows address_to table;
-    struct taskbar_view view;
-    int tx, ty, tw, th;
-
-    compositor_zero();
-    taskbar_classic(); // the tray these rows were written for: every item after the tasks, the clock its cell
-    compositor.focus = compositor.hover = compositor.grab = compositor.drag = COMPOSITOR_NONE;
-    compositor.resize = compositor.press = compositor.keys_to = COMPOSITOR_NONE;
-    compositor.width = compositor.height = GLASS_SIDE;
-    compositor.scale = 100;
-    compositor.card = -1;
-    compositor.scanout = screen;
-    compositor.scanout_pitch = GLASS_SIDE * 4;
-    if (!glass_table_map())
-    {
-        check("tray: the table is mapped", false);
-        taskbar_standard();
-        return;
-    }
-    table = compositor.table;
-    table->x[1] = 20;
-    table->y[1] = 20;
-    table->width[1] = 100;
-    table->height[1] = 60;
-    glass_paint(1, 0, 0, 100, 60, 0x404040u, true);
-    table->x[2] = 140;
-    table->y[2] = 20;
-    table->width[2] = 100;
-    table->height[2] = 60;
-    memory_copy((void *)table->name[2], "settings", sizeof("settings"));
-    glass_paint(2, 0, 0, 100, 60, 0x606060u, true);
-    compositor_present();
-    compositor_focus(1);
-
-    view = compositor_band_view();
-    if (!taskbar_slot(&view, -2, &tx, &ty, &tw, &th))
-    {
-        check("tray: the band has a tray", false);
-        taskbar_standard();
-        return;
-    }
-    compositor.pointer_x = tx + tw / 2;
-    compositor.pointer_y = ty + th / 2;
-    compositor_pointer_clamp();
-
-    compositor_button(COMPOSITOR_BTN_LEFT, 1);
-    compositor_button(COMPOSITOR_BTN_LEFT, 0);
-    check("tray: one press does nothing", compositor.focus == 1 && !compositor.settings_asked);
-    compositor_button(COMPOSITOR_BTN_MIDDLE, 1);
-    compositor_button(COMPOSITOR_BTN_MIDDLE, 0);
-    check("tray: nor does the middle button after it", compositor.focus == 1 && !compositor.settings_asked);
-
-    compositor.cells = (struct taskbar_cells){0};
-    compositor_button(COMPOSITOR_BTN_LEFT, 1);
-    compositor_button(COMPOSITOR_BTN_LEFT, 0);
-    compositor_button(COMPOSITOR_BTN_LEFT, 1);
-    compositor_button(COMPOSITOR_BTN_LEFT, 0);
-    check("tray: two presses bring up the settings window that is open, and ask for no other", compositor.focus == 2 && !compositor.settings_asked);
-
-    compositor_focus(1);
-    compositor.cells = (struct taskbar_cells){0};
-    compositor_button(COMPOSITOR_BTN_LEFT, 1);
-    compositor_button(COMPOSITOR_BTN_LEFT, 0);
-    taskbar_cell_clicks(&compositor.cells, TASKBAR_TRAY, TASKBAR_BUTTON_LEFT)->at -= UI_CLICK_NS + 1;
-    compositor_button(COMPOSITOR_BTN_LEFT, 1);
-    compositor_button(COMPOSITOR_BTN_LEFT, 0);
-    check("tray: two too far apart are two single presses", compositor.focus == 1 && !compositor.settings_asked);
-
-    memory_zero((void *)table->name[2], WINDOWS_NAME);
-    compositor.cells = (struct taskbar_cells){0};
-    compositor_button(COMPOSITOR_BTN_LEFT, 1);
-    compositor_button(COMPOSITOR_BTN_LEFT, 0);
-    compositor_button(COMPOSITOR_BTN_LEFT, 1);
-    compositor_button(COMPOSITOR_BTN_LEFT, 0);
-    check("tray: with no settings window open, two presses ask the script for one", compositor.settings_asked == 1 && compositor.focus == 1);
-    compositor_button(COMPOSITOR_BTN_LEFT, 1);
-    compositor_button(COMPOSITOR_BTN_LEFT, 0);
-    check("tray: a third press right after the pair starts a new one", compositor.settings_asked == 1);
-        taskbar_standard();
-}
-
 /*
         A tab's menu (taskbar_tab_menu_open). The walk that Force stop makes over the processes first, as tables: the root of a
         program is the highest process above the window's that is no system or desktop one, and one step lower where its parent is a
@@ -3115,15 +3031,14 @@ static void check_taskbar_pins(void)
         view = band_view(TASKBAR_BOTTOM, null);
         view.apps[0] = "steam_app_362890";
         taskbar_changed();
-        first = game >= 0 && taskbar_draw(&view, ~0ul, band_glass, null, rect) == 1 && !ui_apps.app[game].picture && ui_apps_picture_making() &&
-                !taskbar_tab_full(&view, 0);
+        first = game >= 0 && taskbar_draw(&view, ~0ul, band_glass, null, rect) == 1 && !ui_apps.app[game].picture && ui_apps_picture_making();
         memory_copy(before, band_pixels, sizeof(before));
         ui_apps_picture_settle();
         later = taskbar_starting_keep(clock_monotonic_nanoseconds()) && game >= 0 && ui_apps.app[game].picture;
         ui_apps_picture_settle(), ui_apps_picture_take(); // the kept file the pass began writing (ui_apps_picture_tend)
         view = band_view(TASKBAR_BOTTOM, null);
         view.apps[0] = "steam_app_362890";
-        later = later && taskbar_draw(&view, ~0ul, band_glass, null, rect) == 1 && taskbar_tab_full(&view, 0) && taskbar_slot(&view, 0, &x, &y, &w, &h);
+        later = later && taskbar_draw(&view, ~0ul, band_glass, null, rect) == 1 && taskbar_slot(&view, 0, &x, &y, &w, &h);
         for (int row = 0; later && row < COMPOSITOR_PANEL; row++)
             for (int column = x; column < x + w && column < BAND_W; column++)
                 changed += before[row * BAND_W + column] != band_pixels[row * BAND_W + column];
@@ -3498,7 +3413,6 @@ static void check_compositor_launcher(void)
             return;
         }
         table = compositor.table;
-        taskbar_tray_set("");
         taskbar_settings_set(words[at], "primary", "battery none\n");
         taskbar_launcher_set(1);
         table->x[1] = 60;
@@ -4630,9 +4544,8 @@ static int wheel_unread(int row, unsigned int address_to events, int address_to 
 }
 
 /*
-        The tray's volume cell and the volume keys (compositor.c, taskbar.c) against a page and two files made here: the cell is
-        there only when the server's page is, at the start of the tray and before the battery's, and is what a point there is
-        (TASKBAR_VOLUME); a key or a notch of the wheel over it is five percent, written to the volume file whole, a held key
+        The tray's status cell and the volume keys (compositor.c, taskbar.c) against a page and two files made here: the speaker is
+        in it only when the server's page is, before the battery, and the cell is what a point there is (TASKBAR_STATUS); a key or a notch of the wheel over it is five percent, written to the volume file whole, a held key
         repeats, the mute key throws the mute and a volume key unmutes; none of it does anything with no server; the number is
         shown for a moment; and the page is not believed for a moment after the desktop's own change.
 */
@@ -4814,7 +4727,6 @@ static void check_notices_dot(void)
         }
         table = compositor.table;
         taskbar_settings_set("bottom", "primary", "battery none\n");
-        taskbar_tray_set(SETTING_TASKBAR_TRAY_STANDARD);
         taskbar_volume_set(0, 0, 0, 0);
         taskbar_mic_set(0, 0);
         compositor_notices_look();
@@ -4826,13 +4738,13 @@ static void check_notices_dot(void)
               compositor_notices_look() == 1 && taskbar.notices_item && taskbar.notices_severity == WINDOWS_ISSUE_WARNING);
         view = compositor_taskbar_view();
         check("notices: the dot is a cell of the tray, at its leading end", taskbar_slot(&view, TASKBAR_NOTICES, &x, &y, &w, &h) &&
-              taskbar_slot(&view, -2, &tx, &ty, &tw, &th) && x == tx && w > 0 && h > 0);
+              tray_span(&view, &tx, &ty, &tw, &th) && x == tx && w > 0 && h > 0);
         check("notices: a look at a board that has not moved answers 0", compositor_notices_look() == 0);
         // The tray grows to the left with the microphone's cell: the dot is then the tray's new leading cell, and the microphone starts after it.
         taskbar_mic_set(1, 0);
         view = compositor_taskbar_view();
         check("notices: the microphone's cell starts after the dot, which is the tray's leading cell", taskbar_slot(&view, TASKBAR_NOTICES, &x, &y, &w, &h) &&
-              taskbar_slot(&view, -2, &tx, &ty, &tw, &th) && taskbar_slot(&view, TASKBAR_MIC, &mx, &my, &mw, &mh) && mx == x + w && x == tx);
+              tray_span(&view, &tx, &ty, &tw, &th) && taskbar_slot(&view, TASKBAR_MIC, &mx, &my, &mw, &mh) && mx == x + w && x == tx);
         taskbar_mic_set(0, 0);
         view = compositor_taskbar_view();
         taskbar_slot(&view, TASKBAR_NOTICES, &x, &y, &w, &h);
@@ -5051,15 +4963,14 @@ static void check_compositor_volume(void)
         }
         compositor.width = 2560, compositor.height = 1440;
         taskbar_settings_set("bottom", "primary", "battery none\n");
-        taskbar_tray_set(SETTING_TASKBAR_TRAY_STANDARD);
         taskbar_volume_set(0, 0, 0, 0);
         view = compositor_taskbar_view();
-        taskbar_slot(&view, -2, &x, &y, &w, &h);
+        tray_span(&view, &x, &y, &w, &h);
         before = w;
 
         // No page: no cell, and the keys have nothing to turn.
         compositor_volume_look(now);
-        check("volume: with no server there is no cell in the tray", !compositor_volume.present && !taskbar_slot(&view, TASKBAR_VOLUME, &cx, &cy, &cw, &ch));
+        check("volume: with no server there is no cell in the tray", !compositor_volume.present && !taskbar_slot(&view, TASKBAR_STATUS, &cx, &cy, &cw, &ch));
         compositor_key(0, CK_KEY_VOLUME_UP, 1, 0);
         check("volume: and a volume key writes nothing", !volume_file(compositor_volume_path[1], text, sizeof(text)) && !volume_file(compositor_volume_path[2], text, sizeof(text)));
 
@@ -5075,35 +4986,26 @@ static void check_compositor_volume(void)
         compositor_volume_look(now);
         view = compositor_taskbar_view();
         check("volume: the page says 80 percent, not muted, and the cell is in the tray", compositor_volume.present && compositor_volume.percent == 80 && !compositor_volume.muted &&
-                                                                                           taskbar_slot(&view, TASKBAR_VOLUME, &cx, &cy, &cw, &ch));
-        taskbar_slot(&view, -2, &x, &y, &w, &h);
-        taskbar_slot(&view, -3, &bx, &by, &bw, &bh);
+                                                                                           taskbar_slot(&view, TASKBAR_STATUS, &cx, &cy, &cw, &ch));
+        tray_span(&view, &x, &y, &w, &h);
+        taskbar_slot(&view, TASKBAR_CLOCK, &bx, &by, &bw, &bh);
         check("volume: the tray is a cell longer, the cell at its start and the clock's after it", w == before + cw && cx == x && bx == cx + cw && cx + cw <= x + w);
-        check("volume: a point in the cell is the volume, a point in the clock's is the tray",
-              taskbar_hit_reach(&view, cx + cw / 2, cy + ch / 2, 0) == TASKBAR_VOLUME && taskbar_hit_reach(&view, bx + bw / 2, by + bh / 2, 0) == -2);
+        check("volume: a point in the cell is the volume's, a point in the clock's is the clock",
+              taskbar_hit_reach(&view, cx + cw / 2, cy + ch / 2, 0) == TASKBAR_STATUS && taskbar_hit_reach(&view, bx + bw / 2, by + bh / 2, 0) == TASKBAR_CLOCK);
         taskbar_settings_set("bottom", "primary", "battery BAT0\n");
         taskbar.battery_item = 1;
         view = compositor_taskbar_view();
-        taskbar_slot(&view, TASKBAR_VOLUME, &cx, &cy, &cw, &ch);
-        taskbar_slot(&view, -4, &bx, &by, &bw, &bh);
-        check("volume: with a battery the cell is before it", bx == cx + cw);
+        taskbar_slot(&view, TASKBAR_STATUS, &bx, &by, &bw, &bh);
+        check("volume: with a battery the cell holds it after the speaker, and is longer", bx == cx && bw > cw);
         taskbar.battery_item = 0;
         taskbar_settings_set("left", "primary", "battery none\n");
         view = compositor_taskbar_view();
-        taskbar_slot(&view, TASKBAR_VOLUME, &cx, &cy, &cw, &ch);
-        taskbar_slot(&view, -3, &bx, &by, &bw, &bh);
+        taskbar_slot(&view, TASKBAR_STATUS, &cx, &cy, &cw, &ch);
+        taskbar_slot(&view, TASKBAR_CLOCK, &bx, &by, &bw, &bh);
         check("volume: on a side band the cell is above the clock", cy + ch == by && cx == bx);
         taskbar_settings_set("bottom", "primary", "battery none\n");
-        taskbar_tray_set("{time.24h.hour}:{time.24h.min}");
         view = compositor_taskbar_view();
-        // A format of the person's keeps the cell (the owner's e8cccd1): at the tray's start, the format's text after it, and no clock cell.
-        check("volume: a tray of the person's own format keeps the cell, at the tray's start with the format's text after it, a point in it the volume",
-              taskbar_slot(&view, TASKBAR_VOLUME, &cx, &cy, &cw, &ch) && taskbar_slot(&view, -2, &x, &y, &w, &h) && taskbar_slot(&view, -9, &bx, &by, &bw, &bh) &&
-                  cx == x && bx == cx + cw && bx + bw == x + w && cw > 0 && bw > 0 && !taskbar_slot(&view, -3, &w, &h, &w, &h) &&
-                  taskbar_hit_reach(&view, cx + cw / 2, cy + ch / 2, 0) == TASKBAR_VOLUME);
-        taskbar_tray_set(SETTING_TASKBAR_TRAY_STANDARD);
-        view = compositor_taskbar_view();
-        taskbar_slot(&view, TASKBAR_VOLUME, &cx, &cy, &cw, &ch);
+        taskbar_slot(&view, TASKBAR_STATUS, &cx, &cy, &cw, &ch);
 
         // The cell drawn: the speaker in it with a wave more for a louder volume, a cross when it is muted, the number when it was just changed.
         {
@@ -5113,7 +5015,6 @@ static void check_compositor_volume(void)
                 int counts[5], rect[4];
 
                 taskbar_settings_set("bottom", "primary", "battery none\n");
-                taskbar_tray_set(SETTING_TASKBAR_TRAY_STANDARD);
                 for (int variant = 0; variant < 5; variant++)
                 {
                         struct taskbar_view drawn;
@@ -5124,8 +5025,8 @@ static void check_compositor_volume(void)
                         taskbar_band(&drawn, &dx, &dy, &dw, &dh);
                         taskbar_draw(&drawn, 1ul << TASKBAR_TAB_BITS, band_glass, null, rect);
                         memory_copy(cell_lit, band_pixels, sizeof(band_pixels));
-                        taskbar_slot(&drawn, -2, &tx, &ty, &tw, &th);
-                        taskbar_slot(&drawn, TASKBAR_VOLUME, &vx, &vy, &vw, &vh);
+                        tray_span(&drawn, &tx, &ty, &tw, &th);
+                        taskbar_slot(&drawn, TASKBAR_STATUS, &vx, &vy, &vw, &vh);
                         band_glass(null, rect[0], rect[1], rect[2], rect[3]);
                         taskbar_glass_tab(&drawn, rect[0], rect[1], rect[2], dx, dy, dw, tx, ty, tw, th);
                         for (int y = vy - dy; y < vy - dy + vh; y++)
@@ -5146,8 +5047,8 @@ static void check_compositor_volume(void)
                 int ax, ay, aw, ah;
 
                 view = compositor_taskbar_view();
-                taskbar_slot(&view, TASKBAR_VOLUME, &cx, &cy, &cw, &ch);
-                taskbar_anchor(&view, TASKBAR_VOLUME, &ax, &ay, &aw, &ah);
+                taskbar_slot(&view, TASKBAR_STATUS, &cx, &cy, &cw, &ch);
+                taskbar_anchor(&view, TASKBAR_STATUS, &ax, &ay, &aw, &ah);
                 table->button_w = 0, table->button_h = 0;
                 compositor_volume_open(cx + cw / 2, cy + ch / 2);
                 check("volume: a press on the cell leaves its rectangle (along the cell, across the band), the edge and the screen for the popup",
@@ -5294,34 +5195,25 @@ static void check_compositor_volume(void)
                 compositor_volume_path[4] = "/tmp/mw-mic.mute";
                 system_remove_at(AT_FDCWD, (string_address)compositor_volume_path[4], 0);
                 taskbar_settings_set("bottom", "primary", "battery none\n");
-                taskbar_tray_set(SETTING_TASKBAR_TRAY_STANDARD);
                 check("mic: with no program recording there is no cell", !mic_cell(1, 0, 0) && compositor_volume.present && !compositor_volume.recording);
                 check("mic: a program that records what plays is none", !mic_cell(1, 0, AUDIO_STATE_PLAYING | AUDIO_STATE_MONITOR));
                 check("mic: nor is a paused one", !mic_cell(1, 0, AUDIO_STATE_PLAYING | AUDIO_STATE_CORKED));
                 check("mic: nor one when recording is turned off", !mic_cell(0, 0, AUDIO_STATE_PLAYING));
                 check("mic: one that records from a microphone puts the cell in the tray", mic_cell(1, 0, AUDIO_STATE_PLAYING) && compositor_volume.recording == 1 && taskbar.mic_item);
                 view = compositor_taskbar_view();
-                taskbar_slot(&view, -2, &x, &y, &w, &h);
+                tray_span(&view, &x, &y, &w, &h);
                 taskbar_slot(&view, TASKBAR_MIC, &mx, &my, &mw, &mh);
-                taskbar_slot(&view, TASKBAR_VOLUME, &vx, &vy, &vw, &vh);
-                taskbar_slot(&view, -3, &bx, &by, &bw, &bh);
+                taskbar_slot(&view, TASKBAR_STATUS, &vx, &vy, &vw, &vh);
+                taskbar_slot(&view, TASKBAR_CLOCK, &bx, &by, &bw, &bh);
                 check("mic: the cell is at the start of the tray, the volume's after it and the clock's after that, the tray two cells longer than without them",
                       mx == x && vx == mx + mw && bx == vx + vw && w == before + mw + vw && taskbar_hit_reach(&view, mx + mw / 2, my + mh / 2, 0) == TASKBAR_MIC &&
-                          taskbar_hit_reach(&view, vx + vw / 2, vy + vh / 2, 0) == TASKBAR_VOLUME);
+                          taskbar_hit_reach(&view, vx + vw / 2, vy + vh / 2, 0) == TASKBAR_STATUS);
                 taskbar_settings_set("left", "primary", "battery none\n");
                 view = compositor_taskbar_view();
                 taskbar_slot(&view, TASKBAR_MIC, &mx, &my, &mw, &mh);
-                taskbar_slot(&view, TASKBAR_VOLUME, &vx, &vy, &vw, &vh);
+                taskbar_slot(&view, TASKBAR_STATUS, &vx, &vy, &vw, &vh);
                 check("mic: on a side band the cell is above the volume's", my + mh == vy && mx == vx);
                 taskbar_settings_set("bottom", "primary", "battery none\n");
-                taskbar_tray_set("{time.24h.hour}:{time.24h.min}");
-                view = compositor_taskbar_view();
-                // A format of the person's keeps the cell (the owner's e8cccd1): at the tray's start, the volume's after it and the format's text after that.
-                check("mic: a tray of the person's own format keeps the cell, at the tray's start, the volume's after it and the format's text after that",
-                      taskbar_slot(&view, TASKBAR_MIC, &mx, &my, &mw, &mh) && taskbar_slot(&view, TASKBAR_VOLUME, &vx, &vy, &vw, &vh) &&
-                          taskbar_slot(&view, -2, &x, &y, &w, &h) && taskbar_slot(&view, -9, &bx, &by, &bw, &bh) && mx == x && vx == mx + mw && bx == vx + vw &&
-                          mw > 0 && taskbar_hit_reach(&view, mx + mw / 2, my + mh / 2, 0) == TASKBAR_MIC);
-                taskbar_tray_set(SETTING_TASKBAR_TRAY_STANDARD);
                 check("mic: and when the server goes the cell goes with it", mic_cell(1, 0, AUDIO_STATE_PLAYING) && (volume_put_page(52429, 0, 0), compositor_volume_unmap(), compositor_volume.hold_until = 0,
                                                                                                                         compositor_volume_look(clock_monotonic_nanoseconds()), !taskbar.mic_item));
 
@@ -5337,7 +5229,7 @@ static void check_compositor_volume(void)
                         taskbar_band(&drawn, &dx, &dy, &dw, &dh);
                         taskbar_draw(&drawn, 1ul << TASKBAR_TAB_BITS, band_glass, null, rect);
                         memory_copy(mic_lit, band_pixels, sizeof(band_pixels));
-                        taskbar_slot(&drawn, -2, &tx, &ty, &tw, &th);
+                        tray_span(&drawn, &tx, &ty, &tw, &th);
                         taskbar_slot(&drawn, TASKBAR_MIC, &mx, &my, &mw, &mh);
                         band_glass(null, rect[0], rect[1], rect[2], rect[3]);
                         taskbar_glass_tab(&drawn, rect[0], rect[1], rect[2], dx, dy, dw, tx, ty, tw, th);
@@ -5429,7 +5321,7 @@ static void check_compositor_volume(void)
         compositor_volume.hold_until = 0;
         compositor_volume_look(clock_monotonic_nanoseconds());
         view = compositor_taskbar_view();
-        check("volume: a server that is gone takes the cell away", !compositor_volume.present && !taskbar_slot(&view, TASKBAR_VOLUME, &cx, &cy, &cw, &ch));
+        check("volume: a server that is gone takes the cell away", !compositor_volume.present && !taskbar_slot(&view, TASKBAR_STATUS, &cx, &cy, &cw, &ch));
         for (int k = 0; k < 3; k++)
                 system_remove_at(AT_FDCWD, (string_address)compositor_volume_path[k], 0);
         compositor_key(0, CK_KEY_VOLUME_UP, 1, 0);

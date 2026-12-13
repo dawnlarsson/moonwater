@@ -793,57 +793,54 @@ static void compositor_bands_where(int (*rects)[4])
 
 static void compositor_taskbar_settings_read(void)
 {
-        static const char *const arrange_paths[7] = {SETTING_TASKBAR_MOON_PATH, SETTING_TASKBAR_TASKS_PATH, SETTING_TASKBAR_NEWEST_PATH,
-                                                     SETTING_TASKBAR_ORDER_PATH, SETTING_TASKBAR_MOON_LOOK_PATH, SETTING_TASKBAR_CLOCK_PATH,
-                                                     SETTING_TASKBAR_CLOCK_BULGE_PATH};
-        static const char *const item_paths[6] = {SETTING_TASKBAR_ITEM_NOTICES_PATH, SETTING_TASKBAR_ITEM_MIC_PATH, SETTING_TASKBAR_ITEM_SOUND_PATH,
-                                                  SETTING_TASKBAR_ITEM_BATTERY_PATH, SETTING_TASKBAR_ITEM_TEXT_PATH, SETTING_TASKBAR_ITEM_CLOCK_PATH};
-        char position[16], display[16], tune[512], tray[SETTING_TRAY_MOST + 8], word[16], clock[64];
-        int was[WINDOWS_OUTPUTS][4], now[WINDOWS_OUTPUTS][4], is12;
-        long kept[7], edge = 0, percent = TASKBAR_SCALE_STANDARD, pixels = TASKBAR_PADDING_STANDARD, grouped = 0, bar_edge = 0, spin = 0, spin_seconds = 0, side = 0;
-        unsigned int before = 0;
+        // The files of the layout's values, in the order of ui.c's TASKBAR_SPEC_*: a number row's kept value is the value, a choice
+        // row's word after auto is the value 0, the next 1 and so on, and a row that keeps nothing (or auto) is the layout's.
+        static const char *const spec_paths[TASKBAR_SPECS] = {
+                SETTING_TASKBAR_SIZE_PATH,   SETTING_TASKBAR_INSET_PATH, SETTING_TASKBAR_ICON_PATH,    SETTING_TASKBAR_TILE_PATH,
+                SETTING_TASKBAR_FONT_PATH,   SETTING_TASKBAR_TITLES_PATH, SETTING_TASKBAR_TITLE_WIDTH_PATH, SETTING_TASKBAR_GAP_PATH,
+                SETTING_TASKBAR_RADIUS_PATH, SETTING_TASKBAR_CORNERS_PATH, SETTING_TASKBAR_TASKS_PATH,  SETTING_TASKBAR_FILL_PATH,
+                SETTING_TASKBAR_EDGE_PATH,   SETTING_TASKBAR_MARK_PATH,  SETTING_TASKBAR_DATE_PATH,    SETTING_TASKBAR_DESKTOP_PATH};
+        char position[16], display[16], tune[512], word[16];
+        int was[WINDOWS_OUTPUTS][4], now[WINDOWS_OUTPUTS][4], is12, own[TASKBAR_SPECS] = {0};
+        long edge = 0, percent = TASKBAR_SCALE_STANDARD, pixels = TASKBAR_PADDING_STANDARD, layout = 0, value;
+        unsigned int owned = 0;
 
         compositor_word(SETTING_TASKBAR_POSITION_PATH, position, sizeof(position));
         compositor_word(SETTING_TASKBAR_DISPLAY_PATH, display, sizeof(display));
         compositor_text(TASKBAR_TUNE_PATH, tune, sizeof(tune));
-        compositor_text(SETTING_TASKBAR_TRAY_PATH, tray, sizeof(tray));
         compositor_word(SETTING_CLOCK_FORMAT_PATH, word, sizeof(word));
         is12 = string_equals((string_address)word, (string_address) "12h");
-        string_copy_bounded((p8 *)clock, (string_address)(is12 ? SETTING_TASKBAR_CLOCK_12H : SETTING_TASKBAR_CLOCK_24H), sizeof(clock));
         compositor_word(SETTING_DATE_FORMAT_PATH, word, sizeof(word));
-        if (word[0] == 'y' || word[0] == 'd' || word[0] == 'm')
-                string_append_bounded((string_address)clock,
-                                      (string_address)(word[0] == 'y' ? SETTING_TASKBAR_TRAY_DATE_YMD
-                                                       : word[0] == 'd' ? SETTING_TASKBAR_TRAY_DATE_DMY
-                                                                        : SETTING_TASKBAR_TRAY_DATE_MDY),
-                                      sizeof(clock));
-        taskbar_clock_set(clock);
+        taskbar_clock_set(is12 ? SETTING_TASKBAR_CLOCK_12H : SETTING_TASKBAR_CLOCK_24H,
+                          word[0] == 'd'   ? SETTING_TASKBAR_DATE_DMY
+                          : word[0] == 'm' ? SETTING_TASKBAR_DATE_MDY
+                                           : SETTING_TASKBAR_DATE_YMD,
+                          is12);
         compositor_setting_num(SETTING_TASKBAR_TEXT_PATH, &edge);
         compositor_setting_num(SETTING_TASKBAR_SCALE_PATH, &percent);
         compositor_setting_num(SETTING_TASKBAR_PADDING_PATH, &pixels);
+        compositor_setting_num(SETTING_TASKBAR_LAYOUT_PATH, &layout);
+        for (int at = 0; at < TASKBAR_SPECS; at++)
+        {
+                const struct settings_row *row = setting_by_path((string_address)spec_paths[at]);
+
+                if (!row || !compositor_setting_num(spec_paths[at], &value))
+                        continue;
+                if (row->type != SETTING_NUMBER && value < 1)
+                        continue;
+                own[at] = (int)(row->type == SETTING_NUMBER ? value : value - 1), owned |= 1u << at;
+        }
         compositor_bands_where(was);
         compositor_tabs_changed();
         taskbar_settings_set(position, display, tune);
         taskbar_text_set(edge == 1);
-        taskbar_tray_set(tray);
         compositor_word(SETTING_TASKBAR_LAUNCHER_PATH, word, sizeof(word));
         taskbar_launcher_set(compositor_switch_on(SETTING_TASKBAR_LAUNCHER_PATH, word));
         taskbar_scale_set((int)percent);
         taskbar_padding_set((int)pixels);
         compositor_word(SETTING_TASKBAR_FULLSCREEN_PATH, word, sizeof(word));
         taskbar_hide_set(!string_equals((string_address)word, (string_address) "off"));
-        for (int at = 0; at < 7; at++)
-                compositor_setting_num(arrange_paths[at], &kept[at]);
-        for (int at = 0; at < 6; at++)
-                compositor_setting_num(item_paths[at], &side), before |= (side == 0 ? 1u : 0u) << at;
-        compositor_setting_num(SETTING_TASKBAR_GROUPED_PATH, &grouped);
-        compositor_setting_num(SETTING_TASKBAR_EDGE_PATH, &bar_edge);
-        taskbar_bar_set(grouped == 1, (int)bar_edge);
-        // The moon turns while its switch is on (0 is on), once in the seconds of its time row, whose standard is a turn a minute.
-        compositor_setting_num(SETTING_TASKBAR_MOON_SPIN_PATH, &spin);
-        compositor_setting_num(SETTING_TASKBAR_MOON_SECONDS_PATH, &spin_seconds);
-        taskbar_spin_set(spin == 0 ? (int)spin_seconds : 0);
-        taskbar_arrange_set((int)kept[0], (int)kept[1], (int)kept[2], (int)kept[3], before, (int)kept[4], (int)kept[5], (int)kept[6], is12);
+        taskbar_layout_set((int)layout, owned, own);
         compositor_band_room();
         compositor_tabs_changed();
         compositor_bands_where(now);
@@ -1280,19 +1277,18 @@ static const struct compositor_setting_spec compositor_setting_specs[] = {
         CS_G(SETTING_REPEAT_DELAY_PATH, COMPOSITOR_SET_INPUT), CS_G(SETTING_REPEAT_RATE_PATH, COMPOSITOR_SET_INPUT),
         CS_G(SETTING_REPEAT_HZ_PATH, COMPOSITOR_SET_INPUT),
         CS_G(SETTING_TASKBAR_POSITION_PATH, COMPOSITOR_SET_TASKBAR), CS_G(SETTING_TASKBAR_DISPLAY_PATH, COMPOSITOR_SET_TASKBAR),
-        CS_G(SETTING_TASKBAR_TRAY_PATH, COMPOSITOR_SET_TASKBAR), CS_G(SETTING_CLOCK_FORMAT_PATH, COMPOSITOR_SET_TASKBAR),
-        CS_G(SETTING_DATE_FORMAT_PATH, COMPOSITOR_SET_TASKBAR), CS_G(SETTING_TASKBAR_TEXT_PATH, COMPOSITOR_SET_TASKBAR),
-        CS_G(SETTING_TASKBAR_LAUNCHER_PATH, COMPOSITOR_SET_TASKBAR), CS_G(SETTING_TASKBAR_SCALE_PATH, COMPOSITOR_SET_TASKBAR),
-        CS_G(SETTING_TASKBAR_PADDING_PATH, COMPOSITOR_SET_TASKBAR), CS_G(SETTING_TASKBAR_FULLSCREEN_PATH, COMPOSITOR_SET_TASKBAR),
-        CS_G(SETTING_TASKBAR_MOON_PATH, COMPOSITOR_SET_TASKBAR), CS_G(SETTING_TASKBAR_TASKS_PATH, COMPOSITOR_SET_TASKBAR),
-        CS_G(SETTING_TASKBAR_NEWEST_PATH, COMPOSITOR_SET_TASKBAR), CS_G(SETTING_TASKBAR_ORDER_PATH, COMPOSITOR_SET_TASKBAR),
-        CS_G(SETTING_TASKBAR_MOON_LOOK_PATH, COMPOSITOR_SET_TASKBAR), CS_G(SETTING_TASKBAR_CLOCK_PATH, COMPOSITOR_SET_TASKBAR),
-        CS_G(SETTING_TASKBAR_CLOCK_BULGE_PATH, COMPOSITOR_SET_TASKBAR), CS_G(SETTING_TASKBAR_ITEM_NOTICES_PATH, COMPOSITOR_SET_TASKBAR),
-        CS_G(SETTING_TASKBAR_ITEM_MIC_PATH, COMPOSITOR_SET_TASKBAR), CS_G(SETTING_TASKBAR_ITEM_SOUND_PATH, COMPOSITOR_SET_TASKBAR),
-        CS_G(SETTING_TASKBAR_ITEM_BATTERY_PATH, COMPOSITOR_SET_TASKBAR), CS_G(SETTING_TASKBAR_ITEM_TEXT_PATH, COMPOSITOR_SET_TASKBAR),
-        CS_G(SETTING_TASKBAR_ITEM_CLOCK_PATH, COMPOSITOR_SET_TASKBAR), CS_G(SETTING_TASKBAR_GROUPED_PATH, COMPOSITOR_SET_TASKBAR),
-        CS_G(SETTING_TASKBAR_EDGE_PATH, COMPOSITOR_SET_TASKBAR), CS_G(SETTING_TASKBAR_MOON_SPIN_PATH, COMPOSITOR_SET_TASKBAR),
-        CS_G(SETTING_TASKBAR_MOON_SECONDS_PATH, COMPOSITOR_SET_TASKBAR),
+        CS_G(SETTING_CLOCK_FORMAT_PATH, COMPOSITOR_SET_TASKBAR), CS_G(SETTING_DATE_FORMAT_PATH, COMPOSITOR_SET_TASKBAR),
+        CS_G(SETTING_TASKBAR_TEXT_PATH, COMPOSITOR_SET_TASKBAR), CS_G(SETTING_TASKBAR_LAUNCHER_PATH, COMPOSITOR_SET_TASKBAR),
+        CS_G(SETTING_TASKBAR_SCALE_PATH, COMPOSITOR_SET_TASKBAR), CS_G(SETTING_TASKBAR_PADDING_PATH, COMPOSITOR_SET_TASKBAR),
+        CS_G(SETTING_TASKBAR_FULLSCREEN_PATH, COMPOSITOR_SET_TASKBAR), CS_G(SETTING_TASKBAR_LAYOUT_PATH, COMPOSITOR_SET_TASKBAR),
+        CS_G(SETTING_TASKBAR_SIZE_PATH, COMPOSITOR_SET_TASKBAR), CS_G(SETTING_TASKBAR_INSET_PATH, COMPOSITOR_SET_TASKBAR),
+        CS_G(SETTING_TASKBAR_ICON_PATH, COMPOSITOR_SET_TASKBAR), CS_G(SETTING_TASKBAR_TILE_PATH, COMPOSITOR_SET_TASKBAR),
+        CS_G(SETTING_TASKBAR_FONT_PATH, COMPOSITOR_SET_TASKBAR), CS_G(SETTING_TASKBAR_TITLES_PATH, COMPOSITOR_SET_TASKBAR),
+        CS_G(SETTING_TASKBAR_TITLE_WIDTH_PATH, COMPOSITOR_SET_TASKBAR), CS_G(SETTING_TASKBAR_GAP_PATH, COMPOSITOR_SET_TASKBAR),
+        CS_G(SETTING_TASKBAR_RADIUS_PATH, COMPOSITOR_SET_TASKBAR), CS_G(SETTING_TASKBAR_CORNERS_PATH, COMPOSITOR_SET_TASKBAR),
+        CS_G(SETTING_TASKBAR_TASKS_PATH, COMPOSITOR_SET_TASKBAR), CS_G(SETTING_TASKBAR_FILL_PATH, COMPOSITOR_SET_TASKBAR),
+        CS_G(SETTING_TASKBAR_EDGE_PATH, COMPOSITOR_SET_TASKBAR), CS_G(SETTING_TASKBAR_MARK_PATH, COMPOSITOR_SET_TASKBAR),
+        CS_G(SETTING_TASKBAR_DATE_PATH, COMPOSITOR_SET_TASKBAR), CS_G(SETTING_TASKBAR_DESKTOP_PATH, COMPOSITOR_SET_TASKBAR),
         CS_G(TASKBAR_TUNE_PATH, COMPOSITOR_SET_TASKBAR),
         CS_G(SETTING_TOUCH_PATH, COMPOSITOR_SET_TOUCH),
         {SETTING_TOUCH_LEFT_PATH, COMPOSITOR_SET_TOUCH, COMPOSITOR_BIND_INT, COMPOSITOR_SIDE_OFF, COMPOSITOR_SIDE_ACT, COMPOSITOR_SIDE_OFF, &compositor.side_left},

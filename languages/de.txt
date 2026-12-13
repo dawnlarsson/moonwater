@@ -53,6 +53,7 @@
 # machine-made 2026-12-01 (desktop shortcuts: the desktop menu's New shortcut, Files' Make a desktop shortcut and its shortcut picker), not yet read by a person: files_pick_shortcut files_pick_shortcut_title icons_new_shortcut menu_desktop_shortcut shortcut_again shortcut_failed shortcut_gone shortcut_made shortcut_taken
 # machine-made 2026-12-01 (the titles of Waterlink's three cast grants as columns), not yet read by a person: settings_column_mic settings_column_screen settings_column_speakers
 # machine-made 2026-12-13 (the calendar the clock opens), not yet read by a person: calendar_clear calendar_date_apr calendar_date_aug calendar_date_dec calendar_date_feb calendar_date_jan calendar_date_jul calendar_date_jun calendar_date_mar calendar_date_may calendar_date_nov calendar_date_oct calendar_date_sep calendar_day_fri calendar_day_mon calendar_day_sat calendar_day_sun calendar_day_thu calendar_day_tue calendar_day_wed calendar_empty calendar_hours calendar_initial_fri calendar_initial_mon calendar_initial_sat calendar_initial_sun calendar_initial_thu calendar_initial_tue calendar_initial_wed calendar_minutes calendar_month_apr calendar_month_aug calendar_month_dec calendar_month_feb calendar_month_jan calendar_month_jul calendar_month_jun calendar_month_mar calendar_month_may calendar_month_nov calendar_month_oct calendar_month_sep calendar_month_year calendar_notifications calendar_now
+# machine-made 2026-12-13 (the panel's values), not yet read by a person: =Taskbar layout =Taskbar size (pixels) =Taskbar inset (pixels) =Taskbar icon size (pixels) =Taskbar icon button length (pixels) =Taskbar text size (pixels) =Taskbar task titles =Taskbar title length (pixels) =Taskbar gap (pixels) =Taskbar button corners (pixels) =Taskbar corners (pixels) =Taskbar fills the screen =Taskbar running mark =Taskbar date =Taskbar show desktop strip =band =centered =dock =line =dot
 @language de
 @name Deutsch
 @translated machine
@@ -727,8 +728,6 @@ tray_day_thu	308c	Do
 tray_day_tue	f425	Di
 tray_day_wed	5757	Mi
 tray_discharging	41a0	entlädt
-tray_done	1791	Fertig
-tray_edit	b953	Taskleiste bearbeiten
 tray_month_apr	1df2	Apr
 tray_month_aug	8fd4	Aug
 tray_month_dec	7a73	Dez
@@ -958,31 +957,30 @@ wallpaper_unsynced	da83	Die ausgewählten Hintergründe konnten nicht geladen we
 =System	84bc	System
 =System notices	fa89	Systemmeldungen
 =Taskbar	d759	Taskleiste
-=Taskbar battery place	3413	Platz des Akkus in der Taskleiste
-=Taskbar clock bulge (percent)	fa6c	Wölbung der Uhr in der Taskleiste (Prozent)
-=Taskbar clock place	c144	Platz der Uhr in der Taskleiste
+=Taskbar button corners (pixels)	82c7	Ecken der Schaltflächen in der Taskleiste (Pixel)
+=Taskbar corners (pixels)	0f15	Ecken der Taskleiste (Pixel)
+=Taskbar date	f82f	Datum in der Taskleiste
 =Taskbar display	042b	Bildschirm der Taskleiste
 =Taskbar distance from the edge (pixels)	845c	Abstand der Taskleiste vom Rand (Pixel)
+=Taskbar fills the screen	0434	Taskleiste füllt den Bildschirm
+=Taskbar gap (pixels)	20d7	Lücke in der Taskleiste (Pixel)
 =Taskbar hides for fullscreen	f2f8	Taskleiste blendet sich bei Vollbild aus
+=Taskbar icon button length (pixels)	64be	Länge der Symbolschaltflächen in der Taskleiste (Pixel)
+=Taskbar icon size (pixels)	4871	Symbolgröße in der Taskleiste (Pixel)
+=Taskbar inset (pixels)	d368	Innenabstand der Taskleiste (Pixel)
 =Taskbar launcher button	dd4d	Starter-Schaltfläche in der Taskleiste
-=Taskbar microphone place	76d8	Platz des Mikrofons in der Taskleiste
-=Taskbar moon look	a24d	Aussehen des Mondes in der Taskleiste
-=Taskbar moon place	6f19	Platz des Mondes in der Taskleiste
-=Taskbar moon spin	d616	Drehung des Mondes in der Taskleiste
-=Taskbar moon turn time (seconds a turn, or default)	373e	Umdrehungszeit des Mondes in der Taskleiste (Sekunden je Umdrehung oder Standard)
-=Taskbar newest task side	b5a9	Seite der neuesten Aufgabe in der Taskleiste
-=Taskbar notices place	a793	Platz der Meldungen in der Taskleiste
-=Taskbar order	ccfd	Reihenfolge der Taskleiste
+=Taskbar layout	0891	Layout der Taskleiste
 =Taskbar padding (pixels)	a3a0	Abstand der Taskleiste (Pixel)
 =Taskbar pinned programs (or none)	3732	An die Taskleiste angeheftete Programme (oder keine)
 =Taskbar position	81b8	Position der Taskleiste
+=Taskbar running mark	c3ff	Laufanzeige in der Taskleiste
 =Taskbar scale (percent)	810b	Skalierung der Taskleiste (Prozent)
-=Taskbar sound place	e2a1	Platz des Tons in der Taskleiste
-=Taskbar tasks	445b	Aufgaben in der Taskleiste
+=Taskbar show desktop strip	0268	Streifen zum Anzeigen des Desktops in der Taskleiste
+=Taskbar size (pixels)	83f2	Größe der Taskleiste (Pixel)
+=Taskbar task titles	01f1	Aufgabentitel in der Taskleiste
 =Taskbar tasks place	bfd0	Platz der Aufgaben in der Taskleiste
-=Taskbar tray (text with {names}: {battery} {time.24h.hour}:{time.24h.min} {date.day} {cpu.load} ...)	92d2	Taskleisten-Infobereich (Text mit {names}: {battery} {time.24h.hour}:{time.24h.min} {date.day} {cpu.load} ...)
-=Taskbar tray clock place	c2e6	Platz der Uhr im Infobereich
-=Taskbar tray text place	c235	Platz des Infobereich-Texts in der Taskleiste
+=Taskbar text size (pixels)	57c7	Textgröße der Taskleiste (Pixel)
+=Taskbar title length (pixels)	41fb	Titellänge in der Taskleiste (Pixel)
 =Tearing in fullscreen games	2c2c	Tearing in Vollbildspielen
 =Terminal	62d1	Terminal
 =Terminal lines per wheel notch	3800	Terminalzeilen pro Mausradraste
@@ -1032,11 +1030,13 @@ wallpaper_unsynced	da83	Die ausgewählten Hintergründe konnten nicht geladen we
 =any	f04d	Alle
 =auto	a396	Automatisch
 =balanced	b71d	Ausgewogen
+=band	1d46	Leiste
 =before	ff3e	davor
 =black	4ba4	Schwarz
 =blue	f5cd	Blau
 =bottom	6b2a	Unten
 =center	4484	Mitte
+=centered	b2f5	zentriert
 =classic	6d53	klassisch
 =copies	3e10	Kopien
 =dark	6945	Dunkel
@@ -1045,6 +1045,8 @@ wallpaper_unsynced	da83	Die ausgewählten Hintergründe konnten nicht geladen we
 =deny	6367	Verweigern
 =desktop	87b3	Desktop
 =dmy	2a79	dmy
+=dock	5a9a	Dock
+=dot	9f20	Punkt
 =dynamic	96ae	dynamisch
 =edge	d83c	Rand
 =end	75aa	Ende
@@ -1065,6 +1067,7 @@ wallpaper_unsynced	da83	Die ausgewählten Hintergründe konnten nicht geladen we
 =left	ec70	Links
 =light	1e2f	Hell
 =light-grey	ed41	Hellgrau
+=line	1627	Linie
 =lines	263c	Zeilen
 =lock	7842	Sperren
 =low	6a81	Niedrig

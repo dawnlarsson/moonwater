@@ -53,6 +53,7 @@
 # machine-made 2026-12-01 (desktop shortcuts: the desktop menu's New shortcut, Files' Make a desktop shortcut and its shortcut picker), not yet read by a person: files_pick_shortcut files_pick_shortcut_title icons_new_shortcut menu_desktop_shortcut shortcut_again shortcut_failed shortcut_gone shortcut_made shortcut_taken
 # machine-made 2026-12-01 (the titles of Waterlink's three cast grants as columns), not yet read by a person: settings_column_mic settings_column_screen settings_column_speakers
 # machine-made 2026-12-13 (the calendar the clock opens), not yet read by a person: calendar_clear calendar_date_apr calendar_date_aug calendar_date_dec calendar_date_feb calendar_date_jan calendar_date_jul calendar_date_jun calendar_date_mar calendar_date_may calendar_date_nov calendar_date_oct calendar_date_sep calendar_day_fri calendar_day_mon calendar_day_sat calendar_day_sun calendar_day_thu calendar_day_tue calendar_day_wed calendar_empty calendar_hours calendar_initial_fri calendar_initial_mon calendar_initial_sat calendar_initial_sun calendar_initial_thu calendar_initial_tue calendar_initial_wed calendar_minutes calendar_month_apr calendar_month_aug calendar_month_dec calendar_month_feb calendar_month_jan calendar_month_jul calendar_month_jun calendar_month_mar calendar_month_may calendar_month_nov calendar_month_oct calendar_month_sep calendar_month_year calendar_notifications calendar_now
+# machine-made 2026-12-13 (the panel's values), not yet read by a person: =Taskbar layout =Taskbar size (pixels) =Taskbar inset (pixels) =Taskbar icon size (pixels) =Taskbar icon button length (pixels) =Taskbar text size (pixels) =Taskbar task titles =Taskbar title length (pixels) =Taskbar gap (pixels) =Taskbar button corners (pixels) =Taskbar corners (pixels) =Taskbar fills the screen =Taskbar running mark =Taskbar date =Taskbar show desktop strip =band =centered =dock =line =dot
 @language nl
 @name Nederlands
 @translated machine
@@ -727,8 +728,6 @@ tray_day_thu	308c	do
 tray_day_tue	f425	di
 tray_day_wed	5757	wo
 tray_discharging	41a0	ontlaadt
-tray_done	1791	Klaar
-tray_edit	b953	Taakbalk bewerken
 tray_month_apr	1df2	apr
 tray_month_aug	8fd4	aug
 tray_month_dec	7a73	dec
@@ -958,31 +957,30 @@ wallpaper_unsynced	da83	De geselecteerde achtergronden konden niet worden opgeha
 =System	84bc	Systeem
 =System notices	fa89	Systeemmeldingen
 =Taskbar	d759	Taakbalk
-=Taskbar battery place	3413	Plaats van de accu op de taakbalk
-=Taskbar clock bulge (percent)	fa6c	Bolling van de klok op de taakbalk (procent)
-=Taskbar clock place	c144	Plaats van de klok op de taakbalk
+=Taskbar button corners (pixels)	82c7	Hoeken van knoppen in de taakbalk (pixels)
+=Taskbar corners (pixels)	0f15	Hoeken van de taakbalk (pixels)
+=Taskbar date	f82f	Datum in de taakbalk
 =Taskbar display	042b	Scherm van de taakbalk
 =Taskbar distance from the edge (pixels)	845c	Afstand van de taakbalk tot de rand (pixels)
+=Taskbar fills the screen	0434	Taakbalk vult het scherm
+=Taskbar gap (pixels)	20d7	Afstand tussen items in de taakbalk (pixels)
 =Taskbar hides for fullscreen	f2f8	Taakbalk verbergt zich bij volledig scherm
+=Taskbar icon button length (pixels)	64be	Lengte van pictogramknoppen in de taakbalk (pixels)
+=Taskbar icon size (pixels)	4871	Pictogramgrootte in de taakbalk (pixels)
+=Taskbar inset (pixels)	d368	Binnenruimte van de taakbalk (pixels)
 =Taskbar launcher button	dd4d	Starterknop op de taakbalk
-=Taskbar microphone place	76d8	Plaats van de microfoon op de taakbalk
-=Taskbar moon look	a24d	Uiterlijk van de maan op de taakbalk
-=Taskbar moon place	6f19	Plaats van de maan op de taakbalk
-=Taskbar moon spin	d616	Draaiing van de maan op de taakbalk
-=Taskbar moon turn time (seconds a turn, or default)	373e	Duur van een omwenteling van de maan op de taakbalk (seconden per omwenteling of standaard)
-=Taskbar newest task side	b5a9	Kant van de nieuwste taak op de taakbalk
-=Taskbar notices place	a793	Plaats van de meldingen op de taakbalk
-=Taskbar order	ccfd	Volgorde van de taakbalk
+=Taskbar layout	0891	Indeling van de taakbalk
 =Taskbar padding (pixels)	a3a0	Tussenruimte van de taakbalk (pixels)
 =Taskbar pinned programs (or none)	3732	Aan de taakbalk vastgemaakte programma's (of geen)
 =Taskbar position	81b8	Positie van de taakbalk
+=Taskbar running mark	c3ff	Markering voor actieve taken in de taakbalk
 =Taskbar scale (percent)	810b	Schaal van de taakbalk (procent)
-=Taskbar sound place	e2a1	Plaats van het geluid op de taakbalk
-=Taskbar tasks	445b	Taken op de taakbalk
+=Taskbar show desktop strip	0268	Strook om het bureaublad te tonen in de taakbalk
+=Taskbar size (pixels)	83f2	Grootte van de taakbalk (pixels)
+=Taskbar task titles	01f1	Taaktitels in de taakbalk
 =Taskbar tasks place	bfd0	Plaats van de taken op de taakbalk
-=Taskbar tray (text with {names}: {battery} {time.24h.hour}:{time.24h.min} {date.day} {cpu.load} ...)	92d2	Systeemvak van de taakbalk (tekst met {names}: {battery} {time.24h.hour}:{time.24h.min} {date.day} {cpu.load} ...)
-=Taskbar tray clock place	c2e6	Plaats van de systeemvakklok op de taakbalk
-=Taskbar tray text place	c235	Plaats van de systeemvaktekst op de taakbalk
+=Taskbar text size (pixels)	57c7	Tekstgrootte van de taakbalk (pixels)
+=Taskbar title length (pixels)	41fb	Titellengte in de taakbalk (pixels)
 =Tearing in fullscreen games	2c2c	Beeldscheuring in games op volledig scherm
 =Terminal	62d1	Terminal
 =Terminal lines per wheel notch	3800	Terminalregels per wielstap
@@ -1032,11 +1030,13 @@ wallpaper_unsynced	da83	De geselecteerde achtergronden konden niet worden opgeha
 =any	f04d	alle
 =auto	a396	automatisch
 =balanced	b71d	gebalanceerd
+=band	1d46	balk
 =before	ff3e	ervoor
 =black	4ba4	zwart
 =blue	f5cd	blauw
 =bottom	6b2a	onderaan
 =center	4484	midden
+=centered	b2f5	gecentreerd
 =classic	6d53	klassiek
 =copies	3e10	kopieën
 =dark	6945	donker
@@ -1045,6 +1045,8 @@ wallpaper_unsynced	da83	De geselecteerde achtergronden konden niet worden opgeha
 =deny	6367	weigeren
 =desktop	87b3	bureaublad
 =dmy	2a79	dmy
+=dock	5a9a	dock
+=dot	9f20	stip
 =dynamic	96ae	dynamisch
 =edge	d83c	rand
 =end	75aa	eind
@@ -1065,6 +1067,7 @@ wallpaper_unsynced	da83	De geselecteerde achtergronden konden niet worden opgeha
 =left	ec70	links
 =light	1e2f	licht
 =light-grey	ed41	lichtgrijs
+=line	1627	lijn
 =lines	263c	regels
 =lock	7842	vergrendelen
 =low	6a81	laag

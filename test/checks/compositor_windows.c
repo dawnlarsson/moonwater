@@ -3231,8 +3231,7 @@ static void check_compositor_tile_line(void)
     unsigned int line_at, corner_at, inside_at, beyond_at;
 
     // The moon and the tasks at the band's start, so the tiles' corners at the bottom of the screen, and the middle, are no pill's.
-    taskbar.moon_zone = TASKBAR_ZONE_START, taskbar.tasks_zone = TASKBAR_ZONE_START;
-    taskbar_changed();
+    taskbar_standard();
     assist_fresh();
     compositor.showing[2] = compositor.showing[3] = 0; /* the others would cover the tile's corner */
     compositor_arrange(1, COMPOSITOR_LEFT);
@@ -3991,8 +3990,7 @@ static void check_compositor_tile_square(void)
     int room[4] = {0, 0, 256, 200};
 
     // The moon and the tasks at the band's start, so the tiles' corners at the bottom of the screen, and the middle, are no pill's.
-    taskbar.moon_zone = TASKBAR_ZONE_START, taskbar.tasks_zone = TASKBAR_ZONE_START;
-    taskbar_changed();
+    taskbar_standard();
     if (!layout_table_map(256))
     {
         check("tile square: the table is mapped", false);
@@ -4352,7 +4350,7 @@ static void check_compositor_preview_over(void)
     struct taskbar_view view;
 
     // The pills at the band's end, the tray (a battery) among them in the target at the right.
-    taskbar.moon_zone = TASKBAR_ZONE_END, taskbar.tasks_zone = TASKBAR_ZONE_END, taskbar.battery_item = 1, taskbar.battery_percent = 50;
+    taskbar_standard(), taskbar.battery_item = 1, taskbar.battery_percent = 50;
     taskbar_changed();
     over_setup(made, band);
     if (!compositor.table)
@@ -4374,7 +4372,7 @@ static void check_compositor_preview_over(void)
     {
         int x, y, w, h;
 
-        if (taskbar_slot(&view, -2, &x, &y, &w, &h) && x + w / 2 >= target[0] && x + w / 2 < target[0] + target[2])
+        if (tray_span(&view, &x, &y, &w, &h) && x + w / 2 >= target[0] && x + w / 2 < target[0] + target[2])
         {
             tab_x = x + w / 2, tab_y = y + h / 2;
             points[4][0] = tab_x, points[4][1] = tab_y;

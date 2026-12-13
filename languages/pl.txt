@@ -53,6 +53,7 @@
 # machine-made 2026-12-01 (desktop shortcuts: the desktop menu's New shortcut, Files' Make a desktop shortcut and its shortcut picker), not yet read by a person: files_pick_shortcut files_pick_shortcut_title icons_new_shortcut menu_desktop_shortcut shortcut_again shortcut_failed shortcut_gone shortcut_made shortcut_taken
 # machine-made 2026-12-01 (the titles of Waterlink's three cast grants as columns), not yet read by a person: settings_column_mic settings_column_screen settings_column_speakers
 # machine-made 2026-12-13 (the calendar the clock opens), not yet read by a person: calendar_clear calendar_date_apr calendar_date_aug calendar_date_dec calendar_date_feb calendar_date_jan calendar_date_jul calendar_date_jun calendar_date_mar calendar_date_may calendar_date_nov calendar_date_oct calendar_date_sep calendar_day_fri calendar_day_mon calendar_day_sat calendar_day_sun calendar_day_thu calendar_day_tue calendar_day_wed calendar_empty calendar_hours calendar_initial_fri calendar_initial_mon calendar_initial_sat calendar_initial_sun calendar_initial_thu calendar_initial_tue calendar_initial_wed calendar_minutes calendar_month_apr calendar_month_aug calendar_month_dec calendar_month_feb calendar_month_jan calendar_month_jul calendar_month_jun calendar_month_mar calendar_month_may calendar_month_nov calendar_month_oct calendar_month_sep calendar_month_year calendar_notifications calendar_now
+# machine-made 2026-12-13 (the panel's values), not yet read by a person: =Taskbar layout =Taskbar size (pixels) =Taskbar inset (pixels) =Taskbar icon size (pixels) =Taskbar icon button length (pixels) =Taskbar text size (pixels) =Taskbar task titles =Taskbar title length (pixels) =Taskbar gap (pixels) =Taskbar button corners (pixels) =Taskbar corners (pixels) =Taskbar fills the screen =Taskbar running mark =Taskbar date =Taskbar show desktop strip =band =centered =dock =line =dot
 @language pl
 @name Polski
 @translated machine
@@ -727,8 +728,6 @@ tray_day_thu	308c	cz
 tray_day_tue	f425	wt
 tray_day_wed	5757	śr
 tray_discharging	41a0	rozładowanie
-tray_done	1791	Gotowe
-tray_edit	b953	Edytuj pasek zadań
 tray_month_apr	1df2	kwi
 tray_month_aug	8fd4	sie
 tray_month_dec	7a73	gru
@@ -958,31 +957,30 @@ wallpaper_unsynced	da83	Nie udało się pobrać wybranych tapet
 =System	84bc	System
 =System notices	fa89	Powiadomienia systemu
 =Taskbar	d759	Pasek zadań
-=Taskbar battery place	3413	Miejsce baterii na pasku zadań
-=Taskbar clock bulge (percent)	fa6c	Wypukłość zegara na pasku zadań (procent)
-=Taskbar clock place	c144	Miejsce zegara na pasku zadań
+=Taskbar button corners (pixels)	82c7	Narożniki przycisków paska zadań (piksele)
+=Taskbar corners (pixels)	0f15	Narożniki paska zadań (piksele)
+=Taskbar date	f82f	Data na pasku zadań
 =Taskbar display	042b	Ekran paska zadań
 =Taskbar distance from the edge (pixels)	845c	Odległość paska zadań od krawędzi (piksele)
+=Taskbar fills the screen	0434	Pasek zadań wypełnia ekran
+=Taskbar gap (pixels)	20d7	Przerwa między elementami paska zadań (piksele)
 =Taskbar hides for fullscreen	f2f8	Pasek zadań chowa się przy pełnym ekranie
+=Taskbar icon button length (pixels)	64be	Długość przycisków z ikoną na pasku zadań (piksele)
+=Taskbar icon size (pixels)	4871	Rozmiar ikon na pasku zadań (piksele)
+=Taskbar inset (pixels)	d368	Margines wewnętrzny paska zadań (piksele)
 =Taskbar launcher button	dd4d	Przycisk uruchamiania na pasku zadań
-=Taskbar microphone place	76d8	Miejsce mikrofonu na pasku zadań
-=Taskbar moon look	a24d	Wygląd księżyca na pasku zadań
-=Taskbar moon place	6f19	Miejsce księżyca na pasku zadań
-=Taskbar moon spin	d616	Obrót księżyca na pasku zadań
-=Taskbar moon turn time (seconds a turn, or default)	373e	Czas jednego obrotu księżyca na pasku zadań (sekundy na obrót lub domyślny)
-=Taskbar newest task side	b5a9	Strona najnowszego zadania na pasku zadań
-=Taskbar notices place	a793	Miejsce powiadomień na pasku zadań
-=Taskbar order	ccfd	Kolejność na pasku zadań
+=Taskbar layout	0891	Układ paska zadań
 =Taskbar padding (pixels)	a3a0	Odstępy na pasku zadań (piksele)
 =Taskbar pinned programs (or none)	3732	Programy przypięte do paska zadań (lub brak)
 =Taskbar position	81b8	Położenie paska zadań
+=Taskbar running mark	c3ff	Znacznik uruchomienia na pasku zadań
 =Taskbar scale (percent)	810b	Skala paska zadań (procent)
-=Taskbar sound place	e2a1	Miejsce dźwięku na pasku zadań
-=Taskbar tasks	445b	Zadania na pasku zadań
+=Taskbar show desktop strip	0268	Pole pokazywania pulpitu na pasku zadań
+=Taskbar size (pixels)	83f2	Rozmiar paska zadań (piksele)
+=Taskbar task titles	01f1	Tytuły zadań na pasku zadań
 =Taskbar tasks place	bfd0	Miejsce zadań na pasku zadań
-=Taskbar tray (text with {names}: {battery} {time.24h.hour}:{time.24h.min} {date.day} {cpu.load} ...)	92d2	Obszar powiadomień paska zadań (tekst z {names}: {battery} {time.24h.hour}:{time.24h.min} {date.day} {cpu.load} ...)
-=Taskbar tray clock place	c2e6	Miejsce zegara zasobnika na pasku zadań
-=Taskbar tray text place	c235	Miejsce tekstu zasobnika na pasku zadań
+=Taskbar text size (pixels)	57c7	Rozmiar tekstu na pasku zadań (piksele)
+=Taskbar title length (pixels)	41fb	Długość tytułu na pasku zadań (piksele)
 =Tearing in fullscreen games	2c2c	Rozrywanie obrazu w grach pełnoekranowych
 =Terminal	62d1	Terminal
 =Terminal lines per wheel notch	3800	Wiersze terminala na skok kółka
@@ -1032,11 +1030,13 @@ wallpaper_unsynced	da83	Nie udało się pobrać wybranych tapet
 =any	f04d	wszystkie
 =auto	a396	automatycznie
 =balanced	b71d	zrównoważony
+=band	1d46	pasek
 =before	ff3e	przed
 =black	4ba4	czarny
 =blue	f5cd	niebieski
 =bottom	6b2a	na dole
 =center	4484	środek
+=centered	b2f5	wyśrodkowany
 =classic	6d53	klasyczny
 =copies	3e10	kopii
 =dark	6945	ciemny
@@ -1045,6 +1045,8 @@ wallpaper_unsynced	da83	Nie udało się pobrać wybranych tapet
 =deny	6367	odmów
 =desktop	87b3	pulpit
 =dmy	2a79	dmy
+=dock	5a9a	dok
+=dot	9f20	kropka
 =dynamic	96ae	dynamiczny
 =edge	d83c	krawędź
 =end	75aa	koniec
@@ -1065,6 +1067,7 @@ wallpaper_unsynced	da83	Nie udało się pobrać wybranych tapet
 =left	ec70	po lewej
 =light	1e2f	jasny
 =light-grey	ed41	jasnoszary
+=line	1627	linia
 =lines	263c	wierszy
 =lock	7842	zablokuj
 =low	6a81	nisko
