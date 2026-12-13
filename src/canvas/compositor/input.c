@@ -2718,6 +2718,8 @@ static void compositor_release_as(unsigned int code, int snap, unsigned int flag
                 compositor_overlays_damage(), compositor.grid_on = 0;
         if (snap && (resized >= 0 || (dragged >= 0 && compositor.drag_moved)))
                 compositor_remember(resized >= 0 ? resized : dragged);
+        if ((resized >= 0 || dragged >= 0) && !compositor.touching && !compositor_wl_locked())
+                compositor_motion();
 }
 
 static void compositor_at_hand(void (*act)(unsigned int, int), unsigned int code, int arg)
