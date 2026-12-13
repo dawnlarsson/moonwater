@@ -626,12 +626,6 @@ static inline INLINE CONST p32 font_bits(p32 format)
         return (v + (v >> 4)) & 0x0fu;
 }
 
-static inline p8 font_pair_at(const font_face address_to face, positive table, p32 left, p32 right,
-                              positive address_to first_at, positive address_to second_at)
-{
-        return (p8)font_asm_pair_at(face, table, left, right, first_at, second_at);
-}
-
 static b32 font_kerning_units(const font_face address_to face, p32 left, p32 right)
 {
         b32 value = 0;
@@ -648,7 +642,7 @@ static b32 font_kerning_units(const font_face address_to face, p32 left, p32 rig
                         p32 kind = type;
                         if (type == 9)
                                 kind = font_u16(face, table + 2), table += font_u32(face, table + 4);
-                        if (kind == 2 && font_pair_at(face, table, left, right, &at, &second))
+                        if (kind == 2 && font_asm_pair_at(face, table, left, right, &at, &second))
                         {
                                 p32 first = font_u16(face, table + 4);
                                 if (first & 4)
@@ -2935,7 +2929,7 @@ static p8 font_gpos_apply(font_shaper address_to s, p32 kind, positive t)
                 if ((ci = font_asm_coverage(face, t + font_u16(face, t + 2), glyph)) < 0 ||
                     !font_scan_next(s, null, 0, false, &at, s->lookup_props))
                         return false;
-                if (!font_pair_at(face, t, glyph, s->info[at].glyph, &first, &second))
+                if (!font_asm_pair_at(face, t, glyph, s->info[at].glyph, &first, &second))
                         return false;
                 font_value(face, first, one, &s->shift[s->idx]);
                 font_value(face, second, two, &s->shift[at]);
@@ -8582,12 +8576,6 @@ fn font_cell(font_engine address_to e, const font_face address_to const address_
         font_plan_paint(&plan, target);
 }
 
-static inline fn font_strip16(p8 address_to into, positive stride, const p8 address_to source, positive source_stride,
-                              positive rows)
-{
-        memory_copy_strip_16(into, stride, source, source_stride, rows);
-}
-
 static inline fn font_lay_cell(p8 address_to into, positive stride, const font_bitmap address_to box, b32 dx,
                                b32 dy, b32 width, b32 height, b32 from, b32 rows, const p8 address_to limit)
 {
@@ -8595,7 +8583,7 @@ static inline fn font_lay_cell(p8 address_to into, positive stride, const font_b
         {
                 const p8 address_to source = box->coverage + (positive)from * box->stride;
                 if (width <= 16 && source + (positive)(rows - 1) * box->stride + 16 <= limit)
-                        font_strip16(into, stride, source, box->stride, (positive)rows);
+                        memory_copy_strip_16(into, stride, source, box->stride, (positive)rows);
                 else
                         for (b32 r = 0; r < rows; r++, into += stride, source += box->stride)
                                 memory_copy(into, source, (positive)width);

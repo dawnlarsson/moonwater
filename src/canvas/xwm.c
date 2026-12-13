@@ -705,8 +705,8 @@ static void xwm_shape_reply(struct compositor_xwm *x, const unsigned char *in, l
 
         if (size < 32 || count > (unsigned long)(size - 32) / 8 || !w || w->row < 0)
                 return;
-        whole = count == 1 && xwm_get_i16(in + 32) <= 0 && xwm_get_i16(in + 34) <= 0 &&
-                xwm_get_i16(in + 32) + (long)xwm_get16(in + 36) >= (long)w->width && xwm_get_i16(in + 34) + (long)xwm_get16(in + 38) >= (long)w->height;
+        whole = count == 1 && (short)xwm_get16(in + 32) <= 0 && (short)xwm_get16(in + 34) <= 0 &&
+                (short)xwm_get16(in + 32) + (long)xwm_get16(in + 36) >= (long)w->width && (short)xwm_get16(in + 34) + (long)xwm_get16(in + 38) >= (long)w->height;
         compositor_row_shape_set(w->row, in + 32, whole ? 0 : count, !whole);
 }
 

@@ -246,11 +246,6 @@ static inline unsigned long canvas_htab_key(const struct wayland_table *records,
         return (unsigned long)chtab_key((const struct chtab_table *)(const void *)records, (chtab_i64)slot, key64);
 }
 
-static inline unsigned long canvas_htab_hash(unsigned long key, long buckets, int key64)
-{
-        return (unsigned long)chtab_hash((chtab_u64)key, (chtab_i64)buckets, key64);
-}
-
 static inline void canvas_htab_put(struct wayland_table *index, unsigned long key, long slot, int key64)
 {
         chtab_put((struct chtab_table *)(void *)index, (chtab_u64)key, (chtab_i64)slot, key64);

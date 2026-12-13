@@ -4808,7 +4808,6 @@ static fn settings_complete(b32 killed, positive status)
 
 #define settings_left ui_job_left
 static b32 settings_reap(void) { settings_runner_ready(); return ui_job_reap(&settings.runner); }
-static b32 settings_left_reap(void) { return ui_job_left_reap(); }
 static fn settings_finished(b32 killed) { settings_runner_ready(); ui_job_finish(&settings.runner, killed); }
 static fn settings_feed_drop(void) { if (settings.runner.child > 0 && settings.job == SETTINGS_JOB_FEED) settings_finished(true); }
 static fn settings_confirm_say(const char address_to text) { char line[SETTINGS_STATUS]; ui_confirm_line(line, sizeof(line), text); settings_say((string_address)line); }
