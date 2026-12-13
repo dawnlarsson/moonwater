@@ -25,12 +25,6 @@
             AVX2 (with SSE2 fallback) on x86-64.
 
         SIZE-NOTE: ui_click_again magic-multiply /100 and %3 avoids hardware div for 1.3x-1.6x speedup
-        SIZE-NOTE: ui_color_mix branchless SIMD/SWAR exact /255 lerp for 1.1x-1.7x speedup
-        SIZE-NOTE: ui_color_over SIMD exact /255 premul src-over for 1.2x-2.3x speedup
-        SIZE-NOTE: ui_color_over_span 8-pixel NEON / runtime AVX2+SSE2 loop with tail for 1.5x-2.5x speedup
-        SIZE-NOTE: ui_hsv_to_rgb branchless Q16 sector dispatch for 1.6x-2.0x speedup
-        SIZE-NOTE: ui_list_clip_batch 8-rect NEON / runtime AVX2+SSE2 loop with tail for 1.5x-2.5x speedup
-        SIZE-NOTE: ui_list_push_op 2x128-bit op store + overlapped dirty-rect union for 1.1x-1.2x speedup
         SIZE-NOTE: ui_progress CLZ/BSR shift scaling replaces while-loop for 2.5x-4.7x speedup
 */
 #ifdef LIB_UI_ALL_IMPLEMENTATION
@@ -386,12 +380,6 @@ ui_i64 ui_progress(ui_i64 elapsed, ui_i64 duration);
 ui_i64 ui_bezier_at(const struct ui_bezier *e, ui_i64 x);
 extern ui_i64 ui_click_ns;
 ui_i32 ui_click_again(struct ui_click *k, ui_i64 now, ui_i32 x, ui_i32 y, ui_i32 scale);
-ui_u32 ui_color_mix(ui_u32 a, ui_u32 b, ui_u32 t);
-ui_u32 ui_color_over(ui_u32 dst, ui_u32 src);
-void   ui_color_over_span(ui_u32 *dst, const ui_u32 *src, ui_u32 count);
-ui_u32 ui_hsv_to_rgb(ui_u32 h_q16, ui_u32 s_q16, ui_u32 v_q16);
-ui_u32 ui_list_push_op(struct ui_op_list *list, const ui_u32 op[8], const ui_i32 bounds[4]);
-void   ui_list_clip_batch(const ui_i32 *rects4, ui_u32 count, const ui_i32 clip4[4], ui_u8 *vis_out);
 
 #endif /* LIB_UI_H */
 
@@ -403,28 +391,6 @@ __asm__(DATA ".p2align 3\n.globl " SYM(ui_click_ns) "\n" SYM(ui_click_ns) ":\n.q
 
 __asm__(
         TEXT
-
-        /* ui_color_over_span(x0=dst, x1=src, w2=count): 8-pixel NEON premul ARGB src-over */
-        FUNC(ui_color_over_span)
-        BTI_C
-        "cbz w2, 9f\n   movi v16.8h, #128\n   movi v17.4s, #0xff\n   cmp w2, #8\n   b.lo 3f\n"
-        ".p2align 4\n1: ldp q0, q6, [x0]\n   ldp q1, q7, [x1], #32\n   ushr v2.4s, v1.4s, #24\n   ushr v18.4s, v7.4s, #24\n"
-        "sub v2.4s, v17.4s, v2.4s\n   sub v18.4s, v17.4s, v18.4s\n   shl v3.4s, v2.4s, #8\n   shl v19.4s, v18.4s, #8\n"
-        "orr v2.16b, v2.16b, v3.16b\n   orr v18.16b, v18.16b, v19.16b\n   shl v3.4s, v2.4s, #16\n"
-        "shl v19.4s, v18.4s, #16\n   orr v2.16b, v2.16b, v3.16b\n   orr v18.16b, v18.16b, v19.16b\n"
-        "umull v4.8h, v0.8b, v2.8b\n   umull2 v5.8h, v0.16b, v2.16b\n   umull v20.8h, v6.8b, v18.8b\n"
-        "umull2 v21.8h, v6.16b, v18.16b\n   add v4.8h, v4.8h, v16.8h\n   add v5.8h, v5.8h, v16.8h\n"
-        "add v20.8h, v20.8h, v16.8h\n   add v21.8h, v21.8h, v16.8h\n   usra v4.8h, v4.8h, #8\n   usra v5.8h, v5.8h, #8\n"
-        "usra v20.8h, v20.8h, #8\n   usra v21.8h, v21.8h, #8\n   shrn v0.8b, v4.8h, #8\n   shrn2 v0.16b, v5.8h, #8\n"
-        "shrn v6.8b, v20.8h, #8\n   shrn2 v6.16b, v21.8h, #8\n   uqadd v0.16b, v0.16b, v1.16b\n"
-        "uqadd v6.16b, v6.16b, v7.16b\n   stp q0, q6, [x0], #32\n   sub w2, w2, #8\n   cmp w2, #8\n   b.hs 1b\n"
-        "3: cbz w2, 9f\n"
-        ".p2align 4\n2: ldr w3, [x0]\n   ldr w4, [x1], #4\n   mov w5, #255\n   sub w5, w5, w4, lsr #24\n   fmov s0, w3\n"
-        "fmov s1, w4\n   dup v2.8b, w5\n   umull v0.8h, v0.8b, v2.8b\n   add v0.8h, v0.8h, v16.8h\n"
-        "usra v0.8h, v0.8h, #8\n   shrn v0.8b, v0.8h, #8\n   uqadd v0.8b, v0.8b, v1.8b\n   str s0, [x0], #4\n"
-        "subs w2, w2, #1\n   b.ne 2b\n"
-        "9: ret\n"
-        END(ui_color_over_span)
 
         /* ui_qdiv(x0=a, x1=b) -> x0: rounded Q30 divide using CLZ shift */
         FUNC(ui_qdiv)
@@ -503,113 +469,6 @@ __asm__(
         "1: mov w11, #1\n   str w11, [x0, #16]\n   mov w0, w11\n   ret\n"
         END(ui_click_again)
 
-        /* ui_color_mix(w0=a, w1=b, w2=t) -> w0: NEON 4-channel exact /255 lerp */
-        FUNC(ui_color_mix)
-        BTI_C
-        "mov w3, #255\n   cmp w2, w3\n   csel w2, w3, w2, hi\n   sub w3, w3, w2\n   fmov s0, w0\n   fmov s1, w1\n"
-        "dup v2.8b, w3\n   dup v3.8b, w2\n   movi v4.8h, #128\n   umull v0.8h, v0.8b, v2.8b\n   umlal v0.8h, v1.8b, v3.8b\n"
-        "add v0.8h, v0.8h, v4.8h\n   usra v0.8h, v0.8h, #8\n   shrn v0.8b, v0.8h, #8\n   fmov w0, s0\n   ret\n"
-        END(ui_color_mix)
-
-        /* ui_color_over(w0=dst, w1=src) -> w0: NEON premul ARGB src-over */
-        FUNC(ui_color_over)
-        BTI_C
-        "mov w2, #255\n   sub w2, w2, w1, lsr #24\n   fmov s0, w0\n   fmov s1, w1\n   dup v2.8b, w2\n"
-        "movi v3.8h, #128\n   umull v0.8h, v0.8b, v2.8b\n   add v0.8h, v0.8h, v3.8h\n   usra v0.8h, v0.8h, #8\n"
-        "shrn v0.8b, v0.8h, #8\n   uqadd v0.8b, v0.8b, v1.8b\n   fmov w0, s0\n   ret\n"
-        END(ui_color_over)
-
-        /* ui_hsv_to_rgb(w0=h_q16, w1=s_q16, w2=v_q16) -> w0 (computes only active q/t via sector&1) */
-        FUNC(ui_hsv_to_rgb)
-        BTI_C
-        "mov x3, #65536\n   and w0, w0, #65535\n   cmp w1, w3\n   csel w1, w3, w1, hi\n   cmp w2, w3\n"
-        "csel w2, w3, w2, hi\n   add x4, x0, x0, lsl #1\n   lsl x4, x4, #1\n"
-        "lsr w5, w4, #16\n"           /* sector 0..5 */
-        "and x6, x4, #65535\n"        /* f */
-        "sub x7, x3, x6\n"            /* 65536 - f */
-        "tst w5, #1\n"
-        "csel x6, x6, x7, ne\n"       /* odd sector -> f (for q), even -> 65536-f (for t) */
-        "mov x7, #32768\n"
-        /* p = (v * (65536 - s) + 32768) >> 16 */
-        "sub x8, x3, x1\n   madd x8, x2, x8, x7\n   lsr x8, x8, #16\n"
-        /* u = (v * (65536 - ((s * f_eff + 32768) >> 16)) + 32768) >> 16 */
-        "madd x9, x1, x6, x7\n   lsr x9, x9, #16\n   sub x9, x3, x9\n   madd x9, x2, x9, x7\n   lsr x9, x9, #16\n"
-        /* scale v(x2), p(x8), u(x9) to 0..255 via (x << 8) - x + 32768 >> 16 (zero mul!) */
-        "lsl x10, x2, #8\n   sub x2, x10, x2\n   add x2, x2, x7\n   lsr w2, w2, #16\n   lsl x10, x8, #8\n"
-        "sub x8, x10, x8\n   add x8, x8, x7\n   lsr w8, w8, #16\n   lsl x10, x9, #8\n   sub x9, x10, x9\n   add x9, x9, x7\n"
-        "lsr w9, w9, #16\n"
-        /* 0:(v,u,p) 1:(u,v,p) 2:(p,v,u) 3:(p,u,v) 4:(u,p,v) 5:(v,p,u) */
-        "cmp w5, #2\n   b.hi 3f\n   cmp w5, #1\n   b.eq 1f\n   b.hi 2f\n   orr w0, w8, w9, lsl #8\n"
-        "orr w0, w0, w2, lsl #16\n   ret\n"
-        "1: orr w0, w8, w2, lsl #8\n   orr w0, w0, w9, lsl #16\n   ret\n"
-        "2: orr w0, w9, w2, lsl #8\n   orr w0, w0, w8, lsl #16\n   ret\n"
-        "3: cmp w5, #4\n   b.eq 4f\n   b.hi 5f\n   orr w0, w2, w9, lsl #8\n   orr w0, w0, w8, lsl #16\n   ret\n"
-        "4: orr w0, w2, w8, lsl #8\n   orr w0, w0, w9, lsl #16\n   ret\n"
-        "5: orr w0, w9, w8, lsl #8\n   orr w0, w0, w2, lsl #16\n   ret\n"
-        END(ui_hsv_to_rgb)
-
-        /* ui_list_push_op(x0=list, x1=op[8], x2=bounds[4]) -> w0 (2x128b op store + store-only-on-expand) */
-        FUNC(ui_list_push_op)
-        BTI_C
-        "ldp w3, w4, [x0, #8]\n   cmp w3, w4\n   b.hs 9f\n   ldr x5, [x0]\n   ldp q0, q1, [x1]\n"
-        "add x5, x5, x3, lsl #5\n   stp q0, q1, [x5]\n   ldp w6, w7, [x2]\n   ldp w8, w9, [x2, #8]\n   cbz w3, 1f\n"
-        "ldp w10, w11, [x0, #16]\n   ldp w12, w13, [x0, #24]\n   cmp w6, w10\n   b.lt 2f\n"
-        ".p2align 4\n3: cmp w7, w11\n   b.lt 4f\n"
-        ".p2align 4\n5: cmp w8, w12\n   b.gt 6f\n"
-        ".p2align 4\n7: cmp w9, w13\n   b.gt 8f\n"
-        "10: add w3, w3, #1\n   str w3, [x0, #8]\n   mov w0, #1\n   ret\n"
-        "2: str w6, [x0, #16]\n   b 3b\n"
-        "4: str w7, [x0, #20]\n   b 5b\n"
-        "6: str w8, [x0, #24]\n   b 7b\n"
-        "8: str w9, [x0, #28]\n   b 10b\n"
-        "1: stp w6, w7, [x0, #16]\n   stp w8, w9, [x0, #24]\n   mov w3, #1\n   str w3, [x0, #8]\n   mov w0, #1\n"
-        "ret\n"
-        "9: mov w0, #0\n   ret\n"
-        END(ui_list_push_op)
-
-        /* ui_list_clip_batch(x0=rects4, w1=count, x2=clip4, x3=vis_out): 8-rect NEON min/max corner uzp */
-        FUNC(ui_list_clip_batch)
-        BTI_C
-        "cbz w1, 9f\n   ldp w4, w5, [x2]\n   ldp w6, w7, [x2, #8]\n   cmp w1, #8\n   b.lo 2f\n   ldr d16, [x2]\n"
-        "dup v16.2d, v16.d[0]\n"      /* {cx0, cy0, cx0, cy0} */
-        "ldr d17, [x2, #8]\n"
-        "dup v17.2d, v17.d[0]\n"      /* {cx1, cy1, cx1, cy1} */
-        "movi v20.16b, #1\n"
-        "1:\n"
-        "ldp q0, q1, [x0]\n"          /* r0, r1 */
-        "ldp q2, q3, [x0, #32]\n"     /* r2, r3 */
-        "ldp q21, q22, [x0, #64]\n"   /* r4, r5 */
-        "ldp q23, q24, [x0, #96]\n"   /* r6, r7 */
-        "add x0, x0, #128\n"
-        /* pair 0 (r0, r1) */
-        "uzp1 v4.2d, v0.2d, v1.2d\n"  /* min01 */
-        "uzp2 v5.2d, v0.2d, v1.2d\n"  /* max01 */
-        "cmgt v6.4s, v5.4s, v4.4s\n   cmgt v7.4s, v5.4s, v16.4s\n   cmgt v0.4s, v17.4s, v4.4s\n"
-        "and v6.16b, v6.16b, v7.16b\n   and v6.16b, v6.16b, v0.16b\n"
-        /* pair 1 (r2, r3) */
-        "uzp1 v4.2d, v2.2d, v3.2d\n   uzp2 v5.2d, v2.2d, v3.2d\n   cmgt v7.4s, v5.4s, v4.4s\n"
-        "cmgt v2.4s, v5.4s, v16.4s\n   cmgt v3.4s, v17.4s, v4.4s\n   and v7.16b, v7.16b, v2.16b\n"
-        "and v7.16b, v7.16b, v3.16b\n"
-        /* combine r0..r3 X & Y lanes */
-        "uzp1 v0.4s, v6.4s, v7.4s\n   uzp2 v1.4s, v6.4s, v7.4s\n   and v0.16b, v0.16b, v1.16b\n"
-        /* pair 2 (r4, r5) */
-        "uzp1 v4.2d, v21.2d, v22.2d\n   uzp2 v5.2d, v21.2d, v22.2d\n   cmgt v6.4s, v5.4s, v4.4s\n"
-        "cmgt v7.4s, v5.4s, v16.4s\n   cmgt v21.4s, v17.4s, v4.4s\n   and v6.16b, v6.16b, v7.16b\n"
-        "and v6.16b, v6.16b, v21.16b\n"
-        /* pair 3 (r6, r7) */
-        "uzp1 v4.2d, v23.2d, v24.2d\n   uzp2 v5.2d, v23.2d, v24.2d\n   cmgt v7.4s, v5.4s, v4.4s\n"
-        "cmgt v23.4s, v5.4s, v16.4s\n   cmgt v24.4s, v17.4s, v4.4s\n   and v7.16b, v7.16b, v23.16b\n"
-        "and v7.16b, v7.16b, v24.16b\n"
-        /* combine r4..r7 X & Y lanes */
-        "uzp1 v2.4s, v6.4s, v7.4s\n   uzp2 v3.4s, v6.4s, v7.4s\n   and v2.16b, v2.16b, v3.16b\n"
-        /* pack 8 lanes -> 8 bytes */
-        "xtn v0.4h, v0.4s\n   xtn2 v0.8h, v2.4s\n   xtn v0.8b, v0.8h\n   and v0.8b, v0.8b, v20.8b\n"
-        "str d0, [x3], #8\n   sub w1, w1, #8\n   cmp w1, #8\n   b.hs 1b\n   cbz w1, 9f\n"
-        ".p2align 4\n2: ldp w8, w9, [x0]\n   ldp w10, w11, [x0, #8]\n   add x0, x0, #16\n   cmp w10, w8\n"
-        "ccmp w11, w9, #4, gt\n   ccmp w10, w4, #4, gt\n   ccmp w6, w8, #4, gt\n   ccmp w11, w5, #4, gt\n"
-        "ccmp w7, w9, #4, gt\n   cset w12, gt\n   strb w12, [x3], #1\n   subs w1, w1, #1\n   b.ne 2b\n"
-        "9: ret\n"
-        END(ui_list_clip_batch)
 );
 
 #elif X64
@@ -643,77 +502,6 @@ __asm__(
         "pop rsi\n   pop rdx\n   pop rcx\n   pop rbx\n"
         "8: dec eax\n   ret\n"
         END(ui_probe_avx2)
-
-        /* ui_color_over_span(dst, src, count): runtime AVX-512BW (16px/iter) + AVX2 (8px) + SSE2 */
-        FUNC(ui_color_over_span)
-        SEH_PROC(ui_color_over_span)
-#if COFF
-        "sub rsp, 56\n"
-        SEH_STACKALLOC(56)
-        "movaps xmmword ptr [rsp], xmm6\n"
-        SEH_SAVEXMM(xmm6, 0)
-        "movaps xmmword ptr [rsp + 16], xmm7\n"
-        SEH_SAVEXMM(xmm7, 16)
-        "movaps xmmword ptr [rsp + 32], xmm8\n"
-        SEH_SAVEXMM(xmm8, 32)
-#endif
-        SEH_ENDPROLOGUE
-        "mov r8,  " X64_ARG0 "\n"
-        "mov r9,  " X64_ARG1 "\n"
-        "mov r10d, " X64_ARG2D "\n"
-        "test r10d, r10d\n   jz 9f\n   cmp r10d, 8\n   jb 10f\n"
-        CALL(ui_probe_avx2)
-        "test eax, eax\n   jz 10f\n   cmp eax, 2\n   jne 30f\n   cmp r10d, 16\n   jb 30f\n"
-        /* AVX-512BW 16-pixel loop (64 bytes/iter) */
-        "vpxord zmm5, zmm5, zmm5\n   mov eax, 0x00800080\n   vpbroadcastd zmm4, eax\n   mov eax, 0x00ff00ff\n"
-        "vpbroadcastd zmm3, eax\n"
-        ".p2align 4\n20:\n   vmovdqu64 zmm0, zmmword ptr [r8]\n   vmovdqu64 zmm1, zmmword ptr [r9]\n"
-        "vpunpcklbw zmm6, zmm0, zmm5\n   vpunpckhbw zmm7, zmm0, zmm5\n   vpunpcklbw zmm2, zmm1, zmm5\n"
-        "vpunpckhbw zmm8, zmm1, zmm5\n   vpshuflw zmm2, zmm2, 0xff\n   vpshufhw zmm2, zmm2, 0xff\n"
-        "vpshuflw zmm8, zmm8, 0xff\n   vpshufhw zmm8, zmm8, 0xff\n   vpsubw zmm2, zmm3, zmm2\n   vpsubw zmm8, zmm3, zmm8\n"
-        "vpmullw zmm6, zmm6, zmm2\n   vpmullw zmm7, zmm7, zmm8\n   vpaddw zmm6, zmm6, zmm4\n   vpaddw zmm7, zmm7, zmm4\n"
-        "vpsrlw zmm2, zmm6, 8\n   vpsrlw zmm8, zmm7, 8\n   vpaddw zmm6, zmm6, zmm2\n   vpaddw zmm7, zmm7, zmm8\n"
-        "vpsrlw zmm6, zmm6, 8\n   vpsrlw zmm7, zmm7, 8\n   vpackuswb zmm0, zmm6, zmm7\n   vpaddusb zmm0, zmm0, zmm1\n"
-        "vmovdqu64 zmmword ptr [r8], zmm0\n   add r8, 64\n   add r9, 64\n   sub r10d, 16\n   cmp r10d, 16\n   jae 20b\n"
-        "cmp r10d, 8\n   jae 30f\n   vzeroupper\n   test r10d, r10d\n   jz 9f\n   jmp 10f\n"
-        "30:\n   vpxor ymm5, ymm5, ymm5\n   mov eax, 0x00800080\n   vmovd xmm4, eax\n   vpbroadcastd ymm4, xmm4\n"
-        "mov eax, 0x00ff00ff\n   vmovd xmm3, eax\n   vpbroadcastd ymm3, xmm3\n"
-        ".p2align 4\n"
-        "1:\n"
-        "vmovdqu ymm0, ymmword ptr [r8]\n"      /* 8 dst pixels */
-        "vmovdqu ymm1, ymmword ptr [r9]\n"      /* 8 src pixels */
-        "vpunpcklbw ymm6, ymm0, ymm5\n"         /* dst {p0,p1 | p4,p5} u16 */
-        "vpunpckhbw ymm7, ymm0, ymm5\n"         /* dst {p2,p3 | p6,p7} u16 */
-        "vpunpcklbw ymm2, ymm1, ymm5\n"         /* src {p0,p1 | p4,p5} u16 */
-        "vpunpckhbw ymm8, ymm1, ymm5\n"         /* src {p2,p3 | p6,p7} u16 */
-        "vpshuflw ymm2, ymm2, 0xff\n   vpshufhw ymm2, ymm2, 0xff\n   vpshuflw ymm8, ymm8, 0xff\n"
-        "vpshufhw ymm8, ymm8, 0xff\n   vpsubw ymm2, ymm3, ymm2\n   vpsubw ymm8, ymm3, ymm8\n   vpmullw ymm6, ymm6, ymm2\n"
-        "vpmullw ymm7, ymm7, ymm8\n   vpaddw ymm6, ymm6, ymm4\n   vpaddw ymm7, ymm7, ymm4\n   vpsrlw ymm2, ymm6, 8\n"
-        "vpsrlw ymm8, ymm7, 8\n   vpaddw ymm6, ymm6, ymm2\n   vpaddw ymm7, ymm7, ymm8\n   vpsrlw ymm6, ymm6, 8\n"
-        "vpsrlw ymm7, ymm7, 8\n"
-        "vpackuswb ymm0, ymm6, ymm7\n"          /* 8 pixels in exact original lane order! */
-        "vpaddusb ymm0, ymm0, ymm1\n   vmovdqu ymmword ptr [r8], ymm0\n   add r8, 32\n   add r9, 32\n   sub r10d, 8\n"
-        "cmp r10d, 8\n   jae 1b\n   vzeroupper\n   test r10d, r10d\n   jz 9f\n"
-        "10:\n   pxor xmm5, xmm5\n   mov eax, 0x00800080\n   movd xmm4, eax\n   pshufd xmm4, xmm4, 0\n"
-        "mov eax, 0x00ff00ff\n   movd xmm3, eax\n   pshufd xmm3, xmm3, 0\n   cmp r10d, 2\n   jb 2f\n"
-        ".p2align 4\n11: movq xmm0, qword ptr [r8]\n   movq xmm1, qword ptr [r9]\n   add r9, 8\n   movdqa xmm2, xmm1\n"
-        "punpcklbw xmm0, xmm5\n   punpcklbw xmm2, xmm5\n   pshuflw xmm2, xmm2, 0xff\n   pshufhw xmm2, xmm2, 0xff\n"
-        "movdqa xmm5, xmm3\n   psubw xmm5, xmm2\n   pmullw xmm0, xmm5\n   paddw xmm0, xmm4\n   movdqa xmm5, xmm0\n"
-        "psrlw xmm5, 8\n   paddw xmm0, xmm5\n   psrlw xmm0, 8\n   pxor xmm5, xmm5\n   packuswb xmm0, xmm5\n"
-        "paddusb xmm0, xmm1\n   movq qword ptr [r8], xmm0\n   add r8, 8\n   sub r10d, 2\n   cmp r10d, 2\n   jae 11b\n"
-        "test r10d, r10d\n   jz 9f\n"
-        "2: movd xmm0, dword ptr [r8]\n   movd xmm1, dword ptr [r9]\n   movdqa xmm2, xmm1\n   punpcklbw xmm0, xmm5\n"
-        "punpcklbw xmm2, xmm5\n   pshuflw xmm2, xmm2, 0xff\n   movdqa xmm5, xmm3\n   psubw xmm5, xmm2\n"
-        "pmullw xmm0, xmm5\n   paddw xmm0, xmm4\n   movdqa xmm5, xmm0\n   psrlw xmm5, 8\n   paddw xmm0, xmm5\n"
-        "psrlw xmm0, 8\n   pxor xmm5, xmm5\n   packuswb xmm0, xmm5\n   paddusb xmm0, xmm1\n   movd dword ptr [r8], xmm0\n"
-        "9:\n"
-#if COFF
-        "movaps xmm6, xmmword ptr [rsp]\n   movaps xmm7, xmmword ptr [rsp + 16]\n"
-        "movaps xmm8, xmmword ptr [rsp + 32]\n   add rsp, 56\n"
-#endif
-        "ret\n"
-        SEH_ENDPROC
-        END(ui_color_over_span)
 
         /* ui_qdiv(a, b) -> rax */
         FUNC(ui_qdiv)
@@ -814,178 +602,6 @@ __asm__(
         "1: mov eax, 1\n   mov dword ptr [r11 + 16], eax\n   ret\n"
         END(ui_click_again)
 
-        /* ui_color_mix(a, b, t) -> eax */
-        FUNC(ui_color_mix)
-        "mov eax, " X64_ARG0D "\n"
-        "mov r10d, " X64_ARG1D "\n"
-        "mov r8d, " X64_ARG2D "\n"
-        "mov r9d, 255\n   cmp r8d, r9d\n   cmova r8d, r9d\n   sub r9d, r8d\n   mov r11d, eax\n"
-        "and r11d, 0x00ff00ff\n   imul r11d, r9d\n   mov ecx, r10d\n   and ecx, 0x00ff00ff\n   imul ecx, r8d\n"
-        "add r11d, ecx\n   add r11d, 0x00800080\n   mov ecx, r11d\n   shr ecx, 8\n   and ecx, 0x00ff00ff\n   add r11d, ecx\n"
-        "shr r11d, 8\n   and r11d, 0x00ff00ff\n   shr eax, 8\n   and eax, 0x00ff00ff\n   imul eax, r9d\n   shr r10d, 8\n"
-        "and r10d, 0x00ff00ff\n   imul r10d, r8d\n   add eax, r10d\n   add eax, 0x00800080\n   mov ecx, eax\n   shr ecx, 8\n"
-        "and ecx, 0x00ff00ff\n   add eax, ecx\n   and eax, 0xff00ff00\n   or eax, r11d\n   ret\n"
-        END(ui_color_mix)
-
-        /* ui_color_over(dst, src) -> eax: pure SSE2 (no GPR<->XMM domain cross) */
-        FUNC(ui_color_over)
-        "movd xmm0, " X64_ARG0D "\n"
-        "movd xmm1, " X64_ARG1D "\n"
-        "pxor xmm4, xmm4\n   movdqa xmm2, xmm1\n   punpcklbw xmm0, xmm4\n   punpcklbw xmm2, xmm4\n"
-        "pshuflw xmm2, xmm2, 0xff\n   mov eax, 0x00ff00ff\n   movd xmm3, eax\n   pshufd xmm3, xmm3, 0\n   psubw xmm3, xmm2\n"
-        "pmullw xmm0, xmm3\n   mov eax, 0x00800080\n   movd xmm3, eax\n   pshufd xmm3, xmm3, 0\n   paddw xmm0, xmm3\n"
-        "movdqa xmm2, xmm0\n   psrlw xmm2, 8\n   paddw xmm0, xmm2\n   psrlw xmm0, 8\n   packuswb xmm0, xmm4\n"
-        "paddusb xmm0, xmm1\n   movd eax, xmm0\n   ret\n"
-        END(ui_color_over)
-
-        /* ui_hsv_to_rgb(h_q16, s_q16, v_q16) -> eax */
-        FUNC(ui_hsv_to_rgb)
-        "mov r8d, " X64_ARG0D "\n"
-        "mov r9d, " X64_ARG1D "\n"
-        "mov r10d, " X64_ARG2D "\n"
-        "mov eax, 65536\n   and r8d, 65535\n   cmp r9d, eax\n   cmova r9d, eax\n   cmp r10d, eax\n"
-        "cmova r10d, eax\n   lea r8d, [r8d + r8d*2]\n   shl r8d, 1\n   mov r11d, r8d\n   shr r11d, 16\n   and r8d, 65535\n"
-        "mov ecx, eax\n   sub ecx, r9d\n   imul rcx, r10\n   add rcx, 32768\n   shr rcx, 16\n   mov rdx, r9\n"
-        "imul rdx, r8\n   add rdx, 32768\n   shr rdx, 16\n   neg rdx\n   add rdx, 65536\n   imul rdx, r10\n"
-        "add rdx, 32768\n   shr rdx, 16\n   sub eax, r8d\n   imul rax, r9\n   add rax, 32768\n   shr rax, 16\n   neg rax\n"
-        "add rax, 65536\n   imul rax, r10\n   add rax, 32768\n   shr rax, 16\n   imul r10, r10, 255\n   add r10, 32768\n"
-        "shr r10, 16\n   imul rcx, rcx, 255\n   add rcx, 32768\n   shr rcx, 16\n   imul rdx, rdx, 255\n   add rdx, 32768\n"
-        "shr rdx, 16\n   imul rax, rax, 255\n   add rax, 32768\n   shr rax, 16\n   cmp r11d, 2\n   ja 3f\n   cmp r11d, 1\n"
-        "je 1f\n   ja 2f\n   shl r10d, 16\n   shl eax, 8\n   or eax, r10d\n   or eax, ecx\n   ret\n"
-        "1: shl edx, 16\n   shl r10d, 8\n   lea eax, [edx + r10d]\n   or eax, ecx\n   ret\n"
-        "2: shl ecx, 16\n   shl r10d, 8\n   or eax, ecx\n   or eax, r10d\n   ret\n"
-        "3: cmp r11d, 4\n   je 4f\n   ja 5f\n   shl ecx, 16\n   shl edx, 8\n   lea eax, [ecx + edx]\n"
-        "or eax, r10d\n   ret\n"
-        "4: shl eax, 16\n   shl ecx, 8\n   or eax, ecx\n   or eax, r10d\n   ret\n"
-        "5: shl r10d, 16\n   shl ecx, 8\n   lea eax, [r10d + ecx]\n   or eax, edx\n   ret\n"
-        END(ui_hsv_to_rgb)
-
-        /* ui_list_push_op(list, op[8], bounds[4]) -> eax */
-        FUNC(ui_list_push_op)
-        "mov r10, " X64_ARG0 "\n"
-        "mov r11, " X64_ARG1 "\n"
-        "mov r8,  " X64_ARG2 "\n"
-        "mov eax, dword ptr [r10 + 8]\n   cmp eax, dword ptr [r10 + 12]\n   jae 9f\n   mov r9, qword ptr [r10]\n"
-        "mov ecx, eax\n   shl rcx, 5\n   movdqu xmm0, xmmword ptr [r11]\n   movdqu xmm1, xmmword ptr [r11 + 16]\n"
-        "movdqu xmmword ptr [r9 + rcx], xmm0\n   movdqu xmmword ptr [r9 + rcx + 16], xmm1\n   mov r9d, dword ptr [r8]\n"
-        "mov ecx, dword ptr [r8 + 4]\n   mov edx, dword ptr [r8 + 8]\n   mov r11d, dword ptr [r8 + 12]\n   test eax, eax\n"
-        "jz 1f\n   cmp r9d, dword ptr [r10 + 16]\n   cmovg r9d, dword ptr [r10 + 16]\n   cmp ecx, dword ptr [r10 + 20]\n"
-        "cmovg ecx, dword ptr [r10 + 20]\n   cmp edx, dword ptr [r10 + 24]\n   cmovl edx, dword ptr [r10 + 24]\n"
-        "cmp r11d, dword ptr [r10 + 28]\n   cmovl r11d, dword ptr [r10 + 28]\n"
-        "1: mov dword ptr [r10 + 16], r9d\n   mov dword ptr [r10 + 20], ecx\n   mov dword ptr [r10 + 24], edx\n"
-        "mov dword ptr [r10 + 28], r11d\n   inc eax\n   mov dword ptr [r10 + 8], eax\n   mov eax, 1\n   ret\n"
-        "9: xor eax, eax\n   ret\n"
-        END(ui_list_push_op)
-
-        /* ui_list_clip_batch(rects4, count, clip4, vis_out): runtime AVX2 (8 rects/iter) + SSE2 */
-        FUNC(ui_list_clip_batch)
-        SEH_PROC(ui_list_clip_batch)
-        "push rbx\n"
-        SEH_PUSHREG(rbx)
-        "push r12\n"
-        SEH_PUSHREG(r12)
-#if COFF
-        "sub rsp, 72\n"
-        SEH_STACKALLOC(72)
-        "movaps xmmword ptr [rsp], xmm6\n"
-        SEH_SAVEXMM(xmm6, 0)
-        "movaps xmmword ptr [rsp + 16], xmm7\n"
-        SEH_SAVEXMM(xmm7, 16)
-        "movaps xmmword ptr [rsp + 32], xmm8\n"
-        SEH_SAVEXMM(xmm8, 32)
-        "movaps xmmword ptr [rsp + 48], xmm9\n"
-        SEH_SAVEXMM(xmm9, 48)
-#endif
-        SEH_ENDPROLOGUE
-        "mov r8,  " X64_ARG0 "\n"
-        "mov r9d, " X64_ARG1D "\n"
-        "mov r10, " X64_ARG2 "\n"
-        "mov r11, " X64_ARG3 "\n"
-        "test r9d, r9d\n   jz 9f\n   mov eax, dword ptr [r10]\n   mov ebx, dword ptr [r10 + 4]\n"
-        "mov ecx, dword ptr [r10 + 8]\n   mov edx, dword ptr [r10 + 12]\n   cmp r9d, 8\n   jb 10f\n   mov r12d, eax\n"
-        CALL(ui_probe_avx2)
-        "test eax, eax\n   jz 11f\n   cmp eax, 2\n   jne 12f\n   cmp r9d, 16\n   jb 12f\n"
-        /* AVX-512F+BW+VL 16-rect loop (256 bytes/iter): k-mask + vpmovm2b + vpshufb */
-        "mov eax, r12d\n"
-        "vpbroadcastq zmm4, qword ptr [r10]\n"     /* {cx0, cy0} x 8 */
-        "vpbroadcastq zmm5, qword ptr [r10 + 8]\n" /* {cx1, cy1} x 8 */
-        "movabs r12, 0x0e0a06020c080400\n"
-        "vmovq xmm6, r12\n"                        /* byte shuffle {0,4,8,12, 2,6,10,14} */
-        "movabs r12, 0x0101010101010101\n   vmovq xmm7, r12\n"
-        "30:\n"
-        "vmovdqu64 zmm0, zmmword ptr [r8]\n"       /* r0 r1 | r2 r3 */
-        "vmovdqu64 zmm1, zmmword ptr [r8 + 64]\n"  /* r4 r5 | r6 r7 */
-        "vpunpcklqdq zmm2, zmm0, zmm1\n   vpunpckhqdq zmm3, zmm0, zmm1\n   vpcmpgtd k1, zmm3, zmm2\n"
-        "vpcmpgtd k2 {k1}, zmm3, zmm4\n   vpcmpgtd k3 {k2}, zmm5, zmm2\n   kshiftrw k1, k3, 1\n   kandw k1, k1, k3\n"
-        "vpmovm2b xmm0, k1\n   vpshufb xmm0, xmm0, xmm6\n   vpand xmm0, xmm0, xmm7\n   vmovq qword ptr [r11], xmm0\n"
-        /* second 8 rects (r8..r15) */
-        "vmovdqu64 zmm0, zmmword ptr [r8 + 128]\n   vmovdqu64 zmm1, zmmword ptr [r8 + 192]\n   add r8, 256\n"
-        "vpunpcklqdq zmm2, zmm0, zmm1\n   vpunpckhqdq zmm3, zmm0, zmm1\n   vpcmpgtd k1, zmm3, zmm2\n"
-        "vpcmpgtd k2 {k1}, zmm3, zmm4\n   vpcmpgtd k3 {k2}, zmm5, zmm2\n   kshiftrw k1, k3, 1\n   kandw k1, k1, k3\n"
-        "vpmovm2b xmm0, k1\n   vpshufb xmm0, xmm0, xmm6\n   vpand xmm0, xmm0, xmm7\n   vmovq qword ptr [r11 + 8], xmm0\n"
-        "add r11, 16\n   sub r9d, 16\n   cmp r9d, 16\n   jae 30b\n   vzeroupper\n   test r9d, r9d\n   jz 9f\n   jmp 10f\n"
-        "11: mov eax, r12d\n   jmp 10f\n"
-        "12: mov eax, r12d\n"
-        /* AVX2 8-rect loop: contiguous 256-bit loads + min/max corner unpack (no vinserti128, no 4x4 transpose!) */
-        "vpbroadcastq ymm4, qword ptr [r10]\n"     /* {cx0, cy0, cx0, cy0 | cx0, cy0, cx0, cy0} */
-        "vpbroadcastq ymm5, qword ptr [r10 + 8]\n" /* {cx1, cy1, cx1, cy1 | cx1, cy1, cx1, cy1} */
-        "movabs r10, 0x0101010101010101\n"
-        "20:\n"
-        /* first 4 rects: y0={r0|r1}, y1={r2|r3} */
-        "vmovdqu ymm0, ymmword ptr [r8]\n   vmovdqu ymm1, ymmword ptr [r8 + 32]\n"
-        "vpunpcklqdq ymm2, ymm0, ymm1\n"  /* min: r0, r2 | r1, r3 */
-        "vpunpckhqdq ymm3, ymm0, ymm1\n"  /* max: r0, r2 | r1, r3 */
-        "vpcmpgtd ymm6, ymm3, ymm2\n"     /* max > min */
-        "vpcmpgtd ymm7, ymm3, ymm4\n"     /* max > clip_min */
-        "vpcmpgtd ymm8, ymm5, ymm2\n"     /* clip_max > min */
-        "vpand ymm6, ymm6, ymm7\n   vpand ymm6, ymm6, ymm8\n"
-        "vpshufd ymm7, ymm6, 0xb1\n"      /* swap X and Y in each 64-bit pair */
-        "vpand ymm6, ymm6, ymm7\n"        /* both X and Y visible -> {r0,r0,r2,r2 | r1,r1,r3,r3} */
-        /* second 4 rects: y0={r4|r5}, y1={r6|r7} */
-        "vmovdqu ymm0, ymmword ptr [r8 + 64]\n   vmovdqu ymm1, ymmword ptr [r8 + 96]\n   add r8, 128\n"
-        "vpunpcklqdq ymm2, ymm0, ymm1\n   vpunpckhqdq ymm3, ymm0, ymm1\n   vpcmpgtd ymm8, ymm3, ymm2\n"
-        "vpcmpgtd ymm9, ymm3, ymm4\n   vpcmpgtd ymm7, ymm5, ymm2\n   vpand ymm8, ymm8, ymm9\n   vpand ymm8, ymm8, ymm7\n"
-        "vpshufd ymm9, ymm8, 0xb1\n"
-        "vpand ymm8, ymm8, ymm9\n"        /* {r4,r4,r6,r6 | r5,r5,r7,r7} */
-        /* extract 1 u32 per rect in order: packssdw + packsswb -> 8 bytes */
-        "vpshufd ymm6, ymm6, 0x08\n"      /* {r0, r2, ?, ? | r1, r3, ?, ?} */
-        "vpshufd ymm8, ymm8, 0x08\n"      /* {r4, r6, ?, ? | r5, r7, ?, ?} */
-        "vextracti128 xmm7, ymm6, 1\n"    /* {r1, r3} */
-        "vpunpckldq xmm6, xmm6, xmm7\n"   /* {r0, r1, r2, r3} */
-        "vextracti128 xmm9, ymm8, 1\n"    /* {r5, r7} */
-        "vpunpckldq xmm8, xmm8, xmm9\n"   /* {r4, r5, r6, r7} */
-        "vpackssdw xmm6, xmm6, xmm8\n"    /* 8 x i16 */
-        "vpacksswb xmm6, xmm6, xmm6\n"    /* 8 x i8 */
-        "vmovq r12, xmm6\n   and r12, r10\n   mov qword ptr [r11], r12\n   add r11, 8\n   sub r9d, 8\n   cmp r9d, 8\n"
-        "jae 20b\n   vzeroupper\n   test r9d, r9d\n   jz 9f\n"
-        /* SSE2 4-rect + scalar tail */
-        "10: cmp r9d, 4\n   jb 2f\n   movd xmm4, eax\n   pshufd xmm4, xmm4, 0\n   movd xmm5, ebx\n"
-        "pshufd xmm5, xmm5, 0\n   movd xmm6, ecx\n   pshufd xmm6, xmm6, 0\n   movd xmm7, edx\n   pshufd xmm7, xmm7, 0\n"
-        ".p2align 4\n1:\n   movdqu xmm0, xmmword ptr [r8]\n   movdqu xmm1, xmmword ptr [r8 + 16]\n"
-        "movdqu xmm2, xmmword ptr [r8 + 32]\n   movdqu xmm3, xmmword ptr [r8 + 48]\n   add r8, 64\n   movdqa xmm8, xmm0\n"
-        "punpckldq xmm0, xmm1\n   punpckhdq xmm8, xmm1\n   movdqa xmm9, xmm2\n   punpckldq xmm2, xmm3\n"
-        "punpckhdq xmm9, xmm3\n   movdqa xmm1, xmm0\n   punpcklqdq xmm0, xmm2\n   punpckhqdq xmm1, xmm2\n"
-        "movdqa xmm2, xmm8\n   punpcklqdq xmm2, xmm9\n   punpckhqdq xmm8, xmm9\n   movdqa xmm3, xmm2\n"
-        "pcmpgtd xmm3, xmm0\n   movdqa xmm9, xmm8\n   pcmpgtd xmm9, xmm1\n   pand xmm3, xmm9\n   movdqa xmm9, xmm2\n"
-        "pcmpgtd xmm9, xmm4\n   pand xmm3, xmm9\n   movdqa xmm9, xmm6\n   pcmpgtd xmm9, xmm0\n   pand xmm3, xmm9\n"
-        "movdqa xmm9, xmm8\n   pcmpgtd xmm9, xmm5\n   pand xmm3, xmm9\n   movdqa xmm9, xmm7\n   pcmpgtd xmm9, xmm1\n"
-        "pand xmm3, xmm9\n   packssdw xmm3, xmm3\n   packsswb xmm3, xmm3\n   movd r12d, xmm3\n   and r12d, 0x01010101\n"
-        "mov dword ptr [r11], r12d\n   add r11, 4\n   sub r9d, 4\n   cmp r9d, 4\n   jae 1b\n   test r9d, r9d\n   jz 9f\n"
-        ".p2align 4\n2:\n   mov r12d, dword ptr [r8]\n   cmp dword ptr [r8 + 8], r12d\n   jle 3f\n   cmp r12d, ecx\n   jge 3f\n"
-        "cmp dword ptr [r8 + 8], eax\n   jle 3f\n   mov r12d, dword ptr [r8 + 4]\n   cmp dword ptr [r8 + 12], r12d\n"
-        "jle 3f\n   cmp r12d, edx\n   jge 3f\n   cmp dword ptr [r8 + 12], ebx\n   jle 3f\n   mov byte ptr [r11], 1\n"
-        "jmp 4f\n"
-        "3: mov byte ptr [r11], 0\n"
-        "4: add r8, 16\n   inc r11\n   dec r9d\n   jnz 2b\n"
-        "9:\n"
-#if COFF
-        "movaps xmm6, xmmword ptr [rsp]\n   movaps xmm7, xmmword ptr [rsp + 16]\n"
-        "movaps xmm8, xmmword ptr [rsp + 32]\n   movaps xmm9, xmmword ptr [rsp + 48]\n   add rsp, 72\n"
-#endif
-        "pop r12\n   pop rbx\n   ret\n"
-        SEH_ENDPROC
-        END(ui_list_clip_batch)
-
         ATT
 );
 
@@ -993,21 +609,6 @@ __asm__(
 
 __asm__(
         TEXT
-
-        /* ui_color_over_span(a0=dst, a1=src, a2=count): RV64IM premul ARGB src-over */
-        FUNC(ui_color_over_span)
-        "sext.w a2, a2\n   beqz a2, 9f\n   li t5, 255\n   li t6, 0x00ff00ff\n   li a7, 0x00800080\n"
-        "1: lwu t0, 0(a0)\n   lwu t1, 0(a1)\n   addi a1, a1, 4\n   srli t2, t1, 24\n   sub t2, t5, t2\n"
-        "and t3, t0, t6\n   mul t3, t3, t2\n   add t3, t3, a7\n   srli t4, t3, 8\n   and t4, t4, t6\n   add t3, t3, t4\n   srli t3, t3, 8\n   and t3, t3, t6\n"
-        "srli t4, t0, 8\n   and t4, t4, t6\n   mul t4, t4, t2\n   add t4, t4, a7\n   srli a3, t4, 8\n   and a3, a3, t6\n   add t4, t4, a3\n   srli t4, t4, 8\n   and t4, t4, t6\n"
-        "and a3, t3, t5\n   and a4, t1, t5\n   add a3, a3, a4\n   ble a3, t5, 2f\n   mv a3, t5\n"
-        "2: srli a4, t4, 0\n   and a4, a4, t5\n   srli a5, t1, 8\n   and a5, a5, t5\n   add a4, a4, a5\n   ble a4, t5, 3f\n   mv a4, t5\n"
-        "3: srli a5, t3, 16\n   and a5, a5, t5\n   srli a6, t1, 16\n   and a6, a6, t5\n   add a5, a5, a6\n   ble a5, t5, 4f\n   mv a5, t5\n"
-        "4: srli t3, t4, 16\n   and t3, t3, t5\n   srli t4, t1, 24\n   add t3, t3, t4\n   ble t3, t5, 5f\n   mv t3, t5\n"
-        "5: slli a4, a4, 8\n   slli a5, a5, 16\n   slli t3, t3, 24\n   or a3, a3, a4\n   or a5, a5, t3\n   or a3, a3, a5\n"
-        "sw a3, 0(a0)\n   addi a0, a0, 4\n   addiw a2, a2, -1\n   bnez a2, 1b\n"
-        "9: ret\n"
-        END(ui_color_over_span)
 
         /* ui_qdiv(a0=a, a1=b) -> a0: RV64IM rounded Q30 divide */
         FUNC(ui_qdiv)
@@ -1079,71 +680,6 @@ __asm__(
         "1: li t3, 1\n   sw t3, 16(a0)\n   mv a0, t3\n   ret\n"
         END(ui_click_again)
 
-        /* ui_color_mix(a0=a, a1=b, a2=t) -> a0: RV64IM SWAR exact /255 lerp */
-        FUNC(ui_color_mix)
-        "li t0, 255\n   bleu a2, t0, 1f\n   mv a2, t0\n"
-        "1: sub t1, t0, a2\n   li t2, 0x00ff00ff\n   li t3, 0x00800080\n"
-        "and t4, a0, t2\n   and t5, a1, t2\n   mul t4, t4, t1\n   mul t5, t5, a2\n   add t4, t4, t5\n   add t4, t4, t3\n   srli t5, t4, 8\n   and t5, t5, t2\n   add t4, t4, t5\n   srli t4, t4, 8\n   and t4, t4, t2\n"
-        "srli t5, a0, 8\n   and t5, t5, t2\n   srli t6, a1, 8\n   and t6, t6, t2\n   mul t5, t5, t1\n   mul t6, t6, a2\n   add t5, t5, t6\n   add t5, t5, t3\n   srli t6, t5, 8\n   and t6, t6, t2\n   add t5, t5, t6\n   slli t2, t2, 8\n   and t5, t5, t2\n"
-        "or a0, t4, t5\n   zext.w a0, a0\n   ret\n"
-        END(ui_color_mix)
-
-        /* ui_color_over(a0=dst, a1=src) -> a0: RV64IM premul ARGB src-over */
-        FUNC(ui_color_over)
-        "li t5, 255\n   li t6, 0x00ff00ff\n   li a7, 0x00800080\n   srli t2, a1, 24\n   sub t2, t5, t2\n"
-        "and t3, a0, t6\n   mul t3, t3, t2\n   add t3, t3, a7\n   srli t4, t3, 8\n   and t4, t4, t6\n   add t3, t3, t4\n   srli t3, t3, 8\n   and t3, t3, t6\n"
-        "srli t4, a0, 8\n   and t4, t4, t6\n   mul t4, t4, t2\n   add t4, t4, a7\n   srli a3, t4, 8\n   and a3, a3, t6\n   add t4, t4, a3\n   srli t4, t4, 8\n   and t4, t4, t6\n"
-        "and a3, t3, t5\n   and a4, a1, t5\n   add a3, a3, a4\n   ble a3, t5, 2f\n   mv a3, t5\n"
-        "2: and a4, t4, t5\n   srli a5, a1, 8\n   and a5, a5, t5\n   add a4, a4, a5\n   ble a4, t5, 3f\n   mv a4, t5\n"
-        "3: srli a5, t3, 16\n   and a5, a5, t5\n   srli a6, a1, 16\n   and a6, a6, t5\n   add a5, a5, a6\n   ble a5, t5, 4f\n   mv a5, t5\n"
-        "4: srli t3, t4, 16\n   and t3, t3, t5\n   srli t4, a1, 24\n   add t3, t3, t4\n   ble t3, t5, 5f\n   mv t3, t5\n"
-        "5: slli a4, a4, 8\n   slli a5, a5, 16\n   slli t3, t3, 24\n   or a0, a3, a4\n   or a5, a5, t3\n   or a0, a0, a5\n   ret\n"
-        END(ui_color_over)
-
-        /* ui_hsv_to_rgb(a0=h_q16, a1=s_q16, a2=v_q16) -> a0 */
-        FUNC(ui_hsv_to_rgb)
-        "li t0, 65536\n   li t1, 65535\n   and a0, a0, t1\n   bleu a1, t0, 1f\n   mv a1, t0\n"
-        "1: bleu a2, t0, 2f\n   mv a2, t0\n"
-        "2: slli t2, a0, 1\n   add t2, t2, a0\n   slli t2, t2, 1\n   srli t3, t2, 16\n   and t2, t2, t1\n"
-        "andi t4, t3, 1\n   bnez t4, 3f\n   sub t2, t0, t2\n"
-        "3: li t5, 32768\n   sub t4, t0, a1\n   mul t4, a2, t4\n   add t4, t4, t5\n   srli t4, t4, 16\n"
-        "mul t6, a1, t2\n   add t6, t6, t5\n   srli t6, t6, 16\n   sub t6, t0, t6\n   mul t6, a2, t6\n   add t6, t6, t5\n   srli t6, t6, 16\n"
-        "slli t1, a2, 8\n   sub a2, t1, a2\n   add a2, a2, t5\n   srli a2, a2, 16\n"
-        "slli t1, t4, 8\n   sub t4, t1, t4\n   add t4, t4, t5\n   srli t4, t4, 16\n"
-        "slli t1, t6, 8\n   sub t6, t1, t6\n   add t6, t6, t5\n   srli t6, t6, 16\n"
-        "beqz t3, 10f\n   li t0, 1\n   beq t3, t0, 11f\n   li t0, 2\n   beq t3, t0, 12f\n   li t0, 3\n   beq t3, t0, 13f\n   li t0, 4\n   beq t3, t0, 14f\n"
-        "slli a0, a2, 16\n   slli t4, t4, 8\n   or a0, a0, t4\n   or a0, a0, t6\n   ret\n"
-        "10: slli a0, a2, 16\n   slli t6, t6, 8\n   or a0, a0, t6\n   or a0, a0, t4\n   ret\n"
-        "11: slli a0, t6, 16\n   slli a2, a2, 8\n   or a0, a0, a2\n   or a0, a0, t4\n   ret\n"
-        "12: slli a0, t4, 16\n   slli a2, a2, 8\n   or a0, a0, a2\n   or a0, a0, t6\n   ret\n"
-        "13: slli a0, t4, 16\n   slli t6, t6, 8\n   or a0, a0, t6\n   or a0, a0, a2\n   ret\n"
-        "14: slli a0, t6, 16\n   slli t4, t4, 8\n   or a0, a0, t4\n   or a0, a0, a2\n   ret\n"
-        END(ui_hsv_to_rgb)
-
-        /* ui_list_push_op(a0=list, a1=op[8], a2=bounds[4]) -> a0 */
-        FUNC(ui_list_push_op)
-        "lwu t0, 8(a0)\n   lwu t1, 12(a0)\n   bgeu t0, t1, 9f\n   ld t2, 0(a0)\n   slli t3, t0, 5\n   add t2, t2, t3\n"
-        "ld t3, 0(a1)\n   ld t4, 8(a1)\n   ld t5, 16(a1)\n   ld t6, 24(a1)\n   sd t3, 0(t2)\n   sd t4, 8(t2)\n   sd t5, 16(t2)\n   sd t6, 24(t2)\n"
-        "lw t3, 0(a2)\n   lw t4, 4(a2)\n   lw t5, 8(a2)\n   lw t6, 12(a2)\n   beqz t0, 1f\n"
-        "lw a3, 16(a0)\n   bge t3, a3, 2f\n   sw t3, 16(a0)\n"
-        "2: lw a3, 20(a0)\n   bge t4, a3, 3f\n   sw t4, 20(a0)\n"
-        "3: lw a3, 24(a0)\n   ble t5, a3, 4f\n   sw t5, 24(a0)\n"
-        "4: lw a3, 28(a0)\n   ble t6, a3, 5f\n   sw t6, 28(a0)\n"
-        "5: addiw t0, t0, 1\n   sw t0, 8(a0)\n   li a0, 1\n   ret\n"
-        "1: sw t3, 16(a0)\n   sw t4, 20(a0)\n   sw t5, 24(a0)\n   sw t6, 28(a0)\n   li t0, 1\n   sw t0, 8(a0)\n   li a0, 1\n   ret\n"
-        "9: li a0, 0\n   ret\n"
-        END(ui_list_push_op)
-
-        /* ui_list_clip_batch(a0=rects4, a1=count, a2=clip4, a3=vis_out) */
-        FUNC(ui_list_clip_batch)
-        "sext.w a1, a1\n   beqz a1, 9f\n   lw t0, 0(a2)\n   lw t1, 4(a2)\n   lw t2, 8(a2)\n   lw t3, 12(a2)\n"
-        "1: lw t4, 0(a0)\n   lw t5, 4(a0)\n   lw t6, 8(a0)\n   lw a4, 12(a0)\n   addi a0, a0, 16\n"
-        "ble t6, t4, 2f\n   ble a4, t5, 2f\n   ble t6, t0, 2f\n   bge t4, t2, 2f\n   ble a4, t1, 2f\n   bge t5, t3, 2f\n"
-        "li a5, 1\n   sb a5, 0(a3)\n   j 3f\n"
-        "2: sb zero, 0(a3)\n"
-        "3: addi a3, a3, 1\n   addiw a1, a1, -1\n   bnez a1, 1b\n"
-        "9: ret\n"
-        END(ui_list_clip_batch)
 );
 
 #endif /* ARM64 / X64 / RISCV64 */
@@ -2360,7 +1896,6 @@ ui_i64 ui_rubber_pull(ui_i64 x, ui_i64 view);
 ui_i32 ui_body_spring_step(ui_i64 *pos, ui_i64 *vel, ui_i64 rest, ui_i64 dt);
 ui_i32 ui_body_coast_step(ui_i64 *raw, ui_i64 *vel, ui_i64 far, ui_i64 dt_ns, ui_i64 tau_ns, ui_u32 flags);
 ui_i32 ui_thumb_geom(const struct ui_scroll_geom *g, ui_i32 scroll, ui_i32 *out_top, ui_i32 *out_len);
-ui_i32 ui_scroll_hit(ui_i32 px, ui_i32 py, const ui_i32 rect4[4], ui_i32 min_target);
 ui_i64 ui_press_velocity_samples(const ui_u64 *when, const ui_i32 *where, ui_i32 samples, ui_u64 now);
 ui_i64 ui_wheel_delta(ui_i32 v120, ui_i32 pct, ui_i64 step, ui_i32 *rest);
 ui_i64 ui_tween_mix(ui_i32 kind, ui_i64 from, ui_i64 to, ui_i64 eased);
@@ -2574,17 +2109,6 @@ __asm__(
         "sdiv x5, x5, x7\n   add w4, w4, w5\n   str w4, [x2]\n   str w9, [x3]\n   mov w0, #1\n   ret\n"
         "9: mov w0, #0\n   ret\n"
         END(ui_thumb_geom)
-
-        /* ui_scroll_hit(w0=px, w1=py, x2=rect4, w3=min_target) -> w0 */
-        FUNC(ui_scroll_hit)
-        BTI_C
-        "ldp w4, w5, [x2]\n   ldp w6, w7, [x2, #8]\n   cmp w3, #0\n   b.le 1f\n"
-        "subs w8, w3, w6\n   sub w9, w4, w8, lsr #1\n   csel w4, w9, w4, gt\n   csel w6, w3, w6, gt\n"
-        "subs w8, w3, w7\n   sub w9, w5, w8, lsr #1\n   csel w5, w9, w5, gt\n   csel w7, w3, w7, gt\n"
-        "1: cmp w6, #0\n   b.le 9f\n   cmp w7, #0\n   b.le 9f\n   sub w0, w0, w4\n   sub w1, w1, w5\n"
-        "cmp w0, w6\n   ccmp w1, w7, #2, lo\n   cset w0, lo\n   ret\n"
-        "9: mov w0, #0\n   ret\n"
-        END(ui_scroll_hit)
 
         /* ui_press_velocity_samples(x0=when, x1=where, w2=samples, x3=now) -> x0: single-pass zero-array parabola fit */
         FUNC(ui_press_velocity_samples)
@@ -2943,18 +2467,6 @@ __asm__(
         "9: xor eax, eax\n   ret\n"
         END(ui_thumb_geom)
 
-        /* ui_scroll_hit(arg0=px, arg1=py, arg2=rect4, arg3=min_target) -> eax */
-        FUNC(ui_scroll_hit)
-        "mov r8d, " X64_ARG0D "\n   mov r9d, " X64_ARG1D "\n   mov r10, " X64_ARG2 "\n   mov r11d, " X64_ARG3D "\n"
-        "mov eax, [r10]\n   mov edx, [r10 + 8]\n   test r11d, r11d\n   jle 1f\n"
-        "mov ecx, r11d\n   sub ecx, edx\n   jle 1f\n   shr ecx, 1\n   sub eax, ecx\n   mov edx, r11d\n"
-        "1: test edx, edx\n   jle 9f\n   sub r8d, eax\n   cmp r8d, edx\n   jae 9f\n"
-        "mov eax, [r10 + 4]\n   mov edx, [r10 + 12]\n   test r11d, r11d\n   jle 2f\n"
-        "mov ecx, r11d\n   sub ecx, edx\n   jle 2f\n   shr ecx, 1\n   sub eax, ecx\n   mov edx, r11d\n"
-        "2: test edx, edx\n   jle 9f\n   sub r9d, eax\n   cmp r9d, edx\n   setb al\n   movzx eax, al\n   ret\n"
-        "9: xor eax, eax\n   ret\n"
-        END(ui_scroll_hit)
-
         /* ui_press_velocity_samples(when, where, samples, now) -> rax: single-pass zero-array parabola fit */
         FUNC(ui_press_velocity_samples)
         SEH_PROC(ui_press_velocity_samples)
@@ -3224,16 +2736,6 @@ __asm__(
         "9: li a0, 0\n   ret\n"
         END(ui_thumb_geom)
 
-        /* ui_scroll_hit(a0=px, a1=py, a2=rect4, a3=min_target) -> a0 */
-        FUNC(ui_scroll_hit)
-        "lw t0, 0(a2)\n   lw t1, 4(a2)\n   lw t2, 8(a2)\n   lw t3, 12(a2)\n   blez a3, 2f\n"
-        "subw t4, a3, t2\n   blez t4, 1f\n   srliw t4, t4, 1\n   subw t0, t0, t4\n   mv t2, a3\n"
-        "1: subw t4, a3, t3\n   blez t4, 2f\n   srliw t4, t4, 1\n   subw t1, t1, t4\n   mv t3, a3\n"
-        "2: blez t2, 9f\n   blez t3, 9f\n   subw t0, a0, t0\n   bgeu t0, t2, 9f\n"
-        "subw t1, a1, t1\n   sltu a0, t1, t3\n   ret\n"
-        "9: li a0, 0\n   ret\n"
-        END(ui_scroll_hit)
-
         /* ui_press_velocity_samples(a0=when, a1=where, a2=samples, a3=now) -> a0 */
         FUNC(ui_press_velocity_samples)
         "li t0, 2\n   blt a2, t0, 90f\n   addi t0, a2, -1\n   slli t1, t0, 3\n   add t1, a0, t1\n   ld t2, 0(t1)\n"
@@ -3372,13 +2874,6 @@ __asm__(
           - ui_list_tile_place computes first/per and first%per once, then steps row-by-row using
             4-wide NEON/SSE2 rect emission (zero divisions in the inner loop).
 
-        SIZE-NOTE: ui_columns_fit 8-wide NEON/AVX2 Pass 1 + unrolled udiv/reciprocal Pass 2 for 1.02x-1.05x speedup
-        SIZE-NOTE: ui_layout_hit_prefix branchless power-of-2 search + 8/16-wide SIMD leaf for 1.63x-6.54x speedup
-        SIZE-NOTE: ui_layout_prefix_sum 4-wide NEON/SSE2 Kogge-Stone prefix sum for 2.59x-3.22x speedup
-        SIZE-NOTE: ui_list_tile_place O(1)-division 4-wide NEON/SSE2 batch rect placement for 2.15x-6.48x speedup
-        SIZE-NOTE: ui_list_visible_range single-column fast path + branchless O(1) window math for 1.14x-1.20x speedup
-        SIZE-NOTE: ui_tabs_fit 8-wide NEON / runtime AVX-512F+AVX2+SSE2 natural sizing + shrink for 1.09x-1.5x speedup
-        SIZE-NOTE: ui_flex_place NEON Pass 1 + pre-frozen Pass B/C (reciprocal mul on x64) for 1.06x-1.29x speedup
 */
 #ifndef LIB_UI_LAYOUT_H
 #define LIB_UI_LAYOUT_H
@@ -3453,14 +2948,6 @@ _Static_assert(sizeof(struct ui_list_range) == 24, "struct ui_list_range must be
 _Static_assert(sizeof(struct ui_tile_grid)  == 32, "struct ui_tile_grid must be 32 bytes");
 _Static_assert(sizeof(struct ui_tabs_spec)  == 24, "struct ui_tabs_spec must be 24 bytes");
 
-ui_i32 ui_flex_place(const ui_i32 *weights, const ui_i32 *mins, const ui_i32 *maxs, ui_u32 count, ui_i32 avail, ui_i32 *out);
-ui_i32 ui_layout_prefix_sum(const ui_i32 *sizes, ui_u32 count, ui_i32 start, ui_i32 gap, ui_i32 *offsets_out);
-ui_i32 ui_layout_hit_prefix(const ui_i32 *offsets, const ui_i32 *sizes, ui_u32 count, ui_i32 pos);
-void   ui_list_visible_range(const struct ui_list_view *view, struct ui_list_range *out);
-void   ui_list_tile_place(const struct ui_tile_grid *grid, ui_i32 first, ui_u32 count, ui_i32 *rects4_out);
-ui_i32 ui_list_tile_hit(const struct ui_tile_grid *grid, ui_i32 px, ui_i32 py);
-ui_i32 ui_columns_fit(const ui_i32 *wants, const ui_i32 *mins, ui_u32 count, ui_i32 avail_w, ui_i32 *widths_out);
-ui_i32 ui_tabs_fit(const ui_i32 *text_widths, ui_u32 count, const struct ui_tabs_spec *spec, ui_i32 *widths_out);
 
 #endif /* LIB_UI_LAYOUT_H */
 
@@ -3472,284 +2959,6 @@ ui_i32 ui_tabs_fit(const ui_i32 *text_widths, ui_u32 count, const struct ui_tabs
 __asm__(
         TEXT
 
-        /* ui_layout_prefix_sum(x0=sizes, w1=count, w2=start, w3=gap, x4=offsets_out) -> w0 */
-        FUNC(ui_layout_prefix_sum)
-        BTI_C
-        "cbz w1, 9f\n   mov w5, w2\n   cmp w1, #4\n   b.lo 2f\n   dup v4.4s, w3\n   dup v5.4s, w2\n   movi v6.16b, #0\n"
-        ".p2align 4\n1: ldr q0, [x0], #16\n   add v0.4s, v0.4s, v4.4s\n   ext v1.16b, v6.16b, v0.16b, #12\n   add v0.4s, v0.4s, v1.4s\n"
-        "ext v1.16b, v6.16b, v0.16b, #8\n   add v0.4s, v0.4s, v1.4s\n   ext v2.16b, v6.16b, v0.16b, #12\n"
-        "add v2.4s, v2.4s, v5.4s\n   str q2, [x4], #16\n   dup v3.4s, v0.s[3]\n   add v5.4s, v5.4s, v3.4s\n"
-        "sub w1, w1, #4\n   cmp w1, #4\n   b.hs 1b\n   umov w5, v5.s[0]\n   cbz w1, 8f\n"
-        ".p2align 4\n2: ldr w6, [x0], #4\n   str w5, [x4], #4\n   add w5, w5, w6\n   add w5, w5, w3\n   subs w1, w1, #1\n   b.ne 2b\n"
-        "8: sub w0, w5, w3\n   ret\n"
-        "9: mov w0, w2\n   ret\n"
-        END(ui_layout_prefix_sum)
-
-        /* ui_layout_hit_prefix(x0=offsets, x1=sizes, w2=count, w3=pos) -> w0 (branchless power-of-2 + 8-wide NEON leaf) */
-        FUNC(ui_layout_hit_prefix)
-        BTI_C
-        "cbz w2, 9f\n   ldr w4, [x0]\n   cmp w3, w4\n   b.lt 9f\n   mov x5, x0\n   subs w7, w2, #1\n   b.eq 2f\n"
-        "clz w6, w7\n   mov w8, #31\n   sub w8, w8, w6\n   mov w6, #1\n   lsl w6, w6, w8\n"
-        "sub w7, w2, w6\n   add x8, x5, x7, lsl #2\n   ldr w9, [x8]\n   cmp w9, w3\n   csel x5, x8, x5, le\n"
-        "cmp w6, #8\n   b.lo 3f\n   b.eq 4f\n"
-        ".p2align 4\n1: lsr w6, w6, #1\n   add x8, x5, x6, lsl #2\n   ldr w9, [x8]\n   cmp w9, w3\n   csel x5, x8, x5, le\n"
-        "cmp w6, #8\n   b.hi 1b\n"
-        "4: dup v2.4s, w3\n   ldp q0, q1, [x5]\n   cmgt v0.4s, v0.4s, v2.4s\n   cmgt v1.4s, v1.4s, v2.4s\n"
-        "add v0.4s, v0.4s, v1.4s\n   addv s0, v0.4s\n   fmov w6, s0\n   add w6, w6, #7\n"
-        "add x5, x5, x6, lsl #2\n   b 2f\n"
-        "3: cmp w6, #1\n   b.ls 2f\n"
-        ".p2align 4\n31: lsr w6, w6, #1\n   add x8, x5, x6, lsl #2\n   ldr w9, [x8]\n   cmp w9, w3\n   csel x5, x8, x5, le\n"
-        "cmp w6, #1\n   b.hi 31b\n"
-        "2: sub x8, x5, x0\n   lsr x8, x8, #2\n   cbz x1, 8f\n   ldrsw x9, [x5]\n   ldrsw x10, [x1, x8, lsl #2]\n"
-        "add x9, x9, x10\n   sxtw x11, w3\n   cmp x11, x9\n   b.ge 9f\n"
-        "8: mov w0, w8\n   ret\n"
-        "9: mov w0, #-1\n   ret\n"
-        END(ui_layout_hit_prefix)
-
-        /* ui_list_visible_range(x0=view, x1=out): O(1) visible-window math with single-column fast path */
-        FUNC(ui_list_visible_range)
-        BTI_C
-        "ldp w2, w3, [x0]\n   ldp w4, w5, [x0, #8]\n   ldp w6, w7, [x0, #16]\n   ldr w8, [x0, #24]\n"
-        "cmp w2, #0\n   csel w2, wzr, w2, lt\n   cmp w4, #1\n   mov w9, #1\n   csel w4, w9, w4, lt\n"
-        "cmp w8, #0\n   csel w8, wzr, w8, lt\n   cmp w6, #0\n   csel w6, wzr, w6, lt\n"
-        /* per_row (w9): fast path when item_w <= 0 or view_w < item_w */
-        "cmp w3, #0\n   b.le 1f\n   cmp w5, w3\n   b.lt 1f\n   udiv w9, w5, w3\n"
-        "cbz w2, 2f\n   add x10, x2, x9\n   sub x10, x10, #1\n   udiv x10, x10, x9\n   b 3f\n"
-        "1: mov x10, x2\n   b 3f\n"
-        "2: mov x10, #0\n"
-        "3: mul x10, x10, x4\n"                     /* content_h in w10 */
-        "subs w11, w10, w6\n   csel w11, wzr, w11, lt\n" /* most = max(0, content_h - vh) */
-        "cmp w7, #0\n   csel w7, wzr, w7, lt\n   cmp w7, w11\n   csel w7, w11, w7, gt\n" /* at_rest in w7 */
-        "cbz w7, 4f\n   udiv w12, w7, w4\n   subs w12, w12, w8\n   csel w12, wzr, w12, lt\n   b 5f\n"
-        "4: mov w12, #0\n"
-        "5: mul x12, x12, x9\n"                     /* first in w12 */
-        "udiv w13, w6, w4\n   add w13, w13, #2\n   add w13, w13, w8, lsl #1\n   umull x13, w13, w9\n"
-        "sxtw x14, w2\n   sxtw x15, w12\n   subs x14, x14, x15\n   csel x14, xzr, x14, lt\n"
-        "cmp x13, x14\n   csel x13, x14, x13, gt\n"
-        "stp w10, w7, [x1]\n   stp w12, w13, [x1, #8]\n   stp w9, wzr, [x1, #16]\n   ret\n"
-        END(ui_list_visible_range)
-
-        /* ui_list_tile_place(x0=grid, w1=first, w2=count, x3=rects4_out): O(1)-div NEON batch rect placement */
-        FUNC(ui_list_tile_place)
-        BTI_C
-        "cbz w2, 9f\n   cmp w1, #0\n   b.lt 9f\n   ldp w4, w5, [x0]\n   ldp w6, w7, [x0, #8]\n"
-        "ldp w8, w9, [x0, #16]\n   ldp w10, w11, [x0, #24]\n"
-        /* w4=ox, w5=oy, w6=vw, w7=tw, w8=th, w9=total, w10=scroll_y, w11=flags */
-        "cmp w9, #0\n   b.le 9f\n   cmp w7, #0\n   b.le 9f\n   cmp w8, #0\n   b.le 9f\n   cmp w1, w9\n   b.ge 9f\n"
-        "sub w12, w9, w1\n   cmp w2, w12\n   csel w2, w12, w2, hi\n"
-        "mov w12, #1\n   cmp w6, w7\n   b.lt 1f\n   udiv w12, w6, w7\n"
-        "1: sub w5, w5, w10\n"                      /* oy = origin_y - scroll_y */
-        "udiv w13, w1, w12\n   msub w14, w13, w12, w1\n" /* w13=line, w14=col */
-        "madd w5, w13, w8, w5\n"                    /* y0 = oy + line * th */
-        "tst w11, #2\n   cneg w15, w7, ne\n"        /* step_x = rtl ? -tw : tw */
-        "lsl w16, w15, #2\n"                        /* 4*step_x for NEON step */
-        /* Row loop: w13=line, w14=col, w5=y0, w2=rem_total */
-        "2: sub w17, w12, w14\n   cmp w17, w2\n   csel w17, w2, w17, hi\n" /* run = min(per - col, rem) */
-        "mov w10, #0\n   tbz w11, #0, 3f\n"         /* centre? */
-        "msub w0, w13, w12, w9\n   cmp w0, w12\n   csel w0, w12, w0, gt\n"
-        "msub w0, w0, w7, w6\n   asr w0, w0, #1\n   cmp w0, #0\n   csel w10, w0, wzr, gt\n"
-        "3: madd w0, w14, w7, w10\n"                /* lx = line_in + col * tw */
-        "add x1, x4, x0\n   add w10, w4, w6\n   sub w10, w10, w0\n   sub w10, w10, w7\n"
-        "tst w11, #2\n   csel w0, w10, w1, ne\n"    /* x0 */
-        "add w10, w5, w8\n"                         /* y1 = y0 + th */
-        "sub w2, w2, w17\n   cmp w17, #4\n   b.lo 5f\n"
-        /* Build 4-tile NEON vector: v0={x0,y0,x1,y1}, v4={step,0,step,0}, v5={4*step,0,4*step,0} */
-        "movi v4.4s, #0\n   mov v4.s[0], w15\n   mov v4.s[2], w15\n"
-        "movi v5.4s, #0\n   mov v5.s[0], w16\n   mov v5.s[2], w16\n"
-        "add w1, w0, w7\n   mov v0.s[0], w0\n   mov v0.s[1], w5\n   mov v0.s[2], w1\n   mov v0.s[3], w10\n"
-        "add v1.4s, v0.4s, v4.4s\n   add v2.4s, v1.4s, v4.4s\n   add v3.4s, v2.4s, v4.4s\n"
-        ".p2align 4\n4: stp q0, q1, [x3]\n   stp q2, q3, [x3, #32]\n   add x3, x3, #64\n"
-        "add v0.4s, v0.4s, v5.4s\n   add v1.4s, v1.4s, v5.4s\n   add v2.4s, v2.4s, v5.4s\n   add v3.4s, v3.4s, v5.4s\n"
-        "sub w17, w17, #4\n   cmp w17, #4\n   b.hs 4b\n   umov w0, v0.s[0]\n   cbz w17, 6f\n"
-        ".p2align 4\n5: add w1, w0, w7\n   stp w0, w5, [x3]\n   stp w1, w10, [x3, #8]\n   add x3, x3, #16\n"
-        "add w0, w0, w15\n   subs w17, w17, #1\n   b.ne 5b\n"
-        "6: cbz w2, 9f\n   add w13, w13, #1\n   mov w14, #0\n   add w5, w5, w8\n   b 2b\n"
-        "9: ret\n"
-        END(ui_list_tile_place)
-
-        /* ui_list_tile_hit(x0=grid, w1=px, w2=py) -> w0 (O(1) grid hit-test, early-out before div) */
-        FUNC(ui_list_tile_hit)
-        BTI_C
-        "ldp w3, w4, [x0]\n   ldp w5, w6, [x0, #8]\n   ldp w7, w8, [x0, #16]\n   ldp w9, w10, [x0, #24]\n"
-        /* w3=ox, w4=oy, w5=vw, w6=tw, w7=th, w8=total, w9=scroll_y, w10=flags */
-        "cmp w8, #0\n   b.le 9f\n   cmp w6, #0\n   b.le 9f\n   cmp w7, #0\n   b.le 9f\n   cmp w5, #0\n   b.le 9f\n"
-        "sub w11, w2, w4\n   add w11, w11, w9\n   cmp w11, #0\n   b.lt 9f\n" /* local_y */
-        "sub w12, w1, w3\n   add w13, w3, w5\n   sub w13, w13, #1\n   sub w13, w13, w1\n"
-        "tst w10, #2\n   csel w12, w13, w12, ne\n   cmp w12, w5\n   b.hs 9f\n" /* unsigned check: 0 <= local_x < vw */
-        "mov w13, #1\n   cmp w5, w6\n   b.lt 1f\n   udiv w13, w5, w6\n"       /* per */
-        "1: udiv w14, w11, w7\n   umull x15, w14, w13\n   sxtw x16, w8\n   cmp x15, x16\n   b.ge 9f\n"
-        "sub w16, w8, w15\n   cmp w16, w13\n   csel w16, w13, w16, gt\n"      /* lc = min(per, total - first) */
-        "tbz w10, #0, 2f\n   msub w14, w16, w6, w5\n   asr w14, w14, #1\n   cmp w14, #0\n   csel w14, w14, wzr, gt\n"
-        "subs w12, w12, w14\n   b.lt 9f\n"
-        "2: udiv w14, w12, w6\n   cmp w14, w16\n   b.ge 9f\n   add w0, w15, w14\n   ret\n"
-        "9: mov w0, #-1\n   ret\n"
-        END(ui_list_tile_hit)
-
-        /* ui_tabs_fit(x0=text_widths, w1=count, x2=spec, x3=widths_out) -> w0 (8-wide NEON natural sizing + shrink) */
-        FUNC(ui_tabs_fit)
-        BTI_C
-        "cbz w1, 90f\n   ldp w4, w5, [x2]\n   ldp w6, w7, [x2, #8]\n   ldp w8, w9, [x2, #16]\n"
-        "cmp w6, #0\n   csel w6, wzr, w6, lt\n   mov w10, #0x7fffffff\n   cmp w7, #0\n   csel w7, w7, w10, gt\n"
-        "cmp w8, #0\n   csel w8, wzr, w8, lt\n   cmp w9, #0\n   csel w9, wzr, w9, lt\n"
-        "mov x11, x0\n   mov x12, x3\n   mov w13, w1\n   mov w14, #0\n   cmp w13, #4\n   b.lo 2f\n"
-        "movi v4.4s, #0\n   dup v5.4s, w5\n   dup v6.4s, w6\n   dup v7.4s, w7\n   movi v3.4s, #0\n   movi v2.4s, #0\n"
-        "cmp w13, #8\n   b.lo 11f\n"
-        ".p2align 4\n1: ldp q0, q1, [x11], #32\n   smax v0.4s, v0.4s, v4.4s\n   smax v1.4s, v1.4s, v4.4s\n"
-        "add v0.4s, v0.4s, v5.4s\n   add v1.4s, v1.4s, v5.4s\n   smax v0.4s, v0.4s, v6.4s\n   smax v1.4s, v1.4s, v6.4s\n"
-        "smin v0.4s, v0.4s, v7.4s\n   smin v1.4s, v1.4s, v7.4s\n   stp q0, q1, [x12], #32\n"
-        "add v3.4s, v3.4s, v0.4s\n   add v2.4s, v2.4s, v1.4s\n   sub w13, w13, #8\n   cmp w13, #8\n   b.hs 1b\n"
-        "add v3.4s, v3.4s, v2.4s\n   cmp w13, #4\n   b.lo 12f\n"
-        "11: ldr q0, [x11], #16\n   smax v0.4s, v0.4s, v4.4s\n   add v0.4s, v0.4s, v5.4s\n"
-        "smax v0.4s, v0.4s, v6.4s\n   smin v0.4s, v0.4s, v7.4s\n   str q0, [x12], #16\n"
-        "add v3.4s, v3.4s, v0.4s\n   sub w13, w13, #4\n"
-        "12: addv s3, v3.4s\n   fmov w14, s3\n   cbz w13, 3f\n"
-        ".p2align 4\n2: ldr w15, [x11], #4\n   cmp w15, #0\n   csel w15, wzr, w15, lt\n   add w15, w15, w5\n"
-        "cmp w15, w6\n   csel w15, w6, w15, lt\n   cmp w15, w7\n   csel w15, w7, w15, gt\n"
-        "str w15, [x12], #4\n   add w14, w14, w15\n   subs w13, w13, #1\n   b.ne 2b\n"
-        "3: sub w15, w1, #1\n   mul w15, w15, w8\n   cmp w4, #0\n   b.le 80f\n"
-        "add w16, w9, w8\n   cmp w9, #0\n   csel w16, w16, wzr, gt\n"
-        "sub w16, w4, w16\n   sub w16, w16, w15\n   cmp w16, #0\n   b.le 60f\n   cmp w14, w16\n   b.le 80f\n"
-        "udiv w17, w16, w1\n   cmp w17, #1\n   mov w10, #1\n   csel w17, w10, w17, lt\n"
-        "mov x12, x3\n   mov w13, w1\n   dup v0.4s, w17\n   cmp w13, #8\n   b.lo 41f\n"
-        ".p2align 4\n4: stp q0, q0, [x12], #32\n   sub w13, w13, #8\n   cmp w13, #8\n   b.hs 4b\n"
-        "41: cmp w13, #4\n   b.lo 42f\n   str q0, [x12], #16\n   sub w13, w13, #4\n"
-        "42: cbz w13, 6f\n"
-        "5: str w17, [x12], #4\n   subs w13, w13, #1\n   b.ne 5b\n"
-        "6: madd w0, w17, w1, w15\n   ret\n"
-        "60: mov x12, x3\n   mov w13, w1\n   movi v0.16b, #0\n   cmp w13, #8\n   b.lo 61f\n"
-        ".p2align 4\n601: stp q0, q0, [x12], #32\n   sub w13, w13, #8\n   cmp w13, #8\n   b.hs 601b\n"
-        "61: cmp w13, #4\n   b.lo 611f\n   str q0, [x12], #16\n   sub w13, w13, #4\n"
-        "611: cbz w13, 90f\n"
-        "62: str wzr, [x12], #4\n   subs w13, w13, #1\n   b.ne 62b\n"
-        "90: mov w0, #0\n   ret\n"
-        "80: add w0, w14, w15\n   ret\n"
-        END(ui_tabs_fit)
-
-        /* ui_columns_fit(x0=wants, x1=mins, w2=count, w3=avail_w, x4=widths_out) -> w0 (8-wide NEON Pass 1 + 2x udiv) */
-        FUNC(ui_columns_fit)
-        BTI_C
-        "cbz w2, 90f\n   cmp w3, #0\n   b.gt 1f\n   mov x5, x4\n   mov w6, w2\n"
-        "0: str wzr, [x5], #4\n   subs w6, w6, #1\n   b.ne 0b\n   mov w0, #0\n   ret\n"
-        "1: mov x5, #0\n   mov x6, #0\n   mov x7, #0\n   cmp w2, #4\n   b.lo 2f\n"
-        "movi v16.4s, #0\n   movi v20.2d, #0\n   movi v21.2d, #0\n   mov x8, x0\n   mov x9, x1\n   mov x10, x4\n   mov w11, w2\n"
-        "cmp w11, #8\n   b.lo 101f\n   movi v22.2d, #0\n   movi v23.2d, #0\n"
-        ".p2align 4\n"
-        "100: ldp q0, q2, [x9], #32\n   ldp q1, q3, [x8], #32\n   smax v0.4s, v0.4s, v16.4s\n   smax v2.4s, v2.4s, v16.4s\n"
-        "smax v1.4s, v1.4s, v0.4s\n   smax v3.4s, v3.4s, v2.4s\n   stp q1, q3, [x10], #32\n"
-        "uadalp v20.2d, v1.4s\n   uadalp v22.2d, v3.4s\n   uadalp v21.2d, v0.4s\n   uadalp v23.2d, v2.4s\n"
-        "sub w11, w11, #8\n   cmp w11, #8\n   b.hs 100b\n   add v20.2d, v20.2d, v22.2d\n   add v21.2d, v21.2d, v23.2d\n"
-        "cmp w11, #4\n   b.lo 102f\n"
-        "101: ldr q0, [x9], #16\n   ldr q1, [x8], #16\n   smax v0.4s, v0.4s, v16.4s\n   smax v1.4s, v1.4s, v0.4s\n"
-        "str q1, [x10], #16\n   uadalp v20.2d, v1.4s\n   uadalp v21.2d, v0.4s\n   sub w11, w11, #4\n"
-        "102: addp d20, v20.2d\n   addp d21, v21.2d\n   fmov x6, d20\n   fmov x7, d21\n   sub w5, w2, w11\n   cbz w11, 3f\n"
-        ".p2align 4\n"
-        "2: ldr w8, [x1, x5, lsl #2]\n   ldr w9, [x0, x5, lsl #2]\n   cmp w8, #0\n   csel w8, wzr, w8, lt\n"
-        "cmp w9, w8\n   csel w9, w8, w9, lt\n   str w9, [x4, x5, lsl #2]\n"
-        "add x6, x6, w9, uxtw\n   add x7, x7, w8, uxtw\n   add x5, x5, #1\n   cmp w5, w2\n   b.lo 2b\n"
-        "3: sxtw x8, w3\n   cmp x6, x8\n   b.gt 10f\n"
-        "ldr w9, [x4]\n   sub x10, x8, x6\n   add w9, w9, w10\n   str w9, [x4]\n   mov w0, w3\n   ret\n"
-        /* Case B: sum_min <= avail_w < sum_want (hoisted exact 64-bit reciprocal multiply) */
-        "10: cmp x7, x8\n   b.gt 20f\n   sub x9, x6, x7\n   sub x10, x8, x7\n"
-        "mvn x11, xzr\n   udiv x11, x11, x9\n"
-        "mov x5, x1\n   mov x6, x4\n   mov w7, w2\n   mov x12, #0\n   cmp w7, #4\n   b.lo 110f\n"
-        ".p2align 4\n"
-        "11: ldp w13, w14, [x5]\n   ldp w15, w16, [x6]\n"
-        "cmp w13, #0\n   csel w13, wzr, w13, lt\n   cmp w14, #0\n   csel w14, wzr, w14, lt\n"
-        "sub w15, w15, w13\n   sub w16, w16, w14\n   mul x15, x10, x15\n   mul x16, x10, x16\n"
-        "umulh x17, x15, x11\n   msub x15, x17, x9, x15\n   cmp x15, x9\n   cinc x15, x17, hs\n"
-        "umulh x17, x16, x11\n   msub x16, x17, x9, x16\n   cmp x16, x9\n   cinc x16, x17, hs\n"
-        "add w13, w13, w15\n   add w14, w14, w16\n"
-        "stp w13, w14, [x6]\n   add x12, x12, w13, uxtw\n   add x12, x12, w14, uxtw\n"
-        "ldp w13, w14, [x5, #8]\n   ldp w15, w16, [x6, #8]\n   add x5, x5, #16\n"
-        "cmp w13, #0\n   csel w13, wzr, w13, lt\n   cmp w14, #0\n   csel w14, wzr, w14, lt\n"
-        "sub w15, w15, w13\n   sub w16, w16, w14\n   mul x15, x10, x15\n   mul x16, x10, x16\n"
-        "umulh x17, x15, x11\n   msub x15, x17, x9, x15\n   cmp x15, x9\n   cinc x15, x17, hs\n"
-        "umulh x17, x16, x11\n   msub x16, x17, x9, x16\n   cmp x16, x9\n   cinc x16, x17, hs\n"
-        "add w13, w13, w15\n   add w14, w14, w16\n"
-        "stp w13, w14, [x6, #8]\n   add x6, x6, #16\n   add x12, x12, w13, uxtw\n   add x12, x12, w14, uxtw\n"
-        "sub w7, w7, #4\n   cmp w7, #4\n   b.hs 11b\n   cbz w7, 112f\n"
-        ".p2align 4\n"
-        "110: ldr w13, [x5], #4\n   ldr w14, [x6]\n   cmp w13, #0\n   csel w13, wzr, w13, lt\n"
-        "sub w14, w14, w13\n   mul x15, x10, x14\n"
-        "umulh x17, x15, x11\n   msub x15, x17, x9, x15\n   cmp x15, x9\n   cinc x15, x17, hs\n"
-        "add w13, w13, w15\n"
-        "str w13, [x6], #4\n   add x12, x12, w13, uxtw\n   subs w7, w7, #1\n   b.ne 110b\n"
-        "112: subs x12, x8, x12\n   b.le 88f\n   mov x5, #0\n"
-        ".p2align 4\n"
-        "12: ldr w13, [x1, x5, lsl #2]\n   ldr w14, [x0, x5, lsl #2]\n   cmp w13, #0\n   csel w13, wzr, w13, lt\n"
-        "cmp w14, w13\n   csel w14, w13, w14, lt\n   ldr w15, [x4, x5, lsl #2]\n   cmp w15, w14\n   b.ge 13f\n"
-        "add w15, w15, #1\n   str w15, [x4, x5, lsl #2]\n   subs x12, x12, #1\n   b.eq 88f\n"
-        "13: add x5, x5, #1\n   cmp w5, w2\n   b.lo 12b\n   mov w0, w3\n   ret\n"
-        /* Case C: avail_w < sum_min */
-        "20: mvn x11, xzr\n   udiv x11, x11, x7\n   mov x5, #0\n   mov x12, #0\n"
-        ".p2align 4\n"
-        "21: ldr w13, [x1, x5, lsl #2]\n   cmp w13, #0\n   csel w13, wzr, w13, lt\n"
-        "mul x15, x8, x13\n   umulh x16, x15, x11\n   msub x15, x16, x7, x15\n   cmp x15, x7\n   cinc x16, x16, hs\n"
-        "str w16, [x4, x5, lsl #2]\n"
-        "add x12, x12, w16, uxtw\n   add x5, x5, #1\n   cmp w5, w2\n   b.lo 21b\n"
-        "subs x12, x8, x12\n   b.le 88f\n   mov x5, #0\n"
-        ".p2align 4\n"
-        "22: ldr w13, [x1, x5, lsl #2]\n   cmp w13, #0\n   csel w13, wzr, w13, lt\n"
-        "ldr w15, [x4, x5, lsl #2]\n   cmp w15, w13\n   b.ge 23f\n"
-        "add w15, w15, #1\n   str w15, [x4, x5, lsl #2]\n   subs x12, x12, #1\n   b.eq 88f\n"
-        "23: add x5, x5, #1\n   cmp w5, w2\n   b.lo 22b\n"
-        "88: mov w0, w3\n   ret\n"
-        "90: mov w0, #0\n   ret\n"
-        END(ui_columns_fit)
-
-        /* ui_flex_place(x0=weights, x1=mins, x2=maxs, w3=count, w4=avail, x5=out) -> w0 (NEON Pass 1 + pre-frozen Pass B/C) */
-        FUNC(ui_flex_place)
-        BTI_C
-        "cbz w3, 90f\n   mov x6, #0\n   mov x7, #0\n   mov x8, #0\n   mov w17, #0\n   cmp w3, #4\n   b.lo 1f\n"
-        "movi v16.4s, #0\n   movi v20.2d, #0\n   movi v21.2d, #0\n   mov w14, #0x80000000\n   dup v17.4s, w14\n"
-        "movi v18.4s, #0\n   mov x9, x0\n   mov x10, x1\n   mov x11, x2\n   mov x12, x5\n   mov w13, w3\n"
-        "101: ldr q0, [x10], #16\n   ldr q1, [x11], #16\n   ldr q2, [x9], #16\n"
-        "smax v0.4s, v0.4s, v16.4s\n   smax v1.4s, v1.4s, v0.4s\n   uadalp v20.2d, v0.4s\n"
-        "cmgt v3.4s, v1.4s, v0.4s\n   cmgt v4.4s, v2.4s, v16.4s\n   and v3.16b, v3.16b, v4.16b\n"
-        /* v3 = active mask (all 1s if w>0 && hi>lo); freeze inactive by ORing 0x80000000 where ~v3 */
-        "bic v4.16b, v17.16b, v3.16b\n   orr v0.16b, v0.16b, v4.16b\n   orr v18.16b, v18.16b, v4.16b\n"
-        "str q0, [x12], #16\n   and v2.16b, v2.16b, v3.16b\n   uadalp v21.2d, v2.4s\n"
-        "sub w13, w13, #4\n   cmp w13, #4\n   b.hs 101b\n"
-        "addp d20, v20.2d\n   addp d21, v21.2d\n   fmov x7, d20\n   fmov x8, d21\n"
-        "umaxv s18, v18.4s\n   fmov w17, s18\n   sub w6, w3, w13\n   cbz w13, 2f\n"
-        ".p2align 4\n1: ldr w9, [x1, x6, lsl #2]\n   ldr w10, [x2, x6, lsl #2]\n   ldr w11, [x0, x6, lsl #2]\n"
-        "cmp w9, #0\n   csel w9, wzr, w9, lt\n   cmp w10, w9\n   csel w10, w9, w10, lt\n"
-        "add x7, x7, w9, uxtw\n   cmp w11, #0\n   ccmp w10, w9, #4, gt\n   b.gt 102f\n"
-        "orr w9, w9, #0x80000000\n   mov w17, #1\n   b 103f\n"
-        "102: add x8, x8, w11, uxtw\n"
-        "103: str w9, [x5, x6, lsl #2]\n   add x6, x6, #1\n   cmp w6, w3\n   b.lo 1b\n"
-        "2: sxtw x9, w4\n   subs x9, x9, x7\n   b.le 80f\n   cbz x8, 80f\n"
-        /* Water-filling round: Pass B ONLY loads out[i] and weights[i] (pre-frozen items have bit 31 set!) */
-        "10: mov x6, #0\n   mov x11, #0\n"
-        ".p2align 4\n11: ldr w12, [x5, x6, lsl #2]\n   tbnz w12, #31, 12f\n   ldr w13, [x0, x6, lsl #2]\n"
-        "mul x14, x9, x13\n   udiv x15, x14, x8\n   str w15, [x5, x6, lsl #2]\n   add x11, x11, x15\n"
-        "12: add x6, x6, #1\n   cmp w6, w3\n   b.lo 11b\n"
-        /* Pass C: single branch per item (pre-frozen skipped via tbnz) */
-        "sub x11, x9, x11\n   mov x12, #0\n   mov x13, #0\n   mov w16, #0\n   mov x6, #0\n"
-        ".p2align 4\n13: ldr w14, [x5, x6, lsl #2]\n   tbnz w14, #31, 15f\n"
-        "ldr w7, [x1, x6, lsl #2]\n   ldr w10, [x2, x6, lsl #2]\n   cmp w7, #0\n   csel w7, wzr, w7, lt\n"
-        "subs x15, x11, #1\n   cinc x14, x14, ge\n   csel x11, x15, xzr, ge\n"
-        "add x14, x14, w7, uxtw\n   cmp x14, w10, uxtw\n   b.gt 16f\n"
-        "ldr w15, [x0, x6, lsl #2]\n   str w14, [x5, x6, lsl #2]\n   add x13, x13, w15, uxtw\n   b 15f\n"
-        "16: orr w14, w10, #0x80000000\n   str w14, [x5, x6, lsl #2]\n   sub w10, w10, w7\n"
-        "add x12, x12, w10, uxtw\n   mov w16, #1\n   mov w17, #1\n"
-        "15: add x6, x6, #1\n   cmp w6, w3\n   b.lo 13b\n"
-        "cbz w16, 70f\n   subs x9, x9, x12\n   mov x8, x13\n   b.le 75f\n   cbnz x8, 10b\n"
-        "75: mov x6, #0\n"
-        ".p2align 4\n76: ldr w14, [x5, x6, lsl #2]\n   tbz w14, #31, 77f\n   and w14, w14, #0x7fffffff\n"
-        "str w14, [x5, x6, lsl #2]\n   b 78f\n"
-        "77: ldr w14, [x1, x6, lsl #2]\n   cmp w14, #0\n   csel w14, wzr, w14, lt\n   str w14, [x5, x6, lsl #2]\n"
-        "78: add x6, x6, #1\n   cmp w6, w3\n   b.lo 76b\n   sub w0, w4, w9\n   ret\n"
-        "70: cbz w17, 72f\n   mov x6, #0\n"
-        ".p2align 4\n71: ldr w14, [x5, x6, lsl #2]\n   and w14, w14, #0x7fffffff\n   str w14, [x5, x6, lsl #2]\n"
-        "add x6, x6, #1\n   cmp w6, w3\n   b.lo 71b\n"
-        "72: mov w0, w4\n   ret\n"
-        "80: cbz w17, 81f\n   mov x6, #0\n"
-        ".p2align 4\n801: ldr w14, [x5, x6, lsl #2]\n   and w14, w14, #0x7fffffff\n   str w14, [x5, x6, lsl #2]\n"
-        "add x6, x6, #1\n   cmp w6, w3\n   b.lo 801b\n"
-        "81: mov w0, w7\n   ret\n"
-        "90: mov w0, #0\n   ret\n"
-        END(ui_flex_place)
 );
 
 #elif X64
@@ -3776,469 +2985,6 @@ __asm__(
         "8: dec eax\n   ret\n"
         END(uil_probe_avx2)
 
-        /* ui_layout_prefix_sum(sizes, count, start, gap, offsets_out) -> eax (4-wide SSE2 Kogge-Stone) */
-        FUNC(ui_layout_prefix_sum)
-        SEH_PROC(ui_layout_prefix_sum)
-        SEH_ENDPROLOGUE
-#if COFF
-        "mov r10, qword ptr [rsp + 40]\n   mov r11, rcx\n   mov ecx, edx\n   mov eax, r8d\n   mov r8d, r9d\n"
-#else
-        "mov r11, rdi\n   mov r10, r8\n   mov eax, edx\n   mov r8d, ecx\n   mov ecx, esi\n"
-#endif
-        /* r11=sizes, ecx=count, eax=start/cur, r8d=gap, r10=offsets_out */
-        "test ecx, ecx\n   jz 9f\n   cmp ecx, 4\n   jb 2f\n"
-        "movd xmm4, r8d\n   pshufd xmm4, xmm4, 0\n   movd xmm5, eax\n   pshufd xmm5, xmm5, 0\n"
-        ".p2align 4\n1: movdqu xmm0, xmmword ptr [r11]\n   paddd xmm0, xmm4\n   movdqa xmm1, xmm0\n   pslldq xmm1, 4\n"
-        "paddd xmm0, xmm1\n   movdqa xmm1, xmm0\n   pslldq xmm1, 8\n   paddd xmm0, xmm1\n"
-        "movdqa xmm2, xmm0\n   pslldq xmm2, 4\n   paddd xmm2, xmm5\n   movdqu xmmword ptr [r10], xmm2\n"
-        "pshufd xmm3, xmm0, 0xff\n   paddd xmm5, xmm3\n   add r11, 16\n   add r10, 16\n   sub ecx, 4\n"
-        "cmp ecx, 4\n   jae 1b\n   movd eax, xmm5\n   test ecx, ecx\n   jz 8f\n"
-        ".p2align 4\n2: mov edx, dword ptr [r11]\n   mov dword ptr [r10], eax\n   add eax, edx\n   add eax, r8d\n"
-        "add r11, 4\n   add r10, 4\n   dec ecx\n   jnz 2b\n"
-        "8: sub eax, r8d\n"
-        "9: ret\n"
-        SEH_ENDPROC
-        END(ui_layout_prefix_sum)
-
-        /* ui_layout_hit_prefix(offsets, sizes, count, pos) -> eax (branchless power-of-2 + 16-wide SSE2 leaf) */
-        FUNC(ui_layout_hit_prefix)
-        SEH_PROC(ui_layout_hit_prefix)
-        SEH_ENDPROLOGUE
-        "mov r10, " X64_ARG0 "\n   mov r11, " X64_ARG1 "\n   mov eax, " X64_ARG2D "\n   mov r8d, " X64_ARG3D "\n"
-        "test eax, eax\n   jz 9f\n   cmp r8d, dword ptr [r10]\n   jl 9f\n   mov r9, r10\n   lea edx, [eax - 1]\n"
-        "test edx, edx\n   jz 2f\n   bsr ecx, edx\n   mov edx, 1\n   shl edx, cl\n   sub eax, edx\n"
-        "lea rcx, [r9 + rax*4]\n   cmp dword ptr [rcx], r8d\n   cmovle r9, rcx\n   mov ecx, edx\n"
-        "cmp ecx, 16\n   jb 3f\n   je 4f\n"
-        ".p2align 4\n1: shr ecx, 1\n   lea rdx, [r9 + rcx*4]\n   cmp dword ptr [rdx], r8d\n   cmovle r9, rdx\n"
-        "cmp ecx, 16\n   ja 1b\n"
-        "4: movd xmm4, r8d\n   pshufd xmm4, xmm4, 0\n"
-        "movdqu xmm0, xmmword ptr [r9]\n   movdqu xmm1, xmmword ptr [r9 + 16]\n"
-        "movdqu xmm2, xmmword ptr [r9 + 32]\n   movdqu xmm3, xmmword ptr [r9 + 48]\n"
-        "pcmpgtd xmm0, xmm4\n   pcmpgtd xmm1, xmm4\n   pcmpgtd xmm2, xmm4\n   pcmpgtd xmm3, xmm4\n"
-        "packssdw xmm0, xmm1\n   packssdw xmm2, xmm3\n   packsswb xmm0, xmm2\n"
-        "pmovmskb eax, xmm0\n   or eax, 65536\n   bsf ecx, eax\n   lea r9, [r9 + rcx*4 - 4]\n   jmp 2f\n"
-        "3: cmp ecx, 1\n   jbe 2f\n"
-        ".p2align 4\n31: shr ecx, 1\n   lea rdx, [r9 + rcx*4]\n   cmp dword ptr [rdx], r8d\n   cmovle r9, rdx\n"
-        "cmp ecx, 1\n   ja 31b\n"
-        "2: mov rax, r9\n   sub rax, r10\n   shr rax, 2\n   test r11, r11\n   jz 8f\n"
-        "movsxd rcx, dword ptr [r9]\n   movsxd rdx, dword ptr [r11 + rax*4]\n   add rcx, rdx\n"
-        "movsxd r8, r8d\n   cmp r8, rcx\n   jge 9f\n"
-        "8: ret\n"
-        "9: mov eax, -1\n   ret\n"
-        SEH_ENDPROC
-        END(ui_layout_hit_prefix)
-
-        /* ui_list_visible_range(view, out): O(1) visible-window math with single-column fast path */
-        FUNC(ui_list_visible_range)
-        SEH_PROC(ui_list_visible_range)
-        "push rbx\n"
-        SEH_PUSHREG(rbx)
-        "push r12\n"
-        SEH_PUSHREG(r12)
-        SEH_ENDPROLOGUE
-        "mov r8, " X64_ARG0 "\n   mov r9, " X64_ARG1 "\n"
-        "xor ecx, ecx\n   mov r10d, dword ptr [r8]\n   test r10d, r10d\n   cmovs r10d, ecx\n"    /* r10d = total */
-        "mov r11d, dword ptr [r8 + 8]\n   mov eax, 1\n   cmp r11d, 1\n   cmovl r11d, eax\n"      /* r11d = row */
-        "mov ebx, dword ptr [r8 + 24]\n   test ebx, ebx\n   cmovs ebx, ecx\n"                    /* ebx = margin */
-        "mov r12d, dword ptr [r8 + 16]\n   test r12d, r12d\n   cmovs r12d, ecx\n"                /* r12d = vh */
-        "mov eax, dword ptr [r8 + 4]\n   test eax, eax\n   jle 1f\n"
-        "mov edx, dword ptr [r8 + 12]\n   cmp edx, eax\n   jl 1f\n"
-        "mov ecx, eax\n   mov eax, edx\n   xor edx, edx\n   div ecx\n   mov ecx, eax\n"          /* ecx = per */
-        "test r10d, r10d\n   jz 2f\n   mov eax, r10d\n   lea rax, [rax + rcx - 1]\n   xor edx, edx\n   div rcx\n   jmp 3f\n"
-        "1: mov ecx, 1\n   mov eax, r10d\n   jmp 3f\n"
-        "2: xor eax, eax\n"
-        "3: imul eax, r11d\n   mov dword ptr [r9], eax\n"                                        /* out->content_h */
-        "xor edx, edx\n   sub eax, r12d\n   cmovs eax, edx\n"                                    /* eax = most */
-        "mov r8d, dword ptr [r8 + 20]\n   test r8d, r8d\n   cmovs r8d, edx\n   cmp r8d, eax\n   cmovg r8d, eax\n" /* at_rest */
-        "mov dword ptr [r9 + 4], r8d\n   test r8d, r8d\n   jz 4f\n"
-        "mov eax, r8d\n   xor edx, edx\n   div r11d\n   xor edx, edx\n   sub eax, ebx\n   cmovs eax, edx\n   jmp 5f\n"
-        "4: xor eax, eax\n"
-        "5: imul eax, ecx\n   mov dword ptr [r9 + 8], eax\n   mov r8d, eax\n"                    /* r8d = first */
-        "mov eax, r12d\n   xor edx, edx\n   div r11d\n   lea rax, [rax + rbx*2 + 2]\n   imul rax, rcx\n"
-        "movsxd rdx, r10d\n   movsxd r8, r8d\n   sub rdx, r8\n   xor r10d, r10d\n   cmp rdx, 0\n   cmovl rdx, r10\n"
-        "cmp rax, rdx\n   cmovg rax, rdx\n   mov dword ptr [r9 + 12], eax\n"
-        "mov dword ptr [r9 + 16], ecx\n   mov dword ptr [r9 + 20], 0\n"
-        "pop r12\n   pop rbx\n   ret\n"
-        SEH_ENDPROC
-        END(ui_list_visible_range)
-
-        /* ui_list_tile_place(grid, first, count, rects4_out): O(1)-div SSE2 batch rect placement */
-        FUNC(ui_list_tile_place)
-        SEH_PROC(ui_list_tile_place)
-        "push rbx\n"
-        SEH_PUSHREG(rbx)
-        "push rbp\n"
-        SEH_PUSHREG(rbp)
-        "push r12\n"
-        SEH_PUSHREG(r12)
-        "push r13\n"
-        SEH_PUSHREG(r13)
-        "push r14\n"
-        SEH_PUSHREG(r14)
-        "push r15\n"
-        SEH_PUSHREG(r15)
-        "sub rsp, 24\n"
-        SEH_STACKALLOC(24)
-        SEH_ENDPROLOGUE
-        "mov r8, " X64_ARG0 "\n   mov r9d, " X64_ARG1D "\n   mov r10d, " X64_ARG2D "\n   mov r11, " X64_ARG3 "\n"
-        "test r10d, r10d\n   jz 9f\n   test r9d, r9d\n   js 9f\n"
-        "mov r12d, dword ptr [r8 + 20]\n   test r12d, r12d\n   jle 9f\n   cmp r9d, r12d\n   jge 9f\n"
-        "mov r13d, dword ptr [r8 + 12]\n   test r13d, r13d\n   jle 9f\n"                         /* r13d = tw */
-        "mov r14d, dword ptr [r8 + 16]\n   test r14d, r14d\n   jle 9f\n"                         /* r14d = th */
-        "mov eax, r12d\n   sub eax, r9d\n   cmp r10d, eax\n   cmova r10d, eax\n"                 /* count clamped */
-        "mov ebx, dword ptr [r8 + 8]\n   mov ecx, 1\n   cmp ebx, r13d\n   jl 1f\n"
-        "mov eax, ebx\n   xor edx, edx\n   div r13d\n   mov ecx, eax\n"                          /* ecx = per */
-        "1: mov dword ptr [rsp + 8], ecx\n   mov eax, r9d\n   xor edx, edx\n   div ecx\n"
-        "mov r9d, eax\n   mov ebp, edx\n"                                                        /* r9d=line, ebp=col */
-        "mov r15d, dword ptr [r8 + 4]\n   sub r15d, dword ptr [r8 + 24]\n"                       /* oy - scroll_y */
-        "mov eax, r9d\n   imul eax, r14d\n   add r15d, eax\n"                                    /* r15d = y0 */
-        "mov eax, r13d\n   neg eax\n   test dword ptr [r8 + 28], 2\n   cmovz eax, r13d\n"        /* eax = step_x */
-        "mov dword ptr [rsp + 12], eax\n"
-        "pxor xmm3, xmm3\n   movd xmm4, eax\n   punpckldq xmm4, xmm3\n   punpcklqdq xmm4, xmm4\n"
-        "movdqa xmm5, xmm4\n   pslld xmm5, 2\n"
-        "2: mov ecx, dword ptr [rsp + 8]\n   mov eax, ecx\n   sub eax, ebp\n   cmp eax, r10d\n"
-        "cmova eax, r10d\n   mov dword ptr [rsp], eax\n   xor edx, edx\n   test dword ptr [r8 + 28], 1\n   jz 3f\n"
-        "mov edx, r9d\n   imul edx, ecx\n   mov eax, r12d\n   sub eax, edx\n   cmp eax, ecx\n   cmovg eax, ecx\n"
-        "imul eax, r13d\n   mov edx, ebx\n   sub edx, eax\n   sar edx, 1\n   xor eax, eax\n   test edx, edx\n   cmovs edx, eax\n"
-        "3: mov eax, ebp\n   imul eax, r13d\n   add eax, edx\n"                                  /* eax = lx */
-        "mov edx, dword ptr [r8]\n   test dword ptr [r8 + 28], 2\n   jnz 31f\n"
-        "add eax, edx\n   jmp 32f\n"
-        "31: add edx, ebx\n   sub edx, eax\n   sub edx, r13d\n   mov eax, edx\n"                 /* eax = x0 */
-        "32: mov edx, dword ptr [rsp]\n   sub r10d, edx\n   mov ecx, r15d\n   add ecx, r14d\n"   /* ecx=y1, edx=run */
-        "cmp edx, 4\n   jb 5f\n"
-        "movd xmm0, eax\n   movd xmm1, r15d\n   punpckldq xmm0, xmm1\n"
-        "lea ebp, [eax + r13d]\n   movd xmm2, ebp\n   movd xmm3, ecx\n   punpckldq xmm2, xmm3\n   punpcklqdq xmm0, xmm2\n"
-        "movdqa xmm1, xmm0\n   paddd xmm1, xmm4\n   movdqa xmm2, xmm1\n   paddd xmm2, xmm4\n"
-        "movdqa xmm3, xmm2\n   paddd xmm3, xmm4\n"
-        ".p2align 4\n4: movdqu xmmword ptr [r11], xmm0\n   movdqu xmmword ptr [r11 + 16], xmm1\n"
-        "movdqu xmmword ptr [r11 + 32], xmm2\n   movdqu xmmword ptr [r11 + 48], xmm3\n"
-        "add r11, 64\n   paddd xmm0, xmm5\n   paddd xmm1, xmm5\n   paddd xmm2, xmm5\n   paddd xmm3, xmm5\n"
-        "sub edx, 4\n   cmp edx, 4\n   jae 4b\n   movd eax, xmm0\n   test edx, edx\n   jz 6f\n"
-        "5: mov ebp, dword ptr [rsp + 12]\n"
-        ".p2align 4\n51: mov dword ptr [r11], eax\n   mov dword ptr [r11 + 4], r15d\n"
-        "mov dword ptr [rsp + 4], edx\n   lea edx, [eax + r13d]\n   mov dword ptr [r11 + 8], edx\n"
-        "mov dword ptr [r11 + 12], ecx\n   mov edx, dword ptr [rsp + 4]\n"
-        "add r11, 16\n   add eax, ebp\n   dec edx\n   jnz 51b\n"
-        "6: test r10d, r10d\n   jz 9f\n   inc r9d\n   xor ebp, ebp\n   add r15d, r14d\n   jmp 2b\n"
-        "9: add rsp, 24\n   pop r15\n   pop r14\n   pop r13\n   pop r12\n   pop rbp\n   pop rbx\n   ret\n"
-        SEH_ENDPROC
-        END(ui_list_tile_place)
-
-        /* ui_list_tile_hit(grid, px, py) -> eax (O(1) grid hit-test, early-out before div) */
-        FUNC(ui_list_tile_hit)
-        SEH_PROC(ui_list_tile_hit)
-        "push rbx\n"
-        SEH_PUSHREG(rbx)
-        SEH_ENDPROLOGUE
-        "mov r8, " X64_ARG0 "\n   mov r9d, " X64_ARG1D "\n   mov r10d, " X64_ARG2D "\n"
-        "mov r11d, dword ptr [r8 + 20]\n   test r11d, r11d\n   jle 9f\n"
-        "mov ecx, dword ptr [r8 + 12]\n   test ecx, ecx\n   jle 9f\n"
-        "mov eax, dword ptr [r8 + 16]\n   test eax, eax\n   jle 9f\n"
-        "mov edx, dword ptr [r8 + 8]\n   test edx, edx\n   jle 9f\n"
-        "sub r10d, dword ptr [r8 + 4]\n   add r10d, dword ptr [r8 + 24]\n   js 9f\n"
-        "mov eax, r9d\n   sub eax, dword ptr [r8]\n   test dword ptr [r8 + 28], 2\n   jz 1f\n"
-        "mov eax, dword ptr [r8]\n   add eax, edx\n   dec eax\n   sub eax, r9d\n"
-        "1: cmp eax, edx\n   jae 9f\n   mov r9d, eax\n"
-        "mov ebx, 1\n   cmp edx, ecx\n   jl 2f\n   mov eax, edx\n   xor edx, edx\n   div ecx\n   mov ebx, eax\n"
-        "2: mov eax, r10d\n   xor edx, edx\n   div dword ptr [r8 + 16]\n"
-        "imul rax, rbx\n   movsxd rdx, r11d\n   cmp rax, rdx\n   jge 9f\n"
-        "sub r11d, eax\n   cmp r11d, ebx\n   cmovg r11d, ebx\n"
-        "test dword ptr [r8 + 28], 1\n   jz 3f\n"
-        "mov edx, r11d\n   imul edx, ecx\n   mov ebx, dword ptr [r8 + 8]\n   sub ebx, edx\n"
-        "sar ebx, 1\n   xor edx, edx\n   test ebx, ebx\n   cmovs ebx, edx\n"
-        "sub r9d, ebx\n   js 9f\n"
-        "3: mov r10d, eax\n   mov eax, r9d\n   xor edx, edx\n   div ecx\n"
-        "cmp eax, r11d\n   jge 9f\n   add eax, r10d\n   pop rbx\n   ret\n"
-        "9: mov eax, -1\n   pop rbx\n   ret\n"
-        SEH_ENDPROC
-        END(ui_list_tile_hit)
-
-        /* ui_tabs_fit(text_widths, count, spec, widths_out) -> eax (inline-probed AVX2 16-wide Pass 1 + AVX2 shrink) */
-        FUNC(ui_tabs_fit)
-        SEH_PROC(ui_tabs_fit)
-        "push rbx\n"
-        SEH_PUSHREG(rbx)
-#if COFF
-        "push rdi\n"
-        SEH_PUSHREG(rdi)
-        "push rsi\n"
-        SEH_PUSHREG(rsi)
-#endif
-        SEH_ENDPROLOGUE
-        "mov r8, " X64_ARG0 "\n   mov r9d, " X64_ARG1D "\n   mov r10, " X64_ARG2 "\n   mov r11, " X64_ARG3 "\n"
-        "test r9d, r9d\n   jz 90f\n   xor eax, eax\n"
-        "mov ebx, dword ptr [r10 + 8]\n   test ebx, ebx\n   cmovs ebx, eax\n"
-        "mov ecx, dword ptr [r10 + 12]\n   mov edx, 0x7fffffff\n   test ecx, ecx\n   cmovle ecx, edx\n"
-        "mov esi, dword ptr [r10 + 4]\n   mov rdi, r11\n   cmp r9d, 8\n   jb 10f\n"
-        "movzx eax, byte ptr [rip + " PRIVATE(uil_avx2_state) "]\n   cmp eax, 3\n   je 200f\n"
-        "cmp eax, 2\n   je 99f\n   test eax, eax\n   jnz 10f\n"
-        CALL(uil_probe_avx2)
-        "cmp eax, 2\n   je 200f\n   test eax, eax\n   jz 10f\n   jmp 99f\n"
-        /* AVX-512F 16-wide path (2 iterations for 32 tabs, 2 stores for shrink) */
-        "200: cmp r9d, 16\n   jb 99f\n   mov eax, r9d\n   vpxord zmm1, zmm1, zmm1\n   vpxord zmm3, zmm3, zmm3\n"
-        "vpbroadcastd zmm4, esi\n   vpbroadcastd zmm5, ebx\n   vpbroadcastd zmm2, ecx\n"
-        ".p2align 4\n201: vmovdqu32 zmm0, zmmword ptr [r8]\n   vpmaxsd zmm0, zmm0, zmm1\n   vpaddd zmm0, zmm0, zmm4\n"
-        "vpmaxsd zmm0, zmm0, zmm5\n   vpminsd zmm0, zmm0, zmm2\n   vmovdqu32 zmmword ptr [rdi], zmm0\n"
-        "vpaddd zmm3, zmm3, zmm0\n   add r8, 64\n   add rdi, 64\n   sub eax, 16\n   cmp eax, 16\n   jae 201b\n"
-        "vextracti64x4 ymm0, zmm3, 1\n   vpaddd ymm3, ymm3, ymm0\n   cmp eax, 8\n   jb 102f\n   jmp 101f\n"
-        /* AVX2 fast path (stays in AVX2 through shrink fill, single vzeroupper on exit) */
-        "99: mov eax, r9d\n   vpxor ymm1, ymm1, ymm1\n   vpxor ymm3, ymm3, ymm3\n"
-        "vmovd xmm4, esi\n   vpbroadcastd ymm4, xmm4\n   vmovd xmm5, ebx\n   vpbroadcastd ymm5, xmm5\n"
-        "vmovd xmm2, ecx\n   vpbroadcastd ymm2, xmm2\n   cmp eax, 16\n   jb 101f\n"
-        ".p2align 4\n100: vmovdqu ymm0, ymmword ptr [r8]\n   vpmaxsd ymm0, ymm0, ymm1\n   vpaddd ymm0, ymm0, ymm4\n"
-        "vpmaxsd ymm0, ymm0, ymm5\n   vpminsd ymm0, ymm0, ymm2\n   vmovdqu ymmword ptr [rdi], ymm0\n"
-        "vpaddd ymm3, ymm3, ymm0\n"
-        "vmovdqu ymm0, ymmword ptr [r8 + 32]\n   vpmaxsd ymm0, ymm0, ymm1\n   vpaddd ymm0, ymm0, ymm4\n"
-        "vpmaxsd ymm0, ymm0, ymm5\n   vpminsd ymm0, ymm0, ymm2\n   vmovdqu ymmword ptr [rdi + 32], ymm0\n"
-        "vpaddd ymm3, ymm3, ymm0\n   add r8, 64\n   add rdi, 64\n   sub eax, 16\n   cmp eax, 16\n   jae 100b\n"
-        "cmp eax, 8\n   jb 102f\n"
-        "101: vmovdqu ymm0, ymmword ptr [r8]\n   vpmaxsd ymm0, ymm0, ymm1\n   vpaddd ymm0, ymm0, ymm4\n"
-        "vpmaxsd ymm0, ymm0, ymm5\n   vpminsd ymm0, ymm0, ymm2\n   vmovdqu ymmword ptr [rdi], ymm0\n"
-        "vpaddd ymm3, ymm3, ymm0\n   add r8, 32\n   add rdi, 32\n   sub eax, 8\n"
-        "102: vextracti128 xmm0, ymm3, 1\n   vpaddd xmm3, xmm3, xmm0\n   vpsrldq xmm0, xmm3, 8\n"
-        "vpaddd xmm3, xmm3, xmm0\n   vpsrldq xmm0, xmm3, 4\n   vpaddd xmm3, xmm3, xmm0\n"
-        "vmovd edx, xmm3\n   test eax, eax\n   jz 104f\n"
-        ".p2align 4\n103: mov esi, dword ptr [r8]\n   test esi, esi\n   jns 1031f\n   xor esi, esi\n"
-        "1031: add esi, dword ptr [r10 + 4]\n   cmp esi, ebx\n   cmovl esi, ebx\n   cmp esi, ecx\n   cmovg esi, ecx\n"
-        "mov dword ptr [rdi], esi\n   add edx, esi\n   add r8, 4\n   add rdi, 4\n   dec eax\n   jnz 103b\n"
-        "104: mov r8d, edx\n   mov eax, dword ptr [r10 + 16]\n   xor edx, edx\n   test eax, eax\n   cmovs eax, edx\n"
-        "mov ecx, r9d\n   dec ecx\n   imul ecx, eax\n   mov ebx, dword ptr [r10]\n   test ebx, ebx\n   jle 180f\n"
-        "mov esi, dword ptr [r10 + 20]\n   test esi, esi\n   jle 131f\n   add esi, eax\n   jmp 132f\n"
-        "131: xor esi, esi\n"
-        "132: sub ebx, esi\n   sub ebx, ecx\n   test ebx, ebx\n   jle 160f\n   cmp r8d, ebx\n   jle 180f\n"
-        "mov eax, ebx\n   xor edx, edx\n   div r9d\n   mov edx, 1\n   cmp eax, 1\n   cmovl eax, edx\n"
-        "vmovd xmm0, eax\n   vpbroadcastd ymm0, xmm0\n   mov rdi, r11\n   mov ebx, r9d\n   cmp ebx, 16\n   jb 141f\n"
-        ".p2align 4\n140: vmovdqu ymmword ptr [rdi], ymm0\n   vmovdqu ymmword ptr [rdi + 32], ymm0\n   add rdi, 64\n"
-        "sub ebx, 16\n   cmp ebx, 16\n   jae 140b\n   cmp ebx, 8\n   jb 142f\n"
-        "141: vmovdqu ymmword ptr [rdi], ymm0\n   add rdi, 32\n   sub ebx, 8\n"
-        "142: test ebx, ebx\n   jz 144f\n"
-        ".p2align 4\n143: mov dword ptr [rdi], eax\n   add rdi, 4\n   dec ebx\n   jnz 143b\n"
-        "144: imul eax, r9d\n   add eax, ecx\n   vzeroupper\n   jmp 95f\n"
-        "160: vpxor ymm0, ymm0, ymm0\n   mov rdi, r11\n   mov ebx, r9d\n"
-        ".p2align 4\n161: vmovdqu ymmword ptr [rdi], ymm0\n   add rdi, 32\n   sub ebx, 8\n   cmp ebx, 8\n   jae 161b\n"
-        "test ebx, ebx\n   jz 163f\n"
-        ".p2align 4\n162: mov dword ptr [rdi], 0\n   add rdi, 4\n   dec ebx\n   jnz 162b\n"
-        "163: xor eax, eax\n   vzeroupper\n   jmp 95f\n"
-        "180: lea eax, [r8d + ecx]\n   vzeroupper\n   jmp 95f\n"
-        /* SSE2 fallback */
-        "10: mov eax, r9d\n   xor edx, edx\n   cmp eax, 4\n   jb 2f\n"
-        "pxor xmm3, xmm3\n   movd xmm4, esi\n   pshufd xmm4, xmm4, 0\n"
-        "movd xmm5, ebx\n   pshufd xmm5, xmm5, 0\n   movd xmm2, ecx\n   pshufd xmm2, xmm2, 0\n"
-        ".p2align 4\n1: movdqu xmm0, xmmword ptr [r8]\n   pxor xmm1, xmm1\n   pcmpgtd xmm1, xmm0\n   pandn xmm1, xmm0\n"
-        "paddd xmm1, xmm4\n   movdqa xmm0, xmm1\n   pcmpgtd xmm0, xmm5\n   pand xmm1, xmm0\n"
-        "pandn xmm0, xmm5\n   por xmm1, xmm0\n   movdqa xmm0, xmm2\n   pcmpgtd xmm0, xmm1\n"
-        "pand xmm1, xmm0\n   pandn xmm0, xmm2\n   por xmm1, xmm0\n"
-        "movdqu xmmword ptr [rdi], xmm1\n   paddd xmm3, xmm1\n   add r8, 16\n   add rdi, 16\n"
-        "sub eax, 4\n   cmp eax, 4\n   jae 1b\n"
-        "movdqa xmm0, xmm3\n   psrldq xmm0, 8\n   paddd xmm3, xmm0\n"
-        "movdqa xmm0, xmm3\n   psrldq xmm0, 4\n   paddd xmm3, xmm0\n   movd edx, xmm3\n   test eax, eax\n   jz 3f\n"
-        ".p2align 4\n2: mov esi, dword ptr [r8]\n   test esi, esi\n   jns 22f\n   xor esi, esi\n"
-        "22: add esi, dword ptr [r10 + 4]\n   cmp esi, ebx\n   cmovl esi, ebx\n   cmp esi, ecx\n   cmovg esi, ecx\n"
-        "mov dword ptr [rdi], esi\n   add edx, esi\n   add r8, 4\n   add rdi, 4\n   dec eax\n   jnz 2b\n"
-        "3: mov r8d, edx\n   mov eax, dword ptr [r10 + 16]\n   xor edx, edx\n   test eax, eax\n   cmovs eax, edx\n"
-        "mov ecx, r9d\n   dec ecx\n   imul ecx, eax\n   mov ebx, dword ptr [r10]\n   test ebx, ebx\n   jle 80f\n"
-        "mov esi, dword ptr [r10 + 20]\n   test esi, esi\n   jle 31f\n   add esi, eax\n   jmp 32f\n"
-        "31: xor esi, esi\n"
-        "32: sub ebx, esi\n   sub ebx, ecx\n   test ebx, ebx\n   jle 60f\n   cmp r8d, ebx\n   jle 80f\n"
-        "mov eax, ebx\n   xor edx, edx\n   div r9d\n   mov edx, 1\n   cmp eax, 1\n   cmovl eax, edx\n"
-        "mov rdi, r11\n   mov ebx, r9d\n   cmp ebx, 4\n   jb 5f\n   movd xmm0, eax\n   pshufd xmm0, xmm0, 0\n"
-        ".p2align 4\n41: movdqu xmmword ptr [rdi], xmm0\n   add rdi, 16\n   sub ebx, 4\n   cmp ebx, 4\n   jae 41b\n"
-        "test ebx, ebx\n   jz 6f\n"
-        ".p2align 4\n5: mov dword ptr [rdi], eax\n   add rdi, 4\n   dec ebx\n   jnz 5b\n"
-        "6: imul eax, r9d\n   add eax, ecx\n   jmp 95f\n"
-        "60: mov rdi, r11\n   mov ebx, r9d\n   cmp ebx, 4\n   jb 62f\n   pxor xmm0, xmm0\n"
-        ".p2align 4\n61: movdqu xmmword ptr [rdi], xmm0\n   add rdi, 16\n   sub ebx, 4\n   cmp ebx, 4\n   jae 61b\n   test ebx, ebx\n   jz 90f\n"
-        ".p2align 4\n62: mov dword ptr [rdi], 0\n   add rdi, 4\n   dec ebx\n   jnz 62b\n"
-        "90: xor eax, eax\n   jmp 95f\n"
-        "80: lea eax, [r8d + ecx]\n"
-        "95: "
-#if COFF
-        "pop rsi\n   pop rdi\n"
-#endif
-        "pop rbx\n   ret\n"
-        SEH_ENDPROC
-        END(ui_tabs_fit)
-
-        /* ui_columns_fit(wants, mins, count, avail_w, widths_out) -> eax (runtime AVX2 Pass 1 + reciprocal) */
-        FUNC(ui_columns_fit)
-        SEH_PROC(ui_columns_fit)
-        "push rbx\n"
-        SEH_PUSHREG(rbx)
-        "push rbp\n"
-        SEH_PUSHREG(rbp)
-        "push r12\n"
-        SEH_PUSHREG(r12)
-        "push r13\n"
-        SEH_PUSHREG(r13)
-        "push r14\n"
-        SEH_PUSHREG(r14)
-        "push r15\n"
-        SEH_PUSHREG(r15)
-#if COFF
-        "push rdi\n"
-        SEH_PUSHREG(rdi)
-        "push rsi\n"
-        SEH_PUSHREG(rsi)
-        SEH_ENDPROLOGUE
-        "mov r12, qword ptr [rsp + 104]\n   mov r10d, r8d\n   mov r11d, r9d\n   mov r8, rcx\n   mov r9, rdx\n"
-#else
-        SEH_ENDPROLOGUE
-        "mov r12, r8\n   mov r8, rdi\n   mov r9, rsi\n   mov r10d, edx\n   mov r11d, ecx\n"
-#endif
-        "test r10d, r10d\n   jz 90f\n   test r11d, r11d\n   jg 1f\n   xor ecx, ecx\n"
-        ".p2align 4\n"
-        "95: mov dword ptr [r12 + rcx*4], 0\n   inc ecx\n   cmp ecx, r10d\n   jb 95b\n   xor eax, eax\n   jmp 99f\n"
-        "1: xor ecx, ecx\n   xor r13d, r13d\n   xor r14d, r14d\n   cmp r10d, 8\n   jb 19f\n"
-        CALL(uil_probe_avx2)
-        "test eax, eax\n   jz 19f\n"
-        /* AVX2 8-wide Pass 1: clamp mn>=0, wt>=mn, store wt, widen-sum to 64-bit ymm4(want), ymm5(min) */
-        "vpxor ymm2, ymm2, ymm2\n   vpxor ymm4, ymm4, ymm4\n   vpxor ymm5, ymm5, ymm5\n"
-        "mov edi, r10d\n   and edi, -8\n"
-        ".p2align 4\n"
-        "101: vmovdqu ymm0, ymmword ptr [r9 + rcx*4]\n   vmovdqu ymm1, ymmword ptr [r8 + rcx*4]\n"
-        "vpmaxsd ymm0, ymm0, ymm2\n   vpmaxsd ymm1, ymm1, ymm0\n   vmovdqu ymmword ptr [r12 + rcx*4], ymm1\n"
-        "vpmovzxdq ymm3, xmm1\n   vpaddq ymm4, ymm4, ymm3\n   vextracti128 xmm3, ymm1, 1\n"
-        "vpmovzxdq ymm3, xmm3\n   vpaddq ymm4, ymm4, ymm3\n"
-        "vpmovzxdq ymm3, xmm0\n   vpaddq ymm5, ymm5, ymm3\n   vextracti128 xmm3, ymm0, 1\n"
-        "vpmovzxdq ymm3, xmm3\n   vpaddq ymm5, ymm5, ymm3\n"
-        "add ecx, 8\n   cmp ecx, edi\n   jb 101b\n"
-        "vextracti128 xmm0, ymm4, 1\n   vpaddq xmm4, xmm4, xmm0\n   vpsrldq xmm0, xmm4, 8\n"
-        "vpaddq xmm4, xmm4, xmm0\n   vmovq r13, xmm4\n"
-        "vextracti128 xmm0, ymm5, 1\n   vpaddq xmm5, xmm5, xmm0\n   vpsrldq xmm0, xmm5, 8\n"
-        "vpaddq xmm5, xmm5, xmm0\n   vmovq r14, xmm5\n   vzeroupper\n   cmp ecx, r10d\n   jae 3f\n"
-        "19: xor ebx, ebx\n"
-        ".p2align 4\n"
-        "2: mov eax, dword ptr [r9 + rcx*4]\n   test eax, eax\n   cmovs eax, ebx\n"
-        "mov edx, dword ptr [r8 + rcx*4]\n   cmp edx, eax\n   cmovl edx, eax\n"
-        "mov dword ptr [r12 + rcx*4], edx\n   add r13, rdx\n   add r14, rax\n   inc ecx\n   cmp ecx, r10d\n   jb 2b\n"
-        "3: movsxd r15, r11d\n   cmp r13, r15\n   jg 10f\n"
-        "mov rax, r15\n   sub rax, r13\n   add dword ptr [r12], eax\n   mov eax, r11d\n   jmp 99f\n"
-        "10: cmp r14, r15\n   jg 20f\n   sub r13, r14\n   sub r15, r14\n"
-        "mov rax, -1\n   xor edx, edx\n   div r13\n   mov rbp, rax\n   xor ecx, ecx\n   xor r14d, r14d\n"
-        ".p2align 4\n"
-        "11: mov ebx, dword ptr [r9 + rcx*4]\n   xor eax, eax\n   test ebx, ebx\n   cmovs ebx, eax\n"
-        "mov eax, dword ptr [r12 + rcx*4]\n   sub eax, ebx\n   imul rax, r15\n   mov rdi, rax\n"
-        "mul rbp\n   mov rsi, rdx\n   imul rsi, r13\n   sub rdi, rsi\n   cmp rdi, r13\n   cmc\n   adc rdx, 0\n"
-        "add edx, ebx\n   mov dword ptr [r12 + rcx*4], edx\n   mov eax, edx\n   add r14, rax\n"
-        "inc ecx\n   cmp ecx, r10d\n   jb 11b\n"
-        "movsxd r15, r11d\n   sub r15, r14\n   jle 88f\n   xor ecx, ecx\n   xor edi, edi\n"
-        ".p2align 4\n"
-        "12: mov eax, dword ptr [r9 + rcx*4]\n   test eax, eax\n   cmovs eax, edi\n"
-        "mov edx, dword ptr [r8 + rcx*4]\n   cmp edx, eax\n   cmovl edx, eax\n"
-        "cmp dword ptr [r12 + rcx*4], edx\n   jge 13f\n   inc dword ptr [r12 + rcx*4]\n   dec r15\n   jz 88f\n"
-        "13: inc ecx\n   cmp ecx, r10d\n   jb 12b\n   jmp 88f\n"
-        "20: mov rax, -1\n   xor edx, edx\n   div r14\n   mov rbp, rax\n   xor ecx, ecx\n   xor r13d, r13d\n"
-        ".p2align 4\n"
-        "21: mov ebx, dword ptr [r9 + rcx*4]\n   xor eax, eax\n   test ebx, ebx\n   cmovs ebx, eax\n"
-        "mov eax, ebx\n   imul rax, r15\n   mov rdi, rax\n   mul rbp\n   mov rsi, rdx\n   imul rsi, r14\n"
-        "sub rdi, rsi\n   cmp rdi, r14\n   cmc\n   adc rdx, 0\n   mov dword ptr [r12 + rcx*4], edx\n"
-        "mov eax, edx\n   add r13, rax\n   inc ecx\n   cmp ecx, r10d\n   jb 21b\n"
-        "sub r15, r13\n   jle 88f\n   xor ecx, ecx\n   xor edi, edi\n"
-        ".p2align 4\n"
-        "22: mov eax, dword ptr [r9 + rcx*4]\n   test eax, eax\n   cmovs eax, edi\n"
-        "cmp dword ptr [r12 + rcx*4], eax\n   jge 23f\n   inc dword ptr [r12 + rcx*4]\n   dec r15\n   jz 88f\n"
-        "23: inc ecx\n   cmp ecx, r10d\n   jb 22b\n"
-        "88: mov eax, r11d\n   jmp 99f\n"
-        "90: xor eax, eax\n"
-        "99: "
-#if COFF
-        "pop rsi\n   pop rdi\n"
-#endif
-        "pop r15\n   pop r14\n   pop r13\n   pop r12\n   pop rbp\n   pop rbx\n   ret\n"
-        SEH_ENDPROC
-        END(ui_columns_fit)
-
-        /* ui_flex_place(weights, mins, maxs, count, avail, out) -> eax */
-        FUNC(ui_flex_place)
-        SEH_PROC(ui_flex_place)
-        "push rbx\n"
-        SEH_PUSHREG(rbx)
-        "push rbp\n"
-        SEH_PUSHREG(rbp)
-        "push r12\n"
-        SEH_PUSHREG(r12)
-        "push r13\n"
-        SEH_PUSHREG(r13)
-        "push r14\n"
-        SEH_PUSHREG(r14)
-        "push r15\n"
-        SEH_PUSHREG(r15)
-#if COFF
-        "push rdi\n"
-        SEH_PUSHREG(rdi)
-        "push rsi\n"
-        SEH_PUSHREG(rsi)
-        "sub rsp, 48\n"
-        SEH_STACKALLOC(48)
-        SEH_ENDPROLOGUE
-        /* Win64: rcx=weights, rdx=mins, r8=maxs, r9d=count, [rsp+152]=avail, [rsp+160]=out */
-        "mov eax, dword ptr [rsp + 152]\n   mov dword ptr [rsp + 24], eax\n" /* [rsp+24] = avail */
-        "mov rax, qword ptr [rsp + 160]\n   mov r12, rax\n"                  /* r12 = out */
-        "mov r10, r8\n   mov r11d, r9d\n   mov r8, rcx\n   mov r9, rdx\n"
-#else
-        "sub rsp, 48\n"
-        SEH_STACKALLOC(48)
-        SEH_ENDPROLOGUE
-        /* SysV: rdi=weights, rsi=mins, rdx=maxs, ecx=count, r8d=avail, r9=out */
-        "mov dword ptr [rsp + 24], r8d\n   mov r12, r9\n"
-        "mov r8, rdi\n   mov r9, rsi\n   mov r10, rdx\n   mov r11d, ecx\n"
-#endif
-        /* r8=weights, r9=mins, r10=maxs, r11d=count, r12=out, [rsp+24]=avail */
-        "test r11d, r11d\n   jz 90f\n   xor ecx, ecx\n   xor r13d, r13d\n   xor r14d, r14d\n   xor ebx, ebx\n"
-        /* Pass 1: r13=base_sum, r14=total_w */
-        ".p2align 4\n1: mov eax, dword ptr [r9 + rcx*4]\n   test eax, eax\n   cmovs eax, ebx\n"
-        "mov edx, dword ptr [r10 + rcx*4]\n   cmp edx, eax\n   cmovl edx, eax\n"
-        "mov dword ptr [r12 + rcx*4], eax\n   add r13, rax\n"
-        "cmp edx, eax\n   jle 11f\n   mov edi, dword ptr [r8 + rcx*4]\n   test edi, edi\n   jle 11f\n   add r14, rdi\n"
-        "11: inc ecx\n   cmp ecx, r11d\n   jb 1b\n"
-        "movsxd r15, dword ptr [rsp + 24]\n   sub r15, r13\n   jle 81f\n   test r14, r14\n   jz 81f\n"
-        "mov dword ptr [rsp + 28], 0\n" /* [rsp+28] = any_frozen */
-        /* Round loop: r14=total_w, r15=budget */
-        "10: mov rax, -1\n   xor edx, edx\n   div r14\n   mov rbp, rax\n" /* rbp = recip */
-        "xor ecx, ecx\n   mov qword ptr [rsp], 0\n"                       /* [rsp] = shares */
-        ".p2align 4\n12: mov eax, dword ptr [r12 + rcx*4]\n   test eax, eax\n   js 13f\n"
-        "mov edi, dword ptr [r8 + rcx*4]\n   test edi, edi\n   jle 13f\n"
-        "mov eax, dword ptr [r9 + rcx*4]\n   xor ebx, ebx\n   test eax, eax\n   cmovs eax, ebx\n"
-        "cmp dword ptr [r10 + rcx*4], eax\n   jle 13f\n"
-        "mov rax, rdi\n   imul rax, r15\n   mov rsi, rax\n   mul rbp\n   mov rdi, rdx\n   imul rdi, r14\n"
-        "sub rsi, rdi\n   cmp rsi, r14\n   cmc\n   adc rdx, 0\n   mov dword ptr [r12 + rcx*4], edx\n"
-        "add qword ptr [rsp], rdx\n"
-        "13: inc ecx\n   cmp ecx, r11d\n   jb 12b\n"
-        /* Pass C: [rsp+8]=rest, [rsp+16]=freed, r13=next_w, rbp=violated */
-        "mov rax, r15\n   sub rax, qword ptr [rsp]\n   mov qword ptr [rsp + 8], rax\n"
-        "mov qword ptr [rsp + 16], 0\n   xor r13d, r13d\n   xor ebp, ebp\n   xor ecx, ecx\n"
-        ".p2align 4\n14: mov edx, dword ptr [r12 + rcx*4]\n   test edx, edx\n   js 16f\n"
-        "mov edi, dword ptr [r8 + rcx*4]\n   test edi, edi\n   jle 16f\n"
-        "mov eax, dword ptr [r9 + rcx*4]\n   xor ebx, ebx\n   test eax, eax\n   cmovs eax, ebx\n"
-        "mov esi, dword ptr [r10 + rcx*4]\n   cmp esi, eax\n   jle 16f\n"
-        "cmp qword ptr [rsp + 8], 0\n   jle 15f\n   inc rdx\n   dec qword ptr [rsp + 8]\n"
-        "15: add rdx, rax\n   cmp rdx, rsi\n   jg 17f\n"
-        "mov dword ptr [r12 + rcx*4], edx\n   add r13, rdi\n   jmp 16f\n"
-        "17: mov ebx, esi\n   or ebx, 0x80000000\n   mov dword ptr [r12 + rcx*4], ebx\n"
-        "sub esi, eax\n   add qword ptr [rsp + 16], rsi\n   mov ebp, 1\n   mov dword ptr [rsp + 28], 1\n"
-        "16: inc ecx\n   cmp ecx, r11d\n   jb 14b\n"
-        "test ebp, ebp\n   jz 70f\n   sub r15, qword ptr [rsp + 16]\n   mov r14, r13\n   cmp r15, 0\n   jle 75f\n"
-        "test r14, r14\n   jnz 10b\n"
-        /* Early stop: unmask frozen, reset unfrozen to min */
-        "75: xor ecx, ecx\n   xor ebx, ebx\n"
-        ".p2align 4\n76: mov eax, dword ptr [r12 + rcx*4]\n   test eax, eax\n   jns 77f\n"
-        "and eax, 0x7fffffff\n   mov dword ptr [r12 + rcx*4], eax\n   jmp 78f\n"
-        "77: mov eax, dword ptr [r9 + rcx*4]\n   test eax, eax\n   cmovs eax, ebx\n   mov dword ptr [r12 + rcx*4], eax\n"
-        "78: inc ecx\n   cmp ecx, r11d\n   jb 76b\n   mov eax, dword ptr [rsp + 24]\n   sub eax, r15d\n   jmp 99f\n"
-        /* Converged: unmask if any_frozen, return avail */
-        "70: cmp dword ptr [rsp + 28], 0\n   jz 72f\n   xor ecx, ecx\n"
-        ".p2align 4\n71: and dword ptr [r12 + rcx*4], 0x7fffffff\n   inc ecx\n   cmp ecx, r11d\n   jb 71b\n"
-        "72: mov eax, dword ptr [rsp + 24]\n   jmp 99f\n"
-        "81: mov eax, r13d\n   jmp 99f\n"
-        "90: xor eax, eax\n"
-        "99: add rsp, 48\n"
-#if COFF
-        "pop rsi\n   pop rdi\n"
-#endif
-        "pop r15\n   pop r14\n   pop r13\n   pop r12\n   pop rbp\n   pop rbx\n   ret\n"
-        SEH_ENDPROC
-        END(ui_flex_place)
-
         ATT
 );
 
@@ -4247,206 +2993,6 @@ __asm__(
 __asm__(
         TEXT
 
-        /* ui_layout_prefix_sum(a0=sizes, a1=count, a2=start, a3=gap, a4=offsets_out) -> a0 */
-        FUNC(ui_layout_prefix_sum)
-        "sext.w t0, a2\n   zext.w t1, a1\n   beqz t1, 9f\n   sext.w t2, a3\n"
-        "1: lw t3, 0(a0)\n   sw t0, 0(a4)\n   addw t0, t0, t3\n   addw t0, t0, t2\n"
-        "addi a0, a0, 4\n   addi a4, a4, 4\n   addi t1, t1, -1\n   bnez t1, 1b\n"
-        "subw a0, t0, t2\n   ret\n"
-        "9: mv a0, t0\n   ret\n"
-        END(ui_layout_prefix_sum)
-
-        /* ui_layout_hit_prefix(a0=offsets, a1=sizes, a2=count, a3=pos) -> a0 */
-        FUNC(ui_layout_hit_prefix)
-        "zext.w t0, a2\n   beqz t0, 9f\n   sext.w t1, a3\n   lw t2, 0(a0)\n   blt t1, t2, 9f\n"
-        "mv t3, a0\n   li t4, 1\n   bleu t0, t4, 2f\n"
-        "1: srli t5, t0, 1\n   slli t6, t5, 2\n   add t6, t3, t6\n   lw a4, 0(t6)\n"
-        "bgt a4, t1, 11f\n   mv t3, t6\n"
-        "11: sub t0, t0, t5\n   bgtu t0, t4, 1b\n"
-        "2: sub t5, t3, a0\n   srli t5, t5, 2\n   beqz a1, 8f\n   lw t6, 0(t3)\n"
-        "slli a4, t5, 2\n   add a4, a1, a4\n   lw a4, 0(a4)\n   add t6, t6, a4\n   bge t1, t6, 9f\n"
-        "8: sext.w a0, t5\n   ret\n"
-        "9: li a0, -1\n   ret\n"
-        END(ui_layout_hit_prefix)
-
-        /* ui_list_visible_range(a0=view, a1=out) */
-        FUNC(ui_list_visible_range)
-        "lw t0, 0(a0)\n   bgez t0, 1f\n   li t0, 0\n"             /* t0 = total */
-        "1: lw t1, 8(a0)\n   li t2, 1\n   bge t1, t2, 2f\n   li t1, 1\n" /* t1 = row */
-        "2: lw t3, 24(a0)\n   bgez t3, 3f\n   li t3, 0\n"         /* t3 = margin */
-        "3: lw t4, 16(a0)\n   bgez t4, 4f\n   li t4, 0\n"         /* t4 = vh */
-        "4: lw t5, 4(a0)\n   li t6, 1\n   blez t5, 5f\n   lw a2, 12(a0)\n   blt a2, t5, 5f\n"
-        "divu t6, a2, t5\n   beqz t0, 41f\n   add a2, t0, t6\n   addi a2, a2, -1\n   divu a2, a2, t6\n   j 6f\n"
-        "41: li a2, 0\n   j 6f\n"
-        "5: mv a2, t0\n"
-        "6: mul a2, a2, t1\n   sw a2, 0(a1)\n"                    /* content_h */
-        "subw a3, a2, t4\n   bgez a3, 61f\n   li a3, 0\n"         /* most */
-        "61: lw a4, 20(a0)\n   bgez a4, 62f\n   li a4, 0\n"
-        "62: ble a4, a3, 63f\n   mv a4, a3\n"                     /* at_rest */
-        "63: sw a4, 4(a1)\n   beqz a4, 64f\n   divu a5, a4, t1\n   subw a5, a5, t3\n   bgez a5, 65f\n"
-        "64: li a5, 0\n"
-        "65: mul a5, a5, t6\n   sw a5, 8(a1)\n"                   /* first */
-        "divu a6, t4, t1\n   addi a6, a6, 2\n   slli a7, t3, 1\n   add a6, a6, a7\n   mul a6, a6, t6\n"
-        "sub a7, t0, a5\n   bgez a7, 66f\n   li a7, 0\n"
-        "66: ble a6, a7, 67f\n   mv a6, a7\n"
-        "67: sw a6, 12(a1)\n   sw t6, 16(a1)\n   sw zero, 20(a1)\n   ret\n"
-        END(ui_list_visible_range)
-
-        /* ui_list_tile_place(a0=grid, a1=first, a2=count, a3=rects4_out) */
-        FUNC(ui_list_tile_place)
-        "zext.w t0, a2\n   beqz t0, 9f\n   sext.w t1, a1\n   bltz t1, 9f\n"
-        "lw t2, 20(a0)\n   blez t2, 9f\n   bge t1, t2, 9f\n"      /* t2=total */
-        "lw t3, 12(a0)\n   blez t3, 9f\n"                         /* t3=tw */
-        "lw t4, 16(a0)\n   blez t4, 9f\n"                         /* t4=th */
-        "sub t5, t2, t1\n   bleu t0, t5, 1f\n   mv t0, t5\n"
-        "1: lw t5, 8(a0)\n   li t6, 1\n   blt t5, t3, 2f\n   divu t6, t5, t3\n" /* t5=vw, t6=per */
-        "2: addi sp, sp, -48\n   sd s0, 0(sp)\n   sd s1, 8(sp)\n   sd s2, 16(sp)\n   sd s3, 24(sp)\n"
-        "sd s4, 32(sp)\n   sd s5, 40(sp)\n"
-        "lw s0, 0(a0)\n   lw s1, 4(a0)\n   lw s2, 24(a0)\n   subw s1, s1, s2\n   lwu s2, 28(a0)\n"
-        "divu s3, t1, t6\n   remu s4, t1, t6\n   mul a4, s3, t4\n   addw s1, s1, a4\n" /* s3=line, s4=col, s1=y0 */
-        "andi a4, s2, 2\n   mv s5, t3\n   beqz a4, 3f\n   negw s5, t3\n"               /* s5=step_x */
-        ".p2align 4\n3: sub a4, t6, s4\n   bleu a4, t0, 31f\n   mv a4, t0\n"                       /* a4=run */
-        "li a5, 0\n   andi a6, s2, 1\n   beqz a6, 32f\n"
-        "mul a6, s3, t6\n   sub a6, t2, a6\n   ble a6, t6, 311f\n   mv a6, t6\n"
-        "311: mul a6, a6, t3\n   subw a6, t5, a6\n   sraiw a6, a6, 1\n   blez a6, 32f\n   mv a5, a6\n"
-        "32: mul a6, s4, t3\n   addw a6, a6, a5\n   andi a7, s2, 2\n   bnez a7, 33f\n"
-        "addw a6, s0, a6\n   j 34f\n"
-        "33: addw a7, s0, t5\n   subw a7, a7, a6\n   subw a6, a7, t3\n"                /* a6=x0 */
-        "34: addw a7, s1, t4\n   sub t0, t0, a4\n"                                     /* a7=y1 */
-        "4: addw a5, a6, t3\n   sw a6, 0(a3)\n   sw s1, 4(a3)\n   sw a5, 8(a3)\n   sw a7, 12(a3)\n"
-        "addi a3, a3, 16\n   addw a6, a6, s5\n   addi a4, a4, -1\n   bnez a4, 4b\n"
-        "beqz t0, 8f\n   addi s3, s3, 1\n   li s4, 0\n   addw s1, s1, t4\n   j 3b\n"
-        "8: ld s0, 0(sp)\n   ld s1, 8(sp)\n   ld s2, 16(sp)\n   ld s3, 24(sp)\n"
-        "ld s4, 32(sp)\n   ld s5, 40(sp)\n   addi sp, sp, 48\n"
-        "9: ret\n"
-        END(ui_list_tile_place)
-
-        /* ui_list_tile_hit(a0=grid, a1=px, a2=py) -> a0 */
-        FUNC(ui_list_tile_hit)
-        "lw t0, 20(a0)\n   blez t0, 9f\n   lw t1, 12(a0)\n   blez t1, 9f\n"
-        "lw t2, 16(a0)\n   blez t2, 9f\n   lw t3, 8(a0)\n   blez t3, 9f\n"
-        "lw t4, 4(a0)\n   lw t5, 24(a0)\n   subw t4, a2, t4\n   addw t4, t4, t5\n   bltz t4, 9f\n" /* local_y */
-        "lw t5, 0(a0)\n   lwu t6, 28(a0)\n   andi a3, t6, 2\n   bnez a3, 1f\n"
-        "subw a3, a1, t5\n   j 2f\n"
-        "1: addw a3, t5, t3\n   addiw a3, a3, -1\n   subw a3, a3, a1\n"
-        "2: bltz a3, 9f\n   bge a3, t3, 9f\n"                                          /* a3 = local_x */
-        "li a4, 1\n   blt t3, t1, 3f\n   divu a4, t3, t1\n"                            /* a4 = per */
-        "3: divu a5, t4, t2\n   mul a5, a5, a4\n   bge a5, t0, 9f\n"                   /* a5 = first */
-        "sub a6, t0, a5\n   ble a6, a4, 4f\n   mv a6, a4\n"                            /* a6 = lc */
-        "4: andi a7, t6, 1\n   beqz a7, 5f\n   mul a7, a6, t1\n   subw a7, t3, a7\n"
-        "sraiw a7, a7, 1\n   blez a7, 5f\n   subw a3, a3, a7\n   bltz a3, 9f\n"
-        "5: divu a7, a3, t1\n   bge a7, a6, 9f\n   addw a0, a5, a7\n   ret\n"
-        "9: li a0, -1\n   ret\n"
-        END(ui_list_tile_hit)
-
-        /* ui_tabs_fit(a0=text_widths, a1=count, a2=spec, a3=widths_out) -> a0 */
-        FUNC(ui_tabs_fit)
-        "zext.w t0, a1\n   beqz t0, 90f\n   lw t1, 4(a2)\n   lw t2, 8(a2)\n   bgez t2, 1f\n   li t2, 0\n"
-        "1: lw t3, 12(a2)\n   bgtz t3, 2f\n   li t3, 0x7fffffff\n"
-        "2: mv t4, a0\n   mv t5, a3\n   mv t6, t0\n   li a4, 0\n"
-        "3: lw a5, 0(t4)\n   bgez a5, 31f\n   li a5, 0\n"
-        "31: addw a5, a5, t1\n   bge a5, t2, 32f\n   mv a5, t2\n"
-        "32: ble a5, t3, 33f\n   mv a5, t3\n"
-        "33: sw a5, 0(t5)\n   addw a4, a4, a5\n   addi t4, t4, 4\n   addi t5, t5, 4\n   addi t6, t6, -1\n   bnez t6, 3b\n"
-        "lw a5, 16(a2)\n   bgez a5, 4f\n   li a5, 0\n"
-        "4: addi a6, t0, -1\n   mulw a6, a6, a5\n"                                     /* a6 = gaps */
-        "lw a7, 0(a2)\n   blez a7, 80f\n"
-        "lw t1, 20(a2)\n   blez t1, 41f\n   addw t1, t1, a5\n   j 42f\n"
-        "41: li t1, 0\n"
-        "42: subw a7, a7, t1\n   subw a7, a7, a6\n   blez a7, 60f\n   ble a4, a7, 80f\n"
-        "divu a5, a7, t0\n   li t1, 1\n   bge a5, t1, 5f\n   li a5, 1\n"
-        "5: mv t5, a3\n   mv t6, t0\n"
-        "51: sw a5, 0(t5)\n   addi t5, t5, 4\n   addi t6, t6, -1\n   bnez t6, 51b\n"
-        "mulw a0, a5, t0\n   addw a0, a0, a6\n   ret\n"
-        "60: mv t5, a3\n   mv t6, t0\n"
-        "61: sw zero, 0(t5)\n   addi t5, t5, 4\n   addi t6, t6, -1\n   bnez t6, 61b\n"
-        "90: li a0, 0\n   ret\n"
-        "80: addw a0, a4, a6\n   ret\n"
-        END(ui_tabs_fit)
-
-        /* ui_columns_fit(a0=wants, a1=mins, a2=count, a3=avail_w, a4=widths_out) -> a0 */
-        FUNC(ui_columns_fit)
-        "zext.w t0, a2\n   beqz t0, 90f\n   sext.w t1, a3\n   bgtz t1, 1f\n   mv t2, a4\n   mv t3, t0\n"
-        "0: sw zero, 0(t2)\n   addi t2, t2, 4\n   addi t3, t3, -1\n   bnez t3, 0b\n   li a0, 0\n   ret\n"
-        "1: li t2, 0\n   li t3, 0\n   li t4, 0\n"                                      /* t2=i, t3=sum_want, t4=sum_min */
-        "2: slli t5, t2, 2\n   add t6, a1, t5\n   lw a5, 0(t6)\n   bgez a5, 21f\n   li a5, 0\n"
-        "21: add t6, a0, t5\n   lw a6, 0(t6)\n   bge a6, a5, 22f\n   mv a6, a5\n"
-        "22: add t6, a4, t5\n   sw a6, 0(t6)\n   add t3, t3, a6\n   add t4, t4, a5\n"
-        "addi t2, t2, 1\n   bltu t2, t0, 2b\n"
-        "bgt t3, t1, 10f\n   lw a5, 0(a4)\n   sub a6, t1, t3\n   addw a5, a5, a6\n   sw a5, 0(a4)\n   mv a0, t1\n   ret\n"
-        "10: bgt t4, t1, 20f\n   sub t3, t3, t4\n   sub t4, t1, t4\n"                  /* t3=slack, t4=keep */
-        "li a5, -1\n   divu a5, a5, t3\n   li t2, 0\n   li a6, 0\n"                    /* a5=recip, a6=used */
-        "11: slli t5, t2, 2\n   add t6, a1, t5\n   lw a7, 0(t6)\n   bgez a7, 111f\n   li a7, 0\n"
-        "111: add t6, a4, t5\n   lw t5, 0(t6)\n   sub t5, t5, a7\n   mul t5, t5, t4\n"
-        "mulhu a2, t5, a5\n   mul a3, a2, t3\n   sub a3, t5, a3\n   sltu a3, a3, t3\n   xori a3, a3, 1\n"
-        "add a2, a2, a3\n   add a2, a2, a7\n   sw a2, 0(t6)\n   add a6, a6, a2\n"
-        "addi t2, t2, 1\n   bltu t2, t0, 11b\n"
-        "sub a6, t1, a6\n   blez a6, 88f\n   li t2, 0\n"
-        "12: slli t5, t2, 2\n   add t6, a1, t5\n   lw a7, 0(t6)\n   bgez a7, 121f\n   li a7, 0\n"
-        "121: add t6, a0, t5\n   lw a2, 0(t6)\n   bge a2, a7, 122f\n   mv a2, a7\n"
-        "122: add t6, a4, t5\n   lw a3, 0(t6)\n   bge a3, a2, 13f\n   addiw a3, a3, 1\n   sw a3, 0(t6)\n"
-        "addi a6, a6, -1\n   beqz a6, 88f\n"
-        "13: addi t2, t2, 1\n   bltu t2, t0, 12b\n   j 88f\n"
-        "20: li a5, -1\n   divu a5, a5, t4\n   li t2, 0\n   li a6, 0\n"
-        "210: slli t5, t2, 2\n   add t6, a1, t5\n   lw a7, 0(t6)\n   bgez a7, 211f\n   li a7, 0\n"
-        "211: mul t5, t1, a7\n   mulhu a2, t5, a5\n   mul a3, a2, t4\n   sub a3, t5, a3\n"
-        "sltu a3, a3, t4\n   xori a3, a3, 1\n   add a2, a2, a3\n   slli t5, t2, 2\n   add t6, a4, t5\n"
-        "sw a2, 0(t6)\n   add a6, a6, a2\n   addi t2, t2, 1\n   bltu t2, t0, 210b\n"
-        "sub a6, t1, a6\n   blez a6, 88f\n   li t2, 0\n"
-        "220: slli t5, t2, 2\n   add t6, a1, t5\n   lw a7, 0(t6)\n   bgez a7, 221f\n   li a7, 0\n"
-        "221: add t6, a4, t5\n   lw a3, 0(t6)\n   bge a3, a7, 23f\n   addiw a3, a3, 1\n   sw a3, 0(t6)\n"
-        "addi a6, a6, -1\n   beqz a6, 88f\n"
-        "23: addi t2, t2, 1\n   bltu t2, t0, 220b\n"
-        "88: sext.w a0, t1\n   ret\n"
-        "90: li a0, 0\n   ret\n"
-        END(ui_columns_fit)
-
-        /* ui_flex_place(a0=weights, a1=mins, a2=maxs, a3=count, a4=avail, a5=out) -> a0 */
-        FUNC(ui_flex_place)
-        "zext.w t0, a3\n   beqz t0, 90f\n   addi sp, sp, -64\n   sd s0, 0(sp)\n   sd s1, 8(sp)\n"
-        "sd s2, 16(sp)\n   sd s3, 24(sp)\n   sd s4, 32(sp)\n   sd s5, 40(sp)\n   sd s6, 48(sp)\n   sd s7, 56(sp)\n"
-        "sext.w s0, a4\n   li t1, 0\n   li s1, 0\n   li s2, 0\n"                       /* s1=base_sum, s2=total_w */
-        "1: slli t2, t1, 2\n   add t3, a1, t2\n   lw t4, 0(t3)\n   bgez t4, 11f\n   li t4, 0\n"
-        "11: add t3, a2, t2\n   lw t5, 0(t3)\n   bge t5, t4, 12f\n   mv t5, t4\n"
-        "12: add t3, a5, t2\n   sw t4, 0(t3)\n   add s1, s1, t4\n   ble t5, t4, 13f\n"
-        "add t3, a0, t2\n   lw t6, 0(t3)\n   blez t6, 13f\n   add s2, s2, t6\n"
-        "13: addi t1, t1, 1\n   bltu t1, t0, 1b\n"
-        "sub s3, s0, s1\n   blez s3, 81f\n   beqz s2, 81f\n   li s4, 0\n"              /* s3=budget, s4=any_frozen */
-        "10: li s5, -1\n   divu s5, s5, s2\n   li t1, 0\n   li s6, 0\n"                /* s5=recip, s6=shares */
-        "20: slli t2, t1, 2\n   add t3, a5, t2\n   lw t4, 0(t3)\n   bltz t4, 21f\n"
-        "add t3, a0, t2\n   lw t5, 0(t3)\n   blez t5, 21f\n"
-        "add t3, a1, t2\n   lw t4, 0(t3)\n   bgez t4, 201f\n   li t4, 0\n"
-        "201: add t3, a2, t2\n   lw t6, 0(t3)\n   ble t6, t4, 21f\n"
-        "mul t4, s3, t5\n   mulhu t5, t4, s5\n   mul t6, t5, s2\n   sub t6, t4, t6\n"
-        "sltu t6, t6, s2\n   xori t6, t6, 1\n   add t5, t5, t6\n"
-        "add t3, a5, t2\n   sw t5, 0(t3)\n   add s6, s6, t5\n"
-        "21: addi t1, t1, 1\n   bltu t1, t0, 20b\n"
-        "sub s6, s3, s6\n   li s7, 0\n   li s5, 0\n   li a6, 0\n   li t1, 0\n"         /* s6=rest, s7=freed, s5=next_w, a6=violated */
-        "30: slli t2, t1, 2\n   add t3, a5, t2\n   lw t4, 0(t3)\n   bltz t4, 33f\n"
-        "add t3, a0, t2\n   lw t5, 0(t3)\n   blez t5, 33f\n"
-        "add t3, a1, t2\n   lw t6, 0(t3)\n   bgez t6, 301f\n   li t6, 0\n"
-        "301: add t3, a2, t2\n   lw a7, 0(t3)\n   ble a7, t6, 33f\n"
-        "blez s6, 31f\n   addi t4, t4, 1\n   addi s6, s6, -1\n"
-        "31: add t4, t4, t6\n   bgt t4, a7, 32f\n   add t3, a5, t2\n   sw t4, 0(t3)\n   add s5, s5, t5\n   j 33f\n"
-        "32: li t3, 0x80000000\n   or t4, a7, t3\n   add t3, a5, t2\n   sw t4, 0(t3)\n"
-        "sub t4, a7, t6\n   add s7, s7, t4\n   li a6, 1\n   li s4, 1\n"
-        "33: addi t1, t1, 1\n   bltu t1, t0, 30b\n"
-        "beqz a6, 70f\n   sub s3, s3, s7\n   mv s2, s5\n   blez s3, 75f\n   bnez s2, 10b\n"
-        "75: li t1, 0\n   li t6, 0x7fffffff\n"
-        "76: slli t2, t1, 2\n   add t3, a5, t2\n   lw t4, 0(t3)\n   bgez t4, 77f\n"
-        "and t4, t4, t6\n   sw t4, 0(t3)\n   j 78f\n"
-        "77: add t5, a1, t2\n   lw t4, 0(t5)\n   bgez t4, 771f\n   li t4, 0\n"
-        "771: sw t4, 0(t3)\n"
-        "78: addi t1, t1, 1\n   bltu t1, t0, 76b\n   subw a0, s0, s3\n   j 99f\n"
-        "70: beqz s4, 72f\n   li t1, 0\n   li t6, 0x7fffffff\n"
-        "71: slli t2, t1, 2\n   add t3, a5, t2\n   lw t4, 0(t3)\n   and t4, t4, t6\n   sw t4, 0(t3)\n"
-        "addi t1, t1, 1\n   bltu t1, t0, 71b\n"
-        "72: sext.w a0, s0\n   j 99f\n"
-        "81: sext.w a0, s1\n"
-        "99: ld s0, 0(sp)\n   ld s1, 8(sp)\n   ld s2, 16(sp)\n   ld s3, 24(sp)\n"
-        "ld s4, 32(sp)\n   ld s5, 40(sp)\n   ld s6, 48(sp)\n   ld s7, 56(sp)\n   addi sp, sp, 64\n   ret\n"
-        "90: li a0, 0\n   ret\n"
-        END(ui_flex_place)
 );
 
 #endif
@@ -4492,12 +3038,6 @@ __asm__(
           - ui_caret_phase fast-paths flat regions (~85% of the cycle) with zero divisions and uses
             exact 64-bit unsigned magic multiplies for /100 and %16000000.
 
-        SIZE-NOTE: ui_text_utf8_count 64B batched NEON / runtime AVX2+SSE2 loop for 3x-15x speedup
-        SIZE-NOTE: ui_text_utf8_next 4-byte SWAR branchless UTF-8 step for 2x-4x speedup
-        SIZE-NOTE: ui_text_utf8_prev 4-byte SWAR branchless reverse UTF-8 step for 2x-4x speedup
-        SIZE-NOTE: ui_text_index_lines 32B NEON / runtime AVX2+SSE2 newline scan for 6x-10x speedup
-        SIZE-NOTE: ui_caret_phase flat-region fast path + magic /100 and %16000000 for 2x-3x speedup
-        SIZE-NOTE: ui_select_clamp branchless dual-port range normalize for 1.1x-1.2x speedup
         SIZE-NOTE: ui_tokens_split_scan single-pass NEON / runtime AVX2+SSE2 delimiter scan for 5x-6x speedup
 */
 #ifndef LIB_UI_TEXT_H
@@ -4560,15 +3100,6 @@ _Static_assert(__builtin_offsetof(struct ui_token_span, start)  ==  0, "start of
 _Static_assert(__builtin_offsetof(struct ui_token_span, label)  ==  8, "label offset");
 _Static_assert(__builtin_offsetof(struct ui_token_span, finish) == 16, "finish offset");
 
-ui_u64 ui_text_utf8_count(const ui_u8 *bytes, ui_u64 len);
-ui_u64 ui_text_utf8_next(const ui_u8 *bytes, ui_u64 len, ui_u64 off);
-ui_u64 ui_text_utf8_prev(const ui_u8 *bytes, ui_u64 off);
-ui_u64 ui_text_index_lines(const ui_u8 *bytes, ui_u64 len, ui_u64 *starts_out, ui_u64 cap);
-ui_u64 ui_text_line_of_offset(const ui_u64 *starts, ui_u64 lines, ui_u64 offset);
-ui_u64 ui_text_word_next(const ui_u8 *bytes, ui_u64 len, ui_u64 off);
-ui_u64 ui_text_word_prev(const ui_u8 *bytes, ui_u64 len, ui_u64 off);
-ui_u32 ui_caret_phase(ui_u64 now_ns, ui_u64 since_ns, ui_u64 cycle_ns, ui_u64 *next_due_ns);
-ui_u32 ui_select_clamp(ui_u64 anchor, ui_u64 active, ui_u64 len, struct ui_select_range *out);
 ui_u32 ui_tokens_split_scan(const ui_u8 *bytes, ui_u64 len, ui_u8 sep, struct ui_token_span *out, ui_u32 cap);
 
 #endif /* LIB_UI_TEXT_H */
@@ -4592,166 +3123,6 @@ __asm__(
         ".byte 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1\n"
 
         TEXT
-
-        /* ui_text_utf8_count(x0=bytes, x1=len) -> x0: 64B batched NEON non-continuation count */
-        FUNC(ui_text_utf8_count)
-        BTI_C
-        "cbz x0, 9f\n   cbz x1, 9f\n   mov x2, #0\n   cmp x1, #16\n   b.lo 4f\n   movi v16.16b, #0xbf\n"
-        "cmp x1, #64\n   b.lo 3f\n   mov x6, #252\n"
-        ".p2align 4\n1: lsr x3, x1, #6\n   cmp x3, x6\n   csel x3, x6, x3, hi\n   mov x4, x3\n"
-        "movi v20.16b, #0\n   movi v21.16b, #0\n   movi v22.16b, #0\n   movi v23.16b, #0\n"
-        ".p2align 4\n2: ldp q0, q1, [x0]\n   ldp q2, q3, [x0, #32]\n   add x0, x0, #64\n"
-        "cmgt v0.16b, v0.16b, v16.16b\n   cmgt v1.16b, v1.16b, v16.16b\n"
-        "cmgt v2.16b, v2.16b, v16.16b\n   cmgt v3.16b, v3.16b, v16.16b\n"
-        "sub v20.16b, v20.16b, v0.16b\n   sub v21.16b, v21.16b, v1.16b\n"
-        "sub v22.16b, v22.16b, v2.16b\n   sub v23.16b, v23.16b, v3.16b\n"
-        "subs x4, x4, #1\n   b.ne 2b\n"
-        "uaddlp v20.8h, v20.16b\n   uadalp v20.8h, v21.16b\n   uadalp v20.8h, v22.16b\n   uadalp v20.8h, v23.16b\n"
-        "uaddlv s20, v20.8h\n   fmov w5, s20\n   add x2, x2, x5\n   sub x1, x1, x3, lsl #6\n   cmp x1, #64\n   b.hs 1b\n"
-        ".p2align 4\n3: cmp x1, #16\n   b.lo 4f\n   ldr q0, [x0], #16\n   cmgt v0.16b, v0.16b, v16.16b\n"
-        "neg v0.16b, v0.16b\n   addv b0, v0.16b\n   fmov w5, s0\n   add x2, x2, x5\n   sub x1, x1, #16\n   b 3b\n"
-        "4: cbz x1, 8f\n"
-        ".p2align 4\n5: ldrsb w4, [x0], #1\n   cmn w4, #64\n   cinc x2, x2, ge\n   subs x1, x1, #1\n   b.ne 5b\n"
-        "8: mov x0, x2\n   ret\n"
-        "9: mov x0, #0\n   ret\n"
-        END(ui_text_utf8_count)
-
-        /* ui_text_utf8_next(x0=bytes, x1=len, x2=off) -> x0: 4-byte SWAR branchless UTF-8 step */
-        FUNC(ui_text_utf8_next)
-        BTI_C
-        "cbz x0, 9f\n   cmp x2, x1\n   b.hs 9f\n   add x2, x2, #1\n"
-        ".p2align 4\n1: sub x4, x1, x2\n   cmp x4, #4\n   b.lo 3f\n   ldr w3, [x0, x2]\n   bic w3, w3, w3, lsl #1\n"
-        "eor w3, w3, #0x80808080\n   ands w3, w3, #0x80808080\n   b.eq 2f\n   rbit w3, w3\n   clz w3, w3\n"
-        "add x0, x2, x3, lsr #3\n   ret\n"
-        "2: add x2, x2, #4\n   b 1b\n"
-        ".p2align 4\n3: cmp x2, x1\n   b.hs 9f\n   ldrsb w3, [x0, x2]\n   cmn w3, #64\n   b.ge 8f\n   add x2, x2, #1\n   b 3b\n"
-        "8: mov x0, x2\n   ret\n"
-        "9: mov x0, x1\n   ret\n"
-        END(ui_text_utf8_next)
-
-        /* ui_text_utf8_prev(x0=bytes, x1=off) -> x0: 4-byte SWAR branchless reverse UTF-8 step */
-        FUNC(ui_text_utf8_prev)
-        BTI_C
-        "cbz x0, 9f\n   cbz x1, 9f\n"
-        ".p2align 4\n1: cmp x1, #4\n   b.lo 3f\n   sub x4, x1, #4\n   ldr w2, [x0, x4]\n   bic w2, w2, w2, lsl #1\n"
-        "eor w2, w2, #0x80808080\n   ands w2, w2, #0x80808080\n   b.eq 2f\n   clz w2, w2\n"
-        "sub x1, x1, #1\n   sub x0, x1, x2, lsr #3\n   ret\n"
-        "2: mov x1, x4\n   b 1b\n"
-        "3: cbz x1, 9f\n"
-        ".p2align 4\n4: subs x1, x1, #1\n   b.eq 9f\n   ldrsb w2, [x0, x1]\n   cmn w2, #64\n   b.lt 4b\n   mov x0, x1\n   ret\n"
-        "9: mov x0, #0\n   ret\n"
-        END(ui_text_utf8_prev)
-
-        /* ui_text_index_lines(x0=bytes, x1=len, x2=starts_out, x3=cap) -> x0: 32B NEON shrn#4 newline indexer */
-        FUNC(ui_text_index_lines)
-        BTI_C
-        "cbnz x2, 10f\n   mov x3, #0\n"
-        "10: cbz x3, 11f\n   str xzr, [x2]\n"
-        "11: mov x4, #1\n   cbz x0, 9f\n   cbz x1, 9f\n   mov x5, #0\n   cmp x1, #16\n   b.lo 6f\n"
-        "movi v16.16b, #10\n   mov x10, #15\n   sub x11, x1, #32\n   cmp x1, #32\n   b.lo 4f\n   mov x13, x0\n"
-        ".p2align 4\n1: ldp q0, q1, [x13], #32\n   cmeq v0.16b, v0.16b, v16.16b\n   cmeq v1.16b, v1.16b, v16.16b\n"
-        "orr v2.16b, v0.16b, v1.16b\n   umaxp v2.4s, v2.4s, v2.4s\n   fmov x6, d2\n   cbnz x6, 2f\n"
-        ".p2align 4\n12: add x5, x5, #32\n   cmp x5, x11\n   b.ls 1b\n   b 4f\n"
-        "2: shrn v0.8b, v0.8h, #4\n   fmov x6, d0\n   cbz x6, 3f\n"
-        ".p2align 4\n21: rbit x7, x6\n   clz x7, x7\n   add x8, x5, x7, lsr #2\n   add x8, x8, #1\n"
-        "cmp x4, x3\n   b.hs 22f\n   str x8, [x2, x4, lsl #3]\n"
-        "22: add x4, x4, #1\n   lsl x9, x10, x7\n   bic x6, x6, x9\n   cbnz x6, 21b\n"
-        "3: shrn v1.8b, v1.8h, #4\n   fmov x6, d1\n   cbz x6, 12b\n   add x12, x5, #16\n"
-        ".p2align 4\n31: rbit x7, x6\n   clz x7, x7\n   add x8, x12, x7, lsr #2\n   add x8, x8, #1\n"
-        "cmp x4, x3\n   b.hs 32f\n   str x8, [x2, x4, lsl #3]\n"
-        "32: add x4, x4, #1\n   lsl x9, x10, x7\n   bic x6, x6, x9\n   cbnz x6, 31b\n   b 12b\n"
-        "4: sub x11, x1, x5\n   cmp x11, #16\n   b.lo 6f\n   ldr q0, [x0, x5]\n"
-        "cmeq v0.16b, v0.16b, v16.16b\n   shrn v0.8b, v0.8h, #4\n   fmov x6, d0\n   cbz x6, 5f\n"
-        ".p2align 4\n41: rbit x7, x6\n   clz x7, x7\n   add x8, x5, x7, lsr #2\n   add x8, x8, #1\n"
-        "cmp x4, x3\n   b.hs 42f\n   str x8, [x2, x4, lsl #3]\n"
-        "42: add x4, x4, #1\n   lsl x9, x10, x7\n   bic x6, x6, x9\n   cbnz x6, 41b\n"
-        "5: add x5, x5, #16\n"
-        "6: cmp x5, x1\n   b.hs 9f\n"
-        ".p2align 4\n7: ldrb w6, [x0, x5]\n   add x5, x5, #1\n   cmp w6, #10\n   b.ne 8f\n"
-        "cmp x4, x3\n   b.hs 71f\n   str x5, [x2, x4, lsl #3]\n"
-        "71: add x4, x4, #1\n"
-        "8: cmp x5, x1\n   b.lo 7b\n"
-        "9: mov x0, x4\n   ret\n"
-        END(ui_text_index_lines)
-
-        /* ui_text_line_of_offset(x0=starts, x1=lines, x2=offset) -> x0: O(log n) branchless bsearch */
-        FUNC(ui_text_line_of_offset)
-        BTI_C
-        "cbz x0, 9f\n   cmp x1, #1\n   b.ls 9f\n   mov x3, #0\n"
-        ".p2align 4\n1: lsr x4, x1, #1\n   add x5, x3, x4\n   ldr x6, [x0, x5, lsl #3]\n   cmp x6, x2\n"
-        "csel x3, x5, x3, ls\n   sub x1, x1, x4\n   cmp x1, #1\n   b.hi 1b\n   mov x0, x3\n   ret\n"
-        "9: mov x0, #0\n   ret\n"
-        END(ui_text_line_of_offset)
-
-        /* ui_text_word_next(x0=bytes, x1=len, x2=off) -> x0: branchless 256B LUT class scan */
-        FUNC(ui_text_word_next)
-        BTI_C
-        "cbz x0, 9f\n   cmp x2, x1\n   b.hs 9f\n"
-        ADDRESS("x6", PRIVATE(ui_word_cls_lut))
-        ".p2align 4\n1: ldrb w3, [x0, x2]\n   ldrb w4, [x6, x3]\n   cbnz w4, 2f\n   add x2, x2, #1\n   cmp x2, x1\n   b.lo 1b\n"
-        "mov x0, x1\n   ret\n"
-        ".p2align 4\n2: add x2, x2, #1\n   cmp x2, x1\n   b.hs 8f\n   ldrb w3, [x0, x2]\n   ldrb w5, [x6, x3]\n"
-        "cmp w5, w4\n   b.eq 2b\n"
-        "8: mov x0, x2\n   ret\n"
-        "9: mov x0, x1\n   ret\n"
-        END(ui_text_word_next)
-
-        /* ui_text_word_prev(x0=bytes, x1=len, x2=off) -> x0: branchless 256B LUT reverse class scan */
-        FUNC(ui_text_word_prev)
-        BTI_C
-        "cmp x2, x1\n   csel x2, x1, x2, hi\n   cbz x0, 9f\n   cbz x2, 9f\n"
-        ADDRESS("x6", PRIVATE(ui_word_cls_lut))
-        ".p2align 4\n1: sub x5, x2, #1\n   ldrb w3, [x0, x5]\n   ldrb w4, [x6, x3]\n   cbnz w4, 2f\n   mov x2, x5\n   cbnz x2, 1b\n"
-        "mov x0, #0\n   ret\n"
-        ".p2align 4\n2: mov x2, x5\n   cbz x2, 8f\n   sub x5, x2, #1\n   ldrb w3, [x0, x5]\n   ldrb w7, [x6, x3]\n"
-        "cmp w7, w4\n   b.eq 2b\n"
-        "8: mov x0, x2\n   ret\n"
-        "9: mov x0, #0\n   ret\n"
-        END(ui_text_word_prev)
-
-        /* ui_caret_phase(x0=now, x1=since, x2=cycle, x3=next_due) -> w0: flat fast-path + magic /100 & %16M */
-        FUNC(ui_caret_phase)
-        BTI_C
-        "cbz x3, 10f\n   str xzr, [x3]\n"
-        "10: cbz x2, 90f\n   lsr x4, x2, #1\n   add x5, x4, x4, lsl #1\n   add x5, x5, x5, lsl #2\n"
-        "lsr x5, x5, #2\n   movz x6, #0xd70b\n   movk x6, #0x70a3, lsl #16\n   movk x6, #0x0a3d, lsl #32\n"
-        "movk x6, #0xa3d7, lsl #48\n   umulh x5, x5, x6\n   lsr x5, x5, #4\n   lsr x6, x5, #1\n"
-        "lsr x7, x2, #2\n   cmp x0, x1\n   b.lo 11f\n   sub x8, x0, x1\n   add x8, x8, x7\n"
-        "cmp x8, x2\n   b.lo 12f\n   udiv x9, x8, x2\n   msub x8, x9, x2, x8\n"
-        "12: mov x7, x8\n"
-        "11: sub x9, x4, x6\n   add x10, x4, x6\n   sub x11, x2, x6\n"
-        "cmp x7, x6\n   b.lo 20f\n   cmp x7, x9\n   b.lo 30f\n   cmp x7, x10\n   b.lo 21f\n"
-        "cmp x7, x11\n   b.lo 31f\n   sub x12, x2, x7\n   b 25f\n"
-        "20: sub x12, x6, x7\n   b 25f\n"
-        "21: sub x12, x10, x7\n"
-        "25: movz x13, #0x2400\n   movk x13, #0x00f4, lsl #16\n"
-        "movz x14, #0x69b6\n   movk x14, #0xaf6c, lsl #16\n   movk x14, #0xbd05, lsl #32\n   movk x14, #0x8637, lsl #48\n"
-        "lsr x15, x7, #10\n   umulh x15, x15, x14\n   lsr x15, x15, #13\n   msub x16, x15, x13, x7\n"
-        "cbz x3, 26f\n   sub x14, x13, x16\n   cmp x12, x14\n   csel x12, x12, x14, lo\n"
-        "add x12, x0, x12\n   str x12, [x3]\n"
-        "26: sub x7, x7, x16\n   cmp x7, x6\n   b.lo 40f\n   cmp x7, x9\n   b.lo 90f\n"
-        "cmp x7, x10\n   b.lo 41f\n   cmp x7, x11\n   b.lo 91f\n   sub x8, x7, x11\n   mov w13, #1\n   b 45f\n"
-        "40: add x8, x7, x6\n   mov w13, #1\n   b 45f\n"
-        "41: sub x8, x7, x9\n   mov w13, #0\n"
-        "45: lsl x8, x8, #16\n   udiv x8, x8, x5\n   mul x9, x8, x8\n   add x10, x9, x9, lsl #1\n"
-        "lsl x10, x10, #16\n   mul x11, x9, x8\n   sub x10, x10, x11, lsl #1\n   lsr x10, x10, #32\n"
-        "lsl x11, x10, #8\n   sub x10, x11, x10\n   lsr w0, w10, #16\n   mov w14, #255\n   sub w14, w14, w0\n"
-        "cbnz w13, 46f\n   mov w0, w14\n"
-        "46: ret\n"
-        "30: cbz x3, 90f\n   sub x12, x9, x7\n   add x12, x0, x12\n   str x12, [x3]\n   mov w0, #255\n   ret\n"
-        "31: cbz x3, 91f\n   sub x12, x11, x7\n   add x12, x0, x12\n   str x12, [x3]\n   mov w0, #0\n   ret\n"
-        "90: mov w0, #255\n   ret\n"
-        "91: mov w0, #0\n   ret\n"
-        END(ui_caret_phase)
-
-        /* ui_select_clamp(x0=anchor, x1=active, x2=len, x3=out) -> w0 */
-        FUNC(ui_select_clamp)
-        BTI_C
-        "cmp x0, x2\n   csel x0, x2, x0, hi\n   cmp x1, x2\n   csel x1, x2, x1, hi\n"
-        "cmp x1, x0\n   cset w4, lo\n   csel x5, x1, x0, lo\n   csel x6, x0, x1, lo\n"
-        "cmp x5, x6\n   cset w7, eq\n   cbz x3, 1f\n   stp x5, x6, [x3]\n   stp x0, x1, [x3, #16]\n   stp w7, w4, [x3, #32]\n"
-        "1: eor w0, w7, #1\n   ret\n"
-        END(ui_select_clamp)
 
         /* ui_tokens_split_scan(x0=bytes, x1=len, w2=sep, x3=out, w4=cap) -> w0: 16B NEON delimiter scan */
         FUNC(ui_tokens_split_scan)
@@ -4807,216 +3178,6 @@ __asm__(
         "2: mov byte ptr [rip + " PRIVATE(ui_text_avx2_state) "], al\n   pop rdx\n   pop rcx\n   pop rbx\n"
         "8: dec eax\n   ret\n"
         END(ui_text_probe_avx2)
-
-        /* ui_text_utf8_count(bytes, len) -> rax: runtime AVX2 (128B/iter) + SSE2 (64B/iter) batched count */
-        FUNC(ui_text_utf8_count)
-        SEH_PROC(ui_text_utf8_count)
-        SEH_ENDPROLOGUE
-        "mov r8, " X64_ARG0 "\n"
-        "mov r9, " X64_ARG1 "\n"
-        "xor eax, eax\n   test r8, r8\n   jz 9f\n   test r9, r9\n   jz 9f\n   xor r10d, r10d\n"
-        "cmp r9, 16\n   jb 40f\n   cmp r9, 64\n   jb 20f\n"
-        CALL(ui_text_probe_avx2)
-        "test eax, eax\n   jz 10f\n   cmp r9, 128\n   jb 10f\n"
-        /* AVX2 128B/iter batched loop (ymm0..ymm5 only — zero Win64 XMM save!) */
-        "mov eax, 0xbfbfbfbf\n   vmovd xmm5, eax\n   vpbroadcastd ymm5, xmm5\n   vpxor ymm4, ymm4, ymm4\n"
-        ".p2align 4\n1: mov rcx, r9\n   shr rcx, 7\n   cmp rcx, 126\n   mov edx, 126\n   cmova rcx, rdx\n   mov r11, rcx\n"
-        "vpxor ymm0, ymm0, ymm0\n   vpxor ymm1, ymm1, ymm1\n"
-        ".p2align 4\n2: vmovdqu ymm2, ymmword ptr [r8]\n   vmovdqu ymm3, ymmword ptr [r8 + 32]\n"
-        "vpcmpgtb ymm2, ymm2, ymm5\n   vpcmpgtb ymm3, ymm3, ymm5\n"
-        "vpsubb ymm0, ymm0, ymm2\n   vpsubb ymm1, ymm1, ymm3\n"
-        "vmovdqu ymm2, ymmword ptr [r8 + 64]\n   vmovdqu ymm3, ymmword ptr [r8 + 96]\n   add r8, 128\n"
-        "vpcmpgtb ymm2, ymm2, ymm5\n   vpcmpgtb ymm3, ymm3, ymm5\n"
-        "vpsubb ymm0, ymm0, ymm2\n   vpsubb ymm1, ymm1, ymm3\n   dec rcx\n   jnz 2b\n"
-        "vpsadbw ymm0, ymm0, ymm4\n   vpsadbw ymm1, ymm1, ymm4\n   vpaddq ymm0, ymm0, ymm1\n"
-        "vextracti128 xmm1, ymm0, 1\n   vpaddq xmm0, xmm0, xmm1\n   vpshufd xmm1, xmm0, 0xee\n   vpaddq xmm0, xmm0, xmm1\n"
-        "vmovq rax, xmm0\n   add r10, rax\n   shl r11, 7\n   sub r9, r11\n   cmp r9, 128\n   jae 1b\n"
-        "vzeroupper\n   cmp r9, 64\n   jb 20f\n"
-        /* SSE2 64B/iter batched loop (xmm0..xmm5 only) */
-        "10: mov eax, 0xbfbfbfbf\n   movd xmm5, eax\n   pshufd xmm5, xmm5, 0\n   pxor xmm4, xmm4\n"
-        ".p2align 4\n11: mov rcx, r9\n   shr rcx, 6\n   cmp rcx, 126\n   mov edx, 126\n   cmova rcx, rdx\n   mov r11, rcx\n"
-        "pxor xmm0, xmm0\n   pxor xmm1, xmm1\n"
-        ".p2align 4\n12: movdqu xmm2, xmmword ptr [r8]\n   movdqu xmm3, xmmword ptr [r8 + 16]\n"
-        "pcmpgtb xmm2, xmm5\n   pcmpgtb xmm3, xmm5\n   psubb xmm0, xmm2\n   psubb xmm1, xmm3\n"
-        "movdqu xmm2, xmmword ptr [r8 + 32]\n   movdqu xmm3, xmmword ptr [r8 + 48]\n   add r8, 64\n"
-        "pcmpgtb xmm2, xmm5\n   pcmpgtb xmm3, xmm5\n   psubb xmm0, xmm2\n   psubb xmm1, xmm3\n   dec rcx\n   jnz 12b\n"
-        "psadbw xmm0, xmm4\n   psadbw xmm1, xmm4\n   paddq xmm0, xmm1\n   pshufd xmm1, xmm0, 0xee\n   paddq xmm0, xmm1\n"
-        "movq rax, xmm0\n   add r10, rax\n   shl r11, 6\n   sub r9, r11\n   cmp r9, 64\n   jae 11b\n"
-        "20: cmp r9, 16\n   jb 40f\n   mov eax, 0xbfbfbfbf\n   movd xmm5, eax\n   pshufd xmm5, xmm5, 0\n"
-        "pxor xmm4, xmm4\n   pxor xmm0, xmm0\n"
-        ".p2align 4\n21: movdqu xmm2, xmmword ptr [r8]\n   add r8, 16\n   pcmpgtb xmm2, xmm5\n   psubb xmm0, xmm2\n"
-        "sub r9, 16\n   cmp r9, 16\n   jae 21b\n   psadbw xmm0, xmm4\n   pshufd xmm1, xmm0, 0xee\n"
-        "paddq xmm0, xmm1\n   movq rax, xmm0\n   add r10, rax\n"
-        "40: test r9, r9\n   jz 8f\n"
-        ".p2align 4\n41: cmp byte ptr [r8], -64\n   setge al\n   movzx eax, al\n   add r10, rax\n   inc r8\n   dec r9\n   jnz 41b\n"
-        "8: mov rax, r10\n"
-        "9: ret\n"
-        SEH_ENDPROC
-        END(ui_text_utf8_count)
-
-        /* ui_text_utf8_next(bytes, len, off) -> rax: 4-byte SWAR branchless UTF-8 step */
-        FUNC(ui_text_utf8_next)
-        "test " X64_ARG0 ", " X64_ARG0 "\n   jz 9f\n   cmp " X64_ARG2 ", " X64_ARG1 "\n   jae 9f\n"
-        "lea rax, [" X64_ARG2 " + 1]\n   lea r11, [" X64_ARG1 " - 4]\n   cmp " X64_ARG1 ", 4\n   jb 3f\n"
-        "1: cmp rax, r11\n   ja 3f\n   mov r10d, dword ptr [" X64_ARG0 " + rax]\n   lea r9d, [r10 + r10]\n"
-        "not r10d\n   or r10d, r9d\n   and r10d, 0x80808080\n   jz 2f\n"
-        "bsf r10d, r10d\n   shr r10d, 3\n   add rax, r10\n   ret\n"
-        "2: add rax, 4\n   jmp 1b\n"
-        "3: cmp rax, " X64_ARG1 "\n   jae 9f\n   cmp byte ptr [" X64_ARG0 " + rax], -64\n   jge 8f\n"
-        "inc rax\n   jmp 3b\n"
-        "8: ret\n"
-        "9: mov rax, " X64_ARG1 "\n   ret\n"
-        END(ui_text_utf8_next)
-
-        /* ui_text_utf8_prev(bytes, off) -> rax: 4-byte SWAR branchless reverse UTF-8 step */
-        FUNC(ui_text_utf8_prev)
-        "test " X64_ARG0 ", " X64_ARG0 "\n   jz 9f\n   mov rax, " X64_ARG1 "\n   test rax, rax\n   jz 9f\n"
-        "1: cmp rax, 4\n   jb 3f\n   mov r10d, dword ptr [" X64_ARG0 " + rax - 4]\n   lea r11d, [r10 + r10]\n"
-        "not r10d\n   or r10d, r11d\n   and r10d, 0x80808080\n   jz 2f\n"
-        "bsr r10d, r10d\n   xor r10d, 31\n   shr r10d, 3\n   dec rax\n   sub rax, r10\n   ret\n"
-        "2: sub rax, 4\n   jmp 1b\n"
-        "3: test rax, rax\n   jz 9f\n"
-        "4: dec rax\n   jz 8f\n   cmp byte ptr [" X64_ARG0 " + rax], -64\n   jl 4b\n"
-        "8: ret\n"
-        "9: xor eax, eax\n   ret\n"
-        END(ui_text_utf8_prev)
-
-        /* ui_text_index_lines(bytes, len, starts_out, cap) -> rax: runtime AVX2 (32B) + SSE2 (16B) */
-        FUNC(ui_text_index_lines)
-        SEH_PROC(ui_text_index_lines)
-        "push rbx\n"
-        SEH_PUSHREG(rbx)
-        "push r12\n"
-        SEH_PUSHREG(r12)
-        SEH_ENDPROLOGUE
-        "mov r8, " X64_ARG0 "\n"
-        "mov r9, " X64_ARG1 "\n"
-        "mov r10, " X64_ARG2 "\n"
-        "mov r11, " X64_ARG3 "\n"
-        "xor ecx, ecx\n   test r10, r10\n   cmovz r11, rcx\n   test r11, r11\n   jz 10f\n   mov qword ptr [r10], 0\n"
-        "10: mov ebx, 1\n   test r8, r8\n   jz 9f\n   test r9, r9\n   jz 9f\n   xor r12d, r12d\n"
-        "cmp r9, 16\n   jb 40f\n   cmp r9, 32\n   jb 20f\n"
-        CALL(ui_text_probe_avx2)
-        "test eax, eax\n   jz 20f\n"
-        "mov eax, 0x0a0a0a0a\n   vmovd xmm1, eax\n   vpbroadcastd ymm1, xmm1\n   lea rdx, [r9 - 32]\n"
-        ".p2align 4\n1: vmovdqu ymm0, ymmword ptr [r8 + r12]\n   vpcmpeqb ymm0, ymm0, ymm1\n   vpmovmskb eax, ymm0\n"
-        "test eax, eax\n   jz 3f\n"
-        ".p2align 4\n2: bsf ecx, eax\n   lea rcx, [r12 + rcx + 1]\n   cmp rbx, r11\n   jae 21f\n   mov qword ptr [r10 + rbx*8], rcx\n"
-        "21: inc rbx\n   lea ecx, [eax - 1]\n   and eax, ecx\n   jnz 2b\n"
-        "3: add r12, 32\n   cmp r12, rdx\n   jbe 1b\n   vzeroupper\n"
-        "20: lea rdx, [r9 - 16]\n   cmp r12, rdx\n   ja 40f\n   mov eax, 0x0a0a0a0a\n   movd xmm1, eax\n   pshufd xmm1, xmm1, 0\n"
-        ".p2align 4\n22: movdqu xmm0, xmmword ptr [r8 + r12]\n   pcmpeqb xmm0, xmm1\n   pmovmskb eax, xmm0\n   test eax, eax\n   jz 24f\n"
-        ".p2align 4\n23: bsf ecx, eax\n   lea rcx, [r12 + rcx + 1]\n   cmp rbx, r11\n   jae 231f\n   mov qword ptr [r10 + rbx*8], rcx\n"
-        "231: inc rbx\n   lea ecx, [eax - 1]\n   and eax, ecx\n   jnz 23b\n"
-        "24: add r12, 16\n   cmp r12, rdx\n   jbe 22b\n"
-        "40: cmp r12, r9\n   jae 9f\n"
-        ".p2align 4\n41: cmp byte ptr [r8 + r12], 10\n   lea r12, [r12 + 1]\n   jne 42f\n   cmp rbx, r11\n   jae 411f\n"
-        "mov qword ptr [r10 + rbx*8], r12\n"
-        "411: inc rbx\n"
-        "42: cmp r12, r9\n   jb 41b\n"
-        "9: mov rax, rbx\n   pop r12\n   pop rbx\n   ret\n"
-        SEH_ENDPROC
-        END(ui_text_index_lines)
-
-        /* ui_text_line_of_offset(starts, lines, offset) -> rax: pointer-based O(log n) branchless bsearch */
-        FUNC(ui_text_line_of_offset)
-        "xor eax, eax\n   test " X64_ARG0 ", " X64_ARG0 "\n   jz 9f\n   cmp " X64_ARG1 ", 1\n   jbe 9f\n"
-        "mov rax, " X64_ARG0 "\n"
-        "1: mov r10, " X64_ARG1 "\n   shr r10, 1\n   lea r11, [rax + r10*8]\n   cmp qword ptr [r11], " X64_ARG2 "\n"
-        "cmovbe rax, r11\n   sub " X64_ARG1 ", r10\n   cmp " X64_ARG1 ", 1\n   ja 1b\n"
-        "sub rax, " X64_ARG0 "\n   shr rax, 3\n"
-        "9: ret\n"
-        END(ui_text_line_of_offset)
-
-        /* ui_text_word_next(bytes, len, off) -> rax: branchless 256B LUT class scan */
-        FUNC(ui_text_word_next)
-        "mov rax, " X64_ARG2 "\n   test " X64_ARG0 ", " X64_ARG0 "\n   jz 9f\n   cmp rax, " X64_ARG1 "\n   jae 9f\n"
-        ADDRESS("r10", PRIVATE(ui_word_cls_lut))
-        "1: movzx r11d, byte ptr [" X64_ARG0 " + rax]\n   movzx r11d, byte ptr [r10 + r11]\n   test r11d, r11d\n   jnz 2f\n"
-        "inc rax\n   cmp rax, " X64_ARG1 "\n   jb 1b\n   mov rax, " X64_ARG1 "\n   ret\n"
-        "2: inc rax\n   cmp rax, " X64_ARG1 "\n   jae 8f\n   movzx r9d, byte ptr [" X64_ARG0 " + rax]\n"
-        "cmp byte ptr [r10 + r9], r11b\n   je 2b\n"
-        "8: ret\n"
-        "9: mov rax, " X64_ARG1 "\n   ret\n"
-        END(ui_text_word_next)
-
-        /* ui_text_word_prev(bytes, len, off) -> rax: branchless 256B LUT reverse class scan */
-        FUNC(ui_text_word_prev)
-        "mov rax, " X64_ARG2 "\n   cmp rax, " X64_ARG1 "\n   cmova rax, " X64_ARG1 "\n"
-        "test " X64_ARG0 ", " X64_ARG0 "\n   jz 9f\n   test rax, rax\n   jz 9f\n"
-        ADDRESS("r10", PRIVATE(ui_word_cls_lut))
-        "1: movzx r11d, byte ptr [" X64_ARG0 " + rax - 1]\n   movzx r11d, byte ptr [r10 + r11]\n   test r11d, r11d\n   jnz 2f\n"
-        "dec rax\n   jnz 1b\n   ret\n"
-        "2: dec rax\n   jz 8f\n   movzx r9d, byte ptr [" X64_ARG0 " + rax - 1]\n"
-        "cmp byte ptr [r10 + r9], r11b\n   je 2b\n"
-        "8: ret\n"
-        "9: xor eax, eax\n   ret\n"
-        END(ui_text_word_prev)
-
-        /* ui_caret_phase(now, since, cycle, next_due) -> eax: flat fast-path + magic /100 & %16M */
-        FUNC(ui_caret_phase)
-        SEH_PROC(ui_caret_phase)
-        "push rbx\n"
-        SEH_PUSHREG(rbx)
-        "push r12\n"
-        SEH_PUSHREG(r12)
-        "push r13\n"
-        SEH_PUSHREG(r13)
-        "push r14\n"
-        SEH_PUSHREG(r14)
-        "push r15\n"
-        SEH_PUSHREG(r15)
-        SEH_ENDPROLOGUE
-        "mov r8, " X64_ARG0 "\n"
-        "mov r9, " X64_ARG1 "\n"
-        "mov r10, " X64_ARG2 "\n"
-        "mov r11, " X64_ARG3 "\n"
-        "test r11, r11\n   jz 10f\n   mov qword ptr [r11], 0\n"
-        "10: test r10, r10\n   jz 90f\n   mov rbx, r10\n   shr rbx, 1\n   lea rax, [rbx + rbx*2]\n"
-        "lea rax, [rax + rax*4]\n   shr rax, 2\n   mov rcx, 0xa3d70a3d70a3d70b\n   mul rcx\n   shr rdx, 4\n"
-        "mov r12, rdx\n   mov r13, rdx\n   shr r13, 1\n"
-        "mov rcx, r10\n   shr rcx, 2\n   cmp r8, r9\n   jb 11f\n   mov rax, r8\n   sub rax, r9\n   add rax, rcx\n"
-        "cmp rax, r10\n   jb 12f\n   xor edx, edx\n   div r10\n   mov rcx, rdx\n   jmp 11f\n"
-        "12: mov rcx, rax\n"
-        "11: mov r14, rbx\n   sub r14, r13\n   lea r15, [rbx + r13]\n   mov r9, r10\n   sub r9, r13\n"
-        "cmp rcx, r13\n   jb 20f\n   cmp rcx, r14\n   jb 30f\n   cmp rcx, r15\n   jb 21f\n   cmp rcx, r9\n   jb 31f\n"
-        "mov rbx, r10\n   sub rbx, rcx\n   jmp 25f\n"
-        "20: mov rbx, r13\n   sub rbx, rcx\n   jmp 25f\n"
-        "21: mov rbx, r15\n   sub rbx, rcx\n"
-        "25: mov rax, rcx\n   shr rax, 10\n   mov rdx, 0x8637bd05af6c69b6\n   mul rdx\n"
-        "shr rdx, 13\n   imul rdx, rdx, 16000000\n   mov rax, rcx\n   sub rax, rdx\n"
-        "test r11, r11\n   jz 26f\n   mov edx, 16000000\n   sub rdx, rax\n   cmp rbx, rdx\n   cmova rbx, rdx\n"
-        "add rbx, r8\n   mov qword ptr [r11], rbx\n"
-        "26: sub rcx, rax\n"
-        "cmp rcx, r13\n   jb 40f\n   cmp rcx, r14\n   jb 90f\n   cmp rcx, r15\n   jb 41f\n   cmp rcx, r9\n   jb 91f\n"
-        "sub rcx, r9\n   mov ebx, 1\n   jmp 45f\n"
-        "40: add rcx, r13\n   mov ebx, 1\n   jmp 45f\n"
-        "41: sub rcx, r14\n   xor ebx, ebx\n"
-        "45: mov rax, rcx\n   shl rax, 16\n   xor edx, edx\n   div r12\n   mov rcx, rax\n   imul rcx, rax\n"
-        "lea rdx, [rcx + rcx*2]\n   shl rdx, 16\n   imul rcx, rax\n   add rcx, rcx\n   sub rdx, rcx\n   shr rdx, 32\n"
-        "mov rax, rdx\n   shl rax, 8\n   sub rax, rdx\n   shr eax, 16\n   mov edx, 255\n   sub edx, eax\n"
-        "test ebx, ebx\n   cmovz eax, edx\n   pop r15\n   pop r14\n   pop r13\n   pop r12\n   pop rbx\n   ret\n"
-        "30: test r11, r11\n   jz 90f\n   sub r14, rcx\n   add r14, r8\n   mov qword ptr [r11], r14\n"
-        "90: mov eax, 255\n   pop r15\n   pop r14\n   pop r13\n   pop r12\n   pop rbx\n   ret\n"
-        "31: test r11, r11\n   jz 91f\n   sub r9, rcx\n   add r9, r8\n   mov qword ptr [r11], r9\n"
-        "91: xor eax, eax\n   pop r15\n   pop r14\n   pop r13\n   pop r12\n   pop rbx\n   ret\n"
-        SEH_ENDPROC
-        END(ui_caret_phase)
-
-        /* ui_select_clamp(anchor, active, len, out) -> eax: optimal dual-cmp schedule */
-        FUNC(ui_select_clamp)
-        "cmp " X64_ARG0 ", " X64_ARG2 "\n   cmova " X64_ARG0 ", " X64_ARG2 "\n"
-        "cmp " X64_ARG1 ", " X64_ARG2 "\n   cmovb " X64_ARG2 ", " X64_ARG1 "\n"
-        "test " X64_ARG3 ", " X64_ARG3 "\n   jz 9f\n"
-        "xor eax, eax\n   xor r11d, r11d\n   cmp " X64_ARG0 ", " X64_ARG2 "\n"
-        "setne al\n   sete r11b\n   mov dword ptr [" X64_ARG3 " + 32], r11d\n"
-        "xor r10d, r10d\n   cmp " X64_ARG1 ", " X64_ARG0 "\n   setb r10b\n"
-        "mov r11, " X64_ARG0 "\n   cmovb r11, " X64_ARG2 "\n   mov " X64_ARG1 ", " X64_ARG2 "\n"
-        "cmovb " X64_ARG1 ", " X64_ARG0 "\n   mov qword ptr [" X64_ARG3 "], r11\n"
-        "mov qword ptr [" X64_ARG3 " + 8], " X64_ARG1 "\n   mov qword ptr [" X64_ARG3 " + 16], " X64_ARG0 "\n"
-        "mov qword ptr [" X64_ARG3 " + 24], " X64_ARG2 "\n   mov dword ptr [" X64_ARG3 " + 36], r10d\n   ret\n"
-        "9: xor eax, eax\n   cmp " X64_ARG0 ", " X64_ARG2 "\n   setne al\n   ret\n"
-        END(ui_select_clamp)
 
         /* ui_tokens_split_scan(bytes, len, sep, out, cap) -> eax: runtime AVX2 (32B) + SSE2 (16B) */
         FUNC(ui_tokens_split_scan)
@@ -5085,143 +3246,6 @@ __asm__(
 __asm__(
         TEXT
 
-        /* ui_text_utf8_count(a0=bytes, a1=len) -> a0: RV64IM 8B SWAR continuation count */
-        FUNC(ui_text_utf8_count)
-        "beqz a0, 9f\n   beqz a1, 9f\n   mv a2, a1\n   li t5, 0x8080808080808080\n   li t6, 0x0101010101010101\n"
-        "li t4, 8\n   bltu a1, t4, 2f\n"
-        "1: ld t0, 0(a0)\n   addi a0, a0, 8\n   slli t1, t0, 1\n   not t1, t1\n   and t0, t0, t1\n"
-        "and t0, t0, t5\n   srli t0, t0, 7\n   mul t0, t0, t6\n   srli t0, t0, 56\n   sub a2, a2, t0\n"
-        "addi a1, a1, -8\n   bgeu a1, t4, 1b\n"
-        "2: beqz a1, 8f\n   li t3, -64\n"
-        "3: lb t0, 0(a0)\n   addi a0, a0, 1\n   bge t0, t3, 4f\n   addi a2, a2, -1\n"
-        "4: addi a1, a1, -1\n   bnez a1, 3b\n"
-        "8: mv a0, a2\n   ret\n"
-        "9: li a0, 0\n   ret\n"
-        END(ui_text_utf8_count)
-
-        /* ui_text_utf8_next(a0=bytes, a1=len, a2=off) -> a0 */
-        FUNC(ui_text_utf8_next)
-        "beqz a0, 9f\n   bgeu a2, a1, 9f\n   addi a2, a2, 1\n   li t1, -64\n"
-        ".p2align 4\n1: bgeu a2, a1, 9f\n   add t2, a0, a2\n   lb t0, 0(t2)\n   bge t0, t1, 8f\n   addi a2, a2, 1\n   j 1b\n"
-        "8: mv a0, a2\n   ret\n"
-        "9: mv a0, a1\n   ret\n"
-        END(ui_text_utf8_next)
-
-        /* ui_text_utf8_prev(a0=bytes, a1=off) -> a0 */
-        FUNC(ui_text_utf8_prev)
-        "beqz a0, 9f\n   beqz a1, 9f\n   addi a1, a1, -1\n   li t1, -64\n"
-        ".p2align 4\n1: beqz a1, 8f\n   add t2, a0, a1\n   lb t0, 0(t2)\n   bge t0, t1, 8f\n   addi a1, a1, -1\n   j 1b\n"
-        "8: mv a0, a1\n   ret\n"
-        "9: li a0, 0\n   ret\n"
-        END(ui_text_utf8_prev)
-
-        /* ui_text_index_lines(a0=bytes, a1=len, a2=starts_out, a3=cap) -> a0: RV64IM 8B SWAR newline scan */
-        FUNC(ui_text_index_lines)
-        "bnez a2, 10f\n   li a3, 0\n"
-        "10: beqz a3, 11f\n   sd zero, 0(a2)\n"
-        "11: li a4, 1\n   beqz a0, 9f\n   beqz a1, 9f\n   li a5, 0\n   li t5, 0x0a0a0a0a0a0a0a0a\n"
-        "li t6, 0x0101010101010101\n   li a6, 0x8080808080808080\n   li a7, 8\n"
-        ".p2align 4\n1: sub t0, a1, a5\n   bltu t0, a7, 4f\n   add t1, a0, a5\n   ld t2, 0(t1)\n   xor t2, t2, t5\n"
-        "sub t3, t2, t6\n   not t2, t2\n   and t3, t3, t2\n   and t3, t3, a6\n   bnez t3, 2f\n"
-        "addi a5, a5, 8\n   j 1b\n"
-        "2: li t4, 0\n"
-        "3: lbu t2, 0(t1)\n   addi t1, t1, 1\n   addi a5, a5, 1\n   li t3, 10\n   bne t2, t3, 31f\n"
-        "bgeu a4, a3, 30f\n   slli t3, a4, 3\n   add t3, a2, t3\n   sd a5, 0(t3)\n"
-        "30: addi a4, a4, 1\n"
-        "31: addi t4, t4, 1\n   bltu t4, a7, 3b\n   j 1b\n"
-        "4: bgeu a5, a1, 9f\n   li t4, 10\n"
-        "5: add t1, a0, a5\n   lbu t2, 0(t1)\n   addi a5, a5, 1\n   bne t2, t4, 6f\n"
-        "bgeu a4, a3, 51f\n   slli t3, a4, 3\n   add t3, a2, t3\n   sd a5, 0(t3)\n"
-        "51: addi a4, a4, 1\n"
-        "6: bltu a5, a1, 5b\n"
-        "9: mv a0, a4\n   ret\n"
-        END(ui_text_index_lines)
-
-        /* ui_text_line_of_offset(a0=starts, a1=lines, a2=offset) -> a0 */
-        FUNC(ui_text_line_of_offset)
-        "beqz a0, 9f\n   li t0, 1\n   bleu a1, t0, 9f\n   li a3, 0\n"
-        "1: srli t1, a1, 1\n   add t2, a3, t1\n   slli t3, t2, 3\n   add t3, a0, t3\n   ld t4, 0(t3)\n"
-        "bgtu t4, a2, 2f\n   mv a3, t2\n"
-        "2: sub a1, a1, t1\n   bgtu a1, t0, 1b\n   mv a0, a3\n   ret\n"
-        "9: li a0, 0\n   ret\n"
-        END(ui_text_line_of_offset)
-
-        /* ui_text_word_next(a0=bytes, a1=len, a2=off) -> a0 */
-        FUNC(ui_text_word_next)
-        "beqz a0, 9f\n   bgeu a2, a1, 9f\n   li t4, 0x0000000100003e00\n   li a5, 32\n"
-        "1: add t0, a0, a2\n   lbu t1, 0(t0)\n   bgtu t1, a5, 2f\n   srl t2, t4, t1\n   andi t2, t2, 1\n"
-        "beqz t2, 2f\n   addi a2, a2, 1\n   bltu a2, a1, 1b\n   mv a0, a1\n   ret\n"
-        "2: li t5, 0x03ff000000000000\n   li t6, 0x07fffffe87fffffe\n   li a6, 128\n   li a7, 64\n"
-        "bgeu t1, a6, 3f\n   bgeu t1, a7, 21f\n   srl t2, t5, t1\n   andi t2, t2, 1\n   bnez t2, 3f\n   j 5f\n"
-        "21: srl t2, t6, t1\n   andi t2, t2, 1\n   beqz t2, 5f\n"
-        "3: addi a2, a2, 1\n   bgeu a2, a1, 8f\n   add t0, a0, a2\n   lbu t1, 0(t0)\n   bgeu t1, a6, 3b\n"
-        "bgeu t1, a7, 31f\n   srl t2, t5, t1\n   andi t2, t2, 1\n   bnez t2, 3b\n   mv a0, a2\n   ret\n"
-        "31: srl t2, t6, t1\n   andi t2, t2, 1\n   bnez t2, 3b\n   mv a0, a2\n   ret\n"
-        "5: addi a2, a2, 1\n   bgeu a2, a1, 8f\n   add t0, a0, a2\n   lbu t1, 0(t0)\n   bgeu t1, a6, 8f\n"
-        "bgtu t1, a5, 6f\n   srl t2, t4, t1\n   andi t2, t2, 1\n   bnez t2, 8f\n"
-        "6: bgeu t1, a7, 61f\n   srl t2, t5, t1\n   andi t2, t2, 1\n   beqz t2, 5b\n   mv a0, a2\n   ret\n"
-        "61: srl t2, t6, t1\n   andi t2, t2, 1\n   beqz t2, 5b\n"
-        "8: mv a0, a2\n   ret\n"
-        "9: mv a0, a1\n   ret\n"
-        END(ui_text_word_next)
-
-        /* ui_text_word_prev(a0=bytes, a1=len, a2=off) -> a0 */
-        FUNC(ui_text_word_prev)
-        "bleu a2, a1, 10f\n   mv a2, a1\n"
-        "10: beqz a0, 9f\n   beqz a2, 9f\n   li t4, 0x0000000100003e00\n   li a5, 32\n"
-        "1: addi t3, a2, -1\n   add t0, a0, t3\n   lbu t1, 0(t0)\n   bgtu t1, a5, 2f\n   srl t2, t4, t1\n"
-        "andi t2, t2, 1\n   beqz t2, 2f\n   mv a2, t3\n   bnez a2, 1b\n   li a0, 0\n   ret\n"
-        "2: li t5, 0x03ff000000000000\n   li t6, 0x07fffffe87fffffe\n   li a6, 128\n   li a7, 64\n"
-        "bgeu t1, a6, 3f\n   bgeu t1, a7, 21f\n   srl t2, t5, t1\n   andi t2, t2, 1\n   bnez t2, 3f\n   j 5f\n"
-        "21: srl t2, t6, t1\n   andi t2, t2, 1\n   beqz t2, 5f\n"
-        "3: mv a2, t3\n   beqz a2, 8f\n   addi t3, a2, -1\n   add t0, a0, t3\n   lbu t1, 0(t0)\n   bgeu t1, a6, 3b\n"
-        "bgeu t1, a7, 31f\n   srl t2, t5, t1\n   andi t2, t2, 1\n   bnez t2, 3b\n   mv a0, a2\n   ret\n"
-        "31: srl t2, t6, t1\n   andi t2, t2, 1\n   bnez t2, 3b\n   mv a0, a2\n   ret\n"
-        "5: mv a2, t3\n   beqz a2, 8f\n   addi t3, a2, -1\n   add t0, a0, t3\n   lbu t1, 0(t0)\n   bgeu t1, a6, 8f\n"
-        "bgtu t1, a5, 6f\n   srl t2, t4, t1\n   andi t2, t2, 1\n   bnez t2, 8f\n"
-        "6: bgeu t1, a7, 61f\n   srl t2, t5, t1\n   andi t2, t2, 1\n   beqz t2, 5b\n   mv a0, a2\n   ret\n"
-        "61: srl t2, t6, t1\n   andi t2, t2, 1\n   beqz t2, 5b\n"
-        "8: mv a0, a2\n   ret\n"
-        "9: li a0, 0\n   ret\n"
-        END(ui_text_word_prev)
-
-        /* ui_caret_phase(a0=now, a1=since, a2=cycle, a3=next_due) -> a0 */
-        FUNC(ui_caret_phase)
-        "beqz a3, 10f\n   sd zero, 0(a3)\n"
-        "10: beqz a2, 90f\n   srli t0, a2, 1\n   li t1, 15\n   mul t1, t0, t1\n   li t2, 100\n   divu t1, t1, t2\n"
-        "srli t2, t1, 1\n   srli t3, a2, 2\n   bltu a0, a1, 11f\n   sub t4, a0, a1\n   add t4, t4, t3\n"
-        "bltu t4, a2, 12f\n   remu t4, t4, a2\n"
-        "12: mv t3, t4\n"
-        "11: sub a4, t0, t2\n   add a5, t0, t2\n   sub a6, a2, t2\n"
-        "bltu t3, t2, 20f\n   bltu t3, a4, 30f\n   bltu t3, a5, 21f\n   bltu t3, a6, 31f\n   sub a7, a2, t3\n   j 25f\n"
-        "20: sub a7, t2, t3\n   j 25f\n"
-        "21: sub a7, a5, t3\n"
-        "25: li t4, 16000000\n   remu t5, t3, t4\n   beqz a3, 26f\n   sub t6, t4, t5\n   bltu a7, t6, 251f\n   mv a7, t6\n"
-        "251: add a7, a0, a7\n   sd a7, 0(a3)\n"
-        "26: sub t3, t3, t5\n   bltu t3, t2, 40f\n   bltu t3, a4, 90f\n   bltu t3, a5, 41f\n   bltu t3, a6, 91f\n"
-        "sub t4, t3, a6\n   li t5, 1\n   j 45f\n"
-        "40: add t4, t3, t2\n   li t5, 1\n   j 45f\n"
-        "41: sub t4, t3, a4\n   li t5, 0\n"
-        "45: slli t4, t4, 16\n   divu t4, t4, t1\n   mul t6, t4, t4\n   slli a7, t6, 1\n   add a7, a7, t6\n"
-        "slli a7, a7, 16\n   mul t6, t6, t4\n   slli t6, t6, 1\n   sub a7, a7, t6\n   srli a7, a7, 32\n"
-        "slli t6, a7, 8\n   sub a7, t6, a7\n   srli a0, a7, 16\n   bnez t5, 46f\n   li t6, 255\n   sub a0, t6, a0\n"
-        "46: ret\n"
-        "30: beqz a3, 90f\n   sub a7, a4, t3\n   add a7, a0, a7\n   sd a7, 0(a3)\n"
-        "90: li a0, 255\n   ret\n"
-        "31: beqz a3, 91f\n   sub a7, a6, t3\n   add a7, a0, a7\n   sd a7, 0(a3)\n"
-        "91: li a0, 0\n   ret\n"
-        END(ui_caret_phase)
-
-        /* ui_select_clamp(a0=anchor, a1=active, a2=len, a3=out) -> a0 */
-        FUNC(ui_select_clamp)
-        "bleu a0, a2, 1f\n   mv a0, a2\n"
-        "1: bleu a1, a2, 2f\n   mv a1, a2\n"
-        "2: sltu t0, a1, a0\n   mv t1, a0\n   mv t2, a1\n   beqz t0, 3f\n   mv t1, a1\n   mv t2, a0\n"
-        "3: sub t3, t2, t1\n   seqz t3, t3\n   beqz a3, 4f\n   sd t1, 0(a3)\n   sd t2, 8(a3)\n"
-        "sd a0, 16(a3)\n   sd a1, 24(a3)\n   sw t3, 32(a3)\n   sw t0, 36(a3)\n"
-        "4: xori a0, t3, 1\n   ret\n"
-        END(ui_select_clamp)
-
         /* ui_tokens_split_scan(a0=bytes, a1=len, a2=sep, a3=out, a4=cap) -> a0 */
         FUNC(ui_tokens_split_scan)
         "zext.w a4, a4\n   beqz a0, 9f\n   beqz a1, 9f\n   beqz a4, 9f\n   andi a2, a2, 255\n"
@@ -5274,13 +3298,7 @@ __asm__(
             banks + vdivpd 4-channel prologue) + AVX2 (8px) + SSE2 (4px) on x86-64.
           - ui_widgets_hit_first uses 4-wide NEON / runtime AVX2+SSE2 early-out scans.
 
-        SIZE-NOTE: ui_range_ratio CLZ/BSR shift + <2^32 fast path for 1.48x-2.77x speedup over while-loop
         SIZE-NOTE: ui_range_snap single-div / pow2 zero-div snapping for 1.03x-2.11x speedup over 2-div C
-        SIZE-NOTE: ui_slider_thumb_x unsigned <=UI_ONE fast path for 1.00x-1.15x speedup
-        SIZE-NOTE: ui_slider_from_px tight 128-bit Q30 scale for 1.02x-1.07x speedup
-        SIZE-NOTE: ui_rgb_to_hsv zero-division T6 reciprocal table for 1.02x-1.08x speedup
-        SIZE-NOTE: ui_colour_bar_row 8px NEON / runtime planar AVX-512+AVX2+SSE2 for 1.02x-1.29x speedup
-        SIZE-NOTE: ui_widgets_hit_first 4-rect NEON / runtime AVX2+SSE2 early-out scan for 2.01x-2.34x speedup
 */
 #ifndef LIB_UI_WIDGETS_H
 #define LIB_UI_WIDGETS_H
@@ -5320,13 +3338,7 @@ typedef uint64_t ui_u64;
 #endif
 
 
-ui_i64 ui_range_ratio(ui_i64 low, ui_i64 high, ui_i64 value);
 ui_i64 ui_range_snap(ui_i64 low, ui_i64 high, ui_i64 step, ui_i64 value);
-ui_i32 ui_slider_thumb_x(ui_i32 track_x, ui_i32 track_w, ui_i32 thumb_w, ui_i64 ratio_q30);
-ui_i64 ui_slider_from_px(ui_i32 px, ui_i32 track_x, ui_i32 track_w, ui_i32 thumb_w, ui_i64 low, ui_i64 high);
-void   ui_rgb_to_hsv(ui_u32 rgb, ui_u32 out_hsv_q16[3]);
-void   ui_colour_bar_row(ui_u32 *dst, ui_u32 count, ui_u32 c0_argb, ui_u32 c1_argb);
-ui_i32 ui_widgets_hit_first(const ui_i32 *rects4, ui_u32 count, ui_i32 px, ui_i32 py);
 
 #endif /* LIB_UI_WIDGETS_H */
 
@@ -5377,19 +3389,6 @@ __asm__(
         UI_W_RECIP38_6_TABLE
         TEXT
 
-        /* ui_range_ratio(x0=low, x1=high, x2=value) -> x0 */
-        FUNC(ui_range_ratio)
-        BTI_C
-        "cmp x1, x0\n   b.le 9f\n   cmp x2, x0\n   b.le 9f\n   cmp x2, x1\n   b.ge 8f\n"
-        "sub x3, x2, x0\n   sub x4, x1, x0\n   lsr x5, x3, #32\n   cbnz x5, 1f\n"
-        "lsl x3, x3, #30\n   add x3, x3, x4, lsr #1\n   udiv x0, x3, x4\n   ret\n"
-        "1: clz x5, x3\n   subs x5, x5, #2\n   csel x5, xzr, x5, lt\n   mov w6, #30\n   cmp x5, x6\n"
-        "csel x5, x6, x5, gt\n   sub x6, x6, x5\n   lsr x4, x4, x6\n   cbz x4, 9f\n   lsl x3, x3, x5\n"
-        "add x3, x3, x4, lsr #1\n   udiv x0, x3, x4\n   ret\n"
-        "8: movz x0, #0x4000, lsl #16\n   ret\n"
-        "9: mov x0, #0\n   ret\n"
-        END(ui_range_ratio)
-
         /* ui_range_snap(x0=low, x1=high, x2=step, x3=value) -> x0: single-div direct rounded n*step */
         FUNC(ui_range_snap)
         BTI_C
@@ -5401,100 +3400,6 @@ __asm__(
         "9: ret\n"
         END(ui_range_snap)
 
-        /* ui_slider_thumb_x(w0=track_x, w1=track_w, w2=thumb_w, x3=ratio_q30) -> w0 */
-        FUNC(ui_slider_thumb_x)
-        BTI_C
-        "sxtw x1, w1\n   sxtw x2, w2\n   subs x1, x1, x2\n   b.le 9f\n   orr x4, xzr, #0x40000000\n"
-        "cmp x3, x4\n   b.hi 1f\n"
-        "2: orr x5, xzr, #0x20000000\n   madd x1, x3, x1, x5\n   lsr x1, x1, #30\n   add w0, w0, w1\n"
-        "9: ret\n"
-        "1: cmp x3, #0\n   csel x3, xzr, x4, lt\n   b 2b\n"
-        END(ui_slider_thumb_x)
-
-        /* ui_slider_from_px(w0=px, w1=track_x, w2=track_w, w3=thumb_w, x4=low, x5=high) -> x0 */
-        FUNC(ui_slider_from_px)
-        BTI_C
-        "cmp x5, x4\n   b.le 9f\n   sxtw x2, w2\n   sxtw x3, w3\n   subs x6, x2, x3\n   b.le 9f\n"
-        "sxtw x0, w0\n   sxtw x1, w1\n   sub x7, x0, x1\n   sub x7, x7, x3, asr #1\n   cmp x7, #0\n"
-        "b.le 9f\n   cmp x7, x6\n   b.ge 8f\n   lsl x7, x7, #30\n   add x7, x7, x6, lsr #1\n"
-        "udiv x7, x7, x6\n   sub x8, x5, x4\n   movz x9, #0x2000, lsl #16\n   mul x10, x7, x8\n"
-        "umulh x11, x7, x8\n   adds x10, x10, x9\n   adc x11, x11, xzr\n   extr x10, x11, x10, #30\n"
-        "add x0, x4, x10\n   ret\n"
-        "8: mov x0, x5\n   ret\n"
-        "9: mov x0, x4\n   ret\n"
-        END(ui_slider_from_px)
-
-        /* ui_rgb_to_hsv(w0=rgb, x1=out_hsv_q16): zero hardware divisions, overlapped T6 loads */
-        FUNC(ui_rgb_to_hsv)
-        BTI_C
-        "ubfx w2, w0, #16, #8\n   ubfx w3, w0, #8, #8\n   and w4, w0, #255\n"
-        "subs w14, w2, w3\n   csel w5, w2, w3, hi\n   csel w6, w2, w3, lo\n"
-        "cmp w5, w4\n   csel w5, w5, w4, hi\n   cmp w6, w4\n   csel w6, w6, w4, lo\n"
-        "add w7, w5, w5, lsl #8\n   add w7, w7, w5, lsr #7\n   subs w6, w5, w6\n   b.eq 9f\n"
-        ADDRESS("x8", PRIVATE(ui_w_recip38_6))
-        "ldr x9, [x8, x5, lsl #3]\n   ldr x10, [x8, x6, lsl #3]\n"
-        "lsr w11, w5, #1\n   orr w11, w11, w6, lsl #16\n   add x11, x11, x11, lsl #1\n"
-        "lsl x11, x11, #1\n   mul x11, x11, x9\n   lsr x11, x11, #38\n"
-        "add w14, w14, w6, lsl #2\n   sub w13, w4, w2\n   add w13, w13, w6, lsl #1\n"
-        "cmp w5, w3\n   csel w14, w13, w14, eq\n   sub w12, w3, w4\n   cmp w5, w2\n"
-        "csel w12, w12, w14, eq\n   add w13, w6, w6, lsl #1\n   lsl w14, w13, #1\n"
-        "and w14, w14, w12, asr #31\n   add w12, w12, w14\n   add x12, x13, x12, lsl #16\n"
-        "mul x12, x12, x10\n   lsr x12, x12, #38\n   stp w12, w11, [x1]\n   str w7, [x1, #8]\n   ret\n"
-        "9: stp wzr, wzr, [x1]\n   str w7, [x1, #8]\n   ret\n"
-        END(ui_rgb_to_hsv)
-
-        /* ui_colour_bar_row(x0=dst, w1=count, w2=c0_argb, w3=c1_argb): 8px NEON gradient */
-        FUNC(ui_colour_bar_row)
-        BTI_C
-        "cbz w1, 9f\n   cmp w1, #1\n   b.eq 8f\n   sub w4, w1, #1\n"
-        "and w5, w2, #255\n   and w6, w3, #255\n   sub w6, w6, w5\n   lsl w6, w6, #16\n   sdiv w6, w6, w4\n"
-        "lsl w5, w5, #16\n   add w5, w5, #32768\n"
-        "ubfx w7, w2, #8, #8\n   ubfx w8, w3, #8, #8\n   sub w8, w8, w7\n   lsl w8, w8, #16\n   sdiv w8, w8, w4\n"
-        "lsl w7, w7, #16\n   add w7, w7, #32768\n"
-        "ubfx w9, w2, #16, #8\n   ubfx w10, w3, #16, #8\n   sub w10, w10, w9\n   lsl w10, w10, #16\n   sdiv w10, w10, w4\n"
-        "lsl w9, w9, #16\n   add w9, w9, #32768\n"
-        "lsr w11, w2, #24\n   lsr w12, w3, #24\n   sub w12, w12, w11\n   lsl w12, w12, #16\n   sdiv w12, w12, w4\n"
-        "lsl w11, w11, #16\n   add w11, w11, #32768\n"
-        "fmov s0, w5\n   mov v0.s[1], w7\n   mov v0.s[2], w9\n   mov v0.s[3], w11\n"
-        "fmov s16, w6\n   mov v16.s[1], w8\n   mov v16.s[2], w10\n   mov v16.s[3], w12\n"
-        "cmp w1, #8\n   b.lo 3f\n   add v1.4s, v0.4s, v16.4s\n   add v2.4s, v1.4s, v16.4s\n"
-        "add v3.4s, v2.4s, v16.4s\n   shl v17.4s, v16.4s, #2\n   shl v18.4s, v16.4s, #3\n"
-        "add v20.4s, v0.4s, v17.4s\n   add v21.4s, v1.4s, v17.4s\n   add v22.4s, v2.4s, v17.4s\n   add v23.4s, v3.4s, v17.4s\n"
-        ".p2align 4\n1: shrn v4.4h, v0.4s, #16\n   shrn2 v4.8h, v1.4s, #16\n   shrn v5.4h, v2.4s, #16\n   shrn2 v5.8h, v3.4s, #16\n"
-        "shrn v6.4h, v20.4s, #16\n   shrn2 v6.8h, v21.4s, #16\n   shrn v7.4h, v22.4s, #16\n   shrn2 v7.8h, v23.4s, #16\n"
-        "xtn v4.8b, v4.8h\n   xtn2 v4.16b, v5.8h\n   xtn v6.8b, v6.8h\n   xtn2 v6.16b, v7.8h\n"
-        "stp q4, q6, [x0], #32\n"
-        "add v0.4s, v0.4s, v18.4s\n   add v1.4s, v1.4s, v18.4s\n   add v2.4s, v2.4s, v18.4s\n   add v3.4s, v3.4s, v18.4s\n"
-        "add v20.4s, v20.4s, v18.4s\n   add v21.4s, v21.4s, v18.4s\n   add v22.4s, v22.4s, v18.4s\n   add v23.4s, v23.4s, v18.4s\n"
-        "sub w1, w1, #8\n   cmp w1, #8\n   b.hs 1b\n"
-        "3: cbz w1, 9f\n"
-        ".p2align 4\n2: shrn v4.4h, v0.4s, #16\n   xtn v4.8b, v4.8h\n   str s4, [x0], #4\n   add v0.4s, v0.4s, v16.4s\n"
-        "subs w1, w1, #1\n   b.ne 2b\n"
-        "9: ret\n"
-        "8: str w2, [x0]\n   ret\n"
-        END(ui_colour_bar_row)
-
-        /* ui_widgets_hit_first(x0=rects4, w1=count, w2=px, w3=py) -> w0 */
-        FUNC(ui_widgets_hit_first)
-        BTI_C
-        "mov w4, #0\n   cmp w1, #4\n   b.lo 3f\n   fmov s16, w2\n   mov v16.s[1], w3\n   dup v16.2d, v16.d[0]\n"
-        ".p2align 4\n1: ldp q0, q1, [x0]\n   ldp q2, q3, [x0, #32]\n   add x0, x0, #64\n"
-        "uzp1 v4.2d, v0.2d, v1.2d\n   uzp2 v5.2d, v0.2d, v1.2d\n   cmge v6.4s, v16.4s, v4.4s\n"
-        "cmgt v7.4s, v5.4s, v16.4s\n   and v6.16b, v6.16b, v7.16b\n"
-        "uzp1 v4.2d, v2.2d, v3.2d\n   uzp2 v5.2d, v2.2d, v3.2d\n   cmge v7.4s, v16.4s, v4.4s\n"
-        "cmgt v0.4s, v5.4s, v16.4s\n   and v7.16b, v7.16b, v0.16b\n"
-        "uzp1 v0.4s, v6.4s, v7.4s\n   uzp2 v1.4s, v6.4s, v7.4s\n   and v0.16b, v0.16b, v1.16b\n"
-        "umaxv s2, v0.4s\n   fmov w5, s2\n   cbnz w5, 5f\n   add w4, w4, #4\n   sub w1, w1, #4\n"
-        "cmp w1, #4\n   b.hs 1b\n"
-        "3: cbz w1, 9f\n"
-        ".p2align 4\n4: ldp w5, w6, [x0]\n   ldp w7, w8, [x0, #8]\n   add x0, x0, #16\n   cmp w2, w5\n   b.lt 6f\n"
-        "cmp w2, w7\n   b.ge 6f\n   cmp w3, w6\n   b.lt 6f\n   cmp w3, w8\n   b.lt 8f\n"
-        "6: add w4, w4, #1\n   subs w1, w1, #1\n   b.ne 4b\n"
-        "9: mov w0, #-1\n   ret\n"
-        "5: mov w5, v0.s[0]\n   cbnz w5, 8f\n   add w4, w4, #1\n   mov w5, v0.s[1]\n   cbnz w5, 8f\n"
-        "add w4, w4, #1\n   mov w5, v0.s[2]\n   cbnz w5, 8f\n   add w4, w4, #1\n"
-        "8: mov w0, w4\n   ret\n"
-        END(ui_widgets_hit_first)
 );
 
 #elif X64
@@ -5525,20 +3430,6 @@ __asm__(
         "8: dec eax\n   ret\n"
         END(ui_w_probe_avx2)
 
-        /* ui_range_ratio(low, high, value) -> rax */
-        FUNC(ui_range_ratio)
-        "mov r8, " X64_ARG0 "\n   mov r9, " X64_ARG1 "\n   mov r10, " X64_ARG2 "\n"
-        "cmp r9, r8\n   jle 9f\n   cmp r10, r8\n   jle 9f\n   cmp r10, r9\n   jge 8f\n"
-        "sub r10, r8\n   sub r9, r8\n   mov rax, r10\n   shr rax, 32\n   jnz 1f\n"
-        "shl r10, 30\n   mov rax, r9\n   shr rax, 1\n   add rax, r10\n   xor edx, edx\n   div r9\n   ret\n"
-        "1: bsr rcx, r10\n   mov r11d, 61\n   sub r11d, ecx\n   xor eax, eax\n   test r11d, r11d\n"
-        "cmovs r11d, eax\n   mov eax, 30\n   cmp r11d, eax\n   cmovg r11d, eax\n   sub eax, r11d\n"
-        "mov ecx, eax\n   shr r9, cl\n   test r9, r9\n   jz 9f\n   mov ecx, r11d\n   shl r10, cl\n"
-        "mov rax, r9\n   shr rax, 1\n   add rax, r10\n   xor edx, edx\n   div r9\n   ret\n"
-        "8: mov eax, 0x40000000\n   ret\n"
-        "9: xor eax, eax\n   ret\n"
-        END(ui_range_ratio)
-
         /* ui_range_snap(low, high, step, value) -> rax */
         FUNC(ui_range_snap)
         "mov r8, " X64_ARG0 "\n   mov r9, " X64_ARG1 "\n   mov r10, " X64_ARG2 "\n   mov r11, " X64_ARG3 "\n"
@@ -5557,209 +3448,6 @@ __asm__(
         "9: mov rax, r8\n   ret\n"
         END(ui_range_snap)
 
-        /* ui_slider_thumb_x(track_x, track_w, thumb_w, ratio_q30) -> eax: unsigned fast-path clamp */
-        FUNC(ui_slider_thumb_x)
-#if COFF
-        "mov eax, ecx\n   movsxd r10, edx\n   movsxd r11, r8d\n   mov rcx, r9\n"
-#else
-        "mov eax, edi\n   movsxd r10, esi\n   movsxd r11, edx\n"
-#endif
-        "sub r10, r11\n   jle 9f\n   cmp rcx, 0x40000000\n   ja 1f\n"
-        "2: imul rcx, r10\n   add rcx, 0x20000000\n   shr rcx, 30\n   add eax, ecx\n"
-        "9: ret\n"
-        "1: xor edx, edx\n   test rcx, rcx\n   mov r11d, 0x40000000\n   cmovs r11, rdx\n   mov rcx, r11\n   jmp 2b\n"
-        END(ui_slider_thumb_x)
-
-        /* ui_slider_from_px(px, track_x, track_w, thumb_w, low, high) -> rax */
-        FUNC(ui_slider_from_px)
-#if COFF
-        "movsxd r10, ecx\n   movsxd r11, edx\n   movsxd rax, r8d\n   movsxd rcx, r9d\n"
-        "mov r8, qword ptr [rsp + 40]\n   mov r9, qword ptr [rsp + 48]\n"
-#else
-        "movsxd r10, edi\n   movsxd r11, esi\n   movsxd rax, edx\n   movsxd rcx, ecx\n"
-#endif
-        "cmp r9, r8\n   jle 9f\n   sub rax, rcx\n   jle 9f\n   sub r10, r11\n   sar rcx, 1\n"
-        "sub r10, rcx\n   jle 9f\n   cmp r10, rax\n   jge 8f\n   sub r9, r8\n   mov rcx, rax\n"
-        "shl r10, 30\n   shr rax, 1\n   add rax, r10\n   xor edx, edx\n   div rcx\n"
-        "mul r9\n   add rax, 0x20000000\n   adc rdx, 0\n   shrd rax, rdx, 30\n   add rax, r8\n   ret\n"
-        "8: mov rax, r9\n   ret\n"
-        "9: mov rax, r8\n   ret\n"
-        END(ui_slider_from_px)
-
-        /* ui_rgb_to_hsv(rgb, out_hsv_q16): zero hardware divisions, critical-path scheduled T6 loads */
-        FUNC(ui_rgb_to_hsv)
-        SEH_PROC(ui_rgb_to_hsv)
-        "push rbx\n"
-        SEH_PUSHREG(rbx)
-        "push r12\n"
-        SEH_PUSHREG(r12)
-        SEH_ENDPROLOGUE
-        "mov eax, " X64_ARG0D "\n   mov r11, " X64_ARG1 "\n"
-        "movzx edx, ah\n   mov r9d, edx\n   movzx r10d, al\n   shr eax, 16\n   movzx r8d, al\n"
-        "mov ecx, r8d\n   cmp r9d, ecx\n   cmovg ecx, r9d\n   cmp r10d, ecx\n   cmovg ecx, r10d\n"
-        "mov edx, r8d\n   cmp r9d, edx\n   cmovl edx, r9d\n   cmp r10d, edx\n   cmovl edx, r10d\n"
-        "sub ecx, edx\n   jz 9f\n   add edx, ecx\n"                 /* ecx=d, edx=mx */
-        /* Immediately hoist both T6 loads before s, turn, and v! */
-        ADDRESS("rbx", PRIVATE(ui_w_recip38_6))
-        "imul r12d, ecx, 393216\n   mov eax, edx\n   and eax, -2\n   lea eax, [rax + rax * 2]\n"
-        "add eax, r12d\n   imul rax, qword ptr [rbx + rdx * 8]\n   mov rbx, qword ptr [rbx + rcx * 8]\n"
-        "shr rax, 38\n   mov dword ptr [r11 + 4], eax\n"
-        "mov eax, r9d\n   sub eax, r10d\n   sub r10d, r8d\n   lea r10d, [r10 + rcx * 2]\n"
-        "mov r12d, r8d\n   sub r12d, r9d\n   lea r12d, [r12 + rcx * 4]\n"
-        "cmp edx, r9d\n   cmove r12d, r10d\n   cmp edx, r8d\n   cmovne eax, r12d\n"
-        "mov r12d, edx\n   shl r12d, 8\n   add r12d, edx\n   bt edx, 7\n   adc r12d, 0\n"
-        "mov dword ptr [r11 + 8], r12d\n   lea edx, [rcx + rcx * 2]\n   lea r9d, [rdx + rdx]\n"
-        "mov r8d, eax\n   sar r8d, 31\n   and r8d, r9d\n   add eax, r8d\n"
-        "shl rax, 16\n   add rax, rdx\n   imul rax, rbx\n   shr rax, 38\n"
-        "mov dword ptr [r11], eax\n   pop r12\n   pop rbx\n   ret\n"
-        "9: mov eax, edx\n   shl eax, 8\n   add eax, edx\n   bt edx, 7\n   adc eax, 0\n"
-        "mov qword ptr [r11], 0\n   mov dword ptr [r11 + 8], eax\n   pop r12\n   pop rbx\n   ret\n"
-        SEH_ENDPROC
-        END(ui_rgb_to_hsv)
-
-        /* ui_colour_bar_row(dst, count, c0, c1): runtime planar AVX-512 (32px) + AVX2 (8px) + SSE2 (4px) */
-        FUNC(ui_colour_bar_row)
-        SEH_PROC(ui_colour_bar_row)
-#if COFF
-        "sub rsp, 40\n"
-        SEH_STACKALLOC(40)
-        "movaps xmmword ptr [rsp], xmm6\n"
-        SEH_SAVEXMM(xmm6, 0)
-        "movaps xmmword ptr [rsp + 16], xmm7\n"
-        SEH_SAVEXMM(xmm7, 16)
-#endif
-        SEH_ENDPROLOGUE
-        "mov r8, " X64_ARG0 "\n   mov r9d, " X64_ARG1D "\n   mov r10d, " X64_ARG2D "\n   mov r11d, " X64_ARG3D "\n"
-        "test r9d, r9d\n   jz 9f\n   cmp r9d, 1\n   je 8f\n   lea ecx, [r9 - 1]\n"
-        "cmp r9d, 8\n   jb 19f\n"
-        "movzx eax, byte ptr [rip + " PRIVATE(ui_w_avx2_state) "]\n   dec eax\n   jns 39f\n"
-        CALL(ui_w_probe_avx2)
-        "39: test eax, eax\n   jz 19f\n"
-        /* Fast SIMD parallel 4-channel division via vdivpd */
-        "vmovd xmm0, r10d\n   vmovd xmm1, r11d\n   vpmovzxbd xmm0, xmm0\n   vpmovzxbd xmm1, xmm1\n"
-        "vpsubd xmm2, xmm1, xmm0\n   vpslld xmm2, xmm2, 16\n   vcvtdq2pd ymm2, xmm2\n"
-        "vpxor xmm3, xmm3, xmm3\n   vcvtsi2sd xmm3, xmm3, ecx\n   vbroadcastsd ymm3, xmm3\n"
-        "vdivpd ymm2, ymm2, ymm3\n   vcvttpd2dq xmm5, ymm2\n   vpslld xmm0, xmm0, 16\n"
-        "mov edx, 32768\n   vmovd xmm1, edx\n   vpbroadcastd xmm1, xmm1\n   vpaddd xmm0, xmm0, xmm1\n"
-        "cmp eax, 2\n   jne 10f\n   cmp r9d, 32\n   jb 10f\n"
-        /* Planar AVX-512 32 pixels/iter: two independent 16px banks (zmm16..19 & zmm20..23), step32 in zmm24..27 */
-        "vmovdqu32 zmm31, zmmword ptr [rip + " PRIVATE(ui_w_ramp16) "]\n"
-        "vpbroadcastd zmm16, xmm0\n   vpbroadcastd zmm24, xmm5\n"
-        "vpmulld zmm1, zmm24, zmm31\n   vpaddd zmm16, zmm16, zmm1\n   vpslld zmm2, zmm24, 4\n"
-        "vpaddd zmm20, zmm16, zmm2\n   vpslld zmm24, zmm24, 5\n"
-        "vpshufd xmm1, xmm0, 0x55\n   vpshufd xmm2, xmm5, 0x55\n"
-        "vpbroadcastd zmm17, xmm1\n   vpbroadcastd zmm25, xmm2\n"
-        "vpmulld zmm1, zmm25, zmm31\n   vpaddd zmm17, zmm17, zmm1\n   vpslld zmm2, zmm25, 4\n"
-        "vpaddd zmm21, zmm17, zmm2\n   vpslld zmm25, zmm25, 5\n"
-        "vpshufd xmm1, xmm0, 0xaa\n   vpshufd xmm2, xmm5, 0xaa\n"
-        "vpbroadcastd zmm18, xmm1\n   vpbroadcastd zmm26, xmm2\n"
-        "vpmulld zmm1, zmm26, zmm31\n   vpaddd zmm18, zmm18, zmm1\n   vpslld zmm2, zmm26, 4\n"
-        "vpaddd zmm22, zmm18, zmm2\n   vpslld zmm26, zmm26, 5\n"
-        "vpshufd xmm1, xmm0, 0xff\n   vpshufd xmm2, xmm5, 0xff\n"
-        "vpbroadcastd zmm19, xmm1\n   vpbroadcastd zmm27, xmm2\n"
-        "vpmulld zmm1, zmm27, zmm31\n   vpaddd zmm19, zmm19, zmm1\n   vpslld zmm2, zmm27, 4\n"
-        "vpaddd zmm23, zmm19, zmm2\n   vpslld zmm19, zmm19, 8\n   vpslld zmm23, zmm23, 8\n   vpslld zmm27, zmm27, 13\n"
-        "mov eax, 0x0000ff00\n   vpbroadcastd zmm28, eax\n"
-        "mov eax, 0x00ff0000\n   vpbroadcastd zmm29, eax\n"
-        "mov eax, 0xff000000\n   vpbroadcastd zmm30, eax\n"
-        "mov ecx, r9d\n   and ecx, -32\n   sub r9d, ecx\n   lea rdx, [r8 + rcx * 4]\n"
-        "test r9d, r9d\n   jz 41f\n   vpbroadcastd xmm1, ecx\n   vpmulld xmm1, xmm1, xmm5\n   vpaddd xmm0, xmm0, xmm1\n"
-        ".p2align 5\n"
-        "41:\n"
-        "vpsrld zmm1, zmm16, 16\n   vpsrld zmm2, zmm17, 8\n   vpsrld zmm3, zmm20, 16\n   vpsrld zmm31, zmm21, 8\n"
-        "vpternlogd zmm1, zmm2, zmm28, 0xf8\n   vpternlogd zmm3, zmm31, zmm28, 0xf8\n"
-        "vpternlogd zmm1, zmm18, zmm29, 0xf8\n   vpternlogd zmm3, zmm22, zmm29, 0xf8\n"
-        "vpternlogd zmm1, zmm19, zmm30, 0xf8\n   vpternlogd zmm3, zmm23, zmm30, 0xf8\n"
-        "vmovdqu64 zmmword ptr [r8], zmm1\n   vmovdqu64 zmmword ptr [r8 + 64], zmm3\n"
-        "vpaddd zmm16, zmm16, zmm24\n   vpaddd zmm17, zmm17, zmm25\n   vpaddd zmm18, zmm18, zmm26\n   vpaddd zmm19, zmm19, zmm27\n"
-        "vpaddd zmm20, zmm20, zmm24\n   vpaddd zmm21, zmm21, zmm25\n   vpaddd zmm22, zmm22, zmm26\n   vpaddd zmm23, zmm23, zmm27\n"
-        "add r8, 128\n   cmp r8, rdx\n   jb 41b\n"
-        "test r9d, r9d\n   jnz 42f\n   vzeroupper\n   jmp 9f\n"
-        "42: cmp r9d, 8\n   jae 10f\n   vzeroupper\n   jmp 20f\n"
-        /* SSE2 setup (no AVX2) */
-        "19: mov eax, r11d\n   and eax, 255\n   mov edx, r10d\n   and edx, 255\n   sub eax, edx\n"
-        "shl eax, 16\n   cdq\n   idiv ecx\n   movd xmm5, eax\n   mov eax, r10d\n   and eax, 255\n"
-        "shl eax, 16\n   add eax, 32768\n   movd xmm0, eax\n"
-        "mov eax, r11d\n   shr eax, 8\n   and eax, 255\n   mov edx, r10d\n   shr edx, 8\n   and edx, 255\n"
-        "sub eax, edx\n   shl eax, 16\n   cdq\n   idiv ecx\n   movd xmm1, eax\n   punpckldq xmm5, xmm1\n"
-        "mov eax, r10d\n   shr eax, 8\n   and eax, 255\n   shl eax, 16\n   add eax, 32768\n   movd xmm1, eax\n   punpckldq xmm0, xmm1\n"
-        "mov eax, r11d\n   shr eax, 16\n   and eax, 255\n   mov edx, r10d\n   shr edx, 16\n   and edx, 255\n"
-        "sub eax, edx\n   shl eax, 16\n   cdq\n   idiv ecx\n   movd xmm2, eax\n"
-        "mov eax, r10d\n   shr eax, 16\n   and eax, 255\n   shl eax, 16\n   add eax, 32768\n   movd xmm3, eax\n"
-        "mov eax, r11d\n   shr eax, 24\n   mov edx, r10d\n   shr edx, 24\n"
-        "sub eax, edx\n   shl eax, 16\n   cdq\n   idiv ecx\n   movd xmm4, eax\n   punpckldq xmm2, xmm4\n   punpcklqdq xmm5, xmm2\n"
-        "mov eax, r10d\n   shr eax, 24\n   shl eax, 16\n   add eax, 32768\n   movd xmm4, eax\n   punpckldq xmm3, xmm4\n   punpcklqdq xmm0, xmm3\n"
-        "jmp 20f\n"
-        /* AVX2 8 pixels/iter: ymm0={p0|p4}, ymm1={p1|p5}, ymm2={p2|p6}, ymm3={p3|p7} */
-        "10: vinserti128 ymm5, ymm5, xmm5, 1\n   vpslld ymm4, ymm5, 2\n"
-        "vpaddd xmm1, xmm0, xmm4\n   vinserti128 ymm0, ymm0, xmm1, 1\n"
-        "vpaddd ymm1, ymm0, ymm5\n   vpaddd ymm2, ymm1, ymm5\n   vpaddd ymm3, ymm2, ymm5\n"
-        "vpslld ymm4, ymm5, 3\n"
-        ".p2align 4\n1: vpsrld ymm5, ymm0, 16\n   vpsrld ymm6, ymm1, 16\n   vpackusdw ymm5, ymm5, ymm6\n"
-        "vpsrld ymm6, ymm2, 16\n   vpsrld ymm7, ymm3, 16\n   vpackusdw ymm6, ymm6, ymm7\n"
-        "vpackuswb ymm5, ymm5, ymm6\n   vmovdqu ymmword ptr [r8], ymm5\n"
-        "vpaddd ymm0, ymm0, ymm4\n   vpaddd ymm1, ymm1, ymm4\n   vpaddd ymm2, ymm2, ymm4\n   vpaddd ymm3, ymm3, ymm4\n"
-        "add r8, 32\n   sub r9d, 8\n   cmp r9d, 8\n   jae 1b\n"
-        "vpsrad ymm5, ymm4, 3\n   vzeroupper\n"
-        "20: cmp r9d, 4\n   jb 30f\n"
-        "movdqa xmm1, xmm0\n   paddd xmm1, xmm5\n   movdqa xmm2, xmm1\n   paddd xmm2, xmm5\n"
-        "movdqa xmm3, xmm2\n   paddd xmm3, xmm5\n   movdqa xmm4, xmm5\n   pslld xmm4, 2\n"
-        ".p2align 4\n21: movdqa xmm5, xmm0\n   psrld xmm5, 16\n   movdqa xmm6, xmm1\n   psrld xmm6, 16\n   packssdw xmm5, xmm6\n"
-        "movdqa xmm6, xmm2\n   psrld xmm6, 16\n   movdqa xmm7, xmm3\n   psrld xmm7, 16\n   packssdw xmm6, xmm7\n"
-        "packuswb xmm5, xmm6\n   movdqu xmmword ptr [r8], xmm5\n"
-        "paddd xmm0, xmm4\n   paddd xmm1, xmm4\n   paddd xmm2, xmm4\n   paddd xmm3, xmm4\n"
-        "add r8, 16\n   sub r9d, 4\n   cmp r9d, 4\n   jae 21b\n"
-        "movdqa xmm5, xmm4\n   psrad xmm5, 2\n"
-        "30: test r9d, r9d\n   jz 9f\n"
-        ".p2align 4\n31: movdqa xmm6, xmm0\n   psrld xmm6, 16\n   packssdw xmm6, xmm6\n   packuswb xmm6, xmm6\n"
-        "movd dword ptr [r8], xmm6\n   add r8, 4\n   paddd xmm0, xmm5\n   dec r9d\n   jnz 31b\n   jmp 9f\n"
-        "8: mov dword ptr [r8], r10d\n"
-        "9:\n"
-#if COFF
-        "movaps xmm6, xmmword ptr [rsp]\n   movaps xmm7, xmmword ptr [rsp + 16]\n   add rsp, 40\n"
-#endif
-        "ret\n"
-        SEH_ENDPROC
-        END(ui_colour_bar_row)
-
-        /* ui_widgets_hit_first(rects4, count, px, py) -> eax (AVX2 + SSE2 4-rect scan, xmm0..5 only) */
-        FUNC(ui_widgets_hit_first)
-        "mov r8, " X64_ARG0 "\n   mov r9d, " X64_ARG1D "\n   mov r10d, " X64_ARG2D "\n   mov r11d, " X64_ARG3D "\n"
-        "xor ecx, ecx\n   cmp r9d, 4\n   jb 30f\n"
-        CALL(ui_w_probe_avx2)
-        "test eax, eax\n   jz 10f\n"
-        /* AVX2 4 rects/iter */
-        "movd xmm5, r10d\n   movd xmm4, r11d\n   vpunpckldq xmm5, xmm5, xmm4\n   vpbroadcastq ymm5, xmm5\n"
-        ".p2align 4\n1: vmovdqu ymm0, ymmword ptr [r8]\n   vmovdqu ymm1, ymmword ptr [r8 + 32]\n"
-        "vpunpcklqdq ymm2, ymm0, ymm1\n"        /* {min0, min2 | min1, min3} */
-        "vpunpckhqdq ymm3, ymm0, ymm1\n"        /* {max0, max2 | max1, max3} */
-        "vpcmpgtd ymm2, ymm2, ymm5\n   vpcmpgtd ymm3, ymm3, ymm5\n   vpandn ymm2, ymm2, ymm3\n"
-        "vmovmskps eax, ymm2\n   mov edx, eax\n   shr edx, 1\n   and eax, edx\n   test eax, 0x55\n   jnz 5f\n"
-        "add r8, 64\n   add ecx, 4\n   sub r9d, 4\n   cmp r9d, 4\n   jae 1b\n"
-        "vzeroupper\n   jmp 30f\n"
-        "5: vzeroupper\n   test eax, 1\n   jnz 8f\n   inc ecx\n   test eax, 16\n   jnz 8f\n"
-        "inc ecx\n   test eax, 4\n   jnz 8f\n   inc ecx\n   jmp 8f\n"
-        /* SSE2 4 rects/iter */
-        "10: movd xmm5, r10d\n   movd xmm4, r11d\n   punpckldq xmm5, xmm4\n   punpcklqdq xmm5, xmm5\n"
-        ".p2align 4\n11: movdqu xmm0, xmmword ptr [r8]\n   movdqu xmm1, xmmword ptr [r8 + 16]\n"
-        "movdqa xmm2, xmm0\n   punpcklqdq xmm2, xmm1\n   punpckhqdq xmm0, xmm1\n"
-        "pcmpgtd xmm2, xmm5\n   pcmpgtd xmm0, xmm5\n   pandn xmm2, xmm0\n"
-        "movmskps eax, xmm2\n   mov edx, eax\n   shr edx, 1\n   and eax, edx\n   test eax, 5\n   jnz 15f\n"
-        "movdqu xmm0, xmmword ptr [r8 + 32]\n   movdqu xmm1, xmmword ptr [r8 + 48]\n"
-        "movdqa xmm2, xmm0\n   punpcklqdq xmm2, xmm1\n   punpckhqdq xmm0, xmm1\n"
-        "pcmpgtd xmm2, xmm5\n   pcmpgtd xmm0, xmm5\n   pandn xmm2, xmm0\n"
-        "movmskps eax, xmm2\n   mov edx, eax\n   shr edx, 1\n   and eax, edx\n   test eax, 5\n   jnz 16f\n"
-        "add r8, 64\n   add ecx, 4\n   sub r9d, 4\n   cmp r9d, 4\n   jae 11b\n   jmp 30f\n"
-        "16: add ecx, 2\n"
-        "15: test eax, 1\n   jnz 8f\n   inc ecx\n   jmp 8f\n"
-        /* Scalar tail */
-        "30: test r9d, r9d\n   jz 9f\n"
-        ".p2align 4\n31: cmp r10d, dword ptr [r8]\n   jl 32f\n   cmp r10d, dword ptr [r8 + 8]\n   jge 32f\n"
-        "cmp r11d, dword ptr [r8 + 4]\n   jl 32f\n   cmp r11d, dword ptr [r8 + 12]\n   jl 8f\n"
-        "32: add r8, 16\n   inc ecx\n   dec r9d\n   jnz 31b\n"
-        "9: mov eax, -1\n   ret\n"
-        "8: mov eax, ecx\n   ret\n"
-        END(ui_widgets_hit_first)
         ATT
 );
 
@@ -5767,17 +3455,6 @@ __asm__(
 
 __asm__(
         TEXT
-
-        /* ui_range_ratio(a0=low, a1=high, a2=value) -> a0 */
-        FUNC(ui_range_ratio)
-        "ble a1, a0, 9f\n   ble a2, a0, 9f\n   bge a2, a1, 8f\n   sub t0, a2, a0\n   sub t1, a1, a0\n"
-        "li t2, 30\n   li t3, 62\n"
-        ".p2align 4\n1: beqz t2, 2f\n   sub t4, t3, t2\n   srl t4, t0, t4\n   beqz t4, 2f\n   addi t2, t2, -1\n   j 1b\n"
-        "2: li t4, 30\n   sub t4, t4, t2\n   srl t1, t1, t4\n   beqz t1, 9f\n   sll t0, t0, t2\n"
-        "srli t4, t1, 1\n   add t0, t0, t4\n   divu a0, t0, t1\n   ret\n"
-        "8: li a0, 1\n   slli a0, a0, 30\n   ret\n"
-        "9: li a0, 0\n   ret\n"
-        END(ui_range_ratio)
 
         /* ui_range_snap(a0=low, a1=high, a2=step, a3=value) -> a0 */
         FUNC(ui_range_snap)
@@ -5790,73 +3467,6 @@ __asm__(
         "9: ret\n"
         END(ui_range_snap)
 
-        /* ui_slider_thumb_x(a0=track_x, a1=track_w, a2=thumb_w, a3=ratio_q30) -> a0 */
-        FUNC(ui_slider_thumb_x)
-        "sext.w a1, a1\n   sext.w a2, a2\n   sub t0, a1, a2\n   blez t0, 9f\n   bgez a3, 1f\n   li a3, 0\n"
-        "1: li t1, 1\n   slli t1, t1, 30\n   ble a3, t1, 2f\n   mv a3, t1\n"
-        "2: mul t0, a3, t0\n   srli t1, t1, 1\n   add t0, t0, t1\n   srli t0, t0, 30\n   addw a0, a0, t0\n"
-        "9: ret\n"
-        END(ui_slider_thumb_x)
-
-        /* ui_slider_from_px(a0=px, a1=track_x, a2=track_w, a3=thumb_w, a4=low, a5=high) -> a0 */
-        FUNC(ui_slider_from_px)
-        "ble a5, a4, 9f\n   sext.w a2, a2\n   sext.w a3, a3\n   sub t0, a2, a3\n   blez t0, 9f\n"
-        "sext.w a0, a0\n   sext.w a1, a1\n   sub t1, a0, a1\n   srai t2, a3, 1\n   sub t1, t1, t2\n"
-        "blez t1, 9f\n   bge t1, t0, 8f\n   slli t1, t1, 30\n   srli t2, t0, 1\n   add t1, t1, t2\n"
-        "divu t1, t1, t0\n   sub t2, a5, a4\n   mul t3, t1, t2\n   mulhu t4, t1, t2\n"
-        "li t5, 1\n   slli t5, t5, 29\n   add t6, t3, t5\n   sltu t5, t6, t3\n   add t4, t4, t5\n"
-        "srli t6, t6, 30\n   slli t4, t4, 34\n   or t6, t6, t4\n   add a0, a4, t6\n   ret\n"
-        "8: mv a0, a5\n   ret\n"
-        "9: mv a0, a4\n   ret\n"
-        END(ui_slider_from_px)
-
-        /* ui_rgb_to_hsv(a0=rgb, a1=out_hsv_q16) */
-        FUNC(ui_rgb_to_hsv)
-        "srli t0, a0, 16\n   andi t0, t0, 255\n   srli t1, a0, 8\n   andi t1, t1, 255\n   andi t2, a0, 255\n"
-        "mv t3, t0\n   bge t3, t1, 1f\n   mv t3, t1\n"
-        "1: bge t3, t2, 2f\n   mv t3, t2\n"
-        "2: mv t4, t0\n   ble t4, t1, 3f\n   mv t4, t1\n"
-        "3: ble t4, t2, 4f\n   mv t4, t2\n"
-        "4: slli t5, t3, 8\n   add t5, t5, t3\n   srli t6, t3, 7\n   add t5, t5, t6\n   sw t5, 8(a1)\n"
-        "sub t4, t3, t4\n   beqz t4, 9f\n"
-        "slli a2, t4, 16\n   srli a3, t3, 1\n   add a2, a2, a3\n   divu a2, a2, t3\n   sw a2, 4(a1)\n"
-        "bne t3, t0, 5f\n   sub a2, t1, t2\n   j 7f\n"
-        "5: bne t3, t1, 6f\n   slli a2, t4, 1\n   add a2, a2, t2\n   sub a2, a2, t0\n   j 7f\n"
-        "6: slli a2, t4, 2\n   add a2, a2, t0\n   sub a2, a2, t1\n"
-        "7: slli a3, t4, 1\n   add a3, a3, t4\n   slli a4, a3, 1\n   bgez a2, 8f\n   add a2, a2, a4\n"
-        "8: slli a2, a2, 16\n   add a2, a2, a3\n   divu a2, a2, a4\n   li a5, 65536\n   bltu a2, a5, 10f\n   sub a2, a2, a5\n"
-        "10: sw a2, 0(a1)\n   ret\n"
-        "9: sw zero, 0(a1)\n   sw zero, 4(a1)\n   ret\n"
-        END(ui_rgb_to_hsv)
-
-        /* ui_colour_bar_row(a0=dst, a1=count, a2=c0, a3=c1) */
-        FUNC(ui_colour_bar_row)
-        "sext.w a1, a1\n   beqz a1, 9f\n   li t0, 1\n   beq a1, t0, 8f\n   addi t0, a1, -1\n"
-        "andi t1, a2, 255\n   andi t2, a3, 255\n   sub t2, t2, t1\n   slli t2, t2, 16\n   divw t2, t2, t0\n"
-        "slli t1, t1, 16\n   li t6, 32768\n   add t1, t1, t6\n"
-        "srli t3, a2, 8\n   andi t3, t3, 255\n   srli t4, a3, 8\n   andi t4, t4, 255\n   sub t4, t4, t3\n   slli t4, t4, 16\n   divw t4, t4, t0\n"
-        "slli t3, t3, 16\n   add t3, t3, t6\n"
-        "srli a4, a2, 16\n   andi a4, a4, 255\n   srli a5, a3, 16\n   andi a5, a5, 255\n   sub a5, a5, a4\n   slli a5, a5, 16\n   divw a5, a5, t0\n"
-        "slli a4, a4, 16\n   add a4, a4, t6\n"
-        "srli a6, a2, 24\n   andi a6, a6, 255\n   srli a7, a3, 24\n   andi a7, a7, 255\n   sub a7, a7, a6\n   slli a7, a7, 16\n   divw a7, a7, t0\n"
-        "slli a6, a6, 16\n   add a6, a6, t6\n"
-        "1: srliw t5, t1, 16\n   srliw t6, t3, 16\n   slli t6, t6, 8\n   or t5, t5, t6\n"
-        "srliw t6, a4, 16\n   slli t6, t6, 16\n   or t5, t5, t6\n   srliw t6, a6, 16\n   slli t6, t6, 24\n   or t5, t5, t6\n"
-        "sw t5, 0(a0)\n   addi a0, a0, 4\n   addw t1, t1, t2\n   addw t3, t3, t4\n   addw a4, a4, a5\n   addw a6, a6, a7\n"
-        "addiw a1, a1, -1\n   bnez a1, 1b\n"
-        "9: ret\n"
-        "8: sw a2, 0(a0)\n   ret\n"
-        END(ui_colour_bar_row)
-
-        /* ui_widgets_hit_first(a0=rects4, a1=count, a2=px, a3=py) -> a0 */
-        FUNC(ui_widgets_hit_first)
-        "sext.w a1, a1\n   sext.w a2, a2\n   sext.w a3, a3\n   li t0, 0\n   beqz a1, 9f\n"
-        "1: lw t1, 0(a0)\n   lw t2, 4(a0)\n   lw t3, 8(a0)\n   lw t4, 12(a0)\n"
-        "blt a2, t1, 2f\n   bge a2, t3, 2f\n   blt a3, t2, 2f\n   blt a3, t4, 8f\n"
-        "2: addi a0, a0, 16\n   addi t0, t0, 1\n   addiw a1, a1, -1\n   bnez a1, 1b\n"
-        "9: li a0, -1\n   ret\n"
-        "8: mv a0, t0\n   ret\n"
-        END(ui_widgets_hit_first)
 );
 
 #endif /* ARM64 / X64 / RISCV64 */
@@ -5897,14 +3507,6 @@ __asm__(
           - ui_picture_blend_row_y fast-paths weight 0 / >=256 and uses 8-pixel NEON umull+umlal+rshrn
             (since 1..255 fits in u8) and runtime AVX-512BW/AVX2/SSE2 on X64.
 
-        SIZE-NOTE: ui_graph_minmax_f32 unrolled NEON / runtime AVX-512+AVX2+SSE2 reduction for >2x speedup
-        SIZE-NOTE: ui_graph_project_y unrolled NEON / runtime AVX-512+AVX2+SSE2 projection for >2x speedup
-        SIZE-NOTE: ui_graph_nearest_x branchless csel/cmov binary search avoids branch mispredicts
-        SIZE-NOTE: ui_graph_seg_dist2 4/8-wide SIMD branchless segment distance for >2x speedup
-        SIZE-NOTE: ui_icon_bounds unrolled AoS NEON / runtime AVX-512+AVX2+SSE2 bbox for >2x speedup
-        SIZE-NOTE: ui_picture_scale_row_x 3-region branchless interior SIMD bilinear resampler
-        SIZE-NOTE: ui_picture_blend_row_y 8/16-pixel NEON / runtime AVX-512BW+AVX2+SSE2 row blend
-        SIZE-NOTE: ui_picture_orient_row SIMD forward/reverse + 4x unrolled strided gather
 */
 #ifndef LIB_UI_GRAPH_H
 #define LIB_UI_GRAPH_H
@@ -5944,14 +3546,6 @@ struct ui_graph_proj {
 
 _Static_assert(sizeof(struct ui_graph_proj) == 16, "struct ui_graph_proj must be 16 bytes");
 
-int    ui_graph_minmax_f32(const float *values, ui_u32 count, float *out_min, float *out_max);
-void   ui_graph_project_y(const float *values, ui_u32 count, const struct ui_graph_proj *proj, float *out_y);
-ui_i32 ui_graph_nearest_x(const float *xs, ui_u32 count, float target_x);
-float  ui_graph_seg_dist2(const float *xy, ui_u32 count, const float pt[2], ui_i32 *out_seg);
-int    ui_icon_bounds(const float *xy, ui_u32 count, float out_bbox[4]);
-void   ui_picture_scale_row_x(ui_u32 *dst, const ui_u32 *src, ui_u32 dst_w, ui_u32 src_w);
-void   ui_picture_blend_row_y(ui_u32 *dst, const ui_u32 *row0, const ui_u32 *row1, ui_u32 count, ui_u32 weight_y);
-void   ui_picture_orient_row(ui_u32 *dst, const ui_u32 *src, ui_u32 count, ui_i32 src_stride_px, ui_u32 mode);
 
 #endif /* LIB_UI_GRAPH_H */
 
@@ -5963,260 +3557,6 @@ void   ui_picture_orient_row(ui_u32 *dst, const ui_u32 *src, ui_u32 count, ui_i3
 __asm__(
         TEXT
 
-        /* ui_graph_minmax_f32(x0=values, w1=count, x2=out_min, x3=out_max) -> w0 */
-        FUNC(ui_graph_minmax_f32)
-        BTI_C
-        "cbz x0, 9f\n   cbz x2, 9f\n   cbz x3, 9f\n   cbz w1, 9f\n   ldr s0, [x0]\n"
-        "dup v0.4s, v0.s[0]\n   mov v1.16b, v0.16b\n   cmp w1, #16\n   b.lo 2f\n"
-        "mov v6.16b, v0.16b\n   mov v7.16b, v0.16b\n   mov v16.16b, v0.16b\n   mov v17.16b, v0.16b\n"
-        "mov v18.16b, v0.16b\n   mov v19.16b, v0.16b\n"
-        ".p2align 4\n1: ldp q2, q3, [x0], #32\n   ldp q4, q5, [x0], #32\n"
-        "fminnm v0.4s, v0.4s, v2.4s\n   fmaxnm v1.4s, v1.4s, v2.4s\n"
-        "fminnm v6.4s, v6.4s, v3.4s\n   fmaxnm v7.4s, v7.4s, v3.4s\n"
-        "fminnm v16.4s, v16.4s, v4.4s\n   fmaxnm v17.4s, v17.4s, v4.4s\n"
-        "fminnm v18.4s, v18.4s, v5.4s\n   fmaxnm v19.4s, v19.4s, v5.4s\n"
-        "sub w1, w1, #16\n   cmp w1, #16\n   b.hs 1b\n"
-        "fminnm v0.4s, v0.4s, v6.4s\n   fmaxnm v1.4s, v1.4s, v7.4s\n"
-        "fminnm v16.4s, v16.4s, v18.4s\n   fmaxnm v17.4s, v17.4s, v19.4s\n"
-        "fminnm v0.4s, v0.4s, v16.4s\n   fmaxnm v1.4s, v1.4s, v17.4s\n"
-        ".p2align 4\n2: cmp w1, #4\n   b.lo 3f\n"
-        "ldr q2, [x0], #16\n   fminnm v0.4s, v0.4s, v2.4s\n   fmaxnm v1.4s, v1.4s, v2.4s\n"
-        "sub w1, w1, #4\n   b 2b\n"
-        "3: fminnmv s0, v0.4s\n   fmaxnmv s1, v1.4s\n   cbz w1, 5f\n"
-        ".p2align 4\n4: ldr s2, [x0], #4\n   fminnm s0, s0, s2\n   fmaxnm s1, s1, s2\n   subs w1, w1, #1\n   b.ne 4b\n"
-        "5: str s0, [x2]\n   str s1, [x3]\n   mov w0, #1\n   ret\n"
-        "9: mov w0, #0\n   ret\n"
-        END(ui_graph_minmax_f32)
-
-        /* ui_graph_project_y(x0=values, w1=count, x2=proj, x3=out_y) */
-        FUNC(ui_graph_project_y)
-        BTI_C
-        "cbz x0, 9f\n   cbz w1, 9f\n   cbz x2, 9f\n   cbz x3, 9f\n"
-        "ldp s16, s17, [x2]\n   ldp s18, s19, [x2, #8]\n"
-        "dup v16.4s, v16.s[0]\n   dup v17.4s, v17.s[0]\n   dup v18.4s, v18.s[0]\n   dup v19.4s, v19.s[0]\n"
-        "cmp w1, #16\n   b.lo 2f\n"
-        ".p2align 4\n"
-        "1: ldp q0, q1, [x0], #32\n   ldp q2, q3, [x0], #32\n"
-        "mov v4.16b, v17.16b\n   mov v5.16b, v17.16b\n   mov v6.16b, v17.16b\n   mov v7.16b, v17.16b\n"
-        "fmla v4.4s, v0.4s, v16.4s\n   fmla v5.4s, v1.4s, v16.4s\n   fmla v6.4s, v2.4s, v16.4s\n   fmla v7.4s, v3.4s, v16.4s\n"
-        "fmaxnm v4.4s, v4.4s, v18.4s\n   fmaxnm v5.4s, v5.4s, v18.4s\n   fmaxnm v6.4s, v6.4s, v18.4s\n   fmaxnm v7.4s, v7.4s, v18.4s\n"
-        "fminnm v4.4s, v4.4s, v19.4s\n   fminnm v5.4s, v5.4s, v19.4s\n   fminnm v6.4s, v6.4s, v19.4s\n   fminnm v7.4s, v7.4s, v19.4s\n"
-        "stp q4, q5, [x3], #32\n   stp q6, q7, [x3], #32\n   sub w1, w1, #16\n   cmp w1, #16\n   b.hs 1b\n"
-        ".p2align 4\n"
-        "2: cmp w1, #4\n   b.lo 3f\n"
-        "ldr q0, [x0], #16\n   mov v1.16b, v17.16b\n   fmla v1.4s, v0.4s, v16.4s\n"
-        "fmaxnm v1.4s, v1.4s, v18.4s\n   fminnm v1.4s, v1.4s, v19.4s\n   str q1, [x3], #16\n"
-        "sub w1, w1, #4\n   b 2b\n"
-        "3: cbz w1, 9f\n"
-        ".p2align 4\n"
-        "4: ldr s0, [x0], #4\n   fmadd s0, s0, s16, s17\n"
-        "fmaxnm s0, s0, s18\n   fminnm s0, s0, s19\n   str s0, [x3], #4\n   subs w1, w1, #1\n   b.ne 4b\n"
-        "9: ret\n"
-        END(ui_graph_project_y)
-
-        /* ui_graph_nearest_x(x0=xs, w1=count, s0=target_x) -> w0 (4-ary branchless search) */
-        FUNC(ui_graph_nearest_x)
-        BTI_C
-        "cbz x0, 9f\n   cbz w1, 9f\n   cmp w1, #1\n   b.eq 8f\n"
-        "ldr s1, [x0]\n   fcmp s0, s1\n   b.le 8f\n   sub w2, w1, #1\n   ldr s2, [x0, x2, lsl #2]\n"
-        "fcmp s0, s2\n   b.ge 7f\n   mov w3, #0\n   mov w4, w1\n   cmp w4, #8\n   b.lo 2f\n"
-        ".p2align 4\n1: lsr w5, w4, #2\n   add w6, w3, w5\n   add w7, w6, w5\n   add w8, w7, w5\n"
-        "ldr s1, [x0, x6, lsl #2]\n   ldr s2, [x0, x7, lsl #2]\n   ldr s3, [x0, x8, lsl #2]\n"
-        "fcmp s1, s0\n   csel w3, w6, w3, lt\n   fcmp s2, s0\n   csel w3, w7, w3, lt\n"
-        "fcmp s3, s0\n   csel w3, w8, w3, lt\n   add w9, w5, w5, lsl #1\n   sub w4, w4, w9\n"
-        "cmp w4, #8\n   b.hs 1b\n"
-        ".p2align 4\n2: cmp w4, #1\n   b.ls 3f\n   lsr w5, w4, #1\n   add w6, w3, w5\n   ldr s3, [x0, x6, lsl #2]\n"
-        "fcmp s3, s0\n   csel w3, w6, w3, lt\n   sub w4, w4, w5\n   b 2b\n"
-        "3: add x7, x0, x3, lsl #2\n   ldp s1, s2, [x7]\n   fsub s1, s0, s1\n   fsub s2, s2, s0\n"
-        "fcmp s1, s2\n   add w4, w3, #1\n   csel w0, w3, w4, le\n   ret\n"
-        "7: mov w0, w2\n   ret\n"
-        "8: mov w0, #0\n   ret\n"
-        "9: mov w0, #-1\n   ret\n"
-        END(ui_graph_nearest_x)
-
-        /* ui_graph_seg_dist2(x0=xy, w1=count, x2=pt, x3=out_seg) -> s0 (4-wide NEON) */
-        FUNC(ui_graph_seg_dist2)
-        BTI_C
-        "cbz x0, 9f\n   cbz x2, 9f\n   cbz w1, 9f\n   ldp s16, s17, [x2]\n   cmp w1, #1\n   b.ne 10f\n"
-        "ldp s0, s1, [x0]\n   fsub s0, s16, s0\n   fsub s1, s17, s1\n   fmul s0, s0, s0\n   fmadd s0, s1, s1, s0\n"
-        "cbz x3, 1f\n   str wzr, [x3]\n"
-        "1: ret\n"
-        "10: sub w4, w1, #1\n   movz w5, #0x7f80, lsl #16\n   fmov s24, w5\n   dup v24.4s, v24.s[0]\n"
-        "movi v25.4s, #0\n   movi v26.4s, #0\n   mov w6, #1\n   ins v26.s[1], w6\n   mov w6, #2\n"
-        "ins v26.s[2], w6\n   mov w6, #3\n   ins v26.s[3], w6\n   movi v27.4s, #4\n"
-        "dup v16.4s, v16.s[0]\n   dup v17.4s, v17.s[0]\n   movi v18.4s, #0\n   fmov v19.4s, #1.0\n"
-        "cmp w4, #4\n   b.lo 3f\n"
-        ".p2align 4\n"
-        "2: ld2 {v0.4s, v1.4s}, [x0]\n   add x5, x0, #8\n   ld2 {v2.4s, v3.4s}, [x5]\n   add x0, x0, #32\n"
-        "fsub v2.4s, v2.4s, v0.4s\n   fsub v3.4s, v3.4s, v1.4s\n"
-        "fsub v0.4s, v16.4s, v0.4s\n   fsub v1.4s, v17.4s, v1.4s\n"
-        "fmul v4.4s, v2.4s, v2.4s\n   fmla v4.4s, v3.4s, v3.4s\n"
-        "fmul v5.4s, v0.4s, v2.4s\n   fmla v5.4s, v1.4s, v3.4s\n"
-        "fcmgt v6.4s, v4.4s, #0.0\n   mov v7.16b, v6.16b\n   bsl v7.16b, v4.16b, v19.16b\n"
-        "fdiv v5.4s, v5.4s, v7.4s\n   sub w4, w4, #4\n   fmaxnm v5.4s, v5.4s, v18.4s\n   fminnm v5.4s, v5.4s, v19.4s\n"
-        "and v5.16b, v5.16b, v6.16b\n   fmls v0.4s, v5.4s, v2.4s\n   fmls v1.4s, v5.4s, v3.4s\n"
-        "fmul v0.4s, v0.4s, v0.4s\n   fmla v0.4s, v1.4s, v1.4s\n"
-        "fcmgt v6.4s, v24.4s, v0.4s\n   mov v7.16b, v6.16b\n   bsl v6.16b, v0.16b, v24.16b\n"
-        "mov v24.16b, v6.16b\n   bsl v7.16b, v26.16b, v25.16b\n   mov v25.16b, v7.16b\n"
-        "add v26.4s, v26.4s, v27.4s\n   cmp w4, #4\n   b.hs 2b\n"
-        /* Horizontal argmin of v24 (d2) / v25 (idx) with deterministic lowest-index tie-break */
-        "3: mov s0, v24.s[0]\n   mov w5, v25.s[0]\n"
-        "mov s1, v24.s[1]\n   mov w6, v25.s[1]\n   fcmp s1, s0\n   b.gt 11f\n   b.lt 12f\n   cmp w6, w5\n   b.hs 11f\n"
-        "12: fmov s0, s1\n   mov w5, w6\n"
-        "11: mov s1, v24.s[2]\n   mov w6, v25.s[2]\n   fcmp s1, s0\n   b.gt 13f\n   b.lt 14f\n   cmp w6, w5\n   b.hs 13f\n"
-        "14: fmov s0, s1\n   mov w5, w6\n"
-        "13: mov s1, v24.s[3]\n   mov w6, v25.s[3]\n   fcmp s1, s0\n   b.gt 15f\n   b.lt 16f\n   cmp w6, w5\n   b.hs 15f\n"
-        "16: fmov s0, s1\n   mov w5, w6\n"
-        "15: cbz w4, 6f\n   mov w6, v26.s[0]\n"
-        ".p2align 4\n"
-        "4: ldp s1, s2, [x0]\n   ldp s3, s4, [x0, #8]\n   add x0, x0, #8\n"
-        "fsub s3, s3, s1\n   fsub s4, s4, s2\n   fsub s1, s16, s1\n   fsub s2, s17, s2\n"
-        "fmul s5, s3, s3\n   fmadd s5, s4, s4, s5\n   fcmp s5, #0.0\n   b.le 20f\n"
-        "fmul s6, s1, s3\n   fmadd s6, s2, s4, s6\n   fdiv s6, s6, s5\n"
-        "fmaxnm s6, s6, s18\n   fminnm s6, s6, s19\n   b 21f\n"
-        "20: fmov s6, s18\n"
-        "21: fmsub s1, s6, s3, s1\n   fmsub s2, s6, s4, s2\n"
-        "fmul s1, s1, s1\n   fmadd s1, s2, s2, s1\n"
-        "fcmp s1, s0\n   b.ge 5f\n   fmov s0, s1\n   mov w5, w6\n"
-        "5: add w6, w6, #1\n   subs w4, w4, #1\n   b.ne 4b\n"
-        "6: cbz x3, 7f\n   str w5, [x3]\n"
-        "7: ret\n"
-        "9: cbz x3, 8f\n   mov w5, #-1\n   str w5, [x3]\n"
-        "8: fmov s0, #-1.0\n   ret\n"
-        END(ui_graph_seg_dist2)
-
-        /* ui_icon_bounds(x0=xy, w1=count, x2=out_bbox[4]) -> w0 */
-        FUNC(ui_icon_bounds)
-        BTI_C
-        "cbz x0, 9f\n   cbz w1, 9f\n   cbz x2, 9f\n   ldr d0, [x0]\n   dup v0.2d, v0.d[0]\n   mov v1.16b, v0.16b\n"
-        "cmp w1, #8\n   b.lo 2f\n   mov v6.16b, v0.16b\n   mov v7.16b, v0.16b\n"
-        "mov v16.16b, v0.16b\n   mov v17.16b, v0.16b\n   mov v18.16b, v0.16b\n   mov v19.16b, v0.16b\n"
-        ".p2align 4\n1: ldp q2, q3, [x0], #32\n   ldp q4, q5, [x0], #32\n"
-        "fminnm v0.4s, v0.4s, v2.4s\n   fmaxnm v1.4s, v1.4s, v2.4s\n"
-        "fminnm v6.4s, v6.4s, v3.4s\n   fmaxnm v7.4s, v7.4s, v3.4s\n"
-        "fminnm v16.4s, v16.4s, v4.4s\n   fmaxnm v17.4s, v17.4s, v4.4s\n"
-        "fminnm v18.4s, v18.4s, v5.4s\n   fmaxnm v19.4s, v19.4s, v5.4s\n"
-        "sub w1, w1, #8\n   cmp w1, #8\n   b.hs 1b\n"
-        "fminnm v0.4s, v0.4s, v6.4s\n   fmaxnm v1.4s, v1.4s, v7.4s\n"
-        "fminnm v16.4s, v16.4s, v18.4s\n   fmaxnm v17.4s, v17.4s, v19.4s\n"
-        "fminnm v0.4s, v0.4s, v16.4s\n   fmaxnm v1.4s, v1.4s, v17.4s\n"
-        ".p2align 4\n2: cmp w1, #2\n   b.lo 3f\n"
-        "ldr q2, [x0], #16\n   fminnm v0.4s, v0.4s, v2.4s\n   fmaxnm v1.4s, v1.4s, v2.4s\n"
-        "sub w1, w1, #2\n   b 2b\n"
-        "3: ext v2.16b, v0.16b, v0.16b, #8\n   ext v3.16b, v1.16b, v1.16b, #8\n"
-        "fminnm v0.2s, v0.2s, v2.2s\n   fmaxnm v1.2s, v1.2s, v3.2s\n   cbz w1, 4f\n"
-        "ldr d2, [x0]\n   fminnm v0.2s, v0.2s, v2.2s\n   fmaxnm v1.2s, v1.2s, v2.2s\n"
-        "4: stp d0, d1, [x2]\n   mov w0, #1\n   ret\n"
-        "9: mov w0, #0\n   ret\n"
-        END(ui_icon_bounds)
-
-        /* ui_picture_scale_row_x(x0=dst, x1=src, w2=dst_w, w3=src_w) */
-        FUNC(ui_picture_scale_row_x)
-        BTI_C
-        "cbz x0, 9f\n   cbz x1, 9f\n   cbz w2, 9f\n   cbz w3, 9f\n"
-        "cmp w3, #1\n   b.ne 10f\n   ldr w7, [x1]\n   dup v0.4s, w7\n"
-        ".p2align 4\n"
-        "1: cmp w2, #4\n   b.lo 2f\n   str q0, [x0], #16\n   sub w2, w2, #4\n   b 1b\n"
-        ".p2align 4\n"
-        "2: cbz w2, 9f\n   str w7, [x0], #4\n   subs w2, w2, #1\n   b.ne 2b\n   ret\n"
-        "10: mov w4, w3\n   lsl x4, x4, #16\n   mov w5, w2\n   udiv x4, x4, x5\n" /* x4 = step */
-        "lsr x5, x4, #1\n   sub x5, x5, #32768\n"                                  /* x5 = pos */
-        "sub w6, w3, #1\n   lsl x6, x6, #16\n"                                     /* x6 = max_pos */
-        /* Region 1: pos < 0 -> fill src[0] */
-        "tbnz x5, #63, 11f\n   b 20f\n"
-        "11: ldr w7, [x1]\n"
-        ".p2align 4\n"
-        "12: str w7, [x0], #4\n   add x5, x5, x4\n   subs w2, w2, #1\n   b.eq 9f\n   tbnz x5, #63, 12b\n"
-        /* Region 2: 0 <= pos < max_pos -> branchless 2-pixel NEON interior */
-        "20: cmp x5, x6\n   b.ge 30f\n   cbz w2, 9f\n"
-        "cbz x4, 21f\n   sub x8, x6, x5\n   sub x8, x8, #1\n   udiv x8, x8, x4\n   add x8, x8, #1\n"
-        "mov w9, w2\n   cmp x8, x9\n   csel x8, x9, x8, hi\n   b 22f\n"
-        "21: mov w8, w2\n"
-        "22: sub w2, w2, w8\n   mov w9, #256\n   dup v16.8h, w9\n   cmp w8, #2\n   b.lo 24f\n"
-        ".p2align 4\n"
-        "23: lsr x9, x5, #16\n   ubfx w10, w5, #8, #8\n   add x5, x5, x4\n"
-        "lsr x11, x5, #16\n   ubfx w12, w5, #8, #8\n   add x5, x5, x4\n"
-        "add x9, x1, x9, lsl #2\n   add x11, x1, x11, lsl #2\n   ldr d0, [x9]\n   ldr d1, [x11]\n"
-        "trn1 v2.2s, v0.2s, v1.2s\n   trn2 v3.2s, v0.2s, v1.2s\n"
-        "uxtl v2.8h, v2.8b\n   uxtl v3.8h, v3.8b\n"
-        "dup v5.4h, w10\n   dup v6.4h, w12\n   ins v5.d[1], v6.d[0]\n   sub v4.8h, v16.8h, v5.8h\n"
-        "mul v2.8h, v2.8h, v4.8h\n   mla v2.8h, v3.8h, v5.8h\n   rshrn v2.8b, v2.8h, #8\n"
-        "str d2, [x0], #8\n   sub w8, w8, #2\n   cmp w8, #2\n   b.hs 23b\n"
-        "24: cbz w8, 30f\n   lsr x9, x5, #16\n   ubfx w10, w5, #8, #8\n"
-        "add x9, x1, x9, lsl #2\n   ldr d0, [x9]\n   ext v1.8b, v0.8b, v0.8b, #4\n"
-        "uxtl v0.8h, v0.8b\n   uxtl v1.8h, v1.8b\n   dup v5.4h, w10\n   sub v4.4h, v16.4h, v5.4h\n"
-        "mul v0.4h, v0.4h, v4.4h\n   mla v0.4h, v1.4h, v5.4h\n   rshrn v0.8b, v0.8h, #8\n   str s0, [x0], #4\n"
-        /* Region 3: pos >= max_pos -> fill src[src_w - 1] */
-        "30: cbz w2, 9f\n   sub w9, w3, #1\n   ldr w7, [x1, x9, lsl #2]\n   dup v0.4s, w7\n"
-        ".p2align 4\n"
-        "31: cmp w2, #4\n   b.lo 32f\n   str q0, [x0], #16\n   sub w2, w2, #4\n   b 31b\n"
-        ".p2align 4\n"
-        "32: cbz w2, 9f\n   str w7, [x0], #4\n   subs w2, w2, #1\n   b.ne 32b\n"
-        "9: ret\n"
-        END(ui_picture_scale_row_x)
-
-        /* ui_picture_blend_row_y(x0=dst, x1=row0, x2=row1, w3=count, w4=weight_y) */
-        FUNC(ui_picture_blend_row_y)
-        BTI_C
-        "cbz x0, 9f\n   cbz x1, 9f\n   cbz x2, 9f\n   cbz w3, 9f\n"
-        "cbz w4, 10f\n   cmp w4, #256\n   b.hs 11f\n"
-        "mov w5, #256\n   sub w5, w5, w4\n   dup v16.16b, w5\n   dup v17.16b, w4\n"
-        "cmp w3, #8\n   b.lo 2f\n"
-        ".p2align 4\n1: ldp q0, q1, [x1], #32\n   ldp q2, q3, [x2], #32\n"
-        "umull v4.8h, v0.8b, v16.8b\n   umlal v4.8h, v2.8b, v17.8b\n"
-        "umull2 v5.8h, v0.16b, v16.16b\n   umlal2 v5.8h, v2.16b, v17.16b\n"
-        "umull v6.8h, v1.8b, v16.8b\n   umlal v6.8h, v3.8b, v17.8b\n"
-        "umull2 v7.8h, v1.16b, v16.16b\n   umlal2 v7.8h, v3.16b, v17.16b\n"
-        "rshrn v0.8b, v4.8h, #8\n   rshrn2 v0.16b, v5.8h, #8\n"
-        "rshrn v1.8b, v6.8h, #8\n   rshrn2 v1.16b, v7.8h, #8\n"
-        "stp q0, q1, [x0], #32\n   sub w3, w3, #8\n   cmp w3, #8\n   b.hs 1b\n"
-        "2: cbz w3, 9f\n"
-        ".p2align 4\n3: ldr s0, [x1], #4\n   ldr s2, [x2], #4\n   umull v4.8h, v0.8b, v16.8b\n"
-        "umlal v4.8h, v2.8b, v17.8b\n   rshrn v0.8b, v4.8h, #8\n   str s0, [x0], #4\n"
-        "subs w3, w3, #1\n   b.ne 3b\n   ret\n"
-        "11: mov x1, x2\n"
-        "10: cmp w3, #8\n   b.lo 13f\n"
-        ".p2align 4\n12: ldp q0, q1, [x1], #32\n   stp q0, q1, [x0], #32\n   sub w3, w3, #8\n   cmp w3, #8\n   b.hs 12b\n"
-        "13: cbz w3, 9f\n"
-        ".p2align 4\n14: ldr w5, [x1], #4\n   str w5, [x0], #4\n   subs w3, w3, #1\n   b.ne 14b\n"
-        "9: ret\n"
-        END(ui_picture_blend_row_y)
-
-        /* ui_picture_orient_row(x0=dst, x1=src, w2=count, w3=src_stride_px, w4=mode) */
-        FUNC(ui_picture_orient_row)
-        BTI_C
-        "cbz x0, 9f\n   cbz x1, 9f\n   cbz w2, 9f\n   cmp w4, #3\n   b.hi 9f\n"
-        "cbz w4, 10f\n   cmp w4, #1\n   b.eq 20f\n"
-        /* Mode 2 (90 CW, +stride) or Mode 3 (270 CW, -stride): 8x unrolled, direct stp w */
-        "sxtw x3, w3\n   lsl x3, x3, #2\n   cmp w4, #3\n   cneg x3, x3, eq\n"
-        "cmp w2, #8\n   b.lo 31f\n   add x5, x3, x3\n   add x6, x5, x3\n   lsl x7, x3, #2\n"
-        ".p2align 4\n30: add x12, x1, x7\n   ldr w8, [x1]\n   ldr w9, [x1, x3]\n   ldr w10, [x1, x5]\n   ldr w11, [x1, x6]\n"
-        "ldr w14, [x12]\n   ldr w15, [x12, x3]\n   ldr w16, [x12, x5]\n   ldr w17, [x12, x6]\n"
-        "add x1, x12, x7\n   stp w8, w9, [x0]\n   stp w10, w11, [x0, #8]\n"
-        "stp w14, w15, [x0, #16]\n   stp w16, w17, [x0, #24]\n   add x0, x0, #32\n"
-        "sub w2, w2, #8\n   cmp w2, #8\n   b.hs 30b\n"
-        "31: cbz w2, 9f\n"
-        ".p2align 4\n32: ldr w8, [x1]\n   add x1, x1, x3\n   str w8, [x0], #4\n   subs w2, w2, #1\n   b.ne 32b\n   ret\n"
-        /* Mode 0: 64-byte contiguous copy */
-        "10: cmp w2, #16\n   b.lo 12f\n"
-        ".p2align 4\n11: ldp q0, q1, [x1], #32\n   ldp q2, q3, [x1], #32\n   stp q0, q1, [x0], #32\n   stp q2, q3, [x0], #32\n"
-        "sub w2, w2, #16\n   cmp w2, #16\n   b.hs 11b\n"
-        ".p2align 4\n12: cmp w2, #4\n   b.lo 13f\n   ldr q0, [x1], #16\n   str q0, [x0], #16\n   sub w2, w2, #4\n   b 12b\n"
-        "13: cbz w2, 9f\n"
-        ".p2align 4\n14: ldr w8, [x1], #4\n   str w8, [x0], #4\n   subs w2, w2, #1\n   b.ne 14b\n   ret\n"
-        /* Mode 1: 64-byte 180 / reverse */
-        "20: add x1, x1, x2, lsl #2\n   cmp w2, #16\n   b.lo 22f\n"
-        ".p2align 4\n21: sub x1, x1, #64\n   ldp q0, q1, [x1]\n   ldp q2, q3, [x1, #32]\n"
-        "rev64 v0.4s, v0.4s\n   rev64 v1.4s, v1.4s\n   rev64 v2.4s, v2.4s\n   rev64 v3.4s, v3.4s\n"
-        "ext v0.16b, v0.16b, v0.16b, #8\n   ext v1.16b, v1.16b, v1.16b, #8\n"
-        "ext v2.16b, v2.16b, v2.16b, #8\n   ext v3.16b, v3.16b, v3.16b, #8\n"
-        "stp q3, q2, [x0], #32\n   stp q1, q0, [x0], #32\n   sub w2, w2, #16\n   cmp w2, #16\n   b.hs 21b\n"
-        ".p2align 4\n22: cmp w2, #4\n   b.lo 23f\n   sub x1, x1, #16\n   ldr q0, [x1]\n"
-        "rev64 v0.4s, v0.4s\n   ext v0.16b, v0.16b, v0.16b, #8\n   str q0, [x0], #16\n   sub w2, w2, #4\n   b 22b\n"
-        "23: cbz w2, 9f\n"
-        ".p2align 4\n24: ldr w8, [x1, #-4]!\n   str w8, [x0], #4\n   subs w2, w2, #1\n   b.ne 24b\n"
-        "9: ret\n"
-        END(ui_picture_orient_row)
 );
 
 #elif X64
@@ -6244,628 +3584,6 @@ __asm__(
         "8: dec eax\n   ret\n"
         END(uig_probe_isa)
 
-        /* ui_graph_minmax_f32(values, count, out_min, out_max) -> eax */
-        FUNC(ui_graph_minmax_f32)
-        SEH_PROC(ui_graph_minmax_f32)
-#if COFF
-        "sub rsp, 40\n"
-        SEH_STACKALLOC(40)
-#endif
-        SEH_ENDPROLOGUE
-        "mov r8,  " X64_ARG0 "\n   mov r9d, " X64_ARG1D "\n   mov r10, " X64_ARG2 "\n   mov r11, " X64_ARG3 "\n"
-        "test r8, r8\n   jz 9f\n   test r10, r10\n   jz 9f\n   test r11, r11\n   jz 9f\n   test r9d, r9d\n   jz 9f\n"
-        "cmp r9d, 16\n   jb 10f\n"
-        CALL(uig_probe_isa)
-        "test eax, eax\n   jz 10f\n   cmp eax, 2\n   jne 30f\n   cmp r9d, 32\n   jb 30f\n"
-        /* AVX-512F 32-float/iter */
-        "vbroadcastss zmm0, dword ptr [r8]\n   vmovaps zmm1, zmm0\n   vmovaps zmm2, zmm0\n   vmovaps zmm3, zmm0\n"
-        ".p2align 4\n20: vmovups zmm4, zmmword ptr [r8]\n   vmovups zmm5, zmmword ptr [r8 + 64]\n"
-        "vminps zmm0, zmm0, zmm4\n   vmaxps zmm1, zmm1, zmm4\n"
-        "vminps zmm2, zmm2, zmm5\n   vmaxps zmm3, zmm3, zmm5\n"
-        "add r8, 128\n   sub r9d, 32\n   cmp r9d, 32\n   jae 20b\n"
-        "vminps zmm0, zmm0, zmm2\n   vmaxps zmm1, zmm1, zmm3\n"
-        "vextractf32x8 ymm2, zmm0, 1\n   vextractf32x8 ymm3, zmm1, 1\n"
-        "vminps ymm0, ymm0, ymm2\n   vmaxps ymm1, ymm1, ymm3\n   jmp 35f\n"
-        /* AVX2 16-float/iter */
-        "30: vbroadcastss ymm0, dword ptr [r8]\n   vmovaps ymm1, ymm0\n   vmovaps ymm2, ymm0\n   vmovaps ymm3, ymm0\n"
-        ".p2align 4\n31: vmovups ymm4, ymmword ptr [r8]\n   vmovups ymm5, ymmword ptr [r8 + 32]\n"
-        "vminps ymm0, ymm0, ymm4\n   vmaxps ymm1, ymm1, ymm4\n"
-        "vminps ymm2, ymm2, ymm5\n   vmaxps ymm3, ymm3, ymm5\n"
-        "add r8, 64\n   sub r9d, 16\n   cmp r9d, 16\n   jae 31b\n"
-        "vminps ymm0, ymm0, ymm2\n   vmaxps ymm1, ymm1, ymm3\n"
-        ".p2align 4\n35: cmp r9d, 8\n   jb 36f\n   vmovups ymm4, ymmword ptr [r8]\n"
-        "vminps ymm0, ymm0, ymm4\n   vmaxps ymm1, ymm1, ymm4\n   add r8, 32\n   sub r9d, 8\n   jmp 35b\n"
-        "36: vextractf128 xmm2, ymm0, 1\n   vextractf128 xmm3, ymm1, 1\n"
-        "vminps xmm0, xmm0, xmm2\n   vmaxps xmm1, xmm1, xmm3\n   vzeroupper\n   jmp 15f\n"
-        /* SSE2 8-float/iter */
-        "10: movss xmm0, dword ptr [r8]\n   shufps xmm0, xmm0, 0\n   movaps xmm1, xmm0\n"
-        "cmp r9d, 8\n   jb 15f\n   movaps xmm2, xmm0\n   movaps xmm3, xmm0\n"
-        ".p2align 4\n11: movups xmm4, xmmword ptr [r8]\n   movups xmm5, xmmword ptr [r8 + 16]\n"
-        "minps xmm0, xmm4\n   maxps xmm1, xmm4\n   minps xmm2, xmm5\n   maxps xmm3, xmm5\n"
-        "add r8, 32\n   sub r9d, 8\n   cmp r9d, 8\n   jae 11b\n   minps xmm0, xmm2\n   maxps xmm1, xmm3\n"
-        ".p2align 4\n15: cmp r9d, 4\n   jb 16f\n   movups xmm4, xmmword ptr [r8]\n"
-        "minps xmm0, xmm4\n   maxps xmm1, xmm4\n   add r8, 16\n   sub r9d, 4\n   jmp 15b\n"
-        "16: movhlps xmm2, xmm0\n   minps xmm0, xmm2\n   movaps xmm2, xmm0\n   shufps xmm2, xmm2, 1\n   minss xmm0, xmm2\n"
-        "movhlps xmm3, xmm1\n   maxps xmm1, xmm3\n   movaps xmm3, xmm1\n   shufps xmm3, xmm3, 1\n   maxss xmm1, xmm3\n"
-        "test r9d, r9d\n   jz 18f\n"
-        ".p2align 4\n17: movss xmm4, dword ptr [r8]\n   minss xmm0, xmm4\n   maxss xmm1, xmm4\n   add r8, 4\n   dec r9d\n   jnz 17b\n"
-        "18: movss dword ptr [r10], xmm0\n   movss dword ptr [r11], xmm1\n   mov eax, 1\n"
-#if COFF
-        "add rsp, 40\n"
-#endif
-        "ret\n"
-        "9: xor eax, eax\n"
-#if COFF
-        "add rsp, 40\n"
-#endif
-        "ret\n"
-        SEH_ENDPROC
-        END(ui_graph_minmax_f32)
-
-        /* ui_graph_project_y(values, count, proj, out_y) */
-        FUNC(ui_graph_project_y)
-        SEH_PROC(ui_graph_project_y)
-#if COFF
-        "sub rsp, 40\n"
-        SEH_STACKALLOC(40)
-#endif
-        SEH_ENDPROLOGUE
-        "mov r8,  " X64_ARG0 "\n   mov r9d, " X64_ARG1D "\n   mov r10, " X64_ARG2 "\n   mov r11, " X64_ARG3 "\n"
-        "test r8, r8\n   jz 9f\n   test r9d, r9d\n   jz 9f\n   test r10, r10\n   jz 9f\n   test r11, r11\n   jz 9f\n"
-        "cmp r9d, 16\n   jb 10f\n"
-        "movzx eax, byte ptr [rip + " PRIVATE(uig_isa_state) "]\n   cmp eax, 3\n   je 18f\n   cmp eax, 2\n   je 30f\n   cmp eax, 1\n   je 10f\n"
-        CALL(uig_probe_isa)
-        "test eax, eax\n   jz 10f\n   cmp eax, 2\n   jne 30f\n"
-        "18: cmp r9d, 32\n   jb 30f\n"
-        /* AVX-512F: k1-masked 64B dst alignment prologue + 64-float/iter fused vmulps */
-        "vbroadcastss zmm16, dword ptr [r10]\n   vbroadcastss zmm17, dword ptr [r10 + 4]\n"
-        "vbroadcastss zmm18, dword ptr [r10 + 8]\n   vbroadcastss zmm19, dword ptr [r10 + 12]\n"
-        "test r11b, 63\n   jz 185f\n   test r11b, 3\n   jnz 185f\n"
-        "mov eax, r11d\n   shr eax, 2\n   neg eax\n   and eax, 15\n   mov ecx, eax\n"
-        "mov edx, 1\n   shl edx, cl\n   dec edx\n   kmovw k1, edx\n"
-        "vmovups zmm0{k1}{z}, zmmword ptr [r8]\n   vmulps zmm0, zmm0, zmm16\n   vaddps zmm0, zmm0, zmm17\n"
-        "vmaxps zmm0, zmm0, zmm18\n   vminps zmm0, zmm0, zmm19\n   vmovups zmmword ptr [r11]{k1}, zmm0\n"
-        "sub r9d, eax\n   lea r8, [r8 + rax*4]\n   lea r11, [r11 + rax*4]\n"
-        "185: mov ecx, r9d\n   and ecx, -64\n   jz 20f\n   sub r9d, ecx\n   shl rcx, 2\n"
-        "add r8, rcx\n   add r11, rcx\n   neg rcx\n"
-        ".p2align 5\n"
-        "19: vmulps zmm0, zmm16, zmmword ptr [r8 + rcx]\n   vmulps zmm1, zmm16, zmmword ptr [r8 + rcx + 64]\n"
-        "vmulps zmm2, zmm16, zmmword ptr [r8 + rcx + 128]\n   vmulps zmm3, zmm16, zmmword ptr [r8 + rcx + 192]\n"
-        "vaddps zmm0, zmm0, zmm17\n   vaddps zmm1, zmm1, zmm17\n   vaddps zmm2, zmm2, zmm17\n   vaddps zmm3, zmm3, zmm17\n"
-        "vmaxps zmm0, zmm0, zmm18\n   vmaxps zmm1, zmm1, zmm18\n   vmaxps zmm2, zmm2, zmm18\n   vmaxps zmm3, zmm3, zmm18\n"
-        "vminps zmm0, zmm0, zmm19\n   vminps zmm1, zmm1, zmm19\n   vminps zmm2, zmm2, zmm19\n   vminps zmm3, zmm3, zmm19\n"
-        "vmovups zmmword ptr [r11 + rcx], zmm0\n   vmovups zmmword ptr [r11 + rcx + 64], zmm1\n"
-        "vmovups zmmword ptr [r11 + rcx + 128], zmm2\n   vmovups zmmword ptr [r11 + rcx + 192], zmm3\n"
-        "add rcx, 256\n   jnz 19b\n"
-        "20: cmp r9d, 32\n   jb 21f\n"
-        "vmulps zmm0, zmm16, zmmword ptr [r8]\n   vmulps zmm1, zmm16, zmmword ptr [r8 + 64]\n"
-        "vaddps zmm0, zmm0, zmm17\n   vaddps zmm1, zmm1, zmm17\n   vmaxps zmm0, zmm0, zmm18\n   vmaxps zmm1, zmm1, zmm18\n"
-        "vminps zmm0, zmm0, zmm19\n   vminps zmm1, zmm1, zmm19\n   vmovups zmmword ptr [r11], zmm0\n   vmovups zmmword ptr [r11 + 64], zmm1\n"
-        "add r8, 128\n   add r11, 128\n   sub r9d, 32\n"
-        "21: cmp r9d, 16\n   jae 30f\n   vzeroupper\n   test r9d, r9d\n   jz 9f\n   jmp 10f\n"
-        /* AVX2 16-float/iter */
-        "30: vbroadcastss ymm2, dword ptr [r10]\n   vbroadcastss ymm3, dword ptr [r10 + 4]\n"
-        "vbroadcastss ymm4, dword ptr [r10 + 8]\n   vbroadcastss ymm5, dword ptr [r10 + 12]\n"
-        ".p2align 4\n"
-        "31: vmovups ymm0, ymmword ptr [r8]\n   vmovups ymm1, ymmword ptr [r8 + 32]\n"
-        "vmulps ymm0, ymm0, ymm2\n   vmulps ymm1, ymm1, ymm2\n   vaddps ymm0, ymm0, ymm3\n   vaddps ymm1, ymm1, ymm3\n"
-        "vmaxps ymm0, ymm0, ymm4\n   vmaxps ymm1, ymm1, ymm4\n   vminps ymm0, ymm0, ymm5\n   vminps ymm1, ymm1, ymm5\n"
-        "vmovups ymmword ptr [r11], ymm0\n   vmovups ymmword ptr [r11 + 32], ymm1\n"
-        "add r8, 64\n   add r11, 64\n   sub r9d, 16\n   cmp r9d, 16\n   jae 31b\n"
-        ".p2align 4\n"
-        "32: cmp r9d, 8\n   jb 33f\n   vmovups ymm0, ymmword ptr [r8]\n   vmulps ymm0, ymm0, ymm2\n"
-        "vaddps ymm0, ymm0, ymm3\n   vmaxps ymm0, ymm0, ymm4\n   vminps ymm0, ymm0, ymm5\n"
-        "vmovups ymmword ptr [r11], ymm0\n   add r8, 32\n   add r11, 32\n   sub r9d, 8\n   jmp 32b\n"
-        "33: vzeroupper\n   test r9d, r9d\n   jz 9f\n"
-        /* SSE2 8-float/iter + 4 + 1 */
-        "10: movss xmm2, dword ptr [r10]\n   shufps xmm2, xmm2, 0\n"
-        "movss xmm3, dword ptr [r10 + 4]\n   shufps xmm3, xmm3, 0\n"
-        "movss xmm4, dword ptr [r10 + 8]\n   shufps xmm4, xmm4, 0\n"
-        "movss xmm5, dword ptr [r10 + 12]\n   shufps xmm5, xmm5, 0\n"
-        "cmp r9d, 8\n   jb 12f\n"
-        ".p2align 4\n"
-        "11: movups xmm0, xmmword ptr [r8]\n   movups xmm1, xmmword ptr [r8 + 16]\n"
-        "mulps xmm0, xmm2\n   mulps xmm1, xmm2\n   addps xmm0, xmm3\n   addps xmm1, xmm3\n"
-        "maxps xmm0, xmm4\n   maxps xmm1, xmm4\n   minps xmm0, xmm5\n   minps xmm1, xmm5\n"
-        "movups xmmword ptr [r11], xmm0\n   movups xmmword ptr [r11 + 16], xmm1\n"
-        "add r8, 32\n   add r11, 32\n   sub r9d, 8\n   cmp r9d, 8\n   jae 11b\n"
-        ".p2align 4\n"
-        "12: cmp r9d, 4\n   jb 13f\n   movups xmm0, xmmword ptr [r8]\n   mulps xmm0, xmm2\n   addps xmm0, xmm3\n"
-        "maxps xmm0, xmm4\n   minps xmm0, xmm5\n   movups xmmword ptr [r11], xmm0\n"
-        "add r8, 16\n   add r11, 16\n   sub r9d, 4\n   jmp 12b\n"
-        "13: test r9d, r9d\n   jz 9f\n"
-        ".p2align 4\n"
-        "14: movss xmm0, dword ptr [r8]\n   mulss xmm0, xmm2\n   addss xmm0, xmm3\n   maxss xmm0, xmm4\n   minss xmm0, xmm5\n"
-        "movss dword ptr [r11], xmm0\n   add r8, 4\n   add r11, 4\n   dec r9d\n   jnz 14b\n"
-        "9:\n"
-#if COFF
-        "add rsp, 40\n"
-#endif
-        "ret\n"
-        SEH_ENDPROC
-        END(ui_graph_project_y)
-
-        /* ui_graph_nearest_x(xs, count, target_x) -> eax (4-ary branchless search) */
-        FUNC(ui_graph_nearest_x)
-        "mov r8,  " X64_ARG0 "\n   mov r9d, " X64_ARG1D "\n"
-#if COFF
-        "movaps xmm0, xmm2\n"
-#endif
-        "test r8, r8\n   jz 9f\n   test r9d, r9d\n   jz 9f\n   cmp r9d, 1\n   je 8f\n"
-        "comiss xmm0, dword ptr [r8]\n   jbe 8f\n   lea r10d, [r9d - 1]\n"
-        "comiss xmm0, dword ptr [r8 + r10*4]\n   jae 7f\n   xor eax, eax\n   cmp r9d, 8\n   jb 2f\n"
-        ".p2align 4\n1: mov ecx, r9d\n   shr ecx, 2\n   lea edx, [eax + ecx]\n   lea r10d, [edx + ecx]\n   lea r11d, [r10d + ecx]\n"
-        "comiss xmm0, dword ptr [r8 + rdx*4]\n   cmova eax, edx\n"
-        "comiss xmm0, dword ptr [r8 + r10*4]\n   cmova eax, r10d\n"
-        "comiss xmm0, dword ptr [r8 + r11*4]\n   cmova eax, r11d\n"
-        "lea edx, [ecx + ecx*2]\n   sub r9d, edx\n   cmp r9d, 8\n   jae 1b\n"
-        ".p2align 4\n2: cmp r9d, 1\n   jbe 3f\n   mov ecx, r9d\n   shr ecx, 1\n   lea edx, [eax + ecx]\n"
-        "comiss xmm0, dword ptr [r8 + rdx*4]\n   cmova eax, edx\n   sub r9d, ecx\n   jmp 2b\n"
-        "3: movss xmm1, xmm0\n   subss xmm1, dword ptr [r8 + rax*4]\n"
-        "movss xmm2, dword ptr [r8 + rax*4 + 4]\n   subss xmm2, xmm0\n"
-        "lea edx, [eax + 1]\n   comiss xmm1, xmm2\n   cmova eax, edx\n   ret\n"
-        "7: mov eax, r10d\n   ret\n"
-        "8: xor eax, eax\n   ret\n"
-        "9: mov eax, -1\n   ret\n"
-        END(ui_graph_nearest_x)
-
-        /* ui_graph_seg_dist2(xy, count, pt, out_seg) -> xmm0 (AVX2 8-wide + SSE2 4-wide) */
-        FUNC(ui_graph_seg_dist2)
-        SEH_PROC(ui_graph_seg_dist2)
-#if COFF
-        "sub rsp, 216\n"
-        SEH_STACKALLOC(216)
-        "movaps xmmword ptr [rsp + 64], xmm6\n"
-        SEH_SAVEXMM(xmm6, 64)
-        "movaps xmmword ptr [rsp + 80], xmm7\n"
-        SEH_SAVEXMM(xmm7, 80)
-        "movaps xmmword ptr [rsp + 96], xmm8\n"
-        SEH_SAVEXMM(xmm8, 96)
-        "movaps xmmword ptr [rsp + 112], xmm9\n"
-        SEH_SAVEXMM(xmm9, 112)
-        "movaps xmmword ptr [rsp + 128], xmm10\n"
-        SEH_SAVEXMM(xmm10, 128)
-        "movaps xmmword ptr [rsp + 144], xmm11\n"
-        SEH_SAVEXMM(xmm11, 144)
-        "movaps xmmword ptr [rsp + 160], xmm12\n"
-        SEH_SAVEXMM(xmm12, 160)
-        "movaps xmmword ptr [rsp + 176], xmm13\n"
-        SEH_SAVEXMM(xmm13, 176)
-        "movaps xmmword ptr [rsp + 192], xmm14\n"
-        SEH_SAVEXMM(xmm14, 192)
-#else
-        "sub rsp, 72\n"
-#endif
-        SEH_ENDPROLOGUE
-        "mov r8,  " X64_ARG0 "\n   mov r9d, " X64_ARG1D "\n   mov r10, " X64_ARG2 "\n   mov r11, " X64_ARG3 "\n"
-        "test r8, r8\n   jz 90f\n   test r10, r10\n   jz 90f\n   test r9d, r9d\n   jz 90f\n"
-        "movss xmm8, dword ptr [r10]\n   movss xmm9, dword ptr [r10 + 4]\n"
-        "cmp r9d, 1\n   jne 1f\n"
-        "subss xmm8, dword ptr [r8]\n   subss xmm9, dword ptr [r8 + 4]\n"
-        "mulss xmm8, xmm8\n   mulss xmm9, xmm9\n   addss xmm8, xmm9\n   movaps xmm0, xmm8\n"
-        "test r11, r11\n   jz 95f\n   mov dword ptr [r11], 0\n   jmp 95f\n"
-        "1: dec r9d\n" /* r9d = nseg */
-        "mov eax, 0x7f800000\n   movd xmm10, eax\n   shufps xmm10, xmm10, 0\n" /* best_d2 = +inf */
-        "pxor xmm11, xmm11\n"                                                 /* best_idx = 0 */
-        "xor ecx, ecx\n"                                                      /* next seg index */
-        "cmp r9d, 8\n   jb 40f\n"
-        CALL(uig_probe_isa)
-        "test eax, eax\n   jz 40f\n"
-        /* AVX2 8-segment/iter loop */
-        "vbroadcastss ymm8, dword ptr [r10]\n   vbroadcastss ymm9, dword ptr [r10 + 4]\n"
-        "mov eax, 0x7f800000\n   vmovd xmm10, eax\n   vbroadcastss ymm10, xmm10\n"
-        "vpxor ymm11, ymm11, ymm11\n   vpxor ymm12, ymm12, ymm12\n"
-        "mov eax, 0x3f800000\n   vmovd xmm13, eax\n   vbroadcastss ymm13, xmm13\n"
-        /* build cur_idx = {0,1,2,3,4,5,6,7} on stack */
-        "mov dword ptr [rsp + 0], 0\n   mov dword ptr [rsp + 4], 1\n   mov dword ptr [rsp + 8], 2\n   mov dword ptr [rsp + 12], 3\n"
-        "mov dword ptr [rsp + 16], 4\n   mov dword ptr [rsp + 20], 5\n   mov dword ptr [rsp + 24], 6\n   mov dword ptr [rsp + 28], 7\n"
-        "vmovdqu ymm14, ymmword ptr [rsp]\n"
-        ".p2align 4\n20: vmovups ymm0, ymmword ptr [r8]\n   vmovups ymm1, ymmword ptr [r8 + 32]\n"
-        "vshufps ymm2, ymm0, ymm1, 0x88\n   vshufps ymm3, ymm0, ymm1, 0xdd\n"
-        "vpermq ymm2, ymm2, 0xd8\n   vpermq ymm3, ymm3, 0xd8\n" /* ax, ay in order 0..7 */
-        "vmovups ymm0, ymmword ptr [r8 + 8]\n   vmovups ymm1, ymmword ptr [r8 + 40]\n"
-        "vshufps ymm4, ymm0, ymm1, 0x88\n   vshufps ymm5, ymm0, ymm1, 0xdd\n"
-        "vpermq ymm4, ymm4, 0xd8\n   vpermq ymm5, ymm5, 0xd8\n" /* bx, by in order 0..7 */
-        "vsubps ymm4, ymm4, ymm2\n   vsubps ymm5, ymm5, ymm3\n" /* abx, aby */
-        "vsubps ymm2, ymm8, ymm2\n   vsubps ymm3, ymm9, ymm3\n" /* apx, apy */
-        "vmulps ymm0, ymm4, ymm4\n   vmulps ymm1, ymm5, ymm5\n   vaddps ymm0, ymm0, ymm1\n" /* len2 */
-        "vmulps ymm1, ymm2, ymm4\n   vmulps ymm6, ymm3, ymm5\n   vaddps ymm1, ymm1, ymm6\n" /* dot */
-        "vcmpps ymm6, ymm12, ymm0, 1\n" /* mask = (0 < len2) */
-        "vblendvps ymm7, ymm13, ymm0, ymm6\n" /* safe_len2 = mask ? len2 : 1.0 */
-        "vdivps ymm1, ymm1, ymm7\n   vmaxps ymm1, ymm1, ymm12\n   vminps ymm1, ymm1, ymm13\n"
-        "vandps ymm1, ymm1, ymm6\n" /* t */
-        "vmulps ymm4, ymm1, ymm4\n   vsubps ymm2, ymm2, ymm4\n" /* dx */
-        "vmulps ymm5, ymm1, ymm5\n   vsubps ymm3, ymm3, ymm5\n" /* dy */
-        "vmulps ymm2, ymm2, ymm2\n   vmulps ymm3, ymm3, ymm3\n   vaddps ymm2, ymm2, ymm3\n" /* d2 */
-        "vcmpps ymm6, ymm2, ymm10, 1\n" /* d2 < best_d2 */
-        "vblendvps ymm10, ymm10, ymm2, ymm6\n   vblendvps ymm11, ymm11, ymm14, ymm6\n"
-        "mov eax, 8\n   vmovd xmm7, eax\n   vpbroadcastd ymm7, xmm7\n   vpaddd ymm14, ymm14, ymm7\n"
-        "add r8, 64\n   add ecx, 8\n   sub r9d, 8\n   cmp r9d, 8\n   jae 20b\n"
-        /* Reduce 8 lanes (ymm10, ymm11) to scalar (xmm0, edx) in order */
-        "vmovups ymmword ptr [rsp], ymm10\n   vmovdqu ymmword ptr [rsp + 32], ymm11\n   vzeroupper\n"
-        "movss xmm0, dword ptr [rsp]\n   mov edx, dword ptr [rsp + 32]\n   mov eax, 1\n"
-        ".p2align 4\n21: movss xmm1, dword ptr [rsp + rax*4]\n   comiss xmm1, xmm0\n   ja 22f\n   jb 23f\n"
-        "cmp dword ptr [rsp + 32 + rax*4], edx\n   jae 22f\n"
-        "23: movaps xmm0, xmm1\n   mov edx, dword ptr [rsp + 32 + rax*4]\n"
-        "22: inc eax\n   cmp eax, 8\n   jb 21b\n   jmp 60f\n"
-        /* SSE2 4-segment/iter path */
-        "40: shufps xmm8, xmm8, 0\n   shufps xmm9, xmm9, 0\n   pxor xmm12, xmm12\n"
-        "mov eax, 0x3f800000\n   movd xmm13, eax\n   shufps xmm13, xmm13, 0\n"
-        "cmp r9d, 4\n   jb 49f\n"
-        "mov dword ptr [rsp + 0], 0\n   mov dword ptr [rsp + 4], 1\n   mov dword ptr [rsp + 8], 2\n   mov dword ptr [rsp + 12], 3\n"
-        "movdqu xmm14, xmmword ptr [rsp]\n"
-        "41: movups xmm0, xmmword ptr [r8]\n   movups xmm1, xmmword ptr [r8 + 16]\n"
-        "movaps xmm2, xmm0\n   shufps xmm2, xmm1, 0x88\n   movaps xmm3, xmm0\n   shufps xmm3, xmm1, 0xdd\n"
-        "movups xmm0, xmmword ptr [r8 + 8]\n   movups xmm1, xmmword ptr [r8 + 24]\n"
-        "movaps xmm4, xmm0\n   shufps xmm4, xmm1, 0x88\n   movaps xmm5, xmm0\n   shufps xmm5, xmm1, 0xdd\n"
-        "subps xmm4, xmm2\n   subps xmm5, xmm3\n"
-        "movaps xmm0, xmm8\n   subps xmm0, xmm2\n   movaps xmm1, xmm9\n   subps xmm1, xmm3\n"
-        "movaps xmm2, xmm4\n   mulps xmm2, xmm2\n   movaps xmm3, xmm5\n   mulps xmm3, xmm3\n   addps xmm2, xmm3\n" /* len2 */
-        "movaps xmm3, xmm0\n   mulps xmm3, xmm4\n   movaps xmm6, xmm1\n   mulps xmm6, xmm5\n   addps xmm3, xmm6\n" /* dot */
-        "movaps xmm6, xmm12\n   cmpltps xmm6, xmm2\n" /* mask = 0 < len2 */
-        "movaps xmm7, xmm2\n   andps xmm7, xmm6\n   movaps xmm2, xmm6\n   andnps xmm2, xmm13\n   orps xmm7, xmm2\n" /* safe_len2 */
-        "divps xmm3, xmm7\n   maxps xmm3, xmm12\n   minps xmm3, xmm13\n   andps xmm3, xmm6\n" /* t */
-        "mulps xmm4, xmm3\n   subps xmm0, xmm4\n   mulps xmm5, xmm3\n   subps xmm1, xmm5\n"
-        "mulps xmm0, xmm0\n   mulps xmm1, xmm1\n   addps xmm0, xmm1\n" /* d2 */
-        "movaps xmm6, xmm0\n   cmpltps xmm6, xmm10\n"
-        "andps xmm0, xmm6\n   movaps xmm7, xmm6\n   andnps xmm7, xmm10\n   orps xmm0, xmm7\n   movaps xmm10, xmm0\n"
-        "movaps xmm0, xmm14\n   andps xmm0, xmm6\n   andnps xmm6, xmm11\n   orps xmm0, xmm6\n   movaps xmm11, xmm0\n"
-        "mov eax, 4\n   movd xmm7, eax\n   pshufd xmm7, xmm7, 0\n   paddd xmm14, xmm7\n"
-        "add r8, 32\n   add ecx, 4\n   sub r9d, 4\n   cmp r9d, 4\n   jae 41b\n"
-        "49: movups xmmword ptr [rsp], xmm10\n   movdqu xmmword ptr [rsp + 16], xmm11\n"
-        "movss xmm0, dword ptr [rsp]\n   mov edx, dword ptr [rsp + 16]\n   mov eax, 1\n"
-        ".p2align 4\n42: movss xmm1, dword ptr [rsp + rax*4]\n   comiss xmm1, xmm0\n   ja 43f\n   jb 44f\n"
-        "cmp dword ptr [rsp + 16 + rax*4], edx\n   jae 43f\n"
-        "44: movaps xmm0, xmm1\n   mov edx, dword ptr [rsp + 16 + rax*4]\n"
-        "43: inc eax\n   cmp eax, 4\n   jb 42b\n"
-        /* Scalar tail for remaining 0..7 segments: xmm0=best_d2, edx=best_seg, ecx=seg_idx, r9d=rem */
-        "60: test r9d, r9d\n   jz 70f\n   pxor xmm12, xmm12\n   mov eax, 0x3f800000\n   movd xmm13, eax\n"
-        "movss xmm8, dword ptr [r10]\n   movss xmm9, dword ptr [r10 + 4]\n"
-        ".p2align 4\n61: movss xmm1, dword ptr [r8]\n   movss xmm2, dword ptr [r8 + 4]\n"
-        "movss xmm3, dword ptr [r8 + 8]\n   movss xmm4, dword ptr [r8 + 12]\n"
-        "subss xmm3, xmm1\n   subss xmm4, xmm2\n   movaps xmm5, xmm8\n   subss xmm5, xmm1\n"
-        "movaps xmm6, xmm9\n   subss xmm6, xmm2\n   movaps xmm1, xmm3\n   mulss xmm1, xmm1\n"
-        "movaps xmm2, xmm4\n   mulss xmm2, xmm2\n   addss xmm1, xmm2\n   comiss xmm1, xmm12\n   jbe 62f\n"
-        "movaps xmm2, xmm5\n   mulss xmm2, xmm3\n   movaps xmm7, xmm6\n   mulss xmm7, xmm4\n"
-        "addss xmm2, xmm7\n   divss xmm2, xmm1\n   maxss xmm2, xmm12\n   minss xmm2, xmm13\n   jmp 63f\n"
-        "62: xorps xmm2, xmm2\n"
-        "63: mulss xmm3, xmm2\n   subss xmm5, xmm3\n   mulss xmm4, xmm2\n   subss xmm6, xmm4\n"
-        "mulss xmm5, xmm5\n   mulss xmm6, xmm6\n   addss xmm5, xmm6\n   comiss xmm5, xmm0\n   jae 64f\n"
-        "movaps xmm0, xmm5\n   mov edx, ecx\n"
-        "64: add r8, 8\n   inc ecx\n   dec r9d\n   jnz 61b\n"
-        "70: test r11, r11\n   jz 95f\n   mov dword ptr [r11], edx\n   jmp 95f\n"
-        "90: test r11, r11\n   jz 91f\n   mov dword ptr [r11], -1\n"
-        "91: mov eax, 0xbf800000\n   movd xmm0, eax\n"
-        "95:\n"
-#if COFF
-        "movaps xmm6, xmmword ptr [rsp + 64]\n   movaps xmm7, xmmword ptr [rsp + 80]\n"
-        "movaps xmm8, xmmword ptr [rsp + 96]\n   movaps xmm9, xmmword ptr [rsp + 112]\n"
-        "movaps xmm10, xmmword ptr [rsp + 128]\n   movaps xmm11, xmmword ptr [rsp + 144]\n"
-        "movaps xmm12, xmmword ptr [rsp + 160]\n   movaps xmm13, xmmword ptr [rsp + 176]\n"
-        "movaps xmm14, xmmword ptr [rsp + 192]\n   add rsp, 216\n"
-#else
-        "add rsp, 72\n"
-#endif
-        "ret\n"
-        SEH_ENDPROC
-        END(ui_graph_seg_dist2)
-
-        /* ui_icon_bounds(xy, count, out_bbox[4]) -> eax */
-        FUNC(ui_icon_bounds)
-        SEH_PROC(ui_icon_bounds)
-#if COFF
-        "sub rsp, 40\n"
-        SEH_STACKALLOC(40)
-#endif
-        SEH_ENDPROLOGUE
-        "mov r8,  " X64_ARG0 "\n   mov r9d, " X64_ARG1D "\n   mov r10, " X64_ARG2 "\n"
-        "test r8, r8\n   jz 9f\n   test r9d, r9d\n   jz 9f\n   test r10, r10\n   jz 9f\n"
-        "cmp r9d, 8\n   jb 10f\n"
-        CALL(uig_probe_isa)
-        "test eax, eax\n   jz 10f\n   cmp eax, 2\n   jne 30f\n   cmp r9d, 16\n   jb 30f\n"
-        /* AVX-512F 16-point/iter (128 bytes) */
-        "vbroadcastsd zmm0, qword ptr [r8]\n   vmovaps zmm1, zmm0\n   vmovaps zmm2, zmm0\n   vmovaps zmm3, zmm0\n"
-        ".p2align 4\n20: vmovups zmm4, zmmword ptr [r8]\n   vmovups zmm5, zmmword ptr [r8 + 64]\n"
-        "vminps zmm0, zmm0, zmm4\n   vmaxps zmm1, zmm1, zmm4\n   vminps zmm2, zmm2, zmm5\n   vmaxps zmm3, zmm3, zmm5\n"
-        "add r8, 128\n   sub r9d, 16\n   cmp r9d, 16\n   jae 20b\n"
-        "vminps zmm0, zmm0, zmm2\n   vmaxps zmm1, zmm1, zmm3\n"
-        "vextractf32x8 ymm2, zmm0, 1\n   vextractf32x8 ymm3, zmm1, 1\n"
-        "vminps ymm0, ymm0, ymm2\n   vmaxps ymm1, ymm1, ymm3\n   jmp 35f\n"
-        /* AVX2 8-point/iter (64 bytes) */
-        "30: vbroadcastsd ymm0, qword ptr [r8]\n   vmovaps ymm1, ymm0\n   vmovaps ymm2, ymm0\n   vmovaps ymm3, ymm0\n"
-        ".p2align 4\n31: vmovups ymm4, ymmword ptr [r8]\n   vmovups ymm5, ymmword ptr [r8 + 32]\n"
-        "vminps ymm0, ymm0, ymm4\n   vmaxps ymm1, ymm1, ymm4\n   vminps ymm2, ymm2, ymm5\n   vmaxps ymm3, ymm3, ymm5\n"
-        "add r8, 64\n   sub r9d, 8\n   cmp r9d, 8\n   jae 31b\n"
-        "vminps ymm0, ymm0, ymm2\n   vmaxps ymm1, ymm1, ymm3\n"
-        ".p2align 4\n35: cmp r9d, 4\n   jb 36f\n   vmovups ymm4, ymmword ptr [r8]\n"
-        "vminps ymm0, ymm0, ymm4\n   vmaxps ymm1, ymm1, ymm4\n   add r8, 32\n   sub r9d, 4\n   jmp 35b\n"
-        "36: vextractf128 xmm2, ymm0, 1\n   vextractf128 xmm3, ymm1, 1\n"
-        "vminps xmm0, xmm0, xmm2\n   vmaxps xmm1, xmm1, xmm3\n   vzeroupper\n   jmp 15f\n"
-        /* SSE2 4-point/iter (32 bytes) */
-        "10: movq xmm0, qword ptr [r8]\n   movlhps xmm0, xmm0\n   movaps xmm1, xmm0\n"
-        "cmp r9d, 4\n   jb 15f\n   movaps xmm2, xmm0\n   movaps xmm3, xmm0\n"
-        ".p2align 4\n11: movups xmm4, xmmword ptr [r8]\n   movups xmm5, xmmword ptr [r8 + 16]\n"
-        "minps xmm0, xmm4\n   maxps xmm1, xmm4\n   minps xmm2, xmm5\n   maxps xmm3, xmm5\n"
-        "add r8, 32\n   sub r9d, 4\n   cmp r9d, 4\n   jae 11b\n   minps xmm0, xmm2\n   maxps xmm1, xmm3\n"
-        ".p2align 4\n15: cmp r9d, 2\n   jb 16f\n   movups xmm4, xmmword ptr [r8]\n"
-        "minps xmm0, xmm4\n   maxps xmm1, xmm4\n   add r8, 16\n   sub r9d, 2\n   jmp 15b\n"
-        "16: movhlps xmm2, xmm0\n   minps xmm0, xmm2\n   movhlps xmm3, xmm1\n   maxps xmm1, xmm3\n"
-        "test r9d, r9d\n   jz 17f\n   movq xmm4, qword ptr [r8]\n   minps xmm0, xmm4\n   maxps xmm1, xmm4\n"
-        "17: movq qword ptr [r10], xmm0\n   movq qword ptr [r10 + 8], xmm1\n   mov eax, 1\n"
-#if COFF
-        "add rsp, 40\n"
-#endif
-        "ret\n"
-        "9: xor eax, eax\n"
-#if COFF
-        "add rsp, 40\n"
-#endif
-        "ret\n"
-        SEH_ENDPROC
-        END(ui_icon_bounds)
-
-        /* ui_picture_scale_row_x(dst, src, dst_w, src_w) */
-        FUNC(ui_picture_scale_row_x)
-        SEH_PROC(ui_picture_scale_row_x)
-        "push rbx\n"
-        SEH_PUSHREG(rbx)
-        "push r12\n"
-        SEH_PUSHREG(r12)
-        "push r13\n"
-        SEH_PUSHREG(r13)
-#if COFF
-        "sub rsp, 32\n"
-        SEH_STACKALLOC(32)
-        "movaps xmmword ptr [rsp], xmm6\n"
-        SEH_SAVEXMM(xmm6, 0)
-        "movaps xmmword ptr [rsp + 16], xmm7\n"
-        SEH_SAVEXMM(xmm7, 16)
-#endif
-        SEH_ENDPROLOGUE
-        "mov r8,  " X64_ARG0 "\n   mov r9,  " X64_ARG1 "\n   mov r10d, " X64_ARG2D "\n   mov r11d, " X64_ARG3D "\n"
-        "test r8, r8\n   jz 9f\n   test r9, r9\n   jz 9f\n   test r10d, r10d\n   jz 9f\n   test r11d, r11d\n   jz 9f\n"
-        "cmp r11d, 1\n   jne 10f\n   mov eax, dword ptr [r9]\n   movd xmm0, eax\n   pshufd xmm0, xmm0, 0\n"
-        ".p2align 4\n"
-        "1: cmp r10d, 4\n   jb 2f\n   movdqu xmmword ptr [r8], xmm0\n   add r8, 16\n   sub r10d, 4\n   jmp 1b\n"
-        ".p2align 4\n"
-        "2: test r10d, r10d\n   jz 9f\n   mov dword ptr [r8], eax\n   add r8, 4\n   dec r10d\n   jnz 2b\n   jmp 9f\n"
-        /* step = (src_w << 16) / dst_w */
-        "10: mov eax, r11d\n   shl rax, 16\n   xor edx, edx\n   mov ecx, r10d\n   div rcx\n   mov rbx, rax\n" /* rbx = step */
-        "mov r12, rbx\n   shr r12, 1\n   sub r12, 32768\n" /* r12 = pos */
-        "lea r13d, [r11d - 1]\n   shl r13, 16\n" /* r13 = max_pos */
-        /* Region 1: pos < 0 */
-        "test r12, r12\n   jns 20f\n   mov eax, dword ptr [r9]\n"
-        ".p2align 4\n"
-        "11: mov dword ptr [r8], eax\n   add r8, 4\n   add r12, rbx\n   dec r10d\n   jz 9f\n   test r12, r12\n   js 11b\n"
-        /* Region 2: 0 <= pos < max_pos */
-        "20: cmp r12, r13\n   jge 30f\n   test r10d, r10d\n   jz 9f\n"
-        "test rbx, rbx\n   jz 21f\n   mov rax, r13\n   sub rax, r12\n   dec rax\n   xor edx, edx\n   div rbx\n   inc rax\n"
-        "mov ecx, r10d\n   cmp rax, rcx\n   cmova rax, rcx\n   mov ecx, eax\n   jmp 22f\n"
-        "21: mov ecx, r10d\n"
-        "22: sub r10d, ecx\n   cmp ecx, 4\n   jb 26f\n   mov r13d, ecx\n"
-        CALL(uig_probe_isa)
-        "mov ecx, r13d\n   test eax, eax\n   jz 26f\n"
-        /* AVX2 4-pixel/iter interior loop */
-        "vpxor ymm5, ymm5, ymm5\n   mov eax, 0x00800080\n   vmovd xmm6, eax\n   vpbroadcastd ymm6, xmm6\n"
-        "mov eax, 0x01000100\n   vmovd xmm7, eax\n   vpbroadcastd ymm7, xmm7\n"
-        ".p2align 4\n"
-        "25: mov rax, r12\n   shr rax, 16\n   mov rdx, r12\n   shr rdx, 8\n   and edx, 255\n   add r12, rbx\n"
-        "vmovq xmm0, qword ptr [r9 + rax*4]\n   vmovd xmm3, edx\n   vpshuflw xmm3, xmm3, 0\n"
-        "mov rax, r12\n   shr rax, 16\n   mov rdx, r12\n   shr rdx, 8\n   and edx, 255\n   add r12, rbx\n"
-        "vmovq xmm1, qword ptr [r9 + rax*4]\n   vmovd xmm4, edx\n   vpshuflw xmm4, xmm4, 0\n   vpunpcklqdq xmm3, xmm3, xmm4\n"
-        "vpunpckldq xmm0, xmm0, xmm1\n"
-        "mov rax, r12\n   shr rax, 16\n   mov rdx, r12\n   shr rdx, 8\n   and edx, 255\n   add r12, rbx\n"
-        "vmovq xmm1, qword ptr [r9 + rax*4]\n   vmovd xmm2, edx\n   vpshuflw xmm2, xmm2, 0\n"
-        "mov rax, r12\n   shr rax, 16\n   mov rdx, r12\n   shr rdx, 8\n   and edx, 255\n   add r12, rbx\n"
-        "vmovq xmm4, qword ptr [r9 + rax*4]\n   vpunpckldq xmm1, xmm1, xmm4\n   vinserti128 ymm0, ymm0, xmm1, 1\n"
-        "vmovd xmm4, edx\n   vpshuflw xmm4, xmm4, 0\n   vpunpcklqdq xmm2, xmm2, xmm4\n   vinserti128 ymm3, ymm3, xmm2, 1\n"
-        "vpunpcklbw ymm1, ymm0, ymm5\n   vpunpckhbw ymm2, ymm0, ymm5\n   vpsubw ymm4, ymm7, ymm3\n"
-        "vpmullw ymm1, ymm1, ymm4\n   vpmullw ymm2, ymm2, ymm3\n   vpaddw ymm1, ymm1, ymm2\n"
-        "vpaddw ymm1, ymm1, ymm6\n   vpsrlw ymm1, ymm1, 8\n   vpackuswb ymm1, ymm1, ymm5\n"
-        "vpermq ymm1, ymm1, 0xd8\n   vmovdqu xmmword ptr [r8], xmm1\n"
-        "add r8, 16\n   sub ecx, 4\n   cmp ecx, 4\n   jae 25b\n   vzeroupper\n"
-        /* SSE2 2-pixel interior loop */
-        "26: pxor xmm5, xmm5\n   mov eax, 0x00800080\n   movd xmm6, eax\n   pshufd xmm6, xmm6, 0\n"
-        "mov eax, 0x01000100\n   movd xmm7, eax\n   pshufd xmm7, xmm7, 0\n   cmp ecx, 2\n   jb 24f\n"
-        ".p2align 4\n"
-        "23: mov rax, r12\n   shr rax, 16\n   mov rdx, r12\n   shr rdx, 8\n   and edx, 255\n   add r12, rbx\n"
-        "movq xmm0, qword ptr [r9 + rax*4]\n   movd xmm3, edx\n   pshuflw xmm3, xmm3, 0\n"
-        "mov rax, r12\n   shr rax, 16\n   mov rdx, r12\n   shr rdx, 8\n   and edx, 255\n   add r12, rbx\n"
-        "movq xmm1, qword ptr [r9 + rax*4]\n   movd xmm4, edx\n   pshuflw xmm4, xmm4, 0\n   punpcklqdq xmm3, xmm4\n"
-        "punpckldq xmm0, xmm1\n   movdqa xmm2, xmm0\n   punpcklbw xmm0, xmm5\n   punpckhbw xmm2, xmm5\n"
-        "movdqa xmm4, xmm7\n   psubw xmm4, xmm3\n"
-        "pmullw xmm0, xmm4\n   pmullw xmm2, xmm3\n   paddw xmm0, xmm2\n   paddw xmm0, xmm6\n"
-        "psrlw xmm0, 8\n   packuswb xmm0, xmm5\n   movq qword ptr [r8], xmm0\n"
-        "add r8, 8\n   sub ecx, 2\n   cmp ecx, 2\n   jae 23b\n"
-        "24: test ecx, ecx\n   jz 30f\n   mov rax, r12\n   shr rax, 16\n   mov rdx, r12\n   shr rdx, 8\n   and edx, 255\n"
-        "movq xmm0, qword ptr [r9 + rax*4]\n   pshufd xmm2, xmm0, 1\n   punpcklbw xmm0, xmm5\n   punpcklbw xmm2, xmm5\n"
-        "movd xmm3, edx\n   pshuflw xmm3, xmm3, 0\n   movdqa xmm4, xmm7\n   psubw xmm4, xmm3\n"
-        "pmullw xmm0, xmm4\n   pmullw xmm2, xmm3\n   paddw xmm0, xmm2\n   paddw xmm0, xmm6\n"
-        "psrlw xmm0, 8\n   packuswb xmm0, xmm5\n   movd dword ptr [r8], xmm0\n   add r8, 4\n"
-        /* Region 3: right clamp */
-        "30: test r10d, r10d\n   jz 9f\n   lea eax, [r11d - 1]\n   mov eax, dword ptr [r9 + rax*4]\n"
-        "movd xmm0, eax\n   pshufd xmm0, xmm0, 0\n"
-        ".p2align 4\n"
-        "31: cmp r10d, 4\n   jb 32f\n   movdqu xmmword ptr [r8], xmm0\n   add r8, 16\n   sub r10d, 4\n   jmp 31b\n"
-        ".p2align 4\n"
-        "32: test r10d, r10d\n   jz 9f\n   mov dword ptr [r8], eax\n   add r8, 4\n   dec r10d\n   jnz 32b\n"
-        "9:\n"
-#if COFF
-        "movaps xmm6, xmmword ptr [rsp]\n   movaps xmm7, xmmword ptr [rsp + 16]\n   add rsp, 32\n"
-#endif
-        "pop r13\n   pop r12\n   pop rbx\n   ret\n"
-        SEH_ENDPROC
-        END(ui_picture_scale_row_x)
-
-        /* ui_picture_blend_row_y(dst, row0, row1, count, weight_y) */
-        FUNC(ui_picture_blend_row_y)
-        SEH_PROC(ui_picture_blend_row_y)
-#if COFF
-        "mov eax, dword ptr [rsp + 40]\n   sub rsp, 72\n"
-        SEH_STACKALLOC(72)
-        "movaps xmmword ptr [rsp], xmm6\n"
-        SEH_SAVEXMM(xmm6, 0)
-        "movaps xmmword ptr [rsp + 16], xmm7\n"
-        SEH_SAVEXMM(xmm7, 16)
-        "movaps xmmword ptr [rsp + 32], xmm8\n"
-        SEH_SAVEXMM(xmm8, 32)
-#endif
-        SEH_ENDPROLOGUE
-#if COFF
-        "mov r11d, eax\n"
-#else
-        "mov r11d, r8d\n"
-#endif
-        "mov r8,  " X64_ARG0 "\n   mov r9,  " X64_ARG1 "\n   mov r10, " X64_ARG2 "\n   mov ecx, " X64_ARG3D "\n"
-        "test r8, r8\n   jz 9f\n   test r9, r9\n   jz 9f\n   test r10, r10\n   jz 9f\n   test ecx, ecx\n   jz 9f\n"
-        "test r11d, r11d\n   jz 50f\n   cmp r11d, 256\n   jae 51f\n"
-        "cmp ecx, 8\n   jb 10f\n"
-        "movzx eax, byte ptr [rip + " PRIVATE(uig_isa_state) "]\n   cmp eax, 3\n   je 18f\n   cmp eax, 2\n   je 30f\n   cmp eax, 1\n   je 10f\n"
-        "mov edx, ecx\n"
-        CALL(uig_probe_isa)
-        "mov ecx, edx\n   test eax, eax\n   jz 10f\n   cmp eax, 2\n   jne 30f\n"
-        "18: cmp ecx, 16\n   jb 30f\n"
-        /* AVX-512BW: w==128 uses single-inst vpavgb; otherwise swap if w>128 so w in 1..127 -> 1 vpmullw/channel! */
-        "cmp r11d, 128\n   je 16f\n   jb 17f\n   xchg r9, r10\n   mov eax, 256\n   sub eax, r11d\n   mov r11d, eax\n"
-        "17: mov eax, 0x00ff00ff\n   vpbroadcastd zmm20, eax\n   mov eax, 0x00800080\n   vpbroadcastd zmm22, eax\n"
-        "vpbroadcastw zmm23, r11d\n   cmp ecx, 32\n   jb 20f\n"
-        ".p2align 5\n"
-        "19: vmovdqu64 zmm0, zmmword ptr [r9]\n   vmovdqu64 zmm1, zmmword ptr [r10]\n"
-        "vmovdqu64 zmm16, zmmword ptr [r9 + 64]\n   vmovdqu64 zmm17, zmmword ptr [r10 + 64]\n"
-        "vpandd zmm2, zmm0, zmm20\n   vpandd zmm4, zmm1, zmm20\n   vpsrlw zmm3, zmm0, 8\n   vpsrlw zmm1, zmm1, 8\n"
-        "vpandd zmm18, zmm16, zmm20\n   vpandd zmm5, zmm17, zmm20\n   vpsrlw zmm19, zmm16, 8\n   vpsrlw zmm17, zmm17, 8\n"
-        "vpsubw zmm4, zmm4, zmm2\n   vpsubw zmm1, zmm1, zmm3\n   vpsubw zmm5, zmm5, zmm18\n   vpsubw zmm17, zmm17, zmm19\n"
-        "vpmullw zmm4, zmm4, zmm23\n   vpmullw zmm1, zmm1, zmm23\n   vpmullw zmm5, zmm5, zmm23\n   vpmullw zmm17, zmm17, zmm23\n"
-        "vpaddw zmm4, zmm4, zmm22\n   vpaddw zmm1, zmm1, zmm22\n   vpaddw zmm5, zmm5, zmm22\n   vpaddw zmm17, zmm17, zmm22\n"
-        "vpsraw zmm4, zmm4, 8\n   vpsraw zmm1, zmm1, 8\n   vpsraw zmm5, zmm5, 8\n   vpsraw zmm17, zmm17, 8\n"
-        "vpaddw zmm2, zmm2, zmm4\n   vpaddw zmm3, zmm3, zmm1\n   vpaddw zmm18, zmm18, zmm5\n   vpaddw zmm19, zmm19, zmm17\n"
-        "vpsllw zmm3, zmm3, 8\n   vpord zmm0, zmm2, zmm3\n   vpsllw zmm19, zmm19, 8\n   vpord zmm16, zmm18, zmm19\n"
-        "vmovdqu64 zmmword ptr [r8], zmm0\n   vmovdqu64 zmmword ptr [r8 + 64], zmm16\n"
-        "add r8, 128\n   add r9, 128\n   add r10, 128\n   sub ecx, 32\n   cmp ecx, 32\n   jae 19b\n   cmp ecx, 16\n   jb 21f\n"
-        "20: vmovdqu64 zmm0, zmmword ptr [r9]\n   vmovdqu64 zmm1, zmmword ptr [r10]\n"
-        "vpandd zmm2, zmm0, zmm20\n   vpandd zmm4, zmm1, zmm20\n   vpsrlw zmm3, zmm0, 8\n   vpsrlw zmm1, zmm1, 8\n"
-        "vpsubw zmm4, zmm4, zmm2\n   vpsubw zmm1, zmm1, zmm3\n   vpmullw zmm4, zmm4, zmm23\n   vpmullw zmm1, zmm1, zmm23\n"
-        "vpaddw zmm4, zmm4, zmm22\n   vpaddw zmm1, zmm1, zmm22\n   vpsraw zmm4, zmm4, 8\n   vpsraw zmm1, zmm1, 8\n"
-        "vpaddw zmm2, zmm2, zmm4\n   vpaddw zmm3, zmm3, zmm1\n   vpsllw zmm3, zmm3, 8\n   vpord zmm0, zmm2, zmm3\n"
-        "vmovdqu64 zmmword ptr [r8], zmm0\n   add r8, 64\n   add r9, 64\n   add r10, 64\n   sub ecx, 16\n   jmp 21f\n"
-        ".p2align 4\n16: vmovdqu64 zmm0, zmmword ptr [r9]\n   vpavgb zmm0, zmm0, zmmword ptr [r10]\n"
-        "vmovdqu64 zmmword ptr [r8], zmm0\n   add r8, 64\n   add r9, 64\n   add r10, 64\n   sub ecx, 16\n   cmp ecx, 16\n   jae 16b\n"
-        "21: cmp ecx, 8\n   jae 30f\n   vzeroupper\n   test ecx, ecx\n   jz 9f\n   jmp 10f\n"
-        /* AVX2 8-pixel/iter */
-        "30: vpxor ymm5, ymm5, ymm5\n   mov eax, 0x00800080\n   vmovd xmm4, eax\n   vpbroadcastd ymm4, xmm4\n"
-        "vmovd xmm3, r11d\n   vpbroadcastw ymm3, xmm3\n   mov eax, 256\n   sub eax, r11d\n   vmovd xmm2, eax\n   vpbroadcastw ymm2, xmm2\n"
-        ".p2align 4\n31: vmovdqu ymm0, ymmword ptr [r9]\n   vmovdqu ymm1, ymmword ptr [r10]\n"
-        "vpunpcklbw ymm6, ymm0, ymm5\n   vpunpckhbw ymm7, ymm0, ymm5\n"
-        "vpunpcklbw ymm8, ymm1, ymm5\n   vpunpckhbw ymm1, ymm1, ymm5\n"
-        "vpmullw ymm6, ymm6, ymm2\n   vpmullw ymm7, ymm7, ymm2\n"
-        "vpmullw ymm8, ymm8, ymm3\n   vpmullw ymm1, ymm1, ymm3\n"
-        "vpaddw ymm6, ymm6, ymm8\n   vpaddw ymm7, ymm7, ymm1\n"
-        "vpaddw ymm6, ymm6, ymm4\n   vpaddw ymm7, ymm7, ymm4\n"
-        "vpsrlw ymm6, ymm6, 8\n   vpsrlw ymm7, ymm7, 8\n   vpackuswb ymm0, ymm6, ymm7\n"
-        "vmovdqu ymmword ptr [r8], ymm0\n   add r8, 32\n   add r9, 32\n   add r10, 32\n"
-        "sub ecx, 8\n   cmp ecx, 8\n   jae 31b\n   vzeroupper\n   test ecx, ecx\n   jz 9f\n"
-        /* SSE2 4-pixel/iter + 1 */
-        "10: pxor xmm5, xmm5\n   mov eax, 0x00800080\n   movd xmm4, eax\n   pshufd xmm4, xmm4, 0\n"
-        "movd xmm3, r11d\n   pshuflw xmm3, xmm3, 0\n   punpcklqdq xmm3, xmm3\n"
-        "mov eax, 256\n   sub eax, r11d\n   movd xmm2, eax\n   pshuflw xmm2, xmm2, 0\n   punpcklqdq xmm2, xmm2\n"
-        "cmp ecx, 4\n   jb 12f\n"
-        ".p2align 4\n11: movdqu xmm0, xmmword ptr [r9]\n   movdqu xmm1, xmmword ptr [r10]\n"
-        "movdqa xmm6, xmm0\n   punpcklbw xmm0, xmm5\n   punpckhbw xmm6, xmm5\n"
-        "movdqa xmm7, xmm1\n   punpcklbw xmm1, xmm5\n   punpckhbw xmm7, xmm5\n"
-        "pmullw xmm0, xmm2\n   pmullw xmm6, xmm2\n   pmullw xmm1, xmm3\n   pmullw xmm7, xmm3\n"
-        "paddw xmm0, xmm1\n   paddw xmm6, xmm7\n   paddw xmm0, xmm4\n   paddw xmm6, xmm4\n"
-        "psrlw xmm0, 8\n   psrlw xmm6, 8\n   packuswb xmm0, xmm6\n   movdqu xmmword ptr [r8], xmm0\n"
-        "add r8, 16\n   add r9, 16\n   add r10, 16\n   sub ecx, 4\n   cmp ecx, 4\n   jae 11b\n"
-        "12: test ecx, ecx\n   jz 9f\n"
-        ".p2align 4\n13: movd xmm0, dword ptr [r9]\n   movd xmm1, dword ptr [r10]\n   punpcklbw xmm0, xmm5\n   punpcklbw xmm1, xmm5\n"
-        "pmullw xmm0, xmm2\n   pmullw xmm1, xmm3\n   paddw xmm0, xmm1\n   paddw xmm0, xmm4\n   psrlw xmm0, 8\n"
-        "packuswb xmm0, xmm5\n   movd dword ptr [r8], xmm0\n   add r8, 4\n   add r9, 4\n   add r10, 4\n   dec ecx\n   jnz 13b\n   jmp 9f\n"
-        /* Fast copy when weight == 0 or >= 256 */
-        "51: mov r9, r10\n"
-        "50: cmp ecx, 8\n   jb 53f\n"
-        ".p2align 4\n52: movdqu xmm0, xmmword ptr [r9]\n   movdqu xmm1, xmmword ptr [r9 + 16]\n"
-        "movdqu xmmword ptr [r8], xmm0\n   movdqu xmmword ptr [r8 + 16], xmm1\n"
-        "add r8, 32\n   add r9, 32\n   sub ecx, 8\n   cmp ecx, 8\n   jae 52b\n"
-        "53: test ecx, ecx\n   jz 9f\n"
-        ".p2align 4\n54: mov eax, dword ptr [r9]\n   mov dword ptr [r8], eax\n   add r8, 4\n   add r9, 4\n   dec ecx\n   jnz 54b\n"
-        "9:\n"
-#if COFF
-        "movaps xmm6, xmmword ptr [rsp]\n   movaps xmm7, xmmword ptr [rsp + 16]\n"
-        "movaps xmm8, xmmword ptr [rsp + 32]\n   add rsp, 72\n"
-#endif
-        "ret\n"
-        SEH_ENDPROC
-        END(ui_picture_blend_row_y)
-
-        /* ui_picture_orient_row(dst, src, count, src_stride_px, mode) */
-        FUNC(ui_picture_orient_row)
-        SEH_PROC(ui_picture_orient_row)
-#if COFF
-        "mov eax, dword ptr [rsp + 40]\n   sub rsp, 40\n"
-        SEH_STACKALLOC(40)
-#endif
-        SEH_ENDPROLOGUE
-#if COFF
-        "mov r11d, eax\n"
-#else
-        "mov r11d, r8d\n"
-#endif
-        "mov r8,  " X64_ARG0 "\n   mov r9,  " X64_ARG1 "\n   movsxd r10, " X64_ARG3D "\n   mov ecx, " X64_ARG2D "\n"
-        "test r8, r8\n   jz 9f\n   test r9, r9\n   jz 9f\n   test ecx, ecx\n   jz 9f\n   cmp r11d, 3\n   ja 9f\n"
-        "test r11d, r11d\n   jz 10f\n   cmp r11d, 1\n   je 20f\n"
-        /* Mode 2/3: strided gather (4x unrolled + 64-bit paired stores) */
-        "shl r10, 2\n   cmp r11d, 3\n   jne 30f\n   neg r10\n"
-        "30: cmp ecx, 4\n   jb 32f\n   lea r11, [r10 + r10]\n"
-        ".p2align 5\n"
-        "31: mov edx, dword ptr [r9]\n   mov eax, dword ptr [r9 + r10]\n   shl rax, 32\n   or rax, rdx\n"
-        "mov qword ptr [r8], rax\n   add r9, r11\n"
-        "mov edx, dword ptr [r9]\n   mov eax, dword ptr [r9 + r10]\n   shl rax, 32\n   or rax, rdx\n"
-        "mov qword ptr [r8 + 8], rax\n   add r9, r11\n   add r8, 16\n   sub ecx, 4\n   cmp ecx, 4\n   jae 31b\n"
-        "32: test ecx, ecx\n   jz 9f\n"
-        ".p2align 4\n33: mov eax, dword ptr [r9]\n   add r9, r10\n   mov dword ptr [r8], eax\n   add r8, 4\n   dec ecx\n   jnz 33b\n   jmp 9f\n"
-        /* Mode 0: contiguous copy (AVX2 64B + SSE2 32B) */
-        "10: cmp ecx, 16\n   jb 110f\n"
-        "movzx eax, byte ptr [rip + " PRIVATE(uig_isa_state) "]\n   cmp eax, 2\n   jae 105f\n   cmp eax, 1\n   je 110f\n"
-        "mov r10d, ecx\n"
-        CALL(uig_probe_isa)
-        "mov ecx, r10d\n   test eax, eax\n   jz 110f\n"
-        ".p2align 5\n"
-        "105: vmovdqu ymm0, ymmword ptr [r9]\n   vmovdqu ymm1, ymmword ptr [r9 + 32]\n"
-        "vmovdqu ymmword ptr [r8], ymm0\n   vmovdqu ymmword ptr [r8 + 32], ymm1\n"
-        "add r8, 64\n   add r9, 64\n   sub ecx, 16\n   cmp ecx, 16\n   jae 105b\n   vzeroupper\n"
-        "110: cmp ecx, 8\n   jb 12f\n"
-        ".p2align 4\n11: movdqu xmm0, xmmword ptr [r9]\n   movdqu xmm1, xmmword ptr [r9 + 16]\n"
-        "movdqu xmmword ptr [r8], xmm0\n   movdqu xmmword ptr [r8 + 16], xmm1\n"
-        "add r8, 32\n   add r9, 32\n   sub ecx, 8\n   cmp ecx, 8\n   jae 11b\n"
-        "12: test ecx, ecx\n   jz 9f\n"
-        ".p2align 4\n13: mov eax, dword ptr [r9]\n   mov dword ptr [r8], eax\n   add r8, 4\n   add r9, 4\n   dec ecx\n   jnz 13b\n   jmp 9f\n"
-        /* Mode 1: 180 / reverse (AVX2 16px + SSE2 8px) */
-        "20: lea r9, [r9 + rcx*4]\n   cmp ecx, 16\n   jb 210f\n"
-        "movzx eax, byte ptr [rip + " PRIVATE(uig_isa_state) "]\n   cmp eax, 2\n   jae 205f\n   cmp eax, 1\n   je 210f\n"
-        "mov r10d, ecx\n"
-        CALL(uig_probe_isa)
-        "mov ecx, r10d\n   test eax, eax\n   jz 210f\n"
-        ".p2align 5\n"
-        "205: sub r9, 64\n   vmovdqu ymm0, ymmword ptr [r9]\n   vmovdqu ymm1, ymmword ptr [r9 + 32]\n"
-        "vpshufd ymm0, ymm0, 0x1b\n   vpshufd ymm1, ymm1, 0x1b\n"
-        "vperm2i128 ymm0, ymm0, ymm0, 0x01\n   vperm2i128 ymm1, ymm1, ymm1, 0x01\n"
-        "vmovdqu ymmword ptr [r8], ymm1\n   vmovdqu ymmword ptr [r8 + 32], ymm0\n"
-        "add r8, 64\n   sub ecx, 16\n   cmp ecx, 16\n   jae 205b\n   vzeroupper\n"
-        "210: cmp ecx, 8\n   jb 22f\n"
-        ".p2align 4\n21: sub r9, 32\n   movdqu xmm0, xmmword ptr [r9]\n   movdqu xmm1, xmmword ptr [r9 + 16]\n"
-        "pshufd xmm0, xmm0, 0x1b\n   pshufd xmm1, xmm1, 0x1b\n"
-        "movdqu xmmword ptr [r8], xmm1\n   movdqu xmmword ptr [r8 + 16], xmm0\n"
-        "add r8, 32\n   sub ecx, 8\n   cmp ecx, 8\n   jae 21b\n"
-        "22: test ecx, ecx\n   jz 9f\n"
-        ".p2align 4\n23: sub r9, 4\n   mov eax, dword ptr [r9]\n   mov dword ptr [r8], eax\n   add r8, 4\n   dec ecx\n   jnz 23b\n"
-        "9:\n"
-#if COFF
-        "add rsp, 40\n"
-#endif
-        "ret\n"
-        SEH_ENDPROC
-        END(ui_picture_orient_row)
-
         ATT
 );
 
@@ -6874,129 +3592,6 @@ __asm__(
 __asm__(
         TEXT
 
-        /* ui_graph_minmax_f32(a0=values, a1=count, a2=out_min, a3=out_max) -> a0 */
-        FUNC(ui_graph_minmax_f32)
-        "beqz a0, 9f\n   beqz a2, 9f\n   beqz a3, 9f\n   zext.w a1, a1\n   beqz a1, 9f\n"
-        "flw fa0, 0(a0)\n   fmv.s fa1, fa0\n   addi a0, a0, 4\n   addi a1, a1, -1\n   beqz a1, 2f\n"
-        "1: flw fa2, 0(a0)\n   fmin.s fa0, fa0, fa2\n   fmax.s fa1, fa1, fa2\n"
-        "addi a0, a0, 4\n   addi a1, a1, -1\n   bnez a1, 1b\n"
-        "2: fsw fa0, 0(a2)\n   fsw fa1, 0(a3)\n   li a0, 1\n   ret\n"
-        "9: li a0, 0\n   ret\n"
-        END(ui_graph_minmax_f32)
-
-        /* ui_graph_project_y(a0=values, a1=count, a2=proj, a3=out_y) */
-        FUNC(ui_graph_project_y)
-        "beqz a0, 9f\n   beqz a2, 9f\n   beqz a3, 9f\n   zext.w a1, a1\n   beqz a1, 9f\n"
-        "flw fa1, 0(a2)\n   flw fa2, 4(a2)\n   flw fa3, 8(a2)\n   flw fa4, 12(a2)\n"
-        ".p2align 4\n"
-        "1: flw fa0, 0(a0)\n   addi a0, a0, 4\n   fmadd.s fa0, fa0, fa1, fa2\n"
-        "fmax.s fa0, fa0, fa3\n   fmin.s fa0, fa0, fa4\n   fsw fa0, 0(a3)\n"
-        "addi a3, a3, 4\n   addi a1, a1, -1\n   bnez a1, 1b\n"
-        "9: ret\n"
-        END(ui_graph_project_y)
-
-        /* ui_graph_nearest_x(a0=xs, a1=count, fa0=target_x) -> a0 */
-        FUNC(ui_graph_nearest_x)
-        "beqz a0, 9f\n   zext.w a1, a1\n   beqz a1, 9f\n   li t0, 1\n   beq a1, t0, 8f\n"
-        "flw fa1, 0(a0)\n   fle.s t0, fa0, fa1\n   bnez t0, 8f\n   addi t1, a1, -1\n"
-        "slli t2, t1, 2\n   add t2, a0, t2\n   flw fa2, 0(t2)\n   fle.s t0, fa2, fa0\n   bnez t0, 7f\n"
-        "li t3, 0\n   mv t4, a1\n   li t5, 1\n"
-        "1: srli t6, t4, 1\n   add a2, t3, t6\n   slli a3, a2, 2\n   add a3, a0, a3\n"
-        "flw fa3, 0(a3)\n   flt.s a4, fa3, fa0\n   beqz a4, 2f\n   mv t3, a2\n"
-        "2: sub t4, t4, t6\n   bgtu t4, t5, 1b\n"
-        "slli a3, t3, 2\n   add a3, a0, a3\n   flw fa1, 0(a3)\n   flw fa2, 4(a3)\n"
-        "fsub.s fa1, fa0, fa1\n   fsub.s fa2, fa2, fa0\n   fle.s a4, fa1, fa2\n"
-        "bnez a4, 3f\n   addi t3, t3, 1\n"
-        "3: mv a0, t3\n   ret\n"
-        "7: mv a0, t1\n   ret\n"
-        "8: li a0, 0\n   ret\n"
-        "9: li a0, -1\n   ret\n"
-        END(ui_graph_nearest_x)
-
-        /* ui_graph_seg_dist2(a0=xy, a1=count, a2=pt, a3=out_seg) -> fa0 */
-        FUNC(ui_graph_seg_dist2)
-        "beqz a0, 9f\n   beqz a2, 9f\n   zext.w a1, a1\n   beqz a1, 9f\n"
-        "flw ft0, 0(a2)\n   flw ft1, 4(a2)\n   li t0, 1\n   bne a1, t0, 1f\n"
-        "flw ft2, 0(a0)\n   flw ft3, 4(a0)\n   fsub.s ft2, ft0, ft2\n   fsub.s ft3, ft1, ft3\n"
-        "fmul.s fa0, ft2, ft2\n   fmadd.s fa0, ft3, ft3, fa0\n"
-        "beqz a3, 0f\n   sw zero, 0(a3)\n"
-        "0: ret\n"
-        "1: addi a1, a1, -1\n   lui t0, 0x7f800\n   fmv.w.x fa0, t0\n   li t1, 0\n   li t2, 0\n"
-        "fmv.w.x ft8, zero\n   lui t0, 0x3f800\n   fmv.w.x ft9, t0\n"
-        ".p2align 4\n"
-        "2: flw ft2, 0(a0)\n   flw ft3, 4(a0)\n   flw ft4, 8(a0)\n   flw ft5, 12(a0)\n"
-        "fsub.s ft4, ft4, ft2\n   fsub.s ft5, ft5, ft3\n   fsub.s ft2, ft0, ft2\n   fsub.s ft3, ft1, ft3\n"
-        "fmul.s ft6, ft4, ft4\n   fmadd.s ft6, ft5, ft5, ft6\n"
-        "flt.s t3, ft8, ft6\n   beqz t3, 3f\n"
-        "fmul.s ft7, ft2, ft4\n   fmadd.s ft7, ft3, ft5, ft7\n   fdiv.s ft7, ft7, ft6\n"
-        "fmax.s ft7, ft7, ft8\n   fmin.s ft7, ft7, ft9\n   j 4f\n"
-        "3: fmv.s ft7, ft8\n"
-        "4: fnmsub.s ft2, ft7, ft4, ft2\n   fnmsub.s ft3, ft7, ft5, ft3\n"
-        "fmul.s ft2, ft2, ft2\n   fmadd.s ft2, ft3, ft3, ft2\n"
-        "flt.s t3, ft2, fa0\n   beqz t3, 5f\n   fmv.s fa0, ft2\n   mv t1, t2\n"
-        "5: addi a0, a0, 8\n   addi t2, t2, 1\n   bltu t2, a1, 2b\n"
-        "beqz a3, 6f\n   sw t1, 0(a3)\n"
-        "6: ret\n"
-        "9: beqz a3, 8f\n   li t0, -1\n   sw t0, 0(a3)\n"
-        "8: lui t0, 0xbf800\n   fmv.w.x fa0, t0\n   ret\n"
-        END(ui_graph_seg_dist2)
-
-        /* ui_icon_bounds(a0=xy, a1=count, a2=out_bbox[4]) -> a0 */
-        FUNC(ui_icon_bounds)
-        "beqz a0, 9f\n   beqz a2, 9f\n   zext.w a1, a1\n   beqz a1, 9f\n"
-        "flw fa0, 0(a0)\n   flw fa1, 4(a0)\n   fmv.s fa2, fa0\n   fmv.s fa3, fa1\n"
-        "addi a0, a0, 8\n   addi a1, a1, -1\n   beqz a1, 2f\n"
-        "1: flw fa4, 0(a0)\n   flw fa5, 4(a0)\n   fmin.s fa0, fa0, fa4\n   fmin.s fa1, fa1, fa5\n"
-        "fmax.s fa2, fa2, fa4\n   fmax.s fa3, fa3, fa5\n   addi a0, a0, 8\n   addi a1, a1, -1\n   bnez a1, 1b\n"
-        "2: fsw fa0, 0(a2)\n   fsw fa1, 4(a2)\n   fsw fa2, 8(a2)\n   fsw fa3, 12(a2)\n   li a0, 1\n   ret\n"
-        "9: li a0, 0\n   ret\n"
-        END(ui_icon_bounds)
-
-        /* ui_picture_scale_row_x(a0=dst, a1=src, a2=dst_w, a3=src_w) */
-        FUNC(ui_picture_scale_row_x)
-        "beqz a0, 9f\n   beqz a1, 9f\n   zext.w a2, a2\n   zext.w a3, a3\n   beqz a2, 9f\n   beqz a3, 9f\n"
-        "li t0, 1\n   bne a3, t0, 10f\n   lw t1, 0(a1)\n"
-        "1: sw t1, 0(a0)\n   addi a0, a0, 4\n   addi a2, a2, -1\n   bnez a2, 1b\n   ret\n"
-        "10: slli t0, a3, 16\n   divu t0, t0, a2\n   srli t1, t0, 1\n   li t2, 32768\n   sub t1, t1, t2\n"
-        "addi t2, a3, -1\n   slli t2, t2, 16\n   li a4, 0x00ff00ff\n   li a5, 0x00800080\n   li a6, 0xff00ff00\n"
-        "2: mv t3, t1\n   bgez t3, 3f\n   li t3, 0\n   j 4f\n"
-        "3: ble t3, t2, 4f\n   mv t3, t2\n"
-        "4: srli t4, t3, 16\n   addi t5, t4, 1\n   bltu t5, a3, 5f\n   mv t5, t4\n"
-        "5: srli t6, t3, 8\n   andi t6, t6, 255\n   li a7, 256\n   sub a7, a7, t6\n"
-        "slli t4, t4, 2\n   add t4, a1, t4\n   lwu t4, 0(t4)\n   slli t5, t5, 2\n   add t5, a1, t5\n   lwu t5, 0(t5)\n"
-        "and t3, t4, a4\n   mul t3, t3, a7\n   and a3, t5, a4\n   mul a3, a3, t6\n   add t3, t3, a3\n"
-        "add t3, t3, a5\n   srli t3, t3, 8\n   and t3, t3, a4\n"
-        "srli t4, t4, 8\n   and t4, t4, a4\n   mul t4, t4, a7\n   srli t5, t5, 8\n   and t5, t5, a4\n"
-        "mul t5, t5, t6\n   add t4, t4, t5\n   add t4, t4, a5\n   and t4, t4, a6\n   or t3, t3, t4\n"
-        "sw t3, 0(a0)\n   addi a0, a0, 4\n   add t1, t1, t0\n   srli a3, t2, 16\n   addi a3, a3, 1\n"
-        "addi a2, a2, -1\n   bnez a2, 2b\n"
-        "9: ret\n"
-        END(ui_picture_scale_row_x)
-
-        /* ui_picture_blend_row_y(a0=dst, a1=row0, a2=row1, a3=count, a4=weight_y) */
-        FUNC(ui_picture_blend_row_y)
-        "beqz a0, 9f\n   beqz a1, 9f\n   beqz a2, 9f\n   zext.w a3, a3\n   beqz a3, 9f\n"
-        "zext.w a4, a4\n   li t0, 256\n   bleu a4, t0, 1f\n   mv a4, t0\n"
-        "1: sub a5, t0, a4\n   li t1, 0x00ff00ff\n   li t2, 0x00800080\n   li t3, 0xff00ff00\n"
-        "2: lwu t4, 0(a1)\n   lwu t5, 0(a2)\n   and t6, t4, t1\n   mul t6, t6, a5\n"
-        "and a6, t5, t1\n   mul a6, a6, a4\n   add t6, t6, a6\n   add t6, t6, t2\n   srli t6, t6, 8\n   and t6, t6, t1\n"
-        "srli t4, t4, 8\n   and t4, t4, t1\n   mul t4, t4, a5\n   srli t5, t5, 8\n   and t5, t5, t1\n"
-        "mul t5, t5, a4\n   add t4, t4, t5\n   add t4, t4, t2\n   and t4, t4, t3\n   or t6, t6, t4\n"
-        "sw t6, 0(a0)\n   addi a0, a0, 4\n   addi a1, a1, 4\n   addi a2, a2, 4\n   addi a3, a3, -1\n   bnez a3, 2b\n"
-        "9: ret\n"
-        END(ui_picture_blend_row_y)
-
-        /* ui_picture_orient_row(a0=dst, a1=src, a2=count, a3=src_stride_px, a4=mode) */
-        FUNC(ui_picture_orient_row)
-        "beqz a0, 9f\n   beqz a1, 9f\n   zext.w a2, a2\n   beqz a2, 9f\n   zext.w a4, a4\n"
-        "li t0, 3\n   bgtu a4, t0, 9f\n   beqz a4, 1f\n   li t0, 1\n   beq a4, t0, 2f\n"
-        "sext.w a3, a3\n   slli a3, a3, 2\n   li t0, 3\n   bne a4, t0, 3f\n   neg a3, a3\n"
-        "3: lw t1, 0(a1)\n   add a1, a1, a3\n   sw t1, 0(a0)\n   addi a0, a0, 4\n   addi a2, a2, -1\n   bnez a2, 3b\n   ret\n"
-        "1: lw t1, 0(a1)\n   sw t1, 0(a0)\n   addi a0, a0, 4\n   addi a1, a1, 4\n   addi a2, a2, -1\n   bnez a2, 1b\n   ret\n"
-        "2: slli t0, a2, 2\n   add a1, a1, t0\n"
-        "4: addi a1, a1, -4\n   lw t1, 0(a1)\n   sw t1, 0(a0)\n   addi a0, a0, 4\n   addi a2, a2, -1\n   bnez a2, 4b\n"
-        "9: ret\n"
-        END(ui_picture_orient_row)
 );
 
 #else
@@ -7041,12 +3636,6 @@ __asm__(
           - ui_moon_cover_row fast-skips all-zero 8-pixel coverage spans and runs 8px NEON
             (ld4/st4) / runtime AVX2 8px + SSE2 4px on non-zero spans.
 
-        SIZE-NOTE: ui_touch_past_slop unsigned magic /100 avoids hardware div for 1.1x-1.5x speedup
-        SIZE-NOTE: ui_touch_pinch_metrics hardware fsqrt/sqrtsd + exact fallback for 2.0x-4.0x speedup
-        SIZE-NOTE: ui_glass_blur_h 2-row parallel SIMD sliding window + 3-phase split for 2.0x-4.0x speedup
-        SIZE-NOTE: ui_glass_blur_v 4px NEON / runtime 8px AVX2 + 4px SSE2 sliding window for 2.5x-6.0x speedup
-        SIZE-NOTE: ui_glass_tint_row fused 8px NEON ld4/st4 / runtime AVX2+SSE2 loop for 2.5x-5.0x speedup
-        SIZE-NOTE: ui_moon_cover_row 8px zero-skip + NEON ld4/st4 / runtime AVX2+SSE2 for 2.0x-5.0x speedup
 */
 #ifndef LIB_UI_TOUCH_H
 #define LIB_UI_TOUCH_H
@@ -7089,12 +3678,6 @@ _Static_assert(__builtin_offsetof(struct ui_touch_pinch, mid_y)     ==  4, "mid_
 _Static_assert(__builtin_offsetof(struct ui_touch_pinch, span)      ==  8, "span offset");
 _Static_assert(__builtin_offsetof(struct ui_touch_pinch, scale_q16) == 12, "scale_q16 offset");
 
-ui_i32 ui_touch_past_slop(ui_i32 x0, ui_i32 y0, ui_i32 x1, ui_i32 y1, ui_i32 slop_px, ui_i32 scale_pct);
-void   ui_touch_pinch_metrics(ui_i32 x0, ui_i32 y0, ui_i32 x1, ui_i32 y1, ui_i32 ref_span, ui_i32 min_span, struct ui_touch_pinch *out);
-void   ui_glass_blur_h(const ui_u32 *src, ui_u32 *dst, ui_u32 width, ui_u32 height, ui_u32 stride, ui_u32 radius);
-void   ui_glass_blur_v(const ui_u32 *src, ui_u32 *dst, ui_u32 width, ui_u32 height, ui_u32 stride, ui_u32 radius);
-void   ui_glass_tint_row(ui_u32 *dst, const ui_u32 *src, ui_u32 count, ui_u32 tint_premul, ui_u32 sat_q8);
-void   ui_moon_cover_row(ui_u32 *dst, const ui_u8 *cover, ui_u32 count, ui_u32 ink_premul);
 
 #endif /* LIB_UI_TOUCH_H */
 
@@ -7106,330 +3689,6 @@ void   ui_moon_cover_row(ui_u32 *dst, const ui_u8 *cover, ui_u32 count, ui_u32 i
 __asm__(
         TEXT
 
-        /* ui_touch_past_slop(w0=x0, w1=y0, w2=x1, w3=y1, w4=slop_px, w5=scale_pct) -> w0 */
-        FUNC(ui_touch_past_slop)
-        BTI_C
-        "smull x4, w4, w5\n   movz w6, #0x851f\n   movk w6, #0x51eb, lsl #16\n   cmp x4, #100\n   b.lt 9f\n"
-        "sxtw x2, w2\n   sub x2, x2, w0, sxtw\n   sxtw x3, w3\n   sub x3, x3, w1, sxtw\n"
-        "mul x2, x2, x2\n   umull x7, w4, w6\n   madd x2, x3, x3, x2\n   cmp x4, w4, uxtw\n   b.ne 8f\n"
-        "lsr x7, x7, #37\n   mul x7, x7, x7\n   cmp x2, x7\n   cset w0, hs\n   ret\n"
-        "8: lsr x4, x4, #2\n   movz x6, #0xd70b\n   movk x6, #0x70a3, lsl #16\n"
-        "movk x6, #0x0a3d, lsl #32\n   movk x6, #0xa3d7, lsl #48\n   umulh x4, x4, x6\n"
-        "lsr x4, x4, #4\n   mul x4, x4, x4\n   cmp x2, x4\n   cset w0, hs\n   ret\n"
-        "9: mov w0, #1\n   ret\n"
-        END(ui_touch_past_slop)
-
-        /* ui_touch_pinch_metrics(w0=x0, w1=y0, w2=x1, w3=y1, w4=ref_span, w5=min_span, x6=out) */
-        FUNC(ui_touch_pinch_metrics)
-        BTI_C
-        "cbz x6, 9f\n   sxtw x7, w0\n   sxtw x8, w2\n   add x9, x7, x8\n   asr x9, x9, #1\n"
-        "sxtw x10, w1\n   sxtw x11, w3\n   add x12, x10, x11\n   asr x12, x12, #1\n"
-        "sub x8, x8, x7\n   sub x11, x11, x10\n   mul x8, x8, x8\n   madd x8, x11, x11, x8\n"
-        "lsr x13, x8, #52\n   cbnz x13, 1f\n   ucvtf d0, x8\n   fsqrt d0, d0\n   fcvtzu x7, d0\n"
-        "mul x13, x7, x7\n   cmp x13, x8\n   cset x13, hi\n   sub x7, x7, x13\n   b 2f\n"
-        "1: mov x7, #0\n   mov x13, #1\n   lsl x13, x13, #62\n"
-        "11: cmp x13, x8\n   b.ls 12f\n   lsr x13, x13, #2\n   b 11b\n"
-        ".p2align 4\n12: cbz x13, 2f\n   add x14, x7, x13\n   cmp x8, x14\n   b.lo 13f\n"
-        "sub x8, x8, x14\n   add x7, x13, x7, lsr #1\n   lsr x13, x13, #2\n   b 12b\n"
-        "13: lsr x7, x7, #1\n   lsr x13, x13, #2\n   b 12b\n"
-        "2: mov w13, #0x7fffffff\n   cmp x7, x13\n   csel w7, w13, w7, hi\n   mov w14, #1\n"
-        "cmp w5, w14\n   csel w5, w14, w5, lt\n   cmp w4, w5\n   csel w4, w5, w4, lt\n"
-        "cmp w7, w5\n   csel w15, w5, w7, lt\n   lsl x15, x15, #16\n"
-        "uxtw x4, w4\n   udiv x15, x15, x4\n   mov w14, #0x100000\n   cmp x15, x14\n"
-        "csel w15, w14, w15, hi\n   stp w9, w12, [x6]\n   stp w7, w15, [x6, #8]\n"
-        "9: ret\n"
-        END(ui_touch_pinch_metrics)
-
-        /* ui_glass_blur_h(x0=src, x1=dst, w2=width, w3=height, w4=stride, w5=radius) */
-        FUNC(ui_glass_blur_h)
-        BTI_C
-        "cbz x0, 99f\n   cbz x1, 99f\n   cbz w2, 99f\n   cbz w3, 99f\n   cmp w4, w2\n   b.lo 99f\n"
-        "uxtw x4, w4\n   lsl x4, x4, #2\n   cbnz w5, 10f\n"
-        /* radius == 0: fast NEON row copy */
-        ".p2align 4\n"
-        "1: mov x8, x0\n   mov x9, x1\n   mov w10, w2\n   cmp w10, #4\n   b.lo 3f\n"
-        ".p2align 4\n"
-        "2: ldr q0, [x8], #16\n   sub w10, w10, #4\n   str q0, [x9], #16\n   cmp w10, #4\n   b.hs 2b\n"
-        "3: cbz w10, 5f\n"
-        ".p2align 4\n"
-        "4: ldr w11, [x8], #4\n   subs w10, w10, #1\n   str w11, [x9], #4\n   b.ne 4b\n"
-        "5: add x0, x0, x4\n   add x1, x1, x4\n   subs w3, w3, #1\n   b.ne 1b\n   ret\n"
-        /* radius > 0 */
-        "10: mov w6, #127\n   cmp w5, w6\n   csel w5, w6, w5, hi\n   add w6, w5, w5\n   add w6, w6, #1\n"
-        "mov w7, #65535\n   add w7, w7, w6\n   udiv w7, w7, w6\n   dup v16.8h, w7\n"
-        "cmp w2, w6\n   b.ls 60f\n"
-        /* 2-row parallel NEON sliding window (width > 2*r + 1) */
-        ".p2align 4\n"
-        "20: cmp w3, #2\n   b.lo 40f\n   mov x8, x0\n   add x9, x0, x4\n   mov x10, x1\n   add x11, x1, x4\n"
-        "ldr s1, [x8]\n   ldr s2, [x9]\n   ins v1.s[1], v2.s[0]\n   uxtl v1.8h, v1.8b\n"
-        "add w12, w5, #1\n   dup v2.8h, w12\n   mul v0.8h, v1.8h, v2.8h\n"
-        "add x12, x8, #4\n   add x13, x9, #4\n   mov w14, w5\n"
-        ".p2align 4\n"
-        "21: ld1 {v2.s}[0], [x12], #4\n   ld1 {v2.s}[1], [x13], #4\n   uaddw v0.8h, v0.8h, v2.8b\n"
-        "subs w14, w14, #1\n   b.ne 21b\n"
-        "sub w14, w2, #1\n   ldr s3, [x8, x14, lsl #2]\n   ldr s4, [x9, x14, lsl #2]\n"
-        "ins v3.s[1], v4.s[0]\n   uxtl v3.8h, v3.8b\n"
-        /* Phase 1: x = 0 .. r - 1 (x12, x13 already at r + 1) */
-        "mov w14, w5\n"
-        ".p2align 4\n"
-        "22: ld1 {v2.s}[0], [x12], #4\n   ld1 {v2.s}[1], [x13], #4\n"
-        "umull v4.4s, v0.4h, v16.4h\n   umull2 v5.4s, v0.8h, v16.8h\n   uzp2 v4.8h, v4.8h, v5.8h\n"
-        "xtn v4.8b, v4.8h\n   st1 {v4.s}[0], [x10], #4\n   st1 {v4.s}[1], [x11], #4\n"
-        "uaddw v0.8h, v0.8h, v2.8b\n"
-        "sub v0.8h, v0.8h, v1.8h\n   subs w14, w14, #1\n   b.ne 22b\n"
-        /* Phase 2: x = r .. width - r - 2 (count = width - win) */
-        "mov x15, x8\n   mov x16, x9\n   sub w14, w2, w6\n"
-        ".p2align 4\n"
-        "23: ld1 {v2.s}[0], [x12], #4\n   ld1 {v2.s}[1], [x13], #4\n   ld1 {v6.s}[0], [x15], #4\n   ld1 {v6.s}[1], [x16], #4\n"
-        "umull v4.4s, v0.4h, v16.4h\n   umull2 v5.4s, v0.8h, v16.8h\n   uzp2 v4.8h, v4.8h, v5.8h\n"
-        "xtn v4.8b, v4.8h\n   st1 {v4.s}[0], [x10], #4\n   st1 {v4.s}[1], [x11], #4\n"
-        "uaddw v0.8h, v0.8h, v2.8b\n   usubw v0.8h, v0.8h, v6.8b\n"
-        "subs w14, w14, #1\n   b.ne 23b\n"
-        /* Phase 3: x = width - r - 1 .. width - 2 (count = r) */
-        "mov w14, w5\n"
-        ".p2align 4\n"
-        "24: ld1 {v6.s}[0], [x15], #4\n   ld1 {v6.s}[1], [x16], #4\n"
-        "umull v4.4s, v0.4h, v16.4h\n   umull2 v5.4s, v0.8h, v16.8h\n   uzp2 v4.8h, v4.8h, v5.8h\n"
-        "xtn v4.8b, v4.8h\n   st1 {v4.s}[0], [x10], #4\n   st1 {v4.s}[1], [x11], #4\n"
-        "add v0.8h, v0.8h, v3.8h\n"
-        "usubw v0.8h, v0.8h, v6.8b\n   subs w14, w14, #1\n   b.ne 24b\n"
-        /* Final pixel x = width - 1 */
-        "umull v4.4s, v0.4h, v16.4h\n   umull2 v5.4s, v0.8h, v16.8h\n   uzp2 v4.8h, v4.8h, v5.8h\n"
-        "xtn v4.8b, v4.8h\n   st1 {v4.s}[0], [x10]\n   st1 {v4.s}[1], [x11]\n"
-        "add x0, x0, x4, lsl #1\n   add x1, x1, x4, lsl #1\n   sub w3, w3, #2\n   b 20b\n"
-        /* 1-row tail (width > win, height == 1) */
-        "40: cbz w3, 99f\n   mov x8, x0\n   mov x10, x1\n   ldr s1, [x8]\n   uxtl v1.8h, v1.8b\n"
-        "add w12, w5, #1\n   dup v2.8h, w12\n   mul v0.4h, v1.4h, v2.4h\n"
-        "add x12, x8, #4\n   mov w14, w5\n"
-        ".p2align 4\n"
-        "41: ldr s2, [x12], #4\n   uaddw v0.8h, v0.8h, v2.8b\n   subs w14, w14, #1\n   b.ne 41b\n"
-        "sub w14, w2, #1\n   ldr s3, [x8, x14, lsl #2]\n   uxtl v3.8h, v3.8b\n   mov w14, w5\n"
-        ".p2align 4\n"
-        "42: ldr s2, [x12], #4\n   umull v4.4s, v0.4h, v16.4h\n   shrn v4.4h, v4.4s, #16\n   xtn v4.8b, v4.8h\n   str s4, [x10], #4\n"
-        "uaddw v0.8h, v0.8h, v2.8b\n   sub v0.4h, v0.4h, v1.4h\n"
-        "subs w14, w14, #1\n   b.ne 42b\n"
-        "mov x15, x8\n   sub w14, w2, w6\n"
-        ".p2align 4\n"
-        "43: ldr s2, [x12], #4\n   ldr s6, [x15], #4\n   umull v4.4s, v0.4h, v16.4h\n   shrn v4.4h, v4.4s, #16\n   xtn v4.8b, v4.8h\n   str s4, [x10], #4\n"
-        "uaddw v0.8h, v0.8h, v2.8b\n   usubw v0.8h, v0.8h, v6.8b\n"
-        "subs w14, w14, #1\n   b.ne 43b\n"
-        "mov w14, w5\n"
-        ".p2align 4\n"
-        "44: ldr s6, [x15], #4\n   umull v4.4s, v0.4h, v16.4h\n   shrn v4.4h, v4.4s, #16\n   xtn v4.8b, v4.8h\n   str s4, [x10], #4\n"
-        "add v0.4h, v0.4h, v3.4h\n   usubw v0.8h, v0.8h, v6.8b\n"
-        "subs w14, w14, #1\n   b.ne 44b\n"
-        "umull v4.4s, v0.4h, v16.4h\n   shrn v4.4h, v4.4s, #16\n   xtn v4.8b, v4.8h\n   str s4, [x10]\n   ret\n"
-        /* Narrow image fallback (width <= 2*r + 1) */
-        "60: sub w17, w2, #1\n"
-        ".p2align 4\n61: ldr s1, [x0]\n   uxtl v1.8h, v1.8b\n   add w12, w5, #1\n   dup v2.8h, w12\n"
-        "mul v0.4h, v1.4h, v2.4h\n   mov w14, #1\n"
-        ".p2align 4\n62: cmp w14, w17\n   csel w15, w17, w14, hi\n   ldr s2, [x0, x15, lsl #2]\n"
-        "uaddw v0.8h, v0.8h, v2.8b\n   add w14, w14, #1\n   cmp w14, w5\n   b.ls 62b\n"
-        "mov w14, #0\n"
-        ".p2align 4\n63: umull v4.4s, v0.4h, v16.4h\n   shrn v4.4h, v4.4s, #16\n   xtn v4.8b, v4.8h\n"
-        "str s4, [x1, x14, lsl #2]\n   add w15, w14, #1\n   cmp w15, w2\n   b.hs 64f\n"
-        "add w16, w15, w5\n   cmp w16, w17\n   csel w16, w17, w16, hi\n"
-        "subs w12, w14, w5\n   csel w12, wzr, w12, lo\n"
-        "ldr s2, [x0, x16, lsl #2]\n   ldr s6, [x0, x12, lsl #2]\n"
-        "uaddw v0.8h, v0.8h, v2.8b\n   usubw v0.8h, v0.8h, v6.8b\n   mov w14, w15\n   b 63b\n"
-        "64: add x0, x0, x4\n   add x1, x1, x4\n   subs w3, w3, #1\n   b.ne 61b\n"
-        "99: ret\n"
-        END(ui_glass_blur_h)
-
-        /* ui_glass_blur_v(x0=src, x1=dst, w2=width, w3=height, w4=stride, w5=radius) */
-        FUNC(ui_glass_blur_v)
-        BTI_C
-        "cbz x0, 99f\n   cbz x1, 99f\n   cbz w2, 99f\n   cbz w3, 99f\n   cmp w4, w2\n   b.lo 99f\n"
-        "uxtw x4, w4\n   lsl x4, x4, #2\n   cbnz w5, 10f\n"
-        /* radius == 0: fast NEON row copy */
-        ".p2align 4\n"
-        "1: mov x8, x0\n   mov x9, x1\n   mov w10, w2\n   cmp w10, #4\n   b.lo 3f\n"
-        ".p2align 4\n"
-        "2: ldr q0, [x8], #16\n   sub w10, w10, #4\n   str q0, [x9], #16\n   cmp w10, #4\n   b.hs 2b\n"
-        "3: cbz w10, 5f\n"
-        ".p2align 4\n"
-        "4: ldr w11, [x8], #4\n   subs w10, w10, #1\n   str w11, [x9], #4\n   b.ne 4b\n"
-        "5: add x0, x0, x4\n   add x1, x1, x4\n   subs w3, w3, #1\n   b.ne 1b\n   ret\n"
-        /* radius > 0 */
-        "10: mov w6, #127\n   cmp w5, w6\n   csel w5, w6, w5, hi\n   add w6, w5, w5\n   add w6, w6, #1\n"
-        "mov w7, #65535\n   add w7, w7, w6\n   udiv w7, w7, w6\n   dup v16.8h, w7\n"
-        "cmp w3, w6\n   b.ls 60f\n"
-        "sub w17, w3, #1\n   mul x17, x17, x4\n"   /* x17 = (height - 1) * stride_bytes */
-        "add w12, w5, #1\n   dup v19.8h, w12\n"    /* v19 = r + 1 */
-        /* 4-pixel-wide NEON column strips (height > 2*r + 1) */
-        ".p2align 4\n"
-        "20: cmp w2, #4\n   b.lo 40f\n   mov x8, x0\n   mov x10, x1\n"
-        "ldr q2, [x8]\n   uxtl v3.8h, v2.8b\n   uxtl2 v4.8h, v2.16b\n"
-        "mul v0.8h, v3.8h, v19.8h\n   mul v1.8h, v4.8h, v19.8h\n"
-        "add x12, x8, x4\n   mov w14, w5\n"
-        ".p2align 4\n"
-        "21: ldr q2, [x12]\n   add x12, x12, x4\n   uaddw v0.8h, v0.8h, v2.8b\n   uaddw2 v1.8h, v1.8h, v2.16b\n"
-        "subs w14, w14, #1\n   b.ne 21b\n"
-        "ldr q2, [x8, x17]\n   uxtl v5.8h, v2.8b\n   uxtl2 v6.8h, v2.16b\n"
-        /* Phase 1: y = 0 .. r - 1 */
-        "mov w14, w5\n"
-        ".p2align 4\n"
-        "22: ldr q2, [x12]\n   umull v7.4s, v0.4h, v16.4h\n   umull2 v17.4s, v0.8h, v16.8h\n   uzp2 v7.8h, v7.8h, v17.8h\n"
-        "umull v18.4s, v1.4h, v16.4h\n   umull2 v20.4s, v1.8h, v16.8h\n   uzp2 v18.8h, v18.8h, v20.8h\n"
-        "uzp1 v7.16b, v7.16b, v18.16b\n   str q7, [x10]\n   add x10, x10, x4\n"
-        "add x12, x12, x4\n   uaddw v0.8h, v0.8h, v2.8b\n   uaddw2 v1.8h, v1.8h, v2.16b\n"
-        "sub v0.8h, v0.8h, v3.8h\n   sub v1.8h, v1.8h, v4.8h\n   subs w14, w14, #1\n   b.ne 22b\n"
-        /* Phase 2: y = r .. height - r - 2 */
-        "mov x15, x8\n   sub w14, w3, w6\n"
-        ".p2align 4\n"
-        "23: ldr q2, [x12]\n   ldr q21, [x15]\n   umull v7.4s, v0.4h, v16.4h\n   umull2 v17.4s, v0.8h, v16.8h\n   uzp2 v7.8h, v7.8h, v17.8h\n"
-        "umull v18.4s, v1.4h, v16.4h\n   umull2 v20.4s, v1.8h, v16.8h\n   uzp2 v18.8h, v18.8h, v20.8h\n"
-        "uzp1 v7.16b, v7.16b, v18.16b\n   str q7, [x10]\n   add x10, x10, x4\n"
-        "add x12, x12, x4\n   add x15, x15, x4\n"
-        "uaddw v0.8h, v0.8h, v2.8b\n   uaddw2 v1.8h, v1.8h, v2.16b\n"
-        "usubw v0.8h, v0.8h, v21.8b\n   usubw2 v1.8h, v1.8h, v21.16b\n"
-        "subs w14, w14, #1\n   b.ne 23b\n"
-        /* Phase 3: y = height - r - 1 .. height - 2 */
-        "mov w14, w5\n"
-        ".p2align 4\n"
-        "24: ldr q21, [x15]\n   umull v7.4s, v0.4h, v16.4h\n   umull2 v17.4s, v0.8h, v16.8h\n   uzp2 v7.8h, v7.8h, v17.8h\n"
-        "umull v18.4s, v1.4h, v16.4h\n   umull2 v20.4s, v1.8h, v16.8h\n   uzp2 v18.8h, v18.8h, v20.8h\n"
-        "uzp1 v7.16b, v7.16b, v18.16b\n   str q7, [x10]\n   add x10, x10, x4\n"
-        "add x15, x15, x4\n   add v0.8h, v0.8h, v5.8h\n   add v1.8h, v1.8h, v6.8h\n"
-        "usubw v0.8h, v0.8h, v21.8b\n   usubw2 v1.8h, v1.8h, v21.16b\n"
-        "subs w14, w14, #1\n   b.ne 24b\n"
-        /* Final row y = height - 1 */
-        "umull v7.4s, v0.4h, v16.4h\n   umull2 v17.4s, v0.8h, v16.8h\n   uzp2 v7.8h, v7.8h, v17.8h\n"
-        "umull v18.4s, v1.4h, v16.4h\n   umull2 v20.4s, v1.8h, v16.8h\n   uzp2 v18.8h, v18.8h, v20.8h\n"
-        "uzp1 v7.16b, v7.16b, v18.16b\n   str q7, [x10]\n"
-        "add x0, x0, #16\n   add x1, x1, #16\n   sub w2, w2, #4\n   b 20b\n"
-        /* 1-pixel column tail (height > win, remaining width 1..3) */
-        ".p2align 4\n"
-        "40: cbz w2, 99f\n   mov x8, x0\n   mov x10, x1\n   ldr s1, [x8]\n   uxtl v1.8h, v1.8b\n"
-        "mul v0.4h, v1.4h, v19.4h\n   add x12, x8, x4\n   mov w14, w5\n"
-        ".p2align 4\n"
-        "41: ldr s2, [x12]\n   add x12, x12, x4\n   uaddw v0.8h, v0.8h, v2.8b\n   subs w14, w14, #1\n   b.ne 41b\n"
-        "ldr s3, [x8, x17]\n   uxtl v3.8h, v3.8b\n   mov w14, w5\n"
-        ".p2align 4\n"
-        "42: ldr s2, [x12]\n   umull v4.4s, v0.4h, v16.4h\n   shrn v4.4h, v4.4s, #16\n   xtn v4.8b, v4.8h\n"
-        "str s4, [x10]\n   add x10, x10, x4\n   add x12, x12, x4\n"
-        "uaddw v0.8h, v0.8h, v2.8b\n   sub v0.4h, v0.4h, v1.4h\n   subs w14, w14, #1\n   b.ne 42b\n"
-        "mov x15, x8\n   sub w14, w3, w6\n"
-        ".p2align 4\n"
-        "43: ldr s2, [x12]\n   ldr s6, [x15]\n   umull v4.4s, v0.4h, v16.4h\n   shrn v4.4h, v4.4s, #16\n   xtn v4.8b, v4.8h\n"
-        "str s4, [x10]\n   add x10, x10, x4\n   add x12, x12, x4\n"
-        "add x15, x15, x4\n   uaddw v0.8h, v0.8h, v2.8b\n   usubw v0.8h, v0.8h, v6.8b\n"
-        "subs w14, w14, #1\n   b.ne 43b\n"
-        "mov w14, w5\n"
-        ".p2align 4\n"
-        "44: ldr s6, [x15]\n   umull v4.4s, v0.4h, v16.4h\n   shrn v4.4h, v4.4s, #16\n   xtn v4.8b, v4.8h\n"
-        "str s4, [x10]\n   add x10, x10, x4\n   add x15, x15, x4\n"
-        "add v0.4h, v0.4h, v3.4h\n   usubw v0.8h, v0.8h, v6.8b\n   subs w14, w14, #1\n   b.ne 44b\n"
-        "umull v4.4s, v0.4h, v16.4h\n   shrn v4.4h, v4.4s, #16\n   xtn v4.8b, v4.8h\n   str s4, [x10]\n"
-        "add x0, x0, #4\n   add x1, x1, #4\n   sub w2, w2, #1\n   b 40b\n"
-        /* Short image fallback (height <= 2*r + 1) */
-        "60: sub w17, w3, #1\n   add w12, w5, #1\n   dup v19.8h, w12\n"
-        ".p2align 4\n"
-        "61: ldr s1, [x0]\n   uxtl v1.8h, v1.8b\n   mul v0.4h, v1.4h, v19.4h\n   mov w14, #1\n"
-        ".p2align 4\n"
-        "62: cmp w14, w17\n   csel w15, w17, w14, hi\n   mul x15, x15, x4\n   ldr s2, [x0, x15]\n"
-        "uaddw v0.8h, v0.8h, v2.8b\n   add w14, w14, #1\n   cmp w14, w5\n   b.ls 62b\n"
-        "mov w14, #0\n   mov x10, x1\n"
-        ".p2align 4\n"
-        "63: umull v4.4s, v0.4h, v16.4h\n   shrn v4.4h, v4.4s, #16\n   xtn v4.8b, v4.8h\n"
-        "str s4, [x10]\n   add x10, x10, x4\n   add w15, w14, #1\n   cmp w15, w3\n   b.hs 64f\n"
-        "add w16, w15, w5\n   cmp w16, w17\n   csel w16, w17, w16, hi\n   mul x16, x16, x4\n"
-        "subs w12, w14, w5\n   csel w12, wzr, w12, lo\n   mul x12, x12, x4\n"
-        "ldr s2, [x0, x16]\n   ldr s6, [x0, x12]\n   uaddw v0.8h, v0.8h, v2.8b\n   usubw v0.8h, v0.8h, v6.8b\n"
-        "mov w14, w15\n   b 63b\n"
-        "64: add x0, x0, #4\n   add x1, x1, #4\n   subs w2, w2, #1\n   b.ne 61b\n"
-        "99: ret\n"
-        END(ui_glass_blur_v)
-
-        /* ui_glass_tint_row(x0=dst, x1=src, w2=count, w3=tint_premul, w4=sat_q8) */
-        FUNC(ui_glass_tint_row)
-        BTI_C
-        "cbz x0, 9f\n   cbz x1, 9f\n   cbz w2, 9f\n   mov w5, #512\n   cmp w4, w5\n   csel w4, w5, w4, hi\n"
-        "mov w5, #255\n   sub w5, w5, w3, lsr #24\n"
-        "movi v16.8h, #128\n   lsl w6, w4, #1\n   dup v17.8h, w6\n   dup v18.8b, w5\n"
-        "movi v20.8b, #77\n   movi v21.8b, #150\n   movi v22.8b, #29\n"
-        "and w6, w3, #255\n   dup v23.8b, w6\n   ubfx w7, w3, #8, #8\n   dup v24.8b, w7\n"
-        "ubfx w8, w3, #16, #8\n   dup v25.8b, w8\n   lsr w9, w3, #24\n   dup v26.8b, w9\n"
-        "cmp w2, #8\n   b.lo 3f\n"
-        /* 8-pixel NEON ld4/st4 fused luma + saturation + premul tint over */
-        ".p2align 4\n1: ld4 {v0.8b, v1.8b, v2.8b, v3.8b}, [x1], #32\n"
-        "umull v4.8h, v2.8b, v20.8b\n   umlal v4.8h, v1.8b, v21.8b\n   umlal v4.8h, v0.8b, v22.8b\n"
-        "add v4.8h, v4.8h, v16.8h\n   ushr v4.8h, v4.8h, #8\n"
-        "uxtl v5.8h, v0.8b\n   sub v5.8h, v5.8h, v4.8h\n   shl v5.8h, v5.8h, #6\n"
-        "sqdmulh v5.8h, v5.8h, v17.8h\n   add v5.8h, v5.8h, v4.8h\n   sqxtun v0.8b, v5.8h\n"
-        "uxtl v5.8h, v1.8b\n   sub v5.8h, v5.8h, v4.8h\n   shl v5.8h, v5.8h, #6\n"
-        "sqdmulh v5.8h, v5.8h, v17.8h\n   add v5.8h, v5.8h, v4.8h\n   sqxtun v1.8b, v5.8h\n"
-        "uxtl v5.8h, v2.8b\n   sub v5.8h, v5.8h, v4.8h\n   shl v5.8h, v5.8h, #6\n"
-        "sqdmulh v5.8h, v5.8h, v17.8h\n   add v5.8h, v5.8h, v4.8h\n   sqxtun v2.8b, v5.8h\n"
-        "umull v4.8h, v0.8b, v18.8b\n   add v4.8h, v4.8h, v16.8h\n   usra v4.8h, v4.8h, #8\n"
-        "shrn v0.8b, v4.8h, #8\n   uqadd v0.8b, v0.8b, v23.8b\n"
-        "umull v4.8h, v1.8b, v18.8b\n   add v4.8h, v4.8h, v16.8h\n   usra v4.8h, v4.8h, #8\n"
-        "shrn v1.8b, v4.8h, #8\n   uqadd v1.8b, v1.8b, v24.8b\n"
-        "umull v4.8h, v2.8b, v18.8b\n   add v4.8h, v4.8h, v16.8h\n   usra v4.8h, v4.8h, #8\n"
-        "shrn v2.8b, v4.8h, #8\n   uqadd v2.8b, v2.8b, v25.8b\n"
-        "umull v4.8h, v3.8b, v18.8b\n   add v4.8h, v4.8h, v16.8h\n   usra v4.8h, v4.8h, #8\n"
-        "shrn v3.8b, v4.8h, #8\n   uqadd v3.8b, v3.8b, v26.8b\n"
-        "st4 {v0.8b, v1.8b, v2.8b, v3.8b}, [x0], #32\n   sub w2, w2, #8\n   cmp w2, #8\n   b.hs 1b\n"
-        "3: cbz w2, 9f\n   mov w17, #255\n"
-        /* Scalar tail */
-        ".p2align 4\n2: ldr w10, [x1], #4\n   and w11, w10, #255\n   ubfx w12, w10, #8, #8\n"
-        "ubfx w13, w10, #16, #8\n   lsr w10, w10, #24\n"
-        "mov w14, #77\n   mul w14, w13, w14\n   mov w15, #150\n   madd w14, w12, w15, w14\n"
-        "mov w15, #29\n   madd w14, w11, w15, w14\n   add w14, w14, #128\n   lsr w14, w14, #8\n"
-        "sub w11, w11, w14\n   mul w11, w11, w4\n   add w11, w14, w11, asr #8\n"
-        "cmp w11, #0\n   csel w11, wzr, w11, lt\n   cmp w11, w17\n   csel w11, w17, w11, gt\n"
-        "sub w12, w12, w14\n   mul w12, w12, w4\n   add w12, w14, w12, asr #8\n"
-        "cmp w12, #0\n   csel w12, wzr, w12, lt\n   cmp w12, w17\n   csel w12, w17, w12, gt\n"
-        "sub w13, w13, w14\n   mul w13, w13, w4\n   add w13, w14, w13, asr #8\n"
-        "cmp w13, #0\n   csel w13, wzr, w13, lt\n   cmp w13, w17\n   csel w13, w17, w13, gt\n"
-        "mul w11, w11, w5\n   add w11, w11, #128\n   add w11, w11, w11, lsr #8\n   add w11, w6, w11, lsr #8\n"
-        "cmp w11, w17\n   csel w11, w17, w11, hi\n"
-        "mul w12, w12, w5\n   add w12, w12, #128\n   add w12, w12, w12, lsr #8\n   add w12, w7, w12, lsr #8\n"
-        "cmp w12, w17\n   csel w12, w17, w12, hi\n"
-        "mul w13, w13, w5\n   add w13, w13, #128\n   add w13, w13, w13, lsr #8\n   add w13, w8, w13, lsr #8\n"
-        "cmp w13, w17\n   csel w13, w17, w13, hi\n"
-        "mul w10, w10, w5\n   add w10, w10, #128\n   add w10, w10, w10, lsr #8\n   add w10, w9, w10, lsr #8\n"
-        "cmp w10, w17\n   csel w10, w17, w10, hi\n"
-        "orr w11, w11, w12, lsl #8\n   orr w11, w11, w13, lsl #16\n   orr w11, w11, w10, lsl #24\n"
-        "str w11, [x0], #4\n   subs w2, w2, #1\n   b.ne 2b\n"
-        "9: ret\n"
-        END(ui_glass_tint_row)
-
-        /* ui_moon_cover_row(x0=dst, x1=cover, w2=count, w3=ink_premul) */
-        FUNC(ui_moon_cover_row)
-        BTI_C
-        "cbz x0, 9f\n   cbz x1, 9f\n   cbz w2, 9f\n   movi v16.8h, #128\n   movi v21.8b, #255\n"
-        "and w4, w3, #255\n   dup v17.8b, w4\n   ubfx w5, w3, #8, #8\n   dup v18.8b, w5\n"
-        "ubfx w6, w3, #16, #8\n   dup v19.8b, w6\n   lsr w7, w3, #24\n   dup v20.8b, w7\n"
-        "cmp w2, #8\n   b.lo 3f\n"
-        /* 8-pixel NEON ld4/st4 with fast zero-coverage skip */
-        ".p2align 4\n1: ldr d7, [x1], #8\n   fmov x8, d7\n   cbz x8, 10f\n"
-        "umull v22.8h, v20.8b, v7.8b\n   add v22.8h, v22.8h, v16.8h\n   usra v22.8h, v22.8h, #8\n   shrn v22.8b, v22.8h, #8\n"
-        "umull v23.8h, v19.8b, v7.8b\n   add v23.8h, v23.8h, v16.8h\n   usra v23.8h, v23.8h, #8\n   shrn v23.8b, v23.8h, #8\n"
-        "umull v24.8h, v18.8b, v7.8b\n   add v24.8h, v24.8h, v16.8h\n   usra v24.8h, v24.8h, #8\n   shrn v24.8b, v24.8h, #8\n"
-        "umull v25.8h, v17.8b, v7.8b\n   add v25.8h, v25.8h, v16.8h\n   usra v25.8h, v25.8h, #8\n   shrn v25.8b, v25.8h, #8\n"
-        "sub v26.8b, v21.8b, v22.8b\n   ld4 {v0.8b, v1.8b, v2.8b, v3.8b}, [x0]\n"
-        "umull v4.8h, v0.8b, v26.8b\n   add v4.8h, v4.8h, v16.8h\n   usra v4.8h, v4.8h, #8\n"
-        "shrn v0.8b, v4.8h, #8\n   uqadd v0.8b, v0.8b, v25.8b\n"
-        "umull v4.8h, v1.8b, v26.8b\n   add v4.8h, v4.8h, v16.8h\n   usra v4.8h, v4.8h, #8\n"
-        "shrn v1.8b, v4.8h, #8\n   uqadd v1.8b, v1.8b, v24.8b\n"
-        "umull v4.8h, v2.8b, v26.8b\n   add v4.8h, v4.8h, v16.8h\n   usra v4.8h, v4.8h, #8\n"
-        "shrn v2.8b, v4.8h, #8\n   uqadd v2.8b, v2.8b, v23.8b\n"
-        "umull v4.8h, v3.8b, v26.8b\n   add v4.8h, v4.8h, v16.8h\n   usra v4.8h, v4.8h, #8\n"
-        "shrn v3.8b, v4.8h, #8\n   uqadd v3.8b, v3.8b, v22.8b\n"
-        "st4 {v0.8b, v1.8b, v2.8b, v3.8b}, [x0], #32\n   sub w2, w2, #8\n   cmp w2, #8\n   b.hs 1b\n   b 3f\n"
-        "10: add x0, x0, #32\n   sub w2, w2, #8\n   cmp w2, #8\n   b.hs 1b\n"
-        "3: cbz w2, 9f\n   fmov s1, w3\n"
-        /* Scalar NEON tail */
-        ".p2align 4\n2: ldrb w8, [x1], #1\n   cbz w8, 4f\n   dup v2.8b, w8\n   umull v2.8h, v1.8b, v2.8b\n"
-        "add v2.8h, v2.8h, v16.8h\n   usra v2.8h, v2.8h, #8\n   shrn v2.8b, v2.8h, #8\n"
-        "fmov w9, s2\n   mov w10, #255\n   sub w10, w10, w9, lsr #24\n   ldr s0, [x0]\n"
-        "dup v3.8b, w10\n   umull v0.8h, v0.8b, v3.8b\n   add v0.8h, v0.8h, v16.8h\n"
-        "usra v0.8h, v0.8h, #8\n   shrn v0.8b, v0.8h, #8\n   uqadd v0.8b, v0.8b, v2.8b\n"
-        "str s0, [x0], #4\n   subs w2, w2, #1\n   b.ne 2b\n   ret\n"
-        "4: add x0, x0, #4\n   subs w2, w2, #1\n   b.ne 2b\n"
-        "9: ret\n"
-        END(ui_moon_cover_row)
 );
 
 #elif X64
@@ -7457,632 +3716,6 @@ __asm__(
         "8: dec eax\n   ret\n"
         END(ui_touch_probe_avx2)
 
-        /* ui_touch_past_slop(x0, y0, x1, y1, slop_px, scale_pct) -> eax */
-        FUNC(ui_touch_past_slop)
-#if COFF
-        "movsxd rax, dword ptr [rsp + 40]\n   movsxd r10, dword ptr [rsp + 48]\n"
-        "imul rax, r10\n   cmp rax, 100\n   jl 9f\n"
-        "movsxd r8, r8d\n   movsxd rcx, ecx\n   sub r8, rcx\n"
-        "movsxd r9, r9d\n   movsxd rdx, edx\n   sub r9, rdx\n"
-#else
-        "movsxd rax, r8d\n   movsxd r10, r9d\n   imul rax, r10\n   cmp rax, 100\n   jl 9f\n"
-        "movsxd r8, edx\n   movsxd rdi, edi\n   sub r8, rdi\n"
-        "movsxd r9, ecx\n   movsxd rsi, esi\n   sub r9, rsi\n"
-#endif
-        "mov r10d, eax\n   cmp rax, r10\n   jne 8f\n   imul r11, rax, 0x51eb851f\n"
-        "imul r8, r8\n   imul r9, r9\n   shr r11, 37\n   add r8, r9\n   imul r11, r11\n"
-        "xor eax, eax\n   cmp r8, r11\n   setnb al\n   ret\n"
-        "8: shr rax, 2\n   mov r11, 0xa3d70a3d70a3d70b\n   mul r11\n   shr rdx, 4\n   imul rdx, rdx\n"
-        "imul r8, r8\n   imul r9, r9\n   add r8, r9\n   xor eax, eax\n   cmp r8, rdx\n   setnb al\n   ret\n"
-        "9: mov eax, 1\n   ret\n"
-        END(ui_touch_past_slop)
-
-        /* ui_touch_pinch_metrics(x0, y0, x1, y1, ref_span, min_span, out) */
-        FUNC(ui_touch_pinch_metrics)
-        SEH_PROC(ui_touch_pinch_metrics)
-        "push rbx\n"
-        SEH_PUSHREG(rbx)
-        SEH_ENDPROLOGUE
-#if COFF
-        "mov r11, qword ptr [rsp + 64]\n   test r11, r11\n   jz 9f\n"
-        "movsxd rax, ecx\n   movsxd r8, r8d\n   movsxd rdx, edx\n   movsxd r9, r9d\n"
-        "mov r10d, dword ptr [rsp + 48]\n   mov ebx, dword ptr [rsp + 56]\n"
-#else
-        "mov r11, qword ptr [rsp + 16]\n   test r11, r11\n   jz 9f\n"
-        "movsxd rax, edi\n   movsxd r10, edx\n   movsxd rdx, esi\n   movsxd rcx, ecx\n"
-        "mov ebx, r9d\n   mov r9, rcx\n   mov rcx, r10\n   mov r10d, r8d\n   mov r8, rcx\n"
-#endif
-        /* Now: rax=x0, r8=x1, rdx=y0, r9=y1, r10d=ref_span, ebx=min_span, r11=out */
-        "lea rcx, [rax + r8]\n   sar rcx, 1\n   mov dword ptr [r11], ecx\n"
-        "lea rcx, [rdx + r9]\n   sar rcx, 1\n   mov dword ptr [r11 + 4], ecx\n"
-        "sub r8, rax\n   sub r9, rdx\n   imul r8, r8\n   imul r9, r9\n   add r8, r9\n"
-        "mov rcx, r8\n   shr rcx, 52\n   jnz 1f\n"
-        "cvtsi2sd xmm0, r8\n   sqrtsd xmm0, xmm0\n   cvttsd2si rax, xmm0\n"
-        "mov rcx, rax\n   imul rcx, rcx\n   cmp rcx, r8\n   seta dl\n   movzx edx, dl\n   sub rax, rdx\n   jmp 2f\n"
-        "1: xor eax, eax\n   mov ecx, 1\n   shl rcx, 62\n"
-        "11: cmp rcx, r8\n   jbe 12f\n   shr rcx, 2\n   jmp 11b\n"
-        ".p2align 4\n12: test rcx, rcx\n   jz 2f\n   lea rdx, [rax + rcx]\n   cmp r8, rdx\n   jb 13f\n"
-        "sub r8, rdx\n   shr rax, 1\n   add rax, rcx\n   shr rcx, 2\n   jmp 12b\n"
-        "13: shr rax, 1\n   shr rcx, 2\n   jmp 12b\n"
-        "2: mov edx, 0x7fffffff\n   cmp rax, rdx\n   cmova rax, rdx\n   mov dword ptr [r11 + 8], eax\n"
-        "mov ecx, 1\n   cmp ebx, ecx\n   cmovl ebx, ecx\n"
-        "cmp r10d, ebx\n   cmovl r10d, ebx\n   cmp eax, ebx\n   cmovl eax, ebx\n"
-        "mov eax, eax\n   shl rax, 16\n   xor edx, edx\n   mov r10d, r10d\n   div r10\n"
-        "mov ecx, 0x100000\n   cmp rax, rcx\n   cmova rax, rcx\n   mov dword ptr [r11 + 12], eax\n"
-        "9: pop rbx\n   ret\n"
-        SEH_ENDPROC
-        END(ui_touch_pinch_metrics)
-
-        /* ui_glass_blur_h(src, dst, width, height, stride, radius): 2-row parallel SSE2 sliding window */
-        FUNC(ui_glass_blur_h)
-        SEH_PROC(ui_glass_blur_h)
-        "push rbx\n"
-        SEH_PUSHREG(rbx)
-        "push rbp\n"
-        SEH_PUSHREG(rbp)
-        "push r12\n"
-        SEH_PUSHREG(r12)
-        "push r13\n"
-        SEH_PUSHREG(r13)
-        "push r14\n"
-        SEH_PUSHREG(r14)
-        "push r15\n"
-        SEH_PUSHREG(r15)
-#if COFF
-        "push rdi\n"
-        SEH_PUSHREG(rdi)
-        "push rsi\n"
-        SEH_PUSHREG(rsi)
-        SEH_ENDPROLOGUE
-        /* 8 pushes = 64 bytes; arg4=[rsp+64+40]=104, arg5=[rsp+64+48]=112 */
-        "mov rdi, rcx\n   mov rsi, rdx\n   mov ebx, r8d\n   mov ebp, r9d\n"
-        "mov r12d, dword ptr [rsp + 104]\n   mov r13d, dword ptr [rsp + 112]\n"
-#else
-        SEH_ENDPROLOGUE
-        "mov ebx, edx\n   mov ebp, ecx\n   mov r12d, r8d\n   mov r13d, r9d\n"
-#endif
-        /* rdi=src, rsi=dst, ebx=width, ebp=height, r12=stride, r13d=radius */
-        "test rdi, rdi\n   jz 99f\n   test rsi, rsi\n   jz 99f\n   test ebx, ebx\n   jz 99f\n"
-        "test ebp, ebp\n   jz 99f\n   cmp r12d, ebx\n   jb 99f\n   shl r12, 2\n"
-        "test r13d, r13d\n   jnz 10f\n"
-        /* radius == 0: fast SSE2 copy */
-        ".p2align 4\n"
-        "1: mov r8, rdi\n   mov r9, rsi\n   mov ecx, ebx\n   cmp ecx, 4\n   jb 3f\n"
-        ".p2align 4\n"
-        "2: movdqu xmm0, xmmword ptr [r8]\n   add r8, 16\n   add r9, 16\n   movdqu xmmword ptr [r9 - 16], xmm0\n"
-        "sub ecx, 4\n   cmp ecx, 4\n   jae 2b\n"
-        "3: test ecx, ecx\n   jz 5f\n"
-        ".p2align 4\n"
-        "4: mov eax, dword ptr [r8]\n   add r8, 4\n   add r9, 4\n   mov dword ptr [r9 - 4], eax\n   dec ecx\n   jnz 4b\n"
-        "5: add rdi, r12\n   add rsi, r12\n   dec ebp\n   jnz 1b\n   jmp 99f\n"
-        /* radius > 0 */
-        "10: mov eax, 127\n   cmp r13d, eax\n   cmova r13d, eax\n   lea r14d, [r13d + r13d + 1]\n"
-        "lea eax, [r14d + 65535]\n   xor edx, edx\n   div r14d\n"
-        "movd xmm2, eax\n   pshuflw xmm2, xmm2, 0\n   punpcklqdq xmm2, xmm2\n   pxor xmm5, xmm5\n"
-        "cmp ebx, r14d\n   jbe 60f\n"
-        /* 2-row parallel SSE2 sliding window */
-        ".p2align 4\n"
-        "20: cmp ebp, 2\n   jb 40f\n   mov r8, rdi\n   lea r9, [rdi + r12]\n   mov r10, rsi\n   lea r11, [rsi + r12]\n"
-        "movd xmm1, dword ptr [r8]\n   movd xmm3, dword ptr [r9]\n   punpckldq xmm1, xmm3\n   punpcklbw xmm1, xmm5\n"
-        "lea eax, [r13d + 1]\n   movd xmm0, eax\n   pshuflw xmm0, xmm0, 0\n   punpcklqdq xmm0, xmm0\n"
-        "pmullw xmm0, xmm1\n   lea rax, [r8 + 4]\n   lea rdx, [r9 + 4]\n   mov ecx, r13d\n"
-        ".p2align 4\n"
-        "21: movd xmm3, dword ptr [rax]\n   movd xmm4, dword ptr [rdx]\n   punpckldq xmm3, xmm4\n"
-        "punpcklbw xmm3, xmm5\n   paddw xmm0, xmm3\n   add rax, 4\n   add rdx, 4\n   dec ecx\n   jnz 21b\n"
-        "lea r15d, [ebx - 1]\n   movd xmm4, dword ptr [r8 + r15*4]\n   movd xmm3, dword ptr [r9 + r15*4]\n"
-        "punpckldq xmm4, xmm3\n   punpcklbw xmm4, xmm5\n"
-        /* Phase 1: x = 0 .. r - 1 (rax, rdx at r + 1) */
-        "mov ecx, r13d\n"
-        ".p2align 4\n"
-        "22: movdqa xmm3, xmm0\n   pmulhuw xmm3, xmm2\n   packuswb xmm3, xmm5\n"
-        "mov r15d, dword ptr [rax]\n   movd xmm5, dword ptr [rdx]\n"
-        "movd dword ptr [r10], xmm3\n   psrldq xmm3, 4\n   movd dword ptr [r11], xmm3\n"
-        "add r10, 4\n   add r11, 4\n   movd xmm3, r15d\n"
-        "punpckldq xmm3, xmm5\n   pxor xmm5, xmm5\n   punpcklbw xmm3, xmm5\n"
-        "paddw xmm0, xmm3\n   psubw xmm0, xmm1\n   add rax, 4\n   add rdx, 4\n   dec ecx\n   jnz 22b\n"
-        /* Phase 2: x = r .. width - r - 2 */
-        "mov ecx, ebx\n   sub ecx, r14d\n"
-        ".p2align 4\n"
-        "23: movdqa xmm3, xmm0\n   pmulhuw xmm3, xmm2\n   packuswb xmm3, xmm5\n"
-        "mov r15d, dword ptr [rax]\n   movd xmm1, dword ptr [rdx]\n"
-        "movd dword ptr [r10], xmm3\n   psrldq xmm3, 4\n   movd dword ptr [r11], xmm3\n"
-        "add r10, 4\n   add r11, 4\n   movd xmm3, r15d\n"
-        "punpckldq xmm3, xmm1\n   punpcklbw xmm3, xmm5\n   paddw xmm0, xmm3\n"
-        "movd xmm3, dword ptr [r8]\n   movd xmm1, dword ptr [r9]\n   punpckldq xmm3, xmm1\n"
-        "punpcklbw xmm3, xmm5\n   psubw xmm0, xmm3\n   add rax, 4\n   add rdx, 4\n   add r8, 4\n   add r9, 4\n"
-        "dec ecx\n   jnz 23b\n"
-        /* Phase 3: x = width - r - 1 .. width - 2 */
-        "mov ecx, r13d\n"
-        ".p2align 4\n"
-        "24: movdqa xmm3, xmm0\n   pmulhuw xmm3, xmm2\n   packuswb xmm3, xmm5\n"
-        "mov r15d, dword ptr [r8]\n   movd xmm1, dword ptr [r9]\n"
-        "movd dword ptr [r10], xmm3\n   psrldq xmm3, 4\n   movd dword ptr [r11], xmm3\n"
-        "add r10, 4\n   add r11, 4\n   movd xmm3, r15d\n"
-        "punpckldq xmm3, xmm1\n   punpcklbw xmm3, xmm5\n   paddw xmm0, xmm4\n   psubw xmm0, xmm3\n"
-        "add r8, 4\n   add r9, 4\n   dec ecx\n   jnz 24b\n"
-        /* Final pixel x = width - 1 */
-        "movdqa xmm3, xmm0\n   pmulhuw xmm3, xmm2\n   packuswb xmm3, xmm5\n"
-        "movd dword ptr [r10], xmm3\n   psrldq xmm3, 4\n   movd dword ptr [r11], xmm3\n"
-        "lea rdi, [rdi + r12*2]\n   lea rsi, [rsi + r12*2]\n   sub ebp, 2\n   jmp 20b\n"
-        /* 1-row tail */
-        "40: test ebp, ebp\n   jz 99f\n   mov r8, rdi\n   mov r10, rsi\n"
-        "movd xmm1, dword ptr [r8]\n   punpcklbw xmm1, xmm5\n   lea eax, [r13d + 1]\n"
-        "movd xmm0, eax\n   pshuflw xmm0, xmm0, 0\n   pmullw xmm0, xmm1\n"
-        "lea rax, [r8 + 4]\n   mov ecx, r13d\n"
-        ".p2align 4\n"
-        "41: movd xmm3, dword ptr [rax]\n   punpcklbw xmm3, xmm5\n   paddw xmm0, xmm3\n   add rax, 4\n   dec ecx\n   jnz 41b\n"
-        "lea r15d, [ebx - 1]\n   movd xmm4, dword ptr [r8 + r15*4]\n   punpcklbw xmm4, xmm5\n   mov ecx, r13d\n"
-        ".p2align 4\n"
-        "42: movdqa xmm3, xmm0\n   pmulhuw xmm3, xmm2\n   packuswb xmm3, xmm5\n   mov r15d, dword ptr [rax]\n   movd dword ptr [r10], xmm3\n"
-        "add r10, 4\n   movd xmm3, r15d\n   punpcklbw xmm3, xmm5\n   paddw xmm0, xmm3\n   psubw xmm0, xmm1\n"
-        "add rax, 4\n   dec ecx\n   jnz 42b\n"
-        "mov ecx, ebx\n   sub ecx, r14d\n"
-        ".p2align 4\n"
-        "43: movdqa xmm3, xmm0\n   pmulhuw xmm3, xmm2\n   packuswb xmm3, xmm5\n   mov r15d, dword ptr [rax]\n   movd dword ptr [r10], xmm3\n"
-        "add r10, 4\n   movd xmm3, r15d\n   punpcklbw xmm3, xmm5\n   paddw xmm0, xmm3\n"
-        "movd xmm3, dword ptr [r8]\n   punpcklbw xmm3, xmm5\n   psubw xmm0, xmm3\n   add rax, 4\n   add r8, 4\n   dec ecx\n   jnz 43b\n"
-        "mov ecx, r13d\n"
-        ".p2align 4\n"
-        "44: movdqa xmm3, xmm0\n   pmulhuw xmm3, xmm2\n   packuswb xmm3, xmm5\n   mov r15d, dword ptr [r8]\n   movd dword ptr [r10], xmm3\n"
-        "add r10, 4\n   movd xmm3, r15d\n   punpcklbw xmm3, xmm5\n   paddw xmm0, xmm4\n   psubw xmm0, xmm3\n"
-        "add r8, 4\n   dec ecx\n   jnz 44b\n"
-        "movdqa xmm3, xmm0\n   pmulhuw xmm3, xmm2\n   packuswb xmm3, xmm5\n   movd dword ptr [r10], xmm3\n   jmp 99f\n"
-        /* Narrow image fallback (width <= 2*r + 1) */
-        "60: lea r15d, [ebx - 1]\n"
-        ".p2align 4\n"
-        "61: movd xmm1, dword ptr [rdi]\n   punpcklbw xmm1, xmm5\n   lea eax, [r13d + 1]\n"
-        "movd xmm0, eax\n   pshuflw xmm0, xmm0, 0\n   pmullw xmm0, xmm1\n   mov ecx, 1\n"
-        ".p2align 4\n"
-        "62: mov eax, ecx\n   cmp eax, r15d\n   cmova eax, r15d\n   movd xmm3, dword ptr [rdi + rax*4]\n"
-        "punpcklbw xmm3, xmm5\n   paddw xmm0, xmm3\n   inc ecx\n   cmp ecx, r13d\n   jbe 62b\n"
-        "xor ecx, ecx\n"
-        ".p2align 4\n"
-        "63: movdqa xmm3, xmm0\n   pmulhuw xmm3, xmm2\n   packuswb xmm3, xmm5\n   movd dword ptr [rsi + rcx*4], xmm3\n"
-        "lea eax, [ecx + 1]\n   cmp eax, ebx\n   jae 64f\n"
-        "lea edx, [eax + r13d]\n   cmp edx, r15d\n   cmova edx, r15d\n"
-        "xor r9d, r9d\n   mov r8d, ecx\n   sub r8d, r13d\n   cmovb r8d, r9d\n"
-        "movd xmm3, dword ptr [rdi + rdx*4]\n   punpcklbw xmm3, xmm5\n   paddw xmm0, xmm3\n"
-        "movd xmm3, dword ptr [rdi + r8*4]\n   punpcklbw xmm3, xmm5\n   psubw xmm0, xmm3\n"
-        "mov ecx, eax\n   jmp 63b\n"
-        "64: add rdi, r12\n   add rsi, r12\n   dec ebp\n   jnz 61b\n"
-        "99:\n"
-#if COFF
-        "pop rsi\n   pop rdi\n"
-#endif
-        "pop r15\n   pop r14\n   pop r13\n   pop r12\n   pop rbp\n   pop rbx\n   ret\n"
-        SEH_ENDPROC
-        END(ui_glass_blur_h)
-
-        /* ui_glass_blur_v(src, dst, width, height, stride, radius): runtime AVX2 8px + SSE2 4px */
-        FUNC(ui_glass_blur_v)
-        SEH_PROC(ui_glass_blur_v)
-        "push rbx\n"
-        SEH_PUSHREG(rbx)
-        "push rbp\n"
-        SEH_PUSHREG(rbp)
-        "push r12\n"
-        SEH_PUSHREG(r12)
-        "push r13\n"
-        SEH_PUSHREG(r13)
-        "push r14\n"
-        SEH_PUSHREG(r14)
-        "push r15\n"
-        SEH_PUSHREG(r15)
-#if COFF
-        "push rdi\n"
-        SEH_PUSHREG(rdi)
-        "push rsi\n"
-        SEH_PUSHREG(rsi)
-        "sub rsp, 72\n"
-        SEH_STACKALLOC(72)
-        "movaps xmmword ptr [rsp], xmm6\n"
-        SEH_SAVEXMM(xmm6, 0)
-        "movaps xmmword ptr [rsp + 16], xmm7\n"
-        SEH_SAVEXMM(xmm7, 16)
-        "movaps xmmword ptr [rsp + 32], xmm8\n"
-        SEH_SAVEXMM(xmm8, 32)
-        "movaps xmmword ptr [rsp + 48], xmm9\n"
-        SEH_SAVEXMM(xmm9, 48)
-        SEH_ENDPROLOGUE
-        /* 8 pushes (64) + 72 = 136; arg4=[rsp+136+40]=176, arg5=[rsp+136+48]=184 */
-        "mov rdi, rcx\n   mov rsi, rdx\n   mov ebx, r8d\n   mov ebp, r9d\n"
-        "mov r12d, dword ptr [rsp + 176]\n   mov r13d, dword ptr [rsp + 184]\n"
-#else
-        SEH_ENDPROLOGUE
-        "mov ebx, edx\n   mov ebp, ecx\n   mov r12d, r8d\n   mov r13d, r9d\n"
-#endif
-        "test rdi, rdi\n   jz 99f\n   test rsi, rsi\n   jz 99f\n   test ebx, ebx\n   jz 99f\n"
-        "test ebp, ebp\n   jz 99f\n   cmp r12d, ebx\n   jb 99f\n   shl r12, 2\n"
-        "test r13d, r13d\n   jnz 10f\n"
-        ".p2align 4\n"
-        "1: mov r8, rdi\n   mov r9, rsi\n   mov ecx, ebx\n   cmp ecx, 4\n   jb 3f\n"
-        ".p2align 4\n"
-        "2: movdqu xmm0, xmmword ptr [r8]\n   add r8, 16\n   movdqu xmmword ptr [r9], xmm0\n   add r9, 16\n"
-        "sub ecx, 4\n   cmp ecx, 4\n   jae 2b\n"
-        "3: test ecx, ecx\n   jz 5f\n"
-        ".p2align 4\n"
-        "4: mov eax, dword ptr [r8]\n   add r8, 4\n   mov dword ptr [r9], eax\n   add r9, 4\n   dec ecx\n   jnz 4b\n"
-        "5: add rdi, r12\n   add rsi, r12\n   dec ebp\n   jnz 1b\n   jmp 99f\n"
-        "10: mov eax, 127\n   cmp r13d, eax\n   cmova r13d, eax\n   lea r14d, [r13d + r13d + 1]\n"
-        "lea eax, [r14d + 65535]\n   xor edx, edx\n   div r14d\n   mov r11d, eax\n"
-        "cmp ebp, r14d\n   jbe 60f\n"
-        "lea r15d, [ebp - 1]\n   imul r15, r12\n"  /* r15 = (height - 1) * stride_bytes */
-        "cmp ebx, 8\n   jb 30f\n"
-        CALL(ui_touch_probe_avx2)
-        "test eax, eax\n   jz 30f\n"
-        /* AVX2 8-pixel-wide column strips */
-        "vmovd xmm2, r11d\n   vpbroadcastw ymm2, xmm2\n   lea eax, [r13d + 1]\n   vmovd xmm9, eax\n   vpbroadcastw ymm9, xmm9\n"
-        ".p2align 4\n"
-        "20: cmp ebx, 8\n   jb 29f\n   mov r8, rdi\n   mov r10, rsi\n"
-        "vpmovzxbw ymm3, xmmword ptr [r8]\n   vpmovzxbw ymm4, xmmword ptr [r8 + 16]\n"
-        "vpmullw ymm0, ymm3, ymm9\n   vpmullw ymm1, ymm4, ymm9\n"
-        "lea rax, [r8 + r12]\n   mov ecx, r13d\n"
-        ".p2align 4\n"
-        "21: vpmovzxbw ymm7, xmmword ptr [rax]\n   vpmovzxbw ymm8, xmmword ptr [rax + 16]\n"
-        "vpaddw ymm0, ymm0, ymm7\n   vpaddw ymm1, ymm1, ymm8\n   add rax, r12\n   dec ecx\n   jnz 21b\n"
-        "vpmovzxbw ymm5, xmmword ptr [r8 + r15]\n   vpmovzxbw ymm6, xmmword ptr [r8 + r15 + 16]\n"
-        /* Phase 1: y = 0 .. r - 1 */
-        "mov ecx, r13d\n"
-        ".p2align 4\n"
-        "22: vpmulhuw ymm7, ymm0, ymm2\n   vpmulhuw ymm8, ymm1, ymm2\n   vpackuswb ymm7, ymm7, ymm8\n"
-        "vpermq ymm7, ymm7, 0xd8\n   vmovdqu ymmword ptr [r10], ymm7\n   add r10, r12\n"
-        "vpmovzxbw ymm7, xmmword ptr [rax]\n   vpmovzxbw ymm8, xmmword ptr [rax + 16]\n   add rax, r12\n"
-        "vpaddw ymm0, ymm0, ymm7\n   vpaddw ymm1, ymm1, ymm8\n   vpsubw ymm0, ymm0, ymm3\n   vpsubw ymm1, ymm1, ymm4\n"
-        "dec ecx\n   jnz 22b\n"
-        /* Phase 2: y = r .. height - r - 2 */
-        "mov r9, r8\n   mov ecx, ebp\n   sub ecx, r14d\n"
-        ".p2align 4\n"
-        "23: vpmulhuw ymm7, ymm0, ymm2\n   vpmulhuw ymm8, ymm1, ymm2\n   vpackuswb ymm7, ymm7, ymm8\n"
-        "vpermq ymm7, ymm7, 0xd8\n   vmovdqu ymmword ptr [r10], ymm7\n   add r10, r12\n"
-        "vpmovzxbw ymm7, xmmword ptr [rax]\n   vpmovzxbw ymm8, xmmword ptr [rax + 16]\n   add rax, r12\n"
-        "vpaddw ymm0, ymm0, ymm7\n   vpaddw ymm1, ymm1, ymm8\n"
-        "vpmovzxbw ymm7, xmmword ptr [r9]\n   vpmovzxbw ymm8, xmmword ptr [r9 + 16]\n   add r9, r12\n"
-        "vpsubw ymm0, ymm0, ymm7\n   vpsubw ymm1, ymm1, ymm8\n   dec ecx\n   jnz 23b\n"
-        /* Phase 3: y = height - r - 1 .. height - 2 */
-        "mov ecx, r13d\n"
-        ".p2align 4\n"
-        "24: vpmulhuw ymm7, ymm0, ymm2\n   vpmulhuw ymm8, ymm1, ymm2\n   vpackuswb ymm7, ymm7, ymm8\n"
-        "vpermq ymm7, ymm7, 0xd8\n   vmovdqu ymmword ptr [r10], ymm7\n   add r10, r12\n"
-        "vpmovzxbw ymm7, xmmword ptr [r9]\n   vpmovzxbw ymm8, xmmword ptr [r9 + 16]\n   add r9, r12\n"
-        "vpaddw ymm0, ymm0, ymm5\n   vpaddw ymm1, ymm1, ymm6\n   vpsubw ymm0, ymm0, ymm7\n   vpsubw ymm1, ymm1, ymm8\n"
-        "dec ecx\n   jnz 24b\n"
-        /* Final row */
-        "vpmulhuw ymm7, ymm0, ymm2\n   vpmulhuw ymm8, ymm1, ymm2\n   vpackuswb ymm7, ymm7, ymm8\n"
-        "vpermq ymm7, ymm7, 0xd8\n   vmovdqu ymmword ptr [r10], ymm7\n"
-        "add rdi, 32\n   add rsi, 32\n   sub ebx, 8\n   jmp 20b\n"
-        "29: vzeroupper\n"
-        /* SSE2 4-pixel-wide column strips (xmm9 = 0 throughout) */
-        "30: movd xmm2, r11d\n   pshuflw xmm2, xmm2, 0\n   punpcklqdq xmm2, xmm2\n   pxor xmm9, xmm9\n"
-        ".p2align 4\n"
-        "31: cmp ebx, 4\n   jb 40f\n   mov r8, rdi\n   mov r10, rsi\n"
-        "movdqu xmm3, xmmword ptr [r8]\n   movdqa xmm4, xmm3\n   punpcklbw xmm3, xmm9\n   punpckhbw xmm4, xmm9\n"
-        "lea eax, [r13d + 1]\n   movd xmm7, eax\n   pshuflw xmm7, xmm7, 0\n   punpcklqdq xmm7, xmm7\n"
-        "movdqa xmm0, xmm3\n   movdqa xmm1, xmm4\n   pmullw xmm0, xmm7\n   pmullw xmm1, xmm7\n"
-        "lea rax, [r8 + r12]\n   mov ecx, r13d\n"
-        ".p2align 4\n"
-        "32: movdqu xmm7, xmmword ptr [rax]\n   movdqa xmm8, xmm7\n   punpcklbw xmm7, xmm9\n   punpckhbw xmm8, xmm9\n"
-        "paddw xmm0, xmm7\n   paddw xmm1, xmm8\n   add rax, r12\n   dec ecx\n   jnz 32b\n"
-        "movdqu xmm5, xmmword ptr [r8 + r15]\n   movdqa xmm6, xmm5\n   punpcklbw xmm5, xmm9\n   punpckhbw xmm6, xmm9\n"
-        /* Phase 1: y = 0 .. r - 1 */
-        "mov ecx, r13d\n"
-        ".p2align 4\n"
-        "33: movdqa xmm7, xmm0\n   pmulhuw xmm7, xmm2\n   movdqa xmm8, xmm1\n   pmulhuw xmm8, xmm2\n"
-        "packuswb xmm7, xmm8\n   movdqu xmmword ptr [r10], xmm7\n   add r10, r12\n"
-        "movdqu xmm7, xmmword ptr [rax]\n   add rax, r12\n   movdqa xmm8, xmm7\n   punpcklbw xmm7, xmm9\n"
-        "punpckhbw xmm8, xmm9\n   paddw xmm0, xmm7\n   paddw xmm1, xmm8\n   psubw xmm0, xmm3\n   psubw xmm1, xmm4\n"
-        "dec ecx\n   jnz 33b\n"
-        /* Phase 2: y = r .. height - r - 2 */
-        "mov r9, r8\n   mov ecx, ebp\n   sub ecx, r14d\n"
-        ".p2align 4\n"
-        "34: movdqa xmm7, xmm0\n   pmulhuw xmm7, xmm2\n   movdqa xmm8, xmm1\n   pmulhuw xmm8, xmm2\n"
-        "packuswb xmm7, xmm8\n   movdqu xmmword ptr [r10], xmm7\n   add r10, r12\n"
-        "movdqu xmm7, xmmword ptr [rax]\n   add rax, r12\n   movdqa xmm8, xmm7\n   punpcklbw xmm7, xmm9\n"
-        "punpckhbw xmm8, xmm9\n   paddw xmm0, xmm7\n   paddw xmm1, xmm8\n"
-        "movdqu xmm7, xmmword ptr [r9]\n   add r9, r12\n   movdqa xmm8, xmm7\n   punpcklbw xmm7, xmm9\n"
-        "punpckhbw xmm8, xmm9\n   psubw xmm0, xmm7\n   psubw xmm1, xmm8\n   dec ecx\n   jnz 34b\n"
-        /* Phase 3: y = height - r - 1 .. height - 2 */
-        "mov ecx, r13d\n"
-        ".p2align 4\n"
-        "35: movdqa xmm7, xmm0\n   pmulhuw xmm7, xmm2\n   movdqa xmm8, xmm1\n   pmulhuw xmm8, xmm2\n"
-        "packuswb xmm7, xmm8\n   movdqu xmmword ptr [r10], xmm7\n   add r10, r12\n"
-        "movdqu xmm7, xmmword ptr [r9]\n   add r9, r12\n   movdqa xmm8, xmm7\n   punpcklbw xmm7, xmm9\n"
-        "punpckhbw xmm8, xmm9\n   paddw xmm0, xmm5\n   paddw xmm1, xmm6\n   psubw xmm0, xmm7\n   psubw xmm1, xmm8\n"
-        "dec ecx\n   jnz 35b\n"
-        /* Final row */
-        "movdqa xmm7, xmm0\n   pmulhuw xmm7, xmm2\n   movdqa xmm8, xmm1\n   pmulhuw xmm8, xmm2\n"
-        "packuswb xmm7, xmm8\n   movdqu xmmword ptr [r10], xmm7\n"
-        "add rdi, 16\n   add rsi, 16\n   sub ebx, 4\n   jmp 31b\n"
-        /* 1-pixel column tail (height > win, remaining width 1..3) */
-        ".p2align 4\n"
-        "40: test ebx, ebx\n   jz 99f\n   mov r8, rdi\n   mov r10, rsi\n"
-        "movd xmm3, dword ptr [r8]\n   punpcklbw xmm3, xmm9\n   lea eax, [r13d + 1]\n"
-        "movd xmm0, eax\n   pshuflw xmm0, xmm0, 0\n   pmullw xmm0, xmm3\n   lea rax, [r8 + r12]\n   mov ecx, r13d\n"
-        ".p2align 4\n"
-        "41: movd xmm7, dword ptr [rax]\n   add rax, r12\n   punpcklbw xmm7, xmm9\n   paddw xmm0, xmm7\n"
-        "dec ecx\n   jnz 41b\n"
-        "movd xmm5, dword ptr [r8 + r15]\n   punpcklbw xmm5, xmm9\n   mov ecx, r13d\n"
-        ".p2align 4\n"
-        "42: movdqa xmm7, xmm0\n   pmulhuw xmm7, xmm2\n   packuswb xmm7, xmm9\n   movd dword ptr [r10], xmm7\n"
-        "add r10, r12\n   movd xmm7, dword ptr [rax]\n   add rax, r12\n   punpcklbw xmm7, xmm9\n"
-        "paddw xmm0, xmm7\n   psubw xmm0, xmm3\n   dec ecx\n   jnz 42b\n"
-        "mov r9, r8\n   mov ecx, ebp\n   sub ecx, r14d\n"
-        ".p2align 4\n"
-        "43: movdqa xmm7, xmm0\n   pmulhuw xmm7, xmm2\n   packuswb xmm7, xmm9\n   movd dword ptr [r10], xmm7\n"
-        "add r10, r12\n   movd xmm7, dword ptr [rax]\n   add rax, r12\n   punpcklbw xmm7, xmm9\n"
-        "paddw xmm0, xmm7\n   movd xmm7, dword ptr [r9]\n   add r9, r12\n   punpcklbw xmm7, xmm9\n"
-        "psubw xmm0, xmm7\n   dec ecx\n   jnz 43b\n"
-        "mov ecx, r13d\n"
-        ".p2align 4\n"
-        "44: movdqa xmm7, xmm0\n   pmulhuw xmm7, xmm2\n   packuswb xmm7, xmm9\n   movd dword ptr [r10], xmm7\n"
-        "add r10, r12\n   movd xmm7, dword ptr [r9]\n   add r9, r12\n   punpcklbw xmm7, xmm9\n"
-        "paddw xmm0, xmm5\n   psubw xmm0, xmm7\n   dec ecx\n   jnz 44b\n"
-        "movdqa xmm7, xmm0\n   pmulhuw xmm7, xmm2\n   packuswb xmm7, xmm9\n   movd dword ptr [r10], xmm7\n"
-        "add rdi, 4\n   add rsi, 4\n   dec ebx\n   jmp 40b\n"
-        /* Short image fallback (height <= 2*r + 1) */
-        "60: movd xmm2, r11d\n   pshuflw xmm2, xmm2, 0\n   punpcklqdq xmm2, xmm2\n   pxor xmm9, xmm9\n"
-        "lea r15d, [ebp - 1]\n"
-        ".p2align 4\n"
-        "61: movd xmm3, dword ptr [rdi]\n   punpcklbw xmm3, xmm9\n   lea eax, [r13d + 1]\n"
-        "movd xmm0, eax\n   pshuflw xmm0, xmm0, 0\n   pmullw xmm0, xmm3\n   mov ecx, 1\n"
-        ".p2align 4\n"
-        "62: mov eax, ecx\n   cmp eax, r15d\n   cmova eax, r15d\n   imul rax, r12\n"
-        "movd xmm7, dword ptr [rdi + rax]\n   punpcklbw xmm7, xmm9\n   paddw xmm0, xmm7\n"
-        "inc ecx\n   cmp ecx, r13d\n   jbe 62b\n"
-        "xor ecx, ecx\n   mov r10, rsi\n"
-        ".p2align 4\n"
-        "63: movdqa xmm7, xmm0\n   pmulhuw xmm7, xmm2\n   packuswb xmm7, xmm9\n   movd dword ptr [r10], xmm7\n"
-        "add r10, r12\n   lea eax, [ecx + 1]\n   cmp eax, ebp\n   jae 64f\n"
-        "lea edx, [eax + r13d]\n   cmp edx, r15d\n   cmova edx, r15d\n   imul rdx, r12\n"
-        "xor r9d, r9d\n   mov r8d, ecx\n   sub r8d, r13d\n   cmovb r8d, r9d\n   imul r8, r12\n"
-        "movd xmm7, dword ptr [rdi + rdx]\n   punpcklbw xmm7, xmm9\n   paddw xmm0, xmm7\n"
-        "movd xmm7, dword ptr [rdi + r8]\n   punpcklbw xmm7, xmm9\n   psubw xmm0, xmm7\n"
-        "mov ecx, eax\n   jmp 63b\n"
-        "64: add rdi, 4\n   add rsi, 4\n   dec ebx\n   jnz 61b\n"
-        "99:\n"
-#if COFF
-        "movaps xmm6, xmmword ptr [rsp]\n   movaps xmm7, xmmword ptr [rsp + 16]\n"
-        "movaps xmm8, xmmword ptr [rsp + 32]\n   movaps xmm9, xmmword ptr [rsp + 48]\n   add rsp, 72\n"
-        "pop rsi\n   pop rdi\n"
-#endif
-        "pop r15\n   pop r14\n   pop r13\n   pop r12\n   pop rbp\n   pop rbx\n   ret\n"
-        SEH_ENDPROC
-        END(ui_glass_blur_v)
-
-        /* ui_glass_tint_row(dst, src, count, tint_premul, sat_q8): runtime AVX2 8px + SSE2 4px */
-        FUNC(ui_glass_tint_row)
-        SEH_PROC(ui_glass_tint_row)
-        "push rbx\n"
-        SEH_PUSHREG(rbx)
-        "push rbp\n"
-        SEH_PUSHREG(rbp)
-        "push r12\n"
-        SEH_PUSHREG(r12)
-#if COFF
-        "push rdi\n"
-        SEH_PUSHREG(rdi)
-        "push rsi\n"
-        SEH_PUSHREG(rsi)
-        "sub rsp, 120\n"
-        SEH_STACKALLOC(120)
-        "movaps xmmword ptr [rsp], xmm6\n"
-        SEH_SAVEXMM(xmm6, 0)
-        "movaps xmmword ptr [rsp + 16], xmm7\n"
-        SEH_SAVEXMM(xmm7, 16)
-        "movaps xmmword ptr [rsp + 32], xmm8\n"
-        SEH_SAVEXMM(xmm8, 32)
-        "movaps xmmword ptr [rsp + 48], xmm9\n"
-        SEH_SAVEXMM(xmm9, 48)
-        "movaps xmmword ptr [rsp + 64], xmm10\n"
-        SEH_SAVEXMM(xmm10, 64)
-        "movaps xmmword ptr [rsp + 80], xmm11\n"
-        SEH_SAVEXMM(xmm11, 80)
-        "movaps xmmword ptr [rsp + 96], xmm12\n"
-        SEH_SAVEXMM(xmm12, 96)
-        SEH_ENDPROLOGUE
-        /* 5 pushes (40) + 120 = 160; arg4=[rsp+160+40]=200 */
-        "mov rdi, rcx\n   mov rsi, rdx\n   mov ebx, r8d\n   mov ebp, r9d\n   mov r12d, dword ptr [rsp + 200]\n"
-#else
-        SEH_ENDPROLOGUE
-        "mov ebx, edx\n   mov ebp, ecx\n   mov r12d, r8d\n"
-#endif
-        /* rdi=dst, rsi=src, ebx=count, ebp=tint_premul, r12d=sat_q8 */
-        "test rdi, rdi\n   jz 99f\n   test rsi, rsi\n   jz 99f\n   test ebx, ebx\n   jz 99f\n"
-        "mov eax, 512\n   cmp r12d, eax\n   cmova r12d, eax\n"
-        "mov r11d, ebp\n   shr r11d, 24\n   mov r10d, 255\n   sub r10d, r11d\n"   /* r10d = inv */
-        "cmp ebx, 8\n   jb 30f\n"
-        CALL(ui_touch_probe_avx2)
-        "test eax, eax\n   jz 30f\n   cmp eax, 2\n   jne 19f\n   cmp ebx, 16\n   jb 19f\n"
-        /* AVX-512BW 16-pixel loop (64 bytes/iter) */
-        "vpxord zmm6, zmm6, zmm6\n   mov eax, 0x00800080\n   vpbroadcastd zmm7, eax\n"
-        "mov eax, 0x00ff00ff\n   vpbroadcastd zmm8, eax\n   vpbroadcastw zmm9, r10d\n"
-        "mov rax, 0x0000004d0096001d\n   vpbroadcastq zmm10, rax\n"
-        "lea eax, [r12d * 4]\n   vpbroadcastw zmm11, eax\n   vpbroadcastd zmm12, ebp\n"
-        "mov eax, 0x88888888\n   kmovd k1, eax\n"
-        ".p2align 4\n15: vmovdqu64 zmm0, zmmword ptr [rsi]\n   vpunpcklbw zmm1, zmm0, zmm6\n   vpunpckhbw zmm2, zmm0, zmm6\n"
-        "vpmullw zmm3, zmm1, zmm10\n   vpmullw zmm4, zmm2, zmm10\n"
-        "vpshuflw zmm5, zmm3, 0x4e\n   vpshufhw zmm5, zmm5, 0x4e\n   vpaddw zmm3, zmm3, zmm5\n"
-        "vpshuflw zmm5, zmm3, 0xb1\n   vpshufhw zmm5, zmm5, 0xb1\n   vpaddw zmm3, zmm3, zmm5\n"
-        "vpaddw zmm3, zmm3, zmm7\n   vpsrlw zmm3, zmm3, 8\n"
-        "vpshuflw zmm5, zmm4, 0x4e\n   vpshufhw zmm5, zmm5, 0x4e\n   vpaddw zmm4, zmm4, zmm5\n"
-        "vpshuflw zmm5, zmm4, 0xb1\n   vpshufhw zmm5, zmm5, 0xb1\n   vpaddw zmm4, zmm4, zmm5\n"
-        "vpaddw zmm4, zmm4, zmm7\n   vpsrlw zmm4, zmm4, 8\n"
-        "vpsubw zmm5, zmm1, zmm3\n   vpsllw zmm5, zmm5, 6\n   vpmulhw zmm5, zmm5, zmm11\n"
-        "vpaddw zmm3, zmm3, zmm5\n   vpmaxsw zmm3, zmm3, zmm6\n   vpminsw zmm3, zmm3, zmm8\n"
-        "vmovdqu16 zmm3 {k1}, zmm1\n"
-        "vpsubw zmm5, zmm2, zmm4\n   vpsllw zmm5, zmm5, 6\n   vpmulhw zmm5, zmm5, zmm11\n"
-        "vpaddw zmm4, zmm4, zmm5\n   vpmaxsw zmm4, zmm4, zmm6\n   vpminsw zmm4, zmm4, zmm8\n"
-        "vmovdqu16 zmm4 {k1}, zmm2\n"
-        "vpmullw zmm1, zmm3, zmm9\n   vpmullw zmm2, zmm4, zmm9\n   vpaddw zmm1, zmm1, zmm7\n   vpaddw zmm2, zmm2, zmm7\n"
-        "vpsrlw zmm3, zmm1, 8\n   vpsrlw zmm4, zmm2, 8\n   vpaddw zmm1, zmm1, zmm3\n   vpaddw zmm2, zmm2, zmm4\n"
-        "vpsrlw zmm1, zmm1, 8\n   vpsrlw zmm2, zmm2, 8\n   vpackuswb zmm0, zmm1, zmm2\n   vpaddusb zmm0, zmm0, zmm12\n"
-        "vmovdqu64 zmmword ptr [rdi], zmm0\n   add rsi, 64\n   add rdi, 64\n   sub ebx, 16\n   cmp ebx, 16\n   jae 15b\n"
-        "cmp ebx, 8\n   jae 19f\n   vzeroupper\n   test ebx, ebx\n   jz 99f\n   jmp 30f\n"
-        /* AVX2 8-pixel loop: ymm6=0, ymm7=128, ymm8=255, ymm9=inv, ymm10=luma_w, ymm11=sat<<2, ymm12=tint */
-        "19: vpxor ymm6, ymm6, ymm6\n   mov eax, 0x00800080\n   vmovd xmm7, eax\n   vpbroadcastd ymm7, xmm7\n"
-        "mov eax, 0x00ff00ff\n   vmovd xmm8, eax\n   vpbroadcastd ymm8, xmm8\n"
-        "vmovd xmm9, r10d\n   vpbroadcastw ymm9, xmm9\n"
-        "mov rax, 0x0000004d0096001d\n   vmovq xmm10, rax\n   vpbroadcastq ymm10, xmm10\n"
-        "lea eax, [r12d * 4]\n   vmovd xmm11, eax\n   vpbroadcastw ymm11, xmm11\n"
-        "vmovd xmm12, ebp\n   vpbroadcastd ymm12, xmm12\n"
-        "20: vmovdqu ymm0, ymmword ptr [rsi]\n   vpunpcklbw ymm1, ymm0, ymm6\n   vpunpckhbw ymm2, ymm0, ymm6\n"
-        /* Luma for lo (ymm1 -> ymm3) and hi (ymm2 -> ymm4) */
-        "vpmullw ymm3, ymm1, ymm10\n   vpmullw ymm4, ymm2, ymm10\n"
-        "vpshuflw ymm5, ymm3, 0x4e\n   vpshufhw ymm5, ymm5, 0x4e\n   vpaddw ymm3, ymm3, ymm5\n"
-        "vpshuflw ymm5, ymm3, 0xb1\n   vpshufhw ymm5, ymm5, 0xb1\n   vpaddw ymm3, ymm3, ymm5\n"
-        "vpaddw ymm3, ymm3, ymm7\n   vpsrlw ymm3, ymm3, 8\n"
-        "vpshuflw ymm5, ymm4, 0x4e\n   vpshufhw ymm5, ymm5, 0x4e\n   vpaddw ymm4, ymm4, ymm5\n"
-        "vpshuflw ymm5, ymm4, 0xb1\n   vpshufhw ymm5, ymm5, 0xb1\n   vpaddw ymm4, ymm4, ymm5\n"
-        "vpaddw ymm4, ymm4, ymm7\n   vpsrlw ymm4, ymm4, 8\n"
-        /* Saturate + clamp [0, 255] + restore original Alpha */
-        "vpsubw ymm5, ymm1, ymm3\n   vpsllw ymm5, ymm5, 6\n   vpmulhw ymm5, ymm5, ymm11\n"
-        "vpaddw ymm3, ymm3, ymm5\n   vpmaxsw ymm3, ymm3, ymm6\n   vpminsw ymm3, ymm3, ymm8\n"
-        "vpblendw ymm1, ymm3, ymm1, 0x88\n"
-        "vpsubw ymm5, ymm2, ymm4\n   vpsllw ymm5, ymm5, 6\n   vpmulhw ymm5, ymm5, ymm11\n"
-        "vpaddw ymm4, ymm4, ymm5\n   vpmaxsw ymm4, ymm4, ymm6\n   vpminsw ymm4, ymm4, ymm8\n"
-        "vpblendw ymm2, ymm4, ymm2, 0x88\n"
-        /* Premul tint src-over */
-        "vpmullw ymm1, ymm1, ymm9\n   vpmullw ymm2, ymm2, ymm9\n   vpaddw ymm1, ymm1, ymm7\n   vpaddw ymm2, ymm2, ymm7\n"
-        "vpsrlw ymm3, ymm1, 8\n   vpsrlw ymm4, ymm2, 8\n   vpaddw ymm1, ymm1, ymm3\n   vpaddw ymm2, ymm2, ymm4\n"
-        "vpsrlw ymm1, ymm1, 8\n   vpsrlw ymm2, ymm2, 8\n   vpackuswb ymm0, ymm1, ymm2\n   vpaddusb ymm0, ymm0, ymm12\n"
-        "vmovdqu ymmword ptr [rdi], ymm0\n   add rsi, 32\n   add rdi, 32\n   sub ebx, 8\n   cmp ebx, 8\n   jae 20b\n"
-        "vzeroupper\n   test ebx, ebx\n   jz 99f\n"
-        /* SSE2 4-pixel loop */
-        "30: pxor xmm6, xmm6\n   mov eax, 0x00800080\n   movd xmm7, eax\n   pshufd xmm7, xmm7, 0\n"
-        "mov eax, 0x00ff00ff\n   movd xmm8, eax\n   pshufd xmm8, xmm8, 0\n"
-        "movd xmm9, r10d\n   pshuflw xmm9, xmm9, 0\n   punpcklqdq xmm9, xmm9\n"
-        "mov rax, 0x0000004d0096001d\n   movq xmm10, rax\n   punpcklqdq xmm10, xmm10\n"
-        "lea eax, [r12d * 4]\n   movd xmm11, eax\n   pshuflw xmm11, xmm11, 0\n   punpcklqdq xmm11, xmm11\n"
-        "movd xmm12, ebp\n   pshufd xmm12, xmm12, 0\n"
-        "cmp ebx, 4\n   jb 40f\n"
-        "31: movdqu xmm0, xmmword ptr [rsi]\n   movdqa xmm1, xmm0\n   movdqa xmm2, xmm0\n"
-        "punpcklbw xmm1, xmm6\n   punpckhbw xmm2, xmm6\n"
-        "movdqa xmm3, xmm1\n   pmullw xmm3, xmm10\n   pshuflw xmm5, xmm3, 0x4e\n   pshufhw xmm5, xmm5, 0x4e\n"
-        "paddw xmm3, xmm5\n   pshuflw xmm5, xmm3, 0xb1\n   pshufhw xmm5, xmm5, 0xb1\n   paddw xmm3, xmm5\n"
-        "paddw xmm3, xmm7\n   psrlw xmm3, 8\n"
-        "movdqa xmm4, xmm2\n   pmullw xmm4, xmm10\n   pshuflw xmm5, xmm4, 0x4e\n   pshufhw xmm5, xmm5, 0x4e\n"
-        "paddw xmm4, xmm5\n   pshuflw xmm5, xmm4, 0xb1\n   pshufhw xmm5, xmm5, 0xb1\n   paddw xmm4, xmm5\n"
-        "paddw xmm4, xmm7\n   psrlw xmm4, 8\n"
-        "movdqa xmm5, xmm1\n   psubw xmm5, xmm3\n   psllw xmm5, 6\n   pmulhw xmm5, xmm11\n   paddw xmm3, xmm5\n"
-        "pmaxsw xmm3, xmm6\n   pminsw xmm3, xmm8\n"
-        "movdqa xmm5, xmm2\n   psubw xmm5, xmm4\n   psllw xmm5, 6\n   pmulhw xmm5, xmm11\n   paddw xmm4, xmm5\n"
-        "pmaxsw xmm4, xmm6\n   pminsw xmm4, xmm8\n"
-        /* Restore original Alpha via mask 0xFFFF000000000000 per pixel */
-        "mov rax, 0xffff000000000000\n   movq xmm5, rax\n   punpcklqdq xmm5, xmm5\n"
-        "pand xmm1, xmm5\n   pand xmm2, xmm5\n   pandn xmm5, xmm3\n   por xmm1, xmm5\n"
-        "movq xmm5, rax\n   punpcklqdq xmm5, xmm5\n   pandn xmm5, xmm4\n   por xmm2, xmm5\n"
-        "pmullw xmm1, xmm9\n   pmullw xmm2, xmm9\n   paddw xmm1, xmm7\n   paddw xmm2, xmm7\n"
-        "movdqa xmm3, xmm1\n   movdqa xmm4, xmm2\n   psrlw xmm3, 8\n   psrlw xmm4, 8\n"
-        "paddw xmm1, xmm3\n   paddw xmm2, xmm4\n   psrlw xmm1, 8\n   psrlw xmm2, 8\n"
-        "packuswb xmm1, xmm2\n   paddusb xmm1, xmm12\n   movdqu xmmword ptr [rdi], xmm1\n"
-        "add rsi, 16\n   add rdi, 16\n   sub ebx, 4\n   cmp ebx, 4\n   jae 31b\n"
-        "40: test ebx, ebx\n   jz 99f\n"
-        /* 1-pixel SSE2 tail */
-        ".p2align 4\n41: movd xmm0, dword ptr [rsi]\n   punpcklbw xmm0, xmm6\n   movdqa xmm3, xmm0\n   pmullw xmm3, xmm10\n"
-        "pshuflw xmm5, xmm3, 0x4e\n   paddw xmm3, xmm5\n   pshuflw xmm5, xmm3, 0xb1\n   paddw xmm3, xmm5\n"
-        "paddw xmm3, xmm7\n   psrlw xmm3, 8\n   movdqa xmm5, xmm0\n   psubw xmm5, xmm3\n   psllw xmm5, 6\n"
-        "pmulhw xmm5, xmm11\n   paddw xmm3, xmm5\n   pmaxsw xmm3, xmm6\n   pminsw xmm3, xmm8\n"
-        "mov rax, 0xffff000000000000\n   movq xmm5, rax\n   pand xmm0, xmm5\n   pandn xmm5, xmm3\n   por xmm0, xmm5\n"
-        "pmullw xmm0, xmm9\n   paddw xmm0, xmm7\n   movdqa xmm3, xmm0\n   psrlw xmm3, 8\n   paddw xmm0, xmm3\n"
-        "psrlw xmm0, 8\n   packuswb xmm0, xmm6\n   paddusb xmm0, xmm12\n   movd dword ptr [rdi], xmm0\n"
-        "add rsi, 4\n   add rdi, 4\n   dec ebx\n   jnz 41b\n"
-        "99:\n"
-#if COFF
-        "movaps xmm6, xmmword ptr [rsp]\n   movaps xmm7, xmmword ptr [rsp + 16]\n"
-        "movaps xmm8, xmmword ptr [rsp + 32]\n   movaps xmm9, xmmword ptr [rsp + 48]\n"
-        "movaps xmm10, xmmword ptr [rsp + 64]\n   movaps xmm11, xmmword ptr [rsp + 80]\n"
-        "movaps xmm12, xmmword ptr [rsp + 96]\n   add rsp, 120\n   pop rsi\n   pop rdi\n"
-#endif
-        "pop r12\n   pop rbp\n   pop rbx\n   ret\n"
-        SEH_ENDPROC
-        END(ui_glass_tint_row)
-
-        /* ui_moon_cover_row(dst, cover, count, ink_premul): runtime AVX2 8px + SSE2 4px + zero-skip */
-        FUNC(ui_moon_cover_row)
-        SEH_PROC(ui_moon_cover_row)
-#if COFF
-        "sub rsp, 88\n"
-        SEH_STACKALLOC(88)
-        "movaps xmmword ptr [rsp], xmm6\n"
-        SEH_SAVEXMM(xmm6, 0)
-        "movaps xmmword ptr [rsp + 16], xmm7\n"
-        SEH_SAVEXMM(xmm7, 16)
-        "movaps xmmword ptr [rsp + 32], xmm8\n"
-        SEH_SAVEXMM(xmm8, 32)
-        "movaps xmmword ptr [rsp + 48], xmm9\n"
-        SEH_SAVEXMM(xmm9, 48)
-        "movaps xmmword ptr [rsp + 64], xmm10\n"
-        SEH_SAVEXMM(xmm10, 64)
-#endif
-        SEH_ENDPROLOGUE
-        "mov r8, " X64_ARG0 "\n   mov r9, " X64_ARG1 "\n   mov r10d, " X64_ARG2D "\n   mov r11d, " X64_ARG3D "\n"
-        "test r8, r8\n   jz 99f\n   test r9, r9\n   jz 99f\n   test r10d, r10d\n   jz 99f\n"
-        "cmp r10d, 8\n   jb 30f\n"
-        CALL(ui_touch_probe_avx2)
-        "test eax, eax\n   jz 30f\n"
-        /* AVX2 8-pixel loop: ymm6=0, ymm7=128, ymm8=255, ymm9=ink_u16 */
-        "vpxor ymm6, ymm6, ymm6\n   mov eax, 0x00800080\n   vmovd xmm7, eax\n   vpbroadcastd ymm7, xmm7\n"
-        "mov eax, 0x00ff00ff\n   vmovd xmm8, eax\n   vpbroadcastd ymm8, xmm8\n"
-        "vmovd xmm9, r11d\n   vpbroadcastd ymm9, xmm9\n   vpunpcklbw ymm9, ymm9, ymm6\n"
-        "20: mov rax, qword ptr [r9]\n   test rax, rax\n   jz 21f\n"
-        /* Expand 8 coverage bytes into 2 ymm of replicated 4-channel u16: {c0,c0,c0,c0, c1,c1,c1,c1 | c4..c5} and {c2..c3 | c6..c7} */
-        "vmovq xmm0, rax\n   vpunpcklbw xmm0, xmm0, xmm0\n   vpunpcklwd xmm1, xmm0, xmm0\n   vpunpckhwd xmm2, xmm0, xmm0\n"
-        "vinserti128 ymm0, ymm1, xmm2, 1\n"   /* ymm0 = {c0*4,c1*4,c2*4,c3*4 | c4*4,c5*4,c6*4,c7*4} bytes */
-        "vpunpcklbw ymm1, ymm0, ymm6\n   vpunpckhbw ymm2, ymm0, ymm6\n"
-        /* src_c = (ink * cov + 128) / 255 */
-        "vpmullw ymm1, ymm1, ymm9\n   vpmullw ymm2, ymm2, ymm9\n   vpaddw ymm1, ymm1, ymm7\n   vpaddw ymm2, ymm2, ymm7\n"
-        "vpsrlw ymm3, ymm1, 8\n   vpsrlw ymm4, ymm2, 8\n   vpaddw ymm1, ymm1, ymm3\n   vpaddw ymm2, ymm2, ymm4\n"
-        "vpsrlw ymm1, ymm1, 8\n   vpsrlw ymm2, ymm2, 8\n"
-        /* keep = 255 - sa (broadcast lane 3 & 7 of each pixel) */
-        "vpshuflw ymm3, ymm1, 0xff\n   vpshufhw ymm3, ymm3, 0xff\n   vpsubw ymm3, ymm8, ymm3\n"
-        "vpshuflw ymm4, ymm2, 0xff\n   vpshufhw ymm4, ymm4, 0xff\n   vpsubw ymm4, ymm8, ymm4\n"
-        /* dst * keep / 255 + src_c */
-        "vmovdqu ymm0, ymmword ptr [r8]\n   vpunpcklbw ymm5, ymm0, ymm6\n   vpunpckhbw ymm10, ymm0, ymm6\n"
-        "vpmullw ymm5, ymm5, ymm3\n   vpmullw ymm10, ymm10, ymm4\n   vpaddw ymm5, ymm5, ymm7\n   vpaddw ymm10, ymm10, ymm7\n"
-        "vpsrlw ymm3, ymm5, 8\n   vpsrlw ymm4, ymm10, 8\n   vpaddw ymm5, ymm5, ymm3\n   vpaddw ymm10, ymm10, ymm4\n"
-        "vpsrlw ymm5, ymm5, 8\n   vpsrlw ymm10, ymm10, 8\n"
-        "vpaddw ymm5, ymm5, ymm1\n   vpaddw ymm10, ymm10, ymm2\n   vpackuswb ymm0, ymm5, ymm10\n"
-        "vmovdqu ymmword ptr [r8], ymm0\n"
-        "21: add r8, 32\n   add r9, 8\n   sub r10d, 8\n   cmp r10d, 8\n   jae 20b\n"
-        "vzeroupper\n   test r10d, r10d\n   jz 99f\n"
-        /* SSE2 4-pixel loop */
-        "30: pxor xmm6, xmm6\n   mov eax, 0x00800080\n   movd xmm7, eax\n   pshufd xmm7, xmm7, 0\n"
-        "mov eax, 0x00ff00ff\n   movd xmm8, eax\n   pshufd xmm8, xmm8, 0\n"
-        "movd xmm9, r11d\n   pshufd xmm9, xmm9, 0\n   punpcklbw xmm9, xmm6\n"
-        "cmp r10d, 4\n   jb 40f\n"
-        ".p2align 4\n31: mov eax, dword ptr [r9]\n   test eax, eax\n   jz 32f\n"
-        "movd xmm0, eax\n   punpcklbw xmm0, xmm0\n   punpcklwd xmm0, xmm0\n"
-        "movdqa xmm1, xmm0\n   movdqa xmm2, xmm0\n   punpcklbw xmm1, xmm6\n   punpckhbw xmm2, xmm6\n"
-        "pmullw xmm1, xmm9\n   pmullw xmm2, xmm9\n   paddw xmm1, xmm7\n   paddw xmm2, xmm7\n"
-        "movdqa xmm3, xmm1\n   movdqa xmm4, xmm2\n   psrlw xmm3, 8\n   psrlw xmm4, 8\n"
-        "paddw xmm1, xmm3\n   paddw xmm2, xmm4\n   psrlw xmm1, 8\n   psrlw xmm2, 8\n"
-        "pshuflw xmm3, xmm1, 0xff\n   pshufhw xmm3, xmm3, 0xff\n   movdqa xmm5, xmm8\n   psubw xmm5, xmm3\n"
-        "pshuflw xmm4, xmm2, 0xff\n   pshufhw xmm4, xmm4, 0xff\n   movdqa xmm10, xmm8\n   psubw xmm10, xmm4\n"
-        "movdqu xmm0, xmmword ptr [r8]\n   movdqa xmm3, xmm0\n   movdqa xmm4, xmm0\n"
-        "punpcklbw xmm3, xmm6\n   punpckhbw xmm4, xmm6\n   pmullw xmm3, xmm5\n   pmullw xmm4, xmm10\n"
-        "paddw xmm3, xmm7\n   paddw xmm4, xmm7\n   movdqa xmm5, xmm3\n   movdqa xmm10, xmm4\n"
-        "psrlw xmm5, 8\n   psrlw xmm10, 8\n   paddw xmm3, xmm5\n   paddw xmm4, xmm10\n"
-        "psrlw xmm3, 8\n   psrlw xmm4, 8\n   paddw xmm3, xmm1\n   paddw xmm4, xmm2\n"
-        "packuswb xmm3, xmm4\n   movdqu xmmword ptr [r8], xmm3\n"
-        "32: add r8, 16\n   add r9, 4\n   sub r10d, 4\n   cmp r10d, 4\n   jae 31b\n"
-        "40: test r10d, r10d\n   jz 99f\n"
-        /* 1-pixel SSE2 tail */
-        ".p2align 4\n41: movzx eax, byte ptr [r9]\n   test eax, eax\n   jz 42f\n"
-        "movd xmm1, eax\n   pshuflw xmm1, xmm1, 0\n   pmullw xmm1, xmm9\n   paddw xmm1, xmm7\n"
-        "movdqa xmm3, xmm1\n   psrlw xmm3, 8\n   paddw xmm1, xmm3\n   psrlw xmm1, 8\n"
-        "pshuflw xmm3, xmm1, 0xff\n   movdqa xmm5, xmm8\n   psubw xmm5, xmm3\n"
-        "movd xmm0, dword ptr [r8]\n   punpcklbw xmm0, xmm6\n   pmullw xmm0, xmm5\n   paddw xmm0, xmm7\n"
-        "movdqa xmm3, xmm0\n   psrlw xmm3, 8\n   paddw xmm0, xmm3\n   psrlw xmm0, 8\n"
-        "paddw xmm0, xmm1\n   packuswb xmm0, xmm6\n   movd dword ptr [r8], xmm0\n"
-        "42: add r8, 4\n   inc r9\n   dec r10d\n   jnz 41b\n"
-        "99:\n"
-#if COFF
-        "movaps xmm6, xmmword ptr [rsp]\n   movaps xmm7, xmmword ptr [rsp + 16]\n"
-        "movaps xmm8, xmmword ptr [rsp + 32]\n   movaps xmm9, xmmword ptr [rsp + 48]\n"
-        "movaps xmm10, xmmword ptr [rsp + 64]\n   add rsp, 88\n"
-#endif
-        "ret\n"
-        SEH_ENDPROC
-        END(ui_moon_cover_row)
         ATT
 );
 
@@ -8091,176 +3724,6 @@ __asm__(
 __asm__(
         TEXT
 
-        /* ui_touch_past_slop(a0=x0, a1=y0, a2=x1, a3=y1, a4=slop_px, a5=scale_pct) -> a0 */
-        FUNC(ui_touch_past_slop)
-        "sext.w a4, a4\n   sext.w a5, a5\n   mul t0, a4, a5\n   li t1, 100\n   blt t0, t1, 9f\n"
-        "sext.w a0, a0\n   sext.w a2, a2\n   sub t2, a2, a0\n   sext.w a1, a1\n   sext.w a3, a3\n"
-        "sub t3, a3, a1\n   srli t0, t0, 2\n   li t4, 0xa3d70a3d70a3d70b\n   mulhu t0, t0, t4\n"
-        "srli t0, t0, 4\n   mul t0, t0, t0\n   mul t2, t2, t2\n   mul t3, t3, t3\n   add t2, t2, t3\n"
-        "sltu a0, t2, t0\n   xori a0, a0, 1\n   ret\n"
-        "9: li a0, 1\n   ret\n"
-        END(ui_touch_past_slop)
-
-        /* ui_touch_pinch_metrics(a0=x0, a1=y0, a2=x1, a3=y1, a4=ref_span, a5=min_span, a6=out) */
-        FUNC(ui_touch_pinch_metrics)
-        "beqz a6, 9f\n   sext.w a0, a0\n   sext.w a2, a2\n   add t0, a0, a2\n   srai t0, t0, 1\n   sw t0, 0(a6)\n"
-        "sext.w a1, a1\n   sext.w a3, a3\n   add t1, a1, a3\n   srai t1, t1, 1\n   sw t1, 4(a6)\n"
-        "sub t0, a2, a0\n   sub t1, a3, a1\n   mul t0, t0, t0\n   mul t1, t1, t1\n   add t0, t0, t1\n"
-        "li t1, 0\n   li t2, 1\n   slli t2, t2, 62\n"
-        "1: bleu t2, t0, 2f\n   srli t2, t2, 2\n   j 1b\n"
-        ".p2align 4\n2: beqz t2, 4f\n   add t3, t1, t2\n   bltu t0, t3, 3f\n   sub t0, t0, t3\n   srli t1, t1, 1\n"
-        "add t1, t1, t2\n   srli t2, t2, 2\n   j 2b\n"
-        "3: srli t1, t1, 1\n   srli t2, t2, 2\n   j 2b\n"
-        "4: li t3, 0x7fffffff\n   bleu t1, t3, 5f\n   mv t1, t3\n"
-        "5: sw t1, 8(a6)\n   sext.w a4, a4\n   sext.w a5, a5\n   li t3, 1\n   bge a5, t3, 6f\n   mv a5, t3\n"
-        "6: bge a4, a5, 7f\n   mv a4, a5\n"
-        "7: bge t1, a5, 8f\n   mv t1, a5\n"
-        "8: slli t1, t1, 16\n   divu t1, t1, a4\n   li t3, 0x100000\n   bleu t1, t3, 10f\n   mv t1, t3\n"
-        "10: sw t1, 12(a6)\n"
-        "9: ret\n"
-        END(ui_touch_pinch_metrics)
-
-        /* ui_glass_blur_h(a0=src, a1=dst, a2=width, a3=height, a4=stride, a5=radius) */
-        FUNC(ui_glass_blur_h)
-        "beqz a0, 99f\n   beqz a1, 99f\n   zext.w a2, a2\n   zext.w a3, a3\n   zext.w a4, a4\n   zext.w a5, a5\n"
-        "beqz a2, 99f\n   beqz a3, 99f\n   bltu a4, a2, 99f\n   slli a4, a4, 2\n   bnez a5, 10f\n"
-        "1: mv t0, a0\n   mv t1, a1\n   mv t2, a2\n"
-        "2: lw t3, 0(t0)\n   sw t3, 0(t1)\n   addi t0, t0, 4\n   addi t1, t1, 4\n   addi t2, t2, -1\n   bnez t2, 2b\n"
-        "add a0, a0, a4\n   add a1, a1, a4\n   addi a3, a3, -1\n   bnez a3, 1b\n   ret\n"
-        "10: addi sp, sp, -48\n   sd s0, 0(sp)\n   sd s1, 8(sp)\n   sd s2, 16(sp)\n   sd s3, 24(sp)\n"
-        "sd s4, 32(sp)\n   sd s5, 40(sp)\n"
-        "li t0, 127\n   bleu a5, t0, 11f\n   mv a5, t0\n"
-        "11: slli s0, a5, 1\n   addi s0, s0, 1\n   li t0, 65535\n   add t0, t0, s0\n   divu s1, t0, s0\n"
-        "addi s2, a2, -1\n"
-        "20: lwu t0, 0(a0)\n   addi t6, a5, 1\n   srli s3, t0, 24\n   mul s3, s3, t6\n"
-        "srli s4, t0, 16\n   andi s4, s4, 255\n   mul s4, s4, t6\n"
-        "srli s5, t0, 8\n   andi s5, s5, 255\n   mul s5, s5, t6\n"
-        "andi a6, t0, 255\n   mul a6, a6, t6\n   li t1, 1\n"
-        "21: mv t2, t1\n   bleu t2, s2, 22f\n   mv t2, s2\n"
-        "22: slli t2, t2, 2\n   add t2, a0, t2\n   lwu t0, 0(t2)\n"
-        "srli t3, t0, 24\n   add s3, s3, t3\n   srli t3, t0, 16\n   andi t3, t3, 255\n   add s4, s4, t3\n"
-        "srli t3, t0, 8\n   andi t3, t3, 255\n   add s5, s5, t3\n   andi t3, t0, 255\n   add a6, a6, t3\n"
-        "addi t1, t1, 1\n   bleu t1, a5, 21b\n   li t1, 0\n"
-        ".p2align 4\n23: mul t2, s3, s1\n   srli t2, t2, 16\n   slli t2, t2, 24\n"
-        "mul t3, s4, s1\n   srli t3, t3, 16\n   slli t3, t3, 16\n   or t2, t2, t3\n"
-        "mul t3, s5, s1\n   srli t3, t3, 16\n   slli t3, t3, 8\n   or t2, t2, t3\n"
-        "mul t3, a6, s1\n   srli t3, t3, 16\n   or t2, t2, t3\n"
-        "slli t3, t1, 2\n   add t3, a1, t3\n   sw t2, 0(t3)\n"
-        "addi t4, t1, 1\n   bgeu t4, a2, 26f\n   add t5, t4, a5\n   bleu t5, s2, 24f\n   mv t5, s2\n"
-        "24: li t6, 0\n   bltu t1, a5, 25f\n   sub t6, t1, a5\n"
-        "25: slli t5, t5, 2\n   add t5, a0, t5\n   lwu t0, 0(t5)\n"
-        "slli t6, t6, 2\n   add t6, a0, t6\n   lwu t2, 0(t6)\n"
-        "srli t3, t0, 24\n   add s3, s3, t3\n   srli t3, t2, 24\n   sub s3, s3, t3\n"
-        "srli t3, t0, 16\n   andi t3, t3, 255\n   add s4, s4, t3\n   srli t3, t2, 16\n   andi t3, t3, 255\n   sub s4, s4, t3\n"
-        "srli t3, t0, 8\n   andi t3, t3, 255\n   add s5, s5, t3\n   srli t3, t2, 8\n   andi t3, t3, 255\n   sub s5, s5, t3\n"
-        "andi t3, t0, 255\n   add a6, a6, t3\n   andi t3, t2, 255\n   sub a6, a6, t3\n"
-        "mv t1, t4\n   j 23b\n"
-        "26: add a0, a0, a4\n   add a1, a1, a4\n   addi a3, a3, -1\n   bnez a3, 20b\n"
-        "ld s0, 0(sp)\n   ld s1, 8(sp)\n   ld s2, 16(sp)\n   ld s3, 24(sp)\n   ld s4, 32(sp)\n   ld s5, 40(sp)\n"
-        "addi sp, sp, 48\n"
-        "99: ret\n"
-        END(ui_glass_blur_h)
-
-        /* ui_glass_blur_v(a0=src, a1=dst, a2=width, a3=height, a4=stride, a5=radius) */
-        FUNC(ui_glass_blur_v)
-        "beqz a0, 99f\n   beqz a1, 99f\n   zext.w a2, a2\n   zext.w a3, a3\n   zext.w a4, a4\n   zext.w a5, a5\n"
-        "beqz a2, 99f\n   beqz a3, 99f\n   bltu a4, a2, 99f\n   slli a4, a4, 2\n   bnez a5, 10f\n"
-        "1: mv t0, a0\n   mv t1, a1\n   mv t2, a2\n"
-        "2: lw t3, 0(t0)\n   sw t3, 0(t1)\n   addi t0, t0, 4\n   addi t1, t1, 4\n   addi t2, t2, -1\n   bnez t2, 2b\n"
-        "add a0, a0, a4\n   add a1, a1, a4\n   addi a3, a3, -1\n   bnez a3, 1b\n   ret\n"
-        "10: addi sp, sp, -48\n   sd s0, 0(sp)\n   sd s1, 8(sp)\n   sd s2, 16(sp)\n   sd s3, 24(sp)\n"
-        "sd s4, 32(sp)\n   sd s5, 40(sp)\n"
-        "li t0, 127\n   bleu a5, t0, 11f\n   mv a5, t0\n"
-        "11: slli s0, a5, 1\n   addi s0, s0, 1\n   li t0, 65535\n   add t0, t0, s0\n   divu s1, t0, s0\n"
-        "addi s2, a3, -1\n"
-        "20: lwu t0, 0(a0)\n   addi t6, a5, 1\n   srli s3, t0, 24\n   mul s3, s3, t6\n"
-        "srli s4, t0, 16\n   andi s4, s4, 255\n   mul s4, s4, t6\n"
-        "srli s5, t0, 8\n   andi s5, s5, 255\n   mul s5, s5, t6\n"
-        "andi a6, t0, 255\n   mul a6, a6, t6\n   li t1, 1\n"
-        "21: mv t2, t1\n   bleu t2, s2, 22f\n   mv t2, s2\n"
-        "22: mul t2, t2, a4\n   add t2, a0, t2\n   lwu t0, 0(t2)\n"
-        "srli t3, t0, 24\n   add s3, s3, t3\n   srli t3, t0, 16\n   andi t3, t3, 255\n   add s4, s4, t3\n"
-        "srli t3, t0, 8\n   andi t3, t3, 255\n   add s5, s5, t3\n   andi t3, t0, 255\n   add a6, a6, t3\n"
-        "addi t1, t1, 1\n   bleu t1, a5, 21b\n   li t1, 0\n   mv a7, a1\n"
-        ".p2align 4\n23: mul t2, s3, s1\n   srli t2, t2, 16\n   slli t2, t2, 24\n"
-        "mul t3, s4, s1\n   srli t3, t3, 16\n   slli t3, t3, 16\n   or t2, t2, t3\n"
-        "mul t3, s5, s1\n   srli t3, t3, 16\n   slli t3, t3, 8\n   or t2, t2, t3\n"
-        "mul t3, a6, s1\n   srli t3, t3, 16\n   or t2, t2, t3\n   sw t2, 0(a7)\n   add a7, a7, a4\n"
-        "addi t4, t1, 1\n   bgeu t4, a3, 26f\n   add t5, t4, a5\n   bleu t5, s2, 24f\n   mv t5, s2\n"
-        "24: li t6, 0\n   bltu t1, a5, 25f\n   sub t6, t1, a5\n"
-        "25: mul t5, t5, a4\n   add t5, a0, t5\n   lwu t0, 0(t5)\n"
-        "mul t6, t6, a4\n   add t6, a0, t6\n   lwu t2, 0(t6)\n"
-        "srli t3, t0, 24\n   add s3, s3, t3\n   srli t3, t2, 24\n   sub s3, s3, t3\n"
-        "srli t3, t0, 16\n   andi t3, t3, 255\n   add s4, s4, t3\n   srli t3, t2, 16\n   andi t3, t3, 255\n   sub s4, s4, t3\n"
-        "srli t3, t0, 8\n   andi t3, t3, 255\n   add s5, s5, t3\n   srli t3, t2, 8\n   andi t3, t3, 255\n   sub s5, s5, t3\n"
-        "andi t3, t0, 255\n   add a6, a6, t3\n   andi t3, t2, 255\n   sub a6, a6, t3\n"
-        "mv t1, t4\n   j 23b\n"
-        "26: addi a0, a0, 4\n   addi a1, a1, 4\n   addi a2, a2, -1\n   bnez a2, 20b\n"
-        "ld s0, 0(sp)\n   ld s1, 8(sp)\n   ld s2, 16(sp)\n   ld s3, 24(sp)\n   ld s4, 32(sp)\n   ld s5, 40(sp)\n"
-        "addi sp, sp, 48\n"
-        "99: ret\n"
-        END(ui_glass_blur_v)
-
-        /* ui_glass_tint_row(a0=dst, a1=src, a2=count, a3=tint_premul, a4=sat_q8) */
-        FUNC(ui_glass_tint_row)
-        "beqz a0, 99f\n   beqz a1, 99f\n   zext.w a2, a2\n   beqz a2, 99f\n   zext.w a4, a4\n"
-        "li t0, 512\n   bleu a4, t0, 1f\n   mv a4, t0\n"
-        "1: addi sp, sp, -40\n   sd s0, 0(sp)\n   sd s1, 8(sp)\n   sd s2, 16(sp)\n   sd s3, 24(sp)\n   sd s4, 32(sp)\n"
-        "srliw s0, a3, 24\n   li s4, 255\n   sub a5, s4, s0\n   srliw s1, a3, 16\n   andi s1, s1, 255\n"
-        "srliw s2, a3, 8\n   andi s2, s2, 255\n   andi s3, a3, 255\n"
-        "2: lwu t0, 0(a1)\n   addi a1, a1, 4\n   srli t1, t0, 24\n   srli t2, t0, 16\n   andi t2, t2, 255\n"
-        "srli t3, t0, 8\n   andi t3, t3, 255\n   andi t4, t0, 255\n"
-        "li t5, 77\n   mul t5, t2, t5\n   li t6, 150\n   mul t6, t3, t6\n   add t5, t5, t6\n"
-        "li t6, 29\n   mul t6, t4, t6\n   add t5, t5, t6\n   addi t5, t5, 128\n   srli t5, t5, 8\n"
-        "sub t2, t2, t5\n   mul t2, t2, a4\n   srai t2, t2, 8\n   add t2, t2, t5\n"
-        "bgez t2, 3f\n   li t2, 0\n"
-        "3: ble t2, s4, 4f\n   mv t2, s4\n"
-        "4: sub t3, t3, t5\n   mul t3, t3, a4\n   srai t3, t3, 8\n   add t3, t3, t5\n"
-        "bgez t3, 5f\n   li t3, 0\n"
-        "5: ble t3, s4, 6f\n   mv t3, s4\n"
-        "6: sub t4, t4, t5\n   mul t4, t4, a4\n   srai t4, t4, 8\n   add t4, t4, t5\n"
-        "bgez t4, 7f\n   li t4, 0\n"
-        "7: ble t4, s4, 8f\n   mv t4, s4\n"
-        "8: mul t1, t1, a5\n   addi t1, t1, 128\n   srli t6, t1, 8\n   add t1, t1, t6\n   srli t1, t1, 8\n"
-        "add t1, t1, s0\n   bleu t1, s4, 11f\n   mv t1, s4\n"
-        "11: mul t2, t2, a5\n   addi t2, t2, 128\n   srli t6, t2, 8\n   add t2, t2, t6\n   srli t2, t2, 8\n"
-        "add t2, t2, s1\n   bleu t2, s4, 12f\n   mv t2, s4\n"
-        "12: mul t3, t3, a5\n   addi t3, t3, 128\n   srli t6, t3, 8\n   add t3, t3, t6\n   srli t3, t3, 8\n"
-        "add t3, t3, s2\n   bleu t3, s4, 13f\n   mv t3, s4\n"
-        "13: mul t4, t4, a5\n   addi t4, t4, 128\n   srli t6, t4, 8\n   add t4, t4, t6\n   srli t4, t4, 8\n"
-        "add t4, t4, s3\n   bleu t4, s4, 14f\n   mv t4, s4\n"
-        "14: slli t1, t1, 24\n   slli t2, t2, 16\n   slli t3, t3, 8\n   or t1, t1, t2\n   or t1, t1, t3\n"
-        "or t1, t1, t4\n   sw t1, 0(a0)\n   addi a0, a0, 4\n   addi a2, a2, -1\n   bnez a2, 2b\n"
-        "ld s0, 0(sp)\n   ld s1, 8(sp)\n   ld s2, 16(sp)\n   ld s3, 24(sp)\n   ld s4, 32(sp)\n   addi sp, sp, 40\n"
-        "99: ret\n"
-        END(ui_glass_tint_row)
-
-        /* ui_moon_cover_row(a0=dst, a1=cover, a2=count, a3=ink_premul) */
-        FUNC(ui_moon_cover_row)
-        "beqz a0, 99f\n   beqz a1, 99f\n   zext.w a2, a2\n   beqz a2, 99f\n"
-        "addi sp, sp, -40\n   sd s0, 0(sp)\n   sd s1, 8(sp)\n   sd s2, 16(sp)\n   sd s3, 24(sp)\n   sd s4, 32(sp)\n"
-        "srliw s0, a3, 24\n   srliw s1, a3, 16\n   andi s1, s1, 255\n"
-        "srliw s2, a3, 8\n   andi s2, s2, 255\n   andi s3, a3, 255\n   li s4, 255\n"
-        "1: lbu t0, 0(a1)\n   addi a1, a1, 1\n   beqz t0, 6f\n"
-        "mul a4, s0, t0\n   addi a4, a4, 128\n   srli t6, a4, 8\n   add a4, a4, t6\n   srli a4, a4, 8\n"
-        "mul a5, s1, t0\n   addi a5, a5, 128\n   srli t6, a5, 8\n   add a5, a5, t6\n   srli a5, a5, 8\n"
-        "mul a6, s2, t0\n   addi a6, a6, 128\n   srli t6, a6, 8\n   add a6, a6, t6\n   srli a6, a6, 8\n"
-        "mul a7, s3, t0\n   addi a7, a7, 128\n   srli t6, a7, 8\n   add a7, a7, t6\n   srli a7, a7, 8\n"
-        "sub t0, s4, a4\n   lwu t5, 0(a0)\n"
-        "srli t1, t5, 24\n   mul t1, t1, t0\n   addi t1, t1, 128\n   srli t6, t1, 8\n   add t1, t1, t6\n"
-        "srli t1, t1, 8\n   add t1, t1, a4\n   bleu t1, s4, 2f\n   mv t1, s4\n"
-        "2: srli t2, t5, 16\n   andi t2, t2, 255\n   mul t2, t2, t0\n   addi t2, t2, 128\n   srli t6, t2, 8\n"
-        "add t2, t2, t6\n   srli t2, t2, 8\n   add t2, t2, a5\n   bleu t2, s4, 3f\n   mv t2, s4\n"
-        "3: srli t3, t5, 8\n   andi t3, t3, 255\n   mul t3, t3, t0\n   addi t3, t3, 128\n   srli t6, t3, 8\n"
-        "add t3, t3, t6\n   srli t3, t3, 8\n   add t3, t3, a6\n   bleu t3, s4, 4f\n   mv t3, s4\n"
-        "4: andi t4, t5, 255\n   mul t4, t4, t0\n   addi t4, t4, 128\n   srli t6, t4, 8\n   add t4, t4, t6\n"
-        "srli t4, t4, 8\n   add t4, t4, a7\n   bleu t4, s4, 5f\n   mv t4, s4\n"
-        "5: slli t1, t1, 24\n   slli t2, t2, 16\n   slli t3, t3, 8\n   or t1, t1, t2\n   or t1, t1, t3\n"
-        "or t1, t1, t4\n   sw t1, 0(a0)\n"
-        "6: addi a0, a0, 4\n   addi a2, a2, -1\n   bnez a2, 1b\n"
-        "ld s0, 0(sp)\n   ld s1, 8(sp)\n   ld s2, 16(sp)\n   ld s3, 24(sp)\n   ld s4, 32(sp)\n   addi sp, sp, 40\n"
-        "99: ret\n"
-        END(ui_moon_cover_row)
 );
 
 #endif
@@ -8292,7 +3755,6 @@ __asm__(
         SIZE-NOTE: ui_sincos 128-bit range reduction + 2x-ILP umulh Horner series with zero divisions
         SIZE-NOTE: ui_colour_rgb power-of-2 mask hue + 64-bit Q30 muls + branchless sector dispatch
         SIZE-NOTE: ui_colour_hsv 256-entry 2^63 reciprocal tables eliminate all 3 divisions
-        SIZE-NOTE: ui_bidi_put inline small-copy fast path + 16-byte SIMD loop
         SIZE-NOTE: ui_bidi_write leaf inline mark & UTF-8 writer with fast-skip for non-explicit bidi types
 */
 #ifndef LIB_UI_WAVE1A_H
@@ -8369,7 +3831,6 @@ ui_i32 ui_bar_geom(ui_i32 track_start, ui_i32 track_len, ui_i32 min_thumb, ui_i6
                    ui_i32 *thumb_pos, ui_i32 *thumb_len, ui_u64 *max_pos);
 ui_u32 ui_colour_rgb(ui_i64 hue, ui_i64 saturation, ui_i64 value);
 void   ui_colour_hsv(ui_u32 rgb, ui_i64 *hue, ui_i64 *saturation, ui_i64 *value);
-ui_i32 ui_bidi_put(char *into, ui_u64 room, ui_u64 *used, const char *bytes, ui_u64 count, ui_u64 keep);
 ui_u64 ui_bidi_write(const char *text, ui_u32 from, ui_u32 stop, ui_i32 rlm, ui_i32 round, char *into, ui_u64 room,
                      ui_i32 *whole);
 
@@ -8729,23 +4190,6 @@ __asm__(
         "str x11, [x1]\n"
         "9: ret\n"
         END(ui_colour_hsv)
-
-        /* ui_bidi_put(x0=into, x1=room, x2=used, x3=bytes, x4=count, x5=keep) -> w0 */
-        FUNC(ui_bidi_put)
-        BTI_C
-        "ldr x6, [x2]\n   add x7, x6, x4\n   add x8, x7, x5\n   cmp x8, x1\n   b.hs 9f\n"
-        "add x9, x0, x6\n   cbz x4, 8f\n"
-        "cmp x4, #16\n   b.hs 4f\n   cmp x4, #8\n   b.hs 3f\n   cmp x4, #4\n   b.hs 2f\n   cmp x4, #2\n   b.hs 1f\n"
-        "ldrb w10, [x3]\n   strb w10, [x9]\n   b 8f\n"
-        "1: ldrh w10, [x3]\n   sub x11, x4, #1\n   ldrb w12, [x3, x11]\n   strh w10, [x9]\n   strb w12, [x9, x11]\n   b 8f\n"
-        "2: ldr w10, [x3]\n   sub x11, x4, #4\n   ldr w12, [x3, x11]\n   str w10, [x9]\n   str w12, [x9, x11]\n   b 8f\n"
-        "3: ldr x10, [x3]\n   sub x11, x4, #8\n   ldr x12, [x3, x11]\n   str x10, [x9]\n   str x12, [x9, x11]\n   b 8f\n"
-        "4: sub x11, x4, #16\n   ldr q1, [x3, x11]\n   mov x12, #0\n"
-        ".p2align 4\n5: ldr q0, [x3, x12]\n   str q0, [x9, x12]\n   add x12, x12, #16\n   cmp x12, x11\n   b.lo 5b\n"
-        "str q1, [x9, x11]\n"
-        "8: str x7, [x2]\n   mov w0, #1\n   ret\n"
-        "9: mov w0, #0\n   ret\n"
-        END(ui_bidi_put)
 
         /* ui_bidi_write(x0=text, w1=from, w2=stop, w3=rlm, w4=round, x5=into, x6=room, x7=whole) -> x0 */
         FUNC(ui_bidi_write)
@@ -9153,54 +4597,6 @@ __asm__(
         SEH_ENDPROC
         END(ui_colour_hsv)
 
-        /* ui_bidi_put(into, room, used, bytes, count, keep) -> eax */
-        FUNC(ui_bidi_put)
-        SEH_PROC(ui_bidi_put)
-        SEH_ENDPROLOGUE
-#if COFF
-        "mov r10, qword ptr [rsp + 40]\n   mov r11, qword ptr [rsp + 48]\n"
-        /* rcx=into, rdx=room, r8=used, r9=bytes, r10=count, r11=keep */
-        "mov rax, qword ptr [r8]\n   add r10, rax\n   add r11, r10\n   cmp r11, rdx\n   jae 9f\n"
-        "mov r11, r10\n   sub r10, rax\n   add rcx, rax\n"
-        /* rcx=dst, r9=src, r10=count, r11=new_used, r8=used_ptr */
-#define BP_DST "rcx"
-#define BP_SRC "r9"
-#define BP_CNT "r10"
-#define BP_NUSED "r11"
-#define BP_UPTR "r8"
-#define BP_TMP "rdx"
-#define BP_TMPB "dl"
-#define BP_TMPD "edx"
-#else
-        /* rdi=into, rsi=room, rdx=used, rcx=bytes, r8=count, r9=keep */
-        "mov rax, qword ptr [rdx]\n   lea r11, [rax + r8]\n   lea r10, [r11 + r9]\n   cmp r10, rsi\n   jae 9f\n"
-        "add rdi, rax\n"
-#define BP_DST "rdi"
-#define BP_SRC "rcx"
-#define BP_CNT "r8"
-#define BP_NUSED "r11"
-#define BP_UPTR "rdx"
-#define BP_TMP "rsi"
-#define BP_TMPB "sil"
-#define BP_TMPD "esi"
-#endif
-        "test " BP_CNT ", " BP_CNT "\n   jz 8f\n"
-        "cmp " BP_CNT ", 16\n   jae 4f\n   cmp " BP_CNT ", 8\n   jae 3f\n   cmp " BP_CNT ", 4\n   jae 2f\n   cmp " BP_CNT ", 2\n   jae 1f\n"
-        "mov al, byte ptr [" BP_SRC "]\n   mov byte ptr [" BP_DST "], al\n   jmp 8f\n"
-        "1: mov ax, word ptr [" BP_SRC "]\n   mov " BP_TMPB ", byte ptr [" BP_SRC " + " BP_CNT " - 1]\n"
-        "mov word ptr [" BP_DST "], ax\n   mov byte ptr [" BP_DST " + " BP_CNT " - 1], " BP_TMPB "\n   jmp 8f\n"
-        "2: mov eax, dword ptr [" BP_SRC "]\n   mov " BP_TMPD ", dword ptr [" BP_SRC " + " BP_CNT " - 4]\n"
-        "mov dword ptr [" BP_DST "], eax\n   mov dword ptr [" BP_DST " + " BP_CNT " - 4], " BP_TMPD "\n   jmp 8f\n"
-        "3: mov rax, qword ptr [" BP_SRC "]\n   mov " BP_TMP ", qword ptr [" BP_SRC " + " BP_CNT " - 8]\n"
-        "mov qword ptr [" BP_DST "], rax\n   mov qword ptr [" BP_DST " + " BP_CNT " - 8], " BP_TMP "\n   jmp 8f\n"
-        "4: lea rax, [" BP_CNT " - 16]\n   movdqu xmm1, xmmword ptr [" BP_SRC " + rax]\n   xor " BP_TMPD ", " BP_TMPD "\n"
-        "5: movdqu xmm0, xmmword ptr [" BP_SRC " + " BP_TMP "]\n   movdqu xmmword ptr [" BP_DST " + " BP_TMP "], xmm0\n"
-        "add " BP_TMP ", 16\n   cmp " BP_TMP ", rax\n   jb 5b\n   movdqu xmmword ptr [" BP_DST " + rax], xmm1\n"
-        "8: mov qword ptr [" BP_UPTR "], " BP_NUSED "\n   mov eax, 1\n   ret\n"
-        "9: xor eax, eax\n   ret\n"
-        SEH_ENDPROC
-        END(ui_bidi_put)
-
         /* ui_bidi_write(text, from, stop, rlm, round, into, room, whole) -> rax */
         FUNC(ui_bidi_write)
         SEH_PROC(ui_bidi_write)
@@ -9555,15 +4951,6 @@ __asm__(
         "9: ret\n"
         END(ui_colour_hsv)
 
-        /* ui_bidi_put(a0=into, a1=room, a2=used, a3=bytes, a4=count, a5=keep) -> a0 */
-        FUNC(ui_bidi_put)
-        "ld t0, 0(a2)\n   add t1, t0, a4\n   add t2, t1, a5\n   bgeu t2, a1, 9f\n"
-        "add t3, a0, t0\n   beqz a4, 8f\n   mv t4, a4\n"
-        "1: lbu t5, 0(a3)\n   sb t5, 0(t3)\n   addi a3, a3, 1\n   addi t3, t3, 1\n   addi t4, t4, -1\n   bnez t4, 1b\n"
-        "8: sd t1, 0(a2)\n   li a0, 1\n   ret\n"
-        "9: li a0, 0\n   ret\n"
-        END(ui_bidi_put)
-
         /* ui_bidi_write(a0=text, a1=from, a2=stop, a3=rlm, a4=round, a5=into, a6=room, a7=whole) -> a0 */
         FUNC(ui_bidi_write)
         "addi sp, sp, -352\n"
@@ -9848,7 +5235,6 @@ void               ui_touch_reset(struct ui_touch *t);
 void               ui_touch_drop(struct ui_touch *t, struct ui_touch_out *out);
 
 int  ui_edge_band_side(int x, int y, const int *rect, int band);
-void ui_edge_travel(int side, int x0, int y0, int x, int y, int *inward, int *lateral);
 int  ui_edge_judge(int side, int x0, int y0, int x, int y, int slop, int swipe);
 
 #endif /* LIB_UI_WAVE1C_H */
@@ -10213,16 +5599,6 @@ __asm__(
         "cmp w4, w3\n   csel w0, w5, wzr, lt\n   ret\n"
         "9: mov w0, #0\n   ret\n"
         END(ui_edge_band_side)
-
-        /* ui_edge_travel(w0=side, w1=x0, w2=y0, w3=x, w4=y, x5=inward, x6=lateral): 3-cycle branchless */
-        FUNC(ui_edge_travel)
-        BTI_C
-        "sub w7, w3, w1\n   sub w8, w4, w2\n   sub w13, w0, #1\n"
-        "cmp w7, #0\n   cneg w9, w7, lt\n   cmp w8, #0\n   cneg w10, w8, lt\n"
-        "cmp w0, #1\n   cneg w11, w8, eq\n   cmp w0, #3\n   cneg w14, w7, ne\n"
-        "cmp w13, #1\n   csel w11, w11, w14, ls\n   csel w12, w9, w10, ls\n"
-        "str w11, [x5]\n   str w12, [x6]\n   ret\n"
-        END(ui_edge_travel)
 
         /* ui_edge_judge(w0=side, w1=x0, w2=y0, w3=x, w4=y, w5=slop, w6=swipe) -> w0: branchless */
         FUNC(ui_edge_judge)
@@ -10680,30 +6056,6 @@ __asm__(
         "9: xor eax, eax\n   ret\n"
         END(ui_edge_band_side)
 
-        /* ui_edge_travel(side, x0, y0, x, y, inward, lateral) */
-        FUNC(ui_edge_travel)
-#if COFF
-        "mov r10d, dword ptr [rsp + 40]\n   mov r11, qword ptr [rsp + 48]\n   mov rax, qword ptr [rsp + 56]\n"
-        /* ecx=side, edx=x0, r8d=y0, r9d=x, r10d=y, r11=inward, rax=lateral */
-        "sub r9d, edx\n   sub r10d, r8d\n" /* r9d=dx, r10d=dy */
-        "cmp ecx, 1\n   je 1f\n   cmp ecx, 2\n   je 2f\n   cmp ecx, 3\n   je 3f\n"
-        "neg r9d\n   mov edx, r9d\n   mov r8d, r10d\n   jmp 4f\n"
-        "1: neg r10d\n   mov edx, r10d\n   mov r8d, r9d\n   jmp 4f\n"
-        "2: mov edx, r10d\n   mov r8d, r9d\n   jmp 4f\n"
-        "3: mov edx, r9d\n   mov r8d, r10d\n"
-        "4: mov ecx, r8d\n   neg ecx\n   cmovl ecx, r8d\n   mov dword ptr [r11], edx\n   mov dword ptr [rax], ecx\n   ret\n"
-#else
-        /* edi=side, esi=x0, edx=y0, ecx=x, r8d=y, r9=inward, [rsp+8]=lateral */
-        "mov rax, qword ptr [rsp + 8]\n   sub ecx, esi\n   sub r8d, edx\n" /* ecx=dx, r8d=dy */
-        "cmp edi, 1\n   je 1f\n   cmp edi, 2\n   je 2f\n   cmp edi, 3\n   je 3f\n"
-        "neg ecx\n   mov esi, ecx\n   mov edx, r8d\n   jmp 4f\n"
-        "1: neg r8d\n   mov esi, r8d\n   mov edx, ecx\n   jmp 4f\n"
-        "2: mov esi, r8d\n   mov edx, ecx\n   jmp 4f\n"
-        "3: mov esi, ecx\n   mov edx, r8d\n"
-        "4: mov edi, edx\n   neg edi\n   cmovl edi, edx\n   mov dword ptr [r9], esi\n   mov dword ptr [rax], edi\n   ret\n"
-#endif
-        END(ui_edge_travel)
-
         /* ui_edge_judge(side, x0, y0, x, y, slop, swipe) -> eax */
         FUNC(ui_edge_judge)
 #if COFF
@@ -11039,18 +6391,6 @@ __asm__(
         "9: li a0, 0\n   ret\n"
         END(ui_edge_band_side)
 
-        /* ui_edge_travel(a0=side, a1=x0, a2=y0, a3=x, a4=y, a5=inward, a6=lateral) */
-        FUNC(ui_edge_travel)
-        "sext.w a0, a0\n   subw t0, a3, a1\n   subw t1, a4, a2\n"
-        "li t2, 1\n   beq a0, t2, 1f\n   li t2, 2\n   beq a0, t2, 2f\n   li t2, 3\n   beq a0, t2, 3f\n"
-        "negw t3, t0\n   mv t4, t1\n   j 4f\n"
-        "1: negw t3, t1\n   mv t4, t0\n   j 4f\n"
-        "2: mv t3, t1\n   mv t4, t0\n   j 4f\n"
-        "3: mv t3, t0\n   mv t4, t1\n"
-        "4: bgez t4, 5f\n   negw t4, t4\n"
-        "5: sw t3, 0(a5)\n   sw t4, 0(a6)\n   ret\n"
-        END(ui_edge_travel)
-
         /* ui_edge_judge(a0=side, a1=x0, a2=y0, a3=x, a4=y, a5=slop, a6=swipe) -> a0 */
         FUNC(ui_edge_judge)
         "sext.w a0, a0\n   sext.w a5, a5\n   sext.w a6, a6\n   li t0, 5\n   bne a0, t0, 1f\n"
@@ -11251,7 +6591,6 @@ _Static_assert(__builtin_offsetof(struct doc_cursor, tree)   == 772, "doc_cursor
 _Static_assert(__builtin_offsetof(struct doc_cursor, offset) == 776, "doc_cursor.offset");
 
 #endif
-doc_u64 doc_breaks(const struct doc_sums *sums);
 void    doc_count(const doc_u8 *bytes, doc_u32 length, doc_u32 *lf, doc_u32 *cr, doc_u32 *pairs, doc_u8 *edge);
 void    doc_update(struct doc *doc, doc_u32 index);
 doc_u32 doc_join(struct doc *doc, doc_u32 left, doc_u32 right);
@@ -11265,7 +6604,6 @@ doc_u64 doc_find_break(const struct doc *doc, doc_u64 k);
 doc_u64 doc_line_start(const struct doc *doc, doc_u64 line);
 doc_u64 doc_line_of(const struct doc *doc, doc_u64 at);
 doc_u64 doc_line_end(const struct doc *doc, doc_u64 line);
-doc_u64 doc_shift(doc_u64 offset, doc_u64 at, doc_u64 removed, doc_u64 inserted, doc_i32 stick);
 
 #endif /* LIB_UI_WAVE1D_H */
 
@@ -11276,12 +6614,6 @@ doc_u64 doc_shift(doc_u64 offset, doc_u64 at, doc_u64 removed, doc_u64 inserted,
 
 __asm__(
         TEXT
-
-        /* doc_breaks(x0=sums) -> x0 */
-        FUNC(doc_breaks)
-        BTI_C
-        "ldp x1, x2, [x0, #8]\n   ldr x3, [x0, #24]\n   add x0, x1, x2\n   sub x0, x0, x3\n   ret\n"
-        END(doc_breaks)
 
         /* doc_length(x0=doc) -> x0 */
         FUNC(doc_length)
@@ -11647,15 +6979,6 @@ __asm__(
         SEH_ENDPROC
         END(doc_line_end)
 
-        /* doc_shift(x0=offset, x1=at, x2=removed, x3=inserted, w4=stick) -> x0 */
-        FUNC(doc_shift)
-        BTI_C
-        "cmp x0, x1\n   b.lo 9f\n   b.ne 1f\n   cbz w4, 9f\n"
-        "1: add x5, x1, x2\n   cmp x0, x5\n   b.lo 2f\n   cmp x0, x1\n   b.hi 3f\n   cbz w4, 2f\n"
-        "3: sub x0, x0, x2\n   add x0, x0, x3\n   ret\n"
-        "2: add x5, x1, x3\n   cmp w4, #0\n   csel x0, x5, x1, ne\n"
-        "9: ret\n"
-        END(doc_shift)
 );
 
 #elif X64
@@ -11671,15 +6994,6 @@ __asm__(
 __asm__(
         TEXT
         INTEL
-
-        /* doc_breaks(ARG0=sums) -> rax */
-        FUNC(doc_breaks)
-        SEH_PROC(doc_breaks)
-        SEH_ENDPROLOGUE
-        "mov rax, qword ptr [" X64_ARG0 " + 8]\n   add rax, qword ptr [" X64_ARG0 " + 16]\n"
-        "sub rax, qword ptr [" X64_ARG0 " + 24]\n   ret\n"
-        SEH_ENDPROC
-        END(doc_breaks)
 
         /* doc_length(ARG0=doc) -> rax */
         FUNC(doc_length)
@@ -12254,26 +7568,6 @@ __asm__(
         SEH_ENDPROC
         END(doc_line_end)
 
-        /* doc_shift(offset, at, removed, inserted, stick) -> rax */
-        FUNC(doc_shift)
-        SEH_PROC(doc_shift)
-        SEH_ENDPROLOGUE
-#if COFF
-        "mov r10d, dword ptr [rsp + 40]\n"
-#else
-        "mov r10d, r8d\n"
-#endif
-        "mov rax, " X64_ARG0 "\n   cmp " X64_ARG0 ", " X64_ARG1 "\n   jb 9f\n   jne 1f\n"
-        "test r10d, r10d\n   jz 9f\n"
-        "1: lea r11, [" X64_ARG1 " + " X64_ARG2 "]\n   cmp " X64_ARG0 ", r11\n   jb 2f\n"
-        "cmp " X64_ARG0 ", " X64_ARG1 "\n   ja 3f\n   test r10d, r10d\n   jz 2f\n"
-        "3: sub rax, " X64_ARG2 "\n   add rax, " X64_ARG3 "\n   ret\n"
-        "2: lea r11, [" X64_ARG1 " + " X64_ARG3 "]\n   mov rax, " X64_ARG1 "\n"
-        "test r10d, r10d\n   cmovnz rax, r11\n"
-        "9: ret\n"
-        SEH_ENDPROC
-        END(doc_shift)
-
         ATT
 );
 
@@ -12281,11 +7575,6 @@ __asm__(
 
 __asm__(
         TEXT
-
-        /* doc_breaks(a0=sums) -> a0 */
-        FUNC(doc_breaks)
-        "ld t0, 8(a0)\n   ld t1, 16(a0)\n   ld t2, 24(a0)\n   add a0, t0, t1\n   sub a0, a0, t2\n   ret\n"
-        END(doc_breaks)
 
         /* doc_length(a0=doc) -> a0 */
         FUNC(doc_length)
@@ -12552,15 +7841,6 @@ __asm__(
         "91: ld a0, 40(t1)\n   ret\n"
         END(doc_line_end)
 
-        /* doc_shift(a0=offset, a1=at, a2=removed, a3=inserted, a4=stick) -> a0 */
-        FUNC(doc_shift)
-        "sext.w a4, a4\n   bltu a0, a1, 9f\n   bne a0, a1, 1f\n   beqz a4, 9f\n"
-        "1: add t0, a1, a2\n   bltu a0, t0, 2f\n   bgtu a0, a1, 3f\n   beqz a4, 2f\n"
-        "3: sub a0, a0, a2\n   add a0, a0, a3\n   ret\n"
-        "2: beqz a4, 21f\n   add a0, a1, a3\n   ret\n"
-        "21: mv a0, a1\n"
-        "9: ret\n"
-        END(doc_shift)
 );
 
 #else
@@ -12607,9 +7887,6 @@ void     ui_picture_scale(ui_u32 *into, ui_i32 size, const ui_u32 *from, ui_i32 
 
 /* Section 2: PNG filter unfiltering & pixel unpacking */
 ui_u32 ui_png_premultiply(ui_u32 r, ui_u32 g, ui_u32 b, ui_u32 a);
-void     ui_png_unfilter_row(ui_u8 *line, const ui_u8 *above, ui_u64 stride, ui_u64 bpp, ui_u32 filter);
-void     ui_png_unpack_rgba8(ui_u32 *dst, const ui_u8 *src, ui_u32 width);
-void     ui_png_unpack_rgb8(ui_u32 *dst, const ui_u8 *src, ui_u32 width);
 
 /* Section 3: JPEG pure compute kernels */
 void     ui_jpeg_idct_1x1(ui_u8 *into, ui_u64 pitch, const ui_i16 *coefficients, const ui_u16 *quantization);
@@ -12621,12 +7898,6 @@ void     ui_jpeg_clean_plane(ui_u8 *plane, ui_u64 pitch, ui_u64 w, ui_u64 h, ui_
 /* Section 4: Picture sRGB, Lanczos-3 resampling & CAS sharpening */
 void     ui_picture_srgb_fill(ui_u8 *srgb_out, const ui_u16 *linear_256);
 float    ui_picture_lanczos(float t);
-void     ui_picture_taps_fill(ui_i32 *first_out, ui_i16 *weight_out, ui_u64 count, ui_u64 in_len, ui_u64 out_len);
-void     ui_picture_linear_row(ui_u16 *dst_rgb, const ui_u32 *src_argb, ui_u64 width, const ui_u16 *linear_256);
-void     ui_picture_lanczos_hrow(ui_i32 *hrow, const ui_u16 *line, ui_u64 sw, ui_u64 w, const ui_i32 *first, const ui_i16 *weight, ui_u64 tap_count);
-void     ui_picture_lanczos_vrow_acc(ui_i64 *sums, const ui_i32 *hrow, ui_u64 count3, ui_i64 weight);
-void     ui_picture_srgb_row(ui_u32 *out, const ui_i64 *sums, ui_u64 w, const ui_u8 *srgb_65536);
-void     ui_picture_cas_row(ui_u32 *out, const ui_u32 *up, const ui_u32 *at, const ui_u32 *below, ui_u64 w, float peak);
 
 #ifdef __cplusplus
 }
@@ -12690,119 +7961,6 @@ __asm__(
         "1: mov w0, #0\n   ret\n"
         "2: mov w4, #0xff000000\n   orr w0, w4, w0, lsl #16\n   orr w0, w0, w1, lsl #8\n   orr w0, w0, w2\n   ret\n"
         END(ui_png_premultiply)
-
-        /* ---- ui_png_unpack_rgba8(x0=dst, x1=src, w2=width) ---- */
-        FUNC(ui_png_unpack_rgba8)
-        "mov w2, w2\n   cbz x2, 99f\n   cbz x0, 99f\n   cbz x1, 99f\n"
-        "cmp x2, #8\n   b.lo 20f\n"
-        "movi v16.8h, #128\n"
-        ".p2align 4\n10: ld4 {v0.8b, v1.8b, v2.8b, v3.8b}, [x1], #32\n"
-        "umull v17.8h, v2.8b, v3.8b\n   add v17.8h, v17.8h, v16.8h\n   usra v17.8h, v17.8h, #8\n   shrn v4.8b, v17.8h, #8\n"
-        "umull v18.8h, v1.8b, v3.8b\n   add v18.8h, v18.8h, v16.8h\n   usra v18.8h, v18.8h, #8\n   shrn v5.8b, v18.8h, #8\n"
-        "umull v19.8h, v0.8b, v3.8b\n   add v19.8h, v19.8h, v16.8h\n   usra v19.8h, v19.8h, #8\n   shrn v6.8b, v19.8h, #8\n"
-        "mov v7.8b, v3.8b\n   st4 {v4.8b, v5.8b, v6.8b, v7.8b}, [x0], #32\n"
-        "sub x2, x2, #8\n   cmp x2, #8\n   b.hs 10b\n"
-        "20: cbz x2, 99f\n"
-        ".p2align 4\n21: ldrb w3, [x1], #1\n   ldrb w4, [x1], #1\n   ldrb w5, [x1], #1\n   ldrb w6, [x1], #1\n"
-        "mul w3, w3, w6\n   add w3, w3, #128\n   add w3, w3, w3, lsr #8\n   lsr w3, w3, #8\n"
-        "mul w4, w4, w6\n   add w4, w4, #128\n   add w4, w4, w4, lsr #8\n   lsr w4, w4, #8\n"
-        "mul w5, w5, w6\n   add w5, w5, #128\n   add w5, w5, w5, lsr #8\n   lsr w5, w5, #8\n"
-        "lsl w6, w6, #24\n   orr w6, w6, w3, lsl #16\n   orr w6, w6, w4, lsl #8\n   orr w6, w6, w5\n"
-        "str w6, [x0], #4\n   subs x2, x2, #1\n   b.ne 21b\n"
-        "99: ret\n"
-        END(ui_png_unpack_rgba8)
-
-        /* ---- ui_png_unpack_rgb8(x0=dst, x1=src, w2=width) ---- */
-        FUNC(ui_png_unpack_rgb8)
-        "mov w2, w2\n   cbz x2, 99f\n   cbz x0, 99f\n   cbz x1, 99f\n"
-        "cmp x2, #16\n   b.lo 20f\n"
-        "movi v7.16b, #0xff\n"
-        ".p2align 4\n10: ld3 {v0.16b, v1.16b, v2.16b}, [x1], #48\n"
-        "mov v4.16b, v2.16b\n   mov v5.16b, v1.16b\n   mov v6.16b, v0.16b\n"
-        "st4 {v4.16b, v5.16b, v6.16b, v7.16b}, [x0], #64\n"
-        "sub x2, x2, #16\n   cmp x2, #16\n   b.hs 10b\n"
-        "20: cbz x2, 99f\n   mov w7, #0xff000000\n"
-        ".p2align 4\n21: ldrb w3, [x1], #1\n   ldrb w4, [x1], #1\n   ldrb w5, [x1], #1\n"
-        "orr w6, w7, w3, lsl #16\n   orr w6, w6, w4, lsl #8\n   orr w6, w6, w5\n"
-        "str w6, [x0], #4\n   subs x2, x2, #1\n   b.ne 21b\n"
-        "99: ret\n"
-        END(ui_png_unpack_rgb8)
-
-        /* ---- ui_png_unfilter_row(x0=line, x1=above, x2=stride, x3=bpp, w4=filter) ---- */
-        FUNC(ui_png_unfilter_row)
-        "cbz x0, 99f\n   cbz x2, 99f\n   cbz w4, 99f\n"
-        "cmp w4, #1\n   b.eq 10f\n   cmp w4, #2\n   b.eq 20f\n   cmp w4, #3\n   b.eq 30f\n   cmp w4, #4\n   b.eq 40f\n   ret\n"
-
-        /* filter 1: Sub */
-        "10: cbz x3, 99f\n   cmp x3, x2\n   b.hs 99f\n"
-        "cmp x3, #4\n   b.ne 15f\n"
-        "cmp x2, #16\n   b.lo 15f\n"
-        "movi v7.16b, #0\n   movi v5.16b, #0\n   mov x5, #0\n"
-        ".p2align 4\n11: ldr q0, [x0, x5]\n"
-        "ext v1.16b, v7.16b, v0.16b, #12\n   add v0.16b, v0.16b, v1.16b\n"
-        "ext v1.16b, v7.16b, v0.16b, #8\n   add v0.16b, v0.16b, v1.16b\n"
-        "add v0.16b, v0.16b, v5.16b\n   str q0, [x0, x5]\n"
-        "dup v5.4s, v0.s[3]\n   add x5, x5, #16\n   add x6, x5, #16\n   cmp x6, x2\n   b.ls 11b\n"
-        "cmp x5, x2\n   b.hs 99f\n   b 16f\n"
-        "15: mov x5, x3\n"
-        ".p2align 4\n16: sub x6, x5, x3\n   ldrb w7, [x0, x5]\n   ldrb w8, [x0, x6]\n   add w7, w7, w8\n   strb w7, [x0, x5]\n"
-        "add x5, x5, #1\n   cmp x5, x2\n   b.lo 16b\n   ret\n"
-
-        /* filter 2: Up */
-        "20: cbz x1, 99f\n   mov x5, x2\n"
-        ".p2align 4\n21: cmp x5, #64\n   b.lo 215f\n"
-        "ldp q0, q1, [x0]\n   ldp q2, q3, [x0, #32]\n"
-        "ldp q4, q5, [x1]\n   ldp q6, q7, [x1, #32]\n"
-        "add v0.16b, v0.16b, v4.16b\n   add v1.16b, v1.16b, v5.16b\n"
-        "add v2.16b, v2.16b, v6.16b\n   add v3.16b, v3.16b, v7.16b\n"
-        "stp q0, q1, [x0]\n   stp q2, q3, [x0, #32]\n"
-        "add x0, x0, #64\n   add x1, x1, #64\n   sub x5, x5, #64\n   b 21b\n"
-        ".p2align 4\n215: cmp x5, #16\n   b.lo 23f\n"
-        "ldr q0, [x0]\n   ldr q2, [x1], #16\n   add v0.16b, v0.16b, v2.16b\n   str q0, [x0], #16\n   sub x5, x5, #16\n   b 215b\n"
-        "23: cbz x5, 99f\n"
-        ".p2align 4\n24: ldrb w7, [x0]\n   ldrb w8, [x1], #1\n   add w7, w7, w8\n   strb w7, [x0], #1\n"
-        "subs x5, x5, #1\n   b.ne 24b\n   ret\n"
-
-        /* filter 3: Average */
-        "30: cbz x1, 99f\n   cmp x3, x2\n   csel x9, x3, x2, lo\n   mov x5, #0\n"
-        ".p2align 4\n31: cmp x5, x9\n   b.hs 32f\n"
-        "ldrb w7, [x0, x5]\n   ldrb w8, [x1, x5]\n   add w7, w7, w8, lsr #1\n   strb w7, [x0, x5]\n"
-        "add x5, x5, #1\n   b 31b\n"
-        "32: cmp x5, x2\n   b.hs 99f\n   cmp x3, #4\n   b.ne 35f\n"
-        "ldr s0, [x0]\n"
-        ".p2align 4\n33: add x6, x5, #4\n   cmp x6, x2\n   b.hi 35f\n"
-        "ldr s1, [x1, x5]\n   ldr s2, [x0, x5]\n   uhadd v1.8b, v0.8b, v1.8b\n   add v0.8b, v2.8b, v1.8b\n"
-        "str s0, [x0, x5]\n   add x5, x5, #4\n   b 33b\n"
-        "35: cmp x5, x2\n   b.hs 99f\n"
-        ".p2align 4\n36: sub x6, x5, x3\n   ldrb w7, [x0, x5]\n   ldrb w8, [x0, x6]\n   ldrb w9, [x1, x5]\n"
-        "add w8, w8, w9\n   add w7, w7, w8, lsr #1\n   strb w7, [x0, x5]\n"
-        "add x5, x5, #1\n   cmp x5, x2\n   b.lo 36b\n   ret\n"
-
-        /* filter 4: Paeth */
-        "40: cbz x1, 99f\n   cmp x3, x2\n   csel x9, x3, x2, lo\n   mov x5, #0\n"
-        ".p2align 4\n41: cmp x5, x9\n   b.hs 42f\n"
-        "ldrb w7, [x0, x5]\n   ldrb w8, [x1, x5]\n   add w7, w7, w8\n   strb w7, [x0, x5]\n"
-        "add x5, x5, #1\n   b 41b\n"
-        "42: cmp x5, x2\n   b.hs 99f\n   cmp x3, #4\n   b.ne 45f\n"
-        "ldr s0, [x0]\n   uxtl v0.8h, v0.8b\n   ldr s2, [x1]\n   uxtl v2.8h, v2.8b\n   movi v7.4h, #0xff\n"
-        ".p2align 4\n43: add x6, x5, #4\n   cmp x6, x2\n   b.hi 45f\n"
-        "ldr s1, [x1, x5]\n   uxtl v1.8h, v1.8b\n   ldr s3, [x0, x5]\n   uxtl v3.8h, v3.8b\n"
-        "sub v4.4h, v1.4h, v2.4h\n   sub v5.4h, v0.4h, v2.4h\n   add v6.4h, v4.4h, v5.4h\n"
-        "abs v4.4h, v4.4h\n   abs v5.4h, v5.4h\n   abs v6.4h, v6.4h\n"
-        "cmge v16.4h, v5.4h, v4.4h\n   cmge v17.4h, v6.4h, v4.4h\n   and v16.8b, v16.8b, v17.8b\n"
-        "cmge v18.4h, v6.4h, v5.4h\n   bsl v18.8b, v1.8b, v2.8b\n   bsl v16.8b, v0.8b, v18.8b\n"
-        "add v0.4h, v3.4h, v16.4h\n   and v0.8b, v0.8b, v7.8b\n   xtn v19.8b, v0.8h\n"
-        "str s19, [x0, x5]\n   mov v2.8b, v1.8b\n   add x5, x5, #4\n   b 43b\n"
-        "45: cmp x5, x2\n   b.hs 99f\n"
-        ".p2align 4\n46: sub x6, x5, x3\n   ldrb w7, [x0, x6]\n   ldrb w8, [x1, x5]\n   ldrb w9, [x1, x6]\n"
-        "sub w10, w8, w9\n   sub w11, w7, w9\n   add w12, w10, w11\n"
-        "cmp w10, #0\n   cneg w10, w10, lt\n   cmp w11, #0\n   cneg w11, w11, lt\n   cmp w12, #0\n   cneg w12, w12, lt\n"
-        "cmp w10, w11\n   b.gt 47f\n   cmp w10, w12\n   b.gt 47f\n   mov w13, w7\n   b 48f\n"
-        "47: cmp w11, w12\n   csel w13, w8, w9, le\n"
-        "48: ldrb w14, [x0, x5]\n   add w14, w14, w13\n   strb w14, [x0, x5]\n"
-        "add x5, x5, #1\n   cmp x5, x2\n   b.lo 46b\n"
-        "99: ret\n"
-        END(ui_png_unfilter_row)
 
         /* ---- ui_jpeg_idct_1x1(x0=into, x1=pitch, x2=coeffs, x3=quant) ---- */
         FUNC(ui_jpeg_idct_1x1)
@@ -13234,252 +8392,6 @@ __asm__(
         "fmul s7, s7, s19\n   fmul s7, s7, s2\n   fdiv s0, s7, s0\n   ret\n"
         END(ui_picture_lanczos)
 
-        /* ---- ui_picture_taps_fill(x0=first, x1=weight, x2=count, x3=in_len, x4=out_len) ---- */
-        FUNC(ui_picture_taps_fill)
-        "cbz x0, 99f\n   cbz x1, 99f\n   cbz x2, 99f\n   cbz x4, 99f\n"
-        "stp x19, x20, [sp, #-112]!\n   stp x21, x22, [sp, #16]\n   stp x23, x24, [sp, #32]\n"
-        "stp x25, x26, [sp, #48]\n   stp x29, x30, [sp, #64]\n   stp d8, d9, [sp, #80]\n   stp d10, d11, [sp, #96]\n"
-        "sub sp, sp, #256\n" /* raw[64] */
-        "mov x19, x0\n   mov x20, x1\n   mov x21, x2\n   mov x22, x4\n"
-        ADDRESS("x23", PRIVATE(ui1b_fconst))
-        "ucvtf s8, x3\n   ucvtf s9, x4\n   fdiv s8, s8, s9\n" /* s8 = scale */
-        "ldr s9, [x23, #8]\n   ldr s10, [x23, #64]\n" /* 1.0f, 10.0f */
-        "fmax s9, s8, s9\n   fmin s9, s9, s10\n" /* s9 = width */
-        "mov x24, #0\n" /* x = 0..out_len-1 */
-        "1: cmp x24, x22\n   b.hs 98f\n"
-        "ucvtf s0, x24\n   ldr s1, [x23, #24]\n   fadd s0, s0, s1\n   fneg s2, s1\n   fmadd s10, s0, s8, s2\n" /* s10 = centre */
-        "ldr s1, [x23, #4]\n   fmsub s0, s1, s9, s10\n" /* edge = centre - 3*width */
-        "fcvtzs w25, s0\n   scvtf s1, w25\n   fcmp s1, s0\n   cset w5, gt\n   sub w25, w25, w5\n   add w25, w25, #1\n"
-        "str w25, [x19, x24, lsl #2]\n" /* first[x] = start */
-        "fmov s11, wzr\n   mov x26, #0\n" /* s11=sum, x26=k */
-        "2: cmp x26, x21\n   b.hs 3f\n"
-        "add w5, w25, w26\n   scvtf s0, w5\n   fsub s0, s0, s10\n   fdiv s0, s0, s9\n"
-        CALL(ui_picture_lanczos)
-        "str s0, [sp, x26, lsl #2]\n   fadd s11, s11, s0\n   add x26, x26, #1\n   b 2b\n"
-        "3: mul x5, x24, x21\n   add x5, x20, x5, lsl #1\n" /* w = weight + x*count */
-        "ldr s1, [x23, #60]\n   fdiv s1, s1, s11\n   ldr s2, [x23, #24]\n   fneg s3, s2\n" /* 16384/sum, +0.5, -0.5 */
-        "mov x6, #0\n   mov w7, #0\n   mov x8, #0\n" /* x6=k, w7=total, x8=most */
-        ".p2align 4\n4: cmp x6, x21\n   b.hs 5f\n"
-        "ldr s0, [sp, x6, lsl #2]\n   fcmp s0, #0.0\n   fcsel s4, s2, s3, ge\n"
-        "fmadd s0, s0, s1, s4\n   fcvtzs w9, s0\n   strh w9, [x5, x6, lsl #1]\n   sxth w9, w9\n   add w7, w7, w9\n"
-        "ldrsh w10, [x5, x8, lsl #1]\n   cmp w9, w10\n   csel x8, x6, x8, gt\n"
-        "add x6, x6, #1\n   b 4b\n"
-        "5: ldrsh w9, [x5, x8, lsl #1]\n   mov w10, #16384\n   sub w10, w10, w7\n   add w9, w9, w10\n"
-        "strh w9, [x5, x8, lsl #1]\n   add x24, x24, #1\n   b 1b\n"
-        "98: add sp, sp, #256\n"
-        "ldp d10, d11, [sp, #96]\n   ldp d8, d9, [sp, #80]\n   ldp x29, x30, [sp, #64]\n"
-        "ldp x25, x26, [sp, #48]\n   ldp x23, x24, [sp, #32]\n   ldp x21, x22, [sp, #16]\n   ldp x19, x20, [sp], #112\n"
-        "99: ret\n"
-        END(ui_picture_taps_fill)
-
-        /* ---- ui_picture_linear_row(x0=dst_rgb, x1=src_argb, x2=width, x3=linear_256) ---- */
-        FUNC(ui_picture_linear_row)
-        "cbz x2, 99f\n   cbz x0, 99f\n   cbz x1, 99f\n   cbz x3, 99f\n"
-        ".p2align 4\n1: cmp x2, #2\n   b.lo 2f\n"
-        "ldp w4, w5, [x1], #8\n"
-        "ubfx x6, x4, #16, #8\n   ubfx x7, x4, #8, #8\n   and x8, x4, #255\n"
-        "ldrh w9, [x3, x6, lsl #1]\n   ldrh w10, [x3, x7, lsl #1]\n   ldrh w11, [x3, x8, lsl #1]\n"
-        "ubfx x12, x5, #16, #8\n   ubfx x13, x5, #8, #8\n   and x14, x5, #255\n"
-        "ldrh w15, [x3, x12, lsl #1]\n   ldrh w16, [x3, x13, lsl #1]\n   ldrh w17, [x3, x14, lsl #1]\n"
-        "strh w9, [x0]\n   strh w10, [x0, #2]\n   strh w11, [x0, #4]\n"
-        "strh w15, [x0, #6]\n   strh w16, [x0, #8]\n   strh w17, [x0, #10]\n"
-        "add x0, x0, #12\n   sub x2, x2, #2\n   b 1b\n"
-        "2: cbz x2, 99f\n   ldr w4, [x1]\n"
-        "ubfx x6, x4, #16, #8\n   ubfx x7, x4, #8, #8\n   and x8, x4, #255\n"
-        "ldrh w9, [x3, x6, lsl #1]\n   ldrh w10, [x3, x7, lsl #1]\n   ldrh w11, [x3, x8, lsl #1]\n"
-        "strh w9, [x0]\n   strh w10, [x0, #2]\n   strh w11, [x0, #4]\n"
-        "99: ret\n"
-        END(ui_picture_linear_row)
-
-        /* ---- ui_picture_lanczos_hrow(x0=hrow, x1=line, x2=sw, x3=w, x4=first, x5=weight, x6=tap_count) ---- */
-        FUNC(ui_picture_lanczos_hrow)
-        "cbz x3, 99f\n   cbz x0, 99f\n   cbz x1, 99f\n   cbz x2, 99f\n"
-        "sub x7, x2, #1\n" /* sw - 1 */
-        "mov x8, #0\n" /* x = 0..w-1 */
-        "1: cmp x8, x3\n   b.hs 99f\n"
-        "ldrsw x9, [x4, x8, lsl #2]\n" /* f = first[x] */
-        "mov w10, #0\n   mov w11, #0\n   mov w12, #0\n" /* r, g, b */
-        "tbnz x9, #63, 10f\n   add x13, x9, x6\n   cmp x13, x2\n   b.hi 10f\n"
-        /* Interior fast path: NEON 8-tap SIMD (ld3 + mla) + scalar tail */
-        "add x13, x9, x9, lsl #1\n   add x13, x1, x13, lsl #1\n" /* p = line + f*3 */
-        "mov x14, x6\n   cmp x14, #8\n   b.lo 21f\n"
-        "movi v16.4s, #0\n   movi v17.4s, #0\n   movi v18.4s, #0\n"
-        ".p2align 4\n2: ld3 {v0.8h, v1.8h, v2.8h}, [x13], #48\n   ldr q3, [x5], #16\n"
-        "sshll v6.4s, v3.4h, #0\n   sshll2 v7.4s, v3.8h, #0\n"
-        "ushll v4.4s, v0.4h, #0\n   ushll2 v5.4s, v0.8h, #0\n   mla v16.4s, v4.4s, v6.4s\n   mla v16.4s, v5.4s, v7.4s\n"
-        "ushll v4.4s, v1.4h, #0\n   ushll2 v5.4s, v1.8h, #0\n   mla v17.4s, v4.4s, v6.4s\n   mla v17.4s, v5.4s, v7.4s\n"
-        "ushll v4.4s, v2.4h, #0\n   ushll2 v5.4s, v2.8h, #0\n   mla v18.4s, v4.4s, v6.4s\n   mla v18.4s, v5.4s, v7.4s\n"
-        "sub x14, x14, #8\n   cmp x14, #8\n   b.hs 2b\n"
-        "addv s16, v16.4s\n   addv s17, v17.4s\n   addv s18, v18.4s\n"
-        "fmov w10, s16\n   fmov w11, s17\n   fmov w12, s18\n"
-        "21: cbz x14, 20f\n"
-        ".p2align 4\n22: ldrsh w15, [x5], #2\n   ldrh w16, [x13]\n   ldrh w17, [x13, #2]\n   ldrh w9, [x13, #4]\n"
-        "madd w10, w15, w16, w10\n   madd w11, w15, w17, w11\n   madd w12, w15, w9, w12\n"
-        "add x13, x13, #6\n   subs x14, x14, #1\n   b.ne 22b\n   b 20f\n"
-        /* Boundary path: clamp at = f + t to [0, sw-1] */
-        "10: mov x14, #0\n"
-        ".p2align 4\n11: cmp x14, x6\n   b.hs 20f\n"
-        "add x13, x9, x14\n   cmp x13, #0\n   csel x13, xzr, x13, lt\n   cmp x13, x7\n   csel x13, x7, x13, gt\n"
-        "add x13, x13, x13, lsl #1\n   add x13, x1, x13, lsl #1\n"
-        "ldrsh w15, [x5], #2\n   ldrh w16, [x13]\n   ldrh w17, [x13, #2]\n   ldrh w13, [x13, #4]\n"
-        "madd w10, w15, w16, w10\n   madd w11, w15, w17, w11\n   madd w12, w15, w13, w12\n"
-        "add x14, x14, #1\n   b 11b\n"
-        "20: add w10, w10, #2\n   asr w10, w10, #2\n   add w11, w11, #2\n   asr w11, w11, #2\n   add w12, w12, #2\n   asr w12, w12, #2\n"
-        "stp w10, w11, [x0]\n   str w12, [x0, #8]\n   add x0, x0, #12\n   add x8, x8, #1\n   b 1b\n"
-        "99: ret\n"
-        END(ui_picture_lanczos_hrow)
-
-        /* ---- ui_picture_lanczos_vrow_acc(x0=sums, x1=hrow, x2=count3, x3=weight) ---- */
-        FUNC(ui_picture_lanczos_vrow_acc)
-        "cbz x2, 99f\n   cbz x0, 99f\n   cbz x1, 99f\n"
-        "sxtw x4, w3\n   cmp x4, x3\n   b.ne 30f\n"
-        "dup v4.4s, w3\n"
-        ".p2align 4\n10: cmp x2, #8\n   b.lo 20f\n"
-        "ldp q0, q1, [x0]\n   ldp q2, q3, [x0, #32]\n   ldp q5, q6, [x1], #32\n"
-        "smlal v0.2d, v5.2s, v4.2s\n   smlal2 v1.2d, v5.4s, v4.4s\n"
-        "smlal v2.2d, v6.2s, v4.2s\n   smlal2 v3.2d, v6.4s, v4.4s\n"
-        "stp q0, q1, [x0]\n   stp q2, q3, [x0, #32]\n   add x0, x0, #64\n   sub x2, x2, #8\n   b 10b\n"
-        "20: cmp x2, #4\n   b.lo 30f\n"
-        "ldp q0, q1, [x0]\n   ldr q5, [x1], #16\n"
-        "smlal v0.2d, v5.2s, v4.2s\n   smlal2 v1.2d, v5.4s, v4.4s\n"
-        "stp q0, q1, [x0], #32\n   sub x2, x2, #4\n"
-        "30: cbz x2, 99f\n"
-        ".p2align 4\n31: ldr x4, [x0]\n   ldrsw x5, [x1], #4\n   madd x4, x5, x3, x4\n   str x4, [x0], #8\n"
-        "subs x2, x2, #1\n   b.ne 31b\n"
-        "99: ret\n"
-        END(ui_picture_lanczos_vrow_acc)
-
-        /* ---- ui_picture_srgb_row(x0=out, x1=sums, x2=w, x3=srgb_65536) ---- */
-        FUNC(ui_picture_srgb_row)
-        "cbz x2, 99f\n   cbz x0, 99f\n   cbz x1, 99f\n   cbz x3, 99f\n"
-        "mov x4, #0x2000000\n   dup v4.2d, x4\n   mov w6, #0xff000000\n"
-        ".p2align 4\n1: cmp x2, #2\n   b.lo 2f\n"
-        "ldp q0, q1, [x1]\n   ldr q2, [x1, #32]\n   add x1, x1, #48\n"
-        "add v0.2d, v0.2d, v4.2d\n   add v1.2d, v1.2d, v4.2d\n   add v2.2d, v2.2d, v4.2d\n"
-        "sshr v0.2d, v0.2d, #26\n   sshr v1.2d, v1.2d, #26\n   sshr v2.2d, v2.2d, #26\n"
-        "sqxtn v0.2s, v0.2d\n   sqxtn2 v0.4s, v1.2d\n   sqxtn v2.2s, v2.2d\n"
-        "sqxtun v0.4h, v0.4s\n   sqxtun v2.4h, v2.4s\n"
-        "umov w7, v0.h[0]\n   umov w8, v0.h[1]\n   umov w9, v0.h[2]\n"
-        "umov w10, v0.h[3]\n   umov w11, v2.h[0]\n   umov w12, v2.h[1]\n"
-        "ldrb w13, [x3, x7]\n   ldrb w14, [x3, x8]\n   ldrb w15, [x3, x9]\n"
-        "ldrb w16, [x3, x10]\n   ldrb w17, [x3, x11]\n   ldrb w7, [x3, x12]\n"
-        "orr w13, w6, w13, lsl #16\n   orr w13, w13, w14, lsl #8\n   orr w13, w13, w15\n"
-        "orr w16, w6, w16, lsl #16\n   orr w16, w16, w17, lsl #8\n   orr w16, w16, w7\n"
-        "stp w13, w16, [x0], #8\n   sub x2, x2, #2\n   b 1b\n"
-        "2: cbz x2, 99f\n   mov x5, #65535\n"
-        "ldp x7, x8, [x1]\n   ldr x9, [x1, #16]\n"
-        "add x7, x7, x4\n   asr x7, x7, #26\n   cmp x7, #0\n   csel x7, xzr, x7, lt\n   cmp x7, x5\n   csel x7, x5, x7, gt\n"
-        "add x8, x8, x4\n   asr x8, x8, #26\n   cmp x8, #0\n   csel x8, xzr, x8, lt\n   cmp x8, x5\n   csel x8, x5, x8, gt\n"
-        "add x9, x9, x4\n   asr x9, x9, #26\n   cmp x9, #0\n   csel x9, xzr, x9, lt\n   cmp x9, x5\n   csel x9, x5, x9, gt\n"
-        "ldrb w10, [x3, x7]\n   ldrb w11, [x3, x8]\n   ldrb w12, [x3, x9]\n"
-        "orr w10, w6, w10, lsl #16\n   orr w10, w10, w11, lsl #8\n   orr w10, w10, w12\n"
-        "str w10, [x0]\n"
-        "99: ret\n"
-        END(ui_picture_srgb_row)
-
-        /* ---- ui_picture_cas_row(x0=out, x1=up, x2=at, x3=below, x4=w, s0=peak) ---- */
-        FUNC(ui_picture_cas_row)
-        "cbz x4, 99f\n   cbz x0, 99f\n   cbz x1, 99f\n   cbz x2, 99f\n   cbz x3, 99f\n"
-        ADDRESS("x5", PRIVATE(ui1b_fconst))
-        "dup v16.4s, v0.s[0]\n" /* peak */
-        "add x6, x5, #8\n   ld1r {v17.4s}, [x6]\n" /* 1.0f */
-        "add x6, x5, #24\n   ld1r {v18.4s}, [x6]\n" /* 0.5f */
-        "add x6, x5, #68\n   ld1r {v19.4s}, [x6]\n" /* 4.0f */
-        "mov w6, #510\n   dup v21.4s, w6\n   movi v22.4s, #1\n   mov w6, #255\n   dup v24.4s, w6\n   mov w7, #0xff000000\n"
-        /* 4-pixel-at-a-time NEON loop: 16-byte parallel umin/umax across all 4 pixels x 4 channels! */
-        "10: cmp x4, #4\n   b.lo 50f\n"
-        "ldr q0, [x1, #-4]\n   ldr q1, [x1]\n   ldr q2, [x1, #4]\n   add x1, x1, #16\n"
-        "ldr q3, [x2, #-4]\n   ldr q4, [x2]\n   ldr q5, [x2, #4]\n   add x2, x2, #16\n"
-        "ldr q6, [x3, #-4]\n   ldr q7, [x3]\n   ldr q25, [x3, #4]\n   add x3, x3, #16\n"
-        /* All 16 lanes (4 pixels x BGRA) cross_mn (v29) and cross_mx (v30) in 8 instructions! */
-        "umin v29.16b, v3.16b, v4.16b\n   umax v30.16b, v3.16b, v4.16b\n"
-        "umin v29.16b, v29.16b, v5.16b\n   umax v30.16b, v30.16b, v5.16b\n"
-        "umin v29.16b, v29.16b, v1.16b\n   umax v30.16b, v30.16b, v1.16b\n"
-        "umin v29.16b, v29.16b, v7.16b\n   umax v30.16b, v30.16b, v7.16b\n"
-        /* All 16 lanes corner min (v20) and max (v23) in 8 instructions! */
-        "umin v20.16b, v29.16b, v0.16b\n   umax v23.16b, v30.16b, v0.16b\n"
-        "umin v20.16b, v20.16b, v2.16b\n   umax v23.16b, v23.16b, v2.16b\n"
-        "umin v20.16b, v20.16b, v6.16b\n   umax v23.16b, v23.16b, v6.16b\n"
-        "umin v20.16b, v20.16b, v25.16b\n   umax v23.16b, v23.16b, v25.16b\n"
-        /* Sum of cross neighbors b+d+f+hh for all 16 lanes into 2x 8h (v0=lo 8 lanes, v2=hi 8 lanes) */
-        "uaddl v0.8h, v3.8b, v5.8b\n   uaddw v0.8h, v0.8h, v1.8b\n   uaddw v0.8h, v0.8h, v7.8b\n"
-        "uaddl2 v2.8h, v3.16b, v5.16b\n   uaddw2 v2.8h, v2.8h, v1.16b\n   uaddw2 v2.8h, v2.8h, v7.16b\n"
-        /* Now run float CAS on 4 sets of 4 lanes (pixel 0, 1, 2, 3) -> pack into 16b! */
-        /* Pixel 0 (lanes 0..3) and Pixel 1 (lanes 4..7): widen v20, v23, v29, v30, v4 lo 8b -> 8h */
-        "uaddl v1.8h, v20.8b, v29.8b\n   uaddl v3.8h, v23.8b, v30.8b\n" /* mn, mx (lo 8h) */
-        "uxtl v5.8h, v29.8b\n   uxtl v6.8h, v30.8b\n   uxtl v7.8h, v4.8b\n" /* cross_mn, cross_mx, e (lo 8h) */
-        /* Pixel 0 (lo 4s) */
-        "uxtl v25.4s, v1.4h\n   uxtl v26.4s, v3.4h\n   uxtl v27.4s, v0.4h\n   uxtl v28.4s, v7.4h\n"
-        "sub v31.4s, v21.4s, v26.4s\n   smin v25.4s, v25.4s, v31.4s\n   cmgt v31.4s, v26.4s, #0\n   smax v26.4s, v26.4s, v22.4s\n"
-        "scvtf v25.4s, v25.4s\n   scvtf v26.4s, v26.4s\n   fdiv v25.4s, v25.4s, v26.4s\n"
-        "movi v26.4s, #0\n   fmax v25.4s, v25.4s, v26.4s\n   fmin v25.4s, v25.4s, v17.4s\n   fsqrt v25.4s, v25.4s\n   fmul v25.4s, v25.4s, v16.4s\n"
-        "scvtf v27.4s, v27.4s\n   scvtf v28.4s, v28.4s\n   fmla v28.4s, v27.4s, v25.4s\n"
-        "mov v26.16b, v17.16b\n   fmla v26.4s, v19.4s, v25.4s\n   fdiv v28.4s, v28.4s, v26.4s\n   fadd v28.4s, v28.4s, v18.4s\n   fcvtzs v28.4s, v28.4s\n"
-        "uxtl v25.4s, v5.4h\n   uxtl v26.4s, v6.4h\n   smax v28.4s, v28.4s, v25.4s\n   smin v28.4s, v28.4s, v26.4s\n   and v28.16b, v28.16b, v31.16b\n"
-        "xtn v28.4h, v28.4s\n" /* px0 in v28.4h */
-        /* Pixel 1 (hi 4s of lo 8h) */
-        "uxtl2 v25.4s, v1.8h\n   uxtl2 v26.4s, v3.8h\n   uxtl2 v27.4s, v0.8h\n   uxtl2 v31.4s, v7.8h\n"
-        "sub v0.4s, v21.4s, v26.4s\n   smin v25.4s, v25.4s, v0.4s\n   cmgt v0.4s, v26.4s, #0\n   smax v26.4s, v26.4s, v22.4s\n"
-        "scvtf v25.4s, v25.4s\n   scvtf v26.4s, v26.4s\n   fdiv v25.4s, v25.4s, v26.4s\n"
-        "movi v26.4s, #0\n   fmax v25.4s, v25.4s, v26.4s\n   fmin v25.4s, v25.4s, v17.4s\n   fsqrt v25.4s, v25.4s\n   fmul v25.4s, v25.4s, v16.4s\n"
-        "scvtf v27.4s, v27.4s\n   scvtf v31.4s, v31.4s\n   fmla v31.4s, v27.4s, v25.4s\n"
-        "mov v26.16b, v17.16b\n   fmla v26.4s, v19.4s, v25.4s\n   fdiv v31.4s, v31.4s, v26.4s\n   fadd v31.4s, v31.4s, v18.4s\n   fcvtzs v31.4s, v31.4s\n"
-        "uxtl2 v25.4s, v5.8h\n   uxtl2 v26.4s, v6.8h\n   smax v31.4s, v31.4s, v25.4s\n   smin v31.4s, v31.4s, v26.4s\n   and v31.16b, v31.16b, v0.16b\n"
-        "xtn2 v28.8h, v31.4s\n   xtn v0.8b, v28.8h\n" /* px0..1 in v0.8b */
-        /* Pixel 2 & 3 (hi 8b of v20, v23, v29, v30, v4) */
-        "uaddl2 v1.8h, v20.16b, v29.16b\n   uaddl2 v3.8h, v23.16b, v30.16b\n"
-        "uxtl2 v5.8h, v29.16b\n   uxtl2 v6.8h, v30.16b\n   uxtl2 v7.8h, v4.16b\n"
-        /* Pixel 2 */
-        "uxtl v25.4s, v1.4h\n   uxtl v26.4s, v3.4h\n   uxtl v27.4s, v2.4h\n   uxtl v28.4s, v7.4h\n"
-        "sub v31.4s, v21.4s, v26.4s\n   smin v25.4s, v25.4s, v31.4s\n   cmgt v31.4s, v26.4s, #0\n   smax v26.4s, v26.4s, v22.4s\n"
-        "scvtf v25.4s, v25.4s\n   scvtf v26.4s, v26.4s\n   fdiv v25.4s, v25.4s, v26.4s\n"
-        "movi v26.4s, #0\n   fmax v25.4s, v25.4s, v26.4s\n   fmin v25.4s, v25.4s, v17.4s\n   fsqrt v25.4s, v25.4s\n   fmul v25.4s, v25.4s, v16.4s\n"
-        "scvtf v27.4s, v27.4s\n   scvtf v28.4s, v28.4s\n   fmla v28.4s, v27.4s, v25.4s\n"
-        "mov v26.16b, v17.16b\n   fmla v26.4s, v19.4s, v25.4s\n   fdiv v28.4s, v28.4s, v26.4s\n   fadd v28.4s, v28.4s, v18.4s\n   fcvtzs v28.4s, v28.4s\n"
-        "uxtl v25.4s, v5.4h\n   uxtl v26.4s, v6.4h\n   smax v28.4s, v28.4s, v25.4s\n   smin v28.4s, v28.4s, v26.4s\n   and v28.16b, v28.16b, v31.16b\n"
-        "xtn v28.4h, v28.4s\n"
-        /* Pixel 3 */
-        "uxtl2 v25.4s, v1.8h\n   uxtl2 v26.4s, v3.8h\n   uxtl2 v27.4s, v2.8h\n   uxtl2 v31.4s, v7.8h\n"
-        "sub v2.4s, v21.4s, v26.4s\n   smin v25.4s, v25.4s, v2.4s\n   cmgt v2.4s, v26.4s, #0\n   smax v26.4s, v26.4s, v22.4s\n"
-        "scvtf v25.4s, v25.4s\n   scvtf v26.4s, v26.4s\n   fdiv v25.4s, v25.4s, v26.4s\n"
-        "movi v26.4s, #0\n   fmax v25.4s, v25.4s, v26.4s\n   fmin v25.4s, v25.4s, v17.4s\n   fsqrt v25.4s, v25.4s\n   fmul v25.4s, v25.4s, v16.4s\n"
-        "scvtf v27.4s, v27.4s\n   scvtf v31.4s, v31.4s\n   fmla v31.4s, v27.4s, v25.4s\n"
-        "mov v26.16b, v17.16b\n   fmla v26.4s, v19.4s, v25.4s\n   fdiv v31.4s, v31.4s, v26.4s\n   fadd v31.4s, v31.4s, v18.4s\n   fcvtzs v31.4s, v31.4s\n"
-        "uxtl2 v25.4s, v5.8h\n   uxtl2 v26.4s, v6.8h\n   smax v31.4s, v31.4s, v25.4s\n   smin v31.4s, v31.4s, v26.4s\n   and v31.16b, v31.16b, v2.16b\n"
-        "xtn2 v28.8h, v31.4s\n   xtn2 v0.16b, v28.8h\n"
-        "movi v28.4s, #0xff, lsl #24\n   orr v0.16b, v0.16b, v28.16b\n   str q0, [x0], #16\n"
-        "sub x4, x4, #4\n   b 10b\n"
-        /* Scalar-vector 1-pixel tail */
-        "50: cbz x4, 99f\n   movi v20.4s, #0\n"
-        "51: ldr s1, [x1, #-4]\n   ldr s2, [x1]\n   ldr s3, [x1, #4]\n   add x1, x1, #4\n"
-        "ldr s4, [x2, #-4]\n   ldr s5, [x2]\n   ldr s6, [x2, #4]\n   add x2, x2, #4\n"
-        "ldr s7, [x3, #-4]\n   ldr s23, [x3]\n   ldr s24, [x3, #4]\n   add x3, x3, #4\n"
-        "uxtl v1.8h, v1.8b\n   uxtl v1.4s, v1.4h\n   uxtl v2.8h, v2.8b\n   uxtl v2.4s, v2.4h\n   uxtl v3.8h, v3.8b\n   uxtl v3.4s, v3.4h\n"
-        "uxtl v4.8h, v4.8b\n   uxtl v4.4s, v4.4h\n   uxtl v5.8h, v5.8b\n   uxtl v5.4s, v5.4h\n   uxtl v6.8h, v6.8b\n   uxtl v6.4s, v6.4h\n"
-        "uxtl v7.8h, v7.8b\n   uxtl v7.4s, v7.4h\n   uxtl v23.8h, v23.8b\n   uxtl v23.4s, v23.4h\n   uxtl v24.8h, v24.8b\n   uxtl v24.4s, v24.4h\n"
-        "smin v25.4s, v4.4s, v5.4s\n   smax v26.4s, v4.4s, v5.4s\n"
-        "smin v25.4s, v25.4s, v6.4s\n   smax v26.4s, v26.4s, v6.4s\n"
-        "smin v25.4s, v25.4s, v2.4s\n   smax v26.4s, v26.4s, v2.4s\n"
-        "smin v25.4s, v25.4s, v23.4s\n   smax v26.4s, v26.4s, v23.4s\n"
-        "smin v27.4s, v25.4s, v1.4s\n   smax v28.4s, v26.4s, v1.4s\n"
-        "smin v27.4s, v27.4s, v3.4s\n   smax v28.4s, v28.4s, v3.4s\n"
-        "smin v27.4s, v27.4s, v7.4s\n   smax v28.4s, v28.4s, v7.4s\n"
-        "smin v27.4s, v27.4s, v24.4s\n   smax v28.4s, v28.4s, v24.4s\n"
-        "add v27.4s, v27.4s, v25.4s\n   add v28.4s, v28.4s, v26.4s\n"
-        "cmgt v29.4s, v28.4s, #0\n   sub v30.4s, v21.4s, v28.4s\n   smin v27.4s, v27.4s, v30.4s\n"
-        "smax v28.4s, v28.4s, v22.4s\n   scvtf v27.4s, v27.4s\n   scvtf v28.4s, v28.4s\n"
-        "fdiv v27.4s, v27.4s, v28.4s\n   fmax v27.4s, v27.4s, v20.4s\n   fmin v27.4s, v27.4s, v17.4s\n"
-        "fsqrt v27.4s, v27.4s\n   fmul v27.4s, v27.4s, v16.4s\n"
-        "add v2.4s, v2.4s, v4.4s\n   add v2.4s, v2.4s, v6.4s\n   add v2.4s, v2.4s, v23.4s\n"
-        "scvtf v2.4s, v2.4s\n   scvtf v5.4s, v5.4s\n   fmla v5.4s, v2.4s, v27.4s\n"
-        "mov v30.16b, v17.16b\n   fmla v30.4s, v19.4s, v27.4s\n"
-        "fdiv v5.4s, v5.4s, v30.4s\n   fadd v5.4s, v5.4s, v18.4s\n   fcvtzs v5.4s, v5.4s\n"
-        "smax v5.4s, v5.4s, v25.4s\n   smin v5.4s, v5.4s, v26.4s\n   and v5.16b, v5.16b, v29.16b\n"
-        "xtn v5.4h, v5.4s\n   xtn v5.8b, v5.8h\n"
-        "umov w8, v5.s[0]\n   orr w8, w8, w7\n   str w8, [x0], #4\n"
-        "subs x4, x4, #1\n   b.ne 51b\n"
-        "99: ret\n"
-        END(ui_picture_cas_row)
 );
 
 /* ========================================================================== */
@@ -13530,86 +8442,6 @@ __asm__(
         "2: mov eax, " X64_ARG0D "\n   shl eax, 16\n   or eax, 0xff000000\n"
         "mov r10d, " X64_ARG1D "\n   shl r10d, 8\n   or eax, r10d\n   or eax, " X64_ARG2D "\n   ret\n"
         END(ui_png_premultiply)
-
-        /* ---- ui_png_unpack_rgba8(dst, src, width) ---- */
-        FUNC(ui_png_unpack_rgba8)
-        "mov r10d, " X64_ARG2D "\n   test r10, r10\n   jz 99f\n   test " X64_ARG0 ", " X64_ARG0 "\n   jz 99f\n   test " X64_ARG1 ", " X64_ARG1 "\n   jz 99f\n"
-        "mov rax, " X64_ARG0 "\n   mov r11, " X64_ARG1 "\n"
-        "push rbx\n"
-        ".p2align 4\n1: movzx ecx, byte ptr [r11]\n   movzx edx, byte ptr [r11+1]\n   movzx r8d, byte ptr [r11+2]\n   movzx r9d, byte ptr [r11+3]\n"
-        "imul ecx, r9d\n   add ecx, 128\n   mov ebx, ecx\n   shr ebx, 8\n   add ecx, ebx\n   shr ecx, 8\n"
-        "imul edx, r9d\n   add edx, 128\n   mov ebx, edx\n   shr ebx, 8\n   add edx, ebx\n   shr edx, 8\n"
-        "imul r8d, r9d\n   add r8d, 128\n   mov ebx, r8d\n   shr ebx, 8\n   add r8d, ebx\n   shr r8d, 8\n"
-        "shl r9d, 24\n   shl ecx, 16\n   shl edx, 8\n   or r9d, ecx\n   or r9d, edx\n   or r9d, r8d\n"
-        "mov [rax], r9d\n   add rax, 4\n   add r11, 4\n   dec r10\n   jnz 1b\n"
-        "pop rbx\n"
-        "99: ret\n"
-        END(ui_png_unpack_rgba8)
-
-        /* ---- ui_png_unpack_rgb8(dst, src, width) ---- */
-        FUNC(ui_png_unpack_rgb8)
-        "mov r10d, " X64_ARG2D "\n   test r10, r10\n   jz 99f\n   test " X64_ARG0 ", " X64_ARG0 "\n   jz 99f\n   test " X64_ARG1 ", " X64_ARG1 "\n   jz 99f\n"
-        "mov rax, " X64_ARG0 "\n   mov r11, " X64_ARG1 "\n"
-        ".p2align 4\n1: movzx ecx, byte ptr [r11]\n   movzx edx, byte ptr [r11+1]\n   movzx r8d, byte ptr [r11+2]\n"
-        "shl ecx, 16\n   shl edx, 8\n   or ecx, 0xff000000\n   or ecx, edx\n   or ecx, r8d\n"
-        "mov [rax], ecx\n   add rax, 4\n   add r11, 3\n   dec r10\n   jnz 1b\n"
-        "99: ret\n"
-        END(ui_png_unpack_rgb8)
-
-        /* ---- ui_png_unfilter_row(line, above, stride, bpp, filter) ---- */
-        FUNC(ui_png_unfilter_row)
-        UI1B_X64_SAVE_ALL
-        UI1B_X64_ARGS5_TO_SYSV
-        /* rdi=line, rsi=above, rdx=stride, rcx=bpp, r8d=filter */
-        "test rdi, rdi\n   jz 99f\n   test rdx, rdx\n   jz 99f\n   test r8d, r8d\n   jz 99f\n"
-        "cmp r8d, 1\n   je 10f\n   cmp r8d, 2\n   je 20f\n   cmp r8d, 3\n   je 30f\n   cmp r8d, 4\n   je 40f\n   jmp 99f\n"
-
-        /* filter 1: Sub */
-        "10: test rcx, rcx\n   jz 99f\n   cmp rcx, rdx\n   jae 99f\n"
-        "cmp rcx, 4\n   jne 15f\n   cmp rdx, 16\n   jb 15f\n"
-        "pxor xmm5, xmm5\n   xor r9d, r9d\n"
-        ".p2align 4\n11: movdqu xmm0, [rdi+r9]\n   movdqa xmm1, xmm0\n   pslldq xmm1, 4\n   paddb xmm0, xmm1\n"
-        "movdqa xmm1, xmm0\n   pslldq xmm1, 8\n   paddb xmm0, xmm1\n   paddb xmm0, xmm5\n"
-        "movdqu [rdi+r9], xmm0\n   pshufd xmm5, xmm0, 0xff\n"
-        "add r9, 16\n   lea r10, [r9+16]\n   cmp r10, rdx\n   jbe 11b\n"
-        "cmp r9, rdx\n   jae 99f\n   jmp 16f\n"
-        "15: mov r9, rcx\n"
-        ".p2align 4\n16: mov r10, r9\n   sub r10, rcx\n   movzx eax, byte ptr [rdi+r9]\n   add al, byte ptr [rdi+r10]\n   mov [rdi+r9], al\n"
-        "inc r9\n   cmp r9, rdx\n   jb 16b\n   jmp 99f\n"
-
-        /* filter 2: Up */
-        "20: test rsi, rsi\n   jz 99f\n   xor r9d, r9d\n"
-        ".p2align 4\n21: lea r10, [r9+16]\n   cmp r10, rdx\n   ja 22f\n"
-        "movdqu xmm0, [rdi+r9]\n   movdqu xmm1, [rsi+r9]\n   paddb xmm0, xmm1\n   movdqu [rdi+r9], xmm0\n"
-        "add r9, 16\n   jmp 21b\n"
-        "22: cmp r9, rdx\n   jae 99f\n"
-        ".p2align 4\n23: movzx eax, byte ptr [rdi+r9]\n   add al, byte ptr [rsi+r9]\n   mov [rdi+r9], al\n"
-        "inc r9\n   cmp r9, rdx\n   jb 23b\n   jmp 99f\n"
-
-        /* filter 3: Average */
-        "30: test rsi, rsi\n   jz 99f\n   mov r11, rcx\n   cmp r11, rdx\n   cmova r11, rdx\n   xor r9d, r9d\n"
-        ".p2align 4\n31: cmp r9, r11\n   jae 32f\n"
-        "movzx eax, byte ptr [rsi+r9]\n   shr eax, 1\n   add byte ptr [rdi+r9], al\n   inc r9\n   jmp 31b\n"
-        "32: cmp r9, rdx\n   jae 99f\n"
-        ".p2align 4\n33: mov r10, r9\n   sub r10, rcx\n   movzx eax, byte ptr [rdi+r10]\n   movzx ebx, byte ptr [rsi+r9]\n"
-        "add eax, ebx\n   shr eax, 1\n   add byte ptr [rdi+r9], al\n   inc r9\n   cmp r9, rdx\n   jb 33b\n   jmp 99f\n"
-
-        /* filter 4: Paeth */
-        "40: test rsi, rsi\n   jz 99f\n   mov r11, rcx\n   cmp r11, rdx\n   cmova r11, rdx\n   xor r9d, r9d\n"
-        ".p2align 4\n41: cmp r9, r11\n   jae 42f\n"
-        "movzx eax, byte ptr [rsi+r9]\n   add byte ptr [rdi+r9], al\n   inc r9\n   jmp 41b\n"
-        "42: cmp r9, rdx\n   jae 99f\n"
-        ".p2align 4\n43: mov r10, r9\n   sub r10, rcx\n"
-        "movzx r12d, byte ptr [rdi+r10]\n   movzx r13d, byte ptr [rsi+r9]\n   movzx r14d, byte ptr [rsi+r10]\n"
-        "mov eax, r13d\n   sub eax, r14d\n   mov ebx, r12d\n   sub ebx, r14d\n   lea r15d, [eax+ebx]\n"
-        "mov ebp, eax\n   neg ebp\n   cmovl ebp, eax\n" /* pa = abs(b-c) */
-        "mov r8d, ebx\n   neg r8d\n   cmovl r8d, ebx\n" /* pb = abs(a-c) */
-        "mov eax, r15d\n   neg eax\n   cmovl eax, r15d\n" /* pc = abs(a+b-2c) */
-        "cmp ebp, r8d\n   jg 44f\n   cmp ebp, eax\n   jg 44f\n   mov eax, r12d\n   jmp 45f\n"
-        "44: cmp r8d, eax\n   cmovle eax, r13d\n   cmovg eax, r14d\n"
-        "45: add byte ptr [rdi+r9], al\n   inc r9\n   cmp r9, rdx\n   jb 43b\n"
-        "99: " UI1B_X64_REST_ALL "ret\n"
-        END(ui_png_unfilter_row)
 
         /* ---- ui_jpeg_idct_1x1(into, pitch, coeffs, quant) ---- */
         FUNC(ui_jpeg_idct_1x1)
@@ -13994,163 +8826,6 @@ __asm__(
         "mulss xmm2, xmm3\n   mulss xmm2, dword ptr [rax+4]\n   divss xmm2, xmm0\n   movaps xmm0, xmm2\n   ret\n"
         END(ui_picture_lanczos)
 
-        /* ---- ui_picture_taps_fill(first, weight, count, in_len, out_len) ---- */
-        FUNC(ui_picture_taps_fill)
-        UI1B_X64_SAVE_ALL
-        UI1B_X64_ARGS5_TO_SYSV
-        /* rdi=first, rsi=weight, rdx=count, rcx=in_len, r8=out_len */
-        "test rdi, rdi\n   jz 99f\n   test rsi, rsi\n   jz 99f\n   test rdx, rdx\n   jz 99f\n   test r8, r8\n   jz 99f\n"
-        /* Reserve 352B (mod 16 == 0, plus 6/8 pushes => aligned before call): [rsp+32..287]=raw[64], [rsp+288..343]=locals, [rsp+0..31]=Win64 shadow */
-        "sub rsp, 352\n"
-        "mov [rsp+288], rdi\n   mov [rsp+296], rsi\n   mov [rsp+304], rdx\n   mov [rsp+312], r8\n"
-        ADDRESS("r12", PRIVATE(ui1b_fconst))
-        "cvtsi2ss xmm0, rcx\n   cvtsi2ss xmm1, r8\n   divss xmm0, xmm1\n   movss [rsp+320], xmm0\n" /* scale */
-        "maxss xmm0, dword ptr [r12+8]\n   minss xmm0, dword ptr [r12+64]\n   movss [rsp+324], xmm0\n" /* width */
-        "xor r13d, r13d\n" /* x */
-        "1: cmp r13, [rsp+312]\n   jae 98f\n"
-        "cvtsi2ss xmm0, r13\n   addss xmm0, dword ptr [r12+24]\n   mulss xmm0, dword ptr [rsp+320]\n   subss xmm0, dword ptr [r12+24]\n"
-        "movss [rsp+328], xmm0\n" /* centre */
-        "movss xmm1, dword ptr [r12+4]\n   mulss xmm1, dword ptr [rsp+324]\n   subss xmm0, xmm1\n" /* edge */
-        "cvttss2si r14d, xmm0\n   cvtsi2ss xmm1, r14d\n   ucomiss xmm1, xmm0\n   seta al\n   movzx eax, al\n   sub r14d, eax\n   inc r14d\n"
-        "mov rdi, [rsp+288]\n   mov [rdi+r13*4], r14d\n"
-        "xorps xmm0, xmm0\n   movss [rsp+332], xmm0\n   xor r15d, r15d\n" /* sum=0, k=0 */
-        "2: cmp r15, [rsp+304]\n   jae 3f\n"
-        "lea eax, [r14d+r15d]\n   cvtsi2ss xmm0, eax\n   subss xmm0, dword ptr [rsp+328]\n   divss xmm0, dword ptr [rsp+324]\n"
-        CALL(ui_picture_lanczos)
-        "movss [rsp+32+r15*4], xmm0\n   addss xmm0, dword ptr [rsp+332]\n   movss [rsp+332], xmm0\n"
-        "inc r15\n   jmp 2b\n"
-        "3: mov rax, r13\n   imul rax, [rsp+304]\n   mov rbx, [rsp+296]\n   lea rbx, [rbx+rax*2]\n"
-        "movss xmm1, dword ptr [r12+60]\n   divss xmm1, dword ptr [rsp+332]\n"
-        "movss xmm2, dword ptr [r12+24]\n   xorps xmm3, xmm3\n   subss xmm3, xmm2\n"
-        "xor ecx, ecx\n   xor edx, edx\n   xor ebp, ebp\n" /* k, total, most */
-        ".p2align 4\n4: cmp rcx, [rsp+304]\n   jae 5f\n"
-        "movss xmm0, dword ptr [rsp+32+rcx*4]\n   xorps xmm4, xmm4\n   ucomiss xmm0, xmm4\n   jae 41f\n   movaps xmm4, xmm3\n   jmp 42f\n"
-        "41: movaps xmm4, xmm2\n"
-        "42: mulss xmm0, xmm1\n   addss xmm0, xmm4\n   cvttss2si eax, xmm0\n   mov [rbx+rcx*2], ax\n   movsx eax, ax\n   add edx, eax\n"
-        "movsx r9d, word ptr [rbx+rbp*2]\n   cmp eax, r9d\n   cmovg rbp, rcx\n   inc rcx\n   jmp 4b\n"
-        "5: movsx eax, word ptr [rbx+rbp*2]\n   add eax, 16384\n   sub eax, edx\n   mov [rbx+rbp*2], ax\n"
-        "inc r13\n   jmp 1b\n"
-        "98: add rsp, 352\n"
-        "99: " UI1B_X64_REST_ALL "ret\n"
-        END(ui_picture_taps_fill)
-
-        /* ---- ui_picture_linear_row(dst_rgb, src_argb, width, linear_256) ---- */
-        FUNC(ui_picture_linear_row)
-        "test " X64_ARG2 ", " X64_ARG2 "\n   jz 99f\n   test " X64_ARG0 ", " X64_ARG0 "\n   jz 99f\n"
-        "test " X64_ARG1 ", " X64_ARG1 "\n   jz 99f\n   test " X64_ARG3 ", " X64_ARG3 "\n   jz 99f\n"
-        "mov r10, " X64_ARG0 "\n   mov r11, " X64_ARG1 "\n   mov rax, " X64_ARG2 "\n   push rbx\n   mov rbx, " X64_ARG3 "\n"
-        ".p2align 4\n1: mov ecx, [r11]\n   mov edx, ecx\n   shr edx, 16\n   and edx, 255\n   movzx edx, word ptr [rbx+rdx*2]\n   mov [r10], dx\n"
-        "mov edx, ecx\n   shr edx, 8\n   and edx, 255\n   movzx edx, word ptr [rbx+rdx*2]\n   mov [r10+2], dx\n"
-        "and ecx, 255\n   movzx ecx, word ptr [rbx+rcx*2]\n   mov [r10+4], cx\n"
-        "add r11, 4\n   add r10, 6\n   dec rax\n   jnz 1b\n   pop rbx\n"
-        "99: ret\n"
-        END(ui_picture_linear_row)
-
-        /* ---- ui_picture_lanczos_hrow(hrow, line, sw, w, first, weight, tap_count) ---- */
-        FUNC(ui_picture_lanczos_hrow)
-        UI1B_X64_SAVE_ALL
-        UI1B_X64_ARGS7_TO_SYSV
-        /* rdi=hrow, rsi=line, rdx=sw, rcx=w, r8=first, r9=weight, r10=tap_count */
-        "test rcx, rcx\n   jz 99f\n   test rdi, rdi\n   jz 99f\n   test rsi, rsi\n   jz 99f\n   test rdx, rdx\n   jz 99f\n"
-        "lea r11, [rdx-1]\n   xor ebx, ebx\n" /* r11=sw-1, rbx=x */
-        "1: cmp rbx, rcx\n   jae 99f\n"
-        "movsxd r12, dword ptr [r8+rbx*4]\n   xor r13d, r13d\n   xor r14d, r14d\n   xor r15d, r15d\n"
-        "test r12, r12\n   js 10f\n   lea rax, [r12+r10]\n   cmp rax, rdx\n   ja 10f\n"
-        /* Interior fast path */
-        "lea rax, [r12+r12*2]\n   lea rax, [rsi+rax*2]\n   mov rbp, r10\n"
-        ".p2align 4\n2: test rbp, rbp\n   jz 20f\n"
-        "movsx r12d, word ptr [r9]\n   add r9, 2\n"
-        "push rcx\n   movzx ecx, word ptr [rax]\n   imul ecx, r12d\n   add r13d, ecx\n"
-        "movzx ecx, word ptr [rax+2]\n   imul ecx, r12d\n   add r14d, ecx\n"
-        "movzx ecx, word ptr [rax+4]\n   imul ecx, r12d\n   add r15d, ecx\n   pop rcx\n"
-        "add rax, 6\n   dec rbp\n   jmp 2b\n"
-        /* Boundary path */
-        "10: xor ebp, ebp\n"
-        ".p2align 4\n11: cmp rbp, r10\n   jae 20f\n"
-        "lea rax, [r12+rbp]\n   push rdx\n   xor edx, edx\n   test rax, rax\n   cmovs rax, rdx\n   cmp rax, r11\n   cmovg rax, r11\n   pop rdx\n"
-        "lea rax, [rax+rax*2]\n   lea rax, [rsi+rax*2]\n"
-        "push rcx\n   movsx ecx, word ptr [r9]\n   add r9, 2\n"
-        "push rdx\n   movzx edx, word ptr [rax]\n   imul edx, ecx\n   add r13d, edx\n"
-        "movzx edx, word ptr [rax+2]\n   imul edx, ecx\n   add r14d, edx\n"
-        "movzx edx, word ptr [rax+4]\n   imul edx, ecx\n   add r15d, edx\n   pop rdx\n   pop rcx\n"
-        "inc rbp\n   jmp 11b\n"
-        "20: add r13d, 2\n   sar r13d, 2\n   add r14d, 2\n   sar r14d, 2\n   add r15d, 2\n   sar r15d, 2\n"
-        "mov [rdi], r13d\n   mov [rdi+4], r14d\n   mov [rdi+8], r15d\n   add rdi, 12\n   inc rbx\n   jmp 1b\n"
-        "99: " UI1B_X64_REST_ALL "ret\n"
-        END(ui_picture_lanczos_hrow)
-
-        /* ---- ui_picture_lanczos_vrow_acc(sums, hrow, count3, weight) ---- */
-        FUNC(ui_picture_lanczos_vrow_acc)
-        "test " X64_ARG2 ", " X64_ARG2 "\n   jz 99f\n   test " X64_ARG0 ", " X64_ARG0 "\n   jz 99f\n   test " X64_ARG1 ", " X64_ARG1 "\n   jz 99f\n"
-        "mov r10, " X64_ARG0 "\n   mov r11, " X64_ARG1 "\n   mov rax, " X64_ARG2 "\n   push rbx\n   mov rbx, " X64_ARG3 "\n"
-        ".p2align 4\n1: movsxd rcx, dword ptr [r11]\n   imul rcx, rbx\n   add [r10], rcx\n"
-        "add r11, 4\n   add r10, 8\n   dec rax\n   jnz 1b\n   pop rbx\n"
-        "99: ret\n"
-        END(ui_picture_lanczos_vrow_acc)
-
-        /* ---- ui_picture_srgb_row(out, sums, w, srgb_65536) ---- */
-        FUNC(ui_picture_srgb_row)
-        UI1B_X64_SAVE_ALL
-        UI1B_X64_ARGS4_TO_SYSV
-        "test rdx, rdx\n   jz 99f\n   test rdi, rdi\n   jz 99f\n   test rsi, rsi\n   jz 99f\n   test rcx, rcx\n   jz 99f\n"
-        "mov r8d, 0x2000000\n   mov r9d, 65535\n   xor r10d, r10d\n"
-        ".p2align 4\n1: mov rax, [rsi]\n   add rax, r8\n   sar rax, 26\n   cmp rax, 0\n   cmovl rax, r10\n   cmp rax, r9\n   cmovg rax, r9\n"
-        "movzx r11d, byte ptr [rcx+rax]\n   shl r11d, 16\n   or r11d, 0xff000000\n"
-        "mov rax, [rsi+8]\n   add rax, r8\n   sar rax, 26\n   cmp rax, 0\n   cmovl rax, r10\n   cmp rax, r9\n   cmovg rax, r9\n"
-        "movzx ebx, byte ptr [rcx+rax]\n   shl ebx, 8\n   or r11d, ebx\n"
-        "mov rax, [rsi+16]\n   add rax, r8\n   sar rax, 26\n   cmp rax, 0\n   cmovl rax, r10\n   cmp rax, r9\n   cmovg rax, r9\n"
-        "movzx ebx, byte ptr [rcx+rax]\n   or r11d, ebx\n"
-        "mov [rdi], r11d\n   add rdi, 4\n   add rsi, 24\n   dec rdx\n   jnz 1b\n"
-        "99: " UI1B_X64_REST_ALL "ret\n"
-        END(ui_picture_srgb_row)
-
-        /* ---- ui_picture_cas_row(out, up, at, below, w, peak) ---- */
-        FUNC(ui_picture_cas_row)
-        UI1B_X64_SAVE_ALL
-        UI1B_X64_CAS_PEAK
-        UI1B_X64_ARGS5_TO_SYSV
-        /* rdi=out, rsi=up, rdx=at, rcx=below, r8=w, xmm0=peak */
-        "test r8, r8\n   jz 99f\n   test rdi, rdi\n   jz 99f\n   test rsi, rsi\n   jz 99f\n   test rdx, rdx\n   jz 99f\n   test rcx, rcx\n   jz 99f\n"
-        "sub rsp, 32\n   movss [rsp], xmm0\n   mov [rsp+8], rcx\n"
-        ADDRESS("r15", PRIVATE(ui1b_fconst))
-        "xor r9d, r9d\n" /* x */
-        ".p2align 4\n"
-        "1: cmp r9, r8\n   jae 98f\n"
-        "mov r10d, 0xff\n   mov r11d, 2\n" /* word (alpha in low byte), ch = 2, 1, 0 */
-        "mov rbx, [rsp+8]\n"
-        ".p2align 4\n"
-        "2: shl r10d, 8\n   lea rcx, [r9*4+r11]\n"
-        /* load d=at[-1], e=at[0], f=at[1], b=up[0], hh=below[0] -> cross_mn (r12d), cross_mx (r13d), sum4 (r14d) */
-        "movzx eax, byte ptr [rdx+rcx-4]\n   mov r12d, eax\n   mov r13d, eax\n   mov r14d, eax\n" /* d */
-        "movzx eax, byte ptr [rdx+rcx]\n   mov [rsp+16], eax\n" /* e */
-        "cmp eax, r12d\n   cmovl r12d, eax\n   cmp eax, r13d\n   cmovg r13d, eax\n"
-        "movzx eax, byte ptr [rdx+rcx+4]\n   add r14d, eax\n" /* f */
-        "cmp eax, r12d\n   cmovl r12d, eax\n   cmp eax, r13d\n   cmovg r13d, eax\n"
-        "movzx eax, byte ptr [rsi+rcx]\n   add r14d, eax\n" /* b */
-        "cmp eax, r12d\n   cmovl r12d, eax\n   cmp eax, r13d\n   cmovg r13d, eax\n"
-        "movzx eax, byte ptr [rbx+rcx]\n   add r14d, eax\n" /* hh */
-        "cmp eax, r12d\n   cmovl r12d, eax\n   cmp eax, r13d\n   cmovg r13d, eax\n"
-        /* mn (ebp) = cross_mn, mx ([rsp+20]) = cross_mx, fold corners a, c, g, i */
-        "mov ebp, r12d\n   mov [rsp+20], r13d\n"
-        "movzx eax, byte ptr [rsi+rcx-4]\n   cmp eax, ebp\n   cmovl ebp, eax\n   cmp eax, [rsp+20]\n   jle 21f\n   mov [rsp+20], eax\n"
-        "21: movzx eax, byte ptr [rsi+rcx+4]\n   cmp eax, ebp\n   cmovl ebp, eax\n   cmp eax, [rsp+20]\n   jle 22f\n   mov [rsp+20], eax\n"
-        "22: movzx eax, byte ptr [rbx+rcx-4]\n   cmp eax, ebp\n   cmovl ebp, eax\n   cmp eax, [rsp+20]\n   jle 23f\n   mov [rsp+20], eax\n"
-        "23: movzx eax, byte ptr [rbx+rcx+4]\n   cmp eax, ebp\n   cmovl ebp, eax\n   cmp eax, [rsp+20]\n   jle 24f\n   mov [rsp+20], eax\n"
-        "24: add ebp, r12d\n   mov eax, [rsp+20]\n   add eax, r13d\n   jz 3f\n"
-        "mov ecx, 510\n   sub ecx, eax\n   cmp ebp, ecx\n   cmovg ebp, ecx\n"
-        "xorps xmm1, xmm1\n   cvtsi2ss xmm1, ebp\n   xorps xmm2, xmm2\n   cvtsi2ss xmm2, eax\n   divss xmm1, xmm2\n"
-        "xorps xmm3, xmm3\n   maxss xmm1, xmm3\n   minss xmm1, dword ptr [r15+8]\n   sqrtss xmm1, xmm1\n"
-        "xorps xmm2, xmm2\n   cvtsi2ss xmm2, r14d\n   cvtsi2ss xmm3, dword ptr [rsp+16]\n"
-        "mulss xmm1, dword ptr [rsp]\n" /* weight = amp * peak */
-        "mulss xmm2, xmm1\n   addss xmm2, xmm3\n"
-        "mulss xmm1, dword ptr [r15+68]\n   addss xmm1, dword ptr [r15+8]\n   divss xmm2, xmm1\n   addss xmm2, dword ptr [r15+24]\n"
-        "cvttss2si eax, xmm2\n   cmp eax, r12d\n   cmovl eax, r12d\n   cmp eax, r13d\n   cmovg eax, r13d\n"
-        "or r10d, eax\n"
-        "3: dec r11\n   jns 2b\n"
-        "mov [rdi+r9*4], r10d\n   inc r9\n   jmp 1b\n"
-        "98: add rsp, 32\n"
-        "99: " UI1B_X64_REST_ALL "ret\n"
-        END(ui_picture_cas_row)
         ATT
 );
 
@@ -14173,72 +8848,6 @@ __asm__(
         "1: li a0, 0\n   ret\n"
         "2: li t0, 0xff000000\n   slli a0, a0, 16\n   slli a1, a1, 8\n   or a0, a0, t0\n   or a0, a0, a1\n   or a0, a0, a2\n   ret\n"
         END(ui_png_premultiply)
-
-        /* ---- ui_png_unpack_rgba8(a0=dst, a1=src, a2=width) ---- */
-        FUNC(ui_png_unpack_rgba8)
-        "slli a2, a2, 32\n   srli a2, a2, 32\n   beqz a2, 99f\n   beqz a0, 99f\n   beqz a1, 99f\n"
-        "1: lbu t0, 0(a1)\n   lbu t1, 1(a1)\n   lbu t2, 2(a1)\n   lbu t3, 3(a1)\n   addi a1, a1, 4\n"
-        "mul t0, t0, t3\n   addi t0, t0, 128\n   srli t4, t0, 8\n   add t0, t0, t4\n   srli t0, t0, 8\n"
-        "mul t1, t1, t3\n   addi t1, t1, 128\n   srli t4, t1, 8\n   add t1, t1, t4\n   srli t1, t1, 8\n"
-        "mul t2, t2, t3\n   addi t2, t2, 128\n   srli t4, t2, 8\n   add t2, t2, t4\n   srli t2, t2, 8\n"
-        "slli t3, t3, 24\n   slli t0, t0, 16\n   slli t1, t1, 8\n   or t3, t3, t0\n   or t3, t3, t1\n   or t3, t3, t2\n"
-        "sw t3, 0(a0)\n   addi a0, a0, 4\n   addi a2, a2, -1\n   bnez a2, 1b\n"
-        "99: ret\n"
-        END(ui_png_unpack_rgba8)
-
-        /* ---- ui_png_unpack_rgb8(a0=dst, a1=src, a2=width) ---- */
-        FUNC(ui_png_unpack_rgb8)
-        "slli a2, a2, 32\n   srli a2, a2, 32\n   beqz a2, 99f\n   beqz a0, 99f\n   beqz a1, 99f\n"
-        "li t4, 0xff000000\n"
-        "1: lbu t0, 0(a1)\n   lbu t1, 1(a1)\n   lbu t2, 2(a1)\n   addi a1, a1, 3\n"
-        "slli t0, t0, 16\n   slli t1, t1, 8\n   or t0, t0, t4\n   or t0, t0, t1\n   or t0, t0, t2\n"
-        "sw t0, 0(a0)\n   addi a0, a0, 4\n   addi a2, a2, -1\n   bnez a2, 1b\n"
-        "99: ret\n"
-        END(ui_png_unpack_rgb8)
-
-        /* ---- ui_png_unfilter_row(a0=line, a1=above, a2=stride, a3=bpp, a4=filter) ---- */
-        FUNC(ui_png_unfilter_row)
-        "beqz a0, 99f\n   beqz a2, 99f\n   slli a4, a4, 32\n   srli a4, a4, 32\n   beqz a4, 99f\n"
-        "li t0, 1\n   beq a4, t0, 10f\n   li t0, 2\n   beq a4, t0, 20f\n"
-        "li t0, 3\n   beq a4, t0, 30f\n   li t0, 4\n   beq a4, t0, 40f\n   ret\n"
-        /* filter 1: Sub */
-        "10: beqz a3, 99f\n   bgeu a3, a2, 99f\n   mv t0, a3\n"
-        "11: add t1, a0, t0\n   sub t2, t1, a3\n   lbu t3, 0(t1)\n   lbu t4, 0(t2)\n   add t3, t3, t4\n   sb t3, 0(t1)\n"
-        "addi t0, t0, 1\n   bltu t0, a2, 11b\n   ret\n"
-        /* filter 2: Up */
-        "20: beqz a1, 99f\n   li t0, 0\n"
-        "21: add t1, a0, t0\n   add t2, a1, t0\n   lbu t3, 0(t1)\n   lbu t4, 0(t2)\n   add t3, t3, t4\n   sb t3, 0(t1)\n"
-        "addi t0, t0, 1\n   bltu t0, a2, 21b\n   ret\n"
-        /* filter 3: Average */
-        "30: beqz a1, 99f\n   mv t5, a3\n   bltu t5, a2, 301f\n   mv t5, a2\n"
-        "301: li t0, 0\n"
-        ".p2align 4\n31: bgeu t0, t5, 32f\n   add t1, a0, t0\n   add t2, a1, t0\n   lbu t3, 0(t1)\n   lbu t4, 0(t2)\n"
-        "srli t4, t4, 1\n   add t3, t3, t4\n   sb t3, 0(t1)\n   addi t0, t0, 1\n   j 31b\n"
-        "32: bgeu t0, a2, 99f\n"
-        "33: add t1, a0, t0\n   sub t2, t1, a3\n   add t6, a1, t0\n"
-        "lbu t3, 0(t1)\n   lbu t4, 0(t2)\n   lbu t5, 0(t6)\n   add t4, t4, t5\n   srli t4, t4, 1\n   add t3, t3, t4\n   sb t3, 0(t1)\n"
-        "addi t0, t0, 1\n   bltu t0, a2, 33b\n   ret\n"
-        /* filter 4: Paeth */
-        "40: beqz a1, 99f\n   mv t5, a3\n   bltu t5, a2, 401f\n   mv t5, a2\n"
-        "401: li t0, 0\n"
-        ".p2align 4\n41: bgeu t0, t5, 42f\n   add t1, a0, t0\n   add t2, a1, t0\n   lbu t3, 0(t1)\n   lbu t4, 0(t2)\n"
-        "add t3, t3, t4\n   sb t3, 0(t1)\n   addi t0, t0, 1\n   j 41b\n"
-        "42: bgeu t0, a2, 99f\n"
-        "addi sp, sp, -32\n   sd s0, 0(sp)\n   sd s1, 8(sp)\n   sd s2, 16(sp)\n"
-        "43: add t1, a0, t0\n   sub t2, t1, a3\n   add t3, a1, t0\n   sub t4, t3, a3\n"
-        "lbu s0, 0(t2)\n   lbu s1, 0(t3)\n   lbu s2, 0(t4)\n"
-        "sub t5, s1, s2\n   sub t6, s0, s2\n   add a5, t5, t6\n"
-        "bgez t5, 431f\n   neg t5, t5\n"
-        "431: bgez t6, 432f\n   neg t6, t6\n"
-        "432: bgez a5, 433f\n   neg a5, a5\n"
-        "433: bgt t5, t6, 44f\n   bgt t5, a5, 44f\n   mv a6, s0\n   j 45f\n"
-        "44: ble t6, a5, 441f\n   mv a6, s2\n   j 45f\n"
-        "441: mv a6, s1\n"
-        "45: lbu t5, 0(t1)\n   add t5, t5, a6\n   sb t5, 0(t1)\n"
-        "addi t0, t0, 1\n   bltu t0, a2, 43b\n"
-        "ld s2, 16(sp)\n   ld s1, 8(sp)\n   ld s0, 0(sp)\n   addi sp, sp, 32\n"
-        "99: ret\n"
-        END(ui_png_unfilter_row)
 
         /* ---- ui_jpeg_idct_1x1(a0=into, a1=pitch, a2=coeffs, a3=quant) ---- */
         FUNC(ui_jpeg_idct_1x1)
@@ -14568,157 +9177,6 @@ __asm__(
         "fmul.s ft6, ft6, ft10\n   fmul.s ft6, ft6, ft1\n   fdiv.s fa0, ft6, fa0\n   ret\n"
         END(ui_picture_lanczos)
 
-        /* ---- ui_picture_taps_fill(a0=first, a1=weight, a2=count, a3=in_len, a4=out_len) ---- */
-        FUNC(ui_picture_taps_fill)
-        "beqz a0, 99f\n   beqz a1, 99f\n   beqz a2, 99f\n   beqz a4, 99f\n"
-        "addi sp, sp, -368\n   sd ra, 256(sp)\n   sd s0, 264(sp)\n   sd s1, 272(sp)\n   sd s2, 280(sp)\n"
-        "sd s3, 288(sp)\n   sd s4, 296(sp)\n   sd s5, 304(sp)\n   sd s6, 312(sp)\n   sd s7, 320(sp)\n"
-        "fsw fs0, 328(sp)\n   fsw fs1, 332(sp)\n   fsw fs2, 336(sp)\n   fsw fs3, 340(sp)\n   fsw fs4, 344(sp)\n"
-        "mv s0, a0\n   mv s1, a1\n   mv s2, a2\n   mv s3, a4\n   la s4, " PRIVATE(ui1b_fconst) "\n"
-        "fcvt.s.lu fs0, a3\n   fcvt.s.lu fs1, a4\n   fdiv.s fs0, fs0, fs1\n"
-        "flw ft0, 8(s4)\n   flw ft1, 64(s4)\n   fmax.s fs1, fs0, ft0\n   fmin.s fs1, fs1, ft1\n"
-        "fdiv.s fs4, ft0, fs1\n   flw ft1, 4(s4)\n   fmul.s fs1, ft1, fs1\n"
-        "li s5, 0\n"
-        ".p2align 4\n"
-        "1: bgeu s5, s3, 98f\n"
-        "fcvt.s.lu ft0, s5\n   flw ft1, 24(s4)\n   fadd.s ft0, ft0, ft1\n   fmsub.s fs2, ft0, fs0, ft1\n"
-        "fsub.s ft0, fs2, fs1\n"
-        "fcvt.w.s s6, ft0, rtz\n   fcvt.s.w ft1, s6\n   flt.s t0, ft0, ft1\n   sub s6, s6, t0\n   addi s6, s6, 1\n"
-        "slli t0, s5, 2\n   add t0, s0, t0\n   sw s6, 0(t0)\n"
-        "fmv.w.x fs3, zero\n   li s7, 0\n"
-        ".p2align 4\n"
-        "2: bgeu s7, s2, 3f\n   add t0, s6, s7\n   fcvt.s.w fa0, t0\n   fsub.s fa0, fa0, fs2\n   fmul.s fa0, fa0, fs4\n"
-        CALL(ui_picture_lanczos)
-        "slli t0, s7, 2\n   add t0, sp, t0\n   fsw fa0, 0(t0)\n   fadd.s fs3, fs3, fa0\n   addi s7, s7, 1\n   j 2b\n"
-        "3: mul t0, s5, s2\n   slli t0, t0, 1\n   add t0, s1, t0\n"
-        "flw ft1, 60(s4)\n   fdiv.s ft1, ft1, fs3\n   flw ft2, 24(s4)\n   fneg.s ft3, ft2\n   fmv.w.x ft4, zero\n"
-        "li t1, 0\n   li t2, 0\n   li t3, 0\n   li t6, -32768\n" /* k, total, most, most_val */
-        ".p2align 4\n"
-        "4: bgeu t1, s2, 5f\n   slli t4, t1, 2\n   add t4, sp, t4\n   flw ft0, 0(t4)\n"
-        "fle.s t5, ft4, ft0\n   bnez t5, 41f\n   fmv.s ft5, ft3\n   j 42f\n"
-        "41: fmv.s ft5, ft2\n"
-        "42: fmadd.s ft0, ft0, ft1, ft5\n   fcvt.w.s t5, ft0, rtz\n   slli t5, t5, 48\n   srai t5, t5, 48\n"
-        "slli t4, t1, 1\n   add t4, t0, t4\n   sh t5, 0(t4)\n   add t2, t2, t5\n"
-        "ble t5, t6, 43f\n   mv t3, t1\n   mv t6, t5\n"
-        "43: addi t1, t1, 1\n   j 4b\n"
-        "5: slli t4, t3, 1\n   add t4, t0, t4\n   lh t5, 0(t4)\n   li t6, 16384\n   sub t6, t6, t2\n   add t5, t5, t6\n   sh t5, 0(t4)\n"
-        "addi s5, s5, 1\n   j 1b\n"
-        "98: flw fs4, 344(sp)\n   flw fs3, 340(sp)\n   flw fs2, 336(sp)\n   flw fs1, 332(sp)\n   flw fs0, 328(sp)\n"
-        "ld s7, 320(sp)\n   ld s6, 312(sp)\n   ld s5, 304(sp)\n   ld s4, 296(sp)\n   ld s3, 288(sp)\n"
-        "ld s2, 280(sp)\n   ld s1, 272(sp)\n   ld s0, 264(sp)\n   ld ra, 256(sp)\n   addi sp, sp, 368\n"
-        "99: ret\n"
-        END(ui_picture_taps_fill)
-
-        /* ---- ui_picture_linear_row(a0=dst_rgb, a1=src_argb, a2=width, a3=linear_256) ---- */
-        FUNC(ui_picture_linear_row)
-        "beqz a2, 99f\n   beqz a0, 99f\n   beqz a1, 99f\n   beqz a3, 99f\n"
-        "1: lwu t0, 0(a1)\n   addi a1, a1, 4\n"
-        "srli t1, t0, 16\n   andi t1, t1, 255\n   slli t1, t1, 1\n   add t1, a3, t1\n   lhu t1, 0(t1)\n   sh t1, 0(a0)\n"
-        "srli t1, t0, 8\n   andi t1, t1, 255\n   slli t1, t1, 1\n   add t1, a3, t1\n   lhu t1, 0(t1)\n   sh t1, 2(a0)\n"
-        "andi t1, t0, 255\n   slli t1, t1, 1\n   add t1, a3, t1\n   lhu t1, 0(t1)\n   sh t1, 4(a0)\n"
-        "addi a0, a0, 6\n   addi a2, a2, -1\n   bnez a2, 1b\n"
-        "99: ret\n"
-        END(ui_picture_linear_row)
-
-        /* ---- ui_picture_lanczos_hrow(a0=hrow, a1=line, a2=sw, a3=w, a4=first, a5=weight, a6=tap_count) ---- */
-        FUNC(ui_picture_lanczos_hrow)
-        "beqz a3, 99f\n   beqz a0, 99f\n   beqz a1, 99f\n   beqz a2, 99f\n"
-        "addi sp, sp, -48\n   sd s0, 0(sp)\n   sd s1, 8(sp)\n   sd s2, 16(sp)\n   sd s3, 24(sp)\n   sd s4, 32(sp)\n"
-        "addi s0, a2, -1\n   li s1, 0\n"
-        "1: bgeu s1, a3, 98f\n"
-        "slli t0, s1, 2\n   add t0, a4, t0\n   lw s2, 0(t0)\n   li t1, 0\n   li t2, 0\n   li t3, 0\n"
-        "bltz s2, 10f\n   add t0, s2, a6\n   bgtu t0, a2, 10f\n"
-        "slli t0, s2, 1\n   add t0, t0, s2\n   slli t0, t0, 1\n   add t0, a1, t0\n   mv t4, a6\n"
-        ".p2align 4\n2: beqz t4, 20f\n   lh t5, 0(a5)\n   addi a5, a5, 2\n"
-        "lhu t6, 0(t0)\n   mulw s3, t5, t6\n   addw t1, t1, s3\n"
-        "lhu t6, 2(t0)\n   mulw s3, t5, t6\n   addw t2, t2, s3\n"
-        "lhu t6, 4(t0)\n   mulw s3, t5, t6\n   addw t3, t3, s3\n"
-        "addi t0, t0, 6\n   addi t4, t4, -1\n   j 2b\n"
-        "10: li t4, 0\n"
-        ".p2align 4\n11: bgeu t4, a6, 20f\n   add t0, s2, t4\n   bgez t0, 111f\n   li t0, 0\n"
-        "111: ble t0, s0, 112f\n   mv t0, s0\n"
-        "112: slli s4, t0, 1\n   add s4, s4, t0\n   slli s4, s4, 1\n   add t0, a1, s4\n"
-        "lh t5, 0(a5)\n   addi a5, a5, 2\n"
-        "lhu t6, 0(t0)\n   mulw s3, t5, t6\n   addw t1, t1, s3\n"
-        "lhu t6, 2(t0)\n   mulw s3, t5, t6\n   addw t2, t2, s3\n"
-        "lhu t6, 4(t0)\n   mulw s3, t5, t6\n   addw t3, t3, s3\n"
-        "addi t4, t4, 1\n   j 11b\n"
-        "20: addiw t1, t1, 2\n   sraiw t1, t1, 2\n   addiw t2, t2, 2\n   sraiw t2, t2, 2\n   addiw t3, t3, 2\n   sraiw t3, t3, 2\n"
-        "sw t1, 0(a0)\n   sw t2, 4(a0)\n   sw t3, 8(a0)\n   addi a0, a0, 12\n   addi s1, s1, 1\n   j 1b\n"
-        "98: ld s4, 32(sp)\n   ld s3, 24(sp)\n   ld s2, 16(sp)\n   ld s1, 8(sp)\n   ld s0, 0(sp)\n   addi sp, sp, 48\n"
-        "99: ret\n"
-        END(ui_picture_lanczos_hrow)
-
-        /* ---- ui_picture_lanczos_vrow_acc(a0=sums, a1=hrow, a2=count3, a3=weight) ---- */
-        FUNC(ui_picture_lanczos_vrow_acc)
-        "beqz a2, 99f\n   beqz a0, 99f\n   beqz a1, 99f\n"
-        "1: ld t0, 0(a0)\n   lw t1, 0(a1)\n   mul t1, t1, a3\n   add t0, t0, t1\n   sd t0, 0(a0)\n"
-        "addi a0, a0, 8\n   addi a1, a1, 4\n   addi a2, a2, -1\n   bnez a2, 1b\n"
-        "99: ret\n"
-        END(ui_picture_lanczos_vrow_acc)
-
-        /* ---- ui_picture_srgb_row(a0=out, a1=sums, a2=w, a3=srgb_65536) ---- */
-        FUNC(ui_picture_srgb_row)
-        "beqz a2, 99f\n   beqz a0, 99f\n   beqz a1, 99f\n   beqz a3, 99f\n"
-        "li t0, 0x2000000\n   li t1, 65535\n   li t2, 0xff000000\n"
-        "1: ld t3, 0(a1)\n   add t3, t3, t0\n   srai t3, t3, 26\n   bgez t3, 11f\n   li t3, 0\n"
-        "11: ble t3, t1, 12f\n   mv t3, t1\n"
-        "12: add t3, a3, t3\n   lbu t4, 0(t3)\n   slli t4, t4, 16\n   or t4, t4, t2\n"
-        "ld t3, 8(a1)\n   add t3, t3, t0\n   srai t3, t3, 26\n   bgez t3, 13f\n   li t3, 0\n"
-        "13: ble t3, t1, 14f\n   mv t3, t1\n"
-        "14: add t3, a3, t3\n   lbu t5, 0(t3)\n   slli t5, t5, 8\n   or t4, t4, t5\n"
-        "ld t3, 16(a1)\n   add t3, t3, t0\n   srai t3, t3, 26\n   bgez t3, 15f\n   li t3, 0\n"
-        "15: ble t3, t1, 16f\n   mv t3, t1\n"
-        "16: add t3, a3, t3\n   lbu t5, 0(t3)\n   or t4, t4, t5\n"
-        "sw t4, 0(a0)\n   addi a0, a0, 4\n   addi a1, a1, 24\n   addi a2, a2, -1\n   bnez a2, 1b\n"
-        "99: ret\n"
-        END(ui_picture_srgb_row)
-
-        /* ---- ui_picture_cas_row(a0=out, a1=up, a2=at, a3=below, a4=w, fa0=peak) ---- */
-        FUNC(ui_picture_cas_row)
-        "beqz a4, 99f\n   beqz a0, 99f\n   beqz a1, 99f\n   beqz a2, 99f\n   beqz a3, 99f\n"
-        "addi sp, sp, -80\n   sd s0, 0(sp)\n   sd s1, 8(sp)\n   sd s2, 16(sp)\n   sd s3, 24(sp)\n"
-        "sd s4, 32(sp)\n   sd s5, 40(sp)\n   sd s6, 48(sp)\n   sd s7, 56(sp)\n   sd s8, 64(sp)\n"
-        "la s0, " PRIVATE(ui1b_fconst) "\n   flw ft8, 8(s0)\n   flw ft9, 24(s0)\n   flw ft10, 68(s0)\n   fmv.w.x ft11, zero\n"
-        "li s1, 0\n"
-        "1: bgeu s1, a4, 98f\n   li s2, 0xff000000\n   li s3, 0\n   slli s4, s1, 2\n"
-        "2: add t0, a2, s4\n   lwu t1, -4(t0)\n   srl t1, t1, s3\n   andi t1, t1, 255\n   mv s5, t1\n   mv s6, t1\n   mv s7, t1\n"
-        "lwu t1, 0(t0)\n   srl t1, t1, s3\n   andi s8, t1, 255\n" /* e */
-        "bge s8, s5, 201f\n   mv s5, s8\n"
-        "201: ble s8, s6, 202f\n   mv s6, s8\n"
-        "202: lwu t1, 4(t0)\n   srl t1, t1, s3\n   andi t1, t1, 255\n   add s7, s7, t1\n" /* f */
-        "bge t1, s5, 203f\n   mv s5, t1\n"
-        "203: ble t1, s6, 204f\n   mv s6, t1\n"
-        "204: add t0, a1, s4\n   lwu t1, 0(t0)\n   srl t1, t1, s3\n   andi t1, t1, 255\n   add s7, s7, t1\n" /* b */
-        "bge t1, s5, 205f\n   mv s5, t1\n"
-        "205: ble t1, s6, 206f\n   mv s6, t1\n"
-        "206: add t2, a3, s4\n   lwu t1, 0(t2)\n   srl t1, t1, s3\n   andi t1, t1, 255\n   add s7, s7, t1\n" /* hh */
-        "bge t1, s5, 207f\n   mv s5, t1\n"
-        "207: ble t1, s6, 208f\n   mv s6, t1\n"
-        "208: mv t3, s5\n   mv t4, s6\n"
-        "lwu t1, -4(t0)\n   srl t1, t1, s3\n   andi t1, t1, 255\n   bge t1, t3, 211f\n   mv t3, t1\n"
-        "211: ble t1, t4, 212f\n   mv t4, t1\n"
-        "212: lwu t1, 4(t0)\n   srl t1, t1, s3\n   andi t1, t1, 255\n   bge t1, t3, 213f\n   mv t3, t1\n"
-        "213: ble t1, t4, 214f\n   mv t4, t1\n"
-        "214: lwu t1, -4(t2)\n   srl t1, t1, s3\n   andi t1, t1, 255\n   bge t1, t3, 215f\n   mv t3, t1\n"
-        "215: ble t1, t4, 216f\n   mv t4, t1\n"
-        "216: lwu t1, 4(t2)\n   srl t1, t1, s3\n   andi t1, t1, 255\n   bge t1, t3, 217f\n   mv t3, t1\n"
-        "217: ble t1, t4, 218f\n   mv t4, t1\n"
-        "218: add t3, t3, s5\n   add t4, t4, s6\n   beqz t4, 3f\n"
-        "li t5, 510\n   sub t5, t5, t4\n   ble t3, t5, 219f\n   mv t3, t5\n"
-        "219: fcvt.s.w ft0, t3\n   fcvt.s.w ft1, t4\n   fdiv.s ft0, ft0, ft1\n"
-        "fmax.s ft0, ft0, ft11\n   fmin.s ft0, ft0, ft8\n   fsqrt.s ft0, ft0\n   fmul.s ft0, ft0, fa0\n"
-        "fcvt.s.w ft1, s7\n   fcvt.s.w ft2, s8\n   fmadd.s ft1, ft1, ft0, ft2\n"
-        "fmadd.s ft2, ft10, ft0, ft8\n   fdiv.s ft1, ft1, ft2\n   fadd.s ft1, ft1, ft9\n"
-        "fcvt.w.s t5, ft1, rtz\n   bge t5, s5, 220f\n   mv t5, s5\n"
-        "220: ble t5, s6, 221f\n   mv t5, s6\n"
-        "221: sll t5, t5, s3\n   or s2, s2, t5\n"
-        "3: addi s3, s3, 8\n   li t5, 24\n   bltu s3, t5, 2b\n"
-        "add t0, a0, s4\n   sw s2, 0(t0)\n   addi s1, s1, 1\n   j 1b\n"
-        "98: ld s8, 64(sp)\n   ld s7, 56(sp)\n   ld s6, 48(sp)\n   ld s5, 40(sp)\n   ld s4, 32(sp)\n"
-        "ld s3, 24(sp)\n   ld s2, 16(sp)\n   ld s1, 8(sp)\n   ld s0, 0(sp)\n   addi sp, sp, 80\n"
-        "99: ret\n"
-        END(ui_picture_cas_row)
 );
 
 #endif
@@ -14830,8 +9288,6 @@ ui_i64 ui_tween_colour(ui_u32 argb);
 /* Vector Icons & Pixel Scaling */
 ui_i32 ui_icon_at(ui_i32 origin, ui_i32 size, ui_i32 halves);
 ui_i32 ui_icon_stroke(ui_i32 size);
-void   ui_px_axis(ui_i32 i, ui_i32 side, ui_i32 size, ui_i32 *i0, ui_i32 *i1, ui_i32 *w1);
-ui_u32 ui_px_lerp(ui_u32 a, ui_u32 b, ui_u32 w0, ui_u32 w1);
 ui_u32 ui_icon_tone(const char *name);
 
 #endif /* LIB_UI_WAVE2A_H */
@@ -15111,25 +9567,6 @@ __asm__(
         "smull x1, w0, w4\n   asr x1, x1, #35\n   sub w1, w1, w0, asr #31\n"
         "cmp w1, #1\n   mov w2, #1\n   csel w0, w2, w1, lt\n   lsl w0, w0, #8\n   ret\n"
         END(ui_icon_stroke)
-
-        /* ui_px_axis(w0=i, w1=side, w2=size, x3=i0, x4=i1, x5=w1) */
-        FUNC(ui_px_axis)
-        BTI_C
-        "sxtw x6, w0\n   lsl x6, x6, #1\n   add x6, x6, #1\n   sxtw x7, w1\n   mul x6, x6, x7\n   lsl x6, x6, #8\n"
-        "sxtw x8, w2\n   lsl x8, x8, #1\n   sdiv x6, x6, x8\n   sub x6, x6, #128\n"
-        "sub x9, x7, #1\n   lsl x9, x9, #8\n   cmp x6, #0\n   csel x6, xzr, x6, lt\n   cmp x6, x9\n   csel x6, x9, x6, gt\n"
-        "asr x10, x6, #8\n   add w11, w10, #1\n   cmp w11, w1\n   csel w11, w11, w10, lt\n   and w12, w6, #255\n"
-        "str w10, [x3]\n   str w11, [x4]\n   str w12, [x5]\n   ret\n"
-        END(ui_px_axis)
-
-        /* ui_px_lerp(w0=a, w1=b, w2=w0, w3=w1) -> w0 */
-        FUNC(ui_px_lerp)
-        BTI_C
-        "mov w4, #0x00ff00ff\n   mov w5, #0x00800080\n"
-        "and w6, w0, w4\n   and w7, w1, w4\n   mul w6, w6, w2\n   madd w6, w7, w3, w6\n   add w6, w6, w5\n   lsr w6, w6, #8\n   and w6, w6, w4\n"
-        "lsr w0, w0, #8\n   lsr w1, w1, #8\n   and w0, w0, w4\n   and w1, w1, w4\n"
-        "mul w0, w0, w2\n   madd w0, w1, w3, w0\n   add w0, w0, w5\n   and w0, w0, #0xff00ff00\n   orr w0, w6, w0\n   ret\n"
-        END(ui_px_lerp)
 
         /* ui_icon_tone(x0=name) -> w0 — fused FNV-1a + zero-div HSV sector */
         FUNC(ui_icon_tone)
@@ -15447,33 +9884,6 @@ __asm__(
         "mov eax, 1\n   cmp r8d, eax\n   cmovg eax, r8d\n   shl eax, 8\n   ret\n"
         END(ui_icon_stroke)
 
-        /* ui_px_axis(i, side, size, i0, i1, w1) */
-        FUNC(ui_px_axis)
-#if COFF
-        "movsxd rax, ecx\n   lea rax, [rax + rax + 1]\n   movsxd r10, edx\n   imul rax, r10\n   shl rax, 8\n"
-        "movsxd r11, r8d\n   shl r11, 1\n   cqo\n   idiv r11\n   sub rax, 128\n"
-        "lea r11, [r10 - 1]\n   shl r11, 8\n   xor ecx, ecx\n   test rax, rax\n   cmovs rax, rcx\n   cmp rax, r11\n   cmovg rax, r11\n"
-        "mov rcx, rax\n   sar rcx, 8\n   lea edx, [ecx + 1]\n   cmp edx, r10d\n   cmovge edx, ecx\n   and eax, 255\n"
-        "mov [r9], ecx\n   mov r8, [rsp + 40]\n   mov [r8], edx\n   mov r8, [rsp + 48]\n   mov [r8], eax\n   ret\n"
-#else
-        "movsxd rax, edi\n   lea rax, [rax + rax + 1]\n   movsxd r10, esi\n   imul rax, r10\n   shl rax, 8\n"
-        "movsxd r11, edx\n   shl r11, 1\n   cqo\n   idiv r11\n   sub rax, 128\n"
-        "lea r11, [r10 - 1]\n   shl r11, 8\n   xor edi, edi\n   test rax, rax\n   cmovs rax, rdi\n   cmp rax, r11\n   cmovg rax, r11\n"
-        "mov rdi, rax\n   sar rdi, 8\n   lea edx, [edi + 1]\n   cmp edx, r10d\n   cmovge edx, edi\n   and eax, 255\n"
-        "mov [rcx], edi\n   mov [r8], edx\n   mov [r9], eax\n   ret\n"
-#endif
-        END(ui_px_axis)
-
-        /* ui_px_lerp(a, b, w0, w1) -> eax */
-        FUNC(ui_px_lerp)
-        "mov eax, " X64_ARG0D "\n   and eax, 0x00ff00ff\n   imul eax, " X64_ARG2D "\n"
-        "mov r10d, " X64_ARG1D "\n   and r10d, 0x00ff00ff\n   imul r10d, " X64_ARG3D "\n"
-        "add eax, r10d\n   add eax, 0x00800080\n   shr eax, 8\n   and eax, 0x00ff00ff\n"
-        "mov r10d, " X64_ARG0D "\n   shr r10d, 8\n   and r10d, 0x00ff00ff\n   imul r10d, " X64_ARG2D "\n"
-        "mov r11d, " X64_ARG1D "\n   shr r11d, 8\n   and r11d, 0x00ff00ff\n   imul r11d, " X64_ARG3D "\n"
-        "add r10d, r11d\n   add r10d, 0x00800080\n   and r10d, 0xff00ff00\n   or eax, r10d\n   ret\n"
-        END(ui_px_lerp)
-
         /* ui_icon_tone(name) -> eax — fused FNV-1a + zero-div HSV sector */
         FUNC(ui_icon_tone)
         "mov eax, 0x811c9dc5\n   mov r8, " X64_ARG0 "\n   test r8, r8\n   jz 2f\n"
@@ -15700,25 +10110,6 @@ __asm__(
         "1:\n   slliw a0, t2, 8\n   ret\n"
         END(ui_icon_stroke)
 
-        /* ui_px_axis(a0=i, a1=side, a2=size, a3=i0, a4=i1, a5=w1) */
-        FUNC(ui_px_axis)
-        "sext.w t0, a0\n   slli t0, t0, 1\n   addi t0, t0, 1\n   sext.w t1, a1\n   mul t0, t0, t1\n   slli t0, t0, 8\n"
-        "sext.w t2, a2\n   slli t2, t2, 1\n   div t0, t0, t2\n   addi t0, t0, -128\n"
-        "addi t3, t1, -1\n   slli t3, t3, 8\n   bgez t0, 1f\n   li t0, 0\n"
-        "1:\n   ble t0, t3, 2f\n   mv t0, t3\n"
-        "2:\n   srai t4, t0, 8\n   addiw t5, t4, 1\n   blt t5, a1, 3f\n   mv t5, t4\n"
-        "3:\n   andi t6, t0, 255\n   sw t4, 0(a3)\n   sw t5, 0(a4)\n   sw t6, 0(a5)\n   ret\n"
-        END(ui_px_axis)
-
-        /* ui_px_lerp(a0=a, a1=b, a2=w0, a3=w1) -> a0 */
-        FUNC(ui_px_lerp)
-        "li t0, 0x00ff00ff\n   li t1, 0x00800080\n"
-        "and t2, a0, t0\n   and t3, a1, t0\n   mulw t2, t2, a2\n   mulw t3, t3, a3\n   addw t2, t2, t3\n   addw t2, t2, t1\n   srliw t2, t2, 8\n   and t2, t2, t0\n"
-        "srliw t3, a0, 8\n   srliw t4, a1, 8\n   and t3, t3, t0\n   and t4, t4, t0\n"
-        "mulw t3, t3, a2\n   mulw t4, t4, a3\n   addw t3, t3, t4\n   addw t3, t3, t1\n   li t5, 0xff00ff00\n   and t3, t3, t5\n"
-        "or a0, t2, t3\n   slli a0, a0, 32\n   srli a0, a0, 32\n   ret\n"
-        END(ui_px_lerp)
-
         /* ui_icon_tone(a0=name) -> a0 */
         FUNC(ui_icon_tone)
         "li t0, 0x811c9dc5\n   beqz a0, 2f\n   li t1, 0x01000193\n"
@@ -15915,16 +10306,10 @@ _Static_assert(__builtin_offsetof(struct ui_columns, hidden) == 504, "ui_columns
 #endif /* UI_WAVE2B_STRUCTS_DEFINED */
 
 /* ---- Tree layout engine ---- */
-ui_i32          ui_tree_pixels(ui_i32 v);
-ui_i32          ui_tree_weight(ui_i32 v);
 ui_i32          ui_tree_place(ui_i64 v);
-ui_i64          ui_tree_clamp(ui_i64 v, ui_i64 low, ui_i64 high);
 ui_i32         *ui_tree_at(struct ui_node *n, ui_i32 axis);
-ui_i32         *ui_tree_len(struct ui_node *n, ui_i32 axis);
-ui_i64          ui_tree_gaps(const struct ui_node *n);
 void            ui_tree_point(struct ui_tree *t);
 void            ui_tree_ready(const struct ui_tree *t);
-ui_i32         *ui_tree_scratch(const struct ui_tree *t);
 void            ui_tree_begin(struct ui_tree *t);
 void            ui_tree_close(struct ui_tree *t);
 void            ui_tree_flex(struct ui_tree *t, const struct ui_node *e, ui_i32 m, ui_i64 budget, ui_i32 grow);
@@ -15958,20 +10343,6 @@ ui_i32          ui_wrap_broken(const char *text);
 #if ARM64
 __asm__(
 TEXT
-        /* ui_tree_pixels(w0=v) -> w0: clamp [0, 1<<22] */
-        FUNC(ui_tree_pixels)
-        BTI_C
-        "mov w1, #0x400000\n cmp w0, #0\n csel w0, wzr, w0, lt\n"
-        "cmp w0, w1\n csel w0, w1, w0, gt\n ret\n"
-        END(ui_tree_pixels)
-
-        /* ui_tree_weight(w0=v) -> w0: clamp [0, 1024] */
-        FUNC(ui_tree_weight)
-        BTI_C
-        "mov w1, #1024\n cmp w0, #0\n csel w0, wzr, w0, lt\n"
-        "cmp w0, w1\n csel w0, w1, w0, gt\n ret\n"
-        END(ui_tree_weight)
-
         /* ui_tree_place(x0=v) -> w0: clamp [-1<<30, 1<<30] */
         FUNC(ui_tree_place)
         BTI_C
@@ -15979,31 +10350,11 @@ TEXT
         "cmp x0, x1\n csel x0, x1, x0, gt\n ret\n"
         END(ui_tree_place)
 
-        /* ui_tree_clamp(x0=v, x1=low, x2=high) -> x0 */
-        FUNC(ui_tree_clamp)
-        BTI_C
-        "cmp x0, x1\n csel x0, x1, x0, lt\n cmp x0, x2\n csel x0, x2, x0, gt\n ret\n"
-        END(ui_tree_clamp)
-
         /* ui_tree_at(x0=n, w1=axis) -> x0: axis ? &n->y : &n->x */
         FUNC(ui_tree_at)
         BTI_C
         "cmp w1, #0\n mov x2, #172\n mov x3, #168\n csel x2, x2, x3, ne\n add x0, x0, x2\n ret\n"
         END(ui_tree_at)
-
-        /* ui_tree_len(x0=n, w1=axis) -> x0: axis ? &n->h : &n->w */
-        FUNC(ui_tree_len)
-        BTI_C
-        "cmp w1, #0\n mov x2, #180\n mov x3, #176\n csel x2, x2, x3, ne\n add x0, x0, x2\n ret\n"
-        END(ui_tree_len)
-
-        /* ui_tree_gaps(x0=n) -> x0: children > 1 ? (i64)(children-1)*gap : 0 */
-        FUNC(ui_tree_gaps)
-        BTI_C
-        "ldr w1, [x0, #124]\n cmp w1, #1\n b.le 1f\n"
-        "sub w1, w1, #1\n ldr w2, [x0, #16]\n smull x0, w1, w2\n ret\n"
-        "1: mov x0, #0\n ret\n"
-        END(ui_tree_gaps)
 
         /* ui_tree_point(x0=t): point t->node to grown or first */
         FUNC(ui_tree_point)
@@ -16019,14 +10370,6 @@ TEXT
         BTI_C
         "ldr x1, [x0]\n cbnz x1, 1f\n b " SYM(ui_tree_point) "\n 1: ret\n"
         END(ui_tree_ready)
-
-        /* ui_tree_scratch(x0=t) -> x0 */
-        FUNC(ui_tree_scratch)
-        BTI_C
-        "add x1, x0, #6, lsl #12\n ldr x2, [x0]\n add x3, x0, #16\n"
-        "cbz x2, 1f\n cmp x2, x3\n b.eq 1f\n ldr x4, [x1, #832]\n cbz x4, 1f\n mov x0, x4\n ret\n"
-        "1: add x0, x1, #304\n ret\n"
-        END(ui_tree_scratch)
 
         /* ui_tree_begin(x0=t) */
         FUNC(ui_tree_begin)
@@ -16634,24 +10977,6 @@ TEXT
 __asm__(
 TEXT
 INTEL
-        /* ui_tree_pixels(v) -> eax */
-        FUNC(ui_tree_pixels)
-        SEH_PROC(ui_tree_pixels)
-        SEH_ENDPROLOGUE
-        "mov eax, " X64_ARG0D "\n xor ecx, ecx\n test eax, eax\n cmovs eax, ecx\n"
-        "mov ecx, 0x400000\n cmp eax, ecx\n cmovg eax, ecx\n ret\n"
-        SEH_ENDPROC
-        END(ui_tree_pixels)
-
-        /* ui_tree_weight(v) -> eax */
-        FUNC(ui_tree_weight)
-        SEH_PROC(ui_tree_weight)
-        SEH_ENDPROLOGUE
-        "mov eax, " X64_ARG0D "\n xor ecx, ecx\n test eax, eax\n cmovs eax, ecx\n"
-        "mov ecx, 1024\n cmp eax, ecx\n cmovg eax, ecx\n ret\n"
-        SEH_ENDPROC
-        END(ui_tree_weight)
-
         /* ui_tree_place(v) -> eax */
         FUNC(ui_tree_place)
         SEH_PROC(ui_tree_place)
@@ -16661,15 +10986,6 @@ INTEL
         SEH_ENDPROC
         END(ui_tree_place)
 
-        /* ui_tree_clamp(v, low, high) -> rax */
-        FUNC(ui_tree_clamp)
-        SEH_PROC(ui_tree_clamp)
-        SEH_ENDPROLOGUE
-        "mov rax, " X64_ARG0 "\n cmp rax, " X64_ARG1 "\n cmovl rax, " X64_ARG1 "\n"
-        "cmp rax, " X64_ARG2 "\n cmovg rax, " X64_ARG2 "\n ret\n"
-        SEH_ENDPROC
-        END(ui_tree_clamp)
-
         /* ui_tree_at(n, axis) -> rax */
         FUNC(ui_tree_at)
         SEH_PROC(ui_tree_at)
@@ -16677,24 +10993,6 @@ INTEL
         "lea rax, [" X64_ARG0 " + 168]\n lea r10, [" X64_ARG0 " + 172]\n test " X64_ARG1D ", " X64_ARG1D "\n cmovnz rax, r10\n ret\n"
         SEH_ENDPROC
         END(ui_tree_at)
-
-        /* ui_tree_len(n, axis) -> rax */
-        FUNC(ui_tree_len)
-        SEH_PROC(ui_tree_len)
-        SEH_ENDPROLOGUE
-        "lea rax, [" X64_ARG0 " + 176]\n lea r10, [" X64_ARG0 " + 180]\n test " X64_ARG1D ", " X64_ARG1D "\n cmovnz rax, r10\n ret\n"
-        SEH_ENDPROC
-        END(ui_tree_len)
-
-        /* ui_tree_gaps(n) -> rax */
-        FUNC(ui_tree_gaps)
-        SEH_PROC(ui_tree_gaps)
-        SEH_ENDPROLOGUE
-        "mov eax, dword ptr [" X64_ARG0 " + 124]\n cmp eax, 1\n jle 1f\n"
-        "dec eax\n movsxd rax, eax\n movsxd r10, dword ptr [" X64_ARG0 " + 16]\n imul rax, r10\n ret\n"
-        "1: xor eax, eax\n ret\n"
-        SEH_ENDPROC
-        END(ui_tree_gaps)
 
         /* ui_tree_point(t) */
         FUNC(ui_tree_point)
@@ -16715,16 +11013,6 @@ INTEL
         "cmp qword ptr [" X64_ARG0 "], 0\n jz " SYM(ui_tree_point) "\n ret\n"
         SEH_ENDPROC
         END(ui_tree_ready)
-
-        /* ui_tree_scratch(t) -> rax */
-        FUNC(ui_tree_scratch)
-        SEH_PROC(ui_tree_scratch)
-        SEH_ENDPROLOGUE
-        "mov rax, qword ptr [" X64_ARG0 "]\n lea r10, [" X64_ARG0 " + 16]\n"
-        "test rax, rax\n jz 1f\n cmp rax, r10\n je 1f\n mov rax, qword ptr [" X64_ARG0 " + 25408]\n test rax, rax\n jnz 2f\n"
-        "1: lea rax, [" X64_ARG0 " + 24880]\n 2: ret\n"
-        SEH_ENDPROC
-        END(ui_tree_scratch)
 
         /* ui_tree_begin(t) */
         FUNC(ui_tree_begin)
@@ -17357,44 +11645,16 @@ ATT
 #if RISCV64
 __asm__(
 TEXT
-        /* ui_tree_pixels(a0=v) -> a0 */
-        FUNC(ui_tree_pixels)
-        "sext.w a0, a0\n bgez a0, 1f\n li a0, 0\n ret\n"
-        "1: li t0, 0x400000\n ble a0, t0, 2f\n mv a0, t0\n 2: ret\n"
-        END(ui_tree_pixels)
-
-        /* ui_tree_weight(a0=v) -> a0 */
-        FUNC(ui_tree_weight)
-        "sext.w a0, a0\n bgez a0, 1f\n li a0, 0\n ret\n"
-        "1: li t0, 1024\n ble a0, t0, 2f\n mv a0, t0\n 2: ret\n"
-        END(ui_tree_weight)
-
         /* ui_tree_place(a0=v) -> a0 */
         FUNC(ui_tree_place)
         "li t0, 0x40000000\n neg t1, t0\n bge a0, t1, 1f\n mv a0, t1\n ret\n"
         "1: ble a0, t0, 2f\n mv a0, t0\n 2: sext.w a0, a0\n ret\n"
         END(ui_tree_place)
 
-        /* ui_tree_clamp(a0=v, a1=low, a2=high) -> a0 */
-        FUNC(ui_tree_clamp)
-        "bge a0, a1, 1f\n mv a0, a1\n 1: ble a0, a2, 2f\n mv a0, a2\n 2: ret\n"
-        END(ui_tree_clamp)
-
         /* ui_tree_at(a0=n, a1=axis) -> a0 */
         FUNC(ui_tree_at)
         "sext.w a1, a1\n snez a1, a1\n slli a1, a1, 2\n addi a0, a0, 168\n add a0, a0, a1\n ret\n"
         END(ui_tree_at)
-
-        /* ui_tree_len(a0=n, a1=axis) -> a0 */
-        FUNC(ui_tree_len)
-        "sext.w a1, a1\n snez a1, a1\n slli a1, a1, 2\n addi a0, a0, 176\n add a0, a0, a1\n ret\n"
-        END(ui_tree_len)
-
-        /* ui_tree_gaps(a0=n) -> a0 */
-        FUNC(ui_tree_gaps)
-        "lw t0, 124(a0)\n li t1, 1\n ble t0, t1, 1f\n addi t0, t0, -1\n lw t1, 16(a0)\n mul a0, t0, t1\n ret\n"
-        "1: li a0, 0\n ret\n"
-        END(ui_tree_gaps)
 
         /* ui_tree_point(a0=t) */
         FUNC(ui_tree_point)
@@ -17408,13 +11668,6 @@ TEXT
         FUNC(ui_tree_ready)
         "ld t0, 0(a0)\n beqz t0, " SYM(ui_tree_point) "\n ret\n"
         END(ui_tree_ready)
-
-        /* ui_tree_scratch(a0=t) -> a0 */
-        FUNC(ui_tree_scratch)
-        "lui t0, 6\n add t0, a0, t0\n ld t1, 0(a0)\n addi t2, a0, 16\n"
-        "beqz t1, 1f\n beq t1, t2, 1f\n ld t3, 832(t0)\n beqz t3, 1f\n mv a0, t3\n ret\n"
-        "1: addi a0, t0, 304\n ret\n"
-        END(ui_tree_scratch)
 
         /* ui_tree_begin(a0=t) */
         FUNC(ui_tree_begin)
@@ -18065,10 +12318,6 @@ _Static_assert(__builtin_offsetof(struct ui_graph, naming_text)   == 288, "graph
 
 void         ui_graph_start(struct ui_graph *g);
 ui_i64       ui_graph_floor(ui_i64 a, ui_i64 b);
-ui_i64       ui_graph_mid(const struct ui_graph *g, int y);
-ui_i64       ui_graph_mid_x(const struct ui_graph *g);
-ui_i64       ui_graph_mid_y(const struct ui_graph *g);
-ui_i64       ui_graph_q(const struct ui_graph *g, ui_i64 v, int y);
 ui_i64       ui_graph_qx(const struct ui_graph *g, ui_i64 x);
 ui_i64       ui_graph_qy(const struct ui_graph *g, ui_i64 y);
 int          ui_graph_px(ui_i64 q);
@@ -18082,7 +12331,6 @@ void         ui_graph_shift(struct ui_graph *g, int dx, int dy);
 void         ui_graph_box(const struct ui_graph *g, int k, int x, int y, int *x0, int *y0, int *x1, int *y1);
 void         ui_graph_shown(const struct ui_graph *g, int k, int *x, int *y);
 ui_i64       ui_graph_far(ui_i64 a, ui_i64 b);
-int          ui_graph_over(const struct ui_graph *g, int k, int x, int y, int j);
 int          ui_graph_meet(int ax, int ay, int aw, int ah, int bx, int by, int bw, int bh);
 void         ui_graph_adjacency(const struct ui_graph *g, ui_u64 *adj);
 int          ui_graph_held_bits(const struct ui_graph *g, int k, int x, int y, const ui_u64 *adj);
@@ -18097,7 +12345,6 @@ ui_i64       ui_graph_turned(ui_i64 zoom, int turn);
 int          ui_graph_most_level(const struct ui_graph *g);
 unsigned int ui_graph_turn(struct ui_graph *g, int e, int level);
 void         ui_graph_port(const struct ui_graph *g, int k, int out, int port, ui_i64 *qx, ui_i64 *qy);
-ui_i64       ui_graph_lerp(ui_i64 a, ui_i64 b, ui_i64 t);
 ui_i64       ui_graph_cubic(const ui_i64 p[4], ui_i64 t);
 
 #endif /* LIB_UI_WAVE2C_H */
@@ -18122,32 +12369,6 @@ __asm__(
         FUNC(ui_graph_floor) BTI_C
         "sdiv x2, x0, x1\n   msub x3, x2, x1, x0\n   add x0, x2, x3, asr #63\n   ret\n"
         END(ui_graph_floor)
-
-        /* ui_graph_mid(x0=g, w1=y) -> x0 */
-        FUNC(ui_graph_mid) BTI_C
-        "cmp w1, #0\n   ldrsw x2, [x0, #24]\n   ldrsw x3, [x0, #28]\n   csel x2, x3, x2, ne\n"
-        "ldrsw x4, [x0, #32]\n   ldrsw x5, [x0, #36]\n   csel x4, x5, x4, ne\n"
-        "lsl x2, x2, #8\n   add x0, x2, x4, lsl #7\n   ret\n"
-        END(ui_graph_mid)
-
-        /* ui_graph_mid_x(x0=g) -> x0 */
-        FUNC(ui_graph_mid_x) BTI_C
-        "ldrsw x1, [x0, #24]\n   ldrsw x2, [x0, #32]\n   lsl x1, x1, #8\n   add x0, x1, x2, lsl #7\n   ret\n"
-        END(ui_graph_mid_x)
-
-        /* ui_graph_mid_y(x0=g) -> x0 */
-        FUNC(ui_graph_mid_y) BTI_C
-        "ldrsw x1, [x0, #28]\n   ldrsw x2, [x0, #36]\n   lsl x1, x1, #8\n   add x0, x1, x2, lsl #7\n   ret\n"
-        END(ui_graph_mid_y)
-
-        /* ui_graph_q(x0=g, x1=v, w2=y) -> x0 (zero-div: floor(v*zoom, 256) == (v*zoom) >> 8) */
-        FUNC(ui_graph_q) BTI_C
-        "cmp w2, #0\n   ldrsw x3, [x0, #24]\n   ldrsw x4, [x0, #28]\n   csel x3, x4, x3, ne\n"
-        "ldrsw x5, [x0, #32]\n   ldrsw x6, [x0, #36]\n   csel x5, x6, x5, ne\n"
-        "ldp x6, x7, [x0, #88]\n   csel x6, x7, x6, ne\n   ldr x4, [x0, #80]\n"
-        "lsl x3, x3, #8\n   add x3, x3, x5, lsl #7\n   add x3, x3, x6\n"
-        "mul x1, x1, x4\n   add x0, x3, x1, asr #8\n   ret\n"
-        END(ui_graph_q)
 
         /* ui_graph_qx(x0=g, x1=x) -> x0 */
         FUNC(ui_graph_qx) BTI_C
@@ -18268,16 +12489,6 @@ __asm__(
         FUNC(ui_graph_far) BTI_C
         "subs x0, x0, x1\n   cneg x0, x0, mi\n   ret\n"
         END(ui_graph_far)
-
-        /* ui_graph_over(x0=g, w1=k, w2=x, w3=y, w4=j) -> w0 (branchless AABB) */
-        FUNC(ui_graph_over) BTI_C
-        "ldr x5, [x0]\n   sxtw x6, w1\n   add x6, x6, x6, lsl #3\n   add x6, x5, x6, lsl #3\n"
-        "sxtw x7, w4\n   add x7, x7, x7, lsl #3\n   add x7, x5, x7, lsl #3\n"
-        "ldp w8, w9, [x6, #8]\n   ldp w10, w11, [x7]\n   ldp w12, w13, [x7, #8]\n"
-        "add w12, w10, w12\n   add w8, w2, w8\n   add w13, w11, w13\n   add w9, w3, w9\n"
-        "cmp w2, w12\n   ccmp w10, w8, #0, lt\n   ccmp w3, w13, #0, lt\n   ccmp w11, w9, #0, lt\n"
-        "cset w0, lt\n   ret\n"
-        END(ui_graph_over)
 
         /* ui_graph_meet(w0=ax, w1=ay, w2=aw, w3=ah, w4=bx, w5=by, w6=bw, w7=bh) -> w0 (branchless) */
         FUNC(ui_graph_meet) BTI_C
@@ -18531,11 +12742,6 @@ __asm__(
         "add x9, x9, x12\n   add x9, x9, x9, lsr #63\n   asr x9, x9, #1\n   str x9, [x5]\n   ret\n"
         END(ui_graph_port)
 
-        /* ui_graph_lerp(x0=a, x1=b, x2=t) -> x0 */
-        FUNC(ui_graph_lerp) BTI_C
-        "sub x1, x1, x0\n   mul x1, x1, x2\n   add x0, x0, x1, asr #16\n   ret\n"
-        END(ui_graph_lerp)
-
         /* ui_graph_cubic(x0=p, x1=t) -> x0 */
         FUNC(ui_graph_cubic) BTI_C
         "ldp x2, x3, [x0]\n   ldp x4, x5, [x0, #16]\n"
@@ -18567,37 +12773,6 @@ __asm__(
         FUNC(ui_graph_floor)
         "mov rax, " X64_ARG0 "\n   mov r10, " X64_ARG1 "\n   cqo\n   idiv r10\n   sar rdx, 63\n   add rax, rdx\n   ret\n"
         END(ui_graph_floor)
-
-        /* ui_graph_mid(g, y) -> rax */
-        FUNC(ui_graph_mid)
-        "movsxd rax, dword ptr [" X64_ARG0 " + 24]\n   movsxd r10, dword ptr [" X64_ARG0 " + 28]\n"
-        "movsxd r11, dword ptr [" X64_ARG0 " + 32]\n   movsxd r8, dword ptr [" X64_ARG0 " + 36]\n"
-        "test " X64_ARG1D ", " X64_ARG1D "\n   cmovne rax, r10\n   cmovne r11, r8\n"
-        "shl rax, 8\n   shl r11, 7\n   add rax, r11\n   ret\n"
-        END(ui_graph_mid)
-
-        /* ui_graph_mid_x(g) -> rax */
-        FUNC(ui_graph_mid_x)
-        "movsxd rax, dword ptr [" X64_ARG0 " + 24]\n   movsxd r10, dword ptr [" X64_ARG0 " + 32]\n"
-        "shl rax, 8\n   shl r10, 7\n   add rax, r10\n   ret\n"
-        END(ui_graph_mid_x)
-
-        /* ui_graph_mid_y(g) -> rax */
-        FUNC(ui_graph_mid_y)
-        "movsxd rax, dword ptr [" X64_ARG0 " + 28]\n   movsxd r10, dword ptr [" X64_ARG0 " + 36]\n"
-        "shl rax, 8\n   shl r10, 7\n   add rax, r10\n   ret\n"
-        END(ui_graph_mid_y)
-
-        /* ui_graph_q(g, v, y) -> rax */
-        FUNC(ui_graph_q)
-        "movsxd rax, dword ptr [" X64_ARG0 " + 24]\n   movsxd r10, dword ptr [" X64_ARG0 " + 28]\n"
-        "movsxd r11, dword ptr [" X64_ARG0 " + 32]\n   movsxd r9, dword ptr [" X64_ARG0 " + 36]\n"
-        "test " X64_ARG2D ", " X64_ARG2D "\n   cmovne rax, r10\n   cmovne r11, r9\n"
-        "shl rax, 8\n   shl r11, 7\n   add rax, r11\n"
-        "mov r10, qword ptr [" X64_ARG0 " + 88]\n   mov r11, qword ptr [" X64_ARG0 " + 96]\n"
-        "test " X64_ARG2D ", " X64_ARG2D "\n   cmovne r10, r11\n   add rax, r10\n"
-        "mov r10, " X64_ARG1 "\n   imul r10, qword ptr [" X64_ARG0 " + 80]\n   sar r10, 8\n   add rax, r10\n   ret\n"
-        END(ui_graph_q)
 
         /* ui_graph_qx(g, x) -> rax */
         FUNC(ui_graph_qx)
@@ -18755,23 +12930,6 @@ __asm__(
         FUNC(ui_graph_far)
         "mov rax, " X64_ARG0 "\n   sub rax, " X64_ARG1 "\n   mov r10, rax\n   neg r10\n   cmovns rax, r10\n   ret\n"
         END(ui_graph_far)
-
-        /* ui_graph_over(g, k, x, y, j) -> eax */
-        FUNC(ui_graph_over)
-#if COFF
-        "movsxd r10, dword ptr [rsp + 40]\n   mov rax, qword ptr [rcx]\n   movsxd r11, edx\n"
-        /* r8d=x, r9d=y */
-#else
-        "movsxd r10, r8d\n   mov rax, qword ptr [rdi]\n   movsxd r11, esi\n   mov r8d, edx\n   mov r9d, ecx\n"
-#endif
-        "lea r11, [r11 + r11*8]\n   shl r11, 3\n   add r11, rax\n"
-        "lea r10, [r10 + r10*8]\n   shl r10, 3\n   add r10, rax\n"
-        "mov ecx, dword ptr [r10]\n   mov edx, dword ptr [r10 + 8]\n   add edx, ecx\n" /* ox, ox+ow */
-        "cmp r8d, edx\n   setl al\n   add r8d, dword ptr [r11 + 8]\n   cmp ecx, r8d\n   setl dl\n   and al, dl\n"
-        "mov ecx, dword ptr [r10 + 4]\n   mov edx, dword ptr [r10 + 12]\n   add edx, ecx\n" /* oy, oy+oh */
-        "cmp r9d, edx\n   setl dl\n   and al, dl\n   add r9d, dword ptr [r11 + 12]\n   cmp ecx, r9d\n   setl dl\n   and al, dl\n"
-        "movzx eax, al\n   ret\n"
-        END(ui_graph_over)
 
         /* ui_graph_meet(ax, ay, aw, ah, bx, by, bw, bh) -> eax */
         FUNC(ui_graph_meet)
@@ -19175,11 +13333,6 @@ __asm__(
         SEH_ENDPROC
         END(ui_graph_port)
 
-        /* ui_graph_lerp(a, b, t) -> rax */
-        FUNC(ui_graph_lerp)
-        "mov rax, " X64_ARG1 "\n   sub rax, " X64_ARG0 "\n   imul rax, " X64_ARG2 "\n   sar rax, 16\n   add rax, " X64_ARG0 "\n   ret\n"
-        END(ui_graph_lerp)
-
         /* ui_graph_cubic(p, t) -> rax */
         FUNC(ui_graph_cubic)
         "mov rax, qword ptr [" X64_ARG0 "]\n   mov r8, qword ptr [" X64_ARG0 " + 8]\n"
@@ -19210,31 +13363,6 @@ __asm__(
         FUNC(ui_graph_floor)
         "div t0, a0, a1\n   rem t1, a0, a1\n   srai t1, t1, 63\n   add a0, t0, t1\n   ret\n"
         END(ui_graph_floor)
-
-        /* ui_graph_mid(a0=g, a1=y) -> a0 */
-        FUNC(ui_graph_mid)
-        "bnez a1, 1f\n   lw t0, 24(a0)\n   lw t1, 32(a0)\n   j 2f\n"
-        "1: lw t0, 28(a0)\n   lw t1, 36(a0)\n"
-        "2: slli t0, t0, 8\n   slli t1, t1, 7\n   add a0, t0, t1\n   ret\n"
-        END(ui_graph_mid)
-
-        /* ui_graph_mid_x(a0=g) -> a0 */
-        FUNC(ui_graph_mid_x)
-        "lw t0, 24(a0)\n   lw t1, 32(a0)\n   slli t0, t0, 8\n   slli t1, t1, 7\n   add a0, t0, t1\n   ret\n"
-        END(ui_graph_mid_x)
-
-        /* ui_graph_mid_y(a0=g) -> a0 */
-        FUNC(ui_graph_mid_y)
-        "lw t0, 28(a0)\n   lw t1, 36(a0)\n   slli t0, t0, 8\n   slli t1, t1, 7\n   add a0, t0, t1\n   ret\n"
-        END(ui_graph_mid_y)
-
-        /* ui_graph_q(a0=g, a1=v, a2=y) -> a0 */
-        FUNC(ui_graph_q)
-        "bnez a2, 1f\n   lw t0, 24(a0)\n   lw t1, 32(a0)\n   ld t2, 88(a0)\n   j 2f\n"
-        "1: lw t0, 28(a0)\n   lw t1, 36(a0)\n   ld t2, 96(a0)\n"
-        "2: ld t3, 80(a0)\n   slli t0, t0, 8\n   slli t1, t1, 7\n   add t0, t0, t1\n   add t0, t0, t2\n"
-        "mul t4, a1, t3\n   srai t4, t4, 8\n   add a0, t0, t4\n   ret\n"
-        END(ui_graph_q)
 
         /* ui_graph_qx(a0=g, a1=x) -> a0 */
         FUNC(ui_graph_qx)
@@ -19362,17 +13490,6 @@ __asm__(
         FUNC(ui_graph_far)
         "sub a0, a0, a1\n   srai t0, a0, 63\n   xor a0, a0, t0\n   sub a0, a0, t0\n   ret\n"
         END(ui_graph_far)
-
-        /* ui_graph_over(a0=g, a1=k, a2=x, a3=y, a4=j) -> a0 */
-        FUNC(ui_graph_over)
-        "ld t0, 0(a0)\n   li t1, 72\n   sext.w a1, a1\n   mul t2, a1, t1\n   add t2, t0, t2\n"
-        "sext.w a4, a4\n   mul t3, a4, t1\n   add t3, t0, t3\n"
-        "sext.w a2, a2\n   sext.w a3, a3\n"
-        "lw t4, 0(t3)\n   lw t5, 8(t3)\n   addw t5, t4, t5\n   slt t0, a2, t5\n"
-        "lw t5, 8(t2)\n   addw t5, a2, t5\n   slt t1, t4, t5\n   and t0, t0, t1\n"
-        "lw t4, 4(t3)\n   lw t5, 12(t3)\n   addw t5, t4, t5\n   slt t1, a3, t5\n   and t0, t0, t1\n"
-        "lw t5, 12(t2)\n   addw t5, a3, t5\n   slt t1, t4, t5\n   and a0, t0, t1\n   ret\n"
-        END(ui_graph_over)
 
         /* ui_graph_meet(a0=ax, a1=ay, a2=aw, a3=ah, a4=bx, a5=by, a6=bw, a7=bh) -> a0 */
         FUNC(ui_graph_meet)
@@ -19640,11 +13757,6 @@ __asm__(
         "9: ld s5, 40(sp)\n   ld s4, 32(sp)\n   ld s3, 24(sp)\n   ld s2, 16(sp)\n   ld s1, 8(sp)\n   ld s0, 0(sp)\n   addi sp, sp, 48\n   ret\n"
         END(ui_graph_port)
 
-        /* ui_graph_lerp(a0=a, a1=b, a2=t) -> a0 */
-        FUNC(ui_graph_lerp)
-        "sub t0, a1, a0\n   mul t0, t0, a2\n   srai t0, t0, 16\n   add a0, a0, t0\n   ret\n"
-        END(ui_graph_lerp)
-
         /* ui_graph_cubic(a0=p, a1=t) -> a0 */
         FUNC(ui_graph_cubic)
         "ld t0, 0(a0)\n   ld t1, 8(a0)\n   ld t2, 16(a0)\n   ld t3, 24(a0)\n"
@@ -19837,16 +13949,11 @@ ui_u64 doc_sel_start(const struct doc_selection *s);
 ui_u64 doc_sel_end(const struct doc_selection *s);
 ui_i32 doc_piece_line_end(const ui_u8 *bytes, ui_u32 length, ui_u32 at, ui_i32 next_lf);
 ui_i32 doc_grapheme_step(struct doc_gstate *state, ui_u16 props);
-ui_u64 doc_wb_before(const ui_u16 *props, ui_u64 i);
 void   doc_word_breaks(const ui_u16 *props, ui_u64 count, ui_u8 *breaks);
 ui_u64 doc_map(ui_u64 offset, const struct doc_edit *edits, ui_u64 count, ui_i32 stick);
 ui_u64 doc_block_eol(const ui_u8 *block, ui_u64 length);
 ui_u64 doc_block_line_len(const ui_u8 *block, ui_u64 length, ui_u64 at);
 void   doc_put_byte(ui_u8 *into, ui_u64 room, ui_u64 *out, ui_u8 byte);
-void   doc_token_put(struct doc_token *tokens, ui_u64 *count, ui_u64 room, ui_u64 start, ui_u64 length, ui_u8 role);
-ui_i32 doc_word_byte(ui_u8 byte);
-ui_i32 doc_in_list(const char *const *list, const ui_u8 *word, ui_u64 length);
-ui_u64 doc_scan_quoted(const ui_u8 *line, ui_u64 length, ui_u64 at, ui_u8 quote, ui_i32 escapes);
 ui_u32 doc_tokenize_plain(const ui_u8 *line, ui_u64 length, ui_u32 state, struct doc_token *tokens, ui_u64 *count, ui_u64 room);
 ui_u32 doc_keymap_find(const struct doc_keymap *map, ui_u32 code, ui_u32 character, ui_u32 modifiers);
 ui_u32 ui_caret_ramp(ui_i64 at, ui_i64 edge, ui_i32 rising);
@@ -19930,17 +14037,6 @@ __asm__(
         "16:\n mov w8, #2\n"
         "17:\n strb w8, [x0, #3]\n strb w2, [x0]\n mov w0, w10\n ret\n"
         END(doc_grapheme_step)
-
-        /* doc_wb_before(x0=props, x1=i) -> x0 */
-        FUNC(doc_wb_before)
-        BTI_C
-        "sub x1, x1, #1\n mov w4, #1\n mov w6, #0x00b0\n"
-        ".p2align 4\n1:\n cbz x1, 2f\n ldrh w2, [x0, x1, lsl #1]\n ubfx w2, w2, #4, #5\n "
-        "lsl w3, w4, w2\n tst w3, w6\n b.eq 2f\n "
-        "sub x5, x1, #1\n ldrh w2, [x0, x5, lsl #1]\n ubfx w2, w2, #4, #5\n "
-        "lsl w3, w4, w2\n tst w3, #0x000e\n b.ne 2f\n mov x1, x5\n b 1b\n"
-        "2:\n mov x0, x1\n ret\n"
-        END(doc_wb_before)
 
         /* doc_word_breaks(x0=props, x1=count, x2=breaks) */
         FUNC(doc_word_breaks)
@@ -20047,65 +14143,6 @@ __asm__(
         "ldr x4, [x2]\n add x5, x4, #1\n str x5, [x2]\n cmp x4, x1\n b.hs 1f\n strb w3, [x0, x4]\n"
         "1:\n ret\n"
         END(doc_put_byte)
-
-        /* doc_token_put(x0=tokens, x1=count, x2=room, x3=start, x4=length, w5=role) */
-        FUNC(doc_token_put)
-        BTI_C
-        "cbz x4, 3f\n ldr x6, [x1]\n cbz x6, 1f\n "
-        "sub x7, x6, #1\n add x8, x7, x7, lsl #1\n add x8, x0, x8, lsl #2\n "
-        "ldrb w9, [x8, #8]\n and w5, w5, #255\n cmp w9, w5\n b.ne 1f\n "
-        "ldp w9, w10, [x8]\n add w9, w9, w10\n cmp x9, x3\n b.ne 1f\n "
-        "add w10, w10, w4\n str w10, [x8, #4]\n ret\n"
-        "1:\n cmp x6, x2\n b.hs 3f\n add x8, x6, x6, lsl #1\n add x8, x0, x8, lsl #2\n "
-        "stp w3, w4, [x8]\n strb w5, [x8, #8]\n add x6, x6, #1\n str x6, [x1]\n"
-        "3:\n ret\n"
-        END(doc_token_put)
-
-        /* doc_word_byte(w0=byte) -> w0 */
-        FUNC(doc_word_byte)
-        BTI_C
-        "and w0, w0, #255\n orr w1, w0, #0x20\n sub w1, w1, #97\n cmp w1, #26\n cset w2, lo\n "
-        "sub w1, w0, #48\n cmp w1, #10\n cset w3, lo\n orr w2, w2, w3\n "
-        "cmp w0, #95\n cset w3, eq\n orr w2, w2, w3\n orr w0, w2, w0, lsr #7\n ret\n"
-        END(doc_word_byte)
-
-        /* doc_in_list(x0=list, x1=word, x2=length) -> w0 */
-        FUNC(doc_in_list)
-        BTI_C
-        "cbz x2, 5f\n ldrb w3, [x1]\n cbz w3, 4f\n"
-        ".p2align 4\n1:\n ldr x4, [x0], #8\n cbz x4, 4f\n ldrb w5, [x4]\n cmp w5, w3\n b.ne 1b\n "
-        "mov x6, #1\n"
-        ".p2align 4\n2:\n cmp x6, x2\n b.hs 3f\n ldrb w5, [x4, x6]\n cbz w5, 1b\n "
-        "ldrb w7, [x1, x6]\n cmp w5, w7\n b.ne 1b\n add x6, x6, #1\n b 2b\n"
-        "3:\n ldrb w5, [x4, x2]\n cbnz w5, 1b\n mov w0, #1\n ret\n"
-        ".p2align 4\n5:\n ldr x4, [x0], #8\n cbz x4, 4f\n ldrb w5, [x4]\n cbnz w5, 5b\n mov w0, #1\n ret\n"
-        "4:\n mov w0, #0\n ret\n"
-        END(doc_in_list)
-
-        /* doc_scan_quoted(x0=line, x1=length, x2=at, w3=quote, w4=escapes) -> x0: NEON 16B/iter */
-        FUNC(doc_scan_quoted)
-        BTI_C
-        "and w3, w3, #255\n cbnz w4, 10f\n "
-        /* escapes == 0: pure NEON scan for quote */
-        "dup v1.16b, w3\n"
-        ".p2align 4\n1:\n sub x5, x1, x2\n cmp x2, x1\n b.hs 9f\n cmp x5, #16\n b.lo 2f\n "
-        "ldr q0, [x0, x2]\n cmeq v3.16b, v0.16b, v1.16b\n shrn v3.8b, v3.8h, #4\n "
-        "fmov x6, d3\n cbnz x6, 3f\n add x2, x2, #16\n b 1b\n"
-        ".p2align 4\n2:\n ldrb w6, [x0, x2]\n cmp w6, w3\n b.eq 8f\n add x2, x2, #1\n cmp x2, x1\n b.lo 2b\n b 9f\n"
-        "3:\n rbit x6, x6\n clz x6, x6\n add x2, x2, x6, lsr #2\n b 8f\n"
-        /* escapes != 0: NEON scan for quote or '\\' */
-        "10:\n dup v1.16b, w3\n mov w7, #92\n dup v2.16b, w7\n"
-        ".p2align 4\n11:\n cmp x2, x1\n b.hs 9f\n sub x5, x1, x2\n cmp x5, #16\n b.lo 12f\n "
-        "ldr q0, [x0, x2]\n cmeq v3.16b, v0.16b, v1.16b\n cmeq v4.16b, v0.16b, v2.16b\n "
-        "orr v3.16b, v3.16b, v4.16b\n shrn v3.8b, v3.8h, #4\n fmov x6, d3\n cbnz x6, 13f\n "
-        "add x2, x2, #16\n b 11b\n"
-        "13:\n rbit x6, x6\n clz x6, x6\n add x2, x2, x6, lsr #2\n "
-        "ldrb w6, [x0, x2]\n cmp w6, w3\n b.eq 8f\n add x2, x2, #2\n b 11b\n"
-        ".p2align 4\n12:\n cmp x2, x1\n b.hs 9f\n ldrb w6, [x0, x2]\n cmp w6, w3\n b.eq 8f\n "
-        "cmp w6, #92\n mov x7, #1\n cinc x7, x7, eq\n add x2, x2, x7\n b 12b\n"
-        "8:\n add x0, x2, #1\n ret\n"
-        "9:\n mov x0, x1\n ret\n"
-        END(doc_scan_quoted)
 
         /* doc_tokenize_plain(x0=line, x1=length, w2=state, x3=tokens, x4=count, x5=room) -> w0 */
         FUNC(doc_tokenize_plain)
@@ -20319,21 +14356,6 @@ __asm__(
         SEH_ENDPROC
         END(doc_grapheme_step)
 
-        /* doc_wb_before(props, i) -> rax */
-        FUNC(doc_wb_before)
-#if COFF
-        "mov r8, rcx\n mov rax, rdx\n "
-#else
-        "mov r8, rdi\n mov rax, rsi\n "
-#endif
-        "dec rax\n"
-        ".p2align 4\n1:\n test rax, rax\n jz 2f\n movzx ecx, word ptr [r8 + rax*2]\n shr ecx, 4\n and ecx, 31\n "
-        "mov r9d, 1\n shl r9d, cl\n test r9d, 0x00b0\n jz 2f\n "
-        "movzx ecx, word ptr [r8 + rax*2 - 2]\n shr ecx, 4\n and ecx, 31\n "
-        "mov r9d, 1\n shl r9d, cl\n test r9d, 0x000e\n jnz 2f\n dec rax\n jmp 1b\n"
-        "2:\n ret\n"
-        END(doc_wb_before)
-
         /* doc_word_breaks(props, count, breaks) */
         FUNC(doc_word_breaks)
         SEH_PROC(doc_word_breaks)
@@ -20462,82 +14484,6 @@ __asm__(
         "cmp rax, " X64_ARG1 "\n jae 1f\n mov r11d, " X64_ARG3D "\n mov byte ptr [" X64_ARG0 " + rax], r11b\n"
         "1:\n ret\n"
         END(doc_put_byte)
-
-        /* doc_token_put(tokens, count, room, start, length, role) */
-        FUNC(doc_token_put)
-#if COFF
-        "mov r10, [rsp + 40]\n test r10, r10\n jz 3f\n movzx r11d, byte ptr [rsp + 48]\n "
-        "mov rax, [rdx]\n test rax, rax\n jz 1f\n "
-        "lea rax, [rax - 1]\n lea rax, [rax + rax*2]\n lea rax, [rcx + rax*4]\n "
-        "cmp byte ptr [rax + 8], r11b\n jne 1f\n "
-        "mov ecx, dword ptr [rax]\n add ecx, dword ptr [rax + 4]\n cmp rcx, r9\n jne 1f\n "
-        "add dword ptr [rax + 4], r10d\n ret\n"
-        "1:\n mov rax, [rdx]\n cmp rax, r8\n jae 3f\n "
-        "lea r8, [rax + rax*2]\n lea r8, [rcx + r8*4]\n "
-        "mov dword ptr [r8], r9d\n mov dword ptr [r8 + 4], r10d\n mov byte ptr [r8 + 8], r11b\n "
-        "inc rax\n mov [rdx], rax\n"
-        "3:\n ret\n"
-#else
-        "test r8, r8\n jz 3f\n movzx r9d, r9b\n "
-        "mov rax, [rsi]\n test rax, rax\n jz 1f\n "
-        "lea r10, [rax - 1]\n lea r10, [r10 + r10*2]\n lea r10, [rdi + r10*4]\n "
-        "cmp byte ptr [r10 + 8], r9b\n jne 1f\n "
-        "mov r11d, dword ptr [r10]\n add r11d, dword ptr [r10 + 4]\n cmp r11, rcx\n jne 1f\n "
-        "add dword ptr [r10 + 4], r8d\n ret\n"
-        "1:\n cmp rax, rdx\n jae 3f\n "
-        "lea r10, [rax + rax*2]\n lea r10, [rdi + r10*4]\n "
-        "mov dword ptr [r10], ecx\n mov dword ptr [r10 + 4], r8d\n mov byte ptr [r10 + 8], r9b\n "
-        "inc rax\n mov [rsi], rax\n"
-        "3:\n ret\n"
-#endif
-        END(doc_token_put)
-
-        /* doc_word_byte(byte) -> eax */
-        FUNC(doc_word_byte)
-        "mov r10d, " X64_ARG0D "\n and r10d, 255\n mov eax, r10d\n or eax, 0x20\n sub eax, 97\n cmp eax, 26\n setb al\n "
-        "lea r11d, [r10d - 48]\n cmp r11d, 10\n setb r11b\n or al, r11b\n "
-        "cmp r10d, 95\n sete r11b\n or al, r11b\n shr r10d, 7\n or al, r10b\n movzx eax, al\n ret\n"
-        END(doc_word_byte)
-
-        /* doc_in_list(list, word, length) -> eax */
-        FUNC(doc_in_list)
-        "test " X64_ARG2 ", " X64_ARG2 "\n jz 5f\n movzx r10d, byte ptr [" X64_ARG1 "]\n test r10d, r10d\n jz 4f\n"
-        "1:\n mov rax, [" X64_ARG0 "]\n add " X64_ARG0 ", 8\n test rax, rax\n jz 4f\n "
-        "cmp byte ptr [rax], r10b\n jne 1b\n mov r11d, 1\n"
-        "2:\n cmp r11, " X64_ARG2 "\n jae 3f\n movzx r9d, byte ptr [rax + r11]\n test r9d, r9d\n jz 1b\n "
-        "cmp r9b, byte ptr [" X64_ARG1 " + r11]\n jne 1b\n inc r11\n jmp 2b\n"
-        "3:\n cmp byte ptr [rax + " X64_ARG2 "], 0\n jne 1b\n mov eax, 1\n ret\n"
-        "5:\n mov rax, [" X64_ARG0 "]\n add " X64_ARG0 ", 8\n test rax, rax\n jz 4f\n "
-        "cmp byte ptr [rax], 0\n jne 5b\n mov eax, 1\n ret\n"
-        "4:\n xor eax, eax\n ret\n"
-        END(doc_in_list)
-
-        /* doc_scan_quoted(line, length, at, quote, escapes) -> rax: SSE2 16B/iter */
-        FUNC(doc_scan_quoted)
-#if COFF
-        "mov r10, rcx\n mov r11, rdx\n mov rax, r8\n movzx ecx, r9b\n mov edx, dword ptr [rsp + 40]\n "
-#else
-        "mov r10, rdi\n mov r11, rsi\n mov rax, rdx\n movzx ecx, cl\n mov edx, r8d\n "
-#endif
-        /* r10=line, r11=length, rax=at, ecx=quote, edx=escapes */
-        "mov r8d, ecx\n imul r8d, r8d, 0x01010101\n movd xmm1, r8d\n pshufd xmm1, xmm1, 0\n "
-        "test edx, edx\n jnz 10f\n"
-        ".p2align 4\n1:\n cmp rax, r11\n jae 9f\n mov r9, r11\n sub r9, rax\n cmp r9, 16\n jb 2f\n "
-        "movdqu xmm0, xmmword ptr [r10 + rax]\n pcmpeqb xmm0, xmm1\n pmovmskb r8d, xmm0\n "
-        "test r8d, r8d\n jnz 3f\n add rax, 16\n jmp 1b\n"
-        "3:\n bsf r8d, r8d\n lea rax, [rax + r8 + 1]\n ret\n"
-        ".p2align 4\n2:\n cmp byte ptr [r10 + rax], cl\n je 8f\n inc rax\n cmp rax, r11\n jb 2b\n mov rax, r11\n ret\n"
-        "10:\n mov r8d, 0x5c5c5c5c\n movd xmm2, r8d\n pshufd xmm2, xmm2, 0\n"
-        ".p2align 4\n11:\n cmp rax, r11\n jae 9f\n mov r9, r11\n sub r9, rax\n cmp r9, 16\n jb 12f\n "
-        "movdqu xmm0, xmmword ptr [r10 + rax]\n movdqa xmm3, xmm0\n pcmpeqb xmm0, xmm1\n "
-        "pcmpeqb xmm3, xmm2\n por xmm0, xmm3\n pmovmskb r8d, xmm0\n test r8d, r8d\n jnz 13f\n "
-        "add rax, 16\n jmp 11b\n"
-        "13:\n bsf r8d, r8d\n add rax, r8\n cmp byte ptr [r10 + rax], cl\n je 8f\n add rax, 2\n jmp 11b\n"
-        ".p2align 4\n12:\n cmp rax, r11\n jae 9f\n movzx r8d, byte ptr [r10 + rax]\n cmp r8d, ecx\n je 8f\n "
-        "cmp r8d, 92\n sete r8b\n movzx r8d, r8b\n lea rax, [rax + r8 + 1]\n jmp 12b\n"
-        "8:\n inc rax\n ret\n"
-        "9:\n mov rax, r11\n ret\n"
-        END(doc_scan_quoted)
 
         /* doc_tokenize_plain(line, length, state, tokens, count, room) -> eax */
         FUNC(doc_tokenize_plain)
@@ -20795,16 +14741,6 @@ __asm__(
         "84:\n sb t6, 3(a0)\n sb t0, 0(a0)\n mv a0, a7\n ret\n"
         END(doc_grapheme_step)
 
-        /* doc_wb_before(a0=props, a1=i) -> a0 */
-        FUNC(doc_wb_before)
-        "addi a1, a1, -1\n li t3, 1\n"
-        ".p2align 4\n1:\n beqz a1, 2f\n slli t0, a1, 1\n add t0, a0, t0\n lhu t1, 0(t0)\n "
-        "srli t1, t1, 4\n andi t1, t1, 31\n sll t2, t3, t1\n andi t2, t2, 0xb0\n beqz t2, 2f\n "
-        "lhu t1, -2(t0)\n srli t1, t1, 4\n andi t1, t1, 31\n sll t2, t3, t1\n andi t2, t2, 0x0e\n bnez t2, 2f\n "
-        "addi a1, a1, -1\n j 1b\n"
-        "2:\n mv a0, a1\n ret\n"
-        END(doc_wb_before)
-
         /* doc_word_breaks(a0=props, a1=count, a2=breaks) */
         FUNC(doc_word_breaks)
         "addi sp, sp, -48\n sd s0, 0(sp)\n sd s1, 8(sp)\n sd s2, 16(sp)\n sd s3, 24(sp)\n sd s4, 32(sp)\n sd s5, 40(sp)\n "
@@ -20898,46 +14834,6 @@ __asm__(
         "ld t0, 0(a2)\n addi t1, t0, 1\n sd t1, 0(a2)\n bgeu t0, a1, 1f\n add t2, a0, t0\n sb a3, 0(t2)\n"
         "1:\n ret\n"
         END(doc_put_byte)
-
-        /* doc_token_put(a0=tokens, a1=count, a2=room, a3=start, a4=length, a5=role) */
-        FUNC(doc_token_put)
-        "beqz a4, 3f\n andi a5, a5, 255\n ld t0, 0(a1)\n beqz t0, 1f\n "
-        "addi t1, t0, -1\n slli t2, t1, 1\n add t1, t1, t2\n slli t1, t1, 2\n add t1, a0, t1\n "
-        "lbu t2, 8(t1)\n bne t2, a5, 1f\n lwu t2, 0(t1)\n lwu t3, 4(t1)\n "
-        "addw t4, t2, t3\n slli t4, t4, 32\n srli t4, t4, 32\n bne t4, a3, 1f\n "
-        "addw t3, t3, a4\n sw t3, 4(t1)\n ret\n"
-        "1:\n bgeu t0, a2, 3f\n slli t2, t0, 1\n add t1, t0, t2\n slli t1, t1, 2\n add t1, a0, t1\n "
-        "sw a3, 0(t1)\n sw a4, 4(t1)\n sb a5, 8(t1)\n addi t0, t0, 1\n sd t0, 0(a1)\n"
-        "3:\n ret\n"
-        END(doc_token_put)
-
-        /* doc_word_byte(a0=byte) -> a0 */
-        FUNC(doc_word_byte)
-        "andi t0, a0, 255\n ori t1, t0, 0x20\n addi t1, t1, -97\n sltiu t2, t1, 26\n "
-        "addi t1, t0, -48\n sltiu t3, t1, 10\n or t2, t2, t3\n "
-        "addi t1, t0, -95\n seqz t3, t1\n or t2, t2, t3\n srli t3, t0, 7\n or a0, t2, t3\n ret\n"
-        END(doc_word_byte)
-
-        /* doc_in_list(a0=list, a1=word, a2=length) -> a0 */
-        FUNC(doc_in_list)
-        "beqz a2, 5f\n lbu t0, 0(a1)\n beqz t0, 4f\n"
-        ".p2align 4\n1:\n ld t1, 0(a0)\n addi a0, a0, 8\n beqz t1, 4f\n lbu t2, 0(t1)\n bne t2, t0, 1b\n li t3, 1\n"
-        ".p2align 4\n2:\n bgeu t3, a2, 3f\n add t4, t1, t3\n lbu t2, 0(t4)\n beqz t2, 1b\n "
-        "add t5, a1, t3\n lbu t6, 0(t5)\n bne t2, t6, 1b\n addi t3, t3, 1\n j 2b\n"
-        "3:\n add t4, t1, a2\n lbu t2, 0(t4)\n bnez t2, 1b\n li a0, 1\n ret\n"
-        "5:\n ld t1, 0(a0)\n addi a0, a0, 8\n beqz t1, 4f\n lbu t2, 0(t1)\n bnez t2, 5b\n li a0, 1\n ret\n"
-        "4:\n li a0, 0\n ret\n"
-        END(doc_in_list)
-
-        /* doc_scan_quoted(a0=line, a1=length, a2=at, a3=quote, a4=escapes) -> a0 */
-        FUNC(doc_scan_quoted)
-        "andi a3, a3, 255\n li t2, 92\n"
-        ".p2align 4\n1:\n bgeu a2, a1, 3f\n add t0, a0, a2\n lbu t1, 0(t0)\n beq t1, a3, 2f\n "
-        "beqz a4, 11f\n bne t1, t2, 11f\n addi a2, a2, 2\n j 1b\n"
-        "11:\n addi a2, a2, 1\n j 1b\n"
-        "2:\n addi a0, a2, 1\n ret\n"
-        "3:\n mv a0, a1\n ret\n"
-        END(doc_scan_quoted)
 
         /* doc_tokenize_plain(a0=line, a1=length, a2=state, a3=tokens, a4=count, a5=room) -> a0 */
         FUNC(doc_tokenize_plain)
@@ -21307,7 +15203,6 @@ ui_i64 ui_body_seconds(ui_i64 ns);
 ui_i64 ui_body_clamp(const struct ui_body *b, ui_i64 x);
 ui_i64 ui_body_past(const struct ui_body *b, ui_i64 x);
 void   ui_body_bump(struct ui_body *b, ui_i64 out, ui_i64 at, ui_i32 stream);
-void   ui_body_retract(struct ui_body *b, ui_i64 amount);
 void   ui_body_fit(struct ui_body *b, ui_i64 view, ui_i64 content);
 ui_i32 ui_body_going(const struct ui_body *b);
 void   ui_body_fit_end(struct ui_body *b, ui_i64 view, ui_i64 content, ui_i32 pinned);
@@ -21431,16 +15326,6 @@ __asm__(
         "csel x9, x7, x9, gt\n   neg x7, x7\n   cmp x9, x7\n   csel x9, x7, x9, lt\n   str x9, [x0, #88]\n"
         "9: ret\n"
         END(ui_body_bump)
-
-        /* 6. ui_body_retract(x0=b, x1=amount) */
-        FUNC(ui_body_retract)
-        BTI_C
-        "ldr w2, [x0, #56]\n   cmp w2, #5\n   b.ne 9f\n   cbz x1, 9f\n   ldr x3, [x0, #72]\n"
-        "ldr x4, [x0, #16]\n   sub x3, x3, x1\n   cmp x1, #0\n   b.lt 1f\n   cmp x3, x4\n"
-        "csel x3, x4, x3, lt\n   str x3, [x0, #72]\n   ret\n"
-        "1: cmp x3, x4\n   csel x3, x4, x3, gt\n   str x3, [x0, #72]\n"
-        "9: ret\n"
-        END(ui_body_retract)
 
         /* 7. ui_body_fit(x0=b, x1=view, x2=content) */
         FUNC(ui_body_fit)
@@ -21866,16 +15751,6 @@ __asm__(
         "9: pop r13\n   pop r12\n   pop rbx\n   ret\n"
         SEH_ENDPROC
         END(ui_body_bump)
-
-        /* 6. ui_body_retract(b, amount) */
-        FUNC(ui_body_retract)
-        "cmp dword ptr [" X64_ARG0 " + 56], 5\n   jne 9f\n   test " X64_ARG1 ", " X64_ARG1 "\n   jz 9f\n"
-        "mov rax, [" X64_ARG0 " + 72]\n   mov r8, [" X64_ARG0 " + 16]\n   sub rax, " X64_ARG1 "\n"
-        "test " X64_ARG1 ", " X64_ARG1 "\n   js 1f\n   cmp rax, r8\n   cmovl rax, r8\n"
-        "mov [" X64_ARG0 " + 72], rax\n   ret\n"
-        "1: cmp rax, r8\n   cmovg rax, r8\n   mov [" X64_ARG0 " + 72], rax\n"
-        "9: ret\n"
-        END(ui_body_retract)
 
         /* 7. ui_body_fit(b, view, content) */
         FUNC(ui_body_fit)
@@ -22305,16 +16180,6 @@ __asm__(
         "9: ld s3, 8(sp)\n   ld s2, 16(sp)\n   ld s1, 24(sp)\n   ld s0, 32(sp)\n   ld ra, 40(sp)\n"
         "addi sp, sp, 48\n   ret\n"
         END(ui_body_bump)
-
-        /* 6. ui_body_retract(a0=b, a1=amount) */
-        FUNC(ui_body_retract)
-        "lw t0, 56(a0)\n   li t1, 5\n   bne t0, t1, 9f\n   beqz a1, 9f\n"
-        "ld t2, 72(a0)\n   ld t3, 16(a0)\n   sub t2, t2, a1\n   blt a1, zero, 1f\n"
-        "bge t2, t3, 2f\n   mv t2, t3\n   j 2f\n"
-        "1: ble t2, t3, 2f\n   mv t2, t3\n"
-        "2: sd t2, 72(a0)\n"
-        "9: ret\n"
-        END(ui_body_retract)
 
         /* 7. ui_body_fit(a0=b, a1=view, a2=content) */
         FUNC(ui_body_fit)
