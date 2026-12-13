@@ -9,21 +9,72 @@
         preferred local server endpoint and model for any Moonwater component.
 */
 
+#define AI_CONFIG_DIR "/etc/moonwater/ai"
+#define AI_PROVIDERS_FILE "/etc/moonwater/ai/providers.conf"
+#define AI_POLICY_FILE "/etc/moonwater/ai/policy.conf"
+#define AI_KEYS_FILE "/etc/moonwater/ai/keys.conf"
+
 #define AI_MAX_SERVERS 16
+#define AI_MAX_PROVIDERS 16
+#define AI_MAX_ALIASES 16
 #define AI_MAX_MODELS 48
 #define AI_MAX_APPS 32
 #define AI_MAX_DIR 64
 #define AI_MAX_PROCS 512
 #define AI_NAME_MAX 96
 #define AI_PATH_MAX 256
+#define AI_ENDPOINT_MAX 192
+#define AI_DEFAULT_GATEWAY_PORT 11435
+
+enum ai_tier
+{
+        AI_TIER_LOCAL = 0,
+        AI_TIER_PEER = 1,
+        AI_TIER_EXTERNAL = 2,
+};
+
+enum ai_dialect
+{
+        AI_DIALECT_OPENAI = 0,
+        AI_DIALECT_OLLAMA = 1,
+        AI_DIALECT_ANTHROPIC = 2,
+        AI_DIALECT_GEMINI = 3,
+};
 
 struct ai_server
 {
         char name[AI_NAME_MAX];
         char bin[AI_PATH_MAX];
-        char endpoint[64];
+        char endpoint[AI_ENDPOINT_MAX];
         unsigned short port;
         b32 running;
+};
+
+struct ai_provider
+{
+        char name[AI_NAME_MAX];
+        unsigned char tier;
+        unsigned char dialect;
+        char endpoint[AI_ENDPOINT_MAX];
+        char default_model[AI_NAME_MAX];
+        char flags[32];
+        b32 has_key;
+};
+
+struct ai_alias
+{
+        char name[AI_NAME_MAX];
+        char target[AI_NAME_MAX];
+};
+
+struct ai_policy
+{
+        unsigned char max_tier;
+        unsigned short gateway_port;
+        char default_provider[AI_NAME_MAX];
+        char default_model[AI_NAME_MAX];
+        struct ai_alias aliases[AI_MAX_ALIASES];
+        positive alias_count;
 };
 
 struct ai_model
@@ -45,19 +96,24 @@ struct ai_inventory
 {
         struct ai_server servers[AI_MAX_SERVERS];
         positive server_count;
+        struct ai_provider externals[AI_MAX_PROVIDERS];
+        positive external_count;
         struct ai_model models[AI_MAX_MODELS];
         positive model_count;
         struct ai_app apps[AI_MAX_APPS];
         positive app_count;
+        struct ai_policy policy;
 };
 
 struct ai_route
 {
         b32 ready;
         b32 server_running;
+        unsigned char tier;
+        unsigned char dialect;
         unsigned short port;
         char server_name[AI_NAME_MAX];
-        char endpoint[64];
+        char endpoint[AI_ENDPOINT_MAX];
         char model[AI_NAME_MAX];
         char model_source[32];
 };
@@ -377,6 +433,357 @@ static fn ai_scan_files(const char address_to base, struct ai_inventory address_
         system_close(dir);
 }
 
+static const char address_to ai_tier_name(unsigned char tier)
+{
+        if (tier == AI_TIER_LOCAL)
+                return "local";
+        if (tier == AI_TIER_PEER)
+                return "peer";
+        return "external";
+}
+
+static b32 ai_tier_parse(const char address_to text, unsigned char address_to out)
+{
+        positive len;
+        if (!text || !text[0] || !out)
+                return false;
+        len = string_length((string_address)text);
+        if (len == 5 && memory_compare_ascii_case(text, "local", 5) == 0)
+                return *out = AI_TIER_LOCAL, true;
+        if (len == 4 && memory_compare_ascii_case(text, "peer", 4) == 0)
+                return *out = AI_TIER_PEER, true;
+        if (len == 8 && memory_compare_ascii_case(text, "external", 8) == 0)
+                return *out = AI_TIER_EXTERNAL, true;
+        return false;
+}
+
+static const char address_to ai_dialect_name(unsigned char dialect)
+{
+        if (dialect == AI_DIALECT_OLLAMA)
+                return "ollama";
+        if (dialect == AI_DIALECT_ANTHROPIC)
+                return "anthropic";
+        if (dialect == AI_DIALECT_GEMINI)
+                return "gemini";
+        return "openai";
+}
+
+static b32 ai_dialect_parse(const char address_to text, unsigned char address_to out)
+{
+        positive len;
+        if (!text || !text[0] || !out)
+                return false;
+        len = string_length((string_address)text);
+        if (len == 6 && memory_compare_ascii_case(text, "openai", 6) == 0)
+                return *out = AI_DIALECT_OPENAI, true;
+        if (len == 6 && memory_compare_ascii_case(text, "ollama", 6) == 0)
+                return *out = AI_DIALECT_OLLAMA, true;
+        if (len == 9 && memory_compare_ascii_case(text, "anthropic", 9) == 0)
+                return *out = AI_DIALECT_ANTHROPIC, true;
+        if (len == 6 && memory_compare_ascii_case(text, "gemini", 6) == 0)
+                return *out = AI_DIALECT_GEMINI, true;
+        return false;
+}
+
+static b32 ai_write_atomic(const char address_to path, const void address_to bytes, positive length, positive mode)
+{
+        char stage[AI_PATH_MAX + 8];
+        positive plen = string_length((string_address)path);
+        bipolar handle;
+        b32 ok;
+        if (plen == 0 || plen + 5 > sizeof(stage))
+                return false;
+        (void)system_call_3(syscall(mkdirat), (positive)AT_FDCWD, (positive) "/etc/moonwater", 0755);
+        (void)system_call_3(syscall(mkdirat), (positive)AT_FDCWD, (positive)AI_CONFIG_DIR, 0755);
+        memory_copy(stage, path, plen);
+        memory_copy(stage + plen, ".new", 5);
+        (void)system_remove_at(AT_FDCWD, (string_address)stage, 0);
+        handle = system_open_at_mode(AT_FDCWD, (string_address)stage, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, mode);
+        if (handle < 0)
+                return false;
+        ok = system_call_2(syscall(fchmod), (positive)handle, mode) >= 0 &&
+             (!length || system_write_all((positive)handle, bytes, length) == (bipolar)length);
+        system_close(handle);
+        if (!ok || system_rename_at(AT_FDCWD, (string_address)stage, AT_FDCWD, (string_address)path, 0) < 0)
+                return (void)system_remove_at(AT_FDCWD, (string_address)stage, 0), false;
+        return true;
+}
+
+static b32 ai_field_clean(const char address_to text)
+{
+        if (!text || !text[0])
+                return false;
+        for (positive i = 0; text[i]; i++)
+        {
+                unsigned char c = (unsigned char)text[i];
+                if (c < 0x20 || c == 0x7f || c == '\t' || c == '\n' || c == '\r')
+                        return false;
+        }
+        return true;
+}
+
+static fn ai_policy_load(struct ai_policy address_to out)
+{
+        p8 buf[4096];
+        bipolar got;
+        if (!out)
+                return;
+        memory_zero(out, sizeof(*out));
+        out->max_tier = AI_TIER_EXTERNAL;
+        out->gateway_port = AI_DEFAULT_GATEWAY_PORT;
+        got = file_slurp_regular_at(AT_FDCWD, (string_address)AI_POLICY_FILE, buf, sizeof(buf), O_NOFOLLOW);
+        if (got <= 0)
+                return;
+        for (positive at = 0; at < (positive)got;)
+        {
+                positive start = at, end_at;
+                while (at < (positive)got && buf[at] != '\n')
+                        at++;
+                end_at = at;
+                if (at < (positive)got)
+                        at++;
+                while (end_at > start && (buf[end_at - 1] == '\r' || buf[end_at - 1] == ' '))
+                        end_at--;
+                if (end_at <= start || buf[start] == '#')
+                        continue;
+                buf[end_at] = 0;
+                {
+                        const char address_to line = (const char address_to)(buf + start);
+                        positive len = end_at - start;
+                        if (len > 9 && memory_compare_ascii_case(line, "max_tier=", 9) == 0)
+                                (void)ai_tier_parse(line + 9, &out->max_tier);
+                        else if (len > 17 && memory_compare_ascii_case(line, "default_provider=", 17) == 0)
+                                ai_sanitize_copy(out->default_provider, sizeof(out->default_provider), line + 17);
+                        else if (len > 14 && memory_compare_ascii_case(line, "default_model=", 14) == 0)
+                                ai_sanitize_copy(out->default_model, sizeof(out->default_model), line + 14);
+                        else if (len > 13 && memory_compare_ascii_case(line, "gateway_port=", 13) == 0)
+                        {
+                                positive port = 0;
+                                for (positive k = 13; line[k] >= '0' && line[k] <= '9' && port < 65536; k++)
+                                        port = port * 10 + (positive)(line[k] - '0');
+                                if (port >= 1024 && port <= 65535)
+                                        out->gateway_port = (unsigned short)port;
+                        }
+                        else if (len > 6 && memory_compare_ascii_case(line, "alias ", 6) == 0 && out->alias_count < AI_MAX_ALIASES)
+                        {
+                                const char address_to body = line + 6;
+                                positive eq = 0;
+                                while (body[eq] && body[eq] != '=')
+                                        eq++;
+                                if (eq > 0 && body[eq] == '=' && body[eq + 1])
+                                {
+                                        struct ai_alias address_to al = &out->aliases[out->alias_count++];
+                                        positive cap = eq + 1 < sizeof(al->name) ? eq + 1 : sizeof(al->name);
+                                        string_copy_bounded((string_address)al->name, (string_address)body, cap);
+                                        ai_sanitize_copy(al->target, sizeof(al->target), body + eq + 1);
+                                }
+                        }
+                }
+        }
+}
+
+static b32 ai_policy_save(const struct ai_policy address_to p)
+{
+        char buf[4096];
+        char port_str[16];
+        positive port = p->gateway_port ? p->gateway_port : AI_DEFAULT_GATEWAY_PORT;
+        positive pi = 0;
+        buf[0] = 0;
+        string_append_bounded((string_address)buf, (string_address) "max_tier=", sizeof(buf));
+        string_append_bounded((string_address)buf, (string_address)ai_tier_name(p->max_tier), sizeof(buf));
+        string_append_bounded((string_address)buf, (string_address) "\n", sizeof(buf));
+        if (p->default_provider[0])
+        {
+                string_append_bounded((string_address)buf, (string_address) "default_provider=", sizeof(buf));
+                string_append_bounded((string_address)buf, (string_address)p->default_provider, sizeof(buf));
+                string_append_bounded((string_address)buf, (string_address) "\n", sizeof(buf));
+        }
+        if (p->default_model[0])
+        {
+                string_append_bounded((string_address)buf, (string_address) "default_model=", sizeof(buf));
+                string_append_bounded((string_address)buf, (string_address)p->default_model, sizeof(buf));
+                string_append_bounded((string_address)buf, (string_address) "\n", sizeof(buf));
+        }
+        {
+                char rev[16];
+                positive r = 0;
+                while (port > 0 && r < sizeof(rev))
+                        rev[r++] = (char)('0' + (port % 10)), port /= 10;
+                while (r > 0 && pi + 1 < sizeof(port_str))
+                        port_str[pi++] = rev[--r];
+                port_str[pi] = 0;
+        }
+        string_append_bounded((string_address)buf, (string_address) "gateway_port=", sizeof(buf));
+        string_append_bounded((string_address)buf, (string_address)port_str, sizeof(buf));
+        string_append_bounded((string_address)buf, (string_address) "\n", sizeof(buf));
+        for (positive i = 0; i < p->alias_count && i < AI_MAX_ALIASES; i++)
+        {
+                if (!p->aliases[i].name[0] || !p->aliases[i].target[0])
+                        continue;
+                string_append_bounded((string_address)buf, (string_address) "alias ", sizeof(buf));
+                string_append_bounded((string_address)buf, (string_address)p->aliases[i].name, sizeof(buf));
+                string_append_bounded((string_address)buf, (string_address) "=", sizeof(buf));
+                string_append_bounded((string_address)buf, (string_address)p->aliases[i].target, sizeof(buf));
+                string_append_bounded((string_address)buf, (string_address) "\n", sizeof(buf));
+        }
+        return ai_write_atomic(AI_POLICY_FILE, buf, string_length((string_address)buf), 0644);
+}
+
+static fn ai_keys_mark(struct ai_provider address_to list, positive count)
+{
+        p8 buf[8192];
+        bipolar got = file_slurp_regular_at(AT_FDCWD, (string_address)AI_KEYS_FILE, buf, sizeof(buf), O_NOFOLLOW);
+        if (got <= 0)
+        {
+                memory_wipe(buf, sizeof(buf));
+                return;
+        }
+        for (positive at = 0; at < (positive)got;)
+        {
+                positive start = at, end_at, tab;
+                while (at < (positive)got && buf[at] != '\n')
+                        at++;
+                end_at = at;
+                if (at < (positive)got)
+                        at++;
+                tab = start;
+                while (tab < end_at && buf[tab] != '\t')
+                        tab++;
+                if (tab > start && tab + 1 < end_at)
+                {
+                        positive nlen = tab - start;
+                        for (positive i = 0; i < count; i++)
+                        {
+                                if (string_length((string_address)list[i].name) == nlen &&
+                                    memory_compare_ascii_case(list[i].name, buf + start, nlen) == 0)
+                                        list[i].has_key = true;
+                        }
+                }
+        }
+        memory_wipe(buf, sizeof(buf));
+}
+
+static b32 ai_key_set(const char address_to provider, const char address_to secret)
+{
+        p8 old_buf[8192];
+        p8 new_buf[8192];
+        bipolar got;
+        positive plen = string_length((string_address)provider);
+        b32 ok;
+        new_buf[0] = 0;
+        got = file_slurp_regular_at(AT_FDCWD, (string_address)AI_KEYS_FILE, old_buf, sizeof(old_buf), O_NOFOLLOW);
+        if (got > 0)
+        {
+                for (positive at = 0; at < (positive)got;)
+                {
+                        positive start = at, end_at, tab;
+                        while (at < (positive)got && old_buf[at] != '\n')
+                                at++;
+                        end_at = at;
+                        if (at < (positive)got)
+                                at++;
+                        while (end_at > start && old_buf[end_at - 1] == '\r')
+                                end_at--;
+                        if (end_at <= start)
+                                continue;
+                        tab = start;
+                        while (tab < end_at && old_buf[tab] != '\t')
+                                tab++;
+                        if (tab - start == plen && memory_compare_ascii_case(old_buf + start, provider, plen) == 0)
+                                continue;
+                        old_buf[end_at] = 0;
+                        string_append_bounded((string_address)new_buf, (string_address)(old_buf + start), sizeof(new_buf));
+                        string_append_bounded((string_address)new_buf, (string_address) "\n", sizeof(new_buf));
+                }
+        }
+        if (secret && secret[0])
+        {
+                string_append_bounded((string_address)new_buf, (string_address)provider, sizeof(new_buf));
+                string_append_bounded((string_address)new_buf, (string_address) "\t", sizeof(new_buf));
+                string_append_bounded((string_address)new_buf, (string_address)secret, sizeof(new_buf));
+                string_append_bounded((string_address)new_buf, (string_address) "\n", sizeof(new_buf));
+        }
+        ok = ai_write_atomic(AI_KEYS_FILE, new_buf, string_length((string_address)new_buf), 0600);
+        memory_wipe(old_buf, sizeof(old_buf));
+        memory_wipe(new_buf, sizeof(new_buf));
+        return ok;
+}
+
+static positive ai_providers_load(struct ai_provider address_to out, positive cap)
+{
+        p8 buf[8192];
+        bipolar got;
+        positive count = 0;
+        if (!out || !cap)
+                return 0;
+        got = file_slurp_regular_at(AT_FDCWD, (string_address)AI_PROVIDERS_FILE, buf, sizeof(buf), O_NOFOLLOW);
+        if (got <= 0)
+                return 0;
+        for (positive at = 0; at < (positive)got && count < cap;)
+        {
+                positive start = at, end_at;
+                const char address_to fields[5] = {null, null, null, null, null};
+                positive nf = 0;
+                while (at < (positive)got && buf[at] != '\n')
+                        at++;
+                end_at = at;
+                if (at < (positive)got)
+                        at++;
+                while (end_at > start && buf[end_at - 1] == '\r')
+                        end_at--;
+                if (end_at <= start || buf[start] == '#')
+                        continue;
+                buf[end_at] = 0;
+                fields[nf++] = (const char address_to)(buf + start);
+                for (positive k = start; k < end_at && nf < 5; k++)
+                {
+                        if (buf[k] == '\t')
+                        {
+                                buf[k] = 0;
+                                fields[nf++] = (const char address_to)(buf + k + 1);
+                        }
+                }
+                if (nf < 3 || !fields[0][0] || !fields[2][0])
+                        continue;
+                {
+                        struct ai_provider address_to p = &out[count];
+                        memory_zero(p, sizeof(*p));
+                        p->tier = AI_TIER_EXTERNAL;
+                        if (!ai_dialect_parse(fields[1], &p->dialect))
+                                p->dialect = AI_DIALECT_OPENAI;
+                        ai_sanitize_copy(p->name, sizeof(p->name), fields[0]);
+                        ai_sanitize_copy(p->endpoint, sizeof(p->endpoint), fields[2]);
+                        if (nf >= 4 && fields[3][0])
+                                ai_sanitize_copy(p->default_model, sizeof(p->default_model), fields[3]);
+                        if (nf >= 5 && fields[4][0])
+                                ai_sanitize_copy(p->flags, sizeof(p->flags), fields[4]);
+                        count++;
+                }
+        }
+        ai_keys_mark(out, count);
+        return count;
+}
+
+static b32 ai_providers_save(const struct ai_provider address_to list, positive count)
+{
+        char buf[8192];
+        buf[0] = 0;
+        for (positive i = 0; i < count && i < AI_MAX_PROVIDERS; i++)
+        {
+                string_append_bounded((string_address)buf, (string_address)list[i].name, sizeof(buf));
+                string_append_bounded((string_address)buf, (string_address) "\t", sizeof(buf));
+                string_append_bounded((string_address)buf, (string_address)ai_dialect_name(list[i].dialect), sizeof(buf));
+                string_append_bounded((string_address)buf, (string_address) "\t", sizeof(buf));
+                string_append_bounded((string_address)buf, (string_address)list[i].endpoint, sizeof(buf));
+                string_append_bounded((string_address)buf, (string_address) "\t", sizeof(buf));
+                string_append_bounded((string_address)buf, (string_address)list[i].default_model, sizeof(buf));
+                string_append_bounded((string_address)buf, (string_address) "\t", sizeof(buf));
+                string_append_bounded((string_address)buf, (string_address)list[i].flags, sizeof(buf));
+                string_append_bounded((string_address)buf, (string_address) "\n", sizeof(buf));
+        }
+        return ai_write_atomic(AI_PROVIDERS_FILE, buf, string_length((string_address)buf), 0644);
+}
+
 static fn ai_discover(struct ai_inventory address_to out)
 {
         static const struct
@@ -480,40 +887,88 @@ static fn ai_discover(struct ai_inventory address_to out)
                         string_copy_bounded((string_address)dst->launch, (string_address)path, sizeof(dst->launch));
                 }
         }
+
+        ai_policy_load(&out->policy);
+        out->external_count = ai_providers_load(out->externals, AI_MAX_PROVIDERS);
+        for (positive e = 0; e < out->external_count && out->model_count < AI_MAX_MODELS; e++)
+        {
+                if (out->externals[e].default_model[0])
+                        ai_add_model(out, out->externals[e].default_model, out->externals[e].name, "remote", out->externals[e].endpoint);
+        }
 }
 
-static b32 ai_route_pick(const struct ai_inventory address_to inv, const char address_to want_model, struct ai_route address_to out)
+static b32 ai_route_pick(const struct ai_inventory address_to inv, const char address_to want_model,
+                         unsigned char max_tier, struct ai_route address_to out)
 {
         const struct ai_server address_to srv = null;
+        const struct ai_provider address_to ext = null;
         const struct ai_model address_to mdl = null;
-        positive scount, mcount;
+        const char address_to eff_model = want_model;
+        unsigned char eff_tier;
+        positive scount, ecount, mcount;
+
         if (!out)
                 return false;
         memory_zero(out, sizeof(*out));
         if (!inv)
                 return false;
 
+        eff_tier = max_tier < inv->policy.max_tier ? max_tier : inv->policy.max_tier;
         scount = inv->server_count > AI_MAX_SERVERS ? AI_MAX_SERVERS : inv->server_count;
+        ecount = inv->external_count > AI_MAX_PROVIDERS ? AI_MAX_PROVIDERS : inv->external_count;
         mcount = inv->model_count > AI_MAX_MODELS ? AI_MAX_MODELS : inv->model_count;
 
-        for (positive s = 0; s < scount; s++)
+        if ((!eff_model || !eff_model[0]) && inv->policy.default_model[0])
+                eff_model = inv->policy.default_model;
+        if (eff_model && eff_model[0])
         {
-                if (inv->servers[s].running)
+                positive wlen = string_length((string_address)eff_model);
+                for (positive a = 0; a < inv->policy.alias_count && a < AI_MAX_ALIASES; a++)
                 {
-                        srv = &inv->servers[s];
-                        break;
+                        if (string_length((string_address)inv->policy.aliases[a].name) == wlen &&
+                            memory_compare_ascii_case(inv->policy.aliases[a].name, eff_model, wlen) == 0)
+                        {
+                                eff_model = inv->policy.aliases[a].target;
+                                break;
+                        }
                 }
         }
-        if (!srv && scount > 0)
-                srv = &inv->servers[0];
 
-        if (want_model && want_model[0])
+        if (inv->policy.default_provider[0])
         {
-                positive wlen = string_length((string_address)want_model);
+                positive dlen = string_length((string_address)inv->policy.default_provider);
+                for (positive s = 0; s < scount; s++)
+                        if (string_length((string_address)inv->servers[s].name) == dlen &&
+                            memory_compare_ascii_case(inv->servers[s].name, inv->policy.default_provider, dlen) == 0)
+                                srv = &inv->servers[s];
+                if (!srv && eff_tier >= AI_TIER_EXTERNAL)
+                        for (positive e = 0; e < ecount; e++)
+                                if (string_length((string_address)inv->externals[e].name) == dlen &&
+                                    memory_compare_ascii_case(inv->externals[e].name, inv->policy.default_provider, dlen) == 0)
+                                        ext = &inv->externals[e];
+        }
+
+        if (!srv && !ext)
+        {
+                for (positive s = 0; s < scount; s++)
+                        if (inv->servers[s].running)
+                        {
+                                srv = &inv->servers[s];
+                                break;
+                        }
+                if (!srv && scount > 0)
+                        srv = &inv->servers[0];
+                if (!srv && eff_tier >= AI_TIER_EXTERNAL && ecount > 0)
+                        ext = &inv->externals[0];
+        }
+
+        if (eff_model && eff_model[0])
+        {
+                positive wlen = string_length((string_address)eff_model);
                 for (positive m = 0; m < mcount; m++)
                 {
                         positive mlen = string_length((string_address)inv->models[m].name);
-                        if (mlen == wlen && memory_compare_ascii_case(inv->models[m].name, want_model, wlen) == 0)
+                        if (mlen == wlen && memory_compare_ascii_case(inv->models[m].name, eff_model, wlen) == 0)
                         {
                                 mdl = &inv->models[m];
                                 break;
@@ -524,7 +979,7 @@ static b32 ai_route_pick(const struct ai_inventory address_to inv, const char ad
                         for (positive m = 0; m < mcount; m++)
                         {
                                 positive mlen = string_length((string_address)inv->models[m].name);
-                                if (memory_search_ascii_case(inv->models[m].name, mlen, want_model, wlen))
+                                if (memory_search_ascii_case(inv->models[m].name, mlen, eff_model, wlen))
                                 {
                                         mdl = &inv->models[m];
                                         break;
@@ -532,27 +987,200 @@ static b32 ai_route_pick(const struct ai_inventory address_to inv, const char ad
                         }
                 }
         }
-        if (!mdl && mcount > 0)
+        if (!mdl && !ext && mcount > 0)
                 mdl = &inv->models[0];
 
         if (srv)
         {
+                out->tier = AI_TIER_LOCAL;
+                out->dialect = string_equals((string_address)srv->name, (string_address) "Ollama") ? AI_DIALECT_OLLAMA : AI_DIALECT_OPENAI;
                 out->server_running = srv->running;
                 out->port = srv->port;
                 string_copy_bounded((string_address)out->server_name, (string_address)srv->name, sizeof(out->server_name));
                 string_copy_bounded((string_address)out->endpoint, (string_address)srv->endpoint, sizeof(out->endpoint));
         }
+        else if (ext)
+        {
+                out->tier = ext->tier;
+                out->dialect = ext->dialect;
+                out->server_running = true;
+                string_copy_bounded((string_address)out->server_name, (string_address)ext->name, sizeof(out->server_name));
+                string_copy_bounded((string_address)out->endpoint, (string_address)ext->endpoint, sizeof(out->endpoint));
+        }
+
         if (mdl)
         {
                 string_copy_bounded((string_address)out->model, (string_address)mdl->name, sizeof(out->model));
                 string_copy_bounded((string_address)out->model_source, (string_address)mdl->source, sizeof(out->model_source));
         }
-        else if (want_model && want_model[0])
-        {
-                ai_sanitize_copy(out->model, sizeof(out->model), want_model);
-        }
-        out->ready = (srv != null || mdl != null);
+        else if (eff_model && eff_model[0])
+                ai_sanitize_copy(out->model, sizeof(out->model), eff_model);
+        else if (ext && ext->default_model[0])
+                string_copy_bounded((string_address)out->model, (string_address)ext->default_model, sizeof(out->model));
+
+        out->ready = (srv != null || ext != null || mdl != null);
         return out->ready;
+}
+
+static b32 host_ai(string_address address_to arguments, positive count)
+{
+        static struct ai_inventory inv;
+        const char address_to sub = count > 2 ? (const char address_to)arguments[2] : "list";
+
+        if (string_equals((string_address)sub, (string_address) "list") ||
+            string_equals((string_address)sub, (string_address) "status"))
+        {
+                struct ai_route rt;
+                ai_discover(&inv);
+                host_say(log, "policy\tmax_tier=%s\tgateway_port=%u\tdefault_provider=%s\tdefault_model=%s\n",
+                         ai_tier_name(inv.policy.max_tier), (unsigned int)inv.policy.gateway_port,
+                         inv.policy.default_provider[0] ? inv.policy.default_provider : "-",
+                         inv.policy.default_model[0] ? inv.policy.default_model : "-");
+                for (positive s = 0; s < inv.server_count; s++)
+                        host_say(log, "server\t%s\t%s\t%s\t%s\n", inv.servers[s].name,
+                                 inv.servers[s].running ? "running" : "installed", inv.servers[s].endpoint, inv.servers[s].bin);
+                for (positive e = 0; e < inv.external_count; e++)
+                        host_say(log, "external\t%s\t%s\t%s\t%s\t%s\n", inv.externals[e].name,
+                                 ai_dialect_name(inv.externals[e].dialect), inv.externals[e].endpoint,
+                                 inv.externals[e].default_model[0] ? inv.externals[e].default_model : "-",
+                                 inv.externals[e].has_key ? "key" : "nokey");
+                for (positive m = 0; m < inv.model_count; m++)
+                        host_say(log, "model\t%s\t%s\t%s\n", inv.models[m].name, inv.models[m].source, inv.models[m].state);
+                if (ai_route_pick(&inv, null, AI_TIER_EXTERNAL, &rt))
+                        host_say(log, "route\t%s\t%s\t%s\t%s\t%s\n", ai_tier_name(rt.tier),
+                                 rt.server_name[0] ? rt.server_name : "-", ai_dialect_name(rt.dialect),
+                                 rt.endpoint[0] ? rt.endpoint : "-", rt.model[0] ? rt.model : "-");
+                return 0;
+        }
+        if (string_equals((string_address)sub, (string_address) "route"))
+        {
+                struct ai_route rt;
+                const char address_to want = null;
+                unsigned char max_tier = AI_TIER_EXTERNAL;
+                for (positive i = 3; i < count; i++)
+                {
+                        if (string_equals(arguments[i], (string_address) "--local"))
+                                max_tier = AI_TIER_LOCAL;
+                        else if (string_equals(arguments[i], (string_address) "--peer"))
+                                max_tier = AI_TIER_PEER;
+                        else if (string_equals(arguments[i], (string_address) "--external"))
+                                max_tier = AI_TIER_EXTERNAL;
+                        else if (!want)
+                                want = (const char address_to)arguments[i];
+                }
+                ai_discover(&inv);
+                if (!ai_route_pick(&inv, want, max_tier, &rt))
+                        return host_refuse("ai: no route available\n");
+                host_say(log, "tier=%s\tserver=%s\tdialect=%s\tendpoint=%s\tmodel=%s\trunning=%s\n",
+                         ai_tier_name(rt.tier), rt.server_name[0] ? rt.server_name : "-",
+                         ai_dialect_name(rt.dialect), rt.endpoint[0] ? rt.endpoint : "-",
+                         rt.model[0] ? rt.model : "-", rt.server_running ? "yes" : "no");
+                return 0;
+        }
+        if (string_equals((string_address)sub, (string_address) "policy"))
+        {
+                struct ai_policy p;
+                ai_policy_load(&p);
+                if (count < 4)
+                {
+                        host_say(log, "max_tier=%s\tgateway_port=%u\tdefault_provider=%s\tdefault_model=%s\n",
+                                 ai_tier_name(p.max_tier), (unsigned int)p.gateway_port,
+                                 p.default_provider[0] ? p.default_provider : "-",
+                                 p.default_model[0] ? p.default_model : "-");
+                        return 0;
+                }
+                if (!ai_tier_parse((const char address_to)arguments[3], &p.max_tier))
+                        return host_refuse("usage: moonwater ai policy [local|peer|external]\n");
+                if (!ai_policy_save(&p))
+                        return host_refuse("ai: cannot write policy\n");
+                return 0;
+        }
+        if (string_equals((string_address)sub, (string_address) "default"))
+        {
+                struct ai_policy p;
+                if (count < 4 || !ai_field_clean((const char address_to)arguments[3]))
+                        return host_refuse("usage: moonwater ai default NAME [MODEL]\n");
+                ai_policy_load(&p);
+                ai_sanitize_copy(p.default_provider, sizeof(p.default_provider), (const char address_to)arguments[3]);
+                if (count >= 5)
+                        ai_sanitize_copy(p.default_model, sizeof(p.default_model), (const char address_to)arguments[4]);
+                if (!ai_policy_save(&p))
+                        return host_refuse("ai: cannot write policy\n");
+                return 0;
+        }
+        if (string_equals((string_address)sub, (string_address) "add"))
+        {
+                struct ai_provider list[AI_MAX_PROVIDERS];
+                positive n, idx;
+                unsigned char dialect;
+                const char address_to name;
+                const char address_to url;
+                const char address_to model = "";
+                const char address_to key = null;
+                if (count < 6)
+                        return host_refuse("usage: moonwater ai add NAME DIALECT URL [--key KEY] [--model MODEL]\n");
+                name = (const char address_to)arguments[3];
+                url = (const char address_to)arguments[5];
+                if (!ai_field_clean(name) || !ai_field_clean(url) || !ai_dialect_parse((const char address_to)arguments[4], &dialect))
+                        return host_refuse("ai: invalid name, dialect (openai|ollama|anthropic|gemini), or url\n");
+                if (memory_compare_ascii_case(url, "http://", 7) != 0 && memory_compare_ascii_case(url, "https://", 8) != 0)
+                        return host_refuse("ai: url must start with http:// or https://\n");
+                for (positive i = 6; i + 1 < count; i += 2)
+                {
+                        if (string_equals(arguments[i], (string_address) "--key"))
+                                key = (const char address_to)arguments[i + 1];
+                        else if (string_equals(arguments[i], (string_address) "--model"))
+                                model = (const char address_to)arguments[i + 1];
+                }
+                n = ai_providers_load(list, AI_MAX_PROVIDERS);
+                idx = n;
+                for (positive i = 0; i < n; i++)
+                        if (string_length((string_address)list[i].name) == string_length((string_address)name) &&
+                            memory_compare_ascii_case(list[i].name, name, string_length((string_address)name)) == 0)
+                                idx = i;
+                if (idx >= AI_MAX_PROVIDERS)
+                        return host_refuse("ai: too many providers\n");
+                if (idx == n)
+                        n++;
+                memory_zero(&list[idx], sizeof(list[idx]));
+                list[idx].tier = AI_TIER_EXTERNAL;
+                list[idx].dialect = dialect;
+                ai_sanitize_copy(list[idx].name, sizeof(list[idx].name), name);
+                ai_sanitize_copy(list[idx].endpoint, sizeof(list[idx].endpoint), url);
+                if (model[0] && ai_field_clean(model))
+                        ai_sanitize_copy(list[idx].default_model, sizeof(list[idx].default_model), model);
+                if (!ai_providers_save(list, n))
+                        return host_refuse("ai: cannot save providers\n");
+                if (key && ai_field_clean(key) && !ai_key_set(name, key))
+                        return host_refuse("ai: cannot save key\n");
+                return 0;
+        }
+        if (string_equals((string_address)sub, (string_address) "remove"))
+        {
+                struct ai_provider list[AI_MAX_PROVIDERS];
+                positive n, out_n = 0;
+                const char address_to name;
+                if (count < 4)
+                        return host_refuse("usage: moonwater ai remove NAME\n");
+                name = (const char address_to)arguments[3];
+                n = ai_providers_load(list, AI_MAX_PROVIDERS);
+                for (positive i = 0; i < n; i++)
+                {
+                        if (string_length((string_address)list[i].name) == string_length((string_address)name) &&
+                            memory_compare_ascii_case(list[i].name, name, string_length((string_address)name)) == 0)
+                                continue;
+                        if (out_n != i)
+                                list[out_n] = list[i];
+                        out_n++;
+                }
+                if (out_n == n)
+                        return host_refuse("ai: provider not found\n");
+                if (!ai_providers_save(list, out_n))
+                        return host_refuse("ai: cannot save providers\n");
+                (void)ai_key_set(name, "");
+                return 0;
+        }
+        return host_refuse("usage: moonwater ai [status|list|route|add|remove|default|policy]\n");
 }
 
 #endif // MOONWATER_AI_INCLUDED

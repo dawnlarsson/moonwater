@@ -1031,6 +1031,7 @@ static b32 host_clipboard(string_address address_to arguments, positive count)
         handlers it names.
 */
 
+static b32 host_ai(string_address address_to arguments, positive count);
 static b32 host_main()
 {
         static const struct
@@ -1091,6 +1092,7 @@ static b32 host_main()
             {"dns", host_dns, false, true},
             {"network", host_network, false, true},
             {"print", host_print, false, true},
+            {"ai", host_ai, false, true},
             {"security", host_security, false, true},
             {"workarounds", host_workarounds, false, true},
             {"link", link_main, false},
