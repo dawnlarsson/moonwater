@@ -4558,6 +4558,198 @@ static void db_test_notifications(void)
 }
 
 /*
+        The programs' words for the panel (com.canonical.Unity.LauncherEntry.Update): the signal passed on as any other, and the latest
+        of each program kept for the host by its desktop id, only the keys named merged, every bound with a row: a URI that is no
+        desktop id, a body of another signature, a key of another type, a progress that is no number or out of 0 to 1, a count below 0
+        or past 32 bits, a client's share and the bus's, and a client's words going with it.
+*/
+static struct dbus_launcher db_launchers[DBUS_LAUNCHERS];
+static long db_launchers_told;
+
+static void db_launchers_seen(void *context, const struct dbus_launcher *launcher, long count)
+{
+        (void)context;
+        memcpy(db_launchers, launcher, sizeof db_launchers);
+        db_launchers_told += count == DBUS_LAUNCHERS;
+}
+
+static const struct dbus_host db_launcher_host = {0, db_alloc, db_release, db_now, db_random, 0, 0, 0, 0, 0, 0, 0, 0, db_launchers_seen};
+
+static const struct dbus_launcher *db_launcher_of(const char *app)
+{
+        for (int k = 0; k < DBUS_LAUNCHERS; k++)
+                if (db_launchers[k].owner && !strcmp(db_launchers[k].app, app))
+                        return &db_launchers[k];
+        return 0;
+}
+
+static int db_launchers_kept(void)
+{
+        int n = 0;
+
+        for (int k = 0; k < DBUS_LAUNCHERS; k++)
+                n += db_launchers[k].owner != 0;
+        return n;
+}
+
+#define DB_COUNT 1
+#define DB_COUNT_SHOWN 2
+#define DB_PROGRESS 4
+#define DB_PROGRESS_SHOWN 8
+#define DB_URGENT 16
+#define DB_ODD 32 // an unknown key, and progress said as an x and urgent as an s
+
+// Update(uri, {the keys named}) from a client to whoever listens; signature "s" sends the URI alone.
+static void db_launcher(long slot, const char *signature, const char *uri, unsigned keys, long long count, double progress, int shown)
+{
+        struct db_call c;
+        struct dbus_fields f = {"/com/canonical/unity/launcherentry/1", DBUS_LAUNCHER_INTERFACE, "Update", "", "", "", signature, 0, 0};
+        long length_at, first;
+        unsigned long bits;
+
+        db_begin(&c, DBUS_SIGNAL, 0, &f);
+        dbus_o_string(&c.w, uri);
+        if (strcmp(signature, "sa{sv}"))
+        {
+                db_send(slot, &c);
+                return;
+        }
+        dbus_o_u32(&c.w, 0);
+        length_at = c.w.length - 4;
+        dbus_o_pad(&c.w, 8);
+        first = c.w.length;
+        if (keys & DB_ODD)
+        {
+                dbus_o_pad(&c.w, 8), dbus_o_string(&c.w, "progress"), dbus_o_sig(&c.w, "x"), dbus_o_u64(&c.w, 1);
+                dbus_o_pad(&c.w, 8), dbus_o_string(&c.w, "urgent"), dbus_o_sig(&c.w, "s"), dbus_o_string(&c.w, "yes");
+                dbus_o_pad(&c.w, 8), dbus_o_string(&c.w, "quicklist"), dbus_o_sig(&c.w, "s"), dbus_o_string(&c.w, "/menu");
+        }
+        if (keys & DB_COUNT)
+                dbus_o_pad(&c.w, 8), dbus_o_string(&c.w, "count"), dbus_o_sig(&c.w, "x"), dbus_o_u64(&c.w, (unsigned long)count);
+        if (keys & DB_COUNT_SHOWN)
+                dbus_o_pad(&c.w, 8), dbus_o_string(&c.w, "count-visible"), dbus_o_sig(&c.w, "b"), dbus_o_u32(&c.w, (unsigned long)shown);
+        if (keys & DB_PROGRESS)
+        {
+                memcpy(&bits, &progress, sizeof bits);
+                dbus_o_pad(&c.w, 8), dbus_o_string(&c.w, "progress"), dbus_o_sig(&c.w, "d"), dbus_o_u64(&c.w, bits);
+        }
+        if (keys & DB_PROGRESS_SHOWN)
+                dbus_o_pad(&c.w, 8), dbus_o_string(&c.w, "progress-visible"), dbus_o_sig(&c.w, "b"), dbus_o_u32(&c.w, (unsigned long)shown);
+        if (keys & DB_URGENT)
+                dbus_o_pad(&c.w, 8), dbus_o_string(&c.w, "urgent"), dbus_o_sig(&c.w, "b"), dbus_o_u32(&c.w, (unsigned long)shown);
+        dbus_o_patch32(&c.w, length_at, (unsigned long)(c.w.length - first));
+        db_send(slot, &c);
+}
+
+static void db_test_launchers(void)
+{
+        long a, b, listener, many[9];
+        const struct dbus_launcher *e;
+        struct db_seen s;
+        long told;
+        char name[128], id[128];
+
+        db_reset();
+        dbus_stop();
+        dbus_start(&db_launcher_host);
+        memset(db_launchers, 0, sizeof db_launchers);
+        db_launchers_told = 0;
+        a = db_connect(1000);
+        b = db_connect(1000);
+        listener = db_connect(1000);
+        db_hello(a);
+        db_hello(b);
+        db_hello(listener);
+        db_rule(listener, "type='signal'");
+        db_drain(a);
+        db_drain(b);
+        db_drain(listener);
+
+        db_launcher(a, "sa{sv}", "application://firefox.desktop", DB_COUNT | DB_COUNT_SHOWN | DB_PROGRESS | DB_PROGRESS_SHOWN, 3, 0.25, 1);
+        e = db_launcher_of("firefox");
+        DBCHECK(e && dbus_launcher_count(e) == 3 && dbus_launcher_progress(e) == 250 && !e->urgent && db_launchers_told == 1,
+                "Update is kept by its desktop id, application:// and .desktop taken off: count 3, progress 250 of 1000");
+        DBCHECK(db_find(listener, &s, DBUS_SIGNAL, "Update") && !strcmp(s.m.sender, db_unique(a)), "and the signal reaches whoever listens, as any other");
+        dbus_drop(listener);
+        db_launcher(a, "sa{sv}", "application://firefox.desktop", DB_PROGRESS, 0, 0.5, 0);
+        e = db_launcher_of("firefox");
+        DBCHECK(e && dbus_launcher_count(e) == 3 && dbus_launcher_progress(e) == 500 && db_launchers_told == 2, "an Update merges only the keys it names");
+        told = db_launchers_told;
+        db_launcher(a, "sa{sv}", "application://firefox.desktop", DB_PROGRESS, 0, 0.5004, 0);
+        DBCHECK(db_launchers_told == told, "and one that changes nothing the panel shows tells the host nothing");
+        db_launcher(a, "sa{sv}", "application://firefox.desktop", DB_URGENT, 0, 0, 1);
+        DBCHECK(db_launcher_of("firefox")->urgent && db_launchers_told == told + 1, "urgent is kept and told");
+        db_launcher(a, "sa{sv}", "application://firefox.desktop", DB_COUNT_SHOWN | DB_PROGRESS_SHOWN | DB_URGENT, 0, 0, 0);
+        e = db_launcher_of("firefox");
+        DBCHECK(e && dbus_launcher_count(e) == 0 && dbus_launcher_progress(e) == -1 && !e->urgent, "count-visible and progress-visible false show none");
+
+        // hostile values: each held to what the panel can show
+        db_launcher(a, "sa{sv}", "application://nan.desktop", DB_PROGRESS | DB_PROGRESS_SHOWN, 0, __builtin_nan(""), 1);
+        db_launcher(a, "sa{sv}", "application://past.desktop", DB_PROGRESS | DB_PROGRESS_SHOWN | DB_COUNT | DB_COUNT_SHOWN, 1LL << 40, 2.5, 1);
+        DBCHECK(db_launcher_of("nan") && dbus_launcher_progress(db_launcher_of("nan")) == 0, "a progress that is no number is 0");
+        DBCHECK(db_launcher_of("past") && dbus_launcher_progress(db_launcher_of("past")) == 1000 && dbus_launcher_count(db_launcher_of("past")) == 0xffffffffu,
+                "a progress past 1 is 1000, a count past 32 bits is the most there is");
+        db_launcher(a, "sa{sv}", "application://past.desktop", DB_PROGRESS | DB_COUNT, -5, -0.5, 1);
+        DBCHECK(dbus_launcher_progress(db_launcher_of("past")) == 0 && dbus_launcher_count(db_launcher_of("past")) == 0, "a progress below 0 is 0 and a count below 1 is none");
+        told = db_launchers_told;
+        db_launcher(b, "sa{sv}", "application://odd.desktop", DB_ODD, 0, 0, 1);
+        DBCHECK(!db_launcher_of("odd") && db_launchers_told == told, "keys of other types and unknown ones are passed over: nothing said is nothing kept");
+        db_launcher(b, "s", "application://bare.desktop", 0, 0, 0, 0);
+        db_launcher(b, "sa{sv}", "application://../../etc/passwd.desktop", DB_URGENT, 0, 0, 1);
+        db_launcher(b, "sa{sv}", "application://a b.desktop", DB_URGENT, 0, 0, 1);
+        db_launcher(b, "sa{sv}", "application://.desktop", DB_URGENT, 0, 0, 1);
+        db_launcher(b, "sa{sv}", "", DB_URGENT, 0, 0, 1);
+        {
+                char uri[200];
+
+                memset(id, 'x', sizeof id);
+                id[DBUS_LAUNCHER_APP] = 0;
+                snprintf(uri, sizeof uri, "application://%s.desktop", id);
+                db_launcher(b, "sa{sv}", uri, DB_URGENT, 0, 0, 1);
+                DBCHECK(!db_launcher_of(id), "a desktop id of %d bytes is not kept", DBUS_LAUNCHER_APP);
+                id[DBUS_LAUNCHER_APP - 1] = 0;
+                snprintf(uri, sizeof uri, "application://%s.desktop", id);
+                db_launcher(b, "sa{sv}", uri, DB_URGENT, 0, 0, 1);
+                DBCHECK(db_launcher_of(id) != 0, "and one of %d is", DBUS_LAUNCHER_APP - 1);
+                db_launcher(b, "sa{sv}", "org.example.Mail", DB_URGENT, 0, 0, 1);
+                DBCHECK(db_launcher_of("org.example.Mail") != 0, "a bare desktop id is its own");
+        }
+        DBCHECK(!db_launcher_of("bare") && !db_launcher_of("../../etc/passwd") && !db_launcher_of("a b") && !db_launcher_of(".desktop") &&
+                    !db_launcher_of("") && db_launchers_kept() == 5,
+                "a body of another signature, a path, a space, a dot first and an empty id are not kept (%d kept)", db_launchers_kept());
+
+        // a client's share and the bus's
+        db_launcher(b, "sa{sv}", "application://third.desktop", DB_URGENT, 0, 0, 1);
+        db_launcher(b, "sa{sv}", "application://fourth.desktop", DB_URGENT, 0, 0, 1);
+        db_launcher(b, "sa{sv}", "application://fifth.desktop", DB_URGENT, 0, 0, 1);
+        DBCHECK(db_launcher_of("third") && db_launcher_of("fifth") && !db_launcher_of(id) && db_launchers_kept() == 7,
+                "a client keeps %d: its oldest gives way to its newest (%d kept)", DBUS_LAUNCHERS_PER, db_launchers_kept());
+        for (int k = 0; k < 9; k++)
+        {
+                many[k] = db_connect(1000);
+                db_hello(many[k]);
+                db_drain(many[k]);
+                for (int n = 0; n < DBUS_LAUNCHERS_PER; n++)
+                {
+                        snprintf(name, sizeof name, "application://many%d-%d.desktop", k, n);
+                        db_launcher(many[k], "sa{sv}", name, DB_COUNT | DB_COUNT_SHOWN, k + 1, 0, 1);
+                }
+        }
+        DBCHECK(db_launchers_kept() == DBUS_LAUNCHERS && db_launcher_of("many8-3") && !db_launcher_of("firefox"),
+                "the bus keeps %d, the oldest giving way (%d kept)", DBUS_LAUNCHERS, db_launchers_kept());
+        dbus_drop(many[8]);
+        DBCHECK(db_launchers_kept() == DBUS_LAUNCHERS - DBUS_LAUNCHERS_PER && !db_launcher_of("many8-0"), "a client's words go when it leaves the bus");
+        for (int k = 0; k < 8; k++)
+                dbus_drop(many[k]);
+        dbus_drop(a);
+        dbus_drop(b);
+        DBCHECK(db_launchers_kept() == 0, "and none is left when every client has gone");
+        DBCHECK(db_allocs == db_releases, "every record is returned (%ld %ld)", db_allocs, db_releases);
+        dbus_stop();
+        dbus_start(&db_host);
+}
+
+/*
         File descriptors passed (SCM_RIGHTS, 21dcc3d), every cap with a row: the descriptors a client may have waiting (DBUS_FDS), a
         message that names more than came with it, a callee that did not ask for them, a listener whose queue of them is full, and a
         client that goes with descriptors queued both ways. The bus is root's and holds what every client sends it, so each of them
@@ -4728,6 +4920,7 @@ int main(int argc, char **argv)
         db_test_deadlines();
         db_test_kept();
         db_test_notifications();
+        db_test_launchers();
         db_test_fds();
         db_test_auth();
         db_test_hello_and_names();

@@ -671,6 +671,7 @@ static struct
         unsigned int *listed;
         unsigned char *marks, *lengths;
         unsigned char *attention; // a window that asks to be looked at, until it has the keys (compositor_attention): its tab's COMPOSITOR_TAB_ATTENTION
+        unsigned char *launcher;  // its program's word for the panel (compositor_launcher_find): its place in compositor_launchers.said, 1 the first, 0 none
         unsigned int listing, *band;
         struct
         {
@@ -1690,7 +1691,7 @@ _Static_assert(COMPOSITOR_POLLS_OWN + COMPOSITOR_INPUTS_KEPT + COMPOSITOR_CLIP_H
         X(compositor.app_id, COMPOSITOR_ROWS_ROW) X(compositor.icon_seq, COMPOSITOR_ROWS_ROW) X(compositor.icon, COMPOSITOR_ROWS_ROW) \
         X(compositor.name, COMPOSITOR_ROWS_ROW) X(compositor.moved, COMPOSITOR_ROWS_ROW) X(compositor.stack, COMPOSITOR_ROWS_ROW) \
         X(compositor.listed, COMPOSITOR_ROWS_ROW) X(compositor.marks, COMPOSITOR_ROWS_ROW) X(compositor.lengths, COMPOSITOR_ROWS_ROW) \
-        X(compositor.attention, COMPOSITOR_ROWS_ROW) \
+        X(compositor.attention, COMPOSITOR_ROWS_ROW) X(compositor.launcher, COMPOSITOR_ROWS_ROW) \
         X(compositor.banded, COMPOSITOR_ROWS_ROW) X(compositor.glassy, COMPOSITOR_ROWS_ROW) X(compositor.asks, COMPOSITOR_ROWS_ROW) \
         X(compositor.composed_fd, COMPOSITOR_ROWS_ROW) X(compositor.composed_bytes, COMPOSITOR_ROWS_ROW) \
         X(compositor.backdrop, COMPOSITOR_ROWS_ROW) X(compositor.tinted, COMPOSITOR_ROWS_ROW) X(compositor.composed, COMPOSITOR_ROWS_ROW) \
@@ -1724,7 +1725,8 @@ _Static_assert(COMPOSITOR_POLLS_OWN + COMPOSITOR_INPUTS_KEPT + COMPOSITOR_CLIP_H
         X(compositor_doors.asked, COMPOSITOR_ROWS_ROW1) X(compositor_record_shots[0].rects, COMPOSITOR_ROWS_ROW) \
         X(compositor_record_shots[1].rects, COMPOSITOR_ROWS_ROW) X(compositor_record_shots[2].rects, COMPOSITOR_ROWS_ROW) \
         X(compositor_record_pending, COMPOSITOR_ROWS_ROW) X(compositor_tab_titles, COMPOSITOR_ROWS_ROW) X(compositor_tab_apps, COMPOSITOR_ROWS_ROW) \
-        X(compositor_tab_icons, COMPOSITOR_ROWS_ROW) X(compositor_tab_seqs, COMPOSITOR_ROWS_ROW) X(compositor_present_frame_room, COMPOSITOR_ROWS_FRAMES) \
+        X(compositor_tab_icons, COMPOSITOR_ROWS_ROW) X(compositor_tab_seqs, COMPOSITOR_ROWS_ROW) X(compositor_tab_progress, COMPOSITOR_ROWS_ROW) \
+        X(compositor_tab_counts, COMPOSITOR_ROWS_ROW) X(compositor_present_frame_room, COMPOSITOR_ROWS_FRAMES) \
         X(compositor_present_row_room, COMPOSITOR_ROWS_LAYERED) X(compositor_scene_radii, COMPOSITOR_ROWS_FRAMES) \
         X(compositor_plan_box, COMPOSITOR_ROWS_PIECES) X(compositor_plan_owner, COMPOSITOR_ROWS_PIECES) X(compositor_plan_edge, COMPOSITOR_ROWS_EDGES) \
         COMPOSITOR_ROWS_LANE(X, 0) COMPOSITOR_ROWS_LANE(X, 1) COMPOSITOR_ROWS_LANE(X, 2) COMPOSITOR_ROWS_LANE(X, 3) COMPOSITOR_ROWS_LANE(X, 4) \

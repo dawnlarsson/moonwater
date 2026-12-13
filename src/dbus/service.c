@@ -229,6 +229,67 @@ static void sessionbus_notices(void *context, const struct dbus_notice *notice, 
 }
 
 /*
+        The programs' words for the panel (dbus.c's LauncherEntry records) on the board, whole (window.c's windows_launchers_write): each
+        kept record's desktop id, its progress and its count as the panel shows them, and its urgent; and the compositor rung after it,
+        through the clipboard's door as the shares ring it. A compositor that starts again has a table of its own, which is told what
+        was told before when it is found (sessionbus_launchers_keep, every SESSIONBUS_TICK_MS).
+*/
+_Static_assert(DBUS_LAUNCHER_APP <= WINDOWS_APP_ID && DBUS_LAUNCHERS <= WINDOWS_LAUNCHERS, "the bus's words for the panel fit the table's");
+
+static struct
+{
+        struct windows_launchers told;
+        unsigned long inode; // the table they were written to
+        long looked;         // when the board was last looked for anew
+} sessionbus_panel;
+
+static void sessionbus_panel_write(struct windows *table)
+{
+        long door;
+
+        windows_launchers_write(table, &sessionbus_panel.told);
+        sessionbus_panel.inode = sessionbus_board.inode;
+        door = sessionbus_call(syscall(openat), (positive)AT_FDCWD, (positive)WINDOWS_CLIP_DOOR, O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW, 0, 0, 0);
+        if (door >= 0)
+        {
+                sessionbus_call(syscall(write), (positive)door, (positive) "l", 1, 0, 0, 0);
+                system_close((int)door);
+        }
+}
+
+static void sessionbus_launchers(void *context, const struct dbus_launcher *launcher, long count)
+{
+        struct windows_launchers *told = &sessionbus_panel.told;
+        struct windows *table;
+
+        (void)context;
+        memory_zero(told, sizeof *told);
+        for (long k = 0; k < count && told->count < WINDOWS_LAUNCHERS; k++)
+                if (launcher[k].owner)
+                {
+                        unsigned int at = told->count++;
+
+                        string_copy_bounded((p8 *)told->app[at], (string_address)launcher[k].app, WINDOWS_APP_ID);
+                        told->progress[at] = dbus_launcher_progress(&launcher[k]);
+                        told->counts[at] = dbus_launcher_count(&launcher[k]);
+                        told->urgent[at] = launcher[k].urgent;
+                }
+        if ((table = sessionbus_board_take()))
+                sessionbus_panel_write(table);
+}
+
+static void sessionbus_launchers_keep(long now)
+{
+        struct windows *table;
+
+        if (now - sessionbus_panel.looked < SESSIONBUS_TICK_MS)
+                return;
+        sessionbus_panel.looked = now;
+        if (sessionbus_panel.told.count && (table = sessionbus_board_take()) && sessionbus_board.inode != sessionbus_panel.inode)
+                sessionbus_panel_write(table);
+}
+
+/*
         The FileChooser portal's chooser (dbus.c's dbus_portal_choose): Files in pick mode, files -pick open|folder|save (src/canvas/ui/
         files.c), started on the desktop as the person's (MOONWATER_ASKED, so its window takes the keys), with the program's title, the
         name it suggests and the folder to start in. Its standard output is a pipe this reads until Files ends: what Files wrote there,
@@ -533,7 +594,7 @@ static long sessionbus_start(void *context, const char *name)
 
 static struct dbus_host sessionbus_host = {0, sessionbus_alloc, sessionbus_release, sessionbus_now, sessionbus_random, 0, sessionbus_notices,
                                            sessionbus_choose, sessionbus_unchoose, sessionbus_open, sessionbus_owner, sessionbus_environment,
-                                           sessionbus_start};
+                                           sessionbus_start, sessionbus_launchers};
 
 /* ---- the settings ---- */
 
@@ -1161,6 +1222,7 @@ b32 sessionbus_main()
                 now = sessionbus_now(0);
                 sessionbus_reap();
                 sessionbus_rewatch(now);
+                sessionbus_launchers_keep(now);
                 if (sessionbus.dirty || (sessionbus.auto_theme && now - sessionbus.last_settings > SESSIONBUS_TICK_MS) ||
                     (sessionbus.inotify < 0 && now - sessionbus.last_settings > 1000))
                         sessionbus_settings();

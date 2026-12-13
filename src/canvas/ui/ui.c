@@ -609,6 +609,10 @@ static void taskbar_down_set(int tab, int on);
 static void taskbar_cell_waiting(int slot, const char *window_name, positive now);
 static int taskbar_scenes_title(const struct taskbar_view *view, unsigned int *pixels, unsigned long pitch, int width, int height, const char *title, unsigned int ink,
                                 unsigned int ground);
+// The program a window is of (the apps' registry, below): its entry by the window's app_id (ui_apps_match), and whether it is the program a
+// desktop id names (ui_apps_desktop_is), as the programs' words for the panel are matched to the tabs.
+static int ui_apps_match(const char *window);
+static b32 ui_apps_desktop_is(const char *desktop, const char *window, int entry);
 
 // The kit's colour wheel (ui_colour, the kit's part) for the wallpaper editor's Solid colour card: the compositor holds no struct ui, so it
 // draws the wheel into the card's picture and hands it events through these (ui_colour_card_*). The asks of a wheel's events:
@@ -17157,6 +17161,13 @@ static int ui_apps_match(const char address_to window)
                 if (ui_apps_same(ui_apps.app[at].id, window))
                         return at;
         return -1;
+}
+
+// Whether a window (its app_id, and entry its ui_apps_match) is of the program a desktop id names (its desktop file's name less .desktop):
+// the same name in any case, or the entry the window is of is that desktop file's.
+static b32 ui_apps_desktop_is(const char address_to desktop, const char address_to window, int entry)
+{
+        return ui_apps_same(desktop, window) || (entry >= 0 && entry < ui_apps.count && ui_apps_same(ui_apps.app[entry].id, desktop));
 }
 
 /* ---- pictures: PNG ---- */

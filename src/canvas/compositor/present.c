@@ -31,6 +31,7 @@ static void compositor_dark_set(void); // kms.c: the screens put out again after
 // cast.c: the capture engine's rings, composed into after a present; while a screen is shared every present is composed
 static int compositor_cast_screens(void);
 static void compositor_cast_look(int always);
+static void compositor_launchers_look(int always);
 static void compositor_cast_present(const struct compositor_frame *frames, unsigned int count, const unsigned int *rows, unsigned int windows,
                                     const int (*damage)[4], unsigned int damages);
 
@@ -244,6 +245,7 @@ static void compositor_loop_tick(unsigned long long now, b32 idle)
                         compositor_loop_by_second[k] = compositor_loop_by[k];
                 compositor_loop_since = now, compositor_loop_then = compositor_loop_turns, compositor_loop_idle_then = compositor_loop_idle;
                 compositor_cast_look(1); // a share's window gone, or a doorbell missed: once a second
+                compositor_launchers_look(1); // and the programs' words for the panel, their doorbell missed
 
         }
 }

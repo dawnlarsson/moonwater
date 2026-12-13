@@ -570,6 +570,74 @@ static fn check_attention(void)
 }
 
 /*
+        The programs' words for the panel (window.c's struct windows_launchers, the session bus their one writer) reach the tabs: a tab's
+        progress and count are its program's by the desktop id against the window's app_id, a program's urgent marks its windows' tabs
+        as a window's own ask does and its urgent let go takes the mark away, and what the table says is held to its bounds.
+*/
+static fn check_launchers(void)
+{
+        static struct windows *table_scratch;
+        struct windows *const table_at = windows_scratch_table(&table_scratch);
+        struct windows_launchers said;
+        struct taskbar_view view;
+        int progress2 = -2, progress3 = -2;
+        unsigned int count2 = 1, count3 = 1, mark2 = 0;
+        b32 bare, shown, urgent, calm, bounded;
+
+        compositor_zero();
+        memory_zero(&compositor_launchers, sizeof(compositor_launchers));
+        windows_scratch_zero(table_at);
+        compositor.table = table_at;
+        compositor.width = compositor.height = 256;
+        compositor.scale = 100;
+        compositor.focus = compositor.hover = compositor.grab = compositor.drag = COMPOSITOR_NONE;
+        compositor.resize = compositor.press = compositor.keys_to = COMPOSITOR_NONE;
+        for (int row = 2; row <= 3; row++)
+        {
+                table_at->width[row] = table_at->height[row] = 16;
+                table_at->x[row] = table_at->y[row] = 40 * row;
+                table_at->frame[row] = 1, table_at->asked[row] = 1, table_at->pid[row] = 70u + (unsigned int)row;
+                string_copy((string_address)table_at->title[row], (string_address)(row == 2 ? "two" : "three"));
+                compositor_take(row);
+        }
+        string_copy((string_address)compositor.app_id[2], (string_address) "Firefox");
+        string_copy((string_address)compositor.app_id[3], (string_address) "org.example.Mail");
+        compositor_launchers_look(0);
+        view = compositor_band_view();
+        bare = !view.progress && !view.counts && !compositor_launchers.said.count;
+        memory_zero(&said, sizeof(said));
+        said.count = 2;
+        string_copy((string_address)said.app[0], (string_address) "firefox"), said.progress[0] = 420, said.urgent[0] = 1;
+        string_copy((string_address)said.app[1], (string_address) "other"), said.progress[1] = -1, said.counts[1] = 7;
+        windows_launchers_write(table_at, &said);
+        compositor_launchers_look(0);
+        view = compositor_band_view();
+        for (unsigned int at = 0; at < view.count && view.progress && view.counts; at++)
+                if (view.rows[at] == 2)
+                        progress2 = view.progress[at], count2 = view.counts[at], mark2 = view.marks[at];
+                else if (view.rows[at] == 3)
+                        progress3 = view.progress[at], count3 = view.counts[at];
+        shown = progress2 == 420 && count2 == 0 && progress3 == -1 && count3 == 0;
+        urgent = compositor.focus == 3 && (mark2 & COMPOSITOR_TAB_ATTENTION) && !(mark2 & COMPOSITOR_TAB_LIT);
+        said.urgent[0] = 0;
+        windows_launchers_write(table_at, &said);
+        compositor_launchers_look(0);
+        calm = !compositor.attention[2] && compositor.focus == 3;
+        table_at->launchers.count = 1000, table_at->launchers.progress[0] = 30000, table_at->launchers.progress[1] = -300;
+        memory_fill(table_at->launchers.app[0], 'x', WINDOWS_APP_ID);
+        __atomic_store_n(&table_at->launcher_seq, table_at->launcher_seq + 2, __ATOMIC_RELEASE);
+        compositor_launchers_look(0);
+        bounded = compositor_launchers.said.count == WINDOWS_LAUNCHERS && compositor_launchers.said.progress[0] == 1000 &&
+                  compositor_launchers.said.progress[1] == -1 && compositor_launchers.said.app[0][WINDOWS_APP_ID - 1] == 0;
+        memory_zero(&compositor_launchers, sizeof(compositor_launchers));
+        check("compositor: with no program's word the tabs are given no progress and no count", bare);
+        check("compositor: a program's progress and count reach its windows' tabs by the desktop id against the app_id, and no other tab", shown);
+        check("compositor: a program's urgent marks its window's tab COMPOSITOR_TAB_ATTENTION, and the keys stay where they were", urgent);
+        check("compositor: its urgent let go takes the mark away", calm);
+        check("compositor: what the table says of the programs is held to its bounds: the count, the progress, the desktop id ended", bounded);
+}
+
+/*
         A window's first show lands: 96 percent of its size at its first present, eased up to all of it once its
         time is past, and then nothing is damaged, so the loop goes idle. A window shown again does not land, and
         reduced motion lands nothing.

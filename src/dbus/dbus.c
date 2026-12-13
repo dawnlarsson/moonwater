@@ -113,6 +113,11 @@
 #define DBUS_NOTICE_ALL 32               // and every client together
 #define DBUS_NOTICE_SPAN_MS 10000
 
+#define DBUS_LAUNCHERS 32                // programs' words for the panel kept at once, every program's together: the oldest gives way
+#define DBUS_LAUNCHERS_PER 4             // and one client's: its own oldest gives way to its new one
+#define DBUS_LAUNCHER_APP 64             // a desktop id kept, its NUL with it (the window table's app id is as long)
+#define DBUS_LAUNCHER_INTERFACE "com.canonical.Unity.LauncherEntry"
+
 // A tray item a program registered with the watcher: its service and path, told as one text, until its owner leaves the bus.
 struct dbus_item
 {
@@ -132,6 +137,18 @@ struct dbus_notice
         char key[64];                    // the portal's own id of it
         char app[DBUS_NOTICE_APP];       // the program's name, sanitized: never empty
         char text[DBUS_NOTICE_TEXT];     // the summary, and " - " and the body after it when there is one, sanitized
+};
+
+// What a program says of itself on the panel (com.canonical.Unity.LauncherEntry.Update), the latest it said of each thing, as its host is
+// given it (dbus_host.launchers): owner 0 is none. What the panel shows of it is dbus_launcher_progress and dbus_launcher_count.
+struct dbus_launcher
+{
+        long owner;                      // the id (:1.N) of the client that spoke for it last
+        unsigned long order;             // newer ones are larger
+        char app[DBUS_LAUNCHER_APP];     // the desktop id: application:// and .desktop taken off, letters, digits and . _ - + only
+        long long count;                 // the count as it was said
+        short progress;                  // the progress said, 0 to 1000
+        unsigned char count_visible, progress_visible, urgent;
 };
 
 /* What the bus asks of its host. now is milliseconds on a clock that only goes forward; random fills bytes with random ones. */
@@ -174,6 +191,9 @@ struct dbus_host
         // was started, 1 when no program provides the name, -1 when it could not be run, -2 when its binary is missing, -3 when what
         // describes it is not valid
         long (*start)(void *context, const char *name);
+        // optional: the programs' words for the panel the bus keeps, every time what the panel shows of them changes (DBUS_LAUNCHERS of
+        // them, owner 0 where there is none)
+        void (*launchers)(void *context, const struct dbus_launcher *launcher, long count);
 };
 
 /* A match rule, as AddMatch gave it. */
@@ -296,6 +316,8 @@ static struct
         long due;                        // the earliest deadline of a pending call or a held Response (0: none), which dbus_tick acts on
         unsigned long requests;          // portal requests made, for the token of one that names none
         struct dbus_notice notice[DBUS_NOTICES];
+        struct dbus_launcher launcher[DBUS_LAUNCHERS];
+        unsigned long launcher_order;    // the last word said, for which is the oldest
         struct dbus_item item[DBUS_ITEMS];
         long tray_host;                  // the id of the client that is a tray host (0: none)
         unsigned long notice_ids;        // the last notification id given
@@ -3617,6 +3639,168 @@ static void dbus_trace(struct dbus_client *from, const struct dbus_message *m)
         dbus.host->trace(dbus.host->context, line);
 }
 
+/*
+        com.canonical.Unity.LauncherEntry.Update(s app_uri, a{sv} properties): a program's word for its button on the panel, a signal
+        to whoever listens, passed on as any other and kept here too, the latest of each program by its desktop id, for the host
+        (dbus_host.launchers). Only what the signal names changes: count (x), count-visible (b), progress (d, 0 to 1), progress-visible
+        (b) and urgent (b); any other key, or one of another type, is passed over. The desktop id is the URI with application:// and
+        .desktop taken off, of letters, digits and . _ - + only, not a dot first, and shorter than DBUS_LAUNCHER_APP; any other is not
+        kept. Any program may speak for any desktop id, as on every bus that serves the signal: the panel shows numbers and a mark,
+        and never gives the keys. A client keeps DBUS_LAUNCHERS_PER of them and the bus DBUS_LAUNCHERS (the oldest gives way to a new
+        one), and a client's go when it leaves the bus.
+*/
+static short dbus_launcher_progress(const struct dbus_launcher *e) { return e->owner && e->progress_visible ? e->progress : (short)-1; }
+static unsigned int dbus_launcher_count(const struct dbus_launcher *e)
+{
+        return e->owner && e->count_visible && e->count > 0 ? (e->count > 0xffffffffLL ? 0xffffffffu : (unsigned int)e->count) : 0u;
+}
+
+static void dbus_launchers_told(void)
+{
+        if (dbus.host->launchers)
+                dbus.host->launchers(dbus.host->context, dbus.launcher, DBUS_LAUNCHERS);
+}
+
+// The desktop id of an app_uri into `into`: its length, or 0 when it is none to keep.
+static long dbus_launcher_id(char *into, const unsigned char *uri, long n)
+{
+        static const char scheme[] = "application://", tail[] = ".desktop";
+        long from = 0, length, k;
+
+        for (k = 0; k < 14 && k < n && uri[k] == (unsigned char)scheme[k]; k++)
+                ;
+        from = k == 14 ? 14 : 0;
+        for (k = 0; k < 8 && n - from > 8 && uri[n - 8 + k] == (unsigned char)tail[k]; k++)
+                ;
+        n -= k == 8 ? 8 : 0;
+        length = n - from;
+        if (length <= 0 || length >= DBUS_LAUNCHER_APP || uri[from] == '.')
+                return 0;
+        for (k = 0; k < length; k++)
+        {
+                unsigned char c = uri[from + k];
+
+                if (!dbus_letter(c) && !dbus_digit(c) && c != '.' && c != '_' && c != '-' && c != '+')
+                        return 0;
+                into[k] = (char)c;
+        }
+        into[length] = 0;
+        return length;
+}
+
+// The record a client's word for `app` goes in: the one kept for it, else a free one, else its own oldest when it has its share, else
+// the oldest (each record given anew is emptied).
+static struct dbus_launcher *dbus_launcher_take(struct dbus_client *c, const char *app)
+{
+        struct dbus_launcher *room = 0, *oldest = 0, *own_oldest = 0;
+        long own = 0;
+
+        for (long k = 0; k < DBUS_LAUNCHERS; k++)
+        {
+                struct dbus_launcher *e = &dbus.launcher[k];
+
+                if (e->owner && dbus_equal(e->app, app))
+                        return e;
+                if (!e->owner)
+                        room = room ? room : e;
+                else
+                {
+                        oldest = !oldest || e->order < oldest->order ? e : oldest;
+                        if (e->owner == c->id)
+                                own++, own_oldest = !own_oldest || e->order < own_oldest->order ? e : own_oldest;
+                }
+        }
+        room = own >= DBUS_LAUNCHERS_PER ? own_oldest : room ? room : oldest;
+        dbus_zero(room, sizeof *room);
+        dbus_text(room->app, sizeof room->app, app);
+        return room;
+}
+
+static void dbus_launcher_update(struct dbus_client *from, const struct dbus_message *m)
+{
+        const unsigned char *p = m->bytes + m->body_at, *uri;
+        long uri_n = dbus_arg_text(m, 0, &uri), s, at = dbus_arg_at(m, 1, &s), stop;
+        char app[DBUS_LAUNCHER_APP];
+        struct dbus_launcher said, *e;
+        unsigned int named = 0; // which of count, count-visible, progress, progress-visible and urgent were said (bits 0 to 4)
+        short was_progress;
+        unsigned int was_count;
+        unsigned char was_urgent;
+        int fresh;
+
+        if (!dbus_equal(m->signature, "sa{sv}") || uri_n < 0 || at < 0 || !dbus_launcher_id(app, uri, uri_n))
+                return;
+        at = DBUS_ALIGN(at, 4);
+        if (at + 4 > m->body_length)
+                return;
+        stop = (long)dbus_get32(p + at); // the entries' bytes, from the first one's start (after the padding to 8)
+        at = DBUS_ALIGN(at + 4, 8);
+        stop += at;
+        if (stop > m->body_length)
+                return;
+        dbus_zero(&said, sizeof said);
+        while (at < stop)
+        {
+                long key_at, sig_at, ks = 0, vs = 0, value;
+                const char *key;
+                unsigned char type;
+
+                at = DBUS_ALIGN(at, 8);
+                key_at = at;
+                if (!dbus_value(p, &at, stop, "s", 1, &ks, 0, 0))
+                        return;
+                sig_at = at;
+                if (!dbus_value(p, &at, stop, "v", 1, &vs, 0, m->fds))
+                        return;
+                if (p[sig_at] != 1)
+                        continue;
+                key = (const char *)p + key_at + 4, type = p[sig_at + 1];
+                value = DBUS_ALIGN(sig_at + 3, type == 'x' || type == 'd' ? 8 : 4);
+                if (type == 'x' && dbus_equal(key, "count"))
+                        dbus_copy(&said.count, p + value, 8), named |= 1u;
+                else if (type == 'd' && dbus_equal(key, "progress"))
+                {
+                        double d;
+
+                        dbus_copy(&d, p + value, 8);
+                        // NaN and below 0 are 0, above 1 is 1
+                        said.progress = !(d > 0) ? (short)0 : d >= 1 ? (short)1000 : (short)(d * 1000.0 + 0.5);
+                        named |= 4u;
+                }
+                else if (type == 'b' && dbus_equal(key, "count-visible"))
+                        said.count_visible = dbus_get32(p + value) != 0, named |= 2u;
+                else if (type == 'b' && dbus_equal(key, "progress-visible"))
+                        said.progress_visible = dbus_get32(p + value) != 0, named |= 8u;
+                else if (type == 'b' && dbus_equal(key, "urgent"))
+                        said.urgent = dbus_get32(p + value) != 0, named |= 16u;
+        }
+        if (!named)
+                return;
+        e = dbus_launcher_take(from, app);
+        fresh = !e->owner;
+        was_progress = dbus_launcher_progress(e), was_count = dbus_launcher_count(e), was_urgent = e->owner && e->urgent;
+        e->owner = from->id, e->order = ++dbus.launcher_order;
+        e->count = named & 1u ? said.count : e->count;
+        e->count_visible = named & 2u ? said.count_visible : e->count_visible;
+        e->progress = named & 4u ? said.progress : e->progress;
+        e->progress_visible = named & 8u ? said.progress_visible : e->progress_visible;
+        e->urgent = named & 16u ? said.urgent : e->urgent;
+        if (fresh || was_progress != dbus_launcher_progress(e) || was_count != dbus_launcher_count(e) || was_urgent != e->urgent)
+                dbus_launchers_told();
+}
+
+// A client that left the bus: its programs' words go with it.
+static void dbus_launchers_gone(long owner)
+{
+        int gone = 0;
+
+        for (long k = 0; k < DBUS_LAUNCHERS; k++)
+                if (dbus.launcher[k].owner == owner)
+                        dbus_zero(&dbus.launcher[k], sizeof dbus.launcher[k]), gone = 1;
+        if (gone)
+                dbus_launchers_told();
+}
+
 // One message from a client that has said Hello, routed.
 static void dbus_route(struct dbus_client *from, const struct dbus_message *m, const int *fds)
 {
@@ -3709,6 +3893,8 @@ static void dbus_route(struct dbus_client *from, const struct dbus_message *m, c
                         dbus_close_fds(fds, nfds);
                         return;
                 }
+                if (!m->destination[0] && dbus_equal(m->member, "Update") && dbus_equal(m->interface, DBUS_LAUNCHER_INTERFACE))
+                        dbus_launcher_update(from, m);
                 if (m->destination[0])
                 {
                         to = dbus_resolve(m->destination);
@@ -4103,6 +4289,7 @@ DBUS_API void dbus_drop(long slot)
                 }
                 dbus_name_changed(c->unique, c->unique, "");
                 dbus_watcher_gone(c->id);
+                dbus_launchers_gone(c->id);
         }
         dbus.host->release(dbus.host->context, c, (long)sizeof *c);
 }

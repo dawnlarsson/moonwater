@@ -2112,6 +2112,27 @@ static const char **compositor_tab_titles, **compositor_tab_apps;
 static const unsigned int **compositor_tab_icons;
 static unsigned int *compositor_tab_seqs;
 
+/*
+        The programs' words for the panel (window.c's struct windows_launchers) as the compositor last read them off its table
+        (compositor_launchers_look), and each tab's progress and count from them, one a tab as the tabs are listed.
+*/
+static struct
+{
+        struct windows_launchers said;
+        unsigned int seq; // launcher_seq when read
+} compositor_launchers;
+static short *compositor_tab_progress;
+static unsigned int *compositor_tab_counts;
+
+// The word in `said` for a window's program by its app_id (entry: the app_id's ui_apps_match): its place there, or -1.
+static int compositor_launcher_in(const struct windows_launchers *said, const char *app, int entry)
+{
+        for (unsigned int k = 0; app && app[0] && k < said->count; k++)
+                if (ui_apps_desktop_is(said->app[k], app, entry))
+                        return (int)k;
+        return -1;
+}
+
 // What the taskbar is given of the compositor, filled for each call: the output, the band's buffers and the windows'
 // tabs as compositor_windows lists them (the caller lists them first when they may have changed).
 static struct taskbar_view compositor_taskbar_view_for(int band)
@@ -2147,6 +2168,21 @@ static struct taskbar_view compositor_taskbar_view_for(int band)
         // The pinned programs that have no window follow the windows, as many as the arrays have room for.
         view.count += taskbar_pins_tabs(&view, COMPOSITOR_ROWS > (int)view.count ? (unsigned int)COMPOSITOR_ROWS - view.count : 0, compositor.marks,
                                         compositor.lengths, compositor.listed);
+        // What the tabs' programs say of themselves, a window's as its row found it (compositor_launcher_find) and a pinned program's by
+        // its name; with no program saying anything, none.
+        if (compositor_launchers.said.count)
+        {
+                for (unsigned int at = 0; at < view.count; at++)
+                {
+                        unsigned int row = view.rows[at];
+                        int k = row < (unsigned int)COMPOSITOR_ROWS ? (int)compositor.launcher[row] - 1 : compositor_launcher_in(&compositor_launchers.said, view.apps[at], -1);
+
+                        k = k < (int)compositor_launchers.said.count ? k : -1;
+                        compositor_tab_progress[at] = k >= 0 ? compositor_launchers.said.progress[k] : (short)-1;
+                        compositor_tab_counts[at] = k >= 0 ? compositor_launchers.said.counts[k] : 0u;
+                }
+                view.progress = compositor_tab_progress, view.counts = compositor_tab_counts;
+        }
         return view;
 }
 

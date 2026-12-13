@@ -190,6 +190,53 @@ static void compositor_attention(int row, int on)
                 compositor_tabs_changed();
 }
 
+/*
+        A row's program's word for the panel found again, its app_id, the words or the apps' registry having changed: compositor.launcher
+        [row]. Against the words the row had it from (before), a program's urgent risen for the row marks its tab as a window that asks
+        to be looked at does (compositor_attention: the keys stay where they are), and fallen takes the mark away. 1 when the row's
+        word is another place than it was.
+*/
+static int compositor_launcher_find(int row, const struct windows_launchers *before)
+{
+        const struct windows_launchers *said = &compositor_launchers.said;
+        const char *app = compositor.app_id[row];
+        unsigned int was = compositor.launcher[row];
+        int k = said->count && app[0] && compositor.showing[row] && compositor_popup_parent[row] < 0 ? compositor_launcher_in(said, app, ui_apps_match(app)) : -1;
+        int was_urgent = was && was <= WINDOWS_LAUNCHERS && before->urgent[was - 1], is_urgent = k >= 0 && said->urgent[k];
+
+        compositor.launcher[row] = (unsigned char)(k + 1);
+        if (was_urgent != is_urgent)
+                compositor_attention(row, is_urgent);
+        return compositor.launcher[row] != was;
+}
+
+/*
+        The programs' words for the panel read off the table when the session bus has written them anew (launcher_seq moved), on a ring
+        of the clipboard's door, and once a second (always) the rows' found again for a window shown since or a registry read again: the
+        tabs drawn again when what they show changed.
+*/
+static void compositor_launchers_look(int always)
+{
+        static struct windows_launchers fresh, before; // the words read, and the ones kept before them
+        unsigned int seq = 0;
+        int changed = 0;
+
+        if (!compositor.table)
+                return;
+        if (__atomic_load_n(&compositor.table->launcher_seq, __ATOMIC_ACQUIRE) != compositor_launchers.seq &&
+            windows_launchers_read(compositor.table, &fresh, &seq))
+                compositor_launchers.seq = seq, changed = memory_compare(&fresh, &compositor_launchers.said, sizeof fresh) != 0;
+        if (!changed && !(always && compositor_launchers.said.count))
+                return;
+        memory_copy(&before, &compositor_launchers.said, sizeof before);
+        if (changed)
+                memory_copy(&compositor_launchers.said, &fresh, sizeof fresh);
+        for (int row = 0; row < (int)compositor_rows_in_use; row++)
+                changed |= compositor_launcher_find(row, &before);
+        if (changed)
+                compositor_tabs_changed();
+}
+
 static void compositor_focus(int row)
 {
         int was = compositor.focus;
@@ -2150,7 +2197,7 @@ static void compositor_identity_take(int row)
         memory_zero(app_id, sizeof(app_id));
         windows_app_id_read(table, (unsigned int)row, app_id);
         if (memory_compare(app_id, compositor.app_id[row], WINDOWS_APP_ID))
-                memory_copy(compositor.app_id[row], app_id, WINDOWS_APP_ID), changed = 1;
+                memory_copy(compositor.app_id[row], app_id, WINDOWS_APP_ID), changed = 1, compositor_launcher_find(row, &compositor_launchers.said);
         if (!seq && compositor.icon_seq[row])
                 compositor.icon_seq[row] = 0, changed = 1;
         else if (seq && !(seq & 1u) && seq != compositor.icon_seq[row])
@@ -2549,7 +2596,7 @@ static void compositor_leave(int row)
         compositor.osk_pan[row] = compositor.osk_height[row] = compositor.osk_edges[row] = 0;
         if (compositor.osk_turn_focus == row)
                 compositor.osk_turn_focus = COMPOSITOR_NONE, compositor.osk_turned = compositor.osk_turn_blur = 0;
-        compositor.caret[row] = 0, compositor.text_purpose[row] = 0, compositor.attention[row] = 0;
+        compositor.caret[row] = 0, compositor.text_purpose[row] = 0, compositor.attention[row] = 0, compositor.launcher[row] = 0;
         if (compositor.focus == row)
                 compositor_refocus();
         rows_del(&compositor.woken, row);
@@ -4919,6 +4966,7 @@ static void compositor_clip_cli(void)
                 compositor_door_drain(compositor_clip.door);
         compositor_clip_cli_read();
         compositor_cast_look(0); // the clipboard's door rings for the shares too
+        compositor_launchers_look(0); // and for the programs' words for the panel
 }
 
 static int compositor_clip_start(void)
@@ -5182,5 +5230,5 @@ HOT static void compositor_doors_done(void)
                         compositor_door_gone(row);
         }
         if (rows_has(&drained, COMPOSITOR_DOOR_MISC))
-                compositor_clip_cli_read(), compositor_cast_look(0);
+                compositor_clip_cli_read(), compositor_cast_look(0), compositor_launchers_look(0);
 }

@@ -355,6 +355,23 @@ enum
         WINDOWS_CAST_CURSOR_HIDDEN = 1u, WINDOWS_CAST_CURSOR_EMBEDDED = 2u
 };
 
+/*
+        What the programs say of themselves on the panel (com.canonical.Unity.LauncherEntry.Update), the latest of each as the session
+        bus keeps it (src/dbus/dbus.c, written by its sessionbus_launchers): the program's desktop id, and its progress, its count and
+        whether it asks to be looked at, as the panel shows them. Its one writer writes it whole (windows_launchers_write) and the
+        compositor reads it whole (windows_launchers_read) when launcher_seq has moved. WINDOWS_LAUNCHERS is a bound on what programs
+        post, which any program may: the bus keeps that many and the oldest gives way to a new one.
+*/
+#define WINDOWS_LAUNCHERS 32
+struct windows_launchers
+{
+        unsigned int count;                          // entries [0, count) are used
+        char app[WINDOWS_LAUNCHERS][WINDOWS_APP_ID]; // the desktop id, application:// and .desktop taken off
+        short progress[WINDOWS_LAUNCHERS];           // 0 to 1000, -1 for none shown
+        unsigned int counts[WINDOWS_LAUNCHERS];      // 0 for none shown
+        unsigned char urgent[WINDOWS_LAUNCHERS];     // it asks to be looked at
+};
+
 struct windows_cast
 {
         unsigned int state, ticket, pid, uid, types, cursor;
@@ -544,6 +561,9 @@ struct windows
            screen's (1 the first), and whether it is the one its screen shows. */
         unsigned int cast_scenes, cast_scene_id[WINDOWS_CAST_SCENES], cast_scene_screen[WINDOWS_CAST_SCENES], cast_scene_place[WINDOWS_CAST_SCENES],
             cast_scene_shown[WINDOWS_CAST_SCENES];
+        // The programs' own words for the panel (struct windows_launchers): odd while its writer writes.
+        unsigned int launcher_seq;
+        struct windows_launchers launchers;
 };
 
 enum
@@ -802,6 +822,50 @@ static unsigned int windows_issue_clear(struct windows *table, const char *key, 
                 table->issue_refused = 0;
         windows_issue_unlock(table, seq);
         return cleared;
+}
+
+// The programs' words for the panel written whole by their one writer, the session bus: launcher_seq is odd while it writes.
+static void windows_launchers_write(struct windows *table, const struct windows_launchers *from)
+{
+        unsigned int seq = __atomic_load_n(&table->launcher_seq, __ATOMIC_RELAXED) | 1u;
+
+        __atomic_store_n(&table->launcher_seq, seq, __ATOMIC_RELAXED);
+        __atomic_thread_fence(__ATOMIC_RELEASE);
+        memory_copy(&table->launchers, from, sizeof(*from));
+        __atomic_store_n(&table->launcher_seq, seq + 1, __ATOMIC_RELEASE);
+}
+
+/*
+        The programs' words read whole (a write under way waited out WINDOWS_ISSUE_TRIES times), each held to its bounds whatever the
+        memory says: the count, every desktop id ended, a progress of -1 or 0 to 1000. *seq is the launcher_seq read. 1, or 0 with none.
+*/
+static int windows_launchers_read(const struct windows *table, struct windows_launchers *into, unsigned int *seq)
+{
+        for (int tries = 0; table && into && tries < WINDOWS_ISSUE_TRIES; tries++)
+        {
+                unsigned int before = __atomic_load_n(&table->launcher_seq, __ATOMIC_ACQUIRE);
+
+                if (before & 1u)
+                        continue;
+                memory_copy(into, &table->launchers, sizeof(*into));
+                __atomic_thread_fence(__ATOMIC_ACQUIRE);
+                if (before != __atomic_load_n(&table->launcher_seq, __ATOMIC_RELAXED))
+                        continue;
+                into->count = into->count < WINDOWS_LAUNCHERS ? into->count : WINDOWS_LAUNCHERS;
+                for (unsigned int at = 0; at < WINDOWS_LAUNCHERS; at++)
+                {
+                        into->app[at][WINDOWS_APP_ID - 1] = 0;
+                        into->progress[at] = into->progress[at] < 0 ? (short)-1 : into->progress[at] > 1000 ? (short)1000 : into->progress[at];
+                        if (at >= into->count)
+                                into->app[at][0] = 0, into->progress[at] = -1, into->counts[at] = 0, into->urgent[at] = 0;
+                }
+                if (seq)
+                        *seq = before;
+                return 1;
+        }
+        if (into)
+                memory_zero(into, sizeof(*into));
+        return 0;
 }
 
 static int windows_issues_read(const struct windows *table, struct windows_issues *into)
