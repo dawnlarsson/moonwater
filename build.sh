@@ -390,6 +390,7 @@ env_command()
 }
 
 do_self_update=0
+do_self_update_reboot=0
 remaining=$#
 while [ "$remaining" -gt 0 ]; do
         argument=$1
@@ -409,6 +410,8 @@ while [ "$remaining" -gt 0 ]; do
         --shell) console=1 ;;
         --usb) do_usb=1 ;;
         --self-update) do_self_update=1 ;;
+        --self-update-reboot) do_self_update=1; do_self_update_reboot=1 ;;
+        --reboot) do_self_update_reboot=1 ;;
         --usb-update)
                 [ "$remaining" -gt 0 ] || die "--usb-update wants the directory a FAT stick is mounted at"
                 usb_dir=$1
@@ -499,6 +502,8 @@ esac
 #       Two machines named for one build is a mistake, not a choice. A
 [ "$do_self_update" -eq 0 ] || [ -n "$link_host" ] ||
         die "--self-update wants --on NAME (a linked Moonwater machine to update in place)"
+[ "$do_self_update_reboot" -eq 0 ] || [ "$do_self_update" -eq 1 ] ||
+        die "--reboot wants --self-update"
 #       MOONWATER_BUILD_HOST in the environment is not a naming: --on wins.
 [ -z "$link_host" ] || [ "$host_given" = 0 ] ||
         die "--on and --host both name a machine to build on: name one"
@@ -1059,7 +1064,7 @@ self-update)
         *bootriscv64.efi) efi=BOOTRISCV64.EFI; prev=BOOTRISCV64.PREV.EFI ;;
         *) say "build: self-update does not know EFI name for $img"; exit 1 ;;
         esac
-        part=$(moonwater setup 2>/dev/null | sed -n 's/^[[:space:]]*this image is on //p' | head -1)
+        part=$(moonwater setup 2>/dev/null | sed -n "s/^[[:space:]]*this image is on //p" | head -1)
         [ -n "$part" ] && [ -b "/dev/$part" ] || { say "build: could not find booted EFI partition from moonwater setup"; exit 1; }
         mnt=$(mktemp -d /tmp/moonwater-efi.XXXXXX) || exit 1
         cleanup_mnt() { umount "$mnt" 2>/dev/null || true; rmdir "$mnt" 2>/dev/null || true; }
@@ -1244,7 +1249,12 @@ build_link() {
                 link_cleanup
                 trap - 0 INT HUP TERM
                 say "Built and self-updated $link_host in $(( $(date +%s) - link_started )) s: $image, sha256 $image_sum"
-                say "Reboot $link_host to start the new build (previous saved as .PREV.EFI for rollback)."
+                if [ "$do_self_update_reboot" -eq 1 ]; then
+                        say "Rebooting $link_host into the new build (previous saved as .PREV.EFI for rollback)."
+                        "$link" "$link_host" "moonwater reboot" >/dev/null 2>&1 || true
+                else
+                        say "Reboot $link_host to start the new build (previous saved as .PREV.EFI for rollback)."
+                fi
                 return 0
         fi
         say "Fetching $image ($((image_size / 1048576)) MiB)"
