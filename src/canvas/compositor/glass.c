@@ -754,11 +754,6 @@ static void compositor_band_draw_for(int band, const struct compositor_frame *wi
                 compositor_damage_over(rect[0], rect[1], rect[2], rect[3]);
 }
 
-static void compositor_band_draw(const struct compositor_frame *windows, unsigned int count, unsigned long redo)
-{
-        compositor_band_draw_for(compositor.band_at, windows, count, redo);
-}
-
 /*
         Glass windows: a window whose program asked for it (WINDOW_GLASS) is
         what is under it, frosted as the tabs' glass is, made more vivid,
@@ -798,7 +793,6 @@ static void compositor_band_draw(const struct compositor_frame *windows, unsigne
         (4.72 to 1, and 174 is 4.65), the light theme's holding from 148, so the band's lower half is narrow and its upper half the same.
 */
 #define COMPOSITOR_GLASS_LIFT_LEAST 17
-#define COMPOSITOR_BAND_TINT 179
 #define COMPOSITOR_BAND_TINT_LEAST 175
 #define COMPOSITOR_GLASS_OPACITY_STANDARD 50u
 #define COMPOSITOR_GLASS_OPACITY_MOST 100u
@@ -813,12 +807,6 @@ static unsigned int compositor_glass_amount(unsigned int standard, unsigned int 
         if (level >= half)
                 return standard + ((256 - standard) * (level - half) + half / 2) / half;
         return least + ((standard - least) * level + half / 2) / half;
-}
-
-// The band's tint toward the theme's surface (taskbar.c's tabs), at the glass's opacity.
-static unsigned int compositor_band_tint(void)
-{
-        return compositor_glass_amount(COMPOSITOR_BAND_TINT, COMPOSITOR_BAND_TINT_LEAST);
 }
 
 // The tint of a pixel already made more vivid (compositor_vivid), so a caller holding that value does not boost it again.
@@ -868,21 +856,6 @@ static void compositor_glass_opacity_set(long level)
         compositor_damage(0, 0, compositor.width, compositor.height);
         compositor_tabs_changed();
 }
-
-#ifdef MOONWATER_GPU_C
-/*
-        A glass row's ground (compositor_rise's output, bytes long) as the card reads it (C2-glass-op3, step 2): a read map of its pages, and the
-        card address of its first byte. Anonymous memory maps as a read userptr (gpu_map), so the scratch needs no memfd. 0 when the card cannot
-        have it (no card, or a family whose read map is refused: Intel outside Gen8 and Gen9); the processor then composes the row, as it does now.
-        Unused until step 4 calls it: the card's op 3 is gpu_glass.
-*/
-static positive __attribute__((unused)) compositor_glass_ground_va(const unsigned int *ground, unsigned long bytes)
-{
-        if (!ground || !bytes || !gpu_map(ground, (positive)bytes))
-                return 0;
-        return gpu_va_bytes(ground, (positive)bytes);
-}
-#endif
 
 /*
         A glass row's ground made again over the rectangle c of the output: the small tinted picture risen to full size, and its grain put in
