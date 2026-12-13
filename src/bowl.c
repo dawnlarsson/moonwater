@@ -8652,16 +8652,18 @@ static DEAD_END fn bowl_setup_reexec_root(string_address verb,
                 exit(1);
         }
 
-        argv[0] = sudo;
-        argv[1] = "-n";
-        argv[2] = BOWL_INTERPRETER;
-        argv[3] = verb;
-        argv[4] = name;
-        argv[5] = action;
-        argv[6] = null;
+        argv[at++] = sudo;
+        if (flag)
+                argv[at++] = flag;
+        argv[at++] = BOWL_INTERPRETER;
+        argv[at++] = verb;
+        argv[at++] = name;
+        argv[at++] = action;
+        argv[at] = null;
 
         system_execute(sudo, argv, file_environment_all());
-        bowl_refuse("cannot obtain root\n");
+        bowl_refuse(flag ? "cannot obtain root without a terminal to ask on: run `sudo -v` in a terminal first, or run this as root\n"
+                         : "cannot obtain root\n");
         exit(1);
 }
 
@@ -10358,7 +10360,7 @@ struct bowl_profile
     "mesa-vulkan-intel", "mesa-vulkan-nouveau", "mesa-vulkan-swrast",       \
     "mesa-vulkan-layers",                                                   \
     "vulkan-loader", "intel-media-driver", "libva-intel-driver",            \
-    "alsa-lib", "libpulse", "fontconfig", "font-dejavu"
+    "alsa-lib", "alsa-plugins-pulse", "libpulse", "fontconfig", "font-dejavu"
 
 static string_address bowl_graphics_alpine[] = {
     BOWL_GRAPHICS_ALPINE_PACKAGES, null};
@@ -10367,18 +10369,18 @@ static string_address bowl_graphics_debian[] = {
     "libegl-mesa0", "libglx-mesa0", "mesa-vulkan-drivers", "mesa-va-drivers",
     "mesa-vdpau-drivers", "intel-media-va-driver", "i965-va-driver",
     "libva2", "libva-drm2", "libva-wayland2", "libva-x11-2", "libvdpau1",
-    "libvulkan1", "libasound2t64", "libpulse0", "fontconfig",
+    "libvulkan1", "libasound2t64", "libasound2-plugins", "libpulse0", "fontconfig",
     "fonts-dejavu-core", null};
 static string_address bowl_graphics_arch[] = {
     "mesa", "libglvnd", "vulkan-icd-loader", "vulkan-radeon", "vulkan-intel",
     "vulkan-nouveau", "vulkan-virtio", "vulkan-swrast", "vulkan-mesa-layers",
     "intel-media-driver",
-    "libva-intel-driver", "alsa-lib", "libpulse", "fontconfig",
+    "libva-intel-driver", "alsa-lib", "alsa-plugins", "libpulse", "fontconfig",
     "ttf-dejavu", null};
 static string_address bowl_graphics_fedora[] = {
     "mesa-libEGL", "mesa-libGL", "libglvnd-gles", "mesa-libgbm",
     "mesa-dri-drivers", "mesa-vulkan-drivers", "vulkan-loader", "libva",
-    "alsa-lib", "pulseaudio-libs", "fontconfig",
+    "alsa-lib", "alsa-plugins-pulseaudio", "pulseaudio-libs", "fontconfig",
     "dejavu-sans-fonts", null};
 
 static const struct bowl_component bowl_graphics_components[] = {
@@ -24538,7 +24540,7 @@ static string_address bowl_flatpak_session[] = {
 static string_address bowl_appimage_arch[] = {
     // Unpacking: unsquashfs. Running: what an AppImage leaves to the desktop it runs on (Electron's: GTK 3, NSS, the XScreenSaver
     // and Xtst extensions, CUPS's library, libsecret; Mesa and the sound and font libraries every one asks for).
-    "squashfs-tools", "gtk3", "nss", "libxss", "libxtst", "libcups", "libsecret", "libnotify", "alsa-lib", "libpulse", "mesa",
+    "squashfs-tools", "gtk3", "nss", "libxss", "libxtst", "libcups", "libsecret", "libnotify", "alsa-lib", "alsa-plugins", "libpulse", "mesa",
     "libglvnd", "fontconfig", "ttf-dejavu", "libxkbcommon-x11", "xdg-utils",
     // The X server and the helper's interpreter.
     "xorg-xwayland", "python",
