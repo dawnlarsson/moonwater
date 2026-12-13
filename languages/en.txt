@@ -5,6 +5,51 @@ action_copy	3664	Copy
 action_cut	5863	Cut
 action_paste	0288	Paste
 action_select_all	3b12	Select All
+calendar_clear	9445	Clear all
+calendar_date_apr	88b5	%1$s %2$d April
+calendar_date_aug	d76a	%1$s %2$d August
+calendar_date_dec	5018	%1$s %2$d December
+calendar_date_feb	43c9	%1$s %2$d February
+calendar_date_jan	15f3	%1$s %2$d January
+calendar_date_jul	2b21	%1$s %2$d July
+calendar_date_jun	40bb	%1$s %2$d June
+calendar_date_mar	9f92	%1$s %2$d March
+calendar_date_may	eef8	%1$s %2$d May
+calendar_date_nov	76d1	%1$s %2$d November
+calendar_date_oct	f7a5	%1$s %2$d October
+calendar_date_sep	7826	%1$s %2$d September
+calendar_day_fri	cf52	Friday
+calendar_day_mon	e759	Monday
+calendar_day_sat	b936	Saturday
+calendar_day_sun	65f9	Sunday
+calendar_day_thu	4fd7	Thursday
+calendar_day_tue	fbb0	Tuesday
+calendar_day_wed	9b77	Wednesday
+calendar_empty	134c	No new notifications
+calendar_hours	350d	%d h ago
+calendar_initial_fri	f539	F
+calendar_initial_mon	fd18	M
+calendar_initial_sat	1322	S
+calendar_initial_sun	1322	S
+calendar_initial_thu	0b43	T
+calendar_initial_tue	0b43	T
+calendar_initial_wed	0cd6	W
+calendar_minutes	e4b1	%d min ago
+calendar_month_apr	ac97	April
+calendar_month_aug	609c	August
+calendar_month_dec	cc9e	December
+calendar_month_feb	7633	February
+calendar_month_jan	fb7d	January
+calendar_month_jul	a01f	July
+calendar_month_jun	f785	June
+calendar_month_mar	6390	March
+calendar_month_may	e226	May
+calendar_month_nov	3a3f	November
+calendar_month_oct	1807	October
+calendar_month_sep	b600	September
+calendar_month_year	9cd1	%1$s %2$d
+calendar_notifications	190f	Notifications
+calendar_now	ef0f	just now
 editor_changed_on_disk	3e0f	changed on disk: Ctrl+R reads it again
 editor_closes_unsaved	fcb8	closes the unsaved changes
 editor_encoding_bom	c0d7	UTF-8 with BOM

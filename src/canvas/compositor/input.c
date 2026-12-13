@@ -1403,9 +1403,10 @@ static void compositor_mic_open(int x, int y) { compositor_popup_trigger("mixer-
 static void compositor_notices_open(int x, int y) { compositor_popup_trigger("notices", "notices_button", x, y, TASKBAR_NOTICES); }
 static void compositor_share_open(int x, int y) { compositor_popup_trigger("share", "share_button", x, y, TASKBAR_SHARE); }
 // The panel's quick settings and its calendar, each a program of the desktop the machine script starts beside its cell; the hidden
-// tray icons and the desktop strip are the compositor's own.
+// tray icons and the desktop strip are the compositor's own. The calendar is the notices program's (-c) in a window of its own name,
+// so the notices dot's popup and it are two flyouts, one at a time as every popup is (a press elsewhere puts the other away).
 static void compositor_quick_open(int x, int y) { compositor_popup_trigger("quick", "quick_button", x, y, TASKBAR_STATUS); }
-static void compositor_calendar_open(int x, int y) { compositor_popup_trigger("notices", "calendar_button", x, y, TASKBAR_CLOCK); }
+static void compositor_calendar_open(int x, int y) { compositor_popup_trigger("calendar", "calendar_button", x, y, TASKBAR_CLOCK); }
 static void compositor_overflow_open(int x, int y) { (void)x, (void)y; }
 static void compositor_desktop_show(void) {}
 

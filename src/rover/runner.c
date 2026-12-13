@@ -1562,6 +1562,12 @@ static fn rover_runner_line(const p8 address_to line, positive length)
                 (void)rover_runner_post(71, null, 0, 6);
                 return;
         }
+        // The panel's status cell and its clock: quick settings and the calendar.
+        if (rover_bytes_are(line, length, "quick_button") || rover_bytes_are(line, length, "calendar_button"))
+        {
+                (void)rover_runner_post(71, null, 0, rover_bytes_are(line, length, "quick_button") ? 7 : 8);
+                return;
+        }
         if (length > 10 && !memory_compare(line, "pin_start_", 10))
         {
                 p8 slot_text[ROVER_PIN_DIGITS + 1], path[48];

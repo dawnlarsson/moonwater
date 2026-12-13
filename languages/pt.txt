@@ -52,6 +52,7 @@
 # machine-made 2026-12-01 (the desktop's icon of a link to nothing), not yet read by a person: icons_missing
 # machine-made 2026-12-01 (desktop shortcuts: the desktop menu's New shortcut, Files' Make a desktop shortcut and its shortcut picker), not yet read by a person: files_pick_shortcut files_pick_shortcut_title icons_new_shortcut menu_desktop_shortcut shortcut_again shortcut_failed shortcut_gone shortcut_made shortcut_taken
 # machine-made 2026-12-01 (the titles of Waterlink's three cast grants as columns), not yet read by a person: settings_column_mic settings_column_screen settings_column_speakers
+# machine-made 2026-12-13 (the calendar the clock opens), not yet read by a person: calendar_clear calendar_date_apr calendar_date_aug calendar_date_dec calendar_date_feb calendar_date_jan calendar_date_jul calendar_date_jun calendar_date_mar calendar_date_may calendar_date_nov calendar_date_oct calendar_date_sep calendar_day_fri calendar_day_mon calendar_day_sat calendar_day_sun calendar_day_thu calendar_day_tue calendar_day_wed calendar_empty calendar_hours calendar_initial_fri calendar_initial_mon calendar_initial_sat calendar_initial_sun calendar_initial_thu calendar_initial_tue calendar_initial_wed calendar_minutes calendar_month_apr calendar_month_aug calendar_month_dec calendar_month_feb calendar_month_jan calendar_month_jul calendar_month_jun calendar_month_mar calendar_month_may calendar_month_nov calendar_month_oct calendar_month_sep calendar_month_year calendar_notifications calendar_now
 @language pt
 @name Português
 @translated machine
@@ -59,6 +60,51 @@ action_copy	3664	Copiar
 action_cut	5863	Recortar
 action_paste	0288	Colar
 action_select_all	3b12	Selecionar tudo
+calendar_clear	9445	Limpar tudo
+calendar_date_apr	88b5	%1$s, %2$d de abril
+calendar_date_aug	d76a	%1$s, %2$d de agosto
+calendar_date_dec	5018	%1$s, %2$d de dezembro
+calendar_date_feb	43c9	%1$s, %2$d de fevereiro
+calendar_date_jan	15f3	%1$s, %2$d de janeiro
+calendar_date_jul	2b21	%1$s, %2$d de julho
+calendar_date_jun	40bb	%1$s, %2$d de junho
+calendar_date_mar	9f92	%1$s, %2$d de março
+calendar_date_may	eef8	%1$s, %2$d de maio
+calendar_date_nov	76d1	%1$s, %2$d de novembro
+calendar_date_oct	f7a5	%1$s, %2$d de outubro
+calendar_date_sep	7826	%1$s, %2$d de setembro
+calendar_day_fri	cf52	sexta-feira
+calendar_day_mon	e759	segunda-feira
+calendar_day_sat	b936	sábado
+calendar_day_sun	65f9	domingo
+calendar_day_thu	4fd7	quinta-feira
+calendar_day_tue	fbb0	terça-feira
+calendar_day_wed	9b77	quarta-feira
+calendar_empty	134c	Nenhuma notificação nova
+calendar_hours	350d	há %d h
+calendar_initial_fri	f539	S
+calendar_initial_mon	fd18	S
+calendar_initial_sat	1322	S
+calendar_initial_sun	1322	D
+calendar_initial_thu	0b43	Q
+calendar_initial_tue	0b43	T
+calendar_initial_wed	0cd6	Q
+calendar_minutes	e4b1	há %d min
+calendar_month_apr	ac97	abril
+calendar_month_aug	609c	agosto
+calendar_month_dec	cc9e	dezembro
+calendar_month_feb	7633	fevereiro
+calendar_month_jan	fb7d	janeiro
+calendar_month_jul	a01f	julho
+calendar_month_jun	f785	junho
+calendar_month_mar	6390	março
+calendar_month_may	e226	maio
+calendar_month_nov	3a3f	novembro
+calendar_month_oct	1807	outubro
+calendar_month_sep	b600	setembro
+calendar_month_year	9cd1	%1$s de %2$d
+calendar_notifications	190f	Notificações
+calendar_now	ef0f	agora mesmo
 editor_changed_on_disk	3e0f	alterado no disco: Ctrl+R lê de novo
 editor_closes_unsaved	fcb8	fecha e descarta as alterações não salvas
 editor_encoding_bom	c0d7	UTF-8 com BOM

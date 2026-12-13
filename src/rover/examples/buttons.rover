@@ -25,6 +25,16 @@ rule share-button
 	on button share
 	do open share -a
 
+# The panel's status cell: quick settings beside it.
+rule quick-button
+	on button quick
+	do open quick -a
+
+# The panel's clock: the notifications above a month, beside it.
+rule calendar-button
+	on button calendar
+	do open notices -a -c
+
 # The clock and the battery pressed twice: Settings.
 rule settings-button
 	on button tray-double

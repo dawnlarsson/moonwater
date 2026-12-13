@@ -52,6 +52,7 @@
 # machine-made 2026-12-01 (the desktop's icon of a link to nothing), not yet read by a person: icons_missing
 # machine-made 2026-12-01 (desktop shortcuts: the desktop menu's New shortcut, Files' Make a desktop shortcut and its shortcut picker), not yet read by a person: files_pick_shortcut files_pick_shortcut_title icons_new_shortcut menu_desktop_shortcut shortcut_again shortcut_failed shortcut_gone shortcut_made shortcut_taken
 # machine-made 2026-12-01 (the titles of Waterlink's three cast grants as columns), not yet read by a person: settings_column_mic settings_column_screen settings_column_speakers
+# machine-made 2026-12-13 (the calendar the clock opens), not yet read by a person: calendar_clear calendar_date_apr calendar_date_aug calendar_date_dec calendar_date_feb calendar_date_jan calendar_date_jul calendar_date_jun calendar_date_mar calendar_date_may calendar_date_nov calendar_date_oct calendar_date_sep calendar_day_fri calendar_day_mon calendar_day_sat calendar_day_sun calendar_day_thu calendar_day_tue calendar_day_wed calendar_empty calendar_hours calendar_initial_fri calendar_initial_mon calendar_initial_sat calendar_initial_sun calendar_initial_thu calendar_initial_tue calendar_initial_wed calendar_minutes calendar_month_apr calendar_month_aug calendar_month_dec calendar_month_feb calendar_month_jan calendar_month_jul calendar_month_jun calendar_month_mar calendar_month_may calendar_month_nov calendar_month_oct calendar_month_sep calendar_month_year calendar_notifications calendar_now
 @language fr
 @name Français
 @translated machine
@@ -59,6 +60,51 @@ action_copy	3664	Copier
 action_cut	5863	Couper
 action_paste	0288	Coller
 action_select_all	3b12	Tout sélectionner
+calendar_clear	9445	Tout effacer
+calendar_date_apr	88b5	%1$s %2$d avril
+calendar_date_aug	d76a	%1$s %2$d août
+calendar_date_dec	5018	%1$s %2$d décembre
+calendar_date_feb	43c9	%1$s %2$d février
+calendar_date_jan	15f3	%1$s %2$d janvier
+calendar_date_jul	2b21	%1$s %2$d juillet
+calendar_date_jun	40bb	%1$s %2$d juin
+calendar_date_mar	9f92	%1$s %2$d mars
+calendar_date_may	eef8	%1$s %2$d mai
+calendar_date_nov	76d1	%1$s %2$d novembre
+calendar_date_oct	f7a5	%1$s %2$d octobre
+calendar_date_sep	7826	%1$s %2$d septembre
+calendar_day_fri	cf52	vendredi
+calendar_day_mon	e759	lundi
+calendar_day_sat	b936	samedi
+calendar_day_sun	65f9	dimanche
+calendar_day_thu	4fd7	jeudi
+calendar_day_tue	fbb0	mardi
+calendar_day_wed	9b77	mercredi
+calendar_empty	134c	Aucune nouvelle notification
+calendar_hours	350d	il y a %d h
+calendar_initial_fri	f539	V
+calendar_initial_mon	fd18	L
+calendar_initial_sat	1322	S
+calendar_initial_sun	1322	D
+calendar_initial_thu	0b43	J
+calendar_initial_tue	0b43	M
+calendar_initial_wed	0cd6	M
+calendar_minutes	e4b1	il y a %d min
+calendar_month_apr	ac97	avril
+calendar_month_aug	609c	août
+calendar_month_dec	cc9e	décembre
+calendar_month_feb	7633	février
+calendar_month_jan	fb7d	janvier
+calendar_month_jul	a01f	juillet
+calendar_month_jun	f785	juin
+calendar_month_mar	6390	mars
+calendar_month_may	e226	mai
+calendar_month_nov	3a3f	novembre
+calendar_month_oct	1807	octobre
+calendar_month_sep	b600	septembre
+calendar_month_year	9cd1	%1$s %2$d
+calendar_notifications	190f	Notifications
+calendar_now	ef0f	à l'instant
 editor_changed_on_disk	3e0f	modifié sur le disque : Ctrl+R le relit
 editor_closes_unsaved	fcb8	ferme en abandonnant les modifications non enregistrées
 editor_encoding_bom	c0d7	UTF-8 avec BOM

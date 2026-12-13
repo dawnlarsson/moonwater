@@ -10,7 +10,14 @@
 
         The board is read when the popup opens and when the language changes; it is not followed while the popup is up.
 
-            notices [-a] [-f FONT.ttf] [-b BOLD.ttf]
+        With -c it is the calendar the panel's clock opens (calendar_button): the notifications above a month. The first well lists
+        what the board holds, the programs' notifications first (each its program's name, its summary and its body), then the
+        kernel's notices and the options' issues (each with how long ago it last came, for a kernel notice), and Clear all, which
+        takes the programs' notifications and the kernel's notices off the board. The second is today's date in full, the month
+        with its year and the buttons to the month before and after (Page Up and Page Down too), and the month's page (the kit's,
+        ui_month_draw: the week from the language's first day, today on the accent). It takes the keys, so Escape puts it away.
+
+            notices [-a] [-c] [-f FONT.ttf] [-b BOLD.ttf]
 
         One window: a second start finds the first and lifts it. -a opens it beside the cell that was pressed (the compositor leaves its
         rectangle, the edge its band is along and its screen in the table, as it does for the mixer's popup), kept on the screen.
@@ -29,6 +36,26 @@
 #define NOTICES_ID_ITEM 1            // a listed item is id NOTICES_ID_ITEM + its index: chosen, it opens Settings
 #define NOTICES_ID_OPEN (NOTICES_ID_ITEM + NOTICES_SHOWN)
 #define NOTICES_ID_DISMISS (NOTICES_ID_OPEN + 1)
+#define NOTICES_CALENDAR_W 340       // logical px: the calendar's width
+#define NOTICES_GLYPH 20             // logical px: an item's symbol
+#define NOTICES_TURN 32              // logical px: the month buttons' side
+
+// The calendar's (-c), mapped when it opens: its view, the month buttons and page, and the board's items as it lists them.
+struct notices_calendar
+{
+        struct ui_view view;
+        struct ui_control back, ahead;
+        struct ui_month month;
+        struct ui_rect page;
+        struct windows_issues board;
+        int year, month_shown;       // the month the page shows
+        int listed, clearable;       // the items, and whether any is the kind Clear all takes
+        int glyph[WINDOWS_ISSUES];
+        unsigned int ink[WINDOWS_ISSUES];
+        char app[WINDOWS_ISSUES][WINDOWS_ISSUE_KEY], when[WINDOWS_ISSUES][48];
+        char title[WINDOWS_ISSUES][NOTICES_TEXT], body[WINDOWS_ISSUES][NOTICES_TEXT];
+        char date[NOTICES_TEXT], heading[NOTICES_TEXT];
+};
 
 static struct
 {
@@ -43,7 +70,8 @@ static struct
         char text[NOTICES_SHOWN][NOTICES_TEXT], keys[NOTICES_SHOWN][32];
         int width, height, shown;
         unsigned int ground;
-        b32 focused, dirty;
+        b32 focused, dirty, calendar;
+        struct notices_calendar address_to page;
 } notices;
 
 static struct ui_app notices_app; // the app, defined with its runner below: its faces (-f, -b) are the ones the Settings it starts is drawn in
@@ -107,11 +135,157 @@ static void notices_board(void)
         }
 }
 
+// How long ago a kernel notice last came, in the form its number takes: just now, N min ago, N h ago.
+static fn notices_ago(char address_to into, positive room, unsigned int seconds)
+{
+        if (seconds < 60)
+                language_format(into, room, WORDS(calendar_now));
+        else if (seconds < 3600)
+                language_format(into, room, WORDS(calendar_minutes), (long)(seconds / 60));
+        else
+                language_format(into, room, WORDS(calendar_hours), (long)(seconds / 3600));
+}
+
+// The calendar's items from the board: the programs' notifications (their name, the summary and the body their detail holds, a dash
+// apart), then the errors and the warnings of the kernel and the options, each its key's words, its message and, for a kernel notice,
+// how long ago it last came.
+static fn notices_calendar_read(void)
+{
+        struct notices_calendar address_to c = notices.page;
+
+        if (!windows_issues_read(notices.own.table, &c->board))
+                memory_zero(&c->board, sizeof(c->board));
+        c->listed = c->clearable = 0;
+        for (int pass = 0; pass < 3; pass++)
+                for (int i = 0; i < WINDOWS_ISSUES; i++)
+                {
+                        const struct windows_issue address_to issue = &c->board.issue[i];
+                        b32 note = issue->code == WINDOWS_ISSUE_NOTIFICATION, kernel = windows_issue_kernel(issue->code);
+                        int at = c->listed;
+
+                        if (!issue->used || note != !pass || (pass && issue->severity != (pass == 1 ? WINDOWS_ISSUE_ERROR : WINDOWS_ISSUE_WARNING)))
+                                continue;
+                        c->when[at][0] = c->body[at][0] = 0;
+                        c->glyph[at] = UI_ICON_NOTE, c->ink[at] = 0;
+                        if (note)
+                        {
+                                const char address_to dash = (const char address_to)string_find((string_address)issue->detail, (string_address) " - ");
+                                positive cut = dash ? (positive)(dash - issue->detail) : string_length((string_address)issue->detail);
+
+                                string_copy_bounded((string_address)c->app[at], (string_address)issue->key, WINDOWS_ISSUE_KEY);
+                                string_copy_bounded((string_address)c->title[at], (string_address)issue->detail, cut + 1 < NOTICES_TEXT ? cut + 1 : NOTICES_TEXT);
+                                if (dash)
+                                        string_copy_bounded((string_address)c->body[at], (string_address)(dash + 3), NOTICES_TEXT);
+                        }
+                        else
+                        {
+                                string_copy_bounded((string_address)c->app[at], (string_address)language_of(issue->key), WINDOWS_ISSUE_KEY);
+                                settings_issue_text(issue, c->title[at], NOTICES_TEXT);
+                                if (kernel)
+                                        notices_ago(c->when[at], sizeof(c->when[at]), issue->b);
+                                c->glyph[at] = UI_ICON_SETTINGS;
+                                c->ink[at] = ui_role(issue->severity == WINDOWS_ISSUE_ERROR ? UI_ERROR : UI_WARNING) | 0xff000000u;
+                        }
+                        c->clearable |= note || kernel;
+                        c->listed++;
+                }
+}
+
+// Clear all: the kernel's notices leave the board, and each program's notifications (an option's issue stays until its program clears it).
+static b32 notices_clear(int unused)
+{
+        struct notices_calendar address_to c = notices.page;
+
+        (void)unused;
+        windows_kernel_dismiss(notices.own.table, KERNEL_NOTICE_ALL);
+        for (int i = 0; i < WINDOWS_ISSUES; i++)
+                if (c->board.issue[i].used && c->board.issue[i].code == WINDOWS_ISSUE_NOTIFICATION)
+                        windows_issue_clear(notices.own.table, c->board.issue[i].key, WINDOWS_ISSUE_NOTIFICATION);
+        notices_calendar_read();
+        notices.dirty = true;
+        return true;
+}
+
+// The month before (-1) or after (1).
+static b32 notices_turn(int way)
+{
+        struct notices_calendar address_to c = notices.page;
+
+        c->month_shown += way;
+        c->year += c->month_shown < 1 ? -1 : c->month_shown > 12 ? 1 : 0;
+        c->month_shown = c->month_shown < 1 ? 12 : c->month_shown > 12 ? 1 : c->month_shown;
+        notices.dirty = true;
+        return true;
+}
+
+// The calendar as a tree, width wide and limit tall (ui_view_begin's): its height. The month's page is the kit's, drawn where the tree puts it.
+static int notices_calendar_lay(int width, int limit)
+{
+        struct notices_calendar address_to c = notices.page;
+        struct ui address_to ui = &notices.ui;
+        int year = c->year, month = c->month_shown, day = 0, height;
+
+        ui_today(&year, &month, &day);
+        ui_month_lay(&c->month, c->year, c->month_shown, language_week(), year, month, day);
+        ui_date_line(c->date, sizeof(c->date), year, month, day);
+        ui_month_title(&c->month, c->heading, sizeof(c->heading));
+        ui_view_begin(&c->view, ui, width, limit);
+        ui_col(.class = "flyout", .grow = 1)
+        {
+                ui_col(.class = "well", .shrink = 1)
+                {
+                        ui_row(.class = "spread")
+                        {
+                                ui_text(WORDS(calendar_notifications), .class = "title", .grow = 1);
+                                ui_button(WORDS(calendar_clear), .class = "ghost", .hidden = !c->clearable, .on = notices_clear);
+                        }
+                        if (!c->listed)
+                                ui_text(WORDS(calendar_empty), .class = "quiet");
+                        ui_col(.class = "scroll.gap3")
+                                for (int k = 0; k < c->listed; k++)
+                                        ui_row(.class = "gap3")
+                                        {
+                                                ui_glyph(c->glyph[k], .w = NOTICES_GLYPH, .h = NOTICES_GLYPH, .ink = c->ink[k]);
+                                                ui_col(.grow = 1)
+                                                {
+                                                        ui_row(.class = "spread")
+                                                        {
+                                                                ui_text(c->app[k], .class = "status", .grow = 1);
+                                                                ui_text(c->when[k], .class = "status", .hidden = !c->when[k][0]);
+                                                        }
+                                                        ui_text(c->title[k], .class = "figure");
+                                                        ui_text(c->body[k], .class = "quiet", .hidden = !c->body[k][0]);
+                                                }
+                                        }
+                }
+                ui_col(.class = "well")
+                {
+                        ui_text(c->date, .class = "title");
+                        ui_row(.class = "spread")
+                        {
+                                ui_text(c->heading, .class = "figure", .grow = 1);
+                                ui_control(&c->back, .w = NOTICES_TURN, .h = NOTICES_TURN, .on = notices_turn, .arg = -1);
+                                ui_control(&c->ahead, .w = NOTICES_TURN, .h = NOTICES_TURN, .on = notices_turn, .arg = 1);
+                        }
+                        ui_host(&c->page, .h = UI_MONTH_H);
+                }
+        }
+        height = ui_view_end(&c->view);
+        return height;
+}
+
 static void notices_draw(unsigned int address_to pixels)
 {
         struct ui address_to ui = &notices.ui;
 
         ui_begin(ui, pixels, notices.own.table->stride, notices.width, notices.height);
+        if (notices.calendar)
+        {
+                notices_calendar_lay(notices.width, -notices.height);
+                ui_view_draw(ui, &notices.page->view, notices.focused);
+                ui_month_draw(ui, &notices.page->month, notices.page->page.x, notices.page->page.y, notices.page->page.w, notices.page->page.h);
+                return;
+        }
         if (notices.alert_kind)
         {
                 int scale = ui->scale ? ui->scale : 100;
@@ -150,6 +324,17 @@ static b32 notices_event(const struct window_event address_to event)
         if (event->type == WINDOW_EVENT_KEY && (event->flags & WINDOW_KEY_DOWN) && event->a == UI_KEY_ESCAPE)
                 return false;
         ui_kit.now = (b64)ui_kit_clock();
+        if (notices.calendar)
+        {
+                p32 asks;
+
+                if (event->type == WINDOW_EVENT_KEY && (event->flags & WINDOW_KEY_DOWN) && (event->a == UI_KEY_PAGE_UP || event->a == UI_KEY_PAGE_DOWN))
+                        return notices_turn(event->a == UI_KEY_PAGE_UP ? -1 : 1);
+                notices_calendar_lay(notices.width, -notices.height);
+                asks = ui_view_event(&notices.ui, &notices.page->view, event);
+                notices.dirty |= (asks & UI_VIEW_DRAW) != 0;
+                return !(asks & UI_VIEW_QUIT);
+        }
         answer = ui_popmenu_event(&notices.ui, &notices.menu, event, ui_kit.pointer_x, ui_kit.pointer_y);
         notices.dirty = true;
         if (answer == UI_MENU_NOTHING || answer == UI_MENU_OPEN)
@@ -170,6 +355,12 @@ static fn notices_language(void)
 {
         if (notices.alert_kind)
                 return;
+        if (notices.calendar)
+        {
+                notices_calendar_read();
+                notices.dirty = true;
+                return;
+        }
         notices_board();
         ui_popmenu_size(&notices.ui, &notices.menu, ui_app_room(&notices_app));
         notices.dirty = true;
@@ -202,9 +393,25 @@ static int notices_open(void)
                 }
                 return -1;
         }
-        if (ui_lift_other(&notices.own, (string_address) "notices", false))
+        if (ui_lift_other(&notices.own, (string_address)notices_app.name, false))
                 return 0;
-        notices_board();
+        if (notices.calendar)
+        {
+                struct notices_calendar address_to c;
+                int day = 0;
+
+                if (!(c = notices.page = ui_app_map(&notices_app, sizeof(struct notices_calendar))))
+                        return 1;
+                notices_app.view = &c->view;
+                c->year = 1970, c->month_shown = 1;
+                ui_today(&c->year, &c->month_shown, &day);
+                c->back.kind = c->ahead.kind = UI_BUTTON, c->back.variant = c->ahead.variant = UI_BUTTON_TEXT;
+                c->back.role = UI_ICON_BACK + 1, c->ahead.role = UI_ICON_FORWARD + 1;
+                ui_control_start(&c->back), ui_control_start(&c->ahead);
+                notices_calendar_read();
+        }
+        else
+                notices_board();
         {
                 struct ctl ctl;
                 struct canvas_jingle jingle;
@@ -213,6 +420,13 @@ static int notices_open(void)
                 ctl.timeout_ms = 60;
                 canvas_jingle_play(&ctl, &jingle, CTL_SOCKET, CANVAS_JINGLE_POP, CTL_NONE, (long)(ui_kit_clock() / 1000000ll), 0);
                 ctl_disconnect(&ctl);
+        }
+        if (notices.calendar)
+        {
+                int width = ui_px(&notices.ui, NOTICES_CALENDAR_W);
+
+                ui_app_place(&notices_app, width, notices_calendar_lay(width, ui_app_room(&notices_app)));
+                return -1;
         }
         ui_popmenu_size(&notices.ui, &notices.menu, ui_app_room(&notices_app));
         ui_app_place(&notices_app, notices.menu.width, notices.menu.height);
@@ -264,9 +478,20 @@ static b32 notices_main()
                                 notices.alert_msg = (const char *)program_argument(++at);
                         took = 1;
                 }
+                else if (string_equals(arg, (string_address) "-c"))
+                        notices.calendar = true, took = 1;
                 else
                         took = ui_app_option(&notices_app, at);
         }
+        if (notices.calendar && !notices.alert_kind)
+        {
+                // the calendar the clock opens: its own window, so the notices dot's popup and it are two, and it takes the keys (Escape)
+                notices_app.title = (string_address) "Calendar";
+                notices_app.name = (string_address) "calendar";
+                notices_app.glass = WINDOW_GLASS | WINDOW_DISMISS | WINDOW_NO_TAB;
+        }
+        else
+                notices.calendar = false;
         if (notices.alert_kind)
         {
                 notices_app.title = (string_address)(notices.alert_kind == UI_ALERT_WARNING ? "Warning" : "Error");

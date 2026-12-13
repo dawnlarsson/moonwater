@@ -4608,7 +4608,7 @@ static positive check_hits(const char address_to text, positive size, const char
         literal left, and neither is a word of the kit's tables of keys or of the languages' own names, which lcheck_tables
         names one by one.
 */
-#define LCHECK_ENTRIES 1024
+#define LCHECK_ENTRIES (LANGUAGE_COUNT + LANGUAGE_KEYED) // a file's lines: an id each, and the keyed texts' slots
 struct lcheck_entry
 {
         const char address_to key;

@@ -4074,6 +4074,57 @@ LANGUAGE_ID(action_copy, "Copy") \
 LANGUAGE_ID(action_cut, "Cut") \
 LANGUAGE_ID(action_paste, "Paste") \
 LANGUAGE_ID(action_select_all, "Select All") \
+LANGUAGE_ID(calendar_clear, "Clear all") \
+LANGUAGE_ID(calendar_date_apr, "%1$s %2$d April") \
+LANGUAGE_ID(calendar_date_aug, "%1$s %2$d August") \
+LANGUAGE_ID(calendar_date_dec, "%1$s %2$d December") \
+LANGUAGE_ID(calendar_date_feb, "%1$s %2$d February") \
+LANGUAGE_ID(calendar_date_jan, "%1$s %2$d January") \
+LANGUAGE_ID(calendar_date_jul, "%1$s %2$d July") \
+LANGUAGE_ID(calendar_date_jun, "%1$s %2$d June") \
+LANGUAGE_ID(calendar_date_mar, "%1$s %2$d March") \
+LANGUAGE_ID(calendar_date_may, "%1$s %2$d May") \
+LANGUAGE_ID(calendar_date_nov, "%1$s %2$d November") \
+LANGUAGE_ID(calendar_date_oct, "%1$s %2$d October") \
+LANGUAGE_ID(calendar_date_sep, "%1$s %2$d September") \
+LANGUAGE_ID(calendar_day_fri, "Friday") \
+LANGUAGE_ID(calendar_day_mon, "Monday") \
+LANGUAGE_ID(calendar_day_sat, "Saturday") \
+LANGUAGE_ID(calendar_day_sun, "Sunday") \
+LANGUAGE_ID(calendar_day_thu, "Thursday") \
+LANGUAGE_ID(calendar_day_tue, "Tuesday") \
+LANGUAGE_ID(calendar_day_wed, "Wednesday") \
+LANGUAGE_ID(calendar_empty, "No new notifications") \
+LANGUAGE_ID(calendar_hours, "%d h ago") \
+LANGUAGE_ID(calendar_initial_fri, "F") \
+LANGUAGE_ID(calendar_initial_mon, "M") \
+LANGUAGE_ID(calendar_initial_sat, "S") \
+LANGUAGE_ID(calendar_initial_sun, "S") \
+LANGUAGE_ID(calendar_initial_thu, "T") \
+LANGUAGE_ID(calendar_initial_tue, "T") \
+LANGUAGE_ID(calendar_initial_wed, "W") \
+LANGUAGE_ID(calendar_minutes, "%d min ago") \
+LANGUAGE_ID(calendar_month_apr, "April") \
+LANGUAGE_ID(calendar_month_aug, "August") \
+LANGUAGE_ID(calendar_month_dec, "December") \
+LANGUAGE_ID(calendar_month_feb, "February") \
+LANGUAGE_ID(calendar_month_jan, "January") \
+LANGUAGE_ID(calendar_month_jul, "July") \
+LANGUAGE_ID(calendar_month_jun, "June") \
+LANGUAGE_ID(calendar_month_mar, "March") \
+LANGUAGE_ID(calendar_month_may, "May") \
+LANGUAGE_ID(calendar_month_nov, "November") \
+LANGUAGE_ID(calendar_month_oct, "October") \
+LANGUAGE_ID(calendar_month_sep, "September") \
+LANGUAGE_ID(calendar_month_year, "%1$s %2$d") \
+LANGUAGE_ID(calendar_notifications, "Notifications") \
+LANGUAGE_ID(calendar_now, "just now") \
+LANGUAGE_ID(drag_copy, "Copy") \
+LANGUAGE_ID(drag_drop, "Drop") \
+LANGUAGE_ID(drag_items, "%u items") \
+LANGUAGE_ID(drag_link_desktop, "Link to Desktop") \
+LANGUAGE_ID(drag_move, "Move") \
+LANGUAGE_ID(drag_not_allowed, "Not allowed") \
 LANGUAGE_ID(editor_changed_on_disk, "changed on disk: Ctrl+R reads it again") \
 LANGUAGE_ID(editor_closes_unsaved, "closes the unsaved changes") \
 LANGUAGE_ID(editor_encoding_bom, "UTF-8 with BOM") \
@@ -4210,12 +4261,6 @@ LANGUAGE_ID(files_undone, "%d undone") \
 LANGUAGE_ID(files_unreadable, "This folder may not be read") \
 LANGUAGE_ID(files_up, "Up") \
 LANGUAGE_ID(files_view, "View") \
-LANGUAGE_ID(drag_copy, "Copy") \
-LANGUAGE_ID(drag_drop, "Drop") \
-LANGUAGE_ID(drag_items, "%u items") \
-LANGUAGE_ID(drag_link_desktop, "Link to Desktop") \
-LANGUAGE_ID(drag_move, "Move") \
-LANGUAGE_ID(drag_not_allowed, "Not allowed") \
 LANGUAGE_ID(icons_eject, "Eject") \
 LANGUAGE_ID(icons_missing, "missing") \
 LANGUAGE_ID(icons_new_shortcut, "Add desktop shortcut") \
@@ -4767,6 +4812,7 @@ static struct language
         unsigned int code; // the language taken, 0 for English
         b32 loaded;        // a file is read: asking goes to it
         b32 rtl;           // its file says @direction rtl: it reads from the right (Arabic, Hebrew, Persian, Urdu)
+        unsigned int week; // its file's @week: the first day of its weeks and one, 1 Sunday to 7 Saturday; 0 when it says none (Monday)
         unsigned int keyed_count;
         const char address_to text[LANGUAGE_COUNT];
         struct
@@ -4798,6 +4844,12 @@ static inline const char address_to language_text(unsigned int id)
 static inline b32 language_rtl(void)
 {
         return language.rtl;
+}
+
+// The first day of the week of the language taken, 0 Sunday to 6 Saturday: its file's @week, else Monday.
+static inline int language_week(void)
+{
+        return language.week ? (int)language.week - 1 : 1;
 }
 
 static unsigned int language_hash(const char address_to text)
@@ -4928,7 +4980,11 @@ static fn language_parse(char address_to at, char address_to stop)
                 *at++ = 0;
                 if (line[0] == '@')
                 {
+                        static const char address_to const days[7] = {"@week sunday", "@week monday", "@week tuesday", "@week wednesday",
+                                                                     "@week thursday", "@week friday", "@week saturday"};
                         language.rtl |= string_equals((string_address)line, (string_address) "@direction rtl");
+                        for (unsigned int day = 0; day < 7; day++)
+                                language.week = string_equals((string_address)line, (string_address)days[day]) ? day + 1 : language.week;
                         continue;
                 }
                 if (!line[0] || line[0] == '#')
@@ -5019,7 +5075,7 @@ static fn language_take(unsigned int code)
                 code = 0;
         if (code == language.code)
                 return;
-        language.code = code, language.loaded = 0, language.keyed_count = 0, language.rtl = 0;
+        language.code = code, language.loaded = 0, language.keyed_count = 0, language.rtl = 0, language.week = 0;
         memory_zero(language.text, sizeof(language.text));
         memory_zero(language.keyed, sizeof(language.keyed));
         if (code)
@@ -7832,6 +7888,7 @@ static fn ui_kit_press_transform(const struct ui address_to ui, struct ui_contro
 
 static fn ui_spinner_draw(struct ui address_to ui, struct ui_control address_to c); // below
 static fn ui_icon(struct ui address_to ui, int which, int left, int top, int size, int value, unsigned int argb); // below
+static inline int ui_iconbutton_glyph(int glyph); // below: back and forward swap reading from the right
 static fn ui_button_draw(struct ui address_to ui, struct ui_control address_to c)
 {
         UI_CALL();
@@ -7862,7 +7919,7 @@ static fn ui_button_draw(struct ui address_to ui, struct ui_control address_to c
         if (c->role > 0 && (!c->label || !c->label[0]) && !(c->working && !c->disabled))
         {
                 int side = (int)(ui_em(ui, 18) >> 6);
-                ui_icon(ui, c->role - 1, (ox + tx) / 256 - side / 2, (oy + ty) / 256 - side / 2, side, 0, ink);
+                ui_icon(ui, ui_iconbutton_glyph(c->role - 1), (ox + tx) / 256 - side / 2, (oy + ty) / 256 - side / 2, side, 0, ink);
                 return;
         }
         width = ui_kit_measure(ui, (string_address)c->label, type);
@@ -14063,6 +14120,8 @@ static fn ui_graph_draw(struct ui address_to ui, struct ui_graph address_to g)
 #define UI_ITEM_TEXT 1
 #define UI_ITEM_BUTTON 2
 #define UI_ITEM_HOST 3
+#define UI_GLASS_CARD 10          // percent: a filled box's (a card's) well on a glass window, of the glass's ink
+#define UI_ITEM_ICON 4            // a symbol of the kit's (ui_glyph): UI_ICON_* its arg, its value its size, in its ink or its class's
 #define UI_H_ROW (-1)             // a class's height: one row of a list (UI_ROW grows with the text scale)
 #define UI_SHARE (1 << 20)        // a size or a limit from here up is a share of the window's width, not logical pixels
 #define ui_share(percent) (UI_SHARE + (percent)) // this many percent of the window's width, in whole device pixels
@@ -14132,6 +14191,8 @@ static const struct ui_class ui_classes[] = {
         {"tabs", .margin = {UI_GAP2, UI_GAP2, UI_GAP2, UI_GAP2}, .h = UI_TABS_H},        // a band of segmented tabs: a gap round them
         {"filetabs", .margin = {UI_PAD, UI_PAD, UI_GAP2, 4}, .h = UI_ROW_DENSE},         // a window's strip of files along its top: same height as file explorer sidebar rows
         {"card", .pad = {UI_GAP4, UI_GAP4, UI_GAP4, UI_GAP4}, .gap = UI_GAP3, .fill = UI_ROLE(UI_SURFACE_LOW), .radius = UI_RADIUS + 4},
+        {"flyout", .pad = {UI_GAP2, UI_GAP2, UI_GAP2, UI_GAP2}, .gap = UI_GAP2},          // a panel cell's popup (quick settings, the calendar): its wells in from its edge
+        {"well", .pad = {UI_GAP3, UI_GAP3, UI_GAP3, UI_GAP3}, .gap = UI_GAP2, .fill = UI_ROLE(UI_SURFACE_CONTAINER), .radius = UI_RADIUS}, // a group of a flyout on its own ground
         {"page", .pad = {24, 24, 24, 24}, .gap = 24, .fill = UI_ROLE(UI_SURFACE)},        // a page of the kit's surfaces on the theme's paper: its margin, and the room between its rows
         {"cards", .gap = 24},                                                            // a row of them
         {"window", .pad = {24, 24, 93, 24}, .gap = UI_GAP4},                             // what is on the kit's window (UI_WINDOW): in from its edge, under its title's band
@@ -14609,6 +14670,7 @@ static fn ui_view_leaf(const struct ui_props address_to p)
 #define ui_host(rect, ...) ui_view_leaf(&(struct ui_props){.kind = UI_ITEM_HOST, .host = (rect), __VA_ARGS__})
 #define ui_control(c, ...) ui_view_leaf(&(struct ui_props){.kind = UI_ITEM_BOX, .control = (c), __VA_ARGS__})
 #define ui_rows(l, ...) ui_view_leaf(&(struct ui_props){.kind = UI_ITEM_HOST, .list = (l), __VA_ARGS__})
+#define ui_glyph(which, ...) ui_view_leaf(&(struct ui_props){.kind = UI_ITEM_ICON, .arg = (which), __VA_ARGS__})
 
 // Checkable card helper for ui_view layouts: panel row with a 48dp icon host, title + optional quiet subtitle column, and a 24dp tick/check host.
 static fn ui_view_card_check(struct ui_rect address_to card_box, struct ui_rect address_to icon_box, struct ui_rect address_to tick_box,
@@ -14809,12 +14871,25 @@ static fn ui_view_draw(struct ui address_to ui, struct ui_view address_to v, b32
                         ui_control_draw(ui, item->control);
                 else if (item->kind == UI_ITEM_BOX && item->paint)
                         ui_fill(ui, n->x, n->y, n->w, n->h, item->paint);
+                else if (item->kind == UI_ITEM_BOX && item->look.fill && ui->glass)
+                {
+                        // On glass a filled box (a card) is a well of the glass's ink, what is under it showing through.
+                        b32 r = (b32)ui_px(ui, item->look.radius) << 8;
+                        ui_kit_fill(ui, &(struct ui_box){(b32)n->x << 8, (b32)n->y << 8, (b32)(n->x + n->w) << 8, (b32)(n->y + n->h) << 8, r, r},
+                                    ui_well(ui, item->look.fill - 1, UI_GLASS_CARD), null);
+                }
                 else if (item->kind == UI_ITEM_BOX && item->look.fill && item->look.radius)
                         ui_round(ui, n->x, n->y, n->w, n->h, ui_px(ui, item->look.radius), ui_role(item->look.fill - 1) | 0xff000000u);
                 else if (item->kind == UI_ITEM_BOX && item->look.fill)
                         ui_fill(ui, n->x, n->y, n->w, n->h, ui_role(item->look.fill - 1) | 0xff000000u);
                 else if (item->kind == UI_ITEM_TEXT && item->text)
                         ui_view_words(ui, n, item, type);
+                else if (item->kind == UI_ITEM_ICON)
+                {
+                        int side = n->w < n->h ? n->w : n->h;
+                        ui_icon(ui, item->arg, n->x + (n->w - side) / 2, n->y + (n->h - side) / 2, side, item->size,
+                                item->ink ? item->ink : ui_text_colour(ui, item->look.ink ? item->look.ink - 1 : UI_ON_SURFACE));
+                }
                 if (item->scroll >= 0)
                         open[depth] = at, after[depth++] = ui_view_after(v, at);
         }
@@ -32300,6 +32375,135 @@ static b32 battery_read(string_address name, struct battery_state address_to sta
                         }
         battery_fill((string_address)names[chosen].text, state);
         return true;
+}
+
+/* ---- a month: a calendar's page, its days in weeks under the days' initials, the week from the language's first day (@week) ---- */
+
+#define UI_MONTH_WEEKS 6  // the weeks a page shows: every month's days fit in six
+#define UI_MONTH_HEAD 32  // logical px: the band of the days' initials
+#define UI_MONTH_ROW 40   // logical px: a week's band
+#define UI_MONTH_H (UI_MONTH_HEAD + UI_MONTH_WEEKS * UI_MONTH_ROW)
+
+struct ui_month
+{
+        int year, month;  // the month shown, month 1 to 12
+        int first;        // the first day of its weeks, 0 Sunday to 6 Saturday
+        int lead;         // the days of the month before it in its first week, 0 to 6
+        int days, before; // the days of the month, and of the month before it
+        int today;        // the day of the month that is today, 0 when today is in another
+};
+
+// The words of the days, Sunday's first, and of the months, January's first: a day's name and initial, a month's name and the
+// date a month's day is said in (its weekday's name and its number put in it).
+static const unsigned short ui_day_names[7] = {LANGUAGE_calendar_day_sun, LANGUAGE_calendar_day_mon, LANGUAGE_calendar_day_tue,
+                                               LANGUAGE_calendar_day_wed, LANGUAGE_calendar_day_thu, LANGUAGE_calendar_day_fri,
+                                               LANGUAGE_calendar_day_sat};
+static const unsigned short ui_day_initials[7] = {LANGUAGE_calendar_initial_sun, LANGUAGE_calendar_initial_mon, LANGUAGE_calendar_initial_tue,
+                                                  LANGUAGE_calendar_initial_wed, LANGUAGE_calendar_initial_thu, LANGUAGE_calendar_initial_fri,
+                                                  LANGUAGE_calendar_initial_sat};
+static const unsigned short ui_month_names[12] = {LANGUAGE_calendar_month_jan, LANGUAGE_calendar_month_feb, LANGUAGE_calendar_month_mar,
+                                                  LANGUAGE_calendar_month_apr, LANGUAGE_calendar_month_may, LANGUAGE_calendar_month_jun,
+                                                  LANGUAGE_calendar_month_jul, LANGUAGE_calendar_month_aug, LANGUAGE_calendar_month_sep,
+                                                  LANGUAGE_calendar_month_oct, LANGUAGE_calendar_month_nov, LANGUAGE_calendar_month_dec};
+static const unsigned short ui_month_dates[12] = {LANGUAGE_calendar_date_jan, LANGUAGE_calendar_date_feb, LANGUAGE_calendar_date_mar,
+                                                  LANGUAGE_calendar_date_apr, LANGUAGE_calendar_date_may, LANGUAGE_calendar_date_jun,
+                                                  LANGUAGE_calendar_date_jul, LANGUAGE_calendar_date_aug, LANGUAGE_calendar_date_sep,
+                                                  LANGUAGE_calendar_date_oct, LANGUAGE_calendar_date_nov, LANGUAGE_calendar_date_dec};
+
+// The days of a month of a year (month 1 to 12).
+static int ui_month_days(int year, int month)
+{
+        static const unsigned char length[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+        b32 leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+        return length[(month - 1) % 12] + (month == 2 && leap);
+}
+
+// The day of the week of a date, 0 Sunday to 6 Saturday: day 0 of the clock, 1970-01-01, was a Thursday.
+static int ui_month_weekday(int year, int month, int day)
+{
+        bipolar days = clock_days_from_civil(year, month, day);
+        return (int)(((days + 4) % 7 + 7) % 7);
+}
+
+// The page of a month (a month 0 or 13 is the year before's December or the year after's January), its weeks from first, today marked
+// when it is in it.
+static fn ui_month_lay(struct ui_month address_to m, int year, int month, int first, int today_year, int today_month, int today_day)
+{
+        year += month < 1 ? -1 : month > 12 ? 1 : 0, month = month < 1 ? 12 : month > 12 ? 1 : month;
+        m->year = year, m->month = month, m->first = (first % 7 + 7) % 7;
+        m->days = ui_month_days(year, month);
+        m->before = ui_month_days(month == 1 ? year - 1 : year, month == 1 ? 12 : month - 1);
+        m->lead = (ui_month_weekday(year, month, 1) - m->first + 7) % 7;
+        m->today = today_year == year && today_month == month ? today_day : 0;
+}
+
+// The day a cell of the page shows (0 to 7 * UI_MONTH_WEEKS - 1, a week a row): its number, and whether it is of the month shown.
+static int ui_month_cell(const struct ui_month address_to m, int cell, b32 address_to in)
+{
+        int day = cell - m->lead + 1;
+        *in = day >= 1 && day <= m->days;
+        return day < 1 ? m->before + day : day > m->days ? day - m->days : day;
+}
+
+// Today's date where the machine is (its time zone's): false when the clock has none.
+static b32 ui_today(int address_to year, int address_to month, int address_to day)
+{
+        timespec now = {0, 0};
+        tm broken;
+        time_t seconds;
+        clock_gettime(CLOCK_REALTIME, address_of now);
+        seconds = (time_t)now.tv_sec;
+        if (!localtime_r(&seconds, &broken))
+                return false;
+        *year = broken.tm_year + 1900, *month = broken.tm_mon + 1, *day = broken.tm_mday;
+        return true;
+}
+
+// The month's name and its year ("December 2026"), and a date in full ("Sunday 13 December"), in the language taken.
+static fn ui_month_title(const struct ui_month address_to m, char address_to into, positive room)
+{
+        language_format(into, room, WORDS(calendar_month_year), (long)language_text(ui_month_names[m->month - 1]), (long)m->year);
+}
+
+static fn ui_date_line(char address_to into, positive room, int year, int month, int day)
+{
+        language_format(into, room, language_text(ui_month_dates[(month - 1) % 12]), (long)language_text(ui_day_names[ui_month_weekday(year, month, day)]),
+                        (long)day);
+}
+
+// The page drawn in a rectangle (device pixels): the days' initials in a band, then six weeks, a day of the months either side quiet,
+// today's number on a disc of the accent. Reading from the right, a week runs from the right.
+static fn ui_month_draw(struct ui address_to ui, const struct ui_month address_to m, int x, int y, int w, int h)
+{
+        int head = ui_px(ui, UI_MONTH_HEAD), row = (h - head) / UI_MONTH_WEEKS, cell = w / 7, start = x + (w - 7 * cell) / 2;
+        int disc = (row < cell ? row : cell) - ui_px(ui, 6);
+        unsigned int strong = ui_text_colour(ui, UI_ON_SURFACE), quiet = ui_text_colour(ui, UI_ON_SURFACE_VARIANT);
+        if (row <= 0 || cell <= 0)
+                return;
+        for (int k = 0; k < 7 * (UI_MONTH_WEEKS + 1); k++)
+        {
+                int column = k % 7, band = k / 7, left = start + (ui_rtl() ? 6 - column : column) * cell;
+                int top = band ? y + head + (band - 1) * row : y, high = band ? row : head, type = UI_BODY_MEDIUM, day;
+                unsigned int ink = strong;
+                char digits[4];
+                const char address_to text = digits;
+                b32 in = true;
+                if (!band)
+                        text = language_text(ui_day_initials[(m->first + column) % 7]), type = UI_LABEL_MEDIUM;
+                else
+                {
+                        day = ui_month_cell(m, k - 7, &in);
+                        digits[0] = (char)(day >= 10 ? '0' + day / 10 : '0' + day), digits[1] = (char)(day >= 10 ? '0' + day % 10 : 0), digits[2] = 0;
+                        ink = in ? strong : quiet;
+                        if (in && day == m->today)
+                        {
+                                ui_round(ui, left + (cell - disc) / 2, top + (high - disc) / 2, disc, disc, disc / 2, ui_role(UI_PRIMARY) | 0xff000000u);
+                                ink = ui_role(UI_ON_PRIMARY) | 0xff000000u, type = UI_LABEL_LARGE;
+                        }
+                }
+                ui_kit_text(ui, left + (cell - ui_kit_measure(ui, (string_address)text, type)) / 2,
+                            ui_kit_baseline(ui, top + (high - ui_px(ui, ui_types[type].line)) / 2, type), (string_address)text, type, ink, 0);
+        }
 }
 
 /* ---- unified docking workspace for all native Moonwater applications (backed by 3-ISA ASM ui_dock_*) ---- */

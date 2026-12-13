@@ -52,6 +52,7 @@
 # machine-made 2026-12-01 (the desktop's icon of a link to nothing), not yet read by a person: icons_missing
 # machine-made 2026-12-01 (desktop shortcuts: the desktop menu's New shortcut, Files' Make a desktop shortcut and its shortcut picker), not yet read by a person: files_pick_shortcut files_pick_shortcut_title icons_new_shortcut menu_desktop_shortcut shortcut_again shortcut_failed shortcut_gone shortcut_made shortcut_taken
 # machine-made 2026-12-01 (the titles of Waterlink's three cast grants as columns), not yet read by a person: settings_column_mic settings_column_screen settings_column_speakers
+# machine-made 2026-12-13 (the calendar the clock opens), not yet read by a person: calendar_clear calendar_date_apr calendar_date_aug calendar_date_dec calendar_date_feb calendar_date_jan calendar_date_jul calendar_date_jun calendar_date_mar calendar_date_may calendar_date_nov calendar_date_oct calendar_date_sep calendar_day_fri calendar_day_mon calendar_day_sat calendar_day_sun calendar_day_thu calendar_day_tue calendar_day_wed calendar_empty calendar_hours calendar_initial_fri calendar_initial_mon calendar_initial_sat calendar_initial_sun calendar_initial_thu calendar_initial_tue calendar_initial_wed calendar_minutes calendar_month_apr calendar_month_aug calendar_month_dec calendar_month_feb calendar_month_jan calendar_month_jul calendar_month_jun calendar_month_mar calendar_month_may calendar_month_nov calendar_month_oct calendar_month_sep calendar_month_year calendar_notifications calendar_now
 @language ru
 @name Русский
 @translated machine
@@ -59,6 +60,51 @@ action_copy	3664	Копировать
 action_cut	5863	Вырезать
 action_paste	0288	Вставить
 action_select_all	3b12	Выделить всё
+calendar_clear	9445	Очистить все
+calendar_date_apr	88b5	%1$s, %2$d апреля
+calendar_date_aug	d76a	%1$s, %2$d августа
+calendar_date_dec	5018	%1$s, %2$d декабря
+calendar_date_feb	43c9	%1$s, %2$d февраля
+calendar_date_jan	15f3	%1$s, %2$d января
+calendar_date_jul	2b21	%1$s, %2$d июля
+calendar_date_jun	40bb	%1$s, %2$d июня
+calendar_date_mar	9f92	%1$s, %2$d марта
+calendar_date_may	eef8	%1$s, %2$d мая
+calendar_date_nov	76d1	%1$s, %2$d ноября
+calendar_date_oct	f7a5	%1$s, %2$d октября
+calendar_date_sep	7826	%1$s, %2$d сентября
+calendar_day_fri	cf52	пятница
+calendar_day_mon	e759	понедельник
+calendar_day_sat	b936	суббота
+calendar_day_sun	65f9	воскресенье
+calendar_day_thu	4fd7	четверг
+calendar_day_tue	fbb0	вторник
+calendar_day_wed	9b77	среда
+calendar_empty	134c	Нет новых уведомлений
+calendar_hours	350d	%d ч назад
+calendar_initial_fri	f539	Пт
+calendar_initial_mon	fd18	Пн
+calendar_initial_sat	1322	Сб
+calendar_initial_sun	1322	Вс
+calendar_initial_thu	0b43	Чт
+calendar_initial_tue	0b43	Вт
+calendar_initial_wed	0cd6	Ср
+calendar_minutes	e4b1	%d мин назад
+calendar_month_apr	ac97	апрель
+calendar_month_aug	609c	август
+calendar_month_dec	cc9e	декабрь
+calendar_month_feb	7633	февраль
+calendar_month_jan	fb7d	январь
+calendar_month_jul	a01f	июль
+calendar_month_jun	f785	июнь
+calendar_month_mar	6390	март
+calendar_month_may	e226	май
+calendar_month_nov	3a3f	ноябрь
+calendar_month_oct	1807	октябрь
+calendar_month_sep	b600	сентябрь
+calendar_month_year	9cd1	%1$s %2$d
+calendar_notifications	190f	Уведомления
+calendar_now	ef0f	только что
 editor_changed_on_disk	3e0f	изменён на диске: Ctrl+R читает заново
 editor_closes_unsaved	fcb8	закрывает, отбрасывая несохранённые изменения
 editor_encoding_bom	c0d7	UTF-8 с BOM
