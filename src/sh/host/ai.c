@@ -804,6 +804,42 @@ static b32 ai_providers_save(const struct ai_provider address_to list, positive 
         return ai_write_atomic(AI_PROVIDERS_FILE, buf, string_length((string_address)buf), 0644);
 }
 
+static b32 ai_port_listening(unsigned short port)
+{
+        char buf[8192];
+        bipolar fd = system_open_at_mode(AT_FDCWD, (string_address) "/proc/net/tcp", O_RDONLY | O_CLOEXEC, 0);
+        bipolar got;
+        char needle[10];
+        static const char hex[] = "0123456789ABCDEF";
+
+        if (fd < 0 || !port)
+                return false;
+        got = system_call_3(syscall(read), (positive)fd, (positive)buf, sizeof(buf) - 1);
+        system_close(fd);
+        if (got <= 0)
+                return false;
+        buf[got] = 0;
+        needle[0] = ':';
+        needle[1] = hex[(port >> 12) & 15];
+        needle[2] = hex[(port >> 8) & 15];
+        needle[3] = hex[(port >> 4) & 15];
+        needle[4] = hex[port & 15];
+        needle[5] = ' ';
+        needle[6] = 0;
+        for (positive i = 0; i < (positive)got;)
+        {
+                positive line_end = i;
+                while (line_end < (positive)got && buf[line_end] != '\n')
+                        line_end++;
+                // Check local_address has :PORT and state (4th token) is "0A" (TCP_LISTEN).
+                if (memory_search_ascii_case(buf + i, line_end - i, needle, 6) &&
+                    memory_search_ascii_case(buf + i, line_end - i, " 0A ", 4))
+                        return true;
+                i = line_end + 1;
+        }
+        return false;
+}
+
 static fn ai_discover(struct ai_inventory address_to out)
 {
         static const struct
@@ -844,14 +880,14 @@ static fn ai_discover(struct ai_inventory address_to out)
         running = ai_running_servers(comms, sizeof(servers) / sizeof(servers[0]));
         for (positive s = 0; s < sizeof(servers) / sizeof(servers[0]) && out->server_count < AI_MAX_SERVERS; s++)
         {
-                b32 up = (running & (1u << s)) != 0;
+                b32 up = (running & (1u << s)) != 0 || ai_port_listening(servers[s].port);
                 b32 found = ai_bin_find(servers[s].bin, home, path, sizeof(path));
                 struct ai_server address_to sv;
                 if (!up && !found)
                         continue;
                 sv = &out->servers[out->server_count++];
                 string_copy_bounded((string_address)sv->name, (string_address)servers[s].label, sizeof(sv->name));
-                string_copy_bounded((string_address)sv->bin, (string_address)(found ? path : "/proc"), sizeof(sv->bin));
+                string_copy_bounded((string_address)sv->bin, (string_address)(found ? path : up ? servers[s].endpoint : "/proc"), sizeof(sv->bin));
                 string_copy_bounded((string_address)sv->endpoint, (string_address)servers[s].endpoint, sizeof(sv->endpoint));
                 sv->port = servers[s].port;
                 sv->running = up;
@@ -859,19 +895,22 @@ static fn ai_discover(struct ai_inventory address_to out)
 
         if (home && home[0] == '/' && string_length((string_address)home) < AI_PATH_MAX)
         {
+                static const char address_to const home_model_dirs[] = {
+                    "models", ".lmstudio/models", ".cache/lm-studio/models", ".jan/models", "jan/models",
+                    ".local/share/nomic.ai/GPT4All", ".config/Msty/models", ".cache/llama.cpp",
+                };
                 if (path_join((p8 address_to)path, sizeof(path), (string_address)home, (string_address) ".ollama/models/manifests/registry.ollama.ai/library") < sizeof(path) - 1)
                         ai_scan_ollama(path, out);
                 if (path_join((p8 address_to)path, sizeof(path), (string_address)home, (string_address) ".cache/huggingface/hub") < sizeof(path) - 1)
                         ai_scan_hf(path, out);
-                if (path_join((p8 address_to)path, sizeof(path), (string_address)home, (string_address) "models") < sizeof(path) - 1)
-                        ai_scan_files(path, out);
-                if (path_join((p8 address_to)path, sizeof(path), (string_address)home, (string_address) ".lmstudio/models") < sizeof(path) - 1)
-                        ai_scan_files(path, out);
-                if (path_join((p8 address_to)path, sizeof(path), (string_address)home, (string_address) ".cache/lm-studio/models") < sizeof(path) - 1)
-                        ai_scan_files(path, out);
+                for (positive d = 0; d < sizeof(home_model_dirs) / sizeof(home_model_dirs[0]); d++)
+                        if (path_join((p8 address_to)path, sizeof(path), (string_address)home, (string_address)home_model_dirs[d]) < sizeof(path) - 1)
+                                ai_scan_files(path, out);
         }
         ai_scan_ollama("/var/lib/ollama/.ollama/models/manifests/registry.ollama.ai/library", out);
+        ai_scan_ollama("/usr/share/ollama/.ollama/models/manifests/registry.ollama.ai/library", out);
         ai_scan_files("/var/lib/ollama/models", out);
+        ai_scan_files("/var/lib/local-ai/models", out);
 
 #if MOONWATER_UI_ANY
         {
@@ -1558,6 +1597,20 @@ static b32 host_ai(string_address address_to arguments, positive count)
                 if (!ai_providers_save(list, out_n))
                         return host_refuse("ai: cannot save providers\n");
                 (void)ai_key_set(name, "");
+                return 0;
+        }
+        if (string_equals((string_address)sub, (string_address) "env"))
+        {
+                struct ai_policy p;
+                unsigned short port;
+                ai_policy_load(&p);
+                port = p.gateway_port ? p.gateway_port : AI_DEFAULT_GATEWAY_PORT;
+                host_say(log, "export OPENAI_BASE_URL=\"http://127.0.0.1:%u/v1\"\n", (unsigned int)port);
+                host_say(log, "export OPENAI_API_KEY=\"moonwater\"\n");
+                host_say(log, "export ANTHROPIC_BASE_URL=\"http://127.0.0.1:%u\"\n", (unsigned int)port);
+                host_say(log, "export OLLAMA_HOST=\"http://127.0.0.1:%u\"\n", (unsigned int)port);
+                if (p.default_model[0])
+                        host_say(log, "export OPENAI_MODEL=\"%s\"\n", p.default_model);
                 return 0;
         }
         if (string_equals((string_address)sub, (string_address) "serve"))
