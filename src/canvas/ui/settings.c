@@ -2967,7 +2967,7 @@ static unsigned short settings_link_parse_grants(const char address_to text, pos
                 for (int k = 0; len && k < SETTINGS_LINK_GRANTS; k++)
                         if (string_length((string_address)settings_link_grants[k].word) == len &&
                             !memory_compare(text + start, settings_link_grants[k].word, len))
-                                mask |= (unsigned char)(1u << k);
+                                mask |= (unsigned short)(1u << k);
         }
         return mask;
 }
