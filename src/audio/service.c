@@ -289,10 +289,7 @@ static int audio_busy(void)
         return audio_service.pulse.streams_made != audio_service.pulse.streams_freed || audio_service.pulse.records_made != audio_service.pulse.records_freed;
 }
 
-static long audio_call(positive number, positive a, positive b, positive c, positive d, positive e, positive f)
-{
-        return (long)system_call_6(number, a, b, c, d, e, f);
-}
+#define audio_call(number, a, b, c, d, e, f) ((long)system_call_6((number), (a), (b), (c), (d), (e), (f)))
 
 /* The five kernel calls of alsa.c. */
 static long audio_sys_open(const char *path, int flags)

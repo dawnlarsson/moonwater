@@ -61,10 +61,7 @@ static struct
         long accept_after;      // while the clock is before it the listener is not polled: accept ran out of descriptors or memory
 } sessionbus = {-1, -1, -1, {0}, "/root", SESSIONBUS_PATH, 1, 0, 0, 0, 0, 0, 0};
 
-static long sessionbus_call(positive number, positive a, positive b, positive c, positive d, positive e, positive f)
-{
-        return (long)system_call_6(number, a, b, c, d, e, f);
-}
+#define sessionbus_call(number, a, b, c, d, e, f) ((long)system_call_6((number), (a), (b), (c), (d), (e), (f)))
 
 static int sessionbus_dup_fd(int fd)
 {

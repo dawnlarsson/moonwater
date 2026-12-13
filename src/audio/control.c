@@ -630,10 +630,7 @@ struct ctl_pollfd
         short events, returned;
 };
 
-static long ctl_call(positive number, positive a, positive b, positive c, positive d, positive e, positive f)
-{
-        return (long)system_call_6(number, a, b, c, d, e, f);
-}
+#define ctl_call(number, a, b, c, d, e, f) ((long)system_call_6((number), (a), (b), (c), (d), (e), (f)))
 
 // The clock of the transport: CLOCK_MONOTONIC in milliseconds.
 static long ctl_socket_now(void *context)
