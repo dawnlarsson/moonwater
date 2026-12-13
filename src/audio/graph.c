@@ -97,11 +97,15 @@ struct audio_remote_row
 // The bytes of a text before its end (the names here are short; a file may include this with no library of strings).
 AUDIO_GRAPH_API long audio_graph_length(const char *text)
 {
+#if defined(STANDARD_MODERN_C)
+        return (long)string_length((string_address)text);
+#else
         long n = 0;
 
         while (text[n])
                 n++;
         return n;
+#endif
 }
 
 AUDIO_GRAPH_API int audio_node_outs(int kind)
