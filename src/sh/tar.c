@@ -28,41 +28,6 @@ static bool tar_header_zero(p8 address_to block)
         return memory_span_byte(block, 0, TAR_BLOCK) == TAR_BLOCK;
 }
 
-static bool tar_base256(p8 address_to field, positive width,
-                        p64 address_to value)
-{
-        return sh_tar_base256(field, width, value) != 0;
-}
-
-static bool tar_field_value(p8 address_to field, positive width,
-                            p64 address_to value);
-
-/*      A time, which base-256 may make negative: the field is a two's
-        complement number under its marker bit, as GNU reads it, so 0xff
-        followed by 0xff... is -1 and a stamp before 1970 lists as the year
-        it was rather than as 1970, which is what refusing it -- and so
-        having no time at all -- printed. Octal is never negative. */
-static bool tar_field_moment(p8 address_to field, positive width,
-                             b64 address_to value)
-{
-        return sh_tar_field_moment(field, width, value) != 0;
-}
-
-/* Eight octal digit characters, the first the most significant, read as a
-   number in a handful of instructions: false unless every byte is 0 to 7.
-   The bytes are three-bit groups spread out again by multiply and mask, the
-   way octal_digits_word spreads them out. */
-static inline bool tar_octal_eight(p64 word, p64 address_to value)
-{
-        return sh_tar_octal_eight(word, value) != 0;
-}
-
-static bool tar_field_value(p8 address_to field, positive width,
-                            p64 address_to value)
-{
-        return sh_tar_field_value(field, width, value) != 0;
-}
-
 static fn tar_header_put_checksum(p8 address_to block)
 {
         sh_tar_field_put_octal(block + TAR_CHKSUM, 7, sh_tar_header_sum(block));
@@ -70,22 +35,15 @@ static fn tar_header_put_checksum(p8 address_to block)
         block[TAR_CHKSUM + 7] = ' ';
 }
 
-/* GNU also takes the sum with each byte read as a signed char, which is the
-   sum a tool with signed chars writes for a header with bytes above 0x7f. */
-static bool tar_header_sum_match(p8 address_to block, p64 stored, p64 expect)
-{
-        return sh_tar_header_sum_match(block, stored, expect) != 0;
-}
-
 static bool tar_header_ok(p8 address_to block)
 {
         p64 stored;
 
-        if (!tar_field_value(block + TAR_CHKSUM, TAR_CHKSUM_WIDTH,
-                             address_of stored))
+        if (!sh_sh_tar_field_value(block + TAR_CHKSUM, TAR_CHKSUM_WIDTH,
+                                address_of stored))
                 return false;
 
-        return tar_header_sum_match(block, stored, sh_tar_header_sum(block));
+        return sh_tar_header_sum_match(block, stored, sh_tar_header_sum(block)) != 0;
 }
 
 /* The same test, given the sum of the whole block a caller already has. */
@@ -97,16 +55,16 @@ static bool tar_header_ok_from(p8 address_to block, p32 total)
         //      "006123" NUL space, as GNU writes the field.
         memory_copy(address_of word, block + TAR_CHKSUM, 8);
         if ((word >> 48) == 0x2000 &&
-            tar_octal_eight((word & 0x0000ffffffffffffull) | 0x3030000000000000ull,
-                            address_of stored))
+            sh_tar_octal_eight((word & 0x0000ffffffffffffull) | 0x3030000000000000ull,
+                               address_of stored))
                 stored >>= 6;
-        else if (!tar_field_value(block + TAR_CHKSUM, TAR_CHKSUM_WIDTH,
-                                  address_of stored))
+        else if (!sh_sh_tar_field_value(block + TAR_CHKSUM, TAR_CHKSUM_WIDTH,
+                                     address_of stored))
                 return false;
 
-        return tar_header_sum_match(block, stored,
-                                    total - memory_sum_bytes(block + TAR_CHKSUM, TAR_CHKSUM_WIDTH) +
-                                    TAR_SPACE_SUM);
+        return sh_tar_header_sum_match(block, stored,
+                                       total - memory_sum_bytes(block + TAR_CHKSUM, TAR_CHKSUM_WIDTH) +
+                                       TAR_SPACE_SUM) != 0;
 }
 
 static positive tar_padded(p64 size)
@@ -3173,8 +3131,8 @@ static bipolar tar_sparse_entry(p8 address_to field)
         if (!field[12])
                 return 0;
 
-        if (!tar_field_value(field, 12, address_of offset) ||
-            !tar_field_value(field + 12, 12, address_of bytes))
+        if (!sh_tar_field_value(field, 12, address_of offset) ||
+            !sh_tar_field_value(field + 12, 12, address_of bytes))
                 return -1;
 
         return tar_sparse_add(offset, bytes) ? 1 : -1;
@@ -3207,7 +3165,7 @@ static bool tar_sparse_load(bipolar archive, p8 address_to header)
                         return false;
 
         extended = header[482] != 0;
-        if (!tar_field_value(header + 483, 12, address_of tar_sparse_real))
+        if (!sh_tar_field_value(header + 483, 12, address_of tar_sparse_real))
                 return false;
 
         while (extended)
@@ -4989,11 +4947,11 @@ static fn tar_read_members(tar_members address_to run)
                         GNU reads them: junk in those bytes of a file or a
                         fifo is not an invalid header, and does not end the
                         archive there. */
-                if (!tar_field_value(block + 124, 12, address_of size) ||
-                    !tar_field_value(block + 100, 8, address_of mode) ||
+                if (!sh_tar_field_value(block + 124, 12, address_of size) ||
+                    !sh_tar_field_value(block + 100, 8, address_of mode) ||
                     ((type == '3' || type == '4') &&
-                     (!tar_field_value(block + 329, 8, address_of major) ||
-                      !tar_field_value(block + 337, 8, address_of minor))))
+                     (!sh_tar_field_value(block + 329, 8, address_of major) ||
+                      !sh_tar_field_value(block + 337, 8, address_of minor))))
                 {
                         tar_refuse("invalid header");
                         break;
@@ -5007,10 +4965,10 @@ static fn tar_read_members(tar_members address_to run)
 
                 /* Owner and time are not worth refusing an archive over: a
                    field that does not parse restores nothing. */
-                stamped = tar_field_moment(block + 136, 12, address_of stamp);
-                if (!tar_field_value(block + 108, 8, address_of user))
+                stamped = sh_tar_field_moment(block + 136, 12, address_of stamp);
+                if (!sh_tar_field_value(block + 108, 8, address_of user))
                         user = 0;
-                if (!tar_field_value(block + 116, 8, address_of group))
+                if (!sh_tar_field_value(block + 116, 8, address_of group))
                         group = 0;
 
                 /*      A long name's record is read whole, so the name it
@@ -6410,10 +6368,10 @@ static bipolar tar_scan_end(bipolar handle)
                 p64 time = 0;
                 p8 type = block[156];
 
-                if (!tar_field_value(block + 124, 12, address_of size) ||
+                if (!sh_tar_field_value(block + 124, 12, address_of size) ||
                     !tar_size_fits(size))
                         return -1;
-                if (!tar_field_moment(block + 136, 12, address_of time))
+                if (!sh_tar_field_moment(block + 136, 12, address_of time))
                         time = 0;
 
                 offset += TAR_BLOCK;
