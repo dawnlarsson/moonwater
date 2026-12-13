@@ -285,21 +285,15 @@ struct waterlink_frame {
 #define WATERLINK_MAY_FILES 0x0010u // push and pull
 #define WATERLINK_MAY_LOG 0x0020u   // follow the kernel log
 #define WATERLINK_MAY_PAD 0x0080u   // input: a game pad of its, made here (pad.c)
-#define WATERLINK_MAY_LEGACY_ALL (WATERLINK_MAY_RUN | WATERLINK_MAY_SHELL | WATERLINK_MAY_FILES | WATERLINK_MAY_LOG)
-#define WATERLINK_MAY_ALL (WATERLINK_MAY_LEGACY_ALL | WATERLINK_MAY_PAD)
-
-#define WATERLINK_MAY_DEFAULT WATERLINK_MAY_ALL
-
-/*      The cast engine's grants (cast.c): each is off for every machine
-        until it is allowed by name, and a pairing, a group or `all` never
-        gives one, because each lets a far machine into a room: what this
-        machine plays (screen, with its video when that comes), its
-        microphone, and its speakers (what the far machine plays here). */
 #define WATERLINK_MAY_SCREEN 0x0100u
 #define WATERLINK_MAY_MIC 0x0200u
 #define WATERLINK_MAY_SPEAKERS 0x0400u
 #define WATERLINK_MAY_CAST (WATERLINK_MAY_SCREEN | WATERLINK_MAY_MIC | WATERLINK_MAY_SPEAKERS)
-#define WATERLINK_MAY_AI 0x0800u // local AI inference routing over Waterlink (opt-in)
+#define WATERLINK_MAY_AI 0x0800u // local AI inference routing over Waterlink
+#define WATERLINK_MAY_LEGACY_ALL (WATERLINK_MAY_RUN | WATERLINK_MAY_SHELL | WATERLINK_MAY_FILES | WATERLINK_MAY_LOG)
+#define WATERLINK_MAY_ALL (WATERLINK_MAY_LEGACY_ALL | WATERLINK_MAY_PAD | WATERLINK_MAY_CAST | WATERLINK_MAY_AI)
+
+#define WATERLINK_MAY_DEFAULT WATERLINK_MAY_ALL
 
 /*      AES-128-GCM, and not 256: it is the key size lib.c carries in assembly
         on all three machines, with a bitsliced floor that a kernel build

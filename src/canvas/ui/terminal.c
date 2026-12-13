@@ -852,7 +852,9 @@ static void terminal_fill(unsigned int address_to pixels, int x, int y, unsigned
         memory_fill_u32_rect(pixels + (positive)y0 * terminal.pitch + x0, terminal.pitch, x2 - x0, y2 - y0, colour);
 }
 
-static void terminal_grid_slide(unsigned int address_to whole, int shift)
+static unsigned int terminal_ground(const struct window_cell address_to frame, unsigned int row, unsigned int column);
+
+static void terminal_grid_slide(unsigned int address_to whole, const struct window_cell address_to frame, int shift)
 {
         unsigned int height = terminal.height, pitch = terminal.pitch, width = terminal.width;
         unsigned int up = shift < 0 ? (unsigned int)-shift : (unsigned int)shift;
@@ -860,10 +862,10 @@ static void terminal_grid_slide(unsigned int address_to whole, int shift)
         if (!shift)
                 return;
         if (up >= height)
-                return terminal_fill(whole, 0, 0, width, height, whole[0], false);
+                return terminal_fill(whole, 0, 0, width, height, terminal_ground(frame, 0, 0), false);
         if (shift > 0)
         {
-                unsigned int colour = whole[0];
+                unsigned int colour = terminal_ground(frame, 0, 0);
 
                 for (unsigned int y = height; y-- > up;)
                         memory_copy(whole + (positive)y * pitch, whole + (positive)(y - up) * pitch, (positive)width * sizeof(unsigned int));
@@ -871,7 +873,7 @@ static void terminal_grid_slide(unsigned int address_to whole, int shift)
         }
         else
         {
-                unsigned int colour = whole[(positive)(height - 1) * pitch];
+                unsigned int colour = terminal_ground(frame, ROWS - 1, 0);
 
                 memory_copy_rect_u32(whole, pitch, whole + (positive)up * pitch, pitch, width, height - up);
                 terminal_fill(whole, 0, (int)(height - up), width, up, colour, false);
@@ -1156,7 +1158,22 @@ static void terminal_row(struct terminal_painter address_to painter, unsigned in
 
 static unsigned int terminal_ground(const struct window_cell address_to frame, unsigned int row, unsigned int column)
 {
-        return terminal_paper_of(frame + row * COLUMNS + column);
+        unsigned int index = row * COLUMNS + column;
+        const struct window_cell address_to cell = frame + index;
+
+        if (index == terminal.cursor_at)
+        {
+                unsigned int paper;
+
+                if (cell->flags & WINDOW_CELL_INK_SET)
+                        paper = terminal_colour[cell->ink];
+                else if (cell->flags & WINDOW_CELL_SWAP)
+                        return terminal_default_paper();
+                else
+                        paper = terminal_default_ink();
+                return terminal.glassy ? paper | 0xff000000u : paper;
+        }
+        return terminal_paper_of(cell);
 }
 
 static void terminal_band(unsigned int row, unsigned int address_to top, unsigned int address_to height)
@@ -1556,7 +1573,7 @@ static b32 terminal_frame(void)
         }
         if (margin)
                 terminal_margin(whole, now, 0, 0, COLUMNS), terminal.margin_spoiled[slot] = false;
-        terminal_grid_slide(whole, shift);
+        terminal_grid_slide(whole, now, shift);
         if (pull)
         {
                 struct ui kit = terminal_kit(whole);

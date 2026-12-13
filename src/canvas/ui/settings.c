@@ -124,8 +124,8 @@ struct settings_item
         char label[SETTINGS_ITEM_LABEL], security[12], state[SETTINGS_STATE], port[SETTINGS_PORT_ROOM], size[SETTINGS_SIZE_TEXT], access[48], detail[SETTINGS_ITEM_LABEL];
         char link_addr[64], link_rtt[24], link_up[24], link_down[24], link_group[32];
         signed short dbm;
-        unsigned char bars, flags, kind, where, segment_count, grants, link_state;
-        unsigned short segment_more;
+        unsigned char bars, flags, kind, where, segment_count, link_state;
+        unsigned short grants, segment_more;
         int drive_idx;
         // A startup entry's (SETTINGS_STARTUP): where its line is in settings.startup_text, whole and ended by a 0, and the registry's
         // entry its app's id names (ui_apps, -1 none: a command, or an app that is not installed now).
@@ -463,7 +463,7 @@ static int settings_feed_of_group(void);
 // The cast engine's three (src/waterlink/cast.c) come last: each is off for every machine until it is turned on here or with
 // `moonwater link allow NAME screen` (mic, speakers). The masks of them are a byte: eight grants at most.
 // Each has its column's title in the table of machines linked (column), so a grant added has its title with it.
-#define SETTINGS_LINK_GRANTS 8
+#define SETTINGS_LINK_GRANTS 9
 static const struct { const char address_to word; unsigned int label, note, column; } settings_link_grants[SETTINGS_LINK_GRANTS] = {
     {"files",    LANGUAGE_settings_link_files,    LANGUAGE_settings_link_files_about,    LANGUAGE_settings_column_files},
     {"run",      LANGUAGE_settings_link_run,      LANGUAGE_settings_link_run_about,      LANGUAGE_settings_column_run},
@@ -473,9 +473,10 @@ static const struct { const char address_to word; unsigned int label, note, colu
     {"screen",   LANGUAGE_settings_link_screen,   LANGUAGE_settings_link_screen_about,   LANGUAGE_settings_column_screen},
     {"mic",      LANGUAGE_settings_link_mic,      LANGUAGE_settings_link_mic_about,      LANGUAGE_settings_column_mic},
     {"speakers", LANGUAGE_settings_link_speakers, LANGUAGE_settings_link_speakers_about, LANGUAGE_settings_column_speakers},
+    {"ai",       0,                               0,                                     0},
 };
 #define SETTINGS_LINK_GRANT_W 52 // logical pixels a grant's column is given while its words are not measured yet
-_Static_assert(SETTINGS_LINK_GRANTS <= 8, "a machine's grants are the bits of a byte");
+_Static_assert(SETTINGS_LINK_GRANTS <= 16, "a machine's grants fit in an unsigned short");
 // A machine linked is a row of columns: its name, its address, latency, the packets sent (Up) and received (Down) and its group, and from
 // SETTINGS_LINK_GRANT_COLUMN a check of each grant in the order above. No fold: all it says is in its row, and its state is its dot
 // (online) and its words (an offline one dim).
@@ -515,7 +516,7 @@ static char (address_to settings_drives_open)[SETTINGS_ITEM_LABEL];
 static positive settings_drives_open_room;
 static char (address_to settings_links_open)[SETTINGS_ITEM_LABEL];
 static positive settings_links_open_room;
-static unsigned char settings_link_global_grants = (1u << SETTINGS_LINK_GRANTS) - 1;
+static unsigned short settings_link_global_grants = (1u << SETTINGS_LINK_GRANTS) - 1;
 
 /* The folds are the kit's (ui_list_fold): it keeps a key's open state and share, below UI_LIST_FOLD_MOST. A fold's share is applied by the
    kit to the row whose id is the key, so Settings' folds are keys that no row has: the lines under a row (its children) fold on the key of the
@@ -782,16 +783,17 @@ static fn settings_sub_describe(int at, struct ui_row address_to row)
         if (sub->action == SETTINGS_SUB_LINK_GRANT && sub->part >= 0 && sub->part < SETTINGS_LINK_GRANTS)
         {
                 const struct settings_item address_to item = settings_item(sub->owner);
-                unsigned char bit = (unsigned char)(1u << sub->part);
+                unsigned short bit = (unsigned short)(1u << sub->part);
                 b32 global_on = (settings_link_global_grants & bit) != 0;
+                const char address_to note = settings_link_grants[sub->part].note ? language_text(settings_link_grants[sub->part].note) : language_of("Route AI inference over Waterlink");
                 row->sub = 1, row->section = sub->section, row->kind = UI_ROW_SWITCH;
-                row->label = language_text(settings_link_grants[sub->part].label);
+                row->label = settings_link_grants[sub->part].label ? language_text(settings_link_grants[sub->part].label) : language_of("AI");
                 if (item && item->where == 0)
-                        row->note = language_text(settings_link_grants[sub->part].note), row->on = global_on;
+                        row->note = note, row->on = global_on;
                 else if (!global_on)
                         row->note = WORDS(settings_link_disabled), row->on = false, row->dim = true;
                 else
-                        row->note = language_text(settings_link_grants[sub->part].note), row->on = item && (item->grants & bit) != 0;
+                        row->note = note, row->on = item && (item->grants & bit) != 0;
                 row->reveal = settings_fold_reveal(sub->owner);
                 return;
         }
@@ -855,7 +857,6 @@ static const char address_to settings_ai_section_name(unsigned char where)
 {
         return where == SETTINGS_AI_ROUTE ? "Active AI route & policy"
                : where == SETTINGS_AI_SERVERS ? "Local AI servers"
-               : where == SETTINGS_AI_PEERS ? "Waterlink peers"
                : where == SETTINGS_AI_EXTERNALS ? "External providers"
                : where == SETTINGS_AI_MODELS ? "Models"
                                              : "Installed AI apps";
@@ -2953,9 +2954,9 @@ static int settings_link_rows(int row, int count)
 }
 
 
-static unsigned char settings_link_parse_grants(const char address_to text, positive size)
+static unsigned short settings_link_parse_grants(const char address_to text, positive size)
 {
-        unsigned char mask = 0;
+        unsigned short mask = 0;
         positive at = 0;
         while (at < size && text[at] != ',')
         {
@@ -3496,15 +3497,6 @@ static fn settings_feed_ai(void)
                 settings_note_add(SETTINGS_AI_LIST, &count, SETTINGS_AI_SERVERS, note, string_length((string_address)note));
         }
 
-        for (positive p = 0; p < inv.peer_count; p++)
-                settings_ai_add(&count, SETTINGS_AI_PEERS, inv.peers[p].name, ai_dialect_name(inv.peers[p].dialect),
-                                "peer", inv.peers[p].endpoint);
-        if (!inv.peer_count)
-        {
-                const char address_to note = "No Waterlink AI peers found";
-                settings_note_add(SETTINGS_AI_LIST, &count, SETTINGS_AI_PEERS, note, string_length((string_address)note));
-        }
-
         for (positive e = 0; e < inv.external_count; e++)
                 settings_ai_add(&count, SETTINGS_AI_EXTERNALS, inv.externals[e].name, ai_dialect_name(inv.externals[e].dialect),
                                 inv.externals[e].has_key ? "key" : "nokey", inv.externals[e].endpoint);
@@ -3574,7 +3566,9 @@ static struct ui_columns address_to settings_columns_for(int list)
         for (int k = 0; k < specs[list].count; k++)
         {
                 unsigned int id = list == 3 && k >= SETTINGS_LINK_GRANT_COLUMN ? settings_link_grants[k - SETTINGS_LINK_GRANT_COLUMN].column : specs[list].title_id[k];
-                c->title[k] = list == SETTINGS_AI_LIST && k == 3 ? language_of("Location") : id ? language_text(id) : language_of("Port");
+                c->title[k] = list == 3 && k == SETTINGS_LINK_GRANT_COLUMN + 8 ? language_of("AI")
+                              : list == SETTINGS_AI_LIST && k == 3 ? language_of("Location")
+                              : id ? language_text(id) : language_of("Port");
         }
         return c;
 }
@@ -5745,11 +5739,11 @@ static fn settings_row_activate(int row, int offset, int way)
 // machine's own row turns the grant for every machine. Allowing is a deliberate act; a grant this machine allows none of stays off.
 static fn settings_link_grant_flip(struct settings_item address_to item, int part)
 {
-        unsigned char bit;
+        unsigned short bit;
         b32 allow;
         if (!item || item->kind != SETTINGS_LINK || part < 0 || part >= SETTINGS_LINK_GRANTS)
                 return;
-        bit = (unsigned char)(1u << part);
+        bit = (unsigned short)(1u << part);
         if (item->where == 0)
         {
                 allow = (settings_link_global_grants & bit) == 0;
