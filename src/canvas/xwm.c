@@ -1061,10 +1061,10 @@ static void xwm_property(struct compositor_xwm *x, const unsigned char *in, long
                                 at++;
                         if (at + 1 < r.value_len && r.value[at + 1])
                                 start = at + 1;
-                        for (length = 0; start + length < r.value_len && r.value[start + length] && length < WINDOWS_APP_ID - 1; length++)
+                        for (length = 0; start <= r.value_len && length < r.value_len - start && r.value[start + length] && length < WINDOWS_APP_ID - 1; length++)
                                 if (r.value[start + length] < ' ' || r.value[start + length] >= 0x7f)
                                         break;
-                        if (start + length < r.value_len && r.value[start + length])
+                        if (start <= r.value_len && length < r.value_len - start && r.value[start + length])
                                 length = 0;
                 }
                 memory_copy(w->app, r.value + start, length);
