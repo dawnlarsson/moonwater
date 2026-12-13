@@ -3680,7 +3680,7 @@ static void test_wire(void)
                                 long scale = scales[s] > 0 ? scales[s] : WAYLAND_UNIT;
 
                                 good &= wayland_units_fixed(pixels[p], scales[s]) == (unsigned long)(pixels[p] * 256 * WAYLAND_UNIT / scale) &&
-                                        wayland_units(pixels[p], scales[s]) == pixels[p] * WAYLAND_UNIT / scale;
+                                        (long)wl_direct_units(pixels[p], scales[s]) == pixels[p] * WAYLAND_UNIT / scale;
                         }
                 WLCHECK(good, "pixels to units, fixed and whole, are the division at every scale (none, one, a fraction, a whole)");
         }
