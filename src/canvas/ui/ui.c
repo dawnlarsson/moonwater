@@ -16393,6 +16393,21 @@ static fn ui_iconbutton_tip(struct ui address_to ui, const struct ui_iconbutton 
                     UI_LABEL_MEDIUM, ui_text_colour(ui, UI_ON_SURFACE), 0);
 }
 
+// A left button's press on a top-bar button: a press on it arms it (and clears a failure); a release on it that is not cancelled acts (1).
+static b32 ui_bar_press(const struct window_event address_to event, b32 inside, b32 address_to down, b32 address_to failed)
+{
+        if (event->flags & WINDOW_KEY_DOWN)
+        {
+                *down = inside;
+                if (inside)
+                        *failed = false;
+                return 0;
+        }
+        b32 acted = *down && inside && !(event->flags & WINDOW_KEY_CANCEL);
+        *down = false;
+        return acted;
+}
+
 // The button's event: a press that lets go on it is the press (returns UI_ICONBUTTON_PRESSED when the app should act); the keys act when it is focused.
 static unsigned int ui_iconbutton_event(struct ui address_to ui, struct ui_iconbutton address_to b, const struct window_event address_to event, int x, int y)
 {
@@ -16409,20 +16424,8 @@ static unsigned int ui_iconbutton_event(struct ui address_to ui, struct ui_iconb
         }
         if (event->type == WINDOW_EVENT_MOTION)
                 b->hover = inside;
-        if (event->type == WINDOW_EVENT_BUTTON && event->a == UI_POINTER_LEFT)
-        {
-                if (event->flags & WINDOW_KEY_DOWN)
-                {
-                        b->down = inside;
-                        if (inside) b->failed = false;
-                }
-                else
-                {
-                        b32 acted = b->down && inside && !(event->flags & WINDOW_KEY_CANCEL);
-                        b->down = false;
-                        return acted ? UI_ICONBUTTON_PRESSED : 0;
-                }
-        }
+        if (event->type == WINDOW_EVENT_BUTTON && event->a == UI_POINTER_LEFT && ui_bar_press(event, inside, &b->down, &b->failed))
+                return UI_ICONBUTTON_PRESSED;
         if (event->type == WINDOW_EVENT_KEY && (event->flags & WINDOW_KEY_DOWN) && b->focus && (event->a == UI_KEY_ENTER || event->a == UI_KEY_SPACE))
                 return UI_ICONBUTTON_PRESSED;
         return 0;
@@ -16483,19 +16486,7 @@ static b32 ui_menubutton_event(struct ui address_to ui, struct ui_menubutton add
         if (event->type == WINDOW_EVENT_MOTION && inside)
                 ui_kit_shape = WINDOW_POINTER_HAND;
         if (event->type == WINDOW_EVENT_BUTTON && event->a == UI_POINTER_LEFT)
-        {
-                if (event->flags & WINDOW_KEY_DOWN)
-                {
-                        m->down = inside;
-                        if (inside) m->failed = false;
-                }
-                else
-                {
-                        b32 acted = m->down && inside && !(event->flags & WINDOW_KEY_CANCEL);
-                        m->down = false;
-                        return acted;
-                }
-        }
+                return ui_bar_press(event, inside, &m->down, &m->failed);
         return event->type == WINDOW_EVENT_KEY && (event->flags & WINDOW_KEY_DOWN) && m->focus &&
                (event->a == UI_KEY_ENTER || event->a == UI_KEY_SPACE || event->a == UI_KEY_DOWN);
 }
