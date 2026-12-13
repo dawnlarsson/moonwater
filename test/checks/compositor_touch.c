@@ -236,6 +236,46 @@ static void snap_note(int *seen, int *last, int *changes, int *lost)
     }
 }
 
+/* The input pools (compositor_pool_take): sixteen touchpads each get a pad and a touch copy, all of their own. The seventeenth gets
+   neither, and its pad events go to a sink that is none of the sixteen, so they touch no other device's pad. */
+static void check_compositor_pad_pool(void)
+{
+    struct compositor_pad *pads[COMPOSITOR_PAD_POOL], *extra;
+    struct compositor_touch_screen *touches[COMPOSITOR_TOUCH_POOL], *extra_touch;
+    int distinct = 1, touch_distinct = 1, all = 1, shares = 0;
+
+    compositor.pad_used = compositor.touch_used = 0;
+    for (unsigned int at = 0; at <= COMPOSITOR_PAD_POOL; at++)
+        compositor.devices[at].pad_slot = compositor.devices[at].touch_slot = 0;
+    for (unsigned int at = 0; at < COMPOSITOR_PAD_POOL; at++)
+    {
+        pads[at] = compositor_pad_alloc(at);
+        all = all && pads[at] != 0;
+        for (unsigned int k = 0; k < at && pads[at]; k++)
+            distinct = distinct && pads[k] != pads[at];
+    }
+    for (unsigned int at = 0; at < COMPOSITOR_TOUCH_POOL; at++)
+    {
+        touches[at] = compositor_touch_alloc(at);
+        all = all && touches[at] != 0;
+        for (unsigned int k = 0; k < at && touches[at]; k++)
+            touch_distinct = touch_distinct && touches[k] != touches[at];
+    }
+    extra = compositor_pad_alloc(COMPOSITOR_PAD_POOL);
+    extra_touch = compositor_touch_alloc(COMPOSITOR_TOUCH_POOL);
+    check("pools: sixteen touchpads each get a pad and a touch copy, all of their own", all && distinct && touch_distinct);
+    check("pools: the seventeenth touchpad gets no pad and no touch copy", extra == 0 && extra_touch == 0);
+
+    pads[0]->next_x = 5;
+    compositor_pad_of(COMPOSITOR_PAD_POOL)->next_x = 77;
+    for (unsigned int k = 0; k < COMPOSITOR_PAD_POOL; k++)
+        shares = shares || compositor_pad_of(COMPOSITOR_PAD_POOL) == pads[k];
+    check("pools: the seventeenth's pad events are not the first device's pad", pads[0]->next_x == 5 && compositor_pad_of(0) == pads[0] && !shares);
+
+    for (unsigned int at = 0; at < COMPOSITOR_PAD_POOL; at++)
+        compositor_pad_free(at), compositor_touch_free(at);
+}
+
 static void check_compositor_touch_hold(void)
 {
     int lost = 0, changes = 0, sampled = 0, seen = 0, last[4] = {0, 0, 0, 0};

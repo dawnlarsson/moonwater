@@ -941,7 +941,11 @@ static void compositor_touch_screen_open(unsigned int at, bipolar handle, int sl
                 system_control(handle, COMPOSITOR_EVIOCGABS(COMPOSITOR_ABS_MT_SLOT), address_of slot);
                 screen->slot = slot.value;
         }
-        memory_copy(compositor_touch_alloc(at), screen, sizeof(*screen));
+        // The pool's copy is only written here (nothing reads it), so a full pool has no copy to make.
+        struct compositor_touch_screen *held = compositor_touch_alloc(at);
+
+        if (held)
+                memory_copy(held, screen, sizeof(*screen));
 }
 
 /*
@@ -1159,16 +1163,20 @@ static void compositor_input_add(unsigned int number)
                 compositor.absolute_y[at][1] = y.maximum;
                 if (compositor.touchpad[at])
                 {
+                        // No pad when the pool is full: the device's events go to compositor_pad_of's sink and are dropped.
                         struct compositor_pad *pad = compositor_pad_alloc(at);
 
                         // A touchpad's units to a millimetre, which a finger's moves are measured in.
-                        pad->per_mm_x = x.resolution > 0 ? x.resolution
-                                        : ((long)x.maximum - x.minimum) / COMPOSITOR_PAD_WIDTH_MM > 0
-                                            ? (int)(((long)x.maximum - x.minimum) / COMPOSITOR_PAD_WIDTH_MM)
-                                            : 1;
-                        pad->per_mm_y = y.resolution > 0 ? y.resolution : pad->per_mm_x;
-                        pad->next_x = pad->at_x = x.value;
-                        pad->next_y = pad->at_y = y.value;
+                        if (pad)
+                        {
+                                pad->per_mm_x = x.resolution > 0 ? x.resolution
+                                                : ((long)x.maximum - x.minimum) / COMPOSITOR_PAD_WIDTH_MM > 0
+                                                    ? (int)(((long)x.maximum - x.minimum) / COMPOSITOR_PAD_WIDTH_MM)
+                                                    : 1;
+                                pad->per_mm_y = y.resolution > 0 ? y.resolution : pad->per_mm_x;
+                                pad->next_x = pad->at_x = x.value;
+                                pad->next_y = pad->at_y = y.value;
+                        }
                 }
         }
 

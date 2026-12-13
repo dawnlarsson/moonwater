@@ -815,12 +815,16 @@ static struct
         positive period, presented;
 } compositor;
 
+// The item of a pool of cap a device has: its own when it has one, else its own number when that is free, else the first free one.
+// cap when every item is taken, and the device has none (its events are dropped; nothing else holds its state).
 static unsigned int compositor_pool_take(unsigned int at, unsigned int cap, unsigned int *used, unsigned char *slot_out)
 {
-        unsigned int slot = 0;
-        if (*slot_out) slot = (unsigned int)(*slot_out - 1);
-        else if (at < cap && !(*used & (1u << at))) slot = at;
-        else { while (slot < cap && (*used & (1u << slot))) slot++; if (slot >= cap) slot = 0; }
+        unsigned int slot = cap;
+
+        if (*slot_out) return (unsigned int)(*slot_out - 1);
+        if (at < cap && !(*used & (1u << at))) slot = at;
+        else for (unsigned int k = 0; k < cap && slot == cap; k++) if (!(*used & (1u << k))) slot = k;
+        if (slot == cap) return cap;
         *used |= 1u << slot;
         *slot_out = (unsigned char)(slot + 1);
         return slot;
@@ -837,17 +841,25 @@ static void compositor_pool_drop(unsigned int at, unsigned int *used, unsigned c
         }
 }
 
+// The pad a device has. A device with none (not a touchpad, or one the pool had no room for) gets a sink that is zeroed each time it is
+// handed out, so its pad events are dropped and no other device's pad is read or written through it.
+static struct compositor_pad compositor_pad_sink;
+
 static struct compositor_pad *compositor_pad_of(unsigned int at)
 {
-        unsigned int slot = at < COMPOSITOR_INPUTS && compositor.devices[at].pad_slot
-                                ? (unsigned int)(compositor.devices[at].pad_slot - 1)
-                                : (at < COMPOSITOR_PAD_POOL ? at : 0u);
-        return &compositor.pad[slot];
+        if (at < COMPOSITOR_INPUTS && compositor.devices[at].pad_slot)
+                return &compositor.pad[compositor.devices[at].pad_slot - 1];
+        memory_zero(&compositor_pad_sink, sizeof(compositor_pad_sink));
+        return &compositor_pad_sink;
 }
 
+// The pad of a device, zeroed; 0 when the pool has none free (the caller then has no pad for the device).
 static struct compositor_pad *compositor_pad_alloc(unsigned int at)
 {
-        unsigned int slot = at < COMPOSITOR_INPUTS ? compositor_pool_take(at, COMPOSITOR_PAD_POOL, &compositor.pad_used, &compositor.devices[at].pad_slot) : 0;
+        unsigned int slot = at < COMPOSITOR_INPUTS ? compositor_pool_take(at, COMPOSITOR_PAD_POOL, &compositor.pad_used, &compositor.devices[at].pad_slot) : COMPOSITOR_PAD_POOL;
+
+        if (slot >= COMPOSITOR_PAD_POOL)
+                return 0;
         memory_zero(&compositor.pad[slot], sizeof(compositor.pad[slot]));
         return &compositor.pad[slot];
 }
@@ -857,9 +869,13 @@ static void compositor_pad_free(unsigned int at)
         if (at < COMPOSITOR_INPUTS) compositor_pool_drop(at, &compositor.pad_used, &compositor.devices[at].pad_slot, compositor.pad, sizeof(compositor.pad[0]));
 }
 
+// The touch copy of a device's screen, zeroed; 0 when the pool has none free.
 static struct compositor_touch_screen *compositor_touch_alloc(unsigned int at)
 {
-        unsigned int slot = at < COMPOSITOR_INPUTS ? compositor_pool_take(at, COMPOSITOR_TOUCH_POOL, &compositor.touch_used, &compositor.devices[at].touch_slot) : 0;
+        unsigned int slot = at < COMPOSITOR_INPUTS ? compositor_pool_take(at, COMPOSITOR_TOUCH_POOL, &compositor.touch_used, &compositor.devices[at].touch_slot) : COMPOSITOR_TOUCH_POOL;
+
+        if (slot >= COMPOSITOR_TOUCH_POOL)
+                return 0;
         memory_zero(&compositor.touches[slot], sizeof(compositor.touches[slot]));
         return &compositor.touches[slot];
 }

@@ -1180,7 +1180,7 @@ static void compositor_access_tick(positive now)
           move it, a pixel at the press and on from a moment later, faster the longer they are held; 5 clicks the chosen button (held
           while 5 is), / * - choose the left, the middle or the right one, 0 holds it down and . lets it go.
         - dwell: the pointer held still, within a few pixels, this long clicks the left button once, and again only once it moved. A
-          ring round the pointer fills as it waits (pointer.c's compositor_pointer_ring, drawn with the pointer's own covers, so the
+          ring round the pointer fills as it waits (prast_pointer_ring in pointer_rast.asm.c, drawn with the pointer's own covers, so the
           plane, the processor's draw and the card's all show it).
 
         While a feature of the keys is on, the reader's thread sends no key to a client itself (compositor_access_gate, the one relaxed

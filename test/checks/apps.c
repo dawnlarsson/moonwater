@@ -12133,6 +12133,7 @@ b32 main()
 #ifdef COMPOSITOR_LINE
         GROUP("check_compositor_touch", check_compositor_touch());
         GROUP("check_compositor_edges", check_compositor_edges());
+        GROUP("check_compositor_pad_pool", check_compositor_pad_pool());
 #endif
 #if MOONWATER_UI_ANY && defined(UI_TARGET)
         GROUP("check_ui_press", check_ui_press());
