@@ -41,6 +41,49 @@ Times are UTC unless a `+02:00` follows. Commit times are the author dates in
 
 ## Log
 
+### MW-2026-230: a window program could change its app_id while the compositor copied it, so the identity read was a different name
+
+| | |
+|---|---|
+| Status | Fixed, 2026-12-13, the commit that adds this entry (`git log -S 'MW-2026-230' -- incident_response.md`); the fix itself is `2560b2539` (`window: read a client's app_id byte once per step`) |
+| Class | CWE-367 (the value checked is not the value used: a time-of-check, time-of-use race on a byte another process writes) |
+| Attacker | a window program, which maps the window table read-write; it writes its own row's app_id |
+| Exposed since | `190291616` (2026-11-20, `input, window: aggressively boil down input dispatch, touch/evdev, and window helpers`), which wrote `windows_copy_word_clean` as it stands here |
+| Reachable | `windows_app_id_read` (src/canvas/window.c), called by `compositor_identity_take` (src/canvas/compositor/manage.c) and `host_debug` (src/sh/host/debug.c) |
+| Tests that fail without it | none that is deterministic. The race needs a second thread: a hosted harness (pthreads, `cc -static -O2 -pthread`) flips one byte between `q` and NUL; the old copy stored `?` into the identity in 3720 of 2,000,000 rounds, the fixed copy in none. The existing `identity:` rows in `test/checks/draw.c` pass on both and do not catch it |
+
+**What it was.** The copy tested the byte that ends the word, then read the byte again to store it. A writer that changed the
+byte between the two reads made the reader store `?` where the word ended, so the identity was a different string from the one
+the window program had set. Memory was not exposed: the copy is bounded by `WINDOWS_APP_ID - 1` and always terminates.
+
+**The fix.** One read of the writer's byte per step: the end test and the store use the same value.
+
+**Severity.** Low. The effect is text in an identity (a name shown or logged for a window), the writer is the window program
+whose identity it is, and no memory is read or written out of bounds.
+
+**Still open.** The race has no check row that fails without the fix in a freestanding build; the hosted harness above is not
+yet in `test/`.
+
+### MW-2026-231: a client's pinch request before the window table existed wrote through a null pointer in the compositor
+
+| | |
+|---|---|
+| Status | Fixed, 2026-12-13, the commit that adds this entry (`git log -S 'MW-2026-231' -- incident_response.md`); the fix itself is `b6a728846` (`wayland: pinch-wanted write checks the table, as the other row actions do`) |
+| Class | CWE-476 (a null pointer dereference) |
+| Attacker | a client connected to the Wayland socket that asks for the pinch gesture (`zwp_pointer_gestures_v1`) |
+| Exposed since | `db11845ba` (2026-11-04, `wayland: zwp_pointer_gestures_v1 pinch`) |
+| Reachable | `compositor_wl_row_do` (src/canvas/wayland_host.c), case `WAYLAND_DO_PINCH_WANT`, dispatched from the Wayland row vtable |
+| Tests that fail without it | none yet. The Wayland row-action dispatch has no check row; a check that builds a host row with `compositor.table == NULL` and dispatches `WAYLAND_DO_PINCH_WANT` is the one to add |
+
+**What it was.** `WAYLAND_DO_PINCH_WANT` stored into `compositor.table->pinch_wanted[row]` with no test that the table is
+mapped. Every neighbouring case (place, min size, max size) tests `compositor.table` first.
+
+**The fix.** The store is guarded by the same test as those cases.
+
+**Still open.** Severity is not assessed. Whether `compositor.table` can be NULL while a client is connected is not shown; the
+neighbouring cases guard it, so the fix matches them, but the claim that a client can reach the null store needs checking before
+the entry is read as exploitable. The check row above is not written.
+
 ### MW-2026-229: an image stamped with a link group's key was published readable by every account of the machine
 
 | | |
