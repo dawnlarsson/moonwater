@@ -1008,7 +1008,7 @@ static b32 installer_cards_event(const struct window_event address_to event)
                 at = installer_card_at(event->a, event->b);
                 if (at != big->hover_card)
                         big->hover_card = at, installer.dirty = true;
-                if (at >= 0)
+                if (at >= 0 && installer.choice.online)
                         ui_kit_shape = WINDOW_POINTER_HAND;
                 return false;
         }
