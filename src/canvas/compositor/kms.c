@@ -2805,19 +2805,18 @@ static unsigned int canvas_drm_plane_formats(int card_fd, unsigned int plane_id,
                         return 0;
         }
         {
-                unsigned int nf = *(unsigned int *)(buf + 8), foff = *(unsigned int *)(buf + 12);
-                unsigned int nm = *(unsigned int *)(buf + 16), moff = *(unsigned int *)(buf + 20);
-                const unsigned int *fmts = (const unsigned int *)(buf + foff);
-                const unsigned char *mods = buf + moff;
+                unsigned int nf = memory_load_unaligned(unsigned int, buf + 8), foff = memory_load_unaligned(unsigned int, buf + 12);
+                unsigned int nm = memory_load_unaligned(unsigned int, buf + 16), moff = memory_load_unaligned(unsigned int, buf + 20);
+                                const unsigned char *mods = buf + moff;
 
                 // 64-bit sums: the offsets and counts are the driver's, and a 32-bit sum of a large count wraps past the blob.
                 if ((unsigned long)foff + (unsigned long)nf * 4ul > blob.length || (unsigned long)moff + (unsigned long)nm * 24ul > blob.length)
                         return 0;
                 for (unsigned int m = 0; m < nm; m++)
                 {
-                        unsigned long mask = *(const unsigned long *)(mods + m * 24u);
-                        unsigned int off = *(const unsigned int *)(mods + m * 24u + 8u);
-                        unsigned long mod = *(const unsigned long *)(mods + m * 24u + 16u);
+                        unsigned long mask = memory_load_unaligned(unsigned long, mods + m * 24u);
+                        unsigned int off = memory_load_unaligned(unsigned int, mods + m * 24u + 8u);
+                        unsigned long mod = memory_load_unaligned(unsigned long, mods + m * 24u + 16u);
 
                         for (unsigned int bit = 0; bit < 64 && off + bit < nf; bit++)
                         {
@@ -2825,7 +2824,7 @@ static unsigned int canvas_drm_plane_formats(int card_fd, unsigned int plane_id,
 
                                 if (!(mask & (1UL << bit)) || count >= cap)
                                         continue;
-                                fmt = fmts[off + bit];
+                                fmt = memory_load_unaligned(unsigned int, buf + foff + 4u * (off + bit));
                                 for (unsigned int k = 0; k < count && !dup; k++)
                                         dup = out[k].format == fmt && out[k].modifier == mod;
                                 if (!dup)
