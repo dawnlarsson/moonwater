@@ -1029,7 +1029,7 @@ HOT static int taskbar_moon_glow(const struct taskbar_view *view, unsigned int *
         struct taskbar_band address_to band = taskbar_band_cur();
         b64 share = taskbar_moon_share(), level = taskbar_moon_glow_level();
         int side = square[2], x, y, w, h;
-        unsigned int accent = taskbar_accent();
+        unsigned int accent = taskbar_wall_accent();
 
         if (level <= 0 || !taskbar_slot(view, TASKBAR_LAUNCHER, &x, &y, &w, &h))
                 return 0;
@@ -1323,7 +1323,13 @@ static void taskbar_battery_refresh(void)
 }
 
 /* Moon accent, wallpaper draw, background bake thread, and moon cell painting. */
-static unsigned int taskbar_wall_accent(void) { return taskbar_accent(); }
+static unsigned int taskbar_wall_accent(void)
+{
+        unsigned int accent = compositor.table && compositor.table->themed ? compositor.table->accent & 0xffffffu : 0;
+        int r = (int)(accent >> 16 & 255), g = (int)(accent >> 8 & 255), b = (int)(accent & 255);
+        int most = r > g ? (r > b ? r : b) : (g > b ? g : b), least = r < g ? (r < b ? r : b) : (g < b ? g : b);
+        return most - least < 40 ? 0x5b7fa6u : accent;
+}
 
 void taskbar_wall_draw(unsigned int *pixels, int pitch, int width, int height, int dark, int dimmed, int maria, int glow, unsigned int accent,
                               b64 turn, int moon_alone, int rect[4])
@@ -1332,14 +1338,6 @@ void taskbar_wall_draw(unsigned int *pixels, int pitch, int width, int height, i
         ui.pixels = pixels, ui.pitch = (unsigned long)pitch, ui.width = width, ui.height = height, ui.bottom = height, ui.scale = 100;
         ui_moon_night_part(&ui, turn, dark ? UI_MOON_PAPER_DARK | UI_MOON_PAPER_STARS | (dimmed ? UI_MOON_PAPER_DIM : 0) : 0, accent, glow ? 1 : 0,
                            glow > 1 ? 1 : 0, moon_alone, rect, maria / 100.0);
-}
-
-static unsigned int taskbar_accent(void)
-{
-        unsigned int accent = compositor.table && compositor.table->themed ? compositor.table->accent & 0xffffffu : 0;
-        int r = (int)(accent >> 16 & 255), g = (int)(accent >> 8 & 255), b = (int)(accent & 255);
-        int most = r > g ? (r > b ? r : b) : (g > b ? g : b), least = r < g ? (r < b ? r : b) : (g < b ? g : b);
-        return most - least < 40 ? 0x5b7fa6u : accent;
 }
 
 static struct taskbar_moon_bake
@@ -1355,12 +1353,11 @@ static int taskbar_bake_running, taskbar_bake_at, taskbar_bake_stop;
 static thread address_to taskbar_bake_worker;
 static unsigned long taskbar_bake_uses;
 
-static void taskbar_moon_render(struct ui address_to ui, int x, int y, int size, int left, int top, int grown, b64 turn, decimal grow,
+static void taskbar_moon_render(struct ui address_to ui, int left, int top, int grown, b64 turn, decimal grow,
                                 unsigned int rim, unsigned int accent)
 {
         unsigned int opts = UI_MOON_RIM | (grow <= 0 ? UI_MOON_FULL_SQUARE : 0u);
         struct ui_moon_look look = {0xff0c0d10u, 0xfff7f5efu, 0, rim, opts, 0};
-        (void)x, (void)y, (void)size;
         // Draw sphere and Fresnel rim with the exact same (left, top, grown) bounds so center/radius never drift on hover.
         ui_moon(ui, left, top, grown, UI_ONE / 2, turn, &look);
         ui_moon_rim(ui, left, top, grown, accent, 0.85);
@@ -1371,7 +1368,7 @@ static void taskbar_moon_bake_frame(struct taskbar_moon_bake address_to b, int s
         struct ui ui = {0};
         ui.pixels = b->frames + (positive)b->size * (positive)b->size * (positive)step;
         ui.pitch = (unsigned long)b->size, ui.width = ui.height = ui.bottom = b->size;
-        taskbar_moon_render(&ui, 0, 0, b->size, 0, 0, b->size, (b64)step * UI_ONE / (b64)b->period, 0, b->rim, b->accent);
+        taskbar_moon_render(&ui, 0, 0, b->size, (b64)step * UI_ONE / (b64)b->period, 0, b->rim, b->accent);
         __atomic_store_n(&b->have[step], 1, __ATOMIC_RELEASE);
 }
 
@@ -1484,7 +1481,7 @@ static void taskbar_moon(const struct taskbar_view *view, const struct ui_tree a
         b64 turn = taskbar.moon_at ? (taskbar.glides ? (b64)(taskbar_now_sec(taskbar.moon_at) / 60 % 60) * UI_ONE / 60 : 0) : taskbar.moon_turn;
         decimal grow = (decimal)taskbar_moon_share() / (decimal)UI_ONE * TASKBAR_MOON_GROW / 100;
         int grown = size + (int)(size * grow + 0.5), left = x + (size - grown) / 2, top = y + (size - grown) / 2;
-        unsigned int rim = lit ? 0xffffffffu : light ? 0xb0d8d8d8u : 0xb4e8e8e8u, accent = taskbar_accent();
+        unsigned int rim = lit ? 0xffffffffu : light ? 0xb0d8d8d8u : 0xb4e8e8e8u, accent = taskbar_wall_accent();
         const unsigned int address_to cached_frame = null;
 
         if (taskbar.moon_ink)
@@ -1506,7 +1503,7 @@ static void taskbar_moon(const struct taskbar_view *view, const struct ui_tree a
                         taskbar_blit_square(ui.pixels + (long)y * (long)ui.pitch + x, (long)ui.pitch, frame, size, size),
                             left = x, top = y, grown = size, cached_frame = frame;
                 else
-                        taskbar_moon_bake_halt(), taskbar_moon_render(&ui, x, y, size, left, top, grown, turn, grow, rim, accent);
+                        taskbar_moon_bake_halt(), taskbar_moon_render(&ui, left, top, grown, turn, grow, rim, accent);
         }
         x = left, y = top, size = grown;
         if (taskbar.clock_tray || taskbar.clock_tab || taskbar.clock_none || hours < 0 || !view->engine || !view->face)
