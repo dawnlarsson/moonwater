@@ -2265,9 +2265,10 @@ static b32 settings_turning_is(int row)
 }
 static fn settings_turning(int row, b32 asked, b32 on)
 {
-        positive bit = (positive)1 << (row % 64);
+        positive bit;
         if (row < 0 || row >= SETTINGS_ANY)
                 return;
+        bit = (positive)1 << (row % 64);
         settings.turning[row / 64] = asked ? settings.turning[row / 64] | bit : settings.turning[row / 64] & ~bit;
         settings.turning_on[row / 64] = on ? settings.turning_on[row / 64] | bit : settings.turning_on[row / 64] & ~bit;
 }
