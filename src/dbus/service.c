@@ -448,8 +448,95 @@ static int sessionbus_environment(void *context, const char *name, const char *v
         return setenv((string_address)name, (string_address)value, 1) < 0 ? -1 : 0;
 }
 
+/*
+        A name's program (dbus.c's dbus_start_wait): the Exec line of NAME.service in the directories of the services, its words split
+        at blanks, a word in double quotes (a backslash taking the next byte) holding its blanks. It is run as the session's own
+        program, apart from the bus (its own session, nothing on its terminal): 0 when it was run, 1 when no file names it, -1 when it
+        could not be, -2 when its binary is missing, -3 when the file has no one Exec line of an absolute path.
+*/
+static long sessionbus_start(void *context, const char *name)
+{
+        static const char *const directories[] = {"/usr/local/share/dbus-1/services/", "/usr/share/dbus-1/services/", 0};
+        static p8 text[4096];
+        static p8 words[4096];
+        string_address argv[33];
+        char path[256];
+        bipolar got = -1;
+        positive count = 0, used = 0, exec_at = 0, execs = 0;
+        long child;
+
+        (void)context;
+        for (positive d = 0; directories[d] && got < 0; d++)
+                if (path_join(path, sizeof path, (string_address)directories[d], (string_address)name) &&
+                    string_length(path) + 8 < sizeof path)
+                        string_copy((string_address)path + string_length(path), (string_address) ".service"),
+                            got = file_slurp_regular_at(AT_FDCWD, (string_address)path, text, sizeof text, O_NOFOLLOW);
+        if (got < 0)
+                return 1;
+        for (positive at = 0; at < (positive)got;)
+        {
+                positive stop = at;
+
+                while (stop < (positive)got && text[stop] != '\n')
+                        stop++;
+                if (stop - at > 5 && !string_compare_max(text + at, "Exec=", 5))
+                        exec_at = at + 5, execs++, text[stop] = 0;
+                at = stop + 1;
+        }
+        if (execs != 1)
+                return -3;
+        for (positive at = exec_at; text[at] && count < 32;)
+        {
+                while (text[at] == ' ' || text[at] == '\t')
+                        at++;
+                if (!text[at])
+                        break;
+                argv[count++] = (string_address)words + used;
+                while (text[at] && text[at] != ' ' && text[at] != '\t')
+                {
+                        if (used + 1 >= sizeof words)
+                                return -3;
+                        if (text[at] == '"')
+                        {
+                                for (at++; text[at] && text[at] != '"'; at++)
+                                {
+                                        if (text[at] == '\\' && text[at + 1])
+                                                at++;
+                                        if (used + 1 >= sizeof words)
+                                                return -3;
+                                        words[used++] = text[at];
+                                }
+                                if (text[at] != '"')
+                                        return -3;
+                                at++;
+                        }
+                        else
+                                words[used++] = text[at++];
+                }
+                words[used++] = 0;
+        }
+        argv[count] = null;
+        if (!count || argv[0][0] != '/')
+                return -3;
+        if (system_access_at(AT_FDCWD, argv[0], 1) < 0)
+                return -2;
+        child = system_fork();
+        if (child == 0)
+        {
+                long quiet = sessionbus_call(syscall(openat), (positive)AT_FDCWD, (positive) "/dev/null", O_RDWR | O_CLOEXEC, 0, 0, 0);
+
+                if (quiet >= 0)
+                        sessionbus_call(syscall(dup3), (positive)quiet, 0, 0, 0, 0, 0), sessionbus_call(syscall(dup3), (positive)quiet, 1, 0, 0, 0, 0);
+                sessionbus_call(syscall(setsid), 0, 0, 0, 0, 0, 0);
+                system_execute(argv[0], argv, file_environment_all());
+                sessionbus_call(syscall(exit_group), 127, 0, 0, 0, 0, 0);
+        }
+        return child < 0 ? -1 : 0;
+}
+
 static struct dbus_host sessionbus_host = {0, sessionbus_alloc, sessionbus_release, sessionbus_now, sessionbus_random, 0, sessionbus_notices,
-                                           sessionbus_choose, sessionbus_unchoose, sessionbus_open, sessionbus_owner, sessionbus_environment};
+                                           sessionbus_choose, sessionbus_unchoose, sessionbus_open, sessionbus_owner, sessionbus_environment,
+                                           sessionbus_start};
 
 /* ---- the settings ---- */
 

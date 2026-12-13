@@ -166,14 +166,14 @@ struct dbus_host
         // optional: OpenURI's, a page, a link of a program's scheme or a file opened with what opens it (0, or -1 when it cannot be): a
         // URI of length bytes, or (target null) a descriptor the caller sent, its file or, directory set, the folder it is in
         long (*open)(void *context, const char *target, long length, int fd, int directory);
-        // optional: starts the program that provides a well-known name (an activatable one), which then takes the name itself: 0 when it
-        // was started, 1 when no program provides the name, -1 when it could not be run, -2 when its binary is missing, -3 when what
-        // describes it is not valid
-        long (*start)(void *context, const char *name);
         // optional: the user the bus runs as, and one variable of what the programs it starts are given (UpdateActivationEnvironment), 0 or
         // -1 when it cannot be set; with neither, the call is refused
         long (*owner)(void *context);
         int (*environment)(void *context, const char *name, const char *value);
+        // optional: starts the program that provides a well-known name (an activatable one), which then takes the name itself: 0 when it
+        // was started, 1 when no program provides the name, -1 when it could not be run, -2 when its binary is missing, -3 when what
+        // describes it is not valid
+        long (*start)(void *context, const char *name);
 };
 
 /* A match rule, as AddMatch gave it. */
@@ -273,6 +273,11 @@ struct dbus_wait
         unsigned char used, flags;
         unsigned char bytes[DBUS_WAIT_BYTES];
 };
+
+struct dbus_message;
+static int dbus_start_wait(struct dbus_client *from, const struct dbus_message *m, const char *name, int hold);
+static void dbus_start_done(const char *name);
+static long dbus_stamp(const struct dbus_message *m, const char *sender);
 
 static struct
 {
@@ -1824,7 +1829,11 @@ static void dbus_bus_call(struct dbus_client *from, const struct dbus_message *m
                 if (!flags)
                         dbus_error_reply(from, m, "org.freedesktop.DBus.Error.LimitsExceeded", "No more names can be owned", DBUS_NAME_BUS);
                 else
+                {
                         dbus_reply_u32(from, m, flags, DBUS_NAME_BUS);
+                        if (dbus_resolve(text) == from->slot)
+                                dbus_start_done(text);
+                }
                 return;
         }
         case DBUS_M_RELEASE_NAME:
@@ -1919,14 +1928,15 @@ static void dbus_bus_call(struct dbus_client *from, const struct dbus_message *m
                 return;
         }
         case DBUS_M_START_SERVICE:
-                if (!dbus_equal(m->signature, "su") || (length = dbus_arg_string(m, 0, text, sizeof text)) < 0)
+                if (!dbus_equal(m->signature, "su") || (length = dbus_arg_string(m, 0, text, sizeof text)) < 0 || length >= DBUS_NAME_TEXT ||
+                    text[0] == ':' || !dbus_name_ok(text))
                 {
                         dbus_error_reply(from, m, "org.freedesktop.DBus.Error.InvalidArgs", "StartServiceByName takes a name and flags", DBUS_NAME_BUS);
                         return;
                 }
-                if (dbus_resolve(text) >= 0)
+                if (dbus_equal(text, DBUS_NAME_BUS) || dbus_equal(text, DBUS_NAME_PORTAL) || dbus_resolve(text) >= 0)
                         dbus_reply_u32(from, m, 2, DBUS_NAME_BUS);
-                else
+                else if (!dbus_start_wait(from, m, text, 0))
                         dbus_error_reply(from, m, "org.freedesktop.DBus.Error.ServiceUnknown", "The name is not provided by any service", DBUS_NAME_BUS);
                 return;
         case DBUS_M_ADD_MATCH:
@@ -2243,6 +2253,159 @@ static void dbus_due_at(long due)
 {
         if (!dbus.due || due < dbus.due)
                 dbus.due = due;
+}
+
+/*
+        A name that is provided by a program and not yet owned is started once, whoever asks for it meanwhile (a
+        StartServiceByName, or a call to it without NO_AUTO_START) waits in dbus.wait, a few for each client, until the
+        program takes the name, or DBUS_START_MS has passed. A caller that goes is forgotten (dbus_drop).
+*/
+
+// Ends the start of row `at`, its waiters told `error` (or, when there is none, served: a code for a StartServiceByName, the call
+// given to the name's owner).
+static void dbus_start_end(long at, const char *error, const char *text)
+{
+        long to = error ? -1 : dbus_resolve(dbus.start[at].text);
+        struct dbus_client *target = dbus_client_of(to);
+
+        dbus.start[at].used = 0;
+        for (long k = 0; k < DBUS_WAITS; k++)
+        {
+                struct dbus_wait *w = &dbus.wait[k];
+                struct dbus_client *c;
+                struct dbus_message fake = {0};
+                struct dbus_pending *p = 0;
+
+                if (!w->used || w->start != at)
+                        continue;
+                w->used = 0;
+                c = dbus_client_of(w->caller);
+                if (!c)
+                        continue;
+                fake.serial = w->serial;
+                fake.flags = w->flags;
+                if (error)
+                {
+                        dbus_error_reply(c, &fake, error, text, DBUS_NAME_BUS);
+                        continue;
+                }
+                if (!w->length)
+                {
+                        dbus_reply_u32(c, &fake, 1, DBUS_NAME_BUS);
+                        continue;
+                }
+                for (long row = w->caller * DBUS_PENDING_PER; !(w->flags & DBUS_FLAG_NO_REPLY) && row < (w->caller + 1) * DBUS_PENDING_PER && !p; row++)
+                        if (!dbus.pending[row].used)
+                                p = &dbus.pending[row];
+                if (!(w->flags & DBUS_FLAG_NO_REPLY) && (!p || c->pending >= DBUS_PENDING_PER))
+                {
+                        dbus_error_reply(c, &fake, "org.freedesktop.DBus.Error.LimitsExceeded", "Too many calls wait for a reply", DBUS_NAME_BUS);
+                        continue;
+                }
+                if (!target || !dbus_deliver(target, w->bytes, w->length, DBUS_UNASKED_FOR))
+                {
+                        dbus_error_reply(c, &fake, "org.freedesktop.DBus.Error.LimitsExceeded", "The recipient has not read what it was sent", DBUS_NAME_BUS);
+                        continue;
+                }
+                if (p)
+                {
+                        p->used = 1;
+                        p->caller = (short)w->caller;
+                        p->callee = (short)to;
+                        p->serial = w->serial;
+                        p->due = dbus.host->now(dbus.host->context) + DBUS_REPLY_MS;
+                        p->due += !p->due;
+                        dbus_due_at(p->due);
+                        c->pending++;
+                }
+        }
+}
+
+// `name` has an owner: whoever waited for it is served.
+static void dbus_start_done(const char *name)
+{
+        for (long at = 0; at < DBUS_STARTS; at++)
+                if (dbus.start[at].used && dbus_equal(dbus.start[at].text, name))
+                        dbus_start_end(at, 0, 0);
+}
+
+// The starts that took longer than DBUS_START_MS are over; the others are remembered for dbus_tick's next deadline.
+static void dbus_start_due(long now)
+{
+        for (long at = 0; at < DBUS_STARTS; at++)
+        {
+                if (!dbus.start[at].used)
+                        continue;
+                if (now >= dbus.start[at].due)
+                        dbus_start_end(at, "org.freedesktop.DBus.Error.TimedOut", "The service did not take its name in time");
+                else
+                        dbus_due_at(dbus.start[at].due);
+        }
+}
+
+// Makes `from` wait for `name` to be owned, starting its program unless that is under way. hold: the call `m` is given to the owner
+// once there is one (it is stamped and kept), and not hold: a StartServiceByName's answer is given. 1 when that is done, whether the
+// caller waits or was told why not, and 0 when no program provides the name (for the caller to say).
+static int dbus_start_wait(struct dbus_client *from, const struct dbus_message *m, const char *name, int hold)
+{
+        long row = -1, spare = -1, w = -1, mine = 0, held = 0, code;
+
+        if (!dbus.host->start || dbus_length(name) >= DBUS_NAME_TEXT)
+                return 0;
+        if (hold && ((held = dbus_stamp(m, from->unique)) <= 0 || held > DBUS_WAIT_BYTES))
+        {
+                dbus_error_reply(from, m, "org.freedesktop.DBus.Error.LimitsExceeded", "The call is too large to wait for a service to start", DBUS_NAME_BUS);
+                return 1;
+        }
+        for (long at = 0; at < DBUS_STARTS; at++)
+        {
+                if (dbus.start[at].used && dbus_equal(dbus.start[at].text, name))
+                        row = at;
+                else if (!dbus.start[at].used && spare < 0)
+                        spare = at;
+        }
+        for (long at = 0; at < DBUS_WAITS; at++)
+        {
+                if (!dbus.wait[at].used && w < 0)
+                        w = at;
+                else if (dbus.wait[at].used && dbus.wait[at].caller == from->slot)
+                        mine++;
+        }
+        if (w < 0 || mine >= DBUS_WAITS_PER || (row < 0 && spare < 0))
+        {
+                dbus_error_reply(from, m, "org.freedesktop.DBus.Error.LimitsExceeded", "Too many services are being started", DBUS_NAME_BUS);
+                return 1;
+        }
+        if (row < 0)
+        {
+                code = dbus.host->start(dbus.host->context, name);
+                if (code > 0)
+                        return 0;
+                if (code < 0)
+                {
+                        dbus_error_reply(from, m,
+                                         code == -2   ? "org.freedesktop.DBus.Error.Spawn.ExecFailed"
+                                         : code == -3 ? "org.freedesktop.DBus.Error.Spawn.FileInvalid"
+                                                      : "org.freedesktop.DBus.Error.Spawn.Failed",
+                                         "The service's program could not be run", DBUS_NAME_BUS);
+                        return 1;
+                }
+                row = spare;
+                dbus_text(dbus.start[row].text, DBUS_NAME_TEXT, name);
+                dbus.start[row].used = 1;
+                dbus.start[row].due = dbus.host->now(dbus.host->context) + DBUS_START_MS;
+                dbus.start[row].due += !dbus.start[row].due;
+                dbus_due_at(dbus.start[row].due);
+        }
+        dbus.wait[w].used = 1;
+        dbus.wait[w].start = (short)row;
+        dbus.wait[w].caller = (short)from->slot;
+        dbus.wait[w].serial = m->serial;
+        dbus.wait[w].flags = m->flags;
+        dbus.wait[w].length = held;
+        if (held)
+                dbus_copy(dbus.wait[w].bytes, dbus.stamped, held);
+        return 1;
 }
 
 // Where argument `index` of a message begins in its body (before its own padding; the arguments before it skipped by their types, the
@@ -3506,6 +3669,8 @@ static void dbus_route(struct dbus_client *from, const struct dbus_message *m, c
                         dbus_close_fds(fds, nfds);
                         return;
                 }
+                if (to < 0 && dest[0] != ':' && !nfds && !(m->flags & DBUS_FLAG_NO_START) && dbus_start_wait(from, m, dest, 1))
+                        return;
                 if (to < 0)
                 {
                         dbus_close_fds(fds, nfds);
@@ -3921,6 +4086,9 @@ DBUS_API void dbus_drop(long slot)
         c->in_fds = c->out_fds = c->out_fd_runs = 0;
         dbus.client[slot] = 0;
         dbus.clients--;
+        for (long at = 0; at < DBUS_WAITS; at++)
+                if (dbus.wait[at].used && dbus.wait[at].caller == slot)
+                        dbus.wait[at].used = 0;
         if (c->hello)
         {
                 for (long at = 0; at < DBUS_NAMES; at++)
@@ -4232,6 +4400,7 @@ DBUS_API void dbus_tick(void)
                 return;
         dbus.due = 0;
         dbus_notices_due(now);
+        dbus_start_due(now);
         for (long at = 0; at < DBUS_CLIENTS; at++)
         {
                 struct dbus_client *c = dbus.client[at];
