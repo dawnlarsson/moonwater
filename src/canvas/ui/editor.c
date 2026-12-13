@@ -724,17 +724,24 @@ static fn editor_close_tab(void)
         editor_close_tab_at(editor.tab);
 }
 
+static b32 editor_tab_dirty(int at)
+{
+        if (at < 0 || at >= editor.count || editor.tabs[at].kind != UI_DOCK_TAB_EDITOR)
+                return false;
+        return doc_dirty(&editor.tabs[at].view.doc);
+}
+
 static fn editor_close_tab_asked_at(int at)
 {
         if (at < 0 || at >= editor.count)
                 return;
-        if (at != editor.tab)
-                editor.tab = at, editor_dock_focus_tab(at), editor_keys(), editor_title_sync();
-        if (!doc_dirty(&editor.tabs[at].view.doc) || editor.always_discard)
+        if (!editor_tab_dirty(at) || editor.always_discard)
         {
                 editor_close_tab_at(at);
                 return;
         }
+        if (at != editor.tab)
+                editor.tab = at, editor_dock_focus_tab(at), editor_keys(), editor_title_sync();
         editor.close_dlg.open = 1, editor.close_dlg.target_tab = at, editor.close_dlg.check_always = false;
         editor.dirty = true;
 }
@@ -745,7 +752,7 @@ static fn editor_close_others(int keep)
                 return;
         editor.tab = keep;
         for (int at = editor.count - 1; at >= 0; at--)
-                if (at != editor.tab && !doc_dirty(&editor.tabs[at].view.doc))
+                if (at != editor.tab && !editor_tab_dirty(at))
                         editor_close_tab_at(at);
         editor_title_sync();
 }
@@ -959,13 +966,6 @@ static const char address_to editor_tab_name(int at)
         const char address_to name = editor_basename(editor.tabs[at].path);
 
         return name[0] ? name : WORDS(editor_untitled);
-}
-
-static b32 editor_tab_dirty(int at)
-{
-        if (at < 0 || at >= editor.count || editor.tabs[at].kind != UI_DOCK_TAB_EDITOR)
-                return false;
-        return doc_dirty(&editor.tabs[at].view.doc);
 }
 
 static fn editor_show_tab(int at)
