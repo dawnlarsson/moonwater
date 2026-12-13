@@ -64,7 +64,7 @@
         A .set is a second label on the same address, so there is no wrapper
         and no jump, and which names get one depends on who is linking.
 
-        551 routines (524 public, 27 local), 539 of them on all three and 12 local to one.
+        552 routines (525 public, 27 local), 540 of them on all three and 12 local to one.
         Raw C purity: 0 function bodies, 0 object definitions, 0 body macros, and 0 object macros (all forbidden).
 
           routine                        scope   x86_64  arm64   riscv64
@@ -471,6 +471,7 @@
           rects_point_w                  public  yes     yes     yes
           resample_polyphase2_f32        public  yes     yes     yes
           resample_polyphase2_f32_rows   public  yes     yes     yes
+          resample_polyphase2_f32_rows_f64 public  yes     yes     yes
           ring_post                      public  yes     yes     yes
           rmsnorm_backward_f32           public  yes     yes     yes
           rmsnorm_forward_f32            public  yes     yes     yes
@@ -52505,12 +52506,12 @@ __asm__(
         within (taps / 8 + 12) eps (eps = 2^-24) of the sum of the |terms| from the exact one, no more; the
         SSE2 body is the one that keeps the C's order (a row mixed by a multiply and an add, eight lanes a
         plane, the lanes folded as ((l0 + l4) + (l1 + l5)) + ((l2 + l6) + (l3 + l7))) and answers its bits. taps is a
-        multiple of 64 and not zero, phases is not zero, count may be zero; the inputs are read from index to
+        multiple of 16 and not zero, phases is not zero, count may be zero; the inputs are read from index to
         index + taps - 1 and nowhere else, the table from row 0 to row phases, and out0 and out1 are written
         for count floats and no more. The table wants a 64-byte start for the best speed and works from any
         float's.
 
-        The bodies. AVX2 with FMA: two frames a turn, 32 taps a frame (eight accumulators, each frame's four summed in the one-frame walk's order, so the bits are that walk's; an odd count's last frame is the one-frame walk), the two rows in eight ymm loads and a vsubps with the second row
+        The bodies. AVX2 with FMA: two frames a turn, 32 taps a frame (eight accumulators, each frame's four summed in the one-frame walk's order, so the bits are that walk's; an odd count's last frame is the one-frame walk; the last 16 taps of an odd multiple of 16 are a turn's first half), the two rows in eight ymm loads and a vsubps with the second row
         as its memory operand, the mixed row by vfnmadd213ps (a - f * (a - b): one rounding where the C has two),
         the products fma'd from memory into two accumulators a plane, and both planes folded to the pair of outputs
         in one sequence (vperm2f128 and vextractf128 to bring the halves together, then unpack and add). SSE2: the
@@ -52551,7 +52552,7 @@ fn resample_polyphase2_f32(f32 address_to out0, f32 address_to out1, const f32 a
 // fraction that is rounded up (ceil(k * 2^32 / q), whose product with phases is k * 2^32 + less than q) and a step that is rounded
 // up as well, so that the sum of a call's steps cannot fall under a row's start (the walk adds step a frame, and a step rounded
 // down would drift under the row by a unit a frame); the caller guarantees both, the routine reads the places it is given. The
-// rest is the weighted routine's contract at a weight of nothing: taps a multiple of 64 and not zero, phases not zero, the inputs
+// rest is the weighted routine's contract at a weight of nothing: taps a multiple of 16 and not zero, phases not zero, the inputs
 // read from index to index + taps - 1 and nowhere else, out0 and out1 written for count floats and no more, every body the
 // weighted routine's with the row in place of its mixed row, so that at a fraction that lands on a row the outputs are
 // the weighted routine's to the bit on every body. Measured in test/checks.c's BENCH_audiolib against the weighted routine.
@@ -52559,6 +52560,19 @@ WRITES(1, 10) WRITES(2, 10)
 positive resample_polyphase2_f32_rows(f32 address_to out0, f32 address_to out1, const f32 address_to x0, const f32 address_to x1,
                                       const f32 address_to table, positive taps, positive phases, positive pos, positive step,
                                       positive count);
+// resample_polyphase2_f32_rows_f64(out0, out1, x0, x1, table, taps, phases, pos, step, count): the rows routine's walk, rows and
+// answer over a table of doubles, phases rows of taps of them and not a row more: each input is widened to a double, the products and
+// their sum are doubles, and only the sum is rounded to a float, so an output is the float nearest a value within taps * 2^-53 of the
+// sum of the |terms| from the exact sum of its row's terms, in an order the body chooses. The noise of a float sum of 128 taps (about
+// 141 dB under a full-scale tone at 44.1 kHz into 48) goes, and what is left is the floats' own 24 bits (about 150 dB). taps is a
+// multiple of 16 and not zero; the rest is the rows routine's contract. The bodies, 16 taps a turn and four accumulators a plane: AVX2
+// with FMA the row in four ymm and the inputs widened from memory by vcvtps2pd; SSE2 the same in xmm, cvtps2pd, a multiply and an add;
+// arm64 the row in eight q, the inputs widened by fcvtl and fcvtl2; riscv64 with V strips of e64 at m4 (the inputs widened by vfwcvt,
+// the accumulators tail undisturbed) and vfredusum at the end, without it four taps a turn.
+WRITES(1, 10) WRITES(2, 10)
+positive resample_polyphase2_f32_rows_f64(f32 address_to out0, f32 address_to out1, const f32 address_to x0, const f32 address_to x1,
+                                          const f64 address_to table, positive taps, positive phases, positive pos, positive step,
+                                          positive count);
 // dst[i] = x[i] * gain for i < count, answering the greatest |x[i] * gain| (0 for a count of 0; a NaN is left out): a gain held
 // steady over a block, the product rounded once and the sum, where there is one, rounded apart (so on every body the C's bits). dst
 // may be x itself, nothing else overlaps. Measured on a 9950X (core 2, TSC ticks a call, the C bar -O2 as the service builds it, 256
@@ -52698,6 +52712,19 @@ positive memory_window_peaks(f32 address_to out0, f32 address_to out1, const f32
     "movups " hi "(%r12,%rbp), %xmm5\n   mulps %xmm3, %xmm5\n   addps %xmm5, %xmm11\n"                    \
     "movups " lo "(%rbx,%rbp), %xmm6\n   mulps %xmm2, %xmm6\n   addps %xmm6, %xmm12\n"                    \
     "movups " hi "(%rbx,%rbp), %xmm7\n   mulps %xmm3, %xmm7\n   addps %xmm7, %xmm13\n"
+//      Eight taps of the SSE2 body of resample_polyphase2_f32_rows_f64: t0..t3 the byte offsets of the row's four xmm (from r15 +
+//      2 * rbp), i0..i3 those of the inputs' pairs (from r12 and rbx + rbp); xmm8-11 plane 0's accumulators, xmm12-15 plane 1's.
+#define AUDIO_ROWSD_SSE2_HALF(t0, t1, t2, t3, i0, i1, i2, i3)                                                    \
+    "movupd " t0 "(%r15,%rbp,2), %xmm0\n   movupd " t1 "(%r15,%rbp,2), %xmm1\n"                                  \
+    "movupd " t2 "(%r15,%rbp,2), %xmm2\n   movupd " t3 "(%r15,%rbp,2), %xmm3\n"                                  \
+    "cvtps2pd " i0 "(%r12,%rbp), %xmm4\n   cvtps2pd " i1 "(%r12,%rbp), %xmm5\n"                                  \
+    "cvtps2pd " i2 "(%r12,%rbp), %xmm6\n   cvtps2pd " i3 "(%r12,%rbp), %xmm7\n"                                  \
+    "mulpd %xmm0, %xmm4\n   addpd %xmm4, %xmm8\n   mulpd %xmm1, %xmm5\n   addpd %xmm5, %xmm9\n"                   \
+    "mulpd %xmm2, %xmm6\n   addpd %xmm6, %xmm10\n   mulpd %xmm3, %xmm7\n   addpd %xmm7, %xmm11\n"                 \
+    "cvtps2pd " i0 "(%rbx,%rbp), %xmm4\n   cvtps2pd " i1 "(%rbx,%rbp), %xmm5\n"                                  \
+    "cvtps2pd " i2 "(%rbx,%rbp), %xmm6\n   cvtps2pd " i3 "(%rbx,%rbp), %xmm7\n"                                  \
+    "mulpd %xmm0, %xmm4\n   addpd %xmm4, %xmm12\n   mulpd %xmm1, %xmm5\n   addpd %xmm5, %xmm13\n"                  \
+    "mulpd %xmm2, %xmm6\n   addpd %xmm6, %xmm14\n   mulpd %xmm3, %xmm7\n   addpd %xmm7, %xmm15\n"
 #if X64
 __asm__(
     ASM_SECTION
@@ -52719,7 +52746,7 @@ __asm__(
     //      before, with its own locals.
     "push %rbx\n   push %rbp\n   push %r12\n   push %r13\n   push %r14\n   push %r15\n"
     "sub $48, %rsp\n"
-    "mov %rdx, (%rsp)\n   mov %rcx, 8(%rsp)\n   mov %r8, 16(%rsp)\n   shl $2, %r9\n   mov %r9, 24(%rsp)\n"
+    "mov %rdx, (%rsp)\n   mov %rcx, 8(%rsp)\n   mov %r8, 16(%rsp)\n   shl $2, %r9\n   mov %r9, 24(%rsp)\n   and $-128, %r9\n   mov %r9, 32(%rsp)\n"
     "mov 112(%rsp), %r11\n"
     "cmp $2, %r10\n   jb " ASM_LABEL(audio_poly_y_tail) "\n"
     ".balign 64\n" ASM_LABEL(audio_poly_y_pair) ":\n"
@@ -52745,7 +52772,7 @@ __asm__(
     "add 120(%rsp), %rbp\n   mov %rbp, %r11\n"
     "vxorps %xmm4, %xmm4, %xmm4\n   vxorps %xmm5, %xmm5, %xmm5\n   vxorps %xmm6, %xmm6, %xmm6\n   vxorps %xmm7, %xmm7, %xmm7\n"
     "vxorps %xmm10, %xmm10, %xmm10\n   vxorps %xmm11, %xmm11, %xmm11\n   vxorps %xmm12, %xmm12, %xmm12\n   vxorps %xmm13, %xmm13, %xmm13\n"
-    "xor %ebp, %ebp\n"
+    "xor %ebp, %ebp\n   mov 32(%rsp), %r9\n   test %r9, %r9\n   jz " ASM_LABEL(audio_poly_y_pair_half) "\n"
     ".balign 64\n" ASM_LABEL(audio_poly_y_pair_tap) ":\n"
     "vmovups (%r15,%rbp), %ymm0\n   vsubps (%r13,%rbp), %ymm0, %ymm1\n   vfnmadd231ps %ymm1, %ymm8, %ymm0\n"
     "vmovups (%r14,%rbp), %ymm2\n   vsubps (%rax,%rbp), %ymm2, %ymm3\n   vfnmadd231ps %ymm3, %ymm9, %ymm2\n"
@@ -52763,7 +52790,19 @@ __asm__(
     "vmovups 96(%r14,%rbp), %ymm2\n   vsubps 96(%rax,%rbp), %ymm2, %ymm3\n   vfnmadd231ps %ymm3, %ymm9, %ymm2\n"
     "vfmadd231ps 96(%r12,%rbp), %ymm0, %ymm11\n   vfmadd231ps 96(%rbx,%rbp), %ymm0, %ymm13\n"
     "vfmadd231ps 96(%rdx,%rbp), %ymm2, %ymm5\n   vfmadd231ps 96(%rcx,%rbp), %ymm2, %ymm7\n"
-    "add $128, %rbp\n   cmp 24(%rsp), %rbp\n   jb " ASM_LABEL(audio_poly_y_pair_tap) "\n"
+    "add $128, %rbp\n   cmp %r9, %rbp\n   jb " ASM_LABEL(audio_poly_y_pair_tap) "\n"
+    //      16 taps left (taps an odd multiple of 16): the turn's first half, the same accumulators in the same order.
+    "" ASM_LABEL(audio_poly_y_pair_half) ":\n"
+    "cmp 24(%rsp), %rbp\n   jae " ASM_LABEL(audio_poly_y_pair_fold) "\n"
+    "vmovups (%r15,%rbp), %ymm0\n   vsubps (%r13,%rbp), %ymm0, %ymm1\n   vfnmadd231ps %ymm1, %ymm8, %ymm0\n"
+    "vmovups (%r14,%rbp), %ymm2\n   vsubps (%rax,%rbp), %ymm2, %ymm3\n   vfnmadd231ps %ymm3, %ymm9, %ymm2\n"
+    "vfmadd231ps (%r12,%rbp), %ymm0, %ymm10\n   vfmadd231ps (%rbx,%rbp), %ymm0, %ymm12\n"
+    "vfmadd231ps (%rdx,%rbp), %ymm2, %ymm4\n   vfmadd231ps (%rcx,%rbp), %ymm2, %ymm6\n"
+    "vmovups 32(%r15,%rbp), %ymm0\n   vsubps 32(%r13,%rbp), %ymm0, %ymm1\n   vfnmadd231ps %ymm1, %ymm8, %ymm0\n"
+    "vmovups 32(%r14,%rbp), %ymm2\n   vsubps 32(%rax,%rbp), %ymm2, %ymm3\n   vfnmadd231ps %ymm3, %ymm9, %ymm2\n"
+    "vfmadd231ps 32(%r12,%rbp), %ymm0, %ymm11\n   vfmadd231ps 32(%rbx,%rbp), %ymm0, %ymm13\n"
+    "vfmadd231ps 32(%rdx,%rbp), %ymm2, %ymm5\n   vfmadd231ps 32(%rcx,%rbp), %ymm2, %ymm7\n"
+    "" ASM_LABEL(audio_poly_y_pair_fold) ":\n"
     "vaddps %ymm11, %ymm10, %ymm10\n   vaddps %ymm13, %ymm12, %ymm12\n"
     "vperm2f128 $0x20, %ymm12, %ymm10, %ymm0\n   vperm2f128 $0x31, %ymm12, %ymm10, %ymm1\n   vaddps %ymm1, %ymm0, %ymm0\n"
     "vextractf128 $1, %ymm0, %xmm1\n"
@@ -52786,7 +52825,7 @@ __asm__(
     "vxorps %xmm9, %xmm9, %xmm9\n   vcvtsi2ssq %r14, %xmm9, %xmm9\n   vmulss " ASM_LABEL(audio_poly_scale) "(%rip), %xmm9, %xmm9\n   vbroadcastss %xmm9, %ymm8\n"
     "lea (%rdx,%rax,4), %r12\n   lea (%rcx,%rax,4), %rbx\n"
     "vxorps %xmm10, %xmm10, %xmm10\n   vxorps %xmm11, %xmm11, %xmm11\n   vxorps %xmm12, %xmm12, %xmm12\n   vxorps %xmm13, %xmm13, %xmm13\n"
-    "xor %ebp, %ebp\n"
+    "xor %ebp, %ebp\n   mov 32(%rsp), %rax\n   test %rax, %rax\n   jz " ASM_LABEL(audio_poly_y_half) "\n"
     ".balign 64\n" ASM_LABEL(audio_poly_y_tap) ":\n"
     "vmovups (%r15,%rbp), %ymm0\n   vmovups 32(%r15,%rbp), %ymm1\n   vmovups 64(%r15,%rbp), %ymm2\n   vmovups 96(%r15,%rbp), %ymm3\n"
     "vsubps (%r13,%rbp), %ymm0, %ymm4\n   vsubps 32(%r13,%rbp), %ymm1, %ymm5\n   vsubps 64(%r13,%rbp), %ymm2, %ymm6\n   vsubps 96(%r13,%rbp), %ymm3, %ymm7\n"
@@ -52795,7 +52834,14 @@ __asm__(
     "vfmadd231ps 64(%r12,%rbp), %ymm6, %ymm10\n   vfmadd231ps 96(%r12,%rbp), %ymm7, %ymm11\n"
     "vfmadd231ps (%rbx,%rbp), %ymm4, %ymm12\n   vfmadd231ps 32(%rbx,%rbp), %ymm5, %ymm13\n"
     "vfmadd231ps 64(%rbx,%rbp), %ymm6, %ymm12\n   vfmadd231ps 96(%rbx,%rbp), %ymm7, %ymm13\n"
-    "add $128, %rbp\n   cmp %r9, %rbp\n   jb " ASM_LABEL(audio_poly_y_tap) "\n"
+    "add $128, %rbp\n   cmp %rax, %rbp\n   jb " ASM_LABEL(audio_poly_y_tap) "\n"
+    "" ASM_LABEL(audio_poly_y_half) ":\n"
+    "cmp %r9, %rbp\n   jae " ASM_LABEL(audio_poly_y_fold) "\n"
+    "vmovups (%r15,%rbp), %ymm0\n   vmovups 32(%r15,%rbp), %ymm1\n   vsubps (%r13,%rbp), %ymm0, %ymm4\n   vsubps 32(%r13,%rbp), %ymm1, %ymm5\n"
+    "vfnmadd213ps %ymm0, %ymm8, %ymm4\n   vfnmadd213ps %ymm1, %ymm8, %ymm5\n"
+    "vfmadd231ps (%r12,%rbp), %ymm4, %ymm10\n   vfmadd231ps 32(%r12,%rbp), %ymm5, %ymm11\n"
+    "vfmadd231ps (%rbx,%rbp), %ymm4, %ymm12\n   vfmadd231ps 32(%rbx,%rbp), %ymm5, %ymm13\n"
+    "" ASM_LABEL(audio_poly_y_fold) ":\n"
     "vaddps %ymm11, %ymm10, %ymm10\n   vaddps %ymm13, %ymm12, %ymm12\n"
     "vperm2f128 $0x20, %ymm12, %ymm10, %ymm0\n   vperm2f128 $0x31, %ymm12, %ymm10, %ymm1\n   vaddps %ymm1, %ymm0, %ymm0\n"
     "vextractf128 $1, %ymm0, %xmm1\n"
@@ -52832,9 +52878,9 @@ __asm__(
 
     //      resample_polyphase2_f32_rows: the registers and the walk of resample_polyphase2_f32 (phases, pos, step and count
     //      on the stack, taken into r13, r11, r14 and r10), the row (frac * phases) >> 32 and nothing between it and the
-    //      next. AVX2 and FMA: 64 taps a turn, the row's eight vectors loaded once and used by both planes' fmas from
-    //      memory into the same four accumulators in the same order as the weighted body, folded the same way. SSE2: the
-    //      weighted body's group with the row for the mixed row. The answer is pos.
+    //      next. AVX2 and FMA: 64 taps a turn and then 32 and 16 for what is left, the row's vectors loaded once and used by
+    //      both planes' fmas from memory into the same four accumulators in the same order as the weighted body, folded the
+    //      same way. SSE2: the weighted body's group with the row for the mixed row. The answer is pos.
     ASM_FUNC(resample_polyphase2_f32_rows)
     "mov 32(%rsp), %r10\n   test %r10, %r10\n   jnz " ASM_LABEL(audio_rows_go) "\n   mov 16(%rsp), %rax\n" ASM_RET
     "" ASM_LABEL(audio_rows_go) ":\n"
@@ -52844,9 +52890,9 @@ __asm__(
     "mov 56(%rsp), %r13\n   mov 64(%rsp), %r11\n   mov 72(%rsp), %r14\n   shl $2, %r9\n"
     ".balign 64\n" ASM_LABEL(audio_rows_y_frame) ":\n"
     "mov %r11, %rax\n   shr $32, %rax\n   mov %r11d, %r15d\n   imul %r13, %r15\n   shr $32, %r15\n   imul %r9, %r15\n   add %r8, %r15\n"
-    "lea (%rdx,%rax,4), %r12\n   lea (%rcx,%rax,4), %rbx\n"
+    "lea (%rdx,%rax,4), %r12\n   lea (%rcx,%rax,4), %rbx\n   mov %r9, %rax\n   and $-256, %rax\n"
     "vxorps %xmm10, %xmm10, %xmm10\n   vxorps %xmm11, %xmm11, %xmm11\n   vxorps %xmm12, %xmm12, %xmm12\n   vxorps %xmm13, %xmm13, %xmm13\n"
-    "xor %ebp, %ebp\n"
+    "xor %ebp, %ebp\n   test %rax, %rax\n   jz " ASM_LABEL(audio_rows_y_rest) "\n"
     ".balign 64\n" ASM_LABEL(audio_rows_y_tap) ":\n"
     "vmovups (%r15,%rbp), %ymm0\n   vmovups 32(%r15,%rbp), %ymm1\n   vmovups 64(%r15,%rbp), %ymm2\n   vmovups 96(%r15,%rbp), %ymm3\n"
     "vmovups 128(%r15,%rbp), %ymm4\n   vmovups 160(%r15,%rbp), %ymm5\n   vmovups 192(%r15,%rbp), %ymm6\n   vmovups 224(%r15,%rbp), %ymm7\n"
@@ -52858,7 +52904,22 @@ __asm__(
     "vfmadd231ps 64(%rbx,%rbp), %ymm2, %ymm12\n   vfmadd231ps 96(%rbx,%rbp), %ymm3, %ymm13\n"
     "vfmadd231ps 128(%rbx,%rbp), %ymm4, %ymm12\n   vfmadd231ps 160(%rbx,%rbp), %ymm5, %ymm13\n"
     "vfmadd231ps 192(%rbx,%rbp), %ymm6, %ymm12\n   vfmadd231ps 224(%rbx,%rbp), %ymm7, %ymm13\n"
-    "add $256, %rbp\n   cmp %r9, %rbp\n   jb " ASM_LABEL(audio_rows_y_tap) "\n"
+    "add $256, %rbp\n   cmp %rax, %rbp\n   jb " ASM_LABEL(audio_rows_y_tap) "\n"
+    //      What is left of a row of an odd multiple of 16 taps: 32 taps and then 16, each the turn's start, so every
+    //      accumulator still takes the row's products in the weighted body's order.
+    "" ASM_LABEL(audio_rows_y_rest) ":\n"
+    "test $128, %r9d\n   jz " ASM_LABEL(audio_rows_y_16) "\n"
+    "vmovups (%r15,%rbp), %ymm0\n   vmovups 32(%r15,%rbp), %ymm1\n   vmovups 64(%r15,%rbp), %ymm2\n   vmovups 96(%r15,%rbp), %ymm3\n"
+    "vfmadd231ps (%r12,%rbp), %ymm0, %ymm10\n   vfmadd231ps 32(%r12,%rbp), %ymm1, %ymm11\n"
+    "vfmadd231ps 64(%r12,%rbp), %ymm2, %ymm10\n   vfmadd231ps 96(%r12,%rbp), %ymm3, %ymm11\n"
+    "vfmadd231ps (%rbx,%rbp), %ymm0, %ymm12\n   vfmadd231ps 32(%rbx,%rbp), %ymm1, %ymm13\n"
+    "vfmadd231ps 64(%rbx,%rbp), %ymm2, %ymm12\n   vfmadd231ps 96(%rbx,%rbp), %ymm3, %ymm13\n   add $128, %rbp\n"
+    "" ASM_LABEL(audio_rows_y_16) ":\n"
+    "test $64, %r9d\n   jz " ASM_LABEL(audio_rows_y_fold) "\n"
+    "vmovups (%r15,%rbp), %ymm0\n   vmovups 32(%r15,%rbp), %ymm1\n"
+    "vfmadd231ps (%r12,%rbp), %ymm0, %ymm10\n   vfmadd231ps 32(%r12,%rbp), %ymm1, %ymm11\n"
+    "vfmadd231ps (%rbx,%rbp), %ymm0, %ymm12\n   vfmadd231ps 32(%rbx,%rbp), %ymm1, %ymm13\n"
+    "" ASM_LABEL(audio_rows_y_fold) ":\n"
     "vaddps %ymm11, %ymm10, %ymm10\n   vaddps %ymm13, %ymm12, %ymm12\n"
     "vperm2f128 $0x20, %ymm12, %ymm10, %ymm0\n   vperm2f128 $0x31, %ymm12, %ymm10, %ymm1\n   vaddps %ymm1, %ymm0, %ymm0\n"
     "vextractf128 $1, %ymm0, %xmm1\n"
@@ -52885,6 +52946,57 @@ __asm__(
     "add $4, %rdi\n   add $4, %rsi\n   add %r14, %r11\n   dec %r10\n   jnz " ASM_LABEL(audio_rows_s_frame) "\n"
     "mov %r11, %rax\n   pop %r15\n   pop %r14\n   pop %r13\n   pop %r12\n   pop %rbp\n   pop %rbx\n" ASM_RET
     ASM_END(resample_polyphase2_f32_rows)
+
+    //      resample_polyphase2_f32_rows_f64: the rows routine's registers and walk (phases in r13, pos r11, step r14, count r10,
+    //      r9 the bytes of a row of inputs, a row of the table twice that); 16 taps a turn, rbp the inputs' byte offset and twice
+    //      it the table's. AVX2 and FMA: the row's four ymm loaded once, each plane's four inputs widened from memory by vcvtps2pd
+    //      and fma'd into four accumulators a plane, the eight folded and the two sums narrowed together by vcvtpd2ps. SSE2: the
+    //      same in two halves of eight taps, cvtps2pd from memory, mulpd and addpd. The answer is pos.
+    ASM_FUNC(resample_polyphase2_f32_rows_f64)
+    "mov 32(%rsp), %r10\n   test %r10, %r10\n   jnz " ASM_LABEL(audio_rowsd_go) "\n   mov 16(%rsp), %rax\n" ASM_RET
+    "" ASM_LABEL(audio_rowsd_go) ":\n"
+    ASM_NARROW("cpu_has_avx2", "" ASM_LABEL(audio_rowsd_sse2) "")
+    ASM_NARROW("cpu_has_fma", "" ASM_LABEL(audio_rowsd_sse2) "")
+    "push %rbx\n   push %rbp\n   push %r12\n   push %r13\n   push %r14\n   push %r15\n"
+    "mov 56(%rsp), %r13\n   mov 64(%rsp), %r11\n   mov 72(%rsp), %r14\n   shl $2, %r9\n"
+    ".balign 64\n" ASM_LABEL(audio_rowsd_y_frame) ":\n"
+    "mov %r11, %rax\n   shr $32, %rax\n   mov %r11d, %r15d\n   imul %r13, %r15\n   shr $32, %r15\n   imul %r9, %r15\n   lea (%r8,%r15,2), %r15\n"
+    "lea (%rdx,%rax,4), %r12\n   lea (%rcx,%rax,4), %rbx\n"
+    "vxorpd %xmm8, %xmm8, %xmm8\n   vxorpd %xmm9, %xmm9, %xmm9\n   vxorpd %xmm10, %xmm10, %xmm10\n   vxorpd %xmm11, %xmm11, %xmm11\n"
+    "vxorpd %xmm12, %xmm12, %xmm12\n   vxorpd %xmm13, %xmm13, %xmm13\n   vxorpd %xmm14, %xmm14, %xmm14\n   vxorpd %xmm15, %xmm15, %xmm15\n"
+    "xor %ebp, %ebp\n"
+    ".balign 64\n" ASM_LABEL(audio_rowsd_y_tap) ":\n"
+    "vmovupd (%r15,%rbp,2), %ymm0\n   vmovupd 32(%r15,%rbp,2), %ymm1\n   vmovupd 64(%r15,%rbp,2), %ymm2\n   vmovupd 96(%r15,%rbp,2), %ymm3\n"
+    "vcvtps2pd (%r12,%rbp), %ymm4\n   vcvtps2pd 16(%r12,%rbp), %ymm5\n   vcvtps2pd 32(%r12,%rbp), %ymm6\n   vcvtps2pd 48(%r12,%rbp), %ymm7\n"
+    "vfmadd231pd %ymm4, %ymm0, %ymm8\n   vfmadd231pd %ymm5, %ymm1, %ymm9\n   vfmadd231pd %ymm6, %ymm2, %ymm10\n   vfmadd231pd %ymm7, %ymm3, %ymm11\n"
+    "vcvtps2pd (%rbx,%rbp), %ymm4\n   vcvtps2pd 16(%rbx,%rbp), %ymm5\n   vcvtps2pd 32(%rbx,%rbp), %ymm6\n   vcvtps2pd 48(%rbx,%rbp), %ymm7\n"
+    "vfmadd231pd %ymm4, %ymm0, %ymm12\n   vfmadd231pd %ymm5, %ymm1, %ymm13\n   vfmadd231pd %ymm6, %ymm2, %ymm14\n   vfmadd231pd %ymm7, %ymm3, %ymm15\n"
+    "add $64, %rbp\n   cmp %r9, %rbp\n   jb " ASM_LABEL(audio_rowsd_y_tap) "\n"
+    "vaddpd %ymm9, %ymm8, %ymm8\n   vaddpd %ymm11, %ymm10, %ymm10\n   vaddpd %ymm10, %ymm8, %ymm8\n"
+    "vaddpd %ymm13, %ymm12, %ymm12\n   vaddpd %ymm15, %ymm14, %ymm14\n   vaddpd %ymm14, %ymm12, %ymm12\n"
+    "vhaddpd %ymm12, %ymm8, %ymm0\n   vextractf128 $1, %ymm0, %xmm1\n   vaddpd %xmm1, %xmm0, %xmm0\n   vcvtpd2ps %xmm0, %xmm0\n"
+    "vmovss %xmm0, (%rdi)\n   vextractps $1, %xmm0, (%rsi)\n"
+    "add $4, %rdi\n   add $4, %rsi\n   add %r14, %r11\n   dec %r10\n   jnz " ASM_LABEL(audio_rowsd_y_frame) "\n"
+    "vzeroupper\n   mov %r11, %rax\n   pop %r15\n   pop %r14\n   pop %r13\n   pop %r12\n   pop %rbp\n   pop %rbx\n" ASM_RET
+    "" ASM_LABEL(audio_rowsd_sse2) ":\n"
+    "push %rbx\n   push %rbp\n   push %r12\n   push %r13\n   push %r14\n   push %r15\n"
+    "mov 56(%rsp), %r13\n   mov 64(%rsp), %r11\n   mov 72(%rsp), %r14\n   shl $2, %r9\n"
+    ".balign 64\n" ASM_LABEL(audio_rowsd_s_frame) ":\n"
+    "mov %r11, %rax\n   shr $32, %rax\n   mov %r11d, %r15d\n   imul %r13, %r15\n   shr $32, %r15\n   imul %r9, %r15\n   lea (%r8,%r15,2), %r15\n"
+    "lea (%rdx,%rax,4), %r12\n   lea (%rcx,%rax,4), %rbx\n"
+    "xorpd %xmm8, %xmm8\n   xorpd %xmm9, %xmm9\n   xorpd %xmm10, %xmm10\n   xorpd %xmm11, %xmm11\n"
+    "xorpd %xmm12, %xmm12\n   xorpd %xmm13, %xmm13\n   xorpd %xmm14, %xmm14\n   xorpd %xmm15, %xmm15\n"
+    "xor %ebp, %ebp\n"
+    ".balign 64\n" ASM_LABEL(audio_rowsd_s_tap) ":\n"
+    AUDIO_ROWSD_SSE2_HALF("0", "16", "32", "48", "0", "8", "16", "24")
+    AUDIO_ROWSD_SSE2_HALF("64", "80", "96", "112", "32", "40", "48", "56")
+    "add $64, %rbp\n   cmp %r9, %rbp\n   jb " ASM_LABEL(audio_rowsd_s_tap) "\n"
+    "addpd %xmm9, %xmm8\n   addpd %xmm11, %xmm10\n   addpd %xmm10, %xmm8\n   addpd %xmm13, %xmm12\n   addpd %xmm15, %xmm14\n   addpd %xmm14, %xmm12\n"
+    "movapd %xmm8, %xmm0\n   unpcklpd %xmm12, %xmm0\n   unpckhpd %xmm12, %xmm8\n   addpd %xmm8, %xmm0\n   cvtpd2ps %xmm0, %xmm0\n"
+    "movss %xmm0, (%rdi)\n   shufps $0x55, %xmm0, %xmm0\n   movss %xmm0, (%rsi)\n"
+    "add $4, %rdi\n   add $4, %rsi\n   add %r14, %r11\n   dec %r10\n   jnz " ASM_LABEL(audio_rowsd_s_frame) "\n"
+    "mov %r11, %rax\n   pop %r15\n   pop %r14\n   pop %r13\n   pop %r12\n   pop %rbp\n   pop %rbx\n" ASM_RET
+    ASM_END(resample_polyphase2_f32_rows_f64)
 
 
     //      f32_scale_peak and f32_scale_add_peak: rdi dst, rsi x, rdx count, xmm0 gain; the peak in xmm0. y = x[i] * gain,
@@ -54192,6 +54304,34 @@ __asm__(
     "9:  mov x0, x7\n   " ASM_RET
     ASM_END(resample_polyphase2_f32_rows)
 
+    //      resample_polyphase2_f32_rows_f64: the rows routine's walk and registers (x5 the bytes of a row of inputs, a row of the
+    //      table twice that); 16 taps a turn: the row's eight q, each plane's four q of inputs widened by fcvtl and fcvtl2 and
+    //      fmla'd into four accumulators a plane (v20-v23, v24-v27), folded, paired by faddp and narrowed by fcvtn. The answer
+    //      is pos, in x0.
+    ASM_FUNC(resample_polyphase2_f32_rows_f64)
+    "ldp x8, x9, [sp]\n   cbz x9, 9f\n   lsl x5, x5, #2\n"
+    ".balign 16\n1:  lsr x10, x7, #32\n   mov w11, w7\n   mul x11, x11, x6\n   lsr x12, x11, #32\n   mul x12, x12, x5\n   add x12, x4, x12, lsl #1\n"
+    "add x14, x2, x10, lsl #2\n   add x15, x3, x10, lsl #2\n   movi v20.2d, #0\n   movi v21.2d, #0\n   movi v22.2d, #0\n   movi v23.2d, #0\n"
+    "movi v24.2d, #0\n   movi v25.2d, #0\n   movi v26.2d, #0\n   movi v27.2d, #0\n   mov x16, x5\n"
+    ".balign 16\n2:  ldp q0, q1, [x12], #32\n   ldp q2, q3, [x12], #32\n   ldp q4, q5, [x12], #32\n   ldp q6, q7, [x12], #32\n"
+    "ldp q16, q17, [x14], #32\n   ldp q18, q19, [x15], #32\n"
+    "fcvtl v28.2d, v16.2s\n   fcvtl2 v29.2d, v16.4s\n   fcvtl v30.2d, v17.2s\n   fcvtl2 v31.2d, v17.4s\n"
+    "fmla v20.2d, v0.2d, v28.2d\n   fmla v21.2d, v1.2d, v29.2d\n   fmla v22.2d, v2.2d, v30.2d\n   fmla v23.2d, v3.2d, v31.2d\n"
+    "fcvtl v28.2d, v18.2s\n   fcvtl2 v29.2d, v18.4s\n   fcvtl v30.2d, v19.2s\n   fcvtl2 v31.2d, v19.4s\n"
+    "fmla v24.2d, v0.2d, v28.2d\n   fmla v25.2d, v1.2d, v29.2d\n   fmla v26.2d, v2.2d, v30.2d\n   fmla v27.2d, v3.2d, v31.2d\n"
+    "ldp q16, q17, [x14], #32\n   ldp q18, q19, [x15], #32\n"
+    "fcvtl v28.2d, v16.2s\n   fcvtl2 v29.2d, v16.4s\n   fcvtl v30.2d, v17.2s\n   fcvtl2 v31.2d, v17.4s\n"
+    "fmla v20.2d, v4.2d, v28.2d\n   fmla v21.2d, v5.2d, v29.2d\n   fmla v22.2d, v6.2d, v30.2d\n   fmla v23.2d, v7.2d, v31.2d\n"
+    "fcvtl v28.2d, v18.2s\n   fcvtl2 v29.2d, v18.4s\n   fcvtl v30.2d, v19.2s\n   fcvtl2 v31.2d, v19.4s\n"
+    "fmla v24.2d, v4.2d, v28.2d\n   fmla v25.2d, v5.2d, v29.2d\n   fmla v26.2d, v6.2d, v30.2d\n   fmla v27.2d, v7.2d, v31.2d\n"
+    "subs x16, x16, #64\n   b.ne 2b\n"
+    "fadd v20.2d, v20.2d, v21.2d\n   fadd v22.2d, v22.2d, v23.2d\n   fadd v20.2d, v20.2d, v22.2d\n"
+    "fadd v24.2d, v24.2d, v25.2d\n   fadd v26.2d, v26.2d, v27.2d\n   fadd v24.2d, v24.2d, v26.2d\n"
+    "faddp v20.2d, v20.2d, v24.2d\n   fcvtn v20.2s, v20.2d\n   str s20, [x0], #4\n   st1 {v20.s}[1], [x1], #4\n"
+    "add x7, x7, x8\n   subs x9, x9, #1\n   b.ne 1b\n"
+    "9:  mov x0, x7\n   " ASM_RET
+    ASM_END(resample_polyphase2_f32_rows_f64)
+
 
     //      f32_scale_peak and f32_scale_add_peak: x0 dst, x1 x, x2 count, s0 gain; the peak in s0. The x86_64 block
     //      carries the contract. 32 floats a turn in eight q registers (ld1 and st1 of four), fmul and fadd rounded
@@ -54761,6 +54901,49 @@ __asm__(
     "ld t6, 0(sp)\n   add a7, a7, t6\n   ld t6, 8(sp)\n   addi t6, t6, -1\n   sd t6, 8(sp)\n   bnez t6, 21b\n   mv a0, a7\n" ASM_RET
 #endif
     ASM_END(resample_polyphase2_f32_rows)
+
+    //      resample_polyphase2_f32_rows_f64: the rows routine's walk and registers (a5 the bytes of a row of inputs, a row of the
+    //      table twice that). With V, strips of e32 at m2 of the inputs (vl the strip's taps), widened by vfwcvt to e64 at m4,
+    //      the row's strip loaded by vle64 and fma'd at e64 into one accumulator a plane (tail undisturbed), vfredusum at the
+    //      end; without it four taps a turn with four sums a plane, fcvt.d.s and fmadd.d. The answer is pos, in a0.
+    ASM_FUNC(resample_polyphase2_f32_rows_f64)
+    "ld t5, 8(sp)\n   beqz t5, 9f\n   slli a5, a5, 2\n"
+#if defined(__ELF__) && !defined(STANDARD_NO_PLATFORM)
+    "lla t0, cpu_has_vector\n   lbu t0, 0(t0)\n   li t1, 2\n   beq t0, t1, 20f\n   bnez t0, 1f\n"
+    "srli a5, a5, 2\n   addi sp, sp, -32\n   sd ra, 24(sp)\n   sd a5, 16(sp)\n   sd a6, 8(sp)\n   call cpu_vector_detect\n"
+    "ld ra, 24(sp)\n   ld a5, 16(sp)\n   ld a6, 8(sp)\n   addi sp, sp, 32\n   j resample_polyphase2_f32_rows_f64\n"
+#endif
+    ".balign 4\n"
+    "1:  srli t0, a7, 32\n   slli t0, t0, 2\n   add t1, a2, t0\n   add t2, a3, t0\n"
+    "slli t0, a7, 32\n   srli t0, t0, 32\n   mul t0, t0, a6\n   srli t3, t0, 32\n   mul t3, t3, a5\n   slli t3, t3, 1\n   add t3, t3, a4\n"
+    "fmv.d.x fa0, zero\n   fmv.d.x fa1, zero\n   fmv.d.x fa2, zero\n   fmv.d.x fa3, zero\n"
+    "fmv.d.x fa4, zero\n   fmv.d.x fa5, zero\n   fmv.d.x fa6, zero\n   fmv.d.x fa7, zero\n   mv t5, a5\n"
+    "2:  fld ft0, 0(t3)\n   fld ft1, 8(t3)\n   fld ft2, 16(t3)\n   fld ft3, 24(t3)\n"
+    "flw ft4, 0(t1)\n   flw ft5, 4(t1)\n   flw ft6, 8(t1)\n   flw ft7, 12(t1)\n"
+    "fcvt.d.s ft4, ft4\n   fcvt.d.s ft5, ft5\n   fcvt.d.s ft6, ft6\n   fcvt.d.s ft7, ft7\n"
+    "fmadd.d fa0, ft0, ft4, fa0\n   fmadd.d fa1, ft1, ft5, fa1\n   fmadd.d fa2, ft2, ft6, fa2\n   fmadd.d fa3, ft3, ft7, fa3\n"
+    "flw ft4, 0(t2)\n   flw ft5, 4(t2)\n   flw ft6, 8(t2)\n   flw ft7, 12(t2)\n"
+    "fcvt.d.s ft4, ft4\n   fcvt.d.s ft5, ft5\n   fcvt.d.s ft6, ft6\n   fcvt.d.s ft7, ft7\n"
+    "fmadd.d fa4, ft0, ft4, fa4\n   fmadd.d fa5, ft1, ft5, fa5\n   fmadd.d fa6, ft2, ft6, fa6\n   fmadd.d fa7, ft3, ft7, fa7\n"
+    "addi t1, t1, 16\n   addi t2, t2, 16\n   addi t3, t3, 32\n   addi t5, t5, -16\n   bnez t5, 2b\n"
+    "fadd.d fa0, fa0, fa1\n   fadd.d fa2, fa2, fa3\n   fadd.d fa0, fa0, fa2\n   fadd.d fa4, fa4, fa5\n   fadd.d fa6, fa6, fa7\n   fadd.d fa4, fa4, fa6\n"
+    "fcvt.s.d fa0, fa0\n   fcvt.s.d fa4, fa4\n   fsw fa0, 0(a0)\n   fsw fa4, 0(a1)\n   addi a0, a0, 4\n   addi a1, a1, 4\n"
+    "ld t6, 0(sp)\n   add a7, a7, t6\n   ld t6, 8(sp)\n   addi t6, t6, -1\n   sd t6, 8(sp)\n   bnez t6, 1b\n"
+    "9:  mv a0, a7\n" ASM_RET
+#if defined(__ELF__) && !defined(STANDARD_NO_PLATFORM)
+    "20: srli a5, a5, 2\n"
+    "21: srli t0, a7, 32\n   slli t0, t0, 2\n   add t1, a2, t0\n   add t2, a3, t0\n"
+    "slli t0, a7, 32\n   srli t0, t0, 32\n   mul t0, t0, a6\n   srli t3, t0, 32\n   slli t4, a5, 3\n   mul t3, t3, t4\n   add t3, t3, a4\n"
+    "vsetvli t0, zero, e64, m4, ta, ma\n   vmv.v.i v16, 0\n   vmv.v.i v20, 0\n   mv t5, a5\n"
+    "22: vsetvli t0, t5, e32, m2, tu, ma\n   vle32.v v8, (t1)\n   vle32.v v10, (t2)\n   vle64.v v0, (t3)\n   vfwcvt.f.f.v v24, v8\n   vfwcvt.f.f.v v28, v10\n"
+    "vsetvli zero, zero, e64, m4, tu, ma\n   vfmacc.vv v16, v0, v24\n   vfmacc.vv v20, v0, v28\n"
+    "slli t6, t0, 2\n   add t1, t1, t6\n   add t2, t2, t6\n   slli t6, t0, 3\n   add t3, t3, t6\n   sub t5, t5, t0\n   bnez t5, 22b\n"
+    "vsetvli t0, zero, e64, m4, ta, ma\n   vmv.s.x v24, zero\n   vfredusum.vs v24, v16, v24\n   vfmv.f.s ft0, v24\n"
+    "vmv.s.x v24, zero\n   vfredusum.vs v24, v20, v24\n   vfmv.f.s ft1, v24\n   fcvt.s.d ft0, ft0\n   fcvt.s.d ft1, ft1\n"
+    "fsw ft0, 0(a0)\n   fsw ft1, 0(a1)\n   addi a0, a0, 4\n   addi a1, a1, 4\n"
+    "ld t6, 0(sp)\n   add a7, a7, t6\n   ld t6, 8(sp)\n   addi t6, t6, -1\n   sd t6, 8(sp)\n   bnez t6, 21b\n   mv a0, a7\n" ASM_RET
+#endif
+    ASM_END(resample_polyphase2_f32_rows_f64)
 
 
     //      f32_scale_peak and f32_scale_add_peak: a0 dst, a1 x, a2 count, fa0 gain; the peak in fa0. The x86_64 block

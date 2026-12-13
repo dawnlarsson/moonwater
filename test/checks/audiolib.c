@@ -35,11 +35,15 @@
         over every count and every placement the routine's contract allows, with the arrays ending against a page that
         faults and starting just after one, so that a read or a write one element out of bounds is a fault.
 
-        resample_polyphase2_f32: tables of taps 64 to 512 and phases 1 to 512, positions and steps from nothing to
-        eight inputs an output, counts to 512. Every output is within (taps / 8 + 12) eps of the exact sum of the
+        resample_polyphase2_f32: tables of taps 16 to 512 (every multiple of 16 to 80, the odd multiples of 16 that leave
+        the x86 bodies a turn's first half, and the multiples of 64) and phases 1 to 512, positions and steps from nothing
+        to eight inputs an output, counts to 512. Every output is within (taps / 8 + 12) eps of the exact sum of the
         |terms| (the bound in lib.c's comment); the SSE2 body is held to the C's bits; small integers and a weight of
         a half are exact on every body; and the weight itself is read out of the routine (rows of nothing and of one,
         one tap of each plane one, so that an output is f and nothing else) and held to its definition to the bit.
+        resample_polyphase2_f32_rows_f64, the rows routine over a table of doubles: the same shapes and ratios, every
+        output the float nearest a value within taps * 2^-53 of the |terms| of the sum in double (so within twice that and
+        half a float's unit of the sum this test takes in double), the answer pos + count * step, nothing outside written.
         Then the mixing core itself, mix.c with the assembly under it: a stereo stream of two tones through its voice
         and sink at four ratios of rates, held to the tones the output's own times ask for.
 */
@@ -233,18 +237,26 @@ static void al_polyphase_case(unsigned long long taps, unsigned long long phases
                 }
 }
 
+static const unsigned long long al_taps_list[] = {16, 32, 48, 64, 80, 144, 128, 192, 256, 320, 384, 448, 512};
+#define AL_TAPS (sizeof(al_taps_list) / sizeof(al_taps_list[0]))
+
+//      The phases a table of taps fits its region with, so the longest filters take a share of 512.
+static unsigned long long al_phases_for(unsigned long long taps)
+{
+        return taps > 64 ? 512 / ((taps + 63) / 64) : 512;
+}
+
 static const unsigned long long al_polyphase_steps[] = {0, 1, 0x3ffffff, 0x80000000ull, 0xeb851eb8ull, 0x100000000ull, 0x180000000ull,
                                                   0x20000007bull, 0x7e0000000ull, 0x0000000100000001ull};
 #define AL_STEPS (sizeof(al_polyphase_steps) / sizeof(al_polyphase_steps[0]))
 
 static void al_polyphase_walk(int bits, al_faults *faults)
 {
-        static const unsigned long long taps_list[] = {64, 128, 192, 256, 320, 384, 448, 512};
         static const unsigned long long counts[] = {0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 33, 63, 100, 255, 256, 257, 511, 512};
         static const unsigned long long phase_list[] = {1, 2, 3, 7, 64, 100, 255, 511, 512};
 
         //      Every count with every tap length and a step each, on both placements.
-        for (unsigned long long ti = 0; ti < 8; ti++)
+        for (unsigned long long ti = 0; ti < AL_TAPS; ti++)
                 for (unsigned long long ci = 0; ci < sizeof(counts) / sizeof(counts[0]); ci++)
                         for (int front = 0; front < 2; front++)
                         {
@@ -252,7 +264,7 @@ static void al_polyphase_walk(int bits, al_faults *faults)
                                 unsigned long long step = al_polyphase_steps[(ti * 3 + ci) % AL_STEPS];
                                 unsigned long long pos = front ? (al_next() & 0xffffffffu) : (al_next() % 12) << 32 | (al_next() & 0xffffffffu);
 
-                                al_polyphase_case(taps_list[ti], phases, counts[ci], pos, step, front, 0, bits, faults);
+                                al_polyphase_case(al_taps_list[ti], phases, counts[ci], pos, step, front, 0, bits, faults);
                         }
         //      The longest filter the mixer makes: 1024 taps (a ratio of eight, 384 kHz into 48), at 64 phases so the table fits its region.
         for (unsigned long long ci = 0; ci < sizeof(counts) / sizeof(counts[0]); ci++)
@@ -262,21 +274,21 @@ static void al_polyphase_walk(int bits, al_faults *faults)
         //      Random shapes.
         for (int round = 0; round < 700; round++)
         {
-                unsigned long long taps = taps_list[al_next() % 8], phases = 1 + al_next() % 512, count = al_next() % 70;
+                unsigned long long taps = al_taps_list[al_next() % AL_TAPS], phases = 1 + al_next() % 512, count = al_next() % 70;
                 unsigned long long step = (round % 4 == 0) ? al_next() % 0x800000000ull : 0xd0000000ull + al_next() % 0x40000000ull;
                 unsigned long long pos = (al_next() % 20) << 32 | (al_next() & 0xffffffffu);
 
                 if (round % 9 == 0)
-                        phases = 1 + al_next() % (512 / (taps / 64));
+                        phases = 1 + al_next() % al_phases_for(taps);
                 al_polyphase_case(taps, phases, count, pos, step, round & 1, 0, bits, faults);
         }
         //      Small integers with a weight of a half: one phase, the fraction 2^31. Every step of 1 or 0: the weight stays.
-        for (unsigned long long ti = 0; ti < 8; ti++)
+        for (unsigned long long ti = 0; ti < AL_TAPS; ti++)
                 for (int round = 0; round < 6; round++)
-                        al_polyphase_case(taps_list[ti], 1, 1 + al_next() % 40, 0x80000000ull | (unsigned long long)(al_next() % 5) << 32, round & 1 ? 0x100000000ull : 0,
+                        al_polyphase_case(al_taps_list[ti], 1, 1 + al_next() % 40, 0x80000000ull | (unsigned long long)(al_next() % 5) << 32, round & 1 ? 0x100000000ull : 0,
                                           round & 2, 1, bits, faults);
         //      The weight: rows of nothing then one, one tap of each plane one, a weight at every kind of fraction.
-        for (unsigned long long ti = 0; ti < 8; ti++)
+        for (unsigned long long ti = 0; ti < AL_TAPS; ti++)
         {
                 static const unsigned long long fractions[] = {0, 1, 0x7f, 0x800000, 0x1000001, 0x1000003, 0x7fffffff, 0x80000000ull, 0x80000001ull,
                                                                0xfffffffeull, 0xffffffffull, 0x55555555, 0xaaaaaaaa};
@@ -284,7 +296,7 @@ static void al_polyphase_walk(int bits, al_faults *faults)
                 for (unsigned long long fi = 0; fi < sizeof(fractions) / sizeof(fractions[0]); fi++)
                         //      phases 1: the fraction is the weight; step 0 repeats it.
                         for (int again = 0; again < 3; again++)
-                                al_polyphase_case(taps_list[ti], 1, 3, fractions[fi], 0, (int)(fi & 1), 2, bits, faults);
+                                al_polyphase_case(al_taps_list[ti], 1, 3, fractions[fi], 0, (int)(fi & 1), 2, bits, faults);
         }
 }
 
@@ -415,7 +427,6 @@ static void al_rows_case(unsigned long long taps, unsigned long long phases, uns
 
 static void al_rows_walk(int bits, al_faults *faults)
 {
-        static const unsigned long long taps_list[] = {64, 128, 192, 256, 320, 384, 448, 512};
         static const unsigned long long counts[] = {0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 33, 63, 100, 255, 256, 257, 511, 512};
         static const unsigned long long phase_list[] = {1, 2, 3, 7, 64, 100, 160, 255, 320, 511, 512};
         //      p / q in lowest terms: the ratios of the common rates into 48 kHz (44.1 and 22.05, 32, 96, 192, 24, 16, 8, 11.025),
@@ -423,7 +434,7 @@ static void al_rows_walk(int bits, al_faults *faults)
         static const unsigned long long ratios[][2] = {{147, 160}, {147, 320}, {2, 3}, {2, 1}, {4, 1}, {1, 2}, {1, 3}, {1, 6}, {49, 220},
                                                       {1, 512}, {511, 512}, {333, 509}, {1, 1}};
 
-        for (unsigned long long ti = 0; ti < 8; ti++)
+        for (unsigned long long ti = 0; ti < AL_TAPS; ti++)
                 for (unsigned long long ci = 0; ci < sizeof(counts) / sizeof(counts[0]); ci++)
                         for (int front = 0; front < 2; front++)
                         {
@@ -431,30 +442,30 @@ static void al_rows_walk(int bits, al_faults *faults)
                                 unsigned long long step = al_polyphase_steps[(ti * 3 + ci) % AL_STEPS];
                                 unsigned long long pos = front ? (al_next() & 0xffffffffu) : (al_next() % 12) << 32 | (al_next() & 0xffffffffu);
 
-                                al_rows_case(taps_list[ti], phases, counts[ci], pos, step, front, bits, 0, 0, 0, 0, faults);
+                                al_rows_case(al_taps_list[ti], phases, counts[ci], pos, step, front, bits, 0, 0, 0, 0, faults);
                         }
         for (int round = 0; round < 500; round++)
         {
-                unsigned long long taps = taps_list[al_next() % 8], phases = 1 + al_next() % 512, count = al_next() % 70;
+                unsigned long long taps = al_taps_list[al_next() % AL_TAPS], phases = 1 + al_next() % 512, count = al_next() % 70;
                 unsigned long long step = (round % 4 == 0) ? al_next() % 0x800000000ull : 0xd0000000ull + al_next() % 0x40000000ull;
                 unsigned long long pos = (al_next() % 20) << 32 | (al_next() & 0xffffffffu);
 
                 if (round % 9 == 0)
-                        phases = 1 + al_next() % (512 / (taps / 64));
+                        phases = 1 + al_next() % al_phases_for(taps);
                 al_rows_case(taps, phases, count, pos, step, round & 1, bits, 0, 0, 0, 0, faults);
         }
         //      A weight of nothing: phases a power of two, pos and step multiples of a row's share of a unit.
-        for (unsigned long long ti = 0; ti < 8; ti++)
+        for (unsigned long long ti = 0; ti < AL_TAPS; ti++)
                 for (int round = 0; round < 12; round++)
                 {
                         unsigned long long phases = 1ull << (al_next() % 10), share = 0x100000000ull / phases;
                         unsigned long long pos = (al_next() % 20) << 32 | share * (al_next() % phases);
                         unsigned long long step = share * (al_next() % (3 * phases + 1));
 
-                        al_rows_case(taps_list[ti], phases, al_next() % 70, pos, step, round & 1, bits, 1, 0, 0, 0, faults);
+                        al_rows_case(al_taps_list[ti], phases, al_next() % 70, pos, step, round & 1, bits, 1, 0, 0, 0, faults);
                 }
         //      A ratio handed over as the caller does: the first phase's fraction and the step rounded up.
-        for (unsigned long long ti = 0; ti < 8; ti++)
+        for (unsigned long long ti = 0; ti < AL_TAPS; ti++)
                 for (unsigned long long ri = 0; ri < sizeof(ratios) / sizeof(ratios[0]); ri++)
                         for (int round = 0; round < 3; round++)
                         {
@@ -465,7 +476,144 @@ static void al_rows_walk(int bits, al_faults *faults)
 
                                 if (q > 512)
                                         continue;
-                                al_rows_case(taps_list[ti], q, count, pos, step, (int)(ri + round) & 1, bits, 0, p, q, k, faults);
+                                al_rows_case(al_taps_list[ti], q, count, pos, step, (int)(ri + round) & 1, bits, 0, p, q, k, faults);
+                        }
+}
+
+/*
+        resample_polyphase2_f32_rows_f64: the rows routine's case over a table of doubles, put against the end of its region
+        or at the start of one; the outputs held to the sum in double of the row the walk names, within twice taps * 2^-53
+        of the |terms| (the routine's sum and this one) and half a float's unit of the sum (the one rounding).
+*/
+static unsigned long long al_rowsd_routine(float *o0, float *o1, const float *x0, const float *x1, const double *table,
+                                           unsigned long long taps, unsigned long long phases, unsigned long long pos,
+                                           unsigned long long step, unsigned long long count)
+{
+        VECTOR_FIRST_CALL(al_first);
+        return resample_polyphase2_f32_rows_f64(o0, o1, x0, x1, table, taps, phases, pos, step, count);
+}
+
+static void al_rowsd_case(unsigned long long taps, unsigned long long phases, unsigned long long count, unsigned long long pos,
+                          unsigned long long step, int front, unsigned long long ratio_p, unsigned long long ratio_q,
+                          unsigned long long ratio_k, al_faults *faults)
+{
+        static double want[2][512], unit[2][512];
+        unsigned long long need = al_polyphase_need(taps, pos, step, count), rows = phases * taps, returned;
+        float *x[2], *out[2];
+        double *table;
+
+        if (need * 4 > AL_REGION || rows * 8 > AL_REGION)
+                return;
+        faults->cases++;
+        x[0] = front ? (float *)al_low[0] : (float *)al_high[0] - need;
+        x[1] = front ? (float *)al_low[1] : (float *)al_high[1] - need;
+        table = front ? (double *)al_low[2] : (double *)al_high[2] - rows;
+        out[0] = front ? (float *)al_low[3] + 16 : (float *)al_high[3] - count;
+        out[1] = front ? (float *)al_low[4] + 16 : (float *)al_high[4] - count;
+        for (unsigned long long i = 0; i < need; i++)
+        {
+                x[0][i] = al_unit();
+                x[1][i] = al_unit();
+        }
+        //      Coefficients with more than a float's 24 bits, so a table read as floats is not the table.
+        for (unsigned long long i = 0; i < rows; i++)
+                table[i] = (al_next() & 3) ? ((double)al_unit() + (double)al_unit() * 0x1p-26) * (double)(1 + ((i / taps) & 3)) : 0.0;
+        for (int c = 0; c < 2; c++)
+                for (int i = 0; i < 16; i++)
+                        out[c][i - 16] = (float)0x1234 + (float)i;
+        {
+                unsigned long long sum_x = 0, sum_t = 0;
+
+                for (unsigned long long i = 0; i < need; i++)
+                        sum_x += al_bits(x[0][i]) + 3 * al_bits(x[1][i]);
+                for (unsigned long long i = 0; i < 2 * rows; i++)
+                        sum_t += ((unsigned *)table)[i] * (i | 1);
+                returned = al_rowsd_routine(out[0], out[1], x[0], x[1], table, taps, phases, pos, step, count);
+                for (unsigned long long i = 0; i < need; i++)
+                        sum_x -= al_bits(x[0][i]) + 3 * al_bits(x[1][i]);
+                for (unsigned long long i = 0; i < 2 * rows; i++)
+                        sum_t -= ((unsigned *)table)[i] * (i | 1);
+                faults->kept += sum_x != 0 || sum_t != 0;
+        }
+        for (int c = 0; c < 2; c++)
+                for (int i = 0; i < 16; i++)
+                        faults->outside += al_bits(out[c][i - 16]) != al_bits((float)0x1234 + (float)i);
+        faults->exact += returned != pos + count * step;
+        {
+                unsigned long long at = pos;
+
+                for (unsigned long long m = 0; m < count; m++, at += step)
+                {
+                        unsigned long long index = at >> 32, phase = ((at & 0xffffffffu) * phases) >> 32;
+                        const double *a;
+                        double s[2] = {0, 0}, u[2] = {0, 0};
+
+                        if (ratio_q)
+                        {
+                                unsigned long long walked = ratio_k + m * ratio_p;
+
+                                phase = walked % ratio_q;
+                                index = (pos >> 32) + walked / ratio_q;
+                        }
+                        a = table + phase * taps;
+                        for (unsigned long long k = 0; k < taps; k++)
+                        {
+                                s[0] += a[k] * (double)x[0][index + k];
+                                s[1] += a[k] * (double)x[1][index + k];
+                                u[0] += al_abs(a[k]) * al_abs((double)x[0][index + k]);
+                                u[1] += al_abs(a[k]) * al_abs((double)x[1][index + k]);
+                        }
+                        want[0][m] = s[0], want[1][m] = s[1], unit[0][m] = u[0], unit[1][m] = u[1];
+                }
+        }
+        for (unsigned long long m = 0; m < count; m++)
+                for (int c = 0; c < 2; c++)
+                {
+                        double bound = 2.0 * (double)taps * 0x1p-53 * unit[c][m] + al_abs(want[c][m]) * 0x1.000002p-24 + 0x1p-149;
+
+                        faults->bound += al_abs((double)out[c][m] - want[c][m]) > bound;
+                }
+}
+
+static void al_rowsd_walk(al_faults *faults)
+{
+        static const unsigned long long counts[] = {0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 33, 63, 100, 255, 256, 257, 511, 512};
+        static const unsigned long long phase_list[] = {1, 2, 3, 7, 64, 100, 160, 255, 320, 511, 512};
+        static const unsigned long long ratios[][2] = {{147, 160}, {147, 320}, {2, 3}, {2, 1}, {4, 1}, {1, 2}, {1, 3}, {1, 6}, {49, 220},
+                                                      {1, 512}, {511, 512}, {333, 509}, {1, 1}};
+
+        for (unsigned long long ti = 0; ti < AL_TAPS; ti++)
+                for (unsigned long long ci = 0; ci < sizeof(counts) / sizeof(counts[0]); ci++)
+                        for (int front = 0; front < 2; front++)
+                        {
+                                unsigned long long phases = phase_list[(ti + ci) % 11];
+                                unsigned long long step = al_polyphase_steps[(ti * 3 + ci) % AL_STEPS];
+                                unsigned long long pos = front ? (al_next() & 0xffffffffu) : (al_next() % 12) << 32 | (al_next() & 0xffffffffu);
+
+                                al_rowsd_case(al_taps_list[ti], phases, counts[ci], pos, step, front, 0, 0, 0, faults);
+                        }
+        for (int round = 0; round < 500; round++)
+        {
+                unsigned long long taps = al_taps_list[al_next() % AL_TAPS], phases = 1 + al_next() % 512, count = al_next() % 70;
+                unsigned long long step = (round % 4 == 0) ? al_next() % 0x800000000ull : 0xd0000000ull + al_next() % 0x40000000ull;
+                unsigned long long pos = (al_next() % 20) << 32 | (al_next() & 0xffffffffu);
+
+                if (round % 9 == 0)
+                        phases = 1 + al_next() % al_phases_for(taps);
+                al_rowsd_case(taps, phases, count, pos, step, round & 1, 0, 0, 0, faults);
+        }
+        for (unsigned long long ti = 0; ti < AL_TAPS; ti++)
+                for (unsigned long long ri = 0; ri < sizeof(ratios) / sizeof(ratios[0]); ri++)
+                        for (int round = 0; round < 3; round++)
+                        {
+                                unsigned long long p = ratios[ri][0], q = ratios[ri][1], k = round == 0 ? 0 : round == 1 ? q - 1 : al_next() % q;
+                                unsigned long long count = round == 2 ? 1 + al_next() % 70 : (al_next() & 1) ? 512 : 100 + al_next() % 100;
+                                unsigned long long pos = (al_next() % 12) << 32 | ((k << 32) + q - 1) / q;
+                                unsigned long long step = ((p << 32) + q - 1) / q;
+
+                                if (q > 512)
+                                        continue;
+                                al_rowsd_case(al_taps_list[ti], q, count, pos, step, (int)(ri + round) & 1, p, q, k, faults);
                         }
 }
 
@@ -1655,8 +1803,12 @@ static void al_abi_all(void)
         __builtin_memset(al_high[3] - 8192 - 4096, 0x11, 8192);
         al_abi_target = (void *)resample_polyphase2_f32;
         ((void (*)(float *, float *, const float *, const float *, const float *, unsigned long long, unsigned long long, unsigned long long, unsigned long long, unsigned long long))al_abi_call)(out0, out1, left, right, table, 64, 2, 0x180000000ull, 0x100000000ull, 40);
+        ((void (*)(float *, float *, const float *, const float *, const float *, unsigned long long, unsigned long long, unsigned long long, unsigned long long, unsigned long long))al_abi_call)(out0, out1, left, right, table, 48, 2, 0x180000000ull, 0x100000000ull, 41);
         al_abi_target = (void *)resample_polyphase2_f32_rows;
         ((unsigned long long (*)(float *, float *, const float *, const float *, const float *, unsigned long long, unsigned long long, unsigned long long, unsigned long long, unsigned long long))al_abi_call)(out0, out1, left, right, table, 64, 2, 0x180000000ull, 0x100000000ull, 3);
+        ((unsigned long long (*)(float *, float *, const float *, const float *, const float *, unsigned long long, unsigned long long, unsigned long long, unsigned long long, unsigned long long))al_abi_call)(out0, out1, left, right, table, 48, 2, 0x180000000ull, 0x100000000ull, 3);
+        al_abi_target = (void *)resample_polyphase2_f32_rows_f64;
+        ((unsigned long long (*)(float *, float *, const float *, const float *, const double *, unsigned long long, unsigned long long, unsigned long long, unsigned long long, unsigned long long))al_abi_call)(out0, out1, left, right, (const double *)table, 48, 2, 0x180000000ull, 0x100000000ull, 5);
         al_abi_target = (void *)memory_zero;
         ((void (*)(unsigned char *, unsigned long long))al_abi_call)(bytes + 2048, 136);
         ((void (*)(unsigned char *, unsigned long long))al_abi_call)(bytes + 2048, 300);
@@ -1747,7 +1899,7 @@ static unsigned long long al_polyphase_pairs(void)
         }
         for (int round = 0; round < 400; round++)
         {
-                unsigned long long taps = 64ull << (al_next() % 4), phases = 1 + al_next() % 512, count = 2 * (1 + al_next() % 128);
+                unsigned long long taps = 16 * (1 + al_next() % 32), phases = 1 + al_next() % 512, count = 2 * (1 + al_next() % 128);
                 unsigned long long pos = al_next() & 0xffffffffffull, step = al_next() % (4ull << 32);
 
                 for (int plane = 0; plane < 2; plane++)
@@ -1794,6 +1946,16 @@ static void al_polyphase_tier(string_address tier, int bits)
                 if (bits)
                         check("resample_polyphase2_f32_rows: the C's bits", rows.bits == 0);
                 check("resample_polyphase2_f32_rows: cases ran", rows.cases > 800);
+        }
+        {
+                al_faults wide = {0, 0, 0, 0, 0, 0, 0};
+
+                al_rowsd_walk(&wide);
+                check("resample_polyphase2_f32_rows_f64: every shape and placement the float nearest a sum within taps * 2^-53 of the terms of its row", wide.bound == 0);
+                check("resample_polyphase2_f32_rows_f64: nothing written past count and sentinels before the outputs untouched (the guard page), no row past the last read", wide.outside == 0);
+                check("resample_polyphase2_f32_rows_f64: inputs and table unchanged", wide.kept == 0);
+                check("resample_polyphase2_f32_rows_f64: the answer is pos + count * step", wide.exact == 0);
+                check("resample_polyphase2_f32_rows_f64: cases ran", wide.cases > 800);
         }
         check("mix.c: 44.1 kHz into 48 kHz, two tones within 2e-5 rms of the tones", al_engine(44100, 48000) < 2e-5);
         check("mix.c: 22.05 kHz into 48 kHz, two tones within 2e-5 rms of the tones", al_engine(22050, 48000) < 2e-5);
