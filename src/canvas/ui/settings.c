@@ -172,11 +172,6 @@ static const char address_to const settings_asks[][3] = {
 
 /* ---- model & string helpers ---- */
 
-static inline fn settings_wipe(address_any secret, positive length)
-{
-        memory_wipe(secret, length);
-}
-
 static fn settings_slice(char address_to into, positive room, const char address_to text, positive size) { positive t = size >= room ? room - 1 : size; memory_copy(into, text, t); into[t] = 0; }
 static positive settings_cat(char address_to into, positive room, positive at, const char address_to text) { for (positive n = 0; text[n] && at + 1 < room; n++) into[at++] = text[n]; into[at] = 0; return at; }
 static positive settings_cat_sep(char address_to into, positive room, positive at, const char address_to sep, const char address_to part) { return !part || !part[0] ? at : settings_cat(into, room, at ? settings_cat(into, room, at, sep) : 0, part); }
@@ -2491,7 +2486,7 @@ static fn settings_next_job(void)
                         settings.job = settings.queue[0].row, settings.job_sets = true;
                         memory_copy(settings.job_value, settings.queue[0].value, sizeof(settings.job_value));
                         memory_copy(settings.queue, settings.queue + 1, (--settings.queued) * sizeof(settings.queue[0]));
-                        settings_wipe(&settings.queue[settings.queued], sizeof(settings.queue[0]));
+                        memory_wipe(&settings.queue[settings.queued], sizeof(settings.queue[0]));
                 }
                 else if (settings.startup_jobs_used)
                         settings.job = SETTINGS_JOB_STARTUP, settings.job_sets = true;
@@ -2517,7 +2512,7 @@ static fn settings_next_job(void)
                         while (said < SETTINGS_WORDS && words[said])
                                 said++;
                         started = words[0] && settings_start(words, said, pass);
-                        settings_wipe(settings.job_value, sizeof(settings.job_value));
+                        memory_wipe(settings.job_value, sizeof(settings.job_value));
                         if (started) return;
                         count = 0;
                 }
@@ -2533,7 +2528,7 @@ static fn settings_next_job(void)
                         count = settings_command(&settings_rows[settings.job], settings.moonwater, settings.job_value, words, SETTINGS_WORDS, !settings.job_sets);
                 if (count && settings_start(words, count, null))
                 {
-                        settings_wipe(settings_large->split, sizeof(settings_large->split));
+                        memory_wipe(settings_large->split, sizeof(settings_large->split));
                         if (settings.job >= SETTINGS_ANY)
                         {
                                 char text[SETTINGS_STATUS - 24], line[SETTINGS_STATUS];
@@ -2541,8 +2536,8 @@ static fn settings_next_job(void)
                         }
                         return;
                 }
-                settings_wipe(settings.job_value, sizeof(settings.job_value));
-                settings_wipe(settings_large->split, sizeof(settings_large->split));
+                memory_wipe(settings.job_value, sizeof(settings.job_value));
+                memory_wipe(settings_large->split, sizeof(settings_large->split));
                 if (settings.job_sets) settings_say((string_address)(count || settings.job < SETTINGS_ANY ? WORDS(settings_cannot_run) : WORDS(settings_too_many))), settings_dialog_unrun(settings.job);
                 else if (settings.job >= 0) settings.state[settings.job] = SETTINGS_FAILED;
                 settings_turning(settings.job, false, false); // a switch whose verb could not run is what it was
@@ -2605,7 +2600,7 @@ static b32 settings_refused(int row, const char address_to value)
                                 same = 1 + n < count && string_equals(words[1 + n], (string_address)w->set[n]), n++;
                         delib = same && n && (w->kind != SETTINGS_SWITCH || (count >= 2 + n && string_equals(words[1 + n], (string_address) "on")));
                 }
-                settings_wipe(settings_large->split, sizeof(settings_large->split));
+                memory_wipe(settings_large->split, sizeof(settings_large->split));
         }
         if (delib) settings_say((string_address)WORDS(settings_virtual_refused));
         return delib;
@@ -3465,45 +3460,6 @@ static fn settings_feed_keys(void)
         settings.item_count[SETTINGS_KEYS_LIST] = (int)count;
 }
 
-static b32 settings_ai_ascii_contains(const char address_to hay, const char address_to needle)
-{
-        positive nlen = string_length((string_address)needle);
-        if (!hay || !needle || !nlen)
-                return false;
-        for (positive at = 0; hay[at]; at++)
-        {
-                positive k = 0;
-                while (k < nlen && hay[at + k])
-                {
-                        char a = hay[at + k], b = needle[k];
-                        if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
-                        if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
-                        if (a != b)
-                                break;
-                        k++;
-                }
-                if (k == nlen)
-                        return true;
-        }
-        return false;
-}
-
-static b32 settings_ai_ends_with_ci(const char address_to text, const char address_to suffix)
-{
-        positive tlen = string_length((string_address)text), slen = string_length((string_address)suffix);
-        if (tlen < slen)
-                return false;
-        for (positive k = 0; k < slen; k++)
-        {
-                char a = text[tlen - slen + k], b = suffix[k];
-                if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
-                if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
-                if (a != b)
-                        return false;
-        }
-        return true;
-}
-
 static b32 settings_ai_try_bin(const char address_to dir, const char address_to name, char address_to out, positive room)
 {
         char path[256];
@@ -3737,9 +3693,12 @@ static fn settings_ai_scan_files(const char address_to base, positive address_to
                         if (rec->d_name[0] == '.')
                                 continue;
                         seen++;
-                        gguf = settings_ai_ends_with_ci(rec->d_name, ".gguf");
-                        if (!gguf && !settings_ai_ends_with_ci(rec->d_name, ".safetensors"))
-                                continue;
+                        {
+                                positive nlen = string_length((string_address)rec->d_name);
+                                gguf = nlen >= 5 && memory_compare_ascii_case(rec->d_name + nlen - 5, ".gguf", 5) == 0;
+                                if (!gguf && !(nlen >= 12 && memory_compare_ascii_case(rec->d_name + nlen - 12, ".safetensors", 12) == 0))
+                                        continue;
+                        }
                         settings_ai_add(count, SETTINGS_AI_MODELS, rec->d_name, gguf ? "GGUF" : "Model", "installed", base);
                         (*models)++;
                 }
@@ -3816,13 +3775,16 @@ static fn settings_feed_ai(void)
                 if (app->kit)
                         continue;
                 for (positive t = 0; t < sizeof(app_terms) / sizeof(app_terms[0]); t++)
-                        if (settings_ai_ascii_contains(app->id, app_terms[t]) ||
-                            settings_ai_ascii_contains(app->name, app_terms[t]) ||
-                            settings_ai_ascii_contains(app->words, app_terms[t]))
+                {
+                        positive tlen = string_length((string_address)app_terms[t]);
+                        if (memory_search_ascii_case(app->id, string_length((string_address)app->id), app_terms[t], tlen) ||
+                            memory_search_ascii_case(app->name, string_length((string_address)app->name), app_terms[t], tlen) ||
+                            memory_search_ascii_case(app->words, string_length((string_address)app->words), app_terms[t], tlen))
                         {
                                 match = true;
                                 break;
                         }
+                }
                 if (!match)
                         continue;
                 settings_ai_add(&count, SETTINGS_AI_APPS, app->name[0] ? app->name : app->id, "App", "installed", app->launch[0] ? app->launch : app->source);
@@ -4289,7 +4251,7 @@ static fn settings_dialog_fill(void)
                 settings_dialog_seconds(got, made);
                 used = settings_dialog_add(used, got + from, made - from);
         }
-        settings_wipe(got, sizeof(got));
+        memory_wipe(got, sizeof(got));
         d->said = lines;
         settings_dialog_set(used);
 }
@@ -4363,8 +4325,8 @@ static fn settings_dialog_done(b32 killed, positive status)
                         used = settings_dialog_add(used, got, made);
                 index++;
         }
-        settings_wipe(got, sizeof(got)), settings_wipe(last, sizeof(last));
-        settings_wipe(d->code, sizeof(d->code));
+        memory_wipe(got, sizeof(got)), memory_wipe(last, sizeof(last));
+        memory_wipe(d->code, sizeof(d->code));
         settings_dialog_set(used);
         d->closes = 0;
         // A connect refused: its fields typed again, the keys on the one the tag names (NAME-..., CODE-...).
@@ -4401,7 +4363,7 @@ static fn settings_dialog_wipe(void)
         for (int k = 0; k < 2; k++)
                 if (d->fields & (1u << k))
                         d->field[k].masked = true, ui_text_close(&d->field[k]), d->field[k].masked = false; // masked: what was typed is wiped as it closes
-        settings_wipe(d->code, sizeof(d->code)), settings_wipe(d->text, sizeof(d->text));
+        memory_wipe(d->code, sizeof(d->code)), memory_wipe(d->text, sizeof(d->text));
         d->fields = 0, d->kind = SETTINGS_DIALOG_NONE, d->closes = 0, d->tag[0] = 0;
 }
 
@@ -4569,13 +4531,13 @@ static fn settings_dialog_submit(void)
                 value[length] = 0, length -= start;
                 if (!length)
                 {
-                        settings_wipe(value, sizeof(value));
+                        memory_wipe(value, sizeof(value));
                         string_copy_bounded((string_address)d->tag, (string_address) "EMPTY", sizeof(d->tag));
                         return ui_page_redraw(&settings.page);
                 }
                 if (way_row >= 0)
                         settings_change(way_row, value + start);
-                settings_wipe(value, sizeof(value));
+                memory_wipe(value, sizeof(value));
                 return settings_dialog_close();
         }
         if (d->kind != SETTINGS_DIALOG_CONNECT || d->phase != SETTINGS_DIALOG_TYPING || d->fields != 3)
@@ -4603,26 +4565,26 @@ static fn settings_dialog_submit(void)
                                 symbol[symbols] = typed[at];
                         symbols++;
                 }
-        settings_wipe(typed, sizeof(typed));
+        memory_wipe(typed, sizeof(typed));
         if (!symbols)
-                return settings_wipe(symbol, sizeof(symbol)), settings_dialog_result("CODE-EMPTY", WORDS(settings_nothing_typed), 1);
+                return memory_wipe(symbol, sizeof(symbol)), settings_dialog_result("CODE-EMPTY", WORDS(settings_nothing_typed), 1);
         if (symbols != SETTINGS_DIALOG_SYMBOLS)
-                return settings_wipe(symbol, sizeof(symbol)), settings_dialog_result("CODE-LENGTH", WORDS(settings_link_code_rule), 1);
+                return memory_wipe(symbol, sizeof(symbol)), settings_dialog_result("CODE-LENGTH", WORDS(settings_link_code_rule), 1);
         if (!good)
-                return settings_wipe(symbol, sizeof(symbol)), settings_dialog_result("CODE-REJECTED", WORDS(settings_link_code_rule), 1);
+                return memory_wipe(symbol, sizeof(symbol)), settings_dialog_result("CODE-REJECTED", WORDS(settings_link_code_rule), 1);
         // A connect of this row's that was cancelled and is still ending: the next waits for it to be gone.
         if (settings_dialog_running(d->row))
-                return settings_wipe(symbol, sizeof(symbol)), settings_dialog_result("BUSY", WORDS(settings_busy), -1);
+                return memory_wipe(symbol, sizeof(symbol)), settings_dialog_result("BUSY", WORDS(settings_busy), -1);
         // NAME abc-def: the name (31 at most) and the code's six symbols with the hyphen after the third, in a change's room.
         length = string_length((string_address)name);
         memory_copy(value, name, length), value[length++] = ' ';
         memory_copy(value + length, symbol, 3), value[length + 3] = '-', memory_copy(value + length + 4, symbol + 3, 3), value[length + 7] = 0;
-        settings_wipe(symbol, sizeof(symbol));
+        memory_wipe(symbol, sizeof(symbol));
         d->tag[0] = 0, d->phase = SETTINGS_DIALOG_WAITING, d->seconds = SETTINGS_PAIR_SECONDS, d->said = d->seen = d->due = 0;
         d->field[0].read_only = d->field[1].read_only = true;
         settings_dialog_set(0);
         settings_change(d->row, value);
-        settings_wipe(value, sizeof(value));
+        memory_wipe(value, sizeof(value));
         settings_dialog_started();
         ui_page_redraw(&settings.page);
 }
@@ -4654,7 +4616,7 @@ static fn settings_dialog_escape(void)
                 if (slot < settings.queued)
                 {
                         memory_copy(settings.queue + slot, settings.queue + slot + 1, (settings.queued - slot - 1) * sizeof(settings.queue[0]));
-                        settings_wipe(&settings.queue[--settings.queued], sizeof(settings.queue[0]));
+                        memory_wipe(&settings.queue[--settings.queued], sizeof(settings.queue[0]));
                 }
         }
         settings_dialog_close();
@@ -4920,7 +4882,7 @@ static fn settings_dialog_paint(struct ui address_to ui)
                 for (int at = 0; at < shown; at++)
                         ui_kit_start(ui, start, ui_kit_baseline(ui, ui_dev(ui, top + at * UI_LINE), UI_BODY_MEDIUM), (string_address)ui_lines_copy(&d->lines, at, line, sizeof(line)),
                                      UI_BODY_MEDIUM, at == 0 ? ink : quiet, 0, left, right);
-                settings_wipe(line, sizeof(line));
+                memory_wipe(line, sizeof(line));
                 top += lines * UI_LINE + UI_GAP3 - (lines - shown) * UI_LINE;
         }
         else if (key_modal)
@@ -4928,7 +4890,7 @@ static fn settings_dialog_paint(struct ui address_to ui)
                 for (int at = 0; at < shown; at++)
                         ui_kit_start(ui, start, ui_kit_baseline(ui, ui_dev(ui, top + at * UI_LINE), UI_BODY_MEDIUM), (string_address)ui_lines_copy(&d->lines, at, line, sizeof(line)),
                                      UI_BODY_MEDIUM, at >= 2 ? quiet : ink, 0, left, right);
-                settings_wipe(line, sizeof(line));
+                memory_wipe(line, sizeof(line));
                 top += lines * UI_LINE + UI_GAP3 - (lines - shown) * UI_LINE;
                 {
                         struct ui_control address_to c = &d->well[0];
@@ -5013,7 +4975,7 @@ static fn settings_dialog_paint(struct ui address_to ui)
                 for (int at = 0; at < shown; at++)
                         ui_kit_start(ui, start, ui_kit_baseline(ui, ui_dev(ui, top + at * UI_LINE), UI_BODY_MEDIUM), (string_address)ui_lines_copy(&d->lines, at, line, sizeof(line)),
                                      UI_BODY_MEDIUM, waiting ? quiet : ink, 0, left, right);
-                settings_wipe(line, sizeof(line));
+                memory_wipe(line, sizeof(line));
                 // What the person could see of the command's lines while it waited: a line after these is said under its result.
                 if (d->phase == SETTINGS_DIALOG_WAITING)
                         d->seen = d->said;
@@ -5068,9 +5030,9 @@ static fn settings_complete(b32 killed, positive status)
                         settings_dialog_stop_due = 0, settings_dialog_stop_row = -1;
                 // What link pair said holds its code: wiped once the pairing is over.
                 if (settings_pair_row(row))
-                        settings_wipe(settings_large->said, sizeof(settings_large->said)), ui_page_redraw(&settings.page);
-                settings_wipe(settings.job_value, sizeof(settings.job_value));
-                settings_wipe(settings_large->split, sizeof(settings_large->split));
+                        memory_wipe(settings_large->said, sizeof(settings_large->said)), ui_page_redraw(&settings.page);
+                memory_wipe(settings.job_value, sizeof(settings.job_value));
+                memory_wipe(settings_large->split, sizeof(settings_large->split));
                 if (row == SETTINGS_JOB_ACT)
                         settings.feed_due = 0;
                 else
@@ -5520,7 +5482,7 @@ static fn settings_keys_act(const char address_to const address_to words, positi
         }
         if (at + 1 < sizeof(value))
                 settings_change(SETTINGS_JOB_ACT, value);
-        settings_wipe(value, sizeof(value));
+        memory_wipe(value, sizeof(value));
 }
 
 // A key exported: Files asks where (a name of the key's own, NAME.key for a group's and NAME.pub for a machine's), then the command writes it.
@@ -5893,7 +5855,7 @@ static fn settings_act(char what, const char address_to name, const char address
                 value[sz++] = '\n', sz = settings_cat(value, sizeof(value), sz, pass);
         value[sz] = 0;
         settings_change(SETTINGS_JOB_ACT, value);
-        settings_wipe(value, sizeof(value));
+        memory_wipe(value, sizeof(value));
 }
 
 static const char address_to settings_name_accepts(p32 code) { return (code >= '0' && code <= '9') || ((code | 32) >= 'a' && (code | 32) <= 'z') || code == '-' ? null : WORDS(settings_name_chars); }
@@ -6156,7 +6118,7 @@ static fn settings_edit_commit(void)
         case SETTINGS_DOM_COMMAND:
                 if (!settings_run(row, typed + start))
                 {
-                        settings_wipe(typed, sizeof(typed));
+                        memory_wipe(typed, sizeof(typed));
                         return;
                 }
                 break;
@@ -6166,7 +6128,7 @@ static fn settings_edit_commit(void)
                         settings_change(row, typed + start);
                 break;
         }
-        settings_wipe(typed, sizeof(typed));
+        memory_wipe(typed, sizeof(typed));
         settings_edit_end();
 }
 
@@ -8006,16 +7968,16 @@ static fn settings_close(void)
 {
         settings_wall_free();
         settings_dialog_wipe();
-        settings_wipe(settings.job_value, sizeof(settings.job_value));
-        settings_wipe(settings.status, sizeof(settings.status));
+        memory_wipe(settings.job_value, sizeof(settings.job_value));
+        memory_wipe(settings.status, sizeof(settings.status));
         if (settings_large)
         {
-                settings_wipe(settings_large->said, sizeof(settings_large->said));
-                settings_wipe(settings_large->card, sizeof(settings_large->card));
-                settings_wipe(settings_large->split, sizeof(settings_large->split));
+                memory_wipe(settings_large->said, sizeof(settings_large->said));
+                memory_wipe(settings_large->card, sizeof(settings_large->card));
+                memory_wipe(settings_large->split, sizeof(settings_large->split));
         }
         if (settings.queue && settings.queue_room)
-                settings_wipe(settings.queue, settings.queue_room * sizeof(settings.queue[0]));
+                memory_wipe(settings.queue, settings.queue_room * sizeof(settings.queue[0]));
         ui_field_close(&settings.edit);
         if (settings.picker > 0)
         {
