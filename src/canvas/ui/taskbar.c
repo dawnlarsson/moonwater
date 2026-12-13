@@ -1753,20 +1753,6 @@ static struct
 
 /* The kit's theme is one state for the whole process: the menu takes the table's theme for its own draw, and the theme it
    found is put back after, so the windows drawn after it in the pass keep theirs. */
-struct taskbar_theme_saved { struct ui_theme shown, from, to; struct ui_tween turn; unsigned int mode, accent, motion; b32 made; };
-
-static void taskbar_theme_take(struct taskbar_theme_saved address_to t)
-{
-        t->shown = ui_kit.shown, t->from = ui_kit.from, t->to = ui_kit.to, t->turn = ui_kit.turn;
-        t->mode = ui_kit.mode, t->accent = ui_kit.accent, t->motion = ui_kit.motion, t->made = ui_kit.made;
-}
-
-static void taskbar_theme_give(const struct taskbar_theme_saved address_to t)
-{
-        ui_kit.shown = t->shown, ui_kit.from = t->from, ui_kit.to = t->to, ui_kit.turn = t->turn;
-        ui_kit.mode = t->mode, ui_kit.accent = t->accent, ui_kit.motion = t->motion, ui_kit.made = t->made;
-}
-
 static fn taskbar_menu_ui(const struct taskbar_view *view, unsigned int address_to pixels, unsigned long pitch)
 {
         struct ui address_to ui = &taskbar_menu.ui;
@@ -1800,17 +1786,17 @@ static int taskbar_menu_begin(const struct taskbar_view *view, int slot, int row
 // The menu's items laid out in the view's face and scale, at most half its height: its width and height; 0 with nothing to show.
 static int taskbar_menu_size(const struct taskbar_view *view, const struct ui_menu_spec *specs, int count)
 {
-        struct taskbar_theme_saved theme;
+        struct ui_card_theme theme;
 
 #ifdef COMPOSITOR_ROWS
         taskbar_tray_menu.grid = 0; // a menu of rows, whoever's it is
 #endif
         ui_popmenu_build(&taskbar_menu.menu, specs, count);
         taskbar_menu.width = taskbar_menu.height = 1;
-        taskbar_theme_take(&theme);
+        ui_kit_theme_keep(&theme);
         taskbar_menu_ui(view, null, (unsigned long)taskbar_menu.width);
         ui_popmenu_size(&taskbar_menu.ui, &taskbar_menu.menu, view->height / 2);
-        taskbar_theme_give(&theme);
+        ui_kit_theme_give(&theme);
         taskbar_menu.width = taskbar_menu.menu.width, taskbar_menu.height = taskbar_menu.menu.height;
         return taskbar_menu.width > 0 && taskbar_menu.height > 0;
 }
@@ -2029,11 +2015,11 @@ static int taskbar_tray_grid_cell(int cell, int rect[4])
 // The hidden icons drawn: the ground, the cell under the hand lit, each item's picture, and its dot while it asks to be looked at.
 static void taskbar_tray_grid_draw(const struct taskbar_view *view, unsigned int address_to pixels, unsigned long pitch)
 {
-        struct taskbar_theme_saved theme;
+        struct ui_card_theme theme;
         struct ui address_to ui = &taskbar_menu.ui;
         int box[4], side = taskbar_tray_menu.side, pad = taskbar_tray_menu.pad, dot = UI_DOT * taskbar_scaled(view->scale) / 100;
 
-        taskbar_theme_take(&theme);
+        ui_kit_theme_keep(&theme);
         taskbar_menu_ui(view, pixels, pitch);
         ui_clear(ui);
         for (int cell = 0; cell < taskbar_tray_menu.cells; cell++)
@@ -2050,7 +2036,7 @@ static void taskbar_tray_grid_draw(const struct taskbar_view *view, unsigned int
                 if (compositor_tray_hidden_flag(cell) & COMPOSITOR_TRAY_ATTENTION)
                         ui_kit_dot(ui, box[0] + box[2] - pad - dot / 2, box[1] + pad / 2, compositor_ink_role(UI_WARNING) | 0xff000000u);
         }
-        taskbar_theme_give(&theme);
+        ui_kit_theme_give(&theme);
         taskbar_menu.dirty = 0;
 }
 
@@ -2094,14 +2080,14 @@ static fn taskbar_menu_draw(const struct taskbar_view *view, unsigned int addres
         if (taskbar_tray_menu.grid)
                 return taskbar_tray_grid_draw(view, pixels, pitch);
 #endif
-        struct taskbar_theme_saved theme;
+        struct ui_card_theme theme;
 
-        taskbar_theme_take(&theme);
+        ui_kit_theme_keep(&theme);
         taskbar_menu_ui(view, pixels, pitch);
         ui_clear(&taskbar_menu.ui);
         ui_kit.now = (b64)ui_kit_clock();
         ui_popmenu_draw(&taskbar_menu.ui, &taskbar_menu.menu);
-        taskbar_theme_give(&theme);
+        ui_kit_theme_give(&theme);
         taskbar_menu.dirty = taskbar_menu.menu.moving;
 }
 
