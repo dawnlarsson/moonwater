@@ -5173,11 +5173,6 @@ static string_address link_modem_why(void)
 #endif
 }
 
-static p8 link_modem_ready(void)
-{
-        return !link_modem_why();
-}
-
 /*
         The transport is the modem when /root/link.transport says so and the
         modem is ready: what is said is what is used.
@@ -5187,7 +5182,7 @@ static p8 link_modem_in_use(void)
         p8 kept[16];
 
         host_read_word(LINK_TRANSPORT_PATH, kept, sizeof kept);
-        return string_equals((string_address)kept, "modem") && link_modem_ready();
+        return string_equals((string_address)kept, "modem") && !link_modem_why();
 }
 
 /*
