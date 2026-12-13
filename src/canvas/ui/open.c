@@ -186,6 +186,12 @@ static fn open_last_way(string_address target, int said)
         memory_free(message, room + named);
 }
 
+static int open_usage(void)
+{
+        return string_format(log_error, "usage: open TARGET... | -type TARGET | -handlers TYPE|KIND | -defaults | -set TYPE|KIND HANDLER|auto\n"),
+               log_flush(), 2;
+}
+
 static b32 open_main()
 {
         positive count = (positive)program_argument_count();
@@ -193,8 +199,7 @@ static b32 open_main()
         int failed = 0;
 
         if (count < 2)
-                return string_format(log_error, "usage: open TARGET... | -type TARGET | -handlers TYPE|KIND | -defaults | -set TYPE|KIND HANDLER|auto\n"),
-                       log_flush(), 2;
+                return open_usage();
         ui_handlers_read();
         if (string_equals(first, (string_address) "-defaults") && count == 2)
                 return open_defaults();
@@ -216,6 +221,10 @@ static b32 open_main()
                     log_flush();
                 return 0;
         }
+        // One of the options with the wrong number of arguments is a usage error, no target (a target that starts with - follows --).
+        if (string_equals(first, (string_address) "-defaults") || string_equals(first, (string_address) "-handlers") ||
+            string_equals(first, (string_address) "-set") || string_equals(first, (string_address) "-type"))
+                return open_usage();
         {
                 positive at = 1;
                 b32 asked = false;
@@ -224,6 +233,8 @@ static b32 open_main()
                         asked = true, at++;
                 if (at < count && string_equals(program_argument(at), (string_address) "--"))
                         at++;
+                if (at >= count)
+                        return open_usage();
                 for (; at < count; at++)
                 {
                         char type[UI_OPEN_TYPE], path[4096];
