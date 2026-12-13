@@ -22697,7 +22697,7 @@ static fn ui_list_draw(struct ui address_to ui, struct ui_list address_to l)
                         if (ui_list_id(l, at) == l->drop - 1)
                                 y = ui_list_row_y(l, at), h = l->tall[at], found = true;
                 if (l->tiles && l->drop > 0 && found)
-                        w = ui_dev(ui, l->tiles), x = ui_mirror(l->x + (l->drop - 1) % ui_list_per(ui, l) * w, w, l->x, l->w);
+                        w = ui_dev(ui, l->tiles), x = ui_list_tile_x(ui, l, l->drop - 1);
                 if (found)
                 {
                         struct ui_box box = ui_box_px(x + inset, y + inset, w - 2 * inset, h - 2 * inset, ui_q8(ui, UI_FOCUS_WIDTH * 2));
