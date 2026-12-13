@@ -497,8 +497,24 @@ static void compositor_row_set_title(int row, const char *utf8, unsigned long le
 
 static void compositor_row_saved_get(int row, int rect[4])
 {
+        unsigned int count;
+        const int (*screens)[4] = compositor_screens(&count);
+        int on = compositor_screen_of(row), room[4];
+
         rect[0] = compositor.saved_x[row], rect[1] = compositor.saved_y[row];
         rect[2] = (int)compositor.saved_w[row], rect[3] = (int)compositor.saved_h[row];
+        if (on >= 0 && (unsigned int)on < count)
+        {
+                compositor_room(screens[on], room);
+                if (rect[2] <= 0 || rect[3] <= 0 || rect[2] > room[2] * 85 / 100 || rect[3] > room[3] * 85 / 100)
+                {
+                        rect[2] = room[2] * 75 / 100;
+                        rect[3] = room[3] * 75 / 100;
+                        compositor_row_clamp(row, &rect[2], &rect[3]);
+                        rect[0] = room[0] + (room[2] - rect[2]) / 2;
+                        rect[1] = room[1] + (room[3] - rect[3]) / 2;
+                }
+        }
 }
 
 static void compositor_row_saved_set(int row, const int rect[4])
@@ -1632,11 +1648,13 @@ static void compositor_fullscreen_toggle(int row)
 
 static void compositor_float_for_drag(int row)
 {
-        int width = (int)compositor.saved_w[row], height = (int)compositor.saved_h[row];
+        int saved[4], width, height;
         int in_x, in_y, grab, at;
         struct compositor_frame drawn;
 
         compositor_osk_unpan(row);
+        compositor_row_saved_get(row, saved);
+        width = saved[2], height = saved[3];
         compositor_row_clamp(row, &width, &height);
         in_x = compositor.press_x - compositor.x[row], in_y = compositor.press_y - compositor.y[row];
         grab = compositor_fit((int)((long)in_x * width / (compositor.w[row] ? (int)compositor.w[row] : 1)), 0, width - 1);
