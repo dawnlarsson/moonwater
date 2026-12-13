@@ -474,10 +474,6 @@ static unsigned long dbus_get32(const unsigned char *p)
 static int dbus_letter(unsigned char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); }
 static int dbus_digit(unsigned char c) { return c >= '0' && c <= '9'; }
 
-static int dbus_utf8_walk(const unsigned char *s, long n)
-{
-        return dbus_wire_utf8_valid(s, n);
-}
 
 static int dbus_utf8(const unsigned char *s, long n)
 {
@@ -488,15 +484,7 @@ static int dbus_utf8(const unsigned char *s, long n)
         return dbus_wire_utf8_valid(s, n);
 }
 
-static int dbus_valid_path(const char *s, long n)
-{
-        return dbus_wire_valid_path(s, n);
-}
 
-static int dbus_valid_name(const char *s, long n, int kind)
-{
-        return dbus_wire_valid_name(s, n, kind);
-}
 
 static int dbus_sig_one(const char *s, long n, long *at, int arrays, int structs, int dicts)
 {
@@ -506,10 +494,6 @@ static int dbus_sig_one(const char *s, long n, long *at, int arrays, int structs
         return ok;
 }
 
-static int dbus_valid_signature(const char *s, long n)
-{
-        return dbus_wire_valid_signature(s, n);
-}
 
 static long dbus_variant_sig(const unsigned char *p, long *at, long limit)
 {
@@ -658,7 +642,7 @@ static int dbus_parse(const unsigned char *b, long size, struct dbus_message *m)
                         {
                                 text = kind == 'g' ? (const char *)b + type_at + 3 : (const char *)b + DBUS_ALIGN(type_at + 2, 4) + 4;
                                 length = kind == 'g' ? b[type_at + 2] : at - 1 - (text - (const char *)b);
-                                if (hdr_fields[code].name_kind >= 0 && !dbus_valid_name(text, length, hdr_fields[code].name_kind))
+                                if (hdr_fields[code].name_kind >= 0 && !dbus_wire_valid_name(text, length, hdr_fields[code].name_kind))
                                         return -1;
                                 *(const char **)((char *)m + hdr_fields[code].off) = text;
                                 m->has |= hdr_fields[code].bit;
@@ -1447,7 +1431,7 @@ static long dbus_call_string(const struct dbus_message *m, char *text, long room
 
 static int dbus_name_ok(const char *name)
 {
-        return dbus_valid_name(name, dbus_length(name), 1);
+        return dbus_wire_valid_name(name, dbus_length(name), 1);
 }
 
 /*
@@ -3364,7 +3348,7 @@ static void dbus_watcher_call(struct dbus_client *from, const struct dbus_messag
                 }
                 if (item && arg[0] == '/')
                 {
-                        if (!dbus_valid_path(arg, n))
+                        if (!dbus_wire_valid_path(arg, n))
                         {
                                 dbus_error_reply(from, m, "org.freedesktop.DBus.Error.InvalidArgs", "Not an object path", dbus.service.unique);
                                 return;

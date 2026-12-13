@@ -1127,10 +1127,6 @@ AUDIO_API long audio_voice_delay(const struct audio_voice *voice)
         dst (+)= x * g, g moving from *now toward target by at most slope a frame and held at it; the greatest |sample|
         goes to *peak. When the gain is held at zero the result is silence and the work is the same.
 */
-static inline __attribute__((always_inline)) void audio_gain_run(float *dst, const float *x, long n, float *now, float target, float slope, float *peak, int add)
-{
-        audio_gain_ramp_f32(dst, x, n, now, target, slope, peak, add);
-}
 
 // The slope of a gain's ramp toward target from now.
 static inline float audio_slope(float now, float target)
@@ -1244,14 +1240,14 @@ AUDIO_API long audio_voice_mix(struct audio_sink *sink, struct audio_voice *voic
                 long steady = played - held;
 
                 if (steady > 0)
-                        audio_gain_run(dst, x, steady, voice->now + c, voice->target[c], audio_slope(voice->now[c], voice->target[c]), voice->peak + c, 1);
+                        audio_gain_ramp_f32(dst, x, steady, voice->now + c, voice->target[c], audio_slope(voice->now[c], voice->target[c]), voice->peak + c, 1);
                 if (held > 0)
                 {
                         float slope = voice->now[c] / (float)held;
 
                         if (slope <= 0)
                                 slope = 1.0f;
-                        audio_gain_run(dst + steady, x + steady, held, voice->now + c, 0.0f, slope, voice->peak + c, 1);
+                        audio_gain_ramp_f32(dst + steady, x + steady, held, voice->now + c, 0.0f, slope, voice->peak + c, 1);
                 }
         }
         if (played < frames)
@@ -1300,7 +1296,7 @@ AUDIO_API long audio_sink_end(struct audio_sink *sink, unsigned char *dst, long 
         {
                 float now = master;
 
-                audio_gain_run(sink->mix[c], sink->bus[c], frames, &now, sink->master_target, audio_slope(master, sink->master_target), sink->peak + c, 0);
+                audio_gain_ramp_f32(sink->mix[c], sink->bus[c], frames, &now, sink->master_target, audio_slope(master, sink->master_target), sink->peak + c, 0);
                 if (c)
                         sink->master_now = now;
         }

@@ -114,10 +114,6 @@ static const struct pwire_host castbus_pwire = {0, sessionbus_alloc, sessionbus_
                                                 castbus_memfd, castbus_unmap, castbus_close, castbus_cookie};
 
 // The compositor's table, followed only to the compositor (window.c's windows_board_trusted), or null.
-static struct windows *castbus_table(void)
-{
-        return windows_board_trusted();
-}
 
 // The compositor rung: it looks at the casts again (the clipboard's door is its doorbell for them).
 static void castbus_ring(struct windows *table)
@@ -175,7 +171,7 @@ static void castbus_unlink(struct castbus_share *s, struct castbus_link *l, stru
 // A share let go: its connections closed, its ring, and its row made free (the compositor drops the ring when it sees it).
 static void castbus_end(struct castbus_share *s, const char *why)
 {
-        struct windows *table = castbus_table();
+        struct windows *table = windows_board_trusted();
 
         castbus_say("ended", s->ticket, why);
         for (int k = 0; k < CASTBUS_PER; k++)
@@ -239,7 +235,7 @@ static void castbus_name(long pid, char *into, positive room)
 // Start: the person asked, in a free row; 0, or -1 when there is no desktop or no row.
 static int castbus_pick(void *context, const struct dbus_cast_ask *ask)
 {
-        struct windows *table = castbus_table();
+        struct windows *table = windows_board_trusted();
         struct castbus_share *s = 0;
 
         (void)context;
@@ -321,7 +317,7 @@ static int castbus_ring_open(struct castbus_share *s, const struct windows_cast 
 static int castbus_remote(void *context, long ticket)
 {
         struct castbus_share *s = castbus_of(ticket);
-        struct windows *table = castbus_table();
+        struct windows *table = windows_board_trusted();
         struct windows_cast *row;
         struct castbus_link *l = 0;
         int pair[2];
@@ -500,7 +496,7 @@ static void castbus_flush(struct castbus_link *l)
 // One of the engine's descriptors is ready (its owner as castbus_watch gave it).
 static void castbus_event(long base, long owner, short returned)
 {
-        struct windows *table = castbus_table();
+        struct windows *table = windows_board_trusted();
         long n = base - owner, index;
         struct castbus_share *s;
         struct castbus_link *l;
@@ -570,7 +566,7 @@ static void castbus_trace(struct windows *table);
 // frames that waited told, every connection's output sent.
 static void castbus_tick(void)
 {
-        struct windows *table = castbus_table();
+        struct windows *table = windows_board_trusted();
 
         dbus_cast_sweep();
         castbus.picking = 0;

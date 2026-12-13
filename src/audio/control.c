@@ -62,10 +62,6 @@
 #define CTL_ERR_INVALID 3
 #define CTL_ERR_NOENTITY 5
 
-static void ctl_w_cvolume(struct wire_w *w, const unsigned long *volume, long channels)
-{
-        wire_w_cvolume(w, volume, channels);
-}
 
 // A string, passed over (the null string 'N' or one that ends in its null inside the answer).
 static void ctl_r_string(struct wire_r *r)
@@ -393,7 +389,7 @@ static long ctl_volume_once(struct ctl *c, unsigned long command, unsigned long 
                 all[i] = volume;
         ctl_begin(c, &w, command);
         wire_w_u32(&w, index);
-        ctl_w_cvolume(&w, all, channels);
+        wire_w_cvolume(&w, all, channels);
         if (w.bad)
                 return CTL_FAILED;
         return ctl_exchange(c, w.len);
@@ -516,7 +512,7 @@ static long ctl_device_volume(struct ctl *c, unsigned long command, const char *
         ctl_begin(c, &w, command);
         wire_w_u32(&w, CTL_NONE);
         wire_w_string(&w, name);
-        ctl_w_cvolume(&w, both, 2);
+        wire_w_cvolume(&w, both, 2);
         if (w.bad)
                 return CTL_FAILED;
         got = ctl_exchange(c, w.len);

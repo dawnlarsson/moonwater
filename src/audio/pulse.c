@@ -662,10 +662,6 @@ static void pulse_w_channel_map(struct wire_w *w, const signed char *map, long c
         aw_w_channel_map((struct aw_w *)w, (const aw_i8 *)map, (aw_i64)channels, AUDIO_CHANNELS_MAX, AUDIO_POSITION_AUX0);
 }
 
-static void pulse_w_cvolume(struct wire_w *w, const unsigned long *volume, long channels)
-{
-        wire_w_cvolume(w, volume, channels);
-}
 
 static void pulse_w_proplist(struct wire_w *w, const struct pulse_props *props)
 {
@@ -1334,8 +1330,8 @@ static void pulse_record_emit(struct pulse *p, struct pulse_record *r, const flo
         float *g0 = p->record_b[0], *g1 = p->record_b[1], now0 = r->now[0], now1 = r->now[1];
         long bytes;
 
-        audio_gain_run(g0, a0, n, &now0, r->target, audio_slope(r->now[0], r->target), r->peak, 0);
-        audio_gain_run(g1, a1, n, &now1, r->target, audio_slope(r->now[1], r->target), r->peak + 1, 0);
+        audio_gain_ramp_f32(g0, a0, n, &now0, r->target, audio_slope(r->now[0], r->target), r->peak, 0);
+        audio_gain_ramp_f32(g1, a1, n, &now1, r->target, audio_slope(r->now[1], r->target), r->peak + 1, 0);
         r->now[0] = now0;
         r->now[1] = now1;
         bytes = pulse_record_encode(p->record_bytes, r->format, n, r->channels, g0, g1);
@@ -1422,8 +1418,8 @@ AUDIO_API void pulse_source_feed(struct pulse *p, long slot, const float *left, 
                 frames = AUDIO_BLOCK;
         target = pulse_source_target(s);
         a = b = s->now;
-        audio_gain_run(s->bus[0], left, frames, &a, target, audio_slope(s->now, target), s->peak, 0);
-        audio_gain_run(s->bus[1], right, frames, &b, target, audio_slope(s->now, target), s->peak + 1, 0);
+        audio_gain_ramp_f32(s->bus[0], left, frames, &a, target, audio_slope(s->now, target), s->peak, 0);
+        audio_gain_ramp_f32(s->bus[1], right, frames, &b, target, audio_slope(s->now, target), s->peak + 1, 0);
         s->now = b;
         s->fed += (unsigned long long)frames;
         for (int i = 0; i < p->record_slots; i++)
@@ -1628,7 +1624,7 @@ static void pulse_fill_device(struct wire_w *w, struct pulse_client *c, unsigned
         pulse_w_sample_spec(w, AUDIO_FORMAT_F32LE, 2, rate);
         pulse_w_channel_map(w, stereo, 2);
         wire_w_u32(w, PULSE_INVALID);
-        pulse_w_cvolume(w, volume, 2);
+        wire_w_cvolume(w, volume, 2);
         wire_w_bool(w, muted);
         wire_w_u32(w, monitor_of);
         wire_w_string(w, monitor_name);
@@ -1714,7 +1710,7 @@ static void pulse_fill_input(struct pulse *p, struct wire_w *w, struct pulse_cli
         wire_w_u32(w, (unsigned long)s->sink);
         pulse_w_sample_spec(w, s->format, s->channels, s->rate);
         pulse_w_channel_map(w, s->map, s->map_channels);
-        pulse_w_cvolume(w, s->volume, s->map_channels);
+        wire_w_cvolume(w, s->volume, s->map_channels);
         pulse_w_64(w, 'U', (long long)(s->voice.ring.limit - s->voice.ring.read) * 1000000 / (long long)(s->voice.frame * (unsigned long)s->rate));
         pulse_w_64(w, 'U', latency);
         wire_w_string(w, "copy");
@@ -1762,7 +1758,7 @@ static void pulse_fill_output(struct pulse *p, struct wire_w *w, struct pulse_cl
                 wire_w_bool(w, r->corked);
         if (c->version >= 22)
         {
-                pulse_w_cvolume(w, r->volume, r->map_channels);
+                wire_w_cvolume(w, r->volume, r->map_channels);
                 wire_w_bool(w, r->muted);
                 wire_w_bool(w, 1);
                 wire_w_bool(w, 1);
@@ -2798,7 +2794,7 @@ static void pulse_fill_sample(struct wire_w *w, struct pulse_client *c, const st
                 volume[i] = AUDIO_VOLUME_NORM;
         wire_w_u32(w, s->index);
         wire_w_string(w, s->name);
-        pulse_w_cvolume(w, volume, s->map_channels);
+        wire_w_cvolume(w, volume, s->map_channels);
         pulse_w_64(w, 'U', (long long)frames * 1000000 / (long long)s->rate);
         pulse_w_sample_spec(w, s->format, s->channels, s->rate);
         pulse_w_channel_map(w, s->map, s->map_channels);
@@ -4297,7 +4293,7 @@ AUDIO_API void pulse_sink_master(struct pulse *p, long slot, long frames)
         {
                 float now = mix->master_now;
 
-                audio_gain_run(mix->mix[c], mix->bus[c], frames, &now, mix->master_target, audio_slope(mix->master_now, mix->master_target), mix->peak + c, 0);
+                audio_gain_ramp_f32(mix->mix[c], mix->bus[c], frames, &now, mix->master_target, audio_slope(mix->master_now, mix->master_target), mix->peak + c, 0);
                 if (c)
                         mix->master_now = now;
         }

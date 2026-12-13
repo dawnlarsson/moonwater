@@ -1220,9 +1220,9 @@ AUDIO_GRAPH_API void audio_graph_spread(struct audio_graph *g, long k, const flo
 
                 if (!to0 || (now == 0.0f && target == 0.0f))
                         continue;
-                audio_gain_run(to0, left, frames, &now, target, audio_slope(g->now[e], target), g->peak + e, 1);
+                audio_gain_ramp_f32(to0, left, frames, &now, target, audio_slope(g->now[e], target), g->peak + e, 1);
                 now = g->now[e];
-                audio_gain_run(to1, right, frames, &now, target, audio_slope(g->now[e], target), g->peak + e, 1);
+                audio_gain_ramp_f32(to1, right, frames, &now, target, audio_slope(g->now[e], target), g->peak + e, 1);
                 g->now[e] = now;
         }
 }

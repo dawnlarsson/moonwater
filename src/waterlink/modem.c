@@ -1627,7 +1627,7 @@ static p8 modem_record_create(struct ctl *c, unsigned long *channel)
         wire_w_bool(&w, 0);       // fails on suspend
         wire_w_byte(&w, 'B');     // formats: none
         wire_w_byte(&w, 0);
-        ctl_w_cvolume(&w, both, 2);
+        wire_w_cvolume(&w, both, 2);
         for (int i = 0; i < 5; i++)
                 wire_w_bool(&w, 0); // muted, volume set, mute set, relative, passthrough: all off
         if (w.bad)
@@ -1638,9 +1638,7 @@ static p8 modem_record_create(struct ctl *c, unsigned long *channel)
                 return 0;
         r = (struct wire_r){c->frame + 20 + 10, got - 10, 0, 0};
         *channel = wire_r_u32(&r);
-        if (r.bad)
-                return 0;
-        return 1;
+        return !r.bad;
 }
 
 /*

@@ -3535,7 +3535,7 @@ b32 audio_stream_open(struct ctl *c, const char *name, const char *role, long ra
         wire_w_u32(&w, (unsigned long)total);
         wire_w_u32(&w, CTL_NONE);
         wire_w_u32(&w, 0);
-        ctl_w_cvolume(&w, both, 2);
+        wire_w_cvolume(&w, both, 2);
         for (int i = 0; i < 7; i++)
                 wire_w_bool(&w, 0);
         wire_w_bool(&w, 0);
@@ -3574,9 +3574,7 @@ b32 audio_stream_open(struct ctl *c, const char *name, const char *role, long ra
         (void)wire_r_u32(&r);
         if (missing)
                 *missing = wire_r_u32(&r);
-        if (r.bad)
-                return 0;
-        return 1;
+        return !r.bad;
 }
 
 static b32 audio_test(void)
