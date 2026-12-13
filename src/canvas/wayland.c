@@ -2067,7 +2067,7 @@ static void wayland_lift_show(struct wayland_client *c, struct wayland_surface *
                 !picture.dst_width && !picture.transform && !picture.y_invert;
         picture.full = full || t->need_full || !plain || t->pending.damage_full || !t->pending.damages;
         if (!picture.full)
-                wayland_picture_clip_damage(&picture, &t->pending, scale120, b->width, b->height);
+                wayland_picture_clip_damage(&picture, &t->pending, scale120, picture.width, picture.height);
         t->need_full = 0, t->window_x = window.x, t->window_y = window.y, t->window_w = window.width, t->window_h = window.height;
         // (the submit names its row by its surface's: the window's, for the time of the call)
         t->row = root->row;
@@ -3002,7 +3002,7 @@ static int wayland_stand_show(struct wayland_client *c, struct wayland_object *s
                        picture.transform != 0 || picture.y_invert != 0;
         s->window_x = s->window_y = 0, s->window_w = tw, s->window_h = th, s->need_full = 0;
         if (!picture.full)
-                wayland_picture_clip_damage(&picture, &s->pending, scale120, b->width, b->height);
+                wayland_picture_clip_damage(&picture, &s->pending, scale120, picture.width, picture.height);
         if (wayland_picture_submit(c, s, b, &picture, 0, &lent) < 0)
                 return wayland_fail(c, self->id, WAYLAND_IMPLEMENTATION, "the window refused the picture");
         s->flags |= WAYLAND_SURFACE_MAPPED, s->shown_full = (unsigned char)picture.full;
@@ -3030,7 +3030,7 @@ static int wayland_show(struct wayland_client *c, struct wayland_object *self, s
                        picture.src_width > 0 || picture.dst_width > 0 || picture.transform != 0 || picture.y_invert != 0;
         s->window_x = wx, s->window_y = wy, s->window_w = ww, s->window_h = wh, s->need_full = 0;
         if (!picture.full)
-                wayland_picture_clip_damage(&picture, &s->pending, scale120, b->width, b->height);
+                wayland_picture_clip_damage(&picture, &s->pending, scale120, picture.width, picture.height);
         if (!picture.last)
         {
                 struct wayland_picture list[WAYLAND_LAYERS];
