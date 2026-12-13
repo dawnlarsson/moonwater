@@ -98,6 +98,11 @@
 #define DBUS_PATH_PORTAL "/org/freedesktop/portal/desktop"
 #define DBUS_NAME_NOTIFY "org.freedesktop.Notifications"
 #define DBUS_PATH_NOTIFY "/org/freedesktop/Notifications"
+#define DBUS_NAME_WATCHER "org.kde.StatusNotifierWatcher"
+#define DBUS_PATH_WATCHER "/StatusNotifierWatcher"
+#define DBUS_ITEMS 32                    // tray items registered at once, every program's together
+#define DBUS_ITEMS_PER 4                 // and one client's
+#define DBUS_ITEM_TEXT 160               // an item as it is told: its service and its path
 
 #define DBUS_NOTICES 4                   // notifications kept at once, every program's together: the oldest gives way to a new one
 #define DBUS_NOTICE_APP 24               // a program's name kept, sanitized, its NUL with it (the board's key is as long)
@@ -107,6 +112,13 @@
 #define DBUS_NOTICE_BURST 8              // notifications one client may post in DBUS_NOTICE_SPAN_MS
 #define DBUS_NOTICE_ALL 32               // and every client together
 #define DBUS_NOTICE_SPAN_MS 10000
+
+// A tray item a program registered with the watcher: its service and path, told as one text, until its owner leaves the bus.
+struct dbus_item
+{
+        long owner;                      // the id (:1.N) of the client that registered it (0: the row is free)
+        char text[DBUS_ITEM_TEXT];
+};
 
 // A notification the bus keeps, as its host is given it (dbus_host.notices): id 0 is none.
 struct dbus_notice
@@ -279,6 +291,8 @@ static struct
         long due;                        // the earliest deadline of a pending call or a held Response (0: none), which dbus_tick acts on
         unsigned long requests;          // portal requests made, for the token of one that names none
         struct dbus_notice notice[DBUS_NOTICES];
+        struct dbus_item item[DBUS_ITEMS];
+        long tray_host;                  // the id of the client that is a tray host (0: none)
         unsigned long notice_ids;        // the last notification id given
         unsigned long notice_order;      // the last notification posted, for which is the oldest
         long notice_span, notice_count;  // when the bus's span of DBUS_NOTICE_SPAN_MS began, and the notifications posted in it
@@ -1439,7 +1453,7 @@ static int dbus_name_ok(const char *name)
         sent the text of every notification (a sign-in code among them), and is the bus's own to serve. Nobody serves the first
         two here, and a program is told so at once (ServiceUnknown): GTK 4 asks for the accessibility bus with a call it waits on.
 */
-static const char *const dbus_kept[] = {"org.a11y.Bus", "org.freedesktop.secrets", "org.freedesktop.Notifications", 0};
+static const char *const dbus_kept[] = {"org.a11y.Bus", "org.freedesktop.secrets", "org.freedesktop.Notifications", DBUS_NAME_WATCHER, 0};
 
 static int dbus_name_kept(const char *name)
 {
@@ -3031,6 +3045,232 @@ DBUS_API void dbus_choice_done(long slot, long id, const char *paths, long lengt
                 dbus_deliver(c, dbus.scratch, n, DBUS_ASKED_FOR);
 }
 
+static const char dbus_introspect_watcher[] =
+    "<!DOCTYPE node PUBLIC \"-//freedesktop//DTD D-BUS Object Introspection 1.0//EN\" "
+    "\"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd\">\n<node>\n"
+    "<interface name=\"org.kde.StatusNotifierWatcher\">\n"
+    "<method name=\"RegisterStatusNotifierItem\"><arg type=\"s\" direction=\"in\"/></method>\n"
+    "<method name=\"RegisterStatusNotifierHost\"><arg type=\"s\" direction=\"in\"/></method>\n"
+    "<property name=\"RegisteredStatusNotifierItems\" type=\"as\" access=\"read\"/>\n"
+    "<property name=\"IsStatusNotifierHostRegistered\" type=\"b\" access=\"read\"/>\n"
+    "<property name=\"ProtocolVersion\" type=\"i\" access=\"read\"/>\n"
+    "<signal name=\"StatusNotifierItemRegistered\"><arg type=\"s\"/></signal>\n"
+    "<signal name=\"StatusNotifierItemUnregistered\"><arg type=\"s\"/></signal>\n"
+    "<signal name=\"StatusNotifierHostRegistered\"/>\n"
+    "</interface>\n</node>\n";
+
+// A signal of the watcher, told to those whose rules take it: with the item's text, or with none.
+static void dbus_watcher_signal(const char *member, const char *text)
+{
+        struct dbus_out w = {dbus.scratch, 0, DBUS_MESSAGE, 0};
+        struct dbus_fields f = {DBUS_PATH_WATCHER, DBUS_NAME_WATCHER, member, "", "", dbus.service.unique, text ? "s" : "", 0, 0};
+        struct dbus_message m;
+        long body;
+
+        dbus_o_header(&w, DBUS_SIGNAL, DBUS_FLAG_NO_REPLY, dbus_next_serial(), &f);
+        body = w.length;
+        if (text)
+                dbus_o_string(&w, text);
+        dbus_o_end(&w, body);
+        if (!w.bad && dbus_parse(w.at, w.length, &m) == 0)
+                dbus_broadcast(w.at, w.length, DBUS_SERVICE, &m);
+}
+
+// A client that left the bus: its items are gone, each told, and it is no tray host.
+static void dbus_watcher_gone(long owner)
+{
+        for (long k = 0; k < DBUS_ITEMS; k++)
+                if (dbus.item[k].owner == owner)
+                {
+                        char text[DBUS_ITEM_TEXT];
+
+                        dbus_text(text, sizeof text, dbus.item[k].text);
+                        dbus_zero(&dbus.item[k], sizeof dbus.item[k]);
+                        dbus_watcher_signal("StatusNotifierItemUnregistered", text);
+                }
+        if (dbus.tray_host == owner)
+                dbus.tray_host = 0;
+}
+
+// The value of one of the watcher's properties, as a variant: 0 when there is none of that name.
+static int dbus_watcher_value(struct dbus_out *w, const char *name)
+{
+        if (dbus_equal(name, "ProtocolVersion"))
+        {
+                dbus_o_sig(w, "i");
+                dbus_o_u32(w, 0);
+                return 1;
+        }
+        if (dbus_equal(name, "IsStatusNotifierHostRegistered"))
+        {
+                dbus_o_sig(w, "b");
+                dbus_o_u32(w, dbus.tray_host != 0);
+                return 1;
+        }
+        if (dbus_equal(name, "RegisteredStatusNotifierItems"))
+        {
+                long length_at, first;
+
+                dbus_o_sig(w, "as");
+                dbus_o_u32(w, 0);
+                length_at = w->length - 4;
+                first = w->length;
+                for (long k = 0; k < DBUS_ITEMS; k++)
+                        if (dbus.item[k].owner)
+                                dbus_o_string(w, dbus.item[k].text);
+                dbus_o_patch32(w, length_at, (unsigned long)(w->length - first));
+                return 1;
+        }
+        return 0;
+}
+
+static const char *const dbus_watcher_props[] = {"RegisteredStatusNotifierItems", "IsStatusNotifierHostRegistered", "ProtocolVersion", 0};
+
+// A call to org.kde.StatusNotifierWatcher, at its path.
+static void dbus_watcher_call(struct dbus_client *from, const struct dbus_message *m)
+{
+        char arg[DBUS_ITEM_TEXT], ns[96], key[96];
+        struct dbus_out w;
+        long body, n;
+
+        if (dbus_common(from, m, dbus.service.unique, dbus_introspect_watcher))
+                return;
+        if (dbus_equal(m->interface, "org.freedesktop.DBus.Properties"))
+        {
+                if (dbus_equal(m->member, "Get") && dbus_equal(m->signature, "ss") && dbus_arg_string(m, 0, ns, sizeof ns) >= 0 &&
+                    dbus_arg_string(m, 1, key, sizeof key) >= 0)
+                {
+                        if (!dbus_equal(ns, DBUS_NAME_WATCHER))
+                        {
+                                dbus_error_reply(from, m, "org.freedesktop.DBus.Error.UnknownInterface", "No such interface", dbus.service.unique);
+                                return;
+                        }
+                        dbus_reply_begin(&w, from, m, "v", dbus.service.unique, &body);
+                        if (!dbus_watcher_value(&w, key))
+                        {
+                                dbus_error_reply(from, m, "org.freedesktop.DBus.Error.UnknownProperty", "No such property", dbus.service.unique);
+                                return;
+                        }
+                        dbus_reply_end(&w, from, m, body);
+                        return;
+                }
+                if (dbus_equal(m->member, "GetAll") && dbus_equal(m->signature, "s") && dbus_arg_string(m, 0, ns, sizeof ns) >= 0)
+                {
+                        long length_at, first;
+
+                        dbus_reply_begin(&w, from, m, "a{sv}", dbus.service.unique, &body);
+                        dbus_o_u32(&w, 0);
+                        length_at = w.length - 4;
+                        dbus_o_pad(&w, 8);
+                        first = w.length;
+                        if (dbus_equal(ns, DBUS_NAME_WATCHER))
+                                for (long k = 0; dbus_watcher_props[k]; k++)
+                                {
+                                        dbus_o_pad(&w, 8);
+                                        dbus_o_string(&w, dbus_watcher_props[k]);
+                                        dbus_watcher_value(&w, dbus_watcher_props[k]);
+                                }
+                        dbus_o_patch32(&w, length_at, (unsigned long)(w.length - first));
+                        dbus_reply_end(&w, from, m, body);
+                        return;
+                }
+                if (dbus_equal(m->member, "Set"))
+                {
+                        dbus_error_reply(from, m, "org.freedesktop.DBus.Error.PropertyReadOnly", "The properties are read only", dbus.service.unique);
+                        return;
+                }
+                dbus_error_reply(from, m, "org.freedesktop.DBus.Error.UnknownMethod", "No such method", dbus.service.unique);
+                return;
+        }
+        if (m->interface[0] && !dbus_equal(m->interface, DBUS_NAME_WATCHER))
+        {
+                dbus_error_reply(from, m, "org.freedesktop.DBus.Error.UnknownMethod", "No such interface", dbus.service.unique);
+                return;
+        }
+        if (dbus_equal(m->member, "RegisterStatusNotifierItem") || dbus_equal(m->member, "RegisterStatusNotifierHost"))
+        {
+                int item = m->member[22] == 'I'; // RegisterStatusNotifier(I)tem or (H)ost
+                const char *service, *path = "/StatusNotifierItem";
+                char text[DBUS_ITEM_TEXT];
+                long free_at = -1, mine = 0, sl, pl;
+
+                if (!dbus_equal(m->signature, "s") || (n = dbus_arg_string(m, 0, arg, sizeof arg)) <= 0)
+                {
+                        dbus_error_reply(from, m, "org.freedesktop.DBus.Error.InvalidArgs", "Expected one service name or object path", dbus.service.unique);
+                        return;
+                }
+                if (item && arg[0] == '/')
+                {
+                        if (!dbus_valid_path(arg, n))
+                        {
+                                dbus_error_reply(from, m, "org.freedesktop.DBus.Error.InvalidArgs", "Not an object path", dbus.service.unique);
+                                return;
+                        }
+                        service = from->unique;
+                        path = arg;
+                }
+                else
+                {
+                        service = arg;
+                        if (!dbus_name_ok(arg))
+                        {
+                                dbus_error_reply(from, m, "org.freedesktop.DBus.Error.InvalidArgs", "Not a bus name", dbus.service.unique);
+                                return;
+                        }
+                }
+                // only a program's own name: another's cannot be registered for it, nor a name nobody owns
+                if (dbus_resolve(service) != from->slot)
+                {
+                        dbus_error_reply(from, m, "org.freedesktop.DBus.Error.InvalidArgs", "The name is not owned by the caller", dbus.service.unique);
+                        return;
+                }
+                if (!item)
+                {
+                        dbus_reply_empty(from, m, dbus.service.unique);
+                        if (!dbus.tray_host)
+                        {
+                                dbus.tray_host = from->id;
+                                dbus_watcher_signal("StatusNotifierHostRegistered", 0);
+                        }
+                        return;
+                }
+                sl = dbus_length(service);
+                pl = dbus_length(path);
+                if (sl + pl >= DBUS_ITEM_TEXT)
+                {
+                        dbus_error_reply(from, m, "org.freedesktop.DBus.Error.InvalidArgs", "The name and path are too long", dbus.service.unique);
+                        return;
+                }
+                dbus_text(text, sizeof text, service);
+                dbus_text(text + sl, (long)sizeof text - sl, path);
+                for (long k = 0; k < DBUS_ITEMS; k++)
+                {
+                        if (!dbus.item[k].owner)
+                                free_at = free_at < 0 ? k : free_at;
+                        else if (dbus.item[k].owner == from->id)
+                        {
+                                if (dbus_equal(dbus.item[k].text, text))
+                                {
+                                        dbus_reply_empty(from, m, dbus.service.unique);
+                                        return;
+                                }
+                                mine++;
+                        }
+                }
+                if (free_at < 0 || mine >= DBUS_ITEMS_PER)
+                {
+                        dbus_error_reply(from, m, "org.freedesktop.DBus.Error.LimitsExceeded", "Too many tray items", dbus.service.unique);
+                        return;
+                }
+                dbus.item[free_at].owner = from->id;
+                dbus_text(dbus.item[free_at].text, sizeof dbus.item[free_at].text, text);
+                dbus_reply_empty(from, m, dbus.service.unique);
+                dbus_watcher_signal("StatusNotifierItemRegistered", text);
+                return;
+        }
+        dbus_error_reply(from, m, "org.freedesktop.DBus.Error.UnknownMethod", "No such method", dbus.service.unique);
+}
+
 // A call to the portal (the service's own).
 static void dbus_service_call(struct dbus_client *from, const struct dbus_message *m)
 {
@@ -3042,6 +3282,11 @@ static void dbus_service_call(struct dbus_client *from, const struct dbus_messag
         if (dbus_equal(m->path, DBUS_PATH_NOTIFY))
         {
                 dbus_notify_call(from, m);
+                return;
+        }
+        if (dbus_equal(m->path, DBUS_PATH_WATCHER))
+        {
+                dbus_watcher_call(from, m);
                 return;
         }
         if (dbus_common(from, m, dbus.service.unique, dbus_introspect_portal))
@@ -3546,7 +3791,8 @@ DBUS_API int dbus_start(const struct dbus_host *host)
         dbus_text(dbus.service.unique, sizeof dbus.service.unique, ":1.1");
         dbus_name_add(DBUS_NAME_PORTAL, DBUS_SERVICE, 0);
         dbus_name_add(DBUS_NAME_NOTIFY, DBUS_SERVICE, 0);
-        dbus.service.names = 2;
+        dbus_name_add(DBUS_NAME_WATCHER, DBUS_SERVICE, 0);
+        dbus.service.names = 3;
         return 0;
 }
 
@@ -3709,6 +3955,7 @@ DBUS_API void dbus_drop(long slot)
                         }
                 }
                 dbus_name_changed(c->unique, c->unique, "");
+                dbus_watcher_gone(c->id);
         }
         dbus.host->release(dbus.host->context, c, (long)sizeof *c);
 }
