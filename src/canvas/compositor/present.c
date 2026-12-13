@@ -1387,6 +1387,11 @@ static b64 compositor_wall_turn_of(positive step)
         return (b64)(step % COMPOSITOR_WALL_TURN_STEPS) * UI_ONE / COMPOSITOR_WALL_TURN_STEPS;
 }
 
+static int compositor_wall_making(void)
+{
+        return compositor_wall_job.pixels != null;
+}
+
 static positive compositor_wall_due(positive now)
 {
         // A window shown straight covers the wallpaper: its moon's step (a picture drawn on the processor, on threads of its own) is not
@@ -1507,6 +1512,15 @@ static void compositor_wall_keep(void)
                 compositor_wall_stepped = compositor_wall_step_now(), compositor_wall_turn = compositor_wall_turn_of(compositor_wall_stepped);
         memory_copy(job->key, now, sizeof(now));
         compositor_wall_start(compositor_wall_turn, 0);
+}
+
+static void compositor_wall_finish(void)
+{
+        if (!compositor_wall_job.pixels)
+                return;
+        while (!__atomic_load_n(&compositor_wall_job.done, __ATOMIC_ACQUIRE))
+                thread_wait(&compositor_wall_job.done, 0);
+        compositor_wall_take();
 }
 
 // The frames of a present and the row of each: the rows' (compositor_rows_make), as many as the rows in use have.
