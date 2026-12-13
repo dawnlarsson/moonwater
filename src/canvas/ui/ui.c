@@ -7325,13 +7325,19 @@ static fn ui_kit_start(struct ui address_to ui, int edge, int baseline, string_a
         ui_kit_start_at(ui, edge, baseline, text, type, ui_types[type].size, argb, stroke, low, high);
 }
 
-// The baseline of a role's line box whose top is top (device pixels): the line's half-leading above the face's ascent.
-static int ui_kit_baseline(struct ui address_to ui, int top, int type)
+// The baseline of a role's line box whose top is top (device pixels) at a size of its own: the line's half-leading above the face's ascent.
+static int ui_kit_baseline_size(struct ui address_to ui, int top, int type, int size)
 {
         const struct ui_type address_to t = &ui_types[type];
         const font_face address_to face = t->mono && ui->mono ? ui->mono : t->bold && ui->bold ? ui->bold : ui->regular;
-        font_metrics metrics = font_metrics_at(face, ui_em(ui, t->size));
+        font_metrics metrics = font_metrics_at(face, ui_em(ui, size));
         return top + (t->line * ui->scale / 100 - metrics.cell_height) / 2 + metrics.baseline;
+}
+
+// The baseline at the role's own size.
+static int ui_kit_baseline(struct ui address_to ui, int top, int type)
+{
+        return ui_kit_baseline_size(ui, top, type, ui_types[type].size);
 }
 
 // The press channel, --press-x/-y and --press-tx/-ty:
