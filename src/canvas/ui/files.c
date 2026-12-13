@@ -3257,9 +3257,9 @@ static fn files_button_event(const struct window_event address_to event, b32 dow
         if (event->a == UI_POINTER_LEFT && !down && files.carry_press)
         {
                 files.carry_press = false;
-                if (ui_point(files.carry_px, l->x, l->w) >= l->x && files.carry_py >= l->y && files.carry_py < l->y + l->h)
+                if (ui_kit.pointer_x >= l->x && ui_kit.pointer_x < l->x + l->w && ui_kit.pointer_y >= l->y && ui_kit.pointer_y < l->y + l->h)
                 {
-                        int at = ui_list_hit(ui, l, files.carry_px, files.carry_py);
+                        int at = ui_list_hit(ui, l, ui_kit.pointer_x, ui_kit.pointer_y);
                         const struct files_entry address_to e = at >= 0 ? files_model_entry(m, (p32)at) : null;
                         if (!e || e->kind == FILES_KIND_DIRECTORY)
                                 files_carry_drop(e ? at : -1);
