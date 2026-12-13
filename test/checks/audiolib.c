@@ -26,6 +26,7 @@
 #define offset_of(type, member) offsetof(type, member)
 #endif
 #include "../../src/audio/mix.c"
+#include "../../src/canvas/canvas_hot.asm.c" // audio_gain_ramp_f32, which mix.c calls
 /*
         CHECK_audiolib: lib.c's audio routines, the loops of the sound server's mixing core (src/audio/mix.c), on the
         three machines and on every body of each: x86_64 once for AVX2 with FMA, once for AVX2 without it and once for
