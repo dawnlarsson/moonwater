@@ -31,6 +31,7 @@
 #define SOFTWARE_FIELDS 8     // a line's fields (six at most from apps.c) and the two the app makes of them
 #define SOFTWARE_STATUS 512   // the status line's bytes
 #define SOFTWARE_TEXT 256     // the words searched for
+#define SOFTWARE_AUTOUPDATE_PATH "/root/software.autoupdate"
 
 enum
 {
@@ -102,9 +103,54 @@ static struct
         int again; // a group whose rows are to be read again once the job running ends (plus one; 0 none)
         int icon_side; // the side a row's symbol was last drawn at, device pixels: a search's icons are made at it
         positive pictures_seen; // the registry's count of pictures made, as the rows were last drawn with them
+        b32 autoupdate; // persisted in SOFTWARE_AUTOUPDATE_PATH ("on\n" / "off\n")
 } software;
 
 static struct ui_app software_app;
+
+/* ---- auto-update preference ---- */
+
+static fn software_autoupdate_load(void)
+{
+        bipolar handle = system_open_at_mode(AT_FDCWD, (string_address)SOFTWARE_AUTOUPDATE_PATH, O_RDONLY | O_NOFOLLOW | O_CLOEXEC, 0);
+        char buf[16];
+        bipolar got;
+
+        software.autoupdate = false;
+        if (handle < 0)
+                return;
+        got = system_call_3(syscall(read), (positive)handle, (positive)buf, sizeof(buf) - 1);
+        system_close(handle);
+        if (got >= 2 && buf[0] == 'o' && buf[1] == 'n' && (got == 2 || buf[2] == '\n' || buf[2] == '\r' || buf[2] == ' '))
+                software.autoupdate = true;
+}
+
+static b32 software_autoupdate_save(b32 on)
+{
+        char temp[96];
+        const char address_to text = on ? "on\n" : "off\n";
+        positive len = on ? 3 : 4, at;
+        bipolar handle;
+        b32 ok = false;
+
+        string_copy_bounded((string_address)temp, (string_address)SOFTWARE_AUTOUPDATE_PATH ".new.", sizeof(temp));
+        at = string_length((string_address)temp);
+        if (at + 24 >= sizeof(temp))
+                return false;
+        at += positive_into_string((p8 address_to)(temp + at), (positive)system_call(syscall(getpid)));
+        temp[at] = 0;
+        if ((handle = system_open_at_mode(AT_FDCWD, (string_address)temp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644)) < 0)
+                return false;
+        ok = system_write_all((positive)handle, text, len) == len;
+        system_close(handle);
+        if (!ok || system_rename_at(AT_FDCWD, (string_address)temp, AT_FDCWD, (string_address)SOFTWARE_AUTOUPDATE_PATH, 0) != 0)
+        {
+                system_call_3(syscall(unlinkat), (positive)AT_FDCWD, (positive)temp, 0);
+                return false;
+        }
+        software.autoupdate = on;
+        return true;
+}
 
 /* ---- the rows ---- */
 
@@ -342,26 +388,40 @@ static fn software_describe(int id, struct ui_row address_to row)
                 row->kind = UI_ROW_CHOICE, row->dim = software_busy() || none;
                 return;
         }
-        // A source: its label, its state and its bowl's size; Set up where it is not, Update where it is ready.
-        row->label = (const char address_to)software_field(group, id, 4);
-        row->about = software_size_words(id, size[0], sizeof(size[0]));
-        row->note = software_state_words(id);
-        if (software_is(group, id, 1, "unavailable"))
-                return (void)(row->dim = true);
-        row->kind = UI_ROW_BUTTON, row->dim = software_busy();
-        row->words = software_is(group, id, 1, "ready") ? WORDS(software_update) : software_is(group, id, 1, "other") ? WORDS(software_take_away)
-                                                                                                                  : WORDS(software_set_up);
-        // The bowl's removal: in the row's menu and on Delete, for a source whose bowl is there.
-        row->remove = !software_is(group, id, 1, "not-set-up");
+        // Sources page: row 0 is the Auto-update switch; rows 1..N are the package managers.
+        if (id == 0)
+        {
+                row->section = 1, row->header = "Updates";
+                row->label = "Automatic updates";
+                row->about = "Keep installed apps and package managers up to date";
+                row->kind = UI_ROW_SWITCH, row->on = software.autoupdate;
+                return;
+        }
+        {
+                int src = id - 1;
+                row->section = 2, row->header = WORDS(software_sources);
+                // A source: its label, its state and its bowl's size; Set up where it is not, Update where it is ready.
+                row->label = (const char address_to)software_field(group, src, 4);
+                row->about = software_size_words(src, size[0], sizeof(size[0]));
+                row->note = software_state_words(src);
+                if (software_is(group, src, 1, "unavailable"))
+                        return (void)(row->dim = true);
+                row->kind = UI_ROW_BUTTON, row->dim = software_busy();
+                row->words = software_is(group, src, 1, "ready") ? WORDS(software_update) : software_is(group, src, 1, "other") ? WORDS(software_take_away)
+                                                                                                                          : WORDS(software_set_up);
+                // The bowl's removal: in the row's menu and on Delete, for a source whose bowl is there.
+                row->remove = !software_is(group, src, 1, "not-set-up");
+        }
 }
 
 static fn software_rebuild(void)
 {
         const struct software_rows address_to r = &software.rows[software.page.chosen];
+        int total = r->count + (software.page.chosen == SOFTWARE_SOURCES ? 1 : 0);
 
-        software.list.ids = r->count;
+        software.list.ids = total;
         ui_list_begin(&software.list);
-        for (int id = 0; id < r->count; id++)
+        for (int id = 0; id < total; id++)
                 ui_list_add(&software.list, id);
         ui_list_end(&software.list);
         software.list.empty = software.page.chosen == SOFTWARE_SEARCH && !software.searched[0] ? WORDS(software_search_first)
@@ -580,6 +640,14 @@ static fn software_act(int id, int way)
         int group = software.page.chosen;
 
         (void)way;
+        if (group == SOFTWARE_SOURCES && id == 0)
+        {
+                if (!software_autoupdate_save(!software.autoupdate))
+                        software_say("Could not save auto-update setting");
+                return ui_page_redraw(&software.page);
+        }
+        if (group == SOFTWARE_SOURCES)
+                id--;
         if (id < 0 || id >= software.rows[group].count)
                 return;
         if (software_busy())
@@ -659,7 +727,7 @@ static fn software_managed(void)
         if (software_busy())
                 return software_say(WORDS(software_wait));
         if (software.page.chosen == SOFTWARE_SOURCES)
-                return software_take_away(id);
+                return id > 0 ? software_take_away(id - 1) : (void)0;
         if (software.page.chosen == SOFTWARE_INSTALLED || software_is(software.page.chosen, id, 3, "installed"))
                 software_remove(software.page.chosen, id);
 }
@@ -908,7 +976,12 @@ static fn software_close(void)
 }
 
 static p32 software_menu_flags(int id) { (void)id; return UI_LIST_MENU_HAS_COPY | UI_LIST_MENU_HAS_COPY_ROW; }
-static const char address_to software_copy(int id) { return (const char address_to)software_field(software.page.chosen, id, 1); }
+static const char address_to software_copy(int id)
+{
+        if (software.page.chosen == SOFTWARE_SOURCES)
+                return id > 0 ? (const char address_to)software_field(SOFTWARE_SOURCES, id - 1, 0) : "Automatic updates";
+        return (const char address_to)software_field(software.page.chosen, id, 1);
+}
 static const struct ui_list_menu software_menu = {.flags = software_menu_flags, .copy = software_copy};
 
 static fn software_changed(int top, int bottom) { ui_page_damage(&software.page, top, bottom); }
@@ -924,6 +997,7 @@ static int software_open(void)
         software.list.describe = software_describe, software.list.damaged = software_changed, software.list.wrap = true, software.list.menu = &software_menu;
         software.list.hover = software.list.down = software.list.focus = -1;
         software.page.chosen = SOFTWARE_INSTALLED, software.page.menu_row = -1, software.page.pane = 1, software.choosing = -1;
+        software_autoupdate_load();
         software_size((unsigned int)width, (unsigned int)(height < room ? height : room > 0 ? room : height));
         ui_free(t, software.own.row, software.width, software.height, ui_px(&software.ui, 12));
         ui_apps_fresh((b64)ui_kit_time());
