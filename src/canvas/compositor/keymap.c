@@ -424,17 +424,9 @@ static void compositor_xkb_put(struct compositor_xkb_buf *b, const char *s)
 static void compositor_xkb_u32(struct compositor_xkb_buf *b, unsigned int v)
 {
         char buf[12];
-        unsigned int n = 0;
 
-        do
-                buf[n++] = (char)('0' + v % 10);
-        while (v /= 10);
-        while (n)
-        {
-                char ch[2] = {buf[--n], 0};
-
-                compositor_xkb_put(b, ch);
-        }
+        buf[positive_into_string((p8 *)buf, v)] = 0;
+        compositor_xkb_put(b, buf);
 }
 
 static void compositor_xkb_sym(struct compositor_xkb_buf *b, unsigned int c)
