@@ -3437,7 +3437,10 @@ static void compositor_wl_row_do(void *context, int row, long what, long a, long
                 break;
         case WAYLAND_DO_ATTENTION: compositor_attention(row, a != 0); break;
         case WAYLAND_DO_LAYER: compositor_layer_set(row, (signed char)a, (int)b); break;
-        case WAYLAND_DO_PINCH_WANT: compositor.table->pinch_wanted[row] = a ? 1u : 0u; break;
+        case WAYLAND_DO_PINCH_WANT:
+                if (compositor.table)
+                        compositor.table->pinch_wanted[row] = a ? 1u : 0u;
+                break;
         case WAYLAND_DO_MOVE: (void)compositor_grab_begin_client(row, 0, 1, 0); break;
         case WAYLAND_DO_PLACE:
                 if (compositor.table && compositor.table->popup_parent[row])
