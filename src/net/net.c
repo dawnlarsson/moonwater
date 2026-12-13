@@ -3305,7 +3305,7 @@ static bool crypto_aesgcm_open(crypto_aesgcm_key address_to key,
 
         crypto_aesgcm_crypt(key, iv, aad, aad_length, text, text_length, got,
                             false);
-        valid = crypto_same(got, tag, 16);
+        valid = aes_core_ct_equal(got, tag, 16) != 0;
         if (!valid)
                 crypto_forget(text, text_length);
         crypto_forget(got, sizeof got);
@@ -3504,7 +3504,7 @@ static bool crypto_siv_open(const crypto_siv_key address_to key,
 
         crypto_siv_ctr(key, tag, text, length);
         crypto_siv_s2v(key, parts, lengths, count, text, length, v);
-        valid = crypto_same(v, tag, 16);
+        valid = aes_core_ct_equal(v, tag, 16) != 0;
         if (!valid)
                 crypto_forget(text, length);
         crypto_forget(v, sizeof v);
@@ -6453,52 +6453,10 @@ _Static_assert(sizeof(p64) == sizeof(der_u64), "p64 must be 8 bytes for asn1_der
 _Static_assert(sizeof(bool) == sizeof(der_u8), "bool must be 1 byte for asn1_der");
 _Static_assert(ASN1_DER_OK == TLS_OK && ASN1_DER_FAIL == TLS_FAIL, "ASN1_DER_* mismatch");
 
-static COLD bipolar tls_asn1_length(p8 address_to bytes, positive size,
-                               positive address_to at, positive address_to length)
-{
-        return (bipolar)asn1_der_length(bytes, size, at, length);
-}
-
 static COLD bipolar tls_asn1_enter(p8 address_to bytes, positive size, p8 tag,
                               positive address_to at, positive address_to stop)
 {
         return (bipolar)asn1_der_enter(bytes, size, tag, at, stop);
-}
-
-/* Past one value of whatever tag it carries: entering it and then taking its
-   end for the next value's start is the whole of skipping it. */
-static COLD bipolar tls_asn1_skip(p8 address_to bytes, positive size, positive address_to at)
-{
-        return (bipolar)asn1_der_skip(bytes, size, at);
-}
-
-/* One whole value of the given tag, header included, and past it. */
-static COLD bipolar tls_asn1_take(p8 address_to bytes, positive size, p8 tag,
-                                  positive address_to at,
-                                  p8 address_to address_to value,
-                                  positive address_to length)
-{
-        return (bipolar)asn1_der_take(bytes, size, tag, at,
-                                      (const der_u8 **)value, length);
-}
-
-/* A BOOLEAN DEFAULT FALSE: basicConstraints' cA, an Extension's critical.
-   DER omits a component carrying its default value, so one that is
-   encoded can only be canonical TRUE; accepting FALSE lets BER and DER
-   validators disagree over the same signed bytes. None of 1,900
-   certificates served by 652 public HTTPS hosts (2026-09-28) spells
-   either FALSE. */
-static COLD bipolar tls_asn1_true(p8 address_to bytes, positive stop,
-                                  positive address_to at, bool address_to value)
-{
-        return (bipolar)asn1_der_true(bytes, stop, at, (der_u8 *)value);
-}
-
-/* RSA AlgorithmIdentifier parameters: the historical NULL, or nothing. */
-static COLD bool tls_null_or_absent(p8 address_to der, positive at,
-                                    positive stop)
-{
-        return asn1_der_null_or_absent(der, at, stop) != 0;
 }
 
 static COLD bool tls_oid_is(const p8 address_to bytes, positive length,
@@ -6529,24 +6487,6 @@ static COLD bipolar tls_parse_version(p8 address_to der, positive size,
         address_to version = der[address_to at];
         address_to at = version_stop;
         return TLS_OK;
-}
-
-/* X.690 DER OBJECT IDENTIFIER content: each subidentifier is base-128 with
-   bit 8 as continuation, minimally encoded, so its first octet is never 0x80
-   and its last octet clears the continuation bit.  A 0x80 inside an arc is
-   seven zero bits and stays valid (81 80 00 is 16384).  Checking contents,
-   not only tag and length, matters to extension identity: a non-canonical
-   spelling could otherwise evade duplicate-OID detection.  Long-form OID
-   length is already refused by tls_asn1_length. */
-static COLD bool tls_oid_content_der(const p8 address_to bytes, positive length)
-{
-        return asn1_der_oid_content(bytes, length) != 0;
-}
-
-static COLD bipolar tls_asn1_enter_oid(p8 address_to bytes, positive size,
-                                  positive address_to at, positive address_to stop)
-{
-        return (bipolar)asn1_der_enter_oid(bytes, size, at, stop);
 }
 
 /*
@@ -6697,17 +6637,6 @@ static COLD bool tls_general_names_meet(byte_reader one, byte_reader two)
         return false;
 }
 
-/* DER INTEGERs used for keys and ECDSA signatures are strictly positive and
-   minimally encoded.  Return the magnitude without the one permitted sign
-   octet. */
-static COLD bool tls_positive_integer(p8 address_to bytes, positive at,
-                                 positive stop, positive address_to value_at,
-                                 positive address_to value_length)
-{
-        return asn1_der_positive_integer(bytes, at, stop, value_at,
-                                         value_length) != 0;
-}
-
 /* The certificate signature algorithms: ecdsa-with-SHA256/384/512
    (1.2.840.10045.4.3.2-4) and sha256/384/512WithRSAEncryption
    (1.2.840.113549.1.1.11-13).  The kind is 1-3 for ECDSA and 5-7 for
@@ -6744,13 +6673,13 @@ static COLD bool tls_signature_algorithm(p8 address_to der, positive size,
         if (tls_asn1_enter(der, size, 0x30, at, address_of alg_stop))
                 return false;
         oid_at = address_to at;
-        if (tls_asn1_enter_oid(der, alg_stop, address_of oid_at,
+        if (asn1_der_enter_oid(der, alg_stop, address_of oid_at,
                                address_of oid_stop))
                 return false;
 
         kind = tls_signature_kind(der + oid_at, oid_stop - oid_at);
         if (!kind || (oid_stop != alg_stop &&
-                      (!(kind & 4) || !tls_null_or_absent(der, oid_stop, alg_stop))))
+                      (!(kind & 4) || !asn1_der_null_or_absent(der, oid_stop, alg_stop))))
                 return false;
 
         address_to oid = der + oid_at;
@@ -7158,7 +7087,7 @@ static COLD bool tls_parse_san(p8 address_to value, positive length,
                     name_stop - at != 16)
                         return false;
                 if (tag == 0x88 &&
-                    !tls_oid_content_der(value + at, name_stop - at))
+                    !asn1_der_oid_content(value + at, name_stop - at))
                         return false;
                 /* A wildcard is the only name that reads the suffix list:
                    start its decode now, before the names are matched. */
@@ -7354,7 +7283,7 @@ static COLD p8 tls_directory_within(p8 address_to name, positive length,
                                     ava_stop != rdn_stop[k])
                                         return TLS_UNSURE;
                                 value[k] = rdn[k];
-                                if (tls_asn1_skip(der[k], ava_stop,
+                                if (asn1_der_skip(der[k], ava_stop,
                                                   address_of value[k]) ||
                                     value[k] >= ava_stop)
                                         return TLS_UNSURE;
@@ -7539,8 +7468,8 @@ static COLD bipolar tls_parse_ecdsa_sig(p8 address_to sig, positive length,
 
                 if (tls_asn1_enter(sig, stop, 0x02, address_of at,
                                    address_of value_stop) ||
-                    !tls_positive_integer(sig, at, value_stop, address_of value_at,
-                                          address_of value_length) ||
+                    !asn1_der_positive_integer(sig, at, value_stop, address_of value_at,
+                                               address_of value_length) ||
                     value_length > 48)
                         return TLS_FAIL;
                 address_to into_length[k] = value_length;
@@ -7623,24 +7552,7 @@ typedef struct
         bool unsupported_critical;
 } tls_cert;
 
-static COLD bool tls_date_value(p8 tag, p8 address_to text, positive length,
-                           p64 address_to value)
-{
-        return asn1_der_date_value(tag, text, length, value) != 0;
-}
-
-/* An OCSP time: GeneralizedTime in every year (RFC 6960 4.2.1), held to the
-   one spelling RFC 5280 4.1.2.5.2 allows it, YYYYMMDDHHMMSSZ. From 2050 on
-   that is tls_date_value's own GeneralizedTime; before, its digits past the
-   century are the UTCTime of the same moment, and the century has to be the
-   one that UTCTime implies (so 1950 through 2049). */
-static COLD bool tls_date_general(p8 address_to text, positive length,
-                                  p64 address_to value)
-{
-        return asn1_der_date_general(text, length, value) != 0;
-}
-
-/* A date as tls_date_value keeps it, YYYYMMDDHHMMSS, as seconds from the
+/* A date as asn1_der_date_value keeps it, YYYYMMDDHHMMSS, as seconds from the
    start of year 0 of the proleptic Gregorian calendar (the days are
    Hinnant's days_from_civil): how far apart two dates are, for the clock
    skew a revocation answer is allowed. 0 for 0. */
@@ -7664,8 +7576,8 @@ static COLD bipolar tls_parse_validity(p8 address_to der, positive size,
                 tag = der[address_to at];
                 if (tls_asn1_enter(der, validity_stop, tag, at,
                                    address_of time_stop) ||
-                    !tls_date_value(tag, der + address_to at,
-                                    time_stop - address_to at, times[k]))
+                    !asn1_der_date_value(tag, der + address_to at,
+                                         time_stop - address_to at, times[k]))
                         return TLS_FAIL;
                 address_to at = time_stop;
         }
@@ -7683,7 +7595,7 @@ static COLD bipolar tls_parse_basic_constraints(p8 address_to value, positive le
 
         if (tls_asn1_enter(value, length, 0x30, address_of at, address_of stop) ||
             stop != length ||
-            tls_asn1_true(value, stop, address_of at, address_of cert->ca))
+            asn1_der_true(value, stop, address_of at, (der_u8 *)address_of cert->ca))
                 return TLS_FAIL;
         if (at < stop && value[at] == 0x02)
         {
@@ -7757,7 +7669,7 @@ static COLD bipolar tls_parse_extended_key_usage(p8 address_to value, positive l
         {
                 positive oid_stop = 0;
 
-                if (tls_asn1_enter_oid(value, stop, address_of at,
+                if (asn1_der_enter_oid(value, stop, address_of at,
                                        address_of oid_stop))
                         return TLS_FAIL;
                 if (tls_oid_is(value + at, oid_stop - at, tls_oid_server_auth, 8))
@@ -7792,7 +7704,7 @@ static COLD fn tls_parse_ca_issuers(p8 address_to value, positive length,
 
                 if (tls_asn1_enter(value, stop, 0x30, address_of at,
                                    address_of access_stop) ||
-                    tls_asn1_enter_oid(value, access_stop, address_of at,
+                    asn1_der_enter_oid(value, access_stop, address_of at,
                                        address_of location))
                         return;
                 if (tls_oid_is(value + at, location - at, ca_issuers, 8) &&
@@ -7969,7 +7881,7 @@ static COLD bipolar tls_parse_extensions(p8 address_to der, positive tbs_stop,
                    them as ignorable on a v1 certificate accepts a structure
                    X.509 never defined. */
                 if (!version || address_to seen ||
-                    tls_asn1_skip(der, tbs_stop, address_of at))
+                    asn1_der_skip(der, tbs_stop, address_of at))
                         return TLS_FAIL;
                 address_to seen = true;
         }
@@ -8003,7 +7915,7 @@ static COLD bipolar tls_parse_extensions(p8 address_to der, positive tbs_stop,
                                    address_of extension_stop))
                         return TLS_FAIL;
                 oid_at = at;
-                if (tls_asn1_enter_oid(der, extension_stop, address_of oid_at,
+                if (asn1_der_enter_oid(der, extension_stop, address_of oid_at,
                                        address_of oid_stop))
                         return TLS_FAIL;
                 /* RFC 5280 permits one instance of an extension in a
@@ -8022,8 +7934,8 @@ static COLD bipolar tls_parse_extensions(p8 address_to der, positive tbs_stop,
                 seen_oid[seen_count] = der + oid_at;
                 seen_length[seen_count++] = oid_stop - oid_at;
                 at = oid_stop;
-                if (tls_asn1_true(der, extension_stop, address_of at,
-                                  address_of critical) ||
+                if (asn1_der_true(der, extension_stop, address_of at,
+                                  (der_u8 *)address_of critical) ||
                     tls_asn1_enter(der, extension_stop, 0x04, address_of at,
                                    address_of value_stop) ||
                     value_stop != extension_stop)
@@ -8173,7 +8085,8 @@ static COLD bipolar tls_parse_cert(p8 address_to der, positive length,
         if (tls_asn1_enter(der, length, 0x30, address_of at, address_of stop) ||
             stop != length)
                 return TLS_FAIL;
-        if (tls_asn1_take(der, length, 0x30, address_of at, address_of cert->tbs,
+        if (asn1_der_take(der, length, 0x30, address_of at,
+                          (const der_u8 **)address_of cert->tbs,
                           address_of cert->tbs_length))
                 return TLS_FAIL;
         if (!tls_signature_algorithm(der, stop, address_of at,
@@ -8201,9 +8114,9 @@ static COLD bipolar tls_parse_cert(p8 address_to der, positive length,
 
                 if (tls_asn1_enter(der, tbs_stop, 0x02, address_of at,
                                    address_of serial_stop) ||
-                    !tls_positive_integer(der, at, serial_stop,
-                                          address_of value_at,
-                                          address_of value_length))
+                    !asn1_der_positive_integer(der, at, serial_stop,
+                                               address_of value_at,
+                                               address_of value_length))
                         return TLS_FAIL;
                 cert->serial = der + at;
                 cert->serial_length = serial_stop - at;
@@ -8220,11 +8133,13 @@ static COLD bipolar tls_parse_cert(p8 address_to der, positive length,
                     memory_compare(tbs_oid, cert->sig_oid, tbs_oid_length))
                         return TLS_FAIL;
         }
-        if (tls_asn1_take(der, tbs_stop, 0x30, address_of at,
-                          address_of cert->issuer, address_of cert->issuer_length) ||
+        if (asn1_der_take(der, tbs_stop, 0x30, address_of at,
+                          (const der_u8 **)address_of cert->issuer,
+                          address_of cert->issuer_length) ||
             tls_parse_validity(der, tbs_stop, address_of at, cert) ||
-            tls_asn1_take(der, tbs_stop, 0x30, address_of at,
-                          address_of cert->subject, address_of cert->subject_length))
+            asn1_der_take(der, tbs_stop, 0x30, address_of at,
+                          (const der_u8 **)address_of cert->subject,
+                          address_of cert->subject_length))
                 return TLS_FAIL;
 
         cert->spki = der + at;
@@ -8234,7 +8149,7 @@ static COLD bipolar tls_parse_cert(p8 address_to der, positive length,
         if (tls_asn1_enter(der, spki_stop, 0x30, address_of at, address_of alg_stop))
                 return TLS_FAIL;
         param_at = at;
-        if (tls_asn1_enter_oid(der, alg_stop, address_of param_at,
+        if (asn1_der_enter_oid(der, alg_stop, address_of param_at,
                                address_of oid_stop))
                 return TLS_FAIL;
 
@@ -8258,7 +8173,7 @@ static COLD bipolar tls_parse_cert(p8 address_to der, positive length,
                 positive curve_stop = 0;
                 positive coord;
 
-                if (tls_asn1_enter_oid(der, alg_stop, address_of oid_stop,
+                if (asn1_der_enter_oid(der, alg_stop, address_of oid_stop,
                                        address_of curve_stop) ||
                     curve_stop != alg_stop)
                         return TLS_FAIL;
@@ -8286,7 +8201,7 @@ static COLD bipolar tls_parse_cert(p8 address_to der, positive length,
                 positive value_at;
                 positive value_length;
 
-                if (!tls_null_or_absent(der, oid_stop, alg_stop))
+                if (!asn1_der_null_or_absent(der, oid_stop, alg_stop))
                         return TLS_FAIL;
 
                 cert->curve = 3;
@@ -8295,9 +8210,9 @@ static COLD bipolar tls_parse_cert(p8 address_to der, positive length,
                     rsa_stop != bit_stop ||
                     tls_asn1_enter(der, rsa_stop, 0x02, address_of at,
                                    address_of n_stop) ||
-                    !tls_positive_integer(der, at, n_stop,
-                                          address_of value_at,
-                                          address_of value_length))
+                    !asn1_der_positive_integer(der, at, n_stop,
+                                               address_of value_at,
+                                               address_of value_length))
                         return TLS_FAIL;
                 cert->modulus_length = value_length;
                 if (cert->modulus_length < 256 ||
@@ -8312,9 +8227,9 @@ static COLD bipolar tls_parse_cert(p8 address_to der, positive length,
                 if (tls_asn1_enter(der, rsa_stop, 0x02, address_of at,
                                    address_of e_stop))
                         return TLS_FAIL;
-                if (!tls_positive_integer(der, at, e_stop,
-                                          address_of value_at,
-                                          address_of value_length) ||
+                if (!asn1_der_positive_integer(der, at, e_stop,
+                                               address_of value_at,
+                                               address_of value_length) ||
                     value_length > sizeof(cert->exponent))
                         return TLS_FAIL;
                 cert->exponent = 0;
@@ -8400,10 +8315,10 @@ static COLD bool tls_der_time(byte_reader address_to reader, bool generalized,
         text = tls_der_value(reader, tag);
         return byte_reader_ok(&text) &&
                (generalized
-                    ? tls_date_general((p8 address_to)byte_reader_here(&text),
-                                       byte_reader_left(&text), value)
-                    : tls_date_value(tag, (p8 address_to)byte_reader_here(&text),
-                                     byte_reader_left(&text), value));
+                    ? asn1_der_date_general((p8 address_to)byte_reader_here(&text),
+                                            byte_reader_left(&text), value)
+                    : asn1_der_date_value(tag, (p8 address_to)byte_reader_here(&text),
+                                          byte_reader_left(&text), value));
 }
 
 /* The next Extension of an Extensions list's contents: its OID, its
@@ -8425,7 +8340,7 @@ static COLD bool tls_der_extension(byte_reader address_to list,
         address_to critical = tls_der_flag(&extension, 0x01);
         address_to value = tls_der_value(&extension, 0x04);
         if (!byte_reader_end(&extension) ||
-            !tls_oid_content_der(byte_reader_here(oid), byte_reader_left(oid)) ||
+            !asn1_der_oid_content(byte_reader_here(oid), byte_reader_left(oid)) ||
             seen->count == TLS_LIST_EXTENSIONS)
                 goto refused;
         for (positive k = 0; k < seen->count; k++)
@@ -10594,8 +10509,8 @@ static COLD fn tls_install_handshake_keys(tls_conn address_to tls,
                                           p8 address_to shared,
                                           positive shared_length)
 {
-        crypto_hkdf_extract((p8 address_to)tls_derived_early, 32, shared,
-                            shared_length, tls->hs_secret);
+        crypto_hmac_sha256((p8 address_to)tls_derived_early, 32, shared,
+                           shared_length, tls->hs_secret);
         tls_derive_secret(tls->hs_secret, "c hs traffic",
                           address_of tls->transcript, tls->c_hs_traffic);
         tls_derive_secret(tls->hs_secret, "s hs traffic",
@@ -10614,7 +10529,7 @@ static COLD fn tls_derive_app_keys(tls_conn address_to tls)
         memory_fill(zeros, 0, 32);
         tls_expand_label(tls->hs_secret, "derived", tls_empty_sha256, 32,
                          derived, 32);
-        crypto_hkdf_extract(derived, 32, zeros, 32, master);
+        crypto_hmac_sha256(derived, 32, zeros, 32, master);
         tls_derive_secret(master, "c ap traffic", address_of tls->transcript,
                           tls->c_ap_traffic);
         tls_derive_secret(master, "s ap traffic", address_of tls->transcript,
@@ -10714,7 +10629,7 @@ static COLD bipolar tls_check_finished(tls_conn address_to tls, p8 address_to ve
                 tls12_verify_data(tls, "server finished", expect);
         else
                 tls_finished_mac(tls, tls->s_hs_traffic, expect);
-        same = crypto_same(expect, verify, size);
+        same = aes_core_ct_equal(expect, verify, size) != 0;
         crypto_forget(expect, sizeof expect);
         return same ? TLS_OK : TLS_FAIL;
 }
