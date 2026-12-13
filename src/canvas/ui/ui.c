@@ -4845,14 +4845,9 @@ static inline int language_week(void)
         return language.week ? (int)language.week - 1 : 1;
 }
 
-static unsigned int language_hash(const char address_to text)
-{
-        return hash_fnv1a(2166136261u, text, string_length((string_address)text));
-}
-
 static const char address_to language_keyed_of(const char address_to english)
 {
-        unsigned int at = language_hash(english) & (LANGUAGE_KEYED - 1);
+        unsigned int at = hash_fnv1a(2166136261u, english, string_length((string_address)english)) & (LANGUAGE_KEYED - 1);
         while (language.keyed[at].key)
         {
                 if (string_equals((string_address)language.keyed[at].key, (string_address)english))
@@ -4948,7 +4943,7 @@ static fn language_put(char address_to key, char address_to text)
                 key++;
                 if (language.keyed_count >= LANGUAGE_KEYED / 4 * 3)
                         return;
-                at = language_hash(key) & (LANGUAGE_KEYED - 1);
+                at = hash_fnv1a(2166136261u, key, string_length((string_address)key)) & (LANGUAGE_KEYED - 1);
                 while (language.keyed[at].key && !string_equals((string_address)language.keyed[at].key, (string_address)key))
                         at = (at + 1) & (LANGUAGE_KEYED - 1);
                 language.keyed_count += !language.keyed[at].key;
