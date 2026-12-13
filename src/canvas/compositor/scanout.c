@@ -924,10 +924,6 @@ static positive compositor_flip_wait(positive now);
         callbacks with no card's flip to pace it had them 16.8 ms apart on a 16.667 ms screen, 59.5 frames a second and a frame
         of drift every two seconds; dated when it was due, the latenesses do not add up.
 */
-static positive compositor_frame_dated(positive last, positive period, positive stamp)
-{
-        return prows_frame_dated(last, period, stamp);
-}
 
 /*
         When the next present is due, and a present late in the period.
@@ -1006,18 +1002,6 @@ _Static_assert(sizeof(compositor_late) == sizeof(struct prows_late_state), "comp
 _Static_assert(PROWS_LEAD_SPARE == COMPOSITOR_LEAD_SPARE && PROWS_LEAD_CALM == COMPOSITOR_LEAD_CALM &&
                PROWS_LEAD_CALM_MOST == COMPOSITOR_LEAD_CALM_MOST && PROWS_LEAD_IDLE_NS == COMPOSITOR_LEAD_IDLE_NS &&
                PROWS_LEAD_WARM == COMPOSITOR_LEAD_WARM, "prows lead constants");
-
-static positive compositor_present_due(positive presented, positive period, positive vblank, positive lead, positive now)
-{
-        return prows_present_due(presented, period, vblank, lead, now);
-}
-
-// What a present is given before its vblank: the longest of the last presents timed (worst), half as much again, a millisecond, and what
-// misses widened it by. 0 (the old rule) when that does not fit in the period, with fewer than four presents timed, or with no period.
-static positive compositor_lead_of(positive worst, unsigned int timed, positive widen, positive period)
-{
-        return prows_lead_of(worst, timed, widen, period);
-}
 
 static positive compositor_present_lead(void); // after the metric rings it reads (compositor_metric_note)
 

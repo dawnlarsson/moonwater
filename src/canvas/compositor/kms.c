@@ -2031,7 +2031,7 @@ static void compositor_cursor_moved(positive now)
         if ((!dx && !dy) || took < CP_DYN_SAMPLE_NS)
                 return;
         compositor.cursor.last_x = compositor.pointer_x, compositor.cursor.last_y = compositor.pointer_y, compositor.cursor.last_ns = now;
-        far = (long long)compositor_isqrt((unsigned long long)(dx * dx + dy * dy));
+        far = (long long)ui_touch_isqrt((unsigned long long)(dx * dx + dy * dy));
         speed = far * 1000000000ll / (long long)took * 100 / (compositor.scale > 0 ? compositor.scale : 100);
         speed = speed < CP_DYN_SLOW ? 0 : speed > CP_DYN_FAST ? 256 : (speed - CP_DYN_SLOW) * 256 / (CP_DYN_FAST - CP_DYN_SLOW);
         if (speed)
@@ -2336,12 +2336,12 @@ HOT static void compositor_cursor_async_step(long dx, long dy, positive now)
                 compositor_cursor_lock_drop();
                 return;
         }
-        gain = compositor_gain_wanted(compositor_gain_of((int)dx, (int)dy, now > compositor_cursor_async.stamp ? now - compositor_cursor_async.stamp : 0),
+        gain = prast_gain_wanted((int)pointer_gain((int)dx, (int)dy, now > compositor_cursor_async.stamp ? now - compositor_cursor_async.stamp : 0),
                                       compositor_cursor_async.flat, compositor_cursor_async.sensitivity);
         compositor_cursor_async.stamp = now;
-        ax = compositor_accel((int)dx, &compositor_cursor_async.accel_x, gain);
-        ay = compositor_accel((int)dy, &compositor_cursor_async.accel_y, gain);
-        compositor_cursor_async_put(compositor_counts(compositor_cursor_async.x, ax), compositor_counts(compositor_cursor_async.y, ay), now);
+        ax = (int)pointer_scale((int)dx, &compositor_cursor_async.accel_x, (unsigned long long)(long long)gain);
+        ay = (int)pointer_scale((int)dy, &compositor_cursor_async.accel_y, (unsigned long long)(long long)gain);
+        compositor_cursor_async_put(prast_counts(compositor_cursor_async.x, ax), prast_counts(compositor_cursor_async.y, ay), now);
         compositor_cursor_lock_drop();
 }
 
@@ -2390,7 +2390,7 @@ HOT static void compositor_cursor_async_shift(int dx, int dy, positive now)
         if (__atomic_exchange_n(&compositor_cursor_async.lock, 1u, __ATOMIC_ACQUIRE))
                 return;
         if (compositor_cursor_async.active)
-                compositor_cursor_async_put(compositor_counts(compositor_cursor_async.x, dx), compositor_counts(compositor_cursor_async.y, dy), now);
+                compositor_cursor_async_put(prast_counts(compositor_cursor_async.x, dx), prast_counts(compositor_cursor_async.y, dy), now);
         compositor_cursor_lock_drop();
 }
 

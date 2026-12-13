@@ -841,7 +841,7 @@ static void compositor_access_move(int dx, int dy)
                 return;
         compositor_pointer_sync();
         track->lead_x = track->lead_y = 0;
-        compositor.real_x = compositor_counts(compositor.real_x, dx), compositor.real_y = compositor_counts(compositor.real_y, dy);
+        compositor.real_x = prast_counts(compositor.real_x, dx), compositor.real_y = prast_counts(compositor.real_y, dy);
         compositor.touch.hidden = 0;
         compositor_motion();
 }

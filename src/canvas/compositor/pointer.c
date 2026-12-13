@@ -31,28 +31,6 @@
 _Static_assert(CP_ACCEL_ONE == 1024 && CP_ACCEL_FLOOR == 1 && CP_ACCEL_CEILING == 8 && CP_ACCEL_MAX == 2560,
                "the curve pointer_gain is written for");
 
-// The integer root is ui.c's (ui_touch_isqrt, the same instructions for the same purpose); the compositor includes ui.c before
-// this file. Callers outside this file keep the name until their owners switch to ui_touch_isqrt.
-static inline INLINE CONST unsigned long long compositor_isqrt(unsigned long long value)
-{
-        return ui_touch_isqrt(value);
-}
-
-// The gain of one movement of the hand, dx and dy together, in the time since the last: the distance's whole root, the speed
-// in counts a millisecond, and the curve's gain at it, which are the library's instructions on each machine (pointer_gain).
-static int compositor_gain_of(int dx, int dy, unsigned long long interval)
-{
-        return (int)pointer_gain(dx, dy, interval);
-}
-
-// A count turned into pixels. The remainder is what stops a gain that is not
-// whole from dropping the fraction of every movement: a slow drag would come
-// up short of where it was aimed.
-static int compositor_accel(int delta, int *remainder, int gain)
-{
-        return (int)pointer_scale(delta, remainder, (unsigned long long)(long long)gain);
-}
-
 #define COMPOSITOR_POINTER_RAST_ASM_IMPLEMENTATION
 #if defined(__has_include)
 # if __has_include("pointer_rast.asm.c")
@@ -68,24 +46,6 @@ static int compositor_accel(int delta, int *remainder, int gain)
 
 _Static_assert(WINDOW_COORD_MAX == PRAST_COORD_MAX && CP_ACCEL_ONE == PRAST_ACCEL_ONE,
                "pointer.c constants != pointer_rast.asm.c");
-
-// A device's counts added up, held to WINDOW_COORD_MAX either way: an evdev value is any 32 bits a device (a USB one is
-// anyone's) chose, and two of them, or one past a place, overflowed the int they were added into.
-static int compositor_counts(int sum, long long more)
-{
-        return prast_counts(sum, more);
-}
-
-/*
-        The gain the hand has chosen: the curve's at the speed, or one to one when
-        `moonwater mouse acceleration off` says the curve is not wanted, times the
-        sensitivity in percent (`moonwater mouse sensitivity`; none given, or 100,
-        leaves the gain as it was, to the bit).
-*/
-static int compositor_gain_wanted(int gain, int flat, int percent)
-{
-        return prast_gain_wanted(gain, flat, percent);
-}
 
 /*
         What a keyboard's repeat is made of for `moonwater keyboard repeat`: the delay
@@ -103,13 +63,6 @@ static void compositor_repeat_target(int kept, int delay, int rate, const int ow
 {
         into[0] = kept & 1 ? delay : own[0];
         into[1] = kept & 2 ? compositor_repeat_period(rate) : own[1];
-}
-
-// Where a tablet's report is on a size: the report held to its range, then
-// the offset in it times the size over the range, rounded down.
-static int compositor_tablet(int value, int minimum, int maximum, int size)
-{
-        return prast_tablet(value, minimum, maximum, size);
 }
 
 /*

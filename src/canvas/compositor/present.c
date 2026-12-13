@@ -306,7 +306,7 @@ HOT static positive compositor_present_lead(void)
                 compositor_metric_worst_cached = worst_processor > worst ? worst_processor : worst;
                 compositor_metric_worst_dirty = 0;
         }
-        return compositor_lead_of(compositor_metric_worst_cached, compositor_metric_paths_count, compositor_late.composed.widen, compositor.period);
+        return prows_lead_of(compositor_metric_worst_cached, compositor_metric_paths_count, compositor_late.composed.widen, compositor.period);
 }
 
 /*
@@ -339,7 +339,7 @@ static positive compositor_present_at(int tearing, positive lead, positive now)
 
         if (tearing)
                 return now;
-        due = compositor_present_due(compositor.presented, compositor.period, compositor.flip_when, lead, now);
+        due = prows_present_due(compositor.presented, compositor.period, compositor.flip_when, lead, now);
         if (compositor.direct_row < 0 || compositor.flip_row != compositor.direct_row)
                 return due;
         return prows_cadence_slot(due, compositor.flip_when, compositor.period, lead, compositor_cadence.k);

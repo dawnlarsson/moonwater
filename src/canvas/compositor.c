@@ -2121,7 +2121,7 @@ static void compositor_present_pass(void)
                 {
                         positive after;
                         compositor_late_begin(lead, stamp);
-                        compositor.presented = compositor_late.aim ? stamp : compositor_frame_dated(compositor.presented, compositor.period, stamp);
+                        compositor.presented = compositor_late.aim ? stamp : prows_frame_dated(compositor.presented, compositor.period, stamp);
                         compositor_vrr_keep();
                         compositor_card.looped = 1;
 #ifdef CONFIG_MOONWATER_WAYLAND
@@ -2162,7 +2162,7 @@ static void compositor_present_pass(void)
                 if (stamp - compositor.presented >= period)
                 {
                         compositor_wl_idle();
-                        if (!compositor.damages) compositor.presented = compositor_frame_dated(compositor.presented, period, stamp);
+                        if (!compositor.damages) compositor.presented = prows_frame_dated(compositor.presented, period, stamp);
                 }
         }
 #endif

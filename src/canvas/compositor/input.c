@@ -3251,11 +3251,11 @@ static int compositor_report(positive now, positive stamp)
                 if (compositor_wl_locked())
                         return compositor_wl_counts(dx, dy, dx, dy, now), compositor_sling_sent++, moved;
 #endif
-                gain = compositor_gain_wanted(compositor_gain_of(dx, dy, now > compositor.stamp ? now - compositor.stamp : 0),
+                gain = prast_gain_wanted((int)pointer_gain(dx, dy, now > compositor.stamp ? now - compositor.stamp : 0),
                                               compositor.flat, compositor.sensitivity);
                 compositor.stamp = now;
-                ax = compositor_accel(dx, &compositor.accel_x, gain), ay = compositor_accel(dy, &compositor.accel_y, gain);
-                compositor.real_x = compositor_counts(compositor.real_x, ax), compositor.real_y = compositor_counts(compositor.real_y, ay);
+                ax = (int)pointer_scale(dx, &compositor.accel_x, (unsigned long long)(long long)gain), ay = (int)pointer_scale(dy, &compositor.accel_y, (unsigned long long)(long long)gain);
+                compositor.real_x = prast_counts(compositor.real_x, ax), compositor.real_y = prast_counts(compositor.real_y, ay);
 #ifdef CONFIG_MOONWATER_WAYLAND
                 compositor_wl_counts(ax, ay, dx, dy, now), compositor_wl_hold_keep();
 #endif
@@ -3443,7 +3443,7 @@ static void compositor_pad_apply(unsigned int at, positive now)
         int x, y, kind = compositor_pad_report(pad, &x, &y), pinch = compositor_pad_pinch(pad);
 
         if (kind == 1)
-                compositor.raw_x = compositor_counts(compositor.raw_x, x), compositor.raw_y = compositor_counts(compositor.raw_y, y);
+                compositor.raw_x = prast_counts(compositor.raw_x, x), compositor.raw_y = prast_counts(compositor.raw_y, y);
         else if (kind == 3 && x)
         {
                 int flip = compositor.table && (compositor.table->scroll_off & WINDOW_SCROLL_FLIP) ? -1 : 1;
@@ -3969,8 +3969,8 @@ static void compositor_touch_point(unsigned int at, int slot, int *x, int *y)
         for (unsigned int k = 0; k < compositor.outputs; k++)
                 if (compositor_builtin_panel(compositor.output[k].name)) { out = (int)k; break; }
         compositor_output_rect(out, &sx, &sy, &width, &height);
-        *x = sx + compositor_tablet(screen->x[slot], screen->range[0], screen->range[1], width - 1);
-        *y = sy + compositor_tablet(screen->y[slot], screen->range[2], screen->range[3], height - 1);
+        *x = sx + prast_tablet(screen->x[slot], screen->range[0], screen->range[1], width - 1);
+        *y = sy + prast_tablet(screen->y[slot], screen->range[2], screen->range[3], height - 1);
 }
 
 #ifndef COMPOSITOR_EVIOCGMTSLOTS
@@ -5218,7 +5218,7 @@ static void compositor_input_wheel(unsigned int at, unsigned int code, int value
                 if (stream)
                         value120 = compositor_stream_turn(at, value120, compositor_stream_gain_at(at, now), sideways);
         }
-        compositor_wheel(compositor_counts(0, value120), sideways, flags);
+        compositor_wheel(prast_counts(0, value120), sideways, flags);
 }
 
 static void compositor_input_pad_drop(unsigned int at)
@@ -5300,12 +5300,12 @@ static int compositor_input_take(unsigned int at, const struct compositor_input_
                 case COMPOSITOR_EV_REL:
                         if (event->code == COMPOSITOR_REL_X)
                         {
-                                compositor.raw_x = compositor_counts(compositor.raw_x, event->value);
+                                compositor.raw_x = prast_counts(compositor.raw_x, event->value);
                                 if (compositor_shaken(event->value, now))
                                         compositor.cursor.magnify = 1;
                         }
                         else if (event->code == COMPOSITOR_REL_Y)
-                                compositor.raw_y = compositor_counts(compositor.raw_y, event->value);
+                                compositor.raw_y = prast_counts(compositor.raw_y, event->value);
                         else if (event->code == COMPOSITOR_REL_WHEEL || event->code == COMPOSITOR_REL_HWHEEL ||
                                  event->code == COMPOSITOR_REL_WHEEL_HI || event->code == COMPOSITOR_REL_HWHEEL_HI)
                                 compositor_input_wheel(at, event->code, event->value, now);
@@ -5339,7 +5339,7 @@ static int compositor_input_take(unsigned int at, const struct compositor_input_
                         {
                                 int *range = event->code ? compositor.absolute_y[at] : compositor.absolute_x[at];
                                 *(event->code ? &compositor.tablet_y : &compositor.tablet_x) =
-                                    compositor_tablet(event->value, range[0], range[1], event->code ? compositor.height : compositor.width);
+                                    prast_tablet(event->value, range[0], range[1], event->code ? compositor.height : compositor.width);
                                 compositor.tablet_have |= event->code ? 2 : 1;
                         }
                         break;
