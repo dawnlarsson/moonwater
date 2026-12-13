@@ -2299,13 +2299,16 @@ static void wayland_sub_apply(struct wayland_client *c, struct wayland_surface *
         if (buffer >= 0)
         {
                 struct wayland_buffer *b = &c->buffers[c->objects[buffer].link];
-                long ox, oy, tw, th, scale120 = wayland_commit_scale(s);
+                long ox, oy, tw, th, bw_t, bh_t, scale120 = wayland_commit_scale(s);
                 int full, is_opaque;
                 struct wayland_rect window;
 
+                wayland_transformed_size(b->width, b->height, s->pending.transform, &bw_t, &bh_t);
                 wayland_surface_target_pixels(s, &s->pending, b, &tw, &th);
                 full = !s->held || s->width != tw || s->height != th || s->pending.damage_full || !s->pending.damages ||
-                       scale120 != s->scale120 || wayland_state_xform_changed(&s->cur, &s->pending);
+                       scale120 != s->scale120 || wayland_state_xform_changed(&s->cur, &s->pending) ||
+                       ((tw != bw_t || th != bh_t || s->pending.src_w > 0 || s->pending.transform || b->y_invert) &&
+                        !wayland_crop_plain(&s->pending, b, tw, th));
                 wayland_unhold(c, s), b->held++, s->held = (unsigned int)(c->objects[buffer].link + 1);
                 wayland_state_apply(s, tw, th, scale120);
                 is_opaque = wayland_surface_is_opaque(s, b);
