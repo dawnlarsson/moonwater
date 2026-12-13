@@ -100,6 +100,7 @@ typedef struct
 extern HOT bipolar file_look_code(bipolar directory, string_address path,
                                   positive flags, file_facts address_to out);
 extern string_address address_to file_environment_all();
+extern b32 setenv(string_address name, string_address value, b32 overwrite);
 extern bipolar shell_exec_file(string_address path,
                                string_address address_to arguments,
                                positive count,
