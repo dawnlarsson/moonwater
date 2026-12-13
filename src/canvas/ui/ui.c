@@ -22618,8 +22618,9 @@ static fn ui_list_draw(struct ui address_to ui, struct ui_list address_to l)
                         {
                                 int head_bottom = y - col_h;
                                 b32 show_head = (l->starts[at] & UI_LIST_HEADED) && head_bottom > l->y && head_bottom - sec_h < l->y + l->h;
-                                b32 show_cols = (l->starts[at] & UI_LIST_COLUMNS) && y > l->y && y - col_h < l->y + l->h;
-                                if (show_head || show_cols)
+                                b32 fit_cols = (l->starts[at] & UI_LIST_COLUMNS) && y - col_h < l->y + l->h;
+                                b32 show_cols = fit_cols && y > l->y;
+                                if (show_head || fit_cols)
                                 {
                                         struct ui_row row;
                                         ui_list_describe(l, ui_list_id(l, at), &row);
@@ -22628,11 +22629,12 @@ static fn ui_list_draw(struct ui address_to ui, struct ui_list address_to l)
                                                                     ui_kit_baseline(ui, head_bottom - sec_h + ui_dev(ui, 8), UI_TITLE_SMALL),
                                                                     ui_fit(ui, (string_address)row.header, UI_TITLE_SMALL, room, cut, sizeof(cut)), UI_TITLE_SMALL,
                                                                     ui_text_colour(ui, UI_ON_SURFACE_VARIANT), 0, l->x, l->w);
-                                        if (show_cols && row.columns)
+                                        if (fit_cols && row.columns)
                                         {
                                                 ui_list_columns_fit(ui, l, at, row.columns);
                                                 ui_columns_layout(ui, row.columns, l->x, y - col_h, l->w);
-                                                ui_columns_draw(ui, row.columns);
+                                                if (show_cols)
+                                                        ui_columns_draw(ui, row.columns);
                                         }
                                 }
                         }
