@@ -444,7 +444,6 @@ WAYLAND_API void wayland_tables_host(const struct wayland_host *host) { wayland_
 /* A count that moves whenever what the X window manager's pass reads of the shim may have: an X window's surface made, its serial set, a
    window's row opened or let go of, a client gone (xwm.c walks its windows again only when this, or the X server's own words, moved). */
 WAYLAND_API unsigned long wayland_xgen(void) { return wayland.xgen; }
-WAYLAND_API unsigned long wayland_u32_hash(unsigned long key, long buckets) { return (key * 0x9e3779b97f4a7c15ul >> 24) & (unsigned long)(buckets - 1); }
 
 static inline const struct wayland_host *wayland_table_host(void) { return wayland.host ? wayland.host : wayland_tables_by; }
 static inline long wayland_round_page(long bytes) { return (bytes + WAYLAND_TABLE_PAGE - 1) & ~(WAYLAND_TABLE_PAGE - 1); }
