@@ -2957,7 +2957,16 @@ static void taskbar_tab_chose(int id)
         else if (id == TASKBAR_MENU_PIN && taskbar_menu.pin.app[0] && which >= 0 && which == ui_apps_find(taskbar_menu.pin.app))
                 taskbar_pin_keep(which, true);
         else if (id == TASKBAR_MENU_UNINSTALL && which >= 0 && ui_apps_uninstallable(which))
+        {
+                if (row >= 0 && row < COMPOSITOR_ROWS && compositor.showing[row] && compositor.table)
+                {
+                        unsigned int pid = __atomic_load_n(&compositor.table->pid[row], __ATOMIC_ACQUIRE);
+                        if (pid)
+                                compositor_call(syscall(kill), (positive)pid, 9, 0, 0, 0, 0);
+                        taskbar_stop_run_for(pid, compositor.app_id[row]);
+                }
                 taskbar_pin_keep(which, false), ui_apps_uninstall(compositor_settings_root, which, ui_faces()->face, ui_faces()->bold);
+        }
 }
 
 /* Band arrangement edit mode. */

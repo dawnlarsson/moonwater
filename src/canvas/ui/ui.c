@@ -26166,6 +26166,21 @@ static b32 ui_apps_uninstall(const char address_to root, int which, const char a
         if (!ui_apps_uninstallable(which))
                 return false;
         app = &ui_apps.app[which];
+        // Force-close any running windows/processes belonging to the app before uninstalling it.
+        if (ui_kit_table)
+        {
+                for (unsigned int r = 0; r < WINDOWS; r++)
+                {
+                        unsigned int pid = __atomic_load_n(&ui_kit_table->pid[r], __ATOMIC_ACQUIRE);
+
+                        if (!pid || r == ui_kit_row)
+                                continue;
+                        if ((app->id[0] && (string_equals((string_address)ui_kit_table->app_id[r], (string_address)app->id) ||
+                                            string_equals((string_address)ui_kit_table->name[r], (string_address)app->id))) ||
+                            (app->name[0] && string_equals((string_address)ui_kit_table->name[r], (string_address)app->name)))
+                                compositor_call(syscall(kill), (positive)pid, 9, 0, 0, 0, 0);
+                }
+        }
         ui_apps_pin(root, which, false);
         // A Flatpak app (its entry is one flatpak exported into a bowl's installation) is uninstalled, in a terminal that shows
         // flatpak's progress (bowl uninstall), and not the flatpak profile its launch goes through.
