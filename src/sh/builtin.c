@@ -12419,14 +12419,6 @@ CONST bool test_ordered(positive kind, bipolar first, bipolar second)
         that will not fit in a signed machine word is the same error: bash and
         dash refuse it, they do not wrap.
 */
-static inline INLINE HOT bool test_digits_compare(string_address left,
-                                                  string_address right,
-                                                  bipolar address_to cmp)
-{
-        return sh_test_digits_compare((const char *)left,
-                                      (const char *)right, cmp) != 0;
-}
-
 //      bash's legal_number and dash's getn: strtoimax, blanks either side, and
 //      a word past the range is no number.
 static HOT bool test_integer(string_address word, bipolar address_to out)
@@ -12446,7 +12438,8 @@ static inline INLINE HOT bool test_integer_pair(string_address left, string_addr
         if (kind < TEST_EQUAL || kind > TEST_GREATER_EQUAL)
                 return false;
 
-        if (test_digits_compare(left, right, address_of cmp))
+        if (sh_test_digits_compare((const char *)left, (const char *)right,
+                                   address_of cmp))
         {
                 address_to status = test_ordered(kind, cmp, 0) ? 0 : 1;
                 return true;
@@ -12490,7 +12483,8 @@ bool test_compare(positive kind, string_address left, string_address right)
         {
                 bipolar cmp;
 
-                if (test_digits_compare(left, right, address_of cmp))
+                if (sh_test_digits_compare((const char *)left, (const char *)right,
+                                   address_of cmp))
                         return test_ordered(kind, cmp, 0);
 
                 if (!test_integer(left, address_of first))
