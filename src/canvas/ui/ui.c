@@ -22351,7 +22351,7 @@ static fn ui_list_row(struct ui address_to ui, struct ui_list address_to l, int 
         baseline = ui_row_baseline(ui, p->label, UI_BODY_MEDIUM);
         // A row's mark (a status dot: joined, online, open) is in the row's inset before its words, as the grip is, and moves nothing.
         if (row.mark && !cols && !l->tree && seen)
-                ui_row_dot(ui, ui_mirror(across, ui_dev(ui, UI_INSET), l->x, l->w), y, height, row.mark_ink ? row.mark_ink : ui_role(UI_PRIMARY));
+                ui_row_dot(ui, ui_mirror(across, ui_dev(ui, UI_INSET), across, across_w), y, height, row.mark_ink ? row.mark_ink : ui_role(UI_PRIMARY));
         if ((n = p->check) && seen && row.on)
                 ui_list_check_draw(ui, &row, n, row.check == UI_ROW_CHECK_RADIO ? ui_role(UI_PRIMARY) : strong);
         // An ordered row's grip: six small round dots, two by three, in the row's inset at its start (the room no words take), quiet, and in
