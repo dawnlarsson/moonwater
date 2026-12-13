@@ -62,14 +62,63 @@ struct ai_route
         char model_source[32];
 };
 
+static b32 ai_path_join(char address_to dst, positive cap, const char address_to a, const char address_to b)
+{
+        positive alen, blen;
+        if (!dst || !cap || !a || !a[0] || !b || !b[0])
+                return false;
+        alen = string_length((string_address)a);
+        blen = string_length((string_address)b);
+        if (alen >= cap || blen >= cap || alen + 1 + blen >= cap)
+                return false;
+        memory_copy(dst, a, alen);
+        dst[alen] = '/';
+        memory_copy(dst + alen + 1, b, blen);
+        dst[alen + 1 + blen] = 0;
+        return true;
+}
+
+static b32 ai_dirent_name(const struct linux_dirent64 address_to rec, positive avail, positive address_to out_len)
+{
+        positive max_name, len = 0;
+        if (avail < 21 || rec->d_reclen < 21 || rec->d_reclen > avail)
+                return false;
+        max_name = (positive)rec->d_reclen - 19;
+        while (len < max_name && rec->d_name[len])
+        {
+                if (rec->d_name[len] == '/')
+                        return false;
+                len++;
+        }
+        if (len == 0 || len == max_name)
+                return false;
+        if (rec->d_name[0] == '.' && (len == 1 || (len == 2 && rec->d_name[1] == '.')))
+                return false;
+        if (out_len)
+                *out_len = len;
+        return true;
+}
+
+static fn ai_sanitize_copy(char address_to dst, positive cap, const char address_to src)
+{
+        if (!dst || !cap)
+                return;
+        string_copy_bounded((string_address)dst, (string_address)(src ? src : ""), cap);
+        for (positive i = 0; dst[i]; i++)
+        {
+                unsigned char c = (unsigned char)dst[i];
+                if (c < 0x20 || c == 0x7f)
+                        dst[i] = ' ';
+        }
+}
+
 static b32 ai_try_bin(const char address_to dir, const char address_to name, char address_to out, positive room)
 {
         char path[AI_PATH_MAX];
         bipolar fd;
-        string_copy_bounded((string_address)path, (string_address)dir, sizeof(path));
-        string_append_bounded((string_address)path, (string_address) "/", sizeof(path));
-        string_append_bounded((string_address)path, (string_address)name, sizeof(path));
-        fd = system_open_at(AT_FDCWD, (string_address)path, FILE_READ | O_CLOEXEC);
+        if (!ai_path_join(path, sizeof(path), dir, name))
+                return false;
+        fd = system_open_at(AT_FDCWD, (string_address)path, FILE_READ | O_CLOEXEC | O_NONBLOCK);
         if (fd < 0)
                 return false;
         system_close(fd);
@@ -84,17 +133,15 @@ static b32 ai_bin_find(const char address_to name, const char address_to home, c
         for (positive d = 0; d < sizeof(fixed_dirs) / sizeof(fixed_dirs[0]); d++)
                 if (ai_try_bin(fixed_dirs[d], name, out, room))
                         return true;
-        if (home && home[0])
+        if (home && home[0] == '/' && ai_path_join(dir, sizeof(dir), home, ".local/bin"))
         {
-                string_copy_bounded((string_address)dir, (string_address)home, sizeof(dir));
-                string_append_bounded((string_address)dir, (string_address) "/.local/bin", sizeof(dir));
                 if (ai_try_bin(dir, name, out, room))
                         return true;
         }
         {
                 const char address_to env_path = (const char address_to)getenv((string_address) "PATH");
                 positive seg = 0, start = 0;
-                for (positive at = 0; env_path && seg < 16; at++)
+                for (positive at = 0; env_path && seg < 16 && at < 4096; at++)
                 {
                         if (env_path[at] != ':' && env_path[at] != 0)
                                 continue;
@@ -118,36 +165,56 @@ static b32 ai_bin_find(const char address_to name, const char address_to home, c
 static unsigned int ai_running_servers(const char address_to const comms[], positive server_count)
 {
         unsigned int mask = 0;
-        bipolar dir = system_open_at(AT_FDCWD, (string_address) "/proc", FILE_READ | O_DIRECTORY | O_CLOEXEC);
-        char buf[4096];
-        positive scanned = 0;
+        bipolar dir = system_open_at(AT_FDCWD, (string_address) "/proc", FILE_READ | O_DIRECTORY | O_CLOEXEC | O_NONBLOCK);
+        char buf[2048];
+        positive scanned = 0, entries = 0;
         if (dir < 0)
                 return 0;
-        for (; scanned < AI_MAX_PROCS;)
+        if (server_count > 31)
+                server_count = 31;
+        for (; scanned < AI_MAX_PROCS && entries < AI_MAX_PROCS * 2;)
         {
                 bipolar got = system_read_directory(dir, buf, sizeof(buf));
                 if (got <= 0)
                         break;
-                for (positive at = 0; at < (positive)got && scanned < AI_MAX_PROCS;)
+                for (positive at = 0; at < (positive)got && scanned < AI_MAX_PROCS && entries < AI_MAX_PROCS * 2;)
                 {
                         const struct linux_dirent64 address_to rec = (const struct linux_dirent64 address_to)(buf + at);
                         char comm_path[64], comm[64];
+                        positive nlen = 0;
+                        b32 digits = true;
                         bipolar cfd, n;
-                        if (rec->d_reclen < 20 || at + rec->d_reclen > (positive)got)
+                        if (rec->d_reclen < 21 || rec->d_reclen > (positive)got - at)
                                 break;
+                        entries++;
+                        if (!ai_dirent_name(rec, (positive)got - at, &nlen))
+                        {
+                                at += rec->d_reclen;
+                                continue;
+                        }
                         at += rec->d_reclen;
-                        if (rec->d_name[0] < '0' || rec->d_name[0] > '9')
+                        if (nlen > 16)
+                                continue;
+                        for (positive k = 0; k < nlen; k++)
+                        {
+                                if (rec->d_name[k] < '0' || rec->d_name[k] > '9')
+                                {
+                                        digits = false;
+                                        break;
+                                }
+                        }
+                        if (!digits)
                                 continue;
                         scanned++;
                         string_copy_bounded((string_address)comm_path, (string_address) "/proc/", sizeof(comm_path));
                         string_append_bounded((string_address)comm_path, (string_address)rec->d_name, sizeof(comm_path));
                         string_append_bounded((string_address)comm_path, (string_address) "/comm", sizeof(comm_path));
-                        cfd = system_open_at(AT_FDCWD, (string_address)comm_path, FILE_READ | O_CLOEXEC);
+                        cfd = system_open_at(AT_FDCWD, (string_address)comm_path, FILE_READ | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
                         if (cfd < 0)
                                 continue;
                         n = system_call_3(syscall(read), (positive)cfd, (positive)comm, sizeof(comm) - 1);
                         system_close(cfd);
-                        if (n <= 0)
+                        if (n <= 0 || n >= (bipolar)sizeof(comm))
                                 continue;
                         while (n > 0 && (comm[n - 1] == '\n' || comm[n - 1] == '\r'))
                                 n--;
@@ -165,55 +232,66 @@ static fn ai_add_model(struct ai_inventory address_to out, const char address_to
                        const char address_to source, const char address_to state, const char address_to path)
 {
         struct ai_model address_to m;
-        if (out->model_count >= AI_MAX_MODELS)
+        if (!out || out->model_count >= AI_MAX_MODELS || !name || !name[0])
                 return;
         m = &out->models[out->model_count++];
-        string_copy_bounded((string_address)m->name, (string_address)name, sizeof(m->name));
+        ai_sanitize_copy(m->name, sizeof(m->name), name);
         string_copy_bounded((string_address)m->source, (string_address)source, sizeof(m->source));
         string_copy_bounded((string_address)m->state, (string_address)state, sizeof(m->state));
-        string_copy_bounded((string_address)m->path, (string_address)path, sizeof(m->path));
+        ai_sanitize_copy(m->path, sizeof(m->path), path);
 }
 
 static fn ai_scan_ollama(const char address_to base, struct ai_inventory address_to out)
 {
-        bipolar dir = system_open_at(AT_FDCWD, (string_address)base, FILE_READ | O_DIRECTORY | O_CLOEXEC);
-        char buf[4096];
-        positive seen = 0;
+        bipolar dir = system_open_at(AT_FDCWD, (string_address)base, FILE_READ | O_DIRECTORY | O_CLOEXEC | O_NONBLOCK);
+        char buf[2048];
+        positive seen = 0, entries = 0;
         if (dir < 0)
                 return;
-        for (; seen < AI_MAX_DIR && out->model_count < AI_MAX_MODELS;)
+        for (; seen < AI_MAX_DIR && entries < AI_MAX_DIR * 4 && out->model_count < AI_MAX_MODELS;)
         {
                 bipolar got = system_read_directory(dir, buf, sizeof(buf));
                 if (got <= 0)
                         break;
-                for (positive at = 0; at < (positive)got && seen < AI_MAX_DIR && out->model_count < AI_MAX_MODELS;)
+                for (positive at = 0; at < (positive)got && seen < AI_MAX_DIR && entries < AI_MAX_DIR * 4 && out->model_count < AI_MAX_MODELS;)
                 {
                         const struct linux_dirent64 address_to rec = (const struct linux_dirent64 address_to)(buf + at);
-                        char sub[AI_PATH_MAX], tbuf[2048];
+                        char sub[AI_PATH_MAX], tbuf[1024];
                         bipolar sdir;
-                        if (rec->d_reclen < 20 || at + rec->d_reclen > (positive)got)
+                        if (rec->d_reclen < 21 || rec->d_reclen > (positive)got - at)
                                 break;
+                        entries++;
+                        if (!ai_dirent_name(rec, (positive)got - at, null))
+                        {
+                                at += rec->d_reclen;
+                                continue;
+                        }
                         at += rec->d_reclen;
                         if (rec->d_name[0] == '.')
                                 continue;
                         seen++;
-                        string_copy_bounded((string_address)sub, (string_address)base, sizeof(sub));
-                        string_append_bounded((string_address)sub, (string_address) "/", sizeof(sub));
-                        string_append_bounded((string_address)sub, (string_address)rec->d_name, sizeof(sub));
-                        sdir = system_open_at(AT_FDCWD, (string_address)sub, FILE_READ | O_DIRECTORY | O_CLOEXEC);
+                        if (!ai_path_join(sub, sizeof(sub), base, (const char address_to)rec->d_name))
+                                continue;
+                        sdir = system_open_at(dir, (string_address)rec->d_name, FILE_READ | O_DIRECTORY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
                         if (sdir < 0)
                                 continue;
-                        for (positive tseen = 0; tseen < 16 && out->model_count < AI_MAX_MODELS;)
+                        for (positive tseen = 0, tentries = 0; tseen < 16 && tentries < 64 && out->model_count < AI_MAX_MODELS;)
                         {
                                 bipolar tgot = system_read_directory(sdir, tbuf, sizeof(tbuf));
                                 if (tgot <= 0)
                                         break;
-                                for (positive tat = 0; tat < (positive)tgot && tseen < 16 && out->model_count < AI_MAX_MODELS;)
+                                for (positive tat = 0; tat < (positive)tgot && tseen < 16 && tentries < 64 && out->model_count < AI_MAX_MODELS;)
                                 {
                                         const struct linux_dirent64 address_to trec = (const struct linux_dirent64 address_to)(tbuf + tat);
                                         char label[AI_NAME_MAX];
-                                        if (trec->d_reclen < 20 || tat + trec->d_reclen > (positive)tgot)
+                                        if (trec->d_reclen < 21 || trec->d_reclen > (positive)tgot - tat)
                                                 break;
+                                        tentries++;
+                                        if (!ai_dirent_name(trec, (positive)tgot - tat, null))
+                                        {
+                                                tat += trec->d_reclen;
+                                                continue;
+                                        }
                                         tat += trec->d_reclen;
                                         if (trec->d_name[0] == '.')
                                                 continue;
@@ -232,33 +310,39 @@ static fn ai_scan_ollama(const char address_to base, struct ai_inventory address
 
 static fn ai_scan_hf(const char address_to base, struct ai_inventory address_to out)
 {
-        bipolar dir = system_open_at(AT_FDCWD, (string_address)base, FILE_READ | O_DIRECTORY | O_CLOEXEC);
-        char buf[4096];
-        positive seen = 0;
+        bipolar dir = system_open_at(AT_FDCWD, (string_address)base, FILE_READ | O_DIRECTORY | O_CLOEXEC | O_NONBLOCK);
+        char buf[2048];
+        positive seen = 0, entries = 0;
         if (dir < 0)
                 return;
-        for (; seen < AI_MAX_DIR && out->model_count < AI_MAX_MODELS;)
+        for (; seen < AI_MAX_DIR && entries < AI_MAX_DIR * 4 && out->model_count < AI_MAX_MODELS;)
         {
                 bipolar got = system_read_directory(dir, buf, sizeof(buf));
                 if (got <= 0)
                         break;
-                for (positive at = 0; at < (positive)got && seen < AI_MAX_DIR && out->model_count < AI_MAX_MODELS;)
+                for (positive at = 0; at < (positive)got && seen < AI_MAX_DIR && entries < AI_MAX_DIR * 4 && out->model_count < AI_MAX_MODELS;)
                 {
                         const struct linux_dirent64 address_to rec = (const struct linux_dirent64 address_to)(buf + at);
                         char label[AI_NAME_MAX];
-                        positive w = 0;
-                        if (rec->d_reclen < 20 || at + rec->d_reclen > (positive)got)
+                        positive w = 0, nlen = 0;
+                        if (rec->d_reclen < 21 || rec->d_reclen > (positive)got - at)
                                 break;
+                        entries++;
+                        if (!ai_dirent_name(rec, (positive)got - at, &nlen))
+                        {
+                                at += rec->d_reclen;
+                                continue;
+                        }
                         at += rec->d_reclen;
                         if (rec->d_name[0] == '.')
                                 continue;
                         seen++;
-                        if (rec->d_name[0] != 'm' || rec->d_name[1] != 'o' || rec->d_name[2] != 'd' || rec->d_name[3] != 'e' ||
+                        if (nlen <= 8 || rec->d_name[0] != 'm' || rec->d_name[1] != 'o' || rec->d_name[2] != 'd' || rec->d_name[3] != 'e' ||
                             rec->d_name[4] != 'l' || rec->d_name[5] != 's' || rec->d_name[6] != '-' || rec->d_name[7] != '-')
                                 continue;
-                        for (positive k = 8; rec->d_name[k] && w + 1 < sizeof(label); k++)
+                        for (positive k = 8; k < nlen && w + 1 < sizeof(label); k++)
                         {
-                                if (rec->d_name[k] == '-' && rec->d_name[k + 1] == '-')
+                                if (rec->d_name[k] == '-' && k + 1 < nlen && rec->d_name[k + 1] == '-')
                                         label[w++] = '/', k++;
                                 else
                                         label[w++] = rec->d_name[k];
@@ -273,33 +357,37 @@ static fn ai_scan_hf(const char address_to base, struct ai_inventory address_to 
 
 static fn ai_scan_files(const char address_to base, struct ai_inventory address_to out)
 {
-        bipolar dir = system_open_at(AT_FDCWD, (string_address)base, FILE_READ | O_DIRECTORY | O_CLOEXEC);
-        char buf[4096];
-        positive seen = 0;
+        bipolar dir = system_open_at(AT_FDCWD, (string_address)base, FILE_READ | O_DIRECTORY | O_CLOEXEC | O_NONBLOCK);
+        char buf[2048];
+        positive seen = 0, entries = 0;
         if (dir < 0)
                 return;
-        for (; seen < AI_MAX_DIR && out->model_count < AI_MAX_MODELS;)
+        for (; seen < AI_MAX_DIR && entries < AI_MAX_DIR * 4 && out->model_count < AI_MAX_MODELS;)
         {
                 bipolar got = system_read_directory(dir, buf, sizeof(buf));
                 if (got <= 0)
                         break;
-                for (positive at = 0; at < (positive)got && seen < AI_MAX_DIR && out->model_count < AI_MAX_MODELS;)
+                for (positive at = 0; at < (positive)got && seen < AI_MAX_DIR && entries < AI_MAX_DIR * 4 && out->model_count < AI_MAX_MODELS;)
                 {
                         const struct linux_dirent64 address_to rec = (const struct linux_dirent64 address_to)(buf + at);
+                        positive nlen = 0;
                         b32 gguf;
-                        if (rec->d_reclen < 20 || at + rec->d_reclen > (positive)got)
+                        if (rec->d_reclen < 21 || rec->d_reclen > (positive)got - at)
                                 break;
+                        entries++;
+                        if (!ai_dirent_name(rec, (positive)got - at, &nlen))
+                        {
+                                at += rec->d_reclen;
+                                continue;
+                        }
                         at += rec->d_reclen;
                         if (rec->d_name[0] == '.')
                                 continue;
                         seen++;
-                        {
-                                positive nlen = string_length((string_address)rec->d_name);
-                                gguf = nlen >= 5 && memory_compare_ascii_case(rec->d_name + nlen - 5, ".gguf", 5) == 0;
-                                if (!gguf && !(nlen >= 12 && memory_compare_ascii_case(rec->d_name + nlen - 12, ".safetensors", 12) == 0))
-                                        continue;
-                        }
-                        ai_add_model(out, rec->d_name, gguf ? "GGUF" : "Model", "installed", base);
+                        gguf = nlen >= 5 && memory_compare_ascii_case(rec->d_name + nlen - 5, ".gguf", 5) == 0;
+                        if (!gguf && !(nlen >= 12 && memory_compare_ascii_case(rec->d_name + nlen - 12, ".safetensors", 12) == 0))
+                                continue;
+                        ai_add_model(out, (const char address_to)rec->d_name, gguf ? "GGUF" : "Model", "installed", base);
                 }
         }
         system_close(dir);
@@ -351,17 +439,14 @@ static fn ai_discover(struct ai_inventory address_to out)
                 sv->running = up;
         }
 
-        if (home && home[0])
+        if (home && home[0] == '/' && string_length((string_address)home) < AI_PATH_MAX)
         {
-                string_copy_bounded((string_address)path, (string_address)home, sizeof(path));
-                string_append_bounded((string_address)path, (string_address) "/.ollama/models/manifests/registry.ollama.ai/library", sizeof(path));
-                ai_scan_ollama(path, out);
-                string_copy_bounded((string_address)path, (string_address)home, sizeof(path));
-                string_append_bounded((string_address)path, (string_address) "/.cache/huggingface/hub", sizeof(path));
-                ai_scan_hf(path, out);
-                string_copy_bounded((string_address)path, (string_address)home, sizeof(path));
-                string_append_bounded((string_address)path, (string_address) "/models", sizeof(path));
-                ai_scan_files(path, out);
+                if (ai_path_join(path, sizeof(path), home, ".ollama/models/manifests/registry.ollama.ai/library"))
+                        ai_scan_ollama(path, out);
+                if (ai_path_join(path, sizeof(path), home, ".cache/huggingface/hub"))
+                        ai_scan_hf(path, out);
+                if (ai_path_join(path, sizeof(path), home, "models"))
+                        ai_scan_files(path, out);
         }
         ai_scan_ollama("/var/lib/ollama/.ollama/models/manifests/registry.ollama.ai/library", out);
         ai_scan_files("/var/lib/ollama/models", out);
@@ -395,9 +480,9 @@ static fn ai_discover(struct ai_inventory address_to out)
                         if (!match)
                                 continue;
                         dst = &out->apps[out->app_count++];
-                        string_copy_bounded((string_address)dst->name, (string_address)(app->name[0] ? app->name : app->id), sizeof(dst->name));
+                        ai_sanitize_copy(dst->name, sizeof(dst->name), app->name[0] ? app->name : app->id);
                         string_copy_bounded((string_address)dst->kind, (string_address) "App", sizeof(dst->kind));
-                        string_copy_bounded((string_address)dst->launch, (string_address)(app->launch[0] ? app->launch : app->source), sizeof(dst->launch));
+                        ai_sanitize_copy(dst->launch, sizeof(dst->launch), app->launch[0] ? app->launch : app->source);
                 }
         }
 #endif
@@ -417,13 +502,17 @@ static b32 ai_route_pick(const struct ai_inventory address_to inv, const char ad
 {
         const struct ai_server address_to srv = null;
         const struct ai_model address_to mdl = null;
+        positive scount, mcount;
         if (!out)
                 return false;
         memory_zero(out, sizeof(*out));
         if (!inv)
                 return false;
 
-        for (positive s = 0; s < inv->server_count; s++)
+        scount = inv->server_count > AI_MAX_SERVERS ? AI_MAX_SERVERS : inv->server_count;
+        mcount = inv->model_count > AI_MAX_MODELS ? AI_MAX_MODELS : inv->model_count;
+
+        for (positive s = 0; s < scount; s++)
         {
                 if (inv->servers[s].running)
                 {
@@ -431,13 +520,13 @@ static b32 ai_route_pick(const struct ai_inventory address_to inv, const char ad
                         break;
                 }
         }
-        if (!srv && inv->server_count > 0)
+        if (!srv && scount > 0)
                 srv = &inv->servers[0];
 
         if (want_model && want_model[0])
         {
                 positive wlen = string_length((string_address)want_model);
-                for (positive m = 0; m < inv->model_count; m++)
+                for (positive m = 0; m < mcount; m++)
                 {
                         positive mlen = string_length((string_address)inv->models[m].name);
                         if (mlen == wlen && memory_compare_ascii_case(inv->models[m].name, want_model, wlen) == 0)
@@ -448,7 +537,7 @@ static b32 ai_route_pick(const struct ai_inventory address_to inv, const char ad
                 }
                 if (!mdl)
                 {
-                        for (positive m = 0; m < inv->model_count; m++)
+                        for (positive m = 0; m < mcount; m++)
                         {
                                 positive mlen = string_length((string_address)inv->models[m].name);
                                 if (memory_search_ascii_case(inv->models[m].name, mlen, want_model, wlen))
@@ -459,7 +548,7 @@ static b32 ai_route_pick(const struct ai_inventory address_to inv, const char ad
                         }
                 }
         }
-        if (!mdl && inv->model_count > 0)
+        if (!mdl && mcount > 0)
                 mdl = &inv->models[0];
 
         if (srv)
@@ -476,7 +565,7 @@ static b32 ai_route_pick(const struct ai_inventory address_to inv, const char ad
         }
         else if (want_model && want_model[0])
         {
-                string_copy_bounded((string_address)out->model, (string_address)want_model, sizeof(out->model));
+                ai_sanitize_copy(out->model, sizeof(out->model), want_model);
         }
         out->ready = (srv != null || mdl != null);
         return out->ready;
