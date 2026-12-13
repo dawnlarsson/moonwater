@@ -1970,11 +1970,6 @@ static bool xz_block_decode(address_any state, p8 address_to block,
         return true;
 }
 
-static address_any xz_block_decoder(void)
-{
-        return xz_dec_new();
-}
-
 /*
         The pull interface: an opaque decoder on fd whose input starts with
         prefix. A span points into the decoder's window and stays valid until
@@ -5123,7 +5118,7 @@ static string_address xz_par_block_decode(xz_par address_to r, positive slot,
 {
         address_to written = 0;
         if (!r->slots[slot])
-                r->slots[slot] = xz_block_decoder();
+                r->slots[slot] = xz_dec_new();
         if (!r->slots[slot])
                 return "xz cannot map a decoder";
         if (!xz_block_decode(r->slots[slot], bytes, total, uncompressed, into,

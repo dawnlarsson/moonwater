@@ -3640,12 +3640,9 @@ static bool parse_line_continues_list(positive from)
         parse_context.open_words += words;
         parse_context.open_redirects += redirects;
 
-        if (parse_node_used + parse_context.open_nodes + 2 >= parse_node_top ||
-            parse_word_used + parse_context.open_words + 2 >= parse_word_top ||
-            parse_redirect_used + parse_context.open_redirects + 2 >= parse_redirect_top)
-                return false;
-
-        return true;
+        return !(parse_node_used + parse_context.open_nodes + 2 >= parse_node_top ||
+                 parse_word_used + parse_context.open_words + 2 >= parse_word_top ||
+                 parse_redirect_used + parse_context.open_redirects + 2 >= parse_redirect_top);
 }
 
 /* Retained bodies own independent ranges in the existing arenas. Occupancy

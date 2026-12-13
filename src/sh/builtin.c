@@ -1009,16 +1009,6 @@ static __attribute__((noinline)) bool floodlight_descendants_present()
         return present;
 }
 
-/* Every child keeps the nondumpable supervisor in place. Even a fixed-code
-   here-document writer would become an unreapable zombie after this shell
-   execs; explicit exec therefore materializes that input without a child.
-   Answers the same as floodlight_descendants_present: a child, or a list that
-   cannot be read, both block. */
-static bool floodlight_descendants_blocking()
-{
-        return floodlight_descendants_present();
-}
-
 /* execveat with an empty path makes the opened file, rather than a pathname
    which may be switched after policy was checked, the executable.  Its
    close-on-exec bit stays set: allowing the kernel to follow a #! line here

@@ -3176,21 +3176,6 @@ static bool pd_word_of(pd_parser address_to pc, p8 address_to word, pd_token add
         return true;
 }
 
-static bool pd_space(p8 letter)
-{
-        return byte_is_space(letter);
-}
-
-static bool pd_digit(p8 letter)
-{
-        return byte_is_digit(letter);
-}
-
-static bool pd_alpha(p8 letter)
-{
-        return byte_is_alpha(letter);
-}
-
 static pd_token pd_lex(pd_parser address_to pc)
 {
         pd_token token = {0};
@@ -3199,10 +3184,10 @@ static pd_token pd_lex(pd_parser address_to pc)
         {
                 p8 c;
 
-                while (c = string_get(pc->input), pd_space(c))
+                while (c = string_get(pc->input), byte_is_space(c))
                         pc->input++;
 
-                if (pd_digit(c) || c == '-' || c == '+')
+                if (byte_is_digit(c) || c == '-' || c == '+')
                 {
                         string_address p = pc->input;
                         b32 sign = 0;
@@ -3210,9 +3195,9 @@ static pd_token pd_lex(pd_parser address_to pc)
                         if (c == '-' || c == '+')
                         {
                                 sign = c == '-' ? -1 : 1;
-                                while (c = string_get(pc->input = ++p), pd_space(c))
+                                while (c = string_get(pc->input = ++p), byte_is_space(c))
                                         ;
-                                if (!pd_digit(c))
+                                if (!byte_is_digit(c))
                                         continue;
                         }
 
@@ -3229,9 +3214,9 @@ static pd_token pd_lex(pd_parser address_to pc)
                                         return token;
                                 }
                                 c = string_get(++p);
-                        } while (pd_digit(c));
+                        } while (byte_is_digit(c));
 
-                        if ((c == '.' || c == ',') && pd_digit(p[1]))
+                        if ((c == '.' || c == ',') && byte_is_digit(p[1]))
                         {
                                 if (pc->not_decimal)
                                 {
@@ -3259,17 +3244,17 @@ static pd_token pd_lex(pd_parser address_to pc)
                                                 pc->not_decimal = true;
                                                 goto pd_normal;
                                         }
-                                        if (pd_digit(*p))
+                                        if (byte_is_digit(*p))
                                                 ns += *p++ - '0';
                                 }
                                 if (sign < 0)
-                                        for (; pd_digit(*p); p++)
+                                        for (; byte_is_digit(*p); p++)
                                                 if (*p != '0')
                                                 {
                                                         ns++;
                                                         break;
                                                 }
-                                while (pd_digit(*p))
+                                while (byte_is_digit(*p))
                                         p++;
                                 if (sign < 0 && ns)
                                 {
@@ -3296,7 +3281,7 @@ pd_normal:
                         return token;
                 }
 
-                if (pd_alpha(c))
+                if (byte_is_alpha(c))
                 {
                         p8 word[20];
                         positive kept = 0;
@@ -3306,7 +3291,7 @@ pd_normal:
                                 if (kept < sizeof(word) - 1)
                                         word[kept++] = c;
                                 c = string_get(++pc->input);
-                        } while (pd_alpha(c) || c == '.');
+                        } while (byte_is_alpha(c) || c == '.');
                         word[kept] = end;
 
                         if (!pd_word_of(pc, word, address_of token))
@@ -4499,7 +4484,7 @@ static bool pd_parse(string_address text, b64 now, positive now_ns, bool debug,
         string_address saved = null;
         bool ok = false;
 
-        while (pd_space(string_get(p)))
+        while (byte_is_space(string_get(p)))
                 p++;
 
         if (!string_compare_max(p, (string_address) "TZ=\"", 4))
@@ -4527,7 +4512,7 @@ static bool pd_parse(string_address text, b64 now, positive now_ns, bool debug,
                                 own_zone = true;
                                 tzstring = zone;
                                 p = s + 1;
-                                while (pd_space(string_get(p)))
+                                while (byte_is_space(string_get(p)))
                                         p++;
                                 break;
                         }
@@ -26106,10 +26091,7 @@ static b32 file_basename()
         else
                 basename_one(program_argument((b32)index), suffix, zero);
 
-        if (!file_output_told((string_address) "basename"))
-                return 1;
-
-        return 0;
+        return !file_output_told((string_address) "basename");
 }
 
 // dirname ------------------------------------------------------------
@@ -26156,10 +26138,7 @@ static b32 file_dirname()
                 dirname_one(program_argument((b32)first++),
                             (taking.flags & FILE_FLAG('z')) != 0);
 
-        if (!file_output_told((string_address) "dirname"))
-                return 1;
-
-        return 0;
+        return !file_output_told((string_address) "dirname");
 }
 
 // realpath ------------------------------------------------------------
@@ -31502,13 +31481,11 @@ static bool hardlink_same_node(positive left_at, positive right_at)
         hardlink_file address_to left = hardlink_files + left_at;
         hardlink_file address_to right = hardlink_files + right_at;
 
-        if (left->facts.inode != right->facts.inode ||
-            file_device_key(left->facts.device_major, left->facts.device_minor) !=
-                file_device_key(right->facts.device_major, right->facts.device_minor) ||
-            (hardlink_respect_name && string_compare(hardlink_base(left), hardlink_base(right))) ||
-            (hardlink_respect_dir && hardlink_directory_compare(left, right)))
-                return false;
-        return true;
+        return !(left->facts.inode != right->facts.inode ||
+                 file_device_key(left->facts.device_major, left->facts.device_minor) !=
+                     file_device_key(right->facts.device_major, right->facts.device_minor) ||
+                 (hardlink_respect_name && string_compare(hardlink_base(left), hardlink_base(right))) ||
+                 (hardlink_respect_dir && hardlink_directory_compare(left, right)));
 }
 
 /* Exact positional reads and writes share offset/short-transfer handling.
@@ -32082,12 +32059,10 @@ static bool hardlink_may_link(positive master_at, positive other_at)
         hardlink_file address_to head_a = hardlink_files + master->head - 1;
         hardlink_file address_to head_b = hardlink_files + other->head - 1;
 
-        if ((hardlink_respect_name &&
-             string_compare(hardlink_base(head_a), hardlink_base(head_b))) ||
-            (hardlink_respect_dir && hardlink_directory_compare(head_a, head_b)) ||
-            (hardlink_respect_xattrs && !hardlink_xattrs_equal(head_a, head_b)))
-                return false;
-        return true;
+        return !((hardlink_respect_name &&
+                  string_compare(hardlink_base(head_a), hardlink_base(head_b))) ||
+                 (hardlink_respect_dir && hardlink_directory_compare(head_a, head_b)) ||
+                 (hardlink_respect_xattrs && !hardlink_xattrs_equal(head_a, head_b)));
 }
 
 // Whether the file system takes a clone at all: btrfs, xfs, zfs.
@@ -38027,11 +38002,9 @@ static bool file_copy_one(bipolar source_directory, string_address source,
                                                  : address_of there,
                                     address_of cp_status))
         {
-                if (!cp_update_kept(address_of facts, address_of there, named,
-                                    destination_directory, destination,
-                                    destination_shown))
-                        return false;
-                return true;
+                return cp_update_kept(address_of facts, address_of there, named,
+                                      destination_directory, destination,
+                                      destination_shown);
         }
 
         /* GNU looks at the destination before anything is said: a name it

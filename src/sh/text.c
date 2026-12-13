@@ -2960,12 +2960,6 @@ static const big_nttv_prime big_nttv_primes[3] = {
 #define BIG_V8(...) ((big_v8){__VA_ARGS__})
 #define BIG_V8_ALL(x) BIG_V8(x, x, x, x, x, x, x, x)
 
-// The low 32 bits of each lane times the other's, as 64 bit products.
-static inline big_v8 big_v8_multiply32(big_v8 a, big_v8 b)
-{
-        return lanes8_multiply_low32(a, b);
-}
-
 static inline big_v8 big_v8_minimum(big_v8 x, big_v8 y)
 {
         big_v8 keep = (big_v8)(x < y);
@@ -2976,9 +2970,9 @@ static inline big_v8 big_v8_minimum(big_v8 x, big_v8 y)
 // a * b / 2^32 below the prime, for a * b below prime * 2^32.
 static inline big_v8 big_v8_montgomery(big_v8 a, big_v8 b, big_v8 prime, big_v8 inverse)
 {
-        big_v8 t = big_v8_multiply32(a, b);
-        big_v8 m = big_v8_multiply32(t, inverse);
-        big_v8 u = big_v8_multiply32(m, prime);
+        big_v8 t = lanes8_multiply_low32(a, b);
+        big_v8 m = lanes8_multiply_low32(t, inverse);
+        big_v8 u = lanes8_multiply_low32(m, prime);
         big_v8 r = (t >> 32) - (u >> 32);
 
         return big_v8_minimum(r, r + prime);
@@ -3008,13 +3002,6 @@ static inline void big_v8_store(p64 address_to at, big_v8 value)
         *(big_v8u address_to)at = value;
 }
 
-// a's and b's lanes as vpermt2q takes them: 0 to 7 from a and 8 to 15 from b.
-static inline big_v8 big_v8_permute(big_v8 a, big_v8 b, big_v8 index)
-{
-        return lanes8_permute(a, b, index);
-}
-
-
 typedef struct
 {
         big_v8 prime, inverse;
@@ -3025,16 +3012,16 @@ static inline void big_nttv_small_forward(big_v8 address_to first, big_v8 addres
                                          const big_nttv_context address_to c)
 {
         // first and second are the two 8-blocks under the top layer of a 16.
-        big_v8 x = big_v8_permute(*first, *second, BIG_V8(0, 1, 2, 3, 8, 9, 10, 11));
-        big_v8 y = big_v8_permute(*first, *second, BIG_V8(4, 5, 6, 7, 12, 13, 14, 15));
+        big_v8 x = lanes8_permute(*first, *second, BIG_V8(0, 1, 2, 3, 8, 9, 10, 11));
+        big_v8 y = lanes8_permute(*first, *second, BIG_V8(4, 5, 6, 7, 12, 13, 14, 15));
         big_v8 x1 = big_v8_add(x, y, c->prime);
         big_v8 y1 = big_v8_montgomery(big_v8_subtract(x, y, c->prime), c->w8, c->prime, c->inverse);
-        big_v8 p = big_v8_permute(x1, y1, BIG_V8(0, 1, 8, 9, 4, 5, 12, 13));
-        big_v8 q = big_v8_permute(x1, y1, BIG_V8(2, 3, 10, 11, 6, 7, 14, 15));
+        big_v8 p = lanes8_permute(x1, y1, BIG_V8(0, 1, 8, 9, 4, 5, 12, 13));
+        big_v8 q = lanes8_permute(x1, y1, BIG_V8(2, 3, 10, 11, 6, 7, 14, 15));
         big_v8 p1 = big_v8_add(p, q, c->prime);
         big_v8 q1 = big_v8_montgomery(big_v8_subtract(p, q, c->prime), c->w4, c->prime, c->inverse);
-        big_v8 e = big_v8_permute(p1, q1, BIG_V8(0, 2, 4, 6, 8, 10, 12, 14));
-        big_v8 o = big_v8_permute(p1, q1, BIG_V8(1, 3, 5, 7, 9, 11, 13, 15));
+        big_v8 e = lanes8_permute(p1, q1, BIG_V8(0, 2, 4, 6, 8, 10, 12, 14));
+        big_v8 o = lanes8_permute(p1, q1, BIG_V8(1, 3, 5, 7, 9, 11, 13, 15));
 
         *first = big_v8_add(e, o, c->prime);
         *second = big_v8_subtract(e, o, c->prime);
@@ -3045,21 +3032,21 @@ static inline void big_nttv_small_inverse(big_v8 address_to first, big_v8 addres
 {
         big_v8 x = big_v8_add(*first, *second, c->prime);
         big_v8 y = big_v8_subtract(*first, *second, c->prime);
-        big_v8 p1 = big_v8_permute(x, y, BIG_V8(0, 8, 1, 9, 2, 10, 3, 11));
-        big_v8 q1 = big_v8_permute(x, y, BIG_V8(4, 12, 5, 13, 6, 14, 7, 15));
+        big_v8 p1 = lanes8_permute(x, y, BIG_V8(0, 8, 1, 9, 2, 10, 3, 11));
+        big_v8 q1 = lanes8_permute(x, y, BIG_V8(4, 12, 5, 13, 6, 14, 7, 15));
         big_v8 t = big_v8_montgomery(q1, c->i4, c->prime, c->inverse);
         big_v8 p = big_v8_add(p1, t, c->prime);
         big_v8 q = big_v8_subtract(p1, t, c->prime);
-        big_v8 x1 = big_v8_permute(p, q, BIG_V8(0, 1, 8, 9, 4, 5, 12, 13));
-        big_v8 y1 = big_v8_permute(p, q, BIG_V8(2, 3, 10, 11, 6, 7, 14, 15));
+        big_v8 x1 = lanes8_permute(p, q, BIG_V8(0, 1, 8, 9, 4, 5, 12, 13));
+        big_v8 y1 = lanes8_permute(p, q, BIG_V8(2, 3, 10, 11, 6, 7, 14, 15));
 
         t = big_v8_montgomery(y1, c->i8, c->prime, c->inverse);
 
         big_v8 xn = big_v8_add(x1, t, c->prime);
         big_v8 yn = big_v8_subtract(x1, t, c->prime);
 
-        *first = big_v8_permute(xn, yn, BIG_V8(0, 1, 2, 3, 8, 9, 10, 11));
-        *second = big_v8_permute(xn, yn, BIG_V8(4, 5, 6, 7, 12, 13, 14, 15));
+        *first = lanes8_permute(xn, yn, BIG_V8(0, 1, 2, 3, 8, 9, 10, 11));
+        *second = lanes8_permute(xn, yn, BIG_V8(4, 5, 6, 7, 12, 13, 14, 15));
 }
 
 static void big_nttv_forward(p64 address_to a, positive length, const p64 address_to twiddle,
@@ -3314,9 +3301,9 @@ static bool big_multiply_nttv(p64 address_to r, const p64 address_to a, positive
                 big_v8 v1 = big_v8_load(r1 + j);
                 big_v8 d = big_v8_subtract(big_v8_load(r2 + j), big_v8_minimum(v1, v1 - p2), p2);
                 big_v8 t2 = big_v8_montgomery(d, inverse_of_p1, p2, n2);
-                big_v8 x12 = v1 + big_v8_multiply32(t2, p1);
-                big_v8 m = big_v8_multiply32(x12, n3);
-                big_v8 y = (x12 >> 32) - (big_v8_multiply32(m, p3) >> 32);
+                big_v8 x12 = v1 + lanes8_multiply_low32(t2, p1);
+                big_v8 m = lanes8_multiply_low32(x12, n3);
+                big_v8 y = (x12 >> 32) - (lanes8_multiply_low32(m, p3) >> 32);
 
                 y = big_v8_minimum(y, y + p3);
 
@@ -3324,8 +3311,8 @@ static bool big_multiply_nttv(p64 address_to r, const p64 address_to a, positive
                                             big_v8_montgomery(y, inverse_of_p12_square, p3, n3), p3);
                 p64 low[8], high[8];
 
-                big_v8_store(low, x12 + big_v8_multiply32(t3, p12_low));
-                big_v8_store(high, big_v8_multiply32(t3, p12_high));
+                big_v8_store(low, x12 + lanes8_multiply_low32(t3, p12_low));
+                big_v8_store(high, lanes8_multiply_low32(t3, p12_high));
                 for (positive k = 0; k < 8; k++)
                 {
                         positive piece = j + k;
@@ -12718,10 +12705,7 @@ static bool text_tab_prescan(file_taking address_to taking, bool unexpand)
                         }
         }
 
-        if (have_value && !text_tab_add(value))
-                return false;
-
-        return true;
+        return !have_value || text_tab_add(value);
 }
 
 // GNU's validate_tab_stops and finalize_tab_stops, once every option is in.
@@ -15051,11 +15035,6 @@ static fn pr_reset_status()
 
 /* Output -------------------------------------------------------------- */
 
-static inline INLINE fn pr_putchar(p8 c)
-{
-        text_put_character(c);
-}
-
 static fn pr_print_white_space()
 {
         bipolar h_old = pr_output_position;
@@ -15068,11 +15047,11 @@ static fn pr_print_white_space()
 
                 if (h_new > goal)
                         break;
-                pr_putchar(pr_output_tab_char);
+                text_put_character(pr_output_tab_char);
                 h_old = h_new;
         }
         while (++h_old <= goal)
-                pr_putchar(' ');
+                text_put_character(' ');
 
         pr_output_position = goal;
         pr_spaces_not_printed = 0;
@@ -15087,7 +15066,7 @@ static fn pr_pad_across_to(bipolar position)
         else
         {
                 while (++h <= position)
-                        pr_putchar(' ');
+                        text_put_character(' ');
                 pr_output_position = position;
         }
 }
@@ -15095,10 +15074,10 @@ static fn pr_pad_across_to(bipolar position)
 static fn pr_pad_down(bipolar lines)
 {
         if (pr_use_form_feed)
-                pr_putchar('\f');
+                text_put_character('\f');
         else
                 for (bipolar i = lines; i > 0; i--)
-                        pr_putchar('\n');
+                        text_put_character('\n');
 }
 
 static fn pr_print_sep_string()
@@ -15126,7 +15105,7 @@ static fn pr_print_sep_string()
                         {
                                 if (pr_spaces_not_printed > 0)
                                         pr_print_white_space();
-                                pr_putchar((p8)*s++);
+                                text_put_character((p8)*s++);
                                 pr_output_position++;
                         }
                 }
@@ -15157,7 +15136,7 @@ static fn pr_print_char(p8 c)
                 else
                         pr_output_position++;
         }
-        pr_putchar(c);
+        text_put_character(c);
 }
 
 static fn pr_store_char(p8 c)
@@ -16169,7 +16148,7 @@ static bool pr_print_page()
 
                 if (pr_pad_vertically)
                 {
-                        pr_putchar('\n');
+                        text_put_character('\n');
                         lines_left--;
                 }
 
@@ -16178,7 +16157,7 @@ static bool pr_print_page()
 
                 if (pr_double && pv)
                 {
-                        pr_putchar('\n');
+                        text_put_character('\n');
                         lines_left--;
                 }
         }
@@ -16194,7 +16173,7 @@ static bool pr_print_page()
                 pr_pad_down(lines_left + PR_FOOTER_LINES);
         else if (pr_keep_ff && pr_print_a_ff)
         {
-                pr_putchar('\f');
+                text_put_character('\f');
                 pr_print_a_ff = false;
         }
 
@@ -34570,10 +34549,7 @@ static inline INLINE bool sed_lit_lines(p8 address_to lines, positive length,
 
                 if (!found)
                 {
-                        if (print && !sed_lit_put(output, lines + at, length - at))
-                                return false;
-
-                        return true;
+                        return !print || sed_lit_put(output, lines + at, length - at);
                 }
 
                 p8 address_to before = memory_last_of(lines + at, '\n',
@@ -36521,9 +36497,6 @@ static bipolar sort_compare_general(p8 address_to a, positive la, p8 address_to 
 // no underscore, which is what separates it from every other definition
 // here. Blank is GNU's field_sep, which a newline is too: under -z a record
 // can hold one. Which bytes are kept is asked a byte at a time, so it is
-static positive sort_translate(p8 address_to into, p8 address_to from, positive length,
-                               positive how);
-
 // Shared stack-or-heap scratch for translating a pair of sort keys with
 // overflow-checked sizing.
 static p8 address_to sort_translate_room(p8 address_to small, positive small_cap,
@@ -36560,8 +36533,8 @@ static bipolar sort_compare_collated(p8 address_to a, positive la, p8 address_to
         if (!room)
                 return 0;
 
-        positive ta = sort_translate(room, a, la, how);
-        positive tb = sort_translate(room + ta, b, lb, how);
+        positive ta = sh_sort_translate(room, a, la, how);
+        positive tb = sh_sort_translate(room + ta, b, lb, how);
         bipolar answer = collate_compare(room, ta, room + ta, tb);
 
         if (room != small)
@@ -36688,12 +36661,6 @@ static bool sort_random_ready(string_address source)
 static bipolar sort_compare_kind(p8 kind, positive how, p8 address_to a, positive la,
                                       p8 address_to b, positive lb);
 
-static positive sort_translate(p8 address_to into, p8 address_to from, positive length,
-                               positive how)
-{
-        return sh_sort_translate(into, from, length, how);
-}
-
 static bipolar sort_compare_translated(p8 kind, positive how, p8 address_to a, positive la,
                                        p8 address_to b, positive lb)
 {
@@ -36703,8 +36670,8 @@ static bipolar sort_compare_translated(p8 kind, positive how, p8 address_to a, p
         if (!room)
                 return 0;
 
-        positive ta = sort_translate(room, a, la, how);
-        positive tb = sort_translate(room + ta, b, lb, how);
+        positive ta = sh_sort_translate(room, a, la, how);
+        positive tb = sh_sort_translate(room + ta, b, lb, how);
         bipolar answer = sort_compare_kind(kind, 0, room, ta, room + ta, tb);
 
         if (room != small)
@@ -36722,12 +36689,10 @@ static bipolar sort_compare_translated(p8 kind, positive how, p8 address_to a, p
         underneath decides between them. Measured: GNU sort -h leaves K6 after
         0, which no reading of "K is a thousand" produces on its own.
 */
-static bipolar sort_human_order_text(p8 address_to at, positive length);
-
 static bipolar sort_human_order(p8 address_to at, positive length)
 {
         if (!sort_numeric_local)
-                return sort_human_order_text(at, length);
+                return sh_sort_human_order(at, length);
 
         p8 plain[SORT_LOCALIZED];
         p8 address_to room = sort_localize_room(plain, length);
@@ -36740,17 +36705,12 @@ static bipolar sort_human_order(p8 address_to at, positive length)
         }
 
         length = sort_number_localize(room, at, length, true);
-        answer = sort_human_order_text(room, length);
+        answer = sh_sort_human_order(room, length);
 
         if (room != plain)
                 memory_give(room);
 
         return answer;
-}
-
-static bipolar sort_human_order_text(p8 address_to at, positive length)
-{
-        return sh_sort_human_order(at, length);
 }
 
 static bipolar sort_compare_human(p8 address_to a, positive la, p8 address_to b, positive lb)
@@ -36776,9 +36736,7 @@ static bool sort_months_local;
 
 static b32 sort_month_of(p8 address_to at, positive length)
 {
-        positive scan = 0;
-
-        scan = string_span_max(at, length, sort_blanks);
+        positive scan = string_span_max(at, length, sort_blanks);
 
         if (sort_months_local)
         {
@@ -38989,10 +38947,7 @@ static bool sort_emit_sink(address_any context, positive index, address_any data
 
         (void)index;
 
-        if (length && !sort_write_all(out, data, length))
-                return false;
-
-        return true;
+        return !length || sort_write_all(out, data, length);
 }
 
 static fn sort_emit(sort_writer address_to out)

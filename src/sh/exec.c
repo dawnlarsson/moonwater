@@ -924,7 +924,7 @@ static bool exec_inplace_ready(bool restricted)
         if (floodlight_parent_supervised)
                 exec_unknown_children_reap();
 
-        if (floodlight_descendants_blocking())
+        if (floodlight_descendants_present())
                 return false;
 
         if (floodlight_parent_supervised &&
@@ -10554,10 +10554,7 @@ static bool exec_inline_screen(string_address text, exec_inline_command address_
                 }
         }
 
-        if (format && !words)
-                return false;
-
-        return true;
+        return !format || words;
 }
 
 //      What the builtin wrote, kept here: one buffer for every such $( ),

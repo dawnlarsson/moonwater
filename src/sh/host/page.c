@@ -656,11 +656,9 @@ static bool host_stick_let(string_address disk)
                                                         return false;
                                                 found = true;
                                         }
-                                if (!found)
-                                        return false;
                                 //      Below the interface is the disk's own:
                                 //      its SCSI host, target and block device.
-                                return true;
+                                return found;
                         }
                 }
                 at += length + (at[length] == '/');

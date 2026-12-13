@@ -23,11 +23,6 @@
 #define SH_SHELL_TAR_ASM_IMPLEMENTATION
 #include "shell_tar.asm.c"
 
-static p32 tar_header_sum(p8 address_to block)
-{
-        return sh_tar_header_sum(block);
-}
-
 static bool tar_header_zero(p8 address_to block)
 {
         return memory_span_byte(block, 0, TAR_BLOCK) == TAR_BLOCK;
@@ -68,14 +63,9 @@ static bool tar_field_value(p8 address_to field, positive width,
         return sh_tar_field_value(field, width, value) != 0;
 }
 
-static fn tar_field_put_octal(p8 address_to field, positive width, p64 value)
-{
-        sh_tar_field_put_octal(field, width, value);
-}
-
 static fn tar_header_put_checksum(p8 address_to block)
 {
-        tar_field_put_octal(block + TAR_CHKSUM, 7, tar_header_sum(block));
+        sh_tar_field_put_octal(block + TAR_CHKSUM, 7, sh_tar_header_sum(block));
         block[TAR_CHKSUM + 6] = end;
         block[TAR_CHKSUM + 7] = ' ';
 }
@@ -95,7 +85,7 @@ static bool tar_header_ok(p8 address_to block)
                              address_of stored))
                 return false;
 
-        return tar_header_sum_match(block, stored, tar_header_sum(block));
+        return tar_header_sum_match(block, stored, sh_tar_header_sum(block));
 }
 
 /* The same test, given the sum of the whole block a caller already has. */
@@ -5605,12 +5595,12 @@ static fn tar_private_header(p8 address_to block, string_address name,
 
         memory_fill(block, 0, TAR_BLOCK);
         memory_copy(block, name, length < TAR_NAME ? length : TAR_NAME);
-        tar_field_put_octal(block + 100, 8,
+        sh_tar_field_put_octal(block + 100, 8,
                             tar_format == TAR_OLDGNU ? 0100644 : 0644);
-        tar_field_put_octal(block + 108, 8, 0);
-        tar_field_put_octal(block + 116, 8, 0);
-        tar_field_put_octal(block + 124, 12, size);
-        tar_field_put_octal(block + 136, 12,
+        sh_tar_field_put_octal(block + 108, 8, 0);
+        sh_tar_field_put_octal(block + 116, 8, 0);
+        sh_tar_field_put_octal(block + 124, 12, size);
+        sh_tar_field_put_octal(block + 136, 12,
                             mtime < 0 ? 0
                             : mtime >= ((b64)1 << 33) ? ((p64)1 << 33) - 1
                                                       : (p64)mtime);
@@ -5664,7 +5654,7 @@ static bool tar_number(p8 address_to field, positive width, b64 value,
 
         if (value >= 0 && (p64)value <= most)
         {
-                tar_field_put_octal(field, width, (p64)value);
+                sh_tar_field_put_octal(field, width, (p64)value);
                 return true;
         }
         if (tar_format == TAR_GNU || tar_format == TAR_OLDGNU)
@@ -5684,7 +5674,7 @@ static bool tar_number(p8 address_to field, positive width, b64 value,
         }
         if (tar_format == TAR_POSIX && key)
         {
-                tar_field_put_octal(field, width, 0);
+                sh_tar_field_put_octal(field, width, 0);
                 return tar_x_number(key, value);
         }
         {
@@ -6169,7 +6159,7 @@ static bipolar tar_put_facts(bipolar handle, string_address name, p8 type,
                 name_length -= cut + 1;
         }
         memory_copy(block, leaf, name_length < limit ? name_length : limit);
-        tar_field_put_octal(block + 100, 8, mode);
+        sh_tar_field_put_octal(block + 100, 8, mode);
         positive uid = tar_owner_forced[0] && tar_owner_forced_id[0] >= 0
                            ? (positive)tar_owner_forced_id[0] : facts->owner;
         positive gid = tar_owner_forced[1] && tar_owner_forced_id[1] >= 0
@@ -6181,7 +6171,7 @@ static bipolar tar_put_facts(bipolar handle, string_address name, p8 type,
                 return 0;
         if (posix)
         {
-                tar_field_put_octal(block + 136, 12, time_ok ? (p64)mtime : 0);
+                sh_tar_field_put_octal(block + 136, 12, time_ok ? (p64)mtime : 0);
                 if (facts->modified.nanoseconds || !time_ok)
                         tar_x_time("mtime", mtime, facts->modified.nanoseconds);
         }
