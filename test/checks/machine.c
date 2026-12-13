@@ -4635,6 +4635,20 @@ static fn browser_tree(void)
                 check("browser: the mount that holds the home is no drive of its own; the Home place is listed once",
                       homes == 1 && named == 0);
         }
+        if (tree.count)
+        {
+                static p8 names[] = "aa\0bb";
+                static p32 offsets[2] = {0, 3};
+                struct files_node kept = tree.node[0];
+                p32 kept_count = tree.count;
+                b32 refused;
+                tree.count = FILES_TREE_MOST - 1;
+                tree.node[0].read = false, tree.node[0].has = 0;
+                refused = !files_tree_splice_folders(&tree, 0, names, offsets, 2, 6);
+                check("browser: a folder whose children do not fit is not marked read, and a refused splice leaves it as it was",
+                      refused && !tree.node[0].read && tree.node[0].has == 0);
+                tree.node[0] = kept, tree.count = kept_count;
+        }
         files_tree_end(&tree);
         browser_remove_in((string_address) "tr");
 }

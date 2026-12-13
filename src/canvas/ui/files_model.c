@@ -2209,10 +2209,10 @@ static b32 files_tree_splice_folders(struct files_tree address_to t, p32 at, p8 
         if (count > 1)
                 qsort_r(offsets, count, sizeof(p32), files_tree_name_order, found);
         after = at + 1, depth = t->node[at].depth + 1u, machine = t->node[at].machine;
-        t->node[at].read = true, t->node[at].has = (p16)count, t->node[at].flags &= (p8)~FILES_NODE_LOADING;
+        t->node[at].flags &= (p8)~FILES_NODE_LOADING;
         if (t->count + count > FILES_TREE_MOST || t->names_used + used > FILES_TREE_NAMES)
                 return false;
-        t->node[at].open = true;
+        t->node[at].read = true, t->node[at].has = (p16)count, t->node[at].open = true;
         if (count)
                 memory_copy(&t->node[after + count], &t->node[after], (positive)(t->count - after) * sizeof(struct files_node));
         for (p32 k = 0; k < count; k++)
