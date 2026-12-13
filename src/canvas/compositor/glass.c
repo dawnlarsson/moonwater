@@ -793,6 +793,7 @@ static void compositor_band_draw_for(int band, const struct compositor_frame *wi
         (4.72 to 1, and 174 is 4.65), the light theme's holding from 148, so the band's lower half is narrow and its upper half the same.
 */
 #define COMPOSITOR_GLASS_LIFT_LEAST 17
+#define COMPOSITOR_BAND_TINT 179
 #define COMPOSITOR_BAND_TINT_LEAST 175
 #define COMPOSITOR_GLASS_OPACITY_STANDARD 50u
 #define COMPOSITOR_GLASS_OPACITY_MOST 100u
@@ -807,6 +808,12 @@ static unsigned int compositor_glass_amount(unsigned int standard, unsigned int 
         if (level >= half)
                 return standard + ((256 - standard) * (level - half) + half / 2) / half;
         return least + ((standard - least) * level + half / 2) / half;
+}
+
+// The band's tint toward the theme's surface (taskbar.c's tabs), at the glass's opacity.
+static unsigned int compositor_band_tint(void)
+{
+        return compositor_glass_amount(COMPOSITOR_BAND_TINT, COMPOSITOR_BAND_TINT_LEAST);
 }
 
 // The tint of a pixel already made more vivid (compositor_vivid), so a caller holding that value does not boost it again.

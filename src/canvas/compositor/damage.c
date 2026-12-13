@@ -2096,6 +2096,11 @@ static unsigned int compositor_windows_for(int band)
         return count;
 }
 
+static unsigned int compositor_windows(void)
+{
+        return compositor_windows_for(compositor.band_at);
+}
+
 // Each tab's title, app_id, icon and its sequence, in the order the tabs are listed: the rows' (compositor_rows_make), one a row.
 static const char **compositor_tab_titles, **compositor_tab_apps;
 static const unsigned int **compositor_tab_icons;
