@@ -512,7 +512,7 @@ static int compositor_flip_fenced(unsigned int fb, int fence)
         if (compositor_plane_carry.fb)
                 compositor_plane_carry_add(&req);
         refused = drm_atomic_commit(&req, COMPOSITOR_FLIP_EVENT | COMPOSITOR_ATOMIC_NONBLOCK, compositor.flip_serial + 1);
-        if (refused != 0 && req.obj_count == 2 && refused != -EBUSY)
+        if (refused != 0 && req.obj_count == 2 && refused != -COMPOSITOR_EBUSY)
         {
                 // Refused with the overlay in it: the plate alone, and the overlay's buffer is committed by the next present.
                 compositor_damage(compositor_plane_carry.rect[0], compositor_plane_carry.rect[1],
@@ -527,7 +527,7 @@ static int compositor_flip_fenced(unsigned int fb, int fence)
         }
         if (refused != 0)
         {
-                if (refused != -EBUSY) // not a flip still in flight: no fenced commit on this card
+                if (refused != -COMPOSITOR_EBUSY) // not a flip still in flight: no fenced commit on this card
                         compositor_fence_prop = -1, compositor_fence_errno = (int)-refused;
                 return 0;
         }

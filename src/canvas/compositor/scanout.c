@@ -528,7 +528,7 @@ static void compositor_dirty(unsigned int fb, const unsigned short (*clip)[4], u
         if (!clips || compositor.card < 0 ||
             (compositor.card == compositor_dirty_none.card && !memory_compare(compositor.driver, compositor_dirty_none.driver, sizeof(compositor_dirty_none.driver))))
                 return;
-        if (system_control(compositor.card, COMPOSITOR_DIRTYFB, address_of dirty) == -ENOSYS)
+        if (system_control(compositor.card, COMPOSITOR_DIRTYFB, address_of dirty) == -COMPOSITOR_ENOSYS)
         {
                 compositor_dirty_none.card = compositor.card;
                 memory_copy(compositor_dirty_none.driver, compositor.driver, sizeof(compositor_dirty_none.driver));
