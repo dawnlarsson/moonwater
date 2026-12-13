@@ -2259,12 +2259,9 @@ static unsigned int windows_copy_word_clean(char *into, const volatile char *src
 {
         unsigned int length = 0;
 
-        for (; length < WINDOWS_APP_ID - 1 && src[length]; length++)
-        {
-                char byte = src[length];
-
+        /* One read of the writer's byte per step: the end test and the copy must see the same byte. */
+        for (char byte; length < WINDOWS_APP_ID - 1 && (byte = src[length]); length++)
                 into[length] = (unsigned char)byte <= ' ' || byte == 127 ? '?' : byte;
-        }
         return into[length] = 0, length;
 }
 
