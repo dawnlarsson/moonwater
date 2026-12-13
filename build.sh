@@ -1251,7 +1251,7 @@ build_link() {
                 say "Built and self-updated $link_host in $(( $(date +%s) - link_started )) s: $image, sha256 $image_sum"
                 if [ "$do_self_update_reboot" -eq 1 ]; then
                         say "Rebooting $link_host into the new build (previous saved as .PREV.EFI for rollback)."
-                        link_quiet "reboot" >/dev/null 2>&1 || true
+                        link_quiet "sh -c '(sleep 1; reboot) >/dev/null 2>&1 &'" >/dev/null 2>&1 || true
                 else
                         say "Reboot $link_host to start the new build (previous saved as .PREV.EFI for rollback)."
                 fi
