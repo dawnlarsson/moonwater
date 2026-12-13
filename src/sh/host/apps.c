@@ -991,54 +991,10 @@ static b32 apps_open_tool(string_address address_to words, positive count)
         else Moonwater's), with EXTERNAL authentication, Hello, then OpenURI.OpenURI("", URI, {}). Where no bus answers (no desktop),
         root opens it with the open tool itself.
 */
-// A message being made: its bytes, as many as the URI it carries needs (memory_checked), and how many are written.
-struct apps_bus_message
-{
-        p8 address_to bytes;
-        positive used, room;
-};
-
-static fn apps_bus_pad(struct apps_bus_message address_to m, positive align)
-{
-        while (m->used % align && m->used < m->room)
-                m->bytes[m->used++] = 0;
-}
-
-static fn apps_bus_u32(struct apps_bus_message address_to m, p32 value)
-{
-        apps_bus_pad(m, 4);
-        if (m->used + 4 <= m->room)
-                memory_copy(m->bytes + m->used, &value, 4), m->used += 4;
-}
-
-static fn apps_bus_string(struct apps_bus_message address_to m, string_address text)
-{
-        positive length = string_length(text);
-
-        apps_bus_u32(m, (p32)length);
-        if (m->used + length + 1 <= m->room)
-                memory_copy(m->bytes + m->used, text, length + 1), m->used += length + 1;
-}
-
-static fn apps_bus_signature(struct apps_bus_message address_to m, string_address text)
-{
-        positive length = string_length(text);
-
-        if (m->used + length + 2 <= m->room)
-                m->bytes[m->used++] = (p8)length, memory_copy(m->bytes + m->used, text, length + 1), m->used += length + 1;
-}
-
-static fn apps_bus_field(struct apps_bus_message address_to m, p8 code, string_address type, string_address value)
-{
-        apps_bus_pad(m, 8);
-        if (m->used + 1 <= m->room)
-                m->bytes[m->used++] = code;
-        apps_bus_signature(m, type);
-        type[0] == 'g' ? apps_bus_signature(m, value) : apps_bus_string(m, value);
-}
+#include "../../dbus/client.c"
 
 // A method call: its header and its fields, the body after it (OpenURI's "ssa{sv}" where uri is given, Hello's none).
-static b32 apps_bus_call(struct apps_bus_message address_to m, p32 serial, string_address destination, string_address path,
+static b32 apps_bus_call(struct dbus_client_msg address_to m, p32 serial, string_address destination, string_address path,
                          string_address interface, string_address member, string_address uri)
 {
         positive fields_at, body_at;
@@ -1046,74 +1002,36 @@ static b32 apps_bus_call(struct apps_bus_message address_to m, p32 serial, strin
 
         m->used = 0;
         m->bytes[m->used++] = 'l', m->bytes[m->used++] = 1, m->bytes[m->used++] = 0, m->bytes[m->used++] = 1;
-        apps_bus_u32(m, 0), apps_bus_u32(m, serial), apps_bus_u32(m, 0);
+        dbus_client_u32(m, 0), dbus_client_u32(m, serial), dbus_client_u32(m, 0);
         fields_at = m->used;
-        apps_bus_field(m, 1, "o", path);
-        apps_bus_field(m, 2, "s", interface);
-        apps_bus_field(m, 3, "s", member);
-        apps_bus_field(m, 6, "s", destination);
+        dbus_client_field(m, 1, "o", path);
+        dbus_client_field(m, 2, "s", interface);
+        dbus_client_field(m, 3, "s", member);
+        dbus_client_field(m, 6, "s", destination);
         if (uri)
-                apps_bus_field(m, 8, "g", "ssa{sv}");
+                dbus_client_field(m, 8, "g", "ssa{sv}");
         length = (p32)(m->used - fields_at);
         memory_copy(m->bytes + 12, &length, 4);
-        apps_bus_pad(m, 8);
+        dbus_client_pad(m, 8);
         body_at = m->used;
         if (uri)
         {
-                apps_bus_string(m, "");
-                apps_bus_string(m, uri);
-                apps_bus_u32(m, 0); // the options: none
-                apps_bus_pad(m, 8);  // where the empty array's dictionary entries would begin
+                dbus_client_str(m, "");
+                dbus_client_str(m, uri);
+                dbus_client_u32(m, 0); // the options: none
+                dbus_client_pad(m, 8); // where the empty array's dictionary entries would begin
         }
         length = (p32)(m->used - body_at);
         memory_copy(m->bytes + 4, &length, 4);
         return m->used < m->room;
 }
 
-// A reply's serial it answers, from a message's fields (REPLY_SERIAL, code 5): 0 where it has none.
-static p32 apps_bus_reply_to(const p8 address_to b, positive fields)
-{
-        positive at = 16, stop = 16 + fields;
-
-        while (at < stop)
-        {
-                p8 code, length;
-                char type;
-
-                at = (at + 7) & ~(positive)7;
-                if (at + 2 > stop)
-                        break;
-                code = b[at], length = b[at + 1], type = (char)b[at + 2];
-                at += 2 + length + 1;
-                if (type == 'u' || type == 's' || type == 'o')
-                {
-                        p32 value;
-
-                        at = (at + 3) & ~(positive)3;
-                        memory_copy(&value, b + at, 4);
-                        if (code == 5 && type == 'u')
-                                return value;
-                        at += 4 + (type == 'u' ? 0 : value + 1);
-                }
-                else if (type == 'g')
-                        at += 1 + (positive)b[at] + 1;
-                else
-                        break;
-        }
-        return 0;
-}
-
-static b32 apps_bus_send(bipolar handle, const p8 address_to bytes, positive length)
-{
-        return system_write_all((positive)handle, bytes, length) == length;
-}
-
 // OpenURI asked for uri: 0 the desktop took it, 1 it refused it, -1 no bus answered.
-static int apps_portal_ask(string_address uri, struct apps_bus_message address_to m);
+static int apps_portal_ask(string_address uri, struct dbus_client_msg address_to m);
 
 static int apps_portal_open(string_address uri)
 {
-        struct apps_bus_message m;
+        struct dbus_client_msg m;
         int said;
 
         m.used = 0, m.room = string_length(uri) + 1024;
@@ -1124,77 +1042,20 @@ static int apps_portal_open(string_address uri)
         return said;
 }
 
-static int apps_portal_ask(string_address uri, struct apps_bus_message address_to message)
+static int apps_portal_ask(string_address uri, struct dbus_client_msg address_to message)
 {
-        struct apps_bus_message m = *message;
+        struct dbus_client_msg m = *message;
         static p8 in[65536];
-        string_address address = getenv("DBUS_SESSION_BUS_ADDRESS");
-        struct { unsigned short family; char path[108]; } place;
-        char line[160];
         positive held = 0, length;
         bipolar handle;
-        positive uid = (positive)system_call(syscall(getuid));
 
-        memory_zero(&place, sizeof(place));
-        place.family = AF_UNIX;
-        if (address && string_has_prefix(address, "unix:path="))
-        {
-                string_address from = address + 10;
-                positive n = 0;
-
-                while (from[n] && from[n] != ',' && n + 1 < sizeof(place.path))
-                        place.path[n] = from[n], n++;
-        }
-        else
-                string_copy_bounded((string_address)place.path, BOWL_SESSION_BUS_SOCKET, sizeof(place.path));
-        if ((handle = system_call_3(syscall(socket), AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0)) < 0)
+        if ((handle = dbus_client_connect(10)) < 0)
                 return -1;
-        // A bus that never answers holds no program that asked it: ten seconds each way, and it is no bus.
-        {
-                positive limit[2] = {10, 0};
-
-                system_call_5(syscall(setsockopt), (positive)handle, 1, 20, (positive)limit, sizeof(limit)); // SOL_SOCKET, SO_RCVTIMEO
-                system_call_5(syscall(setsockopt), (positive)handle, 1, 21, (positive)limit, sizeof(limit)); // SO_SNDTIMEO
-        }
-        if (system_call_3(syscall(connect), (positive)handle, (positive)&place, sizeof(place)) < 0)
-                return system_close(handle), -1;
-        // EXTERNAL: the user's number in decimal, each digit as two hex digits.
-        {
-                char digits[24], hex[48];
-                positive n = 0, h = 0;
-
-                do
-                        digits[n++] = (char)('0' + uid % 10), uid /= 10;
-                while (uid && n < sizeof(digits));
-                while (n)
-                {
-                        char d = digits[--n];
-
-                        hex[h++] = "0123456789abcdef"[(p8)d >> 4], hex[h++] = "0123456789abcdef"[(p8)d & 15];
-                }
-                hex[h] = 0;
-                string_copy_bounded((string_address)line + 1, "AUTH EXTERNAL ", sizeof(line) - 1);
-                line[0] = 0;
-                string_append_bounded((string_address)line + 1, (string_address)hex, sizeof(line) - 1);
-                string_append_bounded((string_address)line + 1, "\r\n", sizeof(line) - 1);
-                if (!apps_bus_send(handle, (const p8 address_to)line, 1 + string_length((string_address)line + 1)))
-                        return system_close(handle), -1;
-        }
-        while (held < 2 || in[held - 2] != '\r' || in[held - 1] != '\n')
-        {
-                bipolar got = system_read_once((positive)handle, in + held, 255 - held);
-
-                if (got <= 0 || held + (positive)got >= 255)
-                        return system_close(handle), -1;
-                held += (positive)got;
-        }
-        if (held < 3 || memory_compare(in, "OK ", 3) || !apps_bus_send(handle, (const p8 address_to) "BEGIN\r\n", 7))
-                return system_close(handle), -1;
         if (!apps_bus_call(&m, 1, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "Hello", null) ||
-            !apps_bus_send(handle, m.bytes, m.used) ||
+            system_write_all((positive)handle, m.bytes, m.used) != m.used ||
             !apps_bus_call(&m, 2, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.OpenURI", "OpenURI",
                            uri) ||
-            !apps_bus_send(handle, m.bytes, m.used))
+            system_write_all((positive)handle, m.bytes, m.used) != m.used)
                 return system_close(handle), -1;
         // The answers, until the one to OpenURI: a return is taken, an error refused.
         for (held = 0;;)
@@ -1215,7 +1076,7 @@ static int apps_portal_ask(string_address uri, struct apps_bus_message address_t
                                 return system_close(handle), -1;
                         if (held < total)
                                 break;
-                        answers = apps_bus_reply_to(in, fields);
+                        answers = dbus_client_reply_serial(in, fields);
                         if (answers == 2 && (in[1] == 2 || in[1] == 3))
                                 return system_close(handle), in[1] == 2 ? 0 : 1;
                         memory_copy(in, in + total, held - total), held -= total;

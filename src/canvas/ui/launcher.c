@@ -574,6 +574,13 @@ static b32 launcher_launch(struct launcher_entry entry, b32 mark_starting)
                 return false;
         if (launcher.pick)
                 return entry.kind == LAUNCHER_WINDOW && launcher_pick(entry.index);
+        if (entry.kind == LAUNCHER_WINDOW && !ui_apps.app[entry.index].kit && !ui_apps.app[entry.index].terminal &&
+            ui_app_dbus_activate(ui_apps.app[entry.index].id, null))
+        {
+                launcher_recent_path(path, sizeof(path));
+                ui_app_list_push(path, entry.index, LAUNCHER_RECENT);
+                return true;
+        }
         count = launcher_words(&entry, words, full, sizeof(full));
         if (!count || !ui_start_apart(words, count))
         {

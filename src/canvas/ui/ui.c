@@ -25065,6 +25065,118 @@ static b32 ui_start_apart(string_address address_to words, positive count)
         return ui_start_apart_at(-1, words, count);
 }
 
+#include "../../dbus/client.c"
+
+// Validate a D-Bus well-known bus name (at least one '.') and build its org.freedesktop.Application object path.
+static b32 ui_bus_app_path(const char address_to id, char address_to path, positive room)
+{
+        positive length = id ? string_length((string_address)id) : 0;
+        b32 has_dot = false, elem_start = true;
+        if (!length || length + 2 > room || length > 255)
+                return false;
+        path[0] = '/';
+        for (positive at = 0; at < length; at++)
+        {
+                unsigned char c = (unsigned char)id[at];
+                if (c == '.')
+                {
+                        if (elem_start)
+                                return false;
+                        has_dot = true, elem_start = true, path[at + 1] = '/';
+                }
+                else if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' || c == '-' || (!elem_start && c >= '0' && c <= '9'))
+                {
+                        elem_start = false, path[at + 1] = c == '-' ? '_' : (char)c;
+                }
+                else
+                        return false;
+        }
+        path[length + 1] = 0;
+        return has_dot && !elem_start;
+}
+
+static b32 ui_bus_build_call(struct dbus_client_msg address_to m, p32 serial, p8 flags, const char address_to dest, const char address_to path,
+                             const char address_to iface, const char address_to member, const char address_to uri)
+{
+        positive fields_at, body_at;
+        p32 length;
+        m->used = 0;
+        if (m->room < 64)
+                return false;
+        m->bytes[m->used++] = 'l', m->bytes[m->used++] = 1, m->bytes[m->used++] = flags, m->bytes[m->used++] = 1;
+        dbus_client_u32(m, 0), dbus_client_u32(m, serial), dbus_client_u32(m, 0);
+        fields_at = m->used;
+        dbus_client_field(m, 1, "o", (string_address)path);
+        dbus_client_field(m, 2, "s", (string_address)iface);
+        dbus_client_field(m, 3, "s", (string_address)member);
+        dbus_client_field(m, 6, "s", (string_address)dest);
+        if (uri)
+                dbus_client_field(m, 8, "g", (string_address)(uri[0] ? "asa{sv}" : "a{sv}"));
+        length = (p32)(m->used - fields_at);
+        memory_copy(m->bytes + 12, &length, 4);
+        dbus_client_pad(m, 8);
+        body_at = m->used;
+        if (uri)
+        {
+                if (uri[0])
+                {
+                        positive ulen = string_length((string_address)uri);
+                        dbus_client_u32(m, (p32)(4 + ulen + 1)); // byte length of the 1-element string array
+                        dbus_client_str(m, (string_address)uri);
+                }
+                dbus_client_u32(m, 0); // empty platform_data a{sv}
+                dbus_client_pad(m, 8);
+        }
+        length = (p32)(m->used - body_at);
+        memory_copy(m->bytes + 4, &length, 4);
+        return m->used < m->room;
+}
+
+// Activate an already-running app via org.freedesktop.Application (Activate when uri is null/empty, Open when uri is given).
+// Uses NO_AUTO_START (flags=2) so non-running apps immediately fail and fall back to normal launch.
+static b32 ui_app_dbus_activate(const char address_to app_id, const char address_to uri)
+{
+        char path[260];
+        p8 out_buf[2048], in_buf[4096];
+        struct dbus_client_msg m = {out_buf, 0, sizeof(out_buf)};
+        positive held = 0;
+        bipolar handle;
+        const char address_to member = uri && uri[0] ? "Open" : "Activate";
+        if (!ui_bus_app_path(app_id, path, sizeof(path)))
+                return false;
+        if (uri && string_length((string_address)uri) + 512 > sizeof(out_buf))
+                return false;
+        if ((handle = dbus_client_connect(1)) < 0)
+                return false;
+        if (!ui_bus_build_call(&m, 1, 0, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "Hello", null) ||
+            system_write_all((positive)handle, m.bytes, m.used) != m.used ||
+            !ui_bus_build_call(&m, 2, 2, app_id, path, "org.freedesktop.Application", member, uri ? uri : "") ||
+            system_write_all((positive)handle, m.bytes, m.used) != m.used)
+                return system_close(handle), false;
+        for (held = 0;;)
+        {
+                bipolar got = held < sizeof(in_buf) ? system_read_once((positive)handle, in_buf + held, sizeof(in_buf) - held) : -1;
+                if (got <= 0)
+                        return system_close(handle), false;
+                held += (positive)got;
+                while (held >= 16)
+                {
+                        p32 body = 0, fields = 0;
+                        positive total;
+                        memory_copy(&body, in_buf + 4, 4);
+                        memory_copy(&fields, in_buf + 12, 4);
+                        total = 16 + (((positive)fields + 7) & ~(positive)7) + (positive)body;
+                        if (in_buf[0] != 'l' || total > sizeof(in_buf))
+                                return system_close(handle), false;
+                        if (held < total)
+                                break;
+                        if (dbus_client_reply_serial(in_buf, fields) == 2 && (in_buf[1] == 2 || in_buf[1] == 3))
+                                return system_close(handle), in_buf[1] == 2;
+                        memory_copy(in_buf, in_buf + total, held - total), held -= total;
+                }
+        }
+}
+
 // Opens a classic desktop error or warning dialog box via /notices (-E or -W).
 static b32 ui_alert_show(int kind, const char address_to title, const char address_to message)
 {
@@ -25830,6 +25942,24 @@ static b32 ui_handler_start(int which, const char address_to target, const char 
                         words[count++] = (string_address) "--";
                 words[count++] = (string_address)given, words[count] = null;
                 return ui_open_start(h, words, count);
+        }
+        if (!h->terminal && !getenv("MOONWATER_OPEN_DRY"))
+        {
+                positive hlen = string_length((string_address)h->handle);
+                if (hlen > 8 && memory_compare(h->handle + hlen - 8, ".desktop", 8) == 0)
+                {
+                        char bus_id[UI_OPEN_HANDLE], uri_buf[1024];
+                        const char address_to open_uri = target && target[0] ? target : given;
+                        memory_copy(bus_id, h->handle, hlen - 8), bus_id[hlen - 8] = 0;
+                        if (given[0] == '/' && (!target || !string_first_of((string_address)target, ':')))
+                        {
+                                string_copy_bounded((p8 address_to)uri_buf, (string_address) "file://", sizeof(uri_buf));
+                                string_append_bounded((p8 address_to)uri_buf, (string_address)given, sizeof(uri_buf));
+                                open_uri = uri_buf;
+                        }
+                        if (ui_app_dbus_activate(bus_id, open_uri))
+                                return true;
+                }
         }
         {
                 const char address_to exec = ui_handler_text(h, h->exec);
