@@ -2666,24 +2666,15 @@ static fn crypto_sha256_open(crypto_sha256 address_to hash)
         digest_open(hash, DIGEST_SHA256, 32);
 }
 
-static fn crypto_sha256_write(crypto_sha256 address_to hash, p8 address_to data,
-                              positive length)
-{
-        digest_write(hash, data, length);
-}
 
-static fn crypto_sha256_close(crypto_sha256 address_to hash, p8 address_to out)
-{
-        digest_close(hash, out);
-}
 
 static fn crypto_sha256_of(p8 address_to data, positive length, p8 address_to out)
 {
         crypto_sha256 hash;
 
         crypto_sha256_open(address_of hash);
-        crypto_sha256_write(address_of hash, data, length);
-        crypto_sha256_close(address_of hash, out);
+        digest_write(address_of hash, data, length);
+        digest_close(address_of hash, out);
 }
 
 static fn crypto_sha384(p8 address_to data, positive length, p8 address_to out)
@@ -2842,16 +2833,8 @@ typedef p64 crypto_lane __attribute__((vector_size(16), may_alias));
 typedef p64 crypto_lane_loose
     __attribute__((vector_size(16), may_alias, aligned(1)));
 
-static inline INLINE p32 crypto_swap32(p32 value)
-{
-        return network_order_32(value);
-}
 
 //      The bytes of a word written big endian, as the word that holds them.
-static inline INLINE p64 crypto_bytes_of(p64 value)
-{
-        return word_bytes_reversed(value);
-}
 
 //      Up to eight bytes as a little-endian word, and not one read past them.
 static inline INLINE p64 crypto_part(const p8 address_to bytes, positive length)
@@ -2872,10 +2855,10 @@ static inline INLINE fn crypto_lanes_of_words(crypto_lane_loose address_to into,
 {
         for (positive at = 0; at < 2; at++)
                 into[at] = (crypto_lane){
-                    (p64)crypto_swap32(words[4 * at]) |
-                        (p64)crypto_swap32(words[4 * at + 1]) << 32,
-                    (p64)crypto_swap32(words[4 * at + 2]) |
-                        (p64)crypto_swap32(words[4 * at + 3]) << 32};
+                    (p64)network_order_32(words[4 * at]) |
+                        (p64)network_order_32(words[4 * at + 1]) << 32,
+                    (p64)network_order_32(words[4 * at + 2]) |
+                        (p64)network_order_32(words[4 * at + 3]) << 32};
 }
 
 static fn crypto_hmac_sha256_prepared(const crypto_hmac_key address_to prepared,
@@ -2891,7 +2874,7 @@ static fn crypto_hmac_sha256_prepared(const crypto_hmac_key address_to prepared,
         positive left = rest & 15;
         positive blocks = rest < 56 ? 1 : 2;
         p8 address_to tail = data + (whole << 6);
-        p64 bits = crypto_bytes_of((prepared->inner.bytes + length) << 3);
+        p64 bits = word_bytes_reversed((prepared->inner.bytes + length) << 3);
         p64 low;
         p64 high;
 
@@ -2925,7 +2908,7 @@ static fn crypto_hmac_sha256_prepared(const crypto_hmac_key address_to prepared,
         crypto_lanes_of_words((crypto_lane_loose address_to)block, words);
         block[2] = (crypto_lane){0x80, 0};
         block[3] = (crypto_lane){
-            0, crypto_bytes_of((prepared->outer.bytes + 32) << 3)};
+            0, word_bytes_reversed((prepared->outer.bytes + 32) << 3)};
         state[0] = *(const crypto_lane_loose address_to)prepared->outer.state.narrow;
         state[1] = *(const crypto_lane_loose address_to)(prepared->outer.state.narrow + 4);
         sha256_blocks(words, (p8 address_to)block, 1);
@@ -3164,17 +3147,8 @@ static fn crypto_forget(address_any secret, positive length)
         memory_wipe(secret, length);
 }
 
-static fn crypto_aes128_expand(p8 address_to key, p8 address_to round)
-{
-        aes_core_128_expand(key, round);
-}
 
 /* One block back through the schedule crypto_aes128_expand made. */
-static fn crypto_aes128_decrypt(const p8 address_to round,
-                                const p8 address_to in, p8 address_to out)
-{
-        aes_core_128_decrypt(round, in, out);
-}
 
 /*
         RFC 3394 key unwrap under a 16 byte key: the plaintext of a wrap of
@@ -3200,7 +3174,7 @@ static bool crypto_aes_key_unwrap(p8 address_to kek, p8 address_to wrap,
         if (length < 24 || (length & 7) || length > CRYPTO_WRAP_MOST)
                 return false;
         words = (length / 8) - 1;
-        crypto_aes128_expand(kek, round);
+        aes_core_128_expand(kek, round);
         memory_copy(a, wrap, 8);
         memory_copy(r, wrap + 8, words * 8);
         for (positive turn = 6; turn > 0; turn--)
@@ -3211,7 +3185,7 @@ static bool crypto_aes_key_unwrap(p8 address_to kek, p8 address_to wrap,
                         network_store_64(a, network_load_64(a) ^ t);
                         memory_copy(block, a, 8);
                         memory_copy(block + 8, r + (i - 1) * 8, 8);
-                        crypto_aes128_decrypt(round, block, block);
+                        aes_core_128_decrypt(round, block, block);
                         memory_copy(a, block, 8);
                         memory_copy(r + (i - 1) * 8, block + 8, 8);
                 }
@@ -3286,7 +3260,7 @@ static fn crypto_aesgcm_prepare(crypto_aesgcm_key address_to key,
         p8 counter[16];
         p8 h[16];
 
-        crypto_aes128_expand(raw, key->round);
+        aes_core_128_expand(raw, key->round);
         memory_fill(counter, 0, 16);
         memory_fill(h, 0, 16);
         aes128_ctr_blocks(key->round, counter, h, h, 1);
@@ -3404,10 +3378,6 @@ typedef struct
 } crypto_siv_key;
 
 //      Multiplication by x in GF(2^128) (RFC 5297 2.3, RFC 4493 2.3).
-static fn crypto_siv_double(p8 address_to block)
-{
-        aes_core_siv_double(block);
-}
 
 static fn crypto_cmac_prepare(crypto_cmac_key address_to key,
                               const p8 address_to raw)
@@ -3415,11 +3385,11 @@ static fn crypto_cmac_prepare(crypto_cmac_key address_to key,
         p8 zero[16];
 
         memory_fill(zero, 0, 16);
-        crypto_aes128_expand((p8 address_to)raw, key->round);
+        aes_core_128_expand((p8 address_to)raw, key->round);
         crypto_aes128_encrypt(key->round, zero, key->first);
-        crypto_siv_double(key->first);
+        aes_core_siv_double(key->first);
         memory_copy(key->second, key->first, 16);
-        crypto_siv_double(key->second);
+        aes_core_siv_double(key->second);
 }
 
 //      CMAC of a span. With xorend, the span's last 16 bytes are taken
@@ -3486,7 +3456,7 @@ static fn crypto_siv_prepare(crypto_siv_key address_to key,
                              const p8 address_to raw)
 {
         crypto_cmac_prepare(address_of key->mac, raw);
-        crypto_aes128_expand((p8 address_to)raw + 16, key->round);
+        aes_core_128_expand((p8 address_to)raw + 16, key->round);
 }
 
 //      S2V(K1, part 1 .. part count, text), RFC 5297 2.4.
@@ -3504,7 +3474,7 @@ static fn crypto_siv_s2v(const crypto_siv_key address_to key,
         crypto_cmac(address_of key->mac, zero, 16, null, d);
         for (positive at = 0; at < count; at++)
         {
-                crypto_siv_double(d);
+                aes_core_siv_double(d);
                 crypto_cmac(address_of key->mac, parts[at], lengths[at], null, t);
                 for (positive in = 0; in < 16; in++)
                         d[in] ^= t[in];
@@ -3513,7 +3483,7 @@ static fn crypto_siv_s2v(const crypto_siv_key address_to key,
                 crypto_cmac(address_of key->mac, text, text_length, d, v);
         else
         {
-                crypto_siv_double(d);
+                aes_core_siv_double(d);
                 memory_fill(t, 0, 16);
                 memory_copy(t, text, text_length);
                 t[text_length] = 0x80;
@@ -5655,9 +5625,9 @@ static fn crypto_mgf1_sha256(p8 address_to seed, positive seed_length,
 
                 network_store_32(count, counter);
                 crypto_sha256_open(address_of hash);
-                crypto_sha256_write(address_of hash, seed, seed_length);
-                crypto_sha256_write(address_of hash, count, 4);
-                crypto_sha256_close(address_of hash, block);
+                digest_write(address_of hash, seed, seed_length);
+                digest_write(address_of hash, count, 4);
+                digest_close(address_of hash, block);
                 for (positive at = 0; at < take; at++)
                         into[at] ^= block[at];
                 into += take;
@@ -5716,10 +5686,10 @@ static bool crypto_rsa_pss_sha256(p8 address_to n_bytes, positive n_length,
         crypto_sha256_of(message, message_length, mhash);
         memory_fill(prefix, 0, sizeof(prefix));
         crypto_sha256_open(address_of hash);
-        crypto_sha256_write(address_of hash, prefix, 8);
-        crypto_sha256_write(address_of hash, mhash, 32);
-        crypto_sha256_write(address_of hash, em + at, 32);
-        crypto_sha256_close(address_of hash, hcheck);
+        digest_write(address_of hash, prefix, 8);
+        digest_write(address_of hash, mhash, 32);
+        digest_write(address_of hash, em + at, 32);
+        digest_close(address_of hash, hcheck);
         return memory_compare(hcheck, em + masked, 32) == 0;
 }
 
@@ -6163,7 +6133,7 @@ static COLD fn tls_derive_secret(p8 address_to secret, string_address label,
         crypto_sha256 copy = *transcript;
         p8 hash[32];
 
-        crypto_sha256_close(address_of copy, hash);
+        digest_close(address_of copy, hash);
         tls_expand_label(secret, label, hash, 32, out, 32);
         crypto_forget(address_of copy, sizeof copy);
         crypto_forget(hash, sizeof hash);
@@ -6511,7 +6481,7 @@ refused:
 static fn tls_transcript_add(tls_conn address_to tls, p8 address_to msg,
                              positive length)
 {
-        crypto_sha256_write(address_of tls->transcript, msg, length);
+        digest_write(address_of tls->transcript, msg, length);
 }
 
 #define NET_ASN1_DER_IMPLEMENTATION
@@ -7712,10 +7682,6 @@ static COLD bool tls_date_general(p8 address_to text, positive length,
    start of year 0 of the proleptic Gregorian calendar (the days are
    Hinnant's days_from_civil): how far apart two dates are, for the clock
    skew a revocation answer is allowed. 0 for 0. */
-static COLD p64 tls_date_seconds(p64 date)
-{
-        return asn1_der_date_seconds(date);
-}
 
 static COLD bipolar tls_parse_validity(p8 address_to der, positive size,
                                   positive address_to at, tls_cert address_to cert)
@@ -9094,11 +9060,11 @@ static COLD bool tls_crl_covers(const tls_crl_scope address_to scope,
 
 static COLD bool tls_revocation_fresh(p64 this_update, p64 next_update, p64 now)
 {
-        p64 at = tls_date_seconds(now);
+        p64 at = asn1_der_date_seconds(now);
 
         return next_update && this_update <= next_update &&
-               tls_date_seconds(this_update) <= at + TLS_REVOCATION_SKEW &&
-               at <= tls_date_seconds(next_update) + TLS_REVOCATION_SKEW;
+               asn1_der_date_seconds(this_update) <= at + TLS_REVOCATION_SKEW &&
+               at <= asn1_der_date_seconds(next_update) + TLS_REVOCATION_SKEW;
 }
 
 /* A DER header for contents of length bytes at out: its size, which
@@ -10723,7 +10689,7 @@ static COLD fn tls_finished_mac(tls_conn address_to tls, p8 address_to traffic,
         crypto_sha256 copy = tls->transcript;
 
         tls_expand_label(traffic, "finished", null, 0, key, 32);
-        crypto_sha256_close(address_of copy, hash);
+        digest_close(address_of copy, hash);
         crypto_hmac_sha256(key, 32, hash, 32, out);
         crypto_forget(key, sizeof key);
         crypto_forget(hash, sizeof hash);
@@ -10768,7 +10734,7 @@ static COLD fn tls12_verify_data(tls_conn address_to tls, string_address label,
         p8 hash[32];
         crypto_sha256 copy = tls->transcript;
 
-        crypto_sha256_close(address_of copy, hash);
+        digest_close(address_of copy, hash);
         tls12_prf(tls->master, 48, label, hash, 32, hash, 0, out, 12);
         crypto_forget(address_of copy, sizeof copy);
 }
@@ -10898,7 +10864,7 @@ static COLD bipolar tls_check_cert_verify(tls_conn address_to tls, p8 address_to
                 return TLS_FAIL;
         memory_fill(signed_bytes, 0x20, 64);
         memory_copy(signed_bytes + 64, context, sizeof context);
-        crypto_sha256_close(address_of copy, signed_bytes + 64 + sizeof context);
+        digest_close(address_of copy, signed_bytes + 64 + sizeof context);
         return tls_signature_valid(tls, scheme, signed_bytes,
                                    sizeof signed_bytes,
                                    (p8 address_to)byte_reader_here(&signature),
@@ -11419,7 +11385,7 @@ static COLD bipolar tls12_client_flight(tls_conn address_to tls,
         at += sizeof change;
 
         copy = tls->transcript;
-        crypto_sha256_close(address_of copy, hash);
+        digest_close(address_of copy, hash);
         tls12_prf(tls->master, tls->group == 0x0018 ? 48 : 32,
                   "extended master secret", hash, 32, hash, 0, keys, 48);
         memory_copy(tls->master, keys, 48);
@@ -11547,7 +11513,7 @@ static COLD bipolar tls_handshake(
                 {
                         p8 message_hash[4 + 32] = {254, 0, 0, 32};
 
-                        crypto_sha256_close(address_of tls->transcript,
+                        digest_close(address_of tls->transcript,
                                             message_hash + 4);
                         crypto_sha256_open(address_of tls->transcript);
                         tls_transcript_add(tls, message_hash,
@@ -12208,10 +12174,6 @@ static bipolar http_origin_form(string_address path, p8 address_to into,
 }
 
 //      Where the header ends: the blank line, in either spelling.
-static PURE bipolar http_header_end(p8 address_to bytes, positive size)
-{
-        return http_parse_header_end(bytes, size);
-}
 
 /* Validate the complete response head before assigning meaning to any field.
    In particular, do not let a NUL, a bare carriage return, or obsolete line
@@ -12242,10 +12204,6 @@ static bool http_token_byte(p8 byte)
    token, a colon, and a value that is text with no control but tab.  The
    token also refuses obs-fold, whitespace before the colon, and an empty
    field name. */
-static bipolar http_field_name(p8 address_to line, positive stop)
-{
-        return http_parse_field_name(line, stop);
-}
 
 /* A status line is never read past its code (http_status_code), so the
    default takes what wget and curl take in its reason phrase -- DEL, ESC and
@@ -12287,10 +12245,6 @@ static bipolar http_chunk_line(p8 address_to line, positive line_length,
 
 /* Return one for the terminating blank line, zero for a valid trailer field,
    and a negative status for malformed framing. */
-static bipolar http_trailer_line(p8 address_to line, positive line_length)
-{
-        return http_parse_trailer_line(line, line_length);
-}
 
 /*
         The whole exchange.
@@ -12442,7 +12396,7 @@ static bool http_response_fields(p8 address_to bytes, positive size,
                         continue;
                 }
 
-                bipolar name = http_field_name(bytes + line, stop - line);
+                bipolar name = http_parse_field_name(bytes + line, stop - line);
                 string_address address_to value = null;
                 positive address_to length = null;
 
@@ -12518,7 +12472,7 @@ static bipolar http_response_framing_scan(p8 address_to bytes, positive size,
 
                 memory_fill(response, 0, sizeof(*response));
                 {
-                        bipolar status = http_status_code(
+                        bipolar status = http_parse_status_code(
                             bytes + at, scan - at,
                             address_of response->code);
                         if (status)
@@ -12532,7 +12486,7 @@ static bipolar http_response_framing_scan(p8 address_to bytes, positive size,
 
                 positive from = max(at, address_to searched);
 
-                header = http_header_end(bytes + from, scan - from);
+                header = http_parse_header_end(bytes + from, scan - from);
                 if (header < 0)
                 {
                         /* Only the last three bytes can begin a terminator
@@ -13171,7 +13125,7 @@ static bipolar http_copy_trailers(http_body address_to body)
                 if (line_length > HTTP_HEAD_MAX - total)
                         return HTTP_MALFORMED;
                 total += line_length;
-                parsed = http_trailer_line(line, line_length);
+                parsed = http_parse_trailer_line(line, line_length);
                 if (parsed < 0)
                         return parsed;
                 if (parsed)
@@ -13447,10 +13401,6 @@ static positive http_dot_segment(string_address segment, positive length)
    plain dot segments of every URL and Location rather than asking the server to,
    and a path climbing above the root stays at it. Output never outruns
    input, so each segment moves down over what was dropped. */
-static fn http_path_simplify(p8 address_to path)
-{
-        http_parse_path_simplify(path);
-}
 
 /* Once a redirect chain has reached HTTPS, no later Location may discard
    transport authentication.  The caller applies this before name lookup or
@@ -13518,10 +13468,6 @@ static bool http_host_loopback(string_address host)
                (length == 9 || host[length - 10] == '.');
 }
 
-static bipolar http_status_code(p8 address_to bytes, positive size, b32 address_to code)
-{
-        return http_parse_status_code(bytes, size, code);
-}
 
 static p32 http_lookup(string_address host)
 {
@@ -13911,9 +13857,9 @@ static COLD bool tls_ct_holds(tls_cert address_to certs, const positive address_
         //      from the epoch an SCT's timestamp counts from.
         {
                 bipolar now_s = time(null);
-                p64 epoch = tls_date_seconds(19700101000000ull);
-                p64 nb_s = tls_date_seconds(leaf->not_before);
-                p64 na_s = tls_date_seconds(leaf->not_after);
+                p64 epoch = asn1_der_date_seconds(19700101000000ull);
+                p64 nb_s = asn1_der_date_seconds(leaf->not_before);
+                p64 na_s = asn1_der_date_seconds(leaf->not_after);
 
                 if (now_s < 0 || nb_s < epoch || na_s < nb_s)
                         return false;
@@ -14124,7 +14070,7 @@ static COLD tls_crl_held address_to tls_crl_get(const p8 address_to url,
                                                const network_deadline address_to deadline)
 {
         p8 name[32];
-        p64 at = tls_date_seconds(now);
+        p64 at = asn1_der_date_seconds(now);
         p64 quiet = clock_monotonic_nanoseconds() / 1000000000ull;
         byte_store fetched = {null, 0, 0};
         tls_crl_held address_to slot = null;
@@ -14142,7 +14088,7 @@ static COLD tls_crl_held address_to tls_crl_get(const p8 address_to url,
                 if (held->failed || !held->verified || !held->next_update
                         ? quiet >= held->fetched &&
                               quiet - held->fetched < TLS_CRL_RETRY
-                        : tls_date_seconds(held->next_update) +
+                        : asn1_der_date_seconds(held->next_update) +
                                   TLS_REVOCATION_SKEW >= at)
                 {
                         held->age = ++tls_crl_clock;
@@ -15609,7 +15555,7 @@ static bipolar http_run(string_address start, const http_manners address_to how,
                 status = http_split_into(url, host, sizeof host, address_of port,
                                          address_of path, address_of tls);
                 if (!status)
-                        http_path_simplify((p8 address_to)path);
+                        http_parse_path_simplify((p8 address_to)path);
                 if (!status && tls && !how->allow_tls)
                         status = HTTP_TLS;
                 if (!status && !http_transport_allowed(address_of secure, tls))

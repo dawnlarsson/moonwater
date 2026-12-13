@@ -130,9 +130,9 @@ static fn waterlink_mix_hash(struct waterlink_noise address_to noise,
         crypto_sha256 hash;
 
         crypto_sha256_open(address_of hash);
-        crypto_sha256_write(address_of hash, noise->hash, 32);
-        crypto_sha256_write(address_of hash, data, length);
-        crypto_sha256_close(address_of hash, noise->hash);
+        digest_write(address_of hash, noise->hash, 32);
+        digest_write(address_of hash, data, length);
+        digest_close(address_of hash, noise->hash);
 }
 
 /*
@@ -263,9 +263,9 @@ static fn waterlink_label_key(string_address label, p8 address_to public,
         crypto_sha256 hash;
 
         crypto_sha256_open(address_of hash);
-        crypto_sha256_write(address_of hash, (p8 address_to)label, 8);
-        crypto_sha256_write(address_of hash, public, 32);
-        crypto_sha256_close(address_of hash, key);
+        digest_write(address_of hash, (p8 address_to)label, 8);
+        digest_write(address_of hash, public, 32);
+        digest_close(address_of hash, key);
 }
 
 // mac1's key for a datagram going to the holder of public.

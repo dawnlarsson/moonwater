@@ -468,8 +468,8 @@ static p64 link_boot_token(void)
                 p64 made;
 
                 crypto_sha256_open(address_of hash);
-                crypto_sha256_write(address_of hash, text, (positive)got);
-                crypto_sha256_close(address_of hash, digest);
+                digest_write(address_of hash, text, (positive)got);
+                digest_close(address_of hash, digest);
                 memory_copy(address_of made, digest, sizeof made);
                 token = made | 1;
                 crypto_forget(digest, sizeof digest);

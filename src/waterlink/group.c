@@ -103,11 +103,11 @@ fn waterlink_group_keys_from(struct waterlink_group_keys address_to keys,
                 crypto_sha256 hash;
 
                 crypto_sha256_open(address_of hash);
-                crypto_sha256_write(address_of hash,
+                digest_write(address_of hash,
                                     (p8 address_to) "waterlink mark ", 15);
-                crypto_sha256_write(address_of hash, (p8 address_to)namespace,
+                digest_write(address_of hash, (p8 address_to)namespace,
                                     string_length(namespace));
-                crypto_sha256_close(address_of hash, hashed);
+                digest_close(address_of hash, hashed);
         }
         memory_copy(address_of keys->mark, hashed, 4);
         if (!keys->mark)
@@ -143,10 +143,10 @@ fn waterlink_group_fingerprint(const p8 address_to key, p8 address_to text)
         p8 digest[32];
 
         crypto_sha256_open(address_of hash);
-        crypto_sha256_write(address_of hash, (p8 address_to)WATERLINK_GROUP_FINGERPRINT,
+        digest_write(address_of hash, (p8 address_to)WATERLINK_GROUP_FINGERPRINT,
                             sizeof WATERLINK_GROUP_FINGERPRINT - 1);
-        crypto_sha256_write(address_of hash, (p8 address_to)key, 32);
-        crypto_sha256_close(address_of hash, digest);
+        digest_write(address_of hash, (p8 address_to)key, 32);
+        digest_close(address_of hash, digest);
         memory_into_hex(text, digest, 4);
         text[8] = 0;
         crypto_forget(address_of hash, sizeof hash);

@@ -1028,7 +1028,7 @@ static fn cups_shim_serve_client(cups_shim_state address_to st, b32 fd)
                 if (r <= 0)
                         return;
                 used += (positive)r;
-                header_end = http_header_end(head, used);
+                header_end = http_parse_header_end(head, used);
                 if (header_end >= 0)
                         break;
         }

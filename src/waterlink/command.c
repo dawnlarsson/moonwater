@@ -5505,8 +5505,8 @@ static fn link_keys_id(const p8 address_to bytes, positive length, p8 address_to
         p8 digest[32];
 
         crypto_sha256_open(address_of hash);
-        crypto_sha256_write(address_of hash, (p8 address_to)bytes, length);
-        crypto_sha256_close(address_of hash, digest);
+        digest_write(address_of hash, (p8 address_to)bytes, length);
+        digest_close(address_of hash, digest);
         memory_into_hex(text, digest, LINK_KEYS_ID / 2);
         text[LINK_KEYS_ID] = 0;
         crypto_forget(address_of hash, sizeof hash);

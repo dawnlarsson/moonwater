@@ -4916,7 +4916,7 @@ static p8 link_hardware_id(p8 out[LINK_HWID_BYTES])
         positive added = 0;
 
         crypto_sha256_open(address_of hash);
-        crypto_sha256_write(address_of hash, (p8 address_to) "moonwater-hwid-v1", 18);
+        digest_write(address_of hash, (p8 address_to) "moonwater-hwid-v1", 18);
 #if defined(MACOS)
         {
                 extern int gethostuuid(unsigned char *, const void *);
@@ -4924,7 +4924,7 @@ static p8 link_hardware_id(p8 out[LINK_HWID_BYTES])
                 struct { long sec, nsec; } ts = {5, 0};
 
                 if (gethostuuid(uuid, address_of ts) == 0)
-                        crypto_sha256_write(address_of hash, uuid, sizeof uuid), added++;
+                        digest_write(address_of hash, uuid, sizeof uuid), added++;
         }
 #else
         {
@@ -4956,8 +4956,8 @@ static p8 link_hardware_id(p8 out[LINK_HWID_BYTES])
                         if (len > 0 && !link_hwid_placeholder(buf + start, len))
                         {
                                 p8 tag = (p8)i;
-                                crypto_sha256_write(address_of hash, address_of tag, 1);
-                                crypto_sha256_write(address_of hash, buf + start, len);
+                                digest_write(address_of hash, address_of tag, 1);
+                                digest_write(address_of hash, buf + start, len);
                                 added++;
                         }
                 }
@@ -4965,7 +4965,7 @@ static p8 link_hardware_id(p8 out[LINK_HWID_BYTES])
 #endif
         if (!added)
                 return false;
-        crypto_sha256_close(address_of hash, full);
+        digest_close(address_of hash, full);
         memory_copy(link_hwid_cached, full, LINK_HWID_BYTES);
         memory_copy(out, full, LINK_HWID_BYTES);
         link_hwid_valid = true;

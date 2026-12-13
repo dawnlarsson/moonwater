@@ -1120,11 +1120,11 @@ static fn sync_root(struct sync_list address_to list, p8 address_to out)
                         memory_copy(head + 21, e->hash, SYNC_HASH);
                 memory_store_unaligned(p16, head + 53, e->name_length);
                 memory_store_unaligned(p16, head + 55, e->target_length);
-                crypto_sha256_write(address_of hash, head, sizeof head);
-                crypto_sha256_write(address_of hash, sync_name(list, e), e->name_length);
-                crypto_sha256_write(address_of hash, sync_target(list, e), e->target_length);
+                digest_write(address_of hash, head, sizeof head);
+                digest_write(address_of hash, sync_name(list, e), e->name_length);
+                digest_write(address_of hash, sync_target(list, e), e->target_length);
         }
-        crypto_sha256_close(address_of hash, out);
+        digest_close(address_of hash, out);
 }
 
 static fn sync_table_free(struct sync_table address_to t)
@@ -1722,11 +1722,11 @@ static p8 sync_hash_file(struct link_sync address_to y, bipolar folder, const p8
                 }
                 if (!got)
                         break;
-                crypto_sha256_write(address_of hash, block, (positive)got);
+                digest_write(address_of hash, block, (positive)got);
                 total += (positive)got;
         }
         system_close(fd);
-        crypto_sha256_close(address_of hash, out);
+        digest_close(address_of hash, out);
         if (size)
                 address_to size = total;
         return true;
@@ -2501,11 +2501,9 @@ static p8 sync_far_chunk_read(struct link_sync address_to y, const struct sync_c
         {
                 struct sync_chunk address_to c = (struct sync_chunk address_to)y->pack.data + (at - olds);
 
-                if (c->length != want->length ||
-                    system_call_4(syscall(pread64), (positive)y->pack_fd, (positive)into, c->length, c->offset) !=
-                            (bipolar)c->length)
-                        return false;
-                return true;
+                return c->length == want->length &&
+                       system_call_4(syscall(pread64), (positive)y->pack_fd, (positive)into, c->length, c->offset) ==
+                               (bipolar)c->length;
         }
         {
                 struct sync_chunk address_to c = (struct sync_chunk address_to)y->old.chunks.data + at;
@@ -2566,8 +2564,8 @@ static p8 sync_far_build(struct link_sync address_to y, positive at)
                         return false;
                 }
                 else
-                        crypto_sha256_write(address_of hash, y->received, chunks[c].length);
-        crypto_sha256_close(address_of hash, whole);
+                        digest_write(address_of hash, y->received, chunks[c].length);
+        digest_close(address_of hash, whole);
         if (memory_compare(whole, e->hash, SYNC_HASH) ||
             system_call_2(syscall(fchmod), (positive)fd, e->mode) < 0 ||
             sync_set_time(fd, -1, null, e->mtime) < 0)
@@ -3178,10 +3176,10 @@ static p8 sync_cache_path(struct link_session address_to s, string_address leaf,
         if (!home || home[0] != '/' || string_length(home) + 80 > room)
                 return false;
         crypto_sha256_open(address_of hash);
-        crypto_sha256_write(address_of hash, s->peer, 32);
-        crypto_sha256_write(address_of hash, y->dir, string_length((string_address)y->dir) + 1);
-        crypto_sha256_write(address_of hash, y->path, string_length((string_address)y->path) + 1);
-        crypto_sha256_close(address_of hash, id);
+        digest_write(address_of hash, s->peer, 32);
+        digest_write(address_of hash, y->dir, string_length((string_address)y->dir) + 1);
+        digest_write(address_of hash, y->path, string_length((string_address)y->path) + 1);
+        digest_close(address_of hash, id);
         for (positive at = 0; at < array_count(parts); at++)
         {
                 string_copy_bounded((string_address)into, home, room);

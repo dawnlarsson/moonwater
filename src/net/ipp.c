@@ -222,11 +222,6 @@ static fn ipp_write_attr(ipp_writer address_to w, p8 tag,
                             (const char *)name, val, val_len);
 }
 
-static fn ipp_write_str(ipp_writer address_to w, p8 tag, string_address name,
-                        const p8 address_to val, positive val_len)
-{
-        ipp_write_attr(w, tag, name, val, val_len);
-}
 
 static fn ipp_write_cstr(ipp_writer address_to w, p8 tag, string_address name,
                          string_address val)
@@ -610,11 +605,6 @@ static bool ipp_mdns_split_instance(const p8 address_to name, positive len,
 }
 
 // Convert wire-format DNS name (length-prefixed labels) to dotted ASCII host.
-static positive ipp_mdns_wire_to_host(const p8 address_to wire, positive len,
-                                      p8 address_to out, positive room)
-{
-        return dns_wire_to_host(wire, len, out, room);
-}
 
 static fn ipp_mdns_parse_txt(const p8 address_to data, positive len,
                              ipp_printer address_to pr)
@@ -895,7 +885,7 @@ static positive ipp_mdns_read(const p8 address_to packet, positive length,
                                         memory_copy(e->target_wire, target,
                                                     (positive)tlen);
                                         e->target_wire_len = (positive)tlen;
-                                        ipp_mdns_wire_to_host(
+                                        dns_wire_to_host(
                                             target, (positive)tlen,
                                             e->printer.host,
                                             sizeof(e->printer.host));
