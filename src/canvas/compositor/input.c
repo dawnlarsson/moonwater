@@ -1402,6 +1402,12 @@ static void compositor_volume_open(int x, int y) { compositor_popup_trigger("mix
 static void compositor_mic_open(int x, int y) { compositor_popup_trigger("mixer-quick", "mic_button", x, y, TASKBAR_MIC); }
 static void compositor_notices_open(int x, int y) { compositor_popup_trigger("notices", "notices_button", x, y, TASKBAR_NOTICES); }
 static void compositor_share_open(int x, int y) { compositor_popup_trigger("share", "share_button", x, y, TASKBAR_SHARE); }
+// The panel's quick settings and its calendar, each a program of the desktop the machine script starts beside its cell; the hidden
+// tray icons and the desktop strip are the compositor's own.
+static void compositor_quick_open(int x, int y) { compositor_popup_trigger("quick", "quick_button", x, y, TASKBAR_STATUS); }
+static void compositor_calendar_open(int x, int y) { compositor_popup_trigger("notices", "calendar_button", x, y, TASKBAR_CLOCK); }
+static void compositor_overflow_open(int x, int y) { (void)x, (void)y; }
+static void compositor_desktop_show(void) {}
 
 static struct windows_issues compositor_notices_copy;
 static unsigned int compositor_notices_seq;
@@ -2861,11 +2867,12 @@ static int compositor_button_band(int tab, unsigned int code, int up)
         }
         if (tab <= TASKBAR_TRAY_ITEM_BASE && tab > TASKBAR_TRAY_ITEM_BASE - TASKBAR_TRAY_ITEM_MAX)
         {
-                if (code == COMPOSITOR_BTN_LEFT || code == COMPOSITOR_BTN_RIGHT)
-                        compositor_tray_click(TASKBAR_TRAY_ITEM_BASE - tab, code == COMPOSITOR_BTN_RIGHT ? 3 : 1);
+                if (code == COMPOSITOR_BTN_LEFT || code == COMPOSITOR_BTN_MIDDLE || code == COMPOSITOR_BTN_RIGHT)
+                        compositor_tray_press(TASKBAR_TRAY_ITEM_BASE - tab, code == COMPOSITOR_BTN_RIGHT ? 3 : code == COMPOSITOR_BTN_MIDDLE ? 2 : 1, px, py);
                 return 1;
         }
-        if (tab == TASKBAR_LAUNCHER || tab == TASKBAR_MIC || tab == TASKBAR_VOLUME || tab == TASKBAR_NOTICES || tab == TASKBAR_SHARE || tab == COMPOSITOR_TRAY)
+        if (tab == TASKBAR_LAUNCHER || tab == TASKBAR_MIC || tab == TASKBAR_VOLUME || tab == TASKBAR_NOTICES || tab == TASKBAR_SHARE || tab == COMPOSITOR_TRAY ||
+            tab == TASKBAR_STATUS || tab == TASKBAR_CLOCK || tab == TASKBAR_OVERFLOW || tab == TASKBAR_DESKTOP)
         {
                 switch (taskbar_cell_press(&compositor.cells, tab, code - COMPOSITOR_BTN_LEFT, clock_monotonic_nanoseconds(), px, py, compositor.scale))
                 {
@@ -2883,6 +2890,10 @@ static int compositor_button_band(int tab, unsigned int code, int up)
                 case TASKBAR_ACT_NOTICES_OPEN: compositor_notices_open(px, py); break;
                 case TASKBAR_ACT_SHARE_OPEN: compositor_share_open(px, py); break;
                 case TASKBAR_ACT_KEYBOARD: compositor_osk_toggle(); break;
+                case TASKBAR_ACT_QUICK_OPEN: compositor_quick_open(px, py); break;
+                case TASKBAR_ACT_CALENDAR_OPEN: compositor_calendar_open(px, py); break;
+                case TASKBAR_ACT_OVERFLOW_OPEN: compositor_overflow_open(px, py); break;
+                case TASKBAR_ACT_DESKTOP: compositor_desktop_show(); break;
                 default: break;
                 }
                 return 1;

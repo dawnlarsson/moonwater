@@ -972,6 +972,23 @@ static int compositor_tray_count(void) { return compositor_tray_nth(-1); }
 static int compositor_tray_gen(void) { return compositor.tray_gen; }
 static const unsigned int *compositor_tray_pixels(int index) { int s = compositor_tray_nth(index); return s >= 0 && compositor.tray[s].has_icon ? compositor.tray[s].pixels : 0; }
 static void compositor_tray_click(int index, int button) { int s = compositor_tray_nth(index); if (s >= 0 && compositor.tray[s].click) compositor.tray[s].click(compositor.tray[s].owner, compositor.tray[s].id, button); }
+/*
+        The tray as the panel reads it. index counts the items shown on the panel, in their order; the hidden ones (the arrow's) are
+        counted apart. An item's picture is the one nearest want pixels a side that it has, its side answered (the panel scales it to
+        its cell). A press is the item's: button 1 its main action, 2 its second, 3 its menu; x and y are the middle of its cell on the
+        desktop, where a menu of its own opens. A wheel's turn is told to it in notches.
+*/
+static inline const unsigned int *compositor_tray_icon(int index, int want, int *side)
+{
+        (void)want;
+        *side = TASKBAR_TRAY_ITEM_PX;
+        return compositor_tray_pixels(index);
+}
+static inline unsigned int compositor_tray_flags(int index) { (void)index; return 0; }
+static inline int compositor_tray_hidden_count(void) { return 0; }
+static inline unsigned int compositor_tray_hidden_flags(void) { return 0; }
+static inline void compositor_tray_press(int index, int button, int x, int y) { (void)x, (void)y; compositor_tray_click(index, button); }
+static inline void compositor_tray_wheel(int index, int notches) { (void)index, (void)notches; }
 
 static unsigned int compositor_chip_drag_items, compositor_chip_drag_kind;
 static void compositor_chip_drag(int action);

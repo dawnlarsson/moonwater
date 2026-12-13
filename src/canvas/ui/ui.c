@@ -449,6 +449,7 @@ static inline b32 ui_click_same(struct ui_click *k, b64 now, int id)
 #define COMPOSITOR_TAB_STARTING 4u // an app started from the launcher or a pin whose window is not up yet: its task turns
 #define COMPOSITOR_TAB_FAILED   8u // an app that failed or aborted before opening a window
 #define COMPOSITOR_TAB_DOWN    16u // a tab or cell currently pressed down by the pointer
+#define COMPOSITOR_TAB_ATTENTION 32u // a window that asks to be looked at (an urgent hint, an activation it was not granted) and has not been since
 // The taskbar's own scale (`taskbar scale`, percent of the screen's) and padding (`taskbar padding`, logical pixels...
 #define TASKBAR_SCALE_LEAST 50
 #define TASKBAR_SCALE_STANDARD 100
@@ -499,6 +500,12 @@ struct taskbar_view
         const char **apps;
         const unsigned int **icons;
         unsigned int *icon_seqs;
+        // A tab is one program's windows when they are kept together: group_first[at] and group_count[at] are where its rows are in
+        // group_rows (rows[at] is the one shown, its newest); none of the three: each tab is the one window rows[at] names.
+        const unsigned int *group_first, *group_count, *group_rows;
+        // What each tab's program says of itself on the panel: progress, 0 to 1000, or -1 for none; and a count (unread, waiting), 0 for none.
+        const short *progress;
+        const unsigned int *counts;
 };
 
 // The glass the band's tabs are made of over a rectangle of the output:
@@ -658,6 +665,17 @@ static const char *ui_wallpaper_pick_words(void);
 #define TASKBAR_TRAY_ITEM_BASE (-100)
 #define TASKBAR_TRAY_ITEM_MAX 16
 #define TASKBAR_TRAY_ITEM_PX 24
+// What a tray item says of itself (compositor_tray_flags): it asks to be looked at, it has a menu of its own, and its program asked for
+// it to be out of the way (passive: it starts among the hidden icons).
+#define COMPOSITOR_TRAY_ATTENTION 1u
+#define COMPOSITOR_TRAY_MENU 2u
+#define COMPOSITOR_TRAY_PASSIVE 4u
+// The panel's own cells beside the tray: the status cell (the network, the sound and the battery, one press opens the quick settings),
+// the clock (its press opens the calendar and the notifications), the hidden icons' arrow, and the strip at the end that shows the desktop.
+#define TASKBAR_CLOCK (-3)
+#define TASKBAR_STATUS (-21)
+#define TASKBAR_OVERFLOW (-22)
+#define TASKBAR_DESKTOP (-23)
 #define TASKBAR_SPACE_BASE (-200)
 #define TASKBAR_SPACE_MAX 16
 #define TASKBAR_SPACE_ADD (-220)
@@ -677,7 +695,11 @@ enum taskbar_cell_act
         TASKBAR_ACT_SETTINGS,    // the tray: a double press opens the settings
         TASKBAR_ACT_NOTICES_OPEN, // the notices dot: the notices popup beside it
         TASKBAR_ACT_KEYBOARD,    // the keyboard cell: the keyboard on the screen asked for, or put away
-        TASKBAR_ACT_SHARE_OPEN   // the share cell: what is shared, and its Stop, beside it
+        TASKBAR_ACT_SHARE_OPEN,  // the share cell: what is shared, and its Stop, beside it
+        TASKBAR_ACT_QUICK_OPEN,  // the status cell: the quick settings beside it
+        TASKBAR_ACT_CALENDAR_OPEN, // the clock: the calendar and the notifications beside it
+        TASKBAR_ACT_OVERFLOW_OPEN, // the arrow: the hidden tray icons beside it
+        TASKBAR_ACT_DESKTOP      // the strip at the end: every window put away, or back as it was
 };
 
 struct taskbar_cell_rule
@@ -699,6 +721,12 @@ static const struct taskbar_cell_rule taskbar_cell_rules[] = {
         {TASKBAR_KEYBOARD, TASKBAR_BUTTON_LEFT, TASKBAR_ACT_KEYBOARD, 0},
         {TASKBAR_SHARE, TASKBAR_BUTTON_LEFT, TASKBAR_ACT_SHARE_OPEN, 0},
         {TASKBAR_TRAY, TASKBAR_BUTTON_LEFT, TASKBAR_ACT_SETTINGS, 1},
+        {TASKBAR_STATUS, TASKBAR_BUTTON_LEFT, TASKBAR_ACT_QUICK_OPEN, 0},
+        {TASKBAR_STATUS, TASKBAR_BUTTON_MIDDLE, TASKBAR_ACT_VOLUME_MUTE, 0},
+        {TASKBAR_STATUS, TASKBAR_BUTTON_WHEEL, TASKBAR_ACT_VOLUME_STEP, 0},
+        {TASKBAR_CLOCK, TASKBAR_BUTTON_LEFT, TASKBAR_ACT_CALENDAR_OPEN, 0},
+        {TASKBAR_OVERFLOW, TASKBAR_BUTTON_LEFT, TASKBAR_ACT_OVERFLOW_OPEN, 0},
+        {TASKBAR_DESKTOP, TASKBAR_BUTTON_LEFT, TASKBAR_ACT_DESKTOP, 0},
 };
 
 #define TASKBAR_CELL_RULES (sizeof(taskbar_cell_rules) / sizeof(taskbar_cell_rules[0]))
