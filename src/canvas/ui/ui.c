@@ -734,15 +734,6 @@ struct taskbar_cells
         struct ui_click pair[TASKBAR_CELL_RULES]; // the double press of each pair rule (the tray's)
 };
 
-// The click state of a pair rule (the tray's press): its double press is kept there, and a check reads or moves its time.
-static inline struct ui_click *taskbar_cell_clicks(struct taskbar_cells *cells, int hit, unsigned int button)
-{
-        for (unsigned int at = 0; at < TASKBAR_CELL_RULES; at++)
-                if (taskbar_cell_rules[at].hit == hit && taskbar_cell_rules[at].button == button && taskbar_cell_rules[at].pair)
-                        return &cells->pair[at];
-        return &cells->pair[0];
-}
-
 // What a press (or a wheel turn, TASKBAR_BUTTON_WHEEL) on a cell does, for a rule that is no pair.
 static inline enum taskbar_cell_act taskbar_cell_of(int hit, unsigned int button)
 {
