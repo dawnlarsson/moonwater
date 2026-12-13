@@ -53388,12 +53388,35 @@ __asm__(
     ASM_END(f32_scale_add_peak)
 
     //      f32_planes_from_s16, f32_planes_from_s32 and f32_planes_from_f32: x0 planes, x1 src, x2 frames, x3 channels. The
-    //      x86_64 block carries the contract. Mono 16 samples a turn, stereo 8 frames with ld2 splitting the channels, then
-    //      fours and ones; scvtf with fractional bits is the conversion and the scale in one (the integer rounded once, the
-    //      power of two exact), and floats are fcmeq, fmin, fmax and an and.
+    //      x86_64 block carries the contract. Mono 16 samples a turn, stereo 8 frames, then fours and ones; scvtf with
+    //      fractional bits is the conversion and the scale in one (the integer rounded once, the power of two exact), and
+    //      floats are fcmeq, fmin, fmax and an and. s16 stereo comes first and reads a frame as one 32-bit word, left in
+    //      its low half, split by shifts: left is the word shifted up 16 converted with 31 fractional bits, right the word
+    //      shifted down 16 (arithmetic) with 15, the values a sign extension and 15 give. Its last 1 to 7 frames are a
+    //      window of 8 ending at the end; under 8 frames, windows of 4 or 2 from each end, or the one frame. On an M2 Pro
+    //      against miniaudio 0.11.26's interleaved conversion (the same samples, no split): 512 frames 57.7 ns against
+    //      73.4, 16 frames 2.7 against 2.9, 7 frames 1.8 against 4.0; ld2 splitting the channels was 71.9 ns at 512.
     ASM_FUNC(f32_planes_from_s16)
-    "cbz x2, 9f\n   cbz x3, 9f\n"
-    "cmp x3, #1\n   b.eq 1f\n   cmp x3, #2\n   b.eq 4f\n   b 100f\n"
+    "cmp x3, #2\n   b.ne 10f\n   cbz x2, 9f\n"
+    "ldp x4, x7, [x0]\n   add x9, x1, x2, lsl #2\n   add x10, x4, x2, lsl #2\n   add x11, x7, x2, lsl #2\n   cmp x2, #8\n   b.lo 7f\n"
+    "lsr x5, x2, #3\n"
+    ".p2align 4\n"
+    "5:  ldp q0, q1, [x1], #32\n   shl v2.4s, v0.4s, #16\n   shl v3.4s, v1.4s, #16\n   sshr v4.4s, v0.4s, #16\n   sshr v5.4s, v1.4s, #16\n"
+    "scvtf v2.4s, v2.4s, #31\n   scvtf v3.4s, v3.4s, #31\n   scvtf v4.4s, v4.4s, #15\n   scvtf v5.4s, v5.4s, #15\n"
+    "stp q2, q3, [x4], #32\n   stp q4, q5, [x7], #32\n   subs x5, x5, #1\n   b.ne 5b\n"
+    "tst x2, #7\n   b.ne 6f\n" ASM_RET
+    "6:  ldp q0, q1, [x9, #-32]\n   shl v2.4s, v0.4s, #16\n   shl v3.4s, v1.4s, #16\n   sshr v4.4s, v0.4s, #16\n   sshr v5.4s, v1.4s, #16\n"
+    "scvtf v2.4s, v2.4s, #31\n   scvtf v3.4s, v3.4s, #31\n   scvtf v4.4s, v4.4s, #15\n   scvtf v5.4s, v5.4s, #15\n"
+    "stp q2, q3, [x10, #-32]\n   stp q4, q5, [x11, #-32]\n" ASM_RET
+    "7:  tbz x2, #2, 8f\n   ldr q0, [x1]\n   ldur q1, [x9, #-16]\n   shl v2.4s, v0.4s, #16\n   shl v3.4s, v1.4s, #16\n   sshr v4.4s, v0.4s, #16\n   sshr v5.4s, v1.4s, #16\n"
+    "scvtf v2.4s, v2.4s, #31\n   scvtf v3.4s, v3.4s, #31\n   scvtf v4.4s, v4.4s, #15\n   scvtf v5.4s, v5.4s, #15\n"
+    "str q2, [x4]\n   str q4, [x7]\n   stur q3, [x10, #-16]\n   stur q5, [x11, #-16]\n" ASM_RET
+    "8:  tbnz x2, #1, 81f\n   ldr s0, [x1]\n   shl v2.2s, v0.2s, #16\n   sshr v4.2s, v0.2s, #16\n   scvtf v2.2s, v2.2s, #31\n   scvtf v4.2s, v4.2s, #15\n"
+    "str s2, [x4]\n   str s4, [x7]\n" ASM_RET
+    "81: ldr d0, [x1]\n   ldur d1, [x9, #-8]\n   shl v2.2s, v0.2s, #16\n   shl v3.2s, v1.2s, #16\n   sshr v4.2s, v0.2s, #16\n   sshr v5.2s, v1.2s, #16\n"
+    "scvtf v2.2s, v2.2s, #31\n   scvtf v3.2s, v3.2s, #31\n   scvtf v4.2s, v4.2s, #15\n   scvtf v5.2s, v5.2s, #15\n"
+    "str d2, [x4]\n   str d4, [x7]\n   stur d3, [x10, #-8]\n   stur d5, [x11, #-8]\n" ASM_RET
+    "10: cbz x2, 9f\n   cbz x3, 9f\n   cmp x3, #1\n   b.ne 100f\n"
     "1:  ldr x4, [x0]\n   lsr x5, x2, #4\n   cbz x5, 3f\n"
     ".p2align 4\n"
     "2:  ld1 {v0.8h, v1.8h}, [x1], #32\n   sxtl v2.4s, v0.4h\n   sxtl2 v3.4s, v0.8h\n   sxtl v4.4s, v1.4h\n   sxtl2 v5.4s, v1.8h\n"
@@ -53406,14 +53429,6 @@ __asm__(
     "31: and x2, x2, #3\n   cbz x2, 9f\n"
     ".p2align 4\n"
     "32: ldrsh w6, [x1], #2\n   scvtf s0, w6, #15\n   str s0, [x4], #4\n   subs x2, x2, #1\n   b.ne 32b\n" ASM_RET
-    "4:  ldp x4, x7, [x0]\n   lsr x5, x2, #3\n   cbz x5, 6f\n"
-    ".p2align 4\n"
-    "5:  ld2 {v0.8h, v1.8h}, [x1], #32\n   sxtl v2.4s, v0.4h\n   sxtl2 v3.4s, v0.8h\n   sxtl v4.4s, v1.4h\n   sxtl2 v5.4s, v1.8h\n"
-    "scvtf v2.4s, v2.4s, #15\nscvtf v3.4s, v3.4s, #15\nscvtf v4.4s, v4.4s, #15\nscvtf v5.4s, v5.4s, #15\n"
-    "st1 {v2.4s, v3.4s}, [x4], #32\n   st1 {v4.4s, v5.4s}, [x7], #32\n   subs x5, x5, #1\n   b.ne 5b\n"
-    "6:  and x2, x2, #7\n   cbz x2, 9f\n"
-    ".p2align 4\n"
-    "61: ldrsh w6, [x1]\n   ldrsh w8, [x1, #2]\n   add x1, x1, #4\n   scvtf s0, w6, #15\n   scvtf s1, w8, #15\n   str s0, [x4], #4\n   str s1, [x7], #4\n   subs x2, x2, #1\n   b.ne 61b\n" ASM_RET
     "100: mov x15, #0\n   cmp x3, #3\n   b.eq 110f\n   cmp x3, #4\n   b.eq 120f\n   cmp x3, #6\n   b.eq 130f\n   cmp x3, #8\n   b.eq 140f\n   b 150f\n"
     "110: ldp x4, x6, [x0]\n   ldr x7, [x0, #16]\n   lsr x5, x2, #3\n   cbz x5, 119f\n"
     ".p2align 4\n"
