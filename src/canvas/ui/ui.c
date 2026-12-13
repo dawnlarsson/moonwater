@@ -672,7 +672,8 @@ static const char *ui_wallpaper_pick_words(void);
 #define COMPOSITOR_TRAY_PASSIVE 4u
 // The panel's own cells beside the tray: the status cell (the network, the sound and the battery, one press opens the quick settings),
 // the clock (its press opens the calendar and the notifications), the hidden icons' arrow, and the strip at the end that shows the desktop.
-#define TASKBAR_CLOCK (-3)
+#define TASKBAR_CLOCK (-24)
+_Static_assert(TASKBAR_CLOCK != TASKBAR_HIT_NONE, "TASKBAR_CLOCK must not collide with TASKBAR_HIT_NONE");
 #define TASKBAR_STATUS (-21)
 #define TASKBAR_OVERFLOW (-22)
 #define TASKBAR_DESKTOP (-23)
