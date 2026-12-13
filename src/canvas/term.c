@@ -2151,7 +2151,7 @@ static fn line_anchor_start(void)
         line_anchored = true, line_drawn = 0;
 }
 
-static b32 line_key(unsigned int character, unsigned int code)
+static void line_key(unsigned int character, unsigned int code)
 {
         line_anchor_start();
         switch (code)
@@ -2160,30 +2160,30 @@ static b32 line_key(unsigned int character, unsigned int code)
         case KEY_RIGHT:  character = 6; break;
         case KEY_HOME:   character = 1; break;
         case KEY_END:    character = 5; break;
-        case KEY_DELETE: if (line_point < line_length) line_take(line_point, line_next(line_point)); return true;
+        case KEY_DELETE: if (line_point < line_length) line_take(line_point, line_next(line_point)); return;
         case KEY_UP:
         {
                 positive first = history_count > LINE_HISTORY ? history_count - LINE_HISTORY : 0;
 
                 if (history_at <= first)
-                        return true;
+                        return;
                 if (history_at == history_count)
                 {
                         if (!array_store_reserve(history_held, history_held_room, history_held_length, line_length, 64))
-                                return true;
+                                return;
                         memory_copy_apart(history_held, line, line_length);
                         history_held_length = line_length;
                 }
                 history_at--, line_from_history();
-                return true;
+                return;
         }
         case KEY_DOWN:
                 if (history_at < history_count)
                         history_at++, line_from_history();
-                return true;
+                return;
         }
         if (!character)
-                return true;
+                return;
         switch (character)
         {
         case 1:           line_point = 0; break;
@@ -2205,7 +2205,6 @@ static b32 line_key(unsigned int character, unsigned int code)
                         emit(character);
                 break;
         }
-        return true;
 }
 
 /* ---- key, paste, pointer, and focus encoding ---- */
@@ -2272,8 +2271,11 @@ static fn SPARE term_key_modified(unsigned int character, unsigned int code, uns
                         return;
                 }
         }
-        if (line_editing && line_key(character, code))
+        if (line_editing)
+        {
+                line_key(character, code);
                 return line_show();
+        }
         if (application_keypad && (kp = keypad_letter(code)))
                 return emit_bytes((p8[]){27, 'O', (p8)kp}, 3);
         if (character)

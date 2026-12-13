@@ -844,7 +844,7 @@ static _Bool output_bring_up(struct canvas *canvas, struct drm_mode_set *mode_se
 }
 
 // Hotplug handler on moonwater/plug: grow/add/drop outputs on real cards without dropping live CRTCs.
-static int canvas_rebind(struct canvas *canvas)
+static void canvas_rebind(struct canvas *canvas)
 {
         struct drm_client_dev *client = &canvas->client;
         struct drm_mode_set *mode_set;
@@ -852,11 +852,11 @@ static int canvas_rebind(struct canvas *canvas)
         _Bool placed = false, retarget = xchg(&canvas->retarget, false);
 
         if (canvas_is_virtual(client->dev))
-                return 0;
+                return;
         if (canvas_probe_modes(canvas, READ_ONCE(canvas_modes_largest), false))
         {
                 desktop_redraw();
-                return 0;
+                return;
         }
 
         mutex_lock(&client->modeset_mutex);
@@ -898,7 +898,6 @@ static int canvas_rebind(struct canvas *canvas)
                 pr_info(CANVAS_LOG "hotplug: the screen is not showing the desktop, drawing it again\n");
                 desktop_redraw();
         }
-        return 0;
 }
 
 static void desktop_place_outputs(void)
@@ -1350,7 +1349,7 @@ static void canvas_plug_work(struct work_struct *work)
         else if (!canvas->started)
                 canvas->started = (canvas_start(canvas) == 0);
         else
-                (void)canvas_rebind(canvas);
+                canvas_rebind(canvas);
         rt_mutex_unlock(&desktop.lock);
 }
 
