@@ -26214,11 +26214,7 @@ static b32 ui_apps_uninstall(const char address_to root, int which, const char a
 // Whether a program's path names the on-screen keyboard (its last part is osk).
 static b32 ui_start_osk(string_address path)
 {
-        string_address name = path;
-        for (string_address at = path; *at; at++)
-                if (*at == '/')
-                        name = at + 1;
-        return string_equals(name, (string_address) "osk");
+        return string_equals(string_basename(path), (string_address) "osk");
 }
 
 static b32 ui_start_apart_at(bipolar folder, string_address address_to words, positive count)

@@ -250,6 +250,15 @@ static inline fn memory_wipe(address_any p, positive n)
         }
 }
 
+/* Return the component after the last '/', or path itself if none. */
+static inline string_address string_basename(string_address path)
+{
+        if (!path)
+                return null;
+        string_address slash = string_last_of(path, '/');
+        return slash ? slash + 1 : path;
+}
+
 /*      A statement that runs when the scope it is written in is left: by a
         return, a break or a continue, or by falling off the end. They run in
         the reverse of the order they were written, so what a later one needs

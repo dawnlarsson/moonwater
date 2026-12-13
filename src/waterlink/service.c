@@ -3485,24 +3485,7 @@ static p8 push_block[PUSH_BLOCK];
 static p8 push_frame[PUSH_FRAME_MAX];
 
 
-/* Reads n bytes, or fewer only at the end of the file: what it read, or a negative error. */
-static bipolar push_fill(bipolar handle, p8 address_to into, positive n)
-{
-        positive got = 0;
-
-        while (got < n)
-        {
-                bipolar took = system_read_retry((positive)handle, into + got,
-                                                 n - got);
-
-                if (took < 0)
-                        return took;
-                if (took == 0)
-                        break;
-                got += (positive)took;
-        }
-        return (bipolar)got;
-}
+#include "io.h"
 
 static p8 push_put(bipolar handle, p8 address_to from, positive n)
 {
@@ -3522,7 +3505,7 @@ static p8 push_pack(bipolar input, bipolar output)
                 return false;
         for (;;)
         {
-                bipolar took = push_fill(input, push_block, PUSH_BLOCK);
+                bipolar took = link_read_all(input, push_block, PUSH_BLOCK);
                 bipolar frame;
                 p8 head[4];
 
@@ -3565,7 +3548,7 @@ static p8 push_unpack(bipolar input, bipolar output)
         for (;;)
         {
                 p8 head[4];
-                bipolar took = push_fill(input, head, 4);
+                bipolar took = link_read_all(input, head, 4);
                 positive frame;
                 bipolar plain;
 
@@ -3578,7 +3561,7 @@ static p8 push_unpack(bipolar input, bipolar output)
                 frame = network_load_32(head);
                 if (!frame || frame > PUSH_FRAME_MAX)
                         return false;
-                if (push_fill(input, push_frame, frame) != (bipolar)frame)
+                if (link_read_all(input, push_frame, frame) != (bipolar)frame)
                         return false;
                 plain = zstd_inflate(push_frame, frame, push_block, PUSH_BLOCK);
                 if (plain <= 0 || (positive)plain > limit - total ||

@@ -572,12 +572,7 @@ static fn rover_runner_gone_look(p64 now)
 // record before the keyboard can claim its row (the compositor grants the keys only to that pid, manage.c compositor_osk_is).
 static bool rover_runner_osk_program(string_address path)
 {
-        string_address name = path;
-
-        for (string_address at = path; *at; at++)
-                if (*at == '/')
-                        name = at + 1;
-        return string_equals(name, (string_address)"osk");
+        return string_equals(string_basename(path), (string_address)"osk");
 }
 
 static void rover_runner_osk_record(void)

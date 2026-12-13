@@ -978,23 +978,7 @@ static struct ctl modem_ctl;
 static unsigned char modem_frame[20 + 65536];
 static b16 modem_pcm[MODEM_SEND_SAMPLES];
 
-/* Reads up to n bytes, or fewer only at the end of the file. Answers the count, or a negative error. */
-static bipolar modem_send_read(bipolar handle, p8 address_to into, positive n)
-{
-        positive done = 0;
-
-        while (done < n)
-        {
-                bipolar got = system_read_retry((positive)handle, into + done, n - done);
-
-                if (got < 0)
-                        return got;
-                if (got == 0)
-                        break;
-                done += (positive)got;
-        }
-        return (bipolar)done;
-}
+#include "io.h"
 
 /* Plays count samples through the open stream c: the left channel carries left, and the right carries right, or silence when
    right is null. Answers 0, or -1 when the connection failed. Each write is waited for within c's budget, which the call starts. */
@@ -1214,12 +1198,12 @@ static b32 modem_send_file(string_address path)
                 {
                         //      The first datagram begins with the marker, the stream's first byte.
                         datagram[4] = mark;
-                        got = modem_send_read(src, (p8 address_to)(datagram + 5), MODEM_SEND_PORTION - 1);
+                        got = link_read_all(src, (p8 address_to)(datagram + 5), MODEM_SEND_PORTION - 1);
                         if (got >= 0)
                                 got++;
                 }
                 else
-                        got = modem_send_read(src, (p8 address_to)(datagram + 4), MODEM_SEND_PORTION);
+                        got = link_read_all(src, (p8 address_to)(datagram + 4), MODEM_SEND_PORTION);
                 if (got < 0)
                 {
                         ctl_disconnect(&modem_ctl);
