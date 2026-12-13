@@ -114,6 +114,7 @@ struct terminal_tab_slot
         unsigned short style;
         b32 reverse, alternate, cursor_visible;
         char named[WINDOW_TITLE_MAX];
+        char live[WINDOW_TITLE_MAX];
 };
 static struct
 {
@@ -154,6 +155,7 @@ static void terminal_tab_switch(int idx)
         ink = t->ink, paper = t->paper, style = t->style, reverse = t->reverse;
         alternate = t->alternate, cursor_visible = t->cursor_visible;
         string_copy_bounded((p8 *)terminal.named, (string_address)t->named, sizeof(terminal.named));
+        terminal.group = -1;
         ui_dock_ws_focus_tab(&terminal_tabs.dock, idx);
         terminal.valid[0] = terminal.valid[1] = 0, terminal.forced = true, terminal.dirty = true;
         terminal_configure(terminal.master, terminal.width, terminal.height);
@@ -239,7 +241,8 @@ static const char address_to terminal_tab_title_cb(int tid)
 {
         if (tid < 0 || tid >= terminal_tabs.count) return "Terminal";
         if (tid == terminal_tabs.active && terminal.named[0]) return terminal.named;
-        return terminal_tabs.slot[tid].named[0] ? terminal_tabs.slot[tid].named : "Terminal";
+        if (terminal_tabs.slot[tid].named[0]) return terminal_tabs.slot[tid].named;
+        return terminal_tabs.slot[tid].live[0] ? terminal_tabs.slot[tid].live : "Terminal";
 }
 static unsigned int terminal_tab_status_cb(int tid)
 {
@@ -2529,25 +2532,65 @@ static void terminal_title(b32 master, bipolar shell)
 {
         int group = 0;
 
-        if (compositor_call(syscall(ioctl), (positive)master, 0x540f, (positive)&group, 0, 0, 0) == 0 && group != terminal.group)
-        {
-                p8 path[32] = "/proc/", name[WINDOWS_TITLE] = {0};
-
-                terminal.group = group;
-                path[6 + positive_into_string(path + 6, (positive)group)] = 0;
-                string_append_bounded(path, (string_address) "/comm", sizeof(path));
-                if (group != (int)shell)
-                        file_slurp_once_at(AT_FDCWD, (string_address)path, name, sizeof(name) - 1);
-                terminal_title_set(name[0] ? (const char address_to)name : terminal_label);
-        }
         if (title_said != terminal.title_seen)
         {
                 terminal.title_seen = title_said;
                 memory_copy(terminal.named, window->title, WINDOW_TITLE_MAX);
+                terminal.named[WINDOW_TITLE_MAX - 1] = 0;
+                if (terminal_tabs.active >= 0 && terminal_tabs.active < terminal_tabs.count)
+                        string_copy_bounded((p8 *)terminal_tabs.slot[terminal_tabs.active].named, (string_address)terminal.named, sizeof(terminal_tabs.slot[0].named));
+                terminal.dirty = true;
                 if (terminal.named[0])
-                        terminal_title_set(terminal.named);
+                        return terminal_title_set(terminal.named);
+                terminal.group = -1;
+        }
+        if (terminal.named[0])
+                return;
+        if (compositor_call(syscall(ioctl), (positive)master, 0x540f, (positive)&group, 0, 0, 0) == 0 && group > 0)
+        {
+                p8 path[40] = "/proc/", name[WINDOWS_TITLE] = {0};
+
+                path[6 + positive_into_string(path + 6, (positive)group)] = 0;
+                if (group != (int)shell)
+                {
+                        string_append_bounded(path, (string_address) "/comm", sizeof(path));
+                        bipolar fd = system_open_at(AT_FDCWD, (string_address)path, FILE_READ | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+                        if (fd >= 0)
+                        {
+                                bipolar got = system_read_retry((positive)fd, name, sizeof(name) - 1);
+                                system_close(fd);
+                                if (got > 0)
+                                {
+                                        while (got > 0 && (name[got - 1] == '\n' || name[got - 1] == '\r'))
+                                                got--;
+                                        name[got] = 0;
+                                }
+                        }
+                }
                 else
-                        terminal.group = -1, terminal_title(master, shell);
+                {
+                        p8 cwd[256];
+                        string_append_bounded(path, (string_address) "/cwd", sizeof(path));
+                        bipolar got = system_read_link_at(AT_FDCWD, (string_address)path, cwd, sizeof(cwd) - 1);
+                        if (got > 0)
+                        {
+                                while (got > 1 && cwd[got - 1] == '/')
+                                        got--;
+                                cwd[got] = 0;
+                                string_address base = string_basename((string_address)cwd);
+                                string_copy_bounded(name, (base && base[0]) ? base : (string_address)cwd, sizeof(name));
+                        }
+                }
+                b32 changed = (group != terminal.group);
+                terminal.group = group;
+                if (terminal_tabs.active >= 0 && terminal_tabs.active < terminal_tabs.count)
+                {
+                        char address_to live = terminal_tabs.slot[terminal_tabs.active].live;
+                        if (string_compare((string_address)live, (string_address)name) != 0)
+                                string_copy_bounded((p8 *)live, (string_address)name, sizeof(terminal_tabs.slot[0].live)), changed = true, terminal.dirty = true;
+                }
+                if (changed)
+                        terminal_title_set(name[0] ? (const char address_to)name : terminal_label);
         }
 }
 
