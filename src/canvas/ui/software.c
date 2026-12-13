@@ -56,20 +56,20 @@ struct software_ai_profile
 };
 
 static const struct software_ai_profile software_ai_profiles[] = {
-    {"Ollama", "Local Server", "Run local LLMs (Llama, Qwen, DeepSeek, Mistral)", "ollama", "curl -fsSL https://ollama.com/install.sh | sh"},
-    {"OpenCode", "CLI Agent", "Open-source terminal AI coding agent", "opencode", "curl -fsSL https://opencode.ai/install | bash"},
-    {"Claude Code", "CLI Agent", "Anthropic's agentic coding CLI", "claude", "npm install -g @anthropic-ai/claude-code"},
-    {"Gemini CLI", "CLI Agent", "Google's open-source Gemini terminal agent", "gemini", "npm install -g @google/gemini-cli"},
-    {"Codex CLI", "CLI Agent", "OpenAI's terminal coding agent", "codex", "npm install -g @openai/codex"},
-    {"Aider", "CLI Agent", "AI pair programming in your terminal", "aider", "pip install --user aider-chat"},
-    {"Strata", "Desktop App", "Unified AI workspace and agent client", "strata", "bowl debian sh -c 'curl -fsSL https://strata.ai/install.sh | sh'"},
+    {"Ollama", "Local Server", "Run local LLMs (Llama, Qwen, DeepSeek, Mistral)", "ollama", "bowl /bowls/debian sh -c 'curl -fsSL https://ollama.com/install.sh | sh' && bowl expose /bowls/debian /usr/local/bin/ollama ollama"},
+    {"OpenCode", "CLI Agent", "Open-source terminal AI coding agent", "opencode", "bowl /bowls/debian sh -c 'curl -fsSL https://opencode.ai/install | bash' && bowl expose /bowls/debian /root/.opencode/bin/opencode opencode"},
+    {"Claude Code", "CLI Agent", "Anthropic's agentic coding CLI", "claude", "bowl /bowls/debian npm install -g @anthropic-ai/claude-code && bowl expose /bowls/debian /usr/local/bin/claude claude"},
+    {"Gemini CLI", "CLI Agent", "Google's open-source Gemini terminal agent", "gemini", "bowl /bowls/debian npm install -g @google/gemini-cli && bowl expose /bowls/debian /usr/local/bin/gemini gemini"},
+    {"Codex CLI", "CLI Agent", "OpenAI's terminal coding agent", "codex", "bowl /bowls/debian npm install -g @openai/codex && bowl expose /bowls/debian /usr/local/bin/codex codex"},
+    {"Aider", "CLI Agent", "AI pair programming in your terminal", "aider", "bowl /bowls/debian pip install --user aider-chat && bowl expose /bowls/debian /root/.local/bin/aider aider"},
+    {"Strata", "CLI Agent", "Unified AI workspace and agent client", "strata", "bowl /bowls/debian sh -c 'curl -fsSL https://github.com/Niko1221/Strata/releases/latest/download/install.sh | sh' && bowl expose /bowls/debian /root/.local/bin/strata strata"},
     {"Open WebUI", "Desktop App", "Feature-rich web UI for local and external AI models", "open-webui", "flatpak install -y flathub com.openwebui.open-webui"},
     {"Cherry Studio", "Desktop App", "Multi-provider AI desktop client (OpenAI, Claude, Gemini, Grok, local)", "cherrystudio", "flatpak install -y flathub com.cherry_ai.CherryStudio"},
     {"Alpaca", "Desktop App", "Native GTK4 client for Ollama and local models", "alpaca", "flatpak install -y flathub com.jeffser.Alpaca"},
     {"LM Studio", "Local Server", "Desktop runner & OpenAI-compatible server for GGUF models", "lmstudio", "flatpak install -y flathub ai.lmstudio.lm-studio"},
     {"Jan", "Desktop App", "Open-source offline-first ChatGPT alternative", "jan", "flatpak install -y flathub ai.jan.Jan"},
     {"GPT4All", "Desktop App", "Privacy-first local LLM desktop chat", "gpt4all", "flatpak install -y flathub io.gpt4all.gpt4all"},
-    {"Cursor", "IDE", "AI-first code editor", "cursor", "bowl debian sh -c 'curl -fsSL https://cursor.com/install | bash'"},
+    {"Cursor", "IDE", "AI-first code editor", "cursor", "bowl /bowls/debian sh -c 'curl -fsSL https://cursor.com/install | bash'"},
 };
 #define SOFTWARE_AI_COUNT ((int)(sizeof(software_ai_profiles) / sizeof(software_ai_profiles[0])))
 
