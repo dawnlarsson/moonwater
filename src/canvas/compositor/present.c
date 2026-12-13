@@ -1536,6 +1536,9 @@ static void present_direct_cleared(void)
 static int compositor_scenes_shown(void);
 static int compositor_scenes_hides(int row);
 static unsigned int compositor_scenes_frames(struct compositor_frame *frames, unsigned int *rows, unsigned int at, unsigned int room);
+// The task previews (scenes.c): whether the popup is drawn, and its frames, over every window.
+static int compositor_peek_shown(void);
+static unsigned int compositor_peek_frames(struct compositor_frame *frames, unsigned int *rows, unsigned int at, unsigned int room);
 // The wallpaper's editor (wallpaper.c): whether it is drawn, and its frames, the veil over its screen's windows and its cards.
 static int compositor_wall_editor_shown(void);
 static unsigned int compositor_wall_editor_frames(struct compositor_frame *frames, unsigned int *rows, unsigned int at, unsigned int room);
@@ -1543,10 +1546,11 @@ static unsigned int compositor_wall_editor_frames(struct compositor_frame *frame
 static unsigned int icons_frames(struct compositor_frame *frames, unsigned int *rows, unsigned int at, unsigned int room);
 static unsigned int icons_drag_frames(struct compositor_frame *frames, unsigned int *rows, unsigned int at, unsigned int room);
 
-// Whether the overview or the wallpaper's editor is drawn: the screen is composed, no window shown straight from its buffer or on a plane.
+// Whether the overview, the wallpaper's editor or the task previews are drawn: the screen is composed, no window shown straight from its
+// buffer or on a plane.
 static int compositor_overview_drawn(void)
 {
-        return compositor_scenes_shown() || compositor_wall_editor_shown();
+        return compositor_scenes_shown() || compositor_wall_editor_shown() || compositor_peek_shown();
 }
 
 // The stack's frames, a window's picture and its layers each (a fullscreen window fitted to its screen with the black round it first).
@@ -1599,6 +1603,8 @@ static unsigned int present_build_frames(struct compositor_frame *frames, unsign
         count += compositor_wall_editor_frames(frames, rows, count, room);
         // Dragged desktop icon ghost over every window so it is never hidden behind File Explorer or other apps.
         count += icons_drag_frames(frames, rows, count, room);
+        // The task previews over all of them.
+        count += compositor_peek_frames(frames, rows, count, room);
         return count;
 }
 

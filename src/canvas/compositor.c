@@ -2019,6 +2019,7 @@ static positive compositor_timers_arm(positive now, unsigned int fence_at, int h
         compositor_soon(&until, compositor_access_aid_due());
         compositor_soon(&until, compositor_snap_due());
         compositor_soon(&until, compositor_scenes_due(now));
+        compositor_soon(&until, compositor_peek_due());
         compositor_soon(&until, compositor_wall_editor_due(now));
         if (compositor_spots_any(1)) compositor_soon(&until, compositor.presented + period > now ? compositor.presented + period : now);
         compositor_soon(&until, compositor_wall_due(now));

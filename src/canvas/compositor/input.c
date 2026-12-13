@@ -2465,6 +2465,7 @@ static void compositor_motion(void)
         under = compositor_under(compositor.pointer_x, compositor.pointer_y, &tab);
         taskbar_moon_seen(now);
         taskbar_moon_hover(tab == TASKBAR_LAUNCHER ? compositor_moon_band(compositor.pointer_x, compositor.pointer_y) : -1);
+        compositor_peek_motion(tab, now);
         if (taskbar_globe_held())
                 compositor_globe_move();
         if (taskbar_menu_rect(rect))
@@ -2995,6 +2996,8 @@ static void compositor_button(unsigned int code, int down)
                 return;
         }
         compositor_pointer_clamp();
+        if (compositor_peek_takes(code, down))
+                return;
         under = compositor_under(compositor.pointer_x, compositor.pointer_y, &tab);
         if (compositor_band_hand(code, down))
                 return;
@@ -3261,7 +3264,8 @@ static int compositor_report(positive now, positive stamp)
 
 static int compositor_picture_under(int x, int y)
 {
-        if (compositor_scenes_point(x, y) || compositor_wall_editor_point(x, y) || compositor_band_hit(x, y) != TASKBAR_HIT_NONE)
+        if (compositor_scenes_point(x, y) || compositor_wall_editor_point(x, y) || compositor_band_hit(x, y) != TASKBAR_HIT_NONE ||
+            compositor_peek_point(x, y))
                 return COMPOSITOR_NONE;
         for (unsigned int at = compositor.stacked; at--;)
                 if (compositor_visible(compositor.stack[at]) && compositor_in_row(compositor.stack[at], x, y))

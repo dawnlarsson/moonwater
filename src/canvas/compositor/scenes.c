@@ -1458,3 +1458,421 @@ static void compositor_scenes_tick(positive now)
                 compositor_scenes_relayout(), compositor_scenes_damage();
         compositor_scenes_hover();
 }
+
+/* ---- the task previews ---- */
+
+/*
+        The task previews: the hand resting on a task of the panel COMPOSITOR_PEEK_WAIT_NS opens a popup beside its button, over every
+        window, with a card for each of the task's windows (a program's windows kept together, the view's group_*, or the tab's one
+        window): its title and its picture. The card under the hand is lit and has a close button. A press on a card gives its window
+        the keys (compositor_reveal) and a press on the close button, or the middle button on a card, asks the window to close
+        (compositor_close). The pictures are the overview's: a window's frames moved and scaled into its card (compositor_scenes_own and
+        compositor_scenes_put), which the card path draws from the window's own picture, nothing of it copied by the processor; the
+        titles are the overview's plates. The popup is the compositor's own frames, no program's window, and goes when the hand has
+        left the task and the popup COMPOSITOR_PEEK_LEAVE_NS, on a press anywhere but on it, when its task has no window left, and
+        while the overview, a menu, a drag, a held button or a touch is under way. Its size is the screen's room: the cards are
+        COMPOSITOR_PEEK_W by COMPOSITOR_PEEK_H, smaller when a task's cards do not fit along the band, and as many as fit at the least.
+*/
+#define COMPOSITOR_PEEK_WAIT_NS 400000000ull  // the hand rests on a task this long before its windows are shown
+#define COMPOSITOR_PEEK_LEAVE_NS 150000000ull // and the popup stays this long after the hand left it and the task, so a path off them comes back
+#define COMPOSITOR_PEEK_W 200                 // a card's picture, logical pixels
+#define COMPOSITOR_PEEK_H 124
+#define COMPOSITOR_PEEK_LEAST 80 // a card's picture across at the least: the close button's place (compositor_close_box: five of its sides)
+
+// A card of the popup: its window's row, the card and the picture's box in it on the desktop, and its title's plate.
+struct compositor_peek_card
+{
+        int row;
+        int card[4], picture[4];
+        struct compositor_scenes_plate title;
+};
+
+static struct
+{
+        int tab, band, open;   // the task under the hand (its place in its band's view, -1 none), its band, and the popup shown
+        int held_off;          // a press put the popup away: it opens again only once the hand has been off the task
+        positive due, leave;   // when the popup opens, and when it goes now that the hand has left (0: neither)
+        int rect[4], bridge[4]; // the popup on the desktop, and the box over it and the task's button the hand crosses between them
+        int scale, pad, th, side; // the popup's measures: its screen's scale, the inset, a title's height, the close button's side
+        int hover, hover_close; // the card under the hand (-1 none), and whether the hand is on its close button
+        unsigned int count, stack_gen, shown_row; // the cards, the stack they were laid out from, and the row the task's button shows
+        struct compositor_peek_card *cards;
+        unsigned long cards_bytes;
+} compositor_peek = {.tab = -1, .band = -1, .hover = -1};
+
+static int compositor_peek_shown(void)
+{
+        return compositor_peek.open && compositor_peek.count;
+}
+
+static void compositor_peek_damage(void)
+{
+        int out = compositor_line_px(compositor_peek.scale) + 2 * compositor_lit_px(compositor_peek.scale) + 1, *r = compositor_peek.rect;
+
+        if (compositor_peek.open && r[2] > 0 && r[3] > 0)
+                compositor_damage(r[0] - out, r[1] - out, r[2] + 2 * out, r[3] + 2 * out);
+}
+
+static void compositor_peek_shut(void)
+{
+        compositor_peek_damage();
+        compositor_peek.open = 0, compositor_peek.count = 0, compositor_peek.tab = compositor_peek.band = -1;
+        compositor_peek.due = compositor_peek.leave = 0, compositor_peek.hover = -1, compositor_peek.hover_close = 0;
+}
+
+static int compositor_peek_inside(const int r[4], int x, int y)
+{
+        return r[2] > 0 && r[3] > 0 && x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3];
+}
+
+// A point of the popup or of the way to it from the task's button (the bar's own pixels come first: compositor_under).
+static int compositor_peek_point(int x, int y)
+{
+        return compositor_peek_shown() && (compositor_peek_inside(compositor_peek.rect, x, y) || compositor_peek_inside(compositor_peek.bridge, x, y));
+}
+
+// Card k's close button as compositor_close_box places it on the card's frame (the frame compositor_peek_frames lays under it).
+static int compositor_peek_close_box(unsigned int k, int *x, int *y, int *side)
+{
+        struct compositor_frame f;
+
+        memory_zero(&f, sizeof(f));
+        f.x = compositor_peek.cards[k].card[0], f.y = compositor_peek.cards[k].card[1];
+        f.width = compositor_peek.cards[k].card[2], f.height = compositor_peek.cards[k].card[3], f.scale = compositor_peek.scale, f.close = 1;
+        f.ctl_side = compositor_peek.side, f.ctl_in = compositor_peek.pad, f.ctl_top = compositor_peek.pad + (compositor_peek.th - compositor_peek.side) / 2;
+        return compositor_close_box(&f, x, y, side);
+}
+
+// The card under a point (-1 none), and in *close whether the point is on its close button.
+static int compositor_peek_at(int px, int py, int *close)
+{
+        int x, y, side;
+
+        *close = 0;
+        for (unsigned int k = 0; compositor_peek_shown() && k < compositor_peek.count; k++)
+                if (compositor_peek_inside(compositor_peek.cards[k].card, px, py))
+                        return *close = compositor_peek_close_box(k, &x, &y, &side) && px >= x && py >= y && px < x + side && py < y + side, (int)k;
+        return -1;
+}
+
+// Room for count cards, the cards there kept (their plates' pictures with them).
+static int compositor_peek_room(unsigned int count)
+{
+        void *p = compositor_peek.cards;
+
+        if (!mem_buf_grow(&p, &compositor_peek.cards_bytes, (unsigned long)count * sizeof(*compositor_peek.cards), MEM_BUF_KEEP))
+                return 0;
+        compositor_peek.cards = (struct compositor_peek_card *)p;
+        return 1;
+}
+
+static int compositor_peek_clamp(int v, int least, int most)
+{
+        return most < least ? least : v < least ? least : v > most ? most : v;
+}
+
+// Whether task `at` of a view has the window `row` (its button's, or one of its program's kept together).
+static int compositor_peek_task_has(const struct taskbar_view *view, unsigned int at, unsigned int row)
+{
+        if (view->rows[at] == row)
+                return 1;
+        for (unsigned int k = 0; view->group_first && view->group_count && view->group_rows && k < view->group_count[at]; k++)
+                if (view->group_rows[view->group_first[at] + k] == row)
+                        return 1;
+        return 0;
+}
+
+/*
+        The popup laid out for the task at compositor_peek.tab of its band's view (compositor.band_at that band), or with `same` for the
+        task it was laid out for, wherever its button is now: the cards, how many (0 when the task is gone).
+*/
+static unsigned int compositor_peek_lay(int same)
+{
+        struct taskbar_view view = compositor_band_view_for(compositor_peek.band);
+        int tab = compositor_peek.tab, sx, sy, sw, sh, ax, ay, aw, ah, s, pad, th, inner, gap, least, bw, bh, card_w, card_h, along, pw, ph, px, py;
+        int vertical = view.position == TASKBAR_LEFT || view.position == TASKBAR_RIGHT, grouped = view.group_first && view.group_count && view.group_rows;
+        unsigned int count, n = 0;
+
+        if (same && (tab < 0 || (unsigned int)tab >= view.count || !compositor_peek_task_has(&view, (unsigned int)tab, compositor_peek.shown_row)))
+        {
+                for (tab = 0; (unsigned int)tab < view.count && !compositor_peek_task_has(&view, (unsigned int)tab, compositor_peek.shown_row); tab++)
+                        ;
+                compositor_peek.tab = tab;
+        }
+        if (tab < 0 || (unsigned int)tab >= view.count || view.rows[tab] == TASKBAR_GHOST || !taskbar_anchor(&view, tab, &ax, &ay, &aw, &ah))
+                return 0;
+        count = grouped ? view.group_count[tab] : 1;
+        if (!count || !compositor_peek_room(count))
+                return 0;
+        for (unsigned int k = 0; k < count; k++)
+        {
+                unsigned int row = grouped ? view.group_rows[view.group_first[tab] + k] : view.rows[tab];
+
+                if (row < (unsigned int)COMPOSITOR_ROWS && compositor.showing[row] && !(compositor.state[row] & WINDOW_CLOSING))
+                        compositor_peek.cards[n++].row = (int)row;
+        }
+        if (!n)
+                return 0;
+        compositor_peek.shown_row = view.rows[tab];
+        compositor_output_rect(compositor_peek.band, &sx, &sy, &sw, &sh);
+        s = compositor_output_scale(compositor_peek.band) > 0 ? compositor_output_scale(compositor_peek.band) : compositor.scale;
+        pad = UI_RADIUS * s / 100 > 4 ? UI_RADIUS * s / 100 : 4, th = compositor_scenes_title_h(s), inner = pad / 2, gap = pad;
+        least = COMPOSITOR_PEEK_LEAST * s / 100, bw = COMPOSITOR_PEEK_W * s / 100;
+        // The cards along the band in the screen's room: smaller to fit, and as many as fit at the least.
+        along = (vertical ? sh : sw) - 2 * gap - 2 * inner;
+        if (vertical && (int)n * (2 * pad + th + pad / 2 + bw * COMPOSITOR_PEEK_H / COMPOSITOR_PEEK_W) + ((int)n - 1) * inner > along)
+                bw = ((along - ((int)n - 1) * inner) / (int)n - (2 * pad + th + pad / 2)) * COMPOSITOR_PEEK_W / COMPOSITOR_PEEK_H;
+        else if (!vertical && (int)n * (2 * pad + bw) + ((int)n - 1) * inner > along)
+                bw = (along - ((int)n - 1) * inner) / (int)n - 2 * pad;
+        if (bw < least)
+        {
+                int one = vertical ? 2 * pad + th + pad / 2 + least * COMPOSITOR_PEEK_H / COMPOSITOR_PEEK_W : 2 * pad + least, fit = (along + inner) / (one + inner);
+
+                bw = least, n = fit < 1 ? 1u : (unsigned int)fit < n ? (unsigned int)fit : n;
+        }
+        bh = bw * COMPOSITOR_PEEK_H / COMPOSITOR_PEEK_W;
+        card_w = 2 * pad + bw, card_h = 2 * pad + th + pad / 2 + bh;
+        pw = 2 * inner + (vertical ? card_w : (int)n * card_w + ((int)n - 1) * inner);
+        ph = 2 * inner + (vertical ? (int)n * card_h + ((int)n - 1) * inner : card_h);
+        px = view.position == TASKBAR_LEFT ? ax + aw + gap : view.position == TASKBAR_RIGHT ? ax - gap - pw : ax + aw / 2 - pw / 2;
+        py = view.position == TASKBAR_TOP ? ay + ah + gap : view.position == TASKBAR_BOTTOM ? ay - gap - ph : ay + ah / 2 - ph / 2;
+        px = compositor_peek_clamp(px, sx + gap, sx + sw - gap - pw), py = compositor_peek_clamp(py, sy + gap, sy + sh - gap - ph);
+        compositor_peek.rect[0] = px, compositor_peek.rect[1] = py, compositor_peek.rect[2] = pw, compositor_peek.rect[3] = ph;
+        compositor_peek.bridge[0] = px < ax ? px : ax, compositor_peek.bridge[1] = py < ay ? py : ay;
+        compositor_peek.bridge[2] = (px + pw > ax + aw ? px + pw : ax + aw) - compositor_peek.bridge[0];
+        compositor_peek.bridge[3] = (py + ph > ay + ah ? py + ph : ay + ah) - compositor_peek.bridge[1];
+        for (unsigned int k = 0; k < n; k++)
+        {
+                struct compositor_peek_card *c = &compositor_peek.cards[k];
+                int at = language_rtl() && !vertical ? (int)(n - 1 - k) : (int)k;
+
+                c->card[0] = px + inner + (vertical ? 0 : at * (card_w + inner)), c->card[1] = py + inner + (vertical ? at * (card_h + inner) : 0);
+                c->card[2] = card_w, c->card[3] = card_h;
+                c->picture[0] = c->card[0] + pad, c->picture[1] = c->card[1] + pad + th + pad / 2, c->picture[2] = bw, c->picture[3] = bh;
+        }
+        compositor_peek.scale = s, compositor_peek.pad = pad, compositor_peek.th = th, compositor_peek.side = UI_CLOSE * s / 100;
+        compositor_peek.stack_gen = compositor.stack_gen;
+        return n;
+}
+
+// The popup laid out (with `same`, again for its task: its windows, or where its button is, changed): false when there is nothing of
+// it to show.
+static int compositor_peek_layout(int same)
+{
+        int band = compositor.band_at;
+
+        compositor_peek.count = 0;
+        if (compositor_peek.band < 0 || compositor_peek.band >= compositor_bands())
+                return 0;
+        compositor.band_at = compositor_peek.band;
+        compositor_peek.count = compositor_peek_lay(same);
+        compositor.band_at = band;
+        compositor_windows_for(band);
+        if (compositor_peek.hover >= (int)compositor_peek.count)
+                compositor_peek.hover = -1, compositor_peek.hover_close = 0;
+        return compositor_peek.count != 0;
+}
+
+// When the loop is owed a pass for the previews: the popup to open, or to go.
+static positive compositor_peek_due(void)
+{
+        return compositor_peek.due && (!compositor_peek.leave || compositor_peek.due < compositor_peek.leave) ? compositor_peek.due : compositor_peek.leave;
+}
+
+// Whether the previews are to stay away: the overview, a menu, a drag, a resize, a button held, a touch, or the band slid away.
+static int compositor_peek_away(void)
+{
+        int menu[4];
+
+        return compositor.touching || compositor.drag >= 0 || compositor.resize >= 0 || compositor.grab >= 0 || compositor.button_down ||
+               compositor_scenes_shown() || compositor_wall_editor_shown() || taskbar_menu_rect(menu) || taskbar_shift() >= UI_ONE;
+}
+
+/*
+        The hand moved (compositor_motion, with the band's tab under it, compositor_under's): resting on a window's task it opens the
+        popup after COMPOSITOR_PEEK_WAIT_NS, or at once on another task while one is open; on the popup it keeps it and lights the card
+        under it; off both it puts it away after COMPOSITOR_PEEK_LEAVE_NS.
+*/
+static void compositor_peek_motion(int tab, positive now)
+{
+        int x = compositor.pointer_x, y = compositor.pointer_y, band = compositor.band_hit, card, close;
+        int task = tab >= 0 && tab < COMPOSITOR_ROWS && compositor.listed[tab] != TASKBAR_GHOST;
+
+        if (compositor_peek_away())
+        {
+                if (compositor_peek.open || compositor_peek.due)
+                        compositor_peek_shut();
+                return;
+        }
+        if (task && compositor_peek.held_off && tab == compositor_peek.tab && band == compositor_peek.band)
+                return;
+        compositor_peek.held_off = 0;
+        if (task)
+        {
+                compositor_peek.leave = 0;
+                if (tab != compositor_peek.tab || band != compositor_peek.band)
+                {
+                        compositor_peek.tab = tab, compositor_peek.band = band;
+                        if (compositor_peek.open)
+                        {
+                                compositor_peek_damage();
+                                if (compositor_peek_layout(0))
+                                        compositor_peek_damage();
+                                else
+                                        compositor_peek_shut();
+                        }
+                        else
+                                compositor_peek.due = now + COMPOSITOR_PEEK_WAIT_NS;
+                }
+                else if (!compositor_peek.open && !compositor_peek.due)
+                        compositor_peek.due = now + COMPOSITOR_PEEK_WAIT_NS;
+        }
+        else if (compositor_peek_point(x, y))
+                compositor_peek.leave = 0;
+        else if (compositor_peek.open)
+                compositor_peek.leave = compositor_peek.leave ? compositor_peek.leave : now + COMPOSITOR_PEEK_LEAVE_NS;
+        else
+                compositor_peek.tab = compositor_peek.band = -1, compositor_peek.due = 0;
+        card = compositor_peek_at(x, y, &close);
+        if (card != compositor_peek.hover || close != compositor_peek.hover_close)
+                compositor_peek.hover = card, compositor_peek.hover_close = close, compositor_peek_damage();
+}
+
+// The previews' pass (compositor_taskbar_slide's, every pass): the popup opened or put away when its time has come, and laid out
+// again when the stack changed (a window of the task gone, or another; its button moved).
+static void compositor_peek_tick(positive now)
+{
+        if ((compositor_peek.open || compositor_peek.due) && compositor_peek_away())
+        {
+                compositor_peek_shut();
+                return;
+        }
+        if (compositor_peek.due && now >= compositor_peek.due)
+        {
+                compositor_peek.due = 0;
+                if (compositor_peek_layout(0))
+                        compositor_peek.open = 1, compositor_peek_damage();
+                else
+                        compositor_peek_shut();
+        }
+        if (compositor_peek.leave && now >= compositor_peek.leave)
+                compositor_peek_shut();
+        if (compositor_peek.open && compositor_peek.stack_gen != compositor.stack_gen)
+        {
+                compositor_peek_damage();
+                if (compositor_peek_layout(1))
+                        compositor_peek_damage();
+                else
+                        compositor_peek_shut();
+        }
+}
+
+/*
+        A button over the popup is its (true): a press on a card gives its window the keys and puts the popup away, a press on its close
+        button or the middle button on it asks the window to close. A press anywhere else puts the popup away (held off until the hand
+        has left the task, so a press on the task's own button does not open it again) and is not its.
+*/
+static int compositor_peek_takes(unsigned int code, int down)
+{
+        int x = compositor.pointer_x, y = compositor.pointer_y, card, close, row;
+
+        if (!compositor_peek.open && !compositor_peek.due)
+                return 0;
+        if (!compositor_peek_point(x, y) || compositor_band_hit(x, y) != TASKBAR_HIT_NONE)
+        {
+                int tab = compositor_peek.tab, band = compositor_peek.band;
+
+                if (down)
+                        compositor_peek_shut(), compositor_peek.tab = tab, compositor_peek.band = band, compositor_peek.held_off = 1;
+                return 0;
+        }
+        card = compositor_peek_at(x, y, &close);
+        if (!down || card < 0)
+                return 1;
+        row = compositor_peek.cards[card].row;
+        if (code == COMPOSITOR_BTN_LEFT && !close)
+                compositor_peek_shut(), compositor_reveal(row);
+        else if (code == COMPOSITOR_BTN_LEFT || code == COMPOSITOR_BTN_MIDDLE)
+                compositor_close(row);
+        return 1;
+}
+
+// A window's new picture: its card in the popup is drawn again (its own place is too, as ever).
+static void compositor_peek_took(int row)
+{
+        for (unsigned int k = 0; compositor_peek_shown() && k < compositor_peek.count; k++)
+                if (compositor_peek.cards[k].row == row)
+                {
+                        const int *p = compositor_peek.cards[k].picture;
+
+                        compositor_damage(p[0], p[1], p[2], p[3]);
+                }
+}
+
+// A window's picture fitted in a card's box, as large as its own size at the most, in the middle.
+static void compositor_peek_fit(const int from[4], const int box[4], int to[4])
+{
+        long long w = from[2], h = from[3];
+
+        if (w * box[3] > h * box[2])
+                h = h * box[2] / w, w = box[2];
+        else
+                w = w * box[3] / h, h = box[3];
+        w = w > from[2] ? from[2] : w < 1 ? 1 : w, h = h > from[3] ? from[3] : h < 1 ? 1 : h;
+        to[0] = box[0] + (box[2] - (int)w) / 2, to[1] = box[1] + (box[3] - (int)h) / 2, to[2] = (int)w, to[3] = (int)h;
+}
+
+// The popup's frames at frames[at], their rows in rows (room of each at the most): its ground, and each card's lit plate under the hand
+// with the close button, its title and its window's frames in its box. Answers how many.
+static unsigned int compositor_peek_frames(struct compositor_frame *frames, unsigned int *rows, unsigned int at, unsigned int room)
+{
+        unsigned int start = at, filler;
+        int s = compositor_peek.scale, radius = UI_RADIUS * compositor_peek.scale / 100, pad = compositor_peek.pad, th = compositor_peek.th, clip[4];
+        const int *r = compositor_peek.rect;
+
+        if (!compositor_peek_shown())
+                return 0;
+        filler = (unsigned int)compositor_peek.cards[0].row;
+        clip[0] = r[0], clip[1] = r[1], clip[2] = r[0] + r[2], clip[3] = r[1] + r[3];
+        if (!compositor_scenes_plain(frames, rows, at, room, filler, r, clip, s))
+                return 0;
+        frames[at].fill = compositor_ink_role(UI_SURFACE_CONTAINER) | 0xff000000u, frames[at].radius = radius;
+        frames[at].line = compositor_line_px(s), frames[at].edge = compositor_line_unlit();
+        at++;
+        for (unsigned int k = 0; k < compositor_peek.count; k++)
+        {
+                struct compositor_peek_card *c = &compositor_peek.cards[k];
+                int row = c->row, title_w = c->picture[2] - compositor_peek.side - pad, plate, place[4], from[4], to[4], cut[4];
+                unsigned int own, made;
+
+                if (row < 0 || row >= COMPOSITOR_ROWS || !compositor.showing[row])
+                        continue;
+                if ((int)k == compositor_peek.hover && compositor_scenes_plain(frames, rows, at, room, filler, c->card, clip, s))
+                {
+                        struct compositor_frame *f = &frames[at++];
+
+                        f->fill = compositor_ink_role(UI_SURFACE_HIGH) | 0xff000000u, f->radius = radius, f->close = 1;
+                        f->ctl_side = compositor_peek.side, f->ctl_in = pad, f->ctl_top = pad + (th - compositor_peek.side) / 2;
+                }
+                plate = compositor_scenes_plate_of(&c->title, compositor.title[row], title_w, th, compositor_peek.band);
+                place[0] = language_rtl() ? c->card[0] + c->card[2] - pad - plate : c->card[0] + pad, place[1] = c->card[1] + pad, place[2] = plate, place[3] = th;
+                if (plate > 0 && compositor_scenes_plain(frames, rows, at, room, filler, place, clip, s))
+                {
+                        frames[at].pixels = c->title.pixels + (unsigned long)(frames[at].y - place[1]) * compositor_whole_lines(title_w) + (frames[at].x - place[0]);
+                        frames[at].pitch = compositor_whole_lines(title_w), frames[at].radius = th / 2;
+                        at++;
+                }
+                own = at;
+                made = compositor_scenes_own(row, frames, rows, at, room);
+                if (!made || frames[own].width <= 0 || frames[own].height <= 0)
+                {
+                        at = own;
+                        continue;
+                }
+                from[0] = frames[own].x, from[1] = frames[own].y, from[2] = frames[own].width, from[3] = frames[own].height;
+                compositor_peek_fit(from, c->picture, to);
+                cut[0] = c->picture[0], cut[1] = c->picture[1], cut[2] = c->picture[0] + c->picture[2], cut[3] = c->picture[1] + c->picture[3];
+                at = own + compositor_scenes_put(&frames[own], made, from, to, cut, radius / 2, 0);
+        }
+        return at - start;
+}

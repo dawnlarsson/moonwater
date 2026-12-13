@@ -11792,6 +11792,7 @@ b32 main()
         GROUP("check_take", check_take());
         GROUP("check_attention", check_attention());
         GROUP("check_launchers", check_launchers());
+        GROUP("check_peek", check_peek());
         GROUP("check_land", check_land());
         GROUP("check_glass", check_glass());
         GROUP("check_glass_lift", check_glass_lift());

@@ -434,6 +434,7 @@ static int compositor_reach_most(void)
 }
 
 static int compositor_wall_editor_point(int x, int y); // wallpaper.c: a point of the wallpaper's editor, which no window under its veil takes
+static int compositor_peek_point(int x, int y);       // scenes.c: a point of the task previews' popup, over every window
 
 static int compositor_under(int x, int y, int *tab)
 {
@@ -449,7 +450,7 @@ static int compositor_under(int x, int y, int *tab)
         // The bar's own pixels come first, so a window never loses them; a finger's reach above the bar counts only where no
         // window is under the point (below, after the windows).
         *tab = compositor_band_test(x, y, 0);
-        if (*tab != TASKBAR_HIT_NONE)
+        if (*tab != TASKBAR_HIT_NONE || compositor_peek_point(x, y))
                 return COMPOSITOR_NONE;
         reach = (positive)compositor_reach_most();
         while (count)
@@ -2325,6 +2326,7 @@ static void compositor_close_request(int row)
 static unsigned int compositor_clip_self;
 
 static int compositor_scenes_took(int row); // scenes.c
+static void compositor_peek_took(int row);  // scenes.c: the task previews
 
 static void compositor_take(int row)
 {
@@ -2432,7 +2434,9 @@ static void compositor_take(int row)
         }
         if (width != compositor.w[row] || height != compositor.h[row])
                 compositor_stretch(row), damage[2] = 0;
-        // The Scenes overview draws the row at its own places (or hides it): those are drawn again, and not the row's.
+        // The task previews draw the row's picture in their popup too, and the Scenes overview draws it at its own places (or hides it):
+        // those are drawn again, and not the row's.
+        compositor_peek_took(row);
         if (compositor_scenes_took(row))
                 return;
         if (!compositor_visible(row))

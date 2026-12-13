@@ -645,6 +645,7 @@ static int compositor_fullscreen_up(void)
 // and a window is fullscreen, unless the Scenes overview is open or the launcher is up (the logo key over a fullscreen window brings
 // the band back with the launcher over it, and puts both away again). A move damages the band where it was and where it goes.
 static void compositor_scenes_tick(positive now); // scenes.c
+static void compositor_peek_tick(positive now);   // scenes.c: the task previews
 static int compositor_scenes_shown(void);
 
 static void compositor_taskbar_slide(positive now)
@@ -653,6 +654,7 @@ static void compositor_taskbar_slide(positive now)
 
         compositor_glass_bg_flush(now);
         compositor_scenes_tick(now);
+        compositor_peek_tick(now);
         if (taskbar_slide_now(compositor_fullscreen_up() && !compositor_scenes_shown() && compositor_launcher_row() < 0, now, compositor_glides(), &before))
                 compositor_taskbar_damage(before);
 }

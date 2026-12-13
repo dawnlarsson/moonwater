@@ -638,6 +638,86 @@ static fn check_launchers(void)
 }
 
 /*
+        The task previews (scenes.c's compositor_peek): a window's picture fitted in its card's box and never enlarged; the popup's frames
+        a ground, the lit plate with the close button under the hand and each window's picture inside its card; a press on a card gives
+        its window the keys and puts the popup away, a press on a card's close button asks its window to close and keeps the popup, and
+        a press anywhere else puts it away and is not its.
+*/
+static fn check_peek(void)
+{
+        static struct windows *table_scratch;
+        static struct compositor_frame frames[64];
+        static unsigned int frame_rows[64];
+        struct windows *const table_at = windows_scratch_table(&table_scratch);
+        int wide[4] = {0, 0, 1920, 1080}, small[4] = {5, 5, 16, 16}, box[4] = {100, 200, 200, 124}, to[4], fitted, kept, x, y, side;
+        unsigned int made;
+        b32 ground = false, lit = false, inside2 = false, inside3 = false, keys, closing, away;
+
+        compositor_peek_fit(wide, box, to);
+        fitted = to[0] == 100 && to[2] == 200 && to[3] == 112 && to[1] == 206;
+        compositor_peek_fit(small, box, to);
+        kept = to[2] == 16 && to[3] == 16 && to[0] == 192 && to[1] == 254;
+        compositor_zero();
+        windows_scratch_zero(table_at);
+        compositor.table = table_at;
+        compositor.width = compositor.height = 512;
+        compositor.scale = 100;
+        compositor.focus = compositor.hover = compositor.grab = compositor.drag = COMPOSITOR_NONE;
+        compositor.resize = compositor.press = compositor.keys_to = COMPOSITOR_NONE;
+        for (int row = 2; row <= 3; row++)
+        {
+                table_at->width[row] = table_at->height[row] = 16;
+                table_at->x[row] = table_at->y[row] = 300 + 20 * row;
+                table_at->frame[row] = 1, table_at->asked[row] = 1, table_at->pid[row] = 70u + (unsigned int)row;
+                string_copy((string_address)table_at->title[row], (string_address)(row == 2 ? "two" : "three"));
+                compositor_take(row);
+        }
+        // A popup of two cards laid by hand, as compositor_peek_lay lays one at the scale 100.
+        memory_zero(&compositor_peek, sizeof(compositor_peek));
+        compositor_peek.tab = compositor_peek.band = 0, compositor_peek.hover = 1, compositor_peek.open = 1;
+        compositor_peek.scale = 100, compositor_peek.pad = 8, compositor_peek.th = 24, compositor_peek.side = UI_CLOSE;
+        compositor_peek_room(2);
+        compositor_peek.count = 2, compositor_peek.stack_gen = compositor.stack_gen;
+        compositor_peek.rect[0] = 20, compositor_peek.rect[1] = 20, compositor_peek.rect[2] = 2 * 120 + 3 * 4, compositor_peek.rect[3] = 112 + 8;
+        for (int k = 0; k < 2; k++)
+        {
+                struct compositor_peek_card *c = &compositor_peek.cards[k];
+
+                c->row = 2 + k;
+                c->card[0] = 24 + k * 124, c->card[1] = 24, c->card[2] = 120, c->card[3] = 112;
+                c->picture[0] = c->card[0] + 8, c->picture[1] = c->card[1] + 44, c->picture[2] = 104, c->picture[3] = 60;
+        }
+        made = compositor_peek_frames(frames, frame_rows, 0, 64);
+        for (unsigned int at = 0; at < made; at++)
+        {
+                const struct compositor_frame *f = &frames[at];
+                const int *p2 = compositor_peek.cards[0].picture, *p3 = compositor_peek.cards[1].picture;
+
+                ground |= !at && f->fill && f->x == 20 && f->width == compositor_peek.rect[2];
+                lit |= f->close && f->x == compositor_peek.cards[1].card[0] && f->width == 120;
+                inside2 |= f->pixels && f->width == 16 && f->x >= p2[0] && f->x + f->width <= p2[0] + p2[2] && f->y >= p2[1] && f->y + f->height <= p2[1] + p2[3];
+                inside3 |= f->pixels && f->width == 16 && f->x >= p3[0] && f->x + f->width <= p3[0] + p3[2] && f->y >= p3[1] && f->y + f->height <= p3[1] + p3[3];
+        }
+        compositor_peek_close_box(1, &x, &y, &side);
+        compositor.pointer_x = x + side / 2, compositor.pointer_y = y + side / 2;
+        compositor_peek_takes(COMPOSITOR_BTN_LEFT, 1);
+        closing = compositor.close_at[3] != 0 && compositor_peek.open && compositor.focus == 3;
+        compositor.pointer_x = compositor_peek.cards[0].picture[0] + 4, compositor.pointer_y = compositor_peek.cards[0].picture[1] + 4;
+        keys = compositor_peek_takes(COMPOSITOR_BTN_LEFT, 1) && compositor.focus == 2 && !compositor_peek.open;
+        compositor_peek.open = 1, compositor_peek.count = 2;
+        compositor.pointer_x = compositor.pointer_y = 5;
+        away = !compositor_peek_takes(COMPOSITOR_BTN_LEFT, 1) && !compositor_peek.open;
+        memory_zero(&compositor_peek, sizeof(compositor_peek));
+        compositor_peek.tab = compositor_peek.band = compositor_peek.hover = -1;
+        check("compositor: a window's picture is fitted in its preview card's box and never made larger than it is", fitted && kept);
+        check("compositor: the previews' frames are a ground, the lit plate with the close button under the hand and each window inside its card",
+              made >= 4 && ground && lit && inside2 && inside3);
+        check("compositor: a press on a preview's close button asks its window to close and keeps the popup", closing);
+        check("compositor: a press on a preview gives its window the keys and puts the popup away", keys);
+        check("compositor: a press away from the popup puts it away and is not its", away);
+}
+
+/*
         A window's first show lands: 96 percent of its size at its first present, eased up to all of it once its
         time is past, and then nothing is damaged, so the loop goes idle. A window shown again does not land, and
         reduced motion lands nothing.
