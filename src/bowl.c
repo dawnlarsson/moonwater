@@ -5060,8 +5060,7 @@ static fn bowl_become_user_hardened(void)
         bowl_user_store_prepare();
 
         //      No input group: the pads of a bowl the grants file names are lent by nodes of its user's own (bowl_pad_keeper).
-        for (positive at = 0; at < group_count; at++)
-                groups[at] = bowl_device_groups[at];
+        memory_copy(groups, bowl_device_groups, sizeof(groups));
         //      The share the launch names, opened while this is root (it may have to be made); joined once this is the user.
         bipolar share = bowl_share_open(BOWL_USER_ID, BOWL_USER_ID, BOWL_USER_ID, BOWL_USER_ID, true);
 

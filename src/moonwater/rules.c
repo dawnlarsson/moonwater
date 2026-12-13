@@ -1076,13 +1076,13 @@ static const struct {
 };
 
 //      A switch's spark event and state; the generic switch on or off is posted besides.
-static bool rules_switched(unsigned int code, int value, p64 when, p64 started)
+static void rules_switched(unsigned int code, int value, p64 when, p64 started)
 {
         struct rover_event event;
         struct rules_change set;
 
         if (code > SW_MAX || (unsigned int)value > 1)
-                return false;
+                return;
         for (positive at = 0; at < array_count(rules_switch); at++)
                 if (rules_switch[at].code == code)
                 {
@@ -1092,11 +1092,10 @@ static bool rules_switched(unsigned int code, int value, p64 when, p64 started)
                         rules_fire(&event, &set, 1, started);
                 }
         if (!rules_wanted(value ? RULES_SWITCH_ON : RULES_SWITCH_OFF))
-                return false;
+                return;
         rules_event_init(&event, value ? RULES_SWITCH_ON : RULES_SWITCH_OFF, when);
         rules_number(&event, 0, code);
         rules_fire(&event, null, 0, started);
-        return false;
 }
 
 static bool rules_button(unsigned int code, int value, p64 when, p64 started)
@@ -1167,7 +1166,10 @@ static bool rules_input(struct bind_handle *bind, unsigned int type, unsigned in
         if (!when || when > started)
                 when = started;
         if (type == EV_SW)
-                return rules_switched(code, value, when, started);
+        {
+                rules_switched(code, value, when, started);
+                return false;
+        }
         if (code >= KEY_CNT)
                 return false;
         if (value == 2)

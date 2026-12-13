@@ -223,11 +223,6 @@ _Static_assert(sizeof(struct script_token) == sizeof(struct mw_script_token) &&
         core_state harness in test/differential.py: its hot integer primitives
         live in script_scan.asm.c (zero lookup tables, zero allocations).
 */
-static inline int script_eq(const char *a, const char *b)
-{
-        return mw_script_eq(a, b);
-}
-
 static inline int script_punct_is(const struct script_token *token, unsigned char value)
 {
         return token->kind == SCRIPT_TOK_PUNCT && token->punct == value;
@@ -244,11 +239,6 @@ static inline struct script_token script_peek(struct script_read *scan)
 
         mw_script_peek((struct mw_script_read *)scan, (struct mw_script_token *)&token);
         return token;
-}
-
-static inline int script_event_is(const char *pattern, const char *event)
-{
-        return mw_script_event_is(pattern, event);
 }
 
 static inline unsigned int script_kw(const struct script_token *token)
@@ -275,19 +265,19 @@ static void script_arm(struct moonwater_overlay *into, const char *pattern,
 
         if (!into)
                 return;
-        if (script_eq(pattern, "*")) {
+        if (mw_script_eq(pattern, "*")) {
                 if (!into->star_line)
                         into->star_line = line;
                 return;
         }
         for (i = 0; i < MOONWATER_PAIRS; i++)
-                if (script_eq(pattern, moonwater_pairs[i].name)) {
+                if (mw_script_eq(pattern, moonwater_pairs[i].name)) {
                         script_arm_event(into, moonwater_pairs[i].on, line);
                         script_arm_event(into, moonwater_pairs[i].off, line);
                         return;
                 }
         for (event = 0; event < SPARK_BIND_EVENTS; event++)
-                if (script_event_is(pattern, spark_bind_event_name[event])) {
+                if (mw_script_event_is(pattern, spark_bind_event_name[event])) {
                         script_arm_event(into, event + 1, line);
                         return;
                 }
@@ -449,7 +439,7 @@ static int script_take_function(struct script_read *scan, const char *name,
 
         script_next(scan, &token);
         for (i = 0; i < MOONWATER_HOOKS; i++)
-                if (script_eq(name, moonwater_hook[i].name)) {
+                if (mw_script_eq(name, moonwater_hook[i].name)) {
                         hook = moonwater_hook[i].bit;
                         off = moonwater_hook[i].line_off;
                         break;

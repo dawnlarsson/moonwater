@@ -1573,8 +1573,8 @@ static bool rover_rule_finish(struct rover_build address_to build)
                                 takes = trigger->op == ROVER_EQ
                                             ? one == two && !memory_compare(rover_pool(build) + trigger->b.index + 2,
                                                                             rover_pool(build) + name->index + 2, one)
-                                            : rover_glob(rover_pool(build) + name->index + 2, two,
-                                                         rover_pool(build) + trigger->b.index + 2, one);
+                                            : rover_eval_glob(rover_pool(build) + name->index + 2, two,
+                                                              rover_pool(build) + trigger->b.index + 2, one) != 0;
                         }
                         if (takes)
                                 return rover_refused(build, "a rule that emits a cue its own filter takes, with no condition, never stops",

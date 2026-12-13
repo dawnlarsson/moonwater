@@ -696,11 +696,6 @@ static fn rover_value_of(const struct rover_table address_to table, struct rover
         Backed by rover_eval_glob in rover_eval.asm.c (single-pass head/tail +
         bounded O(N*M) single-star backtracking, leaf pure ASM).
 */
-static inline bool rover_glob(const p8 address_to text, p32 length, const p8 address_to pattern, p32 size)
-{
-        return rover_eval_glob(text, length, pattern, size) != 0;
-}
-
 //      The rare numbers, out of the comparison's way: a call, the clock, the weekday.
 static __attribute__((__noinline__)) b64 rover_number_far(const struct rover_table address_to table,
                                                       struct rover_operand operand,
@@ -809,8 +804,8 @@ static inline INLINE bool rover_compare(const struct rover_table address_to tabl
                 case ROVER_NE:
                         same = one == two && !memory_compare(left, right, one);
                         return comparison->op == ROVER_EQ ? same : !same;
-                case ROVER_MATCH: return rover_glob(left, one, right, two);
-                case ROVER_NOMATCH: return !rover_glob(left, one, right, two);
+                case ROVER_MATCH: return rover_eval_glob(left, one, right, two) != 0;
+                case ROVER_NOMATCH: return rover_eval_glob(left, one, right, two) == 0;
                 }
                 return false;
         }
