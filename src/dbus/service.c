@@ -103,19 +103,14 @@ struct sessionbus_cmsghdr
 
 static void *sessionbus_alloc(void *context, long bytes)
 {
-        long got;
-
         (void)context;
-        if (bytes <= 0)
-                return 0;
-        got = sessionbus_call(syscall(mmap), 0, (positive)bytes, 3, 0x22, (positive)-1, 0);
-        return got < 0 && got > -4096 ? 0 : (void *)got;
+        return bytes > 0 ? memory_checked((positive)bytes) : 0;
 }
 
 static void sessionbus_release(void *context, void *block, long bytes)
 {
         (void)context;
-        sessionbus_call(syscall(munmap), (positive)block, (positive)bytes, 0, 0, 0, 0);
+        memory_free(block, (positive)bytes);
 }
 
 static long sessionbus_now(void *context)
