@@ -24630,6 +24630,8 @@ __asm__(
             - ui_stroke              : 1-logical-px Q8 stroke with 1-dev-px floor (magic /100)
             - ui_in_band             : repaint band row inclusion predicate
             - ui_div255              : exact fast x/255 approximation for x < 65535
+            - ui_dp                  : rounded density-independent pixel scaling (magic /100)
+            - ui_dp_min              : rounded dp scaling with minimum clamp (magic /100)
             - ui_reach_hit           : branchless touch-target expansion & rect hit-test
           Popmenu:
             - ui_popmenu_add         : bounded menu item append
@@ -24795,6 +24797,8 @@ ui_i32 ui_q8(const struct ui *ui, ui_i32 logical);
 ui_i32 ui_stroke(const struct ui *ui);
 ui_i32 ui_in_band(const struct ui *ui, ui_i32 y);
 ui_u32 ui_div255(ui_u32 x);
+ui_i32 ui_dp(ui_i32 scale, ui_i32 dp);
+ui_i32 ui_dp_min(ui_i32 scale, ui_i32 dp, ui_i32 least);
 ui_i32 ui_reach_hit(ui_i32 touch, ui_i32 least, ui_i32 px, ui_i32 py, ui_i32 x, ui_i32 y, ui_i32 width, ui_i32 height);
 
 void   ui_popmenu_add(struct ui_popmenu *m, const char *label, const char *keys, ui_u32 flags, ui_i32 id);
@@ -24980,6 +24984,25 @@ FUNC(ui_div255)
         BTI_C
         "add w1, w0, #1\n   add w0, w1, w0, lsr #8\n   lsr w0, w0, #8\n   ret\n"
 END(ui_div255)
+
+/* ui_dp(w0=scale, w1=dp) -> w0 */
+FUNC(ui_dp)
+        BTI_C
+        "mov w2, #100\n   cmp w0, #50\n   csel w0, w0, w2, ge\n"
+        "cmp w1, #0\n   cneg w3, w1, lt\n   mul w3, w3, w0\n   add w3, w3, #50\n"
+        "mov w4, #0x851f\n   movk w4, #0x51eb, lsl #16\n   smull x5, w3, w4\n"
+        "asr x5, x5, #37\n   add w5, w5, w3, lsr #31\n   cmp w1, #0\n   cneg w0, w5, lt\n   ret\n"
+END(ui_dp)
+
+/* ui_dp_min(w0=scale, w1=dp, w2=least) -> w0 */
+FUNC(ui_dp_min)
+        BTI_C
+        "mov w3, #100\n   cmp w0, #50\n   csel w0, w0, w3, ge\n"
+        "cmp w1, #0\n   cneg w4, w1, lt\n   mul w4, w4, w0\n   add w4, w4, #50\n"
+        "mov w5, #0x851f\n   movk w5, #0x51eb, lsl #16\n   smull x6, w4, w5\n"
+        "asr x6, x6, #37\n   add w6, w6, w4, lsr #31\n   cmp w1, #0\n   cneg w6, w6, lt\n"
+        "cmp w6, w2\n   csel w0, w2, w6, lt\n   ret\n"
+END(ui_dp_min)
 
 /* ui_reach_hit(w0=touch, w1=least, w2=px, w3=py, w4=x, w5=y, w6=w, w7=h) -> w0 */
 FUNC(ui_reach_hit)
@@ -25292,6 +25315,23 @@ END(ui_in_band)
 FUNC(ui_div255)
         "mov eax, " X64_ARG0D "\n   shr eax, 8\n   lea eax, [rax + " X64_ARG0 " + 1]\n   shr eax, 8\n   ret\n"
 END(ui_div255)
+
+/* ui_dp(ARG0D=scale, ARG1D=dp) -> eax */
+FUNC(ui_dp)
+        "mov r8d, 100\n   cmp " X64_ARG0D ", 50\n   cmovge r8d, " X64_ARG0D "\n"
+        "mov eax, " X64_ARG1D "\n   mov r9d, eax\n   neg r9d\n   test eax, eax\n   cmovs eax, r9d\n"
+        "imul eax, r8d\n   add eax, 50\n   mov r10d, eax\n   movsxd rax, eax\n   imul rax, rax, 0x51eb851f\n"
+        "sar rax, 37\n   shr r10d, 31\n   add eax, r10d\n   mov r9d, eax\n   neg r9d\n   test " X64_ARG1D ", " X64_ARG1D "\n   cmovs eax, r9d\n   ret\n"
+END(ui_dp)
+
+/* ui_dp_min(ARG0D=scale, ARG1D=dp, ARG2D=least) -> eax */
+FUNC(ui_dp_min)
+        "mov r11d, 100\n   cmp " X64_ARG0D ", 50\n   cmovge r11d, " X64_ARG0D "\n"
+        "mov eax, " X64_ARG1D "\n   mov r9d, eax\n   neg r9d\n   test eax, eax\n   cmovs eax, r9d\n"
+        "imul eax, r11d\n   add eax, 50\n   mov r10d, eax\n   movsxd rax, eax\n   imul rax, rax, 0x51eb851f\n"
+        "sar rax, 37\n   shr r10d, 31\n   add eax, r10d\n   mov r9d, eax\n   neg r9d\n   test " X64_ARG1D ", " X64_ARG1D "\n   cmovs eax, r9d\n"
+        "cmp eax, " X64_ARG2D "\n   cmovl eax, " X64_ARG2D "\n   ret\n"
+END(ui_dp_min)
 
 /* ui_reach_hit(touch, least, px, py, x, y, w, h) -> eax */
 FUNC(ui_reach_hit)
@@ -25626,6 +25666,25 @@ END(ui_in_band)
 FUNC(ui_div255)
         "srliw t0, a0, 8\n   addiw t1, a0, 1\n   addw t0, t0, t1\n   srliw a0, t0, 8\n   ret\n"
 END(ui_div255)
+
+/* ui_dp(a0=scale, a1=dp) -> a0 */
+FUNC(ui_dp)
+        "li t0, 50\n   bge a0, t0, 1f\n   li a0, 100\n"
+        "1: mv t1, a1\n   bgez t1, 2f\n   negw t1, t1\n"
+        "2: mulw t1, t1, a0\n   addiw t1, t1, 50\n   li t2, 0x51eb851f\n   mul t3, t1, t2\n   srai t3, t3, 37\n   srliw t4, t1, 31\n   addw a0, t3, t4\n"
+        "bgez a1, 3f\n   negw a0, a0\n"
+        "3: ret\n"
+END(ui_dp)
+
+/* ui_dp_min(a0=scale, a1=dp, a2=least) -> a0 */
+FUNC(ui_dp_min)
+        "li t0, 50\n   bge a0, t0, 1f\n   li a0, 100\n"
+        "1: mv t1, a1\n   bgez t1, 2f\n   negw t1, t1\n"
+        "2: mulw t1, t1, a0\n   addiw t1, t1, 50\n   li t2, 0x51eb851f\n   mul t3, t1, t2\n   srai t3, t3, 37\n   srliw t4, t1, 31\n   addw a0, t3, t4\n"
+        "bgez a1, 3f\n   negw a0, a0\n"
+        "3: bge a0, a2, 4f\n   mv a0, a2\n"
+        "4: ret\n"
+END(ui_dp_min)
 
 /* ui_reach_hit(a0=touch, a1=least, a2=px, a3=py, a4=x, a5=y, a6=w, a7=h) -> a0 */
 FUNC(ui_reach_hit)
@@ -27713,7 +27772,7 @@ struct ui_view;
  *                     ui_keyframes_at, ui_stretch_go, ui_stretch_blend,
  *                     ui_contrast_mix
  *   Geometry & box  : ui_anchor_place, ui_notch_take, ui_box_span,
- *                     ui_box_ry, ui_graph_curve
+ *                     ui_box_ry, ui_graph_curve, ui_isqrt
  *   Time & strings  : ui_timeout_min, ui_deadline_wait, ui_copy_span,
  *                     ui_hex_digit, ui_uri_next, ui_size_decimal
  *   Document/editor : doc_seal, doc_collapse, doc_step_end,
@@ -27778,6 +27837,7 @@ ui_i32 ui_notch_take(ui_i32 *rest, ui_i32 v120);
 ui_i32 ui_box_span(const struct ui_box *box, ui_i32 y, ui_i32 *left, ui_i32 *right);
 ui_i32 ui_box_ry(const struct ui_box *box);
 void   ui_graph_curve(const struct ui *ui, ui_i64 *x, ui_i64 *y, ui_i32 curved);
+ui_u64 ui_isqrt(ui_u64 n);
 
 ui_i64 ui_timeout_min(ui_i64 current, ui_i64 want);
 ui_i64 ui_deadline_wait(ui_i64 current, ui_i64 now, ui_i64 deadline);
@@ -27975,6 +28035,10 @@ __asm__(
         "ldp x21, x22, [sp, #32]\n   ldp x19, x20, [sp, #16]\n   ldp x29, x30, [sp], #48\n   ret\n"
         END(ui_graph_curve)
 
+        /* ui_isqrt(x0=n) -> x0 */
+        FUNC(ui_isqrt)
+        "b " SYM(ui_touch_isqrt) "\n"
+        END(ui_isqrt)
 
         /* ui_timeout_min(x0=current, x1=want) -> x0 */
         FUNC(ui_timeout_min)
@@ -28411,6 +28475,11 @@ __asm__(
         "pop r13\n   pop r12\n   pop rbx\n   ret\n"
         END(ui_graph_curve)
 
+        /* ui_isqrt(n) -> rax */
+        FUNC(ui_isqrt)
+        "jmp " SYM(ui_touch_isqrt) "\n"
+        END(ui_isqrt)
+
         /* ui_timeout_min(current, want) -> rax */
         FUNC(ui_timeout_min)
         "mov rax, " X64_ARG0 "\n   test " X64_ARG1 ", " X64_ARG1 "\n   js 1f\n"
@@ -28808,6 +28877,11 @@ __asm__(
         "sd t3, 8(s1)\n   sd t5, 16(s1)\n"
         "ld s2, 16(sp)\n   ld s1, 8(sp)\n   ld s0, 0(sp)\n   ld ra, 24(sp)\n   addi sp, sp, 32\n   ret\n"
         END(ui_graph_curve)
+
+        /* ui_isqrt(a0=n) -> a0 */
+        FUNC(ui_isqrt)
+        "tail " SYM(ui_touch_isqrt) "\n"
+        END(ui_isqrt)
 
         /* ui_timeout_min(a0=current, a1=want) -> a0 */
         FUNC(ui_timeout_min)
