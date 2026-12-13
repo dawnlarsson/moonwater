@@ -1206,11 +1206,6 @@ static fn sync_table_clear(struct sync_table address_to t)
         t->count = 0;
 }
 
-static fn sync_path_key(const p8 address_to path, positive length, p8 address_to key)
-{
-        crypto_sha256_of((p8 address_to)path, length, key);
-}
-
 /*      A path a manifest may name: relative, its components neither empty nor
         . nor .., none longer than a directory entry, no NUL, and not the
         sync's own state. */
@@ -1982,7 +1977,7 @@ static fn sync_far_open(struct link_session address_to s, p64 now)
 
                 if (!sync_far_intact(y, address_of y->old, e, (y->flags & SYNC_OPEN_FULL) != 0))
                         e->state |= SYNC_STATE_DIRTY, dirty = true;
-                sync_path_key(sync_name(address_of y->old, e), e->name_length, key);
+                crypto_sha256_of((p8 address_to)sync_name(address_of y->old, e), e->name_length, key);
                 if (!sync_table_put(address_of y->old_path, key, index))
                         goto memory;
                 for (p32 c = 0; c < e->chunks; c++)
@@ -2039,7 +2034,7 @@ static fn sync_far_open(struct link_session address_to s, p64 now)
                         if (!sync_add(address_of y->next, address_of copy, sync_name(address_of y->old, e),
                                       e->name_length, sync_target(address_of y->old, e), e->target_length))
                                 goto memory;
-                        sync_path_key(sync_name(address_of y->old, e), e->name_length, key);
+                        crypto_sha256_of((p8 address_to)sync_name(address_of y->old, e), e->name_length, key);
                         if (!sync_table_put(address_of y->by_path, key, (p32)at))
                                 goto memory;
                 }
@@ -2069,7 +2064,7 @@ static b32 sync_far_manifest(struct link_session address_to s, const p8 address_
                         sync_far_fail(s, "a manifest entry is malformed", null, 0);
                         return 0;
                 }
-                sync_path_key(name, e.name_length, key);
+                crypto_sha256_of((p8 address_to)name, e.name_length, key);
                 at = sync_table_get(address_of y->by_path, key);
                 if (e.kind == SYNC_GONE)
                 {
@@ -2206,7 +2201,7 @@ static fn sync_far_manifest_end(struct link_session address_to s)
 
                         for (positive c = 0; c < e->name_length; c++)
                                 folded[c] = byte_to_lower(name[c]);
-                        sync_path_key(folded, e->name_length, key);
+                        crypto_sha256_of((p8 address_to)folded, e->name_length, key);
                         if (sync_table_get(address_of seen, key) != ~0u)
                         {
                                 sync_far_fail(s, "two names differ only in case, and this disk would fold them", name,
@@ -2221,11 +2216,11 @@ static fn sync_far_manifest_end(struct link_session address_to s)
                 for (positive c = 0; c < e->name_length; c++)
                         if (name[c] == '/')
                         {
-                                sync_path_key(name, c, key);
+                                crypto_sha256_of((p8 address_to)name, c, key);
                                 if (!sync_table_put(address_of y->by_path, key, (p32)at))
                                         goto memory;
                         }
-                sync_path_key(name, e->name_length, key);
+                crypto_sha256_of((p8 address_to)name, e->name_length, key);
                 was = sync_table_get(address_of y->old_path, key);
                 e->state = 0;
                 e->chunk = e->chunks = 0;
@@ -2304,7 +2299,7 @@ static fn sync_far_manifest_end(struct link_session address_to s)
                 struct sync_entry address_to e = sync_at(next, at);
                 p8 key[SYNC_HASH];
 
-                sync_path_key(sync_name(next, e), e->name_length, key);
+                crypto_sha256_of((p8 address_to)sync_name(next, e), e->name_length, key);
                 if (sync_table_get(address_of y->by_path, key) != ~0u)
                 {
                         sync_far_fail(s, "a path is a file and a folder at once", sync_name(next, e), e->name_length);
