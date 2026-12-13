@@ -32484,6 +32484,7 @@ static fn ui_dock_ws_draw(struct ui address_to ui, struct ui_dock_ws address_to 
                         continue;
                 int chrome_r = (ry == ay && rx + rw >= ax + aw - ui_dev(ui, 8)) ? ui_dev(ui, 108) : 0;
                 int bar_right = rx + rw - chrome_r;
+                int eff_tw = ((int)n->ntabs > 0 && rw / (int)n->ntabs < tab_w) ? (rw / (int)n->ntabs > 1 ? rw / (int)n->ntabs : 1) : tab_w;
                 if (!clear)
                         ui_fill(ui, rx, ry, rw, tab_h, bar_bg);
                 int cur_x = rx;
@@ -32497,7 +32498,7 @@ static fn ui_dock_ws_draw(struct ui address_to ui, struct ui_dock_ws address_to 
                         b32 hovered = (ws->hover_node == i && ws->hover_tab == k);
                         b32 close_hot = hovered && ws->hover_close;
                         unsigned int status = ops->tab_status ? ops->tab_status(tid) : UI_TAB_STATUS_NONE;
-                        int tw = tab_w;
+                        int tw = eff_tw;
                         if (cur_x + tw > bar_right)
                                 break;
                         struct ui_box tbox = ui_box_px(cur_x, ry, tw, tab_h, 0);
@@ -32567,8 +32568,15 @@ static fn ui_dock_ws_draw(struct ui address_to ui, struct ui_dock_ws address_to 
         else if (ws->dragging && ws->drop_node >= 0 && ws->drop_node < UI_DOCK_MAX_NODES &&
                  ws->nodes[ws->drop_node].kind == UI_DOCK_TABS && ws->drop_idx >= 0)
         {
+                const struct ui_dock_node address_to dn = &ws->nodes[ws->drop_node];
                 int rx = ax + ws->rects[ws->drop_node * 4 + 0], ry = ay + ws->rects[ws->drop_node * 4 + 1];
-                int ix = rx + ws->drop_idx * tab_w;
+                int rw = ws->rects[ws->drop_node * 4 + 2], ntabs = (int)dn->ntabs;
+                int eff_tw = (ntabs > 0 && rw / ntabs < tab_w) ? (rw / ntabs > 1 ? rw / ntabs : 1) : tab_w;
+                int src_idx = -1;
+                for (int k = 0; k < ntabs; k++)
+                        if ((int)dn->tabs[k] == ws->drag_tab) { src_idx = k; break; }
+                int slot = (src_idx >= 0 && src_idx < ws->drop_idx) ? (ws->drop_idx + 1) : ws->drop_idx;
+                int ix = rx + slot * eff_tw;
                 ui_fill(ui, ix - ui_dev(ui, 1), ry + ui_dev(ui, 3), ui_dev(ui, 3), tab_h - ui_dev(ui, 6), accent);
         }
         else if (ws->dragging && ws->drop_node >= 0 && ws->drop_node < UI_DOCK_MAX_NODES &&
@@ -32601,7 +32609,7 @@ static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_t
         if (event->type == WINDOW_EVENT_MOTION)
         {
                 int lx = (int)event->a - ax, ly = (int)event->b - ay;
-                if (ws->split_drag >= 0)
+                if (ws->split_drag >= 0 && ws->split_drag < UI_DOCK_MAX_NODES && ws->nodes[ws->split_drag].kind == UI_DOCK_SPLIT)
                 {
                         ui_kit_shape = WINDOW_POINTER_RESIZE + (ws->nodes[ws->split_drag].dir == UI_DOCK_V ? 1u : 0u);
                         ui_dock_resize(ws->nodes, ws->rects, (ui_u32)ws->split_drag,
@@ -32626,25 +32634,24 @@ static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_t
                                 }
                                 struct ui_dock_hit_out ho;
                                 ui_u32 hk = ui_dock_hit(ws->nodes, ws->rects, UI_DOCK_MAX_NODES, tab_h, tab_w, gutter, lx, ly, &ho);
-                                if (hk != UI_DOCK_HIT_NONE && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES && ws->nodes[ho.node].kind == UI_DOCK_TABS)
+                                if (!(ws->flags & UI_TAB_NO_REORDER) &&
+                                    ((hk == UI_DOCK_HIT_TAB || hk == UI_DOCK_HIT_BAR_FREE) && ho.node == ws->drag_node ||
+                                     ((ws->flags & UI_TAB_NO_DOCK) && ws->drag_node >= 0 && ws->drag_node < UI_DOCK_MAX_NODES && ws->nodes[ws->drag_node].kind == UI_DOCK_TABS)))
                                 {
-                                        if (!(ws->flags & UI_TAB_NO_REORDER) &&
-                                            ho.node == ws->drag_node && (hk == UI_DOCK_HIT_TAB || hk == UI_DOCK_HIT_BAR_FREE))
-                                        {
-                                                int rx = ws->rects[ho.node * 4 + 0], ntabs = (int)ws->nodes[ho.node].ntabs;
-                                                int idx = tab_w > 0 ? (lx - rx) / tab_w : 0;
-                                                idx = idx < 0 ? 0 : idx >= ntabs ? ntabs - 1 : idx;
-                                                ws->drop_node = ho.node, ws->drop_zone = -1, ws->drop_idx = idx;
-                                        }
-                                        else if (!(ws->flags & UI_TAB_NO_DOCK))
-                                        {
-                                                ws->drop_node = ho.node;
-                                                ws->drop_zone = (hk == UI_DOCK_HIT_TAB || hk == UI_DOCK_HIT_BAR_FREE)
-                                                                    ? UI_DOCK_CENTER
-                                                                    : ui_dock_zone_of(&ws->rects[ho.node * 4], lx, ly);
-                                        }
-                                        else
-                                                ws->drop_node = -1, ws->drop_zone = -1;
+                                        int dn = ws->drag_node;
+                                        int rx = ws->rects[dn * 4 + 0], rw = ws->rects[dn * 4 + 2], ntabs = (int)ws->nodes[dn].ntabs;
+                                        int eff_tw = (ntabs > 0 && rw / ntabs < tab_w) ? (rw / ntabs > 1 ? rw / ntabs : 1) : tab_w;
+                                        int idx = eff_tw > 0 ? (lx - rx) / eff_tw : 0;
+                                        idx = idx < 0 ? 0 : idx >= ntabs ? ntabs - 1 : idx;
+                                        ws->drop_node = dn, ws->drop_zone = -1, ws->drop_idx = idx;
+                                }
+                                else if (hk != UI_DOCK_HIT_NONE && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES &&
+                                         ws->nodes[ho.node].kind == UI_DOCK_TABS && !(ws->flags & UI_TAB_NO_DOCK))
+                                {
+                                        ws->drop_node = ho.node;
+                                        ws->drop_zone = (hk == UI_DOCK_HIT_TAB || hk == UI_DOCK_HIT_BAR_FREE)
+                                                            ? UI_DOCK_CENTER
+                                                            : ui_dock_zone_of(&ws->rects[ho.node * 4], lx, ly);
                                 }
                                 else
                                         ws->drop_node = -1, ws->drop_zone = -1;
@@ -32658,17 +32665,27 @@ static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_t
                         int hn = -1, ht = -1, hc = 0, ha = -1;
                         if (hk == UI_DOCK_HIT_SPLITTER && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES)
                                 ui_kit_shape = WINDOW_POINTER_RESIZE + (ws->nodes[ho.node].dir == UI_DOCK_V ? 1u : 0u);
-                        else if (hk == UI_DOCK_HIT_TAB && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES)
+                        else if ((hk == UI_DOCK_HIT_TAB || hk == UI_DOCK_HIT_BAR_FREE) && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES)
                         {
-                                int tab_right = ws->rects[ho.node * 4 + 0] + (ho.index + 1) * tab_w;
-                                ui_kit_shape = WINDOW_POINTER_HAND;
-                                hn = ho.node, ht = ho.index, hc = (lx >= tab_right - ui_dev(ui, 26)) ? 1 : 0;
-                        }
-                        else if (hk == UI_DOCK_HIT_BAR_FREE && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES && ops->on_add)
-                        {
-                                int plus_x = ws->rects[ho.node * 4 + 0] + (int)ws->nodes[ho.node].ntabs * tab_w;
-                                if (lx >= plus_x && lx < plus_x + tab_h)
-                                        ui_kit_shape = WINDOW_POINTER_HAND, ha = ho.node;
+                                int hrx = ws->rects[ho.node * 4 + 0], hry = ws->rects[ho.node * 4 + 1], hrw = ws->rects[ho.node * 4 + 2];
+                                int chrome_r = (hry == 0 && hrx + hrw >= aw - ui_dev(ui, 8)) ? ui_dev(ui, 108) : 0;
+                                int bar_right = hrx + hrw - chrome_r, ntabs = (int)ws->nodes[ho.node].ntabs;
+                                int eff_tw = (ntabs > 0 && hrw / ntabs < tab_w) ? (hrw / ntabs > 1 ? hrw / ntabs : 1) : tab_w;
+                                if (hk == UI_DOCK_HIT_TAB)
+                                {
+                                        int tab_right = hrx + (ho.index + 1) * eff_tw;
+                                        if (tab_right <= bar_right)
+                                        {
+                                                ui_kit_shape = WINDOW_POINTER_HAND;
+                                                hn = ho.node, ht = ho.index, hc = (lx >= tab_right - ui_dev(ui, 26)) ? 1 : 0;
+                                        }
+                                }
+                                else if (ops->on_add)
+                                {
+                                        int plus_x = hrx + ntabs * eff_tw;
+                                        if (plus_x + tab_h <= bar_right && lx >= plus_x && lx < plus_x + tab_h)
+                                                ui_kit_shape = WINDOW_POINTER_HAND, ha = ho.node;
+                                }
                         }
                         if (hn != ws->hover_node || ht != ws->hover_tab || hc != ws->hover_close || ha != ws->hover_add)
                         {
@@ -32681,7 +32698,11 @@ static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_t
         if (event->type == WINDOW_EVENT_BUTTON && !(event->flags & WINDOW_KEY_DOWN))
         {
                 if (ws->split_drag >= 0)
-                        return ws->split_drag = -1, true;
+                {
+                        ws->split_drag = -1;
+                        if (ops->on_dirty) ops->on_dirty();
+                        return true;
+                }
                 if (ws->drag_tab >= 0)
                 {
                         if (ws->dragging)
@@ -32710,8 +32731,12 @@ static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_t
                 if (hk == UI_DOCK_HIT_TAB && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES)
                 {
                         struct ui_dock_node address_to n = &ws->nodes[ho.node];
-                        int idx = ho.index;
-                        if (idx >= 0 && idx < (int)n->ntabs)
+                        int idx = ho.index, hrx = ws->rects[ho.node * 4 + 0], hry = ws->rects[ho.node * 4 + 1], hrw = ws->rects[ho.node * 4 + 2];
+                        int chrome_r = (hry == 0 && hrx + hrw >= aw - ui_dev(ui, 8)) ? ui_dev(ui, 108) : 0;
+                        int bar_right = hrx + hrw - chrome_r, ntabs = (int)n->ntabs;
+                        int eff_tw = (ntabs > 0 && hrw / ntabs < tab_w) ? (hrw / ntabs > 1 ? hrw / ntabs : 1) : tab_w;
+                        int tab_right = hrx + (idx + 1) * eff_tw;
+                        if (idx >= 0 && idx < ntabs && tab_right <= bar_right)
                         {
                                 int tid = (int)n->tabs[idx];
                                 if ((p32)event->a == UI_POINTER_RIGHT && ops->on_menu)
@@ -32720,7 +32745,6 @@ static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_t
                                         return ops->on_close(tid), true;
                                 if ((p32)event->a == UI_POINTER_LEFT)
                                 {
-                                        int tab_right = ws->rects[ho.node * 4 + 0] + (idx + 1) * tab_w;
                                         if (lx >= tab_right - ui_dev(ui, 26) && ops->on_close)
                                                 return ops->on_close(tid), true;
                                         n->active = (ui_u8)idx, ws->active_leaf = ho.node;
@@ -32735,8 +32759,12 @@ static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_t
                 }
                 if (hk == UI_DOCK_HIT_BAR_FREE && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES && ops->on_add)
                 {
-                        int plus_x = ws->rects[ho.node * 4 + 0] + (int)ws->nodes[ho.node].ntabs * tab_w;
-                        if (lx >= plus_x && lx < plus_x + tab_h)
+                        int hrx = ws->rects[ho.node * 4 + 0], hry = ws->rects[ho.node * 4 + 1], hrw = ws->rects[ho.node * 4 + 2];
+                        int chrome_r = (hry == 0 && hrx + hrw >= aw - ui_dev(ui, 8)) ? ui_dev(ui, 108) : 0;
+                        int bar_right = hrx + hrw - chrome_r, ntabs = (int)ws->nodes[ho.node].ntabs;
+                        int eff_tw = (ntabs > 0 && hrw / ntabs < tab_w) ? (hrw / ntabs > 1 ? hrw / ntabs : 1) : tab_w;
+                        int plus_x = hrx + ntabs * eff_tw;
+                        if (plus_x + tab_h <= bar_right && lx >= plus_x && lx < plus_x + tab_h)
                         {
                                 ws->active_leaf = ho.node;
                                 ops->on_add(ho.node, (p32)event->a == UI_POINTER_RIGHT, ui_kit.pointer_x, ui_kit.pointer_y);

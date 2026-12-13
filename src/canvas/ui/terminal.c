@@ -211,7 +211,6 @@ static b32 terminal_tab_new(void)
         t->win = nwin, t->master = mfd, t->child = cpid, t->gone = false;
         t->columns = COLUMNS, t->rows = ROWS, t->view = TERMINAL_LIVE;
         t->ink = 7, t->paper = 0, t->cursor_visible = true;
-        string_copy_bounded((p8 *)t->named, (string_address) "Terminal", sizeof(t->named));
         ui_dock_ws_add_tab(&terminal_tabs.dock, idx);
         terminal_tab_switch(idx);
         return true;
@@ -1260,7 +1259,7 @@ static void terminal_tabs_paint(unsigned int address_to whole, const struct wind
                 sub = ui_contrast_mix(window_mix(paper, ink, 224), paper, peak, 700) & 0xffffffu;
         }
         ops.ink = ink ? ink : 0x010101u, ops.sub = sub ? sub : 0x010101u, ops.accent = ops.ink;
-        terminal_tabs.dock.flags |= UI_TAB_TRANSPARENT;
+        terminal_tabs.dock.flags |= UI_TAB_TRANSPARENT | UI_TAB_NO_DOCK;
         ui_dock_ws_draw(&kit, &terminal_tabs.dock, 0, 0, (int)terminal.width, (int)tbh, &ops);
 }
 
@@ -2706,6 +2705,7 @@ static b32 terminal_on_event(const struct window_event address_to event)
         {
                 struct ui_dock_ws_ops ops = terminal_dock_ops();
                 unsigned int tbh = terminal_tab_bar_h();
+                terminal_tabs.dock.flags |= UI_TAB_TRANSPARENT | UI_TAB_NO_DOCK;
                 if (ui_dock_ws_event(&terminal.ui, &terminal_tabs.dock, 0, 0, (int)terminal.width, (int)tbh,
                                      (int)terminal.width, (int)terminal.height, event, &ops))
                         return true;
