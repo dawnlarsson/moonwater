@@ -626,16 +626,6 @@ static inline INLINE CONST p32 font_bits(p32 format)
         return (v + (v >> 4)) & 0x0fu;
 }
 
-static inline b32 font_coverage(const font_face address_to face, positive table, p32 glyph)
-{
-        return font_asm_coverage(face, table, glyph);
-}
-
-static inline p32 font_class(const font_face address_to face, positive table, p32 glyph)
-{
-        return font_asm_class(face, table, glyph);
-}
-
 static inline p8 font_pair_at(const font_face address_to face, positive table, p32 left, p32 right,
                               positive address_to first_at, positive address_to second_at)
 {
@@ -1183,27 +1173,15 @@ static const p16 font_lam_alef[8][3] = {
 #define FONT_LAM_ALEFS 4
 /* END GENERATED */
 
-//      The last packed range entry (key << shift | value) whose key is at or below code.
-static inline p32 font_range_find(const p32 address_to table, p32 count, p32 shift, p32 code)
-{
-        return font_asm_range_find(table, count, shift, code);
-}
-
-//      The first of count sorted keys (stride elements apart, u32 when wide else u16) that is not below code.
-static inline p32 font_lower_bound(const void address_to values, p32 count, p32 stride, p8 wide, p32 code)
-{
-        return font_asm_lower_bound(values, count, stride, wide, code);
-}
-
 p32 font_bidi_class(p32 code)
 {
-        return code < 256 ? font_bidi_flat[code] : font_range_find(font_bidi_ranges, FONT_BIDI_RANGES, 5, code);
+        return code < 256 ? font_bidi_flat[code] : font_asm_range_find(font_bidi_ranges, FONT_BIDI_RANGES, 5, code);
 }
 
 //      The code point whose glyph mirrors this one's, or itself.
 static p32 font_mirror_of(p32 code)
 {
-        p32 at = font_lower_bound(font_mirror_code, FONT_MIRRORS, 1, true, code);
+        p32 at = font_asm_lower_bound(font_mirror_code, FONT_MIRRORS, 1, true, code);
 
         return at < FONT_MIRRORS && font_mirror_code[at] == code ? code + (p32)font_mirror_delta[at] : code;
 }
@@ -1217,7 +1195,7 @@ static inline p32 font_bracket_form(p32 code)
 
 static p8 font_bracket(p32 code, p32 address_to partner, p8 address_to opens)
 {
-        p32 at = font_lower_bound(font_bracket_code, FONT_BRACKETS, 1, true, code);
+        p32 at = font_asm_lower_bound(font_bracket_code, FONT_BRACKETS, 1, true, code);
 
         if (at >= FONT_BRACKETS || font_bracket_code[at] != code)
                 return false;
@@ -1231,7 +1209,7 @@ static inline p32 font_join_type(p32 code)
 {
         if (code >= 0x2100 && code < 0xfe00)
                 return 0;
-        return font_range_find(font_join_ranges, FONT_JOINS, 3, code);
+        return font_asm_range_find(font_join_ranges, FONT_JOINS, 3, code);
 }
 
 //      The modified combining class of a mark of the Hebrew and Arabic blocks, 0 for anything else.
@@ -1239,7 +1217,7 @@ static inline p32 font_mccc(p32 code)
 {
         if (code < 0x590)
                 return 0;
-        return font_range_find(font_mccc_ranges, FONT_MCCS, 8, code);
+        return font_asm_range_find(font_mccc_ranges, FONT_MCCS, 8, code);
 }
 
 //      The Default_Ignorable_Code_Points a face is not asked for a glyph of (HarfBuzz's set).
@@ -2042,7 +2020,7 @@ static inline p32 font_gdef_class(const font_face address_to face, p32 glyph)
 {
         positive table = face->gdef, at = table ? font_u16(face, table + 4) : 0;
 
-        return at ? font_class(face, table + at, glyph) : 0;
+        return at ? font_asm_class(face, table + at, glyph) : 0;
 }
 
 static inline p8 font_gdef_classes(const font_face address_to face)
@@ -2054,7 +2032,7 @@ static inline p32 font_gdef_attachment(const font_face address_to face, p32 glyp
 {
         positive table = face->gdef, at = table ? font_u16(face, table + 10) : 0;
 
-        return at ? font_class(face, table + at, glyph) : 0;
+        return at ? font_asm_class(face, table + at, glyph) : 0;
 }
 
 static p8 font_gdef_mark_set(const font_face address_to face, p32 set, p32 glyph)
@@ -2066,7 +2044,7 @@ static p8 font_gdef_mark_set(const font_face address_to face, p32 set, p32 glyph
 
         positive coverage = font_u32(face, table + at + 4 + 4 * (positive)set);
 
-        return coverage && font_coverage(face, table + at + coverage, glyph) >= 0;
+        return coverage && font_asm_coverage(face, table + at + coverage, glyph) >= 0;
 }
 
 //      The props a glyph starts with: its GDEF class, a mark's attachment class above it.
@@ -2289,12 +2267,12 @@ static p8 font_matches(const font_shaper address_to s, const font_matcher addres
         case FONT_BY_GLYPH:
                 return font_u16(s->face, at) == glyph;
         case FONT_BY_CLASS:
-                return font_class(s->face, m->base, glyph) == font_u16(s->face, at);
+                return font_asm_class(s->face, m->base, glyph) == font_u16(s->face, at);
         default:
         {
                 positive coverage = font_u16(s->face, at);
 
-                return coverage && font_coverage(s->face, m->base + coverage, glyph) >= 0;
+                return coverage && font_asm_coverage(s->face, m->base + coverage, glyph) >= 0;
         }
         }
 }
@@ -2623,13 +2601,13 @@ static p8 font_ctx_ruleset(const font_face address_to face, positive t, p32 form
         p32 index;
         positive count_at, array_at, set;
 
-        if ((format != 1 && format != 2) || (ci = font_coverage(face, t + font_u16(face, t + 2), glyph)) < 0)
+        if ((format != 1 && format != 2) || (ci = font_asm_coverage(face, t + font_u16(face, t + 2), glyph)) < 0)
                 return false;
         if (format == 1)
                 index = (p32)ci, count_at = t + 4, array_at = t + 6;
         else
         {
-                index = font_class(face, t + font_u16(face, t + (chain ? 6 : 4)), glyph);
+                index = font_asm_class(face, t + font_u16(face, t + (chain ? 6 : 4)), glyph);
                 count_at = t + (chain ? 10 : 6);
                 array_at = t + (chain ? 12 : 8);
         }
@@ -2647,7 +2625,7 @@ static p8 font_subtable_set(const font_face address_to face, positive t, p32 for
 {
         b32 ci;
 
-        if (format != 1 || (ci = font_coverage(face, t + font_u16(face, t + 2), glyph)) < 0 ||
+        if (format != 1 || (ci = font_asm_coverage(face, t + font_u16(face, t + 2), glyph)) < 0 ||
             (p32)ci >= font_u16(face, t + 4))
                 return false;
         *set_out = t + font_u16(face, t + 6 + 2 * (positive)ci);
@@ -2668,7 +2646,7 @@ static p8 font_gsub_apply(font_shaper address_to s, p32 kind, positive t)
         case 1:
         {
                 p32 to;
-                if ((ci = font_coverage(face, t + font_u16(face, t + 2), glyph)) < 0)
+                if ((ci = font_asm_coverage(face, t + font_u16(face, t + 2), glyph)) < 0)
                         return false;
                 if (format == 1)
                         to = (glyph + (p32)(b16)font_u16(face, t + 4)) & 0xffff;
@@ -2735,7 +2713,7 @@ static p8 font_gsub_apply(font_shaper address_to s, p32 kind, positive t)
                         p32 glyphs = font_u16(face, t + 2), n = font_u16(face, t + 4);
                         positive coverage = font_u16(face, t + 6);
                         font_matcher input = {FONT_BY_COVERAGE, t + 8, t};
-                        if (!coverage || font_coverage(face, t + coverage, glyph) < 0)
+                        if (!coverage || font_asm_coverage(face, t + coverage, glyph) < 0)
                                 return false;
                         return font_rule(s, glyphs, &input, t + 6 + 2 * (positive)glyphs, n);
                 }
@@ -2763,7 +2741,7 @@ static p8 font_gsub_apply(font_shaper address_to s, p32 kind, positive t)
                         p32 ahead = font_u16(face, ahead_at), n = font_u16(face, ahead_at + 2 + 2 * (positive)ahead);
                         font_matcher behind = {FONT_BY_COVERAGE, t + 4, t}, input = {FONT_BY_COVERAGE, input_at + 2, t},
                                      after = {FONT_BY_COVERAGE, ahead_at + 2, t};
-                        if (!first || font_coverage(face, t + first, glyph) < 0)
+                        if (!first || font_asm_coverage(face, t + first, glyph) < 0)
                                 return false;
                         return font_chain_rule(s, &behind, back, &input, inputs, &after, ahead,
                                                ahead_at + 4 + 2 * (positive)ahead, n);
@@ -2789,7 +2767,7 @@ static p8 font_gsub_apply(font_shaper address_to s, p32 kind, positive t)
         }
         case 8:
         {
-                if (format != 1 || s->output || (ci = font_coverage(face, t + font_u16(face, t + 2), glyph)) < 0)
+                if (format != 1 || s->output || (ci = font_asm_coverage(face, t + font_u16(face, t + 2), glyph)) < 0)
                         return false;
                 p32 back = font_u16(face, t + 4);
                 positive ahead_at = t + 6 + 2 * (positive)back;
@@ -2911,7 +2889,7 @@ static p8 font_mark_lookup(const font_face address_to face, positive t, p32 targ
                            p32 address_to classes, positive address_to marks, positive address_to table,
                            p32 address_to index)
 {
-        b32 ti = font_coverage(face, t + font_u16(face, t + 4), target_glyph);
+        b32 ti = font_asm_coverage(face, t + font_u16(face, t + 4), target_glyph);
 
         if (ti < 0)
                 return false;
@@ -2937,7 +2915,7 @@ static p8 font_gpos_apply(font_shaper address_to s, p32 kind, positive t)
         {
                 p32 value = font_u16(face, t + 4);
 
-                if ((ci = font_coverage(face, t + font_u16(face, t + 2), glyph)) < 0)
+                if ((ci = font_asm_coverage(face, t + font_u16(face, t + 2), glyph)) < 0)
                         return false;
                 if (format == 1)
                         font_value(face, t + 6, value, &s->shift[s->idx]);
@@ -2954,7 +2932,7 @@ static p8 font_gpos_apply(font_shaper address_to s, p32 kind, positive t)
                 positive first, second;
                 p32 one = font_u16(face, t + 4), two = font_u16(face, t + 6);
 
-                if ((ci = font_coverage(face, t + font_u16(face, t + 2), glyph)) < 0 ||
+                if ((ci = font_asm_coverage(face, t + font_u16(face, t + 2), glyph)) < 0 ||
                     !font_scan_next(s, null, 0, false, &at, s->lookup_props))
                         return false;
                 if (!font_pair_at(face, t, glyph, s->info[at].glyph, &first, &second))
@@ -2971,13 +2949,13 @@ static p8 font_gpos_apply(font_shaper address_to s, p32 kind, positive t)
                 positive entry_at, exit_at;
                 b32 pi, ex, ey, nx, ny;
 
-                if (format != 1 || (ci = font_coverage(face, t + font_u16(face, t + 2), glyph)) < 0 ||
+                if (format != 1 || (ci = font_asm_coverage(face, t + font_u16(face, t + 2), glyph)) < 0 ||
                     (p32)ci >= font_u16(face, t + 4))
                         return false;
                 entry_at = font_u16(face, t + 6 + 4 * (positive)ci);
                 if (!entry_at || !font_scan_prev(s, null, 0, false, &i, s->lookup_props))
                         return false;
-                if ((pi = font_coverage(face, t + font_u16(face, t + 2), s->info[i].glyph)) < 0 ||
+                if ((pi = font_asm_coverage(face, t + font_u16(face, t + 2), s->info[i].glyph)) < 0 ||
                     (p32)pi >= font_u16(face, t + 4))
                         return false;
                 exit_at = font_u16(face, t + 6 + 4 * (positive)pi + 2);
@@ -3025,7 +3003,7 @@ static p8 font_gpos_apply(font_shaper address_to s, p32 kind, positive t)
                 positive marks, table;
                 p32 classes, j = s->idx, idx;
 
-                if (format != 1 || (ci = font_coverage(face, t + font_u16(face, t + 2), glyph)) < 0)
+                if (format != 1 || (ci = font_asm_coverage(face, t + font_u16(face, t + 2), glyph)) < 0)
                         return false;
                 if (kind == 4)
                 {
@@ -3531,7 +3509,7 @@ static p32 font_presentation(p32 code, p32 action)
 
         if (!column)
                 return 0;
-        p32 low = font_lower_bound(&font_forms[0][0], FONT_FORMS, 5, false, code);
+        p32 low = font_asm_lower_bound(&font_forms[0][0], FONT_FORMS, 5, false, code);
 
         return low < FONT_FORMS && font_forms[low][0] == code ? font_forms[low][column] : 0;
 }
@@ -3646,7 +3624,7 @@ static fn font_compose(font_shaper address_to s)
 //      The canonical decomposition of a code point in the Hebrew and Arabic blocks, as the index of its row, or -1.
 static b32 font_decomposition(p32 code)
 {
-        p32 low = font_lower_bound(font_decomp_code, FONT_DECOMPS, 1, false, code);
+        p32 low = font_asm_lower_bound(font_decomp_code, FONT_DECOMPS, 1, false, code);
 
         return low < FONT_DECOMPS && font_decomp_code[low] == code ? (b32)low : -1;
 }
