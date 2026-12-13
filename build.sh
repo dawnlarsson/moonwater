@@ -389,6 +389,7 @@ env_command()
         esac
 }
 
+do_self_update=0
 remaining=$#
 while [ "$remaining" -gt 0 ]; do
         argument=$1
@@ -407,6 +408,7 @@ while [ "$remaining" -gt 0 ]; do
         --boot) do_run=1; do_build=0 ;;
         --shell) console=1 ;;
         --usb) do_usb=1 ;;
+        --self-update) do_self_update=1 ;;
         --usb-update)
                 [ "$remaining" -gt 0 ] || die "--usb-update wants the directory a FAT stick is mounted at"
                 usb_dir=$1
@@ -495,6 +497,8 @@ case $link_host in
 -* | *[!A-Za-z0-9._-]*) die "not a linked machine to build on: $link_host" ;;
 esac
 #       Two machines named for one build is a mistake, not a choice. A
+[ "$do_self_update" -eq 0 ] || [ -n "$link_host" ] ||
+        die "--self-update wants --on NAME (a linked Moonwater machine to update in place)"
 #       MOONWATER_BUILD_HOST in the environment is not a naming: --on wins.
 [ -z "$link_host" ] || [ "$host_given" = 0 ] ||
         die "--on and --host both name a machine to build on: name one"
@@ -1046,6 +1050,31 @@ sum)
         printf "%s %s\n" "$(sha256sum < "$1" | cut -d" " -f1)" "$(wc -c < "$1" | tr -d " ")"
         ;;
 send) exec base64 -w0 < "$1" ;;
+self-update)
+        img=$1
+        [ -f "$img" ] && [ ! -L "$img" ] || { say "build: no image at $img"; exit 1; }
+        case "$img" in
+        *bootx64.efi) efi=BOOTX64.EFI; prev=BOOTX64.PREV.EFI ;;
+        *bootaa64.efi) efi=BOOTAA64.EFI; prev=BOOTAA64.PREV.EFI ;;
+        *bootriscv64.efi) efi=BOOTRISCV64.EFI; prev=BOOTRISCV64.PREV.EFI ;;
+        *) say "build: self-update does not know EFI name for $img"; exit 1 ;;
+        esac
+        part=$(moonwater setup 2>/dev/null | sed -n 's/^[[:space:]]*this image is on //p' | head -1)
+        [ -n "$part" ] && [ -b "/dev/$part" ] || { say "build: could not find booted EFI partition from moonwater setup"; exit 1; }
+        mnt=$(mktemp -d /tmp/moonwater-efi.XXXXXX) || exit 1
+        cleanup_mnt() { umount "$mnt" 2>/dev/null || true; rmdir "$mnt" 2>/dev/null || true; }
+        trap cleanup_mnt 0 INT HUP TERM
+        mount -t vfat "/dev/$part" "$mnt" || { say "build: could not mount /dev/$part"; exit 1; }
+        [ -d "$mnt/EFI/BOOT" ] || mkdir -p "$mnt/EFI/BOOT"
+        [ ! -f "$mnt/EFI/BOOT/$efi" ] || cp -f "$mnt/EFI/BOOT/$efi" "$mnt/EFI/BOOT/$prev"
+        cp -f "$img" "$mnt/EFI/BOOT/$efi.new" || { say "build: failed writing $img to /dev/$part"; exit 1; }
+        sync
+        mv -f "$mnt/EFI/BOOT/$efi.new" "$mnt/EFI/BOOT/$efi" || { say "build: failed replacing $efi on /dev/$part"; exit 1; }
+        sync
+        cleanup_mnt
+        trap - 0 INT HUP TERM
+        say "Self-updated /dev/$part (EFI/BOOT/$efi; previous saved as $prev)"
+        ;;
 *) say "build: no step $phase"; exit 2 ;;
 esac'
 
@@ -1208,6 +1237,16 @@ build_link() {
         [ "${#image_sum}" = 64 ] || die "$link_host said odd things of the image: $image_said"
         image_host_name=$link_host
 
+        if [ "$do_self_update" -eq 1 ]; then
+                say "Self-updating $link_host with $image (sha256 $image_sum)"
+                link_quiet "$(link_step self-update "$bowl_root" "$image")" ||
+                        die "self-update failed on $link_host"
+                link_cleanup
+                trap - 0 INT HUP TERM
+                say "Built and self-updated $link_host in $(( $(date +%s) - link_started )) s: $image, sha256 $image_sum"
+                say "Reboot $link_host to start the new build (previous saved as .PREV.EFI for rollback)."
+                return 0
+        fi
         say "Fetching $image ($((image_size / 1048576)) MiB)"
         link_image() { link_quiet "$(link_step send "$bowl_root" "$image")" | base64 -d; }
         fetch_also=link_cleanup
