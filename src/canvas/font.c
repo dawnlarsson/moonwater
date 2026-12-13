@@ -6898,17 +6898,20 @@ static p8 font_drawn(font_engine address_to e, p32 code, b32 width, b32 height,
         return true;
 }
 
+//      The generation moves on: cells recorded against the old one are stale.
+static fn font_next_generation(font_engine address_to e)
+{
+        if (!++e->generation)
+                e->generation = 1, memory_zero(e->recent, sizeof(e->recent));
+}
+
 // Shelf-packed 8-bit coverage atlas cache, reset whole when full or scratched.
 static fn font_reset(font_engine address_to e)
 {
         memory_zero(e->index, sizeof(e->index));
         e->slot_count = e->shelf_count = e->shelf_bottom = 0;
         e->scratched = false;
-        if (!++e->generation)
-        {
-                e->generation = 1;
-                memory_zero(e->recent, sizeof(e->recent));
-        }
+        font_next_generation(e);
 }
 
 static fn font_enter(font_engine address_to e, p32 home, font_slot slot)
@@ -8314,11 +8317,7 @@ static p8 font_identify(font_engine address_to e, p64 chain, p64 grid, p32 spans
         e->ident_turn = (i + 1) % FONT_IDENTS;
         e->idents[i] = (font_ident){chain, grid, spans, true};
         e->ident_last = i;
-        if (!++e->generation)
-        {
-                e->generation = 1;
-                memory_zero(e->recent, sizeof(e->recent));
-        }
+        font_next_generation(e);
         return (p8)(i + 1);
 }
 
