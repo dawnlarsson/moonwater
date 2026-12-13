@@ -297,6 +297,22 @@ static void check_compositor_owed_full(void)
     compositor_owed_reset();
 }
 
+/* The door thread (session.c): with a kick that is no descriptor, its read fails for a reason other than a signal, and the thread
+   returns and leaves the counts, rather than retrying the read for as long as it fails. Against the old code this row never returns. */
+static void check_compositor_door_error(void)
+{
+    int kick = compositor_doors.kick;
+
+    compositor_doors.kick = -1;
+    compositor_doors.idle = 1;
+    compositor_doors.threads = 1;
+    compositor_door_run(0);
+    check("door thread: a kick that fails ends the thread and takes it out of the counts",
+          compositor_doors.idle == 0 && compositor_doors.threads == 0);
+    compositor_doors.kick = kick;
+    compositor_doors.idle = compositor_doors.threads = 0;
+}
+
 static void check_compositor_touch_hold(void)
 {
     int lost = 0, changes = 0, sampled = 0, seen = 0, last[4] = {0, 0, 0, 0};

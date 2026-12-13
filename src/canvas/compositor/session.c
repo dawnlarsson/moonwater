@@ -1899,8 +1899,19 @@ static fn compositor_door_run(address_any context)
                 long slot;
 
                 // The kick waits in its read (EFD_SEMAPHORE: a read takes one), so a slot queued wakes one thread.
-                if (compositor_call(syscall(read), (positive)compositor_doors.kick, (positive)&count, sizeof count, 0, 0, 0) != (long)sizeof count)
-                        continue;
+                long got = compositor_call(syscall(read), (positive)compositor_doors.kick, (positive)&count, sizeof count, 0, 0, 0);
+
+                if (got != (long)sizeof count)
+                {
+                        // A signal is retried. Any other failure (the kick is not an eventfd any more) ends this thread and takes it out of
+                        // the counts: with no thread left, a row is worked on the loop (compositor_door_ask answers 0). Retrying it here
+                        // spun a core for as long as the read kept failing.
+                        if (got == -COMPOSITOR_EINTR)
+                                continue;
+                        __atomic_sub_fetch(&compositor_doors.idle, 1, __ATOMIC_ACQ_REL);
+                        __atomic_sub_fetch(&compositor_doors.threads, 1, __ATOMIC_ACQ_REL);
+                        return;
+                }
                 __atomic_sub_fetch(&compositor_doors.idle, 1, __ATOMIC_ACQ_REL);
                 while ((slot = compositor_door_next()) >= 0)
                         for (;;)

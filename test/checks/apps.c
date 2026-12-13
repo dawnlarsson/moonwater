@@ -12135,6 +12135,7 @@ b32 main()
         GROUP("check_compositor_edges", check_compositor_edges());
         GROUP("check_compositor_pad_pool", check_compositor_pad_pool());
         GROUP("check_compositor_owed_full", check_compositor_owed_full());
+        GROUP("check_compositor_door_error", check_compositor_door_error());
 #endif
 #if MOONWATER_UI_ANY && defined(UI_TARGET)
         GROUP("check_ui_press", check_ui_press());
