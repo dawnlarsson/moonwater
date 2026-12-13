@@ -64,7 +64,7 @@
         A .set is a second label on the same address, so there is no wrapper
         and no jump, and which names get one depends on who is linking.
 
-        541 routines (514 public, 27 local), 529 of them on all three and 12 local to one.
+        551 routines (524 public, 27 local), 539 of them on all three and 12 local to one.
         Raw C purity: 0 function bodies, 0 object definitions, 0 body macros, and 0 object macros (all forbidden).
 
           routine                        scope   x86_64  arm64   riscv64
@@ -157,6 +157,16 @@
           deflate_tokens_count           public  yes     yes     yes
           deflate_tokens_encode          public  yes     yes     yes
           deflate_tokens_encode_bmi2     local   yes     --      --
+          entropy_ans_decode             public  yes     yes     yes
+          entropy_ans_decode_table       public  yes     yes     yes
+          entropy_ans_encode             public  yes     yes     yes
+          entropy_ans_encode_table       public  yes     yes     yes
+          entropy_cost                   public  yes     yes     yes
+          entropy_normalize              public  yes     yes     yes
+          entropy_prefix_decode          public  yes     yes     yes
+          entropy_prefix_decode_table    public  yes     yes     yes
+          entropy_prefix_encode          public  yes     yes     yes
+          entropy_prefix_encode_table    public  yes     yes     yes
           evdev_decode                   public  yes     yes     yes
           exit                           public  yes     yes     yes
           f16_to_f32                     public  yes     yes     yes
@@ -730,6 +740,524 @@
         shifted-register operand at half rate and two cycles of latency,
         which is what the rotate it replaced cost).
 */
+
+/*
+        The entropy kit's steps.
+
+        lib.c's entropy_* routines are built from these strings, and code
+        that keeps a decoder's state in its own registers expands the same
+        ones: a step is a string of instructions over registers its caller
+        names, so the loop around it can be anything. They come before the
+        include guard so that a file can take them without the rest:
+
+            #ifndef STANDARD_MODERN_C
+            #define STANDARD_MODERN_C
+            #include "lib.c"
+            #undef STANDARD_MODERN_C
+            #endif
+
+        The formats are the ones the entropy_* declarations describe. The
+        reader keeps c, the 8 bytes at p, and used, the bits of c's top
+        already read; a cell's bits are the next ones, its state's (or its
+        code's) above its extra ones. Registers are named by number on arm64
+        ("9" is x9 and w9), by name on x86-64 (rax to r15, AT&T syntax; rcx
+        is the shift count, and a step that shifts by a register clobbers
+        it) and by name on riscv64 ("t0", "a5"). A routine body takes its
+        arguments where the routine does and LEAVE for its return, and uses
+        numeric labels only.
+*/
+#ifndef ENTROPY_KIT
+#define ENTROPY_KIT
+
+/* arm64 */
+#define ENTROPY_A64_RELOAD(p, used, c) \
+    "sub x" p ", x" p ", x" used ", lsr #3\n   and x" used ", x" used ", #7\n   ldr x" c ", [x" p "]\n"
+#define ENTROPY_A64_RELOAD_CLAMP(p, used, c, lo, k) \
+    "sub x" p ", x" p ", x" used ", lsr #3\n   and x" used ", x" used ", #7\n   subs x" k ", x" lo ", x" p "\n   csel x" k ", x" k ", xzr, hi\n" \
+    "add x" used ", x" used ", x" k ", lsl #3\n   add x" p ", x" p ", x" k "\n   ldr x" c ", [x" p "]\n"
+#define ENTROPY_A64_BITS(d, used, v, e, k) \
+    "ubfx w" k ", w" d ", #11, #5\n   add x" used ", x" used ", x" k "\n   mvn w" k ", w" k "\n   lsr x" v ", x" v ", #1\n" \
+    "lsr x" v ", x" v ", x" k "\n   ubfx w" k ", w" d ", #16, #5\n   lsr w" e ", w" v ", w" k "\n   lsl w" e ", w" e ", w" k "\n" \
+    "sub w" e ", w" v ", w" e "\n   lsr w" v ", w" v ", w" k "\n"
+#define ENTROPY_A64_ANS(cells, state, used, c, d, v, e, k) \
+    "ldr w" d ", [x" cells ", x" state ", lsl #2]\n   lsl x" v ", x" c ", x" used "\n" \
+    ENTROPY_A64_BITS(d, used, v, e, k) \
+    "and w" k ", w" d ", #0x7ff\n   add w" state ", w" v ", w" k "\n   lsr w" d ", w" d ", #23\n"
+#define ENTROPY_A64_PREFIX(cells, shift, used, c, d, v, e, k) \
+    "lsl x" v ", x" c ", x" used "\n   lsr x" d ", x" v ", x" shift "\n   ldr w" d ", [x" cells ", x" d ", lsl #2]\n" \
+    ENTROPY_A64_BITS(d, used, v, e, k) "lsr w" d ", w" d ", #23\n"
+#define ENTROPY_A64_READ(used, c, v, nb, k) \
+    "lsl x" v ", x" c ", x" used "\n   add x" used ", x" used ", x" nb "\n   mvn w" k ", w" nb "\n   lsr x" v ", x" v ", #1\n" \
+    "lsr x" v ", x" v ", x" k "\n"
+#define ENTROPY_A64_PUT_UP(p, acc, n, v, nb, t) \
+    "lsl x" t ", x" v ", x" n "\n   orr x" acc ", x" acc ", x" t "\n   add x" n ", x" n ", x" nb "\n   str x" acc ", [x" p "]\n" \
+    "add x" p ", x" p ", x" n ", lsr #3\n   and x" t ", x" n ", #0x38\n   lsr x" acc ", x" acc ", x" t "\n   and x" n ", x" n ", #7\n"
+#define ENTROPY_A64_PUT_DOWN(p, acc, n, v, nb, t) \
+    "add x" n ", x" n ", x" nb "\n   neg x" t ", x" n "\n   lsl x" t ", x" v ", x" t "\n   orr x" acc ", x" acc ", x" t "\n" \
+    "stur x" acc ", [x" p ", #-8]\n   sub x" p ", x" p ", x" n ", lsr #3\n   and x" t ", x" n ", #0x38\n   lsl x" acc ", x" acc ", x" t "\n" \
+    "and x" n ", x" n ", #7\n"
+#define ENTROPY_A64_ANS_PUT(next, symbols, x, s, p, acc, n, t0, t1, t2, t3) \
+    "ldr x" t0 ", [x" symbols ", x" s ", lsl #3]\n   add w" t1 ", w" x ", w" t0 "\n   lsr w" t1 ", w" t1 ", #16\n   lsr w" t2 ", w" x ", w" t1 "\n" \
+    "lsl w" t3 ", w" t2 ", w" t1 "\n   sub w" t3 ", w" x ", w" t3 "\n   asr x" t0 ", x" t0 ", #32\n   add x" t2 ", x" t2 ", x" t0 "\n" \
+    "ldrh w" x ", [x" next ", x" t2 ", lsl #1]\n" ENTROPY_A64_PUT_UP(p, acc, n, t3, t1, t0)
+#define ENTROPY_A64_PREFIX_PUT(codes, s, p, acc, n, t0, t1, t2) \
+    "ldr w" t0 ", [x" codes ", x" s ", lsl #2]\n   lsr w" t1 ", w" t0 ", #16\n   and w" t0 ", w" t0 ", #0xffff\n" \
+    ENTROPY_A64_PUT_DOWN(p, acc, n, t0, t1, t2)
+/* r = 256 log2(q), q a nonzero w register below 2^24; a, b, c scratch */
+#define ENTROPY_A64_LG(q, r, a, b, c) \
+    "clz w" a ", w" q "\n   eor w" a ", w" a ", #31\n   lsl w" r ", w" q ", #8\n   lsr w" r ", w" r ", w" a "\n   and w" r ", w" r ", #255\n" \
+    "mov w" b ", #256\n   sub w" b ", w" b ", w" r "\n   mul w" b ", w" b ", w" r "\n   mov w" c ", #89\n   mul w" b ", w" b ", w" c "\n" \
+    "add w" r ", w" r ", w" b ", lsr #16\n   add w" r ", w" r ", w" a ", lsl #8\n"
+
+/* the routines' bodies: arguments in x0.., scratch x0-x17 */
+#define ENTROPY_A64_NORMALIZE(LEAVE) \
+    "mov x4, #0\n   mov x5, #0\n   cbz x2, 8f\n" \
+    "1:  ldr w6, [x1, x5, lsl #2]\n   add x4, x4, x6\n   add x5, x5, #1\n   cmp x5, x2\n   b.lo 1b\n" \
+    "mov x5, #0\n   mov w7, #0\n   mov x8, #0\n   mov w9, #0\n   mov x10, #0\n" \
+    "2:  ldr w6, [x1, x5, lsl #2]\n   mov w11, #0\n   cbz w6, 3f\n   lsl x11, x6, x3\n   udiv x11, x11, x4\n   cmp x11, #1\n" \
+    "csinc x11, x11, xzr, hs\n   cmp w6, w7\n   csel w7, w6, w7, hi\n   csel x8, x5, x8, hi\n   add x10, x10, #1\n   add w9, w9, w11\n" \
+    "3:  strh w11, [x0, x5, lsl #1]\n   add x5, x5, #1\n   cmp x5, x2\n   b.lo 2b\n   cbz x10, 8f\n   mov w12, #1\n   lsl w12, w12, w3\n" \
+    "4:  cmp w9, w12\n   b.ls 7f\n   mov x5, #1\n   mov x13, #0\n   ldrh w14, [x0]\n" \
+    "5:  cmp x5, x2\n   b.hs 6f\n   ldrh w15, [x0, x5, lsl #1]\n   cmp w15, w14\n   csel w14, w15, w14, hi\n   csel x13, x5, x13, hi\n" \
+    "add x5, x5, #1\n   b 5b\n" \
+    "6:  sub w15, w9, w12\n   sub w16, w14, #1\n   cmp w15, w16\n   csel w15, w15, w16, lo\n   cbz w15, 8f\n   sub w14, w14, w15\n" \
+    "strh w14, [x0, x13, lsl #1]\n   sub w9, w9, w15\n   b 4b\n" \
+    "7:  ldrh w14, [x0, x8, lsl #1]\n   add w14, w14, w12\n   sub w14, w14, w9\n   strh w14, [x0, x8, lsl #1]\n   mov x0, x10\n" LEAVE \
+    "8:  mov x0, #0\n" LEAVE
+#define ENTROPY_A64_COST(LEAVE) \
+    "lsl x6, x3, #8\n   mov w7, #1\n   cmp x4, x2\n   b.hs 1f\n   ldrh w8, [x0, x4, lsl #1]\n   cmp w8, #0\n   csel w7, w8, w7, ne\n" \
+    "1:\n" ENTROPY_A64_LG("7", "8", "12", "13", "14") \
+    "sub x9, x6, x8\n   add x9, x9, x5, lsl #8\n   mov x10, #0\n   mov x11, #0\n   cbz x2, 5f\n" \
+    "2:  cmp x11, x4\n   b.eq 4f\n   ldr w15, [x1, x11, lsl #2]\n   cbz w15, 4f\n   ldrh w7, [x0, x11, lsl #1]\n   mov x8, x9\n   cbz w7, 3f\n" \
+    ENTROPY_A64_LG("7", "8", "12", "13", "14") "sub x8, x6, x8\n" \
+    "3:  madd x10, x15, x8, x10\n" \
+    "4:  add x11, x11, #1\n   cmp x11, x2\n   b.lo 2b\n" \
+    "5:  mov x0, x10\n" LEAVE
+/* the keys of the precise spread: pos (ts + 1 halfwords) counted, then summed; w6 = ts after; scratch x7-x13 */
+#define ENTROPY_A64_KEYS(norm, n, log, pos) \
+    "mov w6, #1\n   lsl w6, w6, w" log "\n   mov x7, #0\n" \
+    "81:  strh wzr, [x" pos ", x7, lsl #1]\n   add x7, x7, #1\n   cmp x7, x6\n   b.ls 81b\n   mov x7, #0\n   cbz x" n ", 84f\n" \
+    "82:  ldrh w8, [x" norm ", x7, lsl #1]\n   cbz w8, 83f\n   lsl w9, w6, #16\n   udiv w9, w9, w8\n   lsr w10, w9, #1\n" \
+    "85:  lsr w12, w10, #16\n   add x12, x12, #1\n   ldrh w13, [x" pos ", x12, lsl #1]\n   add w13, w13, #1\n   strh w13, [x" pos ", x12, lsl #1]\n" \
+    "add w10, w10, w9\n   subs w8, w8, #1\n   b.ne 85b\n" \
+    "83:  add x7, x7, #1\n   cmp x7, x" n "\n   b.lo 82b\n" \
+    "84:  mov x7, #0\n   ldrh w8, [x" pos "]\n" \
+    "86:  add x7, x7, #1\n   ldrh w9, [x" pos ", x7, lsl #1]\n   add w8, w8, w9\n   strh w8, [x" pos ", x7, lsl #1]\n   cmp x7, x6\n   b.lo 86b\n"
+#define ENTROPY_A64_ANS_DECODE_TABLE(LEAVE) \
+    ENTROPY_A64_KEYS("1", "3", "4", "5") \
+    "mov x7, #0\n   cbz x3, 9f\n" \
+    "1:  ldrh w8, [x1, x7, lsl #1]\n   cbz w8, 4f\n   mov w9, #0\n   cbz x2, 2f\n   ldrb w9, [x2, x7]\n" \
+    "2:  lsl w10, w6, #16\n   udiv w10, w10, w8\n   lsr w11, w10, #1\n   lsl w12, w9, #16\n   orr w12, w12, w7, lsl #23\n" \
+    "add w12, w12, w9, lsl #11\n   mov w13, w8\n   lsl w14, w8, #1\n" \
+    "3:  clz w15, w13\n   add w15, w15, w4\n   sub w15, w15, #31\n   lsl w16, w13, w15\n   sub w16, w16, w6\n   add w16, w16, w15, lsl #11\n" \
+    "add w16, w16, w12\n   lsr w17, w11, #16\n   ldrh w9, [x5, x17, lsl #1]\n   str w16, [x0, x9, lsl #2]\n   add w9, w9, #1\n" \
+    "strh w9, [x5, x17, lsl #1]\n   add w11, w11, w10\n   add w13, w13, #1\n   cmp w13, w14\n   b.lo 3b\n" \
+    "4:  add x7, x7, #1\n   cmp x7, x3\n   b.lo 1b\n" \
+    "9:\n" LEAVE
+#define ENTROPY_A64_ANS_ENCODE_TABLE(LEAVE) \
+    ENTROPY_A64_KEYS("2", "3", "4", "5") \
+    "mov x7, #0\n   mov w8, #0\n   cbz x3, 9f\n" \
+    "1:  ldrh w9, [x2, x7, lsl #1]\n   mov x10, #0\n   cbz w9, 4f\n   cmp w9, #1\n   b.ne 2f\n   lsl w10, w4, #16\n   sub w10, w10, w6\n" \
+    "sub w11, w8, #1\n   b 3f\n" \
+    "2:  sub w11, w9, #1\n   clz w11, w11\n   add w11, w11, w4\n   sub w11, w11, #31\n   lsl w12, w9, w11\n   lsl w10, w11, #16\n" \
+    "sub w10, w10, w12\n   sub w11, w8, w9\n" \
+    "3:  orr x10, x10, x11, lsl #32\n   str x10, [x1, x7, lsl #3]\n   lsl w10, w6, #16\n   udiv w10, w10, w9\n   lsr w11, w10, #1\n" \
+    "5:  lsr w13, w11, #16\n   ldrh w14, [x5, x13, lsl #1]\n   add w15, w14, w6\n   strh w15, [x0, x8, lsl #1]\n   add w14, w14, #1\n" \
+    "strh w14, [x5, x13, lsl #1]\n   add w8, w8, #1\n   add w11, w11, w10\n   subs w9, w9, #1\n   b.ne 5b\n   b 6f\n" \
+    "4:  str x10, [x1, x7, lsl #3]\n" \
+    "6:  add x7, x7, #1\n   cmp x7, x3\n   b.lo 1b\n" \
+    "9:\n" LEAVE
+/* prefix lengths into len (bytes, 255 for norm 0): w6 = ts after; scratch x7-x13 */
+#define ENTROPY_A64_LENGTHS(norm, n, log, len) \
+    "mov w6, #1\n   lsl w6, w6, w" log "\n   mov w7, #0\n   mov x8, #0\n   cbz x" n ", 89f\n" \
+    "81:  ldrh w9, [x" norm ", x8, lsl #1]\n   mov w10, #255\n   cbz w9, 82f\n   clz w10, w9\n   add w10, w10, w" log "\n" \
+    "sub w10, w10, #31\n   lsr w11, w6, w10\n   add w7, w7, w11\n" \
+    "82:  strb w10, [x" len ", x8]\n   add x8, x8, #1\n   cmp x8, x" n "\n   b.lo 81b\n   mov w12, #448\n" \
+    "83:  mov x8, #0\n" \
+    "84:  ldrh w9, [x" norm ", x8, lsl #1]\n   cbz w9, 85f\n   ldrb w10, [x" len ", x8]\n   cbz w10, 85f\n   clz w11, w9\n" \
+    "eor w11, w11, #31\n   lsl w13, w9, #8\n   lsr w13, w13, w11\n   cmp w13, w12\n   b.lo 85f\n   lsr w11, w6, w10\n" \
+    "add w11, w11, w7\n   cmp w11, w6\n   b.hi 85f\n   mov w7, w11\n   sub w10, w10, #1\n   strb w10, [x" len ", x8]\n" \
+    "85:  add x8, x8, #1\n   cmp x8, x" n "\n   b.lo 84b\n   sub w12, w12, #96\n   cmp w12, #256\n   b.hs 83b\n" \
+    "89:\n"
+/* the lengths' counts, then each length's first cell (canonical: shorter first) in [sp], 16 words; w11 = the end */
+#define ENTROPY_A64_STARTS(n, log, len) \
+    "sub sp, sp, #64\n   stp xzr, xzr, [sp]\n   stp xzr, xzr, [sp, #16]\n   stp xzr, xzr, [sp, #32]\n   stp xzr, xzr, [sp, #48]\n" \
+    "mov x8, #0\n   cbz x" n ", 87f\n" \
+    "86:  ldrb w9, [x" len ", x8]\n   cmp w9, #255\n   b.eq 88f\n   ldr w10, [sp, x9, lsl #2]\n   add w10, w10, #1\n" \
+    "str w10, [sp, x9, lsl #2]\n" \
+    "88:  add x8, x8, #1\n   cmp x8, x" n "\n   b.lo 86b\n" \
+    "87:  mov x8, #0\n   mov w11, #0\n" \
+    "89:  ldr w10, [sp, x8, lsl #2]\n   str w11, [sp, x8, lsl #2]\n   sub w12, w" log ", w8\n   lsl w10, w10, w12\n   add w11, w11, w10\n" \
+    "add x8, x8, #1\n   cmp x8, x" log "\n   b.ls 89b\n"
+#define ENTROPY_A64_PREFIX_DECODE_TABLE(LEAVE) \
+    ENTROPY_A64_LENGTHS("1", "3", "4", "5") ENTROPY_A64_STARTS("3", "4", "5") \
+    "mov x8, #0\n   cbz x3, 7f\n" \
+    "5:  ldrb w9, [x5, x8]\n   cmp w9, #255\n   b.eq 6f\n   mov w10, #0\n   cbz x2, 1f\n   ldrb w10, [x2, x8]\n" \
+    "1:  add w12, w9, w10\n   lsl w12, w12, #11\n   orr w12, w12, w10, lsl #16\n   orr w12, w12, w8, lsl #23\n   ldr w13, [sp, x9, lsl #2]\n" \
+    "lsr w14, w6, w9\n   add w15, w13, w14\n   str w15, [sp, x9, lsl #2]\n" \
+    "2:  str w12, [x0, x13, lsl #2]\n   add w13, w13, #1\n   cmp w13, w15\n   b.lo 2b\n" \
+    "6:  add x8, x8, #1\n   cmp x8, x3\n   b.lo 5b\n" \
+    "7:  cmp w11, w6\n   b.hs 8f\n   lsl w12, w4, #11\n   orr w12, w12, #0xff800000\n" \
+    "3:  str w12, [x0, x11, lsl #2]\n   add w11, w11, #1\n   cmp w11, w6\n   b.lo 3b\n" \
+    "8:  add sp, sp, #64\n" LEAVE
+#define ENTROPY_A64_PREFIX_ENCODE_TABLE(LEAVE) \
+    ENTROPY_A64_LENGTHS("1", "2", "3", "4") ENTROPY_A64_STARTS("2", "3", "4") \
+    "mov x8, #0\n   cbz x2, 8f\n" \
+    "5:  ldrb w9, [x4, x8]\n   mov w10, #0xff0000\n   cmp w9, #255\n   b.eq 6f\n   ldr w13, [sp, x9, lsl #2]\n   lsr w14, w6, w9\n" \
+    "add w15, w13, w14\n   str w15, [sp, x9, lsl #2]\n   sub w14, w3, w9\n   lsr w10, w13, w14\n   orr w10, w10, w9, lsl #16\n" \
+    "6:  str w10, [x0, x8, lsl #2]\n   add x8, x8, #1\n   cmp x8, x2\n   b.lo 5b\n" \
+    "8:  add sp, sp, #64\n" LEAVE
+
+/* x86-64: ENTROPY_X64_Q(r) is register r's 64-bit name, ENTROPY_X64_D(r) its 32-bit one */
+#define ENTROPY_X64_Q(r) ENTROPY_X64_Q_##r
+#define ENTROPY_X64_D(r) ENTROPY_X64_D_##r
+#define ENTROPY_X64_Q_rax "%rax"
+#define ENTROPY_X64_Q_rbx "%rbx"
+#define ENTROPY_X64_Q_rcx "%rcx"
+#define ENTROPY_X64_Q_rdx "%rdx"
+#define ENTROPY_X64_Q_rsi "%rsi"
+#define ENTROPY_X64_Q_rdi "%rdi"
+#define ENTROPY_X64_Q_rbp "%rbp"
+#define ENTROPY_X64_Q_r8 "%r8"
+#define ENTROPY_X64_Q_r9 "%r9"
+#define ENTROPY_X64_Q_r10 "%r10"
+#define ENTROPY_X64_Q_r11 "%r11"
+#define ENTROPY_X64_Q_r12 "%r12"
+#define ENTROPY_X64_Q_r13 "%r13"
+#define ENTROPY_X64_Q_r14 "%r14"
+#define ENTROPY_X64_Q_r15 "%r15"
+#define ENTROPY_X64_D_rax "%eax"
+#define ENTROPY_X64_D_rbx "%ebx"
+#define ENTROPY_X64_D_rcx "%ecx"
+#define ENTROPY_X64_D_rdx "%edx"
+#define ENTROPY_X64_D_rsi "%esi"
+#define ENTROPY_X64_D_rdi "%edi"
+#define ENTROPY_X64_D_rbp "%ebp"
+#define ENTROPY_X64_D_r8 "%r8d"
+#define ENTROPY_X64_D_r9 "%r9d"
+#define ENTROPY_X64_D_r10 "%r10d"
+#define ENTROPY_X64_D_r11 "%r11d"
+#define ENTROPY_X64_D_r12 "%r12d"
+#define ENTROPY_X64_D_r13 "%r13d"
+#define ENTROPY_X64_D_r14 "%r14d"
+#define ENTROPY_X64_D_r15 "%r15d"
+#define ENTROPY_X64_RELOAD(p, used, c, k) \
+    "mov " ENTROPY_X64_Q(used) ", " ENTROPY_X64_Q(k) "\n   shr $3, " ENTROPY_X64_Q(k) "\n   sub " ENTROPY_X64_Q(k) ", " ENTROPY_X64_Q(p) "\n   and $7, " ENTROPY_X64_Q(used) "\n   mov (" ENTROPY_X64_Q(p) "), " ENTROPY_X64_Q(c) "\n"
+#define ENTROPY_X64_RELOAD_CLAMP(p, used, c, lo, k, z) \
+    "mov " ENTROPY_X64_Q(used) ", " ENTROPY_X64_Q(k) "\n   shr $3, " ENTROPY_X64_Q(k) "\n   sub " ENTROPY_X64_Q(k) ", " ENTROPY_X64_Q(p) "\n   and $7, " ENTROPY_X64_Q(used) "\n   xor " ENTROPY_X64_D(z) ", " ENTROPY_X64_D(z) "\n" \
+    "mov " ENTROPY_X64_Q(lo) ", " ENTROPY_X64_Q(k) "\n   sub " ENTROPY_X64_Q(p) ", " ENTROPY_X64_Q(k) "\n   cmovbe " ENTROPY_X64_Q(z) ", " ENTROPY_X64_Q(k) "\n   lea (" ENTROPY_X64_Q(used) "," ENTROPY_X64_Q(k) ",8), " ENTROPY_X64_Q(used) "\n" \
+    "add " ENTROPY_X64_Q(k) ", " ENTROPY_X64_Q(p) "\n   mov (" ENTROPY_X64_Q(p) "), " ENTROPY_X64_Q(c) "\n"
+#define ENTROPY_X64_BITS(d, used, v, e, k) \
+    "mov " ENTROPY_X64_D(d) ", %ecx\n   shr $11, %ecx\n   and $31, %ecx\n   add %rcx, " ENTROPY_X64_Q(used) "\n   not %ecx\n   shr $1, " ENTROPY_X64_Q(v) "\n" \
+    "shr %cl, " ENTROPY_X64_Q(v) "\n   mov " ENTROPY_X64_D(d) ", %ecx\n   shr $16, %ecx\n   mov " ENTROPY_X64_D(v) ", " ENTROPY_X64_D(e) "\n   shr %cl, " ENTROPY_X64_D(v) "\n" \
+    "mov " ENTROPY_X64_D(v) ", " ENTROPY_X64_D(k) "\n   shl %cl, " ENTROPY_X64_D(k) "\n   sub " ENTROPY_X64_D(k) ", " ENTROPY_X64_D(e) "\n"
+#define ENTROPY_X64_ANS(cells, state, used, c, d, v, e, k) \
+    "movl (" ENTROPY_X64_Q(cells) "," ENTROPY_X64_Q(state) ",4), " ENTROPY_X64_D(d) "\n   mov " ENTROPY_X64_Q(c) ", " ENTROPY_X64_Q(v) "\n   mov " ENTROPY_X64_Q(used) ", %rcx\n   shl %cl, " ENTROPY_X64_Q(v) "\n" \
+    ENTROPY_X64_BITS(d, used, v, e, k) \
+    "mov " ENTROPY_X64_D(d) ", " ENTROPY_X64_D(k) "\n   and $0x7ff, " ENTROPY_X64_D(k) "\n   lea (" ENTROPY_X64_Q(v) "," ENTROPY_X64_Q(k) "), " ENTROPY_X64_Q(state) "\n   shr $23, " ENTROPY_X64_D(d) "\n"
+#define ENTROPY_X64_PREFIX(cells, shift, used, c, d, v, e, k) \
+    "mov " ENTROPY_X64_Q(c) ", " ENTROPY_X64_Q(v) "\n   mov " ENTROPY_X64_Q(used) ", %rcx\n   shl %cl, " ENTROPY_X64_Q(v) "\n   mov " ENTROPY_X64_Q(shift) ", %rcx\n   mov " ENTROPY_X64_Q(v) ", " ENTROPY_X64_Q(d) "\n" \
+    "shr %cl, " ENTROPY_X64_Q(d) "\n   movl (" ENTROPY_X64_Q(cells) "," ENTROPY_X64_Q(d) ",4), " ENTROPY_X64_D(d) "\n" \
+    ENTROPY_X64_BITS(d, used, v, e, k) "shr $23, " ENTROPY_X64_D(d) "\n"
+#define ENTROPY_X64_READ(used, c, v, nb) \
+    "mov " ENTROPY_X64_Q(c) ", " ENTROPY_X64_Q(v) "\n   mov " ENTROPY_X64_Q(used) ", %rcx\n   shl %cl, " ENTROPY_X64_Q(v) "\n   add " ENTROPY_X64_Q(nb) ", " ENTROPY_X64_Q(used) "\n   mov " ENTROPY_X64_D(nb) ", %ecx\n" \
+    "not %ecx\n   shr $1, " ENTROPY_X64_Q(v) "\n   shr %cl, " ENTROPY_X64_Q(v) "\n"
+#define ENTROPY_X64_PUT_UP(p, acc, n, v, nb) \
+    "mov " ENTROPY_X64_Q(n) ", %rcx\n   shl %cl, " ENTROPY_X64_Q(v) "\n   or " ENTROPY_X64_Q(v) ", " ENTROPY_X64_Q(acc) "\n   add " ENTROPY_X64_Q(nb) ", " ENTROPY_X64_Q(n) "\n   mov " ENTROPY_X64_Q(acc) ", (" ENTROPY_X64_Q(p) ")\n" \
+    "mov " ENTROPY_X64_Q(n) ", %rcx\n   shr $3, %rcx\n   add %rcx, " ENTROPY_X64_Q(p) "\n   shl $3, %ecx\n   shr %cl, " ENTROPY_X64_Q(acc) "\n   and $7, " ENTROPY_X64_Q(n) "\n"
+#define ENTROPY_X64_PUT_DOWN(p, acc, n, v, nb) \
+    "add " ENTROPY_X64_Q(nb) ", " ENTROPY_X64_Q(n) "\n   mov " ENTROPY_X64_Q(n) ", %rcx\n   neg %ecx\n   shl %cl, " ENTROPY_X64_Q(v) "\n   or " ENTROPY_X64_Q(v) ", " ENTROPY_X64_Q(acc) "\n" \
+    "mov " ENTROPY_X64_Q(acc) ", -8(" ENTROPY_X64_Q(p) ")\n   mov " ENTROPY_X64_Q(n) ", %rcx\n   shr $3, %rcx\n   sub %rcx, " ENTROPY_X64_Q(p) "\n   shl $3, %ecx\n" \
+    "shl %cl, " ENTROPY_X64_Q(acc) "\n   and $7, " ENTROPY_X64_Q(n) "\n"
+/* s is a temporary after its entry is read; x the state, clobbered and then the next */
+#define ENTROPY_X64_ANS_PUT(next, symbols, x, s, p, acc, n, t0, t1) \
+    "mov (" ENTROPY_X64_Q(symbols) "," ENTROPY_X64_Q(s) ",8), " ENTROPY_X64_Q(t0) "\n   mov " ENTROPY_X64_D(x) ", " ENTROPY_X64_D(t1) "\n   add " ENTROPY_X64_D(t0) ", " ENTROPY_X64_D(t1) "\n   shr $16, " ENTROPY_X64_D(t1) "\n" \
+    "mov " ENTROPY_X64_D(t1) ", %ecx\n   mov " ENTROPY_X64_D(x) ", " ENTROPY_X64_D(s) "\n   shr %cl, " ENTROPY_X64_D(s) "\n   sar $32, " ENTROPY_X64_Q(t0) "\n   add " ENTROPY_X64_Q(s) ", " ENTROPY_X64_Q(t0) "\n" \
+    "shl %cl, " ENTROPY_X64_D(s) "\n   sub " ENTROPY_X64_D(s) ", " ENTROPY_X64_D(x) "\n" ENTROPY_X64_PUT_UP(p, acc, n, x, t1) \
+    "movzwl (" ENTROPY_X64_Q(next) "," ENTROPY_X64_Q(t0) ",2), " ENTROPY_X64_D(x) "\n"
+#define ENTROPY_X64_PREFIX_PUT(codes, s, p, acc, n, t0, t1) \
+    "mov (" ENTROPY_X64_Q(codes) "," ENTROPY_X64_Q(s) ",4), " ENTROPY_X64_D(t0) "\n   mov " ENTROPY_X64_D(t0) ", " ENTROPY_X64_D(t1) "\n   shr $16, " ENTROPY_X64_D(t1) "\n   and $0xffff, " ENTROPY_X64_D(t0) "\n" \
+    ENTROPY_X64_PUT_DOWN(p, acc, n, t0, t1)
+/* r = 256 log2(q), q nonzero below 2^24; a, b scratch */
+#define ENTROPY_X64_LG(q, r, a, b) \
+    "bsr " ENTROPY_X64_D(q) ", " ENTROPY_X64_D(a) "\n   mov " ENTROPY_X64_D(q) ", " ENTROPY_X64_D(r) "\n   shl $8, " ENTROPY_X64_D(r) "\n   mov " ENTROPY_X64_D(a) ", %ecx\n   shr %cl, " ENTROPY_X64_D(r) "\n" \
+    "and $255, " ENTROPY_X64_D(r) "\n   mov $256, " ENTROPY_X64_D(b) "\n   sub " ENTROPY_X64_D(r) ", " ENTROPY_X64_D(b) "\n   imul " ENTROPY_X64_D(r) ", " ENTROPY_X64_D(b) "\n   imul $89, " ENTROPY_X64_D(b) ", " ENTROPY_X64_D(b) "\n" \
+    "shr $16, " ENTROPY_X64_D(b) "\n   add " ENTROPY_X64_D(b) ", " ENTROPY_X64_D(r) "\n   shl $8, " ENTROPY_X64_D(a) "\n   add " ENTROPY_X64_D(a) ", " ENTROPY_X64_D(r) "\n"
+
+#define ENTROPY_X64_PUSH "push %rbx\n   push %rbp\n   push %r12\n   push %r13\n   push %r14\n   push %r15\n"
+#define ENTROPY_X64_POP "pop %r15\n   pop %r14\n   pop %r13\n   pop %r12\n   pop %rbp\n   pop %rbx\n"
+/* the routines' bodies: System V arguments; rbx, rbp, r12-r15 saved */
+#define ENTROPY_X64_NORMALIZE(LEAVE) \
+    "push %rbx\n   push %rbp\n   push %r12\n   mov %rdx, %r8\n   xor %eax, %eax\n   xor %r9d, %r9d\n   test %r8, %r8\n   jz 8f\n" \
+    "1:  mov (%rsi,%r9,4), %r10d\n   add %r10, %rax\n   inc %r9\n   cmp %r8, %r9\n   jb 1b\n   mov %rax, %r11\n   xor %r9d, %r9d\n" \
+    "xor %r10d, %r10d\n   xor %ebx, %ebx\n   xor %ebp, %ebp\n   xor %r12d, %r12d\n" \
+    "2:  mov (%rsi,%r9,4), %eax\n   test %eax, %eax\n   jz 3f\n   cmp %r10d, %eax\n   cmova %eax, %r10d\n   cmova %r9, %rbx\n   inc %r12\n" \
+    "shl %cl, %rax\n   xor %edx, %edx\n   div %r11\n   cmp $1, %rax\n   adc $0, %rax\n   add %eax, %ebp\n" \
+    "3:  mov %ax, (%rdi,%r9,2)\n   inc %r9\n   cmp %r8, %r9\n   jb 2b\n   test %r12, %r12\n   jz 8f\n   mov $1, %r11d\n   shl %cl, %r11d\n" \
+    "4:  cmp %r11d, %ebp\n   jbe 7f\n   mov $1, %r9d\n   xor %edx, %edx\n   movzwl (%rdi), %eax\n" \
+    "5:  cmp %r8, %r9\n   jae 6f\n   movzwl (%rdi,%r9,2), %r10d\n   cmp %eax, %r10d\n   cmova %r10d, %eax\n   cmova %r9, %rdx\n   inc %r9\n" \
+    "jmp 5b\n" \
+    "6:  mov %ebp, %r10d\n   sub %r11d, %r10d\n   lea -1(%rax), %r9d\n   cmp %r9d, %r10d\n   cmovae %r9d, %r10d\n   test %r10d, %r10d\n   jz 8f\n" \
+    "sub %r10d, %eax\n   mov %ax, (%rdi,%rdx,2)\n   sub %r10d, %ebp\n   jmp 4b\n" \
+    "7:  movzwl (%rdi,%rbx,2), %eax\n   add %r11d, %eax\n   sub %ebp, %eax\n   mov %ax, (%rdi,%rbx,2)\n   mov %r12, %rax\n   pop %r12\n" \
+    "pop %rbp\n   pop %rbx\n" LEAVE \
+    "8:  xor %eax, %eax\n   pop %r12\n   pop %rbp\n   pop %rbx\n" LEAVE
+#define ENTROPY_X64_COST(LEAVE) \
+    "push %rbx\n   push %rbp\n   push %r12\n   push %r13\n   push %r14\n   mov %rcx, %r10\n   shl $8, %r10\n   mov $1, %eax\n   cmp %rdx, %r8\n" \
+    "jae 1f\n   movzwl (%rdi,%r8,2), %r11d\n   test %r11d, %r11d\n   cmovnz %r11d, %eax\n" \
+    "1:\n" ENTROPY_X64_LG(rax, r11, r13, r14) \
+    "shl $8, %r9\n   add %r10, %r9\n   sub %r11, %r9\n   xor %ebp, %ebp\n   xor %ebx, %ebx\n   test %rdx, %rdx\n   jz 5f\n" \
+    "2:  cmp %r8, %rbx\n   je 4f\n   mov (%rsi,%rbx,4), %r12d\n   test %r12d, %r12d\n   jz 4f\n   movzwl (%rdi,%rbx,2), %eax\n   mov %r9, %r11\n" \
+    "test %eax, %eax\n   jz 3f\n" ENTROPY_X64_LG(rax, r11, r13, r14) "neg %r11\n   add %r10, %r11\n" \
+    "3:  imul %r12, %r11\n   add %r11, %rbp\n" \
+    "4:  inc %rbx\n   cmp %rdx, %rbx\n   jb 2b\n" \
+    "5:  mov %rbp, %rax\n   pop %r14\n   pop %r13\n   pop %r12\n   pop %rbp\n   pop %rbx\n" LEAVE
+/* the keys of the precise spread: cl = log, r10 = n, r9 = pos; r11 = ts after; rax rbx rdx r12 r14 scratch */
+#define ENTROPY_X64_KEYS(norm) \
+    "mov $1, %r11d\n   shl %cl, %r11d\n   xor %eax, %eax\n" \
+    "81:  movw $0, (%r9,%rax,2)\n   inc %rax\n   cmp %r11, %rax\n   jbe 81b\n   xor %ebx, %ebx\n   test %r10, %r10\n   jz 84f\n" \
+    "82:  movzwl (" ENTROPY_X64_Q(norm) ",%rbx,2), %r12d\n   test %r12d, %r12d\n   jz 83f\n   mov %r11d, %eax\n   shl $16, %eax\n   xor %edx, %edx\n" \
+    "div %r12d\n   mov %eax, %r14d\n   shr $1, %eax\n" \
+    "85:  mov %eax, %edx\n   shr $16, %edx\n   incw 2(%r9,%rdx,2)\n   add %r14d, %eax\n   dec %r12d\n   jnz 85b\n" \
+    "83:  inc %rbx\n   cmp %r10, %rbx\n   jb 82b\n" \
+    "84:  xor %eax, %eax\n   movzwl (%r9), %edx\n" \
+    "86:  inc %rax\n   add (%r9,%rax,2), %dx\n   mov %dx, (%r9,%rax,2)\n   cmp %r11, %rax\n   jb 86b\n"
+#define ENTROPY_X64_ANS_DECODE_TABLE(LEAVE) \
+    ENTROPY_X64_PUSH "mov %rdx, %r13\n   mov %rcx, %r10\n   mov %r8d, %ecx\n" ENTROPY_X64_KEYS(rsi) \
+    "push %r10\n   xor %ebx, %ebx\n   test %r10, %r10\n   jz 9f\n" \
+    "1:  movzwl (%rsi,%rbx,2), %r12d\n   test %r12d, %r12d\n   jz 4f\n   xor %ebp, %ebp\n   test %r13, %r13\n   jz 2f\n" \
+    "movzbl (%r13,%rbx), %ebp\n" \
+    "2:  mov %r11d, %eax\n   shl $16, %eax\n   xor %edx, %edx\n   div %r12d\n   mov %eax, %r14d\n   shr $1, %eax\n   mov %ebp, %edx\n" \
+    "shl $16, %edx\n   shl $11, %ebp\n   add %edx, %ebp\n   mov %ebx, %edx\n   shl $23, %edx\n   or %edx, %ebp\n   mov %r12d, %r15d\n" \
+    "add %r12d, %r12d\n" \
+    "3:  bsr %r15d, %ecx\n   neg %ecx\n   add %r8d, %ecx\n   mov %r15d, %edx\n   shl %cl, %edx\n   sub %r11d, %edx\n   shl $11, %ecx\n" \
+    "add %ecx, %edx\n   add %ebp, %edx\n   mov %eax, %ecx\n   shr $16, %ecx\n   movzwl (%r9,%rcx,2), %r10d\n   mov %edx, (%rdi,%r10,4)\n" \
+    "incw (%r9,%rcx,2)\n   add %r14d, %eax\n   inc %r15d\n   cmp %r12d, %r15d\n   jb 3b\n" \
+    "4:  inc %rbx\n   cmp (%rsp), %rbx\n   jb 1b\n" \
+    "9:  pop %r10\n" ENTROPY_X64_POP LEAVE
+#define ENTROPY_X64_ANS_ENCODE_TABLE(LEAVE) \
+    ENTROPY_X64_PUSH "mov %rdx, %r13\n   mov %rcx, %r10\n   mov %r8d, %ecx\n" ENTROPY_X64_KEYS(r13) \
+    "xor %ebx, %ebx\n   xor %ebp, %ebp\n   test %r10, %r10\n   jz 9f\n" \
+    "1:  movzwl (%r13,%rbx,2), %r12d\n   test %r12d, %r12d\n   jz 4f\n   cmp $1, %r12d\n   jne 2f\n   mov %r8d, %ecx\n   shl $16, %ecx\n" \
+    "sub %r11d, %ecx\n   lea -1(%rbp), %edx\n   jmp 3f\n" \
+    "2:  lea -1(%r12), %edx\n   bsr %edx, %ecx\n   neg %ecx\n   add %r8d, %ecx\n   mov %r12d, %edx\n   shl %cl, %edx\n   shl $16, %ecx\n" \
+    "sub %edx, %ecx\n   mov %ebp, %edx\n   sub %r12d, %edx\n" \
+    "3:  shl $32, %rdx\n   mov %ecx, %ecx\n   or %rcx, %rdx\n   mov %rdx, (%rsi,%rbx,8)\n   mov %r11d, %eax\n   shl $16, %eax\n" \
+    "xor %edx, %edx\n   div %r12d\n   mov %eax, %r14d\n   shr $1, %eax\n" \
+    "5:  mov %eax, %edx\n   shr $16, %edx\n   movzwl (%r9,%rdx,2), %r15d\n   incw (%r9,%rdx,2)\n   add %r11d, %r15d\n   mov %r15w, (%rdi,%rbp,2)\n" \
+    "inc %ebp\n   add %r14d, %eax\n   dec %r12d\n   jnz 5b\n   jmp 6f\n" \
+    "4:  movq $0, (%rsi,%rbx,8)\n" \
+    "6:  inc %rbx\n   cmp %r10, %rbx\n   jb 1b\n" \
+    "9:\n" ENTROPY_X64_POP LEAVE
+/* prefix lengths into len: rsi = norm, r10 = n, r8 = log, r9 = len; r11 = ts after; rax rbx rcx rdx r12 r14 scratch */
+#define ENTROPY_X64_LENGTHS \
+    "mov %r8d, %ecx\n   mov $1, %r11d\n   shl %cl, %r11d\n   xor %r12d, %r12d\n   xor %ebx, %ebx\n   test %r10, %r10\n   jz 89f\n" \
+    "81:  movzwl (%rsi,%rbx,2), %eax\n   mov $255, %edx\n   test %eax, %eax\n   jz 82f\n   bsr %eax, %ecx\n   neg %ecx\n   add %r8d, %ecx\n" \
+    "mov %ecx, %edx\n   mov %r11d, %eax\n   shr %cl, %eax\n   add %eax, %r12d\n" \
+    "82:  mov %dl, (%r9,%rbx)\n   inc %rbx\n   cmp %r10, %rbx\n   jb 81b\n   mov $448, %r14d\n" \
+    "83:  xor %ebx, %ebx\n" \
+    "84:  movzwl (%rsi,%rbx,2), %eax\n   test %eax, %eax\n   jz 85f\n   movzbl (%r9,%rbx), %edx\n   test %edx, %edx\n   jz 85f\n" \
+    "bsr %eax, %ecx\n   shl $8, %eax\n   shr %cl, %eax\n   cmp %r14d, %eax\n   jb 85f\n   mov %edx, %ecx\n   mov %r11d, %eax\n" \
+    "shr %cl, %eax\n   add %r12d, %eax\n   cmp %r11d, %eax\n   ja 85f\n   mov %eax, %r12d\n   dec %edx\n   mov %dl, (%r9,%rbx)\n" \
+    "85:  inc %rbx\n   cmp %r10, %rbx\n   jb 84b\n   sub $96, %r14d\n   cmp $256, %r14d\n   jae 83b\n" \
+    "89:\n"
+/* each length's first cell (canonical: shorter first) in 16 words at rsp; r12 = the end */
+#define ENTROPY_X64_STARTS \
+    "sub $64, %rsp\n   xor %eax, %eax\n   mov %rax, (%rsp)\n   mov %rax, 8(%rsp)\n   mov %rax, 16(%rsp)\n   mov %rax, 24(%rsp)\n" \
+    "mov %rax, 32(%rsp)\n   mov %rax, 40(%rsp)\n   mov %rax, 48(%rsp)\n   mov %rax, 56(%rsp)\n   xor %ebx, %ebx\n   test %r10, %r10\n" \
+    "jz 87f\n" \
+    "86:  movzbl (%r9,%rbx), %edx\n   cmp $255, %edx\n   je 88f\n   incl (%rsp,%rdx,4)\n" \
+    "88:  inc %rbx\n   cmp %r10, %rbx\n   jb 86b\n" \
+    "87:  xor %ebx, %ebx\n   xor %r12d, %r12d\n" \
+    "89:  mov (%rsp,%rbx,4), %eax\n   mov %r12d, (%rsp,%rbx,4)\n   mov %r8d, %ecx\n   sub %ebx, %ecx\n   shl %cl, %eax\n   add %eax, %r12d\n" \
+    "inc %rbx\n   cmp %r8, %rbx\n   jbe 89b\n"
+#define ENTROPY_X64_PREFIX_DECODE_TABLE(LEAVE) \
+    ENTROPY_X64_PUSH "mov %rdx, %r13\n   mov %rcx, %r10\n" ENTROPY_X64_LENGTHS ENTROPY_X64_STARTS \
+    "xor %ebx, %ebx\n   test %r10, %r10\n   jz 7f\n" \
+    "5:  movzbl (%r9,%rbx), %edx\n   cmp $255, %edx\n   je 6f\n   xor %eax, %eax\n   test %r13, %r13\n   jz 1f\n   movzbl (%r13,%rbx), %eax\n" \
+    "1:  lea (%rdx,%rax), %r15d\n   shl $11, %r15d\n   shl $16, %eax\n   or %eax, %r15d\n   mov %ebx, %eax\n   shl $23, %eax\n" \
+    "or %eax, %r15d\n   mov (%rsp,%rdx,4), %eax\n   mov %edx, %ecx\n   mov %r11d, %r14d\n   shr %cl, %r14d\n   add %eax, %r14d\n" \
+    "mov %r14d, (%rsp,%rdx,4)\n" \
+    "2:  mov %r15d, (%rdi,%rax,4)\n   inc %eax\n   cmp %r14d, %eax\n   jb 2b\n" \
+    "6:  inc %rbx\n   cmp %r10, %rbx\n   jb 5b\n" \
+    "7:  cmp %r11d, %r12d\n   jae 8f\n   mov %r8d, %eax\n   shl $11, %eax\n   or $0xff800000, %eax\n" \
+    "3:  mov %eax, (%rdi,%r12,4)\n   inc %r12d\n   cmp %r11d, %r12d\n   jb 3b\n" \
+    "8:  add $64, %rsp\n" ENTROPY_X64_POP LEAVE
+#define ENTROPY_X64_PREFIX_ENCODE_TABLE(LEAVE) \
+    ENTROPY_X64_PUSH "mov %r8, %r9\n   mov %rcx, %r8\n   mov %rdx, %r10\n" ENTROPY_X64_LENGTHS ENTROPY_X64_STARTS \
+    "xor %ebx, %ebx\n   test %r10, %r10\n   jz 8f\n" \
+    "5:  movzbl (%r9,%rbx), %edx\n   mov $0xff0000, %eax\n   cmp $255, %edx\n   je 6f\n   mov (%rsp,%rdx,4), %eax\n   mov %edx, %ecx\n" \
+    "mov %r11d, %r14d\n   shr %cl, %r14d\n   add %eax, %r14d\n   mov %r14d, (%rsp,%rdx,4)\n   mov %r8d, %ecx\n   sub %edx, %ecx\n" \
+    "shr %cl, %eax\n   shl $16, %edx\n   or %edx, %eax\n" \
+    "6:  mov %eax, (%rdi,%rbx,4)\n   inc %rbx\n   cmp %r10, %rbx\n   jb 5b\n" \
+    "8:  add $64, %rsp\n" ENTROPY_X64_POP LEAVE
+
+/* riscv64: no Zbb, and no access a size does not divide */
+/* c = the 8 bytes at p, any alignment: the two aligned words that hold them, funneled (both inside [p, p + 8)'s
+   words, so never past a page p + 8 reaches); t0, t1 scratch, c not p */
+#define ENTROPY_RV64_LOAD8(c, p, t0, t1) \
+    "addi " t1 ", " p ", 7\n   andi " t1 ", " t1 ", -8\n   ld " t1 ", 0(" t1 ")\n   andi " t0 ", " p ", -8\n   ld " c ", 0(" t0 ")\n" \
+    "andi " t0 ", " p ", 7\n   slli " t0 ", " t0 ", 3\n   srl " c ", " c ", " t0 "\n   xori " t0 ", " t0 ", 63\n   slli " t1 ", " t1 ", 1\n" \
+    "sll " t1 ", " t1 ", " t0 "\n   or " c ", " c ", " t1 "\n"
+/* r = the top bit of y (nonzero, below 2^32); y clobbered */
+#define ENTROPY_RV64_HB(y, r, t) \
+    "srli " t ", " y ", 16\n   snez " t ", " t "\n   slli " r ", " t ", 4\n   srl " y ", " y ", " r "\n   srli " t ", " y ", 8\n" \
+    "snez " t ", " t "\n   slli " t ", " t ", 3\n   srl " y ", " y ", " t "\n   add " r ", " r ", " t "\n   srli " t ", " y ", 4\n" \
+    "snez " t ", " t "\n   slli " t ", " t ", 2\n   srl " y ", " y ", " t "\n   add " r ", " r ", " t "\n   srli " t ", " y ", 2\n" \
+    "snez " t ", " t "\n   slli " t ", " t ", 1\n   srl " y ", " y ", " t "\n   add " r ", " r ", " t "\n   srli " t ", " y ", 1\n" \
+    "add " r ", " r ", " t "\n"
+#define ENTROPY_RV64_RELOAD(p, used, c, k, z) \
+    "srli " k ", " used ", 3\n   sub " p ", " p ", " k "\n   andi " used ", " used ", 7\n" ENTROPY_RV64_LOAD8(c, p, k, z)
+#define ENTROPY_RV64_RELOAD_CLAMP(p, used, c, lo, k, z) \
+    "srli " k ", " used ", 3\n   sub " p ", " p ", " k "\n   andi " used ", " used ", 7\n   sltu " z ", " p ", " lo "\n" \
+    "sub " k ", " lo ", " p "\n   neg " z ", " z "\n   and " k ", " k ", " z "\n   slli " z ", " k ", 3\n   add " used ", " used ", " z "\n" \
+    "add " p ", " p ", " k "\n" ENTROPY_RV64_LOAD8(c, p, k, z)
+#define ENTROPY_RV64_BITS(d, used, v, e, k) \
+    "srliw " k ", " d ", 11\n   andi " k ", " k ", 31\n   add " used ", " used ", " k "\n   xori " k ", " k ", 63\n   srli " v ", " v ", 1\n" \
+    "srl " v ", " v ", " k "\n   srliw " k ", " d ", 16\n   srlw " e ", " v ", " k "\n   sllw " e ", " e ", " k "\n   subw " e ", " v ", " e "\n" \
+    "srlw " v ", " v ", " k "\n"
+#define ENTROPY_RV64_ANS(cells, state, used, c, d, v, e, k) \
+    "slli " k ", " state ", 2\n   add " k ", " cells ", " k "\n   lwu " d ", 0(" k ")\n   sll " v ", " c ", " used "\n" \
+    ENTROPY_RV64_BITS(d, used, v, e, k) \
+    "andi " k ", " d ", 0x7ff\n   add " state ", " v ", " k "\n   srliw " d ", " d ", 23\n"
+#define ENTROPY_RV64_PREFIX(cells, shift, used, c, d, v, e, k) \
+    "sll " v ", " c ", " used "\n   srl " d ", " v ", " shift "\n   slli " d ", " d ", 2\n   add " d ", " cells ", " d "\n   lwu " d ", 0(" d ")\n" \
+    ENTROPY_RV64_BITS(d, used, v, e, k) "srliw " d ", " d ", 23\n"
+#define ENTROPY_RV64_READ(used, c, v, nb, k) \
+    "sll " v ", " c ", " used "\n   add " used ", " used ", " nb "\n   xori " k ", " nb ", 63\n   srli " v ", " v ", 1\n   srl " v ", " v ", " k "\n"
+/* nb <= 32: five bytes stored */
+#define ENTROPY_RV64_PUT_UP(p, acc, n, v, nb, t) \
+    "sll " t ", " v ", " n "\n   or " acc ", " acc ", " t "\n   add " n ", " n ", " nb "\n   sb " acc ", 0(" p ")\n   srli " t ", " acc ", 8\n" \
+    "sb " t ", 1(" p ")\n   srli " t ", " acc ", 16\n   sb " t ", 2(" p ")\n   srli " t ", " acc ", 24\n   sb " t ", 3(" p ")\n" \
+    "srli " t ", " acc ", 32\n   sb " t ", 4(" p ")\n   srli " t ", " n ", 3\n   add " p ", " p ", " t "\n   andi " t ", " n ", 0x38\n" \
+    "srl " acc ", " acc ", " t "\n   andi " n ", " n ", 7\n"
+#define ENTROPY_RV64_PUT_DOWN(p, acc, n, v, nb, t) \
+    "add " n ", " n ", " nb "\n   neg " t ", " n "\n   sll " t ", " v ", " t "\n   or " acc ", " acc ", " t "\n   srli " t ", " acc ", 56\n" \
+    "sb " t ", -1(" p ")\n   srli " t ", " acc ", 48\n   sb " t ", -2(" p ")\n   srli " t ", " acc ", 40\n   sb " t ", -3(" p ")\n" \
+    "srli " t ", " acc ", 32\n   sb " t ", -4(" p ")\n   srli " t ", " acc ", 24\n   sb " t ", -5(" p ")\n   srli " t ", " n ", 3\n" \
+    "sub " p ", " p ", " t "\n   andi " t ", " n ", 0x38\n   sll " acc ", " acc ", " t "\n   andi " n ", " n ", 7\n"
+/* s is a temporary after its entry is read */
+#define ENTROPY_RV64_ANS_PUT(next, symbols, x, s, p, acc, n, t0, t1, t2) \
+    "slli " t0 ", " s ", 3\n   add " t0 ", " symbols ", " t0 "\n   ld " t0 ", 0(" t0 ")\n   addw " t1 ", " x ", " t0 "\n   srliw " t1 ", " t1 ", 16\n" \
+    "srlw " t2 ", " x ", " t1 "\n   sllw " s ", " t2 ", " t1 "\n   subw " s ", " x ", " s "\n   srai " t0 ", " t0 ", 32\n   add " t2 ", " t2 ", " t0 "\n" \
+    "slli " t2 ", " t2 ", 1\n   add " t2 ", " next ", " t2 "\n   lhu " x ", 0(" t2 ")\n" ENTROPY_RV64_PUT_UP(p, acc, n, s, t1, t0)
+#define ENTROPY_RV64_PREFIX_PUT(codes, s, p, acc, n, t0, t1, t2) \
+    "slli " t0 ", " s ", 2\n   add " t0 ", " codes ", " t0 "\n   lwu " t0 ", 0(" t0 ")\n   srliw " t1 ", " t0 ", 16\n   slli " t0 ", " t0 ", 48\n" \
+    "srli " t0 ", " t0 ", 48\n" ENTROPY_RV64_PUT_DOWN(p, acc, n, t0, t1, t2)
+/* r = 256 log2(q), q nonzero below 2^24; a, b, c scratch */
+#define ENTROPY_RV64_LG(q, r, a, b, c) \
+    "mv " b ", " q "\n" ENTROPY_RV64_HB(b, a, c) \
+    "slli " r ", " q ", 8\n   srl " r ", " r ", " a "\n   andi " r ", " r ", 255\n   li " b ", 256\n   sub " b ", " b ", " r "\n" \
+    "mul " b ", " b ", " r "\n   li " c ", 89\n   mul " b ", " b ", " c "\n   srli " b ", " b ", 16\n   add " r ", " r ", " b "\n" \
+    "slli " a ", " a ", 8\n   add " r ", " r ", " a "\n"
+
+/* the routines' bodies: arguments in a0..; scratch a0-a7, t0-t6 */
+#define ENTROPY_RV64_NORMALIZE(LEAVE) \
+    "li a4, 0\n   li a5, 0\n   beqz a2, 8f\n" \
+    "1:  slli t0, a5, 2\n   add t0, a1, t0\n   lwu t1, 0(t0)\n   add a4, a4, t1\n   addi a5, a5, 1\n   bltu a5, a2, 1b\n   li a5, 0\n" \
+    "li a6, 0\n   li a7, 0\n   li t2, 0\n   li t3, 0\n" \
+    "2:  slli t0, a5, 2\n   add t0, a1, t0\n   lwu t1, 0(t0)\n   li t4, 0\n   beqz t1, 3f\n   sll t4, t1, a3\n   divu t4, t4, a4\n" \
+    "seqz t5, t4\n   add t4, t4, t5\n   bleu t1, a6, 21f\n   mv a6, t1\n   mv a7, a5\n" \
+    "21:  addi t3, t3, 1\n   add t2, t2, t4\n" \
+    "3:  slli t0, a5, 1\n   add t0, a0, t0\n   sh t4, 0(t0)\n   addi a5, a5, 1\n   bltu a5, a2, 2b\n   beqz t3, 8f\n   li t6, 1\n" \
+    "sll t6, t6, a3\n" \
+    "4:  bleu t2, t6, 7f\n   li a5, 1\n   li t5, 0\n   lhu t4, 0(a0)\n" \
+    "5:  bgeu a5, a2, 6f\n   slli t0, a5, 1\n   add t0, a0, t0\n   lhu t1, 0(t0)\n   bleu t1, t4, 51f\n   mv t4, t1\n   mv t5, a5\n" \
+    "51:  addi a5, a5, 1\n   j 5b\n" \
+    "6:  sub t1, t2, t6\n   addi t0, t4, -1\n   bltu t1, t0, 61f\n   mv t1, t0\n" \
+    "61:  beqz t1, 8f\n   sub t4, t4, t1\n   slli t0, t5, 1\n   add t0, a0, t0\n   sh t4, 0(t0)\n   sub t2, t2, t1\n   j 4b\n" \
+    "7:  slli t0, a7, 1\n   add t0, a0, t0\n   lhu t1, 0(t0)\n   add t1, t1, t6\n   sub t1, t1, t2\n   sh t1, 0(t0)\n   mv a0, t3\n" LEAVE \
+    "8:  li a0, 0\n" LEAVE
+#define ENTROPY_RV64_COST(LEAVE) \
+    "slli a6, a3, 8\n   li t0, 1\n   bgeu a4, a2, 1f\n   slli t1, a4, 1\n   add t1, a0, t1\n   lhu t1, 0(t1)\n   beqz t1, 1f\n   mv t0, t1\n" \
+    "1:\n" ENTROPY_RV64_LG("t0", "t1", "t2", "t3", "t4") \
+    "sub a7, a6, t1\n   slli t5, a5, 8\n   add a7, a7, t5\n   li t6, 0\n   li a5, 0\n   beqz a2, 5f\n" \
+    "2:  beq a5, a4, 4f\n   slli t0, a5, 2\n   add t0, a1, t0\n   lwu t5, 0(t0)\n   beqz t5, 4f\n   slli t0, a5, 1\n   add t0, a0, t0\n" \
+    "lhu t0, 0(t0)\n   mv t1, a7\n   beqz t0, 3f\n" ENTROPY_RV64_LG("t0", "t1", "t2", "t3", "t4") "sub t1, a6, t1\n" \
+    "3:  mul t1, t5, t1\n   add t6, t6, t1\n" \
+    "4:  addi a5, a5, 1\n   bltu a5, a2, 2b\n" \
+    "5:  mv a0, t6\n" LEAVE
+/* the keys of the precise spread: pos (ts + 1 halfwords) counted, then summed; a6 = ts after; t0-t5 scratch */
+#define ENTROPY_RV64_KEYS(norm, n, log, pos) \
+    "li a6, 1\n   sll a6, a6, " log "\n   li t0, 0\n" \
+    "81:  slli t1, t0, 1\n   add t1, " pos ", t1\n   sh zero, 0(t1)\n   addi t0, t0, 1\n   bleu t0, a6, 81b\n   li t0, 0\n   beqz " n ", 84f\n" \
+    "82:  slli t1, t0, 1\n   add t1, " norm ", t1\n   lhu t2, 0(t1)\n   beqz t2, 83f\n   slli t3, a6, 16\n   divuw t3, t3, t2\n   srli t4, t3, 1\n" \
+    "85:  srliw t5, t4, 16\n   addi t5, t5, 1\n   slli t5, t5, 1\n   add t5, " pos ", t5\n   lhu t1, 0(t5)\n   addi t1, t1, 1\n   sh t1, 0(t5)\n" \
+    "addw t4, t4, t3\n   addi t2, t2, -1\n   bnez t2, 85b\n" \
+    "83:  addi t0, t0, 1\n   bltu t0, " n ", 82b\n" \
+    "84:  li t0, 0\n   lhu t2, 0(" pos ")\n" \
+    "86:  addi t0, t0, 1\n   slli t1, t0, 1\n   add t1, " pos ", t1\n   lhu t3, 0(t1)\n   add t2, t2, t3\n   sh t2, 0(t1)\n   bltu t0, a6, 86b\n"
+#define ENTROPY_RV64_ANS_DECODE_TABLE(LEAVE) \
+    "addi sp, sp, -16\n   sd s0, 0(sp)\n   sd s1, 8(sp)\n" ENTROPY_RV64_KEYS("a1", "a3", "a4", "a5") \
+    "li a7, 0\n   beqz a3, 9f\n" \
+    "1:  slli t0, a7, 1\n   add t0, a1, t0\n   lhu t0, 0(t0)\n   beqz t0, 4f\n   li t1, 0\n   beqz a2, 2f\n   add t1, a2, a7\n   lbu t1, 0(t1)\n" \
+    "2:  slli t4, t1, 16\n   slli t1, t1, 11\n   add t4, t4, t1\n   slli t1, a7, 23\n   or t4, t4, t1\n   mv t5, t0\n" \
+    ENTROPY_RV64_HB("t5", "t6", "t1") \
+    "sub s0, a4, t6\n   addi t6, t6, 1\n   li s1, 1\n   sll s1, s1, t6\n   sub t4, t4, a6\n   slli t6, s0, 11\n   add t4, t4, t6\n" \
+    "slli t2, a6, 16\n   divuw t2, t2, t0\n   srli t3, t2, 1\n   slli t1, t0, 1\n" \
+    "3:  bltu t0, s1, 31f\n   addi s0, s0, -1\n   slli s1, s1, 1\n   addi t4, t4, -2048\n" \
+    "31:  srliw t6, t3, 16\n   slli t6, t6, 1\n   add t6, a5, t6\n   lhu t5, 0(t6)\n   addi t5, t5, 1\n   sh t5, 0(t6)\n   slli t5, t5, 2\n" \
+    "add t6, a0, t5\n   sll t5, t0, s0\n   add t5, t5, t4\n   sw t5, -4(t6)\n   addw t3, t3, t2\n   addi t0, t0, 1\n   bltu t0, t1, 3b\n" \
+    "4:  addi a7, a7, 1\n   bltu a7, a3, 1b\n" \
+    "9:  ld s0, 0(sp)\n   ld s1, 8(sp)\n   addi sp, sp, 16\n" LEAVE
+#define ENTROPY_RV64_ANS_ENCODE_TABLE(LEAVE) \
+    ENTROPY_RV64_KEYS("a2", "a3", "a4", "a5") \
+    "li a7, 0\n   li t6, 0\n   beqz a3, 9f\n" \
+    "1:  slli t0, a7, 1\n   add t0, a2, t0\n   lhu t0, 0(t0)\n   beqz t0, 4f\n   li t2, 1\n   bne t0, t2, 2f\n   slli t1, a4, 16\n" \
+    "sub t1, t1, a6\n   addi t2, t6, -1\n   j 3f\n" \
+    "2:  addi t3, t0, -1\n" ENTROPY_RV64_HB("t3", "t4", "t5") \
+    "sub t4, a4, t4\n   sll t3, t0, t4\n   slli t1, t4, 16\n   sub t1, t1, t3\n   sub t2, t6, t0\n" \
+    "3:  slli t1, t1, 32\n   srli t1, t1, 32\n   slli t2, t2, 32\n   or t1, t1, t2\n   slli t3, a7, 3\n   add t3, a1, t3\n   sd t1, 0(t3)\n" \
+    "slli t2, a6, 16\n   divuw t2, t2, t0\n   srli t3, t2, 1\n" \
+    "5:  srliw t4, t3, 16\n   slli t4, t4, 1\n   add t4, a5, t4\n   lhu t5, 0(t4)\n   addi t1, t5, 1\n   sh t1, 0(t4)\n   add t5, t5, a6\n" \
+    "slli t4, t6, 1\n   add t4, a0, t4\n   sh t5, 0(t4)\n   addi t6, t6, 1\n   addw t3, t3, t2\n   addi t0, t0, -1\n   bnez t0, 5b\n   j 6f\n" \
+    "4:  slli t3, a7, 3\n   add t3, a1, t3\n   sd zero, 0(t3)\n" \
+    "6:  addi a7, a7, 1\n   bltu a7, a3, 1b\n" \
+    "9:\n" LEAVE
+/* prefix lengths into len (bytes, 255 for norm 0): a6 = ts after; t0-t6, a7 scratch */
+#define ENTROPY_RV64_LENGTHS(norm, n, log, len) \
+    "li a6, 1\n   sll a6, a6, " log "\n   li t0, 0\n   li t1, 0\n   beqz " n ", 89f\n" \
+    "81:  slli t2, t1, 1\n   add t2, " norm ", t2\n   lhu t2, 0(t2)\n   li t3, 255\n   beqz t2, 82f\n" ENTROPY_RV64_HB("t2", "t4", "t5") \
+    "sub t3, " log ", t4\n   srl t4, a6, t3\n   add t0, t0, t4\n" \
+    "82:  add t4, " len ", t1\n   sb t3, 0(t4)\n   addi t1, t1, 1\n   bltu t1, " n ", 81b\n   li a7, 448\n" \
+    "83:  li t1, 0\n" \
+    "84:  slli t2, t1, 1\n   add t2, " norm ", t2\n   lhu t2, 0(t2)\n   beqz t2, 85f\n   add t6, " len ", t1\n   lbu t3, 0(t6)\n   beqz t3, 85f\n" \
+    "slli t4, t2, 8\n" ENTROPY_RV64_HB("t2", "t5", "t6") \
+    "srl t4, t4, t5\n   bltu t4, a7, 85f\n   srl t4, a6, t3\n   add t4, t4, t0\n   bltu a6, t4, 85f\n   mv t0, t4\n   addi t3, t3, -1\n" \
+    "add t6, " len ", t1\n   sb t3, 0(t6)\n" \
+    "85:  addi t1, t1, 1\n   bltu t1, " n ", 84b\n   addi a7, a7, -96\n   li t4, 256\n   bgeu a7, t4, 83b\n" \
+    "89:\n"
+/* each length's first cell (canonical: shorter first) in 16 words at sp; a7 = the end */
+#define ENTROPY_RV64_STARTS(n, log, len) \
+    "addi sp, sp, -64\n   sd zero, 0(sp)\n   sd zero, 8(sp)\n   sd zero, 16(sp)\n   sd zero, 24(sp)\n   sd zero, 32(sp)\n   sd zero, 40(sp)\n" \
+    "sd zero, 48(sp)\n   sd zero, 56(sp)\n   li t1, 0\n   beqz " n ", 87f\n" \
+    "86:  add t2, " len ", t1\n   lbu t2, 0(t2)\n   li t3, 255\n   beq t2, t3, 88f\n   slli t2, t2, 2\n   add t2, sp, t2\n   lw t3, 0(t2)\n" \
+    "addi t3, t3, 1\n   sw t3, 0(t2)\n" \
+    "88:  addi t1, t1, 1\n   bltu t1, " n ", 86b\n" \
+    "87:  li t1, 0\n   li a7, 0\n" \
+    "89:  slli t2, t1, 2\n   add t2, sp, t2\n   lw t3, 0(t2)\n   sw a7, 0(t2)\n   sub t4, " log ", t1\n   sll t3, t3, t4\n   add a7, a7, t3\n" \
+    "addi t1, t1, 1\n   bleu t1, " log ", 89b\n"
+#define ENTROPY_RV64_PREFIX_DECODE_TABLE(LEAVE) \
+    ENTROPY_RV64_LENGTHS("a1", "a3", "a4", "a5") ENTROPY_RV64_STARTS("a3", "a4", "a5") \
+    "li t1, 0\n   beqz a3, 7f\n" \
+    "5:  add t2, a5, t1\n   lbu t2, 0(t2)\n   li t3, 255\n   beq t2, t3, 6f\n   li t3, 0\n   beqz a2, 1f\n   add t3, a2, t1\n   lbu t3, 0(t3)\n" \
+    "1:  add t4, t2, t3\n   slli t4, t4, 11\n   slli t3, t3, 16\n   or t4, t4, t3\n   slli t3, t1, 23\n   or t4, t4, t3\n   slli t5, t2, 2\n" \
+    "add t5, sp, t5\n   lw t3, 0(t5)\n   srl t6, a6, t2\n   add t6, t6, t3\n   sw t6, 0(t5)\n" \
+    "2:  slli t5, t3, 2\n   add t5, a0, t5\n   sw t4, 0(t5)\n   addi t3, t3, 1\n   bltu t3, t6, 2b\n" \
+    "6:  addi t1, t1, 1\n   bltu t1, a3, 5b\n" \
+    "7:  bgeu a7, a6, 8f\n   slli t4, a4, 11\n   li t3, -8388608\n   or t4, t4, t3\n" \
+    "3:  slli t5, a7, 2\n   add t5, a0, t5\n   sw t4, 0(t5)\n   addi a7, a7, 1\n   bltu a7, a6, 3b\n" \
+    "8:  addi sp, sp, 64\n" LEAVE
+#define ENTROPY_RV64_PREFIX_ENCODE_TABLE(LEAVE) \
+    ENTROPY_RV64_LENGTHS("a1", "a2", "a3", "a4") ENTROPY_RV64_STARTS("a2", "a3", "a4") \
+    "li t1, 0\n   beqz a2, 8f\n" \
+    "5:  add t2, a4, t1\n   lbu t2, 0(t2)\n   li t4, 0xff0000\n   li t3, 255\n   beq t2, t3, 6f\n   slli t5, t2, 2\n   add t5, sp, t5\n" \
+    "lw t3, 0(t5)\n   srl t6, a6, t2\n   add t6, t6, t3\n   sw t6, 0(t5)\n   sub t6, a3, t2\n   srlw t4, t3, t6\n   slli t2, t2, 16\n" \
+    "or t4, t4, t2\n" \
+    "6:  slli t5, t1, 2\n   add t5, a0, t5\n   sw t4, 0(t5)\n   addi t1, t1, 1\n   bltu t1, a2, 5b\n" \
+    "8:  addi sp, sp, 64\n" LEAVE
+
+#endif // ENTROPY_KIT
 
 #ifndef STANDARD_MODERN_C
 #define STANDARD_MODERN_C
@@ -19575,6 +20103,156 @@ __asm__(
     "" ASM_LABEL(zhcodes_x64_next) ":  incq %r8\n   cmpq %rdx, %r8\n   jb " ASM_LABEL(zhcodes_x64_code) "\n"
     "" ASM_LABEL(zhcodes_x64_done) ":  addq $128, %rsp\n   popq %rbx\n" ASM_RET
     ASM_END(zstd_huffman_codes)
+    /* The entropy kit (lib.c's top has its steps): integer registers only,
+       so the kernel may call it; rbx, rbp and r12 to r15 are saved where
+       used. */
+    /* entropy_normalize(norm, counts, n, log): counts[0..n) scaled to a
+       table norm[0..n) summing to 1 << log, log 1 to 11: a nonzero count
+       to (count << log) / their total, at least 1; while the sum is over,
+       the first of the largest norms gives back what it has above 1, up to
+       the excess; the first of the largest counts takes what is left.
+       Answers how many counts are nonzero, or 0 when none is or the table
+       cannot hold them all (norm is then no table). */
+    ASM_FUNC(entropy_normalize)
+    ENTROPY_X64_NORMALIZE(ASM_RET)
+    ASM_END(entropy_normalize)
+    /* entropy_cost(norm, counts, n, log, escape, escape_bits): what counts
+       would cost coded with norm, in 1/256 bits. A count of a symbol other
+       than escape costs 256 log - lg(norm), lg(q) = 256 h + m + (m (256 -
+       m) 89 >> 16) for q's top bit h and the eight bits under it m (q below
+       2^24); one of norm 0 costs what escape does (norm 1 when escape's is
+       0 or escape is n or past it) plus 256 escape_bits. escape's own count
+       is not charged. */
+    ASM_FUNC(entropy_cost)
+    ENTROPY_X64_COST(ASM_RET)
+    ASM_END(entropy_cost)
+    /* entropy_ans_decode_table(cells, norm, extra, n, log, work): the tANS
+       decoder's 1 << log cells for a table of entropy_normalize, n at most
+       512. Symbol s's i-th state, i below norm[s], has the key (i + 1/2)
+       (1 << log) / norm[s] in 16.16 fixed point (step (1 << log << 16) /
+       norm[s]); the cells take the states in key order, a key's in symbol
+       order, so the i-th of s's cells is state x = norm[s] + i and holds
+       base | bits << 11 | extra[s] << 16 | s << 23: nb = log - x's top bit,
+       base = (x << nb) - (1 << log), bits = nb + extra[s], at most 31.
+       extra may be 0, for none. work holds 2 (1 << log) + 2 bytes. */
+    ASM_FUNC(entropy_ans_decode_table)
+    ENTROPY_X64_ANS_DECODE_TABLE(ASM_RET)
+    ASM_END(entropy_ans_decode_table)
+    /* entropy_ans_encode_table(next, symbols, norm, n, log, work): the same
+       states for the encoder. next[1 << log] holds each symbol's cells'
+       places in its states' order, plus 1 << log. symbols[s] holds two
+       32-bit halves, low (log << 16) - (1 << log) and high first - 1 for a
+       norm of 1, else low (m << 16) - (norm << m) and high first - norm
+       with m = log - the top bit of (norm - 1), first the symbol's first
+       entry in next; 0 for a norm of 0. work holds 2 (1 << log) + 2 bytes. */
+    ASM_FUNC(entropy_ans_encode_table)
+    ENTROPY_X64_ANS_ENCODE_TABLE(ASM_RET)
+    ASM_END(entropy_ans_encode_table)
+    /* entropy_prefix_decode_table(cells, norm, extra, n, log, work): prefix
+       codes from a table of entropy_normalize, n at most 511. A symbol's
+       length is log - its norm's top bit; then three passes, for norms
+       whose (norm << 8) >> top bit is at least 448, then 352, then 256,
+       take a bit off a symbol at a time where the code space allows. The
+       codes are canonical, shorter first and a length's in symbol order.
+       The 1 << log cells are read by the next log bits: the tANS cell with
+       base 0 and bits = length + extra[s]; a cell no code reaches is log <<
+       11 | 511 << 23, symbol 511 the mark of no code. extra may be 0. work
+       holds n bytes. */
+    ASM_FUNC(entropy_prefix_decode_table)
+    ENTROPY_X64_PREFIX_DECODE_TABLE(ASM_RET)
+    ASM_END(entropy_prefix_decode_table)
+    /* entropy_prefix_encode_table(codes, norm, n, log, work): the same codes
+       as code | length << 16, and 0xff << 16 for a norm of 0. work holds n
+       bytes. */
+    ASM_FUNC(entropy_prefix_encode_table)
+    ENTROPY_X64_PREFIX_ENCODE_TABLE(ASM_RET)
+    ASM_END(entropy_prefix_encode_table)
+    /* entropy_ans_encode(dst, cap, sym, ex, count, code): count symbols and
+       their extra values, ex[i] below 1 << extra[sym[i]], as one tANS
+       stream (code's next, codes as the symbols table, extra and log):
+       from the last symbol to the first its extra bits and then its
+       state's, LSB first from dst, then the last state less 1 << log in
+       log bits, then a 1. Answers the length, or 0 when cap is below 24 or
+       the stream comes within 24 bytes of dst + cap (4 count + 32 is always
+       room). Writes nothing at or past dst + cap, and anything past the
+       length. */
+    ASM_FUNC(entropy_ans_encode)
+    ENTROPY_X64_PUSH "sub $24, %rsp\n   cmp $24, %rsi\n   jb 8f\n   lea -24(%rdi,%rsi), %rsi\n   mov %rsi, (%rsp)\n   mov %rdi, 8(%rsp)\n"
+    "mov %r9, 16(%rsp)\n   mov %rcx, %r10\n   mov 8(%r9), %r11\n   mov 16(%r9), %rbx\n   mov 24(%r9), %rbp\n   mov 32(%r9), %rcx\n"
+    "mov $1, %r12d\n   shl %cl, %r12d\n   mov %rdi, %r13\n   xor %r14d, %r14d\n   xor %r15d, %r15d\n   test %r8, %r8\n   jz 3f\n"
+    "1:  dec %r8\n   cmp (%rsp), %r13\n   ja 8f\n   movzwl (%rdx,%r8,2), %eax\n   mov (%r10,%r8,4), %r9d\n   xor %esi, %esi\n"
+    "test %rbp, %rbp\n   jz 2f\n   movzbl (%rbp,%rax), %esi\n"
+    "2:\n" ENTROPY_X64_PUT_UP(r13, r14, r15, r9, rsi) ENTROPY_X64_ANS_PUT(r11, rbx, r12, rax, r13, r14, r15, r9, rsi)
+    "test %r8, %r8\n   jnz 1b\n"
+    "3:  cmp (%rsp), %r13\n   ja 8f\n   mov 16(%rsp), %rax\n   mov 32(%rax), %rsi\n   mov $1, %eax\n   mov %esi, %ecx\n   shl %cl, %eax\n"
+    "mov %r12d, %r9d\n   sub %eax, %r9d\n" ENTROPY_X64_PUT_UP(r13, r14, r15, r9, rsi) "mov $1, %r9d\n   mov $1, %esi\n"
+    ENTROPY_X64_PUT_UP(r13, r14, r15, r9, rsi)
+    "mov %r13, %rax\n   sub 8(%rsp), %rax\n   xor %ecx, %ecx\n   test %r15, %r15\n   setnz %cl\n   add %rcx, %rax\n   add $24, %rsp\n"
+    ENTROPY_X64_POP ASM_RET
+    "8:  xor %eax, %eax\n   add $24, %rsp\n" ENTROPY_X64_POP ASM_RET
+    ASM_END(entropy_ans_encode)
+    /* entropy_ans_decode(sym, ex, count, src, len, code): count symbols and
+       their extra values from the tANS stream src[0..len) (code's cells,
+       extra and log): 1 when the stream is exactly those, the last state
+       0 and no bit left over; else 0, sym and ex unspecified. Reads nothing
+       outside src[0..len). */
+    ASM_FUNC(entropy_ans_decode)
+    ENTROPY_X64_PUSH "sub $40, %rsp\n   test %r8, %r8\n   jz 8f\n   lea (%rcx,%r8), %r10\n   movzbl -1(%r10), %eax\n   test %eax, %eax\n   jz 8f\n"
+    "mov %rcx, %r14\n   mov %rcx, 32(%rsp)\n   cmp $8, %r8\n   jae 2f\n   movq $0, (%rsp)\n   movq $0, 8(%rsp)\n   lea 16(%rsp), %r10\n"
+    "mov %r10, %r11\n   sub %r8, %r11\n   mov %r11, 32(%rsp)\n   xor %r12d, %r12d\n"
+    "1:  movzbl (%rcx,%r12), %ebx\n   mov %bl, (%r11,%r12)\n   inc %r12\n   cmp %r8, %r12\n   jb 1b\n   mov %rsp, %r14\n"
+    "2:  lea -8(%r10), %r13\n   mov (%r13), %r12\n   bsr %eax, %ecx\n   neg %ecx\n   add $8, %ecx\n   mov %ecx, %ebp\n   mov %r12, %rbx\n"
+    "shl %cl, %rbx\n   shr $1, %rbx\n   mov 32(%r9), %r10\n   mov %r10d, %ecx\n   not %ecx\n   shr %cl, %rbx\n   add %r10, %rbp\n   mov (%r9), %r9\n"
+    ENTROPY_X64_RELOAD_CLAMP(r13, rbp, r12, r14, r10, r11)
+    "xor %r15d, %r15d\n   test %rdx, %rdx\n   jz 4f\n"
+    "3:\n" ENTROPY_X64_ANS(r9, rbx, rbp, r12, rax, r10, r11, r8)
+    "mov %ax, (%rdi,%r15,2)\n   mov %r11d, (%rsi,%r15,4)\n" ENTROPY_X64_RELOAD_CLAMP(r13, rbp, r12, r14, r10, r11)
+    "inc %r15\n   cmp %rdx, %r15\n   jb 3b\n"
+    "4:  test %ebx, %ebx\n   jnz 8f\n   mov %r13, %rax\n   sub 32(%rsp), %rax\n   shl $3, %rax\n   add $64, %rax\n   cmp %rbp, %rax\n   jne 8f\n"
+    "mov $1, %eax\n   jmp 9f\n"
+    "8:  xor %eax, %eax\n"
+    "9:  add $40, %rsp\n" ENTROPY_X64_POP ASM_RET
+    ASM_END(entropy_ans_decode)
+    /* entropy_prefix_encode(dst, cap, sym, ex, count, code): the symbols in
+       order, each its code and then its extra bits, MSB first, the last
+       byte's low bits 0 (code's codes as entropy_prefix_encode_table's,
+       extra and log). Answers the length, or 0 when a symbol has no code,
+       cap is below 24 or the stream comes within 24 bytes of cap. Writes
+       nothing at or past dst + cap, and anything past the length. */
+    ASM_FUNC(entropy_prefix_encode)
+    ENTROPY_X64_PUSH "cmp $24, %rsi\n   jb 8f\n   lea (%rdi,%rsi), %r15\n   mov %r15, %r12\n   add $24, %rdi\n   mov %rcx, %r10\n   mov 24(%r9), %rbx\n"
+    "mov 16(%r9), %r9\n   xor %r13d, %r13d\n   xor %r14d, %r14d\n   xor %ebp, %ebp\n   test %r8, %r8\n   jz 3f\n"
+    "1:  cmp %rdi, %r12\n   jb 8f\n   movzwl (%rdx,%rbp,2), %r11d\n   mov (%r9,%r11,4), %eax\n   mov %eax, %esi\n   shr $16, %esi\n"
+    "cmp $255, %esi\n   je 8f\n   and $0xffff, %eax\n" ENTROPY_X64_PUT_DOWN(r12, r13, r14, rax, rsi)
+    "mov (%r10,%rbp,4), %eax\n   xor %esi, %esi\n   test %rbx, %rbx\n   jz 2f\n   movzbl (%rbx,%r11), %esi\n"
+    "2:\n" ENTROPY_X64_PUT_DOWN(r12, r13, r14, rax, rsi) "inc %rbp\n   cmp %r8, %rbp\n   jb 1b\n"
+    "3:  mov %r15, %rax\n   sub %r12, %rax\n   xor %ecx, %ecx\n   test %r14, %r14\n   setnz %cl\n   add %rcx, %rax\n   mov %r15, %rsi\n"
+    "sub %rax, %rsi\n   sub $24, %rdi\n   xor %ecx, %ecx\n   cmp $8, %rax\n   jb 5f\n"
+    "4:  mov (%rsi,%rcx), %r8\n   mov %r8, (%rdi,%rcx)\n   add $8, %rcx\n   lea 8(%rcx), %r8\n   cmp %rax, %r8\n   jbe 4b\n"
+    "5:  cmp %rax, %rcx\n   jae 7f\n"
+    "6:  movzbl (%rsi,%rcx), %r8d\n   mov %r8b, (%rdi,%rcx)\n   inc %rcx\n   cmp %rax, %rcx\n   jb 6b\n"
+    "7:\n" ENTROPY_X64_POP ASM_RET
+    "8:  xor %eax, %eax\n" ENTROPY_X64_POP ASM_RET
+    ASM_END(entropy_prefix_encode)
+    /* entropy_prefix_decode(sym, ex, count, src, len, code): count symbols
+       from src[0..len) (code's cells and log): 1 when they take all of it
+       but fewer than eight bits, else 0, also when one reads as no code;
+       sym and ex then unspecified. Reads nothing outside src[0..len). */
+    ASM_FUNC(entropy_prefix_decode)
+    ENTROPY_X64_PUSH "sub $40, %rsp\n   test %r8, %r8\n   jnz 1f\n   xor %eax, %eax\n   test %rdx, %rdx\n   sete %al\n   jmp 9f\n"
+    "1:  lea (%rcx,%r8), %r10\n   mov %rcx, %r14\n   mov %rcx, 32(%rsp)\n   cmp $8, %r8\n   jae 3f\n   movq $0, (%rsp)\n   movq $0, 8(%rsp)\n"
+    "lea 16(%rsp), %r10\n   mov %r10, %r11\n   sub %r8, %r11\n   mov %r11, 32(%rsp)\n   xor %r12d, %r12d\n"
+    "2:  movzbl (%rcx,%r12), %ebx\n   mov %bl, (%r11,%r12)\n   inc %r12\n   cmp %r8, %r12\n   jb 2b\n   mov %rsp, %r14\n"
+    "3:  lea -8(%r10), %r13\n   mov (%r13), %r12\n   xor %ebp, %ebp\n   mov 32(%r9), %rbx\n   neg %rbx\n   add $64, %rbx\n   mov (%r9), %r9\n"
+    "xor %r15d, %r15d\n   test %rdx, %rdx\n   jz 5f\n"
+    "4:\n" ENTROPY_X64_PREFIX(r9, rbx, rbp, r12, rax, r10, r11, r8)
+    "cmp $511, %eax\n   je 8f\n   mov %ax, (%rdi,%r15,2)\n   mov %r11d, (%rsi,%r15,4)\n"
+    ENTROPY_X64_RELOAD_CLAMP(r13, rbp, r12, r14, r10, r11) "inc %r15\n   cmp %rdx, %r15\n   jb 4b\n"
+    "5:  mov %r13, %rax\n   sub 32(%rsp), %rax\n   shl $3, %rax\n   add $64, %rax\n   sub %rbp, %rax\n   cmp $8, %rax\n   jae 8f\n"
+    "mov $1, %eax\n   jmp 9f\n"
+    "8:  xor %eax, %eax\n"
+    "9:  add $40, %rsp\n" ENTROPY_X64_POP ASM_RET
+    ASM_END(entropy_prefix_decode)
 
     /* Range decoder (24-byte state): range:u32, code:u32, next, limit.
        mode and aligned probability arrays follow lzma_range_encode. The
@@ -30782,6 +31460,94 @@ __asm__(
     "" ASM_LABEL(zhcodes_arm64_next) ":  add x8, x8, #1\n   cmp x8, x2\n   b.lo " ASM_LABEL(zhcodes_arm64_code) "\n"
     "" ASM_LABEL(zhcodes_arm64_done) ":  add sp, sp, #128\n" ASM_RET
     ASM_END(zstd_huffman_codes)
+    /* The entropy kit in x0 to x17 (x19 saved in entropy_ans_encode). */
+    /* See the x86_64 entropy_normalize contract. */
+    ASM_FUNC(entropy_normalize)
+    ENTROPY_A64_NORMALIZE(ASM_RET)
+    ASM_END(entropy_normalize)
+    /* See the x86_64 entropy_cost contract. */
+    ASM_FUNC(entropy_cost)
+    ENTROPY_A64_COST(ASM_RET)
+    ASM_END(entropy_cost)
+    /* See the x86_64 entropy_ans_decode_table contract. */
+    ASM_FUNC(entropy_ans_decode_table)
+    ENTROPY_A64_ANS_DECODE_TABLE(ASM_RET)
+    ASM_END(entropy_ans_decode_table)
+    /* See the x86_64 entropy_ans_encode_table contract. */
+    ASM_FUNC(entropy_ans_encode_table)
+    ENTROPY_A64_ANS_ENCODE_TABLE(ASM_RET)
+    ASM_END(entropy_ans_encode_table)
+    /* See the x86_64 entropy_prefix_decode_table contract. */
+    ASM_FUNC(entropy_prefix_decode_table)
+    ENTROPY_A64_PREFIX_DECODE_TABLE(ASM_RET)
+    ASM_END(entropy_prefix_decode_table)
+    /* See the x86_64 entropy_prefix_encode_table contract. */
+    ASM_FUNC(entropy_prefix_encode_table)
+    ENTROPY_A64_PREFIX_ENCODE_TABLE(ASM_RET)
+    ASM_END(entropy_prefix_encode_table)
+    /* See the x86_64 entropy_ans_encode contract. */
+    ASM_FUNC(entropy_ans_encode)
+    "stp x19, x20, [sp, #-16]!\n   cmp x1, #24\n   b.lo 8f\n   add x1, x0, x1\n   sub x1, x1, #24\n   ldr x6, [x5, #8]\n   ldr x7, [x5, #16]\n"
+    "ldr x8, [x5, #24]\n   ldr x9, [x5, #32]\n   mov w10, #1\n   lsl w10, w10, w9\n   mov w11, w10\n   mov x12, x0\n   mov x13, #0\n   mov x14, #0\n"
+    "cbz x4, 3f\n"
+    "1:  sub x4, x4, #1\n   cmp x12, x1\n   b.hi 8f\n   ldrh w15, [x2, x4, lsl #1]\n   ldr w16, [x3, x4, lsl #2]\n   mov w17, #0\n"
+    "cbz x8, 2f\n   ldrb w17, [x8, x15]\n"
+    "2:\n" ENTROPY_A64_PUT_UP("12", "13", "14", "16", "17", "5")
+    ENTROPY_A64_ANS_PUT("6", "7", "11", "15", "12", "13", "14", "5", "16", "17", "19")
+    "cbnz x4, 1b\n"
+    "3:  cmp x12, x1\n   b.hi 8f\n   sub w15, w11, w10\n" ENTROPY_A64_PUT_UP("12", "13", "14", "15", "9", "5")
+    "mov w15, #1\n   mov w16, #1\n" ENTROPY_A64_PUT_UP("12", "13", "14", "15", "16", "5")
+    "sub x0, x12, x0\n   cmp x14, #0\n   cinc x0, x0, ne\n   ldp x19, x20, [sp], #16\n" ASM_RET
+    "8:  mov x0, #0\n   ldp x19, x20, [sp], #16\n" ASM_RET
+    ASM_END(entropy_ans_encode)
+    /* See the x86_64 entropy_ans_decode contract. */
+    ASM_FUNC(entropy_ans_decode)
+    "sub sp, sp, #32\n   cbz x4, 8f\n   add x6, x3, x4\n   ldurb w7, [x6, #-1]\n   cbz w7, 8f\n   mov x8, x3\n   mov x9, x3\n"
+    "cmp x4, #8\n   b.hs 2f\n   stp xzr, xzr, [sp]\n   add x10, sp, #16\n   sub x9, x10, x4\n   mov x11, #0\n"
+    "1:  ldrb w12, [x3, x11]\n   strb w12, [x9, x11]\n   add x11, x11, #1\n   cmp x11, x4\n   b.lo 1b\n   mov x8, sp\n   mov x6, x10\n"
+    "2:  sub x10, x6, #8\n   ldr x11, [x10]\n   clz w12, w7\n   sub w12, w12, #23\n   ldr x13, [x5]\n   ldr x14, [x5, #32]\n"
+    "lsl x15, x11, x12\n   lsr x15, x15, #1\n   mvn w16, w14\n   lsr x15, x15, x16\n   add x12, x12, x14\n"
+    ENTROPY_A64_RELOAD_CLAMP("10", "12", "11", "8", "16")
+    "mov x17, #0\n   cbz x2, 4f\n"
+    "3:\n" ENTROPY_A64_ANS("13", "15", "12", "11", "3", "4", "5", "6")
+    "strh w3, [x0, x17, lsl #1]\n   str w5, [x1, x17, lsl #2]\n" ENTROPY_A64_RELOAD_CLAMP("10", "12", "11", "8", "6")
+    "add x17, x17, #1\n   cmp x17, x2\n   b.lo 3b\n"
+    "4:  cbnz w15, 8f\n   sub x3, x10, x9\n   lsl x3, x3, #3\n   add x3, x3, #64\n   cmp x3, x12\n   b.ne 8f\n   mov x0, #1\n"
+    "add sp, sp, #32\n" ASM_RET
+    "8:  mov x0, #0\n   add sp, sp, #32\n" ASM_RET
+    ASM_END(entropy_ans_decode)
+    /* See the x86_64 entropy_prefix_encode contract. */
+    ASM_FUNC(entropy_prefix_encode)
+    "cmp x1, #24\n   b.lo 8f\n   add x16, x0, x1\n   mov x12, x16\n   add x1, x0, #24\n   ldr x6, [x5, #16]\n   ldr x7, [x5, #24]\n"
+    "mov x13, #0\n   mov x14, #0\n   mov x8, #0\n   cbz x4, 3f\n"
+    "1:  cmp x12, x1\n   b.lo 8f\n   ldrh w15, [x2, x8, lsl #1]\n   ldr w9, [x6, x15, lsl #2]\n   lsr w10, w9, #16\n   cmp w10, #255\n"
+    "b.eq 8f\n   and w9, w9, #0xffff\n" ENTROPY_A64_PUT_DOWN("12", "13", "14", "9", "10", "11")
+    "ldr w9, [x3, x8, lsl #2]\n   mov w10, #0\n   cbz x7, 2f\n   ldrb w10, [x7, x15]\n"
+    "2:\n" ENTROPY_A64_PUT_DOWN("12", "13", "14", "9", "10", "11")
+    "add x8, x8, #1\n   cmp x8, x4\n   b.lo 1b\n"
+    "3:  sub x9, x16, x12\n   cmp x14, #0\n   cinc x9, x9, ne\n   sub x10, x16, x9\n   mov x11, #0\n   subs x17, x9, #8\n   b.lo 5f\n"
+    "4:  ldr x15, [x10, x11]\n   str x15, [x0, x11]\n   add x11, x11, #8\n   cmp x11, x17\n   b.ls 4b\n"
+    "5:  cmp x11, x9\n   b.hs 7f\n"
+    "6:  ldrb w15, [x10, x11]\n   strb w15, [x0, x11]\n   add x11, x11, #1\n   cmp x11, x9\n   b.lo 6b\n"
+    "7:  mov x0, x9\n" ASM_RET
+    "8:  mov x0, #0\n" ASM_RET
+    ASM_END(entropy_prefix_encode)
+    /* See the x86_64 entropy_prefix_decode contract. */
+    ASM_FUNC(entropy_prefix_decode)
+    "sub sp, sp, #32\n   cbnz x4, 1f\n   cmp x2, #0\n   cset x0, eq\n   add sp, sp, #32\n" ASM_RET
+    "1:  add x6, x3, x4\n   mov x8, x3\n   mov x9, x3\n   cmp x4, #8\n   b.hs 3f\n   stp xzr, xzr, [sp]\n   add x10, sp, #16\n"
+    "sub x9, x10, x4\n   mov x11, #0\n"
+    "2:  ldrb w12, [x3, x11]\n   strb w12, [x9, x11]\n   add x11, x11, #1\n   cmp x11, x4\n   b.lo 2b\n   mov x8, sp\n   mov x6, x10\n"
+    "3:  sub x10, x6, #8\n   ldr x11, [x10]\n   mov x12, #0\n   ldr x13, [x5]\n   ldr x14, [x5, #32]\n   mov x16, #64\n   sub x16, x16, x14\n"
+    "mov x17, #0\n   cbz x2, 5f\n"
+    "4:\n" ENTROPY_A64_PREFIX("13", "16", "12", "11", "3", "4", "5", "7")
+    "cmp w3, #511\n   b.eq 8f\n   strh w3, [x0, x17, lsl #1]\n   str w5, [x1, x17, lsl #2]\n"
+    ENTROPY_A64_RELOAD_CLAMP("10", "12", "11", "8", "7")
+    "add x17, x17, #1\n   cmp x17, x2\n   b.lo 4b\n"
+    "5:  sub x3, x10, x9\n   lsl x3, x3, #3\n   add x3, x3, #64\n   sub x3, x3, x12\n   cmp x3, #8\n   b.hs 8f\n   mov x0, #1\n"
+    "add sp, sp, #32\n" ASM_RET
+    "8:  mov x0, #0\n   add sp, sp, #32\n" ASM_RET
+    ASM_END(entropy_prefix_decode)
 
     /* See the x86_64 bounded range decoder contract. */
     /* See the x86_64 LZMA span contract. */
@@ -41777,6 +42543,93 @@ __asm__(
     "" ASM_LABEL(zhcodes_rv_next) ":  addi t0, t0, 1\n   bltu t0, a2, " ASM_LABEL(zhcodes_rv_code) "\n"
     "" ASM_LABEL(zhcodes_rv_done) ":  addi sp, sp, 128\n" ASM_RET
     ASM_END(zstd_huffman_codes)
+    /* The entropy kit in RV64IM: temporaries and argument registers (s0 and
+       s1 saved where used); the reader loads two aligned doublewords and
+       funnels them, and the writers store bytes. */
+    /* See the x86_64 entropy_normalize contract. */
+    ASM_FUNC(entropy_normalize)
+    ENTROPY_RV64_NORMALIZE(ASM_RET)
+    ASM_END(entropy_normalize)
+    /* See the x86_64 entropy_cost contract. */
+    ASM_FUNC(entropy_cost)
+    ENTROPY_RV64_COST(ASM_RET)
+    ASM_END(entropy_cost)
+    /* See the x86_64 entropy_ans_decode_table contract. */
+    ASM_FUNC(entropy_ans_decode_table)
+    ENTROPY_RV64_ANS_DECODE_TABLE(ASM_RET)
+    ASM_END(entropy_ans_decode_table)
+    /* See the x86_64 entropy_ans_encode_table contract. */
+    ASM_FUNC(entropy_ans_encode_table)
+    ENTROPY_RV64_ANS_ENCODE_TABLE(ASM_RET)
+    ASM_END(entropy_ans_encode_table)
+    /* See the x86_64 entropy_prefix_decode_table contract. */
+    ASM_FUNC(entropy_prefix_decode_table)
+    ENTROPY_RV64_PREFIX_DECODE_TABLE(ASM_RET)
+    ASM_END(entropy_prefix_decode_table)
+    /* See the x86_64 entropy_prefix_encode_table contract. */
+    ASM_FUNC(entropy_prefix_encode_table)
+    ENTROPY_RV64_PREFIX_ENCODE_TABLE(ASM_RET)
+    ASM_END(entropy_prefix_encode_table)
+    /* See the x86_64 entropy_ans_encode contract. */
+    ASM_FUNC(entropy_ans_encode)
+    "addi sp, sp, -16\n   sd s0, 0(sp)\n   sd s1, 8(sp)\n   li t0, 24\n   bltu a1, t0, 8f\n   add a1, a0, a1\n   addi a1, a1, -24\n"
+    "ld a6, 8(a5)\n   ld a7, 16(a5)\n   ld t6, 24(a5)\n   ld t5, 32(a5)\n   li t4, 1\n   sll t4, t4, t5\n   mv t3, a0\n   li t2, 0\n"
+    "li t1, 0\n   beqz a4, 3f\n"
+    "1:  addi a4, a4, -1\n   bltu a1, t3, 8f\n   slli t0, a4, 1\n   add t0, a2, t0\n   lhu s0, 0(t0)\n   slli t0, a4, 2\n   add t0, a3, t0\n"
+    "lwu s1, 0(t0)\n   li t5, 0\n   beqz t6, 2f\n   add t5, t6, s0\n   lbu t5, 0(t5)\n"
+    "2:\n" ENTROPY_RV64_PUT_UP("t3", "t2", "t1", "s1", "t5", "t0")
+    ENTROPY_RV64_ANS_PUT("a6", "a7", "t4", "s0", "t3", "t2", "t1", "t0", "t5", "s1")
+    "bnez a4, 1b\n"
+    "3:  bltu a1, t3, 8f\n   ld t5, 32(a5)\n   li t0, 1\n   sll t0, t0, t5\n   sub s1, t4, t0\n"
+    ENTROPY_RV64_PUT_UP("t3", "t2", "t1", "s1", "t5", "t0") "li s1, 1\n   li t5, 1\n"
+    ENTROPY_RV64_PUT_UP("t3", "t2", "t1", "s1", "t5", "t0")
+    "sub a0, t3, a0\n   snez t0, t1\n   add a0, a0, t0\n   ld s0, 0(sp)\n   ld s1, 8(sp)\n   addi sp, sp, 16\n" ASM_RET
+    "8:  li a0, 0\n   ld s0, 0(sp)\n   ld s1, 8(sp)\n   addi sp, sp, 16\n" ASM_RET
+    ASM_END(entropy_ans_encode)
+    /* See the x86_64 entropy_ans_decode contract. */
+    ASM_FUNC(entropy_ans_decode)
+    "addi sp, sp, -32\n   beqz a4, 8f\n   add a6, a3, a4\n   lbu a7, -1(a6)\n   beqz a7, 8f\n   mv t0, a3\n   mv t1, a3\n   li t2, 8\n"
+    "bgeu a4, t2, 2f\n   sd zero, 0(sp)\n   sd zero, 8(sp)\n   addi a6, sp, 16\n   sub t1, a6, a4\n   li t2, 0\n"
+    "1:  add t3, a3, t2\n   lbu t3, 0(t3)\n   add t4, t1, t2\n   sb t3, 0(t4)\n   addi t2, t2, 1\n   bltu t2, a4, 1b\n   mv t0, sp\n"
+    "2:  addi t2, a6, -8\n" ENTROPY_RV64_LOAD8("t3", "t2", "t4", "t5") ENTROPY_RV64_HB("a7", "t4", "t5")
+    "li t6, 8\n   sub t6, t6, t4\n   ld a7, 32(a5)\n   sll t4, t3, t6\n   srli t4, t4, 1\n   xori t5, a7, 63\n   srl t4, t4, t5\n"
+    "add t6, t6, a7\n   ld a5, 0(a5)\n" ENTROPY_RV64_RELOAD_CLAMP("t2", "t6", "t3", "t0", "t5", "a7")
+    "li a6, 0\n   beqz a2, 4f\n"
+    "3:\n" ENTROPY_RV64_ANS("a5", "t4", "t6", "t3", "a3", "a4", "a7", "t5")
+    "slli t5, a6, 1\n   add t5, a0, t5\n   sh a3, 0(t5)\n   slli t5, a6, 2\n   add t5, a1, t5\n   sw a7, 0(t5)\n"
+    ENTROPY_RV64_RELOAD_CLAMP("t2", "t6", "t3", "t0", "t5", "a7") "addi a6, a6, 1\n   bltu a6, a2, 3b\n"
+    "4:  bnez t4, 8f\n   sub a3, t2, t1\n   slli a3, a3, 3\n   addi a3, a3, 64\n   bne a3, t6, 8f\n   li a0, 1\n   addi sp, sp, 32\n" ASM_RET
+    "8:  li a0, 0\n   addi sp, sp, 32\n" ASM_RET
+    ASM_END(entropy_ans_decode)
+    /* See the x86_64 entropy_prefix_encode contract. */
+    ASM_FUNC(entropy_prefix_encode)
+    "li t0, 24\n   bltu a1, t0, 8f\n   add a6, a0, a1\n   mv t3, a6\n   addi a1, a0, 24\n   ld a7, 16(a5)\n   ld t6, 24(a5)\n   li t2, 0\n"
+    "li t1, 0\n   li a5, 0\n   beqz a4, 3f\n"
+    "1:  bltu t3, a1, 8f\n   slli t0, a5, 1\n   add t0, a2, t0\n   lhu t4, 0(t0)\n   slli t0, t4, 2\n   add t0, a7, t0\n   lwu t5, 0(t0)\n"
+    "srliw t0, t5, 16\n   addi t0, t0, -255\n   beqz t0, 8f\n   addi t0, t0, 255\n   slli t5, t5, 48\n   srli t5, t5, 48\n"
+    ENTROPY_RV64_PUT_DOWN("t3", "t2", "t1", "t5", "t0", "a0")
+    "slli t0, a5, 2\n   add t0, a3, t0\n   lwu t5, 0(t0)\n   li t0, 0\n   beqz t6, 2f\n   add t0, t6, t4\n   lbu t0, 0(t0)\n"
+    "2:\n" ENTROPY_RV64_PUT_DOWN("t3", "t2", "t1", "t5", "t0", "a0") "addi a5, a5, 1\n   bltu a5, a4, 1b\n"
+    "3:  sub t0, a6, t3\n   snez t4, t1\n   add t0, t0, t4\n   sub t4, a6, t0\n   addi a0, a1, -24\n   li t5, 0\n   beqz t0, 7f\n"
+    "6:  add a2, t4, t5\n   lbu a2, 0(a2)\n   add a3, a0, t5\n   sb a2, 0(a3)\n   addi t5, t5, 1\n   bltu t5, t0, 6b\n"
+    "7:  mv a0, t0\n" ASM_RET
+    "8:  li a0, 0\n" ASM_RET
+    ASM_END(entropy_prefix_encode)
+    /* See the x86_64 entropy_prefix_decode contract. */
+    ASM_FUNC(entropy_prefix_decode)
+    "addi sp, sp, -32\n   bnez a4, 1f\n   seqz a0, a2\n   addi sp, sp, 32\n" ASM_RET
+    "1:  add a6, a3, a4\n   mv t0, a3\n   mv t1, a3\n   li t2, 8\n   bgeu a4, t2, 3f\n   sd zero, 0(sp)\n   sd zero, 8(sp)\n   addi a6, sp, 16\n"
+    "sub t1, a6, a4\n   li t2, 0\n"
+    "2:  add t3, a3, t2\n   lbu t3, 0(t3)\n   add t4, t1, t2\n   sb t3, 0(t4)\n   addi t2, t2, 1\n   bltu t2, a4, 2b\n   mv t0, sp\n"
+    "3:  addi t2, a6, -8\n" ENTROPY_RV64_LOAD8("t3", "t2", "t4", "t5")
+    "li t6, 0\n   ld a7, 32(a5)\n   li t4, 64\n   sub t4, t4, a7\n   ld a5, 0(a5)\n   li a6, 0\n   beqz a2, 5f\n"
+    "4:\n" ENTROPY_RV64_PREFIX("a5", "t4", "t6", "t3", "a3", "a4", "a7", "t5")
+    "li t5, 511\n   beq a3, t5, 8f\n   slli t5, a6, 1\n   add t5, a0, t5\n   sh a3, 0(t5)\n   slli t5, a6, 2\n   add t5, a1, t5\n   sw a7, 0(t5)\n"
+    ENTROPY_RV64_RELOAD_CLAMP("t2", "t6", "t3", "t0", "t5", "a7") "addi a6, a6, 1\n   bltu a6, a2, 4b\n"
+    "5:  sub a3, t2, t1\n   slli a3, a3, 3\n   addi a3, a3, 64\n   sub a3, a3, t6\n   li t5, 8\n   bgeu a3, t5, 8f\n   li a0, 1\n"
+    "addi sp, sp, 32\n" ASM_RET
+    "8:  li a0, 0\n   addi sp, sp, 32\n" ASM_RET
+    ASM_END(entropy_prefix_decode)
 
     /* See the x86_64 bounded range decoder contract. */
     /* See the x86_64 LZMA span contract. */
@@ -57083,6 +57936,60 @@ WRITES(1) fn zstd_fse_cells(address_any cells, const p8 address_to symbol, posit
 /* zstd's literal codes from their weights, as length << 16 | code. */
 WRITES(1) fn zstd_huffman_codes(p32 address_to table, const p8 address_to weight, positive count,
                                 positive max_bits);
+/*
+        The entropy kit: tables of tANS and prefix codes from symbol counts,
+        what counts would cost under a table, and streams of symbols with
+        their extra bits, for a coder whose model is its own (its steps,
+        at the top of this file, run inside the coder's loop).
+
+        A symbol's cell, both coders: base | bits << 11 | extra << 16 |
+        symbol << 23, bits the cell's bits to read (the state's or the
+        code's, then the extra ones), extra how many of them are the
+        symbol's extra value. A stream is read from its end, a container of
+        8 bytes at a time with its next bits at the top.
+
+        entropy_code is what the stream routines code with: cells (from
+        entropy_ans_decode_table or entropy_prefix_decode_table), next (the
+        tANS encoder's), codes (entropy_ans_encode_table's symbols or
+        entropy_prefix_encode_table's codes), extra (bits a symbol, or 0
+        for none) and log. Each routine reads only what it uses.
+*/
+typedef struct {
+        const p32 address_to cells;
+        const p16 address_to next;
+        const address_any codes;
+        const p8 address_to extra;
+        positive log;
+} entropy_code;
+READS_WRITES(1, 3) READS(2, 3)
+positive entropy_normalize(p16 address_to norm, const p32 address_to counts, positive n, positive log);
+READS(1, 3) READS(2, 3)
+p64 entropy_cost(const p16 address_to norm, const p32 address_to counts, positive n, positive log, positive escape,
+                 positive escape_bits);
+WRITES(1) READS(2, 4) READS_WRITES(6)
+fn entropy_ans_decode_table(p32 address_to cells, const p16 address_to norm, const p8 address_to extra, positive n,
+                            positive log, address_any work);
+WRITES(1) WRITES(2, 4) READS(3, 4) READS_WRITES(6)
+fn entropy_ans_encode_table(p16 address_to next, p64 address_to symbols, const p16 address_to norm, positive n,
+                            positive log, address_any work);
+WRITES(1) READS(2, 4) READS_WRITES(6)
+fn entropy_prefix_decode_table(p32 address_to cells, const p16 address_to norm, const p8 address_to extra, positive n,
+                               positive log, address_any work);
+WRITES(1, 3) READS(2, 3) READS_WRITES(5)
+fn entropy_prefix_encode_table(p32 address_to codes, const p16 address_to norm, positive n, positive log,
+                               address_any work);
+WRITES(1, 2) READS(3, 5) READS(4, 5)
+positive entropy_ans_encode(p8 address_to dst, positive cap, const p16 address_to sym, const p32 address_to ex,
+                            positive count, const entropy_code address_to code);
+WRITES(1, 3) WRITES(2, 3) READS(4, 5)
+bool entropy_ans_decode(p16 address_to sym, p32 address_to ex, positive count, const p8 address_to src, positive len,
+                        const entropy_code address_to code);
+WRITES(1, 2) READS(3, 5) READS(4, 5)
+positive entropy_prefix_encode(p8 address_to dst, positive cap, const p16 address_to sym, const p32 address_to ex,
+                               positive count, const entropy_code address_to code);
+WRITES(1, 3) WRITES(2, 3) READS(4, 5)
+bool entropy_prefix_decode(p16 address_to sym, p32 address_to ex, positive count, const p8 address_to src,
+                           positive len, const entropy_code address_to code);
 READS_WRITES(1) fn lzma_range_shift(address_any state);
 READS_WRITES(1) READS_WRITES(2) bipolar lzma_range_decode(address_any state, address_any probs,
                                              positive mode);
