@@ -1467,15 +1467,28 @@ b32 main()
 
                 if (window_wait)
                         shell_catch_mode(SIGWINCH, false);
-                got = system_read_once(input, shell_buffer + held,
-                                       shared_input && !seekable_input
-                                          ? 1 : shell_buffer_room - 1 - held);
-                while (got == -4 && window_wait)
+                if (interactive && terminal_input && !script_file &&
+                    !shared_input)
                 {
-                        exec_traps();
-                        got = system_read_once(input, shell_buffer + held,
-                                               shared_input && !seekable_input
-                                                  ? 1 : shell_buffer_room - 1 - held);
+                        got = shell_read_interactive_line(
+                            input, shell_buffer + held,
+                            shell_buffer_room - held, shell_prompt_write,
+                            shell_reading_more(), window_wait);
+                }
+                else
+                {
+                        got = system_read_once(
+                            input, shell_buffer + held,
+                            shared_input && !seekable_input
+                                ? 1 : shell_buffer_room - 1 - held);
+                        while (got == -4 && window_wait)
+                        {
+                                exec_traps();
+                                got = system_read_once(
+                                    input, shell_buffer + held,
+                                    shared_input && !seekable_input
+                                        ? 1 : shell_buffer_room - 1 - held);
+                        }
                 }
                 if (window_wait)
                         shell_catch_mode(SIGWINCH, true);

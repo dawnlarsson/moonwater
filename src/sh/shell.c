@@ -2793,3 +2793,5 @@ static b32 shell_interactive()
 
         return system_control(0, PTY_TCGETS, settings) == 0;
 }
+
+#include "complete.c"
