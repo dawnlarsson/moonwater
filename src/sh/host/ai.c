@@ -398,13 +398,17 @@ static fn ai_scan_hf(const char address_to base, struct ai_inventory address_to 
         system_close(dir);
 }
 
-static fn ai_scan_files(const char address_to base, struct ai_inventory address_to out)
+static fn ai_scan_files_depth(const char address_to base, struct ai_inventory address_to out, int depth)
 {
-        bipolar dir = system_open_at(AT_FDCWD, (string_address)base, FILE_READ | O_DIRECTORY | O_CLOEXEC | O_NONBLOCK);
-        char buf[2048];
+        bipolar dir = system_open_at(AT_FDCWD, (string_address)base, FILE_READ | O_DIRECTORY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
+        char buf[1024];
         positive seen = 0, entries = 0;
-        if (dir < 0)
+        if (dir < 0 || depth > 3)
+        {
+                if (dir >= 0)
+                        system_close(dir);
                 return;
+        }
         for (; seen < AI_MAX_DIR && entries < AI_MAX_DIR * 4 && out->model_count < AI_MAX_MODELS;)
         {
                 bipolar got = system_read_directory(dir, buf, sizeof(buf));
@@ -428,12 +432,24 @@ static fn ai_scan_files(const char address_to base, struct ai_inventory address_
                                 continue;
                         seen++;
                         gguf = nlen >= 5 && memory_compare_ascii_case(rec->d_name + nlen - 5, ".gguf", 5) == 0;
-                        if (!gguf && !(nlen >= 12 && memory_compare_ascii_case(rec->d_name + nlen - 12, ".safetensors", 12) == 0))
-                                continue;
-                        ai_add_model(out, (const char address_to)rec->d_name, gguf ? "GGUF" : "Model", "installed", base);
+                        if (gguf || (nlen >= 12 && memory_compare_ascii_case(rec->d_name + nlen - 12, ".safetensors", 12) == 0))
+                        {
+                                ai_add_model(out, (const char address_to)rec->d_name, gguf ? "GGUF" : "Model", "installed", base);
+                        }
+                        else if (depth < 3 && (rec->d_type == 4 || rec->d_type == 0))
+                        {
+                                char sub[AI_PATH_MAX];
+                                if (path_join((p8 address_to)sub, sizeof(sub), (string_address)base, (string_address)rec->d_name) < sizeof(sub) - 1)
+                                        ai_scan_files_depth(sub, out, depth + 1);
+                        }
                 }
         }
         system_close(dir);
+}
+
+static fn ai_scan_files(const char address_to base, struct ai_inventory address_to out)
+{
+        ai_scan_files_depth(base, out, 0);
 }
 
 static const char address_to ai_tier_name(unsigned char tier)
@@ -842,6 +858,10 @@ static fn ai_discover(struct ai_inventory address_to out)
                         ai_scan_hf(path, out);
                 if (path_join((p8 address_to)path, sizeof(path), (string_address)home, (string_address) "models") < sizeof(path) - 1)
                         ai_scan_files(path, out);
+                if (path_join((p8 address_to)path, sizeof(path), (string_address)home, (string_address) ".lmstudio/models") < sizeof(path) - 1)
+                        ai_scan_files(path, out);
+                if (path_join((p8 address_to)path, sizeof(path), (string_address)home, (string_address) ".cache/lm-studio/models") < sizeof(path) - 1)
+                        ai_scan_files(path, out);
         }
         ai_scan_ollama("/var/lib/ollama/.ollama/models/manifests/registry.ollama.ai/library", out);
         ai_scan_files("/var/lib/ollama/models", out);
@@ -850,7 +870,7 @@ static fn ai_discover(struct ai_inventory address_to out)
         {
                 static const char address_to const app_terms[] = {
                     "lmstudio", "lm studio", "jan", "gpt4all", "ollama", "open-webui", "anythingllm",
-                    "msty", "kobold", "comfyui", "automatic1111", "aider", "claude", "chatgpt", "cursor", "windsurf",
+                    "msty", "kobold", "comfyui", "automatic1111", "aider", "claude", "chatgpt", "cursor", "windsurf", "cherrystudio", "cherry-studio",
                 };
                 if (!ui_apps.read)
                         ui_apps_read();
