@@ -25652,7 +25652,7 @@ static b32 ui_open_type(const char address_to target, char address_to type, posi
         while ((target[scheme] >= 'a' && target[scheme] <= 'z') || (target[scheme] >= 'A' && target[scheme] <= 'Z') ||
                (scheme && ((target[scheme] >= '0' && target[scheme] <= '9') || target[scheme] == '+' || target[scheme] == '-' || target[scheme] == '.')))
                 scheme++;
-        if (scheme >= 2 && target[scheme] == ':' && !(scheme == 4 && !memory_compare(target, "file", 4)))
+        if (scheme >= 2 && target[scheme] == ':' && !(scheme == 4 && !memory_compare_ascii_case(target, "file", 4)))
         {
                 if (scheme + 18 > type_room)
                         return false;
