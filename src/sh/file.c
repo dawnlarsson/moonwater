@@ -36156,11 +36156,6 @@ static bipolar file_xattrs_copy(bipolar from, bipolar to,
    as GNU does; anyone else cannot set a capability and cannot give the
    file away, but needs the write permission the final mode may take away
    to set a user. attribute, so copies them first. */
-static bool file_xattrs_after_owner(void)
-{
-        return system_effective_user() == 0;
-}
-
 /* The attributes file_keeps names, given to what was copied. made says
    the object is new here, so a mode not kept is the plain copy's; one that
    was there keeps its own. */
@@ -36978,7 +36973,7 @@ static bool cp_tree_file(bipolar source, bipolar copy, string_address name)
         p8 names[FILE_XATTR_JOB_ROOM];
         p8 value[FILE_XATTR_JOB_ROOM];
         bool tag = copied && cp_preserve;
-        bool tag_late = tag && file_xattrs_after_owner();
+        bool tag_late = tag && system_effective_user() == 0;
         bipolar tagged = tag && !tag_late
                              ? file_xattrs_copy_in(in, null, out, null,
                                                    (string_address) "cp", null,
@@ -38434,7 +38429,7 @@ static bool file_copy_one(bipolar source_directory, string_address source,
                                     : file_copy_handles(in, out,
                                                         address_of copy_failure);
                 bool tag = complete && (moving || cp_preserve);
-                bool tag_late = tag && file_xattrs_after_owner();
+                bool tag_late = tag && system_effective_user() == 0;
                 bipolar tagged = tag && !tag_late
                                      ? file_xattrs_copy(in, out, program,
                                                         destination_shown)
