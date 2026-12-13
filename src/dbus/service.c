@@ -434,8 +434,22 @@ static long sessionbus_open(void *context, const char *target, long length, int 
         return child < 0 ? -1 : 0;
 }
 
+// The user this bus runs as: the only one that says what the programs it starts are given.
+static long sessionbus_owner(void *context)
+{
+        (void)context;
+        return (long)sessionbus_call(syscall(getuid), 0, 0, 0, 0, 0, 0);
+}
+
+// One variable of that, in the environment every program the bus starts (sessionbus_open) takes from file_environment_all.
+static int sessionbus_environment(void *context, const char *name, const char *value)
+{
+        (void)context;
+        return setenv((string_address)name, (string_address)value, 1) < 0 ? -1 : 0;
+}
+
 static struct dbus_host sessionbus_host = {0, sessionbus_alloc, sessionbus_release, sessionbus_now, sessionbus_random, 0, sessionbus_notices,
-                                           sessionbus_choose, sessionbus_unchoose, sessionbus_open};
+                                           sessionbus_choose, sessionbus_unchoose, sessionbus_open, sessionbus_owner, sessionbus_environment};
 
 /* ---- the settings ---- */
 

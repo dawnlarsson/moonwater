@@ -154,6 +154,14 @@ struct dbus_host
         // optional: OpenURI's, a page, a link of a program's scheme or a file opened with what opens it (0, or -1 when it cannot be): a
         // URI of length bytes, or (target null) a descriptor the caller sent, its file or, directory set, the folder it is in
         long (*open)(void *context, const char *target, long length, int fd, int directory);
+        // optional: starts the program that provides a well-known name (an activatable one), which then takes the name itself: 0 when it
+        // was started, 1 when no program provides the name, -1 when it could not be run, -2 when its binary is missing, -3 when what
+        // describes it is not valid
+        long (*start)(void *context, const char *name);
+        // optional: the user the bus runs as, and one variable of what the programs it starts are given (UpdateActivationEnvironment), 0 or
+        // -1 when it cannot be set; with neither, the call is refused
+        long (*owner)(void *context);
+        int (*environment)(void *context, const char *name, const char *value);
 };
 
 /* A match rule, as AddMatch gave it. */
@@ -232,6 +240,28 @@ struct dbus_pending
         unsigned char used;
 };
 
+#define DBUS_STARTS 16           // names being started at once
+#define DBUS_START_MS 25000      // how long a name has to appear once its program is run
+#define DBUS_WAITS 32            // callers waiting for a name to start, all together
+#define DBUS_WAITS_PER 4         // and of one client
+#define DBUS_WAIT_BYTES 4096     // the most a call held for a name that starts may be, stamped
+
+struct dbus_start
+{
+        char text[DBUS_NAME_TEXT];
+        long due;                       // when the callers are told it did not appear
+        unsigned char used;
+};
+
+struct dbus_wait
+{
+        unsigned long serial;           // the caller's serial
+        long length;                    // the call held (stamped), or 0 for a StartServiceByName answered with its code
+        short start, caller;
+        unsigned char used, flags;
+        unsigned char bytes[DBUS_WAIT_BYTES];
+};
+
 static struct
 {
         const struct dbus_host *host;
@@ -241,6 +271,8 @@ static struct
         short bucket[DBUS_NAME_BUCKETS]; // the first name of each bucket (by its hash), -1 for none
         short recent;                    // the name dbus_name_find found last, -1 for none (asked again only while it is used)
         struct dbus_pending pending[DBUS_PENDING];
+        struct dbus_start start[DBUS_STARTS];
+        struct dbus_wait wait[DBUS_WAITS];
         struct dbus_setting setting[DBUS_SETTINGS];
         long next_id, clients;
         unsigned long serial;
@@ -1654,6 +1686,52 @@ static int dbus_common(struct dbus_client *from, const struct dbus_message *m, c
         return 0;
 }
 
+#define DBUS_ENV_COUNT 64   // variables one UpdateActivationEnvironment may carry
+#define DBUS_ENV_NAME 64    // the longest name of one
+#define DBUS_ENV_VALUE 4096 // the longest value of one
+
+// The a{ss} that is the one argument of UpdateActivationEnvironment, every pair checked first and then (apply) given to the host's
+// environment: the pairs, or -1 when it is not an a{ss} of at most DBUS_ENV_COUNT names (letters, digits, underscores, not starting
+// with a digit) and values of the limits above, as the body holds nothing else. Nothing is given to the host unless all are right.
+static long dbus_environment_walk(const struct dbus_message *m, int apply)
+{
+        const unsigned char *p = m->bytes + m->body_at;
+        long limit = m->body_length, at = 8, stop, count = 0;
+
+        if (!dbus_equal(m->signature, "a{ss}") || limit < 8)
+                return -1;
+        stop = (long)dbus_get32(p);
+        if (stop > limit - at || at + stop != limit)
+                return -1;
+        stop += at;
+        while (at < stop)
+        {
+                long key_at, value_at, ks = 0, vs = 0, kn, vn;
+                const char *name, *value;
+
+                at = DBUS_ALIGN(at, 8);
+                key_at = at;
+                if (!dbus_value(p, &at, stop, "s", 1, &ks, 0, 0))
+                        return -1;
+                value_at = DBUS_ALIGN(at, 4);
+                if (!dbus_value(p, &at, stop, "s", 1, &vs, 0, 0))
+                        return -1;
+                name = (const char *)p + key_at + 4;
+                value = (const char *)p + value_at + 4;
+                kn = (long)dbus_get32(p + key_at);
+                vn = (long)dbus_get32(p + value_at);
+                if (++count > DBUS_ENV_COUNT || kn < 1 || kn > DBUS_ENV_NAME || vn > DBUS_ENV_VALUE || dbus_length(name) != kn || dbus_length(value) != vn ||
+                    dbus_digit((unsigned char)name[0]))
+                        return -1;
+                for (long k = 0; k < kn; k++)
+                        if (!dbus_letter((unsigned char)name[k]) && !dbus_digit((unsigned char)name[k]) && name[k] != '_')
+                                return -1;
+                if (apply && dbus.host->environment(dbus.host->context, name, value) < 0)
+                        return -2;
+        }
+        return count;
+}
+
 // A call to org.freedesktop.DBus.
 static void dbus_bus_call(struct dbus_client *from, const struct dbus_message *m)
 {
@@ -1661,7 +1739,7 @@ static void dbus_bus_call(struct dbus_client *from, const struct dbus_message *m
         {
                 DBUS_M_HELLO, DBUS_M_REQUEST_NAME, DBUS_M_RELEASE_NAME, DBUS_M_LIST_NAMES, DBUS_M_LIST_ACTIVATABLE,
                 DBUS_M_NAME_HAS_OWNER, DBUS_M_GET_NAME_OWNER, DBUS_M_GET_UID, DBUS_M_GET_PID, DBUS_M_GET_CREDS,
-                DBUS_M_START_SERVICE, DBUS_M_LIST_QUEUED, DBUS_M_ADD_MATCH, DBUS_M_REMOVE_MATCH, DBUS_M_GET_ID, DBUS_M_NOOP,
+                DBUS_M_START_SERVICE, DBUS_M_LIST_QUEUED, DBUS_M_ADD_MATCH, DBUS_M_REMOVE_MATCH, DBUS_M_GET_ID, DBUS_M_NOOP, DBUS_M_UPDATE_ENV,
         };
         static const struct
         {
@@ -1683,7 +1761,7 @@ static void dbus_bus_call(struct dbus_client *from, const struct dbus_message *m
             {"AddMatch", DBUS_M_ADD_MATCH},
             {"RemoveMatch", DBUS_M_REMOVE_MATCH},
             {"GetId", DBUS_M_GET_ID},
-            {"UpdateActivationEnvironment", DBUS_M_NOOP},
+            {"UpdateActivationEnvironment", DBUS_M_UPDATE_ENV},
             {"ReloadConfig", DBUS_M_NOOP},
         };
         char text[DBUS_NAME_TEXT + 160];
@@ -1892,6 +1970,26 @@ static void dbus_bus_call(struct dbus_client *from, const struct dbus_message *m
         case DBUS_M_GET_ID:
                 dbus_reply_string(from, m, dbus.guid, DBUS_NAME_BUS);
                 return;
+        case DBUS_M_UPDATE_ENV:
+        {
+                long done;
+
+                if (!dbus.host->environment || !dbus.host->owner || from->uid != dbus.host->owner(dbus.host->context))
+                {
+                        dbus_error_reply(from, m, "org.freedesktop.DBus.Error.AccessDenied", "Only the bus's own user may change what services start with", DBUS_NAME_BUS);
+                        return;
+                }
+                done = dbus_environment_walk(m, 0);
+                if (done >= 0)
+                        done = dbus_environment_walk(m, 1);
+                if (done == -1)
+                        dbus_error_reply(from, m, "org.freedesktop.DBus.Error.InvalidArgs", "UpdateActivationEnvironment takes a few names and values", DBUS_NAME_BUS);
+                else if (done < 0)
+                        dbus_error_reply(from, m, "org.freedesktop.DBus.Error.Failed", "The environment could not be changed", DBUS_NAME_BUS);
+                else
+                        dbus_reply_empty(from, m, DBUS_NAME_BUS);
+                return;
+        }
         case DBUS_M_NOOP:
                 dbus_reply_empty(from, m, DBUS_NAME_BUS);
                 return;
