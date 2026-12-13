@@ -309,12 +309,6 @@ static fn mixer_output_describe(int id, struct ui_row address_to row)
         row->cell_dim = device->flags & AUDIO_STATE_DEVICE_ACTIVE ? 1u << MIXER_COLUMN_MIRROR : 0;
 }
 
-static fn mixer_damaged(int top, int bottom)
-{
-        (void)top, (void)bottom;
-        mixer.dirty = true;
-}
-
 // The Outputs table's rows from the page copied.
 static fn mixer_outputs_list(void)
 {
@@ -322,7 +316,7 @@ static fn mixer_outputs_list(void)
         const struct audio_state address_to page = &mixer.big->copy;
 
         if (!l->ids)
-                l->ids = AUDIO_STATE_DEVICES + 1, l->describe = mixer_output_describe, l->damaged = mixer_damaged, l->hover = l->down = -1, l->focus = -1;
+                l->ids = AUDIO_STATE_DEVICES + 1, l->describe = mixer_output_describe, l->dirty = &mixer.dirty, l->hover = l->down = -1, l->focus = -1;
         ui_list_begin(l);
         for (unsigned int k = 0; mixer.have && k <= page->devices && k <= AUDIO_STATE_DEVICES; k++)
                 if (!ui_list_add(l, (int)k))
