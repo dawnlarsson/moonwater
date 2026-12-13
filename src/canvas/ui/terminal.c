@@ -1249,14 +1249,9 @@ static void terminal_tabs_paint(unsigned int address_to whole, const struct wind
                 terminal_fill(whole, (int)(terminal.pad + column * terminal.cell_w), 0, terminal.cell_w, tbh, terminal_ground(frame, 0, column), false);
         if (terminal.width > grid_end)
                 terminal_fill(whole, (int)grid_end, 0, terminal.width - grid_end, tbh, terminal_ground(frame, 0, COLUMNS - 1), false);
-        paper = terminal_ground(frame, 0, 0) & 0xffffffu, ink = terminal_default_ink();
-        {
-                unsigned int lp = ui_luminance(paper), li = ui_luminance(ink);
-
-                if ((lp > li ? lp - li : li - lp) < 96)
-                        ink = lp < 128 ? 0xffffffu : 0x000000u;
-        }
-        sub = terminal_blend(paper, ink, UI_CARET_FULL * 70 / 100) & 0xffffffu;
+        paper = terminal_ground(frame, 0, 0) & 0xffffffu;
+        ink = ui_contrast_mix(terminal_default_ink(), paper, window_contrast(paper), UI_READABLE) & 0xffffffu;
+        sub = ui_glass_quiet(paper, ink);
         ops.ink = ink ? ink : 0x010101u, ops.sub = sub ? sub : 0x010101u, ops.accent = ops.ink;
         terminal_tabs.dock.flags |= UI_TAB_TRANSPARENT;
         ui_dock_ws_draw(&kit, &terminal_tabs.dock, 0, 0, (int)terminal.width, (int)tbh, &ops);
