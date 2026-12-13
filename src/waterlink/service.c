@@ -3753,12 +3753,6 @@ static p8 link_fs_put_frame(struct link_fs_buf address_to out, p32 req_id,
         return true;
 }
 
-static fn link_fs_reply_put(struct link_fs_buf address_to out, p32 req_id,
-                            p8 op, const p8 address_to body, positive body_len)
-{
-        (void)link_fs_put_frame(out, req_id, op, body, body_len);
-}
-
 static b32 link_fs_extract_path(const p8 address_to payload, positive plen,
                                 positive len_at, p8 address_to path,
                                 positive room)
@@ -3786,7 +3780,7 @@ static fn link_fs_reply_err(struct link_fs_buf address_to out, p32 req_id,
 {
         p8 body[4];
         link_fs_put32(body, (p32)status);
-        link_fs_reply_put(out, req_id, op, body, 4);
+        (void)link_fs_put_frame(out, req_id, op, body, 4);
 }
 
 #if !defined(MACOS)
@@ -3966,7 +3960,7 @@ static fn link_fs_handle_info(struct link_fs_buf address_to out, p32 req_id)
             (mounts_at = body.len, link_fs_mounts(address_of body)))
         {
                 link_fs_put32(body.data + mounts_at - 4, (p32)(body.len - mounts_at));
-                link_fs_reply_put(out, req_id, FS_OP_INFO, body.data, body.len);
+                (void)link_fs_put_frame(out, req_id, FS_OP_INFO, body.data, body.len);
         }
         else
                 link_fs_reply_err(out, req_id, FS_OP_INFO, -12);
@@ -4168,7 +4162,7 @@ static fn link_fs_handle_list(struct link_fs_buf address_to out, p32 req_id,
 #endif
         if (body.len >= 8)
                 link_fs_put32(body.data + 4, count);
-        link_fs_reply_put(out, req_id, FS_OP_LIST, body.data, body.len);
+        (void)link_fs_put_frame(out, req_id, FS_OP_LIST, body.data, body.len);
         link_fs_buf_free(address_of body);
 }
 
@@ -4217,7 +4211,7 @@ static fn link_fs_handle_stat(struct link_fs_buf address_to out, p32 req_id,
 #endif
         link_fs_put32(body + 49, facts.owner);
         link_fs_put32(body + 53, facts.group);
-        link_fs_reply_put(out, req_id, FS_OP_STAT, body, sizeof body);
+        (void)link_fs_put_frame(out, req_id, FS_OP_STAT, body, sizeof body);
 }
 
 static fn link_fs_handle_read(struct link_fs_buf address_to out, p32 req_id,
@@ -4315,7 +4309,7 @@ static fn link_fs_handle_read(struct link_fs_buf address_to out, p32 req_id,
         link_fs_put64(body.data + 4, facts.size);
         body.data[12] = eof;
         link_fs_put32(body.data + 13, (p32)got);
-        link_fs_reply_put(out, req_id, FS_OP_READ, body.data, body.len);
+        (void)link_fs_put_frame(out, req_id, FS_OP_READ, body.data, body.len);
         link_fs_buf_free(address_of body);
 }
 
