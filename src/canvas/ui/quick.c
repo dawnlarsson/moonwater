@@ -120,20 +120,20 @@ static bipolar quick_word(const char address_to path, char address_to into, posi
         return got;
 }
 
-// A radio as its verb has it: its word on or off, or with none, on when something is remembered for it.
+// A radio as its verb has it (radio_kept): its word on, any other word off, and with none, on when something is remembered for it.
 static b32 quick_radio(const char address_to power, const char address_to list)
 {
         char word[16], some[2];
         if (quick_word(power, word, sizeof(word)) >= 0)
-                return string_equals((string_address)word, (string_address) "on") || string_equals((string_address)word, (string_address) "1");
+                return string_equals((string_address)word, (string_address) "on");
         return file_slurp_once_at(AT_FDCWD, (string_address)list, (p8 address_to)some, sizeof(some)) > 0;
 }
 
-// Airplane mode as tune.c has it: the key kept, with every radio off.
-static b32 quick_airplane(b32 wifi, b32 bluetooth)
+// Airplane mode as tune.c has it: the key kept in its file (QUICK_TUNE), with every radio off.
+static b32 quick_airplane(const char address_to tune, b32 wifi, b32 bluetooth)
 {
         char text[512];
-        bipolar got = file_slurp_once_at(AT_FDCWD, (string_address)QUICK_TUNE, (p8 address_to)text, sizeof(text) - 1);
+        bipolar got = file_slurp_once_at(AT_FDCWD, (string_address)tune, (p8 address_to)text, sizeof(text) - 1);
         if (got <= 0 || wifi || bluetooth)
                 return false;
         text[got] = 0;
@@ -249,7 +249,7 @@ static b32 quick_files(b64 now)
         memory_copy(had, quick.state, sizeof(had));
         quick.state[QUICK_WIFI] = quick_radio(QUICK_WIFI_POWER, QUICK_WIFI_LIST);
         quick.state[QUICK_BLUETOOTH] = quick_radio(QUICK_BLUETOOTH_POWER, QUICK_BLUETOOTH_LIST);
-        quick.state[QUICK_AIRPLANE] = quick_airplane(quick.state[QUICK_WIFI], quick.state[QUICK_BLUETOOTH]);
+        quick.state[QUICK_AIRPLANE] = quick_airplane(QUICK_TUNE, quick.state[QUICK_WIFI], quick.state[QUICK_BLUETOOTH]);
         quick.state[QUICK_DARK] = table && table->themed && table->theme == UI_THEME_DARK;
         for (int k = 0; k < QUICK_TILES; k++)
         {

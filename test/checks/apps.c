@@ -11375,6 +11375,214 @@ static void record_rows(void)
         compositor.scanout = saved_scanout, compositor.width = saved_width, compositor.height = saved_height, compositor.scanout_pitch = saved_pitch;
 }
 
+#if MOONWATER_UI_NOTICES
+/*
+        The flyouts the panel's cells open: the calendar's month page (its weeks from the language's first day, every month of two
+        centuries in six weeks), its list from a board (the programs' notifications first, then errors, then warnings) and Clear all;
+        quick settings' tiles from the files the radios' verbs keep, the battery's time left and the foot's words.
+*/
+static fn flyouts_put(const char address_to folder, const char address_to leaf, const char address_to text)
+{
+        p8 path[160];
+        bipolar handle;
+
+        if (!string_join(path, sizeof(path), (string_address)folder, (string_address)leaf))
+                return;
+        system_remove_at(AT_FDCWD, (string_address)path, 0);
+        if (!text)
+                return;
+        handle = system_open_at_mode(AT_FDCWD, path, FILE_CREATE | FILE_WRITE | O_CLOEXEC, 0644);
+        if (handle >= 0)
+        {
+                system_call_3(syscall(write), (positive)handle, (positive)text, string_length((string_address)text));
+                system_close((positive)handle);
+        }
+}
+
+static struct windows *flyouts_table_scratch;
+static struct notices_calendar flyouts_calendar;
+static struct quick_big flyouts_quick;
+
+static fn check_flyouts(void)
+{
+        static const char address_to const leaves[] = {"/wifi.power", "/wifi", "/tune", "/BAT0/energy_now", "/BAT0/power_now", "/BAT0/charge_now",
+                                                     "/BAT0/current_now"};
+        struct ui_month m;
+        struct windows *table;
+        p8 root[64], path[96];
+        char text[128];
+        int bad = 0, months = 0, at;
+        b32 in;
+
+        //      The days of the week and of the months, at dates whose weekday is known, before and after the clock's day 0.
+        check("flyouts: a date's weekday (1970-01-01 Thursday, 1969-12-31 Wednesday, 2000-01-01 Saturday, 2024-02-29 Thursday, 2026-12-13 Sunday)",
+              ui_month_weekday(1970, 1, 1) == 4 && ui_month_weekday(1969, 12, 31) == 3 && ui_month_weekday(2000, 1, 1) == 6 &&
+                  ui_month_weekday(2024, 2, 29) == 4 && ui_month_weekday(2026, 12, 13) == 0);
+        check("flyouts: February has 29 days in 2024 and 2000, 28 in 2023 and 1900; April 30, December 31",
+              ui_month_days(2024, 2) == 29 && ui_month_days(2000, 2) == 29 && ui_month_days(2023, 2) == 28 && ui_month_days(1900, 2) == 28 &&
+                  ui_month_days(2026, 4) == 30 && ui_month_days(2026, 12) == 31);
+        //      Every month from 1900 to 2100 from each first day: its page leads with the days of the month before, holds the month from day 1,
+        //      fits six weeks, runs into the month after; and the next month starts on the weekday this one ends after.
+        for (int year = 1900; year <= 2100; year++)
+                for (int month = 1; month <= 12; month++, months++)
+                {
+                        int weekday = ui_month_weekday(year, month, 1), days = ui_month_days(year, month);
+                        bad += (weekday + days) % 7 != ui_month_weekday(month == 12 ? year + 1 : year, month == 12 ? 1 : month + 1, 1);
+                        for (int first = 0; first < 7; first++)
+                        {
+                                ui_month_lay(&m, year, month, first, 0, 0, 0);
+                                bad += m.lead < 0 || m.lead > 6 || m.lead + m.days > 7 * UI_MONTH_WEEKS || (m.lead + first) % 7 != weekday;
+                                bad += ui_month_cell(&m, m.lead, &in) != 1 || !in || ui_month_cell(&m, m.lead + m.days - 1, &in) != days || !in;
+                                bad += m.lead && (ui_month_cell(&m, m.lead - 1, &in) != m.before || in);
+                                bad += m.lead + m.days < 7 * UI_MONTH_WEEKS && (ui_month_cell(&m, m.lead + m.days, &in) != 1 || in);
+                        }
+                }
+        check("flyouts: every month of 1900 to 2100, from each first day, is its days in six weeks after the month before's", months == 201 * 12 && !bad);
+        ui_month_lay(&m, 2024, 2, 1, 2024, 2, 29);
+        check("flyouts: February 2024 from Monday leads with Jan 29 to 31, ends on the 29th (today) and runs into March 1",
+              m.lead == 3 && m.before == 31 && m.today == 29 && ui_month_cell(&m, 0, &in) == 29 && !in && ui_month_cell(&m, 31, &in) == 29 && in &&
+                  ui_month_cell(&m, 32, &in) == 1 && !in);
+        ui_month_lay(&m, 2026, 3, 1, 2026, 12, 13);
+        check("flyouts: March 2026 from Monday starts its 1st, a Sunday, at the end of the first week and needs the sixth; today is not on it",
+              m.lead == 6 && !m.today && ui_month_cell(&m, 0, &in) == 23 && !in && ui_month_cell(&m, 36, &in) == 31 && in && ui_month_cell(&m, 41, &in) == 5 && !in);
+        ui_month_lay(&m, 2026, 13, 0, 0, 0, 0);
+        check("flyouts: the month after December 2026 is January 2027 (a Friday's 1st), and the month before January 2027 December 2026",
+              m.year == 2027 && m.month == 1 && m.lead == 5 && m.before == 31);
+        ui_month_lay(&m, 2027, 0, 6, 0, 0, 0);
+        check("flyouts: month 0 is the year before's December, from Saturday its Tuesday 1st three days in", m.year == 2026 && m.month == 12 && m.lead == 3);
+
+        //      The language's week and words: Monday unless its file says (he Sunday, ar and fa Saturday), the month and the date in its words.
+        language_take(0);
+        ui_month_lay(&m, 2026, 12, language_week(), 2026, 12, 13);
+        ui_month_title(&m, text, sizeof(text));
+        check("flyouts: English starts the week on Monday and says December 2026", language_week() == 1 && string_equals((string_address)text, (string_address) "December 2026"));
+        ui_date_line(text, sizeof(text), 2026, 12, 13);
+        check("flyouts: and the date in full, Sunday 13 December", string_equals((string_address)text, (string_address) "Sunday 13 December"));
+        language_take('d' | 'e' << 8);
+        ui_month_title(&m, text, sizeof(text));
+        at = string_equals((string_address)text, (string_address) "Dezember 2026");
+        ui_date_line(text, sizeof(text), 2026, 12, 13);
+        check("flyouts: German starts on Monday and says Dezember 2026 and Sonntag, 13. Dezember",
+              language_week() == 1 && at && string_equals((string_address)text, (string_address) "Sonntag, 13. Dezember"));
+        language_take('h' | 'e' << 8);
+        at = language_week();
+        language_take('a' | 'r' << 8);
+        at = at * 10 + language_week();
+        language_take('f' | 'a' << 8);
+        at = at * 10 + language_week();
+        check("flyouts: Hebrew's week starts on Sunday, Arabic's and Persian's on Saturday", at == 66);
+        language_take(0);
+
+        //      The calendar's list from a board: a program's notification (its summary and body a dash apart), a kernel notice and a radio's
+        //      warning, in that order whatever order they were put in; Clear all takes the first two and leaves the radio's.
+        table = windows_scratch_fresh(&flyouts_table_scratch);
+        if (!table)
+        {
+                check("flyouts: the table is made", false);
+                return;
+        }
+        windows_issue_set(table, "wifi", WINDOWS_ISSUE_WARNING, WINDOWS_ISSUE_RADIO, 0, 0, "no firmware");
+        windows_issue_set(table, "storage", WINDOWS_ISSUE_ERROR, WINDOWS_ISSUE_KERNEL_STORAGE, 2, 125, "nvme0: I/O error");
+        windows_issue_set(table, "Mail", WINDOWS_ISSUE_WARNING, WINDOWS_ISSUE_NOTIFICATION, 7, 1, "New mail - From Ada: lunch?");
+        notices.own.table = table, notices.page = &flyouts_calendar;
+        notices_calendar_read();
+        check("flyouts: the calendar lists the notification first, its program, summary and body, with the kit's note",
+              flyouts_calendar.listed == 3 && flyouts_calendar.clearable && string_equals((string_address)flyouts_calendar.app[0], (string_address) "Mail") &&
+                  string_equals((string_address)flyouts_calendar.title[0], (string_address) "New mail") &&
+                  string_equals((string_address)flyouts_calendar.body[0], (string_address) "From Ada: lunch?") && flyouts_calendar.glyph[0] == UI_ICON_NOTE &&
+                  !flyouts_calendar.when[0][0]);
+        check("flyouts: then the kernel's error, how long ago it came, in the error's ink; then the radio's warning, no time",
+              string_equals((string_address)flyouts_calendar.title[1], (string_address) "nvme0: I/O error") &&
+                  string_equals((string_address)flyouts_calendar.when[1], (string_address) "2 min ago") &&
+                  flyouts_calendar.ink[1] == (ui_role(UI_ERROR) | 0xff000000u) && flyouts_calendar.glyph[1] == UI_ICON_SETTINGS &&
+                  string_equals((string_address)flyouts_calendar.title[2], (string_address) "no firmware") && !flyouts_calendar.when[2][0] &&
+                  flyouts_calendar.ink[2] == (ui_role(UI_WARNING) | 0xff000000u));
+        notices_clear(0);
+        check("flyouts: Clear all takes the notification and the kernel's notice off the board and leaves the radio's warning",
+              flyouts_calendar.listed == 1 && !flyouts_calendar.clearable && string_equals((string_address)flyouts_calendar.title[0], (string_address) "no firmware"));
+
+        //      Quick settings' tiles read the files the verbs keep, from a tree of the check's own.
+        string_copy_bounded(root, (string_address) "/tmp/flyouts-XXXXXX", sizeof(root));
+        if (is_null(mkdtemp((char *)root)))
+        {
+                check("flyouts: a temporary tree can be made", false);
+                return;
+        }
+        string_join(path, sizeof(path), (string_address)root, (string_address) "/BAT0");
+        system_make_directory_at(AT_FDCWD, path, 0755);
+#define FLYOUT_FILE(leaf) (string_join(path, sizeof(path), (string_address)root, (string_address)(leaf)), (const char address_to)path)
+        at = !quick_radio(FLYOUT_FILE("/wifi.power"), "/tmp/flyouts-none/wifi");
+        flyouts_put((const char address_to)root, "/wifi", "home\n");
+        at += quick_radio(FLYOUT_FILE("/wifi.power"), "/tmp/flyouts-none/wifi") == false;
+        {
+                char list[96];
+                string_copy_bounded((string_address)list, (string_address)FLYOUT_FILE("/wifi"), sizeof(list));
+                at += quick_radio(FLYOUT_FILE("/wifi.power"), list) == true;
+                flyouts_put((const char address_to)root, "/wifi.power", "off\n");
+                at += quick_radio(FLYOUT_FILE("/wifi.power"), list) == false;
+                flyouts_put((const char address_to)root, "/wifi.power", "on\n");
+                at += quick_radio(FLYOUT_FILE("/wifi.power"), list) == true;
+                flyouts_put((const char address_to)root, "/wifi.power", "1\n");
+                at += quick_radio(FLYOUT_FILE("/wifi.power"), list) == false;
+        }
+        check("flyouts: a radio is on by its word on, off by any other, and with none on when something is remembered for it", at == 6);
+        flyouts_put((const char address_to)root, "/tune", "charge 80\nairplane wifi\n");
+        at = quick_airplane(FLYOUT_FILE("/tune"), false, false) && !quick_airplane(FLYOUT_FILE("/tune"), true, false) &&
+             !quick_airplane(FLYOUT_FILE("/tune"), false, true);
+        flyouts_put((const char address_to)root, "/tune", "noairplane wifi\n");
+        at = at && !quick_airplane(FLYOUT_FILE("/tune"), false, false) && !quick_airplane("/tmp/flyouts-none/tune", false, false);
+        check("flyouts: airplane mode is its key kept with both radios off, and nothing else", at);
+        quick.state[QUICK_DARK] = false, quick.asked[QUICK_DARK] = true, quick.want[QUICK_DARK] = true;
+        at = quick_on(QUICK_DARK);
+        quick.asked[QUICK_DARK] = false;
+        check("flyouts: a tile shows what was asked while it is asked, and the system's state after", at && !quick_on(QUICK_DARK));
+
+        //      The battery's time left at the rate it goes, and the foot's line for it.
+        battery_root = (string_address)root;
+        flyouts_put((const char address_to)root, "/BAT0/energy_now", "30000000\n");
+        flyouts_put((const char address_to)root, "/BAT0/power_now", "10000000\n");
+        at = battery_minutes((string_address) "BAT0") == 180;
+        flyouts_put((const char address_to)root, "/BAT0/power_now", "0\n");
+        at = at && battery_minutes((string_address) "BAT0") == -1;
+        flyouts_put((const char address_to)root, "/BAT0/power_now", "1\n");
+        at = at && battery_minutes((string_address) "BAT0") == -1;
+        flyouts_put((const char address_to)root, "/BAT0/energy_now", null);
+        flyouts_put((const char address_to)root, "/BAT0/power_now", null);
+        flyouts_put((const char address_to)root, "/BAT0/charge_now", "2000000\n");
+        flyouts_put((const char address_to)root, "/BAT0/current_now", "4000000\n");
+        at = at && battery_minutes((string_address) "BAT0") == 30;
+        check("flyouts: the minutes left are energy over power (180), or charge over current (30), and none with no rate or past 1000 h", at);
+        quick.big = &flyouts_quick, quick.have = false;
+        quick.battery = 82, quick.minutes = 190, quick.charging = BATTERY_DISCHARGING;
+        quick_words();
+        at = string_equals((string_address)flyouts_quick.battery_line, (string_address) "82% \xc2\xb7 3 h 10 min left") &&
+             string_equals((string_address)flyouts_quick.output_line, (string_address) "Sound server is off");
+        quick.minutes = 45;
+        quick_words();
+        at = at && string_equals((string_address)flyouts_quick.battery_line, (string_address) "82% \xc2\xb7 45 min left");
+        quick.charging = BATTERY_CHARGING;
+        quick_words();
+        at = at && string_equals((string_address)flyouts_quick.battery_line, (string_address) "82% \xc2\xb7 charging");
+        quick.have = true, quick.battery = 100, quick.charging = BATTERY_FULL;
+        string_copy_bounded((string_address)flyouts_quick.copy.device, (string_address) "Speakers", sizeof(flyouts_quick.copy.device));
+        quick_words();
+        at = at && string_equals((string_address)flyouts_quick.battery_line, (string_address) "100% \xc2\xb7 full") &&
+             string_equals((string_address)flyouts_quick.output_line, (string_address) "Output: Speakers");
+        check("flyouts: the foot says 82% \xc2\xb7 3 h 10 min left, 45 min left, charging and full, and the output by its device's name", at);
+        language_take('d' | 'e' << 8);
+        quick.charging = BATTERY_DISCHARGING, quick.battery = 82, quick.minutes = 190;
+        quick_words();
+        check("flyouts: and in German, 82% \xc2\xb7 noch 3 h 10 min", string_equals((string_address)flyouts_quick.battery_line, (string_address) "82% \xc2\xb7 noch 3 h 10 min"));
+        language_take(0);
+#undef FLYOUT_FILE
+        for (unsigned int k = 0; k < sizeof(leaves) / sizeof(leaves[0]); k++)
+                flyouts_put((const char address_to)root, leaves[k], null);
+        string_join(path, sizeof(path), (string_address)root, (string_address) "/BAT0");
+        system_remove_at(AT_FDCWD, path, AT_REMOVEDIR);
+        system_remove_at(AT_FDCWD, root, AT_REMOVEDIR);
+}
+#endif
+
 /* Each top-level group of this run is a child of its own: a group that dies by a signal is one CRASHED line and the run goes on,
    and a group that fails counts once in the report. The children share the run's state as it stood at their fork, so a group that
    passed only because an earlier group set something up shows up as a finding. */
@@ -12071,6 +12279,7 @@ b32 main()
 #if MOONWATER_UI_NOTICES
         GROUP("check_notices_dot", check_notices_dot());
         GROUP("check_notices_alert_hidpi", check_notices_alert_hidpi());
+        GROUP("check_flyouts", check_flyouts());
 #endif
 #endif
 #if MOONWATER_UI_SETTINGS
