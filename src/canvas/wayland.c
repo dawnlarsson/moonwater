@@ -1704,10 +1704,17 @@ static void wayland_surface_target_pixels(const struct wayland_surface *s, const
                                           const struct wayland_buffer *b, long *ow, long *oh)
 {
         long bw_t, bh_t, disp = s->told120 > 0 ? s->told120 : WAYLAND_UNIT;
+        long scale = st->scale > 0 ? st->scale : 1;
 
         wayland_transformed_size(b->width, b->height, st->transform, &bw_t, &bh_t);
-        *ow = wayland_min(st->dst_w > 0 ? wayland_pixels(st->dst_w, disp) : st->src_w > 0 ? (st->src_w * st->scale + 255) / 256 : bw_t, WAYLAND_DIMENSION);
-        *oh = wayland_min(st->dst_w > 0 ? wayland_pixels(st->dst_h, disp) : st->src_w > 0 ? (st->src_h * st->scale + 255) / 256 : bh_t, WAYLAND_DIMENSION);
+        *ow = wayland_min(st->dst_w > 0 ? wayland_pixels(st->dst_w, disp)
+                          : st->src_w > 0 ? (st->src_w * disp + 256 * WAYLAND_UNIT / 2) / (256 * WAYLAND_UNIT)
+                          : disp == scale * WAYLAND_UNIT ? bw_t
+                          : wayland_max(1, (bw_t * disp + scale * WAYLAND_UNIT / 2) / (scale * WAYLAND_UNIT)), WAYLAND_DIMENSION);
+        *oh = wayland_min(st->dst_w > 0 ? wayland_pixels(st->dst_h, disp)
+                          : st->src_w > 0 ? (st->src_h * disp + 256 * WAYLAND_UNIT / 2) / (256 * WAYLAND_UNIT)
+                          : disp == scale * WAYLAND_UNIT ? bh_t
+                          : wayland_max(1, (bh_t * disp + scale * WAYLAND_UNIT / 2) / (scale * WAYLAND_UNIT)), WAYLAND_DIMENSION);
 }
 
 static inline int wayland_surface_is_opaque_at(const struct wayland_surface *s, const struct wayland_surf_state *st, const struct wayland_buffer *b)
@@ -2219,7 +2226,7 @@ static void wayland_state_apply(struct wayland_surface *s, long tw, long th, lon
 
 static inline long wayland_commit_scale(const struct wayland_surface *s)
 {
-        return s->pending.dst_w > 0 ? (s->told120 > 0 ? s->told120 : WAYLAND_UNIT) : WAYLAND_UNIT * s->pending.scale;
+        return s->told120 > 0 ? s->told120 : WAYLAND_UNIT;
 }
 
 static long wayland_viewport_error(const struct wayland_surf_state *st, const struct wayland_buffer *b)
