@@ -7383,9 +7383,8 @@ struct ui_control
         int at;
         int x, y, w, h;                    // logical pixels
         const char address_to label;
-        int icon; // optional symbol in place of label (UI_ICON_* + 1, 0 none)
         int count;
-        int role;                          // a badge's, a callout's, a text's colour role; a text's type in variant
+        int role;                          // a badge's, a callout's, a text's colour role; a button's icon (UI_ICON_* + 1); a text's type in variant
         // The pointer.
         b32 hover, down, moved, focused;
         int item;                          // the item under the pointer or pressed
@@ -7826,10 +7825,10 @@ static fn ui_button_draw(struct ui address_to ui, struct ui_control address_to c
                 struct ui_place place = {sx, sy, ox, oy, tx, ty};
                 ui_kit_ripples(ui, c, ui_q8(ui, c->x - 8), ui_q8(ui, c->y - 8), &place, &face, ink);
         }
-        if (c->icon > 0 && (!c->label || !c->label[0]) && !(c->working && !c->disabled))
+        if (c->role > 0 && (!c->label || !c->label[0]) && !(c->working && !c->disabled))
         {
                 int side = (int)(ui_em(ui, 18) >> 6);
-                ui_icon(ui, c->icon - 1, (ox + tx) / 256 - side / 2, (oy + ty) / 256 - side / 2, side, 0, ink);
+                ui_icon(ui, c->role - 1, (ox + tx) / 256 - side / 2, (oy + ty) / 256 - side / 2, side, 0, ink);
                 return;
         }
         width = ui_kit_measure(ui, (string_address)c->label, type);
@@ -20726,8 +20725,8 @@ static struct ui_control address_to ui_list_trailing(struct ui address_to ui, st
                 c->role = row->badge == UI_ROW_BADGE_ERROR ? UI_ERROR : UI_WARNING, c->label = row->badge_words, ui_control_size(ui, c);
         else if (kind == UI_BUTTON)
         {
-                c->icon = (!row->words || !row->words[0]) ? row->icon : 0;
-                if (c->icon > 0)
+                c->role = (!row->words || !row->words[0]) ? row->icon : 0;
+                if (c->role > 0)
                         c->variant = UI_BUTTON_TEXT, c->label = "", c->disabled = row->dim, c->w = 32;
                 else
                 {
