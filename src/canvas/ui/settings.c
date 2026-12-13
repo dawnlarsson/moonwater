@@ -4006,7 +4006,7 @@ static fn settings_dialog_result(const char address_to tag, const char address_t
         struct settings_dialog address_to d = &settings_dialog;
         string_copy_bounded((string_address)d->tag, (string_address)tag, sizeof(d->tag));
         settings_dialog_set(settings_dialog_add(0, reason, string_length((string_address)reason)));
-        d->phase = d->kind == SETTINGS_DIALOG_CONNECT ? SETTINGS_DIALOG_TYPING : SETTINGS_DIALOG_DONE, d->closes = 0;
+        d->phase = (d->kind == SETTINGS_DIALOG_CONNECT || settings_dialog_is_ai(d->kind)) ? SETTINGS_DIALOG_TYPING : SETTINGS_DIALOG_DONE, d->closes = 0;
         if (d->kind == SETTINGS_DIALOG_CONNECT)
         {
                 d->focus = field >= 0 ? field : d->focus;
@@ -5781,6 +5781,18 @@ static fn settings_item_activate(int row, const struct settings_item address_to 
                 settings_feed_ai(), settings_rebuild();
                 settings_say((string_address)item->label);
         }
+        else if (item->kind == SETTINGS_AI && item->where == SETTINGS_AI_APPS && item->detail[0])
+        {
+                string_address words[4] = {(string_address) "/bin/sh", (string_address) "-c", (string_address)item->detail, null};
+                bipolar pid = system_fork();
+                if (pid == 0)
+                {
+                        system_call(syscall(setsid));
+                        system_call_3(syscall(execve), (positive)words[0], (positive)words, (positive)environ);
+                        exit(127);
+                }
+                settings_say((string_address)item->label);
+        }
         else if (item->kind == SETTINGS_ADD && settings_item_in(item, SETTINGS_AI_LIST))
                 settings_dialog_open(item->where == SETTINGS_AI_SERVERS ? SETTINGS_DIALOG_AI_SERVER : SETTINGS_DIALOG_AI_PROVIDER, row);
         else if (item->kind == SETTINGS_ADD)
@@ -6387,6 +6399,8 @@ static fn settings_describe_item(int id, const struct settings_item address_to i
                 row->value = row->cells[2];
                 row->dim = string_equals((string_address)item->state, (string_address) "not running");
                 row->remove = item->where == SETTINGS_AI_EXTERNALS;
+                if (item->where == SETTINGS_AI_APPS && item->detail[0])
+                        row->kind = UI_ROW_BUTTON, row->words = "Open";
                 return;
         }
         if (item->kind == SETTINGS_KEY)
