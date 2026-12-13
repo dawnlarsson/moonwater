@@ -414,18 +414,7 @@ static b32 editor_ext_is(const char address_to name, const char address_to ext)
 {
         positive nlen = string_length((string_address)name), elen = string_length((string_address)ext);
 
-        if (nlen <= elen || name[nlen - elen - 1] != '.')
-                return false;
-        for (positive i = 0; i < elen; i++)
-        {
-                unsigned char a = (unsigned char)name[nlen - elen + i], b = (unsigned char)ext[i];
-
-                if (a >= 'A' && a <= 'Z')
-                        a = (unsigned char)(a + ('a' - 'A'));
-                if (a != b)
-                        return false;
-        }
-        return true;
+        return nlen > elen && name[nlen - elen - 1] == '.' && !memory_compare_ascii_case(name + nlen - elen, ext, elen);
 }
 
 static b32 editor_is_binary(const char address_to path, const p8 address_to bytes, positive length)
