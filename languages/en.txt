@@ -337,7 +337,6 @@ quick_battery_full	2566	%d%% · full
 quick_battery_hours	eb5e	%1$d%% · %2$d h %3$d min left
 quick_battery_minutes	5300	%1$d%% · %2$d min left
 quick_dark	6ed8	Dark mode
-quick_output	30c6	Output: %s
 settings_about_discord	0061	Join the community: %s
 settings_about_github	b59f	Report bugs and issues: %s
 settings_about_header	96de	About

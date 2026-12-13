@@ -4421,7 +4421,6 @@ LANGUAGE_ID(quick_battery_full, "%d%% · full") \
 LANGUAGE_ID(quick_battery_hours, "%1$d%% · %2$d h %3$d min left") \
 LANGUAGE_ID(quick_battery_minutes, "%1$d%% · %2$d min left") \
 LANGUAGE_ID(quick_dark, "Dark mode") \
-LANGUAGE_ID(quick_output, "Output: %s") \
 LANGUAGE_ID(settings_about_discord, "Join the community: %s") \
 LANGUAGE_ID(settings_about_github, "Report bugs and issues: %s") \
 LANGUAGE_ID(settings_about_header, "About") \

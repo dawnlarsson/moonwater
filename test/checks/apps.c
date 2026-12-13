@@ -11552,23 +11552,21 @@ static fn check_flyouts(void)
         flyouts_put((const char address_to)root, "/BAT0/current_now", "4000000\n");
         at = at && battery_minutes((string_address) "BAT0") == 30;
         check("flyouts: the minutes left are energy over power (180), or charge over current (30), and none with no rate or past 1000 h", at);
-        quick.big = &flyouts_quick, quick.have = false;
+        quick.big = &flyouts_quick, quick.bright = 40;
         quick.battery = 82, quick.minutes = 190, quick.charging = BATTERY_DISCHARGING;
         quick_words();
         at = string_equals((string_address)flyouts_quick.battery_line, (string_address) "82% \xc2\xb7 3 h 10 min left") &&
-             string_equals((string_address)flyouts_quick.output_line, (string_address) "Sound server is off");
+             string_equals((string_address)flyouts_quick.bright_said, (string_address) "40%");
         quick.minutes = 45;
         quick_words();
         at = at && string_equals((string_address)flyouts_quick.battery_line, (string_address) "82% \xc2\xb7 45 min left");
         quick.charging = BATTERY_CHARGING;
         quick_words();
         at = at && string_equals((string_address)flyouts_quick.battery_line, (string_address) "82% \xc2\xb7 charging");
-        quick.have = true, quick.battery = 100, quick.charging = BATTERY_FULL;
-        string_copy_bounded((string_address)flyouts_quick.copy.device, (string_address) "Speakers", sizeof(flyouts_quick.copy.device));
+        quick.battery = 100, quick.charging = BATTERY_FULL;
         quick_words();
-        at = at && string_equals((string_address)flyouts_quick.battery_line, (string_address) "100% \xc2\xb7 full") &&
-             string_equals((string_address)flyouts_quick.output_line, (string_address) "Output: Speakers");
-        check("flyouts: the foot says 82% \xc2\xb7 3 h 10 min left, 45 min left, charging and full, and the output by its device's name", at);
+        at = at && string_equals((string_address)flyouts_quick.battery_line, (string_address) "100% \xc2\xb7 full");
+        check("flyouts: the foot says 82% \xc2\xb7 3 h 10 min left, 45 min left, charging and full, and the brightness its percent", at);
         language_take('d' | 'e' << 8);
         quick.charging = BATTERY_DISCHARGING, quick.battery = 82, quick.minutes = 190;
         quick_words();
