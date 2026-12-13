@@ -32,6 +32,7 @@
 #define SOFTWARE_STATUS 512   // the status line's bytes
 #define SOFTWARE_TEXT 256     // the words searched for
 #define SOFTWARE_AUTOUPDATE_PATH "/root/software.autoupdate"
+#define SOFTWARE_MODAL_LINES 8
 
 enum
 {
@@ -112,6 +113,13 @@ static struct
         struct ui_text custom_field;
         struct ui_control custom_well;
         struct ui_control custom_btn[2]; // 0: Cancel, 1: Save
+        b32 modal_open;
+        b32 modal_running;
+        b32 modal_failed;
+        char modal_title[SOFTWARE_STATUS];
+        char modal_lines[SOFTWARE_MODAL_LINES][SOFTWARE_STATUS];
+        int modal_count;
+        struct ui_control modal_btn;
 } software;
 
 static struct ui_app software_app;
@@ -467,6 +475,26 @@ static fn software_rebuild(void)
 
 /* ---- the jobs ---- */
 
+static fn software_modal_push(const char address_to text)
+{
+        if (!text || !text[0])
+                return;
+        if (software.modal_count >= SOFTWARE_MODAL_LINES)
+        {
+                for (int at = 1; at < SOFTWARE_MODAL_LINES; at++)
+                        string_copy_bounded((string_address)software.modal_lines[at - 1], (string_address)software.modal_lines[at], sizeof(software.modal_lines[0]));
+                software.modal_count = SOFTWARE_MODAL_LINES - 1;
+        }
+        string_copy_bounded((string_address)software.modal_lines[software.modal_count++], (string_address)text, sizeof(software.modal_lines[0]));
+}
+
+static fn software_modal_open(const char address_to title)
+{
+        software.modal_open = true, software.modal_running = true, software.modal_failed = false, software.modal_count = 0;
+        string_copy_bounded((string_address)software.modal_title, (string_address)title, sizeof(software.modal_title));
+        ui_page_redraw(&software.page);
+}
+
 static fn software_say(const char address_to text)
 {
         positive at = 0;
@@ -483,6 +511,8 @@ static fn software_say(const char address_to text)
                 else if (text[from] != '\n' && text[from] != '\r')
                         software.status[at++] = text[from];
         software.status[at] = 0;
+        if (software.modal_open && software.status[0])
+                software_modal_push(software.status);
         ui_page_redraw(&software.page);
 }
 
@@ -551,6 +581,7 @@ static fn software_job_done(struct ui_job address_to j, b32 killed, positive sta
                         language_format(line, sizeof(line), WORDS(software_failed_one), (long)software.job_name, (long)software.status);
                 else
                         language_format(line, sizeof(line), done, (long)software.job_name);
+                software.modal_running = false, software.modal_failed = failed;
                 software_say(line);
                 // What the change moved: every group is read again, the one shown first, and the registry where its folders changed.
                 for (int g = 0; g < SOFTWARE_GROUPS; g++)
@@ -630,7 +661,7 @@ static fn software_change(int kind, string_address verb, string_address source, 
                         : kind == SOFTWARE_JOB_UPDATE ? WORDS(software_updating)
                                                       : WORDS(software_taking_away),
                         (long)name);
-        software_say(line);
+        software_modal_open(line);
         software_rebuild();
 }
 
@@ -1051,8 +1082,96 @@ static b32 software_custom_event(const struct window_event address_to event)
         return true;
 }
 
+static fn software_modal_paint(struct ui address_to ui)
+{
+        int scale = ui->scale > 0 ? ui->scale : 100, wide = software.width * 100 / scale, tall = software.height * 100 / scale;
+        int w = wide - 2 * UI_PAD < 480 ? wide - 2 * UI_PAD : 480, pad = 24, inner = w - 2 * pad;
+        int lines = software.modal_count > 0 ? software.modal_count : 1;
+        int h = pad + ui_types[UI_TITLE_LARGE].line + UI_GAP3 + (software.modal_running ? 6 + UI_GAP3 : 0) + lines * UI_LINE + UI_GAP4 + UI_ROW + pad;
+        int x, y, top, left, right, start, bw = 104;
+        unsigned int ink = ui_role(UI_ON_SURFACE) | 0xff000000u, quiet = ui_text_colour(ui, UI_ON_SURFACE_VARIANT) | 0xff000000u;
+        struct ui_box scrim = {0, 0, software.width * 256, software.height * 256, 0, 0}, panel;
+
+        if (!software.modal_open)
+                return;
+        if (inner < 200)
+                inner = 200, w = inner + 2 * pad;
+        x = (wide - w) / 2, y = (tall - h) / 2;
+        if (y < UI_PAD)
+                y = UI_PAD;
+        ui_kit_fill(ui, &scrim, 0x66000000u, null);
+        panel = ui_box_of(ui, ui_q(x), ui_q(y), ui_q(w), ui_q(h), ui_q(12));
+        ui_kit_fill(ui, &panel, ui_role(UI_SURFACE) | 0xff000000u, null);
+        ui_kit_ring(ui, &panel, ui_q8(ui, 1), ui_role(UI_OUTLINE_VARIANT) | 0xff000000u);
+        left = ui_dev(ui, x + pad), right = ui_dev(ui, x + w - pad), start = ui_rtl() ? right : left;
+        top = y + pad;
+        ui_kit_start(ui, start, ui_kit_baseline(ui, ui_dev(ui, top), UI_TITLE_LARGE), (string_address)software.modal_title, UI_TITLE_LARGE, ink, 0, left, right);
+        top += ui_types[UI_TITLE_LARGE].line + UI_GAP3;
+        if (software.modal_running)
+        {
+                int track_w = inner, thumb_w = inner / 3, span = track_w - thumb_w;
+                int phase = (int)((ui_kit.now / 16000000ull) % 120), pos = phase < 60 ? phase : 120 - phase;
+                int tx = x + pad + (span * pos) / 60;
+                struct ui_box track = ui_box_of(ui, ui_q(x + pad), ui_q(top), ui_q(track_w), ui_q(6), ui_q(3));
+                struct ui_box thumb = ui_box_of(ui, ui_q(tx), ui_q(top), ui_q(thumb_w), ui_q(6), ui_q(3));
+                ui_kit_fill(ui, &track, ui_role(UI_SURFACE_CONTAINER) | 0xff000000u, null);
+                ui_kit_fill(ui, &thumb, ui_role(UI_PRIMARY) | 0xff000000u, null);
+                top += 6 + UI_GAP3;
+        }
+        if (software.modal_count == 0)
+        {
+                ui_kit_start(ui, start, ui_kit_baseline(ui, ui_dev(ui, top), UI_BODY_MEDIUM), (string_address) "Working...", UI_BODY_MEDIUM, quiet, 0, left, right);
+                top += UI_LINE;
+        }
+        else
+                for (int at = 0; at < software.modal_count; at++)
+                {
+                        b32 last = at + 1 == software.modal_count;
+                        unsigned int col = !last ? quiet : software.modal_failed ? (ui_role(UI_ERROR) | 0xff000000u) : ink;
+                        ui_kit_start(ui, start, ui_kit_baseline(ui, ui_dev(ui, top), UI_BODY_MEDIUM), (string_address)software.modal_lines[at], UI_BODY_MEDIUM, col, 0,
+                                     left, right);
+                        top += UI_LINE;
+                }
+        top += UI_GAP4;
+        software.modal_btn.kind = UI_BUTTON;
+        software.modal_btn.variant = software.modal_running ? UI_BUTTON_OUTLINED : UI_BUTTON_PRIMARY;
+        software.modal_btn.label = software.modal_running ? "Cancel" : "Close";
+        software.modal_btn.x = x + w - pad - bw, software.modal_btn.y = top, software.modal_btn.w = bw, software.modal_btn.h = UI_ROW;
+        ui_control_draw(ui, &software.modal_btn);
+}
+
+static b32 software_modal_event(const struct window_event address_to event)
+{
+        if (!software.modal_open)
+                return false;
+        if (event->type == WINDOW_EVENT_KEY && (event->flags & WINDOW_KEY_DOWN))
+        {
+                if (event->a == UI_KEY_ESCAPE)
+                {
+                        if (software.modal_running)
+                                ui_job_kill(&software.job);
+                        else
+                                software.modal_open = false, ui_page_redraw(&software.page);
+                }
+                else if ((event->a == UI_KEY_ENTER || event->a == UI_KEY_ENTER_PAD) && !software.modal_running)
+                        software.modal_open = false, ui_page_redraw(&software.page);
+                return true;
+        }
+        if (event->type == WINDOW_EVENT_BUTTON && event->a == UI_POINTER_LEFT && (event->flags & WINDOW_KEY_DOWN) &&
+            software_control_hit(&software.modal_btn, ui_kit.pointer_x, ui_kit.pointer_y))
+        {
+                if (software.modal_running)
+                        ui_job_kill(&software.job);
+                else
+                        software.modal_open = false, ui_page_redraw(&software.page);
+        }
+        return true;
+}
+
 static b32 software_event(const struct window_event address_to event)
 {
+        if (software_modal_event(event))
+                return true;
         if (software_custom_event(event))
                 return true;
         if ((event->type == WINDOW_EVENT_MOTION || event->type == WINDOW_EVENT_BUTTON) && (event->type != WINDOW_EVENT_BUTTON || event->a == UI_POINTER_LEFT) &&
@@ -1081,7 +1200,7 @@ static fn software_paint(unsigned int address_to pixels, int band_top, int band_
         struct ui_page_parts parts;
 
         ui_paint_into(ui, pixels, software.own.table->stride, software.width, software.height, band_top, band_bottom);
-        software.page.title = software.status[0] ? software.status : WORDS(software_title);
+        software.page.title = WORDS(software_title);
         software.page.search.items[0] = WORDS(software_search_hint);
         software.page.search.edit = software_search_field();
         memory_zero(&parts, sizeof(parts));
@@ -1092,6 +1211,7 @@ static fn software_paint(unsigned int address_to pixels, int band_top, int band_
         parts.list = &software.list;
         ui_page_paint(ui, &software.page, &parts);
         software_custom_paint(ui);
+        software_modal_paint(ui);
 }
 
 static b32 software_frame(void)
@@ -1120,6 +1240,12 @@ static long software_tick(long timeout, long address_to other)
                 timeout = ui_field_tick(&software.ui, &software.page, &software.search, timeout, software.focused);
         if (software.custom_open)
                 timeout = ui_field_tick(&software.ui, &software.page, &software.custom_field, timeout, software.focused);
+        if (software.modal_open && software.modal_running)
+        {
+                if (timeout < 0 || timeout > 33)
+                        timeout = 33;
+                taken = true;
+        }
         // The installed apps' pictures as the worker makes them: whoever takes one in (this tick, or the registry's own read), the
         // count of pictures made moves, and the rows are drawn again.
         timeout = ui_apps_pictures_tick(timeout, false, &taken);
