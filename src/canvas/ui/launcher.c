@@ -657,7 +657,6 @@ static b32 launcher_power_act(int which)
 }
 
 static struct ui_text address_to launcher_field(void);
-static fn launcher_damaged(int top, int bottom);
 static fn launcher_grid_describe(int id, struct ui_row address_to row);
 static fn launcher_recent_describe(int id, struct ui_row address_to row);
 static int launcher_per(void);
@@ -672,7 +671,7 @@ static fn launcher_tiles_ready(void)
                 {
                         lists[k]->virtual = lists[k]->centre = true;
                         lists[k]->tiles = LAUNCHER_TILE;
-                        lists[k]->damaged = launcher_damaged;
+                        lists[k]->dirty = &launcher.dirty;
                         lists[k]->hover = lists[k]->down = -1;
                 }
                 launcher.grid.describe = launcher_grid_describe, launcher.recents.describe = launcher_recent_describe;
@@ -942,12 +941,6 @@ static fn launcher_chose(int id)
 
 static fn launcher_describe(int id, struct ui_row address_to row);
 
-static fn launcher_damaged(int top, int bottom)
-{
-        (void)top, (void)bottom;
-        launcher.dirty = true;
-}
-
 static fn launcher_app_safe_name(int which, char address_to into, positive room)
 {
         const struct ui_app_entry address_to app = &ui_apps.app[which];
@@ -999,7 +992,7 @@ static fn launcher_layout(void)
 {
         if (!launcher.list.ids)
                 launcher.list.ids = LAUNCHER_ROWS, launcher.list.describe = launcher_describe,
-                launcher.list.damaged = launcher_damaged, launcher.list.hover = launcher.list.down = -1;
+                launcher.list.dirty = &launcher.dirty, launcher.list.hover = launcher.list.down = -1;
         ui_list_begin(&launcher.list);
         for (int at = 0; at < (int)launcher.entries; at++)
                 if (!ui_list_add(&launcher.list, at))
