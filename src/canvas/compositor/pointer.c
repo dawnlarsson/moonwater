@@ -713,18 +713,6 @@ static void compositor_dyn_cover(const struct compositor_pointer *p, const struc
 #define CP_RING_STEPS 32
 _Static_assert(CP_RING_STEPS == PRAST_RING_STEPS, "CP_RING_STEPS != PRAST_RING_STEPS");
 
-static void compositor_pointer_ring(const struct compositor_pointer *p, int span, int hot_x, int hot_y, int first, int rows,
-                                    unsigned char *fill, unsigned char *edge, int pitch)
-{
-        struct prast_rows_arg arg = {
-            (const struct prast_pointer *)(const void *)p,
-            &compositor_cursor_art[0][0][0],
-            &compositor_cursor_hot[0][0],
-            fill, edge, span, hot_x, hot_y, first, rows, pitch,
-        };
-        prast_pointer_ring(&arg);
-}
-
 static void compositor_pointer_rows(const struct compositor_pointer *p, int span, int hot_x, int hot_y, int first, int rows,
                                     unsigned char *fill, unsigned char *edge, int pitch)
 {
