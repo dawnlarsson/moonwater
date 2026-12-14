@@ -73,7 +73,7 @@
 #define DBUS_NAMES_PER 8         // well-known names one client owns
 #define DBUS_NAMES (DBUS_CLIENTS * DBUS_NAMES_PER + 1) // all together, the portal's too: room for every client's, so no uid's clients fill it for another's
 #define DBUS_NAME_BUCKETS 1024   // the names' hash table (a power of two)
-#define DBUS_RULES 64            // match rules one client holds
+#define DBUS_RULES (dbus.rules_most) // match rules one client holds: a quarter of its share of the budget (dbus_start)
 #define DBUS_RULE_TEXT 1024      // the longest match rule read
 #define DBUS_PENDING_PER 64      // method calls of one client waiting for a reply
 #define DBUS_PENDING (DBUS_CLIENTS * DBUS_PENDING_PER) // all clients together: slot s's own rows are [s * DBUS_PENDING_PER, (s + 1) * DBUS_PENDING_PER), so none takes another's
@@ -266,7 +266,8 @@ struct dbus_client
         long names, pending;
         long rules;                             // rule[0, rules) holds every rule it has (a hole where one was removed): what a broadcast looks through
         char unique[16];
-        struct dbus_rule rule[DBUS_RULES];
+        struct dbus_rule *rule;                 // rule_room of them, a block of dbus_block's grown as rules are added (none at first)
+        long rule_room;
         long in_fds, out_fds, out_fd_runs;
         int in_fd[DBUS_FDS], out_fd[DBUS_FDS];
         struct
@@ -381,6 +382,7 @@ static struct
         char guid[33];
         long message;                    // DBUS_MESSAGE, from the host's memory (dbus_start)
         long budget, held;               // the most every client's blocks and a stamp's together may be, and what they are
+        long rules_most;                 // DBUS_RULES
         unsigned char *stamped;          // stamp_own, or for a message past it a block of stamped_room bytes, let go once it is routed
         long stamped_room;
         unsigned char scratch[DBUS_OWN];
@@ -2070,7 +2072,7 @@ static void dbus_bus_call(struct dbus_client *from, const struct dbus_message *m
                         dbus_error_reply(from, m, "org.freedesktop.DBus.Error.MatchRuleInvalid", "That match rule is not one this bus takes", DBUS_NAME_BUS);
                         return;
                 }
-                for (long k = 0; k < DBUS_RULES; k++)
+                for (long k = 0; k < from->rule_room; k++)
                 {
                         if (!from->rule[k].used && free_at < 0)
                                 free_at = k;
@@ -2079,6 +2081,23 @@ static void dbus_bus_call(struct dbus_client *from, const struct dbus_message *m
                 }
                 if (methods[mi].op == DBUS_M_ADD_MATCH)
                 {
+                        // the rules grow, twice what they were, within DBUS_RULES and the budget
+                        if (free_at < 0 && from->rule_room < DBUS_RULES)
+                        {
+                                long room = from->rule_room ? 2 * from->rule_room : 16;
+                                struct dbus_rule *grown;
+
+                                if (room > DBUS_RULES)
+                                        room = DBUS_RULES;
+                                if ((grown = (struct dbus_rule *)dbus_block(room * (long)sizeof *grown)))
+                                {
+                                        if (from->rule)
+                                                dbus_copy(grown, from->rule, from->rule_room * (long)sizeof *grown);
+                                        dbus_unblock((unsigned char *)from->rule, from->rule_room * (long)sizeof *grown);
+                                        free_at = from->rule_room;
+                                        from->rule = grown, from->rule_room = room;
+                                }
+                        }
                         if (free_at < 0)
                         {
                                 dbus_error_reply(from, m, "org.freedesktop.DBus.Error.LimitsExceeded", "Too many match rules", DBUS_NAME_BUS);
@@ -5027,6 +5046,8 @@ DBUS_API int dbus_start(const struct dbus_host *host)
         dbus.budget = (DBUS_CLIENTS + 1) * (3L * DBUS_OWN + 32768);
         if (memory / 8 > dbus.budget)
                 dbus.budget = memory / 8;
+        // dbus-daemon's session bus allows 50000 a connection; GNOME Shell and Electron add hundreds
+        dbus.rules_most = dbus.budget / 4 / (DBUS_CLIENTS + 1) / (long)sizeof(struct dbus_rule);
         dbus_unstamp();
         host->random(host->context, random, 16);
 #if DBUS_LIBRARY
@@ -5228,6 +5249,7 @@ DBUS_API void dbus_drop(long slot)
         }
         dbus_unblock(c->in, c->in_room);
         dbus_unblock(c->out, c->out_room);
+        dbus_unblock((unsigned char *)c->rule, c->rule_room * (long)sizeof *c->rule);
         dbus.host->release(dbus.host->context, c, (long)sizeof *c);
 }
 

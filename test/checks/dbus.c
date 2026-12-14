@@ -3407,7 +3407,7 @@ static void db_fuzz_books(void)
                 {
                         long top = 0;
 
-                        for (long k = 0; k < DBUS_RULES; k++)
+                        for (long k = 0; k < c->rule_room; k++)
                                 if (c->rule[k].used)
                                         top = k + 1;
                         if (c->rules != top && db_fuzz_failures++ < 5)
