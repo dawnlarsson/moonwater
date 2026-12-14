@@ -20771,8 +20771,11 @@ static COLD bool ul_cap_status(p64 sets[5])
         static const string_address names[] = {
             "CapEff:\t", "CapPrm:\t", "CapInh:\t", "CapAmb:\t", "CapBnd:\t",
         };
-        static p8 text[4096];
-        bipolar got = file_slurp("/proc/self/status", text, sizeof(text));
+        //      Read whole: the Cap* lines come after Groups:, which a user in
+        //      hundreds of groups makes longer than a fixed read.
+        static p8 address_to text;
+        static positive room;
+        bipolar got = file_read_whole("/proc/self/status", &text, &room, 0);
         if (got <= 0) return false;
         for (positive i = 0; i < 5; i++)
         {
@@ -29162,17 +29165,19 @@ static fn ul_lsblk_identity(ul_lsblk_device address_to device,
                             bool probe_identity)
 {
         p8 path[96];
-        static p8 text[16384];
+        //      Read whole: a device with many S: links has its E: properties
+        //      past any fixed read.
+        static p8 address_to text;
+        static positive room;
         positive used = sizeof("/run/udev/data/b") - 1;
         memory_copy(path, "/run/udev/data/b", used);
         used += positive_into_string(path + used, device->major);
         path[used++] = ':';
         used += positive_into_string(path + used, device->minor);
         path[used] = end;
-        bipolar got = file_slurp(path, text, sizeof(text) - 1);
+        bipolar got = file_read_whole((string_address)path, &text, &room, 0);
         if (got > 0)
         {
-                text[got] = end;
                 p8 address_to cursor = text;
                 p8 address_to limit = text + got;
                 p8 address_to line;
