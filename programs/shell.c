@@ -332,18 +332,17 @@ typedef struct
         yet, and the shell that complains about bogus first leaves a
         different status behind.
 
-        Sixteen is more than the option walk ever asks for; past that the
-        name is applied where it was read, which is the old behaviour and
-        wrong only in the ordering nothing that deep is looking at.
+        The list grows with what is asked (it was sixteen, and a
+        seventeenth was applied where it was read, out of order); only
+        where there is no memory for it is a name applied where it was
+        read.
 */
-#define SHELL_SHOPT_ASKED 16
-
 static struct
 {
         string_address name;
         bool on;
-} shell_shopt_asked[SHELL_SHOPT_ASKED];
-static positive shell_shopt_asked_count;
+} address_to shell_shopt_asked;
+static positive shell_shopt_asked_count, shell_shopt_asked_room;
 
 /* One name, applied. Answers false having said which name it was. */
 static bool shell_shopt_apply(string_address self, string_address name, bool on)
@@ -723,8 +722,9 @@ static bool shell_start_options(string_address address_to arguments,
                                              item < SHELL_SHOPT_NAMES; item++)
                                                 shell_shopt_said(log, item,
                                                                  !on);
-                                else if (shell_shopt_asked_count <
-                                         SHELL_SHOPT_ASKED)
+                                else if (array_store_reserve(shell_shopt_asked, shell_shopt_asked_room,
+                                                             shell_shopt_asked_count,
+                                                             shell_shopt_asked_count + 1, 16))
                                 {
                                         shell_shopt_asked[
                                             shell_shopt_asked_count].name =
