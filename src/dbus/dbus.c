@@ -315,7 +315,6 @@ struct dbus_pending
 #define DBUS_START_MS 25000      // how long a name has to appear once its program is run
 #define DBUS_WAITS 32            // callers waiting for a name to start, all together
 #define DBUS_WAITS_PER 4         // and of one client
-#define DBUS_WAIT_BYTES 4096     // the most a call held for a name that starts may be, stamped
 
 struct dbus_start
 {
@@ -330,7 +329,7 @@ struct dbus_wait
         long length;                    // the call held (stamped), or 0 for a StartServiceByName answered with its code
         short start, caller;
         unsigned char used, flags;
-        unsigned char bytes[DBUS_WAIT_BYTES];
+        unsigned char *bytes;           // the call held, stamped: a block of dbus_block's of length bytes, or none
 };
 
 #define DBUS_ASKS (DBUS_ITEMS * 4) // calls of the bus's own to the tray items' programs that wait for an answer: a few for each item
@@ -2376,6 +2375,53 @@ static void dbus_due_at(long due)
         program takes the name, or DBUS_START_MS has passed. A caller that goes is forgotten (dbus_drop).
 */
 
+// One call that waited for a name: answered with the error, or its held bytes given to the name's owner, with a row for the reply.
+static void dbus_start_serve(struct dbus_wait *w, struct dbus_client *c, long to, struct dbus_client *target, const char *error,
+                             const char *text)
+{
+        struct dbus_message fake = {0};
+        struct dbus_pending *p = 0;
+
+        if (!c)
+                return;
+        fake.serial = w->serial;
+        fake.flags = w->flags;
+        if (error)
+        {
+                dbus_error_reply(c, &fake, error, text, DBUS_NAME_BUS);
+                return;
+        }
+        if (!w->length)
+        {
+                dbus_reply_u32(c, &fake, 1, DBUS_NAME_BUS);
+                return;
+        }
+        for (long row = w->caller * DBUS_PENDING_PER; !(w->flags & DBUS_FLAG_NO_REPLY) && row < (w->caller + 1) * DBUS_PENDING_PER && !p; row++)
+                if (!dbus.pending[row].used)
+                        p = &dbus.pending[row];
+        if (!(w->flags & DBUS_FLAG_NO_REPLY) && (!p || c->pending >= DBUS_PENDING_PER))
+        {
+                dbus_error_reply(c, &fake, "org.freedesktop.DBus.Error.LimitsExceeded", "Too many calls wait for a reply", DBUS_NAME_BUS);
+                return;
+        }
+        if (!target || !dbus_deliver(target, w->bytes, w->length, DBUS_UNASKED_FOR))
+        {
+                dbus_error_reply(c, &fake, "org.freedesktop.DBus.Error.LimitsExceeded", "The recipient has not read what it was sent", DBUS_NAME_BUS);
+                return;
+        }
+        if (p)
+        {
+                p->used = 1;
+                p->caller = (short)w->caller;
+                p->callee = (short)to;
+                p->serial = w->serial;
+                p->due = dbus.host->now(dbus.host->context) + DBUS_REPLY_MS;
+                p->due += !p->due;
+                dbus_due_at(p->due);
+                c->pending++;
+        }
+}
+
 // Ends the start of row `at`, its waiters told `error` (or, when there is none, served: a code for a StartServiceByName, the call
 // given to the name's owner).
 static void dbus_start_end(long at, const char *error, const char *text)
@@ -2387,52 +2433,13 @@ static void dbus_start_end(long at, const char *error, const char *text)
         for (long k = 0; k < DBUS_WAITS; k++)
         {
                 struct dbus_wait *w = &dbus.wait[k];
-                struct dbus_client *c;
-                struct dbus_message fake = {0};
-                struct dbus_pending *p = 0;
 
                 if (!w->used || w->start != at)
                         continue;
                 w->used = 0;
-                c = dbus_client_of(w->caller);
-                if (!c)
-                        continue;
-                fake.serial = w->serial;
-                fake.flags = w->flags;
-                if (error)
-                {
-                        dbus_error_reply(c, &fake, error, text, DBUS_NAME_BUS);
-                        continue;
-                }
-                if (!w->length)
-                {
-                        dbus_reply_u32(c, &fake, 1, DBUS_NAME_BUS);
-                        continue;
-                }
-                for (long row = w->caller * DBUS_PENDING_PER; !(w->flags & DBUS_FLAG_NO_REPLY) && row < (w->caller + 1) * DBUS_PENDING_PER && !p; row++)
-                        if (!dbus.pending[row].used)
-                                p = &dbus.pending[row];
-                if (!(w->flags & DBUS_FLAG_NO_REPLY) && (!p || c->pending >= DBUS_PENDING_PER))
-                {
-                        dbus_error_reply(c, &fake, "org.freedesktop.DBus.Error.LimitsExceeded", "Too many calls wait for a reply", DBUS_NAME_BUS);
-                        continue;
-                }
-                if (!target || !dbus_deliver(target, w->bytes, w->length, DBUS_UNASKED_FOR))
-                {
-                        dbus_error_reply(c, &fake, "org.freedesktop.DBus.Error.LimitsExceeded", "The recipient has not read what it was sent", DBUS_NAME_BUS);
-                        continue;
-                }
-                if (p)
-                {
-                        p->used = 1;
-                        p->caller = (short)w->caller;
-                        p->callee = (short)to;
-                        p->serial = w->serial;
-                        p->due = dbus.host->now(dbus.host->context) + DBUS_REPLY_MS;
-                        p->due += !p->due;
-                        dbus_due_at(p->due);
-                        c->pending++;
-                }
+                dbus_start_serve(w, dbus_client_of(w->caller), to, target, error, text);
+                dbus_unblock(w->bytes, w->length);
+                w->bytes = 0;
         }
 }
 
@@ -2467,7 +2474,7 @@ static int dbus_start_wait(struct dbus_client *from, const struct dbus_message *
 
         if (!dbus.host->start || dbus_length(name) >= DBUS_NAME_TEXT)
                 return 0;
-        if (hold && ((held = dbus_stamp(m, from->unique)) <= 0 || held > DBUS_WAIT_BYTES))
+        if (hold && (held = dbus_stamp(m, from->unique)) <= 0)
         {
                 dbus_error_reply(from, m, "org.freedesktop.DBus.Error.LimitsExceeded", "The call is too large to wait for a service to start", DBUS_NAME_BUS);
                 return 1;
@@ -2511,6 +2518,13 @@ static int dbus_start_wait(struct dbus_client *from, const struct dbus_message *
                 dbus.start[row].due = dbus.host->now(dbus.host->context) + DBUS_START_MS;
                 dbus.start[row].due += !dbus.start[row].due;
                 dbus_due_at(dbus.start[row].due);
+        }
+        // the call is held in a block of its size, counted with the clients' (it was held to 4 KiB, and a portal call with its
+        // options past that was refused when its service had yet to start)
+        if (held && !(dbus.wait[w].bytes = dbus_block(held)))
+        {
+                dbus_error_reply(from, m, "org.freedesktop.DBus.Error.LimitsExceeded", "The call is too large to wait for a service to start", DBUS_NAME_BUS);
+                return 1;
         }
         dbus.wait[w].used = 1;
         dbus.wait[w].start = (short)row;
@@ -5170,7 +5184,11 @@ DBUS_API void dbus_drop(long slot)
         dbus.clients--;
         for (long at = 0; at < DBUS_WAITS; at++)
                 if (dbus.wait[at].used && dbus.wait[at].caller == slot)
+                {
                         dbus.wait[at].used = 0;
+                        dbus_unblock(dbus.wait[at].bytes, dbus.wait[at].length);
+                        dbus.wait[at].bytes = 0;
+                }
         if (c->hello)
         {
                 for (long at = 0; at < DBUS_NAMES; at++)
