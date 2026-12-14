@@ -1394,7 +1394,7 @@ static positive fill_walk(struct waterlink_link address_to link,
                 fill_seen[link->owed_now ? FILL_ACK_NOW
                           : link->owed_count >= WATERLINK_ACK_EVERY
                                   ? FILL_ACK_COUNT
-                          : link_age(now, link->owed) >= WATERLINK_ACK_DELAY
+                          : difference_or_zero(now, link->owed) >= WATERLINK_ACK_DELAY
                                   ? FILL_ACK_DELAY
                                   : FILL_ACK_NOT_DUE]++;
         if (link->acking && (used || waterlink_ack_due(link, now)))
@@ -8422,7 +8422,7 @@ static fn client_cookie(bipolar listener, p16 port)
         link_datagram(reply, sizeof reply, wls_loopback, port, now + 10);
         check("sec: a cookie reply to it is kept, and asks again at once",
               link_client.cookie_at == now + 10 &&
-                      link_age(now + 10, link_client.initiated) > LINK_ATTEMPT);
+                      difference_or_zero(now + 10, link_client.initiated) > LINK_ATTEMPT);
         check("and the next initiation carries mac2 by that cookie",
               link_client_initiate(s, now + 20) &&
                       wls_heard(listener, heard) == WATERLINK_DATAGRAM &&
@@ -16169,7 +16169,7 @@ static fn tcp_connections(void)
                       c->out_used <= LINK_TCP_OUT && sent < 100000 &&
                               link_tcp_room(wls_tcp_place_a, 1) == 0 &&
                               link_tcp_room(wls_tcp_place_b, 1) == ~(positive)0);
-                check("tcp: and no send waited on it", link_age(link_now(), before) < 2000000);
+                check("tcp: and no send waited on it", difference_or_zero(link_now(), before) < 2000000);
                 wls_tcp_service(now + LINK_TCP_IDLE + 1);
                 check("tcp: bytes that go nowhere for LINK_TCP_IDLE close it",
                       c->state == LINK_TCP_FREE);
@@ -17621,7 +17621,7 @@ static fn sync_rows(void)
                                 if (fd >= 0)
                                 {
                                         if (system_read_once(fd, seen, sizeof seen) == 6 && !memory_compare(seen, "saved\n", 6))
-                                                took = link_age(link_now(), began);
+                                                took = difference_or_zero(link_now(), began);
                                         system_close(fd);
                                 }
                         }
