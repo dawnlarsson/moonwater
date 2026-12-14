@@ -8116,12 +8116,14 @@ static positive zstd_train_score(const zstd_train_set address_to set, p8 address
 
 static b32 zstd_cli_train(void)
 {
-        string_address paths[4096];
+        //      A sample per argument at most, so the list is taken that long:
+        //      a fixed 4096 ignored the samples after it with nothing said.
+        positive const count = (positive)program_argument_count();
+        string_address address_to paths = memory_take((count ? count : 1) * sizeof(string_address));
         positive nfiles = 0;
         string_address output = "dictionary";
         positive maxdict = 112640;
         p32 forced_id = 0;
-        positive const count = (positive)program_argument_count();
         zstd_train_set set = {0};
         p8 address_to best = null;
         positive best_size = 0;
@@ -8129,6 +8131,12 @@ static b32 zstd_cli_train(void)
         zstd_train_stats address_to stats;
         bool quiet = false;
 
+        if (!paths)
+        {
+                string_format(log_error, "zstd: error 11 : Allocation error : not enough memory \n");
+                return 1;
+        }
+        scope_exit(memory_give(paths));
         for (positive i = 1; i < count; i++)
         {
                 string_address const word = program_argument((b32)i);
@@ -8141,7 +8149,7 @@ static b32 zstd_cli_train(void)
                 {
                         if (train_flags[flag].value == '-')
                         {
-                                for (i++; i < count && nfiles < 4096; i++)
+                                for (i++; i < count; i++)
                                         paths[nfiles++] = program_argument((b32)i);
                                 break;
                         }
@@ -8163,7 +8171,7 @@ static b32 zstd_cli_train(void)
                         forced_id = (p32)value;
                 else if (word[0] == '-' && word[1])
                         continue;
-                else if (nfiles < 4096)
+                else
                         paths[nfiles++] = word;
         }
         if (!nfiles)
