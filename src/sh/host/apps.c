@@ -446,19 +446,17 @@ static b32 apps_search_one(const struct apps_source address_to source, string_ad
 // A desktop entry's Name= (the first, unlocalised) and whether it is one to show: an application, not hidden.
 static bool apps_entry(string_address path, p8 address_to name, positive room)
 {
-        p8 text[16384];
-        bipolar handle = system_open_at(AT_FDCWD, path, FILE_READ | O_CLOEXEC | O_NONBLOCK);
+        //      Read whole: a heavily translated entry is past any fixed read,
+        //      and its Type= or NoDisplay= with it.
+        static p8 address_to text;
+        static positive text_room;
         bipolar got;
         bool application = false, shown = true, in_entry = false;
 
         name[0] = end;
-        if (handle < 0)
-                return false;
-        got = system_read_retry((positive)handle, text, sizeof(text) - 1);
-        system_close(handle);
+        got = file_read_whole(path, &text, &text_room, O_NONBLOCK);
         if (got <= 0)
                 return false;
-        text[got] = end;
         for (string_address line = (string_address)text; line && *line;)
         {
                 string_address next = string_first_of(line, '\n');
