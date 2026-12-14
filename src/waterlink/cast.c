@@ -425,7 +425,7 @@ static struct link_session address_to link_cast_session_for(p8 address_to key, p
 {
         struct link_session address_to first = null;
 
-        for (positive at = 0; at < LINK_SESSIONS; at++)
+        for (positive at = 0; at < link_self.sessions; at++)
         {
                 struct link_session address_to s = link_self.session + at;
 
@@ -475,7 +475,7 @@ static fn link_cast_priority(void)
 {
         positive live = 0;
 
-        for (positive at = 0; at < LINK_SESSIONS; at++)
+        for (positive at = 0; at < link_self.sessions; at++)
                 if (link_self.session[at].used && link_self.session[at].cast)
                         for (positive k = 1; k < LINK_CAST_KINDS; k++)
                                 live += link_self.session[at].cast->ask[k].state == LINK_CAST_LIVE ||

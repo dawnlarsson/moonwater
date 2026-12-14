@@ -83,6 +83,8 @@
         ioctl encoding, 64 bit). The counts are the kernel's, not this
         file's: a pad has no button past KEY_CNT and no effect id past
         FF_MAX_EFFECTS, which is FF_GAIN. */
+#define LINK_PADS_MOST 16     // pads made here at once, every machine's: SDL and Steam number sixteen players, and the
+                              // seventeenth is refused (link_pad_take), never left off the list (link_pads_write)
 #define LINK_PAD_KEYS 0x300   // KEY_CNT
 #define LINK_PAD_AXES 0x40    // ABS_CNT
 #define LINK_PAD_FORCES 0x80  // FF_CNT
@@ -1006,10 +1008,16 @@ static string_address link_pad_take(struct link_session address_to s, const p8 a
 {
         struct link_pad address_to pad;
         string_address why;
-        bipolar mapped = system_call_6(syscall(mmap), 0, sizeof(struct link_pad),
-                                       FILE_PROTECT_READ | FILE_PROTECT_WRITE,
-                                       FILE_MAP_PRIVATE | FILE_MAP_ANONYMOUS, (positive)(bipolar)-1, 0);
+        positive pads = 0;
+        bipolar mapped;
 
+        for (positive at = 0; at < link_self.sessions; at++)
+                pads += link_self.session[at].used && link_self.session[at].pad;
+        if (pads >= LINK_PADS_MOST)
+                return "this machine has as many pads as it makes";
+        mapped = system_call_6(syscall(mmap), 0, sizeof(struct link_pad),
+                               FILE_PROTECT_READ | FILE_PROTECT_WRITE,
+                               FILE_MAP_PRIVATE | FILE_MAP_ANONYMOUS, (positive)(bipolar)-1, 0);
         if (mapped < 0 && mapped > -4096)
                 return "this machine has no memory for a pad";
         pad = (struct link_pad address_to)mapped;
@@ -1076,10 +1084,10 @@ static fn link_pad_close(struct link_session address_to s)
 static fn link_pads_write(void)
 {
         static p8 written = true;
-        link_pad_note notes[LINK_SESSIONS];
+        link_pad_note notes[LINK_PADS_MOST];
         positive count = 0;
 
-        for (positive at = 0; at < LINK_SESSIONS; at++)
+        for (positive at = 0; at < link_self.sessions && count < LINK_PADS_MOST; at++)
                 if (link_self.session[at].used && link_self.session[at].pad &&
                     link_self.session[at].pad->begun)
                         notes[count++] = link_self.session[at].pad->note;
@@ -1463,7 +1471,7 @@ static positive link_pad_senders(p8 stop)
 // `link pad`: what is sent from here and made here.
 static b32 link_pad_list(void)
 {
-        static link_pad_note notes[LINK_SESSIONS];
+        static link_pad_note notes[LINK_PADS_MOST];
         positive made = 0;
         positive sent;
         positive length = 0;

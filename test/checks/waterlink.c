@@ -8093,9 +8093,9 @@ static fn session_caps(bipolar listener, p16 port)
                 link_server_initiation(datagram, WATERLINK_DATAGRAM,
                                        wls_loopback, port, 70000000 + at);
         }
-        check("sec: one peer holds at most eight sessions, however many "
+        check("sec: one peer holds at most half the table, however many "
               "initiations it makes",
-              wls_sessions_used() == LINK_SESSIONS_A_PEER);
+              wls_sessions_used() == link_self.sessions_most / 2);
         for (positive at = 0; at < 10; at++)
         {
                 wls_initiation_as(who[1], datagram, 400 + at, 41000 + at,

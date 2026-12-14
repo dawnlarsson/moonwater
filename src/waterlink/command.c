@@ -784,7 +784,7 @@ static p8 link_peer_heard(const struct waterlink_peer address_to peer,
         for (positive at = 0; at < state->seen_count && at < LINK_PEERS_MAX; at++)
                 if (crypto_same((p8 address_to)state->seen[at].key, (p8 address_to)peer->key, 32))
                         return true;
-        for (positive at = 0; at < state->open_count && at < LINK_SESSIONS; at++)
+        for (positive at = 0; at < state->open_count; at++)
                 if (crypto_same((p8 address_to)state->open[at].key, (p8 address_to)peer->key, 32))
                         return true;
         return false;
@@ -919,14 +919,14 @@ static link_open_entry address_to link_open_of(link_state address_to state,
                                                const p8 address_to key,
                                                string_address name)
 {
-        for (positive at = 0; at < state->open_count && at < LINK_SESSIONS; at++)
+        for (positive at = 0; at < state->open_count; at++)
         {
                 link_open_entry address_to open = state->open + at;
 
                 if (key && crypto_same(open->key, (p8 address_to)key, 32))
                         return open;
         }
-        for (positive at = 0; at < state->open_count && at < LINK_SESSIONS; at++)
+        for (positive at = 0; at < state->open_count; at++)
         {
                 link_open_entry address_to open = state->open + at;
 
@@ -942,7 +942,7 @@ static link_open_entry address_to link_open_of(link_state address_to state,
         can have: such a session is a link up, whatever the machines file says. */
 static b32 link_any_open(link_state address_to state)
 {
-        for (positive at = 0; at < state->open_count && at < LINK_SESSIONS; at++)
+        for (positive at = 0; at < state->open_count; at++)
         {
                 state->open[at].name[WATERLINK_NAME_MAX - 1] = 0;
                 if (link_name_good((string_address)state->open[at].name))
@@ -955,14 +955,7 @@ static b32 link_any_open(link_state address_to state)
         whole; false and zeroed otherwise. */
 static p8 link_state_read(bipolar owner, link_state address_to state)
 {
-        positive state_length = 0;
-
-        if (owner > 0 &&
-            link_read_private_records(LINK_STATE_PATH, (p8 address_to)state,
-                                      sizeof(address_to state),
-                                      sizeof(address_to state),
-                                      address_of state_length) >= 0 &&
-            state_length == sizeof(address_to state))
+        if (owner > 0 && link_state_load(state))
                 return true;
         memory_zero(state, sizeof(address_to state));
         return false;
@@ -1304,7 +1297,7 @@ static b32 link_status(void)
 
         positive shown = 0;
 
-        for (positive at = 0; at < state.open_count && at < LINK_SESSIONS; at++)
+        for (positive at = 0; at < state.open_count; at++)
         {
                 link_open_entry address_to open = state.open + at;
                 p8 place[64];
@@ -4856,7 +4849,7 @@ static fn link_doctor_carriers(bipolar owner, positive port)
 
         if (!link_state_read(owner, address_of state))
                 return;
-        for (positive at = 0; at < state.open_count && at < LINK_SESSIONS; at++)
+        for (positive at = 0; at < state.open_count; at++)
         {
                 link_open_entry address_to open = state.open + at;
 

@@ -183,8 +183,10 @@ extern unsigned int geteuid(void);
 #endif
 
 #define LINK_PEERS_MAX 64
+/*      The session table a client and the checks have; the listener's is
+        a reservation sized from its descriptors (link_sessions_reserve), of
+        which one peer may hold half, so no one machine fills it. */
 #define LINK_SESSIONS 16
-#define LINK_SESSIONS_A_PEER 8
 #define LINK_REQUEST_MAX 1024 // a request in one frame, and a sync's command in its commit (sync.c)
 //      A request in several frames (link_request_frame): a command is one argument to sh -c, and the kernel takes no argument
 //      past MAX_ARG_STRLEN, 32 pages (128 KiB with 4 KiB pages, the least any kernel has). A path is PATH_MAX.
@@ -1923,11 +1925,15 @@ typedef struct
 typedef struct
 {
         link_seen_entry seen[LINK_PEERS_MAX];
-        link_open_entry open[LINK_SESSIONS];
         p32 seen_count;
         p32 open_count;
         link_drops drops;
+        //      Not in the file: the file is the head above, then open_count
+        //      records, which are here (link_state_load, link_state_write).
+        link_open_entry address_to open;
 } link_state;
+
+#define LINK_STATE_HEAD offset_of(link_state, open)
 
 static const string_address link_kind_names[] = {"open", "shell", "run",
                                                   "push", "pull", "log", "fs",
@@ -1952,7 +1958,9 @@ typedef struct
         p8 v4; // no IPv6 here: the socket is AF_INET
         struct waterlink_identity me;
         struct waterlink_admission admission;
-        struct link_session session[LINK_SESSIONS];
+        struct link_session address_to session; // the table: link_session_first, or the listener's (link_sessions_reserve)
+        positive sessions;      // [0, sessions) is every slot used since the table was made: what a walk of it covers
+        positive sessions_most; // the slots the table has
         link_stamp_entry stamp[LINK_PEERS_MAX];
         positive stamps;
         p8 stamps_dirty; // changed since /root/link.stamps was written
@@ -1967,7 +1975,71 @@ typedef struct
         p64 put_at; // the time of the flush sending now: what a datagram put in the modem's queue is stamped with
 } link_service;
 
-static link_service link_self;
+static struct link_session link_session_first[LINK_SESSIONS];
+static link_open_entry link_open_first[LINK_SESSIONS];
+static link_service link_self = {.session = link_session_first, .sessions = LINK_SESSIONS, .sessions_most = LINK_SESSIONS,
+                                 .state = {.open = link_open_first}};
+
+//      A mapping of n bytes, zeroed, or null.
+static address_any link_map(positive n)
+{
+        bipolar mapped = system_call_6(syscall(mmap), 0, n, FILE_PROTECT_READ | FILE_PROTECT_WRITE,
+                                       FILE_MAP_PRIVATE | FILE_MAP_ANONYMOUS, (positive)(bipolar)-1, 0);
+
+        return mapped < 0 && mapped > -4096 ? null : (address_any)mapped;
+}
+
+/*
+        The listener's state file read whole: its head into state, and
+        state->open pointed at its records, in a block kept for the next read
+        and grown to the file. False, and state zeroed with no records, when
+        the file is not there or not whole.
+*/
+static p8 link_state_load(link_state address_to state)
+{
+        static p8 address_to whole;
+        static positive whole_room;
+        positive length = 0;
+
+        memory_zero(state, sizeof(address_to state));
+        for (positive tries = 0; tries < 2; tries++)
+        {
+                if (whole && link_read_private_records(LINK_STATE_PATH, whole, whole_room, 1,
+                                                       address_of length) >= 0)
+                        break;
+                if (whole && link_unread.why != LINK_UNREAD_LARGE)
+                        return false;
+                if (whole)
+                        system_call_2(syscall(munmap), (positive)whole, whole_room);
+                whole_room = whole ? (positive)link_unread.size : LINK_STATE_HEAD + LINK_SESSIONS * sizeof(link_open_entry);
+                whole = (p8 address_to)link_map(whole_room);
+                if (!whole)
+                        return whole_room = 0, false;
+                length = 0;
+        }
+        if (length < LINK_STATE_HEAD)
+                return false;
+        memory_copy(state, whole, LINK_STATE_HEAD);
+        if (length != LINK_STATE_HEAD + state->open_count * sizeof(link_open_entry))
+        {
+                memory_zero(state, sizeof(address_to state));
+                return false;
+        }
+        state->open = (link_open_entry address_to)(whole + LINK_STATE_HEAD);
+        return true;
+}
+
+/*      A slot of the table nobody holds, the table's next one when every one
+        used is held; null when the table is full. */
+static struct link_session address_to link_session_free(void)
+{
+        for (positive at = 0; at < link_self.sessions; at++)
+                if (!link_self.session[at].used)
+                        return link_self.session + at;
+        if (link_self.sessions < link_self.sessions_most)
+                return link_self.session + link_self.sessions++;
+        return null;
+}
 
 //      One initiation or greeting dropped, counted with where it came from.
 static fn link_drop(positive why, const p8 address_to address, p16 port)
@@ -1996,7 +2068,7 @@ static p32 link_index_new(void)
                         return 0;
                 if (!index)
                         continue;
-                for (positive at = 0; at < LINK_SESSIONS; at++)
+                for (positive at = 0; at < link_self.sessions; at++)
                 {
                         struct link_session address_to s = link_self.session + at;
 
@@ -2661,7 +2733,7 @@ static fn link_keys_install(struct link_keys address_to keys,
 {
         struct link_session address_to owner = null;
 
-        for (positive at = 0; at < LINK_SESSIONS; at++)
+        for (positive at = 0; at < link_self.sessions; at++)
                 if ((p8 address_to)keys >= (p8 address_to)(link_self.session + at) &&
                     (p8 address_to)keys < (p8 address_to)(link_self.session + at + 1))
                         owner = link_self.session + at;
@@ -5774,7 +5846,7 @@ static p8 link_server_initiation(p8 address_to datagram, positive length,
                 goto forget;
         }
 
-        for (positive at = 0; at < LINK_SESSIONS; at++)
+        for (positive at = 0; at < link_self.sessions; at++)
         {
                 struct link_session address_to look = link_self.session + at;
 
@@ -5796,10 +5868,8 @@ static p8 link_server_initiation(p8 address_to datagram, positive length,
 
         if (!s)
         {
-                if (of_peer < LINK_SESSIONS_A_PEER)
-                        for (positive at = 0; at < LINK_SESSIONS && !s; at++)
-                                if (!link_self.session[at].used)
-                                        s = link_self.session + at;
+                if (of_peer < link_self.sessions_most / 2)
+                        s = link_session_free();
                 if (!s || !link_session_open(s))
                 {
                         link_drop(LINK_DROP_FULL, address, port);
@@ -5859,7 +5929,7 @@ forget:
 static struct link_keys address_to link_keys_for(p32 index,
                                                  struct link_session address_to address_to found)
 {
-        for (positive at = 0; at < LINK_SESSIONS; at++)
+        for (positive at = 0; at < link_self.sessions; at++)
         {
                 struct link_session address_to s = link_self.session + at;
 
@@ -6163,9 +6233,9 @@ static fn link_state_write(p64 now)
         //      or by a command that talked to it -- is not shown under the name
         //      it had, which `moonwater link` would not find a record for.
         link_peers_load(address_of peers);
-        memory_zero(state->open, sizeof state->open);
+        memory_zero(state->open, link_self.sessions * sizeof state->open[0]);
         state->open_count = 0;
-        for (positive at = 0; at < LINK_SESSIONS; at++)
+        for (positive at = 0; at < link_self.sessions; at++)
         {
                 struct link_session address_to s = link_self.session + at;
                 link_open_entry address_to open = state->open + state->open_count;
@@ -6200,8 +6270,19 @@ static fn link_state_write(p64 now)
                 }
                 state->open_count++;
         }
-        (void)link_file_replace(LINK_STATE_PATH, state, sizeof(address_to state),
-                                false);
+        //      The head and the records, in one file written whole.
+        {
+                positive bytes = LINK_STATE_HEAD + state->open_count * sizeof state->open[0];
+                p8 address_to whole = (p8 address_to)link_map(bytes);
+
+                if (whole)
+                {
+                        memory_copy(whole, state, LINK_STATE_HEAD);
+                        memory_copy(whole + LINK_STATE_HEAD, state->open, bytes - LINK_STATE_HEAD);
+                        (void)link_file_replace(LINK_STATE_PATH, whole, bytes, false);
+                        system_call_2(syscall(munmap), (positive)whole, bytes);
+                }
+        }
         link_pads_write();
 }
 
@@ -6505,16 +6586,16 @@ static fn link_sessions_granted(p64 now)
                 return;
         /* An idle listener has no grants to revoke. Keep the old refresh
            time so its first active session need not wait for an idle tick. */
-        while (first < LINK_SESSIONS &&
+        while (first < link_self.sessions &&
                (!link_self.session[first].used ||
                 link_self.session[first].finished))
                 first++;
-        if (first == LINK_SESSIONS)
+        if (first == link_self.sessions)
                 return;
         link_self.granted = now;
         link_peers_load(address_of peers);
         policy = link_policy_load(); // once a look, as the peers file is: it was read again for every session
-        for (positive at = first; at < LINK_SESSIONS; at++)
+        for (positive at = first; at < link_self.sessions; at++)
         {
                 struct link_session address_to s = link_self.session + at;
                 if (!s->used || s->finished)
@@ -6548,7 +6629,7 @@ static fn link_peers_moved(void)
         p8 changed = false;
         p8 pending = false;
 
-        for (positive at = 0; at < LINK_SESSIONS; at++)
+        for (positive at = 0; at < link_self.sessions; at++)
                 pending |= link_self.session[at].used && link_self.session[at].moved;
         if (!pending)
                 return;
@@ -6560,7 +6641,7 @@ static fn link_peers_moved(void)
                 link_peers_unlock(lock);
                 return;
         }
-        for (positive at = 0; at < LINK_SESSIONS; at++)
+        for (positive at = 0; at < link_self.sessions; at++)
         {
                 struct link_session address_to s = link_self.session + at;
                 struct waterlink_peer address_to peer;
@@ -6593,7 +6674,7 @@ static fn link_peers_moved(void)
                 link_peers_unlock(lock);
                 return;
         }
-        for (positive at = 0; at < LINK_SESSIONS; at++)
+        for (positive at = 0; at < link_self.sessions; at++)
                 link_self.session[at].moved = false;
         link_peers_unlock(lock);
 }
@@ -6610,7 +6691,7 @@ static p64 link_sessions_turn(p64 now)
         if (link_self.server)
                 link_sessions_granted(now);
 
-        for (positive at = 0; at < LINK_SESSIONS; at++)
+        for (positive at = 0; at < link_self.sessions; at++)
         {
                 struct link_session address_to s = link_self.session + at;
                 p64 due;
@@ -6696,7 +6777,7 @@ static positive link_sessions_watch(system_poll_descriptor address_to watch,
                 link_cast_watch(watch, quiet, address_of count);
                 link_relays_watch(watch, quiet, address_of count);
         }
-        for (positive at = 0; at < LINK_SESSIONS; at++)
+        for (positive at = 0; at < link_self.sessions; at++)
                 if (link_self.session[at].used)
                 {
                         link_session_watch(link_self.session + at, watch, quiet,
@@ -6870,7 +6951,7 @@ static bipolar link_relay_slot_of(const p8 address_to address)
 //      Whether a session is at the slot's stand-in now.
 static p8 link_relay_slot_busy(positive slot)
 {
-        for (positive at = 0; at < LINK_SESSIONS; at++)
+        for (positive at = 0; at < link_self.sessions; at++)
                 if (link_self.session[at].used && link_relay_slot_of(link_self.session[at].address) == (bipolar)slot)
                         return true;
         return false;
@@ -6906,7 +6987,7 @@ static bipolar link_relay_slot_for(const p8 address_to via, const p8 address_to 
 //      through a relay.
 static struct link_session address_to link_relay_session_with(const p8 address_to key)
 {
-        for (positive at = 0; at < LINK_SESSIONS; at++)
+        for (positive at = 0; at < link_self.sessions; at++)
         {
                 struct link_session address_to s = link_self.session + at;
 
@@ -6991,7 +7072,7 @@ static positive link_relay_fan_fill(const p8 address_to target, struct link_plac
 {
         positive count = 0;
 
-        for (positive at = 0; at < LINK_SESSIONS && count < room; at++)
+        for (positive at = 0; at < link_self.sessions && count < room; at++)
         {
                 struct link_session address_to s = link_self.session + at;
                 p8 again = false;
@@ -7522,13 +7603,60 @@ static fn link_modem_heard(p8 address_to datagram, positive length, p64 now)
 */
 static p64 link_keep_turn(p64 now);
 
+/*
+        The listener's session table: a slot for each eight of its descriptors
+        (a session holds a command's three pipes and its pidfd, a file, a
+        terminal, its cast's wakes), mapped and not touched until a slot is
+        used, with the state file's records to match. Made before any session
+        is, so nothing points into the first table; kept as it is when the
+        limit gives no more or a mapping fails.
+*/
+static fn link_sessions_reserve(void)
+{
+        positive most;
+        struct link_session address_to table;
+        link_open_entry address_to open;
+
+#if defined(MACOS)
+        struct rlimit limit;
+
+        if (getrlimit(RLIMIT_NOFILE, &limit) < 0)
+                return;
+        most = (positive)limit.rlim_cur / 8;
+#else
+        positive limit[2] = {0, 0};
+
+        if (system_call_4(syscall(prlimit64), 0, 7, 0, (positive)limit) < 0) // RLIMIT_NOFILE
+                return;
+        most = limit[0] / 8;
+#endif
+        if (most <= link_self.sessions_most)
+                return;
+        table = (struct link_session address_to)link_map(most * sizeof(struct link_session));
+        open = (link_open_entry address_to)link_map(most * sizeof(link_open_entry));
+        if (!table || !open)
+        {
+                if (table)
+                        system_call_2(syscall(munmap), (positive)table, most * sizeof(struct link_session));
+                if (open)
+                        system_call_2(syscall(munmap), (positive)open, most * sizeof(link_open_entry));
+                return;
+        }
+        link_self.session = table;
+        link_self.state.open = open;
+        link_self.sessions = 0;
+        link_self.sessions_most = most;
+}
+
 static b32 link_serve(string_address ready_text)
 {
         //      A session's five, and its cast streams' wakes (cast.c: three
         //      kinds, each way); the listener's own, and the sound server's.
         //      And the two listeners beside UDP: TCP's and Bluetooth's.
-        system_poll_descriptor watch[3 + LINK_SESSIONS * (5 + 6) + 2 + LINK_TCP_MOST + 2 + LINK_RELAYS_MOST];
-        p8 address_to quiet[3 + LINK_SESSIONS * (5 + 6) + 2 + LINK_TCP_MOST + 2 + LINK_RELAYS_MOST];
+        //      Mapped for the table link_sessions_reserve made.
+        system_poll_descriptor address_to watch;
+        p8 address_to address_to quiet;
+        positive watching;
         p8 signals_quiet = false;
         bipolar lock;
         bipolar signals;
@@ -7568,6 +7696,11 @@ static b32 link_serve(string_address ready_text)
         }
         link_nearby.lan.socket = -1;
         link_keepalive = (p64)discovery_keepalive_seconds() * 1000000ull;
+        link_sessions_reserve();
+        watching = 3 + link_self.sessions_most * (5 + 6) + 2 + LINK_TCP_MOST + 2 + LINK_RELAYS_MOST;
+        watch = (system_poll_descriptor address_to)link_map(watching * sizeof watch[0]);
+        quiet = (p8 address_to address_to)link_map(watching * sizeof quiet[0]);
+        return_if(!watch || !quiet, host_fail("memory", -ENOMEM));
         link_self.server = true;
         link_self.gso = LINK_GSO;
         link_self.state_dirty = true;
@@ -7624,7 +7757,7 @@ static b32 link_serve(string_address ready_text)
         link_modem_stop();
         link_nearby_stop();
         //      Off: every session is told, and every command hung up on.
-        for (positive at = 0; at < LINK_SESSIONS; at++)
+        for (positive at = 0; at < link_self.sessions; at++)
                 if (link_self.session[at].used)
                 {
                         link_session_end(link_self.session + at, true);
@@ -7980,7 +8113,7 @@ static b32 modem_send_file(string_address path);
 /* Whether a session with this peer is up, or being made, in either direction. */
 static p8 link_keep_has(p8 address_to key)
 {
-        for (positive at = 0; at < LINK_SESSIONS; at++)
+        for (positive at = 0; at < link_self.sessions; at++)
         {
                 struct link_session address_to s = link_self.session + at;
 
@@ -8231,9 +8364,7 @@ static fn link_keep_dial_new(p64 now)
                         entry->next = now + LINK_KEEP_LOOK;
                         continue;
                 }
-                for (positive slot = 0; slot < LINK_SESSIONS && !s; slot++)
-                        if (!link_self.session[slot].used)
-                                s = link_self.session + slot;
+                s = link_session_free();
                 if (!s || !link_session_open(s))
                 {
                         entry->next = now + LINK_KEEP_LOOK;
@@ -8312,7 +8443,7 @@ static p64 link_keep_turn(p64 now)
                 }
         }
 
-        for (positive at = 0; at < LINK_SESSIONS && !link_keep_dial; at++)
+        for (positive at = 0; at < link_self.sessions && !link_keep_dial; at++)
         {
                 struct link_session address_to s = link_self.session + at;
 
@@ -9137,11 +9268,13 @@ static b32 link_client_run(string_address name, p8 kind,
         descriptor: the caller keeps the ones it needs and closes the rest. */
 static fn link_secrets_forget(void)
 {
-        for (positive at = 0; at < LINK_SESSIONS; at++)
+        for (positive at = 0; at < link_self.sessions; at++)
                 if (link_self.session[at].used && link_self.session[at].link)
                         system_call_2(syscall(munmap),
                                       (positive)link_self.session[at].link,
                                       sizeof(struct waterlink_link));
+        crypto_forget(link_self.session, link_self.sessions * sizeof(struct link_session));
+        crypto_forget(link_self.state.open, link_self.sessions_most * sizeof(link_open_entry));
         crypto_forget(address_of link_self, sizeof link_self);
         crypto_forget(address_of link_nearby, sizeof link_nearby);
         crypto_forget(address_of link_client, sizeof link_client);
@@ -9218,7 +9351,6 @@ static b32 link_fs_open(struct link_fs_client address_to c,
 {
         link_peers peers;
         link_state st;
-        positive st_got = 0;
         struct waterlink_peer address_to peer;
         struct link_session address_to s = null;
 
@@ -9242,10 +9374,9 @@ static b32 link_fs_open(struct link_fs_client address_to c,
                 struct link_place known[LINK_PLACES_PER_PEER];
                 positive count;
 
-                memory_zero(address_of st, sizeof st);
-                if (link_read_private_records(LINK_STATE_PATH, (p8 address_to)address_of st, sizeof st, sizeof st, address_of st_got) == 0 && st_got == sizeof st)
+                if (link_state_load(address_of st))
                 {
-                        for (p32 j = 0; j < st.open_count && j < LINK_SESSIONS; j++)
+                        for (p32 j = 0; j < st.open_count; j++)
                                 if (crypto_same(st.open[j].key, peer->key, 32) && st.open[j].port)
                                         link_fs_add_place(c, peer->key, st.open[j].address, listen_port);
                         for (p32 j = 0; j < st.seen_count && j < LINK_PEERS_MAX; j++)
@@ -9258,7 +9389,7 @@ static b32 link_fs_open(struct link_fs_client address_to c,
         }
         if (!c->place_count)
                 return false;
-        for (positive at = 0; at < LINK_SESSIONS; at++)
+        for (positive at = 0; at < link_self.sessions; at++)
                 if (!link_self.session[at].used)
                 {
                         s = link_self.session + at;
@@ -9310,7 +9441,7 @@ static fn link_fs_close(struct link_fs_client address_to c)
         link_fs_buf_free(address_of c->out);
         link_fs_buf_free(address_of c->in);
         memory_zero(c, sizeof *c);
-        for (positive at = 0; at < LINK_SESSIONS; at++)
+        for (positive at = 0; at < link_self.sessions; at++)
                 if (link_self.session[at].used)
                         any = true;
         if (!any && link_self.socket > 0)

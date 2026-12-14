@@ -1297,7 +1297,7 @@ static fn link_name_said(p8 address_to key, p8 address_to was, p8 address_to now
 {
         p8 line[3 * WATERLINK_NAME_MAX + 40];
 
-        for (positive at = 0; at < LINK_SESSIONS; at++)
+        for (positive at = 0; at < link_self.sessions; at++)
         {
                 struct link_session address_to s = link_self.session + at;
 

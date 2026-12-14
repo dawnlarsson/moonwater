@@ -1931,7 +1931,7 @@ static fn sync_far_open(struct link_session address_to s, p64 now)
                         wait; anything else is refused. */
                 struct link_session address_to holder = null;
 
-                for (positive at = 0; at < LINK_SESSIONS && !holder; at++)
+                for (positive at = 0; at < link_self.sessions && !holder; at++)
                 {
                         struct link_session address_to t = link_self.session + at;
 

@@ -95106,7 +95106,7 @@ WATERLINK_PRE_DRIVER = r'''
         are asked, and a broken one is an abort, which libFuzzer reports:
 
           - the session table stays within LINK_SESSIONS, and within
-            LINK_SESSIONS_A_PEER of any one peer, and only a paired key holds
+            half of it for any one peer, and only a paired key holds
             one; the stamp table stays within LINK_PEERS_MAX;
           - a handshake that completes agrees on its keys at both ends;
           - every name pairing saves is one link_name_good takes;
@@ -95343,7 +95343,7 @@ static void wl_invariants(void)
                 for (positive other = 0; other < LINK_SESSIONS; other++)
                         same += link_self.session[other].used &&
                                 !memcmp(link_self.session[other].peer, s->peer, 32);
-                wl_check(same <= LINK_SESSIONS_A_PEER, "sessions a peer");
+                wl_check(same <= link_self.sessions_most / 2, "sessions a peer");
                 for (positive p = 0; p < wl_file.count; p++)
                         paired |= !memcmp(wl_file.peer[p].key, s->peer, 32);
                 wl_check(paired || !link_self.server, "a session for an unpaired key");
