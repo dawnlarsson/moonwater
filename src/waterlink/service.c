@@ -6769,10 +6769,11 @@ static p8 link_datagram(p8 address_to datagram, positive length,
         handshake's own proof of A's key; nothing in the inner datagrams
         says that a relay asked or which.
 
-        R forwards only inner datagrams of the link's kinds, at most
-        LINK_RELAY_RATE a second through one pair (each way together, a
-        burst of LINK_RELAY_BURST; what is over is dropped, and the link
-        sends it again), for at most LINK_RELAYS_MOST pairs at once and
+        R forwards only inner datagrams of the link's kinds, at most its
+        uplink's share a second through one pair (link_relay_rate: each way
+        together, a burst of a fiftieth of a second of it; what is over is
+        dropped, and the link sends it again), for at most LINK_RELAYS_MOST
+        pairs at once and
         LINK_RELAYS_A_PEER for one asker, and lets a pair go when the asker's
         session ends or nothing has passed for LINK_RELAY_IDLE. A target it
         has no record of, one switched off, or the asker itself, is refused
@@ -6794,8 +6795,7 @@ static p8 link_datagram(p8 address_to datagram, positive length,
 #define LINK_RELAY_SLOTS 8      // relays one machine asks through at once
 #define LINK_RELAYS_MOST 4      // pairs one machine relays for at once
 #define LINK_RELAYS_A_PEER 2    // of them, for one asker
-#define LINK_RELAY_RATE 4000ull // datagrams a second through one pair, both ways
-#define LINK_RELAY_BURST 512ull
+#define LINK_RELAY_UPLINK_EVERY 10000000ull // how often the interfaces' speeds are read again
 #define LINK_RELAY_IDLE 60000000ull
 
 //      The asker's side: a relay it asks through, for one target.
@@ -7068,14 +7068,96 @@ static p8 link_relay_inner_good(const p8 address_to inner, positive length)
         return kind >= WATERLINK_KIND_INITIATE && kind <= WATERLINK_KIND_COOKIE;
 }
 
-//      Whether a pair may pass one more datagram now (a token bucket).
+/*
+        The datagrams a second the relay's fastest interface carries, each way together: its speed as the kernel tells it
+        (/sys/class/net/NAME/speed, Mbit/s) in WATERLINK_DATAGRAM bytes. 0 where none tells one: wifi, Darwin, most virtual
+        interfaces.
+*/
+static p64 link_relay_uplink_speed(void)
+{
+#if defined(MACOS)
+        return 0;
+#else
+        file_walk walk;
+        struct linux_dirent64 address_to entry;
+        p64 best = 0;
+
+        if (!file_walk_open(address_of walk, AT_FDCWD, "/sys/class/net"))
+                return 0;
+        while ((entry = file_walk_next(address_of walk)))
+        {
+                p8 path[128];
+                p8 text[32];
+                bipolar got;
+                p64 mbit = 0;
+
+                if (entry->d_name[0] == '.')
+                        continue;
+                string_copy_bounded((string_address)path, "/sys/class/net/", sizeof path);
+                string_append_bounded((string_address)path, entry->d_name, sizeof path);
+                string_append_bounded((string_address)path, "/speed", sizeof path);
+                got = file_slurp_once_at(AT_FDCWD, (string_address)path, text, sizeof text);
+                // a link that is down says -1, which reads as no speed
+                for (bipolar k = 0; k < got && text[k] >= '0' && text[k] <= '9' && mbit < 100000000ull; k++)
+                        mbit = mbit * 10 + (p64)(text[k] - '0');
+                if (mbit > best)
+                        best = mbit;
+        }
+        file_walk_close(address_of walk);
+        return best * 1000000ull / 8 / WATERLINK_DATAGRAM * 2;
+#endif
+}
+
+static p64 link_relay_speed, link_relay_speed_read;     // link_relay_uplink_speed, and when it was read
+static p64 link_relay_second, link_relay_this_second;   // the second being counted, and the datagrams passed in it
+static p64 link_relay_peak;                             // the most passed in one second, every pair together
+
+/*
+        The datagrams a second one pair may pass, each way together: the relay's uplink shared by the pairs it serves. The
+        uplink is its fastest interface's speed, or where no speed is told twice the most it has passed in a second (so a
+        pair alone can always grow past what was measured); 0, no bound, until either is known.
+*/
+static p64 link_relay_rate(p64 now)
+{
+        positive pairs = 0;
+        p64 uplink;
+
+        if (!link_relay_speed_read || difference_or_zero(now, link_relay_speed_read) >= LINK_RELAY_UPLINK_EVERY)
+        {
+                link_relay_speed = link_relay_uplink_speed();
+                link_relay_speed_read = now | 1;
+        }
+        for (positive at = 0; at < LINK_RELAYS_MOST; at++)
+                pairs += link_relays[at].used;
+        uplink = link_relay_speed ? link_relay_speed : 2 * link_relay_peak;
+        if (!uplink)
+                return 0;
+        return uplink / (pairs ? pairs : 1) ? uplink / (pairs ? pairs : 1) : 1;
+}
+
+//      Whether a pair may pass one more datagram now (a token bucket at the pair's share of the uplink).
 static p8 link_relay_take(struct link_relay_served address_to relay, p64 now)
 {
-        p64 most = LINK_RELAY_BURST * 1000000ull;
+        p64 rate = link_relay_rate(now);
+        p64 most = (rate / 50 > LINK_SEGMENTS ? rate / 50 : LINK_SEGMENTS) * 1000000ull;
 
+        if (difference_or_zero(now, link_relay_second) >= 1000000ull)
+        {
+                if (link_relay_this_second > link_relay_peak)
+                        link_relay_peak = link_relay_this_second;
+                link_relay_second = now;
+                link_relay_this_second = 0;
+        }
+        if (!rate)
+        {
+                relay->refilled = now;
+                relay->tokens = most;
+                link_relay_this_second++;
+                return true;
+        }
         if (relay->refilled && now > relay->refilled)
         {
-                p64 earned = (now - relay->refilled) * LINK_RELAY_RATE;
+                p64 earned = (now - relay->refilled) * rate;
 
                 relay->tokens = most - relay->tokens < earned ? most : relay->tokens + earned;
         }
@@ -7088,6 +7170,7 @@ static p8 link_relay_take(struct link_relay_served address_to relay, p64 now)
                 return false;
         }
         relay->tokens -= 1000000ull;
+        link_relay_this_second++;
         return true;
 }
 
