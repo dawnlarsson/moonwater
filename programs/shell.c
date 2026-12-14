@@ -1471,8 +1471,7 @@ b32 main()
                     !shared_input)
                 {
                         got = shell_read_interactive_line(
-                            input, shell_buffer + held,
-                            shell_buffer_room - held, shell_prompt_write,
+                            input, held, shell_prompt_write,
                             shell_reading_more(), window_wait);
                 }
                 else

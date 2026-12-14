@@ -9,7 +9,6 @@
 #define SHELL_COMPLETE_MAX 512
 #define SHELL_COMPLETE_POOL_MAX 65536
 #define SHELL_COMPLETE_SCAN_MAX 8192
-#define SHELL_LINE_MAX 16384
 
 typedef struct
 {
@@ -410,8 +409,22 @@ static fn shell_line_redraw(fn (*prompt_fn)(writer, bool), bool more,
                             const p8 address_to buf, positive len,
                             positive cursor)
 {
+        bool narrow = true;
+
+        for (positive i = cursor; i < len && narrow; i++)
+                narrow = buf[i] >= 32 && buf[i] < 127;
         log_direct(str("\r\x1b[K"));
         prompt_fn(log_direct, more);
+        //      Past a Tab or a character that is not one column, the cursor
+        //      goes back to where the terminal saved it, not by a count.
+        if (!narrow)
+        {
+                log_direct((string_address)buf, cursor);
+                log_direct(str("\x1b" "7"));
+                log_direct((string_address)buf + cursor, len - cursor);
+                log_direct(str("\x1b" "8"));
+                return;
+        }
         if (len > 0)
                 log_direct((string_address)buf, len);
         if (cursor < len)
@@ -665,17 +678,61 @@ static fn shell_line_tab(p8 address_to buf, positive address_to len_ptr,
 /*
         Read one interactive line from `fd` in raw mode with basic editing
         and Tab completion. Writes the line (including trailing '\n') into
-        `out` (capacity `cap`) and returns the number of bytes written, or
-        0 on EOF, or < 0 on error.
+        shell_buffer at held, growing it with the line, and returns the
+        number of bytes written, or 0 on EOF, or < 0 on error.
+
+        Every byte but the controls is taken, so UTF-8 is typed and pasted
+        whole; the cursor and the erasing keys move over a code point at a
+        time. A Tab with more bytes already waiting behind it was pasted, not
+        typed, and is kept as a Tab instead of completing. Keys are read one
+        byte at a time on purpose: the bytes after a newline belong to the
+        command that line starts, as they do under readline.
 */
-static bipolar shell_read_interactive_line(b32 fd, p8 address_to out,
-                                           positive cap,
+#define SHELL_LINE_UNREAD 0x541b
+
+// The start of the code point that ends at at: back over at most three
+// continuation bytes.
+static positive shell_line_back(const p8 address_to buf, positive at)
+{
+        positive stop = at > 4 ? at - 4 : 0;
+
+        if (!at)
+                return 0;
+        at--;
+        while (at > stop && (buf[at] & 0xc0) == 0x80)
+                at--;
+        return at;
+}
+
+// The end of the code point that starts at at.
+static positive shell_line_forward(const p8 address_to buf, positive len, positive at)
+{
+        p32 code;
+
+        return at < len ? at + memory_utf8_decode(buf + at, len - at, address_of code) : len;
+}
+
+// Whether bytes [from, to) are one printable ASCII byte, the only kind a
+// one-column cursor step is sure to match.
+static bool shell_line_narrow(const p8 address_to buf, positive from, positive to)
+{
+        return to == from + 1 && buf[from] >= 32 && buf[from] < 127;
+}
+
+static fn shell_line_cut(p8 address_to out, positive address_to len, positive from, positive to)
+{
+        for (positive i = from; i + (to - from) < *len; i++)
+                out[i] = out[i + (to - from)];
+        *len -= to - from;
+}
+
+static bipolar shell_read_interactive_line(b32 fd, positive held,
                                            fn (*prompt_fn)(writer, bool),
                                            bool more, bool window_wait)
 {
         terminal_modes saved, raw;
         if (system_control(fd, PTY_TCGETS, address_of saved) != 0)
-                return system_read_once(fd, out, cap - 1);
+                return system_read_once(fd, shell_buffer + held, shell_buffer_room - held - 1);
 
         raw = saved;
         raw.arriving &= ~(0x0100u | 0x0400u); /* ~ICRNL & ~IXON */
@@ -684,9 +741,9 @@ static bipolar shell_read_interactive_line(b32 fd, p8 address_to out,
         raw.controls[6] = 1; /* VMIN */
 
         if (system_control(fd, PTY_TCSETS, address_of raw) != 0)
-                return system_read_once(fd, out, cap - 1);
+                return system_read_once(fd, shell_buffer + held, shell_buffer_room - held - 1);
 
-        positive max_len = cap > SHELL_LINE_MAX ? SHELL_LINE_MAX : cap;
+        p8 address_to out = shell_buffer + held;
         positive len = 0;
         positive cursor = 0;
         bool last_was_tab = false;
@@ -707,10 +764,20 @@ static bipolar shell_read_interactive_line(b32 fd, p8 address_to out,
                         break;
                 }
 
-                if (ch == '\t')
+                //      Room for this byte, the newline and the end byte, and
+                //      for the longest name a completion can put in.
+                if (!shell_array_room(shell_buffer, shell_buffer_room,
+                                      held + len + 3 + (ch == '\t' ? 2 * FILE_PATH_MAX + 2 : 0)))
+                        continue;
+                out = shell_buffer + held;
+
+                b32 waiting = 0;
+
+                if (ch == '\t' &&
+                    (system_control(fd, SHELL_LINE_UNREAD, address_of waiting) < 0 || !waiting))
                 {
                         shell_line_tab(out, address_of len, address_of cursor,
-                                       max_len, last_was_tab, prompt_fn, more);
+                                       shell_buffer_room - held, last_was_tab, prompt_fn, more);
                         last_was_tab = true;
                         continue;
                 }
@@ -740,9 +807,8 @@ static bipolar shell_read_interactive_line(b32 fd, p8 address_to out,
                         }
                         if (cursor < len)
                         {
-                                for (positive i = cursor; i + 1 < len; i++)
-                                        out[i] = out[i + 1];
-                                len--;
+                                shell_line_cut(out, address_of len, cursor,
+                                               shell_line_forward(out, len, cursor));
                                 shell_line_redraw(prompt_fn, more, out, len,
                                                   cursor);
                         }
@@ -752,10 +818,10 @@ static bipolar shell_read_interactive_line(b32 fd, p8 address_to out,
                 {
                         if (cursor > 0)
                         {
-                                for (positive i = cursor - 1; i + 1 < len; i++)
-                                        out[i] = out[i + 1];
-                                cursor--;
-                                len--;
+                                positive from = shell_line_back(out, cursor);
+
+                                shell_line_cut(out, address_of len, from, cursor);
+                                cursor = from;
                                 shell_line_redraw(prompt_fn, more, out, len,
                                                   cursor);
                         }
@@ -817,13 +883,27 @@ static bipolar shell_read_interactive_line(b32 fd, p8 address_to out,
                         {
                                 if (seq[1] == 'D' && cursor > 0)
                                 {
-                                        cursor--;
-                                        log_direct(str("\x1b[D"));
+                                        positive from = shell_line_back(out, cursor);
+                                        bool narrow = shell_line_narrow(out, from, cursor);
+
+                                        cursor = from;
+                                        if (narrow)
+                                                log_direct(str("\x1b[D"));
+                                        else
+                                                shell_line_redraw(prompt_fn, more, out,
+                                                                  len, cursor);
                                 }
                                 else if (seq[1] == 'C' && cursor < len)
                                 {
-                                        cursor++;
-                                        log_direct(str("\x1b[C"));
+                                        positive to = shell_line_forward(out, len, cursor);
+                                        bool narrow = shell_line_narrow(out, cursor, to);
+
+                                        cursor = to;
+                                        if (narrow)
+                                                log_direct(str("\x1b[C"));
+                                        else
+                                                shell_line_redraw(prompt_fn, more, out,
+                                                                  len, cursor);
                                 }
                                 else if (seq[1] == 'H')
                                 {
@@ -845,10 +925,8 @@ static bipolar shell_read_interactive_line(b32 fd, p8 address_to out,
                                                              1) == 1 &&
                                             tilde == '~' && cursor < len)
                                         {
-                                                for (positive i = cursor;
-                                                     i + 1 < len; i++)
-                                                        out[i] = out[i + 1];
-                                                len--;
+                                                shell_line_cut(out, address_of len, cursor,
+                                                               shell_line_forward(out, len, cursor));
                                                 shell_line_redraw(prompt_fn,
                                                                   more, out,
                                                                   len, cursor);
@@ -857,7 +935,7 @@ static bipolar shell_read_interactive_line(b32 fd, p8 address_to out,
                         }
                         continue;
                 }
-                if (ch >= 32 && ch < 127 && len + 2 < max_len)
+                if ((ch >= 32 && ch != 127) || ch == '\t')
                 {
                         if (cursor == len)
                         {
@@ -871,8 +949,18 @@ static bipolar shell_read_interactive_line(b32 fd, p8 address_to out,
                                         out[i] = out[i - 1];
                                 out[cursor++] = ch;
                                 len++;
-                                shell_line_redraw(prompt_fn, more, out, len,
-                                                  cursor);
+
+                                //      Half a code point is not drawn: the
+                                //      line is drawn when its last byte comes.
+                                positive lead = shell_line_back(out, cursor);
+                                p32 code;
+                                bool part = ch >= 0x80 && out[lead] >= 0xc2 && out[lead] <= 0xf4 &&
+                                            memory_utf8_decode(out + lead, cursor - lead, address_of code) !=
+                                                cursor - lead;
+
+                                if (!part)
+                                        shell_line_redraw(prompt_fn, more, out, len,
+                                                          cursor);
                         }
                 }
         }
