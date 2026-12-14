@@ -25858,7 +25858,8 @@ static p8 grep_entry_kind(bipolar directory, string_address name, p8 kind)
 // follows symlinks. The device and node of everything on the way down stops
 // that where it starts, and the depth stops what the pair cannot -- a mount
 // arranged to be its own child. GNU has no such bound and finds a file 300
-// directories down, so the bound sits far past any tree.
+// directories down, so the bound sits far past any tree, and is said if it is
+// ever reached.
 #define GREP_DEPTH_MAX 8192
 
 /*
@@ -31038,8 +31039,18 @@ static fn grep_tree_enter(address_any context, address_any node_address,
                 bool below = kind == DT_DIR;
 
                 // Too deep is nothing more down there, and a device is not read.
-                if (below ? node->depth >= GREP_DEPTH_MAX ||
-                                !grep_wanted_directory(name, false)
+                //      The bound is a guard, said when it binds: a tree it cuts
+                //      short is an error, not a quiet success.
+                if (below && node->depth >= GREP_DEPTH_MAX &&
+                    grep_wanted_directory(name, false))
+                {
+                        if (!text_quiet_open)
+                                string_diagnostic(&text_diagnostic, 0, (string_address)node->path,
+                                                  "warning: directory too deep to descend");
+                        text_status = 2;
+                        continue;
+                }
+                if (below ? !grep_wanted_directory(name, false)
                           : kind != DT_REG || !grep_wanted_name(name, false))
                         continue;
 
