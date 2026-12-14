@@ -78,7 +78,7 @@
 #define DBUS_PENDING_PER 64      // method calls of one client waiting for a reply
 #define DBUS_PENDING (DBUS_CLIENTS * DBUS_PENDING_PER) // all clients together: slot s's own rows are [s * DBUS_PENDING_PER, (s + 1) * DBUS_PENDING_PER), so none takes another's
 #define DBUS_SETTINGS 64
-#define DBUS_NAME_TEXT 128       // the longest well-known name kept (the protocol's 255 are refused)
+#define DBUS_NAME_TEXT 256       // a well-known name and its end: the protocol's longest is 255 bytes
 #define DBUS_DEPTH 64            // how deep the containers of a value nest: arrays, dict entries, structs and variants, as libdbus counts
 #define DBUS_AUTH_LINE 512
 #define DBUS_AUTH_TOTAL 4096

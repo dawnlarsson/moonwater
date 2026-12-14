@@ -441,6 +441,22 @@ static void db_test_hello_and_names(void)
         DBCHECK(db_find(a, &s, DBUS_RETURN, 0) && db_u32_body(&s) == 4, "again: already the owner");
         db_request(b, "org.example.Alpha", 0);
         DBCHECK(db_find(b, &s, DBUS_RETURN, 0) && db_u32_body(&s) == 3, "another client: the name exists");
+        {
+                /* The protocol's longest name, 255 bytes, is taken; 256 is not a name. */
+                char longest[257];
+
+                memcpy(longest, "org.example.", 12);
+                memset(longest + 12, 'L', 255 - 12);
+                longest[255] = 0;
+                db_request(a, longest, 0);
+                DBCHECK(db_find(a, &s, DBUS_RETURN, 0) && db_u32_body(&s) == 1, "RequestName: a name of 255 bytes is owned");
+                db_drain(a);
+                longest[255] = 'L';
+                longest[256] = 0;
+                db_request(a, longest, 0);
+                DBCHECK(db_find(a, &s, DBUS_ERROR, 0), "RequestName: a name of 256 bytes is refused");
+                db_drain(a);
+        }
         db_request(b, DBUS_NAME_PORTAL, 2);
         DBCHECK(db_find(b, &s, DBUS_RETURN, 0) && db_u32_body(&s) == 3, "the portal's name is not for taking, replacing or not");
         db_request(b, DBUS_NAME_BUS, 0);
