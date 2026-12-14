@@ -2121,6 +2121,8 @@ static positive link_memory_most(void)
 }
 
 //      What a link has mapped besides itself, given back.
+static fn link_gather_settle(struct link_session address_to s);
+
 static fn link_unmap_grown(struct waterlink_link address_to link)
 {
         if (link->slot != link->slot_seed)
@@ -2859,6 +2861,7 @@ static fn link_session_close(struct link_session address_to s)
                 else
                         link_reap_keep(s->pidfd, s->pid);
         }
+        link_gather_settle(s);
         for (positive at = 0; at < 2; at++)
         {
                 if (s->reads[at].fd > 2 && s->reads[at].fd != s->terminal)
@@ -3419,6 +3422,7 @@ static fn link_stream_own(struct link_stream address_to stream, bipolar fd,
 static fn link_stream_close(struct link_session address_to s,
                             struct link_stream address_to stream)
 {
+        link_gather_settle(s);
         //      A terminal is both ends of one descriptor, and standard
         //      output and error belong to whoever started the client.
         if (stream->fd > 2 && stream->fd != s->terminal)
@@ -3447,6 +3451,7 @@ static fn link_push_done(struct link_session address_to s, p64 now)
         //      it is still this session's is closed by then, with the end of
         //      the stream, and a part file nobody could prove was theirs was
         //      left beside the target by every push that failed.
+        link_gather_settle(s);
         if (!s->failed)
                 s->failed = system_call_1(syscall(fsync),
                                           (positive)s->writes[0].fd) < 0;
@@ -5101,25 +5106,76 @@ static fn link_stream_read(struct link_session address_to s,
 static fn link_stream_flush(struct link_session address_to s,
                             struct link_stream address_to stream, positive added)
 {
+#ifdef MACOS
+        /*      Darwin has no sync_file_range, and its fsync waits for the
+                whole file to reach the drive: every 8 MB of a pull at 50
+                MB/s, six times a second, the loop stood still for the disk
+                with no acknowledgement going out. So the file is left to the
+                one fsync at its end, which makes it whole before it gets
+                its name. */
+        (void)s;
+        (void)stream;
+        (void)added;
+#else
         if (!s->part[0] || stream != s->writes || stream->socket)
                 return;
         stream->written += added;
         if (stream->written - stream->started < LINK_FLUSH_EVERY)
                 return;
-#ifdef MACOS
-        //      Darwin has no sync_file_range, so this is fsync: it waits for
-        //      the whole file, not the range, and until the data has reached
-        //      the drive, not its cache (F_FULLFSYNC would ask for that). It
-        //      is also a wait where Linux only starts the write, so a stream
-        //      that reaches this point stalls for the disk. The bytes are
-        //      still the same; the guarantee after a power cut is weaker.
-        (void)system_call_1(syscall(fsync), (positive)stream->fd);
-#else
         (void)system_call_4(syscall(sync_file_range), (positive)stream->fd,
                             stream->started, stream->written - stream->started,
                             SYNC_FILE_RANGE_WRITE);
-#endif
         stream->started = stream->written;
+#endif
+}
+
+/*
+        A part file's frames, gathered and written together: a frame is 1148
+        bytes, and a write each was a system call for every datagram a pull
+        brought. What the run of datagrams a receive brought carries goes in
+        one write at its end (link_gather_flush), or sooner when the batch is
+        full, and always before the descriptor is synced, closed or named.
+        Taken is still taken: a disk that refuses fails the transfer as a
+        write in its turn did. One batch, for one descriptor at a time.
+*/
+#define LINK_GATHER (256u << 10)
+
+static struct
+{
+        struct link_session address_to session;
+        struct link_stream address_to stream;
+        bipolar fd;
+        positive used;
+        p8 bytes[LINK_GATHER];
+} link_gather;
+
+static fn link_gather_flush(void)
+{
+        positive at = 0;
+
+        while (at < link_gather.used)
+        {
+                bipolar wrote = system_write_once(link_gather.fd, link_gather.bytes + at,
+                                                  link_gather.used - at);
+
+                if (wrote == -4)
+                        continue;
+                if (wrote <= 0)
+                {
+                        link_gather.session->failed = true;
+                        link_gather.stream->error = wrote < 0 ? wrote : -EIO;
+                        break;
+                }
+                at += (positive)wrote;
+        }
+        link_gather.used = 0;
+}
+
+//      Whatever of this session's the batch holds, written now.
+static fn link_gather_settle(struct link_session address_to s)
+{
+        if (link_gather.used && link_gather.session == s)
+                link_gather_flush();
 }
 
 /*
@@ -5144,7 +5200,20 @@ static p8 link_stream_take(struct link_session address_to s,
                                        : true))
                 return true;
 
-        if (payload[0] == LINK_DATA)
+        if (payload[0] == LINK_DATA && stream->fd >= 0 && s->part[0] &&
+            stream == s->writes && !stream->socket && !stream->skip)
+        {
+                if (link_gather.used &&
+                    (link_gather.fd != stream->fd || link_gather.used + length - 1 > LINK_GATHER))
+                        link_gather_flush();
+                link_gather.session = s;
+                link_gather.stream = stream;
+                link_gather.fd = stream->fd;
+                memory_copy(link_gather.bytes + link_gather.used, payload + 1, length - 1);
+                link_gather.used += length - 1;
+                link_stream_flush(s, stream, length - 1);
+        }
+        else if (payload[0] == LINK_DATA)
         {
                 while (stream->fd >= 0 && stream->skip < length - 1)
                 {
@@ -5190,6 +5259,7 @@ static p8 link_stream_take(struct link_session address_to s,
         }
         else if (payload[0] == LINK_END)
         {
+                link_gather_settle(s);
                 stream->done = true;
                 if (s->kind == LINK_KIND_PUSH && stream->key == LINK_KEY_INPUT)
                         link_push_done(s, link_now());
@@ -7712,6 +7782,7 @@ static p8 link_datagram(p8 address_to datagram, positive length,
 
 static fn link_receive_all(p64 now)
 {
+        scope_exit(link_gather_flush());
         for (positive turn = 0; turn < 256 && !link_self.socket_quiet;)
         {
                 link_run run[2];
@@ -9404,6 +9475,7 @@ static b32 link_client_run(string_address name, p8 kind,
         crypto_forget(address_of link_client.noise, sizeof link_client.noise);
 
         //      A pulled file is only there under its name once it is whole.
+        link_gather_settle(s);
         if (kind == LINK_KIND_PULL && s->part[0])
         {
                 if (!answer && !s->failed &&
