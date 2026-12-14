@@ -6,79 +6,67 @@
         quoting/escaping, longest common prefix, and columnar listing).
 */
 
-#define SHELL_COMPLETE_MAX 512
-#define SHELL_COMPLETE_POOL_MAX 65536
-#define SHELL_COMPLETE_SCAN_MAX 8192
-
+/*
+        The candidates grow with what is found: every command on the PATH for
+        a Tab on an empty line, every name of a directory of a million. The
+        list used to stop at 512 names, 64 KiB of them or 8192 entries read,
+        so a name past those never completed. While the list is gathered each
+        item is its offset in the pool, which may move as it grows; it is made
+        a pointer once the gathering is done.
+*/
 typedef struct
 {
         string_address address_to items;
         p8 address_to is_dir;
-        positive count;
+        positive count, items_room, is_dir_room;
         p8 address_to pool;
-        positive pool_used;
-        bool truncated;
+        positive pool_used, pool_room;
 } shell_comp_list;
 
 static bool shell_comp_init(shell_comp_list address_to list)
 {
-        list->items = (string_address address_to)memory_take(
-            SHELL_COMPLETE_MAX * sizeof(string_address));
-        list->is_dir = (p8 address_to)memory_take(SHELL_COMPLETE_MAX);
-        list->pool = (p8 address_to)memory_take(SHELL_COMPLETE_POOL_MAX);
-        list->count = 0;
-        list->pool_used = 0;
-        list->truncated = false;
-        if (!list->items || !list->is_dir || !list->pool)
-        {
-                if (list->items)
-                        memory_free(list->items,
-                                    SHELL_COMPLETE_MAX * sizeof(string_address));
-                if (list->is_dir)
-                        memory_free(list->is_dir, SHELL_COMPLETE_MAX);
-                if (list->pool)
-                        memory_free(list->pool, SHELL_COMPLETE_POOL_MAX);
-                list->items = null;
-                list->is_dir = null;
-                list->pool = null;
-                return false;
-        }
+        memory_fill(list, 0, sizeof(*list));
         return true;
 }
 
 static fn shell_comp_free(shell_comp_list address_to list)
 {
-        if (list->items)
-                memory_free(list->items,
-                            SHELL_COMPLETE_MAX * sizeof(string_address));
-        if (list->is_dir)
-                memory_free(list->is_dir, SHELL_COMPLETE_MAX);
-        if (list->pool)
-                memory_free(list->pool, SHELL_COMPLETE_POOL_MAX);
-        list->items = null;
-        list->is_dir = null;
-        list->pool = null;
+        memory_release((address_any address_to)&list->items, &list->items_room, &list->count,
+                       sizeof(string_address));
         list->count = 0;
-        list->pool_used = 0;
+        memory_release((address_any address_to)&list->is_dir, &list->is_dir_room, &list->count, 1);
+        memory_release((address_any address_to)&list->pool, &list->pool_room, &list->pool_used, 1);
+        list->count = 0;
 }
 
 static bool shell_comp_add(shell_comp_list address_to list,
                            string_address name, positive name_len, bool is_dir)
 {
-        if (list->count >= SHELL_COMPLETE_MAX ||
-            list->pool_used + name_len + 1 > SHELL_COMPLETE_POOL_MAX)
-        {
-                list->truncated = true;
+        if ((list->count == list->items_room &&
+             !memory_reserve((address_any address_to)&list->items, &list->items_room, list->count,
+                             list->count + 1, sizeof(string_address), 512)) ||
+            (list->count == list->is_dir_room &&
+             !memory_reserve((address_any address_to)&list->is_dir, &list->is_dir_room, list->count,
+                             list->count + 1, 1, 512)) ||
+            (list->pool_used + name_len + 1 > list->pool_room &&
+             !memory_reserve((address_any address_to)&list->pool, &list->pool_room, list->pool_used,
+                             list->pool_used + name_len + 1, 1, 65536)))
                 return false;
-        }
         p8 address_to dst = list->pool + list->pool_used;
         memory_copy(dst, name, name_len);
         dst[name_len] = 0;
-        list->items[list->count] = (string_address)dst;
+        list->items[list->count] = (string_address)list->pool_used;
         list->is_dir[list->count] = is_dir ? 1 : 0;
         list->count++;
         list->pool_used += name_len + 1;
         return true;
+}
+
+// The gathering is done: each item's offset becomes its address in the pool.
+static fn shell_comp_finish(shell_comp_list address_to list)
+{
+        for (positive i = 0; i < list->count; i++)
+                list->items[i] = (string_address)list->pool + (positive)list->items[i];
 }
 
 static bool shell_comp_prefix_match(string_address name, string_address prefix,
@@ -151,15 +139,9 @@ static fn shell_comp_scan_exec_dir(shell_comp_list address_to list,
                 return;
         p8 full[FILE_PATH_MAX];
         positive dir_len = string_length(dir);
-        positive scanned = 0;
         struct linux_dirent64 address_to entry;
         while ((entry = file_walk_next(address_of walk)) != null)
         {
-                if (++scanned > SHELL_COMPLETE_SCAN_MAX)
-                {
-                        list->truncated = true;
-                        break;
-                }
                 string_address name = (string_address)entry->d_name;
                 if (name[0] == '.' &&
                     (name[1] == 0 || (name[1] == '.' && name[2] == 0)))
@@ -221,14 +203,10 @@ static fn shell_comp_commands(shell_comp_list address_to list,
         string_address path_env = env_get("PATH");
         if (path_env && path_env[0])
         {
-                p8 search[4096];
                 p8 dir_buf[FILE_PATH_MAX];
-                string_copy_max_end(search, path_env, sizeof(search) - 1);
-                path_walk pw = {search, null, 0, false};
+                path_walk pw = {path_env, null, 0, false};
                 while (path_walk_next(address_of pw))
                 {
-                        if (list->count >= SHELL_COMPLETE_MAX)
-                                break;
                         if (pw.length + 2 >= sizeof(dir_buf))
                                 continue;
                         if (pw.length)
@@ -241,9 +219,8 @@ static fn shell_comp_commands(shell_comp_list address_to list,
         }
         /* 5. Bowl exposed commands */
 #ifdef BOWL_EXPOSE_DIRECTORY
-        if (list->count < SHELL_COMPLETE_MAX)
-                shell_comp_scan_exec_dir(list, BOWL_EXPOSE_DIRECTORY, prefix,
-                                         prefix_len);
+        shell_comp_scan_exec_dir(list, BOWL_EXPOSE_DIRECTORY, prefix,
+                                 prefix_len);
 #endif
 }
 
@@ -309,15 +286,9 @@ static fn shell_comp_paths(shell_comp_list address_to list,
                 return;
 
         positive dir_path_len = string_length((string_address)dir_path);
-        positive scanned = 0;
         struct linux_dirent64 address_to entry;
         while ((entry = file_walk_next(address_of walk)) != null)
         {
-                if (++scanned > SHELL_COMPLETE_SCAN_MAX)
-                {
-                        list->truncated = true;
-                        break;
-                }
                 string_address name = (string_address)entry->d_name;
                 /* Skip . and .. unless explicitly prefixed with '.' */
                 if (name[0] == '.' && (base_len == 0 || base_prefix[0] != '.'))
@@ -587,6 +558,7 @@ static fn shell_line_tab(p8 address_to buf, positive address_to len_ptr,
                 shell_comp_free(address_of list);
                 return;
         }
+        shell_comp_finish(address_of list);
 
         bool unique_is_dir = (list.count == 1) ? (list.is_dir[0] != 0) : false;
         shell_comp_sort_dedup(address_of list);
