@@ -716,6 +716,7 @@ static int compositor_mobile_holds(int row); // mobile.c: an app's window mobile
 static int compositor_mobile_is_home(int row); // mobile.c: the launcher made the home, which is never put away
 static void compositor_mobile_took(int row); // mobile.c: a window taken, made a Scene of its own in mobile mode
 static int compositor_mobile_ground(int screen); // mobile.c: the desktop is the ground under the switcher, over an app's Scene too
+static int compositor_spaces_room(unsigned int want); // the Spaces' table grown to want
 
 static int compositor_meets(int row, unsigned int edge)
 {
@@ -2833,12 +2834,52 @@ static unsigned int compositor_space_desktop_count(int screen)
         return n;
 }
 
+/*
+        The Spaces' table and the overview's Scene cards (a card a Space, and the "+"), grown as Spaces are made: one reservation of
+        address space for as many Spaces as the window table can ask for (a fullscreen Space a window, as many desktop Spaces again, and
+        each screen's first), committed a page at a time as the Spaces need it, so a Space never moves under a pointer to it. Answers
+        whether there is room for want (and one Space at the least); false where the kernel refuses it.
+*/
+#define COMPOSITOR_SPACES_MOST (2ul * WINDOWS + WINDOWS_OUTPUTS)
+static unsigned char *compositor_spaces_at; // the reservation, kept past compositor_zero (which clears the table's pointers)
+
+static unsigned long compositor_spaces_page(unsigned long bytes) { return (bytes + 4095ul) & ~4095ul; }
+
+static int compositor_spaces_room(unsigned int want)
+{
+        unsigned long list = compositor_spaces_page(COMPOSITOR_SPACES_MOST * sizeof(struct compositor_space)), bytes, room;
+
+        want = want ? want : 1;
+        if (want <= compositor.spaces.room && compositor.spaces.list)
+                return 1;
+        if (want > COMPOSITOR_SPACES_MOST)
+                return 0;
+        if (!compositor_spaces_at)
+        {
+                long got = compositor_call(syscall(mmap), 0, (positive)(list + compositor_spaces_page((COMPOSITOR_SPACES_MOST + 1) * sizeof(int[4]))), 0,
+                                           0x4022, (positive)-1, 0);
+
+                if (got < 0 && got > -4096)
+                        return 0;
+                compositor_spaces_at = (unsigned char *)got;
+        }
+        compositor.spaces.list = (struct compositor_space *)(void *)compositor_spaces_at;
+        compositor.scenes.card = (int (*)[4])(void *)(compositor_spaces_at + list);
+        bytes = compositor_spaces_page((unsigned long)want * sizeof(struct compositor_space));
+        room = bytes / sizeof(struct compositor_space);
+        if (compositor_call(syscall(mprotect), (positive)compositor.spaces.list, (positive)bytes, 3, 0, 0, 0) != 0 ||
+            compositor_call(syscall(mprotect), (positive)compositor.scenes.card, (positive)compositor_spaces_page((room + 1) * sizeof(int[4])), 3, 0, 0, 0) != 0)
+                return 0;
+        compositor.spaces.room = (unsigned int)room;
+        return 1;
+}
+
 static struct compositor_space *compositor_space_alloc(int screen, unsigned char kind, int fs_row, unsigned int return_id, int after_idx)
 {
         unsigned int at = compositor.spaces.count;
         struct compositor_space *s;
 
-        if (compositor.spaces.count >= COMPOSITOR_SPACES_MAX)
+        if (!compositor_spaces_room(compositor.spaces.count + 1))
                 return 0;
         if (after_idx >= 0 && (unsigned int)(after_idx + 1) < compositor.spaces.count)
         {

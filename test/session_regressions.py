@@ -941,7 +941,7 @@ def test_canvas_spaces_invariants():
     ui_c = read_text("src/canvas/ui/ui.c")
 
     check("Spaces: per-output struct compositor_space & row_space arrays registered in COMPOSITOR_ROWS_OWN",
-          "struct compositor_space" in comp and "COMPOSITOR_SPACES_MAX" in comp and
+          "struct compositor_space" in comp and "struct compositor_space *list;" in comp and
           "X(compositor.row_space, COMPOSITOR_ROWS_ROW)" in comp and
           "X(compositor.row_space_prev, COMPOSITOR_ROWS_ROW)" in comp and
           "compositor_spaces_ensure();" in comp)

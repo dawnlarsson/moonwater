@@ -2829,7 +2829,7 @@ static int compositor_button_band(int tab, unsigned int code, int up)
                         (void)compositor_space_add_id(compositor.band_hit, 1);
                 return 1;
         }
-        if (tab <= TASKBAR_SPACE_BASE && tab > TASKBAR_SPACE_BASE - TASKBAR_SPACE_MAX)
+        if (tab <= TASKBAR_SPACE_BASE)
         {
                 int idx = TASKBAR_SPACE_BASE - tab;
                 if (code == COMPOSITOR_BTN_LEFT)

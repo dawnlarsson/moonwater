@@ -288,7 +288,7 @@ static inline int taskbar_clock_line(const struct taskbar_metrics *M) { return t
 static int taskbar_end_lay(struct ui_tree address_to t, const struct taskbar_view *view, const struct taskbar_metrics *M)
 {
         int sum = 0, m = M->m, dot = (UI_DOT * M->scale + 50) / 100;
-        int spaces = taskbar.scenes ? taskbar_clamp(taskbar_spaces_count(), 0, TASKBAR_SPACE_MAX) : 0, add = spaces > 0 && spaces < TASKBAR_SPACE_MAX;
+        int spaces = taskbar.scenes && taskbar_spaces_count() > 0 ? taskbar_spaces_count() : 0, add = spaces > 0;
         int tray = taskbar_clamp(taskbar_tray_items_count(), 0, TASKBAR_TRAY_ITEM_MAX);
         int line = taskbar_clock_line(M);
         int tw = taskbar_text_px(view, taskbar_time_text(), line), dw = taskbar_dated(M) ? taskbar_text_px(view, taskbar.date_text, line) : 0;
@@ -1499,7 +1499,7 @@ static int taskbar_draw(const struct taskbar_view *view, unsigned long redo, tas
                 const struct ui_node address_to n = &t->node[at];
                 int which = n->id - 1;
                 b32 tray_item = which <= TASKBAR_TRAY_ITEM_BASE && which > TASKBAR_TRAY_ITEM_BASE - TASKBAR_TRAY_ITEM_MAX;
-                b32 space_item = (which <= TASKBAR_SPACE_BASE && which > TASKBAR_SPACE_BASE - TASKBAR_SPACE_MAX) || which == TASKBAR_SPACE_ADD;
+                b32 space_item = which <= TASKBAR_SPACE_BASE || which == TASKBAR_SPACE_ADD;
                 unsigned int under = ground, ink;
                 struct ui ui;
 
@@ -1557,7 +1557,7 @@ static int taskbar_draw(const struct taskbar_view *view, unsigned long redo, tas
                 default:
                         if (space_item)
                         {
-                                char label[4] = {0};
+                                char label[12] = {0};
                                 if (which == TASKBAR_SPACE_ADD)
                                         label[0] = '+';
                                 else
@@ -1570,10 +1570,16 @@ static int taskbar_draw(const struct taskbar_view *view, unsigned long redo, tas
                                         }
                                         if (taskbar_spaces_kind(idx))
                                                 label[0] = 'F';
-                                        else if (idx + 1 < 10)
-                                                label[0] = (char)('1' + idx);
                                         else
-                                                label[0] = (char)('0' + (idx + 1) / 10), label[1] = (char)('0' + (idx + 1) % 10);
+                                        {
+                                                // Its number, from 1: as many digits as it has.
+                                                int digits = 1;
+
+                                                for (unsigned int left = (unsigned int)idx + 1; left >= 10; left /= 10)
+                                                        digits++;
+                                                for (unsigned int left = (unsigned int)idx + 1, at = (unsigned int)digits; at--; left /= 10)
+                                                        label[at] = (char)('0' + left % 10);
+                                        }
                                 }
                                 taskbar_say(view, t, n, label, ink, under);
                         }

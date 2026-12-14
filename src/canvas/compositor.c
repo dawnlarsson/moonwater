@@ -568,7 +568,6 @@ struct compositor_device
         char name[WINDOWS_INPUT_NAME];
 };
 
-#define COMPOSITOR_SPACES_MAX 16
 enum { COMPOSITOR_SPACE_DESKTOP = 0, COMPOSITOR_SPACE_FULLSCREEN = 1 };
 
 struct compositor_space
@@ -582,15 +581,15 @@ struct compositor_space
 };
 
 // The Scenes overview (C8, scenes.c): the Scene cards along the top, the current Scene's windows in the middle, and the press
-// in progress. Bounded: a Scene shows at most COMPOSITOR_SCENES_WINDOWS windows.
-#define COMPOSITOR_SCENES_WINDOWS 64
+// in progress. A card for every Space and the "+" (card, as many as the Spaces' table has room for and one more), and a place for
+// every window (row and rect, the rows' arrays: as many as there are windows).
 struct compositor_scenes
 {
         int open, screen, pressed, press_x, press_y, press_row, moved;
         int drag, progress, velocity;   // a drag from the globe: 1 while it is held, its progress 0..1024 and velocity in px/s
         unsigned int cards, windows;
-        int card[COMPOSITOR_SPACES_MAX + 1][4];
-        int row[COMPOSITOR_SCENES_WINDOWS], rect[COMPOSITOR_SCENES_WINDOWS][4];
+        int (*card)[4];
+        int *row, (*rect)[4];
 };
 
 static struct
@@ -679,8 +678,8 @@ static struct
         int tray_gen, band_at, band_hit; // tray_gen: the tray's items changed (compositor/tray.c)
         struct
         {
-                struct compositor_space list[COMPOSITOR_SPACES_MAX];
-                unsigned int count, next_id, gen;
+                struct compositor_space *list; // as many as count, room for room: grown as Spaces are made (compositor_spaces_room)
+                unsigned int count, room, next_id, gen;
                 unsigned int active[WINDOWS_OUTPUTS];
                 int ready;
         } spaces;
@@ -1763,7 +1762,17 @@ _Static_assert(COMPOSITOR_POLLS_OWN + COMPOSITOR_INPUTS_KEPT + COMPOSITOR_CLIP_H
 #define COMPOSITOR_ROWS_GPU(X)
 #endif
 
-#define COMPOSITOR_ROWS_ALL(X) COMPOSITOR_ROWS_OWN(X) COMPOSITOR_ROWS_WL(X) COMPOSITOR_ROWS_CARD(X) COMPOSITOR_ROWS_GPU(X) COMPOSITOR_ROWS_KEPT(X)
+// The overview's places, a window's each (scenes.c), and mobile mode's switcher's, an app's each (mobile.c), with what they lay out from.
+#define COMPOSITOR_ROWS_SCENES(X) \
+        X(compositor.scenes.row, COMPOSITOR_ROWS_ROW) X(compositor.scenes.rect, COMPOSITOR_ROWS_ROW) X(compositor_scenes_kept.size, COMPOSITOR_ROWS_ROW) \
+        X(compositor_scenes_kept.sizes, COMPOSITOR_ROWS_ROW) X(compositor_scenes_kept.centre, COMPOSITOR_ROWS_ROW) X(compositor_scenes_kept.span, COMPOSITOR_ROWS_ROW) \
+        X(compositor_mobile_switch.from, COMPOSITOR_ROWS_ROW) X(compositor_mobile_switch.was, COMPOSITOR_ROWS_ROW) \
+        X(compositor_mobile_switch.cell, COMPOSITOR_ROWS_ROW) X(compositor_mobile_switch.left, COMPOSITOR_ROWS_ROW) \
+        X(compositor_mobile_switch.to, COMPOSITOR_ROWS_ROW) X(compositor_mobile_switch.old_rect, COMPOSITOR_ROWS_ROW) \
+        X(compositor_mobile_switch.leave_row, COMPOSITOR_ROWS_ROW) X(compositor_mobile_switch.old_row, COMPOSITOR_ROWS_ROW) \
+        X(compositor_mobile_switch.order, COMPOSITOR_ROWS_ROW)
+
+#define COMPOSITOR_ROWS_ALL(X) COMPOSITOR_ROWS_OWN(X) COMPOSITOR_ROWS_WL(X) COMPOSITOR_ROWS_CARD(X) COMPOSITOR_ROWS_GPU(X) COMPOSITOR_ROWS_KEPT(X) COMPOSITOR_ROWS_SCENES(X)
 
 static unsigned char *compositor_row_at;
 static unsigned long compositor_row_bytes;

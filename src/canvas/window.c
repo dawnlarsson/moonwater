@@ -345,7 +345,7 @@ enum
 #define WINDOWS_CASTS 16
 #define WINDOWS_CAST_SLOTS 4
 #define WINDOWS_CAST_DAMAGE 16
-#define WINDOWS_CAST_SCENES 16 // as many as the compositor has (COMPOSITOR_SPACES_MAX)
+#define WINDOWS_CAST_SCENES 16 // the desktop Scenes the share app is offered, the first this many of the compositor's (cast.c)
 enum
 {
         WINDOWS_CAST_FREE = 0u, WINDOWS_CAST_ASKED, WINDOWS_CAST_PICKED, WINDOWS_CAST_LIVE, WINDOWS_CAST_REFUSED, WINDOWS_CAST_STOPPED,

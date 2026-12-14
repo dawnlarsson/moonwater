@@ -132,7 +132,9 @@ struct compositor_scenes_plate
 // wallpaper's miniature every Scene card is drawn on.
 static struct
 {
-        int size[COMPOSITOR_SCENES_WINDOWS][2]; // each laid out window's size when it was laid out: a new size lays them out again
+        int (*size)[2]; // each laid out window's size when it was laid out: a new size lays them out again (a window's each, the rows')
+        int (*sizes)[2], (*centre)[2]; // the layout's own, as it is made
+        unsigned int (*span)[2];       // the frames of each laid out window, as the overview's frames are made
         unsigned int stack_gen, spaces_gen;     // the stack and the Spaces the layout was made from
         unsigned int *wall;                     // the wallpaper's miniature, a card's size (its pitch the card's width)
         unsigned long wall_bytes;
@@ -226,7 +228,7 @@ static void compositor_scenes_relayout(void)
         unsigned int count = 0;
         const int (*screens)[4] = compositor_screens(&count);
         int screen = compositor.scenes.screen, gap = compositor_scenes_gap(), strip_h, strip[4], win[4], room[4];
-        int sizes[COMPOSITOR_SCENES_WINDOWS][2], centre[COMPOSITOR_SCENES_WINDOWS][2];
+        int (*sizes)[2] = compositor_scenes_kept.sizes, (*centre)[2] = compositor_scenes_kept.centre;
         unsigned int n = 0, cols;
         struct compositor_space *active;
 
@@ -235,7 +237,7 @@ static void compositor_scenes_relayout(void)
                 compositor_mobile_relayout();
                 return;
         }
-        if (screen < 0 || (unsigned int)screen >= count)
+        if (screen < 0 || (unsigned int)screen >= count || !compositor_spaces_room(compositor.spaces.count))
                 return;
         compositor_scenes_kept.stack_gen = compositor.stack_gen, compositor_scenes_kept.spaces_gen = compositor.spaces.gen;
         // The overview is laid out in the screen's room: the band keeps its place over it, on any edge.
@@ -247,7 +249,7 @@ static void compositor_scenes_relayout(void)
         compositor.scenes.cards = compositor_scenes_strip((unsigned int)compositor_spaces_count_on(screen), strip, screens[screen][2],
                                                           screens[screen][3], gap, compositor.scenes.card);
         active = compositor_space_at(screen, compositor_spaces_active_index(screen));
-        for (unsigned int at = 0; at < compositor.stacked && n < COMPOSITOR_SCENES_WINDOWS && active; at++)
+        for (unsigned int at = 0; at < compositor.stacked && active; at++)
         {
                 int row = (int)compositor.stack[at];
 
@@ -1084,7 +1086,7 @@ static const unsigned int *compositor_wall_card(const struct compositor_space *s
 // rects, then the strip, a card a Scene with its windows on the wallpaper's miniature, and the "+" card. Answers how many.
 static unsigned int compositor_scenes_frames(struct compositor_frame *frames, unsigned int *rows, unsigned int at, unsigned int room)
 {
-        unsigned int count = 0, start = at, filler, span[COMPOSITOR_SCENES_WINDOWS][2];
+        unsigned int count = 0, start = at, filler, (*span)[2] = compositor_scenes_kept.span;
         const int (*screens)[4] = compositor_screens(&count);
         int screen = compositor.scenes.screen, scale, radius, line, s[4], clip[4], gap = compositor_scenes_gap();
         struct compositor_space *active;
@@ -1131,7 +1133,7 @@ static unsigned int compositor_scenes_frames(struct compositor_frame *frames, un
                                 span[i][1] = at;
                         }
         // The strip: each Scene's card, its ground its wallpaper's miniature (a fullscreen Scene's black), its windows over it.
-        for (unsigned int card = 0; card + 1 < compositor.scenes.cards && card < COMPOSITOR_SPACES_MAX; card++)
+        for (unsigned int card = 0; card + 1 < compositor.scenes.cards; card++)
         {
                 int c[4];
                 struct compositor_space *sp = compositor_space_at(screen, (int)card);

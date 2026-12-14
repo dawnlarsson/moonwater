@@ -173,14 +173,16 @@ static struct compositor_mobile_switch
 {
         int anchor; // the app the switcher grew from (its row), COMPOSITOR_NONE from the home
         int laid;   // the cards are laid out and shown: a new layout glides them from where they were
-        int from[COMPOSITOR_SCENES_WINDOWS][4], was[COMPOSITOR_SCENES_WINDOWS][4];
+        // An app's each (the rows' arrays, compositor.c COMPOSITOR_ROWS_SCENES): each card's from place, and its place before the
+        // last layout and the row it was of (old_rect, old_row, made as the layout is).
+        int (*from)[4], (*was)[4], (*old_rect)[4], *old_row;
+        unsigned int *order; // the cards in the order they are drawn
         b64 glide, glide_speed; // from was to the new layout, 0 to COMPOSITOR_SCENES_FULL
         positive glide_stepped;
         b64 over, over_speed, aside, aside_speed; // the anchor past its card (the share's units) and aside of it (Q30 pixels)
         positive over_stepped, aside_stepped;
         // The leave: 1 to an app (target), 2 home; the cards' rows, their places in the layout, where they were and where they go.
-        int leaving, target, leave_count, leave_row[COMPOSITOR_SCENES_WINDOWS];
-        int cell[COMPOSITOR_SCENES_WINDOWS][4], left[COMPOSITOR_SCENES_WINDOWS][4], to[COMPOSITOR_SCENES_WINDOWS][4];
+        int leaving, target, leave_count, *leave_row, (*cell)[4], (*left)[4], (*to)[4];
         b64 leave, leave_speed, dim;
         positive leave_stepped;
         // The finger from the bottom edge: where it landed, where it is, the share it has brought up, how far that share is in
@@ -347,8 +349,8 @@ static b64 compositor_mobile_dim(void)
 static void compositor_mobile_relayout(void)
 {
         struct compositor_mobile_switch *sw = &compositor_mobile_switch;
-        int s[4], area[4], gap = compositor_scenes_gap(), screen = compositor.scenes.screen, a, sizes[COMPOSITOR_SCENES_WINDOWS][2];
-        int old_row[COMPOSITOR_SCENES_WINDOWS], old_rect[COMPOSITOR_SCENES_WINDOWS][4];
+        int s[4], area[4], gap = compositor_scenes_gap(), screen = compositor.scenes.screen, a, (*sizes)[2] = compositor_scenes_kept.sizes;
+        int *old_row = sw->old_row, (*old_rect)[4] = sw->old_rect;
         unsigned int n = 0, old = 0;
         int glide = sw->laid && compositor_scenes_shown();
 
@@ -361,7 +363,7 @@ static void compositor_mobile_relayout(void)
         memory_copy(compositor_scenes_kept.room, s, sizeof(s));
         compositor_scenes_kept.at_x = compositor_scenes_kept.at_y = -(1 << 30), compositor_scenes_kept.key_brush = -1;
         compositor.scenes.cards = 0;
-        for (unsigned int k = compositor.stacked; k-- && n < COMPOSITOR_SCENES_WINDOWS;)
+        for (unsigned int k = compositor.stacked; k--;)
         {
                 int row = (int)compositor.stack[k];
 
@@ -932,7 +934,7 @@ static unsigned int compositor_mobile_card_frames(int row, const int r[4], const
 static unsigned int compositor_mobile_frames(struct compositor_frame *frames, unsigned int *rows, unsigned int at, unsigned int room)
 {
         struct compositor_mobile_switch *sw = &compositor_mobile_switch;
-        unsigned int start = at, n = sw->leaving ? (unsigned int)sw->leave_count : compositor.scenes.windows, order[COMPOSITOR_SCENES_WINDOWS], k = 0;
+        unsigned int start = at, n = sw->leaving ? (unsigned int)sw->leave_count : compositor.scenes.windows, *order = sw->order, k = 0;
         int s[4], clip[4], scale = compositor_mobile_scale(), top = sw->leaving ? sw->target : sw->anchor, lifted = sw->leaving ? COMPOSITOR_NONE : sw->lift_row;
         b64 dim = compositor_mobile_dim(), h = sw->leave >= COMPOSITOR_SCENES_FULL ? UI_ONE : sw->leave / 1000;
         unsigned int filler = n ? (unsigned int)(sw->leaving ? sw->leave_row[0] : compositor.scenes.row[0]) : 0;

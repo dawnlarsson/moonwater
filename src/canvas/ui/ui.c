@@ -675,9 +675,8 @@ _Static_assert(TASKBAR_CLOCK != TASKBAR_HIT_NONE, "TASKBAR_CLOCK must not collid
 #define TASKBAR_STATUS (-21)
 #define TASKBAR_OVERFLOW (-22)
 #define TASKBAR_DESKTOP (-23)
-#define TASKBAR_SPACE_BASE (-200)
-#define TASKBAR_SPACE_MAX 16
-#define TASKBAR_SPACE_ADD (-220)
+#define TASKBAR_SPACE_BASE (-200) // a Scene's cell: TASKBAR_SPACE_BASE less its index, for as many Scenes as the screen has
+#define TASKBAR_SPACE_ADD (-199)  // the "+" after them
 #define TASKBAR_BUTTON_LEFT 0u
 #define TASKBAR_BUTTON_MIDDLE 2u
 #define TASKBAR_BUTTON_WHEEL 3u
