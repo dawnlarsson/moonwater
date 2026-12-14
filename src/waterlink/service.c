@@ -6880,9 +6880,9 @@ static p8 link_datagram(p8 address_to datagram, positive length,
         R forwards only inner datagrams of the link's kinds, at most its
         uplink's share a second through one pair (link_relay_rate: each way
         together, a burst of a fiftieth of a second of it; what is over is
-        dropped, and the link sends it again), for at most LINK_RELAYS_MOST
+        dropped, and the link sends it again), for at most link_relays_most
         pairs at once and
-        LINK_RELAYS_A_PEER for one asker, and lets a pair go when the asker's
+        half of them for one asker, and lets a pair go when the asker's
         session ends or nothing has passed for LINK_RELAY_IDLE. A target it
         has no record of, one switched off, or the asker itself, is refused
         (an 'N' back, so A tries the next relay at once); so is a pair past
@@ -6901,8 +6901,7 @@ static p8 link_datagram(p8 address_to datagram, positive length,
 #define LINK_RELAY_NOT_LINKED 1 // the relay has no record of the target, or it is off
 #define LINK_RELAY_FULL 2       // the relay serves as many pairs as it will
 #define LINK_RELAY_SLOTS 8      // relays one machine asks through at once
-#define LINK_RELAYS_MOST 4      // pairs one machine relays for at once
-#define LINK_RELAYS_A_PEER 2    // of them, for one asker
+#define LINK_RELAYS_MOST 4      // pairs a client's table and the checks' has; the listener's has a slot a session (link_sessions_reserve)
 #define LINK_RELAY_UPLINK_EVERY 10000000ull // how often the interfaces' speeds are read again
 #define LINK_RELAY_IDLE 60000000ull
 
@@ -6934,7 +6933,9 @@ struct link_relay_served {
 };
 
 static struct link_relay_slot link_relay_slots[LINK_RELAY_SLOTS];
-static struct link_relay_served link_relays[LINK_RELAYS_MOST];
+static struct link_relay_served link_relays_first[LINK_RELAYS_MOST];
+static struct link_relay_served address_to link_relays = link_relays_first;
+static positive link_relays_most = LINK_RELAYS_MOST; // pairs at once, each a socket of its own; one asker holds half
 static p8 link_relay_buffer[LINK_RELAY_DATAGRAM];
 
 /*      Test only: WATERLINK_RELAY_TAP names a file that each box a relay
@@ -7235,7 +7236,7 @@ static p64 link_relay_rate(p64 now)
                 link_relay_speed = link_relay_uplink_speed();
                 link_relay_speed_read = now | 1;
         }
-        for (positive at = 0; at < LINK_RELAYS_MOST; at++)
+        for (positive at = 0; at < link_relays_most; at++)
                 pairs += link_relays[at].used;
         uplink = link_relay_speed ? link_relay_speed : 2 * link_relay_peak;
         if (!uplink)
@@ -7293,7 +7294,7 @@ static fn link_relay_let_go(struct link_relay_served address_to relay)
 //      Every pair the asker's session had, let go with it.
 static fn link_relays_release(struct link_session address_to s)
 {
-        for (positive at = 0; at < LINK_RELAYS_MOST; at++)
+        for (positive at = 0; at < link_relays_most; at++)
                 if (link_relays[at].used && link_relays[at].asker == s)
                         link_relay_let_go(link_relays + at);
 }
@@ -7341,7 +7342,7 @@ static struct link_relay_served address_to link_relay_pair(struct link_session a
             crypto_same((p8 address_to)target, link_self.me.public, 32) ||
             !link_relay_target_place(target, address, address_of port))
                 return null;
-        for (positive at = 0; at < LINK_RELAYS_MOST; at++)
+        for (positive at = 0; at < link_relays_most; at++)
         {
                 struct link_relay_served address_to relay = link_relays + at;
 
@@ -7361,7 +7362,7 @@ static struct link_relay_served address_to link_relay_pair(struct link_session a
                 mine += relay->asker == s;
         }
         address_to why = LINK_RELAY_FULL;
-        if (!free_pair || mine >= LINK_RELAYS_A_PEER)
+        if (!free_pair || mine >= link_relays_most / 2)
                 return null;
         memory_zero(free_pair, sizeof(address_to free_pair));
         free_pair->socket = link_datagram_socket(link_self.v4 ? AF_INET : AF_INET6);
@@ -7421,7 +7422,7 @@ static fn link_relay_serve(struct link_session address_to s, p8 address_to box, 
 static fn link_relays_watch(system_poll_descriptor address_to watch, p8 address_to address_to quiet,
                             positive address_to count)
 {
-        for (positive at = 0; at < LINK_RELAYS_MOST; at++)
+        for (positive at = 0; at < link_relays_most; at++)
                 if (link_relays[at].used)
                         link_watch(watch, quiet, count, link_relays[at].socket, SYSTEM_POLL_READ,
                                    address_of link_relays[at].quiet);
@@ -7432,7 +7433,7 @@ static fn link_relays_watch(system_poll_descriptor address_to watch, p8 address_
         or whose asker's session is gone, let go. */
 static fn link_relays_turn(p64 now)
 {
-        for (positive at = 0; at < LINK_RELAYS_MOST; at++)
+        for (positive at = 0; at < link_relays_most; at++)
         {
                 struct link_relay_served address_to relay = link_relays + at;
 
@@ -7673,6 +7674,14 @@ static fn link_sessions_reserve(void)
         link_self.state.open = open;
         link_self.sessions = 0;
         link_self.sessions_most = most;
+        //      The pairs it relays for: a slot a session, each a socket.
+        {
+                struct link_relay_served address_to relays =
+                        (struct link_relay_served address_to)link_map(most * sizeof(struct link_relay_served));
+
+                if (relays)
+                        link_relays = relays, link_relays_most = most;
+        }
 }
 
 static b32 link_serve(string_address ready_text)
@@ -7724,7 +7733,7 @@ static b32 link_serve(string_address ready_text)
         link_nearby.lan.socket = -1;
         link_keepalive = (p64)discovery_keepalive_seconds() * 1000000ull;
         link_sessions_reserve();
-        watching = 3 + link_self.sessions_most * (5 + 6) + 2 + LINK_TCP_MOST + 2 + LINK_RELAYS_MOST;
+        watching = 3 + link_self.sessions_most * (5 + 6) + 2 + LINK_TCP_MOST + 2 + link_relays_most;
         watch = (system_poll_descriptor address_to)link_map(watching * sizeof watch[0]);
         quiet = (p8 address_to address_to)link_map(watching * sizeof quiet[0]);
         return_if(!watch || !quiet, host_fail("memory", -ENOMEM));
