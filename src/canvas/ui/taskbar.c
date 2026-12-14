@@ -282,8 +282,8 @@ static inline int taskbar_clock_line(const struct taskbar_metrics *M) { return t
 
 /*
         The end of the plate, in its order: the hidden icons' arrow (while any is hidden), the Scenes' cells, the tray's icons, the cells
-        that come and go (share, keyboard, notices, microphone), the speaker (the mixer's), the status cell (the battery, or the quick
-        settings' mark on a machine with none), the clock (its time, the date under it) and the strip that shows the desktop. Its length; laid into t as well when t is given.
+        that come and go (share, keyboard, microphone), the bell (the quick settings with the notices and the volume in them; a dot on it
+        while the board holds a notice), the clock (its time, the date under it) and the strip that shows the desktop. Its length; laid into t as well when t is given.
 */
 static int taskbar_end_lay(struct ui_tree address_to t, const struct taskbar_view *view, const struct taskbar_metrics *M)
 {
@@ -305,12 +305,8 @@ static int taskbar_end_lay(struct ui_tree address_to t, const struct taskbar_vie
                 taskbar_put(t, TASKBAR_SHARE, M, M->cell, M->high, dot, &sum);
         if (taskbar.keyboard_item)
                 taskbar_put(t, TASKBAR_KEYBOARD, M, M->cell, M->high, M->glyph, &sum);
-        if (taskbar.notices_item)
-                taskbar_put(t, TASKBAR_NOTICES, M, M->cell, M->high, dot, &sum);
         if (taskbar.mic_item)
                 taskbar_put(t, TASKBAR_MIC, M, M->cell, M->high, M->glyph, &sum);
-        if (taskbar.volume_item)
-                taskbar_put(t, TASKBAR_VOLUME, M, M->cell, M->high, M->glyph, &sum);
         taskbar_put(t, TASKBAR_STATUS, M, M->cell, M->high, M->glyph, &sum);
         if (tw > 0)
         {
@@ -1210,29 +1206,7 @@ static void taskbar_keyboard_cell(const struct taskbar_view *view, const struct 
         ui_icon(&ui, UI_ICON_KEYBOARD, x, y, mark->w, 0, ink | 0xff000000u);
 }
 
-static void taskbar_notices_cell(const struct taskbar_view *view, const struct ui_tree address_to t, const struct ui_node address_to n)
-{
-        struct ui ui;
-        unsigned int colour = compositor_ink_role(taskbar.notices_severity == WINDOWS_ISSUE_ERROR ? UI_ERROR : UI_WARNING);
-        int x, y;
-        taskbar_ui(&ui, view, t, n, &x, &y);
-        ui_kit_dot(&ui, x, y, colour | 0xff000000u);
-}
-
-// The speaker: its waves as loud as the sound is (struck while it is muted).
-static void taskbar_volume_cell(const struct taskbar_view *view, const struct ui_tree address_to t, const struct ui_node address_to n, unsigned int ink)
-{
-        const struct ui_node address_to band = &t->node[1], address_to mark = n->first >= 0 ? &t->node[n->first] : null;
-        int waves = taskbar.volume_muted || !taskbar.volume_percent ? 0 : taskbar.volume_percent < 50 ? 1 : 2;
-        struct ui ui;
-
-        if (!mark)
-                return;
-        taskbar_band_ui(&ui, view, t);
-        ui_speaker(&ui, mark->x - band->x, mark->y - band->y, mark->w, waves, taskbar.volume_muted, ink | 0xff000000u);
-}
-
-// The status cell, the quick settings': the battery as full as it is, or the sliders' mark on a machine with no battery.
+// The status cell, the quick settings': the bell, and at its top right a dot in the worst notice's colour while the board holds one.
 static void taskbar_status_cell(const struct taskbar_view *view, const struct ui_tree address_to t, const struct ui_node address_to n, unsigned int ink)
 {
         const struct ui_node address_to band = &t->node[1], address_to mark = n->first >= 0 ? &t->node[n->first] : null;
@@ -1241,8 +1215,10 @@ static void taskbar_status_cell(const struct taskbar_view *view, const struct ui
         if (!mark)
                 return;
         taskbar_band_ui(&ui, view, t);
-        ui_icon(&ui, taskbar.battery_item ? UI_ICON_BATTERY : UI_ICON_SETTINGS, mark->x - band->x, mark->y - band->y, mark->w,
-                taskbar.battery_item ? taskbar.battery_percent : 0, ink | 0xff000000u);
+        ui_icon(&ui, UI_ICON_BELL, mark->x - band->x, mark->y - band->y, mark->w, 0, ink | 0xff000000u);
+        if (taskbar.notices_item)
+                ui_kit_dot(&ui, mark->x - band->x + mark->w - ui_px(&ui, UI_DOT), mark->y - band->y,
+                           compositor_ink_role(taskbar.notices_severity == WINDOWS_ISSUE_ERROR ? UI_ERROR : UI_WARNING) | 0xff000000u);
 }
 
 // A tray icon: the picture its program gave nearest the mark's size, laid over the plate at the mark's size; a dot while it asks to be looked at.
@@ -1557,7 +1533,6 @@ static int taskbar_draw(const struct taskbar_view *view, unsigned long redo, tas
                         taskbar_say(view, t, n, (which == TASKBAR_STRIP_BACK) != (band->dir == 0 && language_rtl()) ? "\xe2\x80\xb9" : "\xe2\x80\xba", ink, under);
                         break;
                 case TASKBAR_OVERFLOW: taskbar_overflow_cell(view, t, n, ink, under); break;
-                case TASKBAR_VOLUME: taskbar_volume_cell(view, t, n, ink); break;
                 case TASKBAR_STATUS: taskbar_status_cell(view, t, n, ink); break;
                 case TASKBAR_CLOCK: taskbar_clock_cell(view, t, n, ink, under); break;
                 case TASKBAR_DESKTOP: taskbar_desktop_cell(view, t, n, ink); break;
@@ -1577,7 +1552,6 @@ static int taskbar_draw(const struct taskbar_view *view, unsigned long redo, tas
         }
                 TASKBAR_CELL(TASKBAR_SHARE, taskbar_share_cell(view, t, n))
                 TASKBAR_CELL(TASKBAR_KEYBOARD, taskbar_keyboard_cell(view, t, n, ink))
-                TASKBAR_CELL(TASKBAR_NOTICES, taskbar_notices_cell(view, t, n))
                 TASKBAR_CELL(TASKBAR_MIC, taskbar_mic_cell(view, t, n))
 #undef TASKBAR_CELL
                 default:

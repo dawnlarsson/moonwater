@@ -1377,15 +1377,16 @@ static void dl_probes(void)
         }
         check("draw list: the apps mark records its four tiles at 100, 150, 200 and 300 percent and paints nothing, and paints them with no scene", failed == 0);
 
-        // The speaker and the microphone cells: their rings and boxes are recorded (kit boxes, proven on the GPU by CHECK_gpu_kit).
-        // The cells are those of the same band's tray, with the sound server there and a program recording.
+        // The bell and the microphone cells: their strokes, dot and boxes are recorded (kit boxes, proven on the GPU by CHECK_gpu_kit).
+        // The cells are those of the same band's tray, with a notice on the board and a program recording.
         memory_zero(&view, sizeof(view));
         dl_probe_reset();
         view.width = DL_W, view.height = DL_H, view.scale = 100, view.pixels = dl_probe_pixels, view.scene = &dl_probe_scene;
-        taskbar_volume_set(1, 60, 0, 0);
+        taskbar_notices_set(1, WINDOWS_ISSUE_WARNING);
         taskbar_mic_set(1, 0);
-        taskbar_volume_cell(&view, taskbar_tree(&view), taskbar_node(&view, TASKBAR_VOLUME), 0xffffffffu);
-        check("draw list: the speaker cell records, painting nothing", dl_probe_writes() == 0 && !dl_probe_scene.lost && dl_probe_scene.count > 0);
+        taskbar_status_cell(&view, taskbar_tree(&view), taskbar_node(&view, TASKBAR_STATUS), 0xffffffffu);
+        check("draw list: the bell cell records, its dot with it, painting nothing", dl_probe_writes() == 0 && !dl_probe_scene.lost && dl_probe_scene.count > 0);
+        taskbar_notices_set(0, 0);
         dl_probe_reset();
         taskbar_mic_cell(&view, taskbar_tree(&view), taskbar_node(&view, TASKBAR_MIC));
         check("draw list: the microphone cell records, painting nothing", dl_probe_writes() == 0 && !dl_probe_scene.lost && dl_probe_scene.count > 0);

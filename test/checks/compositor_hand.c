@@ -5102,27 +5102,28 @@ static void check_notices_dot(void)
         taskbar_mic_set(0, 0);
         compositor_notices_look();
         view = compositor_taskbar_view();
-        check("notices: a board with nothing on it has no dot, and no cell in the tray", !taskbar.notices_item && !taskbar_slot(&view, TASKBAR_NOTICES, &x, &y, &w, &h));
+        check("notices: a board with nothing on it has no dot, and the bell is the tray's only cell", !taskbar.notices_item && !taskbar_slot(&view, TASKBAR_NOTICES, &x, &y, &w, &h) &&
+              taskbar_slot(&view, TASKBAR_STATUS, &x, &y, &w, &h) && tray_span(&view, &tx, &ty, &tw, &th) && x == tx &&
+              taskbar_slot(&view, TASKBAR_CLOCK, &mx, &my, &mw, &mh) && mx == x + w);
 
         windows_issue_set(table, "usb", WINDOWS_ISSUE_WARNING, WINDOWS_ISSUE_KERNEL_USB, 2, 30, "usb 1-1: device descriptor read error");
         check("notices: a warning on the board is seen by the next look, which changes the tray",
               compositor_notices_look() == 1 && taskbar.notices_item && taskbar.notices_severity == WINDOWS_ISSUE_WARNING);
         view = compositor_taskbar_view();
-        check("notices: the dot is a cell of the tray, at its leading end", taskbar_slot(&view, TASKBAR_NOTICES, &x, &y, &w, &h) &&
-              tray_span(&view, &tx, &ty, &tw, &th) && x == tx && w > 0 && h > 0);
+        check("notices: the dot is on the bell, which takes no cell for it", !taskbar_slot(&view, TASKBAR_NOTICES, &x, &y, &w, &h) &&
+              taskbar_slot(&view, TASKBAR_STATUS, &x, &y, &w, &h) && tray_span(&view, &tx, &ty, &tw, &th) && x == tx &&
+              taskbar_slot(&view, TASKBAR_CLOCK, &mx, &my, &mw, &mh) && mx == x + w);
         check("notices: a look at a board that has not moved answers 0", compositor_notices_look() == 0);
-        // The tray grows to the left with the microphone's cell: the dot is then the tray's new leading cell, and the microphone starts after it.
+        // The tray grows to the left with the microphone's cell, which ends where the bell starts.
         taskbar_mic_set(1, 0);
         view = compositor_taskbar_view();
-        check("notices: the microphone's cell starts after the dot, which is the tray's leading cell", taskbar_slot(&view, TASKBAR_NOTICES, &x, &y, &w, &h) &&
-              tray_span(&view, &tx, &ty, &tw, &th) && taskbar_slot(&view, TASKBAR_MIC, &mx, &my, &mw, &mh) && mx == x + w && x == tx);
+        check("notices: the microphone's cell is the tray's leading cell, the bell after it", taskbar_slot(&view, TASKBAR_STATUS, &x, &y, &w, &h) &&
+              tray_span(&view, &tx, &ty, &tw, &th) && taskbar_slot(&view, TASKBAR_MIC, &mx, &my, &mw, &mh) && mx == tx && x == mx + mw);
         taskbar_mic_set(0, 0);
         view = compositor_taskbar_view();
-        taskbar_slot(&view, TASKBAR_NOTICES, &x, &y, &w, &h);
-        check("notices: a press on the dot's centre is the dot", taskbar_hit_reach(&view, x + w / 2, y + h / 2, 0) == TASKBAR_NOTICES);
-        compositor_notices_open(x + w / 2, y + h / 2);
-        check("notices: a press on the dot leaves its rectangle for the popup", table->button_x == x && (int)table->button_w == w && table->button_edge == TASKBAR_BOTTOM);
-        table->button_w = 0;
+        taskbar_slot(&view, TASKBAR_STATUS, &x, &y, &w, &h);
+        check("notices: a press on the bell's centre is the bell, which opens the quick settings", taskbar_hit_reach(&view, x + w / 2, y + h / 2, 0) == TASKBAR_STATUS &&
+              taskbar_cell_of(TASKBAR_STATUS, TASKBAR_BUTTON_LEFT) == TASKBAR_ACT_QUICK_OPEN);
 
         windows_issue_set(table, "wifi", WINDOWS_ISSUE_ERROR, WINDOWS_ISSUE_KERNEL_WIFI, 1, 0, "wlan0: firmware crashed");
         check("notices: an error turns the dot red", compositor_notices_look() == 1 && taskbar.notices_severity == WINDOWS_ISSUE_ERROR);
@@ -5168,13 +5169,20 @@ static void check_notices_dot(void)
                     taskbar_notices_set(1, severity ? WINDOWS_ISSUE_ERROR : WINDOWS_ISSUE_WARNING);
                     taskbar_band(&drawn, &bx, &by, &bw, &bh);
                     taskbar_draw(&drawn, 1ul << TASKBAR_TAB_BITS, band_glass, null, rect);
-                    right &= taskbar_slot(&drawn, TASKBAR_NOTICES, &dx, &dy, &dw, &dh) != 0;
-                    middle[dark][severity] = band_pixels[(unsigned long)(dy + dh / 2 - by) * BAND_W + (unsigned long)(dx + dw / 2 - bx)] & 0xffffffu;
+                    right &= taskbar_slot(&drawn, TASKBAR_STATUS, &dx, &dy, &dw, &dh) != 0;
                     want[dark][severity] = compositor_ink_role(severity ? UI_ERROR : UI_WARNING) & 0xffffffu;
+                    // The dot is at the bell's top right: its colour is a pixel of the cell's, solid where the dot is whole.
+                    for (int py = dy - by; py < dy - by + dh && !middle[dark][severity]; py++)
+                        for (int px = dx - bx; px < dx - bx + dw; px++)
+                            if ((band_pixels[(unsigned long)py * BAND_W + (unsigned long)px] & 0xffffffu) == want[dark][severity])
+                            {
+                                middle[dark][severity] = want[dark][severity];
+                                break;
+                            }
                 }
             ui_kit.shown = kept;
             taskbar_notices_set(1, WINDOWS_ISSUE_ERROR);
-            check("notices: the dot is the theme's warning colour and error colour, light and dark, with the kit's roles unmade as in the compositor",
+            check("notices: the bell's dot is the theme's warning colour and error colour, light and dark, with the kit's roles unmade as in the compositor",
                   right && middle[0][0] == want[0][0] && middle[0][1] == want[0][1] && middle[1][0] == want[1][0] && middle[1][1] == want[1][1] &&
                       want[0][0] && want[0][1] && want[1][0] && want[1][1]);
             check("notices: the light theme's dot is not the dark theme's, for a warning and for an error",
@@ -5293,7 +5301,7 @@ static void check_notices_dot(void)
         notices_dismiss();
         view = compositor_taskbar_view();
         check("notices: Dismiss all takes the kernel notices off the board, and the look after it takes the dot away",
-              compositor_notices_look() == 1 && !taskbar.notices_item && !taskbar_slot(&view, TASKBAR_NOTICES, &x, &y, &w, &h));
+              compositor_notices_look() == 1 && !taskbar.notices_item);
         taskbar_standard();
 }
 #endif
@@ -5351,95 +5359,49 @@ static void check_compositor_volume(void)
         compositor_volume_look(now);
         check("volume: a page that is not the server's is no server", !compositor_volume.present);
 
-        // The server's: the cell is at the start of the tray, a cell wide more than the tray was, and a point in it is the volume.
+        // The server's: the volume is the bell's quick settings', so the tray takes no cell for it; the bell is the tray's last, the clock after it.
         volume_put_page(52429, 0, AUDIO_STATE_MAGIC);
         compositor_volume_unmap();
         compositor_volume_look(now);
         view = compositor_taskbar_view();
-        check("volume: the page says 80 percent, not muted, and the cell is in the tray", compositor_volume.present && compositor_volume.percent == 80 && !compositor_volume.muted &&
-                                                                                           taskbar_slot(&view, TASKBAR_VOLUME, &cx, &cy, &cw, &ch));
+        check("volume: the page says 80 percent, not muted, and the tray has no speaker's cell", compositor_volume.present && compositor_volume.percent == 80 &&
+                                                                                                  !compositor_volume.muted && !taskbar_slot(&view, TASKBAR_VOLUME, &cx, &cy, &cw, &ch));
         tray_span(&view, &x, &y, &w, &h);
         taskbar_slot(&view, TASKBAR_CLOCK, &bx, &by, &bw, &bh);
-        {
-                int sx, sy, sw, sh;
-                check("volume: the tray is a cell longer, the cell at its start, the status cell after it and the clock's after that",
-                      taskbar_slot(&view, TASKBAR_STATUS, &sx, &sy, &sw, &sh) && w == before + cw && cx == x && sx == cx + cw && bx == sx + sw && cx + cw <= x + w);
-        }
-        check("volume: a point in the cell is the volume's, a point in the clock's is the clock",
-              taskbar_hit_reach(&view, cx + cw / 2, cy + ch / 2, 0) == TASKBAR_VOLUME && taskbar_hit_reach(&view, bx + bw / 2, by + bh / 2, 0) == TASKBAR_CLOCK);
+        check("volume: the tray is as long as with no server, the bell its first cell and the clock's after it",
+              taskbar_slot(&view, TASKBAR_STATUS, &cx, &cy, &cw, &ch) && w == before && cx == x && bx == cx + cw);
+        check("volume: a point in the bell is the bell's, a point in the clock's is the clock, and the wheel over the bell is the volume",
+              taskbar_hit_reach(&view, cx + cw / 2, cy + ch / 2, 0) == TASKBAR_STATUS && taskbar_hit_reach(&view, bx + bw / 2, by + bh / 2, 0) == TASKBAR_CLOCK &&
+                  taskbar_cell_of(TASKBAR_STATUS, TASKBAR_BUTTON_WHEEL) == TASKBAR_ACT_VOLUME_STEP);
         taskbar_settings_set("bottom", "primary", "battery BAT0\n");
         taskbar.battery_item = 1;
         view = compositor_taskbar_view();
-        taskbar_slot(&view, TASKBAR_STATUS, &bx, &by, &bw, &bh);
-        check("volume: with a battery the status cell holds it, just after the speaker", bx == cx + cw);
+        tray_span(&view, &x, &y, &w, &h);
+        check("volume: a battery takes no cell either: the bell holds the quick settings, the battery in them", w == before);
         taskbar.battery_item = 0;
-        taskbar_settings_set("left", "primary", "battery none\n");
-        view = compositor_taskbar_view();
-        taskbar_slot(&view, TASKBAR_VOLUME, &cx, &cy, &cw, &ch);
-        taskbar_slot(&view, TASKBAR_STATUS, &bx, &by, &bw, &bh);
-        check("volume: on a side band the cell is above the status cell", cy + ch == by && cx == bx);
         taskbar_settings_set("bottom", "primary", "battery none\n");
-        view = compositor_taskbar_view();
-        taskbar_slot(&view, TASKBAR_VOLUME, &cx, &cy, &cw, &ch);
 
-        // The cell drawn: the speaker in it with a wave more for a louder volume, a cross when it is muted, the number when it was just changed.
-        {
-                static unsigned int cell_lit[sizeof(band_pixels) / sizeof(unsigned int)];
-                static const char *const titles[3] = {"a", "b", "c"};
-                static const int says[5][4] = {{1, 0, 0, 0}, {1, 30, 0, 0}, {1, 80, 0, 0}, {1, 80, 1, 0}, {1, 80, 0, 1}};
-                int counts[5], rect[4];
-
-                taskbar_settings_set("bottom", "primary", "battery none\n");
-                for (int variant = 0; variant < 5; variant++)
-                {
-                        struct taskbar_view drawn;
-                        int tx, ty, tw, th, vx, vy, vw, vh, dx, dy, dw, dh, count = 0;
-
-                        taskbar_volume_set(says[variant][0], says[variant][1], says[variant][2], says[variant][3]);
-                        drawn = band_view(TASKBAR_BOTTOM, titles);
-                        taskbar_band(&drawn, &dx, &dy, &dw, &dh);
-                        taskbar_draw(&drawn, 1ul << TASKBAR_TAB_BITS, band_glass, null, rect);
-                        memory_copy(cell_lit, band_pixels, sizeof(band_pixels));
-                        tray_span(&drawn, &tx, &ty, &tw, &th);
-                        taskbar_slot(&drawn, TASKBAR_VOLUME, &vx, &vy, &vw, &vh);
-                        band_glass(null, rect[0], rect[1], rect[2], rect[3]);
-                        taskbar_glass_tab(&drawn, rect[0], rect[1], rect[2], dx, dy, dw, tx, ty, tw, th);
-                        for (int y = vy - dy; y < vy - dy + vh; y++)
-                                for (int x = vx - dx; x < vx - dx + vw; x++)
-                                        count += look_luma(cell_lit[y * dw + x]) != look_luma(band_pixels[y * dw + x]);
-                        counts[variant] = count;
-                }
-                check("volume: the speaker is drawn in the cell: more of it with each wave, a cross for muted, and the number for a moment",
-                      counts[0] > 20 && counts[1] > counts[0] + 8 && counts[2] > counts[1] + 8 && counts[3] > counts[0] + 8 && counts[4] > 20 && counts[4] != counts[2]);
-                taskbar_volume_set(1, 80, 0, 0);
-                view = compositor_taskbar_view();
-        }
-
-        // The cell pressed: the table holds its rectangle, the edge its band is along and its screen for the popup to open beside, and a
-        // popup that is up (the press has put it away) is not asked for again, so the cell opens it and closes it.
+        // The bell pressed: the table holds its rectangle, the edge its band is along and its screen for the quick settings to open beside,
+        // and quick settings that are up (the press has put them away) are not asked for again, so the bell opens them and closes them.
         {
                 struct windows address_to table = compositor.table;
                 int ax, ay, aw, ah;
 
                 view = compositor_taskbar_view();
-                taskbar_slot(&view, TASKBAR_VOLUME, &cx, &cy, &cw, &ch);
-                taskbar_anchor(&view, TASKBAR_VOLUME, &ax, &ay, &aw, &ah);
+                taskbar_slot(&view, TASKBAR_STATUS, &cx, &cy, &cw, &ch);
+                taskbar_anchor(&view, TASKBAR_STATUS, &ax, &ay, &aw, &ah);
                 table->button_w = 0, table->button_h = 0;
-                compositor_volume_open(cx + cw / 2, cy + ch / 2);
-                check("volume: a press on the cell leaves its rectangle (along the cell, across the band), the edge and the screen for the popup",
+                compositor_quick_open(cx + cw / 2, cy + ch / 2);
+                check("volume: a press on the bell leaves its rectangle (along the cell, across the band), the edge and the screen for the quick settings",
                       table->button_x == ax && table->button_y == ay && (int)table->button_w == aw && (int)table->button_h == ah && table->button_edge == TASKBAR_BOTTOM &&
                           table->button_screen == 0 && aw == cw && ah == COMPOSITOR_PANEL);
                 table->button_w = 0;
                 compositor.showing[5] = 1;
-                string_copy_bounded((string_address)table->name[5], (string_address) "mixer-quick", WINDOWS_NAME);
-                check("volume: the popup, up, is found by its name", compositor_quick_row() == 5);
-                compositor_volume_open(cx + cw / 2, cy + ch / 2);
-                check("volume: and a press on the cell with it up asks for no other", table->button_w == 0);
+                string_copy_bounded((string_address)table->name[5], (string_address) "quick", WINDOWS_NAME);
+                compositor_quick_open(cx + cw / 2, cy + ch / 2);
+                check("volume: and a press on the bell with them up asks for no other", table->button_w == 0);
                 compositor.showing[5] = 0;
                 table->name[5][0] = 0;
-                check("volume: gone, it is not found", compositor_quick_row() == COMPOSITOR_NONE);
-                compositor_volume_open(0, 0);
-                check("volume: a press that is not on the cell leaves the table as it was", table->button_w == 0);
         }
 
         // The keys: five percent a press, written whole; a held key repeats; the mute key throws the mute; a volume key unmutes.
@@ -5447,7 +5409,7 @@ static void check_compositor_volume(void)
         check("volume: Volume Up is 85, written as 85 and a newline, and the mute file is not touched",
               volume_file(compositor_volume_path[1], text, sizeof(text)) && string_equals((string_address)text, (string_address) "85\n") &&
                   !volume_file(compositor_volume_path[2], other, sizeof(other)) && compositor_volume.percent == 85);
-        check("volume: and the number is shown in the tray for a moment", taskbar.volume_item && taskbar.volume_percent == 85 && taskbar.volume_flash && compositor_volume.flash_until > now);
+        check("volume: and the taskbar is told the number, flashed for a moment", taskbar.volume_item && taskbar.volume_percent == 85 && taskbar.volume_flash && compositor_volume.flash_until > now);
         compositor_key(0, CK_KEY_VOLUME_UP, 2, 0);
         compositor_key(0, CK_KEY_VOLUME_DOWN, 1, 0);
         compositor_key(0, CK_KEY_VOLUME_DOWN, 1, 0);

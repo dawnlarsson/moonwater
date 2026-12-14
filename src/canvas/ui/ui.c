@@ -14237,6 +14237,7 @@ static const struct ui_class ui_classes[] = {
         {"quiet", .type = UI_ROLE(UI_BODY_MEDIUM), .ink = UI_ROLE(UI_ON_SURFACE_VARIANT)},
         {"status", .type = UI_ROLE(UI_LABEL_MEDIUM), .ink = UI_ROLE(UI_ON_SURFACE_VARIANT), .cut = 1}, // a status bar's words, one line in its band
         {"warning", .type = UI_ROLE(UI_LABEL_MEDIUM), .ink = UI_ROLE(UI_WARNING), .cut = 1},           // a status bar's warning, one line in its band
+        {"error", .type = UI_ROLE(UI_LABEL_MEDIUM), .ink = UI_ROLE(UI_ERROR), .cut = 1},                               // an error said in a line of its own
         // Buttons: the size of an action, and the variants.
         {"action", .w = UI_BUTTONS_W, .h = UI_BUTTONS_H},
         {"primary", .variant = UI_ROLE(UI_BUTTON_PRIMARY)},
@@ -15648,10 +15649,11 @@ enum
         UI_ICON_SUN,        // a disc and its rays: the screen's brightness
         UI_ICON_POWER,      // a ring open at the top with a stroke down into it: power off, restart, sleep
         UI_ICON_SPEAKER,    // the mixer's speaker: value its volume in percent (no waves at 0, a wave to 50, two above), struck below 0 (muted)
+        UI_ICON_BELL,       // a bell, its rim and its clapper: the panel's status cell, its notices and its quick settings
         UI_ICON_COUNT
 };
 
-#define UI_ICON_PARTS 8
+#define UI_ICON_PARTS 9
 
 static const struct ui_icon_part ui_icon_parts[UI_ICON_COUNT][UI_ICON_PARTS] = {
         [UI_ICON_APPS] = {{UI_ICON_BOX, 7, 7, 21, 21, 3}, {UI_ICON_BOX, 27, 7, 41, 21, 3}, {UI_ICON_BOX, 7, 27, 21, 41, 3}, {UI_ICON_BOX, 27, 27, 41, 41, 3}},
@@ -15703,6 +15705,10 @@ static const struct ui_icon_part ui_icon_parts[UI_ICON_COUNT][UI_ICON_PARTS] = {
         [UI_ICON_SUN] = {{0}},
         [UI_ICON_POWER] = {{0}},
         [UI_ICON_SPEAKER] = {{0}},
+        // Its crown, its waist flaring to the rim, and the clapper under it.
+        [UI_ICON_BELL] = {{UI_ICON_LINE, 17, 15, 20, 9, 0}, {UI_ICON_LINE, 20, 9, 28, 9, 0}, {UI_ICON_LINE, 28, 9, 31, 15, 0},
+                          {UI_ICON_LINE, 17, 15, 15, 31, 0}, {UI_ICON_LINE, 31, 15, 33, 31, 0}, {UI_ICON_LINE, 15, 31, 9, 36, 0},
+                          {UI_ICON_LINE, 33, 31, 39, 36, 0}, {UI_ICON_LINE, 9, 36, 39, 36, 0}, {UI_ICON_BOX, 20, 39, 28, 44, 4}},
 };
 
 static void ui_brush_mark_card_draw(unsigned int *pixels, unsigned long pitch, int side, int scale, unsigned int theme, unsigned int accent, int lifted,

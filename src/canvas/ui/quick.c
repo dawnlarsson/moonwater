@@ -1,6 +1,10 @@
 /*
-        Quick settings: the panel's status cell, pressed, opens it beside the cell (the machine script starts it with -a when the
-        compositor says quick_button). The tiles, the brightness and a foot, each of the system as it is:
+        Quick settings: the panel's bell, pressed, opens it beside the cell (the machine script starts it with -a when the
+        compositor says quick_button). The notices, the tiles, the brightness and a foot, each of the system as it is:
+
+        - The notices, there only while the board holds any: what it holds, errors before warnings, up to QUICK_NOTICES, each a line in
+          its severity's colour (the popup's words, notices.c), then Open System notices (Settings on that page, -n) and Dismiss all
+          (the kernel's notices leave the board; an option's issue stays until its own program clears it).
 
         - The tiles, three to a row: Wi-Fi, Bluetooth (there only when the machine has a Bluetooth radio), Airplane mode and Dark mode,
           each the accent's when on. A press asks the system's own verb (moonwater wifi, bluetooth and airplane on or off, which need
@@ -9,13 +13,15 @@
           when something is remembered, as the verbs have it), airplane mode the key airplane of /root/tune with both radios off, and
           the theme the window table's (auto has come to light or dark there).
         - The brightness, the panel's backlight as moonwater brightness picks it (the firmware's, then the platform's, then a raw
-          one), written where the kernel keeps it; no backlight, no slider. The volume is the panel's speaker's (the mixer).
-        - The foot: the battery and its time left (there only with one), Power, which shows the launcher's three ways (power off,
-          restart and sleep where the kernel sleeps to memory), each pressed twice, and Settings. There is no lock screen to offer.
+          one), written where the kernel keeps it; no backlight, no slider.
+        - The foot: the battery and its time left (there only with one) over the volume, the default output's as the sound server's
+          page has it (a bar to drag, there only while the server is up; dragged above nought it unmutes), Power, which shows the
+          launcher's three ways (power off, restart and sleep where the kernel sleeps to memory), each pressed twice, and Settings.
+          There is no lock screen to offer.
 
         It is glass, put away by a press elsewhere, by the keys going elsewhere and by Escape, and one flyout at a time is the
-        compositor's (a press on another cell puts this away). The radios, the backlight and the battery are looked at as often as
-        QUICK_FILES_NS while it is up.
+        compositor's (a press on another cell puts this away). The radios, the backlight, the battery, the volume and the board are
+        looked at as often as QUICK_FILES_NS while it is up.
 
             quick [-a] [-f FONT.ttf] [-b BOLD.ttf]
 
@@ -25,6 +31,7 @@
 #ifndef MOONWATER_CANVAS_QUICK
 #define MOONWATER_CANVAS_QUICK
 
+#include "../../audio/state.c"
 #include "../../audio/control.c"
 #include "../jingle.c"
 
@@ -40,6 +47,8 @@
 #define QUICK_ASKED_NS 3000000000ll   // a tile pressed shows what was asked until the system says so, or this long
 #define QUICK_BACKLIGHT "/sys/class/backlight"
 #define QUICK_POWERS 3
+#define QUICK_NOTICES 3               // the board's items listed, the most urgent first
+#define QUICK_PAGE_BYTES ((sizeof(struct audio_state) + 4095) & ~4095ul)
 
 // What the radios' verbs keep (src/sh/net.c, src/sh/host/tune.c): the words and the lists they go by.
 #define QUICK_WIFI_POWER "/root/wifi.power"
@@ -71,8 +80,13 @@ static const struct
 struct quick_big
 {
         struct ui_view view;
-        struct ui_control tile[QUICK_TILES], brightness, power, settings;
+        struct ui_control tile[QUICK_TILES], brightness, volume, power, settings;
         char bright_said[16], battery_line[128];
+        char notice[QUICK_NOTICES][NOTICES_TEXT];
+        b32 notice_error[QUICK_NOTICES];
+        struct windows_issues board;
+        struct audio_state sound; // the server's page, copied
+        struct ctl ctl;
         char bright_path[sizeof(QUICK_BACKLIGHT) + 256 + sizeof("/max_brightness")]; // a name of a directory is 255 bytes at most
 };
 
@@ -90,7 +104,10 @@ static struct
         positive bright_max;
         int battery, minutes;         // the battery's percent (-1 with none) and its minutes left (-1 unknown)
         unsigned int charging;
-        b64 next_files;
+        b64 next_files, held_until;   // the volume as dragged is shown until then, not the page's
+        const volatile struct audio_state address_to page; // the sound server's, mapped read-only; null while it is not up
+        int volume, muted;            // the default output's volume in percent (-1 with no server) and whether it is muted
+        int notices;                  // the board's items listed
 } quick;
 
 static struct ui_app quick_app;
@@ -227,13 +244,78 @@ static fn quick_backlight(void)
         quick.bright = quick.bright_max ? (int)((now * 100 + quick.bright_max / 2) / quick.bright_max) : -1;
 }
 
-// The radios, the theme, the backlight and the battery read again: true when what is shown changed.
+// The sound server's page mapped read-only: false while there is none (the server is not up, or not yet).
+static b32 quick_sound_map(void)
+{
+        long fd, size, got;
+
+        if (quick.page)
+                return true;
+        fd = compositor_call(syscall(openat), (positive)AT_FDCWD, (positive)AUDIO_STATE_PATH, FILE_READ | O_NOFOLLOW | O_CLOEXEC, 0, 0, 0);
+        if (fd < 0)
+                return false;
+        size = compositor_call(syscall(lseek), (positive)fd, 0, 2, 0, 0, 0);
+        got = size < (long)sizeof(struct audio_state) ? -1 : compositor_call(syscall(mmap), 0, (positive)QUICK_PAGE_BYTES, 1, 1, (positive)fd, 0);
+        compositor_call(syscall(close), (positive)fd, 0, 0, 0, 0, 0);
+        if (got < 0 && got > -4096)
+                return false;
+        quick.page = (const volatile struct audio_state address_to)got;
+        return true;
+}
+
+// The volume as the page has it, while no hand has the bar and what it last sent has had its time to come back.
+static fn quick_sound(b64 now)
+{
+        struct quick_big address_to big = quick.big;
+        unsigned long percent;
+
+        if (!quick_sound_map() || !audio_state_read(quick.page, &big->sound) || !big->sound.name[0])
+        {
+                quick.volume = -1;
+                return;
+        }
+        if (big->volume.down || big->volume.sliding || now < quick.held_until)
+                return;
+        percent = ((unsigned long)big->sound.volume * 100 + 32768) / 65536;
+        quick.volume = percent > 100 ? 100 : (int)percent, quick.muted = big->sound.muted != 0;
+}
+
+// The board's items, errors before warnings (notices_board's order), each in the popup's words: how many.
+static int quick_board(void)
+{
+        struct quick_big address_to big = quick.big;
+        static const unsigned int passes[2] = {WINDOWS_ISSUE_ERROR, WINDOWS_ISSUE_WARNING};
+        int count = 0;
+
+        if (!quick.own.table || !windows_issues_read(quick.own.table, &big->board))
+                return 0;
+        for (int p = 0; p < 2 && count < QUICK_NOTICES; p++)
+                for (int i = 0; i < WINDOWS_ISSUES && count < QUICK_NOTICES; i++)
+                {
+                        const struct windows_issue address_to issue = &big->board.issue[i];
+                        char message[NOTICES_TEXT];
+                        const char address_to key;
+
+                        if (!issue->used || issue->severity != passes[p])
+                                continue;
+                        settings_issue_text(issue, message, sizeof(message));
+                        key = (const char address_to)language_of(issue->key);
+                        if (windows_issue_kernel(issue->code))
+                                notices_said(big->notice[count], sizeof(big->notice[count]), key, message, issue->a, issue->b);
+                        else
+                                language_format(big->notice[count], sizeof(big->notice[count]), WORDS(notices_item), (long)key, (long)message);
+                        big->notice_error[count++] = issue->severity == WINDOWS_ISSUE_ERROR;
+                }
+        return count;
+}
+
+// The radios, the theme, the backlight, the battery, the volume and the board read again: true when what is shown changed.
 static b32 quick_files(b64 now)
 {
         struct windows address_to table = quick.own.table;
         struct battery_state battery;
         b32 had[QUICK_TILES], changed = false;
-        int bright = quick.bright, percent = quick.battery, minutes = quick.minutes;
+        int bright = quick.bright, percent = quick.battery, minutes = quick.minutes, volume = quick.volume, muted = quick.muted, notices = quick.notices;
         unsigned int charging = quick.charging;
 
         memory_copy(had, quick.state, sizeof(had));
@@ -252,7 +334,10 @@ static b32 quick_files(b64 now)
         quick.battery = battery_read(null, &battery) && battery.present ? battery.percent : -1;
         quick.charging = battery.charging;
         quick.minutes = quick.battery >= 0 && battery.charging == BATTERY_DISCHARGING ? battery_minutes((string_address)battery.name) : -1;
-        return changed || bright != quick.bright || percent != quick.battery || minutes != quick.minutes || charging != quick.charging;
+        quick_sound(now);
+        quick.notices = quick_board();
+        return changed || bright != quick.bright || percent != quick.battery || minutes != quick.minutes || charging != quick.charging ||
+               volume != quick.volume || muted != quick.muted || notices != quick.notices;
 }
 
 static b32 quick_on(int which)
@@ -308,6 +393,50 @@ static b32 quick_brightness_moved(int unused)
         return true;
 }
 
+// The volume where the bar is, told to the sound server as the mixer tells it; above nought a muted output is unmuted.
+static b32 quick_volume_moved(int unused)
+{
+        struct quick_big address_to big = quick.big;
+        int percent = (int)((big->volume.value + UI_HALF) >> UI_Q);
+        long answer = 0;
+
+        (void)unused;
+        percent = percent < 0 ? 0 : percent > 100 ? 100 : percent;
+        if (quick.volume < 0 || !big->sound.name[0])
+                return true;
+        if (!big->ctl.open && ctl_connect(&big->ctl, CTL_SOCKET) < 0)
+                return true;
+        answer = ctl_set_sink_volume(&big->ctl, big->sound.name, (unsigned long)percent * 65536 / 100);
+        if (answer >= 0 && quick.muted && percent > 0)
+                answer = ctl_set_sink_mute(&big->ctl, big->sound.name, 0), quick.muted = answer < 0;
+        if (answer < 0)
+                ctl_disconnect(&big->ctl);
+        quick.volume = percent, quick.held_until = (b64)ui_kit.now + QUICK_FILES_NS * 2;
+        return true;
+}
+
+// Open System notices: Settings on that page (-n), and this put away.
+static b32 quick_notices_open(int unused)
+{
+        string_address words[5] = {(string_address) "/settings", (string_address) "-f", quick_face(), (string_address) "-n", null};
+        (void)unused;
+        return !ui_start_apart(words, 4);
+}
+
+static int quick_lay(int width, int limit); // below
+static fn quick_fit(void);
+
+// Dismiss all: the kernel's notices leave the board (an option's issue stays until its own program clears it).
+static b32 quick_notices_dismiss(int unused)
+{
+        (void)unused;
+        windows_kernel_dismiss(quick.own.table, KERNEL_NOTICE_ALL);
+        quick.notices = quick_board();
+        quick_fit();
+        quick.dirty = true;
+        return true;
+}
+
 // Settings: its own window, and this put away.
 static b32 quick_settings_open(int unused)
 {
@@ -315,8 +444,6 @@ static b32 quick_settings_open(int unused)
         (void)unused;
         return !ui_start_apart(words, 3);
 }
-
-static int quick_lay(int width, int limit); // below
 
 // The window as tall as its tree again (Power's row shown or put away, a backlight come or gone), moved beside its cell
 // with the next picture (quick_draw).
@@ -390,9 +517,22 @@ static int quick_lay(int width, int limit)
         // The app's value is the slider's while no hand has it.
         if (!big->brightness.down && !big->brightness.sliding && quick.bright >= 0)
                 big->brightness.value = ui_q(quick.bright);
+        if (!big->volume.down && !big->volume.sliding && quick.volume >= 0)
+                big->volume.value = ui_q(quick.volume);
         ui_view_begin(&big->view, &quick.ui, width, limit);
         ui_col(.class = "flyout")
         {
+                if (quick.notices > 0)
+                        ui_col(.class = "well")
+                        {
+                                for (int k = 0; k < quick.notices; k++)
+                                        ui_text(big->notice[k], .class = big->notice_error[k] ? "error" : "warning");
+                                ui_row(.class = "gap2")
+                                {
+                                        ui_button(WORDS(notices_open), .class = "ghost", .grow = 1, .on = quick_notices_open);
+                                        ui_button(WORDS(notices_dismiss), .class = "ghost", .grow = 1, .on = quick_notices_dismiss);
+                                }
+                        }
                 ui_col(.class = "well.gap1")
                         for (int first = 0; first < count; first += columns)
                                 ui_row(.class = "gap1")
@@ -409,10 +549,17 @@ static int quick_lay(int width, int limit)
                                 }
                 ui_col(.class = "well")
                 {
+                        if (quick.battery >= 0)
+                                ui_row(.class = "gap2.level")
+                                {
+                                        ui_glyph(UI_ICON_BATTERY, .w = QUICK_GLYPH, .h = QUICK_GLYPH, .size = quick.battery);
+                                        ui_text(big->battery_line, .class = "status", .grow = 1);
+                                }
                         ui_row(.class = "gap2.level")
                         {
-                                ui_glyph(UI_ICON_BATTERY, .w = QUICK_GLYPH, .h = QUICK_GLYPH, .size = quick.battery, .hidden = quick.battery < 0);
-                                ui_text(big->battery_line, .class = "status", .grow = 1);
+                                ui_glyph(UI_ICON_SPEAKER, .w = QUICK_GLYPH, .h = QUICK_GLYPH, .size = quick.muted ? -1 : quick.volume, .hidden = quick.volume < 0);
+                                ui_control(&big->volume, .grow = 1, .h = QUICK_BUTTON, .on = quick_volume_moved, .hidden = quick.volume < 0);
+                                ui_text("", .grow = 1, .hidden = quick.volume >= 0);
                                 ui_control(&big->power, .w = QUICK_BUTTON, .h = QUICK_BUTTON, .on = quick_power_row);
                                 ui_control(&big->settings, .w = QUICK_BUTTON, .h = QUICK_BUTTON, .on = quick_settings_open);
                         }
@@ -463,10 +610,11 @@ static long quick_tick(long timeout, long address_to other)
         (void)other;
         if (now >= quick.next_files)
         {
-                b32 backlight = quick.bright >= 0;
+                b32 backlight = quick.bright >= 0, battery = quick.battery >= 0;
+                int notices = quick.notices;
 
                 quick.dirty |= quick_files(now);
-                if (backlight != (quick.bright >= 0))
+                if (backlight != (quick.bright >= 0) || battery != (quick.battery >= 0) || notices != quick.notices)
                         quick_fit();
                 quick.next_files = now + QUICK_FILES_NS;
         }
@@ -497,6 +645,10 @@ static int quick_open(void)
         big->brightness.kind = UI_SLIDER, big->brightness.variant = UI_SLIDER_BARE;
         big->brightness.low = 0, big->brightness.high = ui_q(100), big->brightness.step = ui_q(1);
         ui_control_start(&big->brightness);
+        big->volume.kind = UI_SLIDER, big->volume.variant = UI_SLIDER_BARE;
+        big->volume.low = 0, big->volume.high = ui_q(100), big->volume.step = ui_q(1);
+        ui_control_start(&big->volume);
+        big->ctl.timeout_ms = 60;
         big->power.kind = big->settings.kind = UI_BUTTON;
         big->power.variant = big->settings.variant = UI_BUTTON_TEXT;
         big->power.label = big->settings.label = "";
@@ -506,7 +658,7 @@ static int quick_open(void)
         text[got > 0 ? got : 0] = 0;
         for (bipolar at = 0; at + 3 <= got; at++)
                 quick.sleeps |= (!at || text[at - 1] == ' ') && !memory_compare(text + at, "mem", 3) && (text[at + 3] == ' ' || text[at + 3] == '\n' || !text[at + 3]);
-        quick.bright = quick.battery = quick.minutes = -1;
+        quick.bright = quick.battery = quick.minutes = quick.volume = -1;
         quick_files((b64)ui_kit.now);
         {
                 struct ctl ctl;

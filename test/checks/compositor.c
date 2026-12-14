@@ -3074,7 +3074,7 @@ static int look_luma(unsigned int colour)
 }
 
 /* The taskbar's clock (`time format`, `time date`): the time in two-digit hours and minutes, the date in the order asked for, and the
-   notices, the microphone and the status cell (the volume, then the battery) cells of their own that a press finds as themselves. */
+   microphone and the bell (the quick settings, with the notices and the volume in them) cells of their own that a press finds as themselves. */
 static void check_taskbar_tray(void)
 {
     struct taskbar_view view;
@@ -3099,15 +3099,13 @@ static void check_taskbar_tray(void)
     taskbar_mic_set(1, 0);
     taskbar_notices_set(1, WINDOWS_ISSUE_WARNING);
     view = compositor_taskbar_view();
-    check("taskbar clock: the clock, the notices, the mic, the speaker and the status are cells a press finds as themselves",
-          taskbar_slot(&view, TASKBAR_CLOCK, &cx, &cy, &cw, &ch) && taskbar_slot(&view, TASKBAR_NOTICES, &nx, &ny, &nw, &nh) &&
+    check("taskbar clock: the clock, the mic and the bell are cells a press finds as themselves; the notices and the speaker are the bell's",
+          taskbar_slot(&view, TASKBAR_CLOCK, &cx, &cy, &cw, &ch) && !taskbar_slot(&view, TASKBAR_NOTICES, &nx, &ny, &nw, &nh) &&
           taskbar_slot(&view, TASKBAR_MIC, &mx, &my, &mw, &mh) && taskbar_slot(&view, TASKBAR_STATUS, &vx, &vy, &vw, &vh) &&
           taskbar_hit_reach(&view, cx + cw / 2, cy + ch / 2, 0) == TASKBAR_CLOCK &&
-          taskbar_hit_reach(&view, nx + nw / 2, ny + nh / 2, 0) == TASKBAR_NOTICES &&
           taskbar_hit_reach(&view, mx + mw / 2, my + mh / 2, 0) == TASKBAR_MIC &&
           taskbar_hit_reach(&view, vx + vw / 2, vy + vh / 2, 0) == TASKBAR_STATUS &&
-          taskbar_slot(&view, TASKBAR_VOLUME, &vx, &vy, &vw, &vh) && taskbar_hit_reach(&view, vx + vw / 2, vy + vh / 2, 0) == TASKBAR_VOLUME &&
-          taskbar_cell_of(TASKBAR_VOLUME, TASKBAR_BUTTON_LEFT) == TASKBAR_ACT_VOLUME_OPEN &&
+          !taskbar_slot(&view, TASKBAR_VOLUME, &nx, &ny, &nw, &nh) &&
           taskbar_cell_of(TASKBAR_STATUS, TASKBAR_BUTTON_LEFT) == TASKBAR_ACT_QUICK_OPEN);
     taskbar_volume_set(0, 0, 0, 0);
     taskbar_mic_set(0, 0);
@@ -3137,7 +3135,7 @@ static void check_taskbar_geometry(void)
 
         taskbar_settings_set(positions[at], "primary", "battery none\n");
         view = compositor_taskbar_view();
-        check("taskbar: with the battery none and no sound, the status cell is the quick settings' alone, and there is no speaker",
+        check("taskbar: with the battery none and no sound, the bell is the quick settings' alone, and there is no speaker",
               taskbar_slot(&view, TASKBAR_STATUS, &bx, &by, &bw, &bh) && !taskbar.battery_item && !taskbar_slot(&view, TASKBAR_VOLUME, &bx, &by, &bw, &bh));
         taskbar.battery_item = 1, taskbar.battery_percent = 50;
         taskbar_changed();
@@ -3709,9 +3707,9 @@ static void check_taskbar_centre(void)
             order &= count == 30 ? shown > 0 : shown == count;
             hits &= taskbar_hit_reach(&view, moon[0] + moon[2] / 2, moon[1] + moon[3] / 2, 0) == TASKBAR_LAUNCHER;
             {
-                static const int cells[4] = {TASKBAR_MIC, TASKBAR_STATUS, TASKBAR_NOTICES, TASKBAR_CLOCK};
+                static const int cells[3] = {TASKBAR_MIC, TASKBAR_STATUS, TASKBAR_CLOCK};
 
-                for (int k = 0; k < 4; k++)
+                for (int k = 0; k < 3; k++)
                 {
                     int cell[4];
 
