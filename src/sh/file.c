@@ -19319,16 +19319,21 @@ static fn stat_out_epoch(string_address prefix, positive length, b64 seconds,
                 stat_pad(field - (precision - shown), ' ');
 }
 
-/* Text gathered for a directive that takes a width: a stamp, a quoted name. */
-static p8 stat_piece[FILE_PATH_MAX * 4 + 64];
+/* Text gathered for a directive that takes a width: a stamp, a quoted name.
+   It grows with the text: %N of a long name and a long link target, each
+   escaped, passed any fixed size and was cut with nothing said. */
+static p8 address_to stat_piece;
 static positive stat_piece_used;
+static positive stat_piece_room;
 
 static fn stat_piece_add(address_any data, positive length)
 {
         if (!length)
                 length = string_length((string_address)data);
-        if (length > sizeof(stat_piece) - stat_piece_used)
-                length = sizeof(stat_piece) - stat_piece_used;
+        if (stat_piece_used + length > stat_piece_room &&
+            !memory_reserve((address_any address_to)&stat_piece, &stat_piece_room,
+                            stat_piece_used, stat_piece_used + length, 1, 4096))
+                return;
         memory_copy_apart(stat_piece + stat_piece_used, data, length);
         stat_piece_used += length;
 }
@@ -19338,7 +19343,7 @@ static fn stat_out_gathered(string_address prefix, positive length)
         stat_spec spec;
 
         stat_spec_read(prefix, length, address_of spec);
-        stat_out_text(address_of spec, stat_piece, stat_piece_used);
+        stat_out_text(address_of spec, stat_piece ? (string_address)stat_piece : (string_address) "", stat_piece_used);
         stat_piece_used = 0;
 }
 
@@ -19422,14 +19427,40 @@ static bool stat_out_mount(string_address prefix, positive length,
 static bool stat_out_context(string_address prefix, positive length,
                              string_address path)
 {
-        p8 context[256];
-        bipolar got = system_call_4(stat_follow ? syscall(getxattr) : syscall(lgetxattr),
+        //      A label is as long as the policy makes it: its size is asked
+        //      first (and again if it grew), where 256 bytes answered "?".
+        p8 address_to context = null;
+        bipolar got;
+
+        for (;;)
+        {
+                got = system_call_4(stat_follow ? syscall(getxattr) : syscall(lgetxattr),
+                                    (positive)path, (positive) "security.selinux", 0, 0);
+                if (got < 0)
+                        break;
+                context = (p8 address_to)memory_take((positive)got + 1);
+                if (!context)
+                {
+                        got = -ERROR_NO_MEMORY;
+                        break;
+                }
+
+                bipolar size = got;
+
+                got = system_call_4(stat_follow ? syscall(getxattr) : syscall(lgetxattr),
                                     (positive)path, (positive) "security.selinux",
-                                    (positive)context, sizeof(context) - 1);
+                                    (positive)context, (positive)size);
+                if (got != -ERROR_OUT_OF_RANGE)
+                        break;
+                memory_give(context);
+                context = null;
+        }
 
         /* No label at all is what libselinux calls unsupported. */
         if (got < 0)
         {
+                if (context)
+                        memory_give(context);
                 string_format(log_error, "stat: failed to get security context of %w: %s\n",
                               writer_shell_quoted_name, path,
                               got == -61 ? (string_address) "Operation not supported"
@@ -19439,7 +19470,8 @@ static bool stat_out_context(string_address prefix, positive length,
         }
 
         context[got] = end;
-        stat_out_string(prefix, length, context);
+        stat_out_string(prefix, length, (string_address)context);
+        memory_give(context);
         return false;
 }
 
