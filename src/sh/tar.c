@@ -1857,10 +1857,23 @@ static bipolar tar_member_settle(bipolar handle, positive mode,
 */
 static bool tar_opt_xattrs;
 static bool tar_opt_acls;
-static string_address tar_xattr_include[8];
-static positive tar_xattr_include_count;
-static string_address tar_xattr_exclude[8];
-static positive tar_xattr_exclude_count;
+static string_address address_to tar_xattr_include;
+static positive tar_xattr_include_count, tar_xattr_include_room;
+static string_address address_to tar_xattr_exclude;
+static positive tar_xattr_exclude_count, tar_xattr_exclude_room;
+
+// One more pattern on a list that grows with the command line; false only
+// when the memory is not there, which the caller says.
+static bool tar_list_add(string_address address_to address_to list, positive address_to count,
+                         positive address_to room, string_address value)
+{
+        if (address_to count == address_to room &&
+            !memory_reserve((address_any address_to)list, room, address_to count,
+                            address_to count + 1, sizeof(string_address), 64))
+                return false;
+        (address_to list)[(address_to count)++] = value;
+        return true;
+}
 static p8 address_to tar_attr_store;
 static positive tar_attr_store_room;
 static positive tar_attr_store_used;
@@ -3706,9 +3719,8 @@ static bool tar_owner_parse(string_address text, bool group)
         everything under it. Unless --anchored, a pattern may begin after any
         slash of the name.
 */
-#define TAR_EXCLUDE_MAX 4096
-static string_address tar_exclude[TAR_EXCLUDE_MAX];
-static positive tar_exclude_count;
+static string_address address_to tar_exclude;
+static positive tar_exclude_count, tar_exclude_room;
 static bool tar_exclude_anchored;
 static bool tar_dereference;
 static bool tar_files_null;
@@ -7218,13 +7230,15 @@ static bool tar_take(struct tar_options address_to options, p8 letter,
         case TAR_NO_SELINUX: options->selinux = false; break;
         case TAR_XATTRS_INCLUDE:
                 options->xattrs = true;
-                if (tar_xattr_include_count < array_count(tar_xattr_include))
-                        tar_xattr_include[tar_xattr_include_count++] = value;
+                if (!tar_list_add(&tar_xattr_include, &tar_xattr_include_count,
+                                  &tar_xattr_include_room, value))
+                        return tar_refuse("out of memory"), false;
                 break;
         case TAR_XATTRS_EXCLUDE:
                 options->xattrs = true;
-                if (tar_xattr_exclude_count < array_count(tar_xattr_exclude))
-                        tar_xattr_exclude[tar_xattr_exclude_count++] = value;
+                if (!tar_list_add(&tar_xattr_exclude, &tar_xattr_exclude_count,
+                                  &tar_xattr_exclude_room, value))
+                        return tar_refuse("out of memory"), false;
                 break;
         case TAR_SPARSE_VERSION:
         {
@@ -7249,8 +7263,8 @@ static bool tar_take(struct tar_options address_to options, p8 letter,
                 }
                 break;
         case TAR_EXCLUDE:
-                if (tar_exclude_count < TAR_EXCLUDE_MAX)
-                        tar_exclude[tar_exclude_count++] = value;
+                if (!tar_list_add(&tar_exclude, &tar_exclude_count, &tar_exclude_room, value))
+                        return tar_refuse("out of memory"), false;
                 break;
         case TAR_OWNER:
                 if (!tar_owner_parse(value, false))
@@ -7289,8 +7303,9 @@ static bool tar_take(struct tar_options address_to options, p8 letter,
                                 return tar_refuse("out of memory"), false;
                         memory_copy(copy, line, length);
                         copy[length] = end;
-                        if (length && tar_exclude_count < TAR_EXCLUDE_MAX)
-                                tar_exclude[tar_exclude_count++] = (string_address)copy;
+                        if (length && !tar_list_add(&tar_exclude, &tar_exclude_count,
+                                                    &tar_exclude_room, (string_address)copy))
+                                return tar_refuse("out of memory"), false;
                         at += length + 1;
                 }
                 break;
