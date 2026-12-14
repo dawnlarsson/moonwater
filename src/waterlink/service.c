@@ -3536,21 +3536,13 @@ static p8 push_pack(bipolar input, bipolar output)
         }
 }
 
-/* Unpacks input into output from its present offset to its end. False when the input ends inside a frame, or a frame does not decode with this dictionary. */
+/* Unpacks input into output from its present offset to its end. False when the input ends inside a frame, a frame does not
+   decode with this dictionary, or a write fails (the disk is full). What is written is bounded by the packed file: each frame,
+   behind its 4 bytes of length, gives at most PUSH_BLOCK, so 128 KiB of zeros in about 20 bytes is the most any peer's
+   bytes become, and a raw push of the same file fills the disk as well. (Before, the bound was 32 times the packed
+   size, at least 64 MiB: a 1 GiB file of zeros, packed to about 200 KB, failed at the far end after crossing.) */
 static p8 push_unpack(bipolar input, bipolar output)
 {
-        file_facts facts;
-        positive limit = 64ull << 20;
-        positive total = 0;
-
-        if (file_look(input, "", AT_EMPTY_PATH, address_of facts) &&
-            facts.size > 0)
-        {
-                positive packed = (positive)facts.size;
-                if (packed > limit / 32)
-                        limit = packed <= (~(positive)0) / 32 ? packed * 32
-                                                              : ~(positive)0;
-        }
         if (!(p8)(zstd_dictionary_load(push_dictionary, PUSH_DICTIONARY_SIZE)))
                 return false;
         for (;;)
@@ -3572,10 +3564,8 @@ static p8 push_unpack(bipolar input, bipolar output)
                 if (link_read_all(input, push_frame, frame) != (bipolar)frame)
                         return false;
                 plain = zstd_inflate(push_frame, frame, push_block, PUSH_BLOCK);
-                if (plain <= 0 || (positive)plain > limit - total ||
-                    !push_put(output, push_block, (positive)plain))
+                if (plain <= 0 || !push_put(output, push_block, (positive)plain))
                         return false;
-                total += (positive)plain;
         }
 }
 
