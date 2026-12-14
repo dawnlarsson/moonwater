@@ -6451,7 +6451,7 @@ static bipolar wls_poll_wait(system_poll_descriptor address_to descriptors,
 #undef system_call_3
 //      The utility build leaves out the sound server and the audio modem (shell.c), whose three names the link's modem
 //      paths call: here the modem is never ready, and a send over it fails.
-static int audio_test_page(struct audio_state *copy)
+int audio_test_page(struct audio_state *copy)
 {
         (void)copy;
         return 0;
@@ -13056,11 +13056,11 @@ static fn wifi_unwrap_checks(void)
               aes_core_inv_sbox_byte(0x63) == 0x00 &&
                   aes_core_inv_sbox_byte(0xed) == 0x53);
 
-        crypto_aes128_expand((p8 address_to)kek, round);
-        crypto_aes128_decrypt(round, cipher, out);
+        aes_core_128_expand((p8 address_to)kek, round);
+        aes_core_128_decrypt(round, cipher, out);
         check("AES-128 decrypts FIPS-197 C.1", !memory_compare(out, plain, 16));
         memory_copy(out, cipher, 16);
-        crypto_aes128_decrypt(round, out, out);
+        aes_core_128_decrypt(round, out, out);
         check("in place too", !memory_compare(out, plain, 16));
 
         check("RFC 3394 4.1 unwraps",
