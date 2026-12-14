@@ -1873,14 +1873,17 @@ typedef struct
 static bool locale_network(p8 address_to into, positive room)
 {
         bool any = false;
-        static p8 table[4096];
+        //      Read whole: a row a route, so a machine with a few dozen routes
+        //      (containers, VPNs) had its default route past a fixed read.
+        static p8 address_to table;
+        static positive table_room;
         p8 gateway[16] = {0};
         p8 device[20] = {0};
         bipolar got;
         string_address line;
 
         into[0] = end;
-        got = host_read_kernel("/proc/net/route", table, sizeof(table));
+        got = file_read_whole("/proc/net/route", &table, &table_room, 0);
         if (got <= 0)
                 return false;
         for (line = (string_address)table; line && line[0];)
