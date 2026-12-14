@@ -9851,13 +9851,17 @@ static positive local_depth;
         they were when this function was entered". The three words below are
         the whole of what $- reads, so one copy of each per frame is the
         whole of what has to be kept; a frame that never asked for it is
-        marked absent and unwinds nothing.
+        marked absent and unwinds nothing. A frame's row is made with its
+        local_from entry, so every depth of function has one.
 */
-#define SHELL_LOCAL_OPTIONS_MAX 64
-static positive local_options_saved[SHELL_LOCAL_OPTIONS_MAX];
-static positive local_options_named_saved[SHELL_LOCAL_OPTIONS_MAX];
-static positive local_options_extra_saved[SHELL_LOCAL_OPTIONS_MAX];
-static bool local_options_kept[SHELL_LOCAL_OPTIONS_MAX];
+typedef struct
+{
+        positive saved, named, extra;
+        bool kept;
+} shell_local_options;
+
+static shell_local_options address_to local_options;
+static positive local_options_room;
 
 static PURE bool local_getopts_scope(string_address name, positive length)
 {
@@ -9912,12 +9916,12 @@ static COLD bool local_hide_saved(string_address name, positive length,
 bool shell_local_enter()
 {
         if (local_depth == positive_max ||
-            !shell_array_room(local_from, local_from_room, local_depth + 1))
+            !shell_array_room(local_from, local_from_room, local_depth + 1) ||
+            !shell_array_room(local_options, local_options_room, local_depth + 1))
                 return string_report(log_error, false, "No room for function locals\n");
 
         local_from[local_depth] = local_count;
-        if (local_depth < SHELL_LOCAL_OPTIONS_MAX)
-                local_options_kept[local_depth] = false;
+        local_options[local_depth].kept = false;
         local_depth++;
         return true;
 }
@@ -9927,13 +9931,12 @@ fn shell_local_leave()
         if (!local_depth)
                 return;
         local_depth--;
-        if (local_depth < SHELL_LOCAL_OPTIONS_MAX &&
-            local_options_kept[local_depth])
+        if (local_options[local_depth].kept)
         {
-                shell_options = local_options_saved[local_depth];
-                shell_options_named = local_options_named_saved[local_depth];
-                shell_extra_state = local_options_extra_saved[local_depth];
-                local_options_kept[local_depth] = false;
+                shell_options = local_options[local_depth].saved;
+                shell_options_named = local_options[local_depth].named;
+                shell_extra_state = local_options[local_depth].extra;
+                local_options[local_depth].kept = false;
         }
         while (local_count > local_from[local_depth])
         {
@@ -11545,8 +11548,7 @@ COLD fn shell_local(writer write)
         {
                 //      bash keeps `local -` as a variable named -, which
                 //      sorts first and lists as itself.
-                if (local_depth <= SHELL_LOCAL_OPTIONS_MAX &&
-                    local_options_kept[local_depth - 1])
+                if (local_options[local_depth - 1].kept)
                         write("local -\n", 8);
                 return shell_answer(shell_inventory_sorted(
                                         write, DECLARE_PRINT,
@@ -11580,16 +11582,9 @@ COLD fn shell_local(writer write)
         //      when this function returns.
         while (state.index < shell_argc && word_is(shell_argv[state.index], "-"))
         {
-                if (local_depth <= SHELL_LOCAL_OPTIONS_MAX &&
-                    !local_options_kept[local_depth - 1])
-                {
-                        local_options_saved[local_depth - 1] = shell_options;
-                        local_options_named_saved[local_depth - 1] =
-                            shell_options_named;
-                        local_options_extra_saved[local_depth - 1] =
-                            shell_extra_state;
-                        local_options_kept[local_depth - 1] = true;
-                }
+                if (!local_options[local_depth - 1].kept)
+                        local_options[local_depth - 1] = (shell_local_options){
+                            shell_options, shell_options_named, shell_extra_state, true};
 
                 state.index++;
         }
@@ -23182,7 +23177,6 @@ typedef struct
         string_address function;
 } bind_entry;
 
-#define BIND_ENTRIES (BIND_DEFAULTS + 128)
 
 static COLD bool bind_entry_before(const bind_entry address_to left,
                                    const bind_entry address_to right)
@@ -23216,7 +23210,7 @@ static COLD positive bind_effective(bind_entry address_to entries, bool keymappe
                         count++;
                 }
 
-        for (positive at = 0; at < bind_user_count && count < BIND_ENTRIES; at++)
+        for (positive at = 0; at < bind_user_count; at++)
         {
                 bind_entry address_to entry = entries + count;
 
@@ -23463,19 +23457,35 @@ static COLD bool bind_line(string_address line, positive keymap)
         return true;
 }
 
+//      Room for every default and every binding made, in one block: the
+//      listing had room for 128 bindings and left the rest out unsaid.
 typedef struct
 {
-        bind_entry entries[BIND_ENTRIES];
-        string_address keys[BIND_ENTRIES];
+        bind_entry address_to entries;
+        string_address address_to keys;
+        positive bytes;
 } bind_work_scratch;
+
+static COLD bool bind_scratch_take(bind_work_scratch address_to scratch)
+{
+        positive most = BIND_DEFAULTS + bind_user_count;
+        p8 address_to block;
+
+        scratch->bytes = most * (sizeof(bind_entry) + sizeof(string_address));
+        block = (p8 address_to)memory_checked(scratch->bytes);
+        scratch->entries = (bind_entry address_to)block;
+        scratch->keys = (string_address address_to)(block + most * sizeof(bind_entry));
+        return block != null;
+}
 
 static COLD fn bind_list_all_functions(writer write, positive keymap, bool where)
 {
-        bind_work_scratch address_to scratch =
-            (bind_work_scratch address_to)memory_checked(sizeof(*scratch));
-        if (!scratch)
+        bind_work_scratch held;
+        bind_work_scratch address_to scratch = &held;
+
+        if (!bind_scratch_take(scratch))
                 return;
-        scope_exit(memory_free(scratch, sizeof(*scratch)));
+        scope_exit(memory_free(scratch->entries, scratch->bytes));
 
         positive count = bind_effective(scratch->entries, keymap == 0);
 
@@ -23521,14 +23531,15 @@ static COLD fn bind_query_or_unbind(writer write, string_address value,
                 return;
         }
 
-        bind_work_scratch address_to scratch =
-            (bind_work_scratch address_to)memory_checked(sizeof(*scratch));
-        if (!scratch)
+        bind_work_scratch held;
+        bind_work_scratch address_to scratch = &held;
+
+        if (!bind_scratch_take(scratch))
         {
                 address_to status = 1;
                 return;
         }
-        scope_exit(memory_free(scratch, sizeof(*scratch)));
+        scope_exit(memory_free(scratch->entries, scratch->bytes));
 
         positive count = bind_effective(scratch->entries, keymap == 0);
         positive found = bind_keys_of(value, scratch->entries, count,
