@@ -594,7 +594,8 @@ static COLD fn system_zram_setup(void)
 {
         p8 info[256];
         p8 size_text[32];
-        static p8 swap_page[4096];
+        p8 address_to swap_page;
+        positive page = system_page_size();
         bipolar fd;
         bipolar got;
         p64 mem_kb = 0, bytes, pages;
@@ -612,14 +613,11 @@ static COLD fn system_zram_setup(void)
         mem_kb = string_digits_max(info + at, 18, address_of used);
         if (!used || mem_kb < 262144)
                 return; // skip tiny <256 MiB VMs
-        if (mem_kb > 32ull * 1024ull * 1024ull)
-                mem_kb = 32ull * 1024ull * 1024ull;
-
+        //      Half of memory, on any size of machine: zram holds only what is
+        //      swapped, compressed, so the size is a ceiling, not a cost.
         bytes = (mem_kb * 1024ull) / 2ull;
-        if (bytes > 16ull * 1024ull * 1024ull * 1024ull)
-                bytes = 16ull * 1024ull * 1024ull * 1024ull;
-        bytes &= ~4095ull;
-        pages = bytes / 4096ull;
+        bytes -= bytes % page;
+        pages = bytes / page;
         if (pages < 16)
                 return;
 
@@ -629,21 +627,27 @@ static COLD fn system_zram_setup(void)
         size_text[used] = end;
         system_sysctl("/sys/block/zram0/disksize", (string_address)size_text);
 
-        memory_zero(swap_page, sizeof(swap_page));
+        //      The swap header is a page of the kernel's own size, with its
+        //      magic in the page's last ten bytes: a 4 KiB header on a 16 KiB
+        //      page kernel (arm64) is refused and the box had no swap.
+        swap_page = (p8 address_to)memory_checked(page);
+        if (!swap_page)
+                return;
+        memory_zero(swap_page, page);
         {
                 p32 version = 1;
                 p32 last_page = (p32)(pages - 1);
 
                 memory_copy(swap_page + 1024, address_of version, 4);
                 memory_copy(swap_page + 1028, address_of last_page, 4);
-                memory_copy(swap_page + 4086, "SWAPSPACE2", 10);
+                memory_copy(swap_page + page - 10, "SWAPSPACE2", 10);
         }
         fd = system_open_at(AT_FDCWD, "/dev/zram0", 1 /* O_WRONLY */ | O_CLOEXEC | O_NOFOLLOW);
-        if (fd < 0)
-                return;
-        got = (bipolar)system_write_all((positive)fd, swap_page, sizeof(swap_page));
-        system_close((positive)fd);
-        if (got != (bipolar)sizeof(swap_page))
+        got = fd < 0 ? -1 : (bipolar)system_write_all((positive)fd, swap_page, page);
+        if (fd >= 0)
+                system_close((positive)fd);
+        memory_free(swap_page, page);
+        if (got != (bipolar)page)
                 return;
         if (system_call_2(syscall(swapon), (positive) "/dev/zram0", 0x8000 | 100) == 0)
         {

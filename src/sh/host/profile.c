@@ -36,7 +36,7 @@
 #define PROFILE_HZ 997            // prime, so the clock does not beat against a program's own period
 #define PROFILE_THREADS 512       // threads sampled at most, over every process named
 #define PROFILE_PROCESSES 64
-#define PROFILE_RING_PAGES 16     // the data pages of a thread's ring: 64 KiB, a second and a half of samples
+#define PROFILE_RING_DATA 65536   // a thread's ring holds 64 KiB, a second and a half of samples, or one page where pages are larger
 #define PROFILE_TOP 12            // functions or files said for a thread
 #define PROFILE_SYMBOLS_PATH "/shell.symbols"
 #define PROFILE_MAPS_ROOM (1024 * 1024)
@@ -328,7 +328,15 @@ static bool profile_task(string_address directory, string_address name, address_
                            (positive)(bipolar)-1, PROFILE_FD_CLOEXEC);
         if (fd < 0)
                 return true; // a thread that ended between the walk and the open
-        thread->ring_bytes = (PROFILE_RING_PAGES + 1) * 4096;
+        //      The kernel's page, never 4 KiB by assumption: a ring is one
+        //      page of header and a power of two pages of data, and a 16 or
+        //      64 KiB page kernel refuses a map of 4 KiB pieces.
+        positive page = system_page_size();
+        positive pages = 1;
+
+        while (pages * page < PROFILE_RING_DATA)
+                pages *= 2;
+        thread->ring_bytes = (pages + 1) * page;
         mapped = system_call_6(syscall(mmap), 0, thread->ring_bytes, FILE_PROTECT_READ | FILE_PROTECT_WRITE,
                                FILE_MAP_SHARED, (positive)fd, 0);
         if (mapped < 0 && mapped > -4096)
@@ -356,7 +364,7 @@ static fn profile_drain(positive index)
         p8 record[64];
 
         if (!offset)
-                offset = 4096, size = PROFILE_RING_PAGES * 4096;
+                offset = system_page_size(), size = thread->ring_bytes - offset;
         if (!size || offset > thread->ring_bytes || size > thread->ring_bytes - offset)
                 return;
         while (tail < head)
