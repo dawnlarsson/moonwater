@@ -7686,6 +7686,7 @@ static fn stream_failures(void)
         system_close(s->writes[0].fd);
         s->writes[0].fd = handle;
         (void)link_stream_take(s, s->writes, frame, 2);
+        link_gather_settle(s); // the end of the receive's run writes what it gathered
         check("a write the disk refuses fails the push", s->failed &&
                                                             s->writes[0].error < 0);
         (void)link_stream_take(s, s->writes, last, 1);
@@ -16454,7 +16455,9 @@ static fn tcp_session(void)
                       client->link->retransmitted == 0 && server->link->retransmitted == 0 &&
                       client->link->timeouts == 0 && server->link->timeouts == 0);
         check("tcp: and its window is the most there is",
-              client->link->window == WATERLINK_WINDOW_MOST);
+              client->link->window == waterlink_window_most(client->link));
+        check("tcp: its slots grow with what is in flight, not with the window it is given",
+              client->link->slots <= 4 * WATERLINK_SLOTS && server->link->slots <= 4 * WATERLINK_SLOTS);
         check("tcp: the state says the session is on tcp",
               string_equals(link_tcp_carrier_word(server->address, server->port), "tcp") &&
                       string_equals(link_tcp_carrier_word(wls_tcp_place_b, 1), "udp"));

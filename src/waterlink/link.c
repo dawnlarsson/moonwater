@@ -412,7 +412,13 @@ static fn waterlink_key_window(struct waterlink_link address_to link)
         what it has. */
 p32 waterlink_slots_wanted(struct waterlink_link address_to link)
 {
-        p64 want = 2 * (p64)link->key_window;
+        /*      Over a stream the window is the slots' most, and a key window
+                from it is twice the slots: asked from that, every fill would
+                ask for four times the slots until the link held all it may.
+                There it is what is in flight that asks, which the stream's
+                own send buffer bounds. */
+        p64 want = link->model.streamed ? 2 * (link->in_flight / WATERLINK_DATAGRAM + 1)
+                                        : 2 * (p64)link->key_window;
         p64 have = link->slots;
 
         if (want <= have || have >= (1u << 30))
