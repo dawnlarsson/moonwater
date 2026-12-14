@@ -453,6 +453,19 @@ static b32 build_die(string_address text)
 }
 
 /*
+        The tables below hold what the build reads (a configuration's lines,
+        the profiles' requests, the registries' rows), so each grows to what
+        it is asked to hold, doubling from 64 entries, and only running out
+        of memory stops the build.
+*/
+static fn build_table_grow(address_any table, positive address_to room,
+                           positive used, positive wanted, positive unit)
+{
+        if (!memory_vector_grow(table, room, used, wanted, unit, 64, memory_take))
+                build_die("build: no memory for a table");
+}
+
+/*
         A size, in the three units the old size helper printed.
 
         Integer arithmetic on purpose: bc is not installed everywhere, and the
@@ -1311,7 +1324,6 @@ static string_address build_key_one(string_address name, bool address_to good)
         asked for opposite things. The last value written wins, silently. This
         is the only place that comparison can be made, so it is made here.
 */
-#define BUILD_PAIR_ROOM 16384
 
 typedef struct build_pair
 {
@@ -1321,9 +1333,28 @@ typedef struct build_pair
         positive value_length;
 } build_pair;
 
-static build_pair build_pairs[BUILD_PAIR_ROOM];
-static positive build_pair_order[BUILD_PAIR_ROOM];
-static positive build_pair_scratch[BUILD_PAIR_ROOM];
+static build_pair address_to build_pairs;
+static positive address_to build_pair_order;
+static positive address_to build_pair_scratch;
+static positive build_pair_room;
+
+//      Room for wanted pairs, their order and the sort's scratch alike.
+static fn build_pairs_hold(positive used, positive wanted)
+{
+        positive room = build_pair_room;
+
+        if (wanted <= room)
+                return;
+        build_table_grow(address_of build_pairs, address_of room, used, wanted,
+                         sizeof(build_pair));
+        room = build_pair_room;
+        build_table_grow(address_of build_pair_order, address_of room, used,
+                         wanted, sizeof(positive));
+        room = build_pair_room;
+        build_table_grow(address_of build_pair_scratch, address_of room, used,
+                         wanted, sizeof(positive));
+        build_pair_room = room;
+}
 
 static bipolar build_pair_compare(positive left, positive right)
 {
@@ -1477,10 +1508,13 @@ static fn build_config_conflicts(string_address text,
 
         build_lines_open(address_of walk, text);
 
-        while (build_lines_next(address_of walk) && count < BUILD_PAIR_ROOM)
+        while (build_lines_next(address_of walk))
+        {
+                build_pairs_hold(count, count + 1);
                 if (build_config_pair(walk.line, walk.length,
                                       address_of build_pairs[count]))
                         count++;
+        }
 
         build_pair_sort(count);
 
@@ -1633,8 +1667,7 @@ static bool build_config_fragment(string_address from, string_address to)
 
         while (build_lines_next(address_of walk))
         {
-                if (count == BUILD_PAIR_ROOM)
-                        return false;
+                build_pairs_hold(count, count + 1);
 
                 if (build_config_name(walk.line, walk.length,
                                       address_of build_pairs[count]))
@@ -2139,7 +2172,6 @@ static b32 build_config(string_address address_to profiles, positive count)
         for an option wins, which is how merge_config resolves them too, so a
         profile deliberately overriding an earlier one is not reported.
 */
-#define BUILD_REQUEST_ROOM 8192
 
 typedef struct build_request
 {
@@ -2149,8 +2181,10 @@ typedef struct build_request
         string_address profile;
 } build_request;
 
-static build_request build_requests[BUILD_REQUEST_ROOM];
-static build_request build_effective[BUILD_REQUEST_ROOM];
+static build_request address_to build_requests;
+static positive build_request_room;
+static build_request address_to build_effective;
+static positive build_effective_room;
 
 //      Names outlive the buffer the profile was read into and there are
 //      thousands of them, so their pool resets with the profile request list.
@@ -2171,8 +2205,10 @@ static string_address build_name_keep(string_address text, positive length)
         into[length] = end;
         return (string_address)into;
 }
-static string_address build_built[BUILD_PAIR_ROOM];
-static positive build_built_length[BUILD_PAIR_ROOM];
+static string_address address_to build_built;
+static positive build_built_room;
+static positive address_to build_built_length;
+static positive build_built_length_room;
 
 //      Only the tri-state settings can be checked this way. A string or an
 //      integer option is left alone: it has no "present or absent" reading.
@@ -2228,7 +2264,7 @@ static b32 build_verify_config(string_address config,
 
         build_lines_open(address_of walk, (string_address)build_file_one);
 
-        while (build_lines_next(address_of walk) && built < BUILD_PAIR_ROOM)
+        while (build_lines_next(address_of walk))
         {
                 build_pair pair;
 
@@ -2239,6 +2275,11 @@ static b32 build_verify_config(string_address config,
                     (pair.value[0] != 'y' && pair.value[0] != 'm'))
                         continue;
 
+                build_table_grow(address_of build_built, address_of build_built_room,
+                                 built, built + 1, sizeof(string_address));
+                build_table_grow(address_of build_built_length,
+                                 address_of build_built_length_room, built,
+                                 built + 1, sizeof(positive));
                 build_built[built] = pair.name;
                 build_built_length[built] = pair.name_length;
                 built++;
@@ -2263,8 +2304,7 @@ static b32 build_verify_config(string_address config,
                 build_lines_open(address_of profile_walk,
                                  (string_address)build_file_two);
 
-                while (build_lines_next(address_of profile_walk) &&
-                       requested < BUILD_REQUEST_ROOM)
+                while (build_lines_next(address_of profile_walk))
                 {
                         build_request one;
                         string_address keep;
@@ -2281,6 +2321,9 @@ static b32 build_verify_config(string_address config,
 
                         one.name = keep;
                         one.profile = profiles[at];
+                        build_table_grow(address_of build_requests,
+                                         address_of build_request_room, requested,
+                                         requested + 1, sizeof(build_request));
                         build_requests[requested++] = one;
                 }
         }
@@ -2300,9 +2343,12 @@ static b32 build_verify_config(string_address config,
                                !memory_compare(build_effective[kept].name, one->name,
                                                one->name_length);
 
-                if (seen || effective >= BUILD_REQUEST_ROOM)
+                if (seen)
                         continue;
 
+                build_table_grow(address_of build_effective,
+                                 address_of build_effective_room, effective,
+                                 effective + 1, sizeof(build_request));
                 build_effective[effective++] = address_to one;
         }
 
@@ -2423,7 +2469,6 @@ static b32 build_verify_config(string_address config,
         emitted, and once to write. Deciding it at the end instead would move
         the "other" block to the end of the output.
 */
-#define BUILD_ASM_GROUPS 512
 
 typedef struct build_asm_group
 {
@@ -2431,7 +2476,8 @@ typedef struct build_asm_group
         bool other;
 } build_asm_group;
 
-static build_asm_group build_asm_groups[BUILD_ASM_GROUPS];
+static build_asm_group address_to build_asm_groups;
+static positive build_asm_group_room;
 static positive build_asm_group_count;
 
 static string_address build_arch_name(string_address word);
@@ -2569,9 +2615,16 @@ static bool build_asm_pass(string_address text, string_address target,
                                 open_group = true;
                                 group++;
 
-                                if (group > BUILD_ASM_GROUPS)
-                                        return build_asm_fail(source, line_number,
-                                                              "too many blocks in one file");
+                                if (group > build_asm_group_room)
+                                {
+                                        positive held = build_asm_group_room;
+
+                                        build_table_grow(address_of build_asm_groups,
+                                                         address_of build_asm_group_room,
+                                                         held, group, sizeof(build_asm_group));
+                                        memory_zero(build_asm_groups + held,
+                                                    (build_asm_group_room - held) * sizeof(build_asm_group));
+                                }
 
                                 if (pass == 1 && group > build_asm_group_count)
                                         build_asm_group_count = group;
@@ -2744,7 +2797,8 @@ static b32 build_asm(string_address arch, string_address input,
                 return string_report(log_error, 1, "asm: cannot read %s\n", input);
 
         build_asm_group_count = 0;
-        memory_zero(build_asm_groups, sizeof(build_asm_groups));
+        if (build_asm_groups)
+                memory_zero(build_asm_groups, build_asm_group_room * sizeof(build_asm_group));
 
         if (!build_asm_pass((string_address)build_file_one, target, input, 1,
                             build_file_two, address_of used, BUILD_FILE_ROOM))
@@ -4461,9 +4515,8 @@ typedef struct build_tool_entry
         string_address name;
 } build_tool_entry;
 
-#define BUILD_TOOL_ROOM 512
-
-static build_tool_entry build_tool_table[BUILD_TOOL_ROOM];
+static build_tool_entry address_to build_tool_table;
+static positive build_tool_room;
 static positive build_tool_count;
 
 static positive build_registry_words(build_lines address_to walk, p8 address_to store,
@@ -4493,12 +4546,15 @@ static bool build_tools_read()
                 return false;
         store = build_text_take(BUILD_WORD_ROOM);
         build_lines_open(address_of walk, (string_address)build_file_two);
-        while (build_lines_next(address_of walk) && build_tool_count < BUILD_TOOL_ROOM)
+        while (build_lines_next(address_of walk))
         {
                 string_address words[BUILD_ARGUMENT_ROOM];
 
                 if (build_registry_words(address_of walk, store, words, false) < 3 || !word_is(words[0], "SHELL_TOOL"))
                         continue;
+                build_table_grow(address_of build_tool_table, address_of build_tool_room,
+                                 build_tool_count, build_tool_count + 1,
+                                 sizeof(build_tool_entry));
                 build_tool_table[build_tool_count].category = build_join(words[1], null);
                 build_tool_table[build_tool_count].name = build_join(words[2], null);
                 build_tool_count++;
@@ -4518,9 +4574,8 @@ typedef struct build_builtin_entry
         string_address name;
 } build_builtin_entry;
 
-#define BUILD_BUILTIN_ROOM 256
-
-static build_builtin_entry build_builtin_table[BUILD_BUILTIN_ROOM];
+static build_builtin_entry address_to build_builtin_table;
+static positive build_builtin_room;
 static positive build_builtin_count;
 static positive build_builtin_core;
 static bool build_builtins_ready;
@@ -4536,7 +4591,7 @@ static bool build_builtins_read()
                 return false;
         store = build_text_take(BUILD_WORD_ROOM);
         build_lines_open(address_of walk, (string_address)build_file_two);
-        while (build_lines_next(address_of walk) && build_builtin_count < BUILD_BUILTIN_ROOM)
+        while (build_lines_next(address_of walk))
         {
                 string_address words[BUILD_ARGUMENT_ROOM];
                 positive parts;
@@ -4548,6 +4603,10 @@ static bool build_builtins_read()
                         build_builtin_core++;
                 else if (parts == 4 && word_is(words[0], "SHELL_BUILTIN"))
                 {
+                        build_table_grow(address_of build_builtin_table,
+                                         address_of build_builtin_room,
+                                         build_builtin_count, build_builtin_count + 1,
+                                         sizeof(build_builtin_entry));
                         build_builtin_table[build_builtin_count].key = build_join(words[1], null);
                         build_builtin_table[build_builtin_count].name = build_join(words[2], null);
                         build_builtin_count++;
@@ -4587,10 +4646,10 @@ static bipolar build_moon_strict_region[array_count(build_strict_regions)];
         lets a profile fragment on its own, read by config-header, mean
         what it means once composed.
 */
-#define BUILD_SWITCH_ROOM 1024
-
-static string_address build_switch_name[BUILD_SWITCH_ROOM];
-static bool build_switch_value[BUILD_SWITCH_ROOM];
+static string_address address_to build_switch_name;
+static positive build_switch_name_room;
+static bool address_to build_switch_value;
+static positive build_switch_value_room;
 static positive build_switch_count;
 static bool build_moon_tools_all;
 static bool build_moon_builtins_all;
@@ -4830,9 +4889,16 @@ static fn build_components(string_address config)
                         address_to moon_switches[sw].slot = on;
                 else if ((string_has_prefix(name, "TOOL_") ||
                           string_has_prefix(name, "BUILTIN_") ||
-                          string_has_prefix(name, "FLOODLIGHT_")) &&
-                         build_switch_count < BUILD_SWITCH_ROOM)
+                          string_has_prefix(name, "FLOODLIGHT_")))
                 {
+                        build_table_grow(address_of build_switch_name,
+                                         address_of build_switch_name_room,
+                                         build_switch_count, build_switch_count + 1,
+                                         sizeof(string_address));
+                        build_table_grow(address_of build_switch_value,
+                                         address_of build_switch_value_room,
+                                         build_switch_count, build_switch_count + 1,
+                                         sizeof(bool));
                         build_switch_name[build_switch_count] =
                                 build_text_keep(name, length);
                         build_switch_value[build_switch_count++] = on;
@@ -5757,7 +5823,8 @@ static string_address build_switches_text()
 
         for (positive menu = 0; menu < array_count(menus); menu++)
         {
-                string_address names[BUILD_TOOL_ROOM];
+                string_address address_to names = (string_address address_to)build_text_take_aligned(
+                    (build_tool_count + 1) * sizeof(string_address), sizeof(string_address));
                 positive count = 0;
 
                 for (positive at = 0; at < build_tool_count; at++)
