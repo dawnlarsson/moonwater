@@ -3028,6 +3028,28 @@ static fn lock_pool(p8 emulated)
                 parallel_reset(0);
         }
 
+        //      A width past the table of 64 the pool once had: every worker
+        //      starts, every index runs once and no slot reaches
+        //      parallel_slots().
+        {
+                p8 once = true;
+
+                parallel_reset(100);
+                for (at = 0; at < POOL_JOBS; at++)
+                        pool_ran[at] = 0;
+                pool_stop_index = positive_max;
+                pool_slot_out_of_range = 0;
+                check("a width of 100 runs its parallel_for",
+                      parallel_for(pool_count_job, null, POOL_JOBS, PARALLEL_SPREAD));
+                for (at = 0; at < POOL_JOBS; at++)
+                        once = once && pool_ran[at] == 1;
+                check("a width of 100 runs every index once", once);
+                check("a width of 100 starts 100 workers", parallel_pool.workers == 100);
+                check("a width of 100 keeps every slot below parallel_slots()",
+                      pool_slot_out_of_range == 0);
+                parallel_reset(0);
+        }
+
         //      Back to back runs of every count the callers use. Each run wakes
         //      only as many workers as its count can use, so a count is a
         //      different wake every time: every index must run once per

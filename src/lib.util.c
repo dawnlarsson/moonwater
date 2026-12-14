@@ -10630,8 +10630,10 @@ pub address_any memalign(positive alignment, positive bytes)
 
         WIDTH
 
-        The CPUs sched_getaffinity grants at first use, so taskset decides it.
-        The caller counts as one: width - 1 workers are started, slots 1 up,
+        The CPUs sched_getaffinity grants at first use, so taskset decides it,
+        however many the kernel brings up: the mask is asked for in 1024 CPUs
+        and twice that each time the kernel says it is too small (EINVAL), and
+        the workers' table is taken at the width. The caller counts as one: width - 1 workers are started, slots 1 up,
         and the caller is slot 0. A beside job's thread is slot width. One
         more worker, slot width + 1, joins ordered runs only: there the caller
         runs no job but the one it is waiting to emit, and this keeps width
@@ -10694,7 +10696,6 @@ pub address_any memalign(positive alignment, positive bytes)
 */
 #define PARALLEL_MINIMUM_BYTES (256ull << 10)
 #define PARALLEL_SPREAD positive_max
-#define PARALLEL_WORKERS_MAX 63
 #define PARALLEL_OUTPUT_FIRST 65536
 
 typedef fn(address_to parallel_job)(address_any context, positive index);
@@ -10750,7 +10751,10 @@ static struct
         b32 busy;
         b32 quit;
         parallel_run address_to run;
-        thread address_to worker[PARALLEL_WORKERS_MAX + 1];
+        //      width workers at most (width - 1 and the ordered runs' one),
+        //      taken at the width and kept across a fork or a reset.
+        thread address_to address_to worker;
+        positive worker_room;
 } parallel_pool;
 
 static struct
@@ -10767,27 +10771,40 @@ HOT pub positive parallel_width(void)
 {
         if (!parallel_pool.width)
         {
-                p64 mask[16] = {0};
+                p64 first[16] = {0};
+                p64 address_to mask = first;
+                positive room = sizeof(first);
                 bipolar got = system_call_3(syscall(sched_getaffinity), 0,
-                                            sizeof(mask), (positive)mask);
+                                            room, (positive)mask);
                 positive count = 0;
 
-                if (got > 0)
+                //      EINVAL: the kernel's cpumask (nr_cpu_ids bits) is
+                //      longer than the room. Each try doubles it, and the
+                //      kernel's own size ends the loop.
+                while (got == -22 && room < (positive_max >> 2))
                 {
-                        positive bytes = (positive)got < sizeof(mask) ? (positive)got : sizeof(mask);
-                        positive words = (bytes + 7) / 8;
+                        if (mask != first)
+                                memory_give(mask);
+                        room *= 2;
+                        mask = (p64 address_to)memory_take(room);
+                        if (!mask)
+                                break;
+                        got = system_call_3(syscall(sched_getaffinity), 0,
+                                            room, (positive)mask);
+                }
 
-                        if (words > array_count(mask))
-                                words = array_count(mask);
+                if (mask && got > 0)
+                {
+                        positive words = ((positive)got < room ? (positive)got : room) / 8;
+
                         for (positive at = 0; at < words; at++)
                                 count += (positive)bits_counted(mask[at]);
                 }
+                if (mask && mask != first)
+                        memory_give(mask);
 
                 if (!count)
                         count = 1;
-
-                if (count > PARALLEL_WORKERS_MAX + 1)
-                        count = PARALLEL_WORKERS_MAX + 1;
 
                 parallel_pool.width = count;
         }
@@ -11017,8 +11034,9 @@ static fn parallel_worker(address_any argument)
 
 static fn parallel_forget(void)
 {
-        memory_fill(address_of parallel_pool.worker, 0,
-                    sizeof(parallel_pool.worker));
+        if (parallel_pool.worker)
+                memory_fill(parallel_pool.worker, 0,
+                            parallel_pool.worker_room * sizeof(thread address_to));
         parallel_pool.workers = 0;
         parallel_pool.generation = 0;
         parallel_pool.busy = 0;
@@ -11049,11 +11067,11 @@ static positive parallel_workers_allowed(void)
         positive allowed;
 
         if (got < 0 || limits[0] == positive_max)
-                return PARALLEL_WORKERS_MAX;
+                return positive_max;
 
         allowed = limits[0] / 4 / THREAD_MAPPING_BYTES;
 
-        return allowed < PARALLEL_WORKERS_MAX ? allowed : PARALLEL_WORKERS_MAX;
+        return allowed;
 }
 
 //      Workers for this process, started if none are; false means run inline.
@@ -11071,6 +11089,21 @@ static bool parallel_ready(void)
 
         parallel_pool.owner = me;
         allowed = parallel_workers_allowed();
+
+        //      width - 1 workers and the ordered runs' one.
+        if (parallel_pool.worker_room < parallel_width())
+        {
+                thread address_to address_to grown =
+                        (thread address_to address_to)memory_take(
+                                parallel_width() * sizeof(thread address_to));
+
+                if (!grown)
+                        return false;
+                if (parallel_pool.worker)
+                        memory_give(parallel_pool.worker);
+                parallel_pool.worker = grown;
+                parallel_pool.worker_room = parallel_width();
+        }
 
         for (slot = 1; slot < parallel_width() && parallel_pool.workers < allowed;
              slot++)
@@ -11118,9 +11151,7 @@ pub fn parallel_reset(positive width)
         }
 
         parallel_forget();
-        parallel_pool.width = width > PARALLEL_WORKERS_MAX + 1
-                                      ? PARALLEL_WORKERS_MAX + 1
-                                      : width;
+        parallel_pool.width = width;
 }
 
 static bool parallel_inline_wanted(positive count, positive bytes)
