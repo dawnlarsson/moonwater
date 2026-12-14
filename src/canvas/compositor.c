@@ -1769,7 +1769,8 @@ _Static_assert(COMPOSITOR_POLLS_OWN + COMPOSITOR_INPUTS_KEPT + COMPOSITOR_CLIP_H
         X(compositor_mobile_switch.cell, COMPOSITOR_ROWS_ROW) X(compositor_mobile_switch.left, COMPOSITOR_ROWS_ROW) \
         X(compositor_mobile_switch.to, COMPOSITOR_ROWS_ROW) X(compositor_mobile_switch.old_rect, COMPOSITOR_ROWS_ROW) \
         X(compositor_mobile_switch.leave_row, COMPOSITOR_ROWS_ROW) X(compositor_mobile_switch.old_row, COMPOSITOR_ROWS_ROW) \
-        X(compositor_mobile_switch.order, COMPOSITOR_ROWS_ROW)
+        X(compositor_mobile_switch.order, COMPOSITOR_ROWS_ROW) X(compositor_mobile.place, COMPOSITOR_ROWS_ROW) \
+        X(compositor_mobile.place_made, COMPOSITOR_ROWS_ROW) X(compositor_mobile.place_moves, COMPOSITOR_ROWS_ROW)
 
 #define COMPOSITOR_ROWS_ALL(X) COMPOSITOR_ROWS_OWN(X) COMPOSITOR_ROWS_WL(X) COMPOSITOR_ROWS_CARD(X) COMPOSITOR_ROWS_GPU(X) COMPOSITOR_ROWS_KEPT(X) COMPOSITOR_ROWS_SCENES(X)
 

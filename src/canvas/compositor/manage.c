@@ -716,6 +716,7 @@ static int compositor_mobile_holds(int row); // mobile.c: an app's window mobile
 static int compositor_mobile_is_home(int row); // mobile.c: the launcher made the home, which is never put away
 static void compositor_mobile_took(int row); // mobile.c: a window taken, made a Scene of its own in mobile mode
 static int compositor_mobile_ground(int screen); // mobile.c: the desktop is the ground under the switcher, over an app's Scene too
+static int compositor_mobile_open(int screen, int row); // mobile.c: an app shown from the home grows out of its tile
 static int compositor_spaces_room(unsigned int want); // the Spaces' table grown to want
 
 static int compositor_meets(int row, unsigned int edge)
@@ -3123,7 +3124,10 @@ static int compositor_space_activate(int screen, unsigned int sid)
                 }
         screens = compositor_screens(&count);
         old_sp = compositor_space_find(old_id);
-        // Both Scenes roll across the screen in 2.5D parallax (wallpaper + windows + fullscreen apps).
+        // Both Scenes roll across the screen in 2.5D parallax (wallpaper + windows + fullscreen apps); in mobile mode an app shown from the
+        // home grows out of the tile it was started from in its place.
+        if (compositor.mobile && old_sp && old_sp->kind == COMPOSITOR_SPACE_DESKTOP && target->kind == COMPOSITOR_SPACE_FULLSCREEN)
+                compositor_mobile_open(screen, target->fs_row);
         if (compositor_glides() && count == 1 && (unsigned int)screen < count && !compositor_scenes_shown())
                 compositor_roll_begin(screen, old_id, sid, new_pos >= old_pos ? 1 : -1, screens[screen],
                                       old_sp && old_sp->kind == COMPOSITOR_SPACE_FULLSCREEN,

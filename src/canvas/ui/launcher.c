@@ -163,8 +163,10 @@ static struct
         // is said on standard output (launcher_pick) in place of a start; nothing chosen, it ends with 1. Never the resident launcher.
         b32 pick, picked;
         // The home: the compositor's mobile mode made this launcher the desktop's ground (WINDOW_LAYER_BACKGROUND, the whole screen). Its
-        // apps fill the window, it is never put away, and a start leaves it where it is.
-        b32 home;
+        // apps fill the window, it is never put away, and a start leaves it where it is. An app was started since the hand's last event
+        // (started), and where the apps' tiles were when the compositor was last told (places, ui_app_places_follow).
+        b32 home, started;
+        unsigned int places;
 } launcher;
 
 /* ---- model: ranking, search, and launch argv ---- */
@@ -586,7 +588,7 @@ static b32 launcher_launch(struct launcher_entry entry, b32 mark_starting)
         {
                 launcher_recent_path(path, sizeof(path));
                 ui_app_list_push(path, entry.index, LAUNCHER_RECENT);
-                return true;
+                return launcher.started = true;
         }
         count = launcher_words(&entry, words, full, sizeof(full));
         if (!count || !ui_start_apart(words, count))
@@ -605,6 +607,19 @@ static b32 launcher_launch(struct launcher_entry entry, b32 mark_starting)
                 launcher_recent_path(path, sizeof(path));
                 ui_app_list_push(path, entry.index, LAUNCHER_RECENT);
         }
+        return launcher.started = true;
+}
+
+// An app started from its row of a list, id: from the home, where its symbol is, for its window to grow out of (ui_app_started_from);
+// a tile of the apps stays the app's place, where a search's row is gone with the search.
+static b32 launcher_launch_at(struct launcher_entry entry, b32 mark_starting, struct ui_list address_to l, int id)
+{
+        struct ui_rect box;
+
+        if (!launcher_launch(entry, mark_starting))
+                return false;
+        if (launcher.home && entry.kind == LAUNCHER_WINDOW && ui_list_icon_box(&launcher.ui, l, id, &box))
+                ui_app_started_from(&box, l == &launcher.grid);
         return true;
 }
 
@@ -810,11 +825,12 @@ static b32 launcher_asked(p32 asks)
                 if (launcher.text[0] || !launcher.asked_beside)
                 {
                         int row = launcher.list.focus;
-                        return !(row >= 0 && (positive)row < launcher.entries && launcher_launch(launcher.entry[row], false));
+                        return !(row >= 0 && (positive)row < launcher.entries && launcher_launch_at(launcher.entry[row], false, &launcher.list, row));
                 }
                 {
                         int which = launcher_app_focused();
-                        return !(which >= 0 && launcher_launch((struct launcher_entry){LAUNCHER_WINDOW, (unsigned short)which}, true));
+                        struct ui_list address_to l = launcher.in_recents ? &launcher.recents : &launcher.grid;
+                        return !(which >= 0 && launcher_launch_at((struct launcher_entry){LAUNCHER_WINDOW, (unsigned short)which}, true, l, l->focus));
                 }
         }
         if (asks & UI_TEXT_CANCEL)
@@ -1086,7 +1102,8 @@ static b32 launcher_event(const struct window_event address_to event)
                         if (right_hit >= 0)
                                 launcher_app_menu(which ? launcher.recent[right_hit] : launcher.apps[right_hit], ui_kit.pointer_x, ui_kit.pointer_y, ui_kit_touch);
                         if (clicked >= 0)
-                                return !launcher_launch((struct launcher_entry){LAUNCHER_WINDOW, which ? launcher.recent[clicked] : launcher.apps[clicked]}, true);
+                                return !launcher_launch_at((struct launcher_entry){LAUNCHER_WINDOW, which ? launcher.recent[clicked] : launcher.apps[clicked]}, true,
+                                                           lists[which], clicked);
                 }
                 return true;
         }
@@ -1095,7 +1112,7 @@ static b32 launcher_event(const struct window_event address_to event)
         clicked = launcher_list_pointer(&launcher.list, event, ui_kit.pointer_x, ui_kit.pointer_y, false, false, &right_hit);
         if (right_hit >= 0 && (positive)right_hit < launcher.entries && launcher.entry[right_hit].kind == LAUNCHER_WINDOW)
                 launcher_app_menu(launcher.entry[right_hit].index, ui_kit.pointer_x, ui_kit.pointer_y, ui_kit_touch);
-        return !(clicked >= 0 && (positive)clicked < launcher.entries && launcher_launch(launcher.entry[clicked], false));
+        return !(clicked >= 0 && (positive)clicked < launcher.entries && launcher_launch_at(launcher.entry[clicked], false, &launcher.list, clicked));
 }
 
 /* ---- drawing ---- */
@@ -1164,6 +1181,8 @@ static fn launcher_draw(unsigned int address_to pixels)
 static fn launcher_paint(unsigned int address_to pixels)
 {
         launcher_draw(pixels);
+        if (launcher.home)
+                ui_app_places_follow(&launcher.ui, &launcher.grid, &launcher.places);
         if (launcher.moved && !launcher.home)
         {
                 ui_anchor_set(&launcher.anchor, launcher.own.table, launcher.own.row, launcher.width, launcher.height);
@@ -1312,14 +1331,22 @@ static fn launcher_home_sync(void)
 }
 
 // What the hand does, the home's way: where the start menu would be put away (an app started, Escape), the home is made fresh again:
-// its search emptied and its apps at their start.
+// its search emptied and its apps at their start; but an app started from its tile leaves the apps where they are, so the app goes back
+// into its tile as the home is shown again (ui_app_started_from).
 static b32 launcher_hand(const struct window_event address_to event)
 {
+        b32 started;
+        int scroll;
+
+        launcher.started = false;
         if (launcher_event(event))
                 return true;
         if (!launcher.home)
                 return false;
+        started = launcher.started && !launcher.text[0], scroll = launcher.grid.scroll.scroll;
         launcher_away();
+        if (started)
+                launcher.grid.scroll.scroll = scroll;
         launcher.dirty = true;
         return true;
 }

@@ -21483,6 +21483,37 @@ static struct ui_control address_to ui_list_row_place(struct ui address_to ui, s
         return c;
 }
 
+// Where a row's symbol is drawn, in the window's pixels: a tile's over its name (its first row's at its start where the tile is a
+// row's height), a row's at its start; a row with none, the row. False for a row the list does not show.
+static b32 ui_list_icon_box(struct ui address_to ui, struct ui_list address_to l, int id, struct ui_rect address_to box)
+{
+        struct ui_rect at;
+        struct ui_row row;
+        const struct ui_node address_to n;
+        if (!ui_list_key_box(ui, l, id, &at))
+                return false;
+        *box = at;
+        if (l->tiles)
+        {
+                int tall = l->tile_h > UI_TILE_H ? l->tile_h : UI_TILE_H, small = at.h <= ui_dev(ui, UI_ROW), size = ui_dev(ui, small ? 20 : 40 * tall / UI_TILE_H);
+                if (small)
+                        box->x = ui_mirror(at.x + ui_dev(ui, 8), size, at.x, at.w), box->y = at.y + (at.h - size) / 2;
+                else
+                        box->x = at.x + (at.w - size) / 2, box->y = at.y + ui_dev(ui, 12 * tall / UI_TILE_H);
+                box->w = box->h = size;
+                return true;
+        }
+        ui_list_describe(l, id, &row);
+        ui_row_tree(ui, l, id, &row, at.h, false);
+        ui_tree_origin(&ui_row_parts.tree, l->x, at.y);
+        if ((n = ui_row_parts.icon))
+        {
+                int side = n->w < n->h ? n->w : n->h;
+                *box = (struct ui_rect){n->x + (n->w - side) / 2, n->y + (n->h - side) / 2, side, side};
+        }
+        return true;
+}
+
 // Whether px (device pixels) is over a part of the row just laid out at its place (its grip, its remove button), with a little to spare each side.
 // ui_list_part_x: implemented in ui.asm.c
 
@@ -25324,6 +25355,32 @@ static b32 ui_start_apart_at(bipolar folder, string_address address_to words, po
 static fn ui_app_starting(const char address_to id)
 {
         windows_starting_set(ui_kit_table, id, clock_monotonic_nanoseconds());
+}
+
+/*
+        An app was started from a place in this window, box (a list's row: ui_list_icon_box): in mobile mode its window grows out of it as
+        it is shown (windows_start_from_set), and goes back into it as the home is shown again where stays says the place is still the
+        app's then (a tile of the home's apps, where a search's row is gone with the search).
+*/
+static fn ui_app_started_from(const struct ui_rect address_to box, b32 stays)
+{
+        const int place[4] = {box->x, box->y, box->w, box->h};
+        windows_start_from_set(ui_kit_table, ui_kit_row, place, stays != 0, clock_monotonic_nanoseconds());
+}
+
+// The places of a list apps are started from (ui_app_started_from) followed: where they moved since kept (its rows scrolled, laid out
+// anew, or more or fewer), the compositor is told (start_moves), so an app goes back into its place only while it is still there.
+static fn ui_app_places_follow(const struct ui address_to ui, const struct ui_list address_to l, unsigned int address_to kept)
+{
+        unsigned int now = 2166136261u;
+        const int what[8] = {l->x, l->y, l->w, l->h, l->scroll.scroll, l->count, l->tiles ? ui_dev(ui, l->tiles) : 0, l->tile_h};
+        for (int k = 0; k < 8; k++)
+                now = (now ^ (unsigned int)what[k]) * 16777619u;
+        if (now == *kept)
+                return;
+        *kept = now;
+        if (ui_kit_table)
+                __atomic_add_fetch(&ui_kit_table->start_moves, 1u, __ATOMIC_RELEASE);
 }
 
 // An app failed or aborted before opening a window: the taskbar shows its task as failed briefly (windows_starting_fail).

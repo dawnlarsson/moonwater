@@ -564,6 +564,14 @@ struct windows
         // The programs' own words for the panel (struct windows_launchers): odd while its writer writes.
         unsigned int launcher_seq;
         struct windows_launchers launchers;
+        /* The app started last from a place in a window (ui_app_started_from: a tile of mobile mode's home): where its symbol is, in
+           that window's pixels, the window's row plus one, whether the place stays the app's once it is shown again (a tile, where a
+           search's row is gone with the search), and when (0 for none, or taken). The compositor takes it (windows_start_from_take) as
+           the app is shown from that window, and grows it out of the place. start_moves counts the moves of the places of that window
+           (its list scrolled or laid out anew, ui_app_places_moved): a place is the app's to go back into while it has not moved. */
+        int start_from[4];
+        unsigned int start_from_row, start_from_stays, start_moves;
+        unsigned long long start_from_at;
 };
 
 enum
@@ -571,7 +579,7 @@ enum
         WINDOWS_MODALITY_NONE = 0u, WINDOWS_MODALITY_KEYS = 1u, WINDOWS_MODALITY_POINTER = 2u, WINDOWS_MODALITY_TOUCH = 3u
 };
 
-#define WINDOWS_ABI 16u
+#define WINDOWS_ABI 17u
 #define WINDOWS_CLIP_NO 0x80000000u
 #define WINDOWS_CLIP_MOST (64ul << 20)
 #define WINDOWS_CLIP_DOOR "/run/moonwater/clip"
@@ -2368,6 +2376,34 @@ static void windows_starting_done(struct windows *table, unsigned int slot)
 {
         if (table && slot < WINDOWS_STARTING)
                 __atomic_store_n(&table->starting_at[slot], 0ull, __ATOMIC_RELEASE);
+}
+
+// The place an app was started from (struct windows start_from): box in the pixels of the window at row, now its stamp.
+static void windows_start_from_set(struct windows *table, unsigned int row, const int box[4], unsigned int stays, unsigned long long now)
+{
+        if (!table || row >= WINDOWS || box[2] <= 0 || box[3] <= 0 || !now)
+                return;
+        __atomic_store_n(&table->start_from_at, 0ull, __ATOMIC_RELEASE);
+        __atomic_thread_fence(__ATOMIC_RELEASE);
+        for (int k = 0; k < 4; k++)
+                __atomic_store_n(&table->start_from[k], box[k], __ATOMIC_RELAXED);
+        __atomic_store_n(&table->start_from_row, row + 1, __ATOMIC_RELAXED);
+        __atomic_store_n(&table->start_from_stays, stays, __ATOMIC_RELAXED);
+        __atomic_store_n(&table->start_from_at, now, __ATOMIC_RELEASE);
+}
+
+// The place an app was started from, taken (none is left): its stamp, 0 for none, a place being written or one written as it was read.
+static unsigned long long windows_start_from_take(struct windows *table, int box[4], unsigned int *row, unsigned int *stays)
+{
+        unsigned long long stamp = table ? __atomic_load_n(&table->start_from_at, __ATOMIC_ACQUIRE) : 0;
+
+        if (!stamp)
+                return 0;
+        for (int k = 0; k < 4; k++)
+                box[k] = __atomic_load_n(&table->start_from[k], __ATOMIC_RELAXED);
+        *row = __atomic_load_n(&table->start_from_row, __ATOMIC_RELAXED), *stays = __atomic_load_n(&table->start_from_stays, __ATOMIC_RELAXED);
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        return __atomic_compare_exchange_n(&table->start_from_at, &stamp, 0ull, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED) && *row ? stamp : 0;
 }
 
 static inline unsigned int windows_icon_pixel(unsigned int pixel)

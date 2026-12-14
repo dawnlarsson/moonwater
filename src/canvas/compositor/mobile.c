@@ -34,7 +34,11 @@ static struct compositor_mobile
         int home;               // the launcher's row that is the home, COMPOSITOR_NONE for none
         unsigned int home_made; // and its compositor.made, so a row taken again by another window is not taken for it
         unsigned int home_asks; // what of its asks the home form put aside (WINDOW_DISMISS, WINDOW_NO_TAB), given back as it is let go
-} compositor_mobile = {-1, 0, COMPOSITOR_NONE, 0, 0};
+        // An app's each (the rows' arrays, compositor.c COMPOSITOR_ROWS_SCENES): the place on the home it was started from, in the home's
+        // pixels, and the row's compositor.made and the home's start_moves it was kept at (compositor_mobile_place).
+        int (*place)[4];
+        unsigned int *place_made, *place_moves;
+} compositor_mobile = {-1, 0, COMPOSITOR_NONE, 0, 0, 0, 0, 0};
 
 // The rows mobile mode made fullscreen, put back as they were when it is turned off; a window fullscreen of its own stays so.
 static unsigned char compositor_mobile_made[WINDOWS];
@@ -106,6 +110,8 @@ static void compositor_mobile_home_take(int row)
         int screen = compositor_screen_of(row);
 
         compositor_mobile.home = row, compositor_mobile.home_made = compositor.made[row];
+        if (compositor.table) // another home's places are none of this one's
+                __atomic_add_fetch(&compositor.table->start_moves, 1u, __ATOMIC_RELEASE);
         compositor_mobile.home_asks = compositor.asks[row] & (WINDOW_DISMISS | WINDOW_NO_TAB);
         compositor.asks[row] &= ~WINDOW_DISMISS;
         if (compositor.state[row] & WINDOW_MINIMIZED)
@@ -473,6 +479,63 @@ static void compositor_mobile_hand_drop(void)
 }
 
 /*
+        The place on the home an app was started from, on the screen (compositor_mobile_open kept it): while the row is the window it was
+        kept for, the home is up and its places have not moved since (start_moves: the home's apps scrolled or laid out anew).
+*/
+static int compositor_mobile_place(int row, int out[4])
+{
+        int home = compositor_mobile_home_row();
+
+        if (row < 0 || row >= COMPOSITOR_ROWS || home < 0 || !compositor.table || !compositor_mobile.place || compositor_mobile.place[row][2] <= 0 ||
+            compositor_mobile.place_made[row] != compositor.made[row] ||
+            compositor_mobile.place_moves[row] != __atomic_load_n(&compositor.table->start_moves, __ATOMIC_ACQUIRE))
+                return 0;
+        memory_copy(out, compositor_mobile.place[row], 4 * sizeof(int));
+        out[0] += compositor.x[home], out[1] += compositor.y[home];
+        return 1;
+}
+
+/*
+        An app shown from the home (manage.c compositor_space_activate: the screen's desktop Scene to the app's fullscreen one): started
+        from the home a moment ago (the launcher's ui_app_started_from, which the table keeps until it is taken here), it grows out of the
+        symbol it was started from over the home, as a leave to an app grows its card, in place of the roll; a tile's place is kept as
+        the app's, to go back into as it goes home. Answers whether it grows.
+*/
+static int compositor_mobile_open(int screen, int row)
+{
+        struct compositor_mobile_switch *sw = &compositor_mobile_switch;
+        int box[4], s[4], home = compositor_mobile_home_row();
+        unsigned int from = 0, stays = 0;
+        unsigned long long at;
+        positive now;
+
+        // A leave to an app is under way and shows it (its reveal is what asks); a finger has the switcher.
+        if (!compositor.mobile || home < 0 || !compositor_mobile_holds(row) || sw->leaving == 1 || sw->tracking ||
+            !(at = windows_start_from_take(compositor.table, box, &from, &stays)) || (int)from - 1 != home)
+                return 0;
+        now = clock_monotonic_nanoseconds();
+        if (now < at || now - at > WINDOWS_STARTING_NS || compositor_screen_of(home) != screen)
+                return 0;
+        memory_copy(compositor_mobile.place[row], box, sizeof(box));
+        compositor_mobile.place[row][2] = stays ? box[2] : 0, compositor_mobile.place_made[row] = compositor.made[row];
+        compositor_mobile.place_moves[row] = __atomic_load_n(&compositor.table->start_moves, __ATOMIC_ACQUIRE);
+        if (sw->leaving) // the way home of the app before, ended where it goes
+                compositor_mobile_left();
+        if (!compositor_glides() || compositor_scenes_shown())
+                return 0;
+        compositor.scenes.screen = screen;
+        if (!compositor_mobile_screen(s))
+                return 0;
+        box[0] += compositor.x[home], box[1] += compositor.y[home];
+        sw->anchor = COMPOSITOR_NONE, sw->laid = 0, sw->leave_row[0] = row;
+        memory_copy(sw->left[0], box, sizeof(box)), memory_copy(sw->cell[0], box, sizeof(box)), memory_copy(sw->to[0], s, sizeof(s));
+        sw->leaving = 1, sw->target = row, sw->leave_count = 1, sw->dim = 0;
+        sw->leave = 0, sw->leave_speed = 0, sw->leave_stepped = 0;
+        compositor_mobile_damage();
+        return 1;
+}
+
+/*
         Leave the switcher (or the finger's way up) to an app's row, or home (COMPOSITOR_NONE), the leave's share starting at speed (its
         units a second, a flick's). The app's Scene or the desktop's is shown at once, under the leave.
 */
@@ -506,6 +569,9 @@ static void compositor_mobile_leave(int row, b64 speed)
                 {
                         const int *l = sw->left[i];
 
+                        // The app the switcher grew from goes back into its tile where it has one; any other shrinks to nothing.
+                        if (sw->leave_row[i] == sw->anchor && compositor_mobile_place(sw->anchor, sw->to[i]))
+                                continue;
                         sw->to[i][0] = l[0] + l[2] / 2, sw->to[i][1] = l[1] + l[3] / 4, sw->to[i][2] = sw->to[i][3] = 0;
                 }
         sw->leaving = a >= 0 ? 1 : 2, sw->target = a >= 0 ? row : COMPOSITOR_NONE, sw->leave_count = (int)n;
