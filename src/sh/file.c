@@ -2368,6 +2368,47 @@ bool file_resolve(string_address path, p8 address_to into, bool follow)
 
 // Users and groups ------------------------------------------
 
+/* A file read to its end, into a store that grows with it and that the
+   caller keeps for its next read, with the end byte after what was read: the
+   length, or the negated errno of the open, the read or the memory. For the
+   /proc and /etc files whose size is the machine's (a status with thousands
+   of groups, a socket table, an account file): one fixed read of them was a
+   cut at an arbitrary byte. flags adds to the open (O_NONBLOCK, so a FIFO
+   at the name answers at once). */
+static bipolar file_read_whole(string_address path, p8 address_to address_to text,
+                               positive address_to room, positive flags)
+{
+        bipolar handle = system_open_at(AT_FDCWD, path, FILE_READ | O_CLOEXEC | flags);
+        positive used = 0;
+        bipolar failed = 0;
+
+        if (handle < 0)
+                return handle;
+        for (;;)
+        {
+                if (used + 4096 + 1 > address_to room &&
+                    !memory_reserve((address_any address_to)text, room, used, used + 4096 + 1, 1, 16384))
+                {
+                        failed = -ERROR_NO_MEMORY;
+                        break;
+                }
+
+                bipolar got = system_read_retry((positive)handle, address_to text + used,
+                                                address_to room - used - 1);
+
+                if (got < 0)
+                        failed = got;
+                if (got <= 0)
+                        break;
+                used += (positive)got;
+        }
+        system_close((positive)handle);
+        if (failed)
+                return failed;
+        (address_to text)[used] = end;
+        return (bipolar)used;
+}
+
 // The passwd and group files are read whole, however long: a machine with a
 // few thousand accounts has more than 64 KiB of them, and a cut file printed
 // later users as numbers and refused their names.
@@ -2404,35 +2445,10 @@ static RETURNS_NONNULL p8 address_to file_account_text(positive which)
 
         if (!cache->read)
         {
-                bipolar handle = system_open_at(AT_FDCWD, file_account_paths[which],
-                                                FILE_READ | O_CLOEXEC);
-                positive used = 0;
-                bool whole = handle >= 0;
-
                 cache->read = true;
-                while (whole)
-                {
-                        if (used + 4096 + 1 > cache->text_room &&
-                            !memory_reserve((address_any address_to)&cache->text, &cache->text_room,
-                                            used, used + 4096 + 1, 1, 65536))
-                        {
-                                whole = false;
-                                break;
-                        }
-
-                        bipolar got = system_read_retry((positive)handle, cache->text + used,
-                                                        cache->text_room - used - 1);
-
-                        if (got < 0)
-                                whole = false;
-                        if (got <= 0)
-                                break;
-                        used += (positive)got;
-                }
-                if (handle >= 0)
-                        system_close((positive)handle);
-                if (cache->text)
-                        cache->text[whole ? used : 0] = end;
+                if (file_read_whole(file_account_paths[which], &cache->text, &cache->text_room, 0) < 0 &&
+                    cache->text)
+                        cache->text[0] = end;
         }
 
         return cache->text ? cache->text : none;
@@ -49293,8 +49309,8 @@ static b32 kill_list(positive count, positive index)
         there before signalling, and -d prints all three; both are the same
         record read the same way, so it is read once here.
 */
-static bipolar kill_process_status(string_address pid, p8 address_to into,
-                                   positive capacity)
+static bipolar kill_process_status(string_address pid, p8 address_to address_to into,
+                                   positive address_to room)
 {
         p8 path[FILE_PATH_MAX];
         positive pid_length = string_length_max(pid, sizeof(path) - 15);
@@ -49303,7 +49319,7 @@ static bipolar kill_process_status(string_address pid, p8 address_to into,
         memory_copy_apart(path + 6, pid, pid_length);
         memory_copy_apart_end(path + 6 + pid_length, (address_any) "/status", 7);
 
-        return file_slurp_once_at(AT_FDCWD, path, into, capacity);
+        return file_read_whole(path, into, room, 0);
 }
 
 // The hexadecimal mask written after one of the Sig* labels, or false when
@@ -49374,7 +49390,10 @@ static fn kill_mask_written(string_address label, positive mask)
         log("\n", 1);
 }
 
-static p8 kill_status_text[8192];
+//      Read whole: the Sig* lines come after Groups:, which a process in a
+//      thousand groups makes longer than any fixed read.
+static p8 address_to kill_status_text;
+static positive kill_status_room;
 
 static b32 kill_process_state(string_address pid)
 {
@@ -49385,8 +49404,7 @@ static b32 kill_process_state(string_address pid)
                 return string_report(log_error, 1,
                                      "kill: invalid PID argument: '%s'\n", pid);
 
-        bipolar got = kill_process_status(pid, kill_status_text,
-                                          sizeof(kill_status_text));
+        bipolar got = kill_process_status(pid, &kill_status_text, &kill_status_room);
 
         refuse_if(got < 0, 1, "kill: failed to initialize procfs handler: %s\n", file_reason(got));
 
@@ -49420,8 +49438,7 @@ static bool kill_handled(string_address pid, bipolar number)
         if (number <= 0 || number > KILL_MOST)
                 return false;
 
-        if (kill_process_status(pid, kill_status_text,
-                                sizeof(kill_status_text)) < 0)
+        if (kill_process_status(pid, &kill_status_text, &kill_status_room) < 0)
                 return false;
 
         if (!kill_status_mask(kill_status_text, (string_address) "SigCgt:",
