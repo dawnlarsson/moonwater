@@ -132,6 +132,46 @@ struct waterlink_replay {
 
 _Static_assert(WATERLINK_KEYS <= 64, "the keys owing an acknowledgement are one word");
 
+/*
+        What the path carries, as the sender measures it (waterlink_model):
+        the bytes acknowledged, a round's start, the rate of each of the
+        last RATE_ROUNDS rounds and the most of them, the least round trip
+        and when it was seen, and where the model is in its cycle.
+*/
+#define WATERLINK_RATE_ROUNDS 10
+
+struct waterlink_model {
+        p64 delivered;
+        p64 round_end;       // the transmission whose arrival ends the round
+        p64 round_delivered; // delivered when the round began
+        p64 round_start;
+        p64 prior_delivered; // the same for the round before
+        p64 prior_start;
+        p64 rate[WATERLINK_RATE_ROUNDS];
+        p64 rounds;
+        p64 bandwidth; // bytes a second, the most of rate
+        p64 least;     // microseconds
+        p64 least_at;
+        p64 full;      // the bandwidth that last grew by a quarter
+        p64 phase_at;
+        p64 probe_until;
+        p64 kept;      // the window before the round trip was probed
+        p64 round_sent; // delivered and in flight when the round began
+        p64 sending;    // the rate the last round was sent at
+        p64 bound;      // the most the window may be after heavy loss, 0 for none
+        p64 mend;       // transmissions up to this were sent before the bound
+        p8 congested;   // a loss of something sent after the last one was seen
+        p64 lost;      // the link's lost when the round began
+        p8 lossy;      // the round or the one before lost a frame
+        p8 full_rounds;
+        p8 mode;
+        p8 phase;
+        p8 limited;
+        p8 started;
+        p8 filled;
+        p8 streamed;
+};
+
 struct waterlink_link {
         //      The arrays a link starts with; slot and held below say where
         //      the ones in use are.
@@ -225,6 +265,12 @@ struct waterlink_link {
         p32 key_window;
         p32 held_taken;
 
+        /*      What the pacer spreads over a smoothed round trip, at a
+                quarter more: the model's rate times the round trip, four
+                fifths of it (waterlink_model), or the window before the
+                model has a rate. */
+        p64 paced;
+
         /*      held_mask grown: each key's bits, held_ring of them, a stream
                 frame's at its sequence's place in the ring, so a key may
                 hold frames up to held_ring past what was taken and no two
@@ -239,17 +285,23 @@ struct waterlink_link {
                 saw it, and the time it saw it move. */
         p64 progress_largest;
         p64 progress;
+
+        struct waterlink_model model;
 };
 
 /*
         How the path is estimated. Not part of the contract, which only says a
-        sender must not put more in flight than the path carries: this is
-        additive increase and halving on loss, a window that starts at ten
-        datagrams and doubles per round trip until the first loss, and a
-        pacer that spreads a window over a round trip at a quarter faster
-        than the window, so a run of segments leaves as a run and not as the
-        whole window at once. The retransmission timer is the usual smoothed
-        round trip plus four deviations, doubled on each expiry.
+        sender must not put more in flight than the path carries: this is a
+        model of the path (waterlink_model), its rate the most delivered in a
+        round of the last ten and its round trip the least seen in ten
+        seconds. The pacer sends at the rate, a quarter over it one round in
+        eight and a quarter under the next, and the window is twice what the
+        path holds, the rate times the round trip, so a loss that is noise
+        (Wi-Fi) costs the frame sent again and not half the window. A window
+        starts at ten datagrams and doubles per round trip until the rate
+        stops growing by a quarter for three rounds; the queue that built is
+        drained at a third of the rate. The retransmission timer is the usual
+        smoothed round trip plus four deviations, doubled on each expiry.
 */
 #define WATERLINK_WINDOW_FIRST (10 * WATERLINK_DATAGRAM)
 #define WATERLINK_WINDOW_LEAST (2 * WATERLINK_DATAGRAM)
@@ -318,6 +370,7 @@ fn waterlink_link_reset(struct waterlink_link address_to link)
         link->flight_head = WATERLINK_NONE;
         link->flight_tail = WATERLINK_NONE;
         link->window = WATERLINK_WINDOW_FIRST;
+        link->paced = WATERLINK_WINDOW_FIRST;
         link->threshold = ~0ull;
         link->window_ceiling = WATERLINK_WINDOW_MOST;
         link->queued_from = ~0ull;
@@ -799,6 +852,7 @@ fn waterlink_transport(struct waterlink_link address_to link, p64 rto_floor,
         link->rto_floor = rto_floor;
         link->window_ceiling = window_ceiling;
         link->queued_from = queued_from;
+        link->model.streamed = false;
         if (link->window > window_ceiling)
                 link->window = window_ceiling;
         waterlink_key_window(link);
@@ -816,6 +870,8 @@ fn waterlink_transport_stream(struct waterlink_link address_to link, p64 from)
 {
         waterlink_transport(link, 0, waterlink_window_most(link), from);
         link->window = link->window_ceiling;
+        link->paced = link->window;
+        link->model.streamed = true;
         waterlink_key_window(link);
 }
 
@@ -865,14 +921,279 @@ static p64 waterlink_timeout(struct waterlink_link address_to link)
         return base << doubling;
 }
 
+/*      A loss is not taken as the path's word that it is full: the model's
+        rate already says what it carries, and a frame lost to noise would
+        otherwise halve the window. 0.5% loss at 13 ms held Reno to 2.7 MB/s
+        in the VM. */
 static fn waterlink_congested(struct waterlink_link address_to link)
 {
-        p64 half = link->window / 2;
-
-        link->window = half > WATERLINK_WINDOW_LEAST ? half
-                                                     : WATERLINK_WINDOW_LEAST;
-        link->threshold = link->window;
         link->recovery = link->serial;
+        link->model.congested = true;
+}
+
+#define WATERLINK_MODEL_STARTUP 0
+#define WATERLINK_MODEL_DRAIN 1
+#define WATERLINK_MODEL_CRUISE 2
+#define WATERLINK_MODEL_PROBE 3      // the round trip: the window at its least
+#define WATERLINK_GAIN_HIGH 739ull   // 2.89 in 256ths: 2 / ln 2, a doubling a round
+#define WATERLINK_GAIN_DRAIN 89ull   // its inverse
+#define WATERLINK_LEAST_KEPT 10000000ull
+#define WATERLINK_PROBE_HOLD 200000ull
+#define WATERLINK_MODEL_WINDOW (4 * WATERLINK_DATAGRAM)
+
+/*
+        Each acknowledgement that delivered something, from apply. A round
+        ends when a transmission sent after it began arrives, and no sooner
+        than the least round trip and a timer's granule after it began, so a
+        round trip of a tenth of a millisecond is not measured by one
+        acknowledgement's bytes. A rate is never more than the faster of
+        this round's and the last one's sending: acknowledgements that come
+        in a burst (a far side that read late, a loss mended) once read as
+        536 MB/s at 13 ms in the VM, the window ran to 19 MB, and the far
+        side dropped what it had no room for. Its rate is the bytes
+        delivered over it, and
+        over it and the round before when either lost a frame: an
+        acknowledgement speaks of 64 frames past a key's oldest one not
+        taken, so the frames past a loss are heard of all at once when it is
+        mended, and a rate over the one round that hears of them was up to
+        30 times the path's (two flows at 25 MB/s, 13 ms, 0.5% loss in the
+        VM). Over two rounds always, a round sent a quarter over the rate
+        and the next a quarter under came to the rate, so the model never
+        saw more than it sent at and a pull held 80% of a bottleneck. A round in which the sender had
+        nothing queued says only what the sender had, so it counts only when
+        it is the most. The window is twice the rate times the least round
+        trip and two granules of the rate more, for the acknowledgements the
+        far side may hold back (ACK_DELAY) and the run the pacer lets go at
+        once, and never under the ten datagrams a link starts with; until
+        the rate stops growing it only grows, by what was delivered, and the
+        pacer spreads no less than the window. A start measured while losses
+        are mended (after the path was given up, CHECK_waterlink's shallow
+        queues) read a few hundred kilobytes a second, wanted a window of
+        four datagrams, paced under it, saw no growth and ended there. A round that lost more than one datagram in ten is
+        congestion and not noise: the queue it was sent into was full. The
+        window is then held to seven tenths of what it was and no less than
+        ten datagrams, and a start ends there; a bound that grows an eighth a round with no new
+        loss of that kind and goes once it is twice
+        what the model wants. It is cut once for a run of losses, as the
+        window was halved: a loss of something sent before the cut is the
+        same congestion, and the rounds that mend it say what was lost and
+        not what the path carries, so they count only when they read more,
+        as a sender with nothing queued does. Without it a shallow queue (eight to a hundred
+        datagrams, CHECK_waterlink's bulk paths) dropped a third of what was
+        sent, and one path took 44 s where it allows 25 ms. Every ten seconds without a new least round trip the
+        window falls to four datagrams for 200 ms, so a queue this side built
+        drains and the round trip is seen without it; those rounds say only
+        what four datagrams carry, so they count as a sender with nothing
+        queued does, and the window comes back to what it was. Counted, they
+        emptied the rate's ten rounds, and at a 25 MB/s bottleneck at 30 ms
+        the pull took two seconds to climb back from 6 MB/s (256 MB went at
+        18.3 MB/s, where it delivers 23.5 between probes).
+*/
+static KEEP fn waterlink_model(struct waterlink_link address_to link, p64 newly) ASM_C_NAME(waterlink_model);
+static KEEP fn waterlink_model(struct waterlink_link address_to link, p64 newly)
+{
+        struct waterlink_model address_to model = address_of link->model;
+        p64 now = link->clock;
+        p64 pacing_gain = 256, window_gain = 512;
+        p64 holds, target, window;
+
+        if (model->streamed)
+                return;
+        model->delivered += newly;
+        if (model->mode == WATERLINK_MODEL_PROBE ||
+            (link->head[WATERLINK_BAND_NORMAL] == WATERLINK_NONE &&
+             link->head[WATERLINK_BAND_URGENT] == WATERLINK_NONE &&
+             link->in_flight < link->window))
+                model->limited = true;
+        if (model->mend)
+        {
+                if (link->flight_head != WATERLINK_NONE &&
+                    link->slot[link->flight_head].serial <= model->mend)
+                        model->limited = true;
+                else
+                        model->mend = 0;
+        }
+        if (link->recent && (!model->least || link->recent <= model->least))
+        {
+                model->least = link->recent;
+                model->least_at = now;
+        }
+
+        if (link->largest >= model->round_end &&
+            difference_or_zero(now, model->round_start) >= WATERLINK_GRANULE &&
+            difference_or_zero(now, model->round_start) >= model->least)
+        {
+                p8 lossy = link->lost != model->lost;
+
+                if (model->started && now > model->prior_start)
+                {
+                        p64 from = lossy || model->lossy ? model->prior_start
+                                                         : model->round_start;
+                        p64 rate = (model->delivered -
+                                    (lossy || model->lossy ? model->prior_delivered
+                                                           : model->round_delivered)) *
+                                   1000000 / (now > from ? now - from : 1);
+                        p64 put = model->delivered + link->in_flight;
+                        p64 sending = (put > model->round_sent ? put - model->round_sent : 0) *
+                                      1000000 / (now > model->round_start ? now - model->round_start : 1);
+                        p64 most = sending > model->sending ? sending : model->sending;
+
+                        model->sending = sending;
+                        if (rate > most)
+                                rate = most;
+
+                        if (!model->limited || rate > model->bandwidth)
+                        {
+                                model->rate[model->rounds++ % WATERLINK_RATE_ROUNDS] = rate;
+                                model->bandwidth = 0;
+                                for (p32 at = 0; at < WATERLINK_RATE_ROUNDS; at++)
+                                        if (model->rate[at] > model->bandwidth)
+                                                model->bandwidth = model->rate[at];
+                        }
+                        if (!model->filled && !model->limited)
+                        {
+                                if (model->bandwidth >= model->full + model->full / 4)
+                                {
+                                        model->full = model->bandwidth;
+                                        model->full_rounds = 0;
+                                }
+                                else if (++model->full_rounds >= 3)
+                                {
+                                        model->filled = true;
+                                        model->mode = WATERLINK_MODEL_DRAIN;
+                                }
+                        }
+                }
+                if (!model->started)
+                {
+                        model->round_start = now;
+                        model->round_delivered = model->delivered;
+                }
+                if (model->started)
+                {
+                        p64 frames = (model->delivered - model->round_delivered) /
+                                             WATERLINK_DATAGRAM + 1;
+                        p64 gone = link->lost - model->lost;
+
+                        if (gone >= 2 && gone * 10 > frames && model->congested)
+                        {
+                                p64 from = model->bound && model->bound < link->window
+                                                   ? model->bound
+                                                   : link->window;
+
+                                model->bound = from * 7 / 10;
+                                if (model->bound < WATERLINK_WINDOW_FIRST)
+                                        model->bound = WATERLINK_WINDOW_FIRST;
+                                model->mend = link->serial;
+                                if (!model->filled)
+                                {
+                                        model->filled = true;
+                                        model->mode = WATERLINK_MODEL_DRAIN;
+                                }
+                        }
+                        else if (model->bound)
+                                model->bound += model->bound / 8 + WATERLINK_DATAGRAM;
+                }
+                model->congested = false;
+                model->lossy = lossy;
+                model->lost = link->lost;
+                model->round_sent = model->delivered + link->in_flight;
+                model->started = true;
+                model->prior_start = model->round_start;
+                model->prior_delivered = model->round_delivered;
+                model->round_end = link->serial;
+                model->round_delivered = model->delivered;
+                model->round_start = now;
+                model->limited = false;
+        }
+
+        if (!model->bandwidth)
+        {
+                window = link->window + newly;
+                if (window > link->window_ceiling)
+                        window = link->window_ceiling;
+                link->window = window;
+                link->paced = window;
+                return;
+        }
+
+        holds = model->bandwidth * model->least / 1000000;
+        if (model->mode != WATERLINK_MODEL_PROBE && model->least &&
+            difference_or_zero(now, model->least_at) > WATERLINK_LEAST_KEPT)
+        {
+                model->mode = WATERLINK_MODEL_PROBE;
+                model->probe_until = 0;
+                model->least = 0;
+                model->kept = link->window;
+        }
+        if (model->mode == WATERLINK_MODEL_STARTUP)
+                pacing_gain = window_gain = WATERLINK_GAIN_HIGH;
+        else if (model->mode == WATERLINK_MODEL_DRAIN)
+        {
+                pacing_gain = WATERLINK_GAIN_DRAIN;
+                window_gain = WATERLINK_GAIN_HIGH;
+                if (link->in_flight <= holds)
+                {
+                        model->mode = WATERLINK_MODEL_CRUISE;
+                        model->phase = (p8)(2 + link->serial % 6);
+                        model->phase_at = now;
+                }
+        }
+        else if (model->mode == WATERLINK_MODEL_CRUISE)
+        {
+                if (difference_or_zero(now, model->phase_at) > model->least ||
+                    (model->phase == 1 && link->in_flight <= holds))
+                {
+                        model->phase = (p8)((model->phase + 1) % 8);
+                        model->phase_at = now;
+                }
+                pacing_gain = model->phase == 0 ? 320 : model->phase == 1 ? 192 : 256;
+        }
+        else
+        {
+                if (!model->probe_until && link->in_flight <= WATERLINK_MODEL_WINDOW)
+                        model->probe_until = now + WATERLINK_PROBE_HOLD;
+                if (model->probe_until && now >= model->probe_until && model->least)
+                {
+                        model->least_at = now;
+                        link->window = model->kept;
+                        model->mode = model->filled ? WATERLINK_MODEL_CRUISE
+                                                    : WATERLINK_MODEL_STARTUP;
+                        model->phase = 2;
+                        model->phase_at = now;
+                }
+        }
+
+        target = holds * window_gain / 256 +
+                 model->bandwidth * (2 * WATERLINK_GRANULE) / 1000000;
+        if (target < WATERLINK_WINDOW_FIRST)
+                target = WATERLINK_WINDOW_FIRST;
+        if (model->mode == WATERLINK_MODEL_PROBE)
+                window = WATERLINK_MODEL_WINDOW;
+        else if (model->filled)
+                window = link->window + newly < target ? link->window + newly
+                                                       : target;
+        else
+                window = link->window < target ? link->window + newly
+                                               : link->window;
+        if (model->bound && model->bound > 2 * target)
+                model->bound = 0;
+        if (model->bound && window > model->bound)
+                window = model->bound;
+        if (window > link->window_ceiling)
+                window = link->window_ceiling;
+        if (window < WATERLINK_WINDOW_LEAST)
+                window = WATERLINK_WINDOW_LEAST;
+        link->window = window;
+
+        /*      The pacer spreads paced over the smoothed round trip at five
+                fourths: the rate times the gain, times four fifths of it. */
+        link->paced = model->bandwidth * pacing_gain / 256 * link->smoothed /
+                      1000000 * 4 / 5;
+        if (model->mode == WATERLINK_MODEL_STARTUP && link->paced < window)
+                link->paced = window;
+        if (!link->paced)
+                link->paced = 1;
 }
 
 static fn waterlink_lose(struct waterlink_link address_to link, p32 at)
@@ -996,13 +1317,34 @@ static KEEP fn waterlink_losses(struct waterlink_link address_to link, p64 now)
 
         if (link->backoff >= WATERLINK_PERSISTENT)
         {
+                p32 first = link->sending[link->slot[at].key].first;
+
                 while (link->flight_head != WATERLINK_NONE)
                         waterlink_lose(link, link->flight_head);
+                /*      The probes carry the band's front, and what was in
+                        flight is there now: frames past the mask, which the
+                        far side holds without a word, while the frame it
+                        waits for may never have left. It goes first, as it
+                        does below; in CHECK_waterlink a bulk path probed past
+                        it every two seconds for 30 s. */
+                if (first != WATERLINK_NONE &&
+                    link->slot[first].state == WATERLINK_SLOT_QUEUED)
+                {
+                        waterlink_band_remove(link, first);
+                        waterlink_band_requeue(link, first);
+                }
                 link->threshold = link->window / 2 > WATERLINK_WINDOW_LEAST
                                           ? link->window / 2
                                           : WATERLINK_WINDOW_LEAST;
                 link->window = WATERLINK_WINDOW_LEAST;
+                link->paced = WATERLINK_WINDOW_LEAST;
                 link->recovery = link->serial;
+                //      What the model knew is of a path that is gone: it
+                //      starts over, as a new link does, where its rate
+                //      fell through ten rounds of nothing delivered to a
+                //      few kilobytes a second and grew a quarter each eight
+                //      rounds from there.
+                memory_zero(address_of link->model, sizeof link->model);
         }
         else
         {
@@ -1128,6 +1470,7 @@ _Static_assert(offset_of(struct waterlink_link, held_seed) == 0x4b000 &&
                        offset_of(struct waterlink_link, slot) == 0x706c0 &&
                        offset_of(struct waterlink_link, held) == 0x706c8 &&
                        offset_of(struct waterlink_link, key_window) == 0x706d8 &&
+                       offset_of(struct waterlink_link, paced) == 0x706e0 &&
                        offset_of(struct waterlink_link, sending) == 0x6fa00 &&
                        offset_of(struct waterlink_link, receiving) == 0x6fe00 &&
                        offset_of(struct waterlink_link, acking) == 0x70210 &&

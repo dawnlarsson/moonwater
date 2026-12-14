@@ -197,7 +197,7 @@ __asm__(
     "42: xor %r15d, %r15d\n"
     "41: test %r15, %r15\n   jz 43f\n"
     "mov 0x70280(%rbx), %rcx\n   test %rcx, %rcx\n   jz 43f\n"
-    "mov 0x70270(%rbx), %rsi\n   lea (%rsi,%rsi,4), %rsi\n"
+    "mov 0x706e0(%rbx), %rsi\n   lea (%rsi,%rsi,4), %rsi\n"
     "mov %rcx, %rax\n   imul %r15, %rax\n   shl $2, %rax\n   xor %edx, %edx\n"
     "div %rsi\n   mov %rax, %r8\n"
     "imul $4800, %rcx, %rax\n   xor %edx, %edx\n   div %rsi\n   shl $4, %rax\n"
@@ -425,7 +425,7 @@ __asm__(
     "sub w10, w10, #1\n   str w10, [x4, #0xab4]\n"
     "42: mov x7, #0\n"
     "41: cbz x7, 100f\n   ldr x10, [x4, #0xa80]\n   cbz x10, 100f\n"
-    "ldr x11, [x4, #0xa70]\n   add x11, x11, x11, lsl #2\n"
+    "ldr x11, [x4, #0xee0]\n   add x11, x11, x11, lsl #2\n"
     "mul x12, x10, x7\n   lsl x12, x12, #2\n   udiv x12, x12, x11\n"
     "mov x13, #4800\n   mul x13, x10, x13\n   udiv x13, x13, x11\n   lsl x13, x13, #4\n"
     "mov x14, #1000\n   cmp x13, x14\n   csel x13, x13, x14, hs\n"
@@ -620,7 +620,7 @@ __asm__(
     "addi t0, t0, -1\n   sw t0, 948(a4)\n"
     "42: li a7, 0\n"
     "41: beqz a7, 43f\n   ld t0, 896(a4)\n   beqz t0, 43f\n"
-    "ld t1, 880(a4)\n   slli t2, t1, 2\n   add t1, t1, t2\n"
+    "ld t1, 2016(a4)\n   slli t2, t1, 2\n   add t1, t1, t2\n"
     "mul t2, t0, a7\n   slli t2, t2, 2\n   divu t2, t2, t1\n"
     "li t3, 4800\n   mul t3, t0, t3\n   divu t3, t3, t1\n   slli t3, t3, 4\n"
     "li t4, 1000\n   bgeu t3, t4, 46f\n   mv t3, t4\n46:\n"
@@ -978,8 +978,8 @@ __asm__(
     "mov 48(%rsp), %edx\n   mov 56(%rsp), %r8\n   mov 72(%rsp), %r10d\n"
     "movzbl 1(%rbp), %ecx\n   shl $4, %ecx\n   lea 0x6fa00(%rbx,%rcx), %r9\n   jmp 49b\n"
     //  Once for the body: the latest arrival, its round trip into the
-    //  estimate, the window grown by what was delivered after the last
-    //  halving, and the losses that makes visible.
+    //  estimate, what was delivered into the model (waterlink_model), and
+    //  the losses that makes visible.
     "90: testb $2, 40(%rsp)\n   jz 95f\n   test %r14, %r14\n   jz 91f\n"
     "cmp 0x70258(%rbx), %r14\n   jbe 92f\n   mov %r14, 0x70258(%rbx)\n"
     "92: test %r15, %r15\n   jz 93f\n   mov %r15, 0x70298(%rbx)\n"
@@ -992,12 +992,8 @@ __asm__(
     "mov %rdx, 0x70288(%rbx)\n   lea 0(,%rax,8), %rdx\n   sub %rax, %rdx\n   add %r15, %rdx\n"
     "shr $3, %rdx\n   mov %rdx, 0x70280(%rbx)\n"
     "93: movl $0, 0x702b0(%rbx)\n   movl $0, 0x702b4(%rbx)\n"
-    "91: test %r13, %r13\n   jz 96f\n   cmp 0x70260(%rbx), %r14\n   jbe 96f\n"
-    "mov 0x70270(%rbx), %rax\n   cmp 0x70278(%rbx), %rax\n   jae 97f\n   add %r13, %rax\n"
-    "jmp 98f\n"
-    "97: mov %rax, %rcx\n   imul $1200, %r13, %rax\n   xor %edx, %edx\n   div %rcx\n"
-    "lea 1(%rcx,%rax), %rax\n"
-    "98: mov 0x706b0(%rbx), %rcx\n   cmp %rcx, %rax\n   cmova %rcx, %rax\n   mov %rax, 0x70270(%rbx)\n"
+    "91: test %r13, %r13\n   jz 96f\n   mov %rbx, %rdi\n   mov %r13, %rsi\n"
+    "call waterlink_model\n"
     "96: cmpl $-1, 0x7023c(%rbx)\n   je 95f\n   mov %rbx, %rdi\n   mov 32(%rsp), %rsi\n"
     "call waterlink_losses\n"
     "95: testb $1, 40(%rsp)\n   jz 99f\n   incl 0x702a8(%rbx)\n"
@@ -1121,8 +1117,8 @@ __asm__(
     "ldp w9, w10, [sp, #120]\n   ldp x11, x13, [sp, #128]\n"
     "ldrb w16, [x20, #1]\n   add x15, x25, x16, lsl #4\n   b 49b\n"
     //  Once for the body: the latest arrival, its round trip into the
-    //  estimate, the window grown by what was delivered after the last
-    //  halving, and the losses that makes visible.
+    //  estimate, what was delivered into the model (waterlink_model), and
+    //  the losses that makes visible.
     "90: tbz x26, #1, 95f\n   cbz x23, 91f\n"
     "ldr x10, [x25, #0xa58]\n   cmp x23, x10\n   b.ls 92f\n   str x23, [x25, #0xa58]\n"
     "92: cbz x24, 93f\n   str x24, [x25, #0xa98]\n   ldr x10, [x25, #0xa80]\n   cbnz x10, 94f\n"
@@ -1133,13 +1129,8 @@ __asm__(
     "lsl x12, x10, #3\n   sub x12, x12, x10\n   add x12, x12, x24\n   lsr x12, x12, #3\n"
     "str x12, [x25, #0xa80]\n"
     "93: str wzr, [x25, #0xab0]\n   str wzr, [x25, #0xab4]\n"
-    "91: cbz x22, 96f\n   ldr x10, [x25, #0xa60]\n   cmp x23, x10\n   b.ls 96f\n"
-    "ldr x10, [x25, #0xa70]\n   ldr x11, [x25, #0xa78]\n   cmp x10, x11\n   b.hs 97f\n"
-    "add x10, x10, x22\n   b 98f\n"
-    "97: mov x11, #1200\n   mul x11, x22, x11\n   udiv x11, x11, x10\n   add x10, x10, x11\n"
-    "add x10, x10, #1\n"
-    "98: ldr x11, [x25, #0xeb0]\n   cmp x10, x11\n   csel x10, x11, x10, hi\n"
-    "str x10, [x25, #0xa70]\n"
+    "91: cbz x22, 96f\n   sub x0, x25, #0x6f, lsl #12\n   sub x0, x0, #0x800\n   mov x1, x22\n"
+    "bl waterlink_model\n"
     "96: ldr w10, [x25, #0xa3c]\n   cmn w10, #1\n   b.eq 95f\n   sub x0, x25, #0x6f, lsl #12\n   sub x0, x0, #0x800\n"
     "ldr x1, [sp, #104]\n   bl waterlink_losses\n"
     "95: tbz x26, #0, 99f\n   ldr w10, [x25, #0xaa8]\n   add w10, w10, #1\n"
@@ -1258,8 +1249,8 @@ __asm__(
     "ld t1, 16(sp)\n   ld t2, 24(sp)\n   ld t3, 32(sp)\n"
     "lbu t4, 1(s1)\n   slli t4, t4, 4\n   add t4, s6, t4\n   j 49b\n"
     //  Once for the body: the latest arrival, its round trip into the
-    //  estimate, the window grown by what was delivered after the last
-    //  halving, and the losses that makes visible.
+    //  estimate, what was delivered into the model (waterlink_model), and
+    //  the losses that makes visible.
     "90: andi t0, s7, 2\n   beqz t0, 95f\n   beqz s4, 91f\n"
     "ld t0, 856(s6)\n   bgeu t0, s4, 92f\n   sd s4, 856(s6)\n"
     "92: beqz s5, 93f\n   sd s5, 920(s6)\n   ld t0, 896(s6)\n   bnez t0, 94f\n"
@@ -1269,11 +1260,8 @@ __asm__(
     "srli t2, t2, 2\n   sd t2, 904(s6)\n"
     "slli t2, t0, 3\n   sub t2, t2, t0\n   add t2, t2, s5\n   srli t2, t2, 3\n   sd t2, 896(s6)\n"
     "93: sw zero, 944(s6)\n   sw zero, 948(s6)\n"
-    "91: beqz s3, 96f\n   ld t0, 864(s6)\n   bgeu t0, s4, 96f\n"
-    "ld t0, 880(s6)\n   ld t1, 888(s6)\n   bgeu t0, t1, 97f\n   add t0, t0, s3\n   j 98f\n"
-    "97: li t1, 1200\n   mul t1, s3, t1\n   divu t1, t1, t0\n   add t0, t0, t1\n   addi t0, t0, 1\n"
-    "98: ld t1, 1968(s6)\n   bgeu t1, t0, 89f\n   mv t0, t1\n"
-    "89: sd t0, 880(s6)\n"
+    "91: beqz s3, 96f\n   lui a0, 0x70\n   addi a0, a0, -256\n   sub a0, s6, a0\n   mv a1, s3\n"
+    "call waterlink_model\n"
     "96: lw t0, 828(s6)\n   bltz t0, 95f\n   lui a0, 0x70\n   addi a0, a0, -256\n   sub a0, s6, a0\n   mv a1, s11\n"
     "call waterlink_losses\n"
     "95: andi t0, s7, 1\n   beqz t0, 99f\n   lw t0, 936(s6)\n   addi t0, t0, 1\n   sw t0, 936(s6)\n"

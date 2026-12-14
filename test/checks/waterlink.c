@@ -536,8 +536,8 @@ enum {
         APPLY_ACK, APPLY_ACK_TAKEN, APPLY_ACK_HELD, APPLY_ACK_PASSED,
         APPLY_ACK_BEYOND, APPLY_ACK_FLIGHT, APPLY_ACK_QUEUED, APPLY_ACK_LATEST, APPLY_ACK_SAMPLE,
         APPLY_ACK_UNSAMPLED, APPLY_FREE_HEAD, APPLY_FREE_WALK, APPLY_FREE_LAST,
-        APPLY_LARGEST, APPLY_ESTIMATE_FIRST, APPLY_ESTIMATE, APPLY_GROW_SLOW,
-        APPLY_GROW_AVOID, APPLY_GROW_CAP, APPLY_SETTLE_LOSSES, APPLY_FRAME,
+        APPLY_LARGEST, APPLY_ESTIMATE_FIRST, APPLY_ESTIMATE, APPLY_MODEL,
+        APPLY_SETTLE_LOSSES, APPLY_FRAME,
         APPLY_STALE, APPLY_OVER, APPLY_HOLD_PAUSED, APPLY_HOLD_AHEAD,
         APPLY_REFUSED, APPLY_HANDED, APPLY_LAST, APPLY_RELEASE_HELD,
         APPLY_OWED_FIRST, APPLY_OWED_NOW, APPLY_CLOCK_BEHIND, APPLY_NO_SINK,
@@ -648,24 +648,10 @@ static fn apply_walk_settle(struct waterlink_link address_to link, p64 newly,
                 link->probes = 0;
         }
 
-        if (newly && latest > link->recovery)
+        if (newly)
         {
-                if (link->window < link->threshold)
-                {
-                        apply_seen[APPLY_GROW_SLOW]++;
-                        link->window += newly;
-                }
-                else
-                {
-                        apply_seen[APPLY_GROW_AVOID]++;
-                        link->window += WATERLINK_DATAGRAM * newly /
-                                        link->window + 1;
-                }
-                if (link->window > link->window_ceiling)
-                {
-                        apply_seen[APPLY_GROW_CAP]++;
-                        link->window = link->window_ceiling;
-                }
+                apply_seen[APPLY_MODEL]++;
+                waterlink_model(link, newly);
         }
 
         if (link->flight_head != WATERLINK_NONE)
@@ -1052,7 +1038,9 @@ static p8 links_differ(struct waterlink_link address_to one,
                (one->held_bits == one->held_mask) !=
                        (two->held_bits == two->held_mask) ||
                one->slots != two->slots || one->held_count != two->held_count ||
-               one->key_window != two->key_window ||
+               one->key_window != two->key_window || one->paced != two->paced ||
+               memory_compare(address_of one->model, address_of two->model,
+                              sizeof one->model) != 0 ||
                one->held_taken != two->held_taken ||
                one->held_ring != two->held_ring ||
                one->held_short != two->held_short ||
@@ -1433,9 +1421,9 @@ static positive fill_walk(struct waterlink_link address_to link,
 
         if (paced && link->smoothed)
         {
-                p64 gap = link->smoothed * paced * 4 / (link->window * 5);
+                p64 gap = link->smoothed * paced * 4 / (link->paced * 5);
                 p64 whole = link->smoothed * WATERLINK_DATAGRAM * 4 /
-                            (link->window * 5);
+                            (link->paced * 5);
                 p64 credit = whole * WATERLINK_PACE_BURST > WATERLINK_GRANULE
                                      ? whole * WATERLINK_PACE_BURST
                                      : WATERLINK_GRANULE;
@@ -1614,6 +1602,9 @@ static p64 fill_change(struct waterlink_link address_to link, p64 state,
                         link->window = WATERLINK_WINDOW_LEAST;
                 if (link->window > WATERLINK_WINDOW_MOST)
                         link->window = WATERLINK_WINDOW_MOST;
+                link->paced = fill_next(address_of state) % 4
+                                      ? link->window
+                                      : 1 + fill_next(address_of state) % 400000;
                 link->smoothed = fill_next(address_of state) % 3
                                          ? fill_next(address_of state) % 60000
                                          : 0;
@@ -1639,6 +1630,7 @@ static p64 fill_change(struct waterlink_link address_to link, p64 state,
                 link->window = fill_next(address_of state) % 2
                                        ? WATERLINK_WINDOW_MOST
                                        : WATERLINK_KEY_WINDOW / 2 * WATERLINK_DATAGRAM;
+                link->paced = link->window;
                 link->pace = 0;
                 if (fill_next(address_of state) % 4 == 0)
                         link->acking = 0;
@@ -9065,6 +9057,7 @@ static fn segment_runs(bipolar listener, p16 port)
         memory_copy(s->address, wls_loopback, 16);
         s->port = port;
         s->link->window = WATERLINK_WINDOW_MOST;
+        s->link->paced = WATERLINK_WINDOW_MOST;
         link_self.gso = true;
         wls_drain(listener);
         wls_seeded(frame, sizeof frame, 5);
@@ -9109,6 +9102,7 @@ static fn in_order_sends(bipolar listener, p16 port)
         memory_copy(s->address, wls_loopback, 16);
         s->port = port;
         s->link->window = WATERLINK_WINDOW_MOST;
+        s->link->paced = WATERLINK_WINDOW_MOST;
         link_self.gso = true;
         wls_drain(listener);
         wls_seeded(frame, sizeof frame, 6);
@@ -9220,6 +9214,7 @@ static fn coalesced_runs(void)
         memory_copy(s->address, wls_loopback, 16);
         s->port = port;
         s->link->window = WATERLINK_WINDOW_MOST;
+        s->link->paced = WATERLINK_WINDOW_MOST;
         link_self.gso = true;
         wls_seeded(frame, sizeof frame, 9);
         for (positive at = 0; at < runs; at++)
