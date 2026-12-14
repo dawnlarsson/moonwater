@@ -469,7 +469,7 @@ static fn build_table_grow(address_any table, positive address_to room,
         Android boot images, the one thing a phone's bootloader boots.
 
             build bootimg-info <boot.img>
-            build bootimg <out> <stock boot.img> <kernel> [dtb] [cmdline]
+            build bootimg <out> <stock boot.img | v0-v4> <kernel> [dtb] [cmdline]
 
         A phone's bootloader takes a partition of a header and pages after it,
         and the header says where each part goes in memory. Which of five
@@ -544,6 +544,7 @@ typedef struct build_bootimg
         p32 version, page, kernel_size, ramdisk_size, second_size, os_version;
         p32 kernel_addr, ramdisk_addr, second_addr, tags_addr;
         p32 dtb_size;
+        p64 dtb_addr;
         p8 cmdline[1536 + 1];
 } build_bootimg_header;
 
@@ -577,7 +578,10 @@ static bool build_bootimg_read(build_mapped address_to image, build_bootimg_head
         out->os_version = build_le32(h + 44);
         memory_copy(out->cmdline, h + 64, 512);
         if (out->version >= 2)
+        {
                 out->dtb_size = build_le32(h + 1648);
+                out->dtb_addr = build_le32(h + 1652) | (p64)build_le32(h + 1656) << 32;
+        }
         if (out->version > 2 || out->page < 2048 || out->page > 65536 || (out->page & (out->page - 1)))
                 return false;
         return true;
@@ -616,7 +620,21 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
         build_mapped stock, kernel, dtb = {null, 0};
         build_bootimg_header b;
 
-        if (!build_map_file(stock_path, address_of stock) || !build_bootimg_read(address_of stock, address_of b))
+        //      "v0" to "v4" in place of a stock image: AOSP mkbootimg's
+        //      offsets from a base of zero, which is where Qualcomm's
+        //      bootloaders put them, and a page of 4096.
+        if (stock_path[0] == 'v' && stock_path[1] >= '0' && stock_path[1] <= '4' && !stock_path[2])
+        {
+                memory_fill(address_of b, 0, sizeof b);
+                b.version = (p32)(stock_path[1] - '0');
+                b.page = 4096;
+                b.kernel_addr = 0x00008000;
+                b.ramdisk_addr = 0x01000000;
+                b.second_addr = 0x00f00000;
+                b.tags_addr = 0x00000100;
+                b.dtb_addr = 0x01f00000;
+        }
+        else if (!build_map_file(stock_path, address_of stock) || !build_bootimg_read(address_of stock, address_of b))
                 return build_die("bootimg: the stock image is not an Android boot image");
         if (!build_map_file(kernel_path, address_of kernel))
                 return build_die("bootimg: cannot read the kernel");
@@ -664,10 +682,8 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
                         build_put32(h + 1644, b.version == 1 ? 1648 : 1660); // header_size
                 if (b.version == 2)
                 {
-                        p8 address_to s = stock.bytes;
-
                         build_put32(h + 1648, (p32)dtb_bytes);
-                        memory_copy(h + 1652, s + 1652, 8); // dtb_addr, the stock one
+                        build_put64(h + 1652, b.dtb_addr);
                 }
         }
         memory_copy(h + page, kernel.bytes, kernel.size);
@@ -3287,6 +3303,17 @@ static positive build_add_split(string_address address_to words, positive count,
         return count;
 }
 
+/*      GNU ld warns of a segment both writable and executable, which the
+        spark layout has, and is told not to; lld never warns of it and does
+        not know the flag. */
+static bool build_words_say_lld(string_address address_to words, positive count)
+{
+        for (positive at = 0; at < count; at++)
+                if (words[at] && string_equals(words[at], "-fuse-ld=lld"))
+                        return true;
+        return false;
+}
+
 /*
         Linking a program of this tree's own shape.
 
@@ -3370,6 +3397,16 @@ static string_address build_binutil(string_address compiler,
         p8 address_to prefix = build_text_take(string_length(compiler) + 1);
         positive length = string_length(compiler);
         string_address candidate;
+
+        //      clang's own binutils read every architecture it compiles for,
+        //      so with clang they come first: the host's GNU copies read only
+        //      the host's.
+        if (length >= 5 && !memory_compare(compiler + length - 5, "clang", 5))
+        {
+                candidate = build_join("llvm-", name, null);
+                if (build_have(candidate))
+                        return candidate;
+        }
 
         if (length > 3 && !memory_compare(compiler + length - 3, "gcc", 3))
                 length -= 3;
@@ -3679,7 +3716,7 @@ static b32 build_spark(string_address source, string_address output,
                                                                 if (word_is(f, "-flto") || word_is(f, "-fwhole-program") ||
                                                                     word_is(f, "-fipa-pta") || word_is(f, "-static") ||
                                                                     word_is(f, "-nostdlib") || word_is(f, "-nostartfiles") ||
-                                                                    string_has_prefix(f, "-Wl,") ||
+                                                                    string_has_prefix(f, "-Wl,") || string_has_prefix(f, "-fuse-ld=") ||
                                                                     string_table_lookup(f, strip_flags) < array_count(strip_flags))
                                                                         continue;
                                                                 cwords[cc++] = f;
@@ -3733,7 +3770,11 @@ static b32 build_spark(string_address source, string_address output,
                                                 {
                                                         string_address f = pieces[at];
 
-                                                        if (string_has_prefix(f, "-Wl,") &&
+                                                        //      The target and the linker too: a clang
+                                                        //      that compiled for another architecture
+                                                        //      links for its host without them.
+                                                        if ((string_has_prefix(f, "-Wl,") || string_has_prefix(f, "--target=") ||
+                                                             string_has_prefix(f, "-fuse-ld=")) &&
                                                             string_table_lookup(f, strip_flags) >= array_count(strip_flags))
                                                                 words[count++] = f;
                                                 }
@@ -3746,7 +3787,8 @@ static b32 build_spark(string_address source, string_address output,
                                                 words[count++] = "-Wl,--gc-sections";
                                                 words[count++] = "-Wl,--build-id=none";
                                                 words[count++] = entry_flag;
-                                                words[count++] = "-Wl,--no-warn-rwx-segments";
+                                                if (!build_words_say_lld((string_address address_to)words, count))
+                                                        words[count++] = "-Wl,--no-warn-rwx-segments";
                                                 words[count] = null;
 
                                                 if (build_run_words((string_address address_to)words))
@@ -3854,7 +3896,8 @@ static b32 build_spark(string_address source, string_address output,
         words[count++] = script;
         words[count++] = "-Wl,--build-id=none";
         words[count++] = entry_flag;
-        words[count++] = "-Wl,--no-warn-rwx-segments";
+        if (!build_words_say_lld((string_address address_to)words, count))
+                words[count++] = "-Wl,--no-warn-rwx-segments";
         words[count] = null;
 
         if (build_run_words((string_address address_to)words))
