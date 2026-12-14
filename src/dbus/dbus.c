@@ -1821,13 +1821,12 @@ static int dbus_common(struct dbus_client *from, const struct dbus_message *m, c
         return 0;
 }
 
-#define DBUS_ENV_COUNT 64   // variables one UpdateActivationEnvironment may carry
-#define DBUS_ENV_NAME 64    // the longest name of one
-#define DBUS_ENV_VALUE 4096 // the longest value of one
+#define DBUS_ENV_PAIR 131072 // the longest NAME=VALUE: the kernel's MAX_ARG_STRLEN (32 pages of 4 KiB), past which no program it starts could run
 
 // The a{ss} that is the one argument of UpdateActivationEnvironment, every pair checked first and then (apply) given to the host's
-// environment: the pairs, or -1 when it is not an a{ss} of at most DBUS_ENV_COUNT names (letters, digits, underscores, not starting
-// with a digit) and values of the limits above, as the body holds nothing else. Nothing is given to the host unless all are right.
+// environment: the pairs, or -1 when it is not an a{ss} of names (letters, digits, underscores, not starting with a digit) and values
+// each pair within DBUS_ENV_PAIR, as the body holds nothing else. Nothing is given to the host unless all are right. How many there
+// are is the message's to bound (`dbus-update-activation-environment --all` sends 60 to 120, which a count of 64 refused whole).
 static long dbus_environment_walk(const struct dbus_message *m, int apply)
 {
         const unsigned char *p = m->bytes + m->body_at;
@@ -1855,7 +1854,7 @@ static long dbus_environment_walk(const struct dbus_message *m, int apply)
                 value = (const char *)p + value_at + 4;
                 kn = (long)dbus_get32(p + key_at);
                 vn = (long)dbus_get32(p + value_at);
-                if (++count > DBUS_ENV_COUNT || kn < 1 || kn > DBUS_ENV_NAME || vn > DBUS_ENV_VALUE || dbus_length(name) != kn || dbus_length(value) != vn ||
+                if ((++count, kn < 1) || kn + 1 + vn > DBUS_ENV_PAIR || dbus_length(name) != kn || dbus_length(value) != vn ||
                     dbus_digit((unsigned char)name[0]))
                         return -1;
                 for (long k = 0; k < kn; k++)
@@ -2123,7 +2122,7 @@ static void dbus_bus_call(struct dbus_client *from, const struct dbus_message *m
                 if (done >= 0)
                         done = dbus_environment_walk(m, 1);
                 if (done == -1)
-                        dbus_error_reply(from, m, "org.freedesktop.DBus.Error.InvalidArgs", "UpdateActivationEnvironment takes a few names and values", DBUS_NAME_BUS);
+                        dbus_error_reply(from, m, "org.freedesktop.DBus.Error.InvalidArgs", "UpdateActivationEnvironment takes names and values", DBUS_NAME_BUS);
                 else if (done < 0)
                         dbus_error_reply(from, m, "org.freedesktop.DBus.Error.Failed", "The environment could not be changed", DBUS_NAME_BUS);
                 else

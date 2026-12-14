@@ -4417,6 +4417,88 @@ static void db_test_large(void)
         dbus_start(&db_host);
 }
 
+static long db_env_set;
+
+static long db_env_owner(void *context)
+{
+        (void)context;
+        return 1000;
+}
+
+static int db_env_put(void *context, const char *name, const char *value)
+{
+        (void)context, (void)name, (void)value;
+        db_env_set++;
+        return 0;
+}
+
+static const struct dbus_host db_env_host = {.alloc = db_alloc, .release = db_release, .now = db_now, .random = db_random,
+                                             .owner = db_env_owner, .environment = db_env_put};
+
+/*
+        UpdateActivationEnvironment of 100 variables, as dbus-update-activation-environment --all sends (60 to 120): every one is
+        given to the host, where a count of 64 refused the call whole. A pair past what the kernel takes as one string is refused.
+*/
+static void db_test_environment(void)
+{
+        static unsigned char bytes[16384];
+        struct dbus_fields f = {"/org/freedesktop/DBus", DBUS_NAME_BUS, "UpdateActivationEnvironment", "", DBUS_NAME_BUS, "", "a{ss}", 0, 0};
+        long a;
+        struct db_seen s;
+
+        db_reset();
+        dbus_stop();
+        dbus_start(&db_env_host);
+        a = db_connect(1000);
+        db_hello(a);
+        db_drain(a);
+        for (int big = 0; big < 2; big++)
+        {
+                struct dbus_out w = {bytes, 0, sizeof bytes, 0};
+                long length_at, first, body_at;
+                static char value[140000];
+
+                if (big)
+                {
+                        static unsigned char huge[200000];
+
+                        w.at = huge, w.room = sizeof huge;
+                        memset(value, 'v', 131072);
+                        value[131072] = 0;
+                }
+                dbus_o_header(&w, DBUS_CALL, 0, ++db_serial, &f);
+                body_at = w.length;
+                dbus_o_u32(&w, 0);
+                length_at = w.length - 4;
+                dbus_o_pad(&w, 8);
+                first = w.length;
+                for (int k = 0; k < (big ? 1 : 100); k++)
+                {
+                        char name[32];
+
+                        snprintf(name, sizeof name, "VARIABLE_%d", k);
+                        dbus_o_pad(&w, 8);
+                        dbus_o_string(&w, name);
+                        dbus_o_string(&w, big ? value : "a value");
+                }
+                dbus_o_patch32(&w, length_at, (unsigned long)(w.length - first));
+                dbus_o_end(&w, body_at);
+                db_env_set = 0;
+                db_feed(a, w.at, w.length);
+                if (!big)
+                        DBCHECK(!w.bad && db_find(a, &s, DBUS_RETURN, 0) && db_env_set == 100,
+                                "UpdateActivationEnvironment of 100 variables gives every one to the host (%ld)", db_env_set);
+                else
+                        DBCHECK(!w.bad && db_find(a, &s, DBUS_ERROR, 0) && db_env_set == 0 && !dbus_dead(a),
+                                "one whose NAME=VALUE is past MAX_ARG_STRLEN is refused, and nothing is given (%ld)", db_env_set);
+                db_drain(a);
+        }
+        dbus_drop(a);
+        DBCHECK(db_allocs == db_releases, "every record is returned (%ld %ld)", db_allocs, db_releases);
+        dbus_stop();
+        dbus_start(&db_host);
+}
+
 static void db_test_notifications(void)
 {
         long a, b, c;
@@ -5416,6 +5498,7 @@ int main(int argc, char **argv)
         db_test_kept();
         db_test_notifications();
         db_test_large();
+        db_test_environment();
         db_test_launchers();
         db_test_fds();
         db_test_auth();
