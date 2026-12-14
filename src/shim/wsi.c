@@ -460,6 +460,7 @@ struct wsi_link
         struct wl_event_queue *queue;
         struct wl_proxy *wrapper, *registry, *compositor, *manager, *presentation;
         unsigned int compositor_name, compositor_version, manager_name, presentation_name;
+        unsigned long long refresh; // ns: the slowest current mode of the outputs, 0 until one says
 };
 
 enum { WSI_X11 = 1, WSI_WAYLAND = 2 };
@@ -726,6 +727,9 @@ static const struct wl_interface wsi_feedback_interface = {"wp_presentation_feed
 static const struct wl_message wsi_presentation_requests[] = {{"destroy", "", wsi_types_none}, {"feedback", "on", wsi_types_feedback}};
 static const struct wl_message wsi_presentation_events[] = {{"clock_id", "u", wsi_types_none}};
 static const struct wl_interface wsi_presentation_interface = {"wp_presentation", 1, 2, wsi_presentation_requests, 1, wsi_presentation_events};
+// wl_output at version 1, for its mode's refresh: geometry and mode, nothing asked of it.
+static const struct wl_message wsi_output_events[] = {{"geometry", "iiiiissi", wsi_types_none}, {"mode", "uiii", wsi_types_none}};
+static const struct wl_interface wsi_output_interface = {"wl_output", 1, 0, 0, 2, wsi_output_events};
 
 #define WSI_DISPLAY_GET_REGISTRY 1u
 #define WSI_REGISTRY_BIND 0u
@@ -782,12 +786,37 @@ static int wsi_wayland(void)
         return wl.ready = 1;
 }
 
+static void wsi_output_geometry(void *data, struct wl_proxy *output, int x, int y, int width, int height, int subpixel, const char *make,
+                                const char *model, int transform)
+{
+        (void)data, (void)output, (void)x, (void)y, (void)width, (void)height, (void)subpixel, (void)make, (void)model, (void)transform;
+}
+
+// An output's current mode: its period, kept when it is the slowest so far, so a first frame's pacing deadline (two periods) is
+// never shorter than one period of any screen.
+static void wsi_output_mode(void *data, struct wl_proxy *output, unsigned int flags, int width, int height, int refresh)
+{
+        struct wsi_link *link = (struct wsi_link *)data;
+        unsigned long long period = refresh > 0 ? 1000000000000ull / (unsigned long long)refresh : 0;
+
+        (void)output, (void)width, (void)height;
+        if ((flags & 1) && period > link->refresh) // WL_OUTPUT_MODE_CURRENT
+                link->refresh = period;
+}
+
+static void (*const wsi_output_listener[])(void) = {(void (*)(void))wsi_output_geometry, (void (*)(void))wsi_output_mode};
+
+static struct wl_proxy *wsi_bind(struct wsi_link *link, unsigned int name, const struct wl_interface *interface, unsigned int version);
+
 static void wsi_registry_global(void *data, struct wl_proxy *registry, unsigned int name, const char *interface, unsigned int version)
 {
         struct wsi_link *link = (struct wsi_link *)data;
+        struct wl_proxy *output;
 
         (void)registry;
-        if (wsi_same(interface, "wl_compositor"))
+        if (wsi_same(interface, "wl_output") && (output = wsi_bind(link, name, &wsi_output_interface, 1)))
+                wl.proxy_add_listener(output, (void (**)(void))wsi_output_listener, link);
+        else if (wsi_same(interface, "wl_compositor"))
                 link->compositor_name = name, link->compositor_version = version;
         else if (wsi_same(interface, "canvas_swapchain_v1"))
                 link->manager_name = name;
@@ -1345,15 +1374,16 @@ static int wsi_mode_has(struct wsi_instance *instance, VkPhysicalDevice physical
 static int wsi_format_has(struct wsi_instance *instance, VkPhysicalDevice physical, VkSurfaceKHR surface, int format, int space)
 {
         unsigned int count = 0;
-        struct wsi_formats { struct VkSurfaceFormatKHR format[64]; } *list;
+        struct VkSurfaceFormatKHR *list;
         int found = 0;
 
-        if (instance->formats(physical, surface, &count, 0) < 0 || !count || !(list = (struct wsi_formats *)malloc(sizeof *list)))
+        //      Every format the driver has, as many as it says: 64 were read, and an HDR driver's 65th (formats times colour
+        //      spaces) was "not supported", so the game's swapchain fell off the zero-copy stand-in.
+        if (instance->formats(physical, surface, &count, 0) < 0 || !count || !(list = (struct VkSurfaceFormatKHR *)malloc(count * sizeof *list)))
                 return 0;
-        count = count > 64 ? 64 : count;
-        if (instance->formats(physical, surface, &count, list->format) >= 0)
+        if (instance->formats(physical, surface, &count, list) >= 0)
                 for (unsigned int at = 0; at < count && !found; at++)
-                        found = list->format[at].format == format && list->format[at].colorSpace == space;
+                        found = list[at].format == format && list[at].colorSpace == space;
         free(list);
         return found;
 }
@@ -1417,7 +1447,9 @@ static VkResult wsi_create_swapchain(VkDevice device, const struct VkSwapchainCr
         chain->swapchain = *made, chain->device = row, chain->surface = s, chain->stood = stood, chain->mode = asked.presentMode;
         chain->width = asked.imageExtent.width, chain->height = asked.imageExtent.height;
         chain->pace = wsi.pace && (asked.presentMode == VK_PRESENT_MODE_FIFO_KHR || asked.presentMode == VK_PRESENT_MODE_FIFO_RELAXED_KHR);
-        chain->refresh = 6944444ull;
+        //      The screen's own period until the first presentation feedback says it: 144 Hz was assumed, and on a 60 Hz screen
+        //      the first frames' pacing deadline (two periods) was shorter than one period, so it timed out.
+        chain->refresh = s && s->link && s->link->refresh ? s->link->refresh : 6944444ull;
         wsi_lock();
         // The swapchain's own queue, and the surface its frame callbacks and feedback are asked through: the stand-in's, or a Wayland
         // surface of the game's own (where pacing and feedback come through a wrapper on that queue).
