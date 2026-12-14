@@ -18692,15 +18692,30 @@ b32 clearenv(void)
         and one test at the only moment in a process's life where nothing is
         in a hurry.
 */
+//      The first handlers have a place in the image; more grow the list
+//      from the allocator, twice as long each time, as many as are asked.
 #define STDLIB_EXIT_HANDLERS 64
 
 typedef fn(address_to stdlib_exit_handler)(void);
 
-static stdlib_exit_handler stdlib_exit_list[STDLIB_EXIT_HANDLERS];
+typedef struct
+{
+        stdlib_exit_handler address_to grown;
+        positive room;
+        stdlib_exit_handler first[STDLIB_EXIT_HANDLERS];
+} stdlib_exit_table;
+
+static stdlib_exit_table stdlib_exit_list;
 static positive stdlib_exit_count HOT_STATE = 0;
 
-static stdlib_exit_handler stdlib_quick_list[STDLIB_EXIT_HANDLERS];
+static stdlib_exit_table stdlib_quick_list;
 static positive stdlib_quick_count = 0;
+
+static inline INLINE stdlib_exit_handler address_to
+stdlib_handlers(stdlib_exit_table address_to table)
+{
+        return table->grown ? table->grown : table->first;
+}
 
 //      Set by the stream family, if there is one linked. Called after the
 //      atexit handlers and before the trap.
@@ -18891,13 +18906,32 @@ fn stdlib_program_starting(void)
 }
 
 static inline INLINE b32 stdlib_handler_add(stdlib_exit_handler handler,
-                                            stdlib_exit_handler list[],
+                                            stdlib_exit_table address_to table,
                                             positive address_to count)
 {
-        if (is_null(handler) || address_to count >= STDLIB_EXIT_HANDLERS)
-                return -1;
+        positive room = table->grown ? table->room : STDLIB_EXIT_HANDLERS;
 
-        list[address_to count] = handler;
+        if (is_null(handler))
+                return -1;
+        if (address_to count >= room)
+        {
+                stdlib_exit_handler address_to grown;
+
+                if (room > positive_max / 2 / sizeof(stdlib_exit_handler))
+                        return -1;
+                grown = (stdlib_exit_handler address_to)memory_take(
+                    2 * room * sizeof(stdlib_exit_handler));
+                if (!grown)
+                        return -1;
+                memory_copy_apart(grown, stdlib_handlers(table),
+                                  address_to count * sizeof(stdlib_exit_handler));
+                if (table->grown)
+                        memory_give(table->grown);
+                table->grown = grown;
+                table->room = 2 * room;
+        }
+
+        stdlib_handlers(table)[address_to count] = handler;
         address_to count += 1;
 
         return 0;
@@ -18905,13 +18939,13 @@ static inline INLINE b32 stdlib_handler_add(stdlib_exit_handler handler,
 
 b32 atexit(stdlib_exit_handler handler)
 {
-        return stdlib_handler_add(handler, stdlib_exit_list,
+        return stdlib_handler_add(handler, address_of stdlib_exit_list,
                                   address_of stdlib_exit_count);
 }
 
 b32 at_quick_exit(stdlib_exit_handler handler)
 {
-        return stdlib_handler_add(handler, stdlib_quick_list,
+        return stdlib_handler_add(handler, address_of stdlib_quick_list,
                                   address_of stdlib_quick_count);
 }
 
@@ -18920,7 +18954,7 @@ HOT DEAD_END fn stdlib_exit(b32 code)
         while (stdlib_exit_count > 0)
         {
                 stdlib_exit_count--;
-                stdlib_exit_list[stdlib_exit_count]();
+                stdlib_handlers(address_of stdlib_exit_list)[stdlib_exit_count]();
         }
 
         //      The hook decides per stream, because a stream knows which
@@ -18951,7 +18985,7 @@ DEAD_END fn quick_exit(b32 code)
         while (stdlib_quick_count > 0)
         {
                 stdlib_quick_count--;
-                stdlib_quick_list[stdlib_quick_count]();
+                stdlib_handlers(address_of stdlib_quick_list)[stdlib_quick_count]();
         }
 
         exit(code);
@@ -36576,24 +36610,25 @@ static stream address_to spool_temporary_stream(void)
         from nothing -- glibc has it too -- and it is written down rather than
         worked around.
 */
-#define SPOOL_CHILDREN 32
-
 typedef struct
 {
         stream address_to handle;
         b32 child;
 } spool_pipeline;
 
-static spool_pipeline spool_pipeline_table[SPOOL_CHILDREN];
+//      As many pipelines as are open at once: the table grows from the
+//      allocator, twice as long each time, when no slot is free.
+static spool_pipeline address_to spool_pipeline_table;
+static positive spool_pipeline_room;
 
-//      A free slot, or -1. The array is small and walked twice in a
+//      A slot, or -1. The array is small and walked twice in a
 //      pipeline's life, which is cheaper than any structure that would avoid
 //      the walk.
 #define SPOOL_PIPELINE_SLOT(name, parameters, matches)                       \
 static bipolar name parameters                                              \
 {                                                                           \
         positive at = 0;                                                    \
-        while (at < SPOOL_CHILDREN)                                         \
+        while (at < spool_pipeline_room)                                    \
         {                                                                   \
                 if (matches)                                                \
                         return (bipolar)at;                                 \
@@ -36601,11 +36636,29 @@ static bipolar name parameters                                              \
         }                                                                   \
         return -1;                                                          \
 }
-SPOOL_PIPELINE_SLOT(spool_pipeline_free_slot, (void),
+SPOOL_PIPELINE_SLOT(spool_pipeline_open_slot, (void),
                     is_null(spool_pipeline_table[at].handle))
 SPOOL_PIPELINE_SLOT(spool_pipeline_slot_of, (stream address_to handle),
                     spool_pipeline_table[at].handle == handle)
 #undef SPOOL_PIPELINE_SLOT
+
+//      A free slot, growing the table when every one is taken; -1 when the
+//      allocator has no room.
+static bipolar spool_pipeline_free_slot(void)
+{
+        bipolar slot = spool_pipeline_open_slot();
+        positive held = spool_pipeline_room;
+
+        if (slot >= 0)
+                return slot;
+        if (!memory_vector_grow(address_of spool_pipeline_table,
+                                address_of spool_pipeline_room, held, held + 1,
+                                sizeof(spool_pipeline), 32, memory_take))
+                return -1;
+        memory_zero(spool_pipeline_table + held,
+                    (spool_pipeline_room - held) * sizeof(spool_pipeline));
+        return (bipolar)held;
+}
 
 //      Run in the child, between the fork and the exec: every pipe belonging
 //      to a pipeline this process opened earlier is not this child's business.
@@ -36614,7 +36667,7 @@ static fn spool_pipeline_close_others(void)
 {
         positive at = 0;
 
-        while (at < SPOOL_CHILDREN)
+        while (at < spool_pipeline_room)
         {
                 if (!is_null(spool_pipeline_table[at].handle))
                         close(stream_descriptor(spool_pipeline_table[at].handle));
@@ -37286,10 +37339,30 @@ static PURE b32 fileno_unlocked(stream address_to handle)
 #define PROCESS_DIRENT_HEADER \
         (sizeof(p64) + sizeof(b64) + sizeof(p16) + sizeof(p8))
 
-//      How many words execl and its two relatives will assemble before they
-//      give up. A command line longer than this is past what any caller of
-//      the variadic forms writes by hand.
-#define PROCESS_ARGUMENT_MAX 1024
+/*
+        Where the words go. The exec family is async-signal-safe, and a child
+        of a threaded process calls it between fork and exec, where the
+        allocator's lock may be held by a thread that did not come along: a
+        list of up to PROCESS_WORDS_ON_STACK words (8 KiB) is on the stack,
+        and a longer one is a mapping of its own, which is one system call
+        and takes no lock. Either way as long as the list.
+*/
+#define PROCESS_WORDS_ON_STACK 1024
+#define PROCESS_WORDS_TAKE(count)                                            \
+        ((count) <= PROCESS_WORDS_ON_STACK                                   \
+             ? (string_address address_to)__builtin_alloca(                  \
+                   (count) * sizeof(string_address))                         \
+             : (string_address address_to)memory_checked((count) * sizeof(string_address)))
+#define PROCESS_WORDS_GIVE(words, count)                                     \
+        do                                                                   \
+        {                                                                    \
+                if ((count) > PROCESS_WORDS_ON_STACK)                        \
+                {                                                            \
+                        b32 kept_error = errno;                              \
+                        memory_free(words, (count) * sizeof(string_address)); \
+                        errno = kept_error;                                  \
+                }                                                            \
+        } while (0)
 
 /*
         Reading a wait status, which error.c leaves undone.
@@ -37924,27 +37997,26 @@ static b32 execv(string_address path, string_address address_to arguments)
         bare script relies on this. The new argument list is the shell, then
         the path that failed, then everything the caller passed after argv[0].
 
-        The bound is the one divergence from glibc: glibc builds the new list
-        in a variable-length array sized from the caller's argc and this uses
-        a fixed one, because a spark program's stack is whatever the kernel
-        gave _start and an argument list long enough to matter would take the
-        stack out rather than fail. Past the bound the ENOEXEC stands, which
-        is the honest answer rather than a crash.
+        glibc builds the new list in a variable-length array sized from the
+        caller's argc; this takes PROCESS_WORDS_TAKE's place at the caller's
+        length, the stack for a short list and a mapping for a long one,
+        because a spark program's stack is whatever the kernel gave _start and
+        an argument list long enough to matter would take the stack out rather
+        than fail. Only a mapping refused leaves the ENOEXEC standing.
 */
 static fn process_execute_shell(string_address path,
                                 string_address address_to arguments,
                                 string_address address_to environment)
 {
-        string_address words[PROCESS_ARGUMENT_MAX];
+        string_address address_to words;
         positive count = 0;
 
         while (!is_null(arguments[count]))
-        {
                 count++;
 
-                if (count + 2 >= PROCESS_ARGUMENT_MAX)
-                        return;
-        }
+        words = PROCESS_WORDS_TAKE(count + 3);
+        if (!words)
+                return;
 
         words[0] = (string_address) "/bin/sh";
         words[1] = path;
@@ -37956,6 +38028,7 @@ static fn process_execute_shell(string_address path,
         words[count > 1 ? count + 1 : 2] = null;
 
         execve(words[0], words, environment);
+        PROCESS_WORDS_GIVE(words, count + 3);
 }
 
 /*
@@ -38123,8 +38196,9 @@ static b32 execvp(string_address name, string_address address_to arguments)
         handed to execve. The list ends at the first null, and execle takes
         one more argument after that null, which is the environment.
 
-        A list longer than the bound is refused with E2BIG rather than
-        truncated, because a truncated argument list is a different command.
+        The vector is as long as the list, counted on a copy first and placed
+        by PROCESS_WORDS_TAKE, so no length is refused here: the kernel's
+        E2BIG is the only bound, and a mapping refused is ENOMEM.
 */
 /*
         The list is handed over by address, and that is not a style choice.
@@ -38141,45 +38215,51 @@ static b32 execvp(string_address name, string_address address_to arguments)
         worked on the third, which is exactly the shape of bug three
         architecture parity exists to catch, and it was caught that way.
 */
-static positive process_execute_gather(string_address words[],
-                                       string_address first,
-                                       var_args address_to list)
+//      How many words the list holds, its terminating null counted, read on
+//      a copy so the caller's list still starts at the first variadic word.
+static positive process_execute_count(string_address first,
+                                      var_args address_to list)
 {
-        positive count = 0;
-
-        words[count++] = first;
+        positive count = 2;
+        var_args counting;
 
         if (is_null(first))
-                return count;
-
-        while (count < PROCESS_ARGUMENT_MAX)
-        {
-                words[count] = var_list_get(address_to list, string_address);
-
-                if (is_null(words[count]))
-                        return count + 1;
-
+                return 1;
+        var_list_copy(address_to list, counting);
+        while (!is_null(var_list_get(counting, string_address)))
                 count++;
-        }
+        var_list_end(counting);
+        return count;
+}
 
-        return 0;
+//      The list into words, count of them with the null; the caller's list
+//      is left past that null, where execle finds the environment.
+static fn process_execute_fill(string_address address_to words, positive count,
+                               string_address first, var_args address_to list)
+{
+        words[0] = first;
+        for (positive at = 1; at < count; at++)
+                words[at] = var_list_get(address_to list, string_address);
 }
 
 #define PROCESS_EXECL(name, vector)                                          \
         static b32 name(string_address path, string_address first, ...)      \
         {                                                                    \
-                string_address words[PROCESS_ARGUMENT_MAX];                  \
                 var_args list;                                               \
                 var_list(list, first);                                       \
-                positive count = process_execute_gather(                     \
-                    words, first, address_of list);                           \
-                var_list_end(list);                                          \
-                if (!count)                                                  \
+                positive count = process_execute_count(first, address_of list); \
+                string_address address_to words = PROCESS_WORDS_TAKE(count); \
+                if (!words)                                                  \
                 {                                                            \
-                        errno = E2BIG;                                        \
-                        return -1;                                            \
+                        var_list_end(list);                                  \
+                        errno = ENOMEM;                                      \
+                        return -1;                                           \
                 }                                                            \
-                return vector(path, words);                                  \
+                process_execute_fill(words, count, first, address_of list);  \
+                var_list_end(list);                                          \
+                b32 result = vector(path, words);                            \
+                PROCESS_WORDS_GIVE(words, count);                            \
+                return result;                                               \
         }
 
 PROCESS_EXECL(execl, execv)
@@ -38188,25 +38268,30 @@ PROCESS_EXECL(execlp, execvp)
 
 static b32 execle(string_address path, string_address first, ...)
 {
-        string_address words[PROCESS_ARGUMENT_MAX];
+        string_address address_to words;
         string_address address_to environment;
         var_args list;
         positive count;
+        b32 result;
 
         var_list(list, first);
-        count = process_execute_gather(words, first, address_of list);
+        count = process_execute_count(first, address_of list);
+        words = PROCESS_WORDS_TAKE(count);
 
-        if (count == 0)
+        if (!words)
         {
                 var_list_end(list);
-                errno = E2BIG;
+                errno = ENOMEM;
                 return -1;
         }
 
+        process_execute_fill(words, count, first, address_of list);
         environment = var_list_get(list, string_address address_to);
         var_list_end(list);
 
-        return execve(path, words, environment);
+        result = execve(path, words, environment);
+        PROCESS_WORDS_GIVE(words, count);
+        return result;
 }
 
 //      -- sleeping ---------------------------------------------------------

@@ -899,6 +899,34 @@ static fn test_exec(void)
         waitpid(child, address_of status, 0);
         same("execle used the environment it was given",
              WEXITSTATUS(status), 13);
+
+        //      A list past what a fixed vector held (1024): 1100 words reach
+        //      the shell, which answers with their count modulo 256 (76).
+#define PD_WORD10 (string_address) "w", (string_address) "w", \
+        (string_address) "w", (string_address) "w", (string_address) "w", \
+        (string_address) "w", (string_address) "w", (string_address) "w", \
+        (string_address) "w", (string_address) "w"
+#define PD_WORD100 PD_WORD10, PD_WORD10, PD_WORD10, PD_WORD10, PD_WORD10, \
+        PD_WORD10, PD_WORD10, PD_WORD10, PD_WORD10, PD_WORD10
+        log_flush();
+        child = fork();
+
+        if (child == 0)
+        {
+                execl((string_address) "/bin/sh", (string_address) "sh",
+                      (string_address) "-c", (string_address) "exit $#",
+                      (string_address) "zero", PD_WORD100, PD_WORD100,
+                      PD_WORD100, PD_WORD100, PD_WORD100, PD_WORD100,
+                      PD_WORD100, PD_WORD100, PD_WORD100, PD_WORD100,
+                      PD_WORD100, (string_address)null);
+                _exit(100 + errno);
+        }
+
+        waitpid(child, address_of status, 0);
+        same("execl hands over a list of 1100 words", WEXITSTATUS(status),
+             1100 % 256);
+#undef PD_WORD100
+#undef PD_WORD10
 }
 
 //      -- descriptors a child lets go of -----------------------------------------

@@ -4635,6 +4635,7 @@ int main(void)
 #define LEAVE_ABORT_BLOCKED 6
 #define LEAVE_ORDER 7
 #define LEAVE_UNNAMED 8
+#define LEAVE_MANY 9
 
 #define TEST_MARKER "buffered\n"
 #define TEST_SIGNAL_ABRT 6
@@ -4651,6 +4652,16 @@ static fn stdlib_test_mark_three(void) { stdlib_test_order = stdlib_test_order *
 static fn stdlib_test_mark_judge(void)
 {
         _Exit(stdlib_test_order == 321 ? 0 : 1);
+}
+
+//      Past the 64 the list has in the image: 200 counted between the
+//      judge and the three marks, so every one ran and the order held.
+#define STDLIB_TEST_MANY 200
+static positive stdlib_test_counted = 0;
+static fn stdlib_test_count(void) { stdlib_test_counted++; }
+static fn stdlib_test_many_judge(void)
+{
+        _Exit(stdlib_test_order == 321 && stdlib_test_counted == STDLIB_TEST_MANY ? 0 : 1);
 }
 
 //      SIG_IGN is one, and installing it needs no restorer because nothing is
@@ -4716,6 +4727,18 @@ DEAD_END static fn stdlib_test_child(b32 which)
 
         case LEAVE_ORDER:
                 atexit(stdlib_test_mark_judge);
+                atexit(stdlib_test_mark_one);
+                atexit(stdlib_test_mark_two);
+                atexit(stdlib_test_mark_three);
+                stdlib_exit(99);
+                break;
+
+        case LEAVE_MANY:
+                if (atexit(stdlib_test_many_judge))
+                        _Exit(2);
+                for (positive at = 0; at < STDLIB_TEST_MANY; at++)
+                        if (atexit(stdlib_test_count))
+                                _Exit(3);
                 atexit(stdlib_test_mark_one);
                 atexit(stdlib_test_mark_two);
                 atexit(stdlib_test_mark_three);
@@ -4812,6 +4835,16 @@ test(exit_runs_handlers_in_reverse)
 
         //      Zero only when the three handlers ran three, two, one.
         fail(stdlib_test_leave(LEAVE_ORDER, address_of wrote) == 0);
+
+        return true;
+}
+
+test(exit_runs_more_handlers_than_the_image_holds)
+{
+        positive wrote = 0;
+
+        //      Zero only when 204 handlers were taken and ran in reverse.
+        fail(stdlib_test_leave(LEAVE_MANY, address_of wrote) == 0);
 
         return true;
 }
@@ -5628,6 +5661,7 @@ test_case test_cases[] = {
         case(environment_arena_rejects_wrapping_sizes),
         case(exit_runs_handlers_and_flushes),
         case(exit_runs_handlers_in_reverse),
+        case(exit_runs_more_handlers_than_the_image_holds),
         case(quick_exit_does_not_flush),
         case(immediate_exit_does_not_flush),
         case(abort_raises_sigabrt),

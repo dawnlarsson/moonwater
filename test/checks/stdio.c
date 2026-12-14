@@ -2190,6 +2190,26 @@ static p8 line_buffer_fits_one_shelf(void)
         return fits;
 }
 
+// More pipelines open at once than the table once held (32): every one
+// opens, and every one closes with its child's status.
+#define SPOOL_TEST_PIPELINES 40
+static p8 many_pipelines_at_once(void)
+{
+        stream address_to open[SPOOL_TEST_PIPELINES];
+        p8 okay = true;
+
+        log_flush();
+        for (positive at = 0; at < SPOOL_TEST_PIPELINES; at++)
+        {
+                open[at] = popen("exit 3", "r");
+                okay &= !is_null(open[at]);
+        }
+        for (positive at = 0; at < SPOOL_TEST_PIPELINES; at++)
+                if (open[at])
+                        okay &= wait_status_code((positive)pclose(open[at])) == 3;
+        return okay;
+}
+
 // A pipe may already occupy the child's destination descriptor. Its `e`
 // flag belongs to the parent's end; exec must still inherit the child's end.
 static p8 process_pipe_closed_standard(void)
@@ -2241,7 +2261,7 @@ b32 main(void)
         p8 fits = line_buffer_fits_one_shelf();
 
         log_flush();
-        return fits && process_pipe_closed_standard() ? 0 : 1;
+        return fits && process_pipe_closed_standard() && many_pipelines_at_once() ? 0 : 1;
 }
 #endif /* CHECK_spool */
 
