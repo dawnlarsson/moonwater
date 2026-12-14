@@ -32375,7 +32375,6 @@ static text_reader address_to sed_readers[SED_FILES_MAX];
 static b32 sed_reader_names[SED_FILES_MAX];
 static bool sed_reader_open[SED_FILES_MAX];
 static b32 sed_reader_count;
-static p8 sed_line_scratch[TEXT_PATH_MAX];
 
 // What R appends is a whole line of its file, as long as any line may be.
 static byte_store sed_reader_line;
@@ -32992,25 +32991,21 @@ static positive sed_rest_of_line(p8 address_to into, positive room)
 }
 
 // A label, which ends where the command it names would have started.
-static positive sed_label_of(p8 address_to into, positive room)
+// The word after a label command, where it stands in the script: its length,
+// and its first byte at from. Taken whole, never cut, so two labels that share
+// a long beginning are still two places.
+static positive sed_label_of(positive address_to from)
 {
-        positive have = 0;
-
         sed_skip_blanks();
+        address_to from = sed_at;
 
         while (sed_at < sed_script_length && sed_script[sed_at] != '\n' &&
                sed_script[sed_at] != ';' && sed_script[sed_at] != '}')
-        {
-                if (have < room - 1)
-                        into[have++] = sed_script[sed_at];
-
                 sed_at++;
-        }
 
-        have -= memory_trailing(into, have, byte_is_blank);
+        positive have = sed_at - address_to from;
 
-        into[have] = '\0';
-        return have;
+        return have - memory_trailing(sed_script + address_to from, have, byte_is_blank);
 }
 
 static bool sed_parse_address(p8 address_to type, positive address_to line,
@@ -33614,15 +33609,17 @@ static fn sed_parse()
                 // which this always is.
                 if (kind == 'v')
                 {
-                        sed_label_of(sed_line_scratch, sizeof(sed_line_scratch));
+                        positive from;
+
+                        (void)sed_label_of(address_of from);
                         sed_command_count++;
                         continue;
                 }
 
                 if (kind == ':' || kind == 'b' || kind == 't' || kind == 'T')
                 {
-                        p8 name[128];
-                        positive have = sed_label_of(name, sizeof(name));
+                        positive from;
+                        positive have = sed_label_of(address_of from);
 
                         // A label is a place in the script, not a command, so
                         // it takes no address: GNU refuses 1:a.
@@ -33632,7 +33629,7 @@ static fn sed_parse()
                                 return;
                         }
 
-                        command->text = sed_text_add(name, have);
+                        command->text = sed_text_add((string_address)sed_script + from, have);
                         sed_command_count++;
                         continue;
                 }
