@@ -1238,10 +1238,12 @@ static bool glob_bounded(string_address pattern, string_address pattern_end,
 
         It is reached only by a match that has spent its budget, so the
         allocation for each set costs nothing anyone ordinary sees, and a
-        match that cannot get one, or a pattern nested past GLOB_REACH_DEPTH
-        groups, is answered as not matching.
+        match that cannot get one, or a pattern nested so deep that the
+        stack is spent, is answered as not matching. The stack is measured
+        from GLOB_REACH_ASKED groups down, as the other walks measure it;
+        a fixed 64 answered deeper patterns that had stack to spare.
 */
-#define GLOB_REACH_DEPTH 64
+#define GLOB_REACH_ASKED 64
 
 typedef p64 address_to glob_bits;
 
@@ -1360,7 +1362,8 @@ static bool glob_reach_group(glob_reach address_to walk, p8 head,
         glob_bits added = glob_bits_new(walk);
         glob_bits frontier = glob_bits_new(walk);
         glob_bits next = glob_bits_new(walk);
-        bool alive = added && frontier && next && depth < GLOB_REACH_DEPTH;
+        bool alive = added && frontier && next &&
+                     (depth < GLOB_REACH_ASKED || shell_stack_within(50));
 
         if (alive && head == '!')
         {
