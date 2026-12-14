@@ -2,8 +2,10 @@
         Android boot images, the one thing a phone's bootloader boots.
         (mobile/boot.c: src/build/build.c includes it, so it is ./build's.)
 
-            build bootimg-info <boot.img>
+            build bootimg-info <boot.img | vendor_boot.img>
             build bootimg <out> <stock boot.img | v0-v4> <kernel> [dtb] [cmdline] [ramdisk]
+            build vendorbootimg <out> <v3 | v4> <dtb> [cmdline] [ramdisk]
+            build qcdt <out> <dtb...>
 
         A phone's bootloader takes a partition of a header and pages after it,
         and the header says where each part goes in memory. Which of five
@@ -13,10 +15,19 @@
         image and writes ours with its numbers. Versions 0 and 1 carry the
         device tree appended to the kernel, which is where the bootloaders of
         that age look for it; version 2 has a section for it; 3 and 4 keep it
-        in vendor_boot, so it is not written here. The ramdisk is the root,
-        a compressed cpio, for a bootloader that will not load a kernel with
-        the root built in (Qualcomm's stop near 85 MB unpacked); without one
-        it is empty and the root is the kernel's built-in initramfs.
+        in vendor_boot, a partition of its own that vendorbootimg writes. The
+        ramdisk is the root, a compressed cpio, for a bootloader that will not
+        load a kernel with the root built in (Qualcomm's stop near 85 MB
+        unpacked); without one it is empty and the root is the kernel's
+        built-in initramfs.
+
+        Qualcomm's older LK bootloaders (the msm8916 to msm8974 era) take a
+        version 0 image whose device tree is a QCDT table instead: dtbtool's
+        table of the device trees by their qcom,msm-id, qcom,board-id and
+        qcom,pmic-id, which qcdt writes. The table goes where the second stage
+        is, after the ramdisk, and the header field that AOSP calls
+        header_version holds its size there (dt_size), so a version 0 header
+        with a table reads as version 0 with dt_size set.
 
         The id of a version 0 to 2 header is the SHA-1 mkbootimg puts there:
         the kernel, the ramdisk and the second stage, each followed by its
@@ -26,6 +37,7 @@
         defines it.
 */
 #define BOOTIMG_MAGIC "ANDROID!"
+#define BUILD_VENDOR_MAGIC "VNDRBOOT"
 
 static bool build_write_file(string_address path, string_address data, positive length);
 
@@ -34,6 +46,8 @@ typedef struct build_mapped
         p8 address_to bytes;
         positive size;
 } build_mapped;
+
+static b32 build_vendor_info(string_address path, build_mapped address_to image);
 
 static bool build_map_file(string_address path, build_mapped address_to into)
 {
@@ -72,6 +86,7 @@ static fn build_unmap(build_mapped address_to mapped)
 
 static p32 build_le32(p8 address_to at) { return (p32)at[0] | (p32)at[1] << 8 | (p32)at[2] << 16 | (p32)at[3] << 24; }
 static p64 build_le64(p8 address_to at) { return build_le32(at) | (p64)build_le32(at + 4) << 32; }
+static p32 build_be32(p8 address_to at) { return (p32)at[3] | (p32)at[2] << 8 | (p32)at[1] << 16 | (p32)at[0] << 24; }
 static fn build_put32(p8 address_to at, p32 value)
 {
         at[0] = (p8)value; at[1] = (p8)(value >> 8); at[2] = (p8)(value >> 16); at[3] = (p8)(value >> 24);
@@ -80,6 +95,20 @@ static fn build_put64(p8 address_to at, p64 value)
 {
         build_put32(at, (p32)value);
         build_put32(at + 4, (p32)(value >> 32));
+}
+
+//      Zeroed memory for a table, or null when it is empty or there is none.
+static p8 address_to build_anon(positive bytes)
+{
+        bipolar mapped;
+
+        if (!bytes)
+                return null;
+        mapped = (bipolar)system_call_6(syscall(mmap), 0, bytes, FILE_PROTECT_READ | FILE_PROTECT_WRITE,
+                                        FILE_MAP_PRIVATE | FILE_MAP_ANONYMOUS, (positive)-1, 0);
+        if (mapped < 0 && mapped > -4096)
+                return null;
+        return (p8 address_to)mapped;
 }
 
 //      A value as 0x and that many hexadecimal digits, into room (19 bytes
@@ -93,19 +122,35 @@ static string_address build_bootimg_hex(p64 value, positive digits, p8 address_t
         return (string_address)room;
 }
 
+static positive build_pages(positive bytes, positive page) { return (bytes + page - 1) / page * page; }
+
 /*      What a stock image says. Offsets are the header's, from AOSP's
-        bootimg.h: v0 to v2 share the first 1632 bytes, v3 and v4 another. */
+        bootimg.h: v0 to v2 share the first 1632 bytes, v3 and v4 another.
+        dt_size is the size of a QCDT table that a version 0 header keeps at
+        offset 40, where the other versions keep header_version; it is 0 for
+        any other image. */
 typedef struct build_bootimg
 {
         p32 version, page, kernel_size, ramdisk_size, second_size, os_version;
         p32 kernel_addr, ramdisk_addr, second_addr, tags_addr;
-        p32 header_size, recovery_dtbo_size, dtb_size, signature_size;
+        p32 header_size, recovery_dtbo_size, dtb_size, signature_size, dt_size;
         p64 recovery_dtbo_offset, dtb_addr;
         p8 name[16 + 1], id[32], cmdline[1536 + 1], extra_cmdline[1024 + 1];
 } build_bootimg_header;
 
+//      Where a version 0 header's QCDT table starts: after the header's page,
+//      then the kernel, the ramdisk and the second stage, each from a page of
+//      its own.
+static positive build_bootimg_dt_at(build_bootimg_header address_to b)
+{
+        return b->page + build_pages(b->kernel_size, b->page) + build_pages(b->ramdisk_size, b->page) +
+               build_pages(b->second_size, b->page);
+}
+
 /*      Reads a header. The reason it refuses an image is returned, and null
-        is returned for one it reads. */
+        is returned for one it reads. A field at 40 past 2 is a QCDT table's
+        size in a version 0 header (dt_size): the image reads as version 0,
+        and is refused unless the table's magic is where dt_size puts it. */
 static string_address build_bootimg_read(build_mapped address_to image, build_bootimg_header address_to out)
 {
         p8 address_to h = image->bytes;
@@ -122,10 +167,10 @@ static string_address build_bootimg_read(build_mapped address_to image, build_bo
         //      Every version keeps header_version at 40, and only v3 and v4
         //      have 3 or 4 there; past the kernel size the two layouts part.
         version = build_le32(h + 40);
-        out->version = version;
         out->kernel_size = build_le32(h + 8);
         if (version == 3 || version == 4)
         {
+                out->version = version;
                 out->ramdisk_size = build_le32(h + 12);
                 out->os_version = build_le32(h + 16);
                 out->header_size = build_le32(h + 20);
@@ -135,8 +180,9 @@ static string_address build_bootimg_read(build_mapped address_to image, build_bo
                 memory_copy(out->cmdline, h + 44, 1536);
                 return null;
         }
-        if (version > 2)
-                return "its header version is not one of 0 to 4";
+        out->dt_size = version > 2 ? version : 0;
+        version = version > 2 ? 0 : version;
+        out->version = version;
         out->kernel_addr = build_le32(h + 12);
         out->ramdisk_size = build_le32(h + 16);
         out->ramdisk_addr = build_le32(h + 20);
@@ -162,10 +208,18 @@ static string_address build_bootimg_read(build_mapped address_to image, build_bo
         }
         if (out->page < 2048 || out->page > 65536 || (out->page & (out->page - 1)))
                 return "its page size is not a power of two from 2 KiB to 64 KiB";
+        if (out->dt_size)
+        {
+                positive at = build_bootimg_dt_at(out);
+
+                //      A table is at least its 12-byte header, and it has to
+                //      lie inside the file.
+                if (out->dt_size < 12 || at > image->size || image->size - at < out->dt_size ||
+                    memory_compare(h + at, "QCDT", 4))
+                        return "its header version is not one of 0 to 4, and no QCDT table is where its dt_size is";
+        }
         return null;
 }
-
-static positive build_pages(positive bytes, positive page) { return (bytes + page - 1) / page * page; }
 
 //      a + b, or the largest value when the sum would wrap.
 static positive build_add(positive a, positive b) { return a > (positive)-1 - b ? (positive)-1 : a + b; }
@@ -200,6 +254,9 @@ static positive build_bootimg_reach(build_bootimg_header address_to b)
                 return b->version == 4 ? build_extend(reach, at, b->signature_size) : reach;
         reach = build_extend(reach, at, b->second_size);
         at += build_pages(b->second_size, page);
+        //      A version 0 header's QCDT table takes the second stage's place.
+        if (b->version == 0)
+                reach = build_extend(reach, at, b->dt_size);
         if (b->version >= 1 && b->recovery_dtbo_size)
         {
                 reach = build_extend(reach, b->recovery_dtbo_offset, b->recovery_dtbo_size);
@@ -222,6 +279,8 @@ static b32 build_bootimg_info(string_address path)
                 string_format(log_error, "bootimg-info: %s cannot be read, or is empty\n", path);
                 return 1;
         }
+        if (image.size >= 8 && !memory_compare(image.bytes, BUILD_VENDOR_MAGIC, 8))
+                return build_vendor_info(path, address_of image);
         reason = build_bootimg_read(address_of image, address_of b);
         if (reason)
         {
@@ -238,6 +297,10 @@ static b32 build_bootimg_info(string_address path)
                               build_bootimg_hex(b.ramdisk_addr, 8, hex[1]), build_bootimg_hex(b.second_addr, 8, hex[2]),
                               build_bootimg_hex(b.tags_addr, 8, hex[3]));
                 string_format(log, "name %s\n", (string_address)b.name);
+                if (b.dt_size)
+                        string_format(log, "dt_size %p (a QCDT table: version %p, %p entries)\n", (positive)b.dt_size,
+                                      (positive)build_le32(image.bytes + build_bootimg_dt_at(address_of b) + 4),
+                                      (positive)build_le32(image.bytes + build_bootimg_dt_at(address_of b) + 8));
         }
         if (b.version >= 1)
                 string_format(log, "recovery_dtbo_size %p\nrecovery_dtbo_offset %p\n", (positive)b.recovery_dtbo_size,
@@ -352,9 +415,17 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
         if (dtb_path && dtb_path[0] && !build_map_file(dtb_path, address_of dtb))
                 return build_die(build_join("bootimg: cannot read the device tree ", dtb_path, null));
 
-        bool appended = b.version < 2 && dtb.size;
+        //      A QCDT table (its magic) is a version 0 image's device tree, which
+        //      goes where the second stage is, after the ramdisk, and not
+        //      appended to the kernel.
+        bool qcdt = dtb.size >= 4 && !memory_compare(dtb.bytes, "QCDT", 4);
+        bool appended = b.version < 2 && dtb.size && !qcdt;
         positive kernel_bytes = kernel.size + (appended ? dtb.size : 0);
-        positive dtb_bytes = b.version == 2 ? dtb.size : 0;
+        positive dtb_bytes = b.version == 2 || qcdt ? dtb.size : 0;
+
+        if (qcdt && b.version)
+                return build_die("bootimg: a QCDT table goes in a version 0 image, whose second stage it takes; a "
+                                 "version 1 or 2 image takes a device tree, and a version 3 or 4 one a vendor_boot");
         if (kernel_bytes > 0xffffffff || ramdisk.size > 0xffffffff || dtb_bytes > 0xffffffff)
                 return build_die("bootimg: a section is larger than a header's 32-bit size field holds");
 
@@ -428,7 +499,9 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
                 build_put32(h + 28, b.second_addr);
                 build_put32(h + 32, b.tags_addr);
                 build_put32(h + 36, (p32)page);
-                build_put32(h + 40, b.version);
+                //      A QCDT table's size is in this field, where header_version
+                //      is in every other image.
+                build_put32(h + 40, qcdt ? (p32)dtb_bytes : b.version);
                 build_put32(h + 44, b.os_version);
                 memory_copy(h + 48, "moonwater", 9);
                 if (split)
@@ -484,7 +557,675 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
                 string_format(log, "bootimg: command line of %p bytes: %p in cmdline, %p in extra_cmdline\n",
                               (positive)cmdline_length, split, args_extra);
         string_format(log, "bootimg: %s, header %p, page %p, %p bytes%s\n", out, (positive)b.version, page, total,
-                      b.version >= 3 ? " (the device tree goes in vendor_boot)" : "");
+                      b.version >= 3 ? " (the device tree goes in vendor_boot)"
+                                     : qcdt ? " (the device tree is a QCDT table)" : "");
         log_flush();
+        return 0;
+}
+
+/*      vendor_boot, which a version 3 or 4 phone takes its device tree and its
+        vendor ramdisk from, and which vendorbootimg writes (AOSP's
+        vendor_boot_img_hdr_v3 and _v4 in bootimg.h). The header is 2112 bytes,
+        or 2128 in version 4, and each field sits at its offset from the start:
+        magic 0, header_version 8, page_size 12, kernel_addr 16, ramdisk_addr
+        20, vendor_ramdisk_size 24, cmdline 28 (2048 bytes), tags_addr 2076,
+        name 2080 (16 bytes), header_size 2096, dtb_size 2100, dtb_addr 2104
+        (8 bytes). Version 4 adds vendor_ramdisk_table_size 2112,
+        vendor_ramdisk_table_entry_num 2116, vendor_ramdisk_table_entry_size
+        2120 and bootconfig_size 2124. Every section starts on a page boundary,
+        and the header takes the pages it fills: the vendor ramdisk, the device
+        tree, then in version 4 the table and the bootconfig. A table entry is
+        108 bytes: ramdisk_size, ramdisk_offset, ramdisk_type, ramdisk_name (32
+        bytes) and board_id (16 words). */
+#define BUILD_VENDOR_ARGS 2048
+#define BUILD_VENDOR_HEADER_V3 2112
+#define BUILD_VENDOR_HEADER_V4 2128
+#define BUILD_VENDOR_NAME 32
+#define BUILD_VENDOR_ENTRY 108
+#define BUILD_VENDOR_TYPE_PLATFORM 1
+
+//      The load addresses vendorbootimg gives, the spec's at base zero that
+//      build_bootimg gives a version 0 image: the kernel at 0x8000, the
+//      ramdisk at 16 MiB, the tags at 0x100 and the device tree at 31 MiB.
+#define BUILD_VENDOR_KERNEL 0x00008000
+#define BUILD_VENDOR_RAMDISK 0x01000000
+#define BUILD_VENDOR_TAGS 0x00000100
+#define BUILD_VENDOR_DTB 0x01f00000
+
+typedef struct build_vendor_header
+{
+        p32 version, page, kernel_addr, ramdisk_addr, ramdisk_size, tags_addr, header_size, dtb_size;
+        p32 table_size, table_entries, entry_size, bootconfig_size;
+        p64 dtb_addr;
+        p8 cmdline[BUILD_VENDOR_ARGS + 1], name[16 + 1];
+} build_vendor_header;
+
+//      Reads a vendor_boot header. The reason it refuses an image is returned,
+//      and null is returned for one it reads.
+static string_address build_vendor_read(build_mapped address_to image, build_vendor_header address_to out)
+{
+        p8 address_to h = image->bytes;
+
+        memory_fill(out, 0, sizeof *out);
+        if (image->size < BUILD_VENDOR_HEADER_V3)
+                return "it is shorter than a vendor_boot header";
+        if (memory_compare(h, BUILD_VENDOR_MAGIC, 8))
+                return "it has no VNDRBOOT magic at its start";
+        out->version = build_le32(h + 8);
+        if (out->version != 3 && out->version != 4)
+                return "its header version is not 3 or 4";
+        if (out->version == 4 && image->size < BUILD_VENDOR_HEADER_V4)
+                return "it is shorter than a version 4 vendor_boot header";
+        out->page = build_le32(h + 12);
+        if (out->page < 2048 || out->page > 65536 || (out->page & (out->page - 1)))
+                return "its page size is not a power of two from 2 KiB to 64 KiB";
+        out->kernel_addr = build_le32(h + 16);
+        out->ramdisk_addr = build_le32(h + 20);
+        out->ramdisk_size = build_le32(h + 24);
+        memory_copy(out->cmdline, h + 28, BUILD_VENDOR_ARGS);
+        out->tags_addr = build_le32(h + 2076);
+        memory_copy(out->name, h + 2080, 16);
+        out->header_size = build_le32(h + 2096);
+        out->dtb_size = build_le32(h + 2100);
+        out->dtb_addr = build_le64(h + 2104);
+        if (out->version == 4)
+        {
+                out->table_size = build_le32(h + 2112);
+                out->table_entries = build_le32(h + 2116);
+                out->entry_size = build_le32(h + 2120);
+                out->bootconfig_size = build_le32(h + 2124);
+        }
+        return null;
+}
+
+//      How far into the image the sections reach. Each starts on a page
+//      boundary after the one before, and the last one is not padded.
+static positive build_vendor_reach(build_vendor_header address_to b)
+{
+        positive page = b->page;
+        positive reach = b->version == 4 ? BUILD_VENDOR_HEADER_V4 : BUILD_VENDOR_HEADER_V3;
+        positive at = build_pages(reach, page);
+
+        reach = build_extend(reach, at, b->ramdisk_size);
+        at += build_pages(b->ramdisk_size, page);
+        reach = build_extend(reach, at, b->dtb_size);
+        at += build_pages(b->dtb_size, page);
+        reach = build_extend(reach, at, b->table_size);
+        at += build_pages(b->table_size, page);
+        return build_extend(reach, at, b->bootconfig_size);
+}
+
+static b32 build_vendor_info(string_address path, build_mapped address_to image)
+{
+        build_vendor_header b;
+        string_address reason = build_vendor_read(image, address_of b);
+        p8 hex[4][19];
+        positive reach;
+
+        if (reason)
+        {
+                string_format(log_error, "bootimg-info: %s is not a vendor_boot image: %s\n", path, reason);
+                build_unmap(image);
+                return 1;
+        }
+        reach = build_vendor_reach(address_of b);
+        if (reach > image->size)
+        {
+                string_format(log_error, "bootimg-info: %s is truncated: its sections reach %p bytes and the file has %p\n",
+                              path, reach, image->size);
+                build_unmap(image);
+                return 1;
+        }
+        string_format(log, "header_version %p\npage_size %p\nkernel_addr %s\nramdisk_addr %s\n"
+                      "vendor_ramdisk_size %p\ntags_addr %s\nname %s\nheader_size %p\ndtb_size %p\ndtb_addr %s\n",
+                      (positive)b.version, (positive)b.page, build_bootimg_hex(b.kernel_addr, 8, hex[0]),
+                      build_bootimg_hex(b.ramdisk_addr, 8, hex[1]), (positive)b.ramdisk_size,
+                      build_bootimg_hex(b.tags_addr, 8, hex[2]), (string_address)b.name, (positive)b.header_size,
+                      (positive)b.dtb_size, build_bootimg_hex(b.dtb_addr, b.dtb_addr >> 32 ? 16 : 8, hex[3]));
+        string_format(log, "cmdline %s\n", (string_address)b.cmdline);
+        if (b.version == 4)
+        {
+                positive table_at = build_pages(BUILD_VENDOR_HEADER_V4, b.page) + build_pages(b.ramdisk_size, b.page) +
+                                    build_pages(b.dtb_size, b.page);
+
+                string_format(log, "vendor_ramdisk_table_size %p\nvendor_ramdisk_table_entry_num %p\n"
+                              "vendor_ramdisk_table_entry_size %p\nbootconfig_size %p\n",
+                              (positive)b.table_size, (positive)b.table_entries, (positive)b.entry_size,
+                              (positive)b.bootconfig_size);
+                //      Each entry is listed when the table holds whole entries
+                //      of at least the 44 bytes that reach the name.
+                for (positive i = 0; i < b.table_entries && b.entry_size >= 44 &&
+                                      (positive)b.table_entries * b.entry_size <= b.table_size; i++)
+                {
+                        p8 address_to e = image->bytes + table_at + i * b.entry_size;
+                        p8 name[BUILD_VENDOR_NAME + 1];
+
+                        memory_copy(name, e + 12, BUILD_VENDOR_NAME);
+                        name[BUILD_VENDOR_NAME] = 0;
+                        string_format(log, "vendor_ramdisk %p: name %s, type %p, size %p, offset %p\n", i,
+                                      (string_address)name, (positive)build_le32(e + 8), (positive)build_le32(e),
+                                      (positive)build_le32(e + 4));
+                }
+        }
+        log_flush();
+        build_unmap(image);
+        return 0;
+}
+
+//      Writes a vendor_boot image: the header, the vendor ramdisk, the device
+//      tree and, in version 4, the table. A version 3 image needs its vendor
+//      ramdisk; a version 4 one takes it as the table's single entry, of the
+//      platform type with an empty name, as mkbootimg writes it. The page is
+//      4096, the size a boot image of version 3 or 4 has.
+static b32 build_vendorbootimg(string_address out, string_address header, string_address dtb_path,
+                               string_address cmdline, string_address ramdisk_path)
+{
+        build_mapped dtb = {null, 0}, ramdisk = {null, 0}, image;
+        positive cmdline_length = cmdline ? string_length(cmdline) : 0;
+        positive page = 4096, header_size, ramdisk_at, dtb_at, table_at, table_size, entries, total;
+        bool v4;
+        p8 address_to h;
+        string_address part;
+        bool written;
+        bipolar renamed;
+
+        if (header[0] != 'v' || (header[1] != '3' && header[1] != '4') || header[2])
+                return build_die(build_join("vendorbootimg: the header version is v3 or v4, not ", header, null));
+        v4 = header[1] == '4';
+        header_size = v4 ? BUILD_VENDOR_HEADER_V4 : BUILD_VENDOR_HEADER_V3;
+        if (cmdline_length >= BUILD_VENDOR_ARGS)
+                return build_die("vendorbootimg: the command line is longer than the 2048 bytes of vendor_cmdline "
+                                 "holds, with its NUL");
+        if (!build_map_file(dtb_path, address_of dtb))
+                return build_die(build_join("vendorbootimg: cannot read the device tree ", dtb_path, null));
+        if (dtb.size < 4 || build_be32(dtb.bytes) != 0xd00dfeedu)
+                return build_die(build_join("vendorbootimg: ", dtb_path, " is not a device tree (no flattened "
+                                            "device tree magic)", null));
+        if (ramdisk_path && ramdisk_path[0] && !build_map_file(ramdisk_path, address_of ramdisk))
+                return build_die(build_join("vendorbootimg: cannot read the vendor ramdisk ", ramdisk_path, null));
+        if (!v4 && !ramdisk.size)
+                return build_die("vendorbootimg: a version 3 vendor_boot takes a vendor ramdisk; give one, or write "
+                                 "version 4");
+        if (ramdisk.size > 0xffffffff || dtb.size > 0xffffffff)
+                return build_die("vendorbootimg: a section is larger than a header's 32-bit size field holds");
+
+        entries = v4 && ramdisk.size ? 1 : 0;
+        table_size = entries * BUILD_VENDOR_ENTRY;
+        ramdisk_at = build_pages(header_size, page);
+        dtb_at = ramdisk_at + build_pages(ramdisk.size, page);
+        table_at = dtb_at + build_pages(dtb.size, page);
+        total = table_at + build_pages(table_size, page);
+
+        h = build_anon(total);
+        if (!h)
+                return build_die("vendorbootimg: no memory for the image");
+        image.bytes = h;
+        image.size = total;
+        memory_copy(h, BUILD_VENDOR_MAGIC, 8);
+        build_put32(h + 8, v4 ? 4 : 3);
+        build_put32(h + 12, (p32)page);
+        build_put32(h + 16, BUILD_VENDOR_KERNEL);
+        build_put32(h + 20, BUILD_VENDOR_RAMDISK);
+        build_put32(h + 24, (p32)ramdisk.size);
+        if (cmdline_length)
+                memory_copy(h + 28, cmdline, cmdline_length);
+        build_put32(h + 2076, BUILD_VENDOR_TAGS);
+        memory_copy(h + 2080, "moonwater", 9);
+        build_put32(h + 2096, header_size);
+        build_put32(h + 2100, (p32)dtb.size);
+        build_put64(h + 2104, BUILD_VENDOR_DTB);
+        if (v4)
+        {
+                build_put32(h + 2112, (p32)table_size);
+                build_put32(h + 2116, (p32)entries);
+                build_put32(h + 2120, BUILD_VENDOR_ENTRY);
+                //      The bootconfig size stays 0: there is no bootconfig section.
+        }
+        if (ramdisk.size)
+                memory_copy(h + ramdisk_at, ramdisk.bytes, ramdisk.size);
+        memory_copy(h + dtb_at, dtb.bytes, dtb.size);
+        if (entries)
+        {
+                p8 address_to e = h + table_at;
+
+                //      The entry's size, its offset in the section (the start),
+                //      its type. The name and the board_id stay empty.
+                build_put32(e, (p32)ramdisk.size);
+                build_put32(e + 4, 0);
+                build_put32(e + 8, BUILD_VENDOR_TYPE_PLATFORM);
+        }
+        //      Written beside the name and renamed over it once whole, as
+        //      build_bootimg does.
+        part = build_join(out, ".part", null);
+        written = build_write_file(part, (string_address)h, total);
+        renamed = written ? (bipolar)system_rename_at(AT_FDCWD, part, AT_FDCWD, out, 0) : -1;
+        build_unmap(address_of image);
+        build_unmap(address_of dtb);
+        build_unmap(address_of ramdisk);
+        if (renamed < 0)
+                return build_die(build_join("vendorbootimg: cannot write ", out, null));
+        string_format(log, "vendorbootimg: %s, header v%p, page %p, %p bytes: device tree %p bytes, vendor ramdisk %p "
+                      "bytes, table %p bytes\n", out, (positive)(v4 ? 4 : 3), page, total, dtb.size, ramdisk.size,
+                      table_size);
+        log_flush();
+        return 0;
+}
+
+/*      A Qualcomm device table (QCDT) in dtbtool's format, which dtbtool writes
+        as version 3 whatever its trees hold. It is "QCDT", the version and the
+        number of entries, 12 bytes; then a 40-byte entry for each device tree
+        entry: chipset, platform, subtype and soc revision, the four pmic ids,
+        the offset of the device tree from the magic and its size; then a zero
+        word, the table padded to a page, and the device trees, each from a page
+        boundary. Entries that share a device tree share its offset.
+
+        The entries come from the device trees' properties. qcom,msm-id is
+        chipset and revision pairs, qcom,board-id is platform and subtype
+        pairs, and qcom,pmic-id is sets of four; a tree with qcom,board-id
+        gives every msm-id pair with every board-id pair and every pmic set (the
+        zero set when it has none). A tree with qcom,msm-id triplets and no
+        board-id gives chipset, platform and revision of each triplet, with
+        subtype zero, which is how dtbtool's version 1 reads them.
+
+        The table is sorted by chipset, platform, subtype and revision. Entries
+        that tie on those keep the order dtbtool gives them: within a tree its
+        lists put the first item first and the rest last to first, and the
+        trees are taken in the order they are named on the command line (where
+        dtbtool reads a directory in whatever order readdir returns). Entries
+        from different trees that tie on all four keys and on the pmic ids are
+        refused. */
+#define BUILD_QCDT_MAGIC "QCDT"
+#define BUILD_QCDT_VERSION 3
+#define BUILD_QCDT_PAGE 2048
+#define BUILD_QCDT_ENTRY 40
+#define BUILD_FDT_MAGIC 0xd00dfeedu
+#define BUILD_QCDT_MSM "qcom,msm-id"
+#define BUILD_QCDT_BOARD "qcom,board-id"
+#define BUILD_QCDT_PMIC "qcom,pmic-id"
+
+typedef struct build_fdt_cells
+{
+        positive count[3];
+        p32 address_to cells[3];
+} build_fdt_cells;
+
+typedef struct build_qcdt_entry
+{
+        p32 chipset, platform, subtype, revision, pmic[4];
+        positive file;
+} build_qcdt_entry;
+
+typedef struct build_qcdt_file
+{
+        string_address path;
+        build_mapped image;
+        build_fdt_cells cells;
+        positive entries, offset, size;
+        bool placed;
+} build_qcdt_file;
+
+//      Which of the three properties a name is: 0 for qcom,msm-id, 1 for
+//      qcom,board-id, 2 for qcom,pmic-id, and -1 for any other.
+static b32 build_qcdt_kind(p8 address_to name, positive length)
+{
+        if (length == sizeof BUILD_QCDT_MSM - 1 && !memory_compare(name, BUILD_QCDT_MSM, length))
+                return 0;
+        if (length == sizeof BUILD_QCDT_BOARD - 1 && !memory_compare(name, BUILD_QCDT_BOARD, length))
+                return 1;
+        if (length == sizeof BUILD_QCDT_PMIC - 1 && !memory_compare(name, BUILD_QCDT_PMIC, length))
+                return 2;
+        return -1;
+}
+
+/*      Walks a flattened device tree (a dtb) and finds the cells of the three
+        properties, at any node. With fill false it only counts them, so the
+        caller can allocate; with fill true it stores them, the counts having
+        been cleared. The reason the file is not a tree is returned, or null. */
+static string_address build_fdt_walk(p8 address_to dtb, positive size, bool fill, build_fdt_cells address_to got)
+{
+        positive total, structure, structure_size, strings, strings_size, at, stop;
+
+        if (size < 40 || build_be32(dtb) != BUILD_FDT_MAGIC)
+                return "it has no flattened device tree magic";
+        total = build_be32(dtb + 4);
+        structure = build_be32(dtb + 8);
+        strings = build_be32(dtb + 12);
+        strings_size = build_be32(dtb + 32);
+        structure_size = build_be32(dtb + 36);
+        if (total > size || structure > total || structure_size > total - structure || strings > total ||
+            strings_size > total - strings)
+                return "its blocks are outside the file";
+        at = structure;
+        stop = structure + structure_size;
+        while (at + 4 <= stop)
+        {
+                p32 token = build_be32(dtb + at);
+
+                at += 4;
+                if (token == 1)
+                {
+                        //      FDT_BEGIN_NODE: the name, NUL-ended, then padded to 4.
+                        while (at < stop && dtb[at])
+                                at++;
+                        if (at >= stop)
+                                return "a node name runs past the structure block";
+                        at = (at + 4) & ~(positive)3;
+                }
+                else if (token == 2 || token == 4)
+                        continue;
+                else if (token == 3)
+                {
+                        //      FDT_PROP: the value's length, the name's offset in the
+                        //      strings block, then the value, padded to 4.
+                        positive length, name_at, name_length = 0;
+                        b32 kind;
+
+                        if (at + 8 > stop)
+                                return "a property header runs past the structure block";
+                        length = build_be32(dtb + at);
+                        name_at = build_be32(dtb + at + 4);
+                        at += 8;
+                        if (length > stop - at)
+                                return "a property's value runs past the structure block";
+                        if (name_at >= strings_size)
+                                return "a property name is outside the strings block";
+                        while (name_at + name_length < strings_size && dtb[strings + name_at + name_length])
+                                name_length++;
+                        if (name_at + name_length >= strings_size)
+                                return "a property name runs past the strings block";
+                        kind = build_qcdt_kind(dtb + strings + name_at, name_length);
+                        if (kind >= 0)
+                        {
+                                positive cells = length / 4;
+
+                                if (length % 4)
+                                        return "a device tree property is not whole cells";
+                                for (positive i = 0; fill && i < cells; i++)
+                                        got->cells[kind][got->count[kind] + i] = build_be32(dtb + at + 4 * i);
+                                got->count[kind] += cells;
+                        }
+                        at = (at + length + 3) & ~(positive)3;
+                }
+                else if (token == 9)
+                        break;
+                else
+                        return "its structure block has a token that is not one";
+        }
+        return null;
+}
+
+//      The order of the table: chipset, platform, subtype, then revision. Entries
+//      that tie on all four keep the order they came in.
+static bool build_qcdt_before(build_qcdt_entry address_to a, build_qcdt_entry address_to b)
+{
+        if (a->chipset != b->chipset)
+                return a->chipset < b->chipset;
+        if (a->platform != b->platform)
+                return a->platform < b->platform;
+        if (a->subtype != b->subtype)
+                return a->subtype < b->subtype;
+        return a->revision < b->revision;
+}
+
+static bool build_qcdt_tied(build_qcdt_entry address_to a, build_qcdt_entry address_to b)
+{
+        return a->chipset == b->chipset && a->platform == b->platform && a->subtype == b->subtype &&
+               a->revision == b->revision;
+}
+
+static bool build_qcdt_same(build_qcdt_entry address_to a, build_qcdt_entry address_to b)
+{
+        return build_qcdt_tied(a, b) && a->pmic[0] == b->pmic[0] && a->pmic[1] == b->pmic[1] &&
+               a->pmic[2] == b->pmic[2] && a->pmic[3] == b->pmic[3];
+}
+
+static fn build_qcdt_sort(build_qcdt_entry address_to e, positive count)
+{
+        for (positive i = 1; i < count; i++)
+        {
+                build_qcdt_entry held = e[i];
+                positive j = i;
+
+                while (j > 0 && build_qcdt_before(&held, &e[j - 1]))
+                {
+                        e[j] = e[j - 1];
+                        j--;
+                }
+                e[j] = held;
+        }
+}
+
+//      The index of the t-th item of a list of n items as dtbtool builds it,
+//      putting each new item just after the first: the first item, then the
+//      last, the one before it, and so on down to the second.
+static positive build_qcdt_listed(positive t, positive n)
+{
+        return t ? n - t : 0;
+}
+
+static fn build_qcdt_reverse(build_qcdt_entry address_to e, positive count)
+{
+        for (positive i = 0, j = count; i + 1 < j; i++, j--)
+        {
+                build_qcdt_entry held = e[i];
+
+                e[i] = e[j - 1];
+                e[j - 1] = held;
+        }
+}
+
+//      How many entries a device tree gives, or the reason it gives none.
+static string_address build_qcdt_shape(build_qcdt_file address_to f)
+{
+        positive msm = f->cells.count[0], board = f->cells.count[1], pmic = f->cells.count[2];
+
+        if (!board)
+        {
+                if (pmic)
+                        return "it has qcom,pmic-id but no qcom,board-id";
+                if (!msm)
+                        return "it has no qcom,msm-id";
+                if (msm % 3)
+                        return "its qcom,msm-id is not chipset, platform and revision triplets";
+                f->entries = msm / 3;
+                return null;
+        }
+        if (!msm)
+                return "it has qcom,board-id but no qcom,msm-id";
+        if (msm % 2)
+                return "its qcom,msm-id is not chipset and revision pairs";
+        if (board % 2)
+                return "its qcom,board-id is not platform and subtype pairs";
+        if (pmic % 4)
+                return "its qcom,pmic-id is not sets of four ids";
+        f->entries = msm / 2 * (board / 2) * (pmic ? pmic / 4 : 1);
+        return null;
+}
+
+static b32 build_qcdt(string_address out, string_address address_to paths, positive count)
+{
+        build_qcdt_file address_to files = (build_qcdt_file address_to)build_anon(count * sizeof(build_qcdt_file));
+        build_qcdt_entry address_to entries;
+        build_mapped entry_table = {null, 0}, table = {null, 0};
+        positive total_entries = 0, kept = 0, n = 0, header, expected, total;
+        string_address part;
+        bool written;
+        bipolar renamed;
+
+        if (!files)
+                return build_die("qcdt: no memory for the device trees");
+        for (positive d = 0; d < count; d++)
+        {
+                build_qcdt_file address_to f = &files[d];
+                string_address reason;
+
+                f->path = paths[d];
+                if (!build_map_file(f->path, address_of f->image))
+                        return build_die(build_join("qcdt: cannot read the device tree ", f->path, null));
+                reason = build_fdt_walk(f->image.bytes, f->image.size, false, address_of f->cells);
+                if (reason)
+                        return build_die(build_join("qcdt: ", f->path, " is not a device tree: ", reason, null));
+                //      The first walk counted the cells; the second fills arrays
+                //      of exactly that size.
+                for (b32 k = 0; k < 3; k++)
+                {
+                        f->cells.cells[k] = (p32 address_to)build_anon(f->cells.count[k] * sizeof(p32));
+                        if (f->cells.count[k] && !f->cells.cells[k])
+                                return build_die("qcdt: no memory for a device tree's properties");
+                        f->cells.count[k] = 0;
+                }
+                build_fdt_walk(f->image.bytes, f->image.size, true, address_of f->cells);
+                reason = build_qcdt_shape(f);
+                if (reason)
+                        return build_die(build_join("qcdt: ", f->path, " ", reason, null));
+                total_entries += f->entries;
+                //      dtbtool's size: the file rounded up to the next page, and
+                //      a whole page more when it already ends on one.
+                f->size = f->image.size + (BUILD_QCDT_PAGE - f->image.size % BUILD_QCDT_PAGE);
+        }
+
+        entries = (build_qcdt_entry address_to)build_anon(total_entries * sizeof(build_qcdt_entry));
+        if (!entries)
+                return build_die("qcdt: no memory for the entries");
+        entry_table.bytes = (p8 address_to)entries;
+        entry_table.size = total_entries * sizeof(build_qcdt_entry);
+        for (positive d = 0; d < count; d++)
+        {
+                build_qcdt_file address_to f = &files[d];
+                positive msm = f->cells.count[0], board = f->cells.count[1], pmic = f->cells.count[2];
+                positive sets = pmic ? pmic / 4 : 1, first = n;
+
+                if (!board)
+                {
+                        for (positive i = 0; i < msm / 3; i++, n++)
+                        {
+                                p32 address_to c = f->cells.cells[0] + 3 * i;
+
+                                entries[n].chipset = c[0];
+                                entries[n].platform = c[1];
+                                entries[n].revision = c[2];
+                                entries[n].file = d;
+                        }
+                }
+                else
+                {
+                        //      dtbtool builds each list by putting every item after its
+                        //      first, so its entries come out in the order the lists
+                        //      give (build_qcdt_listed), and that is the order they
+                        //      are offered to the table.
+                        for (positive ti = 0; ti < msm / 2; ti++)
+                                for (positive tj = 0; tj < board / 2; tj++)
+                                        for (positive tk = 0; tk < sets; tk++, n++)
+                                        {
+                                                positive i = build_qcdt_listed(ti, msm / 2), j = build_qcdt_listed(tj, board / 2),
+                                                         k = build_qcdt_listed(tk, sets);
+                                                build_qcdt_entry address_to e = &entries[n];
+
+                                                e->chipset = f->cells.cells[0][2 * i];
+                                                e->revision = f->cells.cells[0][2 * i + 1];
+                                                e->platform = f->cells.cells[1][2 * j];
+                                                e->subtype = f->cells.cells[1][2 * j + 1];
+                                                for (positive q = 0; pmic && q < 4; q++)
+                                                        e->pmic[q] = f->cells.cells[2][4 * k + q];
+                                                e->file = d;
+                                        }
+                        //      The first entry is offered first, then the rest last to
+                        //      first, as dtbtool offers its list: that fixes the order
+                        //      of entries that tie on chipset, platform, subtype and
+                        //      revision.
+                        build_qcdt_reverse(entries + first + 1, f->entries - 1);
+                }
+        }
+
+        //      Sorted, and an entry that repeats one from the same tree is
+        //      dropped; one that repeats another tree's is refused, since
+        //      which tree it should be is not known.
+        build_qcdt_sort(entries, total_entries);
+        for (positive i = 0; i < total_entries; i++)
+        {
+                build_qcdt_entry address_to e = &entries[i];
+                bool duplicate = false;
+
+                for (positive j = kept; j > 0 && build_qcdt_tied(&entries[j - 1], e); j--)
+                        if (build_qcdt_same(&entries[j - 1], e))
+                        {
+                                if (entries[j - 1].file != e->file)
+                                        return build_die(build_join("qcdt: ", files[e->file].path, " and ",
+                                                                    files[entries[j - 1].file].path,
+                                                                    " give the same chipset, platform, subtype, "
+                                                                    "revision and pmic ids", null));
+                                duplicate = true;
+                                break;
+                        }
+                if (!duplicate)
+                        entries[kept++] = *e;
+        }
+
+        //      Each device tree follows the table at a page boundary. dtbtool's
+        //      table padding is the page's rest, a whole page when the table
+        //      already ends on one, and the offsets follow that.
+        header = 12 + BUILD_QCDT_ENTRY * kept + 4;
+        expected = header + (BUILD_QCDT_PAGE - header % BUILD_QCDT_PAGE);
+        for (positive i = 0; i < kept; i++)
+        {
+                build_qcdt_file address_to f = &files[entries[i].file];
+
+                if (!f->placed)
+                {
+                        f->placed = true;
+                        f->offset = expected;
+                        expected += f->size;
+                }
+        }
+        total = expected;
+        if (total > 0xffffffff)
+                return build_die("qcdt: the table is larger than its 32-bit offsets hold");
+
+        table.bytes = build_anon(total);
+        table.size = total;
+        if (!table.bytes)
+                return build_die("qcdt: no memory for the table");
+        memory_copy(table.bytes, BUILD_QCDT_MAGIC, 4);
+        build_put32(table.bytes + 4, BUILD_QCDT_VERSION);
+        build_put32(table.bytes + 8, (p32)kept);
+        for (positive i = 0; i < kept; i++)
+        {
+                build_qcdt_entry address_to e = &entries[i];
+                build_qcdt_file address_to f = &files[e->file];
+                p8 address_to at = table.bytes + 12 + BUILD_QCDT_ENTRY * i;
+
+                build_put32(at, e->chipset);
+                build_put32(at + 4, e->platform);
+                build_put32(at + 8, e->subtype);
+                build_put32(at + 12, e->revision);
+                for (positive q = 0; q < 4; q++)
+                        build_put32(at + 16 + 4 * q, e->pmic[q]);
+                build_put32(at + 32, (p32)f->offset);
+                build_put32(at + 36, (p32)f->size);
+        }
+        for (positive d = 0; d < count; d++)
+                memory_copy(table.bytes + files[d].offset, files[d].image.bytes, files[d].image.size);
+
+        part = build_join(out, ".part", null);
+        written = build_write_file(part, (string_address)table.bytes, total);
+        renamed = written ? (bipolar)system_rename_at(AT_FDCWD, part, AT_FDCWD, out, 0) : -1;
+        if (renamed < 0)
+                return build_die(build_join("qcdt: cannot write ", out, null));
+        string_format(log, "qcdt: %s, version %p, %p entries from %p device trees, %p bytes\n", out,
+                      (positive)BUILD_QCDT_VERSION, kept, count, total);
+        for (positive i = 0; i < kept; i++)
+        {
+                build_qcdt_entry address_to e = &entries[i];
+
+                string_format(log, "qcdt: chipset %p, platform %p, subtype %p, revision %p, pmic %p %p %p %p: %s\n",
+                              (positive)e->chipset, (positive)e->platform, (positive)e->subtype,
+                              (positive)e->revision, (positive)e->pmic[0], (positive)e->pmic[1],
+                              (positive)e->pmic[2], (positive)e->pmic[3], files[e->file].path);
+        }
+        log_flush();
+        build_unmap(address_of table);
+        build_unmap(address_of entry_table);
+        for (positive d = 0; d < count; d++)
+                build_unmap(address_of files[d].image);
         return 0;
 }

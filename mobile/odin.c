@@ -1,0 +1,729 @@
+/*
+        Samsung's download side, the Odin 3 protocol: what a Samsung phone in
+        Download Mode takes its images with, as fastboot.c is what a fastboot
+        phone takes them with. (mobile/odin.c: src/build/build.c includes it,
+        so it is ./build's.)
+
+            build odin <usb device> <interface[:alt]> <out endpoint> <in endpoint> info
+            build odin <usb device> <interface[:alt]> <out endpoint> <in endpoint> pit <out file>
+            build odin <usb device> <interface[:alt]> <out endpoint> <in endpoint> flash <partition> <file>
+            build odin <usb device> <interface[:alt]> <out endpoint> <in endpoint> reboot
+
+        mobile/phone.sh finds the phone in sysfs: a Samsung (vendor 04e8) whose
+        interface is the CDC data class (0a) with two bulk endpoints, and
+        passes that interface number, its alternate setting (zero when the
+        phone has one setting), the two endpoints in hex as sysfs spells them,
+        and the device node /dev/bus/usb/BBB/DDD. Linux's usbfs does the rest,
+        through the ioctls fastboot.c uses, so the machine needs no Samsung
+        tools.
+
+        The exchange is Heimdall's (github.com/Benjamin-Dobell/Heimdall):
+        BridgeManager.cpp for the order of the packets and the zero-length
+        transfers that go with them, the *Packet.h files for the words, and
+        libpit's PitData and PitEntry for the PIT's layout.
+
+        Every command begins with the handshake: "ODIN" is sent and "LOKE"
+        comes back. A session then begins, and the phone answers with one
+        word. Each packet after that is 1024 bytes, its words little-endian:
+        a type word (0x64 session, 0x65 PIT, 0x66 file transfer, 0x67 end of
+        session), a request word, and up to six more. The phone answers with 8
+        bytes, the type and one word. The PIT comes in parts of up to 500 bytes,
+        each asked for by a packet. A file goes in sequences of parts, each
+        part answered by 0x00 and its index in the sequence, and each sequence
+        closed by an end packet that names the partition's destination (the
+        phone's partition, or the modem's for a PIT entry whose binary type is
+        1), the sequence's bytes, the PIT entry's device type and, for the
+        phone, its identifier.
+
+        The part size is the phone's answer to the session's begin word, and
+        Heimdall reads that word as whether the phone allows a larger part.
+        Zero keeps the 128 KiB parts. Anything else is answered by asking for
+        1 MiB parts at once, which the phone must accept with zero.
+*/
+
+//      The ioctl that sets an interface's alternate setting: _IOR('U', 4, the
+//      two words of struct usbdevfs_setinterface).
+#define ODIN_SETINTERFACE 0x80085504u
+
+//      The packets' type words, from Heimdall's ControlPacket and the
+//      ResponsePacket types, with the requests under each.
+#define ODIN_TYPE_SESSION 0x64u
+#define ODIN_TYPE_PIT 0x65u
+#define ODIN_TYPE_FILE 0x66u
+#define ODIN_TYPE_END 0x67u
+#define ODIN_TYPE_PART 0x00u
+
+#define ODIN_SESSION_BEGIN 0u
+#define ODIN_SESSION_TOTAL 2u
+#define ODIN_SESSION_PART_SIZE 5u
+#define ODIN_PIT_DUMP 1u
+#define ODIN_PIT_PART 2u
+#define ODIN_PIT_END 3u
+#define ODIN_FILE_FLASH 0u
+#define ODIN_FILE_PART 2u
+#define ODIN_FILE_END 3u
+#define ODIN_END_SESSION 0u
+#define ODIN_END_REBOOT 1u
+
+//      The destinations in an end packet, and the binary types a PIT entry
+//      has: 0 is the application processor's partition, 1 the modem's.
+#define ODIN_TO_PHONE 0u
+#define ODIN_TO_MODEM 1u
+#define ODIN_BINARY_AP 0u
+#define ODIN_BINARY_CP 1u
+
+//      Sizes of the packets, and the PIT's layout (libpit: a 28-byte header,
+//      then 132-byte entries, each a binary type, a device type, an
+//      identifier, four words, the file's offset and size, and three 32-byte
+//      names with the partition's first).
+#define ODIN_CONTROL 1024u
+#define ODIN_ANSWER 8u
+#define ODIN_PIT_PART_MAX 500u
+#define ODIN_PIT_MAGIC 0x12349876u
+#define ODIN_PIT_HEADER 28u
+#define ODIN_PIT_ENTRY 132u
+#define ODIN_PIT_NAME 36u
+#define ODIN_PIT_NAME_LEN 32u
+
+//      Timeouts in milliseconds: Heimdall's defaults for a packet and a part,
+//      the 100 of its zero-length transfers, and the sequence end's, which
+//      takes two minutes once the phone has a larger part.
+#define ODIN_HANDSHAKE_MS 1000u
+#define ODIN_MS 3000u
+#define ODIN_EMPTY_MS 100u
+#define ODIN_SEQUENCE_MS 30000u
+#define ODIN_SEQUENCE_MS_LARGE 120000u
+
+//      Heimdall's part sizes and the parts a sequence holds for each: 128 KiB
+//      and 800, which is 100 MiB a sequence, when the phone keeps its own
+//      part size, and 1 MiB and 30 when it takes a larger one. A part that
+//      the phone refuses is sent again up to four more times.
+#define ODIN_PART_SMALL 131072u
+#define ODIN_PARTS_SMALL 800u
+#define ODIN_PART_LARGE 1048576u
+#define ODIN_PARTS_LARGE 30u
+#define ODIN_PART_RETRIES 4u
+
+//      Zero-length transfers that go before a packet and after it.
+#define ODIN_EMPTY_BEFORE 1u
+#define ODIN_EMPTY_AFTER 2u
+
+//      What the session's begin said, and the part size and sequence it
+//      gave. The part and sequence are what the phone's answer picks.
+typedef struct odin_session
+{
+        p32 answer;
+        positive part, parts, sequence_ms;
+} odin_session;
+
+//      The PIT the phone sent, in memory it was mapped into.
+typedef struct odin_pit
+{
+        p8 address_to bytes;
+        positive size;
+} odin_pit;
+
+//      The PIT entry a partition is flashed to: a modem's takes no identifier.
+typedef struct odin_target
+{
+        bool modem;
+        p32 device, identifier;
+} odin_target;
+
+//      Odin's transfers are fastboot's: the same usbfs bulk transfer, and the
+//      same link (fd, and the endpoints the phone was given). Their names are
+//      fastboot's, and the calls are the same.
+static bool odin_word(string_address text, string_address word)
+{
+        positive n = string_length(word);
+
+        return string_length(text) == n && !memory_compare(text, word, n);
+}
+
+//      A zero-length transfer, which the phone reads as a packet of its own.
+//      Heimdall does not check its result either, and a phone that takes it
+//      or not carries on the same.
+static fn odin_empty(fastboot_link address_to phone, p32 endpoint)
+{
+        p8 none = 0;
+
+        (void)fastboot_transfer(phone, endpoint, address_of none, 0, ODIN_EMPTY_MS);
+}
+
+//      Writes data as one transfer, with the zero-length transfers that go
+//      before it or after it.
+static bool odin_send(fastboot_link address_to phone, address_any data, positive length, p32 milliseconds,
+                      positive empties)
+{
+        if (empties & ODIN_EMPTY_BEFORE)
+                odin_empty(phone, phone->out);
+        if (!fastboot_send(phone, data, length, milliseconds))
+                return false;
+        if (empties & ODIN_EMPTY_AFTER)
+                odin_empty(phone, phone->out);
+        return true;
+}
+
+//      A control packet: 1024 bytes, the type and request words, and six
+//      more (null for zeros). Its zero-length transfers are the caller's.
+static bool odin_control(fastboot_link address_to phone, p32 type, p32 request, p32 address_to words,
+                         positive empties)
+{
+        p8 packet[ODIN_CONTROL];
+
+        memory_fill(packet, 0, sizeof packet);
+        build_put32(packet, type);
+        build_put32(packet + 4, request);
+        for (positive at = 0; at < 6; at++)
+                build_put32(packet + 8 + 4 * at, words ? words[at] : 0);
+        return odin_send(phone, packet, ODIN_CONTROL, ODIN_MS, empties);
+}
+
+//      The phone's answer: 8 bytes, a type word that must be the one asked
+//      for, then one word, which is copied to word. With a what, a failure is
+//      said on stderr; without one, it is quiet, as the file parts' answers
+//      are, which are retried.
+static bool odin_answer(fastboot_link address_to phone, p32 type, p32 milliseconds, p32 address_to word,
+                        string_address what)
+{
+        p8 packet[ODIN_ANSWER];
+        bipolar got = fastboot_transfer(phone, phone->in, packet, ODIN_ANSWER, milliseconds);
+        p32 answered;
+
+        if (got != (bipolar)ODIN_ANSWER)
+        {
+                if (what)
+                        string_format(log_error, "odin: %s: the phone did not answer in %p ms\n", what,
+                                      (positive)milliseconds);
+                return false;
+        }
+        answered = build_le32(packet);
+        if (answered != type)
+        {
+                if (what)
+                        string_format(log_error, "odin: %s: the phone answered with type %x, not %x\n", what,
+                                      (positive)answered, (positive)type);
+                return false;
+        }
+        *word = build_le32(packet + 4);
+        return true;
+}
+
+//      ODIN goes out, and LOKE comes back. The reply is read into seven bytes,
+//      so a longer one is refused, and only the four bytes LOKE are accepted.
+static bool odin_handshake(fastboot_link address_to phone)
+{
+        p8 hello[4] = {'O', 'D', 'I', 'N'};
+        p8 reply[7];
+        bipolar got;
+
+        if (fastboot_transfer(phone, phone->out, hello, 4, ODIN_HANDSHAKE_MS) != 4)
+        {
+                string_format(log_error, "odin: the phone did not take the handshake\n");
+                return false;
+        }
+        got = fastboot_transfer(phone, phone->in, reply, 7, ODIN_HANDSHAKE_MS);
+        if (got == 4 && !memory_compare(reply, "LOKE", 4))
+                return true;
+        string_format(log_error, "odin: the phone did not answer the handshake with LOKE\n");
+        return false;
+}
+
+//      Begins the session. The answer says whether the phone can take a larger
+//      file part: zero means it cannot, and the parts stay at 128 KiB, which is
+//      Heimdall's default. Anything else is answered by asking for 1 MiB parts,
+//      which the phone must accept with zero.
+static bool odin_begin(fastboot_link address_to phone, odin_session address_to session)
+{
+        p32 size[6] = {ODIN_PART_LARGE};
+        p32 accepted;
+
+        if (!odin_control(phone, ODIN_TYPE_SESSION, ODIN_SESSION_BEGIN, null, ODIN_EMPTY_AFTER) ||
+            !odin_answer(phone, ODIN_TYPE_SESSION, ODIN_MS, address_of session->answer, "session begin"))
+                return false;
+        session->part = ODIN_PART_SMALL;
+        session->parts = ODIN_PARTS_SMALL;
+        session->sequence_ms = ODIN_SEQUENCE_MS;
+        if (session->answer == 0)
+                return true;
+        if (!odin_control(phone, ODIN_TYPE_SESSION, ODIN_SESSION_PART_SIZE, size, ODIN_EMPTY_AFTER) ||
+            !odin_answer(phone, ODIN_TYPE_SESSION, ODIN_MS, address_of accepted, "file part size"))
+                return false;
+        if (accepted != 0)
+        {
+                string_format(log_error, "odin: the phone refused %p byte file parts, answering %x\n",
+                              (positive)ODIN_PART_LARGE, (positive)accepted);
+                return false;
+        }
+        session->part = ODIN_PART_LARGE;
+        session->parts = ODIN_PARTS_LARGE;
+        session->sequence_ms = ODIN_SEQUENCE_MS_LARGE;
+        return true;
+}
+
+//      Tells the phone the file's size, which the session totals in one
+//      32-bit word, before anything else is sent.
+static bool odin_total(fastboot_link address_to phone, p32 total)
+{
+        p32 words[6] = {total}, accepted;
+
+        if (!odin_control(phone, ODIN_TYPE_SESSION, ODIN_SESSION_TOTAL, words, ODIN_EMPTY_AFTER) ||
+            !odin_answer(phone, ODIN_TYPE_SESSION, ODIN_MS, address_of accepted, "session total bytes"))
+                return false;
+        if (accepted != 0)
+        {
+                string_format(log_error, "odin: the phone refused the session's total bytes, answering %x\n",
+                              (positive)accepted);
+                return false;
+        }
+        return true;
+}
+
+//      Ends the session, and with reboot the phone too: Heimdall sends the end
+//      and then the reboot, each answered.
+static bool odin_end(fastboot_link address_to phone, bool reboot)
+{
+        p32 answer;
+
+        if (!odin_control(phone, ODIN_TYPE_END, ODIN_END_SESSION, null, ODIN_EMPTY_AFTER) ||
+            !odin_answer(phone, ODIN_TYPE_END, ODIN_MS, address_of answer, "end of session"))
+                return false;
+        if (!reboot)
+                return true;
+        if (!odin_control(phone, ODIN_TYPE_END, ODIN_END_REBOOT, null, ODIN_EMPTY_AFTER) ||
+            !odin_answer(phone, ODIN_TYPE_END, ODIN_MS, address_of answer, "reboot"))
+                return false;
+        return true;
+}
+
+static fn odin_pit_free(odin_pit address_to pit)
+{
+        if (pit->bytes)
+                memory_free(pit->bytes, pit->size);
+        pit->bytes = null;
+        pit->size = 0;
+}
+
+//      The PIT, read the way Heimdall reads it: a dump request that answers
+//      the PIT's size, then one request a part, each answered by up to 500
+//      bytes, and an end. The parts run until the size is reached, and the
+//      zero-length transfer after the last one is read as Heimdall reads it.
+static bool odin_pit_read(fastboot_link address_to phone, odin_pit address_to pit)
+{
+        p32 size, closing;
+        positive at = 0;
+
+        pit->bytes = null;
+        pit->size = 0;
+        if (!odin_control(phone, ODIN_TYPE_PIT, ODIN_PIT_DUMP, null, ODIN_EMPTY_AFTER) ||
+            !odin_answer(phone, ODIN_TYPE_PIT, ODIN_MS, address_of size, "PIT size"))
+                return false;
+        if (size == 0)
+        {
+                string_format(log_error, "odin: the phone says its PIT is empty\n");
+                return false;
+        }
+        pit->bytes = memory_checked(size);
+        if (!pit->bytes)
+        {
+                string_format(log_error, "odin: no memory for a PIT of %p bytes\n", (positive)size);
+                return false;
+        }
+        pit->size = size;
+        for (p32 index = 0; at < pit->size; index++)
+        {
+                p32 part[6] = {index};
+                positive ask = pit->size - at < ODIN_PIT_PART_MAX ? pit->size - at : ODIN_PIT_PART_MAX;
+                bipolar got;
+
+                if (!odin_control(phone, ODIN_TYPE_PIT, ODIN_PIT_PART, part, ODIN_EMPTY_AFTER))
+                {
+                        string_format(log_error, "odin: the phone would not send PIT part %p\n", (positive)index);
+                        return false;
+                }
+                got = fastboot_transfer(phone, phone->in, pit->bytes + at, ask, ODIN_MS);
+                if (got <= 0)
+                {
+                        string_format(log_error, "odin: PIT part %p did not arrive\n", (positive)index);
+                        return false;
+                }
+                at += (positive)got;
+                if (at == pit->size)
+                        odin_empty(phone, phone->in);
+        }
+        if (!odin_control(phone, ODIN_TYPE_PIT, ODIN_PIT_END, null, ODIN_EMPTY_AFTER) ||
+            !odin_answer(phone, ODIN_TYPE_PIT, ODIN_MS, address_of closing, "PIT end"))
+                return false;
+        return true;
+}
+
+//      A PIT starts with its magic, and its entries must all fit in it. False
+//      says why on stderr.
+static bool odin_pit_check(odin_pit address_to pit)
+{
+        positive count;
+
+        if (pit->size < ODIN_PIT_HEADER || build_le32(pit->bytes) != ODIN_PIT_MAGIC)
+        {
+                string_format(log_error, "odin: the phone's PIT does not start with its magic\n");
+                return false;
+        }
+        count = build_le32(pit->bytes + 4);
+        if (count > (pit->size - ODIN_PIT_HEADER) / ODIN_PIT_ENTRY)
+        {
+                string_format(log_error, "odin: the phone's PIT says %p entries and is %p bytes\n", count, pit->size);
+                return false;
+        }
+        return true;
+}
+
+//      A name as a field holds it, copied to room with a zero after it.
+//      Bytes that a terminal would not show come out as '?'.
+static fn odin_name(p8 address_to field, p8 address_to room)
+{
+        positive at = 0;
+
+        for (; at < ODIN_PIT_NAME_LEN && field[at]; at++)
+                room[at] = field[at] >= 0x20 && field[at] < 0x7f ? field[at] : '?';
+        room[at] = 0;
+}
+
+//      The entry whose name is name, the way libpit's FindEntry matches one: a
+//      name of at least one character, equal up to the zero after it.
+static p8 address_to odin_entry(odin_pit address_to pit, string_address name)
+{
+        positive length = string_length(name), count = build_le32(pit->bytes + 4);
+
+        if (length == 0 || length >= ODIN_PIT_NAME_LEN)
+                return null;
+        for (positive i = 0; i < count; i++)
+        {
+                p8 address_to entry = pit->bytes + ODIN_PIT_HEADER + i * ODIN_PIT_ENTRY;
+
+                if (!memory_compare(entry + ODIN_PIT_NAME, name, length) && entry[ODIN_PIT_NAME + length] == 0)
+                        return entry;
+        }
+        return null;
+}
+
+//      What flashing an entry takes from it. An entry that is neither binary
+//      type is refused, since Heimdall would send it as the application's.
+static bool odin_target_of(p8 address_to entry, odin_target address_to target)
+{
+        p32 binary = build_le32(entry);
+
+        if (binary != ODIN_BINARY_AP && binary != ODIN_BINARY_CP)
+                return false;
+        target->modem = binary == ODIN_BINARY_CP;
+        target->device = build_le32(entry + 4);
+        target->identifier = build_le32(entry + 8);
+        return true;
+}
+
+static fn odin_print_pit(odin_pit address_to pit)
+{
+        positive count = build_le32(pit->bytes + 4);
+
+        string_format(log, "pit: %p entries, %p bytes\n", count, pit->size);
+        for (positive i = 0; i < count; i++)
+        {
+                p8 address_to entry = pit->bytes + ODIN_PIT_HEADER + i * ODIN_PIT_ENTRY;
+                p8 name[ODIN_PIT_NAME_LEN + 1];
+                p32 binary = build_le32(entry), device = build_le32(entry + 4);
+
+                odin_name(entry + ODIN_PIT_NAME, name);
+                string_format(log, "  %p  %s  %s  %s\n", (positive)build_le32(entry + 8),
+                              binary == ODIN_BINARY_AP ? "AP" : binary == ODIN_BINARY_CP ? "CP" : "?",
+                              device == 0 ? "OneNAND" : device == 1 ? "FAT" : device == 2 ? "MMC" : device == 3 ? "All" : "?",
+                              (string_address)name);
+        }
+        log_flush();
+}
+
+//      Sends one file part, and reads its answer, which is the part's index.
+//      A part whose answer does not come is sent again, up to the retries
+//      Heimdall allows. A send that fails is not retried.
+static bool odin_part(fastboot_link address_to phone, p8 address_to data, positive length, p32 index,
+                      positive empties)
+{
+        for (positive attempt = 0; attempt <= ODIN_PART_RETRIES; attempt++)
+        {
+                p32 answered;
+
+                if (!odin_send(phone, data, length, ODIN_MS, empties))
+                {
+                        string_format(log_error, "odin: sending file part %p failed\n", (positive)index);
+                        return false;
+                }
+                if (odin_answer(phone, ODIN_TYPE_PART, ODIN_MS, address_of answered, null))
+                {
+                        if (answered == index)
+                                return true;
+                        string_format(log_error, "odin: file part %p was answered as part %p\n", (positive)index,
+                                      (positive)answered);
+                        return false;
+                }
+        }
+        string_format(log_error, "odin: file part %p was not answered after %p tries\n", (positive)index,
+                      (positive)(ODIN_PART_RETRIES + 1));
+        return false;
+}
+
+//      Sends the file in sequences. Each sequence is announced with its byte
+//      count (its last part is padded with zeros to a whole part), then its
+//      parts, then its end packet. A part is sent from the file's own mapping
+//      where it is whole, and from a stage of zeros where it runs past the end.
+static bool odin_send_file(fastboot_link address_to phone, odin_session address_to session, build_mapped address_to file,
+                           string_address name, odin_target address_to target)
+{
+        positive parts = (file->size + session->part - 1) / session->part;
+        positive sequences = (parts + session->parts - 1) / session->parts;
+        p8 address_to stage;
+        p32 answered;
+        bool ok = true;
+
+        if (!odin_control(phone, ODIN_TYPE_FILE, ODIN_FILE_FLASH, null, ODIN_EMPTY_AFTER) ||
+            !odin_answer(phone, ODIN_TYPE_FILE, ODIN_MS, address_of answered, "file transfer"))
+                return false;
+        stage = memory_checked(session->part);
+        if (!stage)
+        {
+                string_format(log_error, "odin: no memory for a file part of %p bytes\n", session->part);
+                return false;
+        }
+        for (positive sequence = 0; ok && sequence < sequences; sequence++)
+        {
+                positive first = sequence * session->parts;
+                positive count = parts - first < session->parts ? parts - first : session->parts;
+                positive bytes = count * session->part;
+                positive used = file->size - first * session->part < bytes ? file->size - first * session->part : bytes;
+                positive done = (first + count) * session->part;
+                bool last = sequence + 1 == sequences;
+                p32 announce[6] = {(p32)bytes}, closing[6];
+
+                ok = odin_control(phone, ODIN_TYPE_FILE, ODIN_FILE_PART, announce, ODIN_EMPTY_AFTER) &&
+                     odin_answer(phone, ODIN_TYPE_FILE, ODIN_MS, address_of answered, "file part sequence");
+                for (positive index = 0; ok && index < count; index++)
+                {
+                        positive at = (first + index) * session->part;
+                        p8 address_to data = file->bytes + at;
+
+                        if (file->size - at < session->part)
+                        {
+                                memory_copy(stage, file->bytes + at, file->size - at);
+                                memory_fill(stage + (file->size - at), 0, session->part - (file->size - at));
+                                data = stage;
+                        }
+                        ok = odin_part(phone, data, session->part, (p32)index, index == 0 ? 0 : ODIN_EMPTY_BEFORE);
+                }
+                if (ok)
+                {
+                        if (target->modem)
+                        {
+                                closing[0] = ODIN_TO_MODEM;
+                                closing[1] = (p32)used;
+                                closing[2] = 0;
+                                closing[3] = target->device;
+                                closing[4] = last;
+                                closing[5] = 0;
+                        }
+                        else
+                        {
+                                closing[0] = ODIN_TO_PHONE;
+                                closing[1] = (p32)used;
+                                closing[2] = 0;
+                                closing[3] = target->device;
+                                closing[4] = target->identifier;
+                                closing[5] = last;
+                        }
+                        ok = odin_control(phone, ODIN_TYPE_FILE, ODIN_FILE_END, closing, ODIN_EMPTY_BEFORE | ODIN_EMPTY_AFTER) &&
+                             odin_answer(phone, ODIN_TYPE_FILE, session->sequence_ms, address_of answered,
+                                         "end of a file sequence");
+                }
+                if (ok)
+                        string_format(log_error, "odin: %s, %p of %p bytes\n", name,
+                                      done < file->size ? done : file->size, file->size);
+        }
+        memory_free(stage, session->part);
+        return ok;
+}
+
+//      The flash: the file's size is told first, then the PIT is read and
+//      the partition found in it, and the file goes to the entry. The
+//      partition must be an entry of the phone's own PIT, and the file must
+//      fit the 32-bit total.
+static bool odin_flash(fastboot_link address_to phone, odin_session address_to session, string_address name,
+                       string_address path)
+{
+        build_mapped file;
+        odin_pit pit = {null, 0};
+        odin_target target;
+        p8 address_to entry;
+        bool ok = false;
+
+        if (!build_map_file(path, address_of file))
+        {
+                string_format(log_error, "odin: cannot read %s, or it is empty\n", path);
+                return false;
+        }
+        if (file.size > 0xffffffffu)
+        {
+                string_format(log_error, "odin: %s is %p bytes, more than a session totals (4 GiB)\n", path, file.size);
+                build_unmap(address_of file);
+                return false;
+        }
+        if (odin_total(phone, (p32)file.size) && odin_pit_read(phone, address_of pit) && odin_pit_check(address_of pit))
+        {
+                entry = odin_entry(address_of pit, name);
+                if (!entry)
+                        string_format(log_error, "odin: the phone's PIT has no partition %s\n", name);
+                else if (!odin_target_of(entry, address_of target))
+                        string_format(log_error, "odin: partition %s has a binary type that is neither AP nor CP\n", name);
+                else
+                        ok = odin_send_file(phone, session, address_of file, name, address_of target);
+        }
+        odin_pit_free(address_of pit);
+        build_unmap(address_of file);
+        return ok;
+}
+
+//      The interface argument: a hex interface number and, after a colon, the
+//      hex alternate setting the phone's endpoints are in. Without a colon the
+//      setting is zero.
+static bool odin_interface(string_address text, p32 address_to number, p32 address_to alt)
+{
+        p8 head[9];
+        positive split = 0;
+        bool good;
+
+        while (text[split] && text[split] != ':' && split < sizeof head - 1)
+                split++;
+        if (text[split] && text[split] != ':')
+                return false;
+        memory_copy(head, text, split);
+        head[split] = 0;
+        *number = fastboot_hex((string_address)head, address_of good);
+        if (!good)
+                return false;
+        if (!text[split])
+        {
+                *alt = 0;
+                return true;
+        }
+        *alt = fastboot_hex(text + split + 1, address_of good);
+        return good;
+}
+
+typedef enum odin_command
+{
+        ODIN_INFO,
+        ODIN_PIT_OUT,
+        ODIN_FLASH,
+        ODIN_REBOOT
+} odin_command;
+
+static b32 build_odin(string_address device, string_address interface, string_address out, string_address in,
+                      string_address command, string_address argument, string_address file)
+{
+        fastboot_link phone;
+        odin_session session;
+        odin_command kind;
+        bool good_out, good_in, ok = false;
+        p32 number, alt, setting[2];
+
+        if (!odin_interface(interface, address_of number, address_of alt))
+                return build_die("odin: the interface is hex, with an optional :alternate setting after it");
+        phone.out = fastboot_hex(out, address_of good_out);
+        phone.in = fastboot_hex(in, address_of good_in);
+        if (!good_out || !good_in || (phone.out & 0x80) || !(phone.in & 0x80))
+                return build_die("odin: the endpoints are hex: an out endpoint, then an in one (80 set)");
+        if (odin_word(command, (string_address)"info"))
+                kind = ODIN_INFO;
+        else if (odin_word(command, (string_address)"pit"))
+                kind = ODIN_PIT_OUT;
+        else if (odin_word(command, (string_address)"flash"))
+                kind = ODIN_FLASH;
+        else if (odin_word(command, (string_address)"reboot"))
+                kind = ODIN_REBOOT;
+        else
+                return build_die("odin: the command is info, pit, flash or reboot");
+        if ((kind == ODIN_INFO || kind == ODIN_REBOOT) && (argument || file))
+                return build_die("odin: info and reboot take no arguments");
+        if ((kind == ODIN_PIT_OUT || kind == ODIN_FLASH) && (!argument || !argument[0]))
+                return build_die(kind == ODIN_PIT_OUT ? "odin: pit takes the file to write the PIT to"
+                                                      : "odin: flash takes a partition, and the file to flash");
+        if (kind == ODIN_FLASH && (!file || !file[0]))
+                return build_die("odin: flash takes a partition, and the file to flash");
+        if (kind == ODIN_PIT_OUT && file)
+                return build_die("odin: pit takes one file, the one to write the PIT to");
+
+        phone.fd = system_open_at(AT_FDCWD, device, O_RDWR | O_CLOEXEC);
+        if (phone.fd < 0)
+        {
+                string_format(log_error, "odin: cannot open %s: the phone is gone, or this user may not open it\n", device);
+                return 1;
+        }
+        setting[0] = number;
+        setting[1] = alt;
+        if ((bipolar)system_call_3(syscall(ioctl), (positive)phone.fd, FASTBOOT_CLAIM, (positive)address_of number) < 0)
+        {
+                string_format(log_error, "odin: %s's interface %s is in use, or the phone is gone\n", device, interface);
+                system_close(phone.fd);
+                return 1;
+        }
+        if ((bipolar)system_call_3(syscall(ioctl), (positive)phone.fd, ODIN_SETINTERFACE, (positive)address_of setting) < 0)
+        {
+                string_format(log_error, "odin: %s's interface %s has no alternate setting %p\n", device, interface,
+                              (positive)alt);
+                system_close(phone.fd);
+                return 1;
+        }
+
+        if (!odin_handshake(address_of phone))
+                ok = false;
+        else if (!odin_begin(address_of phone, address_of session))
+                ok = false;
+        else if (kind == ODIN_REBOOT)
+                ok = odin_end(address_of phone, true);
+        else
+        {
+                if (kind == ODIN_INFO)
+                {
+                        odin_pit pit = {null, 0};
+
+                        string_format(log, "odin: session answer %x: file parts of %p bytes, %p to a sequence\n",
+                                      (positive)session.answer, session.part, session.parts);
+                        ok = odin_pit_read(address_of phone, address_of pit) && odin_pit_check(address_of pit);
+                        if (ok)
+                                odin_print_pit(address_of pit);
+                        odin_pit_free(address_of pit);
+                }
+                else if (kind == ODIN_PIT_OUT)
+                {
+                        odin_pit pit = {null, 0};
+
+                        ok = odin_pit_read(address_of phone, address_of pit) && odin_pit_check(address_of pit);
+                        if (ok && !build_write_file(argument, (string_address)pit.bytes, pit.size))
+                        {
+                                string_format(log_error, "odin: cannot write %s\n", argument);
+                                ok = false;
+                        }
+                        if (ok)
+                                string_format(log, "odin: the PIT, %p bytes, is in %s\n", pit.size, argument);
+                        odin_pit_free(address_of pit);
+                }
+                else
+                        ok = odin_flash(address_of phone, address_of session, argument, file);
+                //      Every session that began ends, with or without an error, and
+                //      stays in Download Mode, so a flash can be looked at, retried, or
+                //      rebooted by the reboot command.
+                if (!odin_end(address_of phone, false))
+                {
+                        string_format(log_error, "odin: the phone did not end the session\n");
+                        ok = false;
+                }
+        }
+        log_flush();
+        system_close(phone.fd);
+        return ok ? 0 : 1;
+}

@@ -467,7 +467,9 @@ static fn build_table_grow(address_any table, positive address_to room,
 
 #include "../../mobile/boot.c"
 #include "../../mobile/fastboot.c"
+#include "../../mobile/odin.c"
 #include "../../mobile/disk.c"
+#include "../../mobile/vbmeta.c"
 
 /*
         A size, in the three units the old size helper printed.
@@ -8390,13 +8392,22 @@ static fn build_usage()
                       "--set name=value overrides one setting, anywhere on the line.\n"
                       "    build key-one <name>                    the same, refusing two\n"
                       "    build size <path>                       bytes, KB and MB\n"
-                      "    build bootimg-info <boot.img>           what a phone's boot image says\n"
+                      "    build bootimg-info <boot.img>           what a phone's boot image or vendor_boot says\n"
                       "    build bootimg <out> <stock> <kernel> [dtb] [cmdline] [ramdisk]\n"
                       "                                            a boot image with the stock one's numbers\n"
+                      "    build vendorbootimg <out> <v3|v4> <dtb> [cmdline] [ramdisk]\n"
+                      "                                            a vendor_boot, where a v3 or v4 phone's device tree is\n"
+                      "    build qcdt <out> <dtb...>               a Qualcomm device table of device trees\n"
                       "    build fastboot <dev> <if> <out> <in> <command> [file]\n"
                       "                                            a phone's bootloader, over usbfs\n"
+                      "    build odin <dev> <if[:alt]> <out> <in> <command> [args]\n"
+                      "                                            a Samsung in Download Mode: info, pit, flash, reboot\n"
                       "    build phonedisk <out> <bytes> <sector> <efi image> [device tree]\n"
-                      "                                            a phone's userdata as an install, sparse\n");
+                      "                                            a phone's userdata as an install, sparse\n"
+                      "    build vbmeta <out> [partition-name...]\n"
+                      "                                            a vbmeta image that turns verification off\n"
+                      "    build vbmeta-info <image>\n"
+                      "                                            what a vbmeta image holds\n");
         log_flush();
 }
 
@@ -8417,10 +8428,20 @@ static fn build_usage()
       "bootimg-info: usage: build bootimg-info <boot.img>\n") \
     X(BOOTIMG, "bootimg", 5, 8, false, false, \
       "bootimg: usage: build bootimg <out> <stock boot.img> <kernel> [dtb] [cmdline] [ramdisk]\n") \
+    X(VENDORBOOTIMG, "vendorbootimg", 5, 7, false, false, \
+      "vendorbootimg: usage: build vendorbootimg <out> <v3|v4> <dtb> [cmdline] [ramdisk]\n") \
+    X(QCDT, "qcdt", 4, 0, false, false, \
+      "qcdt: usage: build qcdt <out> <dtb...>\n") \
     X(PHONEDISK, "phonedisk", 6, 7, false, false, \
       "phonedisk: usage: build phonedisk <out> <bytes> <sector> <efi image> [device tree]\n") \
+    X(VBMETA, "vbmeta", 3, 0, false, false, \
+      "vbmeta: usage: build vbmeta <out> [partition-name...]\n") \
+    X(VBMETA_INFO, "vbmeta-info", 3, 3, false, false, \
+      "vbmeta-info: usage: build vbmeta-info <image>\n") \
     X(FASTBOOT, "fastboot", 7, 8, false, false, \
       "fastboot: usage: build fastboot <usb device> <interface> <out endpoint> <in endpoint> <command> [file]\n") \
+    X(ODIN, "odin", 7, 9, false, false, \
+      "odin: usage: build odin <usb device> <interface[:alt]> <out endpoint> <in endpoint> info|pit <out file>|flash <partition> <file>|reboot\n") \
     X(SWITCHES, "switches", 2, 3, true, false, \
       "switches: usage: build switches [check]\n") \
     X(SURFACE, "surface", 3, 4, true, false, \
@@ -8566,12 +8587,25 @@ b32 main()
                                 return build_bootimg(arguments[2], arguments[3], arguments[4],
                                                      count > 5 ? arguments[5] : null, count > 6 ? arguments[6] : null,
                                                      count > 7 ? arguments[7] : null);
+                        case BUILD_VENDORBOOTIMG:
+                                return build_vendorbootimg(arguments[2], arguments[3], arguments[4],
+                                                           count > 5 ? arguments[5] : null, count > 6 ? arguments[6] : null);
+                        case BUILD_QCDT:
+                                return build_qcdt(arguments[2], arguments + 3, count - 3);
                         case BUILD_PHONEDISK:
                                 return build_phonedisk(arguments[2], arguments[3], arguments[4], arguments[5],
                                                        count > 6 ? arguments[6] : null);
+                        case BUILD_VBMETA:
+                                return build_vbmeta(arguments[2], arguments + 3, count - 3);
+                        case BUILD_VBMETA_INFO:
+                                return build_vbmeta_info(arguments[2]);
                         case BUILD_FASTBOOT:
                                 return build_fastboot(arguments[2], arguments[3], arguments[4], arguments[5],
                                                       arguments[6], count > 7 ? arguments[7] : null);
+                        case BUILD_ODIN:
+                                return build_odin(arguments[2], arguments[3], arguments[4], arguments[5],
+                                                  arguments[6], count > 7 ? arguments[7] : null,
+                                                  count > 8 ? arguments[8] : null);
                         case BUILD_SWITCHES:
                                 return build_switches(count > 2 ? arguments[2] : null);
                         case BUILD_SURFACE:
