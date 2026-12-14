@@ -70,7 +70,7 @@ static void db_random(void *context, unsigned char *bytes, long count)
                 bytes[at] = (unsigned char)(0x10 + at * 7);
 }
 
-static const struct dbus_host db_host = {0, db_alloc, db_release, db_now, db_random, 0, 0, 0, 0};
+static const struct dbus_host db_host = {.alloc = db_alloc, .release = db_release, .now = db_now, .random = db_random};
 
 /* ---- a client ---- */
 
@@ -1269,7 +1269,7 @@ static long db_queue_last(long slot, unsigned *type, char *error, long room)
 */
 static void db_test_queue(void)
 {
-        static unsigned char big[DBUS_MESSAGE + 64];
+        static unsigned char big[DBUS_OWN + 64];
         long victim, attacker, header, n, refused = 0, count;
         unsigned type;
         char error[128];
@@ -1414,7 +1414,7 @@ static void db_room_trace(void *context, const char *line)
 */
 static void db_test_trace_room(void)
 {
-        static const struct dbus_host traced = {0, db_alloc, db_release, db_now, db_random, db_room_trace, 0, 0, 0};
+        static const struct dbus_host traced = {.alloc = db_alloc, .release = db_release, .now = db_now, .random = db_random, .trace = db_room_trace};
         char path[260], member[256], interface[256], argument[200];
         long slot;
 
@@ -1619,7 +1619,7 @@ static void db_test_flood(void)
         DBCHECK(!dbus_dead(victim), "a client written more than its queue holds in one go is not dropped for it (%ld)", dbus_dead(victim));
         DBCHECK(!dbus_dead(attacker), "and the client that wrote it is not either (it broke no rule)");
         DBCHECK(db_queued(victim) <= DBUS_UNASKED && db_queued(victim) > DBUS_UNASKED - 2048,
-                "what it did not ask for fills its queue to DBUS_UNASKED and no further (%ld of %d)", db_queued(victim), DBUS_UNASKED);
+                "what it did not ask for fills its queue to DBUS_UNASKED and no further (%ld of %ld)", db_queued(victim), (long)DBUS_UNASKED);
         {
                 char text[1501];
 
@@ -2295,7 +2295,7 @@ static void db_trace_take(void *context, const char *line)
 // The trace (sessionbus -t) puts what clients wrote on standard error, which is a terminal: no byte of theirs a terminal acts on.
 static void db_test_trace(void)
 {
-        static const struct dbus_host traced = {0, db_alloc, db_release, db_now, db_random, db_trace_take, 0, 0, 0};
+        static const struct dbus_host traced = {.alloc = db_alloc, .release = db_release, .now = db_now, .random = db_random, .trace = db_trace_take};
         long a;
         int clean = 1;
 
@@ -2946,7 +2946,7 @@ static void dbz_invariants(void)
 
                 if (!c)
                         continue;
-                DBCHECK(c->out_length >= 0 && c->out_length <= DBUS_OUT && c->in_length >= 0 && c->in_length <= (long)sizeof c->in,
+                DBCHECK(c->out_length >= 0 && c->out_length <= DBUS_OUT && c->in_length >= 0 && c->in_length <= c->in_room,
                         "fuzz: the queues are within their caps (%ld %ld)", c->out_length, c->in_length);
                 DBCHECK(c->pending == pending[slot] && c->pending <= DBUS_PENDING_PER, "fuzz: the calls a client waits on are counted (%ld %ld)", c->pending,
                         pending[slot]);
@@ -2956,7 +2956,7 @@ static void dbz_invariants(void)
 
 static void db_test_structured(long rounds)
 {
-        static unsigned char message[DBUS_MESSAGE + 64];
+        static unsigned char message[DBUS_OWN + 64];
         long fed = 0, dropped = 0, failures = db_failures;
 
         db_reset();
@@ -3913,7 +3913,7 @@ static void db_unchoose_seen(void *context, long slot)
         db_unchosen = slot;
 }
 
-static const struct dbus_host db_chooser_host = {0, db_alloc, db_release, db_now, db_random, 0, 0, db_choose_seen, db_unchoose_seen};
+static const struct dbus_host db_chooser_host = {.alloc = db_alloc, .release = db_release, .now = db_now, .random = db_random, .choose = db_choose_seen, .unchoose = db_unchoose_seen};
 
 // OpenFile or SaveFile with the options a chooser reads: multiple and directory (b), current_name (s), current_folder or current_file (ay).
 static void db_choose_call(long slot, const char *member, const char *token, int multiple, int directory, const char *name, const char *folder_key,
@@ -4256,7 +4256,7 @@ static void db_notices_seen(void *context, const struct dbus_notice *notice, lon
         db_notices_told += count == DBUS_NOTICES;
 }
 
-static const struct dbus_host db_notice_host = {0, db_alloc, db_release, db_now, db_random, 0, db_notices_seen, 0, 0};
+static const struct dbus_host db_notice_host = {.alloc = db_alloc, .release = db_release, .now = db_now, .random = db_random, .notices = db_notices_seen};
 
 static const struct dbus_notice *db_notice_of(unsigned long id)
 {
@@ -4327,6 +4327,94 @@ static unsigned long db_closed(long slot, unsigned long *reason)
                         return db_u32_body(&s);
                 }
         return 0;
+}
+
+static long db_memory(void *context)
+{
+        (void)context;
+        return 1L << 32;
+}
+
+static const struct dbus_host db_memory_host = {.alloc = db_alloc, .release = db_release, .now = db_now, .random = db_random,
+                                                .notices = db_notices_seen, .memory = db_memory};
+
+/*
+        A message is as large as the host's memory allows: a 64th of it, so 64 MiB of 4 GiB. A notification with a 256 pixel picture
+        (image-data, 262144 bytes of pixels) is taken (with the bus's message fixed at 256 KiB its sender was ended, "a message of a
+        size past the cap"), a 1 MiB signal reaches the client it is sent to, and each block grown for them goes back to its first
+        size once it is read or sent.
+*/
+static void db_test_large(void)
+{
+        static unsigned char bytes[262144 + 4096];
+        struct dbus_out w = {bytes, 0, sizeof bytes, 0};
+        struct dbus_fields f = {DBUS_PATH_NOTIFY, DBUS_NAME_NOTIFY, "Notify", "", DBUS_NAME_NOTIFY, "", "susssasa{sv}i", 0, 0};
+        long a, b, length_at, first, body_at, n;
+        unsigned char *big;
+        unsigned type;
+        char error[128];
+        struct db_seen s;
+
+        db_reset();
+        dbus_stop();
+        dbus_start(&db_memory_host);
+        DBCHECK(DBUS_MESSAGE == (1L << 26) && dbus.budget == (1L << 29), "a message may be a 64th of the memory, every block an eighth (%ld %ld)",
+                (long)DBUS_MESSAGE, dbus.budget);
+        a = db_connect(1000);
+        b = db_connect(1000);
+        db_hello(a);
+        db_hello(b);
+        db_drain(a);
+        db_drain(b);
+        dbus_o_header(&w, DBUS_CALL, 0, ++db_serial, &f);
+        body_at = w.length;
+        dbus_o_string(&w, "Photos");
+        dbus_o_u32(&w, 0);
+        dbus_o_string(&w, "");
+        dbus_o_string(&w, "Saved");
+        dbus_o_string(&w, "a picture");
+        dbus_o_u32(&w, 0);
+        dbus_o_u32(&w, 0);
+        length_at = w.length - 4;
+        dbus_o_pad(&w, 8);
+        first = w.length;
+        dbus_o_pad(&w, 8);
+        dbus_o_string(&w, "image-data");
+        dbus_o_sig(&w, "(iiibiiay)");
+        dbus_o_pad(&w, 8);
+        dbus_o_u32(&w, 256);
+        dbus_o_u32(&w, 256);
+        dbus_o_u32(&w, 1024);
+        dbus_o_u32(&w, 1);
+        dbus_o_u32(&w, 8);
+        dbus_o_u32(&w, 4);
+        dbus_o_u32(&w, 262144);
+        memset(w.at + w.length, 0x80, 262144);
+        w.length += 262144;
+        dbus_o_patch32(&w, length_at, (unsigned long)(w.length - first));
+        dbus_o_u32(&w, 5000);
+        dbus_o_end(&w, body_at);
+        DBCHECK(!w.bad && w.length > DBUS_OWN, "the notification is past the bus's own message size (%ld)", w.length);
+        db_feed(a, bytes, w.length);
+        DBCHECK(!dbus_dead(a) && db_find(a, &s, DBUS_RETURN, 0) && !strcmp(s.m.signature, "u") && db_u32_body(&s),
+                "a notification with a 256 pixel picture is taken and answered an id (dead %ld)", dbus_dead(a));
+        DBCHECK(dbus.client[a]->in_room == DBUS_BLOCK_FIRST, "and the input block grown for it is back to its first size (%ld)", dbus.client[a]->in_room);
+
+        big = malloc((size_t)(1 << 20) + 4096);
+        n = db_big_signal(big, (1 << 20) + 4096, ":1.3", 1 << 20);
+        db_feed(a, big, n);
+        DBCHECK(!dbus_dead(a) && !dbus_dead(b) && db_queue_last(b, &type, error, sizeof error) == 1 && type == DBUS_SIGNAL && db_queued(b) > (1 << 20),
+                "a 1 MiB signal reaches the client it is sent to (%ld queued)", db_queued(b));
+        db_drain(b);
+        DBCHECK(dbus.client[b]->out_room == DBUS_BLOCK_FIRST && dbus.stamped == dbus.stamp_own, "and its queue and the stamp are back to their first size (%ld)",
+                dbus.client[b]->out_room);
+        free(big);
+        dbus_drop(a);
+        dbus_drop(b);
+        DBCHECK(dbus.held == 0, "every block is counted back (%ld)", dbus.held);
+        DBCHECK(db_allocs == db_releases, "every record is returned (%ld %ld)", db_allocs, db_releases);
+        dbus_stop();
+        dbus_start(&db_host);
 }
 
 static void db_test_notifications(void)
@@ -4573,7 +4661,7 @@ static void db_launchers_seen(void *context, const struct dbus_launcher *launche
         db_launchers_told += count == DBUS_LAUNCHERS;
 }
 
-static const struct dbus_host db_launcher_host = {0, db_alloc, db_release, db_now, db_random, 0, 0, 0, 0, 0, 0, 0, 0, db_launchers_seen};
+static const struct dbus_host db_launcher_host = {.alloc = db_alloc, .release = db_release, .now = db_now, .random = db_random, .launchers = db_launchers_seen};
 
 static const struct dbus_launcher *db_launcher_of(const char *app)
 {
@@ -5327,6 +5415,7 @@ int main(int argc, char **argv)
         db_test_deadlines();
         db_test_kept();
         db_test_notifications();
+        db_test_large();
         db_test_launchers();
         db_test_fds();
         db_test_auth();

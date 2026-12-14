@@ -29,7 +29,8 @@
         Everything a connection sends is hostile: the authentication lines, every header field, every length and the
         body, and the order and number of calls. A connection is any program a person runs, in a bowl or not. So:
         1. Fixed tables only: a client's record is one block the host maps when it connects, and nothing a client says
-           is the size of anything.
+           is the size of anything but its own input and output blocks, which grow to the message read or queued, within
+           DBUS_MESSAGE (a 64th of the machine's memory) and, every client's together, an eighth of it.
         2. A message is read whole and validated whole (the header's fields by type, every name, path and signature by
            its grammar, the body by its signature down to the padding and the UTF-8 of each string) before anything of it
            is acted on or passed on; a message that is not valid is the end of that connection. Valid is at least as
@@ -60,9 +61,12 @@
 
 #define DBUS_CLIENTS 128         // a desktop's programs: a browser alone holds three or four
 #define DBUS_PER_UID 96          // connections of one uid (a bowl's user is every program of the bowls), root's as many as there is room for
-#define DBUS_MESSAGE 262144      // the most a message may be, header and body
+#define DBUS_MESSAGE_SPEC 134217728L // the specification's most a message may be (2^27), header, padding and body
+#define DBUS_OWN 262144          // the most a message of the bus's own words may be (its tables bound them), and a client's where the host does not say its memory
+#define DBUS_BLOCK_FIRST 65536   // a client's input and output blocks as they start: the host's one read (SESSIONBUS_READ); each grows to what it holds
+#define DBUS_MESSAGE (dbus.message)          // the most a message may be, header and body: a 64th of the machine's memory, within the specification's
 #define DBUS_STAMPED (DBUS_MESSAGE + 4096)   // the most a message may be once the bus has stamped its sender on it
-#define DBUS_OUT (2 * DBUS_MESSAGE + 16384)  // a client's output queue: what it asked for, and what others sent it
+#define DBUS_OUT (2 * DBUS_MESSAGE + 16384)  // the most a client's output queue may hold: what it asked for, and what others sent it
 #define DBUS_UNASKED (DBUS_STAMPED + 4096)   // the part of it others may fill unasked (their calls, signals): the largest message, stamped
 #define DBUS_STALL_MS 15000      // how long a client whose queue refused a message may go without reading
 #define DBUS_QUEUE 8             // clients that wait in the queue of one name
@@ -226,6 +230,9 @@ struct dbus_host
         unsigned char *(*icon)(void *context, long pid, const char *theme, const char *name, long *length);
         // optional: the name of program `pid` (what an item is kept by when its Id is one many programs share): its length, or -1
         long (*program)(void *context, long pid, char *into, long room);
+        // optional: the bytes of memory the machine has. A message may be a 64th of it (up to the specification's 128 MiB), and every
+        // client's blocks together an eighth; without it a message is DBUS_OWN, and the blocks as many as every client's queue at that.
+        long (*memory)(void *context);
 };
 
 /* A match rule, as AddMatch gave it. */
@@ -270,8 +277,8 @@ struct dbus_client
         struct dbus_response response[DBUS_RESPONSES];
         long notice_span, notice_count;         // when its span of DBUS_NOTICE_SPAN_MS began, and the notifications it posted in it
         char choosing[DBUS_REQUEST_PATH];       // the request a chooser of the host's is open for (dbus_portal_choose), or nothing
-        unsigned char in[DBUS_MESSAGE + 16];
-        unsigned char out[DBUS_OUT];
+        unsigned char *in, *out;                // blocks of in_room and out_room bytes (dbus_block's): each grows to what it holds, and shrinks back
+        long in_room, out_room;
 };
 
 struct dbus_setting
@@ -373,8 +380,12 @@ static struct
         unsigned long notice_order;      // the last notification posted, for which is the oldest
         long notice_span, notice_count;  // when the bus's span of DBUS_NOTICE_SPAN_MS began, and the notifications posted in it
         char guid[33];
-        unsigned char scratch[DBUS_STAMPED];
-        unsigned char stamped[DBUS_STAMPED];
+        long message;                    // DBUS_MESSAGE, from the host's memory (dbus_start)
+        long budget, held;               // the most every client's blocks and a stamp's together may be, and what they are
+        unsigned char *stamped;          // stamp_own, or for a message past it a block of stamped_room bytes, let go once it is routed
+        long stamped_room;
+        unsigned char scratch[DBUS_OWN];
+        unsigned char stamp_own[DBUS_OWN + 4096];
 } dbus;
 
 static struct
@@ -557,7 +568,7 @@ static int dbus_utf8(const unsigned char *s, long n)
 
 
 
-static int dbus_sig_one(const char *s, long n, long *at, int arrays, int structs, int dicts)
+DBUS_API int dbus_sig_one(const char *s, long n, long *at, int arrays, int structs, int dicts)
 {
         dbus_i64 pos = *at;
         int ok = dbus_wire_sig_one(s, n, &pos, arrays, structs, dicts);
@@ -1049,25 +1060,80 @@ static void dbus_unique_text(char *into, long id)
         DBUS_UNASKED that nothing unasked can take, so another client's flood cannot crowd out its answers or have it
         dropped. The first refusal since it last read starts its stall clock, which dbus_tick ends it by.
 */
+// A block of n bytes of the host's for a client's queue or a stamp, counted in dbus.held: null past the budget or with no memory.
+static unsigned char *dbus_block(long n)
+{
+        unsigned char *b;
+
+        if (n <= 0 || n > dbus.budget - dbus.held || !(b = (unsigned char *)dbus.host->alloc(dbus.host->context, n)))
+                return 0;
+        dbus.held += n;
+        return b;
+}
+
+static void dbus_unblock(unsigned char *b, long n)
+{
+        if (!b)
+                return;
+        dbus.host->release(dbus.host->context, b, n);
+        dbus.held -= n;
+}
+
+// The stamp back in stamp_own, a block made for a large message let go.
+static void dbus_unstamp(void)
+{
+        if (dbus.stamped != dbus.stamp_own)
+                dbus_unblock(dbus.stamped, dbus.stamped_room);
+        dbus.stamped = dbus.stamp_own, dbus.stamped_room = (long)sizeof dbus.stamp_own;
+}
+
+/*
+        The block *b of *room bytes moved to one of `want` (grown, to twice what it was when that is more, within `most`; or shrunk),
+        the `keep` bytes at `from` of it at the front: 1, or 0 when there is no room for the new one, the old one as it was.
+*/
+static int dbus_reblock(unsigned char **b, long *room, long from, long keep, long want, long most)
+{
+        unsigned char *to;
+
+        if (want > *room && want < 2 * *room)
+                want = 2 * *room < most ? 2 * *room : most;
+        if (want < keep || !(to = dbus_block(want)))
+                return 0;
+        dbus_copy(to, *b + from, keep);
+        dbus_unblock(*b, *room);
+        *b = to, *room = want;
+        return 1;
+}
+
+static int dbus_full(struct dbus_client *c)
+{
+        if (!c->full_since)
+                c->full_since = dbus.host->now(dbus.host->context) | 1;
+        return 0;
+}
+
 static int dbus_deliver_fds(struct dbus_client *c, const unsigned char *bytes, long n, int asked, const int *fds, long nfds)
 {
+        long queued;
+
         if (!c || c->slot == DBUS_SERVICE || c->dead)
                 return 0;
         if (nfds > 0 && (!c->unix_fds || c->out_fds + nfds > DBUS_FDS || c->out_fd_runs >= DBUS_FDS))
                 return 0;
-        if (n < 0 || n > DBUS_OUT || c->out_length - c->out_head + n > (asked ? DBUS_OUT : DBUS_UNASKED))
-        {
-                if (!c->full_since)
-                        c->full_since = dbus.host->now(dbus.host->context) | 1;
-                return 0;
-        }
-        if (c->out_length + n > DBUS_OUT)
+        queued = c->out_length - c->out_head;
+        if (n < 0 || n > DBUS_OUT || queued + n > (asked ? DBUS_OUT : DBUS_UNASKED))
+                return dbus_full(c);
+        if (c->out_length + n > c->out_room)
         {
                 long shift = c->out_head;
 
-                // what is not sent yet goes to the front, once, so that there is room behind it
-                dbus_copy(c->out, c->out + c->out_head, c->out_length - c->out_head);
-                c->out_length -= c->out_head;
+                // what is not sent yet goes to the front, once, so that there is room behind it; into a larger block when the
+                // one it is in cannot hold it and this (the budget refusing one is a full queue)
+                if (queued + n <= c->out_room)
+                        dbus_copy(c->out, c->out + c->out_head, queued);
+                else if (!dbus_reblock(&c->out, &c->out_room, c->out_head, queued, queued + n, DBUS_OUT))
+                        return dbus_full(c);
+                c->out_length = queued;
                 c->out_head = 0;
                 for (long k = 0; k < c->out_fd_runs; k++)
                         c->out_fd_run[k].at -= shift;
@@ -1385,7 +1451,7 @@ static void dbus_broadcast(const unsigned char *bytes, long n, long from, const 
 // for, asked 1) or NameLost (a name another took from it, asked 0).
 static void dbus_bus_signal(long to, const char *member, const char *a, const char *b, const char *c, int asked)
 {
-        struct dbus_out w = {dbus.scratch, 0, DBUS_MESSAGE, 0};
+        struct dbus_out w = {dbus.scratch, 0, DBUS_OWN, 0};
         struct dbus_fields f = {"/org/freedesktop/DBus", DBUS_NAME_BUS, member, "", "", DBUS_NAME_BUS, c ? "sss" : "s", 0, 0};
         struct dbus_message m;
         long body;
@@ -1424,7 +1490,7 @@ static void dbus_responses_send(struct dbus_client *c, long now, const struct db
 // An error reply to a call.
 static void dbus_error_reply(struct dbus_client *to, const struct dbus_message *m, const char *name, const char *text, const char *from)
 {
-        struct dbus_out w = {dbus.scratch, 0, DBUS_MESSAGE, 0};
+        struct dbus_out w = {dbus.scratch, 0, DBUS_OWN, 0};
         struct dbus_fields f = {"", "", "", name, to->unique, from, "s", m->serial, 1};
         long body;
 
@@ -1445,7 +1511,7 @@ static void dbus_reply_begin(struct dbus_out *w, struct dbus_client *to, const s
 
         w->at = dbus.scratch;
         w->length = 0;
-        w->room = DBUS_MESSAGE;
+        w->room = DBUS_OWN;
         w->bad = 0;
         dbus_o_header(w, DBUS_RETURN, DBUS_FLAG_NO_REPLY, dbus_next_serial(), &f);
         *body = w->length;
@@ -2566,7 +2632,7 @@ static void dbus_request_path(const struct dbus_client *c, const char *token, ch
 // The Response of a request to its caller, written to dbus.scratch and parsed into m: its length, or -1.
 static long dbus_response_write(const struct dbus_client *c, const struct dbus_response *r, struct dbus_message *m)
 {
-        struct dbus_out w = {dbus.scratch, 0, DBUS_MESSAGE, 0};
+        struct dbus_out w = {dbus.scratch, 0, DBUS_OWN, 0};
         struct dbus_fields f = {r->path, "org.freedesktop.portal.Request", "Response", "", c->unique, dbus.service.unique, "ua{sv}", 0, 0};
         long body;
 
@@ -2747,7 +2813,7 @@ static void dbus_notice_end(struct dbus_notice *n, unsigned long reason)
                         slot = at;
         if (slot >= 0 && !n->portal)
         {
-                struct dbus_out w = {dbus.scratch, 0, DBUS_MESSAGE, 0};
+                struct dbus_out w = {dbus.scratch, 0, DBUS_OWN, 0};
                 struct dbus_fields f = {DBUS_PATH_NOTIFY, DBUS_NAME_NOTIFY, "NotificationClosed", "", dbus.client[slot]->unique, dbus.service.unique, "uu", 0, 0};
                 long body;
 
@@ -3077,7 +3143,7 @@ static long dbus_option_path(const struct dbus_message *m, long index, const cha
 // The Response of a chooser's request: `code`, and for 0 the paths (each ended by a NUL, `length` bytes in all) as file: URIs.
 static long dbus_choice_response(const struct dbus_client *c, const char *path, unsigned long code, const char *paths, long length)
 {
-        struct dbus_out w = {dbus.scratch, 0, DBUS_MESSAGE, 0};
+        struct dbus_out w = {dbus.scratch, 0, DBUS_OWN, 0};
         struct dbus_fields f = {path, "org.freedesktop.portal.Request", "Response", "", c->unique, dbus.service.unique, "ua{sv}", 0, 0};
         static char uri[3 * DBUS_CHOOSE_PATH + 8];
         long body, outer, first, inner, items;
@@ -3156,7 +3222,7 @@ static int dbus_portal_open(struct dbus_client *from, const struct dbus_message 
                         k++;
                 // A URI starts with a scheme (a letter, then letters, digits, + - .) and a colon: no bare word that the opener could read as an option.
                 long scheme = 0;
-                while (scheme < length && (dbus_letter((char)text[scheme]) || scheme && (dbus_digit((char)text[scheme]) || text[scheme] == '+' || text[scheme] == '-' || text[scheme] == '.')))
+                while (scheme < length && (dbus_letter((char)text[scheme]) || (scheme && (dbus_digit((char)text[scheme]) || text[scheme] == '+' || text[scheme] == '-' || text[scheme] == '.'))))
                         scheme++;
                 if (length > 0 && k == length && !text[length] && scheme > 0 && text[scheme] == ':')
                         code = dbus.host->open(dbus.host->context, (const char *)text, length, -1, 0) < 0 ? 2 : 0;
@@ -3331,7 +3397,7 @@ static void dbus_tray_begin(struct dbus_out *w, long slot, const char *path, con
 {
         struct dbus_fields f = {path, iface, member, "", dbus.client[slot]->unique, dbus.service.unique, sig, 0, 0};
 
-        w->at = dbus.scratch, w->length = 0, w->room = DBUS_MESSAGE, w->bad = 0;
+        w->at = dbus.scratch, w->length = 0, w->room = DBUS_OWN, w->bad = 0;
         dbus_o_header(w, DBUS_CALL, answered ? 0 : DBUS_FLAG_NO_REPLY, dbus_next_serial(), &f);
         *body = w->length;
 }
@@ -3775,7 +3841,8 @@ static void dbus_tray_laid(long k, const struct dbus_message *m)
         const unsigned char *p = m->bytes + m->body_at;
         struct dbus_tray_build b = {0, 0, 0};
 
-        if (!dbus_equal(m->signature, "u(ia{sv}av)") || dbus_tray_node(&b, p, 8, m->body_length, -1) < 0)
+        // a menu past the bus's own message size is not kept: the tray file's reader bounds every item's together (TRAY_FILE_MOST)
+        if (m->size > DBUS_OWN || !dbus_equal(m->signature, "u(ia{sv}av)") || dbus_tray_node(&b, p, 8, m->body_length, -1) < 0)
                 return;
         it->rows = 0;
         if (dbus_blob_make(&it->menu_rows, b.bytes) && b.bytes)
@@ -4039,7 +4106,7 @@ static const char dbus_introspect_watcher[] =
 // A signal of the watcher, told to those whose rules take it: with the item's text, or with none.
 static void dbus_watcher_signal(const char *member, const char *text)
 {
-        struct dbus_out w = {dbus.scratch, 0, DBUS_MESSAGE, 0};
+        struct dbus_out w = {dbus.scratch, 0, DBUS_OWN, 0};
         struct dbus_fields f = {DBUS_PATH_WATCHER, DBUS_NAME_WATCHER, member, "", "", dbus.service.unique, text ? "s" : "", 0, 0};
         struct dbus_message m;
         long body;
@@ -4396,10 +4463,21 @@ static void dbus_service_call(struct dbus_client *from, const struct dbus_messag
 // The message with its sender stamped (what the client wrote there is not kept): the new bytes in dbus.stamped, their length.
 static long dbus_stamp(const struct dbus_message *m, const char *sender)
 {
-        struct dbus_out w = {dbus.stamped, 0, DBUS_STAMPED, 0};
+        struct dbus_out w;
         struct dbus_fields f = {m->path, m->interface, m->member, m->error, m->destination, sender, m->signature, m->reply,
                                 (m->has & DBUS_HAS_REPLY) != 0};
 
+        // a message past what stamp_own holds is stamped into a block of its size, let go once it is routed (dbus_unstamp)
+        if (m->size + 4096 > dbus.stamped_room)
+        {
+                unsigned char *b = dbus_block(m->size + 4096);
+
+                if (!b)
+                        return -1;
+                dbus_unstamp();
+                dbus.stamped = b, dbus.stamped_room = m->size + 4096;
+        }
+        w = (struct dbus_out){dbus.stamped, 0, dbus.stamped_room, 0};
         dbus_o_header_fds(&w, m->type, m->flags, m->serial, &f, m->fds);
         dbus_o_raw(&w, m->bytes + m->body_at, m->body_length);
         dbus_o_end(&w, DBUS_ALIGN(w.length - m->body_length, 8));
@@ -4918,6 +4996,7 @@ static int dbus_auth_line(struct dbus_client *c, char *line, long n)
 DBUS_API int dbus_start(const struct dbus_host *host)
 {
         unsigned char random[16];
+        long memory;
 
         if (dbus.host || !host || !host->alloc || !host->release || !host->now || !host->random)
                 return -1;
@@ -4929,6 +5008,13 @@ DBUS_API int dbus_start(const struct dbus_host *host)
         for (long at = 0; at < DBUS_NAME_BUCKETS; at++)
                 dbus.bucket[at] = -1;
         dbus.recent = -1;
+        // what the blocks may hold together is never less than every client's queue full at DBUS_OWN, as when they were fixed
+        memory = host->memory ? host->memory(host->context) : 0;
+        dbus.message = memory / 64 > DBUS_MESSAGE_SPEC ? DBUS_MESSAGE_SPEC : memory / 64 > DBUS_OWN ? memory / 64 : DBUS_OWN;
+        dbus.budget = (DBUS_CLIENTS + 1) * (3L * DBUS_OWN + 32768);
+        if (memory / 8 > dbus.budget)
+                dbus.budget = memory / 8;
+        dbus_unstamp();
         host->random(host->context, random, 16);
 #if DBUS_LIBRARY
         memory_into_hex((p8 *)dbus.guid, random, 16);
@@ -5053,6 +5139,13 @@ DBUS_API long dbus_connect(long pid, long uid)
         c = (struct dbus_client *)dbus.host->alloc(dbus.host->context, (long)sizeof *c);
         if (!c)
                 return -1;
+        if (!(c->in = dbus_block(DBUS_BLOCK_FIRST)) || !(c->out = dbus_block(DBUS_BLOCK_FIRST)))
+        {
+                dbus_unblock(c->in, DBUS_BLOCK_FIRST);
+                dbus.host->release(dbus.host->context, c, (long)sizeof *c);
+                return -1;
+        }
+        c->in_room = c->out_room = DBUS_BLOCK_FIRST;
         c->live = 1;
         c->slot = slot;
         c->pid = pid;
@@ -5116,10 +5209,21 @@ DBUS_API void dbus_drop(long slot)
                 dbus_watcher_gone(c->id);
                 dbus_launchers_gone(c->id);
         }
+        dbus_unblock(c->in, c->in_room);
+        dbus_unblock(c->out, c->out_room);
         dbus.host->release(dbus.host->context, c, (long)sizeof *c);
 }
 
-// Where a client's bytes are to be read to, and how many fit.
+// The size of the message whose header is at b (16 bytes): its fixed header, its fields, the padding after them, its body.
+static long dbus_in_total(const unsigned char *b)
+{
+        return DBUS_ALIGN(16 + (long)dbus_get32(b + 12), 8) + (long)dbus_get32(b + 4);
+}
+
+/*
+        Where a client's bytes are to be read to, and how many fit. Its block grows to the message it is sending, as its header
+        says; while the budget has no room for that, the room is 0, and the host does not read it until there is.
+*/
 DBUS_API unsigned char *dbus_in_room(long slot, long *room)
 {
         struct dbus_client *c = slot >= 0 && slot < DBUS_CLIENTS ? dbus.client[slot] : 0;
@@ -5127,7 +5231,14 @@ DBUS_API unsigned char *dbus_in_room(long slot, long *room)
         *room = 0;
         if (!c || c->dead)
                 return 0;
-        *room = (long)sizeof c->in - c->in_length;
+        if (c->state > 1 && c->in_length >= 16 && c->in_length == c->in_room)
+        {
+                long total = dbus_in_total(c->in);
+
+                if (total > c->in_room && total <= DBUS_MESSAGE)
+                        dbus_reblock(&c->in, &c->in_room, 0, c->in_length, total, DBUS_MESSAGE + 16);
+        }
+        *room = c->in_room - c->in_length;
         return c->in + c->in_length;
 }
 
@@ -5140,7 +5251,7 @@ DBUS_API void dbus_in_done(long slot, long count)
         struct dbus_client *c = slot >= 0 && slot < DBUS_CLIENTS ? dbus.client[slot] : 0;
         long at = 0;
 
-        if (!c || c->dead || count < 0 || count > (long)sizeof c->in - c->in_length)
+        if (!c || c->dead || count < 0 || count > c->in_room - c->in_length)
                 return;
         c->in_length += count;
         while (at < c->in_length && !c->dead)
@@ -5200,8 +5311,7 @@ DBUS_API void dbus_in_done(long slot, long count)
 
                         if (c->in_length - at < 16)
                                 break;
-                        total = 16 + (long)dbus_get32(c->in + at + 12);
-                        total = DBUS_ALIGN(total, 8) + (long)dbus_get32(c->in + at + 4);
+                        total = dbus_in_total(c->in + at);
                         if (total < 16 || total > DBUS_MESSAGE)
                         {
                                 c->dead = 1;
@@ -5256,14 +5366,20 @@ DBUS_API void dbus_in_done(long slot, long count)
                                 }
                                 else
                                         dbus_route(c, &m, msg_fds);
+                                dbus_unstamp();
                         }
                         at += total;
                 }
         }
         if (at > 0)
         {
-                // what is left is less than a message: it goes to the front once a read, after every whole one is taken
-                dbus_copy(c->in, c->in + at, c->in_length - at);
+                // what is left is less than a message: it goes to the front once a read, after every whole one is taken, and a
+                // block grown for a large message goes back to its first size once what is left fits that
+                if (c->in_room > DBUS_BLOCK_FIRST && c->in_length - at <= DBUS_BLOCK_FIRST &&
+                    dbus_reblock(&c->in, &c->in_room, at, c->in_length - at, DBUS_BLOCK_FIRST, DBUS_BLOCK_FIRST))
+                        ;
+                else
+                        dbus_copy(c->in, c->in + at, c->in_length - at);
                 c->in_length -= at;
         }
 }
@@ -5351,7 +5467,12 @@ DBUS_API void dbus_sent(long slot, long count)
                 return;
         c->out_head += count;
         if (c->out_head == c->out_length)
+        {
                 c->out_head = c->out_length = 0;
+                // a queue grown for large messages goes back to its first size once it is sent
+                if (c->out_room > DBUS_BLOCK_FIRST)
+                        dbus_reblock(&c->out, &c->out_room, 0, 0, DBUS_BLOCK_FIRST, DBUS_BLOCK_FIRST);
+        }
         c->full_since = 0;
 }
 
@@ -5458,7 +5579,7 @@ DBUS_API const char *dbus_why(long slot)
 DBUS_API int dbus_setting_set(const char *ns, const char *key, unsigned kind, long number, const unsigned long *bits, const char *text)
 {
         struct dbus_setting *s = dbus_setting_find(ns, key), fresh;
-        struct dbus_out w = {dbus.scratch, 0, DBUS_MESSAGE, 0};
+        struct dbus_out w = {dbus.scratch, 0, DBUS_OWN, 0};
         struct dbus_fields f = {DBUS_PATH_PORTAL, "org.freedesktop.portal.Settings", "SettingChanged", "", "", ":1.1", "ssv", 0, 0};
         struct dbus_message m;
         long body;
@@ -5513,6 +5634,8 @@ DBUS_API void dbus_stop(void)
 {
         for (long at = 0; at < DBUS_CLIENTS; at++)
                 dbus_drop(at);
+        if (dbus.host)
+                dbus_unstamp();
         dbus.host = 0;
 }
 

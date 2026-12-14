@@ -158,7 +158,7 @@ enum
 
 static void dbus_cast_respond(struct dbus_client *c, const char *path, unsigned long code, int what, const struct dbus_cast_session *s)
 {
-        struct dbus_out w = {dbus.scratch, 0, DBUS_MESSAGE, 0};
+        struct dbus_out w = {dbus.scratch, 0, DBUS_OWN, 0};
         struct dbus_fields f = {path, "org.freedesktop.portal.Request", "Response", "", c->unique, dbus.service.unique, "ua{sv}", 0, 0};
         long body, length, first;
         struct dbus_message parsed;
@@ -212,7 +212,7 @@ static void dbus_cast_respond(struct dbus_client *c, const char *path, unsigned 
 // The Closed signal of a session, to its owner alone.
 static void dbus_cast_closed(struct dbus_client *c, const char *path)
 {
-        struct dbus_out w = {dbus.scratch, 0, DBUS_MESSAGE, 0};
+        struct dbus_out w = {dbus.scratch, 0, DBUS_OWN, 0};
         struct dbus_fields f = {path, "org.freedesktop.portal.Session", "Closed", "", c->unique, dbus.service.unique, "a{sv}", 0, 0};
         struct dbus_message parsed;
         long body;
@@ -422,7 +422,7 @@ static int dbus_cast_call(struct dbus_client *from, const struct dbus_message *m
                 {
                         struct dbus_fields f = {"", "", "", "", from->unique, dbus.service.unique, "h", m->serial, 1};
 
-                        w.at = dbus.scratch, w.length = 0, w.room = DBUS_MESSAGE, w.bad = 0;
+                        w.at = dbus.scratch, w.length = 0, w.room = DBUS_OWN, w.bad = 0;
                         dbus_o_header_fds(&w, DBUS_RETURN, DBUS_FLAG_NO_REPLY, dbus_next_serial(), &f, 1);
                         body = w.length;
                         dbus_o_u32(&w, 0);

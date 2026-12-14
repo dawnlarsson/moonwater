@@ -117,6 +117,17 @@ static void sessionbus_release(void *context, void *block, long bytes)
         memory_free(block, (positive)bytes);
 }
 
+// The bytes of memory the machine has (sysinfo's totalram times its unit), or 0.
+static long sessionbus_memory(void *context)
+{
+        unsigned long information[14] = {0};
+
+        (void)context;
+        if (sessionbus_call(syscall(sysinfo), (positive)information, 0, 0, 0, 0, 0) < 0)
+                return 0;
+        return (long)(information[4] * ((unsigned int)information[13] ? (unsigned int)information[13] : 1));
+}
+
 static long sessionbus_now(void *context)
 {
         (void)context;
@@ -790,7 +801,7 @@ static void sessionbus_tray_door(void)
 
 static struct dbus_host sessionbus_host = {0, sessionbus_alloc, sessionbus_release, sessionbus_now, sessionbus_random, 0, sessionbus_notices,
                                            sessionbus_choose, sessionbus_unchoose, sessionbus_open, sessionbus_owner, sessionbus_environment,
-                                           sessionbus_start, sessionbus_launchers, 0, 0, 0};
+                                           sessionbus_start, sessionbus_launchers, 0, 0, 0, sessionbus_memory};
 
 static void sessionbus_tray_start(void)
 {
@@ -1394,9 +1405,12 @@ b32 sessionbus_main()
                         if (sessionbus.fd[slot] >= 0)
                         {
                                 const unsigned char *bytes;
+                                long room;
 
-                                watch[count] = (struct sessionbus_poll){sessionbus.fd[slot],
-                                                                         (short)(SESSIONBUS_POLLIN | (dbus_out(slot, &bytes) ? SESSIONBUS_POLLOUT : 0)), 0};
+                                // a client the bus has no room to read for (its block cannot grow to its message yet) is not read
+                                dbus_in_room(slot, &room);
+                                watch[count] = (struct sessionbus_poll){sessionbus.fd[slot], (short)((room > 0 ? SESSIONBUS_POLLIN : 0) |
+                                                                                                     (dbus_out(slot, &bytes) ? SESSIONBUS_POLLOUT : 0)), 0};
                                 owner[count++] = slot;
                         }
                 for (long slot = 0; slot < DBUS_CLIENTS; slot++)

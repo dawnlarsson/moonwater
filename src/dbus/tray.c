@@ -61,7 +61,7 @@
         The bounds, each against what a program writes: a text is cut to what is drawn of it (the panel's popup shows a title in one
         line, the kit's menu shows TRAY_LABEL bytes of a row), a picture larger than the panel ever draws is not kept (72 pixels at
         300 percent; 256 is the largest a theme ships for a status icon), and a menu deeper than a person follows is cut where it
-        passes TRAY_DEPTH. The bus's own cap on a message (DBUS_MESSAGE) bounds how much of each there can be.
+        passes TRAY_DEPTH. The bus keeps a menu of at most DBUS_OWN bytes of message, which bounds how much of each there can be.
 */
 #define TRAY_TEXT 128
 #define TRAY_LABEL 96
