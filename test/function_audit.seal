@@ -1,6 +1,6 @@
 # Production-function inventory seal; not a proof of review coverage or correctness.
-sha256 bfa12f7b5099eebc33f93614c84c951251ae6bc513236bcba2d36f46de911329
-c_functions 18519
+sha256 1dc33d80d0a4384cef44372bce4569a72a1de9269d3b326e1f9458d1d4977cd5
+c_functions 18536
 library_asm 552
 library_arch_bodies 1632
 library_aliases 98

@@ -2016,10 +2016,11 @@ static fn steam_profile(void)
                           strstr(script, "socket.AF_UNIX") && strstr(script, "sizeof") == null);
                 check("The wrapper starts Xwayland rootless with that connection as its window manager, no local socket, and no reset",
                       strstr(script, "\"-rootless\", \"-wm\", str(wm.fileno())") && strstr(script, "\"-nolisten\", \"local\"") &&
-                          strstr(script, "\"-noreset\"") && strstr(script, "pass_fds=[wm.fileno()]"));
-                check("The wrapper exits 125 when it cannot start the server, tries a bounded number of displays, and waits a bounded time",
-                      strstr(script, "UNSTARTED = 125") && strstr(script, "DISPLAYS = 32") && strstr(script, "WAIT = 5.0") &&
-                          strstr(script, "range(1, DISPLAYS + 1)"));
+                          strstr(script, "\"-noreset\"") && strstr(script, "pass_fds=[wm.fileno(), tell]"));
+                check("The wrapper exits 125 when it cannot start the server, and is told the display by the server (-displayfd), "
+                      "scanning no display numbers and sleeping on no socket",
+                      strstr(script, "UNSTARTED = 125") && strstr(script, "\"-displayfd\", str(tell)") &&
+                          strstr(script, "os.read(told, 32)") && !strstr(script, "time.sleep(0.05)") && !strstr(script, "DISPLAYS"));
                 check("The wrapper ends the server when its program ends, and runs the program with DISPLAY set",
                       strstr(script, "DISPLAY=display") && strstr(script, "process.terminate()") && strstr(script, "child.wait()"));
                 check("The wrapper keeps a child's exit 125 from meaning the rootless X server never started",
