@@ -7077,7 +7077,7 @@ static fn reaped_commands(void)
         bipolar child;
         bipolar deaf;
         bipolar group;
-        bipolar many[LINK_REAPING + 4];
+        bipolar many[LINK_SESSIONS + 4];
         positive before;
         p8 all = true;
 
@@ -7148,7 +7148,7 @@ static fn reaped_commands(void)
                 link_session_close(s);
         }
         check("sec: the commands waiting to be waited for are bounded",
-              all && link_reaping_count == LINK_REAPING);
+              all && link_reaping_count == LINK_SESSIONS);
         wls_reaped();
         check("sec: and those that stayed in it are all waited for",
               link_reaping_count == 0);

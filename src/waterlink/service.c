@@ -2518,15 +2518,17 @@ static p8 link_command_ended(bipolar pidfd, bipolar pid, b32 address_to status)
         processes with them. So the pidfd of a command that is still there
         waits here, and every turn asks after each. A command that ignores
         the hangup is waited for when it does end, and past the last place
-        the oldest is let go, as every one was before.
+        the oldest is let go, as every one was before. There are as many
+        places as the session table has slots (a pidfd each, an eighth of
+        the descriptors), grown as they fill.
 */
-#define LINK_REAPING 16
-static struct
+struct link_reaping_entry
 {
         bipolar handle; // the pidfd; on Darwin, the kqueue that watches the pid
         bipolar pid;
-} link_reaping[LINK_REAPING];
-static positive link_reaping_count;
+};
+static struct link_reaping_entry address_to link_reaping;
+static positive link_reaping_count, link_reaping_room;
 
 static fn link_reap_keep(bipolar pidfd, bipolar pid)
 {
@@ -2537,11 +2539,36 @@ static fn link_reap_keep(bipolar pidfd, bipolar pid)
                 system_close(pidfd);
                 return;
         }
-        if (link_reaping_count == LINK_REAPING)
+        if (link_reaping_count == link_reaping_room && link_reaping_room < link_self.sessions_most)
+        {
+                positive room = link_reaping_room ? 2 * link_reaping_room : LINK_SESSIONS;
+                struct link_reaping_entry address_to grown;
+
+                if (room > link_self.sessions_most)
+                        room = link_self.sessions_most;
+                grown = (struct link_reaping_entry address_to)link_map(room * sizeof grown[0]);
+                if (grown)
+                {
+                        if (link_reaping)
+                        {
+                                memory_copy(grown, link_reaping, link_reaping_count * sizeof grown[0]);
+                                system_call_2(syscall(munmap), (positive)link_reaping,
+                                              link_reaping_room * sizeof grown[0]);
+                        }
+                        link_reaping = grown;
+                        link_reaping_room = room;
+                }
+        }
+        if (!link_reaping_room)
+        {
+                system_close(pidfd);
+                return;
+        }
+        if (link_reaping_count == link_reaping_room)
         {
                 system_close(link_reaping[0].handle);
                 memory_copy(link_reaping, link_reaping + 1,
-                            (LINK_REAPING - 1) * sizeof link_reaping[0]);
+                            (link_reaping_room - 1) * sizeof link_reaping[0]);
                 link_reaping_count--;
         }
         link_reaping[link_reaping_count].handle = pidfd;
