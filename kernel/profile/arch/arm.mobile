@@ -16,7 +16,7 @@
 #
 #       Phones. One kernel for every phone whose system on a chip Linux
 #       runs: the platforms are all built in, and a phone is its device tree
-#       (kernel/devices/FAMILY, laid over linux/ by the pre hook) and a line
+#       (mobile/devices/FAMILY/kernel, laid over linux/ by the pre hook) and a line
 #       below naming the boot image its bootloader takes (packed by the post
 #       hook). The same Image is dist/bootaa64.efi for a phone whose
 #       bootloader chains to UEFI.
@@ -26,8 +26,8 @@
 #       lit (simple-framebuffer, then the panel's own driver) and the USB
 #       port as a gadget: a serial console and a network link over the cable.
 #
-#> pre sh kernel/devices/apply
-#> post sh kernel/devices/pack
+#> pre sh mobile/kernel.sh apply
+#> post sh mobile/kernel.sh pack
 #> devices sm7150
 
 #       NAME, device tree, Android boot header version.

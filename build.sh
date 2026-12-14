@@ -16,6 +16,10 @@
 #           sh build.sh --clean               remove what a build produced
 #           sh build.sh --host box            build on another machine over ssh
 #           sh build.sh --on box              build on a linked machine, in its build bowl
+#           sh build.sh --on phone            build for the phone in fastboot on a linked
+#                                             machine and boot it from memory; with
+#                                             --self-update, write it to the phone
+#                                             (--on phone:NAME picks a panel's image)
 #           sh build.sh --arch arm64 --run    build and boot another architecture
 #           sh build.sh --run --ram 8         boot with 8 GB of memory (default 4)
 #           sh build.sh --env check           report the local x86-64 build environment
@@ -262,6 +266,8 @@ arch_image() {
 host=${MOONWATER_BUILD_HOST:-}
 host_given=0
 link_host=""
+do_phone=0
+phone_name=""
 #
 #       One build directory per source tree and architecture, not one per
 #       machine. The suffix is a checksum of this tree's own path, so the same
@@ -496,9 +502,25 @@ esac
 #       A linked machine is a name of the link's (moonwater link lists them):
 #       letters, digits, '.', '-' and '_', and never a dash first, since it is
 #       a word of the link client's command line.
+#       A phone is not a machine to build on: --on phone builds on the
+#       linked machine it is plugged into, found when the build starts.
 case $link_host in
+phone) do_phone=1 ;;
+phone:*) do_phone=1; phone_name=${link_host#phone:} ;;
+esac
+case $link_host in
+phone | phone:*) ;;
 -* | *[!A-Za-z0-9._-]*) die "not a linked machine to build on: $link_host" ;;
 esac
+case $phone_name in
+*[!a-z0-9_-]*) die "not a phone's name: $phone_name (--on phone:NAME, NAME as in dist/boot-NAME.img)" ;;
+esac
+#       A phone build is the phone profile's, unless the line names another.
+if [ "$do_phone" -eq 1 ]; then
+        have_arch=0
+        for argument do case "$argument" in arch/*) have_arch=1 ;; esac; done
+        [ "$have_arch" -eq 1 ] || set -- arch/arm.mobile "$@"
+fi
 #       Two machines named for one build is a mistake, not a choice. A
 [ "$do_self_update" -eq 0 ] || [ -n "$link_host" ] ||
         die "--self-update wants --on NAME (a linked Moonwater machine to update in place)"
@@ -1055,6 +1077,8 @@ sum)
         printf "%s %s\n" "$(sha256sum < "$1" | cut -d" " -f1)" "$(wc -c < "$1" | tr -d " ")"
         ;;
 send) exec base64 -w0 < "$1" ;;
+repack) exec bowl --root "$bowl_root" /bin/sh mobile/kernel.sh pack "$1" ;;
+phone) exec sh mobile/phone.sh "$@" ;;
 self-update)
         img=$1
         [ -f "$img" ] && [ ! -L "$img" ] || { say "build: no image at $img"; exit 1; }
@@ -1082,6 +1106,69 @@ self-update)
         ;;
 *) say "build: no step $phase"; exit 2 ;;
 esac'
+
+#       The linked machine a phone in fastboot is plugged into (--on phone).
+#       The one it was last time is asked first, then every linked machine at
+#       once, for twenty seconds: a machine that is off never answers, and is
+#       not waited for. The answer is a fastboot interface in its sysfs.
+phone_probe='for i in /sys/bus/usb/devices/*:*; do [ "$(cat $i/bInterfaceClass $i/bInterfaceSubClass $i/bInterfaceProtocol 2>/dev/null | tr -d "\n")" = ff4203 ] && { echo phone-here; break; }; done; true'
+phone_host_find() {
+        phone_cache=$HOME/.config/moonwater/phone-host
+        last=$(cat "$phone_cache" 2> /dev/null || true)
+        case $last in -* | *[!A-Za-z0-9._-]*) last="" ;; esac
+        if [ -n "$last" ] && "$link" link "$last" "$phone_probe" < /dev/null 2> /dev/null | grep -q phone-here; then
+                link_host=$last
+        else
+                say "Looking for a phone in fastboot on the linked machines"
+                phone_dir=$(mktemp -d) || die "could not make a private directory here"
+                phone_jobs=""
+                for machine in $("$link" link 2> /dev/null | awk '/^  [^ ]/ && $1 != "this" && $1 != "group" { print $1 }'); do
+                        case $machine in -* | *[!A-Za-z0-9._-]*) continue ;; esac
+                        ( "$link" link "$machine" "$phone_probe" < /dev/null 2> /dev/null | grep -q phone-here &&
+                                : > "$phone_dir/$machine" ) &
+                        phone_jobs="$phone_jobs $!"
+                done
+                waited=0
+                link_host=""
+                while [ "$waited" -lt 40 ]; do
+                        link_host=$(ls "$phone_dir" | head -1)
+                        [ -z "$link_host" ] || break
+                        running=0
+                        for job in $phone_jobs; do kill -0 "$job" 2> /dev/null && running=1; done
+                        [ "$running" -eq 1 ] || break
+                        sleep 0.5
+                        waited=$((waited + 1))
+                done
+                for job in $phone_jobs; do kill "$job" 2> /dev/null || :; done
+                rm -rf -- "$phone_dir"
+                [ -n "$link_host" ] ||
+                        die "no linked machine has a phone in fastboot: plug it into one, hold power and volume down until it says FASTBOOT"
+                mkdir -p "${phone_cache%/*}" && printf '%s\n' "$link_host" > "$phone_cache" || :
+        fi
+        say "The phone is on $link_host"
+}
+
+#       After a phone build (--on phone), on the machine the phone is on: the
+#       image stamped with the link group, the boot images packed again from
+#       it, and the phone booted from memory, or written (--self-update).
+build_phone() {
+        if [ -n "$group_name" ]; then
+                say "Stamping $image with link group $group_name ($group_print)"
+                if link_run "$(link_step stamp "$bowl_root" "$image" arm64)" < "$group_key" &&
+                        link_quiet "$(link_step repack "$bowl_root" "$image")"; then
+                        :
+                else
+                        say "The phone's image is not in link group $group_name: stamping it failed on $link_host"
+                fi
+        fi
+        phone_mode=boot
+        [ "$do_self_update" -eq 0 ] || phone_mode=install
+        link_quiet "$(link_step phone "$bowl_root" "$phone_mode" $phone_name)" ||
+                die "the phone did not start this build"
+        link_cleanup
+        trap - 0 INT HUP TERM
+        say "Built on $link_host and started the phone in $(( $(date +%s) - link_started )) s"
+}
 
 build_link() {
         link_started=$(date +%s)
@@ -1125,6 +1212,7 @@ build_link() {
         trap 'exit 130' INT
         trap 'exit 143' HUP TERM
 
+        [ "$do_phone" -eq 0 ] || phone_host_find
         say "Checking $link_host"
         reply=$(link_say 'echo moonwater-link-ok' 2> /dev/null) || reply=""
         [ "$reply" = moonwater-link-ok ] ||
@@ -1157,9 +1245,11 @@ build_link() {
         #       The bowl's compilers are its own machine's (bowl profile build):
         #       an image for another one is not built there, and is refused
         #       before the tree is sent.
+        #       A phone's profile builds with LLVM, which builds for every
+        #       architecture from any machine.
         if [ -z "$target" ]; then
                 target=$built_on
-        elif [ "$target" != "$built_on" ]; then
+        elif [ "$target" != "$built_on" ] && [ "$do_phone" -eq 0 ]; then
                 die "$link_host builds $built_on images only, and this one is for $target: --arch $built_on builds there"
         fi
         if [ -z "$remote" ]; then
@@ -1223,6 +1313,10 @@ build_link() {
 
         image=$(link_say "$(link_step image "$bowl_root")") ||
                 die "could not identify the built image"
+        if [ "$do_phone" -eq 1 ]; then
+                build_phone
+                return 0
+        fi
         image_check
 
         if [ -n "$group_name" ]; then

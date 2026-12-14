@@ -645,6 +645,7 @@ settings.
 | | |
 | --- | --- |
 | `kernel/` | kernel profiles, patches, firmware |
+| `mobile/` | phones: boot images (`boot.c`), fastboot (`fastboot.c`), finding, booting and writing a phone (`phone.sh`), the kernel hooks (`kernel.sh`), and each family's device trees and drivers mainline lacks (`devices/FAMILY/kernel/`) |
 | `src/` | `lib.c` (the library, in assembly per architecture), `sh/` (shell and tools), `net/`, `canvas/` (desktop), `waterlink/`, `moonwater/` (the module), `build/` |
 | `programs/` | the shell, the utilities and the monitor as programs |
 | `test/` | `run` (lanes and seams), `differential.py`, `checks.c` |
