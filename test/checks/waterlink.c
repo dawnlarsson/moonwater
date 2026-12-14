@@ -7195,6 +7195,38 @@ static p8 wls_file_asked(struct link_session address_to s, p8 ask,
 }
 
 /*
+        A push of path as a peer sends a request longer than a frame: in
+        several (link_request_post's framing), told `total` as its length.
+        The answer is whether the machine took it up.
+*/
+static p8 wls_push_long(struct link_session address_to s, string_address path,
+                        positive total)
+{
+        static p8 request[LINK_PATH_MOST + 64];
+        p8 head[WATERLINK_FRAME_MAX];
+        p8 key[32];
+        positive length = LINK_PUSH_HEAD + string_length(path);
+        positive first = WATERLINK_FRAME_MAX - 5;
+
+        wls_seeded(key, 32, 9);
+        if (!link_session_open(s))
+                return false;
+        memory_copy(s->peer, key, 32);
+        string_copy((string_address)s->name, "client");
+        request[0] = LINK_ASK_PUSH;
+        memory_zero(request + 1, LINK_PUSH_HEAD - 1);
+        memory_copy(request + LINK_PUSH_HEAD, path, string_length(path));
+        head[0] = LINK_ASK_LONG;
+        network_store_32(head + 1, (p32)total);
+        memory_copy(head + 5, request, first);
+        link_request_frame(s, head, WATERLINK_FRAME_MAX);
+        for (positive at = first; at < length && !s->exit_sent; at += WATERLINK_FRAME_MAX)
+                link_request_frame(s, request + at,
+                                   length - at < WATERLINK_FRAME_MAX ? length - at : WATERLINK_FRAME_MAX);
+        return !s->exit_sent && s->kind != LINK_KIND_NONE;
+}
+
+/*
         The link's own state is not a file a grant for files reaches, however
         it is named; any other file is.
 */
@@ -7291,6 +7323,30 @@ static fn own_files(void)
               wls_file_asked(s, LINK_ASK_PUSH, "/root/ordinary") &&
                       s->writes[0].fd >= 0);
         link_session_close(s);
+        {
+                //      A path of 2000 bytes, past what one frame carries (the request was cut at 1024 before, and
+                //      refused by the client), comes in several frames and is taken up whole.
+                static p8 long_path[2048];
+                positive at = 0;
+
+                string_copy((string_address)long_path, "/root/");
+                at = string_length((string_address)long_path);
+                while (at + 2 + 8 < 2000)
+                        long_path[at++] = '.', long_path[at++] = '/';
+                string_copy((string_address)long_path + at, "ordinary");
+                check("a push whose request is longer than a frame comes in several and is taken up",
+                      wls_push_long(s, (string_address)long_path,
+                                    LINK_PUSH_HEAD + string_length((string_address)long_path)) &&
+                              s->writes[0].fd >= 0 && !s->asking);
+                link_session_close(s);
+                check("sec: one that says it is longer than a command or a path can be is refused, and nothing is held",
+                      !wls_push_long(s, (string_address)long_path, LINK_REQUEST_MOST + LINK_PUSH_HEAD + 1) &&
+                              s->exit_sent && !s->asking);
+                link_session_close(s);
+                check("sec: and one whose frames carry more than it said is refused",
+                      !wls_push_long(s, (string_address)long_path, 1500) && s->exit_sent && !s->asking);
+                link_session_close(s);
+        }
         //      The rules run as root, as the machine script did: their directory, what is in it at any depth, a
         //      path spelled round it, a link to it, and the name before the directory is made, are all the link's own.
         {

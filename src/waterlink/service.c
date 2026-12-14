@@ -185,7 +185,11 @@ extern unsigned int geteuid(void);
 #define LINK_PEERS_MAX 64
 #define LINK_SESSIONS 16
 #define LINK_SESSIONS_A_PEER 8
-#define LINK_REQUEST_MAX 1024
+#define LINK_REQUEST_MAX 1024 // a request in one frame, and a sync's command in its commit (sync.c)
+//      A request in several frames (link_request_frame): a command is one argument to sh -c, and the kernel takes no argument
+//      past MAX_ARG_STRLEN, 32 pages (128 KiB with 4 KiB pages, the least any kernel has). A path is PATH_MAX.
+#define LINK_REQUEST_MOST 131072u
+#define LINK_PATH_MOST 4096u
 
 /*      A push's request before its path: the ask, the file's mode, the format
         the file is sent in and, for the dictionary format, the dictionary's
@@ -273,6 +277,7 @@ static p64 link_keepalive = 10000000ull;
 #define LINK_ASK_PAD 'J'
 #define LINK_ASK_BENCH 'B' // bytes each way and what the link did with them (sync.c)
 #define LINK_ASK_SYNC 'Y'  // a folder made the same there (sync.c)
+#define LINK_ASK_LONG 'M'  // a request longer than a frame, in several (link_request_frame)
 
 #define LINK_KIND_NONE 0
 #define LINK_KIND_SHELL 1
@@ -1821,8 +1826,10 @@ struct link_session {
         p8 refusal[128];
         p32 mode; // what a pulled file is made with: the far file's, when it said
         p8 packed; // a pushed file's staging file holds dictionary frames, to unpack at the end
-        p8 part[LINK_REQUEST_MAX + 32]; // a transfer's staging file
-        p8 whole[LINK_REQUEST_MAX + 1]; // and the name it becomes
+        p8 part[LINK_PATH_MOST + 32]; // a transfer's staging file
+        p8 whole[LINK_PATH_MOST + 1]; // and the name it becomes
+        p8 address_to asking; // a request in several frames, as they come: a mapping of asking_room bytes, asking_length of them come
+        positive asking_room, asking_length;
         struct link_fs_state address_to fs;
         struct link_fs_client address_to fs_client;
         struct link_pad address_to pad; // a pad session's, at either end (pad.c)
@@ -2583,6 +2590,17 @@ static p64 link_cast_due(struct link_session address_to s, p64 due);
 static fn link_relays_release(struct link_session address_to s);
 static fn link_app_close(struct link_session address_to s);
 
+//      A request in several frames let go, what came of it forgotten.
+static fn link_asking_free(struct link_session address_to s)
+{
+        if (!s->asking)
+                return;
+        crypto_forget(s->asking, s->asking_length);
+        system_call_2(syscall(munmap), (positive)s->asking, s->asking_room);
+        s->asking = null;
+        s->asking_room = s->asking_length = 0;
+}
+
 static fn link_session_close(struct link_session address_to s)
 {
         link_relays_release(s);
@@ -2632,6 +2650,7 @@ static fn link_session_close(struct link_session address_to s)
         if (s->link)
                 system_call_2(syscall(munmap), (positive)s->link,
                               sizeof(struct waterlink_link));
+        link_asking_free(s);
         crypto_forget(s, sizeof(address_to s));
         link_self.state_dirty = true;
 }
@@ -3578,7 +3597,7 @@ static p8 push_unpack(bipolar input, bipolar output)
 */
 static bipolar push_pack_stage(string_address path, bipolar input)
 {
-        p8 part[LINK_REQUEST_MAX + 32];
+        p8 part[LINK_PATH_MOST + 32];
         bipolar output = link_part_open(path, string_length(path), part,
                                         sizeof part, 0600);
         p8 packed = false;
@@ -3607,7 +3626,7 @@ static bipolar push_pack_stage(string_address path, bipolar input)
 */
 static p8 link_push_unpack(struct link_session address_to s)
 {
-        p8 part[LINK_REQUEST_MAX + 32];
+        p8 part[LINK_PATH_MOST + 32];
         bipolar packed, plain;
         p8 ok;
 
@@ -3644,7 +3663,7 @@ static p8 link_push_unpack(struct link_session address_to s)
 static p8 link_start_push(struct link_session address_to s, p8 address_to path,
                             positive length, p32 mode)
 {
-        p8 part[LINK_REQUEST_MAX + 32];
+        p8 part[LINK_PATH_MOST + 32];
         bipolar handle;
 
         /* A fresh exclusive name prevents both collisions between concurrent
@@ -4430,7 +4449,7 @@ static p8 link_request_well_formed(p8 kind, p8 address_to payload,
 
         if (kind == LINK_KIND_SHELL)
                 return length >= 5 && length <= 5 + 31;
-        return length >= skip && length - skip <= LINK_REQUEST_MAX &&
+        return length >= skip && length - skip <= LINK_REQUEST_MOST &&
                !memory_first_of(payload + skip, 0, length - skip);
 }
 
@@ -4442,7 +4461,7 @@ static fn link_request(struct link_session address_to s, p8 address_to payload,
         p32 may = 0;
         p8 started;
         p8 why[96];
-        p8 text[LINK_REQUEST_MAX + 1];
+        static p8 text[LINK_REQUEST_MOST + 1];
         p32 mode = 0;
         positive carried = 0;
         positive skip;
@@ -4614,6 +4633,99 @@ static fn link_request(struct link_session address_to s, p8 address_to payload,
                         WATERLINK_FRAME_DURABLE | WATERLINK_FRAME_LAST, 'O',
                         (p8 address_to)address_of mode, carried);
         link_self.state_dirty = true;
+}
+
+/*
+        A request longer than a frame comes in several on LINK_KEY_REQUEST, a stream: the first is LINK_ASK_LONG, the request's
+        length in four bytes big endian and its first bytes, the rest its bytes in order. Whole, it is taken as a request in one
+        frame is. A machine from before reads LINK_ASK_LONG as nothing it offers and refuses it, the frames after as a second
+        request, which is nothing: a long command is refused there, never cut and run.
+*/
+static fn link_request_frame(struct link_session address_to s, p8 address_to payload,
+                             positive length)
+{
+        if (s->asking)
+        {
+                if (length > s->asking_room - s->asking_length)
+                {
+                        link_asking_free(s);
+                        link_refuse(s, "that request is malformed");
+                        return;
+                }
+                memory_copy(s->asking + s->asking_length, payload, length);
+                s->asking_length += length;
+        }
+        else if (length >= 5 && payload[0] == LINK_ASK_LONG && s->kind == LINK_KIND_NONE &&
+                 !s->exit_sent)
+        {
+                positive total = network_load_32(payload + 1);
+                bipolar mapped;
+
+                if (total <= WATERLINK_FRAME_MAX || total > LINK_REQUEST_MOST + LINK_PUSH_HEAD ||
+                    total < length - 5)
+                {
+                        link_refuse(s, "that request is malformed");
+                        return;
+                }
+                mapped = system_call_6(syscall(mmap), 0, total,
+                                       FILE_PROTECT_READ | FILE_PROTECT_WRITE,
+                                       FILE_MAP_PRIVATE | FILE_MAP_ANONYMOUS,
+                                       (positive)(bipolar)-1, 0);
+                if (mapped < 0 && mapped > -4096)
+                {
+                        link_refuse(s, "this machine has no memory for that request");
+                        return;
+                }
+                s->asking = (p8 address_to)mapped;
+                s->asking_room = total;
+                memory_copy(s->asking, payload + 5, length - 5);
+                s->asking_length = length - 5;
+        }
+        else
+        {
+                link_request(s, payload, length);
+                return;
+        }
+        if (s->asking_length == s->asking_room)
+        {
+                link_request(s, s->asking, s->asking_length);
+                link_asking_free(s);
+        }
+}
+
+/*
+        The client's request posted on LINK_KEY_REQUEST: in one frame when it fits, else in several (link_request_frame).
+        False when the link would not queue them all.
+*/
+static p8 link_request_post(struct waterlink_link address_to link, p8 address_to request,
+                            positive length, p64 now)
+{
+        p8 head[WATERLINK_FRAME_MAX];
+        positive at, first;
+
+        if (length <= WATERLINK_FRAME_MAX)
+                return waterlink_post(link, LINK_KEY_REQUEST,
+                                      WATERLINK_FRAME_DURABLE | WATERLINK_FRAME_URGENT |
+                                              WATERLINK_FRAME_LAST,
+                                      request, (p16)length, now);
+        head[0] = LINK_ASK_LONG;
+        network_store_32(head + 1, (p32)length);
+        first = WATERLINK_FRAME_MAX - 5;
+        memory_copy(head + 5, request, first);
+        if (!waterlink_post(link, LINK_KEY_REQUEST, WATERLINK_FRAME_DURABLE, head,
+                            WATERLINK_FRAME_MAX, now))
+                return false;
+        for (at = first; at < length; at += WATERLINK_FRAME_MAX)
+        {
+                positive n = length - at < WATERLINK_FRAME_MAX ? length - at : WATERLINK_FRAME_MAX;
+
+                if (!waterlink_post(link, LINK_KEY_REQUEST,
+                                    WATERLINK_FRAME_DURABLE |
+                                            (at + n == length ? WATERLINK_FRAME_LAST : 0),
+                                    request + at, (p16)n, now))
+                        return false;
+        }
+        return true;
 }
 
 /*
@@ -5212,7 +5324,7 @@ static p8 link_hear(address_any context, struct waterlink_frame address_to head,
         {
         case LINK_KEY_REQUEST:
                 if (link_self.server)
-                        link_request(s, payload, length);
+                        link_request_frame(s, payload, length);
                 break;
         case LINK_KEY_ANSWER:
                 if (link_self.server)
@@ -8293,8 +8405,7 @@ static b32 link_client_run(string_address name, p8 kind,
         struct link_session address_to relay = link_self.session + 1;
         link_client_relaying relaying = {0};
         //      A pad's request is its description, which is a frame.
-        p8 request[LINK_REQUEST_MAX + 64 > WATERLINK_FRAME_MAX ? LINK_REQUEST_MAX + 64
-                                                               : WATERLINK_FRAME_MAX];
+        static p8 request[LINK_REQUEST_MOST + 64];
         positive request_length = 0;
         bipolar input = kind == LINK_KIND_PULL || kind == LINK_KIND_LOG ||
                                         kind == LINK_KIND_PAD || kind == LINK_KIND_BENCH ||
@@ -8382,7 +8493,7 @@ static b32 link_client_run(string_address name, p8 kind,
                 string_address far = kind == LINK_KIND_PUSH ? words[1] : words[0];
                 positive length = string_length(far);
 
-                if (!length || length > LINK_REQUEST_MAX - 8)
+                if (!length || length >= LINK_PATH_MOST)
                         return host_refuse("%s is not a path the far side "
                                            "can take\n",
                                            far);
@@ -8439,9 +8550,11 @@ static b32 link_client_run(string_address name, p8 kind,
                 {
                         positive length = string_length(words[at]);
 
-                        if (request_length + length + 1 > LINK_REQUEST_MAX)
+                        if (request_length + length + 1 > LINK_REQUEST_MOST)
                                 return host_refuse("the command is longer than "
-                                                   "1024 bytes\n");
+                                                   "%u bytes, the most one "
+                                                   "argument to sh -c may be\n",
+                                                   LINK_REQUEST_MOST);
                         if (at)
                                 request[request_length++] = ' ';
                         memory_copy(request + request_length, words[at],
@@ -8730,11 +8843,11 @@ static b32 link_client_run(string_address name, p8 kind,
                                 link_stream_set(s->writes, part,
                                                 LINK_KEY_OUTPUT, 0);
                         }
-                        (void)waterlink_post(s->link, LINK_KEY_REQUEST,
-                                             WATERLINK_FRAME_DURABLE |
-                                                     WATERLINK_FRAME_URGENT |
-                                                     WATERLINK_FRAME_LAST,
-                                             request, (p16)request_length, now);
+                        if (!link_request_post(s->link, request, request_length, now))
+                        {
+                                answer = host_refuse("the request could not be queued\n");
+                                break;
+                        }
                         if (kind == LINK_KIND_SHELL)
                                 link_terminal_raw = edit_terminal_raw();
                         asked = true;
