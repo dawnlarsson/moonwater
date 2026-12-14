@@ -958,27 +958,62 @@ static bool parse_hold(string_address line, b32 unfinished)
         Continuation is the tokenizer's business everywhere but inside real
         single quotes; a $( ) or backquote body keeps its bytes for its own
         reader. Contexts: 0 unquoted, 1 double quotes, 2 ${ } unquoted,
-        3 ${ } inside double quotes, 4 $(( )).
+        3 ${ } inside double quotes, 4 $(( )). The first PARSE_STRIP_DEPTH
+        contexts are on the stack; a line nested deeper moves them to a store
+        that grows, so every context is still told apart (past 64 they were
+        counted without their quotes, and generated scripts were mis-joined).
 */
 #define PARSE_STRIP_DEPTH 64
 
+typedef struct
+{
+        p8 context;
+        positive parens;
+} parse_strip_level;
+
 static bool parse_joined_line HOT_STATE;
+
+// One more level, moving the levels to the heap when the ones in hand are
+// full; false only when memory is out.
+static COLD bool parse_strip_push(parse_strip_level address_to address_to levels,
+                                  parse_strip_level address_to address_to grown,
+                                  positive address_to room, positive address_to grown_room,
+                                  positive address_to depth, p8 kind)
+{
+        if (address_to depth + 1 >= address_to room)
+        {
+                bool held = address_to levels == address_to grown;
+
+                if (!memory_reserve((address_any address_to)grown, grown_room,
+                                    held ? address_to depth + 1 : 0, address_to room * 2,
+                                    sizeof(parse_strip_level), address_to room * 2))
+                        return false;
+                if (!held)
+                        memory_copy(address_to grown, address_to levels,
+                                    (address_to depth + 1) * sizeof(parse_strip_level));
+                address_to levels = address_to grown;
+                address_to room = address_to grown_room;
+        }
+        (address_to levels)[++address_to depth] = (parse_strip_level){kind, 0};
+        return true;
+}
 
 static COLD positive parse_strip_continuations(p8 address_to text,
                                                positive length, p8 kind)
 {
-        p8 context[PARSE_STRIP_DEPTH];
-        positive parens[PARSE_STRIP_DEPTH];
-        positive depth = 0, overflow = 0;
+        parse_strip_level first[PARSE_STRIP_DEPTH];
+        parse_strip_level address_to levels = first;
+        parse_strip_level address_to grown = null;
+        positive room = PARSE_STRIP_DEPTH, grown_room = 0;
+        positive depth = 0;
         positive at = 0;
         positive out = 0;
 
-        context[0] = kind;
-        parens[0] = 0;
+        levels[0] = (parse_strip_level){kind, 0};
         while (at < length)
         {
                 p8 value = text[at];
-                p8 now = context[depth];
+                p8 now = levels[depth].context;
                 bool literal_quotes = now == 1 || now == 3 || now == 4;
 
                 if (value == '\\' && at + 1 < length)
@@ -1038,51 +1073,29 @@ static COLD positive parse_strip_continuations(p8 address_to text,
                 {
                         bool arith = text[at + 1] == '(';
 
-                        if (overflow || depth + 1 >= PARSE_STRIP_DEPTH)
-                                overflow++;
-                        else
-                        {
-                                context[++depth] = arith ? 4 : now == 0 || now == 2 ? 2 : 3;
-                                parens[depth] = 0;
-                        }
+                        if (!parse_strip_push(&levels, &grown, &room, &grown_room, &depth, arith ? 4 : now == 0 || now == 2 ? 2 : 3))
+                                break;
                         text[out++] = text[at++];
                         text[out++] = text[at++];
                         if (arith)
                                 text[out++] = text[at++];
                         continue;
                 }
-                if (overflow)
+                if (value == '"' && (now == 0 || now == 2 || now == 3))
                 {
-                        if (value == '"')
-                        {
-                                // Track quotes/braces roughly? Wait: we only need to avoid popping parent depth!
-                        }
-                        if (value == '}' || (value == ')' && at + 1 < length && text[at + 1] == ')'))
-                        {
-                                if (value == ')')
-                                        text[out++] = text[at++];
-                                overflow--;
-                                text[out++] = text[at++];
-                                continue;
-                        }
-                }
-                else if (value == '"' && (now == 0 || now == 2 || now == 3))
-                {
-                        if (depth + 1 < PARSE_STRIP_DEPTH)
-                                context[++depth] = 1, parens[depth] = 0;
-                        else
-                                overflow++;
+                        if (!parse_strip_push(&levels, &grown, &room, &grown_room, &depth, 1))
+                                break;
                 }
                 else if (value == '"' && now == 1 && depth)
                         depth--;
                 else if (value == '}' && (now == 2 || now == 3) && depth)
                         depth--;
                 else if (now == 4 && value == '(')
-                        parens[depth]++;
+                        levels[depth].parens++;
                 else if (now == 4 && value == ')')
                 {
-                        if (parens[depth])
-                                parens[depth]--;
+                        if (levels[depth].parens)
+                                levels[depth].parens--;
                         else if (at + 1 < length && text[at + 1] == ')' &&
                                  depth)
                         {
@@ -1092,6 +1105,14 @@ static COLD positive parse_strip_continuations(p8 address_to text,
                 }
                 text[out++] = text[at++];
         }
+        //      Out of memory for the levels: the rest of the line as it came.
+        if (at < length)
+        {
+                memory_copy(text + out, text + at, length - at);
+                out += length - at;
+        }
+        if (grown)
+                memory_release((address_any address_to)&grown, &grown_room, &depth, sizeof(parse_strip_level));
         text[out] = 0;
         return out;
 }
