@@ -3547,9 +3547,9 @@ static fn resolving_truncated(void)
                                      address_of elapsed) == DNS_OK &&
                   found == 0xc0000207 && elapsed > NETWORK_NANOSECONDS &&
                   elapsed < 3 * NETWORK_NANOSECONDS);
-        check("an oversized TCP DNS frame is refused",
+        check("a TCP DNS frame past 4 KiB is read to the length it says (two bytes of it allow 65535), not refused: here it ends early",
               dns_tcp_loopback_case(DNS_TCP_OVERSIZED, null, null) ==
-                  DNS_MALFORMED);
+                  DNS_NO_REPLY);
         check("EOF inside a TCP DNS frame is not an answer",
               dns_tcp_loopback_case(DNS_TCP_SHORT, null, null) ==
                   DNS_NO_REPLY);
@@ -3636,7 +3636,7 @@ static DEAD_END fn dns_answer_server(bipolar datagram, bipolar listening, positi
                         system_call_1(syscall(exit_group), 1);
                 if (which == DNS_ANSWER_TCP_MOST)
                 {
-                        network_store_16(frame, DNS_MAX_MESSAGE);
+                        network_store_16(frame, DNS_STREAM_MOST);
                         network_stream_send_all_for(stream, frame, 2, 5, 0);
                 }
                 else

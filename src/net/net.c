@@ -1525,6 +1525,8 @@ static COLD bipolar netlink_leases_on(b32 handle,
 #define DNS_CODE_MASK 0x000f
 
 #define DNS_MAX_MESSAGE 4096
+//      A reply over a stream (TCP, DNS over TLS) says its length in two bytes.
+#define DNS_STREAM_MOST 65535
 #define DNS_CNAME_HOPS 16
 /* Shared by every name in one section, or across all CNAME selection passes.
    A 4 KiB reply cannot buy 127 decompression jumps per record per pass. The
@@ -1729,8 +1731,8 @@ static COLD bipolar dns_records_end(p8 address_to message, positive size,
 /* UDP and TCP answers pass through the same response, rcode and record
    validation.  Only a validated truncation indication has a distinct internal
    result so the transport can retry it over TCP. */
-static COLD bipolar dns_reply_result(
-    p8 address_to reply, positive size, p16 id,
+static COLD bipolar dns_reply_result_within(
+    p8 address_to reply, positive size, positive room, p16 id,
     p8 address_to request, positive question_length,
     p32 address_to found)
 {
@@ -1740,7 +1742,7 @@ static COLD bipolar dns_reply_result(
         p16 additional;
         positive at;
 
-        positive available = size > DNS_MAX_MESSAGE ? DNS_MAX_MESSAGE : size;
+        positive available = size > room ? room : size;
 
         if (!dns_reply_identity(reply, available, id, request,
                                 question_length, false))
@@ -1769,7 +1771,7 @@ static COLD bipolar dns_reply_result(
         /* MSG_TRUNC reports the datagram's true length.  A matching TC reply
            needs only its complete header and question to authorize TCP; any
            oversized response that claims to be complete remains malformed. */
-        if (size > DNS_MAX_MESSAGE)
+        if (size > room)
                 return DNS_MALFORMED;
 
         at = DNS_HEADER + question_length;
@@ -1839,13 +1841,23 @@ failed:
         return -1;
 }
 
+/* A datagram's reply: held to DNS_MAX_MESSAGE, the buffer it was read to. */
+static COLD bipolar dns_reply_result(
+    p8 address_to reply, positive size, p16 id,
+    p8 address_to request, positive question_length,
+    p32 address_to found)
+{
+        return dns_reply_result_within(reply, size, DNS_MAX_MESSAGE, id, request,
+                                       question_length, found);
+}
+
 static COLD bipolar dns_retry_tcp(
     socket_address_internet address_to where,
     p8 address_to request, positive request_length, p16 id,
     positive question_length, p32 address_to found,
     const network_deadline address_to deadline)
 {
-        p8 reply[2 + DNS_MAX_MESSAGE];
+        p8 reply[2 + DNS_STREAM_MOST];
         p8 address_to frame = reply;
         bipolar handle;
         p16 length;
@@ -1867,16 +1879,11 @@ static COLD bipolar dns_retry_tcp(
                 goto done;
 
         length = network_load_16(frame);
-        if (length > DNS_MAX_MESSAGE)
-        {
-                result = DNS_MALFORMED;
-                goto done;
-        }
         if (!network_stream_read_all(handle, reply, length, deadline))
                 goto done;
 
-        result = dns_reply_result(reply, length, id, request,
-                                  question_length, found);
+        result = dns_reply_result_within(reply, length, DNS_STREAM_MOST, id, request,
+                                         question_length, found);
         if (result == DNS_TRY_TCP)
                 result = DNS_MALFORMED;
 
@@ -15065,7 +15072,7 @@ static COLD bipolar dns_query_tls(p32 server, string_address name,
 {
         http_link link;
         p8 request[2 + DNS_MAX_MESSAGE];
-        p8 reply[DNS_MAX_MESSAGE];
+        p8 reply[DNS_STREAM_MOST];
         p8 host[16];
         socket_address_internet where = {
             .family = AF_INET, .port = network_order_16(DNS_TLS_PORT),
@@ -15132,8 +15139,8 @@ static COLD bipolar dns_query_tls(p32 server, string_address name,
                         goto done;
                 got += more;
         }
-        status = dns_reply_result(reply, length, id, request + 2,
-                                  question_length, found);
+        status = dns_reply_result_within(reply, length, DNS_STREAM_MOST, id, request + 2,
+                                         question_length, found);
         if (status == DNS_TRY_TCP)
                 status = DNS_MALFORMED;
 
