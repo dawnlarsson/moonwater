@@ -66957,9 +66957,14 @@ bipolar thread_wake(b32 address_to word, b32 count);
         that each trap replaces with its result.
 
         file_slurp reserves one byte for a terminator and fills the rest through
-        EOF or capacity. Zero capacity is a query that touches neither pointer
+        EOF. A file longer than that is never cut silently: when the room is
+        full, one read of a byte into the terminator's place proves EOF, and a
+        byte found there returns -27 (EFBIG) with the room's bytes kept and
+        terminated, so a caller that checks for a negative fails loudly and
+        one that wants the whole file reads it with file_store_slurp, which
+        grows. Zero capacity is a query that touches neither pointer
         and makes no syscall; capacity one still validates the path, writes the
-        terminator and closes it. openat and read retry EINTR. An open error
+        terminator and closes it, and reads nothing. openat and read retry EINTR. An open error
         leaves the destination untouched; another read error terminates what
         was accepted, closes once and returns that error. The private descriptor
         is opened close-on-exec so a concurrent fork/exec cannot leak it into
@@ -67006,7 +67011,8 @@ __asm__(
     "xor %eax, %eax\n" ASM_RET
     "" ASM_LABEL(file_slurp_x64_save) ":  mov %r9, %rdx\n   xor %r8d, %r8d\n   sub $8, %rsp\n"
     "" ASM_LABEL(file_slurp_x64_read) ":  call system_read_retry\n   test %rax, %rax\n   jz " ASM_LABEL(file_slurp_x64_terminate) "\n   js " ASM_LABEL(file_slurp_x64_read_error) "\n"
-    "add %rax, %rsi\n   add %rax, %r8\n   sub %rax, %rdx\n   jnz " ASM_LABEL(file_slurp_x64_read) "\n   jmp " ASM_LABEL(file_slurp_x64_terminate) "\n"
+    "add %rax, %rsi\n   add %rax, %r8\n   sub %rax, %rdx\n   jnz " ASM_LABEL(file_slurp_x64_read) "\n"
+"inc %edx\n   call system_read_retry\n   test %rax, %rax\n   jz " ASM_LABEL(file_slurp_x64_terminate) "\n   js " ASM_LABEL(file_slurp_x64_read_error) "\n   mov $-27, %rax\n"
     "" ASM_LABEL(file_slurp_x64_read_error) ":  mov %rax, %r8\n"
     "" ASM_LABEL(file_slurp_x64_terminate) ":  movb $0, (%rsi)\n"
     "mov $" LINUX_RUNTIME_TEXT(syscall(close)) ", %eax\n   syscall\n"
@@ -67120,7 +67126,8 @@ __asm__(
     ASM_RET
     "" ASM_LABEL(file_slurp_arm64_save) ":  mov x1, x4\n   mov x2, x5\n   mov x4, x3\n   mov x5, xzr\n   mov x6, x30\n"
     "" ASM_LABEL(file_slurp_arm64_read) ":  mov x0, x4\n   bl system_read_retry\n   cbz x0, " ASM_LABEL(file_slurp_arm64_terminate) "\n   tbnz x0, #63, " ASM_LABEL(file_slurp_arm64_read_error) "\n"
-    "add x1, x1, x0\n   add x5, x5, x0\n   sub x2, x2, x0\n   cbnz x2, " ASM_LABEL(file_slurp_arm64_read) "\n   b " ASM_LABEL(file_slurp_arm64_terminate) "\n"
+    "add x1, x1, x0\n   add x5, x5, x0\n   sub x2, x2, x0\n   cbnz x2, " ASM_LABEL(file_slurp_arm64_read) "\n"
+"mov x2, #1\n   mov x0, x4\n   bl system_read_retry\n   cbz x0, " ASM_LABEL(file_slurp_arm64_terminate) "\n   tbnz x0, #63, " ASM_LABEL(file_slurp_arm64_read_error) "\n   mov x0, #-27\n"
     "" ASM_LABEL(file_slurp_arm64_read_error) ":  mov x5, x0\n"
     "" ASM_LABEL(file_slurp_arm64_terminate) ":  strb wzr, [x1]\n   mov x0, x4\n"
     "mov " SYSCALL_NUMBER_REGISTER ", #" LINUX_RUNTIME_TEXT(syscall(close)) "\n"
@@ -67221,7 +67228,8 @@ __asm__(
     "li a0, 0\n" ASM_RET
     "" ASM_LABEL(file_slurp_riscv64_save) ":  mv a1, t1\n   mv a2, t2\n   mv t2, t3\n   li t3, 0\n   mv t4, ra\n"
     "" ASM_LABEL(file_slurp_riscv64_read) ":  mv a0, t2\n   call system_read_retry\n   beqz a0, " ASM_LABEL(file_slurp_riscv64_terminate) "\n   bltz a0, " ASM_LABEL(file_slurp_riscv64_read_error) "\n"
-    "add a1, a1, a0\n   add t3, t3, a0\n   sub a2, a2, a0\n   bnez a2, " ASM_LABEL(file_slurp_riscv64_read) "\n   j " ASM_LABEL(file_slurp_riscv64_terminate) "\n"
+    "add a1, a1, a0\n   add t3, t3, a0\n   sub a2, a2, a0\n   bnez a2, " ASM_LABEL(file_slurp_riscv64_read) "\n"
+"li a2, 1\n   mv a0, t2\n   call system_read_retry\n   beqz a0, " ASM_LABEL(file_slurp_riscv64_terminate) "\n   bltz a0, " ASM_LABEL(file_slurp_riscv64_read_error) "\n   li a0, -27\n"
     "" ASM_LABEL(file_slurp_riscv64_read_error) ":  mv t3, a0\n"
     "" ASM_LABEL(file_slurp_riscv64_terminate) ":  sb zero, 0(a1)\n   mv a0, t2\n"
     "li a7, " LINUX_RUNTIME_TEXT(syscall(close)) "\n   ecall\n"

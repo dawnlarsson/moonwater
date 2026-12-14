@@ -27186,13 +27186,13 @@ static fn ul_lscpu_info_read()
 {
         ul_lscpu_info address_to info = address_of ul_lscpu.info;
         memory_fill(info, 0, sizeof(*info));
-        bipolar got = file_slurp((string_address)"/proc/cpuinfo",
-                                 ul_lscpu_cpuinfo,
-                                 sizeof(ul_lscpu_cpuinfo));
+        bipolar got = file_slurp_once_at(AT_FDCWD, (string_address)"/proc/cpuinfo",
+                                         ul_lscpu_cpuinfo,
+                                         sizeof(ul_lscpu_cpuinfo));
         if (got <= 0)
                 return;
 
-        /* file_slurp terminates at got, so the last line has a NUL too. */
+        /* Only the first processor block is read: one read, terminated at got. */
         p8 address_to cursor = ul_lscpu_cpuinfo;
         p8 address_to key;
         while ((key = storage_line_next(address_of cursor,

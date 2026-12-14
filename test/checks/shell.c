@@ -2558,7 +2558,7 @@ static fn slurp_test_regular(string_address path, string_address empty,
 
         memory_fill(room, 0xa5, sizeof room);
         got = file_slurp(path, room + 3, 6);
-        check("truncated length", got == 5);
+        check("a longer file says so", got == -27);
         check("truncated bytes", !memory_compare(room + 3, contents, 5));
         check("truncated terminator", room[8] == 0);
         check("truncated guards",

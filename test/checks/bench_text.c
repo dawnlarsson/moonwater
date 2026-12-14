@@ -411,7 +411,7 @@ b32 main(void)
 {
         static const string_address names[] = {"lines into a buffer nothing reads", "lines into one buffer read at once",
                                                "a fixed 40", "a fixed 76"};
-        bipolar got = file_slurp((string_address) "src/lib.c", text, sizeof(text) - 4096);
+        bipolar got = file_slurp_once_at(AT_FDCWD, (string_address) "src/lib.c", text, sizeof(text) - 4096);
         positive start = 0;
 
         for (positive i = 0; got > 0 && i < (positive)got && lines < LINES; i++)

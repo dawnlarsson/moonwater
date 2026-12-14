@@ -5884,7 +5884,7 @@ static string_address build_kernel_tree_version(string_address tree)
         p8 head[1024];
         build_lines walk;
 
-        if (file_slurp(build_join(tree, "/Makefile", null), head, sizeof(head)) < 0)
+        if (file_slurp_once_at(AT_FDCWD, build_join(tree, "/Makefile", null), head, sizeof(head)) < 0)
                 return "";
 
         build_lines_open(address_of walk, (string_address)head);
