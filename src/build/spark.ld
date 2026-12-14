@@ -876,7 +876,7 @@ SECTIONS
                 *(.bss.hot)
                 /* Library state every process writes before main, one section
                    each because it is written in assembly (ASM_BSS_OBJECT_BEGIN). */
-                *(.bss.program_stack_base .bss.thread_main .bss.threads_live
+                *(.bss.program_stack_base .bss.thread_main .bss.threads_live .bss.thread_mapping_bytes
                   .bss.log_writer_buffer_length .bss.log_writer_failed
                   .bss.log_writer_buffer .bss.log_writer_room .bss.log_writer_sized
                   .bss.writer_stderr_failed

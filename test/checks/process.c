@@ -4549,9 +4549,128 @@ static fn lock_facts(void)
               device == 0x1111 && inode == 0x2222);
 }
 
+/*
+        A thread's stack is the stack limit. A child sets RLIMIT_STACK and
+        starts a thread that walks 20 MiB down its stack, a page at a time,
+        which faulted past the 8 MiB every thread had; a second child sets a
+        limit of a page and a byte and gets THREAD_MAPPING_LEAST, and a
+        second thread it starts under a 32 MiB limit maps the size already
+        published. Each answers 0 when
+        thread_mapping_bytes holds what it should and the thread ran, and the
+        block sits at the top of a mapping of that size.
+*/
+static fn lock_stack_deep(address_any ran)
+{
+        positive bytes = 20u << 20;
+        volatile p8 address_to deep = (volatile p8 address_to)__builtin_alloca(bytes);
+
+        for (positive at = bytes; at >= 4096; at -= 4096)
+                deep[at - 4096] = 1;
+        *(volatile b32 address_to)ran = 1;
+}
+
+static b32 lock_stack_child(positive limit, positive expected, bool deep)
+{
+        positive held[2] = {0, 0};
+        positive limits[2];
+        volatile b32 ran = 0;
+        thread address_to it;
+
+        //      The soft limit only, and only across the start: the first
+        //      thread's own stack grows under it too.
+        if (system_call_4(syscall(prlimit64), 0, 3, 0, (positive)held) < 0)
+                return 2;
+        limits[0] = limit;
+        limits[1] = held[1];
+        thread_mapping_bytes = 0;
+        if (system_call_4(syscall(prlimit64), 0, 3, (positive)limits, 0) < 0)
+                return 2;
+        //      qemu-user keeps a stack limit to itself: it answers the set
+        //      and reads back the one it had.
+        if (system_call_4(syscall(prlimit64), 0, 3, 0, (positive)limits) < 0 ||
+            limits[0] != limit)
+                return 7;
+        it = thread_start(deep ? lock_stack_deep : lock_parked_thread,
+                          deep ? (address_any)&ran : null);
+        system_call_4(syscall(prlimit64), 0, 3, (positive)held, 0);
+        if (!it)
+                return 3;
+        if (thread_mapping_bytes != expected ||
+            (positive)it->region + expected - THREAD_BLOCK_BYTES != (positive)it)
+                return 4;
+        if (deep)
+        {
+                thread_join(it);
+                return ran ? 0 : 5;
+        }
+
+        //      The size is published once: a second start under a larger
+        //      limit maps what the first did, and both join.
+        thread address_to second;
+        limits[0] = 32u << 20;
+        system_call_4(syscall(prlimit64), 0, 3, (positive)limits, 0);
+        second = thread_start(lock_parked_thread, null);
+        system_call_4(syscall(prlimit64), 0, 3, (positive)held, 0);
+        if (!second)
+        {
+                lock_unpark(it);
+                return 3;
+        }
+        if (thread_mapping_bytes != expected ||
+            (positive)second->region + expected - THREAD_BLOCK_BYTES != (positive)second)
+        {
+                lock_unpark(it);
+                thread_join(second);
+                return 6;
+        }
+        lock_unpark(it);
+        thread_join(second);
+        return 0;
+}
+
+static b32 lock_stack_run(positive limit, positive expected, bool deep)
+{
+        b32 raw = 0;
+        b32 child;
+
+        log_flush();
+        child = fork();
+        if (child == 0)
+        {
+                atomic_exchange(address_of lock_parked_release, 0);
+                _exit(lock_stack_child(limit, expected, deep));
+        }
+        if (child > 0)
+                system_wait4_retry(child, address_of raw, 0, null);
+        if (child <= 0)
+                return 1;
+        return (raw & 0x7f) ? 100 + (raw & 0x7f) : (raw >> 8) & 0xff;
+}
+
+static fn lock_stack(void)
+{
+        b32 deep = lock_stack_run(32u << 20, 32u << 20, true);
+        b32 least = deep == 7 ? 7 : lock_stack_run(4097, THREAD_MAPPING_LEAST, false);
+
+        if (deep == 7)
+        {
+                log_direct(str("  stack: the stack limit is not kept under emulation, NOT RUN\n"));
+                return;
+        }
+        check("a thread's stack is the stack limit, past 8 MiB", deep == 0);
+        check("a stack limit of two pages gives the least mapping", least == 0);
+        if (deep || least)
+        {
+                string_format(log, "  stack: the children answered %p and %p\n",
+                              (positive)deep, (positive)least);
+                log_flush();
+        }
+}
+
 b32 main(void)
 {
         lock_runtime();
+        lock_stack();
         lock_facts();
         lock_umask();
         lock_storm();

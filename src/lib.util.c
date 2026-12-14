@@ -11054,13 +11054,31 @@ static fn parallel_forget(void)
 
 #ifndef THREAD_MAPPING_BYTES
 #define THREAD_MAPPING_BYTES 8388608
+#define THREAD_MAPPING_LEAST 65536
 #endif
 
 /*
+        The address a thread's stack takes: thread_start's rule, which is the
+        stack limit rounded up to a page, never under THREAD_MAPPING_LEAST,
+        and THREAD_MAPPING_BYTES with no finite limit.
+*/
+static positive parallel_stack_bytes(void)
+{
+        positive limits[2] = {0, 0};
+
+        if (system_call_4(syscall(prlimit64), 0, 3, 0, (positive)limits) < 0 ||
+            limits[0] >= (positive)-4096)
+                return THREAD_MAPPING_BYTES;
+
+        limits[0] = (limits[0] + 4095) & ~(positive)4095;
+        return limits[0] > THREAD_MAPPING_LEAST ? limits[0] : THREAD_MAPPING_LEAST;
+}
+
+/*
         How many workers the address space has room for. Every thread maps its
-        whole stack, eight megabytes of it, and a limit on the address space
-        counts that mapping whether or not a page of it is ever touched. Left
-        to the affinity count, a machine of thirty two processors under a
+        whole stack, as large as the stack limit, and a limit on the address
+        space counts that mapping whether or not a page of it is ever touched.
+        Left to the affinity count, a machine of thirty two processors under a
         200 MB limit started twenty threads, the limit was spent on their
         stacks, and find and du answered "out of memory" where a single thread
         runs the same walk. A quarter of the limit is for stacks, which leaves
@@ -11072,14 +11090,11 @@ static positive parallel_workers_allowed(void)
         positive limits[2] = {0, 0};
         bipolar got = system_call_4(syscall(prlimit64), 0, 9, 0,
                                     (positive)limits);
-        positive allowed;
 
         if (got < 0 || limits[0] == positive_max)
                 return positive_max;
 
-        allowed = limits[0] / 4 / THREAD_MAPPING_BYTES;
-
-        return allowed;
+        return limits[0] / 4 / parallel_stack_bytes();
 }
 
 //      Workers for this process, started if none are; false means run inline.

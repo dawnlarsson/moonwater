@@ -66930,10 +66930,18 @@ positive program_initial_identity(void);
 #define THREAD_BLOCK_BYTES 512
 
 /* A thread's whole mapping: a guard page at the bottom, the stack above it,
-   and the block at the top where the stack starts. Eight megabytes of
-   address, the stack a Linux main thread gets by default, committed only as
-   it is touched. */
+   and the block at the top where the stack starts, committed only as it is
+   touched. Its size is the stack limit (RLIMIT_STACK) the process has, as
+   glibc sizes its threads, read on the first thread_start and held in
+   thread_mapping_bytes: rounded up to a page, never under
+   THREAD_MAPPING_LEAST, and THREAD_MAPPING_BYTES (eight megabytes, the
+   limit a Linux process gets by default) when there is no finite limit.
+   The word is published once, first wins by compare-and-exchange, and never
+   changes after; a start maps, places its block and unmaps on failure with
+   the one value it loaded, and thread_join unmaps the size the block itself
+   gives (its address plus THREAD_BLOCK_BYTES, less the region). */
 #define THREAD_MAPPING_BYTES 8388608
+#define THREAD_MAPPING_LEAST 65536
 #define THREAD_GUARD_BYTES 4096
 
 typedef struct thread
@@ -66966,6 +66974,7 @@ _Static_assert(__builtin_offsetof(thread, error_number) == THREAD_OFFSET_ERROR &
 //      made that thread_join has not yet reaped. Zero is one thread.
 extern thread thread_main;
 extern positive threads_live;
+extern positive thread_mapping_bytes;
 
 #define thread_self() ((thread address_to)__builtin_thread_pointer())
 
@@ -67474,6 +67483,9 @@ __asm__(
     ASM_BSS_OBJECT_BEGIN(threads_live, 8)
     ".zero 8\n"
     ASM_OBJECT_END(threads_live)
+    ASM_BSS_OBJECT_BEGIN(thread_mapping_bytes, 8)
+    ".zero 8\n"
+    ASM_OBJECT_END(thread_mapping_bytes)
 );
 
 #if X64
@@ -72236,7 +72248,7 @@ __asm__(
 /*
         thread_start, thread_join, thread_exit.
 
-        thread_start(entry, argument) maps THREAD_MAPPING_BYTES of stack with
+        thread_start(entry, argument) maps thread_mapping_bytes of stack with
         a guard page at the bottom and the thread block at the top, and clones
         a thread whose stack starts just below the block and whose thread
         register is the block. It answers the block, which is the thread's
@@ -72285,7 +72297,7 @@ DEAD_END fn thread_exit(void);
 #define THREAD_CLONE_FLAGS 0x3d0f00
 //      MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE|MAP_STACK, the same on all three
 #define THREAD_MAP_FLAGS 0x24022
-_Static_assert(THREAD_MAPPING_BYTES == 8388608 && THREAD_BLOCK_BYTES == 512 &&
+_Static_assert(THREAD_MAPPING_BYTES <= 0x7fffffff && THREAD_BLOCK_BYTES == 512 &&
                THREAD_OFFSET_IDENTITY == 12 && THREAD_OFFSET_REGION == 16 &&
                THREAD_OFFSET_ENTRY == 32 && THREAD_OFFSET_ARGUMENT == 40,
                "thread_start spells these numbers out");
@@ -72294,12 +72306,23 @@ _Static_assert(THREAD_MAPPING_BYTES == 8388608 && THREAD_BLOCK_BYTES == 512 &&
 __asm__(
     ASM_SECTION
     ASM_FUNC(thread_start)
-    "push %rbx\n   push %r12\n   push %r13\n   sub $16, %rsp\n   mov %rdi, %r12\n   mov %rsi, %r13\n   xor %edi, %edi\n   mov $8388608, %esi\n   mov $3, %edx\n"
+    "push %rbx\n   push %r12\n   push %r13\n   sub $16, %rsp\n   mov %rdi, %r12\n   mov %rsi, %r13\n"
+    //  The mapping's size, read from RLIMIT_STACK on the first start.
+    "mov thread_mapping_bytes(%rip), %rsi\n   test %rsi, %rsi\n   jnz " ASM_LABEL(thread_start_x64_sized) "\n   xor %edi, %edi\n   mov $3, %esi\n   xor %edx, %edx\n   mov %rsp, %r10\n"
+    "mov $" THREAD_TEXT(syscall(prlimit64)) ", %eax\n   syscall\n"
+    "mov $" THREAD_TEXT(THREAD_MAPPING_BYTES) ", %esi\n   test %rax, %rax\n   jnz " ASM_LABEL(thread_start_x64_store) "\n   mov (%rsp), %rax\n   cmp $-4096, %rax\n   jae " ASM_LABEL(thread_start_x64_store) "\n"
+    "add $4095, %rax\n   and $-4096, %rax\n   mov $" THREAD_TEXT(THREAD_MAPPING_LEAST) ", %esi\n   cmp %rsi, %rax\n   cmova %rax, %rsi\n"
+    //  Published first-wins: a start that loses the exchange takes the
+    //  winner's size, so every start after the first maps one size.
+    "" ASM_LABEL(thread_start_x64_store) ":  xor %eax, %eax\n   lock cmpxchg %rsi, thread_mapping_bytes(%rip)\n   cmovne %rax, %rsi\n"
+    "" ASM_LABEL(thread_start_x64_sized) ":  xor %edi, %edi\n   mov $3, %edx\n"
     "mov $" THREAD_TEXT(THREAD_MAP_FLAGS) ", %r10d\n   mov $-1, %r8\n   xor %r9d, %r9d\n"
     "mov $" THREAD_TEXT(syscall(mmap)) ", %eax\n   syscall\n"
-    "cmp $-4096, %rax\n   ja " ASM_LABEL(thread_start_x64_refused) "\n   mov %rax, %rbx\n   mov %rax, %rdi\n   mov $4096, %esi\n   xor %edx, %edx\n"
+    //  The one size this start loaded stays in r8 and its block in r9, which
+    //  the mprotect leaves alone.
+    "cmp $-4096, %rax\n   ja " ASM_LABEL(thread_start_x64_refused) "\n   mov %rax, %rbx\n   mov %rsi, %r8\n   lea -512(%rax,%rsi), %r9\n   mov %rax, %rdi\n   mov $4096, %esi\n   xor %edx, %edx\n"
     "mov $" THREAD_TEXT(syscall(mprotect)) ", %eax\n   syscall\n"
-    "test %rax, %rax\n   jnz " ASM_LABEL(thread_start_x64_unmap) "\n   lea 8388096(%rbx), %rax\n   mov %rbx, 16(%rax)\n   mov %rax, %rbx\n   mov %rbx, (%rbx)\n"
+    "test %rax, %rax\n   jnz " ASM_LABEL(thread_start_x64_unmap_sized) "\n   mov %r9, %rax\n   mov %rbx, 16(%rax)\n   mov %rax, %rbx\n   mov %rbx, (%rbx)\n"
     "mov %r12, 32(%rbx)\n   mov %r13, 40(%rbx)\n   lock incq threads_live(%rip)\n   movq $-1, (%rsp)\n   mov $2, %edi\n   mov %rsp, %rsi\n   lea 8(%rsp), %rdx\n   mov $8, %r10d\n"
     "mov $" THREAD_TEXT(syscall(rt_sigprocmask)) ", %eax\n   syscall\n"
     //  clone(flags, stack, parent_tid, child_tid, tls) in rdi rsi rdx r10 r8.
@@ -72310,8 +72333,11 @@ __asm__(
     "mov $" THREAD_TEXT(syscall(rt_sigprocmask)) ", %eax\n   syscall\n"
     "test %r12, %r12\n   js " ASM_LABEL(thread_start_x64_failed) "\n   mov %rbx, %rax\n"
     "" ASM_LABEL(thread_start_x64_return) ":  add $16, %rsp\n   pop %r13\n   pop %r12\n   pop %rbx\n" ASM_RET
-    "" ASM_LABEL(thread_start_x64_failed) ":  lock decq threads_live(%rip)\n   mov 16(%rbx), %rbx\n"
-    "" ASM_LABEL(thread_start_x64_unmap) ":  mov %rbx, %rdi\n   mov $8388608, %esi\n"
+    //  A block sits 512 bytes below its mapping's end, so the block and the
+    //  region in it give the size the mapping was made with.
+    "" ASM_LABEL(thread_start_x64_failed) ":  lock decq threads_live(%rip)\n   lea 512(%rbx), %rsi\n   mov 16(%rbx), %rbx\n   sub %rbx, %rsi\n   jmp " ASM_LABEL(thread_start_x64_unmap) "\n"
+    "" ASM_LABEL(thread_start_x64_unmap_sized) ":  mov %r8, %rsi\n"
+    "" ASM_LABEL(thread_start_x64_unmap) ":  mov %rbx, %rdi\n"
     "mov $" THREAD_TEXT(syscall(munmap)) ", %eax\n   syscall\n"
     "" ASM_LABEL(thread_start_x64_refused) ":  xor %eax, %eax\n   jmp " ASM_LABEL(thread_start_x64_return) "\n"
     //  The child: rsp is the block, sixteen aligned, and rbx is still the
@@ -72326,7 +72352,7 @@ __asm__(
     "" ASM_LABEL(thread_join_x64_wait) ":  mov 12(%rbx), %edx\n   test %edx, %edx\n   jz " ASM_LABEL(thread_join_x64_gone) "\n   lea 12(%rbx), %rdi\n   xor %esi, %esi\n   xor %r10d, %r10d\n"
     "mov $" THREAD_TEXT(syscall(futex)) ", %eax\n   syscall\n"
     "jmp " ASM_LABEL(thread_join_x64_wait) "\n"
-    "" ASM_LABEL(thread_join_x64_gone) ":  mov %rbx, %rdi\n   call allocator_thread_retire\n   mov 16(%rbx), %rdi\n   mov $8388608, %esi\n"
+    "" ASM_LABEL(thread_join_x64_gone) ":  mov %rbx, %rdi\n   call allocator_thread_retire\n   mov 16(%rbx), %rdi\n   lea 512(%rbx), %rsi\n   sub %rdi, %rsi\n"
     "mov $" THREAD_TEXT(syscall(munmap)) ", %eax\n   syscall\n"
     "lock decq threads_live(%rip)\n   pop %rbx\n" ASM_RET
     ASM_END(thread_join)
@@ -72340,14 +72366,29 @@ __asm__(
 __asm__(
     ASM_SECTION
     ASM_FUNC(thread_start)
-    "stp x29, x30, [sp, #-64]!\n   mov x29, sp\n   stp x19, x20, [sp, #16]\n   str x21, [sp, #32]\n   mov x19, x0\n   mov x20, x1\n   mov x0, #0\n   mov x1, #0x800000\n   mov x2, #3\n"
+    "stp x29, x30, [sp, #-64]!\n   mov x29, sp\n   stp x19, x20, [sp, #16]\n   str x21, [sp, #32]\n   mov x19, x0\n   mov x20, x1\n"
+    //  The mapping's size, read from RLIMIT_STACK on the first start.
+    "adrp x9, " ASM_PAGE(thread_mapping_bytes) "\n   ldr x1, [x9, " ASM_LO12(thread_mapping_bytes) "]\n   cbnz x1, " ASM_LABEL(thread_start_arm64_sized) "\n"
+    "mov x0, #0\n   mov x1, #3\n   mov x2, xzr\n   add x3, sp, #48\n"
+    "mov " SYSCALL_NUMBER_REGISTER ", #" THREAD_TEXT(syscall(prlimit64)) "\n"
+    SYSCALL_INSTRUCTION "\n"
+    "mov x1, #" THREAD_TEXT(THREAD_MAPPING_BYTES) "\n   cbnz x0, " ASM_LABEL(thread_start_arm64_store) "\n   ldr x2, [sp, #48]\n   cmn x2, #4096\n   b.hs " ASM_LABEL(thread_start_arm64_store) "\n"
+    "add x2, x2, #4095\n   and x2, x2, #-4096\n   mov x1, #" THREAD_TEXT(THREAD_MAPPING_LEAST) "\n   cmp x2, x1\n   csel x1, x2, x1, hi\n"
+    //  Published first-wins: a start that loses the exchange takes the
+    //  winner's size, so every start after the first maps one size.
+    "" ASM_LABEL(thread_start_arm64_store) ":  adrp x9, " ASM_PAGE(thread_mapping_bytes) "\n   add x9, x9, " ASM_LO12(thread_mapping_bytes) "\n"
+    "" ASM_LABEL(thread_start_arm64_publish) ":  ldxr x2, [x9]\n   cbnz x2, " ASM_LABEL(thread_start_arm64_lost) "\n   stxr w3, x1, [x9]\n   cbnz w3, " ASM_LABEL(thread_start_arm64_publish) "\n   b " ASM_LABEL(thread_start_arm64_sized) "\n"
+    "" ASM_LABEL(thread_start_arm64_lost) ":  clrex\n   mov x1, x2\n"
+    "" ASM_LABEL(thread_start_arm64_sized) ":  mov x0, #0\n   mov x2, #3\n"
     "mov x3, #0x4022\n   movk x3, #2, lsl #16\n   mov x4, #-1\n   mov x5, #0\n"
     "mov " SYSCALL_NUMBER_REGISTER ", #" THREAD_TEXT(syscall(mmap)) "\n"
     SYSCALL_INSTRUCTION "\n"
-    "cmn x0, #4095\n   b.hs " ASM_LABEL(thread_start_arm64_refused) "\n   mov x21, x0\n   mov x1, #4096\n   mov x2, xzr\n"
+    //  The one size this start loaded stays in x10 and its block in x9,
+    //  which the mprotect leaves alone.
+    "cmn x0, #4095\n   b.hs " ASM_LABEL(thread_start_arm64_refused) "\n   mov x21, x0\n   mov x10, x1\n   add x9, x0, x1\n   sub x9, x9, #512\n   mov x1, #4096\n   mov x2, xzr\n"
     "mov " SYSCALL_NUMBER_REGISTER ", #" THREAD_TEXT(syscall(mprotect)) "\n"
     SYSCALL_INSTRUCTION "\n"
-    "cbnz x0, " ASM_LABEL(thread_start_arm64_unmap) "\n   add x9, x21, #0x800, lsl #12\n   sub x9, x9, #512\n   str x9, [x9]\n   str x21, [x9, #16]\n"
+    "cbnz x0, " ASM_LABEL(thread_start_arm64_unmap_sized) "\n   str x9, [x9]\n   str x21, [x9, #16]\n"
     "str x19, [x9, #32]\n   str x20, [x9, #40]\n   mov x19, x9\n   adrp x10, " ASM_PAGE(threads_live) "\n   add x10, x10, " ASM_LO12(threads_live) "\n"
     "" ASM_LABEL(thread_start_arm64_count) ":  ldxr x11, [x10]\n   add x11, x11, #1\n   stxr w12, x11, [x10]\n   cbnz w12, " ASM_LABEL(thread_start_arm64_count) "\n   mov x0, #-1\n   str x0, [sp, #48]\n"
     "mov x0, #2\n   add x1, sp, #48\n   add x2, sp, #56\n   mov x3, #8\n"
@@ -72364,7 +72405,10 @@ __asm__(
     "" ASM_LABEL(thread_start_arm64_return) ":  ldr x21, [sp, #32]\n   ldp x19, x20, [sp, #16]\n   ldp x29, x30, [sp], #64\n" ASM_RET
     "" ASM_LABEL(thread_start_arm64_failed) ":  adrp x10, " ASM_PAGE(threads_live) "\n   add x10, x10, " ASM_LO12(threads_live) "\n"
     "" ASM_LABEL(thread_start_arm64_uncount) ":  ldxr x11, [x10]\n   sub x11, x11, #1\n   stxr w12, x11, [x10]\n   cbnz w12, " ASM_LABEL(thread_start_arm64_uncount) "\n   ldr x21, [x19, #16]\n"
-    "" ASM_LABEL(thread_start_arm64_unmap) ":  mov x0, x21\n   mov x1, #0x800000\n"
+    //  A block sits 512 bytes below its mapping's end.
+    "add x1, x19, #512\n   sub x1, x1, x21\n   b " ASM_LABEL(thread_start_arm64_unmap) "\n"
+    "" ASM_LABEL(thread_start_arm64_unmap_sized) ":  mov x1, x10\n"
+    "" ASM_LABEL(thread_start_arm64_unmap) ":  mov x0, x21\n"
     "mov " SYSCALL_NUMBER_REGISTER ", #" THREAD_TEXT(syscall(munmap)) "\n"
     SYSCALL_INSTRUCTION "\n"
     "" ASM_LABEL(thread_start_arm64_refused) ":  mov x0, xzr\n   b " ASM_LABEL(thread_start_arm64_return) "\n"
@@ -72380,7 +72424,7 @@ __asm__(
     "mov " SYSCALL_NUMBER_REGISTER ", #" THREAD_TEXT(syscall(futex)) "\n"
     SYSCALL_INSTRUCTION "\n"
     "b " ASM_LABEL(thread_join_arm64_wait) "\n"
-    "" ASM_LABEL(thread_join_arm64_gone) ":  mov x0, x19\n   bl allocator_thread_retire\n   ldr x0, [x19, #16]\n   mov x1, #0x800000\n"
+    "" ASM_LABEL(thread_join_arm64_gone) ":  mov x0, x19\n   bl allocator_thread_retire\n   ldr x0, [x19, #16]\n   add x1, x19, #512\n   sub x1, x1, x0\n"
     "mov " SYSCALL_NUMBER_REGISTER ", #" THREAD_TEXT(syscall(munmap)) "\n"
     SYSCALL_INSTRUCTION "\n"
     "adrp x10, " ASM_PAGE(threads_live) "\n   add x10, x10, " ASM_LO12(threads_live) "\n"
@@ -72399,12 +72443,24 @@ __asm__(
     ASM_SECTION
     ASM_FUNC(thread_start)
     "addi sp, sp, -48\n   sd ra, 40(sp)\n   sd s0, 32(sp)\n   sd s1, 24(sp)\n   sd s2, 16(sp)\n   mv s0, a0\n   mv s1, a1\n"
-    "li a0, 0\n   li a1, 8388608\n   li a2, 3\n   li a3, " THREAD_TEXT(THREAD_MAP_FLAGS) "\n"
+    //  The mapping's size, read from RLIMIT_STACK on the first start.
+    "lla t0, thread_mapping_bytes\n   ld a1, 0(t0)\n   bnez a1, " ASM_LABEL(thread_start_riscv64_sized) "\n   li a0, 0\n   li a1, 3\n   li a2, 0\n   mv a3, sp\n"
+    "li a7, " THREAD_TEXT(syscall(prlimit64)) "\n   ecall\n"
+    "li a1, " THREAD_TEXT(THREAD_MAPPING_BYTES) "\n   bnez a0, " ASM_LABEL(thread_start_riscv64_store) "\n   ld t1, 0(sp)\n   li t2, -4096\n   bgeu t1, t2, " ASM_LABEL(thread_start_riscv64_store) "\n"
+    "li t2, 4095\n   add t1, t1, t2\n   srli t1, t1, 12\n   slli t1, t1, 12\n   li a1, " THREAD_TEXT(THREAD_MAPPING_LEAST) "\n   bgeu a1, t1, " ASM_LABEL(thread_start_riscv64_store) "\n   mv a1, t1\n"
+    //  Published first-wins: a start that loses the exchange takes the
+    //  winner's size, so every start after the first maps one size.
+    "" ASM_LABEL(thread_start_riscv64_store) ":  lla t0, thread_mapping_bytes\n"
+    "" ASM_LABEL(thread_start_riscv64_publish) ":  lr.d t1, (t0)\n   bnez t1, " ASM_LABEL(thread_start_riscv64_lost) "\n   sc.d t2, a1, (t0)\n   bnez t2, " ASM_LABEL(thread_start_riscv64_publish) "\n   j " ASM_LABEL(thread_start_riscv64_sized) "\n"
+    "" ASM_LABEL(thread_start_riscv64_lost) ":  mv a1, t1\n"
+    "" ASM_LABEL(thread_start_riscv64_sized) ":  li a0, 0\n   li a2, 3\n   li a3, " THREAD_TEXT(THREAD_MAP_FLAGS) "\n"
     "li a4, -1\n   li a5, 0\n"
     "li a7, " THREAD_TEXT(syscall(mmap)) "\n   ecall\n"
-    "li t0, -4096\n   bltu t0, a0, " ASM_LABEL(thread_start_riscv64_refused) "\n   mv s2, a0\n   li a1, 4096\n   li a2, 0\n"
+    //  The one size this start loaded stays in t6 and its block in t5,
+    //  which the mprotect leaves alone.
+    "li t0, -4096\n   bltu t0, a0, " ASM_LABEL(thread_start_riscv64_refused) "\n   mv s2, a0\n   mv t6, a1\n   add t5, a0, a1\n   addi t5, t5, -512\n   li a1, 4096\n   li a2, 0\n"
     "li a7, " THREAD_TEXT(syscall(mprotect)) "\n   ecall\n"
-    "bnez a0, " ASM_LABEL(thread_start_riscv64_unmap) "\n   li t0, 8388096\n   add t1, s2, t0\n   sd t1, 0(t1)\n   sd s2, 16(t1)\n   sd s0, 32(t1)\n   sd s1, 40(t1)\n   mv s0, t1\n"
+    "bnez a0, " ASM_LABEL(thread_start_riscv64_unmap_sized) "\n   mv t1, t5\n   sd t1, 0(t1)\n   sd s2, 16(t1)\n   sd s0, 32(t1)\n   sd s1, 40(t1)\n   mv s0, t1\n"
     "lla t2, threads_live\n   li t3, 1\n   amoadd.d t4, t3, (t2)\n   li t0, -1\n   sd t0, 0(sp)\n   li a0, 2\n   mv a1, sp\n   addi a2, sp, 8\n   li a3, 8\n"
     "li a7, " THREAD_TEXT(syscall(rt_sigprocmask)) "\n   ecall\n"
     //  clone(flags, stack, parent_tid, tls, child_tid) in a0..a4.
@@ -72416,7 +72472,10 @@ __asm__(
     "bltz s1, " ASM_LABEL(thread_start_riscv64_failed) "\n   mv a0, s0\n"
     "" ASM_LABEL(thread_start_riscv64_return) ":  ld ra, 40(sp)\n   ld s0, 32(sp)\n   ld s1, 24(sp)\n   ld s2, 16(sp)\n   addi sp, sp, 48\n" ASM_RET
     "" ASM_LABEL(thread_start_riscv64_failed) ":  lla t2, threads_live\n   li t3, -1\n   amoadd.d t4, t3, (t2)\n   ld s2, 16(s0)\n"
-    "" ASM_LABEL(thread_start_riscv64_unmap) ":  mv a0, s2\n   li a1, 8388608\n"
+    //  A block sits 512 bytes below its mapping's end.
+    "addi a1, s0, 512\n   sub a1, a1, s2\n   j " ASM_LABEL(thread_start_riscv64_unmap) "\n"
+    "" ASM_LABEL(thread_start_riscv64_unmap_sized) ":  mv a1, t6\n"
+    "" ASM_LABEL(thread_start_riscv64_unmap) ":  mv a0, s2\n"
     "li a7, " THREAD_TEXT(syscall(munmap)) "\n   ecall\n"
     "" ASM_LABEL(thread_start_riscv64_refused) ":  li a0, 0\n   j " ASM_LABEL(thread_start_riscv64_return) "\n"
     //  The child: sp is the block, tp the block, s0 the block.
@@ -72430,7 +72489,7 @@ __asm__(
     "" ASM_LABEL(thread_join_riscv64_wait) ":  lw a2, 12(s0)\n   beqz a2, " ASM_LABEL(thread_join_riscv64_gone) "\n   addi a0, s0, 12\n   li a1, 0\n   li a3, 0\n"
     "li a7, " THREAD_TEXT(syscall(futex)) "\n   ecall\n"
     "j " ASM_LABEL(thread_join_riscv64_wait) "\n"
-    "" ASM_LABEL(thread_join_riscv64_gone) ":  mv a0, s0\n   call allocator_thread_retire\n   ld a0, 16(s0)\n   li a1, 8388608\n"
+    "" ASM_LABEL(thread_join_riscv64_gone) ":  mv a0, s0\n   call allocator_thread_retire\n   ld a0, 16(s0)\n   addi a1, s0, 512\n   sub a1, a1, a0\n"
     "li a7, " THREAD_TEXT(syscall(munmap)) "\n   ecall\n"
     "lla t2, threads_live\n   li t3, -1\n   amoadd.d t4, t3, (t2)\n   ld ra, 8(sp)\n   ld s0, 0(sp)\n   addi sp, sp, 16\n" ASM_RET
     ASM_END(thread_join)
