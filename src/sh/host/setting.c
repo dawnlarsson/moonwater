@@ -1662,11 +1662,11 @@ static b32 locale_canvas_wallpaper(string_address address_to arguments, positive
         return host_refuse(LOCALE_WALLPAPER_USAGE);
 }
 
-#define LOCALE_CANVAS_DISPLAY_USAGE "display is NAME rotation DEGREES, NAME refresh HZ|preferred, NAME mode WxH|preferred, NAME scale PERCENT, NAME primary or NAME place X Y [NAME place X Y]...\n"
+#define LOCALE_CANVAS_DISPLAY_USAGE "display is NAME rotation DEGREES, NAME refresh HZ|preferred, NAME mode WxH|preferred, NAME scale PERCENT|auto, NAME primary or NAME place X Y [NAME place X Y]...\n"
 #define LOCALE_CANVAS_DISPLAYS SETTING_CANVAS_DISPLAYS_PATH
 
 /*
-        moonwater canvas display NAME rotation DEGREES, NAME refresh HZ|preferred, NAME mode WxH|preferred, NAME scale PERCENT,
+        moonwater canvas display NAME rotation DEGREES, NAME refresh HZ|preferred, NAME mode WxH|preferred, NAME scale PERCENT|auto,
         NAME primary or NAME place X Y: one screen's setting
         in /root/canvas.displays, which the compositor watches and applies as the file is written. DEGREES is 0, 90, 180
         or 270; HZ is a whole number from 1 to 1000, or preferred for the screen's own rate; X and Y are whole numbers of
@@ -1744,7 +1744,7 @@ static b32 locale_canvas_display(string_address address_to arguments, positive c
         {
                 if (!windows_display_value(WINDOWS_DISPLAY_SCALE, (const char *)arguments[5],
                                            string_length(arguments[5]), &value))
-                        return host_refuse("scale is 50, 75, 100, 125, 150, 200, 250, 300, 350 or 400 percent, not %s\n", arguments[5]);
+                        return host_refuse("scale is 50, 75, 100, 125, 150, 200, 250, 300, 350 or 400 percent, or auto for none of the screen's own, not %s\n", arguments[5]);
                 change.scale = (unsigned int)value;
                 field = WINDOWS_DISPLAY_SCALE;
         }

@@ -1676,8 +1676,9 @@ static void check_compositor_rate_fastest(void)
               compositor_display_scale(0) == 250);
         compositor.output[0].mm[0] = 147, compositor.output[0].mm[1] = 68;
         check("scale: and the same with its size said the other way round", compositor_display_scale(0) == 250);
-        check("scale: a 27 inch 2560x1440 screen is 75, a 13 inch 2560x1600 one 150, and a size that is not the mode's shape no size",
-              compositor_density_scale(2560, 1440, 597, 336) == 75 && compositor_density_scale(2560, 1600, 286, 179) == 150 &&
+        check("scale: a 27 inch 2560x1440 screen (109 pixels an inch) is 100, never less, a 13 inch 2560x1600 one 150, and a size that is "
+              "not the mode's shape no size",
+              compositor_density_scale(2560, 1440, 597, 336) == 100 && compositor_density_scale(2560, 1600, 286, 179) == 150 &&
                   compositor_density_scale(1920, 1080, 100, 100) == 0 && compositor_density_scale(1920, 1080, 0, 0) == 0);
         compositor.output[0] = output_was, compositor.mobile = mobile_was;
         compositor.boot_scale = boot_was;

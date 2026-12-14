@@ -1107,9 +1107,8 @@ static void compositor_table_refusals(struct windows *table, unsigned int at, co
         unsigned int refused = 0;
 
         table->output_asked_hz[at] = d ? d->refresh : 0, table->output_asked_turn[at] = d ? d->rotation : 0;
-        // Mobile mode's scale, where no line sets one, is the screen's own (its density's): the settings show the scale it is drawn at.
-        table->output_asked_scale[at] = d && d->scale != WINDOWS_SCALE_DEFAULT ? d->scale : compositor.mobile && o->scale ? (unsigned int)o->scale
-                                                                                                                         : WINDOWS_SCALE_DEFAULT;
+        // A screen with no scale set shows the scale it is drawn at (in mobile mode its density's, else the desktop's).
+        table->output_asked_scale[at] = d && d->scale != WINDOWS_SCALE_UNSET ? d->scale : o->scale ? (unsigned int)o->scale : WINDOWS_SCALE_DEFAULT;
         table->output_asked_w[at] = d ? d->width : 0, table->output_asked_h[at] = d ? d->height : 0;
         if (d)
         {
@@ -1251,9 +1250,9 @@ static void compositor_headless_scale(void)
 {
         compositor_displays_read(0);
         const struct windows_display *d = windows_display_of(compositor_display, compositor_displays, COMPOSITOR_HEADLESS_NAME, windows_name_length(COMPOSITOR_HEADLESS_NAME));
-        int scale = d && d->scale ? (int)d->scale : compositor.boot_scale ? compositor.boot_scale : WINDOWS_SCALE_DEFAULT;
+        int scale = d && d->scale != WINDOWS_SCALE_UNSET ? (int)d->scale : compositor.boot_scale ? compositor.boot_scale : WINDOWS_SCALE_DEFAULT;
         // Mobile mode with no scale set: a headless screen gives no size, so it is drawn at the 150 of a screen whose density is unknown.
-        if (compositor.mobile && (!d || !d->scale || d->scale == WINDOWS_SCALE_DEFAULT)) scale = 150;
+        if (compositor.mobile && (!d || d->scale == WINDOWS_SCALE_UNSET)) scale = 150;
         if (scale != compositor.scale) compositor_scale_set(scale);
 }
 

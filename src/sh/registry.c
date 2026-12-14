@@ -465,7 +465,7 @@ static const struct settings_row settings_rows[] = {
                       .path = SETTING_MOBILE_PATH, .standard = "auto", .reset = "auto",
                       .refusal = "mobile is auto, on or off, not %s\n",
                       .usage = "canvas mobile [auto|on|off]",
-                      .help = "every window fills the screen as a Scene of its own, the desktop is the apps with no taskbar, and a swipe up from the bottom edge goes home, or held shows the open apps to switch to or swipe away; auto is on where the firmware says the machine is a handset [auto]",
+                      .help = "every window fills the screen as a Scene of its own, the desktop is the apps with no taskbar, and a swipe up from the bottom edge goes home, or held shows the open apps to switch to or swipe away; auto is on where the firmware says the machine is a handset or a tablet [auto]",
                       .about = "Every window fills the screen, and home is the apps"),
     //  The clipboard, an OS service of the compositor's (.github/SECURITY.md): off empties both selections and the
     //  history and refuses every copy; the history is copies kept in the compositor's memory and never on a disk, none
@@ -491,7 +491,7 @@ static const struct settings_row settings_rows[] = {
     {null, "Refresh rate", SETTINGS_CHOICE, 0, SETTINGS_SPLIT, {"canvas", "display"}, null, null, {"canvas", "display"}, null, 0,
      .help = "how many times a second the screen is drawn: the rates it supports, the best marked", .output = SETTINGS_OUT_REFRESH},
     {null, "Scale of this screen", SETTINGS_CHOICE, 0, SETTINGS_SPLIT, {"canvas", "display"}, null, null, {"canvas", "display"}, null, 0,
-     .help = "how big the screen draws things, in percent of its size: 50, 75, 100, 125, 150, 200, 250, 300, 350 or 400; in mobile mode a screen with none set takes its density's [100]", .output = SETTINGS_OUT_SCALE},
+     .help = "how big the screen draws things, in percent of its size: 50, 75, 100, 125, 150, 200, 250, 300, 350 or 400, or auto for none of its own: the desktop's, or in mobile mode its density's, 100 at the least [auto]", .output = SETTINGS_OUT_SCALE},
     {null, "Primary display", SETTINGS_CHOICE, 0, SETTINGS_SPLIT, {"canvas", "display"}, null, null, {"canvas", "display"}, null, 0,
      .help = "the screen the taskbar is on and windows open on, wherever it is laid", .output = SETTINGS_OUT_PRIMARY},
     {null, "Screen modes", SETTINGS_CHOICE, 0, 0, {"canvas", "modes"}, "modes ", null, {"canvas", "modes"}, "largest preferred", 0,

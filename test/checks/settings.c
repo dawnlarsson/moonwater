@@ -5663,8 +5663,8 @@ static fn check_display_section(void)
                           string_equals((string_address)pinned, (string_address) "DP-1@0,0 DP-2@1920,0"));
         }
 
-        // A screen's scale, in the displays file: one of the six presets in percent, 100 the default (not written), judged the
-        // same by the file's reader, the verb's word and the setter; a malformed one is bad and kept at 100.
+        // A screen's scale, in the displays file: one of the presets in percent, or none set (auto, not written), judged the same by
+        // the file's reader, the verb's word and the setter; a malformed one is bad and kept unset.
         {
                 static const char *const presets[6] = {"50", "75", "100", "125", "150", "200"};
                 static const unsigned int percent[6] = {50, 75, 100, 125, 150, 200};
@@ -5687,20 +5687,23 @@ static fn check_display_section(void)
                                   value == (int)percent[each]);
                 }
                 windows_display_line("Virtual-2 scale=60", (unsigned int)string_length((const_string)"Virtual-2 scale=60"), &line);
-                check("display section: a scale that is no preset is bad, is kept at 100, and the verb refuses it",
-                      line.scale == 100 && line.bad == WINDOWS_DISPLAY_SCALE && !windows_display_value(WINDOWS_DISPLAY_SCALE, "60", 2, &value));
+                check("display section: a scale that is no preset is bad, is kept unset, and the verb refuses it",
+                      line.scale == WINDOWS_SCALE_UNSET && line.bad == WINDOWS_DISPLAY_SCALE && !windows_display_value(WINDOWS_DISPLAY_SCALE, "60", 2, &value));
+                check("display section: the verb's auto is no scale set",
+                      windows_display_value(WINDOWS_DISPLAY_SCALE, "auto", 4, &value) && value == (int)WINDOWS_SCALE_UNSET);
                 check("display section: the verb takes no percent sign and no decimal point as a scale",
                       !windows_display_value(WINDOWS_DISPLAY_SCALE, "100%", 4, &value) && !windows_display_value(WINDOWS_DISPLAY_SCALE, "1.5", 3, &value));
                 count = windows_displays_read(file, scaled, WINDOWS_DISPLAYS);
-                check("display section: a file's scales are read per screen: 75 and 200 as set, 100 for a line without one or with a bad one",
-                      count == 4 && scaled[0].scale == 75 && scaled[1].scale == 200 && scaled[2].scale == 100 && scaled[3].scale == 100 &&
+                check("display section: a file's scales are read per screen: 75, 200 and 100 as set, none for a bad one",
+                      count == 4 && scaled[0].scale == 75 && scaled[1].scale == 200 && scaled[2].scale == 100 && scaled[3].scale == WINDOWS_SCALE_UNSET &&
                           scaled[3].bad == WINDOWS_DISPLAY_SCALE);
                 written = windows_displays_write(text, sizeof(text), scaled, count);
-                check("display section: a write puts scale= after refresh, and writes no line for a screen at 100 with nothing else",
-                      written && !string_compare((string_address)text, (string_address)"HDMI-A-1 rotation=0 refresh=preferred scale=75\nVirtual-2 rotation=90 refresh=preferred scale=200 x=1 y=2\n"));
+                check("display section: a write puts scale= after refresh, 100 too, and writes no line for a screen with nothing set",
+                      written && !string_compare((string_address)text, (string_address)"HDMI-A-1 rotation=0 refresh=preferred scale=75\nVirtual-2 rotation=90 refresh=preferred scale=200 x=1 y=2\n"
+                                                                                         "eDP-1 rotation=0 refresh=preferred scale=100\n"));
                 count = windows_displays_read(text, back, WINDOWS_DISPLAYS);
                 check("display section: the file round-trips: read back, the scales are the same settings",
-                      count == 2 && back[0].scale == 75 && back[1].scale == 200 && back[1].rotation == 90 && back[1].placed);
+                      count == 3 && back[0].scale == 75 && back[1].scale == 200 && back[1].rotation == 90 && back[1].placed && back[2].scale == 100);
                 memory_fill(&line, 0, sizeof(line));
                 line.scale = 150;
                 set_made = windows_displays_set(set_text, sizeof(set_text), "HDMI-A-1 rotation=90\n", "HDMI-A-1", WINDOWS_DISPLAY_SCALE, &line);
@@ -5708,7 +5711,11 @@ static fn check_display_section(void)
                       set_made > 0 && strstr(set_text, "rotation=90") && strstr(set_text, "scale=150"));
                 line.scale = 100;
                 set_made = windows_displays_set(set_text, sizeof(set_text), "HDMI-A-1 rotation=90 scale=150\n", "HDMI-A-1", WINDOWS_DISPLAY_SCALE, &line);
-                check("display section: setting 100 writes the line back without a scale",
+                check("display section: setting 100 keeps 100, set",
+                      set_made > 0 && strstr(set_text, "rotation=90") && strstr(set_text, "scale=100"));
+                line.scale = WINDOWS_SCALE_UNSET;
+                set_made = windows_displays_set(set_text, sizeof(set_text), "HDMI-A-1 rotation=90 scale=150\n", "HDMI-A-1", WINDOWS_DISPLAY_SCALE, &line);
+                check("display section: setting auto writes the line back without a scale",
                       set_made > 0 && strstr(set_text, "rotation=90") && !strstr(set_text, "scale="));
         }
 

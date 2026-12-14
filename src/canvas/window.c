@@ -1441,7 +1441,8 @@ enum
         WINDOWS_DISPLAYS = 32, WINDOWS_DISPLAY_NAME = 1u, WINDOWS_DISPLAY_ROTATION = 2u, WINDOWS_DISPLAY_REFRESH = 4u,
         WINDOWS_DISPLAY_X = 8u, WINDOWS_DISPLAY_Y = 16u, WINDOWS_DISPLAY_OTHER = 32u, WINDOWS_DISPLAY_SCALE = 64u,
         WINDOWS_DISPLAY_MODE = 128u, WINDOWS_DISPLAY_PRIMARY = 256u, WINDOWS_DISPLAY_SIDE = 16384u,
-        WINDOWS_DISPLAY_HZ = 1000u, WINDOWS_SCALE_DEFAULT = 100u
+        WINDOWS_DISPLAY_HZ = 1000u, WINDOWS_SCALE_DEFAULT = 100u,
+        WINDOWS_SCALE_UNSET = 0u // a screen with no scale of its own set (auto): the desktop's, or in mobile mode its density's
 };
 static const unsigned int windows_scale_presets[] = {50, 75, 100, 125, 150, 200, 250, 300, 350, 400};
 
@@ -1514,7 +1515,10 @@ static int windows_display_value(unsigned int field, const char *word, unsigned 
         }
         else if (field == WINDOWS_DISPLAY_SCALE)
         {
-                if (!windows_scan_int(word, length, 0, 999, 3, 0, &value) || !windows_scale_ok(value))
+                // auto is no scale of the screen's own: none is written, and a 100 set is kept as set.
+                if (length == 4 && windows_name_is("auto", word, 4))
+                        value = WINDOWS_SCALE_UNSET;
+                else if (!windows_scan_int(word, length, 0, 999, 3, 0, &value) || !windows_scale_ok(value))
                         return 0;
         }
         else if (field == WINDOWS_DISPLAY_REFRESH)
@@ -1537,7 +1541,7 @@ static void windows_display_line(const char *line, unsigned int length, struct w
         int x = 0, y = 0;
 
         memory_zero(display, sizeof(*display));
-        display->scale = WINDOWS_SCALE_DEFAULT;
+        display->scale = WINDOWS_SCALE_UNSET;
         while (at < length && (line[at] == ' ' || line[at] == '\t'))
                 at++;
         start = at;
@@ -1747,13 +1751,13 @@ static unsigned int windows_displays_write(char *into, unsigned int room, const 
         {
                 const struct windows_display *d = &list[each];
 
-                if (!d->name[0] || (!d->rotation && !d->refresh && !d->placed && !d->width && !d->primary && d->scale == WINDOWS_SCALE_DEFAULT))
+                if (!d->name[0] || (!d->rotation && !d->refresh && !d->placed && !d->width && !d->primary && d->scale == WINDOWS_SCALE_UNSET))
                         continue;
                 if (!windows_buf_str(into, room, &at, d->name) || !windows_buf_kv(into, room, &at, " rotation=", (long)d->rotation) ||
                     !(d->refresh ? windows_buf_kv(into, room, &at, " refresh=", (long)d->refresh) : windows_buf_str(into, room, &at, " refresh=preferred")) ||
                     (d->width && (!windows_buf_kv(into, room, &at, " mode=", (long)d->width) || !windows_buf_kv(into, room, &at, "x", (long)d->height))) ||
                     (d->primary && !windows_buf_str(into, room, &at, " primary=yes")) ||
-                    (d->scale != WINDOWS_SCALE_DEFAULT && !windows_buf_kv(into, room, &at, " scale=", (long)d->scale)) ||
+                    (d->scale != WINDOWS_SCALE_UNSET && !windows_buf_kv(into, room, &at, " scale=", (long)d->scale)) ||
                     (d->placed && (!windows_buf_kv(into, room, &at, " x=", d->x) || !windows_buf_kv(into, room, &at, " y=", d->y))) ||
                     !windows_buf_put(into, room, &at, "\n", 1))
                         return 0;
@@ -1806,7 +1810,7 @@ static int windows_displays_set(char *into, unsigned int room, const char *text,
 
         if (!room)
                 return -1;
-        into[0] = 0, screen.scale = WINDOWS_SCALE_DEFAULT;
+        into[0] = 0, screen.scale = WINDOWS_SCALE_UNSET;
         name_len = (unsigned int)string_length_max((string_address)name, WINDOWS_OUTPUT_NAME);
         if (!windows_display_name(name, name_len, screen.name))
                 return -1;
@@ -1856,7 +1860,7 @@ static int windows_displays_primary(char *into, char *work, unsigned int room, c
         }
         if (name && target < 0 && count == WINDOWS_DISPLAYS)
                 return -1;
-        added.scale = WINDOWS_SCALE_DEFAULT, added.primary = 1;
+        added.scale = WINDOWS_SCALE_UNSET, added.primary = 1;
         return windows_displays_rewrite(into, room, text, list, count, dirty, name && target < 0 ? &added : 0);
 }
 

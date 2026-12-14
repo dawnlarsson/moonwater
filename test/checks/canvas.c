@@ -3907,8 +3907,8 @@ static void check_compositor_displays(void) {
     co_check(d[0].name[0]==0&&d[0].bad==WINDOWS_DISPLAY_NAME);
     dline("   ",&d[0]);
     co_check(d[0].name[0]==0&&d[0].bad==WINDOWS_DISPLAY_NAME);
-    /* The scale: one of the six presets in percent, 100 when none is given; any other value is bad and kept at 100, and so is a
-       scale given twice (the first holds). */
+    /* The scale: one of the six presets in percent, none set (WINDOWS_SCALE_UNSET) when none is given or it is auto; any other value is
+       bad and kept unset, and a scale given twice is bad (the first holds). */
     { static const char *const presets[6]={"Virtual-2 scale=50","Virtual-2 scale=75","Virtual-2 scale=100","Virtual-2 scale=125",
                                            "Virtual-2 scale=150","Virtual-2 scale=200"};
       static const unsigned int percent[6]={50,75,100,125,150,200};
@@ -3916,24 +3916,27 @@ static void check_compositor_displays(void) {
           dline(presets[each],&d[0]);
           co_check(d[0].scale==percent[each]&&d[0].bad==0); }
       dline("eDP-1 rotation=90",&d[0]);
-      co_check(d[0].scale==100&&d[0].bad==0);
+      co_check(d[0].scale==WINDOWS_SCALE_UNSET&&d[0].bad==0);
+      dline("eDP-1 scale=auto",&d[0]);
+      co_check(d[0].scale==WINDOWS_SCALE_UNSET&&d[0].bad==0);
       dline("Virtual-2 scale=60",&d[0]);
-      co_check(d[0].scale==100&&d[0].bad==WINDOWS_DISPLAY_SCALE);
+      co_check(d[0].scale==WINDOWS_SCALE_UNSET&&d[0].bad==WINDOWS_DISPLAY_SCALE);
       dline("Virtual-2 scale=0",&d[0]);
-      co_check(d[0].scale==100&&d[0].bad==WINDOWS_DISPLAY_SCALE);
+      co_check(d[0].scale==WINDOWS_SCALE_UNSET&&d[0].bad==WINDOWS_DISPLAY_SCALE);
       dline("Virtual-2 scale=1000",&d[0]);
-      co_check(d[0].scale==100&&d[0].bad==WINDOWS_DISPLAY_SCALE);
+      co_check(d[0].scale==WINDOWS_SCALE_UNSET&&d[0].bad==WINDOWS_DISPLAY_SCALE);
       dline("Virtual-2 scale=150%",&d[0]);
-      co_check(d[0].scale==100&&d[0].bad==WINDOWS_DISPLAY_SCALE);
+      co_check(d[0].scale==WINDOWS_SCALE_UNSET&&d[0].bad==WINDOWS_DISPLAY_SCALE);
       dline("Virtual-2 scale=150 scale=50",&d[0]);
       co_check(d[0].scale==150&&d[0].bad==WINDOWS_DISPLAY_OTHER);
-      /* Written with a scale other than 100 only, and read back to the same scale; a 100 is the default and is not written. */
-      static const char scales[]="HDMI-A-1 scale=75\nVirtual-2 rotation=90 scale=200 x=1 y=2\neDP-1 scale=100\n";
+      /* Written with every scale set, 100 too, and read back to the same scale; a screen with none set has none written. */
+      static const char scales[]="HDMI-A-1 scale=75\nVirtual-2 rotation=90 scale=200 x=1 y=2\neDP-1 scale=100\nDP-1 scale=auto\n";
       n=windows_displays_read(scales,list,WINDOWS_DISPLAYS);
       made=windows_displays_write(text,sizeof(text),list,n);
-      co_check(made&&!strcmp(text,"HDMI-A-1 rotation=0 refresh=preferred scale=75\nVirtual-2 rotation=90 refresh=preferred scale=200 x=1 y=2\n"));
+      co_check(made&&!strcmp(text,"HDMI-A-1 rotation=0 refresh=preferred scale=75\nVirtual-2 rotation=90 refresh=preferred scale=200 x=1 y=2\n"
+                                  "eDP-1 rotation=0 refresh=preferred scale=100\n"));
       made=windows_displays_read(text,d,WINDOWS_DISPLAYS);
-      co_check(made==2&&d[0].scale==75&&d[1].scale==200&&d[1].rotation==90&&d[1].placed&&d[1].bad==0); }
+      co_check(made==3&&d[0].scale==75&&d[1].scale==200&&d[1].rotation==90&&d[1].placed&&d[1].bad==0&&d[2].scale==100); }
 
     /* A file: blank lines are none, a bad name is kept as a line with none, and a repeated name is bad after the first. */
     static const char file[]="HDMI-A-1 rotation=90 refresh=60\n\n  \nbad_name x=1 y=2\nVirtual-2 x=-10 y=20\nVirtual-2 x=0 y=0\n";
@@ -4056,7 +4059,7 @@ static void check_compositor_display_verb(void) {
     made=windows_displays_set(file,sizeof(file),start,"Virtual-1",WINDOWS_DISPLAY_ROTATION,&change);
     co_check(made>0&&made==(int)strlen(file)&&!strcmp(file,"HDMI-A-1 rotation=90 refresh=60\n\nVirtual-2 x=-10 y=20 rotation=180\nbad_name x=1 y=2\nVirtual-1 rotation=270 refresh=preferred\n"));
 
-    /* A screen's scale is set the same way: its line keeps its other fields, and 100, the default, is not written back.
+    /* A screen's scale is set the same way: its line keeps its other fields, 100 is written as any scale is, and auto (none set) is not.
        Set in a file of its own, from start, so the file the rows below go on from keeps Virtual-1's line. */
     { char scaled[sizeof(file)];
     memset(&change,0,sizeof(change));
@@ -4064,6 +4067,9 @@ static void check_compositor_display_verb(void) {
     made=windows_displays_set(scaled,sizeof(scaled),start,"Virtual-2",WINDOWS_DISPLAY_SCALE,&change);
     co_check(made>0&&made==(int)strlen(scaled)&&!strcmp(scaled,"HDMI-A-1 rotation=90 refresh=60\n\nVirtual-2 rotation=180 refresh=preferred scale=150 x=-10 y=20\nbad_name x=1 y=2\n"));
     change.scale=100;
+    made=windows_displays_set(next,sizeof(next),scaled,"Virtual-2",WINDOWS_DISPLAY_SCALE,&change);
+    co_check(made>0&&made==(int)strlen(next)&&!strcmp(next,"HDMI-A-1 rotation=90 refresh=60\n\nVirtual-2 rotation=180 refresh=preferred scale=100 x=-10 y=20\nbad_name x=1 y=2\n"));
+    change.scale=WINDOWS_SCALE_UNSET;
     made=windows_displays_set(next,sizeof(next),scaled,"Virtual-2",WINDOWS_DISPLAY_SCALE,&change);
     co_check(made>0&&made==(int)strlen(next)&&!strcmp(next,"HDMI-A-1 rotation=90 refresh=60\n\nVirtual-2 rotation=180 refresh=preferred x=-10 y=20\nbad_name x=1 y=2\n")); }
 

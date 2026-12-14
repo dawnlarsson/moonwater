@@ -143,23 +143,22 @@ static int compositor_density_scale(unsigned int width, unsigned int height, uns
                 if ((cross < 0 ? -cross : cross) * 7 > (long)mm_height * width)
                         return 0;
         }
-        // Pixels an inch, the mean of the two axes: 25.4 mm to the inch.
+        // Pixels an inch, the mean of the two axes: 25.4 mm to the inch. A screen coarser than 160 is drawn at 100, never smaller.
         ppi = ((unsigned long)width * 254 / mm_width + (unsigned long)height * 254 / mm_height) / 20;
         want = (int)(ppi * 100 / 160);
         for (unsigned int at = 0; at < sizeof(windows_scale_presets) / sizeof(windows_scale_presets[0]); at++)
         {
                 int step = (int)windows_scale_presets[at];
 
-                if (!best || (step > want ? step - want : want - step) < (best > want ? best - want : want - best))
+                if (step >= WINDOWS_SCALE_DEFAULT && (!best || (step > want ? step - want : want - step) < (best > want ? best - want : want - best)))
                         best = step;
         }
         return best;
 }
 
 /*
-        The scale screen at is drawn at: what its displays line sets, else, in mobile mode, its density's (150 where it gives no size to
-        go by), else what the desktop was started at. 100 in a line is the line with no scale (window.c writes none), so a line's 100 is
-        the screen's own in mobile mode too.
+        The scale screen at is drawn at: what its displays line sets (100 set is 100), else, in mobile mode, its density's (150 where it
+        gives no size to go by), else what the desktop was started at. A line with no scale, or none, is no scale set (WINDOWS_SCALE_UNSET).
 */
 static int compositor_display_scale(int at)
 {
@@ -168,10 +167,12 @@ static int compositor_display_scale(int at)
                                                                    windows_name_length(output->name));
         int dense;
 
-        if (compositor.mobile && (!display || !display->scale || display->scale == WINDOWS_SCALE_DEFAULT))
+        if (display && display->scale != WINDOWS_SCALE_UNSET)
+                return (int)display->scale;
+        if (compositor.mobile)
                 return (dense = compositor_density_scale(output->mode.hdisplay, output->mode.vdisplay, output->mm[0], output->mm[1])) ? dense
                                                                                                                                         : 150;
-        return display && display->scale ? (int)display->scale : compositor.boot_scale ? compositor.boot_scale : WINDOWS_SCALE_DEFAULT;
+        return compositor.boot_scale ? compositor.boot_scale : WINDOWS_SCALE_DEFAULT;
 }
 
 static int compositor_output_scale(int at)

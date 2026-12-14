@@ -17,9 +17,9 @@
         away. Every motion is the kit's spring (ui_body_spring_step), from the speed the hand had, and is its end at once with motion
         reduced; the finger's own motion is followed either way.
 
-        Auto is on where the firmware says the machine is a handset: the device tree's chassis-type, which the tree of every phone the
-        arm.mobile kernel boots names (mobile/devices), and which no PC has (a PC's firmware has no device tree, and a board's says
-        desktop, embedded or none). It is read once: a machine does not become another.
+        Auto is on where the firmware says the machine is a handset or a tablet: the device tree's chassis-type, which the tree of every
+        phone the arm.mobile kernel boots names (mobile/devices) and a tablet's names tablet, and which no PC has (a PC's firmware has no
+        device tree, and a board's says desktop, embedded or none). It is read once: a machine does not become another.
 */
 
 #define COMPOSITOR_MOBILE_CHASSIS "/sys/firmware/devicetree/base/chassis-type"
@@ -29,7 +29,7 @@ static void compositor_menu_close(void);     // input.c: the desktop's menu shut
 
 static struct compositor_mobile
 {
-        int handset;            // the device tree says handset: -1 before it is read
+        int handset;            // the device tree says handset or tablet: -1 before it is read
         int on;                 // what the desktop was last made for (compositor.mobile is what is asked)
         int home;               // the launcher's row that is the home, COMPOSITOR_NONE for none
         unsigned int home_made; // and its compositor.made, so a row taken again by another window is not taken for it
@@ -47,7 +47,8 @@ static int compositor_mobile_handset(void)
         {
                 compositor_text(COMPOSITOR_MOBILE_CHASSIS, kind, sizeof(kind));
                 // A device tree string ends in its NUL; a line end is taken as its end too.
-                compositor_mobile.handset = !memory_compare(kind, "handset", 7) && (!kind[7] || kind[7] == '\n');
+                compositor_mobile.handset = (!memory_compare(kind, "handset", 7) && (!kind[7] || kind[7] == '\n')) ||
+                                            (!memory_compare(kind, "tablet", 6) && (!kind[6] || kind[6] == '\n'));
         }
         return compositor_mobile.handset;
 }
