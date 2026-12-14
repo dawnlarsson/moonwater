@@ -346,3 +346,12 @@ CONFIG_VIRTIO_MENU=n
 #       in the kernel: Qualcomm's bootloaders will not load a kernel much past
 #       85 MB unpacked, and ours with the root in it is past that.
 CONFIG_INITRAMFS_SOURCE=""
+
+#       The PC's Super I/O sensor chips, which kernel/profile/any builds for
+#       desktops: their drivers probe x86 I/O ports from their init, and a
+#       phone has no port space, so the first read faults in PID 1 and the
+#       kernel dies before the screen has a console (toco: superio_inw from
+#       sm_it87_init).
+# CONFIG_SENSORS_IT87 is not set
+# CONFIG_SENSORS_NCT6683 is not set
+# CONFIG_SENSORS_NCT6775 is not set
