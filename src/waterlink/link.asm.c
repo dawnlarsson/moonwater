@@ -10,7 +10,9 @@
 
         What each does, and what it relies on, is written in link.c beside the
         routine's declaration, and the layout it reads the link by is held by
-        the _Static_asserts there. link.c includes this file where each routine
+        the _Static_asserts there. A slot is found from the array the link's
+        slot field points at, and the held pool from its held field: both
+        move when the caller gives the link bigger ones. link.c includes this file where each routine
         stood, defining the one macro below that asks for it first; a routine
         is emitted once however often the file is read after that. The macros
         the bodies are written with are defined here, with the body that uses
@@ -64,7 +66,8 @@
     "mov %rdx, (%rdi)\n   cmp $9, %r14d\n   je 57f\n"                          \
     /*  Off the band, into the flight. */                                      \
     "58: mov 20(%rsi), %ecx\n   cmp $-1, %r11d\n   je 59f\n"                   \
-    "imul $1200, %r11, %rdx\n   mov %ecx, 20(%rbx,%rdx)\n   jmp 60f\n"          \
+    "imul $1200, %r11, %rdx\n   add 0x706c0(%rbx), %rdx\n   mov %ecx, 20(%rdx)\n" \
+    "jmp 60f\n"                                                                \
     "59: mov %ecx, " head "(%rbx)\n"                                           \
     "60: cmp %eax, " tail "(%rbx)\n   jne 61f\n   mov %r11d, " tail "(%rbx)\n"  \
     "61: cmp %eax, " requeue "(%rbx)\n   jne 62f\n"                            \
@@ -75,7 +78,8 @@
     "test %ecx, %ecx\n   jnz 63f\n"                                            \
     "64: mov 0x70240(%rbx), %ecx\n   movl $-1, 20(%rsi)\n   mov %ecx, 24(%rsi)\n" \
     "cmp $-1, %ecx\n   je 65f\n"                                               \
-    "imul $1200, %rcx, %rcx\n   mov %eax, 20(%rbx,%rcx)\n   jmp 66f\n"          \
+    "imul $1200, %rcx, %rcx\n   add 0x706c0(%rbx), %rcx\n   mov %eax, 20(%rcx)\n" \
+    "jmp 66f\n"                                                                \
     "65: mov %eax, 0x7023c(%rbx)\n"                                            \
     "66: mov %eax, 0x70240(%rbx)\n   add %r15, 0x70268(%rbx)\n" taken         \
     "shl $4, %r9d\n   incw 0x6fa0c(%rbx,%r9)\n   incq 0x702e0(%rbx)\n"         \
@@ -152,7 +156,7 @@ __asm__(
     "6:  mov %rcx, 8(%rsp)\n"
     //  The urgent band, from its head.
     "10: mov 0x70218(%rbx), %eax\n   cmp $-1, %eax\n   je 20f\n"
-    "imul $1200, %rax, %rsi\n   add %rbx, %rsi\n   mov $-1, %r11d\n"
+    "imul $1200, %rax, %rsi\n   add 0x706c0(%rbx), %rsi\n   mov $-1, %r11d\n"
     WATERLINK_X64_FRAME("0x70218", "0x70220", "0x70228", "19f", "10b", "", "")
     "19: mov 24(%rsp), %rax\n   movb $1, (%rax)\n   jmp 40f\n"
     "20: test %r13, %r13\n   jz 21f\n   mov 24(%rsp), %rax\n   movb $1, (%rax)\n"
@@ -168,14 +172,14 @@ __asm__(
     "mov 0x70268(%rbx), %rax\n   cmp 0x70270(%rbx), %rax\n   jae 40f\n"
     "cmpq $0, 0x70280(%rbx)\n   je 31f\n   cmp 0x70290(%rbx), %r12\n   jb 40f\n"
     "31: cmp $-1, %r11d\n   je 32f\n"
-    "imul $1200, %r11, %rax\n   mov 20(%rbx,%rax), %eax\n   jmp 33f\n"
+    "imul $1200, %r11, %rax\n   add 0x706c0(%rbx), %rax\n   mov 20(%rax), %eax\n   jmp 33f\n"
     "32: mov 0x7021c(%rbx), %eax\n"
     ".p2align 4\n33: cmp $-1, %eax\n   je 40f\n"
-    "imul $1200, %rax, %rsi\n   add %rbx, %rsi\n"
+    "imul $1200, %rax, %rsi\n   add 0x706c0(%rbx), %rsi\n"
     "movzbl 34(%rsi), %ecx\n   shl $4, %ecx\n   mov 0x6fa04(%rbx,%rcx), %ecx\n"
     "cmp $-1, %ecx\n   je 34f\n"
-    "imul $1200, %rcx, %rcx\n   mov 16(%rsi), %edx\n   sub 16(%rbx,%rcx), %edx\n"
-    "cmp $63, %edx\n   jbe 34f\n"
+    "imul $1200, %rcx, %rcx\n   add 0x706c0(%rbx), %rcx\n   mov 16(%rsi), %edx\n"
+    "sub 16(%rcx), %edx\n   cmp 0x706d8(%rbx), %edx\n   jb 34f\n"
     "testb $2, 35(%rsi)\n   jz 36f\n"
     "movzbl 34(%rsi), %ecx\n   mov 32(%rsp), %rdx\n   btr %rcx, %rdx\n"
     "mov %rdx, 32(%rsp)\n   and 0x70320(%rbx), %rdx\n   jz 40f\n"
@@ -217,9 +221,9 @@ __asm__(
     "mov 4(%r8), %r9d\n   mov (%r8), %r8d\n   xor %r10d, %r10d\n"
     "mov %ecx, %edx\n   shl $8, %edx\n   or $8, %edx\n"
     "cmp $-1, %r9d\n   je 103f\n"
-    ".p2align 4\n102: imul $1172, %r9, %rcx\n   add %rdi, %rcx\n"
-    "mov 0x4b000(%rcx), %eax\n   sub %r8d, %eax\n   dec %eax\n"
-    "mov 0x4b008(%rcx), %r9d\n   cmp $63, %eax\n   ja 104f\n   bts %rax, %r10\n"
+    ".p2align 4\n102: imul $1172, %r9, %rcx\n   add 0x706c8(%rdi), %rcx\n"
+    "mov (%rcx), %eax\n   sub %r8d, %eax\n   dec %eax\n"
+    "mov 8(%rcx), %r9d\n   cmp $63, %eax\n   ja 103f\n   bts %rax, %r10\n"
     "104: cmp $-1, %r9d\n   jne 102b\n"
     "103: mov $1, %r9d\n   cmp $127, %r8d\n   ja 105f\n"
     "106: shl $16, %r8\n   or %r8, %rdx\n   cmp $127, %r10\n   ja 107f\n"
@@ -316,13 +320,13 @@ __asm__(
     "71: cmp w13, #32\n   b.hi 72f\n"                                          \
     "sub x14, x13, #16\n   ldr q0, [x11]\n   ldr q1, [x11, x14]\n"             \
     "str q0, [x12]\n   str q1, [x12, x14]\n   b 67f\n"                         \
-    "72: stp x29, x30, [sp, #-80]!\n   mov x29, sp\n"                          \
+    "72: stp x29, x30, [sp, #-96]!\n   mov x29, sp\n"                          \
     "stp x0, x1, [sp, #16]\n   stp x2, x3, [sp, #32]\n"                        \
-    "stp x5, x6, [sp, #48]\n   stp x7, x8, [sp, #64]\n"                        \
+    "stp x5, x6, [sp, #48]\n   stp x7, x8, [sp, #64]\n   str x4, [sp, #80]\n" \
     "mov x0, x12\n   mov x1, x11\n   mov x2, x13\n   bl memory_copy_apart\n"   \
     "ldp x0, x1, [sp, #16]\n   ldp x2, x3, [sp, #32]\n"                        \
-    "ldp x5, x6, [sp, #48]\n   ldp x7, x8, [sp, #64]\n   ldp x29, x30, [sp], #80\n" \
-    "add x4, x0, #0x6f, lsl #12\n   add x4, x4, #0x800\n"                      \
+    "ldp x5, x6, [sp, #48]\n   ldp x7, x8, [sp, #64]\n   ldr x4, [sp, #80]\n" \
+    "ldp x29, x30, [sp], #96\n"                                               \
     "67: b " again "\n"                                                        \
     /*  A sequence over seven bits, a length over seven, no room. */           \
     "50: " WATERLINK_A64_SPELL("x12", "x9", "w9", "w17", "x16", "w16")         \
@@ -350,9 +354,10 @@ __asm__(
     "sub w12, w12, #1\n   strh w12, [x9, #0xb28]\n"
 
 /*
-        x0 the link, x1 the body, x2 now, x3 where alone goes and then, in
-        the normal band's walk, the keys not found blocked, x4 the link plus
-        0x6f800 so every field past the slots is an offset from it, x5 the
+        x0 the link's slots, x1 the body, x2 now, x3 where alone goes and
+        then, in the normal band's walk, the keys not found blocked, x4 the
+        link plus 0x6f800 so every field past the seeds is an offset from it
+        and the link is x4 less that for the C, x5 the
         bytes used, x6 the room, x7 the bytes the normal band carried, w8 a
         band's prior. Nothing is kept on the stack but across the two calls,
         the losses walk and a payload past thirty two bytes.
@@ -360,15 +365,17 @@ __asm__(
 __asm__(
     ASM_FUNC(waterlink_fill)
     "strb wzr, [x3]\n   add x4, x0, #0x6f, lsl #12\n   add x4, x4, #0x800\n"
+    "ldr x0, [x4, #0xec0]\n"
     "ldr x10, [x4, #0xa48]\n   cmp x2, x10\n   b.ls 1f\n   str x2, [x4, #0xa48]\n"
     //  Nothing in flight and nothing queued: the acknowledgements alone.
     "1:  ldr w10, [x4, #0xa3c]\n   ldr w11, [x4, #0xa18]\n   ldr w12, [x4, #0xa1c]\n"
     "and w11, w11, w12\n   and w11, w11, w10\n   mov x5, #0\n   cmn w11, #1\n   b.eq 100f\n"
     "cmn w10, #1\n   b.eq 5f\n"
-    "stp x29, x30, [sp, #-48]!\n   mov x29, sp\n   stp x0, x1, [sp, #16]\n"
-    "stp x2, x3, [sp, #32]\n   mov x1, x2\n   bl waterlink_losses\n"
-    "ldp x0, x1, [sp, #16]\n   ldp x2, x3, [sp, #32]\n   ldp x29, x30, [sp], #48\n"
-    "add x4, x0, #0x6f, lsl #12\n   add x4, x4, #0x800\n"
+    "stp x29, x30, [sp, #-64]!\n   mov x29, sp\n   stp x0, x1, [sp, #16]\n"
+    "stp x2, x3, [sp, #32]\n   str x4, [sp, #48]\n   mov x1, x2\n"
+    "sub x0, x4, #0x6f, lsl #12\n   sub x0, x0, #0x800\n   bl waterlink_losses\n"
+    "ldp x0, x1, [sp, #16]\n   ldp x2, x3, [sp, #32]\n   ldr x4, [sp, #48]\n"
+    "ldp x29, x30, [sp], #64\n"
     //  Room kept for the acknowledgements owed, up to eight.
     "5:  mov x5, #0\n   mov x6, #1168\n   mov x7, #0\n   ldr x10, [x4, #0xa10]\n"
     "cbz x10, 10f\n"
@@ -398,7 +405,7 @@ __asm__(
     "ldrb w12, [x11, #34]\n   add x12, x4, x12, lsl #4\n   ldr w12, [x12, #0x204]\n"
     "cmn w12, #1\n   b.eq 34f\n"
     "madd x12, x12, x9, x0\n   ldr w13, [x11, #16]\n   ldr w12, [x12, #16]\n"
-    "sub w13, w13, w12\n   cmp w13, #63\n   b.ls 34f\n"
+    "sub w13, w13, w12\n   ldr w12, [x4, #0xed8]\n   cmp w13, w12\n   b.lo 34f\n"
     "ldrb w13, [x11, #35]\n   tbz w13, #1, 36f\n"
     "ldrb w12, [x11, #34]\n   mov x13, #1\n   lsl x13, x13, x12\n   bic x3, x3, x13\n"
     "ldr x12, [x4, #0xb20]\n   and x12, x12, x3\n   cbz x12, 40f\n"
@@ -432,13 +439,13 @@ __asm__(
     "ldr w11, [x4, #0xaa8]\n   cmp w11, #2\n   b.hs 101f\n"
     "ldr x11, [x4, #0xaa0]\n   cmp x2, x11\n   b.lo 119f\n"
     "sub x11, x2, x11\n   cmp x11, #1000\n   b.lo 119f\n"
-    "101: add x16, x0, #0x4b, lsl #12\n   mov w17, #1172\n"
+    "101: ldr x16, [x4, #0xec8]\n   mov w17, #1172\n"
     ".p2align 4\n102: rbit x11, x10\n   clz x11, x11\n   add x12, x11, x11, lsl #1\n"
     "add x12, x4, x12, lsl #2\n   ldr w13, [x12, #0x604]\n   ldr w12, [x12, #0x600]\n"
     "mov x14, #0\n   lsl w15, w11, #8\n   orr w15, w15, #8\n"
     "cmn w13, #1\n   b.eq 103f\n"
     ".p2align 4\n104: madd x6, x13, x17, x16\n   ldr w7, [x6]\n   ldr w13, [x6, #8]\n"
-    "sub w7, w7, w12\n   sub w7, w7, #1\n   cmp w7, #63\n   b.hi 105f\n"
+    "sub w7, w7, w12\n   sub w7, w7, #1\n   cmp w7, #63\n   b.hi 103f\n"
     "mov x8, #1\n   lsl x8, x8, x7\n   orr x14, x14, x8\n"
     "105: cmn w13, #1\n   b.ne 104b\n"
     "103: mov w9, #1\n   cmp w12, #127\n   b.hi 106f\n"
@@ -538,8 +545,9 @@ __asm__(
     "lhu s1, 1064(s0)\n   addi s1, s1, -1\n   sh s1, 1064(s0)\n"
 
 /*
-        a0 the link, a1 the body, a2 now, a3 where alone goes, a4 the link
-        plus 0x6ff00 so every field past the slots is an offset from it, a5
+        a0 the link's slots, a1 the body, a2 now, a3 where alone goes, a4
+        the link plus 0x6ff00 so every field past the seeds is an offset from
+        it and the link is a4 less that for the C, a5
         the bytes used, a6 the room, a7 the bytes the normal band carried,
         t6 a band's prior. With a frame to send, ra, s0, s1, where alone
         goes and the keys the normal band's walk has not found blocked are
@@ -550,16 +558,17 @@ __asm__(
 __asm__(
     ASM_FUNC(waterlink_fill)
     "sb zero, 0(a3)\n   lui a4, 0x70\n   addi a4, a4, -256\n   add a4, a0, a4\n"
+    "ld a0, 1984(a4)\n"
     "ld t0, 840(a4)\n   bgeu t0, a2, 1f\n   sd a2, 840(a4)\n"
     //  Nothing in flight and nothing queued: the acknowledgements alone.
     "1:  lw t0, 828(a4)\n   lw t1, 792(a4)\n   lw t2, 796(a4)\n   and t1, t1, t2\n"
     "and t1, t1, t0\n   li a5, 0\n   addi t1, t1, 1\n   beqz t1, 100f\n"
     "addi sp, sp, -64\n   sd ra, 24(sp)\n   sd s0, 16(sp)\n   sd s1, 8(sp)\n"
     "sd a3, 0(sp)\n   bltz t0, 5f\n"
-    "sd a0, 48(sp)\n   sd a1, 32(sp)\n   sd a2, 40(sp)\n   mv a1, a2\n"
+    "sd a0, 48(sp)\n   sd a1, 32(sp)\n   sd a2, 40(sp)\n   sd a4, 56(sp)\n   mv a1, a2\n"
+    "lui a0, 0x70\n   addi a0, a0, -256\n   sub a0, a4, a0\n"
     "call waterlink_losses\n"
-    "ld a0, 48(sp)\n   ld a1, 32(sp)\n   ld a2, 40(sp)\n"
-    "lui a4, 0x70\n   addi a4, a4, -256\n   add a4, a0, a4\n"
+    "ld a0, 48(sp)\n   ld a1, 32(sp)\n   ld a2, 40(sp)\n   ld a4, 56(sp)\n"
     //  Room kept for the acknowledgements owed, up to eight.
     "5:  li a5, 0\n   li a6, 1168\n   li a7, 0\n   ld t0, 784(a4)\n   beqz t0, 10f\n"
     "li t1, 0\n   li t2, 8\n"
@@ -589,7 +598,7 @@ __asm__(
     "lbu t2, 34(t1)\n   slli t2, t2, 4\n   add t2, a4, t2\n   lw t2, -1276(t2)\n"
     "bltz t2, 34f\n"
     "mul t2, t2, s0\n   add t2, a0, t2\n   lwu t3, 16(t1)\n   lwu t2, 16(t2)\n"
-    "subw t3, t3, t2\n   li t2, 64\n   bltu t3, t2, 34f\n"
+    "subw t3, t3, t2\n   lwu t2, 2008(a4)\n   bltu t3, t2, 34f\n"
     "lbu t2, 35(t1)\n   andi t2, t2, 2\n   beqz t2, 36f\n"
     "lbu t2, 34(t1)\n   li t3, 1\n   sll t3, t3, t2\n   not t3, t3\n"
     "ld t2, 56(sp)\n   and t2, t2, t3\n   sd t2, 56(sp)\n"
@@ -624,13 +633,13 @@ __asm__(
     "lwu t1, 936(a4)\n   li t2, 2\n   bgeu t1, t2, 101f\n"
     "ld t1, 928(a4)\n   bltu a2, t1, 119f\n"
     "sub t1, a2, t1\n   li t2, 1000\n   bltu t1, t2, 119f\n"
-    "101: li t5, 1172\n   lui t6, 0x4b\n   add t6, a0, t6\n"
+    "101: li t5, 1172\n   ld t6, 1992(a4)\n"
     "102: neg t1, t0\n   and t1, t0, t1\n   fcvt.d.lu ft0, t1\n   fmv.x.d t1, ft0\n"
     "srli t1, t1, 52\n   addi t1, t1, -1023\n"
     "slli t2, t1, 1\n   add t2, t2, t1\n   slli t2, t2, 2\n   add t2, a4, t2\n"
     "lwu t3, -256(t2)\n   lw t2, -252(t2)\n   li t4, 0\n   bltz t2, 103f\n"
     "104: mul a3, t2, t5\n   add a3, t6, a3\n   lwu a6, 0(a3)\n   lw t2, 8(a3)\n"
-    "subw a6, a6, t3\n   addiw a6, a6, -1\n   li a7, 64\n   bgeu a6, a7, 105f\n"
+    "subw a6, a6, t3\n   addiw a6, a6, -1\n   li a7, 64\n   bgeu a6, a7, 103f\n"
     "li a7, 1\n   sll a7, a7, a6\n   or t4, t4, a7\n"
     "105: bgez t2, 104b\n"
     "103: li a7, 128\n   li a6, 4\n   srli a3, t3, 7\n   beqz a3, 106f\n"
@@ -922,7 +931,7 @@ __asm__(
     "40: orb $2, 40(%rsp)\n   mov 8(%rbp), %r8\n   shl $4, %ecx\n"
     "lea 0x6fa00(%rbx,%rcx), %r9\n   mov 4(%r9), %eax\n"
     "41: cmp $-1, %eax\n   je 20b\n"
-    "imul $1200, %rax, %rsi\n   add %rbx, %rsi\n   mov 28(%rsi), %r10d\n   mov 16(%rsi), %r11d\n"
+    "imul $1200, %rax, %rsi\n   add 0x706c0(%rbx), %rsi\n   mov 28(%rsi), %r10d\n   mov 16(%rsi), %r11d\n"
     "cmp %edx, %r11d\n   jbe 42f\n"
     //  Past the mask: a key's slots are in sequence order, so the rest are.
     "mov %r11d, %ecx\n   sub %edx, %ecx\n   dec %ecx\n   cmp $63, %ecx\n   ja 20b\n"
@@ -938,9 +947,10 @@ __asm__(
     "mov 8(%rsi), %r11\n   cmp %r14, %r11\n   jbe 46f\n   mov %r11, %r14\n   xor %r15d, %r15d\n"
     "cmpb $1, 37(%rsi)\n   jne 46f\n   mov 0x70248(%rbx), %r15\n   sub (%rsi), %r15\n"
     "46: mov 24(%rsi), %ecx\n   mov 20(%rsi), %edi\n   cmp $-1, %ecx\n   je 47f\n"
-    "imul $1200, %rcx, %r11\n   mov %edi, 20(%rbx,%r11)\n   jmp 48f\n"
+    "imul $1200, %rcx, %r11\n   add 0x706c0(%rbx), %r11\n   mov %edi, 20(%r11)\n   jmp 48f\n"
     "47: mov %edi, 0x7023c(%rbx)\n"
-    "48: cmp $-1, %edi\n   je 50f\n   imul $1200, %rdi, %r11\n   mov %ecx, 24(%rbx,%r11)\n"
+    "48: cmp $-1, %edi\n   je 50f\n   imul $1200, %rdi, %r11\n   add 0x706c0(%rbx), %r11\n"
+    "mov %ecx, 24(%r11)\n"
     "jmp 51f\n"
     "50: mov %ecx, 0x70240(%rbx)\n"
     "51: movzbl 34(%rsi), %ecx\n   shl $4, %ecx\n   decw 0x6fa0c(%rbx,%rcx)\n"
@@ -958,7 +968,7 @@ __asm__(
     "43: cmp $1, %ecx\n   jne 52b\n   mov %eax, 64(%rsp)\n   mov %r10d, 72(%rsp)\n"
     "mov %edx, 48(%rsp)\n   mov %r8, 56(%rsp)\n   mov %rbx, %rdi\n   mov %eax, %esi\n"
     "call waterlink_band_remove\n   mov 64(%rsp), %eax\n   imul $1200, %rax, %rsi\n"
-    "add %rbx, %rsi\n   mov 48(%rsp), %edx\n   mov 56(%rsp), %r8\n   mov 72(%rsp), %r10d\n"
+    "add 0x706c0(%rbx), %rsi\n   mov 48(%rsp), %edx\n   mov 56(%rsp), %r8\n   mov 72(%rsp), %r10d\n"
     "movzbl 1(%rbp), %ecx\n   shl $4, %ecx\n   lea 0x6fa00(%rbx,%rcx), %r9\n   jmp 52b\n"
     "54: mov %r10d, 72(%rsp)\n   mov %edx, 48(%rsp)\n   mov %r8, 56(%rsp)\n"
     "mov %rbx, %rdi\n   mov %eax, %esi\n   call waterlink_slot_free\n"
@@ -984,7 +994,7 @@ __asm__(
     "jmp 98f\n"
     "97: mov %rax, %rcx\n   imul $1200, %r13, %rax\n   xor %edx, %edx\n   div %rcx\n"
     "lea 1(%rcx,%rax), %rax\n"
-    "98: mov $307200, %ecx\n   cmp %rcx, %rax\n   cmova %rcx, %rax\n   mov %rax, 0x70270(%rbx)\n"
+    "98: mov 0x706b0(%rbx), %rcx\n   cmp %rcx, %rax\n   cmova %rcx, %rax\n   mov %rax, 0x70270(%rbx)\n"
     "96: cmpl $-1, 0x7023c(%rbx)\n   je 95f\n   mov %rbx, %rdi\n   mov 32(%rsp), %rsi\n"
     "call waterlink_losses\n"
     "95: testb $1, 40(%rsp)\n   jz 99f\n   incl 0x702a8(%rbx)\n"
@@ -995,7 +1005,7 @@ __asm__(
 );
 #elif ARM64
 /*
-        x19 the link, x20 the part, x21 past the last, x22 the bytes newly
+        x19 the link's slots, x20 the part, x21 past the last, x22 the bytes newly
         delivered, x23 the latest transmission known to have arrived, x24
         its round trip, x25 the link plus 0x6f800, x26 whether frames came
         (bit 0) and acknowledgements did (bit 1), x27 the sink, x28 its
@@ -1010,7 +1020,7 @@ __asm__(
     "stp x21, x22, [sp, #32]\n   stp x23, x24, [sp, #48]\n   stp x25, x26, [sp, #64]\n"
     "stp x27, x28, [sp, #80]\n"
     "mov x19, x0\n   mov x20, x2\n   add x21, x2, x3, lsl #4\n"
-    "add x25, x0, #0x6f, lsl #12\n   add x25, x25, #0x800\n"
+    "add x25, x0, #0x6f, lsl #12\n   add x25, x25, #0x800\n   ldr x19, [x25, #0xec0]\n"
     "str x1, [sp, #96]\n   mov x26, #0\n   mov x27, x5\n   mov x28, x6\n"
     "ldr x9, [x25, #0xa48]\n   cmp x4, x9\n   b.ls 1f\n   str x4, [x25, #0xa48]\n"
     "1:  ldr x9, [x25, #0xa48]\n   str x9, [sp, #104]\n"
@@ -1033,7 +1043,7 @@ __asm__(
     "str x14, [x25, #0xad0]\n   tbz w9, #2, 18f\n   mov w14, #1\n   strb w14, [x12, #0x608]\n"
     "18: ldr w14, [x12, #0x604]\n   cmn w14, #1\n   b.ne 19f\n   strb wzr, [x12, #0x609]\n"
     ".p2align 4\n20: add x20, x20, #16\n   cmp x20, x21\n   b.lo 10b\n   b 90f\n"
-    "19: mov x0, x19\n   mov w1, w10\n   mov x2, x27\n   mov x3, x28\n"
+    "19: sub x0, x25, #0x6f, lsl #12\n   sub x0, x0, #0x800\n   mov w1, w10\n   mov x2, x27\n   mov x3, x28\n"
     "bl waterlink_release\n   b 20b\n"
     //  At or behind what was taken, or after its last: a copy, answered.
     "13: ldr x14, [x25, #0xad8]\n   add x14, x14, #1\n   str x14, [x25, #0xad8]\n"
@@ -1042,7 +1052,7 @@ __asm__(
     "14: mov w14, #1\n   strb w14, [x25, #0xaac]\n"
     "ldrh w14, [x20, #8]\n   lsl x14, x14, #32\n   orr x14, x14, x11\n"
     "orr x14, x14, x10, lsl #48\n   orr x14, x14, x9, lsl #56\n   str x14, [sp, #112]\n"
-    "ldrh w3, [x20, #2]\n   ldr x15, [sp, #96]\n   add x3, x15, x3\n   mov x0, x19\n"
+    "ldrh w3, [x20, #2]\n   ldr x15, [sp, #96]\n   add x3, x15, x3\n   sub x0, x25, #0x6f, lsl #12\n   sub x0, x0, #0x800\n"
     "add x1, x12, #0x600\n   add x2, sp, #112\n   bl waterlink_hold\n   b 20b\n"
     //  The application's say: the head goes by address, and nothing held
     //  in a caller's register survives the call.
@@ -1052,7 +1062,7 @@ __asm__(
     "add x1, sp, #112\n   blr x27\n"
     "ldrb w9, [sp, #119]\n   ldrb w10, [x20, #1]\n   ldr w11, [sp, #112]\n"
     "add x12, x10, x10, lsl #1\n   add x12, x25, x12, lsl #2\n   tst w0, #0xff\n   b.ne 17b\n"
-    "ldrh w3, [x20, #2]\n   ldr x15, [sp, #96]\n   add x3, x15, x3\n   mov x0, x19\n"
+    "ldrh w3, [x20, #2]\n   ldr x15, [sp, #96]\n   add x3, x15, x3\n   sub x0, x25, #0x6f, lsl #12\n   sub x0, x0, #0x800\n"
     "add x1, x12, #0x600\n   add x2, sp, #112\n   bl waterlink_hold\n"
     "ldrb w10, [x20, #1]\n   add x12, x10, x10, lsl #1\n   add x12, x25, x12, lsl #2\n"
     "mov w14, #1\n   strb w14, [x12, #0x609]\n   b 20b\n"
@@ -1099,12 +1109,12 @@ __asm__(
     //  Queued, lost and not sent again yet: off its band. A slot freed from
     //  the middle of its chain: the C walks to it.
     "43: cmp w16, #1\n   b.ne 52b\n   stp w9, w10, [sp, #120]\n   stp x11, x13, [sp, #128]\n"
-    "mov x0, x19\n   mov w1, w9\n   bl waterlink_band_remove\n"
+    "sub x0, x25, #0x6f, lsl #12\n   sub x0, x0, #0x800\n   mov w1, w9\n   bl waterlink_band_remove\n"
     "ldp w9, w10, [sp, #120]\n   ldp x11, x13, [sp, #128]\n"
     "mov w16, #1200\n   madd x12, x9, x16, x19\n"
     "ldrb w16, [x20, #1]\n   add x15, x25, x16, lsl #4\n   b 52b\n"
     "54: stp w9, w10, [sp, #120]\n   stp x11, x13, [sp, #128]\n"
-    "mov x0, x19\n   mov w1, w9\n   bl waterlink_slot_free\n"
+    "sub x0, x25, #0x6f, lsl #12\n   sub x0, x0, #0x800\n   mov w1, w9\n   bl waterlink_slot_free\n"
     "ldp w9, w10, [sp, #120]\n   ldp x11, x13, [sp, #128]\n"
     "ldrb w16, [x20, #1]\n   add x15, x25, x16, lsl #4\n   b 49b\n"
     //  Once for the body: the latest arrival, its round trip into the
@@ -1125,9 +1135,9 @@ __asm__(
     "add x10, x10, x22\n   b 98f\n"
     "97: mov x11, #1200\n   mul x11, x22, x11\n   udiv x11, x11, x10\n   add x10, x10, x11\n"
     "add x10, x10, #1\n"
-    "98: cmp x10, #0x4b, lsl #12\n   b.ls 89f\n   mov x10, #0xb000\n   movk x10, #0x4, lsl #16\n"
-    "89: str x10, [x25, #0xa70]\n"
-    "96: ldr w10, [x25, #0xa3c]\n   cmn w10, #1\n   b.eq 95f\n   mov x0, x19\n"
+    "98: ldr x11, [x25, #0xeb0]\n   cmp x10, x11\n   csel x10, x11, x10, hi\n"
+    "str x10, [x25, #0xa70]\n"
+    "96: ldr w10, [x25, #0xa3c]\n   cmn w10, #1\n   b.eq 95f\n   sub x0, x25, #0x6f, lsl #12\n   sub x0, x0, #0x800\n"
     "ldr x1, [sp, #104]\n   bl waterlink_losses\n"
     "95: tbz x26, #0, 99f\n   ldr w10, [x25, #0xaa8]\n   add w10, w10, #1\n"
     "str w10, [x25, #0xaa8]\n"
@@ -1138,7 +1148,7 @@ __asm__(
 );
 #elif RISCV64
 /*
-        s0 the link, s1 the part, s2 past the last, s3 the bytes newly
+        s0 the link's slots, s1 the part, s2 past the last, s3 the bytes newly
         delivered, s4 the latest transmission known to have arrived, s5 its
         round trip, s6 the link plus 0x6ff00, s7 whether frames came (bit 0)
         and acknowledgements did (bit 1), s8 the sink, s9 its context, s10
@@ -1153,7 +1163,7 @@ __asm__(
     "sd s2, 112(sp)\n   sd s3, 104(sp)\n   sd s4, 96(sp)\n   sd s5, 88(sp)\n   sd s6, 80(sp)\n"
     "sd s7, 72(sp)\n   sd s8, 64(sp)\n   sd s9, 56(sp)\n   sd s10, 48(sp)\n   sd s11, 40(sp)\n"
     "mv s0, a0\n   mv s1, a2\n   slli t0, a3, 4\n   add s2, a2, t0\n"
-    "lui s6, 0x70\n   addi s6, s6, -256\n   add s6, a0, s6\n"
+    "lui s6, 0x70\n   addi s6, s6, -256\n   add s6, a0, s6\n   ld s0, 1984(s6)\n"
     "mv s8, a5\n   mv s9, a6\n   mv s10, a1\n   li s7, 0\n"
     "ld t0, 840(s6)\n   bgeu t0, a4, 1f\n   sd a4, 840(s6)\n"
     "1:  ld s11, 840(s6)\n   li s3, 0\n   li s4, 0\n   li s5, 0\n   bgeu s1, s2, 90f\n"
@@ -1172,7 +1182,7 @@ __asm__(
     "andi t5, t0, 4\n   beqz t5, 18f\n   li t5, 1\n   sb t5, -248(t3)\n"
     "18: lw t5, -252(t3)\n   bgez t5, 19f\n   sb zero, -247(t3)\n"
     ".p2align 4\n20: addi s1, s1, 16\n   bltu s1, s2, 10b\n   j 90f\n"
-    "19: mv a0, s0\n   mv a1, t1\n   mv a2, s8\n   mv a3, s9\n   call waterlink_release\n"
+    "19: lui a0, 0x70\n   addi a0, a0, -256\n   sub a0, s6, a0\n   mv a1, t1\n   mv a2, s8\n   mv a3, s9\n   call waterlink_release\n"
     "j 20b\n"
     //  At or behind what was taken, or after its last: a copy, answered.
     "13: ld t5, 984(s6)\n   addi t5, t5, 1\n   sd t5, 984(s6)\n   li t5, 1\n   sb t5, 940(s6)\n"
@@ -1181,7 +1191,7 @@ __asm__(
     "14: li t5, 1\n   sb t5, 940(s6)\n"
     "lhu t5, 8(s1)\n   slli t5, t5, 32\n   or t5, t5, t2\n   slli t6, t1, 48\n   or t5, t5, t6\n"
     "slli t6, t0, 56\n   or t5, t5, t6\n   sd t5, 0(sp)\n"
-    "lhu a3, 2(s1)\n   add a3, s10, a3\n   mv a0, s0\n   addi a1, t3, -256\n   mv a2, sp\n"
+    "lhu a3, 2(s1)\n   add a3, s10, a3\n   lui a0, 0x70\n   addi a0, a0, -256\n   sub a0, s6, a0\n   addi a1, t3, -256\n   mv a2, sp\n"
     "call waterlink_hold\n   j 20b\n"
     //  The application's say: the head goes by address, and nothing held
     //  in a caller's register survives the call.
@@ -1191,7 +1201,7 @@ __asm__(
     "lbu t0, 7(sp)\n   lbu t1, 1(s1)\n   lwu t2, 0(sp)\n"
     "slli t3, t1, 1\n   add t3, t3, t1\n   slli t3, t3, 2\n   add t3, s6, t3\n"
     "andi a0, a0, 0xff\n   bnez a0, 17b\n"
-    "lhu a3, 2(s1)\n   add a3, s10, a3\n   mv a0, s0\n   addi a1, t3, -256\n   mv a2, sp\n"
+    "lhu a3, 2(s1)\n   add a3, s10, a3\n   lui a0, 0x70\n   addi a0, a0, -256\n   sub a0, s6, a0\n   addi a1, t3, -256\n   mv a2, sp\n"
     "call waterlink_hold\n"
     "lbu t1, 1(s1)\n   slli t3, t1, 1\n   add t3, t3, t1\n   slli t3, t3, 2\n   add t3, s6, t3\n"
     "li t5, 1\n   sb t5, -247(t3)\n   j 20b\n"
@@ -1236,12 +1246,12 @@ __asm__(
     //  the middle of its chain: the C walks to it.
     "43: li a1, 1\n   bne t6, a1, 52b\n"
     "sd t0, 8(sp)\n   sd t1, 16(sp)\n   sd t2, 24(sp)\n   sd t3, 32(sp)\n"
-    "mv a0, s0\n   mv a1, t0\n   call waterlink_band_remove\n"
+    "lui a0, 0x70\n   addi a0, a0, -256\n   sub a0, s6, a0\n   mv a1, t0\n   call waterlink_band_remove\n"
     "ld t0, 8(sp)\n   ld t1, 16(sp)\n   ld t2, 24(sp)\n   ld t3, 32(sp)\n"
     "li a1, 1200\n   mul a0, t0, a1\n   add a0, s0, a0\n"
     "lbu t4, 1(s1)\n   slli t4, t4, 4\n   add t4, s6, t4\n   j 52b\n"
     "54: sd t1, 16(sp)\n   sd t2, 24(sp)\n   sd t3, 32(sp)\n"
-    "mv a0, s0\n   mv a1, t0\n   call waterlink_slot_free\n"
+    "lui a0, 0x70\n   addi a0, a0, -256\n   sub a0, s6, a0\n   mv a1, t0\n   call waterlink_slot_free\n"
     "ld t1, 16(sp)\n   ld t2, 24(sp)\n   ld t3, 32(sp)\n"
     "lbu t4, 1(s1)\n   slli t4, t4, 4\n   add t4, s6, t4\n   j 49b\n"
     //  Once for the body: the latest arrival, its round trip into the
@@ -1259,9 +1269,10 @@ __asm__(
     "91: beqz s3, 96f\n   ld t0, 864(s6)\n   bgeu t0, s4, 96f\n"
     "ld t0, 880(s6)\n   ld t1, 888(s6)\n   bgeu t0, t1, 97f\n   add t0, t0, s3\n   j 98f\n"
     "97: li t1, 1200\n   mul t1, s3, t1\n   divu t1, t1, t0\n   add t0, t0, t1\n   addi t0, t0, 1\n"
-    "98: li t1, 307200\n   bgeu t1, t0, 89f\n   mv t0, t1\n"
+    "98: ld t1, 1968(s6)\n   bgeu t1, t0, 89f\n   mv t0, t1\n"
     "89: sd t0, 880(s6)\n"
-    "96: lw t0, 828(s6)\n   bltz t0, 95f\n   mv a0, s0\n   mv a1, s11\n   call waterlink_losses\n"
+    "96: lw t0, 828(s6)\n   bltz t0, 95f\n   lui a0, 0x70\n   addi a0, a0, -256\n   sub a0, s6, a0\n   mv a1, s11\n"
+    "call waterlink_losses\n"
     "95: andi t0, s7, 1\n   beqz t0, 99f\n   lw t0, 936(s6)\n   addi t0, t0, 1\n   sw t0, 936(s6)\n"
     "99: ld ra, 136(sp)\n   ld s0, 128(sp)\n   ld s1, 120(sp)\n   ld s2, 112(sp)\n"
     "ld s3, 104(sp)\n   ld s4, 96(sp)\n   ld s5, 88(sp)\n   ld s6, 80(sp)\n   ld s7, 72(sp)\n"

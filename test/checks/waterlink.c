@@ -661,10 +661,10 @@ static fn apply_walk_settle(struct waterlink_link address_to link, p64 newly,
                         link->window += WATERLINK_DATAGRAM * newly /
                                         link->window + 1;
                 }
-                if (link->window > WATERLINK_WINDOW_MOST)
+                if (link->window > link->window_ceiling)
                 {
                         apply_seen[APPLY_GROW_CAP]++;
-                        link->window = WATERLINK_WINDOW_MOST;
+                        link->window = link->window_ceiling;
                 }
         }
 
@@ -1037,6 +1037,29 @@ static positive judge_body(p8 address_to body, p8 plausible)
         return length;
 }
 
+/*      Two links the same, state for state: their bytes up to the places a
+        link keeps its grown arrays, then those fields, a pointer counted the
+        same when each points at its own seed (two links never share one). */
+static p8 links_differ(struct waterlink_link address_to one,
+                       struct waterlink_link address_to two, positive from)
+{
+        positive mark = __builtin_offsetof(struct waterlink_link, slot);
+
+        return memory_compare((p8 address_to)one + from,
+                              (p8 address_to)two + from, mark - from) != 0 ||
+               (one->slot == one->slot_seed) != (two->slot == two->slot_seed) ||
+               (one->held == one->held_seed) != (two->held == two->held_seed) ||
+               (one->held_bits == one->held_mask) !=
+                       (two->held_bits == two->held_mask) ||
+               one->slots != two->slots || one->held_count != two->held_count ||
+               one->key_window != two->key_window ||
+               one->held_taken != two->held_taken ||
+               one->held_ring != two->held_ring ||
+               one->held_short != two->held_short ||
+               one->progress_largest != two->progress_largest ||
+               one->progress != two->progress;
+}
+
 static struct waterlink_link judge_one, judge_two;
 
 static fn judge_procedural(void)
@@ -1125,8 +1148,7 @@ static fn judge_procedural(void)
                 apart += judge_heard_count[0] != judge_heard_count[1] ||
                          memory_compare(judge_heard[0], judge_heard[1],
                                         judge_heard_count[0] * sizeof(p64)) ||
-                         memory_compare(address_of judge_one, address_of judge_two,
-                                        sizeof judge_one);
+                         links_differ(address_of judge_one, address_of judge_two, 0);
                 runs++;
         }
 
@@ -1611,7 +1633,11 @@ static p64 fill_change(struct waterlink_link address_to link, p64 state,
         }
         else if (op == 15)
         {
-                link->window = WATERLINK_WINDOW_MOST;
+                //      Half the time the widest a key's window stays at its
+                //      seed (it only grows), so streams still block.
+                link->window = fill_next(address_of state) % 2
+                                       ? WATERLINK_WINDOW_MOST
+                                       : WATERLINK_KEY_WINDOW / 2 * WATERLINK_DATAGRAM;
                 link->pace = 0;
                 if (fill_next(address_of state) % 4 == 0)
                         link->acking = 0;
@@ -1769,10 +1795,10 @@ static fn fill_procedural(void)
 
 /*
         What the hold-back says of itself: each key's chain in order, ending
-        where held_last says, its stream frames the bits of held_mask and none
-        of them further past what was taken than a window, and the pool's free
-        list and the chains the whole of it. The count it returns is how many
-        frames the link holds.
+        where held_last says, its stream frames the bits of its ring and none
+        of them further past what was taken than the ring, and the pool's free
+        list and the chains the whole of it, counted as held_taken. The count
+        it returns is how many frames the link holds.
 */
 static p8 held_consistent(struct waterlink_link address_to link,
                             positive address_to total)
@@ -1782,40 +1808,46 @@ static p8 held_consistent(struct waterlink_link address_to link,
 
         for (p32 at = link->held_free; at != WATERLINK_NONE;
              at = link->held[at].next)
-                if (at >= WATERLINK_HELD || ++free > WATERLINK_HELD)
+                if (at >= link->held_count || ++free > link->held_count)
                         return false;
         for (p32 key = 0; key < WATERLINK_KEYS; key++)
         {
                 struct waterlink_receiving address_to live = link->receiving + key;
-                p64 mask = 0;
+                positive words = link->held_ring / 64, bits = 0, durable = 0;
+                p64 address_to ring = link->held_bits + key * words;
                 p32 last = WATERLINK_NONE;
 
+                for (positive word = 0; word < words; word++)
+                        bits += bits_counted(ring[word]);
                 for (p32 at = live->first; at != WATERLINK_NONE;
                      at = link->held[at].next)
                 {
                         struct waterlink_frame address_to head =
                                 address_of link->held[at].head;
 
-                        if (at >= WATERLINK_HELD || ++used > WATERLINK_HELD ||
+                        if (at >= link->held_count || ++used > link->held_count ||
                             head->key != key ||
                             (last != WATERLINK_NONE &&
                              head->sequence <= link->held[last].head.sequence))
                                 return false;
                         if (head->flags & WATERLINK_FRAME_DURABLE)
                         {
+                                p32 bit = head->sequence & (link->held_ring - 1);
+
                                 if (head->sequence - live->delivered >
-                                    WATERLINK_KEY_WINDOW)
+                                            link->held_ring ||
+                                    !(ring[bit / 64] >> (bit % 64) & 1))
                                         return false;
-                                mask |= 1ull << (head->sequence & 63);
+                                durable++;
                         }
                         last = at;
                 }
-                if (mask != link->held_mask[key] ||
+                if (bits != durable ||
                     (last != WATERLINK_NONE && last != link->held_last[key]))
                         return false;
         }
         address_to total = used;
-        return free + used == WATERLINK_HELD;
+        return free + used == link->held_count && used == link->held_taken;
 }
 
 /*
@@ -2016,12 +2048,9 @@ static fn apply_procedural(void)
                         miscounted += !band_counts_hold(address_of fill_two);
                         inconsistent +=
                                 !held_consistent(address_of fill_two, address_of total);
-                        apart += memory_compare(address_of fill_one.sending,
-                                                address_of fill_two.sending,
-                                                sizeof fill_one -
-                                                        __builtin_offsetof(
-                                                                struct waterlink_link,
-                                                                sending)) != 0;
+                        apart += links_differ(address_of fill_one, address_of fill_two,
+                                              __builtin_offsetof(struct waterlink_link,
+                                                                 sending));
                         for (positive slot = 0; slot < WATERLINK_SLOTS; slot++)
                                 apart += memory_compare(
                                                  fill_one.slot + slot,
@@ -2042,8 +2071,7 @@ static fn apply_procedural(void)
                 apart += apply_heard_count[0] != apply_heard_count[1] ||
                          memory_compare(apply_heard[0], apply_heard[1],
                                         apply_heard_count[0] * sizeof(p64)) != 0;
-                apart += memory_compare(address_of fill_one, address_of fill_two,
-                                        sizeof fill_one) != 0;
+                apart += links_differ(address_of fill_one, address_of fill_two, 0);
                 heard += apply_heard_count[0];
                 runs++;
         }

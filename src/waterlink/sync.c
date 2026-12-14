@@ -207,7 +207,7 @@ static string_address link_app_size(p8 address_to into, p64 bytes)
         The limits are the three a sender waits on: every slot taken (the
         application can post nothing until an acknowledgement frees one), the
         window full (the path is said to carry no more), and a key's window
-        (it may run only WATERLINK_KEY_WINDOW frames past its oldest frame
+        (it may run only link->key_window frames past its oldest frame
         the far side has not taken). Whichever held it most is where the
         time goes.
 */
@@ -324,7 +324,7 @@ static p8 link_bench_key_held(struct waterlink_link address_to link, p8 key)
 
         if (!link->queued[key])
                 return false;
-        for (positive guard = 0; at != WATERLINK_NONE && guard < WATERLINK_SLOTS; guard++)
+        for (positive guard = 0; at != WATERLINK_NONE && guard < link->slots; guard++)
         {
                 if (link->slot[at].state == WATERLINK_SLOT_QUEUED)
                         return waterlink_key_blocked(link, link->slot + at);
@@ -362,7 +362,7 @@ static fn link_bench_sample(struct link_session address_to s,
                                 b->start.full_key[lane] += span;
         }
         b->sampled_at = now;
-        b->held_used = WATERLINK_SLOTS - link->free_count;
+        b->held_used = link->slots - link->free_count;
         b->held_flight = link->in_flight;
         if (b->held_used > b->start.slots_most)
                 b->start.slots_most = b->held_used;

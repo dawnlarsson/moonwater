@@ -29,19 +29,24 @@
 #define WATERLINK_FRAME_MAX (WATERLINK_PAYLOAD - WATERLINK_HEADER_MOST)
 
 /*
-        Ceilings, not guesses at a working set. A fixed count is what buys no
-        allocation failure on the datapath and a cost that does not depend on
-        what the far side does. If one is ever too low, raise it here -- that
-        is the whole intent of naming it.
+        Where a link starts, not where it stops. A link is made with SLOTS
+        slots and HELD places in its hold-back, inside the link itself, and
+        a key may run KEY_WINDOW frames past its oldest one not yet taken:
+        256 frames of 1149 bytes is 294 KB, which is a round trip of 23 MB/s
+        at 13 ms, and one key's 64 frames were 5.6 MB/s on that path.
 
-        SLOTS is what may be queued or unacknowledged at once, so it is also
-        the most a link can have in flight: 256 frames of 1149 bytes is 294 KB
-        a round trip, 14 MB/s at 20 ms and far past a gigabyte a second over a
-        loopback's tens of microseconds. A key may run KEY_WINDOW frames past
-        its oldest one not yet taken, and HELD is what a receiver keeps for
-        keys that are ahead of what was taken -- out of order, or waiting for
-        the application -- so it holds two streams running full at once, which
-        is as many as the service ever receives on.
+        From there the link grows with the path it measures. A key's window
+        is twice the frames the congestion window holds, so a stream keeps
+        sending through the round trip a loss takes to repair. The slots
+        are what may be queued, in flight or held by the far side, so the
+        link asks for twice a key's window of them (waterlink_slots_wanted)
+        and the congestion window may be no more than the slots hold. A
+        receiver asks for a bigger hold-back once half of it is taken
+        (waterlink_held_wanted). Nothing here takes memory: the caller
+        gives each bigger array (waterlink_slots_give, waterlink_held_give),
+        and the link copies what it had into it. The caller decides how
+        much it will give; that is its memory, and the link only says what
+        the path would use.
 */
 #define WATERLINK_SLOTS 256
 #define WATERLINK_HELD 128
@@ -128,8 +133,10 @@ struct waterlink_replay {
 _Static_assert(WATERLINK_KEYS <= 64, "the keys owing an acknowledgement are one word");
 
 struct waterlink_link {
-        struct waterlink_slot slot[WATERLINK_SLOTS];
-        struct waterlink_held held[WATERLINK_HELD];
+        //      The arrays a link starts with; slot and held below say where
+        //      the ones in use are.
+        struct waterlink_slot slot_seed[WATERLINK_SLOTS];
+        struct waterlink_held held_seed[WATERLINK_HELD];
         struct waterlink_sending sending[WATERLINK_KEYS];
         struct waterlink_receiving receiving[WATERLINK_KEYS];
         struct waterlink_replay replay;
@@ -205,6 +212,33 @@ struct waterlink_link {
         p64 rto_floor;
         p64 window_ceiling;
         p64 queued_from;
+
+        /*      The arrays in use and how many places each has: the seeds
+                until the caller gives bigger ones. held_taken is how many
+                of the hold-back's places hold a frame. key_window is how
+                far a key may run past its oldest frame not taken, from the
+                congestion window (waterlink_key_window). */
+        struct waterlink_slot address_to slot;
+        struct waterlink_held address_to held;
+        p32 slots;
+        p32 held_count;
+        p32 key_window;
+        p32 held_taken;
+
+        /*      held_mask grown: each key's bits, held_ring of them, a stream
+                frame's at its sequence's place in the ring, so a key may
+                hold frames up to held_ring past what was taken and no two
+                share one. held_short says a frame was dropped for want of
+                room or reach since the hold-back last grew. */
+        p64 address_to held_bits;
+        p32 held_ring;
+        p8 held_short;
+
+        /*      When an acknowledgement last told of an arrival: the latest
+                transmission known to have arrived, as waterlink_losses last
+                saw it, and the time it saw it move. */
+        p64 progress_largest;
+        p64 progress;
 };
 
 /*
@@ -246,6 +280,13 @@ fn waterlink_link_reset(struct waterlink_link address_to link)
 {
         memory_zero(link, sizeof(address_to link));
 
+        link->slot = link->slot_seed;
+        link->held = link->held_seed;
+        link->held_bits = link->held_mask;
+        link->held_ring = 64;
+        link->slots = WATERLINK_SLOTS;
+        link->held_count = WATERLINK_HELD;
+        link->key_window = WATERLINK_KEY_WINDOW;
         for (p32 at = 0; at < WATERLINK_SLOTS; at++)
                 link->slot[at].next = at + 1 < WATERLINK_SLOTS
                                               ? at + 1
@@ -275,6 +316,137 @@ fn waterlink_link_reset(struct waterlink_link address_to link)
         link->threshold = ~0ull;
         link->window_ceiling = WATERLINK_WINDOW_MOST;
         link->queued_from = ~0ull;
+}
+
+//      The most the congestion window may be: what the slots hold.
+p64 waterlink_window_most(struct waterlink_link address_to link)
+{
+        return (p64)link->slots * WATERLINK_DATAGRAM;
+}
+
+/*      A key's window, from the congestion window: twice the datagrams it
+        holds, so while a lost frame is sent again and its round trip goes
+        by, the key still has a window's worth to send; never under
+        KEY_WINDOW, and never past what one sequence number can say.
+
+        It only grows. A frame that went out was inside the key's window then,
+        and the key's oldest frame only moves on, so a frame sent again is
+        never one the window holds back: the blocked frames of a key are the
+        ones never sent, at the back of the band in the order they were
+        posted, and fill takes a key's first blocked frame for the key. Were the window to shrink
+        after a loss, a frame sent under the wider one and lost would wait at
+        the front of the band blocked, with frames of its key it holds back
+        behind it that the window lets go. The congestion window still says
+        how much is in flight; this says only how far one key may spread. */
+static fn waterlink_key_window(struct waterlink_link address_to link)
+{
+        p64 frames = 2 * (link->window / WATERLINK_DATAGRAM);
+
+        if (frames > (1u << 30))
+                frames = 1u << 30;
+        if (frames > link->key_window)
+                link->key_window = (p32)frames;
+}
+
+/*      The slots this link would use, as a count the caller may give, or
+        zero when it has what it would use: twice a key's window, so a key
+        that runs its window out still leaves the queue room, doubled from
+        what it has. */
+p32 waterlink_slots_wanted(struct waterlink_link address_to link)
+{
+        p64 want = 2 * (p64)link->key_window;
+        p64 have = link->slots;
+
+        if (want <= have || have >= (1u << 30))
+                return 0;
+        while (have < want && have < (1u << 30))
+                have *= 2;
+        return (p32)have;
+}
+
+/*      Bigger slots, given by the caller: count places at room, each what
+        a struct waterlink_slot is. What the link had is copied in, the new
+        places go on the free list, and the window may grow into them. The
+        array it had is the caller's again once this returns, unless it was
+        the seed. A count no bigger than what it has changes nothing. */
+fn waterlink_slots_give(struct waterlink_link address_to link,
+                        struct waterlink_slot address_to room, p32 count)
+{
+        if (!room || count <= link->slots)
+                return;
+        memory_copy(room, link->slot, (positive)link->slots * sizeof(struct waterlink_slot));
+        for (p32 at = link->slots; at < count; at++)
+                room[at].next = at + 1 < count ? at + 1 : link->free;
+        link->free = link->slots;
+        link->free_count += count - link->slots;
+        link->slot = room;
+        link->slots = count;
+}
+
+/*      The hold-back a receiver would use, or zero: twice what it has
+        once half of it is taken, or once a frame found it full or too far
+        ahead to keep. */
+p32 waterlink_held_wanted(struct waterlink_link address_to link)
+{
+        if ((link->held_taken * 2 <= link->held_count && !link->held_short) ||
+            link->held_count >= (1u << 28))
+                return 0;
+        return link->held_count * 2;
+}
+
+//      The ring a hold-back of count places keys its bits by.
+static p32 waterlink_held_ring_for(p32 count)
+{
+        p32 ring = 64;
+
+        while (ring < 2 * count)
+                ring *= 2;
+        return ring;
+}
+
+/*      The bytes a hold-back of count places takes: its places, then each
+        key's bits. */
+positive waterlink_held_room(p32 count)
+{
+        return (positive)count * sizeof(struct waterlink_held) +
+               (positive)WATERLINK_KEYS * (waterlink_held_ring_for(count) / 64) * sizeof(p64);
+}
+
+//      The word of a key's bits a sequence's bit is in.
+static p64 address_to waterlink_held_word(struct waterlink_link address_to link,
+                                          p8 key, p32 sequence)
+{
+        return link->held_bits + (positive)key * (link->held_ring / 64) +
+               ((sequence & (link->held_ring - 1)) >> 6);
+}
+
+/*      A bigger hold-back, given by the caller as the slots are, in
+        waterlink_held_room(count) bytes. The places are copied, and each
+        key's bits made again from its chain in the wider ring. */
+fn waterlink_held_give(struct waterlink_link address_to link,
+                       address_any room, p32 count)
+{
+        struct waterlink_held address_to held = (struct waterlink_held address_to)room;
+        p64 address_to bits;
+
+        if (!room || count <= link->held_count)
+                return;
+        bits = (p64 address_to)(held + count);
+        memory_copy(held, link->held, (positive)link->held_count * sizeof(struct waterlink_held));
+        for (p32 at = link->held_count; at < count; at++)
+                held[at].next = at + 1 < count ? at + 1 : link->held_free;
+        link->held_free = link->held_count;
+        link->held = held;
+        link->held_count = count;
+        link->held_ring = waterlink_held_ring_for(count);
+        link->held_bits = bits;
+        link->held_short = 0;
+        memory_zero(bits, (positive)WATERLINK_KEYS * (link->held_ring / 64) * sizeof(p64));
+        for (p32 key = 0; key < WATERLINK_KEYS; key++)
+                for (p32 at = link->receiving[key].first; at != WATERLINK_NONE; at = held[at].next)
+                        if (held[at].head.flags & WATERLINK_FRAME_DURABLE)
+                                address_to waterlink_held_word(link, (p8)key, held[at].head.sequence) |=
+                                        1ull << (held[at].head.sequence & 63);
 }
 
 static p32 waterlink_band_of(p8 flags)
@@ -624,6 +796,7 @@ fn waterlink_transport(struct waterlink_link address_to link, p64 rto_floor,
         link->queued_from = queued_from;
         if (link->window > window_ceiling)
                 link->window = window_ceiling;
+        waterlink_key_window(link);
 }
 
 /*
@@ -636,8 +809,9 @@ fn waterlink_transport(struct waterlink_link address_to link, p64 rto_floor,
 */
 fn waterlink_transport_stream(struct waterlink_link address_to link, p64 from)
 {
-        waterlink_transport(link, 0, WATERLINK_WINDOW_MOST, from);
-        link->window = WATERLINK_WINDOW_MOST;
+        waterlink_transport(link, 0, waterlink_window_most(link), from);
+        link->window = link->window_ceiling;
+        waterlink_key_window(link);
 }
 
 /*
@@ -649,6 +823,15 @@ fn waterlink_transport_stream(struct waterlink_link address_to link, p64 from)
         burst, or waiting on the far side -- times out on every last datagram
         the far side is still entitled to sit on: 223 expiries in a 100 MB
         stream over loopback, at 71 MB/s.
+
+        The deviations are never less than a quarter of the round trip. On a
+        path whose delay hardly varies (a 13 ms path in the VM: 30 us of
+        deviation) the timer was the round trip and 2 ms, and a far side that
+        took 2 ms longer to answer while it worked through a burst -- a
+        window of a megabyte is a thousand datagrams to open -- had the
+        oldest frame sent again and the window cut though nothing was lost:
+        twelve expiries in a 64 MB pull at 13 ms, 11.7 MB/s; with the quarter,
+        one, and 71.7 MB/s.
 
         Over the modem the timer is never less than the floor, which is what a
         datagram needs to be played behind the queue ahead of it, played itself
@@ -664,6 +847,8 @@ static p64 waterlink_timeout(struct waterlink_link address_to link)
 
         if (spread < WATERLINK_GRANULE)
                 spread = WATERLINK_GRANULE;
+        if (spread < link->smoothed / 4)
+                spread = link->smoothed / 4;
         base = link->smoothed ? link->smoothed + spread + WATERLINK_ACK_DELAY
                               : 3 * WATERLINK_RTT_FIRST;
         if (base < link->rto_floor)
@@ -706,7 +891,48 @@ static fn waterlink_lose(struct waterlink_link address_to link, p32 at)
         make the far side say what it has. Only when it has expired three
         times with no answer is the path taken to be gone, everything in
         flight counted lost and the window brought to its least.
+
+        An acknowledgement speaks of a key's ACK_MASK sequences after what
+        was taken, so a stream frame further on than that, which a key's
+        window larger than the mask sends, is neither known to have arrived
+        nor known not to until its key is taken up to it. It is not counted
+        lost for what arrived after it until it has waited three times the
+        time threshold: a loss behind it holds the key for a round trip and a
+        little more after the loss was seen, and when that is mended the key
+        is taken past every such frame that arrived. One still unanswered
+        then did not arrive -- a run the far side's socket or its hold-back
+        had no room for -- and is sent again at once, where waiting for the
+        key to be taken up to it mended a run of them sixty four frames a
+        round trip (a 64 MB pull at 30 ms took 181 s in the VM). The walk
+        stops at the first such frame younger than that: the flight is in
+        the order it was sent, so everything after it is younger too. A loss
+        behind it is what holds the key, and the frames past the mask go on
+        arriving and are held, so its timer runs from the later of when it
+        was sent and when an acknowledgement last told of an arrival, and
+        what the timer sends again is the oldest frame in flight an
+        acknowledgement can speak of.
 */
+#define WATERLINK_ACK_MASK 64
+
+static p8 waterlink_beyond(struct waterlink_link address_to link,
+                           struct waterlink_slot address_to slot)
+{
+        p32 first = link->sending[slot->key].first;
+
+        return (slot->flags & WATERLINK_FRAME_DURABLE) && first != WATERLINK_NONE &&
+               slot->sequence - link->slot[first].sequence >= WATERLINK_ACK_MASK;
+}
+
+//      When the flight's oldest frame is due to time out.
+static p64 waterlink_timer_from(struct waterlink_link address_to link)
+{
+        struct waterlink_slot address_to head = link->slot + link->flight_head;
+
+        if (waterlink_beyond(link, head) && link->progress > head->sent)
+                return link->progress;
+        return head->sent;
+}
+
 static KEEP fn waterlink_losses(struct waterlink_link address_to link, p64 now) ASM_C_NAME(waterlink_losses);
 static KEEP fn waterlink_losses(struct waterlink_link address_to link, p64 now)
 {
@@ -719,13 +945,21 @@ static KEEP fn waterlink_losses(struct waterlink_link address_to link, p64 now)
                 threshold = WATERLINK_GRANULE;
         if (threshold < link->rto_floor)
                 threshold = link->rto_floor;
+        if (link->largest != link->progress_largest)
+        {
+                link->progress_largest = link->largest;
+                link->progress = now;
+        }
+        waterlink_key_window(link);
 
         while (at != WATERLINK_NONE)
         {
                 struct waterlink_slot address_to slot = link->slot + at;
                 p32 next = slot->next;
 
-                if (slot->serial >= link->largest)
+                if (slot->serial >= link->largest ||
+                    (waterlink_beyond(link, slot) &&
+                     difference_or_zero(now, slot->sent) < 3 * threshold))
                         break;
                 /*      The flight is in the order it was sent, and the
                         transport's queue is too: this frame and every one
@@ -745,7 +979,7 @@ static KEEP fn waterlink_losses(struct waterlink_link address_to link, p64 now)
 
         at = link->flight_head;
         if (at == WATERLINK_NONE ||
-            difference_or_zero(now, link->slot[at].sent) < waterlink_timeout(link))
+            difference_or_zero(now, waterlink_timer_from(link)) < waterlink_timeout(link))
                 return;
         //      Still in the transport's queue: its timer waits for the queue.
         if (link->slot[at].sent >= link->queued_from)
@@ -766,7 +1000,29 @@ static KEEP fn waterlink_losses(struct waterlink_link address_to link, p64 now)
                 link->recovery = link->serial;
         }
         else
-                waterlink_lose(link, at);
+        {
+                p32 asked = at;
+                p32 first = link->sending[link->slot[at].key].first;
+
+                while (asked != WATERLINK_NONE && waterlink_beyond(link, link->slot + asked))
+                        asked = link->slot[asked].next;
+                /*      Everything in flight past the mask, and what holds the
+                        key, its first frame, waiting in the band behind the
+                        frames lost before it: those fill the window and go
+                        out again only to be held, and the first never would.
+                        It goes to the front for the probes to carry (a pull
+                        into a socket of 208 KiB stood still at 9.5 of 64 MB,
+                        the timer doubled to two seconds, sending past the
+                        mask each time). */
+                if (asked == WATERLINK_NONE && first != WATERLINK_NONE &&
+                    link->slot[first].state == WATERLINK_SLOT_QUEUED)
+                {
+                        waterlink_band_remove(link, first);
+                        waterlink_band_requeue(link, first);
+                }
+                else
+                        waterlink_lose(link, asked != WATERLINK_NONE ? asked : at);
+        }
 
         link->probes = 2;
 }
@@ -785,7 +1041,7 @@ static p8 waterlink_key_blocked(struct waterlink_link address_to link,
 
         return first != WATERLINK_NONE &&
                slot->sequence - link->slot[first].sequence >=
-                       WATERLINK_KEY_WINDOW;
+                       link->key_window;
 }
 
 /*
@@ -797,7 +1053,6 @@ static p8 waterlink_key_blocked(struct waterlink_link address_to link,
         leave the flight and are not sent again, and what is left in flight
         on that key is what really went missing.
 */
-#define WATERLINK_ACK_MASK 64
 
 static fn waterlink_ack_owe(struct waterlink_link address_to link, p8 key)
 {
@@ -863,7 +1118,11 @@ _Static_assert(sizeof(struct waterlink_held) == 1172 &&
                        sizeof(struct waterlink_receiving) == 12 &&
                        offset_of(struct waterlink_receiving, first) == 4,
                "fill reads the key tables at these places");
-_Static_assert(offset_of(struct waterlink_link, held) == 0x4b000 &&
+_Static_assert(offset_of(struct waterlink_link, held_seed) == 0x4b000 &&
+                       offset_of(struct waterlink_link, window_ceiling) == 0x706b0 &&
+                       offset_of(struct waterlink_link, slot) == 0x706c0 &&
+                       offset_of(struct waterlink_link, held) == 0x706c8 &&
+                       offset_of(struct waterlink_link, key_window) == 0x706d8 &&
                        offset_of(struct waterlink_link, sending) == 0x6fa00 &&
                        offset_of(struct waterlink_link, receiving) == 0x6fe00 &&
                        offset_of(struct waterlink_link, acking) == 0x70210 &&
@@ -889,7 +1148,7 @@ _Static_assert(offset_of(struct waterlink_link, held) == 0x4b000 &&
                "fill reads the link at these places");
 _Static_assert(WATERLINK_PAYLOAD == 1168 && WATERLINK_ACK_MOST == 17 &&
                        WATERLINK_FRAME_MAX < 16384 && WATERLINK_BANDS == 2 &&
-                       WATERLINK_KEY_WINDOW == 64 && WATERLINK_ACK_MASK == 64 &&
+                       WATERLINK_ACK_MASK == 64 &&
                        WATERLINK_ACK_EVERY == 2 && WATERLINK_ACK_DELAY == 1000 &&
                        WATERLINK_DATAGRAM * 4 == 4800 &&
                        WATERLINK_PACE_BURST == 16 && WATERLINK_SLOT_FLIGHT == 2,
@@ -920,7 +1179,7 @@ static p64 waterlink_held_probes(struct waterlink_link address_to link,
 {
         p64 due = now + WATERLINK_RTO_MOST;
 
-        if (link->free_count == WATERLINK_SLOTS)
+        if (link->free_count == link->slots)
                 return ~0ull;
         if (now < link->looked)
                 return link->looked;
@@ -1008,7 +1267,7 @@ p64 waterlink_wake(struct waterlink_link address_to link, p64 now)
         {
                 struct waterlink_slot address_to head =
                         link->slot + link->flight_head;
-                p64 due = head->sent + waterlink_timeout(link);
+                p64 due = waterlink_timer_from(link) + waterlink_timeout(link);
 
                 //      Expired while still queued: the queue moves on its own,
                 //      so look again soon, not now, or the caller spins.
@@ -1028,7 +1287,7 @@ p64 waterlink_wake(struct waterlink_link address_to link, p64 now)
 */
 p8 waterlink_idle(struct waterlink_link address_to link)
 {
-        return link->free_count == WATERLINK_SLOTS && !link->acking;
+        return link->free_count == link->slots && !link->acking;
 }
 
 /*
@@ -1041,6 +1300,11 @@ p8 waterlink_idle(struct waterlink_link address_to link)
         of the chain, which is most of what arrives, is not looked for. With
         the pool full it is dropped unheld, and the sender, which never heard
         of it arriving, sends it again.
+
+        The bit is in the key's ring (held_bits), which is as wide as a key
+        may hold ahead, so no two frames held share one. A frame too far
+        ahead, or one the pool has no place for, says the hold-back is
+        short, and the caller grows it (waterlink_held_wanted).
 */
 static KEEP fn waterlink_hold(struct waterlink_link address_to link,
                               struct waterlink_receiving address_to live,
@@ -1054,18 +1318,20 @@ static KEEP fn waterlink_hold(struct waterlink_link address_to link,
         p8 key = head->key;
         p64 bit = 1ull << (head->sequence & 63);
         p8 durable = (head->flags & WATERLINK_FRAME_DURABLE) != 0;
+        p64 address_to word = waterlink_held_word(link, key, head->sequence);
         p32 prior = WATERLINK_NONE;
         p32 look = live->first;
         p32 at;
 
         if (durable)
         {
-                if (head->sequence - live->delivered > WATERLINK_KEY_WINDOW)
+                if (head->sequence - live->delivered > link->held_ring)
                 {
                         link->spilled++;
+                        link->held_short = 1;
                         return;
                 }
-                if (link->held_mask[key] & bit)
+                if (address_to word & bit)
                         return;
         }
         else if (look != WATERLINK_NONE &&
@@ -1079,6 +1345,7 @@ static KEEP fn waterlink_hold(struct waterlink_link address_to link,
         if (at == WATERLINK_NONE)
         {
                 link->spilled++;
+                link->held_short = 1;
                 return;
         }
         if (look != WATERLINK_NONE &&
@@ -1109,7 +1376,8 @@ static KEEP fn waterlink_hold(struct waterlink_link address_to link,
         if (look == WATERLINK_NONE)
                 link->held_last[key] = at;
         if (durable)
-                link->held_mask[key] |= bit;
+                address_to word |= bit;
+        link->held_taken++;
         link->kept++;
 }
 
@@ -1140,10 +1408,12 @@ static fn waterlink_held_drop(struct waterlink_link address_to link,
         struct waterlink_frame address_to head = address_of link->held[at].head;
 
         if (head->flags & WATERLINK_FRAME_DURABLE)
-                link->held_mask[head->key] &= ~(1ull << (head->sequence & 63));
+                address_to waterlink_held_word(link, head->key, head->sequence) &=
+                        ~(1ull << (head->sequence & 63));
         live->first = link->held[at].next;
         link->held[at].next = link->held_free;
         link->held_free = at;
+        link->held_taken--;
 }
 
 /*
@@ -1331,8 +1601,7 @@ _Static_assert(offset_of(struct waterlink_link, free) == 0x70230 &&
                        offset_of(struct waterlink_link, acked) == 0x70300 &&
                        WATERLINK_SLOT_QUEUED == 1 && WATERLINK_SLOT_HELD == 3 &&
                        WATERLINK_SLOT_FREE == 0 && WATERLINK_FRAME_LAST == 4 &&
-                       WATERLINK_FRAME_URGENT == 0x10 &&
-                       WATERLINK_WINDOW_MOST == 307200,
+                       WATERLINK_FRAME_URGENT == 0x10,
                "apply's link is laid out so");
 
 #define WATERLINK_LINK_APPLY_ASM_IMPLEMENTATION

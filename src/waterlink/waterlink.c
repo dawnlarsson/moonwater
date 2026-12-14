@@ -72,8 +72,8 @@
         Taken means the application took it, not that it arrived. An
         application that cannot take a frame now -- a pipe that is full, a
         disk that is slow -- says so, and the frame is held; the sender hears
-        it is held and does not send it again, and a key may run only sixty
-        four frames past what was taken, so the sender stops. There is no
+        it is held and does not send it again, and a key may run only its
+        window past what was taken, so the sender stops. There is no
         second flow control on top: the window the link keeps anyway is the
         one the reader controls. The one copy a held key's sender does send
         is its oldest frame, when none of the key is in flight, less and less
@@ -85,9 +85,9 @@
         what it has. Anything at or behind what the key has taken is dropped,
         so a stream frame arrives exactly once and in order however the
         network reorders, loses or repeats datagrams. The hold-back is a
-        fixed pool; a frame that finds it full is dropped unacknowledged and
-        comes again, and so is a stream frame further past what was taken than
-        a key's window, which a sender that keeps to it never makes.
+        pool; a frame that finds it full is dropped unacknowledged and comes
+        again, and so is a stream frame further past what was taken than the
+        pool reaches, and the pool grows for the next.
 
         A key's sequence counts from one and never wraps: a key carries at
         most 2^32 - 2 frames. LAST ends a key for good, and the receiver
@@ -106,12 +106,11 @@
         What keeps a peer from holding many sessions is the handshake's
         limit, not this file.
 
-        A link is about 450 KB, taken once when the session is made and never
-        grown: 300 KB of it the send slots, which are the window, and 150 KB
-        the hold-back, which is what exactly-once and the reader's credit
-        cost. It is kept rather than cut, because a smaller queue is a
-        smaller window and the window is the throughput on any path longer
-        than a room.
+        A link is about 450 KB when the session is made: 300 KB of it the
+        send slots, which are the window, and 150 KB the hold-back, which is
+        what exactly-once and the reader's credit cost. It grows as the path
+        it measures asks (link.c), because the window is the throughput on
+        any path longer than a room, up to what the machine gives one link.
 
         GROUPS: MACHINES THAT PAIR BY THEMSELVES
 

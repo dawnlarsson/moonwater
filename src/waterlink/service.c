@@ -1947,6 +1947,7 @@ typedef struct
 {
         bipolar socket;
         p8 socket_quiet; // read to its end, and no wait has heard it since
+        positive socket_room; // the buffers asked of the socket, each way
         p64 now;           // the turn's clock, which a frame posted in it carries
         p64 wall;          // this machine's clock in seconds, read at
         p64 wall_read;     // this turn's clock
@@ -2081,6 +2082,127 @@ static p32 link_index_new(void)
                         return index;
         }
         return 0;
+}
+
+/*
+        A link starts with the arrays inside it and asks for bigger ones as
+        its path's window grows (link.c): each is a mapping of its own, given
+        here, and the one it replaces is unmapped. A link may take up to a
+        256th of the machine's memory this way, which on a 16 GB machine is
+        64 MB: slots for a window of 30 MB, a second of a gigabit path at a
+        quarter of a second's round trip.
+*/
+#if defined(MACOS)
+extern int sysctlbyname(const char *name, void *value, unsigned long *length, void *new_value, unsigned long new_length);
+#endif
+
+static positive link_memory_most(void)
+{
+        static positive most;
+
+        if (!most)
+        {
+                positive total = 0;
+#if defined(MACOS)
+                unsigned long length = sizeof total;
+
+                if (sysctlbyname("hw.memsize", &total, &length, null, 0) != 0)
+                        total = 0;
+#else
+                positive information[14];
+
+                if (system_call_1(syscall(sysinfo), (positive)information) >= 0)
+                        total = information[4] * ((p32)information[13] ? (p32)information[13] : 1);
+#endif
+                most = total / 256 > sizeof(struct waterlink_link) ? total / 256
+                                                                    : sizeof(struct waterlink_link);
+        }
+        return most;
+}
+
+//      What a link has mapped besides itself, given back.
+static fn link_unmap_grown(struct waterlink_link address_to link)
+{
+        if (link->slot != link->slot_seed)
+                system_call_2(syscall(munmap), (positive)link->slot,
+                              (positive)link->slots * sizeof(struct waterlink_slot));
+        if (link->held != link->held_seed)
+                system_call_2(syscall(munmap), (positive)link->held,
+                              waterlink_held_room(link->held_count));
+}
+
+/*
+        The socket's buffers, each way: twice the most a link may have in
+        flight, so a turn the loop spends elsewhere (a disk write, a burst of
+        other sessions) is held by the kernel and not dropped at the door.
+        Linux clamps SO_RCVBUF to net.core.rmem_max, 208 KiB on a stock
+        kernel, which is 177 datagrams: less than one round trip at 13 ms and
+        50 MB/s. The FORCE options pass that limit for a service with
+        CAP_NET_ADMIN; without it the plain ask gets what the limit allows.
+        Darwin has no FORCE and caps at kern.ipc.maxsockbuf. Asked again only
+        to grow, never past the link's share of memory.
+*/
+#ifndef SO_SNDBUFFORCE
+#define SO_SNDBUFFORCE 32
+#define SO_RCVBUFFORCE 33
+#endif
+
+static fn link_socket_room(bipolar handle, positive want)
+{
+        positive most = link_memory_most();
+
+        if (want > most)
+                want = most;
+        if (want > 1u << 30)
+                want = 1u << 30;
+        if (handle < 0 || want <= link_self.socket_room)
+                return;
+        link_self.socket_room = want;
+        b32 room = (b32)want;
+#ifndef MACOS
+        if (socket_option_set((b32)handle, SOL_SOCKET, SO_RCVBUFFORCE,
+                              address_of room, sizeof room) < 0)
+#endif
+                (void)socket_option_set((b32)handle, SOL_SOCKET, SO_RCVBUF,
+                                        address_of room, sizeof room);
+#ifndef MACOS
+        if (socket_option_set((b32)handle, SOL_SOCKET, SO_SNDBUFFORCE,
+                              address_of room, sizeof room) < 0)
+#endif
+                (void)socket_option_set((b32)handle, SOL_SOCKET, SO_SNDBUF,
+                                        address_of room, sizeof room);
+}
+
+static fn link_grow(struct waterlink_link address_to link)
+{
+        p32 slots = waterlink_slots_wanted(link);
+        p32 held = waterlink_held_wanted(link);
+        positive grown = (slots ? slots : link->slots) * sizeof(struct waterlink_slot) +
+                         waterlink_held_room(held ? held : link->held_count);
+
+        if ((!slots && !held) || grown > link_memory_most())
+                return;
+        if (slots)
+        {
+                struct waterlink_slot address_to old = link->slot;
+                positive count = link->slots;
+                address_any room = link_map((positive)slots * sizeof(struct waterlink_slot));
+
+                waterlink_slots_give(link, room, slots);
+                if (room && old != link->slot_seed)
+                        system_call_2(syscall(munmap), (positive)old, count * sizeof(struct waterlink_slot));
+                link_socket_room(link_self.socket, 2 * waterlink_window_most(link));
+        }
+        if (held)
+        {
+                struct waterlink_held address_to old = link->held;
+                positive count = link->held_count;
+                address_any room = link_map(waterlink_held_room(held));
+
+                waterlink_held_give(link, room, held);
+                if (room && old != link->held_seed)
+                        system_call_2(syscall(munmap), (positive)old, waterlink_held_room((p32)count));
+        }
 }
 
 static p8 link_session_open(struct link_session address_to s)
@@ -2747,8 +2869,11 @@ static fn link_session_close(struct link_session address_to s)
         if (s->terminal >= 0)
                 system_close(s->terminal);
         if (s->link)
+        {
+                link_unmap_grown(s->link);
                 system_call_2(syscall(munmap), (positive)s->link,
                               sizeof(struct waterlink_link));
+        }
         link_asking_free(s);
         crypto_forget(s, sizeof(address_to s));
         link_self.state_dirty = true;
@@ -2882,12 +3007,13 @@ static fn link_transport_tell(struct link_session address_to s)
 {
         struct link_tcp address_to stream;
 
+        link_grow(s->link);
         if (link_modem_carrying())
                 waterlink_transport(s->link, link_modem_floor(), link_modem_ceiling(), link_modem_queued_from());
         else if ((stream = link_tcp_carrying(s->address, s->port)))
                 waterlink_transport_stream(s->link, stream->opened);
         else
-                waterlink_transport(s->link, 0, WATERLINK_WINDOW_MOST, ~0ull);
+                waterlink_transport(s->link, 0, waterlink_window_most(s->link), ~0ull);
 }
 
 /*      What `link bench` reads of the seal, the open and the send (sync.c):
@@ -6110,6 +6236,10 @@ static p8 link_carried(p8 address_to datagram, positive length,
 
         waterlink_apply(s->link, datagram + 16, parts, (positive)count, now,
                         sink, s);
+        //      A hold-back half taken is doubled before the next datagram
+        //      of the run can find it full.
+        if (waterlink_held_wanted(s->link))
+                link_grow(s->link);
         return true;
 }
 
@@ -6401,7 +6531,6 @@ static bipolar link_socket_open(p16 port, p8 any)
         p8 anywhere[16] = {0};
         b32 zero = 0;
         b32 one = 1;
-        b32 big = 4 << 20;
         socket_address_internet6 self;
         bipolar handle = link_datagram_socket(AF_INET6);
 
@@ -6413,10 +6542,8 @@ static bipolar link_socket_open(p16 port, p8 any)
         if (!link_self.v4)
                 (void)socket_option_set((b32)handle, SOL_IPV6, IPV6_V6ONLY,
                                         address_of zero, sizeof zero);
-        (void)socket_option_set((b32)handle, SOL_SOCKET, SO_RCVBUF,
-                                address_of big, sizeof big);
-        (void)socket_option_set((b32)handle, SOL_SOCKET, SO_SNDBUF,
-                                address_of big, sizeof big);
+        link_self.socket_room = 0;
+        link_socket_room(handle, 4u << 20); // a fresh socket starts at 4 MiB
         (void)socket_option_set((b32)handle, SOL_UDP, UDP_GRO, address_of one,
                                 sizeof one); // link_receive reads what it makes
         if (any && socket_bind((b32)handle, address_of self,
@@ -9306,9 +9433,12 @@ static fn link_secrets_forget(void)
 {
         for (positive at = 0; at < link_self.sessions; at++)
                 if (link_self.session[at].used && link_self.session[at].link)
+                {
+                        link_unmap_grown(link_self.session[at].link);
                         system_call_2(syscall(munmap),
                                       (positive)link_self.session[at].link,
                                       sizeof(struct waterlink_link));
+                }
         crypto_forget(link_self.session, link_self.sessions * sizeof(struct link_session));
         crypto_forget(link_self.state.open, link_self.sessions_most * sizeof(link_open_entry));
         crypto_forget(address_of link_self, sizeof link_self);
