@@ -9652,12 +9652,15 @@ static inline INLINE positive digits_max_known(string_address source,
 */
 #define ALLOCATOR_PAGE 4096
 
-//      The first chunk asked of the kernel, and the largest. Doubling from
-//      one to the other means a program that allocates a handful of strings
-//      touches 64 KiB of address space and a program that allocates a million
-//      of them stops asking after a dozen calls.
+//      The first chunk asked of the kernel. Each next one is twice the last,
+//      so a program that allocates a handful of strings touches 64 KiB of
+//      address space, one that allocates a million of them stops asking after
+//      a dozen calls, and a heap that keeps growing reaches chunks of
+//      MEMORY_HUGE_MIN and more, which memory() advises for huge pages: the
+//      chunk is cut front to back, so only the pages reached are touched.
+//      A chunk the kernel refuses (an address-space limit) is asked again at
+//      the size the request needs, and the schedule starts over from there.
 #define ALLOCATOR_CHUNK_FIRST (64u << 10)
-#define ALLOCATOR_CHUNK_MAX (4u << 20)
 
 /*
         A ceiling on any single size this will consider, so that adding a
@@ -9983,7 +9986,15 @@ allocator_cut(b32 class, bool address_to fresh)
                         chunk = allocator_page_round(size + ALLOCATOR_HEADER);
 
                 positive got = (positive)memory(chunk);
+                positive needed = allocator_page_round(size + ALLOCATOR_HEADER);
 
+                if (needed < ALLOCATOR_CHUNK_FIRST)
+                        needed = ALLOCATOR_CHUNK_FIRST;
+                if ((!got || system_failed(got)) && chunk > needed)
+                {
+                        chunk = needed;
+                        got = (positive)memory(chunk);
+                }
                 if (!got || system_failed(got))
                         return null;
 
@@ -9993,12 +10004,9 @@ allocator_cut(b32 class, bool address_to fresh)
                 allocator_bump = (p8 address_to)(got + ALLOCATOR_HEADER);
                 allocator_bump_left = chunk - ALLOCATOR_HEADER;
 
-                allocator_chunk_next = chunk < ALLOCATOR_CHUNK_MAX
+                allocator_chunk_next = chunk < (positive_max >> 2)
                                                ? chunk + chunk
-                                               : ALLOCATOR_CHUNK_MAX;
-
-                if (allocator_chunk_next > ALLOCATOR_CHUNK_MAX)
-                        allocator_chunk_next = ALLOCATOR_CHUNK_MAX;
+                                               : chunk;
         }
 
         address_any block = (address_any)(allocator_bump + ALLOCATOR_HEADER);
