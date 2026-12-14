@@ -32,7 +32,10 @@
 
 #define IPP_PORT_DEFAULT 631
 #define IPP_MAX_ATTRIBUTES 4096u
-#define IPP_MAX_REPLY_BYTES (256u * 1024u)
+/* An IPP reply is an HTTP body held in memory, so it has the bound every
+   such body has (HTTP_FETCH_MAX): a large printer's Get-Printer-Attributes
+   (media-col-database, every size, type and source) passes 256 KiB. */
+#define IPP_MAX_REPLY_BYTES HTTP_FETCH_MAX
 #define IPP_MAX_PRINTERS 16u
 #define IPP_MAX_JOBS 32u
 
