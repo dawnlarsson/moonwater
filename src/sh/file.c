@@ -31952,20 +31952,82 @@ static positive hardlink_size_text(p64 bytes, p8 address_to into)
 
 // The extended attributes of two files, compared as file_xattrs_equal does:
 // the same names, in the same sorted order, with the same values.
-static positive hardlink_xattr_names(string_address path, p8 address_to into, positive room)
-{
-        bipolar got = system_call_3(syscall(llistxattr), (positive)path, (positive)into,
-                                    (positive)room);
 
-        return got > 0 ? (positive)got : 0;
+// The kernel's answer for one file's attribute names or one value, in a
+// block taken at the size the kernel reports (given back by the caller).
+// No attributes, or a file system that keeps none, is a length of 0; a
+// failure is negative and the files are then not called equal. A list that
+// grew between the two calls is asked again.
+static bipolar hardlink_xattr_read(string_address path, string_address name,
+                                   p8 address_to address_to into)
+{
+        *into = null;
+        for (;;)
+        {
+                bipolar size = name ? system_call_4(syscall(lgetxattr), (positive)path,
+                                                    (positive)name, 0, 0)
+                                    : system_call_3(syscall(llistxattr), (positive)path, 0, 0);
+
+                if (!name && size == -ERROR_NOT_SUPPORTED)
+                        return 0;
+                if (size <= 0)
+                        return size;
+
+                p8 address_to block = memory_take((positive)size);
+
+                if (!block)
+                        return -ERROR_NO_MEMORY;
+
+                bipolar got = name ? system_call_4(syscall(lgetxattr), (positive)path,
+                                                   (positive)name, (positive)block, (positive)size)
+                                   : system_call_3(syscall(llistxattr), (positive)path,
+                                                   (positive)block, (positive)size);
+
+                if (got == -ERROR_OUT_OF_RANGE)
+                {
+                        memory_give(block);
+                        continue;
+                }
+                if (got <= 0)
+                {
+                        memory_give(block);
+                        return !name && got == -ERROR_NOT_SUPPORTED ? 0 : got;
+                }
+                *into = block;
+                return got;
+        }
+}
+
+// The names in a list, in order, in a table taken for them.
+static string_address address_to hardlink_xattr_sorted(p8 address_to names, positive length,
+                                                        positive address_to count)
+{
+        positive many = 0;
+
+        for (positive at = 0; at < length; at += string_length((string_address)names + at) + 1)
+                many++;
+
+        string_address address_to list = memory_take((many ? many : 1) * sizeof(string_address));
+
+        if (!list)
+                return null;
+        many = 0;
+        for (positive at = 0; at < length; at += string_length((string_address)names + at) + 1)
+                list[many++] = (string_address)names + at;
+        for (positive i = 1; i < many; i++)
+                for (positive j = i; j > 0 && string_compare(list[j - 1], list[j]) > 0; j--)
+                {
+                        string_address swap = list[j];
+
+                        list[j] = list[j - 1];
+                        list[j - 1] = swap;
+                }
+        *count = many;
+        return list;
 }
 
 static bool hardlink_xattrs_equal(hardlink_file address_to one, hardlink_file address_to two)
 {
-        static p8 names_one[8192];
-        static p8 names_two[8192];
-        static p8 value_one[8192];
-        static p8 value_two[8192];
         string_address a = hardlink_path(one);
         string_address b = hardlink_path(two);
 
@@ -31973,67 +32035,52 @@ static bool hardlink_xattrs_equal(hardlink_file address_to one, hardlink_file ad
                      writer_terminal_name, b);
         hardlink_xattrs_compared++;
 
-        positive length_one = hardlink_xattr_names(a, names_one, sizeof(names_one));
-        positive length_two = hardlink_xattr_names(b, names_two, sizeof(names_two));
-
-        if (!length_one && !length_two)
-                return true;
-        if (length_one != length_two)
-                return false;
-
-        string_address list_one[256];
-        string_address list_two[256];
+        p8 address_to names_one;
+        p8 address_to names_two;
+        bipolar length_one = hardlink_xattr_read(a, null, address_of names_one);
+        bipolar length_two = hardlink_xattr_read(b, null, address_of names_two);
+        string_address address_to list_one = null;
+        string_address address_to list_two = null;
         positive count_one = 0;
         positive count_two = 0;
+        bool equal = length_one >= 0 && length_one == length_two;
 
-        //      A list too long for the table is not compared in part and
-        //      called equal: it is not equal to anything.
-        for (positive at = 0; at < length_one; at += string_length((string_address)names_one + at) + 1)
+        if (equal && length_one)
         {
-                if (count_one == 256)
-                        return false;
-                list_one[count_one++] = (string_address)names_one + at;
+                list_one = hardlink_xattr_sorted(names_one, (positive)length_one, address_of count_one);
+                list_two = hardlink_xattr_sorted(names_two, (positive)length_two, address_of count_two);
+                equal = list_one && list_two && count_one == count_two;
         }
-        for (positive at = 0; at < length_two; at += string_length((string_address)names_two + at) + 1)
+        for (positive i = 0; equal && i < count_one; i++)
         {
-                if (count_two == 256)
-                        return false;
-                list_two[count_two++] = (string_address)names_two + at;
-        }
-        if (count_one != count_two)
-                return false;
+                p8 address_to value_one;
+                p8 address_to value_two;
 
-        for (positive i = 1; i < count_one; i++)
-                for (positive j = i; j > 0 && string_compare(list_one[j - 1], list_one[j]) > 0; j--)
-                {
-                        string_address swap = list_one[j];
-
-                        list_one[j] = list_one[j - 1];
-                        list_one[j - 1] = swap;
-                }
-        for (positive i = 1; i < count_two; i++)
-                for (positive j = i; j > 0 && string_compare(list_two[j - 1], list_two[j]) > 0; j--)
-                {
-                        string_address swap = list_two[j];
-
-                        list_two[j] = list_two[j - 1];
-                        list_two[j - 1] = swap;
-                }
-
-        for (positive i = 0; i < count_one; i++)
-        {
                 if (string_compare(list_one[i], list_two[i]))
-                        return false;
+                {
+                        equal = false;
+                        break;
+                }
 
-                bipolar first = system_call_4(syscall(lgetxattr), (positive)a, (positive)list_one[i],
-                                              (positive)value_one, sizeof(value_one));
-                bipolar second = system_call_4(syscall(lgetxattr), (positive)b, (positive)list_two[i],
-                                               (positive)value_two, sizeof(value_two));
+                bipolar first = hardlink_xattr_read(a, list_one[i], address_of value_one);
+                bipolar second = hardlink_xattr_read(b, list_two[i], address_of value_two);
 
-                if (first != second || first < 0 || memory_compare(value_one, value_two, (positive)first))
-                        return false;
+                equal = first >= 0 && first == second &&
+                        (!first || !memory_compare(value_one, value_two, (positive)first));
+                if (value_one)
+                        memory_give(value_one);
+                if (value_two)
+                        memory_give(value_two);
         }
-        return true;
+        if (list_one)
+                memory_give(list_one);
+        if (list_two)
+                memory_give(list_two);
+        if (names_one)
+                memory_give(names_one);
+        if (names_two)
+                memory_give(names_two);
+        return equal;
 }
 
 // file_may_link_to: whether the attributes allow the second to become the
