@@ -1,12 +1,55 @@
-<img width="1153" height="160" alt="Dawning Linux Header-2" src="https://github.com/user-attachments/assets/675f22bb-fc92-43a2-9ba5-d957ee0d4d56" />
+<img width="1153" height="160" alt="Moonwater" src="https://github.com/user-attachments/assets/675f22bb-fc92-43a2-9ba5-d957ee0d4d56" />
 
 <br><br>
 
-Moonwater is a research Linux distribution: think "Linux++". The foundations of
-userspace -- the shell, coreutils, util-linux, the desktop and its terminal --
-live in the Moonwater kernel module, so the system has a fixed, working base
-whatever else is installed. Performance and latency are much of the point, and
-the whole system is meant to stay under 15 MB.
+Moonwater is an operating system built on the Linux kernel. Above the kernel,
+the system is its own: the shell, coreutils, util-linux, the C library under
+them, the desktop, the sound server, the network tools and the settings are
+all written here. That base is built into the kernel image, so it keeps
+working whatever else is installed. Performance and latency are much of the
+point.
+
+It runs on x86-64, arm64 and riscv64 PCs, laptops, handhelds and virtual
+machines, booted through UEFI. Phones come next: work has started on running
+Moonwater as the whole system of a phone, on phones the mainline kernel
+supports.
+
+Site: [dawning.dev/moonwater](https://dawning.dev/moonwater). Moonwater has
+been in development since June 2025. There is no release download yet; you
+build it (below).
+
+## What is in it
+
+- **The shell and its commands.** A POSIX shell and over 200 commands in one
+  program: coreutils, util-linux, grep, awk, sed, tar, xz, zstd and more. Each
+  one with a standard counterpart is tested against that program. Under them
+  is Moonwater's own C library, with 552 routines written by hand in assembly
+  for each of the three architectures.
+- **Canvas, the desktop.** A compositor that draws on the GPU where it has a
+  driver for the card (amdgpu, i915) and on the processor everywhere else.
+  Wayland programs are its windows, and so are X11 programs through XWayland,
+  so Chromium, Steam and Proton games run on it. It has a taskbar, launcher,
+  Files, terminal, mixer and settings window, in 17 languages, with touch
+  and an on-screen keyboard.
+- **Sound.** Its own sound server speaks the PulseAudio protocol, so
+  programs play through it unchanged, with a volume for each program.
+- **Bowl and the app store.** Bowl runs the package managers of Alpine, Arch,
+  Debian, Fedora and Nix on the same kernel, with no VM. `moonwater apps`
+  and the Software window search and install from them and from Flathub.
+  `bowl profile` sets up Chromium, Steam, Flatpak, AppImage support, an SSH
+  server or the build tools in one step.
+- **One command for the system.** `moonwater` reads and sets every setting,
+  and the Settings window is the same table. `main.moonwater.sh`, the machine
+  script, decides what each event of the machine does: the power button, the
+  lid, a dock, every boot.
+- **Waterlink.** `moonwater link` connects machines by key, with no users and
+  no passwords: a terminal, a command, files and directory sync, over Noise IK
+  on UDP.
+- **Security tiers.** Kernel profiles from `sec_default` to `sec_locked`, a
+  USB device lock, radios off until asked for, and Floodlight for what each
+  program may run and reach. See [.github/SECURITY.md](.github/SECURITY.md).
+- **Kconfig.** Each part is a kernel option; a command switched off is gone
+  from the binary.
 
 ## Build
 
