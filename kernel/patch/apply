@@ -1368,6 +1368,46 @@ if [ -f "$xhci_c" ]; then
         fi
 fi
 
+#       An RPMh controller older than 3.0 (SDM845, SC7180, SM7150) is never
+#       sent a read. Linux 7.3 reads a regulator's voltage, mode and bypass
+#       and a bus's vote back from RPMh as they register (rpmh_read); such an
+#       RSC never completes a read, the read holds its active TCS, and every
+#       request after it, every regulator, clock and bus vote of the chip,
+#       times out (-110). Refused at once, the callers go on as they did in
+#       7.2: the regulator core sets the voltage and the bus starts from its
+#       own vote.
+rpmh_rsc_c=linux/drivers/soc/qcom/rpmh-rsc.c
+if [ -f "$rpmh_rsc_c" ]; then
+        cat > "$settings_work/rpmh-read" <<EOF
+${tab}/* Moonwater: an RSC before 3.0 never completes a read, see kernel/patch/apply. */
+${tab}if (msg->is_read && drv->ver.major < 3)
+${tab}${tab}return -EOPNOTSUPP;
+EOF
+        settings_insert "$rpmh_rsc_c" "Moonwater: an RSC before 3.0 never completes a read" \
+                "${tab}might_sleep();" after "$settings_work/rpmh-read" "rpmh read"
+fi
+
+#       A bus whose vote reads back as nothing starts at INT_MAX, as every bus
+#       did before 7.3. The vote is read back through rpmh_read, and a vote
+#       never read (the RSC above) is 0: the core then drops every bus,
+#       DDR's and the display's with them, to nothing as the provider comes
+#       up, long before the consumers have asked for their bandwidth, and the
+#       phone resets. A bus that was really idle at boot is held up until
+#       sync_state, which is all the boot vote was ever for.
+icc_rpmh_c=linux/drivers/interconnect/qcom/icc-rpmh.c
+if [ -f "$icc_rpmh_c" ]; then
+        cat > "$settings_work/icc-boot-vote" <<EOF
+${tab}/* Moonwater: no vote read back holds the bus at INT_MAX, see kernel/patch/apply. */
+${tab}if (!avg_max && !peak_max) {
+${tab}${tab}avg_max = INT_MAX;
+${tab}${tab}peak_max = INT_MAX;
+${tab}}
+
+EOF
+        settings_insert "$icc_rpmh_c" "Moonwater: no vote read back holds the bus at INT_MAX" \
+                "${tab}*avg = avg_max;" before "$settings_work/icc-boot-vote" "icc boot vote"
+fi
+
 #       A HID device's interrupt-IN endpoint polled every millisecond on xHCI.
 #       usbhid.mousepoll, kbpoll and jspoll (the gpu profile's command line)
 #       change only the URB's interval, and xHCI takes an endpoint's interval

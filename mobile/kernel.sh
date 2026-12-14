@@ -21,7 +21,8 @@
 #       A file the kernel already has is not overwritten: that would be a
 #       change to Linux made by a copy, and it stops the build instead. Files
 #       copied on an earlier build that no family names now are removed
-#       (artifacts/devices.applied), so dropping a family drops its files.
+#       (artifacts/devices.applied), so dropping a family drops its files, and
+#       a device tree dropped takes its line out of the Makefile with it.
 #
 #       pack: each phone's device tree, and the boot image its bootloader
 #       takes. A profile lists its phones, one line each:
@@ -39,50 +40,117 @@
 #
 set -eu
 . src/build/host.sh
-die() { printf 'mobile: %s\n' "$*" >&2; exit 1; }
+say() { printf 'mobile: %s\n' "$*" >&2; }
+die() { say "$*"; exit 1; }
+
+#       The tab between a family's directory and a path in the lists apply
+#       keeps, so a path with a blank in it stays one field.
+tab=$(printf '\t')
+
+#       SHA-256 of a file's contents, as the hex digits alone. sha256sum is
+#       on every build host but a Mac, which has shasum.
+sha256_of() {
+        if command -v sha256sum > /dev/null 2>&1; then
+                sha256sum < "$1" | cut -d' ' -f1
+        else
+                shasum -a 256 < "$1" | cut -d' ' -f1
+        fi
+}
+
+#       A device tree source's Makefile line, the dtb-y line that builds it.
+#       The Makefile must already exist: a directory without one would have
+#       a new Makefile made with only this line, and nothing built from it.
+add_dtb() {
+        makefile=$(dirname "$1")/Makefile
+        dtb=$(basename "$1" .dts).dtb
+        [ -f "$makefile" ] || die "$makefile is missing: $1 has no Makefile to build it from"
+        if ! awk -v d="$dtb" '{ n = split($0, w, /[ =]/); if (w[n] == d) found = 1 } END { exit !found }' "$makefile"; then
+                #       A Makefile whose last line has no newline gets one first,
+                #       or the line added would join the last one.
+                if [ -s "$makefile" ] && [ -n "$(tail -c 1 "$makefile")" ]; then
+                        printf '\n' >> "$makefile"
+                fi
+                printf 'dtb-y += %s\n' "$dtb" >> "$makefile"
+        fi
+}
+
+#       Takes out the line add_dtb made. grep's status 1 is only "no line
+#       left", and anything else stops here, so a Makefile that could not be
+#       read is never truncated.
+drop_dtb() {
+        makefile=$(dirname "$1")/Makefile
+        dtb=$(basename "$1" .dts).dtb
+        [ -f "$makefile" ] || return 0
+        grep -vxF "dtb-y += $dtb" "$makefile" > "$makefile.new" || [ $? -eq 1 ] ||
+                die "could not read $makefile"
+        cat "$makefile.new" > "$makefile"
+        rm -f -- "$makefile.new"
+}
 
 apply() {
         manifest=artifacts/devices.applied
-        families=$(key devices)
         [ -d linux ] || die "no linux/ to lay the files over"
 
-        wanted=$(mktemp)
-        trap 'rm -f "$wanted"' EXIT
-        for family in $families; do
+        #       Each family once, however many times the profile names it.
+        families=""
+        for family in $(key devices); do
                 case $family in *[!a-z0-9_-]*|'') die "bad family name '$family'" ;; esac
+                case " $families " in *" $family "*) ;; *) families="$families $family" ;; esac
+        done
+        families=${families# }
+
+        wanted=$(mktemp) && stale=$(mktemp) && pairs=$(mktemp) && list=$(mktemp) ||
+                die "could not make temporary files"
+        trap 'rm -f "$wanted" "$stale" "$pairs" "$list"' EXIT
+
+        #       Every family's files as "directory TAB path", in the order they
+        #       are laid, with each path named once.
+        for family in $families; do
                 root=mobile/devices/$family/kernel
                 [ -d "$root" ] || die "no $root"
-                (cd "$root" && find . -type f | sed 's#^\./##') >> "$wanted"
+                (cd "$root" && find . -type f | sed 's#^\./##') > "$list" || die "could not list $root"
+                while IFS= read -r path; do
+                        printf '%s%s%s\n' "$root" "$tab" "$path" >> "$pairs"
+                done < "$list"
         done
-        sort -u -o "$wanted" "$wanted"
+        dups=$(cut -d "$tab" -f2 "$pairs" | LC_ALL=C sort | uniq -d | tr '\n' ' ')
+        dups=${dups% }
+        [ -z "$dups" ] || die "in more than one family: $dups"
+        cut -d "$tab" -f2 "$pairs" | LC_ALL=C sort -u > "$wanted"
 
-        #       What an earlier build copied and nothing names now.
+        #       What an earlier build copied and nothing names now. The old
+        #       manifest is read, and only then is the new one written.
         if [ -f "$manifest" ]; then
-                for path in $(sort -u "$manifest" | comm -23 - "$wanted"); do
-                        case $path in */../*|../*|/*) die "refusing path $path" ;; esac
+                LC_ALL=C sort -u "$manifest" | LC_ALL=C comm -23 - "$wanted" > "$stale"
+                while IFS= read -r path; do
+                        case $path in */../*|../*|/*|'') die "refusing path $path" ;; esac
+                        case $path in
+                        arch/*/boot/dts/*.dts) drop_dtb "linux/$path" ;;
+                        esac
                         rm -f -- "linux/$path"
-                done
+                done < "$stale"
         fi
 
-        for family in $families; do
-                root=mobile/devices/$family/kernel
-                for path in $(cd "$root" && find . -type f | sed 's#^\./##'); do
-                        target=linux/$path
-                        if [ -f "$target" ] && ! grep -qxF "$path" "$manifest" 2>/dev/null; then
-                                cmp -s "$root/$path" "$target" || die "$path is in Linux already: $family would change it by a copy"
-                        fi
-                        mkdir -p "$(dirname "$target")"
-                        cmp -s "$root/$path" "$target" 2>/dev/null || cp "$root/$path" "$target"
-                        case $path in
-                        arch/*/boot/dts/*.dts)
-                                makefile=$(dirname "$target")/Makefile
-                                dtb=$(basename "$path" .dts).dtb
-                                grep -q "[ =]$dtb\$" "$makefile" ||
-                                        printf 'dtb-y += %s\n' "$dtb" >> "$makefile"
-                                ;;
-                        esac
-                done
-        done
+        #       Checked for every file before the first is copied, so a file
+        #       Linux has stops the build with nothing half laid.
+        while IFS=$tab read -r root path; do
+                target=linux/$path
+                if [ -f "$target" ] && ! grep -qxF "$path" "$manifest" 2> /dev/null; then
+                        cmp -s "$root/$path" "$target" ||
+                                die "$path is in Linux already: $root would change it by a copy"
+                fi
+        done < "$pairs"
+
+        while IFS=$tab read -r root path; do
+                target=linux/$path
+                mkdir -p "$(dirname "$target")"
+                cmp -s "$root/$path" "$target" 2> /dev/null || cp "$root/$path" "$target"
+                case $path in
+                arch/*/boot/dts/*.dts) add_dtb "$target" ;;
+                esac
+        done < "$pairs"
+
+        mkdir -p artifacts
         cp "$wanted" "$manifest"
         printf 'devices: %s file(s) from %s\n' "$(wc -l < "$wanted" | tr -d ' ')" "${families:-no family}"
 }
@@ -97,8 +165,32 @@ pack() {
         [ -f "$image" ] || die "no $image"
         rows=$(grep '^#> phone ' artifacts/.config | sed 's/^#> phone //') || true
         [ -n "$rows" ] || exit 0
-        mkdir -p dist
-        gzip -9 -n -c "$image" > artifacts/Image.gz
+        [ -f linux/.config ] || die "no linux/.config: the kernel is not configured"
+        mkdir -p dist artifacts
+
+        #       Every row is checked before anything is built, so a bad row
+        #       stops the pack before an image is written.
+        dups=$(printf '%s\n' "$rows" | awk '{ print $1 }' | LC_ALL=C sort | uniq -d | tr '\n' ' ')
+        dups=${dups% }
+        [ -z "$dups" ] || die "phone $dups is in the profile more than once: each NAME is one image"
+        while read -r name dtb header chain url sum; do
+                case $name in *[!a-z0-9_-]*|'') die "bad phone name '$name'" ;; esac
+                case $dtb in ''|/*|*..*|*[!A-Za-z0-9._/-]*) die "$name: bad device tree '$dtb'" ;; esac
+                case $dtb in *.dtb) ;; *) die "$name: $dtb is not a .dtb" ;; esac
+                case $header in 0 | 1 | 2 | 3 | 4) ;; *) die "$name: header version '$header' is not 0 to 4" ;; esac
+                if [ -n "$chain" ]; then
+                        case $chain in *[!a-z0-9-]*) die "$name: bad chain loader kind '$chain'" ;; esac
+                        case $url in https://*) ;; *) die "$name: a chain loader comes over https, not '$url'" ;; esac
+                        case $sum in ''|*[!0-9a-f]*) die "$name: not a SHA-256: '$sum'" ;; esac
+                        [ "${#sum}" = 64 ] || die "$name: not a SHA-256: '$sum'"
+                elif [ -n "$url" ] || [ -n "$sum" ]; then
+                        die "$name: a URL and SHA-256 are for a chain loader, and this row has no kind"
+                fi
+        done <<ROWS
+$rows
+ROWS
+
+        gzip -9 -n -c "$image" > artifacts/Image.gz || die "the kernel did not compress"
         #       A phone's root rides in the ramdisk, not in the kernel: the
         #       bootloader refuses an unpacked kernel much past 85 MB, and the
         #       profile leaves CONFIG_INITRAMFS_SOURCE empty for it. The same
@@ -106,20 +198,65 @@ pack() {
         ramdisk=
         if grep -qx 'CONFIG_INITRAMFS_SOURCE=""' linux/.config; then
                 [ -d fs ] || die "no fs/ to make the root of"
-                (cd fs && find . | LC_ALL=C sort | cpio -o -H newc -R 0:0 --quiet) | gzip -9 -n > artifacts/root.cpio.gz ||
+                #       The archive is written before it is compressed, so a
+                #       cpio that failed is not hidden by gzip's status.
+                (cd fs && find . | LC_ALL=C sort | cpio -o -H newc -R 0:0 --quiet) > artifacts/root.cpio ||
                         die "the root did not pack"
+                gzip -9 -n -c artifacts/root.cpio > artifacts/root.cpio.gz || die "the root did not compress"
+                rm -f artifacts/root.cpio
                 ramdisk=artifacts/root.cpio.gz
         fi
         dtbs=$(printf '%s\n' "$rows" | awk '{print $2}' | tr '\n' ' ')
         (cd linux && make -s $flags $dtbs) || die "the device trees did not build"
-        set -- $rows
-        while [ $# -ge 3 ]; do
-                name=$1 dtb=$2 header=$3
-                shift 3
-                case $name in *[!a-z0-9_-]*|'') die "bad phone name '$name'" ;; esac
-                ./build bootimg "dist/boot-$name.img" "v$header" artifacts/Image.gz \
-                        "linux/arch/arm64/boot/dts/$dtb" "$cmdline" $ramdisk || die "boot-$name.img"
-        done
+        while read -r name dtb header chain url sum; do
+                rm -f "dist/boot-$name.img" "dist/boot-$name.chain"
+                [ -f "linux/arch/arm64/boot/dts/$dtb" ] || die "$name: $dtb did not build"
+                if [ -n "$chain" ]; then
+                        chain_get "$url" "$sum" "dist/boot-$name.img" ||
+                                die "$name: its $chain loader is not in dist/boot-$name.img"
+                        printf '%s\n' "$chain" > "dist/boot-$name.chain"
+                        cp "linux/arch/arm64/boot/dts/$dtb" "dist/$name.dtb"
+                else
+                        ./build bootimg "dist/boot-$name.img" "v$header" artifacts/Image.gz \
+                                "linux/arch/arm64/boot/dts/$dtb" "$cmdline" $ramdisk < /dev/null ||
+                                die "boot-$name.img"
+                fi
+        done <<ROWS
+$rows
+ROWS
+}
+
+#       A chain loader, fetched once into artifacts/chain/ and held to its
+#       SHA-256 every time it is used: a file that does not match is not
+#       booted, and is fetched again. The download goes to a .part name and is
+#       checked there, so only a file that matches is renamed into the cache.
+#       Called in an || context, where set -e does not stop a failing step,
+#       so each step that matters says whether it failed.
+chain_get() {
+        url=$1 sum=$2 out=$3
+        case $url in https://*) ;; *) die "a chain loader comes over https: $url" ;; esac
+        case $sum in ''|*[!0-9a-f]*) die "not a SHA-256: $sum" ;; esac
+        [ "${#sum}" = 64 ] || die "not a SHA-256: $sum"
+        file=${url##*/}
+        case $file in ''|.*|*[!A-Za-z0-9._-]*) die "a chain loader's file name is letters, digits, '.', '-' and '_': $url" ;; esac
+        cached=artifacts/chain/$file
+        mkdir -p artifacts/chain || return 1
+        if [ -f "$cached" ] && [ "$(sha256_of "$cached")" = "$sum" ]; then
+                :
+        else
+                rm -f "$cached" "$cached.part" || return 1
+                if command -v curl > /dev/null 2>&1; then
+                        curl -fsSL --proto '=https' --proto-redir '=https' -o "$cached.part" "$url" < /dev/null
+                elif command -v wget > /dev/null 2>&1; then
+                        wget -q -O "$cached.part" "$url" < /dev/null
+                else
+                        die "neither curl nor wget here: a chain loader needs one to fetch $url"
+                fi || { rm -f "$cached.part"; say "cannot fetch $url"; return 1; }
+                have=$(sha256_of "$cached.part")
+                [ "$have" = "$sum" ] || { rm -f "$cached.part"; say "$file is $have, and the profile says $sum"; return 1; }
+                mv "$cached.part" "$cached" || return 1
+        fi
+        cp "$cached" "$out" || return 1
 }
 
 case ${1:-} in

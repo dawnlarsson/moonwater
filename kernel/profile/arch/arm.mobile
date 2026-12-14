@@ -30,20 +30,34 @@
 #> post sh mobile/kernel.sh pack
 #> devices sm7150
 
-#       NAME, device tree, Android boot header version.
-#> phone toco qcom/sm7150-xiaomi-toco.dtb 2
-#> phone davinci-samsung qcom/sm7150-xiaomi-davinci-samsung.dtb 2
-#> phone davinci-visionox qcom/sm7150-xiaomi-davinci-visionox.dtb 2
-#> phone surya-huaxing qcom/sm7150-xiaomi-surya-huaxing.dtb 2
-#> phone surya-tianma qcom/sm7150-xiaomi-surya-tianma.dtb 2
-#> phone sweet qcom/sm7150-xiaomi-sweet.dtb 2
-#> phone tucana qcom/sm7150-xiaomi-tucana.dtb 2
-#> phone sunfish qcom/sm7150-google-sunfish.dtb 2
+#       NAME, device tree, Android boot header version, and the chain
+#       loader the phone boots through, if any: its kind, where it comes
+#       from and its SHA-256. A phone with one gets the chain loader in its
+#       boot partition and Moonwater as an install inside userdata, booted
+#       as EFI (mobile/phone.sh); one without gets dist/boot-NAME.img. The
+#       SM7150 phones boot through sm7150-mainline's U-Boot: toco's AMOLED is
+#       a command-mode panel, and booted straight from the Xiaomi bootloader
+#       nothing pushes frames to it after the handover, where U-Boot leaves
+#       the display engine refreshing on its own; U-Boot also gives EFI, so
+#       the image is the same bootaa64.efi every other machine boots.
+#> phone toco qcom/sm7150-xiaomi-toco.dtb 2 u-boot https://github.com/sm7150-mainline/u-boot/releases/download/2025-12-02/u-boot-sm7150-xiaomi-toco.img e5cd96c2545e72ec6995d71b64642dc57e92ef7a2e566bbecef8b686c4bfa1be
+#> phone davinci-samsung qcom/sm7150-xiaomi-davinci-samsung.dtb 2 u-boot https://github.com/sm7150-mainline/u-boot/releases/download/2025-12-02/u-boot-sm7150-xiaomi-davinci-samsung.img a18bf172a03dd8532da85775600c36813cd0128552ca83ac58000f5c787ecd36
+#> phone davinci-visionox qcom/sm7150-xiaomi-davinci-visionox.dtb 2 u-boot https://github.com/sm7150-mainline/u-boot/releases/download/2025-12-02/u-boot-sm7150-xiaomi-davinci-visionox.img 4d9fcc0c085de641e4352b0f0680425bcb08ab45e5ee3d6237d859d6b9f70a67
+#> phone surya-huaxing qcom/sm7150-xiaomi-surya-huaxing.dtb 2 u-boot https://github.com/sm7150-mainline/u-boot/releases/download/2025-12-02/u-boot-sm7150-xiaomi-surya-huaxing.img 279902a1055c9c86eca8b7ff0f3e8a479929e4cf1326887be452da4e10afe5e4
+#> phone surya-tianma qcom/sm7150-xiaomi-surya-tianma.dtb 2 u-boot https://github.com/sm7150-mainline/u-boot/releases/download/2025-12-02/u-boot-sm7150-xiaomi-surya-tianma.img 452d55e3008b571c332589c7537a14a9ed31b4c9a156181f7b1d33e5d4b45545
+#> phone sweet qcom/sm7150-xiaomi-sweet.dtb 2 u-boot https://github.com/sm7150-mainline/u-boot/releases/download/2025-12-02/u-boot-sm7150-xiaomi-sweet.img 56ee9de8d92a187e5dc283689ae122dee1792af310fe8ae3796a0e6caa7714f1
+#> phone tucana qcom/sm7150-xiaomi-tucana.dtb 2 u-boot https://github.com/sm7150-mainline/u-boot/releases/download/2025-12-02/u-boot-sm7150-xiaomi-tucana.img 13a03b68263c84c57ef2f16f796c1c6aa3560d3c408524ec6cbff1b3f9c90cc8
+#> phone sunfish qcom/sm7150-google-sunfish.dtb 2 u-boot https://github.com/sm7150-mainline/u-boot/releases/download/2025-12-02/u-boot-sm7150-google-sunfish.img bc5ad12ae235aaf9150c86b7981c0ee495520483529412548e0c5b7cd26859b9
 
-#       The bootloader's own command line comes first and this is added to
-#       the header's: the console is the screen and the USB gadget.
-#> cmdline console=tty0 console=ttyGS0,115200 rootfstype=tmpfs clk_ignore_unused pd_ignore_unused
-CONFIG_CMDLINE_FROM_BOOTLOADER=y
+#       The command line is ours alone: what a phone's bootloader passes
+#       (Android's androidboot.* words, or a chain loader's environment) is
+#       for the system it shipped with, so the kernel's own line is forced.
+#       The console is the screen and the USB gadget.
+#> cmdline console=tty0 console=ttyGS0,115200 rootfstype=tmpfs clk_ignore_unused pd_ignore_unused regulator_ignore_unused
+#       Through a chain loader the device tree is the phone's own, from the
+#       boot volume (mobile/disk.c puts it there), not the loader's.
+#> cmdline dtb=/EFI/BOOT/DEVICE.DTB
+CONFIG_CMDLINE_FORCE=y
 
 CONFIG_64BIT=y
 CONFIG_ARM64=y
@@ -158,7 +172,15 @@ CONFIG_COMMON_CLK_QCOM=y
 CONFIG_DMADEVICES=y
 CONFIG_WATCHDOG=y
 CONFIG_IIO=y
-CONFIG_SCSI_UFSHCD_PLATFORM=y
+
+#       A phone has no serial console to read a dead boot from, and its
+#       bootloaders keep RAM across a warm reset: the kernel's log goes to the
+#       ramoops region the device tree reserves, and the boot after a crash
+#       finds the last one's in /sys/fs/pstore.
+CONFIG_PSTORE=y
+CONFIG_PSTORE_RAM=y
+CONFIG_PSTORE_CONSOLE=y
+CONFIG_PSTORE_PMSG=y
 CONFIG_SM_GCC_7150=y
 CONFIG_SM_DISPCC_7150=y
 CONFIG_SM_VIDEOCC_7150=y
@@ -342,11 +364,6 @@ CONFIG_HW_RANDOM=y
 CONFIG_PCI=n
 CONFIG_VIRTIO_MENU=n
 
-#       The root goes in the boot image's ramdisk (mobile/kernel.sh pack), not
-#       in the kernel: Qualcomm's bootloaders will not load a kernel much past
-#       85 MB unpacked, and ours with the root in it is past that.
-CONFIG_INITRAMFS_SOURCE=""
-
 #       The PC's Super I/O sensor chips, which kernel/profile/any builds for
 #       desktops: their drivers probe x86 I/O ports from their init, and a
 #       phone has no port space, so the first read faults in PID 1 and the
@@ -355,3 +372,4 @@ CONFIG_INITRAMFS_SOURCE=""
 # CONFIG_SENSORS_IT87 is not set
 # CONFIG_SENSORS_NCT6683 is not set
 # CONFIG_SENSORS_NCT6775 is not set
+

@@ -17,9 +17,12 @@
 #           sh build.sh --host box            build on another machine over ssh
 #           sh build.sh --on box              build on a linked machine, in its build bowl
 #           sh build.sh --on phone            build for the phone in fastboot on a linked
-#                                             machine and boot it from memory; with
-#                                             --self-update, write it to the phone
-#                                             (--on phone:NAME picks a panel's image)
+#                                             machine and start it; with --self-update
+#                                             it is what the phone boots from then on
+#                                             (--on phone:NAME picks a panel's image;
+#                                             a phone booted through U-Boot gets
+#                                             Moonwater in userdata, erasing it;
+#                                             it takes none of --run, --boot, --usb)
 #           sh build.sh --arch arm64 --run    build and boot another architecture
 #           sh build.sh --run --ram 8         boot with 8 GB of memory (default 4)
 #           sh build.sh --env check           report the local x86-64 build environment
@@ -506,7 +509,8 @@ esac
 #       linked machine it is plugged into, found when the build starts.
 case $link_host in
 phone) do_phone=1 ;;
-phone:*) do_phone=1; phone_name=${link_host#phone:} ;;
+phone:*) do_phone=1; phone_name=${link_host#phone:}
+        [ -n "$phone_name" ] || die "--on phone: wants a NAME after the colon, as in dist/boot-NAME.img" ;;
 esac
 case $link_host in
 phone | phone:*) ;;
@@ -520,6 +524,19 @@ if [ "$do_phone" -eq 1 ]; then
         have_arch=0
         for argument do case "$argument" in arch/*) have_arch=1 ;; esac; done
         [ "$have_arch" -eq 1 ] || set -- arch/arm.mobile "$@"
+fi
+#       A NAME the phone profile has no row for is refused here, before a
+#       phone is looked for or a tree is sent, not after the build.
+if [ -n "$phone_name" ]; then
+        phone_profile=$here/kernel/profile/arch/arm.mobile
+        [ -f "$phone_profile" ] || die "no phone profile at kernel/profile/arch/arm.mobile"
+        grep -q "^#> phone $phone_name " "$phone_profile" ||
+                die "no phone $phone_name in the phone profile: the phones are $(sed -n 's/^#> phone \([^ ]*\) .*/\1/p' "$phone_profile" | tr '\n' ' ')"
+fi
+#       A phone's boot is started by phone.sh, not run here or put on a stick:
+#       these would act on this machine's image instead.
+if [ "$do_phone" -eq 1 ] && { [ "$do_run" -eq 1 ] || [ "$do_usb" -eq 1 ] || [ "$do_usb_update" -eq 1 ]; }; then
+        die "--on phone starts the phone itself: it takes none of --run, --boot, --usb or --usb-update"
 fi
 #       Two machines named for one build is a mistake, not a choice. A
 [ "$do_self_update" -eq 0 ] || [ -n "$link_host" ] ||
@@ -1118,38 +1135,70 @@ phone_host_find() {
         case $last in -* | *[!A-Za-z0-9._-]*) last="" ;; esac
         if [ -n "$last" ] && "$link" link "$last" "$phone_probe" < /dev/null 2> /dev/null | grep -q phone-here; then
                 link_host=$last
+                say "The phone is on $link_host"
         else
                 say "Looking for a phone in fastboot on the linked machines"
+                listing=$("$link" link 2> /dev/null) ||
+                        die "moonwater link cannot list the linked machines: moonwater link doctor says why"
+                #       A machine's line is two spaces and its name. The
+                #       listing's other lines (headings, messages) are not
+                #       names, and are not asked.
+                machines=$(printf '%s\n' "$listing" |
+                        awk '/^  [^ ]/ && $1 != "this" && $1 != "group" && $1 ~ /^[A-Za-z0-9._-]+$/ { print $1 }')
                 phone_dir=$(mktemp -d) || die "could not make a private directory here"
                 phone_jobs=""
-                for machine in $("$link" link 2> /dev/null | awk '/^  [^ ]/ && $1 != "this" && $1 != "group" { print $1 }'); do
-                        case $machine in -* | *[!A-Za-z0-9._-]*) continue ;; esac
-                        ( "$link" link "$machine" "$phone_probe" < /dev/null 2> /dev/null | grep -q phone-here &&
-                                : > "$phone_dir/$machine" ) &
+                started=0
+                for machine in $machines; do
+                        #       Each machine writes that it answered, with or
+                        #       without a phone, so the wait knows when all have.
+                        ( if "$link" link "$machine" "$phone_probe" < /dev/null 2> /dev/null | grep -q phone-here; then
+                                : > "$phone_dir/phone-$machine"
+                          fi
+                          : > "$phone_dir/done-$machine" ) &
                         phone_jobs="$phone_jobs $!"
+                        started=$((started + 1))
                 done
+                #       Every machine answers, or the twenty seconds run out:
+                #       one phone found is no reason to stop asking the rest,
+                #       since two phones make the build ambiguous.
                 waited=0
-                link_host=""
                 while [ "$waited" -lt 40 ]; do
-                        link_host=$(ls "$phone_dir" | head -1)
-                        [ -z "$link_host" ] || break
-                        running=0
-                        for job in $phone_jobs; do kill -0 "$job" 2> /dev/null && running=1; done
-                        [ "$running" -eq 1 ] || break
+                        answered=0
+                        for f in "$phone_dir"/done-*; do
+                                if [ -f "$f" ]; then answered=$((answered + 1)); fi
+                        done
+                        [ "$answered" -lt "$started" ] || break
                         sleep 0.5
                         waited=$((waited + 1))
                 done
                 for job in $phone_jobs; do kill "$job" 2> /dev/null || :; done
-                rm -rf -- "$phone_dir"
-                #       None in fastboot now (it may be running the last
-                #       build): the machine it was on last builds, and the
-                #       phone is waited for when the build is done.
-                [ -n "$link_host" ] || link_host=$last
-                [ -n "$link_host" ] ||
-                        die "no linked machine has a phone in fastboot: plug it into one, hold power and volume down until it says FASTBOOT"
-                mkdir -p "${phone_cache%/*}" && printf '%s\n' "$link_host" > "$phone_cache" || :
+                found=""
+                count=0
+                for f in "$phone_dir"/phone-*; do
+                        if [ -f "$f" ]; then
+                                count=$((count + 1))
+                                link_host=${f##*/phone-}
+                                found="$found ${f##*/phone-}"
+                        fi
+                done
+                [ -z "$phone_dir" ] || rm -rf -- "$phone_dir"
+                if [ "$count" -gt 1 ]; then
+                        #       The bootloader would be written from whichever machine
+                        #       answered first, so the choice is not made here.
+                        die "several linked machines have a phone in fastboot:$found; unplug all but the one to build for"
+                elif [ "$count" -eq 1 ]; then
+                        say "The phone is on $link_host"
+                        mkdir -p "${phone_cache%/*}" && printf '%s\n' "$link_host" > "$phone_cache" || :
+                else
+                        #       None in fastboot now (it may be running the last
+                        #       build): the machine it was on last builds, and
+                        #       phone.sh waits for the phone there.
+                        [ -n "$last" ] ||
+                                die "no linked machine has a phone in fastboot: plug it into one, hold power and volume down until it says FASTBOOT"
+                        say "No phone is in fastboot now: building on $last, the machine it was on last, which waits for it"
+                        link_host=$last
+                fi
         fi
-        say "The phone is on $link_host"
 }
 
 #       After a phone build (--on phone), on the machine the phone is on: the
@@ -1158,11 +1207,14 @@ phone_host_find() {
 build_phone() {
         if [ -n "$group_name" ]; then
                 say "Stamping $image with link group $group_name ($group_print)"
-                if link_run "$(link_step stamp "$bowl_root" "$image" arm64)" < "$group_key" &&
-                        link_quiet "$(link_step repack "$bowl_root" "$image")"; then
-                        :
+                if link_run "$(link_step stamp "$bowl_root" "$image" arm64)" < "$group_key"; then
+                        #       The boot images are packed from the stamped image. If they
+                        #       did not pack, the phone would boot the build without its
+                        #       group while the build said it had one: nothing is started.
+                        link_quiet "$(link_step repack "$bowl_root" "$image")" ||
+                                die "$image is stamped, but the phone's boot images were not packed from it on $link_host: nothing is started"
                 else
-                        say "The phone's image is not in link group $group_name: stamping it failed on $link_host"
+                        say "The phone boots unstamped: stamping $image with link group $group_name failed on $link_host"
                 fi
         fi
         phone_mode=boot

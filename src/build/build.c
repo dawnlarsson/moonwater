@@ -467,6 +467,7 @@ static fn build_table_grow(address_any table, positive address_to room,
 
 #include "../../mobile/boot.c"
 #include "../../mobile/fastboot.c"
+#include "../../mobile/disk.c"
 
 /*
         A size, in the three units the old size helper printed.
@@ -8393,7 +8394,9 @@ static fn build_usage()
                       "    build bootimg <out> <stock> <kernel> [dtb] [cmdline] [ramdisk]\n"
                       "                                            a boot image with the stock one's numbers\n"
                       "    build fastboot <dev> <if> <out> <in> <command> [file]\n"
-                      "                                            a phone's bootloader, over usbfs\n");
+                      "                                            a phone's bootloader, over usbfs\n"
+                      "    build phonedisk <out> <bytes> <sector> <efi image> [device tree]\n"
+                      "                                            a phone's userdata as an install, sparse\n");
         log_flush();
 }
 
@@ -8414,6 +8417,8 @@ static fn build_usage()
       "bootimg-info: usage: build bootimg-info <boot.img>\n") \
     X(BOOTIMG, "bootimg", 5, 8, false, false, \
       "bootimg: usage: build bootimg <out> <stock boot.img> <kernel> [dtb] [cmdline] [ramdisk]\n") \
+    X(PHONEDISK, "phonedisk", 6, 7, false, false, \
+      "phonedisk: usage: build phonedisk <out> <bytes> <sector> <efi image> [device tree]\n") \
     X(FASTBOOT, "fastboot", 7, 8, false, false, \
       "fastboot: usage: build fastboot <usb device> <interface> <out endpoint> <in endpoint> <command> [file]\n") \
     X(SWITCHES, "switches", 2, 3, true, false, \
@@ -8561,6 +8566,9 @@ b32 main()
                                 return build_bootimg(arguments[2], arguments[3], arguments[4],
                                                      count > 5 ? arguments[5] : null, count > 6 ? arguments[6] : null,
                                                      count > 7 ? arguments[7] : null);
+                        case BUILD_PHONEDISK:
+                                return build_phonedisk(arguments[2], arguments[3], arguments[4], arguments[5],
+                                                       count > 6 ? arguments[6] : null);
                         case BUILD_FASTBOOT:
                                 return build_fastboot(arguments[2], arguments[3], arguments[4], arguments[5],
                                                       arguments[6], count > 7 ? arguments[7] : null);
