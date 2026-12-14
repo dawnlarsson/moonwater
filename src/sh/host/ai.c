@@ -1353,60 +1353,166 @@ static b32 ai_proxy_upstream(b32 client_fd, const struct ai_route address_to rt,
         return true;
 }
 
+/* The most one request may hold: an eighth of physical memory (sysinfo keeps
+   totalram at byte 32 and mem_unit at byte 104), so a local client that
+   never stops sending is refused, not followed into the swap. */
+static positive ai_request_most(void)
+{
+        p64 info[14];
+
+        memory_fill(info, 0, sizeof(info));
+        if (system_call_1(syscall(sysinfo), (positive)info) != 0)
+                return (positive)1 << 30;
+
+        positive unit = (p32)info[13] ? (p32)info[13] : 1;
+
+        return info[4] / 8 * unit;
+}
+
+/* One text appended to a buffer that grows; false once it cannot. */
+static bool ai_text_add(p8 address_to address_to text, positive address_to room,
+                        positive address_to used, string_address piece)
+{
+        positive length = string_length(piece);
+
+        if (*used + length + 1 > *room &&
+            !memory_reserve((address_any address_to)text, room, *used, *used + length + 1, 1, 8192))
+                return false;
+        memory_copy(*text + *used, piece, length);
+        *used += length;
+        (*text)[*used] = end;
+        return true;
+}
+
+/* The request whole, however many segments it came in: the head up to its
+   blank line, then as much body as its Content-Length says. The buffer
+   grows with what arrives, never ahead of it, so a length that is claimed
+   and not sent costs nothing. A request with no Content-Length is what came
+   with its head. */
 static fn ai_serve_client(b32 client_fd)
 {
         static struct ai_inventory inv;
-        char req[16384];
-        bipolar got;
-        positive hdr_end;
+        p8 address_to req = null;
+        positive room = 0;
+        positive got = 0;
+        positive want = 0;
+        positive most = ai_request_most();
+        bipolar hdr_end = -1;
+        const char address_to refused = null;
 
         (void)network_stream_timeout(client_fd, 15, 0);
-        got = socket_receive(client_fd, req, sizeof(req) - 1, 0, null, null);
-        if (got <= 0)
-                return;
-        req[got] = 0;
-        hdr_end = (positive)http_parse_header_end(req, (positive)got);
-        if (hdr_end == 0 || hdr_end > (positive)got)
-                return ai_send_http(client_fd, "400 Bad Request", "{\"error\":\"malformed request\"}\n");
-
-        if (memory_compare_ascii_case(req, "GET /health ", 12) == 0)
-                return ai_send_http(client_fd, "200 OK", "{\"status\":\"ok\"}\n");
-
-        if (memory_compare_ascii_case(req, "GET /v1/models ", 15) == 0)
+        for (;;)
         {
-                char json[8192];
-                ai_discover(&inv);
-                json[0] = 0;
-                string_append_bounded((string_address)json, (string_address) "{\"object\":\"list\",\"data\":[", sizeof(json));
-                for (positive m = 0; m < inv.model_count; m++)
+                if (got + 1 >= most)
                 {
-                        if (m > 0)
-                                string_append_bounded((string_address)json, (string_address) ",", sizeof(json));
-                        string_append_bounded((string_address)json, (string_address) "{\"id\":\"", sizeof(json));
-                        string_append_bounded((string_address)json, (string_address)inv.models[m].name, sizeof(json));
-                        string_append_bounded((string_address)json, (string_address) "\",\"object\":\"model\",\"owned_by\":\"", sizeof(json));
-                        string_append_bounded((string_address)json, (string_address)inv.models[m].source, sizeof(json));
-                        string_append_bounded((string_address)json, (string_address) "\"}", sizeof(json));
+                        refused = "413 Content Too Large";
+                        break;
                 }
-                string_append_bounded((string_address)json, (string_address) "]}\n", sizeof(json));
-                return ai_send_http(client_fd, "200 OK", json);
+                if (room - got < 4096 + 1 &&
+                    !memory_reserve((address_any address_to)&req, &room, got, got + 4096 + 1, 1, 16384))
+                {
+                        refused = "503 Service Unavailable";
+                        break;
+                }
+
+                positive ask = room - got - 1;
+
+                if (hdr_end >= 0 && want - got < ask)
+                        ask = want - got;
+
+                bipolar r = socket_receive(client_fd, req + got, ask, 0, null, null);
+
+                if (r <= 0)
+                        break;
+                got += (positive)r;
+                req[got] = end;
+                if (hdr_end < 0)
+                {
+                        hdr_end = http_parse_header_end(req, got);
+                        if (hdr_end < 0)
+                                continue;
+
+                        positive length = 0;
+                        string_address field = http_header(req, (positive)hdr_end,
+                                                           (string_address) "Content-Length",
+                                                           address_of length, null);
+                        positive body = 0;
+
+                        for (positive i = 0; field && i < length; i++)
+                        {
+                                if (field[i] < '0' || field[i] > '9' || body > (positive_max - 9) / 10)
+                                {
+                                        refused = "400 Bad Request";
+                                        break;
+                                }
+                                body = body * 10 + (positive)(field[i] - '0');
+                        }
+                        if (refused)
+                                break;
+                        if (body >= most)
+                        {
+                                refused = "413 Content Too Large";
+                                break;
+                        }
+                        want = (positive)hdr_end + body;
+                }
+                if (got >= want)
+                        break;
+        }
+        if (!refused && (hdr_end <= 0 || got < want))
+                refused = "400 Bad Request";
+        if (refused)
+        {
+                ai_send_http(client_fd, refused,
+                             refused[0] == '4' && refused[2] == '3' ? "{\"error\":\"request too large\"}\n"
+                             : refused[0] == '5' ? "{\"error\":\"out of memory\"}\n"
+                                                 : "{\"error\":\"malformed request\"}\n");
+                memory_release((address_any address_to)&req, &room, &got, 1);
+                return;
         }
 
-        if (memory_compare_ascii_case(req, "POST /v1/chat/completions ", 26) == 0)
+        if (memory_compare_ascii_case(req, "GET /health ", 12) == 0)
+                ai_send_http(client_fd, "200 OK", "{\"status\":\"ok\"}\n");
+        else if (memory_compare_ascii_case(req, "GET /v1/models ", 15) == 0)
+        {
+                p8 address_to json = null;
+                positive json_room = 0;
+                positive json_used = 0;
+                bool ok;
+
+                ai_discover(&inv);
+                ok = ai_text_add(&json, &json_room, &json_used, "{\"object\":\"list\",\"data\":[");
+                for (positive m = 0; ok && m < inv.model_count; m++)
+                        ok = (m == 0 || ai_text_add(&json, &json_room, &json_used, ",")) &&
+                             ai_text_add(&json, &json_room, &json_used, "{\"id\":\"") &&
+                             ai_text_add(&json, &json_room, &json_used, (string_address)inv.models[m].name) &&
+                             ai_text_add(&json, &json_room, &json_used, "\",\"object\":\"model\",\"owned_by\":\"") &&
+                             ai_text_add(&json, &json_room, &json_used, (string_address)inv.models[m].source) &&
+                             ai_text_add(&json, &json_room, &json_used, "\"}");
+                ok = ok && ai_text_add(&json, &json_room, &json_used, "]}\n");
+                if (ok)
+                        ai_send_http(client_fd, "200 OK", (const char address_to)json);
+                else
+                        ai_send_http(client_fd, "503 Service Unavailable", "{\"error\":\"out of memory\"}\n");
+                memory_release((address_any address_to)&json, &json_room, &json_used, 1);
+        }
+        else if (memory_compare_ascii_case(req, "POST /v1/chat/completions ", 26) == 0)
         {
                 struct ai_route rt;
                 char want_model[AI_NAME_MAX];
-                const char address_to body = req + hdr_end;
-                positive body_len = (positive)got - hdr_end;
+                const char address_to body = (const char address_to)req + hdr_end;
+                positive body_len = got - (positive)hdr_end;
+
                 ai_json_extract_model(body, body_len, want_model, sizeof(want_model));
                 ai_discover(&inv);
                 if (!ai_route_pick(&inv, want_model[0] ? want_model : null, AI_TIER_EXTERNAL, &rt))
-                        return ai_send_http(client_fd, "503 Service Unavailable", "{\"error\":\"no ai route available\"}\n");
-                if (!ai_proxy_upstream(client_fd, &rt, body, body_len))
-                        return ai_send_http(client_fd, "502 Bad Gateway", "{\"error\":\"upstream unreachable\"}\n");
-                return;
+                        ai_send_http(client_fd, "503 Service Unavailable", "{\"error\":\"no ai route available\"}\n");
+                else if (!ai_proxy_upstream(client_fd, &rt, body, body_len))
+                        ai_send_http(client_fd, "502 Bad Gateway", "{\"error\":\"upstream unreachable\"}\n");
         }
-        ai_send_http(client_fd, "404 Not Found", "{\"error\":\"not found\"}\n");
+        else
+                ai_send_http(client_fd, "404 Not Found", "{\"error\":\"not found\"}\n");
+        memory_release((address_any address_to)&req, &room, &got, 1);
 }
 
 static b32 ai_serve(unsigned short port)
