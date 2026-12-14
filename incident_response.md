@@ -41,6 +41,32 @@ Times are UTC unless a `+02:00` follows. Commit times are the author dates in
 
 ## Log
 
+### MW-2026-232: a tree walk that stopped early gave its discard stack, a mapping of its own, to the allocator's free shelves
+
+| | |
+|---|---|
+| Status | Fixed, 2026-12-14, the commit that adds this entry (`git log -S 'MW-2026-232' -- incident_response.md`); the fix itself is `4bcaee8c8` (`lib.util: parallel_tree_discard gives its stack back with memory_release`) |
+| Class | CWE-762 (mismatched memory management routines), CWE-590 (free of memory not on the heap) |
+| Attacker | whoever lays out a tree that a pooled walk (find, du, ls -R and the other tree tools) stops early in: a reader that closes the pipe, `find -quit`, a directory that cannot be reopened. They choose the depth and the fan-out, and so the stack's size; they do not write its neighbouring bytes |
+| Exposed since | `b39059b46` (2026-11-19, `lib.util.c: fix ten bugs and maximize lib.c asm reuse`), which moved the discard stack onto `memory_reserve` |
+| Reachable | `parallel_tree_discard` (src/lib.util.c), called by `parallel_tree` when a walk stops with records still standing |
+| Tests that fail without it | `CHECK_lock` (`sh test/run lock`): its tree rows stop a walk 600 directories deep; without the fix the arm64 native run dies with SIGSEGV in `memory_give` under `lock_tree` and the lane prints no verdict on any machine |
+
+**What it was.** `memory_reserve` grows a store as an anonymous mapping of its own, page-aligned, with no allocator tag in
+front of it, and `memory_release` is its free. The discard freed it with `memory_give`, which reads the size-class tag from
+the eight bytes below the pointer. With the page in front unmapped, that load faulted. With it mapped, its last eight bytes
+were read as a class: a small one pushed the mapping onto the thread's free shelf, where a later `memory_take` of that class
+could hand out the same pages again while they were also unmapped or reused, and a large one sent it to
+`allocator_give_slow` as a mapping it never made.
+
+**The fix.** The discard gives the stack back with `memory_release`, which unmaps the store `memory_reserve` grew.
+
+**Severity.** Medium. Any early-stopped deep walk crashed where the page before the stack was unmapped; where it was mapped,
+the allocator could give one region out twice. No control of the bytes read as the tag has been shown.
+
+**Still open.** Other `memory_reserve` stores in src/lib.util.c are freed with `memory_release` (checked by reading); no
+build-time check ties the two together.
+
 ### MW-2026-230: a window program could change its app_id while the compositor copied it, so the identity read was a different name
 
 | | |
