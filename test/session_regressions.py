@@ -877,9 +877,9 @@ def test_compositor_and_xwm_invariants():
           "wayland_latch_defer(defer)" in wlh)
     check("Spark hi-res scroll deduplicates low-res REL_WHEEL/REL_HWHEEL",
           "REL_WHEEL_HI_RES" in read_text("src/moonwater/moonwater.c"))
-    check("Bowl /tmp mode=1777, BOWL_ENV_DEFAULTS>=32, rlimits & QT_QPA_PLATFORM dedup (ntsync is Proton 11's own: no variable for it)",
+    check("Bowl /tmp mode=1777, environment sized by what it holds, rlimits & QT_QPA_PLATFORM dedup (ntsync is Proton 11's own: no variable for it)",
           all(s in read_text("src/bowl.c") for s in
-              ('string_equals(point->target, "/tmp")', "BOWL_ENV_DEFAULTS 32", "BOWL_NOFILE_TARGET ((p64)1048576)",
+              ('string_equals(point->target, "/tmp")', "bowl_env_vector(count + BOWL_VAR_LC_ALL", "BOWL_NOFILE_TARGET ((p64)1048576)",
                "have_qt_platform", "QT_QPA_PLATFORM=wayland", "0x10de")) and
           "export PROTON_USE_NTSYNC=" not in read_text("src/bowl.c"))
 

@@ -2222,6 +2222,78 @@ static fn chrome_profile(void)
                 check("A capability-less bowl strips /bowls/bin and / from PATH so unprivileged wrappers never leak [Bowl] errors to stdout",
                       stripped_ok);
         }
+        {
+                //      More variables than the old table's 512 and a PATH longer than its 4 KiB: each step still does its work.
+                enum { MANY = 700, PATH_BYTES = 9000 };
+                string_address address_to many = calloc(MANY + 1, sizeof(string_address));
+                p8 address_to names = calloc(MANY, 16);
+                p8 address_to long_path = malloc(PATH_BYTES + 64);
+                string_address address_to got = null;
+                positive length = 0;
+                p8 grown = many && names && long_path;
+
+                if (grown)
+                {
+                        length = (positive)snprintf((char *)long_path, 64, "PATH=" BOWL_EXPOSE_DIRECTORY ":/bin");
+                        while (length + 5 < PATH_BYTES)
+                                memory_copy(long_path + length, ":/opt", 5), length += 5;
+                        long_path[length] = 0;
+                        many[0] = "BOWL_CAPABILITIES=none";
+                        many[1] = long_path;
+                        for (positive at = 2; at < MANY; at++)
+                                snprintf((char *)names + at * 16, 16, "V%u=x", (unsigned)at), many[at] = names + at * 16;
+                        got = bowl_without_exposed_path(many);
+                        grown &= got != many && string_has_prefix(bowl_env_value(got, "PATH"), "/bin:/opt") &&
+                                 string_length(bowl_env_value(got, "PATH")) == length - 5 - sizeof(BOWL_EXPOSE_DIRECTORY ":") + 1;
+                        got = bowl_with_local_path(got);
+                        grown &= string_has_prefix(bowl_env_value(got, "PATH"), "/usr/local/bin:/bin:/opt");
+                        got = bowl_environment(got);
+                        grown &= got && bowl_env_value(got, "HOME") && bowl_env_value(got, "V699") &&
+                                 string_has_prefix(bowl_env_value(got, "PATH"), "/usr/local/bin:");
+                }
+                check("A launch with 700 variables and a 9000-byte PATH still gets /usr/local/bin first, the /bowls/bin strip and the "
+                      "session's defaults (a table of 512 and a 4 KiB PATH skipped all three silently)",
+                      grown);
+                free(many), free(names), free(long_path);
+        }
+        {
+                //      A file read whole however long (the grants file was cut at 4 KiB, workarounds at 2, hosts at 4, accounts at 16),
+                //      and a program's own workaround line read whatever the length of its name (the key was 96 bytes).
+                static const char path[] = "/tmp/bowl-read-all-check";
+                enum { BYTES = 70000 };
+                p8 address_to text = malloc(BYTES);
+                p8 app[201];
+                byte_store store = {0};
+                bipolar handle = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+                p8 whole = text && handle >= 0;
+
+                if (whole)
+                {
+                        for (positive at = 0; at < BYTES; at++)
+                                text[at] = (p8)('a' + at % 26);
+                        text[BYTES - 1] = '\n';
+                        whole = write(handle, text, BYTES) == BYTES;
+                }
+                if (handle >= 0)
+                        close(handle);
+                whole &= bowl_read_host((string_address)path, address_of store) == BYTES && store.used == BYTES &&
+                         !memory_compare(store.bytes, text, BYTES) && store.bytes[BYTES] == 0;
+                byte_store_release(address_of store);
+                unlink(path);
+                whole &= bowl_read_host("/tmp", address_of store) == -22;
+                memory_fill(app, 'g', 200), app[200] = 0;
+                {
+                        p8 line[300];
+                        positive length = (positive)snprintf((char *)line, sizeof(line), "libc-shim on\n%s:libc-shim off\n", (char *)app);
+
+                        whole &= !bowl_workaround_for(line, length, (string_address)app, "libc-shim", true) &&
+                                 bowl_workaround_for(line, length, "other", "libc-shim", false);
+                }
+                check("A machine's file is read whole past every old buffer (70000 bytes), a directory is refused, and a program "
+                      "of a 200-byte name has its own workaround line",
+                      whole);
+                free(text);
+        }
         positive nodes = chrome_line(chrome ? chrome->session : null, "/dev/dri/renderD*");
         string_address grant = nodes ? chrome->session[nodes - 1] : (string_address)"";
 
@@ -4219,8 +4291,10 @@ static fn station_confinement(void)
 
 static fn bowl_hardened_and_limits_rows(void)
 {
-        check("system resource limits target NOFILE=1048576 and MEMLOCK=512M (raised for Proton's esync and the audio server's locked pages)",
-              SYSTEM_NOFILE_TARGET == 1048576 && SYSTEM_MEMLOCK_TARGET == (512ULL << 20));
+        check("system resource limits target NOFILE=1048576 and MEMLOCK a quarter of the machine's memory, 512M where it cannot be "
+              "read (raised for Proton's esync, the audio server's locked pages and an emulator's fastmem)",
+              SYSTEM_NOFILE_TARGET == 1048576 && SYSTEM_MEMLOCK_TARGET >= (64ULL << 20) &&
+                  SYSTEM_MEMLOCK_TARGET == bowl_memlock_target());
         check("bowl_wayland_offered returns a valid boolean without crashing",
               bowl_wayland_offered() == 0 || bowl_wayland_offered() == 1);
 #if MOONWATER_STRICT_BOWL >= STRICT_TIGHT

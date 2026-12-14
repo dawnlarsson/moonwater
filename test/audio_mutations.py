@@ -317,7 +317,6 @@ M = [
     ("bowl", "a session with its own everything else not offered the sound server", "                missing += offer_sound && !have_sound;\n", ""),
     ("bowl", "the program's own sound server not seen", "if (bowl_env_named(inherited[at], BOWL_SOUND_VARIABLE))\n                        have_sound = true;", "if (0)\n                        have_sound = true;"),
     ("bowl", "the sound server's socket said wrong", "\"=unix:\" BOWL_SOUND_SOCKET", "\"=\" BOWL_SOUND_SOCKET"),
-    ("bowl", "no room kept for what is offered", "#define BOWL_ENV_DEFAULTS 13", "#define BOWL_ENV_DEFAULTS 12"),
     ("bowl", "the bus offered with no socket", "return system_access_at(AT_FDCWD, (string_address)BOWL_SESSION_BUS_SOCKET, 0) >= 0;", "return true;"),
     ("control", 'a source muted as a sink', 'return ctl_index_send(c, CTL_COMMAND_SET_SOURCE_MUTE, CTL_NONE, 1, source, muted);', 'return ctl_index_send(c, CTL_COMMAND_SET_SINK_MUTE, CTL_NONE, 1, source, muted);'),
     ("control", "a source's volume sent to the sink", 'return ctl_device_volume(c, CTL_COMMAND_SET_SOURCE_VOLUME, source, volume);', 'return ctl_device_volume(c, CTL_COMMAND_SET_SINK_VOLUME, source, volume);'),

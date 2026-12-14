@@ -391,6 +391,41 @@ static bipolar bowl_slurp_in_root(string_address root, string_address path,
 }
 
 /*
+        A regular file read whole into a store that grows with it, a terminator after its bytes: no length is refused but the
+        process's memory. Takes the descriptor (or the open's negative) and closes it. The length, or a negative: -22 for what
+        is not a regular file, which as a FIFO would hold the read. Every reader here once had a fixed buffer, and past it the
+        file read as empty or cut short and was then written back that way.
+*/
+static bipolar bowl_read_all(bipolar handle, byte_store address_to into)
+{
+        system_path_identity facts;
+        bipolar got;
+
+        if (handle < 0)
+                return handle;
+        got = system_path_identity_at(handle, (string_address) "", SYSTEM_PATH_AT_EMPTY_PATH,
+                                      SYSTEM_PATH_STATX_TYPE, address_of facts);
+        if (got >= 0 && (facts.mode & 0170000) != 0100000)
+                got = -22;
+        if (got >= 0)
+                got = file_store_read((positive)handle, into);
+        system_close(handle);
+        return got < 0 ? got : (bipolar)into->used;
+}
+
+//      A guest's file, read whole as the guest names it (bowl_slurp_in_root).
+static bipolar bowl_read_in_root(string_address root, string_address path, byte_store address_to into)
+{
+        return bowl_read_all(bowl_open_in_root(root, path, FILE_READ | O_NONBLOCK | O_CLOEXEC), into);
+}
+
+//      A file of the machine's, read whole, its last component never a link.
+static bipolar bowl_read_host(string_address path, byte_store address_to into)
+{
+        return bowl_read_all(system_open_at(AT_FDCWD, path, FILE_READ | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW), into);
+}
+
+/*
         Whether a guest program can be run, asked the way it will be run: as
         though root were /. A Nix profile is links to absolute /nix/store
         paths, which from the host name nothing, so asking the host path
@@ -1462,7 +1497,6 @@ static bipolar bowl_fast_layer(string_address root, string_address layer)
         launch, bound over the two in the view and removed.
 */
 #define BOWL_ACCOUNTS_DIRECTORY "/run/bowl-accounts"
-#define BOWL_ACCOUNTS_ROOM 16384
 #define BOWL_HOST_ETC "/run/bowl-etc"
 
 static b32 bowl_write_bytes(string_address path, string_address text,
@@ -1642,12 +1676,13 @@ static positive bowl_accounts_add(p8 address_to text, positive used,
         are read as bowl_slurp_in_root reads the guest's conf files, regular
         and without waiting: they were opened blocking, so a FIFO a guest made
         at its /etc/passwd held every launch of its programs, and the bus,
-        which reads every bowl's, for every bowl.
+        which reads every bowl's, for every bowl. Every file is read whole and
+        the merge grows with what is added: a passwd or group over 16 KiB was
+        cut mid-line, and the accounts past it were missing or cut short.
 */
 static fn bowl_accounts_prepare(string_address root, bool every)
 {
-        static p8 text[BOWL_ACCOUNTS_ROOM * 2];
-        static p8 other[BOWL_ACCOUNTS_ROOM + 1];
+        byte_store text = {0}, other = {0};
         p8 path[BOWL_PATH_LIMIT];
 
         bowl_quiet = true;
@@ -1680,28 +1715,29 @@ static fn bowl_accounts_prepare(string_address root, bool every)
                    the one that view bound over it. */
                 got = path_join(host, sizeof(host), BOWL_HOST_ETC,
                                 bowl_accounts[at].name)
-                          ? file_read_once_at(AT_FDCWD, host, text,
-                                              BOWL_ACCOUNTS_ROOM)
+                          ? bowl_read_all(system_open_at(AT_FDCWD, host, FILE_READ | O_NONBLOCK | O_CLOEXEC), address_of text)
                           : -1;
                 if (got < 0)
-                        got = file_read_once_at(AT_FDCWD, bowl_accounts[at].path,
-                                                text, BOWL_ACCOUNTS_ROOM);
+                        got = bowl_read_all(system_open_at(AT_FDCWD, bowl_accounts[at].path, FILE_READ | O_NONBLOCK | O_CLOEXEC),
+                                            address_of text);
                 if (got < 0)
                         continue;
                 used = (positive)got;
 
                 for (string_address from = root;;)
                 {
-                        bipolar more = bowl_slurp_in_root(from, bowl_accounts[at].path,
-                                                          other, sizeof(other));
+                        bipolar more = bowl_read_in_root(from, bowl_accounts[at].path, address_of other);
+                        string_address alias = every ? from + sizeof(BOWL_ROOT_PREFIX) - 1 : null;
+                        positive lines = 1;
 
-                        if (more > 0)
-                                used = bowl_accounts_add(text, used,
-                                                         sizeof(text),
-                                                         (string_address)other,
-                                                         (positive)more,
-                                                         every ? from + sizeof(BOWL_ROOT_PREFIX) - 1
-                                                               : null);
+                        //      Room for every line of it, each with the alias and its end, after a line end.
+                        for (positive k = 0; more > 0 && k < (positive)more; k++)
+                                lines += other.bytes[k] == '\n';
+                        if (more > 0 &&
+                            byte_store_reserve(address_of text, used + 1 + (positive)more +
+                                                                    lines * ((alias ? string_length(alias) + 1 : 0) + 1), 4096))
+                                used = bowl_accounts_add(text.bytes, used, text.room, (string_address)other.bytes,
+                                                         (positive)more, alias);
                         if (!every)
                                 break;
                         if (!walking)
@@ -1718,9 +1754,11 @@ static fn bowl_accounts_prepare(string_address root, bool every)
                 if (used != (positive)got &&
                     bowl_accounts_path(path, sizeof(path),
                                        bowl_accounts[at].name) &&
-                    !bowl_write_bytes(path, (string_address)text, used))
+                    !bowl_write_bytes(path, (string_address)text.bytes, used))
                         bowl_accounts_made |= (p8)(1 << at);
         }
+        byte_store_release(address_of text);
+        byte_store_release(address_of other);
         bowl_quiet = false;
 }
 
@@ -2311,7 +2349,6 @@ static bipolar bowl_input_mask(void)
 */
 #define BOWL_PAD_STAGE "/dev/input/.moonwater"
 #define BOWL_PAD_TEXT 4096
-#define BOWL_PAD_WAIT_MS 2000
 
 static bipolar bowl_pad_go = -1;   // the launch's end of the pipe that tells the keeper the namespace is made
 static bipolar bowl_pad_done = -1; // and of the one the keeper answers on when the view is made
@@ -2908,8 +2945,11 @@ static fn bowl_pad_keeper_start(p32 owner)
 
 /*
         The view the keeper makes, asked for once the launch's namespace is
-        made: whether it was made, in BOWL_PAD_WAIT_MS. A launch with no keeper,
-        or whose keeper failed, is given the mask.
+        made: whether it was made. A launch with no keeper, or whose keeper
+        failed, is given the mask. No clock: the keeper alone holds done's
+        write end, and it either says the view is made or ends, which closes
+        it. (It was 2 s, and a keeper starved that long by a shader compile or
+        an install started the game with no pads.)
 */
 static bool bowl_pad_keeper_ready(void)
 {
@@ -2920,11 +2960,11 @@ static bool bowl_pad_keeper_ready(void)
                 return false;
         if (system_write_once(bowl_pad_go, &byte, 1) == 1)
         {
-                system_poll_descriptor wanted = {(b32)bowl_pad_done, SYSTEM_POLL_READ, 0};
-                timespec wait = {BOWL_PAD_WAIT_MS / 1000, (BOWL_PAD_WAIT_MS % 1000) * 1000000};
+                bipolar got;
 
-                ready = system_poll_wait(address_of wanted, 1, address_of wait, null) == 1 &&
-                        system_read_once(bowl_pad_done, &byte, 1) == 1;
+                while ((got = system_read_once(bowl_pad_done, &byte, 1)) == -4) // EINTR
+                        ;
+                ready = got == 1;
         }
         system_close(bowl_pad_go);
         system_close(bowl_pad_done);
@@ -3075,8 +3115,32 @@ static b32 bowl_env_named(string_address entry, string_address name)
 #define BOWL_USER_ID 1000
 #define BOWL_USER_ID_TEXT "1000"
 #define BOWL_USER_NAME "user"
-#define BOWL_ENV_ROOM 512
-#define BOWL_ENV_DEFAULTS 32
+
+/*      An environment vector of room entries, the terminator counted, sized by what the block holds: no count of variables and
+        no length of PATH is refused. Past 511 variables a fixed table of 512 handed the block back as it came, so the session's
+        sockets, the libc shim and /usr/local/bin went silently missing (a CI runner's or a module system's environment). The
+        launch is one process that then execs, so nothing is given back. */
+static address_any bowl_env_take(positive bytes)
+{
+        address_any block = memory_take(bytes);
+
+        if (!block)
+        {
+                bowl_refuse("no memory left for the program's environment\n");
+                exit(1);
+        }
+        return block;
+}
+
+static string_address address_to bowl_env_vector(positive room)
+{
+        return (string_address address_to)bowl_env_take(room * sizeof(string_address));
+}
+
+static p8 address_to bowl_env_text(positive bytes)
+{
+        return (p8 address_to)bowl_env_take(bytes);
+}
 
 static p8 bowl_runtime_path[sizeof(BOWL_RUNTIME_DIR) + 20]
     __attribute__((section(".bss.hot")));
@@ -3388,12 +3452,13 @@ static fn bowl_hosts_write_in(string_address root, string_address name,
                                   "::1 localhost ip6-localhost ip6-loopback\n";
         p8 hosts[BOWL_PATH_LIMIT];
         p8 hostname[BOWL_PATH_LIMIT];
-        static p8 text[4096];
+        p8 line[64 + 1];
+        byte_store store = {0};
+        p8 address_to text;
         positive used = 0;
         positive length = string_length(name);
 
         bool have = false;
-        bool whole = true;
 
         if (!bowl_root_path(hosts, sizeof(hosts), root, "/etc/hosts") ||
             !bowl_root_path(hostname, sizeof(hostname), root, "/etc/hostname"))
@@ -3406,14 +3471,21 @@ static fn bowl_hosts_write_in(string_address root, string_address name,
                 return;
         if (keep)
         {
-                bipolar got = bowl_slurp_in_root(root, "/etc/hosts", text,
-                                                 sizeof(text) - 99);
+                //      Whole, however long (an ad-blocking hosts list is megabytes): it was read into 4 KiB, and a longer
+                //      file never had the machine's line added, so the bowl's own name went to DNS and waited.
+                bipolar got = bowl_read_in_root(root, "/etc/hosts", address_of store);
 
-                //      A file that filled the room has more behind it, and
-                //      written back it would lose that: the machine's line
-                //      is not added to it.
-                whole = got < (bipolar)(sizeof(text) - 100);
                 used = got > 0 ? (positive)got : 0;
+        }
+        //      The file, a line end, the fixed lines or the machine's line, whichever is longer.
+        if (!byte_store_reserve(address_of store, used + sizeof(fixed) + 10 + length + 2, 64))
+        {
+                byte_store_release(address_of store);
+                return;
+        }
+        text = store.bytes;
+        if (keep)
+        {
                 for (positive at = 0; at + length <= used && !have; at++)
                         have = !memory_compare(text + at, name, length) &&
                                (!at || text[at - 1] == ' ' || text[at - 1] == '\t') &&
@@ -3423,7 +3495,7 @@ static fn bowl_hosts_write_in(string_address root, string_address name,
                         text[used++] = '\n';
         }
         bowl_quiet = true;
-        if (!have && whole)
+        if (!have)
         {
                 if (!used)
                 {
@@ -3440,11 +3512,12 @@ static fn bowl_hosts_write_in(string_address root, string_address name,
                 }
                 bowl_write_bytes(hosts, text, used);
         }
+        byte_store_release(address_of store);
         if (length)
         {
-                memory_copy(text, name, length);
-                text[length] = '\n';
-                bowl_write_bytes(hostname, text, length + 1);
+                memory_copy(line, name, length);
+                line[length] = '\n';
+                bowl_write_bytes(hostname, line, length + 1);
         }
         bowl_quiet = false;
 }
@@ -3491,15 +3564,16 @@ static fn bowl_session_hosts(void)
         controller at all. The old file is still read where the new is missing,
         and the next change of a grant writes the new one and takes it away.
 
-        Read by the launcher as root before the user is dropped, bounded: a
-        file over BOWL_INPUT_GRANTS_LIMIT is no grant at all, and a line that
-        is not exactly "input" and the root is no grant either, so a second
-        word, a trailing byte, another root or a control character names
-        nothing. A missing file grants nothing.
+        Read by the launcher as root before the user is dropped, whole, as
+        long as it is: only root writes it. (It was read into 4 KiB, and a
+        file past that was no grant at all, so the grant of about the 130th
+        bowl took every bowl's controllers away.) A line that is not exactly
+        "input" and the root is no grant, so a second word, a trailing byte,
+        another root or a control character names nothing. A missing file
+        grants nothing.
 */
 #define BOWL_INPUT_GRANTS "/root/bowl.input"
 #define BOWL_INPUT_GRANTS_BEFORE "/etc/moonwater/input-bowls" // where it was, lost at every boot: read when the new one is missing
-#define BOWL_INPUT_GRANTS_LIMIT 4096
 #define BOWL_INPUT_WORD "input "
 
 /* The line a root is granted by, its trailing slash taken off, or 0 when the root is too long to name. */
@@ -3516,71 +3590,72 @@ static positive bowl_input_line(string_address root, p8 address_to line, positiv
         return (positive)(sizeof(BOWL_INPUT_WORD) - 1 + length);
 }
 
-/* The grants file, read whole into text: its length, or -1 when it is missing or over the limit. */
-static bipolar bowl_input_read(p8 address_to text)
+/* The grants file, read whole into text: its length, or a negative when it is missing or cannot be read. */
+static bipolar bowl_input_read(byte_store address_to text)
 {
-        //      The read keeps one byte back for the end of the text, so a file
-        //      of LIMIT + 1 bytes comes back as LIMIT + 1 and is over.
-        bipolar got = file_slurp_regular_at(AT_FDCWD, BOWL_INPUT_GRANTS, text,
-                                            BOWL_INPUT_GRANTS_LIMIT + 2, O_NOFOLLOW);
+        bipolar got = bowl_read_host(BOWL_INPUT_GRANTS, text);
 
         if (got < 0 && system_access_at(AT_FDCWD, BOWL_INPUT_GRANTS, 0) < 0)
-                got = file_slurp_regular_at(AT_FDCWD, BOWL_INPUT_GRANTS_BEFORE, text,
-                                            BOWL_INPUT_GRANTS_LIMIT + 2, O_NOFOLLOW);
-
-        if (got < 0 || got > BOWL_INPUT_GRANTS_LIMIT)
-                return -1;
+                got = bowl_read_host(BOWL_INPUT_GRANTS_BEFORE, text);
         return got;
 }
 
 /* Whether the grants file names the bowl at root: a whole line, exactly. */
 static bool bowl_input_granted(string_address root)
 {
-        static p8 text[BOWL_INPUT_GRANTS_LIMIT + 2];
+        byte_store store = {0};
+        p8 address_to text;
         p8 want[BOWL_PATH_LIMIT];
         positive want_length = bowl_input_line(root, want, sizeof(want));
         bipolar got;
+        bool granted = false;
 
         if (!want_length)
                 return false;
-        got = bowl_input_read(text);
-        if (got <= 0)
-                return false;
-
-        for (positive at = 0; at < (positive)got;)
+        got = bowl_input_read(address_of store);
+        text = store.bytes;
+        for (positive at = 0; got > 0 && at < (positive)got && !granted;)
         {
                 positive stop = at + memory_span_without_byte(text + at, '\n', (positive)got - at);
 
-                if (stop - at == want_length && memory_compare(text + at, want, want_length) == 0)
-                        return true;
+                granted = stop - at == want_length && memory_compare(text + at, want, want_length) == 0;
                 at = stop + (stop < (positive)got);
         }
-        return false;
+        byte_store_release(address_of store);
+        return granted;
 }
 
 /*
         Grants or takes away the input group for the bowl at root: the file is
         rewritten without the bowl's line, and with it when granted. Refused,
-        and left as it was, when it is over the limit (a file that was
-        edited by hand past it is not Moonwater's to rewrite).
+        and left as it was, when it is there and cannot be read (not a regular
+        file, or a read that failed): what is in it is not known, so it is not
+        Moonwater's to rewrite.
 */
 static b32 bowl_input_grant(string_address root, bool granted)
 {
-        static p8 text[BOWL_INPUT_GRANTS_LIMIT + 2];
+        byte_store store = {0};
+        p8 address_to text;
         p8 want[BOWL_PATH_LIMIT];
         positive want_length = bowl_input_line(root, want, sizeof(want));
         positive used = 0;
         bipolar got;
+        b32 failed;
 
         if (!want_length)
                 return bowl_refuse("the bowl's root is too long to name\n");
-        got = bowl_input_read(text);
+        got = bowl_input_read(address_of store);
         if (got < 0)
         {
                 if (system_access_at(AT_FDCWD, BOWL_INPUT_GRANTS, 0) >= 0)
-                        return bowl_refuse("the input grants file is too big to change\n");
+                        return byte_store_release(address_of store),
+                               bowl_refuse("the input grants file cannot be read, so it is left as it is\n");
                 got = 0;
         }
+        //      Room for the line added: the lines kept are compacted in place, never past where they were read.
+        if (!byte_store_reserve(address_of store, (positive)got + want_length + 2, 64))
+                return byte_store_release(address_of store), bowl_refuse("no memory left for the input grants\n");
+        text = store.bytes;
 
         system_remove_at(AT_FDCWD, BOWL_INPUT_GRANTS_BEFORE, 0);
         for (positive at = 0; at < (positive)got;)
@@ -3589,8 +3664,6 @@ static b32 bowl_input_grant(string_address root, bool granted)
 
                 if (!(stop - at == want_length && memory_compare(text + at, want, want_length) == 0))
                 {
-                        if (used + (stop - at) + 1 > BOWL_INPUT_GRANTS_LIMIT)
-                                return bowl_refuse("the input grants file is too big to change\n");
                         memory_copy(text + used, text + at, stop - at);
                         used += stop - at;
                         text[used++] = '\n';
@@ -3599,8 +3672,6 @@ static b32 bowl_input_grant(string_address root, bool granted)
         }
         if (granted)
         {
-                if (used + want_length + 1 > BOWL_INPUT_GRANTS_LIMIT)
-                        return bowl_refuse("the input grants file is full\n");
                 memory_copy(text + used, want, want_length);
                 used += want_length;
                 text[used++] = '\n';
@@ -3609,12 +3680,15 @@ static b32 bowl_input_grant(string_address root, bool granted)
         {
                 //      Nothing left to grant: the file goes, and a file that was
                 //      already gone is no failure.
-                if (system_remove_at(AT_FDCWD, BOWL_INPUT_GRANTS, 0) < 0 &&
-                    system_access_at(AT_FDCWD, BOWL_INPUT_GRANTS, 0) >= 0)
-                        return bowl_refuse("the input grants file could not be removed\n");
-                return 0;
+                failed = system_remove_at(AT_FDCWD, BOWL_INPUT_GRANTS, 0) < 0 &&
+                                 system_access_at(AT_FDCWD, BOWL_INPUT_GRANTS, 0) >= 0
+                             ? bowl_refuse("the input grants file could not be removed\n")
+                             : 0;
         }
-        return bowl_write_bytes(BOWL_INPUT_GRANTS, (string_address)text, used);
+        else
+                failed = bowl_write_bytes(BOWL_INPUT_GRANTS, (string_address)text, used);
+        byte_store_release(address_of store);
+        return failed;
 }
 
 static fn bowl_session_identity(void)
@@ -3977,9 +4051,13 @@ static bool bowl_wa_timerslack = true;
 static bool bowl_wa_mailbox = false;
 static bool bowl_wa_glthread = false;
 
-static bool bowl_workaround_in(const p8 address_to text, positive got, string_address name, bool default_on)
+//      The line "name on|off", or "app:name on|off" when app is given; the key is matched where it stands, so no length of a
+//      program's name is too long for its own line.
+static bool bowl_workaround_in(const p8 address_to text, positive got, string_address app, string_address name, bool default_on)
 {
         positive at = 0;
+        positive alen = app ? string_length(app) : 0;
+        positive skip = alen ? alen + 1 : 0;
         positive nlen = string_length(name);
 
         while (at < got)
@@ -3992,10 +4070,11 @@ static bool bowl_workaround_in(const p8 address_to text, positive got, string_ad
                 len = at - start;
                 if (at < got)
                         at++;
-                if (len > nlen && !memory_compare(text + start, name, nlen) && text[start + nlen] == ' ')
+                if (len > skip + nlen && (!alen || (!memory_compare(text + start, app, alen) && text[start + alen] == ':')) &&
+                    !memory_compare(text + start + skip, name, nlen) && text[start + skip + nlen] == ' ')
                 {
-                        positive vlen = len - nlen - 1;
-                        const p8 address_to val = text + start + nlen + 1;
+                        positive vlen = len - skip - nlen - 1;
+                        const p8 address_to val = text + start + skip + nlen + 1;
 
                         if (vlen == 3 && !memory_compare(val, "off", 3))
                                 return false;
@@ -4008,35 +4087,19 @@ static bool bowl_workaround_in(const p8 address_to text, positive got, string_ad
 
 static bool bowl_workaround_for(const p8 address_to text, positive got, string_address app, string_address name, bool default_on)
 {
-        if (app && app[0])
-        {
-                p8 key[96];
-                positive alen = string_length(app);
-                positive nlen = string_length(name);
-
-                if (alen + 1 + nlen < sizeof(key))
-                {
-                        memory_copy(key, app, alen);
-                        key[alen] = ':';
-                        memory_copy(key + alen + 1, name, nlen);
-                        key[alen + 1 + nlen] = end;
-                        //      The program's own line, when it has one: then the answer is the same whatever the default
-                        //      is. It was != here, which took the default whenever the program had no line, so a line for
-                        //      every program ("libc-shim off", "mesa-glthread on") did nothing for any program a bowl
-                        //      started by name.
-                        if (bowl_workaround_in(text, got, (string_address)key, true) ==
-                            bowl_workaround_in(text, got, (string_address)key, false))
-                                return bowl_workaround_in(text, got, (string_address)key, default_on);
-                }
-        }
-        return bowl_workaround_in(text, got, name, default_on);
+        //      The program's own line, when it has one: then the answer is the same whatever the default is. It was != here,
+        //      which took the default whenever the program had no line, so a line for every program ("libc-shim off",
+        //      "mesa-glthread on") did nothing for any program a bowl started by name.
+        if (app && app[0] && bowl_workaround_in(text, got, app, name, true) == bowl_workaround_in(text, got, app, name, false))
+                return bowl_workaround_in(text, got, app, name, default_on);
+        return bowl_workaround_in(text, got, null, name, default_on);
 }
 
 /* Read /root/workarounds once (before bowl_become_user drops root, so a 0700 /root still works). */
 static fn bowl_workarounds_load(string_address program)
 {
-        p8 text[2048];
-        bipolar fd;
+        byte_store store = {0};
+        p8 address_to text;
         bipolar got;
         string_address app = null;
 
@@ -4052,18 +4115,17 @@ static fn bowl_workarounds_load(string_address program)
                                 slash = p + 1;
                 app = slash;
         }
-        fd = system_open_at(AT_FDCWD, BOWL_WORKAROUNDS_PATH,
-                            FILE_READ | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-        if (fd < 0)
-                return;
-        got = system_read_retry((positive)fd, text, sizeof(text) - 1);
-        system_close((positive)fd);
-        if (got <= 0)
-                return;
-        bowl_wa_libc_shim = bowl_workaround_for(text, (positive)got, app, "libc-shim", true);
-        bowl_wa_timerslack = bowl_workaround_for(text, (positive)got, app, "bowl-timerslack", true);
-        bowl_wa_mailbox = bowl_workaround_for(text, (positive)got, app, "vk-mailbox", false);
-        bowl_wa_glthread = bowl_workaround_for(text, (positive)got, app, "mesa-glthread", false);
+        //      Whole, as long as it is: it was read into 2 KiB, and every line past that (about the 80th) did nothing.
+        got = bowl_read_host(BOWL_WORKAROUNDS_PATH, address_of store);
+        text = store.bytes;
+        if (got > 0)
+        {
+                bowl_wa_libc_shim = bowl_workaround_for(text, (positive)got, app, "libc-shim", true);
+                bowl_wa_timerslack = bowl_workaround_for(text, (positive)got, app, "bowl-timerslack", true);
+                bowl_wa_mailbox = bowl_workaround_for(text, (positive)got, app, "vk-mailbox", false);
+                bowl_wa_glthread = bowl_workaround_for(text, (positive)got, app, "mesa-glthread", false);
+        }
+        byte_store_release(address_of store);
 }
 
 enum
@@ -4082,7 +4144,7 @@ enum
 static string_address address_to bowl_environment(
     string_address address_to inherited)
 {
-        static string_address mixed[BOWL_ENV_ROOM];
+        string_address address_to mixed;
         static const struct
         {
                 string_address name;
@@ -4133,7 +4195,7 @@ static string_address address_to bowl_environment(
         bool have_display = false;
         bool offer[BOWL_OPT_GATES];
         string_address language;
-        positive n = 0;
+        positive n = 0, count = 0;
         b32 skipped = false;
 
         bowl_workarounds_load(null);
@@ -4149,7 +4211,10 @@ static string_address address_to bowl_environment(
 
         bowl_session_fill();
 
-        for (positive at = 0; inherited && inherited[at]; at++)
+        while (inherited && inherited[count])
+                count++;
+        mixed = bowl_env_vector(count + BOWL_VAR_LC_ALL + array_count(optional_env) + 1);
+        for (positive at = 0; at < count; at++)
         {
                 positive which;
 
@@ -4167,21 +4232,6 @@ static string_address address_to bowl_environment(
                 for (positive k = 0; k < array_count(optional_env); k++)
                         if (bowl_env_named(inherited[at], optional_env[k].name))
                                 have_opt[k] = true;
-
-                /*  Out of room. Handing back the block as it
-                    arrived is only safe while nothing has been
-                    dropped from it: once an entry has been refused,
-                    returning the original puts that entry back into
-                    the guest, which is the whole of what the refusal
-                    was for. What fit is then what is passed. */
-                if (n + 1 >= BOWL_ENV_ROOM)
-                {
-                        if (!skipped)
-                                return inherited;
-                        mixed[n] = null;
-                        return mixed;
-                }
-
                 mixed[n++] = inherited[at];
         }
 
@@ -4196,13 +4246,6 @@ static string_address address_to bowl_environment(
                                    !(optional_env[k].skip_if_display && have_display);
                 if (!skipped && !missing)
                         return inherited;
-                if (n + missing + 1 > BOWL_ENV_ROOM)
-                {
-                        if (!skipped)
-                                return inherited;
-                        mixed[n] = null;
-                        return mixed;
-                }
         }
 
         for (positive at = 0; at < BOWL_VAR_LC_ALL; at++)
@@ -4532,8 +4575,8 @@ static bool bowl_path_is_bowl_entry(string_address at, positive length)
 */
 static string_address address_to bowl_with_local_path(string_address address_to environment)
 {
-        static string_address with[BOWL_ENV_ROOM];
-        static p8 path[4096];
+        string_address address_to with;
+        p8 address_to path;
         static const char local_bin[] = "/usr/local/bin";
         positive count = 0, length;
         b32 path_at = -1;
@@ -4545,7 +4588,7 @@ static string_address address_to bowl_with_local_path(string_address address_to 
                         path_at = (b32)count;
                 count++;
         }
-        if (!environment || path_at < 0 || count + 1 > BOWL_ENV_ROOM)
+        if (!environment || path_at < 0)
                 return environment;
         value = environment[path_at] + sizeof("PATH=") - 1;
         for (positive pos = 0; value[pos];)
@@ -4559,8 +4602,8 @@ static string_address address_to bowl_with_local_path(string_address address_to 
                 pos += value[pos] == ':';
         }
         length = string_length(value);
-        if (sizeof("PATH=") - 1 + sizeof(local_bin) + length >= sizeof(path))
-                return environment;
+        with = bowl_env_vector(count + 1);
+        path = bowl_env_text(sizeof("PATH=") + sizeof(local_bin) + length);
         memory_copy(path, "PATH=", sizeof("PATH=") - 1);
         memory_copy(path + sizeof("PATH=") - 1, local_bin, sizeof(local_bin) - 1);
         path[sizeof("PATH=") - 1 + sizeof(local_bin) - 1] = length ? ':' : 0;
@@ -4580,9 +4623,9 @@ static string_address address_to bowl_with_local_path(string_address address_to 
 static string_address address_to bowl_without_exposed_path(
     string_address address_to environment)
 {
-        static string_address clean[BOWL_ENV_ROOM];
+        string_address address_to clean;
         static const p8 fallback[] = "/bin:/usr/bin";
-        static p8 path[4096];
+        p8 address_to path;
         string_address value;
         positive out = sizeof("PATH=") - 1;
         positive count = 0;
@@ -4598,9 +4641,11 @@ static string_address address_to bowl_without_exposed_path(
                         path_at = (b32)count;
                 count++;
         }
-        if (path_at < 0 || count + 1 > BOWL_ENV_ROOM)
+        if (path_at < 0)
                 return environment;
         value = environment[path_at] + sizeof("PATH=") - 1;
+        //      What is kept is never longer than the value, and the fallback stands in only for nothing kept.
+        path = bowl_env_text(sizeof("PATH=") + sizeof(fallback) + string_length(value));
         for (positive pos = 0; value[pos];)
         {
                 positive start = pos;
@@ -4615,9 +4660,6 @@ static string_address address_to bowl_without_exposed_path(
                 }
                 else
                 {
-                        positive need = (any ? 1 : 0) + len;
-                        if (out + need >= sizeof(path))
-                                return environment;
                         if (any)
                                 path[out++] = ':';
                         if (len)
@@ -4633,8 +4675,6 @@ static string_address address_to bowl_without_exposed_path(
         memory_copy(path, "PATH=", sizeof("PATH=") - 1);
         if (!any)
         {
-                if (out + sizeof(fallback) > sizeof(path))
-                        return environment;
                 memory_copy(path + out, fallback, sizeof(fallback));
         }
         else
@@ -4642,6 +4682,7 @@ static string_address address_to bowl_without_exposed_path(
                 path[out] = 0;
         }
         out = 0;
+        clean = bowl_env_vector(count + 1);
         for (positive at = 0; at < count; at++)
         {
                 if (string_has_prefix(environment[at], "PATH="))
@@ -4687,7 +4728,7 @@ static bool bowl_has(string_address root, string_address path);
 static string_address address_to bowl_with_libc_shim(string_address root, string_address address_to environment)
 {
 #if X64
-        static string_address with[BOWL_ENV_ROOM];
+        string_address address_to with;
         static const p8 variable[] = "LD_PRELOAD=";
         static const p8 musl_library[] = BOWL_LIBC_SHIM_LIBRARY;
         static const p8 glibc_library[] = BOWL_LIBC_SHIM_GLIBC_LIBRARY;
@@ -4708,8 +4749,6 @@ static string_address address_to bowl_with_libc_shim(string_address root, string
         for (; environment[count]; count++)
                 if (!before && string_has_prefix(environment[count], "LD_PRELOAD="))
                         before = environment[count] + sizeof(variable) - 1;
-        if (count + 2 > BOWL_ENV_ROOM)
-                return environment;
         if (before)
                 for (string_address entry = before; *entry;)
                 {
@@ -4724,9 +4763,8 @@ static string_address address_to bowl_with_libc_shim(string_address root, string
                                 entry++;
                 }
         length = sizeof(variable) - 1 + library_size + (before && *before ? 1 + string_length(before) : 0);
-        merged = (p8 address_to)memory_take(length + 1);
-        if (!merged)
-                return environment;
+        merged = bowl_env_text(length + 1);
+        with = bowl_env_vector(count + 2);
         memory_copy(merged, variable, sizeof(variable) - 1);
         memory_copy(merged + sizeof(variable) - 1, library, library_size);
         if (before && *before)
@@ -5209,7 +5247,7 @@ static fn bowl_own_namespace(void)
 #define BOWL_RLIMIT_NICE 13
 #define BOWL_RLIMIT_RTPRIO 14
 #define BOWL_NOFILE_TARGET ((p64)1048576)
-#define BOWL_MEMLOCK_TARGET ((p64)512 * 1024 * 1024)
+#define BOWL_MEMLOCK_FALLBACK ((p64)512 * 1024 * 1024) // only where /proc/meminfo cannot be read
 #define BOWL_NICE_TARGET ((p64)40)
 #define BOWL_RTPRIO_TARGET ((p64)35)
 
@@ -5237,9 +5275,26 @@ static fn bowl_raise_rlimit(positive resource, p64 target)
         }
 }
 
+/*
+        What a bowl's programs may lock: a quarter of the machine's memory (MemTotal). It was 512 MiB on every machine, where an
+        emulator's fastmem (RPCS3, Dolphin), io_uring's fixed buffers or a VM on a 64 GB machine stopped; a quarter leaves the
+        machine three to run on.
+*/
+static p64 bowl_memlock_target(void)
+{
+        p8 text[4096];
+        p64 total = file_slurp_once_at(AT_FDCWD, (string_address) "/proc/meminfo", text, sizeof(text)) > 0
+                        ? bowl_meminfo_bytes(text, "MemTotal:")
+                        : 0;
+
+        return total ? total / 4 : BOWL_MEMLOCK_FALLBACK;
+}
+//      The machine's own limit (src/sh/system.c) is raised to the same, so a bowl's launch has the hard limit to raise to.
+#define BOWL_MEMLOCK_TARGET bowl_memlock_target()
+
 static fn bowl_resource_limits(void)
 {
-        static const struct
+        const struct
         {
                 positive resource;
                 p64 target;
@@ -5404,7 +5459,6 @@ static b32 bowl_launch(string_address root, string_address program,
 
 
 
-#define BOWL_TEXT 131072
 /* For a pacman mirror list with no live server: the machine's own port's. */
 #if X64
 #define BOWL_GEO_MIRROR \
@@ -5800,13 +5854,11 @@ static bool bowl_isolation_keyword(string_address line)
                bowl_keyword(line, "DisableSandboxSyscalls");
 }
 
+#define BOWL_ISOLATION_TEXT "DisableSandboxFilesystem\nDisableSandboxSyscalls\n"
+
 static bool bowl_put_isolation(byte_store address_to out)
 {
-        string_address text =
-            "DisableSandboxFilesystem\n"
-            "DisableSandboxSyscalls\n";
-
-        return byte_store_append_exact(out, text, string_length(text));
+        return byte_store_append_exact(out, BOWL_ISOLATION_TEXT, sizeof(BOWL_ISOLATION_TEXT) - 1);
 }
 
 static bool bowl_options_keyword(string_address text, string_address word)
@@ -6066,9 +6118,7 @@ static bool bowl_resolv_compose(byte_store address_to out, p8 address_to host,
 static b32 bowl_write_resolv(string_address root)
 {
         p8 path[BOWL_PATH_LIMIT];
-        static p8 host[4096];
-        static p8 buffer[4096];
-        byte_store out = {buffer, sizeof(buffer), 0};
+        byte_store host = {0}, out = {0};
         bipolar got;
         bipolar failed;
 
@@ -6084,16 +6134,17 @@ static b32 bowl_write_resolv(string_address root)
                 return_if(failed < 0, bowl_fail(etc, failed));
         }
 
-        //      The host's own, read as a file and not waited for: a FIFO at the name is no resolv.conf.
-        got = file_slurp_regular_at(AT_FDCWD, "/etc/resolv.conf", host, sizeof(host), 0);
-        if (got > 0 && (positive)got >= sizeof(host))
-                got = (bipolar)(sizeof(host) - 1);
-        if (got > 0)
-                host[got] = end;
-        if (!bowl_resolv_compose(address_of out, host, got))
-                return bowl_refuse("resolv.conf is too long\n");
-
-        failed = bowl_write_bytes(path, out.bytes, out.used);
+        //      The host's own, whole, read as a file and not waited for: a FIFO at the name is no resolv.conf. (It was cut at
+        //      4 KiB, and a server named past that was not the bowl's.) What is written is at most every line with its end,
+        //      or the fallback.
+        got = bowl_read_all(system_open_at(AT_FDCWD, "/etc/resolv.conf", FILE_READ | O_NONBLOCK | O_CLOEXEC), address_of host);
+        if (!byte_store_reserve(address_of out, (got > 0 ? (positive)got : 0) + 64, 64) ||
+            !bowl_resolv_compose(address_of out, host.bytes, got))
+                failed = bowl_refuse("no memory left for resolv.conf\n");
+        else
+                failed = bowl_write_bytes(path, out.bytes, out.used);
+        byte_store_release(address_of host);
+        byte_store_release(address_of out);
         if (!failed)
         {
                 p8 name[66];
@@ -6211,38 +6262,52 @@ static positive bowl_write_localtime_all(positive address_to refused)
         return written;
 }
 
-/* Shared scratch for single-threaded distro config rewriting (avoids 256 KiB stack frames). */
-static p8 bowl_conf_text[BOWL_TEXT];
-static p8 bowl_conf_out[BOWL_TEXT];
+/*
+        A guest's distribution conf read whole for a rewrite (mirrorlist, pacman.conf), and the room its rewrite is written
+        into: both as long as the file. They were 128 KiB each, and a longer mirrorlist (a hand-merged reflector list) or
+        pacman.conf refused the bowl's setup. Its length, or the failure said, with nothing held.
+*/
+static bipolar bowl_conf_read(string_address root, string_address rel, string_address path,
+                              byte_store address_to text)
+{
+        bipolar got = bowl_read_in_root(root, rel, text);
+
+        if (got <= 0)
+        {
+                byte_store_release(text);
+                bowl_fail(path, got < 0 ? got : -ERROR_NO_ENTRY);
+                return -1;
+        }
+        return got;
+}
 
 static b32 bowl_write_mirror(string_address root)
 {
         p8 path[BOWL_PATH_LIMIT];
-        byte_store out = {bowl_conf_out, sizeof(bowl_conf_out), 0};
+        byte_store in = {0}, out = {0};
+        p8 address_to text;
         bipolar got;
         positive at = 0;
         bool live = false;
+        b32 failed;
 
         if (!bowl_root_path(path, sizeof(path), root, "/etc/pacman.d/mirrorlist"))
                 return bowl_refuse("bowl path is too long\n");
 
-        got = bowl_slurp_in_root(root, "/etc/pacman.d/mirrorlist",
-                                 bowl_conf_text, sizeof(bowl_conf_text));
-        return_if(got <= 0, bowl_fail(path, got < 0 ? got : -ERROR_NO_ENTRY));
-
-        return_if((positive)got >= sizeof(bowl_conf_text) - 1,
-                  bowl_refuse("mirrorlist is too long\n"));
-        bowl_conf_text[got] = end;
+        got = bowl_conf_read(root, "/etc/pacman.d/mirrorlist", path, address_of in);
+        if (got < 0)
+                return 1;
+        text = in.bytes;
 
         while (at < (positive)got)
         {
                 bool commented = false;
                 positive start = at;
 
-                at += memory_span_without_byte(bowl_conf_text + at, '\n',
+                at += memory_span_without_byte(text + at, '\n',
                                                (positive)got - at);
 
-                if (bowl_keyword(bowl_line_word(bowl_conf_text + start,
+                if (bowl_keyword(bowl_line_word(text + start,
                                                 address_of commented),
                                  "Server") &&
                     !commented)
@@ -6251,14 +6316,18 @@ static b32 bowl_write_mirror(string_address root)
                 at = at + (at < (positive)got);
         }
 
-        if ((!live &&
-             !byte_store_append_exact(address_of out, BOWL_GEO_MIRROR,
-                                      string_length(BOWL_GEO_MIRROR))) ||
-            !byte_store_append_exact(address_of out, bowl_conf_text,
-                                     (positive)got))
-                return bowl_refuse("mirrorlist is too long\n");
-
-        return bowl_write_bytes(path, out.bytes, out.used);
+        if (!byte_store_reserve(address_of out, sizeof(BOWL_GEO_MIRROR) + (positive)got, 64))
+                failed = bowl_refuse("no memory left for the mirrorlist\n");
+        else
+        {
+                if (!live)
+                        byte_store_append_exact(address_of out, BOWL_GEO_MIRROR, string_length(BOWL_GEO_MIRROR));
+                byte_store_append_exact(address_of out, text, (positive)got);
+                failed = bowl_write_bytes(path, out.bytes, out.used);
+        }
+        byte_store_release(address_of in);
+        byte_store_release(address_of out);
+        return failed;
 }
 
 static fn bowl_clear_lock(string_address root, string_address rel)
@@ -6448,9 +6517,11 @@ static b32 bowl_configure(string_address root)
 static b32 bowl_write_apk(string_address root)
 {
         p8 path[BOWL_PATH_LIMIT];
-        static p8 existing[4096];
+        byte_store store = {0};
+        p8 address_to existing;
         bipolar got;
         positive at = 0;
+        bool own = false;
         string_address text =
             "https://dl-cdn.alpinelinux.org/alpine/latest-stable/main\n"
             "https://dl-cdn.alpinelinux.org/alpine/latest-stable/community\n";
@@ -6458,25 +6529,24 @@ static b32 bowl_write_apk(string_address root)
         if (!bowl_root_path(path, sizeof(path), root, "/etc/apk/repositories"))
                 return bowl_refuse("bowl path is too long\n");
 
-        got = bowl_slurp_in_root(root, "/etc/apk/repositories", existing, sizeof(existing));
-        if (got > 0 && (positive)got >= sizeof(existing))
-                got = (bipolar)(sizeof(existing) - 1);
-        if (got > 0)
-                existing[got] = end;
-        while (got > 0 && at < (positive)got)
+        //      Whole: it was cut at 4 KiB, and a file whose first live https line came later was written over with the two
+        //      defaults, the person's own repositories gone.
+        got = bowl_read_in_root(root, "/etc/apk/repositories", address_of store);
+        existing = store.bytes;
+        while (got > 0 && at < (positive)got && !own)
         {
                 bool commented = false;
                 string_address word =
                     bowl_line_word(existing + at, address_of commented);
 
-                if (!commented && !string_compare_max(word, "https://", 8))
-                        return 0;
-
+                own = !commented && !string_compare_max(word, "https://", 8);
                 at += memory_span_without_byte(existing + at, '\n',
                                                (positive)got - at);
                 at = at + (at < (positive)got);
         }
-
+        byte_store_release(address_of store);
+        if (own)
+                return 0;
         return bowl_write_bytes(path, text, string_length(text));
 }
 
@@ -6502,44 +6572,26 @@ static b32 bowl_write_apt(string_address root)
         return bowl_write_bytes(path, text, string_length(text));
 }
 
-static b32 bowl_write_pacman(string_address root)
+/*
+        pacman.conf with the isolation lines in [options]: into out, which holds the file, a "#" for each of its lines, the
+        [options] head and the lines (bowl_write_pacman reserves that), so no append here falls short.
+*/
+static b32 bowl_pacman_compose(p8 address_to text, bipolar got, byte_store address_to out)
 {
-        p8 path[BOWL_PATH_LIMIT];
-        byte_store out = {bowl_conf_out, sizeof(bowl_conf_out), 0};
-        bipolar got;
         positive at = 0;
         bool seen_options = false;
         bool injected = false;
-
-        if (!bowl_root_path(path, sizeof(path), root, "/etc/pacman.conf"))
-                return bowl_refuse("bowl path is too long\n");
-
-        got = bowl_slurp_in_root(root, "/etc/pacman.conf", bowl_conf_text,
-                                 sizeof(bowl_conf_text));
-        return_if(got <= 0, bowl_fail(path, got < 0 ? got : -ERROR_NO_ENTRY));
-
-        return_if((positive)got >= sizeof(bowl_conf_text) - 1,
-                  bowl_refuse("pacman.conf is too long\n"));
-        bowl_conf_text[got] = end;
-
-        /*
-                Pacman only reads these from [options]. Appending them after
-                [extra] is a no-op and prints "directive not recognized".
-        */
-        if (bowl_options_keyword(bowl_conf_text, "DisableSandboxFilesystem") &&
-            bowl_options_keyword(bowl_conf_text, "DisableSandboxSyscalls"))
-                return 0;
 
         while (at < (positive)got)
         {
                 bool commented = false;
                 positive start = at;
                 positive stop = start + memory_span_without_byte(
-                                            bowl_conf_text + start, '\n',
+                                            text + start, '\n',
                                             (positive)got - start);
                 string_address word;
 
-                word = bowl_line_word(bowl_conf_text + start,
+                word = bowl_line_word(text + start,
                                       address_of commented);
 
                 if (!commented && word[0] == '[')
@@ -6549,11 +6601,10 @@ static b32 bowl_write_pacman(string_address root)
                         else if (!injected)
                         {
                                 if ((!seen_options &&
-                                     !byte_store_append_exact(address_of out,
+                                     !byte_store_append_exact(out,
                                                               "[options]\n", 10)) ||
-                                    !bowl_put_isolation(address_of out))
-                                        return bowl_refuse(
-                                            "pacman.conf is too long\n");
+                                    !bowl_put_isolation(out))
+                                        return 1;
                                 injected = true;
                         }
                 }
@@ -6568,14 +6619,14 @@ static b32 bowl_write_pacman(string_address root)
                     bowl_keyword(word, "CheckSpace"))
                 {
                         if (!commented &&
-                            !byte_store_append_exact(address_of out, "#", 1))
-                                return bowl_refuse("pacman.conf is too long\n");
+                            !byte_store_append_exact(out, "#", 1))
+                                return 1;
                 }
 
-                if (!byte_store_append_exact(address_of out,
-                                             bowl_conf_text + start,
+                if (!byte_store_append_exact(out,
+                                             text + start,
                                              stop - start + (stop < (positive)got)))
-                        return bowl_refuse("pacman.conf is too long\n");
+                        return 1;
 
                 at = stop + (stop < (positive)got);
         }
@@ -6583,12 +6634,43 @@ static b32 bowl_write_pacman(string_address root)
         if (!injected)
         {
                 if ((!seen_options &&
-                     !byte_store_append_exact(address_of out, "[options]\n", 10)) ||
-                    !bowl_put_isolation(address_of out))
-                        return bowl_refuse("pacman.conf is too long\n");
+                     !byte_store_append_exact(out, "[options]\n", 10)) ||
+                    !bowl_put_isolation(out))
+                        return 1;
         }
+        return 0;
+}
 
-        return bowl_write_bytes(path, out.bytes, out.used);
+static b32 bowl_write_pacman(string_address root)
+{
+        p8 path[BOWL_PATH_LIMIT];
+        byte_store in = {0}, out = {0};
+        bipolar got;
+        b32 failed = 0;
+
+        if (!bowl_root_path(path, sizeof(path), root, "/etc/pacman.conf"))
+                return bowl_refuse("bowl path is too long\n");
+        got = bowl_conf_read(root, "/etc/pacman.conf", path, address_of in);
+        if (got < 0)
+                return 1;
+
+        /*
+                Pacman only reads these from [options]. Appending them after
+                [extra] is a no-op and prints "directive not recognized".
+        */
+        if (!(bowl_options_keyword(in.bytes, "DisableSandboxFilesystem") &&
+              bowl_options_keyword(in.bytes, "DisableSandboxSyscalls")))
+        {
+                if (!byte_store_reserve(address_of out, 2 * (positive)got + 1 + sizeof("[options]\n") +
+                                                            sizeof(BOWL_ISOLATION_TEXT), 64) ||
+                    bowl_pacman_compose(in.bytes, got, address_of out))
+                        failed = bowl_refuse("no memory left for pacman.conf\n");
+                else
+                        failed = bowl_write_bytes(path, out.bytes, out.used);
+        }
+        byte_store_release(address_of in);
+        byte_store_release(address_of out);
+        return failed;
 }
 
 /*
@@ -6632,25 +6714,27 @@ static b32 bowl_write_multilib(string_address root)
 {
 #if X64
         p8 path[BOWL_PATH_LIMIT];
+        byte_store in = {0};
         bipolar got;
         bipolar handle;
         positive length;
+        bool has, ends_line;
 
         if (!bowl_root_path(path, sizeof(path), root, "/etc/pacman.conf"))
                 return bowl_refuse("bowl path is too long\n");
 
-        got = bowl_slurp_in_root(root, "/etc/pacman.conf", bowl_conf_text,
-                                 sizeof(bowl_conf_text));
-        return_if(got <= 0, bowl_fail(path, got < 0 ? got : -ERROR_NO_ENTRY));
-        return_if((positive)got >= sizeof(bowl_conf_text) - 1,
-                  bowl_refuse("pacman.conf is too long\n"));
-        bowl_conf_text[got] = end;
-        if (bowl_multilib_has(bowl_conf_text, (positive)got))
+        got = bowl_conf_read(root, "/etc/pacman.conf", path, address_of in);
+        if (got < 0)
+                return 1;
+        has = bowl_multilib_has(in.bytes, (positive)got);
+        ends_line = in.bytes[got - 1] == '\n';
+        byte_store_release(address_of in);
+        if (has)
                 return 0;
 
         handle = bowl_open_in_root(root, "/etc/pacman.conf", FILE_APPEND | O_CLOEXEC);
         return_if(handle < 0, bowl_fail(path, handle));
-        if (got > 0 && bowl_conf_text[got - 1] != '\n' &&
+        if (!ends_line &&
             system_write_all((positive)handle, "\n", 1) != 1)
         {
                 system_close(handle);
@@ -9769,7 +9853,7 @@ static fn bowl_bus_services(string_address root)
 */
 static fn bowl_bus_accounts(string_address root)
 {
-        static p8 text[BOWL_ACCOUNTS_ROOM * 2];
+        byte_store text = {0};
         p8 chosen[BOWL_PATH_LIMIT];
         p8 pid_text[32];
         p8 path[BOWL_PATH_LIMIT];
@@ -9802,28 +9886,8 @@ static fn bowl_bus_accounts(string_address root)
 
                 if (!(bowl_accounts_made & (1 << at)) || !bowl_accounts_path(path, sizeof(path), bowl_accounts[at].name))
                         continue;
-                {
-                        bipolar src = system_open_at(AT_FDCWD, path,
-                                                     FILE_READ | O_NOFOLLOW | O_CLOEXEC);
-
-                        got = 0;
-                        if (src < 0)
-                                got = -1;
-                        while (src >= 0 && (positive)got < sizeof(text))
-                        {
-                                bipolar chunk = system_read_once(src, text + got,
-                                                                 sizeof(text) - (positive)got);
-                                if (chunk <= 0)
-                                {
-                                        if (chunk < 0)
-                                                got = -1;
-                                        break;
-                                }
-                                got += chunk;
-                        }
-                        if (src >= 0)
-                                system_close(src);
-                }
+                //      Whole: it was read into 32 KiB, and what was past that was cut from the bus's own files.
+                got = bowl_read_host(path, address_of text);
                 system_remove_at(AT_FDCWD, path, 0);
                 memory_copy(target, "/proc/", 6);
                 used = 6 + positive_into_string(target + 6, pid);
@@ -9834,10 +9898,11 @@ static fn bowl_bus_accounts(string_address root)
                 handle = system_open_at(AT_FDCWD, target, FILE_READ_WRITE | O_NOFOLLOW | O_CLOEXEC);
                 if (handle < 0)
                         continue;
-                if (system_write_all((positive)handle, text, (positive)got) == got)
+                if (system_write_all((positive)handle, text.bytes, (positive)got) == got)
                         system_call_2(syscall(ftruncate), (positive)handle, (positive)got);
                 system_close(handle);
         }
+        byte_store_release(address_of text);
         bowl_accounts_made = 0;
 }
 
@@ -11046,23 +11111,26 @@ static bool bowl_locale_listed(string_address text)
 
 static fn __attribute__((__noinline__)) bowl_profile_locales(string_address root)
 {
-        static p8 text[16384];
         static string_address argv[] = {"/usr/bin/locale-gen", null};
+        byte_store store = {0};
         bipolar got;
+        bool listed, ends_line;
 
         if (!bowl_has(root, "/usr/bin/locale-gen"))
                 return;
-        got = bowl_slurp_in_root(root, BOWL_LOCALE_GEN, text, sizeof(text));
-        if (got < 0 || (positive)got >= sizeof(text) - 1)
-                text[0] = end;
-        if (bowl_locale_listed(text) && bowl_has(root, BOWL_LOCALE_ARCHIVE))
+        //      Whole: past 16 KiB it read as empty, so the line went on again and locale-gen ran at every profile run.
+        got = bowl_read_in_root(root, BOWL_LOCALE_GEN, address_of store);
+        listed = got > 0 && bowl_locale_listed(store.bytes);
+        ends_line = got <= 0 || store.bytes[got - 1] == '\n';
+        byte_store_release(address_of store);
+        if (listed && bowl_has(root, BOWL_LOCALE_ARCHIVE))
                 return;
-        if (!bowl_locale_listed(text))
+        if (!listed)
         {
                 bipolar handle = bowl_open_in_root(root, BOWL_LOCALE_GEN, FILE_APPEND | O_CLOEXEC);
                 bool ok = handle >= 0;
 
-                if (ok && got > 0 && text[got - 1] != '\n')
+                if (ok && !ends_line)
                         ok = system_write_all((positive)handle, "\n", 1) == 1;
                 if (ok)
                         ok = system_write_all((positive)handle, BOWL_LOCALE_LINE "\n", sizeof(BOWL_LOCALE_LINE)) ==
@@ -23671,7 +23739,6 @@ bowl_steam_overlay_gl_install(const struct bowl_profile address_to profile)
 #define BOWL_SHADERS_DONE "/.cache/moonwater-shaders" // under $HOME: the identity the caches were last warmed for
 #define BOWL_SHADERS_REPLAY "/.local/share/Steam/ubuntu12_64/fossilize_replay"
 #define BOWL_SHADERS_CACHES "/.local/share/Steam/steamapps/shadercache"
-#define BOWL_SHADERS_FILES 16
 
 static string_address const bowl_graphics_packages[] = {"mesa-", "lib32-mesa-", "vulkan-radeon-", "lib32-vulkan-radeon-", "vulkan-intel-",
                                                         "lib32-vulkan-intel-", "vulkan-nouveau-", "lib32-vulkan-nouveau-", "llvm-libs-",
@@ -23811,50 +23878,77 @@ static void bowl_shaders_nap(positive seconds)
         system_call_2(syscall(nanosleep), (positive)address_of wait, 0);
 }
 
-// The background's CPUs: every CPU past cpu0's L3 (the CCD game mode keeps); none where there is one CCD (the replay is SCHED_IDLE anyway).
-static positive bowl_shaders_cpus(unsigned long mask[2])
-{
-        p8 l3[128];
-        bipolar got = file_slurp_regular_at(AT_FDCWD, "/sys/devices/system/cpu/cpu0/cache/index3/shared_cpu_list", l3, sizeof l3 - 1, 0);
-        unsigned long first[2] = {0, 0};
-        positive count = 0, online = 0;
+/*
+        A CPU list as /sys gives it ("0-7,16-23"): each CPU it names set in bits (words longs; a CPU past them is left out),
+        and how many it names (0 for a file that cannot be read); bowl_cpu_last is one past the highest it names.
+*/
+static positive bowl_cpu_last;
 
-        mask[0] = mask[1] = 0;
-        if (got <= 0)
-                return 0;
-        l3[got] = 0;
-        for (p8 *p = l3; *p >= '0' && *p <= '9';)
+static positive bowl_cpu_list(string_address path, unsigned long address_to bits, positive words)
+{
+        byte_store store = {0};
+        bipolar got = bowl_read_all(system_open_at(AT_FDCWD, path, FILE_READ | O_NONBLOCK | O_CLOEXEC), address_of store);
+        positive count = 0;
+
+        for (p8 address_to p = got > 0 ? store.bytes : (p8 address_to) ""; *p >= '0' && *p <= '9';)
         {
-                unsigned int lo = 0, hi;
+                positive lo = 0, hi;
 
                 while (*p >= '0' && *p <= '9')
-                        lo = lo * 10 + (unsigned int)(*p++ - '0');
+                        lo = lo * 10 + (positive)(*p++ - '0');
                 hi = lo;
                 if (*p == '-')
                         for (p++, hi = 0; *p >= '0' && *p <= '9';)
-                                hi = hi * 10 + (unsigned int)(*p++ - '0');
-                for (unsigned int c = lo; c <= hi && c < 128; c++)
-                        first[c >> 6] |= 1ul << (c & 63);
+                                hi = hi * 10 + (positive)(*p++ - '0');
+                bowl_cpu_last = max(bowl_cpu_last, hi + 1);
+                for (positive c = lo; c <= hi; c++)
+                {
+                        count++;
+                        if (bits && c < words * 64)
+                                bits[c >> 6] |= 1ul << (c & 63);
+                }
                 if (*p == ',')
                         p++;
         }
-        for (unsigned int c = 0; c < 128; c++)
-        {
-                p8 path[96] = "/sys/devices/system/cpu/cpu";
-                positive at = string_length(path);
-
-                at += positive_into_string((string_address)path + at, c), path[at] = 0;
-                if (system_access_at(AT_FDCWD, (string_address)path, 0) < 0)
-                        break;
-                online++;
-                if (!(first[c >> 6] >> (c & 63) & 1))
-                        mask[c >> 6] |= 1ul << (c & 63), count++;
-        }
-        return count && count < online ? count : 0;
+        byte_store_release(address_of store);
+        return count;
 }
 
-// This process (and what it starts) at the background's priority, SCHED_IDLE, nice 19 and idle I/O, on the background's CPUs (into mask): their count.
-static positive bowl_background(unsigned long mask[2])
+/*
+        The background's CPUs, as an affinity mask sized for every CPU the machine can have (/sys's possible: it was 128 bits,
+        and on a 192-thread part CPUs 128 and up were never used), in bowl_cpu_mask: every online CPU past cpu0's L3 (the
+        CCD game mode keeps), and none where there is one CCD (the replay is SCHED_IDLE anyway). bowl_cpus_online is how many
+        are online, read from the online list: probing cpuN until one was missing undercounted a machine with a hole in it.
+*/
+static unsigned long address_to bowl_cpu_mask;
+static positive bowl_cpu_mask_bytes, bowl_cpus_online;
+
+static positive bowl_shaders_cpus(void)
+{
+        positive words, count = 0;
+        unsigned long address_to l3, address_to online;
+
+        bowl_cpus_online = 0;
+        bowl_cpu_last = 0;
+        words = bowl_cpu_list("/sys/devices/system/cpu/possible", null, 0) ? (bowl_cpu_last + 63) / 64 : 0;
+        if (!words || (!bowl_cpu_mask && !(bowl_cpu_mask = (unsigned long address_to)memory_take(3 * words * sizeof(long)))))
+                return 0;
+        bowl_cpu_mask_bytes = words * sizeof(long);
+        l3 = bowl_cpu_mask + words, online = l3 + words;
+        memory_zero(bowl_cpu_mask, 3 * words * sizeof(long));
+        bowl_cpus_online = bowl_cpu_list("/sys/devices/system/cpu/online", online, words);
+        if (!bowl_cpu_list("/sys/devices/system/cpu/cpu0/cache/index3/shared_cpu_list", l3, words))
+                return 0;
+        for (positive w = 0; w < words; w++)
+        {
+                bowl_cpu_mask[w] = online[w] & ~l3[w];
+                count += (positive)bits_counted((p64)bowl_cpu_mask[w]);
+        }
+        return count && count < bowl_cpus_online ? count : 0;
+}
+
+// This process (and what it starts) at the background's priority, SCHED_IDLE, nice 19 and idle I/O, on the background's CPUs (bowl_cpu_mask): their count.
+static positive bowl_background(void)
 {
         struct
         {
@@ -23869,8 +23963,8 @@ static positive bowl_background(unsigned long mask[2])
         system_call_3(syscall(sched_setattr), 0, (positive)address_of idle, 0);
         system_call_3(syscall(setpriority), 0, 0, 19);
         system_call_3(syscall(ioprio_set), 1, 0, (positive)3 << 13); // IOPRIO_WHO_PROCESS, IOPRIO_CLASS_IDLE
-        if ((cpus = bowl_shaders_cpus(mask)) != 0)
-                system_call_3(syscall(sched_setaffinity), 0, sizeof(unsigned long) * 2, (positive)mask);
+        if ((cpus = bowl_shaders_cpus()) != 0)
+                system_call_3(syscall(sched_setaffinity), 0, bowl_cpu_mask_bytes, (positive)bowl_cpu_mask);
         return cpus;
 }
 
@@ -23882,9 +23976,15 @@ static b32 bowl_shaders(positive count, string_address address_to arguments)
         p8 done[BOWL_PATH_LIMIT], replay[BOWL_PATH_LIMIT], caches[BOWL_PATH_LIMIT], self[BOWL_PATH_LIMIT], buffer[4096];
         positive length = bowl_graphics_stamp(BOWL_ROOT_PREFIX "arch", stamp, sizeof stamp), cpus;
         bipolar warmed_length, handle, got;
-        unsigned long mask[2];
+        //      Every .foz of a game and the whole environment, grown to what there is: a game's 17th cache file was never
+        //      warmed, and the environment stopped at 511.
+        byte_store names = {0};
+        string_address address_to argv = null, address_to env = null;
+        positive argv_room = 0, env_room = 0, inherited = 0, spent = 0;
 
         (void)count, (void)arguments;
+        while (environment && environment[inherited])
+                inherited++;
         if (!home || !bowl_root_path(done, sizeof done, home, BOWL_SHADERS_DONE) || !bowl_root_path(replay, sizeof replay, home, BOWL_SHADERS_REPLAY) ||
             !bowl_root_path(caches, sizeof caches, home, BOWL_SHADERS_CACHES) || bowl_setup_self(self, sizeof self))
                 return 1;
@@ -23893,15 +23993,14 @@ static b32 bowl_shaders(positive count, string_address address_to arguments)
             system_access_at(AT_FDCWD, (string_address)replay, BOWL_ACCESS_EXECUTE) < 0)
                 return 0;
         // The whole warm, and every replay it starts, at the background's priority: it runs only where nothing else would.
-        cpus = bowl_background(mask);
+        cpus = bowl_background();
         if ((handle = system_open_at(AT_FDCWD, (string_address)caches, FILE_READ | O_DIRECTORY | O_CLOEXEC)) < 0)
                 return 0;
         while ((got = system_call_3(syscall(getdents64), (positive)handle, (positive)buffer, sizeof buffer)) > 0)
                 for (bipolar at = 0; at < got;)
                 {
                         string_address app = (string_address)(buffer + at + 19);
-                        static p8 files[BOWL_SHADERS_FILES][BOWL_PATH_LIMIT], dir[BOWL_PATH_LIMIT], foz[BOWL_PATH_LIMIT], cache_env[BOWL_PATH_LIMIT + 32];
-                        string_address argv[BOWL_SHADERS_FILES + 8], env[512];
+                        static p8 dir[BOWL_PATH_LIMIT], foz[BOWL_PATH_LIMIT], cache_env[BOWL_PATH_LIMIT + 32];
                         p8 entries[4096], threads[8];
                         positive found = 0, envs = 0, n = 0;
                         bipolar listing, more, child;
@@ -23913,31 +24012,39 @@ static b32 bowl_shaders(positive count, string_address address_to arguments)
                             !bowl_root_path(foz, sizeof foz, dir, "/fozpipelinesv6") ||
                             (listing = system_open_at(AT_FDCWD, (string_address)foz, FILE_READ | O_DIRECTORY | O_CLOEXEC)) < 0)
                                 continue;
-                        while (found < BOWL_SHADERS_FILES && (more = system_call_3(syscall(getdents64), (positive)listing, (positive)entries, sizeof entries)) > 0)
-                                for (bipolar e = 0; e < more && found < BOWL_SHADERS_FILES;)
+                        names.used = 0;
+                        while ((more = system_call_3(syscall(getdents64), (positive)listing, (positive)entries, sizeof entries)) > 0)
+                                for (bipolar e = 0; e < more;)
                                 {
                                         string_address name = (string_address)(entries + e + 19);
-                                        positive size = string_length(name);
+                                        positive size = string_length(name), foz_length = string_length(foz);
 
                                         e += memory_load_unaligned(p16, entries + e + 16);
-                                        if (size > 4 && string_equals(name + size - 4, ".foz") && bowl_root_path(files[found], sizeof files[0], foz, "/") &&
-                                            bowl_root_path(files[found] + string_length(files[found]), sizeof files[0] - string_length(files[found]), name, ""))
+                                        if (size > 4 && string_equals(name + size - 4, ".foz") &&
+                                            byte_store_reserve(address_of names, names.used + foz_length + size + 2, 4096))
+                                        {
+                                                memory_copy(names.bytes + names.used, foz, foz_length);
+                                                names.bytes[names.used + foz_length] = '/';
+                                                memory_copy(names.bytes + names.used + foz_length + 1, name, size + 1);
+                                                names.used += foz_length + size + 2;
                                                 found++;
+                                        }
                                 }
                         system_close(listing);
-                        if (!found)
+                        if (!found || !array_store_reserve(argv, argv_room, 0, found + 6, 16) ||
+                            !array_store_reserve(env, env_room, 0, inherited + 3, 16))
                                 continue;
                         while (bowl_steam_game_running("/proc"))
                                 bowl_shaders_nap(10);
                         n = positive_into_string((string_address)threads, cpus ? cpus : 4), threads[n] = 0;
                         argv[0] = "bowl", argv[1] = BOWL_ROOT_PREFIX "arch", argv[2] = (string_address)replay, argv[3] = "--num-threads";
                         argv[4] = (string_address)threads;
-                        for (positive k = 0; k < found; k++)
-                                argv[5 + k] = (string_address)files[k];
+                        for (positive k = 0, from = 0; k < found; k++, from += string_length(names.bytes + from) + 1)
+                                argv[5 + k] = (string_address)names.bytes + from;
                         argv[5 + found] = null;
                         bowl_root_path(cache_env, sizeof cache_env, "MESA_SHADER_CACHE_DIR=", (string_address)dir);
                         env[envs++] = (string_address)cache_env, env[envs++] = "MESA_DISK_CACHE_SINGLE_FILE=1";
-                        for (positive k = 0; environment && environment[k] && envs < 511; k++)
+                        for (positive k = 0; k < inherited; k++)
                                 if (!bowl_starts(environment[k], "MESA_SHADER_CACHE_DIR=") && !bowl_starts(environment[k], "MESA_DISK_CACHE_SINGLE_FILE="))
                                         env[envs++] = environment[k];
                         env[envs] = null;
@@ -23960,6 +24067,9 @@ static b32 bowl_shaders(positive count, string_address address_to arguments)
                         }
                 }
         system_close(handle);
+        byte_store_release(address_of names);
+        array_store_release(argv, argv_room, spent);
+        array_store_release(env, env_room, spent);
         if ((handle = system_open_at_mode(AT_FDCWD, (string_address)done, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600)) >= 0)
                 system_write_once(handle, stamp, length), system_close(handle);
         return 0;
@@ -24013,7 +24123,6 @@ static b32 bowl_steam_shaders_in(string_address home)
         positive length, at, open;
         bipolar handle = -1;
         p8 address_to text;
-        unsigned long mask[2];
 
         // config.vdf: the line after the block's "{", in the indentation of the block's own lines
         if (bowl_root_path(path, sizeof path, home, BOWL_STEAM_CONFIG) && (text = bowl_text_map((string_address)path, address_of length, address_of handle)) &&
@@ -24037,17 +24146,11 @@ static b32 bowl_steam_shaders_in(string_address home)
         // steam_dev.cfg: a line of its own for the thread count
         if (bowl_root_path(path, sizeof path, home, BOWL_STEAM_DEV))
         {
-                positive cpus = bowl_shaders_cpus(mask), had = 0;
+                positive cpus = bowl_shaders_cpus();
 
-                // One CCD: half the CPUs there are
-                for (p8 entry[96] = "/sys/devices/system/cpu/cpu"; !cpus; had++)
-                {
-                        positive end_at = sizeof "/sys/devices/system/cpu/cpu" - 1;
-
-                        end_at += positive_into_string((string_address)entry + end_at, had), entry[end_at] = 0;
-                        if (system_access_at(AT_FDCWD, (string_address)entry, 0) < 0)
-                                cpus = had > 1 ? had / 2 : 1;
-                }
+                // One CCD: half the CPUs online
+                if (!cpus)
+                        cpus = bowl_cpus_online > 1 ? bowl_cpus_online / 2 : 1;
                 text = bowl_text_map((string_address)path, address_of length, address_of handle);
                 if (!text || bowl_text_find(text, length, 0, "unShaderBackgroundProcessingThreads") == length)
                 {
@@ -24346,10 +24449,9 @@ static positive bowl_prewarm_launch(string_address proc, positive reaper, positi
 static b32 bowl_prewarm(positive count, string_address address_to arguments)
 {
         positive parent = (positive)system_call_1(syscall(getppid), 0), warmed = 0;
-        unsigned long mask[2];
 
         (void)count, (void)arguments;
-        bowl_background(mask);
+        bowl_background();
         // For the session's life: its shell gone, this is another's child
         while ((positive)system_call_1(syscall(getppid), 0) == parent)
         {
