@@ -12614,7 +12614,12 @@ static fn parallel_tree_discard(parallel_tree_run address_to run,
                 parallel_tree_release(run, top);
         }
 
-        memory_give(stack);
+        //      memory_reserve's store is a mapping of its own, not an
+        //      allocator block: memory_give read a tag from the page in front
+        //      of it, faulting when that page was unmapped and shelving a
+        //      mapping as a free block when it was not.
+        memory_release((address_any address_to)address_of stack, address_of room,
+                       address_of used, sizeof(address_any));
 }
 
 pub bool parallel_tree(parallel_node_job enter, parallel_node_job leave,
