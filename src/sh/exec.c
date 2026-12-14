@@ -505,14 +505,18 @@ static PURE bool exec_debug_reaches()
         words it was written in. DEBUG reads it before those words expand,
         and the trap action itself must not replace it.
 */
-static p8 exec_bash_command[256];
+static p8 address_to exec_bash_command;
+static positive exec_bash_command_room;
 
 static COLD string_address exec_bash_command_value(positive address_to value_length)
 {
-        if (value_length)
-                *value_length = string_length(exec_bash_command);
+        string_address said = exec_bash_command ? (string_address)exec_bash_command
+                                                : (string_address) "";
 
-        return exec_bash_command;
+        if (value_length)
+                *value_length = string_length(said);
+
+        return said;
 }
 
 //      What $BASH_COMMAND says when no DEBUG trap has been keeping it: the
@@ -528,13 +532,18 @@ COLD string_address exec_bash_command_now(positive address_to value_length)
         return exec_bash_command_value(value_length);
 }
 
+//      The text grows with the command, with room kept for the end byte; a
+//      command the memory cannot hold stops where it was.
 static positive exec_bash_command_add(positive used, string_address text,
                                       positive length)
 {
-        if (length > sizeof(exec_bash_command) - 1 - used)
-                length = sizeof(exec_bash_command) - 1 - used;
+        if (used + length + 1 > exec_bash_command_room &&
+            !memory_reserve((address_any address_to)&exec_bash_command,
+                            &exec_bash_command_room, used, used + length + 1, 1, 256))
+                return used;
         if (length)
                 memory_copy(exec_bash_command + used, text, length);
+        exec_bash_command[used + length] = end;
         return used + length;
 }
 
@@ -583,9 +592,8 @@ static COLD fn exec_bash_command_from(parse_node address_to node)
         {
                 b32 word = node->word + at;
 
-                if (used && !(header && !at) &&
-                    used + 1 < sizeof(exec_bash_command))
-                        exec_bash_command[used++] = ' ';
+                if (used && !(header && !at))
+                        used = exec_bash_command_add(used, (string_address) " ", 1);
                 if (header && at == 1 && node->kind != NODE_CASE)
                         used = exec_bash_command_add(
                             used, (string_address) "in ", 3);
@@ -611,8 +619,8 @@ static COLD fn exec_bash_command_from(parse_node address_to node)
                         if (want->op >= (b32)array_count(exec_redirect_spelling) ||
                             !exec_redirect_spelling[want->op])
                                 continue;
-                        if (used && used + 1 < sizeof(exec_bash_command))
-                                exec_bash_command[used++] = ' ';
+                        if (used)
+                                used = exec_bash_command_add(used, (string_address) " ", 1);
                         if (!want->var_length && want->op != OP_ANDGREAT &&
                             want->op != OP_ANDDGREAT &&
                             want->fd != exec_redirect_fixed_fd(want->op))
@@ -623,14 +631,13 @@ static COLD fn exec_bash_command_from(parse_node address_to node)
                             used, exec_redirect_spelling[want->op],
                             string_length(exec_redirect_spelling[want->op]));
                         if (want->op != OP_GREATAND && want->op != OP_LESSAND &&
-                            want->op != OP_DLESS &&
-                            used + 1 < sizeof(exec_bash_command))
-                                exec_bash_command[used++] = ' ';
+                            want->op != OP_DLESS)
+                                used = exec_bash_command_add(used, (string_address) " ", 1);
                         used = exec_bash_command_add(used, want->text,
                                                      string_length(want->text));
                 }
 
-        exec_bash_command[used] = end;
+        (void)exec_bash_command_add(used, (string_address) "", 0);
 }
 
 static COLD fn exec_bash_command_clause(string_address clause)
@@ -639,8 +646,7 @@ static COLD fn exec_bash_command_clause(string_address clause)
 
         clause = arith_skip_space(clause);
         used = exec_bash_command_add(used, clause, string_length(clause));
-        used = exec_bash_command_add(used, (string_address) "))", 2);
-        exec_bash_command[used] = end;
+        (void)exec_bash_command_add(used, (string_address) "))", 2);
 }
 
 /*

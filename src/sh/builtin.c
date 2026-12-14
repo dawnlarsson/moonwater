@@ -4925,6 +4925,27 @@ static COLD string_address shell_machine_name()
 */
 static p8 shell_last_argument[256] HOT_STATE;
 
+/*
+        A last argument longer than that is copied whole to the heap, as bash
+        keeps any length: `mkdir -p` of a deep path and then `cd "$_"`. The
+        short copy keeps its first bytes, and the bit says which one $_ is.
+*/
+static bool shell_last_argument_spilled;
+static p8 address_to shell_last_argument_long;
+static positive shell_last_argument_room;
+
+static COLD fn shell_last_argument_spill(string_address word, positive at)
+{
+        positive length = at + string_length(word + at);
+
+        if (length + 1 > shell_last_argument_room &&
+            !memory_reserve((address_any address_to)&shell_last_argument_long,
+                            &shell_last_argument_room, 0, length + 1, 1, 1024))
+                return;
+        memory_copy(shell_last_argument_long, word, length + 1);
+        shell_last_argument_spilled = true;
+}
+
 HOT fn shell_last_argument_set(string_address word)
 {
         positive at = 0;
@@ -4947,6 +4968,17 @@ HOT fn shell_last_argument_set(string_address word)
         }
 
         shell_last_argument[at] = end;
+        shell_last_argument_spilled = false;
+        if (unlikely(word[at]))
+                shell_last_argument_spill(word, at);
+}
+
+//      $_ as it is read: the long copy when the last argument did not fit.
+static string_address shell_last_argument_now(void)
+{
+        return shell_last_argument_spilled && shell_last_argument[0]
+                   ? (string_address)shell_last_argument_long
+                   : (string_address)shell_last_argument;
 }
 
 //      The three arrays. Made the first time one is named, the same way the
@@ -5246,7 +5278,7 @@ static COLD string_address shell_dynamic_compute(const_string name, positive len
                 //      dash keeps no $_; whatever the environment gave is
                 //      an ordinary variable.
                 if (text[0] == '_' && !shell_dash_compat)
-                        return shell_dynamic_said(shell_last_argument,
+                        return shell_dynamic_said(shell_last_argument_now(),
                                                   value_length);
 
                 return null;
