@@ -713,6 +713,7 @@ static int compositor_space_activate(int screen, unsigned int sid);
 static unsigned int compositor_space_scene(unsigned int sid);
 static void compositor_cast_took(int row); // cast.c: a window of a shared Scene took a picture while its Scene is not shown
 static int compositor_mobile_holds(int row); // mobile.c: an app's window mobile mode holds fullscreen
+static int compositor_mobile_is_home(int row); // mobile.c: the launcher made the home, which is never put away
 static void compositor_mobile_took(int row); // mobile.c: a window taken, made a Scene of its own in mobile mode
 
 static int compositor_meets(int row, unsigned int edge)
@@ -3820,7 +3821,7 @@ static void compositor_osk_setting_read(void)
    its button shows it at once (compositor_reveal) where the button would start the program again. */
 static void compositor_put_away(int row)
 {
-        if (row < 0 || !compositor.showing[row] || (compositor.state[row] & (WINDOW_MINIMIZED | WINDOW_CLOSING)))
+        if (row < 0 || !compositor.showing[row] || (compositor.state[row] & (WINDOW_MINIMIZED | WINDOW_CLOSING)) || compositor_mobile_is_home(row))
                 return;
         compositor_damage_row(row);
         compositor.state[row] |= WINDOW_MINIMIZED;

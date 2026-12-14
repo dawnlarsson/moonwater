@@ -22475,7 +22475,8 @@ static fn ui_list_tile(struct ui address_to ui, struct ui_list address_to l, int
         struct ui_row row;
         int wide = ui_dev(ui, l->tiles), x = ui_list_tile_x(ui, l, id), pad = ui_dev(ui, 3);
         b32 small = height <= ui_dev(ui, UI_ROW);
-        int size = ui_dev(ui, small ? 20 : 40), width;
+        // A tile taller than the kit's (the launcher's home) is the kit's drawn larger: its symbol and its places grow with it.
+        int tall = l->tile_h > UI_TILE_H ? l->tile_h : UI_TILE_H, size = ui_dev(ui, small ? 20 : 40 * tall / UI_TILE_H), width;
         unsigned int strong = ui_text_colour(ui, UI_ON_SURFACE), quiet = ui_text_colour(ui, UI_ON_SURFACE_VARIANT);
         char cut[UI_CUT_TEXT];
         string_address shown;
@@ -22496,10 +22497,10 @@ static fn ui_list_tile(struct ui address_to ui, struct ui_list address_to l, int
                 ui_kit_text(ui, ui_mirror(x + at, width, x, wide), ui_kit_baseline(ui, y + (height - ui_dev(ui, 20)) / 2, UI_BODY_MEDIUM), shown, UI_BODY_MEDIUM, strong, 0);
                 return;
         }
-        ui_list_paint_icon(ui, &row, id, x + (wide - size) / 2, y + ui_dev(ui, 12), size, ui_dev(ui, UI_FILE_TILE_ICON), y + ui_dev(ui, 16), row.extension, strong, strong, false, x, wide);
+        ui_list_paint_icon(ui, &row, id, x + (wide - size) / 2, y + ui_dev(ui, 12 * tall / UI_TILE_H), size, ui_dev(ui, UI_FILE_TILE_ICON), y + ui_dev(ui, 16), row.extension, strong, strong, false, x, wide);
         shown = ui_fit(ui, (string_address)(row.label ? row.label : ""), UI_LABEL_MEDIUM, wide - 2 * pad - ui_dev(ui, 8), cut, sizeof(cut));
         width = ui_kit_measure(ui, shown, UI_LABEL_MEDIUM);
-        ui_kit_text(ui, x + (wide - width) / 2, ui_kit_baseline(ui, y + ui_dev(ui, 60), UI_LABEL_MEDIUM), shown, UI_LABEL_MEDIUM, strong, 0);
+        ui_kit_text(ui, x + (wide - width) / 2, ui_kit_baseline(ui, y + ui_dev(ui, 60 * tall / UI_TILE_H), UI_LABEL_MEDIUM), shown, UI_LABEL_MEDIUM, strong, 0);
 }
 
 // A row's check on: a tick, or a radio's dot, in its part (ui_row.check), in the row's ink.

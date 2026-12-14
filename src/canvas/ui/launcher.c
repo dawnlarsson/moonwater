@@ -23,6 +23,10 @@
 
 #define LAUNCHER_TILE 88
 #define LAUNCHER_GRID_LINES 3
+// The home (mobile mode): its apps' tiles at least this wide, the row's room shared out among as many as fit, and this high, the kit's
+// tile drawn larger for a finger (a third again), logical pixels.
+#define LAUNCHER_HOME_TILE 104
+#define LAUNCHER_HOME_TILE_H 128
 #define LAUNCHER_RECENT 8
 #define LAUNCHER_RECENT_PATH "/root/launcher.recent"
 #define LAUNCHER_MENU_PIN 100
@@ -158,6 +162,9 @@ static struct
         // -p: a picker (Settings' startup programs asks it): it looks as the start menu does, its search finds the apps alone, and a choice
         // is said on standard output (launcher_pick) in place of a start; nothing chosen, it ends with 1. Never the resident launcher.
         b32 pick, picked;
+        // The home: the compositor's mobile mode made this launcher the desktop's ground (WINDOW_LAYER_BACKGROUND, the whole screen). Its
+        // apps fill the window, it is never put away, and a start leaves it where it is.
+        b32 home;
 } launcher;
 
 /* ---- model: ranking, search, and launch argv ---- */
@@ -683,13 +690,29 @@ static fn launcher_tiles_ready(void)
         launcher.recents.lit = launcher.in_recents && !launcher.text[0] && !launcher.view.keys;
 }
 
+// The tiles' shape: the start menu's, or the home's, as wide as the row's room shared out among as many as fit, and larger.
+static fn launcher_tiles_shape(void)
+{
+        int scale = launcher.ui.scale > 0 ? launcher.ui.scale : 100, room = launcher.width * 100 / scale - 2 * UI_PAD, per;
+
+        if (!launcher.home)
+        {
+                launcher.grid.tiles = LAUNCHER_TILE, launcher.grid.tile_h = 0;
+                return;
+        }
+        per = room / LAUNCHER_HOME_TILE;
+        per = per < 1 ? 1 : per;
+        launcher.grid.tiles = room > LAUNCHER_HOME_TILE ? room / per : LAUNCHER_HOME_TILE;
+        launcher.grid.tile_h = LAUNCHER_HOME_TILE_H;
+}
+
 static int launcher_per(void)
 {
         int scale = launcher.ui.scale > 0 ? launcher.ui.scale : 100, per;
 
         if (launcher.grid.w > 0)
                 return ui_list_per(&launcher.ui, &launcher.grid);
-        per = (launcher.width * 100 / scale - 2 * UI_PAD) / LAUNCHER_TILE;
+        per = (launcher.width * 100 / scale - 2 * UI_PAD) / (launcher.grid.tiles > 0 ? launcher.grid.tiles : LAUNCHER_TILE);
         return per < 1 ? 1 : per;
 }
 
@@ -702,9 +725,10 @@ static fn launcher_view(void)
                 search->items[0] = WORDS(launcher_search_hint), search->edit = launcher_field();
         search->focused = launcher.focused && !launcher.view.group.keys;
         if (launcher.asked_beside)
-                launcher_tiles_ready();
+                launcher_tiles_ready(), launcher_tiles_shape();
         ui_control(search, .class = "head");
-        ui_col(.class = "inset")
+        // The home's column fills the screen: its apps take the room the search and the power row leave, and scroll past it.
+        ui_col(.class = "inset", .grow = launcher.home)
         {
                 long rows = ui_value(&launcher.entries);
                 b32 typed = launcher.text[0] != 0;
@@ -712,13 +736,15 @@ static fn launcher_view(void)
                 if (launcher.asked_beside)
                 {
                         int per = launcher_per(), lines = (launcher.app_count + per - 1) / per;
+                        b32 recents = !typed && launcher.recent_count && !launcher.home;
 
-                        lines = lines > LAUNCHER_GRID_LINES ? LAUNCHER_GRID_LINES : lines;
-                        ui_rows(&launcher.grid, .class = "list", .h = lines * UI_TILE_H, .hidden = typed || !lines);
-                        if (!typed && launcher.recent_count)
+                        lines = lines > LAUNCHER_GRID_LINES && !launcher.home ? LAUNCHER_GRID_LINES : lines;
+                        ui_rows(&launcher.grid, .class = "list", .h = lines * (launcher.home ? LAUNCHER_HOME_TILE_H : UI_TILE_H), .grow = launcher.home,
+                                .hidden = typed || !lines);
+                        if (recents)
                                 ui_row(.class = "middle")
                                         ui_text(WORDS(launcher_recent), .class = "caption");
-                        ui_rows(&launcher.recents, .class = "list", .h = UI_TILE_H, .hidden = typed || !launcher.recent_count);
+                        ui_rows(&launcher.recents, .class = "list", .h = UI_TILE_H, .hidden = !recents);
                 }
                 ui_rows(&launcher.list, .class = "list", .h = (int)rows * UI_ROW, .hidden = !rows);
                 if (launcher.asked_beside && !launcher.pick)
@@ -731,9 +757,10 @@ static fn launcher_view(void)
         }
 }
 
+// The view laid out at most limit high; the home's at the window's height whatever it holds (a fixed root, ui_view_begin's negative limit).
 static int launcher_build(int limit)
 {
-        ui_view_begin(&launcher.view, &launcher.ui, launcher.width, limit);
+        ui_view_begin(&launcher.view, &launcher.ui, launcher.width, launcher.home ? -launcher.height : limit);
         launcher_view();
         return ui_view_end(&launcher.view);
 }
@@ -745,7 +772,10 @@ static fn launcher_changed(void)
         int was = launcher.height;
 
         launcher_search();
-        launcher.height = launcher_build(launcher_most_height());
+        if (launcher.home)
+                launcher_build(launcher.height);
+        else
+                launcher.height = launcher_build(launcher_most_height());
         launcher.moved |= launcher.anchor.anchored && launcher.buffers.shown >= 0 && launcher.anchor.edge == TASKBAR_BOTTOM && launcher.height != was;
         launcher.dirty = true;
 }
@@ -1134,7 +1164,7 @@ static fn launcher_draw(unsigned int address_to pixels)
 static fn launcher_paint(unsigned int address_to pixels)
 {
         launcher_draw(pixels);
-        if (launcher.moved)
+        if (launcher.moved && !launcher.home)
         {
                 ui_anchor_set(&launcher.anchor, launcher.own.table, launcher.own.row, launcher.width, launcher.height);
                 __atomic_add_fetch(&launcher.own.table->moved[launcher.own.row], 1u, __ATOMIC_RELEASE);
@@ -1160,11 +1190,22 @@ static int launcher_anchor_gap(const struct ui_anchor address_to anchor)
 
 // The launcher as it opens: anchored to the button pressed (or under the screen's middle), the registry read again when it changed, its
 // apps and its recents made again.
+static fn launcher_home_sync(void);
+
 static fn launcher_fresh(void)
 {
         struct windows address_to table = launcher.own.table;
         unsigned int row = launcher.own.row;
 
+        launcher_home_sync();
+        if (launcher.home)
+        {
+                ui_apps_fresh(ui_kit_time());
+                launcher_apps_make();
+                launcher_recent_read();
+                launcher_changed();
+                return;
+        }
         ui_anchor_take(&launcher.anchor, table, launcher_app.beside);
         if (launcher.anchor.anchored)
                 launcher.anchor.gap = launcher_anchor_gap(&launcher.anchor);
@@ -1249,7 +1290,38 @@ static fn launcher_away(void)
 static fn launcher_back(void)
 {
         launcher_fresh();
-        launcher.moved = true; // the compositor moves the window to its anchor with the next picture (launcher_paint)
+        launcher.moved = !launcher.home; // the compositor moves the window to its anchor with the next picture (launcher_paint)
+}
+
+/*
+        The home's form taken or left (the compositor's mobile mode, which sets the window's layer): the home shows its apps' tiles and
+        is never dismissed by the keys going elsewhere; the start menu again, it is the menu's width and anchored at its next show.
+*/
+static fn launcher_home_sync(void)
+{
+        b32 home = !launcher.pick && launcher.own.table && launcher.own.table->layer[launcher.own.row] == WINDOW_LAYER_BACKGROUND;
+
+        if (home == launcher.home)
+                return;
+        launcher.home = home;
+        launcher_app.dismiss = !home;
+        launcher.asked_beside = home || launcher_app.beside;
+        if (!home)
+                ui_app_size(&launcher_app, (unsigned int)ui_px(&launcher.ui, LAUNCHER_WIDTH), (unsigned int)launcher.height);
+        launcher_changed();
+}
+
+// What the hand does, the home's way: where the start menu would be put away (an app started, Escape), the home is made fresh again:
+// its search emptied and its apps at their start.
+static b32 launcher_hand(const struct window_event address_to event)
+{
+        if (launcher_event(event))
+                return true;
+        if (!launcher.home)
+                return false;
+        launcher_away();
+        launcher.dirty = true;
+        return true;
 }
 
 /* The apps' pictures are made off the draw (ui_apps_picture_kept): a tile takes its picture from the kept file (mapped with the
@@ -1272,6 +1344,7 @@ static long launcher_tick(long timeout, long address_to other)
         int top, bottom;
 
         (void)other;
+        launcher_home_sync();
         timeout = ui_text_timeout(&launcher.ui, launcher_field(), timeout, &redraw);
         if (redraw || ui_view_moved(&launcher.view, &top, &bottom))
                 launcher.dirty = true;
@@ -1294,7 +1367,7 @@ static struct ui_app launcher_app = {
     .ground = &launcher.ground,
     .open = launcher_open,
     .language = launcher_language,
-    .event = launcher_event,
+    .event = launcher_hand,
     .dismiss = true,
     .resident = true,
     .away = launcher_away,

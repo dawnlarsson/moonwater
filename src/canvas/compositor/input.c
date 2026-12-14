@@ -1672,6 +1672,8 @@ static void compositor_launcher_show(void)
         int kept = compositor_launcher_kept();
 
         compositor.launcher_asked++;
+        if (compositor_mobile_home(compositor_space_current_screen()))
+                return;
         if (kept >= 0)
                 compositor_reveal(kept);
         else
@@ -1712,6 +1714,8 @@ static void compositor_logo_act(void)
 {
         int up = compositor_launcher_row();
 
+        if (compositor_mobile_home(compositor_space_current_screen()))
+                return;
         compositor_menu_close(), compositor_popups_close(-1, -1);
         if (up >= 0) { compositor_close(up), compositor_tabs_changed(); return; }
         for (compositor.band_at = 0; compositor.table && compositor.band_at < compositor_bands(); compositor.band_at++)
