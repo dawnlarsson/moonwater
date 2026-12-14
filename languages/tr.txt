@@ -57,6 +57,7 @@
 # machine-made 2026-12-13 (quick settings, the status cell opens), not yet read by a person: quick_battery_charging quick_battery_full quick_battery_hours quick_battery_minutes quick_dark =Quick settings
 # machine-made 2026-12-13 (the taskbar's Scenes switch), not yet read by a person: =Taskbar Scenes
 # machine-made 2026-12-13 (the taskbar's end padding), not yet read by a person: =Taskbar end padding (pixels)
+# machine-made 2026-12-14 (mobile mode), not yet read by a person: =Mobile mode =Every window fills the screen, and home is the apps
 @language tr
 @name Türkçe
 @translated machine
@@ -828,6 +829,7 @@ wallpaper_unsynced	da83	Seçilmiş duvar kağıtları indirilemedi
 =Edge swipes	7aaf	Kenardan kaydırma
 =Editor	bf98	Düzenleyici
 =End every session	12e1	Tüm oturumları sonlandır
+=Every window fills the screen, and home is the apps	61fe	Her pencere ekranı doldurur ve ana ekran uygulamalardır
 =External devices	5769	Harici aygıtlar
 =Files	1b30	Dosyalar
 =Find devices nearby	006c	Yakındaki aygıtları bul
@@ -881,6 +883,7 @@ wallpaper_unsynced	da83	Seçilmiş duvar kağıtları indirilemedi
 =Long press time (ms, or default)	aff4	Uzun basma süresi (ms veya default)
 =Machine	be0e	Makine
 =Mixer	123a	Karıştırıcı
+=Mobile mode	2a62	Mobil mod
 =Momentum	cfef	Atalet
 =Motion	7647	Hareket
 =Mount kept disks	f0c8	Saklanan diskleri bağla

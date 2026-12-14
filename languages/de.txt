@@ -57,6 +57,7 @@
 # machine-made 2026-12-13 (quick settings, the status cell opens), not yet read by a person: quick_battery_charging quick_battery_full quick_battery_hours quick_battery_minutes quick_dark =Quick settings
 # machine-made 2026-12-13 (the taskbar's Scenes switch), not yet read by a person: =Taskbar Scenes
 # machine-made 2026-12-13 (the taskbar's end padding), not yet read by a person: =Taskbar end padding (pixels)
+# machine-made 2026-12-14 (mobile mode), not yet read by a person: =Mobile mode =Every window fills the screen, and home is the apps
 @language de
 @name Deutsch
 @translated machine
@@ -828,6 +829,7 @@ wallpaper_unsynced	da83	Die ausgewählten Hintergründe konnten nicht geladen we
 =Edge swipes	7aaf	Wischen vom Rand
 =Editor	bf98	Editor
 =End every session	12e1	Alle Sitzungen beenden
+=Every window fills the screen, and home is the apps	61fe	Jedes Fenster füllt den Bildschirm, und der Startbildschirm sind die Apps
 =External devices	5769	Externe Geräte
 =Files	1b30	Dateien
 =Find devices nearby	006c	Geräte in der Nähe suchen
@@ -881,6 +883,7 @@ wallpaper_unsynced	da83	Die ausgewählten Hintergründe konnten nicht geladen we
 =Long press time (ms, or default)	aff4	Dauer für langes Drücken (ms oder default)
 =Machine	be0e	Gerät
 =Mixer	123a	Mixer
+=Mobile mode	2a62	Mobilmodus
 =Momentum	cfef	Schwung
 =Motion	7647	Bewegung
 =Mount kept disks	f0c8	Gespeicherte Datenträger einhängen

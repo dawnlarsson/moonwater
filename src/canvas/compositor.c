@@ -539,6 +539,7 @@ struct compositor_output
         struct compositor_mode mode;
         char name[WINDOWS_OUTPUT_NAME], model[WINDOWS_OUTPUT_MODEL];
         int scale;
+        unsigned int mm[2]; // the size the connector says the screen is, in millimetres: 0 when it says none
         unsigned int shows;
         int cursor_x, cursor_y;
         unsigned int fb, hz[WINDOWS_OUTPUT_HZ], hz_count;
@@ -616,6 +617,7 @@ static struct
         unsigned long device_open[COMPOSITOR_DEVICES / 64];
         struct compositor_device devices[COMPOSITOR_INPUTS];
         int scale, boot_scale;
+        int mobile; // mobile mode asked (mobile.c): every app fullscreen, the home the apps, the scale the density's
 
         struct windows *table;
         unsigned long pixels, buffer;
@@ -1070,6 +1072,7 @@ static struct windows_owner windows_owner_held[WINDOWS];
 #include "compositor/session.c" // the session: a machine that slept, the settings read and published, the input devices found, the doors and their threads
 #include "compositor/manage.c" // the windows: the stack and the keys, grips and dividers, tiles and the grid, places, a row taken and let go, the keyboard on the screen, the clipboard, popups
 #include "compositor/scenes.c" // the Scenes overview's layout: a Scene's windows in a grid (no overlap), the strip of Scene cards, the hit test
+#include "compositor/mobile.c" // mobile mode: every app a fullscreen Scene, no band, the screens at their density's scale
 #include "compositor/wallpaper.c" // each Scene's wallpaper: its word kept and asked for, the miniatures of the words, the editor over a Scene
 #include "compositor/input.c" // what a person does: the keys and the chords, the volume, the hand's motion and buttons, the prediction, the wheel and the pad, the marks and touch
 #include "compositor/access.c" // the desktop with no mouse to hand: a controller (and next a switch, the keys as a pointer, dwell) as the pointer and the actions
@@ -1104,7 +1107,9 @@ static void compositor_table_refusals(struct windows *table, unsigned int at, co
         unsigned int refused = 0;
 
         table->output_asked_hz[at] = d ? d->refresh : 0, table->output_asked_turn[at] = d ? d->rotation : 0;
-        table->output_asked_scale[at] = d ? d->scale : WINDOWS_SCALE_DEFAULT;
+        // Mobile mode's scale, where no line sets one, is the screen's own (its density's): the settings show the scale it is drawn at.
+        table->output_asked_scale[at] = d && d->scale != WINDOWS_SCALE_DEFAULT ? d->scale : compositor.mobile && o->scale ? (unsigned int)o->scale
+                                                                                                                         : WINDOWS_SCALE_DEFAULT;
         table->output_asked_w[at] = d ? d->width : 0, table->output_asked_h[at] = d ? d->height : 0;
         if (d)
         {
@@ -1247,6 +1252,8 @@ static void compositor_headless_scale(void)
         compositor_displays_read(0);
         const struct windows_display *d = windows_display_of(compositor_display, compositor_displays, COMPOSITOR_HEADLESS_NAME, windows_name_length(COMPOSITOR_HEADLESS_NAME));
         int scale = d && d->scale ? (int)d->scale : compositor.boot_scale ? compositor.boot_scale : WINDOWS_SCALE_DEFAULT;
+        // Mobile mode with no scale set: a headless screen gives no size, so it is drawn at the 150 of a screen whose density is unknown.
+        if (compositor.mobile && (!d || !d->scale || d->scale == WINDOWS_SCALE_DEFAULT)) scale = 150;
         if (scale != compositor.scale) compositor_scale_set(scale);
 }
 
@@ -2311,6 +2318,7 @@ b32 compositor_main()
                 compositor_call(syscall(sched_setscheduler), 0, 1 | 0x40000000u, (positive)&prio, 0, 0, 0);
                 compositor_pin_ccd0(), compositor_pin_irqs_ccd0();
         }
+        compositor_mobile_read(); // before the screens are taken: mobile mode's scale is the density's
         if ((status = headless ? compositor_headless(headless, file) : compositor_card_open()) < 0)
                 { compositor_say("cannot take the display, error", status); return 1; }
         compositor_spaces_ensure();
@@ -2346,7 +2354,7 @@ b32 compositor_main()
         compositor_wl_start(), compositor_xwm_start();
 #endif
         compositor_settings_apply(COMPOSITOR_SET_THEME | COMPOSITOR_SET_SCROLL | COMPOSITOR_SET_VRR | COMPOSITOR_SET_HAND | COMPOSITOR_SET_OSK |
-                                  COMPOSITOR_SET_ACCESS);
+                                  COMPOSITOR_SET_ACCESS | COMPOSITOR_SET_MOBILE);
         compositor_walls_asks(); // what was asked of the Scenes' wallpapers while the desktop was not running (wallpaper.c)
         for (unsigned int at = 0; at < COMPOSITOR_INPUTS; at++) compositor_input_publish(at);
         // The launcher's button's square, there before any press: a launcher kept up and put away from the start (launcher -k) anchors to it.

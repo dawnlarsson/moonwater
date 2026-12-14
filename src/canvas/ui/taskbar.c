@@ -30,7 +30,7 @@ static struct taskbar_state
         int all;
         char battery[BATTERY_NAME];
         int battery_item, battery_percent, battery_charging, edge;
-        int launcher, hide_fullscreen, scenes;
+        int launcher, hide_fullscreen, scenes, gone; // gone: mobile mode has no band (the compositor's mobile.c)
         b64 shift, slide_from, slide_to;
         positive slide_at;
         int volume_item, volume_percent, volume_muted, volume_flash, mic_item, mic_muted, notices_item, keyboard_item, share_item;
@@ -160,7 +160,7 @@ static b64 taskbar_shift_at(positive now)
 
 static int taskbar_slide_now(int fullscreen, positive now, int animate, b64 *before)
 {
-        b64 target = taskbar.hide_fullscreen && fullscreen ? UI_ONE : 0, was = taskbar.shift;
+        b64 target = taskbar.gone || (taskbar.hide_fullscreen && fullscreen) ? UI_ONE : 0, was = taskbar.shift;
 
         *before = was;
         taskbar.glides = animate != 0;
@@ -1608,6 +1608,7 @@ static int taskbar_launcher_on(void) { return taskbar.launcher; }
 static void taskbar_scenes_set(int on) { taskbar.scenes = on != 0, taskbar.stale = 1; }
 static int taskbar_scenes_on(void) { return taskbar.scenes; }
 static void taskbar_hide_set(int on) { taskbar.hide_fullscreen = on != 0; }
+static void taskbar_gone_set(int on) { taskbar.gone = on != 0; }
 static void taskbar_scale_set(int p) { taskbar.scale = p >= TASKBAR_SCALE_LEAST && p <= TASKBAR_SCALE_MOST ? p : TASKBAR_SCALE_STANDARD, taskbar.stale = 1; }
 static void taskbar_padding_set(int p) { taskbar.padding = p >= 0 && p <= TASKBAR_PADDING_MOST ? p : TASKBAR_PADDING_STANDARD, taskbar.stale = 1; }
 static const char *taskbar_clock_other(void) { return taskbar.clock_12h ? "24h" : "12h"; }

@@ -1659,9 +1659,27 @@ static void check_compositor_rate_fastest(void)
         positive fit_was = compositor.fit_until;
         unsigned int at;
 
-        compositor.boot_scale = 200;
+        struct compositor_output output_was = compositor.output[0];
+        int mobile_was = compositor.mobile;
+
+        memory_zero(&compositor.output[0], sizeof(compositor.output[0]));
+        memory_copy(compositor.output[0].name, "no-such-screen", sizeof("no-such-screen"));
+        compositor.boot_scale = 200, compositor.mobile = 0;
         check("scale: a screen with no displays line is drawn at the boot scale (-s 200 gives 200, as headless does)",
-              compositor_display_scale("no-such-screen") == 200);
+              compositor_display_scale(0) == 200);
+        compositor.mobile = 1;
+        check("scale: in mobile mode a screen that gives no size is drawn at 150, whatever the boot scale",
+              compositor_display_scale(0) == 150);
+        compositor.output[0].mode.hdisplay = 1080, compositor.output[0].mode.vdisplay = 2340;
+        compositor.output[0].mm[0] = 68, compositor.output[0].mm[1] = 147;
+        check("scale: in mobile mode a 1080x2340 panel 68 by 147 mm (403 pixels an inch) is drawn at 250, its density over 160 to the step",
+              compositor_display_scale(0) == 250);
+        compositor.output[0].mm[0] = 147, compositor.output[0].mm[1] = 68;
+        check("scale: and the same with its size said the other way round", compositor_display_scale(0) == 250);
+        check("scale: a 27 inch 2560x1440 screen is 75, a 13 inch 2560x1600 one 150, and a size that is not the mode's shape no size",
+              compositor_density_scale(2560, 1440, 597, 336) == 75 && compositor_density_scale(2560, 1600, 286, 179) == 150 &&
+                  compositor_density_scale(1920, 1080, 100, 100) == 0 && compositor_density_scale(1920, 1080, 0, 0) == 0);
+        compositor.output[0] = output_was, compositor.mobile = mobile_was;
         compositor.boot_scale = boot_was;
         compositor_scale_set(200);
         check("scale: a scale taken refits the floating windows (fit_until moves on, the desktop and the table are 200%)",

@@ -769,6 +769,7 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =Edge swipes	7aaf	Edge swipes
 =Editor	bf98	Editor
 =End every session	12e1	End every session
+=Every window fills the screen, and home is the apps	61fe	Every window fills the screen, and home is the apps
 =External devices	5769	External devices
 =Files	1b30	Files
 =Find devices nearby	006c	Find devices nearby
@@ -822,6 +823,7 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =Long press time (ms, or default)	aff4	Long press time (ms, or default)
 =Machine	be0e	Machine
 =Mixer	123a	Mixer
+=Mobile mode	2a62	Mobile mode
 =Momentum	cfef	Momentum
 =Motion	7647	Motion
 =Mount kept disks	f0c8	Mount kept disks

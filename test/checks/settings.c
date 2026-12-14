@@ -7978,7 +7978,7 @@ static fn check_settings_groups(void)
                 const char address_to group;
         } families[] = {
             {{"name"}, "System"}, {{"canvas", "background"}, "Canvas"}, {{"canvas", "theme"}, "Canvas"}, {{"canvas", "glass"}, "Canvas"},
-            {{"canvas", "motion"}, "Canvas"}, {{"canvas", "caret"}, "Canvas"}, {{"canvas", "text"}, "Canvas"}, {{"canvas", "windows"}, "Canvas"}, {{"canvas", "border"}, "Canvas"},
+            {{"canvas", "motion"}, "Canvas"}, {{"canvas", "caret"}, "Canvas"}, {{"canvas", "text"}, "Canvas"}, {{"canvas", "windows"}, "Canvas"}, {{"canvas", "mobile"}, "Canvas"}, {{"canvas", "border"}, "Canvas"},
             {{"canvas", "clipboard"}, "Canvas"}, {{"canvas", "gpu"}, "Display"}, {{"canvas", "display"}, "Display"}, {{"canvas", "modes"}, "Display"}, {{"canvas", "vrr"}, "Display"}, {{"canvas", "cadence"}, "Display"}, {{"canvas", "tearing"}, "Display"},
             {{"brightness"}, "Display"}, {{"keyboard"}, "Input"}, {{"mouse"}, "Input"}, {{"canvas", "cursor"}, "Input"},
             {{"canvas", "wheel"}, "Input"}, {{"canvas", "trackpad"}, "Scrolling"}, {{"canvas", "scroll"}, "Scrolling"}, {{"canvas", "predict"}, "Input"}, {{"canvas", "touch"}, "Input"}, {{"access"}, "Accessibility"}, {{"audio"}, "Sound"},
@@ -8009,7 +8009,7 @@ static fn check_settings_groups(void)
             {"Accent", "Canvas"}, {"Accent colour (rrggbb or reset)", "Canvas"}, {"Glass opacity (percent, or default)", "Canvas"}, {"Glass terminal", "Canvas"}, {"Motion", "Canvas"},
             {"Caret blink speed", "Canvas"}, {"Caret thickness", "Canvas"}, {"Text size (percent, or default)", "Canvas"},
             {"Resize border width (pixels, or default)", "Canvas"},
-            {"Open windows where they were last put", "Canvas"},
+            {"Open windows where they were last put", "Canvas"}, {"Mobile mode", "Canvas"},
             {"Clipboard", "Canvas"}, {"Clipboard history (copies kept)", "Canvas"},
             {"Screen", "Display"}, {"Resolution", "Display"}, {"Primary display", "Display"}, {"Screen modes", "Display"},
             {"Variable refresh rate", "Display"}, {"Game frame cadence", "Display"}, {"Tearing in fullscreen games", "Display"}, {"Brightness", "Display"}, {"GPU rendering (alpha)", "Display"}, {"GPU samples tiled client buffers", "Display"}};

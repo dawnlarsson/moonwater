@@ -1744,7 +1744,7 @@ static b32 locale_canvas_display(string_address address_to arguments, positive c
         {
                 if (!windows_display_value(WINDOWS_DISPLAY_SCALE, (const char *)arguments[5],
                                            string_length(arguments[5]), &value))
-                        return host_refuse("scale is 50, 75, 100, 125, 150 or 200 percent, not %s\n", arguments[5]);
+                        return host_refuse("scale is 50, 75, 100, 125, 150, 200, 250, 300, 350 or 400 percent, not %s\n", arguments[5]);
                 change.scale = (unsigned int)value;
                 field = WINDOWS_DISPLAY_SCALE;
         }

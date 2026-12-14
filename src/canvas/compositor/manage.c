@@ -712,6 +712,8 @@ static void compositor_space_exit_fullscreen(int row, int closing);
 static int compositor_space_activate(int screen, unsigned int sid);
 static unsigned int compositor_space_scene(unsigned int sid);
 static void compositor_cast_took(int row); // cast.c: a window of a shared Scene took a picture while its Scene is not shown
+static int compositor_mobile_holds(int row); // mobile.c: an app's window mobile mode holds fullscreen
+static void compositor_mobile_took(int row); // mobile.c: a window taken, made a Scene of its own in mobile mode
 
 static int compositor_meets(int row, unsigned int edge)
 {
@@ -939,7 +941,7 @@ HOT static void compositor_shared_move(void)
 
 static void compositor_resize_begin(int row, unsigned int edges)
 {
-        if (!(edges &= compositor_resizable_axes(row)))
+        if (!(edges &= compositor_resizable_axes(row)) || compositor_mobile_holds(row))
                 return;
         compositor_hold_take(0, row);
         compositor.resize = row, compositor.shared_row = COMPOSITOR_NONE;
@@ -993,6 +995,9 @@ static void compositor_set_rect(int row, unsigned int how, const int *rect)
 {
         int was[4], now[4];
 
+        // Mobile mode's app windows fill the screen: no tile, snap or place takes one out of it.
+        if (how != COMPOSITOR_MAXIMIZED && compositor_mobile_holds(row))
+                return;
         compositor_row_rect(row, was);
         if (how != COMPOSITOR_MAXIMIZED && compositor.fullscreen[row])
                 compositor.fullscreen[row] = 0, compositor_space_exit_fullscreen(row, 0);
@@ -1531,13 +1536,21 @@ static void compositor_assist_close(void)
 
 static void compositor_row_mode(int row, unsigned int arrange, int fullscreen, int screen)
 {
-        unsigned int count, target = fullscreen ? COMPOSITOR_MAXIMIZED : arrange, was;
+        unsigned int count, target, was;
         const int (*screens)[4];
         int part[4], on;
         unsigned char was_fs;
 
         if (row < 0 || row >= COMPOSITOR_ROWS || !compositor.showing[row])
                 return;
+        // In mobile mode an app's window is fullscreen whatever it or the hand asks (mobile.c): what it asks is what it goes back to.
+        if (!fullscreen && compositor_mobile_holds(row))
+        {
+                if (compositor.fullscreen[row])
+                        compositor.fullscreen_was[row] = (unsigned char)arrange;
+                fullscreen = 1;
+        }
+        target = fullscreen ? COMPOSITOR_MAXIMIZED : arrange;
         if (!fullscreen && arrange == COMPOSITOR_FLOATING)
         {
                 int was_r[4], saved[4];
@@ -1622,6 +1635,8 @@ static void compositor_row_promote_toplevel(int row, int fullscreen_output)
                 compositor_row_mode(row, COMPOSITOR_MAXIMIZED, 1, fullscreen_output);
         else if (compositor.spaces.ready && !compositor.row_space[row])
                 compositor_space_assign_new(row, 0);
+        if (fullscreen_output < 0)
+                compositor_mobile_took(row);
         if (compositor_visible(row))
         {
                 compositor_raise(row);
@@ -1793,6 +1808,9 @@ static void compositor_first_place(int row, int *x, int *y)
 static void compositor_room(const int *screen, int *room)
 {
         memory_copy(room, screen, 4 * sizeof(int));
+        // Mobile mode has no band: the room is the screen.
+        if (compositor.mobile)
+                return;
         for (compositor.band_at = 0; compositor.band_at < compositor_bands(); compositor.band_at++)
         {
                 struct taskbar_view view = compositor_taskbar_view();
@@ -2242,6 +2260,7 @@ static void compositor_take_first(int row, unsigned int width, unsigned int heig
                 compositor_arrange_on(row, COMPOSITOR_MAXIMIZED, -1);
         else if (compositor.spaces.ready && !compositor.row_space[row])
                 compositor_space_assign_new(row, asked != 0);
+        compositor_mobile_took(row);
         if (compositor_visible(row))
                 compositor_raise(row);
         if (compositor.layer[row] != WINDOW_LAYER_BACKGROUND && compositor_visible(row) && asked)

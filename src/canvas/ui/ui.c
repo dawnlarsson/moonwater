@@ -549,6 +549,7 @@ static int taskbar_launcher_on(void);
 static void taskbar_scenes_set(int on);
 static int taskbar_scenes_on(void);
 static void taskbar_hide_set(int on);
+static void taskbar_gone_set(int on);
 static void taskbar_scale_set(int percent);
 static void taskbar_padding_set(int pixels);
 static void taskbar_clock_set(const char *time, const char *date, int twelve);

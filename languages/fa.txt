@@ -58,6 +58,7 @@
 # machine-made 2026-12-13 (quick settings, the status cell opens), not yet read by a person: quick_battery_charging quick_battery_full quick_battery_hours quick_battery_minutes quick_dark =Quick settings
 # machine-made 2026-12-13 (the taskbar's Scenes switch), not yet read by a person: =Taskbar Scenes
 # machine-made 2026-12-13 (the taskbar's end padding), not yet read by a person: =Taskbar end padding (pixels)
+# machine-made 2026-12-14 (mobile mode), not yet read by a person: =Mobile mode =Every window fills the screen, and home is the apps
 @language fa
 @name فارسی
 @translated machine
@@ -830,6 +831,7 @@ wallpaper_unsynced	da83	تصاویر زمینه برگزیده دریافت نش
 =Edge swipes	7aaf	کشیدن از لبه‌ها
 =Editor	bf98	ویرایشگر
 =End every session	12e1	پایان همه نشست‌ها
+=Every window fills the screen, and home is the apps	61fe	هر پنجره کل صفحه را پر می‌کند و صفحهٔ اصلی برنامه‌ها است
 =External devices	5769	دستگاه‌های خارجی
 =Files	1b30	پرونده‌ها
 =Find devices nearby	006c	یافتن دستگاه‌های نزدیک
@@ -883,6 +885,7 @@ wallpaper_unsynced	da83	تصاویر زمینه برگزیده دریافت نش
 =Long press time (ms, or default)	aff4	زمان فشار طولانی (ms یا default)
 =Machine	be0e	رایانه
 =Mixer	123a	میکسر
+=Mobile mode	2a62	حالت موبایل
 =Momentum	cfef	تکانه
 =Motion	7647	حرکت
 =Mount kept disks	f0c8	سوار کردن دیسک‌های نگه‌داشته‌شده

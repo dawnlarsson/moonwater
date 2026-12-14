@@ -58,6 +58,7 @@
 # machine-made 2026-12-13 (quick settings, the status cell opens), not yet read by a person: quick_battery_charging quick_battery_full quick_battery_hours quick_battery_minutes quick_dark =Quick settings
 # machine-made 2026-12-13 (the taskbar's Scenes switch), not yet read by a person: =Taskbar Scenes
 # machine-made 2026-12-13 (the taskbar's end padding), not yet read by a person: =Taskbar end padding (pixels)
+# machine-made 2026-12-14 (mobile mode), not yet read by a person: =Mobile mode =Every window fills the screen, and home is the apps
 @language ur
 @name اردو
 @translated machine
@@ -829,6 +830,7 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =Edge swipes	7aaf	کنارے سے سوائپ
 =Editor	bf98	ایڈیٹر
 =End every session	12e1	تمام سیشن ختم کریں
+=Every window fills the screen, and home is the apps	61fe	ہر ونڈو پوری اسکرین بھرتی ہے، اور ہوم ایپس ہیں
 =External devices	5769	بیرونی ڈیوائسز
 =Files	1b30	فائلیں
 =Find devices nearby	006c	قریبی ڈیوائسز ڈھونڈیں
@@ -882,6 +884,7 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =Long press time (ms, or default)	aff4	لمبے دباؤ کا وقت (ms یا default)
 =Machine	be0e	کمپیوٹر
 =Mixer	123a	مکسر
+=Mobile mode	2a62	موبائل موڈ
 =Momentum	cfef	مومینٹم
 =Motion	7647	حرکت
 =Mount kept disks	f0c8	محفوظ ڈسکس ماؤنٹ کریں

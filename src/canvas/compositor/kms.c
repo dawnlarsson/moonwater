@@ -119,11 +119,58 @@ static void compositor_turn_say(const char *name, unsigned int degrees, int hard
         compositor_kmsg((string_address)line, 0, (string_address) "");
 }
 
-static int compositor_display_scale(const char *name)
+/*
+        The scale a screen's density asks, for mobile mode: 160 pixels an inch drawn at 100%, so a phone's panel shows things at the size a
+        hand and an eye expect whatever its pixels, rounded to the nearest of the kit's steps (window.c windows_scale_presets). 0 is no
+        size to go by: none said (a projector's, a guest's), or one whose shape is not the mode's by more than a seventh (the kernel
+        console's own rule, canvas.c). A size said the other way round (a panel driven turned) is taken turned back.
+*/
+static int compositor_density_scale(unsigned int width, unsigned int height, unsigned int mm_width, unsigned int mm_height)
 {
-        const struct windows_display *display = windows_display_of(compositor_display, compositor_displays, name,
-                                                                   windows_name_length(name));
+        unsigned long ppi;
+        long cross;
+        int want, best = 0;
 
+        if (!width || !height || !mm_width || !mm_height)
+                return 0;
+        cross = (long)mm_width * height - (long)mm_height * width;
+        if ((cross < 0 ? -cross : cross) * 7 > (long)mm_height * width)
+        {
+                unsigned int turned = mm_width;
+
+                mm_width = mm_height, mm_height = turned;
+                cross = (long)mm_width * height - (long)mm_height * width;
+                if ((cross < 0 ? -cross : cross) * 7 > (long)mm_height * width)
+                        return 0;
+        }
+        // Pixels an inch, the mean of the two axes: 25.4 mm to the inch.
+        ppi = ((unsigned long)width * 254 / mm_width + (unsigned long)height * 254 / mm_height) / 20;
+        want = (int)(ppi * 100 / 160);
+        for (unsigned int at = 0; at < sizeof(windows_scale_presets) / sizeof(windows_scale_presets[0]); at++)
+        {
+                int step = (int)windows_scale_presets[at];
+
+                if (!best || (step > want ? step - want : want - step) < (best > want ? best - want : want - best))
+                        best = step;
+        }
+        return best;
+}
+
+/*
+        The scale screen at is drawn at: what its displays line sets, else, in mobile mode, its density's (150 where it gives no size to
+        go by), else what the desktop was started at. 100 in a line is the line with no scale (window.c writes none), so a line's 100 is
+        the screen's own in mobile mode too.
+*/
+static int compositor_display_scale(int at)
+{
+        const struct compositor_output *output = &compositor.output[at];
+        const struct windows_display *display = windows_display_of(compositor_display, compositor_displays, output->name,
+                                                                   windows_name_length(output->name));
+        int dense;
+
+        if (compositor.mobile && (!display || !display->scale || display->scale == WINDOWS_SCALE_DEFAULT))
+                return (dense = compositor_density_scale(output->mode.hdisplay, output->mode.vdisplay, output->mm[0], output->mm[1])) ? dense
+                                                                                                                                        : 150;
         return display && display->scale ? (int)display->scale : compositor.boot_scale ? compositor.boot_scale : WINDOWS_SCALE_DEFAULT;
 }
 
@@ -194,6 +241,7 @@ struct compositor_connected
         struct compositor_mode mode[WINDOWS_OUTPUTS];
         char name[WINDOWS_OUTPUTS][WINDOWS_OUTPUT_NAME], model[WINDOWS_OUTPUTS][WINDOWS_OUTPUT_MODEL];
         int size[WINDOWS_OUTPUTS][2];
+        unsigned int mm[WINDOWS_OUTPUTS][2]; // the screen's size in millimetres, as the connector says (its EDID, or a panel's device tree)
         unsigned int hz[WINDOWS_OUTPUTS][WINDOWS_OUTPUT_HZ], hz_count[WINDOWS_OUTPUTS];
         // A screen taken at the size Canvas's word asks (compositor_modes_pick) and not at the one its crtc is at: what the crtc
         // is at, its size and rates, which the take goes back to when the card refuses the other (compositor_space_take).
@@ -457,6 +505,7 @@ static void compositor_connected_blank(struct compositor_connected *found, unsig
         memory_zero(found->name[n], sizeof(found->name[n]));
         memory_zero(found->model[n], sizeof(found->model[n]));
         found->size[n][0] = found->size[n][1] = 0;
+        found->mm[n][0] = found->mm[n][1] = 0;
         memory_zero(found->hz[n], sizeof(found->hz[n]));
         found->hz_count[n] = 0;
         found->over[n] = 0;
@@ -542,6 +591,7 @@ static b32 compositor_connected_read(struct compositor_connected *found)
                 probe.encoder_count = probe.encoder_count <= asked_encoders ? probe.encoder_count : 0;
 
                 found->connector[n] = connectors[at];
+                found->mm[n][0] = probe.mm_width, found->mm[n][1] = probe.mm_height;
                 compositor_connector_name(probe.connector_type, probe.connector_type_id, found->name[n]);
                 /*
                         A real screen with no EDID, read from the kernel's list without a look: the list may be the no-EDID
@@ -679,6 +729,7 @@ static b32 compositor_connected_read(struct compositor_connected *found)
                         memory_copy(found->name[kept], found->name[n], WINDOWS_OUTPUT_NAME);
                         memory_copy(found->model[kept], found->model[n], WINDOWS_OUTPUT_MODEL);
                         found->size[kept][0] = found->size[n][0], found->size[kept][1] = found->size[n][1];
+                        found->mm[kept][0] = found->mm[n][0], found->mm[kept][1] = found->mm[n][1];
                         memory_copy(found->hz[kept], found->hz[n], sizeof(found->hz[n]));
                         found->hz_count[kept] = found->hz_count[n];
                         found->over[kept] = found->over[n], found->held[kept] = found->held[n];
@@ -1076,7 +1127,7 @@ static int compositor_scales_take(void)
         kms_snapshot_outputs(was, names, 0, 0);
         for (unsigned int at = 0; at < compositor.outputs && at < WINDOWS_OUTPUTS; at++)
         {
-                int scale = compositor_display_scale(compositor.output[at].name);
+                int scale = compositor_display_scale((int)at);
 
                 changed |= scale != compositor.output[at].scale;
                 compositor.output[at].scale = scale;
@@ -1226,7 +1277,8 @@ static b32 compositor_space_take(int first)
                                         compositor.output[at].crtc_index = index;
                         // The turn its displays line asks for: the card's own rotation where its plane has one, else Canvas's.
                         compositor.output[at].degrees = compositor_display_degrees(found.name[n]);
-                        compositor.output[at].scale = compositor_display_scale(found.name[n]);
+                        compositor.output[at].mm[0] = found.mm[n][0], compositor.output[at].mm[1] = found.mm[n][1];
+                        compositor.output[at].scale = compositor_display_scale((int)at);
                         compositor.output[at].turned = !compositor.output[at].degrees ? 0 :
                                 compositor_rotation_hardware(compositor.output[at].crtc_index, compositor.output[at].degrees,
                                                              &compositor.output[at].turn_plane,

@@ -57,6 +57,7 @@
 # machine-made 2026-12-13 (quick settings, the status cell opens), not yet read by a person: quick_battery_charging quick_battery_full quick_battery_hours quick_battery_minutes quick_dark =Quick settings
 # machine-made 2026-12-13 (the taskbar's Scenes switch), not yet read by a person: =Taskbar Scenes
 # machine-made 2026-12-13 (the taskbar's end padding), not yet read by a person: =Taskbar end padding (pixels)
+# machine-made 2026-12-14 (mobile mode), not yet read by a person: =Mobile mode =Every window fills the screen, and home is the apps
 @language sv
 @name Svenska
 @translated machine
@@ -828,6 +829,7 @@ wallpaper_unsynced	da83	De utvalda bakgrunderna kunde inte hämtas
 =Edge swipes	7aaf	Svep från kanten
 =Editor	bf98	Redigerare
 =End every session	12e1	Avsluta alla sessioner
+=Every window fills the screen, and home is the apps	61fe	Varje fönster fyller skärmen och hemskärmen är apparna
 =External devices	5769	Externa enheter
 =Files	1b30	Filer
 =Find devices nearby	006c	Hitta enheter i närheten
@@ -881,6 +883,7 @@ wallpaper_unsynced	da83	De utvalda bakgrunderna kunde inte hämtas
 =Long press time (ms, or default)	aff4	Tid för långt tryck (ms eller default)
 =Machine	be0e	Maskin
 =Mixer	123a	Mixer
+=Mobile mode	2a62	Mobilläge
 =Momentum	cfef	Rörelsemängd
 =Motion	7647	Rörelse
 =Mount kept disks	f0c8	Montera sparade diskar

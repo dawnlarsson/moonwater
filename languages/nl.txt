@@ -57,6 +57,7 @@
 # machine-made 2026-12-13 (quick settings, the status cell opens), not yet read by a person: quick_battery_charging quick_battery_full quick_battery_hours quick_battery_minutes quick_dark =Quick settings
 # machine-made 2026-12-13 (the taskbar's Scenes switch), not yet read by a person: =Taskbar Scenes
 # machine-made 2026-12-13 (the taskbar's end padding), not yet read by a person: =Taskbar end padding (pixels)
+# machine-made 2026-12-14 (mobile mode), not yet read by a person: =Mobile mode =Every window fills the screen, and home is the apps
 @language nl
 @name Nederlands
 @translated machine
@@ -828,6 +829,7 @@ wallpaper_unsynced	da83	De geselecteerde achtergronden konden niet worden opgeha
 =Edge swipes	7aaf	Vegen vanaf de rand
 =Editor	bf98	Editor
 =End every session	12e1	Alle sessies beëindigen
+=Every window fills the screen, and home is the apps	61fe	Elk venster vult het scherm en het beginscherm zijn de apps
 =External devices	5769	Externe apparaten
 =Files	1b30	Bestanden
 =Find devices nearby	006c	Apparaten in de buurt zoeken
@@ -881,6 +883,7 @@ wallpaper_unsynced	da83	De geselecteerde achtergronden konden niet worden opgeha
 =Long press time (ms, or default)	aff4	Duur van lang indrukken (ms of default)
 =Machine	be0e	Machine
 =Mixer	123a	Mixer
+=Mobile mode	2a62	Mobiele modus
 =Momentum	cfef	Momentum
 =Motion	7647	Beweging
 =Mount kept disks	f0c8	Bewaarde schijven aankoppelen

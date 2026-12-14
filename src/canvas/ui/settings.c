@@ -1380,7 +1380,7 @@ static b32 settings_map_on(void) { int r = settings_output_row(SETTINGS_OUT_SCRE
 static const struct settings_turn { const char address_to label; int degrees; } settings_turns[] = {
     {"Normal", 0}, {"Turned right", 90}, {"Upside down", 180}, {"Turned left", 270},
 };
-static const unsigned int settings_scales[] = {50, 75, 100, 125, 150, 200};
+static const unsigned int settings_scales[] = {50, 75, 100, 125, 150, 200, 250, 300, 350, 400};
 
 static const char address_to settings_turn_label(unsigned int turn)
 {

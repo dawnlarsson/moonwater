@@ -58,6 +58,7 @@
 # machine-made 2026-12-13 (quick settings, the status cell opens), not yet read by a person: quick_battery_charging quick_battery_full quick_battery_hours quick_battery_minutes quick_dark =Quick settings
 # machine-made 2026-12-13 (the taskbar's Scenes switch), not yet read by a person: =Taskbar Scenes
 # machine-made 2026-12-13 (the taskbar's end padding), not yet read by a person: =Taskbar end padding (pixels)
+# machine-made 2026-12-14 (mobile mode), not yet read by a person: =Mobile mode =Every window fills the screen, and home is the apps
 @language ar
 @name العربية
 @translated machine
@@ -830,6 +831,7 @@ wallpaper_unsynced	da83	تعذّر جلب الخلفيات المختارة
 =Edge swipes	7aaf	السحب من الحواف
 =Editor	bf98	المحرر
 =End every session	12e1	إنهاء كل الجلسات
+=Every window fills the screen, and home is the apps	61fe	كل نافذة تملأ الشاشة، والشاشة الرئيسية هي التطبيقات
 =External devices	5769	الأجهزة الخارجية
 =Files	1b30	الملفات
 =Find devices nearby	006c	البحث عن أجهزة قريبة
@@ -883,6 +885,7 @@ wallpaper_unsynced	da83	تعذّر جلب الخلفيات المختارة
 =Long press time (ms, or default)	aff4	مدة الضغط المطول (ms أو default)
 =Machine	be0e	الحاسوب
 =Mixer	123a	خلاط الصوت
+=Mobile mode	2a62	الوضع المحمول
 =Momentum	cfef	الزخم
 =Motion	7647	الحركة
 =Mount kept disks	f0c8	تركيب الأقراص المحفوظة

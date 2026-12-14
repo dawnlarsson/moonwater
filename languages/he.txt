@@ -58,6 +58,7 @@
 # machine-made 2026-12-13 (quick settings, the status cell opens), not yet read by a person: quick_battery_charging quick_battery_full quick_battery_hours quick_battery_minutes quick_dark =Quick settings
 # machine-made 2026-12-13 (the taskbar's Scenes switch), not yet read by a person: =Taskbar Scenes
 # machine-made 2026-12-13 (the taskbar's end padding), not yet read by a person: =Taskbar end padding (pixels)
+# machine-made 2026-12-14 (mobile mode), not yet read by a person: =Mobile mode =Every window fills the screen, and home is the apps
 @language he
 @name עברית
 @translated machine
@@ -830,6 +831,7 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =Edge swipes	7aaf	החלקה מהקצוות
 =Editor	bf98	עורך
 =End every session	12e1	סיום כל ההפעלות
+=Every window fills the screen, and home is the apps	61fe	כל חלון ממלא את המסך, ומסך הבית הוא היישומים
 =External devices	5769	התקנים חיצוניים
 =Files	1b30	קבצים
 =Find devices nearby	006c	חיפוש התקנים קרובים
@@ -883,6 +885,7 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =Long press time (ms, or default)	aff4	זמן לחיצה ארוכה (ms או default)
 =Machine	be0e	מחשב
 =Mixer	123a	מערבל
+=Mobile mode	2a62	מצב נייד
 =Momentum	cfef	תנע
 =Motion	7647	תנועה
 =Mount kept disks	f0c8	הרכבת הדיסקים השמורים

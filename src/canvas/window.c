@@ -1443,7 +1443,7 @@ enum
         WINDOWS_DISPLAY_MODE = 128u, WINDOWS_DISPLAY_PRIMARY = 256u, WINDOWS_DISPLAY_SIDE = 16384u,
         WINDOWS_DISPLAY_HZ = 1000u, WINDOWS_SCALE_DEFAULT = 100u
 };
-static const unsigned int windows_scale_presets[] = {50, 75, 100, 125, 150, 200};
+static const unsigned int windows_scale_presets[] = {50, 75, 100, 125, 150, 200, 250, 300, 350, 400};
 
 static int windows_scale_ok(int percent)
 {

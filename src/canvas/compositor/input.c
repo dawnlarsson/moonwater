@@ -2501,7 +2501,8 @@ static void compositor_motion(void)
                 if (compositor.arranged[row] != COMPOSITOR_FLOATING)
                 {
                         if (!ui_touch_past(compositor.press_x, compositor.press_y, compositor.pointer_x, compositor.pointer_y,
-                                           ui_touch_slop(compositor_row_scale(row))))
+                                           ui_touch_slop(compositor_row_scale(row))) ||
+                            compositor_mobile_holds(row))
                                 return;
                         compositor_float_for_drag(row);
                 }
@@ -2620,7 +2621,7 @@ static void compositor_drag_begin_from(int under, int press_x, int press_y)
 static void compositor_drag_start_client(int under)
 {
         compositor_drag_begin_from(under, compositor.button_x, compositor.button_y);
-        if (compositor.arranged[under] != COMPOSITOR_FLOATING &&
+        if (compositor.arranged[under] != COMPOSITOR_FLOATING && !compositor_mobile_holds(under) &&
             ui_touch_past(compositor.press_x, compositor.press_y, compositor.pointer_x, compositor.pointer_y, ui_touch_slop(compositor_row_scale(under))))
                 compositor_float_for_drag(under), compositor.drag_moved = 1, compositor_damage_row(under), compositor_preview(under);
 }

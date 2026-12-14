@@ -97,6 +97,7 @@ moonwater canvas glass opacity [PERCENT|default]  how solid the glass of menus, 
 moonwater canvas gpu [on|off]          draw and compose on the GPU where Canvas has a driver for it, on the processor elsewhere; alpha [on]
 moonwater canvas gpu tiled [on|off]    sample tiled and compressed client pictures in place on the GPU, an experimental speed-up [off]
 moonwater canvas identify              show the number of each screen for three seconds
+moonwater canvas mobile [auto|on|off]  every window fills the screen as a Scene of its own, the desktop is the apps with no taskbar, and a swipe up from the bottom edge goes home, or held shows the open apps to switch to or swipe away; auto is on where the firmware says the machine is a handset [auto]
 moonwater canvas motion [full|reduced]  reduced: the windows Canvas draws change at once, with no spring, stretch or ripple [full]
 moonwater canvas motion speed [PERCENT|default]  how fast windows, menus and controls move, 50 to 200 percent of the speed they were designed at, higher quicker; reduced motion is none at any speed [115]
 moonwater canvas record [SECONDS]      record the presents of the compositor for SECONDS (1 to 10, 3 by default)

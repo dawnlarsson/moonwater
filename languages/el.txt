@@ -57,6 +57,7 @@
 # machine-made 2026-12-13 (quick settings, the status cell opens), not yet read by a person: quick_battery_charging quick_battery_full quick_battery_hours quick_battery_minutes quick_dark =Quick settings
 # machine-made 2026-12-13 (the taskbar's Scenes switch), not yet read by a person: =Taskbar Scenes
 # machine-made 2026-12-13 (the taskbar's end padding), not yet read by a person: =Taskbar end padding (pixels)
+# machine-made 2026-12-14 (mobile mode), not yet read by a person: =Mobile mode =Every window fills the screen, and home is the apps
 @language el
 @name Ελληνικά
 @translated machine
@@ -828,6 +829,7 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =Edge swipes	7aaf	Σαρώσεις από τις άκρες
 =Editor	bf98	Επεξεργαστής
 =End every session	12e1	Τερματισμός όλων των συνεδριών
+=Every window fills the screen, and home is the apps	61fe	Κάθε παράθυρο γεμίζει την οθόνη και η αρχική οθόνη είναι οι εφαρμογές
 =External devices	5769	Εξωτερικές συσκευές
 =Files	1b30	Αρχεία
 =Find devices nearby	006c	Εύρεση κοντινών συσκευών
@@ -881,6 +883,7 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =Long press time (ms, or default)	aff4	Χρόνος παρατεταμένου πατήματος (ms ή default)
 =Machine	be0e	Μηχάνημα
 =Mixer	123a	Μίκτης
+=Mobile mode	2a62	Λειτουργία κινητού
 =Momentum	cfef	Αδράνεια
 =Motion	7647	Κίνηση
 =Mount kept disks	f0c8	Προσάρτηση των κρατημένων δίσκων

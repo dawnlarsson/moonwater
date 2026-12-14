@@ -57,6 +57,7 @@
 # machine-made 2026-12-13 (quick settings, the status cell opens), not yet read by a person: quick_battery_charging quick_battery_full quick_battery_hours quick_battery_minutes quick_dark =Quick settings
 # machine-made 2026-12-13 (the taskbar's Scenes switch), not yet read by a person: =Taskbar Scenes
 # machine-made 2026-12-13 (the taskbar's end padding), not yet read by a person: =Taskbar end padding (pixels)
+# machine-made 2026-12-14 (mobile mode), not yet read by a person: =Mobile mode =Every window fills the screen, and home is the apps
 @language ru
 @name Русский
 @translated machine
@@ -828,6 +829,7 @@ wallpaper_unsynced	da83	Не удалось загрузить подборку 
 =Edge swipes	7aaf	Жесты от края
 =Editor	bf98	Редактор
 =End every session	12e1	Завершить все сеансы
+=Every window fills the screen, and home is the apps	61fe	Каждое окно занимает весь экран, а главный экран — это приложения
 =External devices	5769	Внешние устройства
 =Files	1b30	Файлы
 =Find devices nearby	006c	Найти устройства рядом
@@ -881,6 +883,7 @@ wallpaper_unsynced	da83	Не удалось загрузить подборку 
 =Long press time (ms, or default)	aff4	Время долгого нажатия (мс или default)
 =Machine	be0e	Компьютер
 =Mixer	123a	Микшер
+=Mobile mode	2a62	Мобильный режим
 =Momentum	cfef	Инерция
 =Motion	7647	Движение
 =Mount kept disks	f0c8	Монтировать сохранённые диски

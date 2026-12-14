@@ -57,6 +57,7 @@
 # machine-made 2026-12-13 (quick settings, the status cell opens), not yet read by a person: quick_battery_charging quick_battery_full quick_battery_hours quick_battery_minutes quick_dark =Quick settings
 # machine-made 2026-12-13 (the taskbar's Scenes switch), not yet read by a person: =Taskbar Scenes
 # machine-made 2026-12-13 (the taskbar's end padding), not yet read by a person: =Taskbar end padding (pixels)
+# machine-made 2026-12-14 (mobile mode), not yet read by a person: =Mobile mode =Every window fills the screen, and home is the apps
 @language uk
 @name Українська
 @translated machine
@@ -828,6 +829,7 @@ wallpaper_unsynced	da83	Не вдалося завантажити добірк�
 =Edge swipes	7aaf	Жести від краю
 =Editor	bf98	Редактор
 =End every session	12e1	Завершити всі сеанси
+=Every window fills the screen, and home is the apps	61fe	Кожне вікно займає весь екран, а головний екран — це застосунки
 =External devices	5769	Зовнішні пристрої
 =Files	1b30	Файли
 =Find devices nearby	006c	Знайти пристрої поруч
@@ -881,6 +883,7 @@ wallpaper_unsynced	da83	Не вдалося завантажити добірк�
 =Long press time (ms, or default)	aff4	Час довгого натискання (мс або default)
 =Machine	be0e	Комп'ютер
 =Mixer	123a	Мікшер
+=Mobile mode	2a62	Мобільний режим
 =Momentum	cfef	Інерція
 =Motion	7647	Рух
 =Mount kept disks	f0c8	Монтувати збережені диски
