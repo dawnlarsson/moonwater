@@ -37073,13 +37073,13 @@ static bool cp_tree_file(bipolar source, bipolar copy, string_address name)
         of it refused the lot.
 */
 static bool cp_created_valid;
-//      GNU's table has no bound; this one holds a directory for each source a
-//      command line could name at any realistic length.
-#define CP_CREATED_MAX 4096
-static p64 cp_created_inode[CP_CREATED_MAX];
-static p32 cp_created_major[CP_CREATED_MAX];
-static p32 cp_created_minor[CP_CREATED_MAX];
+//      GNU's table has no bound, and neither has this one: it grows with the
+//      sources, where a fixed 4096 lost the guard for the ones after.
+static p64 address_to cp_created_inode;
+static p32 address_to cp_created_major;
+static p32 address_to cp_created_minor;
 static positive cp_created_count;
+static positive cp_created_room[3];
 static string_address cp_top_source;
 static string_address cp_top_destination;
 //      Set when a directory was said to be copied into itself: GNU stops
@@ -38681,7 +38681,12 @@ static bool file_copy_one(bipolar source_directory, string_address source,
                                    address_of made_facts) >= 0)
                 {
                         cp_created_valid = true;
-                        if (cp_created_count < CP_CREATED_MAX)
+                        if (memory_reserve((address_any address_to)&cp_created_inode, &cp_created_room[0],
+                                           cp_created_count, cp_created_count + 1, sizeof(p64), 256) &&
+                            memory_reserve((address_any address_to)&cp_created_major, &cp_created_room[1],
+                                           cp_created_count, cp_created_count + 1, sizeof(p32), 256) &&
+                            memory_reserve((address_any address_to)&cp_created_minor, &cp_created_room[2],
+                                           cp_created_count, cp_created_count + 1, sizeof(p32), 256))
                         {
                                 cp_created_inode[cp_created_count] = made_facts.inode;
                                 cp_created_major[cp_created_count] = made_facts.device_major;
