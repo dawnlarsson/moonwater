@@ -629,9 +629,9 @@ static p8 net_as_emulated(void)
                              reads (tls_chains serves the CRLs it fetches)
 
         HTTP
-          URL length         HTTP_URL_MAX (2048)
+          URL length         HTTP_URL_MAX (65536)
             exact+one-over:  start/Location URL ceiling checks in redirect_urls
-          header block       HTTP_HEAD_MAX (16384)
+          header block       HTTP_HEAD_MAX (262144)
             exact+one-over:  "a response header ending on the shared cap is accepted"
                              / "a response header ending beyond the shared cap is refused"
           body / store       HTTP_FETCH_MAX (16MiB)

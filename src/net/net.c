@@ -11706,8 +11706,14 @@ static bipolar tls_read_until(
 
 #define HTTP_PORT 80
 #define HTTP_HTTPS_PORT 443
-#define HTTP_URL_MAX 2048
-#define HTTP_HEAD_MAX 16384
+//      The bounds on what a server or a user hands the client, each fixed
+//      because it is a bound on hostile input, and each failing loudly ("URL
+//      too long", MALFORMED): a URL or a Location of 64 KiB (presigned
+//      storage and CDN token URLs pass 2 KiB; browsers take 64 KiB and more),
+//      and a response head of 256 KiB (Chrome's; curl takes 100 KiB), whose
+//      buffer is also where a plaintext body is read to, a recv of 256 KiB.
+#define HTTP_URL_MAX 65536
+#define HTTP_HEAD_MAX 262144
 #define HTTP_FETCH_MAX (16 * 1024 * 1024)
 //      GNU wget's twenty redirects, and the request after the last.
 #define HTTP_HOPS 21
