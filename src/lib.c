@@ -810,43 +810,73 @@
     "mov w" b ", #256\n   sub w" b ", w" b ", w" r "\n   mul w" b ", w" b ", w" r "\n   mov w" c ", #89\n   mul w" b ", w" b ", w" c "\n" \
     "add w" r ", w" r ", w" b ", lsr #16\n   add w" r ", w" r ", w" a ", lsl #8\n"
 
-/* the routines' bodies: arguments in x0.., scratch x0-x17. normalize and cost pass over zero counts four at a
-   time; the prefix tables pass over zero norms eight at a time, list the coded symbols in work (s | length << 9 |
-   norm << 16, 4 bytes each) and run the three passes and the codes over that list, and the decode table stores a
-   code's run of cells four at a time when it has four or more */
+/* the routines' bodies: arguments in x0.., scratch x0-x17 and v0-v5. normalize, cost and the prefix tables find
+   their nonzero counts or norms through a mask of 16 at a time (ENTROPY_A64_MASK32, ENTROPY_A64_MASK16) and visit
+   those alone; normalize keeps the first of the largest norms as it goes, so an excess searches for it only when
+   the first give-back leaves some over; the prefix tables list the coded symbols in work (a halfword each) and run
+   the passes and the codes over that list, and the decode table sorts the list by length and writes the cells in
+   one sweep, eight at a time */
+/* 16 counts (u32) at x<p> to a nibble mask in x<m>: bit 4k when lane k is nonzero; v0-v3 scratch */
+#define ENTROPY_A64_MASK32(p, m) \
+    "ldp q0, q1, [x" p "]\n   ldp q2, q3, [x" p ", #32]\n   cmtst v0.4s, v0.4s, v0.4s\n   cmtst v1.4s, v1.4s, v1.4s\n" \
+    "cmtst v2.4s, v2.4s, v2.4s\n   cmtst v3.4s, v3.4s, v3.4s\n   uzp1 v0.8h, v0.8h, v1.8h\n   uzp1 v2.8h, v2.8h, v3.8h\n" \
+    "uzp1 v0.16b, v0.16b, v2.16b\n   shrn v0.8b, v0.8h, #4\n   fmov x" m ", d0\n   and x" m ", x" m ", #0x1111111111111111\n"
+/* 16 norms (u16) at x<p> to the same mask */
+#define ENTROPY_A64_MASK16(p, m) \
+    "ldp q0, q1, [x" p "]\n   cmtst v0.8h, v0.8h, v0.8h\n   cmtst v1.8h, v1.8h, v1.8h\n   uzp1 v0.16b, v0.16b, v1.16b\n" \
+    "shrn v0.8b, v0.8h, #4\n   fmov x" m ", d0\n   and x" m ", x" m ", #0x1111111111111111\n"
 #define ENTROPY_A64_NORMALIZE(LEAVE) \
-    "movi v1.16b, #0\n   mov x5, #0\n" \
-    "1:  add x6, x5, #4\n   cmp x6, x2\n   b.hi 2f\n   add x7, x1, x5, lsl #2\n   ldr q0, [x7]\n   uadalp v1.2d, v0.4s\n   mov x5, x6\n   b 1b\n" \
-    "2:  addp d1, v1.2d\n   fmov x4, d1\n" \
+    "movi v4.16b, #0\n   movi v5.16b, #0\n   mov x5, #0\n" \
+    "1:  add x6, x5, #16\n   cmp x6, x2\n   b.hi 2f\n   add x7, x1, x5, lsl #2\n   ldp q0, q1, [x7]\n   ldp q2, q3, [x7, #32]\n" \
+    "uadalp v4.2d, v0.4s\n   uadalp v5.2d, v1.4s\n   uadalp v4.2d, v2.4s\n   uadalp v5.2d, v3.4s\n   mov x5, x6\n   b 1b\n" \
+    "2:  add v4.2d, v4.2d, v5.2d\n   addp d4, v4.2d\n   fmov x4, d4\n" \
     "21: cmp x5, x2\n   b.hs 22f\n   ldr w6, [x1, x5, lsl #2]\n   add x4, x4, x6\n   add x5, x5, #1\n   b 21b\n" \
-    "22: mov x5, #0\n   mov w7, #0\n   mov x8, #0\n   mov w9, #0\n   mov x10, #0\n" \
-    "23: add x13, x5, #4\n   cmp x13, x2\n   b.hi 25f\n   add x6, x1, x5, lsl #2\n   ldr q0, [x6]\n   umaxv s0, v0.4s\n   fmov w6, s0\n" \
-    "cbnz w6, 26f\n   add x6, x0, x5, lsl #1\n   str xzr, [x6]\n   mov x5, x13\n   b 23b\n" \
-    "25: mov x13, x2\n   cmp x5, x13\n   b.hs 27f\n" \
-    "26: ldr w6, [x1, x5, lsl #2]\n   mov w11, #0\n   cbz w6, 3f\n   lsl x11, x6, x3\n   udiv x11, x11, x4\n   cmp x11, #1\n" \
-    "csinc x11, x11, xzr, hs\n   cmp w6, w7\n   csel w7, w6, w7, hi\n   csel x8, x5, x8, hi\n   add x10, x10, #1\n   add w9, w9, w11\n" \
-    "3:  strh w11, [x0, x5, lsl #1]\n   add x5, x5, #1\n   cmp x5, x13\n   b.lo 26b\n   b 23b\n" \
-    "27: cbz x10, 8f\n   mov w12, #1\n   lsl w12, w12, w3\n" \
-    "4:  cmp w9, w12\n   b.ls 7f\n   mov x5, #1\n   mov x13, #0\n   ldrh w14, [x0]\n" \
-    "5:  cmp x5, x2\n   b.hs 6f\n   ldrh w15, [x0, x5, lsl #1]\n   cmp w15, w14\n   csel w14, w15, w14, hi\n   csel x13, x5, x13, hi\n" \
-    "add x5, x5, #1\n   b 5b\n" \
-    "6:  sub w15, w9, w12\n   sub w16, w14, #1\n   cmp w15, w16\n   csel w15, w15, w16, lo\n   cbz w15, 8f\n   sub w14, w14, w15\n" \
-    "strh w14, [x0, x13, lsl #1]\n   sub w9, w9, w15\n   b 4b\n" \
-    "7:  ldrh w14, [x0, x8, lsl #1]\n   add w14, w14, w12\n   sub w14, w14, w9\n   strh w14, [x0, x8, lsl #1]\n   mov x0, x10\n" LEAVE \
-    "8:  mov x0, #0\n" LEAVE
+    "22: movi v0.16b, #0\n   mov x5, #0\n" \
+    "23: add x6, x5, #16\n   cmp x6, x2\n   b.hi 24f\n   add x7, x0, x5, lsl #1\n   stp q0, q0, [x7]\n   mov x5, x6\n   b 23b\n" \
+    "24: cmp x5, x2\n   b.hs 26f\n   cmp x2, #16\n   b.lo 25f\n   add x7, x0, x2, lsl #1\n   stp q0, q0, [x7, #-32]\n   b 26f\n" \
+    "25: strh wzr, [x0, x5, lsl #1]\n   add x5, x5, #1\n   cmp x5, x2\n   b.lo 25b\n" \
+    "26: mov x12, #0\n   mov x13, #0\n   mov x14, #0\n   mov x15, #0\n   mov x16, #0\n   mov x17, #0\n   mov x5, #0\n" \
+    "3:  add x6, x5, #16\n   cmp x6, x2\n   b.ls 5f\n   cmp x5, x2\n   b.hs 7f\n   cmp x2, #16\n   b.lo 6f\n" \
+    "sub x7, x2, x5\n   sub x5, x2, #16\n   mov x6, x2\n   add x8, x1, x5, lsl #2\n" ENTROPY_A64_MASK32("8", "8") \
+    "lsl x7, x7, #2\n   neg x7, x7\n   mov x9, #-1\n   lsl x9, x9, x7\n   and x8, x8, x9\n   b 50f\n" \
+    "5:  add x8, x1, x5, lsl #2\n" ENTROPY_A64_MASK32("8", "8") \
+    "50: cbz x8, 4f\n" \
+    "51: rbit x9, x8\n   clz x9, x9\n   add x9, x5, x9, lsr #2\n   ldr w10, [x1, x9, lsl #2]\n   lsl x11, x10, x3\n   udiv x11, x11, x4\n" \
+    "cmp x11, #1\n   csinc x11, x11, xzr, hs\n   strh w11, [x0, x9, lsl #1]\n   cmp w10, w12\n   csel w12, w10, w12, hi\n" \
+    "csel x13, x9, x13, hi\n   cmp w11, w16\n   csel w16, w11, w16, hi\n   csel x17, x9, x17, hi\n   add x15, x15, #1\n" \
+    "add w14, w14, w11\n   sub x10, x8, #1\n   ands x8, x8, x10\n   b.ne 51b\n" \
+    "4:  mov x5, x6\n   b 3b\n" \
+    /* fewer than 16 counts: their mask a lane at a time */ \
+    "6:  mov x8, #0\n   mov x9, #0\n" \
+    "61: ldr w10, [x1, x9, lsl #2]\n   cmp w10, #0\n   cset x10, ne\n   lsl x11, x9, #2\n   lsl x10, x10, x11\n   orr x8, x8, x10\n" \
+    "add x9, x9, #1\n   cmp x9, x2\n   b.lo 61b\n   mov x6, x2\n   b 50b\n" \
+    "7:  cbz x15, 99f\n   mov w6, #1\n   lsl w6, w6, w3\n   cmp w14, w6\n   b.ls 79f\n" \
+    "71: sub w8, w14, w6\n   sub w9, w16, #1\n   cmp w8, w9\n   csel w8, w8, w9, lo\n   cbz w8, 99f\n   sub w16, w16, w8\n" \
+    "strh w16, [x0, x17, lsl #1]\n   sub w14, w14, w8\n   cmp w14, w6\n   b.ls 79f\n" \
+    "mov x9, #1\n   mov x17, #0\n   ldrh w16, [x0]\n" \
+    "72: cmp x9, x2\n   b.hs 71b\n   ldrh w10, [x0, x9, lsl #1]\n   cmp w10, w16\n   csel w16, w10, w16, hi\n   csel x17, x9, x17, hi\n" \
+    "add x9, x9, #1\n   b 72b\n" \
+    "79: ldrh w8, [x0, x13, lsl #1]\n   add w8, w8, w6\n   sub w8, w8, w14\n   strh w8, [x0, x13, lsl #1]\n   mov x0, x15\n" LEAVE \
+    "99: mov x0, #0\n" LEAVE
 #define ENTROPY_A64_COST(LEAVE) \
     "lsl x6, x3, #8\n   mov w7, #1\n   cmp x4, x2\n   b.hs 1f\n   ldrh w8, [x0, x4, lsl #1]\n   cmp w8, #0\n   csel w7, w8, w7, ne\n" \
     "1:\n" ENTROPY_A64_LG("7", "8", "12", "13", "14") \
-    "sub x9, x6, x8\n   add x9, x9, x5, lsl #8\n   mov x10, #0\n   mov x11, #0\n" \
-    "2:  add x16, x11, #4\n   cmp x16, x2\n   b.hi 6f\n   add x15, x1, x11, lsl #2\n   ldr q0, [x15]\n   umaxv s0, v0.4s\n   fmov w15, s0\n" \
-    "cbnz w15, 7f\n   mov x11, x16\n   b 2b\n" \
-    "6:  mov x16, x2\n   cmp x11, x16\n   b.hs 5f\n" \
-    "7:  cmp x11, x4\n   b.eq 4f\n   ldr w15, [x1, x11, lsl #2]\n   cbz w15, 4f\n   ldrh w7, [x0, x11, lsl #1]\n   mov x8, x9\n" \
-    "cbz w7, 3f\n" \
-    ENTROPY_A64_LG("7", "8", "12", "13", "14") "sub x8, x6, x8\n" \
-    "3:  madd x10, x15, x8, x10\n" \
-    "4:  add x11, x11, #1\n   cmp x11, x16\n   b.lo 7b\n   b 2b\n" \
-    "5:  mov x0, x10\n" LEAVE
+    "sub x9, x6, x8\n   add x9, x9, x5, lsl #8\n   mov x10, #0\n   mov x11, #0\n   mov x3, #0x1111111111111111\n" \
+    "2:  add x16, x11, #16\n   cmp x16, x2\n   b.ls 4f\n   cmp x11, x2\n   b.hs 8f\n   cmp x2, #16\n   b.lo 7f\n" \
+    "sub x12, x2, x11\n   lsl x12, x12, #2\n   neg x12, x12\n   lsl x3, x3, x12\n   sub x11, x2, #16\n   mov x16, x2\n" \
+    "4:  add x12, x1, x11, lsl #2\n" ENTROPY_A64_MASK32("12", "12") "and x12, x12, x3\n   cbz x12, 5f\n" \
+    "3:  rbit x13, x12\n   clz x13, x13\n   add x13, x11, x13, lsr #2\n   ldr w15, [x1, x13, lsl #2]\n   ldrh w7, [x0, x13, lsl #1]\n" \
+    ENTROPY_A64_LG("7", "8", "5", "14", "17") \
+    "sub x8, x6, x8\n   cmp w7, #0\n   csel x8, x8, x9, ne\n   madd x10, x15, x8, x10\n   sub x14, x12, #1\n   ands x12, x12, x14\n   b.ne 3b\n" \
+    "5:  mov x11, x16\n   b 2b\n" \
+    "7:  mov x12, #0\n   mov x13, #0\n" \
+    "71: ldr w15, [x1, x13, lsl #2]\n   cmp w15, #0\n   cset x15, ne\n   lsl x14, x13, #2\n   lsl x15, x15, x14\n   orr x12, x12, x15\n" \
+    "add x13, x13, #1\n   cmp x13, x2\n   b.lo 71b\n   mov x16, x2\n   cbz x12, 5b\n   b 3b\n" \
+    /* escape's own count is not charged: its term back out */ \
+    "8:  cmp x4, x2\n   b.hs 9f\n   ldr w15, [x1, x4, lsl #2]\n   ldrh w7, [x0, x4, lsl #1]\n" \
+    ENTROPY_A64_LG("7", "8", "5", "14", "17") \
+    "sub x8, x6, x8\n   cmp w7, #0\n   csel x8, x8, x9, ne\n   msub x10, x15, x8, x10\n" \
+    "9:  mov x0, x10\n" LEAVE
 /* the keys of the precise spread: pos (ts + 1 halfwords) counted, then summed; w6 = ts after; scratch x7-x13 */
 #define ENTROPY_A64_KEYS(norm, n, log, pos) \
     "mov w6, #1\n   lsl w6, w6, w" log "\n   mov x7, #0\n" \
@@ -881,69 +911,79 @@
     "4:  str x10, [x1, x7, lsl #3]\n" \
     "6:  add x7, x7, #1\n   cmp x7, x3\n   b.lo 1b\n" \
     "9:\n" LEAVE
+/* prefix lengths from norm (x1): the coded symbols listed in work, a halfword each (s | length << 9 | g << 13, g = 2
+   for a norm's (norm << 8) >> top bit of 448 or more, 1 for 352, else 0), x7 the list's end, w6 = 1 << log, w8 the
+   code space used; three passes then take a bit off where the space allows, pass t the symbols of g >= t: passes 2
+   and 1 over the entries of g >= 1 (their offsets listed past the list's end), pass 0 over the list; x9-x17 and
+   v0-v1 scratch, labels 1-48 */
+#define ENTROPY_A64_PREFIX_LENGTHS(n, log, work) \
+    "mov w6, #1\n   lsl w6, w6, w" log "\n   mov x7, x" work "\n   mov w8, #0\n   mov x9, #0\n" \
+    "1:  add x11, x9, #16\n   cmp x11, x" n "\n   b.hi 20f\n   add x10, x1, x9, lsl #1\n" ENTROPY_A64_MASK16("10", "10") "b 30f\n" \
+    "20: subs x16, x" n ", x9\n   b.eq 40f\n   cmp x" n ", #16\n   b.lo 25f\n   sub x9, x" n ", #16\n   mov x11, x" n "\n   add x10, x1, x9, lsl #1\n" \
+    ENTROPY_A64_MASK16("10", "10") "lsl x16, x16, #2\n   neg x16, x16\n   mov x17, #-1\n   lsl x17, x17, x16\n   and x10, x10, x17\n   b 30f\n" \
+    "25: mov x10, #0\n   mov x12, x9\n" \
+    "26: ldrh w13, [x1, x12, lsl #1]\n   cmp w13, #0\n   cset x13, ne\n   sub x14, x12, x9\n   lsl x14, x14, #2\n   lsl x13, x13, x14\n" \
+    "orr x10, x10, x13\n   add x12, x12, #1\n   cmp x12, x" n "\n   b.lo 26b\n   mov x11, x" n "\n" \
+    "30: cbz x10, 39f\n" \
+    "31: rbit x12, x10\n   clz x12, x12\n   add x12, x9, x12, lsr #2\n   ldrh w13, [x1, x12, lsl #1]\n   clz w14, w13\n   eor w17, w14, #31\n" \
+    "sub w14, w" log ", w17\n   lsl w16, w13, #8\n   lsr w16, w16, w17\n   cmp w16, #448\n   cset w15, hs\n   cmp w16, #352\n   cinc w15, w15, hs\n" \
+    "lsr w16, w6, w14\n   add w8, w8, w16\n   orr w16, w12, w14, lsl #9\n   orr w16, w16, w15, lsl #13\n" \
+    "strh w16, [x7], #2\n   sub x16, x10, #1\n   ands x10, x10, x16\n   b.ne 31b\n" \
+    "39: mov x9, x11\n   b 1b\n" \
+    "40: cmp w8, w6\n   b.eq 50f\n   mov x9, x" work "\n   mov x16, x7\n" \
+    /* the entries of g >= 1 (their byte offsets in the list, at its end) take passes 2 and 1 alone */ \
+    "46: cmp x9, x7\n   b.hs 47f\n   ldrh w10, [x9]\n   sub x11, x9, x" work "\n   strh w11, [x16]\n   tst w10, #0x6000\n   cset w12, ne\n" \
+    "add x16, x16, x12, lsl #1\n   add x9, x9, #2\n   b 46b\n" \
+    "47: mov w12, #2\n" \
+    "41: mov x9, x7\n" \
+    "42: cmp x9, x16\n   b.hs 45f\n   ldrh w17, [x9], #2\n   add x17, x" work ", x17\n   ldrh w10, [x17]\n   ubfx w11, w10, #9, #4\n" \
+    "ubfx w13, w10, #13, #2\n   lsr w14, w6, w11\n   add w14, w14, w8\n   cmp w13, w12\n   ccmp w11, #0, #4, hs\n   ccmp w14, w6, #2, ne\n" \
+    "csel w8, w14, w8, ls\n   sub w15, w10, #512\n   csel w10, w15, w10, ls\n   strh w10, [x17]\n   b 42b\n" \
+    "45: cmp w8, w6\n   b.eq 50f\n   subs w12, w12, #1\n   b.ne 41b\n   mov x9, x" work "\n" \
+    "48: cmp x9, x7\n   b.hs 50f\n   ldrh w10, [x9]\n   ubfx w11, w10, #9, #4\n   lsr w14, w6, w11\n   add w14, w14, w8\n   cmp w11, #0\n" \
+    "ccmp w14, w6, #2, ne\n   csel w8, w14, w8, ls\n   sub w15, w10, #512\n   csel w10, w15, w10, ls\n   strh w10, [x9], #2\n   b 48b\n"
 #define ENTROPY_A64_PREFIX_DECODE_TABLE(LEAVE) \
-    "mov w6, #1\n   lsl w6, w6, w4\n   mov x7, x5\n   mov w8, #0\n   mov x9, #0\n" \
-    "1:  add x13, x9, #8\n   cmp x13, x3\n   b.hi 2f\n   add x10, x1, x9, lsl #1\n   ldr q0, [x10]\n   umaxv h0, v0.8h\n   fmov w10, s0\n" \
-    "cbnz w10, 3f\n   mov x9, x13\n   b 1b\n" \
-    "2:  mov x13, x3\n   cmp x9, x13\n   b.hs 5f\n" \
-    "3:  ldrh w10, [x1, x9, lsl #1]\n   cbz w10, 4f\n   clz w11, w10\n   add w11, w11, w4\n   sub w11, w11, #31\n   lsr w12, w6, w11\n" \
-    "add w8, w8, w12\n   orr w12, w9, w11, lsl #9\n   orr w12, w12, w10, lsl #16\n   str w12, [x7], #4\n" \
-    "4:  add x9, x9, #1\n   cmp x9, x13\n   b.lo 3b\n   b 1b\n" \
-    /* a bit off where the code space allows, norms near the next power of two first */ \
-    "5:  mov w12, #448\n" \
-    "6:  mov x9, x5\n" \
-    "7:  cmp x9, x7\n   b.hs 9f\n   ldr w10, [x9], #4\n   ubfx w11, w10, #9, #4\n   cbz w11, 7b\n   lsr w13, w10, #16\n   clz w14, w13\n" \
-    "eor w14, w14, #31\n   lsl w15, w13, #8\n   lsr w15, w15, w14\n   cmp w15, w12\n   b.lo 7b\n   lsr w14, w6, w11\n   add w14, w14, w8\n" \
-    "cmp w14, w6\n   b.hi 7b\n   mov w8, w14\n   sub w10, w10, #512\n   stur w10, [x9, #-4]\n   b 7b\n" \
-    "9:  sub w12, w12, #96\n   cmp w12, #256\n   b.hs 6b\n" \
-    /* each length's first cell, shorter first */ \
-    "sub sp, sp, #64\n   stp xzr, xzr, [sp]\n   stp xzr, xzr, [sp, #16]\n   stp xzr, xzr, [sp, #32]\n   stp xzr, xzr, [sp, #48]\n" \
+    ENTROPY_A64_PREFIX_LENGTHS("3", "4", "5") \
+    /* canonical order: the entries by length (a counting sort into work past the list), then the cells in one sweep */ \
+    "50: sub sp, sp, #64\n   stp xzr, xzr, [sp]\n   stp xzr, xzr, [sp, #16]\n   stp xzr, xzr, [sp, #32]\n   stp xzr, xzr, [sp, #48]\n" \
     "mov x9, x5\n" \
-    "10: cmp x9, x7\n   b.hs 11f\n   ldr w10, [x9], #4\n   ubfx w10, w10, #9, #4\n   ldr w11, [sp, x10, lsl #2]\n   add w11, w11, #1\n" \
+    "10: cmp x9, x7\n   b.hs 11f\n   ldrh w10, [x9], #2\n   ubfx w10, w10, #9, #4\n   ldr w11, [sp, x10, lsl #2]\n   add w11, w11, #1\n" \
     "str w11, [sp, x10, lsl #2]\n   b 10b\n" \
     "11: mov x8, #0\n   mov w11, #0\n" \
-    "12: ldr w10, [sp, x8, lsl #2]\n   str w11, [sp, x8, lsl #2]\n   sub w12, w4, w8\n   lsl w10, w10, w12\n   add w11, w11, w10\n" \
-    "add x8, x8, #1\n   cmp x8, x4\n   b.ls 12b\n" \
-    /* the cells: a symbol's run, 4 at a time from 4 (a run starts at a multiple of its length) */ \
+    "12: ldr w10, [sp, x8, lsl #2]\n   str w11, [sp, x8, lsl #2]\n   add w11, w11, w10\n   add x8, x8, #1\n   cmp x8, x4\n   b.ls 12b\n" \
     "mov x9, x5\n" \
-    "13: cmp x9, x7\n   b.hs 16f\n   ldr w10, [x9], #4\n   and w12, w10, #511\n   ubfx w13, w10, #9, #4\n   mov w14, #0\n" \
-    "cbz x2, 14f\n   ldrb w14, [x2, x12]\n" \
-    "14: add w15, w13, w14\n   lsl w15, w15, #11\n   orr w15, w15, w14, lsl #16\n   orr w15, w15, w12, lsl #23\n" \
-    "ldr w16, [sp, x13, lsl #2]\n   lsr w17, w6, w13\n   add w14, w16, w17\n   str w14, [sp, x13, lsl #2]\n" \
-    "add x16, x0, x16, lsl #2\n   cmp w17, #4\n   b.lo 15f\n   dup v0.4s, w15\n" \
-    "17: str q0, [x16], #16\n   subs w17, w17, #4\n   b.ne 17b\n   b 13b\n" \
-    "15: str w15, [x16], #4\n   subs w17, w17, #1\n   b.ne 15b\n   b 13b\n" \
+    "13: cmp x9, x7\n   b.hs 14f\n   ldrh w10, [x9], #2\n   ubfx w12, w10, #9, #4\n   ldr w11, [sp, x12, lsl #2]\n   strh w10, [x7, x11, lsl #1]\n" \
+    "add w11, w11, #1\n   str w11, [sp, x12, lsl #2]\n   b 13b\n" \
+    "14: sub x16, x7, x5\n   add x16, x7, x16\n   mov x9, x7\n   mov w11, #0\n   mov x13, x0\n   sub w3, w6, #8\n" \
+    /* a run below 8 cells stores 8 (the next run's stores cover the rest) unless that passes the table's end */ \
+    "15: cmp x9, x16\n   b.hs 19f\n   ldrh w10, [x9], #2\n   and w12, w10, #511\n   ubfx w14, w10, #9, #4\n   mov w15, #0\n" \
+    "cbz x2, 16f\n   ldrb w15, [x2, x12]\n" \
+    "16: add w17, w14, w15\n   lsl w17, w17, #11\n   orr w17, w17, w15, lsl #16\n   orr w17, w17, w12, lsl #23\n   dup v0.4s, w17\n" \
+    "lsr w17, w6, w14\n   mov x10, x13\n   add x13, x13, x17, lsl #2\n   cmp w11, w3\n   add w11, w11, w17\n   b.gt 18f\n" \
+    "17: stp q0, q0, [x10], #32\n   subs w17, w17, #8\n   b.gt 17b\n   b 15b\n" \
+    "18: tbz w17, #2, 181f\n   str q0, [x10]\n" \
+    "181: tbz w17, #1, 182f\n   str d0, [x10]\n" \
+    "182: tbz w17, #0, 15b\n   str s0, [x10]\n   b 15b\n" \
     /* the cells no code reaches */ \
-    "16: cmp w11, w6\n   b.hs 19f\n   lsl w12, w4, #11\n   orr w12, w12, #0xff800000\n   dup v0.4s, w12\n" \
-    "18: tst w11, #3\n   ccmp w6, #4, #0, eq\n   b.hs 20f\n   str w12, [x0, x11, lsl #2]\n   add w11, w11, #1\n   cmp w11, w6\n   b.lo 18b\n   b 19f\n" \
-    "20: add x16, x0, x11, lsl #2\n" \
-    "21: str q0, [x16], #16\n   add w11, w11, #4\n   cmp w11, w6\n   b.lo 21b\n" \
-    "19: add sp, sp, #64\n" LEAVE
+    "19: subs w15, w6, w11\n   b.eq 199f\n   lsl w12, w4, #11\n   orr w12, w12, #0xff800000\n   dup v0.4s, w12\n" \
+    "191: cmp w15, #8\n   b.lo 192f\n   stp q0, q0, [x13], #32\n   sub w15, w15, #8\n   b 191b\n" \
+    "192: tbz w15, #2, 193f\n   str q0, [x13], #16\n" \
+    "193: tbz w15, #1, 194f\n   str d0, [x13], #8\n" \
+    "194: tbz w15, #0, 199f\n   str s0, [x13]\n" \
+    "199: add sp, sp, #64\n" LEAVE
 #define ENTROPY_A64_PREFIX_ENCODE_TABLE(LEAVE) \
-    "mov w6, #1\n   lsl w6, w6, w3\n   mov w12, #0xff0000\n   dup v1.4s, w12\n   mov x9, #0\n" \
-    "30: add x13, x9, #4\n   cmp x13, x2\n   b.hi 31f\n   add x10, x0, x9, lsl #2\n   str q1, [x10]\n   mov x9, x13\n   b 30b\n" \
-    "31: cmp x9, x2\n   b.hs 32f\n   str w12, [x0, x9, lsl #2]\n   add x9, x9, #1\n   b 31b\n" \
-    "32: mov x7, x4\n   mov w8, #0\n   mov x9, #0\n" \
-    "1:  add x13, x9, #8\n   cmp x13, x2\n   b.hi 2f\n   add x10, x1, x9, lsl #1\n   ldr q0, [x10]\n   umaxv h0, v0.8h\n   fmov w10, s0\n" \
-    "cbnz w10, 3f\n   mov x9, x13\n   b 1b\n" \
-    "2:  mov x13, x2\n   cmp x9, x13\n   b.hs 5f\n" \
-    "3:  ldrh w10, [x1, x9, lsl #1]\n   cbz w10, 4f\n   clz w11, w10\n   add w11, w11, w3\n   sub w11, w11, #31\n   lsr w12, w6, w11\n" \
-    "add w8, w8, w12\n   orr w12, w9, w11, lsl #9\n   orr w12, w12, w10, lsl #16\n   str w12, [x7], #4\n" \
-    "4:  add x9, x9, #1\n   cmp x9, x13\n   b.lo 3b\n   b 1b\n" \
-    "5:  mov w12, #448\n" \
-    "6:  mov x9, x4\n" \
-    "7:  cmp x9, x7\n   b.hs 9f\n   ldr w10, [x9], #4\n   ubfx w11, w10, #9, #4\n   cbz w11, 7b\n   lsr w13, w10, #16\n   clz w14, w13\n" \
-    "eor w14, w14, #31\n   lsl w15, w13, #8\n   lsr w15, w15, w14\n   cmp w15, w12\n   b.lo 7b\n   lsr w14, w6, w11\n   add w14, w14, w8\n" \
-    "cmp w14, w6\n   b.hi 7b\n   mov w8, w14\n   sub w10, w10, #512\n   stur w10, [x9, #-4]\n   b 7b\n" \
-    "9:  sub w12, w12, #96\n   cmp w12, #256\n   b.hs 6b\n" \
-    "sub sp, sp, #64\n   stp xzr, xzr, [sp]\n   stp xzr, xzr, [sp, #16]\n   stp xzr, xzr, [sp, #32]\n   stp xzr, xzr, [sp, #48]\n" \
+    "mov w12, #0xff0000\n   dup v1.4s, w12\n   mov x9, #0\n" \
+    "60: add x13, x9, #4\n   cmp x13, x2\n   b.hi 61f\n   add x10, x0, x9, lsl #2\n   str q1, [x10]\n   mov x9, x13\n   b 60b\n" \
+    "61: cmp x9, x2\n   b.hs 62f\n   str w12, [x0, x9, lsl #2]\n   add x9, x9, #1\n   b 61b\n" \
+    "62:\n" ENTROPY_A64_PREFIX_LENGTHS("2", "3", "4") \
+    "50: sub sp, sp, #64\n   stp xzr, xzr, [sp]\n   stp xzr, xzr, [sp, #16]\n   stp xzr, xzr, [sp, #32]\n   stp xzr, xzr, [sp, #48]\n" \
     "mov x9, x4\n" \
-    "10: cmp x9, x7\n   b.hs 11f\n   ldr w10, [x9], #4\n   ubfx w10, w10, #9, #4\n   ldr w11, [sp, x10, lsl #2]\n   add w11, w11, #1\n" \
+    "10: cmp x9, x7\n   b.hs 11f\n   ldrh w10, [x9], #2\n   ubfx w10, w10, #9, #4\n   ldr w11, [sp, x10, lsl #2]\n   add w11, w11, #1\n" \
     "str w11, [sp, x10, lsl #2]\n   b 10b\n" \
     "11: mov x8, #0\n   mov w11, #0\n" \
     "12: ldr w10, [sp, x8, lsl #2]\n   str w11, [sp, x8, lsl #2]\n   sub w12, w3, w8\n   lsl w10, w10, w12\n   add w11, w11, w10\n" \
     "add x8, x8, #1\n   cmp x8, x3\n   b.ls 12b\n   mov x9, x4\n" \
-    "13: cmp x9, x7\n   b.hs 19f\n   ldr w10, [x9], #4\n   and w12, w10, #511\n   ubfx w13, w10, #9, #4\n   ldr w16, [sp, x13, lsl #2]\n" \
+    "13: cmp x9, x7\n   b.hs 19f\n   ldrh w10, [x9], #2\n   and w12, w10, #511\n   ubfx w13, w10, #9, #4\n   ldr w16, [sp, x13, lsl #2]\n" \
     "lsr w17, w6, w13\n   add w14, w16, w17\n   str w14, [sp, x13, lsl #2]\n   sub w15, w3, w13\n   lsr w16, w16, w15\n" \
     "orr w16, w16, w13, lsl #16\n   str w16, [x0, x12, lsl #2]\n   b 13b\n" \
     "19: add sp, sp, #64\n" LEAVE
