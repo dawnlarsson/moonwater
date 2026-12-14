@@ -66691,11 +66691,15 @@ __asm__(
 // Traditional: dlclose
 
 //
-//      The buffer working_directory_get fills. The size is a macro because
-//      the assembly below has to name it too, and two places holding the same
-//      number is how they drift apart.
+//      The buffer working_directory_get fills, as long as the longest name
+//      getcwd answers: Linux refuses one past PATH_MAX (4096 bytes with its
+//      terminator) with ENAMETOOLONG, and Darwin's limit, MAXPATHLEN, is
+//      1024. It was 1024, so a Linux directory deeper than that answered
+//      ERANGE and the buffer kept whatever it held before. The size is a
+//      macro because the assembly below has to name it too, and two places
+//      holding the same number is how they drift apart.
 //
-#define MOONWATER_WORKING_DIRECTORY_SIZE 1024
+#define MOONWATER_WORKING_DIRECTORY_SIZE 4096
 
 extern p8 working_directory[MOONWATER_WORKING_DIRECTORY_SIZE];
 
@@ -66735,10 +66739,12 @@ __asm__(
     //       assembly because the goal is that no C logic remains, not because
     //       the C was slow.
     //
-    //       The result of the syscall is deliberately dropped, exactly as the C
-    //       dropped it. getcwd fails when the path no longer exists or does not
-    //       fit, and the caller was never given a way to hear about it; testing
-    //       it here and returning null instead would be a different function.
+    //       The result of the syscall is not tested. getcwd fails when the
+    //       directory has been removed or its name is past the kernel's limit,
+    //       and it writes nothing then, so the buffer's first byte is zeroed
+    //       before the call: a failure answers the empty name, not the name a
+    //       call before it left there. Returning null instead would be a
+    //       different function.
     //
     //       rcx and r11 are destroyed by the syscall instruction itself, which
     //       is why the buffer address is loaded again afterwards rather than
@@ -66747,7 +66753,7 @@ __asm__(
     //
     ASM_SECTION
     ASM_FUNC(working_directory_get)
-    "lea working_directory(%rip), %rdi  # buffer\n"
+    "movb $0, working_directory(%rip)\n   lea working_directory(%rip), %rdi  # buffer\n"
     "        mov     $" MOONWATER_CWD_SIZE ", %esi    # room in it\n"
     "        mov     $(" MOONWATER_GETCWD "), %eax\n"
     "syscall\n   lea working_directory(%rip), %rax  # the buffer, not the result\n" ASM_RET
@@ -66767,7 +66773,7 @@ __asm__(
     //
     ASM_FUNC(working_directory_set)
     "        mov     $(" MOONWATER_CHDIR "), %eax    # path is already in rdi\n"
-    "syscall\n   lea working_directory(%rip), %rdi\n"
+    "syscall\n   movb $0, working_directory(%rip)\n   lea working_directory(%rip), %rdi\n"
     "        mov     $" MOONWATER_CWD_SIZE ", %esi\n"
     "        mov     $(" MOONWATER_GETCWD "), %eax\n"
     "syscall\n" ASM_RET
@@ -66794,7 +66800,7 @@ __asm__(
     //
     ASM_SECTION
     ASM_FUNC(working_directory_get)
-    "adrp x0, " ASM_PAGE(working_directory) "\n   add x0, x0, " ASM_LO12(working_directory) "\n"
+    "adrp x0, " ASM_PAGE(working_directory) "\n   add x0, x0, " ASM_LO12(working_directory) "\n   strb wzr, [x0]\n"
     "        mov     x1, #" MOONWATER_CWD_SIZE "\n"
     "        movz    " SYSCALL_NUMBER_REGISTER ", #((" MOONWATER_GETCWD ") & 0xffff)\n"
     "        movk    " SYSCALL_NUMBER_REGISTER ", #(((" MOONWATER_GETCWD ") >> 16) & 0xffff), lsl #16\n"
@@ -66806,7 +66812,7 @@ __asm__(
     "        movz    " SYSCALL_NUMBER_REGISTER ", #((" MOONWATER_CHDIR ") & 0xffff)\n"
     "        movk    " SYSCALL_NUMBER_REGISTER ", #(((" MOONWATER_CHDIR ") >> 16) & 0xffff), lsl #16\n"
     "        " SYSCALL_INSTRUCTION "\n"
-    "adrp x0, " ASM_PAGE(working_directory) "\n   add x0, x0, " ASM_LO12(working_directory) "\n"
+    "adrp x0, " ASM_PAGE(working_directory) "\n   add x0, x0, " ASM_LO12(working_directory) "\n   strb wzr, [x0]\n"
     "        mov     x1, #" MOONWATER_CWD_SIZE "\n"
     "        movz    " SYSCALL_NUMBER_REGISTER ", #((" MOONWATER_GETCWD ") & 0xffff)\n"
     "        movk    " SYSCALL_NUMBER_REGISTER ", #(((" MOONWATER_GETCWD ") >> 16) & 0xffff), lsl #16\n"
@@ -66827,7 +66833,7 @@ __asm__(
     //
     ASM_SECTION
     ASM_FUNC(working_directory_get)
-    "la a0, working_directory\n"
+    "la a0, working_directory\n   sb zero, 0(a0)\n"
     "        li      a1, " MOONWATER_CWD_SIZE "\n"
     "        li      a7, (" MOONWATER_GETCWD ")\n"
     "ecall\n   la a0, working_directory  # the buffer, not the result\n" ASM_RET
@@ -66835,7 +66841,7 @@ __asm__(
 
     ASM_FUNC(working_directory_set)
     "        li      a7, (" MOONWATER_CHDIR ")        # path is already in a0\n"
-    "ecall\n   la a0, working_directory\n"
+    "ecall\n   la a0, working_directory\n   sb zero, 0(a0)\n"
     "        li      a1, " MOONWATER_CWD_SIZE "\n"
     "        li      a7, (" MOONWATER_GETCWD ")\n"
     "ecall\n" ASM_RET

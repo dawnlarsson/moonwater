@@ -8976,6 +8976,34 @@ fn check_directory()
         same("working_directory_get", "follows the set",
              (positive)string_compare(now, (string_address)"/"), 0);
 
+#ifndef MACOS
+        //      Past 1024 bytes, the buffer it had: eight directories of 200
+        //      bytes each under the scratch root, whose whole name it answers.
+        //      Linux's limit is 4096; Darwin's is 1024, so not there.
+        p8 step[201];
+        positive depth = 0;
+
+        memory_fill(step, 'd', 200);
+        step[200] = 0;
+        working_directory_set(scratch_path((string_address)""));
+        while (depth < 8 &&
+               system_call_3(syscall(mkdirat), AT_FDCWD, (positive)step, 0700) >= 0 &&
+               system_call_1(syscall(chdir), (positive)step) >= 0)
+                depth++;
+        now = working_directory_get();
+        same("working_directory_get", "answers a name past 1024 bytes",
+             (positive)(depth == 8 && string_length(now) > 1600 &&
+                        now[0] == '/' && now[string_length(now) - 1] == 'd'),
+             1);
+        while (depth--)
+        {
+                system_call_1(syscall(chdir), (positive) "..");
+                system_call_3(syscall(unlinkat), AT_FDCWD, (positive)step,
+                              AT_REMOVEDIR);
+        }
+        working_directory_set((string_address) "/");
+#endif
+
         working_directory_set(here);
 }
 
