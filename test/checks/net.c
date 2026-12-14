@@ -532,6 +532,62 @@ static address_any net_test_memory_search(address_any block, positive size,
 #undef file_slurp
 #undef memory_search
 #undef memory_text_span
+
+/*
+        The names the rows below call the parsers by. net.c calls the lib routines
+        (http_parse_*, asn1_der_*, dns_wire_*, aes_core_*) by their own names now;
+        these give the rows the types they were written against.
+*/
+static fn crypto_aes128_expand(p8 address_to key, p8 address_to round) { aes_core_128_expand(key, round); }
+static bipolar dns_copy_name(p8 address_to message, positive size, positive at, p8 address_to into,
+                             positive room, positive address_to ended, positive address_to pointers)
+{
+        return (bipolar)dns_wire_copy_name(message, size, at, into, room, ended, pointers);
+}
+static bipolar dns_skip_name(p8 address_to message, positive size, positive at)
+{
+        return (bipolar)dns_wire_skip_name(message, size, at);
+}
+static bipolar dns_write_name(p8 address_to into, positive room, string_address name)
+{
+        return (bipolar)dns_wire_write_name(into, room, (const char *)name);
+}
+static bipolar http_chunk_line(p8 address_to line, positive line_length, positive address_to chunk_length)
+{
+        return http_parse_chunk_line(line, line_length, (hp_u64 *)chunk_length);
+}
+static bipolar http_header_end(p8 address_to bytes, positive size) { return http_parse_header_end(bytes, size); }
+static bipolar http_status_code(p8 address_to bytes, positive size, b32 address_to code)
+{
+        return http_parse_status_code(bytes, size, code);
+}
+static bool http_ipv4_spelling(const p8 address_to host, positive length, p32 address_to ip)
+{
+        return http_parse_ipv4_spelling(host, length, ip) != 0;
+}
+static bool http_request_component_valid(string_address text, p8 kind)
+{
+        return http_parse_request_component_valid((const char *)text, kind) != 0;
+}
+static bool http_token_byte(p8 byte) { return http_parse_token_byte(byte) != 0; }
+static bipolar http_trailer_line(p8 address_to line, positive line_length)
+{
+        return http_parse_trailer_line(line, line_length);
+}
+static bipolar tls_asn1_length(p8 address_to bytes, positive size, positive address_to at,
+                               positive address_to length)
+{
+        return (bipolar)asn1_der_length(bytes, size, at, length);
+}
+static bipolar tls_asn1_true(p8 address_to bytes, positive stop, positive address_to at, bool address_to value)
+{
+        return (bipolar)asn1_der_true(bytes, stop, at, (der_u8 *)value);
+}
+static p64 tls_date_seconds(p64 date) { return asn1_der_date_seconds(date); }
+static bool tls_date_value(p8 tag, p8 address_to text, positive length, p64 address_to value)
+{
+        return asn1_der_date_value(tag, text, length, value) != 0;
+}
 #undef socket_name
 #undef socket_connect
 #undef socket_bind
