@@ -5679,6 +5679,14 @@ static bool crypto_rsa_pss_sha256(p8 address_to n_bytes, positive n_length,
 #ifndef TLS_RECEIVE_ROOM
 #define TLS_RECEIVE_ROOM ((positive)1 << 18)
 #endif
+/* A handshake message is as long as its 24-bit length says, up to
+   TLS_HS_MOST: a bound on what a hostile server can make a client hold, past
+   OpenSSL's and BoringSSL's 100 KiB certificate list. A chain with long
+   name lists passes 16 KiB. The handshake's buffer is a mapping of this
+   size, touched only as far as the messages fill it. A message after the
+   handshake (a NewSessionTicket, a KeyUpdate) is held in the connection, to
+   TLS_HS_MAX, and one longer fails the connection. */
+#define TLS_HS_MOST ((positive)1 << 18)
 #define TLS_HS_MAX 16384
 #define TLS_HANDSHAKE_SECONDS 30
 #define TLS_WRITE_SECONDS 30
@@ -10484,7 +10492,7 @@ static COLD bipolar tls_handshake_next(tls_conn address_to tls, p8 address_to hs
                 {
                         positive body = tls_load_24(hs + 1);
 
-                        if (body > TLS_HS_MAX - 4)
+                        if (body > TLS_HS_MOST - 4)
                                 return TLS_FAIL;
                         if (*used - 4 >= body)
                         {
@@ -10502,7 +10510,7 @@ static COLD bipolar tls_handshake_next(tls_conn address_to tls, p8 address_to hs
                         continue;
                 }
                 if (type != TLS_CT_HANDSHAKE || !record_length ||
-                    record_length > TLS_HS_MAX - *used)
+                    record_length > TLS_HS_MOST - *used)
                         return TLS_FAIL;
                 memory_copy(hs + *used, record, record_length);
                 *used += record_length;
@@ -11346,7 +11354,11 @@ static COLD bipolar tls_handshake(
         p8 out[5 + TLS_PLAINTEXT_MAX];
         p8 peer[97];
         p8 shared[48];
-        p8 hs[TLS_HS_MAX];
+        bipolar mapped = system_call_6(syscall(mmap), 0, TLS_HS_MOST,
+                                       FILE_PROTECT_READ | FILE_PROTECT_WRITE,
+                                       FILE_MAP_PRIVATE | FILE_MAP_ANONYMOUS,
+                                       (positive)(bipolar)-1, 0);
+        p8 address_to hs = mapped < 0 && mapped > -4096 ? null : (p8 address_to)mapped;
         positive out_length = 0;
         positive used = 0;
         positive length = 0;
@@ -11362,6 +11374,8 @@ static COLD bipolar tls_handshake(
         positive cookie_length = 0;
 
         tls->deadline = deadline;
+        if (!hs)
+                return TLS_FAIL;
         crypto_sha256_open(address_of tls->transcript);
 
         for (;;)
@@ -11449,7 +11463,9 @@ done:
         crypto_forget(out, sizeof out);
         crypto_forget(peer, sizeof peer);
         crypto_forget(shared, sizeof shared);
-        crypto_forget(hs, sizeof hs);
+        //      The pages go back to the kernel, which zeroes them before
+        //      any other use.
+        system_call_2(syscall(munmap), (positive)hs, TLS_HS_MOST);
         crypto_forget(tls->scalar, sizeof tls->scalar);
         tls->deadline = null;
         return status;

@@ -648,9 +648,10 @@ static p8 net_as_emulated(void)
           enc plaintext      TLS_PLAINTEXT_MAX
             one-over:        "TLS encrypted plaintext one over 2^14 bytes is refused"
                              (wraparound also: "TLS record sizing rejects arithmetic wraparound")
-          handshake hold     TLS_HS_MAX (16384)
-            exact+one-over:  "encrypted-flight hs may fill exactly to TLS_HS_MAX"
-                             / one-octet-past companion; post-handshake ticket ceiling pair
+          handshake hold     TLS_HS_MOST (262144)
+            exact+one-over:  "a handshake message as long as the hold room is taken whole"
+                             / "handshake records past the hold room are refused"
+          post-handshake     TLS_HS_MAX (16384): the ticket ceiling pair
           cert extensions    TLS_CERT_EXTENSIONS_MAX (64)
             exact+one-over:  "certificate extension ceiling is inclusive of sixty-four"
                              / "certificate extension work stops at its explicit ceiling"
@@ -729,9 +730,10 @@ static p8 net_as_emulated(void)
           writev       http_write_spans_midpath_fault
             short writev prefix then once-armed -ENOSPC → HTTP write refuse
           TLS framing  tls_encrypted_flight_hs_reassembly
-            handshake records past the TLS_HS_MAX hold room after a
+            handshake records past the TLS_HS_MOST hold room after a
             retained prefix → TLS_FAIL (no hang).
-            TLS flight/hs buffers are fixed (TLS_HS_MAX); no mmap/heap path.
+            tls_handshake maps its hs buffer (TLS_HS_MOST); a failed map
+            fails the handshake before the hello.
           DNS TCP      stack frame/reply only (DNS_MAX_MESSAGE); no heap
             growth — oversized frame is refused without byte_store_reserve.
           DNS/DHCP IO  dns_dhcp_midpath_faults
@@ -11431,7 +11433,7 @@ static fn tls_client_hello_groups(void)
         fails; the buffer running dry reads as the peer going away.
 */
 static tls_conn tls_walk_conn;
-static p8 tls_walk_hs[TLS_HS_MAX];
+static p8 tls_walk_hs[TLS_HS_MOST];
 static p8 tls_walk_ccs;
 
 static positive tls_walk_record(p8 address_to out, p8 type,
@@ -11911,7 +11913,7 @@ static fn tls_encrypted_flight_hs_reassembly(void)
              {{20, 1, {1}}, {22, 6, {EE}}, {20, 1, {1}}}, TLS_FAIL, 1},
             {"a CCS of another byte", {{20, 1, {2}}, {22, 21, {EE, CERT, CV, FIN}}},
              TLS_FAIL, 0},
-            {"a message past the hold room", {{22, 4, {11, 0, 0x40, 0}}},
+            {"a message past the hold room", {{22, 4, {11, 4, 0, 0}}},
              TLS_FAIL, 0},
             {"an alert in the flight", {{22, 6, {EE}}, {21, 2, {2, 40}}},
              TLS_FAIL, 1},
@@ -11946,28 +11948,40 @@ static fn tls_encrypted_flight_hs_reassembly(void)
         }
         check("each handshake flight row walks to its verdict", all);
 
-        /* Two records that together pass the hold room: the second is
-           refused whole, not truncated. */
+        /* A Certificate as long as the hold room, TLS_HS_MOST, its last
+           record behind what is held: taken whole when that record ends it
+           exactly, and refused whole, not truncated, when the record
+           carries one byte more. */
         {
-                static p8 records[2 * (5 + 10000)];
-                static p8 bytes[10000];
-                positive at = 0;
-                positive messages = 0;
+                static p8 records[5 + 101];
+                static p8 tail[101];
+                bipolar got[2];
+                positive length[2];
 
-                memory_fill(bytes, 0xab, sizeof bytes);
-                bytes[0] = TLS_HS_CERTIFICATE;
-                bytes[1] = 0;
-                bytes[2] = 0x3e;
-                bytes[3] = 0x80;
-                at += tls_walk_record(records, TLS_CT_HANDSHAKE, bytes,
-                                      sizeof bytes);
-                at += tls_walk_record(records + at, TLS_CT_HANDSHAKE, bytes,
-                                      sizeof bytes);
-                tls_walk_load(records, at);
+                memory_fill(tail, 0xab, sizeof tail);
+                for (positive more = 0; more < 2; more++)
+                {
+                        positive used = TLS_HS_MOST - 100;
+                        bool seen = false;
+
+                        memory_fill(tls_walk_hs, 0xab, used);
+                        tls_walk_hs[0] = TLS_HS_CERTIFICATE;
+                        tls_walk_hs[1] = (p8)((TLS_HS_MOST - 4) >> 16);
+                        tls_walk_hs[2] = (p8)((TLS_HS_MOST - 4) >> 8);
+                        tls_walk_hs[3] = (p8)(TLS_HS_MOST - 4);
+                        tls_walk_load(records,
+                                      tls_walk_record(records, TLS_CT_HANDSHAKE,
+                                                      tail, 100 + more));
+                        length[more] = 0;
+                        got[more] = tls_handshake_next(
+                            address_of tls_walk_conn, tls_walk_hs,
+                            address_of used, address_of length[more],
+                            address_of seen, null);
+                }
+                check("a handshake message as long as the hold room is taken whole",
+                      got[0] == TLS_OK && length[0] == TLS_HS_MOST);
                 check("handshake records past the hold room are refused",
-                      tls_walk(TLS_SERVER_FLIGHT_CERTIFICATE,
-                               address_of messages) == TLS_FAIL &&
-                          !messages);
+                      got[1] == TLS_FAIL);
         }
         tls_forget(address_of tls_walk_conn);
 }
