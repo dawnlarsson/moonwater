@@ -3048,6 +3048,8 @@ b32 main(void)
         p8 flush_failed;
         p8 direct_failed;
         p8 large_failed;
+        p8 sized_to_pipe;
+        bipolar piped_room;
         p8 failure_stuck;
 
         check("pipe made", system_call_2(syscall(pipe2), (positive)ends, 0) == 0);
@@ -3217,8 +3219,19 @@ b32 main(void)
         log_direct("x", 1);
         direct_failed = log_failed();
 
+        /*
+                The first write that does not fit sizes the room from
+                descriptor 1, here a pipe: F_GETPIPE_SZ, asked of either end.
+                A write as long as the room then goes straight out.
+        */
         log_failure_reset();
-        log(log_writer_buffer, MAX_INPUT);
+        log_writer_sized = 0;
+        log(log_writer_buffer, log_writer_room);
+        log_flush();
+        piped_room = system_call_3(syscall(fcntl), 1, 1032, 0);
+        sized_to_pipe = piped_room > 0 && log_writer_room == (positive)piped_room;
+        log_failure_reset();
+        log(log_writer_buffer, log_writer_room);
         large_failed = log_failed() && log_writer_buffer_length == 0;
         failure_stuck = log_failed() && log_failed();
 
@@ -3229,6 +3242,7 @@ b32 main(void)
         check("buffered logger defers failure until flush", deferred_not_failed);
         check("logger flush records failure and clears pending bytes", flush_failed);
         check("direct logger records failure", direct_failed);
+        check("a pipe on stdout sizes the logger's room to the pipe", sized_to_pipe);
         check("capacity-sized logger write records immediate failure", large_failed);
         check("logger failure is sticky until reset", failure_stuck);
         check("logger reset clears failure", !log_failed());

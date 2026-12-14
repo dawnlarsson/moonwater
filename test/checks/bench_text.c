@@ -4980,7 +4980,7 @@ NOT_INLINED static fn former_log(address_any data, positive length)
            the already-assembly buffered core.  Keep that core on both sides
            so this row isolates sticky-status overhead rather than comparing
            two different buffered writers. */
-        (fn)buffered_write(1, log_writer_buffer, CAPACITY,
+        (fn)buffered_write(1, log_writer_first, CAPACITY,
                           address_of log_writer_buffer_length, data, length);
 }
 
@@ -5091,7 +5091,7 @@ BENCH_ONCE(log_once, (positive length, p8 assembly), BUFFER_ROUNDS, i,
                 else
                         former_log(payload, length);
 
-                sink += log_writer_buffer_length + log_writer_buffer[0];
+                sink += log_writer_buffer_length + log_writer_first[0];
         })
 
 static fn row(string_address name, positive length, p8 hold_equal,

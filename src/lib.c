@@ -65676,7 +65676,21 @@ typedef b64 ptrdiff_t;
 
 #define MAX_INPUT 4096
 
-extern p8 log_writer_buffer[MAX_INPUT];
+/*
+        Standard output's buffer. log starts in log_writer_first, the first
+        MAX_INPUT bytes, and the first time a write does not fit it asks what
+        descriptor 1 is: a pipe holds F_GETPIPE_SZ (64 KiB, up to the
+        machine's pipe-max-size), a file or a block device takes st_blksize,
+        anything else (a terminal, a socket) keeps the first buffer. A larger
+        size is mapped once and the held bytes move into it; the room is
+        never shrunk, and a mapping that fails keeps the first buffer. On
+        macOS the first buffer stays. log_writer_buffer and log_writer_room
+        are the buffer in use, zero until the first log.
+*/
+extern p8 log_writer_first[MAX_INPUT];
+extern p8 address_to log_writer_buffer;
+extern positive log_writer_room;
+extern p8 log_writer_sized;
 extern positive log_writer_buffer_length;
 extern p8 log_writer_failed;
 extern p8 buffered_failure;
@@ -65694,9 +65708,18 @@ extern p8 buffered_failure;
     "neg a1, a1\n   bnez a1, " note "\n   li a1, 5\n" note ":\n   lla t2, " target "\n   sb a1, 0(t2)\n"
 
 __asm__(
-    ASM_BSS_OBJECT_BEGIN(log_writer_buffer, 64)
+    ASM_BSS_OBJECT_BEGIN(log_writer_first, 64)
     ASM_ZERO(MAX_INPUT)
+    ASM_OBJECT_END(log_writer_first)
+    ASM_BSS_OBJECT_BEGIN(log_writer_buffer, 8)
+    ".zero 8\n"
     ASM_OBJECT_END(log_writer_buffer)
+    ASM_BSS_OBJECT_BEGIN(log_writer_room, 8)
+    ".zero 8\n"
+    ASM_OBJECT_END(log_writer_room)
+    ASM_BSS_OBJECT_BEGIN(log_writer_sized, 1)
+    ".zero 1\n"
+    ASM_OBJECT_END(log_writer_sized)
     ASM_BSS_OBJECT_BEGIN(log_writer_buffer_length, 8)
     ".zero 8\n"
     ASM_OBJECT_END(log_writer_buffer_length)
@@ -65823,7 +65846,7 @@ __asm__(
     ASM_END(log_direct)
 
     ASM_FUNC(log_flush)
-    "sub $8, %rsp\n   mov $1, %edi\n   lea log_writer_buffer(%rip), %rsi\n   lea log_writer_buffer_length(%rip), %rdx\n   call buffered_flush\n"
+    "sub $8, %rsp\n   mov $1, %edi\n   mov log_writer_buffer(%rip), %rsi\n   lea log_writer_buffer_length(%rip), %rdx\n   call buffered_flush\n"
     "test %eax, %eax\n   jnz " ASM_LABEL(log_flush_x64_done) "\n   movzbl buffered_failure(%rip), %eax\n   movb %al, log_writer_failed(%rip)\n"
     "" ASM_LABEL(log_flush_x64_done) ":\n   add $8, %rsp\n" ASM_RET
     ASM_END(log_flush)
@@ -65847,14 +65870,33 @@ __asm__(
 
     ASM_FUNC(log)
     "test %rsi, %rsi\n   jnz " ASM_LABEL(log_x64_have_length) "\n   push %rdi\n   call string_length\n   mov %rax, %rsi\n   pop %rdi\n"
-    "" ASM_LABEL(log_x64_have_length) ":\n   mov %rsi, %r9\n   mov %rdi, %r8\n   test %r9, %r9\n   jz " ASM_LABEL(log_x64_done_fast) "\n   cmp $4096, %r9\n   jae " ASM_LABEL(log_x64_slow) "\n"
-    "lea log_writer_buffer_length(%rip), %rcx\n   mov (%rcx), %r10\n   mov $4096, %rax\n   sub %r9, %rax\n   cmp %rax, %r10\n   ja " ASM_LABEL(log_x64_slow) "\n   sub $24, %rsp\n"
-    "mov %rcx, 0(%rsp)\n   mov %r9, 8(%rsp)\n   lea log_writer_buffer(%rip), %rdi\n   add %r10, %rdi\n   mov %r8, %rsi\n   mov %r9, %rdx\n   call memory_copy\n"
+    "" ASM_LABEL(log_x64_have_length) ":\n   mov %rsi, %r9\n   mov %rdi, %r8\n   test %r9, %r9\n   jz " ASM_LABEL(log_x64_done_fast) "\n"
+    "mov log_writer_room(%rip), %rax\n   sub %r9, %rax\n   jbe " ASM_LABEL(log_x64_slow) "\n"
+    "lea log_writer_buffer_length(%rip), %rcx\n   mov (%rcx), %r10\n   cmp %rax, %r10\n   ja " ASM_LABEL(log_x64_slow) "\n   sub $24, %rsp\n"
+    "mov %rcx, 0(%rsp)\n   mov %r9, 8(%rsp)\n   mov log_writer_buffer(%rip), %rdi\n   add %r10, %rdi\n   mov %r8, %rsi\n   mov %r9, %rdx\n   call memory_copy\n"
     "mov 0(%rsp), %rcx\n   mov 8(%rsp), %r9\n   add %r9, (%rcx)\n   add $24, %rsp\n"
     "" ASM_LABEL(log_x64_done_fast) ":\n" ASM_RET
-    "" ASM_LABEL(log_x64_slow) ":  lea log_writer_buffer_length(%rip), %rcx\n   mov $4096, %edx\n   lea log_writer_buffer(%rip), %rsi\n   mov $1, %edi\n   sub $8, %rsp\n   call buffered_write\n"
+    /* The first log takes the first buffer; the first that does not fit
+       sizes it from descriptor 1 (the stat record at 16(%rsp)). */
+    "" ASM_LABEL(log_x64_slow) ":  sub $168, %rsp\n   mov %r8, 0(%rsp)\n   mov %r9, 8(%rsp)\n   cmpq $0, log_writer_room(%rip)\n   jne " ASM_LABEL(log_x64_size) "\n"
+    "lea log_writer_first(%rip), %rax\n   mov %rax, log_writer_buffer(%rip)\n   movq $" RUNTIME_TEXT(MAX_INPUT) ", log_writer_room(%rip)\n   jmp " ASM_LABEL(log_x64_write) "\n"
+    "" ASM_LABEL(log_x64_size) ":\n"
+#ifndef MACOS
+    "cmpb $0, log_writer_sized(%rip)\n   jne " ASM_LABEL(log_x64_write) "\n   movb $1, log_writer_sized(%rip)\n"
+    "mov $1, %edi\n   lea 16(%rsp), %rsi\n   mov $" RUNTIME_TEXT(syscall(fstat)) ", %eax\n   syscall\n   test %rax, %rax\n   jnz " ASM_LABEL(log_x64_write) "\n"
+    "mov 40(%rsp), %eax\n   and $0xf000, %eax\n   mov 72(%rsp), %rdx\n   cmp $0x1000, %eax\n   jne " ASM_LABEL(log_x64_file) "\n"
+    "mov $1, %edi\n   mov $1032, %esi\n   mov $" RUNTIME_TEXT(syscall(fcntl)) ", %eax\n   syscall\n   mov %rax, %rdx\n   jmp " ASM_LABEL(log_x64_grow) "\n"
+    "" ASM_LABEL(log_x64_file) ":  cmp $0x8000, %eax\n   je " ASM_LABEL(log_x64_grow) "\n   cmp $0x6000, %eax\n   jne " ASM_LABEL(log_x64_write) "\n"
+    "" ASM_LABEL(log_x64_grow) ":  cmp log_writer_room(%rip), %rdx\n   jle " ASM_LABEL(log_x64_write) "\n   mov %rdx, 16(%rsp)\n"
+    "mov %rdx, %rsi\n   xor %edi, %edi\n   mov $3, %edx\n   mov $0x22, %r10d\n   mov $-1, %r8\n   xor %r9d, %r9d\n"
+    "mov $" RUNTIME_TEXT(syscall(mmap)) ", %eax\n   syscall\n   cmp $-4096, %rax\n   ja " ASM_LABEL(log_x64_write) "\n"
+    "mov %rax, 24(%rsp)\n   mov %rax, %rdi\n   mov log_writer_buffer(%rip), %rsi\n   mov log_writer_buffer_length(%rip), %rdx\n   call memory_copy\n"
+    "mov 24(%rsp), %rax\n   mov %rax, log_writer_buffer(%rip)\n   mov 16(%rsp), %rdx\n   mov %rdx, log_writer_room(%rip)\n"
+#endif
+    "" ASM_LABEL(log_x64_write) ":  mov 0(%rsp), %r8\n   mov 8(%rsp), %r9\n   lea log_writer_buffer_length(%rip), %rcx\n   mov log_writer_room(%rip), %rdx\n"
+    "mov log_writer_buffer(%rip), %rsi\n   mov $1, %edi\n   call buffered_write\n"
     "test %eax, %eax\n   jnz " ASM_LABEL(log_x64_done) "\n   movzbl buffered_failure(%rip), %eax\n   movb %al, log_writer_failed(%rip)\n"
-    "" ASM_LABEL(log_x64_done) ":\n   add $8, %rsp\n" ASM_RET
+    "" ASM_LABEL(log_x64_done) ":\n   add $168, %rsp\n" ASM_RET
     ASM_END(log)
 );
 #elif ARM64
@@ -65935,7 +65977,7 @@ __asm__(
     ASM_END(log_direct)
 
     ASM_FUNC(log_flush)
-    "str x30, [sp, #-16]!\n   mov x0, #1\n   adrp x1, " ASM_PAGE(log_writer_buffer) "\n   add x1, x1, " ASM_LO12(log_writer_buffer) "\n   adrp x2, " ASM_PAGE(log_writer_buffer_length) "\n"
+    "str x30, [sp, #-16]!\n   mov x0, #1\n   adrp x1, " ASM_PAGE(log_writer_buffer) "\n   ldr x1, [x1, " ASM_LO12(log_writer_buffer) "]\n   adrp x2, " ASM_PAGE(log_writer_buffer_length) "\n"
     "add x2, x2, " ASM_LO12(log_writer_buffer_length) "\n   bl buffered_flush\n   cbnz w0, " ASM_LABEL(log_flush_arm64_done) "\n   adrp x1, " ASM_PAGE(log_writer_failed) "\n   add x1, x1, " ASM_LO12(log_writer_failed) "\n"
     "adrp x2, " ASM_PAGE(buffered_failure) "\n   add x2, x2, " ASM_LO12(buffered_failure) "\n   ldrb w2, [x2]\n   strb w2, [x1]\n"
     "" ASM_LABEL(log_flush_arm64_done) ":\n   ldr x30, [sp], #16\n" ASM_RET
@@ -65963,11 +66005,12 @@ __asm__(
 
     ASM_FUNC(log)
     "cbnz x1, " ASM_LABEL(log_arm64_have_length) "\n   stp x19, x30, [sp, #-16]!\n   mov x19, x0\n   bl string_length\n   mov x1, x0\n   mov x0, x19\n   ldp x19, x30, [sp], #16\n"
-    "" ASM_LABEL(log_arm64_have_length) ":\n   mov x5, x1\n   mov x4, x0\n   cbz x5, " ASM_LABEL(log_arm64_done_fast) "\n   cmp x5, #4096\n   b.hs " ASM_LABEL(log_arm64_slow) "\n   adrp x3, " ASM_PAGE(log_writer_buffer_length) "\n"
-    "add x3, x3, " ASM_LO12(log_writer_buffer_length) "\n   ldr x6, [x3]\n   mov x7, #4096\n   sub x7, x7, x5\n   cmp x6, x7\n   b.hi " ASM_LABEL(log_arm64_slow) "\n"
+    "" ASM_LABEL(log_arm64_have_length) ":\n   mov x5, x1\n   mov x4, x0\n   cbz x5, " ASM_LABEL(log_arm64_done_fast) "\n"
+    "adrp x7, " ASM_PAGE(log_writer_room) "\n   ldr x7, [x7, " ASM_LO12(log_writer_room) "]\n   subs x7, x7, x5\n   b.ls " ASM_LABEL(log_arm64_slow) "\n"
+    "adrp x3, " ASM_PAGE(log_writer_buffer_length) "\n   add x3, x3, " ASM_LO12(log_writer_buffer_length) "\n   ldr x6, [x3]\n   cmp x6, x7\n   b.hi " ASM_LABEL(log_arm64_slow) "\n"
     // Up to sixteen bytes are stored in place, as buffered_write does them.
-    "adrp x0, " ASM_PAGE(log_writer_buffer) "\n   add x0, x0, " ASM_LO12(log_writer_buffer) "\n   add x0, x0, x6\n   cmp x5, #16\n   b.ls " ASM_LABEL(log_arm64_small16) "\n   sub sp, sp, #32\n"
-    "stp x4, x3, [sp]\n   stp x5, x30, [sp, #16]\n   adrp x0, " ASM_PAGE(log_writer_buffer) "\n   add x0, x0, " ASM_LO12(log_writer_buffer) "\n   add x0, x0, x6\n   mov x1, x4\n   mov x2, x5\n   bl memory_copy\n"
+    "adrp x0, " ASM_PAGE(log_writer_buffer) "\n   ldr x0, [x0, " ASM_LO12(log_writer_buffer) "]\n   add x0, x0, x6\n   cmp x5, #16\n   b.ls " ASM_LABEL(log_arm64_small16) "\n   sub sp, sp, #32\n"
+    "stp x4, x3, [sp]\n   stp x5, x30, [sp, #16]\n   mov x1, x4\n   mov x2, x5\n   bl memory_copy\n"
     "ldp x3, x5, [sp, #8]\n   ldr x30, [sp, #24]\n   ldr x6, [x3]\n   add x6, x6, x5\n   str x6, [x3]\n   add sp, sp, #32\n"
     "" ASM_LABEL(log_arm64_done_fast) ":\n" ASM_RET
     "" ASM_LABEL(log_arm64_small16) ":  cmp x5, #8\n   b.lo " ASM_LABEL(log_arm64_small4) "\n"
@@ -65977,10 +66020,32 @@ __asm__(
     "" ASM_LABEL(log_arm64_small1) ":  ldrb w8, [x4]\n   lsr x11, x5, #1\n   ldrb w9, [x4, x11]\n   sub x12, x5, #1\n   ldrb w10, [x4, x12]\n"
     "strb w8, [x0]\n   strb w9, [x0, x11]\n   strb w10, [x0, x12]\n"
     "" ASM_LABEL(log_arm64_small_done) ":  add x6, x6, x5\n   str x6, [x3]\n" ASM_RET
-    "" ASM_LABEL(log_arm64_slow) ":  adrp x3, " ASM_PAGE(log_writer_buffer_length) "\n   add x3, x3, " ASM_LO12(log_writer_buffer_length) "\n   mov x2, #4096\n   adrp x1, " ASM_PAGE(log_writer_buffer) "\n"
-    "add x1, x1, " ASM_LO12(log_writer_buffer) "\n   mov x0, #1\n   str x30, [sp, #-16]!\n   bl buffered_write\n   cbnz w0, " ASM_LABEL(log_arm64_done) "\n   adrp x1, " ASM_PAGE(log_writer_failed) "\n"
+    /* The first log takes the first buffer; the first that does not fit
+       sizes it from descriptor 1 (the stat record at sp + 32). */
+    "" ASM_LABEL(log_arm64_slow) ":  sub sp, sp, #176\n   stp x4, x5, [sp]\n   str x30, [sp, #16]\n"
+    "adrp x9, " ASM_PAGE(log_writer_room) "\n   add x9, x9, " ASM_LO12(log_writer_room) "\n   ldr x10, [x9]\n   cbnz x10, " ASM_LABEL(log_arm64_size) "\n"
+    "adrp x10, " ASM_PAGE(log_writer_first) "\n   add x10, x10, " ASM_LO12(log_writer_first) "\n   adrp x11, " ASM_PAGE(log_writer_buffer) "\n   str x10, [x11, " ASM_LO12(log_writer_buffer) "]\n"
+    "mov x10, #" RUNTIME_TEXT(MAX_INPUT) "\n   str x10, [x9]\n   b " ASM_LABEL(log_arm64_write) "\n"
+    "" ASM_LABEL(log_arm64_size) ":\n"
+#ifndef MACOS
+    "adrp x11, " ASM_PAGE(log_writer_sized) "\n   add x11, x11, " ASM_LO12(log_writer_sized) "\n   ldrb w12, [x11]\n   cbnz w12, " ASM_LABEL(log_arm64_write) "\n   mov w12, #1\n   strb w12, [x11]\n"
+    "mov x0, #1\n   add x1, sp, #32\n   mov " SYSCALL_NUMBER_REGISTER ", #" RUNTIME_TEXT(syscall(fstat)) "\n   " SYSCALL_INSTRUCTION "\n   cbnz x0, " ASM_LABEL(log_arm64_write) "\n"
+    "ldr w2, [sp, #48]\n   and w2, w2, #0xf000\n   ldrsw x3, [sp, #88]\n   cmp w2, #0x1000\n   b.ne " ASM_LABEL(log_arm64_file) "\n"
+    "mov x0, #1\n   mov x1, #1032\n   mov " SYSCALL_NUMBER_REGISTER ", #" RUNTIME_TEXT(syscall(fcntl)) "\n   " SYSCALL_INSTRUCTION "\n   mov x3, x0\n   b " ASM_LABEL(log_arm64_grow) "\n"
+    "" ASM_LABEL(log_arm64_file) ":  cmp w2, #0x8000\n   b.eq " ASM_LABEL(log_arm64_grow) "\n   cmp w2, #0x6000\n   b.ne " ASM_LABEL(log_arm64_write) "\n"
+    "" ASM_LABEL(log_arm64_grow) ":  adrp x9, " ASM_PAGE(log_writer_room) "\n   ldr x10, [x9, " ASM_LO12(log_writer_room) "]\n   cmp x3, x10\n   b.le " ASM_LABEL(log_arm64_write) "\n"
+    "str x3, [sp, #160]\n   mov x1, x3\n   mov x0, xzr\n   mov x2, #3\n   mov x3, #0x22\n   mov x4, #-1\n   mov x5, xzr\n"
+    "mov " SYSCALL_NUMBER_REGISTER ", #" RUNTIME_TEXT(syscall(mmap)) "\n   " SYSCALL_INSTRUCTION "\n   cmn x0, #4095\n   b.hs " ASM_LABEL(log_arm64_write) "\n"
+    "str x0, [sp, #168]\n   adrp x1, " ASM_PAGE(log_writer_buffer) "\n   ldr x1, [x1, " ASM_LO12(log_writer_buffer) "]\n"
+    "adrp x2, " ASM_PAGE(log_writer_buffer_length) "\n   ldr x2, [x2, " ASM_LO12(log_writer_buffer_length) "]\n   bl memory_copy\n"
+    "ldr x0, [sp, #168]\n   adrp x1, " ASM_PAGE(log_writer_buffer) "\n   str x0, [x1, " ASM_LO12(log_writer_buffer) "]\n"
+    "ldr x3, [sp, #160]\n   adrp x9, " ASM_PAGE(log_writer_room) "\n   str x3, [x9, " ASM_LO12(log_writer_room) "]\n"
+#endif
+    "" ASM_LABEL(log_arm64_write) ":  ldp x4, x5, [sp]\n   adrp x3, " ASM_PAGE(log_writer_buffer_length) "\n   add x3, x3, " ASM_LO12(log_writer_buffer_length) "\n"
+    "adrp x2, " ASM_PAGE(log_writer_room) "\n   ldr x2, [x2, " ASM_LO12(log_writer_room) "]\n   adrp x1, " ASM_PAGE(log_writer_buffer) "\n   ldr x1, [x1, " ASM_LO12(log_writer_buffer) "]\n"
+    "mov x0, #1\n   bl buffered_write\n   cbnz w0, " ASM_LABEL(log_arm64_done) "\n   adrp x1, " ASM_PAGE(log_writer_failed) "\n"
     "add x1, x1, " ASM_LO12(log_writer_failed) "\n   adrp x2, " ASM_PAGE(buffered_failure) "\n   add x2, x2, " ASM_LO12(buffered_failure) "\n   ldrb w2, [x2]\n   strb w2, [x1]\n"
-    "" ASM_LABEL(log_arm64_done) ":\n   ldr x30, [sp], #16\n" ASM_RET
+    "" ASM_LABEL(log_arm64_done) ":\n   ldr x30, [sp, #16]\n   add sp, sp, #176\n" ASM_RET
     ASM_END(log)
 );
 #elif RISCV64
@@ -66049,7 +66114,7 @@ __asm__(
     ASM_END(log_direct)
 
     ASM_FUNC(log_flush)
-    "addi sp, sp, -16\n   sd ra, 8(sp)\n   li a0, 1\n   lla a1, log_writer_buffer\n   lla a2, log_writer_buffer_length\n   call buffered_flush\n"
+    "addi sp, sp, -16\n   sd ra, 8(sp)\n   li a0, 1\n   lla a1, log_writer_buffer\n   ld a1, 0(a1)\n   lla a2, log_writer_buffer_length\n   call buffered_flush\n"
     "bnez a0, " ASM_LABEL(log_flush_riscv64_done) "\n   lla t0, buffered_failure\n   lbu t1, 0(t0)\n   lla t0, log_writer_failed\n   sb t1, 0(t0)\n"
     "" ASM_LABEL(log_flush_riscv64_done) ":\n   ld ra, 8(sp)\n   addi sp, sp, 16\n" ASM_RET
     ASM_END(log_flush)
@@ -66074,14 +66139,30 @@ __asm__(
     ASM_FUNC(log)
     "bnez a1, " ASM_LABEL(log_riscv64_have_length) "\n   addi sp, sp, -16\n   sd s0, 0(sp)\n   sd ra, 8(sp)\n   mv s0, a0\n   call string_length\n   mv a1, a0\n   mv a0, s0\n"
     "ld s0, 0(sp)\n   ld ra, 8(sp)\n   addi sp, sp, 16\n"
-    "" ASM_LABEL(log_riscv64_have_length) ":\n   mv a5, a1\n   mv a4, a0\n   beqz a5, " ASM_LABEL(log_riscv64_done_fast) "\n   li t0, 4096\n   bgeu a5, t0, " ASM_LABEL(log_riscv64_slow) "\n   lla a3, log_writer_buffer_length\n"
+    "" ASM_LABEL(log_riscv64_have_length) ":\n   mv a5, a1\n   mv a4, a0\n   beqz a5, " ASM_LABEL(log_riscv64_done_fast) "\n   lla t0, log_writer_room\n   ld t0, 0(t0)\n"
+    "bgeu a5, t0, " ASM_LABEL(log_riscv64_slow) "\n   lla a3, log_writer_buffer_length\n"
     "ld t1, 0(a3)\n   sub t2, t0, a5\n   bltu t2, t1, " ASM_LABEL(log_riscv64_slow) "\n   addi sp, sp, -32\n   sd a4, 0(sp)\n   sd a3, 8(sp)\n"
-    "sd a5, 16(sp)\n   sd ra, 24(sp)\n   lla t0, log_writer_buffer\n   add a0, t0, t1\n   mv a1, a4\n   mv a2, a5\n   call memory_copy\n   ld a3, 8(sp)\n   ld a5, 16(sp)\n   ld ra, 24(sp)\n"
+    "sd a5, 16(sp)\n   sd ra, 24(sp)\n   lla t0, log_writer_buffer\n   ld t0, 0(t0)\n   add a0, t0, t1\n   mv a1, a4\n   mv a2, a5\n   call memory_copy\n   ld a3, 8(sp)\n   ld a5, 16(sp)\n   ld ra, 24(sp)\n"
     "ld t0, 0(a3)\n   add t0, t0, a5\n   sd t0, 0(a3)\n   addi sp, sp, 32\n"
     "" ASM_LABEL(log_riscv64_done_fast) ":\n" ASM_RET
-    "" ASM_LABEL(log_riscv64_slow) ":  lla a3, log_writer_buffer_length\n   li a2, 4096\n   lla a1, log_writer_buffer\n   li a0, 1\n   addi sp, sp, -16\n   sd ra, 8(sp)\n   call buffered_write\n"
+    /* The first log takes the first buffer; the first that does not fit
+       sizes it from descriptor 1 (the stat record at sp + 32). */
+    "" ASM_LABEL(log_riscv64_slow) ":  addi sp, sp, -176\n   sd a4, 0(sp)\n   sd a5, 8(sp)\n   sd ra, 16(sp)\n"
+    "lla t0, log_writer_room\n   ld t1, 0(t0)\n   bnez t1, " ASM_LABEL(log_riscv64_size) "\n"
+    "lla t1, log_writer_first\n   lla t2, log_writer_buffer\n   sd t1, 0(t2)\n   li t1, " RUNTIME_TEXT(MAX_INPUT) "\n   sd t1, 0(t0)\n   j " ASM_LABEL(log_riscv64_write) "\n"
+    "" ASM_LABEL(log_riscv64_size) ":  lla t0, log_writer_sized\n   lbu t1, 0(t0)\n   bnez t1, " ASM_LABEL(log_riscv64_write) "\n   li t1, 1\n   sb t1, 0(t0)\n"
+    "li a0, 1\n   addi a1, sp, 32\n   li a7, " RUNTIME_TEXT(syscall(fstat)) "\n   ecall\n   bnez a0, " ASM_LABEL(log_riscv64_write) "\n"
+    "lwu t2, 48(sp)\n   li t3, 0xf000\n   and t2, t2, t3\n   lw a3, 88(sp)\n   li t3, 0x1000\n   bne t2, t3, " ASM_LABEL(log_riscv64_file) "\n"
+    "li a0, 1\n   li a1, 1032\n   li a7, " RUNTIME_TEXT(syscall(fcntl)) "\n   ecall\n   mv a3, a0\n   j " ASM_LABEL(log_riscv64_grow) "\n"
+    "" ASM_LABEL(log_riscv64_file) ":  li t3, 0x8000\n   beq t2, t3, " ASM_LABEL(log_riscv64_grow) "\n   li t3, 0x6000\n   bne t2, t3, " ASM_LABEL(log_riscv64_write) "\n"
+    "" ASM_LABEL(log_riscv64_grow) ":  lla t0, log_writer_room\n   ld t1, 0(t0)\n   ble a3, t1, " ASM_LABEL(log_riscv64_write) "\n"
+    "sd a3, 160(sp)\n   mv a1, a3\n   li a0, 0\n   li a2, 3\n   li a3, 0x22\n   li a4, -1\n   li a5, 0\n   li a7, " RUNTIME_TEXT(syscall(mmap)) "\n   ecall\n"
+    "li t0, -4096\n   bgtu a0, t0, " ASM_LABEL(log_riscv64_write) "\n   sd a0, 168(sp)\n   lla t0, log_writer_buffer\n   ld a1, 0(t0)\n   lla t0, log_writer_buffer_length\n   ld a2, 0(t0)\n   call memory_copy\n"
+    "ld t1, 168(sp)\n   lla t0, log_writer_buffer\n   sd t1, 0(t0)\n   ld t1, 160(sp)\n   lla t0, log_writer_room\n   sd t1, 0(t0)\n"
+    "" ASM_LABEL(log_riscv64_write) ":  ld a4, 0(sp)\n   ld a5, 8(sp)\n   lla a3, log_writer_buffer_length\n   lla t0, log_writer_room\n   ld a2, 0(t0)\n   lla t0, log_writer_buffer\n   ld a1, 0(t0)\n"
+    "li a0, 1\n   call buffered_write\n"
     "bnez a0, " ASM_LABEL(log_riscv64_done) "\n   lla t0, buffered_failure\n   lbu t1, 0(t0)\n   lla t0, log_writer_failed\n   sb t1, 0(t0)\n"
-    "" ASM_LABEL(log_riscv64_done) ":\n   ld ra, 8(sp)\n   addi sp, sp, 16\n" ASM_RET
+    "" ASM_LABEL(log_riscv64_done) ":\n   ld ra, 16(sp)\n   addi sp, sp, 176\n" ASM_RET
     ASM_END(log)
 );
 #else

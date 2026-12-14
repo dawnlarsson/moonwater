@@ -878,6 +878,7 @@ SECTIONS
                    each because it is written in assembly (ASM_BSS_OBJECT_BEGIN). */
                 *(.bss.program_stack_base .bss.thread_main .bss.threads_live
                   .bss.log_writer_buffer_length .bss.log_writer_failed
+                  .bss.log_writer_buffer .bss.log_writer_room .bss.log_writer_sized
                   .bss.writer_stderr_failed
                   .bss.program_vdso_clock .bss.program_entry_identity .bss.program_entry_facts
                   .bss.program_words
@@ -886,7 +887,7 @@ SECTIONS
                 /* The big ones last, each written at its first bytes: they
                    start on the page the small ones leave half empty. */
                 *(.bss.hot.tail)
-                *(.bss.log_writer_buffer .bss.working_directory)
+                *(.bss.log_writer_first .bss.working_directory)
                 /* The pool tables and store blocks are carved from (lib.c), after
                    the statics so that its first page is the last of theirs. */
                 *(.bss.memory_pool_block)

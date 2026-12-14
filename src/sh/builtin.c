@@ -7026,8 +7026,8 @@ static inline INLINE fn shell_output_byte(writer write, p8 address_to room,
 
 static inline INLINE bool shell_log_room(positive total)
 {
-        return log_writer_buffer_length <= MAX_INPUT &&
-               total <= MAX_INPUT - log_writer_buffer_length;
+        return log_writer_buffer_length <= log_writer_room &&
+               total <= log_writer_room - log_writer_buffer_length;
 }
 
 //      Two strings, an optional byte between them and an optional newline:
