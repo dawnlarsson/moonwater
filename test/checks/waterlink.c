@@ -4822,6 +4822,26 @@ static p8 discovery_key_own(string_address key, p8 address_to value, positive ro
         return false;
 }
 
+/*      The next of here's own addresses, zeroed, in its table grown to hold it:
+        the table is storage discovery_link_read grows (a zeroed discovery_here
+        has none), and a row that writes here.own + here.owns++ into it wrote
+        through a null table. */
+static discovery_local address_to discovery_own_next(discovery_here address_to here)
+{
+        discovery_local address_to mine;
+
+        static discovery_local spare;
+
+        if (!array_store_reserve(here->own, here->own_room, here->owns, here->owns + 1, 8))
+        {
+                check("discovery: room for a row's address", false);
+                return address_of spare;
+        }
+        mine = here->own + here->owns++;
+        memory_zero(mine, sizeof address_to mine);
+        return mine;
+}
+
 static fn discovery_line_rows(void)
 {
         static const string_address keys[] = {
@@ -4840,7 +4860,7 @@ static fn discovery_line_rows(void)
         memory_zero(address_of here, sizeof here);
         for (positive at = 0; at < array_count(names); at++)
         {
-                discovery_local address_to mine = here.own + here.owns++;
+                discovery_local address_to mine = discovery_own_next(address_of here);
 
                 (void)discovery_link_fed(address_of here, names[at], 1, null, false);
                 mine->index = (b32)here.interfaces;
@@ -4850,7 +4870,7 @@ static fn discovery_line_rows(void)
                 mine->scope = (p8)discovery_address_scope(mine->address);
         }
         {
-                discovery_local address_to mine = here.own + here.owns++;
+                discovery_local address_to mine = discovery_own_next(address_of here);
 
                 mine->index = 1;
                 mine->prefix = 64;
@@ -4982,6 +5002,7 @@ static fn discovery_local_rows(void)
         p8 value[256];
         positive wrong = 0;
 
+        discovery_here_forget(address_of here);
         memory_zero(address_of here, sizeof here);
         memory_zero(address_of found, sizeof found);
         memory_zero(address_of settings, sizeof settings);
@@ -4994,7 +5015,7 @@ static fn discovery_local_rows(void)
         }
         for (positive at = 0; at < array_count(places); at++)
         {
-                discovery_local address_to mine = here.own + here.owns++;
+                discovery_local address_to mine = discovery_own_next(address_of here);
                 positive length = string_length(places[at].text);
 
                 mine->index = places[at].index;
@@ -5053,6 +5074,7 @@ static fn discovery_local_rows(void)
                  !string_equals((string_address)value, "no wifi interface");
         check("discovery: a cable pulled out or a radio not joined says none, and why: no interface "
               "of the kind, none up with a link, or none up that has an address", wrong == 0);
+        discovery_here_forget(address_of here);
 }
 
 /*
