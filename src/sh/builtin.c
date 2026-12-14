@@ -18948,9 +18948,19 @@ bool floodlight_status_clear(const p8 address_to text, positive length);
    therefore a silent fail-closed refusal. */
 static bool floodlight_entry_prove()
 {
-#define FLOODLIGHT_STATUS_MAX (16 * 1024)
+/* The status of a process in many groups is long: its Groups row has up to
+   NGROUPS_MAX (65536) ids of up to ten digits and a blank each. The first
+   16 KiB are on the stack, which is every process in a few hundred groups;
+   past that the text moves to a store that grows, up to the longest status
+   the kernel can write, which bounds a forged endless stream. */
+#define FLOODLIGHT_STATUS_FIRST (16 * 1024)
+#define FLOODLIGHT_STATUS_MAX (65536 * 11 + 16 * 1024)
 #define FLOODLIGHT_STATUS_CHUNK 2048
-        p8 status_text[FLOODLIGHT_STATUS_MAX + 1];
+        p8 status_first[FLOODLIGHT_STATUS_FIRST + 1];
+        p8 address_to status_text = status_first;
+        p8 address_to status_grown = null;
+        positive status_room = sizeof(status_first);
+        positive grown_room = 0;
         file_facts proc_facts;
         file_facts expected;
         file_facts status_facts;
@@ -19011,7 +19021,24 @@ static bool floodlight_entry_prove()
                    any returned length is trusted for indexing.  The file is
                    gathered whole, one byte past the most it may hold so a
                    longer one is seen, and then read in one pass. */
-                positive chunk = sizeof(status_text) - total;
+                if (status_room - total < FLOODLIGHT_STATUS_CHUNK &&
+                    status_room < FLOODLIGHT_STATUS_MAX + 1)
+                {
+                        positive want = status_room * 2 < FLOODLIGHT_STATUS_MAX + 1
+                                            ? status_room * 2 : FLOODLIGHT_STATUS_MAX + 1;
+
+                        bool held = status_text == status_grown;
+
+                        if (!memory_reserve((address_any address_to)&status_grown, &grown_room,
+                                            held ? total : 0, want, 1, want))
+                                goto finished;
+                        if (!held)
+                                memory_copy(status_grown, status_text, total);
+                        status_text = status_grown;
+                        status_room = want;
+                }
+
+                positive chunk = status_room - total;
 
                 if (chunk > FLOODLIGHT_STATUS_CHUNK)
                         chunk = FLOODLIGHT_STATUS_CHUNK;
@@ -19031,14 +19058,19 @@ static bool floodlight_entry_prove()
         if (!floodlight_status_clear(status_text, total))
                 goto finished;
         system_close(status);
+        if (status_grown)
+                memory_release((address_any address_to)&status_grown, &grown_room, &total, 1);
         return true;
 
 finished:
         if (proc >= 0)
                 system_close(proc);
         system_close(status);
+        if (status_grown)
+                memory_release((address_any address_to)&status_grown, &grown_room, &total, 1);
         return false;
 #undef FLOODLIGHT_STATUS_CHUNK
+#undef FLOODLIGHT_STATUS_FIRST
 #undef FLOODLIGHT_STATUS_MAX
 }
 
