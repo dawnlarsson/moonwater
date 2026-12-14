@@ -2368,14 +2368,13 @@ bool file_resolve(string_address path, p8 address_to into, bool follow)
 
 // Users and groups ------------------------------------------
 
-// Enough for a passwd or group file on a machine that is not a directory
-// server; past this the numeric id is printed, which is what the lookup falls
-// back to anyway.
-#define FILE_ACCOUNTS_MAX 65536
-
+// The passwd and group files are read whole, however long: a machine with a
+// few thousand accounts has more than 64 KiB of them, and a cut file printed
+// later users as numbers and refused their names.
 typedef struct
 {
-        p8 text[FILE_ACCOUNTS_MAX];
+        p8 address_to text;
+        positive text_room;
         p8 seen_name[FILE_NAME_MAX];
         positive seen;
         positive seen_length;
@@ -2387,56 +2386,56 @@ typedef struct
 #define FILE_ACCOUNT_USER 0
 #define FILE_ACCOUNT_GROUP 1
 
-/* 256 KB of name text, held at the first lookup: a start that never asks for
-   a user or a group name maps none of it, and the bss it used to sit in lay
-   between the lib's pool and allocator state, which then took a page each. */
+/* Held at the first lookup: a start that never asks for a user or a group
+   name maps none of it, and the bss it used to sit in lay between the lib's
+   pool and allocator state, which then took a page each. */
 static file_account_cache (address_to file_accounts_held)[2];
 #define file_accounts UTILITY_HELD(file_accounts)
 static const string_address file_account_paths[2] = {"/etc/passwd", "/etc/group"};
 
 // ls -l asks for a name per entry, so the file is read once and kept rather
-// than opened again for every line of a listing.
+// than opened again for every line of a listing. A file that cannot be read,
+// or memory that is not there, is no names: the lookup then prints the
+// numeric id, as it does for an id with no record.
 static RETURNS_NONNULL p8 address_to file_account_text(positive which)
 {
+        static p8 none[1];
         file_account_cache address_to cache = file_accounts + which;
 
         if (!cache->read)
         {
-                bipolar got = file_slurp(file_account_paths[which], cache->text,
-                                         FILE_ACCOUNTS_MAX);
+                bipolar handle = system_open_at(AT_FDCWD, file_account_paths[which],
+                                                FILE_READ | O_CLOEXEC);
+                positive used = 0;
+                bool whole = handle >= 0;
 
                 cache->read = true;
-                if (got == -27)
-                        got = FILE_ACCOUNTS_MAX - 1;
-
-                if (got <= 0)
-                        cache->text[0] = end;
-                else if ((positive)got >= FILE_ACCOUNTS_MAX - 1)
+                while (whole)
                 {
-                        /*
-                                file_slurp keeps one byte for the terminator,
-                                so a file longer than the buffer comes back
-                                as its first FILE_ACCOUNTS_MAX - 1 bytes and
-                                -27 (EFBIG), cut at an arbitrary byte. The
-                                cut lands inside a record, and the half left
-                                behind reads as a whole one: the reader below
-                                takes the rest of the buffer as the field, so
-                                "bigteam:x:100000" cut after "10" answers 10,
-                                and a name resolves to an id that is not its
-                                own. Ending the text
-                                at the last complete record is what makes the
-                                comment above true -- past this the numeric id
-                                is printed, because the lookup finds nothing
-                                rather than finding something wrong.
-                        */
-                        p8 address_to line_end = memory_last_of(cache->text, '\n', (positive)got);
-                        positive kept = line_end ? (positive)(line_end - cache->text) + 1 : 0;
+                        if (used + 4096 + 1 > cache->text_room &&
+                            !memory_reserve((address_any address_to)&cache->text, &cache->text_room,
+                                            used, used + 4096 + 1, 1, 65536))
+                        {
+                                whole = false;
+                                break;
+                        }
 
-                        cache->text[kept] = end;
+                        bipolar got = system_read_retry((positive)handle, cache->text + used,
+                                                        cache->text_room - used - 1);
+
+                        if (got < 0)
+                                whole = false;
+                        if (got <= 0)
+                                break;
+                        used += (positive)got;
                 }
+                if (handle >= 0)
+                        system_close((positive)handle);
+                if (cache->text)
+                        cache->text[whole ? used : 0] = end;
         }
 
-        return cache->text;
+        return cache->text ? cache->text : none;
 }
 
 /*
