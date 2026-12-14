@@ -1436,9 +1436,10 @@ static positive fill_walk(struct waterlink_link address_to link,
                 p64 gap = link->smoothed * paced * 4 / (link->window * 5);
                 p64 whole = link->smoothed * WATERLINK_DATAGRAM * 4 /
                             (link->window * 5);
-                p64 floor = now > whole * WATERLINK_PACE_BURST
-                                    ? now - whole * WATERLINK_PACE_BURST
-                                    : 0;
+                p64 credit = whole * WATERLINK_PACE_BURST > WATERLINK_GRANULE
+                                     ? whole * WATERLINK_PACE_BURST
+                                     : WATERLINK_GRANULE;
+                p64 floor = now > credit ? now - credit : 0;
 
                 fill_seen[FILL_PACED]++;
                 if (link->pace < floor)

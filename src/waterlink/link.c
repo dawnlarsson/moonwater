@@ -270,7 +270,12 @@ struct waterlink_link {
         first. */
 #define WATERLINK_ACK_EVERY 2
 #define WATERLINK_ACK_DELAY 1000ull
-#define WATERLINK_PACE_BURST 16         // datagrams the pacer lets go at once
+/*      The pacer lets a run go at once that is 16 datagrams' time or a
+        timer's granule, whichever is longer. Sixteen alone was 190 us at 100
+        MB/s: a wake that came a millisecond late, as one may, found the
+        credit spent and the send loop charged the lateness to the link, so a
+        GSO send carried 16 of the 54 segments it could. */
+#define WATERLINK_PACE_BURST 16
 
 /*      Elapsed monotonic time, including a timestamp made after the caller's
         snapshot.  The receive loop can install keys while draining one batch;
@@ -1151,7 +1156,8 @@ _Static_assert(WATERLINK_PAYLOAD == 1168 && WATERLINK_ACK_MOST == 17 &&
                        WATERLINK_ACK_MASK == 64 &&
                        WATERLINK_ACK_EVERY == 2 && WATERLINK_ACK_DELAY == 1000 &&
                        WATERLINK_DATAGRAM * 4 == 4800 &&
-                       WATERLINK_PACE_BURST == 16 && WATERLINK_SLOT_FLIGHT == 2,
+                       WATERLINK_PACE_BURST == 16 && WATERLINK_GRANULE == 1000 &&
+                       WATERLINK_SLOT_FLIGHT == 2,
                "fill's bounds are these");
 
 #define WATERLINK_LINK_FILL_ASM_IMPLEMENTATION
