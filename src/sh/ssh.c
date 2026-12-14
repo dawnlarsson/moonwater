@@ -1866,17 +1866,15 @@ typedef struct
         p8 since[16];
 } ssh_session;
 
+// The wall-clock second the machine started, /proc/stat's btime, from the
+// clocks themselves: btime is the last row of /proc/stat, behind a cpuN row
+// per CPU and the long intr row, so a fixed read missed it on real machines.
 static positive ssh_btime(void)
 {
-        static p8 text[4096];
-        bipolar got = file_slurp_once_at(AT_FDCWD, "/proc/stat", text, sizeof(text) - 1);
-        string_address at;
+        p64 now = system_clock_ns(HOST_CLOCK_REALTIME);
+        p64 since = system_clock_ns(HOST_CLOCK_BOOTTIME);
 
-        if (got <= 0)
-                return 0;
-        text[got] = end;
-        at = string_find(text, "\nbtime ");
-        return at ? (positive)string_digits(at + 7, null) : 0;
+        return now > since ? (positive)((now - since) / 1000000000ull) : 0;
 }
 
 // Walk /proc/net/tcp and tcp6 rows of at least 10 whitespace-separated fields until take returns false.
