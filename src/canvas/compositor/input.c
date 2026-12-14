@@ -4222,8 +4222,16 @@ static void compositor_swipe_hand(unsigned int at, positive now, const struct ui
 static void compositor_swipe_act(unsigned int at, positive now, const struct ui_touch_frame *frame)
 {
         struct compositor_swipe *swipe = &compositor.swipe;
-        int row = swipe->row, thick = taskbar_thick(compositor.scale), span = COMPOSITOR_SWIPE_LAUNCHER_DP * compositor.scale / 100;
+        int row = swipe->row, thick = taskbar_thick(compositor.scale), span = COMPOSITOR_SWIPE_LAUNCHER_DP * compositor.scale / 100, how;
 
+        // In mobile mode the bottom edge is the way home and between the apps, over a fullscreen app too: the finger takes the app.
+        if (swipe->side == UI_EDGE_BOTTOM &&
+            (how = compositor_mobile_track_begin(swipe->screen, swipe->x0, swipe->y0, frame->x[swipe->slot], frame->y[swipe->slot], now)))
+        {
+                swipe->armed_row = COMPOSITOR_NONE;
+                swipe->state = how == 1 ? COMPOSITOR_SWIPE_TRACK : COMPOSITOR_SWIPE_SWIPED;
+                return;
+        }
         if (row >= 0 && compositor.fullscreen[row] && (swipe->armed_row != row || now >= swipe->armed_until))
         {
                 swipe->armed_row = row, swipe->armed_until = now + COMPOSITOR_SWIPE_ARM_NS;
@@ -4258,8 +4266,25 @@ static void compositor_swipe_act(unsigned int at, positive now, const struct ui_
 static int compositor_swipe_report(unsigned int at, positive now, const struct ui_touch_frame *frame)
 {
         struct compositor_swipe *swipe = &compositor.swipe;
-        int other = -1, count = ui_touch_fingers(frame, -1, &other), verdict;
+        int other = -1, count = ui_touch_fingers(frame, -1, &other), verdict, reach;
 
+        // Mobile mode's finger on its way up from the bottom edge, or on the switcher: followed until it lifts (mobile.c), and the
+        // others with it are nobody's.
+        if (swipe->state == COMPOSITOR_SWIPE_TRACK || swipe->state == COMPOSITOR_SWIPE_CARD)
+        {
+                int on = swipe->slot >= 0 && swipe->slot < UI_TOUCH_SLOTS && frame->id[swipe->slot] >= 0 && frame->id[swipe->slot] == swipe->landing.id[swipe->slot];
+                int track = swipe->state == COMPOSITOR_SWIPE_TRACK;
+
+                if (!on)
+                {
+                        swipe->state = count ? COMPOSITOR_SWIPE_SWIPED : COMPOSITOR_SWIPE_NONE;
+                        track ? compositor_mobile_track_end(now, 0) : compositor_mobile_card_release(now);
+                }
+                else if (!(track ? compositor_mobile_track_move(frame->x[swipe->slot], frame->y[swipe->slot], now)
+                                 : compositor_mobile_card_move(frame->x[swipe->slot], frame->y[swipe->slot], now)))
+                        swipe->state = COMPOSITOR_SWIPE_SWIPED;
+                return 1;
+        }
         if (swipe->state == COMPOSITOR_SWIPE_SWIPED)
                 return !count ? (void)(swipe->state = COMPOSITOR_SWIPE_NONE) : (void)0, 1;
         if (swipe->state == COMPOSITOR_SWIPE_UNDECIDED)
@@ -4281,8 +4306,10 @@ static int compositor_swipe_report(unsigned int at, positive now, const struct u
                 }
                 if (count >= 2 || frame->id[swipe->slot] < 0 || frame->id[swipe->slot] != swipe->landing.id[swipe->slot])
                         return compositor_swipe_hand(at, now, frame), 1;
+                // Mobile mode's bottom edge follows the finger: it is decided at twice the slop, so the app moves with it from the start.
+                reach = swipe->side == UI_EDGE_BOTTOM && compositor.mobile ? 2 * ui_touch_slop(compositor.scale) : UI_EDGE_SWIPE * compositor.scale / 100;
                 verdict = ui_edge_judge(swipe->side, swipe->x0, swipe->y0, frame->x[swipe->slot], frame->y[swipe->slot],
-                                        ui_touch_slop(compositor.scale), UI_EDGE_SWIPE * compositor.scale / 100);
+                                        ui_touch_slop(compositor.scale), reach);
                 if (verdict == UI_EDGE_UNDECIDED && now >= swipe->deadline)
                         verdict = UI_EDGE_FAILED;
                 if (verdict == UI_EDGE_FAILED)
@@ -4293,6 +4320,14 @@ static int compositor_swipe_report(unsigned int at, positive now, const struct u
         }
         if (count != 1 || compositor.touch.gesture.mode != UI_TOUCH_NONE)
                 return 0;
+        // A finger new on the open switcher is its (a card, or the ground between them), but at the bottom edge.
+        if (other >= 0 && frame->id[other] != frame->was[other] && compositor_mobile_card_press(frame->x[other], frame->y[other], now, 0))
+        {
+                swipe->state = COMPOSITOR_SWIPE_CARD, swipe->device = (int)at, swipe->slot = other;
+                swipe->x0 = frame->x[other], swipe->y0 = frame->y[other];
+                memory_copy(&swipe->landing, frame, sizeof(*frame));
+                return 1;
+        }
         return compositor_swipe_landing(at, now, frame, other);
 }
 
@@ -4318,7 +4353,11 @@ static void compositor_touch_report(unsigned int at, positive now)
 #endif
                 screen->dropped = 0;
                 if (compositor.swipe.state != COMPOSITOR_SWIPE_NONE && compositor.swipe.device == (int)at)
+                {
+                        if (compositor.swipe.state == COMPOSITOR_SWIPE_TRACK || compositor.swipe.state == COMPOSITOR_SWIPE_CARD)
+                                compositor_mobile_touch_lost(now);
                         compositor.swipe.state = COMPOSITOR_SWIPE_NONE;
+                }
                 for (int slot = 0; slot < UI_TOUCH_SLOTS; slot++)
                 {
                         if (screen->id[slot] >= 0)

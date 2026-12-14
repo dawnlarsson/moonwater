@@ -715,6 +715,7 @@ static void compositor_cast_took(int row); // cast.c: a window of a shared Scene
 static int compositor_mobile_holds(int row); // mobile.c: an app's window mobile mode holds fullscreen
 static int compositor_mobile_is_home(int row); // mobile.c: the launcher made the home, which is never put away
 static void compositor_mobile_took(int row); // mobile.c: a window taken, made a Scene of its own in mobile mode
+static int compositor_mobile_ground(int screen); // mobile.c: the desktop is the ground under the switcher, over an app's Scene too
 
 static int compositor_meets(int row, unsigned int edge)
 {
@@ -2897,7 +2898,7 @@ static int compositor_space_screen_fullscreen(int screen)
         if (!compositor.spaces.ready || screen < 0 || screen >= WINDOWS_OUTPUTS)
                 return 0;
         act = compositor_space_find(compositor.spaces.active[screen]);
-        return act && act->kind == COMPOSITOR_SPACE_FULLSCREEN;
+        return act && act->kind == COMPOSITOR_SPACE_FULLSCREEN && !compositor_mobile_ground(screen);
 }
 
 static int compositor_space_all_fullscreen(void)

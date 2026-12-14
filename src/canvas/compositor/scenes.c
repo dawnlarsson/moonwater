@@ -209,6 +209,17 @@ static void compositor_scenes_damage(void)
 
 static int compositor_scenes_brush(int card, const int c[4], int scale, int out[4]);
 static int compositor_scenes_scale(void);
+// mobile.c: in mobile mode the overview is the switcher, its layout, frames, hands and motion mobile.c's
+static void compositor_mobile_relayout(void);
+static int compositor_mobile_opening(int screen);
+static void compositor_mobile_reset(void);
+static int compositor_mobile_shown(void);
+static void compositor_mobile_button(unsigned int code, int down);
+static unsigned int compositor_mobile_frames(struct compositor_frame *frames, unsigned int *rows, unsigned int at, unsigned int room);
+static int compositor_mobile_drew(int row);
+static void compositor_mobile_step(positive now);
+static positive compositor_mobile_due(positive now);
+static void compositor_mobile_pointer(positive now);
 
 static void compositor_scenes_relayout(void)
 {
@@ -219,6 +230,11 @@ static void compositor_scenes_relayout(void)
         unsigned int n = 0, cols;
         struct compositor_space *active;
 
+        if (compositor.mobile)
+        {
+                compositor_mobile_relayout();
+                return;
+        }
         if (screen < 0 || (unsigned int)screen >= count)
                 return;
         compositor_scenes_kept.stack_gen = compositor.stack_gen, compositor_scenes_kept.spaces_gen = compositor.spaces.gen;
@@ -401,7 +417,7 @@ static void compositor_wall_edit(int screen, int how); // wallpaper.c: the wallp
 
 static void compositor_scenes_open(int screen)
 {
-        if (screen < 0 || screen >= compositor_output_count())
+        if (screen < 0 || screen >= compositor_output_count() || (compositor.mobile && !compositor_mobile_opening(screen)))
                 return;
         compositor_spaces_ensure();
         compositor_moon_menu_damage(), taskbar_menu_shut();
@@ -451,6 +467,7 @@ static void compositor_scenes_shut(void)
         compositor_scenes_close();
         compositor.scenes.drag = 0;
         compositor_scenes_kept.shown = 0, compositor_scenes_kept.speed = 0, compositor_scenes_kept.stepped = 0;
+        compositor_mobile_reset();
 }
 
 // Ctrl+Alt+Up and the current Space's tab: the overview opens on the screen, or shuts when it is open there.
@@ -611,6 +628,11 @@ static void compositor_scenes_button(unsigned int code, int down)
 {
         int slop = 8 * compositor.scale / 100, dx, dy;
 
+        if (compositor.mobile)
+        {
+                compositor_mobile_button(code, down);
+                return;
+        }
         if (code != COMPOSITOR_BTN_LEFT)
         {
                 if (down)
@@ -725,7 +747,7 @@ void compositor_scenes_drag(unsigned int phase, int screen, int progress, int ve
 // Whether the overview is drawn: open, or on its way open or shut, or dragged out by the globe.
 static int compositor_scenes_shown(void)
 {
-        return compositor.scenes.open || compositor_scenes_t() > 0;
+        return compositor.scenes.open || compositor_scenes_t() > 0 || compositor_mobile_shown();
 }
 
 // Whether the overview draws a row in its own place or not at all: a window on its screen, but the desktop's ground (a
@@ -1073,6 +1095,8 @@ static unsigned int compositor_scenes_frames(struct compositor_frame *frames, un
         int dragged = compositor.scenes.open && compositor_scenes_kept.auto_opened && compositor.drag >= 0 && compositor.drag < COMPOSITOR_ROWS;
         int held = compositor.scenes.open && compositor_scenes_kept.held ? compositor.scenes.press_row : dragged ? compositor.drag : COMPOSITOR_NONE, lit_w;
 
+        if (compositor.mobile)
+                return compositor_mobile_frames(frames, rows, at, room);
         if (screen < 0 || (unsigned int)screen >= count || !compositor.row_space)
                 return 0;
         memory_copy(s, screens[screen], sizeof(s));
@@ -1330,6 +1354,8 @@ static int compositor_scenes_took(int row)
         const int (*screens)[4] = compositor_screens(&count);
         int screen = compositor.scenes.screen;
 
+        if (compositor.mobile)
+                return compositor_mobile_drew(row);
         if (!compositor_scenes_shown() || row < 0 || row >= COMPOSITOR_ROWS || screen < 0 || (unsigned int)screen >= count)
                 return 0;
         for (unsigned int i = 0; i < compositor.scenes.windows; i++)
@@ -1442,22 +1468,27 @@ static void compositor_scenes_hover(void)
 */
 static positive compositor_scenes_due(positive now)
 {
-        positive period = compositor.period ? compositor.period : 16666667ull;
+        positive period = compositor.period ? compositor.period : 16666667ull, mobile = compositor.mobile ? compositor_mobile_due(now) : 0;
         b64 goal = compositor.scenes.open ? COMPOSITOR_SCENES_FULL : 0;
 
         if (compositor.scenes.drag || !compositor_glides() || (compositor_scenes_kept.shown == goal && !compositor_scenes_kept.speed))
-                return 0;
+                return mobile;
         return compositor.presented + period > now ? compositor.presented + period : now;
 }
 
 static void compositor_scenes_tick(positive now)
 {
+        if (compositor.mobile)
+                compositor_mobile_step(now);
         compositor_scenes_step(now);
         if (!compositor.scenes.open)
                 return;
         if (compositor_scenes_kept.stack_gen != compositor.stack_gen || compositor_scenes_kept.spaces_gen != compositor.spaces.gen)
                 compositor_scenes_relayout(), compositor_scenes_damage();
-        compositor_scenes_hover();
+        if (compositor.mobile)
+                compositor_mobile_pointer(now);
+        else
+                compositor_scenes_hover();
 }
 
 /* ---- the task previews ---- */
