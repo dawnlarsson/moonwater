@@ -9620,6 +9620,14 @@ static fn ui_kit_track(const struct window_event address_to event)
                 ui_kit.pointer_x = window_drag_x(event->b), ui_kit.pointer_y = window_drag_y(event->b);
 }
 
+// The letter of a key event, lower case, as a shortcut names it: with Control held the event carries the control character
+// (Ctrl+T is 0x14), which is the letter's less 0x60.
+static p32 ui_key_letter(const struct window_event address_to event)
+{
+        p32 ch = (p32)event->b;
+        return ch >= 1 && ch <= 26 ? ch + 0x60 : ch | 0x20;
+}
+
 // A control under the pointer: an input's I-beam, and the hand over any other control (a button, a tab, a switch, a row).
 static void ui_kit_shape_note(const struct ui_control address_to c)
 {
@@ -25328,6 +25336,28 @@ static b32 ui_start_apart(string_address address_to words, positive count)
         return ui_start_apart_at(-1, words, count);
 }
 
+/* A terminal tab's far end and shell go on in a terminal window of their own (/terminal -p FD,PID): the descriptor is kept open
+   across that one start (every other stays close-on-exec), and the caller closes its own copy after. */
+static b32 ui_start_handing(bipolar master, bipolar child)
+{
+        char handed[48];
+        positive at = 0;
+        b32 started;
+        string_address words[4] = {(string_address) "/terminal", (string_address) "-p", (string_address)handed, null};
+
+        if (master < 0 || child <= 0)
+                return false;
+        at += positive_into_string((p8 address_to)handed + at, (positive)master);
+        handed[at++] = ',';
+        at += positive_into_string((p8 address_to)handed + at, (positive)child);
+        handed[at] = 0;
+        if ((bipolar)system_call_3(syscall(fcntl), (positive)master, 2, 0) < 0) // F_SETFD: not close-on-exec
+                return false;
+        started = ui_start_apart(words, 3);
+        (void)system_call_3(syscall(fcntl), (positive)master, 2, 1);
+        return started;
+}
+
 #include "../../dbus/client.c"
 
 // Validate a D-Bus well-known bus name (at least one '.') and build its org.freedesktop.Application object path.
@@ -28363,7 +28393,7 @@ static b32 ui_clip_read(const struct window_row address_to own, const struct win
 static int ui_clip_chord(const struct window_event address_to event)
 {
         unsigned int chord = event->flags & (WINDOW_KEY_SHIFT | WINDOW_KEY_CONTROL | WINDOW_KEY_ALT);
-        unsigned int letter = (unsigned int)event->b < 32 && event->b ? ((unsigned int)event->b | 0x60) : (unsigned int)event->b | 0x20;
+        unsigned int letter = ui_key_letter(event);
         if (event->type != WINDOW_EVENT_KEY)
                 return UI_CLIP_NONE;
         if (chord == (WINDOW_KEY_SHIFT | WINDOW_KEY_CONTROL) && (letter == 'c' || letter == 'v'))
@@ -32666,6 +32696,8 @@ struct ui_dock_ws
         b32 dragging, tear_off;
         int drop_node, drop_zone, drop_idx;
         int hover_node, hover_tab, hover_close, hover_add;
+        int drag_grab;        // the pointer's x less the pressed tab's left: a dragged tab stays under the finger where it was taken
+        int arm_how, arm_tid; // a close armed by a press (1: the cross, 2: the middle button), done by the release over the same tab
         unsigned char flags; // optional opt-out: UI_TAB_NO_REORDER / UI_TAB_NO_TEAR_OFF / UI_TAB_NO_DOCK (0 = all enabled)
 };
 
@@ -32684,6 +32716,7 @@ struct ui_dock_ws_ops
         void (*on_tear_off)(int tid);
         void (*on_dirty)(void);
         unsigned int ink, sub, accent; // 0xrrggbb inks for a UI_TAB_TRANSPARENT dock (0: the theme's)
+        unsigned int ground;           // 0xrrggbb under a UI_TAB_TRANSPARENT dock, for a lifted tab's chip (0: the theme's surface)
 };
 
 static fn ui_dock_ws_init(struct ui_dock_ws address_to ws)
@@ -32695,6 +32728,7 @@ static fn ui_dock_ws_init(struct ui_dock_ws address_to ws)
         ws->dragging = false, ws->tear_off = false;
         ws->drop_node = -1, ws->drop_zone = -1, ws->drop_idx = -1;
         ws->hover_node = -1, ws->hover_tab = -1, ws->hover_close = 0, ws->hover_add = -1;
+        ws->drag_grab = 0, ws->arm_how = 0, ws->arm_tid = -1;
 }
 
 static int ui_dock_ws_alloc(struct ui_dock_ws address_to ws)
@@ -32894,7 +32928,7 @@ static int ui_dock_ws_tab_widths(struct ui address_to ui, const struct ui_dock_n
 {
         int ntabs = (int)n->ntabs, total = 0;
         int min_w = ui_dev(ui, 72), max_w = ui_dev(ui, 220), floor_w = ui_dev(ui, 44);
-        int extra = ui_dev(ui, 16) + ui_dev(ui, 22) + (ops->tab_icon ? ui_dev(ui, 20) : 0);
+        int extra = ui_dev(ui, 24) + ui_dev(ui, 26) + (ops->tab_icon ? ui_dev(ui, 20) : 0); // pads, the cross, the icon (ui_dock_ws_tab_paint)
 
         if (ntabs <= 0)
                 return 0;
@@ -32937,93 +32971,283 @@ static int ui_dock_ws_tab_at(int rx, const int widths[UI_DOCK_MAX_TABS], int nta
         return -1;
 }
 
+// A leaf's tab bar in the workspace's own coordinates (rects as ui_dock_layout left them): where it starts, where its tabs must end
+// (short of the window's own buttons when the leaf is at the workspace's top right), and each tab's width.
+struct ui_dock_ws_bar
+{
+        int rx, ry, rw, right, ntabs, total;
+        int widths[UI_DOCK_MAX_TABS];
+};
+
+static b32 ui_dock_ws_bar_of(struct ui address_to ui, const struct ui_dock_ws address_to ws, const struct ui_dock_ws_ops address_to ops, int i, int aw,
+                             struct ui_dock_ws_bar address_to b)
+{
+        if (i < 0 || i >= UI_DOCK_MAX_NODES || ws->nodes[i].kind != UI_DOCK_TABS)
+                return false;
+        b->rx = ws->rects[i * 4 + 0], b->ry = ws->rects[i * 4 + 1], b->rw = ws->rects[i * 4 + 2];
+        b->right = b->rx + b->rw - (b->ry == 0 && b->rx + b->rw >= aw - ui_dev(ui, 8) ? ui_dev(ui, 108) : 0);
+        b->ntabs = (int)ws->nodes[i].ntabs;
+        b->total = ui_dock_ws_tab_widths(ui, &ws->nodes[i], ops, b->right - b->rx - (ops->on_add ? ui_dev(ui, 32) : 0), b->widths);
+        return true;
+}
+
+// The tab step places from tid along the bar it is on, in the order the bar shows (wrapping): what Ctrl+Tab goes to. tid when alone.
+static int ui_dock_ws_step(const struct ui_dock_ws address_to ws, int tid, int step)
+{
+        for (int i = 0; i < UI_DOCK_MAX_NODES; i++)
+        {
+                const struct ui_dock_node address_to n = &ws->nodes[i];
+                int count = (int)n->ntabs;
+                if (n->kind != UI_DOCK_TABS || !count)
+                        continue;
+                for (int k = 0; k < count; k++)
+                        if ((int)n->tabs[k] == tid)
+                                return (int)n->tabs[((k + step) % count + count) % count];
+        }
+        return tid;
+}
+
+// The tab that comes forward when tid closes: the one right of it on its bar, or left of it when it is the last. tid when alone.
+static int ui_dock_ws_neighbour(const struct ui_dock_ws address_to ws, int tid)
+{
+        for (int i = 0; i < UI_DOCK_MAX_NODES; i++)
+        {
+                const struct ui_dock_node address_to n = &ws->nodes[i];
+                int count = (int)n->ntabs;
+                if (n->kind != UI_DOCK_TABS)
+                        continue;
+                for (int k = 0; k < count; k++)
+                        if ((int)n->tabs[k] == tid)
+                                return count < 2 ? tid : (int)n->tabs[k + 1 < count ? k + 1 : k - 1];
+        }
+        return tid;
+}
+
+// How far from the workspace's left the top bars' tabs and add buttons reach: the window's grab band starts past it.
+static int ui_dock_ws_reach(struct ui address_to ui, struct ui_dock_ws address_to ws, const struct ui_dock_ws_ops address_to ops, int aw, int ah)
+{
+        int reach = 0;
+        if (ws->root < 0 || ws->root >= UI_DOCK_MAX_NODES)
+                return 0;
+        ui_dock_layout(ws->nodes, (ui_u32)ws->root, aw, ah, ui_dock_ws_gutter(ui), ws->rects);
+        for (int i = 0; i < UI_DOCK_MAX_NODES; i++)
+        {
+                struct ui_dock_ws_bar b;
+                if (!ui_dock_ws_bar_of(ui, ws, ops, i, aw, &b) || b.ry != 0 || !b.ntabs)
+                        continue;
+                int far = b.rx + b.total + (ops->on_add ? ui_dev(ui, 32) : 0);
+                far = far < b.right ? far : b.right;
+                reach = far > reach ? far : reach;
+        }
+        return reach;
+}
+
+// The tab under (lx, ly), the workspace's own coordinates: its id (-1: none), its leaf and place on the bar, whether (lx) is on the
+// close button's reach at its right, and the leaf whose add button is there (-1: none).
+static int ui_dock_ws_tab_under(struct ui address_to ui, const struct ui_dock_ws address_to ws, const struct ui_dock_ws_ops address_to ops, int aw,
+                                int lx, int ly, ui_u32 hk, const struct ui_dock_hit_out address_to ho, int address_to node, int address_to place,
+                                b32 address_to on_close, int address_to add)
+{
+        struct ui_dock_ws_bar b;
+        int tab_right = 0, tab_h = ui_dev(ui, 32), k;
+
+        *node = -1, *place = -1, *on_close = false, *add = -1;
+        if ((hk != UI_DOCK_HIT_TAB && hk != UI_DOCK_HIT_BAR_FREE) || !ui_dock_ws_bar_of(ui, ws, ops, ho->node, aw, &b) || ly < b.ry || ly >= b.ry + tab_h)
+                return -1;
+        k = ui_dock_ws_tab_at(b.rx, b.widths, b.ntabs, lx, &tab_right);
+        if (k >= 0 && tab_right <= b.right)
+        {
+                int tid = (int)ws->nodes[ho->node].tabs[k];
+                if (tid < 0 || tid >= ops->tab_count)
+                        return -1;
+                *node = ho->node, *place = k, *on_close = lx >= tab_right - ui_dev(ui, 26);
+                return tid;
+        }
+        if (ops->on_add && b.rx + b.total + tab_h <= b.right && lx >= b.rx + b.total && lx < b.rx + b.total + tab_h)
+                *add = ho->node;
+        return -1;
+}
+
+// The place a dragged tab would land on its bar: as many of the others as have their middle left of the dragged tab's middle.
+static int ui_dock_ws_slot(const struct ui_dock_ws_bar address_to b, int src, int middle)
+{
+        int x = b->rx, slot = 0;
+        for (int k = 0; k < b->ntabs; k++)
+        {
+                if (k == src)
+                        continue;
+                if (x + b->widths[k] / 2 < middle)
+                        slot++;
+                x += b->widths[k];
+        }
+        return slot;
+}
+
+struct ui_dock_ws_inks
+{
+        unsigned int ground, surf, ink, sub, accent, rim;
+        b32 clear;
+};
+
+enum
+{
+        UI_DOCK_TAB_ACTIVE = 1,
+        UI_DOCK_TAB_FOCUSED = 2,
+        UI_DOCK_TAB_HOVERED = 4,
+        UI_DOCK_TAB_CLOSE_HOT = 8,
+        UI_DOCK_TAB_PRESSED = 16,
+        UI_DOCK_TAB_LIFTED = 32,
+        UI_DOCK_TAB_RULE = 64,
+};
+
+/*
+        One tab of a bar at (x, y), tw wide: its ground for its state, its icon and name, and at its right the close cross (shown while
+        active or hovered) or its status dot. On a solid bar the front tab is the surface, the rest the bar. On a transparent bar (over
+        glass or a terminal's cells, whose ground varies under it) the front tab is a pill filled with the ink, its name and marks in the
+        ground's colour: the kit's chosen-one look, and a contrast that holds whatever shows through; the rest are in the ink itself.
+        A lifted tab (dragged along the bar) is drawn as the front one, raised over whatever it crosses.
+*/
+static fn ui_dock_ws_tab_paint(struct ui address_to ui, const struct ui_dock_ws_ops address_to ops, const struct ui_dock_ws_inks address_to c, int tid,
+                               int x, int y, int tw, int tab_h, unsigned int state)
+{
+        b32 act = (state & (UI_DOCK_TAB_ACTIVE | UI_DOCK_TAB_LIFTED)) != 0, hovered = (state & UI_DOCK_TAB_HOVERED) != 0;
+        b32 close_hot = (state & UI_DOCK_TAB_CLOSE_HOT) != 0, lifted = (state & UI_DOCK_TAB_LIFTED) != 0;
+        unsigned int status = ops->tab_status ? ops->tab_status(tid) : UI_TAB_STATUS_NONE;
+        b32 filled = c->clear && act;
+        unsigned int ink = filled ? c->ground | 0xff000000u : c->ink, sub = filled ? ink : c->clear ? c->ink : c->sub;
+        int inset = ui_dev(ui, 4), pill_h = tab_h - 2 * inset;
+        struct ui_box tbox = c->clear ? ui_box_px(x + ui_dev(ui, 2), y + inset, tw - ui_dev(ui, 4), pill_h, (pill_h / 2) * 256) : ui_box_px(x, y, tw, tab_h, 0);
+        int pad = ui_dev(ui, c->clear ? 12 : 8), icon_sz = ui_dev(ui, 14), close_pill = ui_dev(ui, 18), close_sz = ui_dev(ui, 10);
+
+        if (filled)
+        {
+                ui_kit_fill(ui, &tbox, c->ink | 0xff000000u, null);
+                if (state & UI_DOCK_TAB_PRESSED)
+                        ui_kit_layer_fill(ui, &tbox, c->ground, 24);
+        }
+        else if (lifted)
+        {
+                struct ui_box chip = ui_box_px(x, y + ui_dev(ui, 2), tw, tab_h - ui_dev(ui, 4), ui_dev(ui, UI_RADIUS) * 256);
+                ui_kit_fill(ui, &chip, c->surf, null);
+                ui_kit_layer_fill(ui, &chip, c->ink & 0xffffffu, 14);
+                ui_kit_ring(ui, &chip, ui_q8(ui, 1), (c->accent & 0xffffffu) | 0xc0000000u);
+        }
+        else
+        {
+                if (act && !c->clear)
+                        ui_fill(ui, x, y, tw, tab_h, c->surf);
+                else if (hovered)
+                        ui_kit_layer_fill(ui, &tbox, c->ink & 0xffffffu, c->clear ? 16 : 18);
+                if (state & UI_DOCK_TAB_PRESSED)
+                        ui_kit_layer_fill(ui, &tbox, c->ink & 0xffffffu, c->clear ? 16 : 14);
+                if (status != UI_TAB_STATUS_NONE && !c->clear)
+                        ui_tab_status_tint(ui, &tbox, status, act);
+                if ((state & UI_DOCK_TAB_FOCUSED) && !c->clear)
+                        ui_fill(ui, x, y, tw, ui_dev(ui, 2), status != UI_TAB_STATUS_NONE ? (ui_tab_status_colour(status) | 0xff000000u) : c->accent);
+                if (state & UI_DOCK_TAB_RULE)
+                        ui_fill(ui, x + tw - 1, y + ui_dev(ui, 7), 1, tab_h - ui_dev(ui, 14), c->rim);
+        }
+        if (ops->tab_icon)
+                ops->tab_icon(ui, tid, x + pad, y + (tab_h - icon_sz) / 2, icon_sz, act ? ink : sub);
+        int lbl_x = x + pad + (ops->tab_icon ? icon_sz + ui_dev(ui, 6) : 0);
+        int close_x = x + tw - ui_dev(ui, 8) - close_pill;
+        int max_lbl = close_x - lbl_x - ui_dev(ui, 4);
+        char fitted[128];
+        const char address_to nm = ops->tab_title ? ops->tab_title(tid) : "";
+        string_address lbl = ui_fit(ui, (string_address)nm, UI_LABEL_MEDIUM, max_lbl > 8 ? max_lbl : 8, fitted, sizeof(fitted));
+        int ty = y + (tab_h - ui_dev(ui, ui_types[UI_LABEL_MEDIUM].line)) / 2;
+        ui_kit_text(ui, lbl_x, ui_kit_baseline(ui, ty, UI_LABEL_MEDIUM), lbl, UI_LABEL_MEDIUM, act ? ink : sub, 0);
+
+        int close_y = y + (tab_h - close_pill) / 2;
+        if (close_hot)
+        {
+                struct ui_box cp = ui_box_px(close_x, close_y, close_pill, close_pill, (close_pill / 2) * 256);
+                ui_kit_layer_fill(ui, &cp, ink & 0xffffffu, 36);
+        }
+        if (status != UI_TAB_STATUS_NONE && !close_hot)
+        {
+                int dot = ui_px(ui, UI_DOT);
+                ui_kit_dot(ui, close_x + (close_pill - dot) / 2, y + (tab_h - dot) / 2, ui_tab_status_colour(status) | 0xff000000u);
+        }
+        else if (!lifted && (close_hot || hovered || act))
+                ui_icon(ui, UI_ICON_REMOVE, close_x + (close_pill - close_sz) / 2, y + (tab_h - close_sz) / 2, close_sz, 0, close_hot || act ? ink : sub);
+}
+
 static fn ui_dock_ws_draw(struct ui address_to ui, struct ui_dock_ws address_to ws, int ax, int ay, int aw, int ah,
                           const struct ui_dock_ws_ops address_to ops)
 {
-        int tab_h = ui_dev(ui, 32), tab_w = ui_dev(ui, 168), gutter = ui_dock_ws_gutter(ui);
+        int tab_h = ui_dev(ui, 32), gutter = ui_dock_ws_gutter(ui);
         unsigned int bar_bg = ui_role(UI_SURFACE_CONTAINER) | 0xff000000u;
-        unsigned int surf = ui_role(UI_SURFACE) | 0xff000000u;
-        unsigned int ink = ui_role(UI_ON_SURFACE) | 0xff000000u;
-        unsigned int sub = ui_role(UI_ON_SURFACE_VARIANT) | 0xff000000u;
-        unsigned int accent = ui_role(UI_ACCENT_BRIGHT) | 0xff000000u;
-        unsigned int rim = ui_tone(ui_role(UI_OUTLINE_VARIANT) & 0xffffffu, 120);
-        b32 clear = (ws->flags & UI_TAB_TRANSPARENT) != 0;
+        struct ui_dock_ws_inks c = {
+            .surf = ui_role(UI_SURFACE) | 0xff000000u,
+            .ink = ui_role(UI_ON_SURFACE) | 0xff000000u,
+            .sub = ui_role(UI_ON_SURFACE_VARIANT) | 0xff000000u,
+            .accent = ui_role(UI_ACCENT_BRIGHT) | 0xff000000u,
+            .rim = ui_tone(ui_role(UI_OUTLINE_VARIANT) & 0xffffffu, 120),
+            .clear = (ws->flags & UI_TAB_TRANSPARENT) != 0,
+        };
 
-        if (clear && ops->ink)
-                ink = ops->ink | 0xff000000u, sub = (ops->sub ? ops->sub : ops->ink) | 0xff000000u,
-                accent = (ops->accent ? ops->accent : ops->ink) | 0xff000000u;
+        if (c.clear && ops->ink)
+                c.ink = ops->ink | 0xff000000u, c.sub = (ops->sub ? ops->sub : ops->ink) | 0xff000000u,
+                c.accent = (ops->accent ? ops->accent : ops->ink) | 0xff000000u;
+        c.ground = c.clear && ops->ground ? ops->ground & 0xffffffu : c.surf & 0xffffffu;
         if (ws->root < 0 || ws->root >= UI_DOCK_MAX_NODES)
                 return;
         ui_dock_layout(ws->nodes, (ui_u32)ws->root, aw, ah, gutter, ws->rects);
-        if (!clear)
+        if (!c.clear)
                 ui_fill(ui, ax, ay, aw, ah, bar_bg);
 
         for (int i = 0; i < UI_DOCK_MAX_NODES; i++)
         {
                 const struct ui_dock_node address_to n = &ws->nodes[i];
-                if (n->kind != UI_DOCK_TABS || n->ntabs == 0)
+                struct ui_dock_ws_bar b;
+                if (n->kind != UI_DOCK_TABS || n->ntabs == 0 || !ui_dock_ws_bar_of(ui, ws, ops, i, aw, &b))
                         continue;
-                int rx = ax + ws->rects[i * 4 + 0], ry = ay + ws->rects[i * 4 + 1];
-                int rw = ws->rects[i * 4 + 2], rh = ws->rects[i * 4 + 3];
+                int rx = ax + b.rx, ry = ay + b.ry, rw = b.rw, rh = ws->rects[i * 4 + 3], bar_right = ax + b.right;
                 if (rw <= 0 || rh <= 0)
                         continue;
-                int chrome_r = (ry == ay && rx + rw >= ax + aw - ui_dev(ui, 8)) ? ui_dev(ui, 108) : 0;
-                int bar_right = rx + rw - chrome_r;
-                int widths[UI_DOCK_MAX_TABS];
-                ui_dock_ws_tab_widths(ui, n, ops, bar_right - rx - (ops->on_add ? tab_h : 0), widths);
-                if (!clear)
+                if (!c.clear)
                         ui_fill(ui, rx, ry, rw, tab_h, bar_bg);
-                int cur_x = rx;
-                for (int k = 0; k < (int)n->ntabs; k++)
+
+                /* While a tab is dragged along this bar the bar shows the order a drop would make: the others closed up around a gap
+                   where it would land, and the tab itself lifted under the pointer, kept on the bar. */
+                int order[UI_DOCK_MAX_TABS + 1], count = 0, src = -1, place = 0;
+                b32 sliding = ws->dragging && !ws->tear_off && ws->drag_node == i && ws->drop_node == i && ws->drop_idx >= 0;
+                for (int k = 0; sliding && k < b.ntabs; k++)
+                        if ((int)n->tabs[k] == ws->drag_tab)
+                                src = k;
+                sliding = sliding && src >= 0;
+                for (int k = 0; k < b.ntabs; k++)
                 {
-                        int tid = (int)n->tabs[k];
+                        if (sliding && k == src)
+                                continue;
+                        if (sliding && place++ == ws->drop_idx)
+                                order[count++] = -1;
+                        order[count++] = k;
+                }
+                if (sliding && place <= ws->drop_idx)
+                        order[count++] = -1;
+
+                int cur_x = rx;
+                for (int at = 0; at < count; at++)
+                {
+                        int k = order[at];
+                        if (k < 0)
+                        {
+                                cur_x += b.widths[src];
+                                continue;
+                        }
+                        int tid = (int)n->tabs[k], tw = b.widths[k];
                         if (tid < 0 || tid >= ops->tab_count)
                                 continue;
-                        b32 act = (k == (int)n->active);
-                        b32 focused_tab = act && (i == ws->active_leaf);
-                        b32 hovered = (ws->hover_node == i && ws->hover_tab == k);
-                        b32 close_hot = hovered && ws->hover_close;
-                        unsigned int status = ops->tab_status ? ops->tab_status(tid) : UI_TAB_STATUS_NONE;
-                        int tw = widths[k];
                         if (cur_x + tw > bar_right)
                                 break;
-                        struct ui_box tbox = ui_box_px(cur_x, ry, tw, tab_h, 0);
-                        if (act && !clear)
-                                ui_fill(ui, cur_x, ry, tw, tab_h, surf);
-                        else if (hovered)
-                                ui_kit_layer_fill(ui, &tbox, ink & 0xffffffu, clear ? 28 : 18);
-                        if (status != UI_TAB_STATUS_NONE && !clear)
-                                ui_tab_status_tint(ui, &tbox, status, act);
-                        if (focused_tab)
-                                ui_fill(ui, cur_x, ry, tw, ui_dev(ui, 2), status != UI_TAB_STATUS_NONE ? (ui_tab_status_colour(status) | 0xff000000u) : accent);
-                        if (!clear && !act && k + 1 < (int)n->ntabs && k + 1 != (int)n->active)
-                                ui_fill(ui, cur_x + tw - 1, ry + ui_dev(ui, 7), 1, tab_h - ui_dev(ui, 14), rim);
-
-                        int pad = ui_dev(ui, 8), icon_sz = ui_dev(ui, 14), close_pill = ui_dev(ui, 18), close_sz = ui_dev(ui, 10);
-                        if (ops->tab_icon)
-                                ops->tab_icon(ui, tid, cur_x + pad, ry + (tab_h - icon_sz) / 2, icon_sz, act ? ink : sub);
-                        int lbl_x = cur_x + pad + (ops->tab_icon ? icon_sz + ui_dev(ui, 6) : 0);
-                        int close_x = cur_x + tw - pad - close_pill;
-                        int max_lbl = close_x - lbl_x - ui_dev(ui, 4);
-                        char fitted[128];
-                        const char address_to nm = ops->tab_title ? ops->tab_title(tid) : "";
-                        string_address lbl = ui_fit(ui, (string_address)nm, UI_LABEL_MEDIUM, max_lbl > 8 ? max_lbl : 8, fitted, sizeof(fitted));
-                        int ty = ry + (tab_h - ui_dev(ui, ui_types[UI_LABEL_MEDIUM].line)) / 2;
-                        ui_kit_text(ui, lbl_x, ui_kit_baseline(ui, ty, UI_LABEL_MEDIUM), lbl, UI_LABEL_MEDIUM, act ? ink : sub, 0);
-
-                        int close_y = ry + (tab_h - close_pill) / 2;
-                        if (close_hot)
-                        {
-                                struct ui_box cp = ui_box_px(close_x, close_y, close_pill, close_pill, (close_pill / 2) * 256);
-                                ui_kit_layer_fill(ui, &cp, ink & 0xffffffu, 36);
-                        }
-                        if (status != UI_TAB_STATUS_NONE && !close_hot)
-                        {
-                                int dot = ui_px(ui, UI_DOT);
-                                ui_kit_dot(ui, close_x + (close_pill - dot) / 2, ry + (tab_h - dot) / 2, ui_tab_status_colour(status) | 0xff000000u);
-                        }
-                        else if (close_hot || hovered || act)
-                                ui_icon(ui, UI_ICON_REMOVE, close_x + (close_pill - close_sz) / 2, ry + (tab_h - close_sz) / 2, close_sz, 0, close_hot ? ink : sub);
+                        b32 act = k == (int)n->active, hovered = !ws->dragging && ws->hover_node == i && ws->hover_tab == k;
+                        unsigned int state = (act ? UI_DOCK_TAB_ACTIVE : 0u) | (act && i == ws->active_leaf ? UI_DOCK_TAB_FOCUSED : 0u) |
+                                             (hovered ? UI_DOCK_TAB_HOVERED : 0u) | (hovered && ws->hover_close ? UI_DOCK_TAB_CLOSE_HOT : 0u) |
+                                             (!ws->dragging && ws->drag_tab == tid ? UI_DOCK_TAB_PRESSED : 0u) |
+                                             (!c.clear && !act && at + 1 < count && order[at + 1] >= 0 && order[at + 1] != (int)n->active ? UI_DOCK_TAB_RULE : 0u);
+                        ui_dock_ws_tab_paint(ui, ops, &c, tid, cur_x, ry, tw, tab_h, state);
                         cur_x += tw;
                 }
                 if (ops->on_add && cur_x + tab_h <= bar_right)
@@ -33032,22 +33256,29 @@ static fn ui_dock_ws_draw(struct ui address_to ui, struct ui_dock_ws address_to 
                         if (ws->hover_add == i)
                         {
                                 struct ui_box ap = ui_box_px(cur_x + (tab_h - pill) / 2, ry + (tab_h - pill) / 2, pill, pill, (pill / 2) * 256);
-                                ui_kit_layer_fill(ui, &ap, ink & 0xffffffu, clear ? 36 : 28);
+                                ui_kit_layer_fill(ui, &ap, c.ink & 0xffffffu, c.clear ? 36 : 28);
                         }
-                        ui_icon(ui, UI_ICON_PLUS, cur_x + (tab_h - plus_sz) / 2, ry + (tab_h - plus_sz) / 2, plus_sz, 0, ws->hover_add == i ? ink : sub);
+                        ui_icon(ui, UI_ICON_PLUS, cur_x + (tab_h - plus_sz) / 2, ry + (tab_h - plus_sz) / 2, plus_sz, 0, ws->hover_add == i ? c.ink : c.sub);
                 }
-                if (!clear)
-                        ui_fill(ui, rx, ry + tab_h - 1, rw, 1, rim);
+                if (!c.clear)
+                        ui_fill(ui, rx, ry + tab_h - 1, rw, 1, c.rim);
 
                 int act_tid = (int)n->tabs[n->active < n->ntabs ? n->active : 0];
                 if (ops->tab_draw && act_tid >= 0 && act_tid < ops->tab_count && rh > tab_h)
                         ops->tab_draw(ui, act_tid, rx, ry + tab_h, rw, rh - tab_h);
+                if (sliding)
+                {
+                        int tw = b.widths[src], lx = ws->drag_x - ws->drag_grab;
+                        lx = lx > bar_right - tw ? bar_right - tw : lx;
+                        lx = lx < rx ? rx : lx;
+                        ui_dock_ws_tab_paint(ui, ops, &c, ws->drag_tab, lx, ry, tw, tab_h, UI_DOCK_TAB_ACTIVE | UI_DOCK_TAB_LIFTED);
+                }
         }
 
         if (ws->dragging && ws->tear_off)
         {
                 struct ui_box outer = ui_box_px(ax + ui_dev(ui, 4), ay + ui_dev(ui, 4), aw - ui_dev(ui, 8), ah - ui_dev(ui, 8), ui_dev(ui, UI_RADIUS) * 256);
-                ui_kit_ring(ui, &outer, ui_q8(ui, 2), (accent & 0xffffffu) | 0x90000000u);
+                ui_kit_ring(ui, &outer, ui_q8(ui, 2), (c.accent & 0xffffffu) | 0x90000000u);
                 int gw = aw / 3, gh = ah / 3;
                 if (gw < ui_dev(ui, 200)) gw = ui_dev(ui, 200);
                 if (gw > ui_dev(ui, 360)) gw = ui_dev(ui, 360);
@@ -33060,33 +33291,15 @@ static fn ui_dock_ws_draw(struct ui address_to ui, struct ui_dock_ws address_to 
                 if (gy + gh > ay + ah - ui_dev(ui, 12)) gy = ay + ah - ui_dev(ui, 12) - gh;
                 struct ui_box ghost = ui_box_px(gx, gy, gw, gh, ui_dev(ui, UI_RADIUS) * 256);
                 struct ui_box gbar = ui_box_px(gx, gy, gw, ui_dev(ui, 28), ui_dev(ui, UI_RADIUS) * 256);
-                ui_kit_fill(ui, &ghost, (surf & 0xffffffu) | 0xb8000000u, null);
-                ui_kit_fill(ui, &gbar, (accent & 0xffffffu) | 0x40000000u, null);
-                ui_kit_ring(ui, &ghost, ui_q8(ui, 2), (accent & 0xffffffu) | 0xe0000000u);
+                ui_kit_fill(ui, &ghost, (c.surf & 0xffffffu) | 0xb8000000u, null);
+                ui_kit_fill(ui, &gbar, (c.accent & 0xffffffu) | 0x40000000u, null);
+                ui_kit_ring(ui, &ghost, ui_q8(ui, 2), (c.accent & 0xffffffu) | 0xe0000000u);
                 const char address_to gnm = (ws->drag_tab >= 0 && ws->drag_tab < ops->tab_count && ops->tab_title) ? ops->tab_title(ws->drag_tab) : "New window";
                 char gfit[128];
                 string_address glbl = ui_fit(ui, (string_address)gnm, UI_LABEL_MEDIUM, gw - ui_dev(ui, 24), gfit, sizeof(gfit));
-                ui_kit_text(ui, gx + ui_dev(ui, 12), ui_kit_baseline(ui, gy + ui_dev(ui, 6), UI_LABEL_MEDIUM), glbl, UI_LABEL_MEDIUM, ink, 0);
+                ui_kit_text(ui, gx + ui_dev(ui, 12), ui_kit_baseline(ui, gy + ui_dev(ui, 6), UI_LABEL_MEDIUM), glbl, UI_LABEL_MEDIUM, c.ink, 0);
         }
-        else if (ws->dragging && ws->drop_node >= 0 && ws->drop_node < UI_DOCK_MAX_NODES &&
-                 ws->nodes[ws->drop_node].kind == UI_DOCK_TABS && ws->drop_idx >= 0)
-        {
-                const struct ui_dock_node address_to dn = &ws->nodes[ws->drop_node];
-                int rx = ax + ws->rects[ws->drop_node * 4 + 0], ry = ay + ws->rects[ws->drop_node * 4 + 1];
-                int rw = ws->rects[ws->drop_node * 4 + 2], ntabs = (int)dn->ntabs;
-                int chrome_r = (ry == ay && rx + rw >= ax + aw - ui_dev(ui, 8)) ? ui_dev(ui, 108) : 0;
-                int widths[UI_DOCK_MAX_TABS];
-                ui_dock_ws_tab_widths(ui, dn, ops, rw - chrome_r - (ops->on_add ? tab_h : 0), widths);
-                int src_idx = -1;
-                for (int k = 0; k < ntabs; k++)
-                        if ((int)dn->tabs[k] == ws->drag_tab) { src_idx = k; break; }
-                int slot = (src_idx >= 0 && src_idx < ws->drop_idx) ? (ws->drop_idx + 1) : ws->drop_idx;
-                int ix = rx;
-                for (int k = 0; k < slot && k < ntabs; k++)
-                        ix += widths[k];
-                ui_fill(ui, ix - ui_dev(ui, 1), ry + ui_dev(ui, 3), ui_dev(ui, 3), tab_h - ui_dev(ui, 6), accent);
-        }
-        else if (ws->dragging && ws->drop_node >= 0 && ws->drop_node < UI_DOCK_MAX_NODES &&
+        else if (ws->dragging && ws->drop_idx < 0 && ws->drop_node >= 0 && ws->drop_node < UI_DOCK_MAX_NODES &&
                  ws->nodes[ws->drop_node].kind == UI_DOCK_TABS)
         {
                 int rx = ax + ws->rects[ws->drop_node * 4 + 0], ry = ay + ws->rects[ws->drop_node * 4 + 1] + tab_h;
@@ -33099,12 +33312,15 @@ static fn ui_dock_ws_draw(struct ui address_to ui, struct ui_dock_ws address_to 
                 if (pw > 0 && ph > 0)
                 {
                         struct ui_box dz = ui_box_px(px, py, pw, ph, ui_dev(ui, UI_RADIUS) * 256);
-                        ui_kit_fill(ui, &dz, (accent & 0xffffffu) | 0x38000000u, null);
-                        ui_kit_ring(ui, &dz, ui_q8(ui, 2), (accent & 0xffffffu) | 0xd0000000u);
+                        ui_kit_fill(ui, &dz, (c.accent & 0xffffffu) | 0x38000000u, null);
+                        ui_kit_ring(ui, &dz, ui_q8(ui, 2), (c.accent & 0xffffffu) | 0xd0000000u);
                 }
         }
 }
 
+// Every press and release over the bars: a tab goes to the front on its press and can be dragged from there (along its bar, onto another
+// leaf, or out of the window); a close (the cross, or the middle button) is armed by the press and done by a release over the same tab,
+// so a press that slides off closes nothing. The cross takes a press only where it shows: on the active tab, or the one under the pointer.
 static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_to ws, int ax, int ay, int aw, int ah,
                             int win_w, int win_h, const struct window_event address_to event, const struct ui_dock_ws_ops address_to ops)
 {
@@ -33124,6 +33340,8 @@ static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_t
                         if (ops->on_dirty) ops->on_dirty();
                         return true;
                 }
+                if (ws->arm_how)
+                        return true;
                 if (ws->drag_tab >= 0)
                 {
                         ui_kit_shape = WINDOW_POINTER_HAND;
@@ -33133,7 +33351,7 @@ static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_t
                         if (ws->dragging)
                         {
                                 ws->tear_off = false, ws->drop_idx = -1;
-                                if (!(ws->flags & UI_TAB_NO_TEAR_OFF) &&
+                                if (!(ws->flags & UI_TAB_NO_TEAR_OFF) && ops->on_tear_off &&
                                     ((int)event->a < 0 || (int)event->b < 0 || (int)event->a >= win_w || (int)event->b >= win_h))
                                 {
                                         ws->tear_off = true, ws->drop_node = -1, ws->drop_zone = -1;
@@ -33141,19 +33359,19 @@ static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_t
                                         return true;
                                 }
                                 struct ui_dock_hit_out ho;
+                                struct ui_dock_ws_bar b;
                                 ui_u32 hk = ui_dock_hit(ws->nodes, ws->rects, UI_DOCK_MAX_NODES, tab_h, tab_w, gutter, lx, ly, &ho);
-                                if (!(ws->flags & UI_TAB_NO_REORDER) &&
-                                    ((hk == UI_DOCK_HIT_TAB || hk == UI_DOCK_HIT_BAR_FREE) && ho.node == ws->drag_node ||
-                                     ((ws->flags & UI_TAB_NO_DOCK) && ws->drag_node >= 0 && ws->drag_node < UI_DOCK_MAX_NODES && ws->nodes[ws->drag_node].kind == UI_DOCK_TABS)))
+                                b32 own_bar = (hk == UI_DOCK_HIT_TAB || hk == UI_DOCK_HIT_BAR_FREE) && ho.node == ws->drag_node;
+                                if (!(ws->flags & UI_TAB_NO_REORDER) && (own_bar || (ws->flags & UI_TAB_NO_DOCK)) &&
+                                    ui_dock_ws_bar_of(ui, ws, ops, ws->drag_node, aw, &b))
                                 {
-                                        int dn = ws->drag_node;
-                                        int rx = ws->rects[dn * 4 + 0], ry = ws->rects[dn * 4 + 1], rw = ws->rects[dn * 4 + 2], ntabs = (int)ws->nodes[dn].ntabs;
-                                        int chrome_r = (ry == 0 && rx + rw >= aw - ui_dev(ui, 8)) ? ui_dev(ui, 108) : 0;
-                                        int widths[UI_DOCK_MAX_TABS];
-                                        ui_dock_ws_tab_widths(ui, &ws->nodes[dn], ops, rw - chrome_r - (ops->on_add ? tab_h : 0), widths);
-                                        int idx = ui_dock_ws_tab_at(rx, widths, ntabs, lx, null);
-                                        if (idx < 0) idx = lx < rx ? 0 : (ntabs > 0 ? ntabs - 1 : 0);
-                                        ws->drop_node = dn, ws->drop_zone = -1, ws->drop_idx = idx;
+                                        int src = -1;
+                                        for (int k = 0; k < b.ntabs; k++)
+                                                if ((int)ws->nodes[ws->drag_node].tabs[k] == ws->drag_tab)
+                                                        src = k;
+                                        int middle = lx - ws->drag_grab + (src >= 0 ? b.widths[src] / 2 : 0);
+                                        ws->drop_node = ws->drag_node, ws->drop_zone = -1;
+                                        ws->drop_idx = ui_dock_ws_slot(&b, src, middle);
                                 }
                                 else if (hk != UI_DOCK_HIT_NONE && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES &&
                                          ws->nodes[ho.node].kind == UI_DOCK_TABS && !(ws->flags & UI_TAB_NO_DOCK))
@@ -33165,37 +33383,20 @@ static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_t
                                 }
                                 else
                                         ws->drop_node = -1, ws->drop_zone = -1;
-                                if (ops->on_dirty) ops->on_dirty();
                         }
+                        if (ops->on_dirty) ops->on_dirty();
                         return true;
                 }
                 {
                         struct ui_dock_hit_out ho;
                         ui_u32 hk = ui_dock_hit(ws->nodes, ws->rects, UI_DOCK_MAX_NODES, tab_h, tab_w, gutter, lx, ly, &ho);
-                        int hn = -1, ht = -1, hc = 0, ha = -1;
+                        int hn = -1, ht = -1, ha = -1;
+                        b32 hc = false;
                         if (hk == UI_DOCK_HIT_SPLITTER && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES)
                                 ui_kit_shape = WINDOW_POINTER_RESIZE + (ws->nodes[ho.node].dir == UI_DOCK_V ? 1u : 0u);
-                        else if ((hk == UI_DOCK_HIT_TAB || hk == UI_DOCK_HIT_BAR_FREE) && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES)
-                        {
-                                int hrx = ws->rects[ho.node * 4 + 0], hry = ws->rects[ho.node * 4 + 1], hrw = ws->rects[ho.node * 4 + 2];
-                                int chrome_r = (hry == 0 && hrx + hrw >= aw - ui_dev(ui, 8)) ? ui_dev(ui, 108) : 0;
-                                int bar_right = hrx + hrw - chrome_r, ntabs = (int)ws->nodes[ho.node].ntabs;
-                                int widths[UI_DOCK_MAX_TABS], tab_right = 0;
-                                int total_w = ui_dock_ws_tab_widths(ui, &ws->nodes[ho.node], ops, bar_right - hrx - (ops->on_add ? tab_h : 0), widths);
-                                int hit_i = ui_dock_ws_tab_at(hrx, widths, ntabs, lx, &tab_right);
-                                if (hit_i >= 0 && tab_right <= bar_right)
-                                {
-                                        ui_kit_shape = WINDOW_POINTER_HAND;
-                                        hn = ho.node, ht = hit_i, hc = (lx >= tab_right - ui_dev(ui, 26)) ? 1 : 0;
-                                }
-                                else if (ops->on_add)
-                                {
-                                        int plus_x = hrx + total_w;
-                                        if (plus_x + tab_h <= bar_right && lx >= plus_x && lx < plus_x + tab_h)
-                                                ui_kit_shape = WINDOW_POINTER_HAND, ha = ho.node;
-                                }
-                        }
-                        if (hn != ws->hover_node || ht != ws->hover_tab || hc != ws->hover_close || ha != ws->hover_add)
+                        else if (ui_dock_ws_tab_under(ui, ws, ops, aw, lx, ly, hk, &ho, &hn, &ht, &hc, &ha) >= 0 || ha >= 0)
+                                ui_kit_shape = WINDOW_POINTER_HAND;
+                        if (hn != ws->hover_node || ht != ws->hover_tab || (int)hc != ws->hover_close || ha != ws->hover_add)
                         {
                                 ws->hover_node = hn, ws->hover_tab = ht, ws->hover_close = hc, ws->hover_add = ha;
                                 if (ops->on_dirty) ops->on_dirty();
@@ -33208,6 +33409,19 @@ static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_t
                 if (ws->split_drag >= 0)
                 {
                         ws->split_drag = -1;
+                        if (ops->on_dirty) ops->on_dirty();
+                        return true;
+                }
+                if (ws->arm_how)
+                {
+                        int lx = ui_kit.pointer_x - ax, ly = ui_kit.pointer_y - ay, node, place, add, how = ws->arm_how, armed = ws->arm_tid;
+                        b32 on_close;
+                        struct ui_dock_hit_out ho;
+                        ui_u32 hk = ui_dock_hit(ws->nodes, ws->rects, UI_DOCK_MAX_NODES, tab_h, tab_w, gutter, lx, ly, &ho);
+                        int tid = ui_dock_ws_tab_under(ui, ws, ops, aw, lx, ly, hk, &ho, &node, &place, &on_close, &add);
+                        ws->arm_how = 0, ws->arm_tid = -1;
+                        if (tid == armed && (how == 2 || on_close) && ops->on_close)
+                                ops->on_close(tid);
                         if (ops->on_dirty) ops->on_dirty();
                         return true;
                 }
@@ -33224,6 +33438,7 @@ static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_t
                         }
                         ws->drag_node = -1, ws->drag_tab = -1, ws->dragging = false, ws->tear_off = false;
                         ws->drop_node = -1, ws->drop_zone = -1, ws->drop_idx = -1;
+                        ws->hover_node = -1, ws->hover_tab = -1, ws->hover_close = 0; // the places moved: the next motion finds what is under it
                         if (ops->on_dirty) ops->on_dirty();
                         return true;
                 }
@@ -33231,57 +33446,56 @@ static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_t
         }
         if (event->type == WINDOW_EVENT_BUTTON && (event->flags & WINDOW_KEY_DOWN))
         {
-                int lx = ui_kit.pointer_x - ax, ly = ui_kit.pointer_y - ay;
+                int lx = ui_kit.pointer_x - ax, ly = ui_kit.pointer_y - ay, node, place, add;
+                b32 on_close;
                 struct ui_dock_hit_out ho;
                 ui_u32 hk = ui_dock_hit(ws->nodes, ws->rects, UI_DOCK_MAX_NODES, tab_h, tab_w, gutter, lx, ly, &ho);
                 if (hk == UI_DOCK_HIT_SPLITTER && (p32)event->a == UI_POINTER_LEFT)
                         return ws->split_drag = ho.node, true;
-                if ((hk == UI_DOCK_HIT_TAB || hk == UI_DOCK_HIT_BAR_FREE) && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES)
+                int tid = ui_dock_ws_tab_under(ui, ws, ops, aw, lx, ly, hk, &ho, &node, &place, &on_close, &add);
+                if (tid >= 0)
                 {
-                        struct ui_dock_node address_to n = &ws->nodes[ho.node];
-                        int hrx = ws->rects[ho.node * 4 + 0], hry = ws->rects[ho.node * 4 + 1], hrw = ws->rects[ho.node * 4 + 2];
-                        int chrome_r = (hry == 0 && hrx + hrw >= aw - ui_dev(ui, 8)) ? ui_dev(ui, 108) : 0;
-                        int bar_right = hrx + hrw - chrome_r, ntabs = (int)n->ntabs;
-                        int widths[UI_DOCK_MAX_TABS], tab_right = 0;
-                        int total_w = ui_dock_ws_tab_widths(ui, n, ops, bar_right - hrx - (ops->on_add ? tab_h : 0), widths);
-                        int idx = ui_dock_ws_tab_at(hrx, widths, ntabs, lx, &tab_right);
-                        if (idx >= 0 && idx < ntabs && tab_right <= bar_right)
+                        struct ui_dock_node address_to n = &ws->nodes[node];
+                        b32 cross = on_close && (place == (int)n->active || (ws->hover_node == node && ws->hover_tab == place));
+                        if ((p32)event->a == UI_POINTER_RIGHT && ops->on_menu)
+                                return ops->on_menu(tid, ui_kit.pointer_x, ui_kit.pointer_y), true;
+                        if ((p32)event->a == UI_POINTER_MIDDLE && ops->on_close)
+                                return ws->arm_how = 2, ws->arm_tid = tid, true;
+                        if ((p32)event->a == UI_POINTER_LEFT)
                         {
-                                int tid = (int)n->tabs[idx];
-                                if ((p32)event->a == UI_POINTER_RIGHT && ops->on_menu)
-                                        return ops->on_menu(tid, ui_kit.pointer_x, ui_kit.pointer_y), true;
-                                if ((p32)event->a == UI_POINTER_MIDDLE && ops->on_close)
-                                        return ops->on_close(tid), true;
-                                if ((p32)event->a == UI_POINTER_LEFT)
+                                if (cross && ops->on_close)
                                 {
-                                        if (lx >= tab_right - ui_dev(ui, 26) && ops->on_close)
-                                                return ops->on_close(tid), true;
-                                        n->active = (ui_u8)idx, ws->active_leaf = ho.node;
-                                        if (ops->on_focus) ops->on_focus(tid, ho.node);
-                                        ws->drag_node = ho.node, ws->drag_tab = tid;
-                                        ws->drag_x0 = ws->drag_x = ui_kit.pointer_x, ws->drag_y0 = ws->drag_y = ui_kit.pointer_y;
-                                        ws->dragging = false;
+                                        ws->arm_how = 1, ws->arm_tid = tid, ws->hover_node = node, ws->hover_tab = place, ws->hover_close = 1;
                                         if (ops->on_dirty) ops->on_dirty();
                                         return true;
                                 }
+                                struct ui_dock_ws_bar b = {0};
+                                int left = 0;
+                                if (ui_dock_ws_bar_of(ui, ws, ops, node, aw, &b))
+                                        for (int k = 0; k < place; k++)
+                                                left += b.widths[k];
+                                n->active = (ui_u8)place, ws->active_leaf = node;
+                                if (ops->on_focus) ops->on_focus(tid, node);
+                                ws->drag_node = node, ws->drag_tab = tid;
+                                ws->drag_x0 = ws->drag_x = ui_kit.pointer_x, ws->drag_y0 = ws->drag_y = ui_kit.pointer_y;
+                                ws->drag_grab = ui_kit.pointer_x - (ax + b.rx + left);
+                                ws->dragging = false;
+                                if (ops->on_dirty) ops->on_dirty();
+                                return true;
                         }
-                        else if (ops->on_add)
-                        {
-                                int plus_x = hrx + total_w;
-                                if (plus_x + tab_h <= bar_right && lx >= plus_x && lx < plus_x + tab_h)
-                                {
-                                        ws->active_leaf = ho.node;
-                                        ops->on_add(ho.node, (p32)event->a == UI_POINTER_RIGHT, ui_kit.pointer_x, ui_kit.pointer_y);
-                                        return true;
-                                }
-                        }
+                }
+                else if (add >= 0)
+                {
+                        ws->active_leaf = add;
+                        ops->on_add(add, (p32)event->a == UI_POINTER_RIGHT, ui_kit.pointer_x, ui_kit.pointer_y);
+                        return true;
                 }
                 if (hk == UI_DOCK_HIT_CONTENT && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES && ws->nodes[ho.node].kind == UI_DOCK_TABS)
                 {
                         struct ui_dock_node address_to n = &ws->nodes[ho.node];
-                        int tid = (int)n->tabs[n->active < n->ntabs ? n->active : 0];
-                        if (tid >= 0 && tid < ops->tab_count && ops->on_focus)
-                                ws->active_leaf = ho.node, ops->on_focus(tid, ho.node);
+                        int ctid = (int)n->tabs[n->active < n->ntabs ? n->active : 0];
+                        if (ctid >= 0 && ctid < ops->tab_count && ops->on_focus)
+                                ws->active_leaf = ho.node, ops->on_focus(ctid, ho.node);
                 }
         }
         return false;

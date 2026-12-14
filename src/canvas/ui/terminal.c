@@ -164,49 +164,55 @@ static void terminal_tab_switch(int idx)
         terminal_configure(terminal.master, terminal.width, terminal.height);
 }
 
+/* Shells of closed and torn-off tabs, until each has exited and been waited for: a closed tab's shell is hung up and may take its
+   time, and a torn-off tab's runs on in its new window. */
+static bipolar address_to terminal_left;
+static positive terminal_left_room, terminal_left_count;
+
+static void terminal_left_reap(void)
+{
+        positive kept = 0;
+
+        for (positive at = 0; at < terminal_left_count; at++)
+        {
+                positive status = 0;
+
+                if (system_wait4_retry(terminal_left[at], address_of status, 1, null) == 0)
+                        terminal_left[kept++] = terminal_left[at];
+        }
+        terminal_left_count = kept;
+}
+
+static void terminal_left_add(bipolar child)
+{
+        positive status = 0;
+
+        if (child <= 0 || system_wait4_retry(child, address_of status, 1, null) != 0)
+                return;
+        if (array_store_reserve(terminal_left, terminal_left_room, terminal_left_count, terminal_left_count + 1, 8))
+                terminal_left[terminal_left_count++] = child;
+        else
+                system_call_2(syscall(kill), (positive)(-child), SIGKILL), system_wait4_retry(child, address_of status, 0, null);
+}
+
+/* A new tab opens its shell as the window's first did (term_session): the same environment, terminfo, bowl session and OOM standing.
+   A terminal started for one program (-x) opens shells in its new tabs. */
 static b32 terminal_tab_new(void)
 {
         if (terminal.reading || terminal_tabs.count >= TERMINAL_TABS || !terminal_tabs.max_cols)
                 return false;
-        b32 mfd = -1;
-        bipolar cpid = -1;
-        b32 m_raw = (b32)system_open_at(AT_FDCWD, (string_address) "/dev/ptmx", FILE_READ_WRITE | 0400 | 04000 | O_CLOEXEC);
-        int unlock = 0;
-        unsigned int pts = 0;
-        char slave_path[32] = "/dev/pts/";
-        if ((bipolar)m_raw < 0)
-                return false;
-        if (system_call_3(syscall(ioctl), (positive)m_raw, 0x40045431u, (positive)&unlock) < 0 ||
-            system_call_3(syscall(ioctl), (positive)m_raw, 0x80045430u, (positive)&pts) < 0)
-                return system_close((bipolar)m_raw), false;
-        positive at = 9;
-        at += positive_into_string((p8 address_to)(slave_path + at), (positive)pts);
-        slave_path[at] = 0;
         struct window address_to nwin = window_grid_open(COLUMNS ? COLUMNS : 80, ROWS ? ROWS : 24, terminal_tabs.max_cols, terminal_tabs.history);
+        positive count = term_program_count, kills = 0;
+        b32 mfd = -1;
+        bipolar cpid;
+
         if (!nwin)
-                return system_close((bipolar)m_raw), false;
-        cpid = system_fork();
+                return false;
+        term_program_count = 0;
+        cpid = term_session(&mfd, &kills);
+        term_program_count = count;
         if (cpid < 0)
-                return (void)system_call_2(syscall(munmap), (positive)nwin, (positive)nwin->mapping), system_close((bipolar)m_raw), false;
-        if (cpid == 0)
-        {
-                (void)system_call_1(syscall(setsid), 0);
-                bipolar sfd = system_open_at(AT_FDCWD, (string_address)slave_path, FILE_READ_WRITE);
-                if (sfd < 0) system_call_1(syscall(exit), 126);
-                (void)system_call_3(syscall(ioctl), (positive)sfd, 0x540eu, 0);
-                (void)system_call_3(syscall(dup3), (positive)sfd, 0, 0);
-                (void)system_call_3(syscall(dup3), (positive)sfd, 1, 0);
-                (void)system_call_3(syscall(dup3), (positive)sfd, 2, 0);
-                if (sfd > 2) system_close(sfd);
-                system_close((bipolar)m_raw);
-                string_address argv[2] = {(string_address) "/shell", null};
-                string_address envp[6] = {(string_address) "TERM=xterm-256color", (string_address) "HOME=/root",
-                                          (string_address) "PATH=/bin:/usr/bin:/bowls/bin:/", (string_address) "LANG=C.UTF-8",
-                                          (string_address) "MOONWATER_ASKED=1", null};
-                (void)system_call_3(syscall(execve), (positive) "/shell", (positive)argv, (positive)envp);
-                system_call_1(syscall(exit), 127);
-        }
-        mfd = m_raw;
+                return (void)system_call_2(syscall(munmap), (positive)nwin, (positive)nwin->mapping), false;
         terminal_tab_save(terminal_tabs.active);
         int idx = terminal_tabs.count++;
         struct terminal_tab_slot address_to t = &terminal_tabs.slot[idx];
@@ -218,16 +224,23 @@ static b32 terminal_tab_new(void)
         return true;
 }
 
-static void terminal_tab_close(int idx)
+/* A tab goes: its whole session is hung up (the shell and the jobs it started, as closing a window does), its cells unmapped, and
+   the tab in front stays in front; closing the front tab brings forward the one that takes its place on the bar. With hand_over the
+   shell is not hung up: its far end is open in another window now (terminal_tab_tear_off_cb). The last tab is the window's. */
+static void terminal_tab_drop(int idx, b32 hand_over)
 {
         if (idx < 0 || idx >= terminal_tabs.count)
                 return;
         if (terminal_tabs.count <= 1)
                 return (void)(terminal.gone = true);
+        int front = terminal_tabs.active, next = idx == front ? ui_dock_ws_neighbour(&terminal_tabs.dock, idx) : front;
+        next = next > idx ? next - 1 : next;
         terminal_tab_save(terminal_tabs.active);
         struct terminal_tab_slot address_to victim = &terminal_tabs.slot[idx];
+        if (victim->child > 0 && !hand_over && !victim->gone)
+                (void)system_call_2(syscall(kill), (positive)(-victim->child), SIGHUP);
         if ((bipolar)victim->master >= 0) system_close((bipolar)victim->master);
-        if (victim->child > 0) (void)system_call_2(syscall(kill), (positive)victim->child, 1);
+        terminal_left_add(victim->child);
         if (victim->state.window) (void)system_call_2(syscall(munmap), (positive)victim->state.window, (positive)victim->state.window->mapping);
         term_state_free(&victim->state);
         ui_dock_ws_remove_tab(&terminal_tabs.dock, idx, true);
@@ -241,10 +254,19 @@ static void terminal_tab_close(int idx)
                 if (!csi->flag_room)
                         csi->joined = csi->inline_joined;
         }
-        int next = idx < terminal_tabs.count ? idx : terminal_tabs.count - 1;
+        if (idx != front)
+        {
+                /* the front tab is still the one live (its slot may have moved down one): it stays, as it is */
+                terminal_tabs.active = next;
+                ui_dock_ws_focus_tab(&terminal_tabs.dock, next);
+                terminal.dirty = true;
+                return;
+        }
         terminal_tabs.active = -1;
         terminal_tab_switch(next);
 }
+
+static void terminal_tab_close(int idx) { terminal_tab_drop(idx, false); }
 
 static const char address_to terminal_tab_title_cb(int tid)
 {
@@ -267,11 +289,19 @@ static void terminal_tab_icon_cb(struct ui address_to ui, int tid, int x, int y,
 static void terminal_tab_focus_cb(int tid, int leaf) { (void)leaf; terminal_tab_switch(tid); }
 static void terminal_tab_close_cb(int tid) { terminal_tab_close(tid); }
 static void terminal_tab_add_cb(int leaf, b32 menu_req, int px, int py) { (void)leaf, (void)px, (void)py; if (!menu_req) terminal_tab_new(); }
+/* A tab dragged out of the window goes on in a window of its own: the new terminal is handed the tab's far end and shell (-p FD,PID)
+   and draws what the shell draws next, the shell being told of its new size. The last tab is never torn off (terminal_dock_ops). */
 static void terminal_tab_tear_off_cb(int tid)
 {
-        string_address argv[2] = {(string_address) "/terminal", null};
-        ui_start_apart(argv, 1);
-        if (terminal_tabs.count > 1) terminal_tab_close(tid);
+        if (tid < 0 || tid >= terminal_tabs.count || terminal_tabs.count <= 1)
+                return;
+        if (tid == terminal_tabs.active)
+                terminal_tab_save(tid);
+        struct terminal_tab_slot address_to t = &terminal_tabs.slot[tid];
+        if (t->gone || t->child <= 0 || (bipolar)t->master < 0)
+                return;
+        if (ui_start_handing((bipolar)t->master, t->child))
+                terminal_tab_drop(tid, true);
 }
 static void terminal_tab_dirty_cb(void) { terminal.dirty = true; }
 
@@ -285,7 +315,7 @@ static struct ui_dock_ws_ops terminal_dock_ops(void)
             .on_focus = terminal_tab_focus_cb,
             .on_close = terminal_tab_close_cb,
             .on_add = terminal_tab_add_cb,
-            .on_tear_off = terminal_tab_tear_off_cb,
+            .on_tear_off = terminal_tabs.count > 1 ? terminal_tab_tear_off_cb : null,
             .on_dirty = terminal_tab_dirty_cb,
         };
 }
@@ -1233,11 +1263,13 @@ static unsigned long terminal_tabs_key(void)
 {
         const struct ui_dock_ws address_to ws = &terminal_tabs.dock;
         p32 key = 2166136261u;
-        unsigned long part[12] = {(unsigned long)terminal_tabs.count, (unsigned long)terminal_tabs.active, terminal.width, terminal_tab_bar_h(),
+        unsigned long part[14] = {(unsigned long)terminal_tabs.count, (unsigned long)terminal_tabs.active, terminal.width, terminal_tab_bar_h(),
                                   (unsigned long)(ws->hover_node + 2), (unsigned long)(ws->hover_tab + 2), (unsigned long)ws->hover_close,
                                   (unsigned long)(ws->hover_add + 2), (unsigned long)ws->dragging | (unsigned long)ws->tear_off << 1,
                                   (unsigned long)(ws->drop_idx + 2), terminal_default_ink() | (unsigned long)terminal_default_paper() << 24,
-                                  terminal_ground(terminal.frame[2], 0, 0)};
+                                  terminal_ground(terminal.frame[2], 0, 0),
+                                  (unsigned long)(ws->drag_tab + 2) | (unsigned long)(ws->arm_how) << 8 | (unsigned long)(ws->arm_tid + 2) << 16,
+                                  ws->dragging ? (unsigned long)(unsigned int)(ws->drag_x - ws->drag_grab) : 0};
 
         key = hash_fnv1a(key, part, sizeof(part));
         for (int t = 0; t < terminal_tabs.count; t++)
@@ -1260,10 +1292,10 @@ static void terminal_tabs_paint(unsigned int address_to whole, const struct wind
         if (terminal.own.table)
         {
                 struct ui measure = terminal_kit(null);
-                unsigned int room = terminal.width > (unsigned int)ui_dev(&measure, 108) ? terminal.width - (unsigned int)ui_dev(&measure, 108) : 0;
-                unsigned int reach = (unsigned int)terminal_tabs.count * (unsigned int)ui_dev(&measure, 168) + (unsigned int)ui_dev(&measure, 32);
+                struct ui_dock_ws_ops reach_ops = terminal_dock_ops();
+                int reach = ui_dock_ws_reach(&measure, &terminal_tabs.dock, &reach_ops, (int)terminal.width, (int)terminal_tab_bar_h());
 
-                __atomic_store_n(&terminal.own.table->grab_skip[terminal.own.row], reach < room ? reach : room, __ATOMIC_RELEASE);
+                __atomic_store_n(&terminal.own.table->grab_skip[terminal.own.row], (unsigned int)(reach > 0 ? reach : 0), __ATOMIC_RELEASE);
         }
 
         unsigned int tbh = terminal_tab_bar_h(), grid_end = terminal.pad + COLUMNS * terminal.cell_w;
@@ -1282,10 +1314,11 @@ static void terminal_tabs_paint(unsigned int address_to whole, const struct wind
         {
                 unsigned int peak = ui_contrast(0xffffffu, paper) >= ui_contrast(0x000000u, paper) ? 0xffffffu : 0x000000u;
 
-                ink = ui_contrast_mix(terminal_default_ink(), paper, peak, 1200) & 0xffffffu;
-                sub = ui_contrast_mix(window_mix(paper, ink, 224), paper, peak, 700) & 0xffffffu;
+                /* the tabs are in the extreme ink (black or white, whichever is farther from the ground): the ground told is the glass's
+                   mean, and what shows through under the bar can be lighter or darker than it */
+                ink = peak, sub = peak;
         }
-        ops.ink = ink ? ink : 0x010101u, ops.sub = sub ? sub : 0x010101u, ops.accent = ops.ink;
+        ops.ink = ink ? ink : 0x010101u, ops.sub = sub ? sub : 0x010101u, ops.accent = ops.ink, ops.ground = paper ? paper : 0x010101u;
         terminal_tabs.dock.flags |= UI_TAB_TRANSPARENT | UI_TAB_NO_DOCK;
         ui_dock_ws_draw(&kit, &terminal_tabs.dock, 0, 0, (int)terminal.width, (int)tbh, &ops);
 }
@@ -2671,6 +2704,28 @@ static void terminal_leave(b32 show);
 static string_address terminal_paths[TERMINAL_FACES], terminal_bold_path, terminal_ready_path;
 static unsigned int terminal_face_count, terminal_size_asked, terminal_cells[2];
 
+/* A tab torn off another terminal's window: its far end (the descriptor it was handed, if it is a pty's far end) and its shell, which
+   stays the other terminal's child (this one hangs it up, and finds no status to wait for). The shell is told the new size, and the
+   program in front is sent SIGWINCH to draw itself again even when the size is the same. */
+static bipolar terminal_handed[2];
+
+static bipolar terminal_take_handed(b32 address_to master, positive address_to oom_kills)
+{
+        b32 fd = (b32)terminal_handed[0];
+        unsigned int number = 0;
+        int group = 0;
+
+        if (fd <= 2 || terminal_handed[1] <= 0 || system_control(fd, 0x80045430u, address_of number) != 0) // TIOCGPTN
+                return -1;
+        (void)system_call_3(syscall(fcntl), (positive)fd, 2, 1);           // F_SETFD FD_CLOEXEC
+        (void)system_call_3(syscall(fcntl), (positive)fd, 4, O_NONBLOCK);              // F_SETFL
+        address_to master = fd, address_to oom_kills = positive_max;
+        grid_tell(fd);
+        if (system_control(fd, 0x540fu, address_of group) == 0 && group > 0) // TIOCGPGRP
+                (void)system_call_2(syscall(kill), (positive)(-(bipolar)group), 28);  // SIGWINCH
+        return terminal_handed[1];
+}
+
 static void terminal_drain_background(void)
 {
         if (terminal.reading || terminal_tabs.count <= 1)
@@ -2696,6 +2751,10 @@ static void terminal_drain_background(void)
         }
         if (swapped)
                 term_state_load(&terminal_tabs.slot[cur].state);
+        /* a tab whose shell ended behind the front one goes, as the front one does (terminal_tick) */
+        for (int i = terminal_tabs.count - 1; i >= 0 && terminal_tabs.count > 1; i--)
+                if (i != terminal_tabs.active && terminal_tabs.slot[i].gone)
+                        terminal_tab_close(i), terminal.dirty = true;
 }
 
 static void terminal_on_ready(void)
@@ -2754,7 +2813,7 @@ static b32 terminal_on_event(const struct window_event address_to event)
         {
                 if ((event->flags & (WINDOW_KEY_CONTROL | WINDOW_KEY_SHIFT)) == (WINDOW_KEY_CONTROL | WINDOW_KEY_SHIFT))
                 {
-                        p32 ch = (p32)event->b | 0x20;
+                        p32 ch = ui_key_letter(event);
                         if (ch == 't')
                                 return terminal_tab_new(), true;
                         if (ch == 'w' && terminal_tabs.count > 1)
@@ -2762,8 +2821,8 @@ static b32 terminal_on_event(const struct window_event address_to event)
                 }
                 if ((event->flags & WINDOW_KEY_CONTROL) && event->a == 15 && terminal_tabs.count > 1) // Ctrl+Tab
                 {
-                        int step = (event->flags & WINDOW_KEY_SHIFT) ? terminal_tabs.count - 1 : 1;
-                        return terminal_tab_switch((terminal_tabs.active + step) % terminal_tabs.count), true;
+                        int step = (event->flags & WINDOW_KEY_SHIFT) ? -1 : 1;
+                        return terminal_tab_switch(ui_dock_ws_step(&terminal_tabs.dock, terminal_tabs.active, step)), true;
                 }
         }
         if (!terminal.reading && terminal_tabs.count > 0)
@@ -2924,6 +2983,10 @@ static long terminal_tick(long timeout, long address_to other)
         positive now, due;
 
         terminal.hold_timeout = -1;
+        terminal_left_reap();
+        /* the front tab's shell ended: with other tabs open only the tab goes; the last one ends the window as ever */
+        while (terminal.phase == TERMINAL_RUNNING && terminal.gone && !terminal.reading && terminal_tabs.count > 1)
+                terminal_tab_close(terminal_tabs.active);
         if (terminal.phase == TERMINAL_RUNNING && terminal.gone)
                 terminal_end();
         if (terminal.phase != TERMINAL_RUNNING)
@@ -3011,6 +3074,8 @@ static long terminal_tick(long timeout, long address_to other)
                 terminal.stalled_since = terminal.settle_since = 0;
         if (!terminal.reading && terminal_tabs.count > 1)
                 timeout = ui_timeout_min(timeout, 50000000L);
+        else if (terminal_left_count)
+                timeout = ui_timeout_min(timeout, 250000000L);
         again = !was && terminal.dirty && hold < 0 && !synchronized_output;
         if (!again)
                 terminal.changed = false;
@@ -3068,6 +3133,8 @@ static int terminal_start(void)
                 cursor_visible = false,
                 terminal.master = (b32)system_open_at(AT_FDCWD, (string_address) "/dev/kmsg", FILE_READ | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW),
                 terminal.child = (bipolar)terminal.master;
+        else if (terminal_handed[0] > 0)
+                terminal.child = terminal_take_handed(&terminal.master, &terminal.oom_kills);
         else
                 terminal.child = term_session(&terminal.master, &terminal.oom_kills);
         if (terminal.child < 0)
@@ -3120,6 +3187,13 @@ static b32 terminal_run(b32 reading)
                         terminal_size_asked = (unsigned int)compositor_number(value, 0);
                 else if (option[1] == 'w')
                         terminal_ready_path = value;
+                else if (option[1] == 'p')
+                {
+                        terminal_handed[0] = (bipolar)compositor_number(value, 0);
+                        for (positive at_x = 0; value[at_x]; at_x++)
+                                if (value[at_x] == ',')
+                                        terminal_handed[1] = (bipolar)compositor_number(value + at_x + 1, 0);
+                }
                 else if (option[1] == 'g')
                 {
                         terminal_cells[0] = (unsigned int)compositor_number(value, 0);

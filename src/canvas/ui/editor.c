@@ -289,7 +289,7 @@ static fn editor_tab_release(struct editor_tab address_to tab, b32 close_view)
                 if (tab->pty_fd >= 0)
                         system_close(tab->pty_fd), tab->pty_fd = -1;
                 if (tab->pty_pid > 0)
-                        (void)system_call_2(syscall(kill), (positive)tab->pty_pid, 1), editor_reap_add(tab->pty_pid), tab->pty_pid = 0;
+                        (void)system_call_2(syscall(kill), (positive)(-tab->pty_pid), 1), editor_reap_add(tab->pty_pid), tab->pty_pid = 0;
                 if (tab->term && tab->term_mapped)
                         (void)system_call_2(syscall(munmap), (positive)tab->term, tab->term_mapped);
                 tab->term = null, tab->term_mapped = 0;
@@ -1919,7 +1919,7 @@ static fn editor_term_event(struct editor_tab address_to tab, const struct windo
         positive len = 0;
         if (event->flags & WINDOW_KEY_CONTROL)
         {
-                p32 ch = (p32)event->b | 0x20;
+                p32 ch = ui_key_letter(event);
                 if (ch >= 'a' && ch <= 'z')
                         out[len++] = (p8)(ch - 'a' + 1);
                 else if (event->b == '[' || event->b == '3') out[len++] = 0x1b;
@@ -2302,9 +2302,13 @@ static void editor_dock_tear_off_cb(int tid)
                 return;
         if (editor.tabs[tid].kind == UI_DOCK_TAB_TERMINAL)
         {
-                string_address argv[2] = {(string_address) "/terminal", null};
-                ui_start_apart(argv, 1);
-                if (editor.count > 1) editor_close_tab_at(tid);
+                /* the shell goes on in a terminal window of its own, handed its far end (ui_start_handing); an ended one has nothing to hand */
+                struct editor_tab address_to tab = &editor.tabs[tid];
+                if (editor.count < 2 || tab->pty_fd < 0 || tab->pty_pid <= 0 || !ui_start_handing(tab->pty_fd, tab->pty_pid))
+                        return;
+                system_close(tab->pty_fd), tab->pty_fd = -1;
+                editor_reap_add(tab->pty_pid), tab->pty_pid = 0;
+                editor_close_tab_at(tid);
                 return;
         }
         if (editor.tabs[tid].kind == UI_DOCK_TAB_FILES)
@@ -2391,7 +2395,7 @@ static fn editor_command(p32 command)
         else if (command == DOC_CMD_CLOSE)
                 return; // Ctrl+W disabled (use tab close button or context menu)
         else if (editor.count > 0 && (command == DOC_CMD_NEXT_TAB || command == DOC_CMD_PREVIOUS_TAB))
-                editor_show_tab((editor.tab + (command == DOC_CMD_NEXT_TAB ? 1 : editor.count - 1)) % editor.count);
+                editor_show_tab(ui_dock_ws_step(&editor.dock, editor.tab, command == DOC_CMD_NEXT_TAB ? 1 : -1));
 }
 
 #define EDITOR_RELOAD DOC_CMDS
@@ -2542,7 +2546,7 @@ static b32 editor_event(const struct window_event address_to event)
         if (event->type == WINDOW_EVENT_KEY && (event->flags & WINDOW_KEY_DOWN) &&
             (event->flags & (WINDOW_KEY_CONTROL | WINDOW_KEY_SHIFT)) == (WINDOW_KEY_CONTROL | WINDOW_KEY_SHIFT))
         {
-                p32 ch = (p32)event->b | 0x20;
+                p32 ch = ui_key_letter(event);
                 if (ch == 't')
                         return editor_open_terminal(), true;
                 if (ch == 'e')
