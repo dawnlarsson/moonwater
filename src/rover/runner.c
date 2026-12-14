@@ -36,18 +36,23 @@
 #define ROVER_KEYS_FILE "/run/moonwater/keys"
 #define ROVER_KEYS_FIRE "/run/moonwater/keys.fire"
 #define ROVER_VERDICT "/run/moonwater/verdict"
-#define ROVER_CHILDREN_MOST 1024u
-#define ROVER_QUEUE_MOST 32u
+#define ROVER_QUEUE_BLOCK 32u // events a block of the queue holds: blocks are added as it fills, and never move
 #define ROVER_STOP_GRACE_NS 3000000000ull // TERM, then KILL after this
-#define ROVER_KEYS_MOST 32u
 #define ROVER_SECOND_NS 1000000000ull
 #define ROVER_DESKTOP_UP "/run/moonwater/windows" // the compositor's table: the desktop is up
-#define ROVER_HELD_MOST 8u
 
 struct rover_held
 {
         p8 word[ROVER_ARGUMENTS + 1][ROVER_WORD_MOST + 2];
         positive count;
+};
+
+//      A block of the queue: the events and the words they carry, which an event's field points into, so a block once made
+//      stays where it is while the queue grows past it.
+struct rover_queue_block
+{
+        struct rover_event event[ROVER_QUEUE_BLOCK];
+        p8 text[ROVER_QUEUE_BLOCK][ROVER_WORD_MOST + 1];
 };
 
 struct rover_running
@@ -74,11 +79,16 @@ static struct
         p64 page_words[ROVER_PAGES][ROVER_PAGE_BYTES / 8];
         const p8 address_to pages[ROVER_PAGES];
         struct rover_running service[ROVER_SERVICES_MOST];
-        bipolar children[ROVER_CHILDREN_MOST];
-        p8 child_name[ROVER_CHILDREN_MOST][48]; // each child's program, for the line its failure is said in
-        p8 child_desktop[ROVER_CHILDREN_MOST];  // a program opened on the desktop, ended with the compositor
-        struct rover_event queue[ROVER_QUEUE_MOST]; // cues and the runner's own events, done after the one in hand
-        p8 queue_text[ROVER_QUEUE_MOST][ROVER_WORD_MOST + 1];
+        //      The children, grown as more run at once (rover_runner_child): a pid, its program for the line its failure is
+        //      said in, and whether it was opened on the desktop (ended with the compositor). 0 is a free slot.
+        bipolar address_to children;
+        p8 (address_to child_name)[48];
+        p8 address_to child_desktop;
+        positive child_room;                                         // the slots all three columns have
+        positive child_pid_room, child_name_room, child_desktop_room; // each column's own
+        //      Cues and the runner's own events, done after the one in hand, in blocks grown as they are posted.
+        struct rover_queue_block address_to address_to queue_blocks;
+        positive queue_block_room, queue_blocks_made;
         positive queued;
         const p8 address_to map; // the kernel's page, its ring's head and its records (ROVER_MAP_BYTES)
         p64 tail;                // the next record to read
@@ -90,8 +100,8 @@ static struct
         bipolar device;
         bipolar watch;
         bipolar fire;
-        p64 every_next[8];
-        p64 every_period[8];
+        p64 every_next[ROVER_RULES_MOST]; // one for each every rule's period, of which a table has at most its rules
+        p64 every_period[ROVER_RULES_MOST];
         positive everys;
         b64 minute; // the last minute an at was posted for
         bool verdict_seen;   // boot's verdict is settled (live or disk): /root is the session's
@@ -100,10 +110,13 @@ static struct
         p8 pin_text[1024];                       // the pinned program's words, the last pin pressed
         string_address pin[ROVER_ARGUMENTS + 5];
         positive pins;
-        struct rover_held held[ROVER_HELD_MOST]; // opens asked before the desktop was up
+        struct rover_held address_to held; // opens asked before the desktop was up, grown with them
+        positive held_room;
         bool desktop_was_up;                     // the desktop has been up this boot: opens are not held for it again
         positive helds;
-        struct { p8 name[48]; b64 chord; } keys[ROVER_KEYS_MOST];
+        //      The chords the desktop hears: one for each chord rule, of which a table has at most ROVER_RULES_MOST, the
+        //      kernel's bound on a table.
+        struct { p8 name[48]; b64 chord; } keys[ROVER_RULES_MOST];
         positive key_count;
 } rover_runner;
 
@@ -473,7 +486,7 @@ static p64 rover_runner_kernel_page(void)
 */
 static fn rover_runner_reap(void)
 {
-        for (positive at = 0; at < ROVER_CHILDREN_MOST; at++)
+        for (positive at = 0; at < rover_runner.child_room; at++)
         {
                 b32 status = 0;
                 bipolar pid = rover_runner.children[at];
@@ -493,16 +506,35 @@ static fn rover_runner_reap(void)
 }
 
 /*
+        The child table made larger, the new slots free: twice what it was, 64 at first. Each column grows on its own, and
+        the room moves only when all three have it.
+*/
+static bool rover_runner_children_grow(void)
+{
+        positive room = rover_runner.child_room ? 2 * rover_runner.child_room : 64;
+
+        if (!array_store_reserve(rover_runner.children, rover_runner.child_pid_room, rover_runner.child_room, room, 64) ||
+            !array_store_reserve(rover_runner.child_name, rover_runner.child_name_room, rover_runner.child_room, room, 64) ||
+            !array_store_reserve(rover_runner.child_desktop, rover_runner.child_desktop_room, rover_runner.child_room, room, 64))
+                return false;
+        room = min(rover_runner.child_pid_room, min(rover_runner.child_name_room, rover_runner.child_desktop_room));
+        memory_zero(rover_runner.children + rover_runner.child_room, (room - rover_runner.child_room) * sizeof(bipolar));
+        rover_runner.child_room = room;
+        return true;
+}
+
+/*
         A child kept to be reaped. A pid is never dropped (one was, past 64,
         and left a zombie for good): with every slot taken the ended are
-        reaped first, and with none ended the oldest is waited for here,
-        which holds the runner only while a thousand children run at once.
+        reaped first, and with none ended the table grows (it was 1024, and
+        the runner then waited on the oldest, every rule held). Only where
+        the process has no memory left is the oldest waited for here.
 */
 static fn rover_runner_child(bipolar pid)
 {
-        for (positive pass = 0; pass < 2; pass++)
+        for (positive pass = 0; pass < 3; pass++)
         {
-                for (positive at = 0; at < ROVER_CHILDREN_MOST; at++)
+                for (positive at = 0; at < rover_runner.child_room; at++)
                         if (!rover_runner.children[at])
                         {
                                 rover_runner.children[at] = pid;
@@ -512,9 +544,17 @@ static fn rover_runner_child(bipolar pid)
                                 rover_runner_on_desktop = false;
                                 return;
                         }
-                rover_runner_reap();
+                if (pass == 0)
+                        rover_runner_reap();
+                else if (!rover_runner_children_grow())
+                        break;
         }
-        rover_runner_say("a thousand children run at once: the runner waits for the oldest", null, null);
+        if (!rover_runner.child_room)
+        {
+                (void)system_wait4_retry(pid, null, 0, null);
+                return;
+        }
+        rover_runner_say("no memory for one more child: the runner waits for the oldest", null, null);
         (void)system_wait4_retry(rover_runner.children[0], null, 0, null);
         rover_runner.children[0] = pid;
         string_copy_max(rover_runner.child_name[0], (string_address)rover_runner_naming,
@@ -527,29 +567,37 @@ static fn rover_runner_child(bipolar pid)
         A service a reload dropped: TERM was sent, and it is reaped as a child,
         and KILLed if it is still there after the grace a stop gives.
 */
-#define ROVER_LEAVING_MOST 16u
+//      Grown with what a reload drops at once: it was 16, and the 17th was KILLed with no grace.
 static struct
 {
         bipolar pid;
         p64 kill_at;
-} rover_runner_gone[ROVER_LEAVING_MOST];
+} address_to rover_runner_gone;
+static positive rover_runner_gone_used, rover_runner_gone_room;
 
 static fn rover_runner_leaving(bipolar pid)
 {
-        for (positive at = 0; at < ROVER_LEAVING_MOST; at++)
-                if (!rover_runner_gone[at].pid)
-                {
-                        rover_runner_gone[at].pid = pid;
-                        rover_runner_gone[at].kill_at = clock_monotonic_nanoseconds() + ROVER_STOP_GRACE_NS;
-                        return;
-                }
+        positive at = 0;
+
+        while (at < rover_runner_gone_used && rover_runner_gone[at].pid)
+                at++;
+        if (at == rover_runner_gone_used &&
+            array_store_reserve(rover_runner_gone, rover_runner_gone_room, rover_runner_gone_used, at + 1, 16))
+                rover_runner_gone_used++;
+        if (at < rover_runner_gone_used)
+        {
+                rover_runner_gone[at].pid = pid;
+                rover_runner_gone[at].kill_at = clock_monotonic_nanoseconds() + ROVER_STOP_GRACE_NS;
+                return;
+        }
+        rover_runner_say("no memory to give a dropped service its grace: it is KILLed", null, null);
         (void)system_call_2(syscall(kill), (positive)pid, 9);
         rover_runner_child(pid);
 }
 
 static fn rover_runner_gone_look(p64 now)
 {
-        for (positive at = 0; at < ROVER_LEAVING_MOST; at++)
+        for (positive at = 0; at < rover_runner_gone_used; at++)
         {
                 bipolar pid = rover_runner_gone[at].pid;
 
@@ -699,18 +747,42 @@ static fn rover_runner_verb(b32 (address_to verb)(string_address address_to, pos
 
 // ---- services --------------------------------------------------------------
 
-//      An event on the queue: false when the queue was full and it was dropped (said), so no caller writes to the tail.
+//      The queue's event at, and the room for its word.
+static struct rover_event address_to rover_runner_queued_at(positive at)
+{
+        return &rover_runner.queue_blocks[at / ROVER_QUEUE_BLOCK]->event[at % ROVER_QUEUE_BLOCK];
+}
+
+static p8 address_to rover_runner_queued_text(positive at)
+{
+        return rover_runner.queue_blocks[at / ROVER_QUEUE_BLOCK]->text[at % ROVER_QUEUE_BLOCK];
+}
+
+/*
+        An event on the queue: false only when it could not grow (no memory) and the event was dropped (said), so no caller
+        writes to the tail. It was 32, and a turn whose emits or cues fanned out past that lost the rest; the depth of cues
+        (ROVER_EMIT_DEPTH) and each rule's budget are what bound a runaway.
+*/
 static bool rover_runner_post(p16 id, const p8 address_to word, positive length, b64 number)
 {
         struct rover_event address_to event;
         positive at = rover_runner.queued;
 
-        if (at == ROVER_QUEUE_MOST)
+        if (at == rover_runner.queue_blocks_made * ROVER_QUEUE_BLOCK)
         {
-                rover_runner_say("an event is dropped: the runner's queue is full", null, null);
-                return false;
+                struct rover_queue_block address_to block = null;
+
+                if (array_store_reserve(rover_runner.queue_blocks, rover_runner.queue_block_room, rover_runner.queue_blocks_made,
+                                        rover_runner.queue_blocks_made + 1, 4))
+                        block = (struct rover_queue_block address_to)memory_take(sizeof(*block));
+                if (!block)
+                {
+                        rover_runner_say("an event is dropped: no memory for the runner's queue to grow", null, null);
+                        return false;
+                }
+                rover_runner.queue_blocks[rover_runner.queue_blocks_made++] = block;
         }
-        event = &rover_runner.queue[at];
+        event = rover_runner_queued_at(at);
         memory_zero(event, sizeof(*event));
         event->id = id;
         event->when = clock_monotonic_nanoseconds();
@@ -719,10 +791,10 @@ static bool rover_runner_post(p16 id, const p8 address_to word, positive length,
         {
                 if (length > ROVER_WORD_MOST)
                         length = ROVER_WORD_MOST;
-                memory_copy(rover_runner.queue_text[at], word, length);
-                rover_runner.queue_text[at][length] = 0;
+                memory_copy(rover_runner_queued_text(at), word, length);
+                rover_runner_queued_text(at)[length] = 0;
                 event->count = 1;
-                event->field[0].text = rover_runner.queue_text[at];
+                event->field[0].text = rover_runner_queued_text(at);
                 event->field[0].length = (p32)length;
                 event->field[0].number = number;
         }
@@ -892,7 +964,7 @@ static fn rover_runner_ended(positive which)
         //      The desktop's programs end with its compositor, as the session the machine script kept (desktop.kids) did:
         //      left, they ran on with no window to show.
         if (rover_runner_service_is(which, "compositor"))
-                for (positive at = 0; at < ROVER_CHILDREN_MOST; at++)
+                for (positive at = 0; at < rover_runner.child_room; at++)
                         if (rover_runner.children[at] > 0 && rover_runner.child_desktop[at])
                                 (void)system_call_2(syscall(kill), (positive)rover_runner.children[at], 15);
         running->up = 0;
@@ -1156,9 +1228,11 @@ static fn rover_runner_primitive(p16 id, const struct rover_value address_to val
                         for (positive at = 0; at < rover_runner.helds; at++)
                                 if (string_equals((string_address)rover_runner.held[at].word[0], (string_address)path))
                                         return;
-                        if (rover_runner.helds == ROVER_HELD_MOST)
+                        //      As many as are asked (it was eight, and a ninth autostart was dropped).
+                        if (!array_store_reserve(rover_runner.held, rover_runner.held_room, rover_runner.helds,
+                                                 rover_runner.helds + 1, 8))
                         {
-                                rover_runner_say("an open is dropped: eight are held for the desktop already", null, null);
+                                rover_runner_say("an open is dropped: no memory to hold it for the desktop", null, null);
                                 return;
                         }
                         struct rover_held address_to held = &rover_runner.held[rover_runner.helds++];
@@ -1387,7 +1461,7 @@ static fn rover_runner_do(const struct rover_event address_to event, const struc
                         if (event->depth + 1 < ROVER_EMIT_DEPTH)
                         {
                                 if (rover_runner_post(ROVER_CUE, values[0].text, values[0].length, 0))
-                                        rover_runner.queue[rover_runner.queued - 1].depth = event->depth + 1;
+                                        rover_runner_queued_at(rover_runner.queued - 1)->depth = event->depth + 1;
                         }
                         else
                                 rover_runner_say("a cue past depth four is not posted: ", (string_address)values[0].text, null);
@@ -1432,7 +1506,7 @@ static fn rover_runner_drain(void)
         for (positive at = 0; at < rover_runner.queued; at++)
         {
                 //      An event posted while one is done goes on the queue's end, so the copy keeps its text in place.
-                struct rover_event event = rover_runner.queue[at];
+                struct rover_event event = address_to rover_runner_queued_at(at);
 
                 rover_runner_fire(&event, 0);
         }
@@ -1448,7 +1522,7 @@ static fn rover_runner_drain(void)
 */
 static fn rover_runner_keys(void)
 {
-        static p8 text[4096];
+        static p8 text[ROVER_RULES_MOST * 48];
         struct rover_text out = {text, 0, sizeof(text), false};
 
         rover_runner.key_count = 0;
@@ -1461,11 +1535,6 @@ static fn rover_runner_keys(void)
                 if (row->event != 64 || !row->trigger ||
                     rover_runner.view.comparison[row->comparison].b.source != ROVER_CONST_NUMBER)
                         continue;
-                if (rover_runner.key_count == ROVER_KEYS_MOST)
-                {
-                        rover_runner_say("a chord rule past the 32 the desktop hears is not heard", null, null);
-                        continue;
-                }
                 chord = memory_load_unaligned(b64, rover_runner.view.pool + rover_runner.view.comparison[row->comparison].b.index);
                 rover_puts(&name, "key");
                 for (positive k = 0; k < array_count(rover_modifiers); k++)
@@ -1615,7 +1684,7 @@ static fn rover_runner_line(const p8 address_to line, positive length)
                 }
                 if (!rover_runner.pins || !rover_runner_post(71, rover_runner.pin_text, string_length(rover_runner.pin[0]), 5))
                         return;
-                struct rover_event address_to event = &rover_runner.queue[rover_runner.queued - 1];
+                struct rover_event address_to event = rover_runner_queued_at(rover_runner.queued - 1);
                 //      button's fields: name pin, the slot, the program.
                 event->count = 3;
                 event->field[2] = event->field[0];
@@ -1793,11 +1862,16 @@ static fn rover_runner_clocks(p64 now)
         b64 realtime = rover_runner_realtime(), zoned = realtime + clock_local_east(realtime);
         b64 minute = zoned / 60;
 
+        //      On the period's own grid, from the load: next was now + period, so each firing's lateness (up to a turn) was
+        //      added to every period after it, and every 1s fired about every 1.05 s. A period a sleep went over is posted
+        //      once, not once for each.
         for (positive at = 0; at < rover_runner.everys; at++)
                 if (now >= rover_runner.every_next[at])
                 {
-                        rover_runner.every_next[at] = now + rover_runner.every_period[at];
-                        (void)rover_runner_post(102, null, 0, (b64)rover_runner.every_period[at]);
+                        p64 period = rover_runner.every_period[at];
+
+                        rover_runner.every_next[at] += period * ((now - rover_runner.every_next[at]) / period + 1);
+                        (void)rover_runner_post(102, null, 0, (b64)period);
                 }
         /*
                 at, once for each minute of the day the clock passes: a minute a
@@ -1839,7 +1913,7 @@ static fn rover_runner_find_everys(void)
         p64 now = clock_monotonic_nanoseconds();
 
         rover_runner.everys = 0;
-        for (positive at = 0; at < rover_runner.view.head->rules && rover_runner.everys < 8; at++)
+        for (positive at = 0; at < rover_runner.view.head->rules; at++)
         {
                 const struct rover_rule address_to rule = rover_runner.view.rule + at;
                 b64 period;
@@ -1872,7 +1946,7 @@ static fn rover_runner_boot_event(const p8 address_to word)
 
         if (verdict < 0 || !rover_runner_post(101, disk ? (const p8 address_to)(disk + 1) : null, disk ? string_length(disk + 1) : 0, verdict))
                 return;
-        struct rover_event address_to event = &rover_runner.queue[rover_runner.queued - 1];
+        struct rover_event address_to event = rover_runner_queued_at(rover_runner.queued - 1);
         //      boot's fields: the verdict, and the disk's name.
         event->count = 2;
         event->field[1] = event->field[0];
@@ -2009,6 +2083,38 @@ static fn rover_runner_watched(void)
 }
 
 /*
+        How long the runner's wait may be: until the first of its own deadlines (an every rule's period, a service's retry
+        or its grace, a dropped service's KILL, the minute a load stands, the keepers' turn), so each is met when it comes and
+        not up to a turn late. Never longer than ROVER_TURN_NS: a service's ready file and the kernel's page wake nothing
+        here, and are looked at each turn.
+*/
+#define ROVER_TURN_NS 100000000ull
+static timespec rover_runner_wait_for(p64 now, p64 keep_at)
+{
+        p64 first = now + ROVER_TURN_NS;
+
+        first = min(first, keep_at);
+        for (positive at = 0; at < rover_runner.everys; at++)
+                first = min(first, rover_runner.every_next[at]);
+        for (positive at = 0; at < rover_runner.view.head->services; at++)
+        {
+                const struct rover_running address_to running = &rover_runner.service[at];
+
+                if (running->stopping)
+                        first = min(first, running->stopping + ROVER_STOP_GRACE_NS);
+                else if (!running->pid && running->retry > now)
+                        first = min(first, running->retry);
+        }
+        for (positive at = 0; at < rover_runner_gone_used; at++)
+                if (rover_runner_gone[at].pid)
+                        first = min(first, rover_runner_gone[at].kill_at);
+        if (rover_runner.stood)
+                first = min(first, rover_runner.stood);
+        first = first > now ? first - now : 0;
+        return (timespec){first / ROVER_SECOND_NS, first % ROVER_SECOND_NS};
+}
+
+/*
         The runner, from the machine process's attach on: the table, the pages,
         the services and every event, until the kernel says the machine is
         stopping. Answers as host_machine_run does.
@@ -2060,10 +2166,11 @@ static b32 rover_runner_run(bipolar device)
         {
                 positive count = 0;
                 p64 now = clock_monotonic_nanoseconds();
-                timespec limit = {0, 100000000};
+                p64 keep_ns = (p64)locale_wake_ms(HOST_RADIO_WAIT_MS) * 1000000;
+                timespec limit;
 
                 //      The keepers the machine loop ran before each wait: the radio, USB, the clock, the link, ssh.
-                if (now - last_keep >= (p64)locale_wake_ms(HOST_RADIO_WAIT_MS) * 1000000)
+                if (now - last_keep >= keep_ns)
                 {
                         radio_recover();
                         usb_recover();
@@ -2097,6 +2204,7 @@ static b32 rover_runner_run(bipolar device)
                 }
                 for (positive at = 0; at < count; at++)
                         wait[at].returned = 0;
+                limit = rover_runner_wait_for(clock_monotonic_nanoseconds(), last_keep + keep_ns);
                 if (system_poll_wait(wait, count, &limit, null) < 0)
                         continue;
                 if (wait[0].returned & SYSTEM_POLL_READ)

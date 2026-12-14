@@ -32,9 +32,27 @@
 #define ROVER_LOADED "/run/moonwater/rover.table" // the table the last load gave the kernel: its number, then its bytes
 #define ROVER_BOOTS_FILE "/root/rules/.boots" // loads that did not stand ROVER_STOOD_NS, a number
 #define ROVER_STOOD_NS (60ull * 1000000000ull)
-#define ROVER_FILES_MOST 64u
-#define ROVER_FILE_NAME_MOST 64u
+#define ROVER_FILE_NAME_MOST 256u // NAME_MAX and its end: a directory entry's name is never longer
 #define ROVER_SET_MOST (4u * ROVER_SOURCE_MOST)
+
+//      The files of a load, the image's and the person's, by name: grown to as many as there are (it was 64, and the 65th
+//      was left out with nothing said; a name of 64 bytes or more was too).
+struct rover_load_name
+{
+        p8 name[ROVER_FILE_NAME_MOST];
+        bool person;
+};
+static struct rover_load_name address_to rover_load_names;
+static positive rover_load_names_room;
+
+static bool rover_load_name_add(positive count, string_address name, bool person)
+{
+        if (!array_store_reserve(rover_load_names, rover_load_names_room, count, count + 1, 16) ||
+            string_copy_bounded(rover_load_names[count].name, name, ROVER_FILE_NAME_MOST) >= ROVER_FILE_NAME_MOST)
+                return false;
+        rover_load_names[count].person = person;
+        return true;
+}
 
 static struct rover_build rover_load_one;
 static struct rover_build rover_load_all;
@@ -193,12 +211,9 @@ static bool rover_load_add(const p8 address_to text, positive length, string_add
 */
 static bipolar rover_load_compile(bool say)
 {
-        static p8 names[ROVER_FILES_MOST][ROVER_FILE_NAME_MOST];
-        bool from_person[ROVER_FILES_MOST];
         positive count = 0, files = 0;
         bipolar handle;
 
-        memory_zero(from_person, sizeof(from_person));
         rover_load_was_safe = rover_load_safe();
         rover_load_used = 0;
         if (rover_load_was_safe && say)
@@ -208,9 +223,7 @@ static bipolar rover_load_compile(bool say)
                 const char address_to name;
 
                 (void)rover_image_file(at, &name);
-                if (count < ROVER_FILES_MOST &&
-                    string_copy_bounded(names[count], (string_address)name, ROVER_FILE_NAME_MOST) < ROVER_FILE_NAME_MOST)
-                        count++;
+                count += rover_load_name_add(count, (string_address)name, false);
         }
         handle = rover_load_was_safe ? -1
                                      : system_open_at(AT_FDCWD, ROVER_PERSON_RULES, FILE_READ | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
@@ -252,32 +265,24 @@ static bipolar rover_load_compile(bool say)
                                     memory_compare(name + size - 6, ".rover", 6))
                                         continue;
                                 for (positive k = 0; k < count; k++)
-                                        if (string_equals((string_address)names[k], name))
+                                        if (string_equals((string_address)rover_load_names[k].name, name))
                                         {
-                                                from_person[k] = true;
+                                                rover_load_names[k].person = true;
                                                 known = true;
                                                 break;
                                         }
-                                if (!known && count < ROVER_FILES_MOST &&
-                                    string_copy_bounded(names[count], name, ROVER_FILE_NAME_MOST) < ROVER_FILE_NAME_MOST)
-                                {
-                                        from_person[count] = true;
-                                        count++;
-                                }
+                                if (!known)
+                                        count += rover_load_name_add(count, name, true);
                         }
         }
         //      One order whatever the directory's: by name.
         for (positive at = 1; at < count; at++)
-                for (positive k = at; k && string_compare(names[k - 1], names[k]) > 0; k--)
+                for (positive k = at; k && string_compare(rover_load_names[k - 1].name, rover_load_names[k].name) > 0; k--)
                 {
-                        p8 swap[ROVER_FILE_NAME_MOST];
-                        bool swap_person = from_person[k];
+                        struct rover_load_name swap = rover_load_names[k];
 
-                        memory_copy(swap, names[k], sizeof(swap));
-                        memory_copy(names[k], names[k - 1], sizeof(swap));
-                        memory_copy(names[k - 1], swap, sizeof(swap));
-                        from_person[k] = from_person[k - 1];
-                        from_person[k - 1] = swap_person;
+                        rover_load_names[k] = rover_load_names[k - 1];
+                        rover_load_names[k - 1] = swap;
                 }
         //      The image's files first and the person's after, each pass by name, so a person's file that clashes with
         //      the image's is the one left out, and the image's stand.
@@ -285,7 +290,7 @@ static bipolar rover_load_compile(bool say)
         for (positive at = 0; at < count; at++)
         {
                 const char address_to image = null;
-                bool mine = handle >= 0 && from_person[at];
+                bool mine = handle >= 0 && rover_load_names[at].person;
 
                 if (mine != (pass == 1))
                         continue;
@@ -295,15 +300,15 @@ static bipolar rover_load_compile(bool say)
                         const char address_to name;
                         const char address_to text = rover_image_file(k, &name);
 
-                        if (string_equals((string_address)names[at], (string_address)name))
+                        if (string_equals((string_address)rover_load_names[at].name, (string_address)name))
                                 image = text;
                 }
                 if (mine)
                 {
-                        p8 path[160];
-                        bipolar length = rover_load_read_at(handle, (string_address)names[at]);
+                        p8 path[sizeof(ROVER_PERSON_RULES "/") + ROVER_FILE_NAME_MOST];
+                        bipolar length = rover_load_read_at(handle, (string_address)rover_load_names[at].name);
 
-                        string_join(path, sizeof(path), ROVER_PERSON_RULES "/", (string_address)names[at]);
+                        string_join(path, sizeof(path), ROVER_PERSON_RULES "/", (string_address)rover_load_names[at].name);
                         if (!length)
                                 continue; // an empty file masks the image's
                         if (length > 0 && rover_load_add(rover_load_file, (positive)length, (string_address)path, say))
@@ -319,7 +324,7 @@ static bipolar rover_load_compile(bool say)
                                               image ? "; the image's of its name stands" : "");
                 }
                 if (image && rover_load_add((const p8 address_to)image, string_length((string_address)image),
-                                            (string_address)names[at], say))
+                                            (string_address)rover_load_names[at].name, say))
                         files++;
         }
         if (handle >= 0)

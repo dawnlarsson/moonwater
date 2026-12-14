@@ -464,7 +464,7 @@ static fn machine_runner_children(void)
 
                 rover_runner_reap();
                 left = 0;
-                for (positive at = 0; at < ROVER_CHILDREN_MOST; at++)
+                for (positive at = 0; at < rover_runner.child_room; at++)
                         left += rover_runner.children[at] != 0;
                 if (!left)
                         break;
@@ -480,14 +480,14 @@ static fn machine_runner_children(void)
                 string_copy_max(rover_runner_naming, (string_address) "failing-rule-program", sizeof(rover_runner_naming));
                 rover_runner_on_desktop = true;
                 rover_runner_child(pid);
-                for (positive at = 0; at < ROVER_CHILDREN_MOST; at++)
+                for (positive at = 0; at < rover_runner.child_room; at++)
                         named = named || (rover_runner.children[at] == pid &&
                                           string_equals((string_address)rover_runner.child_name[at], "failing-rule-program"));
                 check("a child the runner keeps carries its program's name", named);
                 {
                         bool desktop = false;
 
-                        for (positive at = 0; at < ROVER_CHILDREN_MOST; at++)
+                        for (positive at = 0; at < rover_runner.child_room; at++)
                                 desktop = desktop || (rover_runner.children[at] == pid && rover_runner.child_desktop[at]);
                         check("and a program opened on the desktop is marked to end with the compositor, the mark taken once",
                               desktop && !rover_runner_on_desktop);
@@ -511,7 +511,7 @@ static fn machine_runner_children(void)
                         rover_runner.desktop_was_up = false;
                 }
                 (void)system_wait4_retry(pid, null, 0, null);
-                for (positive at = 0; at < ROVER_CHILDREN_MOST; at++)
+                for (positive at = 0; at < rover_runner.child_room; at++)
                         if (rover_runner.children[at] == pid)
                                 rover_runner.children[at] = 0;
         }
@@ -567,14 +567,32 @@ static fn machine_runner_lines(void)
         rover_runner.keys[0].chord = 0x50014;
         rover_runner_line(chord_line, sizeof(chord_line) - 1);
         check("a chord's line is the chord event with its chord",
-              rover_runner.queued == 1 && rover_runner.queue[0].id == 64 && rover_runner.queue[0].field[0].number == 0x50014);
+              rover_runner.queued == 1 && rover_runner_queued_at(0)->id == 64 && rover_runner_queued_at(0)->field[0].number == 0x50014);
         rover_runner_line(volume_line, sizeof(volume_line) - 1);
         check("a button's word is the button event, the volume cell's number",
-              rover_runner.queued == 2 && rover_runner.queue[1].id == 71 && rover_runner.queue[1].field[0].number == 1);
+              rover_runner.queued == 2 && rover_runner_queued_at(1)->id == 71 && rover_runner_queued_at(1)->field[0].number == 1);
         rover_runner_line(unknown_line, sizeof(unknown_line) - 1);
         check("a line that is no chord or button the rules have is nothing", rover_runner.queued == 2);
         rover_runner.queued = 0;
         rover_runner.key_count = 0;
+        //      Past the 32 the queue was, every event is kept, and each word stays where its event points while it grows.
+        {
+                p8 word[8];
+                bool kept = true;
+
+                for (positive at = 0; at < 200; at++)
+                {
+                        word[positive_into_string(word, at)] = 0;
+                        kept &= rover_runner_post(ROVER_CUE, word, string_length((string_address)word), 0);
+                }
+                for (positive at = 0; at < 200 && kept; at++)
+                {
+                        word[positive_into_string(word, at)] = 0;
+                        kept = string_equals((string_address)rover_runner_queued_at(at)->field[0].text, (string_address)word);
+                }
+                check("two hundred cues posted in one turn are all queued, each with its own word", kept && rover_runner.queued == 200);
+                rover_runner.queued = 0;
+        }
 }
 
 static fn machine_stop_self(void)
