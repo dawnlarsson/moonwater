@@ -29484,8 +29484,44 @@ static positive stream_trap_write(b32 descriptor, address_any from, positive len
         unbuffered and keeps working, one syscall per byte, which is slow and
         correct; refusing to open the stream at all would be neither.
 */
+/*
+        The room a fully buffered stream's descriptor wants: a pipe's own
+        capacity (F_GETPIPE_SZ, 64 KiB unless the writer set it), a file's
+        or a block device's st_blksize, and BUFSIZ for anything else or for
+        a descriptor that will not say. One statx, and one fcntl for a pipe,
+        once per stream; a terminal never asks.
+*/
+static positive stream_room(bipolar descriptor)
+{
+#if defined(LINUX)
+        system_path_identity facts;
+
+        if (descriptor < 0 ||
+            system_path_identity_at(descriptor, (string_address) "",
+                                    SYSTEM_PATH_AT_EMPTY_PATH,
+                                    SYSTEM_PATH_STATX_TYPE,
+                                    address_of facts) < 0)
+                return BUFSIZ;
+        if ((facts.mode & 0170000) == 0010000)
+        {
+                bipolar piped = system_call_3(syscall(fcntl),
+                                              (positive)descriptor, 1032, 0);
+
+                return piped > BUFSIZ ? (positive)piped : BUFSIZ;
+        }
+        if ((facts.mode & 0170000) == 0100000 ||
+            (facts.mode & 0170000) == 0060000)
+                return facts.block_size > BUFSIZ ? facts.block_size : BUFSIZ;
+#else
+        (void)descriptor;
+#endif
+        return BUFSIZ;
+}
+
 static fn stream_ready(stream address_to handle)
 {
+        positive room = BUFSIZ;
+
         if (!(handle->flags & STREAM_MODE_KNOWN))
         {
                 if (stream_is_terminal(handle->descriptor))
@@ -29502,6 +29538,21 @@ static fn stream_ready(stream address_to handle)
                 handle->buffer = handle->single;
                 handle->buffer_size = 1;
                 return;
+        }
+
+        //      Larger than the page the static buffers and the default hold:
+        //      taken from the allocator, less its tag as the default is.
+        if (!(handle->flags & STREAM_LINE_BUFFERED))
+                room = stream_room(handle->descriptor);
+        if (room > BUFSIZ)
+        {
+                handle->buffer = (p8 address_to)stream_allocate(room - sizeof(positive));
+                if (handle->buffer != null)
+                {
+                        handle->flags |= STREAM_BUFFER_OURS;
+                        handle->buffer_size = room - sizeof(positive);
+                        return;
+                }
         }
 
         if (handle == address_of stream_standard_input)
