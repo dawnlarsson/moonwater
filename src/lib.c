@@ -63709,6 +63709,20 @@ __asm__(
 #endif
 
 // Userspace land
+//
+// shortcut: until a macOS build links this OS layer, it is Linux's ->
+// then x86-64 Darwin's syscall table, a Darwin system_write_all and
+// writer_stderr, and file_status as Darwin's stat64 through fstat64.
+// A Mac builds lib.c only with STANDARD_NO_PLATFORM today, which leaves
+// the layer out. A whole build meets three gaps. x86-64 Darwin has no
+// syscall_macos_x64_ numbers, so the layer does not assemble there (and
+// file_load's read is Linux's call 0). system_write_all, writer_stderr
+// and writer_stderr_failed live only in the Linux block below, so an
+// arm64 Darwin program does not link. And file_status is Linux's struct
+// stat, which Darwin's fstat (189) fills in its legacy layout: there
+// status.size reads st_mtimespec's nanoseconds, and file_load refuses
+// every file. file_new_lazy, file_load and file_read already take
+// Darwin's numbers, x16 and svc #0x80 on arm64.
 #ifndef KERNEL_MODE
 
 #if ARM64
@@ -66325,6 +66339,11 @@ positive file_write(file_address source, address_any buffer, positive size, posi
         retries EINTR and fills across short reads; EOF before the snapshotted
         size releases the new mapping and reports no load.
 */
+#ifndef MOONWATER_TEXT
+#define MOONWATER_TEXT(value) #value
+#define MOONWATER_NUMBER(value) MOONWATER_TEXT(value)
+#endif
+
 #ifndef WINDOWS
 #if X64
 __asm__(
@@ -66338,8 +66357,8 @@ __asm__(
     ASM_END(file_valid)
 
     ASM_FUNC(file_new_lazy)
-    "sub $8, %rsp\n   call file_initialize\n   add $8, %rsp\n   mov %rax, %r8\n   mov 8(%r8), %rsi\n   mov 16(%r8), %rdx\n   mov $438, %r10d  # 0666\n   mov $-100, %rdi  # AT_FDCWD\n"
-    "mov $257, %eax  # openat\n   syscall\n   mov %rax, (%r8)\n" ASM_RET
+    "sub $8, %rsp\n   call file_initialize\n   add $8, %rsp\n   mov %rax, %r8\n   mov 8(%r8), %rsi\n   mov 16(%r8), %rdx\n   mov $438, %r10d  # 0666\n   mov $" MOONWATER_NUMBER(AT_FDCWD) ", %rdi\n"
+    "mov $" MOONWATER_NUMBER(syscall(openat)) ", %eax\n   syscall\n   mov %rax, (%r8)\n" ASM_RET
     ASM_END(file_new_lazy)
 
     ASM_FUNC(file_new)
@@ -66350,8 +66369,9 @@ __asm__(
     ASM_FUNC(file_load)
     "push %rbx\n   push %r12\n   push %r13\n   mov %rdi, %rbx\n   cmpq $0, (%rbx)\n   jl 8f\n   cmpb $0, 32(%rbx)\n   je 1f\n   mov 24(%rbx), %rax\n   test %rax, %rax\n   jne 9f\n"
     "1:  mov 88(%rbx), %r13\n   test %r13, %r13\n   jle 8f\n   lea 4095(%r13), %r12\n   cmp %r13, %r12\n   jb 8f\n   and $-4096, %r12\n   jz 8f\n"
-    "xor %edi, %edi\n   mov %r12, %rsi\n   mov $3, %edx\n   mov $34, %r10d\n   mov $-1, %r8\n   xor %r9d, %r9d\n   mov $9, %eax  # mmap\n   syscall\n   test %rax, %rax\n   js 8f\n"
-    "mov %rax, 24(%rbx)\n   mov %r12, 184(%rbx)\n   mov (%rbx), %rdi\n   xor %esi, %esi\n   xor %edx, %edx\n   mov $8, %eax  # lseek\n   syscall\n   test %rax, %rax\n   js 7f\n"
+    "xor %edi, %edi\n   mov %r12, %rsi\n   mov $" MOONWATER_NUMBER(FILE_PROTECT_READ | FILE_PROTECT_WRITE) ", %edx\n   mov $" MOONWATER_NUMBER(FILE_MAP_PRIVATE | FILE_MAP_ANONYMOUS) ", %r10d\n   mov $-1, %r8\n   xor %r9d, %r9d\n"
+    "mov $" MOONWATER_NUMBER(syscall(mmap)) ", %eax\n   syscall\n   test %rax, %rax\n   js 8f\n"
+    "mov %rax, 24(%rbx)\n   mov %r12, 184(%rbx)\n   mov (%rbx), %rdi\n   xor %esi, %esi\n   xor %edx, %edx\n   mov $" MOONWATER_NUMBER(syscall(lseek)) ", %eax\n   syscall\n   test %rax, %rax\n   js 7f\n"
     "mov %r13, %r12\n"
     ".p2align 4\n6:  mov (%rbx), %rdi\n   mov 24(%rbx), %rsi\n   mov %r13, %rdx\n   sub %r12, %rdx\n   add %rdx, %rsi\n   mov %r12, %rdx\n   xor %eax, %eax  # read\n   syscall\n"
     "cmp $-4, %rax\n   je 6b  # EINTR\n   test %rax, %rax\n   jle 7f\n"
@@ -66370,11 +66390,25 @@ __asm__(
     // One crossing, not two: pread64 takes the offset as its fourth
     // argument, so the descriptor is not seeked first. Its position is left
     // where it was; file_read never promised to move it.
-    "4:  mov (%rdi), %rdi\n   mov %rcx, %r10\n   mov $17, %eax  # pread64\n   syscall\n"
+    "4:  mov (%rdi), %rdi\n   mov %rcx, %r10\n   mov $" MOONWATER_NUMBER(syscall(pread64)) ", %eax\n   syscall\n"
     "5:\n" ASM_RET
     ASM_END(file_read)
 );
 #elif ARM64
+// A syscall by name, then the trap. Darwin carries its class at bit 25,
+// past what one mov holds, so MOONWATER_SVC spends a movk on every
+// machine; the routines just below keep Linux's single mov.
+#define MOONWATER_SVC(name)                                                                          \
+    "        mov     " SYSCALL_NUMBER_REGISTER ", #((" MOONWATER_NUMBER(syscall(name)) ") & 0xffff)\n"      \
+    "        movk    " SYSCALL_NUMBER_REGISTER ", #(((" MOONWATER_NUMBER(syscall(name)) ") >> 16) & 0xffff), lsl #16\n" \
+    "        " SYSCALL_INSTRUCTION "\n"
+#if defined(MACOS) || defined(IOS)
+#define MOONWATER_SVC_SHORT(name) MOONWATER_SVC(name)
+#else
+#define MOONWATER_SVC_SHORT(name) \
+    "mov " SYSCALL_NUMBER_REGISTER ", #" MOONWATER_NUMBER(syscall(name)) "\n   " SYSCALL_INSTRUCTION "\n"
+#endif
+
 __asm__(
     ASM_SECTION
     ASM_LOCAL_FUNC(file_initialize)
@@ -66387,8 +66421,9 @@ __asm__(
     ASM_END(file_valid)
 
     ASM_FUNC(file_new_lazy)
-    "stp x29, x30, [sp, #-16]!\n   mov x29, sp\n   bl file_initialize\n   mov x9, x0\n   ldp x1, x2, [x9, #8]\n   mov x3, #438  // 0666\n   mov x0, #-100\n   mov x8, #56\n"
-    "svc #0\n   str x0, [x9]\n   ldp x29, x30, [sp], #16\n" ASM_RET
+    "stp x29, x30, [sp, #-16]!\n   mov x29, sp\n   bl file_initialize\n   mov x9, x0\n   ldp x1, x2, [x9, #8]\n   mov x3, #438  // 0666\n   mov x0, #" MOONWATER_NUMBER(AT_FDCWD) "\n"
+    MOONWATER_SVC_SHORT(openat)
+    "str x0, [x9]\n   ldp x29, x30, [sp], #16\n" ASM_RET
     ASM_END(file_new_lazy)
 
     ASM_FUNC(file_new)
@@ -66401,9 +66436,14 @@ __asm__(
     "stp x29, x30, [sp, #-48]!\n   mov x29, sp\n   stp x19, x20, [sp, #16]\n   str x21, [sp, #32]\n   mov x19, x0\n   ldr x1, [x19]\n   cmp x1, #0\n   b.lt 8f\n"
     "ldrb w1, [x19, #32]\n   cbz w1, 1f\n   ldr x0, [x19, #24]\n   cbnz x0, 9f\n"
     "1:  ldr x21, [x19, #88]\n   cmp x21, #0\n   b.le 8f\n   adds x20, x21, #4095\n   b.cs 8f\n   and x20, x20, #0xfffffffffffff000\n   cbz x20, 8f\n"
-    "mov x0, #0\n   mov x1, x20\n   mov x2, #3\n   mov x3, #34\n   mov x4, #-1\n   mov x5, #0\n   mov x8, #222\n   svc #0\n"
-    "tbnz x0, #63, 8f\n   str x0, [x19, #24]\n   str x20, [x19, #184]\n   ldr x0, [x19]\n   mov x1, #0\n   mov x2, #0\n   mov x8, #62\n   svc #0\n   tbnz x0, #63, 7f\n   mov x20, x21\n"
-    ".p2align 4\n6:  ldr x0, [x19]\n   ldr x1, [x19, #24]\n   sub x2, x21, x20\n   add x1, x1, x2\n   mov x2, x20\n   mov x8, #63\n   svc #0\n   cmp x0, #-4\n   b.eq 6b\n"
+    "mov x0, #0\n   mov x1, x20\n   mov x2, #" MOONWATER_NUMBER(FILE_PROTECT_READ | FILE_PROTECT_WRITE) "\n   mov x3, #" MOONWATER_NUMBER(FILE_MAP_PRIVATE | FILE_MAP_ANONYMOUS) "\n   mov x4, #-1\n   mov x5, #0\n"
+    MOONWATER_SVC_SHORT(mmap)
+    "tbnz x0, #63, 8f\n   str x0, [x19, #24]\n   str x20, [x19, #184]\n   ldr x0, [x19]\n   mov x1, #0\n   mov x2, #0\n"
+    MOONWATER_SVC_SHORT(lseek)
+    "tbnz x0, #63, 7f\n   mov x20, x21\n"
+    ".p2align 4\n6:  ldr x0, [x19]\n   ldr x1, [x19, #24]\n   sub x2, x21, x20\n   add x1, x1, x2\n   mov x2, x20\n"
+    MOONWATER_SVC_SHORT(read)
+    "cmp x0, #-4\n   b.eq 6b\n"
     "cmp x0, #0\n   b.le 7f\n   cmp x0, x20\n   b.hi 7f\n   subs x20, x20, x0\n   b.ne 6b\n   mov w1, #1\n   strb w1, [x19, #32]\n   ldr x0, [x19, #24]\n   b 9f\n"
     "7:  mov x0, x19\n   bl file_unload\n"
     "8:  mov x0, #0\n"
@@ -66417,12 +66457,19 @@ __asm__(
     "bl memory_copy\n   ldr x0, [sp, #16]\n   ldp x29, x30, [sp], #32\n" ASM_RET
     "2:  mov x0, #0\n" ASM_RET
     "3:  mov x0, #-1\n" ASM_RET
-    "4:  mov x4, x1\n   mov x5, x2\n   mov x6, x0\n   ldr x0, [x6]\n   mov x1, x3\n   mov x2, #0\n   mov x8, #62\n   svc #0\n   tbnz x0, #63, 5f\n"
-    "ldr x0, [x6]\n   mov x1, x4\n   mov x2, x5\n   mov x8, #63\n   svc #0\n"
+    "4:  mov x4, x1\n   mov x5, x2\n   mov x6, x0\n   ldr x0, [x6]\n   mov x1, x3\n   mov x2, #0\n"
+    MOONWATER_SVC_SHORT(lseek)
+    "tbnz x0, #63, 5f\n"
+    "ldr x0, [x6]\n   mov x1, x4\n   mov x2, x5\n"
+    MOONWATER_SVC_SHORT(read)
     "5:\n" ASM_RET
     ASM_END(file_read)
 );
 #elif RISCV64
+
+#define MOONWATER_ECALL(name)                                  \
+    "li a7, " MOONWATER_NUMBER(syscall(name)) "\n   ecall\n"
+
 __asm__(
     ASM_SECTION
     ASM_LOCAL_FUNC(file_initialize)
@@ -66435,7 +66482,8 @@ __asm__(
     ASM_END(file_valid)
 
     ASM_FUNC(file_new_lazy)
-    "addi sp, sp, -16\n   sd ra, 8(sp)\n   call file_initialize\n   mv t1, a0\n   ld a1, 8(t1)\n   ld a2, 16(t1)\n   li a3, 438\n   li a0, -100\n   li a7, 56\n   ecall\n"
+    "addi sp, sp, -16\n   sd ra, 8(sp)\n   call file_initialize\n   mv t1, a0\n   ld a1, 8(t1)\n   ld a2, 16(t1)\n   li a3, 438\n   li a0, " MOONWATER_NUMBER(AT_FDCWD) "\n"
+    MOONWATER_ECALL(openat)
     "sd a0, 0(t1)\n   ld ra, 8(sp)\n   addi sp, sp, 16\n" ASM_RET
     ASM_END(file_new_lazy)
 
@@ -66448,9 +66496,15 @@ __asm__(
     "addi sp, sp, -32\n   sd ra, 24(sp)\n   sd s0, 16(sp)\n   sd s1, 8(sp)\n   sd s2, 0(sp)\n   mv s0, a0\n   ld t0, 0(s0)\n   bltz t0, 8f\n   lbu t0, 32(s0)\n"
     "beqz t0, 1f\n   ld a0, 24(s0)\n   bnez a0, 9f\n"
     "1:  ld s2, 88(s0)\n   blez s2, 8f\n   li t0, 4095\n   add s1, s2, t0\n   bltu s1, s2, 8f\n   li t1, -4096\n   and s1, s1, t1\n   beqz s1, 8f\n"
-    "li a0, 0\n   mv a1, s1\n   li a2, 3\n   li a3, 34\n   li a4, -1\n   li a5, 0\n   li a7, 222\n   ecall\n   bltz a0, 8f\n   sd a0, 24(s0)\n   sd s1, 184(s0)\n"
-    "ld a0, 0(s0)\n   li a1, 0\n   li a2, 0\n   li a7, 62\n   ecall\n   bltz a0, 7f\n   mv s1, s2\n"
-    ".p2align 4\n6:  ld a0, 0(s0)\n   ld a1, 24(s0)\n   sub a2, s2, s1\n   add a1, a1, a2\n   mv a2, s1\n   li a7, 63\n   ecall\n   li t0, -4\n   beq a0, t0, 6b\n   blez a0, 7f\n"
+    "li a0, 0\n   mv a1, s1\n   li a2, " MOONWATER_NUMBER(FILE_PROTECT_READ | FILE_PROTECT_WRITE) "\n   li a3, " MOONWATER_NUMBER(FILE_MAP_PRIVATE | FILE_MAP_ANONYMOUS) "\n   li a4, -1\n   li a5, 0\n"
+    MOONWATER_ECALL(mmap)
+    "bltz a0, 8f\n   sd a0, 24(s0)\n   sd s1, 184(s0)\n"
+    "ld a0, 0(s0)\n   li a1, 0\n   li a2, 0\n"
+    MOONWATER_ECALL(lseek)
+    "bltz a0, 7f\n   mv s1, s2\n"
+    ".p2align 4\n6:  ld a0, 0(s0)\n   ld a1, 24(s0)\n   sub a2, s2, s1\n   add a1, a1, a2\n   mv a2, s1\n"
+    MOONWATER_ECALL(read)
+    "li t0, -4\n   beq a0, t0, 6b\n   blez a0, 7f\n"
     "bgtu a0, s1, 7f\n   sub s1, s1, a0\n   bnez s1, 6b\n   li t0, 1\n   sb t0, 32(s0)\n   ld a0, 24(s0)\n   j 9f\n"
     "7:  mv a0, s0\n   call file_unload\n"
     "8:  li a0, 0\n"
@@ -66463,8 +66517,11 @@ __asm__(
     "6:  add t2, t2, a3\n   mv a0, a1\n   mv a1, t2\n   addi sp, sp, -16\n   sd ra, 0(sp)\n   sd a2, 8(sp)\n   call memory_copy\n   ld a0, 8(sp)\n   ld ra, 0(sp)\n   addi sp, sp, 16\n" ASM_RET
     "2:  li a0, 0\n" ASM_RET
     "3:  li a0, -1\n" ASM_RET
-    "4:  mv t0, a1\n   mv t1, a2\n   mv t2, a0\n   ld a0, 0(t2)\n   mv a1, a3\n   li a2, 0\n   li a7, 62\n   ecall\n   bltz a0, 5f\n   ld a0, 0(t2)\n   mv a1, t0\n"
-    "mv a2, t1\n   li a7, 63\n   ecall\n"
+    "4:  mv t0, a1\n   mv t1, a2\n   mv t2, a0\n   ld a0, 0(t2)\n   mv a1, a3\n   li a2, 0\n"
+    MOONWATER_ECALL(lseek)
+    "bltz a0, 5f\n   ld a0, 0(t2)\n   mv a1, t0\n"
+    "mv a2, t1\n"
+    MOONWATER_ECALL(read)
     "5:\n" ASM_RET
     ASM_END(file_read)
 );
@@ -66480,11 +66537,6 @@ __asm__(
         mapping state and returns the whole object to its initialized form.
 */
 #ifndef WINDOWS
-
-#ifndef MOONWATER_TEXT
-#define MOONWATER_TEXT(value) #value
-#define MOONWATER_NUMBER(value) MOONWATER_TEXT(value)
-#endif
 
 #if X64
 __asm__(
@@ -66515,7 +66567,7 @@ __asm__(
     // argument, as pread64 does in file_read, and leaves the descriptor's
     // position alone.
     "mov (%rbx), %rdi\n   mov %r12, %rsi\n   mov %r13, %rdx\n   mov %r14, %r10\n"
-    "mov $18, %eax  # pwrite64\n   syscall\n"
+    "mov $" MOONWATER_NUMBER(syscall(pwrite64)) ", %eax\n   syscall\n"
     "mov %rax, %r15\n   test %r15, %r15\n   jle 2f\n   cmpb $0, 32(%rbx)\n   je 2f\n   mov 24(%rbx), %rax\n   test %rax, %rax\n   jz 3f\n   mov %r14, %rdx\n   add %r15, %rdx\n   jc 3f\n"
     "cmp 88(%rbx), %rdx\n   ja 3f\n   cmp 184(%rbx), %rdx\n   ja 3f\n   lea (%rax,%r14), %rdi\n   mov %r12, %rsi\n   mov %r15, %rdx\n   call memory_copy\n   jmp 2f\n"
     "3:  mov %rbx, %rdi\n   call file_unload\n   mov %rbx, %rdi\n   call file_get_status\n"
@@ -66523,12 +66575,6 @@ __asm__(
     ASM_END(file_write)
 );
 #elif ARM64
-
-#define MOONWATER_SVC(name)                                                                          \
-    "        mov     " SYSCALL_NUMBER_REGISTER ", #((" MOONWATER_NUMBER(syscall(name)) ") & 0xffff)\n"      \
-    "        movk    " SYSCALL_NUMBER_REGISTER ", #(((" MOONWATER_NUMBER(syscall(name)) ") >> 16) & 0xffff), lsl #16\n" \
-    "        " SYSCALL_INSTRUCTION "\n"
-
 __asm__(
     ASM_SECTION
     ASM_FUNC(file_get_status)
@@ -66563,10 +66609,6 @@ __asm__(
     ASM_END(file_write)
 );
 #elif RISCV64
-
-#define MOONWATER_ECALL(name)                                  \
-    "li a7, " MOONWATER_NUMBER(syscall(name)) "\n   ecall\n"
-
 __asm__(
     ASM_SECTION
     ASM_FUNC(file_get_status)
@@ -74117,13 +74159,6 @@ __asm__(
     //   flags, the descriptor and the offset were whatever happened to be in
     //   r10, r8 and r9 when it ran, and prot got flags folded into it by a
     //   minus that binds tighter than the ors around it. Six are passed here.
-    //
-    //   The values themselves are left alone. FILE_PROTECT_READ and the
-    //   FILE_MAP_ flags are open() flag numbers rather than mmap's own, so
-    //   this call is refused by the kernel -- measured, EINVAL on all three --
-    //   and so is the one in file_load that spells them the same way. That is
-    //   one bug in two places and it belongs to whoever owns both, not to a
-    //   third spelling introduced here.
     //
     //   size arrives in the first argument register and mmap wants it second,
     //   so it moves before the address it is displacing is zeroed.
