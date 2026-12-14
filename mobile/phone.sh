@@ -81,7 +81,10 @@ name=${2:-}
 case $mode in boot | install | info) ;; *) die "usage: sh mobile/phone.sh boot|install|info [NAME]" ;; esac
 case $name in *[!a-z0-9_-]*) die "not a phone's name: $name" ;; esac
 
-wait_phone 5 || die "no phone in fastboot on $(hostname): hold power and volume down until it says FASTBOOT"
+if ! wait_phone 1; then
+        say "waiting for a phone in fastboot on $(hostname): hold power and volume down until it says FASTBOOT"
+        wait_phone 600 || die "no phone came to fastboot on $(hostname) in ten minutes"
+fi
 product=$(var product)
 [ -n "$product" ] || die "the phone at $dev does not say what it is"
 unlocked=$(var unlocked)

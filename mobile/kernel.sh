@@ -99,6 +99,17 @@ pack() {
         [ -n "$rows" ] || exit 0
         mkdir -p dist
         gzip -9 -n -c "$image" > artifacts/Image.gz
+        #       A phone's root rides in the ramdisk, not in the kernel: the
+        #       bootloader refuses an unpacked kernel much past 85 MB, and the
+        #       profile leaves CONFIG_INITRAMFS_SOURCE empty for it. The same
+        #       files the kernel would have taken (fs/), owned by root.
+        ramdisk=
+        if grep -qx 'CONFIG_INITRAMFS_SOURCE=""' linux/.config; then
+                [ -d fs ] || die "no fs/ to make the root of"
+                (cd fs && find . | LC_ALL=C sort | cpio -o -H newc -R 0:0 --quiet) | gzip -9 -n > artifacts/root.cpio.gz ||
+                        die "the root did not pack"
+                ramdisk=artifacts/root.cpio.gz
+        fi
         dtbs=$(printf '%s\n' "$rows" | awk '{print $2}' | tr '\n' ' ')
         (cd linux && make -s $flags $dtbs) || die "the device trees did not build"
         set -- $rows
@@ -107,7 +118,7 @@ pack() {
                 shift 3
                 case $name in *[!a-z0-9_-]*|'') die "bad phone name '$name'" ;; esac
                 ./build bootimg "dist/boot-$name.img" "v$header" artifacts/Image.gz \
-                        "linux/arch/arm64/boot/dts/$dtb" "$cmdline" || die "boot-$name.img"
+                        "linux/arch/arm64/boot/dts/$dtb" "$cmdline" $ramdisk || die "boot-$name.img"
         done
 }
 

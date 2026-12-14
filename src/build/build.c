@@ -8390,7 +8390,7 @@ static fn build_usage()
                       "    build key-one <name>                    the same, refusing two\n"
                       "    build size <path>                       bytes, KB and MB\n"
                       "    build bootimg-info <boot.img>           what a phone's boot image says\n"
-                      "    build bootimg <out> <stock> <kernel> [dtb] [cmdline]\n"
+                      "    build bootimg <out> <stock> <kernel> [dtb] [cmdline] [ramdisk]\n"
                       "                                            a boot image with the stock one's numbers\n"
                       "    build fastboot <dev> <if> <out> <in> <command> [file]\n"
                       "                                            a phone's bootloader, over usbfs\n");
@@ -8412,8 +8412,8 @@ static fn build_usage()
     X(SIZE, "size", 3, 0, false, false, null) \
     X(BOOTIMG_INFO, "bootimg-info", 3, 3, false, false, \
       "bootimg-info: usage: build bootimg-info <boot.img>\n") \
-    X(BOOTIMG, "bootimg", 5, 7, false, false, \
-      "bootimg: usage: build bootimg <out> <stock boot.img> <kernel> [dtb] [cmdline]\n") \
+    X(BOOTIMG, "bootimg", 5, 8, false, false, \
+      "bootimg: usage: build bootimg <out> <stock boot.img> <kernel> [dtb] [cmdline] [ramdisk]\n") \
     X(FASTBOOT, "fastboot", 7, 8, false, false, \
       "fastboot: usage: build fastboot <usb device> <interface> <out endpoint> <in endpoint> <command> [file]\n") \
     X(SWITCHES, "switches", 2, 3, true, false, \
@@ -8559,7 +8559,8 @@ b32 main()
                                 return build_bootimg_info(arguments[2]);
                         case BUILD_BOOTIMG:
                                 return build_bootimg(arguments[2], arguments[3], arguments[4],
-                                                     count > 5 ? arguments[5] : null, count > 6 ? arguments[6] : null);
+                                                     count > 5 ? arguments[5] : null, count > 6 ? arguments[6] : null,
+                                                     count > 7 ? arguments[7] : null);
                         case BUILD_FASTBOOT:
                                 return build_fastboot(arguments[2], arguments[3], arguments[4], arguments[5],
                                                       arguments[6], count > 7 ? arguments[7] : null);

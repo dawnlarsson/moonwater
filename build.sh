@@ -1141,6 +1141,10 @@ phone_host_find() {
                 done
                 for job in $phone_jobs; do kill "$job" 2> /dev/null || :; done
                 rm -rf -- "$phone_dir"
+                #       None in fastboot now (it may be running the last
+                #       build): the machine it was on last builds, and the
+                #       phone is waited for when the build is done.
+                [ -n "$link_host" ] || link_host=$last
                 [ -n "$link_host" ] ||
                         die "no linked machine has a phone in fastboot: plug it into one, hold power and volume down until it says FASTBOOT"
                 mkdir -p "${phone_cache%/*}" && printf '%s\n' "$link_host" > "$phone_cache" || :

@@ -3,7 +3,7 @@
         (mobile/boot.c: src/build/build.c includes it, so it is ./build's.)
 
             build bootimg-info <boot.img>
-            build bootimg <out> <stock boot.img | v0-v4> <kernel> [dtb] [cmdline]
+            build bootimg <out> <stock boot.img | v0-v4> <kernel> [dtb] [cmdline] [ramdisk]
 
         A phone's bootloader takes a partition of a header and pages after it,
         and the header says where each part goes in memory. Which of five
@@ -13,8 +13,11 @@
         image and writes ours with its numbers. Versions 0 and 1 carry the
         device tree appended to the kernel, which is where the bootloaders of
         that age look for it; version 2 has a section for it; 3 and 4 keep it
-        in vendor_boot, so it is not written here. The ramdisk is empty: the
-        whole root is the kernel's built-in initramfs. The id field (a digest
+        in vendor_boot, so it is not written here. The ramdisk is the root,
+        a compressed cpio, for a bootloader that will not load a kernel with
+        the root built in (Qualcomm's stop near 85 MB unpacked); without one
+        it is empty and the root is the kernel's built-in initramfs. The id
+        field (a digest
         mkbootimg fills) is zero: an unlocked bootloader does not check it.
 */
 #define BOOTIMG_MAGIC "ANDROID!"
@@ -149,9 +152,9 @@ static b32 build_bootimg_info(string_address path)
 static positive build_pages(positive bytes, positive page) { return (bytes + page - 1) / page * page; }
 
 static b32 build_bootimg(string_address out, string_address stock_path, string_address kernel_path,
-                         string_address dtb_path, string_address cmdline)
+                         string_address dtb_path, string_address cmdline, string_address ramdisk_path)
 {
-        build_mapped stock, kernel, dtb = {null, 0};
+        build_mapped stock, kernel, dtb = {null, 0}, ramdisk = {null, 0};
         build_bootimg_header b;
 
         //      "v0" to "v4" in place of a stock image: AOSP mkbootimg's
@@ -188,6 +191,8 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
                         b.ramdisk_addr = (p32)(top + 0x1000000);
                 }
         }
+        if (ramdisk_path && ramdisk_path[0] && !build_map_file(ramdisk_path, address_of ramdisk))
+                return build_die("bootimg: cannot read the ramdisk");
         if (dtb_path && dtb_path[0] && !build_map_file(dtb_path, address_of dtb))
                 return build_die("bootimg: cannot read the device tree");
         if (cmdline && string_length(cmdline) > (b.version >= 3 ? 1535u : 511u))
@@ -197,7 +202,11 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
         bool appended = b.version < 2 && dtb.size;
         positive kernel_bytes = kernel.size + (appended ? dtb.size : 0);
         positive dtb_bytes = b.version == 2 ? dtb.size : 0;
-        positive total = page + build_pages(kernel_bytes, page) + (b.version == 2 ? build_pages(dtb_bytes, page) : 0);
+        //      Header, kernel, ramdisk, then (v2) the device tree, each from a
+        //      page of its own; second and recovery_dtbo are empty.
+        positive ramdisk_at = page + build_pages(kernel_bytes, page);
+        positive dtb_at = ramdisk_at + build_pages(ramdisk.size, page);
+        positive total = dtb_at + (b.version == 2 ? build_pages(dtb_bytes, page) : 0);
         bipolar mapped = (bipolar)system_call_6(syscall(mmap), 0, total, FILE_PROTECT_READ | FILE_PROTECT_WRITE,
                                                 FILE_MAP_PRIVATE | FILE_MAP_ANONYMOUS, (positive)-1, 0);
 
@@ -209,7 +218,7 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
         build_put32(h + 8, (p32)kernel_bytes);
         if (b.version >= 3)
         {
-                build_put32(h + 12, 0);                       // ramdisk_size
+                build_put32(h + 12, (p32)ramdisk.size);       // ramdisk_size
                 build_put32(h + 16, b.os_version);
                 build_put32(h + 20, b.version == 4 ? 1584 : 1580); // header_size
                 build_put32(h + 40, b.version);
@@ -219,6 +228,7 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
         else
         {
                 build_put32(h + 12, b.kernel_addr);
+                build_put32(h + 16, (p32)ramdisk.size);
                 build_put32(h + 20, b.ramdisk_addr);
                 build_put32(h + 28, b.second_addr);
                 build_put32(h + 32, b.tags_addr);
@@ -240,7 +250,9 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
         if (appended)
                 memory_copy(h + page + kernel.size, dtb.bytes, dtb.size);
         if (dtb_bytes)
-                memory_copy(h + page + build_pages(kernel_bytes, page), dtb.bytes, dtb.size);
+                memory_copy(h + dtb_at, dtb.bytes, dtb.size);
+        if (ramdisk.size)
+                memory_copy(h + ramdisk_at, ramdisk.bytes, ramdisk.size);
         if (!build_write_file(out, (string_address)h, total))
                 return build_die("bootimg: cannot write the image");
         string_format(log, "bootimg: %s, header %p, page %p, %p bytes%s\n", out, (positive)b.version, page, total,
