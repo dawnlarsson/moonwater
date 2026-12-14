@@ -1877,20 +1877,47 @@ static positive ssh_btime(void)
         return now > since ? (positive)((now - since) / 1000000000ull) : 0;
 }
 
+// A /proc table read to its end, into a store that grows with it: a row per
+// socket, TIME_WAIT included, so a busy machine's table has no size to fit.
+static bipolar ssh_read_table(string_address path, p8 address_to address_to text, positive address_to room)
+{
+        bipolar handle = system_open_at(AT_FDCWD, path, FILE_READ | O_CLOEXEC);
+        positive used = 0;
+
+        if (handle < 0)
+                return handle;
+        for (;;)
+        {
+                if (used + 4096 + 1 > *room &&
+                    !memory_reserve((address_any address_to)text, room, used, used + 4096 + 1, 1, 65536))
+                        break;
+
+                bipolar got = system_read_retry((positive)handle, *text + used, *room - used - 1);
+
+                if (got <= 0)
+                        break;
+                used += (positive)got;
+        }
+        system_close(handle);
+        if (*text)
+                (*text)[used] = end;
+        return (bipolar)used;
+}
+
 // Walk /proc/net/tcp and tcp6 rows of at least 10 whitespace-separated fields until take returns false.
 static fn ssh_tcp_walk(bool (*take)(string_address address_to fields, address_any context), address_any context)
 {
-        static p8 text[262144];
+        static p8 address_to text;
+        static positive room;
         static const string_address tables[] = {"/proc/net/tcp", "/proc/net/tcp6"};
 
         for (positive table = 0; table < array_count(tables); table++)
         {
-                bipolar got = file_slurp_once_at(AT_FDCWD, tables[table], text, sizeof(text) - 1);
+                bipolar got = ssh_read_table(tables[table], &text, &room);
                 positive at = 0;
 
                 if (got <= 0)
                         continue;
-                text[got] = end;
                 while (at < (positive)got)
                 {
                         positive stop = at;
