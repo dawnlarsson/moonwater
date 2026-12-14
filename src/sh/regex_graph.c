@@ -106,6 +106,8 @@ typedef struct
         // regex_test's ledger of this program: what its questions cost the
         // graph, and which compile this is.
         positive asks, work, bytes;
+        // Nodes in the program, which scale the walk's budget with the line.
+        positive node_count;
         p32 serial;
         p8 verdict;
         positive2 literal_anchors, extra_anchors, fixed_anchors;
@@ -1815,6 +1817,7 @@ static bool rx_compile_length(rx_pool *pool, regex_program *out, string_address 
         hints->literal_anchors = memory_search_prepare(hints->literal, hints->literal_length, icase);
         if (hints->extra_length)
                 hints->extra_anchors = memory_search_prepare(hints->extra, hints->extra_length, icase);
+        hints->node_count = c.cursor.nodes;
         *out = c.program;
         pool->used = c.cursor;
         return true;
@@ -1845,6 +1848,7 @@ typedef struct {
 } rx_choice;
 
 #define REGEX_SCRATCH_MAX 20000
+#define RX_WORK_PER_CELL 64
 
 typedef struct {
         p8 slot;
@@ -2086,6 +2090,24 @@ static bool rx_run(rx_match *match, positive start)
         p32 continuation = 0;
         positive position = start, repetitions = 0, previous = positive_max;
         positive work = match->work_used, work_limit = match->work_limit;
+        /*
+                A walk that must answer with groups, or that has back
+                references, has no machine to hand a line to when it runs out,
+                so its budget grows with the question: RX_WORK_PER_CELL steps
+                for every node at every byte of the line, where that is more
+                than the fixed floor. A walk linear in the line, whatever its
+                constant, then ends with its answer; only one that grows
+                faster than the line (nested repeats that backtrack) still
+                runs out and is said to be too complex. A walk with nothing
+                but the match's ends keeps the floor: past it the machine
+                answers in one pass.
+        */
+        positive nodes = program->hints ? program->hints->node_count : 0;
+
+        if ((match->active_captures > 2 || (program->flags & RX_HAS_BACKREF)) && nodes &&
+            length < positive_max / RX_WORK_PER_CELL / nodes &&
+            (length + 1) * nodes * RX_WORK_PER_CELL > work_limit)
+                work_limit = (length + 1) * nodes * RX_WORK_PER_CELL;
 
         if (match->work_yield && match->work_yield < work_limit)
                 work_limit = match->work_yield;
