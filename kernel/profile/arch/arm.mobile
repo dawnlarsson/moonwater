@@ -915,7 +915,11 @@ CONFIG_SND_SOC_TAS2552=y
 # (qcom,ice in sm7150.dtsi). That engine is a select-only symbol: UFS crypto selects it.
 # The UFS crypto option needs the block layer inline encryption, which is on.
 CONFIG_SCSI_UFS_CRYPTO=y
-CONFIG_QCOM_FASTRPC=y
+# FastRPC (offloading work to the audio and compute DSPs over their glink
+# channels) is off: nothing in Moonwater calls it, and in v7.4-rc5 its probe
+# oopses in misc_register (a write to read-only memory) the moment a DSP's
+# fastrpc channel comes up, which on toco froze the phone as the ADSP booted.
+CONFIG_QCOM_FASTRPC=n
 # The SM8250 tree: its keyboard and touchpad are I2C HID through the generic OF driver,
 # its four CS35L45 amplifiers sit on I2C, and its Type-C mux is an NB7VPQ904M.
 CONFIG_I2C_HID_OF=y
