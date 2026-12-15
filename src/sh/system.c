@@ -2238,6 +2238,7 @@ static DEAD_END fn lifeline_log_copier(bipolar into)
         b32 master = -1, slave = -1;
         terminal_modes modes;
         p8 active[256];
+        p8 vt[32];
         p8 path[HOST_PATH_ROOM];
         string_address name = "tty0";
         bipolar screen, got;
@@ -2264,7 +2265,22 @@ static DEAD_END fn lifeline_log_copier(bipolar into)
                 if (active[last])
                         name = active + last;
         }
-        screen = host_join(path, sizeof(path), "/dev/", name)
+        //      tty0 is the foreground virtual terminal by way of the console's
+        //      own driver, whose writes TIOCCONS redirects like /dev/console's:
+        //      a copy written there comes straight back to this pseudoterminal,
+        //      and round again, as fast as the logs take it. The terminal it is
+        //      now (tty0's active, tty1 as a rule) takes the copy instead.
+        if (string_equals(name, "tty0"))
+        {
+                got = file_slurp_once_at(AT_FDCWD, "/sys/class/tty/tty0/active", vt, sizeof(vt) - 1);
+                while (got > 0 && (vt[got - 1] == '\n' || vt[got - 1] == ' '))
+                        got--;
+                vt[got > 0 ? got : 0] = end;
+                name = got > 0 && !string_equals(vt, "tty0") ? vt : null;
+        }
+        else if (string_equals(name, "console"))
+                name = null;
+        screen = name && host_join(path, sizeof(path), "/dev/", name)
                      ? system_open_at(AT_FDCWD, path, FILE_WRITE | O_NOCTTY | O_NONBLOCK | O_CLOEXEC)
                      : -1;
         if (system_control(slave, LIFELINE_TIOCCONS, 0) < 0)
