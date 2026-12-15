@@ -331,6 +331,21 @@ static int taskbar_end_lay(struct ui_tree address_to t, const struct taskbar_vie
         return sum;
 }
 
+static inline b32 taskbar_ghost(const struct taskbar_view *view, int at);
+
+/*
+        The gap before the k-th listed task: the pinned programs that do not run sit close, a group of their own, and the programs that
+        run stand apart from them by a wider gap, so what is open reads at a glance from what is only pinned.
+*/
+static int taskbar_pair_gap(const struct taskbar_view *view, const int *list, int k, const struct taskbar_metrics *M)
+{
+        b32 was = taskbar_ghost(view, list[k - 1]), is = taskbar_ghost(view, list[k]);
+
+        if (was && is)
+                return M->gap / 3;
+        return was != is ? M->gap + M->tile / 2 : M->gap;
+}
+
 static int taskbar_strip_from[2], taskbar_strip_ends[2][2], taskbar_strip_shown[2], taskbar_strip_listed[2];
 static int taskbar_strip_follow = 1, taskbar_strip_lit[2] = {-1, -1};
 static int taskbar_pin_rank(const struct taskbar_view *view, int at);
@@ -340,7 +355,7 @@ static struct ui_grown taskbar_lay_room;
         The tasks laid into the plate: each its icon, and its title after it when it has one shown; the strip's arrows either side. The task
         at split (listed when there is none) has apart before it in place of the gap: the open programs in the middle, past the pinned ones.
 */
-static fn taskbar_tasks_lay(struct ui_tree address_to t, const int *list, int listed, const int *widths, const int *titled,
+static fn taskbar_tasks_lay(struct ui_tree address_to t, const struct taskbar_view *view, const int *list, int listed, const int *widths, const int *titled,
                             const struct taskbar_metrics *M, int margin, int split, int apart)
 {
         if (taskbar_strip_ends[0][0])
@@ -348,7 +363,7 @@ static fn taskbar_tasks_lay(struct ui_tree address_to t, const int *list, int li
         for (int k = 0; k < listed; k++)
         {
                 int at = list[k];
-                struct ui_node address_to n = taskbar_open(t, at, M->m, k == split ? apart : k ? M->gap : margin, widths[at], M->high), address_to p;
+                struct ui_node address_to n = taskbar_open(t, at, M->m, k == split ? apart : k ? taskbar_pair_gap(view, list, k, M) : margin, widths[at], M->high), address_to p;
 
                 n->align = UI_CENTER;
                 if (titled[at])
@@ -444,11 +459,14 @@ static int taskbar_tasks_fit(const struct taskbar_view *view, int *list, int *li
                 titled[at] = M->labels && !taskbar_ghost(view, at) && title && title[0] && (!view->lengths || view->lengths[at] > 0);
                 widths[at] = titled[at] ? taskbar_clamp(2 * M->pad + M->side + M->icon_gap + taskbar_text_px(view, title, M->line), M->tile, longest)
                                         : M->tile;
-                sum += widths[at] + (k ? M->gap : 0), labelled += titled[at];
+                sum += widths[at] + (k ? taskbar_pair_gap(view, list, k, M) : 0), labelled += titled[at];
         }
         if (sum > room && labelled)
         {
-                int share = (room - (listed - labelled) * M->tile - (listed - 1) * M->gap) / labelled;
+                int gaps = 0;
+                for (int k = 1; k < listed; k++)
+                        gaps += taskbar_pair_gap(view, list, k, M);
+                int share = (room - (listed - labelled) * M->tile - gaps) / labelled;
                 sum = 0;
                 for (int k = 0; k < listed; k++)
                 {
@@ -457,14 +475,14 @@ static int taskbar_tasks_fit(const struct taskbar_view *view, int *list, int *li
                                 titled[at] = 0, widths[at] = M->tile;
                         else if (titled[at] && widths[at] > share)
                                 widths[at] = share;
-                        sum += widths[at] + (k ? M->gap : 0);
+                        sum += widths[at] + (k ? taskbar_pair_gap(view, list, k, M) : 0);
                 }
         }
         if (sum > room)
         {
                 listed = taskbar_strip(view, 0, list, listed, room, M->tile + M->gap), sum = 0;
                 for (int k = 0; k < listed; k++)
-                        sum += widths[list[k]] + (k ? M->gap : 0);
+                        sum += widths[list[k]] + (k ? taskbar_pair_gap(view, list, k, M) : 0);
                 sum += (taskbar_strip_ends[0][0] + taskbar_strip_ends[0][1]) * (M->tile + M->gap);
         }
         else
@@ -527,11 +545,11 @@ static fn taskbar_lay(struct ui_tree address_to t, const struct taskbar_view *vi
                 if (taskbar_strip_ends[0][0])
                         past += before + M.tile, any = 1;
                 for (int k = 0; k < split; k++)
-                        past += (any ? M.gap : before) + widths[list[k]], any = 1;
+                        past += (any ? (k ? taskbar_pair_gap(view, list, k, &M) : M.gap) : before) + widths[list[k]], any = 1;
                 for (int k = split; k < listed; k++)
-                        rest += (k > split ? M.gap : 0) + widths[list[k]];
+                        rest += (k > split ? taskbar_pair_gap(view, list, k, &M) : 0) + widths[list[k]];
                 rest += taskbar_strip_ends[0][1] ? M.gap + M.tile : 0;
-                low = past + (any ? M.gap : before), high = plate - ends - (tail ? tail + M.gap : 0) - rest;
+                low = past + (any ? (split ? M.gap + M.tile / 2 : M.gap) : before), high = plate - ends - (tail ? tail + M.gap : 0) - rest;
                 apart = taskbar_clamp((length - rest) / 2 - edge, low, high > low ? high : low) - past;
         }
 
@@ -548,7 +566,7 @@ static fn taskbar_lay(struct ui_tree address_to t, const struct taskbar_view *vi
         if (launcher)
                 taskbar_leaf(t, TASKBAR_LAUNCHER, m, lead, launcher, M.high, taskbar_clamp(M.side, 1, launcher));
         if (tabs)
-                taskbar_tasks_lay(t, list, listed, widths, titled, &M, launcher ? M.gap : lead, split, apart);
+                taskbar_tasks_lay(t, view, list, listed, widths, titled, &M, launcher ? M.gap : lead, split, apart);
         n = ui_tree_open(t);
         n->size[m] = (struct ui_size){UI_GROW, 1, 0, UI_TREE_MOST, 0};
         n->size[c] = (struct ui_size){UI_FIXED, 1, 0, UI_TREE_MOST, 0};
