@@ -331,6 +331,7 @@ static struct
         char words[OSK_KEYS][5];            // the character a key makes, drawn (UTF-8, a NUL): upper case under Shift
         int width, height, shown;
         int screen_width, screen_height;    // the output the keyboard is sized for (osk_metrics); another one sizes it again (osk_tick)
+        int room[4];                        // and in mobile mode the room of it the keyboard is docked in (windows_output_room)
         int scale_seen;                     // the scale osk_metrics last sized for
         b32 sized;                          // resized by hand: kept across theme/focus changes until the output or scale changes
         int left, top;                      // where the keyboard is placed, in the screen's pixels
@@ -948,13 +949,14 @@ static int osk_width_of(const struct ui address_to ui, int screen_width)
         return screen_width > cap ? cap : screen_width;
 }
 
-// The output the keyboard is on has another size than the one it was sized for (osk_metrics).
+// The output the keyboard is on has another size than the one it was sized for (osk_metrics), or another room in mobile mode.
 static b32 osk_screen_changed(void)
 {
-        int x, y, width, height;
+        int x, y, width, height, room[4];
 
         windows_output(osk.own.table, 0, &x, &y, &width, &height);
-        return width != osk.screen_width || height != osk.screen_height;
+        windows_output_room(osk.own.table, 0, &room[0], &room[1], &room[2], &room[3]);
+        return width != osk.screen_width || height != osk.screen_height || memory_compare(room, osk.room, sizeof(room));
 }
 
 // The keyboard's size and place for the scale it is drawn at and the output it is on: its pixels (across the output, osk_width_of), its
@@ -966,8 +968,9 @@ static void osk_metrics(void)
         int x, y;
 
         windows_output(osk.own.table, 0, &x, &y, &osk.screen_width, &osk.screen_height);
+        windows_output_room(osk.own.table, 0, &osk.room[0], &osk.room[1], &osk.room[2], &osk.room[3]);
         osk.scale_seen = osk.ui.scale;
-        osk.width = osk_width_of(&osk.ui, osk.screen_width);
+        osk.width = osk_width_of(&osk.ui, osk.room[2]);
         osk.height = osk_height_of(&osk.ui, osk.screen_height);
         ui_scratch_fit(&osk.ui, (unsigned int)osk.width);
         osk_alts_close();
@@ -1043,20 +1046,22 @@ static b32 osk_pin_take(void)
         return true;
 }
 
-// The keyboard's place: centred across the primary screen, its bottom above the panel (the panel is its own strip). It is asked with
-// the picture it is for (the first one takes it); a keyboard that is up is moved by a count of the placement (moved).
+// The keyboard's place: centred across the primary screen, its bottom above the panel (the panel is its own strip); in mobile mode
+// centred across the screen's room and at its foot, clear of the status bar, the cutouts and the round corners (windows_output_room).
+// It is asked with the picture it is for (the first one takes it); a keyboard that is up is moved by a count of the placement (moved).
 static void osk_dock(b32 moved)
 {
         struct windows address_to table = osk.own.table;
         unsigned int row = osk.own.row;
         struct window_place place;
-        int x, y, screen_width, screen_height;
+        int x, y, screen_width, screen_height, room[4];
 
         windows_output(table, 0, &x, &y, &screen_width, &screen_height);
+        windows_output_room(table, 0, &room[0], &room[1], &room[2], &room[3]);
         memory_zero(&place, sizeof(place));
         place.how = WINDOW_PLACE_AT | WINDOW_PLACE_SIZE;
-        place.x = (screen_width - osk.width) / 2;
-        place.y = screen_height - osk.height - ui_px(&osk.ui, COMPOSITOR_PANEL);
+        place.x = room[0] - x + (room[2] - osk.width) / 2;
+        place.y = room[1] - y + room[3] - osk.height - (windows_roomed(table, 0) ? 0 : ui_px(&osk.ui, COMPOSITOR_PANEL));
         place.width = (unsigned int)osk.width;
         place.height = (unsigned int)osk.height;
         windows_place_set(table, row, &place);
@@ -1221,7 +1226,7 @@ static fn osk_size(unsigned int width, unsigned int height)
         unsigned int row = osk.own.row;
         int x, y, sw, sh, min_w, min_h, w, h;
 
-        windows_output(table, 0, &x, &y, &sw, &sh);
+        windows_output_room(table, 0, &x, &y, &sw, &sh);
         min_w = ui_px(&osk.ui, OSK_WIDTH_LEAST);
         min_h = ui_px(&osk.ui, OSK_HEIGHT_LEAST);
         if (min_w > sw)

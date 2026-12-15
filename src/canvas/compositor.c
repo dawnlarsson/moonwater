@@ -1081,7 +1081,7 @@ static struct windows_owner windows_owner_held[WINDOWS];
 #include "compositor/session.c" // the session: a machine that slept, the settings read and published, the input devices found, the doors and their threads
 #include "compositor/manage.c" // the windows: the stack and the keys, grips and dividers, tiles and the grid, places, a row taken and let go, the keyboard on the screen, the clipboard, popups
 #include "compositor/scenes.c" // the Scenes overview's layout: a Scene's windows in a grid (no overlap), the strip of Scene cards, the hit test
-#include "compositor/mobile.c" // mobile mode: every app a fullscreen Scene, no band, the screens at their density's scale
+#include "compositor/mobile.c" // mobile mode: every app a fullscreen Scene in the safe area, the status bar, the screens at their density's scale
 #include "compositor/wallpaper.c" // each Scene's wallpaper: its word kept and asked for, the miniatures of the words, the editor over a Scene
 #include "compositor/input.c" // what a person does: the keys and the chords, the volume, the hand's motion and buttons, the prediction, the wheel and the pad, the marks and touch
 #include "compositor/iio.c" // the IIO sensors read as sysfs gives them: the accelerometer, the ambient light, the proximity, and the directory walk
@@ -1155,6 +1155,15 @@ static void compositor_table_outputs(void)
                 table->output_sizes[at] = o->size_count, table->output_size_preferred[at] = o->size_preferred;
                 table->output_mode_w[at] = (unsigned int)o->mode.hdisplay, table->output_mode_h[at] = (unsigned int)o->mode.vdisplay;
                 table->output_turn[at] = o->turn, table->output_software[at] = o->turn_software;
+                // Mobile mode's room of the screen (manage.c compositor_room), which the keyboard on the screen is docked in.
+                {
+                        int screen[4] = {x, y, width, height}, room[4] = {0, 0, 0, 0};
+
+                        if (compositor.mobile)
+                                compositor_room(screen, room);
+                        for (int k = 0; k < 4; k++)
+                                __atomic_store_n(&table->output_room[at][k], room[k], __ATOMIC_RELEASE);
+                }
                 compositor_table_refusals(table, (unsigned int)at, name);
         }
         table->period = (unsigned int)compositor.period, table->layout = compositor.layout;
@@ -2567,7 +2576,7 @@ b32 compositor_main()
                 if (compositor_spots_any(1)) compositor_spots_tick(now);
                 if (compositor_notices_look() && compositor.band) compositor_tabs_changed();
                 compositor_light_look();
-                taskbar_battery_tick(now);
+                if (taskbar_battery_tick(now) && compositor.band) compositor_tabs_changed();
                 if (compositor.band && minute_tick && taskbar_tick()) compositor_tabs_changed();
                 if (compositor.band && now >= compositor_volume.look_at) compositor_volume_look(now);
 #ifdef CONFIG_MOONWATER_WAYLAND

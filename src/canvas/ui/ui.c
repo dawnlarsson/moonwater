@@ -522,6 +522,11 @@ struct taskbar_view
         // What each tab's program says of itself on the panel: progress, 0 to 1000, or -1 for none; and a count (unread, waiting), 0 for none.
         const short *progress;
         const unsigned int *counts;
+        // Mobile mode's status bar (taskbar_mobile_set): the span along the bar that a cutout of the screen takes, from its start to
+        // its end in pixels from the output's left (the same for none), which nothing is drawn in; and the radius of the screen's
+        // round corners, which the bar's ends keep its cells clear of.
+        int cut[2];
+        int corner;
 };
 
 // The glass the band's tabs are made of over a rectangle of the output:
@@ -537,7 +542,7 @@ static int taskbar_draw(const struct taskbar_view *view, unsigned long redo, tas
                         int *rect);
 static unsigned int taskbar_tab_ink(int slot, unsigned int mark);
 static int taskbar_tick(void);
-static void taskbar_battery_tick(b64 now);
+static int taskbar_battery_tick(b64 now);
 static b64 taskbar_battery_due(void);
 static int taskbar_clock_stale(void);
 static void taskbar_changed(void);
@@ -553,7 +558,7 @@ static int taskbar_launcher_on(void);
 static void taskbar_scenes_set(int on);
 static int taskbar_scenes_on(void);
 static void taskbar_hide_set(int on);
-static void taskbar_gone_set(int on);
+static void taskbar_mobile_set(int on, int least);
 static void taskbar_scale_set(int percent);
 static void taskbar_padding_set(int pixels);
 static void taskbar_clock_set(const char *time, const char *date, int twelve);

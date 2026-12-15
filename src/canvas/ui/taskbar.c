@@ -23,6 +23,14 @@ static const short taskbar_layouts[TASKBAR_LAYOUTS][TASKBAR_SPECS] = {
     {34, 5, 22, 36, 14, 1, 200, 4, 32, 48, 2, 0, 8, 1, 0, 0, 10},
 };
 
+/*
+        Mobile mode's status bar (taskbar_mobile_set): one plate across the whole top of the screen, flush with its edge, with no
+        launcher and no tasks (each app is a screen of its own and the home is the way to them); the clock at its start and the tray,
+        the cells that come and go and the status cell at its end, each kept out of the span a cutout of the screen takes. It is never
+        the person's to arrange: their values are the desktop's panel's.
+*/
+static const short taskbar_status_specs[TASKBAR_SPECS] = {28, 4, 16, 28, 13, 0, 0, 4, 6, 0, 0, 1, 0, 2, 0, 0, 12};
+
 static struct taskbar_state
 {
         int stale;
@@ -30,7 +38,10 @@ static struct taskbar_state
         int all;
         char battery[BATTERY_NAME];
         int battery_item, battery_percent, battery_charging, edge;
-        int launcher, hide_fullscreen, scenes, gone; // gone: mobile mode has no band (the compositor's mobile.c)
+        int launcher, hide_fullscreen, scenes;
+        // mobile: the band is mobile mode's status bar (the compositor's mobile.c), at least least device pixels thick (the depth of a
+        // cutout at the top of the screen); net: the link the bar shows, TASKBAR_NET_*, and a radio's bars of four.
+        int mobile, least, net, net_bars;
         b64 shift, slide_from, slide_to;
         positive slide_at;
         int volume_item, volume_percent, volume_muted, volume_flash, mic_item, mic_muted, notices_item, keyboard_item, share_item;
@@ -65,13 +76,21 @@ static int taskbar_format_render(const char *format, char *into, int room);
 
 static inline INLINE CONST int taskbar_clamp(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 // A value of the panel's: the person's own when they set one, else their layout's.
-static inline INLINE PURE int taskbar_v(int which) { return taskbar.owned >> which & 1 ? taskbar.own[which] : taskbar_layouts[taskbar.layout][which]; }
+static inline INLINE PURE int taskbar_v(int which)
+{
+        return taskbar.mobile ? taskbar_status_specs[which] : taskbar.owned >> which & 1 ? taskbar.own[which] : taskbar_layouts[taskbar.layout][which];
+}
 static inline INLINE CONST int taskbar_vertical(unsigned int pos) { return pos == TASKBAR_LEFT || pos == TASKBAR_RIGHT; }
 static inline INLINE PURE int taskbar_scaled(int scale) { return scale * taskbar.scale / 100; }
 // A length of the panel's in device pixels on a screen of this scale (the taskbar's own scale applied).
 static inline INLINE PURE int taskbar_px(int which, int scale) { return taskbar_v(which) * taskbar_scaled(scale) / 100; }
-// The band: the plate and the room it floats in from the edge, which windows do not fill.
-static inline INLINE PURE int taskbar_thick(int scale) { return taskbar_px(TASKBAR_SPEC_SIZE, scale) + taskbar_px(TASKBAR_SPEC_EDGE, scale); }
+// The band: the plate and the room it floats in from the edge, which windows do not fill; the status bar as deep as a cutout at least.
+static inline INLINE PURE int taskbar_thick(int scale)
+{
+        int thick = taskbar_px(TASKBAR_SPEC_SIZE, scale) + taskbar_px(TASKBAR_SPEC_EDGE, scale);
+
+        return taskbar.mobile && taskbar.least > thick ? taskbar.least : thick;
+}
 static inline INLINE CONST int taskbar_inset(int scale) { int n = 2 * scale / 100; return n < 1 ? 1 : n; }
 static inline INLINE PURE b64 taskbar_tween_goal(const struct ui_tween address_to t) { return t->pending ? t->want : t->to; }
 static inline INLINE PURE int taskbar_tween_moving(const struct ui_tween address_to t, positive now) { return t->pending || (t->start && (b64)now - t->start < t->duration); }
@@ -160,7 +179,7 @@ static b64 taskbar_shift_at(positive now)
 
 static int taskbar_slide_now(int fullscreen, positive now, int animate, b64 *before)
 {
-        b64 target = taskbar.gone || (taskbar.hide_fullscreen && fullscreen) ? UI_ONE : 0, was = taskbar.shift;
+        b64 target = !taskbar.mobile && taskbar.hide_fullscreen && fullscreen ? UI_ONE : 0, was = taskbar.shift;
 
         *before = was;
         taskbar.glides = animate != 0;
@@ -220,6 +239,8 @@ static void taskbar_metrics_make(const struct taskbar_view *view, struct taskbar
         M->m = taskbar_vertical(view->position), M->scale = scale, M->pad = taskbar.padding * scale / 100;
         M->size = taskbar_clamp(taskbar_px(TASKBAR_SPEC_SIZE, view->scale), 1, UI_TREE_FAR);
         M->high = taskbar_clamp(M->size - 2 * taskbar_px(TASKBAR_SPEC_INSET, view->scale), 1, M->size);
+        // The status bar's plate is as deep as the bar, its cells the spec's height in the middle of it.
+        M->size = taskbar.mobile ? taskbar_clamp(taskbar_thick(view->scale), M->size, UI_TREE_FAR) : M->size;
         M->side = taskbar_icon_side(M->high, scale);
         M->icon_gap = TASKBAR_ICON_GAP * scale / 100, M->gap = taskbar_px(TASKBAR_SPEC_GAP, view->scale);
         M->tile = taskbar_clamp(taskbar_px(TASKBAR_SPEC_TILE, view->scale), M->side, UI_TREE_FAR);
@@ -285,14 +306,45 @@ static inline int taskbar_clock_line(const struct taskbar_metrics *M) { return t
         that come and go (share, keyboard, microphone), the bell (the quick settings with the notices and the volume in them; a dot on it
         while the board holds a notice), the clock (its time, the date under it) and the strip that shows the desktop. Its length; laid into t as well when t is given.
 */
-static int taskbar_end_lay(struct ui_tree address_to t, const struct taskbar_view *view, const struct taskbar_metrics *M)
+// The clock's button: its time, and the date under it while the date is shown. Its length; laid into t as well when t is given.
+static int taskbar_clock_put(struct ui_tree address_to t, const struct taskbar_view *view, const struct taskbar_metrics *M)
 {
-        int sum = 0, m = M->m, dot = (UI_DOT * M->scale + 50) / 100;
+        int m = M->m, line = taskbar_clock_line(M);
+        int tw = taskbar_text_px(view, taskbar_time_text(), line), dw = taskbar_dated(M) ? taskbar_text_px(view, taskbar.date_text, line) : 0;
+        int wide = tw > dw ? tw : dw, clock = wide + 2 * M->pad;
+
+        if (tw <= 0)
+                return 0;
+        if (t)
+        {
+                struct ui_node address_to n = taskbar_open(t, TASKBAR_CLOCK, m, 0, clock, M->high);
+                n->dir = !m, n->justify = n->align = UI_CENTER;
+                for (int k = 0; k < 1 + (dw > 0); k++)
+                {
+                        struct ui_node address_to c = ui_tree_open(t);
+                        c->size[m] = (struct ui_size){UI_FIXED, wide, 0, UI_TREE_MOST, 0};
+                        c->size[!m] = (struct ui_size){UI_FIXED, line, 0, UI_TREE_MOST, 0};
+                        ui_tree_close(t);
+                }
+                ui_tree_close(t);
+        }
+        return clock;
+}
+
+// The status bar's status cell: a mark for the link while there is one, the battery's while there is one, and the bell.
+static int taskbar_status_marks(void) { return (taskbar.mobile && taskbar.net) + (taskbar.mobile && taskbar.battery_item) + 1; }
+
+/*
+        The end's tray holds at most tray_most of the tray's icons (below 0: all of them); the status bar's end has no clock, which is at
+        its start (taskbar_status_lay).
+*/
+static int taskbar_end_lay(struct ui_tree address_to t, const struct taskbar_view *view, const struct taskbar_metrics *M, int tray_most)
+{
+        int sum = 0, dot = (UI_DOT * M->scale + 50) / 100;
         int spaces = taskbar.scenes && taskbar_spaces_count() > 0 ? taskbar_spaces_count() : 0, add = spaces > 0;
         int tray = taskbar_clamp(taskbar_tray_items_count(), 0, TASKBAR_TRAY_ITEM_MAX);
-        int line = taskbar_clock_line(M);
-        int tw = taskbar_text_px(view, taskbar_time_text(), line), dw = taskbar_dated(M) ? taskbar_text_px(view, taskbar.date_text, line) : 0;
 
+        tray = tray_most >= 0 && tray > tray_most ? tray_most : tray;
         if (taskbar_tray_hidden() > 0)
                 taskbar_put(t, TASKBAR_OVERFLOW, M, M->cell, M->high, M->glyph, &sum);
         for (int i = 0; i < spaces; i++)
@@ -307,25 +359,12 @@ static int taskbar_end_lay(struct ui_tree address_to t, const struct taskbar_vie
                 taskbar_put(t, TASKBAR_KEYBOARD, M, M->cell, M->high, M->glyph, &sum);
         if (taskbar.mic_item)
                 taskbar_put(t, TASKBAR_MIC, M, M->cell, M->high, M->glyph, &sum);
-        taskbar_put(t, TASKBAR_STATUS, M, M->cell, M->high, M->glyph, &sum);
-        if (tw > 0)
-        {
-                int wide = tw > dw ? tw : dw, clock = wide + 2 * M->pad;
-                sum += clock;
-                if (t)
-                {
-                        struct ui_node address_to n = taskbar_open(t, TASKBAR_CLOCK, m, 0, clock, M->high);
-                        n->dir = !m, n->justify = n->align = UI_CENTER;
-                        for (int k = 0; k < 1 + (dw > 0); k++)
-                        {
-                                struct ui_node address_to c = ui_tree_open(t);
-                                c->size[m] = (struct ui_size){UI_FIXED, wide, 0, UI_TREE_MOST, 0};
-                                c->size[!m] = (struct ui_size){UI_FIXED, line, 0, UI_TREE_MOST, 0};
-                                ui_tree_close(t);
-                        }
-                        ui_tree_close(t);
-                }
-        }
+        if (taskbar.mobile) // the marks drawn side by side across the cell (taskbar_status_cell)
+                taskbar_put(t, TASKBAR_STATUS, M, taskbar_status_marks() * M->cell, M->high, 0, &sum);
+        else
+                taskbar_put(t, TASKBAR_STATUS, M, M->cell, M->high, M->glyph, &sum);
+        if (!taskbar.mobile)
+                sum += taskbar_clock_put(t, view, M);
         if (taskbar_v(TASKBAR_SPEC_DESKTOP))
                 taskbar_put(t, TASKBAR_DESKTOP, M, M->pad > 1 ? M->pad : 1, M->size, 0, &sum);
         return sum;
@@ -492,6 +531,85 @@ static int taskbar_tasks_fit(const struct taskbar_view *view, int *list, int *li
 }
 
 /*
+        How far in from the screen's side a round corner of this radius cuts a line this far down from the screen's edge: the room the
+        status bar's cells keep from its ends, so none is cut by the corner (device pixels, rounded up).
+*/
+static int taskbar_corner_in(int radius, int down)
+{
+        f64 rise;
+
+        if (radius <= 0 || down >= radius)
+                return 0;
+        down = down < 0 ? 0 : down;
+        rise = (f64)(radius - down);
+        return radius - (int)square_root((f64)radius * radius - rise * rise);
+}
+
+/*
+        Mobile mode's status bar (taskbar_status_specs): the plate across the whole top of the output, as deep as the bar, and on it the
+        clock at the start and the end's cells at the end, each kept out of the cutout's span (view->cut, with a gap's room each side of
+        it) and in from the round corners where a cell's top meets them. The end gives up its tray's icons from the last while it does
+        not fit its side; a clock that does not fit its side is not shown.
+*/
+static fn taskbar_status_lay(struct ui_tree address_to t, const struct taskbar_view *view, struct taskbar_metrics *M)
+{
+        int m = M->m, c = !m, length = m ? view->height : view->width, thick = taskbar_thick(view->scale);
+        int ends = taskbar_px(TASKBAR_SPEC_ENDS, view->scale), in = taskbar_corner_in(view->corner, (thick - M->high) / 2);
+        int notched = view->cut[1] > view->cut[0], tray = taskbar_clamp(taskbar_tray_items_count(), 0, TASKBAR_TRAY_ITEM_MAX);
+        int clock, tail, left, right, both;
+
+        ends = ends > in ? ends : in;
+        // Each side's room: from its end to the cutout less a gap, or with none the whole bar between the ends, which the two share.
+        left = (notched ? view->cut[0] - M->gap : length - ends) - ends;
+        right = length - ends - (notched ? view->cut[1] + M->gap : ends);
+        both = length - 2 * ends;
+        clock = taskbar_clock_put(null, view, M);
+        while ((tail = taskbar_end_lay(null, view, M, tray)) > right && tray > 0)
+                tray--;
+        if (!notched)
+                while (clock + M->gap + tail > both && tray > 0)
+                        tail = taskbar_end_lay(null, view, M, --tray);
+        clock = clock > left || (!notched && clock + M->gap + tail > both) ? 0 : clock;
+        tail = tail > right ? 0 : tail;
+
+        ui_tree_begin(t);
+        struct ui_node address_to n = ui_tree_open(t);
+        n->dir = c, n->justify = UI_START, n->size[0].kind = n->size[1].kind = UI_GROW;
+        n->x = view->x, n->y = view->y;
+        n = ui_tree_open(t);
+        n->dir = m, n->justify = UI_START, n->align = UI_START;
+        n->size[c] = (struct ui_size){UI_FIXED, thick, 0, UI_TREE_MOST, 0};
+        n->size[m] = (struct ui_size){UI_GROW, 1, 0, UI_TREE_MOST, 0};
+        n = taskbar_open(t, TASKBAR_TABS, m, 0, length, thick);
+        n->align = UI_CENTER;
+        n = ui_tree_open(t);
+        n->size[m] = (struct ui_size){UI_FIXED, ends, 0, UI_TREE_MOST, 0};
+        n->size[c] = (struct ui_size){UI_FIXED, 1, 0, UI_TREE_MOST, 0};
+        ui_tree_close(t);
+        if (clock)
+                taskbar_clock_put(t, view, M);
+        n = ui_tree_open(t);
+        n->size[m] = (struct ui_size){UI_GROW, 1, 0, UI_TREE_MOST, 0};
+        n->size[c] = (struct ui_size){UI_FIXED, 1, 0, UI_TREE_MOST, 0};
+        ui_tree_close(t);
+        if (tail)
+                taskbar_end_lay(t, view, M, tray);
+        n = ui_tree_open(t);
+        n->size[m] = (struct ui_size){UI_FIXED, ends, 0, UI_TREE_MOST, 0};
+        n->size[c] = (struct ui_size){UI_FIXED, 1, 0, UI_TREE_MOST, 0};
+        ui_tree_close(t);
+        ui_tree_close(t);
+        ui_tree_close(t);
+        ui_tree_close(t);
+        ui_tree_run(t, view->width, view->height);
+        if (!m && language_rtl())
+                ui_tree_mirror(t);
+        for (int at = 2; at < t->count; at++)
+                if (!(t->node[at].w > 0 && t->node[at].h > 0 && taskbar_fits(&t->node[1], &t->node[at])))
+                        t->node[at].id = 0, t->node[at].w = t->node[at].h = 0;
+}
+
+/*
         The band: along the edge it is on, the plate in it (floating in from the edge by the edge value), and on the plate the launcher, the
         tasks, room, and the end, with the ends' room before the launcher and after the end. The pinned programs that do not run come
         first, beside the launcher, in the order they were pinned, and the programs that run after them. A plate that fills is as long as
@@ -505,10 +623,15 @@ static fn taskbar_lay(struct ui_tree address_to t, const struct taskbar_view *vi
 
         ui_tree_ready(t);
         taskbar_metrics_make(view, &M);
+        if (taskbar.mobile)
+        {
+                taskbar_status_lay(t, view, &M);
+                return;
+        }
         int m = M.m, c = !m, far = view->position == TASKBAR_BOTTOM || view->position == TASKBAR_RIGHT;
         int length = m ? view->height : view->width, edge = taskbar_px(TASKBAR_SPEC_EDGE, view->scale), fill = taskbar_v(TASKBAR_SPEC_FILL);
         int ends = taskbar_px(TASKBAR_SPEC_ENDS, view->scale), launcher = taskbar.launcher ? M.tile : 0, count = (int)view->count, most = length - 2 * edge;
-        int tail = taskbar_end_lay(null, view, &M), lead = ends;
+        int tail = taskbar_end_lay(null, view, &M, -1), lead = ends;
 
         count = count > 0 && ui_grown_room(&taskbar_lay_room, 4 * sizeof(int), UI_TREE_GROWN, count) ? count : 0;
         int *widths = (int *)taskbar_lay_room.at, *titled = widths + count, *list = titled + count, *rank = list + count, listed = count, pinned = 0;
@@ -572,7 +695,7 @@ static fn taskbar_lay(struct ui_tree address_to t, const struct taskbar_view *vi
         n->size[c] = (struct ui_size){UI_FIXED, 1, 0, UI_TREE_MOST, 0};
         ui_tree_close(t);
         if (tail)
-                taskbar_end_lay(t, view, &M);
+                taskbar_end_lay(t, view, &M, -1);
         n = ui_tree_open(t);
         n->size[m] = (struct ui_size){UI_FIXED, tail && taskbar_v(TASKBAR_SPEC_DESKTOP) ? 0 : ends, 0, UI_TREE_MOST, 0};
         n->size[c] = (struct ui_size){UI_FIXED, 1, 0, UI_TREE_MOST, 0};
@@ -618,8 +741,11 @@ static struct ui_tree address_to taskbar_tree(const struct taskbar_view *view)
         struct taskbar_key key = {taskbar.shift, view->width, view->height, view->scale, view->x, view->y, (int)view->position, (int)view->count,
                                   view->lengths != null, taskbar.padding, taskbar.launcher != 0, language_rtl(),
                                   (taskbar.share_item != 0) | (taskbar.keyboard_item != 0) << 1 | (taskbar.notices_item != 0) << 2 |
-                                      (taskbar.mic_item != 0) << 3 | (taskbar.volume_item != 0) << 4 | (taskbar.battery_item != 0) << 5,
-                                  taskbar.layout, taskbar.scale, taskbar.owned, hash_fnv1a(2166136261u, taskbar.own, sizeof(taskbar.own)),
+                                      (taskbar.mic_item != 0) << 3 | (taskbar.volume_item != 0) << 4 | (taskbar.battery_item != 0) << 5 |
+                                      (taskbar.net != 0) << 6,
+                                  taskbar.layout | taskbar.mobile << 8, taskbar.scale, taskbar.owned,
+                                  hash_fnv1a(hash_fnv1a(hash_fnv1a(2166136261u, taskbar.own, sizeof(taskbar.own)), view->cut, sizeof(view->cut)),
+                                             &view->corner, sizeof(view->corner)) ^ (unsigned int)taskbar.least,
                                   2166136261u, 2166136261u, 0, taskbar_strip_from[0], taskbar_strip_follow, taskbar_tray_items_gen(),
                                   taskbar_tray_hidden(), taskbar_spaces_gen(), ui_apps.generation, ui_apps_pictures_made};
 
@@ -1203,12 +1329,90 @@ static void taskbar_battery_look(b64 now)
 // The compositor's loop asks when the battery is next to be looked at (the timer it arms), and looks when it is due.
 static b64 taskbar_battery_due(void) { return taskbar_battery_watch.next_ns; }
 
-static void taskbar_battery_tick(b64 now)
+/*
+        The link the status bar shows: a radio's (an interface up that has the kernel's wireless directory), its bars of four from the
+        link quality /proc/net/wireless gives it out of 70; else a wire's (any other interface up but the loopback); else none.
+*/
+#define TASKBAR_NET_WIRE 1
+#define TASKBAR_NET_RADIO 2
+#define TASKBAR_NET_QUALITY 70 // the most of a link's quality as the kernel's wireless extensions count it
+
+struct taskbar_net_look { int net; char radio[64]; };
+
+static b32 taskbar_net_visit(const char address_to name, address_any with)
+{
+        struct taskbar_net_look address_to look = (struct taskbar_net_look address_to)with;
+        char path[sizeof("/sys/class/net/") + 256 + sizeof("/operstate")], word[8];
+        bipolar handle;
+
+        if (string_equals((string_address)name, (string_address) "lo") ||
+            !string_join((p8 address_to)path, sizeof(path), "/sys/class/net/", (string_address)name, "/operstate") ||
+            file_slurp_once_at(AT_FDCWD, (string_address)path, (p8 address_to)word, sizeof(word)) < 2 || memory_compare(word, "up", 2))
+                return true;
+        if (!string_join((p8 address_to)path, sizeof(path), "/sys/class/net/", (string_address)name, "/wireless"))
+                return true;
+        handle = system_open_at(AT_FDCWD, (string_address)path, FILE_READ | O_DIRECTORY | O_CLOEXEC);
+        if (handle < 0)
+        {
+                look->net = look->net ? look->net : TASKBAR_NET_WIRE;
+                return true;
+        }
+        system_close(handle);
+        look->net = TASKBAR_NET_RADIO;
+        string_copy_bounded((string_address)look->radio, (string_address)name, sizeof(look->radio));
+        return false;
+}
+
+// The radio's bars from its line of /proc/net/wireless ("NAME: status quality. level. noise. ..."), 1 to 4 for a link that is up.
+static int taskbar_net_bars(const char address_to radio)
+{
+        char text[4096];
+        positive length = string_length((string_address)radio);
+        bipolar got = file_slurp_once_at(AT_FDCWD, (string_address) "/proc/net/wireless", (p8 address_to)text, sizeof(text));
+
+        for (bipolar at = 0; got > 0 && at < got; at++)
+        {
+                const char address_to line = text + at;
+                long quality = 0;
+                int field = 0;
+
+                while (*line == ' ')
+                        line++;
+                if (!memory_compare(line, radio, length) && line[length] == ':')
+                {
+                        for (line += length + 1; *line && *line != '\n' && field < 2; field += *line == ' ' && line[1] != ' ', line++)
+                                ;
+                        for (; *line >= '0' && *line <= '9'; line++)
+                                quality = quality * 10 + (*line - '0');
+                        quality = quality > TASKBAR_NET_QUALITY ? TASKBAR_NET_QUALITY : quality;
+                        return (int)(1 + quality * 3 / TASKBAR_NET_QUALITY);
+                }
+                while (at < got && text[at] != '\n')
+                        at++;
+        }
+        return 1;
+}
+
+// The status bar's link and battery looked at again: true when what it shows changed.
+static b32 taskbar_status_look(void)
+{
+        struct taskbar_net_look look = {0, {0}};
+        int was[4] = {taskbar.net, taskbar.net_bars, taskbar.battery_item, taskbar.battery_percent};
+
+        feedback_each("/sys/class/net", taskbar_net_visit, &look);
+        taskbar.net = look.net, taskbar.net_bars = look.net == TASKBAR_NET_RADIO ? taskbar_net_bars(look.radio) : 0;
+        taskbar_battery_refresh();
+        return was[0] != taskbar.net || was[1] != taskbar.net_bars || was[2] != taskbar.battery_item || was[3] != taskbar.battery_percent;
+}
+
+// Each second: the battery's notices, and the status bar's link and battery. True when the band shows another picture.
+static int taskbar_battery_tick(b64 now)
 {
         if (now < taskbar_battery_watch.next_ns)
-                return;
+                return 0;
         taskbar_battery_watch.next_ns = now + TASKBAR_BATTERY_EVERY_NS;
         taskbar_battery_look(now);
+        return taskbar.mobile && taskbar_status_look();
 }
 
 /* The wallpaper's accent and its moon drawn for the compositor. */
@@ -1352,6 +1556,26 @@ static void taskbar_status_cell(const struct taskbar_view *view, const struct ui
         const struct ui_node address_to band = &t->node[1], address_to mark = n->first >= 0 ? &t->node[n->first] : null;
         struct ui ui;
 
+        // The status bar's: the link's mark (a radio's bars, or a wire), the battery's (as full as it is) and the bell, a cell each.
+        if (taskbar.mobile)
+        {
+                struct taskbar_metrics M;
+                int at = 0, x, y;
+
+                taskbar_metrics_make(view, &M);
+                taskbar_band_ui(&ui, view, t);
+                x = n->x - band->x + (M.cell - M.glyph) / 2, y = n->y - band->y + (n->h - M.glyph) / 2;
+                if (taskbar.net)
+                        ui_icon(&ui, taskbar.net == TASKBAR_NET_RADIO ? UI_ICON_NETWORK : UI_ICON_WIRED, x + at++ * M.cell, y, M.glyph,
+                                taskbar.net == TASKBAR_NET_RADIO ? taskbar.net_bars : 0, ink | 0xff000000u);
+                if (taskbar.battery_item)
+                        ui_icon(&ui, UI_ICON_BATTERY, x + at++ * M.cell, y, M.glyph, taskbar.battery_percent, ink | 0xff000000u);
+                ui_icon(&ui, UI_ICON_BELL, x + at * M.cell, y, M.glyph, 0, ink | 0xff000000u);
+                if (taskbar.notices_item)
+                        ui_kit_dot(&ui, x + at * M.cell + M.glyph - ui_px(&ui, UI_DOT), y,
+                                   compositor_ink_role(taskbar.notices_severity == WINDOWS_ISSUE_ERROR ? UI_ERROR : UI_WARNING) | 0xff000000u);
+                return;
+        }
         if (!mark)
                 return;
         taskbar_band_ui(&ui, view, t);
@@ -1745,7 +1969,7 @@ static int taskbar_tick(void)
 
 static void taskbar_changed(void) { taskbar.stale = 1; }
 static int taskbar_stale(void) { return taskbar.stale; }
-static unsigned int taskbar_position(void) { return taskbar.position; }
+static unsigned int taskbar_position(void) { return taskbar.mobile ? TASKBAR_TOP : taskbar.position; }
 static void taskbar_position_default(unsigned int pos) { taskbar.position_default = taskbar.position = pos; }
 static int taskbar_display_all(void) { return taskbar.all; }
 static void taskbar_text_set(int edge) { taskbar.edge = edge != 0, taskbar.stale = 1; }
@@ -1754,7 +1978,13 @@ static int taskbar_launcher_on(void) { return taskbar.launcher; }
 static void taskbar_scenes_set(int on) { taskbar.scenes = on != 0, taskbar.stale = 1; }
 static int taskbar_scenes_on(void) { return taskbar.scenes; }
 static void taskbar_hide_set(int on) { taskbar.hide_fullscreen = on != 0; }
-static void taskbar_gone_set(int on) { taskbar.gone = on != 0; }
+// Mobile mode's status bar on or off (the compositor's mobile.c), at least least device pixels thick: a cutout's depth at the top.
+static void taskbar_mobile_set(int on, int least)
+{
+        least = on && least > 0 ? least : 0;
+        if ((on != 0) != (taskbar.mobile != 0) || least != taskbar.least)
+                taskbar.mobile = on != 0, taskbar.least = least, taskbar.stale = 1;
+}
 static void taskbar_scale_set(int p) { taskbar.scale = p >= TASKBAR_SCALE_LEAST && p <= TASKBAR_SCALE_MOST ? p : TASKBAR_SCALE_STANDARD, taskbar.stale = 1; }
 static void taskbar_padding_set(int p) { taskbar.padding = p >= 0 && p <= TASKBAR_PADDING_MOST ? p : TASKBAR_PADDING_STANDARD, taskbar.stale = 1; }
 static const char *taskbar_clock_other(void) { return taskbar.clock_12h ? "24h" : "12h"; }

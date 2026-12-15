@@ -264,6 +264,14 @@
 &panel {
 	compatible = "visionox,g2647fb105";
 
+	/*
+	 * Moonwater's (src/canvas/compositor/mobile.c): the waterdrop at the top
+	 * middle of the 1080x2340 panel, x y width height in its pixels, and its
+	 * corners' radius; Xiaomi's own values for this panel.
+	 */
+	moonwater,cutout = <467 0 146 72>;
+	moonwater,corner-radius = <102>;
+
 	vsn-supply = <&vreg_ibb>;
 	vsp-supply = <&vreg_lab>;
 };

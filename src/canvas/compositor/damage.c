@@ -2133,6 +2133,8 @@ static int compositor_launcher_in(const struct windows_launchers *said, const ch
         return -1;
 }
 
+static void compositor_mobile_view(int band, struct taskbar_view *view); // mobile.c: the status bar's cutout and corners
+
 // What the taskbar is given of the compositor, filled for each call: the output, the band's buffers and the windows'
 // tabs as compositor_windows lists them (the caller lists them first when they may have changed).
 static struct taskbar_view compositor_taskbar_view_for(int band)
@@ -2156,6 +2158,7 @@ static struct taskbar_view compositor_taskbar_view_for(int band)
         view.marks = compositor.marks;
         view.lengths = compositor.lengths;
         view.rows = compositor.listed;
+        compositor_mobile_view(band, &view);
         for (unsigned int at = 0; at < view.count; at++)
         {
                 int row = compositor.listed[at];

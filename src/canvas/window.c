@@ -575,6 +575,9 @@ struct windows
         int start_from[4];
         unsigned int start_from_row, start_from_stays, start_moves;
         unsigned long long start_from_at;
+        /* Mobile mode's room of each screen (the compositor's compositor_room): x, y, width and height of where a window may be, the
+           screen less the status bar, the cutouts and the round corners; a width of 0 elsewhere, where a window's room is the screen. */
+        int output_room[WINDOWS_OUTPUTS][4];
 };
 
 enum
@@ -582,7 +585,7 @@ enum
         WINDOWS_MODALITY_NONE = 0u, WINDOWS_MODALITY_KEYS = 1u, WINDOWS_MODALITY_POINTER = 2u, WINDOWS_MODALITY_TOUCH = 3u
 };
 
-#define WINDOWS_ABI 17u
+#define WINDOWS_ABI 18u
 #define WINDOWS_CLIP_NO 0x80000000u
 #define WINDOWS_CLIP_MOST (64ul << 20)
 #define WINDOWS_CLIP_DOOR "/run/moonwater/clip"
@@ -2810,6 +2813,27 @@ static string_address address_to window_asked_environment(void)
                 }
         environment[used] = null;
         return environment;
+}
+
+static unsigned int windows_output(const struct windows *table, unsigned int index, int *x, int *y, int *width, int *height);
+
+// Whether screen index has a room of mobile mode's (struct windows output_room).
+static int windows_roomed(const struct windows *table, unsigned int index)
+{
+        unsigned int count = __atomic_load_n(&table->outputs, __ATOMIC_ACQUIRE);
+
+        return count && count <= WINDOWS_OUTPUTS && index < count && __atomic_load_n(&table->output_room[index][2], __ATOMIC_ACQUIRE) > 0 &&
+               __atomic_load_n(&table->output_room[index][3], __ATOMIC_ACQUIRE) > 0;
+}
+
+// Where a window may be on screen index: its room in mobile mode, else the screen (windows_output).
+static unsigned int windows_output_room(const struct windows *table, unsigned int index, int *x, int *y, int *width, int *height)
+{
+        unsigned int at = windows_output(table, index, x, y, width, height);
+
+        if (windows_roomed(table, at))
+                *x = table->output_room[at][0], *y = table->output_room[at][1], *width = table->output_room[at][2], *height = table->output_room[at][3];
+        return at;
 }
 
 static void windows_name(const struct window_row *own, const char *name)

@@ -1541,6 +1541,8 @@ static void compositor_assist_close(void)
 
 /* ---- mode transitions, layers, float-for-drag ---- */
 
+static void compositor_screen_whole(const int *screen, int *part); // below: the whole of a screen a window may fill
+
 static void compositor_row_mode(int row, unsigned int arrange, int fullscreen, int screen)
 {
         unsigned int count, target, was;
@@ -1594,6 +1596,8 @@ static void compositor_row_mode(int row, unsigned int arrange, int fullscreen, i
                 compositor_space_exit_fullscreen(row, 0);
         if (target == COMPOSITOR_ROOM)
                 compositor_room(screens[on], part);
+        else if (target == COMPOSITOR_MAXIMIZED)
+                compositor_screen_whole(screens[on], part);
         else
                 compositor_screen_part(screens[on], target, part);
         compositor_arrange_rect(row, target, part);
@@ -1812,12 +1816,27 @@ static void compositor_first_place(int row, int *x, int *y)
         }
 }
 
+static void compositor_mobile_room(const int *screen, int *room); // mobile.c: the screen less its safe area and the status bar
+static void compositor_mobile_bar(void);                          // mobile.c: the status bar told of the screens
+
+// The whole of a screen a window may fill (a fullscreen or maximized one): the screen, or in mobile mode its room (mobile.c).
+static void compositor_screen_whole(const int *screen, int *part)
+{
+        if (compositor.mobile)
+                compositor_mobile_room(screen, part);
+        else
+                memory_copy(part, screen, 4 * sizeof(int));
+}
+
 static void compositor_room(const int *screen, int *room)
 {
         memory_copy(room, screen, 4 * sizeof(int));
-        // Mobile mode has no band: the room is the screen.
+        // Mobile mode's room is the screen less the status bar and what the panel's cutouts and corners take (mobile.c).
         if (compositor.mobile)
+        {
+                compositor_mobile_room(screen, room);
                 return;
+        }
         for (compositor.band_at = 0; compositor.band_at < compositor_bands(); compositor.band_at++)
         {
                 struct taskbar_view view = compositor_taskbar_view();
@@ -1837,11 +1856,24 @@ static void compositor_room(const int *screen, int *room)
 static void compositor_room_follow(void)
 {
         unsigned int count;
-        const int (*screens)[4] = compositor_screens(&count);
+        const int (*screens)[4];
         int room[4];
 
+        // In mobile mode the status bar is made for the screens as they are now first, and the windows that fill their screen follow
+        // its room as the room ones do: a turn, a screen's new size or the bar's new depth moves them all.
+        if (compositor.mobile)
+                compositor_mobile_bar();
+        screens = compositor_screens(&count);
         for (int row = 0; row < (int)compositor_rows_in_use; row++)
         {
+                if (compositor.mobile && compositor.showing[row] && compositor.arranged[row] == COMPOSITOR_MAXIMIZED)
+                {
+                        compositor_screen_whole(screens[compositor_center_screen(row, screens, count)], room);
+                        if (room[0] != compositor.x[row] || room[1] != compositor.y[row] || room[2] != (int)compositor.w[row] ||
+                            room[3] != (int)compositor.h[row])
+                                compositor_arrange_rect(row, COMPOSITOR_MAXIMIZED, room);
+                        continue;
+                }
                 if (!compositor.showing[row] || compositor.arranged[row] != COMPOSITOR_ROOM)
                         continue;
                 compositor_room(screens[compositor_center_screen(row, screens, count)], room);
@@ -3487,7 +3519,7 @@ static void compositor_space_carry_row(int row, int from, int to)
         if (compositor.fullscreen[row])
         {
                 int part[4];
-                compositor_screen_part(screens[to], COMPOSITOR_MAXIMIZED, part);
+                compositor_screen_whole(screens[to], part);
                 compositor_damage_row(row);
                 compositor.far_x[row] = part[0] + part[2], compositor.far_y[row] = part[1] + part[3];
                 compositor_put(row, part[0], part[1]);

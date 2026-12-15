@@ -1,7 +1,9 @@
 /*
         Mobile mode (the Canvas row Mobile mode, /root/canvas.mobile: auto, on or off). On, the desktop works as a phone does: every app's
-        window is a fullscreen Scene of its own (the fullscreen Spaces a game takes, manage.c), there is no taskbar and the room of a
-        window is the whole screen, and a screen with no scale of its own set is drawn at its density's (kms.c compositor_density_scale).
+        window is a fullscreen Scene of its own (the fullscreen Spaces a game takes, manage.c), the taskbar is a status bar always across
+        the top of the screen (taskbar.c's status bar, at least as deep as the cutout there), the room of a window is the screen less that
+        bar and the panel's cutouts and round corners (the safe area, below), and a screen with no scale of its own set is drawn at its
+        density's (kms.c compositor_density_scale).
         The home is the launcher kept up (launcher -k, WINDOW_RESIDENT) made the desktop's ground: the background layer over the whole
         screen, its apps laid out for a finger (launcher.c's home form, which it takes from the layer), never put away; it is what the
         desktop's Scene shows, and the logo key, the launcher's asks and a swipe up go to it.
@@ -46,6 +48,238 @@ static unsigned char compositor_mobile_made[WINDOWS];
 static int compositor_mobile_handset(void)
 {
         return machine_handset();
+}
+
+/* ---- the safe area: the screen less its cutouts, its round corners and the status bar ---- */
+
+/*
+        A phone's panel may have a cutout (a camera's notch, a hole) and round corners, and Linux says neither: its panel drivers and
+        the device tree's panel bindings describe the mode alone. So the phone's device tree says them in Moonwater's own properties
+        on its panel's node (mobile/devices): moonwater,cutout, four cells for each cutout, x, y, width and height in the panel's
+        pixels as it is scanned out unturned, and moonwater,corner-radius, one cell, the radius of its corners in those pixels. They are
+        read once from the node of the panel on the DSI bus (/sys/bus/mipi-dsi/devices/NAME/of_node), else from the tree's root, for a
+        panel the kernel shows as a plain framebuffer. A panel whose tree says nothing has no cutout and square corners.
+
+        The panel is the built-in screen's (outputs.c compositor_builtin_panel), or a handset's only screen. Each cutout belongs to the
+        edge of the screen nearest it, as the screen is turned now, and takes its depth from that edge; a corner of radius r takes
+        r(1 - 1/sqrt 2) from each edge, the least that keeps a rectangle's corner inside the arc. The status bar is at least as deep as
+        the cutouts at the top (taskbar_mobile_set), and the room of every window, the home's and the switcher's is the screen less the
+        bar and the rest (compositor_mobile_room).
+*/
+#define COMPOSITOR_MOBILE_DSI "/sys/bus/mipi-dsi/devices"
+#define COMPOSITOR_MOBILE_ROOT "/sys/firmware/devicetree/base"
+#define COMPOSITOR_MOBILE_CUTOUT "moonwater,cutout"
+#define COMPOSITOR_MOBILE_CORNER "moonwater,corner-radius"
+// A node's path and a property's: the bus's folder, a directory entry's name (255 bytes at most) and the rest.
+#define COMPOSITOR_MOBILE_PATH (sizeof(COMPOSITOR_MOBILE_DSI) + 256 + sizeof("/of_node/" COMPOSITOR_MOBILE_CORNER))
+
+static struct compositor_mobile_panel
+{
+        int read;       // looked for (once)
+        int cuts, radius;
+        int (*cut)[4];  // each cutout: x0, y0, x1, y1 in the unturned panel's pixels
+        unsigned long cut_bytes;
+} compositor_mobile_panel;
+
+// The screen's edges, as it is drawn: their order in the insets.
+enum { COMPOSITOR_MOBILE_TOP, COMPOSITOR_MOBILE_RIGHT, COMPOSITOR_MOBILE_BOTTOM, COMPOSITOR_MOBILE_LEFT };
+
+struct compositor_mobile_safe
+{
+        int inset[4]; // device pixels in from each edge (COMPOSITOR_MOBILE_TOP ...)
+        int notch;    // the depth of the cutouts at the top alone
+        int cut[2];   // their span along the top, from the screen's left (the same for none)
+        int radius;   // the corners' radius
+};
+
+static p32 compositor_mobile_cell(const p8 *bytes) { return (p32)bytes[0] << 24 | (p32)bytes[1] << 16 | (p32)bytes[2] << 8 | bytes[3]; }
+
+// A node's properties read: its cutouts, each four big-endian cells, and its corners' radius. True when it has either.
+static int compositor_mobile_panel_take(const char *node)
+{
+        struct compositor_mobile_panel *panel = &compositor_mobile_panel;
+        char path[COMPOSITOR_MOBILE_PATH];
+        p8 cells[16];
+        bipolar handle;
+
+        if (string_join((p8 *)path, sizeof(path), (string_address)node, "/", COMPOSITOR_MOBILE_CORNER) &&
+            file_read_once_at(AT_FDCWD, (string_address)path, cells, 4) == 4)
+                panel->radius = (int)(compositor_mobile_cell(cells) & 0xffffu);
+        if (!string_join((p8 *)path, sizeof(path), (string_address)node, "/", COMPOSITOR_MOBILE_CUTOUT) ||
+            (handle = system_open_at(AT_FDCWD, (string_address)path, FILE_READ | O_CLOEXEC)) < 0)
+                return panel->radius > 0;
+        while (system_read_retry((positive)handle, cells, sizeof(cells)) == (bipolar)sizeof(cells))
+        {
+                void *p = panel->cut;
+                p32 x = compositor_mobile_cell(cells), y = compositor_mobile_cell(cells + 4), w = compositor_mobile_cell(cells + 8),
+                    h = compositor_mobile_cell(cells + 12);
+
+                if (!w || !h || x > 0xffffu || y > 0xffffu || w > 0xffffu || h > 0xffffu)
+                        continue;
+                if (!mem_buf_grow(&p, &panel->cut_bytes, (unsigned long)(panel->cuts + 1) * sizeof(*panel->cut), MEM_BUF_GROW_2X))
+                        break;
+                panel->cut = (int (*)[4])p;
+                panel->cut[panel->cuts][0] = (int)x, panel->cut[panel->cuts][1] = (int)y;
+                panel->cut[panel->cuts][2] = (int)(x + w), panel->cut[panel->cuts][3] = (int)(y + h);
+                panel->cuts++;
+        }
+        system_close(handle);
+        return 1;
+}
+
+static b32 compositor_mobile_panel_visit(const char address_to name, address_any with)
+{
+        char node[COMPOSITOR_MOBILE_PATH];
+
+        (void)with;
+        return !(string_join((p8 *)node, sizeof(node), COMPOSITOR_MOBILE_DSI "/", (string_address)name, "/of_node") &&
+                 compositor_mobile_panel_take(node));
+}
+
+static void compositor_mobile_panel_read(void)
+{
+        struct compositor_mobile_panel *panel = &compositor_mobile_panel;
+
+        if (panel->read)
+                return;
+        panel->read = 1;
+        feedback_each(COMPOSITOR_MOBILE_DSI, compositor_mobile_panel_visit, null);
+        if (!panel->cuts && !panel->radius)
+                compositor_mobile_panel_take(COMPOSITOR_MOBILE_ROOT);
+        if (panel->cuts || panel->radius)
+        {
+                string_format(log, "compositor: the panel has %b cutouts and corners of %b pixels\n", (bipolar)panel->cuts, (bipolar)panel->radius);
+                log_flush();
+        }
+}
+
+// The screen the panel is: the built-in one, or a handset's only screen; -1 for none.
+static int compositor_mobile_panel_at(void)
+{
+        int count = compositor_output_count();
+
+        for (int at = 0; compositor.outputs && at < count; at++)
+                if (compositor_builtin_panel(compositor_output_name(at)))
+                        return at;
+        return count == 1 && compositor_mobile_handset() ? 0 : -1;
+}
+
+/*
+        A point of the unturned panel (pw by ph) where the screen turned by degrees shows it: windows_rotate_at's way back (it takes the
+        screen's point to the panel's).
+*/
+static void compositor_mobile_unturn(int pw, int ph, unsigned int degrees, int px, int py, int *x, int *y)
+{
+        if (degrees == 90)
+                *x = py, *y = pw - 1 - px;
+        else if (degrees == 180)
+                *x = pw - 1 - px, *y = ph - 1 - py;
+        else if (degrees == 270)
+                *x = ph - 1 - py, *y = px;
+        else
+                *x = px, *y = py;
+}
+
+// The safe area of screen at in mobile mode (none elsewhere, and none for a screen that is not the panel).
+static void compositor_mobile_safe_of(int at, struct compositor_mobile_safe *safe)
+{
+        const struct compositor_mobile_panel *panel = &compositor_mobile_panel;
+        unsigned int degrees;
+        int x, y, w, h, pw, ph, corner;
+
+        memory_zero(safe, sizeof(*safe));
+        if (!compositor.mobile || at < 0 || at != compositor_mobile_panel_at())
+                return;
+        compositor_mobile_panel_read();
+        compositor_output_rect(at, &x, &y, &w, &h);
+        degrees = compositor.outputs && at < (int)compositor.outputs ? compositor.output[at].degrees : 0;
+        pw = degrees == 90 || degrees == 270 ? h : w, ph = degrees == 90 || degrees == 270 ? w : h;
+        safe->radius = panel->radius;
+        corner = (int)(((long)panel->radius * 29289 + 99999) / 100000);
+        for (int edge = 0; edge < 4; edge++)
+                safe->inset[edge] = corner;
+        for (int k = 0; k < panel->cuts; k++)
+        {
+                int a[2], b[2], r[4], far[4], edge = 0;
+
+                compositor_mobile_unturn(pw, ph, degrees, panel->cut[k][0], panel->cut[k][1], &a[0], &a[1]);
+                compositor_mobile_unturn(pw, ph, degrees, panel->cut[k][2] - 1, panel->cut[k][3] - 1, &b[0], &b[1]);
+                r[0] = a[0] < b[0] ? a[0] : b[0], r[1] = a[1] < b[1] ? a[1] : b[1];
+                r[2] = (a[0] > b[0] ? a[0] : b[0]) + 1, r[3] = (a[1] > b[1] ? a[1] : b[1]) + 1;
+                r[0] = clamp(r[0], 0, w), r[2] = clamp(r[2], 0, w), r[1] = clamp(r[1], 0, h), r[3] = clamp(r[3], 0, h);
+                if (r[2] <= r[0] || r[3] <= r[1])
+                        continue;
+                // How far it is from each edge, and how deep it reaches from the one nearest it.
+                far[COMPOSITOR_MOBILE_TOP] = r[1], far[COMPOSITOR_MOBILE_RIGHT] = w - r[2];
+                far[COMPOSITOR_MOBILE_BOTTOM] = h - r[3], far[COMPOSITOR_MOBILE_LEFT] = r[0];
+                for (int e = 1; e < 4; e++)
+                        edge = far[e] < far[edge] ? e : edge;
+                {
+                        int depth = edge == COMPOSITOR_MOBILE_TOP ? r[3] : edge == COMPOSITOR_MOBILE_RIGHT ? w - r[0]
+                                    : edge == COMPOSITOR_MOBILE_BOTTOM ? h - r[1] : r[2];
+
+                        safe->inset[edge] = depth > safe->inset[edge] ? depth : safe->inset[edge];
+                        if (edge != COMPOSITOR_MOBILE_TOP)
+                                continue;
+                        safe->notch = depth > safe->notch ? depth : safe->notch;
+                        safe->cut[0] = safe->cut[1] > safe->cut[0] && safe->cut[0] < r[0] ? safe->cut[0] : r[0];
+                        safe->cut[1] = r[2] > safe->cut[1] ? r[2] : safe->cut[1];
+                }
+        }
+}
+
+// The screen at the rectangle screen (one of compositor_screens), -1 for none.
+static int compositor_mobile_screen_at(const int *screen)
+{
+        for (int at = 0, x, y, w, h; at < compositor_output_count(); at++)
+        {
+                compositor_output_rect(at, &x, &y, &w, &h);
+                if (x == screen[0] && y == screen[1] && w == screen[2] && h == screen[3])
+                        return at;
+        }
+        return -1;
+}
+
+/*
+        The room of a window in mobile mode (manage.c compositor_room and every whole-screen place there): the screen less its safe
+        area's insets, and less the status bar at the top on a screen that has one, whichever is deeper.
+*/
+static void compositor_mobile_room(const int *screen, int *room)
+{
+        struct compositor_mobile_safe safe;
+        int at = compositor_mobile_screen_at(screen), top, thick;
+
+        compositor_mobile_safe_of(at, &safe);
+        top = safe.inset[COMPOSITOR_MOBILE_TOP];
+        if (at >= 0 && at < compositor_bands() && (thick = taskbar_thick(compositor.scale)) > top)
+                top = thick;
+        room[0] = screen[0] + safe.inset[COMPOSITOR_MOBILE_LEFT], room[1] = screen[1] + top;
+        room[2] = screen[2] - safe.inset[COMPOSITOR_MOBILE_LEFT] - safe.inset[COMPOSITOR_MOBILE_RIGHT];
+        room[3] = screen[3] - top - safe.inset[COMPOSITOR_MOBILE_BOTTOM];
+        if (room[2] <= 0 || room[3] <= 0)
+                memory_copy(room, screen, 4 * sizeof(int));
+}
+
+// What a band's view is told of its screen's safe area (damage.c compositor_taskbar_view_for): the cutout's span and the corners.
+static void compositor_mobile_view(int band, struct taskbar_view *view)
+{
+        struct compositor_mobile_safe safe;
+
+        compositor_mobile_safe_of(band, &safe);
+        view->cut[0] = safe.cut[0], view->cut[1] = safe.cut[1], view->corner = safe.radius;
+}
+
+// The status bar told of mobile mode and of the depth of the cutout at the top of its screen (the first band's), and the band's
+// pixels made as large as it now is.
+static void compositor_mobile_bar(void)
+{
+        struct compositor_mobile_safe safe;
+
+        compositor_mobile_safe_of(0, &safe);
+        taskbar_mobile_set(compositor.mobile, safe.notch);
+        compositor_band_room();
+        compositor_tabs_changed();
+        compositor_table_outputs(); // the rooms the keyboard on the screen is docked in
 }
 
 // What the row asks (auto, on or off; auto when none is kept), into compositor.mobile. Read before the screens are taken, for their scale.
@@ -228,6 +462,7 @@ static int compositor_mobile_index(int row)
         return -1;
 }
 
+// The switcher's room: its screen's less the status bar and the safe area (compositor_mobile_room), where its cards and its apps are.
 static int compositor_mobile_screen(int s[4])
 {
         unsigned int count = 0;
@@ -236,7 +471,7 @@ static int compositor_mobile_screen(int s[4])
 
         if (screen < 0 || (unsigned int)screen >= count || screens[screen][2] <= 0 || screens[screen][3] <= 0)
                 return 0;
-        memory_copy(s, screens[screen], 4 * sizeof(int));
+        compositor_mobile_room(screens[screen], s);
         return 1;
 }
 
@@ -1085,9 +1320,10 @@ static void compositor_mobile_took(int row)
 }
 
 /*
-        The row read again (its group, session.c COMPOSITOR_SET_MOBILE, and at the start once the table is made): turned on, the band
-        slides away, the windows' room is the screen, the screens take their density's scale and every app's window is made fullscreen;
-        turned off, each is put back as it was and the band comes back.
+        The row read again (its group, session.c COMPOSITOR_SET_MOBILE, and at the start once the table is made): turned on, the band is
+        the status bar at the top, the windows' room is the screen's safe area under it, the screens take their density's scale and every
+        app's window is made fullscreen in that room; turned off, each is put back as it was (a window fullscreen of its own fills its
+        screen again) and the band is the desktop's again.
 */
 static void compositor_mobile_settings(void)
 {
@@ -1099,7 +1335,7 @@ static void compositor_mobile_settings(void)
         if (compositor.table)
                 compositor_table_publish(&compositor.table->undecorated, compositor.mobile != 0, 0, 0);
         compositor_sense_settings(); // the device turns the built-in screen, and the backlight follows the light, in mobile mode only
-        taskbar_gone_set(compositor.mobile);
+        compositor_mobile_bar();
         if (compositor_scenes_shown())
                 compositor_scenes_shut();
         if (!compositor.mobile)
@@ -1123,6 +1359,8 @@ static void compositor_mobile_settings(void)
                         if (compositor.showing[row] && compositor.fullscreen[row])
                                 compositor_fullscreen_off(row);
                 }
+                else if (!compositor.mobile && compositor.showing[row] && compositor.fullscreen[row])
+                        compositor_fullscreen_on(row, compositor_screen_of(row)); // fullscreen of its own: the whole screen again, not the room
                 if (compositor.mobile && compositor_mobile_home_row() < 0 && compositor_mobile_launcher(row))
                         compositor_mobile_home_take(row);
         }
