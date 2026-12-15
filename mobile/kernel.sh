@@ -12,10 +12,11 @@
 #           #> devices sm7150
 #
 #       Every file there is copied to the same path under linux/, and a device
-#       tree source among them is added to its directory's Makefile, so the
-#       kernel's own dtbs target builds it. These are the files a family's
-#       mainline work has that the kernel we build has not taken yet: device
-#       trees first, and drivers where the kernel has none. A family's files
+#       tree source or a driver's C file among them is added to its
+#       directory's Makefile, so the kernel's own build makes it. These are
+#       the files a family's mainline work has that the kernel we build has
+#       not taken yet: device trees first, and drivers where the kernel has
+#       none. A family's files
 #       leave once mainline has them.
 #
 #       A file the kernel already has is not overwritten: that would be a
@@ -66,31 +67,47 @@ sha256_of() {
         fi
 }
 
-#       A device tree source's Makefile line, the dtb-y line that builds it.
-#       The Makefile must already exist: a directory without one would have
-#       a new Makefile made with only this line, and nothing built from it.
-add_dtb() {
+#       The Makefile line that builds a file laid over the tree: dtb-y for a
+#       device tree source, and obj-y for a driver's C file, which is so
+#       built into the kernel with no Kconfig symbol of its own (a family's
+#       driver goes in only with the device tree that binds it). Anything
+#       else, such as a header or a .dtsi, is built by what includes it.
+build_line() {
+        case $1 in
+        */arch/*/boot/dts/*.dts) printf 'dtb-y += %s.dtb\n' "$(basename "$1" .dts)" ;;
+        */drivers/*.c) printf 'obj-y += %s.o\n' "$(basename "$1" .c)" ;;
+        esac
+}
+
+#       Adds a file's build line to its directory's Makefile. The Makefile
+#       must already exist: a directory without one would have a new
+#       Makefile made with only this line, and nothing built from it.
+add_build() {
+        line=$(build_line "$1")
+        [ -n "$line" ] || return 0
         makefile=$(dirname "$1")/Makefile
-        dtb=$(basename "$1" .dts).dtb
         [ -f "$makefile" ] || die "$makefile is missing: $1 has no Makefile to build it from"
-        if ! awk -v d="$dtb" '{ n = split($0, w, /[ =]/); if (w[n] == d) found = 1 } END { exit !found }' "$makefile"; then
+        #       Built already when any line of the Makefile ends in the same
+        #       target, whatever condition it is under.
+        if ! awk -v t="${line##* }" '{ n = split($0, w, /[ =]/); if (w[n] == t) found = 1 } END { exit !found }' "$makefile"; then
                 #       A Makefile whose last line has no newline gets one first,
                 #       or the line added would join the last one.
                 if [ -s "$makefile" ] && [ -n "$(tail -c 1 "$makefile")" ]; then
                         printf '\n' >> "$makefile"
                 fi
-                printf 'dtb-y += %s\n' "$dtb" >> "$makefile"
+                printf '%s\n' "$line" >> "$makefile"
         fi
 }
 
-#       Takes out the line add_dtb made. grep's status 1 is only "no line
+#       Takes out the line add_build made. grep's status 1 is only "no line
 #       left", and anything else stops here, so a Makefile that could not be
 #       read is never truncated.
-drop_dtb() {
+drop_build() {
+        line=$(build_line "$1")
+        [ -n "$line" ] || return 0
         makefile=$(dirname "$1")/Makefile
-        dtb=$(basename "$1" .dts).dtb
         [ -f "$makefile" ] || return 0
-        grep -vxF "dtb-y += $dtb" "$makefile" > "$makefile.new" || [ $? -eq 1 ] ||
+        grep -vxF "$line" "$makefile" > "$makefile.new" || [ $? -eq 1 ] ||
                 die "could not read $makefile"
         cat "$makefile.new" > "$makefile"
         rm -f -- "$makefile.new"
@@ -133,9 +150,7 @@ apply() {
                 LC_ALL=C sort -u "$manifest" | LC_ALL=C comm -23 - "$wanted" > "$stale"
                 while IFS= read -r path; do
                         case $path in */../*|../*|/*|'') die "refusing path $path" ;; esac
-                        case $path in
-                        arch/*/boot/dts/*.dts) drop_dtb "linux/$path" ;;
-                        esac
+                        drop_build "linux/$path"
                         rm -f -- "linux/$path"
                 done < "$stale"
         fi
@@ -154,9 +169,7 @@ apply() {
                 target=linux/$path
                 mkdir -p "$(dirname "$target")"
                 cmp -s "$root/$path" "$target" 2> /dev/null || cp "$root/$path" "$target"
-                case $path in
-                arch/*/boot/dts/*.dts) add_dtb "$target" ;;
-                esac
+                add_build "$target"
         done < "$pairs"
 
         mkdir -p artifacts
