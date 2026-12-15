@@ -32,7 +32,9 @@
 
         A command the phone answers only after a person confirms it on its
         screen (flashing unlock, for one) is waited for, up to fifteen
-        minutes, and the line says to look at the phone.
+        minutes, and the line says to look at the phone. A flash:, erase: or
+        format: is waited for as long: a big partition can be silent for
+        minutes while the phone writes it.
 */
 
 //      usbfs's requests, from linux/usbdevice_fs.h: _IOR('U', 15, unsigned)
@@ -41,16 +43,25 @@
 #define FASTBOOT_CLAIM 0x8004550fu
 #define FASTBOOT_BULK 0xc0185502u
 
-//      One usbfs transfer is at most this much: usbfs holds 16 MiB of
-//      transfers in flight by default, and a megabyte is all a bulk write
-//      needs to keep a USB 2 bootloader busy.
+//      A usbfs transfer starts at this much. The kernel places each one in a
+//      single contiguous allocation, and every usbfs transfer in the machine
+//      shares a 16 MiB budget, so a transfer it cannot place answers ENOMEM.
+//      That halves the transfer, as AOSP's fastboot does, down to the floor.
+//      The floor is the size AOSP falls back to, one every kernel accepts.
 #define FASTBOOT_PIECE 1048576u
+#define FASTBOOT_CHUNK_FLOOR 16384u
+
+//      usbfs's USBDEVFS_CLEAR_HALT, _IOR('U', 21, unsigned int): the halt a
+//      stalled endpoint is left in is cleared by this, the endpoint number
+//      given as the argument.
+#define FASTBOOT_CLEAR_HALT 0x80045515u
 
 //      How long a reply may stay silent. A working bootloader answers within
-//      a minute; a command the phone holds for a person to confirm on its
-//      screen gets fifteen.
+//      a minute. A flash, erase or format of a big partition can be silent for
+//      minutes, and a command the phone holds for a person to confirm on its
+//      screen can be silent for fifteen: those get the long wait.
 #define FASTBOOT_SILENCE 60000u
-#define FASTBOOT_USER_WAIT 900000u
+#define FASTBOOT_LONG_WAIT 900000u
 
 //      The download limit when the bootloader gives no usable number for
 //      either limit. A phone that will not take a piece of this size answers
@@ -71,27 +82,51 @@ typedef struct fastboot_link
 {
         bipolar fd;
         p32 out, in;
+        positive chunk;         // the most one usbfs transfer carries now
 } fastboot_link;
 
-static bipolar fastboot_transfer(fastboot_link address_to phone, p32 endpoint, address_any data, positive length,
-                                 p32 milliseconds)
+static bipolar fastboot_bulk_once(fastboot_link address_to phone, p32 endpoint, address_any data, positive length,
+                                  p32 milliseconds)
 {
         fastboot_bulk bulk = {endpoint, (p32)length, milliseconds, 0, (p64)(positive)data};
 
         return (bipolar)system_call_3(syscall(ioctl), (positive)phone->fd, FASTBOOT_BULK, (positive)address_of bulk);
 }
 
-//      Writes all of data, a megabyte of transfer at a time. usbfs says how
+//      A bulk transfer. A stalled endpoint answers EPIPE, and every transfer
+//      after it fails the same way until its halt is cleared, so the halt is
+//      cleared and the transfer tried once more. A second stall is the answer.
+static bipolar fastboot_transfer(fastboot_link address_to phone, p32 endpoint, address_any data, positive length,
+                                 p32 milliseconds)
+{
+        bipolar got = fastboot_bulk_once(phone, endpoint, data, length, milliseconds);
+        p32 number = endpoint;
+
+        if (got != -EPIPE)
+                return got;
+        if (system_call_3(syscall(ioctl), (positive)phone->fd, FASTBOOT_CLEAR_HALT, (positive)address_of number) < 0)
+                return got;
+        return fastboot_bulk_once(phone, endpoint, data, length, milliseconds);
+}
+
+//      Writes all of data, a transfer of phone->chunk at a time. usbfs says how
 //      much the bootloader took, which can be less than was asked: the rest
-//      is sent again from where it stopped.
+//      is sent again from where it stopped. A transfer the kernel cannot place
+//      (ENOMEM) halves the chunk for the rest of the session, down to the
+//      floor, and is sent again at the new size.
 static bool fastboot_send(fastboot_link address_to phone, address_any data, positive length, p32 milliseconds)
 {
         p8 address_to at = (p8 address_to)data;
 
         while (length > 0)
         {
-                positive piece = length < FASTBOOT_PIECE ? length : FASTBOOT_PIECE;
+                positive piece = length < phone->chunk ? length : phone->chunk;
                 bipolar sent = fastboot_transfer(phone, phone->out, at, piece, milliseconds);
+                if (sent == -ENOMEM && phone->chunk > FASTBOOT_CHUNK_FLOOR)
+                {
+                        phone->chunk = phone->chunk / 2 < FASTBOOT_CHUNK_FLOOR ? FASTBOOT_CHUNK_FLOOR : phone->chunk / 2;
+                        continue;
+                }
                 if (sent <= 0 || (positive)sent > piece)
                         return false;
                 at += sent;
@@ -171,15 +206,22 @@ static fn fastboot_put_le(p8 address_to at, positive value, positive bytes)
 static p32 fastboot_le16(p8 address_to at) { return (p32)at[0] | (p32)at[1] << 8; }
 
 //      Copies what follows OKAY into value, which has room bytes, and ends it
-//      with a zero. Nothing is copied into a value of no room.
+//      with a zero. Nothing is copied into a value of no room. Spaces before
+//      it and the spaces, tabs and line ends after it are dropped: some
+//      bootloaders end a value with a carriage return, and the value is what
+//      a script compares.
 static fn fastboot_copy(p8 address_to value, positive room, string_address from)
 {
         positive at = 0;
 
         if (room == 0)
                 return;
+        while (fastboot_space(*from))
+                from++;
         for (; from[at] && at + 1 < room; at++)
                 value[at] = (p8)from[at];
+        while (at > 0 && fastboot_space(value[at - 1]))
+                at--;
         value[at] = 0;
 }
 
@@ -199,6 +241,30 @@ static bool fastboot_waits_for_user(string_address command)
                fastboot_starts(command, (string_address)"flashing lock") ||
                fastboot_starts(command, (string_address)"oem unlock") ||
                fastboot_starts(command, (string_address)"oem lock");
+}
+
+//      The commands whose answer can take minutes: writing, erasing and
+//      formatting a partition, and the ones a person confirms. AOSP's
+//      fastboot notes that INFO lines come during flash and erase "if they
+//      are backed by slow media like NAND/NOR flash", and its reads have no
+//      timeout at all; these are given the long wait rather than the minute.
+static bool fastboot_waits_long(string_address command)
+{
+        return fastboot_starts(command, (string_address)"flash:") ||
+               fastboot_starts(command, (string_address)"erase:") ||
+               fastboot_starts(command, (string_address)"format:") || fastboot_waits_for_user(command);
+}
+
+//      Whether an answer is text the bootloader wrote: printable bytes, with
+//      tabs and line ends allowed. A Qualcomm in 9008 mode or a MediaTek in
+//      BROM or preloader mode answers in bytes of its own, and that is said
+//      as such, not printed as garbage.
+static bool fastboot_is_text(p8 address_to answer, positive length)
+{
+        for (positive i = 0; i < length; i++)
+                if ((answer[i] < 0x20 && answer[i] != '\t' && answer[i] != '\r' && answer[i] != '\n') || answer[i] >= 0x7f)
+                        return false;
+        return true;
 }
 
 //      One INFO or TEXT line: the bootloader's own "(bootloader) " prefix is
@@ -249,7 +315,7 @@ static bipolar fastboot_answer(fastboot_link address_to phone, string_address co
                                positive room, bool report)
 {
         p8 answer[257];
-        p32 silence = fastboot_waits_for_user(command) ? FASTBOOT_USER_WAIT : FASTBOOT_SILENCE;
+        p32 silence = fastboot_waits_long(command) ? FASTBOOT_LONG_WAIT : FASTBOOT_SILENCE;
 
         for (;;)
         {
@@ -258,9 +324,11 @@ static bipolar fastboot_answer(fastboot_link address_to phone, string_address co
                         continue;
                 if (got < 0)
                 {
-                        if (report)
-                                string_format(log_error, "fastboot: no answer to '%s' in %p seconds: the phone went away or hung\n",
+                        if (report && got == -ETIMEDOUT)
+                                string_format(log_error, "fastboot: no answer to '%s' in %p seconds: the phone is silent or hung. A phone on a USB 3 port, or behind a hub, can go quiet: plug it straight into a USB 2 port and try again\n",
                                               command, (positive)silence / 1000);
+                        else if (report)
+                                string_format(log_error, "fastboot: the phone went away during '%s' (error %p)\n", command, (positive)(-got));
                         return -1;
                 }
                 if (got < 4)
@@ -286,9 +354,9 @@ static bipolar fastboot_answer(fastboot_link address_to phone, string_address co
                 if (!memory_compare(answer, "DATA", 4))
                 {
                         bool good;
-                        p32 size = fastboot_hex(rest, address_of good);
+                        positive size = fastboot_number(rest, address_of good);
 
-                        if (good)
+                        if (good && size <= 0xffffffffu)
                                 return (bipolar)size;
                         if (report)
                                 string_format(log_error, "fastboot: '%s' was told a size it cannot read: %s\n", command, rest);
@@ -298,6 +366,9 @@ static bipolar fastboot_answer(fastboot_link address_to phone, string_address co
                 {
                         if (!memory_compare(answer, "FAIL", 4))
                                 string_format(log_error, "fastboot: '%s' failed: %s\n", command, rest);
+                        else if (!fastboot_is_text(answer, (positive)got))
+                                string_format(log_error, "fastboot: '%s' got bytes that are not fastboot. The phone is not in fastboot: a Qualcomm in 9008 mode, or a MediaTek in BROM or preloader mode, answers so\n",
+                                              command);
                         else
                                 string_format(log_error, "fastboot: '%s' got an answer it does not know: %s\n", command, answer);
                 }
@@ -315,7 +386,7 @@ static bipolar fastboot_command(fastboot_link address_to phone, string_address c
         if (fastboot_waits_for_user(command))
         {
                 string_format(log_error, "fastboot: look at the phone: '%s' waits for you to confirm it on its screen, for up to %p minutes\n",
-                              command, (positive)FASTBOOT_USER_WAIT / 60000);
+                              command, (positive)FASTBOOT_LONG_WAIT / 60000);
                 log_flush();
         }
         if (!fastboot_send(phone, command, length, 10000))
@@ -868,6 +939,7 @@ static b32 build_fastboot(string_address device, string_address interface, strin
                 fastboot_open_failed(device, (bipolar)phone.fd);
                 return 1;
         }
+        phone.chunk = FASTBOOT_PIECE;
         claimed = (bipolar)system_call_3(syscall(ioctl), (positive)phone.fd, FASTBOOT_CLAIM, (positive)address_of number);
         if (claimed < 0)
         {
