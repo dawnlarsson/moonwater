@@ -19,7 +19,10 @@
 #       (mobile/devices/FAMILY/kernel, laid over linux/ by the pre hook) and a line
 #       below naming the boot image its bootloader takes (packed by the post
 #       hook). The same Image is dist/bootaa64.efi for a phone whose
-#       bootloader chains to UEFI.
+#       bootloader chains to UEFI. A build for one phone (build.sh --device
+#       NAME, or --on phone with the phone in fastboot) lays only its family,
+#       packs only its rows, and drops the platforms and drivers only other
+#       devices' trees bind (mobile/kernel.sh); --all-phones builds them all.
 #
 #       A phone has no serial port anyone can reach -- toco's debug UART pins
 #       are wired as SPI -- so the way in is the screen the bootloader left

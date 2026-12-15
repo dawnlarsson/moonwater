@@ -5,6 +5,7 @@
 #           sh mobile/phone.sh boot [NAME]      run this build
 #           sh mobile/phone.sh install [NAME]   run it, and make it what the phone boots
 #           sh mobile/phone.sh info             what the phone says of itself
+#           sh mobile/phone.sh product          its codename, if one is in fastboot now
 #
 #       A phone whose profile row names a chain loader (U-Boot) runs
 #       Moonwater as an install in its userdata partition, booted as EFI:
@@ -835,8 +836,21 @@ samsung_main() {
 
 mode=${1:-}
 name=${2:-}
-case $mode in boot | install | info) ;; *) die "usage: sh mobile/phone.sh boot|install|info [NAME]" ;; esac
+case $mode in boot | install | info | product) ;; *) die "usage: sh mobile/phone.sh boot|install|info|product [NAME]" ;; esac
 case $name in *[!a-z0-9_-]*) die "not a phone's name: $name" ;; esac
+
+#       What the phone in fastboot is, for build.sh to build for it alone:
+#       one getvar, and only of a phone in fastboot now. Nothing is waited for
+#       and nothing is written; no phone, or one that does not answer, prints
+#       nothing.
+if [ "$mode" = product ]; then
+        find_phone || exit 0
+        [ -x ./build ] || exit 0
+        said=$(fb getvar:product 2> /dev/null | sed "s/^ *//") || exit 0
+        case $said in '' | *[!A-Za-z0-9_.-]*) exit 0 ;; esac
+        printf '%s\n' "$said"
+        exit 0
+fi
 
 if ! wait_start 1; then
         say "waiting for a phone in fastboot on $(hostname), or a Samsung in Download mode: with the phone off, hold power and the volume key its fastboot takes (volume down on most phones, volume up on some, both volume keys together on a few) until it says FASTBOOT. A Samsung: its own key combination for Download mode"

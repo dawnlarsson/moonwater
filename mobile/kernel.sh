@@ -4,6 +4,7 @@
 #
 #           sh mobile/kernel.sh apply       (the profile's pre hook)
 #           sh mobile/kernel.sh pack [IMAGE] (the profile's post hook)
+#           sh mobile/kernel.sh target NAME PROFILE  (the rows NAME builds)
 #
 #       apply: phones and boards, the files Linux does not have yet, laid
 #       over linux/. mobile/devices/FAMILY/kernel/ is shaped like the kernel
@@ -24,6 +25,42 @@
 #       copied on an earlier build that no family names now are removed
 #       (artifacts/devices.applied), so dropping a family drops its files, and
 #       a device tree dropped takes its line out of the Makefile with it.
+#
+#       A build for one phone (MOONWATER_PHONE=NAME in the environment, which
+#       build.sh --device NAME sets, and --on phone sets from what the phone
+#       in fastboot says it is) is slim. NAME is a profile row's, every
+#       panel's row of a product (davinci is davinci-samsung and
+#       davinci-visionox), or a phone list row's NAME, PRODUCT or CODENAME
+#       that a profile row shares a device tree with. Only the families that
+#       carry those rows' device trees are laid, and once they are, the
+#       kernel's configuration (configured already: the pre hook runs after
+#       olddefconfig) loses what other devices need and this one does not:
+#
+#       - every platform switch (arch/arm64/Kconfig.platforms) but the ones
+#         the phone's device tree directory is built under;
+#       - every driver another arm64 device tree binds and this phone's does
+#         not. The phone's device trees are built and read back, every
+#         compatible string in them is a need, and the compatible strings of
+#         every arm64 device tree source are what some device has. A
+#         driver's strings come from its of_device_id tables, and its option
+#         from the Makefile line that builds its file, the way the kernel's
+#         scripts/dtc/dt_to_config pairs them (that script runs git grep,
+#         and the tree here is no git checkout). A driver stays when its
+#         file is built with no option of its own (obj-y), when this phone
+#         names any of its strings, when any of them has no vendor
+#         (simple-framebuffer, gpio-keys: a bootloader adds such nodes), when
+#         it has another way to bind (a PCI, USB, ACPI, platform or other id
+#         table, or a platform: alias), or when it reads the machine's own
+#         compatible.
+#
+#       olddefconfig then takes out what only those had under them, and puts
+#       back what a kept option selects. A driver this phone's tree binds
+#       that went with them stood on something cut: the cut options it
+#       depends on, or that selected what it depends on, are given back (the
+#       kernel's Kconfig files say which) and the cut made again. When
+#       nothing cut explains the loss, the whole configuration is put back,
+#       and the build is every driver's, as it is with no NAME. What was cut
+#       is said, and kept in artifacts/slim/.
 #
 #       pack: each phone's device tree, and the boot image its bootloader
 #       takes. A profile lists its phones, one line each:
@@ -130,17 +167,384 @@ drop_build() {
         rm -f -- "$makefile.new"
 }
 
+#       The profile's phone rows, NAME DTB HEADER [CHAIN URL SHA256], from a
+#       composed configuration or a profile itself.
+rows_in() {
+        sed -n 's/^#> phone //p' "$1"
+}
+
+#       The profile rows a phone named NAME builds, one name a line, from the
+#       rows of FILE: the row NAME; else every row NAME-PANEL (a product that
+#       shipped with more than one panel); else the rows whose device tree is
+#       that of a phone list row whose NAME, PRODUCT or CODENAME is NAME, or
+#       which are named for that row's PRODUCT. Nothing when none is.
+target_names() {
+        want=$1 file=$2
+        case $want in '' | *[!A-Za-z0-9_.-]*) return 0 ;; esac
+        found=$(rows_in "$file" | awk -v w="$want" '$1 == w { print $1 }')
+        [ -n "$found" ] || found=$(rows_in "$file" | awk -v w="$want" 'index($1, w "-") == 1 { print $1 }')
+        if [ -z "$found" ] && [ -f mobile/phones ]; then
+                listed=$(awk -v w="$want" '/^#/ || NF == 0 { next }
+                        $1 == w || $2 == w || $3 == w { print $4, ($2 == "-" ? "" : $2) }' mobile/phones)
+                [ -z "$listed" ] || found=$(rows_in "$file" | awk -v listed="$listed" '
+                        BEGIN { n = split(listed, l, "\n"); for (i = 1; i <= n; i++) { split(l[i], f, " "); dtb[f[1]] = 1; if (f[2] != "") product[f[2]] = 1 } }
+                        { p = $1; sub(/-.*/, "", p) }
+                        ($2 in dtb) || ($1 in product) || (p in product) { print $1 }')
+        fi
+        [ -z "$found" ] || printf '%s\n' "$found" | awk '!seen[$0]++'
+}
+
+#       The device families (mobile/devices/FAMILY) that carry the source of
+#       one of the device trees named, each once. A tree Linux has needs none.
+families_for() {
+        for dtb; do
+                for dir in mobile/devices/*/kernel; do
+                        [ -f "$dir/arch/arm64/boot/dts/${dtb%.dtb}.dts" ] || continue
+                        family=${dir#mobile/devices/}
+                        printf '%s\n' "${family%/kernel}"
+                done
+        done | awk '!seen[$0]++' | tr '\n' ' '
+}
+
+#       The phone this build is for, as profile row names on one line, or
+#       nothing for every phone. A NAME that names no row stops the build: it
+#       was asked for, and building every phone instead would hide that.
+slim_target() {
+        want=${MOONWATER_PHONE:-}
+        [ -n "$want" ] || return 0
+        names=$(target_names "$want" artifacts/.config)
+        [ -n "$names" ] || die "no phone $want in the profile's #> phone rows or the phone list: the phones are $(rows_in artifacts/.config | awk '{ print $1 }' | tr '\n' ' ')"
+        printf '%s\n' "$names" | tr '\n' ' '
+}
+
+#       The strings of every compatible property in the device tree source on
+#       stdin, one a line: a property may run over several lines to its ';'.
+compat_strings() {
+        awk '
+        !on && /(^|[^A-Za-z0-9_-])compatible[ \t]*=/ { on = 1; sub(/.*compatible[ \t]*=/, "") }
+        on {
+                rest = $0
+                while (match(rest, /"[^"]*"/)) {
+                        print substr(rest, RSTART + 1, RLENGTH - 2)
+                        rest = substr(rest, RSTART + RLENGTH)
+                }
+                if (index($0, ";")) on = 0
+        }'
+}
+
+#       The drivers of drivers/ and sound/, as "CONFIG_X STRING" for each
+#       compatible string a driver's of_device_id tables hold and each option
+#       that builds its file, and "CONFIG_X !" for a driver that stays
+#       whatever the phone's tree says (another id table, a platform: alias,
+#       a match on the machine). A file's option is read off the Makefile line
+#       that names its object, following a composite object (foo-y +=
+#       file.o) to the line that builds foo.o; a file built with no option of
+#       its own (obj-y) has none, and is never cut.
+driver_map() {
+        out=$1
+        find linux/drivers linux/sound \( -name Makefile -o -name Kbuild \) -type f > "$out.makefiles" ||
+                die "could not list the kernel's Makefiles"
+        #       grep says 1 for a batch of files with none in them, which is
+        #       no failure: an empty list is.
+        find linux/drivers linux/sound -name '*.c' -type f -exec grep -l '\.compatible[[:space:]]*=' {} + > "$out.files" || :
+        [ -s "$out.files" ] || die "could not list the kernel's device tree drivers"
+        xargs awk '
+        function flush() { if (file != "" && why != "") print "K", file, why; why = "" }
+        FNR == 1 { flush(); file = FILENAME }
+        /\.compatible[ \t]*=[ \t]*"/ {
+                rest = $0
+                while (match(rest, /\.compatible[ \t]*=[ \t]*"[^"]*"/)) {
+                        s = substr(rest, RSTART, RLENGTH)
+                        sub(/^[^"]*"/, "", s)
+                        sub(/"$/, "", s)
+                        if (s != "") print "C", file, s
+                        rest = substr(rest, RSTART + RLENGTH)
+                }
+        }
+        match($0, /struct[ \t]+[a-z0-9_]+_device_id/) {
+                kind = substr($0, RSTART, RLENGTH)
+                sub(/^struct[ \t]+/, "", kind)
+                sub(/_device_id$/, "", kind)
+                if (kind !~ /^(of|i2c|spi|spmi)$/) why = kind
+        }
+        /MODULE_ALIAS\("platform:/ { why = "alias" }
+        /of_machine_|of_root|of_find_node_by_path\("\/"\)/ { why = "machine" }
+        END { flush() }
+        ' < "$out.files" > "$out.drivers" || die "could not read the kernel's device tree drivers"
+        awk -v list="$out.makefiles" '
+        function norm(p) { while (sub(/\/\.\//, "/", p)) ; return p }
+        function parse(dir, s,    lhs, rhs, cfg, name, kind, n, w, i) {
+                if (!match(s, /^[ \t]*[A-Za-z0-9_.$()-]+[ \t]*[+:]?=/)) return
+                lhs = substr(s, RSTART, RLENGTH)
+                rhs = substr(s, RSTART + RLENGTH)
+                sub(/[ \t]*[+:]?=$/, "", lhs)
+                sub(/^[ \t]*/, "", lhs)
+                cfg = "-"
+                if (match(lhs, /-\$\(CONFIG_[A-Za-z0-9_]+\)$/)) {
+                        cfg = substr(lhs, RSTART + 3, RLENGTH - 4)
+                        name = substr(lhs, 1, RSTART - 1)
+                } else if (match(lhs, /-(y|m|objs)$/)) {
+                        name = substr(lhs, 1, RSTART - 1)
+                } else return
+                kind = name == "obj" ? "o" : "p"
+                n = split(rhs, w, /[ \t]+/)
+                for (i = 1; i <= n; i++)
+                        if (w[i] ~ /^[A-Za-z0-9_.\/-]+\.o$/)
+                                gate[norm(dir "/" w[i])] = gate[norm(dir "/" w[i])] "\n" kind " " cfg " " norm(dir "/" name ".o")
+        }
+        #       The options that build an object, blank-separated, and "!"
+        #       among them when some line builds it with no option.
+        function resolve(key,    recs, n, i, f, got) {
+                if (key in busy) return ""
+                busy[key] = 1
+                got = ""
+                n = split(gate[key], recs, "\n")
+                for (i = 2; i <= n; i++) {
+                        split(recs[i], f, " ")
+                        if (f[2] != "-") got = got " " f[2]
+                        else if (f[1] == "p") got = got resolve(f[3])
+                        else got = got " !"
+                }
+                delete busy[key]
+                return got
+        }
+        BEGIN {
+                while ((getline mk < list) > 0) {
+                        dir = mk
+                        sub(/\/[^\/]*$/, "", dir)
+                        text = ""
+                        while ((getline l < mk) > 0) {
+                                if (l ~ /\\$/) { text = text substr(l, 1, length(l) - 1) " "; continue }
+                                parse(dir, text l)
+                                text = ""
+                        }
+                        if (text != "") parse(dir, text)
+                        close(mk)
+                }
+        }
+        {
+                file = $2
+                if (!(file in opts)) {
+                        obj = file
+                        sub(/\.c$/, ".o", obj)
+                        opts[file] = resolve(obj)
+                }
+                if (opts[file] == "" || opts[file] ~ /!/) next
+                n = split(opts[file], o, " ")
+                for (i = 1; i <= n; i++) print o[i], ($1 == "K" ? "!" : $3)
+        }
+        ' "$out.drivers" | LC_ALL=C sort -u > "$out" || die "could not pair the drivers with their options"
+        rm -f "$out.makefiles" "$out.files" "$out.drivers"
+}
+
+#       What the kernel's Kconfig files say of each option, one fact a line:
+#       "dep SYM OTHER" where SYM's depends on lines, or an if block around
+#       it, name OTHER, and "sel SYM OTHER" where SYM selects OTHER. A help
+#       text runs until a line that starts at the margin or a new entry.
+kconfig_graph() {
+        find linux -name 'Kconfig*' -type f ! -path 'linux/tools/*' -exec awk '
+        function names(expr, into,    rest, got) {
+                rest = expr
+                got = ""
+                while (match(rest, /[A-Z][A-Z0-9_]*[A-Z0-9]/)) {
+                        got = got " " substr(rest, RSTART, RLENGTH)
+                        rest = substr(rest, RSTART + RLENGTH)
+                }
+                return got
+        }
+        FNR == 1 { cur = ""; depth = 0; help = 0 }
+        help && /^[^ \t]|^[ \t]*(menu)?config[ \t]/ { help = 0 }
+        help { next }
+        /^[ \t]*(menu)?config[ \t]+[A-Za-z0-9_]+/ {
+                cur = $2
+                for (i = 1; i <= depth; i++) {
+                        m = split(cond[i], w, " ")
+                        for (j = 1; j <= m; j++) print "dep", cur, w[j]
+                }
+                next
+        }
+        /^[ \t]*(choice|endchoice|comment|menu|endmenu|source|mainmenu)([ \t]|$)/ { cur = ""; next }
+        /^if[ \t]/ { cond[++depth] = names(substr($0, 3)); next }
+        /^endif/ { if (depth) depth--; next }
+        /^[ \t]+(---)?help(---)?[ \t]*$/ { help = 1; next }
+        cur != "" && /^[ \t]+depends[ \t]+on[ \t]/ {
+                sub(/^[ \t]+depends[ \t]+on[ \t]/, "")
+                m = split(names($0), w, " ")
+                for (j = 1; j <= m; j++) print "dep", cur, w[j]
+                next
+        }
+        cur != "" && /^[ \t]+select[ \t]+[A-Za-z0-9_]+/ { print "sel", cur, $2 }
+        ' {} + > "$1" || die "could not read the kernel's Kconfig files"
+}
+
+#       The options set (y or m) in a kernel configuration, one a line.
+options_on() {
+        sed -n 's/^\(CONFIG_[A-Za-z0-9_]*\)=[ym]$/\1/p' "$1" | LC_ALL=C sort -u
+}
+
+#       Cuts linux/.config to the phone whose device trees are named.
+slim_cut() {
+        label=$1
+        shift
+        dir=artifacts/slim
+        mkdir -p "$dir"
+        flags=$(key make_flags)
+        [ -f linux/.config ] || die "no linux/.config: the kernel is not configured"
+        slim_undo
+        rm -f "$dir/kconfig" "$dir/given.back"
+        : > "$dir/given.back"
+        cp linux/.config "$dir/config.full"
+        options_on linux/.config > "$dir/on.before"
+
+        #       The phone's own trees, built and read back with the kernel's
+        #       dtc: what the phone has, every node, disabled ones too, since
+        #       a bootloader may turn one on.
+        (cd linux && make -s $flags "$@") || die "the device trees of $label did not build"
+        : > "$dir/need.dts"
+        for dtb; do
+                linux/scripts/dtc/dtc -q -I dtb -O dts "linux/arch/arm64/boot/dts/$dtb" >> "$dir/need.dts" ||
+                        die "could not read $dtb back"
+        done
+        compat_strings < "$dir/need.dts" | LC_ALL=C sort -u > "$dir/need.compatible"
+        #       What any arm64 device has: every device tree source, the
+        #       families' included, laid or not.
+        find linux/arch/arm64/boot/dts mobile/devices/*/kernel/arch/arm64/boot/dts \
+                \( -name '*.dts' -o -name '*.dtsi' \) -type f -exec cat {} + |
+                compat_strings | LC_ALL=C sort -u > "$dir/all.compatible" ||
+                die "could not read the arm64 device trees"
+        driver_map "$dir/drivers"
+
+        #       The platform switches the phone's trees are built under: the
+        #       options on the dtb- lines of their directories' Makefiles.
+        for dtb; do
+                sed -n 's/^dtb-\$(CONFIG_\([A-Za-z0-9_]*\)).*/CONFIG_\1/p' "linux/arch/arm64/boot/dts/${dtb%/*}/Makefile"
+        done | LC_ALL=C sort -u > "$dir/platforms.need"
+        sed -n 's/^config \([A-Za-z0-9_]*\)$/CONFIG_\1/p' linux/arch/arm64/Kconfig.platforms |
+                LC_ALL=C sort -u > "$dir/platforms.all"
+        [ -s "$dir/platforms.need" ] || die "no platform switch builds the device trees of $label"
+
+        awk -v dir="$dir" '
+        FILENAME == dir "/need.compatible" { need[$0] = 1; next }
+        FILENAME == dir "/all.compatible" { have[$0] = 1; next }
+        FILENAME == dir "/on.before" { on[$0] = 1; next }
+        FILENAME == dir "/platforms.need" { platform_need[$0] = 1; next }
+        FILENAME == dir "/platforms.all" { if (($0 in on) && !($0 in platform_need)) print "platform", $0; next }
+        {
+                if ($2 == "!") keep[$1] = 1
+                else if ($2 in need) wanted[$1] = 1
+                else if ($2 !~ /,/) keep[$1] = 1
+                else if ($2 in have) other[$1] = 1
+        }
+        END {
+                for (o in other) if ((o in on) && !(o in keep) && !(o in wanted)) print "driver", o
+                for (o in wanted) if (o in on) print "needed", o
+        }
+        ' "$dir/need.compatible" "$dir/all.compatible" "$dir/on.before" "$dir/platforms.need" \
+                "$dir/platforms.all" "$dir/drivers" | LC_ALL=C sort > "$dir/decided" ||
+                die "could not decide the cut"
+        awk '$1 != "needed" { print $2 }' "$dir/decided" | LC_ALL=C sort > "$dir/cut.asked"
+        awk '$1 == "needed" { print $2 }' "$dir/decided" > "$dir/needed"
+
+        #       The cut, and olddefconfig after it. A driver this phone's
+        #       tree binds that went with it stood on something cut: what it
+        #       depends on that went, and whatever cut option selected that,
+        #       are given back (the kernel's Kconfig files say which), and the
+        #       cut is made again, until nothing it needs goes or nothing is
+        #       left to give back.
+        kept_back=0
+        while :; do
+                awk -v cut="$dir/cut.asked" '
+                BEGIN { while ((getline c < cut) > 0) off[c] = 1 }
+                match($0, /^CONFIG_[A-Za-z0-9_]+=/) {
+                        name = substr($0, 1, RLENGTH - 1)
+                        if (name in off) { print "# " name " is not set"; next }
+                }
+                { print }
+                ' "$dir/config.full" > linux/.config || die "could not write the cut configuration"
+                (cd linux && make -s $flags olddefconfig) || die "the cut configuration did not take"
+                options_on linux/.config > "$dir/on.after"
+                LC_ALL=C comm -23 "$dir/needed" "$dir/on.after" > "$dir/lost"
+                [ -s "$dir/lost" ] || break
+                [ -f "$dir/kconfig" ] || kconfig_graph "$dir/kconfig"
+                awk -v dir="$dir" '
+                FILENAME == dir "/kconfig" {
+                        if ($1 == "dep") deps["CONFIG_" $2] = deps["CONFIG_" $2] " CONFIG_" $3
+                        else sels["CONFIG_" $3] = sels["CONFIG_" $3] " CONFIG_" $2
+                        next
+                }
+                FILENAME == dir "/on.before" { before[$0] = 1; next }
+                FILENAME == dir "/on.after" { after[$0] = 1; next }
+                FILENAME == dir "/cut.asked" { asked[$0] = 1; next }
+                { queue[++n] = $0 }
+                END {
+                        for (i = 1; i <= n; i++) {
+                                s = queue[i]
+                                if (s in seen) continue
+                                seen[s] = 1
+                                if (s in asked) { print s; continue }
+                                m = split(deps[s], d, " ")
+                                for (j = 1; j <= m; j++)
+                                        if ((d[j] in before) && !(d[j] in after)) queue[++n] = d[j]
+                                m = split(sels[s], d, " ")
+                                for (j = 1; j <= m; j++) if (d[j] in asked) print d[j]
+                        }
+                }
+                ' "$dir/kconfig" "$dir/on.before" "$dir/on.after" "$dir/cut.asked" "$dir/lost" |
+                        LC_ALL=C sort -u > "$dir/back"
+                if [ ! -s "$dir/back" ]; then
+                        cp "$dir/config.full" linux/.config
+                        say "$label: the cut took drivers its own device tree binds ($(tr '\n' ' ' < "$dir/lost")), and nothing cut explains it, so the build keeps every driver"
+                        return 0
+                fi
+                kept_back=$((kept_back + $(count_of "$dir/back")))
+                LC_ALL=C comm -23 "$dir/cut.asked" "$dir/back" > "$dir/cut.next"
+                mv "$dir/cut.next" "$dir/cut.asked"
+                cat "$dir/back" >> "$dir/given.back"
+        done
+        LC_ALL=C comm -23 "$dir/on.before" "$dir/on.after" > "$dir/cut"
+        cp linux/.config "$dir/config.cut"
+        say "$label: $(count_of "$dir/on.before") options on, $(count_of "$dir/on.after") after the cut. Cut: $(grep -c '^platform ' "$dir/decided" || true) platform switches and $(grep -c '^driver ' "$dir/decided" || true) drivers only other devices' trees bind, less $kept_back given back for what this phone's drivers stand on, and $(LC_ALL=C comm -23 "$dir/cut" "$dir/cut.asked" | count_of -) options only they had under them; $(LC_ALL=C comm -23 "$dir/cut.asked" "$dir/cut" | count_of -) came back, selected by what stays (artifacts/slim/)"
+}
+
+#       Lines in a file, or in stdin for '-'.
+count_of() {
+        if [ "$1" = - ]; then wc -l; else wc -l < "$1"; fi | tr -d ' '
+}
+
+#       The configuration as it was made, when linux/.config is still the one
+#       the last slim build cut: the build made no configuration since, and
+#       a build for every phone, or another phone, starts from the whole one.
+slim_undo() {
+        [ -f artifacts/slim/config.cut ] && [ -f artifacts/slim/config.full ] || return 0
+        if cmp -s linux/.config artifacts/slim/config.cut; then
+                cp artifacts/slim/config.full linux/.config
+        fi
+        rm -f artifacts/slim/config.cut
+}
+
 apply() {
         manifest=artifacts/devices.applied
         [ -d linux ] || die "no linux/ to lay the files over"
 
-        #       Each family once, however many times the profile names it.
-        families=""
-        for family in $(key devices); do
-                case $family in *[!a-z0-9_-]*|'') die "bad family name '$family'" ;; esac
-                case " $families " in *" $family "*) ;; *) families="$families $family" ;; esac
-        done
-        families=${families# }
+        phone_target=$(slim_target)
+        phone_target=${phone_target% }
+        [ ! -f linux/.config ] || slim_undo
+        if [ -n "$phone_target" ]; then
+                #       One phone: only the families its trees come from.
+                dtbs=$(rows_in artifacts/.config | awk -v t=" $phone_target " 'index(t, " " $1 " ") { print $2 }' | awk '!seen[$0]++' | tr '\n' ' ')
+                dtbs=${dtbs% }
+                families=$(families_for $dtbs)
+                families=${families% }
+                say "slim build for $phone_target (${MOONWATER_PHONE}): device trees $dtbs; families ${families:-none, Linux has the trees}; --all-phones builds every phone"
+        else
+                #       Each family once, however many times the profile names it.
+                families=""
+                for family in $(key devices); do
+                        case $family in *[!a-z0-9_-]*|'') die "bad family name '$family'" ;; esac
+                        case " $families " in *" $family "*) ;; *) families="$families $family" ;; esac
+                done
+                families=${families# }
+        fi
 
         wanted=$(mktemp) && stale=$(mktemp) && pairs=$(mktemp) && list=$(mktemp) ||
                 die "could not make temporary files"
@@ -210,6 +614,14 @@ apply() {
         mkdir -p artifacts
         cp "$wanted" "$manifest"
         printf 'devices: %s file(s) from %s\n' "$(wc -l < "$wanted" | tr -d ' ')" "${families:-no family}"
+        #       The phone pack builds for, read there and by a pack made again
+        #       later from a stamped image.
+        if [ -n "$phone_target" ]; then
+                printf '%s\n' "$phone_target" > artifacts/slim.target
+                slim_cut "$phone_target" $dtbs
+        else
+                rm -f artifacts/slim.target
+        fi
 }
 
 #       A row's options: the words after the '+'s in HEADER. Each is one of
@@ -400,6 +812,18 @@ pack() {
         cmdline=$(key cmdline)
         [ -f "$image" ] || die "no $image"
         rows=$(grep '^#> phone ' artifacts/.config | sed 's/^#> phone //') || true
+        #       A build for one phone packs only its rows; what an earlier
+        #       build packed for the others is taken out of dist/, so nothing
+        #       there is from another kernel than this one.
+        only=$(cat artifacts/slim.target 2> /dev/null || true)
+        if [ -n "$only" ] && [ -n "$rows" ]; then
+                for name in $(printf '%s\n' "$rows" | awk -v t=" $only " '!index(t, " " $1 " ") { print $1 }'); do
+                        case $name in *[!a-z0-9_-]*|'') continue ;; esac
+                        rm -f "dist/boot-$name.img" "dist/boot-$name.chain" "dist/$name.dtb" "dist/$name.qcdt"
+                done
+                rows=$(printf '%s\n' "$rows" | awk -v t=" $only " 'index(t, " " $1 " ")')
+                [ -n "$rows" ] || die "none of the profile's #> phone rows is $only"
+        fi
         [ -n "$rows" ] || exit 0
         [ -f linux/.config ] || die "no linux/.config: the kernel is not configured"
         mkdir -p dist artifacts
@@ -529,5 +953,14 @@ chain_get() {
 case ${1:-} in
 apply) apply ;;
 pack) shift; pack "$@" ;;
-*) die "usage: sh mobile/kernel.sh apply|pack" ;;
+#       The rows a phone's name builds, from the profile named (build.sh asks
+#       before it builds); none is a failure, said.
+target)
+        [ $# -eq 3 ] || die "usage: sh mobile/kernel.sh target NAME PROFILE"
+        [ -f "$3" ] || die "no profile $3"
+        names=$(target_names "$2" "$3")
+        [ -n "$names" ] || die "no phone $2 in $3's #> phone rows or the phone list: the phones are $(rows_in "$3" | awk '{ print $1 }' | tr '\n' ' ')"
+        printf '%s\n' "$names"
+        ;;
+*) die "usage: sh mobile/kernel.sh apply|pack|target" ;;
 esac

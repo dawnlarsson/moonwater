@@ -25,6 +25,15 @@
 #                                             a phone booted through U-Boot gets
 #                                             Moonwater in userdata, erasing it;
 #                                             it takes none of --run, --boot, --usb)
+#           sh build.sh --on phone --device NAME
+#                                             build for one phone alone: only its
+#                                             device trees, its family's files and the
+#                                             drivers its device tree needs (NAME as in
+#                                             a #> phone row or a row of mobile/phones).
+#                                             --on phone with no --device asks the phone
+#                                             in fastboot what it is, and builds for it
+#           sh build.sh --on phone --all-phones
+#                                             build every phone's image, and every driver
 #           sh build.sh --arch arm64 --run    build and boot another architecture
 #           sh build.sh --run --ram 8         boot with 8 GB of memory (default 4)
 #           sh build.sh --env check           report the local x86-64 build environment
@@ -202,6 +211,31 @@ if [ "$(uname)" = "Linux" ]; then
                         }
         fi
 
+        #       --device NAME and --all-phones are the phone profile's
+        #       (mobile/kernel.sh reads MOONWATER_PHONE), not the tool's: they
+        #       go in the environment, and the rest of the line to the tool.
+        phone_left=$#
+        while [ "$phone_left" -gt 0 ]; do
+                argument=$1
+                shift
+                phone_left=$((phone_left - 1))
+                case $argument in
+                --device)
+                        [ "$phone_left" -gt 0 ] || { echo "build.sh: --device wants a phone's name" >&2; exit 2; }
+                        MOONWATER_PHONE=$1
+                        export MOONWATER_PHONE
+                        shift
+                        phone_left=$((phone_left - 1))
+                        ;;
+                --device=*) MOONWATER_PHONE=${argument#--device=}; export MOONWATER_PHONE ;;
+                --all-phones) MOONWATER_PHONE=; export MOONWATER_PHONE ;;
+                *) set -- "$@" "$argument" ;;
+                esac
+        done
+        case ${MOONWATER_PHONE:-} in
+        *[!A-Za-z0-9_.-]*) echo "build.sh: not a phone's name: $MOONWATER_PHONE" >&2; exit 2 ;;
+        esac
+
         exec "$tool" "$@"
 fi
 
@@ -273,6 +307,9 @@ host_given=0
 link_host=""
 do_phone=0
 phone_name=""
+#       The phone a phone build is for (--device NAME), and --all-phones.
+phone_device=""
+phone_all=0
 #
 #       One build directory per source tree and architecture, not one per
 #       machine. The suffix is a checksum of this tree's own path, so the same
@@ -440,6 +477,18 @@ while [ "$remaining" -gt 0 ]; do
                 remaining=$((remaining - 1))
                 ;;
         --groupkey=*) group_asked=${argument#--groupkey=} ;;
+        --device)
+                [ "$remaining" -gt 0 ] || die "--device wants a phone's name, as in a #> phone row of the phone profile or a row of mobile/phones"
+                phone_device=$1
+                [ -n "$phone_device" ] || die "--device wants a phone's name, as in a #> phone row of the phone profile or a row of mobile/phones"
+                shift
+                remaining=$((remaining - 1))
+                ;;
+        --device=*)
+                phone_device=${argument#--device=}
+                [ -n "$phone_device" ] || die "--device wants a phone's name, as in a #> phone row of the phone profile or a row of mobile/phones"
+                ;;
+        --all-phones) phone_all=1 ;;
         --host)
                 [ "$remaining" -gt 0 ] || die "--host wants a machine to build on"
                 host=$1
@@ -565,6 +614,32 @@ for argument do
         arch/*) profile_arch=$argument ;;
         esac
 done
+
+#       The phone a build is for. --device names it, --on phone:NAME names a
+#       row, which is the same, and --all-phones names none: every phone's
+#       image and every driver. The name is checked here against the phone
+#       profile's rows (mobile/kernel.sh target), before a phone is looked
+#       for or a tree is sent. With --on phone and none named, the phone in
+#       fastboot is asked (phone_ask), once the machine it is on is known.
+case $phone_device in
+*[!A-Za-z0-9_.-]*) die "not a phone's name: $phone_device (--device NAME, as in a #> phone row or a row of mobile/phones)" ;;
+esac
+[ -z "$phone_device" ] || [ "$phone_all" -eq 0 ] ||
+        die "--device names one phone and --all-phones every phone: name one"
+phone_profile_file=""
+[ -z "$profile_arch" ] || phone_profile_file=$here/kernel/profile/$profile_arch
+if [ -n "$phone_device" ]; then
+        [ -n "$phone_profile_file" ] && grep -q '^#> phone ' "$phone_profile_file" 2> /dev/null ||
+                die "--device is for a phone profile, one with #> phone rows, as --on phone builds (arch/arm.mobile); this line's arch/ profile is ${profile_arch:-not named}"
+        phone_rows=$(cd "$here" && sh mobile/kernel.sh target "$phone_device" "$phone_profile_file") || exit 1
+        if [ -n "$phone_name" ]; then
+                printf '%s\n' "$phone_rows" | grep -qx "$phone_name" ||
+                        die "--on phone:$phone_name is not one of the rows --device $phone_device builds: $(printf '%s\n' "$phone_rows" | tr '\n' ' ')"
+        fi
+elif [ -n "$phone_name" ] && [ "$phone_all" -eq 0 ]; then
+        phone_device=$phone_name
+        phone_rows=$phone_name
+fi
 
 #       A first word that names no profile is one of build.c's sub-commands
 #       (config-header, gpu-kernels, ...): the test build.c's main makes, and
@@ -813,6 +888,7 @@ build_remote() {
         # The copy above leaves .git behind, so the remote has no commit to read: the stamp read before the copy
         # goes with it, for the image to say.
         [ -z "$carry_before" ] || carry="$carry $carry_before"
+        [ -z "$phone_device" ] || carry="$carry MOONWATER_PHONE=$phone_device"
 
         # One build at a time on the build host: the build holds /tmp/moonwater-build.lock, so builds from several
         # trees queue here rather than running out of memory together (a kernel build wants most of an 8 GB VM).
@@ -1100,6 +1176,13 @@ sum)
 send) exec base64 -w0 < "$1" ;;
 repack) exec bowl --root "$bowl_root" /bin/sh mobile/kernel.sh pack "$1" ;;
 phone) exec sh mobile/phone.sh "$@" ;;
+product)
+        #       The phone.sh sent with the steps, run in the stage, where the
+        #       last build left ./build to speak fastboot: a stage that never
+        #       built has none, and says nothing.
+        [ -x ./build ] || exit 0
+        exec sh "${0%/*}/phone.sh" product
+        ;;
 self-update)
         img=$1
         [ -f "$img" ] && [ ! -L "$img" ] || { say "build: no image at $img"; exit 1; }
@@ -1219,6 +1302,38 @@ phone_host_find() {
         fi
 }
 
+#       Which phone a --on phone build is for, when the line names none: the
+#       phone in fastboot on $link_host is asked its product (one getvar,
+#       mobile/phone.sh product), and the product is a row of the phone
+#       profile, or a phone list row's PRODUCT or CODENAME. A phone that is
+#       not in fastboot now is the one that was last time, as the machine is
+#       (the build waits there for that phone, and phone.sh refuses any
+#       other before it writes). With no answer and none before, or one no
+#       row builds, every phone's image is built, and that is said.
+phone_ask() {
+        phone_product_cache=$HOME/.config/moonwater/phone-product
+        product=$(link_say "$(link_step product "$bowl_root")" 2> /dev/null | tail -n 1) || product=""
+        case $product in *[!A-Za-z0-9_.-]*) product="" ;; esac
+        if [ -n "$product" ]; then
+                phone_said="The phone in fastboot on $link_host says it is $product"
+                mkdir -p "${phone_product_cache%/*}" && printf '%s\n' "$product" > "$phone_product_cache" || :
+        else
+                product=$(cat "$phone_product_cache" 2> /dev/null || true)
+                case $product in *[!A-Za-z0-9_.-]*) product="" ;; esac
+                if [ -z "$product" ]; then
+                        say "No phone in fastboot on $link_host says what it is: building every phone's image (--device NAME builds one)"
+                        return 0
+                fi
+                phone_said="No phone in fastboot on $link_host answers now, and $product is the one that was last time"
+        fi
+        if phone_rows=$(cd "$here" && sh mobile/kernel.sh target "$product" "$phone_profile_file" 2> /dev/null); then
+                say "$phone_said"
+                phone_device=$product
+        else
+                say "$phone_said, which no row of ${profile_arch:-the profile} builds: building every phone's image"
+        fi
+}
+
 #       After a phone build (--on phone), on the machine the phone is on: the
 #       image stamped with the link group, the boot images packed again from
 #       it, and the phone booted from memory, or written (--self-update).
@@ -1310,6 +1425,10 @@ build_link() {
                 "$link" link push "$link_host" "$link_local/$step.sh" "$handoff/$step.sh" < /dev/null > /dev/null ||
                         die "could not send the build steps to $link_host"
         done
+        if [ "$do_phone" -eq 1 ]; then
+                "$link" link push "$link_host" "$here/mobile/phone.sh" "$handoff/phone.sh" < /dev/null > /dev/null ||
+                        die "could not send the build steps to $link_host"
+        fi
 
         #       Every command there: in the stage, by the stage script, then a step.
         link_step() { shell_quote sh "$handoff/stage.sh" "$remote" sh "$handoff/driver.sh" "$@"; }
@@ -1339,6 +1458,12 @@ build_link() {
                 say "Cleaning $link_host:$remote"
                 link_quiet "$(link_step clean "$bowl_root")" || die "cleaning failed on $link_host"
                 return 0
+        fi
+        if [ "$do_phone" -eq 1 ] && [ -z "$phone_device" ] && [ "$phone_all" -eq 0 ]; then
+                phone_ask
+        fi
+        if [ -n "$phone_device" ]; then
+                say "Building for $(printf '%s\n' "$phone_rows" | tr '\n' ' ')only: its device trees, its family's files and the drivers its device tree needs (--all-phones builds every phone)"
         fi
 
         say "Copying the tree to $link_host:$remote"
@@ -1397,6 +1522,7 @@ build_link() {
         carry=""
         [ -z "${MOONWATER_STOCK:-}" ] || carry="MOONWATER_STOCK=1"
         [ -z "$carry_before" ] || carry="$carry $carry_before"
+        [ -z "$phone_device" ] || carry="$carry MOONWATER_PHONE=$phone_device"
         # shellcheck disable=SC2086
         link_quiet "env $carry $(link_step build "$bowl_root" "$@")" ||
                 die "the build failed on $link_host"
@@ -1470,7 +1596,8 @@ tree_find() {
 built_inputs() {
         {
                 printf '%s\n' "remote $remote" "target $target" "arguments $*" "checkout $carry_before" \
-                        "stock ${MOONWATER_STOCK:-}" "group $group_name $group_print" "phone $do_phone $phone_name"
+                        "stock ${MOONWATER_STOCK:-}" "group $group_name $group_print" "phone $do_phone $phone_name" \
+                        "device $phone_device"
                 LC_ALL=C sort "$link_local/files"
                 tree_find -type f -print0 2> /dev/null | xargs -0 shasum -a 256 | LC_ALL=C sort -k 2
                 tree_find -type f -perm -u+x -print 2> /dev/null | LC_ALL=C sort
