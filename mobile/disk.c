@@ -143,10 +143,8 @@ static bool phonedisk_fat_entry(phonedisk_fat address_to fat, p32 directory, str
                 memory_zero(entry, 32);
                 memory_copy(entry, name, 11);
                 entry[11] = attributes;
-                entry[20] = (p8)(cluster >> 16);
-                entry[21] = (p8)(cluster >> 24);
-                entry[26] = (p8)cluster;
-                entry[27] = (p8)(cluster >> 8);
+                build_put16(entry + 20, cluster >> 16);
+                build_put16(entry + 26, cluster);
                 build_put32(entry + 28, size);
                 return phonedisk_pwrite(fat->handle, entry, 32, at) == 32;
         }
@@ -174,8 +172,7 @@ static bool phonedisk_fat_long(phonedisk_fat address_to fat, p32 directory, stri
         for (positive at = 0; at < 13; at++)
         {
                 p16 c = at < length ? (p16)name[at] : at == length ? 0 : 0xffff;
-                entry[places[at]] = (p8)c;
-                entry[places[at] + 1] = (p8)(c >> 8);
+                build_put16(entry + places[at], c);
         }
         for (p32 slot = 0; slot < fat->cluster_bytes / 32; slot++)
         {
@@ -232,9 +229,9 @@ static bool phonedisk_fat_open(phonedisk_fat address_to fat, bipolar handle, p64
                 return false;
         fat->handle = handle;
         fat->base = base;
-        fat->sector = (p32)boot[11] | (p32)boot[12] << 8;
+        fat->sector = build_le16(boot + 11);
         fat->per_cluster = boot[13];
-        fat->reserved = (p32)boot[14] | (p32)boot[15] << 8;
+        fat->reserved = build_le16(boot + 14);
         fat->fats = boot[16];
         fat->fat_sectors = build_le32(boot + 36);
         fat->cluster_bytes = fat->sector * fat->per_cluster;
@@ -288,8 +285,7 @@ static bool phonedisk_chunk(phonedisk_sparse address_to sparse, p16 type, p32 bl
 {
         p8 header[12];
 
-        header[0] = (p8)type;
-        header[1] = (p8)(type >> 8);
+        build_put16(header, type);
         header[2] = header[3] = 0;
         build_put32(header + 4, blocks);
         build_put32(header + 8, 12 + body_bytes);
@@ -319,6 +315,11 @@ static bool phonedisk_sparse_pieces(bipolar raw, p64 bytes, bipolar out, p8 addr
         p64 blocks = bytes / PHONEDISK_BLOCK;
         p64 at = 0;
         p32 zero = 0;
+
+        //      A piece is a whole number of blocks, and a buffer under one block
+        //      holds none: the loop below would then send empty pieces forever.
+        if (room < PHONEDISK_BLOCK)
+                return false;
         //      SEEK_DATA answers ENXIO past the last data, which is a hole to
         //      the end. Any other error means this filesystem has no holes to
         //      find: the disk is then read whole, and every piece goes as fill
@@ -421,33 +422,6 @@ static bool phonedisk_sparsen(bipolar raw, p64 bytes, bipolar out)
 }
 
 /*
-        A decimal count in text: digits only, at least one, and no more than
-        most. False leaves into alone, so a bad argument is never read as 0.
-*/
-static bool phonedisk_number(string_address text, p64 most, p64 address_to into)
-{
-        p64 value = 0;
-
-        if (!*text)
-                return false;
-        for (string_address at = text; *at; at++)
-        {
-                p64 digit;
-
-                if (*at < '0' || *at > '9')
-                        return false;
-                digit = (p64)(*at - '0');
-                //      value * 10 + digit is at most most exactly when value is at
-                //      most (most - digit) / 10, which is tested before the multiply.
-                if (value > (most - digit) / 10)
-                        return false;
-                value = value * 10 + digit;
-        }
-        *into = value;
-        return true;
-}
-
-/*
         What a failed build takes back: the raw disk, once it is made, and the
         output, once it is open. Opening the output truncates it, so from then
         on a failure leaves no half-written image for phone.sh to find.
@@ -478,36 +452,37 @@ static b32 build_phonedisk(string_address out, string_address bytes_text, string
 
         p64 sector_value = 0;
 
-        if (!phonedisk_number(bytes_text, PHONEDISK_MOST_BYTES, address_of bytes))
-                return build_die("phonedisk: <bytes> is a count of bytes, digits only, of at most 2^32 blocks of 4 KiB (the sparse format counts its blocks in 32 bits)");
-        if (!phonedisk_number(sector_text, PHONEDISK_SECTOR_MOST, address_of sector_value) || sector_value < 512 ||
+        if (!build_digits(bytes_text, string_length(bytes_text), 10, PHONEDISK_MOST_BYTES, address_of bytes))
+                return build_die((string_address)"phonedisk: <bytes> is a count of bytes, digits only, of at most 2^32 blocks of 4 KiB (the sparse format counts its blocks in 32 bits)");
+        if (!build_digits(sector_text, string_length(sector_text), 10, PHONEDISK_SECTOR_MOST, address_of sector_value) ||
+            sector_value < 512 ||
             (sector_value & (sector_value - 1)))
-                return build_die("phonedisk: <sector> is the logical block size: a power of two, from 512 to 4096 bytes");
+                return build_die((string_address)"phonedisk: <sector> is the logical block size: a power of two, from 512 to 4096 bytes");
         sector = (p32)sector_value;
         bytes = bytes / PHONEDISK_BLOCK * PHONEDISK_BLOCK;
         if (!build_map_file(efi_path, address_of efi))
-                return build_die("phonedisk: cannot read the EFI image");
+                return build_die((string_address)"phonedisk: cannot read the EFI image");
         if (dtb_path && !build_map_file(dtb_path, address_of dtb))
-                return build_die("phonedisk: cannot read the device tree");
+                return build_die((string_address)"phonedisk: cannot read the device tree");
         if (efi.size > 0xffffffffu)
-                return build_die("phonedisk: the EFI image is over 4 GiB, which a FAT32 file cannot be");
+                return build_die((string_address)"phonedisk: the EFI image is over 4 GiB, which a FAT32 file cannot be");
         if (dtb_path && dtb.size > 0xffffffffu)
-                return build_die("phonedisk: the device tree is over 4 GiB, which a FAT32 file cannot be");
+                return build_die((string_address)"phonedisk: the device tree is over 4 GiB, which a FAT32 file cannot be");
         if (!host_install_place(bytes, sector, parts))
-                return build_die("phonedisk: no install fits a disk that size");
+                return build_die((string_address)"phonedisk: no install fits a disk that size");
         if ((bipolar)system_call_3(syscall(getrandom), (positive)random, sizeof random, 0) != (bipolar)sizeof random)
-                return build_die("phonedisk: no random bytes");
+                return build_die((string_address)"phonedisk: no random bytes");
         phonedisk_raw_path = build_join(out, ".raw", null);
         //      Opened as the output is, without following a symlink: a link planted
         //      at the disk's name would otherwise have whatever it names truncated.
         bipolar raw = system_open_at_mode(AT_FDCWD, phonedisk_raw_path, O_RDWR | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
         if (raw < 0)
-                return phonedisk_fail("phonedisk: cannot make the disk file beside the output");
+                return phonedisk_fail((string_address)"phonedisk: cannot make the disk file beside the output");
         phonedisk_raw_made = true;
         if (system_call_2(syscall(ftruncate), (positive)raw, (positive)bytes) != 0)
-                return phonedisk_fail("phonedisk: cannot make the disk file (a sparse file the size of userdata)");
+                return phonedisk_fail((string_address)"phonedisk: cannot make the disk file (a sparse file the size of userdata)");
         if (host_install_lay(raw, bytes, sector, parts, random))
-                return phonedisk_fail("phonedisk: laying the install out failed");
+                return phonedisk_fail((string_address)"phonedisk: laying the install out failed");
         p32 efi_dir, boot_dir, kept_dir;
         p64 clusters = 3;               // the three directories, then the files
         //      The loader's count of starts that did not finish, 0: with it
@@ -515,45 +490,45 @@ static b32 build_phonedisk(string_address out, string_address bytes_text, string
         build_mapped tries = {(p8 address_to) "0\n", 2};
 
         if (!phonedisk_fat_open(address_of fat, raw, parts[0].first * (p64)sector))
-                return phonedisk_fail("phonedisk: the system partition is not the FAT32 the install makes");
+                return phonedisk_fail((string_address)"phonedisk: the system partition is not the FAT32 the install makes");
         //      U-Boot's FAT driver refuses a volume whose sector size is not its
         //      device's block size, so a FAT of another sector size would not boot.
         if (fat.sector != sector)
-                return phonedisk_fail("phonedisk: the system partition's sector is not the disk's sector size");
+                return phonedisk_fail((string_address)"phonedisk: the system partition's sector is not the disk's sector size");
         clusters += (efi.size + fat.cluster_bytes - 1) / fat.cluster_bytes;
         clusters += 1;                  // the count
         if (dtb_path)
                 clusters += (dtb.size + fat.cluster_bytes - 1) / fat.cluster_bytes;
         if (clusters + fat.next > (p64)fat.last + 1)
-                return phonedisk_fail("phonedisk: the EFI image and device tree do not fit the system partition");
-        if (!(efi_dir = phonedisk_fat_directory(address_of fat, 2, "EFI        ")) ||
-            !(boot_dir = phonedisk_fat_directory(address_of fat, efi_dir, "BOOT       ")) ||
-            !phonedisk_fat_file(address_of fat, boot_dir, "BOOTAA64EFI", address_of efi) ||
-            (dtb_path && !phonedisk_fat_file(address_of fat, boot_dir, "DEVICE  DTB", address_of dtb)) ||
-            !phonedisk_fat_long(address_of fat, efi_dir, "moonwater", "MOONWA~1   ") ||
-            !(kept_dir = phonedisk_fat_directory(address_of fat, efi_dir, "MOONWA~1   ")) ||
-            !phonedisk_fat_file(address_of fat, kept_dir, "TRIES      ", address_of tries) ||
+                return phonedisk_fail((string_address)"phonedisk: the EFI image and device tree do not fit the system partition");
+        if (!(efi_dir = phonedisk_fat_directory(address_of fat, 2, (string_address)"EFI        ")) ||
+            !(boot_dir = phonedisk_fat_directory(address_of fat, efi_dir, (string_address)"BOOT       ")) ||
+            !phonedisk_fat_file(address_of fat, boot_dir, (string_address)"BOOTAA64EFI", address_of efi) ||
+            (dtb_path && !phonedisk_fat_file(address_of fat, boot_dir, (string_address)"DEVICE  DTB", address_of dtb)) ||
+            !phonedisk_fat_long(address_of fat, efi_dir, (string_address)"moonwater", (string_address)"MOONWA~1   ") ||
+            !(kept_dir = phonedisk_fat_directory(address_of fat, efi_dir, (string_address)"MOONWA~1   ")) ||
+            !phonedisk_fat_file(address_of fat, kept_dir, (string_address)"TRIES      ", address_of tries) ||
             !phonedisk_fat_close(address_of fat))
-                return phonedisk_fail("phonedisk: writing the image onto the system partition failed");
+                return phonedisk_fail((string_address)"phonedisk: writing the image onto the system partition failed");
 
         //      The output is opened as the installer opens its own: no following a
         //      symlink, and truncated, so the old image is gone once this is past.
         bipolar sparse = system_open_output_at(AT_FDCWD, out, true, 0644);
         if (sparse < 0)
-                return phonedisk_fail("phonedisk: cannot write the sparse image (no such directory, or a symlink at the output)");
+                return phonedisk_fail((string_address)"phonedisk: cannot write the sparse image (no such directory, or a symlink at the output)");
         phonedisk_out_path = out;
         phonedisk_out_made = true;
         if (!phonedisk_sparsen(raw, bytes, sparse))
-                return phonedisk_fail("phonedisk: writing the sparse image failed");
+                return phonedisk_fail((string_address)"phonedisk: writing the sparse image failed");
         error_stat status;
         if (fstat((b32)sparse, address_of status) < 0)
-                return phonedisk_fail("phonedisk: cannot read the size of the sparse image");
+                return phonedisk_fail((string_address)"phonedisk: cannot read the size of the sparse image");
         if (system_close(sparse) < 0)
-                return phonedisk_fail("phonedisk: closing the sparse image failed");
+                return phonedisk_fail((string_address)"phonedisk: closing the sparse image failed");
         if (system_close(raw) < 0)
-                return phonedisk_fail("phonedisk: closing the disk file failed");
+                return phonedisk_fail((string_address)"phonedisk: closing the disk file failed");
         system_call_3(syscall(unlinkat), (positive)AT_FDCWD, (positive)phonedisk_raw_path, 0);
-        string_format(log, "phonedisk: %s, a %p MB disk, %p MB to send\n", out, (positive)(bytes >> 20),
+        string_format(log, (string_address)"phonedisk: %s, a %p MB disk, %p MB to send\n", out, (positive)(bytes >> 20),
                       (positive)((p64)status.st_size >> 20));
         log_flush();
         return 0;

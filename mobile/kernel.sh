@@ -78,6 +78,12 @@ sha256_of() {
         fi
 }
 
+#       Whether a profile's SHA-256 is 64 lower-case hex digits.
+is_sha256() {
+        case $1 in '' | *[!0-9a-f]*) return 1 ;; esac
+        [ "${#1}" = 64 ]
+}
+
 #       The Makefile line that builds a file laid over the tree: dtb-y for a
 #       device tree source, and obj-y for a driver's C file, which is so
 #       built into the kernel with no Kconfig symbol of its own (a family's
@@ -145,9 +151,10 @@ apply() {
         for family in $families; do
                 root=mobile/devices/$family/kernel
                 [ -d "$root" ] || die "no $root"
-                (cd "$root" && find . -type f | sed 's#^\./##') > "$list" || die "could not list $root"
+                #       find's status is kept: a pipe would hide it behind sed's.
+                (cd "$root" && find . -type f) > "$list" || die "could not list $root"
                 while IFS= read -r path; do
-                        printf '%s%s%s\n' "$root" "$tab" "$path" >> "$pairs"
+                        printf '%s%s%s\n' "$root" "$tab" "${path#./}" >> "$pairs"
                 done < "$list"
         done
         dups=$(cut -d "$tab" -f2 "$pairs" | LC_ALL=C sort | uniq -d | tr '\n' ' ')
@@ -407,8 +414,7 @@ pack() {
                 if [ -n "$chain" ]; then
                         case $chain in *[!a-z0-9-]*) die "$name: bad chain loader kind '$chain'" ;; esac
                         case $url in https://*) ;; *) die "$name: a chain loader comes over https, not '$url'" ;; esac
-                        case $sum in ''|*[!0-9a-f]*) die "$name: not a SHA-256: '$sum'" ;; esac
-                        [ "${#sum}" = 64 ] || die "$name: not a SHA-256: '$sum'"
+                        is_sha256 "$sum" || die "$name: not a SHA-256: '$sum'"
                 elif [ -n "$url" ] || [ -n "$sum" ]; then
                         die "$name: a URL and SHA-256 are for a chain loader, and this row has no kind"
                 fi
@@ -427,9 +433,14 @@ ROWS
         if grep -qx 'CONFIG_INITRAMFS_SOURCE=""' linux/.config; then
                 [ -d fs ] || die "no fs/ to make the root of"
                 #       The archive is written before it is compressed, so a
-                #       cpio that failed is not hidden by gzip's status.
-                (cd fs && find . | LC_ALL=C sort | cpio -o -H newc -R 0:0 --quiet) > artifacts/root.cpio ||
+                #       cpio that failed is not hidden by gzip's status. The
+                #       list is made to a file first: in a pipe, a find that
+                #       failed would be hidden by the sort and cpio after it.
+                (cd fs && find . > ../artifacts/root.list &&
+                        LC_ALL=C sort -o ../artifacts/root.sorted ../artifacts/root.list &&
+                        cpio -o -H newc -R 0:0 --quiet < ../artifacts/root.sorted) > artifacts/root.cpio ||
                         die "the root did not pack"
+                rm -f artifacts/root.list artifacts/root.sorted
                 gzip -9 -n -c artifacts/root.cpio > artifacts/root.cpio.gz || die "the root did not compress"
                 rm -f artifacts/root.cpio
                 ramdisk=artifacts/root.cpio.gz
@@ -475,8 +486,7 @@ ROWS
 chain_get() {
         url=$1 sum=$2 out=$3
         case $url in https://*) ;; *) die "a chain loader comes over https: $url" ;; esac
-        case $sum in ''|*[!0-9a-f]*) die "not a SHA-256: $sum" ;; esac
-        [ "${#sum}" = 64 ] || die "not a SHA-256: $sum"
+        is_sha256 "$sum" || die "not a SHA-256: $sum"
         file=${url##*/}
         case $file in ''|.*|*[!A-Za-z0-9._-]*) die "a chain loader's file name is letters, digits, '.', '-' and '_': $url" ;; esac
         cached=artifacts/chain/$file

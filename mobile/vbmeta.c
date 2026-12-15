@@ -55,38 +55,9 @@
 #define VBMETA_HASHTREE_DISABLED 1u     // AVB_VBMETA_IMAGE_FLAGS_HASHTREE_DISABLED
 #define VBMETA_VERIFICATION_DISABLED 2u // AVB_VBMETA_IMAGE_FLAGS_VERIFICATION_DISABLED
 #define VBMETA_FLAGS (VBMETA_HASHTREE_DISABLED | VBMETA_VERIFICATION_DISABLED)
-#define VBMETA_RELEASE "moonwater build"
+#define VBMETA_RELEASE ((string_address)"moonwater build")
 #define VBMETA_PROPERTY 0u              // AVB_DESCRIPTOR_TAG_PROPERTY
-#define VBMETA_PROPERTY_KEY "moonwater.partition"
-
-static p32 vbmeta_be32(p8 address_to at)
-{
-        return (p32)at[0] << 24 | (p32)at[1] << 16 | (p32)at[2] << 8 | (p32)at[3];
-}
-
-static p64 vbmeta_be64(p8 address_to at)
-{
-        return (p64)vbmeta_be32(at) << 32 | vbmeta_be32(at + 4);
-}
-
-static fn vbmeta_put_be32(p8 address_to at, p32 value)
-{
-        at[0] = (p8)(value >> 24);
-        at[1] = (p8)(value >> 16);
-        at[2] = (p8)(value >> 8);
-        at[3] = (p8)value;
-}
-
-static fn vbmeta_put_be64(p8 address_to at, p64 value)
-{
-        vbmeta_put_be32(at, (p32)(value >> 32));
-        vbmeta_put_be32(at + 4, (p32)value);
-}
-
-static positive vbmeta_round(positive size, positive unit)
-{
-        return (size + unit - 1) / unit * unit;
-}
+#define VBMETA_PROPERTY_KEY ((string_address)"moonwater.partition")
 
 //      A partition name as the bootloader asks for it: at least one character,
 //      each a letter, a digit, '_', '-' or '.', and not starting with '-', which
@@ -108,7 +79,7 @@ static bool vbmeta_name_ok(string_address name)
 //      the key and value each with a NUL after it, the whole padded to 8.
 static positive vbmeta_property_bytes(positive key, positive value)
 {
-        return 16 + vbmeta_round(16 + key + 1 + value + 1, 8);
+        return 16 + build_pages(16 + key + 1 + value + 1, 8);
 }
 
 //      The property descriptor that records one partition name, written at
@@ -120,25 +91,13 @@ static positive vbmeta_put_partition(p8 address_to at, string_address name)
         positive bytes = vbmeta_property_bytes(key, value);
 
         memory_zero(at, bytes);
-        vbmeta_put_be64(at, VBMETA_PROPERTY);
-        vbmeta_put_be64(at + 8, bytes - 16);
-        vbmeta_put_be64(at + 16, key);
-        vbmeta_put_be64(at + 24, value);
+        network_store_64(at, VBMETA_PROPERTY);
+        network_store_64(at + 8, bytes - 16);
+        network_store_64(at + 16, key);
+        network_store_64(at + 24, value);
         memory_copy(at + 32, VBMETA_PROPERTY_KEY, key);
         memory_copy(at + 32 + key + 1, name, value);
         return bytes;
-}
-
-//      The value of one digit, or 16, which no base up to 16 reads.
-static p64 vbmeta_digit(p8 c)
-{
-        if (c >= '0' && c <= '9')
-                return c - '0';
-        if (c >= 'a' && c <= 'f')
-                return c - 'a' + 10;
-        if (c >= 'A' && c <= 'F')
-                return c - 'A' + 10;
-        return 16;
 }
 
 //      The base a 0 followed by this letter names (x, o or b, either case), or
@@ -167,9 +126,8 @@ static p64 vbmeta_prefix_base(p8 c)
 */
 static bool vbmeta_number(string_address text, p64 largest, p64 address_to out)
 {
-        p64 base = 10, value = 0;
+        p64 base = 10;
         positive at = 0;
-
         p64 prefix = text[0] == '0' ? vbmeta_prefix_base((p8)text[1]) : 0;
 
         if (prefix)
@@ -177,29 +135,7 @@ static bool vbmeta_number(string_address text, p64 largest, p64 address_to out)
                 base = prefix;
                 at = 2;
         }
-        if (!text[at])
-                return false;
-        for (; text[at]; at++)
-        {
-                p64 digit = vbmeta_digit((p8)text[at]);
-
-                if (digit >= base || value > (largest - digit) / base)
-                        return false;
-                value = value * base + digit;
-        }
-        *out = value;
-        return true;
-}
-
-//      Whether the word is exactly this name: a word that only starts with it
-//      is not, so --rollback-index-location is not --rollback-index.
-static bool vbmeta_word_is(string_address word, string_address name)
-{
-        positive at = 0;
-
-        while (word[at] && word[at] == name[at])
-                at++;
-        return word[at] == name[at];
+        return build_digits(text + at, string_length(text) - at, base, largest, out);
 }
 
 /*
@@ -215,8 +151,8 @@ static const struct
         p64 largest;
         string_address largest_text;
 } vbmeta_option_table[VBMETA_OPTIONS] = {
-        {"--rollback-index", ~(p64)0, "18446744073709551615"},
-        {"--rollback-index-location", 0xffffffffu, "4294967295"},
+        {(string_address)"--rollback-index", ~(p64)0, (string_address)"18446744073709551615"},
+        {(string_address)"--rollback-index-location", 0xffffffffu, (string_address)"4294967295"},
 };
 
 typedef struct vbmeta_options
@@ -225,10 +161,12 @@ typedef struct vbmeta_options
         positive used;
 } vbmeta_options;
 
+//      The option a word is, by its whole text: a word that only starts with
+//      a name is not it, so --rollback-index-location is not --rollback-index.
 static positive vbmeta_option_index(string_address word)
 {
         for (positive which = 0; which < VBMETA_OPTIONS; which++)
-                if (vbmeta_word_is(word, vbmeta_option_table[which].name))
+                if (string_equals(word, vbmeta_option_table[which].name))
                         return which;
         return VBMETA_OPTIONS;
 }
@@ -248,22 +186,22 @@ static b32 vbmeta_take_options(string_address address_to args, positive count, v
 
                 if (which == VBMETA_OPTIONS)
                 {
-                        string_format(log_error, "vbmeta: %s is not an option. The options are --rollback-index N and --rollback-index-location N, and they come before the partition names\n", args[at]);
+                        string_format(log_error, (string_address)"vbmeta: %s is not an option. The options are --rollback-index N and --rollback-index-location N, and they come before the partition names\n", args[at]);
                         return 1;
                 }
                 if (at + 1 >= count)
                 {
-                        string_format(log_error, "vbmeta: %s needs a number after it\n", args[at]);
+                        string_format(log_error, (string_address)"vbmeta: %s needs a number after it\n", args[at]);
                         return 1;
                 }
                 if (given[which])
                 {
-                        string_format(log_error, "vbmeta: %s is given twice; give it once\n", args[at]);
+                        string_format(log_error, (string_address)"vbmeta: %s is given twice; give it once\n", args[at]);
                         return 1;
                 }
                 if (!vbmeta_number(args[at + 1], vbmeta_option_table[which].largest, address_of values[which]))
                 {
-                        string_format(log_error, "vbmeta: %s %s is not a number for it: decimal, or 0x, 0o or 0b and its digits, at most %s\n",
+                        string_format(log_error, (string_address)"vbmeta: %s %s is not a number for it: decimal, or 0x, 0o or 0b and its digits, at most %s\n",
                                       args[at], args[at + 1], vbmeta_option_table[which].largest_text);
                         return 1;
                 }
@@ -298,32 +236,32 @@ static b32 build_vbmeta(string_address out, string_address address_to names, pos
         for (positive n = 0; n < count; n++)
         {
                 if (!vbmeta_name_ok(names[n]))
-                        return build_die("vbmeta: a partition name is letters, digits, '_', '-' and '.', does not start with '-', and is not empty; the rollback options come before the names");
+                        return build_die((string_address)"vbmeta: a partition name is letters, digits, '_', '-' and '.', does not start with '-', and is not empty; the rollback options come before the names");
                 descriptors += vbmeta_property_bytes(string_length(VBMETA_PROPERTY_KEY), string_length(names[n]));
         }
-        aux = vbmeta_round(descriptors, VBMETA_BLOCK);
-        total = vbmeta_round(VBMETA_HEADER + aux, VBMETA_PADDING);
+        aux = build_pages(descriptors, VBMETA_BLOCK);
+        total = build_pages(VBMETA_HEADER + aux, VBMETA_PADDING);
         image = memory_checked(total);
         if (!image)
-                return build_die("vbmeta: no memory for the image");
+                return build_die((string_address)"vbmeta: no memory for the image");
         memory_zero(image, total);
 
         memory_copy(image, VBMETA_MAGIC, 4);
-        vbmeta_put_be32(image + 4, VBMETA_MAJOR);
+        network_store_32(image + 4, VBMETA_MAJOR);
         //      avbtool requires 1.2 of libavb for a rollback index location above
         //      zero, and writes 1.0 otherwise, so this image does the same.
-        vbmeta_put_be32(image + 8, o.rollback_location ? VBMETA_MINOR_LOCATION : VBMETA_MINOR);
-        vbmeta_put_be64(image + 20, aux);
-        vbmeta_put_be32(image + 28, VBMETA_ALGORITHM_NONE);
+        network_store_32(image + 8, o.rollback_location ? VBMETA_MINOR_LOCATION : VBMETA_MINOR);
+        network_store_64(image + 20, aux);
+        network_store_32(image + 28, VBMETA_ALGORITHM_NONE);
         //      There is no public key and no metadata, so both sizes are zero and
         //      nothing reads their offsets. avbtool still points them at the end
         //      of the descriptors, and so does this, byte for byte.
-        vbmeta_put_be64(image + 64, descriptors);
-        vbmeta_put_be64(image + 80, descriptors);
-        vbmeta_put_be64(image + 104, descriptors);
-        vbmeta_put_be64(image + 112, o.rollback_index);
-        vbmeta_put_be32(image + 120, VBMETA_FLAGS);
-        vbmeta_put_be32(image + 124, (p32)o.rollback_location);
+        network_store_64(image + 64, descriptors);
+        network_store_64(image + 80, descriptors);
+        network_store_64(image + 104, descriptors);
+        network_store_64(image + 112, o.rollback_index);
+        network_store_32(image + 120, VBMETA_FLAGS);
+        network_store_32(image + 124, (p32)o.rollback_location);
         memory_copy(image + 128, VBMETA_RELEASE, string_length(VBMETA_RELEASE));
 
         at = image + VBMETA_HEADER;
@@ -333,8 +271,8 @@ static b32 build_vbmeta(string_address out, string_address address_to names, pos
         written = build_write_file(out, (string_address)image, total);
         memory_free(image, total);
         if (!written)
-                return build_die("vbmeta: cannot write the image (no such directory, or a symlink at the output)");
-        string_format(log, "vbmeta: %s, %p bytes, %p partition%s\n", out, (positive)total, count,
+                return build_die((string_address)"vbmeta: cannot write the image (no such directory, or a symlink at the output)");
+        string_format(log, (string_address)"vbmeta: %s, %p bytes, %p partition%s\n", out, (positive)total, count,
                       count == 1 ? "" : "s");
         log_flush();
         return 0;
@@ -357,27 +295,27 @@ static string_address vbmeta_read(build_mapped address_to image, vbmeta_header a
         p64 auth, aux;
 
         if (size < VBMETA_HEADER)
-                return "it is shorter than a vbmeta header";
+                return (string_address)"it is shorter than a vbmeta header";
         if (b[0] != 'A' || b[1] != 'V' || b[2] != 'B' || b[3] != '0')
-                return "it does not start with AVB0";
-        auth = vbmeta_be64(b + 12);
-        aux = vbmeta_be64(b + 20);
+                return (string_address)"it does not start with AVB0";
+        auth = network_load_64(b + 12);
+        aux = network_load_64(b + 20);
         //      Each size is compared with what is left after the part before
         //      it, so a huge value cannot wrap around and pass.
         if (auth > size - VBMETA_HEADER || aux > size - VBMETA_HEADER - auth)
-                return "its authentication and auxiliary blocks run past its end";
-        out->major = vbmeta_be32(b + 4);
-        out->minor = vbmeta_be32(b + 8);
+                return (string_address)"its authentication and auxiliary blocks run past its end";
+        out->major = network_load_32(b + 4);
+        out->minor = network_load_32(b + 8);
         out->auth_size = auth;
         out->aux_size = aux;
-        out->algorithm = vbmeta_be32(b + 28);
-        out->descriptors_offset = vbmeta_be64(b + 96);
-        out->descriptors_size = vbmeta_be64(b + 104);
+        out->algorithm = network_load_32(b + 28);
+        out->descriptors_offset = network_load_64(b + 96);
+        out->descriptors_size = network_load_64(b + 104);
         if (out->descriptors_offset > aux || out->descriptors_size > aux - out->descriptors_offset)
-                return "its descriptors run past its auxiliary block";
-        out->rollback_index = vbmeta_be64(b + 112);
-        out->flags = vbmeta_be32(b + 120);
-        out->rollback_location = vbmeta_be32(b + 124);
+                return (string_address)"its descriptors run past its auxiliary block";
+        out->rollback_index = network_load_64(b + 112);
+        out->flags = network_load_32(b + 120);
+        out->rollback_location = network_load_32(b + 124);
         memory_copy(out->release, b + 128, VBMETA_RELEASE_BYTES);
         out->release[VBMETA_RELEASE_BYTES] = 0;
         return null;
@@ -385,21 +323,21 @@ static string_address vbmeta_read(build_mapped address_to image, vbmeta_header a
 
 static string_address vbmeta_algorithm_name(p32 algorithm)
 {
-        static string_address names[] = {"NONE", "SHA256_RSA2048", "SHA256_RSA4096", "SHA256_RSA8192",
-                                         "SHA512_RSA2048", "SHA512_RSA4096", "SHA512_RSA8192"};
+        static string_address names[] = {(string_address)"NONE", (string_address)"SHA256_RSA2048", (string_address)"SHA256_RSA4096", (string_address)"SHA256_RSA8192",
+                                         (string_address)"SHA512_RSA2048", (string_address)"SHA512_RSA4096", (string_address)"SHA512_RSA8192"};
 
         if (algorithm < array_count(names))
                 return names[algorithm];
-        return "unknown";
+        return (string_address)"unknown";
 }
 
 static string_address vbmeta_tag_name(p64 tag)
 {
-        static string_address names[] = {"property", "hashtree", "hash", "kernel_cmdline", "chain_partition"};
+        static string_address names[] = {(string_address)"property", (string_address)"hashtree", (string_address)"hash", (string_address)"kernel_cmdline", (string_address)"chain_partition"};
 
         if (tag < array_count(names))
                 return names[tag];
-        return "unknown";
+        return (string_address)"unknown";
 }
 
 //      Bytes from an image, printed: a byte that is not printable ASCII is a
@@ -411,7 +349,7 @@ static fn vbmeta_say(p8 address_to bytes, positive length)
         for (positive at = 0; at < length; at++)
         {
                 one[0] = bytes[at] >= 0x20 && bytes[at] < 0x7f ? bytes[at] : '?';
-                string_format(log, "%s", (string_address)one);
+                string_format(log, (string_address)"%s", (string_address)one);
         }
 }
 
@@ -443,11 +381,11 @@ static string_address vbmeta_descriptors(build_mapped address_to image, vbmeta_h
                 p64 tag, following;
 
                 if ((positive)(block_end - at) < 16)
-                        return "a descriptor runs past its block";
-                tag = vbmeta_be64(at);
-                following = vbmeta_be64(at + 8);
+                        return (string_address)"a descriptor runs past its block";
+                tag = network_load_64(at);
+                following = network_load_64(at + 8);
                 if (following > (p64)(block_end - at) - 16 || following % 8)
-                        return "a descriptor runs past its block, or its size is not a multiple of 8";
+                        return (string_address)"a descriptor runs past its block, or its size is not a multiple of 8";
                 if (tag == VBMETA_PROPERTY)
                 {
                         p64 key_length, value_length;
@@ -457,35 +395,35 @@ static string_address vbmeta_descriptors(build_mapped address_to image, vbmeta_h
                         //      Sixteen bytes of sizes, then a key and a value
                         //      with a NUL after each: at least 18 bytes.
                         if (following < 18)
-                                return "a property descriptor is shorter than its key and value";
-                        key_length = vbmeta_be64(at + 16);
-                        value_length = vbmeta_be64(at + 24);
+                                return (string_address)"a property descriptor is shorter than its key and value";
+                        key_length = network_load_64(at + 16);
+                        value_length = network_load_64(at + 24);
                         if (key_length > following - 18 || value_length > following - 18 - key_length)
-                                return "a property descriptor's key and value run past it";
+                                return (string_address)"a property descriptor's key and value run past it";
                         key = at + 32;
                         value = key + key_length + 1;
                         if (key[key_length] || value[value_length])
-                                return "a property descriptor's key or value is not NUL-terminated";
+                                return (string_address)"a property descriptor's key or value is not NUL-terminated";
                         if (vbmeta_key_is(key, key_length, VBMETA_PROPERTY_KEY))
                         {
-                                string_format(log, "partition ");
+                                string_format(log, (string_address)"partition ");
                                 vbmeta_say(value, value_length);
                         }
                         else
                         {
-                                string_format(log, "property ");
+                                string_format(log, (string_address)"property ");
                                 vbmeta_say(key, key_length);
-                                string_format(log, " = ");
+                                string_format(log, (string_address)" = ");
                                 vbmeta_say(value, value_length);
                         }
-                        string_format(log, "\n");
+                        string_format(log, (string_address)"\n");
                 }
                 else
-                        string_format(log, "descriptor %s %p bytes\n", vbmeta_tag_name(tag), (positive)(16 + following));
+                        string_format(log, (string_address)"descriptor %s %p bytes\n", vbmeta_tag_name(tag), (positive)(16 + following));
                 at += 16 + following;
                 count++;
         }
-        string_format(log, "descriptors %p\n", (positive)count);
+        string_format(log, (string_address)"descriptors %p\n", (positive)count);
         return null;
 }
 
@@ -497,34 +435,34 @@ static b32 build_vbmeta_info(string_address path)
 
         if (!build_map_file(path, address_of image))
         {
-                string_format(log_error, "vbmeta-info: %s cannot be read, or is empty\n", path);
+                string_format(log_error, (string_address)"vbmeta-info: %s cannot be read, or is empty\n", path);
                 return 1;
         }
         reason = vbmeta_read(address_of image, address_of h);
         if (reason)
         {
-                string_format(log_error, "vbmeta-info: %s is not a vbmeta image: %s\n", path, reason);
+                string_format(log_error, (string_address)"vbmeta-info: %s is not a vbmeta image: %s\n", path, reason);
                 build_unmap(address_of image);
                 return 1;
         }
-        string_format(log, "header_version %p.%p\n", (positive)h.major, (positive)h.minor);
-        string_format(log, "algorithm %s (%p)\n", vbmeta_algorithm_name(h.algorithm), (positive)h.algorithm);
-        string_format(log, "authentication_data_block_size %p\nauxiliary_data_block_size %p\n", (positive)h.auth_size,
+        string_format(log, (string_address)"header_version %p.%p\n", (positive)h.major, (positive)h.minor);
+        string_format(log, (string_address)"algorithm %s (%p)\n", vbmeta_algorithm_name(h.algorithm), (positive)h.algorithm);
+        string_format(log, (string_address)"authentication_data_block_size %p\nauxiliary_data_block_size %p\n", (positive)h.auth_size,
                       (positive)h.aux_size);
-        string_format(log, "rollback_index %p\nrollback_index_location %p\n", (positive)h.rollback_index,
+        string_format(log, (string_address)"rollback_index %p\nrollback_index_location %p\n", (positive)h.rollback_index,
                       (positive)h.rollback_location);
-        string_format(log, "flags %p%s%s\n", (positive)h.flags,
+        string_format(log, (string_address)"flags %p%s%s\n", (positive)h.flags,
                       h.flags & VBMETA_HASHTREE_DISABLED ? " hashtree_disabled" : "",
                       h.flags & VBMETA_VERIFICATION_DISABLED ? " verification_disabled" : "");
-        string_format(log, "release_string ");
+        string_format(log, (string_address)"release_string ");
         vbmeta_say(h.release, string_length((string_address)h.release));
-        string_format(log, "\n");
+        string_format(log, (string_address)"\n");
         reason = vbmeta_descriptors(address_of image, address_of h);
         log_flush();
         build_unmap(address_of image);
         if (reason)
         {
-                string_format(log_error, "vbmeta-info: %s: %s\n", path, reason);
+                string_format(log_error, (string_address)"vbmeta-info: %s: %s\n", path, reason);
                 return 1;
         }
         return 0;

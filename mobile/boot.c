@@ -104,12 +104,14 @@ static fn build_unmap(build_mapped address_to mapped)
         mapped->size = 0;
 }
 
+static p32 build_le16(p8 address_to at) { return (p32)at[0] | (p32)at[1] << 8; }
 static p32 build_le32(p8 address_to at) { return (p32)at[0] | (p32)at[1] << 8 | (p32)at[2] << 16 | (p32)at[3] << 24; }
 static p64 build_le64(p8 address_to at) { return build_le32(at) | (p64)build_le32(at + 4) << 32; }
-static p32 build_be32(p8 address_to at) { return (p32)at[3] | (p32)at[2] << 8 | (p32)at[1] << 16 | (p32)at[0] << 24; }
+static fn build_put16(p8 address_to at, p32 value) { at[0] = (p8)value; at[1] = (p8)(value >> 8); }
 static fn build_put32(p8 address_to at, p32 value)
 {
-        at[0] = (p8)value; at[1] = (p8)(value >> 8); at[2] = (p8)(value >> 16); at[3] = (p8)(value >> 24);
+        build_put16(at, value);
+        build_put16(at + 2, value >> 16);
 }
 static fn build_put64(p8 address_to at, p64 value)
 {
@@ -131,16 +133,62 @@ static p8 address_to build_anon(positive bytes)
         return (p8 address_to)mapped;
 }
 
+//      A value as that many hexadecimal digits, the most significant first,
+//      with no prefix and no terminator.
+static fn build_hex_digits(p64 value, positive digits, p8 address_to room)
+{
+        for (positive at = 0; at < digits; at++)
+                room[at] = (p8)"0123456789abcdef"[(value >> (4 * (digits - 1 - at))) & 15];
+}
+
 //      A value as 0x and that many hexadecimal digits, into room (19 bytes
 //      at most).
-static string_address build_bootimg_hex(p64 value, positive digits, p8 address_to room)
+static string_address build_hex_number(p64 value, positive digits, p8 address_to room)
 {
         room[0] = '0'; room[1] = 'x';
-        for (positive at = 0; at < digits; at++)
-                room[2 + at] = "0123456789abcdef"[(value >> (4 * (digits - 1 - at))) & 15];
+        build_hex_digits(value, digits, room + 2);
         room[2 + digits] = 0;
         return (string_address)room;
 }
+
+//      The value of one hexadecimal digit, or 16, which no base up to 16 reads.
+static p64 build_digit(p8 c)
+{
+        if (c >= '0' && c <= '9')
+                return c - '0';
+        if (c >= 'a' && c <= 'f')
+                return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F')
+                return c - 'A' + 10;
+        return 16;
+}
+
+/*
+        The digits of text, length of them, read in base (2 to 16) into out. False
+        when there are none, when one is not a digit of the base, or when the
+        number would pass largest. The test is made before each digit is added,
+        so the value cannot wrap around and pass.
+*/
+static bool build_digits(string_address text, positive length, p64 base, p64 largest, p64 address_to out)
+{
+        p64 value = 0;
+
+        if (!length)
+                return false;
+        for (positive at = 0; at < length; at++)
+        {
+                p64 digit = build_digit((p8)text[at]);
+
+                if (digit >= base || value > (largest - digit) / base)
+                        return false;
+                value = value * base + digit;
+        }
+        *out = value;
+        return true;
+}
+
+//      A page size a bootloader takes: a power of two from 2 KiB to 64 KiB.
+static bool build_page_ok(p64 page) { return page >= 2048 && page <= 65536 && !(page & (page - 1)); }
 
 static positive build_pages(positive bytes, positive page) { return (bytes + page - 1) / page * page; }
 
@@ -181,15 +229,15 @@ static string_address build_bootimg_read(build_mapped address_to image, build_bo
         //      than the largest version 0 to 2 header cannot be one, and every
         //      field read below is inside the file.
         if (image->size < 1660)
-                return "it is shorter than an Android header";
+                return (string_address)"it is shorter than an Android header";
         //      The wrappers other vendors put in front of an image are named,
         //      so the refusal says what is there.
         if (!memory_compare(h, "DHTB", 4))
-                return "it starts with a DHTB header, a wrapper in front of the image, which pack does not strip";
+                return (string_address)"it starts with a DHTB header, a wrapper in front of the image, which pack does not strip";
         if (!memory_compare(h, "\177ELF", 4))
-                return "it is an ELF file, which some vendors' boot images are, and pack does not unwrap";
+                return (string_address)"it is an ELF file, which some vendors' boot images are, and pack does not unwrap";
         if (memory_compare(h, BOOTIMG_MAGIC, 8))
-                return "it has no ANDROID! magic at its start";
+                return (string_address)"it has no ANDROID! magic at its start";
         //      Every version keeps header_version at 40, and only v3 and v4
         //      have 3 or 4 there; past the kernel size the two layouts part.
         version = build_le32(h + 40);
@@ -232,8 +280,8 @@ static string_address build_bootimg_read(build_mapped address_to image, build_bo
                 out->dtb_size = build_le32(h + 1648);
                 out->dtb_addr = build_le64(h + 1652);
         }
-        if (out->page < 2048 || out->page > 65536 || (out->page & (out->page - 1)))
-                return "its page size is not a power of two from 2 KiB to 64 KiB";
+        if (!build_page_ok(out->page))
+                return (string_address)"its page size is not a power of two from 2 KiB to 64 KiB";
         if (out->dt_size)
         {
                 positive at = build_bootimg_dt_at(out);
@@ -242,7 +290,7 @@ static string_address build_bootimg_read(build_mapped address_to image, build_bo
                 //      lie inside the file.
                 if (out->dt_size < 12 || at > image->size || image->size - at < out->dt_size ||
                     memory_compare(h + at, "QCDT", 4))
-                        return "its header version is not one of 0 to 4, and no QCDT table is where its dt_size is";
+                        return (string_address)"its header version is not one of 0 to 4, and no QCDT table is where its dt_size is";
         }
         return null;
 }
@@ -302,7 +350,7 @@ static b32 build_bootimg_info(string_address path)
 
         if (!build_map_file(path, address_of image))
         {
-                string_format(log_error, "bootimg-info: %s cannot be read, or is empty\n", path);
+                string_format(log_error, (string_address)"bootimg-info: %s cannot be read, or is empty\n", path);
                 return 1;
         }
         if (image.size >= 8 && !memory_compare(image.bytes, BUILD_VENDOR_MAGIC, 8))
@@ -310,56 +358,53 @@ static b32 build_bootimg_info(string_address path)
         reason = build_bootimg_read(address_of image, address_of b);
         if (reason)
         {
-                string_format(log_error, "bootimg-info: %s is not an Android boot image: %s\n", path, reason);
+                string_format(log_error, (string_address)"bootimg-info: %s is not an Android boot image: %s\n", path, reason);
                 build_unmap(address_of image);
                 return 1;
         }
-        string_format(log, "header_version %p\npage_size %p\nkernel_size %p\nramdisk_size %p\n",
+        string_format(log, (string_address)"header_version %p\npage_size %p\nkernel_size %p\nramdisk_size %p\n",
                       (positive)b.version, (positive)b.page, (positive)b.kernel_size, (positive)b.ramdisk_size);
         if (b.version < 3)
         {
-                string_format(log, "second_size %p\nkernel_addr %s\nramdisk_addr %s\nsecond_addr %s\ntags_addr %s\n",
-                              (positive)b.second_size, build_bootimg_hex(b.kernel_addr, 8, hex[0]),
-                              build_bootimg_hex(b.ramdisk_addr, 8, hex[1]), build_bootimg_hex(b.second_addr, 8, hex[2]),
-                              build_bootimg_hex(b.tags_addr, 8, hex[3]));
-                string_format(log, "name %s\n", (string_address)b.name);
+                string_format(log, (string_address)"second_size %p\nkernel_addr %s\nramdisk_addr %s\nsecond_addr %s\ntags_addr %s\n",
+                              (positive)b.second_size, build_hex_number(b.kernel_addr, 8, hex[0]),
+                              build_hex_number(b.ramdisk_addr, 8, hex[1]), build_hex_number(b.second_addr, 8, hex[2]),
+                              build_hex_number(b.tags_addr, 8, hex[3]));
+                string_format(log, (string_address)"name %s\n", (string_address)b.name);
                 if (b.dt_size)
-                        string_format(log, "dt_size %p (a QCDT table: version %p, %p entries)\n", (positive)b.dt_size,
+                        string_format(log, (string_address)"dt_size %p (a QCDT table: version %p, %p entries)\n", (positive)b.dt_size,
                                       (positive)build_le32(image.bytes + build_bootimg_dt_at(address_of b) + 4),
                                       (positive)build_le32(image.bytes + build_bootimg_dt_at(address_of b) + 8));
         }
         if (b.version >= 1)
-                string_format(log, "recovery_dtbo_size %p\nrecovery_dtbo_offset %p\n", (positive)b.recovery_dtbo_size,
+                string_format(log, (string_address)"recovery_dtbo_size %p\nrecovery_dtbo_offset %p\n", (positive)b.recovery_dtbo_size,
                               (positive)b.recovery_dtbo_offset);
         if (b.version == 2)
-                string_format(log, "dtb_size %p\ndtb_addr %s\n", (positive)b.dtb_size,
-                              build_bootimg_hex(b.dtb_addr, b.dtb_addr >> 32 ? 16 : 8, hex[4]));
+                string_format(log, (string_address)"dtb_size %p\ndtb_addr %s\n", (positive)b.dtb_size,
+                              build_hex_number(b.dtb_addr, b.dtb_addr >> 32 ? 16 : 8, hex[4]));
         if (b.version >= 1)
-                string_format(log, "header_size %p\n", (positive)b.header_size);
+                string_format(log, (string_address)"header_size %p\n", (positive)b.header_size);
         if (b.version == 4)
-                string_format(log, "signature_size %p\n", (positive)b.signature_size);
+                string_format(log, (string_address)"signature_size %p\n", (positive)b.signature_size);
         if (b.os_version)
-                string_format(log, "os_version %p.%p.%p patch %p-%s%p\n", (positive)(b.os_version >> 25),
+                string_format(log, (string_address)"os_version %p.%p.%p patch %p-%s%p\n", (positive)(b.os_version >> 25),
                               (positive)((b.os_version >> 18) & 127), (positive)((b.os_version >> 11) & 127),
                               (positive)(2000 + ((b.os_version >> 4) & 127)), (b.os_version & 15) < 10 ? "0" : "",
                               (positive)(b.os_version & 15));
         else
-                string_format(log, "os_version none\n");
+                string_format(log, (string_address)"os_version none\n");
         if (b.version < 3)
         {
                 for (positive at = 0; at < 32; at++)
-                {
-                        id[2 * at] = "0123456789abcdef"[b.id[at] >> 4];
-                        id[2 * at + 1] = "0123456789abcdef"[b.id[at] & 15];
-                }
+                        build_hex_digits(b.id[at], 2, id + 2 * at);
                 id[64] = 0;
-                string_format(log, "id %s\n", (string_address)id);
+                string_format(log, (string_address)"id %s\n", (string_address)id);
         }
-        string_format(log, "cmdline %s%s\n", (string_address)b.cmdline, (string_address)b.extra_cmdline);
+        string_format(log, (string_address)"cmdline %s%s\n", (string_address)b.cmdline, (string_address)b.extra_cmdline);
         log_flush();
         if (build_bootimg_reach(address_of b) > image.size)
         {
-                string_format(log_error, "bootimg-info: %s is truncated: its sections reach %p bytes and the file has %p\n",
+                string_format(log_error, (string_address)"bootimg-info: %s is truncated: its sections reach %p bytes and the file has %p\n",
                               path, build_bootimg_reach(address_of b), image.size);
                 build_unmap(address_of image);
                 return 1;
@@ -405,34 +450,14 @@ typedef struct build_bootimg_options
 static bool build_spec_number(string_address text, positive length, p64 address_to out)
 {
         positive at = 0;
-        p64 radix = 10, value = 0;
+        p64 radix = 10;
 
         if (length > 2 && text[0] == '0' && text[1] == 'x')
         {
                 radix = 16;
                 at = 2;
         }
-        if (at >= length)
-                return false;
-        for (; at < length; at++)
-        {
-                p8 c = (p8)text[at];
-                p64 digit;
-
-                if (c >= '0' && c <= '9')
-                        digit = (p64)(c - '0');
-                else if (radix == 16 && c >= 'a' && c <= 'f')
-                        digit = (p64)(c - 'a' + 10);
-                else if (radix == 16 && c >= 'A' && c <= 'F')
-                        digit = (p64)(c - 'A' + 10);
-                else
-                        return false;
-                if (value > ((p64)-1 - digit) / radix)
-                        return false;
-                value = value * radix + digit;
-        }
-        *out = value;
-        return true;
+        return build_digits(text + at, length - at, radix, (p64)-1, out);
 }
 
 //      A version for os=, as A, A.B or A.B.C with each number under 128, packed
@@ -503,40 +528,39 @@ static string_address build_spec_options(string_address spec, positive length, b
                 p64 value = 0;
 
                 if (spec[at] != '+')
-                        return "its options follow the version, each after a '+'";
+                        return (string_address)"its options follow the version, each after a '+'";
                 while (stop < length && spec[stop] != '+')
                         stop++;
                 n = stop - start;
                 if (!n)
-                        return "it has an empty option";
-                if (build_spec_word(spec + start, n, "append"))
+                        return (string_address)"it has an empty option";
+                if (build_spec_word(spec + start, n, (string_address)"append"))
                         flag = &o->append;
-                else if (build_spec_word(spec + start, n, "mtk"))
+                else if (build_spec_word(spec + start, n, (string_address)"mtk"))
                         flag = &o->mtk;
-                else if (build_spec_word(spec + start, n, "seandroid"))
+                else if (build_spec_word(spec + start, n, (string_address)"seandroid"))
                         flag = &o->seandroid;
                 if (flag)
                 {
                         if (*flag)
-                                return "an option is given twice";
+                                return (string_address)"an option is given twice";
                         *flag = true;
                 }
                 else if (n >= 5 && !memory_compare(spec + start, "page=", 5))
                 {
                         if (o->page_set)
-                                return "page is given twice";
-                        if (!build_spec_number(spec + start + 5, n - 5, address_of value) || value < 2048 ||
-                            value > 65536 || (value & (value - 1)))
-                                return "page is not a number, or not a power of two from 2 KiB to 64 KiB";
+                                return (string_address)"page is given twice";
+                        if (!build_spec_number(spec + start + 5, n - 5, address_of value) || !build_page_ok(value))
+                                return (string_address)"page is not a number, or not a power of two from 2 KiB to 64 KiB";
                         o->page_set = true;
                         o->page = (positive)value;
                 }
                 else if (n >= 5 && !memory_compare(spec + start, "base=", 5))
                 {
                         if (o->base_set)
-                                return "base is given twice";
+                                return (string_address)"base is given twice";
                         if (!build_spec_number(spec + start + 5, n - 5, address_of value) || value > BUILD_BASE_ROOM)
-                                return "base is not a number, or is past 0xefffffff (the room a 32-bit ramdisk "
+                                return (string_address)"base is not a number, or is past 0xefffffff (the room a 32-bit ramdisk "
                                        "address needs)";
                         o->base_set = true;
                         o->base = value;
@@ -546,9 +570,9 @@ static string_address build_spec_options(string_address spec, positive length, b
                         p32 packed = 0;
 
                         if (o->os_set)
-                                return "os is given twice";
+                                return (string_address)"os is given twice";
                         if (!build_spec_os(spec + start + 3, n - 3, address_of packed))
-                                return "os is not A, A.B or A.B.C with each number under 128";
+                                return (string_address)"os is not A, A.B or A.B.C with each number under 128";
                         o->os_set = true;
                         o->os = packed;
                 }
@@ -557,14 +581,14 @@ static string_address build_spec_options(string_address spec, positive length, b
                         p32 packed = 0;
 
                         if (o->patch_set)
-                                return "patch is given twice";
+                                return (string_address)"patch is given twice";
                         if (!build_spec_patch(spec + start + 6, n - 6, address_of packed))
-                                return "patch is not YYYY-MM or YYYY-MM-DD, from 2000 to 2127 and months 1 to 12";
+                                return (string_address)"patch is not YYYY-MM or YYYY-MM-DD, from 2000 to 2127 and months 1 to 12";
                         o->patch_set = true;
                         o->patch = packed;
                 }
                 else
-                        return "an option is not append, mtk, seandroid, page=N, base=ADDR, os=A.B.C or patch=YYYY-MM";
+                        return (string_address)"an option is not append, mtk, seandroid, page=N, base=ADDR, os=A.B.C or patch=YYYY-MM";
                 at = stop;
         }
         return null;
@@ -598,11 +622,11 @@ static positive build_gzip_end(p8 address_to bytes, positive size)
         {
                 positive pos = at;
 
-                if (build_be32(bytes + at) != BUILD_FDT_MAGIC)
+                if (network_load_32(bytes + at) != BUILD_FDT_MAGIC)
                         continue;
-                while (pos + 8 <= size && build_be32(bytes + pos) == BUILD_FDT_MAGIC)
+                while (pos + 8 <= size && network_load_32(bytes + pos) == BUILD_FDT_MAGIC)
                 {
-                        positive total = build_be32(bytes + pos + 4);
+                        positive total = network_load_32(bytes + pos + 4);
 
                         if (total < 40 || total > size - pos)
                                 break;
@@ -761,12 +785,12 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
                 b.page = 4096;
                 reason = build_spec_options(stock_path, string_length(stock_path), address_of o);
                 if (reason)
-                        return build_die(build_join("bootimg: the spec ", stock_path, " is not usable: ", reason, null));
+                        return build_die(build_join((string_address)"bootimg: the spec ", stock_path, " is not usable: ", reason, null));
                 if (b.version >= 3 && o.base_set)
-                        return build_die("bootimg: a version 3 or 4 image has no load addresses (vendor_boot holds "
+                        return build_die((string_address)"bootimg: a version 3 or 4 image has no load addresses (vendor_boot holds "
                                          "them), so base= is for version 0 to 2");
                 if (b.version >= 3 && o.page_set && o.page != 4096)
-                        return build_die("bootimg: a version 3 or 4 image's page is 4096, as mkbootimg hardcodes it");
+                        return build_die((string_address)"bootimg: a version 3 or 4 image's page is 4096, as mkbootimg hardcodes it");
                 if (o.page_set)
                         b.page = (p32)o.page;
                 b.os_version = (o.os << 11) | o.patch;
@@ -779,15 +803,15 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
         else
         {
                 if (!build_map_file(stock_path, address_of stock))
-                        return build_die(build_join("bootimg: cannot read the stock image ", stock_path,
+                        return build_die(build_join((string_address)"bootimg: cannot read the stock image ", stock_path,
                                                     " (it is neither an Android boot image nor vN, 0 to 4)", null));
                 reason = build_bootimg_read(address_of stock, address_of b);
                 if (reason)
-                        return build_die(build_join("bootimg: the stock image ", stock_path, " is not usable: ",
+                        return build_die(build_join((string_address)"bootimg: the stock image ", stock_path, " is not usable: ",
                                                     reason, null));
         }
         if (cmdline_length > (b.version >= 3 ? 1535u : 1534u))
-                return build_die("bootimg: the command line is longer than the header holds (1534 bytes in a "
+                return build_die((string_address)"bootimg: the command line is longer than the header holds (1534 bytes in a "
                                  "version 0 to 2 header, 1535 in a version 3 or 4 header)");
         //      A version 0 to 2 header holds 511 bytes of command line and its
         //      NUL in cmdline, and the rest, from byte 511 on, in extra_cmdline:
@@ -799,11 +823,11 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
         positive args_extra = b.version < 3 ? cmdline_length - split : 0;
 
         if (!build_map_file(kernel_path, address_of kernel))
-                return build_die(build_join("bootimg: cannot read the kernel ", kernel_path, null));
+                return build_die(build_join((string_address)"bootimg: cannot read the kernel ", kernel_path, null));
         if (ramdisk_path && ramdisk_path[0] && !build_map_file(ramdisk_path, address_of ramdisk))
-                return build_die(build_join("bootimg: cannot read the ramdisk ", ramdisk_path, null));
+                return build_die(build_join((string_address)"bootimg: cannot read the ramdisk ", ramdisk_path, null));
         if (dtb_path && dtb_path[0] && !build_map_file(dtb_path, address_of dtb))
-                return build_die(build_join("bootimg: cannot read the device tree ", dtb_path, null));
+                return build_die(build_join((string_address)"bootimg: cannot read the device tree ", dtb_path, null));
 
         //      A QCDT table (its magic) is a version 0 image's device tree, which
         //      goes where the second stage is, after the ramdisk, and not
@@ -823,20 +847,20 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
         positive dtb_bytes = (qcdt || (b.version == 2 && !appended)) ? dtb.size : 0;
 
         if (qcdt && b.version)
-                return build_die("bootimg: a QCDT table goes in a version 0 image, whose second stage it takes; a "
+                return build_die((string_address)"bootimg: a QCDT table goes in a version 0 image, whose second stage it takes; a "
                                  "version 1 or 2 image takes a device tree, and a version 3 or 4 one a vendor_boot");
         if (o.append && !dtb.size)
-                return build_die("bootimg: +append puts the device tree at the end of the kernel, and there is none");
+                return build_die((string_address)"bootimg: +append puts the device tree at the end of the kernel, and there is none");
         if (o.append && qcdt)
-                return build_die("bootimg: +append does not take a QCDT table, which is a version 0 image's second stage");
+                return build_die((string_address)"bootimg: +append does not take a QCDT table, which is a version 0 image's second stage");
         if (b.version == 2 && !dtb.size)
-                return build_die("bootimg: a version 2 image has its device tree in a section of its own, and none was "
+                return build_die((string_address)"bootimg: a version 2 image has its device tree in a section of its own, and none was "
                                  "given; give the dtb, or +append it to the kernel");
         if (b.version >= 3 && dtb.size && !appended)
-                return build_die("bootimg: a version 3 or 4 image has no device tree section: its device tree is in "
+                return build_die((string_address)"bootimg: a version 3 or 4 image has no device tree section: its device tree is in "
                                  "vendor_boot (vendorbootimg), or +append puts it at the end of the kernel");
         if (kernel_section > 0xffffffff || ramdisk_section > 0xffffffff || dtb_bytes > 0xffffffff)
-                return build_die("bootimg: a section is larger than a header's 32-bit size field holds");
+                return build_die((string_address)"bootimg: a section is larger than a header's 32-bit size field holds");
 
         //      The kernel's footprint in memory is what it unpacks to: a gzip's
         //      last four bytes, or the file's own size when it is not
@@ -863,11 +887,11 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
 
                 unpacked = build_le32(kernel.bytes + member - 4);
                 if (unpacked < member)
-                        return build_die("bootimg: the kernel's gzip trailer gives a size smaller than its gzip stream, "
+                        return build_die((string_address)"bootimg: the kernel's gzip trailer gives a size smaller than its gzip stream, "
                                          "so it is not one gzip stream and where it unpacks is not known");
         }
         else if (lz4 && !build_lz4_unpacked(kernel.bytes, kernel.size, address_of unpacked))
-                return build_die("bootimg: the kernel is LZ4 but its blocks do not parse as one LZ4 stream, so where "
+                return build_die((string_address)"bootimg: the kernel is LZ4 but its blocks do not parse as one LZ4 stream, so where "
                                  "it unpacks is not known; give the kernel as gzip or raw");
         else if (kernel.size >= 64 && !memory_compare(kernel.bytes + 56, "ARM\x64", 4))
         {
@@ -879,7 +903,7 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
         p64 top = b.kernel_addr + (p64)unpacked * 5 / 4;
         top = (top + 0xffffff) & ~(p64)0xffffff;
         if (top + 0x1000000 > 0xffffffff)
-                return build_die("bootimg: the kernel unpacks past what a header address can name");
+                return build_die((string_address)"bootimg: the kernel unpacks past what a header address can name");
         if (spec)
         {
                 if (top > b.ramdisk_addr || top > b.dtb_addr)
@@ -890,7 +914,7 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
         }
         else if ((b.version < 3 && ramdisk.size && top > b.ramdisk_addr) ||
                  (b.version == 2 && dtb_bytes && top > b.dtb_addr))
-                return build_die("bootimg: the kernel unpacks over the stock image's ramdisk or device tree "
+                return build_die((string_address)"bootimg: the kernel unpacks over the stock image's ramdisk or device tree "
                                  "address; a vN in place of the stock image places them past it");
 
         positive page = b.page;
@@ -903,13 +927,11 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
         //      The SEANDROIDENFORCE trailer follows the last section's padding,
         //      where echo >> would put it.
         positive trailer = o.seandroid ? BUILD_SEANDROID_BYTES : 0;
-        bipolar mapped = (bipolar)system_call_6(syscall(mmap), 0, total + trailer, FILE_PROTECT_READ | FILE_PROTECT_WRITE,
-                                                FILE_MAP_PRIVATE | FILE_MAP_ANONYMOUS, (positive)-1, 0);
         build_mapped image = {null, total + trailer};
+        p8 address_to h = build_anon(total + trailer);
 
-        if (mapped < 0 && mapped > -4096)
-                return build_die("bootimg: no memory for the image");
-        p8 address_to h = (p8 address_to)mapped;
+        if (!h)
+                return build_die((string_address)"bootimg: no memory for the image");
         image.bytes = h;
 
         memory_copy(h, BOOTIMG_MAGIC, 8);
@@ -960,11 +982,11 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
         if (appended)
                 memory_copy(h + kernel_at + kernel.size, dtb.bytes, dtb.size);
         if (o.mtk)
-                build_mtk_header(h + page, kernel_bytes, "KERNEL");
+                build_mtk_header(h + page, kernel_bytes, (string_address)"KERNEL");
         if (ramdisk.size)
         {
                 if (o.mtk)
-                        build_mtk_header(h + ramdisk_at, ramdisk.size, "ROOTFS");
+                        build_mtk_header(h + ramdisk_at, ramdisk.size, (string_address)"ROOTFS");
                 memory_copy(h + ramdisk_data_at, ramdisk.bytes, ramdisk.size);
         }
         if (dtb_bytes)
@@ -1009,11 +1031,11 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
         build_unmap(address_of dtb);
         build_unmap(address_of stock);
         if (renamed < 0)
-                return build_die(build_join("bootimg: cannot write ", out, null));
+                return build_die(build_join((string_address)"bootimg: cannot write ", out, null));
         if (split < cmdline_length)
-                string_format(log, "bootimg: command line of %p bytes: %p in cmdline, %p in extra_cmdline\n",
+                string_format(log, (string_address)"bootimg: command line of %p bytes: %p in cmdline, %p in extra_cmdline\n",
                               (positive)cmdline_length, split, args_extra);
-        string_format(log, "bootimg: %s, header %p, page %p, %p bytes%s\n", out, (positive)b.version, page,
+        string_format(log, (string_address)"bootimg: %s, header %p, page %p, %p bytes%s\n", out, (positive)b.version, page,
                       total + trailer, b.version >= 3 ? " (the device tree goes in vendor_boot)"
                                      : qcdt ? " (the device tree is a QCDT table)" : "");
         log_flush();
@@ -1065,17 +1087,17 @@ static string_address build_vendor_read(build_mapped address_to image, build_ven
 
         memory_fill(out, 0, sizeof *out);
         if (image->size < BUILD_VENDOR_HEADER_V3)
-                return "it is shorter than a vendor_boot header";
+                return (string_address)"it is shorter than a vendor_boot header";
         if (memory_compare(h, BUILD_VENDOR_MAGIC, 8))
-                return "it has no VNDRBOOT magic at its start";
+                return (string_address)"it has no VNDRBOOT magic at its start";
         out->version = build_le32(h + 8);
         if (out->version != 3 && out->version != 4)
-                return "its header version is not 3 or 4";
+                return (string_address)"its header version is not 3 or 4";
         if (out->version == 4 && image->size < BUILD_VENDOR_HEADER_V4)
-                return "it is shorter than a version 4 vendor_boot header";
+                return (string_address)"it is shorter than a version 4 vendor_boot header";
         out->page = build_le32(h + 12);
-        if (out->page < 2048 || out->page > 65536 || (out->page & (out->page - 1)))
-                return "its page size is not a power of two from 2 KiB to 64 KiB";
+        if (!build_page_ok(out->page))
+                return (string_address)"its page size is not a power of two from 2 KiB to 64 KiB";
         out->kernel_addr = build_le32(h + 16);
         out->ramdisk_addr = build_le32(h + 20);
         out->ramdisk_size = build_le32(h + 24);
@@ -1121,31 +1143,31 @@ static b32 build_vendor_info(string_address path, build_mapped address_to image)
 
         if (reason)
         {
-                string_format(log_error, "bootimg-info: %s is not a vendor_boot image: %s\n", path, reason);
+                string_format(log_error, (string_address)"bootimg-info: %s is not a vendor_boot image: %s\n", path, reason);
                 build_unmap(image);
                 return 1;
         }
         reach = build_vendor_reach(address_of b);
         if (reach > image->size)
         {
-                string_format(log_error, "bootimg-info: %s is truncated: its sections reach %p bytes and the file has %p\n",
+                string_format(log_error, (string_address)"bootimg-info: %s is truncated: its sections reach %p bytes and the file has %p\n",
                               path, reach, image->size);
                 build_unmap(image);
                 return 1;
         }
-        string_format(log, "header_version %p\npage_size %p\nkernel_addr %s\nramdisk_addr %s\n"
+        string_format(log, (string_address)"header_version %p\npage_size %p\nkernel_addr %s\nramdisk_addr %s\n"
                       "vendor_ramdisk_size %p\ntags_addr %s\nname %s\nheader_size %p\ndtb_size %p\ndtb_addr %s\n",
-                      (positive)b.version, (positive)b.page, build_bootimg_hex(b.kernel_addr, 8, hex[0]),
-                      build_bootimg_hex(b.ramdisk_addr, 8, hex[1]), (positive)b.ramdisk_size,
-                      build_bootimg_hex(b.tags_addr, 8, hex[2]), (string_address)b.name, (positive)b.header_size,
-                      (positive)b.dtb_size, build_bootimg_hex(b.dtb_addr, b.dtb_addr >> 32 ? 16 : 8, hex[3]));
-        string_format(log, "cmdline %s\n", (string_address)b.cmdline);
+                      (positive)b.version, (positive)b.page, build_hex_number(b.kernel_addr, 8, hex[0]),
+                      build_hex_number(b.ramdisk_addr, 8, hex[1]), (positive)b.ramdisk_size,
+                      build_hex_number(b.tags_addr, 8, hex[2]), (string_address)b.name, (positive)b.header_size,
+                      (positive)b.dtb_size, build_hex_number(b.dtb_addr, b.dtb_addr >> 32 ? 16 : 8, hex[3]));
+        string_format(log, (string_address)"cmdline %s\n", (string_address)b.cmdline);
         if (b.version == 4)
         {
                 positive table_at = build_pages(BUILD_VENDOR_HEADER_V4, b.page) + build_pages(b.ramdisk_size, b.page) +
                                     build_pages(b.dtb_size, b.page);
 
-                string_format(log, "vendor_ramdisk_table_size %p\nvendor_ramdisk_table_entry_num %p\n"
+                string_format(log, (string_address)"vendor_ramdisk_table_size %p\nvendor_ramdisk_table_entry_num %p\n"
                               "vendor_ramdisk_table_entry_size %p\nbootconfig_size %p\n",
                               (positive)b.table_size, (positive)b.table_entries, (positive)b.entry_size,
                               (positive)b.bootconfig_size);
@@ -1159,7 +1181,7 @@ static b32 build_vendor_info(string_address path, build_mapped address_to image)
 
                         memory_copy(name, e + 12, BUILD_VENDOR_NAME);
                         name[BUILD_VENDOR_NAME] = 0;
-                        string_format(log, "vendor_ramdisk %p: name %s, type %p, size %p, offset %p\n", i,
+                        string_format(log, (string_address)"vendor_ramdisk %p: name %s, type %p, size %p, offset %p\n", i,
                                       (string_address)name, (positive)build_le32(e + 8), (positive)build_le32(e),
                                       (positive)build_le32(e + 4));
                 }
@@ -1187,24 +1209,24 @@ static b32 build_vendorbootimg(string_address out, string_address header, string
         bipolar renamed;
 
         if (header[0] != 'v' || (header[1] != '3' && header[1] != '4') || header[2])
-                return build_die(build_join("vendorbootimg: the header version is v3 or v4, not ", header, null));
+                return build_die(build_join((string_address)"vendorbootimg: the header version is v3 or v4, not ", header, null));
         v4 = header[1] == '4';
         header_size = v4 ? BUILD_VENDOR_HEADER_V4 : BUILD_VENDOR_HEADER_V3;
         if (cmdline_length >= BUILD_VENDOR_ARGS)
-                return build_die("vendorbootimg: the command line is longer than the 2048 bytes of vendor_cmdline "
+                return build_die((string_address)"vendorbootimg: the command line is longer than the 2048 bytes of vendor_cmdline "
                                  "holds, with its NUL");
         if (!build_map_file(dtb_path, address_of dtb))
-                return build_die(build_join("vendorbootimg: cannot read the device tree ", dtb_path, null));
-        if (dtb.size < 4 || build_be32(dtb.bytes) != 0xd00dfeedu)
-                return build_die(build_join("vendorbootimg: ", dtb_path, " is not a device tree (no flattened "
+                return build_die(build_join((string_address)"vendorbootimg: cannot read the device tree ", dtb_path, null));
+        if (dtb.size < 4 || network_load_32(dtb.bytes) != 0xd00dfeedu)
+                return build_die(build_join((string_address)"vendorbootimg: ", dtb_path, " is not a device tree (no flattened "
                                             "device tree magic)", null));
         if (ramdisk_path && ramdisk_path[0] && !build_map_file(ramdisk_path, address_of ramdisk))
-                return build_die(build_join("vendorbootimg: cannot read the vendor ramdisk ", ramdisk_path, null));
+                return build_die(build_join((string_address)"vendorbootimg: cannot read the vendor ramdisk ", ramdisk_path, null));
         if (!v4 && !ramdisk.size)
-                return build_die("vendorbootimg: a version 3 vendor_boot takes a vendor ramdisk; give one, or write "
+                return build_die((string_address)"vendorbootimg: a version 3 vendor_boot takes a vendor ramdisk; give one, or write "
                                  "version 4");
         if (ramdisk.size > 0xffffffff || dtb.size > 0xffffffff)
-                return build_die("vendorbootimg: a section is larger than a header's 32-bit size field holds");
+                return build_die((string_address)"vendorbootimg: a section is larger than a header's 32-bit size field holds");
 
         entries = v4 && ramdisk.size ? 1 : 0;
         table_size = entries * BUILD_VENDOR_ENTRY;
@@ -1215,7 +1237,7 @@ static b32 build_vendorbootimg(string_address out, string_address header, string
 
         h = build_anon(total);
         if (!h)
-                return build_die("vendorbootimg: no memory for the image");
+                return build_die((string_address)"vendorbootimg: no memory for the image");
         image.bytes = h;
         image.size = total;
         memory_copy(h, BUILD_VENDOR_MAGIC, 8);
@@ -1263,8 +1285,8 @@ static b32 build_vendorbootimg(string_address out, string_address header, string
         build_unmap(address_of dtb);
         build_unmap(address_of ramdisk);
         if (renamed < 0)
-                return build_die(build_join("vendorbootimg: cannot write ", out, null));
-        string_format(log, "vendorbootimg: %s, header v%p, page %p, %p bytes: device tree %p bytes, vendor ramdisk %p "
+                return build_die(build_join((string_address)"vendorbootimg: cannot write ", out, null));
+        string_format(log, (string_address)"vendorbootimg: %s, header v%p, page %p, %p bytes: device tree %p bytes, vendor ramdisk %p "
                       "bytes, table %p bytes\n", out, (positive)(v4 ? 4 : 3), page, total, dtb_size, ramdisk_size,
                       table_size);
         log_flush();
@@ -1344,21 +1366,21 @@ static string_address build_fdt_walk(p8 address_to dtb, positive size, bool fill
 {
         positive total, structure, structure_size, strings, strings_size, at, stop;
 
-        if (size < 40 || build_be32(dtb) != BUILD_FDT_MAGIC)
-                return "it has no flattened device tree magic";
-        total = build_be32(dtb + 4);
-        structure = build_be32(dtb + 8);
-        strings = build_be32(dtb + 12);
-        strings_size = build_be32(dtb + 32);
-        structure_size = build_be32(dtb + 36);
+        if (size < 40 || network_load_32(dtb) != BUILD_FDT_MAGIC)
+                return (string_address)"it has no flattened device tree magic";
+        total = network_load_32(dtb + 4);
+        structure = network_load_32(dtb + 8);
+        strings = network_load_32(dtb + 12);
+        strings_size = network_load_32(dtb + 32);
+        structure_size = network_load_32(dtb + 36);
         if (total > size || structure > total || structure_size > total - structure || strings > total ||
             strings_size > total - strings)
-                return "its blocks are outside the file";
+                return (string_address)"its blocks are outside the file";
         at = structure;
         stop = structure + structure_size;
         while (at + 4 <= stop)
         {
-                p32 token = build_be32(dtb + at);
+                p32 token = network_load_32(dtb + at);
 
                 at += 4;
                 if (token == 1)
@@ -1367,7 +1389,7 @@ static string_address build_fdt_walk(p8 address_to dtb, positive size, bool fill
                         while (at < stop && dtb[at])
                                 at++;
                         if (at >= stop)
-                                return "a node name runs past the structure block";
+                                return (string_address)"a node name runs past the structure block";
                         at = (at + 4) & ~(positive)3;
                 }
                 else if (token == 2 || token == 4)
@@ -1380,27 +1402,27 @@ static string_address build_fdt_walk(p8 address_to dtb, positive size, bool fill
                         b32 kind;
 
                         if (at + 8 > stop)
-                                return "a property header runs past the structure block";
-                        length = build_be32(dtb + at);
-                        name_at = build_be32(dtb + at + 4);
+                                return (string_address)"a property header runs past the structure block";
+                        length = network_load_32(dtb + at);
+                        name_at = network_load_32(dtb + at + 4);
                         at += 8;
                         if (length > stop - at)
-                                return "a property's value runs past the structure block";
+                                return (string_address)"a property's value runs past the structure block";
                         if (name_at >= strings_size)
-                                return "a property name is outside the strings block";
+                                return (string_address)"a property name is outside the strings block";
                         while (name_at + name_length < strings_size && dtb[strings + name_at + name_length])
                                 name_length++;
                         if (name_at + name_length >= strings_size)
-                                return "a property name runs past the strings block";
+                                return (string_address)"a property name runs past the strings block";
                         kind = build_qcdt_kind(dtb + strings + name_at, name_length);
                         if (kind >= 0)
                         {
                                 positive cells = length / 4;
 
                                 if (length % 4)
-                                        return "a device tree property is not whole cells";
+                                        return (string_address)"a device tree property is not whole cells";
                                 for (positive i = 0; fill && i < cells; i++)
-                                        got->cells[kind][got->count[kind] + i] = build_be32(dtb + at + 4 * i);
+                                        got->cells[kind][got->count[kind] + i] = network_load_32(dtb + at + 4 * i);
                                 got->count[kind] += cells;
                         }
                         at = (at + length + 3) & ~(positive)3;
@@ -1408,7 +1430,7 @@ static string_address build_fdt_walk(p8 address_to dtb, positive size, bool fill
                 else if (token == 9)
                         break;
                 else
-                        return "its structure block has a token that is not one";
+                        return (string_address)"its structure block has a token that is not one";
         }
         return null;
 }
@@ -1481,22 +1503,22 @@ static string_address build_qcdt_shape(build_qcdt_file address_to f)
         if (!board)
         {
                 if (pmic)
-                        return "it has qcom,pmic-id but no qcom,board-id";
+                        return (string_address)"it has qcom,pmic-id but no qcom,board-id";
                 if (!msm)
-                        return "it has no qcom,msm-id";
+                        return (string_address)"it has no qcom,msm-id";
                 if (msm % 3)
-                        return "its qcom,msm-id is not chipset, platform and revision triplets";
+                        return (string_address)"its qcom,msm-id is not chipset, platform and revision triplets";
                 f->entries = msm / 3;
                 return null;
         }
         if (!msm)
-                return "it has qcom,board-id but no qcom,msm-id";
+                return (string_address)"it has qcom,board-id but no qcom,msm-id";
         if (msm % 2)
-                return "its qcom,msm-id is not chipset and revision pairs";
+                return (string_address)"its qcom,msm-id is not chipset and revision pairs";
         if (board % 2)
-                return "its qcom,board-id is not platform and subtype pairs";
+                return (string_address)"its qcom,board-id is not platform and subtype pairs";
         if (pmic % 4)
-                return "its qcom,pmic-id is not sets of four ids";
+                return (string_address)"its qcom,pmic-id is not sets of four ids";
         f->entries = msm / 2 * (board / 2) * (pmic ? pmic / 4 : 1);
         return null;
 }
@@ -1512,7 +1534,7 @@ static b32 build_qcdt(string_address out, string_address address_to paths, posit
         bipolar renamed;
 
         if (!files)
-                return build_die("qcdt: no memory for the device trees");
+                return build_die((string_address)"qcdt: no memory for the device trees");
         for (positive d = 0; d < count; d++)
         {
                 build_qcdt_file address_to f = &files[d];
@@ -1520,23 +1542,23 @@ static b32 build_qcdt(string_address out, string_address address_to paths, posit
 
                 f->path = paths[d];
                 if (!build_map_file(f->path, address_of f->image))
-                        return build_die(build_join("qcdt: cannot read the device tree ", f->path, null));
+                        return build_die(build_join((string_address)"qcdt: cannot read the device tree ", f->path, null));
                 reason = build_fdt_walk(f->image.bytes, f->image.size, false, address_of f->cells);
                 if (reason)
-                        return build_die(build_join("qcdt: ", f->path, " is not a device tree: ", reason, null));
+                        return build_die(build_join((string_address)"qcdt: ", f->path, " is not a device tree: ", reason, null));
                 //      The first walk counted the cells; the second fills arrays
                 //      of exactly that size.
                 for (b32 k = 0; k < 3; k++)
                 {
                         f->cells.cells[k] = (p32 address_to)build_anon(f->cells.count[k] * sizeof(p32));
                         if (f->cells.count[k] && !f->cells.cells[k])
-                                return build_die("qcdt: no memory for a device tree's properties");
+                                return build_die((string_address)"qcdt: no memory for a device tree's properties");
                         f->cells.count[k] = 0;
                 }
                 build_fdt_walk(f->image.bytes, f->image.size, true, address_of f->cells);
                 reason = build_qcdt_shape(f);
                 if (reason)
-                        return build_die(build_join("qcdt: ", f->path, " ", reason, null));
+                        return build_die(build_join((string_address)"qcdt: ", f->path, " ", reason, null));
                 total_entries += f->entries;
                 //      dtbtool's size: the file rounded up to the next page, and
                 //      a whole page more when it already ends on one.
@@ -1545,7 +1567,7 @@ static b32 build_qcdt(string_address out, string_address address_to paths, posit
 
         entries = (build_qcdt_entry address_to)build_anon(total_entries * sizeof(build_qcdt_entry));
         if (!entries)
-                return build_die("qcdt: no memory for the entries");
+                return build_die((string_address)"qcdt: no memory for the entries");
         entry_table.bytes = (p8 address_to)entries;
         entry_table.size = total_entries * sizeof(build_qcdt_entry);
         for (positive d = 0; d < count; d++)
@@ -1609,7 +1631,7 @@ static b32 build_qcdt(string_address out, string_address address_to paths, posit
                         if (build_qcdt_same(&entries[j - 1], e))
                         {
                                 if (entries[j - 1].file != e->file)
-                                        return build_die(build_join("qcdt: ", files[e->file].path, " and ",
+                                        return build_die(build_join((string_address)"qcdt: ", files[e->file].path, " and ",
                                                                     files[entries[j - 1].file].path,
                                                                     " give the same chipset, platform, subtype, "
                                                                     "revision and pmic ids", null));
@@ -1638,12 +1660,12 @@ static b32 build_qcdt(string_address out, string_address address_to paths, posit
         }
         total = expected;
         if (total > 0xffffffff)
-                return build_die("qcdt: the table is larger than its 32-bit offsets hold");
+                return build_die((string_address)"qcdt: the table is larger than its 32-bit offsets hold");
 
         table.bytes = build_anon(total);
         table.size = total;
         if (!table.bytes)
-                return build_die("qcdt: no memory for the table");
+                return build_die((string_address)"qcdt: no memory for the table");
         memory_copy(table.bytes, BUILD_QCDT_MAGIC, 4);
         build_put32(table.bytes + 4, BUILD_QCDT_VERSION);
         build_put32(table.bytes + 8, (p32)kept);
@@ -1669,14 +1691,14 @@ static b32 build_qcdt(string_address out, string_address address_to paths, posit
         written = build_write_file(part, (string_address)table.bytes, total);
         renamed = written ? (bipolar)system_rename_at(AT_FDCWD, part, AT_FDCWD, out, 0) : -1;
         if (renamed < 0)
-                return build_die(build_join("qcdt: cannot write ", out, null));
-        string_format(log, "qcdt: %s, version %p, %p entries from %p device trees, %p bytes\n", out,
+                return build_die(build_join((string_address)"qcdt: cannot write ", out, null));
+        string_format(log, (string_address)"qcdt: %s, version %p, %p entries from %p device trees, %p bytes\n", out,
                       (positive)BUILD_QCDT_VERSION, kept, count, total);
         for (positive i = 0; i < kept; i++)
         {
                 build_qcdt_entry address_to e = &entries[i];
 
-                string_format(log, "qcdt: chipset %p, platform %p, subtype %p, revision %p, pmic %p %p %p %p: %s\n",
+                string_format(log, (string_address)"qcdt: chipset %p, platform %p, subtype %p, revision %p, pmic %p %p %p %p: %s\n",
                               (positive)e->chipset, (positive)e->platform, (positive)e->subtype,
                               (positive)e->revision, (positive)e->pmic[0], (positive)e->pmic[1],
                               (positive)e->pmic[2], (positive)e->pmic[3], files[e->file].path);

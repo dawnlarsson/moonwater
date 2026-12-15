@@ -143,8 +143,7 @@ static p32 fastboot_hex(string_address text, bool address_to good)
         for (; *text; text++)
         {
                 p8 c = (p8)*text;
-                p32 digit = c >= '0' && c <= '9' ? (p32)(c - '0') : c >= 'a' && c <= 'f' ? (p32)(c - 'a' + 10)
-                          : c >= 'A' && c <= 'F' ? (p32)(c - 'A' + 10) : 16;
+                p32 digit = (p32)build_digit(c);
                 if (digit > 15 || value >> 28)
                         *good = false;
                 value = value << 4 | (digit & 15);
@@ -170,8 +169,7 @@ static positive fastboot_number(string_address text, bool address_to good)
         for (; *text && !fastboot_space(*text); text++, count++)
         {
                 p8 c = (p8)*text;
-                positive digit = c >= '0' && c <= '9' ? (positive)(c - '0') : c >= 'a' && c <= 'f' ? (positive)(c - 'a' + 10)
-                               : c >= 'A' && c <= 'F' ? (positive)(c - 'A' + 10) : 16;
+                positive digit = build_digit(c);
                 if (digit >= base || value > (0xffffffffffffffffu - digit) / base)
                         *good = false;
                 else
@@ -183,27 +181,13 @@ static positive fastboot_number(string_address text, bool address_to good)
         return value;
 }
 
-static fn fastboot_put_hex8(p8 address_to room, p32 value)
-{
-        for (positive at = 0; at < 8; at++)
-                room[at] = (p8)"0123456789abcdef"[(value >> (28 - 4 * at)) & 15];
-}
-
 //      download:SIZE, with the size in the eight hex digits the protocol has.
 static fn fastboot_download_text(p8 address_to text, positive size)
 {
         memory_copy(text, "download:", 9);
-        fastboot_put_hex8(text + 9, (p32)size);
+        build_hex_digits(size, 8, text + 9);
         text[17] = 0;
 }
-
-static fn fastboot_put_le(p8 address_to at, positive value, positive bytes)
-{
-        for (positive i = 0; i < bytes; i++)
-                at[i] = (p8)(value >> (8 * i));
-}
-
-static p32 fastboot_le16(p8 address_to at) { return (p32)at[0] | (p32)at[1] << 8; }
 
 //      Copies what follows OKAY into value, which has room bytes, and ends it
 //      with a zero. Nothing is copied into a value of no room. Spaces before
@@ -279,7 +263,7 @@ static fn fastboot_say_line(p8 address_to line)
         if (fastboot_starts(line, (string_address)"(bootloader) "))
                 line += 13;
         if (*line)
-                string_format(log_error, "(bootloader) %s\n", line);
+                string_format(log_error, (string_address)"(bootloader) %s\n", line);
         log_flush();
 }
 
@@ -325,16 +309,16 @@ static bipolar fastboot_answer(fastboot_link address_to phone, string_address co
                 if (got < 0)
                 {
                         if (report && got == -ETIMEDOUT)
-                                string_format(log_error, "fastboot: no answer to '%s' in %p seconds: the phone is silent or hung. A phone on a USB 3 port, or behind a hub, can go quiet: plug it straight into a USB 2 port and try again\n",
+                                string_format(log_error, (string_address)"fastboot: no answer to '%s' in %p seconds: the phone is silent or hung. A phone on a USB 3 port, or behind a hub, can go quiet: plug it straight into a USB 2 port and try again\n",
                                               command, (positive)silence / 1000);
                         else if (report)
-                                string_format(log_error, "fastboot: the phone went away during '%s' (error %p)\n", command, (positive)(-got));
+                                string_format(log_error, (string_address)"fastboot: the phone went away during '%s' (error %p)\n", command, (positive)(-got));
                         return -1;
                 }
                 if (got < 4)
                 {
                         if (report)
-                                string_format(log_error, "fastboot: the answer to '%s' is shorter than its four letters\n",
+                                string_format(log_error, (string_address)"fastboot: the answer to '%s' is shorter than its four letters\n",
                                               command);
                         return -1;
                 }
@@ -359,18 +343,18 @@ static bipolar fastboot_answer(fastboot_link address_to phone, string_address co
                         if (good && size <= 0xffffffffu)
                                 return (bipolar)size;
                         if (report)
-                                string_format(log_error, "fastboot: '%s' was told a size it cannot read: %s\n", command, rest);
+                                string_format(log_error, (string_address)"fastboot: '%s' was told a size it cannot read: %s\n", command, rest);
                         return -1;
                 }
                 if (report)
                 {
                         if (!memory_compare(answer, "FAIL", 4))
-                                string_format(log_error, "fastboot: '%s' failed: %s\n", command, rest);
+                                string_format(log_error, (string_address)"fastboot: '%s' failed: %s\n", command, rest);
                         else if (!fastboot_is_text(answer, (positive)got))
-                                string_format(log_error, "fastboot: '%s' got bytes that are not fastboot. The phone is not in fastboot: a Qualcomm in 9008 mode, or a MediaTek in BROM or preloader mode, answers so\n",
+                                string_format(log_error, (string_address)"fastboot: '%s' got bytes that are not fastboot. The phone is not in fastboot: a Qualcomm in 9008 mode, or a MediaTek in BROM or preloader mode, answers so\n",
                                               command);
                         else
-                                string_format(log_error, "fastboot: '%s' got an answer it does not know: %s\n", command, answer);
+                                string_format(log_error, (string_address)"fastboot: '%s' got an answer it does not know: %s\n", command, answer);
                 }
                 return -1;
         }
@@ -385,14 +369,14 @@ static bipolar fastboot_command(fastboot_link address_to phone, string_address c
 
         if (fastboot_waits_for_user(command))
         {
-                string_format(log_error, "fastboot: look at the phone: '%s' waits for you to confirm it on its screen, for up to %p minutes\n",
+                string_format(log_error, (string_address)"fastboot: look at the phone: '%s' waits for you to confirm it on its screen, for up to %p minutes\n",
                               command, (positive)FASTBOOT_LONG_WAIT / 60000);
                 log_flush();
         }
         if (!fastboot_send(phone, command, length, 10000))
         {
                 if (report)
-                        string_format(log_error, "fastboot: the phone did not take '%s'\n", command);
+                        string_format(log_error, (string_address)"fastboot: the phone did not take '%s'\n", command);
                 return -1;
         }
         return fastboot_answer(phone, command, value, room, report);
@@ -491,8 +475,8 @@ static bool fastboot_sparse_open(build_mapped address_to file, fastboot_sparse a
         positive block, blocks = 0, at = SPARSE_HEADER;
         positive total_blocks, total_chunks;
 
-        if (file->size < SPARSE_HEADER || build_le32(bytes) != SPARSE_MAGIC || fastboot_le16(bytes + 4) != 1 ||
-            fastboot_le16(bytes + 8) != SPARSE_HEADER || fastboot_le16(bytes + 10) != SPARSE_CHUNK)
+        if (file->size < SPARSE_HEADER || build_le32(bytes) != SPARSE_MAGIC || build_le16(bytes + 4) != 1 ||
+            build_le16(bytes + 8) != SPARSE_HEADER || build_le16(bytes + 10) != SPARSE_CHUNK)
                 return false;
         block = build_le32(bytes + 12);
         total_blocks = build_le32(bytes + 16);
@@ -506,7 +490,7 @@ static bool fastboot_sparse_open(build_mapped address_to file, fastboot_sparse a
 
                 if (at + SPARSE_CHUNK > file->size)
                         return false;
-                type = fastboot_le16(bytes + at);
+                type = build_le16(bytes + at);
                 run = build_le32(bytes + at + 4);
                 total = build_le32(bytes + at + 8);
                 if (type == SPARSE_RAW)
@@ -561,7 +545,7 @@ static bool fastboot_sparse_run(fastboot_sparse address_to walk)
                 if (walk->chunks_left == 0)
                         return false;
                 here = walk->next;
-                walk->run_type = fastboot_le16(walk->bytes + here);
+                walk->run_type = build_le16(walk->bytes + here);
                 walk->run_blocks = build_le32(walk->bytes + here + 4);
                 walk->run_data = here + SPARSE_CHUNK;
                 walk->next = here + build_le32(walk->bytes + here + 8);
@@ -640,10 +624,10 @@ static bool fastboot_chunk(fastboot_stage address_to stage, positive type, posit
 {
         p8 header[SPARSE_CHUNK];
 
-        fastboot_put_le(header, type, 2);
-        fastboot_put_le(header + 2, 0, 2);
-        fastboot_put_le(header + 4, blocks, 4);
-        fastboot_put_le(header + 8, total, 4);
+        build_put16(header, type);
+        build_put16(header + 2, 0);
+        build_put32(header + 4, blocks);
+        build_put32(header + 8, total);
         return fastboot_stage_put(stage, header, SPARSE_CHUNK);
 }
 
@@ -661,15 +645,15 @@ static bool fastboot_piece_send(fastboot_link address_to phone, fastboot_sparse 
 
         stage.phone = phone;
         stage.used = 0;
-        fastboot_put_le(header, SPARSE_MAGIC, 4);
-        fastboot_put_le(header + 4, 1, 2);
-        fastboot_put_le(header + 6, 0, 2);
-        fastboot_put_le(header + 8, SPARSE_HEADER, 2);
-        fastboot_put_le(header + 10, SPARSE_CHUNK, 2);
-        fastboot_put_le(header + 12, walk->block, 4);
-        fastboot_put_le(header + 16, total, 4);
-        fastboot_put_le(header + 20, piece->chunks, 4);
-        fastboot_put_le(header + 24, 0, 4);
+        build_put32(header, SPARSE_MAGIC);
+        build_put16(header + 4, 1);
+        build_put16(header + 6, 0);
+        build_put16(header + 8, SPARSE_HEADER);
+        build_put16(header + 10, SPARSE_CHUNK);
+        build_put32(header + 12, walk->block);
+        build_put32(header + 16, total);
+        build_put32(header + 20, piece->chunks);
+        build_put32(header + 24, 0);
         if (!fastboot_stage_put(&stage, header, SPARSE_HEADER) ||
             (head && !fastboot_chunk(&stage, SPARSE_DONT_CARE, start, SPARSE_CHUNK)))
                 return false;
@@ -713,12 +697,12 @@ static bipolar fastboot_whole(fastboot_link address_to phone, build_mapped addre
         fastboot_download_text(text, file->size);
         if (fastboot_command(phone, (string_address)text, null, 0, true) != (bipolar)file->size)
         {
-                string_format(log_error, "fastboot: the phone would not take %s (%p bytes)\n", path, file->size);
+                string_format(log_error, (string_address)"fastboot: the phone would not take %s (%p bytes)\n", path, file->size);
                 return -1;
         }
         if (!fastboot_send(phone, file->bytes, file->size, 30000))
         {
-                string_format(log_error, "fastboot: sending %s stopped\n", path);
+                string_format(log_error, (string_address)"fastboot: sending %s stopped\n", path);
                 return -1;
         }
         if (fastboot_answer(phone, (string_address)text, null, 0, true) != 0)
@@ -748,14 +732,14 @@ static bipolar fastboot_pieces(fastboot_link address_to phone, fastboot_sparse a
 
                 if (limits.piece < SPARSE_HEADER + 3 * SPARSE_CHUNK + walk->block)
                 {
-                        string_format(log_error, "fastboot: the phone takes %p bytes in a piece, too few to hold a block of %s\n",
+                        string_format(log_error, (string_address)"fastboot: the phone takes %p bytes in a piece, too few to hold a block of %s\n",
                                       limits.piece, path);
                         return -1;
                 }
                 fastboot_piece_plan(&after, limits.piece - SPARSE_HEADER - head - SPARSE_CHUNK, &piece);
                 if (piece.blocks == 0)
                 {
-                        string_format(log_error, "fastboot: no piece of %s fits in the %p bytes the phone takes\n", path, limits.piece);
+                        string_format(log_error, (string_address)"fastboot: no piece of %s fits in the %p bytes the phone takes\n", path, limits.piece);
                         return -1;
                 }
                 stop = start + piece.blocks;
@@ -765,12 +749,12 @@ static bipolar fastboot_pieces(fastboot_link address_to phone, fastboot_sparse a
                 fastboot_download_text(text, piece.bytes);
                 if (fastboot_command(phone, (string_address)text, null, 0, true) != (bipolar)piece.bytes)
                 {
-                        string_format(log_error, "fastboot: the phone would not take a piece of %s\n", path);
+                        string_format(log_error, (string_address)"fastboot: the phone would not take a piece of %s\n", path);
                         return -1;
                 }
                 if (!fastboot_piece_send(phone, &before, start, walk->blocks, &piece))
                 {
-                        string_format(log_error, "fastboot: sending a piece of %s stopped\n", path);
+                        string_format(log_error, (string_address)"fastboot: sending a piece of %s stopped\n", path);
                         return -1;
                 }
                 if (fastboot_answer(phone, (string_address)text, null, 0, true) != 0)
@@ -798,7 +782,7 @@ static bipolar fastboot_file(fastboot_link address_to phone, string_address path
 
         if (!build_map_file(path, address_of file))
         {
-                string_format(log_error, "fastboot: cannot read %s\n", path);
+                string_format(log_error, (string_address)"fastboot: cannot read %s\n", path);
                 return -1;
         }
         if (flash && file.size > limits.piece && fastboot_sparse_open(address_of file, address_of walk))
@@ -806,12 +790,12 @@ static bipolar fastboot_file(fastboot_link address_to phone, string_address path
         else if (file.size <= limits.download)
                 status = fastboot_whole(phone, address_of file, path, command);
         else if (flash)
-                string_format(log_error, "fastboot: %s is %p bytes, more than the phone takes in one download (%p), and is not a sparse image that can go in pieces\n",
+                string_format(log_error, (string_address)"fastboot: %s is %p bytes, more than the phone takes in one download (%p), and is not a sparse image that can go in pieces\n",
                               path, file.size, limits.download);
         else
-                string_format(log_error, "fastboot: %s is %p bytes, and the phone takes %p in one download\n", path, file.size,
+                string_format(log_error, (string_address)"fastboot: %s is %p bytes, and the phone takes %p in one download\n", path, file.size,
                               limits.download);
-        system_call_2(syscall(munmap), (positive)file.bytes, file.size);
+        build_unmap(address_of file);
         return status;
 }
 
@@ -824,24 +808,6 @@ static positive fastboot_append(p8 address_to at, string_address text)
                 at[n] = (p8)text[n];
         at[n] = 0;
         return n;
-}
-
-//      The decimal digits of value, written at at with a zero after them.
-//      Returns how many digits there are.
-static positive fastboot_put_decimal(p8 address_to at, positive value)
-{
-        p8 digits[24];
-        positive n = 0, length = 0;
-
-        do
-        {
-                digits[n++] = (p8)('0' + value % 10);
-                value /= 10;
-        } while (value);
-        while (n)
-                at[length++] = digits[--n];
-        at[length] = 0;
-        return length;
 }
 
 //      The vendor ID of the device a usb node is, as sysfs spells it. The
@@ -859,9 +825,9 @@ static bool fastboot_vendor(string_address device, p8 address_to vendor, positiv
                 return false;
         rdev = (positive)node.st_rdev;
         at = fastboot_append(path, (string_address)"/sys/dev/char/");
-        at += fastboot_put_decimal(path + at, ((rdev >> 8) & 0xfffu) | ((rdev >> 32) & ~(positive)0xfffu));
+        at += positive_into_string(path + at, ((rdev >> 8) & 0xfffu) | ((rdev >> 32) & ~(positive)0xfffu));
         path[at++] = ':';
-        at += fastboot_put_decimal(path + at, (rdev & 0xffu) | ((rdev >> 12) & ~(positive)0xffu));
+        at += positive_into_string(path + at, (rdev & 0xffu) | ((rdev >> 12) & ~(positive)0xffu));
         fastboot_append(path + at, (string_address)"/idVendor");
         handle = system_open_at(AT_FDCWD, (string_address)path, O_RDONLY | O_CLOEXEC);
         if (handle < 0)
@@ -885,21 +851,21 @@ static fn fastboot_open_failed(string_address device, bipolar error)
 
         if (error == -ENOENT || error == -ENODEV)
         {
-                string_format(log_error, "fastboot: cannot open %s: the phone is gone\n", device);
+                string_format(log_error, (string_address)"fastboot: cannot open %s: the phone is gone\n", device);
                 return;
         }
         if (error != -EACCES)
         {
-                string_format(log_error, "fastboot: cannot open %s (error %p)\n", device, (positive)(-error));
+                string_format(log_error, (string_address)"fastboot: cannot open %s (error %p)\n", device, (positive)(-error));
                 return;
         }
         if (!fastboot_vendor(device, vendor, sizeof vendor))
         {
-                string_format(log_error, "fastboot: cannot open %s: this user may not open the phone. A udev rule is needed for the phone's USB vendor, which sysfs did not say (lsusb names it)\n",
+                string_format(log_error, (string_address)"fastboot: cannot open %s: this user may not open the phone. A udev rule is needed for the phone's USB vendor, which sysfs did not say (lsusb names it)\n",
                               device);
                 return;
         }
-        string_format(log_error, "fastboot: cannot open %s: this user may not open the phone. A udev rule is needed for USB vendor %s, to give this user access to it (SUBSYSTEM==\"usb\", ATTR{idVendor}==\"%s\", TAG+=\"uaccess\"). Then unplug the phone and plug it in again\n",
+        string_format(log_error, (string_address)"fastboot: cannot open %s: this user may not open the phone. A udev rule is needed for USB vendor %s, to give this user access to it (SUBSYSTEM==\"usb\", ATTR{idVendor}==\"%s\", TAG+=\"uaccess\"). Then unplug the phone and plug it in again\n",
                       device, vendor, vendor);
 }
 
@@ -909,12 +875,12 @@ static fn fastboot_open_failed(string_address device, bipolar error)
 static fn fastboot_claim_failed(string_address device, string_address interface, bipolar error)
 {
         if (error == -EBUSY)
-                string_format(log_error, "fastboot: interface %s of %s is held by another driver. gvfs (its MTP) and ModemManager are the usual holders: stop them, or unplug the phone and plug it in again, then try again\n",
+                string_format(log_error, (string_address)"fastboot: interface %s of %s is held by another driver. gvfs (its MTP) and ModemManager are the usual holders: stop them, or unplug the phone and plug it in again, then try again\n",
                               interface, device);
         else if (error == -ENOENT || error == -ENODEV)
-                string_format(log_error, "fastboot: the phone at %s is gone before its interface %s could be claimed\n", device, interface);
+                string_format(log_error, (string_address)"fastboot: the phone at %s is gone before its interface %s could be claimed\n", device, interface);
         else
-                string_format(log_error, "fastboot: cannot claim interface %s of %s (error %p)\n", interface, device, (positive)(-error));
+                string_format(log_error, (string_address)"fastboot: cannot claim interface %s of %s (error %p)\n", interface, device, (positive)(-error));
 }
 
 static b32 build_fastboot(string_address device, string_address interface, string_address out, string_address in,
@@ -930,9 +896,9 @@ static b32 build_fastboot(string_address device, string_address interface, strin
         phone.out = fastboot_hex(out, address_of good_out);
         phone.in = fastboot_hex(in, address_of good_in);
         if (!good_interface || !good_out || !good_in || (phone.out & 0x80) || !(phone.in & 0x80))
-                return build_die("fastboot: the interface and endpoints are hex: an out endpoint, then an in one (80 set)");
+                return build_die((string_address)"fastboot: the interface and endpoints are hex: an out endpoint, then an in one (80 set)");
         if (!command[0])
-                return build_die("fastboot: no command to send");
+                return build_die((string_address)"fastboot: no command to send");
         phone.fd = system_open_at(AT_FDCWD, device, O_RDWR | O_CLOEXEC);
         if (phone.fd < 0)
         {
@@ -953,7 +919,7 @@ static b32 build_fastboot(string_address device, string_address interface, strin
         {
                 status = fastboot_command(address_of phone, command, value, 257, true);
                 if (status == 0 && fastboot_starts(command, (string_address)"getvar:"))
-                        string_format(log, "%s\n", value);
+                        string_format(log, (string_address)"%s\n", value);
         }
         //      A reboot answers OKAY and is gone, or is gone first: either way
         //      it went.

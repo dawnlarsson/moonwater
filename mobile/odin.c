@@ -189,12 +189,6 @@ typedef struct odin_target
 //      Odin's transfers are fastboot's: the same usbfs bulk transfer, and the
 //      same link (fd, and the endpoints the phone was given). Their names are
 //      fastboot's, and the calls are the same.
-static bool odin_word(string_address text, string_address word)
-{
-        positive n = string_length(word);
-
-        return string_length(text) == n && !memory_compare(text, word, n);
-}
 
 //      A zero-length transfer, which the phone reads as a packet of its own.
 //      Out, it is a zero-length write. In, Heimdall reads one byte, because
@@ -312,13 +306,13 @@ static string_address odin_refusal_name(b32 code)
 {
         switch (code)
         {
-        case -2: return "WP";
-        case -3: return "Erase";
-        case -4: return "Write";
-        case -5: return "Auth";
-        case -6: return "Size";
-        case -7: return "Ext4";
-        default: return "unnamed";
+        case -2: return (string_address)"WP";
+        case -3: return (string_address)"Erase";
+        case -4: return (string_address)"Write";
+        case -5: return (string_address)"Auth";
+        case -6: return (string_address)"Size";
+        case -7: return (string_address)"Ext4";
+        default: return (string_address)"unnamed";
         }
 }
 
@@ -329,13 +323,13 @@ static string_address odin_refusal_cause(b32 code)
 {
         switch (code)
         {
-        case -2: return "The phone's bootloader has the partition write-protected. Nothing was written to it";
-        case -3: return "The phone's bootloader could not erase the partition before the write. Try again once; if it repeats, the phone's storage needs a look";
-        case -4: return "The phone's storage refused the write. Try again once; if it repeats, the phone's storage needs a look";
-        case -5: return "The bootloader refused the file's signature. Either the file is for another model, or it is an older build than the phone's rollback counter (the RP SWREV line in Download Mode), or the phone's own lock refuses a file that is not Samsung's: its screen says 'Custom binary blocked by FRP lock' or 'OEM lock'. This program does not change either lock or the rollback counter, so use the firmware for this model at the build the phone has or a newer one";
-        case -6: return "The file does not fit the partition the phone's PIT gives it. Check that the file is for this model, and the partition name";
-        case -7: return "The partition's filesystem check failed on the phone's side. Check that the file is the image for this partition";
-        default: return "The phone gave no name for the code: its screen shows the reason";
+        case -2: return (string_address)"The phone's bootloader has the partition write-protected. Nothing was written to it";
+        case -3: return (string_address)"The phone's bootloader could not erase the partition before the write. Try again once; if it repeats, the phone's storage needs a look";
+        case -4: return (string_address)"The phone's storage refused the write. Try again once; if it repeats, the phone's storage needs a look";
+        case -5: return (string_address)"The bootloader refused the file's signature. Either the file is for another model, or it is an older build than the phone's rollback counter (the RP SWREV line in Download Mode), or the phone's own lock refuses a file that is not Samsung's: its screen says 'Custom binary blocked by FRP lock' or 'OEM lock'. This program does not change either lock or the rollback counter, so use the firmware for this model at the build the phone has or a newer one";
+        case -6: return (string_address)"The file does not fit the partition the phone's PIT gives it. Check that the file is for this model, and the partition name";
+        case -7: return (string_address)"The partition's filesystem check failed on the phone's side. Check that the file is the image for this partition";
+        default: return (string_address)"The phone gave no name for the code: its screen shows the reason";
         }
 }
 
@@ -345,9 +339,10 @@ static string_address odin_refusal_cause(b32 code)
 static fn odin_refused(p8 address_to packet, string_address what)
 {
         b32 code = (b32)build_le32(packet + 4);
+        p8 shown[19];
 
-        string_format(log_error, "odin: %s: the phone refused it with code %x (%s). %s\n", what,
-                      (positive)(p32)code, odin_refusal_name(code), odin_refusal_cause(code));
+        string_format(log_error, (string_address)"odin: %s: the phone refused it with code %s (%s). %s\n", what,
+                      build_hex_number((positive)(p32)code, 8, shown), odin_refusal_name(code), odin_refusal_cause(code));
 }
 
 //      The phone's answer: 8 bytes, a type word that must be the one asked
@@ -363,7 +358,7 @@ static bool odin_answer(fastboot_link address_to phone, p32 type, p32 millisecon
 
         if (got != (bipolar)ODIN_ANSWER)
         {
-                string_format(log_error, "odin: %s: the phone did not answer in %p ms\n", what,
+                string_format(log_error, (string_address)"odin: %s: the phone did not answer in %p ms\n", what,
                               (positive)milliseconds);
                 return false;
         }
@@ -375,8 +370,10 @@ static bool odin_answer(fastboot_link address_to phone, p32 type, p32 millisecon
         answered = build_le32(packet);
         if (answered != type)
         {
-                string_format(log_error, "odin: %s: the phone answered with type %x, not %x\n", what,
-                              (positive)answered, (positive)type);
+                p8 seen[19], want[19];
+
+                string_format(log_error, (string_address)"odin: %s: the phone answered with type %s, not %s\n", what,
+                              build_hex_number(answered, 8, seen), build_hex_number(type, 8, want));
                 return false;
         }
         *word = build_le32(packet + 4);
@@ -400,20 +397,20 @@ static bool odin_handshake(fastboot_link address_to phone)
                 result = (bipolar)system_call_3(syscall(ioctl), (positive)phone->fd, ODIN_RESET, 0);
                 if (result < 0)
                 {
-                        string_format(log_error, "odin: the phone did not take the handshake, and the device would not reset (errno %p). Plug the phone in again, through a direct port, and try again\n",
+                        string_format(log_error, (string_address)"odin: the phone did not take the handshake, and the device would not reset (errno %p). Plug the phone in again, through a direct port, and try again\n",
                                       (positive)(-result));
                         return false;
                 }
                 if (!odin_send_bulk(phone, hello, 4, ODIN_HANDSHAKE_MS))
                 {
-                        string_format(log_error, "odin: the phone did not take the handshake, even after a reset. Try another port, a USB 2.0 one if the computer has it and not through a hub, then plug the phone in again\n");
+                        string_format(log_error, (string_address)"odin: the phone did not take the handshake, even after a reset. Try another port, a USB 2.0 one if the computer has it and not through a hub, then plug the phone in again\n");
                         return false;
                 }
         }
         got = fastboot_transfer(phone, phone->in, reply, 7, ODIN_HANDSHAKE_MS);
         if (got == 4 && !memory_compare(reply, "LOKE", 4))
                 return true;
-        string_format(log_error, "odin: the phone did not answer the handshake with LOKE\n");
+        string_format(log_error, (string_address)"odin: the phone did not answer the handshake with LOKE\n");
         return false;
 }
 
@@ -427,7 +424,7 @@ static bool odin_begin(fastboot_link address_to phone, odin_session address_to s
         p32 accepted, version;
 
         if (!odin_control(phone, ODIN_TYPE_SESSION, ODIN_SESSION_BEGIN, ask, ODIN_EMPTY_AFTER) ||
-            !odin_answer(phone, ODIN_TYPE_SESSION, ODIN_MS, address_of session->answer, "session begin"))
+            !odin_answer(phone, ODIN_TYPE_SESSION, ODIN_MS, address_of session->answer, (string_address)"session begin"))
                 return false;
         //      Heimdall waits here whatever the answer is, before it asks for a
         //      part size. Its note that some devices take up to two minutes to
@@ -441,12 +438,14 @@ static bool odin_begin(fastboot_link address_to phone, odin_session address_to s
         if (version < ODIN_VERSION_LARGE)
                 return true;
         if (!odin_control(phone, ODIN_TYPE_SESSION, ODIN_SESSION_PART_SIZE, size, ODIN_EMPTY_AFTER) ||
-            !odin_answer(phone, ODIN_TYPE_SESSION, ODIN_MS, address_of accepted, "file part size"))
+            !odin_answer(phone, ODIN_TYPE_SESSION, ODIN_MS, address_of accepted, (string_address)"file part size"))
                 return false;
         if (accepted != 0)
         {
-                string_format(log_error, "odin: the phone refused %p byte file parts, answering %x\n",
-                              (positive)ODIN_PART_LARGE, (positive)accepted);
+                p8 answer[19];
+
+                string_format(log_error, (string_address)"odin: the phone refused %p byte file parts, answering %s\n",
+                              (positive)ODIN_PART_LARGE, build_hex_number(accepted, 8, answer));
                 return false;
         }
         session->part = ODIN_PART_LARGE;
@@ -462,12 +461,14 @@ static bool odin_total(fastboot_link address_to phone, p32 total)
         p32 words[6] = {total}, accepted;
 
         if (!odin_control(phone, ODIN_TYPE_SESSION, ODIN_SESSION_TOTAL, words, ODIN_EMPTY_AFTER) ||
-            !odin_answer(phone, ODIN_TYPE_SESSION, ODIN_MS, address_of accepted, "session total bytes"))
+            !odin_answer(phone, ODIN_TYPE_SESSION, ODIN_MS, address_of accepted, (string_address)"session total bytes"))
                 return false;
         if (accepted != 0)
         {
-                string_format(log_error, "odin: the phone refused the session's total bytes, answering %x\n",
-                              (positive)accepted);
+                p8 answer[19];
+
+                string_format(log_error, (string_address)"odin: the phone refused the session's total bytes, answering %s\n",
+                              build_hex_number(accepted, 8, answer));
                 return false;
         }
         return true;
@@ -480,12 +481,12 @@ static bool odin_end(fastboot_link address_to phone, bool reboot)
         p32 answer;
 
         if (!odin_control(phone, ODIN_TYPE_END, ODIN_END_SESSION, null, ODIN_EMPTY_AFTER) ||
-            !odin_answer(phone, ODIN_TYPE_END, ODIN_END_MS, address_of answer, "end of session"))
+            !odin_answer(phone, ODIN_TYPE_END, ODIN_END_MS, address_of answer, (string_address)"end of session"))
                 return false;
         if (!reboot)
                 return true;
         if (!odin_control(phone, ODIN_TYPE_END, ODIN_END_REBOOT, null, ODIN_EMPTY_AFTER) ||
-            !odin_answer(phone, ODIN_TYPE_END, ODIN_END_MS, address_of answer, "reboot"))
+            !odin_answer(phone, ODIN_TYPE_END, ODIN_END_MS, address_of answer, (string_address)"reboot"))
                 return false;
         return true;
 }
@@ -510,17 +511,17 @@ static bool odin_pit_read(fastboot_link address_to phone, odin_pit address_to pi
         pit->bytes = null;
         pit->size = 0;
         if (!odin_control(phone, ODIN_TYPE_PIT, ODIN_PIT_DUMP, null, ODIN_EMPTY_AFTER) ||
-            !odin_answer(phone, ODIN_TYPE_PIT, ODIN_MS, address_of size, "PIT size"))
+            !odin_answer(phone, ODIN_TYPE_PIT, ODIN_MS, address_of size, (string_address)"PIT size"))
                 return false;
         if (size == 0)
         {
-                string_format(log_error, "odin: the phone says its PIT is empty\n");
+                string_format(log_error, (string_address)"odin: the phone says its PIT is empty\n");
                 return false;
         }
         pit->bytes = memory_checked(size);
         if (!pit->bytes)
         {
-                string_format(log_error, "odin: no memory for a PIT of %p bytes\n", (positive)size);
+                string_format(log_error, (string_address)"odin: no memory for a PIT of %p bytes\n", (positive)size);
                 return false;
         }
         pit->size = size;
@@ -532,13 +533,13 @@ static bool odin_pit_read(fastboot_link address_to phone, odin_pit address_to pi
 
                 if (!odin_control(phone, ODIN_TYPE_PIT, ODIN_PIT_PART, part, ODIN_EMPTY_AFTER))
                 {
-                        string_format(log_error, "odin: the phone would not send PIT part %p\n", (positive)index);
+                        string_format(log_error, (string_address)"odin: the phone would not send PIT part %p\n", (positive)index);
                         return false;
                 }
                 got = odin_receive(phone, pit->bytes + at, ask, ODIN_MS);
                 if (got <= 0)
                 {
-                        string_format(log_error, "odin: PIT part %p did not arrive\n", (positive)index);
+                        string_format(log_error, (string_address)"odin: PIT part %p did not arrive\n", (positive)index);
                         return false;
                 }
                 at += (positive)got;
@@ -546,7 +547,7 @@ static bool odin_pit_read(fastboot_link address_to phone, odin_pit address_to pi
                         odin_empty(phone, phone->in);
         }
         if (!odin_control(phone, ODIN_TYPE_PIT, ODIN_PIT_END, null, ODIN_EMPTY_AFTER) ||
-            !odin_answer(phone, ODIN_TYPE_PIT, ODIN_MS, address_of closing, "PIT end"))
+            !odin_answer(phone, ODIN_TYPE_PIT, ODIN_MS, address_of closing, (string_address)"PIT end"))
                 return false;
         return true;
 }
@@ -559,13 +560,13 @@ static bool odin_pit_check(odin_pit address_to pit)
 
         if (pit->size < ODIN_PIT_HEADER || build_le32(pit->bytes) != ODIN_PIT_MAGIC)
         {
-                string_format(log_error, "odin: the phone's PIT does not start with its magic\n");
+                string_format(log_error, (string_address)"odin: the phone's PIT does not start with its magic\n");
                 return false;
         }
         count = build_le32(pit->bytes + 4);
         if (count > (pit->size - ODIN_PIT_HEADER) / ODIN_PIT_ENTRY)
         {
-                string_format(log_error, "odin: the phone's PIT says %p entries and is %p bytes\n", count, pit->size);
+                string_format(log_error, (string_address)"odin: the phone's PIT says %p entries and is %p bytes\n", count, pit->size);
                 return false;
         }
         return true;
@@ -618,7 +619,7 @@ static fn odin_print_pit(odin_pit address_to pit)
 {
         positive count = build_le32(pit->bytes + 4);
 
-        string_format(log, "pit: %p entries, %p bytes\n", count, pit->size);
+        string_format(log, (string_address)"pit: %p entries, %p bytes\n", count, pit->size);
         for (positive i = 0; i < count; i++)
         {
                 p8 address_to entry = pit->bytes + ODIN_PIT_HEADER + i * ODIN_PIT_ENTRY;
@@ -626,7 +627,7 @@ static fn odin_print_pit(odin_pit address_to pit)
                 p32 binary = build_le32(entry), device = build_le32(entry + 4);
 
                 odin_name(entry + ODIN_PIT_NAME, name);
-                string_format(log, "  %p  %s  %s  %s\n", (positive)build_le32(entry + 8),
+                string_format(log, (string_address)"  %p  %s  %s  %s\n", (positive)build_le32(entry + 8),
                               binary == ODIN_BINARY_AP ? "AP" : binary == ODIN_BINARY_CP ? "CP" : "?",
                               device == 0 ? "OneNAND" : device == 1 ? "FAT" : device == 2 ? "MMC" : device == 3 ? "All" : "?",
                               (string_address)name);
@@ -649,7 +650,7 @@ static bool odin_part(fastboot_link address_to phone, p8 address_to data, positi
 
                 if (!odin_send(phone, data, length, ODIN_MS, empties))
                 {
-                        string_format(log_error, "odin: sending file part %p failed\n", (positive)index);
+                        string_format(log_error, (string_address)"odin: sending file part %p failed\n", (positive)index);
                         return false;
                 }
                 got = odin_receive(phone, packet, ODIN_ANSWER, ODIN_MS);
@@ -657,7 +658,7 @@ static bool odin_part(fastboot_link address_to phone, p8 address_to data, positi
                         continue;
                 if (packet[0] == 0xff)
                 {
-                        odin_refused(packet, "file part");
+                        odin_refused(packet, (string_address)"file part");
                         return false;
                 }
                 if (build_le32(packet) == ODIN_TYPE_PART)
@@ -666,12 +667,12 @@ static bool odin_part(fastboot_link address_to phone, p8 address_to data, positi
 
                         if (answered == index)
                                 return true;
-                        string_format(log_error, "odin: file part %p was answered as part %p\n", (positive)index,
+                        string_format(log_error, (string_address)"odin: file part %p was answered as part %p\n", (positive)index,
                                       (positive)answered);
                         return false;
                 }
         }
-        string_format(log_error, "odin: file part %p was not answered after %p tries\n", (positive)index,
+        string_format(log_error, (string_address)"odin: file part %p was not answered after %p tries\n", (positive)index,
                       (positive)(ODIN_PART_RETRIES + 1));
         return false;
 }
@@ -690,12 +691,12 @@ static bool odin_send_file(fastboot_link address_to phone, odin_session address_
         bool ok = true;
 
         if (!odin_control(phone, ODIN_TYPE_FILE, ODIN_FILE_FLASH, null, ODIN_EMPTY_AFTER) ||
-            !odin_answer(phone, ODIN_TYPE_FILE, ODIN_MS, address_of answered, "file transfer"))
+            !odin_answer(phone, ODIN_TYPE_FILE, ODIN_MS, address_of answered, (string_address)"file transfer"))
                 return false;
         stage = memory_checked(session->part);
         if (!stage)
         {
-                string_format(log_error, "odin: no memory for a file part of %p bytes\n", session->part);
+                string_format(log_error, (string_address)"odin: no memory for a file part of %p bytes\n", session->part);
                 return false;
         }
         for (positive sequence = 0; ok && sequence < sequences; sequence++)
@@ -709,7 +710,7 @@ static bool odin_send_file(fastboot_link address_to phone, odin_session address_
                 p32 announce[6] = {(p32)bytes}, closing[6];
 
                 ok = odin_control(phone, ODIN_TYPE_FILE, ODIN_FILE_PART, announce, ODIN_EMPTY_AFTER) &&
-                     odin_answer(phone, ODIN_TYPE_FILE, ODIN_MS, address_of answered, "file part sequence");
+                     odin_answer(phone, ODIN_TYPE_FILE, ODIN_MS, address_of answered, (string_address)"file part sequence");
                 for (positive index = 0; ok && index < count; index++)
                 {
                         positive at = (first + index) * session->part;
@@ -745,10 +746,10 @@ static bool odin_send_file(fastboot_link address_to phone, odin_session address_
                         }
                         ok = odin_control(phone, ODIN_TYPE_FILE, ODIN_FILE_END, closing, ODIN_EMPTY_BEFORE | ODIN_EMPTY_AFTER) &&
                              odin_answer(phone, ODIN_TYPE_FILE, session->sequence_ms, address_of answered,
-                                         "end of a file sequence");
+                                         (string_address)"end of a file sequence");
                 }
                 if (ok)
-                        string_format(log_error, "odin: %s, %p of %p bytes\n", name,
+                        string_format(log_error, (string_address)"odin: %s, %p of %p bytes\n", name,
                                       done < file->size ? done : file->size, file->size);
         }
         memory_free(stage, session->part);
@@ -770,12 +771,12 @@ static bool odin_flash(fastboot_link address_to phone, odin_session address_to s
 
         if (!build_map_file(path, address_of file))
         {
-                string_format(log_error, "odin: cannot read %s, or it is empty\n", path);
+                string_format(log_error, (string_address)"odin: cannot read %s, or it is empty\n", path);
                 return false;
         }
         if (file.size > 0xffffffffu)
         {
-                string_format(log_error, "odin: %s is %p bytes, more than a session totals (4 GiB)\n", path, file.size);
+                string_format(log_error, (string_address)"odin: %s is %p bytes, more than a session totals (4 GiB)\n", path, file.size);
                 build_unmap(address_of file);
                 return false;
         }
@@ -783,9 +784,9 @@ static bool odin_flash(fastboot_link address_to phone, odin_session address_to s
         {
                 entry = odin_entry(address_of pit, name);
                 if (!entry)
-                        string_format(log_error, "odin: the phone's PIT has no partition %s\n", name);
+                        string_format(log_error, (string_address)"odin: the phone's PIT has no partition %s\n", name);
                 else if (!odin_target_of(entry, address_of target))
-                        string_format(log_error, "odin: partition %s has a binary type that is neither AP nor CP\n", name);
+                        string_format(log_error, (string_address)"odin: partition %s has a binary type that is neither AP nor CP\n", name);
                 else
                         ok = odin_send_file(phone, session, address_of file, name, address_of target);
         }
@@ -853,15 +854,15 @@ static string_address odin_errno_name(bipolar error)
 {
         switch (-error)
         {
-        case EBUSY: return "EBUSY";
-        case ENODEV: return "ENODEV";
-        case ENOENT: return "ENOENT";
-        case EINVAL: return "EINVAL";
-        case EHOSTUNREACH: return "EHOSTUNREACH";
-        case EPROTO: return "EPROTO";
-        case EPIPE: return "EPIPE";
-        case ENOMEM: return "ENOMEM";
-        default: return "unnamed";
+        case EBUSY: return (string_address)"EBUSY";
+        case ENODEV: return (string_address)"ENODEV";
+        case ENOENT: return (string_address)"ENOENT";
+        case EINVAL: return (string_address)"EINVAL";
+        case EHOSTUNREACH: return (string_address)"EHOSTUNREACH";
+        case EPROTO: return (string_address)"EPROTO";
+        case EPIPE: return (string_address)"EPIPE";
+        case ENOMEM: return (string_address)"ENOMEM";
+        default: return (string_address)"unnamed";
         }
 }
 
@@ -871,15 +872,15 @@ static string_address odin_errno_cause(bipolar error)
 {
         switch (-error)
         {
-        case EBUSY: return "Another program has the interface open through usbfs, or a kernel driver is still bound to it. Stop that program, unplug the phone and plug it in again, then try again";
+        case EBUSY: return (string_address)"Another program has the interface open through usbfs, or a kernel driver is still bound to it. Stop that program, unplug the phone and plug it in again, then try again";
         case ENOENT:
-        case EINVAL: return "The phone has no such interface or alternate setting: it changed mode after it was found, or its row in mobile/phones names the wrong interface. Plug it in again, and check that row if this repeats";
-        case ENODEV: return "The phone went away while its interface was being set up. Unplug it and plug it in again";
-        case EHOSTUNREACH: return "The phone is not configured: it is suspended, or still starting. Plug it in again and try again";
-        case EPROTO: return "A protocol error on the control transfer: a bad cable, hub or port, or the phone reset in the middle. Use a direct port and a data cable, and plug it in again";
-        case EPIPE: return "The phone stalled the request: it does not take this interface setting";
-        case ENOMEM: return "The host has no memory or USB bandwidth for this interface setting";
-        default: return "The kernel refused the request. Plug the phone in again and try again; the kernel log (dmesg) shows what it saw";
+        case EINVAL: return (string_address)"The phone has no such interface or alternate setting: it changed mode after it was found, or its row in mobile/phones names the wrong interface. Plug it in again, and check that row if this repeats";
+        case ENODEV: return (string_address)"The phone went away while its interface was being set up. Unplug it and plug it in again";
+        case EHOSTUNREACH: return (string_address)"The phone is not configured: it is suspended, or still starting. Plug it in again and try again";
+        case EPROTO: return (string_address)"A protocol error on the control transfer: a bad cable, hub or port, or the phone reset in the middle. Use a direct port and a data cable, and plug it in again";
+        case EPIPE: return (string_address)"The phone stalled the request: it does not take this interface setting";
+        case ENOMEM: return (string_address)"The host has no memory or USB bandwidth for this interface setting";
+        default: return (string_address)"The kernel refused the request. Plug the phone in again and try again; the kernel log (dmesg) shows what it saw";
         }
 }
 
@@ -887,7 +888,7 @@ static string_address odin_errno_cause(bipolar error)
 //      it usually means.
 static fn odin_claim_failed(string_address device, string_address interface, bipolar error)
 {
-        string_format(log_error, "odin: cannot claim interface %s of %s (errno %p, %s). %s\n", interface, device,
+        string_format(log_error, (string_address)"odin: cannot claim interface %s of %s (errno %p, %s). %s\n", interface, device,
                       (positive)(-error), odin_errno_name(error), odin_errno_cause(error));
 }
 
@@ -895,7 +896,7 @@ static fn odin_claim_failed(string_address device, string_address interface, bip
 //      what it usually means. The setting is named, so the message says which.
 static fn odin_setting_failed(string_address device, string_address interface, p32 alt, bipolar error)
 {
-        string_format(log_error, "odin: cannot set interface %s of %s to alternate setting %p (errno %p, %s). %s\n",
+        string_format(log_error, (string_address)"odin: cannot set interface %s of %s to alternate setting %p (errno %p, %s). %s\n",
                       interface, device, (positive)alt, (positive)(-error), odin_errno_name(error),
                       odin_errno_cause(error));
 }
@@ -911,7 +912,7 @@ static bool odin_open(fastboot_link address_to phone, string_address device, str
         phone->fd = system_open_at(AT_FDCWD, device, O_RDWR | O_CLOEXEC);
         if (phone->fd < 0)
         {
-                string_format(log_error, "odin: cannot open %s (errno %p): the phone is gone, or this user may not open it\n",
+                string_format(log_error, (string_address)"odin: cannot open %s (errno %p): the phone is gone, or this user may not open it\n",
                               device, (positive)(-phone->fd));
                 return false;
         }
@@ -951,7 +952,7 @@ static b32 build_odin(string_address device, string_address interface, string_ad
         fastboot_link phone;
         odin_session session;
         odin_command kind;
-        bool good_out, good_in, ok = false, resume = odin_word(command, (string_address)"resume");
+        bool good_out, good_in, ok = false, resume = string_equals(command, (const_string)"resume");
         p32 number, alt;
 
         if (resume)
@@ -961,35 +962,35 @@ static b32 build_odin(string_address device, string_address interface, string_ad
                 file = more;
         }
         else if (more)
-                return build_die("odin: only a command after resume takes that many arguments");
+                return build_die((string_address)"odin: only a command after resume takes that many arguments");
         if (!command)
-                return build_die("odin: resume is followed by the command: info, pit, flash or reboot");
+                return build_die((string_address)"odin: resume is followed by the command: info, pit, flash or reboot");
 
         if (!odin_interface(interface, address_of number, address_of alt))
-                return build_die("odin: the interface is hex, with an optional :alternate setting after it");
+                return build_die((string_address)"odin: the interface is hex, with an optional :alternate setting after it");
         phone.out = fastboot_hex(out, address_of good_out);
         phone.in = fastboot_hex(in, address_of good_in);
         if (!good_out || !good_in || (phone.out & 0x80) || !(phone.in & 0x80))
-                return build_die("odin: the endpoints are hex: an out endpoint, then an in one (80 set)");
-        if (odin_word(command, (string_address)"info"))
+                return build_die((string_address)"odin: the endpoints are hex: an out endpoint, then an in one (80 set)");
+        if (string_equals(command, (const_string)"info"))
                 kind = ODIN_INFO;
-        else if (odin_word(command, (string_address)"pit"))
+        else if (string_equals(command, (const_string)"pit"))
                 kind = ODIN_PIT_OUT;
-        else if (odin_word(command, (string_address)"flash"))
+        else if (string_equals(command, (const_string)"flash"))
                 kind = ODIN_FLASH;
-        else if (odin_word(command, (string_address)"reboot"))
+        else if (string_equals(command, (const_string)"reboot"))
                 kind = ODIN_REBOOT;
         else
-                return build_die("odin: the command is info, pit, flash or reboot");
+                return build_die((string_address)"odin: the command is info, pit, flash or reboot");
         if ((kind == ODIN_INFO || kind == ODIN_REBOOT) && (argument || file))
-                return build_die("odin: info and reboot take no arguments");
+                return build_die((string_address)"odin: info and reboot take no arguments");
         if ((kind == ODIN_PIT_OUT || kind == ODIN_FLASH) && (!argument || !argument[0]))
-                return build_die(kind == ODIN_PIT_OUT ? "odin: pit takes the file to write the PIT to"
-                                                      : "odin: flash takes a partition, and the file to flash");
+                return build_die(kind == ODIN_PIT_OUT ? (string_address)"odin: pit takes the file to write the PIT to"
+                                                      : (string_address)"odin: flash takes a partition, and the file to flash");
         if (kind == ODIN_FLASH && (!file || !file[0]))
-                return build_die("odin: flash takes a partition, and the file to flash");
+                return build_die((string_address)"odin: flash takes a partition, and the file to flash");
         if (kind == ODIN_PIT_OUT && file)
-                return build_die("odin: pit takes one file, the one to write the PIT to");
+                return build_die((string_address)"odin: pit takes one file, the one to write the PIT to");
 
         if (!odin_open(address_of phone, device, interface, number, alt))
                 return 1;
@@ -1005,9 +1006,10 @@ static b32 build_odin(string_address device, string_address interface, string_ad
                 if (kind == ODIN_INFO)
                 {
                         odin_pit pit = {null, 0};
+                        p8 answer[19];
 
-                        string_format(log, "odin: session answer %x: file parts of %p bytes, %p to a sequence\n",
-                                      (positive)session.answer, session.part, session.parts);
+                        string_format(log, (string_address)"odin: session answer %s: file parts of %p bytes, %p to a sequence\n",
+                                      build_hex_number(session.answer, 8, answer), session.part, session.parts);
                         ok = odin_pit_read(address_of phone, address_of pit) && odin_pit_check(address_of pit);
                         if (ok)
                                 odin_print_pit(address_of pit);
@@ -1020,11 +1022,11 @@ static b32 build_odin(string_address device, string_address interface, string_ad
                         ok = odin_pit_read(address_of phone, address_of pit) && odin_pit_check(address_of pit);
                         if (ok && !build_write_file(argument, (string_address)pit.bytes, pit.size))
                         {
-                                string_format(log_error, "odin: cannot write %s\n", argument);
+                                string_format(log_error, (string_address)"odin: cannot write %s\n", argument);
                                 ok = false;
                         }
                         if (ok)
-                                string_format(log, "odin: the PIT, %p bytes, is in %s\n", pit.size, argument);
+                                string_format(log, (string_address)"odin: the PIT, %p bytes, is in %s\n", pit.size, argument);
                         odin_pit_free(address_of pit);
                 }
                 else
@@ -1034,7 +1036,7 @@ static b32 build_odin(string_address device, string_address interface, string_ad
                 //      rebooted by the reboot command.
                 if (!odin_end(address_of phone, false))
                 {
-                        string_format(log_error, "odin: the phone did not end the session\n");
+                        string_format(log_error, (string_address)"odin: the phone did not end the session\n");
                         ok = false;
                 }
         }
