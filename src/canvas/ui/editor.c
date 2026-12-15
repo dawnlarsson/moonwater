@@ -94,7 +94,6 @@ static struct
         unsigned int ground;
         int width, height, shown;
         struct ui_findbar find;
-        struct ui_control strip;
         struct ui_view view;
         struct ui_rect find_box, text_box, status_box;
         int pill_box[4];
@@ -982,26 +981,6 @@ static fn editor_show_tab(int at)
         if (at < 0 || at >= editor.count)
                 return;
         editor.tab = at, ui_dock_ws_focus_tab(&editor.dock, at), editor_keys(), editor_title_sync(), editor.dirty = true;
-}
-
-static b32 editor_tabbed(int which)
-{
-        (void)which;
-        if (editor.strip.add_clicked)
-                editor.strip.add_clicked = false, editor_open(null), editor_keys(), editor.dirty = true;
-        else if (editor.strip.close_item >= 0)
-        {
-                int victim = editor.strip.close_item;
-                editor.strip.close_item = -1, editor_close_tab_asked_at(victim), editor.dirty = true;
-        }
-        else if (editor.strip.tab_right_click >= 0)
-        {
-                int target = editor.strip.tab_right_click;
-                editor.strip.tab_right_click = -1, editor_tab_menu_open(target, ui_kit.pointer_x, ui_kit.pointer_y);
-        }
-        else if (editor.strip.at != editor.tab)
-                editor_show_tab(editor.strip.at);
-        return true;
 }
 
 static b32 editor_toggle(int cmd)

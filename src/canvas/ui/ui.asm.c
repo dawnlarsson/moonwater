@@ -22971,9 +22971,7 @@ struct ui_control {
         ui_i32 hover, down, moved, focused;
         ui_i32 item;
         ui_i32 press_x, press_y, pointer_x, pointer_y;
-        ui_u8  _pad3[1960];
-        ui_i32 close_hover;
-        ui_u8  _pad4[8];
+        ui_u8  _pad3[1972];
 };
 
 struct ui_wave3b_node {
@@ -23085,7 +23083,6 @@ _Static_assert(__builtin_offsetof(struct ui_control, count) == 48, "ui_control.c
 _Static_assert(__builtin_offsetof(struct ui_control, hover) == 56, "ui_control.hover");
 _Static_assert(__builtin_offsetof(struct ui_control, focused) == 68, "ui_control.focused");
 _Static_assert(__builtin_offsetof(struct ui_control, item) == 72, "ui_control.item");
-_Static_assert(__builtin_offsetof(struct ui_control, close_hover) == 2052, "ui_control.close_hover");
 
 _Static_assert(sizeof(struct ui_wave3b_node) == 192, "ui_node size");
 _Static_assert(__builtin_offsetof(struct ui_wave3b_node, parent) == 108, "ui_node.parent");
@@ -23613,10 +23610,8 @@ __asm__(
         /* 31. ui_view_ctl_look(x0=c) -> w0 */
         FUNC(ui_view_ctl_look)
         BTI_C
-        "ldrb w1, [x0]\n   mov w2, #-1\n   cmp w1, #6\n   b.ne 1f\n   ldr w2, [x0, #2052]\n"
-        "1:\n   ldr w3, [x0, #56]\n   ldp w4, w5, [x0, #68]\n"
-        "add w2, w2, #4\n   and w2, w2, #63\n   and w5, w5, #255\n"
-        "lsl w3, w3, #16\n   orr w3, w3, w4, lsl #15\n   orr w3, w3, w2, lsl #8\n   orr w0, w3, w5\n   ret\n"
+        "ldr w3, [x0, #56]\n   ldp w4, w5, [x0, #68]\n   and w5, w5, #255\n"
+        "lsl w3, w3, #16\n   orr w3, w3, w4, lsl #15\n   orr w3, w3, #0x300\n   orr w0, w3, w5\n   ret\n"
         END(ui_view_ctl_look)
 
         /* 32. ui_page_column_top(x0=p) -> w0 */
@@ -24145,8 +24140,7 @@ __asm__(
 
         /* 31. ui_view_ctl_look(c) -> eax */
         FUNC(ui_view_ctl_look)
-        "mov eax, -1\n   cmp byte ptr [" X64_ARG0 "], 6\n   jne 1f\n   mov eax, [" X64_ARG0 " + 2052]\n"
-        "1:\n   add eax, 4\n   and eax, 63\n   shl eax, 8\n"
+        "mov eax, 0x300\n"
         "mov r10d, [" X64_ARG0 " + 56]\n   shl r10d, 16\n   or eax, r10d\n"
         "mov r10d, [" X64_ARG0 " + 68]\n   shl r10d, 15\n   or eax, r10d\n"
         "mov r10d, [" X64_ARG0 " + 72]\n   and r10d, 255\n   or eax, r10d\n   ret\n"
@@ -24560,9 +24554,7 @@ __asm__(
 
         /* 31. ui_view_ctl_look(a0=c) -> a0 */
         FUNC(ui_view_ctl_look)
-        "lbu t0, 0(a0)\n   li t1, -1\n   li t2, 6\n   bne t0, t2, 1f\n"
-        "li t2, 2052\n   add t2, a0, t2\n   lw t1, 0(t2)\n"
-        "1:\n   addiw t1, t1, 4\n   andi t1, t1, 63\n   slliw t1, t1, 8\n"
+        "li t1, 0x300\n"
         "lw t2, 56(a0)\n   slliw t2, t2, 16\n   or t1, t1, t2\n"
         "lw t2, 68(a0)\n   slliw t2, t2, 15\n   or t1, t1, t2\n"
         "lw t2, 72(a0)\n   andi t2, t2, 255\n   or a0, t1, t2\n   sext.w a0, a0\n   ret\n"
@@ -24620,7 +24612,6 @@ __asm__(
           Control, tabs, radios, swatches, scale & hit-testing:
             - ui_tabs_segmented      : bit-masked segmented/compact tab variant predicate
             - ui_tab_label           : branchless tab label typography selector
-            - ui_tab_close_hover     : packed 8-byte struct ui_tab_hit close-hover mapper
             - ui_radio_row_y         : radio row logical y coordinate (shift-add)
             - ui_radios_hit          : O(1) closed-form radio row hit-test (replaces O(n) loop)
             - ui_swatches_left       : swatch strip device-px left edge (magic /100)
@@ -24787,7 +24778,6 @@ struct ui_tab_hit {
 };
 _Static_assert(sizeof(struct ui_tab_hit) == 8, "struct ui_tab_hit size");
 _Static_assert(__builtin_offsetof(struct ui_tab_hit, item) == 4, "ui_tab_hit.item");
-ui_i32 ui_tab_close_hover(struct ui_tab_hit th);
 ui_i32 ui_radio_row_y(const struct ui_control *c, ui_i32 item);
 ui_i32 ui_radios_hit(struct ui *ui, const struct ui_control *c, ui_i32 x, ui_i32 y);
 ui_i32 ui_swatches_left(const struct ui *ui, const struct ui_control *c);
@@ -24893,13 +24883,6 @@ FUNC(ui_tab_label)
         BTI_C
         "ldrb w1, [x0, #1]\n   cmp w1, #3\n   mov w2, #6\n   mov w3, #5\n   csel w0, w2, w3, eq\n   ret\n"
 END(ui_tab_label)
-
-/* ui_tab_close_hover(x0={kind:lo32, item:hi32}) -> w0 */
-FUNC(ui_tab_close_hover)
-        BTI_C
-        "lsr x1, x0, #32\n   mov w2, #-1\n   cmp w0, #2\n   csel w2, w1, w2, eq\n"
-        "mov w3, #-2\n   cmp w0, #3\n   csel w0, w3, w2, eq\n   ret\n"
-END(ui_tab_close_hover)
 
 /* ui_radio_row_y(x0=c, w1=item) -> w0 */
 FUNC(ui_radio_row_y)
@@ -25233,12 +25216,6 @@ END(ui_tabs_segmented)
 FUNC(ui_tab_label)
         "xor eax, eax\n   cmp byte ptr [" X64_ARG0 " + 1], 3\n   sete al\n   add eax, 5\n   ret\n"
 END(ui_tab_label)
-
-/* ui_tab_close_hover(ARG0={kind:lo32, item:hi32}) -> eax */
-FUNC(ui_tab_close_hover)
-        "mov r8, " X64_ARG0 "\n   shr r8, 32\n   mov eax, -1\n   cmp " X64_ARG0D ", 2\n   cmove eax, r8d\n"
-        "mov r9d, -2\n   cmp " X64_ARG0D ", 3\n   cmove eax, r9d\n   ret\n"
-END(ui_tab_close_hover)
 
 /* ui_radio_row_y(ARG0=c, ARG1D=item) -> eax */
 FUNC(ui_radio_row_y)
@@ -25591,13 +25568,6 @@ END(ui_tabs_segmented)
 FUNC(ui_tab_label)
         "lbu t0, 1(a0)\n   addi t0, t0, -3\n   seqz t0, t0\n   addi a0, t0, 5\n   ret\n"
 END(ui_tab_label)
-
-/* ui_tab_close_hover(a0={kind:lo32, item:hi32}) -> a0 */
-FUNC(ui_tab_close_hover)
-        "sext.w t0, a0\n   li t1, 3\n   beq t0, t1, 1f\n   li t1, 2\n   beq t0, t1, 2f\n   li a0, -1\n   ret\n"
-        "1: li a0, -2\n   ret\n"
-        "2: srai a0, a0, 32\n   ret\n"
-END(ui_tab_close_hover)
 
 /* ui_radio_row_y(a0=c, a1=item) -> a0 */
 FUNC(ui_radio_row_y)

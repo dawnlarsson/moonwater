@@ -7501,13 +7501,8 @@ struct ui_control
                                 {
                                         struct ui_tween pip_x, pip_w;
                                         unsigned int marks;
-                                        b32 closable, addable, add_clicked;
-                                        int close_item, close_hover;
-                                        unsigned char hit_kind;
-                                        signed char tab_right_click;
-                                        // Tab drag reorder & tear-off (default enabled; set UI_TAB_NO_REORDER / UI_TAB_NO_TEAR_OFF to disable).
-                                        unsigned char tab_flags;
-                                        signed char drag_from, drag_to, torn_item;
+                                        unsigned char hit_kind; // UI_TAB_HIT_ITEM while an item is pressed
+                                        unsigned char room[24]; // unused: the control stays 2064 bytes, the stride ui.asm.c's offsets are written for
                                 };
                                 struct // UI_RADIOS
                                 {
@@ -7526,7 +7521,6 @@ _Static_assert(__builtin_offsetof(struct ui_control, count) == 48, "ui_control.c
 _Static_assert(__builtin_offsetof(struct ui_control, hover) == 56, "ui_control.hover ABI must match ui.asm.c");
 _Static_assert(__builtin_offsetof(struct ui_control, focused) == 68, "ui_control.focused ABI must match ui.asm.c");
 _Static_assert(__builtin_offsetof(struct ui_control, item) == 72, "ui_control.item ABI must match ui.asm.c");
-_Static_assert(__builtin_offsetof(struct ui_control, close_hover) == 2052, "ui_control.close_hover ABI must match ui.asm.c");
 
 // The row a control's ripple and hover cover, in logical pixels.
 static fn ui_control_row(const struct ui_control address_to c, int address_to x, int address_to y, int address_to w, int address_to h)
@@ -8406,9 +8400,6 @@ static fn ui_slider_draw(struct ui address_to ui, struct ui_control address_to c
 // Tabs, a strip of buttons:
 #define UI_DOT 6     // a status dot's width: a badge's, and a tab's in the editor (which takes it from here)
 #define UI_DOT_IN 12 // a tab's dot in from the tab's right edge
-#define UI_TAB_CLOSE_W 20 // logical px: trailing close/dirty-dot slot inside a closable tab
-#define UI_TAB_ADD_W 32   // logical px: trailing '+' new-tab button width
-#define UI_TAB_MAX_W 180  // logical px: maximum width of a single closable tab
 
 static string_address ui_fit(struct ui address_to ui, string_address text, int type, int room, char address_to fitted, positive capacity);
 static fn ui_kit_dot(struct ui address_to ui, int x, int y, unsigned int argb);
@@ -8420,36 +8411,11 @@ static fn ui_kit_dot(struct ui address_to ui, int x, int y, unsigned int argb);
 static int ui_tab_natural_width(struct ui address_to ui, const struct ui_control address_to c, int item)
 {
         int text = ui->scale > 0 && c->items[item] ? ui_kit_measure(ui, (string_address)c->items[item], ui_tab_label(c)) * 100 / ui->scale : 0;
-        if (!c->closable)
-                return text + (c->variant == UI_TABS_COMPACT ? UI_TAB_COMPACT_PAD : 28);
-        text += 20 + UI_TAB_CLOSE_W;
-        if (text < 64)
-                text = 64;
-        return text > UI_TAB_MAX_W ? UI_TAB_MAX_W : text;
+        return text + (c->variant == UI_TABS_COMPACT ? UI_TAB_COMPACT_PAD : 28);
 }
 
-static int ui_tab_width(struct ui address_to ui, const struct ui_control address_to c, int item)
-{
-        int natural = ui_tab_natural_width(ui, c, item);
-        if (!c->closable || c->w <= 0 || c->count <= 0)
-                return natural;
-        {
-                int gap = ui_tabs_segmented(c) ? 4 : 2;
-                int add_room = c->addable ? UI_TAB_ADD_W + gap : 0;
-                int avail = c->w - add_room - (c->count > 1 ? (c->count - 1) * gap : 0);
-                int total = 0;
-                if (avail <= 0)
-                        return 0;
-                for (int k = 0; k < c->count; k++)
-                        total += ui_tab_natural_width(ui, c, k);
-                if (total <= avail)
-                        return natural;
-                {
-                        int shrunk = avail / c->count;
-                        return shrunk < 1 ? 1 : shrunk;
-                }
-        }
-}
+
+static int ui_tab_width(struct ui address_to ui, const struct ui_control address_to c, int item) { return ui_tab_natural_width(ui, c, item); }
 
 static int ui_tab_left(struct ui address_to ui, const struct ui_control address_to c, int item)
 {
@@ -8469,27 +8435,10 @@ static int ui_tabs_length(struct ui address_to ui, const struct ui_control addre
         return length;
 }
 
-// Logical x of the trailing close slot inside a closable tab, and logical x of the trailing '+' button (-1 if hidden/no room).
-static int ui_tab_close_left(struct ui address_to ui, const struct ui_control address_to c, int item)
-{
-        int left = ui_tab_left(ui, c, item), wide = ui_tab_width(ui, c, item);
-        return ui_mirror(left + wide - UI_TAB_CLOSE_W - 4, UI_TAB_CLOSE_W, left, wide);
-}
-
-static int ui_tabs_add_left(struct ui address_to ui, const struct ui_control address_to c)
-{
-        int gap = ui_tabs_segmented(c) ? 4 : 2;
-        int x = c->x + ui_tabs_length(ui, c) + (c->count ? gap : 0);
-        if (!c->addable || (c->w > 0 && x + UI_TAB_ADD_W > c->x + c->w))
-                return -1;
-        return ui_mirror(x, UI_TAB_ADD_W, c->x, c->w);
-}
 
 // Structured hit result for tabs (eliminates UI_ITEMS + k / 2 * UI_ITEMS magic offsets).
 #define UI_TAB_HIT_NONE 0
 #define UI_TAB_HIT_ITEM 1
-#define UI_TAB_HIT_CLOSE 2
-#define UI_TAB_HIT_ADD 3
 
 
 extern fn ui_vtabs_row(const struct ui_control address_to c, int address_to x, int address_to w); /* Wave 6 3-ISA ASM in ui.asm.c */
@@ -8519,23 +8468,11 @@ static struct ui_tab_hit ui_tab_hit_at(struct ui address_to ui, const struct ui_
         }
         {
                 int h = c->h > 0 ? c->h : (c->variant ? 32 : 40);
-                if (c->addable)
-                {
-                        int ax = ui_tabs_add_left(ui, c);
-                        if (ax >= 0 && ui_hit(ui, ui_kit_touch, x, y, ui_dev(ui, ax), ui_dev(ui, c->y), ui_dev(ui, UI_TAB_ADD_W), ui_dev(ui, h)))
-                                return (struct ui_tab_hit){UI_TAB_HIT_ADD, -1};
-                }
                 for (int k = 0; k < c->count; k++)
                 {
                         int left = ui_tab_left(ui, c, k), wide = ui_tab_width(ui, c, k);
                         if (wide <= 0)
                                 continue;
-                        if (c->closable && wide >= 40)
-                        {
-                                int cx = ui_tab_close_left(ui, c, k), cy = c->y + (h - UI_TAB_CLOSE_W) / 2;
-                                if (ui_hit(ui, ui_kit_touch, x, y, ui_dev(ui, cx), ui_dev(ui, cy), ui_dev(ui, UI_TAB_CLOSE_W), ui_dev(ui, UI_TAB_CLOSE_W)))
-                                        return (struct ui_tab_hit){UI_TAB_HIT_CLOSE, k};
-                        }
                         if (ui_hit(ui, ui_kit_touch, x, y, ui_dev(ui, left), ui_dev(ui, c->y), ui_dev(ui, wide), ui_dev(ui, h)))
                                 return (struct ui_tab_hit){UI_TAB_HIT_ITEM, k};
                 }
@@ -8599,7 +8536,7 @@ static fn ui_tabs_draw(struct ui address_to ui, struct ui_control address_to c)
         int chosen = c->at;
         ax.vertical = c->variant == UI_TABS_VERTICAL;
         ax.seg = ui_tabs_segmented(c);
-        if (!ax.vertical && (c->count == 0 || ui->scale <= 0 || ui->width <= 0 || ui->height <= 0 || (c->closable && c->w <= 0)))
+        if (!ax.vertical && (c->count == 0 || ui->scale <= 0 || ui->width <= 0 || ui->height <= 0))
                 return;
         anim = ui_items_anim_for(c);
         if (ax.vertical)
@@ -8718,49 +8655,10 @@ static fn ui_tabs_draw(struct ui address_to ui, struct ui_control address_to c)
                         int tfont = c->variant == UI_TABS_COMPACT || ih <= UI_ROW_DENSE ? UI_LABEL_MEDIUM : UI_LABEL_LARGE;
                         int fline = ui_types[tfont].line;
                         int baseline = ui_kit_baseline(ui, ui_dev(ui, iy) + (ui_dev(ui, ih) - ui_dev(ui, fline)) / 2, tfont), width;
-                        char cut[128];
                         string_address shown = (string_address)c->items[item];
-                        if (c->closable)
-                        {
-                                int close_w = iw >= 40 ? UI_TAB_CLOSE_W + 4 : 0;
-                                int label_x = ui_rtl() ? ix + close_w + 8 : ix + 12;
-                                int label_room = ui_dev(ui, iw - close_w - 16);
-                                if (label_room > 0)
-                                {
-                                        shown = ui_fit(ui, shown, tfont, label_room, cut, sizeof(cut));
-                                        width = ui_kit_measure(ui, shown, tfont);
-                                        ui_kit_text(ui, ui_dev(ui, label_x) + (label_room > width ? (label_room - width) / 2 : 0), baseline, shown, tfont, ink, 0);
-                                }
-                                if (close_w > 0)
-                                {
-                                        int cx = ui_tab_close_left(ui, c, item), cy = iy + (ih - UI_TAB_CLOSE_W) / 2;
-                                        b32 dirty = item < 32 && (c->marks & (1u << item)) != 0;
-                                        b32 hot = c->close_hover == item;
-                                        if (hot)
-                                        {
-                                                struct ui_box pill = ui_box_of(ui, ui_q(cx), ui_q(cy), ui_q(UI_TAB_CLOSE_W), ui_q(UI_TAB_CLOSE_W), ui_q(UI_TAB_CLOSE_W / 2));
-                                                ui_kit_layer_fill(ui, &pill, ink, 36);
-                                        }
-                                        if (dirty && !hot)
-                                        {
-                                                int dot = ui_px(ui, UI_DOT);
-                                                ui_kit_dot(ui, ui_dev(ui, cx) + (ui_dev(ui, UI_TAB_CLOSE_W) - dot) / 2,
-                                                           ui_dev(ui, iy) + (ui_dev(ui, ih) - dot) / 2, ui_tab_status_colour(UI_TAB_STATUS_DIRTY) | 0xff000000u);
-                                        }
-                                        else if (hot || item == chosen || c->item == item)
-                                        {
-                                                int xw = ui_kit_measure(ui, (string_address) "\xc3\x97", tfont);
-                                                unsigned int xink = hot ? ink : (ink & 0xffffffu) | 0xb0000000u;
-                                                ui_kit_text(ui, ui_dev(ui, cx) + (ui_dev(ui, UI_TAB_CLOSE_W) - xw) / 2, baseline, (string_address) "\xc3\x97", tfont, xink, 0);
-                                        }
-                                }
-                        }
-                        else
-                        {
-                                b32 middle = anchor + (b32)ui_qmul(a0 + alen / 2 - anchor, dom);
-                                width = ui_kit_measure(ui, shown, tfont);
-                                ui_kit_text(ui, middle / 256 - width / 2, baseline, shown, tfont, ink, 0);
-                        }
+                        b32 middle = anchor + (b32)ui_qmul(a0 + alen / 2 - anchor, dom);
+                        width = ui_kit_measure(ui, shown, tfont);
+                        ui_kit_text(ui, middle / 256 - width / 2, baseline, shown, tfont, ink, 0);
                 }
         }
         if (ax.vertical)
@@ -8768,24 +8666,7 @@ static fn ui_tabs_draw(struct ui address_to ui, struct ui_control address_to c)
                 ui_kit.busy = was_busy;
                 return;
         }
-        if (c->addable)
-        {
-                int add_x = ui_tabs_add_left(ui, c);
-                if (add_x >= 0)
-                {
-                        struct ui_box add_box = ui_box_of(ui, ui_q(add_x), ui_q(c->y), ui_q(UI_TAB_ADD_W), ui_q(ax.height), ui_q(ax.height) / 2);
-                        unsigned int ink = ui_role(c->close_hover == -2 ? UI_ON_SURFACE : UI_ON_SURFACE_VARIANT);
-                        int tfont = ax.height <= UI_ROW_DENSE ? UI_LABEL_MEDIUM : UI_LABEL_LARGE;
-                        int fline = ui_types[tfont].line;
-                        int pw = ui_kit_measure(ui, (string_address) "+", tfont);
-                        int baseline = ui_kit_baseline(ui, ui_dev(ui, c->y) + (ui_dev(ui, ax.height) - ui_dev(ui, fline)) / 2, tfont);
-                        if (c->close_hover == -2)
-                                ui_kit_layer_fill(ui, &add_box, ink, 24);
-                        ui_kit_text(ui, ui_dev(ui, add_x) + (ui_dev(ui, UI_TAB_ADD_W) - pw) / 2, baseline, (string_address) "+", tfont, ink, 0);
-                }
-        }
-        if (!c->closable)
-                ui_tabs_marks(ui, c, ax.height);
+        ui_tabs_marks(ui, c, ax.height);
         ui_kit.busy |= live;
 }
 
@@ -9258,7 +9139,7 @@ static fn ui_rule_draw(struct ui address_to ui, struct ui_control address_to c)
 static int ui_tabs_hit(struct ui address_to ui, const struct ui_control address_to c, int x, int y)
 {
         struct ui_tab_hit th = ui_tab_hit_at(ui, c, x, y);
-        return th.kind == UI_TAB_HIT_NONE ? -1 : th.kind == UI_TAB_HIT_ADD ? 0 : th.item;
+        return th.kind == UI_TAB_HIT_NONE ? -1 : th.item;
 }
 
 static int ui_input_hit(struct ui address_to ui, const struct ui_control address_to c, int x, int y)
@@ -9286,7 +9167,6 @@ static struct ui_control address_to ui_button_press(struct ui address_to ui, str
 static struct ui_control address_to ui_tabs_press(struct ui address_to ui, struct ui_control address_to c, int x, int y, int hit, int hit_kind)
 {
         c->hit_kind = (unsigned char)hit_kind;
-        c->drag_from = c->drag_to = c->torn_item = -1;
         if (hit_kind == UI_TAB_HIT_ITEM)
         {
                 int rx, rw, h = c->variant ? 32 : 40;
@@ -9391,76 +9271,15 @@ static struct ui_control address_to ui_button_release(struct ui address_to ui, s
         return !c->moved && ui_control_hit(ui, c, x, y) >= 0 ? c : null;
 }
 
-#define UI_TAB_NO_REORDER 1u
-#define UI_TAB_NO_TEAR_OFF 2u
-#define UI_TAB_NO_DOCK 4u
-#define UI_TAB_TRANSPARENT 8u // the dock draws no ground of its own (no bar, tab or hover fill, no rules): the window shows through, in the ops' ink
-
-static struct ui_control address_to ui_tabs_drag(struct ui address_to ui, struct ui_control address_to c, int x, int y, int dx, int dy, b64 ldx, b64 ldy)
-{
-        (void)dx, (void)dy, (void)ldx, (void)ldy;
-        if (c->hit_kind != UI_TAB_HIT_ITEM || c->variant == UI_TABS_VERTICAL)
-                return null;
-        if ((c->tab_flags & (UI_TAB_NO_REORDER | UI_TAB_NO_TEAR_OFF)) == (UI_TAB_NO_REORDER | UI_TAB_NO_TEAR_OFF))
-                return null;
-        if (!c->moved && !ui_press_past(ui, c->press_x, c->press_y, x, y))
-                return null;
-        c->moved = 1, c->drag_from = (signed char)c->item;
-        if (!(c->tab_flags & UI_TAB_NO_TEAR_OFF) && (x < 0 || y < 0 || x >= ui->width || y >= ui->height))
-        {
-                c->torn_item = (signed char)c->item, c->drag_to = -1;
-                return null;
-        }
-        c->torn_item = -1;
-        if (!(c->tab_flags & UI_TAB_NO_REORDER) && c->count > 1)
-        {
-                int lx = x * 100 / (ui->scale > 0 ? ui->scale : 100);
-                int to = 0;
-                for (int k = 0; k < c->count; k++)
-                {
-                        int left = ui_tab_left(ui, c, k), mid = left + ui_tab_width(ui, c, k) / 2;
-                        if (lx >= mid)
-                                to = k;
-                }
-                c->drag_to = (signed char)to;
-        }
-        return null;
-}
 
 static struct ui_control address_to ui_tabs_release(struct ui address_to ui, struct ui_control address_to c, int x, int y)
 {
         struct ui_tab_hit th = ui_tab_hit_at(ui, c, x, y);
         struct ui_control address_to changed = null;
         ui_squish_release(&c->squish);
-        c->close_item = -1, c->add_clicked = false, c->tab_right_click = -1;
-        if (c->moved && c->drag_from >= 0)
-        {
-                if (c->torn_item >= 0)
-                        changed = c;
-                else if (c->drag_to >= 0 && c->drag_to != c->drag_from && c->drag_from < c->count && c->drag_to < c->count)
-                {
-                        const char address_to moved_lbl = c->items[c->drag_from];
-                        int from = c->drag_from, to = c->drag_to;
-                        if (from < to)
-                                for (int k = from; k < to; k++) c->items[k] = c->items[k + 1];
-                        else
-                                for (int k = from; k > to; k--) c->items[k] = c->items[k - 1];
-                        c->items[to] = moved_lbl;
-                        ui_tabs_choose(ui, c, to);
-                        changed = c;
-                }
-        }
-        else if (!c->moved && th.kind == (int)c->hit_kind && th.item == c->item)
-        {
-                if (th.kind == UI_TAB_HIT_ADD)
-                        c->add_clicked = true, changed = c;
-                else if (th.kind == UI_TAB_HIT_CLOSE)
-                        c->close_item = th.item, changed = c;
-                else if (th.kind == UI_TAB_HIT_ITEM)
-                        ui_tabs_choose(ui, c, th.item), changed = c;
-        }
-        c->hover = th.kind != UI_TAB_HIT_NONE, c->item = th.item;
-        c->close_hover = ui_tab_close_hover(th), c->hit_kind = UI_TAB_HIT_NONE;
+        if (!c->moved && th.kind == (int)c->hit_kind && th.kind == UI_TAB_HIT_ITEM && th.item == c->item)
+                ui_tabs_choose(ui, c, th.item), changed = c;
+        c->hover = th.kind != UI_TAB_HIT_NONE, c->item = th.item, c->hit_kind = UI_TAB_HIT_NONE;
         return changed;
 }
 
@@ -9544,7 +9363,7 @@ static const struct ui_control_desc ui_control_table[24] = {
     [UI_CHECKBOX]  = {ui_toggle_draw,   null,            ui_toggle_press, ui_toggle_drag, ui_toggle_release, UI_CF_LIVE | UI_CF_H_AXIS | UI_CF_TOGGLE},
     [UI_RADIOS]    = {ui_radios_draw,   ui_radios_hit,   ui_radios_press, ui_toggle_drag, ui_toggle_release, UI_CF_LIVE | UI_CF_H_AXIS | UI_CF_TOGGLE},
     [UI_SLIDER]    = {ui_slider_draw,   null,            ui_slider_press, ui_slider_drag, ui_slider_release, UI_CF_LIVE | UI_CF_H_AXIS},
-    [UI_TABS]      = {ui_tabs_draw,     ui_tabs_hit,     ui_tabs_press,   ui_tabs_drag,   ui_tabs_release,   UI_CF_LIVE | UI_CF_OWN_HOVER},
+    [UI_TABS]      = {ui_tabs_draw,     ui_tabs_hit,     ui_tabs_press,   null,           ui_tabs_release,   UI_CF_LIVE | UI_CF_OWN_HOVER},
     [UI_INPUT]     = {ui_input_draw,    ui_input_hit,    ui_input_press,  null,           null,              UI_CF_LIVE | UI_CF_TEXT},
     [UI_PROGRESS]  = {ui_progress_draw, null,            null,            null,           null,              0},
     [UI_BADGE]     = {ui_badge_draw,    null,            null,            null,           null,              0},
@@ -9796,8 +9615,6 @@ static struct ui_control address_to ui_kit_pointer(struct ui address_to ui, stru
                         struct ui_control address_to ctl = &controls[k];
                         struct ui_tab_hit th = ui_control_hit_tab(ui, ctl, x, y);
                         b32 hovered = th.kind != UI_TAB_HIT_NONE;
-                        if (ctl->kind == UI_TABS)
-                                ctl->close_hover = ui_tab_close_hover(th);
                         if (hovered != ctl->hover || (hovered && th.item != ctl->item))
                         {
                                 if (!hovered && ctl->hover)
@@ -15047,22 +14864,6 @@ static p32 ui_view_event(struct ui address_to ui, struct ui_view address_to v, c
                 for (int at = 0; at < v->tree.count; at++)
                         if (v->item[at].list && ui_view_list_bar_cancel(v->item[at].list))
                                 asks |= UI_VIEW_DRAW;
-                if (event->a == UI_POINTER_MIDDLE || event->a == UI_POINTER_RIGHT)
-                        for (int at = 0; at < v->tree.count; at++)
-                        {
-                                struct ui_control address_to c = v->item[at].control;
-                                if (c && c->kind == UI_TABS && c->closable && ui_control_live(c))
-                                {
-                                        struct ui_tab_hit th = ui_tab_hit_at(ui, c, x, y);
-                                        if ((th.kind == UI_TAB_HIT_ITEM || th.kind == UI_TAB_HIT_CLOSE) && th.item >= 0 && th.item < c->count)
-                                        {
-                                                c->close_item = event->a == UI_POINTER_MIDDLE ? th.item : -1;
-                                                c->tab_right_click = event->a == UI_POINTER_RIGHT ? th.item : -1;
-                                                c->add_clicked = false;
-                                                return asks | UI_VIEW_DRAW | UI_VIEW_TAKEN | ui_view_act(&v->item[at]);
-                                        }
-                                }
-                        }
         }
         if (event->type == WINDOW_EVENT_WHEEL)
         {
@@ -20917,7 +20718,7 @@ static p32 ui_view_key(struct ui address_to ui, struct ui_view address_to v, con
                 if (to >= 0 && to != c->at)
                 {
                         if (c->kind == UI_TABS)
-                                c->close_item = c->tab_right_click = -1, c->add_clicked = false, ui_tabs_choose(ui, c, to);
+                                ui_tabs_choose(ui, c, to);
                         else
                                 ui_radios_choose(c, to);
                         return UI_VIEW_DRAW | UI_VIEW_TAKEN | ui_view_act(&v->item[at]);
@@ -32787,6 +32588,12 @@ enum ui_dock_tab_kind
         UI_DOCK_TAB_FILES = 2,
         UI_DOCK_TAB_CUSTOM = 3,
 };
+
+// A dock's opt-outs (struct ui_dock_ws flags); 0 is every behaviour on.
+#define UI_TAB_NO_REORDER 1u
+#define UI_TAB_NO_TEAR_OFF 2u
+#define UI_TAB_NO_DOCK 4u
+#define UI_TAB_TRANSPARENT 8u // the dock draws no ground of its own (no bar, tab or hover fill, no rules): the window shows through, in the ops' ink
 
 struct ui_dock_ws
 {
