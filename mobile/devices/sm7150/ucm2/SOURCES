@@ -1,0 +1,27 @@
+Sound-card routing for the SM7150 phones, the ALSA UCM files the sound server reads (src/audio/ucm.c).
+
+Copied byte for byte from sm7150-mainline/alsa-ucm-conf at commit 4821070589906c1d80c83210639591678c245369
+(https://github.com/sm7150-mainline/alsa-ucm-conf), a fork of alsa-ucm-conf 1.2.15.3. The license is in LICENSE
+(BSD 3-Clause, the ALSA project); each file keeps the author line its verb file has.
+
+Each card's file is found by the driver and the card's long name, which is the device tree's sound model:
+conf.d/<driver>/<long name>.conf. A qcom,sm8250-sndcard card has the driver sm8250.
+
+    card (sound model)        device tree                          phone rows (artifacts profile arch/arm.mobile)
+    Xiaomi Mi Note 10 Lite    qcom/sm7150-xiaomi-toco.dts          toco
+    Xiaomi Mi Note 10         qcom/sm7150-xiaomi-tucana.dts        tucana
+    Xiaomi Mi 9T              qcom/sm7150-xiaomi-davinci.dtsi      davinci-samsung, davinci-visionox
+    POCO X3                   qcom/sm7150-xiaomi-surya.dtsi        surya-huaxing, surya-tianma
+
+Not shipped: Redmi Note 10 Pro (sweet), which the fork has no file for. Sunfish has no sound card in its tree.
+
+sha256 of each file, as in the fork:
+ebffd84f252e01bbd9887645b7dace140fd28f7d87f5e6e73fd6f539c7dd4733  LICENSE
+936185e2399a8bd003814f445aee832d5df7d53f0187148b9b70563ad0cb38d4  Xiaomi/davinci/HiFi.conf
+a21f804cfb836e8e768eb38dda6bc615280fbf381342e02e3bd6d8cb4b43443d  Xiaomi/surya/HiFi.conf
+cca42dd2464bf7bed2634956a3ba988a9ce8fc3ec2dc433b217a6539f8977aec  Xiaomi/toco/HiFi.conf
+e07ec90aed39085a1f34753dff925ffe87baf39afaf25370753646ba733d1a66  Xiaomi/tucana/HiFi.conf
+0bc65d8817c9f95a9394fb95e86e570a606918805bb48139b6b534a855547c03  conf.d/sm8250/POCO X3.conf
+6a937b1f3076cfbf0267812e02f4fea3a54f9cd8c8e0a0d0416d5d1dd2c4156a  conf.d/sm8250/Xiaomi Mi 9T.conf
+344b4bd7411e899069e668f0210b52d435807d5055d32c844ae8267b71a36338  conf.d/sm8250/Xiaomi Mi Note 10 Lite.conf
+0d8770592735b14be38f32e58bc38bab3ca4b4a28a3d59ae72885c064bc3226b  conf.d/sm8250/Xiaomi Mi Note 10.conf

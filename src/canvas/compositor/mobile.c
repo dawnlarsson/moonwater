@@ -22,14 +22,13 @@
         device tree, and a board's says desktop, embedded or none). It is read once: a machine does not become another.
 */
 
-#define COMPOSITOR_MOBILE_CHASSIS "/sys/firmware/devicetree/base/chassis-type"
+#include "../machine.h" // machine_handset: the device tree's chassis-type, read once
 
 static void compositor_headless_scale(void); // compositor.c: a headless screen's scale
 static void compositor_menu_close(void);     // input.c: the desktop's menu shut
 
 static struct compositor_mobile
 {
-        int handset;            // the device tree says handset or tablet: -1 before it is read
         int on;                 // what the desktop was last made for (compositor.mobile is what is asked)
         int home;               // the launcher's row that is the home, COMPOSITOR_NONE for none
         unsigned int home_made; // and its compositor.made, so a row taken again by another window is not taken for it
@@ -38,23 +37,15 @@ static struct compositor_mobile
         // pixels, and the row's compositor.made and the home's start_moves it was kept at (compositor_mobile_place).
         int (*place)[4];
         unsigned int *place_made, *place_moves;
-} compositor_mobile = {-1, 0, COMPOSITOR_NONE, 0, 0, 0, 0, 0};
+} compositor_mobile = {0, COMPOSITOR_NONE, 0, 0, 0, 0, 0};
 
 // The rows mobile mode made fullscreen, put back as they were when it is turned off; a window fullscreen of its own stays so.
 static unsigned char compositor_mobile_made[WINDOWS];
 
+// The device tree's chassis-type says handset or tablet (canvas/machine.h, read once for every program that asks).
 static int compositor_mobile_handset(void)
 {
-        char kind[16];
-
-        if (compositor_mobile.handset < 0)
-        {
-                compositor_text(COMPOSITOR_MOBILE_CHASSIS, kind, sizeof(kind));
-                // A device tree string ends in its NUL; a line end is taken as its end too.
-                compositor_mobile.handset = (!memory_compare(kind, "handset", 7) && (!kind[7] || kind[7] == '\n')) ||
-                                            (!memory_compare(kind, "tablet", 6) && (!kind[6] || kind[6] == '\n'));
-        }
-        return compositor_mobile.handset;
+        return machine_handset();
 }
 
 // What the row asks (auto, on or off; auto when none is kept), into compositor.mobile. Read before the screens are taken, for their scale.

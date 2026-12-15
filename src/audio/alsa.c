@@ -898,6 +898,26 @@ _Static_assert(sizeof(struct audio_ctl_value) == 1224, "snd_ctl_elem_value");
 #define AUDIO_CTL_ELEM_READ AUDIO_IOC(AUDIO_IOC_READ | AUDIO_IOC_WRITE, 'U', 0x12, sizeof(struct audio_ctl_value))
 #define AUDIO_CTL_ELEM_WRITE AUDIO_IOC(AUDIO_IOC_READ | AUDIO_IOC_WRITE, 'U', 0x13, sizeof(struct audio_ctl_value))
 #define AUDIO_CTL_TLV_READ AUDIO_IOC(AUDIO_IOC_READ | AUDIO_IOC_WRITE, 'U', 0x1a, 8)
+#define AUDIO_CTL_SUBSCRIBE AUDIO_IOC(AUDIO_IOC_READ | AUDIO_IOC_WRITE, 'U', 0x16, sizeof(int))
+#define AUDIO_CTL_EVENT_ELEM 0
+#define AUDIO_CTL_MASK_VALUE 1u // an element's value changed (a jack's state, or a switch moved)
+
+// What a control device says when it is subscribed to: one record per change, read from its descriptor.
+struct audio_ctl_event
+{
+        int type;
+        union
+        {
+                struct
+                {
+                        unsigned int mask;
+                        struct audio_ctl_id id;
+                } elem;
+                unsigned char data8[60];
+        } data;
+};
+
+_Static_assert(sizeof(struct audio_ctl_event) == 72, "snd_ctl_event");
 
 #define AUDIO_CTL_IFACE_CARD 0
 #define AUDIO_CTL_IFACE_MIXER 2
@@ -912,6 +932,7 @@ _Static_assert(sizeof(struct audio_ctl_value) == 1224, "snd_ctl_elem_value");
 #define AUDIO_CTL_TLVT_DB_MINMAX 4
 #define AUDIO_CTL_TLVT_DB_MINMAX_MUTE 5
 #define AUDIO_MIXER_MAX 768 // controls looked at on one card
+#define AUDIO_MIXER_ROUTED 4 // a which bit: the card's mixer is its routing's (ucm.c writes it), so prepare leaves every control alone
 
 /* What was done to a card's mixer, for the log and for the page. */
 struct audio_mixer_report
@@ -922,6 +943,9 @@ struct audio_mixer_report
         long failed;         // and written without it taking
         long left_off;       // switches still off after (the card did not take them: read-only, or inactive)
         char first_off[48];  // the name of the first
+        int routed;          // the card's routing made its mixer (AUDIO_MIXER_ROUTED): nothing was written here
+        long routes, routes_off; // the playback routing switches the card has, and how many are off
+        char first_route_off[48];
 };
 
 static int audio_mixer_text_equal(const unsigned char *name, const char *text)
@@ -970,11 +994,17 @@ static int audio_mixer_output_base(const unsigned char *name, long length)
         return 0;
 }
 
-// What a control is for the mixer's purposes: 1 a switch of an output, 2 a gain of one, 3 a switch of the capture, 4 its gain, 5 auto-mute, 0 not ours.
+static int audio_mixer_has(const unsigned char *name, const char *text);
+
+// What a control is for the mixer's purposes: 1 a switch of an output, 2 a gain of one, 3 a switch of the capture, 4 its gain, 5 auto-mute,
+// 6 a routing switch of the playback path ("PRI_MI2S_RX Audio Mixer MultiMedia1": a card's codec path is only heard once it is set, which
+// a UCM file does and a card without one does not, so it is counted and reported and never written here), 0 not ours.
 static int audio_mixer_kind(const unsigned char *name)
 {
         long before;
 
+        if (audio_mixer_has(name, " Audio Mixer MultiMedia"))
+                return 6;
         if (audio_mixer_ends(name, " Playback Switch", &before))
                 return audio_mixer_output_base(name, before) ? 1 : 0;
         if (audio_mixer_ends(name, " Playback Volume", &before))
@@ -1119,6 +1149,32 @@ static long audio_ctl_list(long card, struct audio_ctl_id *ids, unsigned int *us
         return fd;
 }
 
+/*
+        A routing switch of the playback path (kind 6 above): read, and counted with the first one that is off. It is what a card's
+        route needs set, so a card with no routing file that is silent has its reason here.
+*/
+static void audio_mixer_route_look(int fd, const struct audio_ctl_id *id, struct audio_mixer_report *report)
+{
+        struct audio_ctl_info info;
+        struct audio_ctl_value now;
+
+        memory_zero(&info, sizeof(info));
+        info.id = *id;
+        if (audio_sys_ioctl(fd, AUDIO_CTL_ELEM_INFO, &info) < 0 || info.type != AUDIO_CTL_TYPE_BOOLEAN)
+                return;
+        memory_zero(&now, sizeof(now));
+        now.id = *id;
+        if (audio_sys_ioctl(fd, AUDIO_CTL_ELEM_READ, &now) < 0)
+                return;
+        report->routes++;
+        if (now.value.integer[0] == 0)
+        {
+                if (!report->routes_off)
+                        audio_alsa_text(report->first_route_off, id->name, 45);
+                report->routes_off++;
+        }
+}
+
 AUDIO_API long audio_mixer_prepare(long card, int which, struct audio_mixer_report *report)
 {
         struct audio_ctl_id ids[AUDIO_MIXER_MAX];
@@ -1130,6 +1186,13 @@ AUDIO_API long audio_mixer_prepare(long card, int which, struct audio_mixer_repo
         if (fd < 0)
                 return fd;
         report->controls = count;
+        // A card whose routing (ucm.c) made its mixer is left as that routing set it: its controls are the route's, not this step's.
+        if (which & AUDIO_MIXER_ROUTED)
+        {
+                report->routed = 1;
+                audio_sys_close((int)fd);
+                return 0;
+        }
         for (unsigned int k = 0; k < used && k < AUDIO_MIXER_MAX; k++)
         {
                 struct audio_ctl_info info;
@@ -1139,6 +1202,12 @@ AUDIO_API long audio_mixer_prepare(long card, int which, struct audio_mixer_repo
                 if (ids[k].iface != AUDIO_CTL_IFACE_MIXER)
                         continue;
                 kind = audio_mixer_kind(ids[k].name);
+                if (kind == 6)
+                {
+                        if (which & 1)
+                                audio_mixer_route_look((int)fd, &ids[k], report);
+                        continue;
+                }
                 if (!kind || !(which & (kind == 3 || kind == 4 ? 2 : 1)))
                         continue;
                 memory_zero(&info, sizeof(info));

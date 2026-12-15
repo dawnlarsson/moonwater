@@ -38,6 +38,7 @@
 #ifndef MOONWATER_AUDIO_SERVICE
 #define MOONWATER_AUDIO_SERVICE
 
+#include "../canvas/machine.h" // machine_handset: whether the card's routing is read (ucm.c)
 #include "mix.c"
 #include "alsa.c"
 #include "ucm.c"
@@ -169,6 +170,7 @@ static struct
         struct { char name[PULSE_VALUE + 1]; unsigned long volume; int mute; } apps[AUDIO_APPS];
         int app_count;
         char active_name[PULSE_NAME], active_description[PULSE_DESCRIPTION];
+        long active_card;               // the card the output plays on (valid while pcm.fd is open)
         // The capture devices: each is a source of the engine; its PCM is open while a program listens, or while it is wired in the graph.
         // A microphone wired to an output (monitoring) has a resampler of its own the frames it reads are put on, which the mix pulls
         // from at the output's rate, its step nudged by how full it is (from its card's clock to the output's, as a mirror's is).
@@ -195,6 +197,7 @@ static struct
                 int kind, k, running, done;
                 struct audio_pcm pcm;
                 long card, device, result, rate, period, fill;
+                int routed;                    // the card is routed (ucm.c): its mixer is the routing's, and the open leaves it alone
                 thread address_to handle;
                 positive took;
                 struct audio_mixer_report mix; // what the open did to the card's capture controls
@@ -215,7 +218,7 @@ static struct
                 long node;                      // its node in the graph, -1 while none wires into it
                 long aim;                       // the fill it is kept at: the output's, less what its resampler holds back
                 unsigned int gen;               // the output's open it is for
-                long card, device;
+                long card, device, route;       // route: the UCM route of a phone's output (-1 for a PCM device)
                 struct audio_pcm pcm;
                 struct audio_table *table;
                 unsigned long step;             // the resampler's step at the two rates, which the nudge moves
@@ -510,7 +513,7 @@ static int audio_is_hdmi(const char *label)
 // The reason an output of this rank is the one that plays (AUDIO_STATE_WHY_*): the rank is alsa.c's audio_output_rank.
 static unsigned int audio_rank_why(long rank)
 {
-        return rank == 6 ? AUDIO_STATE_WHY_ANALOG : rank == 5 ? AUDIO_STATE_WHY_DISPLAY : rank == 4 ? AUDIO_STATE_WHY_HDMI : AUDIO_STATE_WHY_NOTHING;
+        return rank >= 6 ? AUDIO_STATE_WHY_ANALOG : rank == 5 ? AUDIO_STATE_WHY_DISPLAY : rank == 4 ? AUDIO_STATE_WHY_HDMI : AUDIO_STATE_WHY_NOTHING;
 }
 
 // The best output so far: its card (an index in the scan), its PCM device, its UCM route (-1 for a PCM device), its rank and reason,
@@ -623,7 +626,7 @@ static void audio_ucm_outputs(struct audio_pick *best, const struct audio_card *
                 char listed[PULSE_NAME];
                 struct audio_candidate c;
 
-                if (!u->output)
+                if (!u->output || !audio_ucm_listed(card->number, k))
                         continue;
                 audio_device_label(listed, sizeof(listed), "alsa_output.", card, label);
                 memory_zero(&c, sizeof(c));
@@ -789,18 +792,28 @@ static int audio_output_open(long asked_rate, int low)
                         audio_say_text("playing on", description);
                         string_format(log, "audio: the card runs at %p Hz in %p bytes a frame, a period of %p frames, a buffer of %p, filled to %p\n", (positive)pcm.rate, (positive)pcm.frame_bytes,
                                       (positive)pcm.period, (positive)pcm.buffer, (positive)pcm.target);
-                        // The card's own mixer starts muted: its outputs are put where a sound is heard.
+                        // The card's own mixer starts muted: its outputs are put where a sound is heard. A card routed by its UCM file has
+                        // its mixer set by the route (audio_ucm_apply above), so the step leaves every control of it as the route left it.
                         audio_service.hw_done = 0;
+                        audio_service.active_card = card;
                         if (!audio_service.leave_mixer)
                         {
-                                long mixed = audio_mixer_prepare(card, 1, &audio_service.hw);
+                                long mixed = audio_mixer_prepare(card, 1 | (audio_card_routed(card) ? AUDIO_MIXER_ROUTED : 0), &audio_service.hw);
 
-                                if (mixed == 0)
+                                if (mixed == 0 && audio_service.hw.routed)
+                                {
+                                        audio_service.hw_done = 1;
+                                        string_format(log, (string_address)"audio: the card's mixer is its routing's (%p controls): the routing set what plays, and the sound server writes none of them\n", (positive)audio_service.hw.controls);
+                                }
+                                else if (mixed == 0)
                                 {
                                         audio_service.hw_done = 1;
                                         string_format(log, "audio: the card's mixer has %p controls, %p of its outputs; %p were not as a sound needs them and are set, %p would not be%s%s\n", (positive)audio_service.hw.controls,
                                                       (positive)audio_service.hw.output, (positive)audio_service.hw.changed, (positive)audio_service.hw.failed + (positive)audio_service.hw.left_off,
                                                       audio_service.hw.left_off ? ", the first still off is " : "", audio_service.hw.left_off ? audio_service.hw.first_off : "");
+                                        if (audio_service.hw.routes_off)
+                                                string_format(log, (string_address)"audio: %p of the card's %p playback routing switches are off, the first is %s: a routing that sets it is what makes the card play\n", (positive)audio_service.hw.routes_off,
+                                                              (positive)audio_service.hw.routes, audio_service.hw.first_route_off);
                                 }
                                 else
                                         string_format(log, "audio: the card's mixer could not be opened, error %b\n", (bipolar)mixed);
@@ -2379,7 +2392,7 @@ static int audio_ucm_inputs(struct audio_found *found, int room, int count, cons
                 const struct audio_ucm_device *u = audio_ucm_device_of(card->number, k);
                 const char *label = audio_ucm_text(card->number, u->name);
 
-                if (u->output)
+                if (u->output || !audio_ucm_listed(card->number, k))
                         continue;
                 found[count].card = card->number;
                 found[count].device = u->pcm;
@@ -2545,13 +2558,30 @@ static void audio_inputs_pass(int first)
 
 static fn audio_job_entry(address_any argument);
 
-// The output a name is (as audio_card_pick lists them), on its card: 1 when it is there.
-static int audio_output_named(const char *name, long *card, long *device)
+// The output a name is (as audio_card_outputs lists them), on its card: 1 when it is there. A card routed by its UCM file lists its UCM
+// outputs and no PCM devices, so the name is looked for among them: the route is the output's, and its PCM the device.
+static int audio_output_named(const char *name, long *card, long *device, long *route)
 {
         static struct audio_card cards[AUDIO_ALSA_CARDS];
         long found = audio_cards_scan(cards, AUDIO_ALSA_CARDS);
 
         for (long i = 0; i < found; i++)
+        {
+                if (audio_routing_load(cards + i) > 0 && audio_ucm_count(cards[i].number, 1) > 0)
+                {
+                        for (long k = 0; audio_ucm_device_of(cards[i].number, k); k++)
+                        {
+                                const struct audio_ucm_device *u = audio_ucm_device_of(cards[i].number, k);
+                                char listed[PULSE_NAME];
+
+                                if (!u->output || !audio_ucm_listed(cards[i].number, k))
+                                        continue;
+                                audio_device_label(listed, sizeof(listed), "alsa_output.", cards + i, audio_ucm_text(cards[i].number, u->name));
+                                if (audio_text_equal(listed, name))
+                                        return *card = cards[i].number, *device = u->pcm, *route = k, 1;
+                        }
+                        continue;
+                }
                 for (long d = 0; d < cards[i].devices; d++)
                 {
                         char listed[PULSE_NAME];
@@ -2560,8 +2590,9 @@ static int audio_output_named(const char *name, long *card, long *device)
                                 continue;
                         audio_device_name(listed, sizeof(listed), "alsa_output.", cards + i, cards[i].device[d].device);
                         if (audio_text_equal(listed, name))
-                                return *card = cards[i].number, *device = cards[i].device[d].device, 1;
+                                return *card = cards[i].number, *device = cards[i].device[d].device, *route = -1, 1;
                 }
+        }
         return 0;
 }
 
@@ -2575,8 +2606,13 @@ static int audio_mirror_job(int kind, int k)
         audio_service.job.kind = kind, audio_service.job.k = k;
         __atomic_store_n(&audio_service.job.done, 0, __ATOMIC_RELEASE);
         if (kind == AUDIO_JOB_MIRROR_OPEN)
+        {
+                // A UCM output is routed here, on the loop, before its PCM is opened (as the output's and an input's are).
+                audio_ucm_apply(m->card, m->route);
                 audio_service.job.card = m->card, audio_service.job.device = m->device, audio_service.job.rate = audio_service.rate,
                 audio_service.job.period = audio_service.period, audio_service.job.fill = audio_service.low ? AUDIO_FILL_LOW : AUDIO_FILL;
+                audio_service.job.routed = audio_card_routed(m->card);
+        }
         else
                 audio_service.job.pcm = m->pcm;
         audio_service.job.handle = thread_start(audio_job_entry, null);
@@ -2677,8 +2713,15 @@ static void audio_mirrors_pass(positive now)
                         audio_mirror_job(AUDIO_JOB_MIRROR_CLOSE, (int)k);
                 else if (!m->open && !m->opening && keep && now >= m->retry_at)
                 {
-                        if (!audio_output_named(m->name, &m->card, &m->device))
+                        if (!audio_output_named(m->name, &m->card, &m->device, &m->route))
                                 m->retry_at = now + AUDIO_MIRROR_RETRY_NS; // not plugged in now: looked for again in a while
+                        else if (m->route >= 0 && m->card == audio_service.active_card)
+                        {
+                                // A card has one route: the output's own is on it, and another would take its place. Not mirrored.
+                                if (!m->failed)
+                                        audio_say_text((string_address)"a mirror of the output's own card has one route, so it is not mirrored:", m->name);
+                                m->failed = 1, m->retry_at = now + AUDIO_MIRROR_RETRY_NS;
+                        }
                         else
                                 audio_mirror_job(AUDIO_JOB_MIRROR_OPEN, (int)k);
                 }
@@ -2763,7 +2806,7 @@ static fn audio_job_entry(address_any argument)
                 audio_service.job.result = audio_pcm_open(&audio_service.job.pcm, audio_service.job.card, audio_service.job.device, AUDIO_ALSA_CAPTURE, 48000, AUDIO_PERIOD, -1);
                 memory_zero(&audio_service.job.mix, sizeof(audio_service.job.mix));
                 if (audio_service.job.result == 0 && !audio_service.leave_mixer)
-                        audio_mixer_prepare(audio_service.job.card, 2, &audio_service.job.mix);
+                        audio_mixer_prepare(audio_service.job.card, 2 | (audio_service.job.routed ? AUDIO_MIXER_ROUTED : 0), &audio_service.job.mix);
         }
         else if (audio_service.job.kind == AUDIO_JOB_MIRROR_OPEN)
         {
@@ -2773,7 +2816,7 @@ static fn audio_job_entry(address_any argument)
                                                                audio_service.job.rate, audio_service.job.period, -1, audio_service.job.fill);
                 memory_zero(&audio_service.job.mix, sizeof(audio_service.job.mix));
                 if (audio_service.job.result == 0 && !audio_service.leave_mixer)
-                        audio_mixer_prepare(audio_service.job.card, 1, &audio_service.job.mix);
+                        audio_mixer_prepare(audio_service.job.card, 1 | (audio_service.job.routed ? AUDIO_MIXER_ROUTED : 0), &audio_service.job.mix);
         }
         else
         {
@@ -2798,6 +2841,7 @@ static int audio_job_start(int kind, int k)
                 audio_service.job.card = audio_service.input[k].card;
                 audio_service.job.device = audio_service.input[k].device;
                 audio_ucm_apply(audio_service.job.card, audio_service.input[k].route);
+                audio_service.job.routed = audio_card_routed(audio_service.job.card);
         }
         else
                 audio_service.job.pcm = audio_service.input[k].pcm;
@@ -4347,7 +4391,7 @@ b32 audio_main()
                 if (audio_service.live_dirty) // a client that came in the last pass is polled from here on (as the slots were: a newer one waits for the next pass)
                         audio_live_relist();
                 remote_count = audio_remote_poll(0, 0);
-                audio_poll_fit(6 + audio_service.input_room + remote_count + audio_service.live_count);
+                audio_poll_fit(6 + audio_service.input_room + remote_count + audio_service.live_count + audio_ucm_watch_count());
                 wanted = audio_service.wanted;
                 owner = audio_service.owner;
                 positive now;
@@ -4388,6 +4432,12 @@ b32 audio_main()
                         }
                 wanted[count] = (struct audio_poll){audio_service.signals, AUDIO_POLLIN, 0};
                 owner[count++] = -1;
+                // The jacks of a routed card (ucm.c): a change of one is a look at the cards, which picks the output again.
+                for (long k = 0, watches = audio_ucm_watch_count(); k < watches; k++)
+                {
+                        wanted[count] = (struct audio_poll){audio_ucm_watch_fd(k), AUDIO_POLLIN, 0};
+                        owner[count++] = -8;
+                }
                 if (audio_service.job.running && audio_service.wake[0] >= 0)
                 {
                         wanted[count] = (struct audio_poll){audio_service.wake[0], AUDIO_POLLIN, 0};
@@ -4449,6 +4499,8 @@ b32 audio_main()
                                         audio_service.settings_due |= (hit & 1) != 0;
                                         audio_service.devices_due |= (hit & 2) != 0;
                                 }
+                                else if (owner[at] == -8)
+                                        audio_service.devices_due |= audio_ucm_events() != 0;
                                 else if (owner[at] == -6)
                                         continue; // Waterlink's, given to it together below
                                 else if (owner[at] <= -10)

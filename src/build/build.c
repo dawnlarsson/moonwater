@@ -168,6 +168,14 @@ static build_setting build_settings[BUILD_SETTING_ROOM] = {
         {"monitor_source", "programs/monitor.sh"},
         {"font_source", "fonts"},
         {"language_source", "languages"},
+
+        /*      The phone whose image this is (the profile a phone is built
+                with), and the sound routing files it carries: each family's
+                ucm2 tree under phone_ucm_source, copied for the families
+                named. */
+        {"phone_profile", "arch/arm.mobile"},
+        {"phone_ucm_source", "mobile/devices"},
+        {"phone_ucm_families", "sdm660 sm7150"},
         {"rules_source", "src/rover/examples"},
         {"patch_script", "kernel/patch/apply"},
         {"replace_script", "kernel/replace/apply"},
@@ -6421,6 +6429,65 @@ static b32 build_languages(string_address image)
 }
 
 /*
+        The sound routing files of the phones: the ALSA UCM files a card's
+        routing is read from (src/audio/ucm.c). Each family's ucm2 tree is
+        mobile/devices/FAMILY/ucm2, with its SOURCES and LICENSE, and the
+        families the phone_ucm_families setting names are copied whole to
+        /usr/share/alsa/ucm2, where the sound server looks. Only a phone's image
+        carries them: a build for anything else clears what the last phone
+        image put there and ships none, as the fonts are. A card with no file
+        here keeps the PCM path it had.
+*/
+static b32 build_phone_ucm(string_address image, b32 phone)
+{
+        string_address source = build_setting_get((string_address)"phone_ucm_source");
+        string_address where = build_join(image, (string_address)"/usr/share/alsa/ucm2", null);
+        string_address families[BUILD_ARGUMENT_ROOM];
+        positive found;
+
+        //      An empty image_root would make this the host's own /usr.
+        return_if(!*image, build_die((string_address)"phone ucm: image_root is empty"));
+
+        if (build_tool((string_address)"rm", (string_address)"-rf", where, null))
+                return build_die((string_address)"clearing the sound routing files");
+
+        if (!phone)
+                return 0;
+
+        found = build_split(build_setting_get((string_address)"phone_ucm_families"),
+                            (string_address address_to)families,
+                            BUILD_ARGUMENT_ROOM);
+
+        if (build_tool((string_address)"mkdir", (string_address)"-p", where, null))
+                return build_die((string_address)"making the sound routing directory");
+
+        for (positive at = 0; at < found; at++)
+        {
+                string_address from = build_join(source, (string_address)"/", families[at], (string_address)"/ucm2/.", null);
+
+                if (build_tool((string_address)"cp", (string_address)"-R", from, where, null))
+                        return build_die(build_join((string_address)"installing the sound routing files of ", families[at], null));
+        }
+
+        return 0;
+}
+
+/*
+        Whether the line names the phone profile: a phone's image is built with
+        its arch/ profile on the line, and that is the only thing that says so.
+*/
+static b32 build_is_phone(string_address address_to profiles, positive count)
+{
+        string_address phone = build_setting_get((string_address)"phone_profile");
+
+        for (positive at = 0; at < count; at++)
+                if (word_is(profiles[at], phone))
+                        return 1;
+
+        return 0;
+}
+
+/*
         The image's rules: src/rover/examples/*.rover as /lib/moonwater/rules/,
         and the scripts they run as /lib/moonwater/rules/scripts/. An image
         that carries them runs them: the machine process is rover's runner
@@ -6492,7 +6559,7 @@ static b32 build_diagnostics(string_address image)
         return 0;
 }
 
-static b32 build_userspace()
+static b32 build_userspace(b32 phone)
 {
         string_address image = build_setting_get("image_root");
         string_address applet = null;
@@ -6687,7 +6754,7 @@ static b32 build_userspace()
         if (applet && build_tool_links(image, applet, false))
                 return 1;
 
-        return build_fonts(image) || build_languages(image) || build_rules(image) || build_diagnostics(image);
+        return build_fonts(image) || build_languages(image) || build_phone_ucm(image, phone) || build_rules(image) || build_diagnostics(image);
 }
 
 static b32 build_local(string_address address_to profiles, positive count,
@@ -7050,7 +7117,7 @@ static b32 build_local(string_address address_to profiles, positive count,
 
         build_label("", "USER SPACE BUILD");
 
-        if (build_userspace())
+        if (build_userspace(build_is_phone((string_address address_to)profiles, count)))
                 return 1;
 
         build_label("", "KERNEL BUILD");

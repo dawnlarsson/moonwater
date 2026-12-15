@@ -17,7 +17,8 @@
         comments; Include.<id>.File, a fragment merged where the Include is (its lists appended, or put before or after an
         element with Before or After); Define, and the substitutions ${CardId}, ${CardNumber}, ${CardDriver}, ${CardName},
         ${CardLongName} and ${var:NAME}. Of a verb: its EnableSequence and DisableSequence. Of a device: its PlaybackPCM or
-        CapturePCM (hw:<this card>,<n>), its mixer element, JackControl and priority, and its own sequences. The card's
+        CapturePCM (hw:<this card>,<n>), its mixer element, its volume control (PlaybackVolume or CaptureVolume, else the
+        element's Playback or Capture Volume), its JackControl, its priority, and its own sequences. The card's
         FixedBootSequence, BootSequence and SectionDefaults run once, when the card is first routed. A sequence is cset
         "name='<control>' <value>" lines, run in order on the card's mixer.
 
@@ -26,15 +27,22 @@
         If and Condition blocks, exec and cfg-save (alsa-lib's shell and config writes), sleep, an Include of alsa-lib's own
         files under /lib (boot commands and config saves), a cset by numid, a substitution this reader does not know, a PCM
         with no device number or of another card. A device with no PCM is not listed. A device of a later verb with the
-        name of an earlier one is not listed (the earlier verb's device stands).
+        name of an earlier one is kept and routed with its own verb; of each name and direction only the first is listed.
 
         WHAT IT DOES TO THE CARD
 
         Only the card's mixer, through the calls alsa.c makes. A route is a verb and one output and one input: choosing a
-        device runs its verb's EnableSequence if the verb is not on, then the device's EnableSequence, after the previous
-        device of its direction is turned off. A verb switch turns both devices and the verb off first, then puts back on
-        the device of each direction that belongs to the new verb. Nothing here runs
-        on a PC: audio_ucm_load answers 0 unless the machine is a handset or a tablet.
+        device runs its verb's EnableSequence if the verb is not on, then the device's EnableSequence, then sets its volume
+        control to 0 dB (the top of the control where it has no scale), unless the sequence writes that control, after the
+        previous device of its direction is turned off. A verb switch turns both devices and the verb off first, then puts
+        back on the device of each direction that belongs to the new verb.
+
+        A plugged jack ranks above a device with no jack (AUDIO_UCM_JACK_RANK over AUDIO_UCM_PLAY_RANK), an unplugged one
+        below it. The card's control device is subscribed to value events for the jack controls, so a jack's change wakes
+        the sound server, which picks the output again. A route of a card that has a UCM file is made by this reader alone:
+        the sound server does not set the card's mixer for it (audio_mixer_prepare is told the card is routed).
+
+        Nothing here runs on a PC: audio_ucm_load answers 0 unless the machine is a handset or a tablet (machine.h).
 
         The reader has no fixed sizes: texts, nodes, operations, devices and controls grow as the files need them, through
         audio_rows_fit. Blocks nest at most AUDIO_UCM_DEPTH deep and a dotted name has at most AUDIO_UCM_PARTS parts, which
@@ -51,7 +59,6 @@
 #ifndef AUDIO_UCM_ROOT
 #define AUDIO_UCM_ROOT "/usr/share/alsa/ucm2"
 #endif
-#define AUDIO_UCM_CHASSIS "/sys/firmware/devicetree/base/chassis-type"
 #define AUDIO_UCM_PATH 384   // the longest path the reader builds; a longer one is refused
 #define AUDIO_UCM_DEPTH 24   // how deeply blocks nest (a verb file nests four deep)
 #define AUDIO_UCM_PARTS 8    // the parts of one dotted name (Include.wcde.File has three)
@@ -59,7 +66,8 @@
 #define AUDIO_UCM_VALUE 64   // a control's value as a sequence writes it, NUL included
 #define AUDIO_UCM_NAME 44    // a control's name, as the kernel keeps it
 #define AUDIO_UCM_NUMBER 24  // the most text a number in a file is read from
-#define AUDIO_UCM_PLAY_RANK 6
+#define AUDIO_UCM_PLAY_RANK 6 // a device that plays, with no jack or with something in its jack
+#define AUDIO_UCM_JACK_RANK 7 // a device whose jack has something in it: a headset or a speaker put in is what was meant, so above the speaker
 
 #define AUDIO_UCM_BLOCK 1
 #define AUDIO_UCM_LIST 2
@@ -117,7 +125,9 @@ struct audio_ucm_device
         int output;               // 1 plays (PlaybackPCM), 0 records (CapturePCM)
         long pcm;                 // the card's PCM device number
         long mixer;               // PlaybackMixerElem or CaptureMixerElem, or -1
-        long jack;                // JackControl, or -1
+        long jack;                // JackControl's control name, or -1
+        long volume, volume_index; // the control its level is set on (PlaybackVolume, CaptureVolume, or the element's volume), or -1; its index
+        int volume_named;         // 1 when the file names the control (PlaybackVolume or CaptureVolume), 0 when it is the element's (its absence is no failure)
         long priority;            // the higher is preferred when the choice is otherwise even
         struct audio_ucm_span enable, disable;
 };
@@ -163,6 +173,8 @@ struct audio_ucm
         struct audio_ucm_span init;       // the card's start-up sequences
         int started;
         long active_verb, active_output, active_input;
+        int events_on;                    // the card's control device is open and subscribed to its value changes (its jacks)
+        long events_fd;
         long failed;                      // writes of the routes that did not take, since the last route
         char failed_name[AUDIO_UCM_VALUE]; // the first control of those
 };
@@ -1049,14 +1061,6 @@ static long ucm_pcm(struct audio_ucm *m, long at, long length, long file, long l
 }
 
 // The index of the device with this name (NUL-terminated, in the arena), or -1.
-static long ucm_device_named(const struct audio_ucm *m, long name)
-{
-        for (long d = 0; d < m->devices; d++)
-                if (string_compare((string_address)(m->text + m->device[d].name), (string_address)(m->text + name)) == 0)
-                        return d;
-        return -1;
-}
-
 // The device's PCM: PlaybackPCM makes it an output, CapturePCM an input. 1 when it has one of this card.
 static int ucm_device_pcm(struct audio_ucm *m, long value, struct audio_ucm_device *d, long file)
 {
@@ -1095,8 +1099,112 @@ static long ucm_device_number(struct audio_ucm *m, long value, const char *key)
         return number;
 }
 
-// A device of a verb. A device of the same name that an earlier verb had is the one listed; a device with no PCM of this card is
-// noted and not listed.
+// The arena text of a span, as a C string in a buffer of room bytes: -1 when it does not fit.
+static int ucm_copy_span(const struct audio_ucm *m, long at, long length, char *to, long room)
+{
+        if (length < 0 || length >= room)
+                return -1;
+        memory_copy(to, m->text + at, (positive)length);
+        to[length] = 0;
+        return 0;
+}
+
+// A control named as a file names one: "name='<control>',index=<n>", or the bare control name (index 0). The name is copied into the arena.
+static long ucm_ctl_name(struct audio_ucm *m, long at, long length, long *index)
+{
+        const unsigned char *s = m->text + at;
+        long begin = 0, stop = length, i = 0;
+
+        *index = 0;
+        if (length >= 5 && !memory_compare(s, "name=", 5))
+        {
+                begin = i = 5;
+                if (i < length && (s[i] == '\'' || s[i] == '"'))
+                {
+                        unsigned char quote = s[i];
+
+                        begin = ++i;
+                        while (i < length && s[i] != quote)
+                                i++;
+                        stop = i;
+                }
+                else
+                {
+                        while (i < length && s[i] != ',')
+                                i++;
+                        stop = i;
+                }
+                for (; i < length; i++)
+                {
+                        long skip = length - i >= 7 && !memory_compare(s + i, ",index=", 7) ? 7 : length - i >= 6 && !memory_compare(s + i, "index=", 6) ? 6 : 0;
+
+                        if (skip)
+                        {
+                                long n = 0;
+
+                                for (i += skip; i < length && s[i] >= '0' && s[i] <= '9' && n < 1000000000; i++)
+                                        n = n * 10 + (s[i] - '0');
+                                *index = n;
+                                break;
+                        }
+                }
+        }
+        return ucm_copy_nul(m, at + begin, stop - begin);
+}
+
+// A device's control for its level: its PlaybackVolume or CaptureVolume, else the volume of its PlaybackMixerElem or CaptureMixerElem
+// ("<element> Playback Volume", or "<element> Capture Volume"). The level is set on it when the device is turned on.
+static void ucm_device_volume(struct audio_ucm *m, long value, struct audio_ucm_device *d, long file)
+{
+        long text = ucm_device_text(m, value, d->output ? "PlaybackVolume" : "CaptureVolume", file), elem;
+        char name[AUDIO_UCM_VALUE];
+
+        d->volume = -1;
+        d->volume_index = 0;
+        d->volume_named = 0;
+        if (text >= 0)
+        {
+                d->volume = ucm_ctl_name(m, text, (long)string_length((string_address)(m->text + text)), &d->volume_index);
+                d->volume_named = 1;
+                return;
+        }
+        elem = ucm_device_text(m, value, d->output ? "PlaybackMixerElem" : "CaptureMixerElem", file);
+        if (elem < 0 || ucm_copy_span(m, elem, (long)string_length((string_address)(m->text + elem)), name, sizeof(name)) < 0)
+                return;
+        if (ucm_cat(name, sizeof(name), d->output ? " Playback Volume" : " Capture Volume") < 0)
+                return;
+        d->volume = ucm_put_text(m, name);
+}
+
+// Whether the control is one that the device's own sequence writes: the file's writes are the route's, and the level is left to them.
+static int ucm_writes(const struct audio_ucm *m, struct audio_ucm_span span, const char *name)
+{
+        for (long i = 0; i < span.count; i++)
+        {
+                const struct audio_ucm_op *op = m->op + span.first + i;
+
+                if (op->name_length == (long)string_length((string_address)name) && !memory_compare(m->text + op->name, name, (positive)op->name_length))
+                        return 1;
+        }
+        return 0;
+}
+
+// Whether device k is the one of its name that is listed: the first of its name and direction, by verb (the card's first verb is the
+// default) and then by its place in the file. The others are routed by their own verb when they are asked for by another route.
+static int ucm_listed(const struct audio_ucm *m, long k)
+{
+        for (long j = 0; j < m->devices; j++)
+        {
+                if (j == k || m->device[j].output != m->device[k].output || !ucm_same(m, m->device[j].name, (long)string_length((string_address)(m->text + m->device[j].name)), m->device[k].name, (long)string_length((string_address)(m->text + m->device[k].name))))
+                        continue;
+                if (m->device[j].verb < m->device[k].verb || (m->device[j].verb == m->device[k].verb && j < k))
+                        return 0;
+        }
+        return 1;
+}
+
+// A device of a verb. A device of the same name that an earlier verb had is kept too (it is routed with its own verb), but only the
+// first of a name is listed (ucm_listed). A device with no PCM of this card is noted and not listed.
 static void ucm_device(struct audio_ucm *m, long node, long verb, long file)
 {
         struct audio_ucm_device d;
@@ -1104,17 +1212,21 @@ static void ucm_device(struct audio_ucm *m, long node, long verb, long file)
 
         memory_zero(&d, sizeof(d));
         d.name = ucm_copy_nul(m, m->node[node].key, m->node[node].key_length);
-        if (ucm_device_named(m, d.name) >= 0)
-                return;
         d.verb = verb;
-        d.mixer = d.jack = -1;
+        d.mixer = d.jack = d.volume = -1;
         if (!ucm_device_pcm(m, value, &d, file))
         {
                 ucm_note(m, "not listed, a device with no PCM of this card: ", m->node[node].key, m->node[node].key_length, "", file, m->node[node].line);
                 return;
         }
         d.mixer = ucm_device_text(m, value, d.output ? "PlaybackMixerElem" : "CaptureMixerElem", file);
-        d.jack = ucm_device_text(m, value, "JackControl", file);
+        {
+                long jack = ucm_device_text(m, value, "JackControl", file), index = 0;
+
+                if (jack >= 0)
+                        d.jack = ucm_ctl_name(m, jack, (long)string_length((string_address)(m->text + jack)), &index);
+        }
+        ucm_device_volume(m, value, &d, file);
         d.priority = ucm_device_number(m, value, d.output ? "PlaybackPriority" : "CapturePriority");
         d.enable = ucm_sequence(m, ucm_find(m, node, "EnableSequence", AUDIO_UCM_LIST), file);
         d.disable = ucm_sequence(m, ucm_find(m, node, "DisableSequence", AUDIO_UCM_LIST), file);
@@ -1255,6 +1367,9 @@ static void ucm_set_card(struct audio_ucm *m, const struct audio_card *card)
 
 static void ucm_reset(struct audio_ucm *m)
 {
+        if (m->events_on)
+                audio_sys_close((int)m->events_fd);
+        m->events_on = 0;
         m->text_used = 0;
         m->nodes = m->verbs = m->devices = m->ops = m->defines = m->notes = m->ctls = m->reported = 0;
         m->init.first = m->init.count = 0;
@@ -1283,36 +1398,39 @@ static long ucm_card_file(struct audio_ucm *m, const struct audio_card *card)
         return -1;
 }
 
-/* ---- the gate, and the load ---- */
-
-// Whether the machine is a phone or a tablet: the device tree's chassis-type, which the compositor's mobile mode reads the same way
-// (src/canvas/compositor/mobile.c). It is read once: a machine does not become another.
-static int audio_ucm_phone(void)
+// The card's control device, subscribed to its value changes, when its routing has a device with a jack: a jack that is put in or taken
+// out is then a wake of the sound server (audio_ucm_events), not a look every few seconds. Nothing is subscribed for a card with no jack.
+static void ucm_events_open(struct audio_ucm *m)
 {
-        static int known = -1;
-        char kind[16];
-        long fd, n = 0;
+        char path[40];
+        int on = 1;
+        long fd, jacks = 0;
 
-        if (known < 0)
+        if (m->events_on)
+                return;
+        for (long k = 0; k < m->devices; k++)
+                jacks += m->device[k].jack >= 0;
+        if (!jacks)
+                return;
+        audio_alsa_path(path, m->number, 0, 0, 1);
+        fd = audio_sys_open(path, AUDIO_O_RDWR | AUDIO_O_CLOEXEC | AUDIO_O_NOFOLLOW | AUDIO_O_NONBLOCK);
+        if (fd < 0)
+                return;
+        if (audio_sys_ioctl((int)fd, AUDIO_CTL_SUBSCRIBE, &on) < 0)
         {
-                known = 0;
-                fd = audio_sys_open(AUDIO_UCM_CHASSIS, 0);
-                if (fd >= 0)
-                {
-                        n = audio_sys_read((int)fd, kind, sizeof(kind) - 1);
-                        audio_sys_close((int)fd);
-                }
-                if (n > 0)
-                {
-                        kind[n] = 0;
-                        known = (!memory_compare(kind, "handset", 7) && (!kind[7] || kind[7] == '\n')) || (!memory_compare(kind, "tablet", 6) && (!kind[6] || kind[6] == '\n'));
-                }
+                audio_sys_close((int)fd);
+                return;
         }
-        return known;
+        m->events_fd = fd;
+        m->events_on = 1;
 }
 
+/* ---- the gate, and the load ---- */
+
+// The routing is used on a phone or a tablet only (canvas/machine.h: the device tree's chassis-type, the same answer the compositor's
+// mobile mode has). A harness reads its files with the gate open.
 #ifndef AUDIO_UCM_GATE
-#define AUDIO_UCM_GATE audio_ucm_phone()
+#define AUDIO_UCM_GATE machine_handset()
 #endif
 
 // The card's routing, read once for the card (again when another card has its number). Answers how many devices it has: 0 when
@@ -1332,6 +1450,8 @@ static long audio_ucm_load(const struct audio_card *card)
                 ucm_note(m, "no UCM file for this card: its own PCM devices and mixer are used", -1, 0, "", -1, 0);
         ucm_sort(m);
         m->state = m->devices > 0 ? 1 : -1;
+        if (m->state > 0)
+                ucm_events_open(m);
         return m->state > 0 ? m->devices : 0;
 }
 
@@ -1358,13 +1478,13 @@ static long ucm_find_ctl(const struct audio_ucm *m, const char *name)
         return -1;
 }
 
-static int ucm_copy_span(const struct audio_ucm *m, long at, long length, char *to, long room)
+// The control of a name and index (a card has several of one name, as a file's index= says), or -1.
+static long ucm_find_ctl_index(const struct audio_ucm *m, const char *name, long index)
 {
-        if (length < 0 || length >= room)
-                return -1;
-        memory_copy(to, m->text + at, (positive)length);
-        to[length] = 0;
-        return 0;
+        for (long k = 0; k < m->ctls; k++)
+                if (m->ctl[k].index == (unsigned int)index && audio_mixer_text_equal(m->ctl[k].name, name))
+                        return k;
+        return -1;
 }
 
 // A write that did not take: counted, and its control kept for the first one.
@@ -1478,12 +1598,53 @@ static void ucm_leave(struct audio_ucm *m, long fd)
         m->active_verb = -1;
 }
 
+// A device's level, when it is turned on: its control (ucm_device_volume) is set to 0 dB (its top where the control has no scale), as
+// a card's outputs are for the sound server, unless the device's own sequence writes that control. A control that is not there, or
+// will not take the write, counts as a write that did not take.
+static void ucm_volume(struct audio_ucm *m, long fd, long k)
+{
+        const struct audio_ucm_device *d = m->device + k;
+        char name[AUDIO_UCM_VALUE];
+        struct audio_ctl_info info;
+        long c, want;
+
+        if (d->volume < 0 || ucm_copy_span(m, d->volume, (long)string_length((string_address)(m->text + d->volume)), name, sizeof(name)) < 0 || ucm_writes(m, d->enable, name))
+                return;
+        c = ucm_find_ctl_index(m, name, d->volume_index);
+        if (c < 0)
+        {
+                // An element with no volume of its own (a switch only) is no failure; a control the file names is.
+                if (d->volume_named)
+                        ucm_failed(m, name);
+                return;
+        }
+        memory_zero(&info, sizeof(info));
+        info.id = m->ctl[c];
+        if (audio_sys_ioctl((int)fd, AUDIO_CTL_ELEM_INFO, &info) < 0 || info.type != AUDIO_CTL_TYPE_INTEGER || !(info.access & AUDIO_CTL_ACCESS_WRITE) || (info.access & AUDIO_CTL_ACCESS_INACTIVE))
+        {
+                ucm_failed(m, name);
+                return;
+        }
+        want = audio_mixer_zero_db((int)fd, &info);
+        if (want < 0)
+                want = info.value.integer.max;
+        if (audio_mixer_set((int)fd, &info, want, 0) < 0)
+                ucm_failed(m, name);
+}
+
+// A device is turned on: its enable sequence, then its level.
+static void ucm_device_on(struct audio_ucm *m, long fd, long k)
+{
+        ucm_run(m, fd, m->device[k].enable);
+        ucm_volume(m, fd, k);
+}
+
 // A device that was on before its verb was switched out is put back on when the verb it is in is the one switched in.
 static void ucm_restore(struct audio_ucm *m, long fd, long k, long *slot)
 {
         if (k >= 0 && m->device[k].verb == m->active_verb)
         {
-                ucm_run(m, fd, m->device[k].enable);
+                ucm_device_on(m, fd, k);
                 *slot = k;
         }
 }
@@ -1518,6 +1679,12 @@ static struct audio_ucm *audio_ucm_of(long card)
         return m && m->state == 1 ? m : 0;
 }
 
+// Whether a card's mixer is its routing's: the card has a usable routing, and then the sound server's own mixer step leaves it alone.
+static int audio_card_routed(long card)
+{
+        return audio_ucm_of(card) != 0;
+}
+
 // The notes the card's file gave that were not handed to the log yet: how many, and the index of the first. Marks them handed over.
 static long audio_ucm_new_notes(long card, long *first)
 {
@@ -1545,16 +1712,24 @@ static const struct audio_ucm_device *audio_ucm_device_of(long card, long k)
         return m && k >= 0 && k < m->devices ? m->device + k : 0;
 }
 
-// The number of a card's devices that play (output 1) or record (output 0).
+// The number of a card's listed devices that play (output 1) or record (output 0).
 static long audio_ucm_count(long card, int output)
 {
         struct audio_ucm *m = audio_ucm_of(card);
         long count = 0;
 
         for (long k = 0; m && k < m->devices; k++)
-                if ((m->device[k].output != 0) == (output != 0))
+                if ((m->device[k].output != 0) == (output != 0) && ucm_listed(m, k))
                         count++;
         return count;
+}
+
+// Whether device k of a card is listed (ucm_listed): one entry per name and direction is what the sound server offers.
+static int audio_ucm_listed(long card, long k)
+{
+        struct audio_ucm *m = audio_ucm_of(card);
+
+        return m && k >= 0 && k < m->devices && ucm_listed(m, k);
 }
 
 // The arena text at an offset (a device's name, a jack's control) as C text.
@@ -1604,12 +1779,81 @@ static long audio_ucm_plugged(long card, long k)
 static long audio_ucm_rank(long card, long k)
 {
         const struct audio_ucm_device *d = audio_ucm_device_of(card, k);
+        long plugged;
 
         if (!d || d->verb != 0 || audio_ucm_earpiece(card, k))
                 return 0;
         if (d->jack < 0)
                 return AUDIO_UCM_PLAY_RANK;
-        return audio_ucm_plugged(card, k) == 0 ? 3 : AUDIO_UCM_PLAY_RANK;
+        plugged = audio_ucm_plugged(card, k);
+        return plugged == 0 ? 3 : plugged > 0 ? AUDIO_UCM_JACK_RANK : AUDIO_UCM_PLAY_RANK;
+}
+
+// Whether a control's name is the jack of one of the card's devices.
+static int ucm_jack_named(const struct audio_ucm *m, const unsigned char *name)
+{
+        for (long k = 0; k < m->devices; k++)
+                if (m->device[k].jack >= 0 && audio_mixer_text_equal(name, (const char *)(m->text + m->device[k].jack)))
+                        return 1;
+        return 0;
+}
+
+// The value events a card's control device sent since the last look: 1 when one of them is a jack of the card, else 0. Reads until the
+// descriptor has none left (it does not block).
+static int ucm_events_drain(struct audio_ucm *m)
+{
+        struct audio_ctl_event ev;
+        int hit = 0;
+
+        while (m->events_on)
+        {
+                long n = audio_sys_read((int)m->events_fd, &ev, sizeof(ev));
+
+                if (n == AUDIO_EAGAIN)
+                        break;
+                if (n != (long)sizeof(ev))
+                {
+                        // The card went (or its control device failed): the descriptor is let go, and the cards are looked at again.
+                        audio_sys_close((int)m->events_fd);
+                        m->events_on = 0;
+                        return 1;
+                }
+                if (ev.type == AUDIO_CTL_EVENT_ELEM && (ev.data.elem.mask & AUDIO_CTL_MASK_VALUE) && ucm_jack_named(m, ev.data.elem.id.name))
+                        hit = 1;
+        }
+        return hit;
+}
+
+// Every card's jack events, read: 1 when a jack of a routed card changed, so the cards are looked at again.
+static int audio_ucm_events(void)
+{
+        int hit = 0;
+
+        for (long c = 0; c < AUDIO_ALSA_CARDS; c++)
+                hit |= ucm_events_drain(audio_ucm_cards + c);
+        return hit;
+}
+
+// The control descriptors of the routings' jacks, which the sound server waits on: how many, and the k-th (-1 past the last).
+static long audio_ucm_watch_count(void)
+{
+        long count = 0;
+
+        for (long c = 0; c < AUDIO_ALSA_CARDS; c++)
+                count += audio_ucm_cards[c].events_on;
+        return count;
+}
+
+static int audio_ucm_watch_fd(long k)
+{
+        for (long c = 0; c < AUDIO_ALSA_CARDS; c++)
+                if (audio_ucm_cards[c].events_on)
+                {
+                        if (k == 0)
+                                return (int)audio_ucm_cards[c].events_fd;
+                        k--;
+                }
+        return -1;
 }
 
 // Makes device k the one the card plays on (an output) or records from (an input). The verb it is in is switched in when another is
@@ -1640,7 +1884,7 @@ static long audio_ucm_route(long card, long k)
         {
                 if (*slot >= 0)
                         ucm_run(m, fd, m->device[*slot].disable);
-                ucm_run(m, fd, d->enable);
+                ucm_device_on(m, fd, k);
                 *slot = k;
         }
         audio_sys_close((int)fd);
