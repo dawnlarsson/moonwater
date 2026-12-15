@@ -76,7 +76,9 @@
 #         current-slot names. A slot is set active only after every partition
 #         written to it is written, boot last, and the bootloader must then
 #         name it current-slot. A slot the bootloader marks unbootable is set
-#         active as well, or the boot written to it is never tried.
+#         active as well, or the boot written to it is never tried. A bootloader
+#         that refuses set_active in its own fastboot is tried once in fastbootd.
+#         A phone with a boot_a and no current slot is refused before any write.
 #       - Sizes: a boot image larger than max-download-size or than the boot
 #         partition is refused before it is sent. The userdata disk is a
 #         sparse image, and goes in pieces no bigger than the smaller of
@@ -298,14 +300,20 @@ read_limits() {
 
 #       Reboots to the mode a write needs, unless the phone is in it already.
 #       The limits are read again after a reboot: the size checks above used the
-#       bootloader's, and fastbootd's can be smaller.
+#       bootloader's, and fastbootd's can be smaller. A bootloader that refuses
+#       the reboot says so (reboot-bootloader and reboot-fastboot are not every
+#       bootloader's), and the phone stays where it is: its reason is printed,
+#       and the phone is rebooted by hand. The wait for the phone to leave is
+#       15 s, and to come back is 60 s: one user's log shows a reboot into fastbootd
+#       finishing in 11 s, and the AOSP docs give no figure, so 60 s is the
+#       margin, not a measurement.
 at_mode() {
         now=$(phone_mode)
         if [ "$now" != "$1" ]; then
                 say "$now: the next write needs $1, so the phone reboots to it"
-                if [ "$1" = fastbootd ]; then fb reboot-fastboot || true; else fb reboot-bootloader || true; fi
-                wait_gone 15 || die "the phone did not leave $now"
-                wait_phone 60 || die "the phone did not come back to fastboot"
+                if [ "$1" = fastbootd ]; then fb_said reboot-fastboot || true; else fb_said reboot-bootloader || true; fi
+                wait_gone 15 || die "the phone did not leave $now. If its bootloader refused the reboot, the answer is above: reboot the phone to $1 with its own menu (volume keys and the power button), wait for it, and run this again"
+                wait_phone 60 || die "the phone did not come back to fastboot within a minute. Wait for it, or unplug it and plug it in again, then run this again. Nothing more was written"
                 read_limits
         fi
 }
@@ -377,7 +385,7 @@ write_part() {
                 written="$written $2"
                 return 0
         fi
-        explain "$answer"
+        explain "$answer" "$2"
         return 1
 }
 
@@ -466,7 +474,7 @@ vbmeta_refused() {
                 die "$1 was refused: the phone's stored rollback index is higher than 0; give STOCK_VBMETA=<the vbmeta.img from this phone's current firmware> and run this again"
                 ;;
         esac
-        die "$1 was refused: if the bootloader says critical partitions, unlock them by hand with flashing unlock_critical"
+        die "$1 was refused, and the bootloader's answer and the way out, if it has one, are above. Nothing more was written"
 }
 
 #       Each vbmeta partition the bootloader reports a size for gets an image
@@ -588,14 +596,53 @@ writer_check() {
 }
 
 #       The bootloader's own words for the way out of a refused write, when they
-#       are words we know. The advice is said; the write stays refused.
+#       are words we know. The advice is said; the write stays refused. The
+#       partition ($2) is the one written.
 explain() {
         case $(printf '%s' "$1" | tr 'A-Z' 'a-z') in
         *"unlock token"*) unlock_text oneplus-token ;;
         *critical*) critical_text ;;
         *"flash permission denied"*) unlock_text moto-code ;;
-        *"preflash validation"*) say "the bootloader's preflash check wants the image to be exactly its partition's size: a dtbo is zero-filled to that size" ;;
+        *"lock state"*) lock_state_text ;;
+        *"preflash validation"*) preflash_text "$2" ;;
+        *"command not allowed"*) command_text "$2" ;;
+        *"not found"* | *"no such partition"*) partition_text "$2" ;;
         esac
+}
+
+#       "Flashing is not allowed in Lock State" (Xiaomi, and others): the
+#       bootloader refuses writes it reads as locked. phone.sh read the phone as
+#       unlocked, or could not read it, so the test is the bootloader's own state.
+#       Nothing here unlocks it.
+lock_state_text() {
+        say "the bootloader refused the write because it reads the phone as locked. The unlock warning screen the phone shows at boot says 'unlocked' once the unlock has taken. If it does not, the phone is locked, and it is unlocked the maker's way:"
+        unlock_text "$(list_field "$row" UNLOCK)"
+        say "then run this again. If the phone says unlocked and this still happens, the cause is the bootloader's own, and its answer above is all this script knows. Nothing was unlocked or relocked here"
+}
+
+#       A preflash refusal (Motorola's, and others'): the bootloader checks the
+#       image against its partition before the write. A dtbo is zero-filled to its
+#       partition's size, so it passes. Any other image must be the file this build
+#       made: a tool that patched it after its AVB footer was made (Magisk does
+#       this to a boot or init_boot, and Motorola's bootloader then refuses it) is
+#       refused the same way.
+preflash_text() {
+        say "the bootloader's preflash check refused $1. A dtbo must be exactly its partition's size, and this script makes it so. Any other image must be the build's own file, unchanged: an image a tool such as Magisk has patched is refused here too, so flash the build's image, not a patched copy"
+}
+
+#       A command the bootloader refuses outright. It is refused by the lock
+#       state or by the mode, so the mode is named for the person to check.
+command_text() {
+        say "the bootloader refused the write to $1 with 'Command not allowed'. That usually means its lock state or its mode does not allow the write. Check that the phone's unlock warning screen at boot says 'unlocked', and that the phone is in its bootloader, not fastbootd, then run this again. Nothing was written to $1"
+}
+
+#       A partition the bootloader does not have. On a phone with no separate
+#       recovery partition, the boot image is the recovery too, and phone.sh
+#       writes boot (boot_a or boot_b on a slotted phone) and never recovery. A
+#       phone that keeps its kernel under another name is not written here, and
+#       the name is said, so the person can see what the phone has.
+partition_text() {
+        say "the bootloader has no partition called $1, so nothing was written to it. phone.sh writes boot, or boot_a or boot_b on a phone with slots, and never recovery. A phone with no separate recovery partition is the one whose boot image also serves as recovery"
 }
 
 #       A write the bootloader refuses for want of unlock_critical. Fairphone's
@@ -670,7 +717,14 @@ set_slot() {
         #       bootloader may be older than the one on this slot.
         [ "$1" = "$slot" ] || [ -z "$arb" ] || die "$product's row has ARB set, so slot $1 is not switched to: nothing more was switched"
         at_mode bootloader
-        fb "set_active:$1" || die "set_active:$1 was refused: the answer is above"
+        if ! fb "set_active:$1"; then
+                #       Some bootloaders refuse set_active in their own fastboot and take
+                #       it in fastbootd (OnePlus, in its owners' reports). It is tried
+                #       there once; the slot's write is already whole.
+                say "set_active:$1 was refused in the bootloader: it is tried once in fastbootd"
+                at_mode fastbootd
+                fb "set_active:$1" || die "set_active:$1 was refused in fastbootd too: the answer is above. Nothing else was switched. Make slot $1 the active slot in the phone's bootloader, then boot the phone: the Moonwater image is written to it"
+        fi
         now=$(var current-slot)
         now=${now#_}
         [ "$now" = "$1" ] || die "set_active:$1 said OKAY, but the bootloader's current-slot is '$now': the phone is not on the slot that was written"
@@ -760,7 +814,7 @@ case $mode in boot | install | info) ;; *) die "usage: sh mobile/phone.sh boot|i
 case $name in *[!a-z0-9_-]*) die "not a phone's name: $name" ;; esac
 
 if ! wait_start 1; then
-        say "waiting for a phone in fastboot on $(hostname), or a Samsung in Download mode: hold power and volume down until it says FASTBOOT (a Samsung: its own key combination for Download mode)"
+        say "waiting for a phone in fastboot on $(hostname), or a Samsung in Download mode: with the phone off, hold power and the volume key its fastboot takes (volume down on most phones, volume up on some, both volume keys together on a few) until it says FASTBOOT. A Samsung: its own key combination for Download mode"
         wait_start 600 || die "no phone came to fastboot or Download mode on $(hostname) in ten minutes"
 fi
 if [ "$kind" = samsung ]; then
@@ -777,6 +831,12 @@ slot=$(var current-slot)
 slot=${slot#_}
 suffix=${slot:+_$slot}
 case $slot in a) other=b ;; b) other=a ;; *) other= ;; esac
+#       A phone with boot_a but no current slot: a plain boot would be written to
+#       a partition the phone does not have, and the write is refused only after
+#       the userdata has been erased. Said here, before anything is written.
+if [ -z "$slot" ] && [ -n "$(var partition-size:boot_a)" ]; then
+        die "$product has a boot_a partition, but its bootloader names no current slot, so there is no slot for the boot to go to. Nothing was written. In the phone's bootloader, make a slot the active one (fastboot set_active a on a computer with fastboot, or the bootloader's own slot menu), then run this again"
+fi
 read_limits
 boot_size=$(size_of "$(var "partition-size:boot$suffix")")
 dtbo_size=$(size_of "$(var "partition-size:dtbo$suffix")")
@@ -901,8 +961,8 @@ if [ "$mode" = install ]; then
         install_boot "$slot"
         fb reboot || true
 else
-        fb reboot-bootloader || true
-        wait_gone 15 || die "the bootloader did not start again"
+        fb_said reboot-bootloader || true
+        wait_gone 15 || die "the phone did not leave fastboot for its bootloader. If the answer above refused the reboot, reboot the phone to its bootloader by hand (volume keys and power), wait for it, and run this again. Its userdata is already written, and a new run writes it again"
         wait_phone 60 || die "the phone did not come back to fastboot"
         again=$(var product)
         [ "$again" = "$product" ] || die "the phone at $dev says it is '$again' now, not $product"
@@ -926,7 +986,7 @@ else
 fi
 
 if wait_gone 20; then
-        say "$product left fastboot: Moonwater is starting"
+        say "$product left fastboot: Moonwater should be starting now. A phone that shows a recovery menu instead is holding a recovery command in its misc partition: pick 'Reboot system now' there. If it goes back to recovery every time, a phone with no A/B slots is cleared by fastboot erase misc in its bootloader; on a phone with A/B slots, get help before erasing misc, since an erase there can take the slot record with it"
 else
-        die "$product said OKAY and stayed in fastboot: its bootloader would not start $image"
+        die "$product said OKAY and stayed in fastboot after the boot: its bootloader did not start $image. Unplug the phone, plug it in again, and run this again"
 fi
