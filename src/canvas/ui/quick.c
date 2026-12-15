@@ -376,10 +376,13 @@ static b32 quick_brightness_moved(int unused)
 {
         char path[sizeof(quick.big->bright_path) + 16], digits[24];
         int percent = (int)((quick.big->brightness.value + UI_HALF) >> UI_Q);
-        positive value = (quick.bright_max * (positive)(percent < 0 ? 0 : percent) + 99) / 100, at = sizeof(digits) - 1;
+        positive value, at = sizeof(digits) - 1;
         bipolar file;
 
         (void)unused;
+        // The slider's least is 1 percent: the panel is never written dark from here (the display-off switch does that).
+        percent = percent < 1 ? 1 : percent > 100 ? 100 : percent;
+        value = (quick.bright_max * (positive)percent + 99) / 100;
         if (!quick.bright_max)
                 return true;
         value = percent > 0 && !value ? 1 : value;
@@ -646,7 +649,7 @@ static int quick_open(void)
         big->tile[QUICK_WIFI].value = 4; // the radio's symbol with its four bars
         quick.shows[QUICK_BLUETOOTH] = quick_has_bluetooth();
         big->brightness.kind = UI_SLIDER, big->brightness.variant = UI_SLIDER_BARE;
-        big->brightness.low = 0, big->brightness.high = ui_q(100), big->brightness.step = ui_q(1);
+        big->brightness.low = ui_q(1), big->brightness.high = ui_q(100), big->brightness.step = ui_q(1);
         ui_control_start(&big->brightness);
         big->volume.kind = UI_SLIDER, big->volume.variant = UI_SLIDER_BARE;
         big->volume.low = 0, big->volume.high = ui_q(100), big->volume.step = ui_q(1);

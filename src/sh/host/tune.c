@@ -441,9 +441,12 @@ static b32 tune_brightness(string_address address_to arguments, positive count)
                         target = lower ? (percent > now ? 0 : now - percent) : now + percent;
                 if (target > 100)
                         target = 100;
-                //      A percent above nought is never rounded down to a dark screen.
+                //      The panel never goes fully dark from a brightness setting: 1 percent is the least, and a percent
+                //      above nought is never rounded down to a dark screen. The display-off switch is what turns it off.
+                if (target < 1)
+                        target = 1;
                 value = (maximum * target + 99) / 100;
-                if (target && !value)
+                if (!value)
                         value = 1;
                 failed = tune_write_number(current_path, value);
                 return_if(failed < 0, host_fail("brightness", failed));

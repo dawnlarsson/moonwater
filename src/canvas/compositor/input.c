@@ -3920,13 +3920,29 @@ static void compositor_touch_settings_read(void)
 static void compositor_touch_point(unsigned int at, int slot, int *x, int *y)
 {
         const struct compositor_touch_screen *screen = &compositor.screen_touch[at];
-        int sx, sy, width, height, out = 0;
+        int sx, sy, width, height, out = 0, panel_w, panel_h, u, v, px, py;
+        unsigned int degrees = 0;
 
         for (unsigned int k = 0; k < compositor.outputs; k++)
                 if (compositor_builtin_panel(compositor.output[k].name)) { out = (int)k; break; }
         compositor_output_rect(out, &sx, &sy, &width, &height);
-        *x = sx + prast_tablet(screen->x[slot], screen->range[0], screen->range[1], width - 1);
-        *y = sy + prast_tablet(screen->y[slot], screen->range[2], screen->range[3], height - 1);
+        if ((unsigned int)out < compositor.outputs)
+                degrees = compositor.output[out].degrees;
+        // The panel's own size and the point on it. A screen turned a quarter is laid out with its width and height swapped.
+        panel_w = degrees % 180 == 90 ? height : width;
+        panel_h = degrees % 180 == 90 ? width : height;
+        u = prast_tablet(screen->x[slot], screen->range[0], screen->range[1], panel_w - 1);
+        v = prast_tablet(screen->y[slot], screen->range[2], screen->range[3], panel_h - 1);
+        // The same turn the picture takes (windows_rotate_at, run backwards), so the finger is on what it touches.
+        px = u, py = v;
+        if (degrees == 90)
+                px = v, py = panel_w - 1 - u;
+        else if (degrees == 180)
+                px = width - 1 - u, py = height - 1 - v;
+        else if (degrees == 270)
+                px = width - 1 - v, py = u;
+        *x = sx + px;
+        *y = sy + py;
 }
 
 #ifndef COMPOSITOR_EVIOCGMTSLOTS
@@ -3973,7 +3989,14 @@ static void compositor_touch_event(unsigned int at, const struct compositor_repo
         else if (slot < 0 || slot >= UI_TOUCH_SLOTS)
                 return;
         else if (event->type == COMPOSITOR_EV_ABS && screen->slots && event->code == COMPOSITOR_ABS_MT_TRACKING_ID)
+        {
                 screen->id[slot] = event->value < 0 ? -1 : event->value;
+                // A lifted contact's tool is forgotten; the next one on this slot says its own.
+                if (event->value < 0)
+                        screen->palm[slot] = 0;
+        }
+        else if (event->type == COMPOSITOR_EV_ABS && screen->slots && event->code == COMPOSITOR_ABS_MT_TOOL_TYPE)
+                screen->palm[slot] = event->value == COMPOSITOR_MT_TOOL_PALM;
         else if (event->type == COMPOSITOR_EV_ABS && event->code == (screen->slots ? COMPOSITOR_ABS_MT_POSITION_X : 0u))
                 screen->x[slot] = event->value;
         else if (event->type == COMPOSITOR_EV_ABS && event->code == (screen->slots ? COMPOSITOR_ABS_MT_POSITION_Y : 1u))
@@ -4375,6 +4398,10 @@ static void compositor_touch_report(unsigned int at, positive now)
                 }
                 return;
         }
+        // A palm is no finger: a contact the kernel calls a palm is lifted for this report, so it moves nothing and starts nothing.
+        for (int slot = 0; slot < UI_TOUCH_SLOTS; slot++)
+                if (screen->palm[slot])
+                        screen->id[slot] = -1;
         if ((touch->gesture.mode != UI_TOUCH_NONE && touch->device != (int)at) ||
             (compositor.swipe.state != COMPOSITOR_SWIPE_NONE && compositor.swipe.device != (int)at))
                 { memory_copy(screen->was, screen->id, sizeof(screen->was)); return; }

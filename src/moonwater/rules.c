@@ -540,9 +540,11 @@ static bool rules_backlight(b64 hundredths)
 
                 if (device && device->props.max_brightness > 0)
                 {
-                        b64 clamped = hundredths < 0 ? 0 : hundredths > 10000 ? 10000 : hundredths;
+                        //      The least is 1 percent, and a level that rounds to nothing is 1: a rule never writes the panel fully dark.
+                        b64 clamped = hundredths < 100 ? 100 : hundredths > 10000 ? 10000 : hundredths;
                         p64 level = (p64)clamped * (p64)device->props.max_brightness / 10000;
 
+                        level = level ? level : 1;
                         return !backlight_device_set_brightness(device, (unsigned long)level);
                 }
         }
