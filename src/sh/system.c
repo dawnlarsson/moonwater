@@ -670,6 +670,588 @@ static COLD fn system_resource_limits(void)
 #endif
 }
 
+/*
+        The lifelines: what a machine with no keyboard, no serial port and a
+        bootloader nobody here controls (a phone) needs from init so that a
+        start that goes wrong can still be seen and reached. Each is a no-op
+        on a machine that has none of what it looks for (a PC: no pstore
+        records, no device tree, no USB device controller), and none of them
+        can stop init or the start: every failure is the next step going on.
+
+        pstore: what the last start left in RAM (the kernel's log, and the
+        oops or panic it died of, on a phone through the ramoops region its
+        device tree reserves) is copied to /run/moonwater/pstore as the boot
+        begins, and shown on the console when the last start crashed or did
+        not finish (the loader's count, moonwater.tries=, says so), with the
+        reason in its last lines. moonwater boot keeps it on the install
+        once the start is good (src/sh/host/disk.c).
+
+        The rest runs in a process of its own, beside the services, for as
+        long as it takes the phone's disks and USB controller to appear:
+
+        Firmware: a Qualcomm phone's modem, DSPs, video and GPU zap shader
+        run code the phone's maker signed, which lives on the phone's own
+        partitions (modem or apnhlos, bluetooth, dsp, persist) and is never
+        in this image. Those partitions are mounted read-only (an ext4 one
+        without its journal replayed: persist holds the phone's calibration,
+        and nothing is ever written to any of them), and every file the
+        device tree names in a firmware-name is linked at that name under
+        /run/moonwater/firmware, which is then the kernel's first place to
+        look (firmware_class.path). A blob split into a .mdt and its .bNN
+        segments is linked as the name asked for with its segments beside
+        it, which the kernel's own loader (qcom_mdt_load) reads as one, so
+        nothing is copied. The bluetooth partition's files go under qca/.
+        A remote processor that had already given up for want of its
+        firmware is started again.
+
+        USB: the port is a serial console and a network link to whatever
+        computer it is plugged into. A kernel with a USB gadget of its own
+        (g_multi, the phone profile's) already offers both; on one with only
+        configfs this makes one: ACM and NCM. A shell runs on the serial
+        console for as long as the machine runs, as one runs on the screen,
+        with what pstore held said first (not on the tight and locked tiers:
+        a cable is not a keyboard, and anything a phone is charged from can
+        be a computer).
+*/
+#define LIFELINE_PSTORE HOST_PSTORE
+#define LIFELINE_KEPT HOST_PSTORE_KEPT
+#define LIFELINE_SUMMARY LIFELINE_KEPT "/summary"
+#define LIFELINE_FIRMWARE HOST_STATE "/firmware"
+#define LIFELINE_PARTS HOST_STATE "/firmware-parts"
+#define LIFELINE_SERIAL "/dev/ttyGS0"
+#define LIFELINE_GADGET "/sys/kernel/config/usb_gadget/moonwater"
+#define LIFELINE_TREE "/sys/firmware/devicetree/base"
+#define LIFELINE_POLL_NS ((p64)100000000)
+//      Lines of the last start's log shown when the console's size is not known.
+#define LIFELINE_LINES 24
+
+/* value into a kernel file (sysfs, configfs), its failure the next step going on. */
+static fn lifeline_write(string_address path, string_address value)
+{
+        bipolar handle = system_open_at(AT_FDCWD, path, 1 | O_CLOEXEC);
+
+        if (handle < 0)
+                return;
+        system_write_all((positive)handle, (p8 address_to)value, string_length(value));
+        system_close((positive)handle);
+}
+
+typedef struct
+{
+        p8 shown[HOST_PATH_ROOM];
+        positive shown_number;
+        bool crashed;
+        positive files;
+} lifeline_pstore_look;
+
+static bool lifeline_pstore_visit(string_address directory, string_address name, address_any opaque)
+{
+        lifeline_pstore_look address_to look = (lifeline_pstore_look address_to)opaque;
+        p8 from[HOST_PATH_ROOM];
+        p8 to[HOST_PATH_ROOM];
+        bool dump = !string_compare_max(name, "dmesg-", 6);
+        string_address dash = (string_address)memory_last_of((p8 address_to)name, '-', string_length(name));
+        positive used = 0;
+        positive number = dash ? string_digits_max(dash + 1, 9, address_of used) : 0;
+
+        if (!host_join(from, sizeof(from), directory, "/", name) ||
+            !host_join(to, sizeof(to), LIFELINE_KEPT "/", name) ||
+            host_copy_file(from, to))
+                return true;
+        look->files++;
+        //      The newest dump the crash left, else the console's log.
+        if ((dump && (!look->crashed || number >= look->shown_number)) ||
+            (!dump && !look->crashed && !string_compare_max(name, "console-", 8)))
+        {
+                string_copy_bounded(look->shown, to, sizeof(look->shown));
+                look->shown_number = number;
+        }
+        look->crashed |= dump;
+        return true;
+}
+
+/*
+        The last lines of the shown file, as many as the console has rows for
+        but four, into the summary, and on the console.
+*/
+static fn lifeline_pstore_say(lifeline_pstore_look address_to look, bipolar tries)
+{
+        file_facts facts;
+        winsize size = {0, 0, 0, 0};
+        positive lines = LIFELINE_LINES;
+        positive length, start, seen = 0;
+        p8 address_to bytes;
+        bipolar handle, got;
+        p8 head[256];
+
+        if (system_control(1, TIOCGWINSZ, address_of size) >= 0 && size.rows > 8)
+                lines = size.rows - 4;
+        handle = system_open_at(AT_FDCWD, look->shown, FILE_READ | O_CLOEXEC | O_NOFOLLOW);
+        if (handle < 0)
+                return;
+        if (file_look_code(handle, (string_address) "", AT_EMPTY_PATH, address_of facts) < 0 ||
+            !facts.size || !(bytes = memory_checked((positive)facts.size)))
+        {
+                system_close(handle);
+                return;
+        }
+        got = system_read_once(handle, bytes, (positive)facts.size);
+        system_close(handle);
+        length = got > 0 ? (positive)got : 0;
+        while (length && (bytes[length - 1] == '\n' || !bytes[length - 1]))
+                length--;
+        for (start = length; start && seen < lines; start--)
+                if (bytes[start - 1] == '\n')
+                        seen++;
+        while (start < length && bytes[start] == '\n')
+                start++;
+
+        string_copy_bounded(head, "\n" init_label, sizeof(head));
+        string_append_bounded(head, look->crashed ? "the last start crashed" : "the last start did not finish",
+                              sizeof(head));
+        if (tries > 1)
+        {
+                p8 count[24];
+
+                positive_into_string(count, (positive)tries);
+                string_append_bounded(head, " (", sizeof(head));
+                string_append_bounded(head, count, sizeof(head));
+                string_append_bounded(head, " in a row)", sizeof(head));
+        }
+        string_append_bounded(head, "; the end of its log, kept in " LIFELINE_KEPT ":\n\n", sizeof(head));
+
+        handle = system_open_at_mode(AT_FDCWD, LIFELINE_SUMMARY,
+                                     FILE_WRITE | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (handle >= 0)
+        {
+                system_write_all((positive)handle, head, string_length(head));
+                system_write_all((positive)handle, bytes + start, length - start);
+                system_write_all((positive)handle, "\n\n", 2);
+                system_close(handle);
+        }
+        log_flush();
+        system_write_all(1, head, string_length(head));
+        system_write_all(1, bytes + start, length - start);
+        system_write_all(1, "\n\n", 2);
+        memory_free(bytes, (positive)facts.size);
+}
+
+static COLD fn lifeline_pstore(void)
+{
+        lifeline_pstore_look look;
+        bipolar tries = host_command_line_number("moonwater.tries=");
+        bipolar safe = host_command_line_number("moonwater.safe=");
+        bipolar mounted;
+
+        memory_zero(address_of look, sizeof(look));
+
+        if (system_access_at(AT_FDCWD, LIFELINE_PSTORE, 0) < 0)
+                return;
+        mounted = system_mount("pstore", LIFELINE_PSTORE, "pstore", MS_NOSUID | MS_NODEV | MS_NOEXEC, 0);
+        if (mounted < 0 && mounted != -EBUSY)
+                return;
+
+        host_state_ready();
+        host_state_directory(LIFELINE_KEPT, 0700);
+        host_each_entry(LIFELINE_PSTORE, lifeline_pstore_visit, address_of look);
+        if (!look.files)
+                system_remove_at(AT_FDCWD, LIFELINE_KEPT, AT_REMOVEDIR);
+        else if (look.shown[0] && (look.crashed || tries > 0 || safe > 0))
+                lifeline_pstore_say(address_of look, tries > 0 ? tries : safe);
+}
+
+/*      How this start was picked, said once on the console: a safe start
+        or the previous build is not what the person installed, and the
+        reason is theirs to know. */
+static COLD fn lifeline_start_said(void)
+{
+        bipolar safe = host_command_line_number("moonwater.safe=");
+        bipolar previous = host_command_line_number("moonwater.previous=");
+
+        if (safe > 0)
+                string_format(log, init_label "%p starts in a row did not finish, so this one is safe: "
+                                              "no display driver, the firmware's screen, and the words "
+                                              "in \\EFI\\moonwater\\safe. A start that finishes keeps "
+                                              "it this way; an update tries the build as it is again\n",
+                              (positive)safe);
+        else if (previous > 0)
+                string_format(log, init_label "%p starts in a row did not finish, so this is the "
+                                              "build before the last update (previous.efi)\n",
+                              (positive)previous);
+        log_flush();
+}
+
+// Firmware -----------------------------------------------------------
+
+static const struct
+{
+        string_address label;
+        bool slotted;
+} lifeline_parts[] = {
+    {"apnhlos", false}, {"modem", true}, {"bluetooth", true}, {"dsp", true}, {"persist", false},
+};
+
+typedef struct
+{
+        p8 slot[4];                                 // "_a", "_b" or ""
+        bool mounted[array_count(lifeline_parts)];
+        positive linked;
+} lifeline_firmware;
+
+static bool lifeline_part_visit(storage_identity address_to identity, address_any opaque)
+{
+        lifeline_firmware address_to firmware = (lifeline_firmware address_to)opaque;
+        p8 wanted[STORAGE_PARTLABEL_ROOM];
+        p8 target[HOST_PATH_ROOM];
+        bool journal = string_equals(identity->type, "ext4");
+
+        if (!journal && !string_equals(identity->type, "vfat"))
+                return true;
+        for (positive at = 0; at < array_count(lifeline_parts); at++)
+        {
+                if (firmware->mounted[at] ||
+                    !host_join(wanted, sizeof(wanted), lifeline_parts[at].label,
+                               lifeline_parts[at].slotted ? (string_address)firmware->slot : (string_address) "") ||
+                    string_compare_folded(identity->partlabel, wanted) ||
+                    !host_join(target, sizeof(target), LIFELINE_PARTS "/", lifeline_parts[at].label))
+                        continue;
+                (void)host_make_directory(target, 0700, true);
+                //      Read-only, and an ext4 one's journal left as it is:
+                //      a replay would write the partition.
+                firmware->mounted[at] =
+                    system_mount(identity->path, target, (string_address)identity->type,
+                                 MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC,
+                                 journal ? "noload" : 0) >= 0;
+        }
+        return true;
+}
+
+/* A link at LIFELINE_FIRMWARE/name to target, its directories made. */
+static bool lifeline_link(string_address name, string_address target)
+{
+        p8 path[HOST_PATH_ROOM];
+
+        if (!host_join(path, sizeof(path), LIFELINE_FIRMWARE "/", name))
+                return false;
+        for (p8 address_to slash = path + sizeof(LIFELINE_FIRMWARE); (slash = (p8 address_to)string_find(slash, "/"));
+             slash++)
+        {
+                *slash = end;
+                (void)host_make_directory(path, 0755, false);
+                *slash = '/';
+        }
+        return system_symbolic_link_at(target, AT_FDCWD, path) >= 0;
+}
+
+/*
+        The name the device tree asks for (qcom/sm7150/xiaomi/toco/modem.mbn),
+        found by its stem (modem) as .mbn or as .mdt on a mounted partition:
+        an .mdt is linked with its segments (modem.b00 ...) beside the name.
+*/
+static fn lifeline_firmware_name(lifeline_firmware address_to firmware, string_address name)
+{
+        p8 stem[HOST_PATH_ROOM];
+        p8 found[HOST_PATH_ROOM];
+        p8 linked[HOST_PATH_ROOM];
+        string_address base = (string_address)memory_last_of((p8 address_to)name, '/', string_length(name));
+        p8 address_to dot;
+
+        base = base ? base + 1 : name;
+        if (name[0] == '/' || string_find(name, "..") || !base[0] ||
+            string_copy_bounded(stem, base, sizeof(stem)) >= sizeof(stem))
+                return;
+        dot = memory_last_of(stem, '.', string_length(stem));
+        if (dot)
+                *dot = end;
+
+        for (positive at = 0; at < array_count(lifeline_parts); at++)
+        {
+                static const string_address kinds[] = {".mbn", ".mdt"};
+
+                if (!firmware->mounted[at])
+                        continue;
+                for (positive kind = 0; kind < array_count(kinds); kind++)
+                {
+                        if (!host_join(found, sizeof(found), LIFELINE_PARTS "/", lifeline_parts[at].label,
+                                       "/image/", stem, kinds[kind]) ||
+                            system_access_at(AT_FDCWD, found, 0) < 0 || !lifeline_link(name, found))
+                                continue;
+                        firmware->linked++;
+                        //      Segments: the kernel asks for NAME with its last
+                        //      three letters made bNN.
+                        for (positive segment = 0; kind == 1 && segment < 100; segment++)
+                        {
+                                p8 suffix[4] = {'b', (p8)('0' + segment / 10), (p8)('0' + segment % 10), end};
+                                positive cut = string_length(name) >= 3 ? string_length(name) - 3 : 0;
+
+                                if (!host_join(found, sizeof(found), LIFELINE_PARTS "/", lifeline_parts[at].label,
+                                               "/image/", stem, ".", suffix) ||
+                                    system_access_at(AT_FDCWD, found, 0) < 0 ||
+                                    string_copy_bounded(linked, name, sizeof(linked)) >= sizeof(linked))
+                                        break;
+                                linked[cut] = end;
+                                if (!host_join(linked, sizeof(linked), linked, suffix))
+                                        break;
+                                (void)lifeline_link(linked, found);
+                        }
+                        return;
+                }
+        }
+}
+
+/* Every firmware-name in the device tree, below path. */
+static bool lifeline_tree_visit(string_address directory, string_address name, address_any opaque)
+{
+        p8 path[HOST_PATH_ROOM];
+        p8 names[1024];
+        bipolar got;
+
+        if (!host_join(path, sizeof(path), directory, "/", name))
+                return true;
+        if (!string_equals(name, "firmware-name"))
+        {
+                if (file_is_directory(AT_FDCWD, path))
+                        host_each_entry(path, lifeline_tree_visit, opaque);
+                return true;
+        }
+        got = file_slurp_once_at(AT_FDCWD, path, names, sizeof(names) - 1);
+        if (got <= 0)
+                return true;
+        names[got] = end;
+        for (positive at = 0; at < (positive)got; at += string_length(names + at) + 1)
+                if (names[at])
+                        lifeline_firmware_name((lifeline_firmware address_to)opaque, names + at);
+        return true;
+}
+
+/* The bluetooth partition's files, under qca/ in lower case, as the kernel's
+   Qualcomm Bluetooth driver asks for them. */
+static bool lifeline_bluetooth_visit(string_address directory, string_address name, address_any opaque)
+{
+        p8 target[HOST_PATH_ROOM];
+        p8 linked[HOST_PATH_ROOM];
+
+        if (!host_join(target, sizeof(target), directory, "/", name) ||
+            !host_join(linked, sizeof(linked), "qca/", name))
+                return true;
+        for (p8 address_to at = linked; *at; at++)
+                if (*at >= 'A' && *at <= 'Z')
+                        *at += 'a' - 'A';
+        if (lifeline_link(linked, target))
+                ((lifeline_firmware address_to)opaque)->linked++;
+        return true;
+}
+
+/* A remote processor that gave up for want of its firmware, started again
+   now that its firmware is there. */
+static bool lifeline_remoteproc_visit(string_address directory, string_address name, address_any opaque)
+{
+        p8 path[HOST_PATH_ROOM];
+        p8 value[HOST_PATH_ROOM];
+        p8 firmware[HOST_PATH_ROOM];
+
+        (void)opaque;
+        if (!host_join(path, sizeof(path), directory, "/", name, "/state") ||
+            host_read_kernel(path, value, sizeof(value)) <= 0 || !string_equals(value, "offline") ||
+            !host_join(path, sizeof(path), directory, "/", name, "/firmware") ||
+            host_read_kernel(path, value, sizeof(value)) <= 0 ||
+            !host_join(firmware, sizeof(firmware), LIFELINE_FIRMWARE "/", value) ||
+            system_access_at(AT_FDCWD, firmware, 0) < 0 ||
+            !host_join(path, sizeof(path), directory, "/", name, "/state"))
+                return true;
+        lifeline_write(path, "start\n");
+        return true;
+}
+
+/* True once something was mounted and linked, or there is nothing to do. */
+static bool lifeline_firmware_take(lifeline_firmware address_to firmware)
+{
+        bool any = false;
+
+        storage_each_device(lifeline_part_visit, firmware);
+        for (positive at = 0; at < array_count(lifeline_parts); at++)
+                any |= firmware->mounted[at];
+        if (!any)
+                return false;
+
+        host_state_directory(LIFELINE_FIRMWARE, 0755);
+        host_each_entry(LIFELINE_TREE, lifeline_tree_visit, firmware);
+        for (positive at = 0; at < array_count(lifeline_parts); at++)
+                if (firmware->mounted[at] && string_equals(lifeline_parts[at].label, "bluetooth"))
+                        host_each_entry(LIFELINE_PARTS "/bluetooth/image", lifeline_bluetooth_visit, firmware);
+        if (!firmware->linked)
+                return true;
+        lifeline_write("/sys/module/firmware_class/parameters/path", LIFELINE_FIRMWARE);
+        host_each_entry("/sys/class/remoteproc", lifeline_remoteproc_visit, null);
+        host_kmsg((string_address[]){"firmware from the phone's own partitions, linked under ",
+                                     LIFELINE_FIRMWARE, null});
+        return true;
+}
+
+// USB ----------------------------------------------------------------
+
+typedef struct
+{
+        p8 name[HOST_NAME_ROOM];
+        bool bound;
+} lifeline_udc;
+
+static bool lifeline_udc_visit(string_address directory, string_address name, address_any opaque)
+{
+        lifeline_udc address_to udc = (lifeline_udc address_to)opaque;
+        p8 path[HOST_PATH_ROOM];
+        p8 function[HOST_NAME_ROOM];
+
+        if (!udc->name[0])
+                string_copy_bounded(udc->name, name, sizeof(udc->name));
+        if (host_join(path, sizeof(path), directory, "/", name, "/function") &&
+            host_read_kernel(path, function, sizeof(function)) > 0)
+                udc->bound = true;
+        return true;
+}
+
+static fn lifeline_put(string_address directory, string_address name, string_address value)
+{
+        p8 path[HOST_PATH_ROOM];
+
+        if (host_join(path, sizeof(path), directory, "/", name))
+                lifeline_write(path, value);
+}
+
+/*
+        A configfs gadget, serial and network, on the first USB device
+        controller, when no gadget holds one yet: false while there is none.
+*/
+static bool lifeline_gadget(void)
+{
+        static const string_address directories[] = {
+            LIFELINE_GADGET, LIFELINE_GADGET "/strings/0x409", LIFELINE_GADGET "/configs/c.1",
+            LIFELINE_GADGET "/configs/c.1/strings/0x409", LIFELINE_GADGET "/functions/acm.usb0",
+            LIFELINE_GADGET "/functions/ncm.usb0"};
+        lifeline_udc udc;
+        p8 name[HOST_NAME_ROOM];
+
+        memory_zero(address_of udc, sizeof(udc));
+        host_each_entry("/sys/class/udc", lifeline_udc_visit, address_of udc);
+        if (!udc.name[0])
+                return false;
+        if (udc.bound)
+                return true;
+
+        if (system_access_at(AT_FDCWD, "/sys/kernel/config/usb_gadget", 0) < 0)
+                (void)system_mount("configfs", "/sys/kernel/config", "configfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, 0);
+        for (positive at = 0; at < array_count(directories); at++)
+                (void)host_make_directory(directories[at], 0755, false);
+        lifeline_put(LIFELINE_GADGET, "idVendor", "0x1d6b");      // Linux Foundation
+        lifeline_put(LIFELINE_GADGET, "idProduct", "0x0104");     // Multifunction Composite Gadget
+        lifeline_put(LIFELINE_GADGET "/strings/0x409", "manufacturer", "Moonwater");
+        lifeline_put(LIFELINE_GADGET "/strings/0x409", "product", "Moonwater console and network");
+        if (host_read_kernel("/proc/sys/kernel/hostname", name, sizeof(name)) > 0)
+                lifeline_put(LIFELINE_GADGET "/strings/0x409", "serialnumber", name);
+        lifeline_put(LIFELINE_GADGET "/configs/c.1/strings/0x409", "configuration", "console and network");
+        (void)system_symbolic_link_at(LIFELINE_GADGET "/functions/acm.usb0", AT_FDCWD,
+                                      LIFELINE_GADGET "/configs/c.1/acm.usb0");
+        (void)system_symbolic_link_at(LIFELINE_GADGET "/functions/ncm.usb0", AT_FDCWD,
+                                      LIFELINE_GADGET "/configs/c.1/ncm.usb0");
+        lifeline_put(LIFELINE_GADGET, "UDC", udc.name);
+        return true;
+}
+
+/* A shell on the USB serial console, what pstore held said first. */
+static bipolar lifeline_serial_shell(void)
+{
+        bipolar child = system_fork();
+        bipolar handle;
+        p8 summary[4096];
+        bipolar got;
+
+        if (child)
+                return child;
+        system_call(syscall(setsid));
+        handle = system_open_at(AT_FDCWD, LIFELINE_SERIAL, FILE_READ_WRITE | O_NOCTTY | O_CLOEXEC);
+        if (handle < 0)
+                system_call_1(syscall(exit), 126);
+        (void)system_control(handle, PTY_TIOCSCTTY, 0);
+        for (positive at = 0; at < 3; at++)
+                system_call_3(syscall(dup3), (positive)handle, at, 0);
+        got = file_slurp_once_at(AT_FDCWD, LIFELINE_SUMMARY, summary, sizeof(summary));
+        if (got > 0)
+                system_write_all(1, summary, (positive)got);
+        system_call_1(syscall(chdir), (positive)(string_address) "/root");
+        (void)shell_exec_file(init_program, init_argv, 1, init_envp);
+        system_call_1(syscall(exit), 127);
+        return -1;
+}
+
+static DEAD_END fn lifeline_run(void)
+{
+        lifeline_firmware firmware;
+        bool firmware_done = false;
+        bool usb_done = false;
+        positive backoff = 0;
+
+        memory_zero(address_of firmware, sizeof(firmware));
+        system_call(syscall(setsid));
+        host_slot_suffix(firmware.slot, sizeof(firmware.slot));
+
+        //      A machine with no device tree and no USB device controller
+        //      support (a PC) has nothing here to wait for.
+        if (system_access_at(AT_FDCWD, LIFELINE_TREE, 0) < 0 &&
+            system_access_at(AT_FDCWD, "/sys/class/udc", 0) < 0)
+                system_call_1(syscall(exit), 0);
+
+        while (!(firmware_done && usb_done) && system_clock_ns(HOST_CLOCK_BOOTTIME) < HOST_SETTLE_MOST_NS)
+        {
+                firmware_done = firmware_done || lifeline_firmware_take(address_of firmware);
+                usb_done = usb_done || lifeline_gadget();
+                if (!(firmware_done && usb_done))
+                        host_pause(LIFELINE_POLL_NS);
+        }
+
+        //      A tight or locked machine gives nobody with a cable a shell: a
+        //      charger at an airport is a computer too. Its screen still has one.
+#if MOONWATER_STRICT_HOST >= STRICT_TIGHT
+        system_call_1(syscall(exit), 0);
+#endif
+        //      The serial console, for as long as there is one: the shell is
+        //      started again when it ends (a computer unplugged hangs it up),
+        //      at the console shell's pace when it keeps ending at once.
+        for (;;)
+        {
+                positive started = clock_monotonic_nanoseconds();
+                positive status = 0;
+                bipolar shell;
+
+                if (system_access_at(AT_FDCWD, LIFELINE_SERIAL, 0) < 0)
+                {
+                        if (system_clock_ns(HOST_CLOCK_BOOTTIME) >= HOST_SETTLE_MOST_NS * 2)
+                                system_call_1(syscall(exit), 0);
+                        host_pause(LIFELINE_POLL_NS);
+                        continue;
+                }
+                shell = lifeline_serial_shell();
+                if (shell > 0)
+                        (void)system_wait4_retry(shell, address_of status, 0, null);
+                if (clock_monotonic_nanoseconds() - started >= SHELL_SETTLED_NS)
+                        backoff = 0;
+                else
+                        backoff = backoff ? backoff * 2 : RESTART_BACKOFF_NS;
+                if (backoff > RESTART_BACKOFF_MAX_NS)
+                        backoff = RESTART_BACKOFF_MAX_NS;
+                if (backoff)
+                        host_pause(backoff);
+        }
+}
+
+static COLD bipolar lifeline_start(void)
+{
+        bipolar child = system_fork();
+
+        if (child == 0)
+                lifeline_run();
+        return child;
+}
+
 static DEAD_END b32 system_init()
 {
         system_call(syscall(setsid));
@@ -734,6 +1316,11 @@ static DEAD_END b32 system_init()
         system_render_group();
         system_x11_directory();
 #endif
+        //      Before any service: what the last start left, and how this one
+        //      was picked, on the console first.
+        lifeline_pstore();
+        lifeline_start_said();
+        (void)lifeline_start();
 
         bipolar settling = init_service_start(log, start_service, address_of init_settle);
         positive quick_exits = 0;
