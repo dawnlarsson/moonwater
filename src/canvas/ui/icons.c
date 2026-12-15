@@ -1090,6 +1090,13 @@ static unsigned int icons_frames(struct compositor_frame *frames, unsigned int *
                 icons_begin();
         if (at >= room || compositor_space_screen_fullscreen(0))
                 return 0;
+        // Mobile mode's home holds the apps over the wallpaper: the icons are not shown, nor met by a hand, and are laid again after it.
+        if (compositor.mobile)
+        {
+                if (icons_state.laid)
+                        icons_damage();
+                return icons_state.laid = 0, icons_state.relay = 1, memory_zero(icons_state.picture, sizeof(icons_state.picture)), 0;
+        }
         icons_look_again(clock_monotonic_nanoseconds());
         if (icons_state.dirty)
                 icons_state.dirty = 0, icons_list();

@@ -7040,11 +7040,27 @@ static unsigned int ui_role_surface(void)
         return ui_kit.shown.role[UI_SURFACE] | 0xff000000u;
 }
 
-// A kit window's inks: those that stand out from its surface (the rows' text, a header, the focus).
+// The tiles of the window on the wallpaper, if there is one (ui_wall_set).
+static const struct ui_list address_to ui_list_wall;
+
+// A kit window's inks: those that stand out from its surface (the rows' text, a header, the focus); the wallpaper's window's too.
 static fn ui_kit_inks(struct ui address_to ui)
 {
-        if (ui->opaque)
+        if (ui->opaque || ui_list_wall)
                 ui_inks(ui, ui_kit.to.role[UI_SURFACE] & 0xffffffu);
+}
+
+/*
+        A window on the wallpaper (the home of mobile mode): cleared clear, as glass is, but with no glass under it, so what is under it is
+        the wallpaper as it is; its pieces are drawn in the surface's inks on wells of their own (a search's pill, a list's card), and
+        tiles, its list of symbols, in the desktop icons' look (ui_list_tile): no plate, the name in the ink over a shadow of its own.
+        tiles null: the window is glass again, its inks those of ground (what the compositor last said its glass came to).
+*/
+static fn ui_wall_set(struct ui address_to ui, const struct ui_list address_to tiles, unsigned int ground)
+{
+        ui_list_wall = tiles;
+        ui->glass = !tiles, ui->opaque = false;
+        ui_inks(ui, tiles ? ui_kit.to.role[UI_SURFACE] & 0xffffffu : ground ? ground : UI_GLASS_GROUND);
 }
 
 // The glass side pane of a window (a folder tree, a column of groups, an installer's steps):
@@ -14391,6 +14407,7 @@ static const struct ui_class ui_classes[] = {
         // the flyout's the one inset round what it holds (12).
         {"flyout", .pad = {UI_GAP1, UI_GAP1, UI_GAP1, UI_GAP1}, .gap = UI_GAP1},
         {"well", .pad = {UI_GAP2, UI_GAP2, UI_GAP2, UI_GAP2}, .gap = UI_GAP2, .fill = UI_ROLE(UI_SURFACE_CONTAINER), .radius = UI_RADIUS}, // a group of a flyout on its own ground
+        {"pill", .h = UI_TARGET, .margin = {UI_PAD, UI_PAD, UI_GAP2, UI_GAP2}, .fill = UI_ROLE(UI_SURFACE_CONTAINER), .radius = UI_TARGET / 2, .align = UI_CENTER}, // a field on the wallpaper (ui_wall_set): a round well a target high, in from the margin
         {"page", .pad = {24, 24, 24, 24}, .gap = 24, .fill = UI_ROLE(UI_SURFACE)},        // a page of the kit's surfaces on the theme's paper: its margin, and the room between its rows
         {"cards", .gap = 24},                                                            // a row of them
         {"window", .pad = {24, 24, 93, 24}, .gap = UI_GAP4},                             // what is on the kit's window (UI_WINDOW): in from its edge, under its title's band
@@ -22666,6 +22683,23 @@ static fn ui_list_tile(struct ui address_to ui, struct ui_list address_to l, int
         string_address shown;
         struct ui_box box = {(b32)(x + pad) << 8, (b32)(y + pad) << 8, (b32)(x + wide - pad) << 8, (b32)(y + height - pad) << 8, ui_q8(ui, 6), ui_q8(ui, 6)};
         ui_list_describe(l, id, &row);
+        if (l == ui_list_wall && !small)
+        {
+                // On the wallpaper (ui_wall_set): the symbol where ui_list_icon_box says, and its name under it as the desktop's icons
+                // have theirs, over a shadow a pixel or two down and along; a plate only under the finger or the keys.
+                unsigned int ink = ui_role(UI_ON_SURFACE) | 0xff000000u, shadow = 0x88000000u;
+                int sh = ui->scale >= 150 ? 2 : 1, baseline;
+                if ((l->lit && id == l->focus) || l->down == id || row.glow)
+                        ui_kit_fill(ui, &box, 0x30000000u | (ink & 0xffffffu), null);
+                ui_list_paint_icon(ui, &row, id, x + (wide - size) / 2, y + ui_dev(ui, 12 * tall / UI_TILE_H), size, ui_dev(ui, UI_FILE_TILE_ICON),
+                                   y + ui_dev(ui, 16), row.extension, ink, ink, false, x, wide);
+                shown = ui_fit(ui, (string_address)(row.label ? row.label : ""), UI_LABEL_MEDIUM, wide - 2 * pad - ui_dev(ui, 8), cut, sizeof(cut));
+                width = ui_kit_measure(ui, shown, UI_LABEL_MEDIUM);
+                baseline = ui_kit_baseline(ui, y + ui_dev(ui, 60 * tall / UI_TILE_H), UI_LABEL_MEDIUM);
+                ui_kit_text(ui, x + (wide - width) / 2 + sh, baseline + sh, shown, UI_LABEL_MEDIUM, shadow, 0);
+                ui_kit_text(ui, x + (wide - width) / 2, baseline, shown, UI_LABEL_MEDIUM, ink, 0);
+                return;
+        }
         if ((l->lit && id == l->focus) || row.glow)
                 ui_kit_fill(ui, &box, ui_kit_lit(ui), null);
         else if (l->hover == id)

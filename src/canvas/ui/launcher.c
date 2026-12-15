@@ -741,8 +741,13 @@ static fn launcher_view(void)
         search->focused = launcher.focused && !launcher.view.group.keys;
         if (launcher.asked_beside)
                 launcher_tiles_ready(), launcher_tiles_shape();
-        ui_control(search, .class = "head");
-        // The home's column fills the screen: its apps take the room the search and the power row leave, and scroll past it.
+        // The home's search is a pill of its own on the wallpaper; the start menu's a band across its glass.
+        if (launcher.home)
+                ui_row(.class = "pill")
+                        ui_control(search, .h = UI_TARGET, .grow = 1);
+        else
+                ui_control(search, .class = "head");
+        // The home's column fills the screen: its apps take the room the search leaves, and scroll past it.
         ui_col(.class = "inset", .grow = launcher.home)
         {
                 long rows = ui_value(&launcher.entries);
@@ -761,8 +766,14 @@ static fn launcher_view(void)
                                         ui_text(WORDS(launcher_recent), .class = "caption");
                         ui_rows(&launcher.recents, .class = "list", .h = UI_TILE_H, .hidden = !recents);
                 }
-                ui_rows(&launcher.list, .class = "list", .h = (int)rows * UI_ROW, .hidden = !rows);
-                if (launcher.asked_beside && !launcher.pick)
+                // What a search found: on the home, a card of its own over the wallpaper.
+                if (launcher.home && rows)
+                        ui_col(.class = "well")
+                                ui_rows(&launcher.list, .class = "list", .h = (int)rows * UI_ROW);
+                else
+                        ui_rows(&launcher.list, .class = "list", .h = (int)rows * UI_ROW, .hidden = !rows);
+                // The power row is the start menu's: the home has none (the status bar's quick settings hold them).
+                if (launcher.asked_beside && !launcher.pick && !launcher.home)
                         ui_row(.class = "foot.middle")
                                 for (int at = 0; at < LAUNCHER_POWERS; at++)
                                         if (launcher_power_offered(at))
@@ -1323,6 +1334,8 @@ static fn launcher_home_sync(void)
         if (home == launcher.home)
                 return;
         launcher.home = home;
+        // The home is on the wallpaper (the compositor draws it with no glass under it); the start menu glass again.
+        ui_wall_set(&launcher.ui, home ? &launcher.grid : null, launcher.ground);
         launcher_app.dismiss = !home;
         launcher.asked_beside = home || launcher_app.beside;
         if (!home)

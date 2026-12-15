@@ -476,7 +476,7 @@ static const struct settings_row settings_rows[] = {
                       .path = SETTING_MOBILE_PATH, .standard = "auto", .reset = "auto",
                       .refusal = "mobile is auto, on or off, not %s\n",
                       .usage = "canvas mobile [auto|on|off]",
-                      .help = "every window fills the screen as a Scene of its own, under a status bar along the top and clear of the screen's cutouts and round corners, the desktop is the apps, and a swipe up from the bottom edge goes home, or held shows the open apps to switch to or swipe away; auto is on where the firmware says the machine is a handset or a tablet [auto]",
+                      .help = "every window fills the screen as a Scene of its own, under a status bar along the top and clear of the screen's cutouts and round corners, the home is the apps' symbols on the wallpaper under a search, and a swipe up from the bottom edge goes home, or held shows the open apps to switch to or swipe away; auto is on where the firmware says the machine is a handset or a tablet [auto]",
                       .about = "Every window fills the screen, and home is the apps"),
     //  The built-in screen turns with the device in mobile mode, to the way up its accelerometer gives (sensors.c); the lock keeps the
     //  way up the screen has. Off by default: a lock is a choice of the person's, and the turn is taken from the device only in mobile mode.

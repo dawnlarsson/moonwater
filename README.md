@@ -97,7 +97,7 @@ moonwater canvas glass opacity [PERCENT|default]  how solid the glass of menus, 
 moonwater canvas gpu [on|off]          draw and compose on the GPU where Canvas has a driver for it, on the processor elsewhere; alpha [on]
 moonwater canvas gpu tiled [on|off]    sample tiled and compressed client pictures in place on the GPU, an experimental speed-up [off]
 moonwater canvas identify              show the number of each screen for three seconds
-moonwater canvas mobile [auto|on|off]  every window fills the screen as a Scene of its own, under a status bar along the top and clear of the screen's cutouts and round corners, the desktop is the apps, and a swipe up from the bottom edge goes home, or held shows the open apps to switch to or swipe away; auto is on where the firmware says the machine is a handset or a tablet [auto]
+moonwater canvas mobile [auto|on|off]  every window fills the screen as a Scene of its own, under a status bar along the top and clear of the screen's cutouts and round corners, the home is the apps' symbols on the wallpaper under a search, and a swipe up from the bottom edge goes home, or held shows the open apps to switch to or swipe away; auto is on where the firmware says the machine is a handset or a tablet [auto]
 moonwater canvas vibrate [on|off]         a short buzz when a button, a list row or a switch is pressed, a longer one on a long press, where the phone has a vibration motor [on]
 moonwater canvas light [on|off]           the notification LED lights while a notification waits and the screen is off [on]
 moonwater canvas motion [full|reduced]  reduced: the windows Canvas draws change at once, with no spring, stretch or ripple [full]

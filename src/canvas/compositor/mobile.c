@@ -328,7 +328,8 @@ static int compositor_mobile_launcher(int row)
 /*
         The launcher made the home: it no longer asks to be put away by a press elsewhere (WINDOW_DISMISS, which compositor_launcher_row
         and the presses' dismissal read), it is shown, and it is the background layer over the whole of its screen (compositor_layer_set,
-        which gives it no tab and puts it in no Space), which its program reads as the home's form.
+        which gives it no tab and puts it in no Space), which its program reads as the home's form. It is no glass while it is the home:
+        its picture, clear but for its symbols, names and wells, lies over the wallpaper as it is (compositor_frame_of blends it).
 */
 static void compositor_mobile_home_take(int row)
 {
@@ -342,6 +343,8 @@ static void compositor_mobile_home_take(int row)
         if (compositor.state[row] & WINDOW_MINIMIZED)
                 compositor.state[row] &= ~WINDOW_MINIMIZED, compositor.table->state[row] = compositor.state[row], compositor.stack_gen++;
         compositor_layer_set(row, WINDOW_LAYER_BACKGROUND, screen < 0 ? 0 : screen);
+        if (compositor.glassy[row])
+                compositor_glass_turn(row, 0);
         rows_add(&compositor.woken, row);
 }
 
@@ -357,6 +360,8 @@ static void compositor_mobile_home_let_go(void)
         if (!(compositor_mobile.home_asks & WINDOW_NO_TAB))
                 compositor_row_tabbed(row, 1);
         compositor_layer_set(row, WINDOW_LAYER_NORMAL, -1);
+        if (compositor.table)
+                compositor_glass_turn(row, compositor.table->glass[row] & WINDOW_GLASS);
         compositor_float(row);
         compositor_put_away(row);
 }
