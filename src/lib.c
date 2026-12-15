@@ -28889,6 +28889,7 @@ __asm__(
     "3:\n" ASM_RET
     ASM_END(bins_count)
 
+    ASM_SIMD_SECTION
     ASM_FUNC(bins_place)
     "cbz x2, 5f\n   cbz x3, 5f\n   lsl x1, x1, #3\n   lsl x7, x6, #5\n"
     ".p2align 4\n1:  mov x8, x0\n   mov x9, x2\n"
@@ -28900,6 +28901,7 @@ __asm__(
     "add x0, x0, x1\n   subs x3, x3, #1\n   b.ne 1b\n"
     "5:\n" ASM_RET
     ASM_END(bins_place)
+    ASM_SIMD_SECTION_END
 
     ASM_FUNC(bins_skip)
     "cbz x2, 3f\n   cbz x3, 3f\n   lsl x1, x1, #3\n"
@@ -31542,13 +31544,17 @@ __asm__(
     ASM_END(zstd_huffman_codes)
     /* The entropy kit in x0 to x17 (x19 saved in entropy_ans_encode). */
     /* See the x86_64 entropy_normalize contract. */
+    ASM_SIMD_SECTION
     ASM_FUNC(entropy_normalize)
     ENTROPY_A64_NORMALIZE(ASM_RET)
     ASM_END(entropy_normalize)
+    ASM_SIMD_SECTION_END
     /* See the x86_64 entropy_cost contract. */
+    ASM_SIMD_SECTION
     ASM_FUNC(entropy_cost)
     ENTROPY_A64_COST(ASM_RET)
     ASM_END(entropy_cost)
+    ASM_SIMD_SECTION_END
     /* See the x86_64 entropy_ans_decode_table contract. */
     ASM_FUNC(entropy_ans_decode_table)
     ENTROPY_A64_ANS_DECODE_TABLE(ASM_RET)
@@ -31558,13 +31564,17 @@ __asm__(
     ENTROPY_A64_ANS_ENCODE_TABLE(ASM_RET)
     ASM_END(entropy_ans_encode_table)
     /* See the x86_64 entropy_prefix_decode_table contract. */
+    ASM_SIMD_SECTION
     ASM_FUNC(entropy_prefix_decode_table)
     ENTROPY_A64_PREFIX_DECODE_TABLE(ASM_RET)
     ASM_END(entropy_prefix_decode_table)
+    ASM_SIMD_SECTION_END
     /* See the x86_64 entropy_prefix_encode_table contract. */
+    ASM_SIMD_SECTION
     ASM_FUNC(entropy_prefix_encode_table)
     ENTROPY_A64_PREFIX_ENCODE_TABLE(ASM_RET)
     ASM_END(entropy_prefix_encode_table)
+    ASM_SIMD_SECTION_END
     /* See the x86_64 entropy_ans_encode contract. */
     ASM_FUNC(entropy_ans_encode)
     "stp x19, x20, [sp, #-16]!\n   cmp x1, #24\n   b.lo 8f\n   add x1, x0, x1\n   sub x1, x1, #24\n   ldr x6, [x5, #8]\n   ldr x7, [x5, #16]\n"
