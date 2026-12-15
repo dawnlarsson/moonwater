@@ -435,9 +435,17 @@
 				min-residency-us = <6118>;
 			};
 
+			/*
+			 * The CX-off and AOSS-sleep composite IDs follow the SM7150
+			 * firmware. Downstream lpm-levels gives the cluster modes 0x224
+			 * (cx-off) and 0xc24 (llcc-off), shifted by 4 with the rail-pc
+			 * CPU mode. The SC7180 values this tree carried are not what the
+			 * SM7150 firmware defines. SM8150 and SM8250 use 0x4100c244 for
+			 * the AOSS state.
+			 */
 			cluster_sleep_cx_ret: cluster-sleep-1 {
 				compatible = "domain-idle-state";
-				arm,psci-suspend-param = <0x41001244>;
+				arm,psci-suspend-param = <0x41002244>;
 				entry-latency-us = <3638>;
 				exit-latency-us = <4562>;
 				min-residency-us = <8467>;
@@ -445,7 +453,7 @@
 
 			cluster_aoss_sleep: cluster-sleep-2 {
 				compatible = "domain-idle-state";
-				arm,psci-suspend-param = <0x4100b244>;
+				arm,psci-suspend-param = <0x4100c244>;
 				entry-latency-us = <3263>;
 				exit-latency-us = <6562>;
 				min-residency-us = <9826>;

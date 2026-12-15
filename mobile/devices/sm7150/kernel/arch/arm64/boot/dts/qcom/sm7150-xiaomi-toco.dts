@@ -63,6 +63,17 @@
 			no-map;
 		};
 
+		/*
+		 * Downstream allocates rmtfs at run time with a 4 KiB guard page
+		 * on each side (qcom,guard-memory). This tree fixes the address,
+		 * so the same guard pages are reserved here, to keep the modem's
+		 * shared memory from sharing a page with any other region.
+		 */
+		rmtfs_lower_guard: rmtfs-lower-guard@f5e00000 {
+			reg = <0 0xf5e00000 0 0x1000>;
+			no-map;
+		};
+
 		rmtfs_mem: rmtfs@f5e01000 {
 			compatible = "qcom,rmtfs-mem";
 			reg = <0 0xf5e01000 0 0x200000>;
@@ -70,6 +81,11 @@
 
 			qcom,client-id = <1>;
 			qcom,vmid = <QCOM_SCM_VMID_MSS_MSA>;
+		};
+
+		rmtfs_upper_guard: rmtfs-upper-guard@f6001000 {
+			reg = <0 0xf6001000 0 0x1000>;
+			no-map;
 		};
 	};
 
