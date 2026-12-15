@@ -820,7 +820,8 @@
 	bluetooth {
 		compatible = "qcom,wcn3990-bt";
 
-		firmware-name = "sdm845/Xiaomi/perseus/crnv21.bin";
+		/* Read by the bluetooth driver as qca/crnv21.bin; the loader links it from the bluetooth partition. */
+		firmware-name = "crnv21.bin";
 
 		vddio-supply = <&vreg_s4a_1p8>;
 		vddxo-supply = <&vreg_l7a_1p8>;

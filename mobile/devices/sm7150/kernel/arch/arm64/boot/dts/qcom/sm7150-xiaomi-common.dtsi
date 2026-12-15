@@ -633,7 +633,12 @@
 	connector {
 		compatible = "usb-c-connector";
 
-		power-role = "source";
+		/*
+		 * A dual-role port that starts as a sink: plugged into a host it
+		 * takes the device role, so the gadget and the root shell stay up.
+		 */
+		power-role = "dual";
+		try-power-role = "sink";
 		data-role = "dual";
 		self-powered;
 

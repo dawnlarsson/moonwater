@@ -867,6 +867,20 @@ CONFIG_POWER_SEQUENCING_QCOM_WCN=y
 CONFIG_FW_LOADER=y
 CONFIG_FW_LOADER_COMPRESS=y
 CONFIG_FW_LOADER_COMPRESS_ZSTD=y
+#       The loader mounts a phone's firmware partitions read only, as FAT,
+#       ext4 or erofs; the kernel needs the last one to mount it.
+CONFIG_EROFS_FS=y
+
+#       The WCN39xx files the phones' Wi-Fi and Bluetooth ask for, from
+#       linux-firmware at the pinned commit: the ath10k board data and the
+#       firmware header, and the Bluetooth patch and NVM. A phone's own NVM,
+#       linked from its bluetooth partition by the loader, takes precedence.
+#> firmware ath10k/WCN3990/hw1.0/board-2.bin c49d2f1894de6edc0ab0c8c9a17ca0328703747c49b6e9428f1de501c2c02c1d
+#> firmware ath10k/WCN3990/hw1.0/firmware-5.bin fef6539e0127579536bc977be57a90d018b83f2931fedc3a8870fbe38d6c4127
+#> firmware qca/crbtfw21.tlv 62ce092b55e5d4bd511a637b3d8b5d56bc9fb39b5fa9639ea0a54f161daff144
+#> firmware qca/crnv21.bin 274ac49ab207200629a4324cd9665184fc9339618c0ee78fa978f86bab20cfcd
+#> firmware_licence LICENSE.QualcommAtheros_ath10k ed133c50794fad9d337477e38ff5e3ac620c0cc85dce51c84aba33bbd0034b07
+#> firmware_licence NOTICE.qca ed133c50794fad9d337477e38ff5e3ac620c0cc85dce51c84aba33bbd0034b07
 
 # The Lumia 950 and 950 XL (msm8992 and
 # msm8994, the Snapdragon 808 and 810) and the Surface Duo (sm8150). Their

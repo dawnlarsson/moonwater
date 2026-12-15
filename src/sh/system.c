@@ -901,25 +901,40 @@ static const struct
 typedef struct
 {
         p8 slot[4];                                 // "_a", "_b" or ""
+        bool seen[array_count(lifeline_parts)];     // the disk has a partition of that name
+        bool settled[array_count(lifeline_parts)];  // its filesystem type is known
         bool mounted[array_count(lifeline_parts)];
         positive linked;
 } lifeline_firmware;
 
+/* Whether a partition's label is the part's on this slot: the label with the
+   slot's suffix, or the bare label where the partition has no suffix. */
+static bool lifeline_part_named(string_address partlabel, positive at, string_address slot)
+{
+        p8 wanted[STORAGE_PARTLABEL_ROOM];
+
+        if (lifeline_parts[at].slotted && slot[0] &&
+            host_join(wanted, sizeof(wanted), lifeline_parts[at].label, slot) &&
+            string_compare_folded(partlabel, wanted) == 0)
+                return true;
+        return string_compare_folded(partlabel, lifeline_parts[at].label) == 0;
+}
+
 static bool lifeline_part_visit(storage_identity address_to identity, address_any opaque)
 {
         lifeline_firmware address_to firmware = (lifeline_firmware address_to)opaque;
-        p8 wanted[STORAGE_PARTLABEL_ROOM];
         p8 target[HOST_PATH_ROOM];
         bool journal = string_equals(identity->type, "ext4");
+        bool plain = journal || string_equals(identity->type, "vfat") || string_equals(identity->type, "erofs");
 
-        if (!journal && !string_equals(identity->type, "vfat"))
-                return true;
         for (positive at = 0; at < array_count(lifeline_parts); at++)
         {
-                if (firmware->mounted[at] ||
-                    !host_join(wanted, sizeof(wanted), lifeline_parts[at].label,
-                               lifeline_parts[at].slotted ? (string_address)firmware->slot : (string_address) "") ||
-                    string_compare_folded(identity->partlabel, wanted) ||
+                if (!lifeline_part_named(identity->partlabel, at, (string_address)firmware->slot))
+                        continue;
+                firmware->seen[at] = true;
+                if (identity->type[0])
+                        firmware->settled[at] = true;
+                if (firmware->mounted[at] || !plain ||
                     !host_join(target, sizeof(target), LIFELINE_PARTS "/", lifeline_parts[at].label))
                         continue;
                 (void)host_make_directory(target, 0700, true);
@@ -931,6 +946,15 @@ static bool lifeline_part_visit(storage_identity address_to identity, address_an
                                  journal ? "noload" : 0) >= 0;
         }
         return true;
+}
+
+static positive lifeline_mounts(lifeline_firmware address_to firmware)
+{
+        positive count = 0;
+
+        for (positive at = 0; at < array_count(lifeline_parts); at++)
+                count += firmware->mounted[at] ? 1 : 0;
+        return count;
 }
 
 /* A link at LIFELINE_FIRMWARE/name to target, its directories made. */
@@ -1049,6 +1073,20 @@ static bool lifeline_bluetooth_visit(string_address directory, string_address na
         return true;
 }
 
+/* Whether a firmware name is the modem's: the modem is a cellular radio, and
+   radios stay off until the user turns them on, so the loader does not start
+   its remote processor. */
+static bool lifeline_radio_firmware(string_address name)
+{
+        static const p8 modem[] = "modem.";
+        string_address base = name;
+
+        for (string_address at = name; *at; at++)
+                if (*at == '/')
+                        base = at + 1;
+        return string_compare_max(base, modem, sizeof(modem) - 1) == 0;
+}
+
 /* A remote processor that gave up for want of its firmware, started again
    now that its firmware is there. */
 static bool lifeline_remoteproc_visit(string_address directory, string_address name, address_any opaque)
@@ -1061,7 +1099,7 @@ static bool lifeline_remoteproc_visit(string_address directory, string_address n
         if (!host_join(path, sizeof(path), directory, "/", name, "/state") ||
             host_read_kernel(path, value, sizeof(value)) <= 0 || !string_equals(value, "offline") ||
             !host_join(path, sizeof(path), directory, "/", name, "/firmware") ||
-            host_read_kernel(path, value, sizeof(value)) <= 0 ||
+            host_read_kernel(path, value, sizeof(value)) <= 0 || lifeline_radio_firmware(value) ||
             !host_join(firmware, sizeof(firmware), LIFELINE_FIRMWARE "/", value) ||
             system_access_at(AT_FDCWD, firmware, 0) < 0 ||
             !host_join(path, sizeof(path), directory, "/", name, "/state"))
@@ -1070,29 +1108,44 @@ static bool lifeline_remoteproc_visit(string_address directory, string_address n
         return true;
 }
 
-/* True once something was mounted and linked, or there is nothing to do. */
+/*
+        Mounts the partitions as the disk shows them and links their firmware.
+        True once every partition the disk shows is settled (its type is known,
+        so it is mounted or it is a type the loader does not mount), and at
+        least one shows; until then the caller keeps asking, and the settle's
+        last moment ends the wait whatever is missing. A pass that mounts
+        something links again, since the names in the tree may now resolve.
+*/
 static bool lifeline_firmware_take(lifeline_firmware address_to firmware)
 {
-        bool any = false;
+        positive before = lifeline_mounts(firmware);
+        bool shown = false;
 
         storage_each_device(lifeline_part_visit, firmware);
+        if (lifeline_mounts(firmware) != before)
+        {
+                host_state_directory(LIFELINE_FIRMWARE, 0755);
+                host_each_entry(LIFELINE_TREE, lifeline_tree_visit, firmware);
+                for (positive at = 0; at < array_count(lifeline_parts); at++)
+                        if (firmware->mounted[at] && string_equals(lifeline_parts[at].label, "bluetooth"))
+                                host_each_entry(LIFELINE_PARTS "/bluetooth/image", lifeline_bluetooth_visit, firmware);
+                if (firmware->linked)
+                {
+                        lifeline_write("/sys/module/firmware_class/parameters/path", LIFELINE_FIRMWARE);
+                        host_each_entry("/sys/class/remoteproc", lifeline_remoteproc_visit, null);
+                        host_kmsg((string_address[]){"firmware from the phone's own partitions, linked under ",
+                                                     LIFELINE_FIRMWARE, null});
+                }
+        }
         for (positive at = 0; at < array_count(lifeline_parts); at++)
-                any |= firmware->mounted[at];
-        if (!any)
-                return false;
-
-        host_state_directory(LIFELINE_FIRMWARE, 0755);
-        host_each_entry(LIFELINE_TREE, lifeline_tree_visit, firmware);
-        for (positive at = 0; at < array_count(lifeline_parts); at++)
-                if (firmware->mounted[at] && string_equals(lifeline_parts[at].label, "bluetooth"))
-                        host_each_entry(LIFELINE_PARTS "/bluetooth/image", lifeline_bluetooth_visit, firmware);
-        if (!firmware->linked)
-                return true;
-        lifeline_write("/sys/module/firmware_class/parameters/path", LIFELINE_FIRMWARE);
-        host_each_entry("/sys/class/remoteproc", lifeline_remoteproc_visit, null);
-        host_kmsg((string_address[]){"firmware from the phone's own partitions, linked under ",
-                                     LIFELINE_FIRMWARE, null});
-        return true;
+        {
+                if (!firmware->seen[at])
+                        continue;
+                if (!firmware->settled[at])
+                        return false;
+                shown = true;
+        }
+        return shown;
 }
 
 // USB ----------------------------------------------------------------
@@ -2112,6 +2165,12 @@ static DEAD_END fn lifeline_run(void)
                 positive status = 0;
                 bipolar shell;
 
+                //      A role switch to host unbinds the gadget from its
+                //      controller, and the controller comes back as a device
+                //      when the cable is a host's no longer: the gadget is
+                //      bound again here, so the serial ports return with it.
+                if (system_access_at(AT_FDCWD, "/sys/class/udc", 0) >= 0)
+                        (void)lifeline_gadget();
                 if (system_access_at(AT_FDCWD, LIFELINE_SERIAL, 0) >= 0)
                 {
                         shell = lifeline_serial_shell();

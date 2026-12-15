@@ -2531,7 +2531,7 @@
 		};
 
 		remoteproc_adsp: remoteproc@62400000 {
-			compatible = "qcom,sm7150-adsp-pas";
+			compatible = "qcom,sm7150-adsp-pas", "qcom,sm8350-adsp-pas";
 			reg = <0x0 0x62400000 0x0 0x100>;
 
 			interrupts-extended = <&intc GIC_SPI 162 IRQ_TYPE_EDGE_RISING>,
@@ -2707,7 +2707,7 @@
 		};
 
 		remoteproc_cdsp: remoteproc@8300000 {
-			compatible = "qcom,sm7150-cdsp-pas";
+			compatible = "qcom,sm7150-cdsp-pas", "qcom,sm6350-cdsp-pas";
 			reg = <0x0 0x08300000 0x0 0x10000>;
 
 			interrupts-extended = <&intc GIC_SPI 578 IRQ_TYPE_LEVEL_HIGH>,
@@ -2809,7 +2809,7 @@
 		};
 
 		remoteproc_mpss: remoteproc@4080000 {
-			compatible = "qcom,sm7150-mpss-pas";
+			compatible = "qcom,sm7150-mpss-pas", "qcom,sm8350-mpss-pas";
 			reg = <0x0 0x04080000 0x0 0x4040>;
 
 			interrupts-extended = <&intc GIC_SPI 266 IRQ_TYPE_EDGE_RISING>,
