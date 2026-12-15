@@ -1470,7 +1470,9 @@ static bool lifeline_remoteproc_visit(string_address directory, string_address n
         p8 firmware[HOST_PATH_ROOM];
 
         (void)opaque;
-        if (!host_join(path, sizeof(path), directory, "/", name, "/state") ||
+        //      A machine a charger started only charges: its remote processors (the modem, the DSPs) stay off.
+        if (machine_charging_only() ||
+            !host_join(path, sizeof(path), directory, "/", name, "/state") ||
             host_read_kernel(path, value, sizeof(value)) <= 0 || !string_equals(value, "offline") ||
             !host_join(path, sizeof(path), directory, "/", name, "/firmware") ||
             host_read_kernel(path, value, sizeof(value)) <= 0 ||

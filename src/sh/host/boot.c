@@ -225,7 +225,8 @@ static fn host_events_boot(host_settings address_to settings)
 
         bipolar runner;
 
-        if (!settings || !host_settings_count(settings, SPARK_SETTINGS_INIT))
+        //      A machine a charger started runs none of the person's boot commands: it only charges.
+        if (!settings || !host_settings_count(settings, SPARK_SETTINGS_INIT) || machine_charging_only())
                 return;
         //      A fork that failed is no runner at all, and boot goes on without its rules: said, not left as nothing.
         if ((runner = system_fork()) != 0)

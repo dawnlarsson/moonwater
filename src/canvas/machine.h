@@ -37,4 +37,29 @@ static inline int machine_handset(void)
         return known;
 }
 
+/*
+        Whether a charger started the machine, so that it only charges: the kernel reads why from the PMIC (src/moonwater/rules.c,
+        its start) and says it in /sys/module/moonwater/parameters/start. Such a machine brings up only the compositor and its
+        charging screen (src/canvas/ui/charge.c): no radios, no remote processors, no rules of the person's, and its screen goes
+        out a few seconds after it lights. The kernel powers it off when the charger is taken away and starts it again in full
+        when the power key is held. The answer is kept once the kernel knows it (unknown while its PMIC is still coming up).
+*/
+#define MACHINE_START_PATH "/sys/module/moonwater/parameters/start"
+
+static inline int machine_charging_only(void)
+{
+        static int known = -1;
+        char word[16];
+        bipolar got;
+
+        if (known < 0)
+        {
+                got = file_slurp_once_at(AT_FDCWD, (string_address)MACHINE_START_PATH, (p8 address_to)word, sizeof(word));
+                if (got <= 0 || machine_chassis_is(word, got, "unknown", 7))
+                        return got > 0 ? 0 : (known = 0);
+                known = machine_chassis_is(word, got, "charger", 7);
+        }
+        return known;
+}
+
 #endif // MOONWATER_CANVAS_MACHINE_INCLUDED

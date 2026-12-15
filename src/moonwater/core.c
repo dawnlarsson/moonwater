@@ -83,6 +83,14 @@
 #ifdef CONFIG_EFI
 #include <linux/efi.h>
 #endif
+// Why the machine started: a Qualcomm PMIC's power-on block, read through its PMIC's regmap (rules.c rules_start_pmic).
+#include <linux/moduleparam.h>
+#if IS_ENABLED(CONFIG_OF) && IS_ENABLED(CONFIG_REGMAP)
+#include <linux/of.h>
+#include <linux/of_platform.h>
+#include <linux/platform_device.h>
+#include <linux/regmap.h>
+#endif
 
 #ifdef CONFIG_X86_64
 #include <asm/cpufeature.h>

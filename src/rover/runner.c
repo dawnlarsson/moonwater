@@ -113,6 +113,7 @@ static struct
         struct rover_held address_to held; // opens asked before the desktop was up, grown with them
         positive held_room;
         bool desktop_was_up;                     // the desktop has been up this boot: opens are not held for it again
+        bool charge_shown;                       // a machine that only charges: its charging screen was opened on this desktop
         positive helds;
         //      The chords the desktop hears: one for each chord rule, of which a table has at most ROVER_RULES_MOST, the
         //      kernel's bound on a table.
@@ -1007,7 +1008,8 @@ static fn rover_runner_services(void)
         {
                 const struct rover_service address_to service = rover_runner.view.service + which;
                 struct rover_running address_to running = &rover_runner.service[which];
-                bool wanted = rover_service_wanted(&rover_runner.view, which, rover_runner.pages, rover_runner_realtime()) && rover_runner_needs_up(which);
+                bool wanted = rover_service_wanted(&rover_runner.view, which, rover_runner.pages, rover_runner_realtime()) && rover_runner_needs_up(which) &&
+                              (!machine_charging_only() || rover_runner_service_is(which, "compositor") || rover_runner_compositor_needs(which));
 
                 //      One with no pidfd (pidfd_open refused it) is seen to end by its pid.
                 if (running->pid && running->pidfd < 0 &&
@@ -1478,6 +1480,10 @@ static fn rover_runner_fire(const struct rover_event address_to event, p64 chang
 {
         static struct rover_hit hits[ROVER_RULES_MOST];
 
+        //      A machine a charger started only charges: no rule opens, runs or sets anything on it (rover_runner_charge).
+        if (machine_charging_only())
+                return;
+
         for (p8 place = 0; place < ROVER_PLACES; place++)
         {
                 positive made;
@@ -1857,6 +1863,33 @@ static fn rover_runner_held(void)
         rover_runner.helds = 0;
 }
 
+/*
+        A machine a charger started only charges (machine.h machine_charging_only): the compositor and what it needs are its only
+        services, no rule fires, and once the desktop is up its one window is the charging screen (src/canvas/ui/charge.c), opened
+        again if a compositor started again takes it away. The kernel powers it off when the charger goes and starts it again in
+        full when the power key is held.
+*/
+static fn rover_runner_charge(void)
+{
+        string_address argv[2] = {(string_address) "/charge", null};
+        bipolar pid;
+
+        if (!machine_charging_only())
+                return;
+        if (!rover_runner_desktop_up())
+        {
+                rover_runner.charge_shown = false;
+                return;
+        }
+        if (rover_runner.charge_shown)
+                return;
+        rover_runner.charge_shown = true;
+        rover_runner_on_desktop = true;
+        pid = rover_runner_exec(argv, null, "MOONWATER_ASKED=1");
+        if (pid > 0)
+                rover_runner_child(pid);
+}
+
 static fn rover_runner_clocks(p64 now)
 {
         b64 realtime = rover_runner_realtime(), zoned = realtime + clock_local_east(realtime);
@@ -2175,12 +2208,17 @@ static b32 rover_runner_run(bipolar device)
                         radio_recover();
                         usb_recover();
                         locale_recover();
-                        link_keep_machine();
-                        ssh_keep_machine();
+                        //      A machine that only charges listens on no network.
+                        if (!machine_charging_only())
+                        {
+                                link_keep_machine();
+                                ssh_keep_machine();
+                        }
                         last_keep = now;
                 }
                 rover_runner_verdict();
                 rover_runner_services();
+                rover_runner_charge();
                 (void)rover_runner_desktop_up(); // noted each turn: an open is held only while the first desktop comes
                 rover_runner_held();
                 rover_runner_clocks(now);

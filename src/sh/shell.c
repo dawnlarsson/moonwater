@@ -1025,6 +1025,7 @@ SHELL_OPTIMIZE_OS_POP
 #include "../canvas/ui/share.c" // the share app: what a program may share, picked by the person, and the shares stopped
 #include "../canvas/ui/quick.c" // quick settings: the panel's status cell, pressed
 #include "../canvas/ui/power.c" // the power window: the long press's Power off, Restart and Cancel
+#include "../canvas/ui/charge.c" // the charging screen of a machine a charger started
 #endif
 #if MOONWATER_UI_SOFTWARE
 #include "../canvas/ui/software.c"

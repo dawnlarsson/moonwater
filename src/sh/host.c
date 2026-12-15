@@ -77,6 +77,7 @@
 static const char host_commit[] = MOONWATER_COMMIT;
 static const char host_commit_date[] = MOONWATER_COMMIT_DATE;
 
+#include "../canvas/machine.h" // machine_charging_only: a start a charger made, which only charges
 #include "../moonwater/moonwater.c"
 #include "../audio/state.c" // the sound server's page, which bare `moonwater audio` reads
 #include "../moonwater/splash.c" // the boot splash: its file, and the parser the loader checks it with too

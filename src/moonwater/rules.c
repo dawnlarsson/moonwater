@@ -1287,6 +1287,168 @@ static void rules_device(struct bind_handle *bind, bool added)
         rules_fire(&event, sets, count, event.when);
 }
 
+// ---- the start: why the machine was switched on -----------------------------------
+
+/*
+        Why the machine started, as its power hardware latched it. A Qualcomm
+        PMIC's power-on block (qcom,pm8916-pon, pm8941-pon and pm8998-pon, the
+        PON of the phones from the msm8916 to the sm8250) keeps the reason for
+        the last power-on in PON_REASON1, its base + 0x08, and a warm reset's in
+        WARM_RESET_REASON1, base + 0x0a, until the next: the power key (KPDPWR,
+        bit 7), a charger (CBLPWR bit 6, USB_CHG bit 4, DC_CHG bit 3), the
+        RTC's alarm (bit 2), the return of a lost supply (SMPL, bit 1) or a
+        reset (PS_HOLD's hard reset, bit 0, which a reboot is). A reset wins,
+        then the key, then the alarm, so a start is a charger's only when a
+        charger alone made it.
+
+        A machine a charger started only charges: with a cable in, the PMIC
+        switches a phone that was powered off on again, so one that came up in
+        full there never stayed off. It brings up only what charging and its
+        screen need (the runner holds the rest back, machine.h's
+        machine_charging_only), it is powered off when the charger is taken
+        away (rules_charge_watch), and a hold of its power key starts it again
+        in full (rules_charge_hold): a reboot, whose start is a reset's.
+
+        moonwater.start=key|charger|reset|alarm|other on the kernel's command
+        line says it in place of the hardware. /sys/module/moonwater/parameters/start
+        answers it: unknown while the PMIC has not come up, other on a machine
+        with no such block, where nothing here changes anything.
+*/
+enum { RULES_START_UNKNOWN, RULES_START_KEY, RULES_START_CHARGER, RULES_START_RESET, RULES_START_ALARM, RULES_START_OTHER };
+
+static const char *const rules_start_names[] = {"unknown", "key", "charger", "reset", "alarm", "other"};
+
+#define RULES_PON_REASON 0x08u // PON_REASON1, from the block's base
+#define RULES_PON_WARM 0x0au   // WARM_RESET_REASON1
+#define RULES_PON_RESET 0x01u
+#define RULES_PON_ALARM 0x04u
+#define RULES_PON_CHARGER 0x58u // DC_CHG, USB_CHG and CBLPWR
+#define RULES_PON_KEY 0x80u
+
+static int rules_start_why; // RULES_START_*: unknown until the PMIC answers once, or the command line said
+static DEFINE_MUTEX(rules_start_lock);
+#if IS_REACHABLE(CONFIG_POWER_SUPPLY)
+static struct work_struct rules_charge_look; // the supplies read again once a charger's start is known (rules_charge_watch)
+#endif
+
+static int rules_start_pmic(void)
+{
+#if IS_ENABLED(CONFIG_OF) && IS_ENABLED(CONFIG_REGMAP)
+        static const char *const blocks[] = {"qcom,pm8998-pon", "qcom,pm8941-pon", "qcom,pm8916-pon"};
+        struct device_node *node = null;
+        struct platform_device *device;
+        struct regmap *map;
+        unsigned int reason = 0, warm = 0;
+        u32 base = 0;
+        int named;
+
+        for (positive at = 0; at < array_count(blocks) && !node; at++)
+                node = of_find_compatible_node(null, null, blocks[at]);
+        if (!node)
+                return RULES_START_OTHER;
+        if (!of_device_is_available(node))
+        {
+                of_node_put(node);
+                return RULES_START_OTHER;
+        }
+        named = of_property_read_u32(node, "reg", &base);
+        device = of_find_device_by_node(node);
+        of_node_put(node);
+        if (named)
+        {
+                if (device)
+                        put_device(&device->dev);
+                return RULES_START_OTHER;
+        }
+        //      The block's registers are its PMIC's, the regmap of the device it hangs from; neither is there before they probe.
+        if (!device)
+                return RULES_START_UNKNOWN;
+        map = device->dev.parent ? dev_get_regmap(device->dev.parent, null) : null;
+        put_device(&device->dev);
+        if (!map || regmap_read(map, base + RULES_PON_REASON, &reason) || regmap_read(map, base + RULES_PON_WARM, &warm))
+                return RULES_START_UNKNOWN;
+        pr_info("[moonwater] power-on reason 0x%02x, warm reset reason 0x%02x\n", reason & 0xff, warm & 0xff);
+        return warm || (reason & RULES_PON_RESET) ? RULES_START_RESET
+               : reason & RULES_PON_KEY           ? RULES_START_KEY
+               : reason & RULES_PON_ALARM         ? RULES_START_ALARM
+               : reason & RULES_PON_CHARGER       ? RULES_START_CHARGER
+                                                  : RULES_START_OTHER;
+#else
+        return RULES_START_OTHER;
+#endif
+}
+
+//      Why the machine started, read from the PMIC until it answers once. Process context: the PMIC's bus sleeps.
+static int rules_started_by(void)
+{
+        int why;
+
+        mutex_lock(&rules_start_lock);
+        if (!rules_start_why)
+        {
+                rules_start_why = rules_start_pmic();
+                if (rules_start_why == RULES_START_CHARGER)
+                {
+                        pr_info("[moonwater] started by a charger: the machine only charges until the power key is held\n");
+#if IS_REACHABLE(CONFIG_POWER_SUPPLY)
+                        //      The supplies read before this was known did not count the charger as seen: read again.
+                        if (rules_started)
+                                schedule_work(&rules_charge_look);
+#endif
+                }
+                else if (rules_start_why)
+                        pr_info("[moonwater] started by: %s\n", rules_start_names[rules_start_why]);
+        }
+        why = rules_start_why;
+        mutex_unlock(&rules_start_lock);
+        return why;
+}
+
+/*
+        The power key held on a machine that only charges: it starts again in
+        full, by the orderly reboot a rule's reboot takes. True when it was
+        that, and the hold's own line is not run.
+*/
+static bool rules_charge_hold(void)
+{
+        unsigned long flags;
+
+        if (!rules_started || rules_started_by() != RULES_START_CHARGER)
+                return false;
+        pr_info("[moonwater] the power key held on a machine that only charges: it starts again in full\n");
+        raw_spin_lock_irqsave(&rules_lock, flags);
+        rules_stop_locked(rules_prim[RP_REBOOT], "power hold");
+        raw_spin_unlock_irqrestore(&rules_lock, flags);
+        irq_work_queue(&rules_irq);
+        return true;
+}
+
+static int rules_start_param_set(const char *value, const struct kernel_param *kp)
+{
+        (void)kp;
+        for (positive at = RULES_START_KEY; at < array_count(rules_start_names); at++)
+                if (sysfs_streq(value, rules_start_names[at]))
+                {
+                        WRITE_ONCE(rules_start_why, (int)at);
+                        return 0;
+                }
+        return -EINVAL;
+}
+
+static int rules_start_param_get(char *buffer, const struct kernel_param *kp)
+{
+        (void)kp;
+        return sysfs_emit(buffer, "%s\n", rules_start_names[rules_started_by()]);
+}
+
+static const struct kernel_param_ops rules_start_ops = {
+        .set = rules_start_param_set, .get = rules_start_param_get,
+};
+
+#undef MODULE_PARAM_PREFIX
+#define MODULE_PARAM_PREFIX "moonwater."
+module_param_cb(start, &rules_start_ops, null, 0444);
+
 // ---- power ----------------------------------------------------------------------
 
 #if IS_REACHABLE(CONFIG_POWER_SUPPLY)
@@ -1465,6 +1627,58 @@ static void rules_battery_watch(const struct rules_power_seen *seen)
         }
 }
 
+/*
+        A machine that only charges (a charger started it) is powered off when
+        its charger is taken away: when no supply is online any more after one
+        was, read again RULES_CHARGE_GONE later, so a cable that bounces, or a
+        port that changes its role, keeps it. Before a supply has been seen
+        online none is waited for: a charger's driver that probes after the
+        battery's is no charger taken away.
+*/
+#define RULES_CHARGE_GONE (3 * HZ)
+static struct delayed_work rules_charge_work;
+static b32 rules_charge_seen; // a supply was online since the start, guarded by rules_power_lock
+
+static void rules_charge_expire(struct work_struct *work)
+{
+        struct rules_power_seen seen = {0};
+        unsigned long flags;
+
+        (void)work;
+        mutex_lock(&rules_power_lock);
+        power_supply_for_each_psy(&seen, rules_power_each);
+        if (rules_charge_seen && !seen.mains)
+        {
+                pr_info("[moonwater] the charger was taken from a machine that only charges: it powers off\n");
+                raw_spin_lock_irqsave(&rules_lock, flags);
+                rules_stop_locked(rules_prim[RP_POWEROFF], "charger");
+                raw_spin_unlock_irqrestore(&rules_lock, flags);
+                irq_work_queue(&rules_irq);
+        }
+        mutex_unlock(&rules_power_lock);
+}
+
+static void rules_power_read(void);
+
+static void rules_charge_look_run(struct work_struct *work)
+{
+        (void)work;
+        rules_power_read();
+}
+
+static void rules_charge_watch(const struct rules_power_seen *seen)
+{
+        if (rules_started_by() != RULES_START_CHARGER)
+                return;
+        if (seen->mains)
+        {
+                rules_charge_seen = true;
+                cancel_delayed_work(&rules_charge_work);
+        }
+        else if (rules_charge_seen)
+                schedule_delayed_work(&rules_charge_work, RULES_CHARGE_GONE);
+}
+
 static void rules_power_read_locked(void);
 
 static void rules_power_read(void)
@@ -1484,6 +1698,7 @@ static void rules_power_read_locked(void)
 
         power_supply_for_each_psy(&seen, rules_power_each);
         rules_battery_watch(&seen);
+        rules_charge_watch(&seen);
         source = seen.battery && !seen.mains ? 1 : 0;
         sets[0] = (struct rules_change){RS_SOURCE, source};
         sets[1] = (struct rules_change){RS_PERCENT, seen.percent};
@@ -1988,6 +2203,10 @@ static void rules_start(void)
         INIT_WORK(&rules_stop_work, rules_stop_run);
         INIT_DELAYED_WORK(&rules_stop_watchdog, rules_stop_force);
         INIT_DELAYED_WORK(&rules_battery_work, rules_battery_expire);
+#if IS_REACHABLE(CONFIG_POWER_SUPPLY)
+        INIT_DELAYED_WORK(&rules_charge_work, rules_charge_expire);
+        INIT_WORK(&rules_charge_look, rules_charge_look_run);
+#endif
         rules_states_find();
         rules_primitives_find();
         for (positive event = 1; event <= SPARK_BIND_EVENTS; event++)
@@ -2010,6 +2229,7 @@ static void rules_start(void)
         rules_ring->slots = ROVER_RING_SLOTS;
         rules_ring->record = ROVER_RECORD_BYTES;
         rules_started = true;
+        (void)rules_started_by(); // said in the log now when the PMIC is up already, else at the first read that finds it
 
 #if IS_REACHABLE(CONFIG_POWER_SUPPLY)
         power_supply_reg_notifier(&rules_power_nb);
@@ -2044,6 +2264,10 @@ static void rules_stop(void)
         cancel_work_sync(&rules_stop_work);
         cancel_delayed_work_sync(&rules_stop_watchdog);
         cancel_delayed_work_sync(&rules_battery_work);
+#if IS_REACHABLE(CONFIG_POWER_SUPPLY)
+        cancel_work_sync(&rules_charge_look);
+        cancel_delayed_work_sync(&rules_charge_work);
+#endif
         if (cpu_latency_qos_request_active(&rules_qos))
                 cpu_latency_qos_remove_request(&rules_qos);
         rcu_barrier();

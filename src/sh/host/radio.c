@@ -3886,6 +3886,9 @@ static fn radio_restore_now(void)
 */
 static fn radio_restore(void)
 {
+        //      A machine a charger started only charges: its radios stay off (machine.h machine_charging_only).
+        if (machine_charging_only())
+                return;
         bipolar child = host_machine_self && radio_child <= 0 ? system_fork() : -1;
 
         if (child > 0)
@@ -3903,8 +3906,8 @@ static fn radio_recover(void)
         p8 verdict[HOST_NAME_ROOM + 16];
 
         radio_reap();
-        if (host_read_word(HOST_VERDICT, verdict, sizeof(verdict)) >= 0 &&
-            string_has_prefix(verdict, "ask "))
+        if (machine_charging_only() || (host_read_word(HOST_VERDICT, verdict, sizeof(verdict)) >= 0 &&
+                                        string_has_prefix(verdict, "ask ")))
                 return;
 
         radio_internet_copy();

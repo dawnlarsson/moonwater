@@ -25660,6 +25660,52 @@ static int ui_power_lay(struct ui_view address_to view, struct ui address_to ui,
         return ui_view_end(view);
 }
 
+/* ---- the charging screen: what a machine a charger started shows, and all it shows (canvas/machine.h machine_charging_only) ---- */
+
+#define UI_CHARGE_FIGURE 64 // the percent's size, in points
+
+struct ui_charge_words
+{
+        char percent[16]; // 62%, or nothing when no battery says
+        char state[96];   // Charging, with the time to full where the battery gives it; Charged; Not charging
+};
+
+// What the battery says now, in the charging screen's words.
+static fn ui_charge_read(struct ui_charge_words address_to words)
+{
+        struct battery_state battery;
+        int minutes;
+
+        words->percent[0] = 0;
+        string_copy_bounded((string_address)words->state, (string_address)language_of("Charging"), sizeof(words->state));
+        if (!battery_read(null, &battery) || !battery.present)
+                return;
+        if (battery.percent >= 0)
+                language_format(words->percent, sizeof(words->percent), "%d%%", (long)battery.percent);
+        if (battery.charging == BATTERY_FULL)
+                string_copy_bounded((string_address)words->state, (string_address)language_of("Charged"), sizeof(words->state));
+        else if (battery.charging == BATTERY_NOT_CHARGING || battery.charging == BATTERY_DISCHARGING)
+                string_copy_bounded((string_address)words->state, (string_address)language_of("Not charging"), sizeof(words->state));
+        else if ((minutes = battery_minutes_full((string_address)battery.name)) >= 0)
+                language_format(words->state, sizeof(words->state), language_of("Charging, full in %d h %d min"), (long)(minutes / 60),
+                                (long)(minutes % 60));
+}
+
+// The charging screen as a tree, width wide and limit tall (ui_view_begin's): the percent, how it charges, and the way to start in full.
+static int ui_charge_lay(struct ui_view address_to view, struct ui address_to ui, const struct ui_charge_words address_to words, int width,
+                         int limit)
+{
+        ui_view_begin(view, ui, width, limit);
+        ui_col(.class = "middle badge gap2", .grow = 1)
+        {
+                if (words->percent[0])
+                        ui_text(words->percent, .class = "figure", .size = UI_CHARGE_FIGURE);
+                ui_text(words->state, .class = "title");
+                ui_text(language_of("Hold the power key to start"), .class = "caption");
+        }
+        return ui_view_end(view);
+}
+
 /* A terminal tab's far end and shell go on in a terminal window of their own (/terminal -p FD,PID[,SCREEN]): the descriptors are kept
    open across that one start (every other stays close-on-exec), and the caller closes its own copies after. SCREEN, when not -1, holds
    the bytes that draw the tab as it was, read by the new window before the shell. */

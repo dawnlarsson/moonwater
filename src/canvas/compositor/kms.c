@@ -1760,6 +1760,7 @@ static int compositor_vrr_set(int on)
         (session.c's specs), 0 is never for either, and the screen is looked at once a second.
 */
 static int compositor_mobile_handset(void); // mobile.c: a phone or tablet, read once
+#define COMPOSITOR_CHARGE_IDLE 5u          // seconds a machine that only charges keeps its charging screen lit
 static struct compositor_screen_state
 {
         unsigned int hold_ms;  // the power key's hold, which the kernel's bind engine has (session.c sends it)
@@ -1831,6 +1832,10 @@ static int compositor_screen_on_battery(void)
 static positive compositor_screen_tick(positive now)
 {
         const positive second = 1000000000ull;
+        //      A machine a charger started only charges (machine.h): its charging screen goes out COMPOSITOR_CHARGE_IDLE after it
+        //      lit, whatever the setting, and the machine never sleeps; the power key's tap lights it again.
+        int charging_only = machine_charging_only();
+        unsigned int idle = charging_only ? COMPOSITOR_CHARGE_IDLE : compositor_screen.idle;
 
         if (!compositor_mobile_handset())
                 return 0;
@@ -1841,10 +1846,10 @@ static positive compositor_screen_tick(positive now)
                 compositor_screen.input_at = now;
         if (!compositor.dark)
         {
-                if (compositor_screen.idle && now - compositor_screen.input_at >= (positive)compositor_screen.idle * second)
+                if (idle && now - compositor_screen.input_at >= (positive)idle * second)
                         compositor_screen.input_at = now, compositor_screen_off();
         }
-        else if (compositor_screen.sleep && !compositor_screen.slept &&
+        else if (!charging_only && compositor_screen.sleep && !compositor_screen.slept &&
                  now - compositor_screen.dark_at >= (positive)compositor_screen.sleep * second &&
                  (compositor_screen.charging || compositor_screen_on_battery()))
         {
@@ -1853,8 +1858,8 @@ static positive compositor_screen_tick(positive now)
         }
         //      Lit, it wakes the loop again only if an idle time is set; dark, only while a sleep is still to come.
         if (!compositor.dark)
-                return compositor_screen.idle ? compositor_screen.due : 0;
-        return compositor_screen.sleep && !compositor_screen.slept ? compositor_screen.due : 0;
+                return idle ? compositor_screen.due : 0;
+        return !charging_only && compositor_screen.sleep && !compositor_screen.slept ? compositor_screen.due : 0;
 }
 
 // Display DPMS off/on via /run/moonwater/display-off.

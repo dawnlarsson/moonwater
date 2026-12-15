@@ -1077,6 +1077,7 @@ static struct windows_owner windows_owner_held[WINDOWS];
 #include "compositor/scanout.c" // what the card scans out: a window straight from its buffer, the record, the flip and its time, the planes, a turned screen
 #include "compositor/gpu_host.c" // the card's part of a present: the render node's state, the scene and the window lists drawn on it, its hangs and its wake
 #include "compositor/present.c" // a present: the metrics, the loop's tick and the frame composed and shown
+#include "machine.h"        // machine_handset and machine_charging_only, which kms.c's screen clock reads too
 #include "compositor/kms.c" // the card: the displays and their modes, the scanouts and plates, the space taken, the card found and opened, the cursor plane
 #include "compositor/session.c" // the session: a machine that slept, the settings read and published, the input devices found, the doors and their threads
 #include "compositor/manage.c" // the windows: the stack and the keys, grips and dividers, tiles and the grid, places, a row taken and let go, the keyboard on the screen, the clipboard, popups

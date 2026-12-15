@@ -1338,6 +1338,8 @@ void moonwater_bind_fire(unsigned int event)
         moonwater_rules_spark(event);
 }
 
+static bool rules_charge_hold(void); // rules.c: the power key held on a machine a charger started
+
 /*
         The hold timer ran out with the key still down: the hold event fires, once, and the release that comes later is not a press
         of the row. A release that won the race has already taken the press, so the timer finds nothing to do.
@@ -1346,7 +1348,8 @@ static void bind_hold_expire(struct work_struct *work)
 {
         struct bind_row *row = container_of(to_delayed_work(work), struct bind_row, hold);
 
-        if (atomic_cmpxchg(&row->hold_state, BIND_HOLD_WAITING, BIND_HOLD_FIRED) == BIND_HOLD_WAITING)
+        if (atomic_cmpxchg(&row->hold_state, BIND_HOLD_WAITING, BIND_HOLD_FIRED) == BIND_HOLD_WAITING &&
+            !(row->hold_event == SPARK_BIND_POWER_HOLD && rules_charge_hold()))
                 bind_fire(row->hold_event);
 }
 
