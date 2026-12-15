@@ -32,8 +32,10 @@
         The id of a version 0 to 2 header is the SHA-1 mkbootimg puts there:
         the kernel, the ramdisk and the second stage, each followed by its
         size, and the device tree with its size when there is one (a QCDT
-        table in the place osm0sis's mkbootimg hashes its --dt). Versions
-        3 and 4 have no id. A command line longer than 511 bytes is cut at
+        table in the place osm0sis's mkbootimg hashes its --dt). A stock
+        image whose id is SHA-256 (bytes past 20 not all zero) gets a
+        SHA-256 id, as magiskboot keeps it. Versions 3 and 4 have no id. A
+        command line longer than 511 bytes is cut at
         byte 511, as AOSP mkbootimg cuts it: the first 511 bytes are cmdline,
         and the rest, from byte 511 on, is extra_cmdline. The two read back
         as one line.
@@ -48,8 +50,11 @@
         SEANDROIDENFORCE after the last section, where a Samsung bootloader
         looks for them. page=N sets a version 0 to 2 image's page (a power
         of two from 2 KiB to 64 KiB) and base=ADDR the base its load
-        addresses are offsets from (version 0 to 2 only). Any other option
-        is refused.
+        addresses are offsets from (version 0 to 2 only). os=A.B.C and
+        patch=YYYY-MM set the os_version and patch level a bootloader may
+        compare with the phone's own (a patch level older than the phone's
+        is refused by some bootloaders); without them both are 0. Any other
+        option is refused.
 */
 #define BOOTIMG_MAGIC "ANDROID!"
 #define BUILD_VENDOR_MAGIC "VNDRBOOT"
@@ -177,6 +182,12 @@ static string_address build_bootimg_read(build_mapped address_to image, build_bo
         //      field read below is inside the file.
         if (image->size < 1660)
                 return "it is shorter than an Android header";
+        //      The wrappers other vendors put in front of an image are named,
+        //      so the refusal says what is there.
+        if (!memory_compare(h, "DHTB", 4))
+                return "it starts with a DHTB header, a wrapper in front of the image, which pack does not strip";
+        if (!memory_compare(h, "\177ELF", 4))
+                return "it is an ELF file, which some vendors' boot images are, and pack does not unwrap";
         if (memory_compare(h, BOOTIMG_MAGIC, 8))
                 return "it has no ANDROID! magic at its start";
         //      Every version keeps header_version at 40, and only v3 and v4
@@ -372,9 +383,10 @@ static fn build_id_section(digest_state address_to sha, p8 address_to bytes, pos
 //      set by its word, and the numbers by page= and base=.
 typedef struct build_bootimg_options
 {
-        bool append, mtk, seandroid, page_set, base_set;
+        bool append, mtk, seandroid, page_set, base_set, os_set, patch_set;
         positive page;
         p64 base;
+        p32 os, patch;
 } build_bootimg_options;
 
 #define BUILD_MTK_HEADER 512
@@ -383,6 +395,10 @@ typedef struct build_bootimg_options
 #define BUILD_SEANDROID "SEANDROIDENFORCE"
 #define BUILD_SEANDROID_BYTES 16
 #define BUILD_BASE_ROOM 0xefffffffu
+#define BUILD_FDT_MAGIC 0xd00dfeedu
+#define BUILD_LZ4_LEGACY 0x184c2102u
+#define BUILD_LZ4_FRAME 0x184d2204u
+#define BUILD_LZ4_UNCOMPRESSED 0x80000000u
 
 //      A decimal or 0x hexadecimal number of up to 64 bits, into out. False
 //      when the text is not one, or does not fit.
@@ -416,6 +432,58 @@ static bool build_spec_number(string_address text, positive length, p64 address_
                 value = value * radix + digit;
         }
         *out = value;
+        return true;
+}
+
+//      A version for os=, as A, A.B or A.B.C with each number under 128, packed
+//      as mkbootimg packs it: 7 bits each, the first highest.
+static bool build_spec_os(string_address text, positive length, p32 address_to out)
+{
+        p32 field[3] = {0, 0, 0};
+        positive part = 0, digits = 0;
+
+        for (positive at = 0; at < length; at++)
+        {
+                p8 c = (p8)text[at];
+
+                if (c == '.')
+                {
+                        if (!digits || part == 2)
+                                return false;
+                        part++;
+                        digits = 0;
+                        continue;
+                }
+                if (c < '0' || c > '9' || digits == 3)
+                        return false;
+                field[part] = field[part] * 10 + (p32)(c - '0');
+                if (field[part] > 127)
+                        return false;
+                digits++;
+        }
+        if (!digits)
+                return false;
+        *out = field[0] << 14 | field[1] << 7 | field[2];
+        return true;
+}
+
+//      A patch level for patch=, as YYYY-MM or YYYY-MM-DD from 2000 to 2127 and
+//      months 1 to 12, packed as mkbootimg packs it: the year less 2000 over
+//      the month, 4 bits. The day is not kept, as mkbootimg does not keep it.
+static bool build_spec_patch(string_address text, positive length, p32 address_to out)
+{
+        positive year, month;
+
+        if ((length != 7 && length != 10) || text[4] != '-' || (length == 10 && text[7] != '-'))
+                return false;
+        for (positive at = 0; at < length; at++)
+                if (at != 4 && at != 7 && (text[at] < '0' || text[at] > '9'))
+                        return false;
+        year = (positive)((text[0] - '0') * 1000 + (text[1] - '0') * 100 + (text[2] - '0') * 10 + (text[3] - '0'));
+        month = (positive)((text[5] - '0') * 10 + (text[6] - '0'));
+        if (year < 2000 || year > 2127 || month < 1 || month > 12)
+                return false;
+        *out = (p32)((year - 2000) << 4 | month);
         return true;
 }
 
@@ -473,8 +541,30 @@ static string_address build_spec_options(string_address spec, positive length, b
                         o->base_set = true;
                         o->base = value;
                 }
+                else if (n >= 3 && !memory_compare(spec + start, "os=", 3))
+                {
+                        p32 packed = 0;
+
+                        if (o->os_set)
+                                return "os is given twice";
+                        if (!build_spec_os(spec + start + 3, n - 3, address_of packed))
+                                return "os is not A, A.B or A.B.C with each number under 128";
+                        o->os_set = true;
+                        o->os = packed;
+                }
+                else if (n >= 6 && !memory_compare(spec + start, "patch=", 6))
+                {
+                        p32 packed = 0;
+
+                        if (o->patch_set)
+                                return "patch is given twice";
+                        if (!build_spec_patch(spec + start + 6, n - 6, address_of packed))
+                                return "patch is not YYYY-MM or YYYY-MM-DD, from 2000 to 2127 and months 1 to 12";
+                        o->patch_set = true;
+                        o->patch = packed;
+                }
                 else
-                        return "an option is not append, mtk, seandroid, page=N or base=ADDR";
+                        return "an option is not append, mtk, seandroid, page=N, base=ADDR, os=A.B.C or patch=YYYY-MM";
                 at = stop;
         }
         return null;
@@ -496,6 +586,155 @@ static fn build_mtk_header(p8 address_to at, positive payload, string_address na
         build_put32(at + 4, (p32)payload);
         memory_fill(at + 8, 0, BUILD_MTK_NAME);
         memory_copy(at + 8, name, string_length(name));
+}
+
+//      Where a kernel's gzip member ends. A device tree appended to it (an
+//      Image.gz-dtb, from cat) starts where it ends: the first flattened tree
+//      whose chain of trees runs to the file's end. Without one, the member
+//      runs to the file's end.
+static positive build_gzip_end(p8 address_to bytes, positive size)
+{
+        for (positive at = 18; at + 8 <= size; at++)
+        {
+                positive pos = at;
+
+                if (build_be32(bytes + at) != BUILD_FDT_MAGIC)
+                        continue;
+                while (pos + 8 <= size && build_be32(bytes + pos) == BUILD_FDT_MAGIC)
+                {
+                        positive total = build_be32(bytes + pos + 4);
+
+                        if (total < 40 || total > size - pos)
+                                break;
+                        pos += total;
+                }
+                if (pos == size)
+                        return at;
+        }
+        return size;
+}
+
+//      Adds the byte count an LZ4 length extension holds to value, and moves
+//      at past it. False when the block ends inside the extension.
+static bool build_lz4_extend(p8 address_to bytes, positive size, positive address_to at, positive address_to value)
+{
+        p8 n;
+
+        do
+        {
+                if (*at >= size)
+                        return false;
+                n = bytes[*at];
+                (*at)++;
+                *value += n;
+        } while (n == 255);
+        return true;
+}
+
+//      The bytes one LZ4 block unpacks to, counted from its sequences without
+//      copying them. False when the sequences do not reach the block's end
+//      exactly, or a match has offset 0.
+static bool build_lz4_block(p8 address_to bytes, positive size, positive address_to total)
+{
+        positive at = 0, produced = 0;
+
+        while (at < size)
+        {
+                positive literals = bytes[at] >> 4, match = bytes[at] & 15;
+
+                at++;
+                if (literals == 15 && !build_lz4_extend(bytes, size, address_of at, address_of literals))
+                        return false;
+                if (size - at < literals)
+                        return false;
+                at += literals;
+                produced += literals;
+                //      The last sequence has literals and no match, and the
+                //      block ends with them.
+                if (at == size)
+                        break;
+                if (size - at < 2 || (!bytes[at] && !bytes[at + 1]))
+                        return false;
+                at += 2;
+                if (match == 15 && !build_lz4_extend(bytes, size, address_of at, address_of match))
+                        return false;
+                produced += match + 4;
+        }
+        *total = produced;
+        return produced > 0;
+}
+
+//      The size an LZ4 kernel unpacks to, from its legacy stream (what Linux's
+//      Image.lz4 is) or its frame: each block's sequences are counted. False
+//      when a block does not parse, or the stream is empty.
+static bool build_lz4_unpacked(p8 address_to bytes, positive size, positive address_to out)
+{
+        positive at, total = 0;
+        bool frame;
+        p32 flags = 0;
+
+        if (size < 8)
+                return false;
+        frame = build_le32(bytes) == BUILD_LZ4_FRAME;
+        if (frame)
+        {
+                flags = bytes[4];
+                if (flags >> 6 != 1)
+                        return false;
+                //      The frame header: magic, FLG, BD, then the content size
+                //      and dictionary id its flags name, and HC.
+                at = 6 + ((flags & 8) ? 8 : 0) + ((flags & 1) ? 4 : 0) + 1;
+                if (at > size)
+                        return false;
+        }
+        else
+                at = 4;
+        for (;;)
+        {
+                p32 n;
+                positive block = 0;
+
+                if (!frame && at == size)
+                        break;
+                if (size - at < 4)
+                        return false;
+                n = build_le32(bytes + at);
+                at += 4;
+                if (frame && n == 0)
+                        break;
+                if (n & BUILD_LZ4_UNCOMPRESSED)
+                {
+                        n &= ~BUILD_LZ4_UNCOMPRESSED;
+                        if (size - at < n)
+                                return false;
+                        block = n;
+                }
+                else
+                {
+                        if (n == 0 || size - at < n || !build_lz4_block(bytes + at, n, address_of block))
+                                return false;
+                }
+                total += block;
+                at += n;
+                if (frame && (flags & 16))
+                {
+                        if (size - at < 4)
+                                return false;
+                        at += 4;
+                }
+        }
+        *out = total;
+        return total > 0;
+}
+
+//      Whether a version 0 to 2 id is SHA-256: its bytes past the 20 of SHA-1
+//      are not all zero.
+static bool build_id_is_sha256(p8 address_to id)
+{
+        for (positive at = 20; at < 32; at++)
+                if (id[at])
+                        return true;
+        return false;
 }
 
 static b32 build_bootimg(string_address out, string_address stock_path, string_address kernel_path,
@@ -530,6 +769,7 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
                         return build_die("bootimg: a version 3 or 4 image's page is 4096, as mkbootimg hardcodes it");
                 if (o.page_set)
                         b.page = (p32)o.page;
+                b.os_version = (o.os << 11) | o.patch;
                 b.kernel_addr = (p32)(o.base + 0x00008000);
                 b.ramdisk_addr = (p32)(o.base + 0x01000000);
                 b.second_addr = (p32)(o.base + 0x00f00000);
@@ -589,6 +829,9 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
                 return build_die("bootimg: +append puts the device tree at the end of the kernel, and there is none");
         if (o.append && qcdt)
                 return build_die("bootimg: +append does not take a QCDT table, which is a version 0 image's second stage");
+        if (b.version == 2 && !dtb.size)
+                return build_die("bootimg: a version 2 image has its device tree in a section of its own, and none was "
+                                 "given; give the dtb, or +append it to the kernel");
         if (b.version >= 3 && dtb.size && !appended)
                 return build_die("bootimg: a version 3 or 4 image has no device tree section: its device tree is in "
                                  "vendor_boot (vendorbootimg), or +append puts it at the end of the kernel");
@@ -604,15 +847,34 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
         //      what the kernel clears after itself, in whole 16 MiB steps. A
         //      gzip trailer that gives less than the file is not one gzip
         //      stream whose size is known, so it is refused.
+        //      Three kinds are read: gzip (the trailer's size, from the gzip
+        //      member's end, which an appended device tree moves), LZ4 (its
+        //      blocks are counted), and an arm64 Image, whose header gives the
+        //      image_size that counts the bss the kernel clears. Anything else
+        //      is taken as its file size.
         bool gzip = kernel.size > 18 && kernel.bytes[0] == 0x1f && kernel.bytes[1] == 0x8b && kernel.bytes[2] == 8;
+        bool lz4 = kernel.size >= 4 && (build_le32(kernel.bytes) == BUILD_LZ4_LEGACY ||
+                                        build_le32(kernel.bytes) == BUILD_LZ4_FRAME);
         positive unpacked = kernel.size;
 
         if (gzip)
         {
-                unpacked = build_le32(kernel.bytes + kernel.size - 4);
-                if (unpacked < kernel.size)
-                        return build_die("bootimg: the kernel's gzip trailer gives a size smaller than the file, "
+                positive member = build_gzip_end(kernel.bytes, kernel.size);
+
+                unpacked = build_le32(kernel.bytes + member - 4);
+                if (unpacked < member)
+                        return build_die("bootimg: the kernel's gzip trailer gives a size smaller than its gzip stream, "
                                          "so it is not one gzip stream and where it unpacks is not known");
+        }
+        else if (lz4 && !build_lz4_unpacked(kernel.bytes, kernel.size, address_of unpacked))
+                return build_die("bootimg: the kernel is LZ4 but its blocks do not parse as one LZ4 stream, so where "
+                                 "it unpacks is not known; give the kernel as gzip or raw");
+        else if (kernel.size >= 64 && !memory_compare(kernel.bytes + 56, "ARM\x64", 4))
+        {
+                p64 image_size = build_le64(kernel.bytes + 16);
+
+                if (image_size > unpacked)
+                        unpacked = image_size > 0xffffffffu ? 0xffffffffu : (positive)image_size;
         }
         p64 top = b.kernel_addr + (p64)unpacked * 5 / 4;
         top = (top + 0xffffff) & ~(p64)0xffffff;
@@ -713,7 +975,9 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
         {
                 digest_state sha;
 
-                digest_open(address_of sha, DIGEST_SHA1, 20);
+                bool wide = build_id_is_sha256(b.id);
+
+                digest_open(address_of sha, wide ? DIGEST_SHA256 : DIGEST_SHA1, wide ? 32 : 20);
                 build_id_section(address_of sha, h + page, kernel_section);
                 build_id_section(address_of sha, h + ramdisk_at, ramdisk_section);
                 build_id_section(address_of sha, null, 0);
@@ -1034,7 +1298,6 @@ static b32 build_vendorbootimg(string_address out, string_address header, string
 #define BUILD_QCDT_VERSION 3
 #define BUILD_QCDT_PAGE 2048
 #define BUILD_QCDT_ENTRY 40
-#define BUILD_FDT_MAGIC 0xd00dfeedu
 #define BUILD_QCDT_MSM "qcom,msm-id"
 #define BUILD_QCDT_BOARD "qcom,board-id"
 #define BUILD_QCDT_PMIC "qcom,pmic-id"
