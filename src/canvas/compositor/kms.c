@@ -975,6 +975,8 @@ static void compositor_crtc_off(unsigned int crtc)
 {
         struct compositor_crtc off = {0, 0, crtc, 0, 0, 0, 0, 0, {0}};
 
+        if (!crtc) // a screen of a card that went away: its crtc is none of this card's
+                return;
         system_control(compositor.card, COMPOSITOR_SETCRTC, address_of off);
 }
 
@@ -1238,8 +1240,9 @@ static b32 compositor_space_take(int first)
                 }
 
                 // A space of another size is another scanout; the one before is given back once no crtc shows it. So is a set of screens of another count
-                // (the spare's framebuffers of each screen are made for the count they had).
-                if (first || box[2] != compositor.width || box[3] != compositor.height || lit != compositor.outputs)
+                // (the spare's framebuffers of each screen are made for the count they had), and a card that has none yet (one taken in place of
+                // a card that went away, compositor_card_rise).
+                if (first || !compositor.fb || box[2] != compositor.width || box[3] != compositor.height || lit != compositor.outputs)
                 {
                         compositor_plate_drop();
                         status = compositor_scanout_make(box[2], box[3], &fb, &handle, &pixels, &bytes, &pitch);
@@ -3165,3 +3168,338 @@ static void canvas_syncobj_reset(struct canvas_syncobj_pool *p)
         p->slots = 0, p->count = p->cap = 0;
 }
 
+
+/*
+        A card that goes away, and the card that takes its place.
+
+        The desktop is on the card it found at the start (compositor_card_open). On a phone, and on a computer whose firmware left its
+        framebuffer lit, that card can be the firmware's (simpledrm, efidrm): when the driver of the display probes, it takes the
+        framebuffer's memory from it and the firmware card's device is unplugged. Its descriptor stays open and answers every call with
+        ENODEV, and nothing it was given is shown any more. The same is a card whose driver is unbound, or a card of a dock taken out.
+
+        So a card is looked at when it may have gone: a DRM device's remove heard on the uevent socket, a flip it refused with ENODEV or
+        EIO, a take of its screens it refused (compositor.card_suspect, and the loop's compositor_card_watch once no job of the card's is
+        on the scanout). One that answers ENODEV is let go of whole (compositor_card_let_go): everything made on it, which are its numbers
+        and would name another card's buffers on the next card, is given back on its own descriptor, which is closed. Until another card
+        has a connected screen with a mode nothing is presented (compositor.card_lost), and each DRM uevent looks again (or, with no uevent
+        socket, the look every five seconds). The card found is brought up the way the start's take of the screens is (compositor_card_rise),
+        the windows carried to its screens as when screens change, and the frame drawn whole.
+
+        A desktop on a firmware card moves the same way to a driver's card once that one has a connected screen, before the firmware card
+        is taken from it, so the screen goes dark only for the mode set. A card that stays never comes here.
+*/
+#ifdef CONFIG_MOONWATER_WAYLAND
+static void compositor_wl_card_gone(void);    // wayland_host.c: the clients' framebuffers made on the card
+static void compositor_wl_card_swapped(void); // wayland_host.c: the clients told the render node and formats of the card now
+#endif
+static void compositor_screens_say(void);
+
+// Whether the card still answers: a driver that let go of it answers ENODEV to every call (drm_ioctl's unplugged check).
+static int compositor_card_alive(void)
+{
+        struct compositor_version version = {0};
+
+        return compositor.card >= 0 && system_control(compositor.card, COMPOSITOR_VERSION, address_of version) != -COMPOSITOR_ENODEV;
+}
+
+// The device number of a card's node by its descriptor (its st_rdev), 0 when it has none.
+static unsigned long compositor_card_rdev(int card)
+{
+        unsigned char st[256];
+
+        if (card < 0)
+                return 0;
+        memory_zero(st, sizeof(st));
+        if (compositor_call(syscall(statx), (positive)card, (positive) "", 0x1000, 0x7ff, (positive)st, 0) < 0) // AT_EMPTY_PATH
+                return 0;
+        return canvas_drm_makedev(*(unsigned int *)(st + 128), *(unsigned int *)(st + 132));
+}
+
+// The framebuffers made of clients' buffers, kept or waiting to be taken off: given back to the card they were made on.
+static void canvas_scan_fb_card_gone(void)
+{
+        for (unsigned int at = 0; at < canvas_fb_graves.count; at++)
+                canvas_scan_fb_rmfb(canvas_fb_graves.fb[at]);
+        canvas_fb_graves.count = 0;
+        for (unsigned int at = 0; at < canvas_fb_kept_count; at++)
+                canvas_scan_fb_rmfb(canvas_fb_kept[at].made.fb_id);
+        canvas_fb_kept_count = 0, canvas_fb_kept_card = -1;
+        canvas_scan_fb_kept_said();
+}
+
+/*
+        Everything made on the card given back on its descriptor, which is closed: nothing of it is named on the next card. What the desktop
+        is (the space, the screens' rectangles and names, the windows) stays, so the windows are carried to the next card's screens as they are
+        when screens change. A card that went away answers each call with ENODEV and frees all of it with its descriptor; one that is still
+        there (a firmware card a driver's replaces) has it given back as at any other take.
+*/
+static void compositor_card_let_go(void)
+{
+        unsigned int rows = compositor_rows_in_use;
+
+        // The pointer's thread moves the plane on the card no more.
+        compositor_cursor_lock_take();
+        compositor_cursor_async.active = 0;
+        compositor_cursor_lock_drop();
+        compositor_vrr_off();
+
+        // Nothing shown straight: what the tabs covered of a window's buffer put back, and every picture held for a flip told taken.
+        compositor_direct_unpatch();
+        compositor.direct_row = compositor.plane_row = compositor.flip_row = compositor.leaving_row = -1;
+        compositor.plane_fb = 0, compositor.plane_gone = 0, compositor.on_screen = 0;
+        memory_zero(&compositor_plane_carry, sizeof(compositor_plane_carry));
+        if (compositor.flip_pending || rows_any(&compositor.held_rows))
+                compositor_flip_done();
+        compositor.flip_pending = 0, compositor_flips_owed = 0;
+
+        // The clients' framebuffers, the windows' (their table pictures made framebuffers), and those kept or waiting to be taken off.
+#ifdef CONFIG_MOONWATER_WAYLAND
+        compositor_wl_card_gone();
+#endif
+        for (unsigned int row = 0; compositor.scan_fb && row < rows; row++)
+        {
+                rows_del(&compositor.dropping, (int)row);
+                if (compositor.scan_fb[row][0] || compositor.scan_fb[row][1])
+                        compositor_window_fb_drop((int)row);
+                compositor_row_reclaim((int)row);
+        }
+        canvas_scan_fb_card_gone();
+        if (compositor.direct_refused && compositor.table)
+                compositor.table->refused = compositor.memfd_failed, compositor.table->refused_error = 0;
+        compositor.direct_refused = 0; // the next card is asked again
+
+        // The overlay's buffers, and its plane and the primary's.
+        for (unsigned int which = 0; which < 2; which++)
+        {
+                struct drm_dumb own = {compositor.overlay_fb[which], compositor.overlay_handle[which], compositor.overlay_pixels[which],
+                                       compositor.overlay_bytes, 0, 0, 0};
+
+                if (own.fb || own.handle)
+                        drm_dumb_destroy(&own);
+                compositor.overlay_fb[which] = compositor.overlay_handle[which] = 0, compositor.overlay_pixels[which] = 0;
+                if (compositor_overlay_old[which].fb || compositor_overlay_old[which].handle)
+                        drm_dumb_destroy(&compositor_overlay_old[which]);
+        }
+        compositor_overlay_shown = 0, compositor_overlay_width = 0;
+        compositor.overlay_rows = 0, compositor.overlay_back = 0, compositor.overlay_bytes = 0, compositor.overlay_pitch = 0;
+        compositor.overlay_on = compositor.overlay_owed = compositor.overlay_state = 0;
+        compositor.primary = compositor.overlay = 0;
+
+        // The plates: the spare and each screen's framebuffers of them, the buffers of the screens Canvas turns, and the scanout.
+        compositor_plate_drop();
+        for (unsigned int at = 0; at < compositor.outputs && at < WINDOWS_OUTPUTS; at++)
+                if (compositor.output[at].fb && compositor.output[at].fb != compositor.fb && compositor.output[at].turned != 2)
+                        system_control(compositor.card, COMPOSITOR_RMFB, address_of compositor.output[at].fb);
+        for (unsigned int at = 0; at < WINDOWS_OUTPUTS; at++)
+        {
+                compositor_turn_retire(&compositor_turns[at]);
+                memory_zero(&compositor_turns[at], sizeof(compositor_turns[at]));
+                compositor_plate_out[at][0] = compositor_plate_out[at][1] = 0;
+        }
+        if (compositor.fb)
+                compositor_scanout_free(compositor.fb, compositor.scanout_handle, compositor.scanout, compositor.scanout_bytes);
+        compositor.fb = compositor.scanout_handle = 0, compositor.scanout = 0, compositor.scanout_bytes = compositor.scanout_pitch = 0;
+        compositor_apart_drop();
+        compositor_stale_all(compositor_front_stale, &compositor_front_stale_any, &compositor_front_parts);
+
+        // The pointer's plane buffers.
+        for (int i = 0; i < 2; i++)
+                if (compositor.cursor.handle[i])
+                {
+                        struct drm_dumb b = {0, compositor.cursor.handle[i], compositor.cursor.mapped[i],
+                                             compositor.cursor.mapped[i] ? CP_PLANE * CP_PLANE * 4 : 0, 0, 0, 0};
+
+                        drm_dumb_destroy(&b);
+                        compositor.cursor.mapped[i] = null, compositor.cursor.handle[i] = 0;
+                }
+        compositor.cursor.plane_on = compositor.cursor.soft = compositor.cursor.back = 0;
+        compositor.cursor.plane.scale = 0;
+
+        // The card's objects the screens were on: their crtcs, connectors and planes are numbers of this card's.
+        for (unsigned int at = 0; at < WINDOWS_OUTPUTS; at++)
+        {
+                struct compositor_output *output = &compositor.output[at];
+
+                output->crtc = output->crtc_index = output->connector = output->fb = output->shows = 0;
+                output->turned = output->turn_plane = output->turn_property = 0, output->turn_value = 0;
+        }
+        compositor.crtc = compositor.crtc_index = compositor.connector = 0;
+        memory_zero(compositor_out_plane, sizeof(compositor_out_plane));
+        memory_zero(compositor_out_props, sizeof(compositor_out_props));
+        compositor_out_ok = compositor_multi_off = 0;
+        compositor_vrr_forget();
+        compositor_vrr.prop = compositor_vrr.capable = compositor_vrr.on = compositor_vrr.refused = 0;
+        compositor_vrr.owed = compositor_vrr.carry_refused = 0, compositor_vrr.steady = 0;
+        compositor_modes_forget();
+        compositor_scaled_reset();
+        compositor_scale_retry = compositor_flip_retry = (struct compositor_retry){0, 0, {0}};
+        compositor_flip_refused = 0, compositor_plate_refused = 0, compositor_busy_run = 0, compositor_busy_until = 0;
+        compositor_dirty_none.card = -1;
+#ifdef MOONWATER_GPU_C
+        compositor_fence_prop = 0;
+#endif
+        compositor.space_wanted = compositor.screens_gone = compositor.retrain = compositor.probe_owed = 0;
+        compositor.screens_look = 0;
+
+        system_close(compositor.card);
+        compositor.card = -1, compositor.driver[0] = 0, compositor.driver_flags = 0;
+        compositor.card_lost = 1;
+        // With no uevent socket nothing says when a card comes: the screens' look every five seconds looks for one.
+        if (compositor.uevents < 0)
+                compositor.screens_gone = 1;
+}
+
+/*
+        The desktop brought up on card (its descriptor, its master taken, its driver read): the screens taken as the start takes them, from
+        the kernel's lists first and by looking when those give none, the windows carried to them, the pointer's plane made again, the
+        GPU started again against it, and the clients told its formats. False when it gives no screen; it is let go of again.
+*/
+static b32 compositor_card_rise(int card, const char *driver, unsigned int flags)
+{
+        b32 status;
+
+        compositor.card = card, compositor.driver_flags = flags, compositor.card_lost = 0;
+        memory_zero(compositor.driver, sizeof(compositor.driver));
+        for (unsigned int at = 0; driver[at] && at < sizeof(compositor.driver) - 1; at++)
+                compositor.driver[at] = driver[at];
+        compositor_scaled_reset();
+#ifdef MOONWATER_GPU_C
+        // The GPU started again before its next present, the take's own: the display's device it picks its render node by is this card's now.
+        if (compositor_gpu_state.up && !compositor_gpu_state.dead)
+                compositor_gpu_state.restart_due = 1;
+        else if (compositor_gpu_state.dead && !compositor_gpu_state.hung_off &&
+                 (compositor_gpu_state.dead_why == COMPOSITOR_GPU_WHY_NO_CARD || compositor_gpu_state.dead_why == COMPOSITOR_GPU_WHY_OUTPUT))
+                compositor_gpu_state.settled = 0, compositor_gpu_state.late_first = compositor_gpu_state.late_next = 0;
+#endif
+        compositor_list_kept = 1;
+        status = compositor_space_take(0);
+        compositor_list_kept = 0;
+        if (status >= 0 && compositor.fb)
+                compositor.probe_owed = 1;
+        else
+                status = compositor_space_take(0);
+        if (status < 0 || !compositor.fb)
+        {
+                compositor_kmsg((string_address) "compositor: a card in place of the one gone gave no screen: ", 0, (string_address)compositor.driver);
+                compositor_card_let_go();
+                return status < 0 ? status : -COMPOSITOR_ENODEV;
+        }
+        compositor_dark_set();
+        compositor_cursor_start();
+        compositor_cursor_move();
+#ifdef CONFIG_MOONWATER_WAYLAND
+        compositor_wl_card_swapped();
+#endif
+        compositor_damage_space();
+        compositor_kmsg((string_address) "compositor: the desktop moved to the card ", 0, (string_address)compositor.driver);
+        compositor_screens_say();
+        return 0;
+}
+
+/*
+        A card to take: each card node in /dev/dri, a driver's before a firmware's, and a firmware's only when the desktop has no card. One
+        is taken when it answers, its master can be had and it has a connected screen with a mode; the card the desktop is on is not one.
+        True when the desktop is on the card found.
+*/
+static b32 compositor_card_look_pass(int firmware, unsigned long self)
+{
+        p8 buffer[2048];
+        bipolar dir = system_open_at(AT_FDCWD, (string_address) "/dev/dri", FILE_READ | O_DIRECTORY | O_CLOEXEC), got;
+
+        if (dir < 0)
+                return 0;
+        while ((got = system_call_3(syscall(getdents64), (positive)dir, (positive)buffer, sizeof(buffer))) > 0)
+                for (bipolar at = 0; at < got;)
+                {
+                        string_address name = (string_address)(buffer + at + 19);
+                        struct compositor_version version = {0};
+                        struct compositor_connected found;
+                        char driver[sizeof(compositor.driver)] = {0};
+                        unsigned int minor = 0, flags, was_flags;
+                        int was_card, digits = 0, lit;
+                        long card;
+
+                        at += memory_load_unaligned(p16, buffer + at + 16);
+                        if (string_compare_max(name, (string_address) "card", 4) != 0)
+                                continue;
+                        for (name += 4; *name >= '0' && *name <= '9' && digits < 9; name++, digits++)
+                                minor = minor * 10 + (unsigned int)(*name - '0');
+                        if (!digits || *name)
+                                continue;
+                        if ((card = COMPOSITOR_CARD_NODE(minor)) < 0)
+                                continue;
+                        version.name_length = sizeof(driver) - 1, version.name = driver;
+                        if ((self && compositor_card_rdev((int)card) == self) ||
+                            system_control(card, COMPOSITOR_VERSION, address_of version) != 0)
+                        {
+                                system_close(card);
+                                continue;
+                        }
+                        flags = drm_driver_flags(driver);
+                        if (((flags & DRV_FIRMWARE) != 0) != (firmware != 0) || system_control(card, COMPOSITOR_SET_MASTER, 0) != 0)
+                        {
+                                system_close(card);
+                                continue;
+                        }
+                        // Its screens read as a take reads them, the card the desktop is on (if any) put back after.
+                        was_card = compositor.card, was_flags = compositor.driver_flags;
+                        compositor.card = (int)card, compositor.driver_flags = flags;
+                        lit = compositor_connected_read(&found) >= 0 && found.count;
+                        compositor.card = was_card, compositor.driver_flags = was_flags;
+                        if (!lit)
+                        {
+                                system_close(card);
+                                continue;
+                        }
+                        if (!compositor.card_lost)
+                        {
+                                compositor_kmsg((string_address) "compositor: a driver's card has a screen, the desktop leaves the firmware's for ", 0,
+                                                (string_address)driver);
+                                compositor_card_let_go();
+                        }
+                        if (compositor_card_rise((int)card, driver, flags) >= 0)
+                        {
+                                system_close(dir);
+                                return 1;
+                        }
+                }
+        system_close(dir);
+        return 0;
+}
+
+static b32 compositor_card_look(void)
+{
+        unsigned long self = compositor.card_lost ? 0 : compositor_card_rdev(compositor.card);
+
+        if (compositor_card_look_pass(0, self))
+                return 1;
+        return compositor.card_lost && compositor_card_look_pass(1, 0);
+}
+
+/*
+        The loop's look at a card that may have gone (compositor.card_suspect): one that answers ENODEV is let go of and another looked for;
+        with none, another is looked for; a firmware card that still answers gives way to a driver's card that has a screen. A card that
+        answers and is a driver's is left as it is.
+*/
+static void compositor_card_watch(void)
+{
+        int gone = 0;
+
+        if (!compositor.card_lost)
+        {
+                if (compositor.card < 0)
+                        return;
+                // One that answers stays, unless it is a firmware card and a driver's card has a screen to take its place.
+                if (compositor_card_alive())
+                {
+                        if (compositor_card_firmware() && !compositor_card_look() && compositor.card_lost)
+                                compositor_kmsg((string_address) "compositor: no card has a screen yet; the desktop is shown when one has", 0, (string_address) "");
+                        return;
+                }
+                compositor_kmsg((string_address) "compositor: the card went away (its driver answers ENODEV): ", 0, (string_address)compositor.driver);
+                compositor_card_let_go();
+                gone = 1;
+        }
+        if (!compositor_card_look() && gone)
+                compositor_kmsg((string_address) "compositor: no card has a screen yet; the desktop is shown when one has", 0, (string_address) "");
+}

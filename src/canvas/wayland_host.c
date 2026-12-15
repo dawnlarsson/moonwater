@@ -3900,6 +3900,35 @@ static long compositor_wl_dmabuf_info(void *context, struct wayland_dmabuf_info 
         return 1;
 }
 
+/*
+        The card the desktop is on went away (kms.c's compositor_card_let_go): the framebuffers made of the clients' buffers on it are
+        given back on it, and a buffer it refused to show straight is asked of the next card again.
+*/
+static void compositor_wl_card_gone(void)
+{
+        if (!compositor_wl.started || !compositor_wl.lent || !compositor_wl.straight)
+                return;
+        for (int row = 0; row < (int)compositor_rows_in_use; row++)
+        {
+                compositor_wl_lent_drop_fb(row);
+                compositor_wl.lent[row].scan_failed = 0;
+                canvas_scan_fb_grave(compositor_wl.straight[row].scan_fb);
+                compositor_wl.straight[row].scan_fb = 0, compositor_wl.straight[row].scan_failed = 0;
+                wl_ext_row_sync(row);
+        }
+}
+
+// The desktop is on another card (kms.c's compositor_card_rise): the clients told the render node, formats and planes of that one.
+static void compositor_wl_card_swapped(void)
+{
+        if (!compositor_wl.started)
+                return;
+        // The primary plane, whose formats the feedback names, found as a present finds it.
+        if (!compositor_overlay_ready() && !compositor.primary)
+                compositor_kmsg((string_address) "compositor: the card has no primary plane the clients' formats are read from", 0, (string_address) "");
+        wayland_dmabuf_changed();
+}
+
 // Re-probes the render node after startup (a GPU that probed late or a drm uevent); tells the Wayland shim if it changed.
 static void compositor_wl_dmabuf_refresh(void)
 {

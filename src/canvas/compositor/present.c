@@ -411,6 +411,9 @@ static void compositor_present_tell(const unsigned short (*clip)[4], unsigned in
         if (flip_own && compositor.on_screen != compositor.fb && !compositor_flip(compositor.fb, -1, 0))
         {
                 compositor_record_refuse();
+                // A card that answers ENODEV or EIO may be one its driver let go of: the loop looks at it (compositor_card_watch).
+                if (compositor_refused_error == -COMPOSITOR_ENODEV || compositor_refused_error == -COMPOSITOR_EIO)
+                        compositor.card_suspect = 1;
                 if (compositor.card < 0)
                 {
                         // The scan image was not exchanged: the composed frame is not shown, so the buffers are both whole again from the next present.
@@ -916,7 +919,7 @@ static void compositor_card_began(positive began)
 
 HOT static void compositor_present(void)
 {
-        if (!compositor.damages || compositor.dark || compositor.flip_pending || compositor_card_holds())
+        if (!compositor.damages || compositor.dark || compositor.card_lost || compositor.flip_pending || compositor_card_holds())
                 return;
         unsigned long long began = clock_monotonic_nanoseconds(), ended;
         enum compositor_record_path path;

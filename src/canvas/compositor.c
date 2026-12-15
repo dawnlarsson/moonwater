@@ -533,7 +533,7 @@ enum
         COMPOSITOR_EDGE_TOP = CP_EDGE_TOP, COMPOSITOR_EDGE_BOTTOM = CP_EDGE_BOTTOM,
         COMPOSITOR_SNAP = 8, COMPOSITOR_SNAP_EDGE = 8, COMPOSITOR_SNAP_CORNER = 16, COMPOSITOR_SHARED_MARK = 2,
         COMPOSITOR_DAMAGE = 8,
-        COMPOSITOR_ENOENT = 2, COMPOSITOR_EINTR = 4, COMPOSITOR_EAGAIN = 11, COMPOSITOR_EBUSY = 16, COMPOSITOR_ENODEV = 19,
+        COMPOSITOR_ENOENT = 2, COMPOSITOR_EINTR = 4, COMPOSITOR_EIO = 5, COMPOSITOR_EAGAIN = 11, COMPOSITOR_EBUSY = 16, COMPOSITOR_ENODEV = 19,
         COMPOSITOR_EINVAL = 22, COMPOSITOR_ENOSPC = 28, COMPOSITOR_ENOSYS = 38,
         COMPOSITOR_IN_CLOSE_WRITE = 0x8u, COMPOSITOR_IN_MOVED_TO = 0x80u, COMPOSITOR_IN_CREATE = 0x100u, COMPOSITOR_IN_DELETE = 0x200u,
         COMPOSITOR_NONBLOCK = 0x800, COMPOSITOR_CLOEXEC = 0x80000,
@@ -615,6 +615,8 @@ static struct
         unsigned int scanout_handle;
         unsigned long composing_bytes, mirror_bytes;
         int space_wanted, screens_gone, retrain;
+        int card_lost;    // the card went away and none has its place yet: nothing is presented until one does (compositor_card_watch)
+        int card_suspect; // a card that may have gone away, or a firmware card a driver's may replace: looked at by the loop's next turn
         positive screens_look;
         int kept_x, kept_y, absolute, damage[COMPOSITOR_DAMAGE][4];
         unsigned int damages;
@@ -1272,6 +1274,12 @@ static void compositor_space_retake(void)
         b32 status = 0, turned = 0;
         int gone = compositor.screens_gone, wake = compositor.retrain && compositor.card >= 0;
 
+        // A card that went away is not taken again: the loop looks for the one that takes its place (compositor_card_watch).
+        if (compositor.card_lost)
+        {
+                compositor.card_suspect = 1;
+                return;
+        }
         if (compositor_frametrace.until)
                 compositor_frametrace_note('W', -1, clock_monotonic_nanoseconds());
         for (unsigned int at = 0; at < was_count && at < WINDOWS_OUTPUTS; at++)
@@ -1280,6 +1288,12 @@ static void compositor_space_retake(void)
                 compositor_kmsg((string_address) "compositor: wake: the card's master could not be had again", 0, (string_address) "");
         if (compositor.card >= 0) status = compositor_space_take(0), compositor_dark_set();
         else compositor.retrain = 0, compositor_headless_scale();
+        // A take the card refused may be a card its driver let go of (it answers ENODEV from then on): the loop looks at it.
+        if (compositor.card >= 0 && status < 0 && !compositor_card_alive())
+        {
+                compositor.card_suspect = 1;
+                return;
+        }
         if (wake && status >= 0 && !compositor.retrain)
                 compositor_kmsg((string_address) "compositor: wake: every crtc set again with a mode set, screens lit ", (positive)compositor.outputs, (string_address) "");
         else if (wake && status < 0)
@@ -1312,16 +1326,28 @@ int compositor_uevents_open(void)
         return (int)handle;
 }
 
-static int compositor_uevent_drm(const char *message, long length)
+// Whether a uevent has the line want (its length without the NUL).
+static int compositor_uevent_line(const char *message, long length, const char *want, long wanted)
 {
-        static const char want[] = "SUBSYSTEM=drm";
         for (long at = 0, line; at < length; at++)
         {
                 line = at;
                 while (at < length && message[at]) at++;
-                if (at - line == (long)sizeof(want) - 1 && !memory_compare(message + line, want, sizeof(want) - 1)) return 1;
+                if (at - line == wanted && !memory_compare(message + line, want, (positive)wanted)) return 1;
         }
         return 0;
+}
+
+static int compositor_uevent_drm(const char *message, long length)
+{
+        static const char want[] = "SUBSYSTEM=drm";
+        return compositor_uevent_line(message, length, want, (long)sizeof(want) - 1);
+}
+
+static int compositor_uevent_removed(const char *message, long length)
+{
+        static const char want[] = "ACTION=remove";
+        return compositor_uevent_line(message, length, want, (long)sizeof(want) - 1);
 }
 
 /*
@@ -1381,12 +1407,15 @@ static int compositor_tidy_ask(void) { return 0; }
 static void compositor_uevents_read(void)
 {
         char message[2048];
-        int drm = 0, gone = 0, sense = 0;
+        int drm = 0, gone = 0, drm_gone = 0, sense = 0;
         for (int reads = 0; reads < 64; reads++)
         {
                 bipolar got = socket_receive((b32)compositor.uevents, message, sizeof(message), MSG_DONTWAIT, 0, 0);
+                int of_drm;
                 if (got <= 0) break;
-                drm |= compositor_uevent_drm(message, got);
+                of_drm = compositor_uevent_drm(message, got);
+                drm |= of_drm;
+                drm_gone |= of_drm && compositor_uevent_removed(message, got);
                 gone |= compositor_uevent_block_gone(message, got);
                 sense |= compositor_sense_uevent(message, got);
         }
@@ -1394,6 +1423,13 @@ static void compositor_uevents_read(void)
                 (void)compositor_tidy_ask();
         if (sense)
                 compositor_sense_scan();
+        /*
+                A card's device removed may be the one the desktop is on (a firmware framebuffer a driver took the display from, a card unbound);
+                while the desktop is on a firmware card any card's coming is looked at, a driver's that has a screen taking its place; and with
+                no card any is. The loop looks (compositor_card_watch), not this read: a job of the card's may still be on the scanout.
+        */
+        if (drm && (compositor.card_lost || (compositor.card >= 0 && (drm_gone || compositor_card_firmware()))))
+                compositor.card_suspect = 1;
         if (drm)
         {
                 compositor_space_retake();
@@ -2044,7 +2080,7 @@ static positive compositor_timers_arm(positive now, unsigned int fence_at, int h
                 positive waiting = compositor_flip_wait(now);
                 compositor_soon(&until, waiting ? waiting : compositor.flip_issued + COMPOSITOR_FLIP_LOST);
         }
-        else if ((compositor.damages || compositor.vrr_kick) && !compositor.dark && !compositor_card_holds())
+        else if ((compositor.damages || compositor.vrr_kick) && !compositor.dark && !compositor.card_lost && !compositor_card_holds())
         {
                 int tear = compositor_tearing();
                 compositor_soon(&until, compositor_present_at(tear, tear ? 0 : compositor_present_lead(), now));
@@ -2511,6 +2547,8 @@ b32 compositor_main()
 #endif
                 if (slots.clip_at && wanted[slots.clip_at].returned) compositor_clip_cli();
                 if (slots.uevents_at && wanted[slots.uevents_at].returned) compositor_uevents_read();
+                if (compositor.card_suspect && !compositor_card.on && !rows_any(&compositor_card.list_rows))
+                        compositor.card_suspect = 0, compositor_card_watch();
                 { positive due = compositor_sense_due(now); if (due && now >= due) compositor_sense_tick(now); }
                 if (compositor.space_wanted && !compositor.flip_pending && !compositor_card.on && !rows_any(&compositor_card.list_rows))
                         compositor_space_retake();
