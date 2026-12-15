@@ -8404,8 +8404,8 @@ static fn build_usage()
                       "                                            a Samsung in Download Mode: info, pit, flash, reboot\n"
                       "    build phonedisk <out> <bytes> <sector> <efi image> [device tree]\n"
                       "                                            a phone's userdata as an install, sparse\n"
-                      "    build vbmeta <out> [partition-name...]\n"
-                      "                                            a vbmeta image that turns verification off\n"
+                      "    build vbmeta <out> [--rollback-index N] [--rollback-index-location N] [partition-name...]\n"
+                      "                                            a vbmeta image that turns verification off, with the rollback index and location if given\n"
                       "    build vbmeta-info <image>\n"
                       "                                            what a vbmeta image holds\n");
         log_flush();
@@ -8435,7 +8435,7 @@ static fn build_usage()
     X(PHONEDISK, "phonedisk", 6, 7, false, false, \
       "phonedisk: usage: build phonedisk <out> <bytes> <sector> <efi image> [device tree]\n") \
     X(VBMETA, "vbmeta", 3, 0, false, false, \
-      "vbmeta: usage: build vbmeta <out> [partition-name...]\n") \
+      "vbmeta: usage: build vbmeta <out> [--rollback-index N] [--rollback-index-location N] [partition-name...]\n") \
     X(VBMETA_INFO, "vbmeta-info", 3, 3, false, false, \
       "vbmeta-info: usage: build vbmeta-info <image>\n") \
     X(FASTBOOT, "fastboot", 7, 8, false, false, \

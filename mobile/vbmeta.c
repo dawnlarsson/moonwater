@@ -3,7 +3,8 @@
         checks it.
         (mobile/vbmeta.c: src/build/build.c includes it, so it is ./build's.)
 
-            build vbmeta <out> [partition-name...]
+            build vbmeta <out> [--rollback-index N] [--rollback-index-location N]
+                         [partition-name...]
             build vbmeta-info <image>
 
         A bootloader that checks Android Verified Boot reads the vbmeta
@@ -16,12 +17,20 @@
         branch loads the requested partitions by name). The image made here is
         avbtool's make_vbmeta_image --flags 3 --padding_size 4096 with no key,
         byte for byte, apart from the release string, which names its maker.
+        The rollback options are avbtool's --rollback_index and
+        --rollback_index_location, and default to 0 as avbtool's do. The
+        options come before the partition names. libavb compares the image's
+        rollback index with the one stored on the phone before the
+        verification-disabled flag ends its checks, so a phone that has stored
+        a higher index refuses a lower one, even with verification off, unless
+        the bootloader allows verification errors (avb_slot_verify.c).
 
         The layout is libavb's avb_vbmeta_image.h, and every number in the
         header is big-endian: the magic "AVB0", the libavb version an image
-        needs (1.0, since nothing in this image needs more), the sizes of the
-        authentication block and the auxiliary block (both zero for algorithm
-        NONE and no descriptors), the flags, and the release string. Each
+        needs (1.0, or 1.2 when there is a rollback index location, as avbtool
+        writes it), the sizes of the authentication block and the auxiliary
+        block (both zero for algorithm NONE and no descriptors), the rollback
+        index and its location, the flags, and the release string. Each
         partition name given becomes a property descriptor at the start of the
         auxiliary block, so vbmeta-info can list them. A bootloader does not
         read them once verification is off: they record what the image was
@@ -41,6 +50,7 @@
 #define VBMETA_PADDING 4096u            // the image is padded with zeros to this
 #define VBMETA_MAJOR 1u                 // AVB_VERSION_MAJOR
 #define VBMETA_MINOR 0u                 // what this image needs of libavb: nothing past 1.0
+#define VBMETA_MINOR_LOCATION 2u        // the minor version that a rollback index location needs
 #define VBMETA_ALGORITHM_NONE 0u        // AVB_ALGORITHM_TYPE_NONE: no hash, no signature
 #define VBMETA_HASHTREE_DISABLED 1u     // AVB_VBMETA_IMAGE_FLAGS_HASHTREE_DISABLED
 #define VBMETA_VERIFICATION_DISABLED 2u // AVB_VBMETA_IMAGE_FLAGS_VERIFICATION_DISABLED
@@ -79,11 +89,12 @@ static positive vbmeta_round(positive size, positive unit)
 }
 
 //      A partition name as the bootloader asks for it: at least one character,
-//      each a letter, a digit, '_', '-' or '.'. Its length is what the argument
-//      is, so no name is refused for being long.
+//      each a letter, a digit, '_', '-' or '.', and not starting with '-', which
+//      is how an option word starts. Its length is what the argument is, so no
+//      name is refused for being long.
 static bool vbmeta_name_ok(string_address name)
 {
-        if (!*name)
+        if (!*name || *name == '-')
                 return false;
         for (string_address at = name; *at; at++)
                 if (!((*at >= 'a' && *at <= 'z') || (*at >= 'A' && *at <= 'Z') || (*at >= '0' && *at <= '9') ||
@@ -118,6 +129,153 @@ static positive vbmeta_put_partition(p8 address_to at, string_address name)
         return bytes;
 }
 
+//      The value of one digit, or 16, which no base up to 16 reads.
+static p64 vbmeta_digit(p8 c)
+{
+        if (c >= '0' && c <= '9')
+                return c - '0';
+        if (c >= 'a' && c <= 'f')
+                return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F')
+                return c - 'A' + 10;
+        return 16;
+}
+
+//      The base a 0 followed by this letter names (x, o or b, either case), or
+//      0 when it names none.
+static p64 vbmeta_prefix_base(p8 c)
+{
+        switch (c | 0x20)
+        {
+        case 'x':
+                return 16;
+        case 'o':
+                return 8;
+        case 'b':
+                return 2;
+        }
+        return 0;
+}
+
+/*
+        A number as avbtool's parse_number reads it, int(text, 0): decimal
+        digits, or a 0x, 0o or 0b prefix and its digits. A sign, a space or an
+        underscore is not read, so such a number is refused, and a value past
+        largest is refused too, so it fits the field it is written to. The
+        test is made before each digit is added, so the value cannot wrap
+        around and pass.
+*/
+static bool vbmeta_number(string_address text, p64 largest, p64 address_to out)
+{
+        p64 base = 10, value = 0;
+        positive at = 0;
+
+        p64 prefix = text[0] == '0' ? vbmeta_prefix_base((p8)text[1]) : 0;
+
+        if (prefix)
+        {
+                base = prefix;
+                at = 2;
+        }
+        if (!text[at])
+                return false;
+        for (; text[at]; at++)
+        {
+                p64 digit = vbmeta_digit((p8)text[at]);
+
+                if (digit >= base || value > (largest - digit) / base)
+                        return false;
+                value = value * base + digit;
+        }
+        *out = value;
+        return true;
+}
+
+//      Whether the word is exactly this name: a word that only starts with it
+//      is not, so --rollback-index-location is not --rollback-index.
+static bool vbmeta_word_is(string_address word, string_address name)
+{
+        positive at = 0;
+
+        while (word[at] && word[at] == name[at])
+                at++;
+        return word[at] == name[at];
+}
+
+/*
+        The options come first, each a word and then its number, and each is
+        given once at most. A word that starts with -- and is not one of them
+        is refused, so a mistyped option is never taken for a partition name.
+*/
+enum { VBMETA_OPT_INDEX, VBMETA_OPT_LOCATION, VBMETA_OPTIONS };
+
+static const struct
+{
+        string_address name;
+        p64 largest;
+        string_address largest_text;
+} vbmeta_option_table[VBMETA_OPTIONS] = {
+        {"--rollback-index", ~(p64)0, "18446744073709551615"},
+        {"--rollback-index-location", 0xffffffffu, "4294967295"},
+};
+
+typedef struct vbmeta_options
+{
+        p64 rollback_index, rollback_location;
+        positive used;
+} vbmeta_options;
+
+static positive vbmeta_option_index(string_address word)
+{
+        for (positive which = 0; which < VBMETA_OPTIONS; which++)
+                if (vbmeta_word_is(word, vbmeta_option_table[which].name))
+                        return which;
+        return VBMETA_OPTIONS;
+}
+
+//      Takes the options off the front of the arguments into o, and returns 1
+//      after saying why one is refused. Each option's number is read with the
+//      largest its field holds.
+static b32 vbmeta_take_options(string_address address_to args, positive count, vbmeta_options address_to o)
+{
+        p64 values[VBMETA_OPTIONS] = {0, 0};
+        bool given[VBMETA_OPTIONS] = {false, false};
+        positive at = 0;
+
+        while (at < count && args[at][0] == '-' && args[at][1] == '-')
+        {
+                positive which = vbmeta_option_index(args[at]);
+
+                if (which == VBMETA_OPTIONS)
+                {
+                        string_format(log_error, "vbmeta: %s is not an option. The options are --rollback-index N and --rollback-index-location N, and they come before the partition names\n", args[at]);
+                        return 1;
+                }
+                if (at + 1 >= count)
+                {
+                        string_format(log_error, "vbmeta: %s needs a number after it\n", args[at]);
+                        return 1;
+                }
+                if (given[which])
+                {
+                        string_format(log_error, "vbmeta: %s is given twice; give it once\n", args[at]);
+                        return 1;
+                }
+                if (!vbmeta_number(args[at + 1], vbmeta_option_table[which].largest, address_of values[which]))
+                {
+                        string_format(log_error, "vbmeta: %s %s is not a number for it: decimal, or 0x, 0o or 0b and its digits, at most %s\n",
+                                      args[at], args[at + 1], vbmeta_option_table[which].largest_text);
+                        return 1;
+                }
+                given[which] = true;
+                at += 2;
+        }
+        o->rollback_index = values[VBMETA_OPT_INDEX];
+        o->rollback_location = values[VBMETA_OPT_LOCATION];
+        o->used = at;
+        return 0;
+}
+
 /*
         The image: the header, then the auxiliary block with a descriptor per
         name, then zeros to the padding. Nothing is authenticated, so the
@@ -126,16 +284,21 @@ static positive vbmeta_put_partition(p8 address_to at, string_address name)
 */
 static b32 build_vbmeta(string_address out, string_address address_to names, positive count)
 {
+        vbmeta_options o;
         positive descriptors = 0;
         positive aux, total;
         p8 address_to image;
         p8 address_to at;
         bool written;
 
+        if (vbmeta_take_options(names, count, address_of o))
+                return 1;
+        names += o.used;
+        count -= o.used;
         for (positive n = 0; n < count; n++)
         {
                 if (!vbmeta_name_ok(names[n]))
-                        return build_die("vbmeta: a partition name is letters, digits, '_', '-' and '.', and is not empty");
+                        return build_die("vbmeta: a partition name is letters, digits, '_', '-' and '.', does not start with '-', and is not empty; the rollback options come before the names");
                 descriptors += vbmeta_property_bytes(string_length(VBMETA_PROPERTY_KEY), string_length(names[n]));
         }
         aux = vbmeta_round(descriptors, VBMETA_BLOCK);
@@ -147,7 +310,9 @@ static b32 build_vbmeta(string_address out, string_address address_to names, pos
 
         memory_copy(image, VBMETA_MAGIC, 4);
         vbmeta_put_be32(image + 4, VBMETA_MAJOR);
-        vbmeta_put_be32(image + 8, VBMETA_MINOR);
+        //      avbtool requires 1.2 of libavb for a rollback index location above
+        //      zero, and writes 1.0 otherwise, so this image does the same.
+        vbmeta_put_be32(image + 8, o.rollback_location ? VBMETA_MINOR_LOCATION : VBMETA_MINOR);
         vbmeta_put_be64(image + 20, aux);
         vbmeta_put_be32(image + 28, VBMETA_ALGORITHM_NONE);
         //      There is no public key and no metadata, so both sizes are zero and
@@ -156,7 +321,9 @@ static b32 build_vbmeta(string_address out, string_address address_to names, pos
         vbmeta_put_be64(image + 64, descriptors);
         vbmeta_put_be64(image + 80, descriptors);
         vbmeta_put_be64(image + 104, descriptors);
+        vbmeta_put_be64(image + 112, o.rollback_index);
         vbmeta_put_be32(image + 120, VBMETA_FLAGS);
+        vbmeta_put_be32(image + 124, (p32)o.rollback_location);
         memory_copy(image + 128, VBMETA_RELEASE, string_length(VBMETA_RELEASE));
 
         at = image + VBMETA_HEADER;
