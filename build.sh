@@ -1105,7 +1105,21 @@ self-update)
         *bootriscv64.efi) efi=BOOTRISCV64.EFI; prev=BOOTRISCV64.PREV.EFI ;;
         *) say "build: self-update does not know EFI name for $img"; exit 1 ;;
         esac
-        part=$(moonwater setup 2>/dev/null | sed -n "s/^[[:space:]]*this image is on //p" | head -1)
+        setup=$(moonwater setup 2>/dev/null)
+        part=$(printf "%s\n" "$setup" | sed -n "s/^[[:space:]]*this image is on //p" | head -1)
+        #       A machine updated once and not yet restarted runs a build no partition holds any more, so setup names
+        #       no partition: the boot partition of the install is the one to write, on the disk this session keeps its
+        #       data on, else on the one disk with an install (two installs and no kept disk are not guessed between).
+        if [ -z "$part" ]; then
+                disk=$(printf "%s\n" "$setup" | sed -n "s/^[[:space:]]*kept on \([^:]*\):.*/\1/p" | head -1)
+                if [ -z "$disk" ] && [ "$(printf "%s\n" "$setup" | grep -c "^[[:space:]]*installed on ")" = 1 ]; then
+                        disk=$(printf "%s\n" "$setup" | sed -n "s/^[[:space:]]*installed on \([^,]*\),.*/\1/p")
+                fi
+                case $disk in "" | *[!A-Za-z0-9]*) disk="" ;; esac
+                for p in /sys/block/"$disk"/"$disk"*; do
+                        [ -n "$disk" ] && grep -qx PARTNAME=moonwater-boot "$p/uevent" 2>/dev/null && part=${p##*/}
+                done
+        fi
         [ -n "$part" ] && [ -b "/dev/$part" ] || { say "build: could not find booted EFI partition from moonwater setup"; exit 1; }
         mnt=$(mktemp -d /tmp/moonwater-efi.XXXXXX) || exit 1
         cleanup_mnt() { umount "$mnt" 2>/dev/null || true; rmdir "$mnt" 2>/dev/null || true; }
