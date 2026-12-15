@@ -430,7 +430,9 @@ moonwater setup rollback [DISK] [yes]  start the build an install had before its
 moonwater setup update [DISK]          write this build over an install, keeping its data
 moonwater setup update usb [DISK] [yes]  write the build a stick carries over an install, keeping its data and the build it had
 moonwater setup use [DISK]             run this build with the data of an install
-moonwater sleep | hibernate            suspend to RAM or to disk
+moonwater sleep [auto] | hibernate    suspend to RAM or to disk. On a phone or tablet no sleep is taken while a USB host is on the
+                                       log port, and an auto sleep (the screen's idle time, a rule) waits until a sleep has come back
+                                       on this machine (/root/sleep.state): the first one is asked for
 moonwater splash [FILE|default|off]    the picture the loader draws before the kernel starts, kept on the system partition: a binary PPM of at most 1 MiB, the built-in one, or off
 moonwater status                       this session as one page
 moonwater version                      the commit this build was made from, its date and the release of the kernel

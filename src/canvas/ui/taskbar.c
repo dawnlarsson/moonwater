@@ -1133,6 +1133,9 @@ static int taskbar_battery_level(const struct battery_state address_to state)
                 return TASKBAR_BATTERY_NONE;
         if (battery_critical(state))
                 return TASKBAR_BATTERY_CRITICAL_STATE;
+        //      The low notices read the percent alone: a battery with no voltage has no gauge behind its percent, so it raises none.
+        if (!state->voltage)
+                return TASKBAR_BATTERY_NONE;
         if (state->percent <= TASKBAR_BATTERY_VERY_LOW && taskbar_battery_wanted(SETTING_BATTERY_VERY_LOW_PATH))
                 return TASKBAR_BATTERY_VERY_LOW_STATE;
         if (state->percent <= TASKBAR_BATTERY_LOW && taskbar_battery_wanted(SETTING_BATTERY_LOW_PATH))

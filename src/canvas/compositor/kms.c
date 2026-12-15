@@ -1811,7 +1811,7 @@ static void compositor_screen_off(void)
 
 static void compositor_screen_sleep(void)
 {
-        string_address words[3] = {(string_address) "/moonwater", (string_address) "sleep", null};
+        string_address words[4] = {(string_address) "/moonwater", (string_address) "sleep", (string_address) "auto", null};
 
         compositor_screen_verb(words);
 }

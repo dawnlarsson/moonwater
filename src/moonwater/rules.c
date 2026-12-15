@@ -594,7 +594,7 @@ static void rules_do(const struct rules_job *job)
                 }
         }
         else if (id == rules_prim[RP_SUSPEND])
-                rules_spawn("moonwater sleep", job->name);
+                rules_spawn("moonwater sleep auto", job->name);
         else if (id == rules_prim[RP_RADIO_OFF])
         {
                 positive which = (p64)job->number < array_count(radio_commands) ? (positive)job->number
@@ -1290,9 +1290,32 @@ struct rules_power_seen
         bool mains, battery;
         b32 percent, status;
         b32 known, level; // the capacity was read; the capacity level is Critical
+        b32 credible;     // the voltage is in the lowest share of the design window: a capacity the cell's voltage backs
 };
 
 #define RULES_POWER_CHARGING 1 // seen.status of a battery that is charging (the order rules_power_each maps)
+#define RULES_POWER_FLOOR_SHARE 8 // the share of its design window, from the minimum voltage up, that a critical reading may sit in
+
+/*
+        A critical power-off needs a gauge behind the capacity. A driver with no real gauge (a charger alone, a capacity that is
+        stuck at 0, a capacity with no voltage) says nothing the voltage backs, and the voltage of a cell that really is at 3 percent
+        sits at the bottom of its design window. So the voltage must be readable and at or under the floor: the minimum design
+        voltage, with the lowest share of the window above it. Without a design minimum no reading is credible.
+*/
+static b32 rules_power_credible(struct power_supply *psy)
+{
+        union power_supply_propval now, least, most;
+        int limit;
+
+        if (power_supply_get_property(psy, POWER_SUPPLY_PROP_VOLTAGE_NOW, &now) || now.intval <= 0)
+                return false;
+        if (power_supply_get_property(psy, POWER_SUPPLY_PROP_VOLTAGE_MIN_DESIGN, &least) || least.intval <= 0)
+                return false;
+        limit = least.intval;
+        if (!power_supply_get_property(psy, POWER_SUPPLY_PROP_VOLTAGE_MAX_DESIGN, &most) && most.intval > least.intval)
+                limit += (most.intval - least.intval) / RULES_POWER_FLOOR_SHARE;
+        return now.intval <= limit;
+}
 
 /*
         A bay with no battery in it reports present 0, and its capacity is no
@@ -1319,10 +1342,12 @@ static int rules_power_each(struct power_supply *psy, void *data)
                 if (!seen->battery)
                 {
                         seen->battery = true;
-                        if (!power_supply_get_property(psy, POWER_SUPPLY_PROP_CAPACITY, &value))
-                                seen->percent = value.intval < 0 ? 0 : value.intval > 100 ? 10000 : value.intval * 100, seen->known = rules_power_present(psy);
+                        //      A capacity of -1 is no reading: it is not known, where 0 is a battery that reads empty.
+                        if (!power_supply_get_property(psy, POWER_SUPPLY_PROP_CAPACITY, &value) && value.intval >= 0)
+                                seen->percent = value.intval > 100 ? 10000 : value.intval * 100, seen->known = rules_power_present(psy);
                         if (!power_supply_get_property(psy, POWER_SUPPLY_PROP_CAPACITY_LEVEL, &value))
                                 seen->level = value.intval == POWER_SUPPLY_CAPACITY_LEVEL_CRITICAL;
+                        seen->credible = rules_power_credible(psy);
                         if (!power_supply_get_property(psy, POWER_SUPPLY_PROP_STATUS, &value))
                         {
                                 //      The kernel's order is unknown, charging, discharging, not charging, full.
@@ -1351,8 +1376,9 @@ static DEFINE_MUTEX(rules_power_lock);
 
 /*
         A battery that is discharging and critical (3 percent, or the kernel's
-        capacity level Critical, whichever comes first) is powered off after
-        RULES_BATTERY_GRACE, by the same orderly stop a key's poweroff takes.
+        capacity level Critical, whichever comes first) and whose voltage backs
+        it (rules_power_credible) is powered off after RULES_BATTERY_GRACE, by
+        the same orderly stop a key's poweroff takes.
         The read that sees it arms the timer; the read that sees a charger, or
         a level that is no longer critical, cancels it. When the timer fires it
         stops the machine only if it is still armed, under the same lock, so a
@@ -1363,27 +1389,46 @@ static DEFINE_MUTEX(rules_power_lock);
 static struct delayed_work rules_battery_work;
 static b32 rules_battery_armed;    // guarded by rules_power_lock
 
+/* The critical test over one read of the supplies: a battery, its capacity read and backed by its voltage, not charging, and no mains. */
+static b32 rules_battery_critical(const struct rules_power_seen *seen)
+{
+        return seen->battery && seen->known && seen->credible && !seen->mains && seen->status != RULES_POWER_CHARGING &&
+               (seen->percent <= RULES_BATTERY_CRITICAL || seen->level);
+}
+
+/*
+        The grace ends with a read of the supplies again: the power-off is taken
+        only if the battery is still critical then. A charger with no driver
+        raises no change to watch, so the read the timer was armed by is not
+        enough; a cell that started to charge has a voltage the test refuses.
+*/
 static void rules_battery_expire(struct work_struct *work)
 {
+        struct rules_power_seen seen = {0};
         unsigned long flags;
 
         (void)work;
         mutex_lock(&rules_power_lock);
         if (rules_battery_armed)
         {
+                power_supply_for_each_psy(&seen, rules_power_each);
                 rules_battery_armed = false;
-                raw_spin_lock_irqsave(&rules_lock, flags);
-                rules_stop_locked(rules_prim[RP_POWEROFF], "battery");
-                raw_spin_unlock_irqrestore(&rules_lock, flags);
-                irq_work_queue(&rules_irq);
+                if (rules_battery_critical(&seen))
+                {
+                        raw_spin_lock_irqsave(&rules_lock, flags);
+                        rules_stop_locked(rules_prim[RP_POWEROFF], "battery");
+                        raw_spin_unlock_irqrestore(&rules_lock, flags);
+                        irq_work_queue(&rules_irq);
+                }
+                else
+                        pr_info("[rover] battery no longer critical at the grace's end: the power-off is cancelled\n");
         }
         mutex_unlock(&rules_power_lock);
 }
 
 static void rules_battery_watch(const struct rules_power_seen *seen)
 {
-        b32 critical = seen->battery && seen->known && !seen->mains && seen->status != RULES_POWER_CHARGING &&
-                       (seen->percent <= RULES_BATTERY_CRITICAL || seen->level);
+        b32 critical = rules_battery_critical(seen);
 
         if (critical && !rules_battery_armed)
         {

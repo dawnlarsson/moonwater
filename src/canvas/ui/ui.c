@@ -961,6 +961,8 @@ struct battery_state
         b32 present;             // the battery's present file reads 1
         int percent;             // 0 to 100, or -1 when no reading gives one
         unsigned int charging;   // enum battery_charging
+        positive voltage;        // voltage_now in µV, or 0 when the kernel gives none
+        positive floor;          // the most voltage a critical reading is backed at (battery_floor), or 0 when there is none
         char name[BATTERY_NAME]; // the directory name it was read under
 };
 
@@ -1077,18 +1079,36 @@ static int battery_percent(string_address name)
         return -1;
 }
 
+// The voltage a critical reading is backed at: the minimum design voltage with the lowest share of the design window above it, the
+// same test the kernel's power-off makes (rules.c rules_power_credible). 0 when the kernel gives no minimum.
+#define BATTERY_FLOOR_SHARE 8
+static positive battery_floor(string_address name)
+{
+        positive least = 0, most = 0;
+
+        if (!battery_number(name, (string_address) "/voltage_min_design", &least) || !least)
+                return 0;
+        if (!battery_number(name, (string_address) "/voltage_max_design", &most) || most <= least)
+                return least;
+        return least + (most - least) / BATTERY_FLOOR_SHARE;
+}
+
 // A battery's state, under its name: a battery that is not present has no percent and no charging state.
 static void battery_fill(string_address name, struct battery_state address_to state)
 {
         state->present = false;
         state->percent = -1;
         state->charging = BATTERY_UNKNOWN;
+        state->voltage = 0;
+        state->floor = 0;
         string_copy_bounded((string_address)state->name, name, BATTERY_NAME);
         if (!battery_is_present(name))
                 return;
         state->present = true;
         state->percent = battery_percent(name);
         state->charging = battery_word_value(name, "/status", 32, battery_status_words);
+        battery_number(name, (string_address) "/voltage_now", &state->voltage);
+        state->floor = battery_floor(name);
 }
 
 // Every battery and UPS the machine has, in the order the directory gives them, into names (room of them at most)...
@@ -1221,12 +1241,15 @@ static b32 battery_level_critical(string_address name)
         return battery_word(name, "/capacity_level", text, sizeof(text)) >= 0 && string_equals((string_address)text, (string_address) "Critical");
 }
 
-// Not charging, and at 3 percent or its level Critical, whichever comes first: the rules' critical power-off (rules.c) and the
-// taskbar's countdown to it are both this test.
+// Not charging, and at 3 percent or its level Critical, whichever comes first, and the battery's voltage backs it: the rules' critical
+// power-off (rules.c) and the taskbar's countdown to it are both this test. A driver with no real gauge (a charger alone, a capacity
+// stuck at 0, a capacity with no voltage) never makes a critical reading.
 #define BATTERY_CRITICAL_PERCENT 3
 static b32 battery_critical(const struct battery_state address_to state)
 {
         if (!state->present || state->charging == BATTERY_CHARGING)
+                return false;
+        if (!state->voltage || !state->floor || state->voltage > state->floor)
                 return false;
         return (state->percent >= 0 && state->percent <= BATTERY_CRITICAL_PERCENT) || battery_level_critical(state->name);
 }

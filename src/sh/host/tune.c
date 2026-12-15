@@ -30,6 +30,9 @@
 #define TUNE_SYS_BATTERY "/sys/class/power_supply"
 #define TUNE_SYS_PROFILE "/sys/firmware/acpi/platform_profile"
 #define TUNE_SYS_POWER "/sys/power"
+#define TUNE_SYS_UDC "/sys/class/udc"                                  // the USB device controllers: not attached, or a host on the cable
+#define TUNE_CHASSIS "/sys/firmware/devicetree/base/chassis-type"      // the device tree's kind of machine: handset, tablet, laptop...
+#define TUNE_SLEEP_STATE "/root/sleep.state"                           // sleeping while a sleep is under way, awake once it came back, failed when the kernel refused
 
 /* Whether a file can be opened to be read, closing it. */
 static bool tune_exists(string_address path)
@@ -1315,8 +1318,60 @@ static fn tune_suspend_record(p8 address_to text, tune_flag address_to messages,
 
 static bool desktop_woke(void); // desktop.c: the desktop's compositor told the machine woke
 
-/* moonwater sleep and moonwater hibernate: the kernel's own suspend and hibernate. */
-static b32 tune_suspend(string_address verb, string_address state)
+/* Whether the machine is a phone or a tablet, by the device tree's chassis-type. */
+static b32 tune_handset(void)
+{
+        p8 kind[16];
+
+        if (!tune_word((string_address)TUNE_CHASSIS, kind, sizeof(kind)))
+                return false;
+        //      The compare takes the NUL too, so a longer kind of machine never matches.
+        return !memory_compare(kind, (const_string)"handset", 8) || !memory_compare(kind, (const_string)"tablet", 7);
+}
+
+/* A device controller with a host on its cable: its state is anything but "not attached". */
+static bool tune_udc_visit(string_address directory, string_address name, address_any context)
+{
+        p8 path[160], state[32];
+        b32 address_to attached = (b32 address_to)context;
+
+        if (string_join(path, sizeof(path), directory, (string_address)"/", name, (string_address)"/state") && tune_word(path, state, sizeof(state)) &&
+            memory_compare(state, (const_string)"not attached", 12))
+                *attached = true;
+        return !*attached;
+}
+
+static b32 tune_usb_host(void)
+{
+        b32 attached = false;
+
+        host_each_entry((string_address)TUNE_SYS_UDC, tune_udc_visit, address_of attached);
+        return attached;
+}
+
+/*
+        Whether the last sleep on this machine came back. A sleep writes "sleeping" before it asks the kernel and "awake" once the kernel
+        returns; one the machine never came back from is still "sleeping" at the next boot, and that is no proof. An automatic sleep (the
+        screen's idle time, a rule's suspend) on a phone or tablet waits for "awake"; an asked one does not, so the first proof is a sleep
+        the person asked for and watched come back.
+*/
+static b32 tune_sleep_woke(void)
+{
+        p8 text[16];
+
+        return tune_word((string_address)TUNE_SLEEP_STATE, text, sizeof(text)) && !memory_compare(text, (const_string)"awake", 6);
+}
+
+static void tune_sleep_mark(string_address word)
+{
+        p8 text[16];
+
+        string_copy_bounded((string_address)text, word, sizeof(text));
+        (void)host_write_file((string_address)TUNE_SLEEP_STATE, text, string_length((string_address)text), 0644, true);
+}
+
+/* moonwater sleep and moonwater hibernate: the kernel's own suspend and hibernate. An automatic sleep is the screen's or a rule's. */
+static b32 tune_suspend(string_address verb, string_address state, b32 automatic)
 {
         tune_sources sources;
         tune_lights lights;
@@ -1329,6 +1384,15 @@ static b32 tune_suspend(string_address verb, string_address state)
                                        ? "this kernel does not offer sleep\n"
                                        : "this kernel does not offer hibernate\n");
         host_need_root();
+        //      A phone or tablet sleeps only where it can be seen to come back. A host on its USB cable is the log port, and a machine
+        //      that is asleep answers nothing on it; an automatic sleep waits until a sleep on this machine has come back.
+        if (string_equals(state, "mem") && tune_handset())
+        {
+                if (tune_usb_host())
+                        return host_refuse("a USB host is connected to the log port: the machine stays awake\n");
+                if (automatic && !tune_sleep_woke())
+                        return host_refuse("no sleep on this machine has come back yet: it sleeps only when asked\n");
+        }
         //      So a sleep that never wakes leaves the device it stopped at in the
         //      log, and what they were is put back when it is over.
         tune_flag_on(address_of messages, TUNE_SYS_POWER "/pm_debug_messages");
@@ -1351,9 +1415,13 @@ static b32 tune_suspend(string_address verb, string_address state)
                 bipolar failed;
 
                 (void)tune_number(TUNE_SYS_POWER "/suspend_stats/fail", address_of failures);
+                if (string_equals(state, "mem"))
+                        tune_sleep_mark((string_address)"sleeping");
                 failed = tune_write(TUNE_SYS_POWER "/state", state);
                 if (failed < 0)
                 {
+                        if (string_equals(state, "mem"))
+                                tune_sleep_mark((string_address)"failed");
                         tune_suspend_failure(failures);
                         text[0] = end;
                         tune_suspend_record(text, address_of messages, address_of times);
@@ -1363,6 +1431,8 @@ static b32 tune_suspend(string_address verb, string_address state)
         //      Reached again once the machine has woken.
         tune_wake_report(address_of sources, text);
         host_say(log, host_label "awake again\n");
+        if (string_equals(state, "mem"))
+                tune_sleep_mark((string_address)"awake");
         //      What a sleep can leave behind: the panel's level, the link (the
         //      watcher is asked to look again, since a carrier that came back
         //      before it was listening is news it never heard), and the
@@ -1497,12 +1567,16 @@ static b32 tune_display_verb(string_address address_to arguments, positive count
 /* sleep and hibernate take no words, and differ in what they ask the kernel for. */
 static b32 tune_sleep_verb(string_address address_to arguments, positive count)
 {
-        return count == 2 ? tune_suspend(arguments[1], "mem") : host_usage();
+        if (count == 2)
+                return tune_suspend(arguments[1], "mem", false);
+        if (count == 3 && string_equals(arguments[2], (string_address) "auto"))
+                return tune_suspend(arguments[1], "mem", true);
+        return host_usage();
 }
 
 static b32 tune_hibernate_verb(string_address address_to arguments, positive count)
 {
-        return count == 2 ? tune_suspend(arguments[1], "disk") : host_usage();
+        return count == 2 ? tune_suspend(arguments[1], "disk", false) : host_usage();
 }
 
 /* ---- workarounds: opt-out list of upstream app/Wine/Steam/Chrome compatibility shims. ---- */
