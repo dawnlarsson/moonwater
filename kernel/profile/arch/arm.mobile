@@ -127,6 +127,9 @@ CONFIG_ARM_PSCI_FW=y
 CONFIG_ARM_GIC=y
 CONFIG_ARM_GIC_V3=y
 CONFIG_ARM_ARCH_TIMER=y
+#       The performance counters of the ARMv8 cores: perf counts on every
+#       phone's CPUs through this driver, and the Apple cores need it too.
+CONFIG_ARM_PMUV3=y
 CONFIG_CPU_IDLE=y
 CONFIG_ARM_PSCI_CPUIDLE=y
 CONFIG_CPU_FREQ=y
@@ -454,6 +457,10 @@ CONFIG_SERIAL_QCOM_GENI_CONSOLE=y
 CONFIG_SERIAL_MSM=y
 CONFIG_SERIAL_MSM_CONSOLE=y
 CONFIG_SERIAL_EARLYCON=y
+#       The 8250 UART core. The DesignWare UARTs of the Rockchip boards and
+#       the MediaTek and Tegra UARTs hang off it, and the options below that
+#       name it are dropped without it.
+CONFIG_SERIAL_8250=y
 
 # USB: the port is a gadget first -- a serial console and a network link
 # over the cable -- and a host when something is plugged in.
@@ -542,10 +549,12 @@ CONFIG_BACKLIGHT_CLASS_DEVICE=y
 CONFIG_BACKLIGHT_QCOM_WLED=y
 #       LEDs and PWM: the PWM the backlights and the LEDs are driven from, the
 #       PMIC LED block (the LPG) that a phone's notification and keypad LEDs
-#       hang off, and the PMIC's power-button block it needs.
+#       hang off, and the PMIC's power-button block it needs. The LPG is only
+#       offered under the multicolor LED class, so that class is on too.
 CONFIG_PWM=y
 CONFIG_NEW_LEDS=y
 CONFIG_LEDS_CLASS=y
+CONFIG_LEDS_CLASS_MULTICOLOR=y
 CONFIG_LEDS_QCOM_LPG=y
 CONFIG_QCOM_PBS=y
 CONFIG_VT=y
@@ -623,6 +632,18 @@ CONFIG_FW_LOADER=y
 CONFIG_FW_LOADER_COMPRESS=y
 CONFIG_FW_LOADER_COMPRESS_ZSTD=y
 
+# The Lumia 950 and 950 XL (msm8992 and
+# msm8994, the Snapdragon 808 and 810) and the Surface Duo (sm8150). Their
+# clocks, pins, PMICs and remote processors are the Qualcomm ones above; these
+# are the parts the three trees name beyond those.
+CONFIG_QCOM_UBWC_CONFIG=y
+CONFIG_SM_VIDEOCC_8150=y
+CONFIG_SM_CAMCC_8150=y
+CONFIG_QCOM_SPMI_ADC_TM5=y
+CONFIG_INTERCONNECT_QCOM_BCM_VOTER=y
+CONFIG_INPUT_DA7280_HAPTICS=y
+CONFIG_SND_SOC_TAS2552=y
+
 # Crypto engines.
 CONFIG_CRYPTO_GHASH_ARM64_CE=y
 CONFIG_HW_RANDOM_QCOM=y
@@ -651,6 +672,118 @@ CONFIG_MEDIATEK_WATCHDOG=y
 CONFIG_SERIAL_8250_MT6577=y
 CONFIG_MTK_UART_APDMA=y
 CONFIG_I2C_MT65XX=y
+
+# MediaTek MT8183: the Chromebook tablets (kakadu, krane, katsu and kodama).
+# The clocks of the blocks their trees name, the pins, the power domains, the
+# SCP the audio runs on, the thermal sensors and voltage scaling, the USB 3
+# port, and the MT6358 PMIC's regulators, keys, audio and ADC. The PMIC's MFD
+# is MFD_MT6397, which is on above.
+#       The CPU clock is the MT8183 cpufreq with the regulator coupler that
+#       keeps the two clusters' voltages apart on this PMIC.
+CONFIG_COMMON_CLK_MT8183=y
+CONFIG_COMMON_CLK_MT8183_AUDIOSYS=y
+CONFIG_COMMON_CLK_MT8183_MFGCFG=y
+CONFIG_COMMON_CLK_MT8183_IMGSYS=y
+CONFIG_COMMON_CLK_MT8183_VDECSYS=y
+CONFIG_COMMON_CLK_MT8183_VENCSYS=y
+CONFIG_COMMON_CLK_MT8183_CAMSYS=y
+CONFIG_COMMON_CLK_MT8183_IPU_CONN=y
+CONFIG_COMMON_CLK_MT8183_IPU_ADL=y
+CONFIG_COMMON_CLK_MT8183_IPU_CORE0=y
+CONFIG_COMMON_CLK_MT8183_IPU_CORE1=y
+CONFIG_PINCTRL_MT8183=y
+CONFIG_MTK_SCPSYS_PM_DOMAINS=y
+CONFIG_MTK_SCP=y
+CONFIG_MTK_THERMAL=y
+CONFIG_MTK_SOC_THERMAL=y
+CONFIG_MTK_SVS=y
+CONFIG_MTK_TIMER=y
+CONFIG_MTK_REGULATOR_COUPLER=y
+CONFIG_ARM_MEDIATEK_CPUFREQ=y
+CONFIG_USB_MTU3=y
+CONFIG_USB_XHCI_MTK=y
+CONFIG_PHY_MTK_TPHY=y
+CONFIG_SPI_MT65XX=y
+CONFIG_MEDIATEK_MT6577_AUXADC=y
+CONFIG_MEDIATEK_MT6359_AUXADC=y
+CONFIG_NVMEM_MTK_EFUSE=y
+CONFIG_KEYBOARD_MT6779=y
+CONFIG_KEYBOARD_MTK_PMIC=y
+CONFIG_REGULATOR_MT6358=y
+CONFIG_SND_SOC_MT6358=y
+CONFIG_SND_SOC_MT8183=y
+CONFIG_SND_SOC_MT8183_MT6358_TS3A227E_MAX98357A=y
+CONFIG_SND_SOC_MT8183_DA7219_MAX98357A=y
+CONFIG_I2C_HID_OF_GOODIX=y
+CONFIG_DRM_PANEL_BOE_TV101WUM_NL6=y
+CONFIG_EEPROM_AT24=y
+
+# Chrome OS: the embedded controller the Chromebooks and the Pixel C keep the
+# keyboard, the battery, the USB-C ports and the keyboard backlight behind, and
+# the speaker amplifier and codec the MT8183 sound cards use.
+#       The controller is reached over SPI on the Rockchip and MediaTek boards,
+#       over I2C on the Pixel C, and over RPMsg through the SCP on the MT8183
+#       and later.
+CONFIG_CHROME_PLATFORMS=y
+CONFIG_CROS_EC=y
+CONFIG_CROS_EC_SPI=y
+CONFIG_CROS_EC_I2C=y
+CONFIG_CROS_EC_RPMSG=y
+CONFIG_CROS_EC_TYPEC=y
+CONFIG_CROS_KBD_LED_BACKLIGHT=y
+CONFIG_KEYBOARD_CROS_EC=y
+CONFIG_PWM_CROS_EC=y
+CONFIG_EXTCON_USBC_CROS_EC=y
+CONFIG_I2C_CROS_EC_TUNNEL=y
+CONFIG_BATTERY_SBS=y
+CONFIG_SND_SOC_MAX98357A=y
+CONFIG_SND_SOC_DA7219=y
+
+# NVIDIA Tegra X1: the Pixel C (T210). The clock and reset controller, the
+# memory controller and its frequency scaling, the pins and GPIO banks, the
+# buses, the USB-C controller, the display the panel hangs off, and the audio
+# path from the codec to the I2S ports.
+#       ARCH_TEGRA_210_SOC brings the clock and reset controller with it, and
+#       the Pixel C's codecs and backlight are the ones named below.
+CONFIG_ARCH_TEGRA=y
+CONFIG_ARCH_TEGRA_210_SOC=y
+CONFIG_SOC_TEGRA_PMC=y
+CONFIG_SOC_TEGRA_FLOWCTRL=y
+CONFIG_TEGRA_TIMER=y
+CONFIG_TEGRA_MC=y
+CONFIG_TEGRA210_EMC=y
+CONFIG_TEGRA_CLK_DFLL=y
+CONFIG_TEGRA_SOCTHERM=y
+CONFIG_TEGRA20_APB_DMA=y
+CONFIG_TEGRA210_ADMA=y
+CONFIG_TEGRA_ACONNECT=y
+CONFIG_GPIO_TEGRA=y
+CONFIG_PINCTRL_TEGRA210=y
+CONFIG_I2C_TEGRA=y
+CONFIG_SPI_TEGRA114=y
+CONFIG_SERIAL_TEGRA=y
+CONFIG_SERIAL_8250_TEGRA=y
+CONFIG_PWM_TEGRA=y
+CONFIG_RTC_DRV_TEGRA=y
+CONFIG_MMC_SDHCI_TEGRA=y
+CONFIG_USB_XHCI_TEGRA=y
+CONFIG_PHY_TEGRA_XUSB=y
+CONFIG_TEGRA_HOST1X=y
+CONFIG_DRM_TEGRA=y
+CONFIG_DRM_PANEL_JDI_LPM102A188A=y
+CONFIG_BACKLIGHT_LP855X=y
+CONFIG_SND_SOC_TEGRA=y
+CONFIG_SND_SOC_TEGRA210_AHUB=y
+CONFIG_SND_SOC_TEGRA210_ADMAIF=y
+CONFIG_SND_SOC_TEGRA210_I2S=y
+CONFIG_SND_SOC_TEGRA210_MIXER=y
+CONFIG_SND_SOC_TEGRA210_SFC=y
+CONFIG_SND_SOC_TEGRA210_AMX=y
+CONFIG_SND_SOC_TEGRA210_ADX=y
+CONFIG_SND_SOC_TEGRA_RT5677=y
+CONFIG_MFD_MAX77620=y
+CONFIG_REGULATOR_MAX77620=y
+CONFIG_PINCTRL_MAX77620=y
 
 # Samsung Exynos: the Galaxy phones on the Exynos 7870, 7885, 850 and 9810.
 # The clocks, pins, serial, I2C and SPI, the USB, the display (DECON and
@@ -718,6 +851,58 @@ CONFIG_REGULATOR_RK808=y
 CONFIG_RTC_DRV_RK808=y
 CONFIG_REGULATOR_FAN53555=y
 CONFIG_BT_HCIUART_BCM=y
+
+# Rockchip, the parts the RK3326, RK3399, RK3566 and RK3568 boards share: the
+# GPIO banks and the clock of each SoC, the GRF every one reads through, the
+# SARADC and the OTP, the eMMC and the USB 2 port, and the I2S audio.
+#       The GPIO banks are what the keys, the regulators and the panels hang
+#       off on every one of these boards. The RK3399 clock is the one every
+#       RK3399 board's SoC file uses, the PinePhone Pro's included.
+CONFIG_GPIO_ROCKCHIP=y
+CONFIG_CLK_PX30=y
+CONFIG_CLK_RK3399=y
+CONFIG_CLK_RK3568=y
+CONFIG_ROCKCHIP_GRF=y
+CONFIG_ROCKCHIP_SARADC=y
+CONFIG_ROCKCHIP_TIMER=y
+CONFIG_NVMEM_ROCKCHIP_OTP=y
+CONFIG_NVMEM_ROCKCHIP_EFUSE=y
+CONFIG_HW_RANDOM_ROCKCHIP=y
+CONFIG_CRYPTO_DEV_ROCKCHIP=y
+CONFIG_MMC_SDHCI_OF_ARASAN=y
+CONFIG_MMC_SDHCI_OF_DWCMSHC=y
+CONFIG_PHY_ROCKCHIP_EMMC=y
+CONFIG_PHY_ROCKCHIP_NANENG_COMBO_PHY=y
+CONFIG_PHY_ROCKCHIP_INNO_DSIDPHY=y
+CONFIG_USB_DWC2=y
+CONFIG_SND_SOC_ROCKCHIP_I2S=y
+CONFIG_SND_SOC_ROCKCHIP_I2S_TDM=y
+
+# Rockchip RK3399 Chromebooks (gru: Bob, Kevin and Scarlet). These are
+# convertibles, not tablets; no Rockchip Chromebook is a tablet upstream.
+#       The panel is eDP behind the CDN display port, the touch and the
+#       touchpad are on I2C, and Bob's Wi-Fi sits on PCIe.
+CONFIG_ROCKCHIP_CDN_DP=y
+CONFIG_DRM_PANEL_EDP=y
+CONFIG_SND_SOC_RK3399_GRU_SOUND=y
+CONFIG_SND_SOC_RT5514=y
+CONFIG_SND_SOC_RT5514_SPI=y
+CONFIG_TOUCHSCREEN_ELAN=y
+CONFIG_MOUSE_ELAN_I2C=y
+CONFIG_PCIE_ROCKCHIP_HOST=y
+CONFIG_PHY_ROCKCHIP_PCIE=y
+CONFIG_MWIFIEX=y
+CONFIG_MWIFIEX_PCIE=y
+
+# Rockchip handhelds: the RK3326 (the RG351M and RG351V, the GameForce Chi
+# and the ODROID-GO Advance and Super), the RK3566 (the Anbernic and Powkiddy
+# machines) and the RK3568 (the RG DS). The panels, the touch controller and
+# the fuel gauge are the ones these boards' device trees name.
+CONFIG_DRM_PANEL_ELIDA_KD35T133=y
+CONFIG_DRM_PANEL_NEWVISION_NV3051D=y
+CONFIG_DRM_PANEL_JADARD_JD9365DA_H3=y
+CONFIG_TOUCHSCREEN_HYNITRON_CSTXXX=y
+CONFIG_BATTERY_CW2015=y
 
 # Allwinner: the PinePhone on the A64: its clocks, pins, the AXP803 power
 # management, the MUSB controller, the MMC, the display, and the LRADC keys.
@@ -788,6 +973,115 @@ CONFIG_IMX_SDMA=y
 CONFIG_PWM_IMX27=y
 CONFIG_MFD_ROHM_BD718XX=y
 CONFIG_REGULATOR_BD718XX=y
+
+# Amlogic G12B: the ODROID-GO Ultra handheld. Its clocks, pins, power domains,
+# efuse and reset, the USB 2 and 3 PHYs and the DWC3 glue, the MMC, the SPI
+# flash and SPI controllers, the watchdog, and the MIPI DSI panel and HDMI
+# block of the display. The audio is the AXG sound card on the TDM interface,
+# to the internal codec.
+#       ARCH_MESON is the platform switch; the poweroff is the board's own.
+CONFIG_ARCH_MESON=y
+CONFIG_COMMON_CLK_G12A=y
+CONFIG_COMMON_CLK_AXG_AUDIO=y
+CONFIG_PINCTRL_MESON_G12A=y
+CONFIG_MESON_EE_PM_DOMAINS=y
+CONFIG_MESON_SECURE_PM_DOMAINS=y
+CONFIG_MESON_SM=y
+CONFIG_MESON_GX_SOCINFO=y
+CONFIG_NVMEM_MESON_EFUSE=y
+CONFIG_MESON_IRQ_GPIO=y
+CONFIG_RESET_MESON=y
+CONFIG_RESET_MESON_AUDIO_ARB=y
+CONFIG_AMLOGIC_THERMAL=y
+CONFIG_PHY_MESON_G12A_USB2=y
+CONFIG_PHY_MESON_G12A_USB3_PCIE=y
+CONFIG_USB_DWC3_MESON_G12A=y
+CONFIG_PHY_MESON_G12A_MIPI_DPHY_ANALOG=y
+CONFIG_DRM_MESON=y
+CONFIG_DRM_MESON_DW_HDMI=y
+CONFIG_DRM_MESON_DW_MIPI_DSI=y
+CONFIG_MESON_CANVAS=y
+CONFIG_PWM_MESON=y
+CONFIG_SERIAL_MESON=y
+CONFIG_I2C_MESON=y
+CONFIG_SPI_MESON_SPICC=y
+CONFIG_SPI_MESON_SPIFC=y
+CONFIG_MMC_MESON_GX=y
+CONFIG_MESON_GXBB_WATCHDOG=y
+CONFIG_MESON_SARADC=y
+CONFIG_HW_RANDOM_MESON=y
+CONFIG_RTC_DRV_MESON_VRTC=y
+CONFIG_MESON_DDR_PMU=y
+CONFIG_SND_MESON_AXG_SOUND_CARD=y
+CONFIG_SND_MESON_AXG_TDM_INTERFACE=y
+CONFIG_SND_MESON_AXG_TODDR=y
+CONFIG_SND_MESON_AXG_FRDDR=y
+CONFIG_SND_MESON_AXG_TDMIN=y
+CONFIG_SND_MESON_AXG_TDMOUT=y
+CONFIG_SND_MESON_G12A_TOACODEC=y
+CONFIG_SND_MESON_G12A_TOHDMITX=y
+CONFIG_SND_SOC_MESON_T9015=y
+CONFIG_POWER_RESET_ODROID_GO_ULTRA_POWEROFF=y
+
+# Unisoc SC9836: the OpenPhone board, a development phone. Its device tree
+# names the UART and nothing else that a driver here is needed for.
+CONFIG_ARCH_SPRD=y
+CONFIG_SERIAL_SPRD=y
+
+# Apple A7 to A11: the iPhones and iPads from the 5s to the X, and the T2 chip
+# (t8012), which runs the same platform code. ARCH_APPLE brings the interrupt
+# controller (AIC) and the power domains (PMGR). The rest is the mailbox and
+# the RTKit protocol its coprocessors speak, the SART address filter in front
+# of the flash controller, the NVMe host (ANS2), the pins, the watchdog that
+# reboots the chip, I2C, the backlight, the SPMI power controller and the CPU
+# frequency. The UART is the Samsung serial driver already on above, and
+# nothing here writes a boot image, so there is no `#> phone` row for them.
+CONFIG_ARCH_APPLE=y
+CONFIG_APPLE_MAILBOX=y
+CONFIG_APPLE_RTKIT=y
+CONFIG_APPLE_SART=y
+CONFIG_NVME_APPLE=y
+CONFIG_PINCTRL_APPLE_GPIO=y
+CONFIG_APPLE_WATCHDOG=y
+CONFIG_ARM_APPLE_SOC_CPUFREQ=y
+CONFIG_I2C_APPLE=y
+CONFIG_BACKLIGHT_APPLE_DWI=y
+CONFIG_SPMI_APPLE=y
+
+# Apple silicon, M1 and later: the Macs and the iPads on the same platform.
+# The DART IOMMU every device's DMA goes through, the PMGR's misc controls,
+# the CPU performance counters, the pre-DCP display pipe that DRM_ADP drives,
+# PWM, SPI and I2C, the audio (the MCA codec, the ADMAC DMA and the NCO
+# clock), the eFuses and the SPMI nvmem, the SMC that reboots the machine and
+# reports its temperatures and keeps its real-time clock, the USB-C ports (the
+# ATC PHY, the DWC3 glue and the TI controller that carries the Type-C
+# power delivery), PCIe for the Wi-Fi and Bluetooth, the keyboard and the
+# trackpad input, and the Z2 multitouch the laptops carry.
+CONFIG_APPLE_DART=y
+CONFIG_APPLE_PMGR_MISC=y
+CONFIG_APPLE_M1_CPU_PMU=y
+CONFIG_DRM_ADP=y
+CONFIG_PWM_APPLE=y
+CONFIG_SPI_APPLE=y
+CONFIG_APPLE_ADMAC=y
+CONFIG_SND_SOC_APPLE_MCA=y
+CONFIG_COMMON_CLK_APPLE_NCO=y
+CONFIG_NVMEM_APPLE_EFUSES=y
+CONFIG_NVMEM_APPLE_SPMI=y
+CONFIG_MFD_MACSMC=y
+CONFIG_GPIO_MACSMC=y
+CONFIG_POWER_RESET_MACSMC=y
+CONFIG_SENSORS_MACSMC_HWMON=y
+CONFIG_RTC_DRV_MACSMC=y
+CONFIG_USB_DWC3_APPLE=y
+CONFIG_PHY_APPLE_ATC=y
+CONFIG_PCIE_APPLE=y
+CONFIG_TYPEC_TPS6598X=y
+CONFIG_HID_APPLE=y
+CONFIG_TOUCHSCREEN_APPLE_Z2=y
+CONFIG_BRCMFMAC=y
+CONFIG_BRCMFMAC_PCIE=y
+CONFIG_BT_HCIBCM4377=y
 
 #       PCIe host, its MSIs and its PHY, for a phone whose Wi-Fi is on PCIe.
 CONFIG_PCI=y
