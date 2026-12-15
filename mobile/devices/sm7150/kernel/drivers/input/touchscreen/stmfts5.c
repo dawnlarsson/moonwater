@@ -76,6 +76,8 @@
  * CONTROLLER_READY only when done: a few hundred ms on the Pixel 4a FTM5.
  */
 #define STMFTS_RESET_TIMEOUT_MS	500
+/* How long the event FIFO is polled when no interrupt brought the ready event. */
+#define STMFTS_READY_POLL_MS	1500
 
 #define STMFTS_EVENT_SIZE	8
 #define STMFTS_STACK_DEPTH	32
@@ -353,6 +355,37 @@ static int stmfts5_configure(struct stmfts_data *sdata)
 	return 0;
 }
 
+/*
+ * No interrupt brought CONTROLLER_READY: the event FIFO is read over I2C
+ * until it shows the event or the poll ends. An I2C error is kept, so a
+ * controller that does not answer at all (absent, or unpowered) is told
+ * apart from one that answers but never becomes ready.
+ */
+static int stmfts5_poll_ready(struct stmfts_data *sdata)
+{
+	unsigned long end = jiffies + msecs_to_jiffies(STMFTS_READY_POLL_MS);
+	u8 event[STMFTS_EVENT_SIZE];
+	int err = -ETIMEDOUT, ret;
+
+	do {
+		if (completion_done(&sdata->cmd_done))
+			return 0;
+		ret = i2c_smbus_read_i2c_block_data(sdata->client,
+						    STMFTS_READ_ALL_EVENT,
+						    sizeof(event), event);
+		if (ret < 0) {
+			err = ret;
+		} else {
+			err = -ETIMEDOUT;
+			if (event[0] == STMFTS5_EV_CONTROLLER_READY)
+				return 0;
+		}
+		msleep(20);
+	} while (time_before(jiffies, end));
+
+	return completion_done(&sdata->cmd_done) ? 0 : err;
+}
+
 static int stmfts_power_on(struct stmfts_data *sdata)
 {
 	int err;
@@ -383,9 +416,14 @@ static int stmfts_power_on(struct stmfts_data *sdata)
 
 		if (!wait_for_completion_timeout(&sdata->cmd_done,
 						 msecs_to_jiffies(STMFTS_RESET_TIMEOUT_MS))) {
-			dev_err(&sdata->client->dev, "controller not ready after reset\n");
-			err = -ETIMEDOUT;
-			goto err_disable_irq;
+			err = stmfts5_poll_ready(sdata);
+			if (err) {
+				dev_err(&sdata->client->dev,
+					"controller not ready after reset: %s (%d)\n",
+					err == -ETIMEDOUT ? "it answers but posts no ready event" :
+					"it does not answer on I2C", err);
+				goto err_disable_irq;
+			}
 		}
 	} else {
 		/*
