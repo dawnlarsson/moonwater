@@ -928,6 +928,8 @@ wallpaper_unsynced	da83	Impossibile scaricare gli sfondi selezionati
 =Pointer squeezes on click	ad88	Il puntatore si restringe al clic
 =Port	3cc6	Porta
 =Power	a5e6	Alimentazione
+# machine-made 2026-12-15 (the power key and the screen's idle and sleep rows), not yet read by a person: =Power key hold time (ms, or default) =Screen off when idle (seconds, or default) =Suspend after the screen is off (seconds, or default) =Suspend while charging
+=Power key hold time (ms, or default)	29e6	Tempo di pressione del tasto di accensione (ms o default)
 =Power profile	8def	Profilo energetico
 =Predict touch and pen	e2b7	Prevedi tocco e penna
 =Press a modifier, then the key, instead of both at once	fca5	Premi un modificatore e poi il tasto, invece di entrambi insieme
@@ -958,6 +960,7 @@ wallpaper_unsynced	da83	Impossibile scaricare gli sfondi selezionati
 =Scale of this screen	e4ca	Scala di questo schermo
 =Screen	c631	Schermo
 =Screen modes	85ad	Modalità dello schermo
+=Screen off when idle (seconds, or default)	d496	Schermo spento a riposo (secondi o default)
 =Scroll speed	e7af	Velocità di scorrimento
 =Scrolling	74ec	Scorrimento
 =Security	21db	Sicurezza
@@ -979,6 +982,8 @@ wallpaper_unsynced	da83	Impossibile scaricare gli sfondi selezionati
 =Sound server	84bf	Server audio
 =Start the desktop	be4c	Avvia il desktop
 =Sticky keys	4992	Tasti permanenti
+=Suspend after the screen is off (seconds, or default)	abbf	Sospensione dopo lo spegnimento dello schermo (secondi o default)
+=Suspend while charging	a591	Sospendi durante la ricarica
 =System	84bc	Sistema
 =System notices	fa89	Avvisi di sistema
 =Taskbar	d759	Barra delle applicazioni

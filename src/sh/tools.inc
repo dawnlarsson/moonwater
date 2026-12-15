@@ -237,6 +237,7 @@ SHELL_TOOL(SYSTEM, mixer, mixer_main)
 SHELL_TOOL(SYSTEM, notices, notices_main)
 SHELL_TOOL(SYSTEM, share, share_main)
 SHELL_TOOL(SYSTEM, quick, quick_main)
+SHELL_TOOL(SYSTEM, powerwin, power_main)
 #endif
 #if MOONWATER_UI_SOFTWARE
 SHELL_TOOL(SYSTEM, software, software_main)

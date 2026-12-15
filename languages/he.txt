@@ -930,6 +930,8 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =Pointer squeezes on click	ad88	המצביע מתכווץ בלחיצה
 =Port	3cc6	פורט
 =Power	a5e6	צריכת חשמל
+# machine-made 2026-12-15 (the power key and the screen's idle and sleep rows), not yet read by a person: =Power key hold time (ms, or default) =Screen off when idle (seconds, or default) =Suspend after the screen is off (seconds, or default) =Suspend while charging
+=Power key hold time (ms, or default)	29e6	זמן החזקת כפתור ההפעלה (ms או default)
 =Power profile	8def	פרופיל צריכת חשמל
 =Predict touch and pen	e2b7	חיזוי מגע ועט
 =Press a modifier, then the key, instead of both at once	fca5	לחצו על מקש שינוי ואז על המקש, במקום על שניהם יחד
@@ -960,6 +962,7 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =Scale of this screen	e4ca	קנה המידה של המסך הזה
 =Screen	c631	מסך
 =Screen modes	85ad	מצבי מסך
+=Screen off when idle (seconds, or default)	d496	כיבוי המסך בחוסר פעילות (שניות או default)
 =Scroll speed	e7af	מהירות גלילה
 =Scrolling	74ec	גלילה
 =Security	21db	אבטחה
@@ -981,6 +984,8 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =Sound server	84bf	שרת השמע
 =Start the desktop	be4c	הפעל את שולחן העבודה
 =Sticky keys	4992	מקשים דביקים
+=Suspend after the screen is off (seconds, or default)	abbf	השהיה לאחר כיבוי המסך (שניות או default)
+=Suspend while charging	a591	השהיה בזמן טעינה
 =System	84bc	מערכת
 =System notices	fa89	הודעות המערכת
 =Taskbar	d759	שורת המשימות

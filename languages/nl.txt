@@ -928,6 +928,8 @@ wallpaper_unsynced	da83	De geselecteerde achtergronden konden niet worden opgeha
 =Pointer squeezes on click	ad88	Aanwijzer krimpt bij klikken
 =Port	3cc6	Poort
 =Power	a5e6	Energie
+# machine-made 2026-12-15 (the power key and the screen's idle and sleep rows), not yet read by a person: =Power key hold time (ms, or default) =Screen off when idle (seconds, or default) =Suspend after the screen is off (seconds, or default) =Suspend while charging
+=Power key hold time (ms, or default)	29e6	Vasthoudtijd van de aan/uit-toets (ms of default)
 =Power profile	8def	Energieprofiel
 =Predict touch and pen	e2b7	Aanraking en pen voorspellen
 =Press a modifier, then the key, instead of both at once	fca5	Druk een modificatietoets en dan de toets, in plaats van beide tegelijk
@@ -958,6 +960,7 @@ wallpaper_unsynced	da83	De geselecteerde achtergronden konden niet worden opgeha
 =Scale of this screen	e4ca	Schaal van dit scherm
 =Screen	c631	Scherm
 =Screen modes	85ad	Schermmodi
+=Screen off when idle (seconds, or default)	d496	Scherm uit bij inactiviteit (seconden of default)
 =Scroll speed	e7af	Scrollsnelheid
 =Scrolling	74ec	Scrollen
 =Security	21db	Beveiliging
@@ -979,6 +982,8 @@ wallpaper_unsynced	da83	De geselecteerde achtergronden konden niet worden opgeha
 =Sound server	84bf	Geluidsserver
 =Start the desktop	be4c	Bureaublad starten
 =Sticky keys	4992	Plaktoetsen
+=Suspend after the screen is off (seconds, or default)	abbf	Pauzeren na het uitschakelen van het scherm (seconden of default)
+=Suspend while charging	a591	Pauzeren tijdens het opladen
 =System	84bc	Systeem
 =System notices	fa89	Systeemmeldingen
 =Taskbar	d759	Taakbalk

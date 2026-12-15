@@ -930,6 +930,8 @@ wallpaper_unsynced	da83	تعذّر جلب الخلفيات المختارة
 =Pointer squeezes on click	ad88	ينكمش المؤشر عند النقر
 =Port	3cc6	المنفذ
 =Power	a5e6	الطاقة
+# machine-made 2026-12-15 (the power key and the screen's idle and sleep rows), not yet read by a person: =Power key hold time (ms, or default) =Screen off when idle (seconds, or default) =Suspend after the screen is off (seconds, or default) =Suspend while charging
+=Power key hold time (ms, or default)	29e6	مدة الضغط على زر الطاقة (ms أو default)
 =Power profile	8def	نمط الطاقة
 =Predict touch and pen	e2b7	توقع اللمس والقلم
 =Press a modifier, then the key, instead of both at once	fca5	اضغط مفتاح تعديل ثم المفتاح، بدلا من الضغط عليهما معا
@@ -960,6 +962,7 @@ wallpaper_unsynced	da83	تعذّر جلب الخلفيات المختارة
 =Scale of this screen	e4ca	مقياس هذه الشاشة
 =Screen	c631	الشاشة
 =Screen modes	85ad	أوضاع الشاشة
+=Screen off when idle (seconds, or default)	d496	إطفاء الشاشة عند الخمول (ثوان أو default)
 =Scroll speed	e7af	سرعة التمرير
 =Scrolling	74ec	التمرير
 =Security	21db	الأمان
@@ -981,6 +984,8 @@ wallpaper_unsynced	da83	تعذّر جلب الخلفيات المختارة
 =Sound server	84bf	خادم الصوت
 =Start the desktop	be4c	تشغيل سطح المكتب
 =Sticky keys	4992	المفاتيح الثابتة
+=Suspend after the screen is off (seconds, or default)	abbf	تعليق التشغيل بعد إطفاء الشاشة (ثوان أو default)
+=Suspend while charging	a591	تعليق التشغيل أثناء الشحن
 =System	84bc	النظام
 =System notices	fa89	إشعارات النظام
 =Taskbar	d759	شريط المهام

@@ -468,6 +468,8 @@ _Static_assert(sizeof(struct snapshot_request) == 32,
 
 #define SPARK_BIND_GET 0u
 #define SPARK_BIND_SET 1u
+// Sets how long a row's key must stay down for its hold event to fire instead of the row (bind_control.hold, 0 for none).
+#define SPARK_BIND_HOLD 2u
 
 #define SPARK_BIND_DEFAULT 0x1u // the line is the event's default
 #define SPARK_BIND_RUNNING 0x2u // a run is in flight
@@ -495,7 +497,8 @@ _Static_assert(sizeof(struct snapshot_request) == 32,
 #define SPARK_BIND_DOCK_ON 20u
 #define SPARK_BIND_DOCK_OFF 21u
 #define SPARK_BIND_RESUME 22u
-#define SPARK_BIND_EVENTS 22u
+#define SPARK_BIND_POWER_HOLD 23u // the power key held down: its hold event on a phone or tablet
+#define SPARK_BIND_EVENTS 23u
 
 /*
         Names in event-id order, the same strings the kernel table uses.
@@ -526,6 +529,7 @@ static const char spark_bind_event_name[SPARK_BIND_EVENTS][SPARK_BIND_NAME_MAX] 
         "dock on",
         "dock off",
         "resume",
+        "power hold",
 };
 
 static const unsigned char spark_bind_stop[SPARK_BIND_EVENTS] = {
@@ -545,7 +549,8 @@ struct bind_control {
         unsigned int runs;   // answered: runs started since boot
         unsigned int flags;  // answered: SPARK_BIND_*
         unsigned int count;  // answered: how many events there are
-        unsigned int reserved[3];
+        unsigned int hold;   // SPARK_BIND_HOLD sets it, in ms; answered for every op
+        unsigned int reserved[2];
         char name[SPARK_BIND_NAME_MAX];       // answered
         char command[SPARK_BIND_COMMAND_MAX]; // NUL terminated; "" sets the default
 };

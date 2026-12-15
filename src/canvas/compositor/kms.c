@@ -1749,6 +1749,111 @@ static int compositor_vrr_set(int on)
         return 1;
 }
 
+/*
+        A phone's or tablet's screen by itself (compositor_mobile_handset: a PC never gets here, and keeps every line it had). The idle
+        time: the screen goes out after that long with no touch or key, and it is asked to go out the way the power key asks (moonwater
+        display off, which writes the file compositor_dark watches). The sleep: a dark screen suspends the machine after its grace
+        (moonwater sleep), unless the machine is charging and the setting says it does not sleep then. The values are the settings'
+        (session.c's specs), 0 is never for either, and the screen is looked at once a second.
+*/
+static int compositor_mobile_handset(void); // mobile.c: a phone or tablet, read once
+static struct compositor_screen_state
+{
+        unsigned int hold_ms;  // the power key's hold, which the kernel's bind engine has (session.c sends it)
+        unsigned int idle;     // seconds with no input before the screen goes out
+        unsigned int sleep;    // seconds a dark screen waits before the machine sleeps
+        int charging;          // 1 when a dark screen on a charger sleeps too; 0 never sleeps while plugged in and charging
+        positive input_at;     // the last input heard while the screen was lit
+        positive dark_at;      // when the screen went out
+        positive due;          // the next look
+        int slept;             // the machine was asked to sleep for this dark screen
+} compositor_screen;
+
+// The screen went out or lit again: the idle time starts from the lighting, and a dark screen's grace from the going out.
+static void compositor_screen_changed(int dark)
+{
+        if (dark)
+                compositor_screen.dark_at = clock_monotonic_nanoseconds();
+        else
+                compositor_screen.slept = 0, compositor_screen.input_at = clock_monotonic_nanoseconds();
+}
+
+static void compositor_word(const char *path, char *word, unsigned int room); // session.c
+
+// A machine verb run apart the way the alert runs: a child takes its own session and execs the verb, and the child is not waited for past its fork.
+static void compositor_screen_verb(string_address *argv)
+{
+        bipolar child = system_fork();
+
+        if (child < 0)
+                return;
+        if (child == 0)
+        {
+                bipolar grandchild = system_fork();
+
+                if (grandchild == 0)
+                {
+                        system_call(syscall(setsid));
+                        system_call_3(syscall(execve), (positive)argv[0], (positive)argv, (positive)program_environment_list());
+                        system_call_1(syscall(exit_group), 127);
+                }
+                system_call_1(syscall(exit_group), 0);
+        }
+        (void)system_wait4_retry(child, null, 0, null);
+}
+
+static void compositor_screen_off(void)
+{
+        string_address words[4] = {(string_address) "/moonwater", (string_address) "display", (string_address) "off", null};
+
+        compositor_screen_verb(words);
+}
+
+static void compositor_screen_sleep(void)
+{
+        string_address words[3] = {(string_address) "/moonwater", (string_address) "sleep", null};
+
+        compositor_screen_verb(words);
+}
+
+// Whether the machine's battery reads Discharging now: a phone on its own power. With no battery read at all it is not, so with the charging setting off it stays awake.
+static int compositor_screen_on_battery(void)
+{
+        struct battery_state state;
+
+        return battery_read(null, &state) && state.present && state.charging == BATTERY_DISCHARGING;
+}
+
+// The screen's clock: asked each turn of the loop, it looks at most once a second, and returns when it next wants to be looked at.
+static positive compositor_screen_tick(positive now)
+{
+        const positive second = 1000000000ull;
+
+        if (!compositor_mobile_handset())
+                return 0;
+        if (compositor_screen.due && now < compositor_screen.due)
+                return compositor_screen.due;
+        compositor_screen.due = now + second;
+        if (!compositor_screen.input_at)
+                compositor_screen.input_at = now;
+        if (!compositor.dark)
+        {
+                if (compositor_screen.idle && now - compositor_screen.input_at >= (positive)compositor_screen.idle * second)
+                        compositor_screen.input_at = now, compositor_screen_off();
+        }
+        else if (compositor_screen.sleep && !compositor_screen.slept &&
+                 now - compositor_screen.dark_at >= (positive)compositor_screen.sleep * second &&
+                 (compositor_screen.charging || compositor_screen_on_battery()))
+        {
+                compositor_screen.slept = 1;
+                compositor_screen_sleep();
+        }
+        //      Lit, it wakes the loop again only if an idle time is set; dark, only while a sleep is still to come.
+        if (!compositor.dark)
+                return compositor_screen.idle ? compositor_screen.due : 0;
+        return compositor_screen.sleep && !compositor_screen.slept ? compositor_screen.due : 0;
+}
+
 // Display DPMS off/on via /run/moonwater/display-off.
 #define COMPOSITOR_DARK_FILE "/run/moonwater/display-off"
 static void compositor_dark(int dark)
@@ -1758,6 +1863,7 @@ static void compositor_dark(int dark)
         if (was == dark && (!dark || compositor.dark_applied))
                 return;
         compositor.dark = dark, compositor.dark_applied = dark;
+        compositor_screen_changed(dark);
         for (unsigned int at = 0; at < compositor.outputs && at < WINDOWS_OUTPUTS; at++)
         {
                 unsigned int conn = compositor.output[at].connector;

@@ -928,6 +928,8 @@ wallpaper_unsynced	da83	Не вдалося завантажити добірк�
 =Pointer squeezes on click	ad88	Вказівник стискається під час клацання
 =Port	3cc6	Порт
 =Power	a5e6	Живлення
+# machine-made 2026-12-15 (the power key and the screen's idle and sleep rows), not yet read by a person: =Power key hold time (ms, or default) =Screen off when idle (seconds, or default) =Suspend after the screen is off (seconds, or default) =Suspend while charging
+=Power key hold time (ms, or default)	29e6	Час утримання кнопки живлення (мс або default)
 =Power profile	8def	Профіль живлення
 =Predict touch and pen	e2b7	Передбачати дотик і перо
 =Press a modifier, then the key, instead of both at once	fca5	Натисніть модифікатор, потім клавішу, а не обидві разом
@@ -958,6 +960,7 @@ wallpaper_unsynced	da83	Не вдалося завантажити добірк�
 =Scale of this screen	e4ca	Масштаб цього екрана
 =Screen	c631	Екран
 =Screen modes	85ad	Режими екрана
+=Screen off when idle (seconds, or default)	d496	Екран гасне за бездіяльності (секунди або default)
 =Scroll speed	e7af	Швидкість прокрутки
 =Scrolling	74ec	Прокрутка
 =Security	21db	Безпека
@@ -979,6 +982,8 @@ wallpaper_unsynced	da83	Не вдалося завантажити добірк�
 =Sound server	84bf	Звуковий сервер
 =Start the desktop	be4c	Запускати робочий стіл
 =Sticky keys	4992	Залипання клавіш
+=Suspend after the screen is off (seconds, or default)	abbf	Сон після вимкнення екрана (секунди або default)
+=Suspend while charging	a591	Сон під час заряджання
 =System	84bc	Система
 =System notices	fa89	Сповіщення системи
 =Taskbar	d759	Панель завдань

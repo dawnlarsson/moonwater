@@ -914,8 +914,7 @@ static int compositor_game_up(positive now)
 
 static void compositor_game_watch(positive now)
 {
-        static const char *const batteries[] = {"/sys/class/power_supply/BAT0/status", "/sys/class/power_supply/BAT1/status",
-                                                "/sys/class/power_supply/battery/status"};
+        struct battery_state state;
         int game = compositor.games != ~0ul && compositor_game_up(now), battery = 0;
 
         if (game == (compositor.game >= 0))
@@ -931,13 +930,7 @@ static void compositor_game_watch(positive now)
         if (!compositor_qos_keep(compositor.hold >= 0, 1))
                 { compositor.game = -1, compositor.games = ~0ul; return; }
         compositor.game = 1;
-        for (unsigned int at = 0; at < 3; at++)
-        {
-                char status[16];
-
-                compositor_word(batteries[at], status, sizeof(status));
-                battery |= string_equals((string_address)status, (string_address) "Discharging");
-        }
+        battery = battery_read(null, &state) && state.present && state.charging == BATTERY_DISCHARGING;
         if (!battery)
         {
                 compositor_game_epp(1), compositor_gpu_game_clocks(1);
@@ -5292,6 +5285,16 @@ static void compositor_input_pad_drop(unsigned int at)
                 compositor_pad_pinch_emit(UI_TOUCH_PINCH_END, pad->pinch_scale), pad->pinching = 0, pad->pinch_count = 0;
 }
 
+// A report that lets go of a key or a finger, or closes a frame: the reports a dark phone's screen still takes.
+static int compositor_report_ends(const struct compositor_report_event *event)
+{
+        if (event->type == COMPOSITOR_EV_KEY)
+                return event->value == 0;
+        if (event->type == COMPOSITOR_EV_ABS && event->code == COMPOSITOR_ABS_MT_TRACKING_ID)
+                return event->value < 0;
+        return event->type == COMPOSITOR_EV_SYN;
+}
+
 static int compositor_input_take(unsigned int at, const struct compositor_input_event *raw, bipolar got, int moved)
 {
         struct compositor_report_event events[64];
@@ -5314,7 +5317,15 @@ static int compositor_input_take(unsigned int at, const struct compositor_input_
                 positive now = event->stamp;
                 int pad = !is_spark && compositor.touchpad[at], touch = !is_spark && compositor.touchscreen[at];
 
-                if (compositor.dark && ((event->type == 1 && event->value == 1) || event->type == 2 || event->type == 3))
+                //      A phone's dark screen takes no input that starts something: a touch, a key or a pointer does not light it (the power
+                //      key is the bind engine's, which lights it by its own line). A release still goes through, so no key or finger is
+                //      left down in the compositor for the next lighting.
+                if (compositor.dark && compositor_mobile_handset() && !compositor_report_ends(event))
+                        continue;
+                if (compositor_mobile_handset())
+                        compositor_screen.input_at = clock_monotonic_nanoseconds();
+                //      A phone's screen lights only by the power key, so a release that got through does not wake it.
+                if (compositor.dark && !compositor_mobile_handset() && ((event->type == 1 && event->value == 1) || event->type == 2 || event->type == 3))
                         compositor_dark_woken();
                 compositor_stamp_now = now;
                 if (touch || pad || !compositor_wl_locked() ||

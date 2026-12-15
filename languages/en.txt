@@ -868,6 +868,8 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =Pointer squeezes on click	ad88	Pointer squeezes on click
 =Port	3cc6	Port
 =Power	a5e6	Power
+# machine-made 2026-12-15 (the power key and the screen's idle and sleep rows), not yet read by a person: =Power key hold time (ms, or default) =Screen off when idle (seconds, or default) =Suspend after the screen is off (seconds, or default) =Suspend while charging
+=Power key hold time (ms, or default)	29e6	Power key hold time (ms, or default)
 =Power profile	8def	Power profile
 =Predict touch and pen	e2b7	Predict touch and pen
 =Press a modifier, then the key, instead of both at once	fca5	Press a modifier, then the key, instead of both at once
@@ -898,6 +900,7 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =Scale of this screen	e4ca	Scale of this screen
 =Screen	c631	Screen
 =Screen modes	85ad	Screen modes
+=Screen off when idle (seconds, or default)	d496	Screen off when idle (seconds, or default)
 =Scroll speed	e7af	Scroll speed
 =Scrolling	74ec	Scrolling
 =Security	21db	Security
@@ -919,6 +922,8 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =Sound server	84bf	Sound server
 =Start the desktop	be4c	Start the desktop
 =Sticky keys	4992	Sticky keys
+=Suspend after the screen is off (seconds, or default)	abbf	Suspend after the screen is off (seconds, or default)
+=Suspend while charging	a591	Suspend while charging
 =System	84bc	System
 =System notices	fa89	System notices
 =Taskbar	d759	Taskbar

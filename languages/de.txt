@@ -928,6 +928,8 @@ wallpaper_unsynced	da83	Die ausgewählten Hintergründe konnten nicht geladen we
 =Pointer squeezes on click	ad88	Zeiger schrumpft beim Klicken
 =Port	3cc6	Port
 =Power	a5e6	Energie
+# machine-made 2026-12-15 (the power key and the screen's idle and sleep rows), not yet read by a person: =Power key hold time (ms, or default) =Screen off when idle (seconds, or default) =Suspend after the screen is off (seconds, or default) =Suspend while charging
+=Power key hold time (ms, or default)	29e6	Haltezeit der Netztaste (ms oder default)
 =Power profile	8def	Energieprofil
 =Predict touch and pen	e2b7	Berührung und Stift vorhersagen
 =Press a modifier, then the key, instead of both at once	fca5	Erst einen Modifikator, dann die Taste drücken, statt beide zugleich
@@ -958,6 +960,7 @@ wallpaper_unsynced	da83	Die ausgewählten Hintergründe konnten nicht geladen we
 =Scale of this screen	e4ca	Skalierung dieses Bildschirms
 =Screen	c631	Bildschirm
 =Screen modes	85ad	Bildschirmmodi
+=Screen off when idle (seconds, or default)	d496	Bildschirm aus bei Leerlauf (Sekunden oder default)
 =Scroll speed	e7af	Scrollgeschwindigkeit
 =Scrolling	74ec	Scrollen
 =Security	21db	Sicherheit
@@ -979,6 +982,8 @@ wallpaper_unsynced	da83	Die ausgewählten Hintergründe konnten nicht geladen we
 =Sound server	84bf	Tonserver
 =Start the desktop	be4c	Desktop starten
 =Sticky keys	4992	Einrastfunktion
+=Suspend after the screen is off (seconds, or default)	abbf	Ruhezustand nach dem Ausschalten des Bildschirms (Sekunden oder default)
+=Suspend while charging	a591	Ruhezustand beim Laden
 =System	84bc	System
 =System notices	fa89	Systemmeldungen
 =Taskbar	d759	Taskleiste

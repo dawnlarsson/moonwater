@@ -1073,6 +1073,7 @@ static b32 host_main()
             {"cpu", tune_cpu, false, true},
             {"sleep", tune_sleep_verb, false, true},
             {"hibernate", tune_hibernate_verb, false, true},
+            {"display", tune_display_verb, false, true},
             {"wifi", host_wifi, false, true},
             {"bluetooth", host_bluetooth, false, true},
             {"priority", host_priority, false, true},

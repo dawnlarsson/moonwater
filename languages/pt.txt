@@ -928,6 +928,8 @@ wallpaper_unsynced	da83	Não foi possível obter os papéis de parede selecionad
 =Pointer squeezes on click	ad88	O ponteiro encolhe ao clicar
 =Port	3cc6	Porta
 =Power	a5e6	Energia
+# machine-made 2026-12-15 (the power key and the screen's idle and sleep rows), not yet read by a person: =Power key hold time (ms, or default) =Screen off when idle (seconds, or default) =Suspend after the screen is off (seconds, or default) =Suspend while charging
+=Power key hold time (ms, or default)	29e6	Tempo de pressão da tecla de energia (ms ou default)
 =Power profile	8def	Perfil de energia
 =Predict touch and pen	e2b7	Prever toque e caneta
 =Press a modifier, then the key, instead of both at once	fca5	Pressione um modificador e depois a tecla, em vez das duas juntas
@@ -958,6 +960,7 @@ wallpaper_unsynced	da83	Não foi possível obter os papéis de parede selecionad
 =Scale of this screen	e4ca	Escala desta tela
 =Screen	c631	Tela
 =Screen modes	85ad	Modos de tela
+=Screen off when idle (seconds, or default)	d496	Tela desligada quando ociosa (segundos ou default)
 =Scroll speed	e7af	Velocidade de rolagem
 =Scrolling	74ec	Rolagem
 =Security	21db	Segurança
@@ -979,6 +982,8 @@ wallpaper_unsynced	da83	Não foi possível obter os papéis de parede selecionad
 =Sound server	84bf	Servidor de som
 =Start the desktop	be4c	Iniciar a área de trabalho
 =Sticky keys	4992	Teclas de aderência
+=Suspend after the screen is off (seconds, or default)	abbf	Suspender após desligar a tela (segundos ou default)
+=Suspend while charging	a591	Suspender durante a carga
 =System	84bc	Sistema
 =System notices	fa89	Avisos do sistema
 =Taskbar	d759	Barra de tarefas

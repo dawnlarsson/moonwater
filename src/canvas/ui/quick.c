@@ -46,7 +46,7 @@
 #define QUICK_FILES_NS 500000000ll    // the radios' words, the backlight and the battery looked at
 #define QUICK_ASKED_NS 3000000000ll   // a tile pressed shows what was asked until the system says so, or this long
 #define QUICK_BACKLIGHT "/sys/class/backlight"
-#define QUICK_POWERS 3
+#define QUICK_POWERS UI_POWER_WAYS // the ways the flyout's row shows: ui.c's table
 #define QUICK_NOTICES 3               // the board's items listed, the most urgent first
 #define QUICK_PAGE_BYTES ((sizeof(struct audio_state) + 4095) & ~4095ul)
 
@@ -70,17 +70,6 @@ enum quick_tile
         QUICK_ROTATE,
         QUICK_TORCH, // shown only where the machine has a torch LED (feedback.c)
         QUICK_TILES
-};
-
-// The launcher's ways to power, its words and commands (launcher.c's): sleep only where the kernel sleeps to memory.
-static const struct
-{
-        unsigned short label, says;
-        const char address_to command;
-} quick_powers[QUICK_POWERS] = {
-    {LANGUAGE_launcher_power_off, LANGUAGE_launcher_power_off_armed, "poweroff"},
-    {LANGUAGE_launcher_restart, LANGUAGE_launcher_restart_armed, "reboot"},
-    {LANGUAGE_launcher_sleep, LANGUAGE_launcher_sleep_armed, "moonwater sleep"},
 };
 
 struct quick_big
@@ -492,12 +481,6 @@ static b32 quick_power_row(int unused)
         return true;
 }
 
-static b32 quick_power_act(int which)
-{
-        string_address words[4] = {(string_address) "/shell", (string_address) "-c", (string_address)quick_powers[which].command, null};
-        return !ui_start_apart(words, 3);
-}
-
 /* ---- the window ---- */
 
 // The words of the window from what was read: the brightness and the battery.
@@ -594,8 +577,8 @@ static int quick_lay(int width, int limit)
                                 ui_row(.class = "gap2", .h = QUICK_BUTTON)
                                         for (int k = 0; k < QUICK_POWERS; k++)
                                                 if (k < QUICK_POWERS - 1 || quick.sleeps)
-                                                        ui_button(language_text(quick_powers[k].label), .class = "outlined", .grow = 1,
-                                                                  .says = language_text(quick_powers[k].says), .on = quick_power_act, .arg = k);
+                                                        ui_button(language_text(ui_power_ways[k].label), .class = "outlined", .grow = 1,
+                                                                  .says = language_text(ui_power_ways[k].says), .on = ui_power_start, .arg = k);
                 }
         }
         return ui_view_end(&big->view);

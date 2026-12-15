@@ -52,9 +52,7 @@ struct moonwater_overlay {
         unsigned short event_line;
         unsigned short end_line;
         unsigned short star_line;
-        unsigned short bind_line[SPARK_BIND_EVENTS];
-        // The twenty-third event is gone; the request is the size its number says.
-        unsigned short retired;
+        unsigned short bind_line[SPARK_BIND_EVENTS]; // the power key's hold took the slot an older twenty-third event left
 };
 
 _Static_assert(sizeof(struct moonwater_overlay) == 56, "moonwater overlay");
@@ -541,6 +539,10 @@ static void moonwater_scan(const char *text, unsigned long length,
 #define BIND_CODES 768u
 #define BIND_MACHINE_QUEUE 32
 #define BIND_CODES_PER 2
+#define BIND_HOLD_NONE 0u    // no press of the row is waiting on its hold
+#define BIND_HOLD_WAITING 1u // a press is down and its timer is running: a release before it fires is the row's own press
+#define BIND_HOLD_FIRED 2u   // the timer fired the hold event: the release is not also the row's press
+#define BIND_HOLD_MOST 3600000u // the longest hold asked for, an hour in ms
 
 struct bind_row {
         unsigned int event;
@@ -553,6 +555,15 @@ struct bind_row {
         const char *def;
         char command[SPARK_BIND_COMMAND_MAX];
         struct work_struct work;
+        /*
+                A row with a hold event answers a press differently: the press starts a timer, and the release before the timer
+                runs the row's own line, while a key still down when it runs fires the hold event instead, once. So a held
+                key is never also a short press. The hold is off (0) on a PC; a phone or tablet has it on for the power key.
+        */
+        unsigned int hold_ms;
+        unsigned int hold_event;
+        atomic_t hold_state;
+        struct delayed_work hold;
 };
 
 struct bind_spawn {
@@ -957,13 +968,22 @@ static unsigned int machine_script_builtin;
 static struct moonwater_overlay machine_script_overlay;
 static DEFINE_MUTEX(machine_script_lock);
 
+/*
+        phone_def is the line a phone or tablet runs instead of def (bind_handset); hold_ms and hold_event are the hold a phone or
+        tablet has on the row (0 for none), the defaults SPARK_BIND_HOLD and the Settings row change. phone_debounce_ms, when set,
+        replaces debounce_ms on a phone: a PC's 1 s stops a second power press, but a phone's second tap turns the screen back on.
+*/
 static const struct {
         const char *def;
         unsigned short debounce_ms;
         unsigned char flags;
         unsigned short code[BIND_CODES_PER];
+        const char *phone_def;
+        unsigned short hold_ms;
+        unsigned char hold_event;
+        unsigned short phone_debounce_ms;
 } bind_spec[SPARK_BIND_EVENTS] = {
-        { "poweroff", 1000, BIND_BOOT | BIND_DROP, { KEY_POWER, 0 } },
+        { "poweroff", 1000, BIND_BOOT | BIND_DROP, { KEY_POWER, 0 }, "moonwater display toggle", 800, SPARK_BIND_POWER_HOLD, 150 },
         { "", 1000, BIND_BOOT | BIND_DROP, { KEY_SLEEP, KEY_SUSPEND } },
         { "reboot", 1000, BIND_BOOT | BIND_DROP, { KEY_RESTART, 0 } },
         { "reboot", 1000, BIND_BOOT | BIND_DROP | BIND_CAD, { KEY_DELETE, KEY_KPDOT } },
@@ -985,6 +1005,7 @@ static const struct {
         { "", 500, BIND_DROP, { 0, 0 } },
         { "", 500, BIND_DROP, { 0, 0 } },
         { "", 0, BIND_DROP, { 0, 0 } },
+        { "", 0, BIND_DROP, { 0, 0 }, "/moonwater display on; /powerwin" }, // the phone's long press: lit, then the power window; a PC has none
 };
 
 _Static_assert(sizeof(bind_spec) / sizeof(bind_spec[0]) == SPARK_BIND_EVENTS,
@@ -1315,6 +1336,56 @@ void moonwater_bind_fire(unsigned int event)
 {
         bind_fire(event);
         moonwater_rules_spark(event);
+}
+
+/*
+        The hold timer ran out with the key still down: the hold event fires, once, and the release that comes later is not a press
+        of the row. A release that won the race has already taken the press, so the timer finds nothing to do.
+*/
+static void bind_hold_expire(struct work_struct *work)
+{
+        struct bind_row *row = container_of(to_delayed_work(work), struct bind_row, hold);
+
+        if (atomic_cmpxchg(&row->hold_state, BIND_HOLD_WAITING, BIND_HOLD_FIRED) == BIND_HOLD_WAITING)
+                bind_fire(row->hold_event);
+}
+
+static bool bind_debounce(struct bind_row *row); // below, with the press it debounces
+
+// A press of a row with a hold: the timer is started, unless the row is still debounced from its last press.
+static void bind_hold_press(struct bind_row *row)
+{
+        if (!bind_debounce(row))
+                return;
+        atomic_set(&row->hold_state, BIND_HOLD_WAITING);
+        mod_delayed_work(system_dfl_long_wq, &row->hold, msecs_to_jiffies(READ_ONCE(row->hold_ms)));
+}
+
+/*
+        The key came up. Still waiting, the timer has not run out, so this is the row's own press, and the timer is let go; fired, the
+        press was the hold and is done. The two are decided by one compare-and-swap, so the timer and a release that come together
+        agree on which of them it was.
+*/
+static void bind_hold_release(struct bind_row *row)
+{
+        if (atomic_cmpxchg(&row->hold_state, BIND_HOLD_WAITING, BIND_HOLD_NONE) == BIND_HOLD_WAITING) {
+                cancel_delayed_work(&row->hold);
+                bind_fire(row->event);
+                return;
+        }
+        atomic_set(&row->hold_state, BIND_HOLD_NONE);
+}
+
+// A key came up: the row it is bound to, if that row has a hold, hears it.
+static void bind_hold_let_go(unsigned int code)
+{
+        struct bind_row *row;
+
+        if (!code || code >= BIND_CODES)
+                return;
+        row = bind_row(READ_ONCE(bind_code_event[code]));
+        if (row && row->hold_event)
+                bind_hold_release(row);
 }
 
 /*
@@ -1778,12 +1849,23 @@ static void bind_event_run(struct input_handle *handle, unsigned int type,
 
         if (type == EV_KEY) {
                 bind_mods(bind, code, value);
+                if (value == 0) {
+                        bind_hold_let_go(code);
+                        return;
+                }
                 if (value != 1)
                         return;
         }
 
         row = bind_match(type, code, value);
-        if (!row || (type == EV_SW && !bind_row_bound(row)) || !bind_debounce(row))
+        if (!row || (type == EV_SW && !bind_row_bound(row)))
+                return;
+        //      A row with a hold decides its press when the key comes up, or when the hold's timer runs out.
+        if (row->hold_event) {
+                bind_hold_press(row);
+                return;
+        }
+        if (!bind_debounce(row))
                 return;
         bind_queue(row);
 }
@@ -2197,9 +2279,29 @@ static int bind_pm_notify(struct notifier_block *nb, unsigned long event, void *
 static struct notifier_block bind_pm_nb = { .notifier_call = bind_pm_notify };
 #endif
 
+/*
+        Whether the machine is a phone or a tablet: the device tree's chassis-type, which the arm.mobile kernel's trees name for every
+        phone they boot (mobile/devices). A PC's firmware has no device tree, so it is never one, and it keeps every line it had.
+*/
+#ifdef CONFIG_OF
+#include <linux/of.h>
+#endif
+
+static bool bind_handset(void)
+{
+#ifdef CONFIG_OF
+        const char *kind = of_root ? of_get_property(of_root, "chassis-type", null) : null;
+
+        return kind && (!string_compare(kind, "handset") || !string_compare(kind, "tablet"));
+#else
+        return false;
+#endif
+}
+
 static void bind_start(void)
 {
         unsigned at;
+        bool handset = bind_handset();
 
         INIT_WORK(&bind_state_work, bind_state_run);
         init_waitqueue_head(&bind_machine.wait);
@@ -2214,17 +2316,21 @@ static void bind_start(void)
         for (at = 0; at < SPARK_BIND_EVENTS; at++) {
                 struct bind_row *row = bind_table + at;
 
-                row->def = bind_spec[at].def;
+                row->def = handset && bind_spec[at].phone_def ? bind_spec[at].phone_def : bind_spec[at].def;
                 row->event = at + 1;
                 row->flags = bind_spec[at].flags;
                 row->debounce = (unsigned int)msecs_to_jiffies(
-                        bind_spec[at].debounce_ms);
+                        handset && bind_spec[at].phone_debounce_ms ? bind_spec[at].phone_debounce_ms : bind_spec[at].debounce_ms);
+                row->hold_ms = handset ? bind_spec[at].hold_ms : 0;
+                row->hold_event = handset ? bind_spec[at].hold_event : 0;
                 strscpy(row->command, row->def, sizeof(row->command));
                 atomic_set(&row->bound, row->def[0] != 0);
                 atomic_set(&row->runs, 0);
                 atomic_set(&row->busy, 0);
+                atomic_set(&row->hold_state, BIND_HOLD_NONE);
                 row->last = 0;
                 INIT_WORK(&row->work, bind_work);
+                INIT_DELAYED_WORK(&row->hold, bind_hold_expire);
                 bind_watch_row(row);
         }
         spark_input_init();
@@ -2264,8 +2370,10 @@ static void bind_stop(void)
         spark_input_exit();
 
         cancel_work_sync(&bind_state_work);
-        for (at = 0; at < SPARK_BIND_EVENTS; at++)
+        for (at = 0; at < SPARK_BIND_EVENTS; at++) {
                 cancel_work_sync(&bind_table[at].work);
+                cancel_delayed_work_sync(&bind_table[at].hold);
+        }
 
         mutex_lock(&machine_script_lock);
         kfree(machine_script_held);
@@ -2301,6 +2409,7 @@ static void bind_answer(struct bind_control *request, struct bind_row *row,
 
         request->runs = (unsigned int)atomic_read(&row->runs);
         request->count = SPARK_BIND_EVENTS;
+        request->hold = READ_ONCE(row->hold_ms);
         request->flags = 0;
         if (!string_compare(request->command, row->def))
                 request->flags |= SPARK_BIND_DEFAULT;
@@ -2324,8 +2433,9 @@ static long report_bind(struct file *file, struct bind_control __user *out)
 
         if (copy_from_user(&request, out, sizeof(request)))
                 return -EFAULT;
-        if (request.op > SPARK_BIND_SET || request.reserved[0] ||
-            request.reserved[1] || request.reserved[2])
+        if (request.op > SPARK_BIND_HOLD || request.reserved[0] || request.reserved[1])
+                return -EINVAL;
+        if (request.op != SPARK_BIND_HOLD && request.hold)
                 return -EINVAL;
 
         row = bind_row(request.event);
@@ -2333,6 +2443,17 @@ static long report_bind(struct file *file, struct bind_control __user *out)
                 return -EINVAL;
 
         admin = spark_file_capable(file, CAP_SYS_ADMIN);
+        if (request.op == SPARK_BIND_HOLD) {
+                //      How long the key stays down before the hold event fires. A row whose hold is off (every row on a PC) keeps the
+                //      number for when one is turned on, and it changes nothing until then.
+                if (!admin)
+                        return -EPERM;
+                if (request.hold > BIND_HOLD_MOST)
+                        return -EINVAL;
+                WRITE_ONCE(row->hold_ms, request.hold);
+                bind_answer(&request, row, admin);
+                return copy_to_user(out, &request, sizeof(request)) ? -EFAULT : 0;
+        }
         if (request.op == SPARK_BIND_SET) {
                 if (!admin ||
                     ((row->flags & BIND_BOOT) && !spark_file_capable(file, CAP_SYS_BOOT))) {

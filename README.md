@@ -351,12 +351,17 @@ moonwater disc play DRIVE [TRACK]      play an audio CD through the sound server
 moonwater disc stop                    stop the disc playing
 moonwater disc mount DRIVE FOLDER      a CD of music as a folder of WAV files (Track 01.wav ...), read-only, over FUSE; device open does it for Files
 moonwater disc eject DRIVE             stop its play, let go of the disc where device open opened it, and open the tray
+moonwater display on|off|toggle        the screens out (DPMS) and lit again, as a phone's power key does
 
 
 # Power
 moonwater battery [NAME|auto|none]     which battery the Battery row reads: auto is the first present one, none is no battery [auto]
 moonwater charge limit [on|off]        the battery stops charging at charge limit percent, not at full; off, it charges to 100 [off]
 moonwater charge limit percent [N|default]  where the battery stops charging while the limit is on, 20 to 100 [80]
+moonwater powerkey hold [MS|default]    how long the power key is held before its long press runs, 200 to 3000 ms, on a phone or tablet [800]
+moonwater screen idle [N|default]       the screen goes out after this many seconds with no touch or key, on a phone or tablet: 0 is never [30]
+moonwater screen sleep [N|default]      the machine suspends this many seconds after its screen goes out, on a phone or tablet: 0 is never [10]
+moonwater screen sleep charging [on|off]  a dark screen suspends the machine even while it is charging from a plug: off, it does not suspend while plugged in and charging [off]
 moonwater cpu [boost|smt on|off]       turbo and SMT, kept across boots
 moonwater cpu online|offline N         hotplug one processor
 moonwater power [performance|balanced|powersave]  profile and CPU governor, kept across boots

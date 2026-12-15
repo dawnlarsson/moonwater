@@ -928,6 +928,8 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =Pointer squeezes on click	ad88	Ο δείκτης συρρικνώνεται στο κλικ
 =Port	3cc6	Θύρα
 =Power	a5e6	Ενέργεια
+# machine-made 2026-12-15 (the power key and the screen's idle and sleep rows), not yet read by a person: =Power key hold time (ms, or default) =Screen off when idle (seconds, or default) =Suspend after the screen is off (seconds, or default) =Suspend while charging
+=Power key hold time (ms, or default)	29e6	Χρόνος πατήματος του πλήκτρου λειτουργίας (ms ή default)
 =Power profile	8def	Προφίλ ενέργειας
 =Predict touch and pen	e2b7	Πρόβλεψη αφής και πένας
 =Press a modifier, then the key, instead of both at once	fca5	Πατήστε έναν τροποποιητή και μετά το πλήκτρο, αντί για τα δύο μαζί
@@ -958,6 +960,7 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =Scale of this screen	e4ca	Κλίμακα αυτής της οθόνης
 =Screen	c631	Οθόνη
 =Screen modes	85ad	Λειτουργίες οθόνης
+=Screen off when idle (seconds, or default)	d496	Σβήσιμο οθόνης όταν είναι αδρανής (δευτερόλεπτα ή default)
 =Scroll speed	e7af	Ταχύτητα κύλισης
 =Scrolling	74ec	Κύλιση
 =Security	21db	Ασφάλεια
@@ -979,6 +982,8 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =Sound server	84bf	Διακομιστής ήχου
 =Start the desktop	be4c	Έναρξη της επιφάνειας εργασίας
 =Sticky keys	4992	Κολλημένα πλήκτρα
+=Suspend after the screen is off (seconds, or default)	abbf	Αναστολή μετά το σβήσιμο της οθόνης (δευτερόλεπτα ή default)
+=Suspend while charging	a591	Αναστολή κατά τη φόρτιση
 =System	84bc	Σύστημα
 =System notices	fa89	Ειδοποιήσεις συστήματος
 =Taskbar	d759	Γραμμή εργασιών

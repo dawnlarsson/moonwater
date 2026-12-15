@@ -2051,6 +2051,7 @@ static positive compositor_timers_arm(positive now, unsigned int fence_at, int h
                 compositor_soon(&until, (positive)taskbar_battery_due());
         }
         compositor_soon(&until, compositor_predict_due());
+        compositor_soon(&until, compositor_screen_tick(now));
         compositor_soon(&until, compositor_touch_due());
         compositor_soon(&until, compositor_access_due());
         compositor_soon(&until, compositor_access_aid_due());

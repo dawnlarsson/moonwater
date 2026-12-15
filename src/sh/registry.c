@@ -183,6 +183,11 @@
 #define SETTING_TOUCH_LEFT_PATH "/root/canvas.touch.left"
 #define SETTING_TOUCH_RIGHT_PATH "/root/canvas.touch.right"
 #define SETTING_TOUCH_HOLD_PATH "/root/canvas.touch.hold"
+// The power key and the screen off by itself (Canvas reads them on a phone or tablet: compositor kms.c, session.c, input.c).
+#define SETTING_POWERKEY_HOLD_PATH "/root/powerkey.hold"
+#define SETTING_SCREEN_IDLE_PATH "/root/screen.idle"
+#define SETTING_SCREEN_SLEEP_PATH "/root/screen.sleep"
+#define SETTING_SCREEN_CHARGING_PATH "/root/screen.sleep.charging"
 #define SETTING_PREDICT_TOUCH_PATH "/root/canvas.predict.touch"
 #define SETTING_CLIPBOARD_PATH "/root/canvas.clipboard"
 #define SETTING_GPU_PATH "/root/canvas.gpu"
@@ -1189,6 +1194,34 @@ static const struct settings_row settings_rows[] = {
     {null, "Charge limit level (percent, or default)", SETTINGS_SLIDER, 1, 0, {"charge", "limit", "percent"}, "percent ", null,
      {"charge", "limit", "percent"}, null, 0, .type = SETTING_NUMBER, .unit = "percent", .low = 20, .high = 100,
      .usage = "charge limit percent [N|default]", .help = "where the battery stops charging while the limit is on, 20 to 100 [80]"},
+    //  A phone or tablet's power key: a short press turns the screen out or lights it again, and a press held this long is the
+    //  hold event, whose line is the long press (none is set yet). The kernel's bind engine holds it (moonwater.c's bind_hold_press);
+    //  Canvas sets the time from this file.
+    SETTING_PLAIN_ROW(null, "Power key hold time (ms, or default)", SETTINGS_SLIDER, 0, ("powerkey", "hold"), "hold ", null,
+                      .type = SETTING_NUMBER, .path = SETTING_POWERKEY_HOLD_PATH,
+                      .standard = "800", .unit = "ms", .low = 200, .high = 3000,
+                      .usage = "powerkey hold [MS|default]",
+                      .help = "how long the power key is held before its long press runs, 200 to 3000 ms, on a phone or tablet [800]",
+                      .about = "How long to hold the power key for its long press"),
+    //  The screen goes out by itself after this many seconds with no input on a phone or tablet (default 30); 0 is never.
+    SETTING_PLAIN_ROW(null, "Screen off when idle (seconds, or default)", SETTINGS_SLIDER, 0, ("screen", "idle"), "idle ", null,
+                      .type = SETTING_NUMBER, .path = SETTING_SCREEN_IDLE_PATH,
+                      .standard = "30", .unit = "seconds", .low = 0, .high = 3600,
+                      .usage = "screen idle [N|default]",
+                      .help = "the screen goes out after this many seconds with no touch or key, on a phone or tablet: 0 is never [30]",
+                      .about = "How long the screen stays on without a touch"),
+    //  A dark screen suspends the machine after this many seconds (default 10 on a phone or tablet; 0 is never).
+    SETTING_PLAIN_ROW(null, "Suspend after the screen is off (seconds, or default)", SETTINGS_SLIDER, 0, ("screen", "sleep"), "sleep ", null,
+                      .type = SETTING_NUMBER, .path = SETTING_SCREEN_SLEEP_PATH,
+                      .standard = "10", .unit = "seconds", .low = 0, .high = 3600,
+                      .usage = "screen sleep [N|default]",
+                      .help = "the machine suspends this many seconds after its screen goes out, on a phone or tablet: 0 is never [10]",
+                      .about = "How long a dark screen waits before the phone sleeps"),
+    SETTING_PLAIN_ROW(null, "Suspend while charging", SETTINGS_SWITCH, 0, ("screen", "sleep", "charging"), "charging ", null,
+                      .path = SETTING_SCREEN_CHARGING_PATH, .standard = "off",
+                      .usage = "screen sleep charging [on|off]",
+                      .help = "a dark screen suspends the machine even while it is charging from a plug: off, it does not suspend while plugged in and charging [off]",
+                      .about = "Whether a plugged-in phone sleeps when its screen is off"),
     {"Boot", "Start the desktop", SETTINGS_SWITCH, 1, 0, {"init", "canvas"}, "init canvas ", null, {"init", "canvas"},
      null, 0, .usage = "init canvas [on|off]", .help = "start Canvas at boot [on]"},
     {null, "Mount kept disks", SETTINGS_SWITCH, 1, 0, {"init", "mount"}, "init mount ", null, {"init", "mount"}, null,

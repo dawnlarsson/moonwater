@@ -928,6 +928,8 @@ wallpaper_unsynced	da83	Impossible de récupérer les fonds d'écran choisis
 =Pointer squeezes on click	ad88	Le pointeur se contracte au clic
 =Port	3cc6	Port
 =Power	a5e6	Alimentation
+# machine-made 2026-12-15 (the power key and the screen's idle and sleep rows), not yet read by a person: =Power key hold time (ms, or default) =Screen off when idle (seconds, or default) =Suspend after the screen is off (seconds, or default) =Suspend while charging
+=Power key hold time (ms, or default)	29e6	Durée d'appui de la touche marche (ms ou default)
 =Power profile	8def	Profil d'alimentation
 =Predict touch and pen	e2b7	Prédire le toucher et le stylet
 =Press a modifier, then the key, instead of both at once	fca5	Appuyez sur un modificateur, puis sur la touche, plutôt que sur les deux à la fois
@@ -958,6 +960,7 @@ wallpaper_unsynced	da83	Impossible de récupérer les fonds d'écran choisis
 =Scale of this screen	e4ca	Échelle de cet écran
 =Screen	c631	Écran
 =Screen modes	85ad	Modes d'écran
+=Screen off when idle (seconds, or default)	d496	Écran éteint au repos (secondes ou default)
 =Scroll speed	e7af	Vitesse de défilement
 =Scrolling	74ec	Défilement
 =Security	21db	Sécurité
@@ -979,6 +982,8 @@ wallpaper_unsynced	da83	Impossible de récupérer les fonds d'écran choisis
 =Sound server	84bf	Serveur de son
 =Start the desktop	be4c	Démarrer le bureau
 =Sticky keys	4992	Touches rémanentes
+=Suspend after the screen is off (seconds, or default)	abbf	Mise en veille après extinction de l'écran (secondes ou default)
+=Suspend while charging	a591	Mise en veille pendant la charge
 =System	84bc	Système
 =System notices	fa89	Avis du système
 =Taskbar	d759	Barre des tâches

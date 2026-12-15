@@ -929,6 +929,8 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =Pointer squeezes on click	ad88	کلک پر پوائنٹر سکڑ جاتا ہے
 =Port	3cc6	پورٹ
 =Power	a5e6	پاور
+# machine-made 2026-12-15 (the power key and the screen's idle and sleep rows), not yet read by a person: =Power key hold time (ms, or default) =Screen off when idle (seconds, or default) =Suspend after the screen is off (seconds, or default) =Suspend while charging
+=Power key hold time (ms, or default)	29e6	پاور بٹن دبانے کا وقت (ms یا default)
 =Power profile	8def	پاور پروفائل
 =Predict touch and pen	e2b7	ٹچ اور قلم کی پیشگوئی
 =Press a modifier, then the key, instead of both at once	fca5	دونوں ایک ساتھ دبانے کے بجائے پہلے ترمیمی کلید دبائیں، پھر کلید
@@ -959,6 +961,7 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =Scale of this screen	e4ca	اس اسکرین کا اسکیل
 =Screen	c631	اسکرین
 =Screen modes	85ad	اسکرین کے موڈ
+=Screen off when idle (seconds, or default)	d496	غیر فعال ہونے پر اسکرین بند (سیکنڈ یا default)
 =Scroll speed	e7af	اسکرول کی رفتار
 =Scrolling	74ec	اسکرول
 =Security	21db	سکیورٹی
@@ -980,6 +983,8 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =Sound server	84bf	آواز کا سرور
 =Start the desktop	be4c	ڈیسک ٹاپ شروع کریں
 =Sticky keys	4992	چپکنے والی کلیدیں
+=Suspend after the screen is off (seconds, or default)	abbf	اسکرین بند ہونے کے بعد معطل (سیکنڈ یا default)
+=Suspend while charging	a591	چارج ہوتے وقت معطل
 =System	84bc	سسٹم
 =System notices	fa89	سسٹم اطلاعات
 =Taskbar	d759	ٹاسک بار

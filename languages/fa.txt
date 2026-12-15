@@ -930,6 +930,8 @@ wallpaper_unsynced	da83	تصاویر زمینه برگزیده دریافت نش
 =Pointer squeezes on click	ad88	نشانگر با کلیک کوچک می‌شود
 =Port	3cc6	درگاه
 =Power	a5e6	انرژی
+# machine-made 2026-12-15 (the power key and the screen's idle and sleep rows), not yet read by a person: =Power key hold time (ms, or default) =Screen off when idle (seconds, or default) =Suspend after the screen is off (seconds, or default) =Suspend while charging
+=Power key hold time (ms, or default)	29e6	مدت نگه‌داشتن دکمهٔ انرژی (ms یا default)
 =Power profile	8def	نمایه انرژی
 =Predict touch and pen	e2b7	پیش‌بینی لمس و قلم
 =Press a modifier, then the key, instead of both at once	fca5	به جای فشردن هر دو با هم، اول کلید تغییردهنده و سپس کلید را بفشارید
@@ -960,6 +962,7 @@ wallpaper_unsynced	da83	تصاویر زمینه برگزیده دریافت نش
 =Scale of this screen	e4ca	مقیاس این نمایشگر
 =Screen	c631	نمایشگر
 =Screen modes	85ad	حالت‌های نمایشگر
+=Screen off when idle (seconds, or default)	d496	خاموش شدن صفحه در بیکاری (ثانیه یا default)
 =Scroll speed	e7af	سرعت پیمایش
 =Scrolling	74ec	پیمایش
 =Security	21db	امنیت
@@ -981,6 +984,8 @@ wallpaper_unsynced	da83	تصاویر زمینه برگزیده دریافت نش
 =Sound server	84bf	کارساز صدا
 =Start the desktop	be4c	اجرای رومیزی
 =Sticky keys	4992	کلیدهای چسبنده
+=Suspend after the screen is off (seconds, or default)	abbf	تعلیق پس از خاموش شدن صفحه (ثانیه یا default)
+=Suspend while charging	a591	تعلیق هنگام شارژ
 =System	84bc	سیستم
 =System notices	fa89	اعلان‌های سیستم
 =Taskbar	d759	نوار وظیفه

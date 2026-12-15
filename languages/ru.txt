@@ -928,6 +928,8 @@ wallpaper_unsynced	da83	Не удалось загрузить подборку 
 =Pointer squeezes on click	ad88	Указатель сжимается при щелчке
 =Port	3cc6	Порт
 =Power	a5e6	Питание
+# machine-made 2026-12-15 (the power key and the screen's idle and sleep rows), not yet read by a person: =Power key hold time (ms, or default) =Screen off when idle (seconds, or default) =Suspend after the screen is off (seconds, or default) =Suspend while charging
+=Power key hold time (ms, or default)	29e6	Время удержания кнопки питания (мс или default)
 =Power profile	8def	Профиль питания
 =Predict touch and pen	e2b7	Предсказывать касание и перо
 =Press a modifier, then the key, instead of both at once	fca5	Нажмите модификатор, затем клавишу, а не обе сразу
@@ -958,6 +960,7 @@ wallpaper_unsynced	da83	Не удалось загрузить подборку 
 =Scale of this screen	e4ca	Масштаб этого экрана
 =Screen	c631	Экран
 =Screen modes	85ad	Режимы экрана
+=Screen off when idle (seconds, or default)	d496	Экран гаснет при простое (секунды или default)
 =Scroll speed	e7af	Скорость прокрутки
 =Scrolling	74ec	Прокрутка
 =Security	21db	Безопасность
@@ -979,6 +982,8 @@ wallpaper_unsynced	da83	Не удалось загрузить подборку 
 =Sound server	84bf	Звуковой сервер
 =Start the desktop	be4c	Запускать рабочий стол
 =Sticky keys	4992	Залипание клавиш
+=Suspend after the screen is off (seconds, or default)	abbf	Сон после выключения экрана (секунды или default)
+=Suspend while charging	a591	Сон во время зарядки
 =System	84bc	Система
 =System notices	fa89	Уведомления системы
 =Taskbar	d759	Панель задач

@@ -928,6 +928,8 @@ wallpaper_unsynced	da83	Nie udało się pobrać wybranych tapet
 =Pointer squeezes on click	ad88	Wskaźnik kurczy się przy kliknięciu
 =Port	3cc6	Port
 =Power	a5e6	Zasilanie
+# machine-made 2026-12-15 (the power key and the screen's idle and sleep rows), not yet read by a person: =Power key hold time (ms, or default) =Screen off when idle (seconds, or default) =Suspend after the screen is off (seconds, or default) =Suspend while charging
+=Power key hold time (ms, or default)	29e6	Czas przytrzymania przycisku zasilania (ms lub default)
 =Power profile	8def	Profil zasilania
 =Predict touch and pen	e2b7	Przewiduj dotyk i rysik
 =Press a modifier, then the key, instead of both at once	fca5	Naciśnij modyfikator, a potem klawisz, zamiast obu naraz
@@ -958,6 +960,7 @@ wallpaper_unsynced	da83	Nie udało się pobrać wybranych tapet
 =Scale of this screen	e4ca	Skala tego ekranu
 =Screen	c631	Ekran
 =Screen modes	85ad	Tryby ekranu
+=Screen off when idle (seconds, or default)	d496	Wyłączenie ekranu w bezczynności (sekundy lub default)
 =Scroll speed	e7af	Prędkość przewijania
 =Scrolling	74ec	Przewijanie
 =Security	21db	Bezpieczeństwo
@@ -979,6 +982,8 @@ wallpaper_unsynced	da83	Nie udało się pobrać wybranych tapet
 =Sound server	84bf	Serwer dźwięku
 =Start the desktop	be4c	Uruchom pulpit
 =Sticky keys	4992	Klawisze trwałe
+=Suspend after the screen is off (seconds, or default)	abbf	Uśpienie po wyłączeniu ekranu (sekundy lub default)
+=Suspend while charging	a591	Uśpij podczas ładowania
 =System	84bc	System
 =System notices	fa89	Powiadomienia systemu
 =Taskbar	d759	Pasek zadań

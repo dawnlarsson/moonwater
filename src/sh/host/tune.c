@@ -1459,6 +1459,41 @@ static b32 tune_battery_verb(string_address address_to arguments, positive count
         return 0;
 }
 
+/* ---- the screens: display on|off|toggle makes and removes the file the compositor watches, which takes the screens out (DPMS)
+   and lights them again; the rules' display off and display on do the same. */
+
+#define TUNE_DISPLAY_OFF "/run/moonwater/display-off"
+
+static b32 tune_display_verb(string_address address_to arguments, positive count)
+{
+        string_address word;
+        bool dark;
+        bipolar made;
+
+        if (count == 2)
+        {
+                host_say(log, host_label "display %s\n", tune_exists(TUNE_DISPLAY_OFF) ? "off" : "on");
+                return 0;
+        }
+        if (count != 3)
+                return host_usage();
+        word = arguments[2];
+        if (!string_equals(word, "on") && !string_equals(word, "off") && !string_equals(word, "toggle"))
+                return host_usage();
+        host_need_root();
+        dark = string_equals(word, "off") || (string_equals(word, "toggle") && !tune_exists(TUNE_DISPLAY_OFF));
+        if (dark)
+        {
+                made = host_write_file(TUNE_DISPLAY_OFF, (const p8 address_to) "", 0, 0644, false);
+                if (made < 0)
+                        return host_fail("display", made);
+        }
+        else
+                (void)system_remove_at(AT_FDCWD, (string_address)TUNE_DISPLAY_OFF, 0);
+        host_say(log, host_label "display %s\n", dark ? "off" : "on");
+        return 0;
+}
+
 /* sleep and hibernate take no words, and differ in what they ask the kernel for. */
 static b32 tune_sleep_verb(string_address address_to arguments, positive count)
 {

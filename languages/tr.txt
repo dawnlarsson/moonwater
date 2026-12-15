@@ -928,6 +928,8 @@ wallpaper_unsynced	da83	Seçilmiş duvar kağıtları indirilemedi
 =Pointer squeezes on click	ad88	Tıklamada imleç küçülür
 =Port	3cc6	Bağlantı noktası
 =Power	a5e6	Güç
+# machine-made 2026-12-15 (the power key and the screen's idle and sleep rows), not yet read by a person: =Power key hold time (ms, or default) =Screen off when idle (seconds, or default) =Suspend after the screen is off (seconds, or default) =Suspend while charging
+=Power key hold time (ms, or default)	29e6	Güç tuşuna basılı tutma süresi (ms veya default)
 =Power profile	8def	Güç profili
 =Predict touch and pen	e2b7	Dokunma ve kalemi tahmin et
 =Press a modifier, then the key, instead of both at once	fca5	İkisine birden değil, önce bir değiştirici tuşa, sonra tuşa basın
@@ -958,6 +960,7 @@ wallpaper_unsynced	da83	Seçilmiş duvar kağıtları indirilemedi
 =Scale of this screen	e4ca	Bu ekranın ölçeği
 =Screen	c631	Ekran
 =Screen modes	85ad	Ekran kipleri
+=Screen off when idle (seconds, or default)	d496	Boşta ekran kapanır (saniye veya default)
 =Scroll speed	e7af	Kaydırma hızı
 =Scrolling	74ec	Kaydırma
 =Security	21db	Güvenlik
@@ -979,6 +982,8 @@ wallpaper_unsynced	da83	Seçilmiş duvar kağıtları indirilemedi
 =Sound server	84bf	Ses sunucusu
 =Start the desktop	be4c	Masaüstünü başlat
 =Sticky keys	4992	Yapışkan tuşlar
+=Suspend after the screen is off (seconds, or default)	abbf	Ekran kapandıktan sonra askıya al (saniye veya default)
+=Suspend while charging	a591	Şarj olurken askıya al
 =System	84bc	Sistem
 =System notices	fa89	Sistem bildirimleri
 =Taskbar	d759	Görev çubuğu

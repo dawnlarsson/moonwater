@@ -1209,7 +1209,12 @@ static void compositor_inputs_open(void)
                 {"/run/moonwater", COMPOSITOR_IN_CREATE | COMPOSITOR_IN_MOVED_TO | COMPOSITOR_IN_DELETE | COMPOSITOR_IN_CLOSE_WRITE},
         };
 
-        (void)system_remove_at(AT_FDCWD, (string_address)COMPOSITOR_DARK_FILE, 0);
+        //      A phone's screen stays out across a restart of this program: the file the power key or the idle time made says so, and
+        //      compositor_dark applies it once the screens are taken. A PC's is removed, as it always was.
+        if (compositor_mobile_handset())
+                compositor_dark_look();
+        else
+                (void)system_remove_at(AT_FDCWD, (string_address)COMPOSITOR_DARK_FILE, 0);
         compositor_watch_wd[0] = compositor_watch_wd[1] = compositor_watch_wd[2] = -1;
         compositor.watch = (int)compositor_call(syscall(inotify_init1), COMPOSITOR_CLOEXEC | COMPOSITOR_NONBLOCK, 0, 0, 0, 0, 0);
         if (compositor.watch >= 0 &&
@@ -1322,6 +1327,10 @@ static const struct compositor_setting_spec compositor_setting_specs[] = {
         CS_G(SETTING_ACCESS_DWELL_PATH, COMPOSITOR_SET_ACCESS), CS_G(SETTING_ACCESS_DWELL_MS_PATH, COMPOSITOR_SET_ACCESS),
         CS_G(SETTING_MOBILE_PATH, COMPOSITOR_SET_MOBILE),
         CS_G(SETTING_ROTATE_LOCK_PATH, COMPOSITOR_SET_SENSE), CS_G(SETTING_BRIGHTNESS_AUTO_PATH, COMPOSITOR_SET_SENSE),
+        {SETTING_POWERKEY_HOLD_PATH, COMPOSITOR_SET_MOBILE, COMPOSITOR_BIND_UINT, 200, 3000, 800, &compositor_screen.hold_ms},
+        {SETTING_SCREEN_IDLE_PATH, COMPOSITOR_SET_MOBILE, COMPOSITOR_BIND_UINT, 0, 3600, 30, &compositor_screen.idle},
+        {SETTING_SCREEN_SLEEP_PATH, COMPOSITOR_SET_MOBILE, COMPOSITOR_BIND_UINT, 0, 3600, 10, &compositor_screen.sleep},
+        {SETTING_SCREEN_CHARGING_PATH, COMPOSITOR_SET_MOBILE, COMPOSITOR_BIND_INT_EQ, 0, 0, 0, &compositor_screen.charging}, // a switch's on is 0
         CS_G(SETTING_CANVAS_ARRANGE_PATH, COMPOSITOR_SET_DISPLAYS), CS_G(SETTING_CANVAS_DISPLAYS_PATH, COMPOSITOR_SET_DISPLAYS),
 };
 #undef CS_G
@@ -1369,6 +1378,40 @@ static unsigned int compositor_setting_mask(const char *name)
         if (!mask && compositor_setting_file(name))
                 mask = COMPOSITOR_SET_ALL;
         return mask;
+}
+
+/*
+        The power key's hold, sent to the kernel's bind engine (moonwater.c, SPARK_BIND_HOLD). The bind ABI is copied here as canvas.c
+        copies its own: the compositor is not built with spark.c's header. A PC has no hold, so the call is made on a phone or tablet
+        only, and a PC keeps the line it had.
+*/
+#define COMPOSITOR_SPARK_BIND 0xc138730bu // _IOWR('s', 11, struct bind_control)
+#define COMPOSITOR_BIND_HOLD 2u           // SPARK_BIND_HOLD
+#define COMPOSITOR_BIND_POWEROFF 1u       // SPARK_BIND_POWEROFF, the power key's row
+struct compositor_bind_control
+{
+        unsigned int op, event, runs, flags, count, hold, reserved[2];
+        char name[24];
+        char command[256];
+};
+_Static_assert(sizeof(struct compositor_bind_control) == 312, "spark bind ABI");
+
+static void compositor_powerkey_apply(void)
+{
+        struct compositor_bind_control request;
+        bipolar device;
+
+        if (!compositor_mobile_handset())
+                return;
+        memory_fill(&request, 0, sizeof(request));
+        request.op = COMPOSITOR_BIND_HOLD;
+        request.event = COMPOSITOR_BIND_POWEROFF;
+        request.hold = compositor_screen.hold_ms;
+        device = (bipolar)system_open_at(AT_FDCWD, SPARK_DEVICE, FILE_READ_WRITE | O_CLOEXEC);
+        if (device < 0)
+                return;
+        (void)system_control((positive)device, COMPOSITOR_SPARK_BIND, address_of request);
+        system_close((positive)device);
 }
 
 // Applies every setting group named in mask (declarative bindings first, then group callbacks).
@@ -1424,7 +1467,7 @@ static void compositor_settings_apply(unsigned int mask)
         if (mask & COMPOSITOR_SET_ACCESS)
                 compositor_access_settings_read();
         if (mask & COMPOSITOR_SET_MOBILE)
-                compositor_mobile_settings();
+                compositor_mobile_settings(), compositor_powerkey_apply();
         if (mask & COMPOSITOR_SET_SENSE)
                 compositor_sense_settings();
         if (mask & COMPOSITOR_SET_DISPLAYS)

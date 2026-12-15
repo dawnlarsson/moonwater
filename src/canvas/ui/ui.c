@@ -939,6 +939,299 @@ static const struct ui_icon_part ui_file_page[7] = {
         {UI_ICON_LINE, 10, 4, 10, 44, 0}, {UI_ICON_LINE, 29, 4, 29, 13, 0}, {UI_ICON_LINE, 29, 13, 38, 13, 0},
 };
 
+// The battery reader (the sysfs files): the settings window and the taskbar read it.
+// The machine's batteries, as the kernel's power supply class shows them (Documentation/ABI/testing/sysfs-class-power):
+
+#define BATTERY_ROOT "/sys/class/power_supply"
+#define BATTERY_LIST 16    // names a caller's list holds at most
+#define BATTERY_PATH 192
+#define BATTERY_DIGITS 15  // the most digits a reading takes
+
+enum battery_charging
+{
+        BATTERY_UNKNOWN,
+        BATTERY_DISCHARGING,
+        BATTERY_CHARGING,
+        BATTERY_FULL,
+        BATTERY_NOT_CHARGING
+};
+
+struct battery_state
+{
+        b32 present;             // the battery's present file reads 1
+        int percent;             // 0 to 100, or -1 when no reading gives one
+        unsigned int charging;   // enum battery_charging
+        char name[BATTERY_NAME]; // the directory name it was read under
+};
+
+// What a power supply entry is: a battery, a UPS (which carries a battery and reports its capacity), or neither.
+enum battery_kind
+{
+        BATTERY_KIND_NONE,
+        BATTERY_KIND_BATTERY,
+        BATTERY_KIND_UPS
+};
+
+struct battery_name
+{
+        char text[BATTERY_NAME];
+        unsigned int kind; // enum battery_kind
+};
+
+// The directory the batteries are read under. A check points it at a tree of its own.
+static string_address battery_root = (string_address)BATTERY_ROOT;
+
+// A word of a battery's file, without its newline or the blanks after it: its length, or -1 when the file is not there.
+static bipolar battery_word(string_address name, string_address leaf, p8 address_to into, positive room)
+{
+        p8 path[BATTERY_PATH];
+        bipolar got;
+        into[0] = end;
+        if (!string_join(path, sizeof(path), battery_root, "/", name, leaf))
+                return -1;
+        got = file_slurp_once_at(AT_FDCWD, (string_address)path, into, room);
+        if (got < 0)
+                return -1;
+        while (got && (into[got - 1] == '\n' || into[got - 1] == ' ' || into[got - 1] == '\t'))
+                into[--got] = end;
+        return got;
+}
+
+// One reading of a battery's file: a number of digits and no more, and false when it is not one.
+static b32 battery_number(string_address name, string_address leaf, positive address_to value)
+{
+        p8 text[32];
+        positive number = 0, used = 0;
+        bipolar got = battery_word(name, leaf, text, sizeof(text));
+        if (got <= 0 || got > BATTERY_DIGITS)
+                return false;
+        number = string_digits_max((string_address)text, (positive)got, &used);
+        if (used != (positive)got)
+                return false;
+        *value = number;
+        return true;
+}
+
+struct battery_word
+{
+        string_address text; // a word the file may read as; a zero text ends the table
+        unsigned int value;  // what the word means; the ending entry's value is the answer when none of them is
+};
+
+// What a directory entry is, by its type alone.
+static const struct battery_word battery_kind_words[] = {
+        {"Battery", BATTERY_KIND_BATTERY}, {"UPS", BATTERY_KIND_UPS}, {0, BATTERY_KIND_NONE}};
+static const struct battery_word battery_status_words[] = {
+        {"Discharging", BATTERY_DISCHARGING}, {"Charging", BATTERY_CHARGING}, {"Full", BATTERY_FULL},
+        {"Not charging", BATTERY_NOT_CHARGING}, {0, BATTERY_UNKNOWN}};
+
+// The value of the table's word that the battery's file reads as:
+static unsigned int battery_word_value(string_address name, string_address leaf, positive room, const struct battery_word address_to table)
+{
+        p8 text[32];
+        positive at = 0;
+        b32 found = battery_word(name, leaf, text, room) >= 0;
+        while (table[at].text && !(found && string_equals((string_address)text, table[at].text)))
+                at++;
+        return table[at].value;
+}
+
+// A scope of Device is a battery of a device the machine has (a mouse, a headset): it is not the machine's own battery.
+enum battery_scope
+{
+        BATTERY_SCOPE_SYSTEM,
+        BATTERY_SCOPE_DEVICE
+};
+
+static const struct battery_word battery_scope_words[] = {
+        {"Device", BATTERY_SCOPE_DEVICE}, {0, BATTERY_SCOPE_SYSTEM}};
+
+// What a power supply entry is to the machine: its type, or none when its scope is Device.
+static unsigned int battery_kind_of(string_address name)
+{
+        if (battery_word_value(name, "/scope", 16, battery_scope_words) == BATTERY_SCOPE_DEVICE)
+                return BATTERY_KIND_NONE;
+        return battery_word_value(name, "/type", 16, battery_kind_words);
+}
+
+static b32 battery_is_present(string_address name)
+{
+        p8 text[8];
+        return battery_word(name, "/present", text, sizeof(text)) >= 0 && string_equals((string_address)text, "1");
+}
+
+// The percent a battery reads at: capacity, else energy, else charge, and -1 when none of them gives one.
+static int battery_percent(string_address name)
+{
+        positive now, full;
+        if (battery_number(name, "/capacity", &now))
+                return now > 100 ? 100 : (int)now;
+        if ((battery_number(name, "/energy_now", &now) && battery_number(name, "/energy_full", &full)) ||
+            (battery_number(name, "/charge_now", &now) && battery_number(name, "/charge_full", &full)))
+        {
+                if (!full)
+                        return -1;
+                positive percent = (now * 100 + full / 2) / full;
+                return percent > 100 ? 100 : (int)percent;
+        }
+        return -1;
+}
+
+// A battery's state, under its name: a battery that is not present has no percent and no charging state.
+static void battery_fill(string_address name, struct battery_state address_to state)
+{
+        state->present = false;
+        state->percent = -1;
+        state->charging = BATTERY_UNKNOWN;
+        string_copy_bounded((string_address)state->name, name, BATTERY_NAME);
+        if (!battery_is_present(name))
+                return;
+        state->present = true;
+        state->percent = battery_percent(name);
+        state->charging = battery_word_value(name, "/status", 32, battery_status_words);
+}
+
+// Every battery and UPS the machine has, in the order the directory gives them, into names (room of them at most)...
+static positive battery_list(struct battery_name address_to names, positive room)
+{
+        p64 block[256];   // the getdents records, 2 KiB on the stack
+        p8 address_to bytes = (p8 address_to)block;
+        bipolar handle = system_open_at(AT_FDCWD, battery_root, FILE_READ | O_DIRECTORY | O_CLOEXEC);
+        positive count = 0;
+        if (handle < 0)
+                return 0;
+        for (;;)
+        {
+                bipolar got = system_read_directory(handle, block, sizeof(block));
+                if (got <= 0)
+                        break;
+                for (bipolar at = 0; at < got;)
+                {
+                        struct linux_dirent64 address_to entry = (struct linux_dirent64 address_to)(bytes + at);
+                        string_address name = (string_address)entry->d_name;
+                        //      A record of no length would stop the walk where it is: the block is left then.
+                        unsigned int kind;
+                        b32 listed = false;
+                        at += entry->d_reclen > 0 ? entry->d_reclen : got;
+                        if (name[0] == '.' || string_length(name) >= BATTERY_NAME)
+                                continue;
+                        kind = battery_kind_of(name);
+                        if (kind == BATTERY_KIND_NONE)
+                                continue;
+                        for (positive have = 0; have < count && have < room; have++)
+                                listed |= string_equals((string_address)names[have].text, name);
+                        if (listed)
+                                continue;
+                        if (count < room)
+                        {
+                                string_copy_bounded((string_address)names[count].text, name, BATTERY_NAME);
+                                names[count].kind = kind;
+                        }
+                        count++;
+                }
+        }
+        system_close((positive)handle);
+        return count;
+}
+
+// The state of one battery:
+static b32 battery_read(string_address name, struct battery_state address_to state)
+{
+        struct battery_name names[BATTERY_LIST];
+        positive count, chosen = 0;
+        b32 found = false;
+        if (name && name[0])
+        {
+                // A name is one directory entry: no slash and no dot-name, so it reads nothing outside the root.
+                b32 plain = string_length(name) < BATTERY_NAME && name[0] != '.';
+                for (positive at = 0; name[at]; at++)
+                        plain &= name[at] != '/';
+                if (!plain || battery_kind_of(name) == BATTERY_KIND_NONE)
+                {
+                        state->present = false;
+                        state->percent = -1;
+                        state->charging = BATTERY_UNKNOWN;
+                        string_copy_bounded((string_address)state->name, plain ? name : (string_address) "", BATTERY_NAME);
+                        return false;
+                }
+                battery_fill(name, state);
+                return true;
+        }
+        count = battery_list(names, BATTERY_LIST);
+        if (count > BATTERY_LIST)
+                count = BATTERY_LIST;
+        if (!count)
+        {
+                state->present = false;
+                state->percent = -1;
+                state->charging = BATTERY_UNKNOWN;
+                state->name[0] = end;
+                return false;
+        }
+        //      The default is the first present battery of type Battery; a present UPS is taken only when there is none.
+        for (positive pass = 0; pass < 2 && !found; pass++)
+                for (positive at = 0; at < count && !found; at++)
+                        if ((pass || names[at].kind == BATTERY_KIND_BATTERY) && battery_is_present(names[at].text))
+                        {
+                                chosen = at;
+                                found = true;
+                        }
+        battery_fill((string_address)names[chosen].text, state);
+        return true;
+}
+
+// The minutes a battery that is discharging has left at the rate it goes: its energy and power (µWh, µW), or its charge and current
+// (µAh, µA), as the kernel's power supply class has them; -1 when it says neither, or no rate.
+static int battery_minutes(string_address name)
+{
+        positive now = 0, rate = 0;
+        if (!(battery_number(name, "/energy_now", &now) && battery_number(name, "/power_now", &rate)) &&
+            !(battery_number(name, "/charge_now", &now) && battery_number(name, "/current_now", &rate)))
+                return -1;
+        return !rate || now / rate > 1000 ? -1 : (int)(now * 60 / rate);
+}
+
+// The minutes a battery that is charging has to full at the rate it charges, from its energy and power (µWh, µW), or its charge and
+// current (µAh, µA); -1 when it says neither, or no rate.
+static int battery_minutes_full(string_address name)
+{
+        positive now = 0, full = 0, rate = 0;
+        if (!(battery_number(name, "/energy_now", &now) && battery_number(name, "/energy_full", &full) && battery_number(name, "/power_now", &rate)) &&
+            !(battery_number(name, "/charge_now", &now) && battery_number(name, "/charge_full", &full) && battery_number(name, "/current_now", &rate)))
+                return -1;
+        return !rate || full <= now || (full - now) / rate > 1000 ? -1 : (int)((full - now) * 60 / rate);
+}
+
+// The battery's full charge as a share of its design's, in percent; -1 when the kernel gives neither pair of figures.
+static int battery_health_percent(string_address name)
+{
+        positive full = 0, design = 0, percent;
+        b32 known = (battery_number(name, "/energy_full", &full) && battery_number(name, "/energy_full_design", &design)) ||
+                    (battery_number(name, "/charge_full", &full) && battery_number(name, "/charge_full_design", &design));
+        if (!known || !design)
+                return -1;
+        percent = full * 100 / design;
+        return percent > 100 ? 100 : (int)percent;
+}
+
+// The kernel's capacity level of the battery is Critical.
+static b32 battery_level_critical(string_address name)
+{
+        p8 text[16];
+        return battery_word(name, "/capacity_level", text, sizeof(text)) >= 0 && string_equals((string_address)text, (string_address) "Critical");
+}
+
+// Not charging, and at 3 percent or its level Critical, whichever comes first: the rules' critical power-off (rules.c) and the
+// taskbar's countdown to it are both this test.
+#define BATTERY_CRITICAL_PERCENT 3
+static b32 battery_critical(const struct battery_state address_to state)
+{
+        if (!state->present || state->charging == BATTERY_CHARGING)
+                return false;
+        return (state->percent >= 0 && state->percent <= BATTERY_CRITICAL_PERCENT) || battery_level_critical(state->name);
+}
+
+
 #endif /* MOONWATER_CANVAS_UI_SHARED */
 
 #if !defined(UI_LIST_ONLY) && !defined(UI_SWITCHES_ONLY) && !defined(UI_SHARED_ONLY) && !defined(MOONWATER_CANVAS_UI)
@@ -25223,6 +25516,62 @@ static b32 ui_start_apart(string_address address_to words, positive count)
         return ui_start_apart_at(-1, words, count);
 }
 
+/* ---- the power ways, and the power window the long press opens: the launcher's flyout and the window start a way the same way ---- */
+
+#define UI_POWER_WAYS 3 // power off, restart, and sleep where the kernel sleeps to memory
+#define UI_POWER_OFF 0
+#define UI_POWER_RESTART 1
+#define UI_POWER_SLEEP 2
+
+static const struct
+{
+        unsigned short label, says;
+        const char address_to command;
+} ui_power_ways[UI_POWER_WAYS] = {
+    {LANGUAGE_launcher_power_off, LANGUAGE_launcher_power_off_armed, "poweroff"},
+    {LANGUAGE_launcher_restart, LANGUAGE_launcher_restart_armed, "reboot"},
+    {LANGUAGE_launcher_sleep, LANGUAGE_launcher_sleep_armed, "moonwater sleep"},
+};
+
+// Starts the way at which: true when it started. The caller's window goes on until it does not.
+static b32 ui_power_start(int which)
+{
+        string_address words[4] = {(string_address) "/shell", (string_address) "-c", (string_address)ui_power_ways[which].command, null};
+        return !ui_start_apart(words, 3);
+}
+
+// The power window's Power off and Restart: pressed twice (the kit's confirm), and it goes once the way has started.
+static b32 ui_power_way_done(int which)
+{
+        return !ui_power_start(which);
+}
+
+// Cancel and Esc put the window away.
+static b32 ui_power_cancel(int which)
+{
+        (void)which;
+        return false;
+}
+
+// The power window as a tree, width wide and limit tall (ui_view_begin's): its height.
+static int ui_power_lay(struct ui_view address_to view, struct ui address_to ui, int width, int limit)
+{
+        ui_view_begin(view, ui, width, limit);
+        ui_col(.class = "flyout")
+        {
+                ui_text(language_of("Power"), .class = "title");
+                ui_row(.class = "gap2")
+                {
+                        ui_button(language_text(ui_power_ways[UI_POWER_OFF].label), .class = "outlined", .grow = 1,
+                                  .says = language_text(ui_power_ways[UI_POWER_OFF].says), .on = ui_power_way_done, .arg = UI_POWER_OFF);
+                        ui_button(language_text(ui_power_ways[UI_POWER_RESTART].label), .class = "outlined", .grow = 1,
+                                  .says = language_text(ui_power_ways[UI_POWER_RESTART].says), .on = ui_power_way_done, .arg = UI_POWER_RESTART);
+                }
+                ui_button(language_of("Cancel"), .class = "ghost", .grow = 1, .on = ui_power_cancel);
+        }
+        return ui_view_end(view);
+}
+
 /* A terminal tab's far end and shell go on in a terminal window of their own (/terminal -p FD,PID[,SCREEN]): the descriptors are kept
    open across that one start (every other stays close-on-exec), and the caller closes its own copies after. SCREEN, when not -1, holds
    the bytes that draw the tab as it was, read by the new window before the shell. */
@@ -32220,280 +32569,6 @@ static unsigned int ui_colour_card_event(unsigned int type, unsigned int flags, 
                 ui_colour_card.wheel.focused = 1;
         ui_kit.now = (b64)ui_kit_clock();
         return ui_colour_event(&ui_colour_card.ui, &ui_colour_card.wheel, null, &event, x, y);
-}
-
-// The battery reader (the sysfs files): the settings window and the taskbar read it.
-// The machine's batteries, as the kernel's power supply class shows them (Documentation/ABI/testing/sysfs-class-power):
-
-#define BATTERY_ROOT "/sys/class/power_supply"
-#define BATTERY_LIST 16    // names a caller's list holds at most
-#define BATTERY_PATH 192
-#define BATTERY_DIGITS 15  // the most digits a reading takes
-
-enum battery_charging
-{
-        BATTERY_UNKNOWN,
-        BATTERY_DISCHARGING,
-        BATTERY_CHARGING,
-        BATTERY_FULL,
-        BATTERY_NOT_CHARGING
-};
-
-struct battery_state
-{
-        b32 present;             // the battery's present file reads 1
-        int percent;             // 0 to 100, or -1 when no reading gives one
-        unsigned int charging;   // enum battery_charging
-        char name[BATTERY_NAME]; // the directory name it was read under
-};
-
-// What a power supply entry is: a battery, a UPS (which carries a battery and reports its capacity), or neither.
-enum battery_kind
-{
-        BATTERY_KIND_NONE,
-        BATTERY_KIND_BATTERY,
-        BATTERY_KIND_UPS
-};
-
-struct battery_name
-{
-        char text[BATTERY_NAME];
-        unsigned int kind; // enum battery_kind
-};
-
-// The directory the batteries are read under. A check points it at a tree of its own.
-static string_address battery_root = (string_address)BATTERY_ROOT;
-
-// A word of a battery's file, without its newline or the blanks after it: its length, or -1 when the file is not there.
-static bipolar battery_word(string_address name, string_address leaf, p8 address_to into, positive room)
-{
-        p8 path[BATTERY_PATH];
-        bipolar got;
-        into[0] = end;
-        if (!string_join(path, sizeof(path), battery_root, "/", name, leaf))
-                return -1;
-        got = file_slurp_once_at(AT_FDCWD, (string_address)path, into, room);
-        if (got < 0)
-                return -1;
-        while (got && (into[got - 1] == '\n' || into[got - 1] == ' ' || into[got - 1] == '\t'))
-                into[--got] = end;
-        return got;
-}
-
-// One reading of a battery's file: a number of digits and no more, and false when it is not one.
-static b32 battery_number(string_address name, string_address leaf, positive address_to value)
-{
-        p8 text[32];
-        positive number = 0, used = 0;
-        bipolar got = battery_word(name, leaf, text, sizeof(text));
-        if (got <= 0 || got > BATTERY_DIGITS)
-                return false;
-        number = string_digits_max((string_address)text, (positive)got, &used);
-        if (used != (positive)got)
-                return false;
-        *value = number;
-        return true;
-}
-
-struct battery_word
-{
-        string_address text; // a word the file may read as; a zero text ends the table
-        unsigned int value;  // what the word means; the ending entry's value is the answer when none of them is
-};
-
-// What a directory entry is, by its type alone.
-static const struct battery_word battery_kind_words[] = {
-        {"Battery", BATTERY_KIND_BATTERY}, {"UPS", BATTERY_KIND_UPS}, {0, BATTERY_KIND_NONE}};
-static const struct battery_word battery_status_words[] = {
-        {"Discharging", BATTERY_DISCHARGING}, {"Charging", BATTERY_CHARGING}, {"Full", BATTERY_FULL},
-        {"Not charging", BATTERY_NOT_CHARGING}, {0, BATTERY_UNKNOWN}};
-
-// The value of the table's word that the battery's file reads as:
-static unsigned int battery_word_value(string_address name, string_address leaf, positive room, const struct battery_word address_to table)
-{
-        p8 text[32];
-        positive at = 0;
-        b32 found = battery_word(name, leaf, text, room) >= 0;
-        while (table[at].text && !(found && string_equals((string_address)text, table[at].text)))
-                at++;
-        return table[at].value;
-}
-
-static b32 battery_is_present(string_address name)
-{
-        p8 text[8];
-        return battery_word(name, "/present", text, sizeof(text)) >= 0 && string_equals((string_address)text, "1");
-}
-
-// The percent a battery reads at: capacity, else energy, else charge, and -1 when none of them gives one.
-static int battery_percent(string_address name)
-{
-        positive now, full;
-        if (battery_number(name, "/capacity", &now))
-                return now > 100 ? 100 : (int)now;
-        if ((battery_number(name, "/energy_now", &now) && battery_number(name, "/energy_full", &full)) ||
-            (battery_number(name, "/charge_now", &now) && battery_number(name, "/charge_full", &full)))
-        {
-                if (!full)
-                        return -1;
-                positive percent = (now * 100 + full / 2) / full;
-                return percent > 100 ? 100 : (int)percent;
-        }
-        return -1;
-}
-
-// A battery's state, under its name: a battery that is not present has no percent and no charging state.
-static void battery_fill(string_address name, struct battery_state address_to state)
-{
-        state->present = false;
-        state->percent = -1;
-        state->charging = BATTERY_UNKNOWN;
-        string_copy_bounded((string_address)state->name, name, BATTERY_NAME);
-        if (!battery_is_present(name))
-                return;
-        state->present = true;
-        state->percent = battery_percent(name);
-        state->charging = battery_word_value(name, "/status", 32, battery_status_words);
-}
-
-// Every battery and UPS the machine has, in the order the directory gives them, into names (room of them at most)...
-static positive battery_list(struct battery_name address_to names, positive room)
-{
-        p64 block[256];   // the getdents records, 2 KiB on the stack
-        p8 address_to bytes = (p8 address_to)block;
-        bipolar handle = system_open_at(AT_FDCWD, battery_root, FILE_READ | O_DIRECTORY | O_CLOEXEC);
-        positive count = 0;
-        if (handle < 0)
-                return 0;
-        for (;;)
-        {
-                bipolar got = system_read_directory(handle, block, sizeof(block));
-                if (got <= 0)
-                        break;
-                for (bipolar at = 0; at < got;)
-                {
-                        struct linux_dirent64 address_to entry = (struct linux_dirent64 address_to)(bytes + at);
-                        string_address name = (string_address)entry->d_name;
-                        //      A record of no length would stop the walk where it is: the block is left then.
-                        unsigned int kind;
-                        b32 listed = false;
-                        at += entry->d_reclen > 0 ? entry->d_reclen : got;
-                        if (name[0] == '.' || string_length(name) >= BATTERY_NAME)
-                                continue;
-                        kind = battery_word_value(name, "/type", 16, battery_kind_words);
-                        if (kind == BATTERY_KIND_NONE)
-                                continue;
-                        for (positive have = 0; have < count && have < room; have++)
-                                listed |= string_equals((string_address)names[have].text, name);
-                        if (listed)
-                                continue;
-                        if (count < room)
-                        {
-                                string_copy_bounded((string_address)names[count].text, name, BATTERY_NAME);
-                                names[count].kind = kind;
-                        }
-                        count++;
-                }
-        }
-        system_close((positive)handle);
-        return count;
-}
-
-// The state of one battery:
-static b32 battery_read(string_address name, struct battery_state address_to state)
-{
-        struct battery_name names[BATTERY_LIST];
-        positive count, chosen = 0;
-        b32 found = false;
-        if (name && name[0])
-        {
-                // A name is one directory entry: no slash and no dot-name, so it reads nothing outside the root.
-                b32 plain = string_length(name) < BATTERY_NAME && name[0] != '.';
-                for (positive at = 0; name[at]; at++)
-                        plain &= name[at] != '/';
-                if (!plain || battery_word_value(name, "/type", 16, battery_kind_words) == BATTERY_KIND_NONE)
-                {
-                        state->present = false;
-                        state->percent = -1;
-                        state->charging = BATTERY_UNKNOWN;
-                        string_copy_bounded((string_address)state->name, plain ? name : (string_address) "", BATTERY_NAME);
-                        return false;
-                }
-                battery_fill(name, state);
-                return true;
-        }
-        count = battery_list(names, BATTERY_LIST);
-        if (count > BATTERY_LIST)
-                count = BATTERY_LIST;
-        if (!count)
-        {
-                state->present = false;
-                state->percent = -1;
-                state->charging = BATTERY_UNKNOWN;
-                state->name[0] = end;
-                return false;
-        }
-        //      The default is the first present battery of type Battery; a present UPS is taken only when there is none.
-        for (positive pass = 0; pass < 2 && !found; pass++)
-                for (positive at = 0; at < count && !found; at++)
-                        if ((pass || names[at].kind == BATTERY_KIND_BATTERY) && battery_is_present(names[at].text))
-                        {
-                                chosen = at;
-                                found = true;
-                        }
-        battery_fill((string_address)names[chosen].text, state);
-        return true;
-}
-
-// The minutes a battery that is discharging has left at the rate it goes: its energy and power (µWh, µW), or its charge and current
-// (µAh, µA), as the kernel's power supply class has them; -1 when it says neither, or no rate.
-static int battery_minutes(string_address name)
-{
-        positive now = 0, rate = 0;
-        if (!(battery_number(name, "/energy_now", &now) && battery_number(name, "/power_now", &rate)) &&
-            !(battery_number(name, "/charge_now", &now) && battery_number(name, "/current_now", &rate)))
-                return -1;
-        return !rate || now / rate > 1000 ? -1 : (int)(now * 60 / rate);
-}
-
-// The minutes a battery that is charging has to full at the rate it charges, from its energy and power (µWh, µW), or its charge and
-// current (µAh, µA); -1 when it says neither, or no rate.
-static int battery_minutes_full(string_address name)
-{
-        positive now = 0, full = 0, rate = 0;
-        if (!(battery_number(name, "/energy_now", &now) && battery_number(name, "/energy_full", &full) && battery_number(name, "/power_now", &rate)) &&
-            !(battery_number(name, "/charge_now", &now) && battery_number(name, "/charge_full", &full) && battery_number(name, "/current_now", &rate)))
-                return -1;
-        return !rate || full <= now || (full - now) / rate > 1000 ? -1 : (int)((full - now) * 60 / rate);
-}
-
-// The battery's full charge as a share of its design's, in percent; -1 when the kernel gives neither pair of figures.
-static int battery_health_percent(string_address name)
-{
-        positive full = 0, design = 0, percent;
-        b32 known = (battery_number(name, "/energy_full", &full) && battery_number(name, "/energy_full_design", &design)) ||
-                    (battery_number(name, "/charge_full", &full) && battery_number(name, "/charge_full_design", &design));
-        if (!known || !design)
-                return -1;
-        percent = full * 100 / design;
-        return percent > 100 ? 100 : (int)percent;
-}
-
-// The kernel's capacity level of the battery is Critical.
-static b32 battery_level_critical(string_address name)
-{
-        p8 text[16];
-        return battery_word(name, "/capacity_level", text, sizeof(text)) >= 0 && string_equals((string_address)text, (string_address) "Critical");
-}
-
-// Not charging, and at 3 percent or its level Critical, whichever comes first: the rules' critical power-off (rules.c) and the
-// taskbar's countdown to it are both this test.
-#define BATTERY_CRITICAL_PERCENT 3
-static b32 battery_critical(const struct battery_state address_to state)
-{
-        if (!state->present || state->charging == BATTERY_CHARGING)
-                return false;
-        return (state->percent >= 0 && state->percent <= BATTERY_CRITICAL_PERCENT) || battery_level_critical(state->name);
 }
 
 /* ---- a month: a calendar's page, its days in weeks under the days' initials, the week from the language's first day (@week) ---- */

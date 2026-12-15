@@ -7992,7 +7992,7 @@ static fn check_settings_groups(void)
             {{"taskbar"}, "Taskbar"}, {{"timezone"}, "Time"}, {{"ntp"}, "Time"}, {{"time"}, "Time"}, {{"wired"}, "Network"},
             {{"airplane"}, "Network"}, {{"priority"}, "Network"}, {{"dns"}, "Network"}, {{"link"}, "Waterlink"}, {{"wifi"}, "Wi-Fi"},
             {{"bluetooth"}, "Bluetooth"}, {{"device"}, "Devices"}, {{"charge"}, "Power"}, {{"battery"}, "Power"}, {{"power"}, "Power"},
-            {{"cpu"}, "Power"}, {{"init"}, "Boot"}, {{"ssh"}, "SSH"}};
+            {{"cpu"}, "Power"}, {{"powerkey"}, "Power"}, {{"screen"}, "Power"}, {{"init"}, "Boot"}, {{"ssh"}, "SSH"}};
         static const struct
         {
                 const char address_to label;
