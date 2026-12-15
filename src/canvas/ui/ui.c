@@ -33070,6 +33070,25 @@ static int ui_dock_ws_pane_at(struct ui address_to ui, struct ui_dock_ws address
         return -1;
 }
 
+/* The pane an event is for, the workspace at (ax, ay), aw by ah: a pointer's (a move, a button, the wheel) is the pane's under the
+   pointer, unless the front tab holds the pointer (held: a drag begun in its pane); the keys and the rest are the front tab's. The tab
+   in front of the pane is returned and its pane, in the window, in rect; -1 over a bar, a gutter or nothing: the dock's alone. */
+static int ui_dock_ws_target(struct ui address_to ui, struct ui_dock_ws address_to ws, int ax, int ay, int aw, int ah,
+                             const struct window_event address_to event, b32 held, int front, int rect[4])
+{
+        b32 pointer = event->type == WINDOW_EVENT_MOTION || event->type == WINDOW_EVENT_BUTTON || event->type == WINDOW_EVENT_WHEEL;
+        int px = event->type == WINDOW_EVENT_MOTION ? (int)event->a : ui_kit.pointer_x;
+        int py = event->type == WINDOW_EVENT_MOTION ? (int)event->b : ui_kit.pointer_y, tid = front;
+
+        if (pointer && !held)
+                tid = ui_dock_ws_pane_at(ui, ws, px - ax, py - ay, aw, ah, rect);
+        else if (ui_dock_ws_pane_of(ui, ws, front, aw, ah, rect) < 0)
+                tid = -1;
+        if (tid >= 0)
+                rect[0] += ax, rect[1] += ay;
+        return tid;
+}
+
 // Whether tab tid is in front of a leaf: on show in a pane.
 static b32 ui_dock_ws_shown(const struct ui_dock_ws address_to ws, int tid)
 {

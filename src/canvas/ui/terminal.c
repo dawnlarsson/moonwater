@@ -96,6 +96,9 @@ static struct
         b32 caret_block[2];
         unsigned int address_to rec_whole, address_to rec_grid;
         int pane_x, pane_y; // the pane's place in the window while one is drawn or takes an event (terminal_pane_enter), else 0
+        struct ui_popup address_to menu_in; // a host's popup the menu opens in (terminal_adopt), else the terminal's own
+        const struct ui address_to menu_ui;
+        unsigned int front_cover;  // the front pane's caret as it was drawn last (a host's blink, terminal_caret_due)
         b32 panes_drawn;    // the last frame was the panes' (terminal_panes_frame): the one grid's next frame starts afresh
         b32 list_lost;
         unsigned long list_lost_key;
@@ -162,6 +165,15 @@ static void terminal_tab_save(int idx)
 static void terminal_tab_visit(int tid) { terminal_tab_save(terminal_tabs.active), terminal_slot_load(&terminal_tabs.slot[tid]); }
 static void terminal_tab_home(int tid) { terminal_tab_save(tid), terminal_slot_load(&terminal_tabs.slot[terminal_tabs.active]); }
 
+// The pointer and the selection let go, as another tab comes to the front: a selection is the front tab's alone.
+static void terminal_front_reset(void)
+{
+        terminal.pressed = false;
+        terminal.sel.dragging = false;
+        terminal.sel.handles = terminal.sel.bar = false;
+        terminal.sel_anchor = terminal.sel_active = 0;
+}
+
 static void terminal_configure(b32 master, unsigned int width, unsigned int height);
 static void terminal_title_of(int tid, b32 master, bipolar shell);
 
@@ -173,10 +185,7 @@ static void terminal_tab_switch(int idx)
         terminal_tabs.active = idx;
         struct terminal_tab_slot address_to t = &terminal_tabs.slot[idx];
         terminal_slot_load(t);
-        terminal.pressed = false;
-        terminal.sel.dragging = false;
-        terminal.sel.handles = terminal.sel.bar = false;
-        terminal.sel_anchor = terminal.sel_active = 0;
+        terminal_front_reset();
         terminal.hovering = mouse_mode != 0;
         if (!terminal.reading && terminal.own.table)
                 __atomic_store_n(&terminal.own.table->hover_off[terminal.own.row], terminal.hovering ? 0u : 1u, __ATOMIC_RELEASE);
@@ -218,13 +227,13 @@ static void terminal_left_add(bipolar child)
                 system_call_2(syscall(kill), (positive)(-child), SIGKILL), system_wait4_retry(child, address_of status, 0, null);
 }
 
-/* A new tab opens its shell as the window's first did (term_session): the same environment, terminfo, bowl session and OOM standing.
-   A terminal started for one program (-x) opens shells in its new tabs. */
-static b32 terminal_tab_new(void)
+/* A tab's shell opened as the window's first was (term_session): the same environment, terminfo, bowl session and OOM standing, on
+   cells of its own, columns by rows (wider up to max_columns, history lines kept). A terminal started for one program (-x) opens shells
+   in its new tabs. Every terminal's tabs open here, the editor's as the terminal's. */
+static b32 terminal_slot_open(struct terminal_tab_slot address_to t, unsigned int columns, unsigned int rows, unsigned int max_columns,
+                              unsigned int history)
 {
-        if (terminal.reading || terminal_tabs.count >= TERMINAL_TABS || !terminal_tabs.max_cols)
-                return false;
-        struct window address_to nwin = window_grid_open(COLUMNS ? COLUMNS : 80, ROWS ? ROWS : 24, terminal_tabs.max_cols, terminal_tabs.history);
+        struct window address_to nwin = window_grid_open(columns, rows, max_columns, history);
         positive count = term_program_count, kills = 0;
         b32 mfd = -1;
         bipolar cpid;
@@ -236,14 +245,40 @@ static b32 terminal_tab_new(void)
         term_program_count = count;
         if (cpid < 0)
                 return (void)system_call_2(syscall(munmap), (positive)nwin, (positive)nwin->mapping), false;
-        terminal_tab_save(terminal_tabs.active);
-        int idx = terminal_tabs.count++;
-        struct terminal_tab_slot address_to t = &terminal_tabs.slot[idx];
         memory_zero(t, sizeof(*t));
-        term_state_init(&t->state, nwin, COLUMNS, ROWS);
+        term_state_init(&t->state, nwin, columns, rows);
         t->master = mfd, t->child = cpid, t->gone = false, t->view = TERMINAL_LIVE;
-        ui_dock_ws_add_tab(&terminal_tabs.dock, idx);
-        terminal_tab_switch(idx);
+        return true;
+}
+
+/* A tab's shell let go: its whole session hung up (the shell and the jobs it started, as closing a window does), unless its far end
+   is handed on (hand_over: it is open in another window now), its far end closed and its cells unmapped. The shell, still to be
+   waited for, is returned. */
+static bipolar terminal_slot_close(struct terminal_tab_slot address_to t, b32 hand_over)
+{
+        if (t->child > 0 && !hand_over && !t->gone)
+                (void)system_call_2(syscall(kill), (positive)(-t->child), SIGHUP);
+        if ((bipolar)t->master >= 0)
+                system_close((bipolar)t->master);
+        if (t->state.window)
+                (void)system_call_2(syscall(munmap), (positive)t->state.window, (positive)t->state.window->mapping);
+        term_state_free(&t->state);
+        t->master = -1, t->state.window = null;
+        return t->child;
+}
+
+static b32 terminal_tab_new(void)
+{
+        struct terminal_tab_slot address_to t;
+
+        if (terminal.reading || terminal_tabs.count >= TERMINAL_TABS || !terminal_tabs.max_cols)
+                return false;
+        terminal_tab_save(terminal_tabs.active);
+        t = &terminal_tabs.slot[terminal_tabs.count];
+        if (!terminal_slot_open(t, COLUMNS ? COLUMNS : 80, ROWS ? ROWS : 24, terminal_tabs.max_cols, terminal_tabs.history))
+                return false;
+        ui_dock_ws_add_tab(&terminal_tabs.dock, terminal_tabs.count++);
+        terminal_tab_switch(terminal_tabs.count - 1);
         return true;
 }
 
@@ -259,13 +294,7 @@ static void terminal_tab_drop(int idx, b32 hand_over)
         int front = terminal_tabs.active, next = idx == front ? ui_dock_ws_neighbour(&terminal_tabs.dock, idx) : front;
         next = next > idx ? next - 1 : next;
         terminal_tab_save(terminal_tabs.active);
-        struct terminal_tab_slot address_to victim = &terminal_tabs.slot[idx];
-        if (victim->child > 0 && !hand_over && !victim->gone)
-                (void)system_call_2(syscall(kill), (positive)(-victim->child), SIGHUP);
-        if ((bipolar)victim->master >= 0) system_close((bipolar)victim->master);
-        terminal_left_add(victim->child);
-        if (victim->state.window) (void)system_call_2(syscall(munmap), (positive)victim->state.window, (positive)victim->state.window->mapping);
-        term_state_free(&victim->state);
+        terminal_left_add(terminal_slot_close(&terminal_tabs.slot[idx], hand_over));
         ui_dock_ws_remove_tab(&terminal_tabs.dock, idx, true);
         terminal_tabs.count--;
         for (int k = idx; k < terminal_tabs.count; k++)
@@ -291,13 +320,17 @@ static void terminal_tab_drop(int idx, b32 hand_over)
 
 static void terminal_tab_close(int idx) { terminal_tab_drop(idx, false); }
 
-static const char address_to terminal_tab_title_cb(int tid)
+// A tab's name: the title a program in front set, else the program in front, or the folder of a shell in front (terminal_slot_title).
+static const char address_to terminal_slot_name(const struct terminal_tab_slot address_to t)
 {
-        if (tid < 0 || tid >= terminal_tabs.count) return "Terminal";
-        const struct terminal_tab_slot address_to t = &terminal_tabs.slot[tid];
         if (t->named[0] && t->title_group == t->group)
                 return t->named;
         return t->live[0] ? t->live : t->named[0] ? t->named : "Terminal";
+}
+
+static const char address_to terminal_tab_title_cb(int tid)
+{
+        return tid < 0 || tid >= terminal_tabs.count ? "Terminal" : terminal_slot_name(&terminal_tabs.slot[tid]);
 }
 static unsigned int terminal_tab_status_cb(int tid)
 {
@@ -1723,6 +1756,8 @@ static void terminal_pane_paint(struct ui address_to ui, int x, int y, int w, in
         terminal_build(terminal_pane_cells);
         terminal_caret_frame();
         terminal_extent(&first, &shown_rows, &total);
+        if (front)
+                terminal.front_cover = terminal_caret_cover;
         rows = min(ROWS, (unsigned int)TERMINAL_SPAN_ROWS);
         for (unsigned int row = 0; row < rows; row++)
                 terminal_span_first[row] = 0, terminal_span_last[row] = (unsigned short)COLUMNS;
@@ -2446,12 +2481,14 @@ static void terminal_copy(unsigned int which)
         ui_clip_offer(&terminal.own, which, text, room, length);
 }
 
-#define TERMINAL_MENU_COPY 1
-#define TERMINAL_MENU_PASTE 2
-#define TERMINAL_MENU_ALL 3
-#define TERMINAL_MENU_ZOOM_IN 4
-#define TERMINAL_MENU_ZOOM_OUT 5
-#define TERMINAL_MENU_ZOOM_RESET 6
+// The menu's ids, a range of their own: a host's menu (terminal_adopt) carries them beside its own and hands them to terminal_chose.
+#define TERMINAL_MENU_COPY 0x7e01
+#define TERMINAL_MENU_PASTE 0x7e02
+#define TERMINAL_MENU_ALL 0x7e03
+#define TERMINAL_MENU_ZOOM_IN 0x7e04
+#define TERMINAL_MENU_ZOOM_OUT 0x7e05
+#define TERMINAL_MENU_ZOOM_RESET 0x7e06
+static b32 terminal_menu_id(int id) { return id >= TERMINAL_MENU_COPY && id <= TERMINAL_MENU_ZOOM_RESET; }
 
 static struct ui_popup terminal_menu;
 
@@ -2470,7 +2507,8 @@ static fn terminal_clip_act(int action)
 
 static fn terminal_menu_open(int x, int y, b32 touch)
 {
-        struct ui_popmenu address_to m = &terminal_menu.menu;
+        struct ui_popup address_to popup = terminal.menu_in ? terminal.menu_in : &terminal_menu;
+        struct ui_popmenu address_to m = &popup->menu;
         const struct ui_menu_spec specs[] = {
             {null, null, UI_MENU_SEPARATOR, 0, false},
             {WORDS(menu_zoom_in), "Ctrl+=", 0, TERMINAL_MENU_ZOOM_IN, false},
@@ -2481,8 +2519,9 @@ static fn terminal_menu_open(int x, int y, b32 touch)
         m->count = 0;
         ui_menu_clip_rows(m, TERMINAL_MENU_COPY, "Ctrl+Shift+C", terminal_selecting() ? 0 : UI_MENU_DISABLED, TERMINAL_MENU_PASTE,
                           "Ctrl+Shift+V", terminal.reading ? UI_MENU_DISABLED : 0, TERMINAL_MENU_ALL, null, 0);
-        ui_popmenu_build(m, specs, (int)(sizeof(specs) / sizeof(specs[0])));
-        ui_popmenu_open(&terminal_menu, &terminal.own, &terminal.ui, x, y, 0, 0, WINDOW_POPUP_POINT, touch);
+        // a host's own zoom is its window's: the terminal's text size rows are the terminal's window's alone
+        ui_popmenu_build(m, specs, terminal.menu_in ? 0 : (int)(sizeof(specs) / sizeof(specs[0])));
+        ui_popmenu_open(popup, &terminal.own, terminal.menu_ui ? terminal.menu_ui : &terminal.ui, x, y, 0, 0, WINDOW_POPUP_POINT, touch);
 }
 
 static fn terminal_chose(int id)
@@ -2963,9 +3002,8 @@ static void terminal_front_name(int group, bipolar shell, char address_to name, 
         process group in front when it was set, and names the tab while that group is in front, so a shell's prompt title does not stay on
         the tab while btop runs, nor btop's after it quits. The window's title follows the front tab's name.
 */
-static void terminal_title_of(int tid, b32 master, bipolar shell)
+static void terminal_slot_title(struct terminal_tab_slot address_to t, b32 master, bipolar shell)
 {
-        struct terminal_tab_slot address_to t = &terminal_tabs.slot[tid];
         int group = 0;
         char name[WINDOW_TITLE_MAX];
 
@@ -2985,6 +3023,12 @@ static void terminal_title_of(int tid, b32 master, bipolar shell)
                 if (string_compare((string_address)t->live, (string_address)name) != 0)
                         string_copy_bounded((p8 *)t->live, (string_address)name, sizeof(t->live));
         }
+        terminal.dirty = true;
+}
+
+static void terminal_title_of(int tid, b32 master, bipolar shell)
+{
+        terminal_slot_title(&terminal_tabs.slot[tid], master, shell);
         if (tid == terminal_tabs.active && terminal.own.table)
         {
                 const char address_to shown = terminal_tab_title_cb(tid);
@@ -2992,7 +3036,6 @@ static void terminal_title_of(int tid, b32 master, bipolar shell)
                 if (string_compare((string_address)terminal.own.table->title[terminal.own.row], (string_address)shown) != 0)
                         terminal_title_set(shown);
         }
-        terminal.dirty = true;
 }
 
 static void terminal_title(b32 master, bipolar shell)
@@ -3074,6 +3117,22 @@ static bipolar terminal_take_handed(b32 address_to master, positive address_to o
         return terminal_handed[1];
 }
 
+/* A kept tab's shell read and written to, its state loaded for it and kept again: whether its cells changed. Its name follows what is
+   in front of it, at most once a frame while it writes. */
+static b32 terminal_slot_drain(struct terminal_tab_slot address_to t)
+{
+        b32 drew;
+
+        term_state_load(&t->state);
+        drew = term_drain(t->master, &t->gone, TERMINAL_BUDGET);
+        if (!t->gone && !term_send(t->master))
+                t->gone = true;
+        if (!t->gone && ((drew && (positive)ui_kit.now - t->title_at >= terminal_period()) || title_said != t->title_seen))
+                terminal_slot_title(t, t->master, t->child), t->title_at = (positive)ui_kit.now;
+        term_state_save(&t->state);
+        return drew;
+}
+
 static void terminal_drain_background(void)
 {
         if (terminal.reading || terminal_tabs.count <= 1)
@@ -3091,15 +3150,8 @@ static void terminal_drain_background(void)
                         continue;
                 if (!swapped)
                         terminal_tab_save(cur), swapped = true;
-                term_state_load(&t->state);
-                b32 drew = term_drain(t->master, &t->gone, TERMINAL_BUDGET);
-                if ((drew || t->gone) && ui_dock_ws_shown(&terminal_tabs.dock, i))
+                if ((terminal_slot_drain(t) || t->gone) && ui_dock_ws_shown(&terminal_tabs.dock, i))
                         terminal.dirty = true; // its pane is on show
-                if (!t->gone && !term_send(t->master))
-                        t->gone = true;
-                if (!t->gone && ((drew && (positive)ui_kit.now - t->title_at >= terminal_period()) || title_said != t->title_seen))
-                        terminal_title_of(i, t->master, t->child), t->title_at = (positive)ui_kit.now;
-                term_state_save(&t->state);
         }
         if (swapped)
                 term_state_load(&terminal_tabs.slot[cur].state);
@@ -3178,23 +3230,24 @@ static b32 terminal_pane_receive(const struct window_event address_to event, con
 /* Split into panes, the keys go to the front tab's pane, and the pointer to the pane under it: a press there has made its tab the
    front one (the dock's), and a drag begun in a pane (a selection, the scroll bar, a program's own) stays the front pane's. The wheel
    and the pointer's moves over another pane are that tab's, its state loaded for them. */
+// Whether the front pane holds the pointer: a drag begun in it (a selection, the scroll bar, a program's own) goes on there.
+static b32 terminal_held(void)
+{
+        return terminal.sel.dragging || terminal.sel.finger || terminal.bar.held || terminal.pressed || terminal.finger.down;
+}
+
 static b32 terminal_panes_receive(const struct window_event address_to event)
 {
-        struct ui_dock_ws address_to ws = &terminal_tabs.dock;
-        int rect[4], tid = terminal_tabs.active, px = ui_kit.pointer_x, py = ui_kit.pointer_y;
-        b32 pointer = event->type == WINDOW_EVENT_MOTION || event->type == WINDOW_EVENT_BUTTON || event->type == WINDOW_EVENT_WHEEL;
-        b32 held = terminal.sel.dragging || terminal.sel.finger || terminal.bar.held || terminal.pressed || terminal.finger.down, kept;
+        int rect[4], tid;
+        b32 kept;
 
-        if (terminal.reading || !ui_dock_ws_split(ws))
+        if (terminal.reading || !ui_dock_ws_split(&terminal_tabs.dock))
                 return terminal.reading ? klog_receive(event, &terminal.dirty) : terminal_receive(terminal.master, event, &terminal.dirty);
-        if (event->type == WINDOW_EVENT_MOTION)
-                px = (int)event->a, py = (int)event->b;
-        if (pointer && !held)
-                tid = ui_dock_ws_pane_at(&terminal.ui, ws, px, py, (int)terminal.width, (int)terminal.height, rect);
-        else if (ui_dock_ws_pane_of(&terminal.ui, ws, tid, (int)terminal.width, (int)terminal.height, rect) < 0)
-                return terminal_receive(terminal.master, event, &terminal.dirty);
-        if (tid < 0 || tid >= terminal_tabs.count)
-                return true; // over a bar or a gutter: the dock's
+        tid = ui_dock_ws_target(&terminal.ui, &terminal_tabs.dock, 0, 0, (int)terminal.width, (int)terminal.height, event, terminal_held(),
+                                terminal_tabs.active, rect);
+        if (tid < 0 || tid >= terminal_tabs.count) // over a bar or a gutter: the dock's
+                return event->type == WINDOW_EVENT_MOTION || event->type == WINDOW_EVENT_BUTTON || event->type == WINDOW_EVENT_WHEEL ||
+                       terminal_receive(terminal.master, event, &terminal.dirty);
         if (tid == terminal_tabs.active)
                 return terminal_pane_receive(event, rect, &terminal.dirty);
         terminal_tab_visit(tid);
@@ -3202,6 +3255,119 @@ static b32 terminal_panes_receive(const struct window_event address_to event)
                 terminal.gone = true;
         terminal_tab_home(tid);
         return true;
+}
+
+
+/* ---- the terminal in another window: a host's tabs (the editor's), drawn and driven as the terminal's own ---- */
+
+/* The engine made to draw in a host's window: its cells in the kit's mono face at the code size, on the kit's surface, its clipboard
+   the host window's, its menu the host's popup (the ids its own, TERMINAL_MENU_*, given back to terminal_chose). Told again before each
+   draw and event: the kit's scale and faces may have changed since. */
+static void terminal_adopt(const struct ui address_to ui, const struct window_row address_to own, struct ui_popup address_to menu, b32 focused)
+{
+        static b32 coloured;
+        const font_face address_to face = ui->mono ? ui->mono : ui->regular;
+        p32 size = ui_em(ui, ui_types[UI_CODE].size);
+
+        terminal.ui = *ui, terminal.ui.scene = null;
+        terminal.own = *own, terminal.menu_in = menu, terminal.menu_ui = ui;
+        terminal.glassy = false, terminal.focused = focused;
+        if (!coloured)
+        {
+                for (unsigned int at = 0; at < 256; at++)
+                        terminal_colour[at] = window_cell_colour(at);
+                term_palette = terminal_palette, coloured = true;
+        }
+        if (!face || (terminal.plain_count && terminal.plain[0] == face && terminal.size == size && terminal_painters[0].ui.engine == ui->engine))
+                return;
+        terminal.plain[0] = face, terminal.plain_count = 1, terminal.bold_count = 0;
+        if (ui->regular && ui->regular != face)
+                terminal.plain[terminal.plain_count++] = ui->regular;
+        terminal.size = size, terminal.grid = font_metrics_at(face, size);
+        terminal.cell_w = term_cell_w = terminal.grid.cell_width > 0 ? (unsigned int)terminal.grid.cell_width : 1;
+        terminal.cell_h = term_cell_h = terminal.grid.cell_height > 0 ? (unsigned int)terminal.grid.cell_height : 1;
+        terminal.margin = terminal.pad = terminal.pad_y = terminal.cell_h / 3 ? terminal.cell_h / 3 : 1;
+        terminal_painters[0].ui.engine = ui->engine;
+}
+
+// A host's tab opened: its shell, on cells as wide and with as much kept as a terminal window's (terminal_start).
+static b32 terminal_host_open(struct terminal_tab_slot address_to t)
+{
+        struct windows address_to table = terminal.own.table;
+        font_metrics least = font_metrics_at(terminal.plain[0], terminal_steps[0] << 6);
+        unsigned int wide = least.cell_width > 0 ? (unsigned int)least.cell_width : 1, high = least.cell_height > 0 ? (unsigned int)least.cell_height : 1;
+        unsigned int max_columns = max(table->output_width, (unsigned int)TERMINAL_CEILING) / wide;
+        unsigned int tallest = max(table->output_height, (unsigned int)(TERMINAL_CEILING * 9 / 16)) / high;
+
+        return terminal_slot_open(t, 80, 24, max_columns, max(tallest * 2 + 1, (unsigned int)TERMINAL_HISTORY));
+}
+
+// A host's tab in a pane of its window, w by h at (x, y) in ui's picture: its cells sized to the pane and drawn whole there.
+static void terminal_host_paint(struct terminal_tab_slot address_to t, struct ui address_to ui, int x, int y, int w, int h, b32 front)
+{
+        if (w <= 0 || h <= 0)
+                return;
+        terminal_slot_load(t);
+        terminal_pane_fit((unsigned int)w, (unsigned int)h);
+        if (!synchronized_output)
+                cursor_show();
+        terminal_pane_paint(ui, x, y, w, h, front);
+        terminal_slot_save(t);
+}
+
+// An event for a host's tab, its pane at rect in the window (as the terminal's own panes take theirs): false once its shell is gone.
+static b32 terminal_host_event(struct terminal_tab_slot address_to t, const struct window_event address_to event, const int rect[4],
+                               b32 address_to dirty)
+{
+        terminal_slot_load(t);
+        if (!terminal_pane_receive(event, rect, dirty))
+                terminal.gone = true;
+        terminal_slot_save(t);
+        return !t->gone;
+}
+
+/* A host's tab on show at rect, between events: its scroll bar run on and, in front, its caret's blink. Whether it is to be drawn
+   again; *timeout made no later than its next change. */
+static b32 terminal_host_tick(struct terminal_tab_slot address_to t, const int rect[4], b32 front, long address_to timeout)
+{
+        struct terminal_place place;
+        b32 dirty = terminal.dirty, again;
+        positive due = 0;
+
+        terminal_slot_load(t);
+        terminal.dirty = false;
+        if (ui_body_going(&terminal.bar.body))
+        {
+                terminal_pane_enter(&place, rect[0], rect[1], (unsigned int)rect[2], (unsigned int)rect[3], terminal.pitch);
+                terminal_bar_step();
+                terminal_pane_leave(&place);
+                *timeout = ui_timeout_min(*timeout, ui_kit_frame_ns());
+        }
+        if (front)
+        {
+                terminal_caret_step((positive)ui_kit.now, timeout);
+                if (shown && terminal.focused && ui_caret_cover(&terminal.caret, &due) != terminal.front_cover)
+                        terminal.dirty = true;
+        }
+        again = terminal.dirty;
+        terminal_slot_save(t);
+        terminal.dirty = dirty;
+        return again;
+}
+
+// A choice from a host's tab's menu (terminal_menu_open, in the host's popup).
+static void terminal_host_chose(struct terminal_tab_slot address_to t, int id)
+{
+        terminal_slot_load(t);
+        terminal_chose(id);
+        terminal_slot_save(t);
+}
+
+// A host's tab's screen and kept lines as bytes that draw them again, for the window it is torn off into (terminal_dump_screen).
+static bipolar terminal_host_screen(struct terminal_tab_slot address_to t)
+{
+        terminal_slot_load(t);
+        return terminal_dump_screen();
 }
 
 static b32 terminal_on_event(const struct window_event address_to event)

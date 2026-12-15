@@ -12,41 +12,7 @@
 #define EDITOR_READ_MOST (64u << 20)
 #define EDITOR_PATH 512
 
-#define EDITOR_TERM_MAX_COLS 240
-#define EDITOR_TERM_HIST 256
-#define EDITOR_TERM_ALT_ROWS 64
 #define EDITOR_EXP_MAX 512
-
-struct editor_term_cell
-{
-        p32 ch;
-        unsigned int fg, bg; // 0 = default, else 0xffRRGGBB
-        unsigned char flags; // bit0=bold, bit1=dim, bit2=underline, bit3=reverse, bit4=strike
-};
-
-struct editor_term_state
-{
-        struct editor_term_cell cells[EDITOR_TERM_HIST * EDITOR_TERM_MAX_COLS];
-        struct editor_term_cell alt[EDITOR_TERM_ALT_ROWS * EDITOR_TERM_MAX_COLS];
-        int cols, rows;
-        int cx, cy, saved_cx, saved_cy;
-        int ring_head, hist_used; // ring_head = oldest row in cells[], hist_used = total valid rows (<= EDITOR_TERM_HIST)
-        int scroll_top, scroll_bot;
-        b32 alt_on, cursor_vis, pinned_bottom;
-        int alt_cx, alt_cy;
-        unsigned int fg, bg;
-        unsigned char flags;
-        int esc; // 0=normal, 1=ESC, 2=CSI, 3=OSC, 4=OSC_ESC, 5=CHARSET
-        b32 csi_priv, csi_has;
-        int csi_p[16], csi_n, csi_cur;
-        p32 utf8_cp;
-        int utf8_left;
-        char title[96];
-        int osc_len;
-        b32 osc_semi;
-        struct ui_scroll scroll;
-        int rx, ry, rw, rh;
-};
 
 struct editor_exp_item
 {
@@ -67,12 +33,10 @@ struct editor_tab
         p32 owner, group;
         int folder;
         b32 changed_on_disk;
-        // Docked Terminal tab (UI_DOCK_TAB_TERMINAL)
-        int pty_fd;
-        bipolar pty_pid;
-        b32 pty_exited;
-        struct editor_term_state address_to term;
-        positive term_mapped;
+        // Docked Terminal tab (UI_DOCK_TAB_TERMINAL): a tab of the terminal's own engine (terminal_host_*), and the pane it was drawn in
+        struct terminal_tab_slot address_to shell;
+        positive shell_mapped;
+        int pane[4];
         // Docked File Explorer tab (UI_DOCK_TAB_FILES)
         char exp_dir[EDITOR_PATH];
         struct editor_exp_item exp_items[EDITOR_EXP_MAX];
@@ -285,13 +249,14 @@ static fn editor_tab_release(struct editor_tab address_to tab, b32 close_view)
 {
         if (tab->kind == UI_DOCK_TAB_TERMINAL)
         {
-                if (tab->pty_fd >= 0)
-                        system_close(tab->pty_fd), tab->pty_fd = -1;
-                if (tab->pty_pid > 0)
-                        (void)system_call_2(syscall(kill), (positive)(-tab->pty_pid), 1), editor_reap_add(tab->pty_pid), tab->pty_pid = 0;
-                if (tab->term && tab->term_mapped)
-                        (void)system_call_2(syscall(munmap), (positive)tab->term, tab->term_mapped);
-                tab->term = null, tab->term_mapped = 0;
+                if (tab->shell)
+                {
+                        bipolar child = terminal_slot_close(tab->shell, false);
+                        if (child > 0)
+                                editor_reap_add(child);
+                        (void)system_call_2(syscall(munmap), (positive)tab->shell, tab->shell_mapped);
+                }
+                tab->shell = null, tab->shell_mapped = 0;
                 return;
         }
         if (tab->kind == UI_DOCK_TAB_FILES)
@@ -919,6 +884,7 @@ static fn editor_tab_menu_open(int at, int x, int y)
 
 static b32 editor_open_terminal(void);
 static b32 editor_open_explorer(const char address_to dir);
+static fn editor_term_adopt(void);
 static fn editor_add_menu_open(int x, int y)
 {
         const struct ui_menu_spec specs[] = {
@@ -936,6 +902,13 @@ static fn editor_chose(int id)
         struct editor_tab address_to cur = editor_now();
         struct ui_text address_to view = cur && cur->kind == UI_DOCK_TAB_EDITOR ? &cur->view : null, address_to field = editor.menu.field;
 
+        if (terminal_menu_id(id)) // the terminal tab's own menu, opened in the editor's popup
+        {
+                if (cur && cur->kind == UI_DOCK_TAB_TERMINAL && cur->shell)
+                        editor_term_adopt(), terminal_host_chose(cur->shell, id);
+                editor.dirty = true;
+                return;
+        }
         switch (id)
         {
         case EDITOR_MENU_FIND:       editor_bar(DOC_CMD_FIND); break;
@@ -965,7 +938,7 @@ static const char address_to editor_tab_name(int at)
         if (at < 0 || at >= editor.count)
                 return "";
         if (editor.tabs[at].kind == UI_DOCK_TAB_TERMINAL)
-                return editor.tabs[at].term && editor.tabs[at].term->title[0] ? editor.tabs[at].term->title : "Terminal";
+                return editor.tabs[at].shell ? terminal_slot_name(editor.tabs[at].shell) : "Terminal";
         if (editor.tabs[at].kind == UI_DOCK_TAB_FILES)
         {
                 const char address_to base = editor_basename(editor.tabs[at].exp_dir);
@@ -1354,586 +1327,59 @@ static fn editor_close_dlg_draw(struct ui address_to ui)
 
 /* ---- docked Terminal tab (UI_DOCK_TAB_TERMINAL) & docked File Explorer tab (UI_DOCK_TAB_FILES) ---- */
 
-static b32 editor_pty_spawn(int address_to master_out, bipolar address_to pid_out, const char address_to cwd)
-{
-        bipolar mfd = system_open_at(AT_FDCWD, (string_address) "/dev/ptmx", FILE_READ_WRITE | 0400 | 04000 | O_CLOEXEC);
-        int unlock = 0;
-        unsigned int pts = 0;
-        char slave_path[32] = "/dev/pts/";
-        if (mfd < 0)
-                return false;
-        if (system_call_3(syscall(ioctl), (positive)mfd, 0x40045431u, (positive)&unlock) < 0 ||
-            system_call_3(syscall(ioctl), (positive)mfd, 0x80045430u, (positive)&pts) < 0)
-                return system_close(mfd), false;
-        positive at = 9;
-        at += positive_into_string((p8 address_to)(slave_path + at), (positive)pts);
-        slave_path[at] = 0;
-        bipolar pid = system_fork();
-        if (pid < 0)
-                return system_close(mfd), false;
-        if (pid == 0)
-        {
-                (void)system_call_1(syscall(setsid), 0);
-                bipolar sfd = system_open_at(AT_FDCWD, (string_address)slave_path, FILE_READ_WRITE);
-                if (sfd < 0)
-                        system_call_1(syscall(exit), 126);
-                (void)system_call_3(syscall(ioctl), (positive)sfd, 0x540eu, 0);
-                (void)system_call_3(syscall(dup3), (positive)sfd, 0, 0);
-                (void)system_call_3(syscall(dup3), (positive)sfd, 1, 0);
-                (void)system_call_3(syscall(dup3), (positive)sfd, 2, 0);
-                if (sfd > 2)
-                        system_close(sfd);
-                system_close(mfd);
-                if (cwd && cwd[0])
-                        (void)system_call_1(syscall(chdir), (positive)cwd);
-                string_address argv[2] = {(string_address) "/shell", null};
-                string_address envp[6] = {(string_address) "TERM=xterm-256color", (string_address) "HOME=/root",
-                                          (string_address) "PATH=/bin:/usr/bin:/bowls/bin:/", (string_address) "LANG=C.UTF-8",
-                                          (string_address) "MOONWATER_ASKED=1", null};
-                (void)system_call_3(syscall(execve), (positive) "/shell", (positive)argv, (positive)envp);
-                system_call_1(syscall(exit), 127);
-        }
-        *master_out = (int)mfd, *pid_out = pid;
-        return true;
-}
-
-static struct editor_term_cell address_to editor_term_row_ptr(struct editor_term_state address_to t, int screen_y)
-{
-        if (t->alt_on)
-        {
-                int y = screen_y < 0 ? 0 : screen_y >= EDITOR_TERM_ALT_ROWS ? EDITOR_TERM_ALT_ROWS - 1 : screen_y;
-                return t->alt + (positive)y * EDITOR_TERM_MAX_COLS;
-        }
-        int base = t->hist_used > t->rows ? t->hist_used - t->rows : 0;
-        int idx = (t->ring_head + base + screen_y) % EDITOR_TERM_HIST;
-        if (idx < 0) idx += EDITOR_TERM_HIST;
-        return t->cells + (positive)idx * EDITOR_TERM_MAX_COLS;
-}
-
-static fn editor_term_clear_row(struct editor_term_cell address_to r, int from, int to, unsigned int bg)
-{
-        if (from < 0) from = 0;
-        if (to > EDITOR_TERM_MAX_COLS) to = EDITOR_TERM_MAX_COLS;
-        for (int c = from; c < to; c++)
-                r[c].ch = ' ', r[c].fg = 0, r[c].bg = bg, r[c].flags = 0;
-}
-
-static fn editor_term_scroll_up(struct editor_term_state address_to t, int top, int bot, int n)
-{
-        if (n <= 0 || top >= bot) return;
-        if (!t->alt_on && top == 0 && bot >= t->rows - 1)
-        {
-                for (int k = 0; k < n; k++)
-                {
-                        if (t->hist_used < EDITOR_TERM_HIST)
-                                t->hist_used++;
-                        else
-                                t->ring_head = (t->ring_head + 1) % EDITOR_TERM_HIST;
-                        editor_term_clear_row(editor_term_row_ptr(t, t->rows - 1), 0, EDITOR_TERM_MAX_COLS, t->bg);
-                }
-                return;
-        }
-        for (int y = top; y <= bot - n; y++)
-                memory_copy(editor_term_row_ptr(t, y), editor_term_row_ptr(t, y + n), (positive)EDITOR_TERM_MAX_COLS * sizeof(struct editor_term_cell));
-        for (int y = bot - n + 1; y <= bot; y++)
-                if (y >= top)
-                        editor_term_clear_row(editor_term_row_ptr(t, y), 0, EDITOR_TERM_MAX_COLS, t->bg);
-}
-
-static fn editor_term_scroll_down(struct editor_term_state address_to t, int top, int bot, int n)
-{
-        if (n <= 0 || top >= bot) return;
-        for (int y = bot; y >= top + n; y--)
-                memory_copy(editor_term_row_ptr(t, y), editor_term_row_ptr(t, y - n), (positive)EDITOR_TERM_MAX_COLS * sizeof(struct editor_term_cell));
-        for (int y = top; y < top + n && y <= bot; y++)
-                editor_term_clear_row(editor_term_row_ptr(t, y), 0, EDITOR_TERM_MAX_COLS, t->bg);
-}
-
-static fn editor_term_sgr(struct editor_term_state address_to t)
-{
-        int n = t->csi_n ? t->csi_n : 1;
-        for (int i = 0; i < n; i++)
-        {
-                int p = t->csi_n ? t->csi_p[i] : 0;
-                if (p == 0) t->fg = 0, t->bg = 0, t->flags = 0;
-                else if (p == 1) t->flags |= 1;
-                else if (p == 2) t->flags |= 2;
-                else if (p == 4) t->flags |= 4;
-                else if (p == 7) t->flags |= 8;
-                else if (p == 9) t->flags |= 16;
-                else if (p == 22) t->flags &= (unsigned char)~3;
-                else if (p == 24) t->flags &= (unsigned char)~4;
-                else if (p == 27) t->flags &= (unsigned char)~8;
-                else if (p == 29) t->flags &= (unsigned char)~16;
-                else if (p >= 30 && p <= 37) t->fg = 0xff000000u | (window_cell_colour((unsigned int)(p - 30)) & 0xffffffu);
-                else if (p == 39) t->fg = 0;
-                else if (p >= 40 && p <= 47) t->bg = 0xff000000u | (window_cell_colour((unsigned int)(p - 40)) & 0xffffffu);
-                else if (p == 49) t->bg = 0;
-                else if (p >= 90 && p <= 97) t->fg = 0xff000000u | (window_cell_colour((unsigned int)(p - 90 + 8)) & 0xffffffu);
-                else if (p >= 100 && p <= 107) t->bg = 0xff000000u | (window_cell_colour((unsigned int)(p - 100 + 8)) & 0xffffffu);
-                else if ((p == 38 || p == 48) && i + 1 < n)
-                {
-                        b32 is_fg = (p == 38);
-                        int mode = t->csi_p[++i];
-                        if (mode == 5 && i + 1 < n)
-                        {
-                                unsigned int ci = (unsigned int)t->csi_p[++i] & 255u;
-                                unsigned int col = 0xff000000u | (window_cell_colour(ci) & 0xffffffu);
-                                if (is_fg) t->fg = col; else t->bg = col;
-                        }
-                        else if (mode == 2 && i + 3 < n)
-                        {
-                                unsigned int r = (unsigned int)t->csi_p[++i] & 255u;
-                                unsigned int g = (unsigned int)t->csi_p[++i] & 255u;
-                                unsigned int b = (unsigned int)t->csi_p[++i] & 255u;
-                                unsigned int col = 0xff000000u | (r << 16) | (g << 8) | b;
-                                if (is_fg) t->fg = col; else t->bg = col;
-                        }
-                }
-        }
-}
-
-static fn editor_term_csi(struct editor_tab address_to tab, p8 cmd)
-{
-        struct editor_term_state address_to t = tab->term;
-        if (t->csi_has && t->csi_n < 16)
-                t->csi_p[t->csi_n++] = t->csi_cur;
-        int p0 = t->csi_n > 0 ? t->csi_p[0] : 0;
-        int p1 = t->csi_n > 1 ? t->csi_p[1] : 0;
-        int n1 = p0 > 0 ? p0 : 1;
-        if (t->csi_priv)
-        {
-                if (cmd == 'h' || cmd == 'l')
-                {
-                        b32 set = (cmd == 'h');
-                        for (int i = 0; i < (t->csi_n ? t->csi_n : 1); i++)
-                        {
-                                int m = t->csi_n ? t->csi_p[i] : 0;
-                                if (m == 25) t->cursor_vis = set;
-                                else if (m == 1049 || m == 1047 || m == 47)
-                                {
-                                        if (set && !t->alt_on)
-                                        {
-                                                t->alt_on = true, t->alt_cx = t->cx, t->alt_cy = t->cy;
-                                                for (int y = 0; y < EDITOR_TERM_ALT_ROWS; y++)
-                                                        editor_term_clear_row(t->alt + (positive)y * EDITOR_TERM_MAX_COLS, 0, EDITOR_TERM_MAX_COLS, 0);
-                                                t->cx = t->cy = 0;
-                                        }
-                                        else if (!set && t->alt_on)
-                                                t->alt_on = false, t->cx = t->alt_cx, t->cy = t->alt_cy;
-                                }
-                        }
-                }
-                return;
-        }
-        switch (cmd)
-        {
-        case 'm': editor_term_sgr(t); break;
-        case 'H': case 'f':
-                t->cy = (p0 > 0 ? p0 - 1 : 0), t->cx = (p1 > 0 ? p1 - 1 : 0);
-                if (t->cy >= t->rows) t->cy = t->rows - 1;
-                if (t->cx >= t->cols) t->cx = t->cols - 1;
-                break;
-        case 'A': t->cy -= n1; if (t->cy < t->scroll_top) t->cy = t->scroll_top; break;
-        case 'B': t->cy += n1; if (t->cy > t->scroll_bot) t->cy = t->scroll_bot; break;
-        case 'C': t->cx += n1; if (t->cx >= t->cols) t->cx = t->cols - 1; break;
-        case 'D': t->cx -= n1; if (t->cx < 0) t->cx = 0; break;
-        case 'E': t->cy += n1; if (t->cy >= t->rows) t->cy = t->rows - 1; t->cx = 0; break;
-        case 'F': t->cy -= n1; if (t->cy < 0) t->cy = 0; t->cx = 0; break;
-        case 'G': case '`': t->cx = (p0 > 0 ? p0 - 1 : 0); if (t->cx >= t->cols) t->cx = t->cols - 1; break;
-        case 'd': t->cy = (p0 > 0 ? p0 - 1 : 0); if (t->cy >= t->rows) t->cy = t->rows - 1; break;
-        case 'J':
-                if (p0 == 0)
-                {
-                        editor_term_clear_row(editor_term_row_ptr(t, t->cy), t->cx, t->cols, t->bg);
-                        for (int y = t->cy + 1; y < t->rows; y++)
-                                editor_term_clear_row(editor_term_row_ptr(t, y), 0, t->cols, t->bg);
-                }
-                else if (p0 == 1)
-                {
-                        for (int y = 0; y < t->cy; y++)
-                                editor_term_clear_row(editor_term_row_ptr(t, y), 0, t->cols, t->bg);
-                        editor_term_clear_row(editor_term_row_ptr(t, t->cy), 0, t->cx + 1, t->bg);
-                }
-                else if (p0 == 2 || p0 == 3)
-                {
-                        if (p0 == 3 && !t->alt_on)
-                                t->ring_head = 0, t->hist_used = t->rows;
-                        for (int y = 0; y < t->rows; y++)
-                                editor_term_clear_row(editor_term_row_ptr(t, y), 0, EDITOR_TERM_MAX_COLS, t->bg);
-                }
-                break;
-        case 'K':
-                if (p0 == 0) editor_term_clear_row(editor_term_row_ptr(t, t->cy), t->cx, t->cols, t->bg);
-                else if (p0 == 1) editor_term_clear_row(editor_term_row_ptr(t, t->cy), 0, t->cx + 1, t->bg);
-                else if (p0 == 2) editor_term_clear_row(editor_term_row_ptr(t, t->cy), 0, t->cols, t->bg);
-                break;
-        case 'L': editor_term_scroll_down(t, t->cy, t->scroll_bot, n1); break;
-        case 'M': editor_term_scroll_up(t, t->cy, t->scroll_bot, n1); break;
-        case 'S': editor_term_scroll_up(t, t->scroll_top, t->scroll_bot, n1); break;
-        case 'T': editor_term_scroll_down(t, t->scroll_top, t->scroll_bot, n1); break;
-        case 'P':
-        {
-                struct editor_term_cell address_to r = editor_term_row_ptr(t, t->cy);
-                for (int c = t->cx; c < t->cols - n1; c++) r[c] = r[c + n1];
-                editor_term_clear_row(r, t->cols - n1 > t->cx ? t->cols - n1 : t->cx, t->cols, t->bg);
-                break;
-        }
-        case '@':
-        {
-                struct editor_term_cell address_to r = editor_term_row_ptr(t, t->cy);
-                for (int c = t->cols - 1; c >= t->cx + n1; c--) r[c] = r[c - n1];
-                editor_term_clear_row(r, t->cx, t->cx + n1 < t->cols ? t->cx + n1 : t->cols, t->bg);
-                break;
-        }
-        case 'X': editor_term_clear_row(editor_term_row_ptr(t, t->cy), t->cx, t->cx + n1 < t->cols ? t->cx + n1 : t->cols, t->bg); break;
-        case 'r':
-                t->scroll_top = p0 > 0 ? p0 - 1 : 0;
-                t->scroll_bot = p1 > 0 && p1 <= t->rows ? p1 - 1 : t->rows - 1;
-                if (t->scroll_top >= t->scroll_bot) t->scroll_top = 0, t->scroll_bot = t->rows - 1;
-                t->cx = t->cy = 0;
-                break;
-        case 's': t->saved_cx = t->cx, t->saved_cy = t->cy; break;
-        case 'u': t->cx = t->saved_cx, t->cy = t->saved_cy; break;
-        case 'n':
-                if (p0 == 6 && tab->pty_fd >= 0)
-                {
-                        char rep[32];
-                        positive at = 0;
-                        rep[at++] = 0x1b, rep[at++] = '[';
-                        at += positive_into_string((p8 address_to)(rep + at), (positive)(t->cy + 1));
-                        rep[at++] = ';';
-                        at += positive_into_string((p8 address_to)(rep + at), (positive)(t->cx + 1));
-                        rep[at++] = 'R';
-                        (void)system_call_3(syscall(write), (positive)tab->pty_fd, (positive)rep, at);
-                }
-                break;
-        }
-}
-
-static fn editor_term_put(struct editor_term_state address_to t, p32 cp)
-{
-        if (t->cx >= t->cols)
-        {
-                t->cx = 0;
-                if (t->cy >= t->scroll_bot) editor_term_scroll_up(t, t->scroll_top, t->scroll_bot, 1);
-                else t->cy++;
-        }
-        struct editor_term_cell address_to cell = editor_term_row_ptr(t, t->cy) + t->cx;
-        cell->ch = cp, cell->fg = t->fg, cell->bg = t->bg, cell->flags = t->flags;
-        t->cx++;
-}
-
-static fn editor_term_append(struct editor_tab address_to tab, const p8 address_to data, positive n)
-{
-        struct editor_term_state address_to t = tab->term;
-        if (!t) return;
-        for (positive i = 0; i < n; i++)
-        {
-                p8 c = data[i];
-                if (t->esc == 5) { t->esc = 0; continue; }
-                if (t->esc == 4) { t->esc = 0; continue; }
-                if (t->esc == 3)
-                {
-                        if (c == 7) { t->esc = 0; continue; }
-                        if (c == 0x1b) { t->esc = 4; continue; }
-                        if (!t->osc_semi) { if (c == ';') t->osc_semi = true, t->osc_len = 0; }
-                        else if (t->osc_len + 1 < (int)sizeof(t->title))
-                                t->title[t->osc_len++] = (char)c, t->title[t->osc_len] = 0;
-                        continue;
-                }
-                if (t->esc == 2)
-                {
-                        if (c == '?' || c == '>' || c == '=') { t->csi_priv = true; continue; }
-                        if (c >= '0' && c <= '9') { t->csi_cur = t->csi_cur * 10 + (c - '0'), t->csi_has = true; continue; }
-                        if (c == ';')
-                        {
-                                if (t->csi_n < 16) t->csi_p[t->csi_n++] = t->csi_has ? t->csi_cur : 0;
-                                t->csi_cur = 0, t->csi_has = false;
-                                continue;
-                        }
-                        if (c >= 0x40 && c <= 0x7e) { t->esc = 0; editor_term_csi(tab, c); continue; }
-                        if (c < 0x20) continue;
-                        continue;
-                }
-                if (t->esc == 1)
-                {
-                        if (c == '[') { t->esc = 2, t->csi_priv = false, t->csi_has = false, t->csi_n = 0, t->csi_cur = 0; continue; }
-                        if (c == ']') { t->esc = 3, t->osc_semi = false, t->osc_len = 0; continue; }
-                        if (c == '(' || c == ')' || c == '*' || c == '+') { t->esc = 5; continue; }
-                        if (c == 'M') { if (t->cy <= t->scroll_top) editor_term_scroll_down(t, t->scroll_top, t->scroll_bot, 1); else t->cy--; }
-                        else if (c == '7') t->saved_cx = t->cx, t->saved_cy = t->cy;
-                        else if (c == '8') t->cx = t->saved_cx, t->cy = t->saved_cy;
-                        else if (c == 'c')
-                        {
-                                t->fg = t->bg = 0, t->flags = 0, t->cx = t->cy = 0, t->alt_on = false, t->cursor_vis = true;
-                                for (int y = 0; y < t->rows; y++) editor_term_clear_row(editor_term_row_ptr(t, y), 0, EDITOR_TERM_MAX_COLS, 0);
-                        }
-                        t->esc = 0;
-                        continue;
-                }
-                if (t->utf8_left > 0)
-                {
-                        if ((c & 0xc0u) == 0x80u)
-                        {
-                                t->utf8_cp = (t->utf8_cp << 6) | (p32)(c & 0x3fu);
-                                if (--t->utf8_left == 0)
-                                        editor_term_put(t, t->utf8_cp);
-                                continue;
-                        }
-                        t->utf8_left = 0;
-                }
-                if (c == 0x1b) { t->esc = 1; continue; }
-                if (c == '\r') { t->cx = 0; continue; }
-                if (c == '\n' || c == 0x0b || c == 0x0c)
-                {
-                        if (t->cy >= t->scroll_bot) editor_term_scroll_up(t, t->scroll_top, t->scroll_bot, 1);
-                        else t->cy++;
-                        continue;
-                }
-                if (c == '\b') { if (t->cx > 0) t->cx--; continue; }
-                if (c == '\t') { int next = (t->cx + 8) & ~7; t->cx = next < t->cols ? next : t->cols - 1; continue; }
-                if (c < 0x20 || c == 0x7f) continue;
-                if (c < 0x80) { editor_term_put(t, (p32)c); continue; }
-                if ((c & 0xe0u) == 0xc0u) { t->utf8_cp = c & 0x1fu, t->utf8_left = 1; continue; }
-                if ((c & 0xf0u) == 0xe0u) { t->utf8_cp = c & 0x0fu, t->utf8_left = 2; continue; }
-                if ((c & 0xf8u) == 0xf0u) { t->utf8_cp = c & 0x07u, t->utf8_left = 3; continue; }
-        }
-        if (t->pinned_bottom)
-                ui_scroll_set(&t->scroll, t->scroll.content > t->scroll.view ? t->scroll.content - t->scroll.view : 0);
-}
-
-static fn editor_term_resize(struct editor_tab address_to tab, int cols, int rows)
-{
-        struct editor_term_state address_to t = tab->term;
-        if (!t) return;
-        if (cols < 10) cols = 10;
-        if (cols > EDITOR_TERM_MAX_COLS) cols = EDITOR_TERM_MAX_COLS;
-        if (rows < 4) rows = 4;
-        if (rows > EDITOR_TERM_ALT_ROWS) rows = EDITOR_TERM_ALT_ROWS;
-        if (cols == t->cols && rows == t->rows)
-                return;
-        t->cols = cols, t->rows = rows;
-        if (t->hist_used < rows) t->hist_used = rows;
-        t->scroll_top = 0, t->scroll_bot = rows - 1;
-        if (t->cx >= cols) t->cx = cols - 1;
-        if (t->cy >= rows) t->cy = rows - 1;
-        if (tab->pty_fd >= 0)
-        {
-                unsigned short ws[4] = {(unsigned short)rows, (unsigned short)cols, 0, 0};
-                (void)system_call_3(syscall(ioctl), (positive)tab->pty_fd, 0x5414u, (positive)ws);
-        }
-}
-
-static b32 editor_term_poll(struct editor_tab address_to tab)
-{
-        p8 chunk[4096];
-        b32 got_any = false;
-        if (tab->kind != UI_DOCK_TAB_TERMINAL || tab->pty_fd < 0)
-                return false;
-        for (int iter = 0; iter < 16; iter++)
-        {
-                bipolar n = system_call_3(syscall(read), (positive)tab->pty_fd, (positive)chunk, sizeof(chunk));
-                if (n > 0)
-                        editor_term_append(tab, chunk, (positive)n), got_any = true;
-                else
-                {
-                        if (n == 0 || (n < 0 && n != -11 && n != -4))
-                                system_close(tab->pty_fd), tab->pty_fd = -1, tab->pty_exited = true, got_any = true,
-                                editor_reap_add(tab->pty_pid), tab->pty_pid = 0;
-                        break;
-                }
-        }
-        return got_any;
-}
+/* A terminal tab is the terminal's own engine (term.c's cells, terminal.c's drawing and input) on a shell of its own, opened, drawn and
+   driven as the terminal window's tabs are (terminal_host_*). */
+static fn editor_term_adopt(void) { terminal_adopt(&editor.ui, &editor.own, &editor.menu, editor.focused); }
 
 static b32 editor_open_terminal(void)
 {
+        positive bytes = (sizeof(struct terminal_tab_slot) + 4095) & ~4095ul;
+        struct editor_tab address_to tab;
+        long mapped;
+
         if (editor.count == EDITOR_TABS)
                 return false;
-        struct editor_tab address_to tab = &editor.tabs[editor.count];
-        memory_zero(tab, sizeof(*tab));
-        tab->kind = UI_DOCK_TAB_TERMINAL, tab->folder = -1, tab->pty_fd = -1;
-        positive bytes = (sizeof(struct editor_term_state) + 4095) & ~4095ul;
-        long mapped = (long)system_call_6(syscall(mmap), 0, bytes, 3, 0x22, -1, 0);
+        tab = &editor.tabs[editor.count];
+        mapped = (long)system_call_6(syscall(mmap), 0, bytes, 3, 0x22, -1, 0);
         if (mapped < 0 && mapped > -4096)
                 return false;
-        tab->term = (struct editor_term_state address_to)mapped, tab->term_mapped = bytes;
-        tab->term->cols = 80, tab->term->rows = 24, tab->term->hist_used = 24;
-        tab->term->scroll_top = 0, tab->term->scroll_bot = 23;
-        tab->term->cursor_vis = true, tab->term->pinned_bottom = true;
-        for (int y = 0; y < EDITOR_TERM_HIST; y++)
-                editor_term_clear_row(tab->term->cells + (positive)y * EDITOR_TERM_MAX_COLS, 0, EDITOR_TERM_MAX_COLS, 0);
-        const char address_to cwd = (const char address_to)getenv((string_address) "HOME");
-        if (!editor_pty_spawn(&tab->pty_fd, &tab->pty_pid, cwd ? cwd : "/root"))
-        {
-                (void)system_call_2(syscall(munmap), (positive)tab->term, tab->term_mapped);
-                tab->term = null, tab->term_mapped = 0;
-                return false;
-        }
+        editor_term_adopt();
+        if (!terminal_host_open((struct terminal_tab_slot address_to)mapped))
+                return (void)system_call_2(syscall(munmap), (positive)mapped, bytes), false;
+        memory_zero(tab, sizeof(*tab));
+        tab->kind = UI_DOCK_TAB_TERMINAL, tab->folder = -1;
+        tab->shell = (struct terminal_tab_slot address_to)mapped, tab->shell_mapped = bytes;
         editor.tab = editor.count++;
         ui_dock_ws_add_tab(&editor.dock, editor.tab);
+        terminal_front_reset();
         editor_keys(), editor_title_sync(), editor.dirty = true;
         return true;
 }
 
 static fn editor_term_draw(struct ui address_to ui, struct editor_tab address_to tab, int x, int y, int w, int h)
 {
-        struct editor_term_state address_to t = tab->term;
-        unsigned int def_bg = ui_role(UI_SURFACE) | 0xff000000u;
-        unsigned int def_fg = ui_role(UI_ON_SURFACE) | 0xff000000u;
-        unsigned int accent = ui_role(UI_ACCENT_BRIGHT) | 0xff000000u;
-        ui_fill(ui, x, y, w, h, def_bg);
-        if (!t || w < 24 || h < 24)
+        if (!tab->shell)
                 return;
-        t->rx = x, t->ry = y, t->rw = w, t->rh = h;
-        const font_face address_to faces[2] = {ui->mono ? ui->mono : ui->regular, ui->regular};
-        int fcount = (ui->mono && ui->regular && ui->mono != ui->regular) ? 2 : 1;
-        p32 em = ui_em(ui, ui_types[UI_CODE].size);
-        font_metrics grid = font_metrics_at(faces[0], em);
-        int cw = grid.cell_width > 4 ? grid.cell_width : ui_dev(ui, 8);
-        int ch = grid.cell_height > 8 ? grid.cell_height : ui_dev(ui, 16);
-        int pad = ui_dev(ui, 8), sbw = ui_scroll_width(ui);
-        int inner_w = w - 2 * pad - sbw, inner_h = h - 2 * pad;
-        int cols = inner_w > cw ? inner_w / cw : 10;
-        int rows = inner_h > ch ? inner_h / ch : 4;
-        editor_term_resize(tab, cols, rows);
-
-        int total_rows = t->alt_on ? t->rows : t->hist_used;
-        t->scroll.x = x + w - sbw, t->scroll.y = y, t->scroll.height = t->scroll.view = inner_h > 0 ? inner_h : ch;
-        t->scroll.content = total_rows * ch, t->scroll.scale = ui->scale > 0 ? ui->scale : 100;
-        if (t->pinned_bottom)
-                ui_scroll_set(&t->scroll, t->scroll.content > t->scroll.view ? t->scroll.content - t->scroll.view : 0);
-        else
-                ui_scroll_frame(ui, &t->scroll), ui_scroll_clamp(&t->scroll);
-
-        int scroll_px = t->scroll.scroll;
-        int first_row = scroll_px / ch;
-        int off_y = -(scroll_px % ch);
-        int max_vis = (inner_h + ch - 1) / ch + 1;
-        int base_screen = total_rows > t->rows ? total_rows - t->rows : 0;
-        font_target target = {ui->pixels, ui->pitch, ui->width, ui->height};
-        p32 flags = ui_font_flags(ui, faces[0]);
-        int prev_top = ui->top, prev_bot = ui->bottom;
-        ui->top = y > prev_top ? y : prev_top;
-        ui->bottom = y + h < prev_bot ? y + h : prev_bot;
-
-        for (int vi = 0; vi < max_vis; vi++)
-        {
-                int logical_y = first_row + vi;
-                if (logical_y < 0 || logical_y >= total_rows) continue;
-                int dy = y + pad + vi * ch + off_y;
-                if (dy + ch <= y || dy >= y + h) continue;
-                struct editor_term_cell address_to r;
-                if (t->alt_on)
-                        r = t->alt + (positive)logical_y * EDITOR_TERM_MAX_COLS;
-                else
-                        r = t->cells + (positive)((t->ring_head + logical_y) % EDITOR_TERM_HIST) * EDITOR_TERM_MAX_COLS;
-                b32 is_cur_row = t->cursor_vis && (logical_y - base_screen == t->cy) && tab->pty_fd >= 0;
-                for (int c = 0; c < t->cols; )
-                {
-                        int dx = x + pad + c * cw;
-                        if (dx >= x + w - sbw) break;
-                        unsigned int fg = r[c].fg ? r[c].fg : def_fg;
-                        unsigned int bg = r[c].bg ? r[c].bg : def_bg;
-                        unsigned char fl = r[c].flags;
-                        b32 caret_here = is_cur_row && c == t->cx;
-                        if (fl & 8) { unsigned int tmp = fg; fg = bg; bg = tmp; }
-                        if (fl & 2) fg = ui_mix(fg, 55, bg);
-                        if (caret_here && tab == editor_now() && editor.focused)
-                                bg = accent, fg = ui_ink_on(accent);
-                        if (bg != def_bg)
-                                ui_fill(ui, dx, dy, cw, ch, bg);
-                        if (r[c].ch > ' ')
-                        {
-                                p32 code = r[c].ch;
-                                font_cells(ui->engine, faces, fcount, &code, 1, &grid, em, flags, &target, dx, dy, fg & 0xffffffu, FONT_SOLID | (bg & 0xffffffu));
-                        }
-                        if (fl & 4) ui_fill(ui, dx, dy + ch - 2, cw, 1, fg);
-                        if (fl & 16) ui_fill(ui, dx, dy + ch / 2, cw, 1, fg);
-                        if (caret_here && !(tab == editor_now() && editor.focused))
-                        {
-                                ui_fill(ui, dx, dy, cw, 1, accent);
-                                ui_fill(ui, dx, dy + ch - 1, cw, 1, accent);
-                                ui_fill(ui, dx, dy, 1, ch, accent);
-                                ui_fill(ui, dx + cw - 1, dy, 1, ch, accent);
-                        }
-                        c++;
-                }
-        }
-        ui_scroll_pull(ui, &t->scroll, ui_body_px(&t->scroll.body), x, y, w - sbw, h);
-        ui_scroll_draw(ui, &t->scroll);
-        ui->top = prev_top, ui->bottom = prev_bot;
+        tab->pane[0] = x, tab->pane[1] = y, tab->pane[2] = w, tab->pane[3] = h;
+        editor_term_adopt();
+        terminal_host_paint(tab->shell, ui, x, y, w, h, tab == editor_now());
 }
 
-static fn editor_term_event(struct editor_tab address_to tab, const struct window_event address_to event)
+/* An event for the terminal tabs: a pointer's for the pane under the pointer (the front one while a drag begun in it lasts), the rest
+   for the front tab, when it is a terminal. False when it is not theirs. */
+static b32 editor_term_event(const struct window_event address_to event)
 {
-        struct editor_term_state address_to t = tab->term;
-        if (t && event->type == WINDOW_EVENT_WHEEL)
-        {
-                if (ui_wheel_turn(&editor.ui, &t->scroll, event))
-                {
-                        int max_s = t->scroll.content > t->scroll.view ? t->scroll.content - t->scroll.view : 0;
-                        t->pinned_bottom = (t->scroll.scroll >= max_s - 4);
-                        editor.dirty = true;
-                }
-                return;
-        }
-        if (t && (event->type == WINDOW_EVENT_MOTION || event->type == WINDOW_EVENT_BUTTON))
-        {
-                int px = event->type == WINDOW_EVENT_MOTION ? (int)event->a : ui_kit.pointer_x;
-                int py = event->type == WINDOW_EVENT_MOTION ? (int)event->b : ui_kit.pointer_y;
-                b32 down = (event->flags & WINDOW_KEY_DOWN) != 0;
-                if (ui_scroll_bar(&editor.ui, &t->scroll, event->type, px, py, down))
-                {
-                        int max_s = t->scroll.content > t->scroll.view ? t->scroll.content - t->scroll.view : 0;
-                        t->pinned_bottom = (t->scroll.scroll >= max_s - 4);
-                        editor.dirty = true;
-                        return;
-                }
-        }
-        if (tab->pty_fd < 0 || event->type != WINDOW_EVENT_KEY || !(event->flags & WINDOW_KEY_DOWN))
-                return;
-        p8 out[8];
-        positive len = 0;
-        if (event->flags & WINDOW_KEY_CONTROL)
-        {
-                p32 ch = ui_key_letter(event);
-                if (ch >= 'a' && ch <= 'z')
-                        out[len++] = (p8)(ch - 'a' + 1);
-                else if (event->b == '[' || event->b == '3') out[len++] = 0x1b;
-                else if (event->b == '\\' || event->b == '4') out[len++] = 0x1c;
-                else if (event->b == ']' || event->b == '5') out[len++] = 0x1d;
-                else if (event->b == '^' || event->b == '6') out[len++] = 0x1e;
-                else if (event->b == '_' || event->b == '7') out[len++] = 0x1f;
-        }
-        else if (event->a == 28 || event->a == 96) out[len++] = '\r';
-        else if (event->a == 14) out[len++] = 0x7f;
-        else if (event->a == 15) out[len++] = '\t';
-        else if (event->a == 1) out[len++] = 0x1b;
-        else if (event->a == 103) out[0] = 0x1b, out[1] = '[', out[2] = 'A', len = 3;
-        else if (event->a == 108) out[0] = 0x1b, out[1] = '[', out[2] = 'B', len = 3;
-        else if (event->a == 106) out[0] = 0x1b, out[1] = '[', out[2] = 'C', len = 3;
-        else if (event->a == 105) out[0] = 0x1b, out[1] = '[', out[2] = 'D', len = 3;
-        else if (event->a == 102) out[0] = 0x1b, out[1] = '[', out[2] = 'H', len = 3;
-        else if (event->a == 107) out[0] = 0x1b, out[1] = '[', out[2] = 'F', len = 3;
-        else if (event->a == 111) out[0] = 0x1b, out[1] = '[', out[2] = '3', out[3] = '~', len = 4;
-        else if (event->a == 110) out[0] = 0x1b, out[1] = '[', out[2] = '2', out[3] = '~', len = 4;
-        else if (event->a == 104) out[0] = 0x1b, out[1] = '[', out[2] = '5', out[3] = '~', len = 4;
-        else if (event->a == 109) out[0] = 0x1b, out[1] = '[', out[2] = '6', out[3] = '~', len = 4;
-        else if (event->b >= 0x20 && event->b < 0x110000)
-        {
-                p32 cp = (p32)event->b;
-                if (cp < 0x80) out[len++] = (p8)cp;
-                else if (cp < 0x800) out[len++] = (p8)(0xc0 | (cp >> 6)), out[len++] = (p8)(0x80 | (cp & 0x3f));
-                else if (cp < 0x10000) out[len++] = (p8)(0xe0 | (cp >> 12)), out[len++] = (p8)(0x80 | ((cp >> 6) & 0x3f)), out[len++] = (p8)(0x80 | (cp & 0x3f));
-                else out[len++] = (p8)(0xf0 | (cp >> 18)), out[len++] = (p8)(0x80 | ((cp >> 12) & 0x3f)), out[len++] = (p8)(0x80 | ((cp >> 6) & 0x3f)), out[len++] = (p8)(0x80 | (cp & 0x3f));
-        }
-        if (len > 0)
-        {
-                if (t) t->pinned_bottom = true;
-                (void)system_call_3(syscall(write), (positive)tab->pty_fd, (positive)out, len);
-        }
+        struct editor_tab address_to front = editor_now();
+        b32 front_term = front && front->kind == UI_DOCK_TAB_TERMINAL;
+        int rect[4];
+        int tid = ui_dock_ws_target(&editor.ui, &editor.dock, editor.text_box.x, editor.text_box.y, editor.text_box.w, editor.text_box.h, event,
+                                    front_term && terminal_held(), editor.tab, rect);
+
+        if (tid < 0 || tid >= editor.count || editor.tabs[tid].kind != UI_DOCK_TAB_TERMINAL || !editor.tabs[tid].shell)
+                return front_term; // a terminal in front takes nothing else: the rest is the dock's
+        editor_term_adopt();
+        terminal_host_event(editor.tabs[tid].shell, event, rect, &editor.dirty);
+        return true;
 }
 
 static fn editor_exp_load(struct editor_tab address_to tab, const char address_to dir)
@@ -1998,7 +1444,7 @@ static b32 editor_open_explorer(const char address_to dir)
                 return false;
         struct editor_tab address_to tab = &editor.tabs[editor.count];
         memory_zero(tab, sizeof(*tab));
-        tab->kind = UI_DOCK_TAB_FILES, tab->folder = -1, tab->pty_fd = -1, tab->exp_click_row = -1, tab->exp_hover = -1;
+        tab->kind = UI_DOCK_TAB_FILES, tab->folder = -1, tab->exp_click_row = -1, tab->exp_hover = -1;
         const char address_to home = (const char address_to)getenv((string_address) "HOME");
         editor_exp_load(tab, dir && dir[0] ? dir : (home && home[0] ? home : "/root"));
         editor.tab = editor.count++;
@@ -2215,7 +1661,7 @@ static unsigned int editor_tab_status(int tid)
         if (tid < 0 || tid >= editor.count)
                 return UI_TAB_STATUS_NONE;
         if (editor.tabs[tid].kind == UI_DOCK_TAB_TERMINAL)
-                return editor.tabs[tid].pty_exited ? UI_TAB_STATUS_ERROR : UI_TAB_STATUS_SUCCESS;
+                return !editor.tabs[tid].shell || editor.tabs[tid].shell->gone ? UI_TAB_STATUS_ERROR : UI_TAB_STATUS_SUCCESS;
         if (editor.tabs[tid].kind == UI_DOCK_TAB_FILES)
                 return UI_TAB_STATUS_NONE;
         if (editor.tabs[tid].changed_on_disk)
@@ -2258,6 +1704,8 @@ static void editor_tab_draw_cb(struct ui address_to ui, int tid, int x, int y, i
 static void editor_dock_focus_cb(int tid, int leaf)
 {
         (void)leaf;
+        if (tid >= 0 && tid < editor.count && tid != editor.tab)
+                terminal_front_reset(); // a terminal's selection is its front tab's alone
         if (tid >= 0 && tid < editor.count)
                 editor.tab = tid, editor_keys(), editor_title_sync(), editor.dirty = true;
 }
@@ -2281,16 +1729,23 @@ static void editor_dock_tear_off_cb(int tid, int held_x, int held_y)
                 return;
         if (editor.tabs[tid].kind == UI_DOCK_TAB_TERMINAL)
         {
-                /* the shell goes on in a terminal window of its own, handed its far end (ui_start_handing); an ended one has nothing to hand */
-                struct editor_tab address_to tab = &editor.tabs[tid];
-                if (tab->pty_fd < 0 || tab->pty_pid <= 0)
+                /* the shell goes on in a terminal window of its own, handed its far end and its screen (ui_start_handing), as a terminal
+                   window's tab does; an ended one has nothing to hand */
+                struct terminal_tab_slot address_to t = editor.tabs[tid].shell;
+                bipolar screen;
+                if (!t || t->gone || t->child <= 0 || (bipolar)t->master < 0)
                         return;
+                editor_term_adopt();
+                screen = terminal_host_screen(t);
                 ui_start_held(held_x, held_y, editor.width, editor.height);
-                if (!ui_start_handing(tab->pty_fd, tab->pty_pid, -1))
-                        return;
-                system_close(tab->pty_fd), tab->pty_fd = -1;
-                editor_reap_add(tab->pty_pid), tab->pty_pid = 0;
-                editor_close_tab_at(tid);
+                if (ui_start_handing((bipolar)t->master, t->child, screen))
+                {
+                        system_close((bipolar)t->master), t->master = -1;
+                        editor_reap_add(t->child), t->child = 0; // the shell runs on in the new window: not hung up, only waited for
+                        editor_close_tab_at(tid);
+                }
+                if (screen >= 0)
+                        system_close((b32)screen);
                 return;
         }
         if (editor.tabs[tid].kind == UI_DOCK_TAB_FILES)
@@ -2539,9 +1994,9 @@ static b32 editor_event(const struct window_event address_to event)
         }
         if (editor_dock_event(event))
                 return true;
+        if (editor_term_event(event))
+                return true;
         tab = editor_now();
-        if (tab && tab->kind == UI_DOCK_TAB_TERMINAL)
-                return editor_term_event(tab, event), true;
         if (tab && tab->kind == UI_DOCK_TAB_FILES)
                 return editor_exp_event(tab, event), true;
         if (editor_pill_event(tab, event))
@@ -2634,16 +2089,28 @@ static long editor_tick(long timeout, long address_to other)
                 has_term = true;
         for (int at = 0; at < editor.count; at++)
         {
-                if (editor.tabs[at].kind == UI_DOCK_TAB_TERMINAL)
+                if (editor.tabs[at].kind == UI_DOCK_TAB_TERMINAL && editor.tabs[at].shell)
                 {
-                        if (editor.tabs[at].pty_fd >= 0)
+                        struct terminal_tab_slot address_to t = editor.tabs[at].shell;
+                        b32 on_show = ui_dock_ws_shown(&editor.dock, at);
+
+                        editor_term_adopt();
+                        if (!t->gone)
                         {
                                 has_term = true;
-                                if (editor_term_poll(&editor.tabs[at]))
+                                if (terminal_slot_drain(t) && on_show)
                                         redraw = true;
+                                if (t->gone) // the shell ended: the tab stays, its screen as it was, its shell waited for
+                                {
+                                        if ((bipolar)t->master >= 0)
+                                                system_close((bipolar)t->master), t->master = -1;
+                                        if (t->child > 0)
+                                                editor_reap_add(t->child), t->child = 0;
+                                        redraw = true;
+                                }
                         }
-                        if (editor.tabs[at].term && ui_body_going(&editor.tabs[at].term->scroll.body))
-                                anim = true, redraw = true;
+                        if (on_show && terminal_host_tick(t, editor.tabs[at].pane, &editor.tabs[at] == editor_now(), &timeout))
+                                redraw = true;
                 }
                 else if (editor.tabs[at].kind == UI_DOCK_TAB_FILES && ui_body_going(&editor.tabs[at].exp_scroll.body))
                         anim = true, redraw = true;
