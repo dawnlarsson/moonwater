@@ -14,6 +14,8 @@
 #           sh build.sh --groupkey NAME       every image from now on joins link group
 #                                             NAME at boot (none: from now on no group)
 #           sh build.sh --clean               remove what a build produced
+#           sh build.sh --force               with --on: build from scratch, even when
+#                                             nothing changed since the last build there
 #           sh build.sh --host box            build on another machine over ssh
 #           sh build.sh --on box              build on a linked machine, in its build bowl
 #           sh build.sh --on phone            build for the phone in fastboot on a linked
@@ -400,6 +402,7 @@ env_command()
 
 do_self_update=0
 do_self_update_reboot=0
+do_force=0
 remaining=$#
 while [ "$remaining" -gt 0 ]; do
         argument=$1
@@ -407,6 +410,7 @@ while [ "$remaining" -gt 0 ]; do
         remaining=$((remaining - 1))
         case "$argument" in
         --clean) do_clean=1 ;;
+        --force) do_force=1 ;;
         --env)
                 [ "$remaining" -gt 0 ] || die "--env wants check, setup or prove"
                 env_cmd=$1
@@ -1231,6 +1235,7 @@ build_phone() {
                         say "The phone boots unstamped: stamping $image with link group $group_name failed on $link_host"
                 fi
         fi
+        image_said=$(link_say "$(link_step sum "$bowl_root" "$image")") && image_sum=${image_said%% *} && built_remember
         phone_mode=boot
         [ "$do_self_update" -eq 0 ] || phone_mode=install
         link_quiet "$(link_step phone "$bowl_root" "$phone_mode" $phone_name)" ||
@@ -1351,13 +1356,24 @@ build_link() {
         #       tests, and a directory is named by itself (tar -n), so an empty
         #       one goes too and nothing under an excluded name does.
         copy_status=0
-        find . \( -name .git -o -name .claude -o -name linux -o -name artifacts -o -name fs -o -name dist \) -prune -o \
-                \( -path ./.moonwater-stage-v1 -o -path ./.moonwater-groups \) -prune -o -print 2> /dev/null |
-                sed 1d > "$link_local/files" || copy_status=1
+        tree_find -print 2> /dev/null | sed 1d > "$link_local/files" || copy_status=1
+        built_record=$HOME/.cache/moonwater/built/$(printf '%s' "$link_host" | tr -c 'A-Za-z0-9._-' _)
+        built_now=""
+        if [ -z "$line_command" ] && [ "$copy_status" = 0 ]; then
+                built_now=$(built_inputs "$@") || built_now=""
+        fi
+        if [ "$do_force" -eq 0 ] && built_same; then
+                say "Nothing changed since the last build on $link_host: $image is that build's (--force builds anyway)"
+                if [ "$do_phone" -eq 1 ]; then
+                        build_phone
+                else
+                        link_after_build
+                fi
+                return 0
+        fi
         COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata --no-acls --no-fflags -cnzf "$link_local/tree.tgz" \
                 -T "$link_local/files" 2> "$link_local/tar.log" || copy_status=1
-        changed_during_copy=$(find . \( -name .git -o -name .claude -o -name linux -o -name artifacts \
-                -o -name fs -o -name dist \) -prune -o -type f -newer "$copy_marker" -print 2>/dev/null | head -1)
+        changed_during_copy=$(tree_find -type f -newer "$copy_marker" -print 2>/dev/null | head -1)
         if carry_after=$(checkout_carry); then :; else carry_after=; fi
         rm -f -- "$copy_marker"
         [ "$copy_status" = 0 ] || die "packing the tree failed: $(head -3 "$link_local/tar.log")"
@@ -1368,6 +1384,11 @@ build_link() {
                 die "could not send the tree to $link_host"
         link_quiet "$(link_step unpack "$bowl_root" "$handoff/tree.tgz" "$tree_sum")" ||
                 die "could not make $link_host:$remote the tree sent"
+        if [ "$do_force" -eq 1 ]; then
+                say "Removing what the last build on $link_host left (--force)"
+                rm -f -- "$built_record"
+                link_quiet "$(link_step clean "$bowl_root")" || die "cleaning failed on $link_host"
+        fi
 
         if [ -z "$profile_arch" ] && [ -z "$line_command" ]; then
                 set -- --arch "$target" "$@"
@@ -1404,6 +1425,13 @@ build_link() {
         *[!0-9a-f:]*:* | *:*[!0-9]* | :* | *:) die "$link_host said odd things of the image: $image_said" ;;
         esac
         [ "${#image_sum}" = 64 ] || die "$link_host said odd things of the image: $image_said"
+        built_remember
+        link_after_build
+}
+
+#       What follows a build on a linked machine, or stands in for one that would make what the last build made: the
+#       machine updated in place (--self-update), else the image fetched here.
+link_after_build() {
         image_host_name=$link_host
 
         if [ "$do_self_update" -eq 1 ]; then
@@ -1429,6 +1457,47 @@ build_link() {
         link_cleanup
         trap - 0 INT HUP TERM
         say "Built on $link_host in $(( $(date +%s) - link_started )) s: $image, sha256 $image_sum"
+}
+
+#       Everything a build on a linked machine is made of, as one sum: the files sent (each one's path and its bytes, which
+#       files are executable, where each link points), the build's arguments, the checkout it says it is from and the
+#       group it is stamped with. Two builds with the same sum make the same image. The Finder's .DS_Store files are
+#       neither sent nor counted: the Finder writes them whenever a window shows the folder.
+tree_find() {
+        find . \( -name .git -o -name .claude -o -name linux -o -name artifacts -o -name fs -o -name dist -o -name .DS_Store \) -prune -o \
+                \( -path ./.moonwater-stage-v1 -o -path ./.moonwater-groups \) -prune -o "$@"
+}
+built_inputs() {
+        {
+                printf '%s\n' "remote $remote" "target $target" "arguments $*" "checkout $carry_before" \
+                        "stock ${MOONWATER_STOCK:-}" "group $group_name $group_print" "phone $do_phone $phone_name"
+                LC_ALL=C sort "$link_local/files"
+                tree_find -type f -print0 2> /dev/null | xargs -0 shasum -a 256 | LC_ALL=C sort -k 2
+                tree_find -type f -perm -u+x -print 2> /dev/null | LC_ALL=C sort
+                tree_find -type l -exec sh -c 'for l; do printf "%s -> %s\n" "$l" "$(readlink "$l")"; done' sh {} + 2> /dev/null |
+                        LC_ALL=C sort
+        } | shasum -a 256 | cut -d' ' -f1
+}
+
+#       Whether the last build on $link_host was made of what this one would be, and its image is there as it left it:
+#       then $image and $image_sum are that build's. The record is kept here, one per machine.
+built_same() {
+        [ "${#built_now}" = 64 ] || return 1
+        [ -f "$built_record" ] || return 1
+        read -r built_was built_image built_sum < "$built_record" || return 1
+        [ "$built_was" = "$built_now" ] && [ -n "$built_image" ] && [ "${#built_sum}" = 64 ] || return 1
+        image=$built_image
+        image_check
+        built_said=$(link_say "$(link_step sum "$bowl_root" "$image")" 2> /dev/null) || return 1
+        [ "${built_said%% *}" = "$built_sum" ] || return 1
+        image_sum=$built_sum
+        image_size=${built_said#* }
+}
+
+#       The build just made, for built_same: its sum of what it was made of, its image and the image's sum after the stamp.
+built_remember() {
+        [ "${#built_now}" = 64 ] && [ "${#image_sum}" = 64 ] || return 0
+        mkdir -p "${built_record%/*}" && printf '%s %s %s\n' "$built_now" "$image" "$image_sum" > "$built_record" || :
 }
 
 build_local() {

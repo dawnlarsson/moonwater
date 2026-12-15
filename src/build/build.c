@@ -95,6 +95,12 @@ static build_setting build_settings[BUILD_SETTING_ROOM] = {
         {"kernel_version", "7.4-rc5"},
         {"kernel_mirror", "https://cdn.kernel.org/pub/linux/kernel"},
         {"kernel_keys", "torvalds@kernel.org gregkh@kernel.org"},
+        /*      The same keys from kernel.org's own key repository, when the
+                lookup above fails: kernel.org has no openpgpkey host, so gpg
+                asks kernel.org itself, which answers with the keys and every
+                signature on them (1.9 MB for Linus's), more than gpg takes. */
+        {"kernel_keys_files", "https://git.kernel.org/pub/scm/docs/kernel/pgpkeys.git/plain/keys/79BE3E4300411886.asc "
+                              "https://git.kernel.org/pub/scm/docs/kernel/pgpkeys.git/plain/keys/38DBBDC86092693E.asc"},
         /*      A release candidate has no tarball on the mirror and no .sign:
                 its source is the signed tag in Linus's tree, fetched by itself
                 (a shallow fetch of the one tag), held to the tag object and the
@@ -6021,6 +6027,36 @@ static string_address build_kernel_tree_version(string_address tree)
 }
 
 /*
+        The kernel's signing keys, into the private GPG home given: looked up
+        by their addresses (kernel_keys), else fetched from kernel.org's key
+        repository (kernel_keys_files) and imported. False when neither gave
+        them all.
+*/
+static b32 build_kernel_keys(string_address gnupg_home)
+{
+        string_address words[BUILD_ARGUMENT_ROOM] = {"gpg", "--homedir", gnupg_home, "--locate-keys"};
+        positive at = build_add_split((string_address address_to)words, 4, BUILD_ARGUMENT_ROOM, build_setting_get("kernel_keys"));
+
+        words[at] = null;
+        if (!build_run_words((string_address address_to)words))
+                return true;
+        string_format(log, "%s The key lookup failed: fetching the keys from kernel.org's key repository %s\n", BUILD_BOLD, BUILD_RESET);
+        log_flush();
+        at = build_add_split((string_address address_to)words, 0, BUILD_ARGUMENT_ROOM, build_setting_get("kernel_keys_files"));
+        if (!at)
+                return false;
+        for (positive file = 0; file < at; file++)
+        {
+                string_address saved = build_join(gnupg_home, "/fetched.asc", null);
+
+                if (build_run("curl", "-fsSL", words[file], "-o", saved, null) ||
+                    build_run("gpg", "--homedir", gnupg_home, "--import", saved, null))
+                        return false;
+        }
+        return true;
+}
+
+/*
         A release candidate's source: its signed tag, fetched alone into a bare
         repository under artifacts/ (about 300 MB at depth one), which must be
         the tag object and the commit pinned; git verify-tag checks Linus's
@@ -6035,8 +6071,6 @@ static b32 build_kernel_source_tag(string_address tree, string_address version)
         string_address want_tag = build_setting_get("kernel_tag_object");
         string_address want_commit = build_setting_get("kernel_tag_commit");
         string_address gnupg_home;
-        string_address words[BUILD_ARGUMENT_ROOM];
-        positive at;
         p8 said[128];
 
         if (!build_have("git"))
@@ -6048,13 +6082,7 @@ static b32 build_kernel_source_tag(string_address tree, string_address version)
         return_if(!gnupg_home, build_die("cannot make a private GPG home directory"));
         scope_exit(build_tool("rm", "-rf", (string_address)(gnupg_home), null));
 
-        words[0] = "gpg";
-        words[1] = "--homedir";
-        words[2] = gnupg_home;
-        words[3] = "--locate-keys";
-        at = build_add_split((string_address address_to)words, 4, BUILD_ARGUMENT_ROOM, build_setting_get("kernel_keys"));
-        words[at] = null;
-        if (build_run_words((string_address address_to)words))
+        if (!build_kernel_keys(gnupg_home))
         {
                 string_format(log_error, BUILD_RED "ERROR: could not fetch the kernel signing keys.\n"
                                          "Refusing to build an unverified kernel." BUILD_RESET "\n");
@@ -6234,13 +6262,8 @@ static b32 build_kernel_source()
 
         {
                 string_address keys = build_setting_get("kernel_keys");
-                string_address words[BUILD_ARGUMENT_ROOM] = {"gpg", "--homedir", gnupg_home, "--locate-keys"};
-                positive at = build_add_split((string_address address_to)words, 4,
-                                              BUILD_ARGUMENT_ROOM, keys);
 
-                words[at] = null;
-
-                if (build_run_words((string_address address_to)words))
+                if (!build_kernel_keys(gnupg_home))
                 {
                         string_format(log_error,
                                       BUILD_RED
