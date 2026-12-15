@@ -213,7 +213,11 @@
 	vdda-supply = <&vreg_l1a_1p225>;
 
 	panel: panel@0 {
-		compatible = "tianma,tl060fvxs16-00", "novatek,nt36672a";
+		/*
+		 * The NT36672A driver matches only tianma,fhd-video; novatek,nt36672a
+		 * is the fallback the binding requires.
+		 */
+		compatible = "tianma,fhd-video", "novatek,nt36672a";
 		reg = <0>;
 
 		reset-gpios = <&tlmm 53 GPIO_ACTIVE_LOW>;
