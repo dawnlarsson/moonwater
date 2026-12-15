@@ -29,6 +29,7 @@
 #> pre sh mobile/kernel.sh apply
 #> post sh mobile/kernel.sh pack
 #> devices sm7150
+#> devices sm7125
 
 #       NAME, device tree, Android boot header version, and the chain
 #       loader the phone boots through, if any: its kind, where it comes
@@ -592,6 +593,11 @@ CONFIG_FRAMEBUFFER_CONSOLE=y
 CONFIG_INPUT_EVDEV=y
 CONFIG_INPUT_KEYBOARD=y
 CONFIG_KEYBOARD_GPIO=y
+#       The Galaxy A52 and A72 (sm7125): their grip sensor (SX9360) sits on a
+#       bit-banged I2C bus, and their vibrator is a plain GPIO.
+CONFIG_I2C_GPIO=y
+CONFIG_SX9360=y
+CONFIG_INPUT_GPIO_VIBRA=y
 CONFIG_INPUT_TOUCHSCREEN=y
 #       The touchscreens the phone device trees name that have a driver in
 #       mainline: over I2C and SPI, with the RMI4 core Synaptics uses.
