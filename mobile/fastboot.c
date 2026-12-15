@@ -22,11 +22,17 @@
 
         A file bigger than one download holds (the bootloader's
         max-download-size) is sent in pieces when it is an Android sparse
-        image and the command is a flash:. Each piece is downloaded and
-        flashed before the next is read, as AOSP's fastboot does, and each
-        piece is a sparse image of its own, so the bootloader writes its
-        blocks where they belong in the partition. Any other file that big
-        is refused before a byte is sent.
+        image and the command is a flash:. A piece is at most the smaller of
+        max-download-size and max-sparse-size, rounded down to a 4 KiB page,
+        and the limits are read again before each piece. Each piece is
+        downloaded and flashed before the next is read, as AOSP's fastboot
+        does, and each piece is a sparse image of its own, so the bootloader
+        writes its blocks where they belong in the partition. Any other file
+        that big is refused before a byte is sent.
+
+        A command the phone answers only after a person confirms it on its
+        screen (flashing unlock, for one) is waited for, up to fifteen
+        minutes, and the line says to look at the phone.
 */
 
 //      usbfs's requests, from linux/usbdevice_fs.h: _IOR('U', 15, unsigned)
@@ -39,6 +45,21 @@
 //      transfers in flight by default, and a megabyte is all a bulk write
 //      needs to keep a USB 2 bootloader busy.
 #define FASTBOOT_PIECE 1048576u
+
+//      How long a reply may stay silent. A working bootloader answers within
+//      a minute; a command the phone holds for a person to confirm on its
+//      screen gets fifteen.
+#define FASTBOOT_SILENCE 60000u
+#define FASTBOOT_USER_WAIT 900000u
+
+//      The download limit when the bootloader gives no usable number for
+//      either limit. A phone that will not take a piece of this size answers
+//      with its own FAIL text, which is printed.
+#define FASTBOOT_DEFAULT_LIMIT 0x10000000u
+
+//      A piece's limit is rounded down to a page, so a piece never ends in
+//      the middle of one.
+#define FASTBOOT_PAGE 4096u
 
 typedef struct fastboot_bulk
 {
@@ -96,25 +117,34 @@ static p32 fastboot_hex(string_address text, bool address_to good)
         return value;
 }
 
-//      A number the bootloader says, in hex with 0x or in decimal, good only
-//      when it fits in 64 bits.
+static bool fastboot_space(p8 c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
+
+//      A size the bootloader says. The protocol gives sizes in hex, and
+//      AOSP's fastboot reads them as hex with or without 0x, so this does
+//      too. Spaces around it are skipped. Good only when it is all hex
+//      digits and fits in 64 bits.
 static positive fastboot_number(string_address text, bool address_to good)
 {
-        positive value = 0;
-        bool hex = text[0] == '0' && (text[1] == 'x' || text[1] == 'X');
-        string_address digits = hex ? text + 2 : text;
-        positive base = hex ? 16 : 10;
+        positive value = 0, base = 16, count = 0;
 
-        *good = digits[0] != 0;
-        for (; *digits; digits++)
+        while (fastboot_space(*text))
+                text++;
+        if (text[0] == '0' && (text[1] == 'x' || text[1] == 'X'))
+                text += 2;
+        *good = true;
+        for (; *text && !fastboot_space(*text); text++, count++)
         {
-                p8 c = (p8)*digits;
+                p8 c = (p8)*text;
                 positive digit = c >= '0' && c <= '9' ? (positive)(c - '0') : c >= 'a' && c <= 'f' ? (positive)(c - 'a' + 10)
                                : c >= 'A' && c <= 'F' ? (positive)(c - 'A' + 10) : 16;
                 if (digit >= base || value > (0xffffffffffffffffu - digit) / base)
                         *good = false;
-                value = value * base + digit;
+                else
+                        value = value * base + digit;
         }
+        while (fastboot_space(*text))
+                text++;
+        *good = *good && count > 0 && !*text;
         return value;
 }
 
@@ -160,27 +190,77 @@ static bool fastboot_starts(string_address text, string_address prefix)
         return string_length(text) >= n && !memory_compare(text, prefix, n);
 }
 
+//      The commands the phone answers only once a person has confirmed them on
+//      its screen with the volume keys: the unlock and lock ones. Their answer
+//      can take minutes, and that is a person deciding, not a hang.
+static bool fastboot_waits_for_user(string_address command)
+{
+        return fastboot_starts(command, (string_address)"flashing unlock") ||
+               fastboot_starts(command, (string_address)"flashing lock") ||
+               fastboot_starts(command, (string_address)"oem unlock") ||
+               fastboot_starts(command, (string_address)"oem lock");
+}
+
+//      One INFO or TEXT line: the bootloader's own "(bootloader) " prefix is
+//      not doubled, and a blank line is not printed. Trailing spaces and a
+//      carriage return are dropped.
+static fn fastboot_say_line(p8 address_to line)
+{
+        positive length = string_length(line);
+
+        while (length && (line[length - 1] == '\r' || line[length - 1] == ' '))
+                line[--length] = 0;
+        if (fastboot_starts(line, (string_address)"(bootloader) "))
+                line += 13;
+        if (*line)
+                string_format(log_error, "(bootloader) %s\n", line);
+        log_flush();
+}
+
+//      An INFO or TEXT reply, which may run over several lines: each line is
+//      printed with the prefix, so a reply that spans lines reads as one
+//      message rather than a prefix and then bare text. The reply's buffer is
+//      ours and is cut in place.
+static fn fastboot_say(p8 address_to text)
+{
+        while (*text)
+        {
+                p8 address_to stop = text;
+                bool more;
+
+                while (*stop && *stop != '\n')
+                        stop++;
+                more = *stop == '\n';
+                *stop = 0;
+                fastboot_say_line(text);
+                text = more ? stop + 1 : stop;
+        }
+}
+
 //      Reads the bootloader's answers until one ends the command. INFO and
 //      TEXT lines go to stderr as they come, and a minute of silence is a
-//      bootloader that has hung. OKAY returns 0, with what followed it in
-//      value when there is one. DATA returns the size the bootloader takes
-//      (download only). FAIL, a lost link and an answer nobody knows return
-//      -1, and say so when report is set.
+//      bootloader that has hung, except for a command the person confirms on
+//      the phone, which gets fifteen minutes. OKAY returns 0, with what
+//      followed it in value when there is one. DATA returns the size the
+//      bootloader takes (download only). FAIL, a lost link and an answer
+//      nobody knows return -1, and say so when report is set. FAIL's text is
+//      printed as the bootloader wrote it.
 static bipolar fastboot_answer(fastboot_link address_to phone, string_address command, p8 address_to value,
                                positive room, bool report)
 {
         p8 answer[257];
+        p32 silence = fastboot_waits_for_user(command) ? FASTBOOT_USER_WAIT : FASTBOOT_SILENCE;
 
         for (;;)
         {
-                bipolar got = fastboot_transfer(phone, phone->in, answer, 256, 60000);
+                bipolar got = fastboot_transfer(phone, phone->in, answer, 256, silence);
                 if (got == 0)
                         continue;
                 if (got < 0)
                 {
                         if (report)
-                                string_format(log_error, "fastboot: no answer to '%s' in a minute: the phone went away or hung\n",
-                                              command);
+                                string_format(log_error, "fastboot: no answer to '%s' in %p seconds: the phone went away or hung\n",
+                                              command, (positive)silence / 1000);
                         return -1;
                 }
                 if (got < 4)
@@ -194,8 +274,7 @@ static bipolar fastboot_answer(fastboot_link address_to phone, string_address co
                 string_address rest = (string_address)answer + 4;
                 if (!memory_compare(answer, "INFO", 4) || !memory_compare(answer, "TEXT", 4))
                 {
-                        string_format(log_error, "(bootloader) %s\n", rest);
-                        log_flush();
+                        fastboot_say(rest);
                         continue;
                 }
                 if (!memory_compare(answer, "OKAY", 4))
@@ -233,6 +312,12 @@ static bipolar fastboot_command(fastboot_link address_to phone, string_address c
 {
         positive length = string_length(command);
 
+        if (fastboot_waits_for_user(command))
+        {
+                string_format(log_error, "fastboot: look at the phone: '%s' waits for you to confirm it on its screen, for up to %p minutes\n",
+                              command, (positive)FASTBOOT_USER_WAIT / 60000);
+                log_flush();
+        }
         if (!fastboot_send(phone, command, length, 10000))
         {
                 if (report)
@@ -242,19 +327,50 @@ static bipolar fastboot_command(fastboot_link address_to phone, string_address c
         return fastboot_answer(phone, command, value, room, report);
 }
 
-//      The most one download holds: the bootloader's max-download-size, and
-//      never more than the eight hex digits of download:SIZE can name. A
-//      bootloader that says nothing usable has no limit but that.
-static positive fastboot_limit(fastboot_link address_to phone)
+//      One getvar's number, or 0 when the bootloader gives nothing usable for
+//      it. That is not an error: the other limit, or the default, stands in.
+static positive fastboot_getvar_number(fastboot_link address_to phone, string_address command)
 {
         p8 value[257];
         bool good;
-        positive limit;
+        positive number;
 
-        if (fastboot_command(phone, (string_address)"getvar:max-download-size", value, 257, false) != 0)
-                return 0xffffffffu;
-        limit = fastboot_number((string_address)value, address_of good);
-        return good && limit > 0 && limit < 0xffffffffu ? limit : 0xffffffffu;
+        if (fastboot_command(phone, command, value, 257, false) != 0)
+                return 0;
+        number = fastboot_number((string_address)value, address_of good);
+        return good ? number : 0;
+}
+
+typedef struct fastboot_limits
+{
+        positive download;      // the most one download holds
+        positive piece;         // the most one sparse piece holds
+} fastboot_limits;
+
+//      Both limits, read from the phone now. download:SIZE has eight hex
+//      digits, so neither limit is taken above 0xffffffff. A limit the
+//      bootloader does not give stands in for the other one, and when it gives
+//      neither, the default does. A piece is cut to the smaller limit, rounded
+//      down to a page.
+static fastboot_limits fastboot_read_limits(fastboot_link address_to phone)
+{
+        positive download = fastboot_getvar_number(phone, (string_address)"getvar:max-download-size");
+        positive sparse = fastboot_getvar_number(phone, (string_address)"getvar:max-sparse-size");
+        fastboot_limits limits;
+
+        if (!download && !sparse)
+                download = sparse = FASTBOOT_DEFAULT_LIMIT;
+        if (!download)
+                download = sparse;
+        if (!sparse)
+                sparse = download;
+        if (download > 0xffffffffu)
+                download = 0xffffffffu;
+        if (sparse > 0xffffffffu)
+                sparse = 0xffffffffu;
+        limits.download = download;
+        limits.piece = (download < sparse ? download : sparse) & ~(positive)(FASTBOOT_PAGE - 1);
+        return limits;
 }
 
 //      Android sparse images (system/core/libsparse's sparse_format.h): a
@@ -543,28 +659,32 @@ static bipolar fastboot_whole(fastboot_link address_to phone, build_mapped addre
 //      piece is downloaded and flashed before the next is read, so the phone
 //      never holds more than one, and the pieces write the partition in
 //      order. Each is a sparse image of its own (fastboot_piece_send).
+//      The limits are read again for each piece: a piece is cut to what the
+//      phone takes at the moment it is sent, not what it took when the file
+//      was first looked at.
 static bipolar fastboot_pieces(fastboot_link address_to phone, fastboot_sparse address_to walk, string_address path,
-                               string_address command, positive limit)
+                               string_address command)
 {
         positive start = 0;
         p8 text[18];
 
-        if (limit < SPARSE_HEADER + 3 * SPARSE_CHUNK + walk->block)
-        {
-                string_format(log_error, "fastboot: the phone takes %p bytes in a download, too few to hold a block of %s\n",
-                              limit, path);
-                return -1;
-        }
         while (start < walk->blocks)
         {
+                fastboot_limits limits = fastboot_read_limits(phone);
                 fastboot_sparse before = *walk, after = *walk;
                 fastboot_piece piece;
                 positive head = start > 0 ? SPARSE_CHUNK : 0, tail, stop;
 
-                fastboot_piece_plan(&after, limit - SPARSE_HEADER - head - SPARSE_CHUNK, &piece);
+                if (limits.piece < SPARSE_HEADER + 3 * SPARSE_CHUNK + walk->block)
+                {
+                        string_format(log_error, "fastboot: the phone takes %p bytes in a piece, too few to hold a block of %s\n",
+                                      limits.piece, path);
+                        return -1;
+                }
+                fastboot_piece_plan(&after, limits.piece - SPARSE_HEADER - head - SPARSE_CHUNK, &piece);
                 if (piece.blocks == 0)
                 {
-                        string_format(log_error, "fastboot: no piece of %s fits in the %p bytes the phone takes\n", path, limit);
+                        string_format(log_error, "fastboot: no piece of %s fits in the %p bytes the phone takes\n", path, limits.piece);
                         return -1;
                 }
                 stop = start + piece.blocks;
@@ -592,14 +712,17 @@ static bipolar fastboot_pieces(fastboot_link address_to phone, fastboot_sparse a
         return 0;
 }
 
-//      Sends a file for a command: whole when the phone takes it in one
-//      download, in pieces when it is a sparse image for a flash:, and refused
-//      otherwise, before a byte is sent.
+//      Sends a file for a command. A sparse image for a flash: is cut into
+//      pieces when it is over a piece, even one that would fit a download, so
+//      every sparse piece is within the smaller limit. Any other file goes
+//      whole when the download takes it, and is refused otherwise, before a
+//      byte is sent.
 static bipolar fastboot_file(fastboot_link address_to phone, string_address path, string_address command)
 {
         build_mapped file;
         fastboot_sparse walk;
-        positive limit = fastboot_limit(phone);
+        fastboot_limits limits = fastboot_read_limits(phone);
+        bool flash = fastboot_starts(command, (string_address)"flash:");
         bipolar status = -1;
 
         if (!build_map_file(path, address_of file))
@@ -607,18 +730,120 @@ static bipolar fastboot_file(fastboot_link address_to phone, string_address path
                 string_format(log_error, "fastboot: cannot read %s\n", path);
                 return -1;
         }
-        if (file.size <= limit)
+        if (flash && file.size > limits.piece && fastboot_sparse_open(address_of file, address_of walk))
+                status = fastboot_pieces(phone, address_of walk, path, command);
+        else if (file.size <= limits.download)
                 status = fastboot_whole(phone, address_of file, path, command);
-        else if (!fastboot_starts(command, (string_address)"flash:"))
-                string_format(log_error, "fastboot: %s is %p bytes, and the phone takes %p in one download\n", path, file.size,
-                              limit);
-        else if (!fastboot_sparse_open(address_of file, address_of walk))
+        else if (flash)
                 string_format(log_error, "fastboot: %s is %p bytes, more than the phone takes in one download (%p), and is not a sparse image that can go in pieces\n",
-                              path, file.size, limit);
+                              path, file.size, limits.download);
         else
-                status = fastboot_pieces(phone, address_of walk, path, command, limit);
+                string_format(log_error, "fastboot: %s is %p bytes, and the phone takes %p in one download\n", path, file.size,
+                              limits.download);
         system_call_2(syscall(munmap), (positive)file.bytes, file.size);
         return status;
+}
+
+//      Appends text to at, ends it with a zero, and returns its length.
+static positive fastboot_append(p8 address_to at, string_address text)
+{
+        positive n = 0;
+
+        for (; text[n]; n++)
+                at[n] = (p8)text[n];
+        at[n] = 0;
+        return n;
+}
+
+//      The decimal digits of value, written at at with a zero after them.
+//      Returns how many digits there are.
+static positive fastboot_put_decimal(p8 address_to at, positive value)
+{
+        p8 digits[24];
+        positive n = 0, length = 0;
+
+        do
+        {
+                digits[n++] = (p8)('0' + value % 10);
+                value /= 10;
+        } while (value);
+        while (n)
+                at[length++] = digits[--n];
+        at[length] = 0;
+        return length;
+}
+
+//      The vendor ID of the device a usb node is, as sysfs spells it. The
+//      node's device number names its sysfs entry, /sys/dev/char/MAJOR:MINOR,
+//      which any user may read even where the node may not be opened. False
+//      when it cannot be read.
+static bool fastboot_vendor(string_address device, p8 address_to vendor, positive room)
+{
+        error_stat node;
+        p8 path[64];
+        positive rdev, at;
+        bipolar handle, got;
+
+        if (stat(device, address_of node) != 0)
+                return false;
+        rdev = (positive)node.st_rdev;
+        at = fastboot_append(path, (string_address)"/sys/dev/char/");
+        at += fastboot_put_decimal(path + at, ((rdev >> 8) & 0xfffu) | ((rdev >> 32) & ~(positive)0xfffu));
+        path[at++] = ':';
+        at += fastboot_put_decimal(path + at, (rdev & 0xffu) | ((rdev >> 12) & ~(positive)0xffu));
+        fastboot_append(path + at, (string_address)"/idVendor");
+        handle = system_open_at(AT_FDCWD, (string_address)path, O_RDONLY | O_CLOEXEC);
+        if (handle < 0)
+                return false;
+        got = system_call_3(syscall(read), (positive)handle, (positive)vendor, room - 1);
+        system_close(handle);
+        if (got <= 0)
+                return false;
+        while (got > 0 && (vendor[got - 1] == '\n' || vendor[got - 1] == ' '))
+                got--;
+        vendor[got] = 0;
+        return got > 0;
+}
+
+//      Says why a phone's usb node would not open. A user the node's mode
+//      keeps out needs a udev rule for the phone's vendor, so the vendor is
+//      named and the rule spelled out. A node that is gone says so.
+static fn fastboot_open_failed(string_address device, bipolar error)
+{
+        p8 vendor[32];
+
+        if (error == -ENOENT || error == -ENODEV)
+        {
+                string_format(log_error, "fastboot: cannot open %s: the phone is gone\n", device);
+                return;
+        }
+        if (error != -EACCES)
+        {
+                string_format(log_error, "fastboot: cannot open %s (error %p)\n", device, (positive)(-error));
+                return;
+        }
+        if (!fastboot_vendor(device, vendor, sizeof vendor))
+        {
+                string_format(log_error, "fastboot: cannot open %s: this user may not open the phone. A udev rule is needed for the phone's USB vendor, which sysfs did not say (lsusb names it)\n",
+                              device);
+                return;
+        }
+        string_format(log_error, "fastboot: cannot open %s: this user may not open the phone. A udev rule is needed for USB vendor %s, to give this user access to it (SUBSYSTEM==\"usb\", ATTR{idVendor}==\"%s\", TAG+=\"uaccess\"). Then unplug the phone and plug it in again\n",
+                      device, vendor, vendor);
+}
+
+//      Says why a phone's interface would not be claimed. Another driver
+//      holding it is the usual cause, and gvfs (its MTP side) and ModemManager
+//      are the ones that bind a phone on their own.
+static fn fastboot_claim_failed(string_address device, string_address interface, bipolar error)
+{
+        if (error == -EBUSY)
+                string_format(log_error, "fastboot: interface %s of %s is held by another driver. gvfs (its MTP) and ModemManager are the usual holders: stop them, or unplug the phone and plug it in again, then try again\n",
+                              interface, device);
+        else if (error == -ENOENT || error == -ENODEV)
+                string_format(log_error, "fastboot: the phone at %s is gone before its interface %s could be claimed\n", device, interface);
+        else
+                string_format(log_error, "fastboot: cannot claim interface %s of %s (error %p)\n", interface, device, (positive)(-error));
 }
 
 static b32 build_fastboot(string_address device, string_address interface, string_address out, string_address in,
@@ -629,6 +854,7 @@ static b32 build_fastboot(string_address device, string_address interface, strin
         p32 number = fastboot_hex(interface, address_of good_interface);
         p8 value[257];
         bipolar status;
+        bipolar claimed;
 
         phone.out = fastboot_hex(out, address_of good_out);
         phone.in = fastboot_hex(in, address_of good_in);
@@ -639,12 +865,13 @@ static b32 build_fastboot(string_address device, string_address interface, strin
         phone.fd = system_open_at(AT_FDCWD, device, O_RDWR | O_CLOEXEC);
         if (phone.fd < 0)
         {
-                string_format(log_error, "fastboot: cannot open %s: the phone is gone, or this user may not open it\n", device);
+                fastboot_open_failed(device, (bipolar)phone.fd);
                 return 1;
         }
-        if ((bipolar)system_call_3(syscall(ioctl), (positive)phone.fd, FASTBOOT_CLAIM, (positive)address_of number) < 0)
+        claimed = (bipolar)system_call_3(syscall(ioctl), (positive)phone.fd, FASTBOOT_CLAIM, (positive)address_of number);
+        if (claimed < 0)
         {
-                string_format(log_error, "fastboot: %s's interface %s is in use, or the phone is gone\n", device, interface);
+                fastboot_claim_failed(device, interface, claimed);
                 system_close(phone.fd);
                 return 1;
         }
