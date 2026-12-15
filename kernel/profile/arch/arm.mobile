@@ -266,6 +266,13 @@ CONFIG_PSTORE=y
 CONFIG_PSTORE_RAM=y
 CONFIG_PSTORE_CONSOLE=y
 CONFIG_PSTORE_PMSG=y
+#       efivars is a second pstore backend, and pstore keeps one: the first
+#       to register holds it. The efivars backend registers from an initcall
+#       that runs before ramoops' device exists, so ramoops would be refused,
+#       and every panic would be written as an EFI variable into whatever
+#       store the bootloader keeps them in. efivarfs stays on: the reboot path
+#       sets OsIndications through it.
+CONFIG_EFI_VARS_PSTORE=n
 #       A start that dies reboots, so the next start can choose another way
 #       (the loader's count, kernel/patch/splash-stub.c) and show why (init
 #       reads pstore). A panic stays on the screen ten seconds first. A CPU
