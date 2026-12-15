@@ -1,0 +1,426 @@
+# mobile/phones: the phones and tablets Moonwater has a device tree for, one per
+# line, with what each one's bootloader takes. The build packs boot images from
+# the profile's #> phone rows; this list is the wider record of every handset
+# and tablet Linux describes, and where each stands.
+#
+# The device trees are arch/arm64/boot/dts in Linux 7.4. The newest tag when
+# this was written was v7.4-rc7, so the trees were taken from it. A device is
+# listed when its tree says its chassis-type is handset or tablet, when the
+# tree has no such property but its model is a phone or tablet, or when a
+# pmaports device uses the tree. Reference boards are left out: a tree whose
+# model says board, and MTP, QRD, IDP, CRD, EVK and the like. So are handheld
+# game consoles, laptops and set-top boxes.
+# Devices that are not Android are listed too, so the set is complete: their
+# FLASH says what they take, and NOTE says what they run. The eight SM7150
+# phones are the profile's own rows; their trees are not in Linux 7.4-rc7 and
+# come from sm7150-mainline's fork.
+#
+# Fields are separated by single spaces; a '-' is a field that no source sets,
+# never a guess. NOTE is the rest of the line and may hold spaces. Lines that
+# start with '#' are comments, and blank lines are skipped.
+#
+#   NAME        the image key: dist/boot-NAME.img. The device tree's file name
+#               without .dtb (a '.' written as '_', so the name is [a-z0-9_-]),
+#               or the profile's NAME for the SM7150 phones.
+#   PRODUCT     the getvar product the bootloader reports; phone.sh matches it.
+#               Set only for the SM7150 phones (from the profile). For the rest
+#               no source here records it, so it is '-' until the phone says.
+#   CODENAME    pmaports' deviceinfo_codename.
+#   DTB         the device tree under arch/arm64/boot/dts/, with .dtb.
+#   FLASH       how the bootloader takes an image: fastboot; heimdall (pmaports
+#               heimdall-bootimg, Samsung); uuu (NXP); rkdeveloptool
+#               (Rockchip); iboot (Apple). '-' when pmaports sets no method or
+#               there is no pmaports device.
+#   HEADER      the boot image header version (pmaports header_version); '-'
+#               when pmaports leaves it unset.
+#   PAGE        the flash page size (pmaports flash_pagesize).
+#   OFFSETS     base, kernel, ramdisk, second, tags and dtb as pmaports'
+#               flash_offset_* values, comma separated; '-' when none is set.
+#   DTBPLACE    append: pmaports append_dtb, the dtb follows the kernel. qcdt:
+#               pmaports bootimg_qcdt. v2: header version 2, which carries the
+#               dtb. volume: behind a chain loader, the phone's own dtb is on
+#               the boot volume (the profile's cmdline dtb=). '-' otherwise.
+#   VBMETA      the vbmeta partition pmaports flashes, so the phone's vbmeta is
+#               replaced; '-' when pmaports does not say.
+#   AB          '-' everywhere: no source here records it. phone.sh asks the
+#               phone (slot-count) and uses NAME_a and NAME_b on an A/B phone.
+#   CHAIN       lk2nd (the pmaports APKBUILD depends on lk2nd-SOC); u-boot (the
+#               SM7150 phones); none (a pmaports fastboot device with no chain
+#               loader dependency); '-' (no pmaports device).
+#   CHAIN_URL   the chain loader's file in its release. lk2nd 23.1 publishes
+#               lk2nd-SOC.img for msm8226, msm8916, msm8952, msm8953, msm8960,
+#               msm8974 and msm8996. A pmaports variant (lk2nd-msm8974-htc-m8
+#               and the like) is built from source, so its URL is '-'.
+#   CHAIN_SHA256  the SHA-256 of CHAIN_URL. The lk2nd sums are the release's
+#               sha256sums.txt and the U-Boot sums are the profile's; each file
+#               was downloaded and hashed to match.
+#   NOTE        the class (phone or tablet), what the device runs when it is
+#               not Android, the model string from its device tree, the pmaports
+#               package and tier, and anything the row leaves open.
+#
+# Columns:
+# NAME PRODUCT CODENAME DTB FLASH HEADER PAGE OFFSETS DTBPLACE VBMETA AB CHAIN CHAIN_URL CHAIN_SHA256 NOTE
+
+# sm7150 (Snapdragon 730 family): the profile's rows, from sm7150-mainline's fork
+toco toco - qcom/sm7150-xiaomi-toco.dtb fastboot 2 - - volume - - u-boot https://github.com/sm7150-mainline/u-boot/releases/download/2025-12-02/u-boot-sm7150-xiaomi-toco.img e5cd96c2545e72ec6995d71b64642dc57e92ef7a2e566bbecef8b686c4bfa1be phone; sm7150 family, Xiaomi Mi Note 10 Lite; not in Linux 7.4-rc7 (sm7150-mainline fork); profile row; phone.sh flashes the chain into boot; SHA-256 matched the release download
+davinci-samsung davinci-samsung - qcom/sm7150-xiaomi-davinci-samsung.dtb fastboot 2 - - volume - - u-boot https://github.com/sm7150-mainline/u-boot/releases/download/2025-12-02/u-boot-sm7150-xiaomi-davinci-samsung.img a18bf172a03dd8532da85775600c36813cd0128552ca83ac58000f5c787ecd36 phone; sm7150 family, Xiaomi Mi 9T, Samsung panel; not in Linux 7.4-rc7 (sm7150-mainline fork); profile row; phone.sh flashes the chain into boot; SHA-256 matched the release download
+davinci-visionox davinci-visionox - qcom/sm7150-xiaomi-davinci-visionox.dtb fastboot 2 - - volume - - u-boot https://github.com/sm7150-mainline/u-boot/releases/download/2025-12-02/u-boot-sm7150-xiaomi-davinci-visionox.img 4d9fcc0c085de641e4352b0f0680425bcb08ab45e5ee3d6237d859d6b9f70a67 phone; sm7150 family, Xiaomi Mi 9T, Visionox panel; not in Linux 7.4-rc7 (sm7150-mainline fork); profile row; phone.sh flashes the chain into boot; SHA-256 matched the release download
+surya-huaxing surya-huaxing - qcom/sm7150-xiaomi-surya-huaxing.dtb fastboot 2 - - volume - - u-boot https://github.com/sm7150-mainline/u-boot/releases/download/2025-12-02/u-boot-sm7150-xiaomi-surya-huaxing.img 279902a1055c9c86eca8b7ff0f3e8a479929e4cf1326887be452da4e10afe5e4 phone; sm7150 family, POCO X3 NFC, Huaxing panel; not in Linux 7.4-rc7 (sm7150-mainline fork); profile row; phone.sh flashes the chain into boot; SHA-256 matched the release download
+surya-tianma surya-tianma - qcom/sm7150-xiaomi-surya-tianma.dtb fastboot 2 - - volume - - u-boot https://github.com/sm7150-mainline/u-boot/releases/download/2025-12-02/u-boot-sm7150-xiaomi-surya-tianma.img 452d55e3008b571c332589c7537a14a9ed31b4c9a156181f7b1d33e5d4b45545 phone; sm7150 family, POCO X3 NFC, Tianma panel; not in Linux 7.4-rc7 (sm7150-mainline fork); profile row; phone.sh flashes the chain into boot; SHA-256 matched the release download
+sweet sweet - qcom/sm7150-xiaomi-sweet.dtb fastboot 2 - - volume - - u-boot https://github.com/sm7150-mainline/u-boot/releases/download/2025-12-02/u-boot-sm7150-xiaomi-sweet.img 56ee9de8d92a187e5dc283689ae122dee1792af310fe8ae3796a0e6caa7714f1 phone; sm7150 family, Redmi Note 10 Pro; not in Linux 7.4-rc7 (sm7150-mainline fork); profile row; phone.sh flashes the chain into boot; SHA-256 matched the release download
+tucana tucana - qcom/sm7150-xiaomi-tucana.dtb fastboot 2 - - volume - - u-boot https://github.com/sm7150-mainline/u-boot/releases/download/2025-12-02/u-boot-sm7150-xiaomi-tucana.img 13a03b68263c84c57ef2f16f796c1c6aa3560d3c408524ec6cbff1b3f9c90cc8 phone; sm7150 family, Xiaomi Mi Note 10; not in Linux 7.4-rc7 (sm7150-mainline fork); profile row; phone.sh flashes the chain into boot; SHA-256 matched the release download
+sunfish sunfish - qcom/sm7150-google-sunfish.dtb fastboot 2 - - volume - - u-boot https://github.com/sm7150-mainline/u-boot/releases/download/2025-12-02/u-boot-sm7150-google-sunfish.img bc5ad12ae235aaf9150c86b7981c0ee495520483529412548e0c5b7cd26859b9 phone; sm7150 family, Google Pixel 4a; not in Linux 7.4-rc7 (sm7150-mainline fork); profile row; phone.sh flashes the chain into boot; SHA-256 matched the release download
+
+# allwinner sun50i-a133
+sun50i-a133-teclast-p80 - - allwinner/sun50i-a133-teclast-p80.dtb - - - - - - - - - - tablet; no pmaports device: boot facts not sourced; model "Teclast P80"
+
+# allwinner sun50i-a64
+sun50i-a64-pinephone-1_0 - - allwinner/sun50i-a64-pinephone-1.0.dtb - - - - - - - - - - phone; Pine64 device, not Android; no pmaports device: boot facts not sourced; model "Pine64 PinePhone Developer Batch (1.0)"
+sun50i-a64-pinephone-1_1 - pine64-pinephone allwinner/sun50i-a64-pinephone-1.1.dtb - - - - - - - - - - phone; Pine64 device, not Android; pmaports pine64-pinephone/testing; model "Pine64 PinePhone Braveheart (1.1)"
+sun50i-a64-pinephone-1_2 - pine64-pinephone allwinner/sun50i-a64-pinephone-1.2.dtb - - - - - - - - - - phone; Pine64 device, not Android; pmaports pine64-pinephone/testing; model "Pine64 PinePhone (1.2)"
+sun50i-a64-pinetab - pine64-pinetab allwinner/sun50i-a64-pinetab.dtb - - - - - - - - - - tablet; Pine64 device, not Android; pmaports pine64-pinetab/archived; model "Pine64 PineTab Developer Sample"
+sun50i-a64-pinetab-early-adopter - - allwinner/sun50i-a64-pinetab-early-adopter.dtb - - - - - - - - - - tablet; Pine64 device, not Android; no pmaports device: boot facts not sourced; model "Pine64 PineTab Early Adopter"
+
+# apple: iPhone, iPad and iPod device trees; iBoot, not Android (no fastboot path)
+s5l8960x-j71 - - apple/s5l8960x-j71.dtb iboot - - - - - - - - - tablet; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPad Air (Wi-Fi)"
+s5l8960x-j72 - - apple/s5l8960x-j72.dtb iboot - - - - - - - - - tablet; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPad Air (Cellular)"
+s5l8960x-j73 - - apple/s5l8960x-j73.dtb iboot - - - - - - - - - tablet; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPad Air (Cellular, China)"
+s5l8960x-j85 - - apple/s5l8960x-j85.dtb iboot - - - - - - - - - tablet; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPad mini 2 (Wi-Fi)"
+s5l8960x-j85m - - apple/s5l8960x-j85m.dtb iboot - - - - - - - - - tablet; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPad mini 3 (Wi-Fi)"
+s5l8960x-j86 - - apple/s5l8960x-j86.dtb iboot - - - - - - - - - tablet; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPad mini 2 (Cellular)"
+s5l8960x-j86m - - apple/s5l8960x-j86m.dtb iboot - - - - - - - - - tablet; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPad mini 3 (Cellular)"
+s5l8960x-j87 - - apple/s5l8960x-j87.dtb iboot - - - - - - - - - tablet; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPad mini 2 (Cellular, China)"
+s5l8960x-j87m - - apple/s5l8960x-j87m.dtb iboot - - - - - - - - - tablet; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPad mini 3 (Cellular, China)"
+s5l8960x-n51 - - apple/s5l8960x-n51.dtb iboot - - - - - - - - - phone; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPhone 5s (GSM)"
+s5l8960x-n53 - - apple/s5l8960x-n53.dtb iboot - - - - - - - - - phone; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPhone 5s (LTE)"
+s8000-j71s - - apple/s8000-j71s.dtb iboot - - - - - - - - - tablet; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPad 5 (Wi-Fi) (Samsung)"
+s8000-j72s - - apple/s8000-j72s.dtb iboot - - - - - - - - - tablet; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPad 5 (Cellular) (Samsung)"
+s8000-n66 - - apple/s8000-n66.dtb iboot - - - - - - - - - phone; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPhone 6s Plus (Samsung)"
+s8000-n69u - - apple/s8000-n69u.dtb iboot - - - - - - - - - phone; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPhone SE (Samsung)"
+s8000-n71 - - apple/s8000-n71.dtb iboot - - - - - - - - - phone; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPhone 6s (Samsung)"
+s8001-j127 - - apple/s8001-j127.dtb iboot - - - - - - - - - tablet; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPad Pro (9.7-inch) (Wi-Fi)"
+s8001-j128 - - apple/s8001-j128.dtb iboot - - - - - - - - - tablet; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPad Pro (9.7-inch) (Cellular)"
+s8001-j98a - - apple/s8001-j98a.dtb iboot - - - - - - - - - tablet; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPad Pro (12.9-inch) (Wi-Fi)"
+s8001-j99a - - apple/s8001-j99a.dtb iboot - - - - - - - - - tablet; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPad Pro (12.9-inch) (Cellular)"
+s8003-j71t - - apple/s8003-j71t.dtb iboot - - - - - - - - - tablet; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPad 5 (Wi-Fi) (TSMC)"
+s8003-j72t - - apple/s8003-j72t.dtb iboot - - - - - - - - - tablet; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPad 5 (Cellular) (TSMC)"
+s8003-n66m - - apple/s8003-n66m.dtb iboot - - - - - - - - - phone; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPhone 6s Plus (TSMC)"
+s8003-n69 - - apple/s8003-n69.dtb iboot - - - - - - - - - phone; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPhone SE (TSMC)"
+s8003-n71m - - apple/s8003-n71m.dtb iboot - - - - - - - - - phone; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPhone 6s (TSMC)"
+t7000-j96 - - apple/t7000-j96.dtb iboot - - - - - - - - - tablet; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPad mini 4 (Wi-Fi)"
+t7000-j97 - - apple/t7000-j97.dtb iboot - - - - - - - - - tablet; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPad mini 4 (Cellular)"
+t7000-n102 - - apple/t7000-n102.dtb iboot - - - - - - - - - phone; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPod touch 6"
+t7000-n56 - - apple/t7000-n56.dtb iboot - - - - - - - - - phone; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPhone 6 Plus"
+t7000-n61 - - apple/t7000-n61.dtb iboot - - - - - - - - - phone; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPhone 6"
+t7001-j81 - - apple/t7001-j81.dtb iboot - - - - - - - - - tablet; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPad Air 2 (Wi-Fi)"
+t7001-j82 - - apple/t7001-j82.dtb iboot - - - - - - - - - tablet; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPad Air 2 (Cellular)"
+t8010-d10 - - apple/t8010-d10.dtb iboot - - - - - - - - - phone; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPhone 7 (Qualcomm)"
+t8010-d101 - - apple/t8010-d101.dtb iboot - - - - - - - - - phone; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPhone 7 (Intel)"
+t8010-d11 - - apple/t8010-d11.dtb iboot - - - - - - - - - phone; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPhone 7 Plus (Qualcomm)"
+t8010-d111 - - apple/t8010-d111.dtb iboot - - - - - - - - - phone; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPhone 7 Plus (Intel)"
+t8010-j171 - - apple/t8010-j171.dtb iboot - - - - - - - - - tablet; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPad 7 (Wi-Fi)"
+t8010-j172 - - apple/t8010-j172.dtb iboot - - - - - - - - - tablet; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPad 7 (Cellular)"
+t8010-j71b - - apple/t8010-j71b.dtb iboot - - - - - - - - - tablet; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPad 6 (Wi-Fi)"
+t8010-j72b - - apple/t8010-j72b.dtb iboot - - - - - - - - - tablet; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPad 6 (Cellular)"
+t8010-n112 - - apple/t8010-n112.dtb iboot - - - - - - - - - phone; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPod touch 7"
+t8011-j120 - - apple/t8011-j120.dtb iboot - - - - - - - - - tablet; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPad Pro 2 (12.9-inch) (Wi-Fi)"
+t8011-j121 - - apple/t8011-j121.dtb iboot - - - - - - - - - tablet; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPad Pro 2 (12.9-inch) (Cellular)"
+t8011-j207 - - apple/t8011-j207.dtb iboot - - - - - - - - - tablet; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPad Pro 2 (10.5-inch) (Wi-Fi)"
+t8011-j208 - - apple/t8011-j208.dtb iboot - - - - - - - - - tablet; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPad Pro 2 (10.5-inch) (Cellular)"
+t8015-d20 - - apple/t8015-d20.dtb iboot - - - - - - - - - phone; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPhone 8 (Global)"
+t8015-d201 - - apple/t8015-d201.dtb iboot - - - - - - - - - phone; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPhone 8 (GSM)"
+t8015-d21 - - apple/t8015-d21.dtb iboot - - - - - - - - - phone; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPhone 8 Plus (Global)"
+t8015-d211 - - apple/t8015-d211.dtb iboot - - - - - - - - - phone; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPhone 8 Plus (GSM)"
+t8015-d22 - - apple/t8015-d22.dtb iboot - - - - - - - - - phone; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPhone X (Global)"
+t8015-d221 - - apple/t8015-d221.dtb iboot - - - - - - - - - phone; iOS device, iBoot: not Android; no pmaports device: boot facts not sourced; model "Apple iPhone X (GSM)"
+
+# apq8094
+apq8094-sony-xperia-kitakami-karin_windy - - qcom/apq8094-sony-xperia-kitakami-karin_windy.dtb - - - - - - - - - - tablet; no pmaports device: boot facts not sourced; model "Sony Xperia Z4 Tablet (Wi-Fi)"
+
+# exynos exynos2200
+exynos2200-g0s - - exynos/exynos2200-g0s.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Samsung Galaxy S22+ (SM-S906B)"
+
+# exynos exynos7870
+exynos7870-a2corelte - - exynos/exynos7870-a2corelte.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Samsung Galaxy A2 Core"
+exynos7870-j5y17lte - samsung-j5y17lte exynos/exynos7870-j5y17lte.dtb heimdall - 2048 kernel=0x00008000,ramdisk=0x01000000,second=0x00f00000,tags=0x00000100 qcdt - - - - - phone; pmaports samsung-j5y17lte/archived; model "Samsung Galaxy J5 (2017)"
+exynos7870-j6lte - - exynos/exynos7870-j6lte.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Samsung Galaxy J6"
+exynos7870-j7xelte - - exynos/exynos7870-j7xelte.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Samsung Galaxy J7 (2016)"
+exynos7870-on7xelte - - exynos/exynos7870-on7xelte.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Samsung Galaxy J7 Prime"
+
+# exynos exynos7885
+exynos7885-jackpotlte - - exynos/exynos7885-jackpotlte.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Samsung Galaxy A8 (2018)"
+
+# exynos exynos850
+exynos850-a217f - - exynos/exynos850-a217f.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Samsung Galaxy A21s"
+
+# exynos exynos8895
+exynos8895-dreamlte - - exynos/exynos8895-dreamlte.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Samsung Galaxy S8 (SM-G950F)"
+
+# exynos exynos9810
+exynos9810-starlte - - exynos/exynos9810-starlte.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Samsung Galaxy S9 (SM-G960F)"
+
+# exynos exynos990
+exynos990-c1s - - exynos/exynos990-c1s.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Samsung Galaxy Note20"
+exynos990-r8s - - exynos/exynos990-r8s.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Samsung Galaxy S20 FE"
+exynos990-x1s - - exynos/exynos990-x1s.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Samsung Galaxy S20 5G"
+exynos990-x1slte - - exynos/exynos990-x1slte.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Samsung Galaxy S20"
+
+# exynos gs101
+gs101-oriole - google-oriole exynos/google/gs101-oriole.dtb fastboot 4 4096 - - vbmeta - none - - phone; pmaports google-oriole/testing; model "Oriole"
+gs101-raven - google-raven exynos/google/gs101-raven.dtb fastboot 4 4096 - - vbmeta - none - - phone; pmaports google-raven/testing; model "Raven"
+
+# freescale imx8mq
+imx8mq-librem5-devkit - purism-librem5dev freescale/imx8mq-librem5-devkit.dtb uuu - - - - - - - - - phone; pmaports purism-librem5dev/archived; model "Purism Librem 5 devkit"
+imx8mq-librem5-r2 - purism-librem5 freescale/imx8mq-librem5-r2.dtb uuu - - - - - - - - - phone; pmaports purism-librem5/community; model "Purism Librem 5r2"
+imx8mq-librem5-r3 - purism-librem5 freescale/imx8mq-librem5-r3.dtb uuu - - - - - - - - - phone; pmaports purism-librem5/community
+imx8mq-librem5-r4 - purism-librem5 freescale/imx8mq-librem5-r4.dtb uuu - - - - - - - - - phone; pmaports purism-librem5/community; model "Purism Librem 5r4"
+
+# google lga
+lga-blazer - - google/lga-blazer.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Blazer"
+lga-frankel - - google/lga-frankel.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Frankel"
+lga-mustang - - google/lga-mustang.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Mustang"
+
+# marvell pxa1908
+pxa1908-samsung-coreprimevelte - samsung-coreprimevelte marvell/mmp/pxa1908-samsung-coreprimevelte.dtb heimdall - 2048 kernel=0x00008000,ramdisk=0x01000000,second=0x00f00000,tags=0xf0032000 qcdt - - - - - phone; pmaports samsung-coreprimevelte/community; model "Samsung Galaxy Core Prime VE LTE"
+
+# mediatek mt6795
+mt6795-sony-xperia-m5 - - mediatek/mt6795-sony-xperia-m5.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Sony Xperia M5"
+
+# milos
+milos-fairphone-fp6 - fairphone-fp6 qcom/milos-fairphone-fp6.dtb fastboot 2 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00000000,tags=0x00000100,dtb=0x01f00000 v2 - - none - - phone; pmaports fairphone-fp6/testing; model "The Fairphone (Gen. 6)"
+milos-nothing-asteroids - - qcom/milos-nothing-asteroids.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Nothing Phone (3a)"
+
+# msm8216
+msm8216-samsung-fortuna3g - samsung-fortuna qcom/msm8216-samsung-fortuna3g.dtb fastboot - 2048 base=0x80000000,kernel=0x00080000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - phone; pmaports samsung-fortuna/archived; model "Samsung Galaxy Grand Prime (SM-G530H)"
+
+# msm8916
+msm8916-acer-a1-724 - - qcom/msm8916-acer-a1-724.dtb - - - - - - - - - - tablet; no pmaports device: boot facts not sourced; model "Acer Iconia Talk S A1-724"
+msm8916-alcatel-idol347 - alcatel-idol347 qcom/msm8916-alcatel-idol347.dtb fastboot - 2048 base=0x80000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00f00000,tags=0x00000100 append - - none - - phone; pmaports alcatel-idol347/archived; model "Alcatel OneTouch Idol 3 (4.7)"
+msm8916-asus-z00l - asus-z00l qcom/msm8916-asus-z00l.dtb fastboot - 2048 base=0x80000000,kernel=0x00080000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - phone; pmaports asus-z00l/archived; model "Asus Zenfone 2 Laser"
+msm8916-gplus-fl8005a - - qcom/msm8916-gplus-fl8005a.dtb - - - - - - - - - - tablet; no pmaports device: boot facts not sourced; model "GPLUS FL8005A"
+msm8916-huawei-g7 - huawei-g7 qcom/msm8916-huawei-g7.dtb fastboot - 2048 base=0x80000000,kernel=0x00080000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - phone; pmaports huawei-g7/archived; model "Huawei Ascend G7"
+msm8916-lg-c50 - lg-c50 qcom/msm8916-lg-c50.dtb fastboot - 2048 base=0x80000000,kernel=0x00080000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - phone; pmaports lg-c50/archived; model "LG Leon LTE"
+msm8916-lg-m216 - lg-m216 qcom/msm8916-lg-m216.dtb fastboot - 2048 base=0x80000000,kernel=0x00080000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - phone; pmaports lg-m216/archived; model "LG K10 (K420n)"
+msm8916-longcheer-l8150 - wileyfox-crackling qcom/msm8916-longcheer-l8150.dtb fastboot - 2048 base=0x80000000,kernel=0x00080000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - phone; pmaports wileyfox-crackling/archived; model "Longcheer L8150"
+msm8916-longcheer-l8910 - bq-paella qcom/msm8916-longcheer-l8910.dtb fastboot - 2048 base=0x80000000,kernel=0x00080000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - phone; pmaports bq-paella/archived; model "BQ Aquaris X5 (Longcheer L8910)"
+msm8916-motorola-harpia - motorola-harpia qcom/msm8916-motorola-harpia.dtb fastboot - 2048 base=0x80000000,kernel=0x00080000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - phone; pmaports motorola-harpia/archived; model "Motorola Moto G4 Play"
+msm8916-motorola-osprey - motorola-osprey qcom/msm8916-motorola-osprey.dtb fastboot - 2048 base=0x80000000,kernel=0x00080000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - phone; pmaports motorola-osprey/archived; model "Motorola Moto G 2015"
+msm8916-motorola-surnia - motorola-surnia qcom/msm8916-motorola-surnia.dtb fastboot - 2048 base=0x80000000,kernel=0x00080000,ramdisk=0x01000000,second=0x00f00000,tags=0x00000100 append - - none - - phone; pmaports motorola-surnia/archived; model "Motorola Moto E 2015 LTE"
+msm8916-samsung-a3u-eur - samsung-a3 qcom/msm8916-samsung-a3u-eur.dtb fastboot - 2048 base=0x80000000,kernel=0x00080000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - phone; pmaports samsung-a3/archived; model "Samsung Galaxy A3U (EUR)"
+msm8916-samsung-a5u-eur - samsung-a5 qcom/msm8916-samsung-a5u-eur.dtb fastboot - 2048 base=0x80000000,kernel=0x00080000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - phone; pmaports samsung-a5/archived; model "Samsung Galaxy A5U (EUR)"
+msm8916-samsung-coreprimeltevzw - - qcom/msm8916-samsung-coreprimeltevzw.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Samsung Galaxy Core Prime LTE Verizon Wireless"
+msm8916-samsung-e5 - - qcom/msm8916-samsung-e5.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Samsung Galaxy E5"
+msm8916-samsung-e7 - samsung-e7 qcom/msm8916-samsung-e7.dtb fastboot - 2048 base=0x80000000,kernel=0x00008000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - phone; pmaports samsung-e7/archived; pmaports entry is armv7; model "Samsung Galaxy E7"
+msm8916-samsung-gprimeltecan - samsung-fortuna qcom/msm8916-samsung-gprimeltecan.dtb fastboot - 2048 base=0x80000000,kernel=0x00080000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - phone; pmaports samsung-fortuna/archived; model "Samsung Galaxy Grand Prime (SM-G530W)"
+msm8916-samsung-grandmax - samsung-grandmax qcom/msm8916-samsung-grandmax.dtb fastboot - 2048 base=0x80000000,kernel=0x00008000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - phone; pmaports samsung-grandmax/archived; pmaports entry is armv7; model "Samsung Galaxy Grand Max"
+msm8916-samsung-grandprimelte - samsung-fortuna qcom/msm8916-samsung-grandprimelte.dtb fastboot - 2048 base=0x80000000,kernel=0x00080000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - phone; pmaports samsung-fortuna/archived; model "Samsung Galaxy Grand Prime (SM-G530FZ)"
+msm8916-samsung-gt510 - samsung-gt510 qcom/msm8916-samsung-gt510.dtb fastboot - 2048 base=0x80000000,kernel=0x00080000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - tablet; pmaports samsung-gt510/archived; model "Samsung Galaxy Tab A 9.7 (2015)"
+msm8916-samsung-gt58 - samsung-gt58 qcom/msm8916-samsung-gt58.dtb fastboot - 2048 base=0x80000000,kernel=0x00080000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - tablet; pmaports samsung-gt58/archived; model "Samsung Galaxy Tab A 8.0 (2015)"
+msm8916-samsung-j3ltetw - samsung-j3ltetw qcom/msm8916-samsung-j3ltetw.dtb fastboot - 2048 base=0x80000000,kernel=0x00080000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - phone; pmaports samsung-j3ltetw/archived; model "Samsung Galaxy J3 (2016) (SM-J320YZ)"
+msm8916-samsung-j5 - samsung-j5 qcom/msm8916-samsung-j5.dtb fastboot - 2048 base=0x80000000,kernel=0x00080000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - phone; pmaports samsung-j5/archived; model "Samsung Galaxy J5 (2015)"
+msm8916-samsung-j5x - samsung-j5x qcom/msm8916-samsung-j5x.dtb fastboot - 2048 base=0x80000000,kernel=0x00080000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - phone; pmaports samsung-j5x/testing; model "Samsung Galaxy J5 (2016)"
+msm8916-samsung-rossa - samsung-rossa qcom/msm8916-samsung-rossa.dtb fastboot - 2048 base=0x80000000,kernel=0x00080000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - phone; pmaports samsung-rossa/archived; model "Samsung Galaxy Core Prime LTE"
+msm8916-samsung-serranove - samsung-serranove qcom/msm8916-samsung-serranove.dtb fastboot - 2048 base=0x80000000,kernel=0x00008000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - phone; pmaports samsung-serranove/archived; pmaports entry is armv7; model "Samsung Galaxy S4 Mini Value Edition"
+msm8916-wiko-chuppito - - qcom/msm8916-wiko-chuppito.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Wiko Pulp 4G"
+msm8916-wingtech-wt86518 - lenovo-a6000 qcom/msm8916-wingtech-wt86518.dtb fastboot - 2048 base=0x80000000,kernel=0x00080000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - phone; pmaports lenovo-a6000/archived; model "Lenovo A6000 (Wingtech WT86518)"
+msm8916-wingtech-wt86528 - lenovo-a6010 qcom/msm8916-wingtech-wt86528.dtb fastboot - 2048 base=0x80000000,kernel=0x00080000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - phone; pmaports lenovo-a6010/archived; model "Lenovo A6010 (Wingtech WT86528)"
+msm8916-wingtech-wt88047 - xiaomi-wt88047 qcom/msm8916-wingtech-wt88047.dtb fastboot - 2048 base=0x80000000,kernel=0x00080000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - phone; pmaports xiaomi-wt88047/archived; model "Xiaomi Redmi 2 (Wingtech WT88047)"
+
+# msm8917
+msm8917-xiaomi-riva - - qcom/msm8917-xiaomi-riva.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Xiaomi Redmi 5A (riva)"
+msm8917-xiaomi-rolex - - qcom/msm8917-xiaomi-rolex.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Xiaomi Redmi 4A (rolex)"
+msm8917-xiaomi-tiare - - qcom/msm8917-xiaomi-tiare.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Xiaomi Redmi Go (tiare)"
+
+# msm8929
+msm8929-wingtech-wt82918hd - lenovo-a6020a40 qcom/msm8929-wingtech-wt82918hd.dtb fastboot 0 2048 base=0x80000000,kernel=0x00080000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - phone; pmaports lenovo-a6020a40/archived; model "Lenovo Vibe K5 (HD) (Wingtech WT82918)"
+
+# msm8937
+msm8937-xiaomi-land - - qcom/msm8937-xiaomi-land.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Xiaomi Redmi 3S (land)"
+
+# msm8939
+msm8939-asus-z00t - - qcom/msm8939-asus-z00t.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Asus ZenFone 2 Laser/Selfie (1080p)"
+msm8939-huawei-kiwi - huawei-kiwi qcom/msm8939-huawei-kiwi.dtb fastboot - 2048 base=0x80000000,kernel=0x00080000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - phone; pmaports huawei-kiwi/archived; model "Huawei Honor 5X / GR5 (2016)"
+msm8939-longcheer-l9100 - bq-piccolo qcom/msm8939-longcheer-l9100.dtb fastboot - 2048 base=0x80000000,kernel=0x00080000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - phone; pmaports bq-piccolo/archived; model "BQ Aquaris M5 (Longcheer L9100)"
+msm8939-samsung-a7 - samsung-a7 qcom/msm8939-samsung-a7.dtb fastboot - 2048 base=0x80000000,kernel=0x00080000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - phone; pmaports samsung-a7/archived; model "Samsung Galaxy A7 (2015)"
+msm8939-sony-xperia-kanuti-tulip - sony-tulip qcom/msm8939-sony-xperia-kanuti-tulip.dtb fastboot - 2048 base=0x81dfff00,kernel=0x00008000,ramdisk=0x82000000,second=0x00f00000,tags=0x81e00000 append - - none - - phone; pmaports sony-tulip/testing; model "Sony Xperia M4 Aqua"
+msm8939-wingtech-wt82918 - - qcom/msm8939-wingtech-wt82918.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Lenovo Vibe K5 (Wingtech WT82918)"
+msm8939-wingtech-wt82918hd - - qcom/msm8939-wingtech-wt82918hd.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Lenovo Vibe K5 (HD) (Wingtech WT82918)"
+
+# msm8953
+msm8953-flipkart-rimob - - qcom/msm8953-flipkart-rimob.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Billion Capture+"
+msm8953-motorola-deen - - qcom/msm8953-motorola-deen.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Motorola One"
+msm8953-motorola-potter - - qcom/msm8953-motorola-potter.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Motorola G5 Plus"
+msm8953-xiaomi-daisy - xiaomi-daisy qcom/msm8953-xiaomi-daisy.dtb fastboot - 2048 base=0x80000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00f00000,tags=0x00000100 append - - lk2nd https://github.com/msm8916-mainline/lk2nd/releases/download/23.1/lk2nd-msm8953.img 2170c90c4b28a0d6dd31ec942500dc1fc4da94a34dbfd0676238ba1de1353cfa phone; pmaports xiaomi-daisy/archived; model "Xiaomi Mi A2 Lite"
+msm8953-xiaomi-mido - xiaomi-mido qcom/msm8953-xiaomi-mido.dtb fastboot - 2048 base=0x80000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00f00000,tags=0x00000100 append - - lk2nd https://github.com/msm8916-mainline/lk2nd/releases/download/23.1/lk2nd-msm8953.img 2170c90c4b28a0d6dd31ec942500dc1fc4da94a34dbfd0676238ba1de1353cfa phone; pmaports xiaomi-mido/archived; model "Xiaomi Redmi Note 4X"
+msm8953-xiaomi-tissot - xiaomi-tissot qcom/msm8953-xiaomi-tissot.dtb fastboot - 2048 base=0x80000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00f00000,tags=0x00000100 append - - lk2nd https://github.com/msm8916-mainline/lk2nd/releases/download/23.1/lk2nd-msm8953.img 2170c90c4b28a0d6dd31ec942500dc1fc4da94a34dbfd0676238ba1de1353cfa phone; pmaports xiaomi-tissot/archived; model "Xiaomi Mi A1"
+msm8953-xiaomi-vince - xiaomi-vince qcom/msm8953-xiaomi-vince.dtb fastboot - 2048 base=0x80000000,kernel=0x00008000,ramdisk=0x01000000,second=0x80000000,tags=0x00000100 append - - lk2nd https://github.com/msm8916-mainline/lk2nd/releases/download/23.1/lk2nd-msm8953.img 2170c90c4b28a0d6dd31ec942500dc1fc4da94a34dbfd0676238ba1de1353cfa phone; pmaports xiaomi-vince/archived; model "Xiaomi Redmi 5 Plus"
+
+# msm8956
+msm8956-sony-xperia-loire-kugo - - qcom/msm8956-sony-xperia-loire-kugo.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Sony Xperia X Compact"
+msm8956-sony-xperia-loire-suzu - - qcom/msm8956-sony-xperia-loire-suzu.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Sony Xperia X"
+
+# msm8976
+msm8976-leeco-s2 - - qcom/msm8976-leeco-s2.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Leeco Le S2"
+msm8976-longcheer-l9360 - - qcom/msm8976-longcheer-l9360.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "BQ Aquaris X5 Plus (Longcheer L9360)"
+
+# msm8992
+msm8992-lg-bullhead-rev-10 - lg-bullhead qcom/msm8992-lg-bullhead-rev-10.dtb fastboot - 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - phone; pmaports lg-bullhead/testing; model "LG Nexus 5X rev 1.0"
+msm8992-lg-bullhead-rev-101 - lg-bullhead qcom/msm8992-lg-bullhead-rev-101.dtb fastboot - 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - phone; pmaports lg-bullhead/testing; model "LG Nexus 5X rev 1.01"
+msm8992-lg-h815 - lg-h815 qcom/msm8992-lg-h815.dtb fastboot - 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00f00000,tags=0x00000100 append - - none - - phone; pmaports lg-h815/archived; model "LG G4 (H815)"
+msm8992-msft-lumia-octagon-talkman - - qcom/msm8992-msft-lumia-octagon-talkman.dtb - - - - - - - - - - phone; Windows device (model: Microsoft Lumia 950); no pmaports device: boot facts not sourced; model "Microsoft Lumia 950"
+msm8992-xiaomi-libra - - qcom/msm8992-xiaomi-libra.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Xiaomi Mi 4C"
+
+# msm8994
+msm8994-huawei-angler-rev-101 - huawei-angler qcom/msm8994-huawei-angler-rev-101.dtb fastboot - 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x02000000,second=0x00000000,tags=0x01e00000 append - - none - - phone; pmaports huawei-angler/testing; model "Huawei Nexus 6P"
+msm8994-msft-lumia-octagon-cityman - - qcom/msm8994-msft-lumia-octagon-cityman.dtb - - - - - - - - - - phone; Windows device (model: Microsoft Lumia 950 XL); no pmaports device: boot facts not sourced; model "Microsoft Lumia 950 XL"
+msm8994-sony-xperia-kitakami-ivy - - qcom/msm8994-sony-xperia-kitakami-ivy.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Sony Xperia Z3+/Z4"
+msm8994-sony-xperia-kitakami-karin - - qcom/msm8994-sony-xperia-kitakami-karin.dtb - - - - - - - - - - tablet; no pmaports device: boot facts not sourced; model "Sony Xperia Z4 Tablet (LTE)"
+msm8994-sony-xperia-kitakami-satsuki - - qcom/msm8994-sony-xperia-kitakami-satsuki.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Sony Xperia Z5 Premium"
+msm8994-sony-xperia-kitakami-sumire - - qcom/msm8994-sony-xperia-kitakami-sumire.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Sony Xperia Z5"
+msm8994-sony-xperia-kitakami-suzuran - - qcom/msm8994-sony-xperia-kitakami-suzuran.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Sony Xperia Z5 Compact"
+
+# msm8996
+msm8996-oneplus3 - oneplus-oneplus3 qcom/msm8996-oneplus3.dtb fastboot - 4096 base=0x80000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00f00000,tags=0x00000100 append - - none - - phone; pmaports oneplus-oneplus3/archived; model "OnePlus 3"
+msm8996-oneplus3t - oneplus-oneplus3t qcom/msm8996-oneplus3t.dtb fastboot - 4096 base=0x80000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00f00000,tags=0x00000100 append - - none - - phone; pmaports oneplus-oneplus3t/archived; model "OnePlus 3T"
+msm8996-sony-xperia-tone-dora - - qcom/msm8996-sony-xperia-tone-dora.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Sony Xperia X Performance"
+msm8996-sony-xperia-tone-kagura - - qcom/msm8996-sony-xperia-tone-kagura.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Sony Xperia XZ"
+msm8996-sony-xperia-tone-keyaki - - qcom/msm8996-sony-xperia-tone-keyaki.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Sony Xperia XZs"
+msm8996-xiaomi-gemini - xiaomi-gemini qcom/msm8996-xiaomi-gemini.dtb fastboot - 4096 base=0x80000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00f00000,tags=0x00000100 append - - none - - phone; pmaports xiaomi-gemini/archived; model "Xiaomi Mi 5"
+
+# msm8996pro
+msm8996pro-xiaomi-natrium - xiaomi-natrium qcom/msm8996pro-xiaomi-natrium.dtb fastboot - 4096 base=0x80000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00f00000,tags=0x00000100 append - - none - - phone; pmaports xiaomi-natrium/archived; model "Xiaomi Mi 5s Plus"
+msm8996pro-xiaomi-scorpio - xiaomi-scorpio qcom/msm8996pro-xiaomi-scorpio.dtb fastboot - 4096 base=0x80000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00f00000,tags=0x00000100 append - - none - - phone; pmaports xiaomi-scorpio/archived; model "Xiaomi Mi Note 2"
+
+# msm8998
+msm8998-fxtec-pro1 - - qcom/msm8998-fxtec-pro1.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "F(x)tec Pro1 (QX1000)"
+msm8998-oneplus-cheeseburger - oneplus-cheeseburger qcom/msm8998-oneplus-cheeseburger.dtb fastboot - 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00f00000,tags=0x00000100 append - - none - - phone; pmaports oneplus-cheeseburger/archived; model "OnePlus 5"
+msm8998-oneplus-dumpling - oneplus-dumpling qcom/msm8998-oneplus-dumpling.dtb fastboot - 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00f00000,tags=0x00000100 append - - none - - phone; pmaports oneplus-dumpling/archived; model "OnePlus 5T"
+msm8998-sony-xperia-yoshino-lilac - - qcom/msm8998-sony-xperia-yoshino-lilac.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Sony Xperia XZ1 Compact"
+msm8998-sony-xperia-yoshino-maple - - qcom/msm8998-sony-xperia-yoshino-maple.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Sony Xperia XZ Premium"
+msm8998-sony-xperia-yoshino-poplar - - qcom/msm8998-sony-xperia-yoshino-poplar.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Sony Xperia XZ1"
+msm8998-xiaomi-sagit - xiaomi-sagit qcom/msm8998-xiaomi-sagit.dtb fastboot - 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00f00000,tags=0x00000100 append - - none - - phone; pmaports xiaomi-sagit/archived; model "Xiaomi Mi 6"
+
+# nvidia tegra210
+tegra210-smaug - google-smaug nvidia/tegra210-smaug.dtb fastboot - - - - - - none - - tablet; pmaports google-smaug/archived; model "Google Pixel C"
+
+# qcm6490
+qcm6490-fairphone-fp5 - fairphone-fp5 qcom/qcm6490-fairphone-fp5.dtb fastboot 2 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00000000,tags=0x00000100,dtb=0x01f00000 append - - none - - phone; pmaports fairphone-fp5/testing; model "Fairphone 5"
+qcm6490-shift-otter - shift-otter qcom/qcm6490-shift-otter.dtb fastboot 2 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00000000,tags=0x00000100,dtb=0x01f00000 append - - none - - phone; pmaports shift-otter/testing; model "SHIFT SHIFTphone 8"
+
+# rockchip rk3399
+rk3399-pinephone-pro - pine64-pinephonepro rockchip/rk3399-pinephone-pro.dtb - - - - - - - - - - phone; Pine64 device, not Android; pmaports pine64-pinephonepro/community; model "Pine64 PinePhone Pro"
+
+# rockchip rk3566
+rk3566-pinenote-v1_1 - - rockchip/rk3566-pinenote-v1.1.dtb - - - - - - - - - - tablet; Pine64 device, not Android; no pmaports device: boot facts not sourced; model "Pine64 PineNote v1.1"
+rk3566-pinenote-v1_2 - pine64-pinenote rockchip/rk3566-pinenote-v1.2.dtb rkdeveloptool - - - - - - - - - tablet; Pine64 device, not Android; pmaports pine64-pinenote/community; model "Pine64 PineNote v1.2"
+rk3566-pinetab2-v0_1 - pine64-pinetab2 rockchip/rk3566-pinetab2-v0.1.dtb - - - - - - - - - - tablet; Pine64 device, not Android; pmaports pine64-pinetab2/testing; model "Pine64 PineTab2 v0.1"
+rk3566-pinetab2-v2_0 - pine64-pinetab2 rockchip/rk3566-pinetab2-v2.0.dtb - - - - - - - - - - tablet; Pine64 device, not Android; pmaports pine64-pinetab2/testing; model "Pine64 PineTab2 v2.0"
+
+# sc8280
+sc8280xp-huawei-gaokun3 - - qcom/sc8280xp-huawei-gaokun3.dtb - - - - - - - - - - tablet; Windows device (model: Matebook E Go); no pmaports device: boot facts not sourced; model "Matebook E Go"
+
+# sdm450
+sdm450-lenovo-tbx605f - - qcom/sdm450-lenovo-tbx605f.dtb - - - - - - - - - - tablet; no pmaports device: boot facts not sourced; model "Lenovo Smart Tab M10"
+sdm450-motorola-ali - - qcom/sdm450-motorola-ali.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Motorola Moto G6"
+
+# sdm630
+sdm630-sony-xperia-ganges-kirin - - qcom/sdm630-sony-xperia-ganges-kirin.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Sony Xperia 10"
+sdm630-sony-xperia-nile-discovery - - qcom/sdm630-sony-xperia-nile-discovery.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Sony Xperia XA2 Ultra"
+sdm630-sony-xperia-nile-pioneer - sony-pioneer qcom/sdm630-sony-xperia-nile-pioneer.dtb fastboot - 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x02000000,second=0x00f00000,tags=0x01e00000 append - - none - - phone; pmaports sony-pioneer/testing; model "Sony Xperia XA2"
+sdm630-sony-xperia-nile-voyager - - qcom/sdm630-sony-xperia-nile-voyager.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Sony Xperia XA2 Plus"
+
+# sdm632
+sdm632-fairphone-fp3 - fairphone-fp3 qcom/sdm632-fairphone-fp3.dtb fastboot - 2048 base=0x80000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00f00000,tags=0x00000100 append vbmeta - lk2nd https://github.com/msm8916-mainline/lk2nd/releases/download/23.1/lk2nd-msm8953.img 2170c90c4b28a0d6dd31ec942500dc1fc4da94a34dbfd0676238ba1de1353cfa phone; pmaports fairphone-fp3/testing; model "Fairphone 3"
+sdm632-motorola-ocean - - qcom/sdm632-motorola-ocean.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Motorola G7 Power"
+
+# sdm636
+sdm636-sony-xperia-ganges-mermaid - - qcom/sdm636-sony-xperia-ganges-mermaid.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Sony Xperia 10 Plus"
+
+# sdm660
+sdm660-xiaomi-lavender - - qcom/sdm660-xiaomi-lavender.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Xiaomi Redmi Note 7"
+
+# sdm670
+sdm670-google-bonito-tianma - google-bonito qcom/sdm670-google-bonito-tianma.dtb fastboot - 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00000000,tags=0x00000100 append vbmeta - none - - phone; pmaports google-bonito/community; model "Google Pixel 3a XL (with Tianma panel)"
+sdm670-google-sargo - google-sargo qcom/sdm670-google-sargo.dtb fastboot - 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00000000,tags=0x00000100 append vbmeta - none - - phone; pmaports google-sargo/community; model "Google Pixel 3a"
+
+# sdm845
+sdm845-google-blueline - google-blueline qcom/sdm845-google-blueline.dtb fastboot - 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00000000,tags=0x00000100 append - - none - - phone; pmaports google-blueline/testing; model "Google Pixel 3"
+sdm845-google-crosshatch - google-crosshatch qcom/sdm845-google-crosshatch.dtb fastboot - 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00f00000,tags=0x00000100 append - - none - - phone; pmaports google-crosshatch/archived; model "Google Pixel 3 XL"
+sdm845-lg-judyln - lg-judyln qcom/sdm845-lg-judyln.dtb fastboot - 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00f00000,tags=0x00000100 append - - none - - phone; pmaports lg-judyln/testing; model "LG G7 ThinQ"
+sdm845-lg-judyp - lg-judyp qcom/sdm845-lg-judyp.dtb fastboot - 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00f00000,tags=0x00000100 append - - none - - phone; pmaports lg-judyp/testing; model "LG V35 ThinQ"
+sdm845-oneplus-enchilada - oneplus-enchilada qcom/sdm845-oneplus-enchilada.dtb fastboot - 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00f00000,tags=0x00000100 append - - none - - phone; pmaports oneplus-enchilada/community; model "OnePlus 6"
+sdm845-oneplus-fajita - oneplus-fajita qcom/sdm845-oneplus-fajita.dtb fastboot - 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00f00000,tags=0x00000100 append - - none - - phone; pmaports oneplus-fajita/community; model "OnePlus 6T"
+sdm845-samsung-starqltechn - - qcom/sdm845-samsung-starqltechn.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Samsung Galaxy S9 SM-G9600"
+sdm845-shift-axolotl - shift-axolotl qcom/sdm845-shift-axolotl.dtb fastboot - 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00f00000,tags=0x00000100 append - - none - - phone; pmaports shift-axolotl/community; model "SHIFT SHIFT6mq"
+sdm845-sony-xperia-tama-akari - - qcom/sdm845-sony-xperia-tama-akari.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Sony Xperia XZ2"
+sdm845-sony-xperia-tama-akatsuki - - qcom/sdm845-sony-xperia-tama-akatsuki.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Sony Xperia XZ3"
+sdm845-sony-xperia-tama-apollo - - qcom/sdm845-sony-xperia-tama-apollo.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Sony Xperia XZ2 Compact"
+sdm845-xiaomi-beryllium-ebbg - xiaomi-beryllium qcom/sdm845-xiaomi-beryllium-ebbg.dtb fastboot - 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00f00000,tags=0x00000100 append - - none - - phone; pmaports xiaomi-beryllium/community; model "Xiaomi Pocophone F1 (EBBG)"
+sdm845-xiaomi-beryllium-tianma - xiaomi-beryllium qcom/sdm845-xiaomi-beryllium-tianma.dtb fastboot - 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00f00000,tags=0x00000100 append - - none - - phone; pmaports xiaomi-beryllium/community; model "Xiaomi Pocophone F1 (Tianma)"
+sdm845-xiaomi-polaris - xiaomi-polaris qcom/sdm845-xiaomi-polaris.dtb fastboot - 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00000000,tags=0x00000100 append - - none - - phone; pmaports xiaomi-polaris/archived; model "Xiaomi Mi MIX 2S"
+
+# sm4250
+sm4250-oneplus-billie2 - oneplus-billie2 qcom/sm4250-oneplus-billie2.dtb fastboot 2 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00000000,tags=0x00000100,dtb=0x01f00000 v2 - - none - - phone; pmaports oneplus-billie2/testing; model "OnePlus Nord N100"
+
+# sm6115
+sm6115-fxtec-pro1x - fxtec-qx1050 qcom/sm6115-fxtec-pro1x.dtb fastboot - 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00f00000,tags=0x00000100 append vbmeta - none - - phone; pmaports fxtec-qx1050/archived; model "F(x)tec Pro1X (QX1050)"
+sm6115-xiaomi-lemon - - qcom/sm6115-xiaomi-lemon.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Xiaomi Redmi 9T"
+sm6115p-lenovo-j606f - - qcom/sm6115p-lenovo-j606f.dtb - - - - - - - - - - tablet; no pmaports device: boot facts not sourced; model "Lenovo Tab P11"
+
+# sm6125
+sm6125-sony-xperia-seine-pdx201 - - qcom/sm6125-sony-xperia-seine-pdx201.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Sony Xperia 10 II"
+sm6125-xiaomi-ginkgo - xiaomi-ginkgo qcom/sm6125-xiaomi-ginkgo.dtb fastboot - 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00f00000,tags=0x00000100 append vbmeta - none - - phone; pmaports xiaomi-ginkgo/testing; model "Xiaomi Redmi Note 8"
+sm6125-xiaomi-laurel-sprout - xiaomi-laurel qcom/sm6125-xiaomi-laurel-sprout.dtb fastboot - 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00f00000,tags=0x00000100 append vbmeta - none - - phone; pmaports xiaomi-laurel/testing; model "Xiaomi Mi A3"
+sm6125-xiaomi-willow - xiaomi-willow qcom/sm6125-xiaomi-willow.dtb fastboot - 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00f00000,tags=0x00000100 append vbmeta - none - - phone; pmaports xiaomi-willow/testing; model "Xiaomi Redmi Note 8T"
+
+# sm6350
+sm6350-sony-xperia-lena-pdx213 - - qcom/sm6350-sony-xperia-lena-pdx213.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Sony Xperia 10 III"
+
+# sm6375
+sm6375-sony-xperia-murray-pdx225 - - qcom/sm6375-sony-xperia-murray-pdx225.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Sony Xperia 10 IV"
+
+# sm7125
+sm7125-xiaomi-curtana - - qcom/sm7125-xiaomi-curtana.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Xiaomi Redmi Note 9S"
+sm7125-xiaomi-joyeuse - - qcom/sm7125-xiaomi-joyeuse.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Xiaomi Redmi Note 9 Pro (Global)"
+
+# sm7225
+sm7225-fairphone-fp4 - fairphone-fp4 qcom/sm7225-fairphone-fp4.dtb fastboot - 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00000000,tags=0x00000100 append - - none - - phone; pmaports fairphone-fp4/community; model "Fairphone 4"
+
+# sm7325
+sm7325-motorola-dubai - - qcom/sm7325-motorola-dubai.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Motorola Edge 30"; base tree, pmaports uses its -csot and -tianma variants
+sm7325-motorola-dubai-csot - motorola-dubai qcom/sm7325-motorola-dubai-csot.dtb fastboot 2 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00000000,tags=0x00000100,dtb=0x01f00000 append vbmeta - none - - phone; pmaports motorola-dubai/testing; model "Motorola Edge 30 (CSOT)"
+sm7325-motorola-dubai-tianma - motorola-dubai qcom/sm7325-motorola-dubai-tianma.dtb fastboot 2 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00000000,tags=0x00000100,dtb=0x01f00000 append vbmeta - none - - phone; pmaports motorola-dubai/testing; model "Motorola Edge 30 (Tianma)"
+sm7325-nothing-spacewar - nothing-spacewar qcom/sm7325-nothing-spacewar.dtb fastboot 2 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00000000,tags=0x00000100,dtb=0x01f00000 append - - none - - phone; pmaports nothing-spacewar/testing; model "Nothing Phone (1)"
+sm7325-xiaomi-lisa - - qcom/sm7325-xiaomi-lisa.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Xiaomi 11 Lite 5G NE"
+sm7325-xiaomi-taoyao - - qcom/sm7325-xiaomi-taoyao.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Xiaomi 12 Lite 5G"
+
+# sm8150
+sm8150-microsoft-surface-duo - - qcom/sm8150-microsoft-surface-duo.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Microsoft Surface Duo"
+sm8150-sony-xperia-kumano-bahamut - - qcom/sm8150-sony-xperia-kumano-bahamut.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Sony Xperia 5"
+sm8150-sony-xperia-kumano-griffin - - qcom/sm8150-sony-xperia-kumano-griffin.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Sony Xperia 1"
+
+# sm8250
+sm8250-samsung-r8q - - qcom/sm8250-samsung-r8q.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Samsung Galaxy S20 FE"
+sm8250-samsung-x1q - - qcom/sm8250-samsung-x1q.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Samsung Galaxy S20"
+sm8250-sony-xperia-edo-pdx203 - - qcom/sm8250-sony-xperia-edo-pdx203.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Sony Xperia 1 II"
+sm8250-sony-xperia-edo-pdx206 - - qcom/sm8250-sony-xperia-edo-pdx206.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Sony Xperia 5 II"
+sm8250-xiaomi-elish-boe - xiaomi-elish qcom/sm8250-xiaomi-elish-boe.dtb fastboot - 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00f00000,tags=0x00000100 append - - none - - tablet; pmaports xiaomi-elish/testing; model "Xiaomi Mi Pad 5 Pro (BOE)"
+sm8250-xiaomi-elish-csot - xiaomi-elish qcom/sm8250-xiaomi-elish-csot.dtb fastboot - 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00f00000,tags=0x00000100 append - - none - - tablet; pmaports xiaomi-elish/testing; model "Xiaomi Mi Pad 5 Pro (CSOT)"
+sm8250-xiaomi-pipa - - qcom/sm8250-xiaomi-pipa.dtb - - - - - - - - - - tablet; no pmaports device: boot facts not sourced; model "Xiaomi Pad 6"
+
+# sm8350
+sm8350-microsoft-surface-duo2 - - qcom/sm8350-microsoft-surface-duo2.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Microsoft Surface Duo 2"
+sm8350-sony-xperia-sagami-pdx214 - - qcom/sm8350-sony-xperia-sagami-pdx214.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Sony Xperia 5 III"
+sm8350-sony-xperia-sagami-pdx215 - sony-pdx215 qcom/sm8350-sony-xperia-sagami-pdx215.dtb fastboot 1 4096 base=0x00000000,kernel=0x00008000,ramdisk=0x01000000,second=0x00000000,tags=0x00000100,dtb=0x01f00000 append - - none - - phone; pmaports sony-pdx215/testing; model "Sony Xperia 1 III"
+
+# sm8450
+sm8450-samsung-r0q - - qcom/sm8450-samsung-r0q.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Samsung Galaxy S22 5G"
+sm8450-sony-xperia-nagara-pdx223 - - qcom/sm8450-sony-xperia-nagara-pdx223.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Sony Xperia 1 IV"
+sm8450-sony-xperia-nagara-pdx224 - - qcom/sm8450-sony-xperia-nagara-pdx224.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Sony Xperia 5 IV"
+
+# sm8550
+sm8550-samsung-q5q - - qcom/sm8550-samsung-q5q.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Samsung Galaxy Z Fold5"
+sm8550-sony-xperia-yodo-pdx234 - - qcom/sm8550-sony-xperia-yodo-pdx234.dtb - - - - - - - - - - phone; no pmaports device: boot facts not sourced; model "Sony Xperia 1 V"
+
+# x1p42100
+x1p42100-microsoft-sp12in - - qcom/x1p42100-microsoft-sp12in.dtb - - - - - - - - - - tablet; Windows device (model: Surface Pro 12in 1st Edition); no pmaports device: boot facts not sourced; model "Surface Pro 12in 1st Edition"
