@@ -831,6 +831,15 @@ CONFIG_SOUNDWIRE_QCOM=y
 CONFIG_SLIMBUS=y
 CONFIG_SLIM_QCOM_NGD_CTRL=y
 
+# The later trees' sound: the SM8450 card (Xiaomi 12) is the SC8280XP machine
+# driver, on a WCD9385 codec over SoundWire and two CS35L41 amplifiers on I2C.
+# The LPASS WSA macro drives the speaker codecs' SoundWire links, and the SM8250
+# (q706f) and SM8550 (ishtar) trees name it too.
+CONFIG_SND_SOC_SC8280XP=y
+CONFIG_SND_SOC_WCD938X_SDW=y
+CONFIG_SND_SOC_CS35L41_I2C=y
+CONFIG_SND_SOC_LPASS_WSA_MACRO=y
+
 # Wi-Fi and Bluetooth on the WCN39xx the SoC hosts.
 CONFIG_WLAN=y
 CONFIG_CFG80211=y

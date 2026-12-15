@@ -98,7 +98,7 @@
 			};
 
 			codec {
-				sound-dai = <&speaker_amp>;
+				sound-dai = <&speaker_amp>, <&bottom_amp>;
 			};
 		};
 	};
@@ -161,8 +161,11 @@
 		#sound-dai-cells = <0>;
         };
 
-	/* Microphone */
-	mic_amp: audio-codec@35 {
+	/*
+	 * The bottom speaker: the second AW88263S of the stereo pair, its
+	 * interrupt on gpio56 (amp_b) where the top one has gpio93 (amp_t).
+	 */
+	bottom_amp: audio-codec@35 {
 		compatible = "awinic,aw88263s";
 		reg = <0x35>;
 
@@ -175,7 +178,7 @@
 		awinic,audio-channel = <1>;
 		awinic,sync-flag;
 
-		sound-name-prefix = "Microphone";
+		sound-name-prefix = "Bottom Speaker";
 		#sound-dai-cells = <0>;
         };
 };
