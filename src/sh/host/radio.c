@@ -120,12 +120,48 @@ static b32 radio_failed(bool report, string_address path, bipolar kept, bipolar 
         return 1;
 }
 
+/* Whether a remote processor's firmware name is the modem's (modem.mdt,
+   modem.mbn), whatever directory the kernel names it in. */
+static bool radio_modem_firmware(string_address name)
+{
+        static const p8 modem[] = "modem.";
+        string_address base = name;
+
+        for (string_address at = name; *at; at++)
+                if (*at == '/')
+                        base = at + 1;
+        return string_compare_max(base, modem, sizeof(modem) - 1) == 0;
+}
+
+/* The modem's remote processor started, when it is there and stopped. */
+static bool radio_modem_visit(string_address directory, string_address name, address_any opaque)
+{
+        p8 path[HOST_PATH_ROOM];
+        p8 value[HOST_PATH_ROOM];
+        bipolar handle;
+
+        (void)opaque;
+        if (!host_join(path, sizeof(path), directory, "/", name, "/firmware") ||
+            host_read_kernel(path, value, sizeof(value)) <= 0 || !radio_modem_firmware(value) ||
+            !host_join(path, sizeof(path), directory, "/", name, "/state") ||
+            host_read_kernel(path, value, sizeof(value)) <= 0 || !string_equals(value, "offline") ||
+            (handle = system_open_at(AT_FDCWD, path, O_WRONLY | O_CLOEXEC)) < 0)
+                return true;
+        (void)system_write_all((positive)handle, (p8 address_to) "start\n", sizeof("start\n") - 1);
+        system_close(handle);
+        return true;
+}
+
 /* A radio's switch: the word that outlasts a boot, and the block that is the
-   radio itself. */
+   radio itself. A phone's Wi-Fi (ath10k_snoc on a Snapdragon) answers through
+   the modem's processor, which nothing starts while the radios are off, so
+   Wi-Fi turned on starts it; off leaves it running, the radio blocked. */
 static b32 radio_switch(string_address path, p8 type, bool on, bool report)
 {
         bipolar kept = radio_write_word(path, on ? "on" : "off");
 
+        if (on && type == RADIO_RFKILL_WLAN)
+                host_each_entry("/sys/class/remoteproc", radio_modem_visit, null);
         return radio_failed(report, path, kept, radio_rfkill(type, !on));
 }
 

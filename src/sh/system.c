@@ -730,6 +730,7 @@ static COLD fn system_resource_limits(void)
 #define LIFELINE_LOG_SERIAL "/dev/ttyGS1"
 #define LIFELINE_GADGET NET_GADGET // src/sh/net.c, which takes the computer's end of its network by it
 #define LIFELINE_TREE "/sys/firmware/devicetree/base"
+#define LIFELINE_QCA_DRIVER "/sys/bus/serial/drivers/hci_uart_qca" // hci_qca.c's serdev driver
 #define LIFELINE_POLL_NS ((p64)100000000)
 //      NETLINK_KOBJECT_UEVENT, and the kernel's group on it.
 #define LIFELINE_UEVENT 15
@@ -935,18 +936,29 @@ static fn lifeline_part_mount(lifeline_firmware address_to firmware, positive at
                               storage_identity address_to identity)
 {
         p8 target[HOST_PATH_ROOM];
+        p8 number[24];
         bool journal = string_equals(identity->type, "ext4");
         bool plain = journal || string_equals(identity->type, "vfat") || string_equals(identity->type, "erofs");
+        bipolar mounted;
 
         if (firmware->mounted[at] || !plain ||
             !host_join(target, sizeof(target), LIFELINE_PARTS "/", lifeline_parts[at].label))
                 return;
+        //      The lifeline starts before any service has made the state
+        //      directory, and a mkdir makes no parents.
+        host_state_ready();
+        host_state_directory(LIFELINE_PARTS, 0700);
         (void)host_make_directory(target, 0700, true);
         //      Read-only, and an ext4 one's journal left as it is: a replay
         //      would write the partition.
-        firmware->mounted[at] = system_mount(identity->path, target, (string_address)identity->type,
-                                             MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC,
-                                             journal ? "noload" : 0) >= 0;
+        mounted = system_mount(identity->path, target, (string_address)identity->type,
+                               MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, journal ? "noload" : 0);
+        firmware->mounted[at] = mounted >= 0;
+        if (mounted >= 0)
+                return;
+        number[positive_into_string(number, (positive)-mounted)] = end;
+        host_kmsg((string_address[]){"firmware part ", lifeline_parts[at].label, " (", identity->path,
+                                     ") did not mount: error ", (string_address)number, null});
 }
 
 /*
@@ -1300,6 +1312,38 @@ static bool lifeline_link(string_address name, string_address target)
         return system_symbolic_link_at(target, AT_FDCWD, path) >= 0;
 }
 
+/* One segment of an .mdt (STEM.bNN, any number of digits) linked beside
+   the name the kernel asked for, with bNN for its last three letters. */
+typedef struct
+{
+        string_address name;
+        string_address stem;
+} lifeline_segments;
+
+static bool lifeline_segment_visit(string_address directory, string_address name, address_any opaque)
+{
+        lifeline_segments address_to segments = (lifeline_segments address_to)opaque;
+        positive stem = string_length(segments->stem);
+        positive cut = string_length(segments->name);
+        string_address suffix = name + stem + 1;
+        p8 found[HOST_PATH_ROOM];
+        p8 linked[HOST_PATH_ROOM];
+
+        if (string_compare_max(name, segments->stem, stem) != 0 || name[stem] != '.' || suffix[0] != 'b' ||
+            !suffix[1] || cut < 3)
+                return true;
+        for (string_address digit = suffix + 1; *digit; digit++)
+                if (*digit < '0' || *digit > '9')
+                        return true;
+        if (!host_join(found, sizeof(found), directory, "/", name) ||
+            string_copy_bounded(linked, segments->name, sizeof(linked)) >= sizeof(linked))
+                return true;
+        linked[cut - 3] = end;
+        if (host_join(linked, sizeof(linked), linked, suffix))
+                (void)lifeline_link(linked, found);
+        return true;
+}
+
 /*
         The name the device tree asks for (qcom/sm7150/xiaomi/toco/modem.mbn),
         found by its stem (modem) as .mbn or as .mdt on a mounted partition:
@@ -1309,7 +1353,6 @@ static fn lifeline_firmware_name(lifeline_firmware address_to firmware, string_a
 {
         p8 stem[HOST_PATH_ROOM];
         p8 found[HOST_PATH_ROOM];
-        p8 linked[HOST_PATH_ROOM];
         string_address base = (string_address)memory_last_of((p8 address_to)name, '/', string_length(name));
         p8 address_to dot;
 
@@ -1335,21 +1378,14 @@ static fn lifeline_firmware_name(lifeline_firmware address_to firmware, string_a
                                 continue;
                         firmware->linked++;
                         //      Segments: the kernel asks for NAME with its last
-                        //      three letters made bNN.
-                        for (positive segment = 0; kind == 1 && segment < 100; segment++)
+                        //      three letters made bNN, for each loadable one
+                        //      only, so the numbers have gaps (cdsp.b07).
+                        if (kind == 1)
                         {
-                                p8 suffix[4] = {'b', (p8)('0' + segment / 10), (p8)('0' + segment % 10), end};
-                                positive cut = string_length(name) >= 3 ? string_length(name) - 3 : 0;
+                                lifeline_segments segments = {name, stem};
 
-                                if (!host_join(found, sizeof(found), LIFELINE_PARTS "/", lifeline_parts[at].label,
-                                               "/", lifeline_parts[at].directory, "/", stem, ".", suffix) ||
-                                    system_access_at(AT_FDCWD, found, 0) < 0 ||
-                                    string_copy_bounded(linked, name, sizeof(linked)) >= sizeof(linked))
-                                        break;
-                                linked[cut] = end;
-                                if (!host_join(linked, sizeof(linked), linked, suffix))
-                                        break;
-                                (void)lifeline_link(linked, found);
+                                found[string_length(found) - string_length(stem) - sizeof(".mdt")] = end;
+                                host_each_entry(found, lifeline_segment_visit, address_of segments);
                         }
                         return;
                 }
@@ -1399,22 +1435,32 @@ static bool lifeline_bluetooth_visit(string_address directory, string_address na
         return true;
 }
 
-/* Whether a firmware name is the modem's: the modem is a cellular radio, and
-   radios stay off until the user turns them on, so the loader does not start
-   its remote processor. */
-static bool lifeline_radio_firmware(string_address name)
+/* A Qualcomm Bluetooth controller bound again once its firmware is linked.
+   hci_qca loads the firmware in the controller's setup, which ran as it
+   probed, before the partition was mounted; a setup that failed leaves the
+   controller unannounced to the management interface, so no power on
+   reaches it. Unbound and bound, it sets up again with its files there. */
+static bool lifeline_bluetooth_rebind(string_address directory, string_address name, address_any opaque)
 {
-        static const p8 modem[] = "modem.";
-        string_address base = name;
+        p8 path[HOST_PATH_ROOM];
 
-        for (string_address at = name; *at; at++)
-                if (*at == '/')
-                        base = at + 1;
-        return string_compare_max(base, modem, sizeof(modem) - 1) == 0;
+        (void)opaque;
+        //      The driver's directory holds its controls beside its devices:
+        //      a device is the entry with a subsystem.
+        if (!host_join(path, sizeof(path), directory, "/", name, "/subsystem") ||
+            system_access_at(AT_FDCWD, path, 0) < 0 ||
+            !host_join(path, sizeof(path), directory, "/unbind"))
+                return true;
+        lifeline_write(path, name);
+        if (host_join(path, sizeof(path), directory, "/bind"))
+                lifeline_write(path, name);
+        return true;
 }
 
 /* A remote processor that gave up for want of its firmware, started again
-   now that its firmware is there. */
+   now that its firmware is there. The modem's waits for Wi-Fi: it is a
+   cellular radio too, and radios stay off until the user turns one on, so
+   only a Wi-Fi that is on (radio_switch, src/sh/host/radio.c) starts it. */
 static bool lifeline_remoteproc_visit(string_address directory, string_address name, address_any opaque)
 {
         p8 path[HOST_PATH_ROOM];
@@ -1425,7 +1471,8 @@ static bool lifeline_remoteproc_visit(string_address directory, string_address n
         if (!host_join(path, sizeof(path), directory, "/", name, "/state") ||
             host_read_kernel(path, value, sizeof(value)) <= 0 || !string_equals(value, "offline") ||
             !host_join(path, sizeof(path), directory, "/", name, "/firmware") ||
-            host_read_kernel(path, value, sizeof(value)) <= 0 || lifeline_radio_firmware(value) ||
+            host_read_kernel(path, value, sizeof(value)) <= 0 ||
+            (radio_modem_firmware(value) && radio_kept(NET_WIFI_POWER) == 0) ||
             !host_join(firmware, sizeof(firmware), LIFELINE_FIRMWARE "/", value) ||
             system_access_at(AT_FDCWD, firmware, 0) < 0 ||
             !host_join(path, sizeof(path), directory, "/", name, "/state"))
@@ -1452,13 +1499,22 @@ static bool lifeline_firmware_take(lifeline_firmware address_to firmware)
         {
                 host_state_directory(LIFELINE_FIRMWARE, 0755);
                 host_each_entry(LIFELINE_TREE, lifeline_tree_visit, firmware);
+                positive linked = firmware->linked;
+                bool bluetooth = false;
+
                 for (positive at = 0; at < array_count(lifeline_parts); at++)
                         if (firmware->mounted[at] && string_equals(lifeline_parts[at].label, "bluetooth"))
+                        {
+                                linked = firmware->linked;
                                 host_each_entry(LIFELINE_PARTS "/bluetooth/image", lifeline_bluetooth_visit, firmware);
+                                bluetooth = firmware->linked != linked;
+                        }
                 if (firmware->linked)
                 {
                         lifeline_write("/sys/module/firmware_class/parameters/path", LIFELINE_FIRMWARE);
                         host_each_entry("/sys/class/remoteproc", lifeline_remoteproc_visit, null);
+                        if (bluetooth)
+                                host_each_entry(LIFELINE_QCA_DRIVER, lifeline_bluetooth_rebind, null);
                         host_kmsg((string_address[]){"firmware from the phone's own partitions, linked under ",
                                                      LIFELINE_FIRMWARE, null});
                 }
