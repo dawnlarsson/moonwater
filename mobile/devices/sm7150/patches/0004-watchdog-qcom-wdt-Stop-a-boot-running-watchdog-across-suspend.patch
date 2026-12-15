@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Dawn Larsson <dawn@dawn.day>
+Date: Tue, 15 Dec 2026 23:30:00 +0100
+Subject: [PATCH] watchdog: qcom-wdt: Stop a boot-running watchdog across
+ suspend
+
+A phone's bootloader may leave the APSS watchdog running (toco's
+starved it with an early console on). Probe sees it enabled, sets WDOG_HW_RUNNING, and the
+watchdog core pings it from its own timer for as long as nothing opens
+/dev/watchdog. Suspend stopped the hardware only when the watchdog was
+active (opened), so a boot-running one kept counting while the core's
+timer stood still with the rest of the suspended kernel, and it bit the
+sleeping system: a reset that looks like the phone switching itself
+off. Stop and start it across suspend when it is active or running.
+
+Origin: Moonwater; drivers/watchdog/qcom-wdt.c as Linux 7.4-rc5 has it.
+Signed-off-by: Dawn Larsson <dawn@dawn.day>
+---
+ drivers/watchdog/qcom-wdt.c | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/watchdog/qcom-wdt.c b/drivers/watchdog/qcom-wdt.c
+index 289e79d..1c5d67a 100644
+--- a/drivers/watchdog/qcom-wdt.c
++++ b/drivers/watchdog/qcom-wdt.c
+@@ -362,7 +362,12 @@ static int __maybe_unused qcom_wdt_suspend(struct device *dev)
+ {
+ 	struct qcom_wdt *wdt = dev_get_drvdata(dev);
+ 
+-	if (watchdog_active(&wdt->wdd))
++	/*
++	 * A watchdog the bootloader left running is pinged by the watchdog
++	 * core, whose timer stops with the rest of the kernel: stop the
++	 * hardware too, or it bites the sleeping system.
++	 */
++	if (watchdog_active(&wdt->wdd) || watchdog_hw_running(&wdt->wdd))
+ 		qcom_wdt_stop(&wdt->wdd);
+ 
+ 	return 0;
+@@ -372,7 +377,7 @@ static int __maybe_unused qcom_wdt_resume(struct device *dev)
+ {
+ 	struct qcom_wdt *wdt = dev_get_drvdata(dev);
+ 
+-	if (watchdog_active(&wdt->wdd))
++	if (watchdog_active(&wdt->wdd) || watchdog_hw_running(&wdt->wdd))
+ 		qcom_wdt_start(&wdt->wdd);
+ 
+ 	return 0;
+-- 
+2.47.0

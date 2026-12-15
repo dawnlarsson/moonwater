@@ -1187,6 +1187,11 @@ static bool rules_input(struct bind_handle *bind, unsigned int type, unsigned in
                 if (spark == SPARK_BIND_CTRL_ALT_DELETE &&
                     (mods & (ROVER_CHORD_CTRL | ROVER_CHORD_ALT)) != (ROVER_CHORD_CTRL | ROVER_CHORD_ALT))
                         spark = 0;
+                //      A row with a hold (a phone's or tablet's power key) decides its own press: a tap is its line, the
+                //      screen out or lit, and a hold its hold event, the power window. The rules never hear that press as a
+                //      stop key, so key power's poweroff is never a phone's tap on its key to light a dark screen.
+                if (spark && READ_ONCE(bind_table[spark - 1].hold_event))
+                        spark = 0;
                 if (spark && rules_wanted(spark) && !rules_floor_owed(spark, started))
                 {
                         rules_event_init(&event, spark, when);
@@ -1300,21 +1305,24 @@ struct rules_power_seen
         A critical power-off needs a gauge behind the capacity. A driver with no real gauge (a charger alone, a capacity that is
         stuck at 0, a capacity with no voltage) says nothing the voltage backs, and the voltage of a cell that really is at 3 percent
         sits at the bottom of its design window. So the voltage must be readable and at or under the floor: the minimum design
-        voltage, with the lowest share of the window above it. Without a design minimum no reading is credible.
+        voltage, with the lowest share of the window above it. Without a design minimum no reading is credible. Nor is one under
+        the minimum by more than the whole window (an eighth of the minimum with no maximum): no cell runs a machine there, and a
+        gauge whose converter has stopped, or never started, reads near zero.
 */
 static b32 rules_power_credible(struct power_supply *psy)
 {
         union power_supply_propval now, least, most;
-        int limit;
+        int span = 0;
 
         if (power_supply_get_property(psy, POWER_SUPPLY_PROP_VOLTAGE_NOW, &now) || now.intval <= 0)
                 return false;
         if (power_supply_get_property(psy, POWER_SUPPLY_PROP_VOLTAGE_MIN_DESIGN, &least) || least.intval <= 0)
                 return false;
-        limit = least.intval;
         if (!power_supply_get_property(psy, POWER_SUPPLY_PROP_VOLTAGE_MAX_DESIGN, &most) && most.intval > least.intval)
-                limit += (most.intval - least.intval) / RULES_POWER_FLOOR_SHARE;
-        return now.intval <= limit;
+                span = most.intval - least.intval;
+        if (now.intval < least.intval - (span && span < least.intval ? span : least.intval / RULES_POWER_FLOOR_SHARE))
+                return false;
+        return now.intval <= least.intval + span / RULES_POWER_FLOOR_SHARE;
 }
 
 /*
@@ -1385,9 +1393,11 @@ static DEFINE_MUTEX(rules_power_lock);
         charger that came back in time is never powered off on.
 */
 #define RULES_BATTERY_GRACE (30 * HZ)
+#define RULES_BATTERY_LOOKS 6      // the grace's reads of the supplies, evenly apart: every one must be critical
 #define RULES_BATTERY_CRITICAL 300 // hundredths of a percent: 3 percent
 static struct delayed_work rules_battery_work;
 static b32 rules_battery_armed;    // guarded by rules_power_lock
+static b32 rules_battery_looked;   // the grace's reads so far that were critical, guarded by rules_power_lock
 
 /* The critical test over one read of the supplies: a battery, its capacity read and backed by its voltage, not charging, and no mains. */
 static b32 rules_battery_critical(const struct rules_power_seen *seen)
@@ -1397,31 +1407,41 @@ static b32 rules_battery_critical(const struct rules_power_seen *seen)
 }
 
 /*
-        The grace ends with a read of the supplies again: the power-off is taken
-        only if the battery is still critical then. A charger with no driver
-        raises no change to watch, so the read the timer was armed by is not
-        enough; a cell that started to charge has a voltage the test refuses.
+        The grace reads the supplies again RULES_BATTERY_LOOKS times, evenly
+        apart, and the power-off is taken only when every read was critical:
+        one read that is not (a charger, a voltage that came back up, a gauge
+        that read nothing) ends it. A charger with no driver raises no change
+        to watch, so the read the timer was armed by is not enough; a cell
+        that started to charge has a voltage the test refuses, and a gauge
+        that reads garbage now and then never reads it the whole grace.
 */
 static void rules_battery_expire(struct work_struct *work)
 {
         struct rules_power_seen seen = {0};
         unsigned long flags;
+        b32 critical;
 
         (void)work;
         mutex_lock(&rules_power_lock);
         if (rules_battery_armed)
         {
                 power_supply_for_each_psy(&seen, rules_power_each);
-                rules_battery_armed = false;
-                if (rules_battery_critical(&seen))
+                critical = rules_battery_critical(&seen);
+                if (critical && ++rules_battery_looked < RULES_BATTERY_LOOKS)
+                        schedule_delayed_work(&rules_battery_work, RULES_BATTERY_GRACE / RULES_BATTERY_LOOKS);
+                else if (critical)
                 {
+                        rules_battery_armed = false;
                         raw_spin_lock_irqsave(&rules_lock, flags);
                         rules_stop_locked(rules_prim[RP_POWEROFF], "battery");
                         raw_spin_unlock_irqrestore(&rules_lock, flags);
                         irq_work_queue(&rules_irq);
                 }
                 else
-                        pr_info("[rover] battery no longer critical at the grace's end: the power-off is cancelled\n");
+                {
+                        rules_battery_armed = false;
+                        pr_info("[rover] battery no longer critical within the grace: the power-off is cancelled\n");
+                }
         }
         mutex_unlock(&rules_power_lock);
 }
@@ -1433,8 +1453,9 @@ static void rules_battery_watch(const struct rules_power_seen *seen)
         if (critical && !rules_battery_armed)
         {
                 rules_battery_armed = true;
+                rules_battery_looked = 0;
                 pr_warn("[rover] battery critical: powering off in %u s unless it is charged\n", RULES_BATTERY_GRACE / HZ);
-                schedule_delayed_work(&rules_battery_work, RULES_BATTERY_GRACE);
+                schedule_delayed_work(&rules_battery_work, RULES_BATTERY_GRACE / RULES_BATTERY_LOOKS);
         }
         else if (!critical && rules_battery_armed)
         {

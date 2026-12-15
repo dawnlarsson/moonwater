@@ -541,6 +541,10 @@ hear what the rules let through):
   ten seconds, timed on the kernel's own clock with a signed difference,
   so the second press goes on to the bindings and stops the machine as it
   always did (`status` counts it as floor).
+- On a phone or tablet the power key's binding has a hold (a tap lights
+  or darkens the screen, a hold opens the power window), and that row
+  decides every press of it: `key power` never fires there, so the
+  image's `power` rule does not power a phone off at a tap.
 - A `key down power`, `key down` with no key, or any other key rule fires
   on a stop key but never takes it: the stop keys are taken only through
   their own events.

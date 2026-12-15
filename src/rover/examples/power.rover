@@ -1,5 +1,7 @@
 # The keys that stop the machine, in the kernel, at the key, and taken so the rule is the one that does it. The
 # kernel's floor powers off or reboots with no table at all, and a second press inside ten seconds always does.
+# A phone's or tablet's power key is its binding's (a tap lights or darkens the screen, a hold asks), so key power
+# never fires there.
 rule power
 	on key power
 	place kernel
