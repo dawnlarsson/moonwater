@@ -133,7 +133,9 @@ static bool radio_modem_firmware(string_address name)
         return string_compare_max(base, modem, sizeof(modem) - 1) == 0;
 }
 
-/* The modem's remote processor started, when it is there and stopped. */
+/* The modem's remote processor started, when it is there and stopped, and
+   the services it asks for running first (src/sh/host/qrtr.c): without its
+   files and its file server it never finishes starting. */
 static bool radio_modem_visit(string_address directory, string_address name, address_any opaque)
 {
         p8 path[HOST_PATH_ROOM];
@@ -144,8 +146,12 @@ static bool radio_modem_visit(string_address directory, string_address name, add
         if (!host_join(path, sizeof(path), directory, "/", name, "/firmware") ||
             host_read_kernel(path, value, sizeof(value)) <= 0 || !radio_modem_firmware(value) ||
             !host_join(path, sizeof(path), directory, "/", name, "/state") ||
-            host_read_kernel(path, value, sizeof(value)) <= 0 || !string_equals(value, "offline") ||
-            (handle = system_open_at(AT_FDCWD, path, O_WRONLY | O_CLOEXEC)) < 0)
+            host_read_kernel(path, value, sizeof(value)) <= 0 || !string_equals(value, "offline"))
+                return true;
+        if (!qrtr_services_start())
+                host_kmsg((string_address[]){"the modem's services did not start; the modem is started without them",
+                                             null});
+        if ((handle = system_open_at(AT_FDCWD, path, O_WRONLY | O_CLOEXEC)) < 0)
                 return true;
         (void)system_write_all((positive)handle, (p8 address_to) "start\n", sizeof("start\n") - 1);
         system_close(handle);

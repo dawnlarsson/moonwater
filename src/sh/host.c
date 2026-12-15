@@ -54,6 +54,7 @@
 #define HOST_QUESTION HOST_STATE "/question"
 #define HOST_QUESTION_TAKEN HOST_STATE "/question.taken"
 #define HOST_DATA HOST_STATE "/data"
+#define HOST_FIRMWARE_PARTS HOST_STATE "/firmware-parts" // a phone's firmware partitions, mounted read-only by the lifeline (src/sh/system.c)
 #define HOST_SYSTEM HOST_STATE "/system"
 #define HOST_MEDIUM HOST_STATE "/medium"
 #define HOST_LOOK HOST_STATE "/look"
@@ -345,6 +346,7 @@ static bool host_proc_path(p8 address_to into, positive room, positive pid,
 #include "host/image.c" // the settings an image carries and a disk keeps (host_settings_*): read, written, carried and applied; and spark's bind
 #include "host/boot.c" // boot's service, its events and the shells it starts; the verbs canvas, latency and bios
 #include "host/nl80211.c" // the radio's words to the kernel: nl80211, a station joined and left and the process that keeps it (the keeper), WPA's and SAE's handshakes; the wifi verb is radio.c's
+#include "host/qrtr.c" // the services a phone's modem asks of it over QRTR: its remote file system and its file server, started before the modem is
 #include "host/radio.c" // the verbs wifi, bluetooth, priority and wired: the switches, the saved networks, the air scanned, a join, its password and its state files (wifi.last), the status, the shared link
 #include "host/bluetooth.c" // the verbs bluetooth scan, pair and forget and the bluetooth verb itself: the kernel's management socket, SDP, HIDP and HID over GATT spoken directly, the paired devices and their keys, and the keeper that lets a pad back in and bridges an LE pad
 #include "host/tune.c" // the verbs airplane, brightness, charge, battery, power, cpu, sleep and hibernate: the switches the kernel keeps in sysfs

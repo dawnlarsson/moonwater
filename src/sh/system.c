@@ -706,7 +706,8 @@ static COLD fn system_resource_limits(void)
         segments beside it, which the kernel's own loader (qcom_mdt_load)
         reads as one, so nothing is copied. The bluetooth partition's files
         go under qca/. A remote processor that had already given up for want
-        of its firmware is started again.
+        of its firmware is started again; the modem's only with Wi-Fi on, and
+        only after its remote file system and file server are up.
 
         USB: the port is two serial ports and a network link to whatever
         computer it is plugged into, a configfs gadget made as soon as the
@@ -725,7 +726,7 @@ static COLD fn system_resource_limits(void)
 #define LIFELINE_KEPT HOST_PSTORE_KEPT
 #define LIFELINE_SUMMARY LIFELINE_KEPT "/summary"
 #define LIFELINE_FIRMWARE HOST_STATE "/firmware"
-#define LIFELINE_PARTS HOST_STATE "/firmware-parts"
+#define LIFELINE_PARTS HOST_FIRMWARE_PARTS
 #define LIFELINE_SERIAL "/dev/ttyGS0"
 #define LIFELINE_LOG_SERIAL "/dev/ttyGS1"
 #define LIFELINE_GADGET NET_GADGET // src/sh/net.c, which takes the computer's end of its network by it
@@ -1460,7 +1461,8 @@ static bool lifeline_bluetooth_rebind(string_address directory, string_address n
 /* A remote processor that gave up for want of its firmware, started again
    now that its firmware is there. The modem's waits for Wi-Fi: it is a
    cellular radio too, and radios stay off until the user turns one on, so
-   only a Wi-Fi that is on (radio_switch, src/sh/host/radio.c) starts it. */
+   only a Wi-Fi that is on (radio_switch, src/sh/host/radio.c) starts it,
+   after the services it asks for (src/sh/host/qrtr.c) are published. */
 static bool lifeline_remoteproc_visit(string_address directory, string_address name, address_any opaque)
 {
         p8 path[HOST_PATH_ROOM];
@@ -1477,6 +1479,9 @@ static bool lifeline_remoteproc_visit(string_address directory, string_address n
             system_access_at(AT_FDCWD, firmware, 0) < 0 ||
             !host_join(path, sizeof(path), directory, "/", name, "/state"))
                 return true;
+        if (radio_modem_firmware(value) && !qrtr_services_start())
+                host_kmsg((string_address[]){"the modem's services did not start; the modem is started without them",
+                                             null});
         lifeline_write(path, "start\n");
         return true;
 }
