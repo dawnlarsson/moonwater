@@ -1634,9 +1634,9 @@ static bipolar lifeline_serial_shell(void)
         of records, one block each: a magic, the start it belongs to, its
         number within that start, the length of the text it carries, and a
         CRC-32 over all of that and the text. The record being filled is
-        written again (and synced) whenever text has come and nothing more is
-        waiting, so a start that dies loses only what came in its last
-        moments, and pstore has those. The ring is in time order from the
+        written again whenever text has come and nothing more is waiting,
+        and synced at most once a second (lifeline_log_sync), so a start that
+        dies loses only what came in its last moments, and pstore has those. The ring is in time order from the
         block after the newest record, and the next start begins there.
 
         The second serial port of the USB gadget (ttyGS1) is the way out. The
@@ -1657,6 +1657,7 @@ static bipolar lifeline_serial_shell(void)
 #define LIFELINE_LOG_TEXT (LIFELINE_LOG_BLOCK - LIFELINE_LOG_HEAD)
 #define LIFELINE_LOG_RECORD "MWLOGREC"
 #define LIFELINE_LOG_HEADER "MWLOGHDR"
+#define LIFELINE_LOG_SYNC_NS ((p64)1000000000)
 //      TIOCCONS, and BLKGETSIZE64 (_IOR(0x12, 114, size_t)).
 #define LIFELINE_TIOCCONS 0x541du
 #define LIFELINE_BLKGETSIZE64 0x80081272u
@@ -1673,6 +1674,8 @@ typedef struct
         p64 number;               // the record's number within this start
         p32 length;               // text in it so far
         bool dirty;               // text not yet written
+        bool unsynced;            // written, not yet synced to the disk
+        p64 synced;               // the boot clock of the last sync
         p8 block[LIFELINE_LOG_BLOCK];
         p64 ack_start, ack_number;
         p32 ack_length;
@@ -1721,8 +1724,31 @@ static fn lifeline_log_flush(lifeline_log address_to log)
         lifeline_log_seal(log->block, log->start, log->number, log->length);
         (void)system_call_4(syscall(pwrite64), (positive)log->area, (positive)log->block, LIFELINE_LOG_BLOCK,
                             (positive)((log->slot + 1) * LIFELINE_LOG_BLOCK));
-        (void)system_call_1(syscall(fdatasync), (positive)log->area);
         log->dirty = false;
+        log->unsynced = true;
+}
+
+/*
+        What was written goes to the disk at most once a LIFELINE_LOG_SYNC_NS:
+        a sync is a cache flush of the whole disk under it, tens of
+        milliseconds on a phone's, and one for every kernel record kept the
+        keeper in the disk's queue rather than at the port. A start that dies
+        loses at most that last span, and pstore has its end. Nanoseconds
+        until the next one is due, 0 when there is none to make.
+*/
+static p64 lifeline_log_sync(lifeline_log address_to log)
+{
+        p64 now;
+
+        if (log->area < 0 || !log->unsynced)
+                return 0;
+        now = system_clock_ns(HOST_CLOCK_BOOTTIME);
+        if (now - log->synced < LIFELINE_LOG_SYNC_NS)
+                return log->synced + LIFELINE_LOG_SYNC_NS - now;
+        (void)system_call_1(syscall(fdatasync), (positive)log->area);
+        log->unsynced = false;
+        log->synced = now;
+        return 0;
 }
 
 static fn lifeline_log_header_write(lifeline_log address_to log)
@@ -2340,6 +2366,7 @@ static DEAD_END fn lifeline_log_keep(void)
                 timespec span = {0, 0};
                 bool timed = false;
                 bipolar got;
+                p64 due;
 
                 if (log.area < 0)
                         (void)lifeline_log_open(address_of log);
@@ -2373,6 +2400,7 @@ static DEAD_END fn lifeline_log_keep(void)
                 if (log.serial >= 0)
                         lifeline_log_listen(address_of log);
                 lifeline_log_flush(address_of log);
+                due = lifeline_log_sync(address_of log);
                 while ((got = system_call_4(syscall(wait4), (positive)-1, 0, WNOHANG, 0)) > 0)
                         if (got == log.sender)
                                 log.sender = 0;
@@ -2410,6 +2438,12 @@ static DEAD_END fn lifeline_log_keep(void)
                 {
                         span.tv_sec = 0;
                         span.tv_nsec = LIFELINE_POLL_NS;
+                        timed = true;
+                }
+                if (due && (!timed || due < (p64)span.tv_sec * 1000000000 + (p64)span.tv_nsec))
+                {
+                        span.tv_sec = due / 1000000000;
+                        span.tv_nsec = due % 1000000000;
                         timed = true;
                 }
                 if (!count)
