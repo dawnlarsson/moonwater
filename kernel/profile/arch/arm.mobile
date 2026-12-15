@@ -57,6 +57,9 @@
 #> phone sunfish qcom/sm7150-google-sunfish.dtb 2 u-boot https://github.com/sm7150-mainline/u-boot/releases/download/2025-12-02/u-boot-sm7150-google-sunfish.img bc5ad12ae235aaf9150c86b7981c0ee495520483529412548e0c5b7cd26859b9
 #> phone lemonade qcom/sm8350-oneplus-lemonade.dtb 2+append+page=4096+base=0x00000000
 #> phone lemonadep qcom/sm8350-oneplus-lemonadep.dtb 1+append+page=4096+base=0x00000000
+#> phone whyred-tianma qcom/sdm636-xiaomi-whyred-tianma.dtb 0+append+page=4096+base=0x00000000
+#> phone whyred-shenchao qcom/sdm636-xiaomi-whyred-shenchao.dtb 0+append+page=4096+base=0x00000000
+#> phone jason qcom/sdm660-xiaomi-jason.dtb 0+append+page=4096+base=0x00000000
 
 #       The command line is ours alone: what a phone's bootloader passes
 #       (Android's androidboot.* words, or a chain loader's environment) is
