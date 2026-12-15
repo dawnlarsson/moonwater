@@ -33,6 +33,9 @@
 #> devices sm8350
 #> devices sm8450
 #> devices sm8550
+#> devices msm8953
+#> devices sm8250
+#> devices sdm660
 
 #       NAME, device tree, Android boot header version, and the chain
 #       loader the phone boots through, if any: its kind, where it comes
