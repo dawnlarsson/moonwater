@@ -31874,7 +31874,9 @@ int main(void) {
             "linux/drivers/firmware/efi/efi.c":
                 "unsigned long __ro_after_init efi_rng_seed = EFI_INVALID_TABLE_ADDR;\n"
                 "static const efi_config_table_type_t common_tables[] __initconst = {\n"
-                "\t{LINUX_EFI_RANDOM_SEED_TABLE_GUID,\t&efi_rng_seed,\t\t\"RNG\"\t\t},\n\t{},\n};\n",
+                "\t{LINUX_EFI_RANDOM_SEED_TABLE_GUID,\t&efi_rng_seed,\t\t\"RNG\"\t\t},\n\t{},\n};\n"
+                "int __init efi_config_parse_tables(const efi_config_table_t *config_tables,\n{\n"
+                "\tif (efi_rng_seed != EFI_INVALID_TABLE_ADDR) {\n\t}\n}\n",
             # The splash call goes above the decompression, the settings table above the seed.
             "linux/drivers/firmware/efi/libstub/x86-stub.c":
                 "extern char _bss[], _ebss[];\n\nvoid efi_stub_entry(void)\n{\n"
@@ -31999,7 +32001,22 @@ int main(void) {
                     makefile.index("+= moonwater-splash.o") < makefile.index("lib-$(CONFIG_EFI_GENERIC_STUB)") and
                     header.index("efi_status_t efi_random_get_seed(void);") <
                     header.index("void efi_moonwater_splash(efi_handle_t handle);") and
-                    stub.index("\tefi_moonwater_splash(handle);") < stub.index("\tstatus = efi_decompress_kernel("))
+                    stub.index("\tefi_moonwater_splash(handle);") < stub.index("\tstatus = efi_decompress_kernel(") and
+                    boot_placed(tree))
+
+        # The start count: its table beside the settings', the words added to the
+        # line before the seed is read, and on x86 the call above the splash.
+        def boot_placed(tree):
+            read = lambda name: (tree / name).read_text()
+            efi_c, stub = read("linux/drivers/firmware/efi/efi.c"), read("linux/drivers/firmware/efi/libstub/x86-stub.c")
+            return ("LINUX_EFI_MOONWATER_BOOT_GUID" in read("linux/include/linux/efi.h") and
+                    "struct linux_efi_moonwater_boot {" in read("linux/include/linux/efi.h") and
+                    "&efi_moonwater_boot_table" in efi_c and
+                    efi_c.index("static void __init efi_moonwater_boot_words(void)") <
+                    efi_c.index("int __init efi_config_parse_tables(") <
+                    efi_c.index("\t\tefi_moonwater_boot_words();") < efi_c.index("\tif (efi_rng_seed != EFI_INVALID_TABLE_ADDR) {") and
+                    "void efi_moonwater_boot(efi_handle_t handle);" in read("linux/drivers/firmware/efi/libstub/efistub.h") and
+                    stub.index("\tefi_moonwater_boot(handle);") < stub.index("\tefi_moonwater_splash(handle);"))
 
         # The input group: the device type after the class it is beside, and
         # each node given it after the line that gives it the class.
@@ -32106,6 +32123,8 @@ line_add_padded() { line_add "$@"; }
             shutil.copy(root / "kernel/patch/fold-x86.h", tree / "kernel/patch/fold-x86.h")
             shutil.copy(root / "kernel/patch/functions", tree / "kernel/patch/functions")
             shutil.copy(root / "kernel/patch/splash-stub.c", tree / "kernel/patch/splash-stub.c")
+            (tree / "src/sh").mkdir(parents=True, exist_ok=True)
+            shutil.copy(root / "src/sh/splash_mark.c", tree / "src/sh/splash_mark.c")
             shutil.copy(root / "kernel/kernel.c", tree / "kernel/kernel.c")
             # The kernel's own lines the settings section's edits are placed by.
             for name, text in settings_anchors.items():

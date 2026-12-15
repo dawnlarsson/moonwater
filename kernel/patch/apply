@@ -874,6 +874,134 @@ arm64 | aarch64 | riscv64 | riscv)
 esac
 
 #
+#       The count of starts that did not finish, which is the seventh kind of
+#       edit: efi_moonwater_boot, in the same file as the splash, counts a
+#       start on the boot volume and picks the build or the command line it
+#       goes on with (kernel/patch/splash-stub.c says how), and hands the
+#       kernel what it picked as a configuration table. The kernel's half is
+#       here: the table's GUID and layout beside the settings', and
+#       efi_config_parse_tables adding its words to the command line and
+#       parsing the early ones among them. That is in setup_arch on every
+#       machine, before start_kernel copies the line and parses the rest, so
+#       every word counts as if it had been on the line; and it is after the
+#       line was made, so a profile that forces its line (the phones') still
+#       gets them.
+#
+#       The call is placed ahead of the splash: a start that goes on as the
+#       previous build goes before this one has drawn anything or found its
+#       display. On x86 the decompressed kernel never comes to it before that.
+#
+cat > "$settings_work/boot-guid" <<EOF
+#define LINUX_EFI_MOONWATER_BOOT_GUID${tab}EFI_GUID(0x44770ed8, 0x6fa9, 0x4851,  0x84, 0x97, 0x65, 0xc4, 0xc8, 0x11, 0x77, 0x92)
+EOF
+settings_insert linux/include/linux/efi.h LINUX_EFI_MOONWATER_BOOT_GUID \
+        "#define LINUX_EFI_RANDOM_SEED_TABLE_GUID${tab}" after "$settings_work/boot-guid" boot
+
+cat > "$settings_work/boot-extern" <<EOF
+extern unsigned long __ro_after_init efi_moonwater_boot_table;${tab}/* Moonwater boot count */
+EOF
+settings_insert linux/include/linux/efi.h "efi_moonwater_boot_table;" \
+        "extern unsigned long __ro_after_init efi_rng_seed;" after "$settings_work/boot-extern" boot
+
+cat > "$settings_work/boot-struct" <<EOF
+/* Moonwater's start count, and the words it adds to the command line. */
+struct linux_efi_moonwater_boot {
+${tab}u32${tab}tries;
+${tab}u32${tab}size;
+${tab}char${tab}words[];
+};
+
+EOF
+settings_insert linux/include/linux/efi.h "struct linux_efi_moonwater_boot {" \
+        "struct linux_efi_random_seed {" before "$settings_work/boot-struct" boot
+
+cat > "$settings_work/boot-variable" <<EOF
+unsigned long __ro_after_init efi_moonwater_boot_table = EFI_INVALID_TABLE_ADDR;
+EOF
+settings_insert linux/drivers/firmware/efi/efi.c "efi_moonwater_boot_table =" \
+        "unsigned long __ro_after_init efi_rng_seed = EFI_INVALID_TABLE_ADDR;" after \
+        "$settings_work/boot-variable" boot
+
+cat > "$settings_work/boot-table" <<EOF
+${tab}{LINUX_EFI_MOONWATER_BOOT_GUID,${tab}&efi_moonwater_boot_table,${tab}"MWboot"${tab}},
+EOF
+settings_insert linux/drivers/firmware/efi/efi.c "&efi_moonwater_boot_table" \
+        "${tab}{LINUX_EFI_RANDOM_SEED_TABLE_GUID," after "$settings_work/boot-table" boot
+
+cat > "$settings_work/boot-words" <<EOF
+#include <asm/setup.h>
+
+static char efi_moonwater_words[COMMAND_LINE_SIZE] __initdata;
+
+/*
+ * Moonwater's start count: the words the EFI stub picked for this start, added
+ * to the command line. The early ones (ignore_loglevel) are parsed here, since
+ * the line's own were parsed before the tables were; the rest are parsed with
+ * the whole line by start_kernel. Words that would not fit are left out whole.
+ */
+static void __init efi_moonwater_boot_words(void)
+{
+${tab}struct linux_efi_moonwater_boot *boot;
+${tab}u32 size;
+
+${tab}boot = early_memremap(efi_moonwater_boot_table, sizeof(*boot));
+${tab}if (!boot)
+${tab}${tab}return;
+${tab}size = boot->size;
+${tab}early_memunmap(boot, sizeof(*boot));
+${tab}if (!size || size >= sizeof(efi_moonwater_words))
+${tab}${tab}return;
+
+${tab}boot = early_memremap(efi_moonwater_boot_table, sizeof(*boot) + size);
+${tab}if (!boot)
+${tab}${tab}return;
+${tab}memcpy(efi_moonwater_words, boot->words, size);
+${tab}early_memunmap(boot, sizeof(*boot) + size);
+${tab}efi_moonwater_words[size - 1] = 0;
+
+${tab}if (strlen(boot_command_line) + 1 + strlen(efi_moonwater_words) >= COMMAND_LINE_SIZE) {
+${tab}${tab}pr_warn("Moonwater: no room on the command line for: %s\n", efi_moonwater_words);
+${tab}${tab}return;
+${tab}}
+${tab}strlcat(boot_command_line, " ", COMMAND_LINE_SIZE);
+${tab}strlcat(boot_command_line, efi_moonwater_words, COMMAND_LINE_SIZE);
+${tab}pr_info("Moonwater: %s\n", efi_moonwater_words);
+${tab}parse_early_options(efi_moonwater_words);
+}
+
+EOF
+settings_insert linux/drivers/firmware/efi/efi.c "efi_moonwater_boot_words(void)" \
+        "int __init efi_config_parse_tables(" before "$settings_work/boot-words" boot
+
+cat > "$settings_work/boot-words-call" <<EOF
+${tab}if (efi_moonwater_boot_table != EFI_INVALID_TABLE_ADDR)
+${tab}${tab}efi_moonwater_boot_words();
+
+EOF
+settings_insert linux/drivers/firmware/efi/efi.c "${tab}${tab}efi_moonwater_boot_words();" \
+        "${tab}if (efi_rng_seed != EFI_INVALID_TABLE_ADDR) {" before "$settings_work/boot-words-call" boot
+
+printf 'void efi_moonwater_boot(efi_handle_t handle);\n' > "$settings_work/boot-proto"
+settings_insert linux/drivers/firmware/efi/libstub/efistub.h "efi_moonwater_boot(" \
+        "efi_status_t efi_random_get_seed(void);" after "$settings_work/boot-proto" boot
+
+printf '%sefi_moonwater_boot(handle);\n' "$tab" > "$settings_work/boot-call"
+case "$(key_one arch)" in
+x86_64 | amd64 | x64)
+        settings_insert linux/drivers/firmware/efi/libstub/x86-stub.c \
+                "${tab}efi_moonwater_boot(handle);" \
+                "${tab}efi_moonwater_splash(handle);" before \
+                "$settings_work/boot-call" boot
+        ;;
+arm64 | aarch64 | riscv64 | riscv)
+        settings_insert linux/drivers/firmware/efi/libstub/efi-stub.c \
+                "${tab}efi_moonwater_boot(handle);" \
+                "${tab}dpy = setup_primary_display();" before \
+                "$settings_work/boot-call" boot
+        ;;
+esac
+
+#
 #       WHERE A NEW PROCESS STARTS
 #
 #       A command is a process made and gone in a few dozen microseconds,
