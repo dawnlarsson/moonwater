@@ -724,7 +724,7 @@ static COLD fn system_resource_limits(void)
 #define LIFELINE_PARTS HOST_STATE "/firmware-parts"
 #define LIFELINE_SERIAL "/dev/ttyGS0"
 #define LIFELINE_LOG_SERIAL "/dev/ttyGS1"
-#define LIFELINE_GADGET "/sys/kernel/config/usb_gadget/moonwater"
+#define LIFELINE_GADGET NET_GADGET // src/sh/net.c, which takes the computer's end of its network by it
 #define LIFELINE_TREE "/sys/firmware/devicetree/base"
 #define LIFELINE_POLL_NS ((p64)100000000)
 //      NETLINK_KOBJECT_UEVENT, and the kernel's group on it.
@@ -1195,7 +1195,7 @@ static bool lifeline_gadget(void)
 #if MOONWATER_STRICT_HOST < STRICT_TIGHT
             LIFELINE_GADGET "/functions/acm.logs",
 #endif
-            LIFELINE_GADGET "/functions/ncm.usb0"};
+            NET_GADGET_NETWORK};
         static const string_address functions[] = {"acm.usb0",
 #if MOONWATER_STRICT_HOST < STRICT_TIGHT
                                                    "acm.logs",
@@ -1216,9 +1216,9 @@ static bool lifeline_gadget(void)
                 (void)system_mount("configfs", "/sys/kernel/config", "configfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, 0);
         for (positive at = 0; at < array_count(directories); at++)
                 (void)host_make_directory(directories[at], 0755, false);
-        lifeline_put(LIFELINE_GADGET, "idVendor", "0x1d6b");      // Linux Foundation
-        lifeline_put(LIFELINE_GADGET, "idProduct", "0x0104");     // Multifunction Composite Gadget
-        lifeline_put(LIFELINE_GADGET "/strings/0x409", "manufacturer", "Moonwater");
+        lifeline_put(LIFELINE_GADGET, "idVendor", "0x" NET_GADGET_VENDOR);   // Linux Foundation
+        lifeline_put(LIFELINE_GADGET, "idProduct", "0x" NET_GADGET_PRODUCT); // Multifunction Composite Gadget
+        lifeline_put(LIFELINE_GADGET "/strings/0x409", "manufacturer", NET_GADGET_MAKER);
         lifeline_put(LIFELINE_GADGET "/strings/0x409", "product", "Moonwater console and network");
         if (host_read_kernel("/proc/sys/kernel/hostname", name, sizeof(name)) > 0)
                 lifeline_put(LIFELINE_GADGET "/strings/0x409", "serialnumber", name);

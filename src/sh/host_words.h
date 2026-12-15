@@ -46,4 +46,22 @@ static bipolar host_read_word(string_address path, p8 address_to into, positive 
         return host_word_end(into, got);
 }
 
+/* A small kernel file (sysfs, proc), without its trailing newline: the kernel's,
+   not a name anybody plants, and a test's sandbox stands a FIFO at one to hold a
+   sleep until its reader is ready, so it is read as it always was. Everything
+   this keeps for itself is read by host_read_word. */
+static bipolar host_read_kernel(string_address path, p8 address_to into,
+                                positive room)
+{
+        bipolar got = file_slurp_once_at(AT_FDCWD, path, into, room);
+
+        if (got < 0)
+        {
+                into[0] = end;
+                return got;
+        }
+
+        return host_word_end(into, got);
+}
+
 #endif // HOST_WORDS_INCLUDED

@@ -93,24 +93,6 @@ static fn host_verdict_pause(bipolar notify, p64 until, p64 fallback)
 
 #include "../host_words.h"
 
-/* A small kernel file (sysfs, proc), without its trailing newline: the kernel's,
-   not a name anybody plants, and a test's sandbox stands a FIFO at one to hold a
-   sleep until its reader is ready, so it is read as it always was. Everything
-   this keeps for itself is read by host_read_word. */
-static bipolar host_read_kernel(string_address path, p8 address_to into,
-                                positive room)
-{
-        bipolar got = file_slurp_once_at(AT_FDCWD, path, into, room);
-
-        if (got < 0)
-        {
-                into[0] = end;
-                return got;
-        }
-
-        return host_word_end(into, got);
-}
-
 /*
         A state file this writes as root, under /run/moonwater or /root, is
         opened where it is and never through a link: a name planted there

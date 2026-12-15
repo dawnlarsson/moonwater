@@ -38,6 +38,12 @@
 #define NET_BLUETOOTH_SHARE "/root/bluetooth.share"
 #define NET_BLUETOOTH_SHARE_PID NET_STATE_DIR "/bluetooth.share.pid"
 #define NET_BLUETOOTH_SHARE_BRIDGE "pan0"
+// The USB gadget system.c's lifeline makes, its network function, and what the computer at the other end reads of it.
+#define NET_GADGET "/sys/kernel/config/usb_gadget/moonwater"
+#define NET_GADGET_NETWORK NET_GADGET "/functions/ncm.usb0"
+#define NET_GADGET_VENDOR "1d6b"
+#define NET_GADGET_PRODUCT "0104"
+#define NET_GADGET_MAKER "Moonwater"
 
 /*
         The words this was called with come from the process, not from the
@@ -2796,6 +2802,205 @@ static COLD fn net_arp_announce(p32 index, const p8 address_to hardware,
         socket_close((b32)handle);
 }
 
+//      "directory/name/leaf" into `to`, an empty part left out, or the empty
+//      path when it would not fit: the open of that path then fails, and
+//      nothing is read or written.
+static COLD fn net_kernel_path(p8 address_to to, positive size,
+                               string_address directory, string_address name,
+                               string_address leaf)
+{
+        string_address parts[3] = {directory, name, leaf};
+        positive at = 0;
+
+        for (positive part = 0; part < 3; part++)
+        {
+                positive length = string_length(parts[part]);
+
+                if (!parts[part][0])
+                        continue;
+                if (at + length + 2 > size)
+                {
+                        to[0] = 0;
+                        return;
+                }
+                if (at)
+                        to[at++] = '/';
+                memory_copy(to + at, parts[part], length);
+                at += length;
+        }
+        to[at] = 0;
+}
+
+/*
+        A USB cable to another Moonwater machine, and the addresses its two
+        ends take with no server and no step of anybody's.
+
+        One end is the gadget: a phone (or any machine with a USB device
+        controller) whose network function is ncm.usb0 of NET_GADGET, which
+        system.c's lifeline makes, an interface of its own (usb0). The other
+        is the computer it is plugged into, which sees a USB device that is
+        that gadget -- vendor 1d6b, product 0104, maker Moonwater -- and whose
+        kernel gives it an interface too (cdc_ncm). Nothing raised that one
+        or addressed it, and nothing served a lease on the cable, so the
+        gadget asked for one and nobody answered.
+
+        Both ends know one hardware address, the computer's end's: the gadget
+        makes it (host_addr) and hands it to the computer in its descriptors,
+        and the computer's interface takes it. The pair of addresses is picked
+        from it: a /30 in 169.254/16, the link-local range (RFC 3927), out of
+        its first and last /24; the gadget is the first host of it and the
+        computer the second. Neither end asks the other or waits for it, the
+        gadget is always the address below the computer's, and two gadgets on
+        one computer are two /30s, two routes that do not overlap. The address
+        is added exclusively: one already there is left as it is, and the
+        line saying what the cable is comes when the address is new.
+
+        The gadget still asks for a lease on its end, so a computer that
+        shares its connection (serves DHCP on the cable, as a Mac's or
+        Windows' internet sharing does) gives it one, router and all, and it
+        reaches out through that computer. A Moonwater computer serves none
+        and forwards nothing, so the gadget reaches the computer and nothing
+        past it, and the computer never asks the gadget for a lease
+        (net_auto): the gadget serves none, and the cable is no way to the
+        internet. The link-local range is not routed past a link, so neither
+        address is seen beyond the cable. At the tight tier a cable gets no
+        address of its own, as it gets no shell (system.c's lifeline): a
+        charger is a computer too.
+*/
+#define NET_CABLE_NONE 0
+#define NET_CABLE_GADGET 1
+#define NET_CABLE_COMPUTER 2
+#define NET_CABLE_PREFIX 30
+
+//      A word of a kernel file, directory/name/leaf: false when it is not
+//      there or says nothing.
+static COLD bool net_cable_read(string_address directory, string_address name,
+                                string_address leaf, p8 address_to into,
+                                positive room)
+{
+        p8 path[160];
+
+        net_kernel_path(path, sizeof path, directory, name, leaf);
+        return host_read_kernel((string_address)path, into, room) > 0;
+}
+
+//      "xx:xx:xx:xx:xx:xx", as the kernel writes a hardware address, as its
+//      six bytes.
+static COLD bool net_cable_hardware(string_address text, p8 address_to into)
+{
+        for (positive at = 0; at < 6; at++)
+        {
+                positive high = digit_known((p8)text[at * 3], 16);
+                positive low;
+
+                if (high >= 16)
+                        return false;
+                low = digit_known((p8)text[at * 3 + 1], 16);
+                if (low >= 16 || text[at * 3 + 2] != (at == 5 ? end : ':'))
+                        return false;
+                into[at] = (p8)(high << 4 | low);
+        }
+        return true;
+}
+
+//      Which end of a Moonwater cable the link is, if it is one, and the
+//      computer's end's hardware address, which the pair is picked from.
+static COLD p8 net_cable_end(string_address name, p8 address_to hardware)
+{
+        p8 text[64];
+
+        if (net_cable_read(NET_GADGET_NETWORK, "ifname", "", text, sizeof text) &&
+            string_equals((string_address)text, name))
+                return net_cable_read(NET_GADGET_NETWORK, "host_addr", "", text,
+                                      sizeof text) &&
+                               net_cable_hardware((string_address)text, hardware)
+                           ? NET_CABLE_GADGET
+                           : NET_CABLE_NONE;
+        if (!net_cable_read("/sys/class/net", name, "device/../idVendor", text,
+                            sizeof text) ||
+            !string_equals((string_address)text, NET_GADGET_VENDOR) ||
+            !net_cable_read("/sys/class/net", name, "device/../idProduct", text,
+                            sizeof text) ||
+            !string_equals((string_address)text, NET_GADGET_PRODUCT) ||
+            !net_cable_read("/sys/class/net", name, "device/../manufacturer",
+                            text, sizeof text) ||
+            !string_equals((string_address)text, NET_GADGET_MAKER) ||
+            !net_cable_read("/sys/class/net", name, "address", text, sizeof text))
+                return NET_CABLE_NONE;
+        return net_cable_hardware((string_address)text, hardware)
+                   ? NET_CABLE_COMPUTER
+                   : NET_CABLE_NONE;
+}
+
+#if MOONWATER_STRICT_NET < STRICT_TIGHT
+//      The /30 a cable's hardware address picks: 169.254.1.0 to
+//      169.254.254.252, the four addresses of one of them.
+static COLD p32 net_cable_pair(const p8 address_to hardware)
+{
+        p32 mixed = 2166136261u;
+
+        for (positive at = 0; at < 6; at++)
+                mixed = (mixed ^ hardware[at]) * 16777619u;
+        mixed %= 254u * 64u;
+        return 0xa9fe0000u | (mixed / 64u + 1u) << 8 | (mixed % 64u) << 2;
+}
+
+//      A link raised and given its end's address, when it is a Moonwater
+//      cable; anything else is left as it is.
+static COLD fn net_cable_take(b32 handle, p32 index, p32 flags,
+                              string_address name)
+{
+        p8 hardware[6];
+        p8 kind = net_cable_end(name, hardware);
+        p8 here[16];
+        p8 there[16];
+        p32 pair;
+        bipolar status;
+
+        if (kind == NET_CABLE_NONE)
+                return;
+        if (!(flags & IFF_UP))
+        {
+                status = netlink_link_up(handle, index);
+                if (status < 0)
+                {
+                        (void)net_refused((string_address) "cable link up", status);
+                        return;
+                }
+        }
+        pair = net_cable_pair(hardware);
+        status = netlink_address_lease(handle, index, pair + kind,
+                                       NET_CABLE_PREFIX, 0, true);
+        if (status == -EEXIST)
+                return;
+        if (status < 0)
+        {
+                (void)net_refused((string_address) "cable address", status);
+                return;
+        }
+        string_format(net_out, "ip: %w is a cable to %s: %s here, %s there\n",
+                      writer_terminal_quoted_name, name,
+                      kind == NET_CABLE_GADGET ? "a computer" : "a Moonwater device",
+                      net_host_text(here, pair + kind),
+                      net_host_text(there, pair + (NET_CABLE_GADGET +
+                                                   NET_CABLE_COMPUTER - kind)));
+        net_flush();
+}
+
+//      Every wired link that is a Moonwater cable, raised and addressed.
+static COLD fn net_cables(b32 handle)
+{
+        netlink_wired wired = {0};
+
+        if (netlink_wired_list(handle, address_of wired) >= 0)
+                for (positive at = 0; at < wired.count; at++)
+                        net_cable_take(handle, wired.link[at].index,
+                                       wired.link[at].flags,
+                                       (string_address)wired.link[at].name);
+        netlink_wired_forget(address_of wired);
+}
+#endif
+
 static COLD b32 net_auto(b32 handle, net_holding address_to held)
 {
         netlink_search search;
@@ -2858,6 +3063,22 @@ static COLD b32 net_auto(b32 handle, net_holding address_to held)
                                 return 1;
                         search.skip[search.skip_count++] = search.index;
                         continue;
+                }
+
+                //      The computer's end of a Moonwater cable is no way
+                //      out: the device at the other end serves no lease.
+                {
+                        p8 cable[6];
+
+                        if (net_cable_end((string_address)search.name, cable) ==
+                            NET_CABLE_COMPUTER)
+                        {
+                                if (search.skip_count >= 8)
+                                        return tried ? 1 : net_ip_refused("no interface to configure");
+                                search.skip[search.skip_count++] = search.index;
+                                tried--;
+                                continue;
+                        }
                 }
 
                 if (!search.has_hardware)
@@ -2977,6 +3198,9 @@ static COLD b32 net_reconfigure(b32 handle, net_holding address_to held)
 
                 return_if(status < 0, net_refused((string_address) "lease release", status));
         }
+#if MOONWATER_STRICT_NET < STRICT_TIGHT
+        net_cables(handle);
+#endif
 
         return net_auto(handle, held);
 }
@@ -3140,6 +3364,21 @@ static COLD bool net_link_event(netlink_header address_to header,
                 return net_link_removed(link->index, held);
         if (header->type != RTM_NEWLINK || (link->flags & IFF_LOOPBACK))
                 return false;
+#if MOONWATER_STRICT_NET < STRICT_TIGHT
+        //      A cable that appears while a lease is held is no news to the
+        //      lease, and is taken here: its link is raised and addressed.
+        {
+                netlink_link address_to named;
+                string_address name = netlink_link_name(header, address_of named);
+                bipolar route = name ? netlink_open_groups(0) : -1;
+
+                if (route >= 0)
+                {
+                        net_cable_take((b32)route, link->index, link->flags, name);
+                        socket_close((b32)route);
+                }
+        }
+#endif
         {
                 p32 downs = 0;
                 bool counted = netlink_link_carrier_downs(header,
@@ -3329,34 +3568,6 @@ static COLD bipolar net_watch_events(b32 events, netlink_buffer address_to messa
         such file, and the write is refused as the others would be.
 */
 #if MOONWATER_STRICT_NET >= STRICT_SAFE
-//      "directory/name/leaf" into `to`, or the empty path when it would not
-//      fit: the open of that path then fails, and nothing is written.
-static COLD fn net_sysctl_path(p8 address_to to, positive size,
-                               string_address directory, string_address name,
-                               string_address leaf)
-{
-        string_address parts[3] = {directory, name, leaf};
-        positive at = 0;
-
-        for (positive part = 0; part < 3; part++)
-        {
-                positive length = string_length(parts[part]);
-
-                if (!parts[part][0])
-                        continue;
-                if (at + length + 2 > size)
-                {
-                        to[0] = 0;
-                        return;
-                }
-                if (at)
-                        to[at++] = '/';
-                memory_copy(to + at, parts[part], length);
-                at += length;
-        }
-        to[at] = 0;
-}
-
 //      leaf, written in `all`, `default` and every interface the directory
 //      lists, or only the first two for the IPv4 switches the kernel copies.
 //      The listing is read to its end, however many interfaces there are:
@@ -3369,7 +3580,7 @@ static COLD fn net_sysctl_family(string_address directory, string_address leaf,
 
         for (positive at = 0; wide[at]; at++)
         {
-                net_sysctl_path(path, sizeof path, directory, wide[at], leaf);
+                net_kernel_path(path, sizeof path, directory, wide[at], leaf);
                 system_sysctl((string_address)path, value);
         }
         if (each)
@@ -3394,7 +3605,7 @@ static COLD fn net_sysctl_family(string_address directory, string_address leaf,
                         if (name[0] == '.' || string_equals(name, "all") ||
                             string_equals(name, "default"))
                                 continue;
-                        net_sysctl_path(path, sizeof path, directory, name,
+                        net_kernel_path(path, sizeof path, directory, name,
                                         leaf);
                         system_sysctl((string_address)path, value);
                 }
