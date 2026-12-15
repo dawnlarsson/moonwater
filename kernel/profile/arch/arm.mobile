@@ -879,8 +879,8 @@ CONFIG_EROFS_FS=y
 #> firmware ath10k/WCN3990/hw1.0/firmware-5.bin fef6539e0127579536bc977be57a90d018b83f2931fedc3a8870fbe38d6c4127
 #> firmware qca/crbtfw21.tlv 62ce092b55e5d4bd511a637b3d8b5d56bc9fb39b5fa9639ea0a54f161daff144
 #> firmware qca/crnv21.bin 274ac49ab207200629a4324cd9665184fc9339618c0ee78fa978f86bab20cfcd
-#> firmware_licence LICENSE.QualcommAtheros_ath10k ed133c50794fad9d337477e38ff5e3ac620c0cc85dce51c84aba33bbd0034b07
-#> firmware_licence NOTICE.qca ed133c50794fad9d337477e38ff5e3ac620c0cc85dce51c84aba33bbd0034b07
+#> firmware_licence LICENSE.QualcommAtheros_ath10k 337a55102138d7baa143ee4a4c6c91693e0113fece35d380b2a12109e8c23b3f
+#> firmware_licence NOTICE.qca 600276e0992c8e5a85300d605fb2db6132ffcf2a21ddcfd0e8566a19e0f491c3
 
 # The Lumia 950 and 950 XL (msm8992 and
 # msm8994, the Snapdragon 808 and 810) and the Surface Duo (sm8150). Their
