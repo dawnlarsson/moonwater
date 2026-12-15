@@ -143,6 +143,16 @@
 	};
 };
 
+/*
+ * toco's WCN3998 reports SoC 0x40020140, ROM 0x0201; its bluetooth partition
+ * carries that ROM's files as crnv21.bin and crbtfw21.tlv (with 11 and 20
+ * beside them), while btqca's WCN3998 naming asks for crbtfw01.tlv, which no
+ * partition has. NVM first, then the rampatch, as hci_qca reads them.
+ */
+&bluetooth {
+	firmware-name = "crnv21.bin", "crbtfw21.tlv";
+};
+
 &battery {
 	charge-full-design-microamp-hours = <5260000>;
 };
