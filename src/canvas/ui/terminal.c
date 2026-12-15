@@ -95,6 +95,8 @@ static struct
         unsigned int caret_at[2], caret_cover[2], caret_marks[2];
         b32 caret_block[2];
         unsigned int address_to rec_whole, address_to rec_grid;
+        int pane_x, pane_y; // the pane's place in the window while one is drawn or takes an event (terminal_pane_enter), else 0
+        b32 panes_drawn;    // the last frame was the panes' (terminal_panes_frame): the one grid's next frame starts afresh
         b32 list_lost;
         unsigned long list_lost_key;
         unsigned int list_lost_frames;
@@ -107,7 +109,8 @@ struct terminal_tab_slot
         b32 master;
         bipolar child;
         b32 gone, sync_held;
-        unsigned int view;
+        unsigned int view, view_skip;
+        struct ui_scroll bar;
         positive drain_until;
         /* the tab's name: the title a program set (OSC 0 or 2), which is the tab's name only while the process group that set it is
            in front, else the program in front (its comm), or the folder of a shell in front */
@@ -130,15 +133,34 @@ static unsigned int terminal_tab_bar_h(void)
         return !terminal.reading ? (unsigned int)ui_dev(&terminal.ui, 32) : 0u;
 }
 
-static void terminal_tab_save(int idx)
+/* A tab's own, beside its cells (term_state): its far end and shell, where its view is in the kept lines and its scroll bar. The one
+   loaded is in term.c's globals and the terminal's; the others are kept in their slots. */
+static void terminal_slot_save(struct terminal_tab_slot address_to t)
 {
-        if (idx < 0 || idx >= terminal_tabs.count)
-                return;
-        struct terminal_tab_slot address_to t = &terminal_tabs.slot[idx];
         term_state_save(&t->state);
         t->master = terminal.master, t->child = terminal.child, t->gone = terminal.gone;
-        t->view = terminal.view, t->sync_held = terminal.sync_held, t->drain_until = terminal.drain_until;
+        t->view = terminal.view, t->view_skip = terminal.view_skip, t->bar = terminal.bar;
+        t->sync_held = terminal.sync_held, t->drain_until = terminal.drain_until;
 }
+
+static void terminal_slot_load(const struct terminal_tab_slot address_to t)
+{
+        term_state_load(&t->state);
+        terminal.master = t->master, terminal.child = t->child, terminal.gone = t->gone;
+        terminal.view = t->view, terminal.view_skip = t->view_skip, terminal.bar = t->bar;
+        terminal.sync_held = t->sync_held, terminal.drain_until = t->drain_until;
+}
+
+static void terminal_tab_save(int idx)
+{
+        if (idx >= 0 && idx < terminal_tabs.count)
+                terminal_slot_save(&terminal_tabs.slot[idx]);
+}
+
+/* Another tab's state loaded for a moment (its pane drawn, an event under the pointer over it): terminal_tab_home puts it back and
+   loads the front tab's again. */
+static void terminal_tab_visit(int tid) { terminal_tab_save(terminal_tabs.active), terminal_slot_load(&terminal_tabs.slot[tid]); }
+static void terminal_tab_home(int tid) { terminal_tab_save(tid), terminal_slot_load(&terminal_tabs.slot[terminal_tabs.active]); }
 
 static void terminal_configure(b32 master, unsigned int width, unsigned int height);
 static void terminal_title_of(int tid, b32 master, bipolar shell);
@@ -150,9 +172,7 @@ static void terminal_tab_switch(int idx)
         terminal_tab_save(terminal_tabs.active);
         terminal_tabs.active = idx;
         struct terminal_tab_slot address_to t = &terminal_tabs.slot[idx];
-        term_state_load(&t->state);
-        terminal.master = t->master, terminal.child = t->child, terminal.gone = t->gone;
-        terminal.view = t->view, terminal.sync_held = t->sync_held, terminal.drain_until = t->drain_until;
+        terminal_slot_load(t);
         terminal.pressed = false;
         terminal.sel.dragging = false;
         terminal.sel.handles = terminal.sel.bar = false;
@@ -527,6 +547,7 @@ static unsigned int terminal_top(unsigned int view, unsigned int address_to skip
 #define TERMINAL_SUMS 4096
 static unsigned int terminal_sums[TERMINAL_SUMS], terminal_sums_base, terminal_sums_end, terminal_sums_grid[4];
 static b32 terminal_sums_valid;
+static const struct window address_to terminal_sums_of; // the cells the sums are of: each tab has its own
 
 static b32 terminal_sums_sync(void)
 {
@@ -537,8 +558,9 @@ static b32 terminal_sums_sync(void)
                 return false;
         screen = head - oldest > ROWS ? head - ROWS : oldest;
         if (!terminal_sums_valid || oldest < terminal_sums_base || oldest > terminal_sums_end || screen < terminal_sums_end ||
-            memory_compare(grid, terminal_sums_grid, sizeof(grid)))
+            memory_compare(grid, terminal_sums_grid, sizeof(grid)) || terminal_sums_of != window)
         {
+                terminal_sums_of = window;
                 terminal_sums_base = terminal_sums_end = oldest;
                 terminal_sums[oldest % TERMINAL_SUMS] = 0;
                 memory_copy(terminal_sums_grid, grid, sizeof(grid));
@@ -1398,9 +1420,9 @@ static unsigned long terminal_tabs_key(void)
 
 /* The tab bar: no ground of its own. Row 0's ground is put down under it again (it may hold the last draw's tabs, or the stretch's
    picture), and the tabs go over it in the ink the cells there would be read in. */
-static void terminal_tabs_paint(unsigned int address_to whole, const struct window_cell address_to frame)
+/* the tabs and the add buttons are the window's: the compositor's grab band at the top leaves them to it (grab_skip) */
+static void terminal_grab_skip(void)
 {
-        /* the tabs and the add button are the window's: the compositor's grab band at the top leaves them to it (grab_skip) */
         if (terminal.own.table)
         {
                 struct ui measure = terminal_kit(null);
@@ -1409,6 +1431,11 @@ static void terminal_tabs_paint(unsigned int address_to whole, const struct wind
 
                 __atomic_store_n(&terminal.own.table->grab_skip[terminal.own.row], (unsigned int)(reach > 0 ? reach : 0), __ATOMIC_RELEASE);
         }
+}
+
+static void terminal_tabs_paint(unsigned int address_to whole, const struct window_cell address_to frame)
+{
+        terminal_grab_skip();
 
         unsigned int tbh = terminal_tab_bar_h(), grid_end = terminal.pad + COLUMNS * terminal.cell_w;
         unsigned int paper;
@@ -1424,7 +1451,6 @@ static void terminal_tabs_paint(unsigned int address_to whole, const struct wind
                 terminal_fill(whole, (int)grid_end, 0, terminal.width - grid_end, tbh, terminal_ground(frame, 0, COLUMNS - 1), false);
         paper = terminal_ground(frame, 0, 0) & 0xffffffu;
         ops.ground = paper ? paper : 0x010101u; // the glass's mean, or the cells' paper: the dock reads its inks from it (ui_dock_ws_inks_for)
-        terminal_tabs.dock.flags |= UI_TAB_NO_DOCK;
         ui_dock_ws_draw(&kit, &terminal_tabs.dock, 0, 0, (int)terminal.width, (int)tbh, &ops);
 }
 
@@ -1618,6 +1644,193 @@ static void terminal_damage_add(int address_to x1, int address_to y1, int addres
         if (b > *y2) *y2 = b;
 }
 
+/* ---- panes: the tabs side by side or one over another, each its own cells ---- */
+
+/* The window shows its tabs in panes (the dock split, or a tab dragged over it, its drop places shown over the cells): every frame is
+   drawn whole by the dock, each pane's front tab drawn in it (terminal_pane_draw_cb). One pane and no drag is the one grid's own
+   frame (terminal_frame), which draws only what changed. */
+static b32 terminal_panes(void)
+{
+        return !terminal.reading && terminal_tabs.count > 0 && (terminal_tabs.dock.dragging || ui_dock_ws_split(&terminal_tabs.dock));
+}
+
+struct terminal_place
+{
+        unsigned int width, height, pad, pad_y, pitch;
+        int pane_x, pane_y;
+};
+
+/* The terminal's geometry made a pane's, w by h at (x, y) in what it was: the loaded tab's cells inside the margins, the rows' leftover
+   height shared above and below them, as the window's one grid has it. terminal_pane_leave puts the geometry back. */
+static void terminal_pane_enter(struct terminal_place address_to was, int x, int y, unsigned int w, unsigned int h, unsigned int pitch)
+{
+        unsigned int used = 2 * terminal.margin + ROWS * terminal.cell_h;
+
+        *was = (struct terminal_place){terminal.width, terminal.height, terminal.pad, terminal.pad_y, terminal.pitch, terminal.pane_x, terminal.pane_y};
+        terminal.width = w, terminal.height = h, terminal.pitch = pitch, terminal.pad = terminal.margin;
+        terminal.pad_y = terminal.margin + (h > used ? (h - used) / 2 : 0);
+        terminal.pane_x = was->pane_x + x, terminal.pane_y = was->pane_y + y;
+}
+
+static void terminal_pane_leave(const struct terminal_place address_to was)
+{
+        terminal.width = was->width, terminal.height = was->height, terminal.pad = was->pad, terminal.pad_y = was->pad_y;
+        terminal.pitch = was->pitch, terminal.pane_x = was->pane_x, terminal.pane_y = was->pane_y;
+}
+
+// The loaded tab's cells sized to a pane w by h: the columns and rows that fit inside its margins, the shell told when they change.
+static void terminal_pane_fit(unsigned int w, unsigned int h)
+{
+        unsigned int margin = terminal.margin, columns, rows;
+
+        columns = w > margin + terminal.cell_w ? (w - margin) / terminal.cell_w : 1;
+        rows = h > 2 * margin + terminal.cell_h ? (h - 2 * margin) / terminal.cell_h : 1;
+        rows = min(rows, window->history);
+        if (columns == window->columns && rows == window->rows)
+                return;
+        window->columns = columns, window->rows = rows;
+        regrid(-1);
+        grid_tell(terminal.master);
+        terminal_view_clamp();
+}
+
+static struct window_cell address_to terminal_pane_cells;
+static positive terminal_pane_room;
+
+/* The loaded tab's cells drawn whole in a pane of ui's picture, w by h at (x, y): its rows, its margins, its scroll bar and, for the
+   front pane (the one the keys go to), its selection and caret; the others are drawn as an unfocused window's. Pixels, or recorded
+   when ui records (the scene's origin moved to the pane). Every terminal's tabs draw here, the editor's as the terminal's. */
+static void terminal_pane_paint(struct ui address_to ui, int x, int y, int w, int h, b32 front)
+{
+        struct terminal_place was;
+        struct ui_scene address_to scene = ui->scene, address_to had = terminal.ui.scene;
+        unsigned int address_to rec_whole = terminal.rec_whole, address_to rec_grid = terminal.rec_grid, address_to sub;
+        unsigned int first, shown_rows, total, rows;
+        b32 focused = terminal.focused;
+        p64 anchor = terminal.sel_anchor, active = terminal.sel_active;
+        positive cells = (positive)ROWS * COLUMNS;
+
+        if (w <= 0 || h <= 0 || !ui->pixels || !array_store_reserve(terminal_pane_cells, terminal_pane_room, 0, cells, 4096))
+                return;
+        terminal_pane_enter(&was, x, y, (unsigned int)w, (unsigned int)h, (unsigned int)ui->pitch);
+        sub = ui->pixels + (positive)y * ui->pitch + (positive)x;
+        terminal.ui.scene = scene;
+        if (scene)
+                scene->ox += x, scene->oy += y, terminal.rec_whole = sub, terminal.rec_grid = terminal_grid(sub);
+        if (!front)
+                terminal.focused = false, terminal.sel_anchor = terminal.sel_active = 0;
+        terminal_view_clamp();
+        terminal_build(terminal_pane_cells);
+        terminal_caret_frame();
+        terminal_extent(&first, &shown_rows, &total);
+        rows = min(ROWS, (unsigned int)TERMINAL_SPAN_ROWS);
+        for (unsigned int row = 0; row < rows; row++)
+                terminal_span_first[row] = 0, terminal_span_last[row] = (unsigned short)COLUMNS;
+        {
+                struct terminal_banding banding = {terminal_grid(sub), sub, terminal_pane_cells, null, rows, 1, true};
+
+                if (scene)
+                        terminal_rows_draw(&terminal_painters[0], &banding, 0, rows);
+                else
+                        terminal_cells_draw(&banding, (positive)rows * COLUMNS);
+        }
+        terminal_bar(sub, terminal_pane_cells, first, shown_rows, total);
+        if (front && terminal_overlay_wanted())
+        {
+                if (scene)
+                        scene->ox += (int)terminal.pad, scene->oy += (int)terminal.pad_y;
+                terminal_overlay(sub, 0);
+                if (scene)
+                        scene->ox -= (int)terminal.pad, scene->oy -= (int)terminal.pad_y;
+        }
+        if (scene)
+                scene->ox -= x, scene->oy -= y;
+        terminal.focused = focused, terminal.sel_anchor = anchor, terminal.sel_active = active;
+        terminal.rec_whole = rec_whole, terminal.rec_grid = rec_grid, terminal.ui.scene = had;
+        terminal_pane_leave(&was);
+}
+
+static int terminal_panes_slot;
+
+// A pane of the window's dock: its front tab's cells sized to it and drawn in it, the tab loaded for it when it is not the front one.
+static void terminal_pane_draw_cb(struct ui address_to ui, int tid, int x, int y, int w, int h)
+{
+        b32 visit = tid != terminal_tabs.active;
+
+        if (tid < 0 || tid >= terminal_tabs.count || w <= 0 || h <= 0)
+                return;
+        if (visit)
+                terminal_tab_visit(tid);
+        terminal_pane_fit((unsigned int)w, (unsigned int)h);
+        if (!synchronized_output)
+                cursor_show();
+        terminal_pane_paint(ui, x, y, w, h, !visit);
+        if (visit)
+                terminal_tab_home(tid);
+        else
+                terminal_caret_store((unsigned int)terminal_panes_slot);
+}
+
+static void terminal_panes_draw(unsigned int address_to whole, int slot)
+{
+        struct ui kit;
+        struct ui_dock_ws_ops ops = terminal_dock_ops();
+        unsigned int paper = terminal_default_paper();
+
+        terminal.ui.width = (int)terminal.width, terminal.ui.height = (int)terminal.height, terminal.ui.pitch = terminal.pitch;
+        terminal.ui.top = 0, terminal.ui.bottom = (int)terminal.height;
+        kit = terminal_kit(whole);
+        terminal.rec_whole = whole, terminal.rec_grid = null;
+        terminal_fill(whole, 0, 0, terminal.width, terminal.height, paper, false); // the cells' own ground: on glass, clear
+        terminal_grab_skip();
+        ops.ground = paper ? paper : 0x010101u;
+        ops.tab_draw = terminal_pane_draw_cb;
+        terminal_panes_slot = slot;
+        ui_dock_ws_draw(&kit, &terminal_tabs.dock, 0, 0, (int)terminal.width, (int)terminal.height, &ops);
+        terminal.rec_whole = null;
+        // the caret the blink is told against is the front pane's, whichever pane was drawn last
+        terminal_caret_index = terminal.caret_at[slot], terminal_caret_cover = terminal.caret_cover[slot];
+        terminal_caret_block = terminal.caret_block[slot], terminal_caret_marks = terminal.caret_marks[slot];
+}
+
+static b32 terminal_panes_shown(int slot)
+{
+        terminal.valid[0] = terminal.valid[1] = 0, terminal.margin_spoiled[0] = terminal.margin_spoiled[1] = true;
+        terminal.shift[0] = terminal.shift[1] = 0, terminal.stretched[0] = terminal.stretched[1] = false;
+        terminal.forced = false, terminal.shown = slot, terminal.panes_drawn = true;
+        return true;
+}
+
+static b32 terminal_panes_frame(void)
+{
+        struct windows address_to table = terminal.own.table;
+        unsigned int own = terminal.own.row;
+        int slot;
+
+        if ((slot = terminal_next()) < 0)
+                return false;
+        if (windows_ready(&terminal.own) && ui_list_wanted(&terminal.own) && ui_list_frame_begin())
+        {
+                terminal_panes_draw(windows_buffer(table, own, 0), 0);
+                if (ui_list_frame_end(&terminal.own, (int)terminal.width, (int)terminal.height, null))
+                        return terminal_panes_shown(0);
+        }
+        terminal_panes_draw(windows_buffer(table, own, (unsigned int)slot), slot);
+        table->damage_x[own] = table->damage_y[own] = 0, table->damage_width[own] = terminal.width, table->damage_height[own] = terminal.height;
+        table->width[own] = terminal.width, table->height[own] = terminal.height;
+        windows_show(&terminal.own, (unsigned int)slot);
+        return terminal_panes_shown(slot);
+}
+
+/* The panes are gone (one is left and no tab is dragged): the front tab's cells sized to the whole window again, and the one grid's
+   frames made for them, drawn whole next. */
+static void terminal_panes_left(void)
+{
+        terminal.panes_drawn = false;
+        terminal_configure(terminal.master, terminal.width, terminal.height);
+        terminal_frames();
+}
+
 static b32 terminal_frame(void)
 {
         int slot, front, x1 = 0x7fffffff, y1 = 0x7fffffff, x2 = 0, y2 = 0, shift, pull;
@@ -1629,6 +1842,10 @@ static b32 terminal_frame(void)
         unsigned long tabs_key = 0;
         positive changed = 0;
 
+        if (terminal_panes())
+                return terminal_panes_frame();
+        if (terminal.panes_drawn)
+                terminal_panes_left();
         if (ink != terminal.painted_ink || paper != terminal.painted_paper)
                 terminal.valid[0] = terminal.valid[1] = 0, terminal.painted_ink = ink, terminal.painted_paper = paper;
         if ((slot = terminal_next()) < 0)
@@ -1857,6 +2074,14 @@ static void terminal_open(unsigned int wide, unsigned int high, unsigned int lef
 static void terminal_configure(b32 master, unsigned int width, unsigned int height)
 {
         struct windows address_to table = terminal.own.table;
+
+        /* split into panes, the window is as large as it is made, and each pane's tab is sized to its pane as it is drawn */
+        if (!terminal.reading && ui_dock_ws_split(&terminal_tabs.dock))
+        {
+                terminal.width = min(width, table->output_width), terminal.height = min(height, table->output_height);
+                terminal.valid[0] = terminal.valid[1] = 0, terminal.dirty = true;
+                return;
+        }
         unsigned int columns = max(terminal_columns(width), 1u), rows = min(max(terminal_rows(height), 1u), window->history);
         unsigned int pixels_h, pixels_w = terminal_pixels(columns, rows, &pixels_h);
 
@@ -2415,7 +2640,7 @@ static b32 terminal_select_event(const struct window_event address_to event, b32
         if (event->type == WINDOW_EVENT_BUTTON && event->a == UI_POINTER_RIGHT)
         {
                 if (event->flags & WINDOW_KEY_DOWN)
-                        terminal_menu_open(ui_kit.pointer_x, ui_kit.pointer_y, ui_kit_touch);
+                        terminal_menu_open(ui_kit.pointer_x + terminal.pane_x, ui_kit.pointer_y + terminal.pane_y, ui_kit_touch);
                 return true;
         }
         if (event->type == WINDOW_EVENT_BUTTON && event->a == UI_POINTER_LEFT)
@@ -2868,6 +3093,8 @@ static void terminal_drain_background(void)
                         terminal_tab_save(cur), swapped = true;
                 term_state_load(&t->state);
                 b32 drew = term_drain(t->master, &t->gone, TERMINAL_BUDGET);
+                if ((drew || t->gone) && ui_dock_ws_shown(&terminal_tabs.dock, i))
+                        terminal.dirty = true; // its pane is on show
                 if (!t->gone && !term_send(t->master))
                         t->gone = true;
                 if (!t->gone && ((drew && (positive)ui_kit.now - t->title_at >= terminal_period()) || title_said != t->title_seen))
@@ -2930,6 +3157,53 @@ static void terminal_on_pass(void)
                 terminal_modes_read(terminal.master, (positive)ui_kit.now);
 }
 
+/* An event for a pane's cells, its geometry the terminal's and the pointer's place made the pane's while it is taken
+   (terminal_receive): rect is the pane's in the window. */
+static b32 terminal_pane_receive(const struct window_event address_to event, const int rect[4], b32 address_to dirty)
+{
+        struct terminal_place was;
+        struct window_event here = *event;
+        b32 kept;
+
+        terminal_pane_enter(&was, rect[0], rect[1], (unsigned int)rect[2], (unsigned int)rect[3], terminal.pitch);
+        ui_kit.pointer_x -= rect[0], ui_kit.pointer_y -= rect[1];
+        if (event->type == WINDOW_EVENT_MOTION)
+                here.a -= rect[0], here.b -= rect[1];
+        kept = terminal_receive(terminal.master, &here, dirty);
+        ui_kit.pointer_x += rect[0], ui_kit.pointer_y += rect[1];
+        terminal_pane_leave(&was);
+        return kept;
+}
+
+/* Split into panes, the keys go to the front tab's pane, and the pointer to the pane under it: a press there has made its tab the
+   front one (the dock's), and a drag begun in a pane (a selection, the scroll bar, a program's own) stays the front pane's. The wheel
+   and the pointer's moves over another pane are that tab's, its state loaded for them. */
+static b32 terminal_panes_receive(const struct window_event address_to event)
+{
+        struct ui_dock_ws address_to ws = &terminal_tabs.dock;
+        int rect[4], tid = terminal_tabs.active, px = ui_kit.pointer_x, py = ui_kit.pointer_y;
+        b32 pointer = event->type == WINDOW_EVENT_MOTION || event->type == WINDOW_EVENT_BUTTON || event->type == WINDOW_EVENT_WHEEL;
+        b32 held = terminal.sel.dragging || terminal.sel.finger || terminal.bar.held || terminal.pressed || terminal.finger.down, kept;
+
+        if (terminal.reading || !ui_dock_ws_split(ws))
+                return terminal.reading ? klog_receive(event, &terminal.dirty) : terminal_receive(terminal.master, event, &terminal.dirty);
+        if (event->type == WINDOW_EVENT_MOTION)
+                px = (int)event->a, py = (int)event->b;
+        if (pointer && !held)
+                tid = ui_dock_ws_pane_at(&terminal.ui, ws, px, py, (int)terminal.width, (int)terminal.height, rect);
+        else if (ui_dock_ws_pane_of(&terminal.ui, ws, tid, (int)terminal.width, (int)terminal.height, rect) < 0)
+                return terminal_receive(terminal.master, event, &terminal.dirty);
+        if (tid < 0 || tid >= terminal_tabs.count)
+                return true; // over a bar or a gutter: the dock's
+        if (tid == terminal_tabs.active)
+                return terminal_pane_receive(event, rect, &terminal.dirty);
+        terminal_tab_visit(tid);
+        if (!(kept = terminal_pane_receive(event, rect, &terminal.dirty)))
+                terminal.gone = true;
+        terminal_tab_home(tid);
+        return true;
+}
+
 static b32 terminal_on_event(const struct window_event address_to event)
 {
         int zoom = ui_zoom_key(event);
@@ -2937,11 +3211,9 @@ static b32 terminal_on_event(const struct window_event address_to event)
         if (!terminal.reading && terminal_tabs.count > 0)
         {
                 struct ui_dock_ws_ops ops = terminal_dock_ops();
-                unsigned int tbh = terminal_tab_bar_h();
-                terminal_tabs.dock.flags |= UI_TAB_NO_DOCK;
                 if (ui_dock_ws_key(&terminal_tabs.dock, event, &ops))
                         return true;
-                if (ui_dock_ws_event(&terminal.ui, &terminal_tabs.dock, 0, 0, (int)terminal.width, (int)tbh,
+                if (ui_dock_ws_event(&terminal.ui, &terminal_tabs.dock, 0, 0, (int)terminal.width, (int)terminal.height,
                                      (int)terminal.width, (int)terminal.height, event, &ops))
                         return true;
         }
@@ -2956,8 +3228,7 @@ static b32 terminal_on_event(const struct window_event address_to event)
                         terminal.phase = TERMINAL_DONE;
                 return true;
         }
-        if (terminal.phase == TERMINAL_RUNNING &&
-            !(terminal.reading ? klog_receive(event, &terminal.dirty) : terminal_receive(terminal.master, event, &terminal.dirty)))
+        if (terminal.phase == TERMINAL_RUNNING && !terminal_panes_receive(event))
                 terminal.gone = true;
         return true;
 }
@@ -3143,6 +3414,28 @@ static long terminal_tick(long timeout, long address_to other)
                         terminal.drain_until = 0;
         }
         timeout = ui_timeout_min(timeout, hold);
+        struct terminal_place place;
+        int rect[4];
+        b32 placed = !terminal.reading && ui_dock_ws_split(&terminal_tabs.dock) &&
+                     ui_dock_ws_pane_of(&terminal.ui, &terminal_tabs.dock, terminal_tabs.active, (int)terminal.width, (int)terminal.height, rect) >= 0;
+        if (placed)
+        {
+                /* the other panes' scroll bars run on as the front one's does, each in its own pane */
+                for (int i = 0; i < terminal_tabs.count; i++)
+                {
+                        int at[4];
+                        if (i == terminal_tabs.active || !ui_body_going(&terminal_tabs.slot[i].bar.body) ||
+                            ui_dock_ws_pane_of(&terminal.ui, &terminal_tabs.dock, i, (int)terminal.width, (int)terminal.height, at) < 0)
+                                continue;
+                        terminal_tab_visit(i);
+                        terminal_pane_enter(&place, at[0], at[1], (unsigned int)at[2], (unsigned int)at[3], terminal.pitch);
+                        terminal_bar_step();
+                        terminal_pane_leave(&place);
+                        terminal_tab_home(i);
+                        timeout = ui_timeout_min(timeout, ui_kit_frame_ns());
+                }
+                terminal_pane_enter(&place, rect[0], rect[1], (unsigned int)rect[2], (unsigned int)rect[3], terminal.pitch);
+        }
         if (ui_body_going(&terminal.bar.body))
                 terminal_bar_step(), timeout = ui_timeout_min(timeout, ui_kit_frame_ns());
         if (ui_body_going(&terminal.alt))
@@ -3159,6 +3452,8 @@ static long terminal_tick(long timeout, long address_to other)
                 timeout = ui_deadline_wait(timeout, (b64)ui_kit.now, (b64)due);
         if ((due = terminal_select_autoscroll((positive)ui_kit.now, &terminal.dirty)))
                 timeout = ui_deadline_wait(timeout, (b64)ui_kit.now, (b64)due);
+        if (placed)
+                terminal_pane_leave(&place);
         if (terminal.title_owed)
                 timeout = ui_deadline_wait(timeout, (b64)ui_kit.now, (b64)(terminal.title_at + terminal_period()));
         terminal_caret_step((positive)ui_kit.now, &timeout);
@@ -3260,7 +3555,6 @@ static int terminal_start(void)
         terminal_tabs.count = 1, terminal_tabs.active = 0;
         terminal_tabs.max_cols = max_columns, terminal_tabs.history = history;
         ui_dock_ws_init(&terminal_tabs.dock);
-        terminal_tabs.dock.flags = UI_TAB_NO_DOCK;
         ui_dock_ws_add_tab(&terminal_tabs.dock, 0);
         terminal_tab_save(0);
         terminal.dirty = true, terminal.phase = TERMINAL_RUNNING;

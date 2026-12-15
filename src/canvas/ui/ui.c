@@ -32635,11 +32635,6 @@ enum ui_dock_tab_kind
         UI_DOCK_TAB_CUSTOM = 3,
 };
 
-// A dock's opt-outs (struct ui_dock_ws flags); 0 is every behaviour on.
-#define UI_TAB_NO_REORDER 1u
-#define UI_TAB_NO_TEAR_OFF 2u
-#define UI_TAB_NO_DOCK 4u
-
 struct ui_dock_ws
 {
         struct ui_dock_node nodes[UI_DOCK_MAX_NODES];
@@ -32651,7 +32646,6 @@ struct ui_dock_ws
         int hover_node, hover_tab, hover_close, hover_add;
         int drag_grab;        // the pointer's x less the pressed tab's left: a dragged tab stays under the finger where it was taken
         int arm_how, arm_tid; // a close armed by a press (1: the cross, 2: the middle button), done by the release over the same tab
-        unsigned char flags; // optional opt-out: UI_TAB_NO_REORDER / UI_TAB_NO_TEAR_OFF / UI_TAB_NO_DOCK (0 = all enabled)
 };
 
 struct ui_dock_ws_ops
@@ -33025,6 +33019,66 @@ static int ui_dock_ws_reach(struct ui address_to ui, struct ui_dock_ws address_t
         return reach;
 }
 
+// Whether the workspace shows more than one leaf: its panes are side by side or one over another.
+static b32 ui_dock_ws_split(const struct ui_dock_ws address_to ws)
+{
+        return ws->root >= 0 && ws->root < UI_DOCK_MAX_NODES && ws->nodes[ws->root].kind == UI_DOCK_SPLIT;
+}
+
+/* The panes: a leaf's content, below its bar, where its front tab draws (as ui_dock_ws_draw gives it to ops->tab_draw). The workspace
+   laid over aw by ah; a pane in its own coordinates, x, y, w, h in rect. ui_dock_ws_pane_of: the pane tid is in front of, its leaf, or -1
+   when tid is behind another tab or in no leaf. ui_dock_ws_pane_at: the tab in front of the pane under (lx, ly), or -1 over a bar, a
+   gutter or nothing. */
+static b32 ui_dock_ws_pane_rect(struct ui address_to ui, const struct ui_dock_ws address_to ws, int leaf, int rect[4])
+{
+        int tab_h = ui_dev(ui, 32);
+
+        if (leaf < 0 || leaf >= UI_DOCK_MAX_NODES || ws->nodes[leaf].kind != UI_DOCK_TABS || !ws->nodes[leaf].ntabs ||
+            ws->rects[leaf * 4 + 2] <= 0 || ws->rects[leaf * 4 + 3] <= tab_h)
+                return false;
+        rect[0] = ws->rects[leaf * 4 + 0], rect[1] = ws->rects[leaf * 4 + 1] + tab_h;
+        rect[2] = ws->rects[leaf * 4 + 2], rect[3] = ws->rects[leaf * 4 + 3] - tab_h;
+        return true;
+}
+
+static int ui_dock_ws_front(const struct ui_dock_ws address_to ws, int leaf)
+{
+        const struct ui_dock_node address_to n = &ws->nodes[leaf];
+
+        return (int)n->tabs[n->active < n->ntabs ? n->active : 0];
+}
+
+static int ui_dock_ws_pane_of(struct ui address_to ui, struct ui_dock_ws address_to ws, int tid, int aw, int ah, int rect[4])
+{
+        if (ws->root < 0 || ws->root >= UI_DOCK_MAX_NODES)
+                return -1;
+        ui_dock_layout(ws->nodes, (ui_u32)ws->root, aw, ah, ui_dock_ws_gutter(ui), ws->rects);
+        for (int i = 0; i < UI_DOCK_MAX_NODES; i++)
+                if (ui_dock_ws_pane_rect(ui, ws, i, rect) && ui_dock_ws_front(ws, i) == tid)
+                        return i;
+        return -1;
+}
+
+static int ui_dock_ws_pane_at(struct ui address_to ui, struct ui_dock_ws address_to ws, int lx, int ly, int aw, int ah, int rect[4])
+{
+        if (ws->root < 0 || ws->root >= UI_DOCK_MAX_NODES)
+                return -1;
+        ui_dock_layout(ws->nodes, (ui_u32)ws->root, aw, ah, ui_dock_ws_gutter(ui), ws->rects);
+        for (int i = 0; i < UI_DOCK_MAX_NODES; i++)
+                if (ui_dock_ws_pane_rect(ui, ws, i, rect) && lx >= rect[0] && ly >= rect[1] && lx < rect[0] + rect[2] && ly < rect[1] + rect[3])
+                        return ui_dock_ws_front(ws, i);
+        return -1;
+}
+
+// Whether tab tid is in front of a leaf: on show in a pane.
+static b32 ui_dock_ws_shown(const struct ui_dock_ws address_to ws, int tid)
+{
+        for (int i = 0; i < UI_DOCK_MAX_NODES; i++)
+                if (ws->nodes[i].kind == UI_DOCK_TABS && ws->nodes[i].ntabs && ui_dock_ws_front(ws, i) == tid)
+                        return true;
+        return false;
+}
+
 // The tab under (lx, ly), the workspace's own coordinates: its id (-1: none), its leaf and place on the bar, whether (lx) is on the
 // close button's reach at its right, and the leaf whose add button is there (-1: none).
 static int ui_dock_ws_tab_under(struct ui address_to ui, const struct ui_dock_ws address_to ws, const struct ui_dock_ws_ops address_to ops, int aw,
@@ -33289,7 +33343,7 @@ static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_t
                         if (ws->dragging)
                         {
                                 ws->tear_off = false, ws->drop_idx = -1;
-                                if (!(ws->flags & UI_TAB_NO_TEAR_OFF) && ops->on_tear_off && ops->tab_count > 1 &&
+                                if (ops->on_tear_off && ops->tab_count > 1 &&
                                     ((int)event->a < 0 || (int)event->b < 0 || (int)event->a >= win_w || (int)event->b >= win_h))
                                 {
                                         /* out of the window: the tab is a window of its own at once, under the pointer where the tab
@@ -33306,8 +33360,7 @@ static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_t
                                 struct ui_dock_ws_bar b;
                                 ui_u32 hk = ui_dock_hit(ws->nodes, ws->rects, UI_DOCK_MAX_NODES, tab_h, tab_w, gutter, lx, ly, &ho);
                                 b32 own_bar = (hk == UI_DOCK_HIT_TAB || hk == UI_DOCK_HIT_BAR_FREE) && ho.node == ws->drag_node;
-                                if (!(ws->flags & UI_TAB_NO_REORDER) && (own_bar || (ws->flags & UI_TAB_NO_DOCK)) &&
-                                    ui_dock_ws_bar_of(ui, ws, ops, ws->drag_node, aw, &b))
+                                if (own_bar && ui_dock_ws_bar_of(ui, ws, ops, ws->drag_node, aw, &b))
                                 {
                                         int src = -1;
                                         for (int k = 0; k < b.ntabs; k++)
@@ -33318,7 +33371,7 @@ static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_t
                                         ws->drop_idx = ui_dock_ws_slot(&b, src, middle);
                                 }
                                 else if (hk != UI_DOCK_HIT_NONE && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES &&
-                                         ws->nodes[ho.node].kind == UI_DOCK_TABS && !(ws->flags & UI_TAB_NO_DOCK))
+                                         ws->nodes[ho.node].kind == UI_DOCK_TABS)
                                 {
                                         ws->drop_node = ho.node;
                                         ws->drop_zone = (hk == UI_DOCK_HIT_TAB || hk == UI_DOCK_HIT_BAR_FREE)
