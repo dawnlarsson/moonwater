@@ -2045,11 +2045,27 @@ static void icons_eject_chosen(void);
 static int icons_drag_preview_paint(int action, unsigned int items, unsigned int kind, int on_desktop, const p8 *uris, positive uri_len,
                                     unsigned int **pixels_io, unsigned long *bytes_io, unsigned long *pitch_out, int *w_out, int *h_out);
 
+// The keys a phone's own buttons send for its navigation (linux/input-event-codes.h): Back, and Home. In mobile mode Back is
+// Escape, which every window of the kit takes as back or cancel, and Home goes to the home screen (mobile.c).
+#define COMPOSITOR_KEY_BACK 158u
+#define COMPOSITOR_KEY_HOMEPAGE 172u
+
 static void compositor_key(unsigned int at, unsigned int code, int value, positive reported)
 {
-        unsigned int bit = km_held_bit(code), characters[2] = {0, 0}, flags, modifiers, chord, mods4;
+        unsigned int bit, characters[2] = {0, 0}, flags, modifiers, chord, mods4;
         int count, target;
 
+        if (compositor.mobile && (code == COMPOSITOR_KEY_BACK || code == COMPOSITOR_KEY_HOMEPAGE))
+        {
+                if (code == COMPOSITOR_KEY_HOMEPAGE)
+                {
+                        if (value == 1)
+                                compositor_mobile_home(compositor_space_current_screen());
+                        return;
+                }
+                code = CK_KEY_ESC;
+        }
+        bit = km_held_bit(code);
         taskbar_moon_seen(clock_monotonic_nanoseconds());
         if (value == 1)
                 compositor_keytrace_read(code, reported, clock_monotonic_nanoseconds());
@@ -2966,7 +2982,11 @@ static int compositor_button_window(int under, unsigned int code, int alt)
         }
         if (alt && code == COMPOSITOR_BTN_RIGHT)
         {
-                int cx = compositor.x[under] + (int)compositor.w[under] / 2, cy = compositor.y[under] + (int)compositor.h[under] / 2;
+                int cx, cy;
+
+                if (compositor_bare())
+                        return 0;
+                cx = compositor.x[under] + (int)compositor.w[under] / 2, cy = compositor.y[under] + (int)compositor.h[under] / 2;
 
                 compositor_resize_begin(under, (px < cx ? COMPOSITOR_EDGE_LEFT : COMPOSITOR_EDGE_RIGHT) |
                                                    (py < cy ? COMPOSITOR_EDGE_TOP : COMPOSITOR_EDGE_BOTTOM));
@@ -2975,7 +2995,7 @@ static int compositor_button_window(int under, unsigned int code, int alt)
                 return 1;
         }
         // The kit's windows' band, or the bar Canvas found empty in a window that draws no frame of its own (compositor_controls_grabs).
-        band = !alt && code == COMPOSITOR_BTN_LEFT && !compositor.fullscreen[under] &&
+        band = !alt && code == COMPOSITOR_BTN_LEFT && !compositor.fullscreen[under] && !compositor_bare() &&
                ((!(compositor.asks[under] & WINDOW_NO_GRAB) &&
                  px >= compositor.x[under] && px < compositor.x[under] + (int)compositor.w[under] &&
                  py >= compositor.y[under] && py < compositor.y[under] + COMPOSITOR_GRAB * compositor.scale / 100 &&

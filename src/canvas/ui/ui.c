@@ -6876,6 +6876,26 @@ static fn ui_kit_text_take(const struct windows address_to table)
         ui_kit_settle();
 }
 
+// Whether Canvas draws no decoration on any window (mobile mode): then a window keeps no inset at its top right for a close button.
+static unsigned int ui_kit_bare;
+
+// The undecorated flag the table says, taken wherever the theme is: a change lays every control out again.
+static fn ui_kit_undecorated_take(const struct windows address_to table)
+{
+        unsigned int bare = table->undecorated ? 1u : 0u;
+
+        if (bare == ui_kit_bare)
+                return;
+        ui_kit_bare = bare;
+        ui_kit_settle();
+}
+
+// The inset a scroll region keeps from the window's top right for the close button Canvas draws there (UI_CLOSE_BOTTOM), none where it draws none.
+static int ui_close_inset(void)
+{
+        return ui_kit_bare ? 0 : UI_CLOSE_BOTTOM;
+}
+
 // Take every compositor-owned kit setting from the window table at once.
 static fn ui_kit_sync_table(const struct windows address_to table)
 {
@@ -6886,6 +6906,7 @@ static fn ui_kit_sync_table(const struct windows address_to table)
         ui_kit_input_take(table);
         ui_kit_language_take(table);
         ui_kit_text_take(table);
+        ui_kit_undecorated_take(table);
 }
 
 // Rows top to bottom (logical pixels) of the control being drawn move this frame.
@@ -14895,7 +14916,7 @@ static int ui_view_end(struct ui_view address_to v)
                         struct ui_scroll address_to s = &v->scroll[item->scroll];
                         s->x = ui_rtl() ? n->x : n->x + n->w - ui_scroll_width(ui), s->y = n->y, s->height = s->view = n->h;
                         s->content = n->extent + n->pad[2] + n->pad[3], s->scale = scale;
-                        s->inset = (ui_rtl() ? n->x <= 0 : n->x + n->w >= v->tree.node[0].w) ? UI_CLOSE_BOTTOM : 0;
+                        s->inset = (ui_rtl() ? n->x <= 0 : n->x + n->w >= v->tree.node[0].w) ? ui_close_inset() : 0;
                         ui_scroll_clamp(s);
                 }
                 if (item->control)
@@ -20466,7 +20487,7 @@ static fn ui_view_list_lay(struct ui address_to ui, struct ui_list address_to l,
         ui_list_place(ui, l, n->x, n->y, n->w, n->h);
         // A list beside another runs its rows across its own column (the container it is in, its pad with it), not the window.
         l->row_x = l->beside ? column->x : 0, l->row_w = l->beside ? column->w : width;
-        l->scroll.inset = n->y <= 0 && (ui_rtl() ? l->row_x <= 0 : l->row_x + l->row_w >= width) ? UI_CLOSE_BOTTOM : 0;
+        l->scroll.inset = n->y <= 0 && (ui_rtl() ? l->row_x <= 0 : l->row_x + l->row_w >= width) ? ui_close_inset() : 0;
         ui_list_layout(ui, l);
 }
 

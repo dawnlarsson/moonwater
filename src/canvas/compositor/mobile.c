@@ -981,7 +981,7 @@ static unsigned int compositor_mobile_card_frames(int row, const int r[4], const
         k = s[2] > cell[2] ? (long long)(s[2] - r[2]) * 1024 / (s[2] - cell[2]) : 1024;
         k = k < 0 ? 0 : k > 1024 ? 1024 : k;
         rad = r[2] < cell[2] && cell[2] > 0 ? (int)((long long)radius * r[2] / cell[2]) : (int)(radius * k / 1024);
-        at = own + compositor_scenes_put(&frames[own], made, from, r, clip, rad, k ? compositor_line_px(scale) : 0);
+        at = own + compositor_scenes_put(&frames[own], made, from, r, clip, rad, k && !compositor_bare() ? compositor_line_px(scale) : 0);
         cut[0] = r[0] > clip[0] ? r[0] : clip[0], cut[1] = r[1] > clip[1] ? r[1] : clip[1];
         cut[2] = r[0] + r[2] < clip[2] ? r[0] + r[2] : clip[2], cut[3] = r[1] + r[3] < clip[3] ? r[1] + r[3] : clip[3];
         for (unsigned int k2 = 0; k2 < compositor.stacked && at < room && cut[2] > cut[0] && cut[3] > cut[1]; k2++)
@@ -1104,6 +1104,9 @@ static void compositor_mobile_settings(void)
         if (compositor.mobile == compositor_mobile.on)
                 return;
         compositor_mobile.on = compositor.mobile;
+        // The kit reads it from the window table: its buttons' reserved inset at a window's top right is none in mobile mode.
+        if (compositor.table)
+                compositor_table_publish(&compositor.table->undecorated, compositor.mobile != 0, 0, 0);
         compositor_sense_settings(); // the device turns the built-in screen, and the backlight follows the light, in mobile mode only
         taskbar_gone_set(compositor.mobile);
         if (compositor_scenes_shown())

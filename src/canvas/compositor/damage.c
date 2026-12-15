@@ -326,6 +326,12 @@ static void compositor_glass_touch(const int *rectangle, int damage_by)
 static int compositor_visible(int row);
 static void compositor_frame_of(int row, struct compositor_frame *frame);
 static int compositor_row_scale(int row);
+// Mobile mode draws no decoration on any window: no close or minimise button, no line, no lit line, no bar of a window's own for
+// a press to move it by, and no grip to resize it by (compositor_resizable_axes). Leaving mobile mode gives them back.
+static int compositor_bare(void)
+{
+        return compositor.mobile != 0;
+}
 static unsigned int compositor_snap(const int *box, unsigned int *touch, int *screen);
 static void compositor_assist_refresh(void);
 static int compositor_overlays_up(void);
@@ -372,8 +378,8 @@ static void compositor_close_join(int *rectangle)
                                         continue;
                                 frame = (struct compositor_frame){.x = compositor.x[row], .y = compositor.y[row], .width = (int)compositor.w[row],
                                                                   .height = (int)compositor.h[row], .scale = compositor_row_scale(row),
-                                                                  .close = !(compositor.asks[row] & WINDOW_NO_CLOSE),
-                                                                  .minimize = !(compositor.asks[row] & WINDOW_NO_TAB)};
+                                                                  .close = !(compositor.asks[row] & WINDOW_NO_CLOSE) && !compositor_bare(),
+                                                                  .minimize = !(compositor.asks[row] & WINDOW_NO_TAB) && !compositor_bare()};
                         }
                         if (!compositor_close_box(&frame, &bx, &by, &side))
                                 continue;
@@ -462,11 +468,11 @@ static int compositor_rounded(int row)
 }
 
 // The line a window is drawn with, at the scale of its screen: a floating window's, and a tile's (it reads as a window, and
-// where it meets another tile the line is what tells them apart). A window filling the output, or its room, has none. The
-// geometry keeps compositor_line, which a placement clamps to.
+// where it meets another tile the line is what tells them apart). A window filling the output, or its room, has none, and
+// in mobile mode no window has one (compositor_bare). The geometry keeps compositor_line, which a placement clamps to.
 static int compositor_frame_line(int row)
 {
-        return compositor_filling(row) ? 0 : compositor_line_px(compositor_row_scale(row));
+        return compositor_filling(row) || compositor_bare() ? 0 : compositor_line_px(compositor_row_scale(row));
 }
 
 /*
@@ -1651,10 +1657,10 @@ static void compositor_controls_want(int row, int want)
         compositor_damage_row(row);
 }
 
-// Whether the buttons are laid over the row: a bar was found, and the window is not fullscreen.
+// Whether the buttons are laid over the row: a bar was found, and the window is not fullscreen nor in mobile mode.
 static int compositor_controls_shown(int row)
 {
-        return compositor_controls_wanted(row) && compositor_controls[row].band && !compositor.fullscreen[row];
+        return compositor_controls_wanted(row) && compositor_controls[row].band && !compositor.fullscreen[row] && !compositor_bare();
 }
 
 // The buttons on the bar found, where every window of the system has them: the kit's size and its inset from the top and the side
@@ -1746,8 +1752,8 @@ static void compositor_frame_of(int row, struct compositor_frame *frame)
                 frame->pitch = lent_pitch, frame->gpu_base = compositor_lent_va(row), frame->swap = compositor_lent_swap(row);
         frame->blend = compositor_wl_row_blend(row);
         frame->row_plus1 = row + 1;
-        frame->close = !(compositor.asks[row] & WINDOW_NO_CLOSE);
-        frame->minimize = !(compositor.asks[row] & WINDOW_NO_TAB);
+        frame->close = !(compositor.asks[row] & WINDOW_NO_CLOSE) && !compositor_bare();
+        frame->minimize = !(compositor.asks[row] & WINDOW_NO_TAB) && !compositor_bare();
         compositor_controls_apply(row, frame);
         if (compositor_row_shape(row, &frame->shape, &frame->shape_count))
         {
@@ -1919,7 +1925,7 @@ static int compositor_controls_grabs(int row, int px, int py)
         int band, dx, dy, half, skip;
 
         if (!compositor_controls || row < 0 || row >= COMPOSITOR_ROWS || !compositor_controls[row].want || !(band = compositor_controls[row].band) ||
-            compositor.fullscreen[row])
+            compositor.fullscreen[row] || compositor_bare())
                 return 0;
         compositor_frame_of(row, &frame);
         dx = px - frame.x, dy = py - frame.y;

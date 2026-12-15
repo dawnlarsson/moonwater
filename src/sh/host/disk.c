@@ -1084,6 +1084,28 @@ static bool host_usb_visit(string_address directory, string_address name,
         return true;
 }
 
+/* A UFS host (a phone's storage, which holds its userdata) with no LUN scanned yet. Other SCSI hosts are left out: an empty
+   SATA port is a host with no target, and a machine with one would wait for it. */
+static bool host_ufs_visit(string_address directory, string_address name,
+                           address_any opaque)
+{
+        p8 host[HOST_PATH_ROOM];
+        p8 file[HOST_PATH_ROOM];
+        p8 proc[32];
+
+        if (!host_join(host, sizeof(host), directory, "/") ||
+            !host_join(host, sizeof(host), host, name) ||
+            !host_join(file, sizeof(file), host, "/proc_name") ||
+            host_read_kernel(file, proc, sizeof(proc)) < 0 ||
+            string_compare_max(proc, "ufshcd", 6) ||
+            !host_join(file, sizeof(file), host, "/device") ||
+            host_has_entry(file, "target", null))
+                return true;
+
+        address_to (bool address_to)opaque = true;
+        return false;
+}
+
 static bool host_storage_arriving(void)
 {
         bool arriving = false;
@@ -1092,6 +1114,8 @@ static bool host_storage_arriving(void)
         if (!arriving)
                 host_each_entry("/sys/bus/usb/drivers/usb-storage", host_usb_visit,
                                 address_of arriving);
+        if (!arriving)
+                host_each_entry("/sys/class/scsi_host", host_ufs_visit, address_of arriving);
 
         return arriving;
 }

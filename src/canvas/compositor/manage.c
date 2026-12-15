@@ -313,10 +313,13 @@ static int compositor_least(int row, int down)
         return least;
 }
 
+// The axes a window can be resized by at its edges: none in mobile mode, where no window has a grip (compositor_bare).
 static unsigned int compositor_resizable_axes(int row)
 {
         int lw, mw, lh, mh;
 
+        if (compositor_bare())
+                return 0;
         compositor_bounds(row, 0, &lw, &mw);
         compositor_bounds(row, 1, &lh, &mh);
         return ((!mw || mw > lw) ? (COMPOSITOR_EDGE_LEFT | COMPOSITOR_EDGE_RIGHT) : 0u) |

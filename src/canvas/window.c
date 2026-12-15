@@ -425,6 +425,7 @@ struct windows
         unsigned int theme, accent, motion, themed, wheel_off, scroll_off, scroll_speed, caret_speed, caret_thick;
         unsigned int language, text_scale, motion_pace, click_ms, hold_ms, wheel_lines, border_grip;
         unsigned int terminal_solid; // canvas terminal glass off: the kit's terminal is the theme's surface, not glass (0, the standard, is glass)
+        unsigned int undecorated;    // mobile mode: Canvas draws no buttons, line or lit line on any window and reserves none for them (1), else 0
 
         /* Per-window columns. */
         unsigned int pid[WINDOWS], state[WINDOWS];
