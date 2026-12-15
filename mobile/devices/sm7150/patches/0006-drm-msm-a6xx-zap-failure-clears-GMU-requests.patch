@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Dawn Larsson <dawn@dawn.day>
+Date: Tue, 15 Dec 2026 23:00:00 +0100
+Subject: [PATCH] drm/msm/a6xx: a zap shader that fails to load leaves the GMU
+ as a failed CP init does
+
+hw_init() sets the GMU's GPU_SET out-of-band request (and on a legacy
+GMU holds BOOT_SLUMBER from the boot) and clears both at its out label,
+which a failed CP init goes to. A zap shader that did not load, or did
+not take the GPU out of secure mode, returned past that label with both
+requests still raised. The GMU firmware then never takes the
+BOOT_SLUMBER request asked for again on the way down ("Timeout waiting
+for GMU OOB set BOOT_SLUMBER"), and a6xx_gmu_shutdown() forces the GMU
+off without its slumber or the RSC's power-off handshake. The GPU is
+then resumed from a GMU that did not go down the way it is brought up,
+so a GPU whose zap shader is not there at its first open (it is on the
+phone's own partitions, mounted after the first open) may never come
+up, even once the firmware is.
+
+Both failures now go to out, so the requests are cleared, the error is
+still returned, and the next open boots the GPU from a clean GMU.
+
+Signed-off-by: Dawn Larsson <dawn@dawn.day>
+---
+ drivers/gpu/drm/msm/adreno/a6xx_gpu.c | 8 +++++---
+ 1 file changed, 5 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
+@@ -1502,8 +1502,10 @@
+ 		OUT_RING(gpu->rb[0], 0x00000000);
+ 
+ 		a6xx_flush(gpu, gpu->rb[0]);
+-		if (!a6xx_idle(gpu, gpu->rb[0]))
+-			return -EINVAL;
++		if (!a6xx_idle(gpu, gpu->rb[0])) {
++			ret = -EINVAL;
++			goto out;
++		}
+ 	} else if (ret == -ENODEV) {
+ 		/*
+ 		 * This device does not use zap shader (but print a warning
+@@ -1516,7 +1518,7 @@
+ 		gpu_write(gpu, REG_A6XX_RBBM_SECVID_TRUST_CNTL, 0x0);
+ 		ret = 0;
+ 	} else {
+-		return ret;
++		goto out;
+ 	}
+ 
+ out:

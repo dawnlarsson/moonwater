@@ -691,18 +691,22 @@ static COLD fn system_resource_limits(void)
 
         Firmware: a Qualcomm phone's modem, DSPs, video and GPU zap shader
         run code the phone's maker signed, which lives on the phone's own
-        partitions (modem or apnhlos, bluetooth, dsp, persist) and is never
-        in this image. Those partitions are mounted read-only (an ext4 one
-        without its journal replayed: persist holds the phone's calibration,
-        and nothing is ever written to any of them), and every file the
-        device tree names in a firmware-name is linked at that name under
-        /run/moonwater/firmware, which is then the kernel's first place to
-        look (firmware_class.path). A blob split into a .mdt and its .bNN
-        segments is linked as the name asked for with its segments beside
-        it, which the kernel's own loader (qcom_mdt_load) reads as one, so
-        nothing is copied. The bluetooth partition's files go under qca/.
-        A remote processor that had already given up for want of its
-        firmware is started again.
+        partitions (modem or apnhlos, bluetooth, dsp, persist, vendor) and is
+        never in this image. Those partitions are mounted read-only (an ext4
+        one without its journal replayed: persist holds the phone's
+        calibration, and nothing is ever written to any of them). A phone
+        with dynamic partitions keeps vendor inside its super partition, as
+        extents super's own metadata lists, so vendor is a read-only
+        device-mapper device over those extents. Every file the device tree
+        names in a firmware-name (the GPU's zap shader and IPA's firmware are
+        in vendor's firmware/, the rest in the others' image/) is linked at
+        that name under /run/moonwater/firmware, which is then the kernel's
+        first place to look (firmware_class.path). A blob split into a .mdt
+        and its .bNN segments is linked as the name asked for with its
+        segments beside it, which the kernel's own loader (qcom_mdt_load)
+        reads as one, so nothing is copied. The bluetooth partition's files
+        go under qca/. A remote processor that had already given up for want
+        of its firmware is started again.
 
         USB: the port is two serial ports and a network link to whatever
         computer it is plugged into, a configfs gadget made as soon as the
@@ -890,12 +894,16 @@ static COLD fn lifeline_start_said(void)
 
 // Firmware -----------------------------------------------------------
 
+//      Each part's label, whether it has a slot's suffix, and the directory
+//      in it the firmware files are in.
 static const struct
 {
         string_address label;
         bool slotted;
+        string_address directory;
 } lifeline_parts[] = {
-    {"apnhlos", false}, {"modem", true}, {"bluetooth", true}, {"dsp", true}, {"persist", false},
+    {"apnhlos", false, "image"}, {"modem", true, "image"},   {"bluetooth", true, "image"},
+    {"dsp", true, "image"},      {"persist", false, "image"}, {"vendor", true, "firmware"},
 };
 
 typedef struct
@@ -904,6 +912,7 @@ typedef struct
         bool seen[array_count(lifeline_parts)];     // the disk has a partition of that name
         bool settled[array_count(lifeline_parts)];  // its filesystem type is known
         bool mounted[array_count(lifeline_parts)];
+        bool super_read;                            // the super partition's vendor was looked for
         positive linked;
 } lifeline_firmware;
 
@@ -920,30 +929,347 @@ static bool lifeline_part_named(string_address partlabel, positive at, string_ad
         return string_compare_folded(partlabel, lifeline_parts[at].label) == 0;
 }
 
-static bool lifeline_part_visit(storage_identity address_to identity, address_any opaque)
+/* The part at `at` mounted from the device identity names, when its
+   filesystem is one the loader reads. */
+static fn lifeline_part_mount(lifeline_firmware address_to firmware, positive at,
+                              storage_identity address_to identity)
 {
-        lifeline_firmware address_to firmware = (lifeline_firmware address_to)opaque;
         p8 target[HOST_PATH_ROOM];
         bool journal = string_equals(identity->type, "ext4");
         bool plain = journal || string_equals(identity->type, "vfat") || string_equals(identity->type, "erofs");
 
+        if (firmware->mounted[at] || !plain ||
+            !host_join(target, sizeof(target), LIFELINE_PARTS "/", lifeline_parts[at].label))
+                return;
+        (void)host_make_directory(target, 0700, true);
+        //      Read-only, and an ext4 one's journal left as it is: a replay
+        //      would write the partition.
+        firmware->mounted[at] = system_mount(identity->path, target, (string_address)identity->type,
+                                             MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC,
+                                             journal ? "noload" : 0) >= 0;
+}
+
+/*
+        Super: Android's dynamic partitions (liblp's metadata_format.h). The
+        first 4 KiB are reserved; a geometry follows (and its copy), then
+        each slot's metadata, metadata_max_size apart, then the same again as
+        the backup. A slot's metadata is a header and four tables after it:
+        partitions (a name and a run of extents), extents (a length in
+        sectors, linear at a sector of a block device, or zeros), groups and
+        the block devices extents are on. All little-endian, packed.
+*/
+#define LIFELINE_LP_RESERVED 4096
+#define LIFELINE_LP_GEOMETRY_ROOM 4096
+#define LIFELINE_LP_GEOMETRY_MAGIC 0x616c4467u
+#define LIFELINE_LP_HEADER_MAGIC 0x414c5030u
+#define LIFELINE_LP_MAJOR 10
+#define LIFELINE_LP_HEADER_LEAST 128
+#define LIFELINE_LP_NAME_ROOM 36
+#define LIFELINE_LP_PARTITION_ROOM 52
+#define LIFELINE_LP_EXTENT_ROOM 24
+#define LIFELINE_LP_DEVICE_ROOM 64
+#define LIFELINE_LP_PARTITIONS 0
+#define LIFELINE_LP_EXTENTS 1
+#define LIFELINE_LP_DEVICES 3
+#define LIFELINE_LP_LINEAR 0
+#define LIFELINE_LP_ZERO 1
+
+//      Device mapper's control interface (linux/dm-ioctl.h): _IOWR(0xfd, N,
+//      struct dm_ioctl), a table's targets after the header, 8-byte aligned.
+#define LIFELINE_DM_CONTROL "/dev/mapper/control"
+#define LIFELINE_DM_NAME "moonwater-vendor"
+#define LIFELINE_DM_CREATE 0xc138fd03u
+#define LIFELINE_DM_REMOVE 0xc138fd04u
+#define LIFELINE_DM_SUSPEND 0xc138fd06u
+#define LIFELINE_DM_TABLE_LOAD 0xc138fd09u
+#define LIFELINE_DM_READONLY 1u
+
+typedef struct
+{
+        p32 version[3];
+        p32 data_size;
+        p32 data_start;
+        p32 target_count;
+        b32 open_count;
+        p32 flags;
+        p32 event_nr;
+        p32 padding;
+        p64 dev;
+        p8 name[128];
+        p8 uuid[129];
+        p8 data[7];
+} lifeline_dm;
+
+typedef struct
+{
+        p64 sector_start;
+        p64 length;
+        b32 status;
+        p32 next;
+        p8 target_type[16];
+} lifeline_dm_target;
+
+_Static_assert(sizeof(lifeline_dm) == 312, "struct dm_ioctl is 312 bytes");
+_Static_assert(sizeof(lifeline_dm_target) == 40, "struct dm_target_spec is 40 bytes");
+
+/* A 64-bit count in decimal at into, its length returned; positive is 32
+   bits on a 32-bit machine and a sector is not. */
+static positive lifeline_decimal(p8 address_to into, p64 value)
+{
+        p8 digits[24];
+        positive count = 0;
+
+        do
+                digits[count++] = (p8)('0' + value % 10);
+        while ((value /= 10));
+        for (positive at = 0; at < count; at++)
+                into[at] = digits[count - 1 - at];
+        into[count] = end;
+        return count;
+}
+
+/* A device-mapper request with header only: name, flags. */
+static bipolar lifeline_dm_call(bipolar control, p32 request, p32 flags)
+{
+        lifeline_dm header;
+
+        memory_zero(address_of header, sizeof(header));
+        header.version[0] = 4;
+        header.data_size = sizeof(header);
+        header.data_start = sizeof(header);
+        header.flags = flags;
+        string_copy_bounded(header.name, LIFELINE_DM_NAME, sizeof(header.name));
+        return system_control(control, request, address_of header) < 0 ? -1 : (bipolar)header.dev;
+}
+
+/* A slot's metadata at offset, read into bytes (size room) and checked:
+   the header's magic and version, and the tables inside the slot. */
+static bool lifeline_lp_metadata(bipolar handle, p64 offset, p8 address_to bytes, p32 room)
+{
+        p32 header_size, tables_size;
+
+        if (storage_read(handle, bytes, room, offset) != room ||
+            storage_le32(bytes) != LIFELINE_LP_HEADER_MAGIC || storage_le16(bytes + 4) != LIFELINE_LP_MAJOR)
+                return false;
+        header_size = storage_le32(bytes + 8);
+        tables_size = storage_le32(bytes + 44);
+        return header_size >= LIFELINE_LP_HEADER_LEAST && header_size <= room && tables_size <= room - header_size;
+}
+
+/* Table `index` of a checked header: its first entry, with its count and
+   entry size, each entry at least least bytes and all inside the tables. */
+static p8 address_to lifeline_lp_table(p8 address_to header, positive index, positive least,
+                                         p32 address_to count, p32 address_to size)
+{
+        p8 address_to descriptor = header + 80 + index * 12;
+        p32 tables_size = storage_le32(header + 44);
+        p32 offset = storage_le32(descriptor);
+        p32 entries = storage_le32(descriptor + 4);
+        p32 entry = storage_le32(descriptor + 8);
+
+        if (entry < least || offset > tables_size || entries > (tables_size - offset) / entry)
+                return null;
+        *count = entries;
+        *size = entry;
+        return header + storage_le32(header + 8) + offset;
+}
+
+/* Whether a table's name field (36 bytes, NUL-padded) is name. */
+static bool lifeline_lp_named(p8 address_to field, string_address name)
+{
+        p8 text[LIFELINE_LP_NAME_ROOM + 1];
+
+        memory_copy(text, field, LIFELINE_LP_NAME_ROOM);
+        text[LIFELINE_LP_NAME_ROOM] = end;
+        return string_equals(text, name);
+}
+
+/*
+        Vendor out of the super partition identity names: its extents, all on
+        super itself, as one read-only linear (and zero) device-mapper table,
+        whose device is then mounted as a vendor partition is. The metadata's
+        size, slot count and extent count are its own, bounded by super's
+        size and the tables' sizes.
+*/
+static fn lifeline_super(lifeline_firmware address_to firmware, positive at,
+                         storage_identity address_to identity)
+{
+        p8 geometry[LIFELINE_LP_GEOMETRY_ROOM];
+        p8 wanted[LIFELINE_LP_NAME_ROOM + 1];
+        p8 device[32];
+        storage_identity mapped;
+        p64 bytes = 0, slots_end;
+        p32 room = 0, slots, index, count, size, extent_count, extent_size, device_count, device_size;
+        p32 first = 0, runs = 0;
+        p8 address_to metadata = null;
+        p8 address_to table = null;
+        p8 address_to partitions;
+        p8 address_to extents;
+        p8 address_to devices;
+        positive table_room = 0, used, path_length = string_length(identity->path);
+        bipolar handle, control = -1, dev;
+        bool found = false;
+
+        handle = system_open_at(AT_FDCWD, identity->path, FILE_READ | O_CLOEXEC);
+        if (handle < 0)
+                return;
+        if (system_control(handle, HOST_BLKGETSIZE64, address_of bytes) < 0 ||
+            ((storage_read(handle, geometry, sizeof(geometry), LIFELINE_LP_RESERVED) != sizeof(geometry) ||
+              storage_le32(geometry) != LIFELINE_LP_GEOMETRY_MAGIC) &&
+             (storage_read(handle, geometry, sizeof(geometry), LIFELINE_LP_RESERVED + LIFELINE_LP_GEOMETRY_ROOM) !=
+                  sizeof(geometry) ||
+              storage_le32(geometry) != LIFELINE_LP_GEOMETRY_MAGIC)))
+                goto done;
+        room = storage_le32(geometry + 40);
+        slots = storage_le32(geometry + 44);
+        slots_end = LIFELINE_LP_RESERVED + 2 * (p64)LIFELINE_LP_GEOMETRY_ROOM + 2 * (p64)slots * room;
+        if (room < LIFELINE_LP_HEADER_LEAST || !slots || slots_end > bytes || !(metadata = memory_checked(room)))
+                goto done;
+
+        //      The running slot's copy (slot b is the second), its backup when
+        //      that is damaged.
+        index = firmware->slot[1] == 'b' && slots > 1 ? 1 : 0;
+        if (!lifeline_lp_metadata(handle, LIFELINE_LP_RESERVED + 2 * (p64)LIFELINE_LP_GEOMETRY_ROOM + (p64)index * room,
+                                  metadata, room) &&
+            !lifeline_lp_metadata(handle,
+                                  LIFELINE_LP_RESERVED + 2 * (p64)LIFELINE_LP_GEOMETRY_ROOM +
+                                      ((p64)slots + index) * room,
+                                  metadata, room))
+                goto done;
+        partitions = lifeline_lp_table(metadata, LIFELINE_LP_PARTITIONS, LIFELINE_LP_PARTITION_ROOM,
+                                       address_of count, address_of size);
+        extents = lifeline_lp_table(metadata, LIFELINE_LP_EXTENTS, LIFELINE_LP_EXTENT_ROOM,
+                                    address_of extent_count, address_of extent_size);
+        devices = lifeline_lp_table(metadata, LIFELINE_LP_DEVICES, LIFELINE_LP_DEVICE_ROOM,
+                                    address_of device_count, address_of device_size);
+        if (!partitions || !extents || !devices)
+                goto done;
+
+        //      vendor with the slot's suffix (vendor_a), else vendor.
+        for (positive pass = 0; pass < 2 && !found; pass++)
+        {
+                string_address suffix = pass ? (string_address) "" : (string_address)firmware->slot;
+
+                if (!host_join(wanted, sizeof(wanted), "vendor", suffix))
+                        continue;
+                for (p32 entry = 0; entry < count && !found; entry++)
+                {
+                        p8 address_to partition = partitions + (positive)entry * size;
+
+                        if (!lifeline_lp_named(partition, (string_address)wanted))
+                                continue;
+                        first = storage_le32(partition + 40);
+                        runs = storage_le32(partition + 44);
+                        found = runs && first <= extent_count && runs <= extent_count - first;
+                }
+        }
+        if (!found)
+                goto done;
+
+        //      Each target: its spec, then "PATH SECTOR" and its end, to 8 bytes.
+        table_room = sizeof(lifeline_dm) +
+                     (positive)runs * (sizeof(lifeline_dm_target) + ((path_length + 30) & ~(positive)7));
+        if (!(table = memory_checked(table_room)))
+                goto done;
+        used = sizeof(lifeline_dm);
+        {
+                p64 start = 0;
+
+                for (p32 run = 0; run < runs; run++)
+                {
+                        p8 address_to extent = extents + (positive)(first + run) * extent_size;
+                        lifeline_dm_target address_to target = (lifeline_dm_target address_to)(table + used);
+                        p8 address_to text = table + used + sizeof(lifeline_dm_target);
+                        p32 type = storage_le32(extent + 8);
+                        p32 source = storage_le32(extent + 20);
+                        positive length = 0;
+
+                        target->sector_start = start;
+                        target->length = storage_le64(extent);
+                        if (type == LIFELINE_LP_ZERO)
+                                string_copy_bounded(target->target_type, "zero", sizeof(target->target_type));
+                        else if (type == LIFELINE_LP_LINEAR && source < device_count &&
+                                 lifeline_lp_named(devices + (positive)source * device_size + 24,
+                                                   (string_address)identity->partlabel))
+                        {
+                                string_copy_bounded(target->target_type, "linear", sizeof(target->target_type));
+                                memory_copy(text, identity->path, path_length);
+                                text[path_length] = ' ';
+                                length = path_length + 1 +
+                                         lifeline_decimal(text + path_length + 1, storage_le64(extent + 12));
+                        }
+                        else
+                                goto done;
+                        text[length] = end;
+                        target->next = (p32)(sizeof(lifeline_dm_target) + ((length + 8) & ~(positive)7));
+                        used += target->next;
+                        start += target->length;
+                }
+        }
+
+        control = system_open_at(AT_FDCWD, LIFELINE_DM_CONTROL, FILE_READ_WRITE | O_CLOEXEC);
+        if (control < 0 || lifeline_dm_call(control, LIFELINE_DM_CREATE, 0) < 0)
+                goto done;
+        {
+                lifeline_dm address_to header = (lifeline_dm address_to)table;
+
+                header->version[0] = 4;
+                header->data_size = (p32)used;
+                header->data_start = sizeof(lifeline_dm);
+                header->target_count = runs;
+                header->flags = LIFELINE_DM_READONLY;
+                string_copy_bounded(header->name, LIFELINE_DM_NAME, sizeof(header->name));
+        }
+        //      Resumed, the device reads; its node is dm-MINOR (the dev
+        //      number's encoding: minor's low byte, then bits 20 up).
+        if (system_control(control, LIFELINE_DM_TABLE_LOAD, table) < 0 ||
+            (dev = lifeline_dm_call(control, LIFELINE_DM_SUSPEND, 0)) < 0 ||
+            !host_join(device, sizeof(device), "/dev/dm-", ""))
+        {
+                (void)lifeline_dm_call(control, LIFELINE_DM_REMOVE, 0);
+                goto done;
+        }
+        lifeline_decimal(device + sizeof("/dev/dm-") - 1, ((p64)dev & 0xff) | (((p64)dev >> 12) & ~(p64)0xff));
+        if (storage_probe_device((string_address)device, address_of mapped))
+        {
+                firmware->seen[at] = true;
+                firmware->settled[at] = true;
+                lifeline_part_mount(firmware, at, address_of mapped);
+        }
+        if (!firmware->mounted[at])
+                (void)lifeline_dm_call(control, LIFELINE_DM_REMOVE, 0);
+
+done:
+        if (control >= 0)
+                system_close(control);
+        if (table)
+                memory_free(table, table_room);
+        if (metadata)
+                memory_free(metadata, room);
+        system_close(handle);
+}
+
+static bool lifeline_part_visit(storage_identity address_to identity, address_any opaque)
+{
+        lifeline_firmware address_to firmware = (lifeline_firmware address_to)opaque;
+
         for (positive at = 0; at < array_count(lifeline_parts); at++)
         {
+                //      Vendor in super, looked for once: super is there whole
+                //      as soon as the disk shows it.
+                if (string_equals(lifeline_parts[at].label, "vendor") && !firmware->super_read &&
+                    string_compare_folded(identity->partlabel, "super") == 0)
+                {
+                        firmware->super_read = true;
+                        if (!firmware->mounted[at])
+                                lifeline_super(firmware, at, identity);
+                }
                 if (!lifeline_part_named(identity->partlabel, at, (string_address)firmware->slot))
                         continue;
                 firmware->seen[at] = true;
                 if (identity->type[0])
                         firmware->settled[at] = true;
-                if (firmware->mounted[at] || !plain ||
-                    !host_join(target, sizeof(target), LIFELINE_PARTS "/", lifeline_parts[at].label))
-                        continue;
-                (void)host_make_directory(target, 0700, true);
-                //      Read-only, and an ext4 one's journal left as it is:
-                //      a replay would write the partition.
-                firmware->mounted[at] =
-                    system_mount(identity->path, target, (string_address)identity->type,
-                                 MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC,
-                                 journal ? "noload" : 0) >= 0;
+                lifeline_part_mount(firmware, at, identity);
         }
         return true;
 }
@@ -1003,8 +1329,8 @@ static fn lifeline_firmware_name(lifeline_firmware address_to firmware, string_a
                         continue;
                 for (positive kind = 0; kind < array_count(kinds); kind++)
                 {
-                        if (!host_join(found, sizeof(found), LIFELINE_PARTS "/", lifeline_parts[at].label,
-                                       "/image/", stem, kinds[kind]) ||
+                        if (!host_join(found, sizeof(found), LIFELINE_PARTS "/", lifeline_parts[at].label, "/",
+                                       lifeline_parts[at].directory, "/", stem, kinds[kind]) ||
                             system_access_at(AT_FDCWD, found, 0) < 0 || !lifeline_link(name, found))
                                 continue;
                         firmware->linked++;
@@ -1016,7 +1342,7 @@ static fn lifeline_firmware_name(lifeline_firmware address_to firmware, string_a
                                 positive cut = string_length(name) >= 3 ? string_length(name) - 3 : 0;
 
                                 if (!host_join(found, sizeof(found), LIFELINE_PARTS "/", lifeline_parts[at].label,
-                                               "/image/", stem, ".", suffix) ||
+                                               "/", lifeline_parts[at].directory, "/", stem, ".", suffix) ||
                                     system_access_at(AT_FDCWD, found, 0) < 0 ||
                                     string_copy_bounded(linked, name, sizeof(linked)) >= sizeof(linked))
                                         break;
