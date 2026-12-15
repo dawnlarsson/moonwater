@@ -530,6 +530,14 @@ CONFIG_EXTCON_SM5502=y
 CONFIG_DRM=y
 CONFIG_DRM_SIMPLEDRM=y
 CONFIG_SYSFB_SIMPLEFB=y
+#> overrides CONFIG_FB_EFI
+#       No EFI framebuffer driver, though the gpu profile turns one on. efifb
+#       is a plain fbdev, so fbcon draws every kernel message to it until a
+#       DRM driver takes the framebuffer over, and drm_client_lib.active= does
+#       not stop it: that setting holds back only the DRM client. The frame
+#       the bootloader left stays lit through SYSFB_SIMPLEFB. The sm7150-
+#       mainline fragment turns FB_EFI off as well, for U-Boot.
+CONFIG_FB_EFI=n
 CONFIG_DRM_MSM=y
 CONFIG_DRM_MSM_DSI=y
 CONFIG_DRM_MSM_DPU=y
