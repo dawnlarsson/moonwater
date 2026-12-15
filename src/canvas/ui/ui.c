@@ -32986,7 +32986,7 @@ static int ui_dock_ws_tab_widths(struct ui address_to ui, const struct ui_dock_n
 {
         int ntabs = (int)n->ntabs, total = 0;
         int min_w = ui_dev(ui, 72), max_w = ui_dev(ui, 220), floor_w = ui_dev(ui, 44);
-        int extra = ui_dev(ui, 24) + ui_dev(ui, 26) + (ops->tab_icon ? ui_dev(ui, 20) : 0); // pads, the cross, the icon (ui_dock_ws_tab_paint)
+        int extra = ui_dev(ui, 16) + ui_dev(ui, 22) + (ops->tab_icon ? ui_dev(ui, 20) : 0);
 
         if (ntabs <= 0)
                 return 0;
@@ -33158,36 +33158,23 @@ enum
         UI_DOCK_TAB_RULE = 64,
 };
 
-/*
-        One tab of a bar at (x, y), tw wide: its ground for its state, its icon and name, and at its right the close cross (shown while
-        active or hovered) or its status dot. On a solid bar the front tab is the surface, the rest the bar. On a transparent bar (over
-        glass or a terminal's cells, whose ground varies under it) the front tab is a pill filled with the ink, its name and marks in the
-        ground's colour: the kit's chosen-one look, and a contrast that holds whatever shows through; the rest are in the ink itself.
-        A lifted tab (dragged along the bar) is drawn as the front one, raised over whatever it crosses.
-*/
+// One tab of a bar at (x, y), tw wide: its ground for its state, its icon and name, and at its right the close cross (shown while
+// active or hovered) or its status dot. A lifted tab (dragged along the bar) is a rounded opaque chip with a rim, over what it crosses.
 static fn ui_dock_ws_tab_paint(struct ui address_to ui, const struct ui_dock_ws_ops address_to ops, const struct ui_dock_ws_inks address_to c, int tid,
                                int x, int y, int tw, int tab_h, unsigned int state)
 {
-        b32 act = (state & (UI_DOCK_TAB_ACTIVE | UI_DOCK_TAB_LIFTED)) != 0, hovered = (state & UI_DOCK_TAB_HOVERED) != 0;
+        b32 act = (state & UI_DOCK_TAB_ACTIVE) != 0, hovered = (state & UI_DOCK_TAB_HOVERED) != 0;
         b32 close_hot = (state & UI_DOCK_TAB_CLOSE_HOT) != 0, lifted = (state & UI_DOCK_TAB_LIFTED) != 0;
         unsigned int status = ops->tab_status ? ops->tab_status(tid) : UI_TAB_STATUS_NONE;
-        b32 filled = c->clear && act;
-        unsigned int ink = filled ? c->ground | 0xff000000u : c->ink, sub = filled ? ink : c->clear ? c->ink : c->sub;
-        int inset = ui_dev(ui, 4), pill_h = tab_h - 2 * inset;
-        struct ui_box tbox = c->clear ? ui_box_px(x + ui_dev(ui, 2), y + inset, tw - ui_dev(ui, 4), pill_h, (pill_h / 2) * 256) : ui_box_px(x, y, tw, tab_h, 0);
-        int pad = ui_dev(ui, c->clear ? 12 : 8), icon_sz = ui_dev(ui, 14), close_pill = ui_dev(ui, 18), close_sz = ui_dev(ui, 10);
+        unsigned int ink = c->ink, sub = c->sub;
+        struct ui_box tbox = ui_box_px(x, y, tw, tab_h, 0);
+        int pad = ui_dev(ui, 8), icon_sz = ui_dev(ui, 14), close_pill = ui_dev(ui, 18), close_sz = ui_dev(ui, 10);
 
-        if (filled)
-        {
-                ui_kit_fill(ui, &tbox, c->ink | 0xff000000u, null);
-                if (state & UI_DOCK_TAB_PRESSED)
-                        ui_kit_layer_fill(ui, &tbox, c->ground, 24);
-        }
-        else if (lifted)
+        if (lifted)
         {
                 struct ui_box chip = ui_box_px(x, y + ui_dev(ui, 2), tw, tab_h - ui_dev(ui, 4), ui_dev(ui, UI_RADIUS) * 256);
-                ui_kit_fill(ui, &chip, c->surf, null);
-                ui_kit_layer_fill(ui, &chip, c->ink & 0xffffffu, 14);
+                ui_kit_fill(ui, &chip, (c->clear ? c->ground : c->surf) | 0xff000000u, null);
+                ui_kit_layer_fill(ui, &chip, ink & 0xffffffu, c->clear ? 24 : 14);
                 ui_kit_ring(ui, &chip, ui_q8(ui, 1), (c->accent & 0xffffffu) | 0xc0000000u);
         }
         else
@@ -33195,12 +33182,12 @@ static fn ui_dock_ws_tab_paint(struct ui address_to ui, const struct ui_dock_ws_
                 if (act && !c->clear)
                         ui_fill(ui, x, y, tw, tab_h, c->surf);
                 else if (hovered)
-                        ui_kit_layer_fill(ui, &tbox, c->ink & 0xffffffu, c->clear ? 16 : 18);
+                        ui_kit_layer_fill(ui, &tbox, ink & 0xffffffu, c->clear ? 28 : 18);
                 if (state & UI_DOCK_TAB_PRESSED)
-                        ui_kit_layer_fill(ui, &tbox, c->ink & 0xffffffu, c->clear ? 16 : 14);
+                        ui_kit_layer_fill(ui, &tbox, ink & 0xffffffu, c->clear ? 20 : 14);
                 if (status != UI_TAB_STATUS_NONE && !c->clear)
                         ui_tab_status_tint(ui, &tbox, status, act);
-                if ((state & UI_DOCK_TAB_FOCUSED) && !c->clear)
+                if (state & UI_DOCK_TAB_FOCUSED)
                         ui_fill(ui, x, y, tw, ui_dev(ui, 2), status != UI_TAB_STATUS_NONE ? (ui_tab_status_colour(status) | 0xff000000u) : c->accent);
                 if (state & UI_DOCK_TAB_RULE)
                         ui_fill(ui, x + tw - 1, y + ui_dev(ui, 7), 1, tab_h - ui_dev(ui, 14), c->rim);
@@ -33208,7 +33195,7 @@ static fn ui_dock_ws_tab_paint(struct ui address_to ui, const struct ui_dock_ws_
         if (ops->tab_icon)
                 ops->tab_icon(ui, tid, x + pad, y + (tab_h - icon_sz) / 2, icon_sz, act ? ink : sub);
         int lbl_x = x + pad + (ops->tab_icon ? icon_sz + ui_dev(ui, 6) : 0);
-        int close_x = x + tw - ui_dev(ui, 8) - close_pill;
+        int close_x = x + tw - pad - close_pill;
         int max_lbl = close_x - lbl_x - ui_dev(ui, 4);
         char fitted[128];
         const char address_to nm = ops->tab_title ? ops->tab_title(tid) : "";
@@ -33228,7 +33215,7 @@ static fn ui_dock_ws_tab_paint(struct ui address_to ui, const struct ui_dock_ws_
                 ui_kit_dot(ui, close_x + (close_pill - dot) / 2, y + (tab_h - dot) / 2, ui_tab_status_colour(status) | 0xff000000u);
         }
         else if (!lifted && (close_hot || hovered || act))
-                ui_icon(ui, UI_ICON_REMOVE, close_x + (close_pill - close_sz) / 2, y + (tab_h - close_sz) / 2, close_sz, 0, close_hot || act ? ink : sub);
+                ui_icon(ui, UI_ICON_REMOVE, close_x + (close_pill - close_sz) / 2, y + (tab_h - close_sz) / 2, close_sz, 0, close_hot ? ink : sub);
 }
 
 static fn ui_dock_ws_draw(struct ui address_to ui, struct ui_dock_ws address_to ws, int ax, int ay, int aw, int ah,

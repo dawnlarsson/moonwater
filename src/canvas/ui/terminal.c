@@ -69,11 +69,9 @@ static struct
 
         unsigned int modifiers, pressed_button;
         b32 pressed, focused, hovering;
-        int wheel_remainder, wheel_notches, finger_left, group;
+        int wheel_remainder, wheel_notches, finger_left;
         struct ui_press finger;
         struct ui_body alt;
-        char named[WINDOW_TITLE_MAX];
-        unsigned int title_seen;
         positive modes_at, title_at;
         b32 modes_fresh, title_owed, margin_spoiled[2], stretched[2];
         int shift[2];
@@ -111,8 +109,13 @@ struct terminal_tab_slot
         b32 gone, sync_held;
         unsigned int view;
         positive drain_until;
+        /* the tab's name: the title a program set (OSC 0 or 2), which is the tab's name only while the process group that set it is
+           in front, else the program in front (its comm), or the folder of a shell in front */
         char named[WINDOW_TITLE_MAX];
         char live[WINDOW_TITLE_MAX];
+        unsigned int title_seen;
+        int group, title_group;
+        positive title_at;
 };
 static struct
 {
@@ -135,10 +138,10 @@ static void terminal_tab_save(int idx)
         term_state_save(&t->state);
         t->master = terminal.master, t->child = terminal.child, t->gone = terminal.gone;
         t->view = terminal.view, t->sync_held = terminal.sync_held, t->drain_until = terminal.drain_until;
-        string_copy_bounded((p8 *)t->named, (string_address)terminal.named, sizeof(t->named));
 }
 
 static void terminal_configure(b32 master, unsigned int width, unsigned int height);
+static void terminal_title_of(int tid, b32 master, bipolar shell);
 
 static void terminal_tab_switch(int idx)
 {
@@ -150,7 +153,6 @@ static void terminal_tab_switch(int idx)
         term_state_load(&t->state);
         terminal.master = t->master, terminal.child = t->child, terminal.gone = t->gone;
         terminal.view = t->view, terminal.sync_held = t->sync_held, terminal.drain_until = t->drain_until;
-        string_copy_bounded((p8 *)terminal.named, (string_address)t->named, sizeof(terminal.named));
         terminal.pressed = false;
         terminal.sel.dragging = false;
         terminal.sel.handles = terminal.sel.bar = false;
@@ -158,10 +160,11 @@ static void terminal_tab_switch(int idx)
         terminal.hovering = mouse_mode != 0;
         if (!terminal.reading && terminal.own.table)
                 __atomic_store_n(&terminal.own.table->hover_off[terminal.own.row], terminal.hovering ? 0u : 1u, __ATOMIC_RELEASE);
-        terminal.group = -1;
         ui_dock_ws_focus_tab(&terminal_tabs.dock, idx);
         terminal.valid[0] = terminal.valid[1] = 0, terminal.forced = true, terminal.dirty = true;
         terminal_configure(terminal.master, terminal.width, terminal.height);
+        if (!terminal.reading && !t->gone)
+                terminal_title_of(idx, terminal.master, terminal.child); // the window's title is the front tab's
 }
 
 /* Shells of closed and torn-off tabs, until each has exited and been waited for: a closed tab's shell is hung up and may take its
@@ -271,9 +274,10 @@ static void terminal_tab_close(int idx) { terminal_tab_drop(idx, false); }
 static const char address_to terminal_tab_title_cb(int tid)
 {
         if (tid < 0 || tid >= terminal_tabs.count) return "Terminal";
-        if (tid == terminal_tabs.active && terminal.named[0]) return terminal.named;
-        if (terminal_tabs.slot[tid].named[0]) return terminal_tabs.slot[tid].named;
-        return terminal_tabs.slot[tid].live[0] ? terminal_tabs.slot[tid].live : "Terminal";
+        const struct terminal_tab_slot address_to t = &terminal_tabs.slot[tid];
+        if (t->named[0] && t->title_group == t->group)
+                return t->named;
+        return t->live[0] ? t->live : t->named[0] ? t->named : "Terminal";
 }
 static unsigned int terminal_tab_status_cb(int tid)
 {
@@ -1314,9 +1318,10 @@ static void terminal_tabs_paint(unsigned int address_to whole, const struct wind
         {
                 unsigned int peak = ui_contrast(0xffffffu, paper) >= ui_contrast(0x000000u, paper) ? 0xffffffu : 0x000000u;
 
-                /* the tabs are in the extreme ink (black or white, whichever is farther from the ground): the ground told is the glass's
-                   mean, and what shows through under the bar can be lighter or darker than it */
-                ink = peak, sub = peak;
+                /* the front tab's name in the extreme ink (black or white, whichever is farther from the ground), the others at 9:1 at
+                   least: the ground told is the glass's mean, and what shows through under the bar can be lighter or darker than it */
+                ink = peak;
+                sub = ui_contrast_mix(window_mix(paper, ink, 224), paper, peak, 900) & 0xffffffu;
         }
         ops.ink = ink ? ink : 0x010101u, ops.sub = sub ? sub : 0x010101u, ops.accent = ops.ink, ops.ground = paper ? paper : 0x010101u;
         terminal_tabs.dock.flags |= UI_TAB_TRANSPARENT | UI_TAB_NO_DOCK;
@@ -2588,80 +2593,87 @@ static void terminal_title_set(const char address_to title)
         windows_knock(&terminal.own);
 }
 
+/* The program in front of a tab's far end: its process group's leader's name, or for a shell in front the folder it is in. */
+static void terminal_front_name(int group, bipolar shell, char address_to name, positive room)
+{
+        p8 path[40] = "/proc/", comm_path[48];
+        bipolar fd, got;
+
+        name[0] = 0;
+        path[6 + positive_into_string(path + 6, (positive)group)] = 0;
+        string_copy_bounded(comm_path, path, sizeof(comm_path));
+        string_append_bounded(comm_path, (string_address) "/comm", sizeof(comm_path));
+        fd = system_open_at(AT_FDCWD, (string_address)comm_path, FILE_READ | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+        if (fd >= 0)
+        {
+                got = system_read_retry((positive)fd, name, room - 1);
+                system_close(fd);
+                got = got > 0 ? got : 0;
+                while (got > 0 && (name[got - 1] == '\n' || name[got - 1] == '\r'))
+                        got--;
+                name[got] = 0;
+        }
+        if (group == (int)shell && (!name[0] || string_equals((string_address)name, (string_address) "sh") ||
+                                    string_equals((string_address)name, (string_address) "shell") || string_equals((string_address)name, (string_address) "bash") ||
+                                    string_equals((string_address)name, (string_address) "zsh") || string_equals((string_address)name, (string_address) "fish") ||
+                                    string_equals((string_address)name, (string_address) "ash") || string_equals((string_address)name, (string_address) "dash") ||
+                                    string_equals((string_address)name, (string_address) "moonwater")))
+        {
+                p8 cwd[256];
+                string_append_bounded(path, (string_address) "/cwd", sizeof(path));
+                got = system_read_link_at(AT_FDCWD, (string_address)path, cwd, sizeof(cwd) - 1);
+                if (got > 0)
+                {
+                        while (got > 1 && cwd[got - 1] == '/')
+                                got--;
+                        cwd[got] = 0;
+                        string_address base = string_basename((string_address)cwd);
+                        string_copy_bounded((p8 *)name, (base && base[0]) ? base : (string_address)cwd, room);
+                }
+        }
+}
+
+/*
+        A tab's name made again (its state loaded: the cells' window and title_said are the tab's): a title a program set is kept with the
+        process group in front when it was set, and names the tab while that group is in front, so a shell's prompt title does not stay on
+        the tab while btop runs, nor btop's after it quits. The window's title follows the front tab's name.
+*/
+static void terminal_title_of(int tid, b32 master, bipolar shell)
+{
+        struct terminal_tab_slot address_to t = &terminal_tabs.slot[tid];
+        int group = 0;
+        char name[WINDOW_TITLE_MAX];
+
+        if (compositor_call(syscall(ioctl), (positive)master, 0x540f, (positive)&group, 0, 0, 0) != 0 || group <= 0)
+                group = -1;
+        if (title_said != t->title_seen)
+        {
+                t->title_seen = title_said;
+                memory_copy(t->named, window->title, WINDOW_TITLE_MAX);
+                t->named[WINDOW_TITLE_MAX - 1] = 0;
+                t->title_group = group;
+        }
+        t->group = group;
+        if (group > 0)
+        {
+                terminal_front_name(group, shell, name, sizeof(name));
+                if (string_compare((string_address)t->live, (string_address)name) != 0)
+                        string_copy_bounded((p8 *)t->live, (string_address)name, sizeof(t->live));
+        }
+        if (tid == terminal_tabs.active && terminal.own.table)
+        {
+                const char address_to shown = terminal_tab_title_cb(tid);
+                shown = string_equals((string_address)shown, (string_address) "Terminal") ? terminal_label : shown;
+                if (string_compare((string_address)terminal.own.table->title[terminal.own.row], (string_address)shown) != 0)
+                        terminal_title_set(shown);
+        }
+        terminal.dirty = true;
+}
+
 static void terminal_title(b32 master, bipolar shell)
 {
-        int group = 0;
-
-        if (title_said != terminal.title_seen)
-        {
-                terminal.title_seen = title_said;
-                memory_copy(terminal.named, window->title, WINDOW_TITLE_MAX);
-                terminal.named[WINDOW_TITLE_MAX - 1] = 0;
-                if (terminal_tabs.active >= 0 && terminal_tabs.active < terminal_tabs.count)
-                        string_copy_bounded((p8 *)terminal_tabs.slot[terminal_tabs.active].named, (string_address)terminal.named, sizeof(terminal_tabs.slot[0].named));
-                terminal.dirty = true;
-                if (terminal.named[0])
-                        return terminal_title_set(terminal.named);
-                terminal.group = -1;
-        }
-        if (terminal.named[0])
-                return;
-        if (compositor_call(syscall(ioctl), (positive)master, 0x540f, (positive)&group, 0, 0, 0) == 0 && group > 0)
-        {
-                p8 path[40] = "/proc/", name[WINDOWS_TITLE] = {0};
-                b32 is_shell = false;
-
-                path[6 + positive_into_string(path + 6, (positive)group)] = 0;
-                {
-                        p8 comm_path[48];
-                        bipolar fd;
-
-                        string_copy_bounded(comm_path, path, sizeof(comm_path));
-                        string_append_bounded(comm_path, (string_address) "/comm", sizeof(comm_path));
-                        fd = system_open_at(AT_FDCWD, (string_address)comm_path, FILE_READ | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
-                        if (fd >= 0)
-                        {
-                                bipolar got = system_read_retry((positive)fd, name, sizeof(name) - 1);
-                                system_close(fd);
-                                if (got > 0)
-                                {
-                                        while (got > 0 && (name[got - 1] == '\n' || name[got - 1] == '\r'))
-                                                got--;
-                                        name[got] = 0;
-                                }
-                        }
-                }
-                if (group == (int)shell && (!name[0] || string_equals(name, (string_address) "sh") ||
-                                            string_equals(name, (string_address) "shell") || string_equals(name, (string_address) "bash") ||
-                                            string_equals(name, (string_address) "zsh") || string_equals(name, (string_address) "fish") ||
-                                            string_equals(name, (string_address) "ash") || string_equals(name, (string_address) "dash") ||
-                                            string_equals(name, (string_address) "moonwater")))
-                        is_shell = true;
-                if (is_shell)
-                {
-                        p8 cwd[256];
-                        string_append_bounded(path, (string_address) "/cwd", sizeof(path));
-                        bipolar got = system_read_link_at(AT_FDCWD, (string_address)path, cwd, sizeof(cwd) - 1);
-                        if (got > 0)
-                        {
-                                while (got > 1 && cwd[got - 1] == '/')
-                                        got--;
-                                cwd[got] = 0;
-                                string_address base = string_basename((string_address)cwd);
-                                string_copy_bounded(name, (base && base[0]) ? base : (string_address)cwd, sizeof(name));
-                        }
-                }
-                b32 changed = (group != terminal.group);
-                terminal.group = group;
-                if (terminal_tabs.active >= 0 && terminal_tabs.active < terminal_tabs.count)
-                {
-                        char address_to live = terminal_tabs.slot[terminal_tabs.active].live;
-                        if (string_compare((string_address)live, (string_address)name) != 0)
-                                string_copy_bounded((p8 *)live, (string_address)name, sizeof(terminal_tabs.slot[0].live)), changed = true, terminal.dirty = true;
-                }
-                if (changed)
-                        terminal_title_set(name[0] ? (const char address_to)name : terminal_label);
-        }
+        if (terminal_tabs.active >= 0 && terminal_tabs.active < terminal_tabs.count)
+                terminal_title_of(terminal_tabs.active, master, shell);
 }
 
 static void terminal_said(b32 reading, string_address what)
@@ -2744,9 +2756,11 @@ static void terminal_drain_background(void)
                 if (!swapped)
                         terminal_tab_save(cur), swapped = true;
                 term_state_load(&t->state);
-                (void)term_drain(t->master, &t->gone, TERMINAL_BUDGET);
+                b32 drew = term_drain(t->master, &t->gone, TERMINAL_BUDGET);
                 if (!t->gone && !term_send(t->master))
                         t->gone = true;
+                if (!t->gone && ((drew && (positive)ui_kit.now - t->title_at >= terminal_period()) || title_said != t->title_seen))
+                        terminal_title_of(i, t->master, t->child), t->title_at = (positive)ui_kit.now;
                 term_state_save(&t->state);
         }
         if (swapped)
@@ -2999,7 +3013,8 @@ static long terminal_tick(long timeout, long address_to other)
         if (!terminal.reading && !terminal.gone && (terminal.changed || terminal.title_owed))
         {
                 positive title_now = (positive)ui_kit.now;
-                if (title_now - terminal.title_at >= terminal_period() || title_said != terminal.title_seen)
+                if (title_now - terminal.title_at >= terminal_period() ||
+                    title_said != terminal_tabs.slot[terminal_tabs.active < 0 ? 0 : terminal_tabs.active].title_seen)
                         terminal_title(terminal.master, terminal.child), terminal.title_at = title_now, terminal.title_owed = false;
                 else
                         terminal.title_owed = true;

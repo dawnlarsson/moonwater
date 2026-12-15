@@ -87,6 +87,7 @@ struct quick_big
         struct windows_issues board;
         struct audio_state sound; // the server's page, copied
         struct ctl ctl;
+        struct canvas_jingle jingle; // the volume's tick, as the mixer's slider and the volume keys play it
         char bright_path[sizeof(QUICK_BACKLIGHT) + 256 + sizeof("/max_brightness")]; // a name of a directory is 255 bytes at most
 };
 
@@ -409,6 +410,8 @@ static b32 quick_volume_moved(int unused)
         answer = ctl_set_sink_volume(&big->ctl, big->sound.name, (unsigned long)percent * 65536 / 100);
         if (answer >= 0 && quick.muted && percent > 0)
                 answer = ctl_set_sink_mute(&big->ctl, big->sound.name, 0), quick.muted = answer < 0;
+        if (answer >= 0 && percent > 0)
+                canvas_jingle_play(&big->ctl, &big->jingle, CTL_SOCKET, CANVAS_JINGLE_VOLUME, CTL_NONE, (long)(ui_kit.now / 1000000ll), 60);
         if (answer < 0)
                 ctl_disconnect(&big->ctl);
         quick.volume = percent, quick.held_until = (b64)ui_kit.now + QUICK_FILES_NS * 2;
