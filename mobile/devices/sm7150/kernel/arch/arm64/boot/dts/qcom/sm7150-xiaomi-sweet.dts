@@ -143,9 +143,16 @@
 	clock-frequency = <100000>;
 	status = "okay";
 
+	/*
+	 * Both amplifiers are AW88263S, which keeps the AW88261's registers
+	 * under its own chip id (0x2032). No driver names the AW88263S, so the
+	 * AW88261 is each node's fallback, and the aw88261 driver takes the
+	 * AW88263S's id with the family's patch 0001.
+	 */
+
 	/* Speaker */
         speaker_amp: audio-codec@34 {
-		compatible = "awinic,aw88263s";
+		compatible = "awinic,aw88263s", "awinic,aw88261";
 		reg = <0x34>;
 
 		reset-gpios = <&tlmm 64 GPIO_ACTIVE_HIGH>;
@@ -166,7 +173,7 @@
 	 * interrupt on gpio56 (amp_b) where the top one has gpio93 (amp_t).
 	 */
 	bottom_amp: audio-codec@35 {
-		compatible = "awinic,aw88263s";
+		compatible = "awinic,aw88263s", "awinic,aw88261";
 		reg = <0x35>;
 
 		reset-gpios = <&tlmm 72 GPIO_ACTIVE_HIGH>;

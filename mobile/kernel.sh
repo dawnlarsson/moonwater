@@ -26,6 +26,10 @@
 #       (artifacts/devices.applied), so dropping a family drops its files, and
 #       a device tree dropped takes its line out of the Makefile with it.
 #
+#       A change to a file Linux has is a patch instead, in
+#       mobile/devices/FAMILY/patches/, applied after the files are laid and
+#       taken out again when it leaves (lay_patches says how).
+#
 #       A build for one phone (MOONWATER_PHONE=NAME in the environment, which
 #       build.sh --device NAME sets, and --on phone sets from what the phone
 #       in fastboot says it is) is slim. NAME is a profile row's, every
@@ -522,6 +526,271 @@ slim_undo() {
         rm -f artifacts/slim/config.cut
 }
 
+#       The SHA-256 of a file, or '-' when there is none.
+sum_or_absent() {
+        if [ -f "$1" ]; then sha256_of "$1"; else printf '%s\n' -; fi
+}
+
+#       The release of the tree under linux/, as its Makefile spells it
+#       (7.4.0-rc5), so what was patched in one release is never read back
+#       against another's files.
+tree_release() {
+        [ -f linux/Makefile ] || return 0
+        awk -F '[ \t]*=[ \t]*' '
+        $1 == "VERSION" { v = $2 }
+        $1 == "PATCHLEVEL" { p = $2 }
+        $1 == "SUBLEVEL" { s = $2 }
+        $1 == "EXTRAVERSION" { e = $2 }
+        $1 == "NAME" { exit }
+        END { if (v != "") print v "." p "." s e }' linux/Makefile
+}
+
+#       The paths a patch changes, one a line and each once, read off its
+#       "diff --git a/X b/Y" lines and its "--- a/X" "+++ b/Y" pairs with the
+#       first component taken off, as git apply takes it. A side that is
+#       /dev/null (a file made or removed) names nothing; a quoted path is
+#       printed as "!" so the caller refuses it.
+patch_paths() {
+        awk '
+        function take(s) {
+                sub(/\t.*/, "", s)
+                if (s == "/dev/null") return
+                if (s ~ /^"/) { print "!"; return }
+                if (!sub(/^[^\/]*\//, "", s)) { print "!"; return }
+                print s
+        }
+        /^diff --git / { take($3); take($4); next }
+        /^--- / { minus = substr($0, 5); next }
+        /^\+\+\+ / && minus != "" { take(minus); take(substr($0, 5)) }
+        { minus = "" }
+        ' "$1" | awk '!seen[$0]++'
+}
+
+#       Fixes to files Linux already has, carried as patches: a family's
+#       mobile/devices/FAMILY/patches/NNNN-name.patch, each a unified diff
+#       against the kernel tree as git format-patch writes it, with where it
+#       comes from in its header. They are applied after the families' files
+#       are laid, the families in the profile's order and each family's
+#       patches in name order, so two patches that change one file apply one
+#       over the other. A patch two families carry byte for byte is applied
+#       once.
+#
+#       Every file a patch changes goes back to what Linux has before the
+#       patches are applied again, so a patch removed or changed, or a family
+#       dropped, never leaves its change behind. The kernel's own copy of each
+#       such file is kept in artifacts/patches.original/, and
+#       artifacts/patches.applied says, a line a file, the SHA-256 of that
+#       copy and of what the patches made of it. A file in linux/ that is
+#       what the patches made is taken back to the copy; one that is not (the
+#       tree was extracted again, or the release moved) is the kernel's own
+#       already, and its copy is kept afresh. The patches are applied in a
+#       scratch tree first, with git apply, which takes a patch whole or not
+#       at all and takes no hunk whose context is not exact: one that does
+#       not apply stops the build naming it, the hunk git could not place,
+#       and the patches before it that change the same file, with linux/ as
+#       it was. Only the files whose bytes change are written, so a build
+#       with the same patches touches nothing.
+#
+#       A patch may not change a file a family lays (the family's copy is
+#       where that change belongs), nor a Makefile the families add build
+#       lines to (the lines would be kept in the kernel's copy of it).
+lay_patches() {
+        record=artifacts/patches.applied
+        saved=artifacts/patches.original
+        stage=$(mktemp -d) || die "could not make a scratch directory"
+        mkdir "$stage/base" "$stage/tree" || die "could not make a scratch directory"
+        : > "$stage/order"
+        : > "$stage/sums"
+        : > "$stage/touch"
+        : > "$stage/old"
+        : > "$stage/touch.done"
+
+        #       The patches, in the order they apply, each once by its bytes.
+        for family in $families; do
+                dir=mobile/devices/$family/patches
+                [ -d "$dir" ] || continue
+                (cd "$dir" && find . ! -name . -prune -print) > "$stage/list" || die "could not list $dir"
+                LC_ALL=C sort "$stage/list" > "$stage/list.sorted"
+                while IFS= read -r name; do
+                        name=${name#./}
+                        case $name in
+                        [0-9][0-9][0-9][0-9]-*.patch) ;;
+                        *) die "$dir/$name is not a patch named NNNN-name.patch" ;;
+                        esac
+                        case $name in *[!A-Za-z0-9_.,+-]*) die "$dir/$name: a patch's name is letters, digits and _.,+-" ;; esac
+                        [ -f "$dir/$name" ] || die "$dir/$name is not a file"
+                        sum=$(sha256_of "$dir/$name")
+                        grep -qxF "$sum" "$stage/sums" && continue
+                        printf '%s\n' "$sum" >> "$stage/sums"
+                        printf '%s\n' "$dir/$name" >> "$stage/order"
+                done < "$stage/list.sorted"
+        done
+
+        if [ ! -s "$stage/order" ] && [ ! -f "$record" ]; then
+                rm -rf -- "$stage"
+                return 0
+        fi
+
+        #       The files each patch changes, as "patch TAB path", checked.
+        #       The Makefiles add_build writes to are those of the laid files
+        #       that have a build line.
+        while IFS= read -r file; do
+                if [ -n "$(build_line "linux/$file")" ]; then
+                        printf '%s/Makefile\n' "$(dirname "$file")"
+                fi
+        done < "$wanted" > "$stage/makefiles"
+        while IFS= read -r patch; do
+                patch_paths "$patch" > "$stage/paths" || die "could not read $patch"
+                [ -s "$stage/paths" ] || die "$patch changes no file: not a unified diff against linux/"
+                while IFS= read -r path; do
+                        case $path in
+                        '!' | '' | /* | ../* | */../* | */.. | *[!A-Za-z0-9_.,+/-]*)
+                                die "$patch: a path it changes is not a plain path under linux/ (${path})" ;;
+                        esac
+                        if grep -qxF "$path" "$wanted"; then
+                                die "$patch changes $path, which a family lays: change the family's copy instead"
+                        fi
+                        if grep -qxF "$path" "$stage/makefiles"; then
+                                die "$patch changes $path, which the families add build lines to: carry the change as a family's file or drop it"
+                        fi
+                        printf '%s%s%s\n' "$patch" "$tab" "$path" >> "$stage/touch"
+                done < "$stage/paths"
+        done < "$stage/order"
+        cut -d "$tab" -f2 "$stage/touch" | LC_ALL=C sort -u > "$stage/new"
+
+        #       What the last build patched, when it patched this release.
+        release=$(tree_release)
+        [ -n "$release" ] || die "cannot read the kernel's release from linux/Makefile"
+        if [ -f "$record" ]; then
+                was=$(sed -n 's/^release //p' "$record")
+                if [ "$was" = "$release" ]; then
+                        grep '^file ' "$record" > "$stage/old" || :
+                else
+                        say "patches: linux/ is $release, the last patches were applied to ${was:-an unknown release}: its files are taken as the kernel's own"
+                        rm -rf artifacts/patches.original
+                fi
+        fi
+        awk '{ print $4 }' "$stage/old" | cat - "$stage/new" | LC_ALL=C sort -u > "$stage/all"
+
+        #       The kernel's own copy of every file in either set, laid in
+        #       base/, as "path SUM RESULTS" in known (RESULTS the sums
+        #       linux/ may hold now that are the patches' doing).
+        : > "$stage/known"
+        while IFS= read -r path; do
+                case $path in '' | /* | ../* | */../* | *[!A-Za-z0-9_.,+/-]*) die "$record names $path" ;; esac
+                cur=$(sum_or_absent "linux/$path")
+                entry=$(awk -v p="$path" '$4 == p { print $2, $3; exit }' "$stage/old")
+                from=linux/$path
+                results=-
+                if [ -n "$entry" ]; then
+                        orig=${entry% *}
+                        case ,${entry#* }, in
+                        *",$cur,"*)
+                                results=${entry#* }
+                                from=$saved/$path
+                                [ "$orig" = - ] || [ "$(sum_or_absent "$from")" = "$orig" ] ||
+                                        die "$from is not the copy of linux/$path kept before it was patched (build with --force to extract the kernel again)"
+                                [ "$orig" != - ] || from=""
+                                ;;
+                        *)
+                                [ "$cur" = "$orig" ] || say "patches: linux/$path is not what the last build left: taken as the kernel's own"
+                                ;;
+                        esac
+                fi
+                if [ -n "$from" ] && [ -f "$from" ]; then
+                        mkdir -p "$(dirname "$stage/base/$path")"
+                        cp "$from" "$stage/base/$path" || die "could not copy $from"
+                fi
+                printf '%s %s %s\n' "$path" "$(sum_or_absent "$stage/base/$path")" "$results" >> "$stage/known"
+        done < "$stage/all"
+
+        #       The patches applied over the kernel's copies, in the scratch
+        #       tree only.
+        while IFS= read -r path; do
+                [ -f "$stage/base/$path" ] || continue
+                mkdir -p "$(dirname "$stage/tree/$path")"
+                cp "$stage/base/$path" "$stage/tree/$path"
+        done < "$stage/new"
+        if [ -s "$stage/order" ]; then
+                command -v git > /dev/null 2>&1 || die "no git here: the families' patches are applied with git apply"
+        fi
+        here=$(pwd)
+        while IFS= read -r patch; do
+                if ! (cd "$stage/tree" && GIT_CEILING_DIRECTORIES=$stage git apply --verbose --whitespace=nowarn "$here/$patch") > "$stage/out" 2>&1; then
+                        sed -n '/^Checking patch/d; /^Hunk #.* succeeded/d; s/^/    /p' "$stage/out" >&2
+                        earlier=$(awk -F "$tab" -v p="$patch" '
+                                FNR == NR { if ($1 == p) mine[$2] = 1; next }
+                                ($2 in mine) && !seen[$1]++ { print $1 }' "$stage/touch" "$stage/touch.done" | tr '\n' ' ')
+                        earlier=${earlier% }
+                        if [ -n "$earlier" ]; then
+                                die "$patch does not apply to linux/ ($release) with $earlier applied before it, changing the same file: the hunk git could not place is above"
+                        fi
+                        die "$patch does not apply to linux/ ($release): the hunk git could not place is above"
+                fi
+                awk -F "$tab" -v p="$patch" '$1 == p' "$stage/touch" >> "$stage/touch.done"
+        done < "$stage/order"
+
+        #       Kept before linux/ changes: the kernel's copy of each file now
+        #       patched, and a record that takes for ours both what the last
+        #       patches made and what these make, so a build stopped half way
+        #       through the writes below still finds every file's copy.
+        mkdir -p artifacts
+        : > "$stage/record"
+        printf 'release %s\n' "$release" > "$stage/record.mid"
+        while read -r path orig results; do
+                made=$(sum_or_absent "$stage/base/$path")
+                if grep -qxF "$path" "$stage/new"; then
+                        made=$(sum_or_absent "$stage/tree/$path")
+                        if [ "$orig" != - ]; then
+                                mkdir -p "$(dirname "$saved/$path")"
+                                cmp -s "$stage/base/$path" "$saved/$path" 2> /dev/null ||
+                                        cp "$stage/base/$path" "$saved/$path" || die "could not keep $saved/$path"
+                        else
+                                rm -f -- "$saved/$path"
+                        fi
+                        printf 'file %s %s %s\n' "$orig" "$made" "$path" >> "$stage/record"
+                fi
+                case $results in -) results=$made ;; *) results=$results,$made ;; esac
+                printf 'file %s %s %s\n' "$orig" "$results" "$path" >> "$stage/record.mid"
+        done < "$stage/known"
+        mv "$stage/record.mid" "$record.new" && mv "$record.new" "$record" || die "could not write $record"
+
+        #       linux/ written: what the patches made, and the kernel's own
+        #       copy back where no patch changes a file any more.
+        changed=0
+        while read -r path orig results; do
+                from=$stage/base/$path
+                grep -qxF "$path" "$stage/new" && from=$stage/tree/$path
+                if [ -f "$from" ]; then
+                        cmp -s "$from" "linux/$path" 2> /dev/null && continue
+                        mkdir -p "$(dirname "linux/$path")"
+                        cp "$from" "linux/$path" || die "could not write linux/$path"
+                elif [ -e "linux/$path" ]; then
+                        rm -f -- "linux/$path"
+                else
+                        continue
+                fi
+                changed=$((changed + 1))
+                if ! grep -qxF "$path" "$stage/new"; then
+                        say "patches: linux/$path is the kernel's own again"
+                fi
+        done < "$stage/known"
+
+        { printf 'release %s\n' "$release"; cat "$stage/record"; } > "$record.new" &&
+                mv "$record.new" "$record" || die "could not write $record"
+        while read -r path orig results; do
+                if ! grep -qxF "$path" "$stage/new"; then
+                        rm -f -- "$saved/$path"
+                fi
+        done < "$stage/known"
+        if [ -d "$saved" ]; then
+                find "$saved" -depth -type d -empty -exec rmdir {} \; 2> /dev/null || :
+        fi
+        printf 'patches: %s patch(es) over %s file(s), %s written\n' \
+                "$(count_of "$stage/order")" "$(count_of "$stage/new")" "$changed"
+        rm -rf -- "$stage"
+}
+
 apply() {
         manifest=artifacts/devices.applied
         [ -d linux ] || die "no linux/ to lay the files over"
@@ -548,7 +817,8 @@ apply() {
 
         wanted=$(mktemp) && stale=$(mktemp) && pairs=$(mktemp) && list=$(mktemp) ||
                 die "could not make temporary files"
-        trap 'rm -f "$wanted" "$stale" "$pairs" "$list"' EXIT
+        stage=""
+        trap 'rm -f "$wanted" "$stale" "$pairs" "$list"; [ -z "$stage" ] || rm -rf -- "$stage"' EXIT
 
         #       Every family's files as "directory TAB path", in the order they
         #       are laid; a path two families share is checked below.
@@ -614,6 +884,7 @@ apply() {
         mkdir -p artifacts
         cp "$wanted" "$manifest"
         printf 'devices: %s file(s) from %s\n' "$(wc -l < "$wanted" | tr -d ' ')" "${families:-no family}"
+        lay_patches
         #       The phone pack builds for, read there and by a pack made again
         #       later from a stamped image.
         if [ -n "$phone_target" ]; then
