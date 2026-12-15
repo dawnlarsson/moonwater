@@ -8400,7 +8400,7 @@ static fn build_usage()
                       "    build qcdt <out> <dtb...>               a Qualcomm device table of device trees\n"
                       "    build fastboot <dev> <if> <out> <in> <command> [file]\n"
                       "                                            a phone's bootloader, over usbfs\n"
-                      "    build odin <dev> <if[:alt]> <out> <in> <command> [args]\n"
+                      "    build odin <dev> <if[:alt]> <out> <in> [resume] <command> [args]\n"
                       "                                            a Samsung in Download Mode: info, pit, flash, reboot\n"
                       "    build phonedisk <out> <bytes> <sector> <efi image> [device tree]\n"
                       "                                            a phone's userdata as an install, sparse\n"
@@ -8440,8 +8440,8 @@ static fn build_usage()
       "vbmeta-info: usage: build vbmeta-info <image>\n") \
     X(FASTBOOT, "fastboot", 7, 8, false, false, \
       "fastboot: usage: build fastboot <usb device> <interface> <out endpoint> <in endpoint> <command> [file]\n") \
-    X(ODIN, "odin", 7, 9, false, false, \
-      "odin: usage: build odin <usb device> <interface[:alt]> <out endpoint> <in endpoint> info|pit <out file>|flash <partition> <file>|reboot\n") \
+    X(ODIN, "odin", 7, 10, false, false, \
+      "odin: usage: build odin <usb device> <interface[:alt]> <out endpoint> <in endpoint> [resume] info|pit <out file>|flash <partition> <file>|reboot\n") \
     X(SWITCHES, "switches", 2, 3, true, false, \
       "switches: usage: build switches [check]\n") \
     X(SURFACE, "surface", 3, 4, true, false, \
@@ -8605,7 +8605,7 @@ b32 main()
                         case BUILD_ODIN:
                                 return build_odin(arguments[2], arguments[3], arguments[4], arguments[5],
                                                   arguments[6], count > 7 ? arguments[7] : null,
-                                                  count > 8 ? arguments[8] : null);
+                                                  count > 8 ? arguments[8] : null, count > 9 ? arguments[9] : null);
                         case BUILD_SWITCHES:
                                 return build_switches(count > 2 ? arguments[2] : null);
                         case BUILD_SURFACE:

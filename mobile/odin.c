@@ -940,14 +940,30 @@ typedef enum odin_command
         ODIN_REBOOT
 } odin_command;
 
+//      A phone takes the ODIN/LOKE handshake once each time it enters
+//      Download Mode: a second program that sends it again gets no answer. So
+//      every command after the first in one Download Mode visit starts with
+//      the word resume, which skips the handshake and goes straight to the
+//      session, as Heimdall's --resume does.
 static b32 build_odin(string_address device, string_address interface, string_address out, string_address in,
-                      string_address command, string_address argument, string_address file)
+                      string_address command, string_address argument, string_address file, string_address more)
 {
         fastboot_link phone;
         odin_session session;
         odin_command kind;
-        bool good_out, good_in, ok = false;
+        bool good_out, good_in, ok = false, resume = odin_word(command, (string_address)"resume");
         p32 number, alt;
+
+        if (resume)
+        {
+                command = argument;
+                argument = file;
+                file = more;
+        }
+        else if (more)
+                return build_die("odin: only a command after resume takes that many arguments");
+        if (!command)
+                return build_die("odin: resume is followed by the command: info, pit, flash or reboot");
 
         if (!odin_interface(interface, address_of number, address_of alt))
                 return build_die("odin: the interface is hex, with an optional :alternate setting after it");
@@ -978,7 +994,7 @@ static b32 build_odin(string_address device, string_address interface, string_ad
         if (!odin_open(address_of phone, device, interface, number, alt))
                 return 1;
 
-        if (!odin_handshake(address_of phone))
+        if (!resume && !odin_handshake(address_of phone))
                 ok = false;
         else if (!odin_begin(address_of phone, address_of session))
                 ok = false;

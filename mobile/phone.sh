@@ -261,7 +261,10 @@ wait_gone() {
 }
 
 fb() { ./build fastboot "$dev" "$iface" "$out" "$in" "$@"; }
-odin_cmd() { ./build odin "$dev" "$iface" "$out" "$in" "$@"; }
+#       The phone answers the Odin handshake once per visit to Download Mode,
+#       so every command after the first says resume (odin_resumed).
+odin_resumed=
+odin_cmd() { ./build odin "$dev" "$iface" "$out" "$in" ${odin_resumed:+resume} "$@"; }
 var() { fb "getvar:$1" 2>/dev/null | sed "s/^ *//" || true; }
 
 #       A fastboot command whose answer is wanted, for its cause or its result.
@@ -798,6 +801,7 @@ samsung_install() {
         seandroid_check
         image_record "$image"
         listing=$(odin_cmd info) || die "the phone did not answer as Download mode: boot it to Download mode (Maintenance mode first, on One UI 8.5), and try again. Nothing was written"
+        odin_resumed=yes
         odin_cmd pit "dist/pit-$row.pit" || die "the phone's PIT could not be saved to dist/pit-$row.pit: nothing was written"
         if pit_has BOOT; then boot_part=BOOT
         elif pit_has RECOVERY; then boot_part=RECOVERY
