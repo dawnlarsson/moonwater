@@ -109,7 +109,6 @@
 
 		interrupts-extended = <&tlmm 65 IRQ_TYPE_EDGE_FALLING>;
 		reset-gpios = <&tlmm 64 GPIO_ACTIVE_HIGH>;
-		panel = <&panel>;
 
 		iovcc-supply = <&pm8953_l6>;
 		vcc-supply = <&pm8953_l10>;

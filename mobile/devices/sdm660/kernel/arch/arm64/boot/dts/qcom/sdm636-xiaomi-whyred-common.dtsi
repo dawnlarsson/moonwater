@@ -197,7 +197,6 @@
 		vio-supply = <&vreg_l11a_1p8>;
 
 		/* Needs to be powered on/off in sync with panel */
-		panel = <&panel>;
 
 		syna,reset-delay-ms = <200>;
 		syna,startup-delay-ms = <200>;

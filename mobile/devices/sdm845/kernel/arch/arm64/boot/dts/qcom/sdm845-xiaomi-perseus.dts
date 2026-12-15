@@ -590,6 +590,7 @@
 		compatible = "st,stmfts5";
 		reg = <0x49>;
 		interrupts-extended = <&tlmm 31 IRQ_TYPE_LEVEL_LOW>;
+		reset-gpios = <&tlmm 32 GPIO_ACTIVE_HIGH>;
 
 		pinctrl-0 = <&ts_int_default &ts_reset_default>;
 		pinctrl-1 = <&ts_int_sleep &ts_reset_sleep>;
@@ -597,23 +598,9 @@
 
 		vdd-supply = <&disp_vddio_vreg>;
 		avdd-supply = <&vreg_l28a_3p0>;
-		vcc-supply = <&lab>;
 
-		touchscreen-size-x = <1079>;
-		touchscreen-size-y = <2339>;
-
-		/* downstream driver */
-		st,pwr-reg-name = "avdd";
-		st,bus-reg-name = "vdd";
-		st,irq-gpio = <&tlmm 31 0x2008>;
-		st,reset-gpio = <&tlmm 32 0x00>;
-		st,max-coords = <1079 2339>;
-		st,config-array-size = <1>;
-		st,default-fw-name = "st_fts_e5.ftb";
-		st,cfg_0 {
-			st,fw-name = "st_fts_e5.ftb";
-			st,limit-name = "stm_fts_production_limits.csv";
-		};
+		touchscreen-size-x = <1080>;
+		touchscreen-size-y = <2340>;
 	};
 };
 

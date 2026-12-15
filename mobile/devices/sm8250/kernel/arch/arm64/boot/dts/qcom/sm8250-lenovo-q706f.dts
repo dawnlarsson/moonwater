@@ -1274,7 +1274,7 @@
 	cs-gpios = <&tlmm 39 GPIO_ACTIVE_LOW>;
 
 	touchscreen@0 {
-		compatible = "goodix,gt9916";// change to gt6975p
+		compatible = "goodix,gt9916";
 		reg = <0>;
 
 		interrupt-parent = <&tlmm>;

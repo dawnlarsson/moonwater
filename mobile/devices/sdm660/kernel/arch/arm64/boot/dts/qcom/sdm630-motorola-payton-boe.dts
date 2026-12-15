@@ -21,7 +21,6 @@
 		reg = <0x20>;
 
 		interrupts-extended = <&tlmm 67 IRQ_TYPE_LEVEL_LOW>;
-		panel = <&panel>;
 
 		pinctrl-0 = <&ts_int_default>;
 		pinctrl-names = "default";

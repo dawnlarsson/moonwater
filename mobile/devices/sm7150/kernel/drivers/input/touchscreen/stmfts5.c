@@ -71,7 +71,11 @@
 #define STMFTS_TOUCH_TYPE_PALM			0x04
 #define STMFTS_TOUCH_TYPE_HOVER			0x05
 
-#define STMFTS_RESET_TIMEOUT_MS	300
+/*
+ * FTM5 firmware boots after reset (CRC over its flash sections) and posts
+ * CONTROLLER_READY only when done: a few hundred ms on the Pixel 4a FTM5.
+ */
+#define STMFTS_RESET_TIMEOUT_MS	500
 
 #define STMFTS_EVENT_SIZE	8
 #define STMFTS_STACK_DEPTH	32
@@ -98,8 +102,6 @@ struct stmfts_data {
 	u8 data[STMFTS_DATA_MAX_SIZE];
 
 	struct completion cmd_done;
-
-	bool stylus_enabled;
 };
 
 /*
@@ -164,11 +166,8 @@ static void stmfts5_report_contact_event(struct stmfts_data *sdata,
 
 	switch (touch_type) {
 	case STMFTS_TOUCH_TYPE_STYLUS:
-		if (sdata->stylus_enabled) {
-			tool = MT_TOOL_PEN;
-			break;
-		}
-		fallthrough; /* Report as finger if stylus not enabled */
+		tool = MT_TOOL_PEN;
+		break;
 
 	case STMFTS_TOUCH_TYPE_FINGER:
 	case STMFTS_TOUCH_TYPE_GLOVE:
@@ -288,8 +287,8 @@ static irqreturn_t stmfts_irq_handler(int irq, void *dev)
 
 	err = stmfts_read_events(sdata);
 	if (unlikely(err))
-		dev_err(&sdata->client->dev,
-			"failed to read events: %d\n", err);
+		dev_err_ratelimited(&sdata->client->dev,
+				    "failed to read events: %d\n", err);
 	else
 		stmfts5_parse_events(sdata);
 
@@ -384,7 +383,7 @@ static int stmfts_power_on(struct stmfts_data *sdata)
 
 		if (!wait_for_completion_timeout(&sdata->cmd_done,
 						 msecs_to_jiffies(STMFTS_RESET_TIMEOUT_MS))) {
-			dev_err(&sdata->client->dev, "controller not ready after reset");
+			dev_err(&sdata->client->dev, "controller not ready after reset\n");
 			err = -ETIMEDOUT;
 			goto err_disable_irq;
 		}
@@ -444,17 +443,17 @@ static int stmfts5_setup_input(struct stmfts_data *sdata)
 				     "Failed to get GPIO 'switch'\n");
 
 	/* Set resolution for accurate calibration */
-	if (!input_abs_get_res(sdata->input, ABS_MT_POSITION_X)) {
+	if (!input_abs_get_res(sdata->input, ABS_MT_POSITION_X))
 		input_abs_set_res(sdata->input, ABS_MT_POSITION_X, 10);
+	if (!input_abs_get_res(sdata->input, ABS_MT_POSITION_Y))
 		input_abs_set_res(sdata->input, ABS_MT_POSITION_Y, 10);
-	}
 
 	input_set_abs_params(sdata->input, ABS_MT_DISTANCE, 0, 255, 0, 0);
 	input_set_abs_params(sdata->input, ABS_MT_TOOL_TYPE, 0,
 			     MT_TOOL_PALM, 0, 0);
 
-	/* Enable stylus support if requested */
-	sdata->stylus_enabled = device_property_read_bool(dev, "stylus-enabled");
+	/* The panel is the touch surface: contacts sit on the screen. */
+	__set_bit(INPUT_PROP_DIRECT, sdata->input->propbit);
 
 	return input_mt_init_slots(sdata->input, STMFTS_MAX_FINGERS,
 				   INPUT_MT_DIRECT);
@@ -540,12 +539,10 @@ static int stmfts_probe(struct i2c_client *client)
 	if (err)
 		return err;
 
-	err = input_register_device(sdata->input);
-	if (err)
-		return err;
-
 	pm_runtime_enable(dev);
 	device_enable_async_suspend(dev);
+
+	return input_register_device(sdata->input);
 
 	return 0;
 }

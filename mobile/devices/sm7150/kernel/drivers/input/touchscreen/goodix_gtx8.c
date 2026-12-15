@@ -49,7 +49,7 @@
 #define GOODIX_GTX8_TOUCH_DATA_ADDR_NORMANDY	0x4100
 #define GOODIX_GTX8_TOUCH_DATA_ADDR_YELLOWSTONE	0x4180
 
-#define I2C_MAX_TRANSFER_SIZE			256
+#define GOODIX_GTX8_MAX_TRANSFER_SIZE			256
 
 enum goodix_gtx8_ic_type {
 	IC_TYPE_NORMANDY,
@@ -88,8 +88,8 @@ struct goodix_gtx8_header_yellowstone {
 	u8 touch_num;
 	/* Most likely unused */
 	u8 __unknown2[3];
-	__le16 checksum;
-} __packed __aligned(1);
+	__be16 checksum;
+} __packed;
 #define GOODIX_GTX8_HEADER_SIZE_YELLOWSTONE \
 	sizeof(struct goodix_gtx8_header_yellowstone)
 
@@ -103,7 +103,7 @@ struct goodix_gtx8_touch_normandy {
 	__le16 y;
 	u8 w;
 	u8 __unknown[2];
-} __packed __aligned(1);
+} __packed;
 
 struct goodix_gtx8_touch_yellowstone {
 	/*
@@ -120,7 +120,7 @@ struct goodix_gtx8_touch_yellowstone {
 	 */
 	u8 __unknown2;
 	u8 w;
-} __packed __aligned(1);
+} __packed;
 
 union goodix_gtx8_touch {
 	struct goodix_gtx8_touch_normandy normandy;
@@ -130,7 +130,7 @@ union goodix_gtx8_touch {
 
 struct goodix_gtx8_event_normandy {
 	struct goodix_gtx8_header_normandy hdr;
-	/* The data below is u16 aligned */
+	/* The touch records follow the header */
 	u8 data[GOODIX_GTX8_TOUCH_SIZE * GOODIX_GTX8_MAX_TOUCH +
 		GOODIX_GTX8_CHECKSUM_SIZE];
 };
@@ -139,7 +139,7 @@ struct goodix_gtx8_event_normandy {
 
 struct goodix_gtx8_event_yellowstone {
 	struct goodix_gtx8_header_yellowstone hdr;
-	/* The data below is u16 aligned */
+	/* The touch records follow the header */
 	u8 data[GOODIX_GTX8_TOUCH_SIZE * GOODIX_GTX8_MAX_TOUCH +
 		GOODIX_GTX8_CHECKSUM_SIZE];
 };
@@ -173,8 +173,8 @@ struct goodix_gtx8_core {
 static const struct regmap_config goodix_gtx8_regmap_conf = {
 	.reg_bits = 16,
 	.val_bits = 8,
-	.max_raw_read = I2C_MAX_TRANSFER_SIZE,
-	.max_raw_write = I2C_MAX_TRANSFER_SIZE,
+	.max_raw_read = GOODIX_GTX8_MAX_TRANSFER_SIZE,
+	.max_raw_write = GOODIX_GTX8_MAX_TRANSFER_SIZE,
 };
 
 static bool goodix_gtx8_checksum_valid_normandy(const u8 *data, int size)
@@ -407,7 +407,6 @@ out_clear:
 static int goodix_gtx8_input_dev_config(struct goodix_gtx8_core *cd)
 {
 	struct input_dev *input_dev;
-	int error;
 
 	input_dev = devm_input_allocate_device(cd->dev);
 	if (!input_dev)
@@ -428,16 +427,11 @@ static int goodix_gtx8_input_dev_config(struct goodix_gtx8_core *cd)
 
 	touchscreen_parse_properties(cd->input_dev, true, &cd->props);
 
-	error = input_mt_init_slots(cd->input_dev, GOODIX_GTX8_MAX_TOUCH,
-				    INPUT_MT_DIRECT | INPUT_MT_DROP_UNUSED);
-	if (error)
-		return error;
+	/* The panel is the touch surface: contacts sit on the screen. */
+	__set_bit(INPUT_PROP_DIRECT, cd->input_dev->propbit);
 
-	error = input_register_device(cd->input_dev);
-	if (error)
-		return error;
-
-	return 0;
+	return input_mt_init_slots(cd->input_dev, GOODIX_GTX8_MAX_TOUCH,
+				   INPUT_MT_DIRECT | INPUT_MT_DROP_UNUSED);
 }
 
 static int goodix_gtx8_read_version(struct goodix_gtx8_core *cd)
@@ -665,12 +659,23 @@ static int goodix_gtx8_probe(struct i2c_client *client)
 	}
 
 	error = devm_request_threaded_irq(cd->dev, cd->irq, NULL,
-					  goodix_gtx8_irq, IRQF_ONESHOT,
+					  goodix_gtx8_irq,
+					  IRQF_ONESHOT | IRQF_NO_AUTOEN,
 					  "goodix-gtx8", cd);
 	if (error) {
 		dev_err(cd->dev, "request threaded IRQ failed: %d\n", error);
 		return error;
 	}
+
+	error = input_register_device(cd->input_dev);
+	if (error) {
+		dev_err(cd->dev, "failed to register input device: %d\n",
+			error);
+		return error;
+	}
+
+	/* The interrupt was requested disabled; it is live now the input is registered */
+	enable_irq(cd->irq);
 
 	dev_dbg(cd->dev,
 		"Goodix GT%c%c%c%c Touchscreen Controller, Version %d.%d.%d.%d\n",
@@ -701,8 +706,8 @@ static const struct goodix_gtx8_ic_data gt9896_data = {
 };
 
 static const struct i2c_device_id goodix_gtx8_i2c_id[] = {
-	{ .name = "gt9886", .driver_data = (long)&gt9886_data },
-	{ .name = "gt9896", .driver_data = (long)&gt9896_data },
+	{ .name = "gt9886", .driver_data = (kernel_ulong_t)&gt9886_data },
+	{ .name = "gt9896", .driver_data = (kernel_ulong_t)&gt9896_data },
 	{},
 };
 MODULE_DEVICE_TABLE(i2c, goodix_gtx8_i2c_id);

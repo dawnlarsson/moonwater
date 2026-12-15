@@ -206,7 +206,6 @@
 		#size-cells = <0>;
 		interrupts-extended = <&tlmm 67 IRQ_TYPE_LEVEL_LOW>;
 
-		panel = <&panel>;
 
 		pinctrl-0 = <&ts_active>;
 		pinctrl-1 = <&ts_int_sleep &ts_reset_sleep>;
