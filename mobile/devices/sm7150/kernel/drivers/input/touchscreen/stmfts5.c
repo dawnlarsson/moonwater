@@ -107,32 +107,42 @@ struct stmfts_data {
 };
 
 /*
- * We can't simply use i2c_smbus_read_i2c_block_data because we
- * need to read 256 bytes, which exceeds the 255-byte SMBus block limit.
+ * The FIFO is read as ST's own FTM5 driver reads it: one event, whose byte 7
+ * (bits 4:0) says how many more wait, then exactly those. Nothing is read past
+ * the FIFO's end, and a 100 kHz bus moves 8 bytes an event instead of 256 a
+ * pass. Returns how many events are in sdata->data, or an error.
  */
-static int stmfts_read_events(struct stmfts_data *sdata)
+static int stmfts_xfer(struct stmfts_data *sdata, u8 *buf, u16 len)
 {
 	u8 cmd = STMFTS_READ_ALL_EVENT;
 	struct i2c_msg msgs[2] = {
-		{
-			.addr	= sdata->client->addr,
-			.len	= 1,
-			.buf	= &cmd,
-		},
-		{
-			.addr	= sdata->client->addr,
-			.flags	= I2C_M_RD,
-			.len	= STMFTS_DATA_MAX_SIZE,
-			.buf	= sdata->data,
-		},
+		{ .addr = sdata->client->addr, .len = 1, .buf = &cmd },
+		{ .addr = sdata->client->addr, .flags = I2C_M_RD, .len = len, .buf = buf },
 	};
-	int ret;
+	int ret = i2c_transfer(sdata->client->adapter, msgs, ARRAY_SIZE(msgs));
 
-	ret = i2c_transfer(sdata->client->adapter, msgs, ARRAY_SIZE(msgs));
 	if (ret < 0)
 		return ret;
-
 	return ret == ARRAY_SIZE(msgs) ? 0 : -EIO;
+}
+
+static int stmfts_read_events(struct stmfts_data *sdata)
+{
+	int err, more;
+
+	err = stmfts_xfer(sdata, sdata->data, STMFTS_EVENT_SIZE);
+	if (err)
+		return err;
+	if (sdata->data[0] == STMFTS_EV_NO_EVENT)
+		return 0;
+	more = min_t(int, sdata->data[7] & 0x1f, STMFTS_STACK_DEPTH - 1);
+	if (more) {
+		err = stmfts_xfer(sdata, sdata->data + STMFTS_EVENT_SIZE,
+				  more * STMFTS_EVENT_SIZE);
+		if (err)
+			more = 0;	/* the first is still good */
+	}
+	return 1 + more;
 }
 
 static void stmfts5_report_contact_event(struct stmfts_data *sdata,
@@ -233,10 +243,13 @@ static void stmfts5_report_contact_release(struct stmfts_data *sdata,
 	input_mt_report_slot_inactive(sdata->input);
 }
 
-static void stmfts5_parse_events(struct stmfts_data *sdata)
+static void stmfts5_parse_events(struct stmfts_data *sdata, int count)
 {
-	for (int i = 0; i < STMFTS_STACK_DEPTH; i++) {
+	for (int i = 0; i < count; i++) {
 		u8 *event = &sdata->data[i * STMFTS_EVENT_SIZE];
+
+		dev_dbg(&sdata->client->dev, "event %d/%d %*ph\n", i, count,
+			STMFTS_EVENT_SIZE, event);
 
 		switch (event[0]) {
 		case STMFTS_EV_NO_EVENT:
@@ -288,11 +301,11 @@ static irqreturn_t stmfts_irq_handler(int irq, void *dev)
 	guard(mutex)(&sdata->mutex);
 
 	err = stmfts_read_events(sdata);
-	if (unlikely(err))
+	if (unlikely(err < 0))
 		dev_err_ratelimited(&sdata->client->dev,
 				    "failed to read events: %d\n", err);
 	else
-		stmfts5_parse_events(sdata);
+		stmfts5_parse_events(sdata, err);
 
 	return IRQ_HANDLED;
 }

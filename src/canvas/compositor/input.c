@@ -4897,6 +4897,11 @@ static int compositor_reader_button(unsigned int at, long dx, long dy, unsigned 
 
 HOT static int compositor_reader_direct(unsigned int at, const struct compositor_input_event *raw, unsigned int count)
 {
+        //      A batch with a SYN_DROPPED is never noise: evdev, its buffer full, keeps only the drop and the last report, and the
+        //      reports it dropped can hold a finger's or a key's release, which only the queued drop's resync gives back.
+        for (unsigned int i = 0; i < count; i++)
+                if (raw[i].type == COMPOSITOR_EV_SYN && raw[i].code == COMPOSITOR_SYN_DROPPED)
+                        return 0;
 #ifdef CONFIG_MOONWATER_WAYLAND
         struct inscan_batch b;
         unsigned int shape = __atomic_load_n(&compositor_reader.shape[at], __ATOMIC_ACQUIRE);
