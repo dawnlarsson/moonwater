@@ -65,6 +65,9 @@ action_copy	3664	Copier
 action_cut	5863	Couper
 action_paste	0288	Coller
 action_select_all	3b12	Tout sélectionner
+battery_low_detail	e2cc	%d%% left: charge soon
+battery_off_detail	f700	Powering off in %d s unless charged
+battery_very_low_detail	5e99	%d%% left: charge now
 calendar_clear	9445	Tout effacer
 calendar_date_apr	88b5	%1$s %2$d avril
 calendar_date_aug	d76a	%1$s %2$d août
@@ -409,9 +412,12 @@ settings_asks_first	e9bd	demande d'abord
 settings_badge_error	9cf1	Erreur
 settings_badge_warning	fc8f	Avertissement
 settings_battery_charging	5116	, en charge
+settings_battery_design	bbd7	%d%% of design
 settings_battery_discharging	7964	, en décharge
 settings_battery_full	ded8	, pleine
 settings_battery_idle	1635	, ne charge pas
+settings_battery_left	02ea	%d h %d min left
+settings_battery_to_full	07b3	%d h %d min to full
 settings_bt_find_keys	9c26	Enter cherche pendant dix secondes les appareils en mode d'association
 settings_bt_listening	074a	recherche d'appareils proches : mettez une manette en mode d'association
 settings_bt_near_keys	b268	à proximité : Enter l'associe
@@ -791,7 +797,9 @@ wallpaper_unsynced	da83	Impossible de récupérer les fonds d'écran choisis
 =Automatic shows it when no keyboard is plugged in	a05a	Automatique l'affiche quand aucun clavier n'est branché
 =Background	0abd	Arrière-plan
 =Battery	e12e	Batterie
+=Battery health	1240	Battery health
 =Battery shown	2a23	Batterie affichée
+=Battery time	0f6b	Battery time
 =Bluetooth	14bd	Bluetooth
 =Boost	a6cc	Boost
 =Boot	38f5	Démarrage
@@ -833,6 +841,7 @@ wallpaper_unsynced	da83	Impossible de récupérer les fonds d'écran choisis
 =External devices	5769	Périphériques externes
 =Files	1b30	Fichiers
 =Find devices nearby	006c	Trouver des appareils à proximité
+=Flashlight	fa33	Flashlight
 =GPU rendering (alpha)	e5e6	Rendu par GPU (alpha)
 =GPU samples tiled client buffers	783a	Le GPU lit les tampons en mosaïque des clients
 =Gallery	4cdd	Galerie
@@ -881,6 +890,7 @@ wallpaper_unsynced	da83	Impossible de récupérer les fonds d'écran choisis
 =Listen address (any for every address)	d513	Adresse d'écoute (any pour toutes)
 =Local addresses	9f2c	Adresses locales
 =Long press time (ms, or default)	aff4	Durée de l'appui long (ms ou default)
+=Low battery notice	88f4	Low battery notice
 =Machine	be0e	Machine
 =Mixer	123a	Mélangeur
 =Mobile mode	2a62	Mode mobile
@@ -904,6 +914,7 @@ wallpaper_unsynced	da83	Impossible de récupérer les fonds d'écran choisis
 =New devices	5e0e	Nouveaux périphériques
 =Normal	2772	Normal
 =Notices	8f06	Notifications
+=Notification light	e4b6	Notification light
 =On-screen keyboard	97f8	Clavier à l'écran
 =Open windows where they were last put	8711	Ouvrir les fenêtres où elles ont été laissées
 =Output device (name, or default)	d73c	Périphérique de sortie (nom ou default)
@@ -1020,6 +1031,7 @@ wallpaper_unsynced	da83	Impossible de récupérer les fonds d'écran choisis
 =Time server (auto for the pool)	67e5	Serveur de temps (auto pour le pool)
 =Time zone	741a	Fuseau horaire
 =Touch	fb78	Toucher
+=Touch vibration	4c02	Touch vibration
 =Trace URL (or default)	be36	URL de la trace (ou default)
 =Trace time limit (seconds, or default)	28d4	Délai de la trace (secondes ou default)
 =Turned by the screen	ea45	Pivoté par l'écran
@@ -1028,6 +1040,7 @@ wallpaper_unsynced	da83	Impossible de récupérer les fonds d'écran choisis
 =UDP out	4fd0	UDP sortant
 =Upside down	9dc1	À l'envers
 =Variable refresh rate	06a4	Fréquence de rafraîchissement variable
+=Very low battery notice	3396	Very low battery notice
 =Volume (percent, or default)	f6e3	Volume (pourcentage ou default)
 =Wallpaper	0da9	Fond d'écran
 =Waterlink	6560	Waterlink

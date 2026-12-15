@@ -281,11 +281,89 @@ static unsigned int settings_battery(string_address chosen, char address_to valu
 
 static const char address_to settings_battery_choice(void);
 
+// The battery the Battery row reads, picked the way that row picks it: the chosen one, else the first present; false when there is none.
+static b32 settings_battery_pick(struct battery_state address_to battery)
+{
+        string_address chosen = (string_address)settings_battery_choice();
+
+        if (chosen && string_equals(chosen, (string_address) "none"))
+                return false;
+        if (!chosen || !chosen[0] || string_equals(chosen, (string_address) "auto") || !battery_read(chosen, battery))
+                battery_read(null, battery);
+        return battery->present;
+}
+
+// The battery's time left, or the time to full while it charges, from the kernel's energy and power.
+static unsigned int settings_battery_time(char address_to value, positive room)
+{
+        struct battery_state battery;
+        int minutes;
+        value[0] = 0;
+        if (!settings_battery_pick(&battery))
+                return SETTINGS_ABSENT;
+        minutes = battery.charging == BATTERY_CHARGING ? battery_minutes_full((string_address)battery.name) : battery_minutes((string_address)battery.name);
+        if (minutes < 0)
+                return string_copy_bounded((string_address)value, (string_address)WORDS(settings_unknown), room), SETTINGS_READ;
+        if (battery.charging == BATTERY_CHARGING)
+                language_format(value, room, WORDS(settings_battery_to_full), (long)(minutes / 60), (long)(minutes % 60));
+        else
+                language_format(value, room, WORDS(settings_battery_left), (long)(minutes / 60), (long)(minutes % 60));
+        return SETTINGS_READ;
+}
+
+// The health the kernel reports, and the full charge as a share of the design's.
+static unsigned int settings_battery_health(char address_to value, positive room)
+{
+        struct battery_state battery;
+        p8 word[32];
+        char percent[64];
+        bipolar got;
+        int share;
+        value[0] = 0;
+        if (!settings_battery_pick(&battery))
+                return SETTINGS_ABSENT;
+        got = battery_word((string_address)battery.name, "/health", word, sizeof(word));
+        if (got > 0)
+                string_copy_bounded((string_address)value, (string_address)word, room);
+        share = battery_health_percent((string_address)battery.name);
+        if (share >= 0)
+        {
+                language_format(percent, sizeof(percent), WORDS(settings_battery_design), (long)share);
+                string_append_bounded((string_address)value, (string_address)(got > 0 ? ", " : ""), room);
+                string_append_bounded((string_address)value, (string_address)percent, room);
+        }
+        return value[0] ? SETTINGS_READ : (string_copy_bounded((string_address)value, (string_address)WORDS(settings_unknown), room), SETTINGS_READ);
+}
+
+// A row a machine has no thing for is not listed at all: a PC has no vibration motor, no notification LED and no battery to read.
+static b32 settings_row_absent(int row)
+{
+        const char address_to label;
+        if (row < 0 || row >= SETTINGS_ROWS || !settings_rows[row].label)
+                return false;
+        label = settings_rows[row].label;
+        if (string_equals((string_address)label, (string_address) "Touch vibration"))
+                return !feedback_vibrate_present();
+        if (string_equals((string_address)label, (string_address) "Notification light"))
+                return !feedback_light_present();
+        if (string_equals((string_address)label, (string_address) "Battery time") || string_equals((string_address)label, (string_address) "Battery health") ||
+            string_equals((string_address)label, (string_address) "Low battery notice") || string_equals((string_address)label, (string_address) "Very low battery notice"))
+        {
+                struct battery_state battery;
+                return !battery_read(null, &battery) || !battery.present;
+        }
+        return false;
+}
+
 static unsigned int settings_read(const struct settings_row address_to row, const char address_to said, positive length, char address_to value, positive room, b32 failed)
 {
         unsigned int state;
         if (row->label && string_equals((string_address)row->label, (string_address) "Battery"))
                 return settings_battery((string_address)settings_battery_choice(), value, room);
+        if (row->label && string_equals((string_address)row->label, (string_address) "Battery time"))
+                return settings_battery_time(value, room);
+        if (row->label && string_equals((string_address)row->label, (string_address) "Battery health"))
+                return settings_battery_health(value, room);
         state = settings_parse(row, said, length, value, room);
         if (state == SETTINGS_READ && (row->flags & SETTINGS_INK) && value[0] == '#')
         {
@@ -1936,7 +2014,7 @@ static fn settings_rebuild(void)
                 }
         for (positive row = 0; row < settings_rows_count(); row++)
                 // A row that is a way of a list's add row (.way) is no row of its own, and an unlisted one is the command's alone.
-                if ((row >= SETTINGS_ROWS || (!settings_rows[row].way && !settings_rows[row].unlisted)) &&
+                if ((row >= SETTINGS_ROWS || (!settings_rows[row].way && !settings_rows[row].unlisted)) && !settings_row_absent((int)row) &&
                     (filtered ? settings_matches((int)row) : settings_group_of((int)row) == settings.page.chosen))
                 {
                         count = settings_try_emit((int)row, true, count);

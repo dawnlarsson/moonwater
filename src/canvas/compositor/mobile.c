@@ -603,6 +603,7 @@ static int compositor_mobile_home(int screen)
 
         if (!compositor.mobile || compositor_mobile_home_row() < 0)
                 return 0;
+        feedback_feel(FEEDBACK_TICK);
         screen = screen >= 0 && screen < compositor_output_count() ? screen : 0;
         if (compositor_scenes_shown() && compositor.scenes.screen == screen && !compositor_mobile_switch.leaving)
                 return compositor_mobile_leave(COMPOSITOR_NONE, 0), 1;
@@ -631,6 +632,8 @@ static int compositor_mobile_track_begin(int screen, int x0, int y0, int x, int 
 {
         struct compositor_mobile_switch *sw = &compositor_mobile_switch;
         int s[4], a;
+
+        feedback_feel(FEEDBACK_TICK);
 
         if (!compositor.mobile || screen < 0 || screen >= compositor_output_count())
                 return 0;

@@ -185,6 +185,8 @@ extern b32 ui_draw_list_still(unsigned char address_to base, const struct ui_dra
 #define LIB_UI_ALL_IMPLEMENTATION
 #endif
 #include "ui.asm.c"
+// The touch tick and the long press's buzz, the notification light and the torch: the kit's presses buzz through feedback.c.
+#include "../feedback.c"
 
 /* Fixed density-independent logical unit (dp): 1 dp == 1 device pixel at 100% scale,
    so any DPI or % display scale produces identical physical UI size. */
@@ -535,6 +537,8 @@ static int taskbar_draw(const struct taskbar_view *view, unsigned long redo, tas
                         int *rect);
 static unsigned int taskbar_tab_ink(int slot, unsigned int mark);
 static int taskbar_tick(void);
+static void taskbar_battery_tick(b64 now);
+static b64 taskbar_battery_due(void);
 static int taskbar_clock_stale(void);
 static void taskbar_changed(void);
 static int taskbar_stale(void);
@@ -4415,6 +4419,12 @@ LANGUAGE_ID(settings_asks_first, "asks first") \
 LANGUAGE_ID(settings_badge_error, "Error") \
 LANGUAGE_ID(settings_badge_warning, "Warning") \
 LANGUAGE_ID(settings_battery_charging, ", Charging") \
+LANGUAGE_ID(settings_battery_left, "%d h %d min left") \
+LANGUAGE_ID(settings_battery_to_full, "%d h %d min to full") \
+LANGUAGE_ID(settings_battery_design, "%d%% of design") \
+LANGUAGE_ID(battery_low_detail, "%d%% left: charge soon") \
+LANGUAGE_ID(battery_very_low_detail, "%d%% left: charge now") \
+LANGUAGE_ID(battery_off_detail, "Powering off in %d s unless charged") \
 LANGUAGE_ID(settings_battery_discharging, ", Discharging") \
 LANGUAGE_ID(settings_battery_full, ", Full") \
 LANGUAGE_ID(settings_battery_idle, ", Not charging") \
@@ -9552,6 +9562,9 @@ static struct ui_control address_to ui_kit_pointer_drag(struct ui address_to ui,
 static struct ui_control address_to ui_kit_pointer_press(struct ui address_to ui, struct ui_control address_to c, int x, int y, int hit, int hit_kind)
 {
         const struct ui_control_desc address_to d = ui_control_desc_of(c);
+        //      A key-like press buzzes: a button, a list row or a switch (a phone's motor; a PC has none, so nothing).
+        if (c->kind == UI_BUTTON || c->kind == UI_LIST_ROW || c->kind == UI_SWITCH)
+                feedback_feel(FEEDBACK_TICK);
         ui_kit_held = c;
         c->down = 1, c->moved = 0, c->hover = 1, c->item = hit;
         c->press_x = c->pointer_x = x, c->press_y = c->pointer_y = y;
@@ -32441,6 +32454,46 @@ static int battery_minutes(string_address name)
             !(battery_number(name, "/charge_now", &now) && battery_number(name, "/current_now", &rate)))
                 return -1;
         return !rate || now / rate > 1000 ? -1 : (int)(now * 60 / rate);
+}
+
+// The minutes a battery that is charging has to full at the rate it charges, from its energy and power (µWh, µW), or its charge and
+// current (µAh, µA); -1 when it says neither, or no rate.
+static int battery_minutes_full(string_address name)
+{
+        positive now = 0, full = 0, rate = 0;
+        if (!(battery_number(name, "/energy_now", &now) && battery_number(name, "/energy_full", &full) && battery_number(name, "/power_now", &rate)) &&
+            !(battery_number(name, "/charge_now", &now) && battery_number(name, "/charge_full", &full) && battery_number(name, "/current_now", &rate)))
+                return -1;
+        return !rate || full <= now || (full - now) / rate > 1000 ? -1 : (int)((full - now) * 60 / rate);
+}
+
+// The battery's full charge as a share of its design's, in percent; -1 when the kernel gives neither pair of figures.
+static int battery_health_percent(string_address name)
+{
+        positive full = 0, design = 0, percent;
+        b32 known = (battery_number(name, "/energy_full", &full) && battery_number(name, "/energy_full_design", &design)) ||
+                    (battery_number(name, "/charge_full", &full) && battery_number(name, "/charge_full_design", &design));
+        if (!known || !design)
+                return -1;
+        percent = full * 100 / design;
+        return percent > 100 ? 100 : (int)percent;
+}
+
+// The kernel's capacity level of the battery is Critical.
+static b32 battery_level_critical(string_address name)
+{
+        p8 text[16];
+        return battery_word(name, "/capacity_level", text, sizeof(text)) >= 0 && string_equals((string_address)text, (string_address) "Critical");
+}
+
+// Not charging, and at 3 percent or its level Critical, whichever comes first: the rules' critical power-off (rules.c) and the
+// taskbar's countdown to it are both this test.
+#define BATTERY_CRITICAL_PERCENT 3
+static b32 battery_critical(const struct battery_state address_to state)
+{
+        if (!state->present || state->charging == BATTERY_CHARGING)
+                return false;
+        return (state->percent >= 0 && state->percent <= BATTERY_CRITICAL_PERCENT) || battery_level_critical(state->name);
 }
 
 /* ---- a month: a calendar's page, its days in weeks under the days' initials, the week from the language's first day (@week) ---- */

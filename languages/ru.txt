@@ -65,6 +65,9 @@ action_copy	3664	Копировать
 action_cut	5863	Вырезать
 action_paste	0288	Вставить
 action_select_all	3b12	Выделить всё
+battery_low_detail	e2cc	%d%% left: charge soon
+battery_off_detail	f700	Powering off in %d s unless charged
+battery_very_low_detail	5e99	%d%% left: charge now
 calendar_clear	9445	Очистить все
 calendar_date_apr	88b5	%1$s, %2$d апреля
 calendar_date_aug	d76a	%1$s, %2$d августа
@@ -409,9 +412,12 @@ settings_asks_first	e9bd	сначала спросит
 settings_badge_error	9cf1	Ошибка
 settings_badge_warning	fc8f	Предупреждение
 settings_battery_charging	5116	, заряжается
+settings_battery_design	bbd7	%d%% of design
 settings_battery_discharging	7964	, разряжается
 settings_battery_full	ded8	, заряжена
 settings_battery_idle	1635	, не заряжается
+settings_battery_left	02ea	%d h %d min left
+settings_battery_to_full	07b3	%d h %d min to full
 settings_bt_find_keys	9c26	Enter десять секунд ищет устройства в режиме сопряжения
 settings_bt_listening	074a	поиск устройств рядом: переведите геймпад в режим сопряжения
 settings_bt_near_keys	b268	рядом: Enter связывает его
@@ -791,7 +797,9 @@ wallpaper_unsynced	da83	Не удалось загрузить подборку 
 =Automatic shows it when no keyboard is plugged in	a05a	Автоматически показывается, когда клавиатура не подключена
 =Background	0abd	Фон
 =Battery	e12e	Батарея
+=Battery health	1240	Battery health
 =Battery shown	2a23	Показываемая батарея
+=Battery time	0f6b	Battery time
 =Bluetooth	14bd	Bluetooth
 =Boost	a6cc	Boost
 =Boot	38f5	Загрузка
@@ -833,6 +841,7 @@ wallpaper_unsynced	da83	Не удалось загрузить подборку 
 =External devices	5769	Внешние устройства
 =Files	1b30	Файлы
 =Find devices nearby	006c	Найти устройства рядом
+=Flashlight	fa33	Flashlight
 =GPU rendering (alpha)	e5e6	Отрисовка на GPU (альфа)
 =GPU samples tiled client buffers	783a	GPU читает мозаичные буферы клиентов
 =Gallery	4cdd	Галерея
@@ -881,6 +890,7 @@ wallpaper_unsynced	da83	Не удалось загрузить подборку 
 =Listen address (any for every address)	d513	Адрес прослушивания (any для всех)
 =Local addresses	9f2c	Локальные адреса
 =Long press time (ms, or default)	aff4	Время долгого нажатия (мс или default)
+=Low battery notice	88f4	Low battery notice
 =Machine	be0e	Компьютер
 =Mixer	123a	Микшер
 =Mobile mode	2a62	Мобильный режим
@@ -904,6 +914,7 @@ wallpaper_unsynced	da83	Не удалось загрузить подборку 
 =New devices	5e0e	Новые устройства
 =Normal	2772	Обычный
 =Notices	8f06	Уведомления
+=Notification light	e4b6	Notification light
 =On-screen keyboard	97f8	Экранная клавиатура
 =Open windows where they were last put	8711	Открывать окна там, где их оставили
 =Output device (name, or default)	d73c	Устройство вывода (имя или default)
@@ -1020,6 +1031,7 @@ wallpaper_unsynced	da83	Не удалось загрузить подборку 
 =Time server (auto for the pool)	67e5	Сервер времени (auto для пула)
 =Time zone	741a	Часовой пояс
 =Touch	fb78	Касание
+=Touch vibration	4c02	Touch vibration
 =Trace URL (or default)	be36	URL трассировки (или default)
 =Trace time limit (seconds, or default)	28d4	Тайм-аут трассировки (секунды или default)
 =Turned by the screen	ea45	Поворачивает экран
@@ -1028,6 +1040,7 @@ wallpaper_unsynced	da83	Не удалось загрузить подборку 
 =UDP out	4fd0	Исходящий UDP
 =Upside down	9dc1	Перевёрнут
 =Variable refresh rate	06a4	Переменная частота обновления
+=Very low battery notice	3396	Very low battery notice
 =Volume (percent, or default)	f6e3	Громкость (проценты или default)
 =Wallpaper	0da9	Обои
 =Waterlink	6560	Waterlink

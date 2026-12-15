@@ -67,6 +67,9 @@ action_copy	3664	نسخ
 action_cut	5863	قص
 action_paste	0288	لصق
 action_select_all	3b12	تحديد الكل
+battery_low_detail	e2cc	%d%% left: charge soon
+battery_off_detail	f700	Powering off in %d s unless charged
+battery_very_low_detail	5e99	%d%% left: charge now
 calendar_clear	9445	مسح الكل
 calendar_date_apr	88b5	%1$s، %2$d أبريل
 calendar_date_aug	d76a	%1$s، %2$d أغسطس
@@ -411,9 +414,12 @@ settings_asks_first	e9bd	يسأل أولا
 settings_badge_error	9cf1	خطأ
 settings_badge_warning	fc8f	تحذير
 settings_battery_charging	5116	، قيد الشحن
+settings_battery_design	bbd7	%d%% of design
 settings_battery_discharging	7964	، قيد التفريغ
 settings_battery_full	ded8	، مشحونة بالكامل
 settings_battery_idle	1635	، لا يتم الشحن
+settings_battery_left	02ea	%d h %d min left
+settings_battery_to_full	07b3	%d h %d min to full
 settings_bt_find_keys	9c26	Enter يبحث عن أجهزة في وضع الإقران لمدة عشر ثوانٍ
 settings_bt_listening	074a	البحث عن أجهزة قريبة: ضع وحدة التحكم في وضع الإقران
 settings_bt_near_keys	b268	قريب: Enter يقرنه
@@ -793,7 +799,9 @@ wallpaper_unsynced	da83	تعذّر جلب الخلفيات المختارة
 =Automatic shows it when no keyboard is plugged in	a05a	التلقائي يظهرها عندما لا تكون لوحة مفاتيح موصولة
 =Background	0abd	الخلفية
 =Battery	e12e	البطارية
+=Battery health	1240	Battery health
 =Battery shown	2a23	البطارية المعروضة
+=Battery time	0f6b	Battery time
 =Bluetooth	14bd	Bluetooth
 =Boost	a6cc	Boost
 =Boot	38f5	الإقلاع
@@ -835,6 +843,7 @@ wallpaper_unsynced	da83	تعذّر جلب الخلفيات المختارة
 =External devices	5769	الأجهزة الخارجية
 =Files	1b30	الملفات
 =Find devices nearby	006c	البحث عن أجهزة قريبة
+=Flashlight	fa33	Flashlight
 =GPU rendering (alpha)	e5e6	التصيير على GPU (ألفا)
 =GPU samples tiled client buffers	783a	تقرأ وحدة GPU مخازن التطبيقات المبلّطة
 =Gallery	4cdd	المعرض
@@ -883,6 +892,7 @@ wallpaper_unsynced	da83	تعذّر جلب الخلفيات المختارة
 =Listen address (any for every address)	d513	عنوان الاستماع (any لكل العناوين)
 =Local addresses	9f2c	العناوين المحلية
 =Long press time (ms, or default)	aff4	مدة الضغط المطول (ms أو default)
+=Low battery notice	88f4	Low battery notice
 =Machine	be0e	الحاسوب
 =Mixer	123a	خلاط الصوت
 =Mobile mode	2a62	الوضع المحمول
@@ -906,6 +916,7 @@ wallpaper_unsynced	da83	تعذّر جلب الخلفيات المختارة
 =New devices	5e0e	أجهزة جديدة
 =Normal	2772	عادي
 =Notices	8f06	الإشعارات
+=Notification light	e4b6	Notification light
 =On-screen keyboard	97f8	لوحة المفاتيح على الشاشة
 =Open windows where they were last put	8711	فتح النوافذ في مكانها الأخير
 =Output device (name, or default)	d73c	جهاز الإخراج (الاسم أو default)
@@ -1022,6 +1033,7 @@ wallpaper_unsynced	da83	تعذّر جلب الخلفيات المختارة
 =Time server (auto for the pool)	67e5	خادم الوقت (auto للمجموعة)
 =Time zone	741a	المنطقة الزمنية
 =Touch	fb78	اللمس
+=Touch vibration	4c02	Touch vibration
 =Trace URL (or default)	be36	عنوان URL للتتبع (أو default)
 =Trace time limit (seconds, or default)	28d4	مهلة التتبع (ثوان أو default)
 =Turned by the screen	ea45	التدوير بواسطة الشاشة
@@ -1030,6 +1042,7 @@ wallpaper_unsynced	da83	تعذّر جلب الخلفيات المختارة
 =UDP out	4fd0	UDP الصادر
 =Upside down	9dc1	مقلوب
 =Variable refresh rate	06a4	معدل التحديث المتغير
+=Very low battery notice	3396	Very low battery notice
 =Volume (percent, or default)	f6e3	مستوى الصوت (نسبة مئوية أو default)
 =Wallpaper	0da9	خلفية سطح المكتب
 =Waterlink	6560	Waterlink

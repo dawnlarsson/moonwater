@@ -65,6 +65,9 @@ action_copy	3664	Αντιγραφή
 action_cut	5863	Αποκοπή
 action_paste	0288	Επικόλληση
 action_select_all	3b12	Επιλογή όλων
+battery_low_detail	e2cc	%d%% left: charge soon
+battery_off_detail	f700	Powering off in %d s unless charged
+battery_very_low_detail	5e99	%d%% left: charge now
 calendar_clear	9445	Απαλοιφή όλων
 calendar_date_apr	88b5	%1$s, %2$d Απριλίου
 calendar_date_aug	d76a	%1$s, %2$d Αυγούστου
@@ -409,9 +412,12 @@ settings_asks_first	e9bd	ρωτά πρώτα
 settings_badge_error	9cf1	Σφάλμα
 settings_badge_warning	fc8f	Προειδοποίηση
 settings_battery_charging	5116	, φορτίζει
+settings_battery_design	bbd7	%d%% of design
 settings_battery_discharging	7964	, αποφορτίζεται
 settings_battery_full	ded8	, πλήρης
 settings_battery_idle	1635	, δεν φορτίζει
+settings_battery_left	02ea	%d h %d min left
+settings_battery_to_full	07b3	%d h %d min to full
 settings_bt_find_keys	9c26	το Enter ψάχνει για δέκα δευτερόλεπτα συσκευές σε λειτουργία σύζευξης
 settings_bt_listening	074a	αναζήτηση κοντινών συσκευών: βάλτε ένα χειριστήριο σε λειτουργία σύζευξης
 settings_bt_near_keys	b268	κοντά: το Enter το συζευγνύει
@@ -791,7 +797,9 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =Automatic shows it when no keyboard is plugged in	a05a	Το αυτόματο το δείχνει όταν δεν είναι συνδεδεμένο πληκτρολόγιο
 =Background	0abd	Φόντο
 =Battery	e12e	Μπαταρία
+=Battery health	1240	Battery health
 =Battery shown	2a23	Μπαταρία που εμφανίζεται
+=Battery time	0f6b	Battery time
 =Bluetooth	14bd	Bluetooth
 =Boost	a6cc	Boost
 =Boot	38f5	Εκκίνηση
@@ -833,6 +841,7 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =External devices	5769	Εξωτερικές συσκευές
 =Files	1b30	Αρχεία
 =Find devices nearby	006c	Εύρεση κοντινών συσκευών
+=Flashlight	fa33	Flashlight
 =GPU rendering (alpha)	e5e6	Απόδοση με GPU (άλφα)
 =GPU samples tiled client buffers	783a	Η GPU διαβάζει τα πλακωτά buffers των εφαρμογών
 =Gallery	4cdd	Συλλογή
@@ -881,6 +890,7 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =Listen address (any for every address)	d513	Διεύθυνση ακρόασης (any για όλες)
 =Local addresses	9f2c	Τοπικές διευθύνσεις
 =Long press time (ms, or default)	aff4	Χρόνος παρατεταμένου πατήματος (ms ή default)
+=Low battery notice	88f4	Low battery notice
 =Machine	be0e	Μηχάνημα
 =Mixer	123a	Μίκτης
 =Mobile mode	2a62	Λειτουργία κινητού
@@ -904,6 +914,7 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =New devices	5e0e	Νέες συσκευές
 =Normal	2772	Κανονική
 =Notices	8f06	Ειδοποιήσεις
+=Notification light	e4b6	Notification light
 =On-screen keyboard	97f8	Πληκτρολόγιο οθόνης
 =Open windows where they were last put	8711	Άνοιγμα παραθύρων εκεί που αφέθηκαν τελευταία
 =Output device (name, or default)	d73c	Συσκευή εξόδου (όνομα ή default)
@@ -1020,6 +1031,7 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =Time server (auto for the pool)	67e5	Διακομιστής ώρας (auto για το pool)
 =Time zone	741a	Ζώνη ώρας
 =Touch	fb78	Αφή
+=Touch vibration	4c02	Touch vibration
 =Trace URL (or default)	be36	URL ίχνους (ή default)
 =Trace time limit (seconds, or default)	28d4	Χρονικό όριο ίχνους (δευτερόλεπτα ή default)
 =Turned by the screen	ea45	Περιστρέφεται από την οθόνη
@@ -1028,6 +1040,7 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =UDP out	4fd0	Εξερχόμενο UDP
 =Upside down	9dc1	Ανάποδα
 =Variable refresh rate	06a4	Μεταβλητός ρυθμός ανανέωσης
+=Very low battery notice	3396	Very low battery notice
 =Volume (percent, or default)	f6e3	Ένταση (ποσοστό ή default)
 =Wallpaper	0da9	Ταπετσαρία
 =Waterlink	6560	Waterlink

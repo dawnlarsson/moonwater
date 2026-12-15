@@ -67,6 +67,9 @@ action_copy	3664	העתק
 action_cut	5863	גזור
 action_paste	0288	הדבק
 action_select_all	3b12	בחר הכול
+battery_low_detail	e2cc	%d%% left: charge soon
+battery_off_detail	f700	Powering off in %d s unless charged
+battery_very_low_detail	5e99	%d%% left: charge now
 calendar_clear	9445	נקה הכול
 calendar_date_apr	88b5	%1$s, %2$d באפריל
 calendar_date_aug	d76a	%1$s, %2$d באוגוסט
@@ -411,9 +414,12 @@ settings_asks_first	e9bd	ישאל קודם
 settings_badge_error	9cf1	שגיאה
 settings_badge_warning	fc8f	אזהרה
 settings_battery_charging	5116	, בטעינה
+settings_battery_design	bbd7	%d%% of design
 settings_battery_discharging	7964	, בפריקה
 settings_battery_full	ded8	, מלאה
 settings_battery_idle	1635	, לא בטעינה
+settings_battery_left	02ea	%d h %d min left
+settings_battery_to_full	07b3	%d h %d min to full
 settings_bt_find_keys	9c26	Enter מחפש במשך עשר שניות התקנים במצב צימוד
 settings_bt_listening	074a	מחפש התקנים קרובים: העבירו בקר למצב צימוד
 settings_bt_near_keys	b268	קרוב: Enter מצמד אותו
@@ -793,7 +799,9 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =Automatic shows it when no keyboard is plugged in	a05a	אוטומטי מציג אותה כשאין מקלדת מחוברת
 =Background	0abd	רקע
 =Battery	e12e	סוללה
+=Battery health	1240	Battery health
 =Battery shown	2a23	הסוללה המוצגת
+=Battery time	0f6b	Battery time
 =Bluetooth	14bd	Bluetooth
 =Boost	a6cc	Boost
 =Boot	38f5	אתחול
@@ -835,6 +843,7 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =External devices	5769	התקנים חיצוניים
 =Files	1b30	קבצים
 =Find devices nearby	006c	חיפוש התקנים קרובים
+=Flashlight	fa33	Flashlight
 =GPU rendering (alpha)	e5e6	רינדור ב-GPU (אלפא)
 =GPU samples tiled client buffers	783a	ה-GPU קורא מאגרי יישומים משובצים-אריחים
 =Gallery	4cdd	גלריה
@@ -883,6 +892,7 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =Listen address (any for every address)	d513	כתובת האזנה (any לכל הכתובות)
 =Local addresses	9f2c	כתובות מקומיות
 =Long press time (ms, or default)	aff4	זמן לחיצה ארוכה (ms או default)
+=Low battery notice	88f4	Low battery notice
 =Machine	be0e	מחשב
 =Mixer	123a	מערבל
 =Mobile mode	2a62	מצב נייד
@@ -906,6 +916,7 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =New devices	5e0e	התקנים חדשים
 =Normal	2772	רגיל
 =Notices	8f06	הודעות
+=Notification light	e4b6	Notification light
 =On-screen keyboard	97f8	מקלדת על המסך
 =Open windows where they were last put	8711	פתח חלונות במקום שבו הונחו לאחרונה
 =Output device (name, or default)	d73c	התקן פלט (שם או default)
@@ -1022,6 +1033,7 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =Time server (auto for the pool)	67e5	שרת זמן (auto עבור המאגר)
 =Time zone	741a	אזור זמן
 =Touch	fb78	מגע
+=Touch vibration	4c02	Touch vibration
 =Trace URL (or default)	be36	כתובת URL למעקב (או default)
 =Trace time limit (seconds, or default)	28d4	מגבלת זמן למעקב (שניות או default)
 =Turned by the screen	ea45	מסובב על ידי המסך
@@ -1030,6 +1042,7 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =UDP out	4fd0	UDP יוצא
 =Upside down	9dc1	הפוך
 =Variable refresh rate	06a4	קצב רענון משתנה
+=Very low battery notice	3396	Very low battery notice
 =Volume (percent, or default)	f6e3	עוצמת שמע (אחוזים או default)
 =Wallpaper	0da9	טפט
 =Waterlink	6560	Waterlink

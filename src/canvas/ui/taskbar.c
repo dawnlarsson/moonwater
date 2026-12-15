@@ -1089,6 +1089,125 @@ static void taskbar_battery_refresh(void)
         taskbar.battery_item = 1, taskbar.battery_percent = state.percent, taskbar.battery_charging = state.charging == BATTERY_CHARGING;
 }
 
+/*
+        The battery's notices on the board, each a line in the notices popup and a dot on the bell, with the chime a new notice plays:
+        a low one at 15 percent and a very low one at 5 (each a Settings switch, on by default), and at critical (3 percent, or the
+        kernel's level Critical, not charging) a countdown to the orderly power-off. The power-off itself is rules.c's, armed by the
+        kernel's own read of the same test, so a desktop that is wedged still stops; this is the notice the person sees. The board
+        is written when the state or the countdown's second changes, and cleared when the battery charges or is above the thresholds.
+*/
+#define TASKBAR_BATTERY_LOW 15
+#define TASKBAR_BATTERY_VERY_LOW 5
+#define TASKBAR_BATTERY_GRACE_S 30 // rules.c's RULES_BATTERY_GRACE, in seconds
+#define TASKBAR_BATTERY_EVERY_NS 1000000000ull
+
+enum taskbar_battery_state
+{
+        TASKBAR_BATTERY_NONE,
+        TASKBAR_BATTERY_LOW_STATE,
+        TASKBAR_BATTERY_VERY_LOW_STATE,
+        TASKBAR_BATTERY_CRITICAL_STATE
+};
+
+static struct taskbar_battery_watch
+{
+        b64 next_ns;     // the next look
+        b64 critical_ns; // when the battery was first read critical (0: it is not)
+        int state;       // enum taskbar_battery_state, as it was last posted
+        int shown_s;     // the countdown's seconds as they were last posted
+} taskbar_battery_watch;
+
+// A Settings switch read: off is off; on, and no file yet, are on.
+static b32 taskbar_battery_wanted(const char *path)
+{
+        char word[8];
+
+        compositor_word(path, word, sizeof(word));
+        return !string_equals((string_address)word, (string_address) "off");
+}
+
+// The level the battery reads now, as the watch sees it: the state it is in, and the percent.
+static int taskbar_battery_level(const struct battery_state address_to state)
+{
+        if (!state->present || state->percent < 0 || state->charging == BATTERY_CHARGING)
+                return TASKBAR_BATTERY_NONE;
+        if (battery_critical(state))
+                return TASKBAR_BATTERY_CRITICAL_STATE;
+        if (state->percent <= TASKBAR_BATTERY_VERY_LOW && taskbar_battery_wanted(SETTING_BATTERY_VERY_LOW_PATH))
+                return TASKBAR_BATTERY_VERY_LOW_STATE;
+        if (state->percent <= TASKBAR_BATTERY_LOW && taskbar_battery_wanted(SETTING_BATTERY_LOW_PATH))
+                return TASKBAR_BATTERY_LOW_STATE;
+        return TASKBAR_BATTERY_NONE;
+}
+
+// The seconds left of the countdown at now, from the moment the battery first read critical.
+static int taskbar_battery_seconds(b64 now)
+{
+        b64 spent = (now - taskbar_battery_watch.critical_ns) / TASKBAR_BATTERY_EVERY_NS;
+
+        return spent >= TASKBAR_BATTERY_GRACE_S ? 0 : (int)(TASKBAR_BATTERY_GRACE_S - spent);
+}
+
+static void taskbar_battery_post(int level, int percent, int seconds)
+{
+        char detail[WINDOWS_ISSUE_DETAIL];
+        unsigned int severity = level == TASKBAR_BATTERY_LOW_STATE ? WINDOWS_ISSUE_WARNING : WINDOWS_ISSUE_ERROR;
+
+        if (level == TASKBAR_BATTERY_CRITICAL_STATE)
+                language_format(detail, sizeof(detail), WORDS(battery_off_detail), (long)seconds);
+        else if (level == TASKBAR_BATTERY_VERY_LOW_STATE)
+                language_format(detail, sizeof(detail), WORDS(battery_very_low_detail), (long)percent);
+        else
+                language_format(detail, sizeof(detail), WORDS(battery_low_detail), (long)percent);
+        windows_issue_set(compositor.table, WINDOWS_KEY_BATTERY, severity, WINDOWS_ISSUE_BATTERY, (unsigned int)(percent < 0 ? 0 : percent),
+                          (unsigned int)seconds, detail);
+}
+
+// One look at the battery, for the board: what it is now against what was posted, which is changed only where it has moved.
+static void taskbar_battery_look(b64 now)
+{
+        struct battery_state state = {0};
+        const char *name = taskbar.battery;
+        int level = TASKBAR_BATTERY_NONE, seconds = 0;
+
+        if (!compositor.table || string_equals((string_address)name, (string_address) "none"))
+                return;
+        if (string_equals((string_address)name, (string_address) "auto"))
+                name = "";
+        if (battery_read(name[0] ? (string_address)name : null, &state))
+                level = taskbar_battery_level(&state);
+        if (level == TASKBAR_BATTERY_CRITICAL_STATE)
+        {
+                if (!taskbar_battery_watch.critical_ns)
+                        taskbar_battery_watch.critical_ns = now;
+                seconds = taskbar_battery_seconds(now);
+        }
+        else
+                taskbar_battery_watch.critical_ns = 0;
+        if (level == TASKBAR_BATTERY_NONE)
+        {
+                if (taskbar_battery_watch.state != TASKBAR_BATTERY_NONE)
+                        windows_issue_clear(compositor.table, WINDOWS_KEY_BATTERY, WINDOWS_ISSUE_BATTERY);
+                taskbar_battery_watch.state = TASKBAR_BATTERY_NONE, taskbar_battery_watch.shown_s = 0;
+                return;
+        }
+        if (level == taskbar_battery_watch.state && (level != TASKBAR_BATTERY_CRITICAL_STATE || seconds == taskbar_battery_watch.shown_s))
+                return;
+        taskbar_battery_post(level, state.percent, seconds);
+        taskbar_battery_watch.state = level, taskbar_battery_watch.shown_s = seconds;
+}
+
+// The compositor's loop asks when the battery is next to be looked at (the timer it arms), and looks when it is due.
+static b64 taskbar_battery_due(void) { return taskbar_battery_watch.next_ns; }
+
+static void taskbar_battery_tick(b64 now)
+{
+        if (now < taskbar_battery_watch.next_ns)
+                return;
+        taskbar_battery_watch.next_ns = now + TASKBAR_BATTERY_EVERY_NS;
+        taskbar_battery_look(now);
+}
+
 /* The wallpaper's accent and its moon drawn for the compositor. */
 static unsigned int taskbar_wall_accent(void)
 {

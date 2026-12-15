@@ -1289,7 +1289,22 @@ struct rules_power_seen
 {
         bool mains, battery;
         b32 percent, status;
+        b32 known, level; // the capacity was read; the capacity level is Critical
 };
+
+#define RULES_POWER_CHARGING 1 // seen.status of a battery that is charging (the order rules_power_each maps)
+
+/*
+        A bay with no battery in it reports present 0, and its capacity is no
+        reading: it must never arm the power-off. A supply that cannot say is
+        taken as present.
+*/
+static b32 rules_power_present(struct power_supply *psy)
+{
+        union power_supply_propval value;
+
+        return power_supply_get_property(psy, POWER_SUPPLY_PROP_PRESENT, &value) || value.intval;
+}
 
 static int rules_power_each(struct power_supply *psy, void *data)
 {
@@ -1305,7 +1320,9 @@ static int rules_power_each(struct power_supply *psy, void *data)
                 {
                         seen->battery = true;
                         if (!power_supply_get_property(psy, POWER_SUPPLY_PROP_CAPACITY, &value))
-                                seen->percent = value.intval < 0 ? 0 : value.intval > 100 ? 10000 : value.intval * 100;
+                                seen->percent = value.intval < 0 ? 0 : value.intval > 100 ? 10000 : value.intval * 100, seen->known = rules_power_present(psy);
+                        if (!power_supply_get_property(psy, POWER_SUPPLY_PROP_CAPACITY_LEVEL, &value))
+                                seen->level = value.intval == POWER_SUPPLY_CAPACITY_LEVEL_CRITICAL;
                         if (!power_supply_get_property(psy, POWER_SUPPLY_PROP_STATUS, &value))
                         {
                                 //      The kernel's order is unknown, charging, discharging, not charging, full.
@@ -1332,6 +1349,56 @@ static int rules_power_each(struct power_supply *psy, void *data)
 */
 static DEFINE_MUTEX(rules_power_lock);
 
+/*
+        A battery that is discharging and critical (3 percent, or the kernel's
+        capacity level Critical, whichever comes first) is powered off after
+        RULES_BATTERY_GRACE, by the same orderly stop a key's poweroff takes.
+        The read that sees it arms the timer; the read that sees a charger, or
+        a level that is no longer critical, cancels it. When the timer fires it
+        stops the machine only if it is still armed, under the same lock, so a
+        charger that came back in time is never powered off on.
+*/
+#define RULES_BATTERY_GRACE (30 * HZ)
+#define RULES_BATTERY_CRITICAL 300 // hundredths of a percent: 3 percent
+static struct delayed_work rules_battery_work;
+static b32 rules_battery_armed;    // guarded by rules_power_lock
+
+static void rules_battery_expire(struct work_struct *work)
+{
+        unsigned long flags;
+
+        (void)work;
+        mutex_lock(&rules_power_lock);
+        if (rules_battery_armed)
+        {
+                rules_battery_armed = false;
+                raw_spin_lock_irqsave(&rules_lock, flags);
+                rules_stop_locked(rules_prim[RP_POWEROFF], "battery");
+                raw_spin_unlock_irqrestore(&rules_lock, flags);
+                irq_work_queue(&rules_irq);
+        }
+        mutex_unlock(&rules_power_lock);
+}
+
+static void rules_battery_watch(const struct rules_power_seen *seen)
+{
+        b32 critical = seen->battery && seen->known && !seen->mains && seen->status != RULES_POWER_CHARGING &&
+                       (seen->percent <= RULES_BATTERY_CRITICAL || seen->level);
+
+        if (critical && !rules_battery_armed)
+        {
+                rules_battery_armed = true;
+                pr_warn("[rover] battery critical: powering off in %u s unless it is charged\n", RULES_BATTERY_GRACE / HZ);
+                schedule_delayed_work(&rules_battery_work, RULES_BATTERY_GRACE);
+        }
+        else if (!critical && rules_battery_armed)
+        {
+                rules_battery_armed = false;
+                cancel_delayed_work(&rules_battery_work);
+                pr_info("[rover] battery no longer critical: the power-off is cancelled\n");
+        }
+}
+
 static void rules_power_read_locked(void);
 
 static void rules_power_read(void)
@@ -1350,6 +1417,7 @@ static void rules_power_read_locked(void)
                     before_status = rules_state(RS_BATTERY);
 
         power_supply_for_each_psy(&seen, rules_power_each);
+        rules_battery_watch(&seen);
         source = seen.battery && !seen.mains ? 1 : 0;
         sets[0] = (struct rules_change){RS_SOURCE, source};
         sets[1] = (struct rules_change){RS_PERCENT, seen.percent};
@@ -1853,6 +1921,7 @@ static void rules_start(void)
         INIT_WORK(&rules_work, rules_work_run);
         INIT_WORK(&rules_stop_work, rules_stop_run);
         INIT_DELAYED_WORK(&rules_stop_watchdog, rules_stop_force);
+        INIT_DELAYED_WORK(&rules_battery_work, rules_battery_expire);
         rules_states_find();
         rules_primitives_find();
         for (positive event = 1; event <= SPARK_BIND_EVENTS; event++)
@@ -1908,6 +1977,7 @@ static void rules_stop(void)
         cancel_work_sync(&rules_work);
         cancel_work_sync(&rules_stop_work);
         cancel_delayed_work_sync(&rules_stop_watchdog);
+        cancel_delayed_work_sync(&rules_battery_work);
         if (cpu_latency_qos_request_active(&rules_qos))
                 cpu_latency_qos_remove_request(&rules_qos);
         rcu_barrier();

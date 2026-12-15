@@ -8017,6 +8017,7 @@ static fn check_settings_groups(void)
             {"Caret blink speed", "Canvas"}, {"Caret thickness", "Canvas"}, {"Text size (percent, or default)", "Canvas"},
             {"Resize border width (pixels, or default)", "Canvas"},
             {"Open windows where they were last put", "Canvas"}, {"Mobile mode", "Canvas"},
+            {"Touch vibration", "Canvas"}, {"Notification light", "Canvas"},
             {"Clipboard", "Canvas"}, {"Clipboard history (copies kept)", "Canvas"},
             {"Screen", "Display"}, {"Resolution", "Display"}, {"Primary display", "Display"}, {"Screen modes", "Display"},
             {"Variable refresh rate", "Display"}, {"Game frame cadence", "Display"}, {"Tearing in fullscreen games", "Display"}, {"Brightness", "Display"}, {"GPU rendering (alpha)", "Display"}, {"GPU samples tiled client buffers", "Display"}};

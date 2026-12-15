@@ -5,6 +5,9 @@ action_copy	3664	Copy
 action_cut	5863	Cut
 action_paste	0288	Paste
 action_select_all	3b12	Select All
+battery_low_detail	e2cc	%d%% left: charge soon
+battery_off_detail	f700	Powering off in %d s unless charged
+battery_very_low_detail	5e99	%d%% left: charge now
 calendar_clear	9445	Clear all
 calendar_date_apr	88b5	%1$s %2$d April
 calendar_date_aug	d76a	%1$s %2$d August
@@ -349,9 +352,12 @@ settings_asks_first	e9bd	asks first
 settings_badge_error	9cf1	Error
 settings_badge_warning	fc8f	Warning
 settings_battery_charging	5116	, Charging
+settings_battery_design	bbd7	%d%% of design
 settings_battery_discharging	7964	, Discharging
 settings_battery_full	ded8	, Full
 settings_battery_idle	1635	, Not charging
+settings_battery_left	02ea	%d h %d min left
+settings_battery_to_full	07b3	%d h %d min to full
 settings_bt_find_keys	9c26	Enter listens for devices in pairing mode for ten seconds
 settings_bt_listening	074a	listening for devices nearby: put a pad in its pairing mode
 settings_bt_near_keys	b268	heard nearby: Enter pairs it
@@ -731,7 +737,9 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =Automatic shows it when no keyboard is plugged in	a05a	Automatic shows it when no keyboard is plugged in
 =Background	0abd	Background
 =Battery	e12e	Battery
+=Battery health	1240	Battery health
 =Battery shown	2a23	Battery shown
+=Battery time	0f6b	Battery time
 =Bluetooth	14bd	Bluetooth
 =Boost	a6cc	Boost
 =Boot	38f5	Boot
@@ -773,6 +781,7 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =External devices	5769	External devices
 =Files	1b30	Files
 =Find devices nearby	006c	Find devices nearby
+=Flashlight	fa33	Flashlight
 =GPU rendering (alpha)	e5e6	GPU rendering (alpha)
 =GPU samples tiled client buffers	783a	GPU samples tiled client buffers
 =Gallery	4cdd	Gallery
@@ -821,6 +830,7 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =Listen address (any for every address)	d513	Listen address (any for every address)
 =Local addresses	9f2c	Local addresses
 =Long press time (ms, or default)	aff4	Long press time (ms, or default)
+=Low battery notice	88f4	Low battery notice
 =Machine	be0e	Machine
 =Mixer	123a	Mixer
 =Mobile mode	2a62	Mobile mode
@@ -844,6 +854,7 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =New devices	5e0e	New devices
 =Normal	2772	Normal
 =Notices	8f06	Notices
+=Notification light	e4b6	Notification light
 =On-screen keyboard	97f8	On-screen keyboard
 =Open windows where they were last put	8711	Open windows where they were last put
 =Output device (name, or default)	d73c	Output device (name, or default)
@@ -960,6 +971,7 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =Time server (auto for the pool)	67e5	Time server (auto for the pool)
 =Time zone	741a	Time zone
 =Touch	fb78	Touch
+=Touch vibration	4c02	Touch vibration
 =Trace URL (or default)	be36	Trace URL (or default)
 =Trace time limit (seconds, or default)	28d4	Trace time limit (seconds, or default)
 =Turned by the screen	ea45	Turned by the screen
@@ -968,6 +980,7 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =UDP out	4fd0	UDP out
 =Upside down	9dc1	Upside down
 =Variable refresh rate	06a4	Variable refresh rate
+=Very low battery notice	3396	Very low battery notice
 =Volume (percent, or default)	f6e3	Volume (percent, or default)
 =Wallpaper	0da9	Wallpaper
 =Waterlink	6560	Waterlink

@@ -6,8 +6,8 @@
           its severity's colour (the popup's words, notices.c), then Open System notices (Settings on that page, -n) and Dismiss all
           (the kernel's notices leave the board; an option's issue stays until its own program clears it).
 
-        - The tiles, three to a row: Wi-Fi, Bluetooth (there only when the machine has a Bluetooth radio), Airplane mode and Dark mode,
-          each the accent's when on. A press asks the system's own verb (moonwater wifi, bluetooth and airplane on or off, which need
+        - The tiles, three to a row: Wi-Fi, Bluetooth (there only when the machine has a Bluetooth radio), Airplane mode, Dark mode and
+          Flashlight (there only where the machine has a torch LED, which the tile lights and puts out itself), each the accent's when on. A press asks the system's own verb (moonwater wifi, bluetooth and airplane on or off, which need
           the root the desktop is, and moonwater canvas theme dark or light) and shows what was asked until the system says so, or
           for QUICK_ASKED_NS. What they read is what the verbs keep: /root/wifi.power and /root/bluetooth.power (on or off; none is on
           when something is remembered, as the verbs have it), airplane mode the key airplane of /root/tune with both radios off, and
@@ -68,6 +68,7 @@ enum quick_tile
         QUICK_AIRPLANE,
         QUICK_DARK,
         QUICK_ROTATE,
+        QUICK_TORCH, // shown only where the machine has a torch LED (feedback.c)
         QUICK_TILES
 };
 
@@ -172,29 +173,6 @@ static b32 quick_airplane(const char address_to tune, b32 wifi, b32 bluetooth)
         return false;
 }
 
-// The entries of a folder, each given to visit with what it was given; a dot-name is none.
-static fn quick_each(const char address_to folder, b32 (*visit)(const char address_to name, address_any with), address_any with)
-{
-        p64 block[256];
-        p8 address_to bytes = (p8 address_to)block;
-        bipolar handle = system_open_at(AT_FDCWD, (string_address)folder, FILE_READ | O_DIRECTORY | O_CLOEXEC);
-        if (handle < 0)
-                return;
-        for (b32 going = true; going;)
-        {
-                bipolar got = system_read_directory(handle, block, sizeof(block));
-                if (got <= 0)
-                        break;
-                for (bipolar at = 0; at < got && going;)
-                {
-                        struct linux_dirent64 address_to entry = (struct linux_dirent64 address_to)(bytes + at);
-                        at += entry->d_reclen > 0 ? entry->d_reclen : got;
-                        if (entry->d_name[0] != '.')
-                                going = visit((const char address_to)entry->d_name, with);
-                }
-        }
-        system_close((positive)handle);
-}
 
 // A Bluetooth radio is a controller the kernel has, or a radio its rfkill knows as one.
 static b32 quick_rfkill_bluetooth(const char address_to name, address_any with)
@@ -212,12 +190,19 @@ static b32 quick_any(const char address_to name, address_any with)
         return *(b32 address_to)with = true, false;
 }
 
+// The torch tile is there only where the machine has a torch LED (feedback.c).
+static b32 quick_has_torch(void)
+{
+        struct feedback_find torch;
+        return feedback_torch_find(&torch);
+}
+
 static b32 quick_has_bluetooth(void)
 {
         b32 here = false;
-        quick_each("/sys/class/bluetooth", quick_any, &here);
+        feedback_each("/sys/class/bluetooth", quick_any, &here);
         if (!here)
-                quick_each("/sys/class/rfkill", quick_rfkill_bluetooth, &here);
+                feedback_each("/sys/class/rfkill", quick_rfkill_bluetooth, &here);
         return here;
 }
 
@@ -259,7 +244,7 @@ static fn quick_backlight(void)
         if (!quick.big->bright_path[0])
         {
                 int rank = 0;
-                quick_each(QUICK_BACKLIGHT, quick_backlight_visit, &rank);
+                feedback_each(QUICK_BACKLIGHT, quick_backlight_visit, &rank);
         }
         quick.bright_max = quick.big->bright_path[0] ? quick_number(quick_backlight_file("max_brightness", path, sizeof(path))) : 0;
         now = quick.bright_max ? quick_number(quick_backlight_file("brightness", path, sizeof(path))) : 0;
@@ -346,6 +331,7 @@ static b32 quick_files(b64 now)
         quick.state[QUICK_AIRPLANE] = quick_airplane(QUICK_TUNE, quick.state[QUICK_WIFI], quick.state[QUICK_BLUETOOTH]);
         quick.state[QUICK_DARK] = table && table->themed && table->theme == UI_THEME_DARK;
         quick.state[QUICK_ROTATE] = quick_rotate_locked();
+        quick.state[QUICK_TORCH] = feedback_torch_lit();
         for (int k = 0; k < QUICK_TILES; k++)
         {
                 // What was asked shows until the system says the same, or it has had its time.
@@ -382,6 +368,14 @@ static b32 quick_tile(int which)
         string_address words[6] = {(string_address) "/moonwater", null, null, null, null, null};
         positive count = 3;
 
+        //      The torch is the LED itself, not a verb: it is lit or put out here, and its state is read back at the next look.
+        if (which == QUICK_TORCH)
+        {
+                feedback_torch_set(want);
+                quick.state[QUICK_TORCH] = want;
+                quick.dirty = true;
+                return true;
+        }
         if (which == QUICK_DARK)
                 words[1] = (string_address) "canvas", words[2] = (string_address) "theme", words[3] = (string_address)(want ? "dark" : "light"), count = 4;
         else if (which == QUICK_ROTATE)
@@ -532,9 +526,9 @@ static int quick_lay(int width, int limit)
 {
         struct quick_big address_to big = quick.big;
         const char address_to labels[QUICK_TILES] = {language_of("Wi-Fi"), language_of("Bluetooth"), language_of("Airplane mode"), WORDS(quick_dark),
-                                                     language_of("Rotation lock")};
+                                                     language_of("Rotation lock"), language_of("Flashlight")};
         // The rotation lock has no glyph of its own yet: the circling arrow stands for the turn.
-        static const int icons[QUICK_TILES] = {UI_ICON_NETWORK, UI_ICON_BLUETOOTH, UI_ICON_AIRPLANE, UI_ICON_MOON, UI_ICON_REFRESH};
+        static const int icons[QUICK_TILES] = {UI_ICON_NETWORK, UI_ICON_BLUETOOTH, UI_ICON_AIRPLANE, UI_ICON_MOON, UI_ICON_REFRESH, UI_ICON_SUN};
         int shown[QUICK_TILES], count = 0, rows, columns, tile_w;
 
         quick_words();
@@ -676,6 +670,7 @@ static int quick_open(void)
         big->tile[QUICK_WIFI].value = 4; // the radio's symbol with its four bars
         quick.shows[QUICK_BLUETOOTH] = quick_has_bluetooth();
         quick.shows[QUICK_ROTATE] = quick_flag_up(QUICK_ROTATE_FLAG);
+        quick.shows[QUICK_TORCH] = quick_has_torch();
         big->brightness.kind = UI_SLIDER, big->brightness.variant = UI_SLIDER_BARE;
         big->brightness.low = ui_q(1), big->brightness.high = ui_q(100), big->brightness.step = ui_q(1);
         ui_control_start(&big->brightness);

@@ -196,6 +196,7 @@ static const string_address windows_gpu_req_fixes[WINDOWS_GPU_REQS] = {
 enum { WINDOWS_ISSUES = 32, WINDOWS_ISSUE_KEY = 24, WINDOWS_ISSUE_DETAIL = 192, WINDOWS_ISSUE_ANY = 0u, WINDOWS_ISSUE_WARNING = 1u, WINDOWS_ISSUE_ERROR = 2u };
 #define WINDOWS_KEY_GPU "canvas gpu"
 #define WINDOWS_KEY_NOTICES "system notices"
+#define WINDOWS_KEY_BATTERY "battery"
 #define WINDOWS_KERNEL_CLASSES(X)                                          \
         X(GPU, WINDOWS_KEY_GPU, "a kernel notice about the GPU")           \
         X(USB, "usb", "a kernel notice about USB")                         \
@@ -215,7 +216,7 @@ enum windows_issue_code
 #define WINDOWS_KERNEL_CODE(name, key, text) WINDOWS_ISSUE_KERNEL_##name,
         WINDOWS_KERNEL_CLASSES(WINDOWS_KERNEL_CODE)
 #undef WINDOWS_KERNEL_CODE
-        WINDOWS_ISSUE_RADIO, WINDOWS_ISSUE_NOTIFICATION, WINDOWS_ISSUE_COUNT
+        WINDOWS_ISSUE_RADIO, WINDOWS_ISSUE_BATTERY, WINDOWS_ISSUE_NOTIFICATION, WINDOWS_ISSUE_COUNT
 };
 typedef char windows_issue_codes_fit[WINDOWS_ISSUE_COUNT <= 256 ? 1 : -1];
 #define KERNEL_NOTICE_CLASSES (WINDOWS_ISSUE_RADIO - WINDOWS_ISSUE_KERNEL_GPU)
@@ -229,7 +230,8 @@ static const string_address windows_issue_names[WINDOWS_ISSUE_COUNT] = {
 #define WINDOWS_KERNEL_NAME(name, key, text) [WINDOWS_ISSUE_KERNEL_##name] = text,
         WINDOWS_KERNEL_CLASSES(WINDOWS_KERNEL_NAME)
 #undef WINDOWS_KERNEL_NAME
-        [WINDOWS_ISSUE_RADIO] = "a radio is blocked (rfkill)", [WINDOWS_ISSUE_NOTIFICATION] = "a program's notification"};
+        [WINDOWS_ISSUE_RADIO] = "a radio is blocked (rfkill)", [WINDOWS_ISSUE_BATTERY] = "the battery is low or critical",
+        [WINDOWS_ISSUE_NOTIFICATION] = "a program's notification"};
 
 struct windows_issue
 {

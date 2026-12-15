@@ -2048,6 +2048,7 @@ static positive compositor_timers_arm(positive now, unsigned int fence_at, int h
         {
                 compositor_soon(&until, compositor_volume.look_at ? compositor_volume.look_at : 1);
                 compositor_soon(&until, taskbar_starting_due());
+                compositor_soon(&until, (positive)taskbar_battery_due());
         }
         compositor_soon(&until, compositor_predict_due());
         compositor_soon(&until, compositor_touch_due());
@@ -2517,6 +2518,8 @@ b32 compositor_main()
                 if (compositor_snap_due()) compositor_snap_tick(now);
                 if (compositor_spots_any(1)) compositor_spots_tick(now);
                 if (compositor_notices_look() && compositor.band) compositor_tabs_changed();
+                compositor_light_look();
+                taskbar_battery_tick(now);
                 if (compositor.band && minute_tick && taskbar_tick()) compositor_tabs_changed();
                 if (compositor.band && now >= compositor_volume.look_at) compositor_volume_look(now);
 #ifdef CONFIG_MOONWATER_WAYLAND

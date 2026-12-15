@@ -1454,6 +1454,34 @@ static unsigned int compositor_notices_seq;
 static unsigned int compositor_program_crash_count;
 
 static int compositor_ctl_ready(positive now); // below, with the volume's control socket
+
+/*
+        The notification light (feedback.c): lit while a program's notification waits on the board and the screen is off. The board's
+        count is taken where the board is read; the setting is read where the light is asked for, when that changes, so a row the person
+        turns off is seen at the next notification or the next time the screen goes dark.
+*/
+static unsigned int compositor_light_waiting; // program notifications on the board, as the board was last read
+static int compositor_light_want;             // the light is asked for (a notification waits and the screen is off)
+static b32 compositor_light_allow;            // the Settings row lets the light show
+
+static b32 compositor_light_allowed(void)
+{
+        char word[8];
+
+        compositor_word(SETTING_LIGHT_PATH, word, sizeof(word));
+        return !string_equals((string_address)word, (string_address) "off");
+}
+
+static void compositor_light_look(void)
+{
+        int want = compositor_light_waiting && compositor.dark;
+
+        if (want && !compositor_light_want)
+                compositor_light_allow = compositor_light_allowed();
+        compositor_light_want = want;
+        feedback_light_set(want && compositor_light_allow);
+}
+
 static int compositor_notices_look(void)
 {
         unsigned int seq, count = 0, worst;
@@ -1465,6 +1493,9 @@ static int compositor_notices_look(void)
                 return 0;
         compositor_notices_seq = seq;
         worst = windows_issues_summary(&compositor_notices_copy, &count);
+        compositor_light_waiting = 0;
+        for (unsigned int i = 0; i < WINDOWS_ISSUES; i++)
+                compositor_light_waiting += compositor_notices_copy.issue[i].used && compositor_notices_copy.issue[i].code == WINDOWS_ISSUE_NOTIFICATION;
         if (count > compositor_notices_seen)
         {
                 positive now = clock_monotonic_nanoseconds();
@@ -5196,6 +5227,7 @@ static void compositor_input_gone(unsigned int at)
         if (compositor.touchscreen[at] && compositor.touch.gesture.mode != UI_TOUCH_NONE && compositor.touch.device == (int)at)
         {
                 if (compositor.touch.gesture.mode == UI_TOUCH_HELD && compositor.touch.hold_row >= 0)
+                        feedback_feel(FEEDBACK_PRESS),
                         compositor_post(compositor.touch.hold_row, WINDOW_EVENT_BUTTON,
                                         WINDOW_KEY_TOUCH | WINDOW_KEY_CANCEL | WINDOW_KEY_HOLD, COMPOSITOR_BTN_LEFT, 0);
                 compositor.touch.hold_row = COMPOSITOR_NONE;

@@ -65,6 +65,9 @@ action_copy	3664	Kopiëren
 action_cut	5863	Knippen
 action_paste	0288	Plakken
 action_select_all	3b12	Alles selecteren
+battery_low_detail	e2cc	%d%% left: charge soon
+battery_off_detail	f700	Powering off in %d s unless charged
+battery_very_low_detail	5e99	%d%% left: charge now
 calendar_clear	9445	Alles wissen
 calendar_date_apr	88b5	%1$s %2$d april
 calendar_date_aug	d76a	%1$s %2$d augustus
@@ -409,9 +412,12 @@ settings_asks_first	e9bd	vraagt eerst
 settings_badge_error	9cf1	Fout
 settings_badge_warning	fc8f	Waarschuwing
 settings_battery_charging	5116	, laadt op
+settings_battery_design	bbd7	%d%% of design
 settings_battery_discharging	7964	, ontlaadt
 settings_battery_full	ded8	, vol
 settings_battery_idle	1635	, laadt niet op
+settings_battery_left	02ea	%d h %d min left
+settings_battery_to_full	07b3	%d h %d min to full
 settings_bt_find_keys	9c26	Enter zoekt tien seconden naar apparaten in koppelmodus
 settings_bt_listening	074a	zoekt apparaten in de buurt: zet een controller in koppelmodus
 settings_bt_near_keys	b268	in de buurt: Enter koppelt het
@@ -791,7 +797,9 @@ wallpaper_unsynced	da83	De geselecteerde achtergronden konden niet worden opgeha
 =Automatic shows it when no keyboard is plugged in	a05a	Automatisch toont hem als er geen toetsenbord is aangesloten
 =Background	0abd	Achtergrond
 =Battery	e12e	Batterij
+=Battery health	1240	Battery health
 =Battery shown	2a23	Getoonde batterij
+=Battery time	0f6b	Battery time
 =Bluetooth	14bd	Bluetooth
 =Boost	a6cc	Boost
 =Boot	38f5	Opstarten
@@ -833,6 +841,7 @@ wallpaper_unsynced	da83	De geselecteerde achtergronden konden niet worden opgeha
 =External devices	5769	Externe apparaten
 =Files	1b30	Bestanden
 =Find devices nearby	006c	Apparaten in de buurt zoeken
+=Flashlight	fa33	Flashlight
 =GPU rendering (alpha)	e5e6	GPU-rendering (alpha)
 =GPU samples tiled client buffers	783a	GPU leest getegelde buffers van programma's
 =Gallery	4cdd	Galerij
@@ -881,6 +890,7 @@ wallpaper_unsynced	da83	De geselecteerde achtergronden konden niet worden opgeha
 =Listen address (any for every address)	d513	Luisteradres (any voor elk adres)
 =Local addresses	9f2c	Lokale adressen
 =Long press time (ms, or default)	aff4	Duur van lang indrukken (ms of default)
+=Low battery notice	88f4	Low battery notice
 =Machine	be0e	Machine
 =Mixer	123a	Mixer
 =Mobile mode	2a62	Mobiele modus
@@ -904,6 +914,7 @@ wallpaper_unsynced	da83	De geselecteerde achtergronden konden niet worden opgeha
 =New devices	5e0e	Nieuwe apparaten
 =Normal	2772	Normaal
 =Notices	8f06	Meldingen
+=Notification light	e4b6	Notification light
 =On-screen keyboard	97f8	Toetsenbord op het scherm
 =Open windows where they were last put	8711	Vensters openen waar ze het laatst stonden
 =Output device (name, or default)	d73c	Uitvoerapparaat (naam of default)
@@ -1020,6 +1031,7 @@ wallpaper_unsynced	da83	De geselecteerde achtergronden konden niet worden opgeha
 =Time server (auto for the pool)	67e5	Tijdserver (auto voor de pool)
 =Time zone	741a	Tijdzone
 =Touch	fb78	Aanraking
+=Touch vibration	4c02	Touch vibration
 =Trace URL (or default)	be36	Trace-URL (of default)
 =Trace time limit (seconds, or default)	28d4	Trace-tijdslimiet (seconden of default)
 =Turned by the screen	ea45	Gedraaid door het scherm
@@ -1028,6 +1040,7 @@ wallpaper_unsynced	da83	De geselecteerde achtergronden konden niet worden opgeha
 =UDP out	4fd0	UDP uitgaand
 =Upside down	9dc1	Ondersteboven
 =Variable refresh rate	06a4	Variabele vernieuwingsfrequentie
+=Very low battery notice	3396	Very low battery notice
 =Volume (percent, or default)	f6e3	Volume (procent of default)
 =Wallpaper	0da9	Bureaubladachtergrond
 =Waterlink	6560	Waterlink

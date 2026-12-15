@@ -66,6 +66,9 @@ action_copy	3664	کاپی
 action_cut	5863	کٹ
 action_paste	0288	پیسٹ
 action_select_all	3b12	سب منتخب کریں
+battery_low_detail	e2cc	%d%% left: charge soon
+battery_off_detail	f700	Powering off in %d s unless charged
+battery_very_low_detail	5e99	%d%% left: charge now
 calendar_clear	9445	سب صاف کریں
 calendar_date_apr	88b5	%1$s، %2$d اپریل
 calendar_date_aug	d76a	%1$s، %2$d اگست
@@ -410,9 +413,12 @@ settings_asks_first	e9bd	پہلے پوچھتا ہے
 settings_badge_error	9cf1	خرابی
 settings_badge_warning	fc8f	انتباہ
 settings_battery_charging	5116	، چارج ہو رہی ہے
+settings_battery_design	bbd7	%d%% of design
 settings_battery_discharging	7964	، ڈسچارج ہو رہی ہے
 settings_battery_full	ded8	، مکمل چارج
 settings_battery_idle	1635	، چارج نہیں ہو رہی
+settings_battery_left	02ea	%d h %d min left
+settings_battery_to_full	07b3	%d h %d min to full
 settings_bt_find_keys	9c26	Enter دس سیکنڈ تک جوڑنے کی حالت میں ڈیوائسز ڈھونڈتا ہے
 settings_bt_listening	074a	قریبی ڈیوائسز ڈھونڈی جا رہی ہیں: کنٹرولر کو جوڑنے کی حالت میں رکھیں
 settings_bt_near_keys	b268	قریب: Enter اسے جوڑتا ہے
@@ -792,7 +798,9 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =Automatic shows it when no keyboard is plugged in	a05a	خودکار اسے تب دکھاتا ہے جب کوئی کی بورڈ نہ لگا ہو
 =Background	0abd	پس منظر
 =Battery	e12e	بیٹری
+=Battery health	1240	Battery health
 =Battery shown	2a23	دکھائی گئی بیٹری
+=Battery time	0f6b	Battery time
 =Bluetooth	14bd	Bluetooth
 =Boost	a6cc	Boost
 =Boot	38f5	بوٹ
@@ -834,6 +842,7 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =External devices	5769	بیرونی ڈیوائسز
 =Files	1b30	فائلیں
 =Find devices nearby	006c	قریبی ڈیوائسز ڈھونڈیں
+=Flashlight	fa33	Flashlight
 =GPU rendering (alpha)	e5e6	GPU رینڈرنگ (الفا)
 =GPU samples tiled client buffers	783a	GPU کلائنٹ کے ٹائل والے بفرز پڑھتا ہے
 =Gallery	4cdd	گیلری
@@ -882,6 +891,7 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =Listen address (any for every address)	d513	سننے کا پتہ (ہر پتے کے لیے any)
 =Local addresses	9f2c	مقامی پتے
 =Long press time (ms, or default)	aff4	لمبے دباؤ کا وقت (ms یا default)
+=Low battery notice	88f4	Low battery notice
 =Machine	be0e	کمپیوٹر
 =Mixer	123a	مکسر
 =Mobile mode	2a62	موبائل موڈ
@@ -905,6 +915,7 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =New devices	5e0e	نئی ڈیوائسز
 =Normal	2772	عام
 =Notices	8f06	اطلاعات
+=Notification light	e4b6	Notification light
 =On-screen keyboard	97f8	اسکرین کی بورڈ
 =Open windows where they were last put	8711	کھڑکیاں وہاں کھولیں جہاں آخری بار رکھی گئیں
 =Output device (name, or default)	d73c	آؤٹ پٹ ڈیوائس (نام یا default)
@@ -1021,6 +1032,7 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =Time server (auto for the pool)	67e5	ٹائم سرور (auto پول کے لیے)
 =Time zone	741a	ٹائم زون
 =Touch	fb78	ٹچ
+=Touch vibration	4c02	Touch vibration
 =Trace URL (or default)	be36	ٹریس کا URL (یا default)
 =Trace time limit (seconds, or default)	28d4	ٹریس کی وقت کی حد (سیکنڈ یا default)
 =Turned by the screen	ea45	اسکرین کی طرف سے گھمایا گیا
@@ -1029,6 +1041,7 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =UDP out	4fd0	باہر جانے والا UDP
 =Upside down	9dc1	الٹا
 =Variable refresh rate	06a4	متغیر ریفریش ریٹ
+=Very low battery notice	3396	Very low battery notice
 =Volume (percent, or default)	f6e3	آواز کی بلندی (فیصد یا default)
 =Wallpaper	0da9	وال پیپر
 =Waterlink	6560	Waterlink

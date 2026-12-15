@@ -175,6 +175,10 @@
 #define SETTING_MOBILE_PATH "/root/canvas.mobile"
 #define SETTING_ROTATE_LOCK_PATH "/root/canvas.rotate.lock"       // on keeps the built-in screen's way up (sensors.c)
 #define SETTING_BRIGHTNESS_AUTO_PATH "/root/canvas.brightness.auto" // auto, on or off: the backlight follows the ambient light (sensors.c)
+#define SETTING_VIBRATE_PATH "/root/canvas.vibrate"
+#define SETTING_LIGHT_PATH "/root/canvas.light"
+#define SETTING_BATTERY_LOW_PATH "/root/canvas.battery.low"
+#define SETTING_BATTERY_VERY_LOW_PATH "/root/canvas.battery.verylow"
 #define SETTING_TOUCH_PATH "/root/canvas.touch"
 #define SETTING_TOUCH_LEFT_PATH "/root/canvas.touch.left"
 #define SETTING_TOUCH_RIGHT_PATH "/root/canvas.touch.right"
@@ -475,6 +479,16 @@ static const struct settings_row settings_rows[] = {
                       .path = SETTING_ROTATE_LOCK_PATH, .standard = "off", .reset = "off",
                       .usage = "canvas rotate lock [on|off]",
                       .help = "the screen keeps the way up it has and does not turn with the device; off turns it with the device in mobile mode, where an accelerometer is found [off]"),
+    //  The phone's buzz on a tap and a long press (feedback.c), where the machine has a vibration motor; a PC has none, so no row.
+    SETTING_PLAIN_ROW(null, "Touch vibration", SETTINGS_SWITCH, 0, ("canvas", "vibrate"), "vibrate ", null,
+                      .live = SETTING_LIVE_NONE, .path = SETTING_VIBRATE_PATH, .standard = "on", .reset = "on", .need = "a vibration motor",
+                      .usage = "canvas vibrate [on|off]",
+                      .help = "a short buzz when a button, a list row or a switch is pressed, a longer one on a long press, where the phone has a vibration motor [on]"),
+    //  The notification LED (feedback.c): lit while a notification waits and the screen is off; a machine with no such LED has no row.
+    SETTING_PLAIN_ROW(null, "Notification light", SETTINGS_SWITCH, 0, ("canvas", "light"), "light ", null,
+                      .live = SETTING_LIVE_NONE, .path = SETTING_LIGHT_PATH, .standard = "on", .reset = "on", .need = "a notification LED",
+                      .usage = "canvas light [on|off]",
+                      .help = "the notification LED lights while a notification waits and the screen is off [on]"),
     //  The clipboard, an OS service of the compositor's (.github/SECURITY.md): off empties both selections and the
     //  history and refuses every copy; the history is copies kept in the compositor's memory and never on a disk, none
     //  by default, since a clipboard that remembers is a clipboard that leaks what was copied an hour ago.
@@ -1148,6 +1162,20 @@ static const struct settings_row settings_rows[] = {
     {"Power", "Battery", SETTINGS_INFO, 1, SETTINGS_LINE | SETTINGS_TICK, {"charge"}, "battery ", null, {null}, null, ';'},
     {null, "Battery shown", SETTINGS_CHOICE, 1, SETTINGS_BATTERIES, {"battery"}, "battery ", null, {"battery"}, null, 0,
      .usage = "battery [NAME|auto|none]", .help = "which battery the Battery row reads: auto is the first present one, none is no battery [auto]"},
+    {"Power", "Battery time", SETTINGS_INFO, 1, SETTINGS_LINE | SETTINGS_TICK, {"charge"}, "battery ", null, {null}, null, ';',
+     .help = "the time the battery has left at its rate, or the time it has to full while it charges"},
+    {"Power", "Battery health", SETTINGS_INFO, 1, SETTINGS_LINE, {"charge"}, "battery ", null, {null}, null, ';',
+     .help = "the battery's health the kernel reports, and its full charge as a share of the design's"},
+    //  The battery's notices (taskbar.c's watch): a notice on the board at 15 percent and at 5, and at critical the countdown to the
+    //  orderly power-off, which the kernel does on its own (rules.c) and which is no setting.
+    SETTING_PLAIN_ROW("Power", "Low battery notice", SETTINGS_SWITCH, 0, ("power", "battery", "low"), "low ", null,
+                      .live = SETTING_LIVE_NONE, .path = SETTING_BATTERY_LOW_PATH, .standard = "on", .reset = "on",
+                      .usage = "power battery low [on|off]",
+                      .help = "a notice on the board when the battery is at 15 percent, with the chime a notice plays [on]"),
+    SETTING_PLAIN_ROW("Power", "Very low battery notice", SETTINGS_SWITCH, 0, ("power", "battery", "verylow"), "verylow ", null,
+                      .live = SETTING_LIVE_NONE, .path = SETTING_BATTERY_VERY_LOW_PATH, .standard = "on", .reset = "on",
+                      .usage = "power battery verylow [on|off]",
+                      .help = "a notice on the board when the battery is at 5 percent; the machine itself powers off at 3 percent whatever this says [on]"),
     {null, "Power profile", SETTINGS_CHOICE, 1, 0, {"power"}, "power ", "profile ", {"power"},
      "balanced performance powersave", 0,
      .usage = "power [performance|balanced|powersave]", .help = "profile and CPU governor, kept across boots"},
