@@ -299,7 +299,7 @@ enum
 {
         WINDOW_PLACE_AUTO = 0u, WINDOW_PLACE_CENTER = 1u, WINDOW_PLACE_AT = 2u, WINDOW_PLACE_MAXIMIZED = 3u,
         WINDOW_PLACE_FULLSCREEN = 4u, WINDOW_PLACE_HOW = 7u, WINDOW_PLACE_SCREEN = 8u, WINDOW_PLACE_SIZE = 16u,
-        WINDOW_PLACE_FREE = 32u, WINDOW_PLACE_MOST = 16384, WINDOWS_NAME = 16,
+        WINDOW_PLACE_FREE = 32u, WINDOW_PLACE_HELD = 64u, WINDOW_PLACE_MOST = 16384, WINDOWS_NAME = 16,
         WINDOW_PLACE_WORDS = 14u, WINDOW_PLACE_TEXT = 112u, WINDOW_ASKED_ENVIRONMENT = 256
 };
 #define WINDOW_PLACE_SCREENS ((unsigned int)WINDOWS_OUTPUTS)
@@ -2536,6 +2536,9 @@ static int window_place_parse(struct window_place *place, const char *const *wor
             {"center", WINDOW_PLACE_CENTER, WINDOW_PLACE_HOW}, {"maximized", WINDOW_PLACE_MAXIMIZED, WINDOW_PLACE_HOW},
             {"fullscreen", WINDOW_PLACE_FULLSCREEN, WINDOW_PLACE_HOW}, {"at", WINDOW_PLACE_AT, WINDOW_PLACE_HOW},
             {"screen", 0, WINDOW_PLACE_SCREEN}, {"size", 0, WINDOW_PLACE_SIZE}, {"name", 0, 32u},
+            // held X,Y: the window is put under the pointer with the pointer at X,Y in it, and is dragged on while the left button is
+            // down (a tab torn off another window: ui_dock_ws_event)
+            {"held", 0, WINDOW_PLACE_HELD},
         };
         unsigned int at = 0, seen = 0;
 
@@ -2577,6 +2580,13 @@ static int window_place_parse(struct window_place *place, const char *const *wor
                         if (!window_place_number(val, 0, 1, (int)WINDOW_PLACE_SCREENS, &a))
                                 return -1;
                         place->screen = (unsigned int)a - 1, place->how |= bit;
+                }
+                else if (bit == WINDOW_PLACE_HELD)
+                {
+                        if (!(after = window_place_number(val, ',', 0, WINDOW_PLACE_MOST, &place->x)) ||
+                            !window_place_number(after + 1, 0, 0, WINDOW_PLACE_MOST, &place->y))
+                                return -1;
+                        place->how |= bit;
                 }
                 else if (bit == WINDOW_PLACE_SIZE)
                 {

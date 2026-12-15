@@ -2296,7 +2296,7 @@ static void editor_dock_add_cb(int leaf, b32 menu_req, int px, int py)
 
 static void editor_dock_menu_cb(int tid, int px, int py) { editor_tab_menu_open(tid, px, py); }
 
-static void editor_dock_tear_off_cb(int tid)
+static void editor_dock_tear_off_cb(int tid, int held_x, int held_y)
 {
         if (tid < 0 || tid >= editor.count)
                 return;
@@ -2304,7 +2304,10 @@ static void editor_dock_tear_off_cb(int tid)
         {
                 /* the shell goes on in a terminal window of its own, handed its far end (ui_start_handing); an ended one has nothing to hand */
                 struct editor_tab address_to tab = &editor.tabs[tid];
-                if (editor.count < 2 || tab->pty_fd < 0 || tab->pty_pid <= 0 || !ui_start_handing(tab->pty_fd, tab->pty_pid))
+                if (editor.count < 2 || tab->pty_fd < 0 || tab->pty_pid <= 0)
+                        return;
+                ui_start_held(held_x, held_y, editor.width, editor.height);
+                if (!ui_start_handing(tab->pty_fd, tab->pty_pid, -1))
                         return;
                 system_close(tab->pty_fd), tab->pty_fd = -1;
                 editor_reap_add(tab->pty_pid), tab->pty_pid = 0;
@@ -2314,11 +2317,14 @@ static void editor_dock_tear_off_cb(int tid)
         if (editor.tabs[tid].kind == UI_DOCK_TAB_FILES)
         {
                 string_address argv[3] = {(string_address) "/files", (string_address)editor.tabs[tid].exp_dir, null};
+                ui_start_held(held_x, held_y, editor.width, editor.height);
                 ui_start_apart(argv, 2);
                 if (editor.count > 1) editor_close_tab_at(tid);
                 return;
         }
+        ui_start_held(held_x, held_y, editor.width, editor.height); // the new window under the pointer, held as the tab was
         editor_new_window(editor.tabs[tid].path);
+        ui_start_place[0] = 0;
         if (!editor_tab_dirty(tid) && editor.count > 1)
                 editor_close_tab_at(tid);
 }

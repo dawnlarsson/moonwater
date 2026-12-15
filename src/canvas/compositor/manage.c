@@ -1856,10 +1856,10 @@ static void compositor_place_read(int row, struct window_place *place)
 
         memory_zero(place, sizeof(*place));
         if ((how & WINDOW_PLACE_HOW) <= WINDOW_PLACE_FULLSCREEN &&
-            ((how & WINDOW_PLACE_HOW) != WINDOW_PLACE_AT ||
+            (((how & WINDOW_PLACE_HOW) != WINDOW_PLACE_AT && !(how & WINDOW_PLACE_HELD)) ||
              (x >= -WINDOW_PLACE_MOST && x <= WINDOW_PLACE_MOST && y >= -WINDOW_PLACE_MOST && y <= WINDOW_PLACE_MOST)))
                 place->how = how & WINDOW_PLACE_HOW, place->x = x, place->y = y;
-        place->how |= how & WINDOW_PLACE_FREE;
+        place->how |= how & (WINDOW_PLACE_FREE | WINDOW_PLACE_HELD);
         if ((how & WINDOW_PLACE_SCREEN) && sc < WINDOW_PLACE_SCREENS)
                 place->how |= WINDOW_PLACE_SCREEN, place->screen = sc;
         if ((how & WINDOW_PLACE_SIZE) && w && h && w <= WINDOW_PLACE_MOST && h <= WINDOW_PLACE_MOST)
@@ -2023,6 +2023,8 @@ static void compositor_place_apply(int row, const struct window_place *place, co
                 compositor_want(row, rect[2], rect[3]);
 }
 
+static void compositor_drag_begin_from(int under, int press_x, int press_y);
+
 static void compositor_first_put(int row, int x, int y)
 {
         int room[4];
@@ -2031,6 +2033,25 @@ static void compositor_first_put(int row, int x, int y)
         struct window_place place;
 
         compositor_place_read(row, &place);
+        if (place.how & WINDOW_PLACE_HELD)
+        {
+                /* a tab torn off another window: this window goes under the pointer where the tab was held, at the size asked, and
+                   while the left button is still down it is dragged on as its band would be (snap previews, Spaces, the drop) */
+                int hx = compositor.pointer_x - place.x, hy = compositor.pointer_y - place.y;
+
+                compositor_put(row, hx, hy);
+                if (place.how & WINDOW_PLACE_SIZE)
+                        compositor_want(row, place_size(place.width, screens[0][2], compositor_least(row, 0)),
+                                        place_size(place.height, screens[0][3], compositor_least(row, 1)));
+                compositor_place(row, hx, hy);
+                if ((compositor.button_down & 1u) && compositor.drag < 0 && compositor.resize < 0)
+                {
+                        compositor_raise(row), compositor_focus(row);
+                        compositor_drag_begin_from(row, compositor.pointer_x, compositor.pointer_y);
+                        compositor.drag_moved = 1, compositor_preview(row);
+                }
+                return;
+        }
         if (!(place.how & (WINDOW_PLACE_HOW | WINDOW_PLACE_SCREEN | WINDOW_PLACE_SIZE)) && compositor_recall(row, screens, count))
                 return;
         how = place.how & WINDOW_PLACE_HOW;
@@ -2269,7 +2290,8 @@ static void compositor_take_first(int row, unsigned int width, unsigned int heig
                 compositor_raise(row);
         if (compositor.layer[row] != WINDOW_LAYER_BACKGROUND && compositor_visible(row) && asked)
                 compositor_focus(row);
-        compositor_land(row);
+        if (compositor.drag != row) // a window torn off under the pointer is there as it was, not landing
+                compositor_land(row);
         compositor_tabs_changed();
         // A keyboard a person started (MOONWATER_ASKED: the launcher's Keyboard, a pin of it, osk typed) comes up at once, as one asked
         // for; the desktop's own start (osk -k, which says no ask) waits for a field.

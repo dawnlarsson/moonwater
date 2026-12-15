@@ -25351,6 +25351,28 @@ static b32 ui_alert_event(struct ui address_to ui, struct ui_alert address_to a,
 // A program started apart:
 static b32 ui_start_apart_at(bipolar folder, string_address address_to words, positive count);
 
+/* The place the next start's window takes (MOONWATER_PLACE, window_place_parse's words), set for one start: a torn-off tab's window is
+   held under the pointer (ui_start_held). */
+static char ui_start_place[WINDOW_PLACE_TEXT + sizeof(WINDOW_PLACE_VARIABLE)];
+
+// The next start's window goes under the pointer with the pointer at (x, y) in it, width by height, dragged on while the button is down.
+static fn ui_start_held(int x, int y, int width, int height)
+{
+        positive at = 0;
+        char *p = ui_start_place;
+        string_copy_bounded((p8 *)p, (string_address)(WINDOW_PLACE_VARIABLE "=held "), sizeof(ui_start_place));
+        at = string_length((string_address)p);
+        at += positive_into_string((p8 address_to)p + at, (positive)(x > 0 ? x : 0)), p[at++] = ',';
+        at += positive_into_string((p8 address_to)p + at, (positive)(y > 0 ? y : 0));
+        if (width > 0 && height > 0)
+        {
+                string_copy_bounded((p8 *)p + at, (string_address) " size ", sizeof(ui_start_place) - at), at += 6;
+                at += positive_into_string((p8 address_to)p + at, (positive)width), p[at++] = 'x';
+                at += positive_into_string((p8 address_to)p + at, (positive)height);
+        }
+        p[at] = 0;
+}
+
 // An app of the registry (its id) was started: the taskbar shows its task turning until a window of it is up (windows_starting_set).
 static fn ui_app_starting(const char address_to id)
 {
@@ -25394,25 +25416,32 @@ static b32 ui_start_apart(string_address address_to words, positive count)
         return ui_start_apart_at(-1, words, count);
 }
 
-/* A terminal tab's far end and shell go on in a terminal window of their own (/terminal -p FD,PID): the descriptor is kept open
-   across that one start (every other stays close-on-exec), and the caller closes its own copy after. */
-static b32 ui_start_handing(bipolar master, bipolar child)
+/* A terminal tab's far end and shell go on in a terminal window of their own (/terminal -p FD,PID[,SCREEN]): the descriptors are kept
+   open across that one start (every other stays close-on-exec), and the caller closes its own copies after. SCREEN, when not -1, holds
+   the bytes that draw the tab as it was, read by the new window before the shell. */
+static b32 ui_start_handing(bipolar master, bipolar child, bipolar screen)
 {
-        char handed[48];
+        char handed[72];
         positive at = 0;
         b32 started;
         string_address words[4] = {(string_address) "/terminal", (string_address) "-p", (string_address)handed, null};
 
         if (master < 0 || child <= 0)
-                return false;
+                return ui_start_place[0] = 0, false;
         at += positive_into_string((p8 address_to)handed + at, (positive)master);
         handed[at++] = ',';
         at += positive_into_string((p8 address_to)handed + at, (positive)child);
+        if (screen > 2 && (bipolar)system_call_3(syscall(fcntl), (positive)screen, 2, 0) >= 0)
+                handed[at++] = ',', at += positive_into_string((p8 address_to)handed + at, (positive)screen);
+        else
+                screen = -1;
         handed[at] = 0;
         if ((bipolar)system_call_3(syscall(fcntl), (positive)master, 2, 0) < 0) // F_SETFD: not close-on-exec
-                return false;
+                return ui_start_place[0] = 0, false;
         started = ui_start_apart(words, 3);
         (void)system_call_3(syscall(fcntl), (positive)master, 2, 1);
+        if (screen >= 0)
+                (void)system_call_3(syscall(fcntl), (positive)screen, 2, 1);
         return started;
 }
 
@@ -26624,13 +26653,27 @@ static b32 ui_start_apart_at(bipolar folder, string_address address_to words, po
                 // grants the keys only to that pid, manage.c compositor_osk_is), as rover's runner records it (src/rover/runner.c).
                 if (ui_kit_table && ui_start_osk(words[0]))
                         __atomic_store_n(&ui_kit_table->osk_pid, (unsigned int)system_call(syscall(getpid)), __ATOMIC_RELEASE);
-                why = (b32)shell_exec_file(words[0], words, count, window_asked_environment());
+                {
+                        string_address address_to environment = window_asked_environment();
+                        static string_address placed[WINDOW_ASKED_ENVIRONMENT + 2];
+                        positive n = 0;
+
+                        if (ui_start_place[0])
+                        {
+                                placed[0] = (string_address)ui_start_place;
+                                for (; environment[n] && n < WINDOW_ASKED_ENVIRONMENT; n++)
+                                        placed[n + 1] = environment[n];
+                                placed[n + 1] = null, environment = placed;
+                        }
+                        why = (b32)shell_exec_file(words[0], words, count, environment);
+                }
                 if (why >= 0)
                         why = -2;
                 (void)system_write_once(told[1], &why, sizeof(why));
                 system_call_1(syscall(exit_group), 127);
         }
         system_close(told[1]);
+        ui_start_place[0] = 0;
         system_wait4_retry(child, address_of status, 0, null);
         got = system_read_once(told[0], &failed, sizeof(failed));
         system_close(told[0]);
@@ -32771,7 +32814,7 @@ struct ui_dock_ws_ops
         void (*on_close)(int tid);
         void (*on_add)(int leaf, b32 menu_req, int px, int py);
         void (*on_menu)(int tid, int px, int py);
-        void (*on_tear_off)(int tid);
+        void (*on_tear_off)(int tid, int held_x, int held_y); // the tab left the window: its window, the pointer at (held_x, held_y) in it
         void (*on_dirty)(void);
         unsigned int ink, sub, accent; // 0xrrggbb inks for a UI_TAB_TRANSPARENT dock (0: the theme's)
         unsigned int ground;           // 0xrrggbb under a UI_TAB_TRANSPARENT dock, for a lifted tab's chip (0: the theme's surface)
@@ -33320,31 +33363,7 @@ static fn ui_dock_ws_draw(struct ui address_to ui, struct ui_dock_ws address_to 
                 }
         }
 
-        if (ws->dragging && ws->tear_off)
-        {
-                struct ui_box outer = ui_box_px(ax + ui_dev(ui, 4), ay + ui_dev(ui, 4), aw - ui_dev(ui, 8), ah - ui_dev(ui, 8), ui_dev(ui, UI_RADIUS) * 256);
-                ui_kit_ring(ui, &outer, ui_q8(ui, 2), (c.accent & 0xffffffu) | 0x90000000u);
-                int gw = aw / 3, gh = ah / 3;
-                if (gw < ui_dev(ui, 200)) gw = ui_dev(ui, 200);
-                if (gw > ui_dev(ui, 360)) gw = ui_dev(ui, 360);
-                if (gh < ui_dev(ui, 130)) gh = ui_dev(ui, 130);
-                if (gh > ui_dev(ui, 240)) gh = ui_dev(ui, 240);
-                int gx = ws->drag_x - gw / 2, gy = ws->drag_y - ui_dev(ui, 16);
-                if (gx < ax + ui_dev(ui, 12)) gx = ax + ui_dev(ui, 12);
-                if (gy < ay + ui_dev(ui, 12)) gy = ay + ui_dev(ui, 12);
-                if (gx + gw > ax + aw - ui_dev(ui, 12)) gx = ax + aw - ui_dev(ui, 12) - gw;
-                if (gy + gh > ay + ah - ui_dev(ui, 12)) gy = ay + ah - ui_dev(ui, 12) - gh;
-                struct ui_box ghost = ui_box_px(gx, gy, gw, gh, ui_dev(ui, UI_RADIUS) * 256);
-                struct ui_box gbar = ui_box_px(gx, gy, gw, ui_dev(ui, 28), ui_dev(ui, UI_RADIUS) * 256);
-                ui_kit_fill(ui, &ghost, (c.surf & 0xffffffu) | 0xb8000000u, null);
-                ui_kit_fill(ui, &gbar, (c.accent & 0xffffffu) | 0x40000000u, null);
-                ui_kit_ring(ui, &ghost, ui_q8(ui, 2), (c.accent & 0xffffffu) | 0xe0000000u);
-                const char address_to gnm = (ws->drag_tab >= 0 && ws->drag_tab < ops->tab_count && ops->tab_title) ? ops->tab_title(ws->drag_tab) : "New window";
-                char gfit[128];
-                string_address glbl = ui_fit(ui, (string_address)gnm, UI_LABEL_MEDIUM, gw - ui_dev(ui, 24), gfit, sizeof(gfit));
-                ui_kit_text(ui, gx + ui_dev(ui, 12), ui_kit_baseline(ui, gy + ui_dev(ui, 6), UI_LABEL_MEDIUM), glbl, UI_LABEL_MEDIUM, c.ink, 0);
-        }
-        else if (ws->dragging && ws->drop_idx < 0 && ws->drop_node >= 0 && ws->drop_node < UI_DOCK_MAX_NODES &&
+        if (ws->dragging && ws->drop_idx < 0 && ws->drop_node >= 0 && ws->drop_node < UI_DOCK_MAX_NODES &&
                  ws->nodes[ws->drop_node].kind == UI_DOCK_TABS)
         {
                 int rx = ax + ws->rects[ws->drop_node * 4 + 0], ry = ay + ws->rects[ws->drop_node * 4 + 1] + tab_h;
@@ -33399,7 +33418,13 @@ static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_t
                                 if (!(ws->flags & UI_TAB_NO_TEAR_OFF) && ops->on_tear_off &&
                                     ((int)event->a < 0 || (int)event->b < 0 || (int)event->a >= win_w || (int)event->b >= win_h))
                                 {
-                                        ws->tear_off = true, ws->drop_node = -1, ws->drop_zone = -1;
+                                        /* out of the window: the tab is a window of its own at once, under the pointer where the tab
+                                           was taken (its bar at the top, the tab at the bar's left), and the compositor drags it on */
+                                        int tid = ws->drag_tab, held_x = ws->drag_grab, held_y = ws->drag_y0 - ay - ws->rects[ws->drag_node * 4 + 1];
+                                        ws->drag_node = -1, ws->drag_tab = -1, ws->dragging = false, ws->tear_off = false;
+                                        ws->drop_node = -1, ws->drop_zone = -1, ws->drop_idx = -1;
+                                        ws->hover_node = -1, ws->hover_tab = -1, ws->hover_close = 0;
+                                        ops->on_tear_off(tid, held_x, held_y);
                                         if (ops->on_dirty) ops->on_dirty();
                                         return true;
                                 }
@@ -33474,9 +33499,7 @@ static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_t
                 {
                         if (ws->dragging)
                         {
-                                if (ws->tear_off && ops->on_tear_off)
-                                        ops->on_tear_off(ws->drag_tab);
-                                else if (ws->drop_node >= 0 && ws->drop_idx >= 0)
+                                if (ws->drop_node >= 0 && ws->drop_idx >= 0)
                                         ui_dock_ws_reorder_tab(ws, ws->drop_node, ws->drag_tab, ws->drop_idx);
                                 else if (ws->drop_node >= 0 && ws->drop_zone >= 0)
                                         ui_dock_ws_move_tab(ws, ws->drag_node, ws->drag_tab, ws->drop_node, ws->drop_zone);

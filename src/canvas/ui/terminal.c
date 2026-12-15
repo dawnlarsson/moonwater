@@ -293,9 +293,104 @@ static void terminal_tab_icon_cb(struct ui address_to ui, int tid, int x, int y,
 static void terminal_tab_focus_cb(int tid, int leaf) { (void)leaf; terminal_tab_switch(tid); }
 static void terminal_tab_close_cb(int tid) { terminal_tab_close(tid); }
 static void terminal_tab_add_cb(int leaf, b32 menu_req, int px, int py) { (void)leaf, (void)px, (void)py; if (!menu_req) terminal_tab_new(); }
+static unsigned int terminal_oldest(void);
+
+/* A tab's screen and kept history as the bytes that draw them again (SGR, UTF-8, CR LF, the cursor's place last), written to a memfd
+   the torn-off window reads before it reads the shell: the window it lands as looks as the tab did. The alternate screen is not
+   carried; the program on it draws itself again on the SIGWINCH the new window sends (terminal_take_handed). -1 when there is no
+   memory for it. Runs on the tab's state, loaded. */
+struct terminal_dump { b32 fd; positive length; p8 bytes[16384]; };
+
+static void terminal_dump_flush(struct terminal_dump address_to d)
+{
+        if (d->length && d->fd >= 0 && system_write_all((positive)d->fd, d->bytes, d->length) != d->length)
+                system_close(d->fd), d->fd = -1;
+        d->length = 0;
+}
+
+static void terminal_dump_put(struct terminal_dump address_to d, const void address_to bytes, positive length)
+{
+        if (d->length + length > sizeof(d->bytes))
+                terminal_dump_flush(d);
+        memory_copy(d->bytes + d->length, bytes, length), d->length += length;
+}
+
+static void terminal_dump_number(struct terminal_dump address_to d, char lead, positive number)
+{
+        p8 text[24];
+        positive length = 0;
+
+        if (lead)
+                text[length++] = (p8)lead;
+        length += positive_into_string(text + length, number);
+        terminal_dump_put(d, text, length);
+}
+
+static void terminal_dump_style(struct terminal_dump address_to d, const struct window_cell address_to cell)
+{
+        static const struct { unsigned short flag; unsigned char code; } styles[] = {
+            {WINDOW_CELL_BOLD, 1},  {WINDOW_CELL_DIM, 2},    {WINDOW_CELL_ITALIC, 3}, {WINDOW_CELL_UNDERLINE, 4},
+            {WINDOW_CELL_BLINK, 5}, {WINDOW_CELL_SWAP, 7},   {WINDOW_CELL_HIDDEN, 8}, {WINDOW_CELL_STRIKE, 9},
+        };
+
+        terminal_dump_put(d, "\033[0", 3);
+        for (positive i = 0; i < array_count(styles); i++)
+                if (cell->flags & styles[i].flag)
+                        terminal_dump_number(d, ';', styles[i].code);
+        if (cell->flags & WINDOW_CELL_INK_SET)
+                terminal_dump_put(d, ";38;5", 5), terminal_dump_number(d, ';', cell->ink);
+        if (cell->flags & WINDOW_CELL_PAPER_SET)
+                terminal_dump_put(d, ";48;5", 5), terminal_dump_number(d, ';', cell->paper);
+        terminal_dump_put(d, "m", 1);
+}
+
+static bipolar terminal_dump_screen(void)
+{
+        const unsigned short look = (unsigned short)~(WINDOW_CELL_WIDE | WINDOW_CELL_WIDE_RIGHT);
+        struct terminal_dump dump, address_to d = &dump;
+        bipolar fd;
+
+        if (!window || alternate || !ROWS)
+                return -1;
+        fd = (bipolar)system_call_2(syscall(memfd_create), (positive) "moonwater-tab", 1); // MFD_CLOEXEC
+        if (fd < 0)
+                return -1;
+        d->fd = (b32)fd, d->length = 0;
+        unsigned short last = 0;
+        for (unsigned int line = terminal_oldest(), first = line; line != window->head && d->fd >= 0; line++)
+        {
+                unsigned int slot = line % window->history, stored = min(window_lengths(window)[slot], window->stride);
+                const struct window_cell address_to cells = window_cells(window) + (unsigned long)slot * window->stride;
+
+                if (window->head - line <= ROWS && stored > COLUMNS)
+                        stored = COLUMNS; // a row on the screen stays one row
+                if (line != first)
+                        terminal_dump_put(d, "\r\n", 2);
+                for (unsigned int col = 0; col < stored; col++)
+                {
+                        const struct window_cell address_to cell = &cells[col];
+                        p8 text[4];
+
+                        if (cell->flags & WINDOW_CELL_WIDE_RIGHT)
+                                continue;
+                        if ((cell->flags & look) != last || (cell->flags & (WINDOW_CELL_INK_SET | WINDOW_CELL_PAPER_SET)))
+                                terminal_dump_style(d, cell), last = (unsigned short)(cell->flags & look);
+                        terminal_dump_put(d, text, memory_utf8_encode(text, 4, cell->character ? cell->character : ' '));
+                }
+        }
+        terminal_dump_put(d, "\033[0m", 4);
+        terminal_dump_put(d, "\033[", 2), terminal_dump_number(d, 0, row + 1), terminal_dump_number(d, ';', min(column, COLUMNS - 1) + 1);
+        terminal_dump_put(d, "H", 1);
+        terminal_dump_flush(d);
+        fd = d->fd;
+        if (fd >= 0 && system_call_3(syscall(lseek), (positive)fd, 0, 0) != 0)
+                system_close((b32)fd), fd = -1;
+        return fd;
+}
+
 /* A tab dragged out of the window goes on in a window of its own: the new terminal is handed the tab's far end and shell (-p FD,PID)
    and draws what the shell draws next, the shell being told of its new size. The last tab is never torn off (terminal_dock_ops). */
-static void terminal_tab_tear_off_cb(int tid)
+static void terminal_tab_tear_off_cb(int tid, int held_x, int held_y)
 {
         if (tid < 0 || tid >= terminal_tabs.count || terminal_tabs.count <= 1)
                 return;
@@ -304,8 +399,21 @@ static void terminal_tab_tear_off_cb(int tid)
         struct terminal_tab_slot address_to t = &terminal_tabs.slot[tid];
         if (t->gone || t->child <= 0 || (bipolar)t->master < 0)
                 return;
-        if (ui_start_handing((bipolar)t->master, t->child))
+        bipolar screen;
+        if (tid == terminal_tabs.active)
+                screen = terminal_dump_screen();
+        else
+        {
+                terminal_tab_save(terminal_tabs.active);
+                term_state_load(&t->state);
+                screen = terminal_dump_screen();
+                term_state_load(&terminal_tabs.slot[terminal_tabs.active].state);
+        }
+        ui_start_held(held_x, held_y, (int)terminal.width, (int)terminal.height); // the same size, under the pointer as the tab was held
+        if (ui_start_handing((bipolar)t->master, t->child, screen))
                 terminal_tab_drop(tid, true);
+        if (screen >= 0)
+                system_close((b32)screen);
 }
 static void terminal_tab_dirty_cb(void) { terminal.dirty = true; }
 
@@ -2719,7 +2827,7 @@ static unsigned int terminal_face_count, terminal_size_asked, terminal_cells[2];
 /* A tab torn off another terminal's window: its far end (the descriptor it was handed, if it is a pty's far end) and its shell, which
    stays the other terminal's child (this one hangs it up, and finds no status to wait for). The shell is told the new size, and the
    program in front is sent SIGWINCH to draw itself again even when the size is the same. */
-static bipolar terminal_handed[2];
+static bipolar terminal_handed[3] = {0, 0, -1};
 
 static bipolar terminal_take_handed(b32 address_to master, positive address_to oom_kills)
 {
@@ -2732,6 +2840,17 @@ static bipolar terminal_take_handed(b32 address_to master, positive address_to o
         (void)system_call_3(syscall(fcntl), (positive)fd, 2, 1);           // F_SETFD FD_CLOEXEC
         (void)system_call_3(syscall(fcntl), (positive)fd, 4, O_NONBLOCK);              // F_SETFL
         address_to master = fd, address_to oom_kills = positive_max;
+        if (terminal_handed[2] > 2) // the tab's screen as it was (terminal_dump_screen), drawn before anything the shell says
+        {
+                b32 screen = (b32)terminal_handed[2];
+                p8 bytes[16384];
+                bipolar got;
+
+                (void)system_call_3(syscall(fcntl), (positive)screen, 2, 1);
+                while ((got = system_read_once(screen, bytes, sizeof(bytes))) > 0)
+                        term_bytes(bytes, (positive)got);
+                system_close(screen);
+        }
         grid_tell(fd);
         if (system_control(fd, 0x540fu, address_of group) == 0 && group > 0) // TIOCGPGRP
                 (void)system_call_2(syscall(kill), (positive)(-(bipolar)group), 28);  // SIGWINCH
@@ -3149,7 +3268,7 @@ static int terminal_start(void)
                 terminal.master = (b32)system_open_at(AT_FDCWD, (string_address) "/dev/kmsg", FILE_READ | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW),
                 terminal.child = (bipolar)terminal.master;
         else if (terminal_handed[0] > 0)
-                terminal.child = terminal_take_handed(&terminal.master, &terminal.oom_kills);
+                terminal.child = terminal_take_handed(&terminal.master, &terminal.oom_kills), terminal.title_owed = true; // named at once, as its tab was
         else
                 terminal.child = term_session(&terminal.master, &terminal.oom_kills);
         if (terminal.child < 0)
@@ -3205,9 +3324,9 @@ static b32 terminal_run(b32 reading)
                 else if (option[1] == 'p')
                 {
                         terminal_handed[0] = (bipolar)compositor_number(value, 0);
-                        for (positive at_x = 0; value[at_x]; at_x++)
+                        for (positive at_x = 0, comma = 1; value[at_x] && comma < 3; at_x++)
                                 if (value[at_x] == ',')
-                                        terminal_handed[1] = (bipolar)compositor_number(value + at_x + 1, 0);
+                                        terminal_handed[comma++] = (bipolar)compositor_number(value + at_x + 1, 0);
                 }
                 else if (option[1] == 'g')
                 {
