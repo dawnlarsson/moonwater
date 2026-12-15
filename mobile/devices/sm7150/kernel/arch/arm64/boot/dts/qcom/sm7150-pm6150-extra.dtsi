@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: BSD-3-Clause
 /*
- * What the sm7150-mainline tree adds to pm6150.dtsi, the PMIC the Xiaomi
- * SM7150 phones carry: the charger, the QGauge fuel gauge, its SDAM and the
- * ADC channels they read. Kept apart so pm6150.dtsi stays mainline's, which
- * its other boards (sc7180) include unchanged.
+ * What the sm7150-mainline tree adds to pm6150.dtsi, the PMIC the SM7150
+ * phones carry: the charger, the QGauge fuel gauge, its SDAM and the ADC
+ * channels they read. Kept apart so pm6150.dtsi stays mainline's, which its
+ * other boards (sc7180) include unchanged. The charger is an SMB5 with
+ * PM8150B's registers and ranges (Qualcomm's qpnp-smb5.c gives PM6150 the
+ * PM8150B parameters), so it binds qcom_smbx through the PM8150B string.
+ * The thermistor channel is the Xiaomi phones' 100k one; sunfish's cell has
+ * a 10k thermistor and leaves the gauge that reads it off.
  *
  * From sm7150-mainline/linux (pm6150.dtsi), Danila Tikhonov and others.
  */

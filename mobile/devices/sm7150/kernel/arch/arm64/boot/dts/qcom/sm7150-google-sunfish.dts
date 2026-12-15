@@ -16,6 +16,7 @@
 
 #include "sm7150.dtsi"
 #include "pm6150.dtsi"
+#include "sm7150-pm6150-extra.dtsi"
 #include "pm6150l.dtsi"
 
 /delete-node/ &mpss_mem;
@@ -35,6 +36,25 @@
 
 	/* The SM7150 id the stock firmware reports; the other phones take it from common. */
 	qcom,msm-id = <QCOM_ID_SM7150 0>;
+
+	/*
+	 * The 3080 mAh cell and its stock limits, from Google's sunfish kernel
+	 * (LineageOS android_kernel_google_sunfish): its profile
+	 * (batterydata-qcom-s5-SWD-ATL.dtsi) gives a 4.45 V maximum and a
+	 * 1.5 A fast charge, and sm7150-sunfish-battery.dtsi a 4.45 V
+	 * google,fv-max-uv. The charger floats at 4.40 V, under both, and
+	 * charges at the profile's 1.5 A.
+	 */
+	battery: battery {
+		compatible = "simple-battery";
+
+		device-chemistry = "lithium-ion-polymer";
+
+		charge-full-design-microamp-hours = <3080000>;
+		constant-charge-current-max-microamp = <1500000>;
+		constant-charge-voltage-max-microvolt = <4400000>;
+		voltage-max-design-microvolt = <4450000>;
+	};
 
 	aliases {
 		bluetooth0 = &bluetooth;
@@ -739,6 +759,11 @@
 
 &pm6150_resin {
 	linux,code = <KEY_VOLUMEDOWN>;
+	status = "okay";
+};
+
+&pm6150_charger {
+	monitored-battery = <&battery>;
 	status = "okay";
 };
 

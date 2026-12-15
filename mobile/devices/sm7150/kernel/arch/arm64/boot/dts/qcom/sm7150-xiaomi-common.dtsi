@@ -39,11 +39,21 @@
 		device-chemistry = "lithium-ion-polymer";
 
 		/*
-		 * Keep the maximum charging current conservative for now,
-		 * until we have thermal handling in the charging driver.
-		 * Downstream seems to have a upper limit of 3A.
+		 * What the PM6150's charger (qcom_smbx) charges at, under every
+		 * phone's stock values in Xiaomi's sm6150 kernel (LineageOS
+		 * android_kernel_xiaomi_sm6150, the phones' *-sdmmagpie.dtsi
+		 * and battery profiles; surya's from android_kernel_xiaomi_surya).
+		 * The charger has no thermal or JEITA steps of its own here, so
+		 * the current is a flat 1.5 A, half the PM6150's own 3 A ceiling
+		 * (qpnp-smb5.c PM6150_MAX_FCC_UA) and under each phone's
+		 * qcom,fcc-max-ua (davinci 3.5 A, toco and tucana 5.9 A, sweet
+		 * 6 A) and its room-temperature JEITA step. The float is 4.40 V,
+		 * the lowest of the stock qcom,fv-max-uv (davinci 4.40 V, toco
+		 * and tucana 4.45 V, sweet 4.47 V) and of the profiles'
+		 * qcom,max-voltage-uv (F10, F4, F4L 4.40 V; K6, M703 4.45 V).
 		 */
 		constant-charge-current-max-microamp = <1500000>;
+		constant-charge-voltage-max-microvolt = <4400000>;
 
 		voltage-min-design-microvolt = <3400000>;
 		voltage-max-design-microvolt = <4400000>;
