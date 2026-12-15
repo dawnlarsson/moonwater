@@ -1717,6 +1717,8 @@ static void editor_dock_add_cb(int leaf, b32 menu_req, int px, int py)
         (void)leaf;
         if (menu_req)
                 editor_add_menu_open(px, py);
+        else if (px < 0) // Ctrl+Shift+T, no pointer: a terminal tab, as the menus name it (Ctrl+N opens a file)
+                editor_open_terminal();
         else
                 editor_open(null), editor_keys(), editor.dirty = true;
 }
@@ -2100,13 +2102,15 @@ static long editor_tick(long timeout, long address_to other)
                                 has_term = true;
                                 if (terminal_slot_drain(t) && on_show)
                                         redraw = true;
-                                if (t->gone) // the shell ended: the tab stays, its screen as it was, its shell waited for
+                                if (t->gone) // the shell ended: its tab goes, as the terminal's own tabs do, its shell waited for
                                 {
                                         if ((bipolar)t->master >= 0)
                                                 system_close((bipolar)t->master), t->master = -1;
                                         if (t->child > 0)
                                                 editor_reap_add(t->child), t->child = 0;
+                                        editor_close_tab_at(at--);
                                         redraw = true;
+                                        continue;
                                 }
                         }
                         if (on_show && terminal_host_tick(t, editor.tabs[at].pane, &editor.tabs[at] == editor_now(), &timeout))
