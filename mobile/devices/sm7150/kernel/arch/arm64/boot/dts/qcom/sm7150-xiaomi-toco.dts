@@ -183,12 +183,17 @@
 	clock-frequency = <100000>;
 	status = "okay";
 
-	touchscreen: fts@49 {
-		compatible = "st,fts";
+	/*
+	 * Toco ships with either of two touchscreen controllers on this bus,
+	 * on the same reset line, interrupt and supplies; both are described,
+	 * and the one the phone does not carry fails its probe.
+	 */
+	touchscreen: touchscreen@49 {
+		compatible = "st,stmfts5";
 		reg = <0x49>;
 
-		interrupt-parent = <&tlmm>;
-		interrupts = <9 IRQ_TYPE_LEVEL_LOW>;
+		interrupts-extended = <&tlmm 9 IRQ_TYPE_LEVEL_LOW>;
+		reset-gpios = <&tlmm 8 GPIO_ACTIVE_LOW>;
 
 		pinctrl-0 = <&ts_int_active &ts_reset_active>;
 		pinctrl-1 = <&ts_int_suspend &ts_reset_suspend>;
@@ -196,20 +201,28 @@
 
 		vdd-supply = <&vreg_touch_vdd>;
 		avdd-supply = <&vreg_l6c_3p0>;
-		fts,regulator_dvdd = "vdd";
-		fts,regulator_avdd = "avdd";
 
-		fts,irq-gpio = <&tlmm 9 GPIO_TRANSITORY>;
-		fts,irq-flags = <0x2008>; /* oneshot and trigger low */
-
-		fts,reset-gpio-enable;
-		fts,reset-gpio = <&tlmm 8 GPIO_ACTIVE_HIGH>;
-
-		fts,x-max = <1080>;
-		fts,y-max = <2340>;
+		touchscreen-size-x = <1080>;
+		touchscreen-size-y = <2340>;
 	};
 
-	/* goodix,gt9886 (touchscreen) @ 5d */
+	touchscreen_gt9886: touchscreen@5d {
+		compatible = "goodix,gt9886";
+		reg = <0x5d>;
+
+		interrupts-extended = <&tlmm 9 IRQ_TYPE_LEVEL_LOW>;
+		reset-gpios = <&tlmm 8 GPIO_ACTIVE_LOW>;
+
+		pinctrl-0 = <&ts_int_active &ts_reset_active>;
+		pinctrl-1 = <&ts_int_suspend &ts_reset_suspend>;
+		pinctrl-names = "default", "sleep";
+
+		avdd-supply = <&vreg_l6c_3p0>;
+		vddio-supply = <&vreg_touch_vdd>;
+
+		touchscreen-size-x = <1080>;
+		touchscreen-size-y = <2340>;
+	};
 };
 
 &i2c9 {

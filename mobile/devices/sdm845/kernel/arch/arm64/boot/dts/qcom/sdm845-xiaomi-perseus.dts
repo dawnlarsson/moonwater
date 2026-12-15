@@ -587,7 +587,7 @@
 	status = "okay";
 
 	touchscreen@49 {
-		compatible = "st,stmfts5", "st,stmfts", "st,fts";
+		compatible = "st,stmfts5";
 		reg = <0x49>;
 		interrupts-extended = <&tlmm 31 IRQ_TYPE_LEVEL_LOW>;
 
