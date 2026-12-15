@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jens Reidel <adrian@travitia.xyz>
+Date: Thu, 30 Jan 2025 04:13:31 +0100
+Subject: [PATCH] Revert "ASoC: codecs: aw88261: Remove non-existing reset
+ gpio"
+
+This reverts commit 4eed047b76fa8f56af478ca7e6d56ca7e5330cf2.
+
+The AW88261 has no reset pin, but the AW88263S this driver also takes
+does: the Redmi Note 10 Pro (sweet) wires each of its two to a TLMM line
+(GPIO 64 and 72 in its device tree). With
+nothing driving those lines, each chip stays as the bootloader left
+it, which may be held in reset. Pulse the line and leave it released
+before the chip id is read. The reset line is optional, so a board
+without one probes as before.
+
+Origin: sm7150-mainline/linux commit f6fac8231e89 (Revert "ASoC:
+codecs: aw88261: Remove non-existing reset gpio"), by Jens Reidel,
+carried in their v7.2 tree; ported to Linux 7.4-rc5 over 0001, unchanged
+in behaviour. struct aw88261 still has its reset_gpio member.
+Link: https://github.com/sm7150-mainline/linux/commit/f6fac8231e898102c7031c49fe1a175a8b1e7034
+Signed-off-by: Jens Reidel <adrian@travitia.xyz>
+---
+ sound/soc/codecs/aw88261.c | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/sound/soc/codecs/aw88261.c b/sound/soc/codecs/aw88261.c
+index 3bd00e3..31da120 100644
+--- a/sound/soc/codecs/aw88261.c
++++ b/sound/soc/codecs/aw88261.c
+@@ -12,6 +12,7 @@
+ #include <linux/i2c.h>
+ #include <linux/firmware.h>
+ #include <linux/bitops.h>
++#include <linux/gpio/consumer.h>
+ #include <linux/regmap.h>
+ #include <linux/regulator/consumer.h>
+ #include <sound/soc.h>
+@@ -1256,6 +1257,14 @@ static const struct snd_soc_component_driver soc_codec_dev_aw88261 = {
+ 	.probe = aw88261_codec_probe,
+ };
+ 
++static void aw88261_hw_reset(struct aw88261 *aw88261)
++{
++	gpiod_set_value_cansleep(aw88261->reset_gpio, 0);
++	usleep_range(AW88261_1000_US, AW88261_1000_US + 10);
++	gpiod_set_value_cansleep(aw88261->reset_gpio, 1);
++	usleep_range(AW88261_1000_US, AW88261_1000_US + 10);
++}
++
+ static void aw88261_parse_channel_dt(struct aw88261 *aw88261)
+ {
+ 	struct aw_device *aw_dev = aw88261->aw_pa;
+@@ -1340,6 +1349,12 @@ static int aw88261_i2c_probe(struct i2c_client *i2c)
+ 
+ 	i2c_set_clientdata(i2c, aw88261);
+ 
++	aw88261->reset_gpio = devm_gpiod_get_optional(&i2c->dev, "reset", GPIOD_OUT_LOW);
++	if (IS_ERR(aw88261->reset_gpio))
++		dev_info(&i2c->dev, "reset gpio not defined\n");
++	else
++		aw88261_hw_reset(aw88261);
++
+ 	aw88261->regmap = devm_regmap_init_i2c(i2c, &aw88261_remap_config);
+ 	if (IS_ERR(aw88261->regmap)) {
+ 		ret = PTR_ERR(aw88261->regmap);
+-- 
+2.56.1
+
