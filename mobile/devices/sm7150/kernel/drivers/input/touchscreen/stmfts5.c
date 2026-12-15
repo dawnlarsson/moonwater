@@ -359,12 +359,12 @@ static int stmfts5_configure(struct stmfts_data *sdata)
  * No interrupt brought CONTROLLER_READY: the event FIFO is read over I2C
  * until it shows the event or the poll ends. An I2C error is kept, so a
  * controller that does not answer at all (absent, or unpowered) is told
- * apart from one that answers but never becomes ready.
+ * apart from one that answers but never becomes ready; the last event
+ * read is given back for the log.
  */
-static int stmfts5_poll_ready(struct stmfts_data *sdata)
+static int stmfts5_poll_ready(struct stmfts_data *sdata, u8 *event)
 {
 	unsigned long end = jiffies + msecs_to_jiffies(STMFTS_READY_POLL_MS);
-	u8 event[STMFTS_EVENT_SIZE];
 	int err = -ETIMEDOUT, ret;
 
 	do {
@@ -372,7 +372,7 @@ static int stmfts5_poll_ready(struct stmfts_data *sdata)
 			return 0;
 		ret = i2c_smbus_read_i2c_block_data(sdata->client,
 						    STMFTS_READ_ALL_EVENT,
-						    sizeof(event), event);
+						    STMFTS_EVENT_SIZE, event);
 		if (ret < 0) {
 			err = ret;
 		} else {
@@ -384,6 +384,19 @@ static int stmfts5_poll_ready(struct stmfts_data *sdata)
 	} while (time_before(jiffies, end));
 
 	return completion_done(&sdata->cmd_done) ? 0 : err;
+}
+
+/*
+ * The FTM5 system reset its own firmware library makes: 0x80 written to
+ * the hardware register 0x20000024 (FTS_CMD_HW_REG_W, a 32-bit address).
+ * Some boards post CONTROLLER_READY after this and not after the reset line.
+ */
+static int stmfts5_system_reset(struct stmfts_data *sdata)
+{
+	static const u8 cmd[] = { 0xfa, 0x20, 0x00, 0x00, 0x24, 0x80 };
+	int ret = i2c_master_send(sdata->client, cmd, sizeof(cmd));
+
+	return ret < 0 ? ret : ret == sizeof(cmd) ? 0 : -EIO;
 }
 
 static int stmfts_power_on(struct stmfts_data *sdata)
@@ -416,12 +429,29 @@ static int stmfts_power_on(struct stmfts_data *sdata)
 
 		if (!wait_for_completion_timeout(&sdata->cmd_done,
 						 msecs_to_jiffies(STMFTS_RESET_TIMEOUT_MS))) {
-			err = stmfts5_poll_ready(sdata);
-			if (err) {
+			u8 event[STMFTS_EVENT_SIZE] = { 0 };
+
+			err = stmfts5_poll_ready(sdata, event);
+			if (err == -ETIMEDOUT) {
+				reinit_completion(&sdata->cmd_done);
+				err = stmfts5_system_reset(sdata);
+				if (!err)
+					err = stmfts5_poll_ready(sdata, event);
+			}
+			if (err == -ETIMEDOUT) {
+				/*
+				 * It answers on I2C but posted no ready event,
+				 * after the line and after its own reset: it is
+				 * taken as up, and its touch events tell.
+				 */
+				dev_warn(&sdata->client->dev,
+					 "no ready event after reset, going on; last event %*ph\n",
+					 STMFTS_EVENT_SIZE, event);
+				err = 0;
+			} else if (err) {
 				dev_err(&sdata->client->dev,
-					"controller not ready after reset: %s (%d)\n",
-					err == -ETIMEDOUT ? "it answers but posts no ready event" :
-					"it does not answer on I2C", err);
+					"controller not ready after reset: it does not answer on I2C (%d)\n",
+					err);
 				goto err_disable_irq;
 			}
 		}
