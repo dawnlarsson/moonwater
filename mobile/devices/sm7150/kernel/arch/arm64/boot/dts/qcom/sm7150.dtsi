@@ -974,8 +974,6 @@
 
 			iommus = <&apps_smmu 0x216 0x0>;
 
-			dma-coherent;
-
 			status = "disabled";
 		};
 
@@ -989,8 +987,6 @@
 				      "s-ahb";
 
 			iommus = <&apps_smmu 0x203 0x0>;
-
-			dma-coherent;
 
 			#address-cells = <2>;
 			#size-cells = <2>;
@@ -1397,8 +1393,6 @@
 
 			iommus = <&apps_smmu 0x4d6 0x0>;
 
-			dma-coherent;
-
 			status = "disabled";
 		};
 
@@ -1412,8 +1406,6 @@
 				      "s-ahb";
 
 			iommus = <&apps_smmu 0x4c3 0x0>;
-
-			dma-coherent;
 
 			#address-cells = <2>;
 			#size-cells = <2>;
@@ -3434,8 +3426,6 @@
 				snps,dis_enblslpm_quirk;
 				snps,dis-u1-entry-quirk;
 				snps,dis-u2-entry-quirk;
-
-				dma-coherent;
 
 				ports {
 					#address-cells = <1>;
