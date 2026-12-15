@@ -1101,6 +1101,7 @@ static void compositor_mobile_settings(void)
         if (compositor.mobile == compositor_mobile.on)
                 return;
         compositor_mobile.on = compositor.mobile;
+        compositor_sense_settings(); // the device turns the built-in screen, and the backlight follows the light, in mobile mode only
         taskbar_gone_set(compositor.mobile);
         if (compositor_scenes_shown())
                 compositor_scenes_shut();

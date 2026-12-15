@@ -56,6 +56,10 @@
 #define QUICK_BLUETOOTH_POWER "/root/bluetooth.power"
 #define QUICK_BLUETOOTH_LIST "/root/bluetooth"
 #define QUICK_TUNE "/root/tune"
+// The Rotation lock (src/sh/registry.c's row, kept by its verb), and the flag the compositor puts up while it turns the screen with the
+// device (sensors.c): the lock tile is shown only then.
+#define QUICK_ROTATE_LOCK "/root/canvas.rotate.lock"
+#define QUICK_ROTATE_FLAG "/run/moonwater/rotation-auto"
 
 enum quick_tile
 {
@@ -63,6 +67,7 @@ enum quick_tile
         QUICK_BLUETOOTH,
         QUICK_AIRPLANE,
         QUICK_DARK,
+        QUICK_ROTATE,
         QUICK_TILES
 };
 
@@ -135,6 +140,22 @@ static b32 quick_radio(const char address_to power, const char address_to list)
         if (quick_word(power, word, sizeof(word)) >= 0)
                 return string_equals((string_address)word, (string_address) "on");
         return file_slurp_once_at(AT_FDCWD, (string_address)list, (p8 address_to)some, sizeof(some)) > 0;
+}
+
+// A flag file the compositor puts up: true while it is there (quick_word is -1 for a file that is not).
+static b32 quick_flag_up(const char address_to path)
+{
+        char word[2];
+
+        return quick_word(path, word, sizeof(word)) >= 0;
+}
+
+// The Rotation lock as its row keeps it: on, and off when the file says anything else or is not there.
+static b32 quick_rotate_locked(void)
+{
+        char word[16];
+
+        return quick_word(QUICK_ROTATE_LOCK, word, sizeof(word)) >= 0 && string_equals((string_address)word, (string_address) "on");
 }
 
 // Airplane mode as tune.c has it: the key kept in its file (QUICK_TUNE), with every radio off.
@@ -324,6 +345,7 @@ static b32 quick_files(b64 now)
         quick.state[QUICK_BLUETOOTH] = quick_radio(QUICK_BLUETOOTH_POWER, QUICK_BLUETOOTH_LIST);
         quick.state[QUICK_AIRPLANE] = quick_airplane(QUICK_TUNE, quick.state[QUICK_WIFI], quick.state[QUICK_BLUETOOTH]);
         quick.state[QUICK_DARK] = table && table->themed && table->theme == UI_THEME_DARK;
+        quick.state[QUICK_ROTATE] = quick_rotate_locked();
         for (int k = 0; k < QUICK_TILES; k++)
         {
                 // What was asked shows until the system says the same, or it has had its time.
@@ -362,6 +384,9 @@ static b32 quick_tile(int which)
 
         if (which == QUICK_DARK)
                 words[1] = (string_address) "canvas", words[2] = (string_address) "theme", words[3] = (string_address)(want ? "dark" : "light"), count = 4;
+        else if (which == QUICK_ROTATE)
+                words[1] = (string_address) "canvas", words[2] = (string_address) "rotate", words[3] = (string_address) "lock",
+                words[4] = (string_address)(want ? "on" : "off"), count = 5;
         else
                 words[1] = (string_address)(which == QUICK_WIFI ? "wifi" : which == QUICK_BLUETOOTH ? "bluetooth" : "airplane"),
                 words[2] = (string_address)(want ? "on" : "off");
@@ -506,8 +531,10 @@ static fn quick_words(void)
 static int quick_lay(int width, int limit)
 {
         struct quick_big address_to big = quick.big;
-        const char address_to labels[QUICK_TILES] = {language_of("Wi-Fi"), language_of("Bluetooth"), language_of("Airplane mode"), WORDS(quick_dark)};
-        static const int icons[QUICK_TILES] = {UI_ICON_NETWORK, UI_ICON_BLUETOOTH, UI_ICON_AIRPLANE, UI_ICON_MOON};
+        const char address_to labels[QUICK_TILES] = {language_of("Wi-Fi"), language_of("Bluetooth"), language_of("Airplane mode"), WORDS(quick_dark),
+                                                     language_of("Rotation lock")};
+        // The rotation lock has no glyph of its own yet: the circling arrow stands for the turn.
+        static const int icons[QUICK_TILES] = {UI_ICON_NETWORK, UI_ICON_BLUETOOTH, UI_ICON_AIRPLANE, UI_ICON_MOON, UI_ICON_REFRESH};
         int shown[QUICK_TILES], count = 0, rows, columns, tile_w;
 
         quick_words();
@@ -648,6 +675,7 @@ static int quick_open(void)
                 big->tile[k].kind = UI_BUTTON, big->tile[k].variant = UI_BUTTON_TILE, ui_control_start(&big->tile[k]), quick.shows[k] = true;
         big->tile[QUICK_WIFI].value = 4; // the radio's symbol with its four bars
         quick.shows[QUICK_BLUETOOTH] = quick_has_bluetooth();
+        quick.shows[QUICK_ROTATE] = quick_flag_up(QUICK_ROTATE_FLAG);
         big->brightness.kind = UI_SLIDER, big->brightness.variant = UI_SLIDER_BARE;
         big->brightness.low = ui_q(1), big->brightness.high = ui_q(100), big->brightness.step = ui_q(1);
         ui_control_start(&big->brightness);

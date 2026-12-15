@@ -1076,6 +1076,8 @@ static struct windows_owner windows_owner_held[WINDOWS];
 #include "compositor/mobile.c" // mobile mode: every app a fullscreen Scene, no band, the screens at their density's scale
 #include "compositor/wallpaper.c" // each Scene's wallpaper: its word kept and asked for, the miniatures of the words, the editor over a Scene
 #include "compositor/input.c" // what a person does: the keys and the chords, the volume, the hand's motion and buttons, the prediction, the wheel and the pad, the marks and touch
+#include "compositor/iio.c" // the IIO sensors read as sysfs gives them: the accelerometer, the ambient light, the proximity, and the directory walk
+#include "compositor/sensors.c" // what the sensors do to the built-in screen: turned by the device in mobile mode, the backlight by the light
 #include "compositor/access.c" // the desktop with no mouse to hand: a controller (and next a switch, the keys as a pointer, dwell) as the pointer and the actions
 #include "compositor/tray.c" // the tray: the bus's StatusNotifierItems and the X11 icons, their pictures, places, presses and menus
 #include "../cast/cast.h"
@@ -2053,6 +2055,7 @@ static positive compositor_timers_arm(positive now, unsigned int fence_at, int h
         compositor_soon(&until, compositor_access_aid_due());
         compositor_soon(&until, compositor_snap_due());
         compositor_soon(&until, compositor_scenes_due(now));
+        compositor_soon(&until, compositor_sense_due(now));
         compositor_soon(&until, compositor_peek_due());
         compositor_soon(&until, compositor_wall_editor_due(now));
         if (compositor_spots_any(1)) compositor_soon(&until, compositor.presented + period > now ? compositor.presented + period : now);
@@ -2497,6 +2500,7 @@ b32 compositor_main()
 #endif
                 if (slots.clip_at && wanted[slots.clip_at].returned) compositor_clip_cli();
                 if (slots.uevents_at && wanted[slots.uevents_at].returned) compositor_uevents_read();
+                { positive due = compositor_sense_due(now); if (due && now >= due) compositor_sense_tick(now); }
                 if (compositor.space_wanted && !compositor.flip_pending && !compositor_card.on && !rows_any(&compositor_card.list_rows))
                         compositor_space_retake();
                 if (compositor.screens_gone && compositor.screens_look && now >= compositor.screens_look && !compositor_card.on && !rows_any(&compositor_card.list_rows))

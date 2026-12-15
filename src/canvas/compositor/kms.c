@@ -189,12 +189,15 @@ static int compositor_row_scale(int row)
                                                               (int)compositor.w[row], (int)compositor.h[row]));
 }
 
+static unsigned int compositor_sense_turn_of(const char *name, unsigned int degrees); // sensors.c: the device's turn of the built-in screen
+
+// The turn a screen is driven at: its displays line's, or the device's where mobile mode turns the built-in screen with the device (sensors.c).
 static unsigned int compositor_display_degrees(const char *name)
 {
         const struct windows_display *display = windows_display_of(compositor_display, compositor_displays, name,
                                                                    windows_name_length(name));
 
-        return display ? display->rotation : 0;
+        return compositor_sense_turn_of(name, display ? display->rotation : 0);
 }
 
 static unsigned int *compositor_connector_ids;

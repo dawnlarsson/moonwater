@@ -173,6 +173,8 @@
 #define SETTING_WALLPAPER_SOURCE 1024
 #define SETTING_WINDOWS_REMEMBER_PATH "/root/canvas.windows.remember"
 #define SETTING_MOBILE_PATH "/root/canvas.mobile"
+#define SETTING_ROTATE_LOCK_PATH "/root/canvas.rotate.lock"       // on keeps the built-in screen's way up (sensors.c)
+#define SETTING_BRIGHTNESS_AUTO_PATH "/root/canvas.brightness.auto" // auto, on or off: the backlight follows the ambient light (sensors.c)
 #define SETTING_TOUCH_PATH "/root/canvas.touch"
 #define SETTING_TOUCH_LEFT_PATH "/root/canvas.touch.left"
 #define SETTING_TOUCH_RIGHT_PATH "/root/canvas.touch.right"
@@ -467,6 +469,12 @@ static const struct settings_row settings_rows[] = {
                       .usage = "canvas mobile [auto|on|off]",
                       .help = "every window fills the screen as a Scene of its own, the desktop is the apps with no taskbar, and a swipe up from the bottom edge goes home, or held shows the open apps to switch to or swipe away; auto is on where the firmware says the machine is a handset or a tablet [auto]",
                       .about = "Every window fills the screen, and home is the apps"),
+    //  The built-in screen turns with the device in mobile mode, to the way up its accelerometer gives (sensors.c); the lock keeps the
+    //  way up the screen has. Off by default: a lock is a choice of the person's, and the turn is taken from the device only in mobile mode.
+    SETTING_PLAIN_ROW(null, "Rotation lock", SETTINGS_SWITCH, 0, ("canvas", "rotate", "lock"), "rotate lock ", null,
+                      .path = SETTING_ROTATE_LOCK_PATH, .standard = "off", .reset = "off",
+                      .usage = "canvas rotate lock [on|off]",
+                      .help = "the screen keeps the way up it has and does not turn with the device; off turns it with the device in mobile mode, where an accelerometer is found [off]"),
     //  The clipboard, an OS service of the compositor's (.github/SECURITY.md): off empties both selections and the
     //  history and refuses every copy; the history is copies kept in the compositor's memory and never on a disk, none
     //  by default, since a clipboard that remembers is a clipboard that leaks what was copied an hour ago.
@@ -525,6 +533,12 @@ static const struct settings_row settings_rows[] = {
      .type = SETTING_NUMBER, .unit = "percent", .low = 0, .high = 100,
      .about = "The screen backlight, from 0 to 100 percent. A display with no backlight control has none to set, and this row is greyed out.",
      .usage = "brightness [N%|+N|-N]", .help = "the screen backlight"},
+    //  The backlight follows the ambient light along a curve (sensors.c); the Brightness row moves the curve's offset while it does.
+    SETTING_PLAIN_ROW(null, "Automatic brightness", SETTINGS_CHOICE, 0, ("canvas", "brightness", "auto"), "brightness auto ", "auto on off",
+                      .path = SETTING_BRIGHTNESS_AUTO_PATH, .standard = "auto", .reset = "auto",
+                      .refusal = "brightness auto is auto, on or off, not %s\n",
+                      .usage = "canvas brightness auto [auto|on|off]",
+                      .help = "the backlight follows the ambient light, smoothed, where a light sensor is found; auto is on in mobile mode [auto]"),
 #ifndef SHELL_NO_GPU
     //  In the Display group, as its Graphics part: the card that draws the screens, its status and why it is off (the board's
     //  issues under the row) beside the screens it draws. Canvas draws and composes on the GPU where it has a driver for it (src/canvas/gpu.c) and on the processor where it

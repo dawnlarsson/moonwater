@@ -1244,7 +1244,10 @@ static void compositor_mobile_settings(void); // mobile.c: mobile mode turned on
 #define COMPOSITOR_SET_ACCESS   (1u << 14)
 #define COMPOSITOR_SET_MOBILE   (1u << 15)
 #define COMPOSITOR_SET_DISPLAYS (1u << 16)
-#define COMPOSITOR_SET_ALL      ((1u << 16) - 1u)
+#define COMPOSITOR_SET_SENSE    (1u << 17)
+#define COMPOSITOR_SET_ALL      ((1u << 17) - 1u)
+
+static void compositor_sense_settings(void); // sensors.c: the Rotation lock and automatic brightness, read again
 
 enum compositor_setting_bind
 {
@@ -1318,6 +1321,7 @@ static const struct compositor_setting_spec compositor_setting_specs[] = {
         CS_G(SETTING_ACCESS_BOUNCE_MS_PATH, COMPOSITOR_SET_ACCESS), CS_G(SETTING_ACCESS_MOUSEKEYS_PATH, COMPOSITOR_SET_ACCESS),
         CS_G(SETTING_ACCESS_DWELL_PATH, COMPOSITOR_SET_ACCESS), CS_G(SETTING_ACCESS_DWELL_MS_PATH, COMPOSITOR_SET_ACCESS),
         CS_G(SETTING_MOBILE_PATH, COMPOSITOR_SET_MOBILE),
+        CS_G(SETTING_ROTATE_LOCK_PATH, COMPOSITOR_SET_SENSE), CS_G(SETTING_BRIGHTNESS_AUTO_PATH, COMPOSITOR_SET_SENSE),
         CS_G(SETTING_CANVAS_ARRANGE_PATH, COMPOSITOR_SET_DISPLAYS), CS_G(SETTING_CANVAS_DISPLAYS_PATH, COMPOSITOR_SET_DISPLAYS),
 };
 #undef CS_G
@@ -1421,6 +1425,8 @@ static void compositor_settings_apply(unsigned int mask)
                 compositor_access_settings_read();
         if (mask & COMPOSITOR_SET_MOBILE)
                 compositor_mobile_settings();
+        if (mask & COMPOSITOR_SET_SENSE)
+                compositor_sense_settings();
         if (mask & COMPOSITOR_SET_DISPLAYS)
                 compositor_modes_forget(), compositor_space_retake();
 }
