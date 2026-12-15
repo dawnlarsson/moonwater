@@ -48,6 +48,17 @@
 #       chain loader row takes no options. A phone that checks AVB takes the
 #       vbmeta image of mobile/vbmeta.c, so there is no AVB footer here.
 #
+#       The phone list (mobile/phones) adds to a row of the same NAME. Its
+#       PAGE becomes page=N, its DTBPLACE append, qcdt (a QCDT table, made
+#       with build qcdt; version 0 only) or v2, its OFFSETS base= when a base
+#       is set, its BOOTIMG seandroid, mtk and dhtb (a 512-byte DHTB header,
+#       added here), and its CMDLINE words follow the profile's command line.
+#       A value the row contradicts stops the pack. So does one boot.c cannot
+#       write: a row sets only base=, so an OFFSETS value that is not boot.c's
+#       fixed layout is refused, and pxa, blobpack, override, second and
+#       legacy have no writer. A chain loader row reads none of the list's
+#       boot-image columns.
+#
 set -eu
 . src/build/host.sh
 say() { printf 'mobile: %s\n' "$*" >&2; }
@@ -193,6 +204,169 @@ row_options() {
         [ -z "$repeated" ] || die "$1: an option is given twice: $repeated"
 }
 
+#       The phone list's row for NAME, if the list has one. A profile row the
+#       list lacks is built from the profile alone.
+phone_row() {
+        [ -f mobile/phones ] || return 1
+        awk -v want="$1" '/^#/ || NF == 0 { next } $1 == want { found = 1 } END { exit !found }' mobile/phones
+}
+
+#       One column of NAME's row in the phone list, read by the column the
+#       list's own header names, as phone.sh reads it. A '-' is a field no
+#       source sets, so it reads as nothing.
+phone_col() {
+        v=$(awk -v want="$1" -v col="$2" '
+        /^#   [A-Z][A-Z0-9_]*  / { n++; if ($2 == col) at = n; next }
+        /^#/ || NF == 0 { next }
+        $1 == want { if (at) print $at; exit }
+        ' mobile/phones) || die "could not read mobile/phones"
+        case $v in -) v= ;; esac
+        printf '%s\n' "$v"
+}
+
+#       The options of the header being worked on, each after a '+'. An option
+#       the row already has is not added again.
+has_opt() {
+        case "$opts+" in *"+$1+"*) return 0 ;; esac
+        return 1
+}
+add_opt() { opts="$opts+$1"; }
+
+#       boot.c writes each load address as the base plus a fixed offset, the
+#       layout the Qualcomm bootloaders take, and a row can set only base=. So
+#       a list offset that is not that fixed one is a layout boot.c cannot
+#       write, and the pack stops with the value named.
+offset_is() {
+        [ "$(( $3 ))" -eq "$4" ] ||
+                die "$1: the phone list's flash_offset_$2 is $3, and boot.c writes the $2 at base plus $(printf '0x%x' "$4"); a row sets only base=, so this phone cannot be built yet"
+}
+
+#       A row's header with what the phone list says added to its options. The
+#       header is printed. A value the row contradicts, or one this script
+#       cannot write, stops the pack with the reason. A chain loader row reads
+#       none of the list's boot-image columns: its loader builds the image.
+#       The phone list's name for a profile row: the row's own name when the
+#       list has it, or else the list's row with the same device tree, since a
+#       profile may name a phone shortly where the list names it by its tree.
+#       Nothing when the list has neither.
+list_name() {
+        if phone_row "$1"; then
+                printf '%s\n' "$1"
+        elif [ -f mobile/phones ]; then
+                awk -v d="$2" '/^#/ || NF == 0 { next } $4 == d { print $1; exit }' mobile/phones
+        fi
+}
+row_header() {
+        name=$1 dtb=$2 header=$3 chain=$4
+        base=${header%%+*}
+        opts=${header#"$base"}
+        name=$(list_name "$name" "$dtb")
+        if [ -z "$name" ]; then
+                printf '%s\n' "$header"
+                return 0
+        fi
+        list_dtb=$(phone_col "$name" DTB)
+        [ -z "$list_dtb" ] || [ "$list_dtb" = "$dtb" ] ||
+                die "$name: the phone list's DTB is $list_dtb, and the row's is $dtb"
+        list_head=$(phone_col "$name" HEADER)
+        [ -z "$list_head" ] || [ "$list_head" = "$base" ] ||
+                die "$name: the phone list's HEADER is $list_head, and the row's is header version $base"
+        if [ -n "$chain" ]; then
+                printf '%s\n' "$header"
+                return 0
+        fi
+
+        page=$(phone_col "$name" PAGE)
+        if [ -n "$page" ]; then
+                have=$(printf '%s\n' "$opts" | tr '+' '\n' | sed -n 's/^page=//p')
+                if [ -n "$have" ]; then
+                        [ "$have" = "$page" ] || die "$name: the row's page=$have, and the phone list's PAGE is $page"
+                else
+                        opts="$opts+page=$page"
+                fi
+        fi
+
+        dtbplace=$(phone_col "$name" DTBPLACE)
+        case $dtbplace in
+        '') ;;
+        append) if ! has_opt append; then add_opt append; fi ;;
+        qcdt)
+                [ "$base" = 0 ] || die "$name: DTBPLACE qcdt is a QCDT table in a version 0 image, and this row is version $base"
+                if has_opt append; then die "$name: DTBPLACE qcdt is a QCDT table, which +append cannot carry"; fi
+                ;;
+        v2) [ "$base" = 2 ] || die "$name: DTBPLACE v2 is header version 2, and this row is version $base" ;;
+        volume) die "$name: DTBPLACE volume is the device tree on a chain loader's boot volume, and this row has no chain loader" ;;
+        *) die "$name: DTBPLACE '$dtbplace' is not append, qcdt, v2 or volume" ;;
+        esac
+
+        for word in $(phone_col "$name" BOOTIMG | tr ',' ' '); do
+                case $word in
+                seandroid | mtk) if ! has_opt "$word"; then add_opt "$word"; fi ;;
+                dhtb) ;;
+                second) die "$name: BOOTIMG second is a device tree in the second stage (dtb_second), which boot.c writes only as a QCDT table" ;;
+                pxa) die "$name: BOOTIMG pxa is Marvell's PXA header (pxa-mkbootimg), which boot.c does not write" ;;
+                blobpack) die "$name: BOOTIMG blobpack is an ASUS BlobTools blob, not an Android boot image" ;;
+                override) die "$name: BOOTIMG override is a payload file in place of the kernel, which this script does not take" ;;
+                legacy) die "$name: BOOTIMG legacy is a U-Boot legacy ramdisk (mkimage), and this script writes EFI or a chain loader" ;;
+                *) die "$name: BOOTIMG '$word' is not one this script knows" ;;
+                esac
+        done
+
+        offs=$(phone_col "$name" OFFSETS)
+        if [ -n "$offs" ]; then
+                separate=no
+                [ "$dtbplace" != qcdt ] || separate=yes
+                if [ "$base" = 2 ] && ! has_opt append; then separate=yes; fi
+                base_raw=
+                for pair in $(printf '%s\n' "$offs" | tr ',' ' '); do
+                        key=${pair%%=*}
+                        raw=${pair#*=}
+                        case $key in
+                        base) base_raw=$raw ;;
+                        kernel) offset_is "$name" kernel "$raw" $((0x8000)) ;;
+                        ramdisk) offset_is "$name" ramdisk "$raw" $((0x1000000)) ;;
+                        tags) offset_is "$name" tags "$raw" $((0x100)) ;;
+                        second) [ "$separate" = no ] || offset_is "$name" second "$raw" $((0xf00000)) ;;
+                        dtb) [ "$separate" = no ] || offset_is "$name" dtb "$raw" $((0x1f00000)) ;;
+                        *) die "$name: flash_offset_$key is not base, kernel, ramdisk, second, tags or dtb" ;;
+                        esac
+                done
+                if [ -n "$base_raw" ] && [ "$(( base_raw ))" -ne 0 ]; then
+                        case $opts in
+                        *+base=*) die "$name: the row gives base=, and the phone list's OFFSETS base is $base_raw" ;;
+                        *) opts="$opts+base=$base_raw" ;;
+                        esac
+                fi
+        fi
+        printf '%s%s\n' "$base" "$opts"
+}
+
+#       The words a phone's own kernel command line adds to the profile's: the
+#       list's CMDLINE column, its ';' read as blanks (a ',' is inside words,
+#       as in console=ttyMSM0,115200). The androidboot. words belong to the
+#       system a phone shipped with, and the profile's line says the console is
+#       the screen and the USB gadget and no earlycon starves the watchdog on
+#       toco, so a list that names either stops the pack.
+row_cmdline() {
+        for word in $(phone_col "$1" CMDLINE | tr ';' ' '); do
+                case $word in
+                #       pmaports' own initramfs switches: our root is the ramdisk
+                #       the pack makes, so these words do nothing here.
+                PMOS_* | pmos_*) continue ;;
+                androidboot.*) die "$1: CMDLINE $word is an Android boot word, for the system the phone shipped with" ;;
+                earlycon* | console=*) die "$1: CMDLINE $word is a serial console, and the profile's console is the screen and the USB gadget" ;;
+                esac
+                printf '%s ' "$word"
+        done
+}
+
+#       A Samsung whose bootloader wants a DHTB header has 512 bytes before its
+#       image: the string DHTB and 508 zero bytes, as boot-deploy writes them.
+prepend_dhtb() {
+        { printf 'DHTB'; head -c 508 /dev/zero; cat "$1"; } > "$1.dhtb" &&
+                mv -- "$1.dhtb" "$1" || die "$1 did not take its DHTB header"
+}
+
 pack() {
         #       An image named is packed in place of the kernel's own: the
         #       exported image after the link group's stamp (build.sh).
@@ -238,6 +412,8 @@ pack() {
                 elif [ -n "$url" ] || [ -n "$sum" ]; then
                         die "$name: a URL and SHA-256 are for a chain loader, and this row has no kind"
                 fi
+                ( row_header "$name" "$dtb" "$header" "$chain" ) > /dev/null
+                if [ -z "$chain" ]; then ( row_cmdline "$(list_name "$name" "$dtb")" ) > /dev/null; fi
         done <<ROWS
 $rows
 ROWS
@@ -269,9 +445,21 @@ ROWS
                         printf '%s\n' "$chain" > "dist/boot-$name.chain"
                         cp "linux/arch/arm64/boot/dts/$dtb" "dist/$name.dtb"
                 else
+                        header=$(row_header "$name" "$dtb" "$header" "") || exit 1
+                        listed=$(list_name "$name" "$dtb")
+                        extra=$(row_cmdline "$listed") || exit 1
+                        extra=${extra% }
+                        dtbarg=linux/arch/arm64/boot/dts/$dtb
+                        if [ "$(phone_col "$listed" DTBPLACE)" = qcdt ]; then
+                                ./build qcdt "dist/$name.qcdt" "$dtbarg" < /dev/null || die "$name: its QCDT table did not build"
+                                dtbarg=dist/$name.qcdt
+                        fi
                         ./build bootimg "dist/boot-$name.img" "v$header" artifacts/Image.gz \
-                                "linux/arch/arm64/boot/dts/$dtb" "$cmdline" $ramdisk < /dev/null ||
+                                "$dtbarg" "$cmdline${extra:+ $extra}" $ramdisk < /dev/null ||
                                 die "boot-$name.img"
+                        case ,$(phone_col "$listed" BOOTIMG), in
+                        *,dhtb,*) prepend_dhtb "dist/boot-$name.img" ;;
+                        esac
                 fi
         done <<ROWS
 $rows
