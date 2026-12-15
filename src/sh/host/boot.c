@@ -309,6 +309,8 @@ fn host_exit_run(void)
         if (!bowl_is_root())
                 return;
 
+        //      A start that was stopped in order finished: the loader's count goes back.
+        host_good_stop();
         machine = host_machine_stop();
         //      Said with its time, so a stop that waits is seen waiting: the machine process let go (or there was
         //      none to ask), or the wait ran out.

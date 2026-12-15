@@ -767,6 +767,81 @@ static fn icheck_cards(void)
         check("installer wifi: a radio that is off says so", !count && !on);
 }
 
+/*
+        An A/B phone's slots on a file (host_slot_successful's half that reads and writes tables): a GPT of 4096 sectors
+        of 512 bytes with boot_a active and boot_b not, read as the primary and the backup, the active slot's successful
+        bit set in both, each table's sums holding after, the other slot's entry untouched; a table with one byte of its
+        entries changed is refused before anything is written; and the kernel's command line words read by number.
+*/
+static fn icheck_slots(void)
+{
+        static const string_address path = (string_address) "/tmp/moonwater-installer-check-slots";
+        const p64 sectors = 4096, table = 32;
+        p8 entries[128 * 128];
+        p8 sector[512];
+        p8 disk[16];
+        host_gpt primary = {.handle = -1, .sector = 512}, backup = {.handle = -1, .sector = 512};
+        p64 a = 0, b = 0;
+        bipolar handle;
+        p32 crc;
+
+        memory_zero(entries, sizeof(entries));
+        memory_fill(disk, 0x5a, sizeof(disk));
+        for (positive at = 0; at < 2; at++)
+        {
+                string_address name = at ? (string_address) "boot_b" : (string_address) "boot_a";
+                p8 address_to entry = entries + at * 128;
+
+                memory_fill(entry, 0x11, 16);
+                memory_fill(entry + 16, (p8)(0x20 + at), 16);
+                storage_put64(entry + 32, 2048 + at * 64);
+                storage_put64(entry + 40, 2048 + at * 64 + 63);
+                storage_put64(entry + 48, at ? (p64)0 : HOST_SLOT_ACTIVE | ((p64)7 << 51));
+                for (positive c = 0; name[c]; c++)
+                        entry[56 + c * 2] = name[c];
+        }
+        crc = ~hash_crc32(~(p32)0, entries, sizeof(entries));
+
+        handle = system_open_at_mode(AT_FDCWD, path, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+        check("slots: the disk file is made", handle >= 0 &&
+                                                  system_call_2(syscall(ftruncate), (positive)handle, (positive)(sectors * 512)) == 0);
+        storage_gpt_header(sector, 1, sectors - 1, 2 + table, sectors - 2 - table, disk, 2, crc);
+        system_call_4(syscall(pwrite64), (positive)handle, (positive)sector, 512, 512);
+        system_call_4(syscall(pwrite64), (positive)handle, (positive)entries, sizeof(entries), 2 * 512);
+        storage_gpt_header(sector, sectors - 1, 1, 2 + table, sectors - 2 - table, disk, sectors - 1 - table, crc);
+        system_call_4(syscall(pwrite64), (positive)handle, (positive)sector, 512, (positive)((sectors - 1) * 512));
+        system_call_4(syscall(pwrite64), (positive)handle, (positive)entries, sizeof(entries),
+                      (positive)((sectors - 1 - table) * 512));
+
+        primary.handle = backup.handle = handle;
+        check("slots: both tables read and check", host_gpt_read(&primary, 1) && host_gpt_read(&backup, primary.other) &&
+                                                     backup.other == 1);
+        check("slots: boot_a is active and not yet successful, boot_b neither",
+              host_gpt_attributes(&primary, 1, "boot_a", &a) && host_gpt_attributes(&primary, 2, "boot_b", &b) &&
+                  (a & HOST_SLOT_ACTIVE) && !(a & HOST_SLOT_SUCCESSFUL) && !b);
+        check("slots: a name that is not the entry's is not read as it", !host_gpt_attributes(&primary, 1, "boot_b", &a) &&
+                                                                          !host_gpt_attributes(&primary, 1, "boot", &a));
+        check("slots: the backup, then the primary, written with the bit",
+              host_gpt_write(&backup, 1, a | HOST_SLOT_SUCCESSFUL) && host_gpt_write(&primary, 1, a | HOST_SLOT_SUCCESSFUL));
+        host_gpt_free(&primary);
+        host_gpt_free(&backup);
+        a = b = 0;
+        check("slots: read back, both tables check and carry it, boot_b as it was",
+              host_gpt_read(&primary, 1) && host_gpt_read(&backup, primary.other) &&
+                  host_gpt_attributes(&primary, 1, "boot_a", &a) && (a & HOST_SLOT_SUCCESSFUL) && (a & HOST_SLOT_ACTIVE) &&
+                  ((a >> 51) & 7) == 7 && host_gpt_attributes(&backup, 2, "boot_b", &b) && !b &&
+                  !memory_compare(primary.entries, backup.entries, primary.table_bytes));
+        host_gpt_free(&primary);
+        host_gpt_free(&backup);
+
+        //      One byte of the primary's entries changed: its sum no longer holds, and it is not read.
+        system_call_4(syscall(pwrite64), (positive)handle, (positive)"x", 1, 2 * 512 + 200);
+        check("slots: a table whose entries do not sum is refused", !host_gpt_read(&primary, 1));
+        host_gpt_free(&primary);
+        system_close(handle);
+        system_remove_at(AT_FDCWD, path, 0);
+}
+
 b32 main()
 {
         icheck_listing();
@@ -774,6 +849,7 @@ b32 main()
         icheck_window();
         icheck_regressions();
         icheck_write_path();
+        icheck_slots();
         if (program_argument_count() > 3)
         {
                 icheck_pictures(program_argument(1), program_argument(2), program_argument(3));

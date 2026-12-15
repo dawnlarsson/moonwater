@@ -2408,6 +2408,537 @@ static bool host_back_landed(string_address system, address_any opaque)
                  !memory_compare(sum, place->sums[1], sizeof(sum))));
 }
 
+// The count of starts that did not finish ------------------------
+
+/*
+        The loader counts each start in HOST_TRIES on the system partition it
+        was started from, before the kernel runs, and picks the build and the
+        command line it goes on with by the count (kernel/patch/splash-stub.c
+        says how): two starts in a row that did not finish start
+        previous.efi, and more start this build safe. A start that finishes
+        writes the count back here: 0 for a start of the build as it is, and
+        for a start the count made safe, the count that made it, so that the
+        next start is the same one that worked and not the one that did not.
+        An install and an update write 0, so a build that is new to the disk
+        is always tried as it is. Without the file the loader counts nothing,
+        so writing it is what turns the count on for an install.
+
+        The kernel says how this start was picked on its command line, in the
+        words the loader added: moonwater.tries=N for one it took as it is,
+        moonwater.safe=N for a safe one, moonwater.previous=N for
+        previous.efi started in its place.
+*/
+#define HOST_TRIES HOST_KEPT_DIRECTORY "/tries"
+/*      How long a start runs before it is a good one. Every driver the kernel
+        builds in has probed by then, the deferred ones too (the kernel's own
+        deferred_probe_timeout is ten seconds past the last initcall), and the
+        services have started: a start that stops later than this stops in a
+        way the start itself does not choose differently. */
+#define HOST_GOOD_NS ((p64)30000000000)
+#define HOST_PSTORE "/sys/fs/pstore"
+#define HOST_PSTORE_KEPT HOST_STATE "/pstore"
+
+/* N of WORD=N on the kernel's command line, -1 when it is not there. */
+static bipolar host_command_line_number(string_address word)
+{
+        p8 line[4096];
+        bipolar got = file_slurp_once_at(AT_FDCWD, "/proc/cmdline", line, sizeof(line) - 1);
+        positive length = string_length(word);
+        positive used = 0;
+        p64 value;
+
+        if (got <= 0)
+                return -1;
+        line[got] = end;
+        for (p8 address_to at = line; (at = (p8 address_to)string_find(at, word)); at += length)
+        {
+                if (at != line && at[-1] != ' ')
+                        continue;
+                value = string_digits_max(at + length, 9, address_of used);
+                return used ? (bipolar)value : -1;
+        }
+        return -1;
+}
+
+/* The count written on a mounted system partition: 0 when it was written. */
+static bipolar host_tries_put(string_address system, positive count)
+{
+        p8 path[HOST_PATH_ROOM];
+        p8 text[24];
+        positive length;
+
+        if (!host_join(path, sizeof(path), system, HOST_KEPT_DIRECTORY))
+                return -ERROR_INVALID;
+        (void)host_make_directory(path, 0755, false);
+        if (!host_join(path, sizeof(path), system, HOST_TRIES))
+                return -ERROR_INVALID;
+        length = positive_into_string(text, count);
+        text[length++] = '\n';
+        return host_write_file(path, text, length, 0644, true);
+}
+
+/*
+        A phone's install is a disk inside its userdata partition
+        (mobile/disk.c): a GPT with moonwater-boot and moonwater-data, in the
+        phone's own blocks. Linux reads no partition table inside a
+        partition, so the census would never find it: a userdata partition
+        with a GPT at its start is given a loop device that reads the one
+        inside it (LOOP_CONFIGURE with PARTSCAN, in the partition's block
+        size), whose partitions the census then finds as it finds any disk's.
+        Once a boot: a partition a loop device already reads is left as it is.
+*/
+#define HOST_LOOP_GET_FREE 0x4c82
+#define HOST_LOOP_CONFIGURE 0x4c0a
+#define HOST_LOOP_PARTSCAN 8
+
+typedef struct
+{
+        p32 fd;
+        p32 block_size;
+        p64 device, inode, rdevice, offset, sizelimit;
+        p32 number, encrypt_type, encrypt_key_size, flags;
+        p8 file_name[64], crypt_name[64], encrypt_key[32];
+        p64 init[2];
+        p64 reserved[8];
+} host_loop_config;
+
+_Static_assert(sizeof(host_loop_config) == 304, "struct loop_config is 304 bytes");
+
+typedef struct
+{
+        string_address path;
+        bool held;
+} host_loop_search;
+
+static bool host_loop_backing_visit(string_address directory, string_address name, address_any opaque)
+{
+        host_loop_search address_to search = (host_loop_search address_to)opaque;
+        p8 path[HOST_PATH_ROOM];
+        p8 backing[HOST_PATH_ROOM];
+
+        (void)directory;
+        if (string_compare_max(name, "loop", 4) ||
+            !host_join(path, sizeof(path), "/sys/block/", name, "/loop/backing_file") ||
+            host_read_kernel(path, backing, sizeof(backing)) <= 0)
+                return true;
+        search->held = string_equals(backing, search->path);
+        return !search->held;
+}
+
+static bool host_nested_visit(storage_identity address_to identity, address_any opaque)
+{
+        host_loop_search search = {identity->path, false};
+        host_loop_config config;
+        p8 signature[8];
+        p8 loop[32];
+        b32 sector = 0;
+        bipolar control, number, device, backing;
+
+        (void)opaque;
+        if (string_compare_folded(identity->partlabel, "userdata"))
+                return true;
+        host_each_entry("/sys/block", host_loop_backing_visit, address_of search);
+        if (search.held)
+                return true;
+
+        backing = system_open_at(AT_FDCWD, identity->path, FILE_READ_WRITE | O_CLOEXEC | O_NOFOLLOW);
+        if (backing < 0)
+                return true;
+        if (system_control(backing, HOST_BLKSSZGET, address_of sector) < 0 || sector < 512 ||
+            system_call_4(syscall(pread64), (positive)backing, (positive)signature, 8, (positive)sector) != 8 ||
+            memory_compare(signature, "EFI PART", 8))
+        {
+                system_close(backing);
+                return true;
+        }
+
+        control = system_open_at(AT_FDCWD, "/dev/loop-control", FILE_READ_WRITE | O_CLOEXEC);
+        number = control < 0 ? control : system_control(control, HOST_LOOP_GET_FREE, 0);
+        if (control >= 0)
+                system_close(control);
+        if (number < 0 || !host_join(loop, sizeof(loop), "/dev/loop", ""))
+        {
+                system_close(backing);
+                return true;
+        }
+        positive_into_string(loop + sizeof("/dev/loop") - 1, (positive)number);
+        device = system_open_at(AT_FDCWD, loop, FILE_READ_WRITE | O_CLOEXEC);
+        if (device < 0)
+        {
+                system_close(backing);
+                return true;
+        }
+
+        memory_zero(address_of config, sizeof(config));
+        config.fd = (p32)backing;
+        config.block_size = (p32)sector;
+        config.flags = HOST_LOOP_PARTSCAN;
+        if (system_control(device, HOST_LOOP_CONFIGURE, address_of config) >= 0)
+                host_say(log, host_label "%s holds a disk of its own: %s reads it\n",
+                         identity->path, loop);
+        system_close(device);
+        system_close(backing);
+        return true;
+}
+
+static fn host_nested_attach(void)
+{
+        storage_each_device(host_nested_visit, null);
+}
+
+/*
+        A/B phones on a Qualcomm bootloader keep each slot's state in the
+        GPT entry of its boot partition (boot_a, boot_b): which slot is active,
+        how many tries it has left, whether a start of it ever finished
+        (successful) and whether it is to be tried at all. A slot never marked
+        successful loses a try each start and, with none left, is marked
+        unbootable and the bootloader starts the other slot, which may hold
+        the phone's old system or nothing. Android's boot control marks it;
+        here a good start does: the active slot's boot entry gets its
+        successful bit, in the backup table and then the primary, each table
+        whole and checked before it is written. Anything that does not check
+        (no table, a sum that does not hold, the two tables not alike, no one
+        active slot) leaves the disk unwritten. Phones that keep the state in
+        misc (bootloader_control) are not written.
+*/
+#define HOST_SLOT_ACTIVE ((p64)1 << 50)
+#define HOST_SLOT_SUCCESSFUL ((p64)1 << 54)
+
+typedef struct
+{
+        p8 disk[HOST_NAME_ROOM];
+        p8 label[8];
+        positive number;
+        bool found;
+} host_slot;
+
+typedef struct
+{
+        bipolar handle;
+        b32 sector;
+        p8 address_to header;   // one sector
+        p8 address_to entries;  // the table
+        positive entry, count, table_bytes;
+        p64 self, other, table_lba;
+} host_gpt;
+
+static bool host_slot_visit(storage_identity address_to identity, address_any opaque)
+{
+        host_slot address_to slots = (host_slot address_to)opaque;
+        string_address name = identity->path + sizeof("/dev/") - 1;
+        p8 path[HOST_PATH_ROOM];
+        p8 number[24];
+        positive used = 0;
+
+        for (positive at = 0; at < 2; at++)
+        {
+                if (!string_equals(identity->partlabel, slots[at].label))
+                        continue;
+                if (slots[at].found ||
+                    !host_parent(name, slots[at].disk, sizeof(slots[at].disk)) ||
+                    !host_join(path, sizeof(path), "/sys/class/block/", name, "/partition") ||
+                    host_read_kernel(path, number, sizeof(number)) <= 0)
+                        return true;
+                slots[at].number = string_digits_max(number, 9, address_of used);
+                slots[at].found = used && slots[at].number;
+        }
+        return true;
+}
+
+static fn host_gpt_free(host_gpt address_to gpt)
+{
+        if (gpt->header)
+                memory_free(gpt->header, (positive)gpt->sector);
+        if (gpt->entries)
+                memory_free(gpt->entries, gpt->table_bytes);
+        gpt->header = gpt->entries = null;
+}
+
+/* The table whose header is at lba, read and checked: its sums, and that it
+   names itself where it was found. */
+static bool host_gpt_read(host_gpt address_to gpt, p64 lba)
+{
+        p32 size, sum;
+        p64 first;
+
+        gpt->header = memory_checked((positive)gpt->sector);
+        if (!gpt->header ||
+            system_call_4(syscall(pread64), (positive)gpt->handle, (positive)gpt->header,
+                          (positive)gpt->sector, (positive)(lba * (p64)gpt->sector)) != gpt->sector ||
+            memory_compare(gpt->header, "EFI PART", 8))
+                return false;
+        size = storage_le32(gpt->header + 12);
+        sum = storage_le32(gpt->header + 16);
+        if (size < STORAGE_GPT_HEADER || size > (p32)gpt->sector)
+                return false;
+        storage_put32(gpt->header + 16, 0);
+        if (~hash_crc32(~(p32)0, gpt->header, size) != sum)
+                return false;
+        storage_put32(gpt->header + 16, sum);
+
+        gpt->self = storage_le64(gpt->header + 24);
+        gpt->other = storage_le64(gpt->header + 32);
+        first = storage_le64(gpt->header + 40);
+        gpt->table_lba = storage_le64(gpt->header + 72);
+        gpt->count = storage_le32(gpt->header + 80);
+        gpt->entry = storage_le32(gpt->header + 84);
+        if (gpt->self != lba || gpt->entry < STORAGE_GPT_ENTRY || gpt->entry % 8 ||
+            !gpt->count || gpt->count > ((p64)1 << 20) / gpt->entry)
+                return false;
+        gpt->table_bytes = gpt->count * gpt->entry;
+        //      The primary's table lies between its header and the first usable block.
+        if (gpt->table_lba == lba + 1 &&
+            (first <= gpt->table_lba || (first - gpt->table_lba) * (p64)gpt->sector < gpt->table_bytes))
+                return false;
+
+        gpt->entries = memory_checked(gpt->table_bytes);
+        return gpt->entries &&
+               system_call_4(syscall(pread64), (positive)gpt->handle, (positive)gpt->entries,
+                             gpt->table_bytes, (positive)(gpt->table_lba * (p64)gpt->sector)) ==
+                   (bipolar)gpt->table_bytes &&
+               ~hash_crc32(~(p32)0, gpt->entries, gpt->table_bytes) == storage_le32(gpt->header + 88);
+}
+
+/* The attributes of entry number (from 1) in a table, if its name is label. */
+static bool host_gpt_attributes(host_gpt address_to gpt, positive number, string_address label,
+                                p64 address_to into)
+{
+        p8 address_to entry;
+        positive at;
+
+        if (!number || number > gpt->count)
+                return false;
+        entry = gpt->entries + (number - 1) * gpt->entry;
+        for (at = 0; label[at]; at++)
+                if (storage_le16(entry + 56 + at * 2) != (p16)label[at])
+                        return false;
+        if (storage_le16(entry + 56 + at * 2))
+                return false;
+        *into = storage_le64(entry + 48);
+        return true;
+}
+
+/* A table with its entry's attributes changed, its sums made again, and
+   written: the entries first, then the header, then synced. */
+static bool host_gpt_write(host_gpt address_to gpt, positive number, p64 attributes)
+{
+        p32 size = storage_le32(gpt->header + 12);
+
+        storage_put64(gpt->entries + (number - 1) * gpt->entry + 48, attributes);
+        storage_put32(gpt->header + 88, ~hash_crc32(~(p32)0, gpt->entries, gpt->table_bytes));
+        storage_put32(gpt->header + 16, 0);
+        storage_put32(gpt->header + 16, ~hash_crc32(~(p32)0, gpt->header, size));
+        return system_call_4(syscall(pwrite64), (positive)gpt->handle, (positive)gpt->entries,
+                             gpt->table_bytes, (positive)(gpt->table_lba * (p64)gpt->sector)) ==
+                   (bipolar)gpt->table_bytes &&
+               system_call_1(syscall(fsync), (positive)gpt->handle) == 0 &&
+               system_call_4(syscall(pwrite64), (positive)gpt->handle, (positive)gpt->header,
+                             (positive)gpt->sector, (positive)(gpt->self * (p64)gpt->sector)) == gpt->sector &&
+               system_call_1(syscall(fsync), (positive)gpt->handle) == 0;
+}
+
+/* Which slot the bootloader keeps active: 0 for a, 1 for b, -1 when the phone
+   has no A/B boot partitions or they do not say one; their attributes in
+   attributes. */
+static bipolar host_slot_read(host_slot address_to slots, p64 address_to attributes)
+{
+        p8 path[HOST_PATH_ROOM];
+
+        storage_each_device(host_slot_visit, slots);
+        if (!slots[0].found || !slots[1].found)
+                return -1;
+
+        //      Each slot's attributes, from the disk its boot partition is on.
+        for (positive at = 0; at < 2; at++)
+        {
+                host_gpt look = {.handle = -1};
+                bool read;
+
+                if (!host_join(path, sizeof(path), "/dev/", slots[at].disk))
+                        return -1;
+                look.handle = system_open_at(AT_FDCWD, path, FILE_READ | O_CLOEXEC);
+                read = look.handle >= 0 && system_control(look.handle, HOST_BLKSSZGET, address_of look.sector) >= 0 &&
+                       look.sector >= 512 && host_gpt_read(address_of look, 1) &&
+                       host_gpt_attributes(address_of look, slots[at].number, slots[at].label, attributes + at);
+                host_gpt_free(address_of look);
+                if (look.handle >= 0)
+                        system_close(look.handle);
+                if (!read)
+                        return -1;
+        }
+
+        if (!(attributes[0] & HOST_SLOT_ACTIVE) == !(attributes[1] & HOST_SLOT_ACTIVE))
+                return -1;
+        return attributes[0] & HOST_SLOT_ACTIVE ? 0 : 1;
+}
+
+/* The active slot's partition suffix ("_a", "_b") into into, or "" when the
+   phone is not A/B or does not say. */
+static fn host_slot_suffix(p8 address_to into, positive room)
+{
+        host_slot slots[2] = {{.label = "boot_a"}, {.label = "boot_b"}};
+        p64 attributes[2] = {0, 0};
+        bipolar active = host_slot_read(slots, attributes);
+
+        string_copy_bounded(into, active < 0 ? "" : active ? "_b" : "_a", room);
+}
+
+static fn host_slot_successful(void)
+{
+        host_slot slots[2] = {{.label = "boot_a"}, {.label = "boot_b"}};
+        host_gpt primary = {.handle = -1}, backup = {.handle = -1};
+        p64 attributes[2] = {0, 0};
+        p8 path[HOST_PATH_ROOM];
+        bipolar active = host_slot_read(slots, attributes);
+
+        if (active < 0 || attributes[active] & HOST_SLOT_SUCCESSFUL)
+                return;
+
+        if (!host_join(path, sizeof(path), "/dev/", slots[active].disk))
+                return;
+        primary.handle = system_open_at(AT_FDCWD, path, FILE_READ_WRITE | O_CLOEXEC);
+        if (primary.handle < 0)
+                return;
+        backup.handle = primary.handle;
+        if (system_control(primary.handle, HOST_BLKSSZGET, address_of primary.sector) >= 0 &&
+            primary.sector >= 512 && (backup.sector = primary.sector) &&
+            host_gpt_read(address_of primary, 1) && host_gpt_read(address_of backup, primary.other) &&
+            backup.other == 1 && primary.table_bytes == backup.table_bytes &&
+            !memory_compare(primary.entries, backup.entries, primary.table_bytes) &&
+            host_gpt_attributes(address_of primary, slots[active].number, slots[active].label,
+                                attributes + active))
+        {
+                p64 marked = attributes[active] | HOST_SLOT_SUCCESSFUL;
+
+                if (host_gpt_write(address_of backup, slots[active].number, marked) &&
+                    host_gpt_write(address_of primary, slots[active].number, marked))
+                        host_say(log, host_label "slot %s is marked successful, so the bootloader "
+                                                 "keeps starting it\n",
+                                 slots[active].label + 5);
+        }
+        host_gpt_free(address_of primary);
+        host_gpt_free(address_of backup);
+        system_close(primary.handle);
+}
+
+/*
+        What a start that crashed left in pstore (src/sh/system.c copied it
+        to HOST_PSTORE_KEPT as the boot began), kept on the install under
+        /root/pstore/SECONDS, and taken out of pstore once it is kept, so the
+        next start that crashes has the room and is not shown this one.
+*/
+typedef struct
+{
+        p8 kept[HOST_PATH_ROOM];
+        positive copied;
+} host_pstore_keep;
+
+static bool host_pstore_keep_visit(string_address directory, string_address name, address_any opaque)
+{
+        host_pstore_keep address_to keep = (host_pstore_keep address_to)opaque;
+        p8 from[HOST_PATH_ROOM];
+        p8 to[HOST_PATH_ROOM];
+
+        if (string_equals(name, "summary") ||
+            !host_join(from, sizeof(from), directory, "/", name) ||
+            !host_join(to, sizeof(to), keep->kept, "/", name) ||
+            host_copy_file(from, to))
+                return true;
+        keep->copied++;
+        if (host_join(from, sizeof(from), HOST_PSTORE "/", name))
+                system_remove_at(AT_FDCWD, from, 0);
+        return true;
+}
+
+static fn host_pstore_kept(void)
+{
+        host_pstore_keep keep = {{0}, 0};
+        p8 seconds[24];
+
+        if (system_access_at(AT_FDCWD, HOST_PSTORE_KEPT, 0) < 0)
+                return;
+        positive_into_string(seconds, (positive)(system_clock_ns(HOST_CLOCK_REALTIME) / 1000000000));
+        (void)host_make_directory("/root/pstore", 0700, true);
+        if (!host_join(keep.kept, sizeof(keep.kept), "/root/pstore/", seconds) ||
+            host_make_directory(keep.kept, 0700, true) < 0)
+                return;
+        host_each_entry(HOST_PSTORE_KEPT, host_pstore_keep_visit, address_of keep);
+        if (keep.copied)
+                host_say(log, host_label "what the last start left in pstore is kept in %s\n", keep.kept);
+}
+
+/*
+        The start is good: the count goes back on the install it was taken
+        from (for a safe start or one of previous.efi, the count that chose
+        it, so the next start is that one again; else 0), what pstore
+        held is kept, and an A/B phone's slot is marked. Once a session:
+        HOST_GOOD says it was done.
+*/
+#define HOST_GOOD HOST_STATE "/good"
+
+static fn host_good_mark(host_install address_to install)
+{
+        bipolar safe = host_command_line_number("moonwater.safe=");
+        bipolar previous = host_command_line_number("moonwater.previous=");
+
+        if (safe <= 0)
+                safe = previous;
+        if (system_access_at(AT_FDCWD, HOST_GOOD, 0) >= 0)
+                return;
+        host_pstore_kept();
+        host_slot_successful();
+        if (!host_acquire())
+                return;
+        if (!host_system_mount(install, true))
+        {
+                if (!host_tries_put(HOST_SYSTEM, safe > 0 ? (positive)safe : 0))
+                        (void)host_write_text(HOST_GOOD, "good\n");
+                host_unmount(HOST_SYSTEM);
+        }
+        host_release();
+}
+
+/*
+        Run from boot once the install is taken, in a process of its own that
+        the boot does not wait for: the mark, once the start has gone
+        HOST_GOOD_NS. A machine stopped in order before then is marked as it
+        stops (host_good_stop), so a person who restarts a machine twice
+        within half a minute is not taken for one that does not start.
+*/
+static fn host_boot_good(host_install address_to install)
+{
+        p64 uptime;
+
+        log_flush();
+        if (system_fork() != 0)
+                return;
+        system_call(syscall(setsid));
+
+        while ((uptime = system_clock_ns(HOST_CLOCK_BOOTTIME)) < HOST_GOOD_NS)
+                host_pause(HOST_GOOD_NS - uptime);
+
+        host_good_mark(install);
+        log_flush();
+        system_call_1(syscall(exit), 0);
+}
+
+/* An orderly stop is a good start: the disk this session keeps is marked, if
+   the half minute had not come yet. */
+static fn host_good_stop(void)
+{
+        p8 kept[HOST_NAME_ROOM];
+        host_census census;
+        host_install address_to install;
+
+        if (system_access_at(AT_FDCWD, HOST_GOOD, 0) >= 0 ||
+            !host_session_disk(kept, sizeof(kept)))
+                return;
+        host_census_take(address_of census);
+        install = host_census_find(address_of census, kept);
+        if (install)
+                host_good_mark(install);
+}
+
 /*
         An image onto a mounted system partition, which is the last step of
         an install and the whole of an update: source, which is to read back
@@ -2433,6 +2964,8 @@ static b32 host_place_image(string_address name, string_address system,
 
         if (host_place_written(address_of place, false))
                 return 1;
+        //      A build new to the disk is tried as it is, and its starts counted.
+        (void)host_tries_put(system, 0);
 
         *carried = place.carried;
         if (unkept)
@@ -3371,6 +3904,7 @@ static b32 host_boot(void)
                 p64 uptime = system_clock_ns(HOST_CLOCK_BOOTTIME);
                 p64 wait = HOST_POLL_NS;
 
+                host_nested_attach();
                 host_census_take(address_of census);
                 if (census.count || uptime >= HOST_SETTLE_MOST_NS ||
                     (uptime >= HOST_SETTLE_FLOOR_NS && !host_storage_arriving()))
@@ -3478,6 +4012,7 @@ static b32 host_boot(void)
 
                 if (!host_take(chosen, false))
                 {
+                        host_boot_good(chosen);
                         host_booted(known ? address_of settings : null);
                         return 0;
                 }
