@@ -1381,16 +1381,19 @@ static int compositor_tidy_ask(void) { return 0; }
 static void compositor_uevents_read(void)
 {
         char message[2048];
-        int drm = 0, gone = 0;
+        int drm = 0, gone = 0, sense = 0;
         for (int reads = 0; reads < 64; reads++)
         {
                 bipolar got = socket_receive((b32)compositor.uevents, message, sizeof(message), MSG_DONTWAIT, 0, 0);
                 if (got <= 0) break;
                 drm |= compositor_uevent_drm(message, got);
                 gone |= compositor_uevent_block_gone(message, got);
+                sense |= compositor_sense_uevent(message, got);
         }
         if (gone)
                 (void)compositor_tidy_ask();
+        if (sense)
+                compositor_sense_scan();
         if (drm)
         {
                 compositor_space_retake();

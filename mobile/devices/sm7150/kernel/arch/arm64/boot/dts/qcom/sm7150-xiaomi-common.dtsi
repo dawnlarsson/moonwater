@@ -691,6 +691,8 @@
 };
 
 &pm6150l_lpg {
+	status = "okay";
+
 	led@1 {
 		reg = <1>;
 		color = <LED_COLOR_ID_WHITE>;

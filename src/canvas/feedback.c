@@ -56,8 +56,9 @@ enum feedback_feel
         FEEDBACK_PRESS
 };
 
-// The motor once found: fd is -1 until the search has run, -2 when there is none, else the open node; the effects are the ids
-// the kernel gave on upload, -1 for none.
+// The motor once found: fd is -1 while no motor is open, else the open node. Nothing is remembered about a search that found none,
+// since a motor's driver can probe after the first look and the next feel looks again. The effects are the ids the kernel gave on
+// upload, -1 for none; an effect the kernel refused is uploaded again on the next feel.
 static struct feedback_motor
 {
         bipolar fd;
@@ -227,7 +228,19 @@ static b32 feedback_upload(bipolar fd, int ms, unsigned int level, int *id)
         return true;
 }
 
-// The motor's node opened and its two effects uploaded, once; false when there is no motor or the kernel refused the upload.
+// The motor's two effects, each uploaded where it is not yet: a kernel that refused one is asked again on the next feel, and an
+// effect it took is kept. True when both are there.
+static b32 feedback_motor_effects(void)
+{
+        if (feedback_motor.tick < 0 && !feedback_upload(feedback_motor.fd, FEEDBACK_TICK_MS, FEEDBACK_TICK_LEVEL, &feedback_motor.tick))
+                feedback_motor.tick = -1;
+        if (feedback_motor.press < 0 && !feedback_upload(feedback_motor.fd, FEEDBACK_PRESS_MS, FEEDBACK_PRESS_LEVEL, &feedback_motor.press))
+                feedback_motor.press = -1;
+        return feedback_motor.tick >= 0 && feedback_motor.press >= 0;
+}
+
+// The motor's node opened, and its effects there: false when there is no motor now or the kernel has not taken the effects yet. A
+// motor is looked for on every call until one is found, since its driver can probe after the first look.
 static b32 feedback_motor_open(void)
 {
         struct feedback_find find = {{0}, false};
@@ -235,27 +248,16 @@ static b32 feedback_motor_open(void)
         bipolar fd;
 
         if (feedback_motor.fd >= 0)
-                return true;
-        if (feedback_motor.fd == -2)
-                return false;
+                return feedback_motor_effects();
         feedback_each(FEEDBACK_INPUTS, feedback_motor_visit, &find);
         if (!find.found || !string_join((p8 address_to)path, sizeof(path), FEEDBACK_DEVICES, (string_address)find.node))
-        {
-                feedback_motor.fd = -2;
                 return false;
-        }
         fd = system_open_at(AT_FDCWD, (string_address)path, FILE_READ_WRITE | O_CLOEXEC);
         if (fd < 0)
-        {
-                feedback_motor.fd = -2;
                 return false;
-        }
         feedback_motor.fd = fd;
         string_copy_bounded((string_address)feedback_motor.node, (string_address)find.node, sizeof(feedback_motor.node));
-        if (!feedback_upload(fd, FEEDBACK_TICK_MS, FEEDBACK_TICK_LEVEL, &feedback_motor.tick) ||
-            !feedback_upload(fd, FEEDBACK_PRESS_MS, FEEDBACK_PRESS_LEVEL, &feedback_motor.press))
-                feedback_motor.tick = feedback_motor.press = -1;
-        return feedback_motor.tick >= 0 && feedback_motor.press >= 0;
+        return feedback_motor_effects();
 }
 
 // The setting a person has: off is off; on, auto and no file are on (where there is a motor, which is where a row is shown).
@@ -383,42 +385,56 @@ static b32 feedback_light_present(void)
         return found;
 }
 
-// The torch LED's name, into name: true when the machine has one.
+// The torch LEDs: every LED named for the torch or the flash, since a phone with two heads lights both. With want set to 0 or 1 each
+// is written to it; with want at -1 each is read, and lit says one has a brightness above nought.
+struct feedback_torch
+{
+        int want;
+        int lit;
+        b32 found;
+};
+
 static b32 feedback_torch_visit(const char address_to name, address_any with)
 {
-        struct feedback_find address_to find = with;
+        struct feedback_torch address_to torch = with;
+        char path[FEEDBACK_PATH], word[FEEDBACK_WORD];
 
         if (feedback_led_kind(name) != FEEDBACK_LED_TORCH)
                 return true;
-        string_copy_bounded((string_address)find->node, (string_address)name, sizeof(find->node));
-        find->found = true;
-        return false;
+        torch->found = true;
+        if (torch->want >= 0)
+                feedback_led_write(name, torch->want);
+        else if (string_join((p8 address_to)path, sizeof(path), FEEDBACK_LEDS "/", (string_address)name, "/brightness") &&
+                 feedback_text(path, word, sizeof(word)) > 0 && !string_equals((string_address)word, (string_address) "0"))
+                torch->lit = 1;
+        return true;
 }
 
+// Whether the machine has a torch LED at all: the torch tile is shown only where it does.
 static b32 feedback_torch_find(struct feedback_find address_to torch)
 {
-        torch->found = false;
-        feedback_each(FEEDBACK_LEDS, feedback_torch_visit, torch);
-        return torch->found;
+        struct feedback_torch any = {-1, 0, false};
+
+        feedback_each(FEEDBACK_LEDS, feedback_torch_visit, &any);
+        torch->found = any.found;
+        return any.found;
 }
 
-// Whether the torch is lit: its brightness above nought. False when there is no torch.
+// Whether a torch is lit: any torch LED's brightness above nought. False when there is no torch.
 static b32 feedback_torch_lit(void)
 {
-        struct feedback_find torch;
-        char path[FEEDBACK_PATH], word[FEEDBACK_WORD];
+        struct feedback_torch torch = {-1, 0, false};
 
-        if (!feedback_torch_find(&torch) || !string_join((p8 address_to)path, sizeof(path), FEEDBACK_LEDS "/", (string_address)torch.node, "/brightness"))
-                return false;
-        return feedback_text(path, word, sizeof(word)) > 0 && !string_equals((string_address)word, (string_address) "0");
+        feedback_each(FEEDBACK_LEDS, feedback_torch_visit, &torch);
+        return torch.lit;
 }
 
+// Every torch LED lit or put out.
 static void feedback_torch_set(int lit)
 {
-        struct feedback_find torch;
+        struct feedback_torch torch = {lit ? 1 : 0, 0, false};
 
-        if (feedback_torch_find(&torch))
-                feedback_led_write(torch.node, lit);
+        feedback_each(FEEDBACK_LEDS, feedback_torch_visit, &torch);
 }
 
 #endif

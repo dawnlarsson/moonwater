@@ -39,8 +39,7 @@ static struct compositor_sense
         int offset_read;     // the offset file has been read (once, at the first settings read)
         int target;          // the percent the backlight was last set to, or was found at (-1 for none)
         long long wrote;     // the raw value the compositor last wrote to the backlight (-1 for none)
-        int backlight_looked;
-        char folder[COMPOSITOR_IIO_PATH]; // the backlight's folder, with its slash ("" when there is none)
+        char folder[COMPOSITOR_IIO_PATH]; // the backlight's folder, with its slash ("" when there is none; looked for again while empty)
         long long maximum;   // the backlight's maximum raw value
 } compositor_sense = {.target = -1, .wrote = -1};
 
@@ -130,13 +129,14 @@ static int compositor_backlight_visit(const char *name)
         return 1;
 }
 
+// The backlight, looked for while there is none: a panel's driver can probe after the compositor started, so each look walks the class again.
 static void compositor_sense_backlight_find(void)
 {
         char word[32];
 
-        if (compositor_sense.backlight_looked)
+        if (compositor_sense.folder[0])
                 return;
-        compositor_sense.backlight_looked = 1;
+        compositor_backlight_rank = 0;
         compositor_entries(COMPOSITOR_BACKLIGHT_DIR, compositor_backlight_visit);
         if (compositor_sense.folder[0] && compositor_iio_word(compositor_sense.folder, "max_brightness", word, sizeof(word)) &&
             compositor_iio_integer(word, &compositor_sense.maximum) && compositor_sense.maximum > 0)
@@ -282,8 +282,9 @@ static void compositor_sense_tick(positive now)
                 compositor_sense.light_next = now + COMPOSITOR_SENSE_LIGHT_NS, compositor_sense_light_tick();
 }
 
-// The settings the sensors take: the Rotation lock, and automatic brightness (auto is on in mobile mode). The devices are looked for once,
-// at the first read. When mobile mode turns the device's turn on or off, the screen is taken again so it turns or goes back.
+// The settings the sensors take: the Rotation lock, and automatic brightness (auto is on in mobile mode). The devices are looked for at each
+// read, and again when a kernel event names one (compositor_sense_scan). When mobile mode turns the device's turn on or off, the screen is
+// taken again so it turns or goes back.
 static void compositor_sense_settings(void)
 {
         char word[16];
@@ -304,4 +305,41 @@ static void compositor_sense_settings(void)
         compositor_sense_flag(COMPOSITOR_SENSE_ROTATE_FLAG, compositor_sense_turns());
         if (turned != compositor_sense_turns())
                 compositor.space_wanted = 1;
+}
+
+// Whether a kernel event names an IIO device or a backlight, the classes the sensors are found in. The message's lines are NUL-separated,
+// as compositor_uevent_drm reads them.
+static int compositor_sense_uevent(const char *message, long length)
+{
+        static const char iio[] = "SUBSYSTEM=iio", backlight[] = "SUBSYSTEM=backlight";
+
+        for (long at = 0, line; at < length; at++)
+        {
+                line = at;
+                while (at < length && message[at])
+                        at++;
+                if ((at - line == (long)sizeof(iio) - 1 && !memory_compare(message + line, iio, sizeof(iio) - 1)) ||
+                    (at - line == (long)sizeof(backlight) - 1 && !memory_compare(message + line, backlight, sizeof(backlight) - 1)))
+                        return 1;
+        }
+        return 0;
+}
+
+// The devices the sensors take, as bits: 1 the accelerometer, 2 the light sensor, 4 the backlight.
+static unsigned int compositor_sense_found(void)
+{
+        return (compositor_iio[COMPOSITOR_IIO_ACCEL].folder[0] ? 1u : 0u) | (compositor_iio[COMPOSITOR_IIO_LIGHT].folder[0] ? 2u : 0u) |
+               (compositor_sense.folder[0] ? 4u : 0u);
+}
+
+// A look for devices that came since the last one, made when the kernel reports an IIO device or a backlight. A device that turns up
+// takes the settings again, as a settings change would take them.
+static void compositor_sense_scan(void)
+{
+        unsigned int before = compositor_sense_found();
+
+        compositor_iio_find();
+        compositor_sense_backlight_find();
+        if (before != compositor_sense_found())
+                compositor_sense_settings();
 }
