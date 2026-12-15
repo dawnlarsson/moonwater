@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * The LPASS audio nodes that SDM630, SDM636 and SDM660 phones name and that
+ * sdm630.dtsi in Linux does not describe: the fixed codec bit clock, the q6afe
+ * clock controller and the digital codec. The codec stays disabled; a phone's
+ * sound card turns it on.
+ *
+ * Included after the SoC's dtsi, so every label used here already exists.
+ * Taken from sdm660-mainline's sdm630.dtsi (sdm660-7.4-rc7).
+ */
+
+#include <dt-bindings/sound/qcom,q6afe.h>
+#include <dt-bindings/sound/qcom,q6dsp-lpass-ports.h>
+
+/ {
+	clocks {
+		int_cdc_bclk: int-cdc-bclk {
+			compatible = "fixed-clock";
+			#clock-cells = <0>;
+			clock-frequency = <1536000>;
+			clock-output-names = "int_cdc_bclk";
+		};
+	};
+};
+
+&q6afe {
+	q6afecc: clock-controller {
+		compatible = "qcom,q6afe-clocks";
+		#clock-cells = <2>;
+	};
+};
+
+&soc {
+	lpass_codec: audio-codec@152c0000 {
+		compatible = "qcom,msm8916-wcd-digital-codec";
+		reg = <0x152c0000 0x400>;
+
+		clocks = <&int_cdc_bclk>,
+			 <&q6afecc LPASS_CLK_ID_INT_MCLK_0 LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
+		clock-names = "ahbix-clk", "mclk";
+
+		assigned-clocks = <&q6afecc LPASS_CLK_ID_INT_MCLK_0 LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
+		assigned-clock-rates = <9600000>;
+
+		/* Keeps the digital codec's controls apart from the analog codec's. */
+		sound-name-prefix = "Digital";
+		#sound-dai-cells = <1>;
+
+		status = "disabled";
+	};
+};

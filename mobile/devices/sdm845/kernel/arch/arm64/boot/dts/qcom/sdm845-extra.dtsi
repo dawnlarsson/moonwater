@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * The Q6 APR voice services that Mi Mix 3 (perseus) names and that sdm845.dtsi
+ * in Linux does not describe: the voice manager with its voice DAI, the voice
+ * stream and the voice processor. They sit under the ADSP's glink edge, beside
+ * the APR services sdm845.dtsi has. All stay disabled; a phone's sound card
+ * turns them on.
+ *
+ * Taken from sdm845-mainline's sdm845.dtsi (sdm845/7.1-dev).
+ */
+
+#include <dt-bindings/soc/qcom,apr.h>
+
+&adsp_pas {
+	glink-edge {
+		apr {
+			q6mvm: apr-service@9 {
+				compatible = "qcom,q6mvm";
+				reg = <APR_SVC_ADSP_MVM>;
+
+				qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+
+				status = "disabled";
+
+				q6voicedai: dais {
+					compatible = "qcom,q6voice-dais";
+					#address-cells = <1>;
+					#size-cells = <0>;
+					#sound-dai-cells = <1>;
+				};
+			};
+
+			q6cvs: apr-service@a {
+				compatible = "qcom,q6cvs";
+				reg = <APR_SVC_ADSP_CVS>;
+
+				qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+
+				status = "disabled";
+			};
+
+			q6cvp: apr-service@b {
+				compatible = "qcom,q6cvp";
+				reg = <APR_SVC_ADSP_CVP>;
+
+				qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+
+				status = "disabled";
+			};
+		};
+	};
+};

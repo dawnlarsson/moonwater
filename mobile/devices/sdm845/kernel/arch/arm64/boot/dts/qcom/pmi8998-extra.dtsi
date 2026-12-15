@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * The PMI8998 fuel gauge and haptics nodes that Mi Mix 3 (perseus) names and
+ * that pmi8998.dtsi in Linux does not describe. Both stay disabled; a phone
+ * turns one on.
+ *
+ * Taken from sdm845-mainline's pmi8998.dtsi (sdm845/7.1-dev).
+ */
+
+#include <dt-bindings/input/qcom,spmi-haptics.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+
+&pmi8998_lsid0 {
+	pmi8998_fg: fuel-gauge@4000 {
+		compatible = "qcom,pmi8998-fg";
+		reg = <0x4000>;
+
+		interrupts = <0x2 0x40 0x3 IRQ_TYPE_EDGE_RISING>;
+		interrupt-names = "soc-delta";
+
+		status = "disabled";
+	};
+};
+
+&pmi8998_lsid1 {
+	pmi8998_haptics: haptics@c000 {
+		compatible = "qcom,pmi8998-haptics", "qcom,spmi-haptics";
+		reg = <0xc000>;
+
+		interrupts = <0x3 0xc0 0x0 IRQ_TYPE_EDGE_BOTH>,
+			     <0x3 0xc0 0x1 IRQ_TYPE_EDGE_BOTH>;
+		interrupt-names = "short", "play";
+
+		qcom,wave-shape = <HAP_WAVE_SINE>;
+		qcom,play-mode = <HAP_PLAY_BUFFER>;
+		qcom,brake-pattern = <0x3 0x3 0x2 0x1>;
+
+		status = "disabled";
+	};
+};

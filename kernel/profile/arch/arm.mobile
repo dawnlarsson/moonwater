@@ -36,6 +36,7 @@
 #> devices msm8953
 #> devices sm8250
 #> devices sdm660
+#> devices sdm845
 
 #       NAME, device tree, Android boot header version, and the chain
 #       loader the phone boots through, if any: its kind, where it comes
@@ -60,6 +61,11 @@
 #> phone whyred-tianma qcom/sdm636-xiaomi-whyred-tianma.dtb 0+append+page=4096+base=0x00000000
 #> phone whyred-shenchao qcom/sdm636-xiaomi-whyred-shenchao.dtb 0+append+page=4096+base=0x00000000
 #> phone jason qcom/sdm660-xiaomi-jason.dtb 0+append+page=4096+base=0x00000000
+#> phone tulip qcom/sdm636-xiaomi-tulip.dtb 0+append+page=4096+base=0x00000000
+#> phone jasmine qcom/sdm660-xiaomi-jasmine.dtb 0+append+page=4096+base=0x00000000
+#> phone cloverlte qcom/sdm660-xiaomi-clover.dtb 0+append+page=4096+base=0x00000000
+#> phone clover-plus qcom/sdm660-xiaomi-clover-plus.dtb 0+append+page=4096+base=0x00000000
+#> phone perseus qcom/sdm845-xiaomi-perseus.dtb 0+append+page=4096+base=0x00000000
 
 #       The command line is ours alone: what a phone's bootloader passes
 #       (Android's androidboot.* words, or a chain loader's environment) is
@@ -631,6 +637,7 @@ CONFIG_PHY_SNPS_EUSB2=y
 # I2C, SPI, serial engines.
 CONFIG_QCOM_GENI_SE=y
 CONFIG_I2C=y
+CONFIG_REGMAP_I2C=y
 CONFIG_I2C_QCOM_GENI=y
 CONFIG_I2C_QUP=y
 CONFIG_SPI=y
@@ -711,6 +718,8 @@ CONFIG_SYSFB_SIMPLEFB=y
 CONFIG_FB_EFI=n
 CONFIG_DRM_MSM=y
 CONFIG_DRM_MSM_DSI=y
+CONFIG_DRM_MSM_DSI_10NM_PHY=y
+CONFIG_DRM_MSM_DSI_14NM_PHY=y
 CONFIG_DRM_MSM_DPU=y
 CONFIG_DRM_MSM_MDP5=y
 CONFIG_DRM_MSM_MDSS=y
@@ -737,6 +746,7 @@ CONFIG_DRM_PANEL_BOE_TV101WUM_LL2=y
 CONFIG_DRM_PANEL_NOVATEK_NT36523=y
 CONFIG_DRM_PANEL_NOVATEK_NT35532=y
 CONFIG_DRM_PANEL_NOVATEK_NT36672A=y
+CONFIG_DRM_PANEL_NOVATEK_NT51021=y
 CONFIG_BACKLIGHT_CLASS_DEVICE=y
 CONFIG_BACKLIGHT_QCOM_WLED=y
 #       LEDs and PWM: the PWM the backlights and the LEDs are driven from, the
@@ -790,6 +800,7 @@ CONFIG_SND=y
 CONFIG_SND_SOC=y
 CONFIG_SND_SOC_QCOM=y
 CONFIG_SND_SOC_SM8250=y
+CONFIG_SND_SOC_SDM845=y
 CONFIG_SND_SOC_QDSP6=y
 CONFIG_SND_SOC_LPASS_RX_MACRO=y
 CONFIG_SND_SOC_LPASS_TX_MACRO=y
