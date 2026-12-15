@@ -6,6 +6,7 @@
 #           sh mobile/phone.sh install [NAME]   run it, and make it what the phone boots
 #           sh mobile/phone.sh info             what the phone says of itself
 #           sh mobile/phone.sh product          its codename, if one is in fastboot now
+#           sh mobile/phone.sh logs             the logs of Moonwater running on it now
 #
 #       A phone whose profile row names a chain loader (U-Boot) runs
 #       Moonwater as an install in its userdata partition, booted as EFI:
@@ -123,6 +124,20 @@
 #       - Images: when the build wrote dist/SHA256SUMS, each image sent must be
 #         the bytes it names. Without that file, the images are not checked.
 #
+#       Logs: Moonwater on the phone keeps the log of every start (the
+#       kernel's, the console's, what pstore held) in a partition of its own
+#       that an install over userdata does not write, and gives what has not
+#       been read over its USB gadget's second serial port
+#       (src/sh/system.c, Logs). After a boot or an install, and before
+#       anything is written when the phone is running Moonwater when this
+#       starts, they are read (build phonelog) into
+#       dist/phone-logs/PRODUCT-TIME.log, and dist/phone-logs/last names the
+#       newest. The wait for Moonwater's gadget is three times as long as the
+#       last one took on this machine (dist/phone-logs/.wait), and ten
+#       minutes when none has been seen yet; it ends at once if the phone
+#       comes back in fastboot or emergency download. A phone that never
+#       shows itself is said to have sent nothing.
+#
 #       A phone that does not start Moonwater is in fastboot again, with what
 #       was written still on it: the stock ROM's images for the same
 #       partitions (boot, vbmeta, dtbo, vendor_boot) flash back over them.
@@ -168,6 +183,95 @@ find_phone() {
                 dev=$cdev iface=$(cat "$i/bInterfaceNumber") in=$cin out=$cout
         done
         [ -n "$found" ]
+}
+
+#       Moonwater's own gadget on a phone (src/sh/system.c): vendor 1d6b,
+#       product 0104, named "Moonwater console and network". Its logs' port is
+#       the second serial data interface (class 0a, protocol 00, two bulk
+#       endpoints; NCM's data interface is protocol 01), as the gadget links
+#       the shell's port first. moonwater says whether the gadget is there at
+#       all; ldev, liface, lin and lout name the logs' port when it has one,
+#       and lpacket its in endpoint's packet size.
+find_moonwater() {
+        moonwater= ldev= liface= lin= lout= lpacket=
+        for u in /sys/bus/usb/devices/*; do
+                [ "$(cat "$u/idVendor" 2>/dev/null)" = 1d6b ] || continue
+                [ "$(cat "$u/idProduct" 2>/dev/null)" = 0104 ] || continue
+                [ "$(cat "$u/product" 2>/dev/null)" = "Moonwater console and network" ] || continue
+                moonwater=$u
+                ports=0
+                interfaces=$(for i in "$u":*; do
+                        [ -d "$i" ] && printf '%s %s\n' "$(cat "$i/bInterfaceNumber" 2>/dev/null)" "$i"
+                done | sort)
+                while read -r number i; do
+                        [ -n "$i" ] || continue
+                        [ "$(cat "$i/bInterfaceClass" "$i/bInterfaceProtocol" 2>/dev/null | tr -d '\n')" = 0a00 ] || continue
+                        endpoints_of "$i"
+                        [ "$nbulk" -eq 2 ] && [ -n "$cin" ] && [ -n "$cout" ] || continue
+                        ports=$((ports + 1))
+                        [ "$ports" -eq 2 ] || continue
+                        ldev=/dev/bus/usb/$(printf %03d "$(cat "$u/busnum")")/$(printf %03d "$(cat "$u/devnum")")
+                        liface=$number lin=$cin lout=$cout
+                        lpacket=$(cat "$i/ep_$cin/wMaxPacketSize" 2>/dev/null || true)
+                done <<LIST
+$interfaces
+LIST
+                return 0
+        done
+        return 1
+}
+
+#       The logs of Moonwater on the phone, into dist/phone-logs (see Logs
+#       above). label names the file. Fails, saying why, when none came.
+phone_logs() {
+        label=$1
+        logs_dir=dist/phone-logs
+        mkdir -p "$logs_dir" || { say "could not make $logs_dir: the phone's logs were not read"; return 1; }
+        kept=$(cat "$logs_dir/.wait" 2>/dev/null || true)
+        case $kept in
+        '' | *[!0-9]*) bound=600 bound_why="ten minutes, as no start of Moonwater has been seen here yet" ;;
+        *) bound=$((kept * 3 + 1)) bound_why="three times the $kept s the last one took" ;;
+        esac
+        waited_from=$(date +%s)
+        if ! find_moonwater; then
+                say "waiting for Moonwater on the phone to show its USB console, up to $bound s ($bound_why)"
+                while ! find_moonwater; do
+                        if find_phone; then
+                                say "the phone is in fastboot again: Moonwater did not stay up, and sent no logs"
+                                return 1
+                        fi
+                        find_edl && { say "the phone is in emergency download (9008): Moonwater did not stay up, and sent no logs"; return 1; }
+                        if [ $(($(date +%s) - waited_from)) -ge "$bound" ]; then
+                                say "Moonwater on the phone never showed itself on USB in $bound s: no logs came back. The phone may still be starting, or its USB device mode is not up; the next boot sends what this one kept"
+                                return 1
+                        fi
+                        sleep 0.5
+                done
+                printf '%s\n' "$(($(date +%s) - waited_from))" > "$logs_dir/.wait"
+        fi
+        if [ -z "$ldev" ] || [ -z "$lpacket" ]; then
+                say "Moonwater's gadget is on the phone, but without a logs port (a tight or locked build gives none): no logs came back"
+                return 1
+        fi
+        file=$logs_dir/$label-$(date +%Y%m%d-%H%M%S).log
+        if said=$(./build phonelog "$ldev" "$liface" "$lout" "$lin" "$lpacket" "$file" "$bound"); then
+                set -- $said
+                printf '%s\n' "${file##*/}" > "$logs_dir/last"
+                if [ "${2:-0}" -gt 0 ]; then
+                        say "the phone's logs, $2 bytes through start ${1:-?}: $(pwd)/$file"
+                else
+                        say "the phone had no logs that were not read already: $(pwd)/$file is empty"
+                fi
+                return 0
+        fi
+        if [ -s "$file" ]; then
+                printf '%s\n' "${file##*/}" > "$logs_dir/last"
+                say "part of the phone's logs came back: $(pwd)/$file"
+                return 0
+        fi
+        rm -f -- "$file"
+        say "the phone's logs did not come back: the reason is above"
+        return 1
 }
 
 #       A Samsung in Download mode: vendor 04e8, and its CDC data interface
@@ -836,7 +940,7 @@ samsung_main() {
 
 mode=${1:-}
 name=${2:-}
-case $mode in boot | install | info | product) ;; *) die "usage: sh mobile/phone.sh boot|install|info|product [NAME]" ;; esac
+case $mode in boot | install | info | product | logs) ;; *) die "usage: sh mobile/phone.sh boot|install|info|product|logs [NAME]" ;; esac
 case $name in *[!a-z0-9_-]*) die "not a phone's name: $name" ;; esac
 
 #       What the phone in fastboot is, for build.sh to build for it alone:
@@ -850,6 +954,22 @@ if [ "$mode" = product ]; then
         case $said in '' | *[!A-Za-z0-9_.-]*) exit 0 ;; esac
         printf '%s\n' "$said"
         exit 0
+fi
+
+#       The logs of Moonwater running on the phone now: asked for here, or
+#       read before anything is written, since the install over userdata
+#       starts the ring's next start after them.
+if [ "$mode" = logs ]; then
+        [ -x ./build ] || die "no ./build here to read the phone's logs with: build first"
+        phone_logs phone || exit 1
+        exit 0
+fi
+#       This run's logs are named in last once they come: one from an
+#       earlier run is not this run's.
+rm -f dist/phone-logs/last
+if [ "$mode" != info ] && [ -x ./build ] && find_moonwater; then
+        say "Moonwater is running on the phone: its logs are read before anything is written"
+        phone_logs before || true
 fi
 
 if ! wait_start 1; then
@@ -1029,3 +1149,6 @@ if wait_gone 20; then
 else
         die "$product said OKAY and stayed in fastboot after the boot: its bootloader did not start $image. Unplug the phone, plug it in again, and run this again"
 fi
+
+#       What Moonwater says of its start, once it can.
+phone_logs "$product" || true

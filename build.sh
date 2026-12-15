@@ -1174,6 +1174,18 @@ sum)
         printf "%s %s\n" "$(sha256sum < "$1" | cut -d" " -f1)" "$(wc -c < "$1" | tr -d " ")"
         ;;
 send) exec base64 -w0 < "$1" ;;
+phonelog)
+        #       The phone logs phone.sh read on this run (dist/phone-logs/last
+        #       names them): the name, then the file as base64. Nothing when
+        #       none came.
+        [ -f dist/phone-logs/last ] || exit 0
+        name=$(cat dist/phone-logs/last)
+        case $name in "" | .* | *[!A-Za-z0-9._-]*) exit 0 ;; esac
+        [ -f "dist/phone-logs/$name" ] && [ ! -L "dist/phone-logs/$name" ] || exit 0
+        printf "%s\n" "$name"
+        base64 -w0 < "dist/phone-logs/$name"
+        echo
+        ;;
 repack) exec bowl --root "$bowl_root" /bin/sh mobile/kernel.sh pack "$1" ;;
 phone) exec sh mobile/phone.sh "$@" ;;
 product)
@@ -1337,6 +1349,30 @@ phone_ask() {
 #       After a phone build (--on phone), on the machine the phone is on: the
 #       image stamped with the link group, the boot images packed again from
 #       it, and the phone booted from memory, or written (--self-update).
+#       The logs phone.sh read from the phone once it started (or before it
+#       wrote anything), copied here to dist/phone-logs under the same name.
+phone_logs_fetch() {
+        phone_logs_here=$here/dist/phone-logs
+        if ! link_quiet "$(link_step phonelog "$bowl_root")" > "$link_local/phone-logs" 2> /dev/null; then
+                say "The phone's logs could not be fetched from $link_host: they stay there, under $remote/dist/phone-logs"
+                return 0
+        fi
+        phone_log_name=$(sed -n 1p "$link_local/phone-logs" | tr -d '\r')
+        case $phone_log_name in
+        "" | .* | *[!A-Za-z0-9._-]*)
+                say "No logs came back from the phone (what phone.sh said on $link_host is above)"
+                return 0
+                ;;
+        esac
+        mkdir -p "$phone_logs_here" &&
+                sed -n 2p "$link_local/phone-logs" | tr -d '\r' | base64 -d > "$phone_logs_here/$phone_log_name" ||
+                {
+                        say "The phone's logs could not be written here: they stay on $link_host, $remote/dist/phone-logs/$phone_log_name"
+                        return 0
+                }
+        say "The phone's logs: $phone_logs_here/$phone_log_name ($(wc -c < "$phone_logs_here/$phone_log_name" | tr -d ' ') bytes)"
+}
+
 build_phone() {
         if [ -n "$group_name" ]; then
                 say "Stamping $image with link group $group_name ($group_print)"
@@ -1355,6 +1391,7 @@ build_phone() {
         [ "$do_self_update" -eq 0 ] || phone_mode=install
         link_quiet "$(link_step phone "$bowl_root" "$phone_mode" $phone_name)" ||
                 die "the phone did not start this build"
+        phone_logs_fetch
         link_cleanup
         trap - 0 INT HUP TERM
         say "Built on $link_host and started the phone in $(( $(date +%s) - link_started )) s"

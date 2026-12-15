@@ -474,6 +474,7 @@ static fn build_table_grow(address_any table, positive address_to room,
 #include "../../mobile/boot.c"
 #include "../../mobile/fastboot.c"
 #include "../../mobile/odin.c"
+#include "../../mobile/console.c"
 #include "../../mobile/disk.c"
 #include "../../mobile/vbmeta.c"
 
@@ -8425,6 +8426,8 @@ static fn build_usage()
                       "                                            a phone's bootloader, over usbfs\n"
                       "    build odin <dev> <if[:alt]> <out> <in> [resume] <command> [args]\n"
                       "                                            a Samsung in Download Mode: info, pit, flash, reboot\n"
+                      "    build phonelog <dev> <if> <out> <in> <packet> <file> <seconds>\n"
+                      "                                            a phone's logs, from Moonwater on it, over usbfs\n"
                       "    build phonedisk <out> <bytes> <sector> <efi image> [device tree]\n"
                       "                                            a phone's userdata as an install, sparse\n"
                       "    build vbmeta <out> [--rollback-index N] [--rollback-index-location N] [partition-name...]\n"
@@ -8463,6 +8466,8 @@ static fn build_usage()
       "vbmeta-info: usage: build vbmeta-info <image>\n") \
     X(FASTBOOT, "fastboot", 7, 8, false, false, \
       "fastboot: usage: build fastboot <usb device> <interface> <out endpoint> <in endpoint> <command> [file]\n") \
+    X(PHONELOG, "phonelog", 9, 9, false, false, \
+      "phonelog: usage: build phonelog <usb device> <interface> <out endpoint> <in endpoint> <packet> <file> <seconds>\n") \
     X(ODIN, "odin", 7, 10, false, false, \
       "odin: usage: build odin <usb device> <interface[:alt]> <out endpoint> <in endpoint> [resume] info|pit <out file>|flash <partition> <file>|reboot\n") \
     X(SWITCHES, "switches", 2, 3, true, false, \
@@ -8625,6 +8630,9 @@ b32 main()
                         case BUILD_FASTBOOT:
                                 return build_fastboot(arguments[2], arguments[3], arguments[4], arguments[5],
                                                       arguments[6], count > 7 ? arguments[7] : null);
+                        case BUILD_PHONELOG:
+                                return build_phonelog(arguments[2], arguments[3], arguments[4], arguments[5],
+                                                      arguments[6], arguments[7], arguments[8]);
                         case BUILD_ODIN:
                                 return build_odin(arguments[2], arguments[3], arguments[4], arguments[5],
                                                   arguments[6], count > 7 ? arguments[7] : null,

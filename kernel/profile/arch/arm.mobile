@@ -73,8 +73,10 @@
 #       The command line is ours alone: what a phone's bootloader passes
 #       (Android's androidboot.* words, or a chain loader's environment) is
 #       for the system it shipped with, so the kernel's own line is forced.
-#       The console is the screen and the USB gadget.
-#       The screen is last: a gadget with no host blocks /dev/console.
+#       The console is the screen and the USB gadget's first serial port,
+#       which PID 1's configfs gadget makes; the kernel's console takes it up
+#       when it appears. The screen is last: a gadget with no host blocks
+#       /dev/console.
 #       No earlycon: on toco an efifb one seemed to starve the watchdog.
 #       The USB console is the phone's log, so quiet and loglevel=0 come off.
 #> cmdline console=ttyGS0,115200 console=tty0 rootfstype=tmpfs clk_ignore_unused pd_ignore_unused regulator_ignore_unused
@@ -683,12 +685,15 @@ CONFIG_USB_CONFIGFS_NCM=y
 CONFIG_USB_CONFIGFS_ECM=y
 CONFIG_USB_CONFIGFS_MASS_STORAGE=y
 CONFIG_U_SERIAL_CONSOLE=y
-#       The kernel's own gadget, serial and Ethernet, bound when the
-#       controller comes up and before any userspace: the console reaches
-#       the machine the phone is plugged into from the first boot of a phone
-#       nothing else is known of yet.
-CONFIG_USB_G_MULTI=y
-CONFIG_USB_G_MULTI_CDC=y
+#       The gadget is Moonwater's own, made in configfs by PID 1 once the
+#       controller is up (src/sh/system.c): a shell's serial port (ttyGS0, the
+#       console= below), the logs' port, and NCM. No gadget of the kernel's
+#       own is built in, since one bound first holds the controller and
+#       configfs then gets none; and g_multi, the one this was, never bound
+#       at all: its mass storage function refuses a LUN with no file unless
+#       it is removable, so its bind failed ("no file given for LUN0") and
+#       the controller stayed with no gadget.
+CONFIG_USB_G_MULTI=n
 CONFIG_TYPEC=y
 CONFIG_TYPEC_QCOM_PMIC=y
 CONFIG_TYPEC_TCPM=y

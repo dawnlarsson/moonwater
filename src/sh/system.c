@@ -704,14 +704,18 @@ static COLD fn system_resource_limits(void)
         A remote processor that had already given up for want of its
         firmware is started again.
 
-        USB: the port is a serial console and a network link to whatever
-        computer it is plugged into. A kernel with a USB gadget of its own
-        (g_multi, the phone profile's) already offers both; on one with only
-        configfs this makes one: ACM and NCM. A shell runs on the serial
-        console for as long as the machine runs, as one runs on the screen,
-        with what pstore held said first (not on the tight and locked tiers:
-        a cable is not a keyboard, and anything a phone is charged from can
-        be a computer).
+        USB: the port is two serial ports and a network link to whatever
+        computer it is plugged into, a configfs gadget made as soon as the
+        machine has a USB device controller, however late in the start its
+        driver comes up: the wait is for the kernel's uevents, not a clock.
+        A controller some other gadget already holds is left to it. A shell
+        runs on the first serial port (ttyGS0, which is also the kernel's
+        console) for as long as the machine runs, as one runs on the screen,
+        with what pstore held said first. The second (ttyGS1) gives the
+        machine's logs to the computer that asks for them (Logs, below). The
+        tight and locked tiers get neither the shell nor the logs' port: a
+        cable is not a keyboard, and anything a phone is charged from can be
+        a computer.
 */
 #define LIFELINE_PSTORE HOST_PSTORE
 #define LIFELINE_KEPT HOST_PSTORE_KEPT
@@ -719,9 +723,12 @@ static COLD fn system_resource_limits(void)
 #define LIFELINE_FIRMWARE HOST_STATE "/firmware"
 #define LIFELINE_PARTS HOST_STATE "/firmware-parts"
 #define LIFELINE_SERIAL "/dev/ttyGS0"
+#define LIFELINE_LOG_SERIAL "/dev/ttyGS1"
 #define LIFELINE_GADGET "/sys/kernel/config/usb_gadget/moonwater"
 #define LIFELINE_TREE "/sys/firmware/devicetree/base"
 #define LIFELINE_POLL_NS ((p64)100000000)
+//      NETLINK_KOBJECT_UEVENT, and the kernel's group on it.
+#define LIFELINE_UEVENT 15
 //      Lines of the last start's log shown when the console's size is not known.
 #define LIFELINE_LINES 24
 
@@ -1119,17 +1126,31 @@ static fn lifeline_put(string_address directory, string_address name, string_add
 }
 
 /*
-        A configfs gadget, serial and network, on the first USB device
-        controller, when no gadget holds one yet: false while there is none.
+        A configfs gadget, two serial ports and network, on the first USB
+        device controller, when no gadget holds one yet: false while there is
+        no controller, or while the gadget's binding to it does not read back.
+        The serial ports are made in order, so the shell's is ttyGS0 (the
+        kernel's console=ttyGS0) and the logs' is ttyGS1, and linked into the
+        configuration in the same order, so a computer finds the logs' port
+        as the second serial interface.
 */
 static bool lifeline_gadget(void)
 {
         static const string_address directories[] = {
             LIFELINE_GADGET, LIFELINE_GADGET "/strings/0x409", LIFELINE_GADGET "/configs/c.1",
             LIFELINE_GADGET "/configs/c.1/strings/0x409", LIFELINE_GADGET "/functions/acm.usb0",
+#if MOONWATER_STRICT_HOST < STRICT_TIGHT
+            LIFELINE_GADGET "/functions/acm.logs",
+#endif
             LIFELINE_GADGET "/functions/ncm.usb0"};
+        static const string_address functions[] = {"acm.usb0",
+#if MOONWATER_STRICT_HOST < STRICT_TIGHT
+                                                   "acm.logs",
+#endif
+                                                   "ncm.usb0"};
         lifeline_udc udc;
         p8 name[HOST_NAME_ROOM];
+        p8 bound[HOST_NAME_ROOM];
 
         memory_zero(address_of udc, sizeof(udc));
         host_each_entry("/sys/class/udc", lifeline_udc_visit, address_of udc);
@@ -1149,12 +1170,37 @@ static bool lifeline_gadget(void)
         if (host_read_kernel("/proc/sys/kernel/hostname", name, sizeof(name)) > 0)
                 lifeline_put(LIFELINE_GADGET "/strings/0x409", "serialnumber", name);
         lifeline_put(LIFELINE_GADGET "/configs/c.1/strings/0x409", "configuration", "console and network");
-        (void)system_symbolic_link_at(LIFELINE_GADGET "/functions/acm.usb0", AT_FDCWD,
-                                      LIFELINE_GADGET "/configs/c.1/acm.usb0");
-        (void)system_symbolic_link_at(LIFELINE_GADGET "/functions/ncm.usb0", AT_FDCWD,
-                                      LIFELINE_GADGET "/configs/c.1/ncm.usb0");
+        for (positive at = 0; at < array_count(functions); at++)
+        {
+                p8 from[HOST_PATH_ROOM];
+                p8 to[HOST_PATH_ROOM];
+
+                if (host_join(from, sizeof(from), LIFELINE_GADGET "/functions/", functions[at]) &&
+                    host_join(to, sizeof(to), LIFELINE_GADGET "/configs/c.1/", functions[at]))
+                        (void)system_symbolic_link_at(from, AT_FDCWD, to);
+        }
         lifeline_put(LIFELINE_GADGET, "UDC", udc.name);
-        return true;
+        return host_read_kernel(LIFELINE_GADGET "/UDC", bound, sizeof(bound)) > 0 && string_equals(bound, udc.name);
+}
+
+/*
+        Waits for the kernel's next uevent (any: a controller, a partition or a
+        tty is one), then takes what else came with it, so a burst is one wake.
+        Where no uevent socket could be had it waits pause instead.
+*/
+static fn lifeline_uevent_wait(bipolar events, p64 pause)
+{
+        p8 drop[1];
+
+        if (events < 0)
+        {
+                host_pause(pause);
+                return;
+        }
+        if (descriptor_wait_readable(events, null, null) <= 0)
+                return;
+        while (socket_receive((b32)events, drop, 0, MSG_DONTWAIT, 0, 0) >= 0)
+                ;
 }
 
 /* A shell on the USB serial console, what pstore held said first. */
@@ -1183,12 +1229,836 @@ static bipolar lifeline_serial_shell(void)
         return -1;
 }
 
+// Logs ---------------------------------------------------------------
+
+/*
+        The machine's logs, kept where a new install over the disk does not
+        write, and given to the computer on the other end of the cable when
+        it asks for them.
+
+        What is kept: the kernel's log, every record /dev/kmsg holds from the
+        first one on; what anything writes on the console (PID 1 and every
+        service it starts), caught by redirecting the console (TIOCCONS) to a
+        pseudoterminal whose other end copies it on to the screen; and what
+        pstore held from the start before. It goes into the moonwater-logs
+        partition (HOST_LOGS_NAME) that an install inside a phone's userdata
+        has after its data partition, which build phonedisk never writes, so
+        the logs of every start survive the next install over userdata until
+        the ring comes round to them. Until that partition turns up (settle
+        finds the install), what comes is held in memory, as much as a
+        thousandth of the machine's memory, the oldest going first, and it
+        goes into the partition when it does.
+
+        The partition is blocks of LIFELINE_LOG_BLOCK bytes. The first is the
+        header: its magic, and how far the computer has said it has read (a
+        start, a record number within it, and a length). The rest are a ring
+        of records, one block each: a magic, the start it belongs to, its
+        number within that start, the length of the text it carries, and a
+        CRC-32 over all of that and the text. The record being filled is
+        written again (and synced) whenever text has come and nothing more is
+        waiting, so a start that dies loses only what came in its last
+        moments, and pstore has those. The ring is in time order from the
+        block after the newest record, and the next start begins there.
+
+        The second serial port of the USB gadget (ttyGS1) is the way out. The
+        computer sends one line:
+
+            logs                         every record past what it has read
+            all                          every record the ring holds
+            ack START NUMBER LENGTH      it has read up to there
+
+        and the answer to logs and all is "moonwater-logs START" (this start's
+        number) and a newline, then a frame for each record, "R START NUMBER
+        FROM LENGTH" and a newline followed by LENGTH bytes of that record's
+        text from FROM on, and then "E" and a newline. A process of its own
+        sends it, so a computer that stops reading holds up nothing here.
+*/
+#define LIFELINE_LOG_BLOCK 4096u
+#define LIFELINE_LOG_HEAD 32u
+#define LIFELINE_LOG_TEXT (LIFELINE_LOG_BLOCK - LIFELINE_LOG_HEAD)
+#define LIFELINE_LOG_RECORD "MWLOGREC"
+#define LIFELINE_LOG_HEADER "MWLOGHDR"
+//      TIOCCONS, and BLKGETSIZE64 (_IOR(0x12, 114, size_t)).
+#define LIFELINE_TIOCCONS 0x541du
+#define LIFELINE_BLKGETSIZE64 0x80081272u
+//      What one read of /dev/kmsg can be: a record of the kernel's longest
+//      line, its prefix and its dictionary.
+#define LIFELINE_KMSG_ROOM 8192u
+
+typedef struct
+{
+        bipolar area;             // the partition, or -1 while it is not found
+        p64 slots;                // records the ring holds
+        p64 slot;                 // the one being filled
+        p64 start;                // this start's number
+        p64 number;               // the record's number within this start
+        p32 length;               // text in it so far
+        bool dirty;               // text not yet written
+        p8 block[LIFELINE_LOG_BLOCK];
+        p64 ack_start, ack_number;
+        p32 ack_length;
+        bool acked;
+        p8 address_to held;       // text from before the partition was found
+        positive held_room, held_used;
+        bipolar serial;           // ttyGS1, or -1
+        p64 serial_retry;         // the boot clock a closed one is tried again at
+        p64 serial_backoff;
+        p8 line[128];
+        positive line_used;
+        bipolar sender;           // the process sending the logs, or 0
+} lifeline_log;
+
+static fn lifeline_log_seal(p8 address_to block, p64 start, p64 number, p32 length)
+{
+        p32 sum;
+
+        memory_copy(block, LIFELINE_LOG_RECORD, 8);
+        storage_put64(block + 8, start);
+        storage_put64(block + 16, number);
+        storage_put32(block + 24, length);
+        sum = hash_crc32(~(p32)0, block, 28);
+        sum = hash_crc32(sum, block + LIFELINE_LOG_HEAD, length);
+        storage_put32(block + 28, ~sum);
+}
+
+/* Whether a block is a record whole: its magic, a length that fits, and its sum. */
+static bool lifeline_log_record_good(p8 address_to block)
+{
+        p32 length = storage_le32(block + 24);
+        p32 sum;
+
+        if (memory_compare(block, LIFELINE_LOG_RECORD, 8) || length > LIFELINE_LOG_TEXT)
+                return false;
+        sum = hash_crc32(~(p32)0, block, 28);
+        sum = hash_crc32(sum, block + LIFELINE_LOG_HEAD, length);
+        return ~sum == storage_le32(block + 28);
+}
+
+/* The record being filled, written where it goes, and synced. */
+static fn lifeline_log_flush(lifeline_log address_to log)
+{
+        if (log->area < 0 || !log->dirty)
+                return;
+        lifeline_log_seal(log->block, log->start, log->number, log->length);
+        (void)system_call_4(syscall(pwrite64), (positive)log->area, (positive)log->block, LIFELINE_LOG_BLOCK,
+                            (positive)((log->slot + 1) * LIFELINE_LOG_BLOCK));
+        (void)system_call_1(syscall(fdatasync), (positive)log->area);
+        log->dirty = false;
+}
+
+static fn lifeline_log_header_write(lifeline_log address_to log)
+{
+        p8 header[LIFELINE_LOG_BLOCK];
+
+        memory_zero(header, sizeof(header));
+        memory_copy(header, LIFELINE_LOG_HEADER, 8);
+        storage_put64(header + 8, log->ack_start);
+        storage_put64(header + 16, log->ack_number);
+        storage_put32(header + 24, log->ack_length);
+        storage_put32(header + 28, ~hash_crc32(~(p32)0, header, 28));
+        (void)system_call_4(syscall(pwrite64), (positive)log->area, (positive)header, sizeof(header), 0);
+        (void)system_call_1(syscall(fdatasync), (positive)log->area);
+}
+
+/* Text into the logs: the partition's ring once there is one, memory until then. */
+static fn lifeline_log_put(lifeline_log address_to log, const p8 address_to text, positive length)
+{
+        if (log->area < 0)
+        {
+                if (!log->held || !log->held_room)
+                        return;
+                if (length > log->held_room)
+                {
+                        text += length - log->held_room;
+                        length = log->held_room;
+                }
+                if (log->held_used + length > log->held_room)
+                {
+                        positive drop = log->held_used + length - log->held_room;
+
+                        memory_copy(log->held, log->held + drop, log->held_used - drop);
+                        log->held_used -= drop;
+                }
+                memory_copy(log->held + log->held_used, text, length);
+                log->held_used += length;
+                return;
+        }
+        while (length)
+        {
+                positive room = LIFELINE_LOG_TEXT - log->length;
+                positive take = length < room ? length : room;
+
+                memory_copy(log->block + LIFELINE_LOG_HEAD + log->length, text, take);
+                log->length += (p32)take;
+                log->dirty = true;
+                text += take;
+                length -= take;
+                if (log->length == LIFELINE_LOG_TEXT)
+                {
+                        lifeline_log_flush(log);
+                        log->slot = (log->slot + 1) % log->slots;
+                        log->number++;
+                        log->length = 0;
+                        memory_zero(log->block, sizeof(log->block));
+                }
+        }
+}
+
+static fn lifeline_log_say(lifeline_log address_to log, string_address text)
+{
+        lifeline_log_put(log, text, string_length(text));
+}
+
+typedef struct
+{
+        p8 device[HOST_NAME_ROOM];
+        p8 name[HOST_NAME_ROOM];
+} lifeline_log_find;
+
+/* The partition named HOST_LOGS_NAME, by its uevent's PARTNAME and DEVNAME. */
+static bool lifeline_log_visit(string_address directory, string_address name, address_any opaque)
+{
+        lifeline_log_find address_to find = (lifeline_log_find address_to)opaque;
+        p8 path[HOST_PATH_ROOM];
+        p8 text[1024];
+        bipolar got;
+        p8 address_to line;
+
+        if (!host_join(path, sizeof(path), directory, "/", name, "/uevent") ||
+            (got = file_slurp_once_at(AT_FDCWD, path, text, sizeof(text) - 1)) <= 0)
+                return true;
+        text[got] = end;
+        if (!memory_search(text, (positive)got, "\nPARTNAME=" HOST_LOGS_NAME "\n",
+                               sizeof("\nPARTNAME=" HOST_LOGS_NAME "\n") - 1))
+                return true;
+        line = memory_search(text, (positive)got, "DEVNAME=", 8);
+        if (!line)
+                return true;
+        line += 8;
+        for (positive at = 0; at + 1 < sizeof(find->device) && line[at] && line[at] != '\n'; at++)
+        {
+                find->device[at] = line[at];
+                find->device[at + 1] = end;
+        }
+        string_copy_bounded(find->name, name, sizeof(find->name));
+        return false;
+}
+
+/*
+        The partition, found, opened and read through once: the header's
+        acknowledgement, and the newest record, after which this start
+        begins. It is read in pieces of the size its queue takes in one
+        request. False while there is none.
+*/
+static bool lifeline_log_open(lifeline_log address_to log)
+{
+        lifeline_log_find find;
+        p8 path[HOST_PATH_ROOM];
+        p8 text[32];
+        p64 bytes = 0;
+        positive piece = LIFELINE_LOG_BLOCK;
+        p8 address_to buffer;
+        bipolar area;
+        bool any = false;
+        p64 newest_start = 0, newest_number = 0, newest_slot = 0;
+
+        memory_zero(address_of find, sizeof(find));
+        host_each_entry("/sys/class/block", lifeline_log_visit, address_of find);
+        if (!find.device[0] || !host_join(path, sizeof(path), "/dev/", find.device))
+                return false;
+        area = system_open_at(AT_FDCWD, path, FILE_READ_WRITE | O_CLOEXEC | O_NOFOLLOW);
+        if (area < 0)
+                return false;
+        if (system_control(area, LIFELINE_BLKGETSIZE64, address_of bytes) < 0 ||
+            bytes / LIFELINE_LOG_BLOCK < 2)
+        {
+                system_close(area);
+                return false;
+        }
+        if (host_join(path, sizeof(path), "/sys/class/block/", find.name, "/../queue/max_sectors_kb") &&
+            host_read_kernel(path, text, sizeof(text)) > 0)
+        {
+                positive used = 0;
+                positive kilobytes = string_digits_max(text, 1u << 30, address_of used);
+
+                if (used && kilobytes * 1024 >= LIFELINE_LOG_BLOCK)
+                        piece = kilobytes * 1024 / LIFELINE_LOG_BLOCK * LIFELINE_LOG_BLOCK;
+        }
+        buffer = memory_checked(piece);
+        if (!buffer)
+        {
+                system_close(area);
+                return false;
+        }
+
+        log->area = area;
+        log->slots = bytes / LIFELINE_LOG_BLOCK - 1;
+        if (system_call_4(syscall(pread64), (positive)area, (positive)buffer, LIFELINE_LOG_BLOCK, 0) ==
+                LIFELINE_LOG_BLOCK &&
+            !memory_compare(buffer, LIFELINE_LOG_HEADER, 8) &&
+            ~hash_crc32(~(p32)0, buffer, 28) == storage_le32(buffer + 28))
+        {
+                log->ack_start = storage_le64(buffer + 8);
+                log->ack_number = storage_le64(buffer + 16);
+                log->ack_length = storage_le32(buffer + 24);
+                log->acked = true;
+        }
+        for (p64 at = 0; at < log->slots;)
+        {
+                p64 count = (p64)(piece / LIFELINE_LOG_BLOCK);
+                bipolar got;
+
+                if (count > log->slots - at)
+                        count = log->slots - at;
+                got = system_call_4(syscall(pread64), (positive)area, (positive)buffer,
+                                    (positive)(count * LIFELINE_LOG_BLOCK), (positive)((at + 1) * LIFELINE_LOG_BLOCK));
+                if (got < (bipolar)LIFELINE_LOG_BLOCK)
+                        break;
+                count = (p64)got / LIFELINE_LOG_BLOCK;
+                for (p64 one = 0; one < count; one++)
+                {
+                        p8 address_to block = buffer + one * LIFELINE_LOG_BLOCK;
+                        p64 start, number;
+
+                        if (!lifeline_log_record_good(block))
+                                continue;
+                        start = storage_le64(block + 8);
+                        number = storage_le64(block + 16);
+                        if (!any || start > newest_start || (start == newest_start && number >= newest_number))
+                        {
+                                newest_start = start;
+                                newest_number = number;
+                                newest_slot = at + one;
+                                any = true;
+                        }
+                }
+                at += count;
+        }
+        memory_free(buffer, piece);
+
+        log->start = any ? newest_start + 1 : 1;
+        log->slot = any ? (newest_slot + 1) % log->slots : 0;
+        log->number = 0;
+        log->length = 0;
+        memory_zero(log->block, sizeof(log->block));
+        if (!log->acked)
+                lifeline_log_header_write(log);
+        if (log->held)
+        {
+                p8 address_to held = log->held;
+                positive used = log->held_used;
+
+                log->held = null;
+                lifeline_log_put(log, held, used);
+                memory_free(held, log->held_room);
+                log->held_used = 0;
+        }
+        lifeline_log_flush(log);
+        return true;
+}
+
+static positive lifeline_log_number(p8 address_to at, p64 value)
+{
+        return positive_into_string(at, (positive)value);
+}
+
+/*
+        One frame: "R START NUMBER FROM LENGTH", a newline, and the text. False
+        once the computer is gone.
+*/
+static bool lifeline_log_frame(bipolar serial, p64 start, p64 number, p32 from, p8 address_to text, p32 length)
+{
+        p8 head[128];
+        positive used = 0;
+
+        head[used++] = 'R';
+        head[used++] = ' ';
+        used += lifeline_log_number(head + used, start);
+        head[used++] = ' ';
+        used += lifeline_log_number(head + used, number);
+        head[used++] = ' ';
+        used += lifeline_log_number(head + used, from);
+        head[used++] = ' ';
+        used += lifeline_log_number(head + used, length);
+        head[used++] = '\n';
+        return system_write_all((positive)serial, head, used) == used &&
+               system_write_all((positive)serial, text, length) == length;
+}
+
+/*
+        The sending process: the records past the acknowledgement (or all of
+        them), oldest first, from the block after the one being filled round
+        to it, then the end. What was held in memory, where no partition was
+        found, goes as start 0.
+*/
+static DEAD_END fn lifeline_log_send(lifeline_log address_to log, bool all)
+{
+        bipolar serial = system_open_at(AT_FDCWD, LIFELINE_LOG_SERIAL, FILE_WRITE | O_NOCTTY | O_CLOEXEC);
+        p8 head[64];
+        positive used;
+        p8 block[LIFELINE_LOG_BLOCK];
+
+        if (serial < 0)
+                system_call_1(syscall(exit), 1);
+        used = sizeof("moonwater-logs ") - 1;
+        memory_copy(head, "moonwater-logs ", used);
+        used += lifeline_log_number(head + used, log->area < 0 ? 0 : log->start);
+        head[used++] = '\n';
+        if (system_write_all((positive)serial, head, used) != used)
+                system_call_1(syscall(exit), 1);
+        if (log->area < 0)
+        {
+                if (log->held && log->held_used)
+                        for (positive at = 0; at < log->held_used; at += LIFELINE_LOG_TEXT)
+                        {
+                                positive length = log->held_used - at < LIFELINE_LOG_TEXT ? log->held_used - at
+                                                                                       : LIFELINE_LOG_TEXT;
+
+                                if (!lifeline_log_frame(serial, 0, at / LIFELINE_LOG_TEXT, 0, log->held + at,
+                                                        (p32)length))
+                                        system_call_1(syscall(exit), 1);
+                        }
+        }
+        else
+                for (p64 step = 1; step <= log->slots; step++)
+                {
+                        p64 slot = (log->slot + step) % log->slots;
+                        p64 start, number;
+                        p32 length, from = 0;
+
+                        if (system_call_4(syscall(pread64), (positive)log->area, (positive)block, sizeof(block),
+                                          (positive)((slot + 1) * LIFELINE_LOG_BLOCK)) != (bipolar)sizeof(block) ||
+                            !lifeline_log_record_good(block))
+                                continue;
+                        start = storage_le64(block + 8);
+                        number = storage_le64(block + 16);
+                        length = storage_le32(block + 24);
+                        if (!all && log->acked)
+                        {
+                                if (start < log->ack_start || (start == log->ack_start && number < log->ack_number))
+                                        continue;
+                                if (start == log->ack_start && number == log->ack_number)
+                                        from = log->ack_length;
+                        }
+                        if (from >= length)
+                                continue;
+                        if (!lifeline_log_frame(serial, start, number, from, block + LIFELINE_LOG_HEAD + from,
+                                                length - from))
+                                system_call_1(syscall(exit), 1);
+                }
+        (void)system_write_all((positive)serial, "E\n", 2);
+        system_call_1(syscall(exit), 0);
+        for (;;)
+                ;
+}
+
+/* A number of a command line, and where the next word starts. */
+static bool lifeline_log_word(p8 address_to address_to at, p64 address_to value)
+{
+        positive used = 0;
+
+        while (**at == ' ')
+                (*at)++;
+        *value = (p64)string_digits_max(*at, (positive)-1, address_of used);
+        *at += used;
+        return used > 0;
+}
+
+/* A line from the computer. */
+static fn lifeline_log_command(lifeline_log address_to log)
+{
+        p8 address_to line = log->line;
+        p64 start, number, length;
+
+        if (string_equals(line, "logs") || string_equals(line, "all"))
+        {
+                bipolar child;
+
+                if (log->sender > 0)
+                        return;
+                lifeline_log_flush(log);
+                child = system_fork();
+                if (child == 0)
+                        lifeline_log_send(log, string_equals(line, "all"));
+                if (child > 0)
+                        log->sender = child;
+                return;
+        }
+        if (string_compare_max(line, "ack ", 4) || log->area < 0)
+                return;
+        line += 4;
+        if (!lifeline_log_word(address_of line, address_of start) ||
+            !lifeline_log_word(address_of line, address_of number) ||
+            !lifeline_log_word(address_of line, address_of length) || length > LIFELINE_LOG_TEXT)
+                return;
+        log->ack_start = start;
+        log->ack_number = number;
+        log->ack_length = (p32)length;
+        log->acked = true;
+        lifeline_log_header_write(log);
+}
+
+/* What the computer sent, a line at a time; a port that hung up is closed, and tried again later. */
+static fn lifeline_log_listen(lifeline_log address_to log)
+{
+        p8 bytes[256];
+
+        for (;;)
+        {
+                bipolar got = system_read_once(log->serial, bytes, sizeof(bytes));
+
+                if (got == -EAGAIN || got == -EINTR)
+                        return;
+                if (got <= 0)
+                {
+                        system_close(log->serial);
+                        log->serial = -1;
+                        log->serial_backoff = log->serial_backoff ? log->serial_backoff * 2 : RESTART_BACKOFF_NS;
+                        if (log->serial_backoff > RESTART_BACKOFF_MAX_NS)
+                                log->serial_backoff = RESTART_BACKOFF_MAX_NS;
+                        log->serial_retry = system_clock_ns(HOST_CLOCK_BOOTTIME) + log->serial_backoff;
+                        return;
+                }
+                log->serial_backoff = 0;
+                for (bipolar at = 0; at < got; at++)
+                {
+                        p8 c = bytes[at];
+
+                        if (c == '\r' || c == '\n')
+                        {
+                                log->line[log->line_used] = end;
+                                if (log->line_used)
+                                        lifeline_log_command(log);
+                                log->line_used = 0;
+                        }
+                        else if (log->line_used + 1 < sizeof(log->line))
+                                log->line[log->line_used++] = c;
+                }
+        }
+}
+
+/* The logs' serial port, raw both ways, once it is there. */
+static fn lifeline_log_serial_open(lifeline_log address_to log)
+{
+        terminal_modes modes;
+        bipolar serial;
+
+        if (log->serial >= 0 || system_clock_ns(HOST_CLOCK_BOOTTIME) < log->serial_retry)
+                return;
+        serial = system_open_at(AT_FDCWD, LIFELINE_LOG_SERIAL, FILE_READ_WRITE | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+        if (serial < 0)
+                return;
+        if (system_control(serial, PTY_TCGETS, address_of modes) >= 0)
+        {
+                modes.arriving = 0;
+                modes.leaving = 0;
+                modes.behaviour = 0;
+                modes.controls[6] = 1;          // VMIN: a read waits for a byte (or says EAGAIN)
+                modes.controls[5] = 0;          // VTIME
+                (void)system_control(serial, PTY_TCSETS, address_of modes);
+        }
+        log->serial = serial;
+        log->line_used = 0;
+}
+
+/*
+        One /dev/kmsg record as a line: "[SECONDS.MICROSECONDS] text". The
+        record is "level,sequence,microseconds,flags;text", a newline, and
+        dictionary lines after it, which are left out.
+*/
+static fn lifeline_log_kernel(lifeline_log address_to log, p8 address_to record, positive length)
+{
+        p8 head[48];
+        positive at = 0, used = 0, field = 0;
+        p64 microseconds = 0;
+        positive text, stop;
+
+        while (at < length && record[at] != ';')
+        {
+                if (record[at] == ',')
+                        field++;
+                else if (field == 2 && record[at] >= '0' && record[at] <= '9')
+                        microseconds = microseconds * 10 + (p64)(record[at] - '0');
+                at++;
+        }
+        if (at >= length)
+                return;
+        text = at + 1;
+        for (stop = text; stop < length && record[stop] != '\n'; stop++)
+                ;
+        head[used++] = '[';
+        {
+                p8 digits[24];
+                positive count = positive_into_string(digits, (positive)(microseconds / 1000000));
+
+                for (positive pad = count; pad < 5; pad++)
+                        head[used++] = ' ';
+                memory_copy(head + used, digits, count);
+                used += count;
+                head[used++] = '.';
+                count = positive_into_string(digits, (positive)(microseconds % 1000000));
+                for (positive pad = count; pad < 6; pad++)
+                        head[used++] = '0';
+                memory_copy(head + used, digits, count);
+                used += count;
+        }
+        head[used++] = ']';
+        head[used++] = ' ';
+        lifeline_log_put(log, head, used);
+        lifeline_log_put(log, record + text, stop - text);
+        lifeline_log_put(log, "\n", 1);
+}
+
+/*
+        The console's copier: the console is redirected to a pseudoterminal,
+        whose other end this reads and writes on to the console's own device
+        (the last of /sys/class/tty/console/active, which is the one
+        /dev/console is) and into the pipe to the keeper. Both writes are
+        nonblocking and a full one drops: nothing that writes on the console
+        ever waits on the logs. When this process ends, its end of the
+        pseudoterminal closes, and the kernel takes the redirection back.
+*/
+static DEAD_END fn lifeline_log_copier(bipolar into)
+{
+        b32 master = -1, slave = -1;
+        terminal_modes modes;
+        p8 active[256];
+        p8 path[HOST_PATH_ROOM];
+        string_address name = "tty0";
+        bipolar screen, got;
+        p8 bytes[4096];
+
+        if (process_pty_open(address_of master, address_of slave, false) < 0)
+                system_call_1(syscall(exit), 1);
+        if (system_control(slave, PTY_TCGETS, address_of modes) >= 0)
+        {
+                modes.leaving &= ~1u;           // OPOST: the bytes as written
+                (void)system_control(slave, PTY_TCSETS, address_of modes);
+        }
+        got = file_slurp_once_at(AT_FDCWD, "/sys/class/tty/console/active", active, sizeof(active) - 1);
+        if (got > 0)
+        {
+                positive last = 0;
+
+                active[got] = end;
+                for (positive at = 0; at < (positive)got; at++)
+                        if (active[at] == ' ' || active[at] == '\n')
+                                active[at] = end;
+                        else if (!at || !active[at - 1])
+                                last = at;
+                if (active[last])
+                        name = active + last;
+        }
+        screen = host_join(path, sizeof(path), "/dev/", name)
+                     ? system_open_at(AT_FDCWD, path, FILE_WRITE | O_NOCTTY | O_NONBLOCK | O_CLOEXEC)
+                     : -1;
+        if (system_control(slave, LIFELINE_TIOCCONS, 0) < 0)
+                system_call_1(syscall(exit), 1);
+        system_close(slave);
+        for (;;)
+        {
+                got = system_read_once(master, bytes, sizeof(bytes));
+                if (got == -EINTR)
+                        continue;
+                if (got <= 0)
+                        break;
+                if (screen >= 0)
+                        (void)system_write_once(screen, bytes, got);
+                if (system_write_once(into, bytes, got) == -EPIPE)
+                        break;
+        }
+        system_call_1(syscall(exit), 0);
+        for (;;)
+                ;
+}
+
+/* What pstore held from the start before (kept by lifeline_pstore), into the logs first. */
+static bool lifeline_log_pstore_visit(string_address directory, string_address name, address_any opaque)
+{
+        lifeline_log address_to log = (lifeline_log address_to)opaque;
+        p8 path[HOST_PATH_ROOM];
+        p8 bytes[4096];
+        bipolar handle, got;
+
+        if (string_equals(name, "summary") || !host_join(path, sizeof(path), directory, "/", name))
+                return true;
+        handle = system_open_at(AT_FDCWD, path, FILE_READ | O_CLOEXEC | O_NOFOLLOW);
+        if (handle < 0)
+                return true;
+        lifeline_log_say(log, "--- what pstore held from the start before: ");
+        lifeline_log_say(log, name);
+        lifeline_log_say(log, " ---\n");
+        while ((got = system_read_once(handle, bytes, sizeof(bytes))) > 0)
+                lifeline_log_put(log, bytes, (positive)got);
+        lifeline_log_say(log, "\n--- end of ");
+        lifeline_log_say(log, name);
+        lifeline_log_say(log, " ---\n");
+        system_close(handle);
+        return true;
+}
+
+/*
+        The keeper: a process of its own for as long as the machine runs,
+        reading the kernel's log and the console's copy as they come, finding
+        the partition and the serial port when the kernel's uevents say
+        something new is there, and answering the computer.
+*/
+static DEAD_END fn lifeline_log_keep(void)
+{
+        static lifeline_log log;
+        b32 ends[2] = {-1, -1};
+        bipolar kmsg, events, copier = 0;
+        p8 record[LIFELINE_KMSG_ROOM];
+        p64 sysinfo[16];
+
+        log.area = -1;
+        log.serial = -1;
+        memory_zero(sysinfo, sizeof(sysinfo));
+        //      struct sysinfo: totalram is its fifth word, mem_unit the 32 bits at byte 104.
+        if (system_call_1(syscall(sysinfo), (positive)sysinfo) >= 0)
+        {
+                p64 unit = storage_le32((p8 address_to)sysinfo + 104);
+
+                log.held_room = (positive)(sysinfo[4] * (unit ? unit : 1) / 1024);
+                log.held_room = (log.held_room + LIFELINE_LOG_BLOCK - 1) / LIFELINE_LOG_BLOCK * LIFELINE_LOG_BLOCK;
+        }
+        if (log.held_room)
+                log.held = memory_checked(log.held_room);
+
+        if (system_call_2(syscall(pipe2), (positive)ends, O_CLOEXEC | O_NONBLOCK) >= 0)
+        {
+                copier = system_fork();
+                if (copier == 0)
+                {
+                        system_close(ends[0]);
+                        lifeline_log_copier(ends[1]);
+                }
+                system_close(ends[1]);
+                if (copier < 0)
+                {
+                        system_close(ends[0]);
+                        ends[0] = -1;
+                }
+        }
+        kmsg = system_open_at(AT_FDCWD, "/dev/kmsg", FILE_READ | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+        events = netlink_open_protocol(LIFELINE_UEVENT, 1);
+        host_each_entry(LIFELINE_KEPT, lifeline_log_pstore_visit, address_of log);
+
+        for (;;)
+        {
+                system_poll_descriptor watched[4];
+                positive count = 0;
+                timespec span = {0, 0};
+                bool timed = false;
+                bipolar got;
+
+                if (log.area < 0)
+                        (void)lifeline_log_open(address_of log);
+#if MOONWATER_STRICT_HOST < STRICT_TIGHT
+                lifeline_log_serial_open(address_of log);
+#endif
+                while (kmsg >= 0 && (got = system_read_once(kmsg, record, sizeof(record))) != -EAGAIN)
+                {
+                        if (got == -EPIPE || got == -EINTR)
+                                continue;
+                        if (got <= 0)
+                        {
+                                system_close(kmsg);
+                                kmsg = -1;
+                                break;
+                        }
+                        lifeline_log_kernel(address_of log, record, (positive)got);
+                }
+                while (ends[0] >= 0 && (got = system_read_once(ends[0], record, sizeof(record))) != -EAGAIN)
+                {
+                        if (got == -EINTR)
+                                continue;
+                        if (got <= 0)
+                        {
+                                system_close(ends[0]);
+                                ends[0] = -1;
+                                break;
+                        }
+                        lifeline_log_put(address_of log, record, (positive)got);
+                }
+                if (log.serial >= 0)
+                        lifeline_log_listen(address_of log);
+                lifeline_log_flush(address_of log);
+                while ((got = system_call_4(syscall(wait4), (positive)-1, 0, WNOHANG, 0)) > 0)
+                        if (got == log.sender)
+                                log.sender = 0;
+
+                if (kmsg >= 0)
+                        watched[count++] = (system_poll_descriptor){(b32)kmsg, SYSTEM_POLL_READ, 0};
+                if (ends[0] >= 0)
+                        watched[count++] = (system_poll_descriptor){(b32)ends[0], SYSTEM_POLL_READ, 0};
+                if (log.serial >= 0)
+                        watched[count++] = (system_poll_descriptor){(b32)log.serial, SYSTEM_POLL_READ, 0};
+                if (events >= 0)
+                        watched[count++] = (system_poll_descriptor){(b32)events, SYSTEM_POLL_READ, 0};
+                //      A clock only where something is waited for that no uevent
+                //      announces: a closed serial port's next try, the partition or
+                //      the port where there is no uevent socket, and a sender to reap.
+#if MOONWATER_STRICT_HOST < STRICT_TIGHT
+                if (log.serial < 0)
+                {
+                        p64 now = system_clock_ns(HOST_CLOCK_BOOTTIME);
+
+                        if (log.serial_retry > now)
+                        {
+                                span.tv_sec = (log.serial_retry - now) / 1000000000;
+                                span.tv_nsec = (log.serial_retry - now) % 1000000000;
+                                timed = true;
+                        }
+                        else if (events < 0)
+                        {
+                                span.tv_nsec = LIFELINE_POLL_NS;
+                                timed = true;
+                        }
+                }
+#endif
+                if ((log.area < 0 && events < 0) || log.sender > 0)
+                {
+                        span.tv_sec = 0;
+                        span.tv_nsec = LIFELINE_POLL_NS;
+                        timed = true;
+                }
+                if (!count)
+                {
+                        host_pause(LIFELINE_POLL_NS);
+                        continue;
+                }
+                got = system_poll_wait(watched, count, timed ? address_of span : null, null);
+                if (got > 0 && events >= 0)
+                        for (positive at = 0; at < count; at++)
+                                if (watched[at].descriptor == (b32)events && watched[at].returned)
+                                {
+                                        p8 drop[1];
+
+                                        while (socket_receive((b32)events, drop, 0, MSG_DONTWAIT, 0, 0) >= 0)
+                                                ;
+                                }
+        }
+}
+
+static COLD fn lifeline_log_start(void)
+{
+        bipolar child = system_fork();
+
+        if (child == 0)
+        {
+                system_call(syscall(setsid));
+                lifeline_log_keep();
+        }
+}
+
 static DEAD_END fn lifeline_run(void)
 {
         lifeline_firmware firmware;
         bool firmware_done = false;
         bool usb_done = false;
         positive backoff = 0;
+        bipolar events;
 
         memory_zero(address_of firmware, sizeof(firmware));
         system_call(syscall(setsid));
@@ -1200,13 +2070,31 @@ static DEAD_END fn lifeline_run(void)
             system_access_at(AT_FDCWD, "/sys/class/udc", 0) < 0)
                 system_call_1(syscall(exit), 0);
 
-        while (!(firmware_done && usb_done) && system_clock_ns(HOST_CLOCK_BOOTTIME) < HOST_SETTLE_MOST_NS)
+        lifeline_log_start();
+
+        //      The firmware is looked for until the settle's last moment, as
+        //      the disks it is on come up. The USB controller is waited for as
+        //      long as it takes its driver to come up, a wake for each uevent
+        //      once the firmware is done: a kernel with no device controller
+        //      support at all (no udc class) has none to wait for.
+        events = netlink_open_protocol(LIFELINE_UEVENT, 1);
+        for (;;)
         {
-                firmware_done = firmware_done || lifeline_firmware_take(address_of firmware);
-                usb_done = usb_done || lifeline_gadget();
-                if (!(firmware_done && usb_done))
+                if (!firmware_done)
+                        firmware_done = lifeline_firmware_take(address_of firmware) ||
+                                        system_clock_ns(HOST_CLOCK_BOOTTIME) >= HOST_SETTLE_MOST_NS;
+                usb_done = usb_done || system_access_at(AT_FDCWD, "/sys/class/udc", 0) < 0 || lifeline_gadget();
+                if (firmware_done && usb_done)
+                        break;
+                if (!firmware_done)
                         host_pause(LIFELINE_POLL_NS);
+                else
+                        lifeline_uevent_wait(events, LIFELINE_POLL_NS);
         }
+        if (events >= 0)
+                socket_close((b32)events);
+        if (system_access_at(AT_FDCWD, "/sys/class/udc", 0) < 0)
+                system_call_1(syscall(exit), 0);
 
         //      A tight or locked machine gives nobody with a cable a shell: a
         //      charger at an airport is a computer too. Its screen still has one.
@@ -1215,23 +2103,21 @@ static DEAD_END fn lifeline_run(void)
 #endif
         //      The serial console, for as long as there is one: the shell is
         //      started again when it ends (a computer unplugged hangs it up),
-        //      at the console shell's pace when it keeps ending at once.
+        //      at the console shell's pace when it keeps ending at once, and
+        //      a port that is not there (a gadget that did not take) is
+        //      looked for again at that pace too.
         for (;;)
         {
                 positive started = clock_monotonic_nanoseconds();
                 positive status = 0;
                 bipolar shell;
 
-                if (system_access_at(AT_FDCWD, LIFELINE_SERIAL, 0) < 0)
+                if (system_access_at(AT_FDCWD, LIFELINE_SERIAL, 0) >= 0)
                 {
-                        if (system_clock_ns(HOST_CLOCK_BOOTTIME) >= HOST_SETTLE_MOST_NS * 2)
-                                system_call_1(syscall(exit), 0);
-                        host_pause(LIFELINE_POLL_NS);
-                        continue;
+                        shell = lifeline_serial_shell();
+                        if (shell > 0)
+                                (void)system_wait4_retry(shell, address_of status, 0, null);
                 }
-                shell = lifeline_serial_shell();
-                if (shell > 0)
-                        (void)system_wait4_retry(shell, address_of status, 0, null);
                 if (clock_monotonic_nanoseconds() - started >= SHELL_SETTLED_NS)
                         backoff = 0;
                 else

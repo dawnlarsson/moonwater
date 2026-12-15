@@ -10,11 +10,12 @@
         finds there, as any EFI machine boots a disk. So the disk is the one
         moonwater install writes on a PC, by the same code: a GPT with
         moonwater-boot (FAT32) and moonwater-data (ext4), placed by
-        host_install_place and written by host_install_lay, the size of the
-        userdata partition (bytes) in its blocks (sector: 4096 on UFS). The
-        sector is the device's own logical block size: U-Boot maps userdata in
-        those blocks, and its FAT driver refuses a volume whose sector size is
-        not its device's. The image goes onto the FAT32 as
+        host_install_place and written by host_install_lay, then
+        moonwater-logs after the data partition (phonedisk_logs_place), the
+        size of the userdata partition (bytes) in its blocks (sector: 4096 on
+        UFS). The sector is the device's own logical block size: U-Boot maps
+        userdata in those blocks, and its FAT driver refuses a volume whose
+        sector size is not its device's. The image goes onto the FAT32 as
         \EFI\BOOT\BOOTAA64.EFI, laid out here, since nothing is mounted to
         build it. The phone's device tree,
         when given, goes beside it as \EFI\BOOT\DEVICE.DTB, and the kernel's
@@ -440,13 +441,47 @@ static b32 phonedisk_fail(string_address text)
         return build_die(text);
 }
 
+/*
+        The logs' partition (HOST_LOGS_NAME): where a phone keeps the log of
+        every start (src/sh/system.c, Logs), a ring that outlives the next
+        install over userdata because nothing here ever writes it. It is left
+        out of the image as don't-care, so the bootloader leaves what is
+        there as it was. Its place is a function of the disk's size alone, so
+        every install on one phone puts it where the last one did: a
+        thousandth of the disk in whole MiB (at least one), cut from the end
+        of the data partition, and ending before the last MiB, which the
+        install zeroes. False when the data partition would be left smaller
+        than the logs.
+*/
+static p8 phonedisk_logs_type[16] = {
+    // Linux reserved, 8DA63339-0007-60C0-C436-083AC8230908: nothing mounts it.
+    0x39, 0x33, 0xa6, 0x8d, 0x07, 0x00, 0xc0, 0x60, 0xc4, 0x36, 0x08, 0x3a, 0xc8, 0x23, 0x09, 0x08};
+
+static bool phonedisk_logs_place(p64 bytes, p32 sector, storage_format_partition address_to parts)
+{
+        p64 align = HOST_ALIGN_BYTES / (p64)sector;
+        p64 logs = bytes / 1024 / HOST_ALIGN_BYTES * align;
+        p64 last = (bytes - HOST_ALIGN_BYTES) / (p64)sector - 1;
+
+        if (!logs)
+                logs = align;
+        if (last > parts[1].last)
+                last = parts[1].last;
+        if (last + 1 < logs || last + 1 - logs <= parts[1].first + logs)
+                return false;
+        parts[2].first = (last + 1 - logs) / align * align;
+        parts[2].last = parts[2].first + logs - 1;
+        parts[1].last = parts[2].first - 1;
+        return true;
+}
+
 static b32 build_phonedisk(string_address out, string_address bytes_text, string_address sector_text,
                            string_address efi_path, string_address dtb_path)
 {
         p64 bytes = 0;
         p32 sector = 0;
-        storage_format_partition parts[2];
-        p8 random[80];
+        storage_format_partition parts[3];
+        p8 random[96];
         build_mapped efi, dtb;
         phonedisk_fat fat;
 
@@ -468,7 +503,7 @@ static b32 build_phonedisk(string_address out, string_address bytes_text, string
                 return build_die((string_address)"phonedisk: the EFI image is over 4 GiB, which a FAT32 file cannot be");
         if (dtb_path && dtb.size > 0xffffffffu)
                 return build_die((string_address)"phonedisk: the device tree is over 4 GiB, which a FAT32 file cannot be");
-        if (!host_install_place(bytes, sector, parts))
+        if (!host_install_place(bytes, sector, parts) || !phonedisk_logs_place(bytes, sector, parts))
                 return build_die((string_address)"phonedisk: no install fits a disk that size");
         if ((bipolar)system_call_3(syscall(getrandom), (positive)random, sizeof random, 0) != (bipolar)sizeof random)
                 return build_die((string_address)"phonedisk: no random bytes");
@@ -483,6 +518,15 @@ static b32 build_phonedisk(string_address out, string_address bytes_text, string
                 return phonedisk_fail((string_address)"phonedisk: cannot make the disk file (a sparse file the size of userdata)");
         if (host_install_lay(raw, bytes, sector, parts, random))
                 return phonedisk_fail((string_address)"phonedisk: laying the install out failed");
+        //      The table again with the logs' partition in it, under the disk's
+        //      own GUID (random + 32, which host_install_lay made a version 4).
+        memory_copy(parts[2].type, phonedisk_logs_type, 16);
+        memory_copy(parts[2].unique, random + 80, 16);
+        tools_uuid_version(parts[2].unique, 7, 4);
+        parts[2].name = HOST_LOGS_NAME;
+        if (storage_format_gpt(raw, bytes / (p64)sector, sector, random + 32, parts, 3) ||
+            system_call_1(syscall(fsync), (positive)raw))
+                return phonedisk_fail((string_address)"phonedisk: writing the partition table with the logs' partition failed");
         p32 efi_dir, boot_dir, kept_dir;
         p64 clusters = 3;               // the three directories, then the files
         //      The loader's count of starts that did not finish, 0: with it

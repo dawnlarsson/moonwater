@@ -94,6 +94,8 @@ static fn host_prefix(bool label)
 
 #define HOST_SYSTEM_NAME "moonwater-boot"
 #define HOST_DATA_NAME "moonwater-data"
+//      The ring of logs a phone's install keeps after its data partition (mobile/disk.c, system.c's Logs).
+#define HOST_LOGS_NAME "moonwater-logs"
 /* The removable-media name the UEFI specification gives each machine's loader:
    firmware on a disk with no boot entry of its own starts this file. An update
    carried on a stick that is not to start the machine is the image under the
