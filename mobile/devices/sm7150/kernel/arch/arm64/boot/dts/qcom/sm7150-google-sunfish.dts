@@ -443,18 +443,28 @@
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 
+		/*
+		 * WCN399x XO rail. The regulator core starts an RPMh LDO at its
+		 * minimum and nothing in mainline votes a WCN rail's voltage, so the
+		 * downstream range left it at 1.616 V, under the chip's 1.7 V floor.
+		 * Downstream's icnss and Bluetooth drivers set 1.8 V.
+		 */
 		vreg_l1c_1p8: ldo1 {
 			regulator-name = "vreg_l1c_1p8";
-			regulator-min-microvolt = <1616000>;
-			regulator-max-microvolt = <1984000>;
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 
+		/*
+		 * WCN399x RF rail, at the 1.304 V downstream's icnss sets; its
+		 * minimum (1.2 V) is under the chip's 1.245 V floor.
+		 */
 		vdd_wcss_adc_dac:
 		vreg_l2c_1p3: ldo2 {
 			regulator-name = "vreg_l2c_1p3";
-			regulator-min-microvolt = <1200000>;
-			regulator-max-microvolt = <1352000>;
+			regulator-min-microvolt = <1304000>;
+			regulator-max-microvolt = <1304000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 
@@ -525,9 +535,10 @@
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 
+		/* WCN399x chain 0, at the 3.312 V downstream's icnss sets. */
 		vreg_l10c_3p3: ldo10 {
 			regulator-name = "vreg_l10c_3p3";
-			regulator-min-microvolt = <3200000>;
+			regulator-min-microvolt = <3312000>;
 			regulator-max-microvolt = <3312000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
