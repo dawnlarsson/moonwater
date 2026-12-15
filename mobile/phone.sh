@@ -200,6 +200,25 @@ find_edl() {
         done
         return 1
 }
+#       A MediaTek phone in its boot ROM (0e8d:0003) or preloader (0e8d:2000)
+#       is not in fastboot. The preloader also shows for a second or two on
+#       every start on its way to the bootloader, so only one seen for 15 s on
+#       end (30 polls) is taken as stuck there: mtk_seen counts them.
+mtk_seen=0
+mtk_watch() {
+        if find_mtk; then mtk_seen=$((mtk_seen + 1)); else mtk_seen=0; fi
+        [ "$mtk_seen" -lt 30 ] || mtk_stop
+}
+find_mtk() {
+        for d in /sys/bus/usb/devices/*; do
+                [ "$(cat "$d/idVendor" 2>/dev/null)" = 0e8d ] || continue
+                case $(cat "$d/idProduct" 2>/dev/null) in 0003 | 2000) return 0 ;; esac
+        done
+        return 1
+}
+mtk_stop() {
+        die "a MediaTek phone is in its boot ROM or preloader download mode, not fastboot, and phone.sh writes nothing to it. Unplug it, hold the key the phone list names for the bootloader (KEY) while it starts, and try again once it shows fastboot"
+}
 edl_stop() {
         die "a Qualcomm phone is in 9008 (emergency download) mode, which takes an image only through a programmer its maker signed. phone.sh carries none and writes nothing to it: the maker's authorised programmer, through the maker's own tool, or a service centre brings it back. Unplug it, and try again once it reaches fastboot"
 }
@@ -211,6 +230,7 @@ wait_phone() {
         while [ "$n" -gt 0 ]; do
                 find_phone && return 0
                 find_edl && edl_stop
+                mtk_watch
                 sleep 0.5
                 n=$((n - 1))
         done
@@ -225,6 +245,7 @@ wait_start() {
                 if find_phone; then kind=fastboot; return 0; fi
                 if find_odin; then kind=samsung; return 0; fi
                 if find_edl; then edl_stop; fi
+                mtk_watch
                 sleep 0.5
                 n=$((n - 1))
         done
