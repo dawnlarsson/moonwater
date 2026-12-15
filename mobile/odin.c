@@ -14,8 +14,11 @@
         passes that interface number, its alternate setting (zero when the
         phone has one setting), the two endpoints in hex as sysfs spells them,
         and the device node /dev/bus/usb/BBB/DDD. Linux's usbfs does the rest,
-        through the ioctls fastboot.c uses, so the machine needs no Samsung
-        tools.
+        through usbfs ioctls (the ones fastboot.c uses, and the ones that let a
+        kernel driver go), so the machine needs no Samsung tools. Before the
+        interface is claimed, whatever kernel driver is bound to it is let go:
+        cdc_acm, which Samsung's Download Mode is, and with it the tty
+        ModemManager may hold.
 
         The exchange is Heimdall's (github.com/Benjamin-Dobell/Heimdall):
         BridgeManager.cpp for the order of the packets and the zero-length
@@ -44,6 +47,30 @@
 //      The ioctl that sets an interface's alternate setting: _IOR('U', 4, the
 //      two words of struct usbdevfs_setinterface).
 #define ODIN_SETINTERFACE 0x80085504u
+
+//      Taking the interface away from its kernel driver, from
+//      linux/usbdevice_fs.h of Linux 7.4. DISCONNECT_CLAIM does the release
+//      and the claim in one call: _IOR('U', 27, struct usbdevfs_disconnect_claim),
+//      an interface, flags and a 256-byte driver name, 264 bytes. Kernels
+//      without it answer ENOTTY, and take DISCONNECT instead, which usbfs only
+//      reaches through USBDEVFS_IOCTL: _IOWR('U', 18, struct usbdevfs_ioctl),
+//      naming the interface and the code, _IO('U', 22). DISCONNECT answers
+//      ENODATA when no driver is bound, which is not an error.
+#define ODIN_DISCONNECT_CLAIM 0x8108551bu
+#define ODIN_IOCTL 0xc0105512u
+#define ODIN_DISCONNECT 0x5516u
+
+typedef struct odin_disconnect_claim
+{
+        p32 interface, flags;
+        p8 driver[256];
+} odin_disconnect_claim;
+
+typedef struct odin_usbfs_ioctl
+{
+        p32 interface, code;
+        p64 data;
+} odin_usbfs_ioctl;
 
 //      The packets' type words, from Heimdall's ControlPacket and the
 //      ResponsePacket types, with the requests under each.
@@ -104,6 +131,13 @@
 #define ODIN_PARTS_LARGE 30u
 #define ODIN_PART_RETRIES 4u
 
+//      Heimdall's pause after the session begins, whatever the answer, and
+//      the retries its bulk transfers make when one fails: five more tries,
+//      each after a wait of 250 ms times the number of the try.
+#define ODIN_BEGIN_WAIT_NS 3000000000u
+#define ODIN_BULK_RETRIES 5u
+#define ODIN_BULK_WAIT_NS 250000000u
+
 //      Zero-length transfers that go before a packet and after it.
 #define ODIN_EMPTY_BEFORE 1u
 #define ODIN_EMPTY_AFTER 2u
@@ -141,13 +175,46 @@ static bool odin_word(string_address text, string_address word)
 }
 
 //      A zero-length transfer, which the phone reads as a packet of its own.
+//      Out, it is a zero-length write. In, Heimdall reads one byte, because
+//      WinUSB ignores a read of length zero, and the same read is made here.
 //      Heimdall does not check its result either, and a phone that takes it
 //      or not carries on the same.
 static fn odin_empty(fastboot_link address_to phone, p32 endpoint)
 {
-        p8 none = 0;
+        p8 scratch[1];
+        positive length = (endpoint & 0x80) ? 1 : 0;
 
-        (void)fastboot_transfer(phone, endpoint, address_of none, 0, ODIN_EMPTY_MS);
+        (void)fastboot_transfer(phone, endpoint, scratch, length, ODIN_EMPTY_MS);
+}
+
+//      A bulk write that is tried again when it fails, as Heimdall's
+//      SendBulkTransfer does: the whole data is sent again, after the wait
+//      for that try. Sending stops at the first try that works.
+static bool odin_send_bulk(fastboot_link address_to phone, address_any data, positive length, p32 milliseconds)
+{
+        for (positive attempt = 0; attempt <= ODIN_BULK_RETRIES; attempt++)
+        {
+                if (attempt > 0)
+                        process_nap_ns(ODIN_BULK_WAIT_NS * attempt);
+                if (fastboot_send(phone, data, length, milliseconds))
+                        return true;
+        }
+        return false;
+}
+
+//      A bulk read that is tried again when it fails, as Heimdall's
+//      ReceiveBulkTransfer does. It returns what the last try returned: the
+//      bytes read, or a negative errno.
+static bipolar odin_receive(fastboot_link address_to phone, p8 address_to data, positive length, p32 milliseconds)
+{
+        bipolar got = fastboot_transfer(phone, phone->in, data, length, milliseconds);
+
+        for (positive attempt = 1; got < 0 && attempt <= ODIN_BULK_RETRIES; attempt++)
+        {
+                process_nap_ns(ODIN_BULK_WAIT_NS * attempt);
+                got = fastboot_transfer(phone, phone->in, data, length, milliseconds);
+        }
+        return got;
 }
 
 //      Writes data as one transfer, with the zero-length transfers that go
@@ -157,7 +224,7 @@ static bool odin_send(fastboot_link address_to phone, address_any data, positive
 {
         if (empties & ODIN_EMPTY_BEFORE)
                 odin_empty(phone, phone->out);
-        if (!fastboot_send(phone, data, length, milliseconds))
+        if (!odin_send_bulk(phone, data, length, milliseconds))
                 return false;
         if (empties & ODIN_EMPTY_AFTER)
                 odin_empty(phone, phone->out);
@@ -187,7 +254,7 @@ static bool odin_answer(fastboot_link address_to phone, p32 type, p32 millisecon
                         string_address what)
 {
         p8 packet[ODIN_ANSWER];
-        bipolar got = fastboot_transfer(phone, phone->in, packet, ODIN_ANSWER, milliseconds);
+        bipolar got = odin_receive(phone, packet, ODIN_ANSWER, milliseconds);
         p32 answered;
 
         if (got != (bipolar)ODIN_ANSWER)
@@ -241,6 +308,11 @@ static bool odin_begin(fastboot_link address_to phone, odin_session address_to s
         if (!odin_control(phone, ODIN_TYPE_SESSION, ODIN_SESSION_BEGIN, null, ODIN_EMPTY_AFTER) ||
             !odin_answer(phone, ODIN_TYPE_SESSION, ODIN_MS, address_of session->answer, "session begin"))
                 return false;
+        //      Heimdall waits here whatever the answer is, before it asks for a
+        //      part size. Its note that some devices take up to two minutes to
+        //      answer is for that wait, so the user can read it. The wait is at
+        //      the same point here, so the packets come with the same gaps.
+        process_nap_ns(ODIN_BEGIN_WAIT_NS);
         session->part = ODIN_PART_SMALL;
         session->parts = ODIN_PARTS_SMALL;
         session->sequence_ms = ODIN_SEQUENCE_MS;
@@ -341,7 +413,7 @@ static bool odin_pit_read(fastboot_link address_to phone, odin_pit address_to pi
                         string_format(log_error, "odin: the phone would not send PIT part %p\n", (positive)index);
                         return false;
                 }
-                got = fastboot_transfer(phone, phone->in, pit->bytes + at, ask, ODIN_MS);
+                got = odin_receive(phone, pit->bytes + at, ask, ODIN_MS);
                 if (got <= 0)
                 {
                         string_format(log_error, "odin: PIT part %p did not arrive\n", (positive)index);
@@ -614,6 +686,117 @@ static bool odin_interface(string_address text, p32 address_to number, p32 addre
         return good;
 }
 
+//      Takes the interface, letting its kernel driver go first: the driver is
+//      cdc_acm for Samsung's Download Mode, and the release takes ModemManager's
+//      tty with it. DISCONNECT_CLAIM does both where the kernel has it. Older
+//      kernels answer ENOTTY to it, and get DISCONNECT, where ENODATA (no
+//      driver bound) is fine, and then the plain claim. Returns zero, or the
+//      negative errno that stopped it.
+static bipolar odin_take(fastboot_link address_to phone, p32 number)
+{
+        odin_disconnect_claim claim;
+        odin_usbfs_ioctl detach;
+        bipolar result;
+
+        memory_fill(address_of claim, 0, sizeof claim);
+        claim.interface = number;
+        result = (bipolar)system_call_3(syscall(ioctl), (positive)phone->fd, ODIN_DISCONNECT_CLAIM,
+                                        (positive)address_of claim);
+        if (result != -ENOTTY)
+                return result;
+        memory_fill(address_of detach, 0, sizeof detach);
+        detach.interface = number;
+        detach.code = ODIN_DISCONNECT;
+        result = (bipolar)system_call_3(syscall(ioctl), (positive)phone->fd, ODIN_IOCTL, (positive)address_of detach);
+        if (result < 0 && result != -ENODATA)
+                return result;
+        return (bipolar)system_call_3(syscall(ioctl), (positive)phone->fd, FASTBOOT_CLAIM, (positive)address_of number);
+}
+
+//      The errno's name, for the messages that name it.
+static string_address odin_errno_name(bipolar error)
+{
+        switch (-error)
+        {
+        case EBUSY: return "EBUSY";
+        case ENODEV: return "ENODEV";
+        case ENOENT: return "ENOENT";
+        case EINVAL: return "EINVAL";
+        case EHOSTUNREACH: return "EHOSTUNREACH";
+        case EPROTO: return "EPROTO";
+        case EPIPE: return "EPIPE";
+        case ENOMEM: return "ENOMEM";
+        default: return "unnamed";
+        }
+}
+
+//      What the errno usually means for the phone and the host, and what to
+//      do about it. The messages end with it.
+static string_address odin_errno_cause(bipolar error)
+{
+        switch (-error)
+        {
+        case EBUSY: return "Another program has the interface open through usbfs, or a kernel driver is still bound to it. Stop that program, unplug the phone and plug it in again, then try again";
+        case ENOENT:
+        case EINVAL: return "The phone has no such interface or alternate setting: it changed mode after it was found, or its row in mobile/phones names the wrong interface. Plug it in again, and check that row if this repeats";
+        case ENODEV: return "The phone went away while its interface was being set up. Unplug it and plug it in again";
+        case EHOSTUNREACH: return "The phone is not configured: it is suspended, or still starting. Plug it in again and try again";
+        case EPROTO: return "A protocol error on the control transfer: a bad cable, hub or port, or the phone reset in the middle. Use a direct port and a data cable, and plug it in again";
+        case EPIPE: return "The phone stalled the request: it does not take this interface setting";
+        case ENOMEM: return "The host has no memory or USB bandwidth for this interface setting";
+        default: return "The kernel refused the request. Plug the phone in again and try again; the kernel log (dmesg) shows what it saw";
+        }
+}
+
+//      Says that an interface would not be claimed, with the errno and what
+//      it usually means.
+static fn odin_claim_failed(string_address device, string_address interface, bipolar error)
+{
+        string_format(log_error, "odin: cannot claim interface %s of %s (errno %p, %s). %s\n", interface, device,
+                      (positive)(-error), odin_errno_name(error), odin_errno_cause(error));
+}
+
+//      Says that an alternate setting would not be set, with the errno and
+//      what it usually means. The setting is named, so the message says which.
+static fn odin_setting_failed(string_address device, string_address interface, p32 alt, bipolar error)
+{
+        string_format(log_error, "odin: cannot set interface %s of %s to alternate setting %p (errno %p, %s). %s\n",
+                      interface, device, (positive)alt, (positive)(-error), odin_errno_name(error),
+                      odin_errno_cause(error));
+}
+
+//      Opens the phone's device node, takes the interface and sets its
+//      alternate setting. False says why on stderr, and the node is closed.
+static bool odin_open(fastboot_link address_to phone, string_address device, string_address interface, p32 number,
+                      p32 alt)
+{
+        p32 setting[2] = {number, alt};
+        bipolar result;
+
+        phone->fd = system_open_at(AT_FDCWD, device, O_RDWR | O_CLOEXEC);
+        if (phone->fd < 0)
+        {
+                string_format(log_error, "odin: cannot open %s (errno %p): the phone is gone, or this user may not open it\n",
+                              device, (positive)(-phone->fd));
+                return false;
+        }
+        result = odin_take(phone, number);
+        if (result < 0)
+        {
+                odin_claim_failed(device, interface, result);
+                system_close(phone->fd);
+                return false;
+        }
+        result = (bipolar)system_call_3(syscall(ioctl), (positive)phone->fd, ODIN_SETINTERFACE, (positive)address_of setting);
+        if (result < 0)
+        {
+                odin_setting_failed(device, interface, alt, result);
+                system_close(phone->fd);
+                return false;
+        }
+        return true;
+}
+
 typedef enum odin_command
 {
         ODIN_INFO,
@@ -629,7 +812,7 @@ static b32 build_odin(string_address device, string_address interface, string_ad
         odin_session session;
         odin_command kind;
         bool good_out, good_in, ok = false;
-        p32 number, alt, setting[2];
+        p32 number, alt;
 
         if (!odin_interface(interface, address_of number, address_of alt))
                 return build_die("odin: the interface is hex, with an optional :alternate setting after it");
@@ -657,27 +840,8 @@ static b32 build_odin(string_address device, string_address interface, string_ad
         if (kind == ODIN_PIT_OUT && file)
                 return build_die("odin: pit takes one file, the one to write the PIT to");
 
-        phone.fd = system_open_at(AT_FDCWD, device, O_RDWR | O_CLOEXEC);
-        if (phone.fd < 0)
-        {
-                string_format(log_error, "odin: cannot open %s: the phone is gone, or this user may not open it\n", device);
+        if (!odin_open(address_of phone, device, interface, number, alt))
                 return 1;
-        }
-        setting[0] = number;
-        setting[1] = alt;
-        if ((bipolar)system_call_3(syscall(ioctl), (positive)phone.fd, FASTBOOT_CLAIM, (positive)address_of number) < 0)
-        {
-                string_format(log_error, "odin: %s's interface %s is in use, or the phone is gone\n", device, interface);
-                system_close(phone.fd);
-                return 1;
-        }
-        if ((bipolar)system_call_3(syscall(ioctl), (positive)phone.fd, ODIN_SETINTERFACE, (positive)address_of setting) < 0)
-        {
-                string_format(log_error, "odin: %s's interface %s has no alternate setting %p\n", device, interface,
-                              (positive)alt);
-                system_close(phone.fd);
-                return 1;
-        }
 
         if (!odin_handshake(address_of phone))
                 ok = false;
