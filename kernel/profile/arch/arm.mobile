@@ -341,6 +341,16 @@ CONFIG_EFI_VARS_PSTORE=n
 CONFIG_SOFTLOCKUP_DETECTOR=y
 CONFIG_HARDLOCKUP_DETECTOR=y
 CONFIG_DETECT_HUNG_TASK=y
+#       DMA goes through the SMMU on a phone. Qualcomm's firmware does not let a
+#       device bypass it, so with profile/any's passthrough the USB controller's
+#       event buffer, the QUP's DMA reads and the like were written nowhere: dwc3
+#       read zeros ("unknown endpoint event 0") and never answered a host. Lazy
+#       invalidation, as the phones' own kernels run.
+#> overrides CONFIG_IOMMU_DEFAULT_PASSTHROUGH
+CONFIG_IOMMU_DEFAULT_PASSTHROUGH=n
+CONFIG_IOMMU_DEFAULT_DMA_LAZY=y
+CONFIG_IOMMU_DEFAULT_DMA_STRICT=n
+#> cmdline iommu.passthrough=0
 #       KALLSYMS: initcall_blacklist= matches by name, and oopses read by name.
 #> overrides CONFIG_KALLSYMS
 CONFIG_KALLSYMS=y
