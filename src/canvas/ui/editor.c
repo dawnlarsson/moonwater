@@ -2283,7 +2283,7 @@ static void editor_dock_tear_off_cb(int tid, int held_x, int held_y)
         {
                 /* the shell goes on in a terminal window of its own, handed its far end (ui_start_handing); an ended one has nothing to hand */
                 struct editor_tab address_to tab = &editor.tabs[tid];
-                if (editor.count < 2 || tab->pty_fd < 0 || tab->pty_pid <= 0)
+                if (tab->pty_fd < 0 || tab->pty_pid <= 0)
                         return;
                 ui_start_held(held_x, held_y, editor.width, editor.height);
                 if (!ui_start_handing(tab->pty_fd, tab->pty_pid, -1))
@@ -2378,9 +2378,7 @@ static fn editor_command(p32 command)
         else if (command == DOC_CMD_NEW_WINDOW)
                 editor_new_window(null);
         else if (command == DOC_CMD_CLOSE)
-                return; // Ctrl+W disabled (use tab close button or context menu)
-        else if (editor.count > 0 && (command == DOC_CMD_NEXT_TAB || command == DOC_CMD_PREVIOUS_TAB))
-                editor_show_tab(ui_dock_ws_step(&editor.dock, editor.tab, command == DOC_CMD_NEXT_TAB ? 1 : -1));
+                return; // Ctrl+W disabled: Ctrl+Shift+W closes a tab, in every dock (ui_dock_ws_key)
 }
 
 #define EDITOR_RELOAD DOC_CMDS
@@ -2475,6 +2473,8 @@ static b32 editor_close_dlg_event(const struct window_event address_to event)
 static b32 editor_dock_event(const struct window_event address_to event)
 {
         struct ui_dock_ws_ops ops = editor_dock_ops();
+        if (ui_dock_ws_key(&editor.dock, event, &ops))
+                return true;
         return ui_dock_ws_event(&editor.ui, &editor.dock, editor.text_box.x, editor.text_box.y, editor.text_box.w, editor.text_box.h,
                                 editor.width, editor.height, event, &ops);
 }
@@ -2507,6 +2507,8 @@ static b32 editor_event(const struct window_event address_to event)
                         p32 cmd = ui_key_command(event);
                         if (cmd == DOC_CMD_NEW || cmd == DOC_CMD_OPEN || cmd == DOC_CMD_NEW_WINDOW)
                                 return editor_command(cmd), editor.dirty = true, true;
+                        if ((event->flags & (WINDOW_KEY_CONTROL | WINDOW_KEY_SHIFT)) == (WINDOW_KEY_CONTROL | WINDOW_KEY_SHIFT) && ui_key_letter(event) == 't')
+                                return editor_dock_add_cb(-1, false, -1, -1), true; // a tab, as Ctrl+Shift+T opens one in every dock
                 }
                 if (event->type == WINDOW_EVENT_MOTION)
                 {
@@ -2532,8 +2534,6 @@ static b32 editor_event(const struct window_event address_to event)
             (event->flags & (WINDOW_KEY_CONTROL | WINDOW_KEY_SHIFT)) == (WINDOW_KEY_CONTROL | WINDOW_KEY_SHIFT))
         {
                 p32 ch = ui_key_letter(event);
-                if (ch == 't')
-                        return editor_open_terminal(), true;
                 if (ch == 'e')
                         return editor_open_explorer(null), true;
         }

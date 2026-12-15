@@ -8520,13 +8520,6 @@ static unsigned int ui_tab_status_colour(unsigned int status)
         }
 }
 
-static fn ui_tab_status_tint(struct ui address_to ui, const struct ui_box address_to box, unsigned int status, b32 active)
-{
-        if (status == UI_TAB_STATUS_NONE)
-                return;
-        ui_kit_layer_fill(ui, box, ui_tab_status_colour(status), active ? 22 : 16);
-}
-
 static fn ui_tabs_draw(struct ui address_to ui, struct ui_control address_to c)
 {
         UI_CALL();
@@ -32593,7 +32586,6 @@ enum ui_dock_tab_kind
 #define UI_TAB_NO_REORDER 1u
 #define UI_TAB_NO_TEAR_OFF 2u
 #define UI_TAB_NO_DOCK 4u
-#define UI_TAB_TRANSPARENT 8u // the dock draws no ground of its own (no bar, tab or hover fill, no rules): the window shows through, in the ops' ink
 
 struct ui_dock_ws
 {
@@ -32623,8 +32615,7 @@ struct ui_dock_ws_ops
         void (*on_menu)(int tid, int px, int py);
         void (*on_tear_off)(int tid, int held_x, int held_y); // the tab left the window: its window, the pointer at (held_x, held_y) in it
         void (*on_dirty)(void);
-        unsigned int ink, sub, accent; // 0xrrggbb inks for a UI_TAB_TRANSPARENT dock (0: the theme's)
-        unsigned int ground;           // 0xrrggbb under a UI_TAB_TRANSPARENT dock, for a lifted tab's chip (0: the theme's surface)
+        unsigned int ground; // 0xrrggbb the window already shows under the dock (a terminal's glass or cells), or 0: the dock lays the theme's surface
 };
 
 static fn ui_dock_ws_init(struct ui_dock_ws address_to ws)
@@ -32932,6 +32923,37 @@ static int ui_dock_ws_neighbour(const struct ui_dock_ws address_to ws, int tid)
 }
 
 // How far from the workspace's left the top bars' tabs and add buttons reach: the window's grab band starts past it.
+/* The tab keys, every dock's: Ctrl+Tab and Ctrl+Shift+Tab, Ctrl+Page Down and Ctrl+Page Up go to the next and the previous tab in the
+   bars' order; Ctrl+Shift+T opens a tab as the '+' does, in the focused leaf; Ctrl+Shift+W closes the focused tab as its cross does. */
+static b32 ui_dock_ws_key(struct ui_dock_ws address_to ws, const struct window_event address_to event, const struct ui_dock_ws_ops address_to ops)
+{
+        p32 flags = event->flags, key = (p32)event->a;
+        int leaf = ws->active_leaf, tid = -1;
+
+        if (event->type != WINDOW_EVENT_KEY || !(flags & WINDOW_KEY_DOWN) || !(flags & WINDOW_KEY_CONTROL) || (flags & WINDOW_KEY_ALT) ||
+            ops->tab_count <= 0 || ws->root < 0)
+                return false;
+        if (leaf >= 0 && leaf < UI_DOCK_MAX_NODES && ws->nodes[leaf].kind == UI_DOCK_TABS && ws->nodes[leaf].ntabs > 0)
+                tid = (int)ws->nodes[leaf].tabs[ws->nodes[leaf].active < ws->nodes[leaf].ntabs ? ws->nodes[leaf].active : 0];
+        if (key == UI_KEY_TAB || ((key == UI_KEY_PAGE_DOWN || key == UI_KEY_PAGE_UP) && !(flags & WINDOW_KEY_SHIFT)))
+        {
+                int step = key == UI_KEY_TAB ? ((flags & WINDOW_KEY_SHIFT) ? -1 : 1) : key == UI_KEY_PAGE_DOWN ? 1 : -1;
+                if (tid >= 0 && ops->tab_count > 1 && ops->on_focus)
+                {
+                        int to = ui_dock_ws_step(ws, tid, step);
+                        ui_dock_ws_focus_tab(ws, to), ops->on_focus(to, ws->active_leaf);
+                        if (ops->on_dirty)
+                                ops->on_dirty();
+                }
+                return true;
+        }
+        if ((flags & WINDOW_KEY_SHIFT) && ui_key_letter(event) == 't' && ops->on_add)
+                return ops->on_add(leaf, false, -1, -1), true;
+        if ((flags & WINDOW_KEY_SHIFT) && ui_key_letter(event) == 'w' && ops->on_close && tid >= 0)
+                return ops->on_close(tid), true;
+        return false;
+}
+
 static int ui_dock_ws_reach(struct ui address_to ui, struct ui_dock_ws address_to ws, const struct ui_dock_ws_ops address_to ops, int aw, int ah)
 {
         int reach = 0;
@@ -32993,8 +33015,7 @@ static int ui_dock_ws_slot(const struct ui_dock_ws_bar address_to b, int src, in
 
 struct ui_dock_ws_inks
 {
-        unsigned int ground, surf, ink, sub, accent, rim;
-        b32 clear;
+        unsigned int ground, ink, sub, accent;
 };
 
 enum
@@ -33005,11 +33026,27 @@ enum
         UI_DOCK_TAB_CLOSE_HOT = 8,
         UI_DOCK_TAB_PRESSED = 16,
         UI_DOCK_TAB_LIFTED = 32,
-        UI_DOCK_TAB_RULE = 64,
 };
 
 // One tab of a bar at (x, y), tw wide: its ground for its state, its icon and name, and at its right the close cross (shown while
 // active or hovered) or its status dot. A lifted tab (dragged along the bar) is a rounded opaque chip with a rim, over what it crosses.
+/* Every dock's inks, one rule: the tabs sit on the window's ground (or the theme's surface, which the dock lays), and are read in the
+   extreme ink, black or white, whichever is farther from it; the others' names at 9:1 at least; the accent the theme's where it reads
+   at 3:1 on the ground, else the ink. */
+static struct ui_dock_ws_inks ui_dock_ws_inks_for(const struct ui_dock_ws_ops address_to ops)
+{
+        unsigned int ground = ops->ground ? ops->ground & 0xffffffu : ui_role(UI_SURFACE) & 0xffffffu;
+        unsigned int peak = ui_contrast(0xffffffu, ground) >= ui_contrast(0x000000u, ground) ? 0xffffffu : 0x000000u;
+        unsigned int accent = ui_role(UI_ACCENT_BRIGHT) & 0xffffffu;
+
+        return (struct ui_dock_ws_inks){
+            .ground = ground,
+            .ink = peak | 0xff000000u,
+            .sub = (ui_contrast_mix(window_mix(ground, peak, 224), ground, peak, 900) & 0xffffffu) | 0xff000000u,
+            .accent = (ui_contrast(accent, ground) >= 300 ? accent : peak) | 0xff000000u,
+        };
+}
+
 static fn ui_dock_ws_tab_paint(struct ui address_to ui, const struct ui_dock_ws_ops address_to ops, const struct ui_dock_ws_inks address_to c, int tid,
                                int x, int y, int tw, int tab_h, unsigned int state)
 {
@@ -33023,24 +33060,18 @@ static fn ui_dock_ws_tab_paint(struct ui address_to ui, const struct ui_dock_ws_
         if (lifted)
         {
                 struct ui_box chip = ui_box_px(x, y + ui_dev(ui, 2), tw, tab_h - ui_dev(ui, 4), ui_dev(ui, UI_RADIUS) * 256);
-                ui_kit_fill(ui, &chip, (c->clear ? c->ground : c->surf) | 0xff000000u, null);
-                ui_kit_layer_fill(ui, &chip, ink & 0xffffffu, c->clear ? 24 : 14);
+                ui_kit_fill(ui, &chip, c->ground | 0xff000000u, null);
+                ui_kit_layer_fill(ui, &chip, ink & 0xffffffu, 24);
                 ui_kit_ring(ui, &chip, ui_q8(ui, 1), (c->accent & 0xffffffu) | 0xc0000000u);
         }
         else
         {
-                if (act && !c->clear)
-                        ui_fill(ui, x, y, tw, tab_h, c->surf);
-                else if (hovered)
-                        ui_kit_layer_fill(ui, &tbox, ink & 0xffffffu, c->clear ? 28 : 18);
+                if (hovered)
+                        ui_kit_layer_fill(ui, &tbox, ink & 0xffffffu, 28);
                 if (state & UI_DOCK_TAB_PRESSED)
-                        ui_kit_layer_fill(ui, &tbox, ink & 0xffffffu, c->clear ? 20 : 14);
-                if (status != UI_TAB_STATUS_NONE && !c->clear)
-                        ui_tab_status_tint(ui, &tbox, status, act);
+                        ui_kit_layer_fill(ui, &tbox, ink & 0xffffffu, 20);
                 if (state & UI_DOCK_TAB_FOCUSED)
                         ui_fill(ui, x, y, tw, ui_dev(ui, 2), status != UI_TAB_STATUS_NONE ? (ui_tab_status_colour(status) | 0xff000000u) : c->accent);
-                if (state & UI_DOCK_TAB_RULE)
-                        ui_fill(ui, x + tw - 1, y + ui_dev(ui, 7), 1, tab_h - ui_dev(ui, 14), c->rim);
         }
         if (ops->tab_icon)
                 ops->tab_icon(ui, tid, x + pad, y + (tab_h - icon_sz) / 2, icon_sz, act ? ink : sub);
@@ -33072,25 +33103,13 @@ static fn ui_dock_ws_draw(struct ui address_to ui, struct ui_dock_ws address_to 
                           const struct ui_dock_ws_ops address_to ops)
 {
         int tab_h = ui_dev(ui, 32), gutter = ui_dock_ws_gutter(ui);
-        unsigned int bar_bg = ui_role(UI_SURFACE_CONTAINER) | 0xff000000u;
-        struct ui_dock_ws_inks c = {
-            .surf = ui_role(UI_SURFACE) | 0xff000000u,
-            .ink = ui_role(UI_ON_SURFACE) | 0xff000000u,
-            .sub = ui_role(UI_ON_SURFACE_VARIANT) | 0xff000000u,
-            .accent = ui_role(UI_ACCENT_BRIGHT) | 0xff000000u,
-            .rim = ui_tone(ui_role(UI_OUTLINE_VARIANT) & 0xffffffu, 120),
-            .clear = (ws->flags & UI_TAB_TRANSPARENT) != 0,
-        };
+        struct ui_dock_ws_inks c = ui_dock_ws_inks_for(ops);
 
-        if (c.clear && ops->ink)
-                c.ink = ops->ink | 0xff000000u, c.sub = (ops->sub ? ops->sub : ops->ink) | 0xff000000u,
-                c.accent = (ops->accent ? ops->accent : ops->ink) | 0xff000000u;
-        c.ground = c.clear && ops->ground ? ops->ground & 0xffffffu : c.surf & 0xffffffu;
         if (ws->root < 0 || ws->root >= UI_DOCK_MAX_NODES)
                 return;
         ui_dock_layout(ws->nodes, (ui_u32)ws->root, aw, ah, gutter, ws->rects);
-        if (!c.clear)
-                ui_fill(ui, ax, ay, aw, ah, bar_bg);
+        if (!ops->ground)
+                ui_fill(ui, ax, ay, aw, ah, c.ground | 0xff000000u);
 
         for (int i = 0; i < UI_DOCK_MAX_NODES; i++)
         {
@@ -33101,8 +33120,6 @@ static fn ui_dock_ws_draw(struct ui address_to ui, struct ui_dock_ws address_to 
                 int rx = ax + b.rx, ry = ay + b.ry, rw = b.rw, rh = ws->rects[i * 4 + 3], bar_right = ax + b.right;
                 if (rw <= 0 || rh <= 0)
                         continue;
-                if (!c.clear)
-                        ui_fill(ui, rx, ry, rw, tab_h, bar_bg);
 
                 /* While a tab is dragged along this bar the bar shows the order a drop would make: the others closed up around a gap
                    where it would land, and the tab itself lifted under the pointer, kept on the bar. */
@@ -33140,8 +33157,7 @@ static fn ui_dock_ws_draw(struct ui address_to ui, struct ui_dock_ws address_to 
                         b32 act = k == (int)n->active, hovered = !ws->dragging && ws->hover_node == i && ws->hover_tab == k;
                         unsigned int state = (act ? UI_DOCK_TAB_ACTIVE : 0u) | (act && i == ws->active_leaf ? UI_DOCK_TAB_FOCUSED : 0u) |
                                              (hovered ? UI_DOCK_TAB_HOVERED : 0u) | (hovered && ws->hover_close ? UI_DOCK_TAB_CLOSE_HOT : 0u) |
-                                             (!ws->dragging && ws->drag_tab == tid ? UI_DOCK_TAB_PRESSED : 0u) |
-                                             (!c.clear && !act && at + 1 < count && order[at + 1] >= 0 && order[at + 1] != (int)n->active ? UI_DOCK_TAB_RULE : 0u);
+                                             (!ws->dragging && ws->drag_tab == tid ? UI_DOCK_TAB_PRESSED : 0u);
                         ui_dock_ws_tab_paint(ui, ops, &c, tid, cur_x, ry, tw, tab_h, state);
                         cur_x += tw;
                 }
@@ -33151,12 +33167,10 @@ static fn ui_dock_ws_draw(struct ui address_to ui, struct ui_dock_ws address_to 
                         if (ws->hover_add == i)
                         {
                                 struct ui_box ap = ui_box_px(cur_x + (tab_h - pill) / 2, ry + (tab_h - pill) / 2, pill, pill, (pill / 2) * 256);
-                                ui_kit_layer_fill(ui, &ap, c.ink & 0xffffffu, c.clear ? 36 : 28);
+                                ui_kit_layer_fill(ui, &ap, c.ink & 0xffffffu, 36);
                         }
                         ui_icon(ui, UI_ICON_PLUS, cur_x + (tab_h - plus_sz) / 2, ry + (tab_h - plus_sz) / 2, plus_sz, 0, ws->hover_add == i ? c.ink : c.sub);
                 }
-                if (!c.clear)
-                        ui_fill(ui, rx, ry + tab_h - 1, rw, 1, c.rim);
 
                 int act_tid = (int)n->tabs[n->active < n->ntabs ? n->active : 0];
                 if (ops->tab_draw && act_tid >= 0 && act_tid < ops->tab_count && rh > tab_h)
@@ -33222,7 +33236,7 @@ static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_t
                         if (ws->dragging)
                         {
                                 ws->tear_off = false, ws->drop_idx = -1;
-                                if (!(ws->flags & UI_TAB_NO_TEAR_OFF) && ops->on_tear_off &&
+                                if (!(ws->flags & UI_TAB_NO_TEAR_OFF) && ops->on_tear_off && ops->tab_count > 1 &&
                                     ((int)event->a < 0 || (int)event->b < 0 || (int)event->a >= win_w || (int)event->b >= win_h))
                                 {
                                         /* out of the window: the tab is a window of its own at once, under the pointer where the tab

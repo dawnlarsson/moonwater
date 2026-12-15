@@ -389,10 +389,10 @@ static bipolar terminal_dump_screen(void)
 }
 
 /* A tab dragged out of the window goes on in a window of its own: the new terminal is handed the tab's far end and shell (-p FD,PID)
-   and draws what the shell draws next, the shell being told of its new size. The last tab is never torn off (terminal_dock_ops). */
+   and draws what the shell draws next, the shell being told of its new size. The last tab is never torn off (ui_dock_ws_event). */
 static void terminal_tab_tear_off_cb(int tid, int held_x, int held_y)
 {
-        if (tid < 0 || tid >= terminal_tabs.count || terminal_tabs.count <= 1)
+        if (tid < 0 || tid >= terminal_tabs.count)
                 return;
         if (tid == terminal_tabs.active)
                 terminal_tab_save(tid);
@@ -1411,7 +1411,7 @@ static void terminal_tabs_paint(unsigned int address_to whole, const struct wind
         }
 
         unsigned int tbh = terminal_tab_bar_h(), grid_end = terminal.pad + COLUMNS * terminal.cell_w;
-        unsigned int paper, ink, sub;
+        unsigned int paper;
         struct ui kit = terminal_kit(whole);
         struct ui_dock_ws_ops ops = terminal_dock_ops();
 
@@ -1423,16 +1423,8 @@ static void terminal_tabs_paint(unsigned int address_to whole, const struct wind
         if (terminal.width > grid_end)
                 terminal_fill(whole, (int)grid_end, 0, terminal.width - grid_end, tbh, terminal_ground(frame, 0, COLUMNS - 1), false);
         paper = terminal_ground(frame, 0, 0) & 0xffffffu;
-        {
-                unsigned int peak = ui_contrast(0xffffffu, paper) >= ui_contrast(0x000000u, paper) ? 0xffffffu : 0x000000u;
-
-                /* the front tab's name in the extreme ink (black or white, whichever is farther from the ground), the others at 9:1 at
-                   least: the ground told is the glass's mean, and what shows through under the bar can be lighter or darker than it */
-                ink = peak;
-                sub = ui_contrast_mix(window_mix(paper, ink, 224), paper, peak, 900) & 0xffffffu;
-        }
-        ops.ink = ink ? ink : 0x010101u, ops.sub = sub ? sub : 0x010101u, ops.accent = ops.ink, ops.ground = paper ? paper : 0x010101u;
-        terminal_tabs.dock.flags |= UI_TAB_TRANSPARENT | UI_TAB_NO_DOCK;
+        ops.ground = paper ? paper : 0x010101u; // the glass's mean, or the cells' paper: the dock reads its inks from it (ui_dock_ws_inks_for)
+        terminal_tabs.dock.flags |= UI_TAB_NO_DOCK;
         ui_dock_ws_draw(&kit, &terminal_tabs.dock, 0, 0, (int)terminal.width, (int)tbh, &ops);
 }
 
@@ -2942,27 +2934,13 @@ static b32 terminal_on_event(const struct window_event address_to event)
 {
         int zoom = ui_zoom_key(event);
 
-        if (event->type == WINDOW_EVENT_KEY && (event->flags & WINDOW_KEY_DOWN) && !terminal.reading)
-        {
-                if ((event->flags & (WINDOW_KEY_CONTROL | WINDOW_KEY_SHIFT)) == (WINDOW_KEY_CONTROL | WINDOW_KEY_SHIFT))
-                {
-                        p32 ch = ui_key_letter(event);
-                        if (ch == 't')
-                                return terminal_tab_new(), true;
-                        if (ch == 'w' && terminal_tabs.count > 1)
-                                return terminal_tab_close(terminal_tabs.active), true;
-                }
-                if ((event->flags & WINDOW_KEY_CONTROL) && event->a == 15 && terminal_tabs.count > 1) // Ctrl+Tab
-                {
-                        int step = (event->flags & WINDOW_KEY_SHIFT) ? -1 : 1;
-                        return terminal_tab_switch(ui_dock_ws_step(&terminal_tabs.dock, terminal_tabs.active, step)), true;
-                }
-        }
         if (!terminal.reading && terminal_tabs.count > 0)
         {
                 struct ui_dock_ws_ops ops = terminal_dock_ops();
                 unsigned int tbh = terminal_tab_bar_h();
-                terminal_tabs.dock.flags |= UI_TAB_TRANSPARENT | UI_TAB_NO_DOCK;
+                terminal_tabs.dock.flags |= UI_TAB_NO_DOCK;
+                if (ui_dock_ws_key(&terminal_tabs.dock, event, &ops))
+                        return true;
                 if (ui_dock_ws_event(&terminal.ui, &terminal_tabs.dock, 0, 0, (int)terminal.width, (int)tbh,
                                      (int)terminal.width, (int)terminal.height, event, &ops))
                         return true;
