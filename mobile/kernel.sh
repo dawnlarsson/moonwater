@@ -147,7 +147,7 @@ apply() {
         trap 'rm -f "$wanted" "$stale" "$pairs" "$list"' EXIT
 
         #       Every family's files as "directory TAB path", in the order they
-        #       are laid, with each path named once.
+        #       are laid; a path two families share is checked below.
         for family in $families; do
                 root=mobile/devices/$family/kernel
                 [ -d "$root" ] || die "no $root"
@@ -159,7 +159,24 @@ apply() {
         done
         dups=$(cut -d "$tab" -f2 "$pairs" | LC_ALL=C sort | uniq -d | tr '\n' ' ')
         dups=${dups% }
-        [ -z "$dups" ] || die "in more than one family: $dups"
+        #       A file more than one family carries (a binding header two SoC
+        #       families share) is laid once when every copy is the same bytes;
+        #       copies that differ would leave the kernel whichever came last.
+        differ=""
+        for path in $dups; do
+                first=""
+                for family in $families; do
+                        copy=mobile/devices/$family/kernel/$path
+                        [ -f "$copy" ] || continue
+                        if [ -z "$first" ]; then
+                                first=$copy
+                        elif ! cmp -s "$first" "$copy"; then
+                                differ="$differ $path"
+                                break
+                        fi
+                done
+        done
+        [ -z "$differ" ] || die "in more than one family, and not the same:$differ"
         cut -d "$tab" -f2 "$pairs" | LC_ALL=C sort -u > "$wanted"
 
         #       What an earlier build copied and nothing names now. The old
