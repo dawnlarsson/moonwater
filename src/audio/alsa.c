@@ -702,6 +702,7 @@ struct audio_card
 {
         long number;
         char id[17], name[33], longname[81];
+        char driver[17];
         long devices;
         struct
         {
@@ -773,6 +774,7 @@ AUDIO_API long audio_cards_scan(struct audio_card *cards, long room)
                 audio_alsa_text(card->id, info.id, sizeof(card->id));
                 audio_alsa_text(card->name, info.name, sizeof(card->name));
                 audio_alsa_text(card->longname, info.longname, sizeof(card->longname));
+                audio_alsa_text(card->driver, info.driver, sizeof(card->driver));
                 while (card->devices < AUDIO_ALSA_DEVICES && audio_sys_ioctl((int)fd, AUDIO_ALSA_PCM_NEXT_DEVICE, &device) == 0 && device >= 0 && device < 256)
                 {
                         struct audio_alsa_pcm_info pcm;

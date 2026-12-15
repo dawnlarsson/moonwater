@@ -62,6 +62,7 @@
 #define AUDIO_STATE_DEVICE_MIRROR 8u     // an output the person asked to play what the output plays, besides it (/root/audio.mirror)
 #define AUDIO_STATE_DEVICE_MIRRORING 16u // and it does now
 #define AUDIO_STATE_DEVICE_VIRTUAL 32u   // no card: the loopback microphone, a source programs record what plays from while it is mirrored to
+#define AUDIO_STATE_DEVICE_EARPIECE 64u  // a phone's earpiece: heard in a call only, so it is never the output that plays by itself
 
 // Why the output is the one that plays (output_why).
 #define AUDIO_STATE_WHY_CHOSEN 1u // the person chose it (moonwater audio device)

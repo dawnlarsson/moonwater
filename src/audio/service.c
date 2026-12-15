@@ -40,6 +40,7 @@
 
 #include "mix.c"
 #include "alsa.c"
+#include "ucm.c"
 #include "pulse.c"
 #include "state.c"
 #include "graph.c"
@@ -174,7 +175,7 @@ static struct
         struct audio_input
         {
                 int used, failed, opening, wired;
-                long slot, card, device;
+                long slot, card, device, route; // route: the UCM route opened first (-1 for a PCM device)
                 char name[PULSE_NAME], description[PULSE_DESCRIPTION];
                 struct audio_pcm pcm;
                 positive idle_since, retry_at;
@@ -260,6 +261,7 @@ static struct
         unsigned char mirror_bytes[AUDIO_BLOCK * AUDIO_CHANNELS_MAX * 4];
         struct audio_mixer_report hw;   // what was found and done to the output card's mixer when it was opened
         unsigned int pick_why, why;     // why the card last looked at is the best, and why the one open plays (AUDIO_STATE_WHY_*)
+        long pick_route;                // the UCM route of the output picked (its index in the card's routing), or -1 for a PCM device
         int hw_done, leave_mixer, test; // the report is of this open; -M leaves the mixer as the card has it; -t is the tone
         int input_internal;             // set while the service itself changes the sources, so the host's notice of it is not taken for the person's choice
         char wanted_source[PULSE_NAME]; // the person's choice of default source, "" for the best there is
@@ -441,8 +443,14 @@ static void audio_say_text(string_address what, const char *text)
 
 /* ---- the card ---- */
 
-// "<prefix><card id>.<device>" with the characters a name may have.
-static void audio_device_name(char *to, long room, const char *prefix, const struct audio_card *card, long device)
+// The characters a device's name may have: a letter lowercased, a digit, _ or -, anything else an underscore.
+static char audio_name_char(char c)
+{
+        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' ? c : (c >= 'A' && c <= 'Z') ? (char)(c + 32) : '_';
+}
+
+// "<prefix><card id>.<tail>", the tail as given (a device's PCM number, or a UCM device's name).
+static void audio_device_label(char *to, long room, const char *prefix, const struct audio_card *card, const char *tail)
 {
         long at = 0;
 
@@ -455,15 +463,19 @@ static void audio_device_name(char *to, long room, const char *prefix, const str
         for (; *prefix && at < room - 4; prefix++)
                 to[at++] = *prefix;
         for (long i = 0; card->id[i] && at < room - 4; i++)
-        {
-                char c = card->id[i];
-
-                to[at++] = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' ? c : (c >= 'A' && c <= 'Z') ? (char)(c + 32) : '_';
-        }
+                to[at++] = audio_name_char(card->id[i]);
         to[at++] = '.';
-        to[at++] = (char)('0' + device / 10 % 10);
-        to[at++] = (char)('0' + device % 10);
+        for (; *tail && at < room - 1; tail++)
+                to[at++] = audio_name_char(*tail);
         to[at] = 0;
+}
+
+// "<prefix><card id>.NN" for a PCM device number NN.
+static void audio_device_name(char *to, long room, const char *prefix, const struct audio_card *card, long device)
+{
+        char digits[3] = {(char)('0' + device / 10 % 10), (char)('0' + device % 10), 0};
+
+        audio_device_label(to, room, prefix, card, digits);
 }
 
 
@@ -495,63 +507,169 @@ static int audio_is_hdmi(const char *label)
         return string_search_folded((string_address)label, (string_address) "hdmi") != null;
 }
 
+// The reason an output of this rank is the one that plays (AUDIO_STATE_WHY_*): the rank is alsa.c's audio_output_rank.
+static unsigned int audio_rank_why(long rank)
+{
+        return rank == 6 ? AUDIO_STATE_WHY_ANALOG : rank == 5 ? AUDIO_STATE_WHY_DISPLAY : rank == 4 ? AUDIO_STATE_WHY_HDMI : AUDIO_STATE_WHY_NOTHING;
+}
+
+// The best output so far: its card (an index in the scan), its PCM device, its UCM route (-1 for a PCM device), its rank and reason,
+// and the name and description it is listed by.
+struct audio_pick
+{
+        long card, pcm, route, rank;
+        unsigned int why;
+        char listed[PULSE_NAME], description[PULSE_DESCRIPTION];
+};
+
+// One output as it is offered: its listed name, the names its description is made of, the card and PCM device, its UCM route (or -1),
+// the rank the card gives it, and its flags.
+struct audio_candidate
+{
+        const char *listed, *card_name, *label;
+        long number, pcm, route, automatic;
+        unsigned int flags;
+};
+
+/*
+        Lists an output (its name, its description and its flags) and offers it to the pick: the one the person chose by name wins,
+        then the one -d names, else the rank the card gives it; of equal ranks the first is kept.
+*/
+static void audio_pick_offer(struct audio_pick *best, long index, const struct audio_candidate *c)
+{
+        int at = audio_service.device_count;
+        long rank = c->automatic;
+        unsigned int why = audio_rank_why(c->automatic);
+
+        audio_rows_fit((void **)&audio_service.devices, &audio_service.device_room, at + 2, (long)sizeof(audio_service.devices[0]));
+        memory_zero(&audio_service.devices[at], sizeof(audio_service.devices[at]));
+        pulse_copy(audio_service.devices[at].name, sizeof(audio_service.devices[at].name), c->listed);
+        audio_describe(audio_service.devices[at].description, sizeof(audio_service.devices[at].description), c->card_name, c->label);
+        audio_service.devices[at].flags = c->flags;
+        audio_service.device_count++;
+        if (audio_service.card >= 0 && c->number == audio_service.card && (audio_service.device < 0 || c->pcm == audio_service.device))
+                rank = 90, why = AUDIO_STATE_WHY_NAMED;
+        if (audio_service.wanted_device[0] && audio_text_equal(audio_service.wanted_device, c->listed))
+                rank = 100, why = AUDIO_STATE_WHY_CHOSEN;
+        if (rank > best->rank || (rank == best->rank && rank >= 90 && best->card < 0))
+        {
+                best->rank = rank;
+                best->card = index;
+                best->pcm = c->pcm;
+                best->route = c->route;
+                best->why = why;
+                pulse_copy(best->listed, sizeof(best->listed), c->listed);
+                audio_describe(best->description, sizeof(best->description), c->card_name, c->label);
+        }
+}
+
+// The flags of a routed output: an earpiece (heard in a call only), or one whose jack says nothing is plugged in.
+static unsigned int audio_ucm_flags(long card, long k, long rank)
+{
+        if (audio_ucm_earpiece(card, k))
+                return AUDIO_STATE_DEVICE_EARPIECE;
+        return rank > 0 && rank <= 3 ? AUDIO_STATE_DEVICE_UNPLUGGED : 0;
+}
+
+// Loads a card's UCM routing (a phone or a tablet's card) and logs once what its file had that was not read. Answers its devices.
+static long audio_routing_load(const struct audio_card *card)
+{
+        long devices = audio_ucm_load(card), first = 0, count = audio_ucm_new_notes(card->number, &first);
+
+        for (long k = first; k < first + count; k++)
+                audio_say_text("routing:", audio_ucm_note_text(card->number, k));
+        return devices;
+}
+
+// A card's PCM playback devices, as they are: each is an output, ranked by what the card says is plugged in.
+static void audio_pcm_outputs(struct audio_pick *best, const struct audio_card *card, long index)
+{
+        struct audio_jacks jacks;
+        int looked = 0;
+
+        for (long d = 0; d < card->devices; d++)
+        {
+                char listed[PULSE_NAME];
+                struct audio_candidate c;
+
+                if (!card->device[d].playback)
+                        continue;
+                if (!looked)
+                {
+                        audio_jacks_read(card->number, &jacks);
+                        looked = 1;
+                }
+                audio_device_name(listed, sizeof(listed), "alsa_output.", card, card->device[d].device);
+                memory_zero(&c, sizeof(c));
+                c.listed = listed;
+                c.card_name = card->name;
+                c.label = card->device[d].name;
+                c.number = card->number;
+                c.pcm = card->device[d].device;
+                c.route = -1;
+                c.automatic = audio_output_rank(&jacks, audio_is_hdmi(card->device[d].name), card->device[d].device);
+                c.flags = c.automatic <= 3 ? AUDIO_STATE_DEVICE_UNPLUGGED : 0;
+                audio_pick_offer(best, index, &c);
+        }
+}
+
+// A card's UCM outputs: each is listed by its name in the routing, on its PCM, and is routed when it is picked.
+static void audio_ucm_outputs(struct audio_pick *best, const struct audio_card *card, long index)
+{
+        for (long k = 0; audio_ucm_device_of(card->number, k); k++)
+        {
+                const struct audio_ucm_device *u = audio_ucm_device_of(card->number, k);
+                const char *label = audio_ucm_text(card->number, u->name);
+                char listed[PULSE_NAME];
+                struct audio_candidate c;
+
+                if (!u->output)
+                        continue;
+                audio_device_label(listed, sizeof(listed), "alsa_output.", card, label);
+                memory_zero(&c, sizeof(c));
+                c.listed = listed;
+                c.card_name = card->name;
+                c.label = label;
+                c.number = card->number;
+                c.pcm = u->pcm;
+                c.route = k;
+                c.automatic = audio_ucm_rank(card->number, k);
+                c.flags = audio_ucm_flags(card->number, k, c.automatic);
+                audio_pick_offer(best, index, &c);
+        }
+}
+
+// The outputs of one card: its UCM outputs when its routing has some (a phone), else its PCM playback devices.
+static void audio_card_outputs(struct audio_pick *best, const struct audio_card *card, long index)
+{
+        if (audio_routing_load(card) > 0 && audio_ucm_count(card->number, 1) > 0)
+                audio_ucm_outputs(best, card, index);
+        else
+                audio_pcm_outputs(best, card, index);
+}
+
 /*
         Looks at the cards: the list of playback devices is made (what the page shows, and what a choice may name), and
         one is picked: the one the person chose by name, else the one -d names, else the best placed to be heard by what the
         cards say is plugged in (alsa.c, audio_output_rank: an analog or USB output that can be heard, then an HDMI or
         DisplayPort output with a display in it, then one that cannot say, then analog with nothing in any jack, then a pin
-        with no display), the first of them. The devices with nothing plugged in are marked, and the reason for the pick is
-        kept for the page. 0 when there is none.
+        with no display), the first of them. A phone's card lists its UCM outputs instead (ucm.c), and the earpiece among them is
+        never picked by itself. The devices with nothing plugged in are marked, and the reason for the pick is kept for the page.
+        0 when there is none.
 */
 static int audio_card_pick(long *card_out, long *device_out, char *name, long name_room, char *description, long description_room)
 {
         static struct audio_card cards[AUDIO_ALSA_CARDS];
-        long found = audio_cards_scan(cards, AUDIO_ALSA_CARDS), best = -1, best_device = -1, best_rank = 0;
-        unsigned int best_why = 0;
+        long found = audio_cards_scan(cards, AUDIO_ALSA_CARDS);
+        struct audio_pick best;
 
+        memory_zero(&best, sizeof(best));
+        best.card = -1;
+        best.route = -1;
         audio_service.device_count = 0;
+        audio_service.pick_route = -1;
         for (long i = 0; i < found; i++)
-        {
-                struct audio_jacks jacks;
-                int looked = 0;
-
-                for (long d = 0; d < cards[i].devices; d++)
-                {
-                        char listed[PULSE_NAME];
-                        long rank, automatic;
-                        unsigned int why;
-                        int at = audio_service.device_count;
-
-                        if (!cards[i].device[d].playback)
-                                continue;
-                        if (!looked)
-                        {
-                                audio_jacks_read(cards[i].number, &jacks);
-                                looked = 1;
-                        }
-                        automatic = audio_output_rank(&jacks, audio_is_hdmi(cards[i].device[d].name), cards[i].device[d].device);
-                        why = automatic == 6 ? AUDIO_STATE_WHY_ANALOG : automatic == 5 ? AUDIO_STATE_WHY_DISPLAY : automatic == 4 ? AUDIO_STATE_WHY_HDMI : AUDIO_STATE_WHY_NOTHING;
-                        audio_device_name(listed, sizeof(listed), "alsa_output.", cards + i, cards[i].device[d].device);
-                        audio_rows_fit((void **)&audio_service.devices, &audio_service.device_room, at + 2, (long)sizeof(audio_service.devices[0]));
-                        memory_zero(&audio_service.devices[at], sizeof(audio_service.devices[at]));
-                        pulse_copy(audio_service.devices[at].name, sizeof(audio_service.devices[at].name), listed);
-                        audio_describe(audio_service.devices[at].description, sizeof(audio_service.devices[at].description), cards[i].name, cards[i].device[d].name);
-                        audio_service.devices[at].flags = automatic <= 3 ? AUDIO_STATE_DEVICE_UNPLUGGED : 0;
-                        audio_service.device_count++;
-                        rank = automatic;
-                        if (audio_service.card >= 0 && cards[i].number == audio_service.card && (audio_service.device < 0 || cards[i].device[d].device == audio_service.device))
-                                rank = 90, why = AUDIO_STATE_WHY_NAMED;
-                        if (audio_service.wanted_device[0] && audio_text_equal(audio_service.wanted_device, listed))
-                                rank = 100, why = AUDIO_STATE_WHY_CHOSEN;
-                        if (rank > best_rank || (rank == best_rank && rank >= 90 && best < 0))
-                        {
-                                best_rank = rank;
-                                best = i;
-                                best_device = d;
-                                best_why = why;
-                        }
-                }
-        }
+                audio_card_outputs(&best, cards + i, i);
         // The loopback microphone is listed with the outputs (it is wired into as an output is), never picked to play on.
         audio_rows_fit((void **)&audio_service.devices, &audio_service.device_room, audio_service.device_count + 1, (long)sizeof(audio_service.devices[0]));
         {
@@ -562,15 +680,37 @@ static int audio_card_pick(long *card_out, long *device_out, char *name, long na
                 pulse_copy(loop->description, sizeof(loop->description), AUDIO_LOOPBACK_DESCRIPTION);
                 loop->flags = AUDIO_STATE_DEVICE_VIRTUAL;
         }
-        if (best < 0)
+        if (best.card < 0)
                 return 0;
-        audio_service.pick_why = best_why;
+        audio_service.pick_why = best.why;
+        audio_service.pick_route = best.route;
         // A choice of the person's that is not there (the card is unplugged) is not a reason for no sound: the first is used.
-        *card_out = cards[best].number;
-        *device_out = cards[best].device[best_device].device;
-        audio_device_name(name, name_room, "alsa_output.", cards + best, *device_out);
-        audio_describe(description, description_room, cards[best].name, cards[best].device[best_device].name);
+        *card_out = cards[best.card].number;
+        *device_out = best.pcm;
+        pulse_copy(name, name_room, best.listed);
+        pulse_copy(description, description_room, best.description);
         return 1;
+}
+
+// A UCM device is routed (its verb and switches are written) before its PCM is opened. A route that does not take is logged, and the
+// PCM is opened all the same. A PCM device (route -1) is left as it is.
+static void audio_ucm_apply(long card, long route)
+{
+        long failed;
+
+        if (route < 0)
+                return;
+        failed = audio_ucm_route(card, route);
+        if (failed < 0)
+        {
+                string_format(log, "audio: the routing of %s is not written (error %p)\n", audio_ucm_name(card, route), (positive)(-failed));
+                log_flush();
+        }
+        else if (failed > 0)
+        {
+                string_format(log, "audio: %p switches of the routing of %s did not take, the first is %s\n", (positive)failed, audio_ucm_name(card, route), audio_ucm_failed_name(card));
+                log_flush();
+        }
 }
 
 // A meter's 16-bit value of a peak (0 to 1 of full scale), clipped at the top.
@@ -621,7 +761,10 @@ static int audio_output_open(long asked_rate, int low)
         if (!audio_service.no_card && audio_card_pick(&card, &device, name, sizeof(name), description, sizeof(description)))
         {
                 struct audio_pcm pcm;
-                long result = audio_pcm_open_fill(&pcm, card, device, AUDIO_ALSA_PLAYBACK, asked_rate, period, -1, fill);
+                long result;
+
+                audio_ucm_apply(card, audio_service.pick_route);
+                result = audio_pcm_open_fill(&pcm, card, device, AUDIO_ALSA_PLAYBACK, asked_rate, period, -1, fill);
 
                 if (result == 0)
                 {
@@ -2208,9 +2351,45 @@ static void audio_clock_pass(void)
 
 struct audio_found
 {
-        long card, device;
+        long card, device, route;
         char name[PULSE_NAME], description[PULSE_DESCRIPTION];
 };
+
+// A card's PCM capture devices, as they are.
+static int audio_pcm_inputs(struct audio_found *found, int room, int count, const struct audio_card *card)
+{
+        for (long d = 0; d < card->devices && count < room; d++)
+                if (card->device[d].capture)
+                {
+                        found[count].card = card->number;
+                        found[count].device = card->device[d].device;
+                        found[count].route = -1;
+                        audio_device_name(found[count].name, sizeof(found[count].name), "alsa_input.", card, card->device[d].device);
+                        audio_describe(found[count].description, sizeof(found[count].description), card->name, card->device[d].name);
+                        count++;
+                }
+        return count;
+}
+
+// A card's UCM capture devices: each is listed by its name in the routing, on its PCM, and is routed when it is opened.
+static int audio_ucm_inputs(struct audio_found *found, int room, int count, const struct audio_card *card)
+{
+        for (long k = 0; audio_ucm_device_of(card->number, k) && count < room; k++)
+        {
+                const struct audio_ucm_device *u = audio_ucm_device_of(card->number, k);
+                const char *label = audio_ucm_text(card->number, u->name);
+
+                if (u->output)
+                        continue;
+                found[count].card = card->number;
+                found[count].device = u->pcm;
+                found[count].route = k;
+                audio_device_label(found[count].name, sizeof(found[count].name), "alsa_input.", card, label);
+                audio_describe(found[count].description, sizeof(found[count].description), card->name, label);
+                count++;
+        }
+        return count;
+}
 
 // The capture devices there are, at most room of them, in the order of the cards.
 static int audio_inputs_scan(struct audio_found *found, int room)
@@ -2220,17 +2399,15 @@ static int audio_inputs_scan(struct audio_found *found, int room)
         int count = 0;
 
         for (long i = 0; i < n; i++)
-                for (long d = 0; d < cards[i].devices && count < room; d++)
-                        if (cards[i].device[d].capture)
-                        {
-                                found[count].card = cards[i].number;
-                                found[count].device = cards[i].device[d].device;
-                                audio_device_name(found[count].name, sizeof(found[count].name), "alsa_input.", cards + i, cards[i].device[d].device);
-                                audio_describe(found[count].description, sizeof(found[count].description), cards[i].name, cards[i].device[d].name);
-                                count++;
-                        }
+        {
+                if (audio_routing_load(cards + i) > 0 && audio_ucm_count(cards[i].number, 0) > 0)
+                        count = audio_ucm_inputs(found, room, count, cards + i);
+                else
+                        count = audio_pcm_inputs(found, room, count, cards + i);
+        }
         return count;
 }
+
 
 static void audio_input_close(int k)
 {
@@ -2347,6 +2524,7 @@ static void audio_inputs_pass(int first)
                         audio_service.input[free_at].slot = slot;
                         audio_service.input[free_at].card = found[f].card;
                         audio_service.input[free_at].device = found[f].device;
+                        audio_service.input[free_at].route = found[f].route;
                         audio_service.input[free_at].pcm.fd = -1;
                         pulse_copy(audio_service.input[free_at].name, sizeof(audio_service.input[free_at].name), found[f].name);
                         pulse_copy(audio_service.input[free_at].description, sizeof(audio_service.input[free_at].description), found[f].description);
@@ -2619,6 +2797,7 @@ static int audio_job_start(int kind, int k)
         {
                 audio_service.job.card = audio_service.input[k].card;
                 audio_service.job.device = audio_service.input[k].device;
+                audio_ucm_apply(audio_service.job.card, audio_service.input[k].route);
         }
         else
                 audio_service.job.pcm = audio_service.input[k].pcm;
