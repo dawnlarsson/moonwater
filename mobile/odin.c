@@ -18,7 +18,9 @@
         kernel driver go), so the machine needs no Samsung tools. Before the
         interface is claimed, whatever kernel driver is bound to it is let go:
         cdc_acm, which Samsung's Download Mode is, and with it the tty
-        ModemManager may hold.
+        ModemManager may hold. The run does not bind it again: a phone that
+        reboots re-enumerates with its own drivers, and one that stays in
+        Download Mode is not given a serial port it would only be probed on.
 
         The exchange is Heimdall's (github.com/Benjamin-Dobell/Heimdall):
         BridgeManager.cpp for the order of the packets and the zero-length
@@ -38,10 +40,13 @@
         1), the sequence's bytes, the PIT entry's device type and, for the
         phone, its identifier.
 
-        The part size is the phone's answer to the session's begin word, and
-        Heimdall reads that word as whether the phone allows a larger part.
-        Zero keeps the 128 KiB parts. Anything else is answered by asking for
-        1 MiB parts at once, which the phone must accept with zero.
+        The begin word asks for the protocol version the phone speaks, and the
+        answer carries that version in its high half (the low half is two bytes
+        Samsung has not named). Version 0 and 1 keep the 128 KiB parts. Version
+        2 and up are answered by asking for 1 MiB parts at once, which the phone
+        must accept with zero. Heimdall sends a zero begin word and reads any
+        non-zero answer as "larger parts"; the begin word and the version
+        reading here are Thor's.
 */
 
 //      The ioctl that sets an interface's alternate setting: _IOR('U', 4, the
@@ -59,6 +64,11 @@
 #define ODIN_DISCONNECT_CLAIM 0x8108551bu
 #define ODIN_IOCTL 0xc0105512u
 #define ODIN_DISCONNECT 0x5516u
+
+//      A stalled endpoint's halt is cleared with CLEAR_HALT (an endpoint
+//      address), and the device is reset with RESET, both from the same header.
+#define ODIN_CLEAR_HALT 0x80045515u
+#define ODIN_RESET 0x5514u
 
 typedef struct odin_disconnect_claim
 {
@@ -114,19 +124,31 @@ typedef struct odin_usbfs_ioctl
 
 //      Timeouts in milliseconds: Heimdall's defaults for a packet and a part,
 //      the 100 of its zero-length transfers, and the sequence end's, which
-//      takes two minutes once the phone has a larger part.
+//      takes two minutes once the phone has a larger part. The session end
+//      and the reboot are waited for five seconds, as Thor's reads wait; three
+//      seconds has been seen to miss a session end on newer phones.
 #define ODIN_HANDSHAKE_MS 1000u
 #define ODIN_MS 3000u
+#define ODIN_END_MS 5000u
 #define ODIN_EMPTY_MS 100u
 #define ODIN_SEQUENCE_MS 30000u
 #define ODIN_SEQUENCE_MS_LARGE 120000u
 
-//      Heimdall's part sizes and the parts a sequence holds for each: 128 KiB
-//      and 800, which is 100 MiB a sequence, when the phone keeps its own
-//      part size, and 1 MiB and 30 when it takes a larger one. A part that
-//      the phone refuses is sent again up to four more times.
+//      The protocol version the begin word asks for: the largest, so the phone
+//      answers with the version it speaks (Thor sends the same). A version of
+//      two or more gets 1 MiB parts.
+#define ODIN_PROTOCOL_MAX 0x7fffffffu
+#define ODIN_VERSION_LARGE 2u
+
+//      Parts and the parts a sequence holds for each: 128 KiB and 240, which is
+//      30 MiB a sequence, as Thor sends them, when the phone keeps its own part
+//      size, and 1 MiB and 30, also 30 MiB, when it takes a larger one. A
+//      sequence's end is answered once the phone has written the sequence, so
+//      a 30 MiB sequence leaves more of the end wait for that write than a 100
+//      MiB one does. A part that the phone refuses is sent again up to four
+//      more times.
 #define ODIN_PART_SMALL 131072u
-#define ODIN_PARTS_SMALL 800u
+#define ODIN_PARTS_SMALL 240u
 #define ODIN_PART_LARGE 1048576u
 #define ODIN_PARTS_LARGE 30u
 #define ODIN_PART_RETRIES 4u
@@ -187,30 +209,67 @@ static fn odin_empty(fastboot_link address_to phone, p32 endpoint)
         (void)fastboot_transfer(phone, endpoint, scratch, length, ODIN_EMPTY_MS);
 }
 
+//      Writes data as usbfs transfers, a megabyte at a time as fastboot's are.
+//      The result is the bytes sent, or the negative errno that stopped it.
+static bipolar odin_write(fastboot_link address_to phone, p8 address_to data, positive length, p32 milliseconds)
+{
+        positive done = 0;
+
+        while (done < length)
+        {
+                positive piece = length - done < FASTBOOT_PIECE ? length - done : FASTBOOT_PIECE;
+                bipolar sent = fastboot_transfer(phone, phone->out, data + done, piece, milliseconds);
+
+                if (sent <= 0 || (positive)sent > piece)
+                        return sent < 0 ? sent : -EIO;
+                done += (positive)sent;
+        }
+        return (bipolar)done;
+}
+
+//      Clears the halt a stalled endpoint is left in. Until the halt is
+//      cleared, every transfer on the endpoint stalls the same way, so a retry
+//      that is not preceded by this can only fail again (Heimdall forks do
+//      the same before they resend).
+static bipolar odin_clear_halt(fastboot_link address_to phone, p32 endpoint)
+{
+        p32 which = endpoint;
+
+        return (bipolar)system_call_3(syscall(ioctl), (positive)phone->fd, ODIN_CLEAR_HALT, (positive)address_of which);
+}
+
 //      A bulk write that is tried again when it fails, as Heimdall's
 //      SendBulkTransfer does: the whole data is sent again, after the wait
-//      for that try. Sending stops at the first try that works.
-static bool odin_send_bulk(fastboot_link address_to phone, address_any data, positive length, p32 milliseconds)
+//      for that try. A stall clears its halt first. Sending stops at the first
+//      try that works.
+static bool odin_send_bulk(fastboot_link address_to phone, p8 address_to data, positive length, p32 milliseconds)
 {
+        bipolar sent = 0;
+
         for (positive attempt = 0; attempt <= ODIN_BULK_RETRIES; attempt++)
         {
                 if (attempt > 0)
                         process_nap_ns(ODIN_BULK_WAIT_NS * attempt);
-                if (fastboot_send(phone, data, length, milliseconds))
+                sent = odin_write(phone, data, length, milliseconds);
+                if (sent == (bipolar)length)
                         return true;
+                if (sent == -EPIPE)
+                        (void)odin_clear_halt(phone, phone->out);
         }
         return false;
 }
 
 //      A bulk read that is tried again when it fails, as Heimdall's
-//      ReceiveBulkTransfer does. It returns what the last try returned: the
-//      bytes read, or a negative errno.
+//      ReceiveBulkTransfer does, with the same halt clearing on a stall. It
+//      returns what the last try returned: the bytes read, or a negative errno.
 static bipolar odin_receive(fastboot_link address_to phone, p8 address_to data, positive length, p32 milliseconds)
 {
         bipolar got = fastboot_transfer(phone, phone->in, data, length, milliseconds);
 
         for (positive attempt = 1; got < 0 && attempt <= ODIN_BULK_RETRIES; attempt++)
         {
+                if (got == -EPIPE)
+                        (void)odin_clear_halt(phone, phone->in);
                 process_nap_ns(ODIN_BULK_WAIT_NS * attempt);
                 got = fastboot_transfer(phone, phone->in, data, length, milliseconds);
         }
@@ -246,10 +305,55 @@ static bool odin_control(fastboot_link address_to phone, p32 type, p32 request, 
         return odin_send(phone, packet, ODIN_CONTROL, ODIN_MS, empties);
 }
 
+//      What the phone's refusal names. These are the codes a bootloader sends
+//      when it will not write a partition (Thor names them the same way, from
+//      its OdinFailCheck), and any other code is given as a number alone.
+static string_address odin_refusal_name(b32 code)
+{
+        switch (code)
+        {
+        case -2: return "WP";
+        case -3: return "Erase";
+        case -4: return "Write";
+        case -5: return "Auth";
+        case -6: return "Size";
+        case -7: return "Ext4";
+        default: return "unnamed";
+        }
+}
+
+//      What a refusal means for the user. Auth is the one users meet: the
+//      bootloader would not take the file's signature. The phone's own screen
+//      says why (see the message), and this program does not get past it.
+static string_address odin_refusal_cause(b32 code)
+{
+        switch (code)
+        {
+        case -2: return "The phone's bootloader has the partition write-protected. Nothing was written to it";
+        case -3: return "The phone's bootloader could not erase the partition before the write. Try again once; if it repeats, the phone's storage needs a look";
+        case -4: return "The phone's storage refused the write. Try again once; if it repeats, the phone's storage needs a look";
+        case -5: return "The bootloader refused the file's signature. Either the file is for another model, or it is an older build than the phone's rollback counter (the RP SWREV line in Download Mode), or the phone's own lock refuses a file that is not Samsung's: its screen says 'Custom binary blocked by FRP lock' or 'OEM lock'. This program does not change either lock or the rollback counter, so use the firmware for this model at the build the phone has or a newer one";
+        case -6: return "The file does not fit the partition the phone's PIT gives it. Check that the file is for this model, and the partition name";
+        case -7: return "The partition's filesystem check failed on the phone's side. Check that the file is the image for this partition";
+        default: return "The phone gave no name for the code: its screen shows the reason";
+        }
+}
+
+//      The phone refused a packet: 0xFF where the type word goes, and the code
+//      after it, signed. What was asked for is named, with the code and what
+//      it means, so the user sees the phone's reason and not a type mismatch.
+static fn odin_refused(p8 address_to packet, string_address what)
+{
+        b32 code = (b32)build_le32(packet + 4);
+
+        string_format(log_error, "odin: %s: the phone refused it with code %x (%s). %s\n", what,
+                      (positive)(p32)code, odin_refusal_name(code), odin_refusal_cause(code));
+}
+
 //      The phone's answer: 8 bytes, a type word that must be the one asked
-//      for, then one word, which is copied to word. With a what, a failure is
-//      said on stderr; without one, it is quiet, as the file parts' answers
-//      are, which are retried.
+//      for, then one word, which is copied to word. A refusal is named with
+//      its code. A failure that is not a refusal is said on stderr, and the
+//      caller decides whether to ask again.
 static bool odin_answer(fastboot_link address_to phone, p32 type, p32 milliseconds, p32 address_to word,
                         string_address what)
 {
@@ -259,35 +363,52 @@ static bool odin_answer(fastboot_link address_to phone, p32 type, p32 millisecon
 
         if (got != (bipolar)ODIN_ANSWER)
         {
-                if (what)
-                        string_format(log_error, "odin: %s: the phone did not answer in %p ms\n", what,
-                                      (positive)milliseconds);
+                string_format(log_error, "odin: %s: the phone did not answer in %p ms\n", what,
+                              (positive)milliseconds);
+                return false;
+        }
+        if (packet[0] == 0xff)
+        {
+                odin_refused(packet, what);
                 return false;
         }
         answered = build_le32(packet);
         if (answered != type)
         {
-                if (what)
-                        string_format(log_error, "odin: %s: the phone answered with type %x, not %x\n", what,
-                                      (positive)answered, (positive)type);
+                string_format(log_error, "odin: %s: the phone answered with type %x, not %x\n", what,
+                              (positive)answered, (positive)type);
                 return false;
         }
         *word = build_le32(packet + 4);
         return true;
 }
 
-//      ODIN goes out, and LOKE comes back. The reply is read into seven bytes,
-//      so a longer one is refused, and only the four bytes LOKE are accepted.
+//      ODIN goes out, as Heimdall's handshake does: its send is tried again as
+//      its bulk writes are. A port that still refuses it after that is reset
+//      once, since some USB 3 hosts leave a device in a state that only a
+//      reset clears, and it is sent again. The reply is read into seven bytes,
+//      so a longer one is refused, and only the four bytes LOKE are accepted;
+//      that read is not retried.
 static bool odin_handshake(fastboot_link address_to phone)
 {
         p8 hello[4] = {'O', 'D', 'I', 'N'};
         p8 reply[7];
-        bipolar got;
+        bipolar got, result;
 
-        if (fastboot_transfer(phone, phone->out, hello, 4, ODIN_HANDSHAKE_MS) != 4)
+        if (!odin_send_bulk(phone, hello, 4, ODIN_HANDSHAKE_MS))
         {
-                string_format(log_error, "odin: the phone did not take the handshake\n");
-                return false;
+                result = (bipolar)system_call_3(syscall(ioctl), (positive)phone->fd, ODIN_RESET, 0);
+                if (result < 0)
+                {
+                        string_format(log_error, "odin: the phone did not take the handshake, and the device would not reset (errno %p). Plug the phone in again, through a direct port, and try again\n",
+                                      (positive)(-result));
+                        return false;
+                }
+                if (!odin_send_bulk(phone, hello, 4, ODIN_HANDSHAKE_MS))
+                {
+                        string_format(log_error, "odin: the phone did not take the handshake, even after a reset. Try another port, a USB 2.0 one if the computer has it and not through a hub, then plug the phone in again\n");
+                        return false;
+                }
         }
         got = fastboot_transfer(phone, phone->in, reply, 7, ODIN_HANDSHAKE_MS);
         if (got == 4 && !memory_compare(reply, "LOKE", 4))
@@ -296,16 +417,16 @@ static bool odin_handshake(fastboot_link address_to phone)
         return false;
 }
 
-//      Begins the session. The answer says whether the phone can take a larger
-//      file part: zero means it cannot, and the parts stay at 128 KiB, which is
-//      Heimdall's default. Anything else is answered by asking for 1 MiB parts,
-//      which the phone must accept with zero.
+//      Begins the session. The begin word asks for the largest protocol version,
+//      and the answer's high half is the version the phone speaks. Below two,
+//      the parts stay at 128 KiB, which is Heimdall's default. From two up, 1 MiB
+//      parts are asked for, and the phone must accept them with zero.
 static bool odin_begin(fastboot_link address_to phone, odin_session address_to session)
 {
-        p32 size[6] = {ODIN_PART_LARGE};
-        p32 accepted;
+        p32 ask[6] = {ODIN_PROTOCOL_MAX}, size[6] = {ODIN_PART_LARGE};
+        p32 accepted, version;
 
-        if (!odin_control(phone, ODIN_TYPE_SESSION, ODIN_SESSION_BEGIN, null, ODIN_EMPTY_AFTER) ||
+        if (!odin_control(phone, ODIN_TYPE_SESSION, ODIN_SESSION_BEGIN, ask, ODIN_EMPTY_AFTER) ||
             !odin_answer(phone, ODIN_TYPE_SESSION, ODIN_MS, address_of session->answer, "session begin"))
                 return false;
         //      Heimdall waits here whatever the answer is, before it asks for a
@@ -316,7 +437,8 @@ static bool odin_begin(fastboot_link address_to phone, odin_session address_to s
         session->part = ODIN_PART_SMALL;
         session->parts = ODIN_PARTS_SMALL;
         session->sequence_ms = ODIN_SEQUENCE_MS;
-        if (session->answer == 0)
+        version = session->answer >> 16;
+        if (version < ODIN_VERSION_LARGE)
                 return true;
         if (!odin_control(phone, ODIN_TYPE_SESSION, ODIN_SESSION_PART_SIZE, size, ODIN_EMPTY_AFTER) ||
             !odin_answer(phone, ODIN_TYPE_SESSION, ODIN_MS, address_of accepted, "file part size"))
@@ -358,12 +480,12 @@ static bool odin_end(fastboot_link address_to phone, bool reboot)
         p32 answer;
 
         if (!odin_control(phone, ODIN_TYPE_END, ODIN_END_SESSION, null, ODIN_EMPTY_AFTER) ||
-            !odin_answer(phone, ODIN_TYPE_END, ODIN_MS, address_of answer, "end of session"))
+            !odin_answer(phone, ODIN_TYPE_END, ODIN_END_MS, address_of answer, "end of session"))
                 return false;
         if (!reboot)
                 return true;
         if (!odin_control(phone, ODIN_TYPE_END, ODIN_END_REBOOT, null, ODIN_EMPTY_AFTER) ||
-            !odin_answer(phone, ODIN_TYPE_END, ODIN_MS, address_of answer, "reboot"))
+            !odin_answer(phone, ODIN_TYPE_END, ODIN_END_MS, address_of answer, "reboot"))
                 return false;
         return true;
 }
@@ -513,22 +635,35 @@ static fn odin_print_pit(odin_pit address_to pit)
 }
 
 //      Sends one file part, and reads its answer, which is the part's index.
-//      A part whose answer does not come is sent again, up to the retries
-//      Heimdall allows. A send that fails is not retried.
+//      A part whose answer does not come, or is not an answer, is sent again,
+//      up to the retries Heimdall allows. A refusal is not sent again: the
+//      phone has said no, and a second copy gets the same no. A send that
+//      fails is not retried either.
 static bool odin_part(fastboot_link address_to phone, p8 address_to data, positive length, p32 index,
                       positive empties)
 {
         for (positive attempt = 0; attempt <= ODIN_PART_RETRIES; attempt++)
         {
-                p32 answered;
+                p8 packet[ODIN_ANSWER];
+                bipolar got;
 
                 if (!odin_send(phone, data, length, ODIN_MS, empties))
                 {
                         string_format(log_error, "odin: sending file part %p failed\n", (positive)index);
                         return false;
                 }
-                if (odin_answer(phone, ODIN_TYPE_PART, ODIN_MS, address_of answered, null))
+                got = odin_receive(phone, packet, ODIN_ANSWER, ODIN_MS);
+                if (got != (bipolar)ODIN_ANSWER)
+                        continue;
+                if (packet[0] == 0xff)
                 {
+                        odin_refused(packet, "file part");
+                        return false;
+                }
+                if (build_le32(packet) == ODIN_TYPE_PART)
+                {
+                        p32 answered = build_le32(packet + 4);
+
                         if (answered == index)
                                 return true;
                         string_format(log_error, "odin: file part %p was answered as part %p\n", (positive)index,
