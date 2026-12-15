@@ -3961,13 +3961,19 @@ static void compositor_touch_settings_read(void)
         compositor_setting_apply_binds(COMPOSITOR_SET_TOUCH);
 }
 
+/*
+        Where a touch lands on the screens: a touch screen inside the machine is the built-in panel's, and one on an external bus (USB)
+        is the primary's, which is output 0 (kms.c lays the primary first). Its places are the panel's own, however big the touch
+        screen is: the range the kernel gives its axes is taken as the whole panel, from its minimum to its maximum, and an axis with no
+        range (or one place only) is taken as the panel's own places, so a device that says nothing is not one place.
+*/
 static void compositor_touch_point(unsigned int at, int slot, int *x, int *y)
 {
         const struct compositor_touch_screen *screen = &compositor.screen_touch[at];
-        int sx, sy, width, height, out = 0, panel_w, panel_h, u, v, px, py;
+        int sx, sy, width, height, out = 0, panel_w, panel_h, u, v, px, py, low_x, high_x, low_y, high_y;
         unsigned int degrees = 0;
 
-        for (unsigned int k = 0; k < compositor.outputs; k++)
+        for (unsigned int k = 0; k < compositor.outputs && !screen->external; k++)
                 if (compositor_builtin_panel(compositor.output[k].name)) { out = (int)k; break; }
         compositor_output_rect(out, &sx, &sy, &width, &height);
         if ((unsigned int)out < compositor.outputs)
@@ -3975,8 +3981,13 @@ static void compositor_touch_point(unsigned int at, int slot, int *x, int *y)
         // The panel's own size and the point on it. A screen turned a quarter is laid out with its width and height swapped.
         panel_w = degrees % 180 == 90 ? height : width;
         panel_h = degrees % 180 == 90 ? width : height;
-        u = prast_tablet(screen->x[slot], screen->range[0], screen->range[1], panel_w - 1);
-        v = prast_tablet(screen->y[slot], screen->range[2], screen->range[3], panel_h - 1);
+        low_x = screen->range[0], high_x = screen->range[1], low_y = screen->range[2], high_y = screen->range[3];
+        if (high_x <= low_x)
+                low_x = 0, high_x = panel_w - 1;
+        if (high_y <= low_y)
+                low_y = 0, high_y = panel_h - 1;
+        u = prast_tablet(screen->x[slot], low_x, high_x, panel_w - 1);
+        v = prast_tablet(screen->y[slot], low_y, high_y, panel_h - 1);
         // The same turn the picture takes (windows_rotate_at, run backwards), so the finger is on what it touches.
         px = u, py = v;
         if (degrees == 90)
@@ -4013,6 +4024,19 @@ static b32 compositor_mt_slots(unsigned int at, int ids[UI_TOUCH_SLOTS], int xs[
                                 ids[k] = -1;
                         return false;
                 }
+                /*
+                        The kernel writes the values of the slots it has and leaves the rest of the buffer as it was: those are
+                        none (-1), not a contact at the top left.
+                */
+                memory_zero(&asked, sizeof asked), asked.code = codes[c];
+                for (int k = 0; k < UI_TOUCH_SLOTS; k++)
+                        asked.values[k] = -1;
+                if (system_control(compositor.inputs[at], COMPOSITOR_EVIOCGMTSLOTS((unsigned int)sizeof asked), &asked) != 0)
+                {
+                        for (int k = 0; k < UI_TOUCH_SLOTS; k++)
+                                ids[k] = -1;
+                        return false;
+                }
                 for (int k = 0; k < UI_TOUCH_SLOTS; k++)
                         into[c][k] = c == 0 && asked.values[k] < 0 ? -1 : asked.values[k];
         }
@@ -4021,32 +4045,79 @@ static b32 compositor_mt_slots(unsigned int at, int ids[UI_TOUCH_SLOTS], int xs[
         return true;
 }
 
+/*
+        One report of a touch screen (protocol B: its slots, protocol A: one contact at a time, its packets ended by MT reports). A
+        contact's place is kept on its slot; a packet of protocol A is the contact at the index of the packets before it.
+*/
 static void compositor_touch_event(unsigned int at, const struct compositor_report_event *event)
 {
         struct compositor_touch_screen *screen = &compositor.screen_touch[at];
-        int slot = screen->slots ? screen->slot : 0;
+        int slot = screen->slots ? screen->slot : 0, packet;
 
         if (screen->dropped)
                 return;
-        if (event->type == COMPOSITOR_EV_ABS && event->code == COMPOSITOR_ABS_MT_SLOT)
-                screen->slot = event->value;
-        else if (slot < 0 || slot >= UI_TOUCH_SLOTS)
+        if (event->type == COMPOSITOR_EV_SYN && event->code == COMPOSITOR_SYN_MT_REPORT)
+        {
+                if (!screen->slots)
+                {
+                        if (screen->pending && screen->packets < UI_TOUCH_SLOTS)
+                                screen->packets++;
+                        screen->pending = 0, screen->reports = 1;
+                }
                 return;
-        else if (event->type == COMPOSITOR_EV_ABS && screen->slots && event->code == COMPOSITOR_ABS_MT_TRACKING_ID)
+        }
+        if (event->type == COMPOSITOR_EV_ABS && event->code == COMPOSITOR_ABS_MT_SLOT)
+        {
+                // A slot the kernel does not announce is none: the contact events that follow it are not tracked until it names one it has.
+                if (screen->slots)
+                        screen->slot = event->value >= 0 && event->value < screen->slot_count ? event->value : -1;
+                return;
+        }
+        if (slot < 0 || slot >= UI_TOUCH_SLOTS)
+                return;
+        packet = screen->packets < UI_TOUCH_SLOTS ? screen->packets : UI_TOUCH_SLOTS - 1;
+        if (event->type == COMPOSITOR_EV_ABS && screen->slots && event->code == COMPOSITOR_ABS_MT_TRACKING_ID)
         {
                 screen->id[slot] = event->value < 0 ? -1 : event->value;
-                // A lifted contact's tool is forgotten; the next one on this slot says its own.
+                // A lifted contact's tool and size are forgotten; the next one on this slot says its own.
                 if (event->value < 0)
-                        screen->palm[slot] = 0;
+                        screen->palm[slot] = 0, screen->major[slot] = -1;
         }
         else if (event->type == COMPOSITOR_EV_ABS && screen->slots && event->code == COMPOSITOR_ABS_MT_TOOL_TYPE)
                 screen->palm[slot] = event->value == COMPOSITOR_MT_TOOL_PALM;
-        else if (event->type == COMPOSITOR_EV_ABS && event->code == (screen->slots ? COMPOSITOR_ABS_MT_POSITION_X : 0u))
+        else if (event->type == COMPOSITOR_EV_ABS && screen->slots && event->code == COMPOSITOR_ABS_MT_TOUCH_MAJOR)
+                screen->major[slot] = event->value;
+        else if (event->type == COMPOSITOR_EV_ABS && screen->slots && event->code == COMPOSITOR_ABS_MT_POSITION_X)
                 screen->x[slot] = event->value;
-        else if (event->type == COMPOSITOR_EV_ABS && event->code == (screen->slots ? COMPOSITOR_ABS_MT_POSITION_Y : 1u))
+        else if (event->type == COMPOSITOR_EV_ABS && screen->slots && event->code == COMPOSITOR_ABS_MT_POSITION_Y)
                 screen->y[slot] = event->value;
+        else if (event->type == COMPOSITOR_EV_ABS && !screen->slots && event->code == 0u)
+                screen->x[packet] = event->value, screen->pending = 1;
+        else if (event->type == COMPOSITOR_EV_ABS && !screen->slots && event->code == 1u)
+                screen->y[packet] = event->value, screen->pending = 1;
         else if (event->type == COMPOSITOR_EV_KEY && event->code == COMPOSITOR_BTN_TOUCH && !screen->slots)
                 screen->id[0] = event->value ? 0 : -1;
+}
+
+// Protocol A's contacts of one frame (compositor_touch_report): when the frame had MT reports, the packets it had are the contacts, the
+// first on index 0 and so on, and no others; a frame with none has its one contact by BTN_TOUCH, as it always was.
+static void compositor_touch_packets(struct compositor_touch_screen *screen)
+{
+        int count = screen->packets + screen->pending;
+
+        if (!screen->slots && screen->reports)
+                for (int slot = 0; slot < UI_TOUCH_SLOTS; slot++)
+                        screen->id[slot] = slot < count ? slot : -1;
+        screen->packets = screen->pending = screen->reports = 0;
+}
+
+// Whether a contact is too large to be a finger: its ABS_MT_TOUCH_MAJOR is in the upper half of the range the device gives that axis. A
+// device without the axis (its range is none) says nothing of the kind, and a contact with no size yet is taken as a finger.
+static int compositor_touch_large(const struct compositor_touch_screen *screen, int slot)
+{
+        long long low = screen->major_range[0], high = screen->major_range[1];
+
+        return high > low && screen->major[slot] >= 0 && ((long long)screen->major[slot] - low) * 2 >= high - low;
 }
 
 static void compositor_touch_button(unsigned int code, int down)
@@ -4124,12 +4195,28 @@ static void compositor_touch_grab_clear(unsigned int kind)
 
 static void compositor_touch_apply(unsigned int at, const struct ui_touch_out *out, positive now)
 {
-        int wheel = 0;
+        int wheel = 0, dark = compositor.dark && compositor_mobile_handset();
 
         for (unsigned int index = 0; index < out->count; index++)
         {
                 const struct ui_touch_event *e = &out->event[index];
 
+                //      A phone's dark screen activates nothing: a finger that lets go is a cancel, and no press, move, hold, right click or
+                //      wheel turn is made. The ends of a hold, a turn and a pinch still pass, so what they began is let go.
+                if (dark)
+                {
+                        switch (e->kind)
+                        {
+                        case UI_TOUCH_RELEASE:
+                                compositor.touch.closing = COMPOSITOR_NONE, compositor_touch_grab_clear(COMPOSITOR_GRAB_TOUCH_CLOSE);
+                                compositor_predict_clear(COMPOSITOR_PREDICT_TOUCH), compositor_touch_cancel();
+                                continue;
+                        case UI_TOUCH_CANCEL: case UI_TOUCH_HOLD_END: case UI_TOUCH_TURN_END: case UI_TOUCH_PINCH_END: case UI_TOUCH_IDLE:
+                                break;
+                        default:
+                                continue;
+                        }
+                }
                 switch (e->kind)
                 {
                 case UI_TOUCH_START:
@@ -4398,12 +4485,15 @@ static int compositor_swipe_report(unsigned int at, positive now, const struct u
         return compositor_swipe_landing(at, now, frame, other);
 }
 
+static void compositor_touch_plain_resync(unsigned int at, struct compositor_touch_screen *screen);
+
 static void compositor_touch_report(unsigned int at, positive now)
 {
         struct compositor_touch_screen *screen = &compositor.screen_touch[at];
         struct compositor_touch *touch = &compositor.touch;
         struct ui_touch_frame frame;
         struct ui_touch_out out;
+        int live[UI_TOUCH_SLOTS];
 
         WINDOW_TRACE("compositor report: device %b, gesture mode %b, dropped %b\n", (bipolar)at, (bipolar)touch->gesture.mode, (bipolar)screen->dropped);
         for (int slot = 0; slot < UI_TOUCH_SLOTS; slot++)
@@ -4419,6 +4509,7 @@ static void compositor_touch_report(unsigned int at, positive now)
                 compositor_wl_touch_report(at, 1);
 #endif
                 screen->dropped = 0;
+                screen->packets = screen->pending = screen->reports = 0;
                 if (compositor.swipe.state != COMPOSITOR_SWIPE_NONE && compositor.swipe.device == (int)at)
                 {
                         if (compositor.swipe.state == COMPOSITOR_SWIPE_TRACK || compositor.swipe.state == COMPOSITOR_SWIPE_CARD)
@@ -4440,19 +4531,29 @@ static void compositor_touch_report(unsigned int at, positive now)
                                 for (int slot = 0; slot < UI_TOUCH_SLOTS; slot++)
                                         screen->id[slot] = ids[slot], screen->x[slot] = xs[slot], screen->y[slot] = ys[slot];
                 }
+                else
+                        compositor_touch_plain_resync(at, screen);
                 return;
         }
-        // A palm is no finger: a contact the kernel calls a palm is lifted for this report, so it moves nothing and starts nothing.
+        compositor_touch_packets(screen);
+        /*
+                The contacts this report has: the kernel's, less the ones lifted for it. A palm is no finger (a contact the kernel
+                calls a palm, or one as large as a palm), and a dark phone's screen takes none: each is lifted for this report only,
+                so it moves nothing and starts nothing, and a contact the kernel still holds is back at the next report it is a
+                finger in. A dark phone's contact that was down lets go as a cancel (compositor_touch_apply).
+        */
         for (int slot = 0; slot < UI_TOUCH_SLOTS; slot++)
-                if (screen->palm[slot])
-                        screen->id[slot] = -1;
+                live[slot] = screen->id[slot];
+        for (int slot = 0; slot < UI_TOUCH_SLOTS; slot++)
+                if (screen->palm[slot] || compositor_touch_large(screen, slot) || (compositor.dark && compositor_mobile_handset()))
+                        live[slot] = -1;
         if ((touch->gesture.mode != UI_TOUCH_NONE && touch->device != (int)at) ||
             (compositor.swipe.state != COMPOSITOR_SWIPE_NONE && compositor.swipe.device != (int)at))
-                { memory_copy(screen->was, screen->id, sizeof(screen->was)); return; }
+                { memory_copy(screen->was, live, sizeof(screen->was)); return; }
         memory_zero(&frame, sizeof(frame));
-        memory_copy(frame.id, screen->id, sizeof(frame.id)), memory_copy(frame.was, screen->was, sizeof(frame.was));
+        memory_copy(frame.id, live, sizeof(frame.id)), memory_copy(frame.was, screen->was, sizeof(frame.was));
         for (int slot = 0; slot < UI_TOUCH_SLOTS; slot++)
-                if (screen->id[slot] >= 0)
+                if (live[slot] >= 0)
                         compositor_touch_point(at, slot, &frame.x[slot], &frame.y[slot]), compositor_spot_set(slot, frame.x[slot], frame.y[slot]);
                 else if (screen->was[slot] >= 0)
                         compositor_spot_lift(slot, now);
@@ -4460,7 +4561,7 @@ static void compositor_touch_report(unsigned int at, positive now)
         frame.busy = compositor.drag >= 0 || compositor.resize >= 0;
         if (!compositor_swipe_report(at, now, &frame))
                 compositor_touch_feed(at, now, &frame, &frame);
-        memory_copy(screen->was, screen->id, sizeof(screen->was));
+        memory_copy(screen->was, live, sizeof(screen->was));
 }
 
 static positive compositor_touch_due(void)
@@ -4519,6 +4620,27 @@ static void compositor_input_state(unsigned int at, unsigned char *bits)
         }
         if (!compositor.touchpad[at] && compositor_input_down(bits, COMPOSITOR_BTN_TOUCH))
                 bits[COMPOSITOR_BTN_LEFT >> 3] |= (unsigned char)(1u << (COMPOSITOR_BTN_LEFT & 7));
+}
+
+// A protocol A screen after SYN_DROPPED: its one contact is down when BTN_TOUCH is, at the place the kernel reports for it now, and the
+// frame's packets are none (compositor_touch_packets). A device that cannot be read has no contact.
+static void compositor_touch_plain_resync(unsigned int at, struct compositor_touch_screen *screen)
+{
+        unsigned char bits[COMPOSITOR_KEY_BYTES];
+        struct compositor_absinfo x = {0}, y = {0};
+        int touching = 0;
+
+        screen->packets = screen->pending = screen->reports = 0;
+        if (at < COMPOSITOR_INPUTS && compositor.inputs[at] >= 0)
+        {
+                if (system_control(compositor.inputs[at], COMPOSITOR_EVIOCGKEY(COMPOSITOR_KEY_BYTES), bits) == 0)
+                        touching = compositor_input_down(bits, COMPOSITOR_BTN_TOUCH);
+                if (system_control(compositor.inputs[at], COMPOSITOR_EVIOCGABS(0), address_of x) == 0)
+                        screen->x[0] = x.value;
+                if (system_control(compositor.inputs[at], COMPOSITOR_EVIOCGABS(1), address_of y) == 0)
+                        screen->y[0] = y.value;
+        }
+        screen->id[0] = touching ? 0 : -1;
 }
 
 static void compositor_input_dropped(unsigned int at, positive now)
@@ -4588,6 +4710,7 @@ static struct
         __attribute__((aligned(64))) unsigned long long reading, reading_out, taken, noted, note_at, late, late_most, keys, note_due;
         int down[256], own[COMPOSITOR_INPUTS];
         unsigned int generation[COMPOSITOR_INPUTS], gone_owed[COMPOSITOR_INPUTS];
+        unsigned int drop_owed[COMPOSITOR_INPUTS], drop_owing; // a device whose reports were lost to a full ring: its SYN_DROPPED is owed
         unsigned int shape[COMPOSITOR_INPUTS]; // the device's kind as the loop left it (compositor_shape_of), published with its generation
         struct compositor_reader_record ring[COMPOSITOR_READER_RING];
 } compositor_reader = {0, -1, -1, -1};
@@ -4649,6 +4772,23 @@ static void compositor_reader_knock(void)
                 system_write_once(compositor_reader.knock, &one, sizeof one);
 }
 
+/*
+        The reader's ring was full and a device's reports were lost: its SYN_DROPPED is written at the next record. Several devices can
+        lose reports in one burst, each owed its own SYN_DROPPED, so the one written is cleared and the next owed one is marked.
+*/
+static void compositor_reader_drop_next(unsigned int done)
+{
+        if (done < COMPOSITOR_INPUTS && compositor_reader.drop_owed[done])
+                compositor_reader.drop_owed[done] = 0, compositor_reader.drop_owing--;
+        compositor_reader.dropped = 0;
+        for (unsigned int at = 0; compositor_reader.drop_owing && at < COMPOSITOR_INPUTS; at++)
+                if (compositor_reader.drop_owed[at])
+                {
+                        compositor_reader.dropped = at + 1;
+                        break;
+                }
+}
+
 static int compositor_reader_full(void)
 {
         return compositor_reader.handed - __atomic_load_n(&compositor_reader.reading, __ATOMIC_ACQUIRE) +
@@ -4664,6 +4804,9 @@ HOT static void compositor_reader_put(unsigned int at, unsigned int generation, 
         {
                 if (raw->type == COMPOSITOR_READER_GONE && at < COMPOSITOR_INPUTS)
                         compositor_reader.gone_owing += !compositor_reader.gone_owed[at], compositor_reader.gone_owed[at] = generation + 1;
+                else if (at < COMPOSITOR_INPUTS)
+                        compositor_reader.drop_owing += !compositor_reader.drop_owed[at], compositor_reader.drop_owed[at] = 1,
+                        compositor_reader.dropped = at + 1;
                 else
                         compositor_reader.dropped = at + 1;
                 return;
@@ -4675,7 +4818,8 @@ HOT static void compositor_reader_put(unsigned int at, unsigned int generation, 
                 record->raw.type = COMPOSITOR_EV_SYN, record->raw.code = COMPOSITOR_SYN_DROPPED;
                 record->at = compositor_reader.dropped - 1;
                 record->generation = record->at < COMPOSITOR_INPUTS ? __atomic_load_n(&compositor_reader.generation[record->at], __ATOMIC_ACQUIRE) : 0;
-                compositor_reader.dropped = 0, compositor_reader.handed_out++;
+                compositor_reader_drop_next(record->at);
+                compositor_reader.handed_out++;
         }
         record = &compositor_reader.ring[handed++ % COMPOSITOR_READER_RING];
         record->raw = *raw, record->at = at, record->generation = generation;
@@ -5236,7 +5380,12 @@ static void compositor_input_gone(unsigned int at)
                         compositor_grab_clear();
         }
         if (compositor.swipe.state != COMPOSITOR_SWIPE_NONE && compositor.swipe.device == (int)at)
+        {
+                // A finger on its way up, or on the switcher, goes back as it does when the screen drops its reports (compositor_touch_report).
+                if (compositor.swipe.state == COMPOSITOR_SWIPE_TRACK || compositor.swipe.state == COMPOSITOR_SWIPE_CARD)
+                        compositor_mobile_touch_lost(clock_monotonic_nanoseconds());
                 compositor.swipe.state = COMPOSITOR_SWIPE_NONE;
+        }
         if (compositor.touchscreen[at] && compositor.touch.gesture.mode != UI_TOUCH_NONE && compositor.touch.device == (int)at)
         {
                 if (compositor.touch.gesture.mode == UI_TOUCH_HELD && compositor.touch.hold_row >= 0)
@@ -5315,6 +5464,22 @@ static int compositor_report_ends(const struct compositor_report_event *event)
         return event->type == COMPOSITOR_EV_SYN;
 }
 
+/*
+        Of a touch screen's reports, the ones a dark phone still takes: a contact let go, a frame's end, a sync that says the reports were
+        dropped, and the state the frame is built from (the kernel's slot, each contact's place and size, a protocol A place). A contact
+        that begins is not taken, so nothing starts on a dark screen, while the slot and the places stay true for the next light.
+*/
+static int compositor_touch_dark_passes(const struct compositor_report_event *event)
+{
+        if (compositor_report_ends(event))
+                return 1;
+        if (event->type == COMPOSITOR_EV_SYN)
+                return event->code == COMPOSITOR_SYN_MT_REPORT;
+        return event->type == COMPOSITOR_EV_ABS && (event->code == COMPOSITOR_ABS_MT_SLOT || event->code == COMPOSITOR_ABS_MT_POSITION_X ||
+                                                    event->code == COMPOSITOR_ABS_MT_POSITION_Y || event->code == COMPOSITOR_ABS_MT_TOUCH_MAJOR ||
+                                                    event->code == COMPOSITOR_ABS_MT_TOOL_TYPE || event->code == 0u || event->code == 1u);
+}
+
 static int compositor_input_take(unsigned int at, const struct compositor_input_event *raw, bipolar got, int moved)
 {
         struct compositor_report_event events[64];
@@ -5340,7 +5505,7 @@ static int compositor_input_take(unsigned int at, const struct compositor_input_
                 //      A phone's dark screen takes no input that starts something: a touch, a key or a pointer does not light it (the power
                 //      key is the bind engine's, which lights it by its own line). A release still goes through, so no key or finger is
                 //      left down in the compositor for the next lighting.
-                if (compositor.dark && compositor_mobile_handset() && !compositor_report_ends(event))
+                if (compositor.dark && compositor_mobile_handset() && !(touch ? compositor_touch_dark_passes(event) : compositor_report_ends(event)))
                         continue;
                 if (compositor_mobile_handset())
                         compositor_screen.input_at = clock_monotonic_nanoseconds();

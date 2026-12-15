@@ -917,29 +917,72 @@ static void compositor_input_publish(unsigned int at)
 */
 static void compositor_space_retake(void);
 
-// A touch screen as it is opened: no finger on it, and the range of its places, its slots' where it has slots.
-static void compositor_touch_screen_open(unsigned int at, bipolar handle, int slotted)
+/*
+        Whether a device's sysfs path (the link /sys/dev/char/MAJOR:MINOR resolves to, "../../devices/...") runs under a USB bus: a path
+        element usbN (the kernel names a bus's root hub usbN and a device on it N-P). A screen on such a bus is no part of the machine's
+        panel, and is the primary's (compositor_touch_point).
+*/
+static int compositor_input_path_external(const char *resolved)
+{
+        if (!resolved)
+                return 0;
+        for (; resolved[0]; resolved++)
+                if (resolved[0] == '/' && resolved[1] == 'u' && resolved[2] == 's' && resolved[3] == 'b' && resolved[4] >= '0' && resolved[4] <= '9')
+                        return 1;
+        return 0;
+}
+
+/*
+        Whether a device is a screen fingers touch: a device with slots (or a single place with BTN_TOUCH) and no pen. A driver marks a
+        screen INPUT_PROP_DIRECT, and one that does not is still a screen when it is no pointer (INPUT_PROP_POINTER) and counts no
+        fingers on it (BTN_TOOL_FINGER, a pad's mark): a device this turned away was no touch at all, and the screen it was never
+        opened for was dark and dead.
+*/
+static int compositor_input_touchscreen(unsigned int properties, const p8 *keys, int slotted, int tablet)
+{
+        int pen = keys[COMPOSITOR_BTN_TOOL_PEN / 8] >> (COMPOSITOR_BTN_TOOL_PEN % 8) & 1;
+        int finger = keys[COMPOSITOR_BTN_TOOL_FINGER / 8] >> (COMPOSITOR_BTN_TOOL_FINGER % 8) & 1;
+        int touch = keys[COMPOSITOR_BTN_TOUCH / 8] >> (COMPOSITOR_BTN_TOUCH % 8) & 1;
+        int screen = (properties & 2) || (!(properties & 1) && !finger);
+
+        return screen && !pen && (slotted || (tablet && touch));
+}
+
+// A touch screen as it is opened: no finger on it, the range of its places, its slots' where it has slots, the slots the kernel
+// announced, and the range of a contact's touch major where it has one. A device with no range for a place says none, and no
+// contact is on it until it reports one.
+static void compositor_touch_screen_open(unsigned int at, bipolar handle, int slotted, const char *path)
 {
         struct compositor_touch_screen *screen = compositor_touch_of(at);
         struct compositor_absinfo x = {0}, y = {0};
 
         memory_zero(screen, sizeof(*screen));
         for (unsigned int slot = 0; slot < UI_TOUCH_SLOTS; slot++)
-                screen->id[slot] = screen->was[slot] = -1;
+                screen->id[slot] = screen->was[slot] = -1, screen->major[slot] = -1;
         if (!compositor.touchscreen[at])
                 return;
         screen->slots = slotted;
+        screen->slot_count = UI_TOUCH_SLOTS;
+        screen->external = compositor_input_path_external(path);
         system_control(handle, COMPOSITOR_EVIOCGABS(slotted ? COMPOSITOR_ABS_MT_POSITION_X : 0), address_of x);
         system_control(handle, COMPOSITOR_EVIOCGABS(slotted ? COMPOSITOR_ABS_MT_POSITION_Y : 1), address_of y);
         screen->range[0] = x.minimum, screen->range[1] = x.maximum;
         screen->range[2] = y.minimum, screen->range[3] = y.maximum;
-        // The slot the kernel is on now, which its next events are about until it names another.
+        // The slot the kernel is on now, which its next events are about until it names another, and how many it announces.
         if (slotted)
         {
                 struct compositor_absinfo slot = {0};
 
-                system_control(handle, COMPOSITOR_EVIOCGABS(COMPOSITOR_ABS_MT_SLOT), address_of slot);
+                if (system_control(handle, COMPOSITOR_EVIOCGABS(COMPOSITOR_ABS_MT_SLOT), address_of slot) == 0 && slot.maximum >= 0)
+                        screen->slot_count = slot.maximum + 1;
                 screen->slot = slot.value;
+        }
+        if (slotted)
+        {
+                struct compositor_absinfo major = {0};
+
+                if (system_control(handle, COMPOSITOR_EVIOCGABS(COMPOSITOR_ABS_MT_TOUCH_MAJOR), address_of major) == 0)
+                        screen->major_range[0] = major.minimum, screen->major_range[1] = major.maximum;
         }
         // The pool's copy is only written here (nothing reads it), so a full pool has no copy to make.
         struct compositor_touch_screen *held = compositor_touch_alloc(at);
@@ -1091,8 +1134,7 @@ static void compositor_input_add(unsigned int number)
         if (compositor_input_handle_link(handle, link, sizeof(link), &minor))
                 compositor_access_note(minor, game);
         stick = game && compositor_access_open(at, handle, keys, absolute, properties, (const char *)link, number);
-        touchscreen = (properties & 2) && !(keys[COMPOSITOR_BTN_TOOL_PEN / 8] >> (COMPOSITOR_BTN_TOOL_PEN % 8) & 1) &&
-                      (slotted || (tablet && (keys[COMPOSITOR_BTN_TOUCH / 8] >> (COMPOSITOR_BTN_TOUCH % 8) & 1)));
+        touchscreen = compositor_input_touchscreen(properties, keys, slotted, tablet);
 
         if (!keyboard && !mouse && !tablet && !wakes && !touchscreen && !stick)
         {
@@ -1113,7 +1155,7 @@ static void compositor_input_add(unsigned int number)
                 compositor.touchpad[at] = (unsigned char)(tablet && !(properties & 2) &&
                                                           (keys[COMPOSITOR_BTN_TOOL_FINGER / 8] >> (COMPOSITOR_BTN_TOOL_FINGER % 8) & 1));
                 compositor.touchscreen[at] = (unsigned char)touchscreen;
-                compositor_touch_screen_open(at, handle, slotted);
+                compositor_touch_screen_open(at, handle, slotted, (const char *)link);
                 kinds = (keyboard ? WINDOWS_INPUT_KEYBOARD : 0) | (mouse ? WINDOWS_INPUT_MOUSE : 0) |
                         (tablet && !compositor.touchpad[at] && !touchscreen ? WINDOWS_INPUT_TABLET : 0) |
                         (compositor.devices[at].wakeonly ? WINDOWS_INPUT_WAKES : 0) | (stick ? WINDOWS_INPUT_CONTROLLER : 0);

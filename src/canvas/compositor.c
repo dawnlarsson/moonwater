@@ -353,6 +353,7 @@ enum
         COMPOSITOR_BTN_TOOL_DOUBLETAP = 0x14du, COMPOSITOR_BTN_TOOL_TRIPLETAP = 0x14eu, COMPOSITOR_BTN_TOOL_QUADTAP = 0x14fu,
         COMPOSITOR_ABS_MT_SLOT = 0x2fu, COMPOSITOR_ABS_MT_POSITION_X = 0x35u, COMPOSITOR_ABS_MT_POSITION_Y = 0x36u,
         COMPOSITOR_ABS_MT_TRACKING_ID = 0x39u, COMPOSITOR_ABS_MT_TOOL_TYPE = 0x37u, COMPOSITOR_MT_TOOL_PALM = 2u,
+        COMPOSITOR_ABS_MT_TOUCH_MAJOR = 0x30u, COMPOSITOR_SYN_MT_REPORT = 2u,
         COMPOSITOR_EV_SYN = 0u, COMPOSITOR_EV_KEY = 1u, COMPOSITOR_EV_REL = 2u, COMPOSITOR_EV_ABS = 3u, COMPOSITOR_EV_SW = 5u,
         COMPOSITOR_REL_X = 0u, COMPOSITOR_REL_Y = 1u, COMPOSITOR_REL_HWHEEL = 6u, COMPOSITOR_REL_WHEEL = 8u,
         COMPOSITOR_REL_WHEEL_HI = 11u, COMPOSITOR_REL_HWHEEL_HI = 12u,
@@ -381,6 +382,11 @@ struct compositor_touch_screen
         int slot, slots, range[4], dropped;
         int id[UI_TOUCH_SLOTS], was[UI_TOUCH_SLOTS], x[UI_TOUCH_SLOTS], y[UI_TOUCH_SLOTS];
         int palm[UI_TOUCH_SLOTS]; // the kernel's tool on the slot is a palm (ABS_MT_TOOL_TYPE)
+        int slot_count;           // the slots the kernel announced (ABS_MT_SLOT's maximum plus one; UI_TOUCH_SLOTS when it does not say)
+        int major[UI_TOUCH_SLOTS]; // the contact's ABS_MT_TOUCH_MAJOR, -1 until it says
+        int major_range[2];       // ABS_MT_TOUCH_MAJOR's minimum and maximum; both 0 when the device has no such axis
+        int external;             // the device hangs under a USB bus: its screen is the primary's, not the built-in panel's
+        int packets, pending, reports; // protocol A: contacts packed this frame, a packet with a place not yet ended, an MT report seen
 };
 
 struct compositor_touch
