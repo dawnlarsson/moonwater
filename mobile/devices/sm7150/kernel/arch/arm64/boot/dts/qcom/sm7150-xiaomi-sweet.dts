@@ -222,6 +222,12 @@
 	enable-gpios = <&tlmm 66 GPIO_ACTIVE_HIGH>;
 };
 
+&framebuffer {
+	/* The panel's VSN and VSP rails, claimed as the panel claims them. */
+	vsn-supply = <&vreg_ibb>;
+	vsp-supply = <&vreg_lab>;
+};
+
 &panel {
 	compatible = "samsung,ams667yr01";
 

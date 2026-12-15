@@ -38,6 +38,15 @@
 #       read. The same Image is dist/bootaa64.efi, for a phone whose
 #       bootloader chains to UEFI.
 #
+#       HEADER may name options after the version, each after a '+':
+#       append (the device tree at the end of the kernel), mtk (a MediaTek
+#       header on the kernel and the ramdisk), seandroid (Samsung's trailer),
+#       page=N and base=ADDR. boot.c says what each does and refuses what it
+#       cannot write. A version 3 or 4 phone takes its device tree in
+#       vendor_boot, which pack does not write, so its row needs +append. A
+#       chain loader row takes no options. A phone that checks AVB takes the
+#       vbmeta image of mobile/vbmeta.c, so there is no AVB footer here.
+#
 set -eu
 . src/build/host.sh
 say() { printf 'mobile: %s\n' "$*" >&2; }
@@ -155,6 +164,22 @@ apply() {
         printf 'devices: %s file(s) from %s\n' "$(wc -l < "$wanted" | tr -d ' ')" "${families:-no family}"
 }
 
+#       A row's options: the words after the '+'s in HEADER. Each is one of
+#       the names boot.c takes; boot.c checks the numbers and the pairs.
+row_options() {
+        case $2 in +|*++*|*+) die "$1: an option is empty in '$2'" ;; esac
+        for opt in $(printf '%s\n' "${2#+}" | tr '+' ' '); do
+                case $opt in
+                append | mtk | seandroid) ;;
+                page=* | base=*) ;;
+                *) die "$1: option '$opt' is not append, mtk, seandroid, page=N or base=ADDR" ;;
+                esac
+        done
+        repeated=$(printf '%s\n' "${2#+}" | tr '+' '\n' | sed 's/=.*//' | LC_ALL=C sort | uniq -d | tr '\n' ' ')
+        repeated=${repeated% }
+        [ -z "$repeated" ] || die "$1: an option is given twice: $repeated"
+}
+
 pack() {
         #       An image named is packed in place of the kernel's own: the
         #       exported image after the link group's stamp (build.sh).
@@ -177,7 +202,21 @@ pack() {
                 case $name in *[!a-z0-9_-]*|'') die "bad phone name '$name'" ;; esac
                 case $dtb in ''|/*|*..*|*[!A-Za-z0-9._/-]*) die "$name: bad device tree '$dtb'" ;; esac
                 case $dtb in *.dtb) ;; *) die "$name: $dtb is not a .dtb" ;; esac
-                case $header in 0 | 1 | 2 | 3 | 4) ;; *) die "$name: header version '$header' is not 0 to 4" ;; esac
+                base=${header%%+*}
+                case $base in 0 | 1 | 2 | 3 | 4) ;; *) die "$name: header version '$base' is not 0 to 4" ;; esac
+                opts=${header#"$base"}
+                if [ -n "$chain" ]; then
+                        [ -z "$opts" ] || die "$name: a chain loader takes no boot image options, and this row has '$opts'"
+                else
+                        row_options "$name" "$opts"
+                        case $base in
+                        3 | 4)
+                                case $opts in
+                                *+append*) ;;
+                                *) die "$name: a version 3 or 4 phone's device tree is in vendor_boot, which pack does not write; +append puts it in the kernel" ;;
+                                esac ;;
+                        esac
+                fi
                 if [ -n "$chain" ]; then
                         case $chain in *[!a-z0-9-]*) die "$name: bad chain loader kind '$chain'" ;; esac
                         case $url in https://*) ;; *) die "$name: a chain loader comes over https, not '$url'" ;; esac

@@ -42,6 +42,7 @@
 / {
 	model = "Xiaomi Poco X3 Pro";
 	compatible = "xiaomi,vayu", "qcom,sm8150";
+	chassis-type = "handset";
 
 	aliases {
 		serial0 = &uart2;

@@ -22,10 +22,6 @@
 	reg = <0x0 0x95700000 0x0 0x2600000>;
 };
 
-&cont_splash_mem {
-	reg = <0x0 0x9c000000 0x0 (1080 * 2340 * 4)>;
-};
-
 &tz_mem {
 	reg = <0x0 0x86200000 0x0 0x4900000>;
 };
@@ -240,6 +236,10 @@
 &framebuffer {
 	reg = <0x0 0x9c000000 0x0 (1080 * 2340 * 4)>;
 	height = <2340>;
+
+	/* The panel's VSN and VSP rails, claimed as the panel claims them. */
+	vsn-supply = <&vreg_ibb>;
+	vsp-supply = <&vreg_lab>;
 };
 
 &gpu {

@@ -67,7 +67,27 @@
 
 			display = <&panel>;
 
-			clocks = <&gcc GCC_DISP_HF_AXI_CLK>;
+			/*
+			 * What the bootloader left running for the scanout. Listing them on
+			 * the simple-framebuffer makes simpledrm (or simplefb) hold them until
+			 * the msm driver takes over; without that, unused-clock cleanup and
+			 * the regulator core's late cleanup switch the panel off.
+			 */
+			clocks = <&gcc GCC_DISP_HF_AXI_CLK>,
+				 <&gcc GCC_DISP_SF_AXI_CLK>,
+				 <&dispcc DISPCC_MDSS_AHB_CLK>,
+				 <&dispcc DISPCC_MDSS_MDP_CLK>,
+				 <&dispcc DISPCC_MDSS_VSYNC_CLK>,
+				 <&dispcc DISPCC_MDSS_BYTE0_CLK>,
+				 <&dispcc DISPCC_MDSS_ESC0_CLK>,
+				 <&dispcc DISPCC_MDSS_PCLK0_CLK>;
+			power-domains = <&dispcc MDSS_GDSC>;
+
+			/* DSI host and PHY rails, and the panel's rails (common panel). */
+			vdda-supply = <&vdda_mipi_dsi0_1p2>;
+			vdds-supply = <&vdda_mipi_dsi0_pll>;
+			vddio-supply = <&vreg_l13a_1p8>;
+			vdd3p3-supply = <&vreg_l18a_2p8>;
 		};
 	};
 
@@ -86,7 +106,12 @@
 
 	reserved-memory {
 		cont_splash_mem: splash_region@9c000000 {
-			reg = <0x0 0x9c000000 0x0 (1080 * 2400 * 4)>;
+			/*
+			 * The bootloader's splash is 23 MiB (0x1700000) in the stock
+			 * firmware, up to the DFPS data region at 0x9d700000. Reserve
+			 * all of it, not one frame.
+			 */
+			reg = <0x0 0x9c000000 0x0 0x1700000>;
 			no-map;
 		};
 
@@ -235,9 +260,12 @@
 			regulator-min-microvolt = <824000>;
 			regulator-max-microvolt = <920000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
-			regulator-allow-set-load;
-			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
-						   RPMH_REGULATOR_MODE_HPM>;
+			/*
+			 * The DSI PHY and PLL share this rail with UFS and the
+			 * USB PHYs: when those vote it off or to low power, the
+			 * panel the bootloader lit loses its refresh.
+			 */
+			regulator-always-on;
 		};
 
 		vreg_l5a_2p7: ldo5 {
@@ -404,9 +432,12 @@
 			regulator-min-microvolt = <1144000>;
 			regulator-max-microvolt = <1256000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
-			regulator-allow-set-load;
-			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
-						   RPMH_REGULATOR_MODE_HPM>;
+			/*
+			 * The DSI PHY and PLL share this rail with UFS and the
+			 * USB PHYs: when those vote it off or to low power, the
+			 * panel the bootloader lit loses its refresh.
+			 */
+			regulator-always-on;
 		};
 
 		vddpx_5:

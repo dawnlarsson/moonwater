@@ -12,8 +12,11 @@
         moonwater-boot (FAT32) and moonwater-data (ext4), placed by
         host_install_place and written by host_install_lay, the size of the
         userdata partition (bytes) in its blocks (sector: 4096 on UFS). The
-        image goes onto the FAT32 as \EFI\BOOT\BOOTAA64.EFI, laid out
-        here, since nothing is mounted to build it. The phone's device tree,
+        sector is the device's own logical block size: U-Boot maps userdata in
+        those blocks, and its FAT driver refuses a volume whose sector size is
+        not its device's. The image goes onto the FAT32 as
+        \EFI\BOOT\BOOTAA64.EFI, laid out here, since nothing is mounted to
+        build it. The phone's device tree,
         when given, goes beside it as \EFI\BOOT\DEVICE.DTB, and the kernel's
         stub loads it (dtb= in the mobile profile's command line): U-Boot
         otherwise hands the kernel its own built-in tree, which is not the
@@ -29,6 +32,12 @@
 */
 
 #define PHONEDISK_BLOCK 4096u
+
+//      The largest sector the disk can have. U-Boot's FAT driver takes a
+//      sector of 512 to 4096 bytes, and the install's GPT layout
+//      (storage_gpt_span) has no larger one. A sector divides the sparse
+//      block, so the disk's length in sectors is whole.
+#define PHONEDISK_SECTOR_MOST 4096u
 
 /* The sparse format counts blocks in 32 bits: 16 TiB less a block is the most. */
 #define PHONEDISK_MOST_BYTES ((p64)0xffffffffu * PHONEDISK_BLOCK)
@@ -213,7 +222,10 @@ static bool phonedisk_fat_close(phonedisk_fat address_to fat)
         if (phonedisk_pread(fat->handle, info, 512, at) != 512)
                 return false;
         build_put32(info + 488, build_le32(info + 488) - (fat->next - 3));
-        build_put32(info + 492, fat->next);
+        //      The next free cluster is only a hint, and 0xffffffff says there is
+        //      none: a partition with no free cluster left has its next past the
+        //      last, which is not a cluster to hint at.
+        build_put32(info + 492, fat->next > fat->last ? 0xffffffffu : fat->next);
         return phonedisk_pwrite(fat->handle, info, 512, at) == 512 &&
                phonedisk_pwrite(fat->handle, info, 512, fat->base + 7 * (p64)fat->sector) == 512;
 }
@@ -432,9 +444,9 @@ static b32 build_phonedisk(string_address out, string_address bytes_text, string
 
         if (!phonedisk_number(bytes_text, PHONEDISK_MOST_BYTES, address_of bytes))
                 return build_die("phonedisk: <bytes> is a count of bytes, digits only, of at most 2^32 blocks of 4 KiB (the sparse format counts its blocks in 32 bits)");
-        if (!phonedisk_number(sector_text, 0xffffffffu, address_of sector_value) || sector_value < 512 ||
+        if (!phonedisk_number(sector_text, PHONEDISK_SECTOR_MOST, address_of sector_value) || sector_value < 512 ||
             (sector_value & (sector_value - 1)))
-                return build_die("phonedisk: <sector> is the logical block size: a power of two, 512 bytes or more");
+                return build_die("phonedisk: <sector> is the logical block size: a power of two, from 512 to 4096 bytes");
         sector = (p32)sector_value;
         bytes = bytes / PHONEDISK_BLOCK * PHONEDISK_BLOCK;
         if (!build_map_file(efi_path, address_of efi))
@@ -450,7 +462,9 @@ static b32 build_phonedisk(string_address out, string_address bytes_text, string
         if ((bipolar)system_call_3(syscall(getrandom), (positive)random, sizeof random, 0) != (bipolar)sizeof random)
                 return build_die("phonedisk: no random bytes");
         phonedisk_raw_path = build_join(out, ".raw", null);
-        bipolar raw = system_open_at_mode(AT_FDCWD, phonedisk_raw_path, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+        //      Opened as the output is, without following a symlink: a link planted
+        //      at the disk's name would otherwise have whatever it names truncated.
+        bipolar raw = system_open_at_mode(AT_FDCWD, phonedisk_raw_path, O_RDWR | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
         if (raw < 0)
                 return phonedisk_fail("phonedisk: cannot make the disk file beside the output");
         phonedisk_raw_made = true;
@@ -463,6 +477,10 @@ static b32 build_phonedisk(string_address out, string_address bytes_text, string
 
         if (!phonedisk_fat_open(address_of fat, raw, parts[0].first * (p64)sector))
                 return phonedisk_fail("phonedisk: the system partition is not the FAT32 the install makes");
+        //      U-Boot's FAT driver refuses a volume whose sector size is not its
+        //      device's block size, so a FAT of another sector size would not boot.
+        if (fat.sector != sector)
+                return phonedisk_fail("phonedisk: the system partition's sector is not the disk's sector size");
         clusters += (efi.size + fat.cluster_bytes - 1) / fat.cluster_bytes;
         if (dtb_path)
                 clusters += (dtb.size + fat.cluster_bytes - 1) / fat.cluster_bytes;

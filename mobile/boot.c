@@ -3,7 +3,7 @@
         (mobile/boot.c: src/build/build.c includes it, so it is ./build's.)
 
             build bootimg-info <boot.img | vendor_boot.img>
-            build bootimg <out> <stock boot.img | v0-v4> <kernel> [dtb] [cmdline] [ramdisk]
+            build bootimg <out> <stock boot.img | vN[+OPTION...]> <kernel> [dtb] [cmdline] [ramdisk]
             build vendorbootimg <out> <v3 | v4> <dtb> [cmdline] [ramdisk]
             build qcdt <out> <dtb...>
 
@@ -31,10 +31,25 @@
 
         The id of a version 0 to 2 header is the SHA-1 mkbootimg puts there:
         the kernel, the ramdisk and the second stage, each followed by its
-        size, and the device tree with its size when there is one. Versions
-        3 and 4 have no id. A command line longer than the 512 bytes of
-        cmdline continues in extra_cmdline, as the version 0 to 2 header
-        defines it.
+        size, and the device tree with its size when there is one (a QCDT
+        table in the place osm0sis's mkbootimg hashes its --dt). Versions
+        3 and 4 have no id. A command line longer than 511 bytes is cut at
+        byte 511, as AOSP mkbootimg cuts it: the first 511 bytes are cmdline,
+        and the rest, from byte 511 on, is extra_cmdline. The two read back
+        as one line.
+
+        A vN spec in place of the stock image takes options after its
+        version, each after a '+'. append puts the device tree at the end
+        of the kernel, as a version 0 or 1 image has it by default; a
+        version 2 image without it has the device tree in its section.
+        mtk puts a MediaTek header (mkmtkhdr's: magic 0x58881688, the
+        payload's size, the name KERNEL or ROOTFS, then 0xff to 512 bytes)
+        on the kernel and the ramdisk. seandroid appends the 16 bytes
+        SEANDROIDENFORCE after the last section, where a Samsung bootloader
+        looks for them. page=N sets a version 0 to 2 image's page (a power
+        of two from 2 KiB to 64 KiB) and base=ADDR the base its load
+        addresses are offsets from (version 0 to 2 only). Any other option
+        is refused.
 */
 #define BOOTIMG_MAGIC "ANDROID!"
 #define BUILD_VENDOR_MAGIC "VNDRBOOT"
@@ -353,15 +368,149 @@ static fn build_id_section(digest_state address_to sha, p8 address_to bytes, pos
         digest_write(sha, length, 4);
 }
 
+//      The options of a vN spec (see the top of this file). Each flag is
+//      set by its word, and the numbers by page= and base=.
+typedef struct build_bootimg_options
+{
+        bool append, mtk, seandroid, page_set, base_set;
+        positive page;
+        p64 base;
+} build_bootimg_options;
+
+#define BUILD_MTK_HEADER 512
+#define BUILD_MTK_MAGIC 0x58881688u
+#define BUILD_MTK_NAME 32
+#define BUILD_SEANDROID "SEANDROIDENFORCE"
+#define BUILD_SEANDROID_BYTES 16
+#define BUILD_BASE_ROOM 0xefffffffu
+
+//      A decimal or 0x hexadecimal number of up to 64 bits, into out. False
+//      when the text is not one, or does not fit.
+static bool build_spec_number(string_address text, positive length, p64 address_to out)
+{
+        positive at = 0;
+        p64 radix = 10, value = 0;
+
+        if (length > 2 && text[0] == '0' && text[1] == 'x')
+        {
+                radix = 16;
+                at = 2;
+        }
+        if (at >= length)
+                return false;
+        for (; at < length; at++)
+        {
+                p8 c = (p8)text[at];
+                p64 digit;
+
+                if (c >= '0' && c <= '9')
+                        digit = (p64)(c - '0');
+                else if (radix == 16 && c >= 'a' && c <= 'f')
+                        digit = (p64)(c - 'a' + 10);
+                else if (radix == 16 && c >= 'A' && c <= 'F')
+                        digit = (p64)(c - 'A' + 10);
+                else
+                        return false;
+                if (value > ((p64)-1 - digit) / radix)
+                        return false;
+                value = value * radix + digit;
+        }
+        *out = value;
+        return true;
+}
+
+static bool build_spec_word(string_address text, positive length, string_address word);
+
+//      The options after a spec's version: each begins with a '+', and the
+//      version and its digit are the spec's first two bytes. The reason one is
+//      refused is returned, or null.
+static string_address build_spec_options(string_address spec, positive length, build_bootimg_options address_to o)
+{
+        positive at = 2;
+
+        while (at < length)
+        {
+                positive start = at + 1, stop = start, n;
+                bool address_to flag = null;
+                p64 value = 0;
+
+                if (spec[at] != '+')
+                        return "its options follow the version, each after a '+'";
+                while (stop < length && spec[stop] != '+')
+                        stop++;
+                n = stop - start;
+                if (!n)
+                        return "it has an empty option";
+                if (build_spec_word(spec + start, n, "append"))
+                        flag = &o->append;
+                else if (build_spec_word(spec + start, n, "mtk"))
+                        flag = &o->mtk;
+                else if (build_spec_word(spec + start, n, "seandroid"))
+                        flag = &o->seandroid;
+                if (flag)
+                {
+                        if (*flag)
+                                return "an option is given twice";
+                        *flag = true;
+                }
+                else if (n >= 5 && !memory_compare(spec + start, "page=", 5))
+                {
+                        if (o->page_set)
+                                return "page is given twice";
+                        if (!build_spec_number(spec + start + 5, n - 5, address_of value) || value < 2048 ||
+                            value > 65536 || (value & (value - 1)))
+                                return "page is not a number, or not a power of two from 2 KiB to 64 KiB";
+                        o->page_set = true;
+                        o->page = (positive)value;
+                }
+                else if (n >= 5 && !memory_compare(spec + start, "base=", 5))
+                {
+                        if (o->base_set)
+                                return "base is given twice";
+                        if (!build_spec_number(spec + start + 5, n - 5, address_of value) || value > BUILD_BASE_ROOM)
+                                return "base is not a number, or is past 0xefffffff (the room a 32-bit ramdisk "
+                                       "address needs)";
+                        o->base_set = true;
+                        o->base = value;
+                }
+                else
+                        return "an option is not append, mtk, seandroid, page=N or base=ADDR";
+                at = stop;
+        }
+        return null;
+}
+
+//      Whether the length bytes at text are the word.
+static bool build_spec_word(string_address text, positive length, string_address word)
+{
+        return length == string_length(word) && !memory_compare(text, word, length);
+}
+
+//      A MediaTek header, as mkmtkhdr writes it: the magic, the payload's
+//      size, and the name (NUL-padded to 32 bytes), then 0xff to the end of
+//      the header's 512 bytes.
+static fn build_mtk_header(p8 address_to at, positive payload, string_address name)
+{
+        memory_fill(at, 0xff, BUILD_MTK_HEADER);
+        build_put32(at, BUILD_MTK_MAGIC);
+        build_put32(at + 4, (p32)payload);
+        memory_fill(at + 8, 0, BUILD_MTK_NAME);
+        memory_copy(at + 8, name, string_length(name));
+}
+
 static b32 build_bootimg(string_address out, string_address stock_path, string_address kernel_path,
                          string_address dtb_path, string_address cmdline, string_address ramdisk_path)
 {
         build_mapped stock = {null, 0}, kernel = {null, 0}, dtb = {null, 0}, ramdisk = {null, 0};
         build_bootimg_header b;
+        build_bootimg_options o;
         string_address reason;
         positive cmdline_length = cmdline ? string_length(cmdline) : 0;
         positive split = cmdline_length;
-        bool spec = stock_path[0] == 'v' && stock_path[1] >= '0' && stock_path[1] <= '4' && !stock_path[2];
+        bool spec = stock_path[0] == 'v' && stock_path[1] >= '0' && stock_path[1] <= '4' &&
+                    (!stock_path[2] || stock_path[2] == '+');
+
+        memory_fill(address_of o, 0, sizeof o);
 
         //      "v0" to "v4" in place of a stock image: AOSP mkbootimg's
         //      offsets from a base of zero, which is where Qualcomm's
@@ -371,11 +520,21 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
                 memory_fill(address_of b, 0, sizeof b);
                 b.version = (p32)(stock_path[1] - '0');
                 b.page = 4096;
-                b.kernel_addr = 0x00008000;
-                b.ramdisk_addr = 0x01000000;
-                b.second_addr = 0x00f00000;
-                b.tags_addr = 0x00000100;
-                b.dtb_addr = 0x01f00000;
+                reason = build_spec_options(stock_path, string_length(stock_path), address_of o);
+                if (reason)
+                        return build_die(build_join("bootimg: the spec ", stock_path, " is not usable: ", reason, null));
+                if (b.version >= 3 && o.base_set)
+                        return build_die("bootimg: a version 3 or 4 image has no load addresses (vendor_boot holds "
+                                         "them), so base= is for version 0 to 2");
+                if (b.version >= 3 && o.page_set && o.page != 4096)
+                        return build_die("bootimg: a version 3 or 4 image's page is 4096, as mkbootimg hardcodes it");
+                if (o.page_set)
+                        b.page = (p32)o.page;
+                b.kernel_addr = (p32)(o.base + 0x00008000);
+                b.ramdisk_addr = (p32)(o.base + 0x01000000);
+                b.second_addr = (p32)(o.base + 0x00f00000);
+                b.tags_addr = (p32)(o.base + 0x00000100);
+                b.dtb_addr = o.base + 0x01f00000;
         }
         else
         {
@@ -390,23 +549,14 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
         if (cmdline_length > (b.version >= 3 ? 1535u : 1534u))
                 return build_die("bootimg: the command line is longer than the header holds (1534 bytes in a "
                                  "version 0 to 2 header, 1535 in a version 3 or 4 header)");
-        //      A version 0 to 2 header holds 511 bytes of command line in
-        //      cmdline (and its NUL) and up to 1023 more in extra_cmdline. The
-        //      line past byte 511 goes to extra_cmdline, cut at the last space
-        //      that keeps the rest within 1023 bytes, so no word is split across
-        //      the two; with no such space the cut is at byte 511. Read back as
-        //      one, the two are the line.
+        //      A version 0 to 2 header holds 511 bytes of command line and its
+        //      NUL in cmdline, and the rest, from byte 511 on, in extra_cmdline:
+        //      AOSP mkbootimg.py's split (parse_cmdline), cut at byte 511 whether
+        //      or not a space is there. Read back as one, the two are the line.
+        //      A version 3 or 4 header holds the whole line in cmdline.
         if (b.version < 3 && cmdline_length > 511)
-        {
-                positive lowest = cmdline_length > 1023 ? cmdline_length - 1023 : 1;
-
                 split = 511;
-                while (split >= lowest && cmdline[split] != ' ')
-                        split--;
-                if (split < lowest)
-                        split = 511;
-        }
-        positive args_extra = cmdline_length - split;
+        positive args_extra = b.version < 3 ? cmdline_length - split : 0;
 
         if (!build_map_file(kernel_path, address_of kernel))
                 return build_die(build_join("bootimg: cannot read the kernel ", kernel_path, null));
@@ -419,14 +569,30 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
         //      goes where the second stage is, after the ramdisk, and not
         //      appended to the kernel.
         bool qcdt = dtb.size >= 4 && !memory_compare(dtb.bytes, "QCDT", 4);
-        bool appended = b.version < 2 && dtb.size && !qcdt;
+        //      The device tree goes at the end of the kernel with +append, and
+        //      by default in a version 0 or 1 image, which has no section for
+        //      it. A version 2 image without +append has it in its section; a
+        //      version 3 or 4 image has none (its device tree is in vendor_boot).
+        bool appended = dtb.size && !qcdt && (o.append || b.version < 2);
         positive kernel_bytes = kernel.size + (appended ? dtb.size : 0);
-        positive dtb_bytes = b.version == 2 || qcdt ? dtb.size : 0;
+        //      The sections as the file holds them. A MediaTek header is in
+        //      front of the kernel's bytes and of the ramdisk's, and its 512
+        //      bytes are in the section's size.
+        positive kernel_section = kernel_bytes + (o.mtk ? BUILD_MTK_HEADER : 0);
+        positive ramdisk_section = ramdisk.size ? ramdisk.size + (o.mtk ? BUILD_MTK_HEADER : 0) : 0;
+        positive dtb_bytes = (qcdt || (b.version == 2 && !appended)) ? dtb.size : 0;
 
         if (qcdt && b.version)
                 return build_die("bootimg: a QCDT table goes in a version 0 image, whose second stage it takes; a "
                                  "version 1 or 2 image takes a device tree, and a version 3 or 4 one a vendor_boot");
-        if (kernel_bytes > 0xffffffff || ramdisk.size > 0xffffffff || dtb_bytes > 0xffffffff)
+        if (o.append && !dtb.size)
+                return build_die("bootimg: +append puts the device tree at the end of the kernel, and there is none");
+        if (o.append && qcdt)
+                return build_die("bootimg: +append does not take a QCDT table, which is a version 0 image's second stage");
+        if (b.version >= 3 && dtb.size && !appended)
+                return build_die("bootimg: a version 3 or 4 image has no device tree section: its device tree is in "
+                                 "vendor_boot (vendorbootimg), or +append puts it at the end of the kernel");
+        if (kernel_section > 0xffffffff || ramdisk_section > 0xffffffff || dtb_bytes > 0xffffffff)
                 return build_die("bootimg: a section is larger than a header's 32-bit size field holds");
 
         //      The kernel's footprint in memory is what it unpacks to: a gzip's
@@ -461,19 +627,23 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
                 }
         }
         else if ((b.version < 3 && ramdisk.size && top > b.ramdisk_addr) ||
-                 (b.version == 2 && dtb.size && top > b.dtb_addr))
+                 (b.version == 2 && dtb_bytes && top > b.dtb_addr))
                 return build_die("bootimg: the kernel unpacks over the stock image's ramdisk or device tree "
                                  "address; a vN in place of the stock image places them past it");
 
         positive page = b.page;
-        //      Header, kernel, ramdisk, then (v2) the device tree, each from a
-        //      page of its own; second and recovery_dtbo are empty.
-        positive ramdisk_at = page + build_pages(kernel_bytes, page);
-        positive dtb_at = ramdisk_at + build_pages(ramdisk.size, page);
+        //      Header, kernel, ramdisk, then (v2, or a QCDT table) the device
+        //      tree, each from a page of its own; second and recovery_dtbo are
+        //      empty.
+        positive ramdisk_at = page + build_pages(kernel_section, page);
+        positive dtb_at = ramdisk_at + build_pages(ramdisk_section, page);
         positive total = dtb_at + build_pages(dtb_bytes, page);
-        bipolar mapped = (bipolar)system_call_6(syscall(mmap), 0, total, FILE_PROTECT_READ | FILE_PROTECT_WRITE,
+        //      The SEANDROIDENFORCE trailer follows the last section's padding,
+        //      where echo >> would put it.
+        positive trailer = o.seandroid ? BUILD_SEANDROID_BYTES : 0;
+        bipolar mapped = (bipolar)system_call_6(syscall(mmap), 0, total + trailer, FILE_PROTECT_READ | FILE_PROTECT_WRITE,
                                                 FILE_MAP_PRIVATE | FILE_MAP_ANONYMOUS, (positive)-1, 0);
-        build_mapped image = {null, total};
+        build_mapped image = {null, total + trailer};
 
         if (mapped < 0 && mapped > -4096)
                 return build_die("bootimg: no memory for the image");
@@ -481,10 +651,10 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
         image.bytes = h;
 
         memory_copy(h, BOOTIMG_MAGIC, 8);
-        build_put32(h + 8, (p32)kernel_bytes);
+        build_put32(h + 8, (p32)kernel_section);
         if (b.version >= 3)
         {
-                build_put32(h + 12, (p32)ramdisk.size);
+                build_put32(h + 12, (p32)ramdisk_section);
                 build_put32(h + 16, b.os_version);
                 build_put32(h + 20, b.version == 4 ? 1584 : 1580); // header_size
                 build_put32(h + 40, b.version);
@@ -493,10 +663,13 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
         }
         else
         {
+                //      A section that is absent has load address 0, as AOSP
+                //      mkbootimg.py writes it: the ramdisk's when there is none,
+                //      and always the second stage's, which we never write.
                 build_put32(h + 12, b.kernel_addr);
-                build_put32(h + 16, (p32)ramdisk.size);
-                build_put32(h + 20, b.ramdisk_addr);
-                build_put32(h + 28, b.second_addr);
+                build_put32(h + 16, (p32)ramdisk_section);
+                build_put32(h + 20, ramdisk_section ? b.ramdisk_addr : 0);
+                build_put32(h + 28, 0);
                 build_put32(h + 32, b.tags_addr);
                 build_put32(h + 36, (p32)page);
                 //      A QCDT table's size is in this field, where header_version
@@ -513,38 +686,58 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
                 if (b.version == 2)
                 {
                         build_put32(h + 1648, (p32)dtb_bytes);
-                        build_put64(h + 1652, b.dtb_addr);
+                        build_put64(h + 1652, dtb_bytes ? b.dtb_addr : 0);
                 }
         }
-        memory_copy(h + page, kernel.bytes, kernel.size);
+        //      The kernel's bytes come after its MediaTek header, when it has
+        //      one, and the appended device tree after the kernel's own.
+        positive kernel_at = page + (o.mtk ? BUILD_MTK_HEADER : 0);
+        positive ramdisk_data_at = ramdisk_at + (o.mtk ? BUILD_MTK_HEADER : 0);
+
+        memory_copy(h + kernel_at, kernel.bytes, kernel.size);
         if (appended)
-                memory_copy(h + page + kernel.size, dtb.bytes, dtb.size);
+                memory_copy(h + kernel_at + kernel.size, dtb.bytes, dtb.size);
+        if (o.mtk)
+                build_mtk_header(h + page, kernel_bytes, "KERNEL");
         if (ramdisk.size)
-                memory_copy(h + ramdisk_at, ramdisk.bytes, ramdisk.size);
+        {
+                if (o.mtk)
+                        build_mtk_header(h + ramdisk_at, ramdisk.size, "ROOTFS");
+                memory_copy(h + ramdisk_data_at, ramdisk.bytes, ramdisk.size);
+        }
         if (dtb_bytes)
                 memory_copy(h + dtb_at, dtb.bytes, dtb.size);
+        if (o.seandroid)
+                memory_copy(h + total, BUILD_SEANDROID, BUILD_SEANDROID_BYTES);
         if (b.version < 3)
         {
                 digest_state sha;
 
                 digest_open(address_of sha, DIGEST_SHA1, 20);
-                build_id_section(address_of sha, h + page, kernel_bytes);
-                build_id_section(address_of sha, h + ramdisk_at, ramdisk.size);
+                build_id_section(address_of sha, h + page, kernel_section);
+                build_id_section(address_of sha, h + ramdisk_at, ramdisk_section);
                 build_id_section(address_of sha, null, 0);
                 //      mkbootimg hashes every section the version has, an
                 //      absent one as its size 0: recovery_dtbo from v1 on (we
-                //      write none), the dtb from v2 on.
-                if (b.version >= 1)
-                        build_id_section(address_of sha, null, 0);
-                if (b.version >= 2)
+                //      write none), the dtb from v2 on. A QCDT table takes the
+                //      dt's place, which osm0sis's mkbootimg hashes after the
+                //      second stage.
+                if (qcdt)
                         build_id_section(address_of sha, h + dtb_at, dtb_bytes);
+                else
+                {
+                        if (b.version >= 1)
+                                build_id_section(address_of sha, null, 0);
+                        if (b.version >= 2)
+                                build_id_section(address_of sha, h + dtb_at, dtb_bytes);
+                }
                 digest_close(address_of sha, h + 576);
         }
         //      The image is written beside its name and renamed over it once
         //      whole, so a write that fails leaves no half image under the
         //      name that phone.sh looks for, only a .part beside it.
         string_address part = build_join(out, ".part", null);
-        bool written = build_write_file(part, (string_address)h, total);
+        bool written = build_write_file(part, (string_address)h, total + trailer);
         bipolar renamed = written ? (bipolar)system_rename_at(AT_FDCWD, part, AT_FDCWD, out, 0) : -1;
         build_unmap(address_of image);
         build_unmap(address_of kernel);
@@ -556,8 +749,8 @@ static b32 build_bootimg(string_address out, string_address stock_path, string_a
         if (split < cmdline_length)
                 string_format(log, "bootimg: command line of %p bytes: %p in cmdline, %p in extra_cmdline\n",
                               (positive)cmdline_length, split, args_extra);
-        string_format(log, "bootimg: %s, header %p, page %p, %p bytes%s\n", out, (positive)b.version, page, total,
-                      b.version >= 3 ? " (the device tree goes in vendor_boot)"
+        string_format(log, "bootimg: %s, header %p, page %p, %p bytes%s\n", out, (positive)b.version, page,
+                      total + trailer, b.version >= 3 ? " (the device tree goes in vendor_boot)"
                                      : qcdt ? " (the device tree is a QCDT table)" : "");
         log_flush();
         return 0;
@@ -799,13 +992,16 @@ static b32 build_vendorbootimg(string_address out, string_address header, string
         part = build_join(out, ".part", null);
         written = build_write_file(part, (string_address)h, total);
         renamed = written ? (bipolar)system_rename_at(AT_FDCWD, part, AT_FDCWD, out, 0) : -1;
+        //      The sizes are kept for the log: unmapping a file clears its size.
+        positive dtb_size = dtb.size, ramdisk_size = ramdisk.size;
+
         build_unmap(address_of image);
         build_unmap(address_of dtb);
         build_unmap(address_of ramdisk);
         if (renamed < 0)
                 return build_die(build_join("vendorbootimg: cannot write ", out, null));
         string_format(log, "vendorbootimg: %s, header v%p, page %p, %p bytes: device tree %p bytes, vendor ramdisk %p "
-                      "bytes, table %p bytes\n", out, (positive)(v4 ? 4 : 3), page, total, dtb.size, ramdisk.size,
+                      "bytes, table %p bytes\n", out, (positive)(v4 ? 4 : 3), page, total, dtb_size, ramdisk_size,
                       table_size);
         log_flush();
         return 0;

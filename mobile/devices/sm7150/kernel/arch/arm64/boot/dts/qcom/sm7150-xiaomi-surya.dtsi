@@ -221,6 +221,12 @@
 	pins = "gpio12", "gpio31", "gpio36", "gpio94";
 };
 
+&framebuffer {
+	/* The LCD panel's 1.8 V is on L18A; it has no 3.0 V rail. */
+	vddio-supply = <&vreg_l18a_2p8>;
+	/delete-property/ vdd3p3-supply;
+};
+
 &panel {
 	vddio-supply = <&vreg_l18a_2p8>;
 	/delete-property/ vdd3p3-supply;
