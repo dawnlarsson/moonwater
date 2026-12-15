@@ -1727,8 +1727,18 @@ static fn lifeline_log_command(lifeline_log address_to log)
         {
                 bipolar child;
 
+                //      A sender still there is one whose computer stopped reading
+                //      (or one that has just ended and is not yet reaped): the
+                //      computer has asked again, so it goes.
                 if (log->sender > 0)
-                        return;
+                {
+                        if (system_call_4(syscall(wait4), (positive)log->sender, 0, WNOHANG, 0) == 0)
+                        {
+                                (void)system_call_2(syscall(kill), (positive)log->sender, SIGKILL);
+                                (void)system_call_4(syscall(wait4), (positive)log->sender, 0, 0, 0);
+                        }
+                        log->sender = 0;
+                }
                 lifeline_log_flush(log);
                 child = system_fork();
                 if (child == 0)

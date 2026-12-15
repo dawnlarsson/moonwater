@@ -14,10 +14,19 @@
         machine needs no serial driver (cdc_acm) for it, and one that has one
         bound there has it taken off first.
 
-        The port sends in whole packets and never ends a run with a short or
-        empty one, and usbfs gives nothing of a read that times out, so a
-        read longer than a packet could lose what it had while it waited for
-        the rest. Each read is one packet long.
+        usbfs gives nothing of a read that times out, so a read longer than a
+        packet could lose what it had while it waited for the rest. Each read
+        is one packet long. The gadget's serial function (u_serial) ends a
+        run that empties its buffer on a whole packet with an empty one
+        (req->zero), so a read can bring no bytes: that is the end of a run,
+        not of the answer, and the next read goes on.
+
+        A computer that stopped reading an answer part way (its time ran
+        out, or it was stopped) leaves the rest of it on the port, and the
+        phone's sender writes it as soon as anything reads again; the phone
+        takes no new ask while that sender runs. So before the ask, what the
+        port holds is read and dropped until it has been quiet for
+        CONSOLE_QUIET_MS.
 
         The line "logs" asks for every record the phone has not been told was
         read. The answer is "moonwater-logs START", then frames "R START
@@ -35,6 +44,11 @@
         ask is given up. Printed on stdout:
         START and the bytes written.
 */
+
+//      How long the port must be quiet before the ask: longer than the
+//      phone's sender takes between two records, and than its keeper takes
+//      to see a finished sender gone (LIFELINE_POLL_NS in src/sh/system.c).
+#define CONSOLE_QUIET_MS 1000u
 
 typedef struct console_read
 {
@@ -155,6 +169,7 @@ static b32 build_phonelog(string_address device, string_address interface, strin
         p64 began, now;
         bipolar result;
         b32 status = 0;
+        positive stale = 0;
 
         phone.out = fastboot_hex(out, address_of good_out);
         phone.in = fastboot_hex(in, address_of good_in);
@@ -194,6 +209,35 @@ static b32 build_phonelog(string_address device, string_address interface, strin
                 system_close(phone.fd);
                 return build_die((string_address)"phonelog: cannot write the log file");
         }
+
+        //      What is left on the port from an answer no one finished reading.
+        //      Empty packets bring nothing, so they do not end the quiet.
+        began = system_clock_ns(HOST_CLOCK_BOOTTIME);
+        for (;;)
+        {
+                bipolar got = fastboot_transfer(address_of phone, phone.in, read.buffer, packet, CONSOLE_QUIET_MS);
+
+                now = system_clock_ns(HOST_CLOCK_BOOTTIME);
+                if (got > 0)
+                {
+                        stale += (positive)got;
+                        began = now;
+                        continue;
+                }
+                if (got == 0 && now - began < CONSOLE_QUIET_MS * 1000000ull)
+                        continue;
+                if (got == -ENODEV || got == -ESHUTDOWN)
+                {
+                        string_format(log_error, (string_address)"phonelog: the phone went before its logs were asked for (error %p)\n",
+                                      (positive)-got);
+                        status = 1;
+                        goto done;
+                }
+                break;
+        }
+        if (stale)
+                string_format(log_error, (string_address)"phonelog: %p bytes left on the port from an earlier answer were passed over\n",
+                              stale);
 
         //      The ask goes once the phone takes it: until its keeper has the
         //      port open, the gadget holds the transfer back, and it is sent
@@ -272,6 +316,10 @@ static b32 build_phonelog(string_address device, string_address interface, strin
                                 break;
                         continue;
                 }
+                //      An empty packet ends a run: the phone is still sending,
+                //      but it brought nothing, so the silence goes on counting.
+                if (got == 0 && now - began < seconds * 1000000000ull)
+                        continue;
                 if (got != -ETIMEDOUT || now - began >= seconds * 1000000000ull)
                 {
                         string_format(log_error, (string_address)"phonelog: the phone %s (error %p): what was read is kept\n",
