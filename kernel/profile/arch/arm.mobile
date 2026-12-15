@@ -266,6 +266,19 @@ CONFIG_PSTORE=y
 CONFIG_PSTORE_RAM=y
 CONFIG_PSTORE_CONSOLE=y
 CONFIG_PSTORE_PMSG=y
+#       A start that dies reboots, so the next start can choose another way
+#       (the loader's count, kernel/patch/splash-stub.c) and show why (init
+#       reads pstore). A panic stays on the screen ten seconds first. A CPU
+#       stuck in the kernel for twenty seconds, or with its interrupts off
+#       for ten, is a panic: another CPU would go on feeding the watchdog the
+#       bootloader left running, and the phone would sit dark forever. A task
+#       blocked for two minutes is said in the log and pstore, not a panic: a
+#       driver that never answers costs that one thing, not the session.
+#> cmdline panic=10 softlockup_panic=1 nmi_watchdog=panic -nmi_watchdog=0
+#> overrides CONFIG_SOFTLOCKUP_DETECTOR CONFIG_HARDLOCKUP_DETECTOR CONFIG_DETECT_HUNG_TASK
+CONFIG_SOFTLOCKUP_DETECTOR=y
+CONFIG_HARDLOCKUP_DETECTOR=y
+CONFIG_DETECT_HUNG_TASK=y
 #       KALLSYMS: initcall_blacklist= matches by name, and oopses read by name.
 #> overrides CONFIG_KALLSYMS
 CONFIG_KALLSYMS=y

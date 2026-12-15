@@ -153,6 +153,42 @@ static bool phonedisk_fat_entry(phonedisk_fat address_to fat, p32 directory, str
         return false;
 }
 
+//      A long name for the short entry written next in the directory: one
+//      VFAT entry, which holds up to thirteen characters, its sum the short
+//      name's. The short entry must follow it, so it is written just before.
+static bool phonedisk_fat_long(phonedisk_fat address_to fat, p32 directory, string_address name, string_address short_name)
+{
+        p8 entry[32];
+        p8 sum = 0;
+        static const p8 places[13] = {1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30};
+        positive length = string_length(name);
+
+        if (length > 13)
+                return false;
+        for (positive at = 0; at < 11; at++)
+                sum = (p8)(((sum & 1) << 7) + (sum >> 1) + (p8)short_name[at]);
+        memory_zero(entry, 32);
+        entry[0] = 0x41;   // the last (and only) piece, number 1
+        entry[11] = 0x0f;  // a long name's attributes
+        entry[13] = sum;
+        for (positive at = 0; at < 13; at++)
+        {
+                p16 c = at < length ? (p16)name[at] : at == length ? 0 : 0xffff;
+                entry[places[at]] = (p8)c;
+                entry[places[at] + 1] = (p8)(c >> 8);
+        }
+        for (p32 slot = 0; slot < fat->cluster_bytes / 32; slot++)
+        {
+                p8 first;
+                p64 at = phonedisk_cluster_at(fat, directory) + (p64)slot * 32;
+                if (phonedisk_pread(fat->handle, address_of first, 1, at) != 1)
+                        return false;
+                if (!first)
+                        return phonedisk_pwrite(fat->handle, entry, 32, at) == 32;
+        }
+        return false;
+}
+
 static p32 phonedisk_fat_directory(phonedisk_fat address_to fat, p32 parent, string_address name)
 {
         p32 cluster = phonedisk_fat_take(fat, fat->cluster_bytes);
@@ -472,8 +508,11 @@ static b32 build_phonedisk(string_address out, string_address bytes_text, string
                 return phonedisk_fail("phonedisk: cannot make the disk file (a sparse file the size of userdata)");
         if (host_install_lay(raw, bytes, sector, parts, random))
                 return phonedisk_fail("phonedisk: laying the install out failed");
-        p32 efi_dir, boot_dir;
-        p64 clusters = 2;               // the two directories, then the files
+        p32 efi_dir, boot_dir, kept_dir;
+        p64 clusters = 3;               // the three directories, then the files
+        //      The loader's count of starts that did not finish, 0: with it
+        //      the first start that hangs is counted too (splash-stub.c).
+        build_mapped tries = {(p8 address_to) "0\n", 2};
 
         if (!phonedisk_fat_open(address_of fat, raw, parts[0].first * (p64)sector))
                 return phonedisk_fail("phonedisk: the system partition is not the FAT32 the install makes");
@@ -482,6 +521,7 @@ static b32 build_phonedisk(string_address out, string_address bytes_text, string
         if (fat.sector != sector)
                 return phonedisk_fail("phonedisk: the system partition's sector is not the disk's sector size");
         clusters += (efi.size + fat.cluster_bytes - 1) / fat.cluster_bytes;
+        clusters += 1;                  // the count
         if (dtb_path)
                 clusters += (dtb.size + fat.cluster_bytes - 1) / fat.cluster_bytes;
         if (clusters + fat.next > (p64)fat.last + 1)
@@ -490,6 +530,9 @@ static b32 build_phonedisk(string_address out, string_address bytes_text, string
             !(boot_dir = phonedisk_fat_directory(address_of fat, efi_dir, "BOOT       ")) ||
             !phonedisk_fat_file(address_of fat, boot_dir, "BOOTAA64EFI", address_of efi) ||
             (dtb_path && !phonedisk_fat_file(address_of fat, boot_dir, "DEVICE  DTB", address_of dtb)) ||
+            !phonedisk_fat_long(address_of fat, efi_dir, "moonwater", "MOONWA~1   ") ||
+            !(kept_dir = phonedisk_fat_directory(address_of fat, efi_dir, "MOONWA~1   ")) ||
+            !phonedisk_fat_file(address_of fat, kept_dir, "TRIES      ", address_of tries) ||
             !phonedisk_fat_close(address_of fat))
                 return phonedisk_fail("phonedisk: writing the image onto the system partition failed");
 
