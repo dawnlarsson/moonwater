@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Dawn Larsson <dawn@dawn.day>
+Date: Wed, 16 Dec 2026 00:30:00 +0100
+Subject: [PATCH] serial: qcom-geni: RX is the UART's again after its wakeup
+ IRQ is requested
+
+A port with a wakeup interrupt on its RX pin (interrupts-extended with a
+TLMM GPIO) requests it in probe through dev_pm_set_dedicated_wake_irq().
+The TLMM's irq_request_resources (msm_gpio_irq_reqres) muxes that pin to
+its GPIO function, after the driver core has applied the default state,
+and pinctrl skips selecting a state it believes is current. The probe's
+runtime resume selects the default, which does nothing, so RX stays a
+GPIO until the port has runtime suspended once (sleep state) and resumed.
+A serdev device that opens the port at once never gets that: hci_qca on
+an SM7150 phone opens it 2 ms after the probe, every close and open of
+its setup fall inside the port's autosuspend, and the controller's every
+answer is lost ("command 0xfc00 tx timeout", -110 on each retry), while
+the same controller answers when it is bound a second later.
+
+The pins are now recorded as in their sleep state right after the wakeup
+IRQ is requested (where RX is a GPIO, as it now is), so the runtime
+resume in probe selects the default for real and RX is the serial
+engine's before the first open.
+
+Signed-off-by: Dawn Larsson <dawn@dawn.day>
+---
+ drivers/tty/serial/qcom_geni_serial.c | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/drivers/tty/serial/qcom_geni_serial.c b/drivers/tty/serial/qcom_geni_serial.c
+--- a/drivers/tty/serial/qcom_geni_serial.c
++++ b/drivers/tty/serial/qcom_geni_serial.c
+@@ -20,6 +20,7 @@
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/panic_notifier.h>
++#include <linux/pinctrl/consumer.h>
+ #include <linux/pm_opp.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm_runtime.h>
+@@ -1994,6 +1995,16 @@
+ 			device_init_wakeup(&pdev->dev, false);
+ 			goto error;
+ 		}
++
++		/*
++		 * Requesting the wakeup IRQ muxes its pin (RX) to GPIO on TLMM,
++		 * after the driver core applied the default state, and
++		 * pinctrl skips selecting a state it believes is current.
++		 * Record the pins as in their sleep state (RX as GPIO, as
++		 * now), so the runtime resume below reselects the default
++		 * and RX is the serial engine's again before a first open.
++		 */
++		pinctrl_pm_select_sleep_state(&pdev->dev);
+ 	}
+ 
+ 	devm_pm_runtime_enable(port->se.dev);
+-- 
+2.47.0
