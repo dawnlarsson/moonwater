@@ -421,8 +421,9 @@ static struct compositor_mobile_switch
         b64 leave, leave_speed, dim;
         positive leave_stepped;
         // The finger from the bottom edge: where it landed, where it is, the share it has brought up, how far that share is in
-        // pixels, where it last came to rest and when, and its speed up (pixels a second) from its last samples.
-        int tracking, x0, y0, x, y, span, rest_y, last_y, speed;
+        // pixels, where it last came to rest and when, and its speed up (pixels a second) from its last samples; pinned once it
+        // has been held still on its way (compositor_mobile_pin), so its letting go opens the switcher.
+        int tracking, pinned, x0, y0, x, y, span, rest_y, last_y, speed;
         b64 t;
         positive rest_at, last_at;
         // The card in hand (a finger, or the pointer with its button down): its row (COMPOSITOR_NONE: the ground), where the hand
@@ -881,7 +882,7 @@ static int compositor_mobile_track_begin(int screen, int x0, int y0, int x, int 
         // How far the finger goes for all of the share: the anchor's foot to its card's foot, or a third of the screen from the home.
         sw->span = a >= 0 ? compositor.y[sw->anchor] + (int)compositor.h[sw->anchor] - (compositor.scenes.rect[a][1] + compositor.scenes.rect[a][3]) : s[3] / 3;
         sw->span = sw->span > 0 ? sw->span : 1;
-        sw->tracking = 1, sw->x0 = x0, sw->y0 = y0, sw->x = x, sw->y = y;
+        sw->tracking = 1, sw->pinned = 0, sw->x0 = x0, sw->y0 = y0, sw->x = x, sw->y = y;
         sw->rest_y = sw->last_y = y, sw->rest_at = sw->last_at = now, sw->speed = 0;
         compositor.scenes.drag = 1, compositor.scenes.progress = 0, compositor.scenes.velocity = 0;
         compositor_scenes_kept.speed = 0, compositor_scenes_kept.stepped = 0;
@@ -918,24 +919,27 @@ static void compositor_mobile_track_hand_on(b64 speed)
         struct compositor_mobile_switch *sw = &compositor_mobile_switch;
         b64 t = sw->t;
 
-        sw->tracking = 0, compositor.scenes.drag = 0;
+        sw->tracking = sw->pinned = 0, compositor.scenes.drag = 0;
         compositor_scenes_kept.shown = (t > UI_ONE ? UI_ONE : t) * 1000, compositor_scenes_kept.speed = speed, compositor_scenes_kept.stepped = 0;
         sw->over = t > UI_ONE ? (t - UI_ONE) * 1000 : 0, sw->over_speed = 0, sw->over_stepped = 0;
         sw->aside = (b64)(sw->x - sw->x0) << UI_Q, sw->aside_speed = 0, sw->aside_stepped = 0;
         compositor_mobile_damage();
 }
 
-// The finger held still on its way up: the switcher opens under it, and the finger's way on is no more its.
+/*
+        The finger held still on its way up: the switcher is what its letting go opens (compositor_mobile_track_end), and a tick says
+        so. The finger keeps the cards: they go on following it, up, down and aside, at each of its reports, where they were handed to
+        the springs at the hold and the finger's way on was no more its, so a slow hand's cards stopped under it and went their own way.
+*/
 static void compositor_mobile_pin(void)
 {
-        compositor_mobile_track_hand_on(0);
-        compositor_mobile_opened();
-        if (compositor.swipe.state == COMPOSITOR_SWIPE_TRACK)
-                compositor.swipe.state = COMPOSITOR_SWIPE_SWIPED;
+        compositor_mobile_switch.pinned = 1;
+        feedback_feel(FEEDBACK_TICK);
 }
 
 // The finger let go on its way up (or lost): a flick up, or let go high and not coming down, goes home from an app; from the home, a
-// finger let go past half the way opens the switcher; anything else goes back.
+// finger let go past half the way opens the switcher; a finger held on its way (pinned) opens it unless it is flung back down;
+// anything else goes back.
 static void compositor_mobile_track_end(positive now, int lost)
 {
         struct compositor_mobile_switch *sw = &compositor_mobile_switch;
@@ -945,6 +949,14 @@ static void compositor_mobile_track_end(positive now, int lost)
                 return;
         if (lost)
                 speed = 0;
+        if (sw->pinned && (lost || speed > -flick) && !(compositor_mobile_index(sw->anchor) >= 0 && speed > flick))
+        {
+                compositor_mobile_track_hand_on(compositor_mobile_share_speed(speed, sw->span));
+                compositor_mobile_opened();
+                return;
+        }
+        if (lost)
+                ;
         else if (compositor_mobile_index(sw->anchor) >= 0 && (speed > flick || (sw->t >= COMPOSITOR_MOBILE_HOME_LEAST && speed > -flick / 2)))
         {
                 compositor_mobile_leave(COMPOSITOR_NONE, compositor_mobile_share_speed(speed, compositor_mobile_screen(s) ? s[3] / 2 : sw->span));
@@ -1143,7 +1155,7 @@ static void compositor_mobile_reset(void)
                 compositor.swipe.state = COMPOSITOR_SWIPE_SWIPED;
         if (sw->flying && sw->lift_row >= 0 && sw->lift_row < COMPOSITOR_ROWS && compositor.showing[sw->lift_row])
                 compositor_close(sw->lift_row);
-        sw->tracking = sw->leaving = sw->hand = sw->flying = sw->laid = 0, sw->leave_count = 0;
+        sw->tracking = sw->pinned = sw->leaving = sw->hand = sw->flying = sw->laid = 0, sw->leave_count = 0;
         sw->anchor = sw->target = sw->hand_row = sw->lift_row = COMPOSITOR_NONE;
         sw->over = sw->over_speed = sw->aside = sw->aside_speed = sw->lift = sw->lift_speed = sw->lift_goal = sw->leave = sw->leave_speed = 0;
         sw->glide = COMPOSITOR_SCENES_FULL, sw->glide_speed = 0;
@@ -1159,7 +1171,7 @@ static void compositor_mobile_step(positive now)
         struct compositor_mobile_switch *sw = &compositor_mobile_switch;
         int moved = 0;
 
-        if (sw->tracking && sw->t >= COMPOSITOR_MOBILE_PIN_LEAST && now >= sw->rest_at + COMPOSITOR_MOBILE_HOLD_NS)
+        if (sw->tracking && !sw->pinned && sw->t >= COMPOSITOR_MOBILE_PIN_LEAST && now >= sw->rest_at + COMPOSITOR_MOBILE_HOLD_NS)
                 compositor_mobile_pin();
         moved |= compositor_mobile_spring(&sw->glide, &sw->glide_speed, &sw->glide_stepped, COMPOSITOR_SCENES_FULL, now);
         moved |= compositor_mobile_spring(&sw->over, &sw->over_speed, &sw->over_stepped, 0, now);
@@ -1192,7 +1204,7 @@ static positive compositor_mobile_due(positive now)
         if (sw->leaving || sw->glide != COMPOSITOR_SCENES_FULL || sw->glide_speed || sw->over || sw->over_speed || sw->aside || sw->aside_speed ||
             (sw->lift_row != COMPOSITOR_NONE && !(sw->hand && sw->hand_row == sw->lift_row)))
                 return frame;
-        if (sw->tracking)
+        if (sw->tracking && !sw->pinned)
                 return sw->rest_at + COMPOSITOR_MOBILE_HOLD_NS > now ? sw->rest_at + COMPOSITOR_MOBILE_HOLD_NS : now;
         return 0;
 }
