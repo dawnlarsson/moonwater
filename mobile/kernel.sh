@@ -126,14 +126,15 @@ is_sha256() {
 }
 
 #       The Makefile line that builds a file laid over the tree: dtb-y for a
-#       device tree source, and obj-y for a driver's C file, which is so
-#       built into the kernel with no Kconfig symbol of its own (a family's
-#       driver goes in only with the device tree that binds it). Anything
-#       else, such as a header or a .dtsi, is built by what includes it.
+#       device tree source, and obj-y for a driver's C file (under drivers/
+#       or sound/), which is so built into the kernel with no Kconfig symbol
+#       of its own (a family's driver goes in only with the device tree that
+#       binds it). Anything else, such as a header or a .dtsi, is built by
+#       what includes it.
 build_line() {
         case $1 in
         */arch/*/boot/dts/*.dts) printf 'dtb-y += %s.dtb\n' "$(basename "$1" .dts)" ;;
-        */drivers/*.c) printf 'obj-y += %s.o\n' "$(basename "$1" .c)" ;;
+        */drivers/*.c | */sound/*.c) printf 'obj-y += %s.o\n' "$(basename "$1" .c)" ;;
         esac
 }
 
