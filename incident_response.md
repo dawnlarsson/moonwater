@@ -41,6 +41,30 @@ Times are UTC unless a `+02:00` follows. Commit times are the author dates in
 
 ## Log
 
+### MW-2026-233: the floodlight register's device sat in memory made read-only after boot, so any misc device registered later oopsed the kernel
+
+| | |
+|---|---|
+| Status | Fixed, 2026-12-16, the commit that adds this entry (`git log -S 'MW-2026-233' -- incident_response.md`), which also carries the fix |
+| Class | CWE-664 (a resource kept in a state its users cannot work with); availability |
+| Attacker | anything that makes the kernel register or remove a misc device after boot: a driver that probes late (a DSP's FastRPC channel as the DSP comes up), a hot-plugged device whose driver makes a misc node, a module. On toco the ADSP's own start did it, with no one asking |
+| Exposed since | `68a8443b7` (2026-09-10, `Put every runtime allowance in one array, in plain sight`), which marked `floodlight_device` `__ro_after_init` |
+| Reachable | `misc_register` and `misc_deregister` (drivers/char/misc.c): `list_add` at the head of `misc_list` writes the `prev` link of the device registered last, which is `floodlight_device` (it registers at `late_initcall`) |
+| Tests that fail without it | none in the tree. Seen on toco (v7.4-rc5): `Unable to handle kernel write to read-only memory at virtual address ffff8000814cfaf0`, `pc : misc_register+0x158`, from `fastrpc_rpmsg_probe` in the `qcom_glink_work` worker; the address is `x9 + 8`, the list link of a miscdevice in `.data..ro_after_init`, where System.map has `floodlight_device` and no other miscdevice |
+
+**What it was.** The misc layer keeps its devices on one linked list, and the list's links live in each `struct miscdevice`.
+`floodlight_device` was `__ro_after_init`, so its links became read-only when init ended. The next registration after that
+wrote into them and took a permission fault; the probe's worker died with it, and on the phone that froze the machine (the
+glink worker carries every DSP channel). `058e1f43a` turned FastRPC off to get past it, which left the ADSP's sensors domain
+with nobody to answer it.
+
+**The fix.** `floodlight_device` is writable. What the attribute was there to protect, its file operations, is the const
+`floodlight_ops` in rodata and stays read-only; only the pointer to it shares a structure with the list links, which have to
+be writable. FastRPC is on again in the phone profile.
+
+**Still open.** A check that some misc device registers after `late_initcall` in a booted guest (and the kernel lives) is the
+row to add. The other `__ro_after_init` objects in src/moonwater are plain values no kernel list links into.
+
 ### MW-2026-232: a tree walk that stopped early gave its discard stack, a mapping of its own, to the allocator's free shelves
 
 | | |

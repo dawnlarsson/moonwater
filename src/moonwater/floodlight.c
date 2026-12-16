@@ -1219,10 +1219,15 @@ static const struct file_operations floodlight_ops = {
 };
 
 /*
- * Read only once the machine is up. misc_open reaches into this structure for
- * its file operations on every open, so a stray write into it would redirect
- * every future reader of the device; after init the pages it sits in are not
- * writable and that redirection is not available.
+ * Writable, not __ro_after_init. The misc layer keeps its devices on one list
+ * and adds each new one at the head, so registering a device writes the
+ * prev link of the device registered before it, and taking one away writes
+ * the links of both neighbours. This registers at late_initcall, last of the
+ * built-in devices, so after init any misc device that comes later (a DSP's
+ * fastrpc nodes when its glink channel comes up, anything a module adds)
+ * would write into this structure; read-only, that write was a permission
+ * fault in misc_register, and on a phone the glink worker it killed froze the
+ * machine. The file operations it points to are const and stay read-only.
  */
 /*
  * A fixed minor, for the same reason spark has one.
@@ -1237,7 +1242,7 @@ static const struct file_operations floodlight_ops = {
  */
 #define FLOODLIGHT_DEVICE_MINOR 249
 
-static struct miscdevice floodlight_device __ro_after_init = {
+static struct miscdevice floodlight_device = {
         .minor = FLOODLIGHT_DEVICE_MINOR,
         .name = "floodlight",
         .fops = &floodlight_ops,
