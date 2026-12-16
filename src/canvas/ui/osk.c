@@ -32,6 +32,9 @@
         high as four rows of the kit's touch target, UI_TARGET a row: a key and the gap under it, which the kit's reach (ui_reach_hit)
         takes a touch on for the nearer key; never over half of an output too short for that. It is sized again when the output changes
         (osk_tick), and the compositor puts it away when a screen turns (compositor_osk_turned), unless it is pinned.
+        On a phone (mobile mode: the output has a room, windows_roomed) the strip is the room's whole width, side to side of the safe
+        area at its foot, and has no side column: no X and no pin, since a tap anywhere off the keyboard puts it away and lets the field
+        go (manage.c compositor_osk_dismiss).
 
         Two fingers at once (a shift held with a letter) is not done: a window's events carry no finger, so the compositor does not tell
         a second press from a first. The keyboard takes presses one at a time.
@@ -334,6 +337,7 @@ static struct
         int room[4];                        // and in mobile mode the room of it the keyboard is docked in (windows_output_room)
         int scale_seen;                     // the scale osk_metrics last sized for
         b32 sized;                          // resized by hand: kept across theme/focus changes until the output or scale changes
+        b32 phone;                          // mobile mode (the output has a room, windows_roomed): edge to edge, and no side column
         int left, top;                      // where the keyboard is placed, in the screen's pixels
         b32 dirty, focused;
         unsigned int ground;
@@ -414,7 +418,8 @@ static void osk_layout(void)
                         {
                                 for (int k = 0; k < OSK_COLS && osk_page_keys[osk.page][row][k].span; k++)
                                         ui_host(&osk.box[row * OSK_COLS + k], .grow = osk_page_keys[osk.page][row][k].span);
-                                ui_host(&osk.side_box[row], .w = OSK_SIDE);
+                                if (!osk.phone)
+                                        ui_host(&osk.side_box[row], .w = OSK_SIDE);
                         }
         ui_view_end(&osk.view);
         for (int index = 0; index < OSK_KEYS; index++)
@@ -431,12 +436,13 @@ static void osk_layout(void)
                 // Backspace draws a vector icon (osk_draw) instead of a text label; trace still writes key->word ("Back").
                 c->label = key->kind == OSK_CHAR ? osk.words[index] : key->kind == OSK_BACK ? "" : key->word;
         }
-        // The X and the pin, on every page and over nothing: symbols (osk_draw), the pin filled while it holds.
+        // The X and the pin, on every page and over nothing: symbols (osk_draw), the pin filled while it holds. A phone has neither: the
+        // keys take the whole width, and a tap anywhere off the keyboard puts it away (manage.c compositor_osk_dismiss).
         for (int side = 0; side < OSK_SIDES; side++)
         {
                 struct ui_control address_to c = &osk.keys[OSK_KEYS + side];
 
-                c->kind = UI_BUTTON;
+                c->kind = osk.phone ? 0 : UI_BUTTON;
                 c->variant = side == OSK_SIDE_PIN && osk.pinned ? UI_BUTTON_PRIMARY : UI_BUTTON_KEY;
                 c->disabled = 0;
                 osk_place(c, osk.side_box[side], edge, width);
@@ -739,7 +745,7 @@ static void osk_alts_open(void)
                 osk.alt_chars[count++] = osk.long_capital ? (unsigned int)unicode_case(accents[n], UNICODE_CASE_UPPER) : accents[n];
         k = &osk.keys[letter];
         width = k->w, total = count * width + (count - 1) * gap;
-        most = osk.keys[OSK_KEYS + OSK_SIDE_CLOSE].x - gap;
+        most = osk.phone ? osk.width * 100 / osk.ui.scale - OSK_EDGE : osk.keys[OSK_KEYS + OSK_SIDE_CLOSE].x - gap;
         x0 = k->x + k->w / 2 - total / 2;
         if (x0 < OSK_EDGE)
                 x0 = OSK_EDGE;
@@ -941,12 +947,13 @@ static int osk_height_of(const struct ui address_to ui, int screen_height)
         return height > most ? most : height;
 }
 
-// Its width on an output this wide: all of it, a strip from edge to edge, up to OSK_WIDTH_MOST (where it is centred, osk_dock).
+// Its width on an output this wide: all of it, a strip from edge to edge, up to OSK_WIDTH_MOST (where it is centred, osk_dock); on a
+// phone all of the room whatever its width, from one side of the safe area to the other.
 static int osk_width_of(const struct ui address_to ui, int screen_width)
 {
         int cap = ui_px(ui, OSK_WIDTH_MOST);
 
-        return screen_width > cap ? cap : screen_width;
+        return screen_width > cap && !osk.phone ? cap : screen_width;
 }
 
 // The output the keyboard is on has another size than the one it was sized for (osk_metrics), or another room in mobile mode.
@@ -969,6 +976,7 @@ static void osk_metrics(void)
 
         windows_output(osk.own.table, 0, &x, &y, &osk.screen_width, &osk.screen_height);
         windows_output_room(osk.own.table, 0, &osk.room[0], &osk.room[1], &osk.room[2], &osk.room[3]);
+        osk.phone = windows_roomed(osk.own.table, 0) != 0;
         osk.scale_seen = osk.ui.scale;
         osk.width = osk_width_of(&osk.ui, osk.room[2]);
         osk.height = osk_height_of(&osk.ui, osk.screen_height);
@@ -1141,7 +1149,7 @@ static void osk_trace(void)
         osk.page = shown;
         osk_layout();
         // The side column after them, as page OSK_PAGE_SIDE: the X and the pin, in the column after the keys' (the same on every page).
-        for (int side = 0; side < OSK_SIDES; side++)
+        for (int side = 0; side < OSK_SIDES && !osk.phone; side++)
         {
                 int prefix[3] = {OSK_PAGE_SIDE, side, OSK_COLS};
 
