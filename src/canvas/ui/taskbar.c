@@ -42,6 +42,7 @@ static struct taskbar_state
         // mobile: the band is mobile mode's status bar (the compositor's mobile.c), at least least device pixels thick (the depth of a
         // cutout at the top of the screen); net: the link the bar shows, TASKBAR_NET_*, and a radio's bars of four.
         int mobile, least, net, net_bars;
+        int captive; // the network the machine is on asks for a sign-in (src/sh/host/portal.c's verdict): the link's mark says so
         b64 shift, slide_from, slide_to;
         positive slide_at;
         int volume_item, volume_percent, volume_muted, volume_flash, mic_item, mic_muted, notices_item, keyboard_item, share_item;
@@ -1418,14 +1419,60 @@ static b32 taskbar_status_look(void)
                was[4] != taskbar.battery_charging;
 }
 
-// Each second: the battery's notices, and the status bar's link and battery. True when the band shows another picture.
+/*
+        A network that asks for a sign-in: the portal's prober (src/sh/host/portal.c) says "captive" on the first line of its state, with
+        the network's name on a line "network NAME" (escaped %XX). While it does the board holds a warning (WINDOWS_ISSUE_PORTAL, the
+        name its detail), which the notices popup opens the sign-in window from, and the status bar's link has the warning's dot; it goes
+        as the prober says anything else. True when the mark changed.
+*/
+static b32 taskbar_portal_look(void)
+{
+        char text[1024], name[WINDOWS_ISSUE_DETAIL];
+        bipolar got = file_slurp_once_at(AT_FDCWD, (string_address) "/run/moonwater/portal", (p8 address_to)text, sizeof(text) - 1);
+        b32 captive = got >= 8 && !memory_compare(text, "captive\n", 8), was = taskbar.captive != 0;
+        const char address_to line;
+        positive used = 0;
+
+        if (!compositor.table)
+                return false;
+        if (!captive)
+        {
+                if (was)
+                        windows_issue_clear(compositor.table, WINDOWS_KEY_PORTAL, WINDOWS_ISSUE_PORTAL);
+                taskbar.captive = 0;
+                return was;
+        }
+        text[got] = 0;
+        line = (const char address_to)string_find((string_address)text, (string_address) "\nnetwork ");
+        for (line = line ? line + 9 : ""; *line && *line != '\n' && used + 1 < sizeof(name); line++)
+        {
+                int high = *line == '%' ? ui_hex_digit((p8)line[1]) : 0, low = high >= 0 && *line == '%' ? ui_hex_digit((p8)line[2]) : 0;
+
+                if (*line == '%' && high >= 0 && low >= 0)
+                        name[used++] = (char)(high << 4 | low), line += 2;
+                else if (!(*line == '-' && !used && (!line[1] || line[1] == '\n'))) // "-" alone is the empty name
+                        name[used++] = *line;
+        }
+        name[used] = 0;
+        for (positive at = 0; at < used; at++) // shown as words: a control byte of a hostile name is a blank
+                if ((unsigned char)name[at] < 0x20 || name[at] == 0x7f)
+                        name[at] = ' ';
+        windows_issue_set(compositor.table, WINDOWS_KEY_PORTAL, WINDOWS_ISSUE_WARNING, WINDOWS_ISSUE_PORTAL, 0, 0, name);
+        taskbar.captive = 1;
+        return !was;
+}
+
+// Each second: the battery's notices, the network's sign-in, and the status bar's link and battery. True when the band shows another picture.
 static int taskbar_battery_tick(b64 now)
 {
+        b32 portal;
+
         if (now < taskbar_battery_watch.next_ns)
                 return 0;
         taskbar_battery_watch.next_ns = now + TASKBAR_BATTERY_EVERY_NS;
         taskbar_battery_look(now);
-        return taskbar.mobile && taskbar_status_look();
+        portal = taskbar_portal_look();
+        return taskbar.mobile && (taskbar_status_look() || portal);
 }
 
 /* The wallpaper's accent and its moon drawn for the compositor. */
@@ -1579,8 +1626,13 @@ static void taskbar_status_cell(const struct taskbar_view *view, const struct ui
                 taskbar_band_ui(&ui, view, t);
                 x = n->x - band->x + (M.cell - M.glyph) / 2, y = n->y - band->y + (n->h - M.glyph) / 2;
                 if (taskbar.net)
-                        ui_icon(&ui, taskbar.net == TASKBAR_NET_RADIO ? UI_ICON_NETWORK : UI_ICON_WIRED, x + at++ * M.cell, y, M.glyph,
+                {
+                        ui_icon(&ui, taskbar.net == TASKBAR_NET_RADIO ? UI_ICON_NETWORK : UI_ICON_WIRED, x + at * M.cell, y, M.glyph,
                                 taskbar.net == TASKBAR_NET_RADIO ? taskbar.net_bars : 0, ink | 0xff000000u);
+                        if (taskbar.captive) // a sign-in needed: the link's mark with the warning's dot, as the bell's for a notice
+                                ui_kit_dot(&ui, x + at * M.cell + M.glyph - ui_px(&ui, UI_DOT), y, compositor_ink_role(UI_WARNING) | 0xff000000u);
+                        at++;
+                }
                 if (taskbar.battery_item)
                         ui_icon(&ui, taskbar.battery_charging ? UI_ICON_BATTERY_CHARGING : UI_ICON_BATTERY, x + at++ * M.cell, y, M.glyph,
                                 taskbar.battery_percent, ink | 0xff000000u);
@@ -2527,7 +2579,7 @@ static unsigned int taskbar_proc_kind(int self, int pid, const char *comm)
             {"sessionbus", TASKBAR_PROC_SYSTEM}, {"bowl", TASKBAR_PROC_SYSTEM}, {"osk", TASKBAR_PROC_SYSTEM}, {"kthreadd", TASKBAR_PROC_SYSTEM},
             {"terminal", TASKBAR_PROC_DESKTOP}, {"settings", TASKBAR_PROC_DESKTOP}, {"launcher", TASKBAR_PROC_DESKTOP}, {"klog", TASKBAR_PROC_DESKTOP},
             {"mixer", TASKBAR_PROC_DESKTOP}, {"notices", TASKBAR_PROC_DESKTOP}, {"files", TASKBAR_PROC_DESKTOP}, {"gallery", TASKBAR_PROC_DESKTOP},
-            {"editor", TASKBAR_PROC_DESKTOP}, {"identify", TASKBAR_PROC_DESKTOP}, {"software", TASKBAR_PROC_DESKTOP},
+            {"editor", TASKBAR_PROC_DESKTOP}, {"identify", TASKBAR_PROC_DESKTOP}, {"software", TASKBAR_PROC_DESKTOP}, {"signin", TASKBAR_PROC_DESKTOP},
             {"steam", TASKBAR_PROC_LAUNCHER}, {"lutris", TASKBAR_PROC_LAUNCHER}, {"heroic", TASKBAR_PROC_LAUNCHER}, {"bottles", TASKBAR_PROC_LAUNCHER},
             {"prismlauncher", TASKBAR_PROC_LAUNCHER}, {"itch", TASKBAR_PROC_LAUNCHER}, {"legendary", TASKBAR_PROC_LAUNCHER},
             {"steamwebhelper", TASKBAR_PROC_LAUNCHER_HELPER}, {"steamerrorrepor", TASKBAR_PROC_LAUNCHER_HELPER},

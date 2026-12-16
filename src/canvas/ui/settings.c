@@ -792,6 +792,10 @@ static void settings_issue_text(const struct windows_issue address_to issue, cha
                         language_format(into, room, WORDS(settings_issue_unknown), (long)issue->code);
                 return;
         }
+        if (issue->code == WINDOWS_ISSUE_PORTAL) // its detail the network's name, which the portal's prober says (taskbar_portal_look)
+                return (void)language_format(into, room, issue->detail[0] ? language_of("%s asks you to sign in before the internet")
+                                                                     : language_of("The network asks you to sign in before the internet"),
+                                       issue->detail);
         if (windows_issue_kernel(issue->code) || issue->code == WINDOWS_ISSUE_RADIO || issue->code == WINDOWS_ISSUE_NOTIFICATION)
                 return (void)string_copy_bounded((string_address)into, (string_address)issue->detail, room);
         for (positive at = 0; at < sizeof(settings_issue_specs) / sizeof(settings_issue_specs[0]); at++)

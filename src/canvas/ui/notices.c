@@ -5,7 +5,7 @@
         it came and how long since it last did (once or N times, just now or N min ago); then two rows:
         Open System notices, which starts Settings on its System notices page (-n), and Dismiss all, which dismisses the kernel's notices
         (windows_kernel_dismiss; an option's issue stays until it is cleared by its own program). Choosing an item opens Settings the same
-        way. The menu is the kit's (ui_popmenu_*), drawn in this window, which is put away by a press anywhere but on it, by losing the keys
+        way, but for a network's sign-in, which opens the sign-in window (signin.c). The menu is the kit's (ui_popmenu_*), drawn in this window, which is put away by a press anywhere but on it, by losing the keys
         and by Escape, as the mixer's popup is. Nothing is shown when the board is empty: the dot is not there then.
 
         The board is read when the popup opens and when the language changes; it is not followed while the popup is up.
@@ -68,6 +68,7 @@ static struct
         const char address_to alert_msg;
         struct windows_issues board;
         char text[NOTICES_SHOWN][NOTICES_TEXT], keys[NOTICES_SHOWN][32];
+        unsigned int codes[NOTICES_SHOWN]; // each listed item's issue code: a network's sign-in opens the sign-in window, any other Settings
         int width, height, shown;
         unsigned int ground;
         b32 focused, dirty, calendar;
@@ -122,7 +123,7 @@ static void notices_board(void)
                                         ? WORDS(settings_badge_error) : WORDS(settings_badge_warning));
                         ui_popmenu_add(&notices.menu, notices.text[count], notices.keys[count],
                                        issue->severity == WINDOWS_ISSUE_ERROR ? UI_MENU_ERROR : UI_MENU_WARNING, NOTICES_ID_ITEM + count);
-                        count++;
+                        notices.codes[count++] = issue->code;
                 }
         {
                 const struct ui_menu_spec foot[] = {
@@ -304,6 +305,15 @@ static b32 notices_settings(void)
         return ui_start_apart(words, 4);
 }
 
+// The sign-in window of the network that asks for one (signin.c): it lifts one already up.
+static b32 notices_signin(void)
+{
+        string_address face = notices_app.font ? notices_app.font : (string_address)UI_FONT_REGULAR;
+        string_address words[4] = {(string_address) "/signin", (string_address) "-f", face, null};
+
+        return ui_start_apart(words, 3);
+}
+
 // Dismiss all: every kernel notice leaves the board, and the feeder starts each class again from nothing.
 static void notices_dismiss(void)
 {
@@ -346,7 +356,9 @@ static b32 notices_event(const struct window_event address_to event)
                 notices_dismiss();
                 return false;
         }
-        if (answer == NOTICES_ID_OPEN || (answer >= NOTICES_ID_ITEM && answer < NOTICES_ID_OPEN))
+        if (answer >= NOTICES_ID_ITEM && answer < NOTICES_ID_OPEN && notices.codes[answer - NOTICES_ID_ITEM] == WINDOWS_ISSUE_PORTAL)
+                notices_signin();
+        else if (answer == NOTICES_ID_OPEN || (answer >= NOTICES_ID_ITEM && answer < NOTICES_ID_OPEN))
                 notices_settings();
         return false;
 }

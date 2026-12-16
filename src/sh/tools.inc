@@ -239,6 +239,7 @@ SHELL_TOOL(SYSTEM, share, share_main)
 SHELL_TOOL(SYSTEM, quick, quick_main)
 SHELL_TOOL(SYSTEM, powerwin, power_main)
 SHELL_TOOL(SYSTEM, charge, charge_main)
+SHELL_TOOL(SYSTEM, signin, signin_main)
 #endif
 #if MOONWATER_UI_SOFTWARE
 SHELL_TOOL(SYSTEM, software, software_main)

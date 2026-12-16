@@ -16421,6 +16421,7 @@ static int ui_icon_of(const char *app_id)
                 {"settings", UI_ICON_SETTINGS}, {"files", UI_ICON_FILES}, {"terminal", UI_ICON_TERMINAL}, {"editor", UI_ICON_EDITOR},
                 {"mixer", UI_ICON_MIXER}, {"mixer-quick", UI_ICON_MIXER}, {"launcher", UI_ICON_APPS}, {"klog", UI_ICON_NOTE},
                 {"notices", UI_ICON_NOTE}, {"gallery", UI_ICON_WINDOW}, {"software", UI_ICON_APPS}, {"osk", UI_ICON_KEYBOARD},
+                {"signin", UI_ICON_NETWORK},
         };
         for (unsigned int at = 0; app_id && at < sizeof(known) / sizeof(known[0]); at++)
                 if (string_equals((string_address)app_id, (string_address)known[at].name))
