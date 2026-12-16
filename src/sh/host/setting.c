@@ -2206,6 +2206,7 @@ static fn locale_ntp_schedule(bipolar ended, bool synced, p64 now)
                 //      had the time to.
                 locale_ntp_retry = LOCALE_NTP_RETRY_LEAST;
                 locale_ntp_synced = now;
+                locale_clock_rtc_keep();
                 locale_ntp_next = locale_after(now, locale_ntp_every);
                 locale_ntp_every = locale_doubled(locale_ntp_every,
                                                   LOCALE_NTP_AGAIN);
@@ -2287,6 +2288,9 @@ static fn locale_restore(void)
         p8 zone[80];
         p8 keyboard[16];
 
+        //      The time first, where the hardware clock needs its offset
+        //      (locale_clock_rtc_restore), before anything here reads it.
+        locale_clock_rtc_restore();
         locale_zone_own();
 
         host_read_word(CLOCK_ZONE_PATH, zone, sizeof(zone));

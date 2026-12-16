@@ -2388,6 +2388,8 @@ static fn locale_auto_keep(bool ntp_wanted, bool synced, p64 now,
         moonwater time: the clock now, and by hand what otherwise happens on
         its own -- a network query, and the zone put back everywhere.
 */
+static fn locale_clock_rtc_keep(void);
+
 static b32 locale_time_status(void)
 {
         time_t stamp;
@@ -2467,6 +2469,8 @@ static b32 locale_time_sync(void)
         else
         {
                 bipolar moved = locale_ntp_moved_ns;
+
+                locale_clock_rtc_keep();
                 positive whole = (positive)(moved < 0 ? -moved : moved);
                 p8 fraction[4];
 
@@ -2805,6 +2809,108 @@ static bool locale_clock_number(string_address text, positive address_to at,
         return true;
 }
 
+/*
+        A hardware clock the kernel cannot set.
+
+        On a PC the kernel takes the time from the CMOS clock as it boots
+        (RTC_HCTOSYS) and, once NTP has synchronised the clock, writes it
+        back every eleven minutes (RTC_SYSTOHC), so the time survives the
+        power going. A phone's PMIC clock (rtc-pm8xxx on the Qualcomm ones)
+        counts seconds from the last time the PMIC lost power and cannot be
+        set: its driver keeps an offset to it only where the tree gives it
+        storage of its own (an SDAM cell, or a UEFI variable), and on toco
+        there is none, so the kernel set the clock to 1970 plus the PMIC's
+        count and every write back was refused (-ENODEV).
+
+        This keeps that offset instead: /root/clock.rtc holds the seconds to
+        add to rtc0's reading and the reading it was taken at. As the disk's
+        /root is taken (locale_restore) a clock below the floor is put at the
+        hardware clock plus the offset, before anything reads the time; and
+        whenever the clock is known (an NTP answer, every six hours, when the
+        machine stops) a hardware clock more than a minute behind the time
+        is taken to be one that counts on its own, and its offset kept. A
+        hardware clock that keeps the time itself, as a PC's does, agrees
+        with it and nothing is written.
+
+        A reading lower than the one the offset was taken at is a clock that
+        started again from nothing (the battery went flat), and a time below
+        the floor (clock_trust_floor, the latest time this machine was sure
+        of) is one the offset no longer gives: both leave the clock unset
+        for NTP to set, as a PC with a flat CMOS battery is.
+*/
+#define LOCALE_CLOCK_RTC_PATH "/root/clock.rtc"
+#define LOCALE_CLOCK_RTC_READING "/sys/class/rtc/rtc0/since_epoch"
+#define LOCALE_CLOCK_RTC_AGREES 60
+
+//      rtc0's reading in seconds since 1970, which for a clock that counts
+//      on its own is the seconds it has counted.
+static bool locale_clock_rtc_read(p64 address_to seconds)
+{
+        p8 text[24];
+        positive at = 0;
+
+        return host_read_kernel(LOCALE_CLOCK_RTC_READING, text, sizeof(text)) > 0 &&
+               locale_clock_number((string_address)text, address_of at, seconds) &&
+               !text[at];
+}
+
+static fn locale_clock_rtc_restore(void)
+{
+        p8 text[48];
+        positive at = 0;
+        p64 offset;
+        p64 taken;
+        p64 reading;
+        p64 stamp[2];
+        time_t now = time(null);
+        p64 floor = clock_trust_floor();
+
+        if (now >= 0 && (p64)now >= floor)
+                return;
+        host_read_word(LOCALE_CLOCK_RTC_PATH, text, sizeof(text));
+        if (!locale_clock_number((string_address)text, address_of at, address_of offset) ||
+            text[at++] != ' ' ||
+            !locale_clock_number((string_address)text, address_of at, address_of taken) ||
+            text[at] || !locale_clock_rtc_read(address_of reading) ||
+            reading < taken)
+                return;
+        stamp[0] = reading + offset;
+        stamp[1] = 0;
+        if (stamp[0] < floor || stamp[0] > (p64)CLOCK_GOOD_MOST)
+                return;
+        (void)system_call_2(syscall(clock_settime), CLOCK_REALTIME,
+                            (positive)stamp);
+}
+
+static fn locale_clock_rtc_keep(void)
+{
+        p8 text[48];
+        positive length;
+        positive at = 0;
+        p64 reading;
+        p64 kept;
+        p64 offset;
+        time_t now = time(null);
+
+        if (now < 0 || (p64)now < clock_trust_floor() ||
+            (p64)now > (p64)CLOCK_GOOD_MOST ||
+            !locale_clock_rtc_read(address_of reading) ||
+            reading + LOCALE_CLOCK_RTC_AGREES >= (p64)now)
+                return;
+        //      The same offset again, to the second the two readings are
+        //      whole seconds apart by, is nothing new to write.
+        offset = (p64)now - reading;
+        host_read_word(LOCALE_CLOCK_RTC_PATH, text, sizeof(text));
+        if (locale_clock_number((string_address)text, address_of at, address_of kept) &&
+            text[at] == ' ' && kept + 1 >= offset && kept <= offset + 1)
+                return;
+        length = positive_into(text, (positive)offset);
+        text[length++] = ' ';
+        length += positive_into(text + length, (positive)reading);
+        text[length++] = '\n';
+        (void)host_write_file(LOCALE_CLOCK_RTC_PATH, text, length, 0644, true);
+}
+
 //      What the authenticated answer puts the time at now, or 0; with
 //      elapsed, the boot seconds since it was given.
 static p64 locale_clock_authenticated_now(p64 address_to elapsed)
@@ -2908,6 +3014,7 @@ static fn locale_clock_keep(void)
 
         if (now < locale_clock_next)
                 return;
+        locale_clock_rtc_keep();
         locale_clock_next = now + (locale_clock_persist(true)
                                        ? LOCALE_CLOCK_GOOD_EVERY
                                        : (p64)60 * SNTP_NANOSECONDS);
@@ -2916,6 +3023,7 @@ static fn locale_clock_keep(void)
 //      When the machine stops, from the shell that stops it.
 static fn host_clock_stop(void)
 {
+        locale_clock_rtc_keep();
         (void)locale_clock_persist(true);
 }
 
