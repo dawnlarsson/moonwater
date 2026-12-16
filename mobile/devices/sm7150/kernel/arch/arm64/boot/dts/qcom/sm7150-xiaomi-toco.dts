@@ -249,6 +249,21 @@
 		pinctrl-names = "default";
 		pinctrl-0 = <&spkr_reset &spkr_int>;
 
+		/*
+		 * The speaker's settings from the phone's own tfa98xx.cnt (the
+		 * MI TFA9874 container, profile speaker), less its TDM and sense
+		 * fields: NXP's field word, then its value.
+		 */
+		nxp,init-bitfields = <0x0255 15>, <0x64e1 1>, <0x7430 1>,
+				     <0x8801 2>, <0x7494 8>, <0x8f00 0>,
+				     <0x74f0 0>, <0x7071 3>, <0xc4d0 0>,
+				     <0x6600 0>, <0x5844 1>, <0x6f72 1>,
+				     <0x8510 1>, <0x8453 4>, <0x6f50 1>,
+				     <0x8305 0x15>, <0x8364 0x1c>, <0xf8d2 3>,
+				     <0x6163 4>, <0x6123 4>, <0x7444 9>,
+				     <0x7584 13>, <0x7695 63>, <0x0040 1>,
+				     <0x62e1 0>, <0x0203 8>;
+
 		#sound-dai-cells = <0>;
 	};
 

@@ -8,11 +8,17 @@
  *
  * Changed here: a TFA9874's second boost voltage goes to DCDC_CTRL6, where its
  * field is, not DCDC_CTRL0, and the DCS field's mask names its bits high to low.
+ * A TFA9874 of revision 0x0c74 is given the settings NXP made for that
+ * revision, behind keys 1 and 2, and the boost is on where the tree names no
+ * boost values (they were read uninitialised). The tree may give the board's
+ * own settings as bitfields (nxp,init-bitfields: pairs of NXP's field word,
+ * register << 8 | position << 4 | width - 1, and its value), laid last.
  */
 
 #include <linux/bitfield.h>
 #include <linux/i2c.h>
 #include <linux/module.h>
+#include <linux/of.h>
 #include <linux/regmap.h>
 #include <sound/soc.h>
 
@@ -87,6 +93,10 @@
 #define TFA987X_DCDC_CTRL5		0x75
 #define TFA987X_DCDC_CTRL5_DCTRIP2_MSK	GENMASK(7,  3)
 #define TFA987X_DCDC_CTRL6		0x76
+#define TFA987X_KEY_SHOW		0x0f
+#define TFA987X_KEY1			0xa0
+#define TFA987X_KEY2			0xa1
+#define TFA987X_KEY1_CODE		0xfb
 #define TFA9874_DCDC_CTRL6_DCVOF_MSK	GENMASK(8,  3)
 #define TFA9874_DCDC_CTRL6_DCVOS_MSK	GENMASK(14,  9)
 
@@ -148,9 +158,52 @@ static const struct regmap_config tfa987x_regmap_config = {
 	.max_register = 0xff,
 };
 
+/* NXP's settings for the TFA9874 of revision 0x0c74: register, value. */
+static const u16 tfa9874_n1c_settings[][2] = {
+	{ 0x02, 0x22c8 }, { 0x52, 0x57dc }, { 0x53, 0x003e }, { 0x56, 0x0400 },
+	{ 0x61, 0x0110 }, { 0x6f, 0x00a5 }, { 0x70, 0x07f8 }, { 0x73, 0x0047 },
+	{ 0x74, 0x5098 }, { 0x75, 0x8d28 }, { 0x80, 0x0000 }, { 0x83, 0x0799 },
+	{ 0x84, 0x0081 },
+};
+
+/* Opens keys 1 and 2, behind which some of the settings above and below are. */
+static void tfa987x_unlock(struct regmap *rmap)
+{
+	unsigned int code = 0;
+
+	regmap_write(rmap, TFA987X_KEY_SHOW, 0x5a6b);
+	regmap_read(rmap, TFA987X_KEY1_CODE, &code);
+	regmap_write(rmap, TFA987X_KEY1, (code ^ 0x5a) & 0xffff);
+	regmap_update_bits(rmap, TFA987X_KEY2, 0xff, 0x5a);
+	regmap_write(rmap, TFA987X_KEY_SHOW, 0);
+}
+
+static void tfa987x_init_bitfields(struct device *dev, struct regmap *rmap)
+{
+	const char *name = "nxp,init-bitfields";
+	int count = of_property_count_u32_elems(dev->of_node, name);
+	int i;
+
+	for (i = 0; i + 1 < count; i += 2) {
+		u32 field = 0, value = 0;
+		unsigned int shift, width;
+
+		of_property_read_u32_index(dev->of_node, name, i, &field);
+		of_property_read_u32_index(dev->of_node, name, i + 1, &value);
+		shift = (field >> 4) & 0xf;
+		width = (field & 0xf) + 1;
+		if (field > 0xffff || shift + width > 16 || value >> width) {
+			dev_warn(dev, "bitfield 0x%x = %u does not fit\n", field, value);
+			continue;
+		}
+		regmap_update_bits(rmap, field >> 8,
+				   GENMASK(shift + width - 1, shift), value << shift);
+	}
+}
+
 static bool tfa987x_setup_dcdc(struct device *dev, struct regmap *rmap, u16 rev)
 {
-	u32 mcc, dcvof, dcvos, dctrip, dctrip2 = 0;
+	u32 mcc = 0, dcvof = 0, dcvos = 0, dctrip = 0, dctrip2 = 0;
 	int i;
 	u32 *dest[] = { &mcc, &dcvof, &dcvos, &dctrip, &dctrip2 };
 	const char *props[] = { "max-coil-current",
@@ -252,6 +305,15 @@ static int tfa987x_i2c_probe(struct i2c_client *i2c)
 	/* Perform soft reset */
 	regmap_write(rmap, TFA987X_SYS_CTRL0, TFA987X_SYS_CTRL0_I2CR_MSK);
 
+	tfa987x_unlock(rmap);
+	if (rev == 0x0c74) {
+		unsigned int i;
+
+		for (i = 0; i < ARRAY_SIZE(tfa9874_n1c_settings); i++)
+			regmap_write(rmap, tfa9874_n1c_settings[i][0],
+				     tfa9874_n1c_settings[i][1]);
+	}
+
 	/* Setup DC-DC Converter if we have configuration */
 	regmap_update_bits(rmap, TFA987X_SYS_CTRL0, TFA987X_SYS_CTRL0_DCDC_MSK,
 			   FIELD_PREP(TFA987X_SYS_CTRL0_DCDC_MSK,
@@ -289,6 +351,8 @@ static int tfa987x_i2c_probe(struct i2c_client *i2c)
 		regmap_update_bits(rmap, TFA987X_MODE1_DET1,
 				 TFA987X_MODE1_DET1_LPM1MODE_MSK,
 				 FIELD_PREP(TFA987X_MODE1_DET1_LPM1MODE_MSK, 1));
+
+	tfa987x_init_bitfields(dev, rmap);
 
 	/* Turn on this thing */
 	regmap_update_bits(rmap, TFA987X_SYS_CTRL0,
