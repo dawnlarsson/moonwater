@@ -2515,7 +2515,7 @@ static fn check_settings(string_address regular, string_address bold)
 "                                    how long it stays large after the last shake, 100 to 10000 ms [1200]\n"
 "  canvas cursor click [on|off]      a held button changes how large the pointer is: the left shrinks it, the right grows it [on]\n"
 "  canvas predict touch [on|off]     a finger or a pen is taken a frame ahead of where it is, to the windows it reaches [on]\n"
-"  canvas touch [on|off]             a circle under each finger on a touch screen, fading for a second after it lifts [on]\n"
+"  canvas touch [on|off]             a circle under each finger on a touch screen, fading for a second after it lifts [off]\n"
 "  canvas touch left [off|windows|launcher]\n"
 "                                    a swipe in from the left edge runs the window switcher, or opens the launcher [off]\n"
 "  canvas touch right [off|windows|volume]\n"

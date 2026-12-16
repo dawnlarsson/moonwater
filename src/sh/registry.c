@@ -700,13 +700,13 @@ static const struct settings_row settings_rows[] = {
                       .help = "a finger or a pen is taken a frame ahead of where it is, to the windows it reaches [on]",
                       .part = "Touch",
                       .about = "A finger or pen is followed a frame ahead, so it lags less"),
-    //  On by default (the owner's call): a finger hides what it presses, and the mark says where the screen read it. It
-    //  is drawn for a touch screen's fingers alone, never for a mouse, a pad or a pen, and costs nothing with no finger
-    //  down or fading.
+    //  Off by default, the phone's included (the owner's call): a finger hides what it presses, and the mark, when it is
+    //  asked for, says where the screen read it. It is drawn for a touch screen's fingers alone, never for a mouse, a pad
+    //  or a pen, and costs nothing with no finger down or fading. A file that says on keeps it on.
     SETTING_PLAIN_ROW(null, "Show touch area", SETTINGS_SWITCH, 0, ("canvas", "touch"), "touch ", null,
-                      .path = SETTING_TOUCH_PATH, .standard = "on",
+                      .path = SETTING_TOUCH_PATH, .standard = "off",
                       .usage = "canvas touch [on|off]",
-                      .help = "a circle under each finger on a touch screen, fading for a second after it lifts [on]",
+                      .help = "a circle under each finger on a touch screen, fading for a second after it lifts [off]",
                       .about = "A circle under each finger on a touch screen"),
     //  The one hold of a finger (ui.c's ui_hold_ns): still this long it is a long press, the right button, as the touch recogniser has it;
     //  a key of the on-screen keyboard held this long shows its accents, and a swipe from an edge is decided within it.

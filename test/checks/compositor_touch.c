@@ -2653,15 +2653,15 @@ static void check_compositor_touch(void)
     check("touch: a finger that is pressed and moved is told to it as before, the press holding the pointer with the window", unchanged);
 
     /* Its mark, `moonwater canvas touch on`: a disc and a ring round the finger over the windows, gone a second after. */
-    compositor.spots_on = 0;
+    compositor.spots_on = 1;
     compositor_touch_settings_read();
     {
         long value;
 
-        check("touch: with nothing kept the marks are on, the row's standard, and a file that says default or a word that is none is the same",
-              compositor.spots_on && !compositor_setting_kept(SETTING_TOUCH_PATH, "default", &value) && value == 0 &&
-                  !compositor_setting_kept(SETTING_TOUCH_PATH, "sideways", &value) && value == 0 &&
-                  compositor_setting_kept(SETTING_TOUCH_PATH, "off", &value) && value == 1);
+        check("touch: with nothing kept the marks are off, the row's standard, and a file that says default or a word that is none is the same",
+              !compositor.spots_on && !compositor_setting_kept(SETTING_TOUCH_PATH, "default", &value) && value == 1 &&
+                  !compositor_setting_kept(SETTING_TOUCH_PATH, "sideways", &value) && value == 1 &&
+                  compositor_setting_kept(SETTING_TOUCH_PATH, "on", &value) && value == 0);
     }
     compositor.spots_on = 1;
     compositor_present();
