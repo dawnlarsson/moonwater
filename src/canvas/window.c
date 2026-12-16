@@ -578,6 +578,12 @@ struct windows
         /* Mobile mode's room of each screen (the compositor's compositor_room): x, y, width and height of where a window may be, the
            screen less the status bar, the cutouts and the round corners; a width of 0 elsewhere, where a window's room is the screen. */
         int output_room[WINDOWS_OUTPUTS][4];
+        /* The window a person's start lifted last (ui_lift_row by a program started as asked, MOONWATER_ASKED: the launcher, the home,
+           a pin, a name typed), its row plus one, and when (0 for none, or taken). The compositor takes it (windows_lift_asked_take) as
+           it meets the lift and shows the window from whatever Scene it is in; a lift no one asked for only raises a window of a Scene
+           shown, so a program started in the background takes no Scene. */
+        unsigned int lift_asked_row;
+        unsigned long long lift_asked_at;
 };
 
 enum
@@ -585,7 +591,7 @@ enum
         WINDOWS_MODALITY_NONE = 0u, WINDOWS_MODALITY_KEYS = 1u, WINDOWS_MODALITY_POINTER = 2u, WINDOWS_MODALITY_TOUCH = 3u
 };
 
-#define WINDOWS_ABI 18u
+#define WINDOWS_ABI 19u
 #define WINDOWS_CLIP_NO 0x80000000u
 #define WINDOWS_CLIP_MOST (64ul << 20)
 #define WINDOWS_CLIP_DOOR "/run/moonwater/clip"
@@ -2410,6 +2416,26 @@ static unsigned long long windows_start_from_take(struct windows *table, int box
         *row = __atomic_load_n(&table->start_from_row, __ATOMIC_RELAXED), *stays = __atomic_load_n(&table->start_from_stays, __ATOMIC_RELAXED);
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
         return __atomic_compare_exchange_n(&table->start_from_at, &stamp, 0ull, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED) && *row ? stamp : 0;
+}
+
+// A person's start lifts row (struct windows lift_asked): now its stamp, written before the lift itself is counted.
+static void windows_lift_asked_set(struct windows *table, unsigned int row, unsigned long long now)
+{
+        if (!table || row >= WINDOWS || !now)
+                return;
+        __atomic_store_n(&table->lift_asked_at, 0ull, __ATOMIC_RELEASE);
+        __atomic_store_n(&table->lift_asked_row, row + 1, __ATOMIC_RELAXED);
+        __atomic_store_n(&table->lift_asked_at, now, __ATOMIC_RELEASE);
+}
+
+// Whether the lift of row the compositor meets is a person's, of no more than within nanoseconds before now; taken when it is.
+static int windows_lift_asked_take(struct windows *table, unsigned int row, unsigned long long now, unsigned long long within)
+{
+        unsigned long long stamp = table ? __atomic_load_n(&table->lift_asked_at, __ATOMIC_ACQUIRE) : 0;
+
+        if (!stamp || __atomic_load_n(&table->lift_asked_row, __ATOMIC_RELAXED) != row + 1 || now < stamp || now - stamp > within)
+                return 0;
+        return __atomic_compare_exchange_n(&table->lift_asked_at, &stamp, 0ull, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
 }
 
 static inline unsigned int windows_icon_pixel(unsigned int pixel)

@@ -27773,6 +27773,9 @@ static b32 ui_lift_row(const struct window_row address_to own, string_address na
                         return true;
                 if (ask)
                         __atomic_store_n(&table->page[row], ask, __ATOMIC_RELEASE);
+                // A start the person asked for (the home's tile, the launcher, a pin) shows the window from whatever Scene it is in.
+                if (__atomic_load_n(&table->asked[own->row], __ATOMIC_ACQUIRE))
+                        windows_lift_asked_set(table, row, clock_monotonic_nanoseconds());
                 __atomic_add_fetch(&table->lift[row], 1, __ATOMIC_RELEASE);
                 windows_door_name(door_name, row, 0);
                 door = system_open_at(AT_FDCWD, (string_address)door_name, O_WRONLY | O_NONBLOCK | O_CLOEXEC);

@@ -2434,7 +2434,10 @@ static void compositor_take(int row)
                 // The keyboard's row lifted is the keyboard asked up by a person (a start of osk by hand, osk.c osk_ask_up).
                 if (compositor.asks[row] & WINDOW_KEYBOARD)
                         compositor_osk_ask();
-                else if (compositor_space_row_active(row))
+                // A lift raises a window of a Scene shown; one a person's start made (windows_lift_asked_take: an app's tile tapped
+                // while the app is up) shows its Scene too, in mobile mode growing out of the tile as a fresh start does.
+                else if (windows_lift_asked_take(table, (unsigned int)row, clock_monotonic_nanoseconds(), WINDOWS_STARTING_NS) ||
+                         compositor_space_row_active(row))
                         compositor_reveal(row);
         }
         if (compositor.showing[row] && moved != compositor.moved[row])
