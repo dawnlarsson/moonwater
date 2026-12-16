@@ -8007,7 +8007,7 @@ static struct ui_app settings_app = {
     .title = (string_address) "Settings", .name = (string_address) "settings",
     .glass = 0, .side = true, .font = null,
     .nofont = (string_address) "settings: no font to draw with (-f FONT.ttf), pid ",
-    .dirty = &settings.page.dirty, .focused = &settings.focused, .ground = &settings.ground,
+    .drawer = &settings.page, .dirty = &settings.page.dirty, .focused = &settings.focused, .ground = &settings.ground,
     .open = settings_open, .pass = settings_pass, .page = settings_asked, .frame = settings_frame,
     .language = settings_language, .event = settings_event, .focus = settings_focus,
     .buffers = &settings.page.buffers, .size = settings_size, .tick = settings_tick,

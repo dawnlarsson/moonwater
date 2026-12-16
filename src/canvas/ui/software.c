@@ -1470,7 +1470,7 @@ static struct ui_app software_app = {
     .title = (string_address) "Software", .name = (string_address) "software",
     .glass = 0, .side = true,
     .nofont = (string_address) "software: no font to draw with (-f FONT.ttf), pid ",
-    .dirty = &software.page.dirty, .focused = &software.focused, .ground = &software.ground,
+    .drawer = &software.page, .dirty = &software.page.dirty, .focused = &software.focused, .ground = &software.ground,
     .open = software_open, .frame = software_frame, .language = software_language, .event = software_event, .focus = software_focus,
     .buffers = &software.page.buffers, .size = software_size, .tick = software_tick,
     .job = &software.job, .close = software_close, .popup = &software.popup, .chose = software_chose,

@@ -395,6 +395,8 @@ notices_open	c9cf	Otwórz powiadomienia systemowe
 open_copied	40e5	Skopiowano: wklej go w przeglądarce. %s
 open_failed	521a	Nie udało się otworzyć linku
 open_nothing	eb70	Żadna aplikacja tutaj nie otwiera %s
+# machine-made 2026-12-16 (a folded page's menu button), not yet read by a person: page_menu
+page_menu	075a	Menu
 quick_battery_charging	089c	%d%% · ładowanie
 quick_battery_full	2566	%d%% · naładowana
 quick_battery_hours	eb5e	%1$d%% · pozostało %2$d godz. %3$d min

@@ -397,6 +397,8 @@ notices_open	c9cf	باز کردن اعلان‌های سیستم
 open_copied	40e5	کپی شد: آن را در یک مرورگر بچسبانید. %s
 open_failed	521a	پیوند باز نشد
 open_nothing	eb70	هیچ برنامه‌ای در اینجا %s را باز نمی‌کند
+# machine-made 2026-12-16 (a folded page's menu button), not yet read by a person: page_menu
+page_menu	075a	منو
 quick_battery_charging	089c	%d%% · در حال شارژ
 quick_battery_full	2566	%d%% · پر
 quick_battery_hours	eb5e	%1$d%% · %2$d ساعت و %3$d دقیقه مانده

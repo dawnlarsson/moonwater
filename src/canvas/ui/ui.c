@@ -4780,6 +4780,7 @@ LANGUAGE_ID(notices_open, "Open System notices") \
 LANGUAGE_ID(open_copied, "It is copied: paste it into a browser. %s") \
 LANGUAGE_ID(open_failed, "The link could not be opened") \
 LANGUAGE_ID(open_nothing, "No app here opens %s") \
+LANGUAGE_ID(page_menu, "Menu") \
 LANGUAGE_ID(quick_battery_charging, "%d%% · charging") \
 LANGUAGE_ID(quick_battery_full, "%d%% · full") \
 LANGUAGE_ID(quick_battery_hours, "%1$d%% · %2$d h %3$d min left") \
@@ -15882,6 +15883,7 @@ enum
         UI_ICON_SPEAKER,    // the mixer's speaker: value its volume in percent (no waves at 0, a wave to 50, two above), struck below 0 (muted)
         UI_ICON_BELL,       // a bell, its rim and its clapper: the panel's status cell, its notices and its quick settings
         UI_ICON_BATTERY_CHARGING, // the cell with a bolt across it, value percent full (its fill faint under the bolt): a battery that charges
+        UI_ICON_MENU,       // three lines across: the groups of a page folded into a drawer (ui_page's menu button)
         UI_ICON_COUNT
 };
 
@@ -15941,6 +15943,7 @@ static const struct ui_icon_part ui_icon_parts[UI_ICON_COUNT][UI_ICON_PARTS] = {
         [UI_ICON_BELL] = {{UI_ICON_LINE, 17, 15, 20, 9, 0}, {UI_ICON_LINE, 20, 9, 28, 9, 0}, {UI_ICON_LINE, 28, 9, 31, 15, 0},
                           {UI_ICON_LINE, 17, 15, 15, 31, 0}, {UI_ICON_LINE, 31, 15, 33, 31, 0}, {UI_ICON_LINE, 15, 31, 9, 36, 0},
                           {UI_ICON_LINE, 33, 31, 39, 36, 0}, {UI_ICON_LINE, 9, 36, 39, 36, 0}, {UI_ICON_BOX, 20, 39, 28, 44, 4}},
+        [UI_ICON_MENU] = {{UI_ICON_LINE, 8, 14, 40, 14, 0}, {UI_ICON_LINE, 8, 24, 40, 24, 0}, {UI_ICON_LINE, 8, 34, 40, 34, 0}},
         [UI_ICON_BATTERY_CHARGING] = {{UI_ICON_RING, 4, 14, 40, 34, 4}, {UI_ICON_BOX, 40, 20, 44, 28, 2}, {UI_ICON_LINE, 25, 17, 18, 25, 0},
                                       {UI_ICON_LINE, 18, 25, 27, 23, 0}, {UI_ICON_LINE, 27, 23, 20, 31, 0}},
 };
@@ -24129,6 +24132,18 @@ struct ui_page
         // The picture: the page's buffers and the flag that it is due. The kit marks what changes in it (a press, a finger...
         struct ui_buffers buffers;
         b32 dirty;
+        /* Folded (ui_page_folds: a window too narrow for the column beside the rows): the column is a menu button at the title's start,
+           and its groups a drawer that slides over the body from the start edge, put away by a pick, a press outside it, Escape or
+           Back. The kit's alone (ui_page_drawer_event, which the app's runner hands every event first: struct ui_app's drawer). */
+        b32 folded;
+        struct ui_rect menu_box;           // the menu button's place in the title's band
+        struct ui_iconbutton menu;
+        b32 drawer_open;                   // the drawer is out, or on its way out
+        struct ui_tween drawer;            // how far out it is, 0 to UI_ONE
+        struct ui_rect drawer_box;         // where it is now, device pixels: the window's height, from its start edge
+        b32 drawer_eats;                   // a press outside it put it away: the press is the drawer's till it lets go
+        struct ui_list address_to pointed; // the list and the press's act the app last gave ui_page_pointer, for the drawer's presses
+        void (*pointed_done)(void);
 };
 
 static fn ui_buffers_all(struct ui_buffers address_to b);
@@ -24142,6 +24157,13 @@ static fn ui_page_body(struct ui_page address_to p, b32 inline_col, int most)
 {
         ui_row(.h = UI_PAGE_TOP)
         {
+                // Folded, the column is the menu button at the title's start, in the margin's half from the edge.
+                if (p->folded)
+                {
+                        ui_host(null, .w = UI_PAD / 2);
+                        ui_col(.class = "middle")
+                                ui_host(&p->menu_box, .w = UI_TARGET, .h = UI_TARGET);
+                }
                 ui_text(p->title, .class = "pagetitle", .host = &p->title_box);
                 ui_control(&p->search, .class = "search", .hidden = !p->search.items[0]);
         }
@@ -24168,6 +24190,18 @@ static fn ui_page_body(struct ui_page address_to p, b32 inline_col, int most)
         }
 }
 
+/*
+        Whether the page's column folds into a menu button and a drawer: where the window, in its own width at its density, cannot hold
+        the column at its least beside a body at least as wide as the rows need and twice the column's most, so a narrow window (a phone's,
+        a desktop window made narrow) reads its rows across its whole width. The same rule on every screen; mobile mode is not asked.
+*/
+static b32 ui_page_folds(const struct ui address_to ui, const struct ui_page address_to p)
+{
+        int body = ui_px(ui, 2 * UI_COLUMN_MOST);
+        body = p->list_least > body ? p->list_least : body;
+        return p->column_on && p->width < ui_px(ui, 2 * UI_PAD + UI_COLUMN_LEAST + UI_COLUMN_GUTTER) + body;
+}
+
 static fn ui_page_view(struct ui address_to ui, struct ui_page address_to p)
 {
         int half = p->width / 2, least = ui_px(ui, UI_COLUMN_LEAST), room = p->width - 2 * ui_px(ui, UI_PAD) - ui_px(ui, UI_COLUMN_GUTTER) - p->list_least;
@@ -24178,9 +24212,10 @@ static fn ui_page_view(struct ui address_to ui, struct ui_page address_to p)
                 most = room * 100 / ui->scale;
         if (p->search.kind != UI_INPUT)
                 p->search.kind = UI_INPUT, p->search.variant = UI_FIELD_BARE, ui_control_start(&p->search);
+        p->folded = ui_page_folds(ui, p);
         ui_view_begin(p->view, ui, p->width, -p->height);
         // A window with a glass side pane (ui->sided):
-        if (ui->sided && p->column_on)
+        if (ui->sided && p->column_on && !p->folded)
         {
                 ui_side_frame()
                 {
@@ -24201,7 +24236,7 @@ static fn ui_page_view(struct ui address_to ui, struct ui_page address_to p)
         else
         {
                 p->side_box = (struct ui_rect){0, 0, 0, 0};
-                ui_page_body(p, p->column_on, most);
+                ui_page_body(p, p->column_on && !p->folded, most);
         }
         ui_view_end(p->view);
 }
@@ -24284,6 +24319,50 @@ static b32 ui_page_column_reveal(const struct ui address_to ui, struct ui_page a
         return true;
 }
 
+/*
+        The drawer of a folded page, where it is now (its tween's share out): the window's height, as wide as the column at its most with
+        its margin and gutter, and never wider than the window less a finger's target, so a strip of the body is always there to press
+        outside it. The column's place is the drawer's, so the column's hits, keys, scroll and drawing (ui_page_column_hit, ...) are the
+        drawer's; put away, the column has no place at all (its seam at the start edge, its band none) and nothing in the body is its.
+*/
+static fn ui_page_drawer_place(const struct ui address_to ui, struct ui_page address_to p)
+{
+        b32 live = 0;
+        int width = ui_px(ui, UI_PAD + UI_COLUMN_MOST + UI_COLUMN_GUTTER), room = p->width - ui_px(ui, UI_TARGET), out, x, top = ui_px(ui, UI_GAP2);
+        int gutter = ui_px(ui, UI_COLUMN_GUTTER), bar = ui_px(ui, UI_SCROLL_WIDTH), pad = ui_px(ui, UI_PAD);
+        b64 share;
+
+        // Not folded (a page laid out at its window's width: ui_page_fit), the drawer is in and stays so; a width tried for the
+        // page's least (ui_page_least) is no change of the window's.
+        if (!p->folded)
+        {
+                p->drawer_open = p->drawer_eats = false, p->menu_box = (struct ui_rect){0, 0, 0, 0};
+                ui_tween_put(&p->drawer, 0, UI_TWEEN_NUMBER);
+                return;
+        }
+        width = width > room ? room : width;
+        width = width < 1 ? 1 : width;
+        share = ui_tween_at(&p->drawer, &live);
+        out = (int)((share * width + UI_ONE / 2) / UI_ONE);
+        x = ui_rtl() ? p->width - out : out - width;
+        p->drawer_box = (struct ui_rect){x, 0, width, p->height};
+        p->column_w = width - pad - gutter;
+        if (!out)
+        {
+                p->seam = ui_rtl() ? p->width : 0;
+                p->column_top = p->column_bottom = 0;
+                p->column_box = (struct ui_rect){x, top, p->column_w, 0};
+                return;
+        }
+        p->column_box = (struct ui_rect){ui_rtl() ? x + gutter : x + pad, top, p->column_w, p->height - top};
+        p->column_bar = (struct ui_rect){ui_rtl() ? x + (gutter - bar) / 2 : x + width - gutter + (gutter - bar) / 2, top, bar, p->height - top};
+        p->seam = ui_rtl() ? x : x + width;
+        p->column_top = top, p->column_bottom = p->height;
+        p->column_scroll.x = p->column_bar.x, p->column_scroll.content = p->column.count * ui_dev(ui, UI_ROW);
+        p->column_scroll.y = top, p->column_scroll.height = p->column_scroll.view = p->height - top, p->column_scroll.scale = ui->scale;
+        ui_scroll_clamp(&p->column_scroll);
+}
+
 static fn ui_page_fit(struct ui address_to ui, struct ui_page address_to p, struct ui_list address_to l, int width, int height,
                       struct ui_scroll address_to card, int card_content)
 {
@@ -24307,9 +24386,11 @@ static fn ui_page_fit(struct ui address_to ui, struct ui_page address_to p, stru
                 bars[k]->y = top, bars[k]->height = bars[k]->view = bottom - top, bars[k]->scale = ui->scale;
                 ui_scroll_clamp(bars[k]);
         }
+        // Folded, the column is the drawer's, and the rows are the whole width under it.
+        ui_page_drawer_place(ui, p);
         ui_list_place(ui, l, box->x, box->y, box->w, box->h);
-        l->row_x = p->column_on && !ui_rtl() ? p->seam : 0;
-        l->row_w = p->column_on && ui_rtl() ? p->seam : p->width - l->row_x;
+        l->row_x = p->column_on && !p->folded && !ui_rtl() ? p->seam : 0;
+        l->row_w = p->column_on && !p->folded && ui_rtl() ? p->seam : p->width - l->row_x;
         ui_list_layout(ui, l);
         ui_scroll_clamp(&l->scroll);
 }
@@ -24390,7 +24471,7 @@ static fn ui_page_wheel(const struct ui address_to ui, struct ui_page address_to
 
 static b32 ui_page_bars(const struct ui address_to ui, struct ui_page address_to p, int type, b32 down)
 {
-        struct ui_scroll address_to bars[2] = {p->body, p->column_on ? &p->column_scroll : null};
+        struct ui_scroll address_to bars[2] = {p->body, p->column_on && (!p->folded || p->drawer_open) ? &p->column_scroll : null};
         b32 taken = false;
         for (int k = 0; k < 2; k++)
                 if (bars[k])
@@ -24634,14 +24715,20 @@ static fn ui_page_press_show(const struct ui address_to ui, struct ui_page addre
 }
 
 // A press done where it went down:
+static fn ui_page_drawer_shut(struct ui_page address_to p);
+
 static fn ui_page_press_done(const struct ui address_to ui, struct ui_page address_to p, struct ui_list address_to l, void (*done)(void),
                              int press_x, int press_y, int x, int y)
 {
+        // A group picked in a folded page's drawer: the drawer goes, and the keys are the rows' of the group picked.
+        b32 picked = p->folded && p->drawer_open && ui_page_column_hit(ui, p, press_x, press_y) >= 0;
         ui_kit.pointer_x = press_x, ui_kit.pointer_y = press_y;
         done();
         ui_list_let_go(ui, l);
         ui_kit_ripples_exit(&p->column);
         ui_kit.pointer_x = x, ui_kit.pointer_y = y;
+        if (picked)
+                p->pane = 1, ui_page_drawer_shut(p);
 }
 
 static void ui_list_slide_undo(const struct ui address_to ui, struct ui_list address_to l, int id, struct ui_control address_to c)
@@ -24730,8 +24817,11 @@ static fn ui_page_pointer(struct ui address_to ui, struct ui_page address_to p, 
         b32 touch = (event->flags & WINDOW_KEY_TOUCH) != 0, down = (event->flags & WINDOW_KEY_DOWN) != 0;
         int x = event->type == WINDOW_EVENT_MOTION ? event->a : ui_kit.pointer_x;
         int y = event->type == WINDOW_EVENT_MOTION ? event->b : ui_kit.pointer_y;
+        // A press in a folded page's drawer is the column's alone: no row, header, slider or menu of the body under it takes it.
+        b32 drawer = p->folded && p->drawer_open && ui_page_in_column(p, x);
         ui_kit_touch = touch;
-        if (ui->sided && p->column_on && p->view)
+        p->pointed = l, p->pointed_done = done;
+        if (ui->sided && p->column_on && !p->folded && p->view)
         {
                 int was = p->view->side_w;
                 p32 side = ui_view_side_event(ui, p->view, event);
@@ -24743,7 +24833,7 @@ static fn ui_page_pointer(struct ui address_to ui, struct ui_page address_to p, 
                         return;
         }
         // The right button on a table's header: its menu of the columns, whether its rows have a menu or not.
-        if (event->type == WINDOW_EVENT_BUTTON && event->a == UI_POINTER_RIGHT && down && !p->card && p->menu_row < 0 && p->popup && p->own)
+        if (event->type == WINDOW_EVENT_BUTTON && event->a == UI_POINTER_RIGHT && down && !drawer && !p->card && p->menu_row < 0 && p->popup && p->own)
         {
                 struct ui_columns address_to head = null;
                 if ((ui_list_columns_event(ui, l, event, x, y, &head) & UI_COLUMNS_MENU) && head)
@@ -24754,7 +24844,7 @@ static fn ui_page_pointer(struct ui address_to ui, struct ui_page address_to p, 
                         return;
                 }
         }
-        if (event->type == WINDOW_EVENT_BUTTON && event->a == UI_POINTER_RIGHT && !p->card && p->menu_row < 0 && p->popup && p->own && l->menu)
+        if (event->type == WINDOW_EVENT_BUTTON && event->a == UI_POINTER_RIGHT && !drawer && !p->card && p->menu_row < 0 && p->popup && p->own && l->menu)
         {
                 ui_page_let_go(ui, p, l);
                 if (down)
@@ -24772,7 +24862,7 @@ static fn ui_page_pointer(struct ui address_to ui, struct ui_page address_to p, 
                 }
                 return;
         }
-        if ((event->type == WINDOW_EVENT_MOTION || event->type == WINDOW_EVENT_BUTTON) && !p->card && p->menu_row < 0)
+        if ((event->type == WINDOW_EVENT_MOTION || event->type == WINDOW_EVENT_BUTTON) && !drawer && !p->card && p->menu_row < 0)
         {
                 struct ui_columns address_to hit = null;
                 p32 took = ui_list_columns_event(ui, l, event, x, y, &hit);
@@ -24783,7 +24873,7 @@ static fn ui_page_pointer(struct ui address_to ui, struct ui_page address_to p, 
                 if (took & UI_COLUMNS_TAKEN)
                         return;
         }
-        if (ui_list_slider(ui, p, l, event))
+        if (!drawer && ui_list_slider(ui, p, l, event))
                 return;
         if (event->type == WINDOW_EVENT_BUTTON && down && event->a != UI_POINTER_LEFT && (p->press.down || l->press.down))
         {
@@ -24791,7 +24881,7 @@ static fn ui_page_pointer(struct ui address_to ui, struct ui_page address_to p, 
                 return;
         }
         // Route list-row pointer interactions (when the page body is the list's own scroll) through ui_list_click.
-        if (!p->card && (!p->body || p->body == &l->scroll))
+        if (!drawer && !p->card && (!p->body || p->body == &l->scroll))
         {
                 // A press the list holds (a row's, or a row lifted by its grip, or its remove button held) has its motions and its let go too:
                 // a lift that was not given them stayed where it went up, and a held remove button never let go.
@@ -24832,7 +24922,8 @@ static fn ui_page_pointer(struct ui address_to ui, struct ui_page address_to p, 
                         ui_page_changed(p);
                 if (!p->card)
                 {
-                        ui_list_pointer(ui, l, WINDOW_EVENT_MOTION, x, y, false);
+                        if (!drawer)
+                                ui_list_pointer(ui, l, WINDOW_EVENT_MOTION, x, y, false);
                         if (ui_control_hit(ui, &p->column, x, ui_page_column_unpull(ui, p, y)) != p->column.item)
                                 ui_page_changed(p);
                         if (ui_page_column_hit(ui, p, x, y) >= 0)
@@ -24862,6 +24953,8 @@ static fn ui_page_pointer(struct ui address_to ui, struct ui_page address_to p, 
         }
         {
                 int target = ui_page_target(ui, p, l, x, y);
+                if (drawer && (target < UI_PAGE_GROUP || target >= UI_PAGE_CARD))
+                        return; // the drawer's ground under its groups: no row of the body under it is pressed
                 if (!touch && target < 0)
                 {
                         done();
@@ -24906,6 +24999,35 @@ static fn ui_paint_into(struct ui address_to ui, unsigned int address_to pixels,
         ui->band_bottom = band_bottom > band_top ? band_bottom : 0;
 }
 
+/*
+        A folded page's menu button, and its drawer where it is out: a flush plate of the surface's container the window's height, a
+        hairline at its far edge, the column's groups on it as the column draws them. Nothing under it is dimmed: the body stays as it
+        is, and a press on it puts the drawer away. While it slides the picture is due each frame (the kit's busy), the whole of it.
+*/
+static fn ui_page_drawer_draw(struct ui address_to ui, struct ui_page address_to p, const struct ui_page_parts address_to parts)
+{
+        const struct ui_rect address_to d = &p->drawer_box;
+        b32 live = 0;
+
+        p->menu.glyph = UI_ICON_MENU, p->menu.name = p->menu.tip = WORDS(page_menu);
+        p->menu.x = p->menu_box.x, p->menu.y = p->menu_box.y, p->menu.w = p->menu_box.w, p->menu.h = p->menu_box.h;
+        p->menu.focus = false;
+        ui->top = 0, ui->bottom = p->height;
+        if (p->menu.w > 0 && p->menu.h > 0)
+                ui_iconbutton_draw(ui, &p->menu);
+        (void)ui_tween_at(&p->drawer, &live);
+        ui_page_drawer_place(ui, p);
+        if (live)
+                ui_kit.busy = 1, ui_kit_damage_add(0, p->height);
+        if (d->x + d->w <= 0 || d->x >= p->width)
+                return;
+        ui_round(ui, d->x, d->y, d->w, d->h, 0, ui_role(UI_SURFACE_CONTAINER) | 0xff000000u);
+        ui_round(ui, ui_rtl() ? d->x : d->x + d->w - ui_px(ui, 1), d->y, ui_px(ui, 1), d->h, 0, ui_role(UI_OUTLINE_VARIANT) | 0xff000000u);
+        ui_page_column(ui, p, parts->column_keys, parts->column_off);
+        ui_page_column_bar(ui, p);
+        ui->top = 0, ui->bottom = p->height;
+}
+
 static fn ui_page_paint(struct ui address_to ui, struct ui_page address_to p, const struct ui_page_parts address_to parts)
 {
         int k;
@@ -24922,10 +25044,11 @@ static fn ui_page_paint(struct ui address_to ui, struct ui_page address_to p, co
         }
         else
         {
-                // The column is in the glass pane's inks where it is one.
+                // The column is in the glass pane's inks where it is one; folded, it is the drawer's, drawn over all below.
                 ui_side_inks(ui, p->side_box.w > 0);
                 ui_page_groups(ui, p, parts->group_name, parts->groups);
-                ui_page_column(ui, p, parts->column_keys, parts->column_off);
+                if (!p->folded)
+                        ui_page_column(ui, p, parts->column_keys, parts->column_off);
                 ui_side_inks(ui, false);
                 if (parts->between)
                         parts->between(ui);
@@ -24933,7 +25056,8 @@ static fn ui_page_paint(struct ui address_to ui, struct ui_page address_to p, co
                 parts->list->keys = parts->list_keys;
                 ui_list_draw(ui, parts->list);
                 ui_side_inks(ui, p->side_box.w > 0);
-                ui_page_column_bar(ui, p);
+                if (!p->folded)
+                        ui_page_column_bar(ui, p);
                 ui_side_inks(ui, false);
         }
         p->search.focused = parts->keys;
@@ -24941,6 +25065,89 @@ static fn ui_page_paint(struct ui address_to ui, struct ui_page address_to p, co
         for (k = 0; k < 2; k++)
                 if (parts->overlays[k])
                         ui_text_overlay(ui, parts->overlays[k]);
+        if (p->folded && !p->card)
+                ui_page_drawer_draw(ui, p, parts);
+}
+
+// A folded page's drawer brought out or put away: it slides on the kit's ease, and the column's keys are its while it is out.
+static fn ui_page_drawer_slide(struct ui_page address_to p, b32 open)
+{
+        if (!p->folded || p->drawer_open == open)
+                return;
+        p->drawer_open = open;
+        ui_tween_set(&p->drawer, open ? UI_ONE : 0, ui_paced(250 * UI_MS), &ui_ease);
+        p->menu.down = p->menu.hover = false;
+        ui_page_redraw(p);
+}
+
+static fn ui_page_drawer_shut(struct ui_page address_to p)
+{
+        ui_page_drawer_slide(p, false);
+}
+
+/*
+        A folded page's events, before the app has them (ui_app_run, for an app whose struct ui_app names its page as drawer): the menu
+        button's press brings the drawer out; with it out, Escape (a phone's Back) puts it away, a press outside it puts it away and the
+        rest of that press is the drawer's, and a press in it is the column's (ui_page_pointer, with the list and the act the app gave
+        it last, so a group picked is chosen as a press on the column chooses it, and the drawer goes). True when the event was the
+        drawer's and the app does not have it.
+*/
+static b32 ui_page_drawer_event(struct ui address_to ui, struct ui_page address_to p, const struct window_event address_to event)
+{
+        b32 down = (event->flags & WINDOW_KEY_DOWN) != 0, pointer = event->type == WINDOW_EVENT_MOTION || event->type == WINDOW_EVENT_BUTTON;
+        int x = event->type == WINDOW_EVENT_MOTION ? event->a : ui_kit.pointer_x, y = event->type == WINDOW_EVENT_MOTION ? event->b : ui_kit.pointer_y;
+
+        if (!p->folded || p->card || !p->column_on)
+                return p->drawer_eats = false;
+        if (p->drawer_eats)
+        {
+                if (event->type == WINDOW_EVENT_BUTTON && !down)
+                        p->drawer_eats = false;
+                return pointer;
+        }
+        if (event->type == WINDOW_EVENT_KEY)
+        {
+                if (!p->drawer_open || !down || event->a != UI_KEY_ESCAPE)
+                        return false;
+                p->pane = 1, ui_page_drawer_shut(p);
+                return true;
+        }
+        if (!pointer)
+                return false;
+        if (!p->drawer_open)
+        {
+                b32 hover = p->menu.hover, held = p->menu.down, inside;
+                p->menu.x = p->menu_box.x, p->menu.y = p->menu_box.y, p->menu.w = p->menu_box.w, p->menu.h = p->menu_box.h;
+                inside = x >= p->menu.x && x < p->menu.x + p->menu.w && y >= p->menu.y && y < p->menu.y + p->menu.h;
+                if (ui_iconbutton_event(ui, &p->menu, event, x, y) & UI_ICONBUTTON_PRESSED)
+                {
+                        p->pane = 0, ui_page_drawer_slide(p, true);
+                        return true;
+                }
+                if (hover != p->menu.hover || held != p->menu.down)
+                        ui_page_damage(p, p->menu.y, p->menu.y + p->menu.h);
+                return event->type == WINDOW_EVENT_BUTTON && (inside || held);
+        }
+        // A press the column holds (a finger dragging its groups past the drawer's edge) has its motions and its lift wherever they are.
+        if (!ui_page_in_column(p, x) && !p->press.down)
+        {
+                if (event->type != WINDOW_EVENT_BUTTON || !down)
+                        return event->type == WINDOW_EVENT_BUTTON;
+                p->pane = 1, p->drawer_eats = true, ui_page_drawer_shut(p);
+                return true;
+        }
+        if (!p->pointed || !p->pointed_done)
+                return false;
+        ui_page_pointer(ui, p, p->pointed, event, p->pointed_done);
+        return true;
+}
+
+// After the app's event: the column's keys are the drawer's, so where the keys went to the column (Tab, an arrow back from the rows)
+// the drawer comes out, and where they went to the rows it goes.
+static fn ui_page_drawer_follow(struct ui_page address_to p)
+{
+        if (p->folded && !p->card && p->column_on && (p->pane == 0) != (p->drawer_open != 0))
+                ui_page_drawer_slide(p, p->pane == 0);
 }
 
 // A page of text in the body:
@@ -25400,6 +25607,7 @@ struct ui_app
         void (*back)(void);
         b32 had_keys;
         void (*page)(unsigned int page); // optional: a second start asked for this page (ui_lift_row), the one a tab press would show
+        struct ui_page address_to drawer; // optional: the app's page, whose column folds into a drawer in a narrow window (ui_page_drawer_event)
         void (*language)(void);         // optional: run when the language changes; the kit listens for it, once, as the app starts
         // The kit's plumbing (ui_app_frame, ui_app_size, ui_app_place):
         int address_to width, address_to height; // device pixels
@@ -27457,8 +27665,12 @@ static int ui_app_run(struct ui_app address_to app)
                         ui_event_context(&event);
                         if (app->popup)
                                 ui_app_popup_done(app, ui_popmenu_scroll(app->popup, &event));
+                        if (app->drawer && ui_page_drawer_event(app->ui, app->drawer, &event))
+                                continue;
                         if (!app->event(&event))
                                 app->resident ? ui_app_put_away(app) : (void)(running = false);
+                        if (app->drawer)
+                                ui_page_drawer_follow(app->drawer);
                 }
                 // The ring comes and goes with the hand on the keys and the desktop's hand, which another window's input can change.
                 if (ui_kit.ringed != ui_kit_ringed())

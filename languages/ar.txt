@@ -397,6 +397,8 @@ notices_open	c9cf	فتح إشعارات النظام
 open_copied	40e5	تم نسخه: الصقه في متصفح. %s
 open_failed	521a	تعذّر فتح الرابط
 open_nothing	eb70	لا يوجد تطبيق هنا يفتح %s
+# machine-made 2026-12-16 (a folded page's menu button), not yet read by a person: page_menu
+page_menu	075a	قائمة
 quick_battery_charging	089c	%d%% · قيد الشحن
 quick_battery_full	2566	%d%% · ممتلئة
 quick_battery_hours	eb5e	%1$d%% · متبقٍ %2$d س %3$d د
