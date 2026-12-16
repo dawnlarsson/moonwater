@@ -9414,6 +9414,29 @@ static fn check_battery(void)
         check("battery: a mains supply is not read as a battery", !battery_read("AC", &state));
         battery_clear(root);
 
+        //      A phone's tree: a gauge with no present file whose status is Unknown (it sees no charger), and the charger beside it.
+        if (!battery_fresh(root))
+        {
+                fresh_failed();
+                return;
+        }
+        battery_put(root, "qcom_qg", "/type", "Battery\n");
+        battery_put(root, "qcom_qg", "/capacity", "64\n");
+        battery_put(root, "qcom_qg", "/status", "Unknown\n");
+        battery_put(root, "pm8150b", "/type", "USB\n");
+        battery_put(root, "pm8150b", "/online", "1\n");
+        battery_put(root, "pm8150b", "/status", "Charging\n");
+        battery_root = (string_address)root;
+        found = battery_read(null, &state);
+        check("battery: a gauge with no present file is present, 64 percent, charging as its charger online says",
+              found && state.present && state.percent == 64 && state.charging == BATTERY_CHARGING &&
+                  string_equals((string_address)state.name, (string_address)"qcom_qg"));
+        battery_put(root, "pm8150b", "/status", "Full\n");
+        check("battery: and full as the charger says it", battery_read(null, &state) && state.charging == BATTERY_FULL);
+        battery_put(root, "pm8150b", "/online", "0\n");
+        check("battery: with its charger offline it discharges", battery_read(null, &state) && state.charging == BATTERY_DISCHARGING);
+        battery_clear(root);
+
         battery_root = (string_address)BATTERY_ROOT;
         return;
 }

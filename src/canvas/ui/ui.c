@@ -1062,10 +1062,15 @@ static unsigned int battery_kind_of(string_address name)
         return battery_word_value(name, "/type", 16, battery_kind_words);
 }
 
+/*
+        A battery is present unless its present file reads otherwise: the kernel's power supply class has the file only where the driver
+        has the property, and a gauge with no way to see the cell taken out (qcom_qg, a phone's) has none, its battery always there.
+*/
 static b32 battery_is_present(string_address name)
 {
         p8 text[8];
-        return battery_word(name, "/present", text, sizeof(text)) >= 0 && string_equals((string_address)text, "1");
+        bipolar got = battery_word(name, "/present", text, sizeof(text));
+        return got < 0 || string_equals((string_address)text, "1");
 }
 
 // The percent a battery reads at: capacity, else energy, else charge, and -1 when none of them gives one.
@@ -1102,6 +1107,51 @@ static void battery_floor(string_address name, positive address_to floor, positi
         *ground = least - (span && span < least ? span : least / BATTERY_FLOOR_SHARE);
 }
 
+/*
+        Whether the battery charges as the machine's chargers say it, for a gauge whose own status is Unknown (a gauge that sees no charger,
+        qcom_qg's): a supply of the machine's that is neither a battery nor a UPS and has an online file is a charger; one online says the
+        state in its status file where it has one (Charging, Full, Not charging) and is charging where it has none; with chargers and none
+        online the battery discharges; with no charger the state stays unknown.
+*/
+static unsigned int battery_charger_status(void)
+{
+        p64 block[256]; // the getdents records, 2 KiB on the stack
+        p8 address_to bytes = (p8 address_to)block;
+        bipolar handle = system_open_at(AT_FDCWD, battery_root, FILE_READ | O_DIRECTORY | O_CLOEXEC);
+        unsigned int status = BATTERY_UNKNOWN;
+        if (handle < 0)
+                return BATTERY_UNKNOWN;
+        for (bipolar got; status != BATTERY_CHARGING && status != BATTERY_FULL && (got = system_read_directory(handle, block, sizeof(block))) > 0;)
+                for (bipolar at = 0; at < got;)
+                {
+                        struct linux_dirent64 address_to entry = (struct linux_dirent64 address_to)(bytes + at);
+                        string_address name = (string_address)entry->d_name;
+                        p8 online[8];
+                        unsigned int said;
+                        at += entry->d_reclen > 0 ? entry->d_reclen : got;
+                        if (name[0] == '.' || string_length(name) >= BATTERY_NAME ||
+                            battery_word_value(name, "/scope", 16, battery_scope_words) == BATTERY_SCOPE_DEVICE ||
+                            battery_word_value(name, "/type", 16, battery_kind_words) != BATTERY_KIND_NONE ||
+                            battery_word(name, "/online", online, sizeof(online)) <= 0)
+                                continue;
+                        if (online[0] == '0' && !online[1])
+                        {
+                                status = status == BATTERY_UNKNOWN ? BATTERY_DISCHARGING : status;
+                                continue;
+                        }
+                        said = battery_word_value(name, "/status", 32, battery_status_words);
+                        // A charger online that says it discharges (no cable at its port, its supply another's) leaves the state open.
+                        if (said == BATTERY_DISCHARGING)
+                                continue;
+                        if (said == BATTERY_UNKNOWN)
+                                said = BATTERY_CHARGING;
+                        if (status == BATTERY_UNKNOWN || status == BATTERY_DISCHARGING || said == BATTERY_CHARGING || said == BATTERY_FULL)
+                                status = said;
+                }
+        system_close((positive)handle);
+        return status;
+}
+
 // A battery's state, under its name: a battery that is not present has no percent and no charging state.
 static void battery_fill(string_address name, struct battery_state address_to state)
 {
@@ -1117,6 +1167,8 @@ static void battery_fill(string_address name, struct battery_state address_to st
         state->present = true;
         state->percent = battery_percent(name);
         state->charging = battery_word_value(name, "/status", 32, battery_status_words);
+        if (state->charging == BATTERY_UNKNOWN)
+                state->charging = battery_charger_status();
         battery_number(name, (string_address) "/voltage_now", &state->voltage);
         battery_floor(name, &state->floor, &state->ground);
 }
@@ -15829,6 +15881,7 @@ enum
         UI_ICON_POWER,      // a ring open at the top with a stroke down into it: power off, restart, sleep
         UI_ICON_SPEAKER,    // the mixer's speaker: value its volume in percent (no waves at 0, a wave to 50, two above), struck below 0 (muted)
         UI_ICON_BELL,       // a bell, its rim and its clapper: the panel's status cell, its notices and its quick settings
+        UI_ICON_BATTERY_CHARGING, // the cell with a bolt across it, value percent full (its fill faint under the bolt): a battery that charges
         UI_ICON_COUNT
 };
 
@@ -15888,6 +15941,8 @@ static const struct ui_icon_part ui_icon_parts[UI_ICON_COUNT][UI_ICON_PARTS] = {
         [UI_ICON_BELL] = {{UI_ICON_LINE, 17, 15, 20, 9, 0}, {UI_ICON_LINE, 20, 9, 28, 9, 0}, {UI_ICON_LINE, 28, 9, 31, 15, 0},
                           {UI_ICON_LINE, 17, 15, 15, 31, 0}, {UI_ICON_LINE, 31, 15, 33, 31, 0}, {UI_ICON_LINE, 15, 31, 9, 36, 0},
                           {UI_ICON_LINE, 33, 31, 39, 36, 0}, {UI_ICON_LINE, 9, 36, 39, 36, 0}, {UI_ICON_BOX, 20, 39, 28, 44, 4}},
+        [UI_ICON_BATTERY_CHARGING] = {{UI_ICON_RING, 4, 14, 40, 34, 4}, {UI_ICON_BOX, 40, 20, 44, 28, 2}, {UI_ICON_LINE, 25, 17, 18, 25, 0},
+                                      {UI_ICON_LINE, 18, 25, 27, 23, 0}, {UI_ICON_LINE, 27, 23, 20, 31, 0}},
 };
 
 static void ui_brush_mark_card_draw(unsigned int *pixels, unsigned long pitch, int side, int scale, unsigned int theme, unsigned int accent, int lifted,
@@ -16166,10 +16221,12 @@ static fn ui_icon(struct ui address_to ui, int which, int left, int top, int siz
                 return;
         }
         ui_icon_draw_parts_styled(ui, ui_icon_parts[which], UI_ICON_PARTS, left, top, size, argb, false);
-        if (which == UI_ICON_BATTERY)
+        if (which == UI_ICON_BATTERY || which == UI_ICON_BATTERY_CHARGING)
         {
-                // What is in the cell: a bar from its left, as much of the room inside the outline as the percent says, and none for none.
+                // What is in the cell: a bar from its left, as much of the room inside the outline as the percent says, and none for none;
+                // faint under a charging cell's bolt, so the bolt reads over it.
                 int percent = value < 0 ? 0 : value > 100 ? 100 : value;
+                argb = which == UI_ICON_BATTERY ? argb : (argb & 0xffffffu) | (argb >> 24) / 3 << 24;
                 b32 x0 = ui_icon_at(left, size, 4) + 2 * thick, x1 = ui_icon_at(left, size, 40) - 2 * thick;
                 if (percent && x1 > x0)
                         ui_kit_fill(ui, &(struct ui_box){x0, ui_icon_at(top, size, 14) + 2 * thick, x0 + ((x1 - x0) / 256 * percent + 99) / 100 * 256,

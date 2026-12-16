@@ -1103,8 +1103,8 @@ static void taskbar_tray_one(char *into, int *at, int room, int which, const tm 
 
         switch (which)
         {
-        case 0: if (taskbar.battery_item) taskbar_battery_text(word, taskbar.battery_charging, taskbar.battery_percent); break;
-        case 1: if (taskbar.battery_item) taskbar_digits(word, taskbar.battery_percent); break;
+        case 0: if (taskbar.battery_item && taskbar.battery_percent >= 0) taskbar_battery_text(word, taskbar.battery_charging, taskbar.battery_percent); break;
+        case 1: if (taskbar.battery_item && taskbar.battery_percent >= 0) taskbar_digits(word, taskbar.battery_percent); break;
         case 2: if (taskbar.battery_item) taskbar_tray_put(into, at, room, taskbar.battery_charging ? WORDS(tray_charging) : WORDS(tray_discharging)); return;
         case 3: case 4: case 8: case 9:
                 taskbar_tray_two(into, at, room, which == 3 ? broken->tm_hour : which == 4 ? broken->tm_min : which == 8 ? broken->tm_mon + 1 : broken->tm_mday); return;
@@ -1210,7 +1210,8 @@ static void taskbar_battery_refresh(void)
                 return;
         if (string_equals((string_address)name, (string_address) "auto"))
                 name = "";
-        if (!battery_read(name[0] ? (string_address)name : null, &state) || !state.present || state.percent < 0)
+        // The status bar shows a battery whose gauge has no level yet (an empty cell) as it shows one with a level; the tray's words want one.
+        if (!battery_read(name[0] ? (string_address)name : null, &state) || !state.present || (state.percent < 0 && !taskbar.mobile))
                 return;
         taskbar.battery_item = 1, taskbar.battery_percent = state.percent, taskbar.battery_charging = state.charging == BATTERY_CHARGING;
 }
@@ -1397,12 +1398,13 @@ static int taskbar_net_bars(const char address_to radio)
 static b32 taskbar_status_look(void)
 {
         struct taskbar_net_look look = {0, {0}};
-        int was[4] = {taskbar.net, taskbar.net_bars, taskbar.battery_item, taskbar.battery_percent};
+        int was[5] = {taskbar.net, taskbar.net_bars, taskbar.battery_item, taskbar.battery_percent, taskbar.battery_charging};
 
         feedback_each("/sys/class/net", taskbar_net_visit, &look);
         taskbar.net = look.net, taskbar.net_bars = look.net == TASKBAR_NET_RADIO ? taskbar_net_bars(look.radio) : 0;
         taskbar_battery_refresh();
-        return was[0] != taskbar.net || was[1] != taskbar.net_bars || was[2] != taskbar.battery_item || was[3] != taskbar.battery_percent;
+        return was[0] != taskbar.net || was[1] != taskbar.net_bars || was[2] != taskbar.battery_item || was[3] != taskbar.battery_percent ||
+               was[4] != taskbar.battery_charging;
 }
 
 // Each second: the battery's notices, and the status bar's link and battery. True when the band shows another picture.
@@ -1569,7 +1571,8 @@ static void taskbar_status_cell(const struct taskbar_view *view, const struct ui
                         ui_icon(&ui, taskbar.net == TASKBAR_NET_RADIO ? UI_ICON_NETWORK : UI_ICON_WIRED, x + at++ * M.cell, y, M.glyph,
                                 taskbar.net == TASKBAR_NET_RADIO ? taskbar.net_bars : 0, ink | 0xff000000u);
                 if (taskbar.battery_item)
-                        ui_icon(&ui, UI_ICON_BATTERY, x + at++ * M.cell, y, M.glyph, taskbar.battery_percent, ink | 0xff000000u);
+                        ui_icon(&ui, taskbar.battery_charging ? UI_ICON_BATTERY_CHARGING : UI_ICON_BATTERY, x + at++ * M.cell, y, M.glyph,
+                                taskbar.battery_percent, ink | 0xff000000u);
                 ui_icon(&ui, UI_ICON_BELL, x + at * M.cell, y, M.glyph, 0, ink | 0xff000000u);
                 if (taskbar.notices_item)
                         ui_kit_dot(&ui, x + at * M.cell + M.glyph - ui_px(&ui, UI_DOT), y,
