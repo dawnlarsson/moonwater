@@ -68,7 +68,8 @@ enum
         BT_LOAD_LTKS = 0x0013, BT_GET_CONNECTIONS = 0x0015, BT_PIN_REPLY = 0x0016, BT_SET_IO = 0x0018,
         BT_PAIR = 0x0019, BT_UNPAIR = 0x001b, BT_CONFIRM_REPLY = 0x001c, BT_START_DISCOVERY = 0x0023,
         BT_STOP_DISCOVERY = 0x0024, BT_CONFIRM_NAME = 0x0025, BT_SET_SECURE = 0x002d, BT_LOAD_IRKS = 0x0030,
-        BT_ADD_DEVICE = 0x0033, BT_REMOVE_DEVICE = 0x0034, BT_LOAD_PARAMS = 0x0035, BT_SET_DEFAULTS = 0x004b,
+        BT_ADD_DEVICE = 0x0033, BT_REMOVE_DEVICE = 0x0034, BT_LOAD_PARAMS = 0x0035, BT_READ_UNCONFIGURED = 0x0036,
+        BT_READ_CONFIG = 0x0037, BT_SET_PUBLIC = 0x0039, BT_SET_DEFAULTS = 0x004b,
 };
 enum
 {
@@ -570,6 +571,57 @@ static fn bt_link_awake(bt_link address_to link, const p8 address_to address, p8
         bt_hci_command(link->index, 0x2013, asked, 14); // LE Connection Update
 }
 
+/*
+        A controller that is there but has no address the kernel believes (mgmt's unconfigured controllers: toco's
+        WCN3998 reports its NVM's placeholder, the same in every phone, and with no local-bd-address in the tree the
+        kernel will not use it) is given the machine's own (host_own_address, nl80211.c), when its driver can set one
+        and an address is what it lacks. The kernel then sets it, takes the controller as configured and adds it as an
+        index; that is waited for here, a few seconds at most, so the list read next has it. A machine with no SoC
+        serial, or a controller with an address of its own, is left as it is.
+*/
+#define BT_OPTION_PUBLIC 0x2 // MGMT_OPTION_PUBLIC_ADDRESS
+#define BT_EV_CONFIGURED_WAIT 5000
+
+static fn bt_configure(bt_link address_to link)
+{
+        p8 reply[280], own[6], address[6];
+        positive got = 0;
+        positive count;
+        bool asked = false;
+        network_deadline deadline;
+
+        //      The index list asked first: it is what has the kernel tell this socket of an index added.
+        if (bt_ask(link, BT_READ_INDEX_LIST, null, 0, reply, sizeof(reply), address_of got, 3000) ||
+            bt_ask(link, BT_READ_UNCONFIGURED, null, 0, reply, sizeof(reply), address_of got, 3000) || got < 2 ||
+            !host_own_address((string_address) "bluetooth", own))
+                return;
+        count = bt_le16(reply);
+        for (positive at = 0; at < 6; at++)
+                address[at] = own[5 - at];
+        for (positive at = 0; at < count && 2 + at * 2 + 2 <= got; at++)
+        {
+                p8 config[16];
+                positive told = 0;
+
+                link->index = bt_le16(reply + 2 + at * 2);
+                if (bt_ask(link, BT_READ_CONFIG, null, 0, config, sizeof(config), address_of told, 3000) || told < 10 ||
+                    !(bt_le32(config + 2) & BT_OPTION_PUBLIC) || !(bt_le32(config + 6) & BT_OPTION_PUBLIC))
+                        continue;
+                asked |= bt_say(link, BT_SET_PUBLIC, address, 6) == 0;
+        }
+        link->index = BT_NO_INDEX;
+        if (!asked || !network_deadline_begin(address_of deadline, BT_EV_CONFIGURED_WAIT / 1000, 0))
+                return;
+        for (;;)
+        {
+                bipolar heard = bt_hear(link, address_of deadline);
+
+                if (heard <= 0 || bt_le16(bt_said) == BT_EV_INDEX_ADDED)
+                        return;
+                bt_heard_pass(link);
+        }
+}
+
 /* The first controller, powered and set for pads: just works pairing that keeps its keys, Secure Simple Pairing and
    Secure Connections where the controller has them, LE where it has it, not connectable to anyone (a paired pad is
    let in by the accept list, mgmt's devices), LE links at 7.5 ms, and classic links without sniff mode. 0 when it is
@@ -582,6 +634,7 @@ static bipolar bt_ready(bt_link address_to link)
         bipolar status;
 
         link->index = BT_NO_INDEX;
+        bt_configure(link);
         status = bt_ask(link, BT_READ_INDEX_LIST, null, 0, reply, sizeof(reply), address_of got, 3000);
         if (status)
                 return status;

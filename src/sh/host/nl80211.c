@@ -406,6 +406,99 @@ static COLD bool nl80211_iface_seen(netlink_header address_to header,
 static COLD bipolar nl80211_station(nl80211 address_to session, p32 index,
                                     p8 address_to mac);
 
+/*
+        A radio's own address where the hardware has none.
+
+        A phone's wifi and Bluetooth have their addresses given to them by
+        the phone's own boot: toco's WCN3990 reports none to ath10k (which
+        then takes a random one at every boot, "invalid MAC address;
+        choosing random"), and its WCN3998's NVM carries the same
+        placeholder in every phone, which the kernel takes as no address at
+        all and leaves the controller unconfigured. In their place the
+        machine has one of its own, the same at every boot: the first six
+        bytes of SHA-256 over a purpose word and the SoC's serial number
+        (/sys/devices/soc0/serial_number, which a Qualcomm SoC fuses in),
+        made a locally administered unicast address. A machine with no SoC
+        serial has none: its radios keep what their drivers gave them.
+        Written most significant byte first, as an Ethernet address is.
+*/
+#define HOST_OWN_SERIAL "/sys/devices/soc0/serial_number"
+
+static COLD bool host_own_address(string_address purpose, p8 address_to into)
+{
+        p8 serial[80];
+        p8 full[32];
+        bipolar got = host_read_kernel((string_address)HOST_OWN_SERIAL, serial, sizeof(serial));
+        crypto_sha256 hash;
+
+        //      A serial of zeros is one the fuses were never given.
+        if (got <= 0 || !array_any(at, (positive)got, serial[at] != '0'))
+                return false;
+        crypto_sha256_open(address_of hash);
+        digest_write(address_of hash, (p8 address_to) "moonwater-address-v1", 20);
+        digest_write(address_of hash, purpose, string_length(purpose) + 1);
+        digest_write(address_of hash, serial, (positive)got);
+        digest_close(address_of hash, full);
+        memory_copy(into, full, 6);
+        into[0] = (p8)((into[0] & 0xfc) | 0x02);
+        return true;
+}
+
+/*
+        The station's address made the machine's own when its driver chose a
+        random one, before it is joined to anything: a random address has
+        the locally administered bit set (eth_random_addr), and an address a
+        card was made with does not, so a card with an address of its own,
+        or one already the machine's, is left alone. mac80211 takes a new
+        address only on a link that is down; one that is up and not joined
+        (the address watcher raises every link it sees) is taken down for
+        the change and raised again.
+*/
+static COLD fn nl80211_own_address(nl80211 address_to session, nl80211_card address_to card)
+{
+        netlink_buffer request = {0};
+        netlink_link address_to body;
+        p8 own[6];
+        p8 joined[6];
+        p32 sequence;
+        bipolar route;
+        bipolar failed = -1;
+        bool down = false;
+
+        if (!card->has_mac || !(card->mac[0] & 0x02) ||
+            !host_own_address((string_address)"wifi", own) || !memory_compare(card->mac, own, 6) ||
+            nl80211_station(session, card->index, joined) != 0)
+                return;
+        route = netlink_open_groups(0);
+        if (route < 0)
+                return;
+        for (;;)
+        {
+                sequence = netlink_sequence_take();
+                if (!netlink_begin(address_of request, RTM_NEWLINK, NLM_REQUEST | NLM_ACK,
+                                   sequence, sizeof(netlink_link)))
+                        break;
+                body = (netlink_link address_to)netlink_body(address_of request);
+                body->family = AF_UNSPEC;
+                body->index = card->index;
+                if (!netlink_attribute_add(address_of request, IFLA_ADDRESS, own, 6))
+                {
+                        netlink_forget(address_of request);
+                        break;
+                }
+                failed = netlink_transact((b32)route, address_of request, sequence, null, null);
+                if (failed >= 0)
+                        memory_copy(card->mac, own, 6);
+                if (failed != -EBUSY || down ||
+                    netlink_link_flag_up((b32)route, card->index, false) < 0)
+                        break;
+                down = true;
+        }
+        if (down)
+                netlink_link_up((b32)route, card->index);
+        socket_close((b32)route);
+}
+
 static COLD bipolar nl80211_interface(nl80211 address_to session,
                                  nl80211_iface address_to found)
 {
@@ -436,6 +529,7 @@ static COLD bipolar nl80211_interface(nl80211 address_to session,
                         chosen = at;
                         break;
                 }
+        nl80211_own_address(session, found->card + chosen);
         found->found = true;
         found->index = found->card[chosen].index;
         found->wiphy = found->card[chosen].wiphy;
