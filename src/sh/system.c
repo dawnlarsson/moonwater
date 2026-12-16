@@ -1540,6 +1540,9 @@ static bool lifeline_firmware_take(lifeline_firmware address_to firmware)
                 {
                         lifeline_write("/sys/module/firmware_class/parameters/path", LIFELINE_FIRMWARE);
                         host_each_entry("/sys/class/remoteproc", lifeline_remoteproc_visit, null);
+                        //      The ADSP's sensors domain reads its files from the phone as it starts.
+                        if (!machine_charging_only())
+                                dsp_files_start();
                         if (bluetooth)
                                 host_each_entry(LIFELINE_QCA_DRIVER, lifeline_bluetooth_rebind, null);
                         host_each_entry("/dev/dri", lifeline_render_visit, null);

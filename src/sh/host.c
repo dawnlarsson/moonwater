@@ -348,6 +348,7 @@ static bool host_proc_path(p8 address_to into, positive room, positive pid,
 #include "host/boot.c" // boot's service, its events and the shells it starts; the verbs canvas, latency and bios
 #include "host/nl80211.c" // the radio's words to the kernel: nl80211, a station joined and left and the process that keeps it (the keeper), WPA's and SAE's handshakes; the wifi verb is radio.c's
 #include "host/qrtr.c" // the services a phone's modem asks of it over QRTR: its remote file system and its file server, started before the modem is
+#include "host/dsp.c" // the files a phone's ADSP asks of it at its sensors domain's start, answered over FastRPC, read-only from the firmware partitions
 #include "host/radio.c" // the verbs wifi, bluetooth, priority and wired: the switches, the saved networks, the air scanned, a join, its password and its state files (wifi.last), the status, the shared link
 #include "host/bluetooth.c" // the verbs bluetooth scan, pair and forget and the bluetooth verb itself: the kernel's management socket, SDP, HIDP and HID over GATT spoken directly, the paired devices and their keys, and the keeper that lets a pad back in and bridges an LE pad
 #include "host/tune.c" // the verbs airplane, brightness, charge, battery, power, cpu, sleep and hibernate: the switches the kernel keeps in sysfs
