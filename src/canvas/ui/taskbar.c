@@ -247,6 +247,17 @@ static void taskbar_metrics_make(const struct taskbar_view *view, struct taskbar
         M->glyph = taskbar_clamp(M->side * 4 / 5, 1, M->high), M->cell = M->glyph + M->pad;
         M->line = taskbar_clamp(taskbar_px(TASKBAR_SPEC_TEXT, view->scale) * 20 / 11, 1, M->high);
         M->label = taskbar_px(TASKBAR_SPEC_LABEL, view->scale), M->labels = taskbar_v(TASKBAR_SPEC_LABELS);
+        /*
+                The status bar's cells are as deep as the bar, and its marks and words are shares of that depth: the bar is its density's
+                depth or a cutout's, whichever is deeper, so the clock, the link, the battery, the bell and the tray's icons grow
+                together with the screen's density and a deep notch, and stay in the bar.
+        */
+        if (taskbar.mobile)
+        {
+                M->high = M->size;
+                M->glyph = taskbar_clamp(M->size * 5 / 8, 1, M->high), M->cell = M->glyph + M->pad;
+                M->line = taskbar_clamp(M->size * 7 / 8, 1, M->high);
+        }
 }
 
 // How wide a run of text is in a line height tall (ui_cell_line's letters): measured in the face, or near it with none.
@@ -554,7 +565,7 @@ static int taskbar_corner_in(int radius, int down)
 static fn taskbar_status_lay(struct ui_tree address_to t, const struct taskbar_view *view, struct taskbar_metrics *M)
 {
         int m = M->m, c = !m, length = m ? view->height : view->width, thick = taskbar_thick(view->scale);
-        int ends = taskbar_px(TASKBAR_SPEC_ENDS, view->scale), in = taskbar_corner_in(view->corner, (thick - M->high) / 2);
+        int ends = taskbar_px(TASKBAR_SPEC_ENDS, view->scale), in = taskbar_corner_in(view->corner, (thick - M->glyph) / 2);
         int notched = view->cut[1] > view->cut[0], tray = taskbar_clamp(taskbar_tray_items_count(), 0, TASKBAR_TRAY_ITEM_MAX);
         int clock, tail, left, right, both;
 
