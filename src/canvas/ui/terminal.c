@@ -55,6 +55,7 @@ static struct
         unsigned int plain_count, bold_count;
         font_metrics grid;
         unsigned int size, cell_w, cell_h, pad, pad_y, margin;
+        unsigned int step; // the text size asked (terminal_steps, the setting and the zoom), logical: size is its em at the window's scale and the text's (ui_em)
         unsigned int width, height, pitch, ground;
 
         struct window_cell *frame[3], *frames;
@@ -2060,7 +2061,7 @@ static b32 terminal_fonts(string_address address_to paths, unsigned int count, s
         terminal.ui.bold = ui_face_load(&terminal.ui.faces[1], terminal_ui_bold_path) ? &terminal.ui.faces[1]
                            : terminal.bold_count                                      ? terminal.bold[0]
                                                                                       : terminal.plain[0];
-        terminal.size = size << 6, terminal.grid = font_metrics_at(terminal.plain[0], terminal.size);
+        terminal.step = size, terminal.size = ui_em(&terminal.ui, (int)size), terminal.grid = font_metrics_at(terminal.plain[0], terminal.size);
         terminal.cell_w = (unsigned int)terminal.grid.cell_width, terminal.cell_h = (unsigned int)terminal.grid.cell_height;
         terminal_margins();
         return true;
@@ -2175,9 +2176,11 @@ static b32 terminal_size_write(unsigned int size)
                                         (positive)AT_FDCWD, (positive)TERMINAL_SIZE_FILE, 0, 0) >= 0;
 }
 
+// The text at a size, logical: drawn at the window's scale and the text's (canvas scale and canvas text scale, ui_em), as the kit's
+// own text is, so a cell on a phone's dense screen is as readable as a label beside it.
 static void terminal_text_set(b32 master, unsigned int size)
 {
-        terminal.size = size << 6, terminal.grid = font_metrics_at(terminal.plain[0], terminal.size);
+        terminal.step = size, terminal.size = ui_em(&terminal.ui, (int)size), terminal.grid = font_metrics_at(terminal.plain[0], terminal.size);
         terminal.cell_w = term_cell_w = (unsigned int)terminal.grid.cell_width;
         terminal.cell_h = term_cell_h = (unsigned int)terminal.grid.cell_height;
         terminal_margins();
@@ -2190,7 +2193,7 @@ static void terminal_text_said(b32 reading)
         p8 text[64];
         positive length = 0;
         const char address_to piece[4] = {" text size ", " px, cell ", " by ", " px"};
-        unsigned int values[3] = {terminal.size >> 6, terminal.cell_w, terminal.cell_h};
+        unsigned int values[3] = {terminal.step, terminal.cell_w, terminal.cell_h};
 
         for (unsigned int at = 0; at < 3; at++)
                 length += string_copy_bounded(text + length, (string_address)piece[at], sizeof(text) - length),
@@ -2201,13 +2204,13 @@ static void terminal_text_said(b32 reading)
 
 static void terminal_size_apply(b32 master, unsigned int step)
 {
-        if (terminal_steps[step] != terminal.size >> 6)
+        if (terminal_steps[step] != terminal.step)
                 terminal_size_write(terminal_steps[step]), terminal_text_set(master, terminal_steps[step]);
 }
 
 static void terminal_zoom(b32 master, int by)
 {
-        unsigned int at = terminal_step_index(terminal.size >> 6);
+        unsigned int at = terminal_step_index(terminal.step);
 
         terminal_size_apply(master, by == 2 ? terminal_step_index(TERMINAL_SIZE) : by > 0 ? min(at + 1, TERMINAL_STEPS - 1u) : at ? at - 1 : 0);
 }
@@ -2216,7 +2219,7 @@ static int terminal_pinch_base;
 
 static void terminal_pinch(const struct window_event address_to event)
 {
-        unsigned int now = terminal.size >> 6;
+        unsigned int now = terminal.step;
 
         if (event->flags & WINDOW_PINCH_BEGIN)
                 terminal_pinch_base = (int)now;
@@ -3283,7 +3286,7 @@ static void terminal_adopt(const struct ui address_to ui, const struct window_ro
         terminal.plain[0] = face, terminal.plain_count = 1, terminal.bold_count = 0;
         if (ui->regular && ui->regular != face)
                 terminal.plain[terminal.plain_count++] = ui->regular;
-        terminal.size = size, terminal.grid = font_metrics_at(face, size);
+        terminal.step = (unsigned int)ui_types[UI_CODE].size, terminal.size = size, terminal.grid = font_metrics_at(face, size);
         terminal.cell_w = term_cell_w = terminal.grid.cell_width > 0 ? (unsigned int)terminal.grid.cell_width : 1;
         terminal.cell_h = term_cell_h = terminal.grid.cell_height > 0 ? (unsigned int)terminal.grid.cell_height : 1;
         terminal.margin = terminal.pad = terminal.pad_y = terminal.cell_h / 3 ? terminal.cell_h / 3 : 1;
@@ -3409,6 +3412,14 @@ static b32 terminal_on_focus(b32 focused)
                         terminal.gone = true;
         }
         return true;
+}
+
+// The scale or the text's size changed (Settings, a screen of another density, mobile mode turned): the cells are measured again at
+// the size asked, and the grid is laid out again in the window as it is.
+static void terminal_on_changed(void)
+{
+        if (terminal.plain_count && !terminal.menu_ui && ui_em(&terminal.ui, (int)terminal.step) != terminal.size)
+                terminal_text_set(terminal.master, terminal.step), terminal.dirty = true;
 }
 
 static void terminal_on_size(unsigned int width, unsigned int height)
@@ -3691,7 +3702,8 @@ static int terminal_start(void)
         terminal_open(terminal.reading ? TERMINAL_LOG_WIDE : TERMINAL_WIDE, terminal.reading ? TERMINAL_LOG_HIGH : TERMINAL_HIGH,
                       terminal.reading ? TERMINAL_LOG_LEFT : TERMINAL_LEFT, terminal.reading ? TERMINAL_LOG_TOP : TERMINAL_TOP,
                       &columns, &rows, terminal_cells);
-        least = font_metrics_at(terminal.plain[0], terminal_steps[0] << 6);
+        // The least cells the grid is kept wide enough for: the smallest step's, at the scale drawn now when that is under 100.
+        least = font_metrics_at(terminal.plain[0], min(terminal_steps[0] << 6, ui_em(&terminal.ui, (int)terminal_steps[0])));
         max_columns = max(table->output_width, (unsigned int)TERMINAL_CEILING) / (unsigned int)least.cell_width;
         tallest = max(table->output_height, (unsigned int)(TERMINAL_CEILING * 9 / 16)) / (unsigned int)least.cell_height;
         history = terminal.reading ? TERMINAL_LOG_HISTORY : TERMINAL_HISTORY;
@@ -3733,6 +3745,7 @@ static struct ui_app terminal_app = {
     .frame = terminal_pass_frame, .event = terminal_on_event, .focus = terminal_on_focus, .size = terminal_on_size,
     .tick = terminal_tick,    .ready = terminal_on_ready, .close = terminal_on_close, .pass = terminal_on_pass,
     .closing = terminal_on_closing, .done = terminal_done, .popup = &terminal_menu, .chose = terminal_chose,
+    .changed = terminal_on_changed,
 };
 
 static b32 terminal_run(b32 reading)
