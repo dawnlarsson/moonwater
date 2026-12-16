@@ -178,6 +178,7 @@ typedef struct
         p64 unsupported;                        // the methods already said to be unsupported
         p64 answered;                           // calls answered since the last attach
         p64 failed;                             // of them, answered with an error
+        p64 attaches;                           // the attaches so far; the first two say every call
 } dsp_service;
 
 /* Where a name the DSP asks for may be found: its place in the phone's own
@@ -448,7 +449,9 @@ static bipolar dsp_find(string_address name, const string_address address_to sea
         return -1;
 }
 
-/* A place for an open file, its number; -1 when there is no memory for one. */
+/* A place for an open file, its number; -1 when there is no memory for one.
+   A number is its place plus one: the DSP takes a directory's handle for a
+   pointer, and a 0 for an opendir that failed. */
 static bipolar dsp_open_add(dsp_service address_to service, bipolar handle, bool directory)
 {
         positive at = 0;
@@ -466,15 +469,15 @@ static bipolar dsp_open_add(dsp_service address_to service, bipolar handle, bool
         memory_zero(address_of service->opens[at], sizeof(dsp_open));
         service->opens[at].handle = handle;
         service->opens[at].directory = directory;
-        return (bipolar)at;
+        return (bipolar)at + 1;
 }
 
 static dsp_open address_to dsp_open_of(dsp_service address_to service, p64 number, bool directory)
 {
-        if (number >= service->open_count || service->opens[number].handle < 0 ||
-            service->opens[number].directory != directory)
+        if (number == 0 || number > service->open_count || service->opens[number - 1].handle < 0 ||
+            service->opens[number - 1].directory != directory)
                 return null;
-        return address_of service->opens[number];
+        return address_of service->opens[number - 1];
 }
 
 static fn dsp_open_end(dsp_open address_to open)
@@ -841,6 +844,25 @@ static p32 dsp_call_answer(dsp_service address_to service, p32 handle, p32 scala
         //      has none.
         if (result == DSP_BAD_PARAMETER || result == DSP_UNSUPPORTED)
                 service->answer_length = 0;
+        if (service->attaches <= 2)
+        {
+                p8 text[64];
+                byte_cursor cursor = byte_cursor_open(text, sizeof(text));
+                string_address name = null;
+
+                for (positive at = 1; at < in && !name; at++)
+                        if (dsp_string(address_of views[at]) && views[at].length > 1)
+                                name = (string_address)views[at].bytes;
+                byte_cursor_put_string(address_of cursor, "call ");
+                byte_cursor_put_u64(address_of cursor, handle);
+                byte_cursor_put_string(address_of cursor, ".");
+                byte_cursor_put_u64(address_of cursor, method);
+                byte_cursor_put_string(address_of cursor, " answered ");
+                byte_cursor_put_u64(address_of cursor, result);
+                byte_cursor_put_string(address_of cursor, name ? ": " : "");
+                if (byte_cursor_terminate(address_of cursor))
+                        dsp_said((string_address)text, name, null);
+        }
         return result;
 }
 
@@ -873,6 +895,7 @@ static fn dsp_serve(dsp_service address_to service)
         service->answer_length = 0;
         service->answered = 0;
         service->failed = 0;
+        service->attaches++;
         for (;;)
         {
                 //      The packed buffers of the next call have the room
