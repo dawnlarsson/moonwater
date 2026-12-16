@@ -1212,7 +1212,9 @@ static unsigned int compositor_mobile_card_frames(int row, const int r[4], const
         if (row < 0 || row >= COMPOSITOR_ROWS || !compositor.showing[row] || r[2] <= 0 || r[3] <= 0 ||
             !(made = compositor_scenes_own(row, frames, rows, at, room)))
                 return 0;
-        from[0] = frames[own].x, from[1] = frames[own].y, from[2] = frames[own].width, from[3] = frames[own].height;
+        // The window's place is what the card is drawn from, so a picture shown at its own size inside it (manage.c's ask not yet
+        // answered, compositor_picture_stale) or fitted in it keeps its place and its proportions on the card, and is never stretched.
+        from[0] = compositor.x[row], from[1] = compositor.y[row], from[2] = (int)compositor.w[row], from[3] = (int)compositor.h[row];
         k = s[2] > cell[2] ? (long long)(s[2] - r[2]) * 1024 / (s[2] - cell[2]) : 1024;
         k = k < 0 ? 0 : k > 1024 ? 1024 : k;
         rad = r[2] < cell[2] && cell[2] > 0 ? (int)((long long)radius * r[2] / cell[2]) : (int)(radius * k / 1024);

@@ -2496,6 +2496,8 @@ static void compositor_take(int row)
                     !(compositor.shared_row >= 0 && (rows_has(&compositor.shared_lo_set, row) || rows_has(&compositor.shared_hi_set, row))))
                         compositor.edges[row] = 0;
         }
+        else if (compositor.asking[row] && compositor.asking[row] <= COMPOSITOR_ASK_UNDER_WAY)
+                compositor.asking[row]++; // a picture of another size since the ask (compositor_picture_stale)
         if (!compositor.asking[row] && (width != compositor.w[row] || height != compositor.h[row]))
         {
                 compositor_damage_row(row);

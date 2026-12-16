@@ -1490,13 +1490,29 @@ static int compositor_lit_px(int percent)
         return px < 1 ? 1 : px;
 }
 
+/*
+        A picture drawn for a size the window no longer has, its program not yet answering the size asked of it (compositor_want): the
+        ask itself, and the one picture of another size its program may have had under way when it was asked, counted in asking
+        (compositor_take). A fullscreen or background window shows such a picture at its own size from its top left corner, cut to
+        the window and the ground round it, never scaled: an app opened on a phone, or one whose room the keyboard shrank or gave
+        back, is not stretched into the room and snapped back a frame later. A program that goes on drawing another size after that
+        has chosen it (a game that keeps its buffer at a fullscreen of another size) and is fitted (compositor_fullscreen_fit).
+*/
+#define COMPOSITOR_ASK_UNDER_WAY 2
+
+static int compositor_picture_stale(int row)
+{
+        return compositor.asking[row] && compositor.asking[row] <= COMPOSITOR_ASK_UNDER_WAY &&
+               (compositor.picture_w[row] != compositor.w[row] || compositor.picture_h[row] != compositor.h[row]);
+}
+
 static int compositor_fullscreen_fit(int row, int *dx, int *dy, int *dw, int *dh)
 {
         unsigned int pw, ph, w, h;
         unsigned long lw, lh;
 
         if (row < 0 || row >= (int)compositor_rows_in_use ||
-            (!compositor.fullscreen[row] && compositor.layer[row] != WINDOW_LAYER_BACKGROUND))
+            (!compositor.fullscreen[row] && compositor.layer[row] != WINDOW_LAYER_BACKGROUND) || compositor_picture_stale(row))
                 return 0;
         pw = compositor.picture_w[row], ph = compositor.picture_h[row], w = compositor.w[row], h = compositor.h[row];
         if (!pw || !ph || !w || !h || (pw == w && ph == h))
@@ -1780,6 +1796,15 @@ static void compositor_frame_of(int row, struct compositor_frame *frame)
                 {
                         frame->x = dx, frame->y = dy, frame->width = dw, frame->height = dh;
                         frame->source_w = (int)compositor.picture_w[row], frame->source_h = (int)compositor.picture_h[row];
+                        frame->runs = 0;
+                }
+                else if ((compositor.fullscreen[row] || compositor.layer[row] == WINDOW_LAYER_BACKGROUND) && compositor_picture_stale(row))
+                {
+                        // At its own size, cut to the window (compositor_picture_stale).
+                        if (compositor.picture_w[row] < compositor.w[row])
+                                frame->width = (int)compositor.picture_w[row];
+                        if (compositor.picture_h[row] < compositor.h[row])
+                                frame->height = (int)compositor.picture_h[row];
                         frame->runs = 0;
                 }
         }
