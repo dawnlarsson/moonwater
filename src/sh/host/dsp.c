@@ -178,7 +178,8 @@ typedef struct
         p64 unsupported;                        // the methods already said to be unsupported
         p64 answered;                           // calls answered since the last attach
         p64 failed;                             // of them, answered with an error
-        p64 attaches;                           // the attaches so far; the first two say every call
+        p64 missing;                            // of them, names not found
+        p64 refused;                            // of them, writes refused
 } dsp_service;
 
 /* Where a name the DSP asks for may be found: its place in the phone's own
@@ -672,7 +673,7 @@ static p32 dsp_files_call(dsp_service address_to service, p32 method, const p8 a
                         return DSP_NO_MEMORY;
                 if (mode[0] != 'r')
                 {
-                        dsp_said("refused, a write: ", name, null);
+                        service->refused++;
                         return DSP_READ_ONLY;
                 }
                 file = dsp_find(name,
@@ -682,7 +683,7 @@ static p32 dsp_files_call(dsp_service address_to service, p32 method, const p8 a
                                 DSP_AS_EITHER);
                 if (file < 0)
                 {
-                        dsp_said("not found (fopen): ", name, null);
+                        service->missing++;
                         return DSP_NOT_FOUND;
                 }
                 number = dsp_open_add(service, file, false);
@@ -713,8 +714,7 @@ static p32 dsp_files_call(dsp_service address_to service, p32 method, const p8 a
                                  : dsp_find((string_address)views[1].bytes, dsp_library_path, DSP_AS_EITHER);
                 if (file < 0)
                 {
-                        dsp_said(directory ? "not found (opendir): " : "not found (stat): ",
-                                 (string_address)views[1].bytes, null);
+                        service->missing++;
                         return DSP_NOT_FOUND;
                 }
                 if (directory)
@@ -765,6 +765,25 @@ static p32 dsp_files_call(dsp_service address_to service, p32 method, const p8 a
                 }
                 return DSP_UNSUPPORTED;
         }
+}
+
+/* The calls answered since the attach, those that failed, and of them the
+   names not found and the writes refused, in one line after lead. */
+static fn dsp_said_counts(dsp_service address_to service, string_address lead)
+{
+        p8 text[128];
+        byte_cursor cursor = byte_cursor_open(text, sizeof(text));
+
+        byte_cursor_put_u64(address_of cursor, service->answered);
+        byte_cursor_put_string(address_of cursor, ", failed ");
+        byte_cursor_put_u64(address_of cursor, service->failed);
+        byte_cursor_put_string(address_of cursor, " (not found ");
+        byte_cursor_put_u64(address_of cursor, service->missing);
+        byte_cursor_put_string(address_of cursor, ", writes refused ");
+        byte_cursor_put_u64(address_of cursor, service->refused);
+        byte_cursor_put_string(address_of cursor, ")");
+        if (byte_cursor_terminate(address_of cursor))
+                dsp_said(lead, (string_address)text, null);
 }
 
 /* One control interface call answered: open hands out apps_std, close
@@ -844,25 +863,6 @@ static p32 dsp_call_answer(dsp_service address_to service, p32 handle, p32 scala
         //      has none.
         if (result == DSP_BAD_PARAMETER || result == DSP_UNSUPPORTED)
                 service->answer_length = 0;
-        if (service->attaches <= 2)
-        {
-                p8 text[64];
-                byte_cursor cursor = byte_cursor_open(text, sizeof(text));
-                string_address name = null;
-
-                for (positive at = 1; at < in && !name; at++)
-                        if (dsp_string(address_of views[at]) && views[at].length > 1)
-                                name = (string_address)views[at].bytes;
-                byte_cursor_put_string(address_of cursor, "call ");
-                byte_cursor_put_u64(address_of cursor, handle);
-                byte_cursor_put_string(address_of cursor, ".");
-                byte_cursor_put_u64(address_of cursor, method);
-                byte_cursor_put_string(address_of cursor, " answered ");
-                byte_cursor_put_u64(address_of cursor, result);
-                byte_cursor_put_string(address_of cursor, name ? ": " : "");
-                if (byte_cursor_terminate(address_of cursor))
-                        dsp_said((string_address)text, name, null);
-        }
         return result;
 }
 
@@ -895,7 +895,8 @@ static fn dsp_serve(dsp_service address_to service)
         service->answer_length = 0;
         service->answered = 0;
         service->failed = 0;
-        service->attaches++;
+        service->missing = 0;
+        service->refused = 0;
         for (;;)
         {
                 //      The packed buffers of the next call have the room
@@ -919,14 +920,7 @@ static fn dsp_serve(dsp_service address_to service)
                 got = dsp_invoke(service->device, DSP_LISTENER, 4, arguments, 2, 2);
                 if (got != 0)
                 {
-                        p8 failed[24];
-                        byte_cursor cursor = byte_cursor_open(failed, sizeof(failed));
-
-                        byte_cursor_put_u64(address_of cursor, service->failed);
-                        if (!byte_cursor_terminate(address_of cursor))
-                                failed[0] = end;
-                        dsp_said_number("the DSP went away after calls answered: ", service->answered, null);
-                        dsp_said("of them failed: ", (string_address)failed, null);
+                        dsp_said_counts(service, "the DSP went away after calls answered: ");
                         dsp_said_number("the error: ", (p64)(got < 0 ? -got : got), null);
                         return;
                 }
@@ -947,6 +941,9 @@ static fn dsp_serve(dsp_service address_to service)
                 result = dsp_call_answer(service, came[1], came[2], came[3]);
                 service->answered++;
                 service->failed += result != 0;
+                //      The counts are said at each power of two from 256 calls.
+                if (service->answered >= 256 && !(service->answered & (service->answered - 1)))
+                        dsp_said_counts(service, "calls answered: ");
         }
 }
 

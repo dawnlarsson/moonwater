@@ -8,11 +8,13 @@
  *
  * Changed here: a TFA9874's second boost voltage goes to DCDC_CTRL6, where its
  * field is, not DCDC_CTRL0, and the DCS field's mask names its bits high to low.
- * A TFA9874 of revision 0x0c74 is given the settings NXP made for that
- * revision, behind keys 1 and 2, and the boost is on where the tree names no
- * boost values (they were read uninitialised). The tree may give the board's
- * own settings as bitfields (nxp,init-bitfields: pairs of NXP's field word,
- * register << 8 | position << 4 | width - 1, and its value), laid last.
+ * The boost values the tree does not name are zero, not read uninitialised,
+ * and a tree that names none leaves the converter off. The tree may give the
+ * board's own settings as bitfields (nxp,init-bitfields: pairs of NXP's field
+ * word, register << 8 | position << 4 | width - 1, and its value), laid last
+ * with keys 1 and 2 open. The registers file of the device reads every
+ * register (one "register: value" line each) and takes "register value" to
+ * write one, for root only.
  */
 
 #include <linux/bitfield.h>
@@ -158,15 +160,7 @@ static const struct regmap_config tfa987x_regmap_config = {
 	.max_register = 0xff,
 };
 
-/* NXP's settings for the TFA9874 of revision 0x0c74: register, value. */
-static const u16 tfa9874_n1c_settings[][2] = {
-	{ 0x02, 0x22c8 }, { 0x52, 0x57dc }, { 0x53, 0x003e }, { 0x56, 0x0400 },
-	{ 0x61, 0x0110 }, { 0x6f, 0x00a5 }, { 0x70, 0x07f8 }, { 0x73, 0x0047 },
-	{ 0x74, 0x5098 }, { 0x75, 0x8d28 }, { 0x80, 0x0000 }, { 0x83, 0x0799 },
-	{ 0x84, 0x0081 },
-};
-
-/* Opens keys 1 and 2, behind which some of the settings above and below are. */
+/* Opens keys 1 and 2, behind which some of the board's settings are. */
 static void tfa987x_unlock(struct regmap *rmap)
 {
 	unsigned int code = 0;
@@ -184,6 +178,9 @@ static void tfa987x_init_bitfields(struct device *dev, struct regmap *rmap)
 	int count = of_property_count_u32_elems(dev->of_node, name);
 	int i;
 
+	if (count < 2)
+		return;
+	tfa987x_unlock(rmap);
 	for (i = 0; i + 1 < count; i += 2) {
 		u32 field = 0, value = 0;
 		unsigned int shift, width;
@@ -209,13 +206,17 @@ static bool tfa987x_setup_dcdc(struct device *dev, struct regmap *rmap, u16 rev)
 	const char *props[] = { "max-coil-current",
 	      "first-boost-voltage", "second-boost-voltage",
 	      "first-boost-trip-lvl", "second-boost-trip-lvl" };
+	int named = 0;
 
 	for (i = 0; i < ARRAY_SIZE(props); i++) {
 		int ret;
 		ret = of_property_read_u32(dev->of_node, props[i], dest[i]);
 		if (ret < 0 && ret != -EINVAL)
 			return false;
+		named += ret == 0;
 	}
+	if (!named)
+		return false;
 
 	if (!FIELD_FIT(TFA987X_DCDC_CTRL0_MCC_MSK, mcc) ||
 	    !FIELD_FIT(TFA987X_DCDC_CTRL4_DCTRIP_MSK, dctrip) ||
@@ -305,15 +306,6 @@ static int tfa987x_i2c_probe(struct i2c_client *i2c)
 	/* Perform soft reset */
 	regmap_write(rmap, TFA987X_SYS_CTRL0, TFA987X_SYS_CTRL0_I2CR_MSK);
 
-	tfa987x_unlock(rmap);
-	if (rev == 0x0c74) {
-		unsigned int i;
-
-		for (i = 0; i < ARRAY_SIZE(tfa9874_n1c_settings); i++)
-			regmap_write(rmap, tfa9874_n1c_settings[i][0],
-				     tfa9874_n1c_settings[i][1]);
-	}
-
 	/* Setup DC-DC Converter if we have configuration */
 	regmap_update_bits(rmap, TFA987X_SYS_CTRL0, TFA987X_SYS_CTRL0_DCDC_MSK,
 			   FIELD_PREP(TFA987X_SYS_CTRL0_DCDC_MSK,
@@ -373,10 +365,51 @@ static const struct of_device_id tfa987x_of_match[] = {
 };
 MODULE_DEVICE_TABLE(of, tfa987x_of_match);
 
+static ssize_t registers_show(struct device *dev,
+			      struct device_attribute *attr, char *buf)
+{
+	struct regmap *rmap = dev_get_regmap(dev, NULL);
+	unsigned int reg, value;
+	int length = 0;
+
+	if (!rmap)
+		return -ENODEV;
+	for (reg = 0; reg <= tfa987x_regmap_config.max_register; reg++)
+		if (regmap_read(rmap, reg, &value) == 0)
+			length += sysfs_emit_at(buf, length, "%02x: %04x\n", reg, value);
+	return length;
+}
+
+static ssize_t registers_store(struct device *dev,
+			       struct device_attribute *attr,
+			       const char *buf, size_t count)
+{
+	struct regmap *rmap = dev_get_regmap(dev, NULL);
+	unsigned int reg, value;
+	int ret;
+
+	if (!rmap)
+		return -ENODEV;
+	if (sscanf(buf, "%x %x", &reg, &value) != 2 ||
+	    reg > tfa987x_regmap_config.max_register || value > 0xffff)
+		return -EINVAL;
+	ret = regmap_write(rmap, reg, value);
+	return ret < 0 ? ret : count;
+}
+
+static DEVICE_ATTR_ADMIN_RW(registers);
+
+static struct attribute *tfa987x_attrs[] = {
+	&dev_attr_registers.attr,
+	NULL
+};
+ATTRIBUTE_GROUPS(tfa987x);
+
 static struct i2c_driver tfa987x_i2c_driver = {
 	.driver = {
 		.name = "tfa987x",
 		.of_match_table = tfa987x_of_match,
+		.dev_groups = tfa987x_groups,
 	},
 	.probe = tfa987x_i2c_probe,
 };
