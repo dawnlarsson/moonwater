@@ -1566,6 +1566,7 @@ static unsigned int present_build_frames(struct compositor_frame *frames, unsign
         unsigned int count = 0, room = (unsigned int)COMPOSITOR_ROWS_LAYERED(compositor_rows_in_use);
         int scenes = compositor_scenes_shown(); // 1: the overview's frames are still to come; 2: they are in
 
+        compositor_dim.dark = 0; // the switcher's frames set it again (mobile.c compositor_mobile_dim_under)
         if (compositor_roll.on && !scenes)
                 count += compositor_roll_wall_frames(frames, rows, count, room);
         else if (!scenes)

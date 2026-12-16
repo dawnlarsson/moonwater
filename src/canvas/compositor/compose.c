@@ -155,6 +155,9 @@ struct compositor_frame
         const int (*shape)[4];
         unsigned int shape_count, shaped;
         int shape_w, shape_h;
+        // Laid over the ground and dimmed with it (compositor_dim): a frame with nothing under it but the ground, mobile mode's home
+        // under its switcher.
+        int dim;
 };
 
 /*
@@ -250,14 +253,100 @@ static int compositor_space_all_fullscreen(void);
 static int compositor_roll_active(void);
 static int compositor_cast_desktop_ground;
 
+/*
+        The dim over the ground and what lies on it (mobile.c's switcher: the home and its wallpaper darker as the cards come up over
+        them), for a present the processor composes: dark is the share of black over them (of 255, 0 for none) inside rect (x1, y1,
+        x2, y2 of the space). The ground is dimmed as it is laid, and a frame marked dim, which has nothing under it but the ground,
+        is laid over the ground and dimmed with it, each pixel once: where the dim was a tint laid over the screen after everything
+        and every frame over it drawn a second time (compositor_tint), the cards of the switcher whole at each frame of its motion.
+        Set as the present's frames are made (present_build_frames clears it, mobile.c sets it).
+*/
+static struct
+{
+        unsigned int dark;
+        int rect[4];
+} compositor_dim;
+
+#define COMPOSITOR_GROUND_RUN 1024
+
+// Whether the dim meets the rows y1 to y2 and columns x1 to x2 of the space.
+static inline int compositor_dim_meets(int x1, int y1, int x2, int y2)
+{
+        return compositor_dim.dark && x1 < compositor_dim.rect[2] && x2 > compositor_dim.rect[0] && y1 < compositor_dim.rect[3] &&
+               y2 > compositor_dim.rect[1];
+}
+
+// A pixel under the dim, as memory_scale_u8 makes it (each of its bytes by (255 - dark) / 255, rounded down).
+static inline unsigned int compositor_dim_pixel(unsigned int pixel)
+{
+        unsigned int keep = 255u - compositor_dim.dark;
+
+        return ((pixel >> 24) * keep / 255u) << 24 | ((pixel >> 16 & 255u) * keep / 255u) << 16 | ((pixel >> 8 & 255u) * keep / 255u) << 8 |
+               (pixel & 255u) * keep / 255u;
+}
+
 // The ground at a point of the space: solid black on Fullscreen Spaces (and behind rolling 2.5D wallpaper planes), else the wallpaper's pixel or colour.
 static inline unsigned int compositor_ground_at(int x, int y)
 {
+        unsigned int pixel;
+
         if (!compositor_cast_desktop_ground && (compositor_space_all_fullscreen() || compositor_roll_active()))
-                return 0xff000000u;
-        return compositor_wall && x >= 0 && y >= 0 && x < compositor_wall_w && y < compositor_wall_h
-                       ? compositor_wall[(long)y * compositor_wall_pitch + x]
-                       : compositor_ground;
+                pixel = 0xff000000u;
+        else
+                pixel = compositor_wall && x >= 0 && y >= 0 && x < compositor_wall_w && y < compositor_wall_h ? compositor_wall[(long)y * compositor_wall_pitch + x]
+                                                                                                             : compositor_ground;
+        return compositor_dim_meets(x, y, x + 1, y + 1) ? compositor_dim_pixel(pixel) : pixel;
+}
+
+// Width pixels (COMPOSITOR_GROUND_RUN at the most) of the ground's row y from x, undimmed, into row.
+static void compositor_ground_span(unsigned int *row, int x, int y, int width)
+{
+        int fs = !compositor_cast_desktop_ground && (compositor_space_all_fullscreen() || compositor_roll_active());
+
+        if (!fs && compositor_wall && x >= 0 && y >= 0 && x + width <= compositor_wall_w && y < compositor_wall_h)
+                memory_copy(row, compositor_wall + (long)y * compositor_wall_pitch + x, (positive)width * 4);
+        else
+                memory_fill_u32(row, (positive)width, fs ? 0xff000000u : compositor_ground);
+}
+
+// Width pixels of the space's row y from x, from row into into (apart, into only written): dimmed where the dim is, copied elsewhere.
+static void compositor_dim_span(unsigned int *into, const unsigned int *row, int x, int y, int width)
+{
+        int a = x + width, b = x + width;
+
+        if (compositor_dim.dark && y >= compositor_dim.rect[1] && y < compositor_dim.rect[3])
+        {
+                a = x > compositor_dim.rect[0] ? x : compositor_dim.rect[0], b = x + width < compositor_dim.rect[2] ? x + width : compositor_dim.rect[2];
+                a = a < x + width ? a : x + width, b = b > a ? b : a;
+        }
+        if (a > x)
+                memory_copy(into, row, (positive)(a - x) * 4);
+        if (b > a)
+                memory_scale_u8((p8 *)(into + (a - x)), (const p8 *)(row + (a - x)), (positive)(b - a) * 4, 255u - compositor_dim.dark);
+        if (x + width > b)
+                memory_copy(into + (b - x), row + (b - x), (positive)(x + width - b) * 4);
+}
+
+/*
+        A rectangle of the target (x1, y1 to x2, y2, in it) laid with the ground under the dim, or with a frame over the ground under
+        the dim (from, its rows from_pitch apart, from its x1, y1): a row and a run of columns at a time, so the target is only written.
+*/
+static void compositor_dim_rect(const struct compositor_target *t, int x1, int y1, int x2, int y2, const unsigned int *from, unsigned long from_pitch)
+{
+        unsigned int ground[COMPOSITOR_GROUND_RUN], over[COMPOSITOR_GROUND_RUN];
+
+        for (int y = y1; y < y2; y++)
+                for (int x = x1; x < x2; x += COMPOSITOR_GROUND_RUN)
+                {
+                        int width = x2 - x < COMPOSITOR_GROUND_RUN ? x2 - x : COMPOSITOR_GROUND_RUN;
+                        unsigned int *into = t->pixels + (unsigned long)(y - t->oy) * t->pitch + (unsigned long)(x - t->ox);
+
+                        compositor_ground_span(ground, x, y, width);
+                        if (from)
+                                memory_over_under_u32_rect(over, (positive)width, from + (unsigned long)(y - y1) * from_pitch + (unsigned long)(x - x1),
+                                                           (positive)from_pitch, ground, (positive)width, (positive)width, 1);
+                        compositor_dim_span(into, from ? over : ground, x, y, width);
+                }
 }
 
 // The ground over a rectangle of the target: solid black on Fullscreen Spaces (and behind rolling 2.5D wallpaper planes), else the wallpaper or colour.
@@ -267,6 +356,11 @@ static void compositor_ground_fill(const struct compositor_target *t, int x, int
 
         if (!target_clip(t, x, y, width, height, &x1, &y1, &x2, &y2))
                 return;
+        if (compositor_dim_meets(x1, y1, x2, y2))
+        {
+                compositor_dim_rect(t, x1, y1, x2, y2, null, 0);
+                return;
+        }
         if (!compositor_cast_desktop_ground && (compositor_space_all_fullscreen() || compositor_roll_active()))
         {
                 compositor_fill(t, x1, y1, x2 - x1, y2 - y1, 0xff000000u);
@@ -326,8 +420,6 @@ static inline unsigned int compositor_over_weighted(unsigned int dst, unsigned i
         with plain stores into the headless plate, which the processor caches, an opaque ARGB root at 3840x2160 cost 7.7 ms
         of compositor time a frame against 6.7 ms composed aside, every store reading its line first.
 */
-#define COMPOSITOR_GROUND_RUN 1024
-
 HOT static void compositor_over_ground(unsigned int *restrict into, unsigned long into_pitch, const unsigned int *restrict from, unsigned long from_pitch,
                                        unsigned long width, unsigned long height, int out, int gx, int gy)
 {
@@ -338,6 +430,22 @@ HOT static void compositor_over_ground(unsigned int *restrict into, unsigned lon
         int fs = !compositor_cast_desktop_ground && (compositor_space_all_fullscreen() || compositor_roll_active());
         unsigned int fill = fs ? 0xff000000u : compositor_ground;
 
+        // Over the ground under the dim: its rows dimmed a run at a time, and the picture's laid over them.
+        if (compositor_dim_meets(gx, gy, gx + (int)width, gy + (int)height))
+        {
+                unsigned int row[COMPOSITOR_GROUND_RUN];
+
+                for (unsigned long y = 0; y < height; y++)
+                        for (unsigned long x = 0; x < width; x += COMPOSITOR_GROUND_RUN)
+                        {
+                                unsigned long run = width - x < COMPOSITOR_GROUND_RUN ? width - x : COMPOSITOR_GROUND_RUN;
+
+                                compositor_ground_span(ground, gx + (int)x, gy + (int)y, (int)run);
+                                compositor_dim_span(row, ground, gx + (int)x, gy + (int)y, (int)run);
+                                over(into + y * into_pitch + x, (positive)into_pitch, from + y * from_pitch + x, (positive)from_pitch, row, 0, (positive)run, 1);
+                        }
+                return;
+        }
         // Over the wallpaper: its rows under the picture's, where the space has them.
         if (!fs && compositor_wall && gx >= 0 && gy >= 0 && gx + (long)width <= compositor_wall_w && gy + (long)height <= compositor_wall_h)
         {
@@ -912,6 +1020,15 @@ static void compositor_contents(const struct compositor_target *t, const struct 
         }
         if (frame->builtin)
                 compositor_fill(t, frame->x, frame->y, frame->width, frame->height, taskbar_tab_ink(((int)(frame->slot)), ((unsigned int)(compositor_panel_mark(frame)))));
+        else if (frame->dim && !frame->swap && !compositor_scaled(frame) && compositor_dim.dark)
+        {
+                // Over the ground and dimmed with it, whatever the target held there (compositor_dim).
+                int x1, y1, x2, y2;
+
+                if (target_clip(t, frame->x, frame->y, frame->width, frame->height, &x1, &y1, &x2, &y2))
+                        compositor_dim_rect(t, x1, y1, x2, y2, frame->pixels + (unsigned long)(y1 - frame->y) * frame->pitch + (unsigned long)(x1 - frame->x),
+                                            frame->pitch);
+        }
         else if (frame->swap && !compositor_scaled(frame))
                 compositor_blit_swapped(t, frame);
         else if (frame->blend)

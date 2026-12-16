@@ -1235,6 +1235,41 @@ static unsigned int compositor_mobile_card_frames(int row, const int r[4], const
 }
 
 /*
+        The dim over the ground under the switcher, laid as the ground and the home are (compose.c compositor_dim) where the processor
+        composes the present: the frames under the switcher's on its room (frames before at) are the home alone, or none, and lie
+        inside it. Answers whether it is laid so; where it is not (the card composes, or something else lies under the cards), the
+        dim is a tint over the room as it was, the cards drawn again over it.
+*/
+static int compositor_mobile_dim_under(struct compositor_frame *frames, unsigned int at, const int s[4], unsigned int dark)
+{
+        int under = -1;
+
+#ifdef MOONWATER_GPU_C
+        if (compositor_gpu_state.up)
+                return 0;
+#endif
+        if (!dark)
+                return 0;
+        for (unsigned int i = 0; i < at; i++)
+        {
+                int x, y, w, h;
+
+                compositor_outline(&frames[i], &x, &y, &w, &h);
+                if (w <= 0 || h <= 0 || x >= s[0] + s[2] || y >= s[1] + s[3] || x + w <= s[0] || y + h <= s[1])
+                        continue;
+                if (under >= 0 || x < s[0] || y < s[1] || x + w > s[0] + s[2] || y + h > s[1] + s[3] || frames[i].layer || frames[i].shaped ||
+                    !compositor_mobile_is_home(frames[i].row_plus1 - 1))
+                        return 0;
+                under = (int)i;
+        }
+        if (under >= 0)
+                frames[under].dim = 1;
+        compositor_dim.dark = dark > 255 ? 255 : dark;
+        compositor_dim.rect[0] = s[0], compositor_dim.rect[1] = s[1], compositor_dim.rect[2] = s[0] + s[2], compositor_dim.rect[3] = s[1] + s[3];
+        return 1;
+}
+
+/*
         The switcher's frames (scenes.c compositor_scenes_frames asks here in mobile mode): the dim over the ground, then the cards, the
         oldest first, the anchor (or the app a leave goes to) over them and the card lifted over all.
 */
@@ -1249,7 +1284,9 @@ static unsigned int compositor_mobile_frames(struct compositor_frame *frames, un
         if (!compositor_mobile_screen(s))
                 return 0;
         clip[0] = s[0], clip[1] = s[1], clip[2] = s[0] + s[2], clip[3] = s[1] + s[3];
-        if (dim > 0 && at < room)
+        if (dim > 0 && compositor_mobile_dim_under(frames, at, s, (unsigned int)((COMPOSITOR_MOBILE_DIM * dim) >> UI_Q)))
+                ;
+        else if (dim > 0 && at < room)
         {
                 struct compositor_frame *f = &frames[at];
 
