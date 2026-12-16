@@ -1739,6 +1739,13 @@ static int compositor_glass_lazy; // the frames being built are a present's: gla
 
 static int compositor_mobile_is_home(int row); // mobile.c: the launcher made the home of mobile mode
 
+// Whether a row's picture lies over what is under it: a client's that is not opaque, or the home of mobile mode, clear but for what is
+// on it over the wallpaper (mobile.c compositor_mobile_home_take). Neither is shown straight by its own buffer.
+static int compositor_row_blends(int row)
+{
+        return compositor_wl_row_blend(row) || compositor_mobile_is_home(row);
+}
+
 static void compositor_frame_of(int row, struct compositor_frame *frame)
 {
         int line = compositor_frame_line(row), scale = compositor_row_scale(row);
@@ -1752,8 +1759,7 @@ static void compositor_frame_of(int row, struct compositor_frame *frame)
                                            row == compositor.focus ? compositor_line_lit() : compositor_line_unlit()};
         if (compositor_lent_pixels(row, &lent_pitch))
                 frame->pitch = lent_pitch, frame->gpu_base = compositor_lent_va(row), frame->swap = compositor_lent_swap(row);
-        // The home of mobile mode is clear but for what is on it, over the wallpaper (mobile.c compositor_mobile_home_take).
-        frame->blend = compositor_wl_row_blend(row) || compositor_mobile_is_home(row);
+        frame->blend = compositor_row_blends(row);
         frame->row_plus1 = row + 1;
         frame->close = !(compositor.asks[row] & WINDOW_NO_CLOSE) && !compositor_bare();
         frame->minimize = !(compositor.asks[row] & WINDOW_NO_TAB) && !compositor_bare();

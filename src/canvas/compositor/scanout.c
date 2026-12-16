@@ -2838,8 +2838,12 @@ static int compositor_plane_candidate(const struct compositor_frame *frames, con
                 top = by + side;
         if (bottom - top < 64 * compositor.scale / 100) return *why = 8, -1;
         rect[0] = frame->x, rect[1] = top, rect[2] = frame->x + frame->width, rect[3] = bottom;
+        // A blended window goes on the overlay only where its client says what it shows there is opaque: one blended for another reason
+        // (the home of mobile mode, clear but for its symbols over the wallpaper) has no such region, and on the overlay its clear pixels
+        // were black, with the wallpaper under them cut from the damage and never drawn.
         if ((frame->blend && !compositor_row_opaque_fs(row) &&
-             !compositor_wl_row_opaque(row, 0, top - frame->y, frame->width, bottom - frame->y)) || frame->shaped) return *why = 20, -1;
+             !(compositor_wl_row_blend(row) && compositor_wl_row_opaque(row, 0, top - frame->y, frame->width, bottom - frame->y))) || frame->shaped)
+                return *why = 20, -1;
         if (compositor.band)
         {
                 compositor_band_frame(&band);

@@ -1398,8 +1398,9 @@ static int compositor_wall_making(void)
 static positive compositor_wall_due(positive now)
 {
         // A window shown straight covers the wallpaper: its moon's step (a picture drawn on the processor, on threads of its own) is not
-        // made while nobody can see it, and comes once when the window goes (compositor_wall_keep).
-        if (compositor_space_all_fullscreen() || compositor.direct_row >= 0)
+        // made while nobody can see it, and comes once when the window goes (compositor_wall_keep); nor while the screen is dark: it turns on
+        // from where the real clock has it once the screen is lit.
+        if (compositor_space_all_fullscreen() || compositor.direct_row >= 0 || compositor.dark)
                 return 0;
         if (compositor_wall_deferred && compositor.presented)
                 return now;
@@ -1492,7 +1493,7 @@ static void compositor_wall_keep(void)
                 if (compositor_wall)
                 {
                         positive clock = clock_monotonic_nanoseconds();
-                        if (compositor.direct_row < 0 && taskbar_motion_about(clock))
+                        if (compositor.direct_row < 0 && !compositor.dark && taskbar_motion_about(clock))
                         {
                                 positive step = compositor_wall_step_now();
                                 if (step != compositor_wall_stepped)
@@ -1855,7 +1856,7 @@ static void compositor_present_frames(void)
                 int row = compositor.direct_row, menu[4];
 
                 if (!taskbar_menu_rect(menu) && compositor_client_scans(row) && !compositor_busy_wait() && !compositor_row_shaped(row) &&
-                    compositor_direct_eligible(row, compositor_row_opaque_fs(row) ? 0 : compositor_wl_row_blend(row)) &&
+                    compositor_direct_eligible(row, compositor_row_opaque_fs(row) ? 0 : compositor_row_blends(row)) &&
                     compositor_present_direct(row, 0, 0))
                         return present_direct_cleared();
         }
