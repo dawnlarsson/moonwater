@@ -1,0 +1,166 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Dawn Larsson <dawn@dawn.day>
+Date: Wed, 16 Dec 2026 14:40:00 +0100
+Subject: [PATCH] soc: qcom: socinfo: the board's platform, version and
+ subtype in the soc device
+
+The socinfo item says which board the firmware takes this for: its
+platform (format 0.3), the platform's version (0.4) and its subtype
+(0.6). Mainline shows them only in debugfs. The vendor kernels these
+phones shipped with show them in the soc device as hw_platform,
+platform_version, platform_subtype and platform_subtype_id, and DSP
+images built for those kernels read them there: on the Xiaomi Mi Note 10
+Lite the ADSP's sensors domain asks for all four of
+/sys/devices/soc0/hw_platform, platform_version, platform_subtype and
+platform_subtype_id (hw_platform fifty times) as it starts.
+
+They are shown here as the vendor kernel shows them: the platform and
+the subtype by name, the version and the subtype's number as numbers.
+The names are the tables of the downstream kernel for these phones
+(Xiaomi's toco-q-oss, drivers/soc/qcom/socinfo.c), which add Xiaomi's
+own platforms (44 is TOCO) to Qualcomm's; a number past a table reads as
+that table's unknown. An attribute whose field the item's format does
+not carry is not shown.
+
+Signed-off-by: Dawn Larsson <dawn@dawn.day>
+---
+ drivers/soc/qcom/socinfo.c | 116 ++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 116 insertions(+)
+
+diff --git a/drivers/soc/qcom/socinfo.c b/drivers/soc/qcom/socinfo.c
+--- a/drivers/soc/qcom/socinfo.c
++++ b/drivers/soc/qcom/socinfo.c
+@@ -894,7 +894,109 @@
+ }
+ static void socinfo_debugfs_exit(struct qcom_socinfo *qcom_socinfo) {  }
+ #endif /* CONFIG_DEBUG_FS */
++
++/*
++ * The board the firmware says this is, from the socinfo item: its
++ * platform (format 0.3), the platform's version (0.4) and subtype (0.6),
++ * as the vendor kernels give them in the soc device, where DSP images
++ * built for those kernels read them (/sys/devices/soc0/hw_platform,
++ * platform_version, platform_subtype, platform_subtype_id). The names are
++ * the downstream kernel's for these phones (Xiaomi's toco-q-oss
++ * drivers/soc/qcom/socinfo.c), numbers past its tables unnamed.
++ */
++static const char * const socinfo_hw_platform[] = {
++	[0] = "Unknown", [1] = "Surf", [2] = "FFA", [3] = "Fluid",
++	[4] = "SVLTE_FFA", [5] = "SLVTE_SURF", [7] = "MDM_MTP_NO_DISPLAY",
++	[8] = "MTP", [9] = "Liquid", [10] = "Dragon", [11] = "QRD",
++	[13] = "HRD", [14] = "DTV", [21] = "RCM", [23] = "STP", [24] = "SBC",
++	[25] = "ADP", [31] = "HDK", [32] = "IOT", [34] = "IDP",
++	[35] = "AQUILA", [39] = "DAVINCI", [42] = "TUCANA", [43] = "PHOENIX",
++	[44] = "TOCO",
++};
++
++#define SOCINFO_HW_PLATFORM_QRD 11
++
++static const char * const socinfo_qrd_subtype[] = {
++	[0] = "QRD", [1] = "SKUAA", [2] = "SKUF", [3] = "SKUAB", [5] = "SKUG",
++};
++
++static const char * const socinfo_hw_subtype[] = {
++	[0] = "Unknown", [1] = "charm", [2] = "strange", [3] = "strange_2a",
++};
++
++static struct {
++	bool has_platform, has_version, has_subtype;
++	u32 platform, version, subtype;
++} socinfo_board;
++
++static const char *socinfo_name(const char * const *names, size_t count,
++				u32 number, const char *beyond)
++{
++	return number < count && names[number] ? names[number] : beyond;
++}
++
++static ssize_t hw_platform_show(struct device *dev,
++				struct device_attribute *attr, char *buf)
++{
++	return sysfs_emit(buf, "%s\n",
++			  socinfo_name(socinfo_hw_platform,
++				       ARRAY_SIZE(socinfo_hw_platform),
++				       socinfo_board.platform, "Unknown"));
++}
++static DEVICE_ATTR_RO(hw_platform);
++
++static ssize_t platform_version_show(struct device *dev,
++				     struct device_attribute *attr, char *buf)
++{
++	return sysfs_emit(buf, "%u\n", socinfo_board.version);
++}
++static DEVICE_ATTR_RO(platform_version);
++
++static ssize_t platform_subtype_show(struct device *dev,
++				     struct device_attribute *attr, char *buf)
++{
++	if (socinfo_board.platform == SOCINFO_HW_PLATFORM_QRD)
++		return sysfs_emit(buf, "%s\n",
++				  socinfo_name(socinfo_qrd_subtype,
++					       ARRAY_SIZE(socinfo_qrd_subtype),
++					       socinfo_board.subtype, "INVALID"));
++	return sysfs_emit(buf, "%s\n",
++			  socinfo_name(socinfo_hw_subtype,
++				       ARRAY_SIZE(socinfo_hw_subtype),
++				       socinfo_board.subtype, "Invalid"));
++}
++static DEVICE_ATTR_RO(platform_subtype);
+ 
++static ssize_t platform_subtype_id_show(struct device *dev,
++					struct device_attribute *attr, char *buf)
++{
++	return sysfs_emit(buf, "%u\n", socinfo_board.subtype);
++}
++static DEVICE_ATTR_RO(platform_subtype_id);
++
++static struct attribute *socinfo_board_attrs[] = {
++	&dev_attr_hw_platform.attr,
++	&dev_attr_platform_version.attr,
++	&dev_attr_platform_subtype.attr,
++	&dev_attr_platform_subtype_id.attr,
++	NULL,
++};
++
++static umode_t socinfo_board_visible(struct kobject *kobj,
++				     struct attribute *attr, int n)
++{
++	if (attr == &dev_attr_hw_platform.attr)
++		return socinfo_board.has_platform ? attr->mode : 0;
++	if (attr == &dev_attr_platform_version.attr)
++		return socinfo_board.has_version ? attr->mode : 0;
++	return socinfo_board.has_subtype ? attr->mode : 0;
++}
++
++static const struct attribute_group socinfo_board_group = {
++	.attrs = socinfo_board_attrs,
++	.is_visible = socinfo_board_visible,
++};
++
+ static int qcom_socinfo_probe(struct platform_device *pdev)
+ {
+ 	struct qcom_socinfo *qs;
+@@ -931,6 +1033,20 @@
+ 			return -ENOMEM;
+ 	}
+ 
++	if (offsetofend(struct socinfo, hw_plat) <= item_size) {
++		socinfo_board.has_platform = true;
++		socinfo_board.platform = le32_to_cpu(info->hw_plat);
++	}
++	if (offsetofend(struct socinfo, plat_ver) <= item_size) {
++		socinfo_board.has_version = true;
++		socinfo_board.version = le32_to_cpu(info->plat_ver);
++	}
++	if (offsetofend(struct socinfo, hw_plat_subtype) <= item_size) {
++		socinfo_board.has_subtype = true;
++		socinfo_board.subtype = le32_to_cpu(info->hw_plat_subtype);
++	}
++	qs->attr.custom_attr_group = &socinfo_board_group;
++
+ 	qs->soc_dev = soc_device_register(&qs->attr);
+ 	if (IS_ERR(qs->soc_dev))
+ 		return PTR_ERR(qs->soc_dev);
+-- 
+2.47.0
+
