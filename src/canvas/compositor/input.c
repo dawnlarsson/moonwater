@@ -2057,10 +2057,20 @@ static void compositor_key(unsigned int at, unsigned int code, int value, positi
 
         if (compositor.mobile && (code == COMPOSITOR_KEY_BACK || code == COMPOSITOR_KEY_HOMEPAGE))
         {
+                static b32 back_took; // the press of Back that put the keyboard away: its repeats and its release are its too
                 if (code == COMPOSITOR_KEY_HOMEPAGE)
                 {
                         if (value == 1)
                                 compositor_mobile_home(compositor_space_current_screen());
+                        return;
+                }
+                // Back with the keyboard on the screen up puts it away and lets its field go, as a tap off it does, and goes no further:
+                // the window under it is not sent back.
+                if (code == COMPOSITOR_KEY_BACK && value == 1 && compositor.osk_shown)
+                        back_took = 1, compositor_osk_dismiss(-1);
+                if (code == COMPOSITOR_KEY_BACK && back_took)
+                {
+                        back_took = value != 0;
                         return;
                 }
                 code = CK_KEY_ESC;

@@ -833,6 +833,9 @@ static int compositor_mobile_home(int screen)
         if (!compositor.mobile || compositor_mobile_home_row() < 0)
                 return 0;
         feedback_feel(FEEDBACK_TICK);
+        // Home puts the keyboard on the screen away and lets its field go: it does not come back with the app, nor up in the home.
+        if (compositor.osk_shown)
+                compositor_osk_dismiss(-1);
         screen = screen >= 0 && screen < compositor_output_count() ? screen : 0;
         if (compositor_scenes_shown() && compositor.scenes.screen == screen && !compositor_mobile_switch.leaving)
                 return compositor_mobile_leave(COMPOSITOR_NONE, 0), 1;
@@ -866,6 +869,9 @@ static int compositor_mobile_track_begin(int screen, int x0, int y0, int x, int 
 
         if (!compositor.mobile || screen < 0 || screen >= compositor_output_count())
                 return 0;
+        // The way to another app or home: the keyboard on the screen goes and its field lets the keys go (compositor_mobile_home).
+        if (compositor.osk_shown)
+                compositor_osk_dismiss(-1);
         if (compositor.scenes.open && compositor.scenes.screen == screen)
                 return compositor_mobile_leave(COMPOSITOR_NONE, 0), 2;
         compositor_mobile_begin(screen, compositor_mobile_front(screen));

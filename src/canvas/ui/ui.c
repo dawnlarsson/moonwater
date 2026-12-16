@@ -27566,9 +27566,50 @@ static fn ui_app_popup_done(struct ui_app address_to app, int choice)
                 ui_app_changed(app);
 }
 
-static b32 ui_fields_blur(void); // below, with the fields: the compositor's blur lets every field's hold go
+static b32 ui_fields_blur(b32 pressed); // below, with the fields: the compositor's blur lets every field's hold go
 // The last blur came with a press on this window (its a): what a surface that is its own field reads at that press (the terminal's tap).
 static b32 ui_fields_blur_pressed;
+
+/*
+        In mobile mode (ui_kit_bare) a field takes the keys only from the person's hand: a press on it. Nothing a window does by itself
+        focuses one, so no field of an app that opens, is switched to or is gone back to raises the keyboard on the screen, though the
+        app asks for the keys for it as the desktop's type-to-search does (a page's search while the window has the keys, the home's).
+        The kit keeps the press that may give them (ui_field_tap_note, from every event of ui_app_run) and ui_field_focus asks it
+        (ui_field_tapped): a single-line field takes them from a press on it, a page of text (the editor's), which a finger also scrolls,
+        from a tap on it (let go within the slop, not held) or from a press on it while it had them (the blur that came ahead of that
+        press took them, ui_fields_blur), and a field the app opens in answer to a press (not drawn yet: no well) from that press. The
+        window losing the keys (another app, the home) ends the press, and the fields give theirs back with it.
+*/
+static struct
+{
+        int x, y;              // where the press went down, device pixels of the window
+        positive press;        // presses seen, so a blur can name the press it came ahead of
+        b32 live;              // a press was seen since the window last had the keys
+        b32 moved;             // the press went past the slop
+        b32 tapped;            // it was let go within the slop, not held and not cancelled: a tap
+        b32 now;               // a press or its release is the event in hand (a field the app opens for it)
+} ui_field_tap;
+
+static fn ui_field_tap_note(const struct ui address_to ui, const struct window_event address_to event)
+{
+        int slop = ui_px(ui, UI_SLOP);
+
+        ui_field_tap.now = event->type == WINDOW_EVENT_BUTTON && event->a == UI_POINTER_LEFT;
+        if (event->type == WINDOW_EVENT_MOTION && ui_field_tap.live && !ui_field_tap.tapped &&
+            (event->a - ui_field_tap.x > slop || ui_field_tap.x - event->a > slop || event->b - ui_field_tap.y > slop || ui_field_tap.y - event->b > slop))
+                ui_field_tap.moved = true;
+        if (!ui_field_tap.now)
+                return;
+        if (event->flags & WINDOW_KEY_DOWN)
+        {
+                if (event->flags & WINDOW_KEY_CANCEL)
+                        return;
+                ui_field_tap.x = ui_kit.pointer_x, ui_field_tap.y = ui_kit.pointer_y, ui_field_tap.press++;
+                ui_field_tap.live = true, ui_field_tap.moved = ui_field_tap.tapped = false;
+                return;
+        }
+        ui_field_tap.tapped = ui_field_tap.live && !ui_field_tap.moved && !(event->flags & (WINDOW_KEY_CANCEL | WINDOW_KEY_HOLD));
+}
 
 static int ui_app_run(struct ui_app address_to app)
 {
@@ -27658,11 +27699,12 @@ static int ui_app_run(struct ui_app address_to app)
                         if (event.type == WINDOW_EVENT_BLUR)
                         {
                                 ui_fields_blur_pressed = event.a != 0;
-                                if (ui_fields_blur())
+                                if (ui_fields_blur(ui_fields_blur_pressed))
                                         ui_app_changed(app);
                                 continue;
                         }
                         ui_event_context(&event);
+                        ui_field_tap_note(app->ui, &event);
                         if (app->popup)
                                 ui_app_popup_done(app, ui_popmenu_scroll(app->popup, &event));
                         if (app->drawer && ui_page_drawer_event(app->ui, app->drawer, &event))
@@ -27672,6 +27714,7 @@ static int ui_app_run(struct ui_app address_to app)
                         if (app->drawer)
                                 ui_page_drawer_follow(app->drawer);
                 }
+                ui_field_tap.now = false;
                 // The ring comes and goes with the hand on the keys and the desktop's hand, which another window's input can change.
                 if (ui_kit.ringed != ui_kit_ringed())
                         ui_kit.ringed = !ui_kit.ringed, ui_app_changed(app);
@@ -27690,6 +27733,11 @@ static int ui_app_run(struct ui_app address_to app)
                         *app->focused = table->focus == row, ui_kit.keyed = 0;
                         if (!*app->focused)
                         {
+                                // On a phone the window that loses the keys (the person went to another app or home) lets its fields go,
+                                // and none takes them again until a press on one (ui_field_tap).
+                                ui_field_tap.live = false;
+                                if (ui_kit_bare)
+                                        ui_fields_blur(false);
                                 ui_kit.buttons = 0;
                                 if (app->view)
                                         ui_view_cancel(app->ui, app->view);
@@ -28195,6 +28243,7 @@ struct ui_field_hold
         unsigned int counted;             // the window row (plus one) whose table count holds it, 0 none
         struct windows address_to table;  // the table that count is in
         b32 address_to focused;           // its holder's focus, put down by a blur
+        positive blurred;                 // the press (ui_field_tap's count, plus one) whose blur took it, 0 none: that press may take it again
 };
 static struct ui_field_hold address_to address_to ui_fields_held;
 static positive ui_fields_held_room, ui_fields_held_count;
@@ -28228,14 +28277,18 @@ static void ui_field_hold_set(struct ui_field_hold address_to h, const struct wi
 
 // The compositor blurred the window (WINDOW_EVENT_BLUR): every hold is given back and its holder's focus put down, so no field has the
 // keys and the keyboard on the screen goes. True when one was held (the picture is due).
-static b32 ui_fields_blur(void)
+static b32 ui_fields_blur(b32 pressed)
 {
         b32 any = ui_fields_held_count != 0;
 
+        // The press that gave the keys gives them no more: only the press this blur came ahead of may.
+        ui_field_tap.live = false;
         while (ui_fields_held_count)
         {
                 struct ui_field_hold address_to h = ui_fields_held[ui_fields_held_count - 1];
 
+                // A blur that came with a press on this window comes ahead of that press, the next one counted.
+                h->blurred = pressed ? ui_field_tap.press + 1 : 0;
                 if (h->focused)
                         address_to h->focused = false;
                 ui_field_hold_set(h, null, h->focused, false);
@@ -28372,8 +28425,27 @@ static fn ui_view_field(struct ui_control address_to c, struct ui_text address_t
         ui_control(c, .h = h > 0 ? h : 48, .grow = grow ? 1 : 0, .host = host);
 }
 
+static b32 ui_text_inside(const struct ui_text address_to t, int x, int y);
+
+// Whether the person's press gives the text the keys in mobile mode (ui_field_tap): on its well, or opening it.
+static b32 ui_field_tapped(const struct ui_text address_to t)
+{
+        if (!ui_field_tap.live)
+                return false;
+        if (t->well_right <= t->well_left || t->well_bottom <= t->well_top)
+                return ui_field_tap.now;
+        if (!ui_text_inside(t, ui_field_tap.x, ui_field_tap.y))
+                return false;
+        return t->mode == UI_TEXT_FIELD || ui_field_tap.tapped || t->hold.blurred == ui_field_tap.press;
+}
+
 static void ui_field_focus(struct ui_text address_to t, b32 focused)
 {
+        if (focused && !t->focused && ui_kit_bare && !ui_field_tapped(t))
+                focused = false;
+        // A field let go by its app (Enter, Escape) is not given the keys again by the press that gave them.
+        if (!focused && t->focused && ui_kit_bare && ui_field_tap.live && ui_text_inside(t, ui_field_tap.x, ui_field_tap.y))
+                ui_field_tap.live = false;
         ui_field_hold_set(&t->hold, t->own, &t->focused, focused);
         t->focused = focused;
 }
@@ -31205,7 +31277,12 @@ static struct ui_findbar_said ui_findbar_event(struct ui address_to ui, struct u
         struct ui_findbar_said said = {0};
         p32 asks;
         if (bar->mode == UI_FINDBAR_CLOSED || (event->type == WINDOW_EVENT_KEY ? !bar->field.focused : event->type == WINDOW_EVENT_WHEEL))
+        {
+                // A press or a tap on the view is what gives it the keys on a phone (ui_field_tapped): it asks for them again at each.
+                if (event->type == WINDOW_EVENT_BUTTON)
+                        ui_findbar_keys(bar, view, window);
                 return said;
+        }
         if (event->type == WINDOW_EVENT_BUTTON && (event->flags & WINDOW_KEY_DOWN))
                 ui_field_focus(&bar->field, ui_text_reach(ui, &bar->field, ui_kit.pointer_x, ui_kit.pointer_y));
         asks = ui_field_send(ui, &bar->field, menu, event);
