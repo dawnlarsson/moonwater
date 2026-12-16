@@ -541,15 +541,18 @@ static const radio_chip radio_vendors[] = {
     {0x148f, 0, (string_address) "Ralink"},
 };
 
-/* The drivers a USB radio is known by, as the start of their names. */
-static const string_address radio_usb_drivers[] = {
+/* The drivers a radio with no class of its own (USB, SDIO, a phone's
+   platform device) is known by, as the start of their names. */
+static const string_address radio_wifi_drivers[] = {
     (string_address) "rtw88_",    (string_address) "rtw89_",   (string_address) "rtl8xxxu",
     (string_address) "rtl8192cu", (string_address) "rtl8187",  (string_address) "mt7601u",
     (string_address) "mt76x0u",   (string_address) "mt76x2u",  (string_address) "mt7663u",
     (string_address) "mt7921u",   (string_address) "mt7925u",  (string_address) "rt2800usb",
     (string_address) "rt73usb",   (string_address) "ath9k_htc", (string_address) "carl9170",
-    (string_address) "ath10k_usb", (string_address) "ath6kl_usb", (string_address) "ar5523",
-    (string_address) "brcmfmac",  (string_address) "zd1211rw", (string_address) "mwifiex_usb",
+    (string_address) "ath10k_",   (string_address) "ath11k",   (string_address) "ath12k",
+    (string_address) "ath6kl_",   (string_address) "ar5523",   (string_address) "wcn36xx",
+    (string_address) "brcmfmac",  (string_address) "zd1211rw", (string_address) "mwifiex_",
+    (string_address) "wl1271_",   (string_address) "wlcore",   (string_address) "rsi_",
 };
 
 typedef struct
@@ -558,6 +561,7 @@ typedef struct
         p8 name[64];
         p8 driver[48];
         bool found;
+        bool platform;  // on the platform bus, as a phone's radio is
 } radio_card;
 
 /* Pieces joined into a bounded line; a null ends the list early. */
@@ -663,6 +667,15 @@ static bool radio_pci_visit(string_address directory, string_address name,
         return false;
 }
 
+/* Whether a bound driver's name is one of a radio's. */
+static bool radio_wifi_driver(string_address driver)
+{
+        for (positive which = 0; driver[0] && which < array_count(radio_wifi_drivers); which++)
+                if (host_starts(driver, radio_wifi_drivers[which]))
+                        return true;
+        return false;
+}
+
 static bool radio_usb_visit(string_address directory, string_address name,
                             address_any context)
 {
@@ -672,15 +685,11 @@ static bool radio_usb_visit(string_address directory, string_address name,
         p8 text[16];
         p32 vendor;
         positive at = 0;
-        bool wifi = false;
 
         if (!string_find(name, (string_address) ":"))
                 return true;
         radio_sys_driver(directory, name, driver, sizeof(driver));
-        for (positive which = 0; which < array_count(radio_usb_drivers); which++)
-                if (host_starts((string_address)driver, radio_usb_drivers[which]))
-                        wifi = true;
-        if (!wifi)
+        if (!radio_wifi_driver(driver))
                 return true;
 
         while (name[at] && name[at] != ':' && at + 1 < sizeof(parent))
@@ -699,6 +708,104 @@ static bool radio_usb_visit(string_address directory, string_address name,
         string_copy_bounded(card->driver, driver, sizeof(card->driver));
         card->found = true;
         return false;
+}
+
+/*
+        A radio on a phone's or a board's own bus: a platform device the
+        device tree names as a radio (qcom,wcn3990-wifi, qcom,wcnss-wlan,
+        qcom,ipq8074-wifi: a compatible whose last word is wifi or wlan), or
+        one a radio's driver is bound to. Such a radio is there before it can
+        be used: a wcn399x answers only once the modem's processor runs, and
+        the modem is started by wifi on, so with wifi off there is no
+        interface, no phy and no rfkill switch, and the device is the only
+        sign of it.
+*/
+static bool radio_platform_visit(string_address directory, string_address name,
+                                 address_any context)
+{
+        radio_card address_to card = (radio_card address_to)context;
+        p8 compatible[256];
+        p8 driver[48];
+        bipolar got = radio_sys_read(directory, name, (string_address) "/of_node/compatible",
+                                     compatible, sizeof(compatible));
+        string_address named = null;
+
+        //      The property is its names one after another, each ended by a zero.
+        for (positive at = 0; got > 0 && at < (positive)got && !named;)
+        {
+                string_address one = compatible + at;
+                positive length = string_length(one);
+
+                if (memory_has_suffix(one, length, "-wifi") || memory_has_suffix(one, length, "-wlan"))
+                        named = one;
+                at += length + 1;
+        }
+        radio_sys_driver(directory, name, driver, sizeof(driver));
+        if (!named && !radio_wifi_driver(driver))
+                return true;
+
+        if (named)
+        {
+                string_address comma = string_find(named, (string_address) ",");
+                positive length;
+
+                string_copy_bounded(card->name, comma ? comma + 1 : named, sizeof(card->name));
+                length = string_length(card->name);
+                if (length > 5 && card->name[length - 5] == '-')
+                        card->name[length - 5] = end;
+                string_append_bounded(card->name, (string_address) " wireless", sizeof(card->name));
+        }
+        else
+                radio_line(card->name, sizeof(card->name), name, (string_address) " wireless", null,
+                           null, null);
+        string_copy_bounded(card->address, name, sizeof(card->address));
+        string_copy_bounded(card->driver, driver, sizeof(card->driver));
+        card->found = true;
+        card->platform = true;
+        return false;
+}
+
+/* A radio on SDIO, found as a USB one is: by a radio's driver bound to it. */
+static bool radio_sdio_visit(string_address directory, string_address name,
+                             address_any context)
+{
+        radio_card address_to card = (radio_card address_to)context;
+        p8 driver[48];
+        p8 text[16];
+        p32 vendor;
+
+        radio_sys_driver(directory, name, driver, sizeof(driver));
+        if (!radio_wifi_driver(driver))
+                return true;
+        radio_sys_read(directory, name, (string_address) "/vendor", text, sizeof(text));
+        vendor = radio_hex(text);
+        radio_sys_read(directory, name, (string_address) "/device", text, sizeof(text));
+        radio_card_name(card, vendor, radio_hex(text), (string_address) "SDIO wireless");
+        string_copy_bounded(card->address, name, sizeof(card->address));
+        string_copy_bounded(card->driver, driver, sizeof(card->driver));
+        card->found = true;
+        return false;
+}
+
+/*
+        Whether the machine has a radio, with or without an interface: the one
+        check of it. A card on PCI by its class, one on USB or SDIO by its
+        driver, one on the platform bus by its device tree name or its driver.
+        A radio that is off, a phone's with its modem stopped above all, is
+        still found, so it is said to be off and can be switched on.
+*/
+static bool radio_wifi_hardware(radio_card address_to card)
+{
+        static const string_address buses[] = {
+            (string_address) "/sys/bus/pci/devices", (string_address) "/sys/bus/usb/devices",
+            (string_address) "/sys/bus/sdio/devices", (string_address) "/sys/bus/platform/devices"};
+        static const host_entry_visitor visits[] = {
+            radio_pci_visit, radio_usb_visit, radio_sdio_visit, radio_platform_visit};
+
+        memory_fill(card, 0, sizeof(*card));
+        for (positive at = 0; at < array_count(buses) && !card->found; at++)
+                host_each_entry(buses[at], visits[at], card);
+        return card->found;
 }
 
 static bool radio_net_visit(string_address directory, string_address name,
@@ -752,15 +859,31 @@ static p8 radio_rfkill_blocked(void)
         What the kernel said about one device: the last firmware file a load
         failed for, and the error its last failed probe gave. A record is
         "PRIORITY,SEQUENCE,TIME,FLAGS;TEXT" and a device's messages start
-        its text with its driver and its address.
+        its text with its driver and its address. A record's TIME is the
+        kernel's clock in microseconds, CLOCK_MONOTONIC's.
 */
 typedef struct
 {
         p8 firmware[128];
         p8 probe[16];
+        p64 up;         // when the line up was last said, in microseconds, or 0
 } radio_said;
 
-static fn radio_kernel_said(string_address address, radio_said address_to said)
+/* A record's TIME, its third field. */
+static p64 radio_kernel_time(string_address record)
+{
+        p64 time = 0;
+        positive commas = 0;
+
+        for (; *record && *record != ';' && commas < 3; record++)
+                if (*record == ',')
+                        commas++;
+                else if (commas == 2 && *record >= '0' && *record <= '9')
+                        time = time * 10 + (p64)(*record - '0');
+        return time;
+}
+
+static fn radio_kernel_said(string_address address, string_address up, radio_said address_to said)
 {
         p8 record[2048];
         p8 load[96];
@@ -769,6 +892,7 @@ static fn radio_kernel_said(string_address address, radio_said address_to said)
 
         said->firmware[0] = end;
         said->probe[0] = end;
+        said->up = 0;
         radio_line(load, sizeof(load), address,
                    (string_address) ": Direct firmware load for ", null, null, null);
         radio_line(probe, sizeof(probe), address,
@@ -796,6 +920,11 @@ static fn radio_kernel_said(string_address address, radio_said address_to said)
                 text++;
                 at = (positive)(string_first_of_or_end(text, '\n') - text);
                 text[at] = end;
+                if (up && string_find(text, up))
+                {
+                        said->up = radio_kernel_time(record);
+                        continue;
+                }
 
                 found = string_find(text, load);
                 if (found)
@@ -890,40 +1019,88 @@ static bipolar radio_kept(string_address path)
         return used ? -1 : 0;
 }
 
+/* The modem's remote processor: its entry under /sys/class/remoteproc, its
+   name as the kernel says it, and its state. */
+typedef struct
+{
+        p8 entry[64];
+        p8 name[64];
+        p8 state[24];
+        bool found;
+} radio_modem;
+
+static bool radio_modem_find(string_address directory, string_address name, address_any context)
+{
+        radio_modem address_to modem = (radio_modem address_to)context;
+        p8 firmware[HOST_PATH_ROOM];
+
+        if (radio_sys_read(directory, name, (string_address) "/firmware", firmware, sizeof(firmware)) <= 0 ||
+            !radio_modem_firmware(firmware))
+                return true;
+        string_copy_bounded(modem->entry, name, sizeof(modem->entry));
+        radio_sys_read(directory, name, (string_address) "/name", modem->name, sizeof(modem->name));
+        radio_sys_read(directory, name, (string_address) "/state", modem->state, sizeof(modem->state));
+        modem->found = true;
+        return false;
+}
+
+/* Whether another process is making a radio switch now: it holds the radio
+   lock. The lock is a record lock, so the process asking never sees its own,
+   and asking leaves the lock as it is (taking it to look, then closing it,
+   would let go of one this process holds). */
+static bool radio_switching(void)
+{
+        return host_lock_owner(RADIO_LOCK_PATH) != 0;
+}
+
 /*
-        Why wifi cannot be used, into why, or false when the machine shows
-        nothing wrong: a radio is there and nothing blocks it.
+        Why wifi cannot be used, into why: RADIO_WHY_NONE when the machine
+        shows nothing wrong (a radio is there and nothing blocks it),
+        RADIO_WHY_STARTING when it is on and on its way up, RADIO_WHY_SAID
+        for anything else.
+
+        A radio behind the modem's processor (a phone's wcn399x) is on its way
+        while that processor starts, which wifi on does, and from when the
+        kernel says it is up for RADIO_MODEM_RISE_NS more: the radio's own
+        firmware runs on the modem and tells the driver it is ready only
+        then, 5 to 20 seconds on an sm7150. A join asked for meanwhile is
+        kept: the network is saved and the machine's pass joins it once the
+        interface is there (radio_wifi_keep).
 */
-static bool radio_wifi_why(p8 address_to why, positive room)
+enum
+{
+        RADIO_WHY_NONE,
+        RADIO_WHY_SAID,
+        RADIO_WHY_STARTING,
+};
+
+#define RADIO_MODEM_RISE_NS ((p64)60000000000)
+#define RADIO_CLOCK_MONOTONIC 1
+
+static p8 radio_wifi_why(p8 address_to why, positive room)
 {
         radio_card card;
         radio_said said;
+        radio_modem modem;
+        p8 up[160];
         p8 rfkill = 0;
         bool interface = radio_has_interface();
 
         why[0] = end;
         //      The hardware first: a machine with no radio is told so, and not to switch on what it does not have.
         memory_fill(address_of card, 0, sizeof(card));
-        if (!interface)
+        if (!interface && !radio_wifi_hardware(address_of card))
         {
-                host_each_entry((string_address) "/sys/bus/pci/devices", radio_pci_visit,
-                                address_of card);
-                if (!card.found)
-                        host_each_entry((string_address) "/sys/bus/usb/devices", radio_usb_visit,
-                                        address_of card);
-                if (!card.found)
-                {
-                        radio_line(why, room, (string_address) "no wireless hardware found", null,
-                                   null, null, null);
-                        return true;
-                }
+                radio_line(why, room, (string_address) "no wireless hardware found", null,
+                           null, null, null);
+                return RADIO_WHY_SAID;
         }
 
         if (radio_kept(NET_WIFI_POWER) == 0)
         {
                 radio_line(why, room, (string_address) "switched off (moonwater wifi on)",
                            null, null, null, null);
-                return true;
+                return RADIO_WHY_SAID;
         }
 
         rfkill = radio_rfkill_blocked();
@@ -932,7 +1109,7 @@ static bool radio_wifi_why(p8 address_to why, positive room)
                 radio_line(why, room,
                            (string_address) "blocked by rfkill (hard): a switch or key on the machine",
                            null, null, null, null);
-                return true;
+                return RADIO_WHY_SAID;
         }
 
         if (interface)
@@ -940,10 +1117,37 @@ static bool radio_wifi_why(p8 address_to why, positive room)
                 if (rfkill == 1)
                         radio_line(why, room, (string_address) "blocked by rfkill (soft)",
                                    null, null, null, null);
-                return rfkill == 1;
+                return rfkill == 1 ? RADIO_WHY_SAID : RADIO_WHY_NONE;
         }
 
-        radio_kernel_said(card.address, address_of said);
+        //      A platform radio and a modem: the modem is what brings it up.
+        memory_fill(address_of modem, 0, sizeof(modem));
+        if (card.platform)
+                host_each_entry((string_address) "/sys/class/remoteproc", radio_modem_find, address_of modem);
+        if (modem.found && !string_equals(modem.state, (string_address) "running"))
+        {
+                if (radio_switching())
+                {
+                        radio_line(why, room, (string_address) "starting (the modem is starting)", null, null,
+                                   null, null);
+                        return RADIO_WHY_STARTING;
+                }
+                radio_line(why, room, (string_address) "the modem is ", modem.state[0] ? modem.state : (string_address) "stopped",
+                           (string_address) " (moonwater wifi on starts it)", null, null);
+                return RADIO_WHY_SAID;
+        }
+        radio_line(up, sizeof(up), modem.entry, (string_address) ": remote processor ", modem.name,
+                   (string_address) " is now up", null);
+        radio_kernel_said(card.address, modem.found ? (string_address)up : null, address_of said);
+        //      A board file the driver looks for first and goes on without is no failure yet.
+        if (modem.found && said.up && !said.probe[0] &&
+            system_clock_ns(RADIO_CLOCK_MONOTONIC) / 1000 < said.up + RADIO_MODEM_RISE_NS / 1000)
+        {
+                radio_line(why, room, (string_address) "starting (the modem brings the radio up)", null, null,
+                           null, null);
+                return RADIO_WHY_STARTING;
+        }
+
         if (said.firmware[0] && !radio_firmware_present(said.firmware))
                 radio_line(why, room, card.name, (string_address) " found, firmware ",
                            said.firmware, (string_address) " missing", null);
@@ -963,7 +1167,7 @@ static bool radio_wifi_why(p8 address_to why, positive room)
         else
                 radio_line(why, room, card.name, (string_address) " found, driver ",
                            card.driver, (string_address) " gave it no interface", null);
-        return true;
+        return RADIO_WHY_SAID;
 }
 
 /* ---- wifi: the networks in the air ---- */
@@ -2983,10 +3187,15 @@ static b32 radio_wifi_bring(bool say)
         if (say && failed == -19)
         {
                 p8 why[RADIO_WHY_ROOM];
+                p8 told = radio_wifi_why(why, sizeof(why));
 
-                return radio_wifi_why(why, sizeof(why))
-                           ? host_refuse("wifi: %s\n", why)
-                           : host_refuse("no wireless interface\n");
+                //      On its way up: the machine's pass joins a saved network once the interface is there.
+                if (told == RADIO_WHY_STARTING)
+                {
+                        host_say(log, host_label "wifi on, %s; a saved network is joined once it is up\n", why);
+                        return switched;
+                }
+                return told ? host_refuse("wifi: %s\n", why) : host_refuse("no wireless interface\n");
         }
         if (say)
                 return radio_join_told(failed)
@@ -3171,10 +3380,18 @@ static b32 radio_wifi_enter(string_address ssid, string_address pass, bool wpa2)
 
         radio_net_wake();
         if (failed == -19)
-                return radio_wifi_why(why, sizeof(why))
-                           ? host_refuse("saved; wifi: %s\n", why)
-                           : host_refuse("saved, but there is no "
-                                         "wireless interface\n");
+        {
+                p8 told = radio_wifi_why(why, sizeof(why));
+
+                //      Kept: the machine's pass joins it once the radio's interface is there.
+                if (told == RADIO_WHY_STARTING)
+                {
+                        host_say(log, host_label "wifi saved %s; wifi is %s, and joins it once it is up\n", ssid, why);
+                        return switched;
+                }
+                return told ? host_refuse("saved; wifi: %s\n", why)
+                            : host_refuse("saved, but there is no wireless interface\n");
+        }
         if (failed == -113)
                 return host_refuse("saved, but it is not in range\n");
         if (radio_join_told(failed))
