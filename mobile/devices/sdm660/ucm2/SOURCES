@@ -5,7 +5,9 @@ Copied byte for byte from sdm660-mainline/alsa-ucm-conf at commit 99f1f6af11642c
 (BSD 3-Clause, the ALSA project); each file keeps the author line its verb file has.
 
 Each card's file is found by the driver and the card's long name, which is the device tree's sound model:
-conf.d/<driver>/<long name>.conf. A qcom,sdm660-sndcard card has the driver sdm660.
+conf.d/<driver>/<long name>.conf, where it is shipped with each space of the long name an underscore (the fork's
+file name has the spaces): the kernel's initramfs list (scripts/gen_initramfs.sh, gen_init_cpio) takes a name up
+to its first space, so a name with one never reached a phone's root. The sound server looks for both. A qcom,sdm660-sndcard card has the driver sdm660.
 
     card (sound model)        device tree                          phone rows (artifacts profile arch/arm.mobile)
     Xiaomi Mi A2              qcom/sdm660-xiaomi-jasmine.dts       jasmine
@@ -14,11 +16,11 @@ conf.d/<driver>/<long name>.conf. A qcom,sdm660-sndcard card has the driver sdm6
 
 Not shipped: whyred and jason have no sound card in their trees, and the fork has no Mi Mix 3 (perseus) file.
 
-sha256 of each file, as in the fork:
+sha256 of each file, as in the fork (the bytes; the conf.d names with their underscores):
 ebffd84f252e01bbd9887645b7dace140fd28f7d87f5e6e73fd6f539c7dd4733  LICENSE
 5736c8300345f4b9b6217ec66bc2f30149118d40578d18cfb26472c5b51976f0  Xiaomi/clover/HiFi.conf
 38652ac80284e7e62c9797095cabcad7357883fab38dfded0ba7bb0d3643b7f0  Xiaomi/jasmine/HiFi.conf
 4c64715662b45d691f5dc7c7862c26308d54e0453a1d8d6249cbdde0ccb4a770  Xiaomi/tulip/HiFi.conf
-fb1e0afdc306be15ee7342ada3464899c6a664646eeb38b5e19071c4b28ebbb4  conf.d/sdm660/Xiaomi Mi A2.conf
-3e830a8054c169f15a3939c930a6e1b84c18b55a2bdbe5f17819e3016c8db3cd  conf.d/sdm660/Xiaomi Mi Pad 4.conf
-71b85db4ec858393d85a9299d74a17707bbbb6c3138866800810f7362402cbea  conf.d/sdm660/Xiaomi Redmi Note 6 Pro.conf
+fb1e0afdc306be15ee7342ada3464899c6a664646eeb38b5e19071c4b28ebbb4  conf.d/sdm660/Xiaomi_Mi_A2.conf
+3e830a8054c169f15a3939c930a6e1b84c18b55a2bdbe5f17819e3016c8db3cd  conf.d/sdm660/Xiaomi_Mi_Pad_4.conf
+71b85db4ec858393d85a9299d74a17707bbbb6c3138866800810f7362402cbea  conf.d/sdm660/Xiaomi_Redmi_Note_6_Pro.conf

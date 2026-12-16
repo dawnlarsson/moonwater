@@ -7,7 +7,9 @@
         WHERE THE FILE IS
 
         The card's file is found as alsa-lib finds it: conf.d/<driver>/<long name>.conf, else conf.d/<driver>/<driver>.conf,
-        with the driver and the long name the card says of itself (alsa.c's card info). Its SectionUseCase entries name the
+        with the driver and the long name the card says of itself (alsa.c's card info). Between the two, the long name
+        with each space an underscore: that is how a phone's image carries it, since the kernel's initramfs list
+        (gen_initramfs.sh, gen_init_cpio) ends a name at its first space and a file named with one never reaches the root. Its SectionUseCase entries name the
         verb files (File "/Qualcomm/sdm845/HiFi.conf", relative to the UCM root). A card with no file keeps what it had: its
         PCM devices, and the mixer as alsa.c walks it.
 
@@ -1384,14 +1386,27 @@ static int ucm_same_card(const struct audio_ucm *m, const struct audio_card *car
         return ucm_text_is(m, m->id.at, card->id) && ucm_text_is(m, m->driver.at, card->driver) && ucm_text_is(m, m->name.at, card->name) && ucm_text_is(m, m->longname.at, card->longname);
 }
 
-// The card's file: conf.d/<driver>/<long name>.conf, else conf.d/<driver>/<driver>.conf. 0 when one was read, -1 when neither is there.
+// The card's file: conf.d/<driver>/<long name>.conf, else the long name with its spaces underscores (as a phone's image
+// carries it), else conf.d/<driver>/<driver>.conf. 0 when one was read, -1 when none is there.
 static long ucm_card_file(struct audio_ucm *m, const struct audio_card *card)
 {
         char path[AUDIO_UCM_PATH];
+        char plain[sizeof(card->longname)];
+        long spaces = 0;
 
         if (!card->driver[0] || !card->longname[0] || ucm_has_slash(card->driver) || ucm_has_slash(card->longname))
                 return -1;
         if (ucm_card_path(path, sizeof(path), card->driver, card->longname, ".conf") == 0 && ucm_read_card(m, path, 1) == 0)
+                return 0;
+        for (unsigned long at = 0; at < sizeof(plain); at++)
+        {
+                plain[at] = card->longname[at] == ' ' ? '_' : card->longname[at];
+                spaces += card->longname[at] == ' ';
+                if (!card->longname[at])
+                        break;
+        }
+        plain[sizeof(plain) - 1] = 0;
+        if (spaces && ucm_card_path(path, sizeof(path), card->driver, plain, ".conf") == 0 && ucm_read_card(m, path, 1) == 0)
                 return 0;
         if (ucm_card_path(path, sizeof(path), card->driver, card->driver, ".conf") == 0 && ucm_read_card(m, path, 1) == 0)
                 return 0;
