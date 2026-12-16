@@ -70,6 +70,10 @@ static struct
 
         unsigned int modifiers, pressed_button;
         b32 pressed, focused, hovering;
+        struct ui_field_hold typing; // the window's count of focused fields, held from a finger's tap (terminal_tap): the keyboard on the screen types here
+        b32 tap;                     // a finger is down and has not moved past the slop since
+        b32 typing_had;              // the hold as the last event left it: a blur that came with a press on the cells is undone at once
+        int tap_x, tap_y;            // where it went down
         int wheel_remainder, wheel_notches, finger_left;
         struct ui_press finger;
         struct ui_body alt;
@@ -3373,9 +3377,54 @@ static bipolar terminal_host_screen(struct terminal_tab_slot address_to t)
         return terminal_dump_screen();
 }
 
+/*
+        A finger's tap on the terminal (let go where it went down, not held for the menu and not a drag's scroll) takes the keys as a
+        field does: the window counts a focused field (ui_field_hold_set), so on a screen with no keys of its own the keyboard on the
+        screen comes up over it and what it types comes here as keys (Enter, Backspace, Tab and the arrows with them). The compositor's
+        blur (a tap off the keyboard on a phone) gives it back with the kit's fields. The tab bar is not the cells and takes none. A
+        press on the cells while they had the keys is a tap on the field itself: the blur the compositor sent ahead of it took the hold,
+        and it is taken again at once, so the keyboard stays up and the grid is not laid out twice.
+*/
+static void terminal_tap_take(const struct window_event address_to event)
+{
+        int slop = ui_px(&terminal.ui, UI_SLOP);
+
+        if (terminal.reading || !(event->flags & WINDOW_KEY_TOUCH))
+                return;
+        if (event->type == WINDOW_EVENT_MOTION)
+        {
+                if (terminal.tap && (event->a - terminal.tap_x > slop || terminal.tap_x - event->a > slop || event->b - terminal.tap_y > slop ||
+                                     terminal.tap_y - event->b > slop))
+                        terminal.tap = false;
+                return;
+        }
+        if (event->type != WINDOW_EVENT_BUTTON || event->a != UI_POINTER_LEFT)
+                return;
+        if (event->flags & WINDOW_KEY_DOWN)
+        {
+                terminal.tap = !(event->flags & WINDOW_KEY_CANCEL) && ui_kit.pointer_y >= (int)terminal_tab_bar_h();
+                terminal.tap_x = ui_kit.pointer_x, terminal.tap_y = ui_kit.pointer_y;
+                if (terminal.tap && terminal.typing_had && !terminal.typing.counted && ui_fields_blur_pressed)
+                        ui_field_hold_set(&terminal.typing, &terminal.own, null, true);
+                ui_fields_blur_pressed = false;
+                return;
+        }
+        if (terminal.tap && !(event->flags & (WINDOW_KEY_CANCEL | WINDOW_KEY_HOLD)))
+                ui_field_hold_set(&terminal.typing, &terminal.own, null, true);
+        terminal.tap = false;
+}
+
+static void terminal_tap(const struct window_event address_to event)
+{
+        terminal_tap_take(event);
+        terminal.typing_had = terminal.typing.counted != 0;
+}
+
 static b32 terminal_on_event(const struct window_event address_to event)
 {
         int zoom = ui_zoom_key(event);
+
+        terminal_tap(event);
 
         if (!terminal.reading && terminal_tabs.count > 0)
         {

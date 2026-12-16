@@ -3098,10 +3098,10 @@ static void compositor_press_at(unsigned int code, int down)
         // goes on as it would have.
         if (down && compositor.mobile && compositor.osk_shown)
         {
-                int kb = compositor_osk_row();
+                int kb = compositor_osk_row(), tab;
 
                 if (kb >= 0 && !compositor_in_row(kb, compositor.pointer_x, compositor.pointer_y))
-                        compositor_osk_dismiss();
+                        compositor_osk_dismiss(compositor_under(compositor.pointer_x, compositor.pointer_y, &tab));
         }
         if (!compositor_minimize_press(code, down))
                 compositor_button(code, down);

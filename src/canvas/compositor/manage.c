@@ -3912,12 +3912,14 @@ static void compositor_osk_toggle(void)
         taken. Each window of the kit's with a field that has the keys is blurred (WINDOW_EVENT_BLUR, ahead of the press in its ring, so
         a press on a field takes the keys again after it and brings the keyboard back up); its fields give the count back and the
         keyboard follows it away (compositor_osk_sync). A client of Wayland is told nothing it would take, so for one the keyboard is put
-        away as by hand (compositor_osk_away), until its field lets the keys go. An ask and a pin's hold end with it.
+        away as by hand (compositor_osk_away), until its field lets the keys go. An ask and a pin's hold end with it. under is the row
+        the press is on, or below 0: the blur says so to that row (its a is 1), for a surface that is its own field (the terminal's
+        cells) to keep the keys through a press on itself.
 */
 #ifdef CONFIG_MOONWATER_WAYLAND
 static long wayland_row_owner(long row); // wayland.c: the client a row is a surface of, below 0 for a row of the kit's
 #endif
-static void compositor_osk_dismiss(void)
+static void compositor_osk_dismiss(int under)
 {
         struct windows *table = compositor.table;
         b32 foreign = 0;
@@ -3935,7 +3937,7 @@ static void compositor_osk_dismiss(void)
                         continue;
                 }
 #endif
-                compositor_post((int)row, WINDOW_EVENT_BLUR, 0, 0, 0);
+                compositor_post((int)row, WINDOW_EVENT_BLUR, 0, (int)row == under, 0);
         }
         compositor.osk_asked = 0, compositor_osk_pin_up = 0;
         if (foreign)

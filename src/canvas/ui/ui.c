@@ -27359,6 +27359,8 @@ static fn ui_app_popup_done(struct ui_app address_to app, int choice)
 }
 
 static b32 ui_fields_blur(void); // below, with the fields: the compositor's blur lets every field's hold go
+// The last blur came with a press on this window (its a): what a surface that is its own field reads at that press (the terminal's tap).
+static b32 ui_fields_blur_pressed;
 
 static int ui_app_run(struct ui_app address_to app)
 {
@@ -27447,6 +27449,7 @@ static int ui_app_run(struct ui_app address_to app)
                         // The compositor blurred the window (a tap off the keyboard on a phone): no field of it has the keys now.
                         if (event.type == WINDOW_EVENT_BLUR)
                         {
+                                ui_fields_blur_pressed = event.a != 0;
                                 if (ui_fields_blur())
                                         ui_app_changed(app);
                                 continue;
