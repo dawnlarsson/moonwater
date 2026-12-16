@@ -1488,6 +1488,26 @@ static bool lifeline_remoteproc_visit(string_address directory, string_address n
         return true;
 }
 
+/* A GPU that comes up at its first open, opened once its firmware is
+   linked. msm reads the GPU's firmware and loads its zap shader at the first
+   open of either of its nodes, and an open that found them missing (the
+   compositor's, before the partitions were mounted) leaves the GPU down until
+   the next open. Opened and closed here, it comes up before any program asks
+   for it. */
+static bool lifeline_render_visit(string_address directory, string_address name, address_any opaque)
+{
+        p8 path[HOST_PATH_ROOM];
+        bipolar handle;
+
+        (void)opaque;
+        if (!string_has_prefix(name, "renderD") || !host_join(path, sizeof(path), directory, "/", name))
+                return true;
+        handle = system_open_at(AT_FDCWD, path, FILE_READ_WRITE | O_CLOEXEC | O_NOFOLLOW);
+        if (handle >= 0)
+                system_close((positive)handle);
+        return true;
+}
+
 /*
         Mounts the partitions as the disk shows them and links their firmware.
         True once every partition the disk shows is settled (its type is known,
@@ -1522,6 +1542,7 @@ static bool lifeline_firmware_take(lifeline_firmware address_to firmware)
                         host_each_entry("/sys/class/remoteproc", lifeline_remoteproc_visit, null);
                         if (bluetooth)
                                 host_each_entry(LIFELINE_QCA_DRIVER, lifeline_bluetooth_rebind, null);
+                        host_each_entry("/dev/dri", lifeline_render_visit, null);
                         host_kmsg((string_address[]){"firmware from the phone's own partitions, linked under ",
                                                      LIFELINE_FIRMWARE, null});
                 }
