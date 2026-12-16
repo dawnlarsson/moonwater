@@ -41,6 +41,41 @@ Times are UTC unless a `+02:00` follows. Commit times are the author dates in
 
 ## Log
 
+### MW-2026-234: a network's sign-in page, the first web page the machine reads and acts on by itself, is hostile input
+
+| | |
+|---|---|
+| Status | Hardened on arrival, 2026-12-16, the commits that add captive-portal sign-in (`git log -S 'MW-2026-234' -- incident_response.md`); no release read a portal before them |
+| Class | CWE-601 (a redirect to another scheme or site), CWE-201 and CWE-359 (a form's words or a cookie sent where the page did not come from), CWE-918 (a portal that points the machine at itself or its own network), CWE-20 (option 114 and the page taken whole) |
+| Attacker | whoever runs the network the machine joins, or answers on it before the real portal does: a café's access point, a hostile one with the café's name, anyone on the open network who answers DHCP or the probe |
+| Moonwater exposure window | none: the rules below came with the feature |
+| Tests that fail without it | `CHECK_portal` (`sh test/run portal`, test/checks/net.c): `urls: javascript: is refused`, `urls: file: is refused`, `urls: data: is refused`, `cookies: a public suffix's and another site's are refused, and nothing goes elsewhere`, `cookies: a host-only cookie stays with its host, a domain one goes to the site`, `site: two under one public suffix are not`, `site: an address is only itself`, `loopback and this network are refused as a portal's hosts`, `voucher: the card form is not chosen, the voucher's is, and it has a password`, `dhcp: an option 114 that is no URI is left out` |
+
+**What it is.** After a lease the watcher starts a prober (src/sh/host/portal.c) that asks
+`http://cp.cloudflare.com/generate_204` for its 204 and, when something else answers, reads the sign-in page and may send its
+form. The page, its redirects, its cookies, its terms page and the DHCP option that names it (RFC 8910, option 114) all come
+from the network's operator, so every one is read as an attacker's.
+
+**The rules.** Every request is made in a confined child (`net_apart`, its seccomp filter) and its answer is read whole, as
+lines a parent believes only when the child said them all (`portal_record_believed`). The prober and its children are held
+to the lease's link and its name server: `SO_BINDTODEVICE` on every socket (`net_socket_bind`, src/net/net.c), which fails
+closed, so a request never leaves by another route, and names are asked only of the lease's server. A URL is followed only
+when it is `http` or `https` after resolution (`portal_resolve`: `javascript:`, `file:`, `data:` and every other scheme are
+refused), and a host that is an address in 0/8, 127/8 or 224/3 and up is refused. Redirects are followed as a browser follows
+them, to `HTTP_HOPS`, a POST repeated only to its own host and `security http off` honoured. A cookie is kept for the host
+that set it, or for a `Domain` that is that host's own site and not a public suffix (`tls_public_suffix`); a `Secure` cookie
+set over plain HTTP is refused, and the jar is sent only to the hosts it was kept for. A form is sent only to its action's
+host when that is the page's registrable domain or a host of the portal's own redirect chain (`portal_submit`), never
+elsewhere. A form with a password, or one that asks for a card (by its field names and autocomplete words), is never sent by
+the machine on its own: it waits for the person's press in the sign-in window, and a card is not typed there at all (the
+browser's). A kept acceptance (/root/wifi.portals, 0600) keeps no password. Every buffer grows from the response's own
+length (byte stores), bounded by the HTTP client's limits; option 114 is taken only as one piece of visible ASCII under 256
+bytes. The network's name and the page's words reach the screen with their control bytes as blanks.
+
+**What is still open.** A sign-in page on HTTPS read while the clock is unset fails its certificate's dates (the clock
+waits for the portal to let it through), so such a page is the browser's until the clock is set. A form built by script is
+not run: the window offers the browser for it.
+
 ### MW-2026-233: the floodlight register's device sat in memory made read-only after boot, so any misc device registered later oopsed the kernel
 
 | | |
@@ -3641,7 +3676,7 @@ promise about later code.
 | X.509 name-constraint bypass via wildcards, case, mixed name types, unconstrained middle CA (wolfSSL, GnuTLS, pyca, Go, AWS-LC, 2026) | Not exposed | `tls_chains --random`: 1,500 random constrained chains over three seeds, none accepted that OpenSSL refuses; wildcard under an excluded subtree refused, including in another letter case |
 | ECDSA edge cases: r or s of 0, point at infinity, invalid curve points, DER laxness (Psychic Signatures 2022, OSEC-2026-13) | Not exposed | Official Wycheproof vectors through the production crypto on x86-64, arm64 and riscv64: 8837 of 8837 each (`MOONWATER_WYCHEPROOF`, lane `net_crypto`) |
 | CurveBall (explicit EC parameters), MD5 or SHA-1 signatures, inner and outer signature algorithm mismatch | Not exposed | `tls_parse_cert` accepts the P-256 and P-384 OIDs only, ECDSA-SHA2 and RSA-PKCS1-SHA2 only, and requires the two algorithm fields to match |
-| DHCP option injection into scripts or lease files (dracut, FreeBSD dhclient, TP-Link, 2026); TunnelVision, option 121 routes (2024) | Not exposed | The client asks for options 1, 3 and 6 and reads 1, 3, 6, 51, 54, 58 and 59 as binary values; no string option is consumed and no route option is read |
+| DHCP option injection into scripts or lease files (dracut, FreeBSD dhclient, TP-Link, 2026); TunnelVision, option 121 routes (2024) | Not exposed | The client asks for options 1, 3 and 6 and reads 1, 3, 6, 51, 54, 58 and 59 as binary values; no route option is read. Since MW-2026-234 it also asks for 114 (the captive portal's API, RFC 8910), the one string it takes: one piece of visible ASCII under 256 bytes, used only as an https URL by a confined child, never by a script or a file another program reads as code |
 | Credentials carried across a redirect (curl 2026 series; wget CVE-2021-31879) | Not exposed | The HTTP client has no userinfo, `Authorization`, cookies, netrc or proxy; userinfo in a URL or `Location` is refused |
 | Brotli decoder write (Node.js, Oct 2026); response decompression bombs | Not exposed | No Brotli in the tree; the client sends no `Accept-Encoding` and decodes no content encoding |
 | TLS session-ticket forgery (nginx, Oct 2026) | Not exposed | The client offers no PSK and resumes nothing |

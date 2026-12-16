@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<!-- A café's click-through page, written for the parser check: no captured page, no person's data. -->
+<html lang="en"><head><meta charset="utf-8">
+<title>Welcome to Harbour Caf&eacute; Wi-Fi</title>
+<style>body { font-family: sans-serif } .hidden { display: none }</style>
+<script src="/static/analytics.js"></script>
+</head><body>
+<header><form action="/search" method="get"><input type="text" name="q" placeholder="Search"><button>Go</button></form></header>
+<h1>Free Wi-Fi</h1>
+<p>Enjoy one hour of free internet &amp; unlimited coffee refills.</p>
+<ul><li>Be kind to other guests</li><li>No illegal downloads</li></ul>
+<p>By connecting you accept our <a href="/terms.html">Terms of Use</a>.</p>
+<form id="accept" action="https://portal.harbour-cafe.example/login?ap=7" method="POST">
+  <input type="hidden" name="token" value="a1b2c3">
+  <input type="hidden" name="redirect" value="http://cp.cloudflare.com/generate_204">
+  <label><input type="checkbox" name="tos" value="yes"> I agree to the Terms of Use</label>
+  <label><input type="checkbox" name="news" value="1"> Send me the newsletter</label>
+  <button type="submit" name="action" value="connect">Connect</button>
+</form>
+<footer>&copy; Harbour Caf&#233; &#x2014; all rights reserved</footer>
+</body></html>

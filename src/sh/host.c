@@ -246,6 +246,10 @@ static b32 rover_kernel_verb(string_address address_to arguments, positive count
 static b32 host_version_verb(string_address address_to arguments, positive count);
 static fn tune_restore(void);
 static fn radio_restore(void);
+//      host/portal.c's, which radio.c's verb and status call: a network that asks for a sign-in.
+static b32 portal_verb(string_address address_to arguments, positive count);
+static fn portal_status_line(void);
+static fn portal_forget(string_address ssid);
 static fn radio_recover(void);
 static fn bt_keep(void);
 static fn usb_restore(void);
@@ -350,6 +354,7 @@ static bool host_proc_path(p8 address_to into, positive room, positive pid,
 #include "host/qrtr.c" // the services a phone's modem asks of it over QRTR: its remote file system and its file server, started before the modem is
 #include "host/dsp.c" // the files a phone's ADSP asks of it at its sensors domain's start, answered over FastRPC, read-only from the firmware partitions
 #include "host/radio.c" // the verbs wifi, bluetooth, priority and wired: the switches, the saved networks, the air scanned, a join, its password and its state files (wifi.last), the status, the shared link
+#include "host/portal.c" // a network that asks for a sign-in: the watcher's prober, the state it says, the accepted portals kept and signed in again, and moonwater wifi sign-in
 #include "host/bluetooth.c" // the verbs bluetooth scan, pair and forget and the bluetooth verb itself: the kernel's management socket, SDP, HIDP and HID over GATT spoken directly, the paired devices and their keys, and the keeper that lets a pad back in and bridges an LE pad
 #include "host/tune.c" // the verbs airplane, brightness, charge, battery, power, cpu, sleep and hibernate: the switches the kernel keeps in sysfs
 #include "host/device.c" // the verb device: which devices plugged in are let in, the rules, the census, the lock, the watch, the list

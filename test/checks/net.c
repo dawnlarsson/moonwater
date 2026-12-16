@@ -25627,3 +25627,308 @@ b32 main(void)
 #endif /* CHECK_cups_shim */
 
 
+
+#ifdef CHECK_portal
+/*
+        A network that asks for a sign-in (src/net/portal.c), read: the pages
+        of test/portal, each written for this check after the shapes real
+        portals take (a café's click-through with a search box beside it, a
+        hotel's room number and name, a corporate guest page with its policy on
+        another host of the same site, a page that builds its form with script,
+        an airport's card and voucher forms, a library's form inside noscript),
+        none of them a captured page and none with anybody's data. Each is read
+        as the confined child reads it, its record written and read back, and
+        its form's body built as the sign-in sends it; then the cookies, the
+        URLs a portal may name, the same-site rule and option 114 in a DHCP
+        answer. Run from the repository's root, where test/portal is.
+*/
+#include "../../src/lib.util.c"
+#include "../../src/net/net.c"
+#include "../../src/net/portal.c"
+
+#define SHARED_counted
+#include "../checks.c"
+#undef SHARED_counted
+
+//      A page of test/portal read, its record made as from url, and believed.
+static bool portal_check_page(string_address name, string_address url,
+                              portal_page address_to page, byte_store address_to record)
+{
+        p8 path[128];
+        byte_store html = {0};
+        bipolar handle;
+        bool read;
+
+        path[0] = end;
+        (void)string_join_bounded(path, sizeof path,
+                                  (string_address[]){path, (string_address) "test/portal/", name, null});
+        handle = system_open_at(AT_FDCWD, path, FILE_READ | O_CLOEXEC);
+        read = handle >= 0 && file_store_read((positive)handle, address_of html) >= 0;
+        if (handle >= 0)
+                system_close((b32)handle);
+        if (!read)
+        {
+                string_format(log, "  test/portal/%s could not be read: run from the repository root\n", name);
+                log_flush();
+                return false;
+        }
+        portal_read(html.bytes, html.used, page);
+        record->used = 0;
+        read = portal_record_page(record, page, url) && portal_record_believed(record);
+        byte_store_release(address_of html);
+        return read;
+}
+
+static bool portal_check_has_text(const byte_store address_to record, const char address_to words)
+{
+        return memory_search(record->bytes, record->used, words, string_length((string_address)words)) != null;
+}
+
+static bool portal_check_body(const byte_store address_to record, const byte_store address_to values,
+                              const char address_to want, portal_form_facts address_to facts)
+{
+        byte_store body = {0};
+        bool same = portal_form_body(record, values, address_of body, facts) &&
+                    body.used == string_length((string_address)want) &&
+                    !memory_compare(body.bytes, want, body.used);
+
+        if (!same)
+                string_format(log, "  body: %s\n", body.used ? body.bytes : (p8 address_to) ""), log_flush();
+        byte_store_release(address_of body);
+        return same;
+}
+
+static fn portal_check_pages(void)
+{
+        portal_page page;
+        byte_store record = {0};
+        byte_store values = {0};
+        byte_store value = {0};
+        portal_form_facts facts;
+        p8 print[65];
+        p8 print_again[65];
+
+        check("café: read and believed",
+              portal_check_page((string_address) "cafe.html",
+                                (string_address) "http://portal.harbour-cafe.example/index.html",
+                                address_of page, address_of record));
+        check("café: the accept form is chosen over the search box",
+              page.form_count == 2 && portal_form_choose(address_of page) == 1);
+        check("café: its title, references decoded",
+              portal_record_get(address_of record, "title", address_of value) &&
+                  string_equals(value.bytes, "Welcome to Harbour Caf\xc3\xa9 Wi-Fi"));
+        check("café: the visible text, with list items, and no style or script",
+              portal_check_has_text(address_of record, "text Enjoy%20one%20hour%20of%20free%20internet%20&%20unlimited") &&
+                  portal_check_has_text(address_of record, "text -%20Be%20kind%20to%20other%20guests") &&
+                  !portal_check_has_text(address_of record, "font-family") &&
+                  !portal_check_has_text(address_of record, "analytics"));
+        check("café: its terms link, resolved",
+              portal_record_get(address_of record, "terms", address_of value) &&
+                  string_equals(value.bytes, "http://portal.harbour-cafe.example/terms.html"));
+        check("café: the form's action, whole",
+              portal_record_get(address_of record, "form", address_of value) &&
+                  string_equals(value.bytes, "https://portal.harbour-cafe.example/login?ap=7"));
+        check("café: terms ticked, the newsletter not, the Connect button sent",
+              portal_check_body(address_of record, null,
+                                "token=a1b2c3&redirect=http%3A%2F%2Fcp.cloudflare.com%2Fgenerate_204&tos=yes&action=connect",
+                                address_of facts) &&
+                  !facts.password && !facts.payment && !facts.missing && !facts.typed);
+        check("café: a print", portal_form_print(address_of record, print));
+        portal_page_forget(address_of page);
+
+        check("hotel: read and believed",
+              portal_check_page((string_address) "hotel.html", (string_address) "http://10.1.0.1/",
+                                address_of page, address_of record));
+        check("hotel: the commented-out form is no form", page.form_count == 1);
+        check("hotel: a label before its field names it",
+              portal_check_has_text(address_of record, "field text r room - Room%20number text"));
+        check("hotel: two required fields to type are missing",
+              portal_check_body(address_of record, null, "session=s-99&room=&lastname=&plan=premium",
+                                address_of facts) &&
+                  facts.missing == 2 && facts.typed == 2);
+        (void)(portal_puts(address_of values, "room 412\nlastname O%27Neil%20Smith\n"));
+        check("hotel: the words given are sent, urlencoded, and the selected option",
+              portal_check_body(address_of record, address_of values,
+                                "session=s-99&room=412&lastname=O%27Neil+Smith&plan=premium", address_of facts) &&
+                  !facts.missing);
+        check("hotel: the action resolved on the page's host",
+              portal_record_get(address_of record, "form", address_of value) &&
+                  string_equals(value.bytes, "http://10.1.0.1/cgi-bin/auth.cgi"));
+        check("hotel: a print, and another than the café's",
+              portal_form_print(address_of record, print_again) && !string_equals(print, print_again));
+        portal_page_forget(address_of page);
+
+        values.used = 0;
+        (void)portal_puts(address_of values, "email guest@visitor.example\n");
+        check("guest: read and believed",
+              portal_check_page((string_address) "guest.html", (string_address) "https://guest.corp.example/",
+                                address_of page, address_of record));
+        check("guest: a required checkbox ticked, an image button's place sent",
+              portal_check_body(address_of record, address_of values,
+                                "csrf=Zx9&email=guest%40visitor.example&accept_aup=on&go.x=0&go.y=0",
+                                address_of facts));
+        check("guest: the policy is its terms",
+              portal_record_get(address_of record, "terms", address_of value) &&
+                  string_equals(value.bytes, "https://guest.corp.example/aup"));
+        portal_page_forget(address_of page);
+
+        check("scripted: read and believed",
+              portal_check_page((string_address) "scripted.html", (string_address) "http://192.168.0.1/",
+                                address_of page, address_of record));
+        check("scripted: no form, said to run script, the form in its script not taken",
+              page.form_count == 0 && page.scripted &&
+                  portal_check_has_text(address_of record, "scripted -") &&
+                  !portal_record_get(address_of record, "form", address_of value) &&
+                  portal_check_has_text(address_of record, "text Please%20wait"));
+        portal_page_forget(address_of page);
+
+        check("voucher: read and believed",
+              portal_check_page((string_address) "voucher.html", (string_address) "https://pay.airport.example/",
+                                address_of page, address_of record));
+        check("voucher: the card form is not chosen, the voucher's is, and it has a password",
+              portal_form_choose(address_of page) == 1 &&
+                  portal_form_body(address_of record, null, address_of values, address_of facts) &&
+                  facts.password && !facts.payment);
+        check("voucher: the card's fields are said to be a card's",
+              page.field_count >= 2 && (page.fields[0].flags & PORTAL_PAYMENT) &&
+                  (page.fields[1].flags & PORTAL_PAYMENT));
+        portal_page_forget(address_of page);
+
+        check("noscript: read and believed",
+              portal_check_page((string_address) "noscript.html", (string_address) "http://10.0.0.1/portal/index.html",
+                                address_of page, address_of record));
+        check("noscript: the form inside noscript is the one, its action relative to the page",
+              page.form_count == 1 && portal_record_get(address_of record, "form", address_of value) &&
+                  string_equals(value.bytes, "http://10.0.0.1/portal/accept.php"));
+        check("noscript: a GET form's body",
+              portal_check_body(address_of record, null, "mac=00%3A11%3A22&ok=I+Accept", address_of facts));
+        check("noscript: an unknown reference and a lone < are text as written",
+              portal_check_has_text(address_of record, "text Bad%20&bogus;%20reference%20and%20a%20lone%20<%20sign"));
+        portal_page_forget(address_of page);
+
+        byte_store_release(address_of record);
+        byte_store_release(address_of values);
+        byte_store_release(address_of value);
+}
+
+static fn portal_check_rules(void)
+{
+        byte_store jar = {0};
+        byte_store header = {0};
+        p8 into[HTTP_URL_MAX];
+        static const char head[] =
+            "HTTP/1.1 302 Found\r\n"
+            "Set-Cookie: sid=abc123; Path=/; HttpOnly\r\n"
+            "set-cookie: site=1; Domain=.harbour-cafe.example\r\n"
+            "Set-Cookie: evil=1; Domain=example\r\n"
+            "Set-Cookie: other=1; Domain=elsewhere.example\r\n"
+            "Set-Cookie: safe=1; Secure\r\n"
+            "Set-Cookie: =nameless\r\n"
+            "Location: /next\r\n\r\n";
+        static const char again[] =
+            "HTTP/1.1 200 OK\r\nSet-Cookie: sid=new; Max-Age=60\r\n"
+            "Set-Cookie: site=; Max-Age=0; Domain=harbour-cafe.example\r\n\r\n";
+
+        portal_cookies_of(address_of jar, (const p8 address_to) "portal.harbour-cafe.example",
+                          (const p8 address_to)head, sizeof head - 1, false);
+        portal_cookie_header(address_of jar, (const p8 address_to) "portal.harbour-cafe.example", false,
+                             address_of header);
+        check("cookies: the host's and its site's are sent back to it",
+              string_equals(header.bytes, "sid=abc123; site=1"));
+        portal_cookie_header(address_of jar, (const p8 address_to) "pay.harbour-cafe.example", true,
+                             address_of header);
+        check("cookies: a host-only cookie stays with its host, a domain one goes to the site",
+              string_equals(header.bytes, "site=1"));
+        portal_cookie_header(address_of jar, (const p8 address_to) "tracker.example", true, address_of header);
+        check("cookies: a public suffix's and another site's are refused, and nothing goes elsewhere",
+              header.used == 0);
+        portal_cookies_of(address_of jar, (const p8 address_to) "portal.harbour-cafe.example",
+                          (const p8 address_to)again, sizeof again - 1, false);
+        portal_cookie_header(address_of jar, (const p8 address_to) "portal.harbour-cafe.example", false,
+                             address_of header);
+        check("cookies: a cookie set again is replaced, and Max-Age=0 takes one away",
+              string_equals(header.bytes, "sid=new"));
+
+        check("urls: a relative reference resolves on the page",
+              !portal_resolve((string_address) "http://10.0.0.1/a/b.html", (const p8 address_to) "../c?d=1#frag", 13, into) &&
+                  string_equals(into, "http://10.0.0.1/c?d=1"));
+        check("urls: javascript: is refused",
+              portal_resolve((string_address) "http://10.0.0.1/", (const p8 address_to) "javascript:go()", 15, into) != HTTP_OK);
+        check("urls: file: is refused",
+              portal_resolve((string_address) "http://10.0.0.1/", (const p8 address_to) "file:///etc/passwd", 18, into) != HTTP_OK);
+        check("urls: data: is refused",
+              portal_resolve((string_address) "http://10.0.0.1/", (const p8 address_to) "data:text/html,x", 16, into) != HTTP_OK);
+        check("urls: https elsewhere is a URL",
+              !portal_resolve((string_address) "http://10.0.0.1/", (const p8 address_to) "https://login.corp.example/x", 28, into) &&
+                  string_equals(into, "https://login.corp.example/x"));
+        check("site: two hosts of one registrable domain are one site",
+              portal_same_site((const p8 address_to) "login.corp.example", (const p8 address_to) "guest.corp.example"));
+        check("site: two under one public suffix are not",
+              !portal_same_site((const p8 address_to) "a.co.uk", (const p8 address_to) "b.co.uk"));
+        check("site: another site is not",
+              !portal_same_site((const p8 address_to) "portal.example", (const p8 address_to) "evil.example.net"));
+        check("site: an address is only itself",
+              portal_same_site((const p8 address_to) "10.0.0.1", (const p8 address_to) "10.0.0.1") &&
+                  !portal_same_site((const p8 address_to) "10.0.0.1", (const p8 address_to) "10.0.0.2"));
+        check("loopback and this network are refused as a portal's hosts",
+              portal_address_refused(0x7f000001u) && portal_address_refused(0x00000001u) &&
+                  !portal_address_refused(0xc0a80001u));
+
+        byte_store_release(address_of jar);
+        byte_store_release(address_of header);
+}
+
+/* Option 114 in a DHCP answer: taken whole when it is one piece of visible
+   ASCII, and left out, not the lease, when it is not. */
+static fn portal_check_dhcp(void)
+{
+        static const p8 hardware[6] = {0x52, 0x54, 0x00, 0x12, 0x34, 0x56};
+        static const char uri[] = "https://portal.example/api";
+        static const p8 asked[] = {DHCP_OPTION_ASK, 4, DHCP_OPTION_MASK, DHCP_OPTION_ROUTER,
+                                   DHCP_OPTION_DNS, DHCP_OPTION_PORTAL};
+        p8 packet[600];
+        dhcp_lease lease;
+        p8 kind = 0;
+        positive at;
+
+        for (positive pass = 0; pass < 2; pass++)
+        {
+                (void)dhcp_build(packet, sizeof packet, DHCP_DISCOVER, 77, (p8 address_to)hardware, 0, 0, 0, true);
+                packet[0] = 2;
+                network_store_32(packet + 16, 0x0a000005);
+                at = DHCP_HEAD + 4;
+                packet[at++] = DHCP_OPTION_TYPE, packet[at++] = 1, packet[at++] = DHCP_ACK;
+                packet[at++] = DHCP_OPTION_SERVER, packet[at++] = 4;
+                network_store_32(packet + at, 0x0a000001), at += 4;
+                packet[at++] = DHCP_OPTION_LEASE, packet[at++] = 4;
+                network_store_32(packet + at, 3600), at += 4;
+                packet[at++] = DHCP_OPTION_PORTAL, packet[at++] = sizeof uri - 1;
+                memory_copy(packet + at, uri, sizeof uri - 1);
+                if (pass)
+                        packet[at + 5] = ' ';
+                at += sizeof uri - 1;
+                packet[at++] = DHCP_OPTION_END;
+                while (at < 300)
+                        packet[at++] = 0;
+                memory_fill(address_of lease, 0, sizeof lease);
+                check("dhcp: an answer with option 114 is read",
+                      !dhcp_read(packet, at, 77, (p8 address_to)hardware, address_of lease, address_of kind) &&
+                          kind == DHCP_ACK && lease.address == 0x0a000005);
+                if (!pass)
+                        check("dhcp: option 114 is the lease's portal", string_equals(lease.portal, uri));
+                else
+                        check("dhcp: an option 114 that is no URI is left out", !lease.portal[0]);
+        }
+        check("dhcp: a request asks for option 114",
+              dhcp_build(packet, sizeof packet, DHCP_DISCOVER, 1, (p8 address_to)hardware, 0, 0, 0, true) &&
+                  memory_search(packet + DHCP_HEAD + 4, 60, asked, sizeof asked));
+}
+
+b32 main(void)
+{
+        portal_check_pages();
+        portal_check_rules();
+        portal_check_dhcp();
+        return test_report(null);
+}
+#endif /* CHECK_portal */

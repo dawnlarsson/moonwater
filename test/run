@@ -5889,6 +5889,8 @@ net_fast()
         job hard python3 test/differential.py --harness security_hygiene
         #       The signed feeds' client (src/net/feed.c): verified and decoded against the bytes of the feed's own encoder.
         job hard one_target_lane x86_64 freestanding_checks_one feed feed
+        #       A network that asks for a sign-in (src/net/portal.c): the pages of test/portal read, their forms and the rules.
+        job hard one_target_lane x86_64 freestanding_checks_one portal portal
         jobs_wait
         return 0
 }

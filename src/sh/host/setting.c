@@ -2372,7 +2372,10 @@ static unsigned int locale_wake_ms(unsigned int most)
 static fn locale_recover(void)
 {
         p8 network[LOCALE_NETWORK_ROOM];
-        bool online = locale_network(network, sizeof(network));
+        //      A network that asks for a sign-in is not the internet yet
+        //      (host/portal.c): the queries wait for the sign-in, and a
+        //      network that lets them through is a new chance for both.
+        bool online = locale_network(network, sizeof(network)) && !portal_captive();
         bool synced;
         p64 now;
 

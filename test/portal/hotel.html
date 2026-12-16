@@ -1,0 +1,15 @@
+<html><head><TITLE>Grand Hotel Guest Internet</TITLE></head>
+<body>
+<!-- <form action="/old">commented out</form> -->
+<DIV class=box>
+<H2>Guest access</H2>
+<P>Please enter your room number and last name.</P>
+<FORM METHOD=post ACTION=/cgi-bin/auth.cgi>
+<INPUT TYPE=hidden NAME=session VALUE='s-99'>
+<label for="room">Room number</label> <INPUT id=room TYPE=text NAME=room required>
+<label for=last>Last name</label><INPUT id="last" type="text" name="lastname" required>
+<select name="plan"><option value="basic">Basic</option><option value="premium" selected>Premium</option></select>
+<INPUT TYPE=submit VALUE="Sign in">
+</FORM>
+</DIV>
+</body></html>

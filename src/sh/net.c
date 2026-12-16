@@ -13,6 +13,7 @@
 #define STANDARD_MODERN_C_SHELL_NET
 
 #include "../net/net.c"
+#include "../net/portal.c"   // a network that asks for a sign-in: the probe, the page read natively, the form submitted (src/sh/host/portal.c runs it)
 #include "../net/feed.c"      // the signed feeds of MWFD_BASE_URL: verified and decoded, and fetched (canvas wallpaper curated's)
 #include "../net/discovery.c" // how this machine is reached; it brings host_words.h, the state words read below
 #include "../net/ipp.c"       // native IPP Everywhere client and mDNS _ipp._tcp / _ipps._tcp printer discovery
@@ -1754,12 +1755,20 @@ static COLD fn net_rollback_record(bipolar status,
                 *first = status;
 }
 
+/* host/portal.c's prober: started for a lease the watcher holds, ended with
+   it. */
+static COLD fn portal_watch_start(string_address link, p32 index,
+                                  const dhcp_lease address_to lease);
+static COLD fn portal_watch_stop(bool keep);
+
 static COLD bipolar net_holding_release(b32 handle, net_holding address_to held)
 {
         bipolar failed = 0;
 
         if (!held || !held->index)
                 return 0;
+        //      The network the prober asked about is let go of with it.
+        portal_watch_stop(false);
 
         /* Each object is let go of once: what is deleted is no longer owned,
            so a release that stopped part way (the next step refused, the
@@ -2027,6 +2036,10 @@ static COLD b32 net_apply_lease(b32 handle, p32 index, string_address name,
                 //      have changed: discovery looks again, apart.
                 if (address_changed || route_changed)
                         net_discovery_soon(false);
+                /* Whether this network asks for a sign-in, at every lease
+                   taken, moved or renewed (host/portal.c): a sign-in
+                   that expired with the old lease is found again. */
+                portal_watch_start(name, index, lease);
         }
 
         net_flush();

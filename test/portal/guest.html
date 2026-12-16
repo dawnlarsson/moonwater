@@ -1,0 +1,14 @@
+<!doctype html>
+<html><head><title>Example Corp Guest Network</title></head>
+<body>
+<main>
+<h1>Guest network</h1>
+<p>This network is provided for visitors. Use is subject to the <a href="https://guest.corp.example/aup">Acceptable Use Policy</a>.</p>
+<form action="https://login.corp.example/guest" method="post">
+<input type="hidden" name="csrf" value="Zx9">
+<input type="email" name="email" placeholder="Your email" required>
+<input type="checkbox" name="accept_aup" required> <span>I accept the policy</span>
+<input type="image" src="/go.png" name="go" alt="Continue">
+</form>
+</main>
+</body></html>

@@ -3337,6 +3337,9 @@ static b32 radio_wifi_remove(string_address ssid)
         return_if(lock < 0, host_fail("wifi", lock));
         result = radio_wifi_forget(ssid);
         radio_unlock(lock);
+        //      A network forgotten is its accepted sign-ins forgotten too.
+        if (!result)
+                portal_forget(ssid);
         return result;
 }
 
@@ -3537,6 +3540,7 @@ static b32 radio_wifi_status(void)
                 }
         }
 
+        portal_status_line();
         host_say(log, host_label "* joined  + saved  "
                                  "moonwater wifi add SSID asks for its password\n");
         crypto_forget(networks, sizeof(networks));
@@ -4027,6 +4031,8 @@ static b32 host_wifi(string_address address_to arguments, positive count)
                 host_need_root();
                 return radio_wifi_remove(arguments[3]);
         }
+        if (string_equals(word, "sign-in"))
+                return portal_verb(arguments, count);
         return host_usage();
 }
 
