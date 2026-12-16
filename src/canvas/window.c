@@ -576,7 +576,7 @@ struct windows
         unsigned int start_from_row, start_from_stays, start_moves;
         unsigned long long start_from_at;
         /* Mobile mode's room of each screen (the compositor's compositor_room): x, y, width and height of where a window may be, the
-           screen less the status bar, the cutouts and the round corners; a width of 0 elsewhere, where a window's room is the screen. */
+           screen less the status bar and the cutouts; a width of 0 elsewhere, where a window's room is the screen. */
         int output_room[WINDOWS_OUTPUTS][4];
         /* The window a person's start lifted last (ui_lift_row by a program started as asked, MOONWATER_ASKED: the launcher, the home,
            a pin, a name typed), its row plus one, and when (0 for none, or taken). The compositor takes it (windows_lift_asked_take) as

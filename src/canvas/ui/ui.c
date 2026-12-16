@@ -27619,9 +27619,38 @@ static void ui_centre(struct windows address_to table, unsigned int row, int wid
         table->y[row] = y + (screen_height - height) / 2 - offset;
 }
 
+/*
+        In mobile mode an app's own window is made fullscreen in its screen's room as it is taken (the compositor's compositor_mobile_took),
+        so the app running (ui_app_running) is sized to that room before its first picture, rather than drawing one at its desktop size
+        for the compositor to fit into the room with black round it until the app has drawn again: that first picture is what grows out
+        of the home's tile and what the app's Scene starts with. A window the compositor leaves as it is (a popup, a dismissed panel, one
+        with no tab, the keyboard, a window of another layer) keeps its own size, as on a screen with no room (windows_roomed). True when
+        the app was sized so; width and height are then the room's.
+*/
+static b32 ui_app_room_take(struct windows address_to table, unsigned int row, int address_to width, int address_to height)
+{
+        struct ui_app address_to app = ui_app_running;
+        unsigned int count = __atomic_load_n(&table->outputs, __ATOMIC_ACQUIRE), glass = __atomic_load_n(&table->glass[row], __ATOMIC_ACQUIRE);
+        int x, y, w, h;
+
+        if (!app || app->own->table != table || app->own->row != row || app->dismiss || app->resident ||
+            (glass & (WINDOW_DISMISS | WINDOW_NO_TAB | WINDOW_KEYBOARD)) || table->layer[row] != WINDOW_LAYER_NORMAL || table->popup_parent[row])
+                return false;
+        for (unsigned int at = 0; at < count && at < WINDOWS_OUTPUTS; at++)
+                if (windows_roomed(table, at))
+                {
+                        windows_output_room(table, at, &x, &y, &w, &h);
+                        ui_app_size(app, (unsigned int)w, (unsigned int)h);
+                        *width = app->width ? *app->width : w, *height = app->height ? *app->height : h;
+                        return true;
+                }
+        return false;
+}
+
 // A window that asks for no place of its own (WINDOW_PLACE_FREE):
 static void ui_free(struct windows address_to table, unsigned int row, int width, int height, int offset)
 {
+        ui_app_room_take(table, row, &width, &height);
         ui_centre(table, row, width, height, offset);
         windows_place_free(table, row);
 }

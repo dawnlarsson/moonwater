@@ -2,7 +2,7 @@
         Mobile mode (the Canvas row Mobile mode, /root/canvas.mobile: auto, on or off). On, the desktop works as a phone does: every app's
         window is a fullscreen Scene of its own (the fullscreen Spaces a game takes, manage.c), the taskbar is a status bar always across
         the top of the screen (taskbar.c's status bar, at least as deep as the cutout there), the room of a window is the screen less that
-        bar and the panel's cutouts and round corners (the safe area, below), and a screen with no scale of its own set is drawn at its
+        bar and the panel's cutouts (the safe area, below), and a screen with no scale of its own set is drawn at its
         density's (kms.c compositor_density_scale).
         The home is the launcher kept up (launcher -k, WINDOW_RESIDENT) made the desktop's ground: the background layer over the whole
         screen, its apps laid out for a finger (launcher.c's home form, which it takes from the layer), never put away; it is what the
@@ -50,7 +50,7 @@ static int compositor_mobile_handset(void)
         return machine_handset();
 }
 
-/* ---- the safe area: the screen less its cutouts, its round corners and the status bar ---- */
+/* ---- the safe area: the screen less its cutouts and the status bar ---- */
 
 /*
         A phone's panel may have a cutout (a camera's notch, a hole) and round corners, and Linux says neither: its panel drivers and
@@ -61,10 +61,11 @@ static int compositor_mobile_handset(void)
         panel the kernel shows as a plain framebuffer. A panel whose tree says nothing has no cutout and square corners.
 
         The panel is the built-in screen's (outputs.c compositor_builtin_panel), or a handset's only screen. Each cutout belongs to the
-        edge of the screen nearest it, as the screen is turned now, and takes its depth from that edge; a corner of radius r takes
-        r(1 - 1/sqrt 2) from each edge, the least that keeps a rectangle's corner inside the arc. The status bar is at least as deep as
-        the cutouts at the top (taskbar_mobile_set), and the room of every window, the home's and the switcher's is the screen less the
-        bar and the rest (compositor_mobile_room).
+        edge of the screen nearest it, as the screen is turned now, and takes its depth from that edge. The corners take no room: a
+        window reaches the screen's sides and foot, its ground clipped by the arcs as the wallpaper is, where taking the r(1 - 1/sqrt 2)
+        that keeps a rectangle inside them from every edge left a band of the Scene's black ground round each app. The status bar is at
+        least as deep as the cutouts at the top (taskbar_mobile_set) and keeps its cells in from the corners (taskbar.c), and the room
+        of every window, the home's and the switcher's is the screen less the bar and the cutouts (compositor_mobile_room).
 */
 #define COMPOSITOR_MOBILE_DSI "/sys/bus/mipi-dsi/devices"
 #define COMPOSITOR_MOBILE_ROOT "/sys/firmware/devicetree/base"
@@ -185,7 +186,7 @@ static void compositor_mobile_safe_of(int at, struct compositor_mobile_safe *saf
 {
         const struct compositor_mobile_panel *panel = &compositor_mobile_panel;
         unsigned int degrees;
-        int x, y, w, h, pw, ph, corner;
+        int x, y, w, h, pw, ph;
 
         memory_zero(safe, sizeof(*safe));
         if (!compositor.mobile || at < 0 || at != compositor_mobile_panel_at())
@@ -194,10 +195,7 @@ static void compositor_mobile_safe_of(int at, struct compositor_mobile_safe *saf
         compositor_output_rect(at, &x, &y, &w, &h);
         degrees = compositor.outputs && at < (int)compositor.outputs ? compositor.output[at].degrees : 0;
         pw = degrees == 90 || degrees == 270 ? h : w, ph = degrees == 90 || degrees == 270 ? w : h;
-        safe->radius = panel->radius;
-        corner = (int)(((long)panel->radius * 29289 + 99999) / 100000);
-        for (int edge = 0; edge < 4; edge++)
-                safe->inset[edge] = corner;
+        safe->radius = panel->radius; // for the status bar's ends alone: the corners take no room of a window's
         for (int k = 0; k < panel->cuts; k++)
         {
                 int a[2], b[2], r[4], far[4], edge = 0;

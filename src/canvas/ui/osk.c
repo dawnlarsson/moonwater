@@ -1055,7 +1055,7 @@ static b32 osk_pin_take(void)
 }
 
 // The keyboard's place: centred across the primary screen, its bottom above the panel (the panel is its own strip); in mobile mode
-// centred across the screen's room and at its foot, clear of the status bar, the cutouts and the round corners (windows_output_room).
+// centred across the screen's room and at its foot, clear of the status bar and the cutouts (windows_output_room).
 // It is asked with the picture it is for (the first one takes it); a keyboard that is up is moved by a count of the placement (moved).
 static void osk_dock(b32 moved)
 {
