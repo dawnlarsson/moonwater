@@ -24133,15 +24133,22 @@ struct ui_page
         struct ui_buffers buffers;
         b32 dirty;
         /* Folded (ui_page_folds: a window too narrow for the column beside the rows): the column is a menu button at the title's start,
-           and its groups a drawer that slides over the body from the start edge, put away by a pick, a press outside it, Escape or
-           Back. The kit's alone (ui_page_drawer_event, which the app's runner hands every event first: struct ui_app's drawer). */
+           and its groups a drawer that slides over the body from the start edge, the body darkened under it as far as it is out. A
+           finger's drag across the rows pulls it out and one back pushes it in, following the finger, and let go it springs out or in
+           by where it is and how fast it went; the menu button brings it out, and a pick, a tap on the body, Escape or Back put it
+           away. The kit's alone (ui_page_drawer_event, which the app's runner hands every event first: struct ui_app's drawer). */
         b32 folded;
         struct ui_rect menu_box;           // the menu button's place in the title's band
         struct ui_iconbutton menu;
-        b32 drawer_open;                   // the drawer is out, or on its way out
-        struct ui_tween drawer;            // how far out it is, 0 to UI_ONE
+        b32 drawer_open;                   // the drawer is out, or on its way out (where it springs to: ui_page_drawer_share)
+        b64 drawer_at;                     // how far out it is, 0 to UI_ONE: where the hand holds it, or where the spring last had it
+        struct ui_spring drawer_spring;    // its way to where it goes, out or in, from where it was let go (the goal less drawer_at)
         struct ui_rect drawer_box;         // where it is now, device pixels: the window's height, from its start edge
-        b32 drawer_eats;                   // a press outside it put it away: the press is the drawer's till it lets go
+        b32 drawer_eats;                   // a press on the body with it out: the press is the drawer's till it lets go (a tap puts it away)
+        int drawer_hand;                   // a finger on the page: UI_DRAWER_DOWN, UI_DRAWER_HELD or UI_DRAWER_NOT, 0 none
+        struct ui_press drawer_press;      // that finger: where it went down, and its reports across, for its speed as it lets go
+        b64 drawer_grab;                   // how far out the drawer was as the finger took it
+        int drawer_grab_x;                 // and where the finger was then, device pixels
         struct ui_list address_to pointed; // the list and the press's act the app last gave ui_page_pointer, for the drawer's presses
         void (*pointed_done)(void);
 };
@@ -24319,17 +24326,41 @@ static b32 ui_page_column_reveal(const struct ui address_to ui, struct ui_page a
         return true;
 }
 
+// A finger on a folded page (struct ui_page's drawer_hand): down and not yet past the slop, the drawer following it, or gone another way.
+#define UI_DRAWER_DOWN 1
+#define UI_DRAWER_HELD 2
+#define UI_DRAWER_NOT 3
+// How dark the body is under the drawer all the way out: the scrim's alpha, of 255, which falls with the drawer's way in.
+#define UI_DRAWER_SCRIM 102
+// The least share of the window the drawer is as wide as, in fifths: on a phone the column's natural width is less than half the screen.
+#define UI_DRAWER_FIFTHS 3
+
+// How far out the drawer is now: where the hand holds it, or where its spring has it on its way to its end (live while it moves).
+static b64 ui_page_drawer_share(struct ui_page address_to p, b32 address_to live)
+{
+        b64 goal = p->drawer_open ? UI_ONE : 0, share;
+
+        if (p->drawer_hand == UI_DRAWER_HELD)
+                return p->drawer_at;
+        if (!ui_spring_at(&p->drawer_spring))
+                return p->drawer_at = goal;
+        *live = 1;
+        share = goal + p->drawer_spring.value[0];
+        return p->drawer_at = share < 0 ? 0 : share > UI_ONE ? UI_ONE : share;
+}
+
 /*
-        The drawer of a folded page, where it is now (its tween's share out): the window's height, as wide as the column at its most with
-        its margin and gutter, and never wider than the window less a finger's target, so a strip of the body is always there to press
-        outside it. The column's place is the drawer's, so the column's hits, keys, scroll and drawing (ui_page_column_hit, ...) are the
-        drawer's; put away, the column has no place at all (its seam at the start edge, its band none) and nothing in the body is its.
+        The drawer of a folded page, where it is now (ui_page_drawer_share): the window's height, as wide as the column at its most with
+        its margin and gutter or UI_DRAWER_FIFTHS of the window, whichever is wider, and never wider than the window less a finger's
+        target, so a strip of the body is always there to press outside it. The column's place is the drawer's, so the column's hits,
+        keys, scroll and drawing (ui_page_column_hit, ...) are the drawer's; put away, the column has no place at all (its seam at the
+        start edge, its band none) and nothing in the body is its.
 */
 static fn ui_page_drawer_place(const struct ui address_to ui, struct ui_page address_to p)
 {
         b32 live = 0;
         int width = ui_px(ui, UI_PAD + UI_COLUMN_MOST + UI_COLUMN_GUTTER), room = p->width - ui_px(ui, UI_TARGET), out, x, top = ui_px(ui, UI_GAP2);
-        int gutter = ui_px(ui, UI_COLUMN_GUTTER), bar = ui_px(ui, UI_SCROLL_WIDTH), pad = ui_px(ui, UI_PAD);
+        int gutter = ui_px(ui, UI_COLUMN_GUTTER), bar = ui_px(ui, UI_SCROLL_WIDTH), pad = ui_px(ui, UI_PAD), share_w = p->width / 5 * UI_DRAWER_FIFTHS;
         b64 share;
 
         // Not folded (a page laid out at its window's width: ui_page_fit), the drawer is in and stays so; a width tried for the
@@ -24337,12 +24368,13 @@ static fn ui_page_drawer_place(const struct ui address_to ui, struct ui_page add
         if (!p->folded)
         {
                 p->drawer_open = p->drawer_eats = false, p->menu_box = (struct ui_rect){0, 0, 0, 0};
-                ui_tween_put(&p->drawer, 0, UI_TWEEN_NUMBER);
+                p->drawer_at = 0, p->drawer_hand = 0, ui_spring_stop(&p->drawer_spring);
                 return;
         }
+        width = width < share_w ? share_w : width;
         width = width > room ? room : width;
         width = width < 1 ? 1 : width;
-        share = ui_tween_at(&p->drawer, &live);
+        share = ui_page_drawer_share(p, &live);
         out = (int)((share * width + UI_ONE / 2) / UI_ONE);
         x = ui_rtl() ? p->width - out : out - width;
         p->drawer_box = (struct ui_rect){x, 0, width, p->height};
@@ -25001,8 +25033,9 @@ static fn ui_paint_into(struct ui address_to ui, unsigned int address_to pixels,
 
 /*
         A folded page's menu button, and its drawer where it is out: a flush plate of the surface's container the window's height, a
-        hairline at its far edge, the column's groups on it as the column draws them. Nothing under it is dimmed: the body stays as it
-        is, and a press on it puts the drawer away. While it slides the picture is due each frame (the kit's busy), the whole of it.
+        hairline at its far edge, the column's groups on it as the column draws them. The rest of the window is darkened under it, as
+        much as it is out (UI_DRAWER_SCRIM all the way), so what a tap there does is plain: it puts the drawer away. While it moves (a
+        finger's or its spring's) the picture is due each frame, the whole of it.
 */
 static fn ui_page_drawer_draw(struct ui address_to ui, struct ui_page address_to p, const struct ui_page_parts address_to parts)
 {
@@ -25015,12 +25048,16 @@ static fn ui_page_drawer_draw(struct ui address_to ui, struct ui_page address_to
         ui->top = 0, ui->bottom = p->height;
         if (p->menu.w > 0 && p->menu.h > 0)
                 ui_iconbutton_draw(ui, &p->menu);
-        (void)ui_tween_at(&p->drawer, &live);
+        (void)ui_page_drawer_share(p, &live);
         ui_page_drawer_place(ui, p);
         if (live)
-                ui_kit.busy = 1, ui_kit_damage_add(0, p->height);
+                ui_kit.busy = 1;
+        if (live || p->drawer_hand == UI_DRAWER_HELD)
+                ui_kit_damage_add(0, p->height);
         if (d->x + d->w <= 0 || d->x >= p->width)
                 return;
+        // The scrim: black, its alpha premultiplied as every tone the kit fills with.
+        ui_round(ui, 0, 0, p->width, p->height, 0, (unsigned int)((p->drawer_at * UI_DRAWER_SCRIM + UI_ONE / 2) >> UI_Q) << 24);
         ui_round(ui, d->x, d->y, d->w, d->h, 0, ui_role(UI_SURFACE_CONTAINER) | 0xff000000u);
         ui_round(ui, ui_rtl() ? d->x : d->x + d->w - ui_px(ui, 1), d->y, ui_px(ui, 1), d->h, 0, ui_role(UI_OUTLINE_VARIANT) | 0xff000000u);
         ui_page_column(ui, p, parts->column_keys, parts->column_off);
@@ -25069,15 +25106,25 @@ static fn ui_page_paint(struct ui address_to ui, struct ui_page address_to p, co
                 ui_page_drawer_draw(ui, p, parts);
 }
 
-// A folded page's drawer brought out or put away: it slides on the kit's ease, and the column's keys are its while it is out.
+// A folded page's drawer sent out or in from where it is, at speed (its share of the way a second, Q30, out positive): it springs there.
+static fn ui_page_drawer_settle(struct ui_page address_to p, b32 open, b64 speed)
+{
+        b32 live = 0;
+        b64 at = ui_page_drawer_share(p, &live);
+
+        p->drawer_hand = 0, p->drawer_open = open;
+        ui_spring_go(&p->drawer_spring, at - (open ? UI_ONE : 0), 0);
+        p->drawer_spring.speed[0] = speed;
+        p->menu.down = p->menu.hover = false;
+        ui_page_redraw(p);
+}
+
+// A folded page's drawer brought out or put away (its menu button, a pick, the keys): the column's keys are its while it is out.
 static fn ui_page_drawer_slide(struct ui_page address_to p, b32 open)
 {
         if (!p->folded || p->drawer_open == open)
                 return;
-        p->drawer_open = open;
-        ui_tween_set(&p->drawer, open ? UI_ONE : 0, ui_paced(250 * UI_MS), &ui_ease);
-        p->menu.down = p->menu.hover = false;
-        ui_page_redraw(p);
+        ui_page_drawer_settle(p, open, 0);
 }
 
 static fn ui_page_drawer_shut(struct ui_page address_to p)
@@ -25086,10 +25133,101 @@ static fn ui_page_drawer_shut(struct ui_page address_to p)
 }
 
 /*
-        A folded page's events, before the app has them (ui_app_run, for an app whose struct ui_app names its page as drawer): the menu
-        button's press brings the drawer out; with it out, Escape (a phone's Back) puts it away, a press outside it puts it away and the
-        rest of that press is the drawer's, and a press in it is the column's (ui_page_pointer, with the list and the act the app gave
-        it last, so a group picked is chosen as a press on the column chooses it, and the drawer goes). True when the event was the
+        Whether a press the app took is a control's or a row's own that a drag across moves (a slider, a switch, a row's grip, its remove
+        button or check, a band of a selection, the body's bar): a finger's drag across is that, not the drawer's.
+*/
+static b32 ui_page_drawer_other(const struct ui_page address_to p)
+{
+        const struct ui_list address_to l = p->pointed;
+
+        if (ui_kit_held || (p->body && p->body->held) || p->column_scroll.held)
+                return true;
+        return l && (l->slide || (l->grab != UI_LIST_GRAB_NONE && l->grab != UI_LIST_GRAB_PRESS && l->grab != UI_LIST_GRAB_DRAG));
+}
+
+/*
+        A finger on a folded page, before the menu button, the column or the app has it: past the slop across more than down, toward the
+        end side (the drawer's way out: right where the window reads from the left) with the drawer in, or either way with it out, the
+        drawer is the finger's and follows it, its press taken from whatever had it; let go, it springs out or in by its speed when that is
+        a throw's (UI_THROW_LEAST) and else by whether it is past half way. Past the slop down more than across it is not the drawer's (the
+        rows' scroll). True when the event was the drawer's.
+*/
+static b32 ui_page_drawer_hand(struct ui address_to ui, struct ui_page address_to p, const struct window_event address_to event, int x, int y)
+{
+        b32 down = (event->flags & WINDOW_KEY_DOWN) != 0, button = event->type == WINDOW_EVENT_BUTTON && event->a == UI_POINTER_LEFT;
+        int dir = ui_rtl() ? -1 : 1, width = p->drawer_box.w > 0 ? p->drawer_box.w : 1;
+
+        if (p->drawer_hand == UI_DRAWER_HELD)
+        {
+                if (event->type == WINDOW_EVENT_MOTION)
+                {
+                        b64 at = p->drawer_grab + (b64)((x - p->drawer_grab_x) * dir) * UI_ONE / width;
+                        ui_press_track(&p->drawer_press, x);
+                        p->drawer_at = at < 0 ? 0 : at > UI_ONE ? UI_ONE : at;
+                        ui_page_redraw(p);
+                        return true;
+                }
+                if (button && !down)
+                {
+                        long speed = (event->flags & WINDOW_KEY_CANCEL) ? 0 : ui_press_velocity(&p->drawer_press, ui_press_now()) * dir;
+                        long least = ui_px(ui, UI_THROW_LEAST), most = ui_px(ui, UI_THROW_MAX);
+                        b32 open = speed >= least || (speed > -least && p->drawer_at >= UI_ONE / 2);
+
+                        speed = speed > most ? most : speed < -most ? -most : speed;
+                        ui_press_end(&p->drawer_press, true);
+                        p->drawer_eats = false, p->pane = open ? 0 : 1;
+                        ui_page_drawer_settle(p, open, (b64)speed * UI_ONE / width);
+                        return true;
+                }
+                return event->type == WINDOW_EVENT_BUTTON;
+        }
+        if (button && down && (event->flags & WINDOW_KEY_TOUCH) && !(event->flags & WINDOW_KEY_CANCEL))
+        {
+                // A finger down on the rows (not the title's band, where the menu button and the search are), or anywhere with it out.
+                p->drawer_hand = p->drawer_open || y >= p->top ? UI_DRAWER_DOWN : 0;
+                ui_press_begin(&p->drawer_press, x, y, 0, true);
+                ui_press_track_start(&p->drawer_press, x);
+                return false;
+        }
+        if (button && !down)
+        {
+                p->drawer_hand = 0;
+                return false;
+        }
+        if (p->drawer_hand != UI_DRAWER_DOWN || event->type != WINDOW_EVENT_MOTION)
+                return false;
+        ui_press_track(&p->drawer_press, x);
+        if (!ui_press_past(ui, p->drawer_press.x, p->drawer_press.y, x, y))
+                return false;
+        {
+                int across = (x - p->drawer_press.x) * dir, along = y - p->drawer_press.y;
+                b32 wide = (across < 0 ? -across : across) > (along < 0 ? -along : along);
+
+                if (!wide || (!p->drawer_open && across <= 0) || (!p->drawer_eats && ui_page_drawer_other(p)))
+                {
+                        p->drawer_hand = UI_DRAWER_NOT;
+                        return false;
+                }
+        }
+        {
+                b32 live = 0;
+                p->drawer_grab = ui_page_drawer_share(p, &live);
+        }
+        p->drawer_at = p->drawer_grab, p->drawer_grab_x = x, p->drawer_hand = UI_DRAWER_HELD;
+        ui_spring_stop(&p->drawer_spring);
+        if (p->pointed)
+                ui_page_let_go(ui, p, p->pointed);
+        p->menu.down = p->menu.hover = false;
+        ui_page_redraw(p);
+        return true;
+}
+
+/*
+        A folded page's events, before the app has them (ui_app_run, for an app whose struct ui_app names its page as drawer): a finger's
+        drag across pulls the drawer out or pushes it in (ui_page_drawer_hand); the menu button's press brings it out; with it out, Escape
+        (a phone's Back) puts it away, a press on the body outside it is the drawer's and puts it away as it lets go (a tap on the
+        darkened body goes no further), and a press in it is the column's (ui_page_pointer, with the list and the act the app gave it
+        last, so a group picked is chosen as a press on the column chooses it, and the drawer goes). True when the event was the
         drawer's and the app does not have it.
 */
 static b32 ui_page_drawer_event(struct ui address_to ui, struct ui_page address_to p, const struct window_event address_to event)
@@ -25098,11 +25236,17 @@ static b32 ui_page_drawer_event(struct ui address_to ui, struct ui_page address_
         int x = event->type == WINDOW_EVENT_MOTION ? event->a : ui_kit.pointer_x, y = event->type == WINDOW_EVENT_MOTION ? event->b : ui_kit.pointer_y;
 
         if (!p->folded || p->card || !p->column_on)
-                return p->drawer_eats = false;
+                return p->drawer_hand = 0, p->drawer_eats = false;
+        if (pointer && ui_page_drawer_hand(ui, p, event, x, y))
+                return true;
         if (p->drawer_eats)
         {
                 if (event->type == WINDOW_EVENT_BUTTON && !down)
+                {
                         p->drawer_eats = false;
+                        if (p->drawer_open)
+                                p->pane = 1, ui_page_drawer_shut(p);
+                }
                 return pointer;
         }
         if (event->type == WINDOW_EVENT_KEY)
@@ -25133,7 +25277,7 @@ static b32 ui_page_drawer_event(struct ui address_to ui, struct ui_page address_
         {
                 if (event->type != WINDOW_EVENT_BUTTON || !down)
                         return event->type == WINDOW_EVENT_BUTTON;
-                p->pane = 1, p->drawer_eats = true, ui_page_drawer_shut(p);
+                p->drawer_eats = true;
                 return true;
         }
         if (!p->pointed || !p->pointed_done)
