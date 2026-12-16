@@ -3094,6 +3094,15 @@ static void compositor_press_at(unsigned int code, int down)
                 }
                 compositor_assist_close();
         }
+        // On a phone a press anywhere off the keyboard on the screen puts it away and lets its field go (compositor_osk_dismiss), and
+        // goes on as it would have.
+        if (down && compositor.mobile && compositor.osk_shown)
+        {
+                int kb = compositor_osk_row();
+
+                if (kb >= 0 && !compositor_in_row(kb, compositor.pointer_x, compositor.pointer_y))
+                        compositor_osk_dismiss();
+        }
         if (!compositor_minimize_press(code, down))
                 compositor_button(code, down);
 }

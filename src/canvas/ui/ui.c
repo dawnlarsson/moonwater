@@ -27358,6 +27358,8 @@ static fn ui_app_popup_done(struct ui_app address_to app, int choice)
                 ui_app_changed(app);
 }
 
+static b32 ui_fields_blur(void); // below, with the fields: the compositor's blur lets every field's hold go
+
 static int ui_app_run(struct ui_app address_to app)
 {
         struct windows address_to table;
@@ -27442,6 +27444,13 @@ static int ui_app_run(struct ui_app address_to app)
                         app->pass();
                 while (running && windows_event(app->own, &event))
                 {
+                        // The compositor blurred the window (a tap off the keyboard on a phone): no field of it has the keys now.
+                        if (event.type == WINDOW_EVENT_BLUR)
+                        {
+                                if (ui_fields_blur())
+                                        ui_app_changed(app);
+                                continue;
+                        }
                         ui_event_context(&event);
                         if (app->popup)
                                 ui_app_popup_done(app, ui_popmenu_scroll(app->popup, &event));
@@ -27959,6 +27968,68 @@ struct ui_drop
         char name[UI_DROP_NAME];
 };
 
+/*
+        A hold on a window's count of focused fields (the table's field[row]): while a window that has the keys counts one, the keyboard on
+        the screen comes up for a hand with no keys of its own (manage.c compositor_osk_sync). A field holds it while it has the keys
+        (ui_field_focus), and so may a surface that takes typing as a field does (the terminal's cells). The kit keeps a list of the holds
+        it has given, so that the compositor's blur (WINDOW_EVENT_BLUR: on a phone, a tap off the keyboard) lets every one go and puts its
+        holder's focus down (ui_fields_blur). The list is as long as the holds are many.
+*/
+struct ui_field_hold
+{
+        unsigned int counted;             // the window row (plus one) whose table count holds it, 0 none
+        struct windows address_to table;  // the table that count is in
+        b32 address_to focused;           // its holder's focus, put down by a blur
+};
+static struct ui_field_hold address_to address_to ui_fields_held;
+static positive ui_fields_held_room, ui_fields_held_count;
+
+// The hold taken (on, for the window own) or given back; focused is its holder's focus, which a blur puts down.
+static void ui_field_hold_set(struct ui_field_hold address_to h, const struct window_row address_to own, b32 address_to focused, b32 on)
+{
+        struct windows address_to table = on && own ? own->table : null;
+        unsigned int row = table ? own->row + 1 : 0;
+
+        if (h->counted && (h->counted != row || h->table != table))
+        {
+                if (h->table->field[h->counted - 1])
+                        h->table->field[h->counted - 1]--;
+                h->counted = 0;
+        }
+        if (row && !h->counted)
+                table->field[row - 1]++, h->counted = row, h->table = table;
+        h->focused = focused;
+        // Listed while it counts, once; let go of the list when it no longer does.
+        for (positive at = 0; at < ui_fields_held_count; at++)
+                if (ui_fields_held[at] == h)
+                {
+                        if (!h->counted)
+                                ui_fields_held[at] = ui_fields_held[--ui_fields_held_count];
+                        return;
+                }
+        if (h->counted && array_store_reserve(ui_fields_held, ui_fields_held_room, ui_fields_held_count, ui_fields_held_count + 1, 16))
+                ui_fields_held[ui_fields_held_count++] = h;
+}
+
+// The compositor blurred the window (WINDOW_EVENT_BLUR): every hold is given back and its holder's focus put down, so no field has the
+// keys and the keyboard on the screen goes. True when one was held (the picture is due).
+static b32 ui_fields_blur(void)
+{
+        b32 any = ui_fields_held_count != 0;
+
+        while (ui_fields_held_count)
+        {
+                struct ui_field_hold address_to h = ui_fields_held[ui_fields_held_count - 1];
+
+                if (h->focused)
+                        address_to h->focused = false;
+                ui_field_hold_set(h, null, h->focused, false);
+                if (ui_fields_held_count && ui_fields_held[ui_fields_held_count - 1] == h)
+                        ui_fields_held_count--;
+        }
+        return any;
+}
+
 struct ui_text
 {
         struct doc doc;
@@ -27967,8 +28038,7 @@ struct ui_text
         int mode;
         const struct doc_keymap address_to keymap;
         const struct window_row address_to own; // the window, for the clipboard
-        unsigned int counted;                   // the window row (plus one) whose table count of focused fields holds this field, 0 none
-        struct windows address_to counted_table; // the table that count is in (ui_field_focus)
+        struct ui_field_hold hold;              // its hold on the window's count of focused fields while it has the keys (ui_field_focus)
         const char address_to placeholder;
         const char address_to comment;          // a line comment, for the comment command
         b32 focused, read_only, wrap, numbers;
@@ -28049,6 +28119,13 @@ static const struct doc_keymap address_to ui_text_keymap(void)
 // A widget over text (length bytes, kept by the caller while it lives: a field's typed text is the widget's own).
 static b32 ui_text_open(struct ui_text address_to t, int mode, const p8 address_to text, p64 length, const struct doc_keymap address_to keymap)
 {
+        // A text opened again over one that held the window's count gives the hold back first (the list knows it by its place alone).
+        for (positive at = 0; at < ui_fields_held_count; at++)
+                if (ui_fields_held[at] == &t->hold)
+                {
+                        ui_field_hold_set(&t->hold, null, null, false);
+                        break;
+                }
         memory_zero(t, sizeof(*t));
         if (!doc_open(&t->doc, text, length))
                 return false;
@@ -28082,16 +28159,7 @@ static fn ui_view_field(struct ui_control address_to c, struct ui_text address_t
 
 static void ui_field_focus(struct ui_text address_to t, b32 focused)
 {
-        struct windows address_to table = t->own ? t->own->table : null;
-        unsigned int row = table && focused ? t->own->row + 1 : 0;
-        if (t->counted && (t->counted != row || t->counted_table != table))
-        {
-                if (t->counted_table->field[t->counted - 1])
-                        t->counted_table->field[t->counted - 1]--;
-                t->counted = 0;
-        }
-        if (row && !t->counted)
-                table->field[row - 1]++, t->counted = row, t->counted_table = table;
+        ui_field_hold_set(&t->hold, t->own, &t->focused, focused);
         t->focused = focused;
 }
 
@@ -28099,7 +28167,7 @@ static b32 ui_field_open(struct ui_text address_to t, const struct window_row ad
 {
         positive length = text ? string_length((string_address)text) : 0;
         // The open clears the field (ui_text_open zeroes it), so what it counted is given back first.
-        if (t->counted)
+        if (t->hold.counted)
                 ui_field_focus(t, false);
         if (!ui_text_open(t, UI_TEXT_FIELD, (const p8 address_to)(text ? text : ""), length, ui_text_keymap()))
                 return false;
