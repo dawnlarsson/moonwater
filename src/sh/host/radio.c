@@ -2295,7 +2295,10 @@ static COLD fn radio_filter_build(net_filter address_to filter)
         static const p32 netlink_options[] = {NETLINK_ADD_MEMBERSHIP,
                                               RADIO_NETLINK_DROP_MEMBERSHIP,
                                               NETLINK_EXT_ACK};
-        const p32 eapol[] = {(p32)network_order_16(ETH_P_PAE)};
+        //      EAPOL's packet socket is made with no protocol, hearing
+        //      nothing until its bind names EAPOL and the link together
+        //      (net_packet_open); made with EAPOL's it is let be as well.
+        const p32 eapol[] = {0, (p32)network_order_16(ETH_P_PAE)};
         positive count = array_count(plain);
         positive call;
         positive family;
@@ -2425,9 +2428,13 @@ static DEAD_END COLD fn radio_station_run(b32 channel, bipolar broker, p8 addres
         bool confined;
 
         radio_station = channel;
+        //      The SoC's serial is read before the filter, which opens no
+        //      file: the join gives a card with a random address the
+        //      machine's own (host_own_address).
         confined = system_call_5(syscall(prctl), PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0) == 0 &&
                    system_call(syscall(getppid)) == broker &&
-                   descriptors_close_outside(3, kept, 1) && radio_station_confine();
+                   descriptors_close_outside(3, kept, 1) && host_own_serial() >= 0 &&
+                   radio_station_confine();
         if (confined)
                 failed = nl80211_join(ssid, ssid_length, pass, pass_length, force,
                                       address_of link);
@@ -2555,8 +2562,10 @@ static DEAD_END COLD fn radio_broker(b32 told, p8 address_to ssid, positive ssid
         b32 ends[2];
         bipolar broker = system_call(syscall(getpid));
         bipolar station;
+        bipolar got;
         positive raw = 0;
         bool joined = false;
+        bool ended = false;
 
         if (host_lock_file(RADIO_KEEPER_PATH, HOST_FILE_SETLK, null) < 0 ||
             system_call_4(syscall(socketpair), AF_UNIX,
@@ -2585,9 +2594,14 @@ static DEAD_END COLD fn radio_broker(b32 told, p8 address_to ssid, positive ssid
                 ready = network_wait_readable_until(ends[0], address_of deadline);
                 if (!ready)
                         continue;
-                if (ready < 0 ||
-                    socket_receive(ends[0], address_of ask, sizeof(ask), MSG_DONTWAIT, null,
-                                   null) != (bipolar)sizeof(ask))
+                if (ready < 0)
+                        break;
+                got = socket_receive(ends[0], address_of ask, sizeof(ask), MSG_DONTWAIT, null,
+                                     null);
+                //      The station holds its end until it exits: an end of
+                //      the channel is a station already on its way out.
+                ended = !got;
+                if (got != (bipolar)sizeof(ask))
                         break;
                 if (ask.what == RADIO_ASK_JOINED && told >= 0)
                 {
@@ -2616,8 +2630,19 @@ static DEAD_END COLD fn radio_broker(b32 told, p8 address_to ssid, positive ssid
                         break;
         }
         system_close(ends[0]);
-        system_call_2(syscall(kill), (positive)station, SIGKILL);
+        if (!ended)
+                system_call_2(syscall(kill), (positive)station, SIGKILL);
         (void)system_wait4_retry(station, address_of raw, 0, null);
+        //      A station that ended before its status says how: the signal
+        //      that ended it, SIGSYS for a call its filter refuses.
+        if (told >= 0)
+        {
+                b64 status = ended && (raw & 0x7f) && (raw & 0x7f) != 0x7f
+                                 ? WIFI_REFUSE_SIGNAL - (b64)(raw & 0x7f)
+                                 : WIFI_REFUSE_APART;
+
+                (void)system_write_all((positive)told, address_of status, sizeof(status));
+        }
         //      A station that ended of its own -- the link went -- leaves
         //      nothing kept. One that died (a signal, its filter) left a link
         //      whose keys nobody keeps: wifi.kept stays, so the machine's next
@@ -2761,6 +2786,27 @@ static COLD bipolar radio_heard_refused(const radio_heard address_to heard,
                               networks[at].pass_length == 64, address_of plan);
 }
 
+/* A station that ended on a signal before it said how its join went, in
+   words: SIGSYS is a call its confinement refuses, SIGSEGV and SIGBUS a
+   fault in it; any other is named by its number alone. */
+static string_address radio_join_signal(bipolar signal)
+{
+        static p8 words[160];
+        p8 number[24];
+
+        bipolar_into_string(number, signal);
+        radio_line(words, sizeof(words),
+                   (string_address) "was not joined: the confined Wi-Fi station was ended by "
+                                    "signal ",
+                   number,
+                   signal == SIGSYS ? (string_address) ", a call its confinement refuses"
+                   : signal == SIGSEGV || signal == SIGBUS
+                       ? (string_address) ", a fault in it"
+                       : (string_address) "",
+                   null, null);
+        return (string_address)words;
+}
+
 static string_address radio_join_words(bipolar failed)
 {
         static p8 words[48];
@@ -2818,6 +2864,8 @@ static string_address radio_join_words(bipolar failed)
                : failed == WIFI_REFUSE_APART
                    ? (string_address) "was not joined: the confined Wi-Fi station ended "
                                       "without a word"
+               : failed < WIFI_REFUSE_SIGNAL && failed >= WIFI_REFUSE_SIGNAL - 64
+                   ? radio_join_signal(WIFI_REFUSE_SIGNAL - failed)
                : failed == WIFI_REFUSE_UNSTARTED
                    ? (string_address) "was not joined: the join could not be started on this "
                                       "machine"
@@ -2833,6 +2881,7 @@ static bool radio_join_told(bipolar failed)
                failed == -121 || failed == -113 ||
                (failed >= WIFI_REFUSE_FIRST && failed <= WIFI_REFUSE_LAST) ||
                failed == WIFI_REFUSE_CONFINE || failed == WIFI_REFUSE_APART ||
+               (failed < WIFI_REFUSE_SIGNAL && failed >= WIFI_REFUSE_SIGNAL - 64) ||
                (failed <= -1000 && failed > -1000 - 65536);
 }
 

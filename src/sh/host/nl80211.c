@@ -421,23 +421,43 @@ static COLD bipolar nl80211_station(nl80211 address_to session, p32 index,
         made a locally administered unicast address. A machine with no SoC
         serial has none: its radios keep what their drivers gave them.
         Written most significant byte first, as an Ethernet address is.
+
+        The serial is read once in a process and kept (host_own_serial): the
+        join's station asks for its address under a filter that opens no
+        file, so it reads the serial before it is confined, and a read there
+        would be its death (SIGSYS for openat).
 */
 #define HOST_OWN_SERIAL "/sys/devices/soc0/serial_number"
 
+static p8 host_own_serial_text[80];
+static bipolar host_own_serial_length = -1;
+
+static COLD bipolar host_own_serial(void)
+{
+        if (host_own_serial_length < 0)
+        {
+                bipolar got = host_read_kernel((string_address)HOST_OWN_SERIAL,
+                                               host_own_serial_text,
+                                               sizeof(host_own_serial_text));
+
+                host_own_serial_length = got > 0 ? got : 0;
+        }
+        return host_own_serial_length;
+}
+
 static COLD bool host_own_address(string_address purpose, p8 address_to into)
 {
-        p8 serial[80];
         p8 full[32];
-        bipolar got = host_read_kernel((string_address)HOST_OWN_SERIAL, serial, sizeof(serial));
+        bipolar got = host_own_serial();
         crypto_sha256 hash;
 
         //      A serial of zeros is one the fuses were never given.
-        if (got <= 0 || !array_any(at, (positive)got, serial[at] != '0'))
+        if (got <= 0 || !array_any(at, (positive)got, host_own_serial_text[at] != '0'))
                 return false;
         crypto_sha256_open(address_of hash);
         digest_write(address_of hash, (p8 address_to) "moonwater-address-v1", 20);
         digest_write(address_of hash, purpose, string_length(purpose) + 1);
-        digest_write(address_of hash, serial, (positive)got);
+        digest_write(address_of hash, host_own_serial_text, (positive)got);
         digest_close(address_of hash, full);
         memory_copy(into, full, 6);
         into[0] = (p8)((into[0] & 0xfc) | 0x02);
@@ -751,6 +771,9 @@ static COLD fn wifi_caps_merge(wifi_rsn_caps address_to into, const wifi_rsn_cap
 //      And the broker could not start: the keeper's lock, its channel or the
 //      station's fork failed, so nothing was asked of the air (radio_broker).
 #define WIFI_REFUSE_UNSTARTED (-70103)
+//      A station ended by a signal before its status: this less the signal's
+//      number, 1 to 64 (radio_broker).
+#define WIFI_REFUSE_SIGNAL (-70200)
 
 /* What a join asks of an access point: the key management suite (2, 6 or
    8), the protection it asks for, and the PSK suite it may try when WPA3
@@ -1690,7 +1713,7 @@ static COLD bipolar wifi_handshake(wifi_link address_to link)
 
         It fails closed: a kernel that will not take the filter joins nothing
         (WIFI_REFUSE_CONFINE), and a station that ends without a status is
-        WIFI_REFUSE_APART.
+        WIFI_REFUSE_SIGNAL less the signal that ended it, or WIFI_REFUSE_APART.
 */
 #define RADIO_KEEPER_PATH NET_STATE_DIR "/wifi.keeper"
 #define RADIO_KEPT_PATH NET_STATE_DIR "/wifi.kept"

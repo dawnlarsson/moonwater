@@ -41,6 +41,35 @@ Times are UTC unless a `+02:00` follows. Commit times are the author dates in
 
 ## Log
 
+### MW-2026-235: the Wi-Fi station's filter is let make its EAPOL packet socket with no protocol, as the socket is now made
+
+| | |
+|---|---|
+| Status | Confinement changed, 2026-12-16, the commit that adds this entry (`git log -S 'MW-2026-235' -- incident_response.md`), which also carries the change |
+| Class | none exploitable: a sandbox's filter brought in line with the calls its program makes; availability (no join at all) |
+| Attacker | none: the change is the station's own call, and what a protocol-0 packet socket can do the station could already do |
+| Moonwater exposure window | none widened past what the station had: its `bind` was never argument-checked (a filter cannot read the address it points at), so an EAPOL socket could always be bound to another ethertype |
+| Tests that fail without it | none in the tree (the wifi lane needs an image with hwsim). Seen on toco (aarch64, ath10k): every join answered "the confined Wi-Fi station ended without a word"; with `print-fatal-signals` the kernel showed SIGSYS with `x8` 56 (openat of `/sys/devices/soc0/serial_number`), and once that was read before the filter, SIGSYS with `x8` 198 (socket, `AF_PACKET`, `SOCK_DGRAM \| SOCK_CLOEXEC`, protocol 0) |
+
+**What it was.** The station (`radio_station_run`, src/sh/host/radio.c) joins under a seccomp filter that kills it for any
+call outside its list (`radio_filter_build`). Two calls added since the filter was written were outside it, on every
+machine and architecture: `8f6faa026` made `net_packet_open` create its socket with protocol 0 and name the ethertype at the
+bind, so the ARP probe hears its own link only, and the EAPOL socket shares that function, where the filter took only
+`htons(ETH_P_PAE)`; and `a110eb06c` gave a card with a random address the machine's own address, read from the SoC's serial
+inside the station, which opens a file. The phone was the first machine to join with both in.
+
+**The change.** `socket(AF_PACKET, SOCK_DGRAM, 0)` is allowed beside `socket(AF_PACKET, SOCK_DGRAM, htons(ETH_P_PAE))`,
+the type still checked against `SOCK_NONBLOCK | SOCK_CLOEXEC` and every other family, type and protocol still killed. A
+packet socket made with no protocol hears nothing until it is bound. The serial is read once per process
+(`host_own_serial`, src/sh/host/nl80211.c), and the station reads it before it confines itself, so the filter still opens no
+file. A station that ends on a signal before its status now says which (`WIFI_REFUSE_SIGNAL`, SIGSYS as "a call its
+confinement refuses"), so the next call outside the filter is told rather than silent.
+
+**Still open.** The station's `bind` is still unchecked; a check would need the address copied where the filter can see it
+(a `SECCOMP_RET_USER_NOTIF` broker), which nothing here has. The wifi lane (`sh test/run wifi`, an image with hwsim)
+should have caught both, since every hwsim join opens the EAPOL socket and hwsim's addresses are locally administered: it
+is the run to make on a fresh image.
+
 ### MW-2026-234: a network's sign-in page, the first web page the machine reads and acts on by itself, is hostile input
 
 | | |
