@@ -88,6 +88,11 @@
 #define DSP_READDIR_SIZE (4 + DSP_DIRECTORY_NAME + 4)
 #define DSP_STAT_SIZE 96
 
+//      What a name may open as: a regular file, a directory, or either.
+#define DSP_AS_FILE 0
+#define DSP_AS_DIRECTORY 1
+#define DSP_AS_EITHER 2
+
 typedef struct
 {
         p64 pointer;
@@ -171,6 +176,8 @@ typedef struct
         positive answer_room;
         positive answer_length;
         p64 unsupported;                        // the methods already said to be unsupported
+        p64 answered;                           // calls answered since the last attach
+        p64 failed;                             // of them, answered with an error
 } dsp_service;
 
 /* Where a name the DSP asks for may be found: its place in the phone's own
@@ -340,9 +347,10 @@ static bool dsp_string(const dsp_view address_to view)
 }
 
 /* A name of the phone's tree resolved beneath the directory its place is
-   in here: opened read-only (a directory when asked for one), through no
-   link that leaves it and no magic link. Its handle, or -1. */
-static bipolar dsp_resolve(string_address name, bool directory)
+   in here: opened read-only as a regular file, a directory or either, as
+   asked, through no link that leaves it and no magic link. Its handle, or
+   -1. */
+static bipolar dsp_resolve(string_address name, p8 as)
 {
         p8 rest[HOST_PATH_ROOM];
         positive kept = 0;
@@ -387,7 +395,7 @@ static bipolar dsp_resolve(string_address name, bool directory)
                         p64 flags;
                         p64 mode;
                         p64 resolve;
-                } how = {O_RDONLY | O_CLOEXEC | O_NOFOLLOW | (directory ? O_DIRECTORY : 0), 0,
+                } how = {O_RDONLY | O_CLOEXEC | O_NOFOLLOW | (as == DSP_AS_DIRECTORY ? O_DIRECTORY : 0), 0,
                          SYSTEM_RESOLVE_BENEATH | SYSTEM_RESOLVE_NO_MAGICLINKS};
                 dsp_facts facts;
                 bipolar root;
@@ -405,10 +413,11 @@ static bipolar dsp_resolve(string_address name, bool directory)
                 system_close(root);
                 if (file < 0)
                         return -1;
-                if (!directory &&
+                if (as != DSP_AS_DIRECTORY &&
                     (system_call_5(syscall(statx), (positive)file, (positive) "", 0x1000, 0x1,
                                    (positive)address_of facts) < 0 ||
-                     (facts.mode & 0170000) != 0100000))
+                     ((facts.mode & 0170000) != 0100000 &&
+                      (as == DSP_AS_FILE || (facts.mode & 0170000) != 0040000))))
                 {
                         system_close(file);
                         return -1;
@@ -420,19 +429,19 @@ static bipolar dsp_resolve(string_address name, bool directory)
 
 /* A name as fopen_with_env and stat look for it: a whole name in the
    phone's tree, else in each directory of its search path in turn. */
-static bipolar dsp_find(string_address name, const string_address address_to search, bool directory)
+static bipolar dsp_find(string_address name, const string_address address_to search, p8 as)
 {
         p8 whole[HOST_PATH_ROOM];
 
         if (name[0] == '/')
-                return dsp_resolve(name, directory);
+                return dsp_resolve(name, as);
         for (positive at = 0; search && search[at]; at++)
         {
                 bipolar file;
 
                 if (!host_join(whole, sizeof(whole), search[at], "/", name))
                         continue;
-                file = dsp_resolve((string_address)whole, directory);
+                file = dsp_resolve((string_address)whole, as);
                 if (file >= 0)
                         return file;
         }
@@ -667,10 +676,10 @@ static p32 dsp_files_call(dsp_service address_to service, p32 method, const p8 a
                                 string_equals(variable, "ADSP_LIBRARY_PATH")   ? dsp_library_path
                                 : string_equals(variable, "ADSP_AVS_CFG_PATH") ? dsp_settings_path
                                                                                : null,
-                                false);
+                                DSP_AS_EITHER);
                 if (file < 0)
                 {
-                        dsp_said("not found: ", name, null);
+                        dsp_said("not found (fopen): ", name, null);
                         return DSP_NOT_FOUND;
                 }
                 number = dsp_open_add(service, file, false);
@@ -694,11 +703,15 @@ static p32 dsp_files_call(dsp_service address_to service, p32 method, const p8 a
                 lengths[0] = directory ? 8 : DSP_STAT_SIZE;
                 if (!dsp_answer_lay(service, lengths, 1, answer))
                         return DSP_NO_MEMORY;
-                file = directory ? dsp_resolve((string_address)views[1].bytes, true)
-                                 : dsp_find((string_address)views[1].bytes, dsp_library_path, false);
+                //      stat answers for a directory as for a file: the
+                //      sensors' registry is one, and is stat'ed before it is
+                //      listed.
+                file = directory ? dsp_resolve((string_address)views[1].bytes, DSP_AS_DIRECTORY)
+                                 : dsp_find((string_address)views[1].bytes, dsp_library_path, DSP_AS_EITHER);
                 if (file < 0)
                 {
-                        dsp_said("not found: ", (string_address)views[1].bytes, null);
+                        dsp_said(directory ? "not found (opendir): " : "not found (stat): ",
+                                 (string_address)views[1].bytes, null);
                         return DSP_NOT_FOUND;
                 }
                 if (directory)
@@ -858,6 +871,8 @@ static fn dsp_serve(dsp_service address_to service)
         }
         dsp_said("attached to the ADSP's sensors domain", null, null);
         service->answer_length = 0;
+        service->answered = 0;
+        service->failed = 0;
         for (;;)
         {
                 //      The packed buffers of the next call have the room
@@ -881,7 +896,15 @@ static fn dsp_serve(dsp_service address_to service)
                 got = dsp_invoke(service->device, DSP_LISTENER, 4, arguments, 2, 2);
                 if (got != 0)
                 {
-                        dsp_said_number("the DSP went away: ", (p64)(got < 0 ? -got : got), null);
+                        p8 failed[24];
+                        byte_cursor cursor = byte_cursor_open(failed, sizeof(failed));
+
+                        byte_cursor_put_u64(address_of cursor, service->failed);
+                        if (!byte_cursor_terminate(address_of cursor))
+                                failed[0] = end;
+                        dsp_said_number("the DSP went away after calls answered: ", service->answered, null);
+                        dsp_said("of them failed: ", (string_address)failed, null);
+                        dsp_said_number("the error: ", (p64)(got < 0 ? -got : got), null);
                         return;
                 }
                 context = came[0];
@@ -899,6 +922,8 @@ static fn dsp_serve(dsp_service address_to service)
                         continue;
                 }
                 result = dsp_call_answer(service, came[1], came[2], came[3]);
+                service->answered++;
+                service->failed += result != 0;
         }
 }
 
