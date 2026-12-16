@@ -131,6 +131,36 @@
 
 #define IFNAME_SIZE 16
 
+/*
+        A client held to one link. A captive portal is a question about one
+        network: whether the Wi-Fi just joined intercepts traffic, and what
+        its sign-in page says. Asked over whatever the routing table prefers
+        it is a question about another network -- the cable, a VPN, mobile
+        data -- and a sign-in sent that way gives the person's form to a
+        host that never asked for it. So while net_bound_device names a link,
+        every socket the DNS and HTTP clients open is bound to it
+        (SO_BINDTODEVICE, which an unprivileged socket not yet bound may set
+        since Linux 5.7, so the confined child can) and a socket that will
+        not bind is not used: nothing leaves by another way. And while
+        net_bound_resolver names a server, the HTTP client asks it, over that
+        link, in place of resolv.conf and the DNS over TLS setting, because a
+        portal's network answers names only through its own server until the
+        person has signed in. Both are set in the process that will fork the
+        confined child and are what that child inherits; nothing else sets
+        them.
+*/
+static p8 net_bound_device[IFNAME_SIZE];
+static p32 net_bound_resolver;
+
+static bool net_socket_bind(bipolar handle)
+{
+        positive length = string_length(net_bound_device);
+
+        return !length ||
+               socket_option_set((b32)handle, SOL_SOCKET, SO_BINDTODEVICE,
+                                 net_bound_device, (p32)length) >= 0;
+}
+
 //      Every field here is the machine's own byte order.
 typedef struct
 {
@@ -1816,6 +1846,8 @@ static COLD bipolar dns_stream_connect_until(
 
         if (handle < 0)
                 return -1;
+        if (!net_socket_bind(handle))
+                goto failed;
 
         status = socket_connect((b32)handle, where, sizeof *where);
         if (status < 0 && status != -EINPROGRESS && status != -EALREADY &&
@@ -2147,6 +2179,11 @@ static COLD bipolar dns_query_once(p32 server, p16 port, string_address name,
 
         if (handle < 0)
                 return DNS_NO_SERVER;
+        if (!net_socket_bind(handle))
+        {
+                socket_close((b32)handle);
+                return DNS_NO_SERVER;
+        }
 
         dns_bind_random_port((b32)handle);
 
@@ -12465,6 +12502,11 @@ static bipolar http_stream_open(p32 host, p16 port, positive seconds)
 
         if (handle < 0)
                 return HTTP_NO_ROUTE;
+        if (!net_socket_bind(handle))
+        {
+                socket_close((b32)handle);
+                return HTTP_NO_ROUTE;
+        }
         /* TLS Finished and the HTTP request are consecutive small writes.
            Each is already framed into one send; waiting for an ACK to batch
            the next would add Nagle/delayed-ACK latency to a ready request. */
@@ -15232,6 +15274,10 @@ static p32 http_lookup_wanted(string_address host)
 
         if (string_to_host(host) >= 0 || http_host_loopback(host))
                 return http_lookup(host);
+        if (net_bound_resolver)
+                return dns_resolve_at(net_bound_resolver, DNS_PORT, host,
+                                      address_of ip, 3) == DNS_OK
+                           ? ip : 0;
         return dns_resolve_wanted((string_address) "/etc/resolv.conf", host,
                                   address_of ip, 3) == DNS_OK
                    ? ip : 0;
@@ -15824,6 +15870,10 @@ static COLD fn net_filter_build(net_filter address_to filter, bool clock)
         static const p32 kinds[] = {SOCK_STREAM, SOCK_DGRAM};
         static const p32 protocols[] = {0};
         static const p32 socket_level[] = {SO_RCVTIMEO, SO_SNDTIMEO};
+        //      A client held to one link (net_bound_device) binds each
+        //      socket it opens to it, and nothing else may.
+        static const p32 bound_level[] = {SO_RCVTIMEO, SO_SNDTIMEO,
+                                          SO_BINDTODEVICE};
         static const p32 clock_level[] = {SO_RCVTIMEO, SO_SNDTIMEO,
                                           NET_APART_SO_TIMESTAMPNS,
                                           NET_APART_SO_TIMESTAMPING};
@@ -15866,6 +15916,9 @@ static COLD fn net_filter_build(net_filter address_to filter, bool clock)
         if (clock)
                 net_filter_require(filter, 2, ~(p32)0, clock_level,
                                    array_count(clock_level));
+        else if (net_bound_device[0])
+                net_filter_require(filter, 2, ~(p32)0, bound_level,
+                                   array_count(bound_level));
         else
                 net_filter_require(filter, 2, ~(p32)0, socket_level,
                                    array_count(socket_level));
@@ -16551,6 +16604,8 @@ static COLD p32 http_lookup_apart(string_address host)
 #define DHCP_OPTION_ASK 55
 #define DHCP_OPTION_RENEWAL 58
 #define DHCP_OPTION_REBINDING 59
+//      RFC 8910: the network's captive-portal API, a URI (src/net/portal.c).
+#define DHCP_OPTION_PORTAL 114
 #define DHCP_OPTION_END 255
 
 #define DHCP_FLAG_BROADCAST 0x8000
@@ -16577,6 +16632,11 @@ typedef struct
         p32 seconds;
         p32 renewal;
         p32 rebinding;
+        //      Option 114 (RFC 8910), as the server wrote it and terminated:
+        //      the captive-portal API's URI, or nothing. One piece of an
+        //      option is at most 255 bytes and RFC 8910 gives this option
+        //      one; a value split over pieces is not taken.
+        p8 portal[256];
 } dhcp_lease;
 
 /* One record down the answer pipe of an exchange run apart: the outcome and
@@ -16725,13 +16785,13 @@ static COLD positive dhcp_build(p8 address_to into, positive room, p8 kind,
 
         //      What we would like to be told, which a server may ignore, and
         //      the end. Short packets are dropped by some servers and by some
-        //      switches, so the 261 bytes at most written here are padded to
+        //      switches, so the 262 bytes at most written here are padded to
         //      the length everything accepts. A DECLINE or a RELEASE asks for
         //      nothing: RFC 2131's table 5 says MUST NOT to a parameter list
         //      in either.
-        static const p8 ask[] = {DHCP_OPTION_ASK, 3, DHCP_OPTION_MASK,
+        static const p8 ask[] = {DHCP_OPTION_ASK, 4, DHCP_OPTION_MASK,
                                  DHCP_OPTION_ROUTER, DHCP_OPTION_DNS,
-                                 DHCP_OPTION_END};
+                                 DHCP_OPTION_PORTAL, DHCP_OPTION_END};
 
         if (kind == DHCP_DECLINE || kind == DHCP_RELEASE)
                 into[at] = DHCP_OPTION_END;
@@ -16767,6 +16827,10 @@ typedef struct
 {
         p8 first[4];
         positive length;
+        //      The pieces, and where the first one's value is: an option
+        //      that is read whole (DHCP_OPTION_PORTAL) and came in one.
+        positive pieces;
+        const p8 address_to at;
 } dhcp_gathered;
 
 /* One region's options into the gathered pieces: -1 when a length runs past
@@ -16826,6 +16890,8 @@ static COLD bipolar dhcp_walk(p8 address_to region, positive size,
                 //      The first four bytes of the option, over every piece
                 //      of it, and the length of all of them.
                 before = gathered[option].length;
+                if (!gathered[option].pieces++)
+                        gathered[option].at = byte_reader_here(&value);
                 gathered[option].length += byte_reader_left(&value);
                 taken = before < 4 ? min(byte_reader_left(&value), 4 - before)
                                    : 0;
@@ -16897,6 +16963,22 @@ static COLD bipolar dhcp_read(p8 address_to packet, positive size, p32 transacti
                                 network_load_32(one->first);
         }
 
+        /* The portal's URI only as one piece of visible ASCII, which a URI
+           is; anything else is no URI and is left out, not the lease. */
+        {
+                dhcp_gathered address_to one = gathered + DHCP_OPTION_PORTAL;
+                positive length = one->pieces == 1 ? one->length : 0;
+                bool visible = length && length < sizeof parsed.portal;
+
+                for (positive at = 0; visible && at < length; at++)
+                        visible = one->at[at] > ' ' && one->at[at] < 0x7f;
+                if (visible)
+                {
+                        memory_copy(parsed.portal, one->at, length);
+                        parsed.portal[length] = end;
+                }
+        }
+
         if (!parsed_kind || !dhcp_mask_valid(parsed.mask))
                 return -1;
 
@@ -16932,6 +17014,8 @@ static COLD fn dhcp_lease_merge(dhcp_lease address_to lease,
                 if (value)
                         *(p32 *)((p8 *)lease + dhcp_fields[i].offset) = value;
         }
+        if (fresh->portal[0])
+                memory_copy(lease->portal, fresh->portal, sizeof lease->portal);
 }
 
 /* What a server may hand out. The address, the router and the prefix the mask
@@ -17011,6 +17095,7 @@ static COLD bool dhcp_lease_take(dhcp_lease address_to lease,
                 next.router = 0;
                 next.nameserver = 0;
                 next.seconds = 0;
+                next.portal[0] = end;
         }
         if (!dhcp_lease_acknowledge(address_of next, answer) ||
             !dhcp_lease_usable(address_of next))
