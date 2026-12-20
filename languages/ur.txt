@@ -59,6 +59,7 @@
 # machine-made 2026-12-13 (the taskbar's Scenes switch), not yet read by a person: =Taskbar Scenes
 # machine-made 2026-12-13 (the taskbar's end padding), not yet read by a person: =Taskbar end padding (pixels)
 # machine-made 2026-12-14 (mobile mode), not yet read by a person: =Mobile mode =Every window fills the screen, and home is the apps
+# machine-made 2026-12-20 (drag, desktop icons, screen sharing, Waterlink and missing Settings rows), not yet read by a person: drag_copy drag_drop drag_items drag_link_desktop drag_move drag_not_allowed icons_eject icons_new_shortcut icons_open icons_remove settings_link_switched_off share_asks share_refuse share_scene share_scene_of share_screen share_screen_of share_stop share_stop_all share_the_screen share_with_sound =Add a TLS anchor (certificate file) =Add an SSH key (label, then the public key) =Automatic brightness =Block a TLS key (SHA-256 or file) =How long a dark screen waits before the phone sleeps =How long the screen stays on without a touch =How long to hold the power key for its long press =Public route =Rotation lock =Whether a plugged-in phone sleeps when its screen is off
 @language ur
 @name اردو
 @translated machine
@@ -114,6 +115,12 @@ calendar_month_sep	b600	ستمبر
 calendar_month_year	9cd1	%1$s %2$d
 calendar_notifications	190f	اطلاعات
 calendar_now	ef0f	ابھی
+drag_copy	3664	کاپی
+drag_drop	24ac	چھوڑیں
+drag_items	40d7	%u اشیاء
+drag_link_desktop	1e02	ڈیسک ٹاپ پر لنک بنائیں
+drag_move	2a34	منتقل کریں
+drag_not_allowed	3e62	اجازت نہیں
 editor_changed_on_disk	3e0f	ڈسک پر تبدیل ہو گیا: Ctrl+R اسے دوبارہ پڑھتا ہے
 editor_closes_unsaved	fcb8	بغیر محفوظ کیے بند کرتا ہے
 editor_encoding_bom	c0d7	BOM کے ساتھ UTF-8
@@ -250,8 +257,11 @@ files_undone	4da3	%d واپس لیے گئے
 files_unreadable	986c	اس فولڈر کو پڑھنے کی اجازت نہیں
 files_up	5940	اوپر
 files_view	aa18	منظر
+icons_eject	ea96	نکالیں
 icons_missing	0207	غائب
-icons_new_shortcut	1371	نیا شارٹ کٹ
+icons_new_shortcut	b396	ڈیسک ٹاپ شارٹ کٹ شامل کریں
+icons_open	10e9	کھولیں
+icons_remove	3ca7	ڈیسک ٹاپ سے ہٹائیں
 installer_apps_about	af1b	سسٹم لکھے جانے کے بعد یہ نئے سسٹم پر انسٹال ہوتی ہیں۔
 installer_apps_head	0024	ایپس شامل کریں
 installer_apps_offline	ff16	ایپس شامل کرنے کے لیے انٹرنیٹ سے جڑیں۔
@@ -550,6 +560,7 @@ settings_link_show	e2fc	کوڈ دکھائیں
 settings_link_speakers	b343	اسپیکر
 settings_link_speakers_about	7f20	اس کی آواز اس مشین کے اسپیکروں پر چلانا
 settings_link_stop	0c69	جوڑنا روکیں
+settings_link_switched_off	c8bd	بند ہے
 settings_link_type	978e	دوسری مشین کا کوڈ لکھیں
 settings_link_up	5940	بھیجے گئے
 settings_map_drag	125f	اسکرین رکھنے کے لیے چھوڑ دیں
@@ -673,7 +684,17 @@ settings_unknown	9fb9	نامعلوم
 settings_used_of	58fb	%1$s / %2$s
 settings_verb_hint	05aa	فعل [آرگیومنٹس]
 settings_virtual_refused	4202	ایک ورچوئل ڈیوائس اسے آن نہیں کر سکتی: مشین سے جڑا کی بورڈ یا ماؤس استعمال کریں، یا root ٹرمینل میں moonwater ssh
+share_asks	0e79	%s دیکھنا چاہتا ہے:
+share_refuse	ccee	شیئر نہ کریں
+share_scene	aa40	منظر %d
+share_scene_of	54f6	منظر %1$d، اسکرین %2$d
+share_screen	a510	پوری اسکرین
+share_screen_of	0cf7	اسکرین %1$d، %2$s
+share_stop	d9c2	%2$s کے ساتھ %1$s کی شیئرنگ بند کریں
+share_stop_all	7c7e	تمام شیئرنگ بند کریں
+share_the_screen	1220	اسکرین
 share_what_plays	fcd8	جو چل رہا ہے
+share_with_sound	d164	%s، اس کی آواز کے ساتھ
 share_your_microphone	53da	آپ کا مائیکروفون
 share_your_speakers	9244	آپ کے اسپیکر
 shortcut_again	a614	اس نام کا شارٹ کٹ ڈیسک ٹاپ پر موجود ہے: اسے بدلنے کے لیے دوبارہ کریں، یا پہلے اس کا نام بدلیں
@@ -784,7 +805,9 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =Accent	ccd7	نمایاں رنگ
 =Accent colour (rrggbb or reset)	53aa	نمایاں رنگ (rrggbb یا reset)
 =Accessibility	d09f	رسائی
+=Add a TLS anchor (certificate file)	570f	TLS اینکر شامل کریں (سرٹیفکیٹ فائل)
 =Add a key (label, then the public key)	e2e3	کلید شامل کریں (لیبل، پھر عوامی کلید)
+=Add an SSH key (label, then the public key)	77dd	SSH کلید شامل کریں (لیبل، پھر پبلک کلید)
 =Airplane mode	3b8a	ہوائی جہاز موڈ
 =All commands	4a42	تمام کمانڈز
 =Allow recording	f7e5	ریکارڈنگ کی اجازت دیں
@@ -797,12 +820,14 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =Audio modem	0ccb	آڈیو موڈیم
 =Authenticated time (NTS)	e533	تصدیق شدہ وقت (NTS)
 =Automatic	6784	خودکار
+=Automatic brightness	58e3	خودکار چمک
 =Automatic shows it when no keyboard is plugged in	a05a	خودکار اسے تب دکھاتا ہے جب کوئی کی بورڈ نہ لگا ہو
 =Background	0abd	پس منظر
 =Battery	e12e	بیٹری
 =Battery health	1240	Battery health
 =Battery shown	2a23	دکھائی گئی بیٹری
 =Battery time	0f6b	Battery time
+=Block a TLS key (SHA-256 or file)	97f5	TLS کلید بلاک کریں (SHA-256 یا فائل)
 =Bluetooth	14bd	Bluetooth
 =Boost	a6cc	Boost
 =Boot	38f5	بوٹ
@@ -855,8 +880,11 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =Hold the pointer still to click	e349	کلک کرنے کے لیے پوائنٹر کو ساکن رکھیں
 =Host key fingerprint	2398	ہوسٹ کلید کا فنگر پرنٹ
 =How fast the pointer follows the mouse	0a45	پوائنٹر ماؤس کے ساتھ کتنا تیز چلے
+=How long a dark screen waits before the phone sleeps	1348	فون سلیپ ہونے سے پہلے بند اسکرین کتنی دیر انتظار کرے
 =How long it stays large after a shake	82a0	ہلانے کے بعد کتنی دیر بڑا رہے
+=How long the screen stays on without a touch	5345	بغیر چھوئے اسکرین کتنی دیر آن رہے
 =How long to hold a finger to right-click	b301	دائیں کلک کے لیے انگلی کتنی دیر رکھیں
+=How long to hold the power key for its long press	dd84	لانگ پریس کے لیے پاور بٹن کتنی دیر دبائے رکھیں
 =How many times a second a held key repeats	acd0	دبی ہوئی کلید ایک سیکنڈ میں کتنی بار دہرائے
 =How much it shrinks while held	e457	دبانے کے دوران کتنا سکڑے
 =How much shaking makes the pointer grow	b625	کتنا ہلانے سے پوائنٹر بڑا ہو
@@ -944,6 +972,7 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =Public IPv6	0b39	عوامی IPv6
 =Public address discovery (HTTPS)	937e	عوامی پتے کی دریافت (HTTPS)
 =Public address discovery (STUN)	7691	عوامی پتے کی دریافت (STUN)
+=Public route	2e0d	عوامی راستہ
 =Purge unconnected links	5c67	غیر منسلک مشینیں ہٹائیں
 =Quick settings	d0f9	فوری ترتیبات
 =Refresh rate	bf6e	ریفریش ریٹ
@@ -955,6 +984,7 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =Root login	6cd4	root لاگ ان
 =Root may log in by a key of the list, and by nothing else	a430	root فہرست کی کسی کلید سے لاگ ان ہو سکتا ہے، اور کسی اور چیز سے نہیں
 =Rotation	777f	گردش
+=Rotation lock	765a	گردش کا تالا
 =Rubber band	9c42	ربڑ بینڈ اثر
 =SSH	7b31	SSH
 =SSH server	9b60	SSH سرور
@@ -1054,6 +1084,7 @@ wallpaper_unsynced	da83	منتخب وال پیپر حاصل نہیں ہو سکے
 =Waterlink	6560	Waterlink
 =What a swipe in from this edge does	faab	اس کنارے سے سوائپ کیا کرتا ہے
 =Where Canvas draws: on the GPU, or the processor. What the card does now is under it	7544	Canvas کہاں بناتا ہے: GPU پر یا پروسیسر پر۔ کارڈ ابھی کیا کر رہا ہے نیچے ہے
+=Whether a plugged-in phone sleeps when its screen is off	d848	آیا پلگ لگا فون اسکرین بند ہونے پر سلیپ ہو
 =White edged in black, or the reverse	cd63	سفید سیاہ کنارے کے ساتھ، یا الٹ
 =Wi-Fi	0ec1	Wi-Fi
 =Wi-Fi IP address	9026	Wi-Fi کا IP پتہ

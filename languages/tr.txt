@@ -58,6 +58,7 @@
 # machine-made 2026-12-13 (the taskbar's Scenes switch), not yet read by a person: =Taskbar Scenes
 # machine-made 2026-12-13 (the taskbar's end padding), not yet read by a person: =Taskbar end padding (pixels)
 # machine-made 2026-12-14 (mobile mode), not yet read by a person: =Mobile mode =Every window fills the screen, and home is the apps
+# machine-made 2026-12-20 (drag, desktop icons, screen sharing, Waterlink and missing Settings rows), not yet read by a person: drag_copy drag_drop drag_items drag_link_desktop drag_move drag_not_allowed icons_eject icons_new_shortcut icons_open icons_remove settings_link_switched_off share_asks share_refuse share_scene share_scene_of share_screen share_screen_of share_stop share_stop_all share_the_screen share_with_sound =Add a TLS anchor (certificate file) =Add an SSH key (label, then the public key) =Automatic brightness =Block a TLS key (SHA-256 or file) =How long a dark screen waits before the phone sleeps =How long the screen stays on without a touch =How long to hold the power key for its long press =Public route =Rotation lock =Whether a plugged-in phone sleeps when its screen is off
 @language tr
 @name Türkçe
 @translated machine
@@ -113,6 +114,12 @@ calendar_month_sep	b600	Eylül
 calendar_month_year	9cd1	%1$s %2$d
 calendar_notifications	190f	Bildirimler
 calendar_now	ef0f	az önce
+drag_copy	3664	Kopyala
+drag_drop	24ac	Bırak
+drag_items	40d7	%u öğe
+drag_link_desktop	1e02	Masaüstüne bağla
+drag_move	2a34	Taşı
+drag_not_allowed	3e62	İzin verilmiyor
 editor_changed_on_disk	3e0f	diskte değişti: Ctrl+R yeniden okur
 editor_closes_unsaved	fcb8	kaydedilmemiş değişiklikleri atıp kapatır
 editor_encoding_bom	c0d7	BOM'lu UTF-8
@@ -249,8 +256,11 @@ files_undone	4da3	%d geri alındı
 files_unreadable	986c	Bu klasörü okuma izni yok
 files_up	5940	Yukarı
 files_view	aa18	Görünüm
+icons_eject	ea96	Çıkar
 icons_missing	0207	eksik
-icons_new_shortcut	1371	Yeni kısayol
+icons_new_shortcut	b396	Masaüstü kısayolu ekle
+icons_open	10e9	Aç
+icons_remove	3ca7	Masaüstünden kaldır
 installer_apps_about	af1b	Sistem yazıldıktan sonra yeni sisteme kurulurlar.
 installer_apps_head	0024	Uygulama ekle
 installer_apps_offline	ff16	Uygulama eklemek için internete bağlanın.
@@ -549,6 +559,7 @@ settings_link_show	e2fc	Bir kod göster
 settings_link_speakers	b343	Hoparlörler
 settings_link_speakers_about	7f20	Sesini bu makinenin hoparlörlerinden çalmak
 settings_link_stop	0c69	Eşleştirmeyi durdur
+settings_link_switched_off	c8bd	Kapalı
 settings_link_type	978e	Başka bir makinenin kodunu yaz
 settings_link_up	5940	Giden
 settings_map_drag	125f	Ekranı yerleştirmek için bırakın
@@ -672,7 +683,17 @@ settings_unknown	9fb9	bilinmiyor
 settings_used_of	58fb	%1$s / %2$s
 settings_verb_hint	05aa	FİİL [ARGÜMANLAR]
 settings_virtual_refused	4202	sanal bir aygıt bunu açamaz: makineye takılı bir klavye veya fare kullanın ya da bir root terminalinde moonwater ssh
+share_asks	0e79	%s şunu görmek istiyor:
+share_refuse	ccee	Paylaşma
+share_scene	aa40	Sahne %d
+share_scene_of	54f6	Sahne %1$d, ekran %2$d
+share_screen	a510	Tüm ekran
+share_screen_of	0cf7	Ekran %1$d, %2$s
+share_stop	d9c2	%1$s paylaşımını %2$s ile durdur
+share_stop_all	7c7e	Tüm paylaşımları durdur
+share_the_screen	1220	ekran
 share_what_plays	fcd8	çalan sesi
+share_with_sound	d164	%s, sesiyle birlikte
 share_your_microphone	53da	mikrofonunuzu
 share_your_speakers	9244	hoparlörlerinizi
 shortcut_again	a614	Masaüstünde bu adda bir kısayol var: değiştirmek için yeniden yapın ya da önce onu yeniden adlandırın
@@ -783,7 +804,9 @@ wallpaper_unsynced	da83	Seçilmiş duvar kağıtları indirilemedi
 =Accent	ccd7	Vurgu
 =Accent colour (rrggbb or reset)	53aa	Vurgu rengi (rrggbb veya reset)
 =Accessibility	d09f	Erişilebilirlik
+=Add a TLS anchor (certificate file)	570f	TLS çapası ekle (sertifika dosyası)
 =Add a key (label, then the public key)	e2e3	Anahtar ekle (etiket, sonra açık anahtar)
+=Add an SSH key (label, then the public key)	77dd	SSH anahtarı ekle (etiket, ardından açık anahtar)
 =Airplane mode	3b8a	Uçak modu
 =All commands	4a42	Tüm komutlar
 =Allow recording	f7e5	Kayda izin ver
@@ -796,12 +819,14 @@ wallpaper_unsynced	da83	Seçilmiş duvar kağıtları indirilemedi
 =Audio modem	0ccb	Ses modemi
 =Authenticated time (NTS)	e533	Doğrulanmış zaman (NTS)
 =Automatic	6784	Otomatik
+=Automatic brightness	58e3	Otomatik parlaklık
 =Automatic shows it when no keyboard is plugged in	a05a	Otomatik, takılı klavye yokken onu gösterir
 =Background	0abd	Arka plan
 =Battery	e12e	Pil
 =Battery health	1240	Battery health
 =Battery shown	2a23	Gösterilen pil
 =Battery time	0f6b	Battery time
+=Block a TLS key (SHA-256 or file)	97f5	TLS anahtarını engelle (SHA-256 veya dosya)
 =Bluetooth	14bd	Bluetooth
 =Boost	a6cc	Boost
 =Boot	38f5	Açılış
@@ -854,8 +879,11 @@ wallpaper_unsynced	da83	Seçilmiş duvar kağıtları indirilemedi
 =Hold the pointer still to click	e349	Tıklamak için işaretçiyi sabit tutun
 =Host key fingerprint	2398	Ana makine anahtarı parmak izi
 =How fast the pointer follows the mouse	0a45	İşaretçinin fareyi ne kadar hızlı izlediği
+=How long a dark screen waits before the phone sleeps	1348	Kararan ekranın telefon uyumadan önce ne kadar bekleyeceği
 =How long it stays large after a shake	82a0	Sallamadan sonra ne kadar büyük kaldığı
+=How long the screen stays on without a touch	5345	Dokunulmadan ekranın ne kadar açık kalacağı
 =How long to hold a finger to right-click	b301	Sağ tıklama için parmağın ne kadar tutulacağı
+=How long to hold the power key for its long press	dd84	Uzun basış için güç tuşunun ne kadar basılı tutulacağı
 =How many times a second a held key repeats	acd0	Basılı tuşun saniyede kaç kez tekrarladığı
 =How much it shrinks while held	e457	Basılı tutulurken ne kadar küçüldüğü
 =How much shaking makes the pointer grow	b625	İşaretçiyi büyütmek için ne kadar sallamak gerektiği
@@ -943,6 +971,7 @@ wallpaper_unsynced	da83	Seçilmiş duvar kağıtları indirilemedi
 =Public IPv6	0b39	Genel IPv6
 =Public address discovery (HTTPS)	937e	Genel adres keşfi (HTTPS)
 =Public address discovery (STUN)	7691	Genel adres keşfi (STUN)
+=Public route	2e0d	Genel rota
 =Purge unconnected links	5c67	Bağlı olmayan makineleri temizle
 =Quick settings	d0f9	Hızlı ayarlar
 =Refresh rate	bf6e	Yenileme hızı
@@ -954,6 +983,7 @@ wallpaper_unsynced	da83	Seçilmiş duvar kağıtları indirilemedi
 =Root login	6cd4	Root girişi
 =Root may log in by a key of the list, and by nothing else	a430	Root listedeki bir anahtarla girebilir, başka hiçbir şeyle değil
 =Rotation	777f	Döndürme
+=Rotation lock	765a	Döndürme kilidi
 =Rubber band	9c42	Lastik bant efekti
 =SSH	7b31	SSH
 =SSH server	9b60	SSH sunucusu
@@ -1053,6 +1083,7 @@ wallpaper_unsynced	da83	Seçilmiş duvar kağıtları indirilemedi
 =Waterlink	6560	Waterlink
 =What a swipe in from this edge does	faab	Bu kenardan içeri kaydırmanın ne yaptığı
 =Where Canvas draws: on the GPU, or the processor. What the card does now is under it	7544	Canvas nerede çizer: GPU'da mı işlemcide mi. Kartın şu an ne yaptığı altında
+=Whether a plugged-in phone sleeps when its screen is off	d848	Şarja takılı telefonun ekran kapalıyken uyuyup uyumayacağı
 =White edged in black, or the reverse	cd63	Siyah kenarlı beyaz ya da tersi
 =Wi-Fi	0ec1	Wi-Fi
 =Wi-Fi IP address	9026	Wi-Fi IP adresi

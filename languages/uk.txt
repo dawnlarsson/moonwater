@@ -58,6 +58,7 @@
 # machine-made 2026-12-13 (the taskbar's Scenes switch), not yet read by a person: =Taskbar Scenes
 # machine-made 2026-12-13 (the taskbar's end padding), not yet read by a person: =Taskbar end padding (pixels)
 # machine-made 2026-12-14 (mobile mode), not yet read by a person: =Mobile mode =Every window fills the screen, and home is the apps
+# machine-made 2026-12-20 (drag, desktop icons, screen sharing, Waterlink and missing Settings rows), not yet read by a person: drag_copy drag_drop drag_items drag_link_desktop drag_move drag_not_allowed icons_eject icons_new_shortcut icons_open icons_remove settings_link_switched_off share_asks share_refuse share_scene share_scene_of share_screen share_screen_of share_stop share_stop_all share_the_screen share_with_sound =Add a TLS anchor (certificate file) =Add an SSH key (label, then the public key) =Automatic brightness =Block a TLS key (SHA-256 or file) =How long a dark screen waits before the phone sleeps =How long the screen stays on without a touch =How long to hold the power key for its long press =Public route =Rotation lock =Whether a plugged-in phone sleeps when its screen is off
 @language uk
 @name Українська
 @translated machine
@@ -113,6 +114,12 @@ calendar_month_sep	b600	вересень
 calendar_month_year	9cd1	%1$s %2$d
 calendar_notifications	190f	Сповіщення
 calendar_now	ef0f	щойно
+drag_copy	3664	Копіювати
+drag_drop	24ac	Помістити
+drag_items	40d7	Об'єктів: %u
+drag_link_desktop	1e02	Ярлик на робочий стіл
+drag_move	2a34	Перемістити
+drag_not_allowed	3e62	Недопустимо
 editor_changed_on_disk	3e0f	змінено на диску: Ctrl+R читає знову
 editor_closes_unsaved	fcb8	закриває, відкидаючи незбережені зміни
 editor_encoding_bom	c0d7	UTF-8 з BOM
@@ -249,8 +256,11 @@ files_undone	4da3	Скасовано: %d
 files_unreadable	986c	Цю теку не можна читати
 files_up	5940	Вгору
 files_view	aa18	Вигляд
+icons_eject	ea96	Вилучити
 icons_missing	0207	відсутній
-icons_new_shortcut	1371	Новий ярлик
+icons_new_shortcut	b396	Додати ярлик на робочий стіл
+icons_open	10e9	Відкрити
+icons_remove	3ca7	Прибрати з робочого столу
 installer_apps_about	af1b	Вони встановлюються в нову систему після її запису.
 installer_apps_head	0024	Додати застосунки
 installer_apps_offline	ff16	Під'єднайтеся до інтернету, щоб додати застосунки.
@@ -549,6 +559,7 @@ settings_link_show	e2fc	Показати код
 settings_link_speakers	b343	Динаміки
 settings_link_speakers_about	7f20	Відтворювати його звук через динаміки цієї машини
 settings_link_stop	0c69	Зупинити сполучення
+settings_link_switched_off	c8bd	Вимкнено
 settings_link_type	978e	Ввести код іншої машини
 settings_link_up	5940	Надіслано
 settings_map_drag	125f	Відпустіть, щоб розмістити екран
@@ -672,10 +683,20 @@ settings_unknown	9fb9	невідомо
 settings_used_of	58fb	%1$s / %2$s
 settings_verb_hint	05aa	ДІЄСЛОВО [АРГУМЕНТИ]
 settings_virtual_refused	4202	віртуальний пристрій не може це ввімкнути: клавіатура чи миша машини, або moonwater ssh у терміналі root
+share_asks	0e79	%s просить показати:
+share_refuse	ccee	Не ділитися
+share_scene	aa40	Сцена %d
+share_scene_of	54f6	Сцена %1$d, екран %2$d
+share_screen	a510	Увесь екран
+share_screen_of	0cf7	Екран %1$d, %2$s
+share_stop	d9c2	Зупинити показ %1$s для %2$s
+share_stop_all	7c7e	Зупинити весь показ
+share_the_screen	1220	екрана
 share_what_plays	fcd8	те, що грає
+share_with_sound	d164	%s, зі звуком
 share_your_microphone	53da	ваш мікрофон
 share_your_speakers	9244	ваші динаміки
-shortcut_again	a614	Ярлик із такою назвою вже є на робочому столі: зробіть це ще раз, щоб замінити його, або спершу перейменуйте той
+shortcut_again	a614	Ярлик із такою назвою вже є на робочому столі: повторіть для заміни або спершу перейменуйте той
 shortcut_failed	8cb0	Не вдалося створити ярлик
 shortcut_gone	c76b	Його не існує: ярлик на нього не створюється
 shortcut_made	1398	Ярлик на робочому столі
@@ -783,7 +804,9 @@ wallpaper_unsynced	da83	Не вдалося завантажити добірк�
 =Accent	ccd7	Акцент
 =Accent colour (rrggbb or reset)	53aa	Колір акценту (rrggbb або reset)
 =Accessibility	d09f	Спеціальні можливості
+=Add a TLS anchor (certificate file)	570f	Додати якір TLS (файл сертифіката)
 =Add a key (label, then the public key)	e2e3	Додати ключ (мітка, потім відкритий ключ)
+=Add an SSH key (label, then the public key)	77dd	Додати ключ SSH (мітка, потім відкритий ключ)
 =Airplane mode	3b8a	Режим польоту
 =All commands	4a42	Усі команди
 =Allow recording	f7e5	Дозволити запис
@@ -796,12 +819,14 @@ wallpaper_unsynced	da83	Не вдалося завантажити добірк�
 =Audio modem	0ccb	Аудіомодем
 =Authenticated time (NTS)	e533	Автентифікований час (NTS)
 =Automatic	6784	Автоматично
+=Automatic brightness	58e3	Автоматична яскравість
 =Automatic shows it when no keyboard is plugged in	a05a	Автоматично показується, коли клавіатуру не під'єднано
 =Background	0abd	Тло
 =Battery	e12e	Батарея
 =Battery health	1240	Battery health
 =Battery shown	2a23	Показувана батарея
 =Battery time	0f6b	Battery time
+=Block a TLS key (SHA-256 or file)	97f5	Заблокувати ключ TLS (SHA-256 або файл)
 =Bluetooth	14bd	Bluetooth
 =Boost	a6cc	Boost
 =Boot	38f5	Завантаження
@@ -854,8 +879,11 @@ wallpaper_unsynced	da83	Не вдалося завантажити добірк�
 =Hold the pointer still to click	e349	Тримайте вказівник нерухомо, щоб клацнути
 =Host key fingerprint	2398	Відбиток ключа хоста
 =How fast the pointer follows the mouse	0a45	Як швидко вказівник рухається за мишею
+=How long a dark screen waits before the phone sleeps	1348	Скільки вимкнений екран чекає перед сном телефону
 =How long it stays large after a shake	82a0	Скільки він лишається великим після струшування
+=How long the screen stays on without a touch	5345	Скільки екран залишається увімкненим без дотику
 =How long to hold a finger to right-click	b301	Скільки тримати палець для правого клацання
+=How long to hold the power key for its long press	dd84	Скільки утримувати кнопку живлення для довгого натискання
 =How many times a second a held key repeats	acd0	Скільки разів на секунду повторюється утримувана клавіша
 =How much it shrinks while held	e457	Наскільки він стискається під час натискання
 =How much shaking makes the pointer grow	b625	Скільки треба трусити, щоб вказівник виріс
@@ -943,6 +971,7 @@ wallpaper_unsynced	da83	Не вдалося завантажити добірк�
 =Public IPv6	0b39	Публічний IPv6
 =Public address discovery (HTTPS)	937e	Виявлення публічної адреси (HTTPS)
 =Public address discovery (STUN)	7691	Виявлення публічної адреси (STUN)
+=Public route	2e0d	Публічний маршрут
 =Purge unconnected links	5c67	Видалити непідключені комп'ютери
 =Quick settings	d0f9	Швидкі налаштування
 =Refresh rate	bf6e	Частота оновлення
@@ -954,6 +983,7 @@ wallpaper_unsynced	da83	Не вдалося завантажити добірк�
 =Root login	6cd4	Вхід для root
 =Root may log in by a key of the list, and by nothing else	a430	Root може увійти за ключем зі списку й більше ніяк
 =Rotation	777f	Поворот
+=Rotation lock	765a	Блокування повороту
 =Rubber band	9c42	Ефект гумки
 =SSH	7b31	SSH
 =SSH server	9b60	SSH-сервер
@@ -1053,6 +1083,7 @@ wallpaper_unsynced	da83	Не вдалося завантажити добірк�
 =Waterlink	6560	Waterlink
 =What a swipe in from this edge does	faab	Що робить жест від цього краю
 =Where Canvas draws: on the GPU, or the processor. What the card does now is under it	7544	Де малює Canvas: на GPU чи на процесорі. Що робить карта зараз — нижче
+=Whether a plugged-in phone sleeps when its screen is off	d848	Чи засинає під'єднаний телефон, коли екран вимкнено
 =White edged in black, or the reverse	cd63	Білий із чорною облямівкою або навпаки
 =Wi-Fi	0ec1	Wi-Fi
 =Wi-Fi IP address	9026	IP-адреса Wi-Fi

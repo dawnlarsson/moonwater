@@ -53,6 +53,12 @@ calendar_month_sep	b600	September
 calendar_month_year	9cd1	%1$s %2$d
 calendar_notifications	190f	Notifications
 calendar_now	ef0f	just now
+drag_copy	3664	Copy
+drag_drop	24ac	Drop
+drag_items	40d7	%u items
+drag_link_desktop	1e02	Link to Desktop
+drag_move	2a34	Move
+drag_not_allowed	3e62	Not allowed
 editor_changed_on_disk	3e0f	changed on disk: Ctrl+R reads it again
 editor_closes_unsaved	fcb8	closes the unsaved changes
 editor_encoding_bom	c0d7	UTF-8 with BOM
@@ -189,8 +195,11 @@ files_undone	4da3	%d undone
 files_unreadable	986c	This folder may not be read
 files_up	5940	Up
 files_view	aa18	View
+icons_eject	ea96	Eject
 icons_missing	0207	missing
-icons_new_shortcut	1371	New shortcut
+icons_new_shortcut	b396	Add desktop shortcut
+icons_open	10e9	Open
+icons_remove	3ca7	Remove from desktop
 installer_apps_about	af1b	They are installed on the new system once it is written.
 installer_apps_head	0024	Add apps
 installer_apps_offline	ff16	Connect to the internet to add apps.
@@ -488,6 +497,7 @@ settings_link_show	e2fc	Show a code
 settings_link_speakers	b343	Speakers
 settings_link_speakers_about	7f20	Play its sound on this machine's speakers
 settings_link_stop	0c69	Stop pairing
+settings_link_switched_off	c8bd	Switched off
 settings_link_type	978e	Type another machine's code
 settings_link_up	5940	Up
 settings_map_drag	125f	Let go to place the screen
@@ -611,7 +621,17 @@ settings_unknown	9fb9	unknown
 settings_used_of	58fb	%1$s / %2$s
 settings_verb_hint	05aa	VERB [ARGUMENTS]
 settings_virtual_refused	4202	a virtual device cannot turn this on: use a keyboard or mouse plugged into the machine, or moonwater ssh in a root terminal
+share_asks	0e79	%s asks to see:
+share_refuse	ccee	Don't share
+share_scene	aa40	Scene %d
+share_scene_of	54f6	Scene %1$d, screen %2$d
+share_screen	a510	Entire screen
+share_screen_of	0cf7	Screen %1$d, %2$s
+share_stop	d9c2	Stop sharing %1$s with %2$s
+share_stop_all	7c7e	Stop all sharing
+share_the_screen	1220	the screen
 share_what_plays	fcd8	what plays
+share_with_sound	d164	%s, with its sound
 share_your_microphone	53da	your microphone
 share_your_speakers	9244	your speakers
 shortcut_again	a614	A shortcut of this name is on the desktop: do it again to replace it, or rename that one first
@@ -722,7 +742,9 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =Accent	ccd7	Accent
 =Accent colour (rrggbb or reset)	53aa	Accent colour (rrggbb or reset)
 =Accessibility	d09f	Accessibility
+=Add a TLS anchor (certificate file)	570f	Add a TLS anchor (certificate file)
 =Add a key (label, then the public key)	e2e3	Add a key (label, then the public key)
+=Add an SSH key (label, then the public key)	77dd	Add an SSH key (label, then the public key)
 =Airplane mode	3b8a	Airplane mode
 =All commands	4a42	All commands
 =Allow recording	f7e5	Allow recording
@@ -735,12 +757,14 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =Audio modem	0ccb	Audio modem
 =Authenticated time (NTS)	e533	Authenticated time (NTS)
 =Automatic	6784	Automatic
+=Automatic brightness	58e3	Automatic brightness
 =Automatic shows it when no keyboard is plugged in	a05a	Automatic shows it when no keyboard is plugged in
 =Background	0abd	Background
 =Battery	e12e	Battery
 =Battery health	1240	Battery health
 =Battery shown	2a23	Battery shown
 =Battery time	0f6b	Battery time
+=Block a TLS key (SHA-256 or file)	97f5	Block a TLS key (SHA-256 or file)
 =Bluetooth	14bd	Bluetooth
 =Boost	a6cc	Boost
 =Boot	38f5	Boot
@@ -793,8 +817,11 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =Hold the pointer still to click	e349	Hold the pointer still to click
 =Host key fingerprint	2398	Host key fingerprint
 =How fast the pointer follows the mouse	0a45	How fast the pointer follows the mouse
+=How long a dark screen waits before the phone sleeps	1348	How long a dark screen waits before the phone sleeps
 =How long it stays large after a shake	82a0	How long it stays large after a shake
+=How long the screen stays on without a touch	5345	How long the screen stays on without a touch
 =How long to hold a finger to right-click	b301	How long to hold a finger to right-click
+=How long to hold the power key for its long press	dd84	How long to hold the power key for its long press
 =How many times a second a held key repeats	acd0	How many times a second a held key repeats
 =How much it shrinks while held	e457	How much it shrinks while held
 =How much shaking makes the pointer grow	b625	How much shaking makes the pointer grow
@@ -882,6 +909,7 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =Public IPv6	0b39	Public IPv6
 =Public address discovery (HTTPS)	937e	Public address discovery (HTTPS)
 =Public address discovery (STUN)	7691	Public address discovery (STUN)
+=Public route	2e0d	Public route
 =Purge unconnected links	5c67	Purge unconnected links
 =Quick settings	d0f9	Quick settings
 =Refresh rate	bf6e	Refresh rate
@@ -893,6 +921,7 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =Root login	6cd4	Root login
 =Root may log in by a key of the list, and by nothing else	a430	Root may log in by a key of the list, and by nothing else
 =Rotation	777f	Rotation
+=Rotation lock	765a	Rotation lock
 =Rubber band	9c42	Rubber band
 =SSH	7b31	SSH
 =SSH server	9b60	SSH server
@@ -992,6 +1021,7 @@ wallpaper_unsynced	da83	The curated wallpapers could not be fetched
 =Waterlink	6560	Waterlink
 =What a swipe in from this edge does	faab	What a swipe in from this edge does
 =Where Canvas draws: on the GPU, or the processor. What the card does now is under it	7544	Where Canvas draws: on the GPU, or the processor. What the card does now is under it
+=Whether a plugged-in phone sleeps when its screen is off	d848	Whether a plugged-in phone sleeps when its screen is off
 =White edged in black, or the reverse	cd63	White edged in black, or the reverse
 =Wi-Fi	0ec1	Wi-Fi
 =Wi-Fi IP address	9026	Wi-Fi IP address

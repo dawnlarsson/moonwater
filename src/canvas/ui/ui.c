@@ -4432,7 +4432,7 @@ static const p32 doc_break_ranges[] = {
 // A language file may be this long; a longer one is read as far as it goes and the rest is English.
 #define LANGUAGE_FILE_MOST (96u << 10)
 // The slots of the keyed lines (a power of two), of which three quarters are filled at most.
-#define LANGUAGE_KEYED 512u
+#define LANGUAGE_KEYED 1024u
 #define LANGUAGE_LISTENERS 8
 #define LANGUAGE_ARGUMENTS 9
 // English's own code, packed as windows_language_code packs it: the same as no language kept.

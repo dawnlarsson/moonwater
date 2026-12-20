@@ -58,6 +58,7 @@
 # machine-made 2026-12-13 (the taskbar's Scenes switch), not yet read by a person: =Taskbar Scenes
 # machine-made 2026-12-13 (the taskbar's end padding), not yet read by a person: =Taskbar end padding (pixels)
 # machine-made 2026-12-14 (mobile mode), not yet read by a person: =Mobile mode =Every window fills the screen, and home is the apps
+# machine-made 2026-12-20 (drag, desktop icons, screen sharing, Waterlink and missing Settings rows), not yet read by a person: drag_copy drag_drop drag_items drag_link_desktop drag_move drag_not_allowed icons_eject icons_new_shortcut icons_open icons_remove settings_link_switched_off share_asks share_refuse share_scene share_scene_of share_screen share_screen_of share_stop share_stop_all share_the_screen share_with_sound =Add a TLS anchor (certificate file) =Add an SSH key (label, then the public key) =Automatic brightness =Block a TLS key (SHA-256 or file) =How long a dark screen waits before the phone sleeps =How long the screen stays on without a touch =How long to hold the power key for its long press =Public route =Rotation lock =Whether a plugged-in phone sleeps when its screen is off
 @language el
 @name Ελληνικά
 @translated machine
@@ -113,6 +114,12 @@ calendar_month_sep	b600	Σεπτέμβριος
 calendar_month_year	9cd1	%1$s %2$d
 calendar_notifications	190f	Ειδοποιήσεις
 calendar_now	ef0f	μόλις τώρα
+drag_copy	3664	Αντιγραφή
+drag_drop	24ac	Απόθεση
+drag_items	40d7	%u στοιχεία
+drag_link_desktop	1e02	Σύνδεσμος στην επιφάνεια εργασίας
+drag_move	2a34	Μετακίνηση
+drag_not_allowed	3e62	Δεν επιτρέπεται
 editor_changed_on_disk	3e0f	άλλαξε στον δίσκο: το Ctrl+R το διαβάζει ξανά
 editor_closes_unsaved	fcb8	κλείνει και απορρίπτει τις μη αποθηκευμένες αλλαγές
 editor_encoding_bom	c0d7	UTF-8 με BOM
@@ -249,8 +256,11 @@ files_undone	4da3	%d αναιρέθηκαν
 files_unreadable	986c	Δεν επιτρέπεται η ανάγνωση του φακέλου
 files_up	5940	Πάνω
 files_view	aa18	Προβολή
+icons_eject	ea96	Εξαγωγή
 icons_missing	0207	λείπει
-icons_new_shortcut	1371	Νέα συντόμευση
+icons_new_shortcut	b396	Προσθήκη συντόμευσης στην επιφάνεια εργασίας
+icons_open	10e9	Άνοιγμα
+icons_remove	3ca7	Αφαίρεση από την επιφάνεια εργασίας
 installer_apps_about	af1b	Εγκαθίστανται στο νέο σύστημα μόλις γραφτεί.
 installer_apps_head	0024	Προσθήκη εφαρμογών
 installer_apps_offline	ff16	Συνδεθείτε στο διαδίκτυο για να προσθέσετε εφαρμογές.
@@ -549,6 +559,7 @@ settings_link_show	e2fc	Εμφάνιση κωδικού
 settings_link_speakers	b343	Ηχεία
 settings_link_speakers_about	7f20	Αναπαραγωγή του ήχου του στα ηχεία αυτού του μηχανήματος
 settings_link_stop	0c69	Διακοπή σύζευξης
+settings_link_switched_off	c8bd	Απενεργοποιημένο
 settings_link_type	978e	Κωδικός άλλου μηχανήματος
 settings_link_up	5940	Απεσταλμένα
 settings_map_drag	125f	Αφήστε για να τοποθετηθεί η οθόνη
@@ -672,10 +683,20 @@ settings_unknown	9fb9	άγνωστο
 settings_used_of	58fb	%1$s / %2$s
 settings_verb_hint	05aa	ΡΗΜΑ [ΟΡΙΣΜΑΤΑ]
 settings_virtual_refused	4202	εικονική συσκευή δεν μπορεί να το ανοίξει: πληκτρολόγιο ή ποντίκι του υπολογιστή, ή moonwater ssh σε τερματικό root
+share_asks	0e79	Το %s ζητά να δει:
+share_refuse	ccee	Να μην γίνει κοινή χρήση
+share_scene	aa40	Σκηνή %d
+share_scene_of	54f6	Σκηνή %1$d, οθόνη %2$d
+share_screen	a510	Ολόκληρη η οθόνη
+share_screen_of	0cf7	Οθόνη %1$d, %2$s
+share_stop	d9c2	Διακοπή κοινής χρήσης (%1$s) με %2$s
+share_stop_all	7c7e	Διακοπή κάθε κοινής χρήσης
+share_the_screen	1220	η οθόνη
 share_what_plays	fcd8	ό,τι παίζει
+share_with_sound	d164	%s, με τον ήχο της
 share_your_microphone	53da	το μικρόφωνό σας
 share_your_speakers	9244	τα ηχεία σας
-shortcut_again	a614	Υπάρχει συντόμευση με αυτό το όνομα στην επιφάνεια εργασίας: κάντε το ξανά για να την αντικαταστήσετε, ή μετονομάστε πρώτα εκείνη
+shortcut_again	a614	Υπάρχει τέτοια συντόμευση στην επιφάνεια εργασίας: επαναλάβετε για αντικατάσταση ή μετονομάστε την
 shortcut_failed	8cb0	Η συντόμευση δεν μπόρεσε να δημιουργηθεί
 shortcut_gone	c76b	Δεν υπάρχει: δεν δημιουργείται συντόμευση προς αυτό
 shortcut_made	1398	Η συντόμευση είναι στην επιφάνεια εργασίας
@@ -783,7 +804,9 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =Accent	ccd7	Έμφαση
 =Accent colour (rrggbb or reset)	53aa	Χρώμα έμφασης (rrggbb ή reset)
 =Accessibility	d09f	Προσβασιμότητα
+=Add a TLS anchor (certificate file)	570f	Προσθήκη άγκυρας TLS (αρχείο πιστοποιητικού)
 =Add a key (label, then the public key)	e2e3	Προσθήκη κλειδιού (ετικέτα, μετά το δημόσιο κλειδί)
+=Add an SSH key (label, then the public key)	77dd	Προσθήκη κλειδιού SSH (ετικέτα και έπειτα το δημόσιο κλειδί)
 =Airplane mode	3b8a	Λειτουργία πτήσης
 =All commands	4a42	Όλες οι εντολές
 =Allow recording	f7e5	Να επιτρέπεται η εγγραφή
@@ -796,12 +819,14 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =Audio modem	0ccb	Μόντεμ ήχου
 =Authenticated time (NTS)	e533	Πιστοποιημένη ώρα (NTS)
 =Automatic	6784	Αυτόματο
+=Automatic brightness	58e3	Αυτόματη φωτεινότητα
 =Automatic shows it when no keyboard is plugged in	a05a	Το αυτόματο το δείχνει όταν δεν είναι συνδεδεμένο πληκτρολόγιο
 =Background	0abd	Φόντο
 =Battery	e12e	Μπαταρία
 =Battery health	1240	Battery health
 =Battery shown	2a23	Μπαταρία που εμφανίζεται
 =Battery time	0f6b	Battery time
+=Block a TLS key (SHA-256 or file)	97f5	Αποκλεισμός κλειδιού TLS (SHA-256 ή αρχείο)
 =Bluetooth	14bd	Bluetooth
 =Boost	a6cc	Boost
 =Boot	38f5	Εκκίνηση
@@ -854,8 +879,11 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =Hold the pointer still to click	e349	Κρατήστε τον δείκτη ακίνητο για να κάνετε κλικ
 =Host key fingerprint	2398	Αποτύπωμα κλειδιού διακομιστή
 =How fast the pointer follows the mouse	0a45	Πόσο γρήγορα ακολουθεί ο δείκτης το ποντίκι
+=How long a dark screen waits before the phone sleeps	1348	Πόσο περιμένει η σβηστή οθόνη πριν την αναστολή του τηλεφώνου
 =How long it stays large after a shake	82a0	Πόση ώρα μένει μεγάλος μετά από κούνημα
+=How long the screen stays on without a touch	5345	Πόσο μένει ανοιχτή η οθόνη χωρίς άγγιγμα
 =How long to hold a finger to right-click	b301	Πόση ώρα κρατιέται ένα δάχτυλο για δεξί κλικ
+=How long to hold the power key for its long press	dd84	Πόσο κρατάτε το πλήκτρο λειτουργίας για παρατεταμένο πάτημα
 =How many times a second a held key repeats	acd0	Πόσες φορές το δευτερόλεπτο επαναλαμβάνεται ένα πατημένο πλήκτρο
 =How much it shrinks while held	e457	Πόσο μικραίνει όσο πατιέται
 =How much shaking makes the pointer grow	b625	Πόσο κούνημα κάνει τον δείκτη να μεγαλώσει
@@ -943,6 +971,7 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =Public IPv6	0b39	Δημόσια IPv6
 =Public address discovery (HTTPS)	937e	Ανακάλυψη δημόσιας διεύθυνσης (HTTPS)
 =Public address discovery (STUN)	7691	Ανακάλυψη δημόσιας διεύθυνσης (STUN)
+=Public route	2e0d	Δημόσια διαδρομή
 =Purge unconnected links	5c67	Αφαίρεση μη συνδεδεμένων μηχανημάτων
 =Quick settings	d0f9	Γρήγορες ρυθμίσεις
 =Refresh rate	bf6e	Ρυθμός ανανέωσης
@@ -954,6 +983,7 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =Root login	6cd4	Σύνδεση root
 =Root may log in by a key of the list, and by nothing else	a430	Ο root μπορεί να συνδεθεί με κλειδί της λίστας, και με τίποτε άλλο
 =Rotation	777f	Περιστροφή
+=Rotation lock	765a	Κλείδωμα περιστροφής
 =Rubber band	9c42	Ελαστικό εφέ
 =SSH	7b31	SSH
 =SSH server	9b60	Διακομιστής SSH
@@ -1053,6 +1083,7 @@ wallpaper_unsynced	da83	Δεν ήταν δυνατή η λήψη των επιλ
 =Waterlink	6560	Waterlink
 =What a swipe in from this edge does	faab	Τι κάνει μια σάρωση από αυτό το άκρο
 =Where Canvas draws: on the GPU, or the processor. What the card does now is under it	7544	Πού σχεδιάζει το Canvas: στη GPU ή στον επεξεργαστή. Τι κάνει τώρα η κάρτα είναι από κάτω
+=Whether a plugged-in phone sleeps when its screen is off	d848	Αν το τηλέφωνο στην πρίζα μπαίνει σε αναστολή με σβηστή οθόνη
 =White edged in black, or the reverse	cd63	Λευκός με μαύρο περίγραμμα, ή το αντίστροφο
 =Wi-Fi	0ec1	Wi-Fi
 =Wi-Fi IP address	9026	Διεύθυνση IP Wi-Fi

@@ -59,6 +59,7 @@
 # machine-made 2026-12-13 (the taskbar's Scenes switch), not yet read by a person: =Taskbar Scenes
 # machine-made 2026-12-13 (the taskbar's end padding), not yet read by a person: =Taskbar end padding (pixels)
 # machine-made 2026-12-14 (mobile mode), not yet read by a person: =Mobile mode =Every window fills the screen, and home is the apps
+# machine-made 2026-12-20 (drag, desktop icons, screen sharing, Waterlink and missing Settings rows), not yet read by a person: drag_copy drag_drop drag_items drag_link_desktop drag_move drag_not_allowed icons_eject icons_new_shortcut icons_open icons_remove settings_link_switched_off share_asks share_refuse share_scene share_scene_of share_screen share_screen_of share_stop share_stop_all share_the_screen share_with_sound =Add a TLS anchor (certificate file) =Add an SSH key (label, then the public key) =Automatic brightness =Block a TLS key (SHA-256 or file) =How long a dark screen waits before the phone sleeps =How long the screen stays on without a touch =How long to hold the power key for its long press =Public route =Rotation lock =Whether a plugged-in phone sleeps when its screen is off
 @language fa
 @name فارسی
 @translated machine
@@ -115,6 +116,12 @@ calendar_month_sep	b600	سپتامبر
 calendar_month_year	9cd1	%1$s %2$d
 calendar_notifications	190f	اعلان‌ها
 calendar_now	ef0f	لحظاتی پیش
+drag_copy	3664	کپی
+drag_drop	24ac	رها کردن
+drag_items	40d7	%u مورد
+drag_link_desktop	1e02	پیوند روی میز کار
+drag_move	2a34	جابه‌جا کردن
+drag_not_allowed	3e62	مجاز نیست
 editor_changed_on_disk	3e0f	روی دیسک تغییر کرده است: Ctrl+R دوباره آن را می‌خواند
 editor_closes_unsaved	fcb8	بدون ذخیره می‌بندد
 editor_encoding_bom	c0d7	UTF-8 با BOM
@@ -251,8 +258,11 @@ files_undone	4da3	%d واگرد شد
 files_unreadable	986c	خواندن این پوشه مجاز نیست
 files_up	5940	بالا
 files_view	aa18	نما
+icons_eject	ea96	بیرون دادن
 icons_missing	0207	گم‌شده
-icons_new_shortcut	1371	میان‌بر تازه
+icons_new_shortcut	b396	افزودن میان‌بر روی میز کار
+icons_open	10e9	باز کردن
+icons_remove	3ca7	حذف از میز کار
 installer_apps_about	af1b	پس از نوشته شدن سیستم جدید روی آن نصب می‌شوند.
 installer_apps_head	0024	افزودن برنامه‌ها
 installer_apps_offline	ff16	برای افزودن برنامه‌ها به اینترنت وصل شوید.
@@ -551,6 +561,7 @@ settings_link_show	e2fc	نمایش یک کد
 settings_link_speakers	b343	بلندگوها
 settings_link_speakers_about	7f20	پخش صدای آن روی بلندگوهای این دستگاه
 settings_link_stop	0c69	توقف جفت‌سازی
+settings_link_switched_off	c8bd	خاموش
 settings_link_type	978e	نوشتن کد دستگاه دیگر
 settings_link_up	5940	ارسالی
 settings_map_drag	125f	رها کنید تا نمایشگر جای‌گذاری شود
@@ -674,7 +685,17 @@ settings_unknown	9fb9	نامشخص
 settings_used_of	58fb	%1$s / %2$s
 settings_verb_hint	05aa	فعل [آرگومان‌ها]
 settings_virtual_refused	4202	دستگاه مجازی نمی‌تواند این را روشن کند: صفحه‌کلید یا موشواره‌ی خود دستگاه، یا moonwater ssh در پایانه root
+share_asks	0e79	%s درخواست دیدن دارد:
+share_refuse	ccee	هم‌رسانی نشود
+share_scene	aa40	صحنه %d
+share_scene_of	54f6	صحنه %1$d، نمایشگر %2$d
+share_screen	a510	تمام نمایشگر
+share_screen_of	0cf7	نمایشگر %1$d، %2$s
+share_stop	d9c2	توقف هم‌رسانی %1$s با %2$s
+share_stop_all	7c7e	توقف همه هم‌رسانی‌ها
+share_the_screen	1220	نمایشگر
 share_what_plays	fcd8	آنچه پخش می‌شود
+share_with_sound	d164	%s، همراه با صدا
 share_your_microphone	53da	میکروفون شما
 share_your_speakers	9244	بلندگوهای شما
 shortcut_again	a614	میان‌بری با این نام روی میز کار هست: برای جایگزینی دوباره انجامش دهید، یا نخست نام آن یکی را عوض کنید
@@ -785,7 +806,9 @@ wallpaper_unsynced	da83	تصاویر زمینه برگزیده دریافت نش
 =Accent	ccd7	رنگ تأکید
 =Accent colour (rrggbb or reset)	53aa	رنگ تأکید (rrggbb یا reset)
 =Accessibility	d09f	دسترس‌پذیری
+=Add a TLS anchor (certificate file)	570f	افزودن لنگر TLS (پرونده گواهی)
 =Add a key (label, then the public key)	e2e3	افزودن کلید (برچسب، سپس کلید عمومی)
+=Add an SSH key (label, then the public key)	77dd	افزودن کلید SSH (برچسب، سپس کلید عمومی)
 =Airplane mode	3b8a	حالت هواپیما
 =All commands	4a42	همه فرمان‌ها
 =Allow recording	f7e5	اجازهٔ ضبط
@@ -798,12 +821,14 @@ wallpaper_unsynced	da83	تصاویر زمینه برگزیده دریافت نش
 =Audio modem	0ccb	مودم صوتی
 =Authenticated time (NTS)	e533	زمان احراز‌هویت‌شده (NTS)
 =Automatic	6784	خودکار
+=Automatic brightness	58e3	روشنایی خودکار
 =Automatic shows it when no keyboard is plugged in	a05a	خودکار آن را وقتی صفحه‌کلیدی وصل نیست نشان می‌دهد
 =Background	0abd	پس‌زمینه
 =Battery	e12e	باتری
 =Battery health	1240	Battery health
 =Battery shown	2a23	باتری نمایش‌داده‌شده
 =Battery time	0f6b	Battery time
+=Block a TLS key (SHA-256 or file)	97f5	مسدود کردن کلید TLS (SHA-256 یا پرونده)
 =Bluetooth	14bd	Bluetooth
 =Boost	a6cc	Boost
 =Boot	38f5	بوت
@@ -856,8 +881,11 @@ wallpaper_unsynced	da83	تصاویر زمینه برگزیده دریافت نش
 =Hold the pointer still to click	e349	برای کلیک، نشانگر را ثابت نگه دارید
 =Host key fingerprint	2398	اثر انگشت کلید میزبان
 =How fast the pointer follows the mouse	0a45	سرعت دنبال کردن ماوس توسط نشانگر
+=How long a dark screen waits before the phone sleeps	1348	مدت انتظار صفحه خاموش پیش از به خواب رفتن گوشی
 =How long it stays large after a shake	82a0	پس از تکان چه مدت بزرگ بماند
+=How long the screen stays on without a touch	5345	مدت روشن ماندن صفحه بدون لمس
 =How long to hold a finger to right-click	b301	انگشت را چه مدت نگه دارید تا کلیک راست شود
+=How long to hold the power key for its long press	dd84	مدت نگه‌داشتن دکمه انرژی برای فشار طولانی
 =How many times a second a held key repeats	acd0	چند بار در ثانیه کلید نگه‌داشته تکرار شود
 =How much it shrinks while held	e457	هنگام نگه داشتن چقدر کوچک شود
 =How much shaking makes the pointer grow	b625	چقدر تکان نشانگر را بزرگ می‌کند
@@ -945,6 +973,7 @@ wallpaper_unsynced	da83	تصاویر زمینه برگزیده دریافت نش
 =Public IPv6	0b39	IPv6 عمومی
 =Public address discovery (HTTPS)	937e	کشف نشانی عمومی (HTTPS)
 =Public address discovery (STUN)	7691	کشف نشانی عمومی (STUN)
+=Public route	2e0d	مسیر عمومی
 =Purge unconnected links	5c67	حذف دستگاه‌های وصل‌نشده
 =Quick settings	d0f9	تنظیمات سریع
 =Refresh rate	bf6e	نرخ تازه‌سازی
@@ -956,6 +985,7 @@ wallpaper_unsynced	da83	تصاویر زمینه برگزیده دریافت نش
 =Root login	6cd4	ورود root
 =Root may log in by a key of the list, and by nothing else	a430	root می‌تواند با کلیدی از فهرست وارد شود، و با هیچ چیز دیگر
 =Rotation	777f	چرخش
+=Rotation lock	765a	قفل چرخش
 =Rubber band	9c42	اثر کشسانی
 =SSH	7b31	SSH
 =SSH server	9b60	سرور SSH
@@ -1055,6 +1085,7 @@ wallpaper_unsynced	da83	تصاویر زمینه برگزیده دریافت نش
 =Waterlink	6560	Waterlink
 =What a swipe in from this edge does	faab	کشیدن از این لبه چه می‌کند
 =Where Canvas draws: on the GPU, or the processor. What the card does now is under it	7544	Canvas کجا می‌کشد: روی GPU یا پردازنده. کاری که کارت اکنون می‌کند زیر آن است
+=Whether a plugged-in phone sleeps when its screen is off	d848	آیا گوشی متصل به برق هنگام خاموش بودن صفحه به خواب برود
 =White edged in black, or the reverse	cd63	سفید با لبه سیاه، یا برعکس
 =Wi-Fi	0ec1	Wi-Fi
 =Wi-Fi IP address	9026	نشانی IP شبکه Wi-Fi

@@ -58,6 +58,7 @@
 # machine-made 2026-12-13 (the taskbar's Scenes switch), not yet read by a person: =Taskbar Scenes
 # machine-made 2026-12-13 (the taskbar's end padding), not yet read by a person: =Taskbar end padding (pixels)
 # machine-made 2026-12-14 (mobile mode), not yet read by a person: =Mobile mode =Every window fills the screen, and home is the apps
+# machine-made 2026-12-20 (drag, desktop icons, screen sharing, Waterlink and missing Settings rows), not yet read by a person: drag_copy drag_drop drag_items drag_link_desktop drag_move drag_not_allowed icons_eject icons_new_shortcut icons_open icons_remove settings_link_switched_off share_asks share_refuse share_scene share_scene_of share_screen share_screen_of share_stop share_stop_all share_the_screen share_with_sound =Add a TLS anchor (certificate file) =Add an SSH key (label, then the public key) =Automatic brightness =Block a TLS key (SHA-256 or file) =How long a dark screen waits before the phone sleeps =How long the screen stays on without a touch =How long to hold the power key for its long press =Public route =Rotation lock =Whether a plugged-in phone sleeps when its screen is off
 @language nl
 @name Nederlands
 @translated machine
@@ -113,6 +114,12 @@ calendar_month_sep	b600	september
 calendar_month_year	9cd1	%1$s %2$d
 calendar_notifications	190f	Meldingen
 calendar_now	ef0f	zojuist
+drag_copy	3664	Kopiëren
+drag_drop	24ac	Neerzetten
+drag_items	40d7	%u items
+drag_link_desktop	1e02	Koppelen aan bureaublad
+drag_move	2a34	Verplaatsen
+drag_not_allowed	3e62	Niet toegestaan
 editor_changed_on_disk	3e0f	gewijzigd op schijf: Ctrl+R leest opnieuw
 editor_closes_unsaved	fcb8	sluit en gooit de niet-opgeslagen wijzigingen weg
 editor_encoding_bom	c0d7	UTF-8 met BOM
@@ -249,8 +256,11 @@ files_undone	4da3	%d ongedaan gemaakt
 files_unreadable	986c	Deze map mag niet worden gelezen
 files_up	5940	Omhoog
 files_view	aa18	Weergave
+icons_eject	ea96	Uitwerpen
 icons_missing	0207	ontbreekt
-icons_new_shortcut	1371	Nieuwe snelkoppeling
+icons_new_shortcut	b396	Snelkoppeling op bureaublad toevoegen
+icons_open	10e9	Openen
+icons_remove	3ca7	Van bureaublad verwijderen
 installer_apps_about	af1b	Ze worden op het nieuwe systeem geïnstalleerd zodra het geschreven is.
 installer_apps_head	0024	Apps toevoegen
 installer_apps_offline	ff16	Maak verbinding met internet om apps toe te voegen.
@@ -549,6 +559,7 @@ settings_link_show	e2fc	Een code tonen
 settings_link_speakers	b343	Luidsprekers
 settings_link_speakers_about	7f20	Zijn geluid afspelen op de luidsprekers van deze machine
 settings_link_stop	0c69	Koppelen stoppen
+settings_link_switched_off	c8bd	Uitgeschakeld
 settings_link_type	978e	De code van een andere machine typen
 settings_link_up	5940	Verzonden
 settings_map_drag	125f	Laat los om het scherm te plaatsen
@@ -672,7 +683,17 @@ settings_unknown	9fb9	onbekend
 settings_used_of	58fb	%1$s / %2$s
 settings_verb_hint	05aa	WERKWOORD [ARGUMENTEN]
 settings_virtual_refused	4202	een virtueel apparaat kan dit niet aanzetten: gebruik een toetsenbord of muis die op de machine is aangesloten, of moonwater ssh in een root-terminal
+share_asks	0e79	%s vraagt om te zien:
+share_refuse	ccee	Niet delen
+share_scene	aa40	Scène %d
+share_scene_of	54f6	Scène %1$d, scherm %2$d
+share_screen	a510	Hele scherm
+share_screen_of	0cf7	Scherm %1$d, %2$s
+share_stop	d9c2	Stop met delen van %1$s met %2$s
+share_stop_all	7c7e	Stop al het delen
+share_the_screen	1220	het scherm
 share_what_plays	fcd8	wat er speelt
+share_with_sound	d164	%s, met geluid
 share_your_microphone	53da	je microfoon
 share_your_speakers	9244	je luidsprekers
 shortcut_again	a614	Er staat al een snelkoppeling met deze naam op het bureaublad: doe het opnieuw om die te vervangen, of hernoem die eerst
@@ -783,7 +804,9 @@ wallpaper_unsynced	da83	De geselecteerde achtergronden konden niet worden opgeha
 =Accent	ccd7	Accent
 =Accent colour (rrggbb or reset)	53aa	Accentkleur (rrggbb of reset)
 =Accessibility	d09f	Toegankelijkheid
+=Add a TLS anchor (certificate file)	570f	TLS-anker toevoegen (certificaatbestand)
 =Add a key (label, then the public key)	e2e3	Sleutel toevoegen (label, dan de publieke sleutel)
+=Add an SSH key (label, then the public key)	77dd	SSH-sleutel toevoegen (label, daarna de openbare sleutel)
 =Airplane mode	3b8a	Vliegtuigmodus
 =All commands	4a42	Alle opdrachten
 =Allow recording	f7e5	Opnemen toestaan
@@ -796,12 +819,14 @@ wallpaper_unsynced	da83	De geselecteerde achtergronden konden niet worden opgeha
 =Audio modem	0ccb	Audiomodem
 =Authenticated time (NTS)	e533	Geauthenticeerde tijd (NTS)
 =Automatic	6784	Automatisch
+=Automatic brightness	58e3	Automatische helderheid
 =Automatic shows it when no keyboard is plugged in	a05a	Automatisch toont hem als er geen toetsenbord is aangesloten
 =Background	0abd	Achtergrond
 =Battery	e12e	Batterij
 =Battery health	1240	Battery health
 =Battery shown	2a23	Getoonde batterij
 =Battery time	0f6b	Battery time
+=Block a TLS key (SHA-256 or file)	97f5	TLS-sleutel blokkeren (SHA-256 of bestand)
 =Bluetooth	14bd	Bluetooth
 =Boost	a6cc	Boost
 =Boot	38f5	Opstarten
@@ -854,8 +879,11 @@ wallpaper_unsynced	da83	De geselecteerde achtergronden konden niet worden opgeha
 =Hold the pointer still to click	e349	Houd de aanwijzer stil om te klikken
 =Host key fingerprint	2398	Vingerafdruk van de hostsleutel
 =How fast the pointer follows the mouse	0a45	Hoe snel de aanwijzer de muis volgt
+=How long a dark screen waits before the phone sleeps	1348	Hoe lang een uitgeschakeld scherm wacht voor de slaapstand
 =How long it stays large after a shake	82a0	Hoe lang hij groot blijft na het schudden
+=How long the screen stays on without a touch	5345	Hoe lang het scherm aan blijft zonder aanraking
 =How long to hold a finger to right-click	b301	Hoe lang een vinger blijft voor een rechtsklik
+=How long to hold the power key for its long press	dd84	Hoe lang de aan/uit-knop ingedrukt blijft voor lang indrukken
 =How many times a second a held key repeats	acd0	Hoe vaak per seconde een vastgehouden toets herhaalt
 =How much it shrinks while held	e457	Hoeveel hij krimpt tijdens het vasthouden
 =How much shaking makes the pointer grow	b625	Hoeveel schudden de aanwijzer laat groeien
@@ -943,6 +971,7 @@ wallpaper_unsynced	da83	De geselecteerde achtergronden konden niet worden opgeha
 =Public IPv6	0b39	Publiek IPv6
 =Public address discovery (HTTPS)	937e	Detectie van het publieke adres (HTTPS)
 =Public address discovery (STUN)	7691	Detectie van het publieke adres (STUN)
+=Public route	2e0d	Publieke route
 =Purge unconnected links	5c67	Niet-verbonden machines verwijderen
 =Quick settings	d0f9	Snelle instellingen
 =Refresh rate	bf6e	Vernieuwingsfrequentie
@@ -954,6 +983,7 @@ wallpaper_unsynced	da83	De geselecteerde achtergronden konden niet worden opgeha
 =Root login	6cd4	Root-aanmelding
 =Root may log in by a key of the list, and by nothing else	a430	Root mag zich aanmelden met een sleutel van de lijst, en met niets anders
 =Rotation	777f	Rotatie
+=Rotation lock	765a	Rotatievergrendeling
 =Rubber band	9c42	Rubberbandeffect
 =SSH	7b31	SSH
 =SSH server	9b60	SSH-server
@@ -1053,6 +1083,7 @@ wallpaper_unsynced	da83	De geselecteerde achtergronden konden niet worden opgeha
 =Waterlink	6560	Waterlink
 =What a swipe in from this edge does	faab	Wat vegen vanaf deze rand doet
 =Where Canvas draws: on the GPU, or the processor. What the card does now is under it	7544	Waar Canvas tekent: op de GPU of de processor. Wat de kaart nu doet staat eronder
+=Whether a plugged-in phone sleeps when its screen is off	d848	Of een aangesloten telefoon slaapt wanneer het scherm uit is
 =White edged in black, or the reverse	cd63	Wit met een zwarte rand, of andersom
 =Wi-Fi	0ec1	Wi-Fi
 =Wi-Fi IP address	9026	Wi-Fi IP-adres

@@ -58,6 +58,7 @@
 # machine-made 2026-12-13 (the taskbar's Scenes switch), not yet read by a person: =Taskbar Scenes
 # machine-made 2026-12-13 (the taskbar's end padding), not yet read by a person: =Taskbar end padding (pixels)
 # machine-made 2026-12-14 (mobile mode), not yet read by a person: =Mobile mode =Every window fills the screen, and home is the apps
+# machine-made 2026-12-20 (drag, desktop icons, screen sharing, Waterlink and missing Settings rows), not yet read by a person: drag_copy drag_drop drag_items drag_link_desktop drag_move drag_not_allowed icons_eject icons_new_shortcut icons_open icons_remove settings_link_switched_off share_asks share_refuse share_scene share_scene_of share_screen share_screen_of share_stop share_stop_all share_the_screen share_with_sound =Add a TLS anchor (certificate file) =Add an SSH key (label, then the public key) =Automatic brightness =Block a TLS key (SHA-256 or file) =How long a dark screen waits before the phone sleeps =How long the screen stays on without a touch =How long to hold the power key for its long press =Public route =Rotation lock =Whether a plugged-in phone sleeps when its screen is off
 @language es
 @name Español
 @translated machine
@@ -113,6 +114,12 @@ calendar_month_sep	b600	septiembre
 calendar_month_year	9cd1	%1$s de %2$d
 calendar_notifications	190f	Notificaciones
 calendar_now	ef0f	ahora mismo
+drag_copy	3664	Copiar
+drag_drop	24ac	Soltar
+drag_items	40d7	%u elementos
+drag_link_desktop	1e02	Enlazar en el escritorio
+drag_move	2a34	Mover
+drag_not_allowed	3e62	No permitido
 editor_changed_on_disk	3e0f	cambiado en el disco: Ctrl+R lo lee de nuevo
 editor_closes_unsaved	fcb8	cierra los cambios sin guardar
 editor_encoding_bom	c0d7	UTF-8 con BOM
@@ -249,8 +256,11 @@ files_undone	4da3	%d deshechos
 files_unreadable	986c	No se permite leer esta carpeta
 files_up	5940	Subir
 files_view	aa18	Ver
+icons_eject	ea96	Expulsar
 icons_missing	0207	falta
-icons_new_shortcut	1371	Nuevo acceso directo
+icons_new_shortcut	b396	Agregar acceso directo en el escritorio
+icons_open	10e9	Abrir
+icons_remove	3ca7	Quitar del escritorio
 installer_apps_about	af1b	Se instalan en el sistema nuevo una vez escrito.
 installer_apps_head	0024	Añadir aplicaciones
 installer_apps_offline	ff16	Conéctate a internet para añadir aplicaciones.
@@ -549,6 +559,7 @@ settings_link_show	e2fc	Mostrar un código
 settings_link_speakers	b343	Altavoces
 settings_link_speakers_about	7f20	Reproducir su sonido en los altavoces de esta máquina
 settings_link_stop	0c69	Detener el emparejamiento
+settings_link_switched_off	c8bd	Apagado
 settings_link_type	978e	Escribir el código de otra máquina
 settings_link_up	5940	Enviados
 settings_map_drag	125f	Suelte para colocar la pantalla
@@ -672,7 +683,17 @@ settings_unknown	9fb9	desconocido
 settings_used_of	58fb	%1$s / %2$s
 settings_verb_hint	05aa	VERBO [ARGUMENTOS]
 settings_virtual_refused	4202	un dispositivo virtual no puede activar esto: use un teclado o ratón conectado a la máquina, o moonwater ssh en un terminal de root
+share_asks	0e79	%s pide ver:
+share_refuse	ccee	No compartir
+share_scene	aa40	Escena %d
+share_scene_of	54f6	Escena %1$d, pantalla %2$d
+share_screen	a510	Toda la pantalla
+share_screen_of	0cf7	Pantalla %1$d, %2$s
+share_stop	d9c2	Dejar de compartir %1$s con %2$s
+share_stop_all	7c7e	Dejar de compartir todo
+share_the_screen	1220	la pantalla
 share_what_plays	fcd8	lo que suena
+share_with_sound	d164	%s, con su sonido
 share_your_microphone	53da	tu micrófono
 share_your_speakers	9244	tus altavoces
 shortcut_again	a614	Hay un acceso directo con este nombre en el escritorio: hágalo de nuevo para reemplazarlo, o cambie antes el nombre de ese
@@ -783,7 +804,9 @@ wallpaper_unsynced	da83	No se pudieron descargar los fondos seleccionados
 =Accent	ccd7	Acento
 =Accent colour (rrggbb or reset)	53aa	Color de acento (rrggbb o reset)
 =Accessibility	d09f	Accesibilidad
+=Add a TLS anchor (certificate file)	570f	Agregar un ancla TLS (archivo de certificado)
 =Add a key (label, then the public key)	e2e3	Añadir una clave (etiqueta y la clave pública)
+=Add an SSH key (label, then the public key)	77dd	Agregar una clave SSH (etiqueta y luego la clave pública)
 =Airplane mode	3b8a	Modo avión
 =All commands	4a42	Todos los comandos
 =Allow recording	f7e5	Permitir grabar
@@ -796,12 +819,14 @@ wallpaper_unsynced	da83	No se pudieron descargar los fondos seleccionados
 =Audio modem	0ccb	Módem de audio
 =Authenticated time (NTS)	e533	Hora autenticada (NTS)
 =Automatic	6784	Automático
+=Automatic brightness	58e3	Brillo automático
 =Automatic shows it when no keyboard is plugged in	a05a	Automático lo muestra si no hay un teclado conectado
 =Background	0abd	Fondo
 =Battery	e12e	Batería
 =Battery health	1240	Battery health
 =Battery shown	2a23	Batería mostrada
 =Battery time	0f6b	Battery time
+=Block a TLS key (SHA-256 or file)	97f5	Bloquear una clave TLS (SHA-256 o archivo)
 =Bluetooth	14bd	Bluetooth
 =Boost	a6cc	Boost
 =Boot	38f5	Arranque
@@ -854,8 +879,11 @@ wallpaper_unsynced	da83	No se pudieron descargar los fondos seleccionados
 =Hold the pointer still to click	e349	Mantén el puntero quieto para hacer clic
 =Host key fingerprint	2398	Huella de la clave del servidor
 =How fast the pointer follows the mouse	0a45	Lo rápido que el puntero sigue al ratón
+=How long a dark screen waits before the phone sleeps	1348	Cuánto espera la pantalla apagada antes de suspender el teléfono
 =How long it stays large after a shake	82a0	Cuánto tiempo sigue grande tras una sacudida
+=How long the screen stays on without a touch	5345	Cuánto tiempo permanece encendida la pantalla sin tocarla
 =How long to hold a finger to right-click	b301	Cuánto mantener el dedo para un clic derecho
+=How long to hold the power key for its long press	dd84	Cuánto mantener presionado el botón de encendido para una pulsación larga
 =How many times a second a held key repeats	acd0	Cuántas veces por segundo se repite una tecla pulsada
 =How much it shrinks while held	e457	Cuánto se encoge mientras se pulsa
 =How much shaking makes the pointer grow	b625	Cuánto hay que agitar para que el puntero crezca
@@ -943,6 +971,7 @@ wallpaper_unsynced	da83	No se pudieron descargar los fondos seleccionados
 =Public IPv6	0b39	IPv6 pública
 =Public address discovery (HTTPS)	937e	Descubrimiento de la dirección pública (HTTPS)
 =Public address discovery (STUN)	7691	Descubrimiento de la dirección pública (STUN)
+=Public route	2e0d	Ruta pública
 =Purge unconnected links	5c67	Quitar las máquinas no conectadas
 =Quick settings	d0f9	Ajustes rápidos
 =Refresh rate	bf6e	Frecuencia de actualización
@@ -954,6 +983,7 @@ wallpaper_unsynced	da83	No se pudieron descargar los fondos seleccionados
 =Root login	6cd4	Acceso de root
 =Root may log in by a key of the list, and by nothing else	a430	Root puede entrar con una clave de la lista, y con nada más
 =Rotation	777f	Rotación
+=Rotation lock	765a	Bloqueo de rotación
 =Rubber band	9c42	Efecto elástico
 =SSH	7b31	SSH
 =SSH server	9b60	Servidor SSH
@@ -1053,6 +1083,7 @@ wallpaper_unsynced	da83	No se pudieron descargar los fondos seleccionados
 =Waterlink	6560	Waterlink
 =What a swipe in from this edge does	faab	Qué hace deslizar desde este borde
 =Where Canvas draws: on the GPU, or the processor. What the card does now is under it	7544	Dónde dibuja Canvas: en la GPU o en el procesador. Lo que hace la tarjeta ahora está debajo
+=Whether a plugged-in phone sleeps when its screen is off	d848	Si el teléfono conectado se suspende con la pantalla apagada
 =White edged in black, or the reverse	cd63	Blanco con borde negro, o al revés
 =Wi-Fi	0ec1	Wi-Fi
 =Wi-Fi IP address	9026	Dirección IP Wi-Fi

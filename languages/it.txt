@@ -58,6 +58,7 @@
 # machine-made 2026-12-13 (the taskbar's Scenes switch), not yet read by a person: =Taskbar Scenes
 # machine-made 2026-12-13 (the taskbar's end padding), not yet read by a person: =Taskbar end padding (pixels)
 # machine-made 2026-12-14 (mobile mode), not yet read by a person: =Mobile mode =Every window fills the screen, and home is the apps
+# machine-made 2026-12-20 (drag, desktop icons, screen sharing, Waterlink and missing Settings rows), not yet read by a person: drag_copy drag_drop drag_items drag_link_desktop drag_move drag_not_allowed icons_eject icons_new_shortcut icons_open icons_remove settings_link_switched_off share_asks share_refuse share_scene share_scene_of share_screen share_screen_of share_stop share_stop_all share_the_screen share_with_sound =Add a TLS anchor (certificate file) =Add an SSH key (label, then the public key) =Automatic brightness =Block a TLS key (SHA-256 or file) =How long a dark screen waits before the phone sleeps =How long the screen stays on without a touch =How long to hold the power key for its long press =Public route =Rotation lock =Whether a plugged-in phone sleeps when its screen is off
 @language it
 @name Italiano
 @translated machine
@@ -113,6 +114,12 @@ calendar_month_sep	b600	settembre
 calendar_month_year	9cd1	%1$s %2$d
 calendar_notifications	190f	Notifiche
 calendar_now	ef0f	proprio ora
+drag_copy	3664	Copia
+drag_drop	24ac	Rilascia
+drag_items	40d7	%u elementi
+drag_link_desktop	1e02	Collega sulla scrivania
+drag_move	2a34	Sposta
+drag_not_allowed	3e62	Non consentito
 editor_changed_on_disk	3e0f	modificato sul disco: Ctrl+R lo rilegge
 editor_closes_unsaved	fcb8	chiude scartando le modifiche non salvate
 editor_encoding_bom	c0d7	UTF-8 con BOM
@@ -249,8 +256,11 @@ files_undone	4da3	%d annullati
 files_unreadable	986c	Questa cartella non può essere letta
 files_up	5940	Su
 files_view	aa18	Visualizza
+icons_eject	ea96	Espelli
 icons_missing	0207	mancante
-icons_new_shortcut	1371	Nuovo collegamento
+icons_new_shortcut	b396	Aggiungi collegamento sulla scrivania
+icons_open	10e9	Apri
+icons_remove	3ca7	Rimuovi dalla scrivania
 installer_apps_about	af1b	Vengono installate sul nuovo sistema una volta scritto.
 installer_apps_head	0024	Aggiungi app
 installer_apps_offline	ff16	Connettiti a internet per aggiungere app.
@@ -549,6 +559,7 @@ settings_link_show	e2fc	Mostra un codice
 settings_link_speakers	b343	Altoparlanti
 settings_link_speakers_about	7f20	Riprodurre il suo audio sugli altoparlanti di questa macchina
 settings_link_stop	0c69	Interrompi l'abbinamento
+settings_link_switched_off	c8bd	Spento
 settings_link_type	978e	Digita il codice di un'altra macchina
 settings_link_up	5940	Inviati
 settings_map_drag	125f	Rilascia per posizionare lo schermo
@@ -672,7 +683,17 @@ settings_unknown	9fb9	sconosciuto
 settings_used_of	58fb	%1$s / %2$s
 settings_verb_hint	05aa	VERBO [ARGOMENTI]
 settings_virtual_refused	4202	un dispositivo virtuale non può attivarlo: usare una tastiera o un mouse collegati alla macchina, oppure moonwater ssh in un terminale root
+share_asks	0e79	%s chiede di vedere:
+share_refuse	ccee	Non condividere
+share_scene	aa40	Scena %d
+share_scene_of	54f6	Scena %1$d, schermo %2$d
+share_screen	a510	Schermo intero
+share_screen_of	0cf7	Schermo %1$d, %2$s
+share_stop	d9c2	Interrompi condivisione di %1$s con %2$s
+share_stop_all	7c7e	Interrompi tutte le condivisioni
+share_the_screen	1220	lo schermo
 share_what_plays	fcd8	ciò che suona
+share_with_sound	d164	%s, con il suo audio
 share_your_microphone	53da	il tuo microfono
 share_your_speakers	9244	i tuoi altoparlanti
 shortcut_again	a614	Sulla scrivania c'è già un collegamento con questo nome: fallo di nuovo per sostituirlo, o rinomina prima quello
@@ -783,7 +804,9 @@ wallpaper_unsynced	da83	Impossibile scaricare gli sfondi selezionati
 =Accent	ccd7	Accento
 =Accent colour (rrggbb or reset)	53aa	Colore di accento (rrggbb o reset)
 =Accessibility	d09f	Accessibilità
+=Add a TLS anchor (certificate file)	570f	Aggiungi un'ancora TLS (file di certificato)
 =Add a key (label, then the public key)	e2e3	Aggiungi una chiave (etichetta, poi la chiave pubblica)
+=Add an SSH key (label, then the public key)	77dd	Aggiungi una chiave SSH (etichetta, poi la chiave pubblica)
 =Airplane mode	3b8a	Modalità aereo
 =All commands	4a42	Tutti i comandi
 =Allow recording	f7e5	Consenti registrazione
@@ -796,12 +819,14 @@ wallpaper_unsynced	da83	Impossibile scaricare gli sfondi selezionati
 =Audio modem	0ccb	Modem audio
 =Authenticated time (NTS)	e533	Ora autenticata (NTS)
 =Automatic	6784	Automatico
+=Automatic brightness	58e3	Luminosità automatica
 =Automatic shows it when no keyboard is plugged in	a05a	Automatico la mostra quando non c'è una tastiera collegata
 =Background	0abd	Sfondo
 =Battery	e12e	Batteria
 =Battery health	1240	Battery health
 =Battery shown	2a23	Batteria mostrata
 =Battery time	0f6b	Battery time
+=Block a TLS key (SHA-256 or file)	97f5	Blocca una chiave TLS (SHA-256 o file)
 =Bluetooth	14bd	Bluetooth
 =Boost	a6cc	Boost
 =Boot	38f5	Avvio
@@ -854,8 +879,11 @@ wallpaper_unsynced	da83	Impossibile scaricare gli sfondi selezionati
 =Hold the pointer still to click	e349	Tieni fermo il puntatore per fare clic
 =Host key fingerprint	2398	Impronta della chiave host
 =How fast the pointer follows the mouse	0a45	Quanto velocemente il puntatore segue il mouse
+=How long a dark screen waits before the phone sleeps	1348	Quanto attende lo schermo spento prima che il telefono si sospenda
 =How long it stays large after a shake	82a0	Quanto resta grande dopo una scossa
+=How long the screen stays on without a touch	5345	Per quanto tempo lo schermo resta acceso senza tocchi
 =How long to hold a finger to right-click	b301	Quanto tenere il dito per un clic destro
+=How long to hold the power key for its long press	dd84	Quanto tenere premuto il tasto di accensione per la pressione lunga
 =How many times a second a held key repeats	acd0	Quante volte al secondo si ripete un tasto tenuto
 =How much it shrinks while held	e457	Quanto si restringe mentre è premuto
 =How much shaking makes the pointer grow	b625	Quanto bisogna agitare per far crescere il puntatore
@@ -943,6 +971,7 @@ wallpaper_unsynced	da83	Impossibile scaricare gli sfondi selezionati
 =Public IPv6	0b39	IPv6 pubblico
 =Public address discovery (HTTPS)	937e	Rilevamento dell'indirizzo pubblico (HTTPS)
 =Public address discovery (STUN)	7691	Rilevamento dell'indirizzo pubblico (STUN)
+=Public route	2e0d	Percorso pubblico
 =Purge unconnected links	5c67	Rimuovi le macchine non connesse
 =Quick settings	d0f9	Impostazioni rapide
 =Refresh rate	bf6e	Frequenza di aggiornamento
@@ -954,6 +983,7 @@ wallpaper_unsynced	da83	Impossibile scaricare gli sfondi selezionati
 =Root login	6cd4	Accesso root
 =Root may log in by a key of the list, and by nothing else	a430	Root può accedere con una chiave della lista, e con nient'altro
 =Rotation	777f	Rotazione
+=Rotation lock	765a	Blocco rotazione
 =Rubber band	9c42	Effetto elastico
 =SSH	7b31	SSH
 =SSH server	9b60	Server SSH
@@ -1003,7 +1033,7 @@ wallpaper_unsynced	da83	Impossibile scaricare gli sfondi selezionati
 =Taskbar icon size (pixels)	4871	Dimensione delle icone della barra delle applicazioni (pixel)
 =Taskbar inset (pixels)	d368	Margine interno della barra delle applicazioni (pixel)
 =Taskbar launcher button	dd4d	Pulsante dell'avviatore nella barra delle applicazioni
-=Taskbar layout	0891	Disposizione della barra delle applicazioni
+=Taskbar layout	0891	Layout della barra delle applicazioni
 =Taskbar padding (pixels)	a3a0	Spaziatura della barra delle applicazioni (pixel)
 =Taskbar pinned programs (or none)	3732	Programmi bloccati sulla barra delle applicazioni (o nessuno)
 =Taskbar position	81b8	Posizione della barra delle applicazioni
@@ -1011,7 +1041,7 @@ wallpaper_unsynced	da83	Impossibile scaricare gli sfondi selezionati
 =Taskbar scale (percent)	810b	Scala della barra delle applicazioni (percentuale)
 =Taskbar show desktop strip	0268	Striscia per mostrare il desktop nella barra delle applicazioni
 =Taskbar size (pixels)	83f2	Dimensione della barra delle applicazioni (pixel)
-=Taskbar task titles	01f1	Titoli delle attività nella barra delle applicazioni
+=Taskbar task titles	01f1	Titoli attività nella barra delle applicazioni
 =Taskbar tasks place	bfd0	Posto delle attività sulla barra
 =Taskbar text size (pixels)	57c7	Dimensione del testo della barra delle applicazioni (pixel)
 =Taskbar title length (pixels)	41fb	Lunghezza dei titoli nella barra delle applicazioni (pixel)
@@ -1053,6 +1083,7 @@ wallpaper_unsynced	da83	Impossibile scaricare gli sfondi selezionati
 =Waterlink	6560	Waterlink
 =What a swipe in from this edge does	faab	Cosa fa uno scorrimento da questo bordo
 =Where Canvas draws: on the GPU, or the processor. What the card does now is under it	7544	Dove disegna Canvas: sulla GPU o sul processore. Cosa fa ora la scheda è sotto
+=Whether a plugged-in phone sleeps when its screen is off	d848	Se un telefono collegato si sospende a schermo spento
 =White edged in black, or the reverse	cd63	Bianco bordato di nero, o il contrario
 =Wi-Fi	0ec1	Wi-Fi
 =Wi-Fi IP address	9026	Indirizzo IP Wi-Fi

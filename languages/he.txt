@@ -59,6 +59,7 @@
 # machine-made 2026-12-13 (the taskbar's Scenes switch), not yet read by a person: =Taskbar Scenes
 # machine-made 2026-12-13 (the taskbar's end padding), not yet read by a person: =Taskbar end padding (pixels)
 # machine-made 2026-12-14 (mobile mode), not yet read by a person: =Mobile mode =Every window fills the screen, and home is the apps
+# machine-made 2026-12-20 (drag, desktop icons, screen sharing, Waterlink and missing Settings rows), not yet read by a person: drag_copy drag_drop drag_items drag_link_desktop drag_move drag_not_allowed icons_eject icons_new_shortcut icons_open icons_remove settings_link_switched_off share_asks share_refuse share_scene share_scene_of share_screen share_screen_of share_stop share_stop_all share_the_screen share_with_sound =Add a TLS anchor (certificate file) =Add an SSH key (label, then the public key) =Automatic brightness =Block a TLS key (SHA-256 or file) =How long a dark screen waits before the phone sleeps =How long the screen stays on without a touch =How long to hold the power key for its long press =Public route =Rotation lock =Whether a plugged-in phone sleeps when its screen is off
 @language he
 @name עברית
 @translated machine
@@ -115,6 +116,12 @@ calendar_month_sep	b600	ספטמבר
 calendar_month_year	9cd1	%1$s %2$d
 calendar_notifications	190f	התראות
 calendar_now	ef0f	הרגע
+drag_copy	3664	העתק
+drag_drop	24ac	שחרר
+drag_items	40d7	%u פריטים
+drag_link_desktop	1e02	קישור לשולחן העבודה
+drag_move	2a34	העבר
+drag_not_allowed	3e62	לא מותר
 editor_changed_on_disk	3e0f	השתנה בדיסק: Ctrl+R קורא אותו שוב
 editor_closes_unsaved	fcb8	סוגר ומשליך את השינויים שלא נשמרו
 editor_encoding_bom	c0d7	UTF-8 עם BOM
@@ -251,8 +258,11 @@ files_undone	4da3	%d בוטלו
 files_unreadable	986c	אין הרשאה לקרוא את התיקייה
 files_up	5940	למעלה
 files_view	aa18	תצוגה
+icons_eject	ea96	הוצא
 icons_missing	0207	חסר
-icons_new_shortcut	1371	קיצור דרך חדש
+icons_new_shortcut	b396	הוסף קיצור דרך לשולחן העבודה
+icons_open	10e9	פתיחה
+icons_remove	3ca7	הסר משולחן העבודה
 installer_apps_about	af1b	הן מותקנות במערכת החדשה אחרי שהיא נכתבת.
 installer_apps_head	0024	הוספת אפליקציות
 installer_apps_offline	ff16	התחברו לאינטרנט כדי להוסיף אפליקציות.
@@ -551,6 +561,7 @@ settings_link_show	e2fc	הצגת קוד
 settings_link_speakers	b343	רמקולים
 settings_link_speakers_about	7f20	לנגן את הצליל שלה ברמקולים של המכונה הזו
 settings_link_stop	0c69	עצירת הצימוד
+settings_link_switched_off	c8bd	כבוי
 settings_link_type	978e	הקלדת קוד של מכונה אחרת
 settings_link_up	5940	נשלחו
 settings_map_drag	125f	שחרר כדי למקם את המסך
@@ -674,7 +685,17 @@ settings_unknown	9fb9	לא ידוע
 settings_used_of	58fb	%1$s / %2$s
 settings_verb_hint	05aa	פעולה [ארגומנטים]
 settings_virtual_refused	4202	התקן וירטואלי אינו יכול להפעיל את זה: השתמשו במקלדת או בעכבר המחוברים למחשב, או ב-moonwater ssh במסוף root
+share_asks	0e79	%s מבקש לראות:
+share_refuse	ccee	אל תשתף
+share_scene	aa40	סצנה %d
+share_scene_of	54f6	סצנה %1$d, מסך %2$d
+share_screen	a510	כל המסך
+share_screen_of	0cf7	מסך %1$d, %2$s
+share_stop	d9c2	הפסק שיתוף של %1$s עם %2$s
+share_stop_all	7c7e	הפסק את כל השיתופים
+share_the_screen	1220	המסך
 share_what_plays	fcd8	מה שמתנגן
+share_with_sound	d164	%s, עם הצליל שלו
 share_your_microphone	53da	המיקרופון שלך
 share_your_speakers	9244	הרמקולים שלך
 shortcut_again	a614	קיצור דרך בשם זה כבר נמצא על שולחן העבודה: עשו זאת שוב כדי להחליף אותו, או שנו קודם את שמו של הקיים
@@ -785,7 +806,9 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =Accent	ccd7	צבע הדגשה
 =Accent colour (rrggbb or reset)	53aa	צבע הדגשה (rrggbb או reset)
 =Accessibility	d09f	נגישות
+=Add a TLS anchor (certificate file)	570f	הוספת עוגן TLS (קובץ אישור)
 =Add a key (label, then the public key)	e2e3	הוספת מפתח (תווית, ואז המפתח הציבורי)
+=Add an SSH key (label, then the public key)	77dd	הוספת מפתח SSH (תווית ואז המפתח הציבורי)
 =Airplane mode	3b8a	מצב טיסה
 =All commands	4a42	כל הפקודות
 =Allow recording	f7e5	אפשר הקלטה
@@ -798,12 +821,14 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =Audio modem	0ccb	מודם שמע
 =Authenticated time (NTS)	e533	זמן מאומת (NTS)
 =Automatic	6784	אוטומטי
+=Automatic brightness	58e3	בהירות אוטומטית
 =Automatic shows it when no keyboard is plugged in	a05a	אוטומטי מציג אותה כשאין מקלדת מחוברת
 =Background	0abd	רקע
 =Battery	e12e	סוללה
 =Battery health	1240	Battery health
 =Battery shown	2a23	הסוללה המוצגת
 =Battery time	0f6b	Battery time
+=Block a TLS key (SHA-256 or file)	97f5	חסימת מפתח TLS (SHA-256 או קובץ)
 =Bluetooth	14bd	Bluetooth
 =Boost	a6cc	Boost
 =Boot	38f5	אתחול
@@ -856,8 +881,11 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =Hold the pointer still to click	e349	החזיקו את המצביע ללא תנועה כדי ללחוץ
 =Host key fingerprint	2398	טביעת אצבע של מפתח המארח
 =How fast the pointer follows the mouse	0a45	כמה מהר המצביע עוקב אחרי העכבר
+=How long a dark screen waits before the phone sleeps	1348	כמה זמן מסך כבוי ממתין לפני שהטלפון עובר לשינה
 =How long it stays large after a shake	82a0	כמה זמן הוא נשאר גדול אחרי ניעור
+=How long the screen stays on without a touch	5345	כמה זמן המסך נשאר דולק ללא מגע
 =How long to hold a finger to right-click	b301	כמה זמן להחזיק אצבע ללחיצה ימנית
+=How long to hold the power key for its long press	dd84	כמה זמן להחזיק את כפתור ההפעלה ללחיצה ארוכה
 =How many times a second a held key repeats	acd0	כמה פעמים בשנייה מקש מוחזק חוזר
 =How much it shrinks while held	e457	כמה הוא מתכווץ בזמן ההחזקה
 =How much shaking makes the pointer grow	b625	כמה ניעור מגדיל את המצביע
@@ -945,6 +973,7 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =Public IPv6	0b39	IPv6 ציבורי
 =Public address discovery (HTTPS)	937e	גילוי הכתובת הציבורית (HTTPS)
 =Public address discovery (STUN)	7691	גילוי הכתובת הציבורית (STUN)
+=Public route	2e0d	נתיב ציבורי
 =Purge unconnected links	5c67	הסר מכונות שאינן מחוברות
 =Quick settings	d0f9	הגדרות מהירות
 =Refresh rate	bf6e	קצב רענון
@@ -956,6 +985,7 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =Root login	6cd4	כניסת root
 =Root may log in by a key of the list, and by nothing else	a430	root יכול להתחבר במפתח מהרשימה, ובשום דבר אחר
 =Rotation	777f	סיבוב
+=Rotation lock	765a	נעילת סיבוב
 =Rubber band	9c42	אפקט גומייה
 =SSH	7b31	SSH
 =SSH server	9b60	שרת SSH
@@ -1055,6 +1085,7 @@ wallpaper_unsynced	da83	לא ניתן היה להוריד את הרקעים הנ
 =Waterlink	6560	Waterlink
 =What a swipe in from this edge does	faab	מה עושה החלקה פנימה מהקצה הזה
 =Where Canvas draws: on the GPU, or the processor. What the card does now is under it	7544	היכן Canvas מצייר: על ה-GPU או על המעבד. מה הכרטיס עושה עכשיו מופיע מתחת
+=Whether a plugged-in phone sleeps when its screen is off	d848	האם טלפון מחובר לחשמל עובר לשינה כשהמסך כבוי
 =White edged in black, or the reverse	cd63	לבן עם שוליים שחורים, או להפך
 =Wi-Fi	0ec1	Wi-Fi
 =Wi-Fi IP address	9026	כתובת IP של Wi-Fi

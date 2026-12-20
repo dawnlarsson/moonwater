@@ -58,6 +58,7 @@
 # machine-made 2026-12-13 (the taskbar's Scenes switch), not yet read by a person: =Taskbar Scenes
 # machine-made 2026-12-13 (the taskbar's end padding), not yet read by a person: =Taskbar end padding (pixels)
 # machine-made 2026-12-14 (mobile mode), not yet read by a person: =Mobile mode =Every window fills the screen, and home is the apps
+# machine-made 2026-12-20 (drag, desktop icons, screen sharing, Waterlink and missing Settings rows), not yet read by a person: drag_copy drag_drop drag_items drag_link_desktop drag_move drag_not_allowed icons_eject icons_new_shortcut icons_open icons_remove settings_link_switched_off share_asks share_refuse share_scene share_scene_of share_screen share_screen_of share_stop share_stop_all share_the_screen share_with_sound =Add a TLS anchor (certificate file) =Add an SSH key (label, then the public key) =Automatic brightness =Block a TLS key (SHA-256 or file) =How long a dark screen waits before the phone sleeps =How long the screen stays on without a touch =How long to hold the power key for its long press =Public route =Rotation lock =Whether a plugged-in phone sleeps when its screen is off
 @language sv
 @name Svenska
 @translated machine
@@ -113,6 +114,12 @@ calendar_month_sep	b600	september
 calendar_month_year	9cd1	%1$s %2$d
 calendar_notifications	190f	Aviseringar
 calendar_now	ef0f	nyss
+drag_copy	3664	Kopiera
+drag_drop	24ac	Släpp
+drag_items	40d7	%u objekt
+drag_link_desktop	1e02	Länka till skrivbordet
+drag_move	2a34	Flytta
+drag_not_allowed	3e62	Inte tillåtet
 editor_changed_on_disk	3e0f	ändrad på disken: Ctrl+R läser om den
 editor_closes_unsaved	fcb8	stänger och släpper de osparade ändringarna
 editor_encoding_bom	c0d7	UTF-8 med BOM
@@ -249,8 +256,11 @@ files_undone	4da3	%d ångrade
 files_unreadable	986c	Den här mappen får inte läsas
 files_up	5940	Upp
 files_view	aa18	Visa
+icons_eject	ea96	Mata ut
 icons_missing	0207	saknas
-icons_new_shortcut	1371	Ny genväg
+icons_new_shortcut	b396	Lägg till skrivbordsgenväg
+icons_open	10e9	Öppna
+icons_remove	3ca7	Ta bort från skrivbordet
 installer_apps_about	af1b	De installeras på det nya systemet när det är skrivet.
 installer_apps_head	0024	Lägg till appar
 installer_apps_offline	ff16	Anslut till internet för att lägga till appar.
@@ -549,6 +559,7 @@ settings_link_show	e2fc	Visa en kod
 settings_link_speakers	b343	Högtalare
 settings_link_speakers_about	7f20	Spela dess ljud i den här datorns högtalare
 settings_link_stop	0c69	Sluta para
+settings_link_switched_off	c8bd	Avstängd
 settings_link_type	978e	Skriv en annan maskins kod
 settings_link_up	5940	Skickat
 settings_map_drag	125f	Släpp för att placera skärmen
@@ -672,7 +683,17 @@ settings_unknown	9fb9	okänt
 settings_used_of	58fb	%1$s / %2$s
 settings_verb_hint	05aa	VERB [ARGUMENT]
 settings_virtual_refused	4202	en virtuell enhet kan inte slå på detta: använd ett tangentbord eller en mus som är ansluten till datorn, eller moonwater ssh i en root-terminal
+share_asks	0e79	%s begär att få se:
+share_refuse	ccee	Dela inte
+share_scene	aa40	Scen %d
+share_scene_of	54f6	Scen %1$d, skärm %2$d
+share_screen	a510	Hela skärmen
+share_screen_of	0cf7	Skärm %1$d, %2$s
+share_stop	d9c2	Sluta dela %1$s med %2$s
+share_stop_all	7c7e	Sluta dela allt
+share_the_screen	1220	skärmen
 share_what_plays	fcd8	det som spelas
+share_with_sound	d164	%s, med ljud
 share_your_microphone	53da	din mikrofon
 share_your_speakers	9244	dina högtalare
 shortcut_again	a614	En genväg med det här namnet finns på skrivbordet: gör det igen för att ersätta den, eller byt först namn på den
@@ -783,7 +804,9 @@ wallpaper_unsynced	da83	De utvalda bakgrunderna kunde inte hämtas
 =Accent	ccd7	Accent
 =Accent colour (rrggbb or reset)	53aa	Accentfärg (rrggbb eller reset)
 =Accessibility	d09f	Hjälpmedel
+=Add a TLS anchor (certificate file)	570f	Lägg till TLS-ankare (certifikatfil)
 =Add a key (label, then the public key)	e2e3	Lägg till en nyckel (etikett, sedan den publika nyckeln)
+=Add an SSH key (label, then the public key)	77dd	Lägg till en SSH-nyckel (etikett, sedan den publika nyckeln)
 =Airplane mode	3b8a	Flygplansläge
 =All commands	4a42	Alla kommandon
 =Allow recording	f7e5	Tillåt inspelning
@@ -796,12 +819,14 @@ wallpaper_unsynced	da83	De utvalda bakgrunderna kunde inte hämtas
 =Audio modem	0ccb	Ljudmodem
 =Authenticated time (NTS)	e533	Autentiserad tid (NTS)
 =Automatic	6784	Automatiskt
+=Automatic brightness	58e3	Automatisk ljusstyrka
 =Automatic shows it when no keyboard is plugged in	a05a	Automatiskt visar det när inget tangentbord är anslutet
 =Background	0abd	Bakgrund
 =Battery	e12e	Batteri
 =Battery health	1240	Battery health
 =Battery shown	2a23	Visat batteri
 =Battery time	0f6b	Battery time
+=Block a TLS key (SHA-256 or file)	97f5	Blockera en TLS-nyckel (SHA-256 eller fil)
 =Bluetooth	14bd	Bluetooth
 =Boost	a6cc	Boost
 =Boot	38f5	Start
@@ -854,8 +879,11 @@ wallpaper_unsynced	da83	De utvalda bakgrunderna kunde inte hämtas
 =Hold the pointer still to click	e349	Håll pekaren stilla för att klicka
 =Host key fingerprint	2398	Fingeravtryck för värdnyckeln
 =How fast the pointer follows the mouse	0a45	Hur snabbt pekaren följer musen
+=How long a dark screen waits before the phone sleeps	1348	Hur länge en släckt skärm väntar innan telefonen går i vila
 =How long it stays large after a shake	82a0	Hur länge den förblir stor efter en skakning
+=How long the screen stays on without a touch	5345	Hur länge skärmen förblir tänd utan beröring
 =How long to hold a finger to right-click	b301	Hur länge ett finger hålls för ett högerklick
+=How long to hold the power key for its long press	dd84	Hur länge strömknappen hålls inne för ett långt tryck
 =How many times a second a held key repeats	acd0	Hur många gånger per sekund en nedhållen tangent upprepas
 =How much it shrinks while held	e457	Hur mycket den krymper medan knappen hålls
 =How much shaking makes the pointer grow	b625	Hur mycket skakning som får pekaren att växa
@@ -943,6 +971,7 @@ wallpaper_unsynced	da83	De utvalda bakgrunderna kunde inte hämtas
 =Public IPv6	0b39	Publik IPv6
 =Public address discovery (HTTPS)	937e	Upptäckt av publik adress (HTTPS)
 =Public address discovery (STUN)	7691	Upptäckt av publik adress (STUN)
+=Public route	2e0d	Publik rutt
 =Purge unconnected links	5c67	Ta bort maskiner som inte är anslutna
 =Quick settings	d0f9	Snabbinställningar
 =Refresh rate	bf6e	Uppdateringsfrekvens
@@ -954,6 +983,7 @@ wallpaper_unsynced	da83	De utvalda bakgrunderna kunde inte hämtas
 =Root login	6cd4	Root-inloggning
 =Root may log in by a key of the list, and by nothing else	a430	Root får logga in med en nyckel i listan, och med inget annat
 =Rotation	777f	Rotation
+=Rotation lock	765a	Rotationslås
 =Rubber band	9c42	Gummibandseffekt
 =SSH	7b31	SSH
 =SSH server	9b60	SSH-server
@@ -1053,6 +1083,7 @@ wallpaper_unsynced	da83	De utvalda bakgrunderna kunde inte hämtas
 =Waterlink	6560	Waterlink
 =What a swipe in from this edge does	faab	Vad ett svep in från den här kanten gör
 =Where Canvas draws: on the GPU, or the processor. What the card does now is under it	7544	Var Canvas ritar: på GPU:n eller processorn. Vad kortet gör nu står under
+=Whether a plugged-in phone sleeps when its screen is off	d848	Om en inkopplad telefon går i vila när skärmen är släckt
 =White edged in black, or the reverse	cd63	Vit med svart kant, eller tvärtom
 =Wi-Fi	0ec1	Wi-Fi
 =Wi-Fi IP address	9026	Wi-Fi IP-adress
